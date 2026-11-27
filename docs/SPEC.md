@@ -3292,6 +3292,56 @@ TextField!(value, on_change, label = || Text("이름"), single_line = true);    
 
 이 변경은 공개 API를 바꾸므로 compose-rust 1.0.0(2026-11-28, 소유자 2026-11-21) 전에, 한 릴리스 안에서 함께 끝냅니다(이슈 #278). 샘플 12개, 크레이트의 테스트, 가이드(`docs/guide/`의 영어와 한국어)와 README 예시가 같은 릴리스에서 새 모양으로 옮겨 갑니다. 속성 이름이 `#[composable]`에서 `#[Composable]`로 바뀌는 것도 같은 이행에 들어갑니다. 1.0.0 전이므로 옛 호출 모양(빌더 체인)과 옛 속성 이름의 별칭을 두지 않습니다. dioxus-compose 어댑터는 `#[Composable]`과 이 호출 모양을 쓰지 않으므로 영향이 없을 것으로 봅니다. 이것은 확인이 필요한 항목이고, 상태 핸들 구현(`Copy` 핸들)의 PR에서 확인합니다.
 
+### FR-92 `WebView`: 창 안의 웹 콘텐츠 위젯 (`Draft`, 소유자 검토 2026-11-28, 포크 #332)
+
+> **출처.** 소유자 2026-11-27(INTENT C1): "UI 구현을 웹뷰로 하면 안된다는거지 웹뷰가 없어도 된다는 말이 아니잖아", 그리고 웹뷰 호스트는 "extended에 있어야지. 그리고 그걸 compose-rust랑 dioxus-compose에 넣어야지". 포크의 설계는 `extended/window/docs/webview-host.md`(포크 이슈 #332, 초안 PR #333)입니다. 이 항목은 compose-rust 쪽 위젯의 규칙만 정합니다. 코드는 아직 없습니다.
+
+창 안의 한 사각형에 OS 웹뷰를 놓는 위젯입니다. VS Code Web 세션(Ember의 `ember/ide-webview`, Ember INTENT D58), 플러그인의 웹 페이지, 문서 미리보기, 로그인 페이지처럼 **앱이 만들지 않은 웹 콘텐츠**를 보이는 자리입니다. 앱의 UI를 HTML로 짜는 자리가 아닙니다(C1). 탭, 방문 기록 화면, 다운로드 같은 브라우저 기능도 없습니다. 필요한 앱이 Compose로 만듭니다.
+
+- **FR-81 위에 섭니다.** 배치, 조상의 클립, 위에 뜬 오버레이(메뉴, 팝오버, 다이얼로그, 시트)의 구멍, 겹침 순서, 숨김, 포커스 사건은 FR-81의 `NativeView` 자리가 이미 합니다. FR-81에서는 Host가 만든 뷰를 받았지만, `WebView`에서는 **Renderer가 포크의 `WebViewHost`로 뷰를 만들고** 그 핸들을 같은 자리에 붙입니다. 그래서 FR-81의 배치, 입력, 포커스 규칙(같은 프레임에 따라 움직임, 구멍 안의 입력은 장면의 것, 키와 IME는 포커스를 가진 쪽의 것)이 그대로 적용됩니다.
+- **플랫폼별 웹뷰.** macOS와 iOS는 `WKWebView`, Windows는 WebView2(Evergreen 런타임), Linux(X11)는 XEmbed로 품은 WebKitGTK(GTK 3, `libwebkit2gtk-4.1`), Android는 `android.webkit.WebView`입니다. 웹 대상은 Renderer가 이미 브라우저 안에 있으므로 `<iframe>`입니다(아래 열린 질문 2). 만드는 코드는 모두 포크의 창 모듈 `extended/window/webview`에 있고, 이 저장소에는 Renderer의 연결 코드만 둡니다(AGENTS.md의 포크 규칙).
+- **늦게 불러옵니다(NFR-2).** 웹뷰 라이브러리와 런타임(WebView2 로더, WebKitGTK, macOS의 WebKit 프레임워크)은 첫 `WebView` 노드가 만들어질 때 불러옵니다. `WebView`를 쓰지 않는 앱은 그 메모리와 시작 시간을 내지 않습니다. 실행 파일 크기는 연결 코드만큼 늘고, 그 값은 측정해 이 항목에 적습니다.
+- **만들기는 비동기입니다.** WebView2는 만드는 데 몇십 ms가 걸리고 결과를 콜백으로 줍니다. 뷰가 준비되기 전과, 웹뷰를 쓸 수 없을 때(Windows에 런타임이 없음, Linux에 라이브러리가 없음), 그리고 웹 콘텐츠 프로세스가 죽은 뒤에는 노드의 **대체 내용 슬롯**(자식들)을 Compose로 그립니다. 앱이 대체 내용을 주지 않으면 빈 사각형입니다. 사용할 수 있는지는 `WebViewUnavailable` 이벤트로 Host에 한 번 알립니다.
+- **속성.** 내용은 `url` 하나, 또는 `html`과 선택적 `base_url`입니다. 그 밖에 `transparent_background`, 개발자 도구 `dev_tools`(릴리스 빌드에서는 무시), 쿠키와 저장소를 둘 `profile`(이름 하나, 경로는 Renderer가 앱의 데이터 폴더 아래에 정합니다; 없으면 임시), 문서 시작 스크립트 `document_start_scripts`, 사용자 에이전트 접미사, 그리고 앱이 답하는 스킴 이름 `schemes`(`app`, `ember` 등)입니다. `url`이나 `html`이 바뀌면 다시 불러오고, 다른 속성은 만들 때만 읽습니다(바뀌면 뷰를 다시 만듭니다).
+- **이벤트(페이지에서 Host로).** `WebNavigationStarting`(주 프레임 이동, URL과 사용자가 시작했는지; 핸들러가 소비하면 막습니다, FR-12의 동기 반환값), `WebNewWindowRequested`(URL; 기본은 막음, 앱이 시스템 브라우저로 열 수 있습니다), `WebLoadFinished`(URL, 성공 여부), `WebTitleChanged`, `WebMessage`(페이지가 보낸 JSON 문자열), `WebResourceRequested`(앱 스킴 요청: 요청 번호, URL, 메서드), `WebScriptResult`(요청 번호, 결과 JSON 또는 오류), `WebFocusLeaving`(Tab이나 Shift+Tab으로 페이지의 끝을 지남), `WebProcessGone`(이유).
+- **명령(Host에서 페이지로).** 손잡이 `WebViewHandle`(`use_web_view_handle()`, FR-5의 `TextFieldHandle`과 같은 모양)이 `post_message(json)`, `evaluate_javascript(script) -> 요청 번호`, `reload`, `stop`, `go_back`, `go_forward`, `set_zoom`을 줍니다. 각각 명령 레코드 하나로 같은 노드에 갑니다. 앱 스킴 요청의 답은 `answer_resource(요청 번호, 상태, MIME, 바이트)`이며 워커 스레드에서도 보낼 수 있습니다(PR-3: 파일 읽기 같은 I/O는 워커의 일입니다). 답하지 않은 요청은 30초 뒤 404로 닫습니다.
+- **페이지 쪽 다리는 모든 OS에서 같습니다.** Renderer가 문서 시작 스크립트 하나로 `window.darkpyonix.postMessage(json)`(페이지에서 Host로, `WebMessage`)와 `window.darkpyonix.addEventListener('message', ...)`(Host에서 페이지로)를 정의합니다. 이 다리는 앱의 출처(설정한 `url`의 출처와 앱 스킴)에만 설치되고, 다른 출처나 프레임의 메시지는 버립니다.
+- **보안 기본값.** 주 프레임 이동은 모두 `WebNavigationStarting`을 거칩니다. 핸들러가 없으면 설정한 출처와 앱 스킴만 허용합니다. 새 창은 기본으로 막습니다. `file://`은 앱이 폴더 하나를 명시하지 않으면 막습니다. 개발자 도구는 꺼져 있습니다.
+- **포커스, 키, IME.** 페이지 안의 글자 입력과 IME 조합은 OS 웹뷰의 것이고, 장면의 IME 세션은 웹뷰가 포커스를 가진 동안 끝나 있습니다(C5는 Compose가 그리는 글자에 대한 조건이고, 웹 페이지의 글자는 그 페이지의 것입니다). 페이지를 누르면 Compose 포커스가 이 노드로 옵니다(FR-81의 포커스 사건). Tab으로 노드에 들어오면 페이지의 첫 요소(Shift+Tab이면 마지막)에 포커스가 가고, 페이지 끝에서 Tab이 나가면 `WebFocusLeaving` 뒤에 Compose 포커스가 다음 노드로 갑니다. 앱의 단축키(Cmd/Ctrl+W, Q, 앱의 키맵)는 페이지보다 먼저 앱에 오며, FR-12의 `KeyDown`으로 와서 소비되지 않으면 페이지로 갑니다.
+- **수명.** 노드가 처음 구성될 때 만들고, 숨겨지면(FR-81의 숨김, 예를 들어 선택되지 않은 탭) 페이지와 상태를 그대로 둡니다. 노드가 트리에서 빠지면 떼고 없앱니다. 같은 `profile`을 쓰는 여러 `WebView`는 쿠키와 저장소를 나눕니다.
+- **와이어.** 새 위젯 종류 `WebView`, 위의 속성과 이벤트와 명령의 태그는 구현 PR이 원장에 예약하고 추가 전용으로 붙입니다. 스키마 LOCK 차례가 필요합니다. 경계 진입점은 늘지 않습니다.
+- **dioxus-compose**는 이것을 `<webview>` 요소로 드러냅니다. 그 행은 dioxus-compose의 SPEC이 정합니다.
+
+| 플랫폼 | 웹뷰 | 사용할 수 없을 때 |
+|---|---|---|
+| macOS | `WKWebView`(시스템 WebKit, 배포할 것 없음) | 없음(macOS에는 늘 있음) |
+| Windows | WebView2 Evergreen 런타임 | 런타임이 없음: `WebViewUnavailable`과 대체 내용 |
+| Linux(X11) | WebKitGTK 4.1, XEmbed | 라이브러리가 없음: 같음 |
+| Android | `android.webkit.WebView` | 없음 |
+| iOS | `WKWebView` | 없음(열린 질문 3) |
+| 웹 | `<iframe>` | 없음(열린 질문 2) |
+
+수용 기준(시험 이름은 구현 PR이 붙입니다. 플랫폼 시험은 그 OS의 CI 러너에서 돕니다):
+
+1. 새 위젯과 속성, 이벤트, 명령이 Rust와 Kotlin에서 같은 바이트로 인코딩되고 디코딩되며, 체크인된 프로토콜 벡터에 덧붙고 기존 레코드는 그대로입니다.
+2. `WebView`가 없는 앱은 웹뷰 라이브러리를 불러오지 않습니다. 각 데스크톱 OS에서 그런 앱을 띄워, 불러온 라이브러리 목록에 WebKit/WebView2/WebKitGTK가 없는 것을 확인합니다(NFR-2).
+3. `data:` 페이지를 불러오면 `WebLoadFinished`가 성공으로 한 번 옵니다.
+4. `evaluate_javascript("1+1")`의 결과가 `WebScriptResult`로 `2`입니다.
+5. 다리 왕복: 페이지의 `window.darkpyonix.postMessage`가 `WebMessage`로 오고, `post_message`가 페이지의 `message` 이벤트로 갑니다. 다른 출처의 iframe이 보낸 메시지는 오지 않습니다.
+6. `app://` 요청이 `WebResourceRequested`로 오고, 워커 스레드에서 보낸 `answer_resource`의 바이트가 페이지에 보입니다.
+7. 핸들러가 소비한 `WebNavigationStarting`은 이동을 막고, 핸들러가 없으면 설정한 출처 밖으로의 이동이 막힙니다. 새 창 요청은 기본으로 막힙니다.
+8. 배치: 스크롤 컨테이너에 잘리고 메뉴 구멍이 난 `WebView`의 화면 캡처가 FR-81의 기준과 같은 결과입니다. Windows에서는 DPI가 바뀐 뒤에도 같습니다.
+9. 포커스: 누름과 Tab으로 들어가고 Tab으로 나오며(`WebFocusLeaving`), 페이지가 포커스를 가진 동안 앱 단축키가 `KeyDown`으로 앱에 먼저 옵니다.
+10. 사용할 수 없음: Windows에서 런타임 경로를 숨기고, Linux에서 라이브러리 없이 띄우면 `WebViewUnavailable`이 한 번 오고 대체 내용이 그려지며, 아무것도 죽지 않습니다(NFR-7).
+11. 웹 콘텐츠 프로세스를 죽이면 `WebProcessGone`이 오고 대체 내용이 그려집니다.
+12. 손 확인: 페이지 안의 한국어 IME 입력(macOS, Windows), 그리고 VoiceOver와 Narrator가 페이지 내용을 읽는 것.
+
+열린 질문(소유자):
+
+1. **NFR-2의 모양.** 지금 NFR-2는 "코어 크레이트는 WKWebView, WebView2, WebKitGTK에 링크하지 않음(웹뷰는 opt-in 별도 크레이트로만 제공)"입니다. 이 초안은 위젯을 코어에 두고 라이브러리를 첫 사용 때 불러오는 것으로 고쳤습니다. 다른 길은 Cargo 기능 `webview`(기본 꺼짐)로 연결 코드까지 빼는 것입니다. 앱 크기가 연결 코드만큼 줄지만, 앱이 기능을 켜야 위젯을 씁니다. 추천은 늦게 불러오기입니다. 측정해 보아 크기가 의미 있게 늘면 기능으로 바꿉니다.
+2. **웹 대상.** Renderer가 브라우저 안에 있으므로 `<iframe>`이 같은 자리를 합니다. 같은 다리(`window.darkpyonix`)를 `postMessage`로 잇고 앱 스킴은 Service Worker로 답하는 것이 1.0에 들어가는지, 아니면 웹은 대체 내용만 그리는지.
+3. **iOS를 첫 차례에 넣는지.** macOS 백엔드와 코드를 나누므로 비용은 작습니다(포크 문서 §6.5).
+
 ### FR-91 앱 수준의 뒤로 가기: `BackRequested` (`Agreed`, 이슈 #302, [leader, 2026-11-22])
 
 휴대폰 폭에서 목록과 상세를 오가는 화면은 앱이 자기 탐색 스택을 갖고, 시스템의 뒤로 가기가 그 스택을 꺼내야 합니다. 지금은 열린 오버레이만 Esc와 Android Back으로 닫히고(21.3.2), 열린 오버레이가 없을 때의 뒤로 가기는 앱에 닿지 않습니다. 앱이 그것을 들을 방법이 없습니다.
@@ -5320,7 +5370,7 @@ pub mod storage {
 
 요청한 쪽은 darkpyonix-ember의 에디터 창입니다(ember INTENT D44, `docs/design/EDITOR-WEBVIEWS.md`, ember #823). 확장의 웹뷰 패널, 커스텀 편집기, 노트북 출력은 창 안의 자기 패널에서 플랫폼 웹뷰로 돕니다. 그러려면 Compose가 그린 창의 한 사각형에 플랫폼 뷰를 놓고, 배치를 따라 옮기고, 자르고, 겹침 순서를 맞추고, 포커스를 주고받는 자리가 필요합니다.
 
-**이 항목은 웹뷰가 아닙니다.** compose-rust는 여기서 뷰를 만들지 않고 새로 링크하는 것도 없습니다. Host나 Host가 쓰는 크레이트가 만든 뷰(NSView, HWND, X11 창, Android `View`)를 받아 놓기만 합니다. 그래서 INTENT C1과 NFR-2는 이 항목으로 바뀌지 않습니다. 웹뷰를 만드는 opt-in 크레이트는 별도 항목이고, C1 개정에 대한 소유자의 결정을 기다립니다.
+**이 항목은 웹뷰가 아닙니다.** compose-rust는 여기서 뷰를 만들지 않고 새로 링크하는 것도 없습니다. Host나 Host가 쓰는 크레이트가 만든 뷰(NSView, HWND, X11 창, Android `View`)를 받아 놓기만 합니다. 그래서 INTENT C1과 NFR-2는 이 항목으로 바뀌지 않습니다. 웹뷰를 만들어 이 자리에 붙이는 것은 FR-92의 `WebView` 위젯이며, 그 뷰는 Host가 아니라 Renderer가 포크의 웹뷰 호스트로 만듭니다(INTENT C1, 소유자 2026-11-27).
 
 창 쪽의 일은 포크의 `WindowPlatform.nativeViews`가 합니다(포크 PR #207, INTENT D19). 그 인터페이스는 `parentHandle`, `attach(id, handle)`, `setFrame`(픽셀), `setVisibleRegion(clip, holes)`(구멍은 둥근 사각형), `setVisible`, `focus(id)`, `focusScene()`, `detach`, 그리고 창 이벤트 `NATIVE_VIEW_FOCUS_IN`/`OUT`, `POINTER_ENTER`/`EXIT`, `onScaleChanged`입니다. 이 저장소는 그 호출을 부르는 Renderer 쪽 연결과 와이어만 둡니다.
 
@@ -6162,7 +6212,7 @@ pr6 forwarder cost: 12.15 ns/call across the boundary, 0.44 ns/call in this modu
 | ID | 요구사항 | 수용 기준 | 상태 |
 |---|---|---|---|
 | NFR-1 | JVM 불필요 | 배포물에 JRE가 없고, `java`가 없는 머신에서 실행됨 | Agreed |
-| NFR-2 | 코어 웹뷰 불필요 | 코어 크레이트는 WKWebView, WebView2, WebKitGTK에 링크하지 않음(웹뷰는 opt-in 별도 크레이트로만 제공) | Agreed |
+| NFR-2 | 웹뷰는 쓸 때만 | 웹뷰 라이브러리(WKWebView, WebView2, WebKitGTK)는 첫 `WebView` 노드(FR-92)가 만들어질 때 불러오며, `WebView`를 쓰지 않는 앱은 그것을 불러오지 않음(INTENT C1, 소유자 2026-11-27). 소유자가 FR-92의 열린 질문 1에 답할 때까지 `Draft` | Draft |
 | NFR-3 | 데스크톱 무게 | 빈 창 < 56MB(OS별 지표는 아래), 배포 용량 < 100MB. 측정 기준과 근거는 §5.2. 한도는 56MB 그대로이고, 지표와 상태는 OS별이다 ([leader, 2026-11-22]). **macOS**: 지표 physical footprint. 충족. Kotlin/Native 렌더러의 값은 35.1~39MB이고 `docs/platforms.md`의 "빈 창 하나가 쓰는 메모리"가 적고 있다. **Windows**: 지표 private working set. 충족. +60초 18.8MiB, +10초 19.9MiB. CI 러너의 WARP(소프트웨어 D3D12) 어댑터에서 잰 값이고 실행 45010220308이 근거다. **Linux**: 지표 PSS. CI에서는 판정하지 않음. Xvfb 위의 Mesa 소프트웨어 GL(llvmpipe)에서 +60초 81.1MiB, +10초 82.3MiB이고 실행 45010220308이 근거다. 소프트웨어 GL이 약 40MiB이고 나머지는 중앙값에서 약 41MiB다. 하드웨어 GPU를 쓰는 Linux의 판독은 소유자 항목이다(DarkPyonix/darkpyonix#141) | Agreed |
 | NFR-4 | 플랫폼 | macOS, Windows, Linux 데스크톱, iOS, Android, Web(wasm). Android와 Web의 경계는 PR-5, PR-6 참조. **2026-09-22 충족으로 적었던 기록**: 같은 샘플을 macOS와 iOS 시뮬레이터와 Android 에뮬레이터와 Chromium에서 띄워 같은 화면이 나오는 것을 확인했고, Linux와 Windows는 CI가 빌드하고 스모크 테스트를 돌립니다. **2026-11-21에 `Done`에서 `Agreed`로 되돌렸습니다([leader, 2026-11-21]).** 이 기록이 스스로 적듯 Linux와 Windows는 빌드와 스모크 테스트까지이고, 같은 화면을 확인한 기록이 없습니다. 또 macOS의 확인은 데스크톱 렌더러가 Kotlin/Native 정적 렌더러로 바뀌기(NFR-14, 2026-10-04) 전의 렌더러로 한 것입니다 | Agreed |
 | NFR-5 | 개발 경험 | Renderer는 JVM 개발 셸에서 hot reload와 `@Preview`로 작업 가능. native-image 빌드는 개발 루프에 필요 없음. 새 머신의 준비 상태를 `scripts/setup-check.sh` 한 번으로 확인 가능 | Agreed |
