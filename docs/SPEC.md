@@ -3294,7 +3294,7 @@ TextField!(value, on_change, label = || Text("이름"), single_line = true);    
 
 ### FR-92 `WebView`: 창 안의 웹 콘텐츠 위젯 (`Draft`, 소유자 검토 2026-11-28, 포크 #332)
 
-> **출처.** 소유자 2026-11-27(INTENT C1): "UI 구현을 웹뷰로 하면 안된다는거지 웹뷰가 없어도 된다는 말이 아니잖아", 그리고 웹뷰 호스트는 "extended에 있어야지. 그리고 그걸 compose-rust랑 dioxus-compose에 넣어야지". 포크의 설계는 `extended/window/docs/webview-host.md`(포크 이슈 #332, 초안 PR #333)입니다. 이 항목은 compose-rust 쪽 위젯의 규칙만 정합니다. 코드는 아직 없습니다.
+> **출처.** 소유자 2026-11-27(INTENT C1): "UI 구현을 웹뷰로 하면 안된다는거지 웹뷰가 없어도 된다는 말이 아니잖아", 그리고 웹뷰 호스트는 "extended에 있어야지. 그리고 그걸 compose-rust랑 dioxus-compose에 넣어야지". 포크의 설계는 `extended/window/docs/webview-host.md`(포크 이슈 #332)이고, API는 포크 PR #333(`org.thisisthepy.compose.window`의 `WebViewHost`, macOS 백엔드)과 #335(Windows 백엔드)에 있습니다. 이 항목은 compose-rust 쪽 위젯의 규칙만 정합니다. 코드는 아직 없습니다.
 
 창 안의 한 사각형에 OS 웹뷰를 놓는 위젯입니다. VS Code Web 세션(Ember의 `ember/ide-webview`, Ember INTENT D58), 플러그인의 웹 페이지, 문서 미리보기, 로그인 페이지처럼 **앱이 만들지 않은 웹 콘텐츠**를 보이는 자리입니다. 앱의 UI를 HTML로 짜는 자리가 아닙니다(C1). 탭, 방문 기록 화면, 다운로드 같은 브라우저 기능도 없습니다. 필요한 앱이 Compose로 만듭니다.
 
@@ -3302,11 +3302,11 @@ TextField!(value, on_change, label = || Text("이름"), single_line = true);    
 - **플랫폼별 웹뷰.** macOS와 iOS는 `WKWebView`, Windows는 WebView2(Evergreen 런타임), Linux(X11)는 XEmbed로 품은 WebKitGTK(GTK 3, `libwebkit2gtk-4.1`), Android는 `android.webkit.WebView`입니다. 웹 대상은 Renderer가 이미 브라우저 안에 있으므로 `<iframe>`입니다(아래 열린 질문 2). 만드는 코드는 모두 포크의 창 모듈 `extended/window/webview`에 있고, 이 저장소에는 Renderer의 연결 코드만 둡니다(AGENTS.md의 포크 규칙).
 - **늦게 불러옵니다(NFR-2).** 웹뷰 라이브러리와 런타임(WebView2 로더, WebKitGTK, macOS의 WebKit 프레임워크)은 첫 `WebView` 노드가 만들어질 때 불러옵니다. `WebView`를 쓰지 않는 앱은 그 메모리와 시작 시간을 내지 않습니다. 실행 파일 크기는 연결 코드만큼 늘고, 그 값은 측정해 이 항목에 적습니다.
 - **만들기는 비동기입니다.** WebView2는 만드는 데 몇십 ms가 걸리고 결과를 콜백으로 줍니다. 뷰가 준비되기 전과, 웹뷰를 쓸 수 없을 때(Windows에 런타임이 없음, Linux에 라이브러리가 없음), 그리고 웹 콘텐츠 프로세스가 죽은 뒤에는 노드의 **대체 내용 슬롯**(자식들)을 Compose로 그립니다. 앱이 대체 내용을 주지 않으면 빈 사각형입니다. 사용할 수 있는지는 `WebViewUnavailable` 이벤트로 Host에 한 번 알립니다.
-- **속성.** 내용은 `url` 하나, 또는 `html`과 선택적 `base_url`입니다. 그 밖에 `transparent_background`, 개발자 도구 `dev_tools`(릴리스 빌드에서는 무시), 쿠키와 저장소를 둘 `profile`(이름 하나, 경로는 Renderer가 앱의 데이터 폴더 아래에 정합니다; 없으면 임시), 문서 시작 스크립트 `document_start_scripts`, 사용자 에이전트 접미사, 그리고 앱이 답하는 스킴 이름 `schemes`(`app`, `ember` 등)입니다. `url`이나 `html`이 바뀌면 다시 불러오고, 다른 속성은 만들 때만 읽습니다(바뀌면 뷰를 다시 만듭니다).
-- **이벤트(페이지에서 Host로).** `WebNavigationStarting`(주 프레임 이동, URL과 사용자가 시작했는지; 핸들러가 소비하면 막습니다, FR-12의 동기 반환값), `WebNewWindowRequested`(URL; 기본은 막음, 앱이 시스템 브라우저로 열 수 있습니다), `WebLoadFinished`(URL, 성공 여부), `WebTitleChanged`, `WebMessage`(페이지가 보낸 JSON 문자열), `WebResourceRequested`(앱 스킴 요청: 요청 번호, URL, 메서드, 헤더, 본문), `WebResourceCancelled`(요청 번호), `WebScriptResult`(요청 번호, 결과 JSON 또는 오류), `WebFocusLeaving`(Tab이나 Shift+Tab으로 페이지의 끝을 지남), `WebProcessGone`(이유).
+- **속성.** 내용은 `url` 하나, 또는 `html`과 선택적 `base_url`입니다. 그 밖에 개발자 도구 `dev_tools`(릴리스 빌드에서는 무시), 쿠키와 저장소를 둘 `profile`(이름 하나, 경로는 Renderer가 앱의 데이터 폴더 아래에 정합니다; 없으면 임시), 문서 시작 스크립트 `document_start_scripts`, 사용자 에이전트 접미사, 그리고 앱이 답하는 스킴 이름 `schemes`(`app`, `ember` 등)입니다. `url`이나 `html`이 바뀌면 다시 불러오고, 다른 속성은 만들 때만 읽습니다(바뀌면 뷰를 다시 만듭니다).
+- **이벤트(페이지에서 Host로).** `WebNavigationStarting`(주 프레임 이동, URL과 사용자가 시작했는지; 핸들러가 소비하면 막습니다, FR-12의 동기 반환값), `WebNewWindowRequested`(URL; 어느 백엔드도 새 창을 열지 않으므로 알림입니다. 앱이 시스템 브라우저로 열 수 있습니다), `WebLoadFinished`(URL, 성공 여부), `WebTitleChanged`, `WebMessage`(페이지가 보낸 JSON 문자열), `WebResourceRequested`(앱 스킴 요청: 요청 번호, URL, 메서드, 헤더, 본문), `WebResourceCancelled`(요청 번호), `WebScriptResult`(요청 번호, 결과 JSON 또는 오류), `WebFocusLeaving`(Tab이나 Shift+Tab으로 페이지의 끝을 지남), `WebProcessGone`(이유).
 - **명령(Host에서 페이지로).** 손잡이 `WebViewHandle`(`use_web_view_handle()`, FR-5의 `TextFieldHandle`과 같은 모양)이 `post_message(json)`, `evaluate_javascript(script) -> 요청 번호`, `reload`, `stop`, `go_back`, `go_forward`, `set_zoom`을 줍니다. 각각 명령 레코드 하나로 같은 노드에 갑니다. 앱 스킴 요청의 답은 `answer_resource(요청 번호, 상태, MIME, 바이트)`이며 워커 스레드에서도 보낼 수 있습니다(PR-3: 파일 읽기 같은 I/O는 워커의 일입니다). 답하지 않은 요청은 30초 뒤 404로 닫습니다. 페이지가 버린 요청(이동, 닫힘)에는 이벤트 `WebResourceCancelled`(요청 번호)가 오고, 그 뒤의 답은 버립니다. 포크의 `WebResourceReply`가 어느 스레드에서든 한 번, 나중에 답하는 모양이라 이 흐름이 그대로 맞습니다.
 - **페이지 쪽 다리는 모든 OS에서 같습니다.** Renderer가 문서 시작 스크립트 하나로 `window.darkpyonix.postMessage(json)`(페이지에서 Host로, `WebMessage`)와 `window.darkpyonix.addEventListener('message', ...)`(Host에서 페이지로)를 정의합니다. 이 다리는 앱의 출처(설정한 `url`의 출처와 앱 스킴)에만 설치되고, 다른 출처나 프레임의 메시지는 버립니다.
-- **보안 기본값.** 주 프레임 이동은 모두 `WebNavigationStarting`을 거칩니다. 핸들러가 없으면 설정한 출처와 앱 스킴만 허용합니다. 새 창은 기본으로 막습니다. `file://`은 앱이 폴더 하나를 명시하지 않으면 막습니다. 개발자 도구는 꺼져 있습니다.
+- **보안 기본값.** 주 프레임 이동은 모두 `WebNavigationStarting`을 거칩니다. 핸들러가 없으면 설정한 출처와 앱 스킴만 허용합니다. 새 창은 열리지 않고 `WebNewWindowRequested`로 알려질 뿐입니다. `file://`은 앱이 폴더 하나를 명시하지 않으면 막습니다. 개발자 도구는 꺼져 있습니다.
 - **포커스, 키, IME.** 페이지 안의 글자 입력과 IME 조합은 OS 웹뷰의 것이고, 장면의 IME 세션은 웹뷰가 포커스를 가진 동안 끝나 있습니다(C5는 Compose가 그리는 글자에 대한 조건이고, 웹 페이지의 글자는 그 페이지의 것입니다). 페이지를 누르면 Compose 포커스가 이 노드로 옵니다(FR-81의 포커스 사건). Tab으로 노드에 들어오면 페이지의 첫 요소(Shift+Tab이면 마지막)에 포커스가 가고, 페이지 끝에서 Tab이 나가면 `WebFocusLeaving` 뒤에 Compose 포커스가 다음 노드로 갑니다. 앱의 단축키(Cmd/Ctrl+W, Q, 앱의 키맵)는 페이지보다 먼저 앱에 오며, FR-12의 `KeyDown`으로 와서 소비되지 않으면 페이지로 갑니다.
 - **수명.** 노드가 처음 구성될 때 만들고, 숨겨지면(FR-81의 숨김, 예를 들어 선택되지 않은 탭) 페이지와 상태를 그대로 둡니다. 노드가 트리에서 빠지면 떼고 없앱니다. 같은 `profile`을 쓰는 여러 `WebView`는 쿠키와 저장소를 나눕니다.
 - **와이어.** 새 위젯 종류 `WebView`, 위의 속성과 이벤트와 명령의 태그는 구현 PR이 원장에 예약하고 추가 전용으로 붙입니다. 스키마 LOCK 차례가 필요합니다. 경계 진입점은 늘지 않습니다.
@@ -3329,7 +3329,7 @@ TextField!(value, on_change, label = || Text("이름"), single_line = true);    
 4. `evaluate_javascript("1+1")`의 결과가 `WebScriptResult`로 `2`입니다.
 5. 다리 왕복: 페이지의 `window.darkpyonix.postMessage`가 `WebMessage`로 오고, `post_message`가 페이지의 `message` 이벤트로 갑니다. 다른 출처의 iframe이 보낸 메시지는 오지 않습니다.
 6. `app://` 요청이 `WebResourceRequested`로 오고, 워커 스레드에서 보낸 `answer_resource`의 바이트가 페이지에 보입니다.
-7. 핸들러가 소비한 `WebNavigationStarting`은 이동을 막고, 핸들러가 없으면 설정한 출처 밖으로의 이동이 막힙니다. 새 창 요청은 기본으로 막힙니다.
+7. 핸들러가 소비한 `WebNavigationStarting`은 이동을 막고, 핸들러가 없으면 설정한 출처 밖으로의 이동이 막힙니다. 새 창 요청은 창을 열지 않고 `WebNewWindowRequested` 하나가 됩니다.
 8. 배치: 스크롤 컨테이너에 잘리고 메뉴 구멍이 난 `WebView`의 화면 캡처가 FR-81의 기준과 같은 결과입니다. Windows에서는 DPI가 바뀐 뒤에도 같습니다.
 9. 포커스: 누름과 Tab으로 들어가고 Tab으로 나오며(`WebFocusLeaving`), 페이지가 포커스를 가진 동안 앱 단축키가 `KeyDown`으로 앱에 먼저 옵니다.
 10. 사용할 수 없음: Windows에서 런타임 경로를 숨기고, Linux에서 라이브러리 없이 띄우면 `WebViewUnavailable`이 한 번 오고 대체 내용이 그려지며, 아무것도 죽지 않습니다(NFR-7).
