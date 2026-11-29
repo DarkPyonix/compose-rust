@@ -85,8 +85,10 @@ fn fr38_hover_reports_held_modifiers() {
 /// for Alt hears that it is no longer held.
 #[test]
 fn fr38_hover_resends_rest_when_modifiers_change() {
-    let held = decode_event(&wire(hovered(HoverPhase::Rest, Modifiers::ALT, 80.0, 40.0))).unwrap();
-    let released = decode_event(&wire(hovered(HoverPhase::Rest, 0, 80.0, 40.0))).unwrap();
+    let held_wire = wire(hovered(HoverPhase::Rest, Modifiers::ALT, 80.0, 40.0));
+    let released_wire = wire(hovered(HoverPhase::Rest, 0, 80.0, 40.0));
+    let held = decode_event(&held_wire).unwrap();
+    let released = decode_event(&released_wire).unwrap();
     let held = CodeHover::from_payload(&held.payload).unwrap();
     let released = CodeHover::from_payload(&released.payload).unwrap();
     assert_eq!(held.phase, HoverPhase::Rest);

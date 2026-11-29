@@ -396,7 +396,7 @@ fn pr2_measure_record_carries_span_metrics() {
     assert_eq!(MEASURE_RECORD_LEN, 96);
     assert_eq!(TEXT_SPAN_METRICS_OFFSET_AT, 88);
     assert_eq!(TEXT_SPAN_METRICS_COUNT_AT, 92);
-    assert!(TEXT_SPAN_FEATURES_LENGTH_AT + 4 <= TEXT_SPAN_METRICS_OFFSET_AT);
+    const { assert!(TEXT_SPAN_FEATURES_LENGTH_AT + 4 <= TEXT_SPAN_METRICS_OFFSET_AT) };
 
     let sized = TextSpans::new([TextSpan::new(0, 4), TextSpan::new(4, 4)])
         .with_metrics([SpanMetric::new(1, 28.0, 2.0)]);

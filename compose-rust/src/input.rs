@@ -30,10 +30,10 @@ impl Modifiers {
 
     pub const fn new(shift: bool, ctrl: bool, alt: bool, meta: bool) -> Self {
         Self(
-            (shift as u32) * Self::SHIFT
-                | (ctrl as u32) * Self::CTRL
-                | (alt as u32) * Self::ALT
-                | (meta as u32) * Self::META,
+            ((shift as u32) * Self::SHIFT)
+                | ((ctrl as u32) * Self::CTRL)
+                | ((alt as u32) * Self::ALT)
+                | ((meta as u32) * Self::META),
         )
     }
 
