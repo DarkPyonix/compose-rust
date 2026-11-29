@@ -164,10 +164,13 @@ impl NodeWriter {
 
     /// Every observed node and the application's name for it, as `(node_id, token)`.
     pub(crate) fn observed_nodes(&self) -> Vec<(u32, u32)> {
-        self.size_tokens
+        let mut nodes: Vec<(u32, u32)> = self
+            .size_tokens
             .iter()
             .map(|(&node_id, &token)| (node_id, token))
-            .collect()
+            .collect();
+        nodes.sort_unstable();
+        nodes
     }
 
     /// Whether `node_id` is a `Window` node.

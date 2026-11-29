@@ -121,6 +121,7 @@ mod observed_nodes {
     thread_local! {
         static SEEN: RefCell<Vec<(u32, u32)>> = const { RefCell::new(Vec::new()) };
         static TOKEN: Cell<i64> = const { Cell::new(0) };
+        static STAYING: Cell<i64> = const { Cell::new(0) };
         static SHOWN: RefCell<Option<MutableState<bool>>> = const { RefCell::new(None) };
     }
 
@@ -167,6 +168,9 @@ mod observed_nodes {
             TOKEN.set(size.token());
             Box!(modifier = Modifier.observe_size(size.token()));
         }
+        let staying = remember_node_size();
+        STAYING.set(staying.token());
+        Box!(modifier = Modifier.observe_size(staying.token()));
     }
 
     /// A runtime that wraps the composition finds the node a composable's size token is on,
@@ -177,25 +181,40 @@ mod observed_nodes {
             std::boxed::Box::new(Wrapper(Recomposer::new(screen))) as std::boxed::Box<dyn Runtime>
         });
         let first = decode_batch(host.rebuild().unwrap()).unwrap();
-        let node = first
+        let measured: Vec<(u32, u32)> = first
             .iter()
-            .find_map(|mutation| match mutation {
+            .filter_map(|mutation| match mutation {
                 Mutation::SetModifier {
                     node_id,
-                    modifier: WireModifier::ObserveSize { .. },
+                    modifier: WireModifier::ObserveSize { token, .. },
                     ..
-                } => Some(*node_id),
+                } => Some((*node_id, *token as u32)),
                 _ => None,
             })
-            .expect("the box asked to be measured");
+            .collect();
         let token = TOKEN.get() as u32;
-        assert_eq!(SEEN.with_borrow(Clone::clone), vec![(node, token)]);
+        let staying = STAYING.get() as u32;
+        let node = measured
+            .iter()
+            .find_map(|&(node, t)| (t == token).then_some(node))
+            .expect("the first box asked to be measured");
+        let other = measured
+            .iter()
+            .find_map(|&(node, t)| (t == staying).then_some(node))
+            .expect("the second box asked to be measured");
+        let mut expected = vec![(node, token), (other, staying)];
+        expected.sort_unstable();
+        assert_eq!(
+            SEEN.with_borrow(Clone::clone),
+            expected,
+            "every measured node, in node id order",
+        );
 
         SHOWN.with_borrow(|shown| shown.as_ref().unwrap().set(false));
         let _ = host.render_frame(0).unwrap();
         assert_eq!(
             SEEN.with_borrow(Clone::clone),
-            Vec::new(),
+            vec![(other, staying)],
             "a node that left the composition is still reported",
         );
     }

@@ -90,13 +90,21 @@ impl Recomposer {
     }
 
     /// Every node the composition asked to have measured, with the application's name
-    /// for it, as `(node_id, token)`: the other direction of [`Recomposer::size_token`].
+    /// for it, as `(node_id, token)` in `node_id` order: the other direction of
+    /// [`Recomposer::size_token`]. A node that left the tree is not listed after the
+    /// frame that removed it.
     ///
     /// A runtime that wraps this one and writes a tree of its own under a composable's
     /// node finds that node here, by the token the composable gave
-    /// `Modifier.observe_size`. The composition writes no children under a node it emitted
-    /// without children of its own, so what another writer inserts there stays until the
-    /// composition removes the node, which takes them with it.
+    /// `Modifier.observe_size`. That works under three conditions:
+    ///
+    /// - the composable emits no children under that node in any recomposition, because
+    ///   the composition counts only its own children when it places an `Insert` or a
+    ///   `Move`, and children of another writer there would shift its indices;
+    /// - the other writer uses node ids the composition never allocates;
+    /// - when the composition removes the node, the Renderer drops the other writer's
+    ///   subtree with it and nobody tells that writer, which notices by the node going
+    ///   missing from this list.
     pub fn observed_nodes(&self) -> Vec<(u32, u32)> {
         self.composition.composer.borrow().writer.observed_nodes()
     }
