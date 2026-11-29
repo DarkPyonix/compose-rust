@@ -114,8 +114,8 @@ pub use rich_text::{
     CharacterRun, Format, ParagraphFormat, RichDocument, RichTextError, TextFormat, Toggle, Tri,
 };
 pub use runtime::{
-    Batch, Composable, ComposeHost, Recomposer, Runtime, application, launch, use_app_lifecycle,
-    use_power_mode,
+    Batch, CallbackContext, Composable, ComposeHost, Recomposer, Runtime, application,
+    clear_callback_context, launch, set_callback_context, use_app_lifecycle, use_power_mode,
 };
 pub use schema::BackSource;
 pub use schema::ImagePlayback;
