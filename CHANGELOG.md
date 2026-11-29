@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Callbacks the Renderer answers run in the tree that registered them
+
+A runtime that holds several UI trees, one per window, can now say where each callback the Renderer answers later was registered. It installs a capture with `set_callback_context`, on the UI thread, and implements `CallbackContext`. A clipboard read, a file dialog, a storage or picked-file answer, a window request, an application reopen, an animation moment, a notification press, a code editor position query and a message action keep what the capture returned, and their answer runs inside `CallbackContext::enter`. Before, every such answer ran in whichever tree the runtime happened to make current, so a clipboard answer for the second window's editor ran in the first window's tree. A context that is gone does not run the callback at all. Without a capture, or when it returns `None`, delivery is the same bytes in the same order as before, with no allocation; `clear_callback_context` takes the capture away again (FR-53.5.1, [#1130](https://github.com/DarkPyonix/compose-rust/issues/1130)).
+
 ### Compose fork moved to 1.11.1-ext.6
 
 The renderer now builds with the Compose fork's `1.11.1-ext.6` (tag `v1.11.1-ext.6`) for Compose, the window modules and skiko-awt alike. On Windows a toast's answer (a press on it, or the permission) now asks for the frame that delivers it through a callback the renderer registers with the fork, instead of the fork calling a compose-rust symbol by name; nothing changes for an application. The fork's other window changes since ext.5 (the CSS cursor keywords, the caption strip height by title bar mode, UI Automation patterns, native views on Windows and Linux, the GDI route as the Windows default) reach applications as the renderer adopts them.
