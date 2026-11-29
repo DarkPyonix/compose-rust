@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### `Modifier::mask`: CSS `mask-image`
+
+`Modifier.mask(Mask::of(brush(...)).unwrap())` masks a node and its children with a registered brush, a gradient or a picture, as one composited group: where the brush is clear, so is the node. `Mask` carries CSS `mask-repeat` (`MaskRepeat`), `mask-size` (`MaskSize`: auto, cover, contain or a size in dp) and `mask-position` in dp. A picture mask is sized and tiled the way CSS does it; a gradient spans the node unless a size is given. The mask goes over the node's surface, shadow, background, border and children, inside its transform, opacity and offset, and it never changes where the node can be pressed. A brush nobody registered is reported as a protocol error and the node is drawn without a mask; a repeat or a size mode CSS does not have is refused.
+
+On the wire it is the modifier `Mask` (tag 46, three words: the brush id and the flags, the size, the position). The schema hash changes (FR-49, [#929](https://github.com/DarkPyonix/compose-rust/issues/929)).
+
+### Runs of a text with no role can set their own size and letter spacing
+
+`TextSpans::with_metrics([SpanMetric::font_size(1, 28.0)])` sets the second run at 28 dp inside a paragraph at 14, as CSS does for `<span style="font-size: 2em">`, without splitting the paragraph into texts that could not share a line. `SpanMetric::letter_spacing` spaces a run's letters. Both are read only where the text has no role, and a run with a role of its own keeps the role's. Measuring takes them as drawing does, so a measured paragraph is the drawn one, `absolute_size` and zoom included.
+
+On the wire the table is the property `SpanMetrics` (tag 218, a count and 16-byte entries), and the `MeasureText` request record grows from 88 to 96 bytes, with the entries' offset at 88 and their count at 92. A table that names a run the text does not have is a protocol error, and the measure request answers `Malformed`. The schema hash changes (FR-40, [#930](https://github.com/DarkPyonix/compose-rust/issues/930)).
+
 ### Compose fork moved to 1.11.1-ext.6
 
 The renderer now builds with the Compose fork's `1.11.1-ext.6` (tag `v1.11.1-ext.6`) for Compose, the window modules and skiko-awt alike. On Windows a toast's answer (a press on it, or the permission) now asks for the frame that delivers it through a callback the renderer registers with the fork, instead of the fork calling a compose-rust symbol by name; nothing changes for an application. The fork's other window changes since ext.5 (the CSS cursor keywords, the caption strip height by title bar mode, UI Automation patterns, native views on Windows and Linux, the GDI route as the Windows default) reach applications as the renderer adopts them.

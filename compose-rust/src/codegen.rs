@@ -259,6 +259,7 @@ data class Window(
     write_text_spans(&mut output);
     write_code_editor_records(&mut output);
     write_font_refs(&mut output);
+    write_span_metrics(&mut output);
     write_measure_records(&mut output);
 
     output.push_str("sealed interface Modifier {\n");
@@ -3691,6 +3692,28 @@ pub fn span_font_feature_vector() -> Vec<(u32, Vec<crate::font_features::FontFea
     ]
 }
 
+/// The sizes and letter spacing the mutation vector's text with span font features gives
+/// two of its runs: the second at 28 dp, the fifth spaced by 2 dp.
+pub fn span_metrics_vector() -> Vec<crate::spans::SpanMetric> {
+    use crate::spans::SpanMetric;
+    vec![
+        SpanMetric::font_size(1, 28.0),
+        SpanMetric::letter_spacing(4, 2.0),
+    ]
+}
+
+/// The mask the mutation vector puts on node 4, which it never creates: every field a
+/// different value, so a field read from the wrong half of the wrong word cannot pass.
+pub const MASK_VECTOR: Modifier = Modifier::Mask {
+    brush: 9,
+    repeat: 3,
+    size_mode: 2,
+    size_width: 64.0,
+    size_height: 32.0,
+    pos_x: 4.0,
+    pos_y: 2.0,
+};
+
 /// The five runs the text with span font features is cut into, so the runs the feature
 /// table names (the second and the fifth) are runs the text has.
 pub fn span_font_feature_runs() -> crate::spans::TextSpans {
@@ -3718,6 +3741,8 @@ pub fn generate_mutation_vector() -> Result<Vec<u8>, ProtocolError> {
     let span_font_feature_runs = span_font_feature_runs();
     let span_font_features = crate::spans::encode_feature_table(&span_font_feature_vector())
         .expect("the vector names features");
+    let span_metrics = crate::spans::encode_metrics_table(&span_metrics_vector())
+        .expect("the vector names metrics");
     let edit_group = code_edit_group_vector()?;
     let view_zones = code_view_zone_vector();
     let code_selections = code_selections_vector();
@@ -4740,6 +4765,20 @@ pub fn generate_mutation_vector() -> Result<Vec<u8>, ProtocolError> {
                 tint: Paint::Literal(Color::argb(0x66ff_ffff)),
             },
         },
+        // An alpha mask, three words, on a node the vector never creates, so the brush it
+        // names is never looked for.
+        Mutation::SetModifier {
+            node_id: 4,
+            index: 0,
+            modifier: MASK_VECTOR,
+        },
+        // The text with span font features gives two of its runs a size and a spacing of
+        // their own. It has a role, so they are carried and not drawn.
+        Mutation::SetProp {
+            node_id: 24,
+            property: PropertyKind::SpanMetrics,
+            value: PropertyValue::Bytes(&span_metrics),
+        },
     ];
     let mut encoder = BatchEncoder::default();
     for mutation in &mutations {
@@ -5306,7 +5345,7 @@ pub fn generate_vector_description() -> String {
   "mutations": {{
     "file": "mutations.bin",
     "description": "One batch covering every record, property value, modifier layout, drawing command, asset, message, notification command, palette entry, text run, split pane property, the HTML and CSS drawing elements, the animations the Renderer plays and code editor record",
-    "recordCount": 165,
+    "recordCount": 167,
     "palette": [
       {{ "role": "Primary", "scheme": "Light", "argb": "ffe8590c" }},
       {{ "role": "Primary", "scheme": "Dark", "argb": "ffff8a4c" }},
@@ -6402,6 +6441,121 @@ object SpanFontFeatureRecords {
     );
 }
 
+/// The size and letter spacing runs of a Text set for themselves: the `SpanMetrics`
+/// property, and the same entries inside a measure request.
+fn write_span_metrics(output: &mut String) {
+    use crate::spans::{
+        SPAN_METRIC_FONT_SIZE_AT, SPAN_METRIC_LETTER_SPACING_AT, SPAN_METRIC_RESERVED_AT,
+        SPAN_METRIC_SPAN_AT, SPAN_METRICS_ENTRY_LEN,
+    };
+    output.push_str(
+        r#"/**
+ * A run's own size and letter spacing, in dp. Each is NaN where the run leaves it to the
+ * text. Read only for text with no role, and only for a run with no role of its own.
+ */
+data class SpanMetric(val fontSize: Float, val letterSpacing: Float)
+
+/**
+ * Which runs of a Text set their own size or letter spacing, and to what: the
+ * `SpanMetrics` property, or the same entries inside a measure request. Keyed by the run's
+ * index in its run list.
+ *
+ * The property's blob opens with the number of entries; a measure request carries the
+ * entries alone and the count in its record. Each entry is a run index, a size, a letter
+ * spacing and a reserved word that is zero.
+ */
+object SpanMetricRecords {
+"#,
+    );
+    writeln!(
+        output,
+        "    const val ENTRY_LENGTH = {SPAN_METRICS_ENTRY_LEN}"
+    )
+    .unwrap();
+    for (name, value) in [
+        ("SPAN_AT", SPAN_METRIC_SPAN_AT),
+        ("FONT_SIZE_AT", SPAN_METRIC_FONT_SIZE_AT),
+        ("LETTER_SPACING_AT", SPAN_METRIC_LETTER_SPACING_AT),
+        ("RESERVED_AT", SPAN_METRIC_RESERVED_AT),
+    ] {
+        writeln!(output, "    private const val {name} = {value}").unwrap();
+    }
+    output.push_str(
+        r#"
+    /**
+     * The [count] entries starting at [at] in [buffer], by run index, or null where they
+     * break the layout: [onError] is then told what broke, once.
+     *
+     * Refused are entries that reach past [limit], a run index above the largest an `Int`
+     * holds, a reserved word that is not zero and a run named twice. Whether a run index is
+     * one of the text's runs is for the caller, which knows how many there are.
+     */
+    fun decode(
+        buffer: ByteBuffer,
+        limit: Int,
+        at: Int,
+        count: Int,
+        onError: (String) -> Unit,
+    ): Map<Int, SpanMetric>? {
+        if (count == 0) return emptyMap()
+        if (count < 0 || at < 0 || at.toLong() + count.toLong() * ENTRY_LENGTH > limit.toLong()) {
+            onError("${count.toUInt()} entries at ${at.toUInt()} do not fit in $limit bytes")
+            return null
+        }
+        val previous = buffer.order()
+        buffer.order(ByteOrder.LITTLE_ENDIAN)
+        try {
+            val metrics = LinkedHashMap<Int, SpanMetric>(count)
+            for (index in 0 until count) {
+                val entry = at + index * ENTRY_LENGTH
+                val span = buffer.getInt(entry + SPAN_AT)
+                if (span < 0) {
+                    onError("entry $index names run ${span.toUInt()}, which no text has")
+                    return null
+                }
+                if (buffer.getInt(entry + RESERVED_AT) != 0) {
+                    onError("entry $index has a reserved word that is not zero")
+                    return null
+                }
+                if (metrics.containsKey(span)) {
+                    onError("run $span is named twice")
+                    return null
+                }
+                metrics[span] = SpanMetric(
+                    Float.fromBits(buffer.getInt(entry + FONT_SIZE_AT)),
+                    Float.fromBits(buffer.getInt(entry + LETTER_SPACING_AT)),
+                )
+            }
+            return metrics
+        } finally {
+            buffer.order(previous)
+        }
+    }
+
+    /**
+     * The table a `SpanMetrics` property carries: a count, then exactly that many entries.
+     * An empty blob is a table with no entries.
+     */
+    fun decodeBlob(bytes: ByteArray, onError: (String) -> Unit): Map<Int, SpanMetric>? {
+        if (bytes.isEmpty()) return emptyMap()
+        if (bytes.size < 4) {
+            onError("${bytes.size} bytes cannot hold the table's entry count")
+            return null
+        }
+        val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        val count = buffer.getInt(0)
+        if (count < 0 || 4L + count.toLong() * ENTRY_LENGTH != bytes.size.toLong()) {
+            onError("${count.toUInt()} entries are not what ${bytes.size} bytes hold")
+            return null
+        }
+        return decode(buffer, bytes.size, 4, count, onError)
+    }
+}
+
+"#,
+    );
+}
+
 /// The record layout of a measure call, as constants both sides read the same bytes by.
 fn write_measure_records(output: &mut String) {
     use crate::measure as m;
@@ -6464,6 +6618,14 @@ object MeasureRecords {
         (
             "TEXT_SPAN_FEATURES_LENGTH_AT",
             m::TEXT_SPAN_FEATURES_LENGTH_AT as i64,
+        ),
+        (
+            "TEXT_SPAN_METRICS_OFFSET_AT",
+            m::TEXT_SPAN_METRICS_OFFSET_AT as i64,
+        ),
+        (
+            "TEXT_SPAN_METRICS_COUNT_AT",
+            m::TEXT_SPAN_METRICS_COUNT_AT as i64,
         ),
         ("NODE_ID_AT", m::NODE_ID_AT as i64),
         ("NODE_MIN_WIDTH_AT", m::NODE_MIN_WIDTH_AT as i64),

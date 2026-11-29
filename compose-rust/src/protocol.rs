@@ -3895,6 +3895,11 @@ const fn unpack_high(word: u64) -> f32 {
     f32::from_bits((word >> 32) as u32)
 }
 
+/// The last `repeat` a `Mask` can name: `Round`.
+const MASK_REPEAT_LAST: u8 = 5;
+/// The last `size_mode` a `Mask` can name: `Explicit`.
+const MASK_SIZE_LAST: u8 = 3;
+
 /// The value's words with nothing past the first two, which is every modifier but the few
 /// whose schema entry gives them more.
 const fn two_words(first: u64, second: u64) -> [u64; MAX_MODIFIER_WORDS] {
@@ -4128,6 +4133,34 @@ fn modifier_fields(modifier: &Modifier) -> (u16, [u64; MAX_MODIFIER_WORDS]) {
             )
         }
         Modifier::WeightUnfilled(value) => (48, two_words(float_word(*value), 0)),
+        Modifier::Mask {
+            brush,
+            repeat,
+            size_mode,
+            size_width,
+            size_height,
+            pos_x,
+            pos_y,
+        } => {
+            // The repeat in the low byte of the flags and the size mode in the next; the two
+            // bytes above them are reserved and zero.
+            let flags = u32::from(*repeat) | (u32::from(*size_mode) << 8);
+            (
+                46,
+                [
+                    u64::from(*brush) | (u64::from(flags) << 32),
+                    pack_floats(*size_width, *size_height),
+                    pack_floats(*pos_x, *pos_y),
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                ],
+            )
+        }
         Modifier::Transform {
             a,
             b,
@@ -4480,6 +4513,24 @@ fn decode_modifier(tag: u16, words: &[u64; MAX_MODIFIER_WORDS]) -> Result<Modifi
             },
         }),
         48 => Ok(Modifier::WeightUnfilled(f32::from_bits(first as u32))),
+        46 => {
+            let flags = (first >> 32) as u32;
+            let repeat = (flags & 0xff) as u8;
+            let size_mode = ((flags >> 8) & 0xff) as u8;
+            // Six ways to repeat and four to size are all CSS has; the reserved bytes are 0.
+            if flags >> 16 != 0 || repeat > MASK_REPEAT_LAST || size_mode > MASK_SIZE_LAST {
+                return Err(ProtocolError::InvalidModifier(46));
+            }
+            Ok(Modifier::Mask {
+                brush: first as u32,
+                repeat,
+                size_mode,
+                size_width: unpack_low(second),
+                size_height: unpack_high(second),
+                pos_x: unpack_low(third),
+                pos_y: unpack_high(third),
+            })
+        }
         other => Err(ProtocolError::InvalidModifier(other)),
     }
 }
