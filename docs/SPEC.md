@@ -4169,6 +4169,7 @@ Host는 디스플레이 배율(밀도)을 모르고 바뀐 것도 모릅니다. 
 4. **Host.** `AssetWanted(id)`를 받으면 다음 배치에 기존 `RegisterAsset(id, bytes)`를 싣습니다(FR-16.2). 새 명령은 없습니다. 모르는 id의 요청은 무시하고 `ProtocolError`를 한 번 냅니다.
 5. **바이트가 온 뒤.** 그 후보는 `Asset(id)`와 같고, 그 목록을 쓰는 텍스트는 다시 측정되고 다시 그려집니다. 측정과 그리기는 늦은 후보가 실리기 전에도 뒤에도 같은 값을 냅니다(FR-40, 규칙 6).
 6. **수명.** 한 번 실린 늦은 글꼴은 `ReleaseAsset(id)`까지 삽니다(규칙 5). 내린 뒤 그 글꼴이 다시 필요해지면 다시 `AssetWanted(id)`를 보냅니다.
+7. **그릴 face가 하나도 없는 텍스트는 프레임을 잠시 붙듭니다(#1086, 리더 결정 2026-11-27).** 어떤 텍스트가 쓰는 글꼴(테마의 역할 글꼴이든 텍스트의 글꼴 목록이든)의 **첫** 패밀리가 늦은 후보이고 그 바이트가 아직 없으면, Renderer는 `AssetWanted`를 보낸 뒤 바이트가 올 때까지 창에 새 그림을 내지 않고 바로 앞에 그린 그림(첫 그림이면 아무것도 없는 화면)을 그대로 둡니다. 조합, 측정, 배치, 이벤트 처리는 그동안에도 계속합니다. 바이트가 온 프레임부터 그 글꼴로 그립니다. 기다림은 그 요청을 처음 낸 프레임부터 **최대 300 ms**이고, 그 뒤에는 규칙 3대로 빈 자리로 그리며 계속 진행합니다. 그래서 오지 않는 글꼴이 창을 얼리지 못합니다. 첫 패밀리가 실려 있고 그 뒤의 늦은 후보만 기다리는 경우(줄인 face 뒤의 원본)는 붙들지 않고 규칙 3을 따릅니다. 이 규칙으로 앱은 역할 글꼴을 늦은 패밀리만 가진 스택으로 둘 수 있습니다(`Theme::with_font(TypeRole::Mono, FontStack::new().lazy_family([..]).register())`). 그 역할의 텍스트나 그 역할을 쓰는 구성요소(코드 편집기)가 처음 그려질 때만 바이트가 가고, 그 첫 그림부터 그 글꼴입니다. 새 API도 스키마 변경도 없습니다.
 
 수용 기준:
 
@@ -4178,6 +4179,10 @@ Host는 디스플레이 배율(밀도)을 모르고 바뀐 것도 모릅니다. 
 4. 실리기 전과 뒤의 측정값이 각각 그 순간의 그린 값과 같습니다(fr48_4_measure_and_draw_agree_across_the_load).
 5. 줄인 face에 있는 글자만 쓰는 화면에서는 요청이 나가지 않습니다(fr48_4_covered_text_requests_nothing).
 6. 인코딩 후 디코딩한 후보와 이벤트가 같습니다(fr10_lazy_asset_font_ref_round_trips).
+7. 첫 패밀리만 늦은 스택을 `Mono` 역할 글꼴로 둔 테마에서, `Mono` 텍스트가 없는 화면은 요청을 내지 않고, `Mono` 텍스트가 나오면 요청이 한 번 나갑니다(fr48_4_a_lazy_theme_font_is_asked_for_only_when_its_role_is_drawn).
+8. 그 바이트가 오기 전의 그림은 앞 그림 그대로이고(첫 그림이면 빈 화면), 빈 자리 상자가 화면에 나오지 않으며, 바이트가 온 뒤의 그림은 그 글꼴로 그립니다(fr48_4_a_text_with_no_face_holds_the_frame_until_its_font_arrives).
+9. 바이트가 오지 않으면 첫 요청부터 300 ms 뒤에 빈 자리로 그려 나갑니다(fr48_4_a_font_that_never_arrives_holds_the_frame_at_most_300_ms).
+10. 첫 패밀리가 실린 스택의 늦은 후보를 기다리는 동안에는 붙들지 않습니다(fr48_4_a_loaded_first_family_never_holds_the_frame).
 
 비용: 후보 종류 하나(4), 이벤트 하나(71), 페이로드 하나(46). 스키마 해시가 움직이므로 스키마 잠금 아래에서 합칩니다. 작성 API에 `lazy_asset`과 `FontStack::lazy_family`.
 
@@ -4727,7 +4732,7 @@ Rust 테스트와 Kotlin 인터프리터 테스트는 CI의 "Test"에서, 창을
 1. `Checkbox!(true, |_| {}, modifier = Modifier.corner_radius(5.0), container_color = ink, size = 18.0)`의 상자 모서리 픽셀이 바탕색이고 안쪽은 `ink`입니다. 일곱 디자인 시스템 모두에서 그렇고, 색과 크기 없이 `corner_radius`만 준 경우에도 모서리가 둥글게 깎입니다(fr67_checkbox_corner_radius_follows_the_corner_modifier).
 2. `indeterminate = true`인 Checkbox는 `Indeterminate` 속성(태그 216, `Bool(true)`)을 보내고, 거짓이거나 생략하면 보내지 않으며, 참에서 거짓으로 바꾸면 제거가 갑니다(fr67_checkbox_sends_indeterminate_only_when_mixed).
 3. 혼합 Checkbox는 일곱 디자인 시스템 모두에서 상자 가운데에 `check_color` 가로 막대를 그리고 체크 표시는 그리지 않습니다(fr67_mixed_checkbox_draws_a_dash).
-4. 혼합 Checkbox의 접근성 노드는 `ToggleableState.Indeterminate`이고, 데스크톱 창 브리지에서는 `AccessibleState.MIXED`입니다(fr68_mixed_checkbox_is_mixed_in_the_accessibility_tree). iOS 빌드의 공용 인터프리터도 의미 상태 값 3을 가진 노드에 `ToggleableState.Indeterminate`를 둡니다. VoiceOver 값으로 넘기는 것은 Compose의 iOS 브리지입니다(fr68_mixed_checkbox_reaches_the_ios_accessibility_value).
+4. 혼합 Checkbox의 접근성 노드는 `ToggleableState.Indeterminate`이고, 데스크톱 창 브리지에서는 `AccessibleState.MIXED`입니다(fr68_mixed_checkbox_is_mixed_in_the_accessibility_tree). iOS에서는 Checkbox의 `Indeterminate`와 의미 상태 값 3이 혼합을 나타냅니다. iOS 브리지가 VoiceOver에 넘기는 `StateDescription`에도 혼합을 넣고, 혼합이 해제되면 그 설명을 지웁니다(fr68_mixed_checkbox_reaches_the_ios_accessibility_value, fr68_ios_checkbox_mixed_description_clears_when_the_host_removes_indeterminate). 웹에서는 꺼짐, 켜짐, 혼합이 각각 `aria-checked="false"`, `"true"`, `"mixed"`입니다(fr68_web_checkbox_sets_aria_checked_for_each_state, #968).
 5. 혼합 Checkbox를 누르거나 포커스한 채 Space를 누르면 `ValueChanged` 1.0이 정확히 한 번 갑니다(fr67_pressing_a_mixed_checkbox_requests_checked).
 6. `SemanticsState::mixed()`의 checked 필드는 값 3으로 인코딩되어 왕복하고(fr68_semantics_checked_mixed_round_trips), Renderer에서 `ToggleableState.Indeterminate`로 나갑니다(fr68_semantics_checked_mixed_reaches_the_tree).
 7. `outline_color = ink`인 Checkbox는 `OutlineColor` 속성(태그 217)을 보내고, 주지 않으면 보내지 않으며, 거두면 제거가 갑니다(fr67_checkbox_sends_outline_color_only_when_given). 꺼진 Checkbox의 테두리 픽셀은 일곱 디자인 시스템 모두에서 `ink`입니다(fr67_checkbox_outline_color_draws_the_border).
