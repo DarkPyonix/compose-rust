@@ -3,8 +3,6 @@
 package dev.darkpyonix.composerust.ui.platform
 
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerButtons
@@ -12,6 +10,7 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
 import androidx.compose.ui.scene.ComposeScene
 import androidx.compose.ui.unit.Density
+import org.thisisthepy.compose.window.ModifierKeys
 import org.thisisthepy.compose.window.TextScale
 import org.thisisthepy.compose.window.WindowEvent
 
@@ -54,7 +53,7 @@ internal fun ComposeScene.forgetPointer() {
  * platform's scene measures in, so nothing is converted here beyond naming which kind of
  * event it was.
  */
-internal fun ComposeScene.receive(event: WindowEvent, win32: Boolean = false): Boolean {
+internal fun ComposeScene.receive(event: WindowEvent): Boolean {
     var keyConsumed = false
     when (event.kind) {
         // Built from parts rather than from a platform event. The toolkit's own key
@@ -65,24 +64,12 @@ internal fun ComposeScene.receive(event: WindowEvent, win32: Boolean = false): B
             } else {
                 KeyEventType.KeyUp
             }
-            val key = if (win32) {
-                KeyEvent(
-                    key = win32ComposeKey(event.keyCode),
-                    type = type,
-                    codePoint = event.codePoint,
-                    isAltPressed = event.modifiers and 4 != 0,
-                    isCtrlPressed = event.modifiers and 2 != 0,
-                    isMetaPressed = event.modifiers and 8 != 0,
-                    isShiftPressed = event.modifiers and 1 != 0,
-                )
-            } else {
-                // The modifiers are AppKit's flag word, which the X11 window fills in
-                // with the same bits.
-                macKeyEvent(event.keyCode, event.modifiers.toLong() and 0xFFFFFFFFL, type, event.codePoint)
-            }
+            // Every window hands a key over in one numbering, AppKit's key codes with
+            // NSEvent's modifier bits; the window module translates the other platforms' own.
+            val key = macKeyEvent(event.keyCode, event.modifiers.toLong() and 0xFFFFFFFFL, type, event.codePoint)
             val consumed = sendKeyEvent(key)
             if (event.kind == WindowEvent.KEY_DOWN) keyConsumed = consumed
-            if (!win32) KeyLog.compose(key, consumed)
+            KeyLog.compose(key, consumed)
         }
 
         WindowEvent.EDIT_COMMAND -> {
@@ -98,7 +85,7 @@ internal fun ComposeScene.receive(event: WindowEvent, win32: Boolean = false): B
                 eventType = PointerEventType.Move,
                 position = pos,
                 buttons = pointerButtonsOf(event.buttons),
-                keyboardModifiers = keyboardModifiersOf(event.modifiers, win32),
+                keyboardModifiers = keyboardModifiersOf(event.modifiers),
             )
         }
 
@@ -112,7 +99,7 @@ internal fun ComposeScene.receive(event: WindowEvent, win32: Boolean = false): B
                 position = pos,
                 button = button,
                 buttons = pointerButtonsOf(mask),
-                keyboardModifiers = keyboardModifiersOf(event.modifiers, win32),
+                keyboardModifiers = keyboardModifiersOf(event.modifiers),
             )
         }
 
@@ -124,7 +111,7 @@ internal fun ComposeScene.receive(event: WindowEvent, win32: Boolean = false): B
                 position = pos,
                 button = pressedButton(event),
                 buttons = PointerButtons(isPrimaryPressed = false),
-                keyboardModifiers = keyboardModifiersOf(event.modifiers, win32),
+                keyboardModifiers = keyboardModifiersOf(event.modifiers),
             )
         }
 
@@ -134,7 +121,7 @@ internal fun ComposeScene.receive(event: WindowEvent, win32: Boolean = false): B
             eventType = PointerEventType.Scroll,
             position = lastPointerPositions[this] ?: Offset.Zero,
             scrollDelta = Offset(event.x, event.y),
-            keyboardModifiers = keyboardModifiersOf(event.modifiers, win32),
+            keyboardModifiers = keyboardModifiersOf(event.modifiers),
         )
     }
     return keyConsumed
@@ -142,26 +129,15 @@ internal fun ComposeScene.receive(event: WindowEvent, win32: Boolean = false): B
 
 
 /**
- * The keyboard modifiers a window recorded with a pointer event. The Windows window
- * records them as 1 Shift, 2 Ctrl, 4 Alt, 8 Win, as it does for keys; the X11 window and AppKit
- * as AppKit's flag bits (Shift 1 shl 17, Control 18, Option 19, Command 20).
+ * The keyboard modifiers in NSEvent's flag bits (Shift 1 shl 17, Control 18, Option 19,
+ * Command 20), which every window writes for its key, pointer and scroll events.
  */
-internal fun keyboardModifiersOf(modifiers: Int, win32: Boolean): PointerKeyboardModifiers =
-    if (win32) {
-        PointerKeyboardModifiers(
-            isShiftPressed = modifiers and 1 != 0,
-            isCtrlPressed = modifiers and 2 != 0,
-            isAltPressed = modifiers and 4 != 0,
-            isMetaPressed = modifiers and 8 != 0,
-        )
-    } else {
-        PointerKeyboardModifiers(
-            isShiftPressed = modifiers and (1 shl 17) != 0,
-            isCtrlPressed = modifiers and (1 shl 18) != 0,
-            isAltPressed = modifiers and (1 shl 19) != 0,
-            isMetaPressed = modifiers and (1 shl 20) != 0,
-        )
-    }
+internal fun keyboardModifiersOf(modifiers: Int): PointerKeyboardModifiers = PointerKeyboardModifiers(
+    isShiftPressed = modifiers and ModifierKeys.SHIFT_BIT != 0,
+    isCtrlPressed = modifiers and ModifierKeys.CONTROL_BIT != 0,
+    isAltPressed = modifiers and ModifierKeys.OPTION_BIT != 0,
+    isMetaPressed = modifiers and ModifierKeys.COMMAND_BIT != 0,
+)
 
 internal fun pointerButtonsOf(mask: Int): PointerButtons = PointerButtons(
     isPrimaryPressed = mask and 1 != 0,
@@ -177,104 +153,6 @@ private fun pressedButton(event: WindowEvent): PointerButton = when {
     event.buttons and 8 != 0 -> PointerButton.Back
     event.buttons and 16 != 0 -> PointerButton.Forward
     else -> PointerButton.Primary
-}
-
-internal fun win32ComposeKey(virtualKey: Int): Key = when (virtualKey) {
-    // The letters and digits, which are their own numbers in a virtual key. Without them
-    // control with C, V, X or Z reaches Compose as a key it does not know.
-    0x41 -> Key.A
-    0x42 -> Key.B
-    0x43 -> Key.C
-    0x44 -> Key.D
-    0x45 -> Key.E
-    0x46 -> Key.F
-    0x47 -> Key.G
-    0x48 -> Key.H
-    0x49 -> Key.I
-    0x4A -> Key.J
-    0x4B -> Key.K
-    0x4C -> Key.L
-    0x4D -> Key.M
-    0x4E -> Key.N
-    0x4F -> Key.O
-    0x50 -> Key.P
-    0x51 -> Key.Q
-    0x52 -> Key.R
-    0x53 -> Key.S
-    0x54 -> Key.T
-    0x55 -> Key.U
-    0x56 -> Key.V
-    0x57 -> Key.W
-    0x58 -> Key.X
-    0x59 -> Key.Y
-    0x5A -> Key.Z
-    0x30 -> Key.Zero
-    0x31 -> Key.One
-    0x32 -> Key.Two
-    0x33 -> Key.Three
-    0x34 -> Key.Four
-    0x35 -> Key.Five
-    0x36 -> Key.Six
-    0x37 -> Key.Seven
-    0x38 -> Key.Eight
-    0x39 -> Key.Nine
-    0x0D -> Key.Enter
-    0x09 -> Key.Tab
-    0x20 -> Key.Spacebar
-    0x08 -> Key.Backspace
-    0x1B -> Key.Escape
-    0x2E -> Key.Delete
-    0x25 -> Key.DirectionLeft
-    0x27 -> Key.DirectionRight
-    0x28 -> Key.DirectionDown
-    0x26 -> Key.DirectionUp
-    0x24 -> Key.MoveHome
-    0x23 -> Key.MoveEnd
-    0x21 -> Key.PageUp
-    0x22 -> Key.PageDown
-    // VK_F1 to VK_F12 run in order, and VK_APPS is the context-menu key.
-    0x70 -> Key.F1
-    0x71 -> Key.F2
-    0x72 -> Key.F3
-    0x73 -> Key.F4
-    0x74 -> Key.F5
-    0x75 -> Key.F6
-    0x76 -> Key.F7
-    0x77 -> Key.F8
-    0x78 -> Key.F9
-    0x79 -> Key.F10
-    0x7A -> Key.F11
-    0x7B -> Key.F12
-    0x5D -> Key.Menu
-    // The punctuation keys, named by where they sit on a US layout (VK_OEM_*), as the HID
-    // usage names them too. What they type on another layout arrives as text.
-    0xBA -> Key.Semicolon
-    0xBB -> Key.Equals
-    0xBC -> Key.Comma
-    0xBD -> Key.Minus
-    0xBE -> Key.Period
-    0xBF -> Key.Slash
-    0xC0 -> Key.Grave
-    0xDB -> Key.LeftBracket
-    0xDC -> Key.Backslash
-    0xDD -> Key.RightBracket
-    0xDE -> Key.Apostrophe
-    0x2D -> Key.Insert
-    0x14 -> Key.CapsLock
-    // WM_KEYDOWN names a modifier without its side (VK_SHIFT, VK_CONTROL, VK_MENU); the left
-    // one stands for it. The sided codes are mapped for a window that hands them over.
-    0x10 -> Key.ShiftLeft
-    0x11 -> Key.CtrlLeft
-    0x12 -> Key.AltLeft
-    0xA0 -> Key.ShiftLeft
-    0xA1 -> Key.ShiftRight
-    0xA2 -> Key.CtrlLeft
-    0xA3 -> Key.CtrlRight
-    0xA4 -> Key.AltLeft
-    0xA5 -> Key.AltRight
-    0x5B -> Key.MetaLeft
-    0x5C -> Key.MetaRight
-    else -> Key.Unknown
 }
 
 /**

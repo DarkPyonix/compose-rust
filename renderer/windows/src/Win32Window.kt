@@ -321,8 +321,7 @@ internal class Win32Window private constructor(
             textScale.receive(event)
             // Files let go over the window go to the node under them.
             routeFileDrop(event)
-            // Told which desktop it is, because the key numbers are Windows' own.
-            scene.receive(event, win32 = true)
+            scene.receive(event)
             textInput.receive(event)
             noteForEditMenu(event)
             heard = true
@@ -363,7 +362,7 @@ internal class Win32Window private constructor(
             }
             textScale.receive(event)
             routeFileDrop(event)
-            if (!withheld(event)) scene.receive(event, win32 = true)
+            if (!withheld(event)) scene.receive(event)
             textInput.receive(event)
             noteForEditMenu(event)
             heard = true

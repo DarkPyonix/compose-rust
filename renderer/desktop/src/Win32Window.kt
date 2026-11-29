@@ -308,7 +308,7 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
             // DXC_SYNTH's type and click modes, as window events. Its resize and keys modes
             // are not wired here: the probe drives real drags from outside the process.
             for (event in synthetic?.due(System.nanoTime(), size) ?: emptyList()) {
-                scene.receive(event, win32 = true)
+                scene.receive(event)
                 textInput.receive(event)
                 LatencyTrace.mark("synthetic ${event.kind} sent")
             }
@@ -324,9 +324,7 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
                 if (event.isTextScaleChanged) {
                     textScale.receive(WindowEvent.TextScaleChanged(TextScale.fromWindowsPercent(event.x.toInt())))
                 }
-                // Told which desktop it is, because the key numbers differ: the shared
-                // table is macOS's, and without this Home arrives as Enter.
-                scene.receive(event, win32 = true)
+                scene.receive(event)
                 textInput.receive(event)
                 heard = true
             }
