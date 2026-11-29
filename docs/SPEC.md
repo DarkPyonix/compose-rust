@@ -4349,6 +4349,18 @@ Figma 모서리 매끄러움의 경로입니다. 모서리 하나는 **세제곱
 - 가려지거나 최소화된 창이 있어도 다른 창의 프레임 클록이 돌면 그 클록이 요청을 처리합니다. 모든 창의 클록이 멈춰 있을 때만 PR-3의 직접 호출 규칙이 적용됩니다.
 - 창을 닫아도 그 창에서 쓰던 상태는 앱의 것이라 남습니다. 탭 하나를 다른 창으로 옮기는 일은 앱이 탭 모델을 옮기고 노드를 다시 만드는 일이며, 편집기의 커서와 스크롤처럼 Renderer에 있는 UI 로컬 상태(D5)는 앱이 옮길 값으로 다시 넣어야 합니다. 노드를 창 사이로 옮기는 `Move`는 `ProtocolError`입니다. Compose의 composition은 창(장면)마다 따로 있고, 한 장면의 노드를 다른 장면으로 옮기는 공개 API가 없기 때문입니다.
 
+#### 53.5.1 Host가 답하는 콜백의 맥락
+
+- Renderer가 나중에 답하는 콜백(`clipboard::read_text`, 파일 대화상자, 저장소와 파일의 `IoAnswer` 답, 창 요청, 애니메이션 순간, 메시지 동작)은 등록된 맥락을 기억합니다. 답이 오면 그 맥락에서 실행하고, 그때 우연히 현재인 트리에서 실행하지 않습니다. UI 트리를 여럿 가진 런타임(창마다 트리가 하나인 편집기)에서 둘째 창의 클립보드 답이 첫째 창의 트리에서 돌면, 그 안의 `current_window()`가 다른 창을 가리키기 때문입니다.
+- 이음매는 `pub trait CallbackContext { fn enter(&self, f: &mut dyn FnMut()); }`와 `pub fn set_callback_context(capture: fn() -> Option<Box<dyn CallbackContext>>)`입니다. UI 트리를 여럿 가진 런타임이 UI 스레드에서 `capture`를 한 번 설치합니다. compose-rust는 콜백을 저장할 때 그것을 부르고, 결과를 콜백과 함께 둡니다. 답이 오면 `run_in_context` 다음에 콜백을 `context.enter(...)` 안에서 실행합니다. 맥락이 사라진 `enter`는 `f`를 부르지 않습니다. 그 콜백은 버려지고 다른 트리에서 실행되지 않습니다.
+- 설치된 훅이 없거나 `capture`가 `None`을 돌려주면 전달은 지금과 정확히 같습니다. 같은 바이트, 같은 순서입니다.
+- 비용은 등록마다 호출 한 번과 할당 많아야 한 번입니다. 등록은 프레임 경로에 있지 않고, 전달에는 간접 호출 하나가 더해집니다. 와이어 변경도 스키마 변경도 없습니다.
+- 수용 기준:
+  1. 가짜 맥락 A에서 등록하고 B가 현재일 때 답한 `read_text`가 A 안에서 실행됩니다(fr53_callback_runs_in_the_context_that_registered_it).
+  2. 훅이 없으면 전달이 바뀌지 않습니다(fr53_callbacks_without_a_context_hook_run_as_before).
+  3. 맥락이 사라진 콜백은 실행되지 않습니다(fr53_callback_whose_context_is_gone_is_dropped).
+  4. 종류마다 하나씩, 파일 대화상자 답, `IoAnswer`, 창 요청, 애니메이션 순간, 메시지 동작에서도 같습니다(fr53_every_host_answered_callback_keeps_its_context).
+
 #### 53.6 마지막 창이 닫힐 때
 
 - `LaunchBuilder::on_last_window_closed(LastWindowClosed)`로 정합니다. `Exit`이면 마지막 `Window` 노드가 지워진 배치를 적용한 뒤 렌더러 루프가 끝나고 `launch`는 상태 0으로 프로세스를 끝냅니다. `KeepRunning`이면 창 없이 루프가 계속 돕니다.
