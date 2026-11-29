@@ -38,10 +38,19 @@ class ZzMeasureProbeTest {
                 val awt = java.awt.Font(".AppleSystemUIFont", java.awt.Font.PLAIN, 1).deriveFont(size)
                 val frc = java.awt.font.FontRenderContext(null, true, true)
                 val awtW = awt.getStringBounds(s, frc).width
-                lines += ("PROBE size=$size '$s' max=${r[0].width} atMostInf=${r[1].width}/${r[1].lastLineWidth} atMost1000=${r[2].width}/${r[2].lastLineWidth} composeDefault=$raw awtSF=$awtW awtName=${awt.fontName}")
+                lines += ("PROBE size=$size '$s' max=${r[0].width} atMostInf=${r[1].width}/${r[1].lastLineWidth} atMost1000=${r[2].width}/${r[2].lastLineWidth} composeDefault=$raw awtSF=$awtW awtName=${awt.fontName} skia=${skiaWidth(s, size, null)} skiaOpsz=${skiaWidth(s, size, size)} skiaOpszPt=${skiaWidth(s, size, size * 0.75f)}")
             }
         }
         }
+        val tf = org.jetbrains.skia.FontMgr.default.matchFamilyStyle(".AppleSystemUIFont", org.jetbrains.skia.FontStyle.NORMAL)
+        lines += "PROBE face=${tf?.familyName} axes=${tf?.variationAxes?.joinToString()} variations=${tf?.variations?.joinToString()}"
         kotlin.test.fail("measure probe, not a failure:\n" + lines.joinToString("\n"))
+    }
+
+    /** The width Skia gives [s] in the system face at [size], with its optical size set to [opsz] where given. */
+    private fun skiaWidth(s: String, size: Float, opsz: Float?): Float? {
+        val base = org.jetbrains.skia.FontMgr.default.matchFamilyStyle(".AppleSystemUIFont", org.jetbrains.skia.FontStyle.NORMAL) ?: return null
+        val face = if (opsz == null) base else base.makeClone(arrayOf(org.jetbrains.skia.FontVariation("opsz", opsz)))
+        return org.jetbrains.skia.Font(face, size).measureTextWidth(s)
     }
 }
