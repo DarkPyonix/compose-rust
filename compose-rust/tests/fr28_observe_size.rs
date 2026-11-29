@@ -188,7 +188,7 @@ mod observed_nodes {
                     node_id,
                     modifier: WireModifier::ObserveSize { token, .. },
                     ..
-                } => Some((*node_id, *token as u32)),
+                } => Some((*node_id, *token)),
                 _ => None,
             })
             .collect();
