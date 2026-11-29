@@ -18,6 +18,7 @@
 //! would make every application recount every range on the way through. A line ends at
 //! `\n`, `\r\n` or a lone `\r`, which is also the language server's rule.
 
+use crate::runtime::callback_context::Captured;
 use crate::schema::{
     ColorRole, DecorationKind, EditGroupStatus, GutterDecorationKind, HoverPhase, Paint, Severity,
 };
@@ -1671,8 +1672,8 @@ pub type PositionAnswer = Option<CodeRect>;
 type PositionCallback = Box<dyn FnOnce(PositionAnswer)>;
 
 thread_local! {
-    /// Callbacks waiting for their answer, by request number.
-    static POSITION_QUERIES: std::cell::RefCell<Vec<(u32, PositionCallback)>> =
+    /// Callbacks waiting for their answer, by request number, with where each was asked.
+    static POSITION_QUERIES: std::cell::RefCell<Vec<(u32, PositionCallback, Captured)>> =
         const { std::cell::RefCell::new(Vec::new()) };
     /// The next request number. 0 is skipped so a zeroed record never looks like a query.
     static NEXT_POSITION_QUERY: std::cell::Cell<u32> = const { std::cell::Cell::new(1) };
@@ -1686,7 +1687,9 @@ thread_local! {
 /// the rectangle a caret at that position would be drawn in, or with None where the
 /// position is not on screen: scrolled away, folded, outside the document, or in an editor
 /// that is gone. `on_answer` then runs on the UI thread, inside the call that carried the
-/// answer, and anything it changes is in the batch that call returns.
+/// answer, and anything it changes is in the batch that call returns. A runtime that
+/// installed a capture with [`set_callback_context`](crate::runtime::set_callback_context)
+/// gets it run in the context it was asked from, and not at all when that context is gone.
 ///
 /// It is how a hover card, a rename box or a parameter hint is put next to a word that is
 /// not where the caret is.
@@ -1699,7 +1702,9 @@ pub fn position_query(on_answer: impl FnOnce(PositionAnswer) + 'static) -> u32 {
         next.set(id.wrapping_add(1));
         id
     });
-    POSITION_QUERIES.with_borrow_mut(|waiting| waiting.push((request, Box::new(on_answer))));
+    let context = Captured::here();
+    POSITION_QUERIES
+        .with_borrow_mut(|waiting| waiting.push((request, Box::new(on_answer), context)));
     request
 }
 
@@ -1710,14 +1715,14 @@ pub(crate) fn deliver_position_rect(request: u32, answer: PositionAnswer) -> boo
     let callback = POSITION_QUERIES.with_borrow_mut(|waiting| {
         waiting
             .iter()
-            .position(|(id, _)| *id == request)
-            .map(|at| waiting.remove(at).1)
+            .position(|(id, _, _)| *id == request)
+            .map(|at| {
+                let (_, callback, context) = waiting.remove(at);
+                (callback, context)
+            })
     });
     match callback {
-        Some(callback) => {
-            callback(answer);
-            true
-        }
+        Some((callback, context)) => context.run_once(callback, answer),
         None => false,
     }
 }

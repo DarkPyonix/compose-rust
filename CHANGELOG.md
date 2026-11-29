@@ -9,6 +9,9 @@ The Windows renderer places a Host's platform view in its window. The view is an
 ### A lazy list scrolls to an item from code
 
 `LazyColumn`, `LazyRow` and `LazyGrid` take `state`, a `LazyListState` from `remember_lazy_list_state()`. `scroll_to_item(index, offset_dp)` and `animate_scroll_to_item` send `ScrollTo` with the item, and the state reads `first_visible_item()`, `first_visible_item_offset()`, `viewport_size()`, `can_scroll_backward()` and `can_scroll_forward()` from `ScrollChanged`. A chat transcript can open at its newest message and follow new ones while the end is in view, and still compose only the rows on screen. A list without a state sends exactly what it did before. No wire change (FR-80, [#1120](https://github.com/DarkPyonix/compose-rust/issues/1120)).
+### Callbacks the Renderer answers run in the tree that registered them
+
+A runtime that holds several UI trees, one per window, can now say where each callback the Renderer answers later was registered. It installs a capture with `set_callback_context`, on the UI thread, and implements `CallbackContext`. A clipboard read, a file dialog, a storage or picked-file answer, a window request, an application reopen, an animation moment, a notification press, a code editor position query and a message action keep what the capture returned, and their answer runs inside `CallbackContext::enter`. Before, every such answer ran in whichever tree the runtime happened to make current, so a clipboard answer for the second window's editor ran in the first window's tree. A context that is gone does not run the callback at all. Without a capture, or when it returns `None`, delivery is the same bytes in the same order as before, with no allocation; `clear_callback_context` takes the capture away again (FR-53.5.1, [#1130](https://github.com/DarkPyonix/compose-rust/issues/1130)).
 
 ### Compose fork moved to 1.11.1-ext.6
 
