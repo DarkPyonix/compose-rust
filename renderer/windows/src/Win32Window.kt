@@ -8,6 +8,7 @@ package dev.darkpyonix.composerust.ui.platform
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
 import androidx.compose.ui.platform.PlatformContext
 import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.platform.WindowInfo
@@ -130,6 +131,9 @@ internal class Win32Window private constructor(
     }
     val focused = activation.focused
 
+    /** The modifier keys held, which the scene's WindowInfo reports. */
+    private val modifiers = WindowModifiers()
+
     /** Called with the frame's time after each frame that reached the swapchain. Windows of several only. */
     var afterFrame: ((Long) -> Unit)? = null
 
@@ -158,6 +162,7 @@ internal class Win32Window private constructor(
     private val windowInfo = object : WindowInfo {
         override val isWindowFocused: Boolean get() = focused.value
         override val containerSize: IntSize get() = size
+        override val keyboardModifiers: PointerKeyboardModifiers get() = modifiers.value
     }
 
     private val platformContext: PlatformContext =
@@ -312,6 +317,8 @@ internal class Win32Window private constructor(
         // After the pump, which is when WM_ACTIVATE arrives. A change invalidates what
         // reads isWindowFocused, so the frame below draws it.
         activation.poll()
+        // A modifier let go while another window had the keyboard is never heard here.
+        modifiers.follow(focused.value)
         var heard = false
         Win32EditMenu.current = editMenu
         for (event in Win32Loop.drainEvents()) {
@@ -321,6 +328,7 @@ internal class Win32Window private constructor(
             textScale.receive(event)
             // Files let go over the window go to the node under them.
             routeFileDrop(event)
+            modifiers.heard(event)
             scene.receive(event)
             textInput.receive(event)
             noteForEditMenu(event)
@@ -354,6 +362,8 @@ internal class Win32Window private constructor(
         drew = false
         work.runPending()
         applyPointerCancel()
+        // The window manager sets [focused] for a window of several.
+        modifiers.follow(focused.value)
         var heard = false
         Win32EditMenu.current = editMenu
         for (event in Win32Loop.drainEvents()) {
@@ -362,6 +372,7 @@ internal class Win32Window private constructor(
             }
             textScale.receive(event)
             routeFileDrop(event)
+            modifiers.heard(event)
             if (!withheld(event)) scene.receive(event)
             textInput.receive(event)
             noteForEditMenu(event)

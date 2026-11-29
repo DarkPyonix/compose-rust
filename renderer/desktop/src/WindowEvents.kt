@@ -2,6 +2,9 @@
 
 package dev.darkpyonix.composerust.ui.platform
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.pointer.PointerButton
@@ -10,6 +13,7 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
 import androidx.compose.ui.scene.ComposeScene
 import androidx.compose.ui.unit.Density
+import org.thisisthepy.compose.window.HeldModifiers
 import org.thisisthepy.compose.window.ModifierKeys
 import org.thisisthepy.compose.window.TextScale
 import org.thisisthepy.compose.window.WindowEvent
@@ -138,6 +142,52 @@ internal fun keyboardModifiersOf(modifiers: Int): PointerKeyboardModifiers = Poi
     isAltPressed = modifiers and ModifierKeys.OPTION_BIT != 0,
     isMetaPressed = modifiers and ModifierKeys.COMMAND_BIT != 0,
 )
+
+/**
+ * The modifier keys a window's scene sees held, read as the scene's
+ * `WindowInfo.keyboardModifiers`.
+ *
+ * A pointer event says which modifiers are held, but only when the pointer moves. Something
+ * with no focused field (a code editor deciding what a hover shows while Alt is held) reads
+ * the window's own idea instead, and that has to follow a modifier pressed or let go alone.
+ * Every event the window hears goes through [heard]; the window losing the keyboard goes
+ * through [follow], because a key let go in another window is never heard here.
+ *
+ * Snapshot state, so what reads it recomposes when a modifier changes.
+ */
+internal class WindowModifiers {
+    private val held = HeldModifiers()
+    private var focused = true
+
+    /** The modifiers held now. */
+    var value: PointerKeyboardModifiers by mutableStateOf(PointerKeyboardModifiers())
+        private set
+
+    /** Takes what [event] says about the modifier keys. Events that carry none change nothing. */
+    fun heard(event: WindowEvent) {
+        val before = held.bits
+        if (held.heard(event) != before) value = keyboardModifiersOf(held.bits)
+    }
+
+    /**
+     * Follows whether the window has the keyboard. Losing it lets go of every modifier; the
+     * window may call this every turn, as only the change from focused to not does anything.
+     */
+    fun follow(focused: Boolean) {
+        if (this.focused && !focused) clear()
+        this.focused = focused
+    }
+
+    /** Nothing held. */
+    fun clear() {
+        held.clear()
+        if (value != NONE) value = NONE
+    }
+
+    private companion object {
+        val NONE = PointerKeyboardModifiers()
+    }
+}
 
 internal fun pointerButtonsOf(mask: Int): PointerButtons = PointerButtons(
     isPrimaryPressed = mask and 1 != 0,

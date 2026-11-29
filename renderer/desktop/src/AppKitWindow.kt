@@ -212,6 +212,8 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
     // Host and was told nothing had been initialised.
     val work = FrameDispatcher()
     val windowFocused = androidx.compose.runtime.mutableStateOf(true)
+    // The modifier keys held, which the scene's WindowInfo reports.
+    val modifiers = WindowModifiers()
     // macOS has no system text size of its own, so the font scale stays 1. The display scale
     // is followed: a window moved between a 1x and a 2x screen changes it without resizing.
     val backingScale = WindowBackingScale(measured.scale, WindowTextScale(1f))
@@ -219,7 +221,14 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
         density = backingScale.density(),
         size = size,
         coroutineContext = work,
-        platformContext = NativePlatformContext({ size }, textInput, semantics, ::setPointerShape, { windowFocused.value }),
+        platformContext = NativePlatformContext(
+            { size },
+            textInput,
+            semantics,
+            ::setPointerShape,
+            { windowFocused.value },
+            keyboardModifiers = { modifiers.value },
+        ),
     )
     WindowStartReport.sceneCreated(size.width, size.height, measured.scale)
     // The application's own tree, drawn by the same interpreter every window uses.
@@ -299,6 +308,8 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
             windowFocused.value = nowFocused
             heard = true
         }
+        // A modifier let go while another window had the keyboard is never heard here.
+        modifiers.follow(nowFocused)
         // The backing scale, read each frame because a move to another screen changes it
         // whether or not anything else about the window does. A cheap read of the window.
         fun followScale(): Boolean {
@@ -312,6 +323,7 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
         if (followScale()) heard = true
         val events = drainWindowEvents()
         for (event in synthetic?.due(System.nanoTime(), size) ?: emptyList()) {
+            modifiers.heard(event)
             scene.receive(event)
             textInput.receive(event, macos = true)
             LatencyTrace.mark("synthetic ${event.kind} sent")
@@ -345,6 +357,7 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
             if (LatencyTrace.enabled && event.kind != WindowEvent.POINTER_MOVE) {
                 LatencyTrace.mark("window heard ${event.kind}")
             }
+            modifiers.heard(event)
             scene.receive(event)
             textInput.receive(event, macos = true)
             heard = true

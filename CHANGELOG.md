@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### A modifier key held on its own reaches the window's `keyboardModifiers`
+
+The renderer's desktop windows now report the modifier keys held in `LocalWindowInfo.current.keyboardModifiers` as soon as one goes down or up, with no pointer move after it and no focused field, and let go of all of them when the window loses the keyboard. Before, the window said nothing about a modifier until the pointer next moved, so a code editor could not see Alt held while the pointer rested. The Windows window now hands over its keys in the numbering the macOS and X11 windows use, with Shift, Ctrl, Alt and Win reported by side: a right Shift reaches the Host as the right Shift (HID `0xE5`), where Windows used to report the left one for both. This comes with the Compose fork's window change that sends a modifier pressed alone and the Windows key numbering (fork #338, #340; [#1089](https://github.com/DarkPyonix/compose-rust/issues/1089)).
+
 ### Compose fork moved to 1.11.1-ext.6
 
 The renderer now builds with the Compose fork's `1.11.1-ext.6` (tag `v1.11.1-ext.6`) for Compose, the window modules and skiko-awt alike. On Windows a toast's answer (a press on it, or the permission) now asks for the frame that delivers it through a callback the renderer registers with the fork, instead of the fork calling a compose-rust symbol by name; nothing changes for an application. The fork's other window changes since ext.5 (the CSS cursor keywords, the caption strip height by title bar mode, UI Automation patterns, native views on Windows and Linux, the GDI route as the Windows default) reach applications as the renderer adopts them.
