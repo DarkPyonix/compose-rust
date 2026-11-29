@@ -162,6 +162,14 @@ impl NodeWriter {
         self.size_tokens.get(&node_id).copied()
     }
 
+    /// Every observed node and the application's name for it, as `(node_id, token)`.
+    pub(crate) fn observed_nodes(&self) -> Vec<(u32, u32)> {
+        self.size_tokens
+            .iter()
+            .map(|(&node_id, &token)| (node_id, token))
+            .collect()
+    }
+
     /// Whether `node_id` is a `Window` node.
     pub(crate) fn is_window(&self, node_id: u32) -> bool {
         self.windows.contains(&node_id)

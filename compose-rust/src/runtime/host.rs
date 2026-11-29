@@ -89,6 +89,18 @@ impl Recomposer {
             .size_token(node_id)
     }
 
+    /// Every node the composition asked to have measured, with the application's name
+    /// for it, as `(node_id, token)`: the other direction of [`Recomposer::size_token`].
+    ///
+    /// A runtime that wraps this one and writes a tree of its own under a composable's
+    /// node finds that node here, by the token the composable gave
+    /// `Modifier.observe_size`. The composition writes no children under a node it emitted
+    /// without children of its own, so what another writer inserts there stays until the
+    /// composition removes the node, which takes them with it.
+    pub fn observed_nodes(&self) -> Vec<(u32, u32)> {
+        self.composition.composer.borrow().writer.observed_nodes()
+    }
+
     /// Composes the whole tree. Called once, on a fresh runtime.
     pub fn rebuild(&mut self) {
         let _composition = self.composition.enter();
