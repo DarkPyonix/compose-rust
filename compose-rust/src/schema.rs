@@ -913,11 +913,17 @@ define_wire_enum!(COLOR_ROLE_SCHEMA, ColorRole {
     DiffRemovedContainer = 43,
     DiffAddedEmphasis = 44,
     DiffRemovedEmphasis = 45,
+    // The background of the range the pointer rests on in a code editor, the one role that
+    // is translucent: the text and the selection under it have to show through, so it is
+    // laid over them rather than painted beneath. Each system answers it from its own
+    // editor's hover highlight, the role Code-OSS calls `editor.hoverHighlightBackground`.
+    // A `RangeBackground` decoration takes it as well as the diff roles.
+    HoverHighlight = 46,
 });
 
 /// How many colour roles there are, which is how many rows every token table has and how
 /// many slots a palette carries per scheme.
-pub const COLOR_ROLE_COUNT: usize = 45;
+pub const COLOR_ROLE_COUNT: usize = 46;
 
 // The nine-rung type ladder every supported design system maps onto.
 //

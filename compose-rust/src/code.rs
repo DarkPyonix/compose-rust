@@ -464,7 +464,9 @@ impl Decoration {
     }
 
     /// A tint over the characters of `range`, stronger than a line background in the same
-    /// role, for the part of a changed line that changed.
+    /// role, for the part of a changed line that changed. In `HoverHighlight` it is the
+    /// range the pointer rests on, drawn in the design system's translucent highlight so
+    /// the text and the selection show through.
     pub fn range_background(version: u32, range: CodeRange, color: ColorRole) -> Self {
         Self {
             version,
