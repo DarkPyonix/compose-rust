@@ -770,7 +770,7 @@ class ProtocolVectorsTest {
         val props = mutations.filterIsInstance<Mutation.SetProp>().filter { it.nodeId == 24 }
         // The text and its five runs come first, so the runs the table names are runs it has.
         assertEquals(
-            listOf(PropertyKind.Text, PropertyKind.Spans, PropertyKind.SpanFontFeatures),
+            listOf(PropertyKind.Text, PropertyKind.Spans, PropertyKind.SpanFontFeatures, PropertyKind.SpanMetrics),
             props.map { it.property },
         )
         val bytes = (props.single { it.property == PropertyKind.SpanFontFeatures }.value as PropertyValue.Bytes).value
@@ -935,6 +935,7 @@ class ProtocolVectorsTest {
                 ProtocolModifier.MinTouchTarget(44f),
                 ProtocolModifier.CornerCurve(0.6f),
                 ProtocolModifier.Backdrop(20f, 1.8f, Paint.Literal(0x66FFFFFF)),
+                ProtocolModifier.Mask(brush = 9, flags = 515, sizeWidth = 64f, sizeHeight = 32f, posX = 4f, posY = 2f),
             ),
             modifiers,
         )
