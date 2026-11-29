@@ -460,3 +460,24 @@ fn fr53_every_host_answered_callback_keeps_its_context() {
     WRITE.with_borrow_mut(|slot| *slot = None);
     testing::reset(None, Backend::Renderer);
 }
+
+/// A runtime dropped at thread exit clears its hook from a thread-local's `Drop`, after this
+/// thread's other storage may already be gone. That must not panic.
+#[test]
+fn fr53_clearing_the_hook_at_thread_exit_does_not_panic() {
+    struct ClearsOnDrop;
+    impl Drop for ClearsOnDrop {
+        fn drop(&mut self) {
+            compose_rust::runtime::clear_callback_context();
+        }
+    }
+    thread_local! {
+        static GUARD: ClearsOnDrop = const { ClearsOnDrop };
+    }
+    std::thread::spawn(|| {
+        compose_rust::runtime::set_callback_context(|| None);
+        GUARD.with(|_| {});
+    })
+    .join()
+    .expect("clearing the hook while the thread exits does not panic");
+}
