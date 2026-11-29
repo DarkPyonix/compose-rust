@@ -111,7 +111,7 @@ internal fun HostCodeEditor(
                     )
                 }
             },
-            onHover = { decoration, position, rest ->
+            onHover = { decoration, position, rest, modifiers, pointer ->
                 val handler = node.handler(PropertyKind.OnHover)
                 if (handler != null) {
                     currentDispatcher.dispatch(
@@ -122,6 +122,9 @@ internal fun HostCodeEditor(
                             position.line,
                             position.column,
                             if (rest) HoverPhase.Rest else HoverPhase.Leave,
+                            modifiers,
+                            pointer.x,
+                            pointer.y,
                         ),
                     )
                 }

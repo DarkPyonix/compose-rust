@@ -20,7 +20,7 @@ const EVENTS: &[u8] = include_bytes!("vectors/events.bin");
 
 /// Where the leave sits in the event vector: after the back request, the last record
 /// before it.
-const LEFT_AT: usize = 2082;
+const LEFT_AT: usize = 2098;
 const LEFT_LEN: usize = 16;
 
 fn start(content: impl Fn() + Send + Sync + 'static) -> (ComposeHost, Tree) {

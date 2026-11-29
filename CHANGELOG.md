@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### A code editor's hover carries the keys held and where the pointer is
+
+`CodeHover` now has `modifiers`, the keys held as a `Modifiers` (shift, ctrl, alt, meta, in the same bits a key event carries), and `pointer`, where the pointer is in the window in dp, on both a rest and a departure. A change in the held keys while the pointer rests sends the rest again with the new keys, so letting go of Alt without moving is heard. `KeyEvent::modifiers()` and `PointerEvent::modifiers()` give the same `Modifiers` type. The `CodeHovered` record grows from 36 to 52 bytes, and the schema hash moves. Code that builds a `CodeHover` itself fills the two new fields, or takes one from an event with `CodeHover::from_payload` (FR-38, [#1089](https://github.com/DarkPyonix/compose-rust/issues/1089), [#1091](https://github.com/DarkPyonix/compose-rust/issues/1091)).
+
 ### A drop target hears files leave it
 
 `FileDropTarget` takes `on_files_left`, which runs once when files that entered it leave without being dropped there: they move onto another node or empty space, leave the window, or the drag is cancelled. A drop on the target runs `on_files_dropped` and not `on_files_left`, so every `on_files_entered` is followed by exactly one of the two, and a screen that lights up on entry can always go dark again. The schema hash moves (event `FilesLeft` 72, handler property `OnFilesLeft` 230) (FR-27, [#1119](https://github.com/DarkPyonix/compose-rust/issues/1119)).

@@ -155,7 +155,8 @@ pub enum EventPayloadType {
     /// was written against, the version the document had reached, and the range as sent.
     CodeEditRejected,
     /// A pointer resting on, or leaving, a place in a code editor: the decoration under it,
-    /// where it is, and which of the two it was.
+    /// where it is, which of the two it was, the modifier keys held, and the pointer's
+    /// place in the window in dp. A fixed 52-byte record.
     CodeHover,
     /// The save shortcut, with the version of the document it was pressed on.
     CodeSave,
@@ -278,7 +279,11 @@ pub const SCHEMA_DESCRIPTOR: &str = concat!(
     // appending one changes the record's length, so it is part of what the hash covers.
     "overlaytokens=sheet_corner_radius,dialog_corner_radius,popup_corner_radius,sheet_elevation,popup_elevation,dialog_elevation,sheet_padding,dialog_padding,popup_padding,scrim,toast_elevation,toast_corner_radius,toast_container_light,toast_container_dark,toast_content_light,toast_content_dark,toast_border_width,toast_padding_horizontal,toast_padding_vertical,toast_font_size,toast_line_height;",
     // The fields of the message record in wire order, appended to in the same way.
-    "showmessage=handler_id,text,action,duration,vertical,horizontal,offset_dp"
+    "showmessage=handler_id,text,action,duration,vertical,horizontal,offset_dp;",
+    // The fields of a code editor's hover event in wire order, after the header. Appended to
+    // in the same way: a Renderer still writing the shorter record would otherwise be read
+    // as broken records rather than refused at the handshake.
+    "codehovered=decoration,line,column,phase,modifiers,x_dp,y_dp,reserved"
 );
 
 const fn hash_bytes(mut hash: u64, bytes: &[u8]) -> u64 {
@@ -4718,12 +4723,18 @@ pub enum EventPayload<'a> {
         end_column: u32,
     },
     /// A pointer came to rest over a place in a code editor, or left it. `decoration` is
-    /// the id of the hover anchor under it, or zero where there is none.
+    /// the id of the hover anchor under it, or zero where there is none. `modifiers` holds
+    /// the keys held, in the bits a key event carries (shift 1, ctrl 2, alt 4, meta 8); a
+    /// change in them while the pointer rests sends `Rest` again. `x_dp` and `y_dp` are
+    /// where the pointer is in the window, in dp, on both phases.
     CodeHovered {
         decoration: u64,
         line: u32,
         column: u32,
         phase: HoverPhase,
+        modifiers: u32,
+        x_dp: f32,
+        y_dp: f32,
     },
     /// The reader pressed the platform's save shortcut on a code editor.
     CodeSaveRequested {

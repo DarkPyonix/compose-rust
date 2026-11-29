@@ -606,6 +606,9 @@ const EVENT_NOTIFICATION_PERMISSION_CHANGED: u16 = 25;
 const EVENT_CODE_CHANGED: u16 = 26;
 const EVENT_CODE_EDIT_REJECTED: u16 = 27;
 const EVENT_CODE_HOVERED: u16 = 28;
+/// `CodeHovered` in full: the header, the decoration, the line, the column, the phase, the
+/// modifier bits, the pointer's x and y in the window in dp, and a reserved word.
+const CODE_HOVERED_LEN: usize = 52;
 const EVENT_CODE_SAVE_REQUESTED: u16 = 29;
 const EVENT_DECORATION_ACTIVATED: u16 = 30;
 const EVENT_ANIMATION: u16 = 31;
@@ -944,7 +947,7 @@ pub fn decode_event(bytes: &[u8]) -> Result<HostEvent<'_>, ProtocolError> {
                 end_column: read_u32(bytes, 40)?,
             }
         }
-        EVENT_CODE_HOVERED if record_len == 36 => {
+        EVENT_CODE_HOVERED if record_len == CODE_HOVERED_LEN => {
             let raw_phase = read_u32(bytes, 32)?;
             let phase = u16::try_from(raw_phase)
                 .ok()
@@ -955,6 +958,9 @@ pub fn decode_event(bytes: &[u8]) -> Result<HostEvent<'_>, ProtocolError> {
                 line: read_u32(bytes, 24)?,
                 column: read_u32(bytes, 28)?,
                 phase,
+                modifiers: read_u32(bytes, 36)?,
+                x_dp: f32::from_bits(read_u32(bytes, 40)?),
+                y_dp: f32::from_bits(read_u32(bytes, 44)?),
             }
         }
         EVENT_CODE_SAVE_REQUESTED if record_len == 24 => {
@@ -1710,12 +1716,20 @@ pub fn encode_event(event: &HostEvent<'_>, output: &mut Vec<u8>) -> Result<(), P
             line,
             column,
             phase,
+            modifiers,
+            x_dp,
+            y_dp,
         } => {
-            put_event_header(output, EVENT_CODE_HOVERED, 36, event);
+            put_event_header(output, EVENT_CODE_HOVERED, CODE_HOVERED_LEN as u16, event);
             output.extend_from_slice(&decoration.to_le_bytes());
             output.extend_from_slice(&line.to_le_bytes());
             output.extend_from_slice(&column.to_le_bytes());
             output.extend_from_slice(&u32::from(u16::from(phase)).to_le_bytes());
+            output.extend_from_slice(&modifiers.to_le_bytes());
+            output.extend_from_slice(&x_dp.to_bits().to_le_bytes());
+            output.extend_from_slice(&y_dp.to_bits().to_le_bytes());
+            // The reserved word that keeps the record a multiple of eight.
+            output.extend_from_slice(&0_u32.to_le_bytes());
             return Ok(());
         }
         crate::schema::EventPayload::CodeSaveRequested { version } => {
