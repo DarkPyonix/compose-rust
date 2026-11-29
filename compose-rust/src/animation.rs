@@ -15,6 +15,7 @@
 use crate::protocol::Mutation;
 use crate::schema::{
     AnimatedProperty, Animation, AnimationControl, AnimationEventKind, ReducedMotion,
+    TransformFunction,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -666,4 +667,505 @@ pub(crate) fn read_animated(bytes: &[u8]) -> Option<(Vec<u32>, AnimationSpec)> {
             timing,
         },
     ))
+}
+
+/// How many times a [`KeyframeAnimation`] plays.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Repeat {
+    /// Until the modifier is taken away or the node leaves the tree. CSS `infinite`, and
+    /// Compose's `infiniteRepeatable`.
+    Forever,
+    /// This many iterations. A fraction stops partway through the last one, as CSS
+    /// `animation-iteration-count: 2.5` does.
+    Times(f32),
+}
+
+/// One keyframe: where in an iteration it stands, from 0 to 1, the value the node shows
+/// there, and, if it has its own, how the segment from it to the next keyframe is timed.
+///
+/// A pair `(offset, value)` converts into one with no timing of its own, which then follows
+/// [`KeyframeAnimation::timing`]. [`KeyframeAt::timed`] gives one its own curve, as Compose's
+/// `value at time using easing` does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct KeyframeAt<T> {
+    pub offset: f32,
+    pub value: T,
+    pub timing: Option<crate::schema::Timing>,
+}
+
+impl<T> KeyframeAt<T> {
+    /// A keyframe whose segment follows the animation's timing.
+    pub const fn new(offset: f32, value: T) -> Self {
+        Self {
+            offset,
+            value,
+            timing: None,
+        }
+    }
+
+    /// A keyframe whose segment to the next keyframe follows `timing`, whatever the
+    /// animation's timing is.
+    pub const fn timed(offset: f32, value: T, timing: crate::schema::Timing) -> Self {
+        Self {
+            offset,
+            value,
+            timing: Some(timing),
+        }
+    }
+}
+
+impl<T> From<(f32, T)> for KeyframeAt<T> {
+    fn from((offset, value): (f32, T)) -> Self {
+        Self::new(offset, value)
+    }
+}
+
+/// Why a list of keyframes is not an animation. `index` is the keyframe's place in the list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyframeError {
+    /// An animation needs a keyframe to start from and one to end at.
+    TooFew,
+    /// The first keyframe has to stand at offset 0.
+    FirstNotAtZero,
+    /// The last keyframe has to stand at offset 1.
+    LastNotAtOne,
+    /// Offsets never go back: each keyframe stands at or after the one before it.
+    Decreasing { index: usize },
+    /// An offset or a value that is NaN or infinite.
+    NotFinite { index: usize },
+    /// A registered brush cannot be mixed with another paint, only a colour can.
+    NotAColour { index: usize },
+}
+
+impl std::fmt::Display for KeyframeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TooFew => write!(f, "a keyframe animation needs at least two keyframes"),
+            Self::FirstNotAtZero => write!(f, "the first keyframe has to stand at offset 0"),
+            Self::LastNotAtOne => write!(f, "the last keyframe has to stand at offset 1"),
+            Self::Decreasing { index } => write!(
+                f,
+                "keyframe {index} stands before the keyframe ahead of it; offsets never go back"
+            ),
+            Self::NotFinite { index } => {
+                write!(
+                    f,
+                    "keyframe {index} has an offset or a value that is not finite"
+                )
+            }
+            Self::NotAColour { index } => write!(
+                f,
+                "keyframe {index} is a registered brush, and only a colour can be mixed with \
+                 another paint"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for KeyframeError {}
+
+/// An animation through a list of keyframes that repeats, played by the Renderer on its own
+/// frame clock: Compose's `rememberInfiniteTransition` with an `infiniteRepeatable`
+/// `keyframes` spec, and CSS's `@keyframes` with `animation: name 2.4s infinite`.
+///
+/// Given to a node with `Modifier.keyframes`. The node sends one `StartAnimation` when it is
+/// first composed with it, and again only when the value changes, which plays it from the
+/// start. Nothing crosses the boundary while it plays, and nothing is composed again.
+///
+/// ```ignore
+/// let breathe = KeyframeAnimation::scale([(0.0, 1.0), (0.5, 1.05), (1.0, 1.0)])
+///     .expect("the offsets start at 0, end at 1 and never go back")
+///     .duration_ms(2400.0);
+/// Box!(modifier = Modifier.size(40.0, 40.0).keyframes(breathe), {});
+/// ```
+///
+/// It plays for [`Repeat::Forever`] in [`PlaybackDirection::Normal`] unless told otherwise,
+/// and each segment is [`Timing::Linear`], as Compose's `keyframes` are, unless
+/// [`timing`](Self::timing) or the keyframe itself says otherwise. A duration that is not
+/// given is 300 ms, Compose's default for `keyframes`.
+///
+/// [`PlaybackDirection::Normal`]: crate::schema::PlaybackDirection::Normal
+/// [`Timing::Linear`]: crate::schema::Timing::Linear
+#[derive(Clone, Debug, PartialEq)]
+pub struct KeyframeAnimation {
+    property: AnimatedProperty,
+    /// Offset, the keyframe's own timing if it has one, and the value.
+    keyframes: Vec<(
+        f32,
+        Option<crate::schema::Timing>,
+        crate::schema::KeyframeValue,
+    )>,
+    duration_ms: f32,
+    delay_ms: f32,
+    iterations: f32,
+    direction: crate::schema::PlaybackDirection,
+    timing: crate::schema::Timing,
+    origin: (f32, f32),
+}
+
+impl KeyframeAnimation {
+    /// An opacity, from 0 to 1, faded with everything in the node as one group.
+    pub fn alpha<K: Into<KeyframeAt<f32>>>(
+        keyframes: impl IntoIterator<Item = K>,
+    ) -> Result<Self, KeyframeError> {
+        Self::build(
+            AnimatedProperty::Alpha,
+            keyframes,
+            |alpha: f32, index: usize| {
+                finite(&[alpha], index).map(|()| crate::schema::KeyframeValue::Alpha(alpha))
+            },
+        )
+    }
+
+    /// A scale, the same in both directions, about [`origin`](Self::origin). 1 is the
+    /// node's own size.
+    pub fn scale<K: Into<KeyframeAt<f32>>>(
+        keyframes: impl IntoIterator<Item = K>,
+    ) -> Result<Self, KeyframeError> {
+        Self::build(
+            AnimatedProperty::Transform,
+            keyframes,
+            |scale: f32, index: usize| {
+                finite(&[scale], index)
+                    .map(|()| transform_value(vec![TransformFunction::scale(scale, scale)]))
+            },
+        )
+    }
+
+    /// A rotation in degrees, clockwise, about [`origin`](Self::origin). Not folded into one
+    /// turn, so 0 to 720 is two turns.
+    pub fn rotation<K: Into<KeyframeAt<f32>>>(
+        keyframes: impl IntoIterator<Item = K>,
+    ) -> Result<Self, KeyframeError> {
+        Self::build(
+            AnimatedProperty::Transform,
+            keyframes,
+            |degrees: f32, index: usize| {
+                finite(&[degrees], index)
+                    .map(|()| transform_value(vec![TransformFunction::rotate(degrees)]))
+            },
+        )
+    }
+
+    /// A translation `(x, y)` in dp, drawn without moving the layout.
+    pub fn translation<K: Into<KeyframeAt<(f32, f32)>>>(
+        keyframes: impl IntoIterator<Item = K>,
+    ) -> Result<Self, KeyframeError> {
+        Self::build(
+            AnimatedProperty::Transform,
+            keyframes,
+            |(x, y): (f32, f32), index: usize| {
+                finite(&[x, y], index)
+                    .map(|()| transform_value(vec![TransformFunction::translate(x, y)]))
+            },
+        )
+    }
+
+    /// A whole graphics layer per keyframe: its rotation, scale and translation, applied in
+    /// the order a Compose layer applies them, about [`origin`](Self::origin). The layer's
+    /// own `transform_origin` and `alpha` are not part of it; an opacity is a keyframe
+    /// animation of its own, made with [`alpha`](Self::alpha).
+    pub fn transform<K: Into<KeyframeAt<GraphicsLayer>>>(
+        keyframes: impl IntoIterator<Item = K>,
+    ) -> Result<Self, KeyframeError> {
+        Self::build(
+            AnimatedProperty::Transform,
+            keyframes,
+            |layer: GraphicsLayer, index: usize| {
+                finite(
+                    &[
+                        layer.rotation_z,
+                        layer.scale_x,
+                        layer.scale_y,
+                        layer.translation_x,
+                        layer.translation_y,
+                    ],
+                    index,
+                )
+                .map(|()| {
+                    transform_value(vec![
+                        TransformFunction::translate(layer.translation_x, layer.translation_y),
+                        TransformFunction::rotate(layer.rotation_z),
+                        TransformFunction::scale(layer.scale_x, layer.scale_y),
+                    ])
+                })
+            },
+        )
+    }
+
+    /// A background colour. A colour role is resolved against the theme every frame, so it
+    /// follows a change of theme while it plays. A registered brush cannot be mixed and is
+    /// refused.
+    pub fn background<K: Into<KeyframeAt<crate::schema::Paint>>>(
+        keyframes: impl IntoIterator<Item = K>,
+    ) -> Result<Self, KeyframeError> {
+        Self::build(
+            AnimatedProperty::Background,
+            keyframes,
+            |paint: crate::schema::Paint, index: usize| {
+                if matches!(paint, crate::schema::Paint::Asset(_)) {
+                    return Err(KeyframeError::NotAColour { index });
+                }
+                Ok(crate::schema::KeyframeValue::Paint(paint))
+            },
+        )
+    }
+
+    /// How long one iteration takes, in ms.
+    pub fn duration_ms(mut self, duration_ms: f32) -> Self {
+        self.duration_ms = duration_ms;
+        self
+    }
+
+    /// How long to wait before the first iteration, in ms. A negative delay starts partway
+    /// through.
+    pub fn delay_ms(mut self, delay_ms: f32) -> Self {
+        self.delay_ms = delay_ms;
+        self
+    }
+
+    /// How many times it plays. [`Repeat::Forever`] unless told otherwise.
+    pub fn repeat(mut self, repeat: Repeat) -> Self {
+        self.iterations = match repeat {
+            Repeat::Forever => f32::INFINITY,
+            Repeat::Times(times) => times,
+        };
+        self
+    }
+
+    /// Which way each iteration runs. `Alternate` runs every other one backwards, which is
+    /// how a breath goes in and out with only the way in written down.
+    pub fn direction(mut self, direction: crate::schema::PlaybackDirection) -> Self {
+        self.direction = direction;
+        self
+    }
+
+    /// How every segment is timed, except one whose keyframe has a timing of its own.
+    pub fn timing(mut self, timing: crate::schema::Timing) -> Self {
+        self.timing = timing;
+        self
+    }
+
+    /// The point a scale or a rotation turns about, as a fraction of the node's size. The
+    /// middle, `(0.5, 0.5)`, unless told otherwise. Only a transform has an origin; on an
+    /// opacity or a background it is ignored.
+    pub fn origin(mut self, x: f32, y: f32) -> Self {
+        self.origin = (x, y);
+        self
+    }
+
+    fn build<T, K: Into<KeyframeAt<T>>>(
+        property: AnimatedProperty,
+        keyframes: impl IntoIterator<Item = K>,
+        value: impl Fn(T, usize) -> Result<crate::schema::KeyframeValue, KeyframeError>,
+    ) -> Result<Self, KeyframeError> {
+        let mut out = Vec::new();
+        for (index, keyframe) in keyframes.into_iter().enumerate() {
+            let KeyframeAt {
+                offset,
+                value: raw,
+                timing,
+            } = keyframe.into();
+            if !offset.is_finite() {
+                return Err(KeyframeError::NotFinite { index });
+            }
+            if let Some((previous, _, _)) = out.last() {
+                if offset < *previous {
+                    return Err(KeyframeError::Decreasing { index });
+                }
+            }
+            out.push((offset, timing, value(raw, index)?));
+        }
+        if out.len() < 2 {
+            return Err(KeyframeError::TooFew);
+        }
+        if out[0].0 != 0.0 {
+            return Err(KeyframeError::FirstNotAtZero);
+        }
+        if out[out.len() - 1].0 != 1.0 {
+            return Err(KeyframeError::LastNotAtOne);
+        }
+        Ok(Self {
+            property,
+            keyframes: out,
+            duration_ms: 300.0,
+            delay_ms: 0.0,
+            iterations: f32::INFINITY,
+            direction: crate::schema::PlaybackDirection::Normal,
+            timing: crate::schema::Timing::Linear,
+            origin: (0.5, 0.5),
+        })
+    }
+
+    /// The record that plays this animation on `node_id` under `slot`.
+    pub(crate) fn record(&self, node_id: u32, animation_id: u32, slot: u8) -> Animation<'static> {
+        use crate::schema::{AnimationEvents, ColorInterpolation, FillMode, Keyframe, PlayState};
+        let transform = self.property == AnimatedProperty::Transform;
+        Animation {
+            node_id,
+            animation_id,
+            property: self.property,
+            slot,
+            direction: self.direction,
+            fill: FillMode::None,
+            play_state: PlayState::Running,
+            interpolation: (self.property == AnimatedProperty::Background)
+                .then_some(ColorInterpolation::SrgbPremultiplied),
+            start_time_nanos: 0,
+            delay_ms: self.delay_ms,
+            duration_ms: self.duration_ms,
+            iterations: self.iterations,
+            origin_x: if transform { self.origin.0 } else { 0.0 },
+            origin_y: if transform { self.origin.1 } else { 0.0 },
+            events: AnimationEvents::NONE,
+            keyframes: std::borrow::Cow::Owned(
+                self.keyframes
+                    .iter()
+                    .map(|(offset, timing, value)| Keyframe {
+                        offset: *offset,
+                        timing: timing.unwrap_or(self.timing),
+                        from_presented: false,
+                        value: value.clone(),
+                    })
+                    .collect(),
+            ),
+        }
+    }
+
+    /// The node's underlying value for this animation: its first keyframe's, as a Modifier.
+    /// The Renderer plays an animation only over an underlying value of the same kind, and
+    /// it is what shows while reduced motion keeps the animation from starting.
+    pub(crate) fn first_value(&self) -> crate::schema::Modifier {
+        use crate::schema::{KeyframeValue, Modifier, TransformFunctionKind};
+        match &self.keyframes[0].2 {
+            KeyframeValue::Alpha(alpha) => Modifier::Alpha(*alpha),
+            KeyframeValue::Paint(paint) => Modifier::Background(*paint),
+            KeyframeValue::Transform(functions) => {
+                // The functions one after another, left to right, as CSS multiplies a
+                // transform list: [a c e; b d f].
+                let mut m = [1.0_f32, 0.0, 0.0, 1.0, 0.0, 0.0];
+                for function in functions.iter() {
+                    let [x, y, ..] = function.values;
+                    let next = match function.kind {
+                        TransformFunctionKind::Translate => [1.0, 0.0, 0.0, 1.0, x, y],
+                        TransformFunctionKind::Rotate => {
+                            let (sin, cos) = x.to_radians().sin_cos();
+                            [cos, sin, -sin, cos, 0.0, 0.0]
+                        }
+                        TransformFunctionKind::Scale => [x, 0.0, 0.0, y, 0.0, 0.0],
+                        TransformFunctionKind::Skew => [
+                            1.0,
+                            y.to_radians().tan(),
+                            x.to_radians().tan(),
+                            1.0,
+                            0.0,
+                            0.0,
+                        ],
+                        TransformFunctionKind::Matrix => function.values,
+                    };
+                    m = [
+                        m[0] * next[0] + m[2] * next[1],
+                        m[1] * next[0] + m[3] * next[1],
+                        m[0] * next[2] + m[2] * next[3],
+                        m[1] * next[2] + m[3] * next[3],
+                        m[0] * next[4] + m[2] * next[5] + m[4],
+                        m[1] * next[4] + m[3] * next[5] + m[5],
+                    ];
+                }
+                let [a, b, c, d, e, f] = m;
+                Modifier::Transform {
+                    a,
+                    b,
+                    c,
+                    d,
+                    e,
+                    f,
+                    origin_x: self.origin.0,
+                    origin_y: self.origin.1,
+                }
+            }
+            KeyframeValue::Matrix3D(m) => Modifier::Transform3D {
+                m: *m,
+                origin_x: self.origin.0,
+                origin_y: self.origin.1,
+                backface_hidden: false,
+            },
+        }
+    }
+}
+
+fn transform_value(functions: Vec<TransformFunction>) -> crate::schema::KeyframeValue {
+    crate::schema::KeyframeValue::Transform(std::borrow::Cow::Owned(functions))
+}
+
+fn finite(values: &[f32], index: usize) -> Result<(), KeyframeError> {
+    if values.iter().all(|value| value.is_finite()) {
+        Ok(())
+    } else {
+        Err(KeyframeError::NotFinite { index })
+    }
+}
+
+/// How a node's keyframe animations travel as one widget attribute, which carries scalars
+/// and bytes only: each one's record, with no node, name or slot yet, as a batch of its own
+/// behind its length. Read back by [`read_keyframes`].
+pub(crate) fn keyframes_bytes(animations: &[KeyframeAnimation]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut encoder = crate::protocol::BatchEncoder::with_capacity(256, 0, 0);
+    for animation in animations {
+        encoder.clear();
+        let record = Mutation::StartAnimation(animation.record(0, 0, 0));
+        if encoder.encode(&record).is_err() {
+            continue;
+        }
+        if let Ok(bytes) = encoder.finish() {
+            out.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+            out.extend_from_slice(bytes);
+        }
+    }
+    out
+}
+
+/// The records [`keyframes_bytes`] wrote, in order. One the Renderer would refuse, such as
+/// a duration that is negative or a count of iterations that is not a number, is left out
+/// here rather than sent and turned into a protocol error.
+pub(crate) fn read_keyframes(bytes: &[u8]) -> Vec<Animation<'static>> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while let Some(len) = bytes
+        .get(at..at + 4)
+        .and_then(|word| <[u8; 4]>::try_from(word).ok())
+        .map(|word| u32::from_le_bytes(word) as usize)
+    {
+        at += 4;
+        let Some(batch) = bytes.get(at..at + len) else {
+            break;
+        };
+        at += len;
+        if let Ok(mutations) = crate::protocol::decode_batch(batch) {
+            for mutation in mutations {
+                if let Mutation::StartAnimation(animation) = mutation {
+                    out.push(Animation {
+                        node_id: animation.node_id,
+                        animation_id: animation.animation_id,
+                        property: animation.property,
+                        slot: animation.slot,
+                        direction: animation.direction,
+                        fill: animation.fill,
+                        play_state: animation.play_state,
+                        interpolation: animation.interpolation,
+                        start_time_nanos: animation.start_time_nanos,
+                        delay_ms: animation.delay_ms,
+                        duration_ms: animation.duration_ms,
+                        iterations: animation.iterations,
+                        origin_x: animation.origin_x,
+                        origin_y: animation.origin_y,
+                        events: animation.events,
+                        keyframes: std::borrow::Cow::Owned(animation.keyframes.into_owned()),
+                    });
+                }
+            }
+        }
+    }
+    out
 }

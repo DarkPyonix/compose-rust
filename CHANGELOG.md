@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### `Modifier.keyframes` plays a repeating keyframe animation
+
+`Modifier.keyframes(KeyframeAnimation)` plays a list of keyframes over and over on the Renderer's frame clock, as Compose's `rememberInfiniteTransition` and CSS's `@keyframes` with `animation: ... infinite` do: a breathing icon, a blinking cursor, a waving hand. `KeyframeAnimation::alpha`, `scale`, `rotation`, `translation`, `transform` (a `GraphicsLayer` per keyframe) and `background` take `(offset, value)` pairs, and refuse with a `KeyframeError` offsets that do not start at 0, end at 1 and keep going forward. `.duration_ms`, `.delay_ms`, `.repeat(Repeat::Forever | Repeat::Times(n))`, `.direction`, `.timing` and `.origin` time it, and `KeyframeAt::timed` gives one keyframe a curve of its own. The node sends one `StartAnimation` when it is first composed with it and again only when the value changes; nothing is sent or composed while it plays, and taking the modifier away or the node leaving the tree sends one cancel. A node can carry several, each in a slot of its own. While the platform asks for reduced motion, read with the new `use_reduced_motion()`, nothing plays and the node shows the first keyframe's value. No wire or schema change (FR-41.4).
+
 ### Compose fork moved to 1.11.1-ext.6
 
 The renderer now builds with the Compose fork's `1.11.1-ext.6` (tag `v1.11.1-ext.6`) for Compose, the window modules and skiko-awt alike. On Windows a toast's answer (a press on it, or the permission) now asks for the frame that delivers it through a callback the renderer registers with the fork, instead of the fork calling a compose-rust symbol by name; nothing changes for an application. The fork's other window changes since ext.5 (the CSS cursor keywords, the caption strip height by title bar mode, UI Automation patterns, native views on Windows and Linux, the GDI route as the Windows default) reach applications as the renderer adopts them.

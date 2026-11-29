@@ -41,12 +41,13 @@ impl Recomposer {
     /// A runtime for `content`, composed by [`Recomposer::rebuild`].
     pub fn new(content: impl Fn() + 'static) -> Self {
         let composition = Composition::new();
-        let (window, design, permission) = {
+        let (window, design, permission, reduced_motion) = {
             let composer = composition.composer.borrow();
             (
                 composer.ambient.window,
                 composer.ambient.design,
                 composer.ambient.permission,
+                composer.ambient.reduced_motion,
             )
         };
         // The values themselves stay in the modules the Host publishes them to. A state
@@ -61,6 +62,9 @@ impl Recomposer {
             }))),
             Box::new(crate::notification::subscribe_permission(Arc::new(
                 move || permission.set(crate::notification::notification_permission()),
+            ))),
+            Box::new(crate::animation::subscribe_reduced_motion(Arc::new(
+                move || reduced_motion.set(crate::animation::reduced_motion()),
             ))),
         ];
         Self {

@@ -76,6 +76,15 @@ pub enum AttrValue<'a> {
     Bytes(&'a [u8]),
 }
 
+/// One keyframe animation a node plays, as the writer started it.
+struct KeyframesPlaying {
+    slot: u8,
+    animation_id: u32,
+    /// The record as the front end wrote it, with no node, name or slot, to tell a value
+    /// that changed from the same one sent again.
+    template: crate::schema::Animation<'static>,
+}
+
 /// The Host's half of the node table, and the batch the current call is writing.
 pub struct NodeWriter {
     /// The batch the records go into: the one the Host writes its own records into too.
@@ -114,6 +123,8 @@ pub struct NodeWriter {
     /// `animated_alpha`, `animated_background` and `animated_offset`. The first value is
     /// where the node starts; every later one is a change to animate.
     animated: HashMap<u32, u8>,
+    /// The keyframe animations each node plays, as they were last started.
+    keyframes: HashMap<u32, Vec<KeyframesPlaying>>,
     /// The name the next animation this writer starts is given. Never 0.
     next_animation_id: u32,
     /// The `Window` nodes. Empty in a single-window application.
@@ -145,6 +156,7 @@ impl NodeWriter {
             size_tokens: HashMap::new(),
             // Empty until a screen animates something, for the same reason.
             animated: HashMap::new(),
+            keyframes: HashMap::new(),
             next_animation_id: 1,
             windows: HashSet::new(),
             forgotten_windows: Vec::new(),
@@ -249,6 +261,10 @@ impl NodeWriter {
         }
         if name == "background_brushes" {
             self.set_background_brushes(node_id, value);
+            return;
+        }
+        if name == "keyframes" {
+            self.set_keyframes(node_id, value);
             return;
         }
         if let Some(slot) = self.modifier_for(node_id, name, value) {
@@ -378,6 +394,111 @@ impl NodeWriter {
                 modifier,
             });
         }
+    }
+
+    /// Starts and cancels a node's keyframe animations so that what plays is what the
+    /// `keyframes` attribute holds.
+    ///
+    /// Each animation takes the next slot of its property, from 1 up, so that two of the same
+    /// kind both play and a transition, which plays in slot 0, does not replace one. One
+    /// whose slot holds the same animation as before keeps playing and costs nothing; one
+    /// that is new or different is started, which replaces whatever played in its slot; and
+    /// a slot nothing holds any more is cancelled.
+    ///
+    /// The front end gives the node its underlying value of each kind (an `Alpha`, a
+    /// `Background` or a `Transform`), because the Renderer plays an animation only over one.
+    fn set_keyframes(&mut self, node_id: u32, value: &AttrValue<'_>) {
+        use crate::schema::AnimationControl;
+        let templates = match value {
+            AttrValue::Bytes(bytes) => crate::animation::read_keyframes(bytes),
+            _ => Vec::new(),
+        };
+        if templates.is_empty() && !self.keyframes.contains_key(&node_id) {
+            return;
+        }
+        let previous = self.keyframes.remove(&node_id).unwrap_or_default();
+        // Slots taken so far, by property tag.
+        let mut taken = [0_u8; 8];
+        let mut playing = Vec::with_capacity(templates.len());
+        for template in templates {
+            let Some(count) = taken.get_mut(template.property as usize) else {
+                continue;
+            };
+            let Some(slot) = count.checked_add(1) else {
+                continue;
+            };
+            *count = slot;
+            let same = previous.iter().find(|entry| {
+                entry.template.property == template.property
+                    && entry.slot == slot
+                    && entry.template == template
+            });
+            let animation_id = match same {
+                Some(entry) => entry.animation_id,
+                None => {
+                    let animation_id = self.allocate_animation_id();
+                    let mut record = template.clone();
+                    record.node_id = node_id;
+                    record.animation_id = animation_id;
+                    record.slot = slot;
+                    self.write(Mutation::StartAnimation(record));
+                    animation_id
+                }
+            };
+            playing.push(KeyframesPlaying {
+                slot,
+                animation_id,
+                template,
+            });
+        }
+        for entry in &previous {
+            let property = entry.template.property;
+            if !playing
+                .iter()
+                .any(|now| now.template.property == property && now.slot == entry.slot)
+            {
+                self.write(Mutation::ControlAnimation {
+                    node_id,
+                    animation_id: entry.animation_id,
+                    property,
+                    slot: entry.slot,
+                    op: AnimationControl::Cancel,
+                    at_time_nanos: 0,
+                });
+            }
+        }
+        if !playing.is_empty() {
+            self.keyframes.insert(node_id, playing);
+        }
+    }
+
+    /// Cancels the keyframe animations of a node that is leaving the tree, and of every
+    /// node under it.
+    fn cancel_keyframes_under(&mut self, node_id: u32) {
+        if self.keyframes.is_empty() {
+            return;
+        }
+        for entry in self.keyframes.remove(&node_id).unwrap_or_default() {
+            self.write(Mutation::ControlAnimation {
+                node_id,
+                animation_id: entry.animation_id,
+                property: entry.template.property,
+                slot: entry.slot,
+                op: crate::schema::AnimationControl::Cancel,
+                at_time_nanos: 0,
+            });
+        }
+        let children = self.children.get(&node_id).cloned().unwrap_or_default();
+        for child in children {
+            self.cancel_keyframes_under(child);
+        }
+    }
+
+    /// The name of the next animation this writer starts. Never 0.
+    fn allocate_animation_id(&mut self) -> u32 {
+        let animation_id = self.next_animation_id;
+        self.next_animation_id = self.next_animation_id.wrapping_add(1).max(1);
+        animation_id
     }
 
     /// Writes the handler id of an event listener under the property the Renderer fires
@@ -1022,8 +1143,7 @@ impl NodeWriter {
                 let first = *seen & bit == 0;
                 *seen |= bit;
                 if !first {
-                    let animation_id = self.next_animation_id;
-                    self.next_animation_id = self.next_animation_id.wrapping_add(1).max(1);
+                    let animation_id = self.allocate_animation_id();
                     self.write(Mutation::StartAnimation(crate::animation::transition(
                         node_id,
                         animation_id,
@@ -1144,6 +1264,7 @@ impl NodeWriter {
         }
         self.parents.remove(&node_id);
         self.animated.remove(&node_id);
+        self.keyframes.remove(&node_id);
         // Everything the writer keeps per node, so that a node id that is gone leaves
         // nothing behind. Ids are never reused, so a stale entry is never read again and
         // only costs memory, for as long as the process runs.
@@ -1165,6 +1286,8 @@ impl NodeWriter {
                 }
             }
         }
+        // Before the removal, while the node is still there to name.
+        self.cancel_keyframes_under(node_id);
         self.write(Mutation::Remove { node_id });
         self.forget(node_id);
     }
