@@ -4122,6 +4122,7 @@ pub(crate) struct FileDropTargetScope {
     modifier: Modifier,
     alignment: Option<Alignment>,
     on_files_entered: Option<Box<dyn FnMut()>>,
+    on_files_left: Option<Box<dyn FnMut()>>,
     on_files_dropped: Option<Box<dyn FnMut(FileDrop)>>,
     on_motion_finished: Option<Box<dyn FnMut(MotionFinished)>>,
     done: bool,
@@ -4133,6 +4134,7 @@ pub(crate) fn FileDropTarget() -> FileDropTargetScope {
         modifier: Modifier::new(),
         alignment: None,
         on_files_entered: None,
+        on_files_left: None,
         on_files_dropped: None,
         on_motion_finished: None,
         done: false,
@@ -4147,6 +4149,13 @@ impl FileDropTargetScope {
 
     pub(crate) fn on_files_entered(mut self, handler: impl FnMut() + 'static) -> Self {
         self.on_files_entered = Some(std::boxed::Box::new(handler));
+        self
+    }
+
+    /// Runs once when files that entered this target leave it without being dropped: onto
+    /// another node or empty space, out of the window, or a cancelled drag.
+    pub(crate) fn on_files_left(mut self, handler: impl FnMut() + 'static) -> Self {
+        self.on_files_left = Some(std::boxed::Box::new(handler));
         self
     }
 
@@ -4173,6 +4182,7 @@ impl FileDropTargetScope {
             with_motion(
                 vec![
                     ("onfilesentered", unit(self.on_files_entered.take())),
+                    ("onfilesleft", unit(self.on_files_left.take())),
                     ("onfilesdropped", dropped),
                 ],
                 motion,

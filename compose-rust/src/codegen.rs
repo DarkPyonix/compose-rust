@@ -5287,6 +5287,13 @@ pub fn generate_event_vector() -> Result<Vec<u8>, ProtocolError> {
                 source: crate::schema::BackSource::EdgeSwipe,
             },
         },
+        // Files that entered the drop target leaving it without a drop, to its leave
+        // handler. Last, so no older record moves.
+        HostEvent {
+            node_id: 19,
+            handler_id: 303,
+            payload: EventPayload::FilesLeft,
+        },
     ];
     let mut output = Vec::new();
     let mut encoded = Vec::new();
@@ -5341,7 +5348,7 @@ pub fn generate_vector_description() -> String {
   }},
   "events": {{
     "file": "events.bin",
-    "description": "Fifty-six independently decodable event records concatenated in schema order",
+    "description": "Fifty-seven independently decodable event records concatenated in schema order",
     "records": [
       {{ "type": "Clicked", "offset": 0, "length": 16, "nodeId": 7, "handlerId": 11 }},
       {{ "type": "TextChanged", "offset": 16, "length": 30, "nodeId": 8, "handlerId": 12, "text": "한글" }},
@@ -5398,7 +5405,8 @@ pub fn generate_vector_description() -> String {
       {{ "type": "TextFormatAtSelection", "offset": 1835, "length": 36, "nodeId": 26, "handlerId": 34, "bold": "All", "italic": "Mixed", "underline": "None", "strikethrough": "All", "colorMixed": false, "color": "ffcc3300", "role": "Heading", "list": "Numbered", "indent": 2, "quote": "Mixed" }},
       {{ "type": "RichTextChanged", "offset": 1871, "length": 171, "nodeId": 26, "handlerId": 35, "text": "제목\n굵게 보통\n항목", "characters": [[7, 6, "bold"], [14, 6, "italic", "ffcc3300"], [21, 6, "underline strikethrough"]], "paragraphs": [[0, "Title", "None", 0, false], [21, "Subheading", "Numbered", 2, true]] }},
       {{ "type": "AssetWanted", "offset": 2042, "length": 20, "nodeId": 0, "handlerId": 0, "assetId": 42 }},
-      {{ "type": "BackRequested", "offset": 2062, "length": 20, "nodeId": 1, "handlerId": 302, "source": "EdgeSwipe" }}
+      {{ "type": "BackRequested", "offset": 2062, "length": 20, "nodeId": 1, "handlerId": 302, "source": "EdgeSwipe" }},
+      {{ "type": "FilesLeft", "offset": 2082, "length": 16, "nodeId": 19, "handlerId": 303 }}
     ]
   }}
 }}

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### A drop target hears files leave it
+
+`FileDropTarget` takes `on_files_left`, which runs once when files that entered it leave without being dropped there: they move onto another node or empty space, leave the window, or the drag is cancelled. A drop on the target runs `on_files_dropped` and not `on_files_left`, so every `on_files_entered` is followed by exactly one of the two, and a screen that lights up on entry can always go dark again. The schema hash moves (event `FilesLeft` 72, handler property `OnFilesLeft` 230) (FR-27, [#1119](https://github.com/DarkPyonix/compose-rust/issues/1119)).
+
 ### Compose fork moved to 1.11.1-ext.6
 
 The renderer now builds with the Compose fork's `1.11.1-ext.6` (tag `v1.11.1-ext.6`) for Compose, the window modules and skiko-awt alike. On Windows a toast's answer (a press on it, or the permission) now asks for the frame that delivers it through a callback the renderer registers with the fork, instead of the fork calling a compose-rust symbol by name; nothing changes for an application. The fork's other window changes since ext.5 (the CSS cursor keywords, the caption strip height by title bar mode, UI Automation patterns, native views on Windows and Linux, the GDI route as the Windows default) reach applications as the renderer adopts them.

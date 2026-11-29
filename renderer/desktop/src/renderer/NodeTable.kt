@@ -2144,11 +2144,12 @@ class NodeTable {
                 PropertyKind.OnCompositionChange ->
                     widget == WidgetKind.CodeEditor || widget == WidgetKind.TextField
 
-                // Files over a node and files let go on it. Only the widget that exists
-                // to receive them, because a handler is attached whether or not a screen
-                // supplied one: on any container these would cost every container in the
-                // tree three records for saying nothing.
+                // Files over a node, files that left it and files let go on it. Only the
+                // widget that exists to receive them, because a handler is attached
+                // whether or not a screen supplied one: on any container these would cost
+                // every container in the tree records for saying nothing.
                 PropertyKind.OnFilesEntered,
+                PropertyKind.OnFilesLeft,
                 PropertyKind.OnFilesDropped,
                 -> widget == WidgetKind.FileDropTarget
 

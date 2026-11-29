@@ -530,6 +530,47 @@ class ProtocolVectorsTest {
         assertEquals(listOf("SystemBack" to 1, "Escape" to 2, "PointerBack" to 3, "EdgeSwipe" to 4), words)
     }
 
+    /**
+     * Files that left a drop target without a drop, against the bytes the Host wrote: the
+     * header alone, 16 bytes under tag 72, after every older event. The handler property
+     * reads back from its tag.
+     */
+    @Test
+    fun fr27_files_left_round_trips() {
+        val bytes = vectorFile("events.bin").readBytes()
+        val out = ByteBuffer.allocate(32).order(ByteOrder.LITTLE_ENDIAN)
+        val length = Protocol.encodeEvent(HostEvent.FilesLeft(19, 303L), out)
+        assertEquals(16, length)
+        assertEquals(72, out.getShort(0).toInt())
+        // The last record of the vector.
+        val at = 2082
+        assertEquals(at + 16, bytes.size)
+        assertEquals(bytes.copyOfRange(at, at + 16).toList(), out.array().copyOf(length).toList())
+
+        // A SetProp of the handler, written by hand: the record header, the node, the
+        // property tag 230 and an integer value holding the handler id.
+        val record = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN)
+        record.putShort(2) // SetProp, 24 bytes with its header
+        record.putShort(24)
+        record.putInt(19)
+        record.putShort(230)
+        record.putShort(3) // an integer value
+        record.putLong(303L)
+        record.putInt(0)
+        val envelope = ByteBuffer.allocate(36).order(ByteOrder.LITTLE_ENDIAN)
+        envelope.putShort(0)
+        envelope.putShort(12)
+        envelope.putInt(36) // the records end 36 bytes in, the envelope included
+        envelope.putInt(1)
+        envelope.put(record.array())
+        val decoded = mutableListOf<Mutation>()
+        Protocol.decode(ByteBuffer.wrap(envelope.array()).order(ByteOrder.LITTLE_ENDIAN), decoded::add)
+        assertEquals(
+            listOf<Mutation>(Mutation.SetProp(19, PropertyKind.OnFilesLeft, PropertyValue.Integer(303L))),
+            decoded,
+        )
+    }
+
     /** A sheet's resting heights and whether a pull closes it, read from the bytes the Host wrote. */
     @Test
     fun fr21_3_4_sheet_detents_round_trip() {
@@ -1196,7 +1237,7 @@ class ProtocolVectorsTest {
         )
         assertEquals(20, length)
         assertEquals(bytes.copyOfRange(1663, 1683).toList(), out.array().copyOf(length).toList())
-        assertEquals(1759 + 20 + 32 + 24 + 36 + 171 + 20 + 20, bytes.size)
+        assertEquals(1759 + 20 + 32 + 24 + 36 + 171 + 20 + 20 + 16, bytes.size)
         val light = ByteBuffer.allocate(32).order(ByteOrder.LITTLE_ENDIAN)
         assertEquals(
             20,
@@ -1220,7 +1261,7 @@ class ProtocolVectorsTest {
         val out = ByteBuffer.allocate(32).order(ByteOrder.LITTLE_ENDIAN)
         val length = Protocol.encodeEvent(HostEvent.DensityChanged(0, 0, 2f), out)
         assertEquals(20, length)
-        assertEquals(1759 + 20 + 32 + 24 + 36 + 171 + 20 + 20, bytes.size)
+        assertEquals(1759 + 20 + 32 + 24 + 36 + 171 + 20 + 20 + 16, bytes.size)
         assertEquals(bytes.copyOfRange(1759, 1779).toList(), out.array().copyOf(length).toList())
         assertEquals(53, out.getShort(0).toInt())
         assertEquals(20, out.getShort(2).toInt())
@@ -1252,7 +1293,7 @@ class ProtocolVectorsTest {
         val out = ByteBuffer.allocate(32).order(ByteOrder.LITTLE_ENDIAN)
         val length = Protocol.encodeEvent(HostEvent.AssetWanted(0, 0L, 42), out)
         assertEquals(20, length)
-        assertEquals(1759 + 20 + 32 + 24 + 36 + 171 + 20 + 20, bytes.size)
+        assertEquals(1759 + 20 + 32 + 24 + 36 + 171 + 20 + 20 + 16, bytes.size)
         // After the two rich text events, and before the back request.
         assertEquals(bytes.copyOfRange(2042, 2062).toList(), out.array().copyOf(length).toList())
         assertEquals(71, out.getShort(0).toInt())
@@ -1446,7 +1487,7 @@ class ProtocolVectorsTest {
             )
         }
         // The platform view events follow the density report, two records of 32 and 24 bytes.
-        assertEquals(1759 + 20 + 32 + 24 + 36 + 171 + 20 + 20, bytes.size)
+        assertEquals(1759 + 20 + 32 + 24 + 36 + 171 + 20 + 20 + 16, bytes.size)
     }
 
     /**
@@ -1461,7 +1502,7 @@ class ProtocolVectorsTest {
         val length = Protocol.encodeEvent(HostEvent.MotionFinished(14, 30L, 240.5f, 0f), buffer)
         assertEquals(24, length)
         assertTrue(buffer.array().copyOf(length).contentEquals(bytes.copyOfRange(1443, 1467)))
-        assertEquals(1759 + 20 + 32 + 24 + 36 + 171 + 20 + 20, bytes.size)
+        assertEquals(1759 + 20 + 32 + 24 + 36 + 171 + 20 + 20 + 16, bytes.size)
 
         // A SetProp of the handler, written by hand: the record header, the node, the
         // property tag 193 and an integer value holding the handler id.
@@ -1640,7 +1681,7 @@ class ProtocolVectorsTest {
         val document = encoded(HostEvent.RichTextChanged(26, 35L, text, characters, paragraphs))
         assertEquals(171, document.size)
         assertEquals(bytes.copyOfRange(1871, 1871 + 171).toList(), document.toList())
-        assertEquals(1871 + 171 + 20 + 20, bytes.size)
+        assertEquals(1871 + 171 + 20 + 20 + 16, bytes.size)
     }
 
     private fun decodeVector(name: String): List<Mutation> {

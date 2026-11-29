@@ -599,6 +599,8 @@ const EVENT_LIFECYCLE_STOP: u16 = 20;
 const EVENT_DESIGN_SYSTEM_RESOLVED: u16 = 21;
 const EVENT_FILES_ENTERED: u16 = 22;
 const EVENT_FILES_DROPPED: u16 = 23;
+// 72 is files that entered a node leaving it without a drop. The header alone.
+const EVENT_FILES_LEFT: u16 = 72;
 const EVENT_NOTIFICATION_ACTIVATED: u16 = 24;
 const EVENT_NOTIFICATION_PERMISSION_CHANGED: u16 = 25;
 const EVENT_CODE_CHANGED: u16 = 26;
@@ -847,6 +849,7 @@ pub fn decode_event(bytes: &[u8]) -> Result<HostEvent<'_>, ProtocolError> {
             crate::schema::EventPayload::DesignSystemResolved(system)
         }
         EVENT_FILES_ENTERED if record_len == 16 => crate::schema::EventPayload::FilesEntered,
+        EVENT_FILES_LEFT if record_len == 16 => crate::schema::EventPayload::FilesLeft,
         EVENT_FILES_DROPPED if record_len == 24 => {
             crate::schema::EventPayload::FilesDropped(read_string(bytes, 16, record_len)?)
         }
@@ -1377,6 +1380,7 @@ pub fn decode_event(bytes: &[u8]) -> Result<HostEvent<'_>, ProtocolError> {
         | EVENT_COLOR_SCHEME_CHANGED
         | EVENT_DENSITY_CHANGED
         | EVENT_ASSET_WANTED
+        | EVENT_FILES_LEFT
         | EVENT_ZOOM_CHANGED
         | EVENT_FOCUS_GAINED
         | EVENT_KEY_UP => {
@@ -2154,6 +2158,7 @@ pub fn encode_event(event: &HostEvent<'_>, output: &mut Vec<u8>) -> Result<(), P
         crate::schema::EventPayload::FocusLost => (EVENT_FOCUS_LOST, 16, None, None),
         crate::schema::EventPayload::FocusGained => (EVENT_FOCUS_GAINED, 16, None, None),
         crate::schema::EventPayload::FilesEntered => (EVENT_FILES_ENTERED, 16, None, None),
+        crate::schema::EventPayload::FilesLeft => (EVENT_FILES_LEFT, 16, None, None),
         crate::schema::EventPayload::FilesDropped(paths) => {
             (EVENT_FILES_DROPPED, 24, Some(*paths), None)
         }
