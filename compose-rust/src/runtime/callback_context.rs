@@ -58,8 +58,12 @@ pub fn set_callback_context(capture: fn() -> Option<Box<dyn CallbackContext>>) {
 /// Removes the capture [`set_callback_context`] installed on this thread. Callbacks stored
 /// from now on run as they would with no hook; callbacks already stored keep the context
 /// they were stored with.
+///
+/// Safe to call while the thread is exiting, from another thread-local's `Drop` (a runtime
+/// dropped at thread exit clears its hook that way): once this thread's storage is gone
+/// there is nothing left to clear, and it does nothing.
 pub fn clear_callback_context() {
-    CAPTURE.with(|installed| installed.set(None));
+    let _ = CAPTURE.try_with(|installed| installed.set(None));
 }
 
 /// The context a callback was stored in, or none. Costs nothing when no capture is
@@ -69,7 +73,15 @@ pub(crate) struct Captured(Option<Box<dyn CallbackContext>>);
 impl Captured {
     /// The context of whatever is registering a callback right now.
     pub(crate) fn here() -> Self {
-        Self(CAPTURE.with(Cell::get).and_then(|capture| capture()))
+        // While the thread is exiting its storage may already be gone; nothing registered
+        // then has a tree to run in, so it gets no context.
+        Self(
+            CAPTURE
+                .try_with(Cell::get)
+                .ok()
+                .flatten()
+                .and_then(|capture| capture()),
+        )
     }
 
     /// Runs `f` in the captured context, or directly when there is none. Returns whether it
