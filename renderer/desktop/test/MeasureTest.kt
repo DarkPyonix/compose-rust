@@ -205,6 +205,13 @@ class MeasureTest {
     private val runs = listOf("Button.test.tsx", "Button.tsx", "format.ts", "# Probe workspace", "README.md", "index.ts")
 
     /**
+     * Letter spacing in dp that gives every run a fractional width. A font's own advances are
+     * whole pixels wherever the platform hints glyphs to the pixel grid (the CI macOS runner
+     * does), so plain runs could all measure whole and prove nothing about rounding.
+     */
+    private val fractionalSpacing = 0.3f
+
+    /**
      * The width a run is measured at is the one it is laid out with, not that width rounded up
      * to whole pixels: an HTML line adds its runs' widths up, and whole pixels add one or two
      * each. Unbounded, it is the widest the run can be.
@@ -214,8 +221,8 @@ class MeasureTest {
         startHost(FakeHostConnection(emptyList()), Density(1f))
         val requests = MeasureRequests()
         for (run in runs) {
-            requests.text(run, width = Float.POSITIVE_INFINITY)
-            requests.text(run, constraint = MeasureRecords.CONSTRAINT_MAX_CONTENT)
+            requests.text(run, width = Float.POSITIVE_INFINITY, letterSpacing = fractionalSpacing)
+            requests.text(run, constraint = MeasureRecords.CONSTRAINT_MAX_CONTENT, letterSpacing = fractionalSpacing)
         }
         val (status, results) = measure(requests)
         assertEquals(MeasureRecords.CALL_OK, status)
@@ -237,7 +244,7 @@ class MeasureTest {
         runComposeUiTest {
             startHost(FakeHostConnection(emptyList()), Density(1f))
             val requests = MeasureRequests()
-            for (run in runs) requests.text(run, width = Float.POSITIVE_INFINITY)
+            for (run in runs) requests.text(run, width = Float.POSITIVE_INFINITY, letterSpacing = fractionalSpacing)
             measured = measure(requests).second
         }
         val roundedDown = runs.indices.filter { val w = measured[it].width; w - kotlin.math.floor(w) in 0.001f..0.499f }
@@ -251,6 +258,7 @@ class MeasureTest {
                             Mutation.Create(COLUMN, WidgetKind.Column),
                             Mutation.Create(TEXT, WidgetKind.Text),
                             Mutation.SetProp(TEXT, PropertyKind.Text, PropertyValue.Text(runs[index])),
+                            Mutation.SetProp(TEXT, PropertyKind.LetterSpacing, PropertyValue.Float(fractionalSpacing)),
                             Mutation.SetModifier(TEXT, 0, ProtocolModifier.Width(width)),
                             Mutation.Insert(COLUMN, TEXT, 0),
                         ),
