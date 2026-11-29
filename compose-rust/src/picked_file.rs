@@ -671,11 +671,13 @@ struct Slot {
     waker: Option<Waker>,
 }
 
+/// An operation's answer slot and the context it was asked from.
+type Waiting = (Rc<RefCell<Slot>>, Captured);
+
 thread_local! {
     /// The operations waiting for their answer on this thread, by request number, with where
     /// each was asked from.
-    static WAITING: RefCell<HashMap<u32, (Rc<RefCell<Slot>>, Captured)>> =
-        RefCell::new(HashMap::new());
+    static WAITING: RefCell<HashMap<u32, Waiting>> = RefCell::new(HashMap::new());
 }
 
 /// Hands `answer` to the operation that asked, in the context it was asked from when the
