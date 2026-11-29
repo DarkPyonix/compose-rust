@@ -5301,6 +5301,11 @@ pub mod storage {
 - **Host API.** `runtime::Batch::scroll_to(node_id, ScrollTo { x_px: Option<f64>, y_px: Option<f64>, item: u32, animate: bool })`와 `runtime::Batch::scroll_into_view(node_id, ScrollIntoView { target: ScrollTarget, align_x: ScrollAlign, align_y: ScrollAlign, animate: bool })`가 명령을 배치에 기록하고(`ScrollTarget::{Content(Rect), Node(u32, Rect), Item(u32, Rect)}`), `Mutation::ScrollTo`, `Mutation::ScrollIntoView`, `EventPayload::ScrollChanged`, `PropertyKind::OnScrollChanged`가 스키마에 있습니다. 경계 함수는 늘지 않습니다(PR-2).
 - **번호.** 명령 30은 FR-38(#544)의 `SetScrollOffset`, 31은 FR-78의 `ReadClipboard`, 32는 FR-79의 `StorageCall`, 33과 34는 FR-72의 `FileCall`, `ReleaseFileHandle`이므로 35, 36입니다. 이벤트 54, 55는 FR-38(#544)의 `CodeMetrics`, `CodeScrolled`, 56은 FR-78의 `ClipboardText`, 57과 59는 FR-79의 `IoAnswer`, `StorageLocation`, 58은 FR-72의 `FileHandles`이므로 60입니다. 속성 178-184는 FR-38(#544)의 편집기 모양과 핸들러, 185는 FR-21(#526)의 `CompactNavigation`이므로 186입니다. 위젯 하나의 블록이 아니라 여러 위젯이 함께 쓰는 핸들러 하나이므로 15.2.2의 십 단위 블록을 열지 않고 마지막 사용분 바로 뒤를 씁니다. 스키마 서술 문자열 끝에 더하므로(`commands=...,ScrollTo,ScrollIntoView`, `events=...,ScrollChanged`, `properties=...,on_scroll_changed`) **스키마 해시가 바뀝니다**. 다른 항목이 먼저 병합되면 번호는 그대로 두고 서술 문자열의 순서만 태그 순서에 맞춥니다.
 - **구현 범위.** 스키마와 codegen, Rust 인코더와 디코더, 데스크톱 Kotlin 렌더러(macOS, Windows, Linux가 같은 코드)와 `android-kotlin/shared`의 `NodeTable`, 프로토콜 벡터입니다. dioxus-compose의 HTML 연결(`scrollIntoView`, `scrollTop`/`scrollLeft`, `onscroll`)은 dioxus-compose#200과 #179가 이 와이어 위에 만듭니다.
+- **Lazy 목록의 스크롤 상태 (이슈 #1120)** ([leader, 2026-11-29]). `ui` 위젯의 `LazyColumn`도 코드에서 스크롤하고 위치를 읽을 수 있어야 합니다. 대화 기록처럼 맨 끝에서 열리고 새 항목을 따라가는 목록이 그렇습니다. 와이어는 바뀌지 않습니다. 이 항목의 `ScrollTo`, `ScrollChanged`, `OnScrollChanged` 위에 만듭니다.
+  - `LazyListState`와 `remember_lazy_list_state()`를 둡니다. `LazyColumn`, `LazyRow`, `LazyGrid`는 `state: Option<LazyListState>`를 받습니다(기본값 `None`). 상태가 없으면 와이어에 새로 실리는 것이 없습니다.
+  - 명령: `scroll_to_item(index, offset_dp)`와 `animate_scroll_to_item(index, offset_dp)`는 이 항목의 `ScrollTo`를 `item = index`로, 목록의 주축으로 보냅니다.
+  - 읽기(관찰 가능한 상태이며 `ScrollChanged`에서 옵니다): `first_visible_item() -> usize`, `first_visible_item_offset() -> f32`(dp), `can_scroll_forward() -> bool`(거짓이면 끝이 보이는 것입니다), `can_scroll_backward()`, `viewport_size()`.
+  - 새 항목을 따라가는 일은 앱의 몫입니다. 새 항목이 오면 `if !s.can_scroll_forward() { s.scroll_to_item(last, 0.0) }`입니다. 위로 스크롤해 둔 독자는 그 자리에 머뭅니다.
 
 수용 기준.
 1. `ScrollTo`와 `ScrollIntoView`가 `mutations.bin`에, `ScrollChanged`가 `events.bin`에 레코드로 더해지고(`vectors.json`의 `recordCount`와 이벤트 목록이 늘어남), Rust와 Kotlin이 같은 바이트로 왕복합니다(시험 이름 fr80_scroll_records_round_trip_through_the_protocol_vectors).
@@ -5318,6 +5323,8 @@ pub mod storage {
 13. `CodeEditor`에서 `SetScrollOffset(o)`와 `ScrollTo(y = o)`는 같은 자리로 옮기고, 같은 프레임의 `CodeScrolled.offset_px`와 `ScrollChanged.y_px`가 같습니다(시험 이름 fr80_code_editor_set_scroll_offset_and_scroll_to_agree).
 14. 없는 노드는 `UNKNOWN_NODE`, `Box`에 온 명령은 `NOT_SCROLLABLE`, 위 목록의 잘못된 값은 저마다 `INVALID_SCROLL`로 보고되고, 같은 배치의 나머지 레코드는 적용되며 프로세스는 계속 돕니다(시험 이름 fr80_unknown_node_is_a_protocol_error, fr80_non_scroll_node_is_a_protocol_error, fr80_invalid_scroll_values_are_protocol_errors).
 15. Host 디코더는 `ScrollChanged`의 여덟 칸을 그대로 읽고, 모르는 플래그 비트나 72바이트가 아닌 길이를 `ProtocolError`로 돌립니다(시험 이름 fr80_scroll_changed_decodes_every_field).
+16. 상태를 붙인 항목 10 000개의 `LazyColumn`에서 `scroll_to_item(9999)` 뒤에 `can_scroll_forward()`가 거짓이고 처음 보이는 항목이 9990보다 크며, Host는 FR-8의 창만 구성합니다(시험 이름 fr80_lazy_list_state_scrolls_to_the_end_and_composes_only_the_window).
+17. 같은 항목으로 `scroll_to_item`을 두 번 하면 레코드가 두 개 갑니다(시험 이름 fr80_lazy_list_state_repeats_a_scroll_to_the_same_item).
 
 ### FR-81 `NativeView`: 플랫폼 뷰를 노드의 사각형에 놓는 자리 (`Agreed`, [leader, provisional] (darkpyonix leader, 2026-11-13), 이슈 #680, #932)
 
