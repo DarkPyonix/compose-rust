@@ -45,6 +45,15 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
     // thread, which is the one every later call to it is made from.
     // The window shows nothing behind itself, so a design is told it has no material.
     installNativeWindowHooks(backdropSupported = false)
+    // Made, not opened, before the Host starts: whether the window layer can place a Host's
+    // platform view is settled before the first batch, which may already attach one.
+    val window = ForkX11Window()
+    val nativeViews = PlatformNativeViewWindow(
+        slots = { window.nativeViews },
+        parentKind = dev.darkpyonix.composerust.protocol.NativeViewWire.PARENT_X11,
+        measuredScale = { window.measure().scale },
+    )
+    dev.darkpyonix.composerust.foundation.NativeViewPlatform.available = nativeViews.hasSlots
     val host = dev.darkpyonix.composerust.runtime.ComposeRustHost(NativeHostConnection())
     host.start()
     var closed = false
@@ -52,7 +61,6 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
     singleWindow.attach()
     val asked = host.table.window
     val options = nativeWindowOptions(host, backdropSupported = false)
-    val window = ForkX11Window()
     window.resizable = options.resizable
     window.backdrop = false
     val heard = ArrayList<WindowEvent>()
@@ -66,6 +74,11 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
 
         override fun onEvent(event: WindowEvent) {
             heard.add(event)
+        }
+
+        // The display's scale changed: the Host is told it with the parent handle.
+        override fun onScaleChanged(scale: Float) {
+            nativeViews.scaleChanged(scale)
         }
 
         // Queued with the rest, so the scene takes the new size on the loop's turn.
@@ -150,6 +163,7 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
         dev.darkpyonix.composerust.foundation.DrawnOsMenuHost(drawnMenu) {
             androidx.compose.runtime.CompositionLocalProvider(
                 androidx.compose.foundation.LocalContextMenuRepresentation provides contextMenu,
+                dev.darkpyonix.composerust.foundation.LocalNativeViewWindow provides nativeViews,
             ) {
                 NativeWindowContent(
                     host,
@@ -248,6 +262,7 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
                 }
                 textScale.receive(event)
                 scene.receive(event)
+                nativeViews.receive(event)
                 textInput.receive(event)
                 anyHeard = true
             }
