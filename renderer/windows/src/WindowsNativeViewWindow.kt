@@ -7,6 +7,7 @@ import dev.darkpyonix.composerust.foundation.NativeRect
 import dev.darkpyonix.composerust.foundation.NativeViewWindow
 import dev.darkpyonix.composerust.foundation.NativeViewWindowEvents
 import dev.darkpyonix.composerust.protocol.NativeViewWire
+import org.thisisthepy.compose.window.NativeViews
 import org.thisisthepy.compose.window.PixelRect
 import org.thisisthepy.compose.window.PixelRoundRect
 import org.thisisthepy.compose.window.WindowEvent
@@ -20,10 +21,16 @@ import org.thisisthepy.compose.window.windows.Win32NativeWindow
  *
  * The window's events reach [receive] after the scene has had them (the scene lets go of its
  * own focus on a view's focus first), and the scale each frame is drawn at reaches [scaleSeen].
- * Positions are client pixels, which are the scene's pixels on Windows.
+ * Positions are client pixels, which are the scene's pixels on Windows. The slots and the
+ * scale are read through [slots] and [measuredScale], so a test can stand in for the window.
  */
-internal class WindowsNativeViewWindow(private val native: Win32NativeWindow) : NativeViewWindow {
-    private val views get() = native.nativeViews
+internal class WindowsNativeViewWindow(
+    private val slots: () -> NativeViews,
+    private val measuredScale: () -> Float,
+) : NativeViewWindow {
+    constructor(native: Win32NativeWindow) : this({ native.nativeViews }, { native.measure().scale })
+
+    private val views: NativeViews get() = slots()
 
     override var events: NativeViewWindowEvents? = null
 
@@ -54,7 +61,7 @@ internal class WindowsNativeViewWindow(private val native: Win32NativeWindow) : 
 
     override val parentKind: Int get() = NativeViewWire.PARENT_WIN32
 
-    override val scale: Float get() = native.measure().scale.takeIf { it > 0f } ?: 1f
+    override val scale: Float get() = measuredScale().takeIf { it > 0f } ?: 1f
 
     override fun attach(id: Int, handle: Long): Boolean = views.attach(id, handle)
 
