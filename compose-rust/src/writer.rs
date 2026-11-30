@@ -39,7 +39,7 @@ const BUTTON_KIND_BIT: u32 = 62;
 
 /// How many Modifier slots a node has. The slot numbers are assigned in `modifier_for`,
 /// and this is one past the last of them.
-const MODIFIER_SLOTS: usize = 43;
+const MODIFIER_SLOTS: usize = 44;
 
 /// The first of the slots a node's shadow layers take, and how many there are.
 const SHADOW_BASE: u16 = 8;
@@ -160,6 +160,17 @@ impl NodeWriter {
     /// The application's name for an observed node, if that node is observed.
     pub(crate) fn size_token(&self, node_id: u32) -> Option<u32> {
         self.size_tokens.get(&node_id).copied()
+    }
+
+    /// Every observed node and the application's name for it, as `(node_id, token)`.
+    pub(crate) fn observed_nodes(&self) -> Vec<(u32, u32)> {
+        let mut nodes: Vec<(u32, u32)> = self
+            .size_tokens
+            .iter()
+            .map(|(&node_id, &token)| (node_id, token))
+            .collect();
+        nodes.sort_unstable();
+        nodes
     }
 
     /// Whether `node_id` is a `Window` node.
@@ -465,6 +476,9 @@ impl NodeWriter {
         const FOCUS_RING: u16 = 40;
         const PRESS_STYLE: u16 = 41;
         const BACKDROP: u16 = 42;
+        // The Renderer lays a mask over the node's own drawing and its children wherever it
+        // sits in the list, so its slot number says nothing about what it covers.
+        const MASK: u16 = 43;
 
         let float = |value: &AttrValue<'_>| match value {
             AttrValue::Float(number) => Some(*number as f32),
@@ -507,6 +521,7 @@ impl NodeWriter {
             "focus_ring" => Some(FOCUS_RING),
             "press_style" => Some(PRESS_STYLE),
             "backdrop" => Some(BACKDROP),
+            "mask" => Some(MASK),
             "elevation" => Some(ELEVATION),
             "onclickable" => Some(CLICKABLE),
             "padding" | "padding_role" | "padding_each" => Some(PADDING),
@@ -813,6 +828,25 @@ impl NodeWriter {
                         blur_dp,
                         saturation,
                         tint,
+                    },
+                )))
+            }
+            "mask" => {
+                let AttrValue::Bytes(bytes) = value else {
+                    return Some(None);
+                };
+                let word =
+                    |at: usize| -> Option<[u8; 4]> { bytes.get(at..at + 4)?.try_into().ok() };
+                Some(Some((
+                    MASK,
+                    Modifier::Mask {
+                        brush: u32::from_le_bytes(word(0)?),
+                        repeat: *bytes.get(4)?,
+                        size_mode: *bytes.get(5)?,
+                        size_width: f32::from_le_bytes(word(8)?),
+                        size_height: f32::from_le_bytes(word(12)?),
+                        pos_x: f32::from_le_bytes(word(16)?),
+                        pos_y: f32::from_le_bytes(word(20)?),
                     },
                 )))
             }
@@ -1268,6 +1302,7 @@ pub(crate) fn event_property(name: &str) -> Option<PropertyKind> {
         "rangerequest" | "onrangerequest" => Some(PropertyKind::OnRangeRequested),
         "dismiss" | "ondismiss" => Some(PropertyKind::OnDismiss),
         "filesentered" | "onfilesentered" => Some(PropertyKind::OnFilesEntered),
+        "filesleft" | "onfilesleft" => Some(PropertyKind::OnFilesLeft),
         "filesdropped" | "onfilesdropped" => Some(PropertyKind::OnFilesDropped),
         "pointer" | "onpointer" => Some(PropertyKind::OnPointer),
         "scrollchanged" | "onscrollchanged" => Some(PropertyKind::OnScrollChanged),
