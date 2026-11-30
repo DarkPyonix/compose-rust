@@ -43,6 +43,8 @@ dependencies:
   # scripts/publish-window.sh from the pinned fork commit, next to the patched Compose.
   - org.thisisthepy.compose.window:common:1.11.1-ext.6
   - org.thisisthepy.compose.window:native-macos:1.11.1-ext.6
+  # The webview host for `WebView` nodes: WKWebView from the system's WebKit.
+  - org.thisisthepy.compose.window:apple-webview:1.11.1-ext.6
 
 test-dependencies:
   - $kotlin.test

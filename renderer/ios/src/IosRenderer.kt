@@ -165,6 +165,8 @@ private object IosRendererSession {
         // are already the application's own.
         dev.darkpyonix.composerust.runtime.platformZoomLevelStore = { UserDefaultsZoomLevel }
         NativeViewPlatform.available = true
+        // Web content goes in the same slot; WebKit is touched at the first `WebView` node.
+        dev.darkpyonix.composerust.foundation.WebViewPlatform.hosts = IosWebViewHosts
         installIosBack()
     }
 

@@ -84,14 +84,14 @@ internal fun windowsZoomLevelStore(): ZoomLevelStore {
 }
 
 /** An environment variable through the wide call, so a user name outside ASCII survives. */
-private fun environmentVariable(name: String): String? = memScoped {
+internal fun environmentVariable(name: String): String? = memScoped {
     val buffer = allocArray<UShortVar>(PATH_CHARS)
     val length = GetEnvironmentVariableW(name, buffer, PATH_CHARS.toUInt()).toInt()
     if (length <= 0 || length >= PATH_CHARS) null else buffer.toKStringFromUtf16()
 }
 
 /** The executable this renderer is linked into. */
-private fun executablePath(): String? = memScoped {
+internal fun executablePath(): String? = memScoped {
     val buffer = allocArray<UShortVar>(PATH_CHARS)
     val length = GetModuleFileNameW(null, buffer, PATH_CHARS.toUInt()).toInt()
     if (length <= 0 || length >= PATH_CHARS) null else buffer.toKStringFromUtf16()

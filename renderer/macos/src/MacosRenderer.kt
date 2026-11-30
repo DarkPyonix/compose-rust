@@ -75,6 +75,9 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     // This renderer's windows have a place for the Host's platform views, so a batch that
     // attaches one is not refused.
     dev.darkpyonix.composerust.foundation.NativeViewPlatform.available = true
+    // Web content goes in the same slot. Nothing of WebKit is touched until the first
+    // `WebView` node asks for a view.
+    dev.darkpyonix.composerust.foundation.WebViewPlatform.hosts = MacosWebViewHosts
     val application = NSApplication.sharedApplication()
     // An executable that is not inside a bundle is not, by default, something the system
     // will put in front of anything else: it has no place in the dock and cannot take the

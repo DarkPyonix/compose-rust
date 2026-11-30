@@ -49,6 +49,8 @@ dependencies:
   - org.thisisthepy.compose.window:graalvm-macos:1.11.1-ext.6
   - org.thisisthepy.compose.window:graalvm-linux:1.11.1-ext.6
   - org.thisisthepy.compose.window:graalvm-windows:1.11.1-ext.6
+  # The webview host for `WebView` nodes, over the system's webview C the image links.
+  - org.thisisthepy.compose.window:graalvm-webview:1.11.1-ext.6
 
 test-dependencies:
   - org.thisisthepy.compose.ui:ui-test-junit4:1.11.1-ext.6

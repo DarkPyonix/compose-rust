@@ -54,6 +54,11 @@ fun rendererRun(thread: IsolateThread?, libraryDir: CCharPointer?): Int =
         // Linux speaks to the notification daemon over the session bus. A development run on
         // a JVM never comes through here and keeps the default, which shows nothing and says
         // so.
+        // Web content: the system's webview library is opened at the first `WebView` node.
+        dev.darkpyonix.composerust.foundation.WebViewPlatform.hosts = GraalWebViewHosts(
+            applicationIdentity(ProcessHandle.current().info().command().orElse(null)),
+            platform,
+        )
         Notifications.platform = when {
             platform.startsWith("Mac") || platform.startsWith("Windows") ->
                 NativeDesktopNotifications()

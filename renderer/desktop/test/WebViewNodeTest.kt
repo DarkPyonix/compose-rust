@@ -1,0 +1,475 @@
+package dev.darkpyonix.composerust.foundation
+
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import org.thisisthepy.compose.window.NavigationDecision
+import org.thisisthepy.compose.window.WebFocusDirection
+import org.thisisthepy.compose.window.WebResourceReply
+import org.thisisthepy.compose.window.WebResourceRequest
+import org.thisisthepy.compose.window.WebView
+import org.thisisthepy.compose.window.WebViewAvailability
+import org.thisisthepy.compose.window.WebViewConfig
+import org.thisisthepy.compose.window.WebViewHost
+import org.thisisthepy.compose.window.WebViewListener
+
+/** A view that records what it was asked to do. */
+private class FakeWebView(override val handle: Long) : WebView {
+    val calls = ArrayList<String>()
+    var destroyed = false
+    var scriptResult: Result<String> = Result.success("2")
+
+    override fun loadUrl(url: String) { calls += "loadUrl $url" }
+    override fun loadHtml(html: String, baseUrl: String?) { calls += "loadHtml $html $baseUrl" }
+    override fun reload() { calls += "reload" }
+    override fun stop() { calls += "stop" }
+    override fun goBack() { calls += "goBack" }
+    override fun goForward() { calls += "goForward" }
+    override fun evaluateJavaScript(script: String, onResult: (Result<String>) -> Unit) {
+        calls += "evaluate $script"
+        onResult(scriptResult)
+    }
+    override fun postMessage(json: String) { calls += "post $json" }
+    override fun setZoom(factor: Double) { calls += "zoom $factor" }
+    override fun focus(direction: WebFocusDirection) { calls += "focus $direction" }
+    override fun destroy() { destroyed = true }
+}
+
+/** A host that hands out [FakeWebView]s and keeps each config and listener. */
+private class FakeWebViewHost(
+    override var availability: WebViewAvailability = WebViewAvailability.Available,
+) : WebViewHost {
+    val configs = ArrayList<WebViewConfig>()
+    val listeners = ArrayList<WebViewListener>()
+    val views = ArrayList<FakeWebView>()
+
+    override fun create(config: WebViewConfig, listener: WebViewListener): WebView {
+        configs += config
+        listeners += listener
+        return FakeWebView(0x1000L + views.size).also { views += it }
+    }
+
+    /** The newest view becomes ready, as the toolkit reports it after `create` returned. */
+    fun ready() = listeners.last().onReady(views.last())
+}
+
+private class Reply : WebResourceReply {
+    var status: Int? = null
+    var headers: Map<String, String>? = null
+    var body: ByteArray? = null
+    var failed = false
+
+    override fun respond(status: Int, headers: Map<String, String>, body: ByteArray) {
+        this.status = status
+        this.headers = headers
+        this.body = body
+    }
+
+    override fun fail() {
+        failed = true
+    }
+}
+
+/** Every report the node made, in order, as text. */
+private class RecordedEvents(var verdict: WebNavigationVerdict = WebNavigationVerdict.NoHandler) : WebViewNodeEvents {
+    val log = ArrayList<String>()
+    val requests = ArrayList<Long>()
+    val scripts = ArrayList<Pair<Long, Result<String>>>()
+
+    override fun unavailable(reason: String) { log += "unavailable $reason" }
+    override fun navigationStarting(url: String, userInitiated: Boolean): WebNavigationVerdict {
+        log += "navigation $url $userInitiated"
+        return verdict
+    }
+    override fun newWindowRequested(url: String) { log += "newWindow $url" }
+    override fun loadFinished(url: String, success: Boolean) { log += "loaded $url $success" }
+    override fun titleChanged(title: String) { log += "title $title" }
+    override fun message(json: String) { log += "message $json" }
+    override fun resourceRequested(requestId: Long, url: String, method: String, headers: Map<String, String>, body: ByteArray?) {
+        requests += requestId
+        log += "resource $requestId $method $url $headers"
+    }
+    override fun resourceCancelled(requestId: Long) { log += "cancelled $requestId" }
+    override fun scriptResult(requestId: Long, result: Result<String>) { scripts += requestId to result }
+    override fun focusLeaving(forward: Boolean) { log += "focusLeaving $forward" }
+    override fun processGone(reason: String) { log += "gone $reason" }
+}
+
+private class Node(
+    val host: FakeWebViewHost = FakeWebViewHost(),
+    val events: RecordedEvents = RecordedEvents(),
+    release: Boolean = true,
+    profileRoot: String? = null,
+) {
+    var now = 0L
+    val attached = ArrayList<Long>()
+    val controller = WebViewNodeController(
+        host = host,
+        attach = { attached += it },
+        events = events,
+        profileRoot = profileRoot,
+        release = release,
+        clockMillis = { now },
+    )
+}
+
+/**
+ * A `WebView` node's settings turned into the toolkit's webview, against a stand-in for the
+ * toolkit's host: what the view is made with, when it shows, what the Host hears, and how the
+ * window loop runs the webview's own loop.
+ */
+class WebViewNodeTest {
+    @AfterTest
+    fun noViewsLeft() {
+        WebViewPlatform.live = 0
+        WebViewPlatform.hosts = null
+    }
+
+    @Test
+    fun fr92_unavailable_system_reports_once_and_draws_the_fallback() {
+        val node = Node(FakeWebViewHost(WebViewAvailability.Unavailable("libwebkit2gtk-4.1")))
+        node.controller.update(WebViewSettings(url = "https://example.com/"))
+        node.controller.update(WebViewSettings(url = "https://example.com/other"))
+        assertEquals(listOf("unavailable libwebkit2gtk-4.1"), node.events.log)
+        assertFalse(node.controller.showing)
+        assertTrue(node.host.configs.isEmpty(), "nothing is made on a system without a webview")
+    }
+
+    @Test
+    fun fr92_failed_creation_reports_unavailable_once() {
+        val node = Node()
+        node.controller.update(WebViewSettings(url = "https://example.com/"))
+        node.host.listeners.last().onFailed("the WebView2 runtime is not installed")
+        node.host.listeners.last().onFailed("again")
+        assertEquals(listOf("unavailable the WebView2 runtime is not installed"), node.events.log)
+        assertFalse(node.controller.showing)
+        assertTrue(node.attached.isEmpty())
+        assertEquals(0, WebViewPlatform.live)
+    }
+
+    @Test
+    fun fr92_ready_view_is_attached_to_the_slot_and_shows() {
+        val node = Node()
+        var shown = false
+        node.controller.onShowingChanged = { shown = it }
+        node.controller.update(WebViewSettings(url = "https://example.com/"))
+        assertFalse(node.controller.showing, "the fallback draws until the toolkit says the view is ready")
+        node.host.ready()
+        assertEquals(listOf(0x1000L), node.attached)
+        assertTrue(shown)
+        node.controller.dispose()
+        assertEquals(listOf(0x1000L, 0L), node.attached, "taken out of the slot before it is destroyed")
+        assertTrue(node.host.views.single().destroyed)
+    }
+
+    @Test
+    fun fr92_settings_reach_the_config() {
+        val node = Node(release = false, profileRoot = "/home/u/.local/share/app/webview")
+        node.controller.update(
+            WebViewSettings(
+                html = "<p>hi</p>",
+                baseUrl = "app://local/",
+                devTools = true,
+                profile = "main",
+                documentStartScripts = listOf("window.x = 1"),
+                userAgentSuffix = "Ember/1",
+                schemes = listOf("app"),
+                runtimeDirectory = "C:\\app\\webview2",
+            ),
+        )
+        val config = node.host.configs.single()
+        assertNull(config.url)
+        assertEquals("<p>hi</p>", config.html)
+        assertEquals("app://local/", config.baseUrl)
+        assertTrue(config.devTools)
+        assertEquals("/home/u/.local/share/app/webview/main", config.profileDirectory)
+        assertEquals(listOf("window.x = 1"), config.documentStartScripts)
+        assertEquals("Ember/1", config.userAgentSuffix)
+        assertEquals(setOf("app"), config.schemes.keys)
+        assertEquals("C:\\app\\webview2", config.runtimeDirectory)
+    }
+
+    @Test
+    fun fr92_dev_tools_are_off_in_a_release_build() {
+        val node = Node(release = true)
+        node.controller.update(WebViewSettings(url = "https://example.com/", devTools = true))
+        assertFalse(node.host.configs.single().devTools)
+    }
+
+    @Test
+    fun fr92_profile_without_a_name_or_root_is_temporary_and_a_name_cannot_leave_the_root() {
+        assertNull(webViewProfileDirectory(null, "main"))
+        assertNull(webViewProfileDirectory("/data", null))
+        assertEquals("/data/______etc", webViewProfileDirectory("/data/", "../../etc"))
+        assertEquals("/data/profile", webViewProfileDirectory("/data", "///"))
+        val escaped = webViewProfileDirectory("/data", "../../etc")!!
+        assertTrue(escaped.startsWith("/data/") && !escaped.substringAfter("/data/").contains('/'))
+        assertEquals("C:\\data\\main", webViewProfileDirectory("C:\\data", "main"))
+    }
+
+    @Test
+    fun fr92_content_change_loads_and_any_other_change_makes_the_view_again() {
+        val node = Node()
+        node.controller.update(WebViewSettings(url = "https://example.com/"))
+        node.host.ready()
+        node.controller.update(WebViewSettings(url = "https://example.com/b"))
+        assertEquals(listOf("loadUrl https://example.com/b"), node.host.views.single().calls)
+        node.controller.update(WebViewSettings(html = "<b>x</b>", baseUrl = "app://h/"))
+        assertEquals("loadHtml <b>x</b> app://h/", node.host.views.single().calls.last())
+        node.controller.update(WebViewSettings(html = "<b>x</b>", baseUrl = "app://h/", userAgentSuffix = "X"))
+        assertEquals(2, node.host.views.size)
+        assertTrue(node.host.views.first().destroyed)
+        assertEquals(1, WebViewPlatform.live)
+        // The first view's late report is the old view's, and changes nothing.
+        node.host.listeners.first().onReady(node.host.views.first())
+        assertEquals(listOf(0x1000L, 0L), node.attached)
+    }
+
+    @Test
+    fun fr92_navigation_without_a_handler_stays_on_the_applications_origins() {
+        val node = Node()
+        node.controller.update(
+            WebViewSettings(url = "https://example.com/", schemes = listOf("app"), allowedOrigins = listOf("https://login.example.org")),
+        )
+        val listener = node.host.listeners.single()
+        fun decide(url: String) = listener.onNavigationStarting(url, isMainFrame = true, userInitiated = true)
+        assertEquals(NavigationDecision.Allow, decide("https://example.com/next"))
+        assertEquals(NavigationDecision.Allow, decide("app://local/index.html"))
+        assertEquals(NavigationDecision.Allow, decide("https://login.example.org/sign-in"))
+        assertEquals(NavigationDecision.Deny, decide("https://elsewhere.net/"))
+        assertEquals(NavigationDecision.Deny, decide("file:///etc/passwd"))
+        assertEquals(
+            NavigationDecision.Allow,
+            listener.onNavigationStarting("https://ads.net/frame", isMainFrame = false, userInitiated = false),
+            "only the main frame's navigation is the Host's to decide",
+        )
+        assertEquals(5, node.events.log.count { it.startsWith("navigation ") })
+    }
+
+    @Test
+    fun fr92_a_consumed_navigation_is_stopped_and_an_allowed_one_goes_anywhere() {
+        val events = RecordedEvents(WebNavigationVerdict.Consumed)
+        val node = Node(events = events)
+        node.controller.update(WebViewSettings(url = "https://example.com/"))
+        val listener = node.host.listeners.single()
+        assertEquals(NavigationDecision.Deny, listener.onNavigationStarting("https://example.com/x", true, false))
+        events.verdict = WebNavigationVerdict.Allowed
+        assertEquals(NavigationDecision.Allow, listener.onNavigationStarting("https://elsewhere.net/", true, true))
+    }
+
+    @Test
+    fun fr92_page_reports_reach_the_host() {
+        val node = Node()
+        node.controller.update(WebViewSettings(url = "https://example.com/"))
+        val listener = node.host.listeners.single()
+        node.host.ready()
+        listener.onNewWindowRequested("https://popup.net/")
+        listener.onLoadFinished("https://example.com/", true)
+        listener.onTitleChanged("Hello")
+        listener.onMessage("{\"a\":1}")
+        listener.onFocusLeaving(WebFocusDirection.Next)
+        listener.onFocusLeaving(WebFocusDirection.Previous)
+        assertEquals(
+            listOf(
+                "newWindow https://popup.net/",
+                "loaded https://example.com/ true",
+                "title Hello",
+                "message {\"a\":1}",
+                "focusLeaving true",
+                "focusLeaving false",
+            ),
+            node.events.log,
+        )
+    }
+
+    @Test
+    fun fr92_commands_reach_the_view() {
+        val node = Node()
+        node.controller.update(WebViewSettings(url = "https://example.com/"))
+        node.host.ready()
+        node.controller.postMessage("{}")
+        node.controller.reload()
+        node.controller.stop()
+        node.controller.goBack()
+        node.controller.goForward()
+        node.controller.setZoom(1.5)
+        node.controller.focus(forward = false)
+        node.controller.evaluate(7, "1+1")
+        assertEquals(
+            listOf("post {}", "reload", "stop", "goBack", "goForward", "zoom 1.5", "focus Previous", "evaluate 1+1"),
+            node.host.views.single().calls,
+        )
+        assertEquals(7L, node.events.scripts.single().first)
+        assertEquals("2", node.events.scripts.single().second.getOrThrow())
+    }
+
+    @Test
+    fun fr92_script_before_the_page_is_ready_fails_with_its_request_id() {
+        val node = Node()
+        node.controller.update(WebViewSettings(url = "https://example.com/"))
+        node.controller.evaluate(3, "1+1")
+        assertEquals(3L, node.events.scripts.single().first)
+        assertTrue(node.events.scripts.single().second.isFailure)
+    }
+
+    @Test
+    fun fr92_scheme_request_carries_its_headers_and_the_answer_reaches_the_page() {
+        val node = Node()
+        node.controller.update(WebViewSettings(url = "app://local/", schemes = listOf("app")))
+        val reply = Reply()
+        val request = WebResourceRequest("app://local/data.json", "POST", mapOf("X-Token" to "t"), byteArrayOf(1))
+        node.host.configs.single().schemes.getValue("app").handle(request, reply)
+        val id = node.events.requests.single()
+        assertEquals("resource $id POST app://local/data.json {X-Token=t}", node.events.log.single())
+        node.controller.answer(id, 200, "application/json", byteArrayOf(9))
+        assertEquals(200, reply.status)
+        assertEquals(mapOf("Content-Type" to "application/json"), reply.headers)
+        assertContentEquals(byteArrayOf(9), reply.body)
+        node.controller.answer(id, 500, "text/plain", byteArrayOf())
+        assertEquals(200, reply.status, "a request is answered once")
+    }
+
+    @Test
+    fun fr92_failed_cancelled_and_forgotten_requests_end() {
+        val node = Node()
+        node.controller.update(WebViewSettings(url = "app://local/", schemes = listOf("app")))
+        val handler = node.host.configs.single().schemes.getValue("app")
+        val failed = Reply()
+        val cancelled = Reply()
+        val forgotten = Reply()
+        handler.handle(WebResourceRequest("app://local/a", "GET", emptyMap(), null), failed)
+        val cancelledRequest = WebResourceRequest("app://local/b", "GET", emptyMap(), null)
+        handler.handle(cancelledRequest, cancelled)
+        node.now = 1_000
+        handler.handle(WebResourceRequest("app://local/c", "GET", emptyMap(), null), forgotten)
+        val (a, b, _) = node.events.requests
+
+        node.controller.fail(a)
+        assertTrue(failed.failed)
+
+        cancelledRequest.onCancelled!!.invoke()
+        assertTrue("cancelled $b" in node.events.log)
+        node.controller.answer(b, 200, "text/plain", byteArrayOf(1))
+        assertNull(cancelled.status, "an answer after the page gave up is dropped")
+
+        node.now = WebViewNodeController.RESOURCE_TIMEOUT_MILLIS + 999
+        node.controller.expire()
+        assertNull(forgotten.status, "not yet thirty seconds")
+        node.now = WebViewNodeController.RESOURCE_TIMEOUT_MILLIS + 1_000
+        node.controller.expire()
+        assertEquals(404, forgotten.status)
+    }
+
+    @Test
+    fun fr92_open_requests_fail_when_the_node_goes() {
+        val node = Node()
+        node.controller.update(WebViewSettings(url = "app://local/", schemes = listOf("app")))
+        val reply = Reply()
+        node.host.configs.single().schemes.getValue("app").handle(WebResourceRequest("app://local/a", "GET", emptyMap(), null), reply)
+        node.controller.dispose()
+        assertTrue(reply.failed)
+    }
+
+    @Test
+    fun fr92_process_gone_draws_the_fallback_until_a_page_loads_again() {
+        val node = Node()
+        node.controller.update(WebViewSettings(url = "https://example.com/"))
+        node.host.ready()
+        val listener = node.host.listeners.single()
+        listener.onProcessGone("crashed")
+        assertFalse(node.controller.showing)
+        assertEquals("gone crashed", node.events.log.last())
+        node.controller.reload()
+        listener.onLoadFinished("https://example.com/", true)
+        assertTrue(node.controller.showing)
+    }
+
+    @Test
+    fun fr92_linux_loop_runs_the_webview_only_while_one_lives() {
+        var pumps = 0
+        WebViewPlatform.hosts = object : WebViewHosts {
+            val host = FakeWebViewHost()
+            override fun host(parentHandle: Long): WebViewHost = host
+            override val profileRoot: String? = null
+            override fun pump() { pumps++ }
+            override fun pumpTimeoutMillis(): Int = 5
+        }
+        assertEquals(16, WebViewLoop.waitMillis(16), "no view: the loop waits as it did")
+        WebViewLoop.pump()
+        assertEquals(0, pumps, "no view: GTK is not touched")
+
+        val node = Node()
+        node.controller.update(WebViewSettings(url = "https://example.com/"))
+        assertEquals(5, WebViewLoop.waitMillis(16))
+        WebViewLoop.pump()
+        assertEquals(1, pumps)
+
+        node.controller.dispose()
+        assertEquals(16, WebViewLoop.waitMillis(16), "the last view gone: the loop waits as it did")
+        WebViewLoop.pump()
+        assertEquals(1, pumps)
+    }
+
+    @Test
+    fun fr92_window_host_is_made_at_the_first_node_and_not_before() {
+        var made = 0
+        WebViewPlatform.hosts = object : WebViewHosts {
+            override fun host(parentHandle: Long): WebViewHost {
+                made++
+                return FakeWebViewHost()
+            }
+            override val profileRoot: String? = null
+        }
+        val window = object : NativeViewWindow {
+            override val parentHandle = 42L
+            override val parentKind = 1
+            override val scale = 1f
+            override fun attach(id: Int, handle: Long) = true
+            override fun setFrame(id: Int, x: Int, y: Int, width: Int, height: Int) {}
+            override fun setVisibleRegion(id: Int, clip: NativeRect?, holes: List<NativeHole>) {}
+            override fun setVisible(id: Int, visible: Boolean) {}
+            override fun focus(id: Int) {}
+            override fun focusScene() {}
+            override fun detach(id: Int) {}
+            override var events: NativeViewWindowEvents? = null
+        }
+        val views = WindowWebViews(window)
+        assertEquals(0, made)
+        views.host().getOrThrow()
+        views.host().getOrThrow()
+        assertEquals(1, made, "one host per window")
+    }
+
+    @Test
+    fun fr92_renderer_without_webviews_reports_why() {
+        WebViewPlatform.hosts = null
+        val events = RecordedEvents()
+        val controller = WebViewNodeController(
+            host = { WindowWebViews(null).host() },
+            attach = {},
+            events = events,
+            profileRoot = null,
+            release = true,
+            clockMillis = { 0L },
+        )
+        controller.update(WebViewSettings(url = "https://example.com/"))
+        assertEquals(listOf("unavailable this renderer was built without web content"), events.log)
+    }
+
+    @Test
+    fun fr92_profile_root_follows_each_systems_data_folder() {
+        val env = mapOf("HOME" to "/home/u", "LOCALAPPDATA" to "C:\\Users\\u\\AppData\\Local")
+        assertEquals("/home/u/.local/share/ember/webview", webViewProfileRoot(WebViewDataLayout.Linux, "ember", env::get))
+        assertEquals(
+            "/x/ember/webview",
+            webViewProfileRoot(WebViewDataLayout.Linux, "ember", (env + ("XDG_DATA_HOME" to "/x"))::get),
+        )
+        assertEquals("/home/u/Library/Application Support/ember/webview", webViewProfileRoot(WebViewDataLayout.MacOs, "ember", env::get))
+        assertEquals("C:\\Users\\u\\AppData\\Local\\ember\\webview", webViewProfileRoot(WebViewDataLayout.Windows, "ember", env::get))
+        assertNull(webViewProfileRoot(WebViewDataLayout.Windows, "ember", emptyMap<String, String>()::get))
+    }
+}
