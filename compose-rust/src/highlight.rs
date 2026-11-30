@@ -442,7 +442,7 @@ mod tests {
         );
         assert_eq!(
             PROPERTY_SCHEMA.len(),
-            170,
+            171,
             "the number of properties moved: {on_purpose}"
         );
         assert_eq!(

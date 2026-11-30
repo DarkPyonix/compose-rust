@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### A text field can refuse a paste before it happens
+
+`TextField` takes `on_paste`, which is asked before the field pastes, from the shortcut (Command V, Control V), the context menu, the text toolbar or any other way the platform pastes, such as Shift Insert. It gets a `PasteRequest` with the text the field would insert, and calling `consume` drops the paste: the field's text and selection stay as they were and no `on_value_change` follows. Text longer than the 64 KiB clipboard limit is not carried, and `text()` says `ClipboardError::TooLong` with its length instead, so a paste can be refused without seeing part of it. A field without `on_paste` pastes as before and nothing is sent. The schema hash moves (event `PasteRequested` 73, payload type `Paste` 47, handler property `OnPaste` 232) (FR-78.1, [#1128](https://github.com/DarkPyonix/compose-rust/issues/1128)).
+
 ### A hover highlight colour for code
 
 `ColorRole::HoverHighlight` (role 46) is the background of the range the pointer rests on in a code editor. It is the one translucent role: every design system gives it a colour the text and the selection show through, taken from Code-OSS's `editor.hoverHighlightBackground` for Fluent and from each system's accent at the same strength elsewhere (15% light, 25% dark). A `RangeBackground` decoration takes it as well as the diff roles, and the renderer draws it as it is rather than as a wash. Token tables now have 46 rows, and the schema hash moves (FR-13.1-3, FR-38, [#1090](https://github.com/DarkPyonix/compose-rust/issues/1090)).

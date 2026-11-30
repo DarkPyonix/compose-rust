@@ -7,7 +7,7 @@ use crate::rich_text::{RichDocument, TextFormat};
 use crate::schema::{OverflowWrap, Paint, TextAlign, TextOverflow, TypeRole, WordBreak};
 use crate::spans::TextSpans;
 use crate::ui::{FocusHandle, Modifier, RichTextState, TextFieldHandle};
-use crate::{KeyEvent, MotionFinished, PointerEvent, PointerKinds};
+use crate::{KeyEvent, MotionFinished, PasteRequest, PointerEvent, PointerKinds};
 use compose_rust_macros::Composable;
 
 /// Text. Compose's `Text`.
@@ -100,6 +100,11 @@ pub fn Text(
 /// keeps the field from acting. `focus_handle` binds a handle whose `request()` puts
 /// keyboard focus here.
 ///
+/// `on_paste` is asked before the field pastes, from the shortcut, the context menu or any
+/// other way the platform pastes, with the text it would insert. Calling `consume` on the
+/// [`PasteRequest`] drops the paste and leaves the field as it was. Without it the field
+/// pastes on its own and nothing is asked.
+///
 /// The field is uncontrolled: `text` is the text it starts with, and a different `text` on a
 /// later run does not change a field already on screen. `text_handle` binds a
 /// [`TextFieldHandle`] whose `set_text` gives the live field a new text, the empty one
@@ -165,6 +170,9 @@ pub fn TextField<'a>(
     #[default(None::<fn(::compose_rust::RichDocument)>)] on_rich_change: Option<
         impl FnMut(RichDocument) + 'static,
     >,
+    #[default(None::<fn(::compose_rust::PasteRequest)>)] on_paste: Option<
+        impl FnMut(PasteRequest) + 'static,
+    >,
 ) {
     let mut scope = crate::ui::widgets::TextField()
         .modifier(modifier)
@@ -198,6 +206,7 @@ pub fn TextField<'a>(
         on_focus_lost,
         on_key_down,
         on_key_up,
+        on_paste,
         on_composition_change,
         on_motion_finished,
         on_format,

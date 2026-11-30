@@ -2180,6 +2180,10 @@ class NodeTable {
                 PropertyKind.OnCompositionChange ->
                     widget == WidgetKind.CodeEditor || widget == WidgetKind.TextField
 
+                // The handler a text field asks before it pastes. A code editor pastes on
+                // its own and asks nobody.
+                PropertyKind.OnPaste -> widget == WidgetKind.TextField
+
                 // Files over a node, files that left it and files let go on it. Only the
                 // widget that exists to receive them, because a handler is attached
                 // whether or not a screen supplied one: on any container these would cost

@@ -239,6 +239,7 @@ pub fn handler_argument_types(method: &str) -> Option<&'static [&'static str]> {
     Some(match method {
         "on_key_down" | "on_key_up" => &["{crate}::KeyEvent"],
         "on_motion_finished" => &["{crate}::MotionFinished"],
+        "on_paste" => &["{crate}::PasteRequest"],
         "on_pointer" => &["{crate}::PointerEvent"],
         "on_window_drag_over" => &["{crate}::windows::WindowDragOver"],
         "on_moved" => &["{crate}::windows::WindowFrame"],

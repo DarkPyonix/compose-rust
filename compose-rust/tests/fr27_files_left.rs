@@ -18,8 +18,8 @@ use support::Tree;
 
 const EVENTS: &[u8] = include_bytes!("vectors/events.bin");
 
-/// Where the leave sits in the event vector: after the back request, the last record
-/// before it.
+/// Where the leave sits in the event vector: after the back request, and before the paste
+/// request.
 const LEFT_AT: usize = 2098;
 const LEFT_LEN: usize = 16;
 
@@ -68,8 +68,8 @@ fn fr27_files_left_round_trips() {
     let vector = HostEvent::new(19, 303, EventPayload::FilesLeft);
     assert_eq!(
         EVENTS.len(),
-        LEFT_AT + LEFT_LEN,
-        "the leave is the last record"
+        LEFT_AT + LEFT_LEN + 47,
+        "the leave is followed only by the 47 bytes of the paste request"
     );
     assert_eq!(
         decode_event(&EVENTS[LEFT_AT..LEFT_AT + LEFT_LEN]),

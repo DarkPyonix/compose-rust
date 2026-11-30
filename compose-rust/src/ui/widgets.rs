@@ -1333,6 +1333,7 @@ pub(crate) struct TextFieldScope {
     on_focus_lost: Option<Box<dyn FnMut()>>,
     on_key_down: Option<Box<dyn FnMut(KeyEvent)>>,
     on_key_up: Option<Box<dyn FnMut(KeyEvent)>>,
+    on_paste: Option<Box<dyn FnMut(crate::PasteRequest)>>,
     on_composition_change: Option<Box<dyn FnMut(bool)>>,
     on_motion_finished: Option<Box<dyn FnMut(MotionFinished)>>,
     focus_handle: Option<super::FocusHandle>,
@@ -1374,6 +1375,7 @@ pub(crate) fn TextField() -> TextFieldScope {
         on_focus_lost: None,
         on_key_down: None,
         on_key_up: None,
+        on_paste: None,
         on_composition_change: None,
         on_motion_finished: None,
         focus_handle: None,
@@ -1525,6 +1527,14 @@ impl TextFieldScope {
         self
     }
 
+    /// Asks before the field pastes, from the shortcut, the context menu or any other way
+    /// the platform pastes. Calling `consume` on the request drops the paste; otherwise the
+    /// field inserts the text as it would have. Without it the field pastes on its own.
+    pub(crate) fn on_paste(mut self, handler: impl FnMut(crate::PasteRequest) + 'static) -> Self {
+        self.on_paste = Some(std::boxed::Box::new(handler));
+        self
+    }
+
     /// Reports when an input method begins or ends an active composition in the field.
     pub(crate) fn on_composition_change(mut self, handler: impl FnMut(bool) + 'static) -> Self {
         self.on_composition_change = Some(std::boxed::Box::new(handler));
@@ -1632,6 +1642,13 @@ impl TextFieldScope {
             listeners.push((
                 "onkeyup",
                 EventCallback::Key(Rc::new(RefCell::new(handler))),
+            ));
+        }
+        // Only a field with the handler asks, so one without it pastes as it always did.
+        if let Some(handler) = self.on_paste.take() {
+            listeners.push((
+                "onpaste",
+                EventCallback::Paste(Rc::new(RefCell::new(handler))),
             ));
         }
         if let Some(mut handler) = self.on_composition_change.take() {

@@ -72,6 +72,7 @@ mod macros {
             on_motion_finished = Some(|_: MotionFinished| {}),
             bare = true,
             read_only = true,
+            on_paste = Some(|_: compose_rust::PasteRequest| {}),
         );
     }
 
@@ -210,6 +211,7 @@ mod functions {
             None::<&RichTextState>,
             None::<fn(compose_rust::TextFormat)>,
             None::<fn(compose_rust::RichDocument)>,
+            None::<fn(compose_rust::PasteRequest)>,
         );
         let focus = use_focus_handle();
         TextField(
@@ -245,6 +247,7 @@ mod functions {
             None::<&RichTextState>,
             None::<fn(compose_rust::TextFormat)>,
             None::<fn(compose_rust::RichDocument)>,
+            Some(|_: compose_rust::PasteRequest| {}),
         );
     }
 

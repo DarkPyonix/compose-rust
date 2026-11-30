@@ -928,6 +928,11 @@ object ScrollWire {
             EventPayloadType::ClipboardText => output.push_str(
                 ", val request: Int, val status: Int, val length: Int, val text: String",
             ),
+            // A paste a field asks about: the status word as a clipboard read's, the text's
+            // size in UTF-8 bytes, and the text. Never in `toString` either.
+            EventPayloadType::Paste => {
+                output.push_str(", val status: Int, val length: Int, val text: String")
+            }
             // What an input or output request handed back: a value or a file read, keys joined
             // by NUL, or nothing. Never in `toString`, because it is the application's data.
             EventPayloadType::IoAnswer => {
@@ -1016,6 +1021,14 @@ object ScrollWire {
             output.push_str(
                 ") : HostEvent {\n        override fun toString(): String =\n            \"ClipboardText(request=$request, status=$status, length=$length)\"\n    }\n",
             );
+        } else if event.payload == EventPayloadType::Paste {
+            // What is pasted is what the user copied, so it is kept out of every log line too.
+            writeln!(
+                output,
+                ") : HostEvent {{\n        override fun toString(): String =\n            \"{name}(nodeId=$nodeId, handlerId=$handlerId, status=$status, length=$length)\"\n    }}",
+                name = event.name
+            )
+            .unwrap();
         } else {
             output.push_str(") : HostEvent\n");
         }
@@ -1749,7 +1762,7 @@ object Protocol {
                 )
                 .unwrap();
             }
-            EventPayloadType::ClipboardText => {
+            EventPayloadType::ClipboardText | EventPayloadType::Paste => {
                 writeln!(
                     output,
                     "                is HostEvent.{} -> event.text.toByteArray(StandardCharsets.UTF_8)",
@@ -1906,6 +1919,8 @@ object Protocol {
             EventPayloadType::FileDialogResult => 36,
             // The request, the status and the length, then the text's reference.
             EventPayloadType::ClipboardText => 36,
+            // The status and the length, then the text's reference.
+            EventPayloadType::Paste => 32,
             // The request and the status, then the data's reference.
             EventPayloadType::IoAnswer => 32,
             // Five words, then the names' and the kinds' references.
@@ -2316,6 +2331,15 @@ object Protocol {
             EventPayloadType::ClipboardText => {
                 writeln!(output, "                is HostEvent.{} -> {{", event.name).unwrap();
                 output.push_str("                    out.putInt(event.request)\n");
+                output.push_str("                    out.putInt(event.status)\n");
+                output.push_str("                    out.putInt(event.length)\n");
+                output.push_str(
+                    "                    writeStringReference(out, recordLength, text!!)\n",
+                );
+                output.push_str("                }\n");
+            }
+            EventPayloadType::Paste => {
+                writeln!(output, "                is HostEvent.{} -> {{", event.name).unwrap();
                 output.push_str("                    out.putInt(event.status)\n");
                 output.push_str("                    out.putInt(event.length)\n");
                 output.push_str(
@@ -5341,6 +5365,17 @@ pub fn generate_event_vector() -> Result<Vec<u8>, ProtocolError> {
             handler_id: 303,
             payload: EventPayload::FilesLeft,
         },
+        // A paste a text field asks its handler about before it inserts. Last, so no older
+        // record moves.
+        HostEvent {
+            node_id: 8,
+            handler_id: 304,
+            payload: EventPayload::PasteRequested {
+                status: crate::clipboard::read_status::TEXT,
+                len: "한글\n줄 🙂".len() as u32,
+                text: "한글\n줄 🙂",
+            },
+        },
     ];
     let mut output = Vec::new();
     let mut encoded = Vec::new();
@@ -5395,7 +5430,7 @@ pub fn generate_vector_description() -> String {
   }},
   "events": {{
     "file": "events.bin",
-    "description": "Fifty-seven independently decodable event records concatenated in schema order",
+    "description": "Fifty-eight independently decodable event records concatenated in schema order",
     "records": [
       {{ "type": "Clicked", "offset": 0, "length": 16, "nodeId": 7, "handlerId": 11 }},
       {{ "type": "TextChanged", "offset": 16, "length": 30, "nodeId": 8, "handlerId": 12, "text": "한글" }},
@@ -5453,7 +5488,8 @@ pub fn generate_vector_description() -> String {
       {{ "type": "RichTextChanged", "offset": 1887, "length": 171, "nodeId": 26, "handlerId": 35, "text": "제목\n굵게 보통\n항목", "characters": [[7, 6, "bold"], [14, 6, "italic", "ffcc3300"], [21, 6, "underline strikethrough"]], "paragraphs": [[0, "Title", "None", 0, false], [21, "Subheading", "Numbered", 2, true]] }},
       {{ "type": "AssetWanted", "offset": 2058, "length": 20, "nodeId": 0, "handlerId": 0, "assetId": 42 }},
       {{ "type": "BackRequested", "offset": 2078, "length": 20, "nodeId": 1, "handlerId": 302, "source": "EdgeSwipe" }},
-      {{ "type": "FilesLeft", "offset": 2098, "length": 16, "nodeId": 19, "handlerId": 303 }}
+      {{ "type": "FilesLeft", "offset": 2098, "length": 16, "nodeId": 19, "handlerId": 303 }},
+      {{ "type": "PasteRequested", "offset": 2114, "length": 47, "nodeId": 8, "handlerId": 304, "status": 1, "textLength": 15, "text": "한글\n줄 🙂" }}
     ]
   }}
 }}
