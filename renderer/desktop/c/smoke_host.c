@@ -196,6 +196,16 @@ static int want_navigation(void) {
     return flag != NULL && flag[0] == '1' && flag[1] == '\0';
 }
 
+/*
+ * COMPOSE_RUST_SMOKE_ANIMATE=1 changes the label on every frame and asks for the next one from
+ * inside each, an animation that never ends, for the check that counts the renderer's Host
+ * frames against its display clock. Off by default, so the default run stays still.
+ */
+static int want_animation(void) {
+    const char *flag = getenv("COMPOSE_RUST_SMOKE_ANIMATE");
+    return flag != NULL && flag[0] == '1' && flag[1] == '\0';
+}
+
 /* COMPOSE_RUST_SMOKE_IME=1 adds the text field on any platform. */
 static int want_text_field(void) {
 #ifdef __linux__
@@ -723,6 +733,17 @@ HOST_EXPORT int32_t compose_rust_host_render_frame(
     if (frames_served == 2) {
         measure_round_trip();
         measure_sidebar();
+    }
+    /* An animation that never ends: every frame changes the label and asks for the next. */
+    if (frames_served > 2 && want_animation()) {
+        static char frame_label[64];
+        snprintf(frame_label, sizeof frame_label, "smoke host: frame %d", frames_served);
+        build_label_update(frame_label);
+        out->ptr = batch_bytes;
+        out->len = batch_length;
+        out->result = 0;
+        compose_rust_renderer_request_frame();
+        return STATUS_OK;
     }
     out->ptr = NULL;
     out->len = 0;

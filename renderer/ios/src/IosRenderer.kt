@@ -219,6 +219,9 @@ private object IosRendererSession {
                     Modifier.fillMaxSize(),
                     windowNodeId = windowNodeId,
                 )
+                // The display link's ticks against the Host's frames, when asked, for the
+                // window that serves the frames.
+                if (windowNodeId == 0) IosFrameClockReport()
             }
         }
         return rendererRootViewController(content)
