@@ -1,7 +1,10 @@
 package dev.darkpyonix.composerust.ui.platform
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.unit.dp
+import dev.darkpyonix.composerust.foundation.LocalNativeViewWindow
+import dev.darkpyonix.composerust.foundation.NativeViewPlatform
 import dev.darkpyonix.composerust.protocol.Chrome
 import dev.darkpyonix.composerust.protocol.TitleBar
 import dev.darkpyonix.composerust.protocol.WidgetKind
@@ -69,6 +72,7 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     dev.darkpyonix.composerust.ui.node.platformFileDrop = { modifier, node, dispatcher ->
         modifier.nativeFileDrop(node, dispatcher)
     }
+    NativeViewPlatform.available = true
     val host = ComposeRustHost(connection())
     host.start()
 
@@ -106,7 +110,11 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
         host.table.notifications.pump()
     }
     val caption = linuxWindowCaption(asked?.chrome, window.x11.caption())
-    window.setContent { WindowContent(host, caption = caption) }
+    window.setContent {
+        CompositionLocalProvider(LocalNativeViewWindow provides window.nativeViewWindow) {
+            WindowContent(host, caption = caption)
+        }
+    }
     try {
         window.run()
     } finally {
@@ -139,7 +147,9 @@ private fun runWindows(
             // Named rather than left as a bare lambda on its own line, which Kotlin would read
             // as a trailing lambda passed to the call above it.
             val content: @Composable () -> Unit = {
-                WindowContent(host, caption = caption, windowNodeId = config.nodeId)
+                CompositionLocalProvider(LocalNativeViewWindow provides window.nativeViewWindow) {
+                    WindowContent(host, caption = caption, windowNodeId = config.nodeId)
+                }
             }
             content
         },
