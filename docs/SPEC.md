@@ -1861,10 +1861,10 @@ Snackbar를 위젯 태그로 만들면 Host가 **자기 소멸 타이머를 모�
 메시지는 **수명을 가진 사건**이지 트리의 일부가 아닙니다. 그래서 새 **Mutation 태그 12 `ShowMessage`** 하나를 더합니다. Host는 "이 말을 전하라"고 한 번 말하고 잊습니다.
 
 ```
-tag 12, 40바이트: handler_id: u64, text: (offset, len), action: (offset, len), duration: u16, vertical: u16, horizontal: u16, reserved: u16, offset_dp: f32
+tag 12, 44바이트: handler_id: u64, text: (offset, len), action: (offset, len), duration: u16, vertical: u16, horizontal: u16, reserved: u16, offset_dp: f32, window_id: u32
 ```
 
-처음 정한 레코드는 32바이트였습니다. 일시 메시지의 자리와 거리(이슈 #577, 아래)가 PR #721(`5802be7e`)로 `vertical`, `horizontal`, `offset_dp`를 더해 40바이트가 되었습니다([leader, 2026-11-21]). `vertical`과 `horizontal`이 0이면 디자인 시스템이 정한 자리이고, 둘은 함께 0이거나 함께 0이 아닙니다. `offset_dp`가 NaN이면 거리를 정하지 않은 것입니다.
+처음 정한 레코드는 32바이트였습니다. 일시 메시지의 자리와 거리(이슈 #577, 아래)가 PR #721(`5802be7e`)로 `vertical`, `horizontal`, `offset_dp`를 더해 40바이트가 되었습니다([leader, 2026-11-21]). 메시지가 뜨는 창(FR-53.4.1, 이슈 #1129)이 끝에 `window_id`를 더해 44바이트가 되었습니다([leader, 2026-11-30]). `vertical`과 `horizontal`이 0이면 디자인 시스템이 정한 자리이고, 둘은 함께 0이거나 함께 0이 아닙니다. `offset_dp`가 NaN이면 거리를 정하지 않은 것입니다.
 
 - `handler_id`는 동작 라벨을 눌렀을 때 보낼 핸들러 id입니다. 동작이 없으면 0이고, 그때 `action`은 빈 문자열입니다. 누르면 기존 `Clicked`(이벤트 태그 1)를 `node_id = 0`으로 보냅니다. 메시지에는 노드가 없기 때문입니다.
 - `duration`은 `Short=1`, `Long=2`인 닫힌 열거형입니다. 실제 밀리초는 디자인 시스템이 정합니다. 반드시 확인을 받아야 하는 메시지는 일시 메시지가 아니라 `Dialog`이므로 "무기한"은 두지 않습니다.
@@ -1986,7 +1986,7 @@ tag 12, 40바이트: handler_id: u64, text: (offset, len), action: (offset, len)
 4. `Sheet`를 끌어 닫으면 `OnDismiss`가 한 번 가고, 끄는 동안에는 아무 이벤트도 가지 않습니다.
 5. `ShowMessage` 두 개가 한 배치에 오면 첫 번째만 보이고, 그 수명이 끝난 뒤에 두 번째가 보입니다.
 6. 메시지의 동작 라벨을 누르면 `node_id = 0`으로 `Clicked`가 갑니다.
-7. 40바이트 `ShowMessage` 레코드(#577의 자리와 거리 칸을 포함, [leader, provisional] (darkpyonix leader, 2026-11-13))가 Rust와 Kotlin 양쪽에서 같은 바이트로 인코딩되고 디코딩됩니다(PR-4 벡터).
+7. 44바이트 `ShowMessage` 레코드(#577의 자리와 거리 칸, FR-53.4.1의 `window_id`를 포함, [leader, provisional] (darkpyonix leader, 2026-11-13))가 Rust와 Kotlin 양쪽에서 같은 바이트로 인코딩되고 디코딩됩니다(PR-4 벡터).
 8. 세 위젯이 여섯 디자인 시스템 전부에서 렌더링되고, 새 디자인 시스템은 `ComponentRules` 구현 하나로 끝납니다.
 
 #### 21.8 지금까지 확인된 것
@@ -4384,6 +4384,25 @@ Figma 모서리 매끄러움의 경로입니다. 모서리 하나는 **세제곱
 - **기존의 창 이벤트는 창을 밝힙니다.** `WindowSizeChanged`(FR-20), `ZoomChanged`(FR-43), `DensityChanged`(FR-43.1)는 지금 `node_id = 0`으로 옵니다. 여러 창 방식에서는 그 이벤트를 낸 창의 `Window` 노드 id가 그 자리에 들어갑니다. 레코드의 모양은 바뀌지 않습니다. `ColorSchemeChanged`(FR-44)와 `ReducedMotionChanged`(FR-41.2)는 시스템의 것이라 창과 무관하게 `node_id = 0`으로 한 번만 옵니다.
 - **Host API는 자기가 있는 창을 읽습니다.** `use_window_size()`(FR-20.6)와 확대 배율을 읽는 훅은 그것을 부른 composable이 들어 있는 창의 값을 돌려줍니다. 한 창 방식에서는 지금과 같습니다. 그 composable이 어느 창에 있는지는 `current_window()`가 `Window` 노드의 핸들로 돌려줍니다.
 - **포커스 요청은 명령입니다.** 창을 앞으로 가져오고 키 창으로 만드는 일은 상태가 아니라 한 번 일어나는 일이므로 속성이 아니라 레코드(53.10의 `FocusWindow`)입니다. 플랫폼이 포커스 가로채기를 막으면(Windows의 전경 잠금, 일부 X11 창 관리자) 창은 작업 표시줄에서 깜박이는 것으로 그치고, 그때 `WindowFocusChanged`는 오지 않습니다.
+
+#### 53.4.1 메시지가 뜨는 창 (`Agreed`, 이슈 #1129, [leader, 2026-11-30])
+
+일시 메시지(FR-21.4)는 창을 말하지 않았습니다. 여러 창 방식에서 둘째 창의 핸들러가 띄운 메시지가 첫째 창에 뜨거나, 모든 창이 하나의 줄을 나눠 그렸습니다. 사용자가 보고 있는 창이 아니라 엉뚱한 창이 대답합니다.
+
+- **`ShowMessage`가 창을 싣습니다.** 레코드 끝에 `window_id: u32`를 더합니다(FR-21.4의 44바이트 레코드). 새 태그는 없습니다. 값은 메시지를 띄울 `Window` 노드의 id이고, 0은 주 창입니다.
+- **칸은 늘 있습니다.** 한 창 방식의 앱도 그 칸에 0을 씁니다. 그래서 한 창 앱의 `ShowMessage`는 앞의 40바이트가 이 변경 전과 같고, 레코드 길이와 끝의 0 네 바이트만 다릅니다. 이 항목에서 "그대로"는 바이트가 아니라 뜻이 같다는 말입니다(같은 창, 같은 줄, 같은 자리). 칸을 선택으로 두면 길이가 둘인 레코드를 양쪽이 모두 읽어야 하고, `WindowSizeChanged`가 `safe_area_bottom`을 더할 때처럼 늘 있는 칸이 더 단순합니다. 레코드가 바뀌므로 스키마 해시가 움직이고 `mutations.bin` 벡터를 다시 만듭니다.
+- **Rust API.** `Message::show()`는 `windows::current_window()`의 창을 씁니다. 구성 중이면 그 composable이 있는 창, 핸들러 안이면 그 핸들러의 노드가 있는 창, 어느 창 밖이면(한 창 방식은 늘) 0입니다. 그 밖에서 띄우는 코드(워커의 결과를 받아 나중에 띄우는 코드)는 미리 잡아 둔 창으로 `Message::show_in(window: WindowHandle)`을 부릅니다. `show_message(text)`는 `Message::new(text).show()`와 같습니다.
+- **주 창.** 0은 한 창 방식에서는 그 창 하나이고, 여러 창 방식에서는 루트의 첫 `Window` 노드입니다.
+- **줄은 창마다 있습니다.** FR-21.4의 "한 번에 하나, 차례대로, 8개까지"는 창 하나에 대한 규칙입니다. 둘째 창의 메시지가 첫째 창의 메시지 뒤에서 기다리지 않고, 한 창의 메시지가 다른 창에 그려지지 않습니다.
+- **없는 창.** `window_id`가 지금 있는 `Window` 노드가 아니면(이미 닫힌 창, 창이 아닌 노드) Renderer는 그 메시지를 주 창의 줄에 넣습니다. 오류로 보고하지 않습니다. 워커가 결과를 들고 돌아왔을 때 창이 먼저 닫혔다면, 그 결과를 아무 데도 말하지 않는 것보다 남은 창에서 말하는 쪽이 낫기 때문입니다. 주 창도 없으면(여러 창 방식에서 창이 하나도 없음) 그 메시지는 버립니다. 창이 닫히면 그 창의 줄에서 기다리던 메시지도 함께 버립니다. 그 창의 화면에 대한 대답이기 때문입니다.
+
+수용 기준:
+
+1. 여러 창 방식에서 둘째 창의 핸들러가 `Message::show()`를 부르면 나가는 `ShowMessage`의 `window_id`가 둘째 창의 `Window` 노드 id입니다(fr53_message_goes_to_the_window_that_showed_it). Renderer에서 그 메시지는 둘째 창에만 그려지고 첫째 창의 줄은 비어 있습니다.
+2. 창 밖에서 `Message::show_in(window)`로 띄운 메시지가 그 창의 id를 싣습니다(fr53_message_from_a_worker_names_its_window).
+3. 한 창 방식의 앱이 띄운 `ShowMessage`의 앞 40바이트가 이 변경 전과 같고 `window_id`는 0이며, Renderer에서 이 변경 전과 같은 창, 같은 자리에 그려집니다(fr53_message_in_a_single_window_app_is_unchanged).
+4. 닫힌 창의 id를 실은 메시지는 주 창에 그려지고 오류가 보고되지 않습니다(fr53_message_for_a_closed_window_falls_back_to_the_main_window).
+5. 44바이트 레코드가 Rust와 Kotlin에서 같은 바이트로 인코딩되고 디코딩됩니다(PR-4 벡터, FR-21.7의 7번).
 
 #### 53.5 상태와 스레드
 

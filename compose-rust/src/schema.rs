@@ -284,7 +284,7 @@ pub const SCHEMA_DESCRIPTOR: &str = concat!(
     // appending one changes the record's length, so it is part of what the hash covers.
     "overlaytokens=sheet_corner_radius,dialog_corner_radius,popup_corner_radius,sheet_elevation,popup_elevation,dialog_elevation,sheet_padding,dialog_padding,popup_padding,scrim,toast_elevation,toast_corner_radius,toast_container_light,toast_container_dark,toast_content_light,toast_content_dark,toast_border_width,toast_padding_horizontal,toast_padding_vertical,toast_font_size,toast_line_height;",
     // The fields of the message record in wire order, appended to in the same way.
-    "showmessage=handler_id,text,action,duration,vertical,horizontal,offset_dp;",
+    "showmessage=handler_id,text,action,duration,vertical,horizontal,offset_dp,window_id;",
     // The fields of a code editor's hover event in wire order, after the header. Appended to
     // in the same way: a Renderer still writing the shorter record would otherwise be read
     // as broken records rather than refused at the handshake.

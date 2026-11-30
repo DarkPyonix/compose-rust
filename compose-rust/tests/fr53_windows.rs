@@ -963,3 +963,143 @@ fn raw_set_props(batch: &[u8], node: u32) -> Vec<(u16, u16, u64)> {
     }
     found
 }
+
+// ----- a message is shown in the window that said it ------------------------------------
+
+/// The `ShowMessage` records a batch carries, as (text, window).
+fn messages(batch: &[u8]) -> Vec<(String, u32)> {
+    decode_batch(batch)
+        .expect("the batch decodes")
+        .into_iter()
+        .filter_map(|mutation| match mutation {
+            Mutation::ShowMessage {
+                text, window_id, ..
+            } => Some((text.to_owned(), window_id)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[Composable]
+fn Speakers() {
+    for name in ["first", "second"] {
+        key(name, || {
+            Window!(|| {}, title = AsRef::<str>::as_ref(&(name)), {
+                Button!("say", move || compose_rust::Message::new(name).show());
+            });
+        });
+    }
+}
+
+/// A message shown from the second window's handler goes out with the second window's id,
+/// and one from the first window's handler with the first's.
+#[test]
+fn fr53_message_goes_to_the_window_that_showed_it() {
+    compose_rust::message::reset_messages();
+    let mut host = ComposeHost::with_theme(Speakers, Theme::unified(DesignSystem::Material3))
+        .with_window(several_windows());
+    let mut tree = Tree::default();
+    let first = host.rebuild().unwrap().to_vec();
+    let windows = window_ids(&first);
+    assert_eq!(windows.len(), 2);
+    tree.apply(&first);
+
+    let (button, click) = tree.find("Button", Some("say"), 1, PropertyKind::OnClick);
+    let (batch, _) = host
+        .dispatch(event(button, click, EventPayload::Clicked))
+        .expect("the click dispatches");
+    assert_eq!(messages(batch), vec![("second".to_owned(), windows[1])]);
+
+    let (button, click) = tree.find("Button", Some("say"), 0, PropertyKind::OnClick);
+    let (batch, _) = host
+        .dispatch(event(button, click, EventPayload::Clicked))
+        .expect("the click dispatches");
+    assert_eq!(messages(batch), vec![("first".to_owned(), windows[0])]);
+}
+
+thread_local! {
+    static TAKEN: std::cell::Cell<Option<compose_rust::windows::WindowHandle>> =
+        const { std::cell::Cell::new(None) };
+}
+
+#[Composable]
+fn Exporter() {
+    Window!(|| {}, title = "main", {
+        Button!("finish", || {
+            // The result is back. Whoever posts it is not in the window that asked for it.
+            if let Some(window) = TAKEN.with(std::cell::Cell::get) {
+                compose_rust::Message::new("Exported").show_in(window);
+            }
+        });
+    });
+    Window!(|| {}, title = "editor", {
+        // The window is taken while composing, as code that hands work to a worker does.
+        TAKEN.with(|taken| taken.set(compose_rust::windows::current_window()));
+        Text!("editor");
+    });
+}
+
+/// A message posted with `show_in` names the window it was given, not the one the caller
+/// happens to be in.
+#[test]
+fn fr53_message_from_a_worker_names_its_window() {
+    compose_rust::message::reset_messages();
+    TAKEN.with(|taken| taken.set(None));
+    let mut host = ComposeHost::with_theme(Exporter, Theme::unified(DesignSystem::Material3))
+        .with_window(several_windows());
+    let mut tree = Tree::default();
+    let first = host.rebuild().unwrap().to_vec();
+    let windows = window_ids(&first);
+    assert_eq!(windows.len(), 2);
+    tree.apply(&first);
+    let taken = TAKEN
+        .with(std::cell::Cell::get)
+        .expect("the editor took its window");
+    assert_eq!(taken.id(), windows[1]);
+
+    let (button, click) = tree.find("Button", Some("finish"), 0, PropertyKind::OnClick);
+    let (batch, _) = host
+        .dispatch(event(button, click, EventPayload::Clicked))
+        .expect("the click dispatches");
+    assert_eq!(messages(batch), vec![("Exported".to_owned(), windows[1])]);
+}
+
+#[Composable]
+fn OneWindowSpeaker() {
+    Button!("say", || compose_rust::show_message("Saved"));
+}
+
+/// In an application with one window the message names the main window, 0, and every field
+/// before the window is where it always was.
+#[test]
+fn fr53_message_in_a_single_window_app_is_unchanged() {
+    compose_rust::message::reset_messages();
+    let mut host =
+        ComposeHost::with_theme(OneWindowSpeaker, Theme::unified(DesignSystem::Material3))
+            .with_window(WindowSettings::new());
+    let mut tree = Tree::default();
+    tree.apply(host.rebuild().unwrap());
+    let (button, click) = tree.find("Button", Some("say"), 0, PropertyKind::OnClick);
+    let (batch, _) = host
+        .dispatch(event(button, click, EventPayload::Clicked))
+        .expect("the click dispatches");
+    assert_eq!(messages(batch), vec![("Saved".to_owned(), 0)]);
+
+    // The record as it is on the wire: 12 is the message tag, then its length, the handler
+    // (none), two string references, the duration (Short), no placement, no offset (a NaN),
+    // and the window, 0.
+    // Records follow the 12 byte envelope one after another, each led by its tag and its
+    // length.
+    let mut at = 12;
+    while u16::from_le_bytes([batch[at], batch[at + 1]]) != 12 {
+        at += usize::from(u16::from_le_bytes([batch[at + 2], batch[at + 3]]));
+        assert!(at + 4 <= batch.len(), "the message record is in the batch");
+    }
+    assert_eq!(u16::from_le_bytes([batch[at + 2], batch[at + 3]]), 44);
+    let record = &batch[at..at + 44];
+    assert_eq!(&record[4..12], &[0; 8], "no action handler");
+    assert_eq!(&record[28..30], &[1, 0], "short");
+    assert_eq!(&record[30..36], &[0; 6], "no placement and the spare word");
+    assert!(f32::from_le_bytes(record[36..40].try_into().unwrap()).is_nan());
+    assert_eq!(&record[40..44], &[0; 4], "the main window");
+}

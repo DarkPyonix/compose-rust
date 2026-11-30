@@ -10,6 +10,7 @@
 //! produces, in the same way every other record does.
 
 use crate::schema::{MessageDuration, MessagePlacement};
+use crate::windows::WindowHandle;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 
@@ -21,6 +22,8 @@ pub(crate) struct PendingMessage {
     pub(crate) duration: MessageDuration,
     pub(crate) placement: Option<MessagePlacement>,
     pub(crate) offset_dp: Option<f32>,
+    /// The `Window` node it is shown in, or 0 for the main window.
+    pub(crate) window_id: u32,
 }
 
 /// Where message action ids start.
@@ -136,7 +139,34 @@ impl Message {
     }
 
     /// Hands the message over. It goes out with the batch this call produces.
+    ///
+    /// It is shown in the window the caller is in: while composing, the window of the
+    /// composable being composed, and inside a handler, the window of the handler's node.
+    /// Anywhere else, and always in an application with one window, it goes to the main
+    /// window. Code that shows a message later, once a worker's result is back, takes its
+    /// window with [`crate::windows::current_window`] first and calls [`Message::show_in`].
     pub fn show(self) {
+        let window_id = crate::windows::current_window_id();
+        self.post(window_id);
+    }
+
+    /// Hands the message over for `window`, wherever the caller is.
+    ///
+    /// ```ignore
+    /// let window = current_window();
+    /// // ... later, after the work is done:
+    /// if let Some(window) = window {
+    ///     Message::new("Exported").show_in(window);
+    /// }
+    /// ```
+    ///
+    /// A window that has closed by then is answered by the main window, so the message is
+    /// still said somewhere the user can read it.
+    pub fn show_in(self, window: WindowHandle) {
+        self.post(window.id());
+    }
+
+    fn post(self, window_id: u32) {
         let handler_id = match self.on_action {
             Some(callback) => {
                 let id = NEXT_ACTION_ID.with(|next| {
@@ -162,6 +192,7 @@ impl Message {
                 duration: self.duration,
                 placement: self.placement,
                 offset_dp: self.offset_dp,
+                window_id,
             });
         });
     }

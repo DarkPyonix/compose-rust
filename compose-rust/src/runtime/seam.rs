@@ -153,6 +153,22 @@ impl Batch {
         placement: Option<MessagePlacement>,
         offset_dp: Option<f32>,
     ) {
+        self.show_window_message(handler_id, text, action, duration, placement, offset_dp, 0);
+    }
+
+    /// Writes one transient message for the `Window` node `window_id`, or for the main
+    /// window when it is 0, which is what [`Batch::show_placed_message`] writes.
+    #[allow(clippy::too_many_arguments)]
+    pub fn show_window_message(
+        &mut self,
+        handler_id: u64,
+        text: &str,
+        action: &str,
+        duration: MessageDuration,
+        placement: Option<MessagePlacement>,
+        offset_dp: Option<f32>,
+        window_id: u32,
+    ) {
         self.write(Mutation::ShowMessage {
             handler_id,
             text,
@@ -160,6 +176,7 @@ impl Batch {
             duration,
             placement,
             offset_dp,
+            window_id,
         });
     }
 
