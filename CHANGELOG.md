@@ -26,6 +26,10 @@ On the wire it is the modifier `Mask` (tag 46, three words: the brush id and the
 
 On the wire the table is the property `SpanMetrics` (tag 218, a count and 16-byte entries), and the `MeasureText` request record grows from 88 to 96 bytes, with the entries' offset at 88 and their count at 92. A table that names a run the text does not have is a protocol error, and the measure request answers `Malformed`. The schema hash changes (FR-40, [#930](https://github.com/DarkPyonix/compose-rust/issues/930)).
 
+### A lazy list scrolls to an item from code
+
+`LazyColumn`, `LazyRow` and `LazyGrid` take `state`, a `LazyListState` from `remember_lazy_list_state()`. `scroll_to_item(index, offset_dp)` and `animate_scroll_to_item` send `ScrollTo` with the item, and the state reads `first_visible_item()`, `first_visible_item_offset()`, `viewport_size()`, `can_scroll_backward()` and `can_scroll_forward()` from `ScrollChanged`. A chat transcript can open at its newest message and follow new ones while the end is in view, and still compose only the rows on screen. A list without a state sends exactly what it did before. No wire change (FR-80, [#1120](https://github.com/DarkPyonix/compose-rust/issues/1120)).
+
 ### Compose fork moved to 1.11.1-ext.6
 
 The renderer now builds with the Compose fork's `1.11.1-ext.6` (tag `v1.11.1-ext.6`) for Compose, the window modules and skiko-awt alike. On Windows a toast's answer (a press on it, or the permission) now asks for the frame that delivers it through a callback the renderer registers with the fork, instead of the fork calling a compose-rust symbol by name; nothing changes for an application. The fork's other window changes since ext.5 (the CSS cursor keywords, the caption strip height by title bar mode, UI Automation patterns, native views on Windows and Linux, the GDI route as the Windows default) reach applications as the renderer adopts them.

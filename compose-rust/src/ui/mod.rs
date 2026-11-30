@@ -38,6 +38,7 @@
 pub(crate) mod focus;
 mod functions;
 mod lazy;
+pub(crate) mod lazy_state;
 pub(crate) mod rich;
 pub(crate) mod text_handle;
 pub(crate) mod widgets;
@@ -95,6 +96,7 @@ pub use functions::{
     TopAppBar, Window,
 };
 pub use lazy::LazyListScope;
+pub use lazy_state::{LazyListState, remember_lazy_list_state};
 pub use widgets::{ScrollState, remember_scroll_state};
 
 use crate::runtime::composer::{EventCallback, OwnedAttr};

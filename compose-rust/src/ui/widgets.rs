@@ -861,6 +861,22 @@ pub(crate) fn scroll_px_to_layout_dp(px: f64) -> Option<f32> {
     dp.is_finite().then(|| dp.max(0.0) as f32)
 }
 
+/// How many physical pixels one layout dp covers in the window `window` (the id of its
+/// `Window` node), the inverse of [`scroll_px_to_layout_dp`]: the display scale times the
+/// application's zoom step. 0 is the application's only window, or whichever window the
+/// caller is in.
+pub(crate) fn layout_px_per_dp_in(window: u32) -> f64 {
+    let (scale, zoom) = if window == 0 {
+        (crate::density::density(), crate::zoom::zoom())
+    } else {
+        (
+            crate::density::density_of(window),
+            crate::zoom::zoom_of(window),
+        )
+    };
+    f64::from(scale) * f64::from(zoom.app())
+}
+
 fn scroll_state_input(
     state: Option<ScrollState>,
     vertical: bool,
