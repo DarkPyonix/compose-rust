@@ -41,7 +41,10 @@ DXC_FRAME_DIR="$directory" cargo test --workspace is_recorded --quiet
 # download and keep failing after they are published.
 "$repo_root/renderer/scripts/require-fork-artifacts.sh" desktop
 cd "$repo_root/renderer"
+# Through retry-resolution.sh: a download Maven Central refused (429) or dropped is run
+# again, a failing test is not.
 DXC_FRAME_DIR="$directory" DXC_FRAME_FILTER="$filter" \
-    ./kotlin test -p jvm --include-module desktop --include-classes '*SampleScreenshotTest'
+    DXC_RETRY_LOG="${DXC_RETRY_LOG:-$repo_root/renderer/build/sample-shots-retry.log}" \
+    ./scripts/retry-resolution.sh ./kotlin test -p jvm --include-module desktop --include-classes '*SampleScreenshotTest'
 
 echo "wrote $(ls "$directory"/*.png | wc -l | tr -d ' ') pictures to $directory"

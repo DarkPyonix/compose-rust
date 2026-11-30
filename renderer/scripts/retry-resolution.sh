@@ -7,6 +7,9 @@
 #
 # Usage: DXC_RETRY_LOG=<file> retry-resolution.sh <command> [args...]
 #
+# Run it from the project directory: between attempts it clears the failed resolutions Amper
+# keeps in ./build/incremental.state.
+#
 # DXC_RETRY_LOG     where the last attempt's output is kept to read the failure from (required,
 #                   so the caller decides where it goes).
 # DXC_RETRY_ATTEMPTS how many times to run in all (default 3).
@@ -27,7 +30,7 @@ attempts_429="${DXC_RETRY_429_ATTEMPTS:-4}"
 backoff_429="${DXC_RETRY_429_BACKOFF:-60}"
 
 # What Gradle and Amper print when a dependency or plugin could not be fetched.
-pattern='Could not resolve all (artifacts|files|dependencies|task dependencies)|Could not resolve [^ ]+:[^ ]+|Could not find [^ ]+:[^ ]+:|Could not (GET|HEAD|download) |Plugin \[id: .*\] was not found|Unable to (resolve|download)|Read timed out|Connect(ion)? timed out|Connection reset|Remote host terminated the handshake|Received status code (429|5[0-9][0-9])|Too Many Requests|returned error: (429|5[0-9][0-9])'
+pattern='Could not resolve all (artifacts|files|dependencies|task dependencies)|Could not resolve [^ ]+:[^ ]+|Could not find [^ ]+:[^ ]+:|Could not (GET|HEAD|download) |Plugin \[id: .*\] was not found|Unable to (resolve|download|reach)|Read timed out|Connect(ion)? timed out|Connection reset|Remote host terminated the handshake|Received status code (429|5[0-9][0-9])|Too Many Requests|returned error: (429|5[0-9][0-9])'
 # Amper says it as "Expected: 200, actual: 429", and curl -f (the skiko build's downloads) as
 # "The requested URL returned error: 429".
 rate_limited='status code 429|Too Many Requests|actual: 429|returned error: 429'
@@ -51,6 +54,17 @@ while :; do
         exit "$status"
     fi
     echo "==> $1 $why on attempt $attempt; retrying in ${wait}s" >&2
+    # Amper keeps a failed resolution in the project's build/incremental.state, keyed on the
+    # coordinates rather than on whether the download could succeed now, and replays it as up
+    # to date. The state files that record a failed download are removed, so the next attempt
+    # asks the repository again instead of repeating the failure.
+    if [[ -d build/incremental.state ]]; then
+        while IFS= read -r stale; do
+            rm -f -- "$stale"
+            echo "==> removed the cached resolution failure in $stale" >&2
+        done < <(grep -laE 'diagnostics\.(UnableToDownloadChecksums|UnableToDownloadFile|UnableToResolveDependency)' \
+            build/incremental.state/* 2>/dev/null)
+    fi
     sleep "$wait"
     attempt=$((attempt + 1))
 done

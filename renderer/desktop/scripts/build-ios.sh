@@ -87,7 +87,12 @@ echo "==> kotlin build -m ios -m staticlib ($amper_platform)"
 # The compile has to actually run: an up-to-date task logs no arguments, and its arguments
 # are where the resolved klib list comes from.
 rm -rf "$PROJECT_DIR/build/tasks/_ios_compile${amper_platform}Debug"
-(cd "$PROJECT_DIR" && "$KOTLIN_WRAPPER" --log-level=debug build -m ios -m staticlib) >"$build_log" 2>&1 ||
+# Through retry-resolution.sh, which keeps the last attempt's output in $build_log: the
+# build resolves the module's dependencies, and a download Maven Central refused (429) or
+# dropped is run again, while a compile error fails at once. The Kotlin/Native toolchain
+# is fetched ahead of the build with curl, which waits out a 429 (prefetch-github-assets.sh).
+(cd "$PROJECT_DIR" && DXC_PREFETCH_KOTLIN_NATIVE=1 DXC_RETRY_LOG="$build_log" "$PROJECT_DIR/scripts/retry-resolution.sh" \
+    "$KOTLIN_WRAPPER" --log-level=debug build -m ios -m staticlib) >/dev/null ||
     { cat "$build_log" >&2; die "the ios module did not compile" "Full log: $build_log"; }
 
 klib="$PROJECT_DIR/build/tasks/_ios_compile${amper_platform}Debug/ios.klib"
