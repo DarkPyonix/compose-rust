@@ -8,7 +8,7 @@ import java.nio.charset.StandardCharsets
 
 enum class WidgetKind { Column, Row, Box, Text, TextField, Button, Spacer, LazyColumn, ScrollColumn, Image, Icon, Checkbox, RadioButton, Switch, Slider, ProgressIndicator, Divider, Card, Surface, Dialog, Menu, Tabs, TopAppBar, LazyRow, Tooltip, Canvas, DatePicker, TimePicker, Dropdown, Navigation, NavigationItem, Sheet, Scaffold, ScaffoldSlot, LazyGrid, FileDropTarget, ScrollRow, Chip, FloatingAction, Badge, SelectionContainer, SplitPane, CodeEditor, AbsoluteBox, Window, FlowRow, Popover, NativeView, LinearProgressIndicator }
 
-enum class PropertyKind { Text, Placeholder, Enabled, Multiline, OnClick, OnValueChange, OnSubmit, OnFocusLost, OnKeyDown, ItemCount, ItemKey, OnRangeRequested, TypeRole, FontSize, FontWeight, LineHeight, LetterSpacing, Color, TextAlign, MaxLines, Overflow, Arrangement, Spacing, SpaceRole, Alignment, Variant, Asset, Checked, Steps, Determinate, Circular, Vertical, Open, OnDismiss, SelectedIndex, Commands, Value, Min, Max, Icon, Slot, Columns, MinColumnWidth, Spans, OnFilesEntered, OnFilesDropped, Section, Count, Collapsible, ButtonKind, Decorations, SyntaxSpans, TabWidth, OnEditRejected, OnHover, OnSave, OnDecorationClick, Folds, GutterDecorations, OnSelectionChange, Font, WordBreak, OverflowWrap, TabSize, AbsoluteSize, SoftWrap, SpanFonts, OnVisibleRangeChange, OnEditorFocusChange, OnFoldChange, OnCompositionChange, OnPointer, PointerKinds, Cursor, UserSelect, IslandZoom, WindowTitle, WindowSize, WindowMinSize, WindowResizable, WindowChrome, WindowTitleBar, WindowIcon, WindowPosition, WindowRestoreKey, WindowZoomLevel, DragFromPointer, OnWindowCloseRequested, OnWindowFocusChanged, OnWindowMoved, OnWindowDrag, OnWindowUnavailable, OnWindowClosed, OnWindowDragOver, TearOffKey, OnFocusGained, OnKeyUp, AccessibleName, TrackColor, ThumbColor, ActiveTrackColor, ContainerColor, CheckColor, ControlSize, ReportSize, Scrim, Bare, HorizontalSpacing, VerticalSpacing, HorizontalAlignment, VerticalAlignment, MaxItemsInEachRow, Placement, Align, OffsetDp, LineNumbers, GutterMinWidthDp, GutterPaddingDp, TextInsetDp, CodeEditorColors, OnCodeMetrics, OnCodeScrolled, CompactNavigation, OnScrollChanged, CollapseBelow, Snap, MaxHeightFraction, FontFeatureSettings, OnMotionFinished, OnEditGroupResult, OnCaretRect, OnKeyPreview, OnCodePointer, RadioGroup, Minimap, ViewZones, WordWrap, ContentScale, ThumbSize, PlaceholderColor, CaretColor, IconAsset, Presentation, MaxWidth, Separator, SpanFontFeatures, ContentPaddingDp, FixedGutterColumns, ThumbElevation, TrackBorder, SheetHandle, ReadOnly, NativeVisible, OnNativeViewFocus, Indeterminate, OutlineColor, RichText, OnTextFormat, OnRichTextChanged, FoldColumnWidthDp, InsertSpaces, OnBackRequested, SheetDetents, SheetDragToDismiss, ActiveDescendant, ShortcutLabel, MenuEntry, OnFilesLeft, SpanMetrics, Progress }
+enum class PropertyKind { Text, Placeholder, Enabled, Multiline, OnClick, OnValueChange, OnSubmit, OnFocusLost, OnKeyDown, ItemCount, ItemKey, OnRangeRequested, TypeRole, FontSize, FontWeight, LineHeight, LetterSpacing, Color, TextAlign, MaxLines, Overflow, Arrangement, Spacing, SpaceRole, Alignment, Variant, Asset, Checked, Steps, Determinate, Circular, Vertical, Open, OnDismiss, SelectedIndex, Commands, Value, Min, Max, Icon, Slot, Columns, MinColumnWidth, Spans, OnFilesEntered, OnFilesDropped, Section, Count, Collapsible, ButtonKind, Decorations, SyntaxSpans, TabWidth, OnEditRejected, OnHover, OnSave, OnDecorationClick, Folds, GutterDecorations, OnSelectionChange, Font, WordBreak, OverflowWrap, TabSize, AbsoluteSize, SoftWrap, SpanFonts, OnVisibleRangeChange, OnEditorFocusChange, OnFoldChange, OnCompositionChange, OnPointer, PointerKinds, Cursor, UserSelect, IslandZoom, WindowTitle, WindowSize, WindowMinSize, WindowResizable, WindowChrome, WindowTitleBar, WindowIcon, WindowPosition, WindowRestoreKey, WindowZoomLevel, DragFromPointer, OnWindowCloseRequested, OnWindowFocusChanged, OnWindowMoved, OnWindowDrag, OnWindowUnavailable, OnWindowClosed, OnWindowDragOver, TearOffKey, OnFocusGained, OnKeyUp, AccessibleName, TrackColor, ThumbColor, ActiveTrackColor, ContainerColor, CheckColor, ControlSize, ReportSize, Scrim, Bare, HorizontalSpacing, VerticalSpacing, HorizontalAlignment, VerticalAlignment, MaxItemsInEachRow, Placement, Align, OffsetDp, LineNumbers, GutterMinWidthDp, GutterPaddingDp, TextInsetDp, CodeEditorColors, OnCodeMetrics, OnCodeScrolled, CompactNavigation, OnScrollChanged, CollapseBelow, Snap, MaxHeightFraction, FontFeatureSettings, OnMotionFinished, OnEditGroupResult, OnCaretRect, OnKeyPreview, OnCodePointer, RadioGroup, Minimap, ViewZones, WordWrap, ContentScale, ThumbSize, PlaceholderColor, CaretColor, IconAsset, Presentation, MaxWidth, Separator, SpanFontFeatures, ContentPaddingDp, FixedGutterColumns, ThumbElevation, TrackBorder, SheetHandle, ReadOnly, NativeVisible, OnNativeViewFocus, Indeterminate, OutlineColor, RichText, OnTextFormat, OnRichTextChanged, FoldColumnWidthDp, InsertSpaces, OnBackRequested, SheetDetents, SheetDragToDismiss, ActiveDescendant, ShortcutLabel, MenuEntry, OnFilesLeft, SpanMetrics, LineHeightEm, OnPaste, Progress }
 
 enum class Key { Enter, Other, Escape, Tab, Backspace, Delete, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Home, End, PageUp, PageDown, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, ContextMenu }
 
@@ -1349,7 +1349,7 @@ object SpanMetricRecords {
  * the Host's, generated from its schema, so nobody counts bytes by hand on this side.
  */
 object MeasureRecords {
-    const val RECORD_LENGTH = 96
+    const val RECORD_LENGTH = 100
     const val RESULT_LENGTH = 32
     const val KIND_TEXT = 1
     const val KIND_NODE = 2
@@ -1383,6 +1383,7 @@ object MeasureRecords {
     const val TEXT_SPAN_FEATURES_LENGTH_AT = 84
     const val TEXT_SPAN_METRICS_OFFSET_AT = 88
     const val TEXT_SPAN_METRICS_COUNT_AT = 92
+    const val TEXT_LINE_HEIGHT_EM_AT = 96
     const val NODE_ID_AT = 4
     const val NODE_MIN_WIDTH_AT = 8
     const val NODE_MAX_WIDTH_AT = 12
@@ -1458,6 +1459,7 @@ sealed interface Modifier {
     data class WeightUnfilled(val value: kotlin.Float) : Modifier
     data class Backdrop(val blurDp: kotlin.Float, val saturation: kotlin.Float, val tint: Paint) : Modifier
     data class Mask(val brush: Int, val flags: Int, val sizeWidth: kotlin.Float, val sizeHeight: kotlin.Float, val posX: kotlin.Float, val posY: kotlin.Float) : Modifier
+    data class SizeMotion(val role: dev.darkpyonix.composerust.protocol.MotionRole, val durationMs: kotlin.Float, val timing: Int, val flags: Int, val curveA: kotlin.Float, val curveB: kotlin.Float, val curveC: kotlin.Float, val curveD: kotlin.Float) : Modifier
 }
 
 /** How the segment from one keyframe to the next is timed. */
@@ -1622,6 +1624,9 @@ sealed interface Mutation {
      *
      * `vertical` and `horizontal` are where the application asked for it to be drawn and
      * `offsetDp` how far from that edge; null leaves each to the design system.
+     *
+     * `windowId` is the `Window` node it is shown in, and 0 the main window. A window that
+     * no longer exists is answered by the main window.
      */
     data class ShowMessage(
         val handlerId: Long,
@@ -1631,6 +1636,7 @@ sealed interface Mutation {
         val vertical: MessageVertical? = null,
         val horizontal: MessageHorizontal? = null,
         val offsetDp: Float? = null,
+        val windowId: Int = 0,
     ) : Mutation
 
     /**
@@ -2119,13 +2125,17 @@ sealed interface HostEvent {
     data class AssetWanted(override val nodeId: Int, override val handlerId: Long, val assetId: Int) : HostEvent
     data class BackRequested(override val nodeId: Int, override val handlerId: Long, val source: BackSource) : HostEvent
     data class FilesLeft(override val nodeId: Int, override val handlerId: Long) : HostEvent
+    data class PasteRequested(override val nodeId: Int, override val handlerId: Long, val status: Int, val length: Int, val text: String) : HostEvent {
+        override fun toString(): String =
+            "PasteRequested(nodeId=$nodeId, handlerId=$handlerId, status=$status, length=$length)"
+    }
 }
 
 class ProtocolException(message: String, val offset: Int) :
     IllegalArgumentException("$message at byte offset $offset")
 
 object Protocol {
-    const val SCHEMA_HASH: Long = -7951672661536682226L
+    const val SCHEMA_HASH: Long = -3289612934718635148L
     const val PROTOCOL_VERSION: Int = 1
 
     private const val TAG_ENVELOPE = 0
@@ -2600,7 +2610,7 @@ object Protocol {
                         Mutation.ReleaseAsset(readU32(batch, base, available, offset + 4).toInt())
                     }
                     TAG_SHOW_MESSAGE -> {
-                        requireRecordLength(length, 40, offset)
+                        requireRecordLength(length, 44, offset)
                         // Tag 0 in either placement word is "the design system's place",
                         // and a placement is both halves or neither.
                         val rawVertical = readU16(batch, base, available, offset + 30)
@@ -2617,6 +2627,7 @@ object Protocol {
                             if (rawVertical == 0) null else messageVertical(rawVertical, offset + 30),
                             if (rawHorizontal == 0) null else messageHorizontal(rawHorizontal, offset + 32),
                             if (rawOffset.isNaN()) null else rawOffset,
+                            readU32(batch, base, available, offset + 40).toInt(),
                         )
                     }
                     TAG_POST_NOTIFICATION -> {
@@ -2864,6 +2875,7 @@ object Protocol {
                 is HostEvent.AssetWanted -> null
                 is HostEvent.BackRequested -> null
                 is HostEvent.FilesLeft -> null
+                is HostEvent.PasteRequested -> event.text.toByteArray(StandardCharsets.UTF_8)
             }
             val recordLength = when (event) {
                 is HostEvent.Clicked -> 16
@@ -2931,6 +2943,7 @@ object Protocol {
                 is HostEvent.AssetWanted -> 20
                 is HostEvent.BackRequested -> 20
                 is HostEvent.FilesLeft -> 16
+                is HostEvent.PasteRequested -> 32
             }
             val totalLength = recordLength.toLong() + (text?.size ?: 0)
             if (totalLength > Int.MAX_VALUE || totalLength > out.remaining().toLong()) {
@@ -3002,6 +3015,7 @@ object Protocol {
                 is HostEvent.AssetWanted -> 71
                 is HostEvent.BackRequested -> 70
                 is HostEvent.FilesLeft -> 72
+                is HostEvent.PasteRequested -> 73
             }
             out.putShort(tag.toShort())
             out.putShort(recordLength.toShort())
@@ -3313,6 +3327,11 @@ object Protocol {
                 is HostEvent.AssetWanted -> out.putInt(event.assetId)
                 is HostEvent.BackRequested -> out.putInt(backSourceTag(event.source))
                 is HostEvent.FilesLeft -> Unit
+                is HostEvent.PasteRequested -> {
+                    out.putInt(event.status)
+                    out.putInt(event.length)
+                    writeStringReference(out, recordLength, text!!)
+                }
             }
             if (text != null) out.put(text)
             return out.position() - start
@@ -3573,6 +3592,8 @@ object Protocol {
         229 -> PropertyKind.MenuEntry
         230 -> PropertyKind.OnFilesLeft
         218 -> PropertyKind.SpanMetrics
+        231 -> PropertyKind.LineHeightEm
+        232 -> PropertyKind.OnPaste
         27 -> PropertyKind.Progress
         else -> throw ProtocolException("unknown property tag $tag", offset)
     }
@@ -4588,6 +4609,7 @@ object Protocol {
         48 -> 0
         47 -> 0
         46 -> 1
+        49 -> 2
         else -> throw ProtocolException("unknown modifier tag $tag", offset)
     }
 
@@ -4642,6 +4664,7 @@ object Protocol {
             48 -> Modifier.WeightUnfilled(kotlin.Float.fromBits(first.toInt()))
             47 -> Modifier.Backdrop(kotlin.Float.fromBits(first.toInt()), kotlin.Float.fromBits((first ushr 32).toInt()), paint(second, offset))
             46 -> Modifier.Mask(first.toInt(), (first ushr 32).toInt(), kotlin.Float.fromBits(second.toInt()), kotlin.Float.fromBits((second ushr 32).toInt()), kotlin.Float.fromBits(readU64(batch, base, available, at + 16).toInt()), kotlin.Float.fromBits((readU64(batch, base, available, at + 16) ushr 32).toInt()))
+            49 -> Modifier.SizeMotion(motionRole(first.toInt(), offset), kotlin.Float.fromBits((first ushr 32).toInt()), second.toInt(), (second ushr 32).toInt(), kotlin.Float.fromBits(readU64(batch, base, available, at + 16).toInt()), kotlin.Float.fromBits((readU64(batch, base, available, at + 16) ushr 32).toInt()), kotlin.Float.fromBits(readU64(batch, base, available, at + 24).toInt()), kotlin.Float.fromBits((readU64(batch, base, available, at + 24) ushr 32).toInt()))
             else -> throw ProtocolException("unknown modifier tag $tag", offset)
         }
     }

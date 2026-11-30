@@ -451,7 +451,7 @@ mod tests {
             "the number of modifiers moved: {on_purpose}"
         );
         assert_eq!(
-            tables_hash, 0xbba3_095e_1ca2_95bc,
+            tables_hash, 0x161b_52e9_346b_7057,
             "the names, tags or modifier fields of the widget, property and modifier tables \
              moved, and now hash to {tables_hash:#018x}: {on_purpose}"
         );

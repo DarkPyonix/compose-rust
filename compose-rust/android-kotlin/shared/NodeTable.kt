@@ -28,6 +28,7 @@ import dev.darkpyonix.composerust.protocol.SpanMetricRecords
 import dev.darkpyonix.composerust.protocol.TextAlign
 import dev.darkpyonix.composerust.protocol.Theme
 import dev.darkpyonix.composerust.protocol.Window
+import dev.darkpyonix.composerust.protocol.WindowMode
 import dev.darkpyonix.composerust.protocol.WidgetKind
 import dev.darkpyonix.composerust.protocol.Modifier as ProtocolModifier
 import dev.darkpyonix.composerust.foundation.code.CodeEditorModel
@@ -360,12 +361,63 @@ class NodeTable {
     val assets: AssetCache = AssetCache()
 
     /**
-     * The transient messages the Host has asked to say.
+     * The transient messages the Host has asked to say, one line per window.
      *
      * Not part of the node tree, because a message is not part of the tree: it has a
-     * lifetime rather than a position, and that lifetime is owned here.
+     * lifetime rather than a position, and that lifetime is owned here. Each window has a
+     * line of its own, so a message said in one window neither waits behind another
+     * window's nor is drawn there. The line under [ROOT_ID] is the one window of a single
+     * window application.
      */
-    val messages: MessageQueue = MessageQueue()
+    private val messageLines = mutableMapOf<Int, MessageQueue>()
+
+    /** The main window's line: the one window of a single window application. */
+    val messages: MessageQueue get() = messagesFor(ROOT_ID)
+
+    /**
+     * The line of messages the window [windowNodeId] draws, or the main window's for 0.
+     *
+     * The main window is the one window of a single window application, and the first
+     * `Window` at the root of a multi-window one.
+     */
+    fun messagesFor(windowNodeId: Int): MessageQueue {
+        val window = messageWindow(windowNodeId) ?: ROOT_ID
+        return messageLines.getOrPut(window) { MessageQueue() }
+    }
+
+    /**
+     * The line a window's content draws: its own, by its node id, or [ROOT_ID]'s for the
+     * content of a single window application. Unlike [messagesFor] this never answers for
+     * another window, so no message is drawn in two windows at once.
+     */
+    internal fun messageLine(windowNodeId: Int): MessageQueue =
+        messageLines.getOrPut(windowNodeId) { MessageQueue() }
+
+    /**
+     * The window a message for [windowId] is said in: that window while it is open, and the
+     * main window otherwise, so a message whose window has closed is still said somewhere.
+     * Null when there is no window to say it in, which is a multi-window application with
+     * every window closed.
+     */
+    private fun messageWindow(windowId: Int): Int? {
+        if (windowId != ROOT_ID && nodes[windowId]?.widget == WidgetKind.Window) return windowId
+        val main = rootChildren.firstOrNull { nodes[it]?.widget == WidgetKind.Window }
+        if (main != null) return main
+        return if (window?.mode == WindowMode.Windows) null else ROOT_ID
+    }
+
+    private fun showMessage(mutation: Mutation.ShowMessage) {
+        val window = messageWindow(mutation.windowId) ?: return
+        messageLines.getOrPut(window) { MessageQueue() }.post(
+            mutation.handlerId,
+            mutation.text,
+            mutation.action,
+            mutation.duration,
+            mutation.vertical,
+            mutation.horizontal,
+            mutation.offsetDp,
+        )
+    }
 
     /**
      * What the screen's own chrome is using along the window's edges.
@@ -675,7 +727,8 @@ class NodeTable {
         backNodes.clear()
         backRevision++
         assets.clear()
-        messages.clear()
+        // Emptied rather than forgotten: a window already drawing holds its line.
+        messageLines.values.forEach(MessageQueue::clear)
         theme = null
         window = null
         materials = 0
@@ -742,16 +795,9 @@ class NodeTable {
             is Mutation.ReleaseAsset -> assets.release(mutation.assetId)?.let(errors::add)
 
             // A sentence to say, not a node to draw. It joins the line; how long it stays
-            // and what happens to the one behind it is decided on this side.
-            is Mutation.ShowMessage -> messages.post(
-                mutation.handlerId,
-                mutation.text,
-                mutation.action,
-                mutation.duration,
-                mutation.vertical,
-                mutation.horizontal,
-                mutation.offsetDp,
-            )
+            // and what happens to the one behind it is decided on this side. The line is
+            // the window the Host named, or the main window when that one has closed.
+            is Mutation.ShowMessage -> showMessage(mutation)
 
             // Outside the window altogether. The centre decides what the window's own state
             // says about it (whether it is active, whether permission has been asked) and
@@ -1501,6 +1547,18 @@ class NodeTable {
             )
             return
         }
+        if (modifier is ProtocolModifier.SizeMotion) {
+            val problem = dev.darkpyonix.composerust.ui.sizeMotionProblem(modifier)
+            if (problem != null) {
+                // A newer or a broken Host. The modifier is refused and the slot keeps what
+                // it held, so the node keeps the size it had.
+                fail(
+                    TableError.INVALID_MODIFIER,
+                    "SizeMotion modifier on node ${mutation.nodeId} cannot be played: $problem",
+                )
+                return
+            }
+        }
         if (modifier is ProtocolModifier.Backdrop && !backdropIsDrawable(modifier.blurDp, modifier.saturation)) {
             // Reported and kept: the node still has a surface, and what it is drawn with is
             // the one part of the modifier that can be honoured, its tint.
@@ -1623,6 +1681,8 @@ class NodeTable {
         if (node.widget == WidgetKind.Window) {
             windowThemes.remove(nodeId)
             fileDialogs.windowRemoved(nodeId)
+            // What was waiting to be said there answered a screen that is gone.
+            messageLines.remove(nodeId)?.clear()
         }
         animations.removeNode(nodeId)
         materials -= node.modifiers.count { it is ProtocolModifier.Material }
@@ -2101,6 +2161,15 @@ class NodeTable {
                     widget == WidgetKind.Text || widget == WidgetKind.TextField ||
                         widget == WidgetKind.CodeEditor
 
+                // A line height that is a multiple of the font size, on a text and on the
+                // labels that are text: a button's, a chip's, and a field's typed text and
+                // placeholder.
+                PropertyKind.LineHeightEm ->
+                    widget == WidgetKind.Text ||
+                        widget == WidgetKind.Button ||
+                        widget == WidgetKind.Chip ||
+                        widget == WidgetKind.TextField
+
                 PropertyKind.SpanFonts,
                 PropertyKind.SpanFontFeatures,
                 PropertyKind.SpanMetrics,
@@ -2179,6 +2248,10 @@ class NodeTable {
 
                 PropertyKind.OnCompositionChange ->
                     widget == WidgetKind.CodeEditor || widget == WidgetKind.TextField
+
+                // The handler a text field asks before it pastes. A code editor pastes on
+                // its own and asks nobody.
+                PropertyKind.OnPaste -> widget == WidgetKind.TextField
 
                 // Files over a node, files that left it and files let go on it. Only the
                 // widget that exists to receive them, because a handler is attached

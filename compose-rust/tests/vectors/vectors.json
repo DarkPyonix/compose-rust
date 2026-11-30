@@ -1,6 +1,6 @@
 {
   "format": "compose-rust protocol vectors v1",
-  "schemaHashUnsigned": "10495071412172869390",
+  "schemaHashUnsigned": "15157131138990916468",
   "byteOrder": "little-endian",
   "mutations": {
     "file": "mutations.bin",
@@ -40,7 +40,7 @@
   },
   "events": {
     "file": "events.bin",
-    "description": "Fifty-seven independently decodable event records concatenated in schema order",
+    "description": "Fifty-eight independently decodable event records concatenated in schema order",
     "records": [
       { "type": "Clicked", "offset": 0, "length": 16, "nodeId": 7, "handlerId": 11 },
       { "type": "TextChanged", "offset": 16, "length": 30, "nodeId": 8, "handlerId": 12, "text": "한글" },
@@ -98,7 +98,8 @@
       { "type": "RichTextChanged", "offset": 1887, "length": 171, "nodeId": 26, "handlerId": 35, "text": "제목\n굵게 보통\n항목", "characters": [[7, 6, "bold"], [14, 6, "italic", "ffcc3300"], [21, 6, "underline strikethrough"]], "paragraphs": [[0, "Title", "None", 0, false], [21, "Subheading", "Numbered", 2, true]] },
       { "type": "AssetWanted", "offset": 2058, "length": 20, "nodeId": 0, "handlerId": 0, "assetId": 42 },
       { "type": "BackRequested", "offset": 2078, "length": 20, "nodeId": 1, "handlerId": 302, "source": "EdgeSwipe" },
-      { "type": "FilesLeft", "offset": 2098, "length": 16, "nodeId": 19, "handlerId": 303 }
+      { "type": "FilesLeft", "offset": 2098, "length": 16, "nodeId": 19, "handlerId": 303 },
+      { "type": "PasteRequested", "offset": 2114, "length": 47, "nodeId": 8, "handlerId": 304, "status": 1, "textLength": 15, "text": "한글\n줄 🙂" }
     ]
   }
 }
