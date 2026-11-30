@@ -9,6 +9,7 @@
 //! So a message is posted and forgotten. It rides out on the batch the current call
 //! produces, in the same way every other record does.
 
+use crate::runtime::callback_context::Captured;
 use crate::schema::{MessageDuration, MessagePlacement};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -45,7 +46,8 @@ pub(crate) type Action = Box<dyn FnMut()>;
 
 thread_local! {
     static QUEUE: RefCell<Vec<PendingMessage>> = const { RefCell::new(Vec::new()) };
-    static ACTIONS: RefCell<VecDeque<(u64, Action)>> = const {
+    /// Live actions by handler id, with where each message was shown from.
+    static ACTIONS: RefCell<VecDeque<(u64, Action, Captured)>> = const {
         RefCell::new(VecDeque::new())
     };
     static NEXT_ACTION_ID: Cell<u64> = const { Cell::new(ACTION_HANDLER_BASE) };
@@ -89,7 +91,10 @@ impl Message {
     /// Adds the one thing the user can do about the message, such as undoing it.
     ///
     /// The action runs on the UI thread, inside the runtime the application launched, so
-    /// it can change the same state an event handler can.
+    /// it can change the same state an event handler can. A runtime that installed a
+    /// capture with [`set_callback_context`](crate::runtime::set_callback_context) gets it
+    /// run in the context the message was shown from, and not at all when that context is
+    /// gone.
     pub fn with_action(
         mut self,
         label: impl Into<String>,
@@ -144,12 +149,19 @@ impl Message {
                     next.set(id.wrapping_add(1).max(ACTION_HANDLER_BASE));
                     id
                 });
-                ACTIONS.with_borrow_mut(|actions| {
+                let context = Captured::here();
+                // The action pushed out (never more than one, since every push keeps the
+                // list at the bound) is dropped after the list is let go of, because its
+                // context may do anything when it is dropped.
+                let pushed_out = ACTIONS.with_borrow_mut(|actions| {
+                    let mut pushed_out = None;
                     while actions.len() >= LIVE_ACTIONS {
-                        actions.pop_front();
+                        pushed_out = actions.pop_front();
                     }
-                    actions.push_back((id, callback));
+                    actions.push_back((id, callback, context));
+                    pushed_out
                 });
+                drop(pushed_out);
                 id
             }
             None => 0,
@@ -192,17 +204,20 @@ pub(crate) fn drain(mut emit: impl FnMut(&PendingMessage)) {
     });
 }
 
-/// The callback behind a message action id, removed as it is handed over.
+/// The callback behind a message action id, removed as it is handed over, with the context
+/// the message was shown from.
 ///
 /// Removed, because an action is a thing the user does once: the message goes away when it
 /// is pressed, so a second press would be a press on something that is no longer there.
-pub(crate) fn take_action(handler_id: u64) -> Option<Action> {
+pub(crate) fn take_action(handler_id: u64) -> Option<(Action, Captured)> {
     if handler_id < ACTION_HANDLER_BASE {
         return None;
     }
     ACTIONS.with_borrow_mut(|actions| {
-        let position = actions.iter().position(|(id, _)| *id == handler_id)?;
-        actions.remove(position).map(|(_, callback)| callback)
+        let position = actions.iter().position(|(id, _, _)| *id == handler_id)?;
+        actions
+            .remove(position)
+            .map(|(_, callback, context)| (callback, context))
     })
 }
 

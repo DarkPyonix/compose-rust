@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Callbacks the Renderer answers run in the tree that registered them
+
+A runtime that holds several UI trees, one per window, can now say where each callback the Renderer answers later was registered. It installs a capture with `set_callback_context`, on the UI thread, and implements `CallbackContext`. A clipboard read, a file dialog, a storage or picked-file answer, a window request, an application reopen, an animation moment, a notification press, a code editor position query and a message action keep what the capture returned, and their answer runs inside `CallbackContext::enter`. Before, every such answer ran in whichever tree the runtime happened to make current, so a clipboard answer for the second window's editor ran in the first window's tree. A context that is gone does not run the callback at all. Without a capture, or when it returns `None`, delivery is the same bytes in the same order as before, with no allocation; `clear_callback_context` takes the capture away again (FR-53.5.1, [#1130](https://github.com/DarkPyonix/compose-rust/issues/1130)).
+
 ### A hover highlight colour for code
 
 `ColorRole::HoverHighlight` (role 46) is the background of the range the pointer rests on in a code editor. It is the one translucent role: every design system gives it a colour the text and the selection show through, taken from Code-OSS's `editor.hoverHighlightBackground` for Fluent and from each system's accent at the same strength elsewhere (15% light, 25% dark). A `RangeBackground` decoration takes it as well as the diff roles, and the renderer draws it as it is rather than as a wash. Token tables now have 46 rows, and the schema hash moves (FR-13.1-3, FR-38, [#1090](https://github.com/DarkPyonix/compose-rust/issues/1090)).
