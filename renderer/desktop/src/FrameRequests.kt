@@ -66,6 +66,23 @@ internal val LocalFrameRequests = staticCompositionLocalOf { FrameRequests.globa
 internal const val STOPPED_CLOCK_MILLIS = 250L
 
 /**
+ * How many times [serveFrameRequests] has called the Host, over the whole process.
+ *
+ * Read by a platform's frame report to compare against how often the window's display clock
+ * ticked: a window should give the Host no more frames than its display shows. It only counts.
+ * It is a plain field rather than an atomic because every call it counts is made on the UI
+ * thread, and a report reads it there too.
+ */
+internal object HostFrameCount {
+    var calls: Long = 0L
+        private set
+
+    fun counted() {
+        calls++
+    }
+}
+
+/**
  * Serves the Host's frame requests: inside the frame clock while it runs, and directly on
  * this thread when it has stopped.
  *
@@ -98,6 +115,7 @@ internal suspend fun serveFrameRequests(
                 servedInFrame = true
                 lastFrameNanos = frameTimeNanos
                 lastFrame = TimeSource.Monotonic.markNow()
+                HostFrameCount.counted()
                 serve(frameTimeNanos)
             }
         }
@@ -107,6 +125,7 @@ internal suspend fun serveFrameRequests(
             val now = lastFrameNanos + lastFrame.elapsedNow().inWholeNanoseconds
             lastFrameNanos = now
             lastFrame = TimeSource.Monotonic.markNow()
+            HostFrameCount.counted()
             serve(now)
         }
     }

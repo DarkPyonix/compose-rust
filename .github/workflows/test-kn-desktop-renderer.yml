@@ -291,6 +291,35 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+      - name: A window gives the Host one frame per display refresh and no more
+        # An animation that never ends, in one window and then in two. The renderer counts the
+        # Host's frames against the refreshes of each window's display, and the check fails when
+        # the Host is called more often than the display refreshes, or under 95% as often.
+        # Last of the macOS steps, so a failure here leaves every check above with its result.
+        if: matrix.module == 'macos'
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/frame-clock"
+          app=compose-rust/tests/fixtures/consumer/target/release/consumer
+          status=0
+          echo "### macOS Kotlin/Native frame clock" >> "$GITHUB_STEP_SUMMARY"
+          ./.github/scripts/frame-clock-check.sh "$app" --frame-clock 1 \
+            nfr9_one_frame_clock_per_window_macos_host_frames_equal_display_ticks "$out" 2>&1 \
+            | tee -a "$GITHUB_STEP_SUMMARY" || status=1
+          ./.github/scripts/frame-clock-check.sh "$app" --frame-clock-windows 2 \
+            nfr9_one_frame_clock_per_window_macos_two_windows_do_not_double_host_frames "$out" 2>&1 \
+            | tee -a "$GITHUB_STEP_SUMMARY" || status=1
+          exit "$status"
+
+      - name: Keep the frame clock logs
+        if: always() && matrix.module == 'macos'
+        uses: actions/upload-artifact@v4
+        with:
+          name: frame-clock-macos-kn
+          path: ${{ runner.temp }}/frame-clock/
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Build and test the Linux renderer
         if: matrix.module == 'linux'
         working-directory: renderer
