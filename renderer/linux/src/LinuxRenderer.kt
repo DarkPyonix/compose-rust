@@ -172,18 +172,32 @@ private fun runWindows(
             )
             return RendererApi.RUN_FAILED
         }
-        backend.onTurn = { host.table.notifications.pump() }
+        // Each window's Host frames against the clock it should have under a virtual display, a
+        // 60 Hz timer, when asked. A report is started for a window the first turn it is open.
+        val reporting = java.lang.System.getenv("DXC_REPORT_FRAMES") != null
+        val clockReports = LinkedHashMap<PlatformWindow, FrameClockReport>()
+        backend.onTurn = {
+            host.table.notifications.pump()
+            if (reporting) {
+                for (open in manager.openPlatformWindows) {
+                    clockReports.getOrPut(open) {
+                        FrameClockReport(
+                            window = clockReports.size + 1,
+                            emit = { java.lang.System.err.println(it) },
+                            clock = FrameClockReport.fallbackName(FrameClockReport.FALLBACK_HZ),
+                            fallbackHz = FrameClockReport.FALLBACK_HZ,
+                            frameKey = { open },
+                        )
+                    }
+                }
+                for (report in clockReports.values) report.poll()
+            }
+        }
         backend.onApplicationFocus = { host.table.notifications.windowFocusChanged(it) }
         frames.launch {
-            serveFrameRequests(
-                FrameRequests.global.counter,
-                awaitFrame = manager::awaitFrame,
-                serve = { nanos ->
-                    host.renderFrame(nanos)
-                    manager.flushFrame()
-                },
-                alreadyServed = host.requestsBeforeStart,
-            )
+            // The shared driver, which also counts each Host frame under the window whose clock
+            // answered it.
+            serveWindowFrames(host, manager, alreadyServed = host.requestsBeforeStart)
         }
         backend.run()
     } finally {

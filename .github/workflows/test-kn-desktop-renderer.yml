@@ -404,7 +404,7 @@ jobs:
           retention-days: 14
 
       - name: A window gives the Host no more frames than its clock ticks
-        # The same animation as the macOS step, under Xvfb. A virtual display has no vertical
+        # The same animation as the macOS step, in one window and then in two, under Xvfb. A virtual display has no vertical
         # sync to count, so the window is held to the clock it should have there, a 60 Hz
         # timer, and the check fails when the Host is called more often than that clock ticks,
         # or under 95% as often. Last of the Linux steps, so a failure here leaves every check
@@ -412,11 +412,18 @@ jobs:
         if: matrix.module == 'linux'
         run: |
           set -euo pipefail
+          app=compose-rust/tests/fixtures/consumer/target/release/consumer
+          status=0
           echo "### Linux Kotlin/Native frame clock" >> "$GITHUB_STEP_SUMMARY"
           xvfb-run -a -s '-screen 0 1280x1024x24' ./.github/scripts/frame-clock-check.sh \
-            compose-rust/tests/fixtures/consumer/target/release/consumer --frame-clock 1 \
+            "$app" --frame-clock 1 \
             nfr9_one_frame_clock_per_window_linux_host_frames_equal_clock_ticks "$RUNNER_TEMP/frame-clock" 2>&1 \
-            | tee -a "$GITHUB_STEP_SUMMARY"
+            | tee -a "$GITHUB_STEP_SUMMARY" || status=1
+          xvfb-run -a -s '-screen 0 1280x1024x24' ./.github/scripts/frame-clock-check.sh \
+            "$app" --frame-clock-windows 2 \
+            nfr9_one_frame_clock_per_window_linux_two_windows_do_not_double_host_frames "$RUNNER_TEMP/frame-clock" 2>&1 \
+            | tee -a "$GITHUB_STEP_SUMMARY" || status=1
+          exit "$status"
 
       - name: Keep the Linux frame clock logs
         if: always() && matrix.module == 'linux'

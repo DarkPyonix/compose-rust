@@ -70,6 +70,9 @@ class WindowManager(
     /** The ids of the `Window` nodes that have a platform window open now, in opening order. */
     val openWindows: List<Int> get() = entries.values.filter { it.platform != null }.map { it.nodeId }
 
+    /** The platform windows open now, in the order their nodes were opened. */
+    val openPlatformWindows: List<PlatformWindow> get() = entries.values.mapNotNull { it.platform }
+
     private val appListener = object : ApplicationListener {
         override fun onReopen() {
             host.dispatch(HostEvent.ApplicationReopen(nodeId = 0, handlerId = 0))
