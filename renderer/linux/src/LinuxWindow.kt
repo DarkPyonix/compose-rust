@@ -359,6 +359,7 @@ internal class LinuxWindow private constructor(
      */
     override fun onScaleChanged(scale: Float) {
         zoomDirty = true
+        nativeViewWindow.onScaleChanged(scale)
     }
 
     /**

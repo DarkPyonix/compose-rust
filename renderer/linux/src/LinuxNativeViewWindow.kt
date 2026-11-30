@@ -12,12 +12,19 @@ import org.thisisthepy.compose.window.WindowEvent
 
 /**
  * The platform view slot of one Kotlin/Native Linux X11 window: adapts the fork's
- * `X11Window.nativeViews` ([NativeViews]) to the renderer's [NativeViewWindow].
+ * `X11Window.nativeViews` ([NativeViews]) to the renderer's [NativeViewWindow]. The fork puts
+ * each Host-made X window into the top-level window as a child, places, clips and focuses it.
+ *
+ * The slots and the scale are read through [slots] and [measuredScale] each time, so a window
+ * that has closed answers with no slots and a parent handle of 0.
  */
 internal class LinuxNativeViewWindow(
-    private val window: LinuxWindow,
+    private val slots: () -> NativeViews?,
+    private val measuredScale: () -> Float,
 ) : NativeViewWindow {
-    private val views: NativeViews? get() = window.x11.nativeViews
+    constructor(window: LinuxWindow) : this({ window.x11.nativeViews }, { window.x11.measure().scale })
+
+    private val views: NativeViews? get() = slots()
 
     override var events: NativeViewWindowEvents? = null
 
@@ -28,7 +35,7 @@ internal class LinuxNativeViewWindow(
         get() = NativeViewWire.PARENT_X11
 
     override val scale: Float
-        get() = window.x11.measure().scale.takeIf { it > 0f } ?: 1f
+        get() = measuredScale().takeIf { it > 0f } ?: 1f
 
     override fun attach(id: Int, handle: Long): Boolean = views?.attach(id, handle) ?: false
 
@@ -77,10 +84,16 @@ internal class LinuxNativeViewWindow(
         views?.detach(id)
     }
 
+    /** The window's scale changed: the renderer reports the new one to the Host with the parent handle. */
+    internal fun onScaleChanged(scale: Float) {
+        events?.scaleChanged(scale.takeIf { it > 0f } ?: 1f)
+    }
+
+    /** Passes on what the window says about its slots' keyboard focus; everything else is the scene's. */
     internal fun onWindowEvent(event: WindowEvent) {
         when (event.kind) {
-            WindowEvent.NATIVE_VIEW_FOCUS_IN -> events?.focusChanged(event.keyCode, true)
-            WindowEvent.NATIVE_VIEW_FOCUS_OUT -> events?.focusChanged(event.keyCode, false)
+            WindowEvent.NATIVE_VIEW_FOCUS_IN -> events?.focusChanged(event.nativeViewId, true)
+            WindowEvent.NATIVE_VIEW_FOCUS_OUT -> events?.focusChanged(event.nativeViewId, false)
         }
     }
 
