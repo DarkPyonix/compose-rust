@@ -2310,6 +2310,32 @@ FR-41의 `AnimationEvent`(이벤트 31)는 쓰지 않습니다. 그 이벤트는
 7. `MotionFinished`와 `OnMotionFinished`가 PR-4 프로토콜 벡터에서 Rust와 Kotlin 양쪽으로 같은 바이트로 왕복합니다(`fr24_motion_finished_round_trips`).
 8. 일곱 디자인 시스템에서 기준 1이 성립합니다. 끝나는 시각은 시스템마다 다르고(FR-24의 기존 기준), 이벤트 수는 모두 하나입니다.
 
+#### 24.2 자식은 제자리에 두고 컨테이너 크기만 움직이는 모션 (이슈 #1138)
+
+요청한 쪽: Ember D59(사이드바 접힘에 대한 소유자 검토). 사이드바가 접힐 때 안의 아이콘은 움직이지 않고 폭만 바뀌어야 하며, 자식은 움직이는 경계에 잘리거나 드러나야 합니다. 지금의 `Modifier::Motion(role)`은 `animateContentSize`로 돌므로 자식을 목표 크기로 배치한 뒤 자릅니다. 그래서 폭이 줄어드는 동안 가운데 정렬된 자식이 처음부터 새 자리로 가 있습니다. 또 디자인 시스템 역할만 받고, 길이와 곡선을 직접 줄 수 없습니다. 사이드바 접힘처럼 화면의 저자가 길이와 곡선을 이미 정한 경우에는 FR-41.2와 같은 이유로 탈출구가 필요합니다. 역할이 기본이고 길이와 곡선은 탈출구라는 관계는 그대로입니다.
+
+- **Rust API.** `Modifier::size_motion(SizeMotion)`. `SizeMotion::new(role)`이 기본값이고, `duration_ms(f32)`와 `curve(Timing)`로 길이와 곡선을 정하며, `width_only()`와 `height_only()`로 움직일 축을 고릅니다. 기본은 두 축 모두입니다. 곡선은 `StartAnimation`의 `Timing`(Linear, CubicBezier, Steps, Spring)을 그대로 씁니다. 길이만 주면 곡선은 역할의 것이고, 곡선만 주면 길이는 역할의 것입니다. 한 노드에 `motion`과 함께 달 수 있으며, 그 경우 크기는 이 수정자가 움직입니다.
+- **와이어.** 수정자 `SizeMotion`, 수정자 태그 49. 값은 네 워드(`extra_words = 2`, 레코드 44바이트)입니다.
+  - 첫 워드: `role: MotionRole`(아래 32비트), `duration_ms: f32`(위 32비트). NaN이면 역할의 길이입니다.
+  - 둘째 워드: `timing: u32`(아래), `flags: u32`(위). `timing`의 첫 바이트는 곡선 종류로, 0이면 역할의 곡선이고 1~4는 `TimingKind`입니다. 둘째 바이트는 `Steps`의 `StepPosition`이며 다른 종류에서는 0입니다. 위 두 바이트는 0입니다. `flags`의 비트 0은 폭, 비트 1은 높이를 움직입니다. 나머지 비트는 0입니다.
+  - 셋째, 넷째 워드: 곡선의 수 네 개 `curve_a..curve_d`(f32). `CubicBezier`는 `x1, y1, x2, y2`, `Spring`은 `stiffness, damping_ratio, 0, 0`, `Steps`는 `count`(정수인 f32)와 0 셋, 그 밖에는 모두 0입니다.
+  - 다음은 `ProtocolError`입니다. 축이 하나도 없음, 음수나 무한대인 길이, 알 수 없는 곡선 종류, 0이 아닌 예약 비트, `StartAnimation`의 키프레임과 같은 규칙을 어긴 곡선 값(베지어의 x가 0..1 밖, 스프링 값이 양의 유한수가 아님, 정수가 아니거나 너무 작은 계단 수).
+  - 스키마 해시가 움직입니다. 이 수정자가 없는 트리의 와이어는 한 바이트도 다르지 않습니다.
+- **Renderer.** 공유 인터프리터의 `ModifierChain.kt` 한 곳입니다(데스크톱 세 OS, iOS, Android, Web 공통).
+  - 자식은 자기 크기로 측정합니다. 움직이는 축에서는 들어오는 최대 제약 안의 목표 크기까지 자식이 원하는 만큼 받고, 애니메이션 중인 경계로 줄이지 않습니다. 컨테이너는 목표 크기를 향해 지정된 스펙으로 크기를 움직이고, 그 경계로 내용을 자릅니다.
+  - 자식은 시작 쪽(왼쪽에서 오른쪽으로 읽는 화면에서는 왼쪽, 위)에 정렬합니다. 그래서 폭이 줄고 늘어나는 동안 자식의 x는 바뀌지 않습니다. 오른쪽에서 왼쪽으로 읽는 화면에서는 오른쪽 끝이 시작입니다.
+  - 매 프레임 배치를 보내지 않습니다. 재생은 Renderer의 프레임 시계 위에서 끝까지 갑니다(D5).
+  - 모션 감소: FR-24대로 역할이 `Instant`로 해석되고, 길이를 직접 준 경우에도 길이 0으로 끝납니다. 크기는 한 프레임 안에 바뀝니다.
+  - 끝남 알림: `on_motion_finished`가 붙은 노드에는 24.1과 같은 규칙으로 `MotionFinished`를 보냅니다. 멈춘 것 하나만, 끝난 크기를 dp로 싣고, 처음 배치와 크기가 그대로인 배치에는 보내지 않으며, 모션 감소에서도 보냅니다.
+- **비용.** 크기 변화 한 번에 이벤트가 많아야 한 건입니다. 정상 상태 할당이 없습니다.
+
+수용 기준.
+1. `size_motion(SizeMotion::new(Standard).width_only())`를 단 240dp 폭의 컨테이너 안, 시작에서 16dp 떨어진 24dp 아이콘이 폭을 72dp로 줄이는 애니메이션 내내 x = 16dp에 있고, 컨테이너의 폭은 그 사이 값을 지나며, 경계 밖 픽셀은 그려지지 않습니다. 늘릴 때도 같습니다(`fr24_2_size_motion_keeps_children_in_place`).
+2. `duration_ms(400)`과 `curve(Linear)`를 준 노드는 디자인 시스템과 관계없이 400ms 안팎(한 프레임 이내)에 멈추고, 절반 시점의 폭이 시작과 끝의 중간에서 한 프레임 오차 안에 있습니다(`fr24_2_size_motion_takes_an_explicit_duration`).
+3. `SizeMotion`이 PR-4 프로토콜 벡터에서 Rust와 Kotlin 양쪽으로 같은 바이트로 왕복하고, 위의 잘못된 값은 각각 `ProtocolError`입니다(`fr24_2_size_motion_round_trips`).
+4. 모션 감소가 켜지면 길이를 준 경우를 포함해 크기가 한 프레임 안에 바뀝니다(`fr24_2_reduced_motion_makes_it_instant`).
+5. `on_motion_finished`를 단 노드에서 크기 변화 한 번에 `MotionFinished`가 정확히 한 번, 끝난 크기로 옵니다. 처음 배치에는 오지 않습니다(`fr24_2_size_motion_reports_finished`).
+
 ### FR-25 Grid (`Draft`)
 
 > **검증 기록(#58).** `fr25_a_window_grows_to_the_rows_it_touches`, `fr25_the_last_row_may_be_short`, `fr25_an_empty_window_stays_empty`는 행 범위를 확인합니다. 1,000개 그리드의 실제 스크롤, 창 크기 변경 뒤의 열과 순서, 그리고 크기 0 아이템의 경계 호출 수는 확인하지 않았습니다.
