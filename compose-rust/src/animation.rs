@@ -13,6 +13,7 @@
 //! [`Mutation::StartAnimation`]: crate::protocol::Mutation::StartAnimation
 
 use crate::protocol::Mutation;
+use crate::runtime::callback_context::{Subscribed, deliver_each, subscribe, unsubscribe};
 use crate::schema::{
     AnimatedProperty, Animation, AnimationControl, AnimationEventKind, ReducedMotion,
     TransformFunction,
@@ -140,7 +141,8 @@ thread_local! {
     /// Unknown until the Renderer says, which it does once after start.
     static REDUCED_MOTION: Cell<ReducedMotion> = const { Cell::new(ReducedMotion::Unknown) };
     static SUBSCRIBERS: RefCell<Vec<Subscriber>> = const { RefCell::new(Vec::new()) };
-    static MOMENT_HANDLERS: RefCell<Vec<(u64, MomentHandler)>> = const { RefCell::new(Vec::new()) };
+    static MOMENT_HANDLERS: RefCell<Vec<Subscribed<MomentHandler>>> =
+        const { RefCell::new(Vec::new()) };
     static NEXT_ID: Cell<u64> = const { Cell::new(1) };
 }
 
@@ -200,27 +202,25 @@ pub struct AnimationEventSubscription {
 
 /// Calls `handler` with every animation event the Renderer reports. Only the kinds an
 /// animation asked for are ever reported.
+///
+/// A runtime that installed a capture with
+/// [`set_callback_context`](crate::runtime::set_callback_context) gets `handler` run in the
+/// context it was registered from, and not at all once that context is gone.
 pub fn on_animation_event(handler: Rc<dyn Fn(AnimationMoment)>) -> AnimationEventSubscription {
     let id = next_id();
-    MOMENT_HANDLERS.with_borrow_mut(|handlers| handlers.push((id, handler)));
+    subscribe(&MOMENT_HANDLERS, id, handler);
     AnimationEventSubscription { id }
 }
 
 impl Drop for AnimationEventSubscription {
     fn drop(&mut self) {
-        MOMENT_HANDLERS.with_borrow_mut(|handlers| handlers.retain(|(id, _)| *id != self.id));
+        unsubscribe(&MOMENT_HANDLERS, self.id);
     }
 }
 
 /// Hands one moment to every registered handler. Returns whether any was registered.
 pub(crate) fn deliver(moment: AnimationMoment) -> bool {
-    // Copied out first, because a handler may register or drop one.
-    let handlers: Vec<MomentHandler> =
-        MOMENT_HANDLERS.with_borrow(|handlers| handlers.iter().map(|(_, h)| h.clone()).collect());
-    for handler in &handlers {
-        handler(moment);
-    }
-    !handlers.is_empty()
+    deliver_each(&MOMENT_HANDLERS, |handler| handler(moment))
 }
 
 /// Forgets the setting, the readers, the handlers and anything still queued. Used between

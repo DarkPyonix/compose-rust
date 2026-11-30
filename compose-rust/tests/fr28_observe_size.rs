@@ -107,3 +107,115 @@ fn fr28_the_builder_sends_every_dp_only_when_asked() {
     );
     assert_eq!(dump.matches("ObserveSize").count(), 1, "{dump}");
 }
+
+mod observed_nodes {
+    use std::cell::{Cell, RefCell};
+
+    use compose_rust::protocol::{HostEvent, Mutation, ProtocolError, decode_batch};
+    use compose_rust::runtime::{
+        Composable, MutableState, mutable_state_of, remember, remember_node_size,
+    };
+    use compose_rust::ui::*;
+    use compose_rust::{Batch, Host, Modifier as WireModifier, Recomposer, Runtime};
+
+    thread_local! {
+        static SEEN: RefCell<Vec<(u32, u32)>> = const { RefCell::new(Vec::new()) };
+        static TOKEN: Cell<i64> = const { Cell::new(0) };
+        static STAYING: Cell<i64> = const { Cell::new(0) };
+        static SHOWN: RefCell<Option<MutableState<bool>>> = const { RefCell::new(None) };
+    }
+
+    /// A runtime that wraps the composition the way one that writes trees of its own
+    /// under a composable's node does, and keeps what `observed_nodes` said after each call.
+    struct Wrapper(Recomposer);
+
+    impl Wrapper {
+        fn record(&self) {
+            SEEN.with_borrow_mut(|seen| *seen = self.0.observed_nodes());
+        }
+    }
+
+    impl Runtime for Wrapper {
+        fn batch(&self) -> &Batch {
+            self.0.batch()
+        }
+
+        fn batch_mut(&mut self) -> &mut Batch {
+            self.0.batch_mut()
+        }
+
+        fn rebuild(&mut self) {
+            Runtime::rebuild(&mut self.0);
+            self.record();
+        }
+
+        fn render(&mut self, frame_time_nanos: Option<u64>) {
+            Runtime::render(&mut self.0, frame_time_nanos);
+            self.record();
+        }
+
+        fn handle_event(&mut self, event: &HostEvent<'_>) -> Result<i64, ProtocolError> {
+            self.0.handle_event(event)
+        }
+    }
+
+    #[Composable]
+    fn screen() {
+        let shown = remember(|| mutable_state_of(true));
+        SHOWN.with_borrow_mut(|slot| *slot = Some(shown));
+        if shown.get() {
+            let size = remember_node_size();
+            TOKEN.set(size.token());
+            Box!(modifier = Modifier.observe_size(size.token()));
+        }
+        let staying = remember_node_size();
+        STAYING.set(staying.token());
+        Box!(modifier = Modifier.observe_size(staying.token()));
+    }
+
+    /// A runtime that wraps the composition finds the node a composable's size token is on,
+    /// and stops finding it once the composable leaves.
+    #[test]
+    fn fr28_observed_nodes_name_the_node_a_token_is_on() {
+        let mut host = Host::new(|| {
+            std::boxed::Box::new(Wrapper(Recomposer::new(screen))) as std::boxed::Box<dyn Runtime>
+        });
+        let first = decode_batch(host.rebuild().unwrap()).unwrap();
+        let measured: Vec<(u32, u32)> = first
+            .iter()
+            .filter_map(|mutation| match mutation {
+                Mutation::SetModifier {
+                    node_id,
+                    modifier: WireModifier::ObserveSize { token, .. },
+                    ..
+                } => Some((*node_id, *token)),
+                _ => None,
+            })
+            .collect();
+        let token = TOKEN.get() as u32;
+        let staying = STAYING.get() as u32;
+        let node = measured
+            .iter()
+            .find_map(|&(node, t)| (t == token).then_some(node))
+            .expect("the first box asked to be measured");
+        let other = measured
+            .iter()
+            .find_map(|&(node, t)| (t == staying).then_some(node))
+            .expect("the second box asked to be measured");
+        let mut expected = vec![(node, token), (other, staying)];
+        expected.sort_unstable();
+        assert_eq!(
+            SEEN.with_borrow(Clone::clone),
+            expected,
+            "every measured node, in node id order",
+        );
+
+        SHOWN.with_borrow(|shown| shown.as_ref().unwrap().set(false));
+        let _ = host.render_frame(0).unwrap();
+        assert_eq!(
+            SEEN.with_borrow(Clone::clone),
+            vec![(other, staying)],
+            "a node that left the composition is still reported",
+        );
+    }
+}

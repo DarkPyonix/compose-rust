@@ -200,6 +200,13 @@ pub(crate) enum EventCallback {
 /// Where a scroll container is, as the Renderer reports it: physical pixels on both axes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ScrollReport {
+    /// In a lazy list, the first item in view, which the main axis offset is measured
+    /// into. 0 everywhere else.
+    pub(crate) item: u32,
+    /// The container can still scroll towards the start of its main axis.
+    pub(crate) can_scroll_backward: bool,
+    /// The container can still scroll towards the end of its main axis.
+    pub(crate) can_scroll_forward: bool,
     pub(crate) x_px: f64,
     pub(crate) y_px: f64,
     pub(crate) max_x_px: f64,
@@ -300,6 +307,11 @@ pub(crate) struct Composer {
     text_binding: Option<Rc<crate::ui::text_handle::TextFieldTarget>>,
     /// The text field handles given a text since the last batch, each once.
     text_requests: Vec<Rc<crate::ui::text_handle::TextFieldTarget>>,
+    /// The lazy list state the list being composed asked to be bound to its node.
+    scroll_binding: Option<Rc<crate::ui::lazy_state::LazyListTarget>>,
+    /// The lazy list states with a request waiting, each once. A state whose list is not
+    /// on screen stays here until it is.
+    scroll_requests: Vec<Rc<crate::ui::lazy_state::LazyListTarget>>,
 }
 
 impl Composer {
@@ -344,6 +356,8 @@ impl Composer {
             rich_requests: Vec::new(),
             text_binding: None,
             text_requests: Vec::new(),
+            scroll_binding: None,
+            scroll_requests: Vec::new(),
         }
     }
 
@@ -1211,6 +1225,14 @@ impl Composer {
         if let Some(target) = self.text_binding.take() {
             target.node.set(node);
         }
+        if let Some(target) = self.scroll_binding.take() {
+            target.node.set(node);
+            target.window.set(self.enclosing_window());
+            // A request made before the list was composed goes out with this batch.
+            if target.has_pending() {
+                self.request_scroll(target);
+            }
+        }
         node
     }
 
@@ -1355,6 +1377,70 @@ impl Composer {
         if self.focus_requests.is_empty() {
             self.focus_requests = requests;
         }
+    }
+
+    /// Binds a lazy list state to the node the next `update_node` creates or updates, which
+    /// is the node of the list that asked.
+    pub(crate) fn bind_scroll_to_next_node(
+        &mut self,
+        target: Rc<crate::ui::lazy_state::LazyListTarget>,
+    ) {
+        if self.composing() {
+            self.scroll_binding = Some(target);
+        }
+    }
+
+    /// Records that a lazy list state has a request waiting, to be written with the next
+    /// batch once its list is on screen. A state is listed once however often it asks.
+    pub(crate) fn request_scroll(&mut self, target: Rc<crate::ui::lazy_state::LazyListTarget>) {
+        if !target.queued.replace(true) {
+            self.scroll_requests.push(target);
+        }
+    }
+
+    /// Writes one `ScrollTo` for each lazy list on screen that has a request waiting, on
+    /// the list's main axis and in the pixels of the window it is in. A state whose list is
+    /// not there yet keeps its request, and a state nobody holds any more drops it.
+    pub(crate) fn flush_scroll_requests(&mut self) {
+        if self.scroll_requests.is_empty() {
+            return;
+        }
+        let mut requests = std::mem::take(&mut self.scroll_requests);
+        let mut index = 0;
+        while index < requests.len() {
+            let target = &requests[index];
+            let node = target.node.get();
+            if Rc::strong_count(target) == 1 {
+                target.take();
+                target.queued.set(false);
+                requests.swap_remove(index);
+            } else if node != 0 && self.writer.is_placed(node) {
+                target.queued.set(false);
+                if let Some(request) = target.take() {
+                    let offset_px = f64::from(request.offset_dp)
+                        * crate::ui::widgets::layout_px_per_dp_in(target.window.get());
+                    let (x_px, y_px) = if target.vertical.get() {
+                        (None, Some(offset_px))
+                    } else {
+                        (Some(offset_px), None)
+                    };
+                    self.writer.batch_mut().scroll_to(
+                        node,
+                        crate::schema::ScrollTo {
+                            x_px,
+                            y_px,
+                            item: request.item,
+                            animate: request.animate,
+                        },
+                    );
+                }
+                requests.swap_remove(index);
+            } else {
+                index += 1;
+            }
+        }
+        // What is left waits for its list. The buffer is kept for its capacity.
+        self.scroll_requests = requests;
     }
 
     /// Opens the node context a widget's children are placed in.
