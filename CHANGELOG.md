@@ -26,6 +26,10 @@ On the wire it is the modifier `Mask` (tag 46, three words: the brush id and the
 
 On the wire the table is the property `SpanMetrics` (tag 218, a count and 16-byte entries), and the `MeasureText` request record grows from 88 to 96 bytes, with the entries' offset at 88 and their count at 92. A table that names a run the text does not have is a protocol error, and the measure request answers `Malformed`. The schema hash changes (FR-40, [#930](https://github.com/DarkPyonix/compose-rust/issues/930)).
 
+### A modifier key held on its own reaches the window's `keyboardModifiers`
+
+The renderer's desktop windows now report the modifier keys held in `LocalWindowInfo.current.keyboardModifiers` as soon as one goes down or up, with no pointer move after it and no focused field, and let go of all of them when the window loses the keyboard. Before, the window said nothing about a modifier until the pointer next moved, so a code editor could not see Alt held while the pointer rested. The Windows window now hands over its keys in the numbering the macOS and X11 windows use, with Shift, Ctrl, Alt and Win reported by side: a right Shift reaches the Host as the right Shift (HID `0xE5`), where Windows used to report the left one for both. This comes with the Compose fork's window change that sends a modifier pressed alone and the Windows key numbering (fork #338, #340; [#1089](https://github.com/DarkPyonix/compose-rust/issues/1089)).
+
 ### A lazy list scrolls to an item from code
 
 `LazyColumn`, `LazyRow` and `LazyGrid` take `state`, a `LazyListState` from `remember_lazy_list_state()`. `scroll_to_item(index, offset_dp)` and `animate_scroll_to_item` send `ScrollTo` with the item, and the state reads `first_visible_item()`, `first_visible_item_offset()`, `viewport_size()`, `can_scroll_backward()` and `can_scroll_forward()` from `ScrollChanged`. A chat transcript can open at its newest message and follow new ones while the end is in view, and still compose only the rows on screen. A list without a state sends exactly what it did before. No wire change (FR-80, [#1120](https://github.com/DarkPyonix/compose-rust/issues/1120)).

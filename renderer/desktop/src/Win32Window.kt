@@ -8,7 +8,9 @@ import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.scene.CanvasLayersComposeScene
 import androidx.compose.ui.scene.ComposeScene
 import androidx.compose.ui.unit.IntSize
+import org.graalvm.nativeimage.StackValue
 import org.graalvm.nativeimage.c.type.CCharPointer
+import org.graalvm.nativeimage.c.type.CIntPointer
 import org.graalvm.nativeimage.c.type.CTypeConversion
 import org.graalvm.word.Pointer
 import org.graalvm.word.WordFactory
@@ -85,6 +87,27 @@ private external fun isZoomed(window: Pointer?): Int
  */
 @CFunction("dxc_native_text_scale_percent")
 private external fun textScalePercent(): Int
+
+/**
+ * 1 once for each change of the window's activation since the last call, with whether it is
+ * active now in [active]; 0 when nothing changed. The window's C defines it on Windows and
+ * renderer_entry.c answers 0 on the other desktops.
+ */
+@CFunction("dxc_native_take_activation")
+private external fun takeActivation(active: CIntPointer?): Int
+
+/**
+ * Whether the window stopped being the active one since the last call. Every change it reported
+ * is taken, so a deactivation is seen even when the window was active again by this turn.
+ */
+private fun deactivatedSinceLastTurn(): Boolean {
+    val active = StackValue.get(CIntPointer::class.java)
+    var lost = false
+    while (takeActivation(active) != 0) {
+        if (active.read() == 0) lost = true
+    }
+    return lost
+}
 
 
 /**
@@ -186,6 +209,8 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
     val work = FrameDispatcher()
     // The system's text size, the scene's font scale, followed while the window is open.
     val textScale = WindowTextScale(TextScale.fromWindowsPercent(textScalePercent()))
+    // The modifier keys held, which the scene's WindowInfo reports.
+    val modifiers = WindowModifiers()
     val scene = CanvasLayersComposeScene(
         density = textScale.density(measured.scale),
         size = size,
@@ -196,6 +221,7 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
             semantics,
             window::setCursor,
             setCursorShape = { shape -> setCursorId(shape.win32Idc) },
+            keyboardModifiers = { modifiers.value },
         ),
     )
     // The application's own tree, drawn by the same interpreter the toolkit path uses.
@@ -305,10 +331,13 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
             FrameMainDispatcher.runPending()
             work.runPending()
             var heard = false
+            // A modifier let go while another window had the keyboard is never heard here.
+            if (deactivatedSinceLastTurn()) modifiers.clear()
             // DXC_SYNTH's type and click modes, as window events. Its resize and keys modes
             // are not wired here: the probe drives real drags from outside the process.
             for (event in synthetic?.due(System.nanoTime(), size) ?: emptyList()) {
-                scene.receive(event, win32 = true)
+                modifiers.heard(event)
+                scene.receive(event)
                 textInput.receive(event)
                 LatencyTrace.mark("synthetic ${event.kind} sent")
             }
@@ -324,9 +353,8 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
                 if (event.isTextScaleChanged) {
                     textScale.receive(WindowEvent.TextScaleChanged(TextScale.fromWindowsPercent(event.x.toInt())))
                 }
-                // Told which desktop it is, because the key numbers differ: the shared
-                // table is macOS's, and without this Home arrives as Enter.
-                scene.receive(event, win32 = true)
+                modifiers.heard(event)
+                scene.receive(event)
                 textInput.receive(event)
                 heard = true
             }

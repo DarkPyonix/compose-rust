@@ -64,7 +64,7 @@ set -euo pipefail
 # one used them (fork #286; the renderer uses neither). compose-fork.changes lists what this commit
 # must hold at every path it changes, and scripts/tests/compose-fork.test.sh checks it.
 FORK="https://github.com/thisisthepy/compose-multiplatform-core-extended.git"
-REVISION="c7fc0146067460cb641c8d07a1c64d7906802f54"
+REVISION="82ef47d599563ffce82fc342236b5036dfabfbcb"
 # The window modules and skiko's builds are not Compose sources: the renderer builds them from
 # this commit (scripts/fetch-fork-window.sh and fetch-fork-skiko.sh) into artifacts of its own,
 # so they can move without moving the Compose build above. This is the tip of the fork's
@@ -144,7 +144,11 @@ REVISION="c7fc0146067460cb641c8d07a1c64d7906802f54"
 # Win32Notifications.kt), UI Automation patterns (fork #261), Windows and Linux native views
 # (fork #262, #268), the GDI route as the Windows default with a composition wait per drag step
 # (fork #259, #277) and the GraalVM vertical resize sync (fork #273).
-WINDOW_REVISION="c7fc0146067460cb641c8d07a1c64d7906802f54"
+# 82ef47d5 adds the HoverHighlight colour role to every design system (fork #336), a modifier key
+# pressed alone reaching the scene and HeldModifiers (fork #338), the X11 answer to
+# dxc_native_popup_menu (fork #339), and the Win32 window's keys in the shared AppKit numbering
+# (fork #340), with fork #334.
+WINDOW_REVISION="82ef47d599563ffce82fc342236b5036dfabfbcb"
 # The commit the Windows build takes. It was its own pin while the Windows Compose lived on a
 # branch apart from the Compose pin; the fork's `extended` now holds mingwX64 for every Compose UI
 # module, the skiko build for mingwX64 (extended/skiko/build-skiko-mingw.sh, which also compiles
@@ -152,7 +156,7 @@ WINDOW_REVISION="c7fc0146067460cb641c8d07a1c64d7906802f54"
 # pin's commit, as the window pin is: the merge of fork #314, after the v1.11.1-ext.6 tag.
 # The name stays so the Windows pin can move apart again. compose-fork-mingw.changes lists
 # what this commit must hold, and scripts/tests/compose-fork.test.sh checks both pins.
-MINGW_REVISION="c7fc0146067460cb641c8d07a1c64d7906802f54"
+MINGW_REVISION="82ef47d599563ffce82fc342236b5036dfabfbcb"
 # What the pinned commit publishes as: its gradle.properties gives every library line a version
 # of the form <upstream version>-ext.<N>. The renderer modules ask for these by name, and
 # scripts/tests/fork-versions.test.sh checks that they do; this script checks the pinned
