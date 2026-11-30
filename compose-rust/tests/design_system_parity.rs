@@ -142,9 +142,10 @@ fn rows(block: &str, prefix: &str) -> BTreeMap<String, String> {
     found
 }
 
-/// The `RRGGBB` of a literal `Color(0xAARRGGBB)`. The alpha pair is dropped, because the
-/// shipped tables store a colour as three channels and every literal here is opaque.
-fn kotlin_rgb(value: &str, path: &str, role: &str) -> u32 {
+/// The `AARRGGBB` of a literal `Color(0xAARRGGBB)`. The alpha pair is kept: every role is
+/// opaque but the hover highlight, which is laid over text and has to be as translucent in
+/// both places.
+fn kotlin_argb(value: &str, path: &str, role: &str) -> u32 {
     let digits = value
         .strip_prefix("Color(0x")
         .and_then(|rest| rest.strip_suffix(')'))
@@ -156,7 +157,7 @@ fn kotlin_rgb(value: &str, path: &str, role: &str) -> u32 {
         8,
         "{path}: {role} is `{value}`, and a literal colour here is eight hex digits with the alpha pair first"
     );
-    u32::from_str_radix(&digits[2..], 16)
+    u32::from_str_radix(digits, 16)
         .unwrap_or_else(|_| panic!("{path}: {role} is `{value}`, which is not hexadecimal"))
 }
 
@@ -199,12 +200,12 @@ fn fr14_ported_palettes_match_the_standalone_project() {
                 let value = kotlin.get(&role).unwrap_or_else(|| {
                     panic!("{path}: {function} has no row for {role}, which the shipped table does")
                 });
-                let theirs = kotlin_rgb(value, path, &role);
-                let ours = host.color(token.role, scheme).0 & 0xff_ffff;
+                let theirs = kotlin_argb(value, path, &role);
+                let ours = host.color(token.role, scheme).to_argb();
                 assert_eq!(
                     ours, theirs,
-                    "{path}: {function} paints {role} #{theirs:06x} and the shipped table \
-                     paints it #{ours:06x}. The two are meant to be the same palette, so \
+                    "{path}: {function} paints {role} #{theirs:08x} and the shipped table \
+                     paints it #{ours:08x}. The two are meant to be the same palette, so \
                      whichever is wrong has to be corrected in both files."
                 );
             }

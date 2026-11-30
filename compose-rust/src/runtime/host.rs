@@ -89,6 +89,26 @@ impl Recomposer {
             .size_token(node_id)
     }
 
+    /// Every node the composition asked to have measured, with the application's name
+    /// for it, as `(node_id, token)` in `node_id` order: the other direction of
+    /// [`Recomposer::size_token`]. A node that left the tree is not listed after the
+    /// frame that removed it.
+    ///
+    /// A runtime that wraps this one and writes a tree of its own under a composable's
+    /// node finds that node here, by the token the composable gave
+    /// `Modifier.observe_size`. That works under three conditions:
+    ///
+    /// - the composable emits no children under that node in any recomposition, because
+    ///   the composition counts only its own children when it places an `Insert` or a
+    ///   `Move`, and children of another writer there would shift its indices;
+    /// - the other writer uses node ids the composition never allocates;
+    /// - when the composition removes the node, the Renderer drops the other writer's
+    ///   subtree with it and nobody tells that writer, which notices by the node going
+    ///   missing from this list.
+    pub fn observed_nodes(&self) -> Vec<(u32, u32)> {
+        self.composition.composer.borrow().writer.observed_nodes()
+    }
+
     /// Composes the whole tree. Called once, on a fresh runtime.
     pub fn rebuild(&mut self) {
         let _composition = self.composition.enter();
@@ -195,6 +215,8 @@ impl Recomposer {
         with_composer(Composer::flush_focus_requests);
         // Formatting asked of rich text fields goes out with it, for the same reason.
         with_composer(Composer::flush_rich_requests);
+        // So do requests to scroll a lazy list, which may name a list composed this round.
+        with_composer(Composer::flush_scroll_requests);
         // Whatever was written during this round, by the composition, an effect or a
         // future, is the next frame's.
         let pending = with_composer(|composer| {
@@ -347,7 +369,8 @@ fn deliver(callback: &EventCallback, payload: &EventPayload<'_>) -> Result<i64, 
             EventPayload::Clicked
             | EventPayload::FocusLost
             | EventPayload::FocusGained
-            | EventPayload::FilesEntered,
+            | EventPayload::FilesEntered
+            | EventPayload::FilesLeft,
         ) => (*handler.borrow_mut())(),
         (EventCallback::Text(handler), EventPayload::TextChanged(text))
         | (EventCallback::Text(handler), EventPayload::TextSubmitted(text)) => {
@@ -461,6 +484,9 @@ fn deliver(callback: &EventCallback, payload: &EventPayload<'_>) -> Result<i64, 
         (
             EventCallback::Scroll(handler),
             EventPayload::ScrollChanged {
+                item,
+                can_scroll_backward,
+                can_scroll_forward,
                 x_px,
                 y_px,
                 max_x_px,
@@ -470,6 +496,9 @@ fn deliver(callback: &EventCallback, payload: &EventPayload<'_>) -> Result<i64, 
                 ..
             },
         ) => (*handler.borrow_mut())(super::composer::ScrollReport {
+            item: *item,
+            can_scroll_backward: *can_scroll_backward,
+            can_scroll_forward: *can_scroll_forward,
             x_px: *x_px,
             y_px: *y_px,
             max_x_px: *max_x_px,
