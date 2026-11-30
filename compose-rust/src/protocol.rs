@@ -5665,8 +5665,8 @@ mod tests {
         assert_eq!(read_u16(bytes, first + 2).unwrap(), 44);
         assert_eq!(read_u32(bytes, first + 40).unwrap(), 0);
         assert_eq!(read_u32(bytes, second + 40).unwrap(), 17);
-        // Everything before the window is the same for both: the window is the only change.
-        assert_eq!(bytes[first + 4..first + 40], bytes[second + 4..second + 40]);
+        // The text's string offsets differ, since each record's text lands at its own place in
+        // the string area; the decoded records show the window is the only change.
         assert_eq!(decode_batch(bytes).unwrap(), mutations);
     }
 

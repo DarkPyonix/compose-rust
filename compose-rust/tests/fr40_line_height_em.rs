@@ -51,7 +51,10 @@ fn fr15_line_height_em_round_trips() {
         .split(';')
         .find_map(|section| section.strip_prefix("properties="))
         .expect("the schema text lists the properties");
-    assert_eq!(properties.rsplit(',').next(), Some("line_height_em"));
+    assert!(
+        properties.split(',').any(|name| name == "line_height_em"),
+        "the schema text names line_height_em"
+    );
 
     let mut encoder = BatchEncoder::default();
     encoder

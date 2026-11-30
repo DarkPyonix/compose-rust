@@ -1,6 +1,8 @@
 package dev.darkpyonix.composerust.ui
 
 import androidx.compose.animation.animateContentSize
+import dev.darkpyonix.composerust.ui.node.SpringTiming
+import dev.darkpyonix.composerust.ui.node.WebAnimationTiming
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
