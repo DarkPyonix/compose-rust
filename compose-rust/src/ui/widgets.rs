@@ -1064,6 +1064,7 @@ pub(crate) struct TextScope {
     font_size: Option<f32>,
     font_weight: Option<u16>,
     line_height: Option<f32>,
+    line_height_em: Option<f32>,
     letter_spacing: Option<f32>,
     color: Option<Paint>,
     text_align: Option<TextAlign>,
@@ -1091,6 +1092,7 @@ pub(crate) fn Text(text: impl Into<String>) -> TextScope {
         font_size: None,
         font_weight: None,
         line_height: None,
+        line_height_em: None,
         letter_spacing: None,
         color: None,
         text_align: None,
@@ -1133,6 +1135,14 @@ impl TextScope {
     /// line height.
     pub(crate) fn line_height(mut self, sp: f32) -> Self {
         self.line_height = Some(sp);
+        self
+    }
+
+    /// The line height as a multiple of the font size, like CSS's unitless `line-height`:
+    /// 1.25 on 20 sp text is 25 sp lines. It wins over `line_height` where both are set.
+    /// NaN, zero, a negative value or an infinity sends nothing.
+    pub(crate) fn line_height_em(mut self, em: f32) -> Self {
+        self.line_height_em = Some(em);
         self
     }
 
@@ -1211,6 +1221,7 @@ impl TextScope {
             self.line_height,
             self.letter_spacing,
         );
+        let line_height_em = self.line_height_em;
         let (color, text_align, max_lines, overflow) =
             (self.color, self.text_align, self.max_lines, self.overflow);
         let pointer = self.pointer.take();
@@ -1226,6 +1237,7 @@ impl TextScope {
                 // Left out entirely when there are none, as the rsx widget leaves it out.
                 let span_fonts = spans.font_table().to_vec();
                 let span_features = spans.shared_feature_table();
+                let span_metrics = spans.shared_metrics_table();
                 attrs.push((
                     "spans",
                     if spans.is_empty() {
@@ -1248,6 +1260,11 @@ impl TextScope {
                 // cleared because it left the list.
                 if let Some(table) = span_features {
                     attrs.push(("span_font_features", OwnedAttr::Shared(table)));
+                }
+                // The sizes and letter spacing styled runs set travel beside the runs, left
+                // out where no run sets any, for the same reason as the features above.
+                if let Some(table) = span_metrics {
+                    attrs.push(("span_metrics", OwnedAttr::Shared(table)));
                 }
                 // The font list, the break rules and the features are each left out when
                 // unset, for the same reason: their tags are outside the range the writer
@@ -1278,6 +1295,7 @@ impl TextScope {
                     OwnedAttr::Int(i64::from(font_weight.unwrap_or(0))),
                 ));
                 attrs.push(("line_height", dp_or_zero(line_height)));
+                push_line_height_em(line_height_em, attrs);
                 // Unset is NaN, so an explicit 0 stays a 0 and draws no extra spacing.
                 attrs.push((
                     "letter_spacing",
@@ -1313,6 +1331,7 @@ pub(crate) struct TextFieldScope {
     font_size: Option<f32>,
     font_weight: Option<u16>,
     line_height: Option<f32>,
+    line_height_em: Option<f32>,
     letter_spacing: Option<f32>,
     color: Option<Paint>,
     placeholder_color: Option<Paint>,
@@ -1327,6 +1346,7 @@ pub(crate) struct TextFieldScope {
     on_focus_lost: Option<Box<dyn FnMut()>>,
     on_key_down: Option<Box<dyn FnMut(KeyEvent)>>,
     on_key_up: Option<Box<dyn FnMut(KeyEvent)>>,
+    on_paste: Option<Box<dyn FnMut(crate::PasteRequest)>>,
     on_composition_change: Option<Box<dyn FnMut(bool)>>,
     on_motion_finished: Option<Box<dyn FnMut(MotionFinished)>>,
     focus_handle: Option<super::FocusHandle>,
@@ -1354,6 +1374,7 @@ pub(crate) fn TextField() -> TextFieldScope {
         font_size: None,
         font_weight: None,
         line_height: None,
+        line_height_em: None,
         letter_spacing: None,
         color: None,
         placeholder_color: None,
@@ -1368,6 +1389,7 @@ pub(crate) fn TextField() -> TextFieldScope {
         on_focus_lost: None,
         on_key_down: None,
         on_key_up: None,
+        on_paste: None,
         on_composition_change: None,
         on_motion_finished: None,
         focus_handle: None,
@@ -1430,6 +1452,14 @@ impl TextFieldScope {
     /// line height.
     pub(crate) fn line_height(mut self, sp: f32) -> Self {
         self.line_height = Some(sp);
+        self
+    }
+
+    /// The line height as a multiple of the font size, like CSS's unitless `line-height`:
+    /// 1.25 on 20 sp text is 25 sp lines. It wins over `line_height` where both are set.
+    /// NaN, zero, a negative value or an infinity sends nothing.
+    pub(crate) fn line_height_em(mut self, em: f32) -> Self {
+        self.line_height_em = Some(em);
         self
     }
 
@@ -1519,6 +1549,14 @@ impl TextFieldScope {
         self
     }
 
+    /// Asks before the field pastes, from the shortcut, the context menu or any other way
+    /// the platform pastes. Calling `consume` on the request drops the paste; otherwise the
+    /// field inserts the text as it would have. Without it the field pastes on its own.
+    pub(crate) fn on_paste(mut self, handler: impl FnMut(crate::PasteRequest) + 'static) -> Self {
+        self.on_paste = Some(std::boxed::Box::new(handler));
+        self
+    }
+
     /// Reports when an input method begins or ends an active composition in the field.
     pub(crate) fn on_composition_change(mut self, handler: impl FnMut(bool) + 'static) -> Self {
         self.on_composition_change = Some(std::boxed::Box::new(handler));
@@ -1604,6 +1642,7 @@ impl TextFieldScope {
         let (bare, read_only, rich) = (self.bare, self.read_only, self.rich);
         let (font_size, font_weight, line_height) =
             (self.font_size, self.font_weight, self.line_height);
+        let line_height_em = self.line_height_em;
         let (letter_spacing, color) = (self.letter_spacing, self.color);
         let (placeholder_color, caret_color) = (self.placeholder_color, self.caret_color);
         let font = std::mem::take(&mut self.font);
@@ -1626,6 +1665,13 @@ impl TextFieldScope {
             listeners.push((
                 "onkeyup",
                 EventCallback::Key(Rc::new(RefCell::new(handler))),
+            ));
+        }
+        // Only a field with the handler asks, so one without it pastes as it always did.
+        if let Some(handler) = self.on_paste.take() {
+            listeners.push((
+                "onpaste",
+                EventCallback::Paste(Rc::new(RefCell::new(handler))),
             ));
         }
         if let Some(mut handler) = self.on_composition_change.take() {
@@ -1679,6 +1725,7 @@ impl TextFieldScope {
                 if let Some(line_height) = line_height {
                     attrs.push(("line_height", OwnedAttr::Float(line_height as f64)));
                 }
+                push_line_height_em(line_height_em, attrs);
                 if let Some(letter_spacing) = letter_spacing {
                     attrs.push(("letter_spacing", OwnedAttr::Float(letter_spacing as f64)));
                 }
@@ -1764,6 +1811,16 @@ fn rich_input(
 }
 
 // ----- buttons and controls ---------------------------------------------------------------
+
+/// A line height that is a multiple of the font size, written only when it is one (finite
+/// and above zero). Its tag is outside the range the writer drops at a neutral value, so a
+/// widget that never sets it sends what it always sent, and one that stops setting it
+/// clears it because it left the list.
+fn push_line_height_em(line_height_em: Option<f32>, attrs: &mut Attrs) {
+    if let Some(em) = crate::measure::line_height_em(line_height_em) {
+        attrs.push(("line_height_em", OwnedAttr::Float(f64::from(em))));
+    }
+}
 
 /// The label's line limit and overflow, written only when they were set, so a widget that
 /// never asks for them sends what it always sent.
@@ -1881,6 +1938,7 @@ pub(crate) struct ButtonScope {
     font_size: Option<f32>,
     font_weight: Option<u16>,
     type_role: Option<TypeRole>,
+    line_height_em: Option<f32>,
     content_padding: Option<(f32, f32)>,
     on_click: Option<Box<dyn FnMut()>>,
     focus_handle: Option<super::FocusHandle>,
@@ -1909,6 +1967,7 @@ pub(crate) fn Button(text: impl Into<String>) -> ButtonScope {
         font_size: None,
         font_weight: None,
         type_role: None,
+        line_height_em: None,
         content_padding: None,
         on_click: None,
         focus_handle: None,
@@ -1946,6 +2005,14 @@ impl ButtonScope {
     /// this sends nothing and keeps the design system's label style for its variant.
     pub(crate) fn type_role(mut self, role: TypeRole) -> Self {
         self.type_role = Some(role);
+        self
+    }
+
+    /// The label's line height as a multiple of its font size, like CSS's unitless
+    /// `line-height`: 1.25 on a 20 sp label is 25 sp lines. NaN, zero, a negative value or
+    /// an infinity sends nothing, and the label keeps the design system's line height.
+    pub(crate) fn line_height_em(mut self, em: f32) -> Self {
+        self.line_height_em = Some(em);
         self
     }
 
@@ -2022,6 +2089,7 @@ impl ButtonScope {
         let accessible_name = self.accessible_name.take();
         let (text_align, font_size) = (self.text_align, self.font_size);
         let (font_weight, type_role) = (self.font_weight, self.type_role);
+        let line_height_em = self.line_height_em;
         let content_padding = self.content_padding;
         let mut listeners = vec![("onclick", unit(self.on_click.take()))];
         super::focus::bind_focus_handle(self.focus_handle.take());
@@ -2051,6 +2119,7 @@ impl ButtonScope {
                 if type_role.is_some() {
                     attrs.push(("type_role", super::role(type_role)));
                 }
+                push_line_height_em(line_height_em, attrs);
                 // Written only when it was set, so a button that never asks sends what it
                 // always sent.
                 if let Some((horizontal, vertical)) = content_padding {
@@ -4138,6 +4207,7 @@ pub(crate) struct FileDropTargetScope {
     modifier: Modifier,
     alignment: Option<Alignment>,
     on_files_entered: Option<Box<dyn FnMut()>>,
+    on_files_left: Option<Box<dyn FnMut()>>,
     on_files_dropped: Option<Box<dyn FnMut(FileDrop)>>,
     on_motion_finished: Option<Box<dyn FnMut(MotionFinished)>>,
     done: bool,
@@ -4149,6 +4219,7 @@ pub(crate) fn FileDropTarget() -> FileDropTargetScope {
         modifier: Modifier::new(),
         alignment: None,
         on_files_entered: None,
+        on_files_left: None,
         on_files_dropped: None,
         on_motion_finished: None,
         done: false,
@@ -4163,6 +4234,13 @@ impl FileDropTargetScope {
 
     pub(crate) fn on_files_entered(mut self, handler: impl FnMut() + 'static) -> Self {
         self.on_files_entered = Some(std::boxed::Box::new(handler));
+        self
+    }
+
+    /// Runs once when files that entered this target leave it without being dropped: onto
+    /// another node or empty space, out of the window, or a cancelled drag.
+    pub(crate) fn on_files_left(mut self, handler: impl FnMut() + 'static) -> Self {
+        self.on_files_left = Some(std::boxed::Box::new(handler));
         self
     }
 
@@ -4189,6 +4267,7 @@ impl FileDropTargetScope {
             with_motion(
                 vec![
                     ("onfilesentered", unit(self.on_files_entered.take())),
+                    ("onfilesleft", unit(self.on_files_left.take())),
                     ("onfilesdropped", dropped),
                 ],
                 motion,
@@ -4210,6 +4289,7 @@ pub(crate) struct ChipScope {
     enabled: bool,
     max_lines: Option<u32>,
     overflow: Option<TextOverflow>,
+    line_height_em: Option<f32>,
     on_click: Option<Box<dyn FnMut()>>,
     on_motion_finished: Option<Box<dyn FnMut(MotionFinished)>>,
     done: bool,
@@ -4225,6 +4305,7 @@ pub(crate) fn Chip(text: impl Into<String>) -> ChipScope {
         enabled: true,
         max_lines: None,
         overflow: None,
+        line_height_em: None,
         on_click: None,
         on_motion_finished: None,
         done: false,
@@ -4260,6 +4341,14 @@ impl ChipScope {
         self
     }
 
+    /// The label's line height as a multiple of its font size, like CSS's unitless
+    /// `line-height`. NaN, zero, a negative value or an infinity sends nothing, and the
+    /// label keeps the design system's line height.
+    pub(crate) fn line_height_em(mut self, em: f32) -> Self {
+        self.line_height_em = Some(em);
+        self
+    }
+
     pub(crate) fn on_click(mut self, handler: impl FnMut() + 'static) -> Self {
         self.on_click = Some(std::boxed::Box::new(handler));
         self
@@ -4269,6 +4358,7 @@ impl ChipScope {
         let modifier = std::mem::take(&mut self.modifier);
         let text = std::mem::take(&mut self.text);
         let (max_lines, overflow) = (self.max_lines, self.overflow);
+        let line_height_em = self.line_height_em;
         let (icon, selected, enabled) = (self.icon, self.selected, self.enabled);
         let motion = self.on_motion_finished.take();
         emit(
@@ -4281,6 +4371,7 @@ impl ChipScope {
                 attrs.push(("checked", OwnedAttr::Bool(selected)));
                 attrs.push(("enabled", OwnedAttr::Bool(enabled)));
                 lines_and_overflow(max_lines, overflow, attrs);
+                push_line_height_em(line_height_em, attrs);
             },
             with_motion(vec![("onclick", unit(self.on_click.take()))], motion),
             content,

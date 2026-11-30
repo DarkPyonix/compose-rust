@@ -596,6 +596,17 @@
       (<a href="https://github.com/DarkPyonix/compose-rust/issues/105">#105</a>).
     </p>
 
+    <p>
+      <code>Modifier.size_motion(SizeMotion::new(role))</code> moves a container's bounds to each new
+      size it is given while its children keep their own size. They sit at the container's start
+      and the moving edge cuts or reveals them, so a sidebar that narrows to its icons keeps the
+      icons still and only changes its width. <code>.duration_ms(240.0)</code> and
+      <code>.curve(Timing::Linear)</code> set your own length and curve, and
+      <code>.width_only()</code> or <code>.height_only()</code> picks one axis. The run plays on the
+      renderer's clock and sends nothing while it goes. With reduced motion on, the size changes at
+      once, and <code>on_motion_finished</code> hears each run that settles.
+    </p>
+
     <h2 id="owners">Where state lives</h2>
     <p>
       Application state is yours, in Rust. UI-local state is the renderer's, in Kotlin, and the

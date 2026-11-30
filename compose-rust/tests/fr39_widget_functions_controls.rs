@@ -385,6 +385,7 @@ mod functions {
             15.0,
             600,
             TypeRole::Title,
+            None::<f32>,
             (12.0, 6.0),
             IconRole::Add,
             false,
@@ -617,6 +618,7 @@ mod functions {
             false,
             2,
             TextOverflow::Ellipsis,
+            None::<f32>,
             Some(|_: MotionFinished| {}),
         );
     }

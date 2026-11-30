@@ -23,15 +23,18 @@ import dev.darkpyonix.composerust.foundation.TextInput
 import dev.darkpyonix.composerust.foundation.TextRun
 import dev.darkpyonix.composerust.foundation.fontFeatureSettings
 import dev.darkpyonix.composerust.foundation.resolveText
+import dev.darkpyonix.composerust.foundation.runMetricsProblem
 import dev.darkpyonix.composerust.foundation.spanFontFeatureSettings
 import dev.darkpyonix.composerust.protocol.FontRefRecords
 import dev.darkpyonix.composerust.protocol.MeasureRecords
 import dev.darkpyonix.composerust.protocol.OverflowWrap
 import dev.darkpyonix.composerust.protocol.SpanFontRecords
+import dev.darkpyonix.composerust.protocol.SpanMetricRecords
 import dev.darkpyonix.composerust.protocol.SpanRecords
 import dev.darkpyonix.composerust.protocol.TYPE_ROLE_NONE
 import dev.darkpyonix.composerust.protocol.TypeRole
 import dev.darkpyonix.composerust.protocol.WordBreak
+import dev.darkpyonix.composerust.ui.lineHeightEm
 import dev.darkpyonix.composerust.ui.node.NodeTable
 import dev.darkpyonix.composerust.ui.node.RenderNode
 import dev.darkpyonix.composerust.ui.node.TableError
@@ -457,11 +460,27 @@ internal class MeasureContext(
             if (malformed) return null
             parsed ?: emptyMap()
         }
+        // The entries of the same table the `SpanMetrics` property carries, read by the same
+        // decoder, so each run is measured at the size and spacing it is drawn with. A run
+        // index the text does not have makes the request one that cannot be answered.
+        val runMetrics = SpanMetricRecords.decode(
+            requests,
+            limit,
+            int(MeasureRecords.TEXT_SPAN_METRICS_OFFSET_AT),
+            int(MeasureRecords.TEXT_SPAN_METRICS_COUNT_AT),
+        ) { why ->
+            table.report(TableError.INVALID_SPAN_METRICS, "span metrics in measure request: $why")
+        } ?: return null
+        runMetricsProblem(runMetrics, runs.size)?.let { why ->
+            table.report(TableError.INVALID_SPAN_METRICS, "span metrics in measure request: $why")
+            return null
+        }
         return TextInput(
             text = text,
             runs = runs,
             runFonts = runFonts,
             runFontFeatures = runFontFeatures,
+            runMetrics = runMetrics,
             noRole = roleTag == TYPE_ROLE_NONE,
             role = role,
             fontSize = fontSize.takeIf { it > 0f },
@@ -469,6 +488,7 @@ internal class MeasureContext(
             italic = byte(MeasureRecords.TEXT_ITALIC_AT) != 0,
             letterSpacing = letterSpacing.takeUnless { it.isNaN() },
             lineHeight = lineHeight.takeUnless { it.isNaN() },
+            lineHeightEm = lineHeightEm(real(MeasureRecords.TEXT_LINE_HEIGHT_EM_AT)),
             maxLines = if (maxLines <= 0) Int.MAX_VALUE else maxLines,
             softWrap = byte(MeasureRecords.TEXT_WRAP_AT) != 0,
             tabSize = if (tabSize == 0) TextInput.DEFAULT_TAB_SIZE else tabSize,

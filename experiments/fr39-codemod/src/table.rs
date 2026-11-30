@@ -239,6 +239,7 @@ pub fn handler_argument_types(method: &str) -> Option<&'static [&'static str]> {
     Some(match method {
         "on_key_down" | "on_key_up" => &["{crate}::KeyEvent"],
         "on_motion_finished" => &["{crate}::MotionFinished"],
+        "on_paste" => &["{crate}::PasteRequest"],
         "on_pointer" => &["{crate}::PointerEvent"],
         "on_window_drag_over" => &["{crate}::windows::WindowDragOver"],
         "on_moved" => &["{crate}::windows::WindowFrame"],
@@ -246,7 +247,7 @@ pub fn handler_argument_types(method: &str) -> Option<&'static [&'static str]> {
         "on_submit" => &["String"],
         "on_composition_change" | "on_focus_change" | "on_focus_changed" => &["bool"],
         "on_click" | "on_focus_gained" | "on_focus_lost" | "on_dismiss" | "on_closed"
-        | "on_unavailable" | "on_files_entered" => &[],
+        | "on_unavailable" | "on_files_entered" | "on_files_left" => &[],
         _ => return None,
     })
 }

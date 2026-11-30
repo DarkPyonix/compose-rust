@@ -8,6 +8,56 @@ use crate::Key;
 use std::cell::Cell;
 use std::rc::Rc;
 
+/// The modifier keys held when an event happened.
+///
+/// The bits are the ones a key event carries on the wire, and a pointer event and a code
+/// editor's hover carry the same: shift 1, ctrl 2, alt 4, meta 8. Meta is Command on macOS
+/// and the Windows key elsewhere.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub struct Modifiers(u32);
+
+impl Modifiers {
+    pub const SHIFT: u32 = 1;
+    pub const CTRL: u32 = 2;
+    pub const ALT: u32 = 4;
+    pub const META: u32 = 8;
+
+    /// The keys as the wire carries them. A bit no key above names is kept, so a value
+    /// read from the wire writes back unchanged, and none of the accessors reports it.
+    pub const fn from_bits(bits: u32) -> Self {
+        Self(bits)
+    }
+
+    pub const fn new(shift: bool, ctrl: bool, alt: bool, meta: bool) -> Self {
+        Self(
+            ((shift as u32) * Self::SHIFT)
+                | ((ctrl as u32) * Self::CTRL)
+                | ((alt as u32) * Self::ALT)
+                | ((meta as u32) * Self::META),
+        )
+    }
+
+    pub const fn bits(self) -> u32 {
+        self.0
+    }
+
+    pub const fn shift(self) -> bool {
+        self.0 & Self::SHIFT != 0
+    }
+
+    pub const fn ctrl(self) -> bool {
+        self.0 & Self::CTRL != 0
+    }
+
+    pub const fn alt(self) -> bool {
+        self.0 & Self::ALT != 0
+    }
+
+    pub const fn meta(self) -> bool {
+        self.0 & Self::META != 0
+    }
+}
+
 /// A key-down event whose consumption state is shared with the Host boundary.
 #[derive(Clone, Debug)]
 pub struct KeyEvent {
@@ -81,6 +131,11 @@ impl KeyEvent {
         self.meta_key
     }
 
+    /// The four modifier keys together, in the bits a code editor's hover also carries.
+    pub fn modifiers(&self) -> Modifiers {
+        Modifiers::new(self.shift_key, self.ctrl_key, self.alt_key, self.meta_key)
+    }
+
     pub fn consume(&self) {
         self.consumed.set(true);
     }
@@ -117,6 +172,73 @@ impl BackRequested {
     }
 
     /// Says the request was acted on, so no outer handler and no platform default sees it.
+    pub fn consume(&self) {
+        self.consumed.set(true);
+    }
+
+    pub fn consumed(&self) -> bool {
+        self.consumed.get()
+    }
+}
+
+/// A paste a text field is about to make, put to its `on_paste` handler before anything is
+/// inserted.
+///
+/// The text is the plain text the field would insert, the same the clipboard holds. Text
+/// longer than [`MAX_TEXT_BYTES`](crate::clipboard::MAX_TEXT_BYTES) is not carried, and
+/// [`text`](PasteRequest::text) says [`ClipboardError::TooLong`](crate::clipboard::ClipboardError)
+/// with its length instead, so an application can refuse a paste it cannot look at rather
+/// than see part of it.
+///
+/// A handler that calls [`consume`](PasteRequest::consume) drops the paste: the field's
+/// text and selection stay as they were and no `on_value_change` follows. A handler that
+/// does not lets the field insert the text as it would have without one.
+#[derive(Clone, Debug)]
+pub struct PasteRequest {
+    text: Result<String, crate::clipboard::ClipboardError>,
+    consumed: Rc<Cell<bool>>,
+}
+
+impl PasteRequest {
+    /// A paste of `text`.
+    pub fn new(text: &str) -> Self {
+        Self {
+            text: Ok(text.to_owned()),
+            consumed: Rc::new(Cell::new(false)),
+        }
+    }
+
+    /// A paste of text too long to carry, `len` bytes of it.
+    pub fn too_long(len: usize) -> Self {
+        Self {
+            text: Err(crate::clipboard::ClipboardError::TooLong { len }),
+            consumed: Rc::new(Cell::new(false)),
+        }
+    }
+
+    /// The text the field would insert, or [`ClipboardError::TooLong`](crate::clipboard::ClipboardError)
+    /// when it was longer than one paste carries.
+    pub fn text(&self) -> Result<&str, crate::clipboard::ClipboardError> {
+        match &self.text {
+            Ok(text) => Ok(text),
+            Err(error) => Err(*error),
+        }
+    }
+
+    /// The text's length in UTF-8 bytes, carried or not.
+    pub fn len(&self) -> usize {
+        match &self.text {
+            Ok(text) => text.len(),
+            Err(crate::clipboard::ClipboardError::TooLong { len }) => *len,
+        }
+    }
+
+    /// True when there is nothing to insert.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Drops the paste, so the field inserts nothing.
     pub fn consume(&self) {
         self.consumed.set(true);
     }
@@ -356,6 +478,11 @@ impl PointerEvent {
 
     pub fn meta_key(&self) -> bool {
         self.modifiers & 8 != 0
+    }
+
+    /// The modifier keys held, in the bits a key event carries.
+    pub fn modifiers(&self) -> Modifiers {
+        Modifiers::from_bits(self.modifiers)
     }
 
     /// Consecutive presses in the same place on a `Down` or `Up`: 1, 2, and so on.

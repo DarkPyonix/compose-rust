@@ -72,6 +72,7 @@ mod macros {
             on_motion_finished = Some(|_: MotionFinished| {}),
             bare = true,
             read_only = true,
+            on_paste = Some(|_: compose_rust::PasteRequest| {}),
         );
     }
 
@@ -143,6 +144,7 @@ mod functions {
             None::<u16>,
             None::<f32>,
             None::<f32>,
+            None::<f32>,
             None::<Paint>,
             None::<TextAlign>,
             None::<u32>,
@@ -162,6 +164,7 @@ mod functions {
             14.0,
             600,
             20.0,
+            None::<f32>,
             0.5,
             Paint::Role(ColorRole::Primary),
             TextAlign::Center,
@@ -189,6 +192,7 @@ mod functions {
             None::<u16>,
             None::<f32>,
             None::<f32>,
+            None::<f32>,
             None::<Paint>,
             None::<Paint>,
             None::<Paint>,
@@ -210,6 +214,7 @@ mod functions {
             None::<&RichTextState>,
             None::<fn(compose_rust::TextFormat)>,
             None::<fn(compose_rust::RichDocument)>,
+            None::<fn(compose_rust::PasteRequest)>,
         );
         let focus = use_focus_handle();
         TextField(
@@ -223,6 +228,7 @@ mod functions {
             13.0,
             500,
             18.0,
+            None::<f32>,
             0.25,
             Paint::Role(ColorRole::Primary),
             Paint::Role(ColorRole::Secondary),
@@ -245,6 +251,7 @@ mod functions {
             None::<&RichTextState>,
             None::<fn(compose_rust::TextFormat)>,
             None::<fn(compose_rust::RichDocument)>,
+            Some(|_: compose_rust::PasteRequest| {}),
         );
     }
 

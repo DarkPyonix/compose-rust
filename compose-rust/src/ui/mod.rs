@@ -59,8 +59,8 @@ pub use crate::schema::{
     ColorScheme, CompactNavigation, ContentScale, DesignSystem, HorizontalAlignment, IconRole, Key,
     MaterialRole, MessageDuration, MessageHorizontal, MessagePlacement, MessageVertical,
     MotionRole, Paint, PopoverAlign, PopoverPlacement, SemanticsRole, ShapeRole, SheetDetents,
-    SheetPresentation, Snap, SpaceRole, TextAlign, TextOverflow, Theme, TypeRole,
-    VerticalAlignment, WindowHeightClass, WindowSizeClass,
+    SheetPresentation, Snap, SpaceRole, StepPosition, TextAlign, TextOverflow, Theme, Timing,
+    TypeRole, VerticalAlignment, WindowHeightClass, WindowSizeClass,
 };
 pub use crate::schema::{ListKind, ParagraphRole};
 pub use crate::spans::TextSpans;
@@ -126,6 +126,128 @@ impl Shadow {
             spread,
             paint,
         }
+    }
+}
+
+/// How an alpha mask repeats across its node, as CSS `mask-repeat`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[repr(u8)]
+pub enum MaskRepeat {
+    /// Tiled across the node in both directions.
+    #[default]
+    Repeat = 0,
+    /// Tiled across the node horizontally only.
+    RepeatX = 1,
+    /// Tiled down the node vertically only.
+    RepeatY = 2,
+    /// One copy where the position puts it, and the node clear everywhere else.
+    NoRepeat = 3,
+    /// As many whole copies as fit, the room left spread evenly between them.
+    Space = 4,
+    /// As many copies as fit, stretched until they fill the node exactly.
+    Round = 5,
+}
+
+/// How large an alpha mask is drawn, as CSS `mask-size`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[repr(u8)]
+pub enum MaskSize {
+    /// An image at its own size; a gradient across the whole node.
+    #[default]
+    Auto = 0,
+    /// An image scaled to cover the node, cut where it overhangs.
+    Cover = 1,
+    /// An image scaled to fit inside the node whole.
+    Contain = 2,
+    /// The width and height the mask names, in dp.
+    Explicit = 3,
+}
+
+/// An alpha mask over a node and its children, as CSS `mask-image`: where the brush is
+/// clear, so is the node. The node and its children are composited as one layer first,
+/// so a mask fades a whole card, not each piece of it on its own.
+///
+/// The brush is one the application registered, a gradient or a picture, made with
+/// [`crate::brush`]. A mask changes what is seen and nothing else: the node is still
+/// pressed where it is clear, as CSS has it.
+///
+/// ```ignore
+/// let fade = brush(Brush::horizontal(vec![
+///     Stop::new(0.0, Color::argb(0xff00_0000)),
+///     Stop::new(1.0, Color::argb(0x0000_0000)),
+/// ]));
+/// Box!(modifier = Modifier.mask(Mask::of(fade).expect("a registered brush")), { ... });
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mask {
+    /// The registered brush asset's id.
+    pub brush: u32,
+    pub repeat: MaskRepeat,
+    pub size_mode: MaskSize,
+    /// The width in dp where `size_mode` is [`MaskSize::Explicit`]. Below zero leaves the
+    /// width to the image's own proportions.
+    pub size_width: f32,
+    /// The height in dp where `size_mode` is [`MaskSize::Explicit`]. Below zero leaves the
+    /// height to the image's own proportions.
+    pub size_height: f32,
+    /// How far right of the node's left edge the mask starts, in dp. CSS percentages are
+    /// worked out against the node's size before they are given here.
+    pub pos_x: f32,
+    /// How far below the node's top edge the mask starts, in dp.
+    pub pos_y: f32,
+}
+
+impl Mask {
+    /// A mask of the brush asset `brush`, repeated, at its own size, from the node's top
+    /// left corner: what CSS draws for a bare `mask-image`.
+    pub const fn new(brush: u32) -> Self {
+        Self {
+            brush,
+            repeat: MaskRepeat::Repeat,
+            size_mode: MaskSize::Auto,
+            size_width: -1.0,
+            size_height: -1.0,
+            pos_x: 0.0,
+            pos_y: 0.0,
+        }
+    }
+
+    /// A mask of the brush `paint` names, or `None` where it names a colour rather than a
+    /// registered brush: a colour has no shape to mask with.
+    pub const fn of(paint: Paint) -> Option<Self> {
+        match paint {
+            Paint::Asset(id) => Some(Self::new(id)),
+            _ => None,
+        }
+    }
+
+    /// The same mask, repeated as `repeat` says.
+    pub const fn repeat(mut self, repeat: MaskRepeat) -> Self {
+        self.repeat = repeat;
+        self
+    }
+
+    /// The same mask, sized as `size_mode` says. For [`MaskSize::Explicit`] use
+    /// [`Mask::size`], which names the size as well.
+    pub const fn size_mode(mut self, size_mode: MaskSize) -> Self {
+        self.size_mode = size_mode;
+        self
+    }
+
+    /// The same mask drawn `width` by `height` dp. A value below zero leaves that side to
+    /// the image's own proportions.
+    pub const fn size(mut self, width: f32, height: f32) -> Self {
+        self.size_mode = MaskSize::Explicit;
+        self.size_width = width;
+        self.size_height = height;
+        self
+    }
+
+    /// The same mask moved `x` dp right and `y` dp down from the node's top left corner.
+    pub const fn position(mut self, x: f32, y: f32) -> Self {
+        self.pos_x = x;
+        self.pos_y = y;
+        self
     }
 }
 
@@ -588,6 +710,79 @@ impl PressStyle {
     }
 }
 
+/// A size motion, for [`Modifier::size_motion`]: the node's bounds move to a new size while
+/// its children keep the size they measure at, placed at the start and cut by the moving
+/// bounds.
+///
+/// `SizeMotion::new(role)` takes its length and its curve from the design system's answer
+/// for the role, and moves both the width and the height. A length or a curve given here
+/// is the application's own and is the same on every design system; whichever is not
+/// given is still the role's. When the reader asked for reduced motion the change takes no
+/// time at all, whatever length was given.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SizeMotion {
+    role: MotionRole,
+    duration_ms: Option<f32>,
+    curve: Option<Timing>,
+    width: bool,
+    height: bool,
+}
+
+impl SizeMotion {
+    /// A size motion of `role`'s length and curve, on both axes.
+    pub const fn new(role: MotionRole) -> Self {
+        Self {
+            role,
+            duration_ms: None,
+            curve: None,
+            width: true,
+            height: true,
+        }
+    }
+
+    /// How long a run takes, in milliseconds, zero or more. A length that is negative or
+    /// not finite, like a curve the Renderer could not play, is never sent, and the node
+    /// keeps the size motion it had.
+    pub const fn duration_ms(mut self, duration_ms: f32) -> Self {
+        self.duration_ms = Some(duration_ms);
+        self
+    }
+
+    /// The curve a run follows, with the same meaning it has in a keyframe.
+    pub const fn curve(mut self, curve: Timing) -> Self {
+        self.curve = Some(curve);
+        self
+    }
+
+    /// Moves only the width; the height follows the content at once.
+    pub const fn width_only(mut self) -> Self {
+        self.width = true;
+        self.height = false;
+        self
+    }
+
+    /// Moves only the height; the width follows the content at once.
+    pub const fn height_only(mut self) -> Self {
+        self.width = false;
+        self.height = true;
+        self
+    }
+
+    /// The wire value this describes.
+    pub const fn to_modifier(self) -> crate::Modifier {
+        crate::Modifier::SizeMotion {
+            role: self.role,
+            duration_ms: match self.duration_ms {
+                Some(duration_ms) => duration_ms,
+                None => f32::NAN,
+            },
+            curve: self.curve,
+            width: self.width,
+            height: self.height,
+        }
+    }
+}
+
 /// What sits around a widget: its size, its surface, its outline, how far its content
 /// is inset, and what the Renderer reports about it. Compose's `Modifier`.
 ///
@@ -610,6 +805,7 @@ pub struct Modifier {
     observe_size: Option<i64>,
     observe_size_every_dp: bool,
     motion: Option<MotionRole>,
+    size_motion: Option<SizeMotion>,
     material: Option<MaterialRole>,
     weight: Option<(f32, bool)>,
     width: Option<f32>,
@@ -630,6 +826,7 @@ pub struct Modifier {
     border_each: Option<[(f32, Paint); 4]>,
     elevation: Option<f32>,
     alpha: Option<f32>,
+    mask: Option<Mask>,
     press_feedback: Option<(f32, f32)>,
     hover_style: Option<HoverStyle>,
     focus_ring: Option<(Paint, f32, f32)>,
@@ -670,6 +867,7 @@ impl Modifier {
             observe_size: None,
             observe_size_every_dp: false,
             motion: None,
+            size_motion: None,
             material: None,
             weight: None,
             width: None,
@@ -690,6 +888,7 @@ impl Modifier {
             border_each: None,
             elevation: None,
             alpha: None,
+            mask: None,
             press_feedback: None,
             hover_style: None,
             focus_ring: None,
@@ -1081,6 +1280,17 @@ impl Modifier {
         self
     }
 
+    /// Moves this node's bounds to each new size it is given while its children stay
+    /// where they were laid out: they keep the size they measure at, sit at the node's
+    /// start, and are cut or revealed by the moving bounds. The run plays in the Renderer
+    /// and sends nothing while it goes. A sidebar that narrows to its icons uses this, so
+    /// the icons stay put and only the width changes. On a node that also has a
+    /// [`Modifier::motion`], this is what moves its size. See [`SizeMotion`].
+    pub const fn size_motion(mut self, motion: SizeMotion) -> Self {
+        self.size_motion = Some(motion);
+        self
+    }
+
     /// What this node's surface is made of. The effect is the design system's.
     pub const fn material(mut self, role: MaterialRole) -> Self {
         self.material = Some(role);
@@ -1158,6 +1368,13 @@ impl Modifier {
     /// An opacity for the node and everything in it, faded as one group.
     pub const fn alpha(mut self, alpha: f32) -> Self {
         self.alpha = Some(alpha);
+        self
+    }
+
+    /// An alpha mask over the node and everything in it, masked as one group: CSS
+    /// `mask-image`. See [`Mask`].
+    pub const fn mask(mut self, mask: Mask) -> Self {
+        self.mask = Some(mask);
         self
     }
 
@@ -1456,6 +1673,15 @@ pub(crate) fn push_modifiers(modifier: &Modifier, mods: Mods, out: &mut Attrs) {
     push(container, "observe_size", plain);
     push(container, "observe_size_every_dp", every_dp);
     push(container, "motion", role(modifier.motion));
+    // The role, the length (NaN for the role's), the curve's kind and step position, the
+    // axes, and the curve's four numbers: the 32 bytes of the wire value, in its order.
+    push(
+        container,
+        "size_motion",
+        modifier.size_motion.map_or(OwnedAttr::None, |motion| {
+            OwnedAttr::Bytes(crate::protocol::size_motion_bytes(&motion.to_modifier()))
+        }),
+    );
     push(container || scaffold, "material", role(modifier.material));
     // One slot, two names: whichever is not in use goes out unset, which clears nothing
     // because only the name that wrote a slot may clear it.
@@ -1660,6 +1886,24 @@ pub(crate) fn push_modifiers(modifier: &Modifier, mods: Mods, out: &mut Attrs) {
             None
         } else {
             modifier.alpha
+        }),
+    );
+    // The brush, the repeat and the size mode in a byte each, two reserved bytes, then the
+    // size and the position: the 24 bytes of the wire value, in its order.
+    push(
+        false,
+        "mask",
+        modifier.mask.map_or(OwnedAttr::None, |mask| {
+            let mut bytes = Vec::with_capacity(24);
+            bytes.extend_from_slice(&mask.brush.to_le_bytes());
+            bytes.push(mask.repeat as u8);
+            bytes.push(mask.size_mode as u8);
+            bytes.extend_from_slice(&[0, 0]);
+            bytes.extend_from_slice(&mask.size_width.to_le_bytes());
+            bytes.extend_from_slice(&mask.size_height.to_le_bytes());
+            bytes.extend_from_slice(&mask.pos_x.to_le_bytes());
+            bytes.extend_from_slice(&mask.pos_y.to_le_bytes());
+            OwnedAttr::Bytes(bytes)
         }),
     );
     push(

@@ -21,6 +21,8 @@ const VALUE_TYPES: &[&str] = &[
     "Shadow",
     "LaunchBuilder",
     "BackgroundBrush",
+    "Mask",
+    "SizeMotion",
     "SemanticsState",
     "Message",
     "KeyEvent",

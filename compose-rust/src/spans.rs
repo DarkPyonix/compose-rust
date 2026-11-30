@@ -56,6 +56,20 @@ pub const SPAN_FEATURE_SPAN_AT: usize = 0;
 pub const SPAN_FEATURE_OFFSET_AT: usize = 4;
 pub const SPAN_FEATURE_COUNT_AT: usize = 8;
 
+/// Bytes of one entry in a span metrics table: which run, the size it is set at and the
+/// letter spacing it adds, each in dp and NaN where the run leaves it to the text, then a
+/// reserved word that is zero.
+///
+/// Like the font feature table, the table is a blob of its own beside the runs, so a run
+/// record is the same 36 bytes whether or not anything sets a size. It opens with the
+/// number of entries as a `u32` and the entries follow. Only text with no role reads it: a
+/// run of text that has a role takes its size and spacing from the role.
+pub const SPAN_METRICS_ENTRY_LEN: usize = 16;
+pub const SPAN_METRIC_SPAN_AT: usize = 0;
+pub const SPAN_METRIC_FONT_SIZE_AT: usize = 4;
+pub const SPAN_METRIC_LETTER_SPACING_AT: usize = 8;
+pub const SPAN_METRIC_RESERVED_AT: usize = 12;
+
 pub const FLAG_BOLD: u16 = 1;
 pub const FLAG_ITALIC: u16 = 2;
 pub const FLAG_UNDERLINE: u16 = 4;
@@ -193,6 +207,9 @@ pub struct TextSpans {
     /// The font feature table for runs that name features of their own, which text takes
     /// with or without a role.
     features: Option<Rc<[u8]>>,
+    /// The size and letter spacing table for runs that set their own, which only text with
+    /// no role reads.
+    metrics: Option<Rc<[u8]>>,
 }
 
 impl std::fmt::Debug for TextSpans {
@@ -202,6 +219,7 @@ impl std::fmt::Debug for TextSpans {
             .field("spans", &(self.as_bytes().len() / SPAN_LEN))
             .field("fonts", &self.font_entry_count())
             .field("features", &self.feature_entry_count())
+            .field("metrics", &self.metrics_entry_count())
             .finish()
     }
 }
@@ -266,6 +284,7 @@ impl TextSpans {
             bytes: (!bytes.is_empty()).then_some(bytes),
             fonts: None,
             features: None,
+            metrics: None,
         }
     }
 
@@ -284,8 +303,73 @@ impl TextSpans {
         self
     }
 
+    /// The same runs, with a size and a letter spacing of their own for the runs `metrics`
+    /// names, as CSS gives `<span style="font-size: 2em">` inside a paragraph.
+    ///
+    /// Each [`SpanMetric`] names a run by its index in this list; a NaN size or spacing
+    /// leaves that one to the text. Read only where the text has no role, and a run with a
+    /// role of its own keeps the role's. A run named twice, or one past the end of the
+    /// list, is sent as it is, so the Renderer can say what is wrong with it.
+    pub fn with_metrics(self, metrics: impl IntoIterator<Item = SpanMetric>) -> Self {
+        let metrics: Vec<SpanMetric> = metrics.into_iter().collect();
+        match encode_metrics_table(&metrics) {
+            Some(table) => self.with_metrics_table(table),
+            None => Self {
+                metrics: None,
+                ..self
+            },
+        }
+    }
+
+    /// The same runs with an already encoded metrics table beside them, as
+    /// [`encode_metrics_table`] lays one out. An empty table is no table.
+    pub fn with_metrics_table(mut self, table: impl Into<Rc<[u8]>>) -> Self {
+        let table = table.into();
+        self.metrics = (!table.is_empty()).then_some(table);
+        self
+    }
+
     pub fn as_bytes(&self) -> &[u8] {
         self.bytes.as_deref().unwrap_or(&[])
+    }
+
+    /// The `SpanMetrics` blob: a count, then one 16-byte entry per run that sets its own
+    /// size or letter spacing. Empty where no run does, and then nothing is sent.
+    pub fn metrics_table(&self) -> &[u8] {
+        self.metrics.as_deref().unwrap_or(&[])
+    }
+
+    /// The entries of the metrics table without the count in front of them, which is what
+    /// a measure request carries. Empty where there is no table, and cut to the whole
+    /// entries the table holds where its count says more than it has.
+    pub fn metrics_entries(&self) -> &[u8] {
+        let table = self.metrics_table();
+        let entries = table.get(4..).unwrap_or(&[]);
+        let whole = self
+            .metrics_entry_count()
+            .min(entries.len() / SPAN_METRICS_ENTRY_LEN);
+        &entries[..whole * SPAN_METRICS_ENTRY_LEN]
+    }
+
+    /// The same metrics table, shared rather than copied, for a widget to keep and compare.
+    pub(crate) fn shared_metrics_table(&self) -> Option<Rc<[u8]>> {
+        self.metrics.clone()
+    }
+
+    /// How many runs set their own size or letter spacing, as the table's own count says.
+    pub fn metrics_entry_count(&self) -> usize {
+        let table = self.metrics_table();
+        if table.len() < 4 {
+            return 0;
+        }
+        u32::from_le_bytes([table[0], table[1], table[2], table[3]]) as usize
+    }
+
+    /// The size and letter spacing of each run that sets either, in the table's order.
+    /// Empty where there is no table and where the table cannot be read by the rules the
+    /// Renderer holds it to, for the same reason as [`TextSpans::span_features`].
+    pub fn span_metrics(&self) -> Vec<SpanMetric> {
+        decode_metrics_table(self.metrics_table()).unwrap_or_default()
     }
 
     /// The `SpanFonts` blob: a count, then one entry per run that names fonts, then the
@@ -560,4 +644,87 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack
         .windows(needle.len())
         .position(|window| window == needle)
+}
+
+/// A run's own size and letter spacing, in dp: one entry of the `SpanMetrics` table.
+///
+/// `font_size` and `letter_spacing` are NaN where the run leaves them to the text. The
+/// text's `absolute_size` and its region's zoom apply to them as they do to the text's own.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpanMetric {
+    /// The run's index in its list.
+    pub span: u32,
+    pub font_size: f32,
+    pub letter_spacing: f32,
+}
+
+impl SpanMetric {
+    pub const fn new(span: u32, font_size: f32, letter_spacing: f32) -> Self {
+        Self {
+            span,
+            font_size,
+            letter_spacing,
+        }
+    }
+
+    /// Run `span` set at `font_size` dp, with the text's letter spacing.
+    pub const fn font_size(span: u32, font_size: f32) -> Self {
+        Self::new(span, font_size, f32::NAN)
+    }
+
+    /// Run `span` with `letter_spacing` dp between its letters, at the text's size.
+    pub const fn letter_spacing(span: u32, letter_spacing: f32) -> Self {
+        Self::new(span, f32::NAN, letter_spacing)
+    }
+}
+
+/// Lays out the `SpanMetrics` blob: the number of entries as a `u32`, then one 16-byte
+/// entry each, in the order given. `None` for no entries, which is no table at all.
+pub fn encode_metrics_table(entries: &[SpanMetric]) -> Option<Rc<[u8]>> {
+    if entries.is_empty() {
+        return None;
+    }
+    let mut out = Vec::with_capacity(4 + entries.len() * SPAN_METRICS_ENTRY_LEN);
+    out.extend_from_slice(&(entries.len() as u32).to_le_bytes());
+    for entry in entries {
+        out.extend_from_slice(&entry.span.to_le_bytes());
+        out.extend_from_slice(&entry.font_size.to_le_bytes());
+        out.extend_from_slice(&entry.letter_spacing.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+    }
+    Some(Rc::from(out))
+}
+
+/// Reads a `SpanMetrics` blob back, by the rules the Renderer holds it to. An empty blob
+/// is no entries. `None` where the length is not the count's entries exactly, where a
+/// reserved word is not zero, or where a run is named twice. Whether a run index is one of
+/// the text's runs is for whoever knows how many there are.
+pub fn decode_metrics_table(table: &[u8]) -> Option<Vec<SpanMetric>> {
+    if table.is_empty() {
+        return Some(Vec::new());
+    }
+    let word = |at: usize| -> Option<[u8; 4]> { table.get(at..at + 4)?.try_into().ok() };
+    let count = u32::from_le_bytes(word(0)?) as usize;
+    let expected = count
+        .checked_mul(SPAN_METRICS_ENTRY_LEN)
+        .and_then(|entries| entries.checked_add(4))?;
+    if table.len() != expected {
+        return None;
+    }
+    let mut decoded: Vec<SpanMetric> = Vec::with_capacity(count);
+    for index in 0..count {
+        let at = 4 + index * SPAN_METRICS_ENTRY_LEN;
+        let span = u32::from_le_bytes(word(at + SPAN_METRIC_SPAN_AT)?);
+        if u32::from_le_bytes(word(at + SPAN_METRIC_RESERVED_AT)?) != 0
+            || decoded.iter().any(|entry| entry.span == span)
+        {
+            return None;
+        }
+        decoded.push(SpanMetric {
+            span,
+            font_size: f32::from_le_bytes(word(at + SPAN_METRIC_FONT_SIZE_AT)?),
+            letter_spacing: f32::from_le_bytes(word(at + SPAN_METRIC_LETTER_SPACING_AT)?),
+        });
+    }
+    Some(decoded)
 }

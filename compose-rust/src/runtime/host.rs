@@ -369,7 +369,8 @@ fn deliver(callback: &EventCallback, payload: &EventPayload<'_>) -> Result<i64, 
             EventPayload::Clicked
             | EventPayload::FocusLost
             | EventPayload::FocusGained
-            | EventPayload::FilesEntered,
+            | EventPayload::FilesEntered
+            | EventPayload::FilesLeft,
         ) => (*handler.borrow_mut())(),
         (EventCallback::Text(handler), EventPayload::TextChanged(text))
         | (EventCallback::Text(handler), EventPayload::TextSubmitted(text)) => {
@@ -507,6 +508,23 @@ fn deliver(callback: &EventCallback, payload: &EventPayload<'_>) -> Result<i64, 
         }),
         (EventCallback::Back(handler), EventPayload::BackRequested { source }) => {
             let event = crate::BackRequested::new(*source);
+            (*handler.borrow_mut())(event.clone());
+            return Ok(i64::from(event.consumed()));
+        }
+        (EventCallback::Paste(handler), EventPayload::PasteRequested { status, len, text }) => {
+            let event = match *status {
+                crate::clipboard::read_status::TEXT => crate::PasteRequest::new(text),
+                crate::clipboard::read_status::TOO_LONG => {
+                    crate::PasteRequest::too_long(*len as usize)
+                }
+                // A paste is asked about only when there is text, so any other word is a
+                // newer or a broken Renderer, and a guess could insert what nobody saw.
+                other => {
+                    return Err(ProtocolError::InvalidValueKind(
+                        other.min(u32::from(u16::MAX)) as u16,
+                    ));
+                }
+            };
             (*handler.borrow_mut())(event.clone());
             return Ok(i64::from(event.consumed()));
         }

@@ -7,7 +7,7 @@ use crate::rich_text::{RichDocument, TextFormat};
 use crate::schema::{OverflowWrap, Paint, TextAlign, TextOverflow, TypeRole, WordBreak};
 use crate::spans::TextSpans;
 use crate::ui::{FocusHandle, Modifier, RichTextState, TextFieldHandle};
-use crate::{KeyEvent, MotionFinished, PointerEvent, PointerKinds};
+use crate::{KeyEvent, MotionFinished, PasteRequest, PointerEvent, PointerKinds};
 use compose_rust_macros::Composable;
 
 /// Text. Compose's `Text`.
@@ -17,7 +17,10 @@ use compose_rust_macros::Composable;
 ///
 /// `spans` are runs of different treatment inside the text: a bold phrase, a link, some
 /// code. `line_height` is in sp, and NaN (normal) uses the font's own metrics; left unset
-/// it falls back to the type role's. `letter_spacing` is extra space between letters in
+/// it falls back to the type role's. `line_height_em` is the line height as a multiple of
+/// the font size, like CSS's unitless `line-height`: 1.25 on 20 sp text is 25 sp lines. It
+/// wins over `line_height` where both are given, and NaN, zero or a negative value is the
+/// same as leaving it unset. `letter_spacing` is extra space between letters in
 /// sp: 0 draws none, and NaN, like leaving it unset, takes the type role's.
 ///
 /// `font` is the fonts to try, in order. Only text with `TypeRole::None` takes its own
@@ -41,6 +44,7 @@ pub fn Text(
     #[default(None::<f32>)] font_size: impl Into<Option<f32>>,
     #[default(None::<u16>)] font_weight: impl Into<Option<u16>>,
     #[default(None::<f32>)] line_height: impl Into<Option<f32>>,
+    #[default(None::<f32>)] line_height_em: impl Into<Option<f32>>,
     #[default(None::<f32>)] letter_spacing: impl Into<Option<f32>>,
     #[default(None::<::compose_rust::schema::Paint>)] color: impl Into<Option<Paint>>,
     #[default(None::<::compose_rust::schema::TextAlign>)] text_align: impl Into<Option<TextAlign>>,
@@ -69,6 +73,7 @@ pub fn Text(
         font_size,
         font_weight,
         line_height,
+        line_height_em,
         letter_spacing,
         color,
         text_align,
@@ -93,12 +98,17 @@ pub fn Text(
 /// document, give the field a new identity with `key`, and the new field starts with this
 /// text.
 ///
-/// The style parameters are `Text`'s, with `placeholder_color` and `caret_color` for the
+/// The style parameters are `Text`'s, `line_height_em` included, with `placeholder_color` and `caret_color` for the
 /// two things only a field draws. `on_submit` hears Enter in a single-line field, and
 /// `on_composition_change` hears an input method begin or end an active composition.
 /// `on_key_down` sees each key before the field acts on it; calling `consume` on the event
 /// keeps the field from acting. `focus_handle` binds a handle whose `request()` puts
 /// keyboard focus here.
+///
+/// `on_paste` is asked before the field pastes, from the shortcut, the context menu or any
+/// other way the platform pastes, with the text it would insert. Calling `consume` on the
+/// [`PasteRequest`] drops the paste and leaves the field as it was. Without it the field
+/// pastes on its own and nothing is asked.
 ///
 /// The field is uncontrolled: `text` is the text it starts with, and a different `text` on a
 /// later run does not change a field already on screen. `text_handle` binds a
@@ -127,6 +137,7 @@ pub fn TextField<'a>(
     #[default(None::<f32>)] font_size: impl Into<Option<f32>>,
     #[default(None::<u16>)] font_weight: impl Into<Option<u16>>,
     #[default(None::<f32>)] line_height: impl Into<Option<f32>>,
+    #[default(None::<f32>)] line_height_em: impl Into<Option<f32>>,
     #[default(None::<f32>)] letter_spacing: impl Into<Option<f32>>,
     #[default(None::<::compose_rust::schema::Paint>)] color: impl Into<Option<Paint>>,
     #[default(None::<::compose_rust::schema::Paint>)] placeholder_color: impl Into<Option<Paint>>,
@@ -165,6 +176,9 @@ pub fn TextField<'a>(
     #[default(None::<fn(::compose_rust::RichDocument)>)] on_rich_change: Option<
         impl FnMut(RichDocument) + 'static,
     >,
+    #[default(None::<fn(::compose_rust::PasteRequest)>)] on_paste: Option<
+        impl FnMut(PasteRequest) + 'static,
+    >,
 ) {
     let mut scope = crate::ui::widgets::TextField()
         .modifier(modifier)
@@ -182,6 +196,7 @@ pub fn TextField<'a>(
         font_size,
         font_weight,
         line_height,
+        line_height_em,
         letter_spacing,
         color,
         placeholder_color,
@@ -198,6 +213,7 @@ pub fn TextField<'a>(
         on_focus_lost,
         on_key_down,
         on_key_up,
+        on_paste,
         on_composition_change,
         on_motion_finished,
         on_format,

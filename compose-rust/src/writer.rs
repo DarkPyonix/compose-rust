@@ -39,7 +39,7 @@ const BUTTON_KIND_BIT: u32 = 62;
 
 /// How many Modifier slots a node has. The slot numbers are assigned in `modifier_for`,
 /// and this is one past the last of them.
-const MODIFIER_SLOTS: usize = 43;
+const MODIFIER_SLOTS: usize = 45;
 
 /// The first of the slots a node's shadow layers take, and how many there are.
 const SHADOW_BASE: u16 = 8;
@@ -476,6 +476,12 @@ impl NodeWriter {
         const FOCUS_RING: u16 = 40;
         const PRESS_STYLE: u16 = 41;
         const BACKDROP: u16 = 42;
+        // The Renderer lays a mask over the node's own drawing and its children wherever it
+        // sits in the list, so its slot number says nothing about what it covers.
+        const MASK: u16 = 43;
+        // The Renderer moves the node's bounds outside every size the node was given,
+        // wherever it sits in the list, so its slot number says nothing about what it wraps.
+        const SIZE_MOTION: u16 = 44;
 
         let float = |value: &AttrValue<'_>| match value {
             AttrValue::Float(number) => Some(*number as f32),
@@ -518,12 +524,14 @@ impl NodeWriter {
             "focus_ring" => Some(FOCUS_RING),
             "press_style" => Some(PRESS_STYLE),
             "backdrop" => Some(BACKDROP),
+            "mask" => Some(MASK),
             "elevation" => Some(ELEVATION),
             "onclickable" => Some(CLICKABLE),
             "padding" | "padding_role" | "padding_each" => Some(PADDING),
             "content_padding" => Some(CONTENT_PADDING),
             "observe_size" | "observe_size_every_dp" => Some(OBSERVE_SIZE),
             "motion" => Some(MOTION),
+            "size_motion" => Some(SIZE_MOTION),
             "material" => Some(MATERIAL),
             "press_feedback" => Some(PRESS_FEEDBACK),
             "semantics" => Some(SEMANTICS),
@@ -824,6 +832,35 @@ impl NodeWriter {
                         blur_dp,
                         saturation,
                         tint,
+                    },
+                )))
+            }
+            // The four wire words, checked the way the decoder checks them.
+            "size_motion" => {
+                let AttrValue::Bytes(bytes) = value else {
+                    return Some(None);
+                };
+                Some(
+                    crate::protocol::size_motion_from_bytes(bytes)
+                        .map(|motion| (SIZE_MOTION, motion)),
+                )
+            }
+            "mask" => {
+                let AttrValue::Bytes(bytes) = value else {
+                    return Some(None);
+                };
+                let word =
+                    |at: usize| -> Option<[u8; 4]> { bytes.get(at..at + 4)?.try_into().ok() };
+                Some(Some((
+                    MASK,
+                    Modifier::Mask {
+                        brush: u32::from_le_bytes(word(0)?),
+                        repeat: *bytes.get(4)?,
+                        size_mode: *bytes.get(5)?,
+                        size_width: f32::from_le_bytes(word(8)?),
+                        size_height: f32::from_le_bytes(word(12)?),
+                        pos_x: f32::from_le_bytes(word(16)?),
+                        pos_y: f32::from_le_bytes(word(20)?),
                     },
                 )))
             }
@@ -1279,6 +1316,8 @@ pub(crate) fn event_property(name: &str) -> Option<PropertyKind> {
         "rangerequest" | "onrangerequest" => Some(PropertyKind::OnRangeRequested),
         "dismiss" | "ondismiss" => Some(PropertyKind::OnDismiss),
         "filesentered" | "onfilesentered" => Some(PropertyKind::OnFilesEntered),
+        "filesleft" | "onfilesleft" => Some(PropertyKind::OnFilesLeft),
+        "paste" | "onpaste" => Some(PropertyKind::OnPaste),
         "filesdropped" | "onfilesdropped" => Some(PropertyKind::OnFilesDropped),
         "pointer" | "onpointer" => Some(PropertyKind::OnPointer),
         "scrollchanged" | "onscrollchanged" => Some(PropertyKind::OnScrollChanged),

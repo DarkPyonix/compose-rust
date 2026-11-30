@@ -8,7 +8,8 @@
 use compose_rust::protocol::{BatchEncoder, Mutation, ProtocolError, decode_batch};
 use compose_rust::schema::{MODIFIER_SCHEMA, modifier_extra_words};
 use compose_rust::{
-    Color, ColorRole, MaterialRole, Modifier, MotionRole, Paint, ShapeRole, SpaceRole, WidgetKind,
+    Color, ColorRole, MaterialRole, Modifier, MotionRole, Paint, ShapeRole, SpaceRole, Timing,
+    WidgetKind,
 };
 
 fn encode(mutations: &[Mutation<'_>]) -> Vec<u8> {
@@ -218,6 +219,25 @@ fn every_modifier() -> Vec<Modifier> {
             press_easing: None,
         },
         Modifier::WeightUnfilled(0.5),
+        Modifier::Mask {
+            brush: 9,
+            repeat: 3,
+            size_mode: 2,
+            size_width: 64.0,
+            size_height: 32.0,
+            pos_x: 4.0,
+            pos_y: 2.0,
+        },
+        Modifier::SizeMotion {
+            role: MotionRole::Slow,
+            duration_ms: 320.0,
+            curve: Some(Timing::Spring {
+                stiffness: 380.0,
+                damping_ratio: 0.9,
+            }),
+            width: true,
+            height: false,
+        },
     ]
 }
 
@@ -266,6 +286,7 @@ fn fr42_every_modifier_round_trips_at_the_length_its_tag_fixes() {
         (26, 44),
         (27, 92),
         (28, 52),
+        (49, 44),
     ] {
         assert_eq!(
             28 + 8 * usize::from(modifier_extra_words(tag).unwrap()),

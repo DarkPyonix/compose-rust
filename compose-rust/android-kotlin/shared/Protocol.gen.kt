@@ -8,7 +8,7 @@ import java.nio.charset.StandardCharsets
 
 enum class WidgetKind { Column, Row, Box, Text, TextField, Button, Spacer, LazyColumn, ScrollColumn, Image, Icon, Checkbox, RadioButton, Switch, Slider, ProgressIndicator, Divider, Card, Surface, Dialog, Menu, Tabs, TopAppBar, LazyRow, Tooltip, Canvas, DatePicker, TimePicker, Dropdown, Navigation, NavigationItem, Sheet, Scaffold, ScaffoldSlot, LazyGrid, FileDropTarget, ScrollRow, Chip, FloatingAction, Badge, SelectionContainer, SplitPane, CodeEditor, AbsoluteBox, Window, FlowRow, Popover, NativeView, LinearProgressIndicator }
 
-enum class PropertyKind { Text, Placeholder, Enabled, Multiline, OnClick, OnValueChange, OnSubmit, OnFocusLost, OnKeyDown, ItemCount, ItemKey, OnRangeRequested, TypeRole, FontSize, FontWeight, LineHeight, LetterSpacing, Color, TextAlign, MaxLines, Overflow, Arrangement, Spacing, SpaceRole, Alignment, Variant, Asset, Checked, Steps, Determinate, Circular, Vertical, Open, OnDismiss, SelectedIndex, Commands, Value, Min, Max, Icon, Slot, Columns, MinColumnWidth, Spans, OnFilesEntered, OnFilesDropped, Section, Count, Collapsible, ButtonKind, Decorations, SyntaxSpans, TabWidth, OnEditRejected, OnHover, OnSave, OnDecorationClick, Folds, GutterDecorations, OnSelectionChange, Font, WordBreak, OverflowWrap, TabSize, AbsoluteSize, SoftWrap, SpanFonts, OnVisibleRangeChange, OnEditorFocusChange, OnFoldChange, OnCompositionChange, OnPointer, PointerKinds, Cursor, UserSelect, IslandZoom, WindowTitle, WindowSize, WindowMinSize, WindowResizable, WindowChrome, WindowTitleBar, WindowIcon, WindowPosition, WindowRestoreKey, WindowZoomLevel, DragFromPointer, OnWindowCloseRequested, OnWindowFocusChanged, OnWindowMoved, OnWindowDrag, OnWindowUnavailable, OnWindowClosed, OnWindowDragOver, TearOffKey, OnFocusGained, OnKeyUp, AccessibleName, TrackColor, ThumbColor, ActiveTrackColor, ContainerColor, CheckColor, ControlSize, ReportSize, Scrim, Bare, HorizontalSpacing, VerticalSpacing, HorizontalAlignment, VerticalAlignment, MaxItemsInEachRow, Placement, Align, OffsetDp, LineNumbers, GutterMinWidthDp, GutterPaddingDp, TextInsetDp, CodeEditorColors, OnCodeMetrics, OnCodeScrolled, CompactNavigation, OnScrollChanged, CollapseBelow, Snap, MaxHeightFraction, FontFeatureSettings, OnMotionFinished, OnEditGroupResult, OnCaretRect, OnKeyPreview, OnCodePointer, RadioGroup, Minimap, ViewZones, WordWrap, ContentScale, ThumbSize, PlaceholderColor, CaretColor, IconAsset, Presentation, MaxWidth, Separator, SpanFontFeatures, ContentPaddingDp, FixedGutterColumns, ThumbElevation, TrackBorder, SheetHandle, ReadOnly, NativeVisible, OnNativeViewFocus, Indeterminate, OutlineColor, RichText, OnTextFormat, OnRichTextChanged, FoldColumnWidthDp, InsertSpaces, OnBackRequested, SheetDetents, SheetDragToDismiss, ActiveDescendant, ShortcutLabel, MenuEntry, Progress }
+enum class PropertyKind { Text, Placeholder, Enabled, Multiline, OnClick, OnValueChange, OnSubmit, OnFocusLost, OnKeyDown, ItemCount, ItemKey, OnRangeRequested, TypeRole, FontSize, FontWeight, LineHeight, LetterSpacing, Color, TextAlign, MaxLines, Overflow, Arrangement, Spacing, SpaceRole, Alignment, Variant, Asset, Checked, Steps, Determinate, Circular, Vertical, Open, OnDismiss, SelectedIndex, Commands, Value, Min, Max, Icon, Slot, Columns, MinColumnWidth, Spans, OnFilesEntered, OnFilesDropped, Section, Count, Collapsible, ButtonKind, Decorations, SyntaxSpans, TabWidth, OnEditRejected, OnHover, OnSave, OnDecorationClick, Folds, GutterDecorations, OnSelectionChange, Font, WordBreak, OverflowWrap, TabSize, AbsoluteSize, SoftWrap, SpanFonts, OnVisibleRangeChange, OnEditorFocusChange, OnFoldChange, OnCompositionChange, OnPointer, PointerKinds, Cursor, UserSelect, IslandZoom, WindowTitle, WindowSize, WindowMinSize, WindowResizable, WindowChrome, WindowTitleBar, WindowIcon, WindowPosition, WindowRestoreKey, WindowZoomLevel, DragFromPointer, OnWindowCloseRequested, OnWindowFocusChanged, OnWindowMoved, OnWindowDrag, OnWindowUnavailable, OnWindowClosed, OnWindowDragOver, TearOffKey, OnFocusGained, OnKeyUp, AccessibleName, TrackColor, ThumbColor, ActiveTrackColor, ContainerColor, CheckColor, ControlSize, ReportSize, Scrim, Bare, HorizontalSpacing, VerticalSpacing, HorizontalAlignment, VerticalAlignment, MaxItemsInEachRow, Placement, Align, OffsetDp, LineNumbers, GutterMinWidthDp, GutterPaddingDp, TextInsetDp, CodeEditorColors, OnCodeMetrics, OnCodeScrolled, CompactNavigation, OnScrollChanged, CollapseBelow, Snap, MaxHeightFraction, FontFeatureSettings, OnMotionFinished, OnEditGroupResult, OnCaretRect, OnKeyPreview, OnCodePointer, RadioGroup, Minimap, ViewZones, WordWrap, ContentScale, ThumbSize, PlaceholderColor, CaretColor, IconAsset, Presentation, MaxWidth, Separator, SpanFontFeatures, ContentPaddingDp, FixedGutterColumns, ThumbElevation, TrackBorder, SheetHandle, ReadOnly, NativeVisible, OnNativeViewFocus, Indeterminate, OutlineColor, RichText, OnTextFormat, OnRichTextChanged, FoldColumnWidthDp, InsertSpaces, OnBackRequested, SheetDetents, SheetDragToDismiss, ActiveDescendant, ShortcutLabel, MenuEntry, OnFilesLeft, SpanMetrics, LineHeightEm, OnPaste, Progress }
 
 enum class Key { Enter, Other, Escape, Tab, Backspace, Delete, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Home, End, PageUp, PageDown, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, ContextMenu }
 
@@ -16,7 +16,7 @@ enum class WindowSizeClass { Compact, Medium, Expanded }
 
 enum class WindowHeightClass { Compact, Medium, Expanded }
 
-enum class ColorRole { Primary, OnPrimary, Secondary, OnSecondary, Surface, OnSurface, SurfaceVariant, OnSurfaceVariant, Background, OnBackground, Outline, OutlineVariant, Error, OnError, SurfaceContainer, Tertiary, OnTertiary, PrimaryContainer, OnPrimaryContainer, SecondaryContainer, OnSecondaryContainer, TertiaryContainer, OnTertiaryContainer, SyntaxKeyword, SyntaxString, SyntaxComment, SyntaxNumber, SyntaxConstant, SyntaxType, SyntaxFunction, SyntaxVariable, SyntaxProperty, SyntaxOperator, SyntaxPunctuation, SyntaxTag, SyntaxAttribute, SyntaxEscape, SyntaxMacro, DiffAdded, DiffRemoved, DiffModified, DiffAddedContainer, DiffRemovedContainer, DiffAddedEmphasis, DiffRemovedEmphasis }
+enum class ColorRole { Primary, OnPrimary, Secondary, OnSecondary, Surface, OnSurface, SurfaceVariant, OnSurfaceVariant, Background, OnBackground, Outline, OutlineVariant, Error, OnError, SurfaceContainer, Tertiary, OnTertiary, PrimaryContainer, OnPrimaryContainer, SecondaryContainer, OnSecondaryContainer, TertiaryContainer, OnTertiaryContainer, SyntaxKeyword, SyntaxString, SyntaxComment, SyntaxNumber, SyntaxConstant, SyntaxType, SyntaxFunction, SyntaxVariable, SyntaxProperty, SyntaxOperator, SyntaxPunctuation, SyntaxTag, SyntaxAttribute, SyntaxEscape, SyntaxMacro, DiffAdded, DiffRemoved, DiffModified, DiffAddedContainer, DiffRemovedContainer, DiffAddedEmphasis, DiffRemovedEmphasis, HoverHighlight }
 
 enum class TypeRole { Display, Headline, Title, Subtitle, Body, BodyStrong, Label, Caption, Mono }
 
@@ -466,6 +466,7 @@ object DrawCommands {
         43 -> ColorRole.DiffRemovedContainer
         44 -> ColorRole.DiffAddedEmphasis
         45 -> ColorRole.DiffRemovedEmphasis
+        46 -> ColorRole.HoverHighlight
         else -> null
     }
 
@@ -603,6 +604,7 @@ object SpanRecords {
         43 -> ColorRole.DiffRemovedContainer
         44 -> ColorRole.DiffAddedEmphasis
         45 -> ColorRole.DiffRemovedEmphasis
+        46 -> ColorRole.HoverHighlight
         else -> null
     }
 
@@ -1007,6 +1009,7 @@ object CodeEditorRecords {
         43 -> ColorRole.DiffRemovedContainer
         44 -> ColorRole.DiffAddedEmphasis
         45 -> ColorRole.DiffRemovedEmphasis
+        46 -> ColorRole.HoverHighlight
         else -> null
     }
 
@@ -1249,12 +1252,104 @@ object SpanFontFeatureRecords {
 }
 
 /**
+ * A run's own size and letter spacing, in dp. Each is NaN where the run leaves it to the
+ * text. Read only for text with no role, and only for a run with no role of its own.
+ */
+data class SpanMetric(val fontSize: Float, val letterSpacing: Float)
+
+/**
+ * Which runs of a Text set their own size or letter spacing, and to what: the
+ * `SpanMetrics` property, or the same entries inside a measure request. Keyed by the run's
+ * index in its run list.
+ *
+ * The property's blob opens with the number of entries; a measure request carries the
+ * entries alone and the count in its record. Each entry is a run index, a size, a letter
+ * spacing and a reserved word that is zero.
+ */
+object SpanMetricRecords {
+    const val ENTRY_LENGTH = 16
+    private const val SPAN_AT = 0
+    private const val FONT_SIZE_AT = 4
+    private const val LETTER_SPACING_AT = 8
+    private const val RESERVED_AT = 12
+
+    /**
+     * The [count] entries starting at [at] in [buffer], by run index, or null where they
+     * break the layout: [onError] is then told what broke, once.
+     *
+     * Refused are entries that reach past [limit], a run index above the largest an `Int`
+     * holds, a reserved word that is not zero and a run named twice. Whether a run index is
+     * one of the text's runs is for the caller, which knows how many there are.
+     */
+    fun decode(
+        buffer: ByteBuffer,
+        limit: Int,
+        at: Int,
+        count: Int,
+        onError: (String) -> Unit,
+    ): Map<Int, SpanMetric>? {
+        if (count == 0) return emptyMap()
+        if (count < 0 || at < 0 || at.toLong() + count.toLong() * ENTRY_LENGTH > limit.toLong()) {
+            onError("${count.toUInt()} entries at ${at.toUInt()} do not fit in $limit bytes")
+            return null
+        }
+        val previous = buffer.order()
+        buffer.order(ByteOrder.LITTLE_ENDIAN)
+        try {
+            val metrics = LinkedHashMap<Int, SpanMetric>(count)
+            for (index in 0 until count) {
+                val entry = at + index * ENTRY_LENGTH
+                val span = buffer.getInt(entry + SPAN_AT)
+                if (span < 0) {
+                    onError("entry $index names run ${span.toUInt()}, which no text has")
+                    return null
+                }
+                if (buffer.getInt(entry + RESERVED_AT) != 0) {
+                    onError("entry $index has a reserved word that is not zero")
+                    return null
+                }
+                if (metrics.containsKey(span)) {
+                    onError("run $span is named twice")
+                    return null
+                }
+                metrics[span] = SpanMetric(
+                    Float.fromBits(buffer.getInt(entry + FONT_SIZE_AT)),
+                    Float.fromBits(buffer.getInt(entry + LETTER_SPACING_AT)),
+                )
+            }
+            return metrics
+        } finally {
+            buffer.order(previous)
+        }
+    }
+
+    /**
+     * The table a `SpanMetrics` property carries: a count, then exactly that many entries.
+     * An empty blob is a table with no entries.
+     */
+    fun decodeBlob(bytes: ByteArray, onError: (String) -> Unit): Map<Int, SpanMetric>? {
+        if (bytes.isEmpty()) return emptyMap()
+        if (bytes.size < 4) {
+            onError("${bytes.size} bytes cannot hold the table's entry count")
+            return null
+        }
+        val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        val count = buffer.getInt(0)
+        if (count < 0 || 4L + count.toLong() * ENTRY_LENGTH != bytes.size.toLong()) {
+            onError("${count.toUInt()} entries are not what ${bytes.size} bytes hold")
+            return null
+        }
+        return decode(buffer, bytes.size, 4, count, onError)
+    }
+}
+
+/**
  * The layout of a measure call: the request records the Host writes, the result records
  * the Renderer writes back, and what each status means. The records and their offsets are
  * the Host's, generated from its schema, so nobody counts bytes by hand on this side.
  */
 object MeasureRecords {
-    const val RECORD_LENGTH = 88
+    const val RECORD_LENGTH = 100
     const val RESULT_LENGTH = 32
     const val KIND_TEXT = 1
     const val KIND_NODE = 2
@@ -1286,6 +1381,9 @@ object MeasureRecords {
     const val TEXT_FONT_FEATURES_COUNT_AT = 76
     const val TEXT_SPAN_FEATURES_OFFSET_AT = 80
     const val TEXT_SPAN_FEATURES_LENGTH_AT = 84
+    const val TEXT_SPAN_METRICS_OFFSET_AT = 88
+    const val TEXT_SPAN_METRICS_COUNT_AT = 92
+    const val TEXT_LINE_HEIGHT_EM_AT = 96
     const val NODE_ID_AT = 4
     const val NODE_MIN_WIDTH_AT = 8
     const val NODE_MAX_WIDTH_AT = 12
@@ -1360,6 +1458,8 @@ sealed interface Modifier {
     data class PressStyle(val tint: Paint?, val easingX1: kotlin.Float, val easingY1: kotlin.Float, val easingX2: kotlin.Float, val easingY2: kotlin.Float) : Modifier
     data class WeightUnfilled(val value: kotlin.Float) : Modifier
     data class Backdrop(val blurDp: kotlin.Float, val saturation: kotlin.Float, val tint: Paint) : Modifier
+    data class Mask(val brush: Int, val flags: Int, val sizeWidth: kotlin.Float, val sizeHeight: kotlin.Float, val posX: kotlin.Float, val posY: kotlin.Float) : Modifier
+    data class SizeMotion(val role: dev.darkpyonix.composerust.protocol.MotionRole, val durationMs: kotlin.Float, val timing: Int, val flags: Int, val curveA: kotlin.Float, val curveB: kotlin.Float, val curveC: kotlin.Float, val curveD: kotlin.Float) : Modifier
 }
 
 /** How the segment from one keyframe to the next is timed. */
@@ -1524,6 +1624,9 @@ sealed interface Mutation {
      *
      * `vertical` and `horizontal` are where the application asked for it to be drawn and
      * `offsetDp` how far from that edge; null leaves each to the design system.
+     *
+     * `windowId` is the `Window` node it is shown in, and 0 the main window. A window that
+     * no longer exists is answered by the main window.
      */
     data class ShowMessage(
         val handlerId: Long,
@@ -1533,6 +1636,7 @@ sealed interface Mutation {
         val vertical: MessageVertical? = null,
         val horizontal: MessageHorizontal? = null,
         val offsetDp: Float? = null,
+        val windowId: Int = 0,
     ) : Mutation
 
     /**
@@ -1940,7 +2044,7 @@ sealed interface HostEvent {
     data class NotificationPermissionChanged(override val nodeId: Int, override val handlerId: Long, val state: NotificationPermission) : HostEvent
     data class CodeChanged(override val nodeId: Int, override val handlerId: Long, val version: Int, val startLine: Int, val startColumn: Int, val endLine: Int, val endColumn: Int, val text: String) : HostEvent
     data class CodeEditRejected(override val nodeId: Int, override val handlerId: Long, val requestId: Int, val baseVersion: Int, val currentVersion: Int, val startLine: Int, val startColumn: Int, val endLine: Int, val endColumn: Int) : HostEvent
-    data class CodeHovered(override val nodeId: Int, override val handlerId: Long, val decoration: Long, val line: Int, val column: Int, val phase: HoverPhase) : HostEvent
+    data class CodeHovered(override val nodeId: Int, override val handlerId: Long, val decoration: Long, val line: Int, val column: Int, val phase: HoverPhase, val modifiers: Int, val xDp: kotlin.Float, val yDp: kotlin.Float) : HostEvent
     data class CodeSaveRequested(override val nodeId: Int, override val handlerId: Long, val version: Int) : HostEvent
     data class DecorationActivated(override val nodeId: Int, override val handlerId: Long, val decoration: Long) : HostEvent
     data class AnimationEvent(override val nodeId: Int, override val handlerId: Long, val animationId: Int, val kind: AnimationEventKind, val property: AnimatedProperty, val slot: Int, val iteration: Int, val elapsedMs: kotlin.Float, val timeNanos: Long) : HostEvent
@@ -2020,13 +2124,18 @@ sealed interface HostEvent {
     }
     data class AssetWanted(override val nodeId: Int, override val handlerId: Long, val assetId: Int) : HostEvent
     data class BackRequested(override val nodeId: Int, override val handlerId: Long, val source: BackSource) : HostEvent
+    data class FilesLeft(override val nodeId: Int, override val handlerId: Long) : HostEvent
+    data class PasteRequested(override val nodeId: Int, override val handlerId: Long, val status: Int, val length: Int, val text: String) : HostEvent {
+        override fun toString(): String =
+            "PasteRequested(nodeId=$nodeId, handlerId=$handlerId, status=$status, length=$length)"
+    }
 }
 
 class ProtocolException(message: String, val offset: Int) :
     IllegalArgumentException("$message at byte offset $offset")
 
 object Protocol {
-    const val SCHEMA_HASH: Long = 8851295966197714158L
+    const val SCHEMA_HASH: Long = -3289612934718635148L
     const val PROTOCOL_VERSION: Int = 1
 
     private const val TAG_ENVELOPE = 0
@@ -2501,7 +2610,7 @@ object Protocol {
                         Mutation.ReleaseAsset(readU32(batch, base, available, offset + 4).toInt())
                     }
                     TAG_SHOW_MESSAGE -> {
-                        requireRecordLength(length, 40, offset)
+                        requireRecordLength(length, 44, offset)
                         // Tag 0 in either placement word is "the design system's place",
                         // and a placement is both halves or neither.
                         val rawVertical = readU16(batch, base, available, offset + 30)
@@ -2518,6 +2627,7 @@ object Protocol {
                             if (rawVertical == 0) null else messageVertical(rawVertical, offset + 30),
                             if (rawHorizontal == 0) null else messageHorizontal(rawHorizontal, offset + 32),
                             if (rawOffset.isNaN()) null else rawOffset,
+                            readU32(batch, base, available, offset + 40).toInt(),
                         )
                     }
                     TAG_POST_NOTIFICATION -> {
@@ -2764,6 +2874,8 @@ object Protocol {
                 is HostEvent.RichTextChanged -> event.text.toByteArray(StandardCharsets.UTF_8) + event.characters + event.paragraphs
                 is HostEvent.AssetWanted -> null
                 is HostEvent.BackRequested -> null
+                is HostEvent.FilesLeft -> null
+                is HostEvent.PasteRequested -> event.text.toByteArray(StandardCharsets.UTF_8)
             }
             val recordLength = when (event) {
                 is HostEvent.Clicked -> 16
@@ -2785,7 +2897,7 @@ object Protocol {
                 is HostEvent.NotificationPermissionChanged -> 20
                 is HostEvent.CodeChanged -> 44
                 is HostEvent.CodeEditRejected -> 44
-                is HostEvent.CodeHovered -> 36
+                is HostEvent.CodeHovered -> 52
                 is HostEvent.CodeSaveRequested -> 24
                 is HostEvent.DecorationActivated -> 24
                 is HostEvent.AnimationEvent -> 40
@@ -2830,6 +2942,8 @@ object Protocol {
                 is HostEvent.RichTextChanged -> 40
                 is HostEvent.AssetWanted -> 20
                 is HostEvent.BackRequested -> 20
+                is HostEvent.FilesLeft -> 16
+                is HostEvent.PasteRequested -> 32
             }
             val totalLength = recordLength.toLong() + (text?.size ?: 0)
             if (totalLength > Int.MAX_VALUE || totalLength > out.remaining().toLong()) {
@@ -2900,6 +3014,8 @@ object Protocol {
                 is HostEvent.RichTextChanged -> 69
                 is HostEvent.AssetWanted -> 71
                 is HostEvent.BackRequested -> 70
+                is HostEvent.FilesLeft -> 72
+                is HostEvent.PasteRequested -> 73
             }
             out.putShort(tag.toShort())
             out.putShort(recordLength.toShort())
@@ -2978,6 +3094,10 @@ object Protocol {
                     out.putInt(event.line)
                     out.putInt(event.column)
                     out.putInt(hoverPhaseTag(event.phase))
+                    out.putInt(event.modifiers)
+                    out.putFloat(event.xDp)
+                    out.putFloat(event.yDp)
+                    out.putInt(0)
                 }
                 is HostEvent.CodeSaveRequested -> {
                     out.putInt(event.version)
@@ -3206,6 +3326,12 @@ object Protocol {
                 }
                 is HostEvent.AssetWanted -> out.putInt(event.assetId)
                 is HostEvent.BackRequested -> out.putInt(backSourceTag(event.source))
+                is HostEvent.FilesLeft -> Unit
+                is HostEvent.PasteRequested -> {
+                    out.putInt(event.status)
+                    out.putInt(event.length)
+                    writeStringReference(out, recordLength, text!!)
+                }
             }
             if (text != null) out.put(text)
             return out.position() - start
@@ -3464,6 +3590,10 @@ object Protocol {
         219 -> PropertyKind.ActiveDescendant
         228 -> PropertyKind.ShortcutLabel
         229 -> PropertyKind.MenuEntry
+        230 -> PropertyKind.OnFilesLeft
+        218 -> PropertyKind.SpanMetrics
+        231 -> PropertyKind.LineHeightEm
+        232 -> PropertyKind.OnPaste
         27 -> PropertyKind.Progress
         else -> throw ProtocolException("unknown property tag $tag", offset)
     }
@@ -3665,6 +3795,7 @@ object Protocol {
         43 -> ColorRole.DiffRemovedContainer
         44 -> ColorRole.DiffAddedEmphasis
         45 -> ColorRole.DiffRemovedEmphasis
+        46 -> ColorRole.HoverHighlight
         else -> null
     }
 
@@ -3714,6 +3845,7 @@ object Protocol {
         43 -> ColorRole.DiffRemovedContainer
         44 -> ColorRole.DiffAddedEmphasis
         45 -> ColorRole.DiffRemovedEmphasis
+        46 -> ColorRole.HoverHighlight
         else -> throw ProtocolException("unknown ColorRole tag $tag", offset)
     }
 
@@ -4476,6 +4608,8 @@ object Protocol {
         45 -> 1
         48 -> 0
         47 -> 0
+        46 -> 1
+        49 -> 2
         else -> throw ProtocolException("unknown modifier tag $tag", offset)
     }
 
@@ -4529,6 +4663,8 @@ object Protocol {
             45 -> Modifier.PressStyle(optionalPaint(first, offset), kotlin.Float.fromBits(second.toInt()), kotlin.Float.fromBits((second ushr 32).toInt()), kotlin.Float.fromBits(readU64(batch, base, available, at + 16).toInt()), kotlin.Float.fromBits((readU64(batch, base, available, at + 16) ushr 32).toInt()))
             48 -> Modifier.WeightUnfilled(kotlin.Float.fromBits(first.toInt()))
             47 -> Modifier.Backdrop(kotlin.Float.fromBits(first.toInt()), kotlin.Float.fromBits((first ushr 32).toInt()), paint(second, offset))
+            46 -> Modifier.Mask(first.toInt(), (first ushr 32).toInt(), kotlin.Float.fromBits(second.toInt()), kotlin.Float.fromBits((second ushr 32).toInt()), kotlin.Float.fromBits(readU64(batch, base, available, at + 16).toInt()), kotlin.Float.fromBits((readU64(batch, base, available, at + 16) ushr 32).toInt()))
+            49 -> Modifier.SizeMotion(motionRole(first.toInt(), offset), kotlin.Float.fromBits((first ushr 32).toInt()), second.toInt(), (second ushr 32).toInt(), kotlin.Float.fromBits(readU64(batch, base, available, at + 16).toInt()), kotlin.Float.fromBits((readU64(batch, base, available, at + 16) ushr 32).toInt()), kotlin.Float.fromBits(readU64(batch, base, available, at + 24).toInt()), kotlin.Float.fromBits((readU64(batch, base, available, at + 24) ushr 32).toInt()))
             else -> throw ProtocolException("unknown modifier tag $tag", offset)
         }
     }
@@ -4994,6 +5130,7 @@ object DesignTokens {
             0xffebd5dd.toInt(), // DiffRemovedContainer
             0xffaac7b4.toInt(), // DiffAddedEmphasis
             0xffe0b1b6.toInt(), // DiffRemovedEmphasis
+            0x266750a4.toInt(), // HoverHighlight
         ),
         intArrayOf(
             0xffd0bcff.toInt(), // Primary
@@ -5041,6 +5178,7 @@ object DesignTokens {
             0xff4b3e43.toInt(), // DiffRemovedContainer
             0xff5b655b.toInt(), // DiffAddedEmphasis
             0xff755c5f.toInt(), // DiffRemovedEmphasis
+            0x40d0bcff.toInt(), // HoverHighlight
         ),
         arrayOf(
             TypeToken(57.0f, 400, 64.0f, 0.0f, false), // Display
@@ -5108,6 +5246,7 @@ object DesignTokens {
             0xfff9e0e3.toInt(), // DiffRemovedContainer
             0xffb5d7c1.toInt(), // DiffAddedEmphasis
             0xfff0b3b9.toInt(), // DiffRemovedEmphasis
+            0x26007aff.toInt(), // HoverHighlight
         ),
         intArrayOf(
             0xff0a84ff.toInt(), // Primary
@@ -5155,6 +5294,7 @@ object DesignTokens {
             0xff492c2c.toInt(), // DiffRemovedContainer
             0xff246435.toInt(), // DiffAddedEmphasis
             0xff773d3b.toInt(), // DiffRemovedEmphasis
+            0x400a84ff.toInt(), // HoverHighlight
         ),
         arrayOf(
             TypeToken(34.0f, 700, 41.0f, 0.37f, false), // Display
@@ -5222,6 +5362,7 @@ object DesignTokens {
             0xffffcccc.toInt(), // DiffRemovedContainer
             0xffd7e8b1.toInt(), // DiffAddedEmphasis
             0xffff9999.toInt(), // DiffRemovedEmphasis
+            0x26add6ff.toInt(), // HoverHighlight
         ),
         intArrayOf(
             0xff479ef5.toInt(), // Primary
@@ -5269,6 +5410,7 @@ object DesignTokens {
             0xff552222.toInt(), // DiffRemovedContainer
             0xff536232.toInt(), // DiffAddedEmphasis
             0xff771b1b.toInt(), // DiffRemovedEmphasis
+            0x40264f78.toInt(), // HoverHighlight
         ),
         arrayOf(
             TypeToken(40.0f, 600, 52.0f, 0.0f, false), // Display
@@ -5336,6 +5478,7 @@ object DesignTokens {
             0xffe4d4d3.toInt(), // DiffRemovedContainer
             0xffa5c4c5.toInt(), // DiffAddedEmphasis
             0xffd9b2af.toInt(), // DiffRemovedEmphasis
+            0x263584e4.toInt(), // HoverHighlight
         ),
         intArrayOf(
             0xff3584e4.toInt(), // Primary
@@ -5383,6 +5526,7 @@ object DesignTokens {
             0xff594744.toInt(), // DiffRemovedContainer
             0xff3f6f69.toInt(), // DiffAddedEmphasis
             0xff835e58.toInt(), // DiffRemovedEmphasis
+            0x403584e4.toInt(), // HoverHighlight
         ),
         arrayOf(
             TypeToken(44.0f, 800, 52.0f, -0.5f, false), // Display
@@ -5450,6 +5594,7 @@ object DesignTokens {
             0xfff5dede.toInt(), // DiffRemovedContainer
             0xffb0cae5.toInt(), // DiffAddedEmphasis
             0xffeab1b1.toInt(), // DiffRemovedEmphasis
+            0x263daee9.toInt(), // HoverHighlight
         ),
         intArrayOf(
             0xff3daee9.toInt(), // Primary
@@ -5497,6 +5642,7 @@ object DesignTokens {
             0xff492f30.toInt(), // DiffRemovedContainer
             0xff22595a.toInt(), // DiffAddedEmphasis
             0xff76403f.toInt(), // DiffRemovedEmphasis
+            0x403daee9.toInt(), // HoverHighlight
         ),
         arrayOf(
             TypeToken(34.0f, 600, 40.0f, 0.0f, false), // Display
@@ -5564,6 +5710,7 @@ object DesignTokens {
             0xffebd9d5.toInt(), // DiffRemovedContainer
             0xffa9cbb0.toInt(), // DiffAddedEmphasis
             0xffe1b4ab.toInt(), // DiffRemovedEmphasis
+            0x260081ff.toInt(), // HoverHighlight
         ),
         intArrayOf(
             0xff3ba2ff.toInt(), // Primary
@@ -5611,6 +5758,7 @@ object DesignTokens {
             0xff55403c.toInt(), // DiffRemovedContainer
             0xff486746.toInt(), // DiffAddedEmphasis
             0xff7f564e.toInt(), // DiffRemovedEmphasis
+            0x403ba2ff.toInt(), // HoverHighlight
         ),
         arrayOf(
             TypeToken(40.0f, 600, 50.0f, 0.0f, false), // Display
@@ -5678,6 +5826,7 @@ object DesignTokens {
             0xffecd5dc.toInt(), // DiffRemovedContainer
             0xffa9ccb9.toInt(), // DiffAddedEmphasis
             0xffe4a9b2.toInt(), // DiffRemovedEmphasis
+            0x26007aff.toInt(), // HoverHighlight
         ),
         intArrayOf(
             0xff0a84ff.toInt(), // Primary
@@ -5725,6 +5874,7 @@ object DesignTokens {
             0xff492c2c.toInt(), // DiffRemovedContainer
             0xff246435.toInt(), // DiffAddedEmphasis
             0xff773d3b.toInt(), // DiffRemovedEmphasis
+            0x400a84ff.toInt(), // HoverHighlight
         ),
         arrayOf(
             TypeToken(34.0f, 700, 41.0f, 0.37f, false), // Display

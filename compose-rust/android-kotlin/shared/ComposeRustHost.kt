@@ -1033,8 +1033,10 @@ private fun ComposeRustTree(
                 // A message the application placed stays out of the strips nothing should
                 // be drawn under: the caption and a status bar along the top, a gesture
                 // bar or the keyboard along the bottom.
+                // Each window draws its own line, so a message is said in the window the Host
+                // named and nowhere else.
                 HostMessages(
-                    host.table.messages,
+                    host.table.messageLine(windowNodeId),
                     host.table.insets,
                     host,
                     theme,
