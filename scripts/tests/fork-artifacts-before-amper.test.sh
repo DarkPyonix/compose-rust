@@ -66,6 +66,8 @@ mkdir -p "$tree/renderer/desktop/scripts" "$tree/renderer/desktop/c" "$tree/rend
 cp "$repo"/renderer/desktop/scripts/*.sh "$tree/renderer/desktop/scripts/"
 cp "$repo/renderer/scripts/build-compose.sh" "$tree/renderer/scripts/"
 cp "$repo/renderer/scripts/require-symlinks.sh" "$tree/renderer/scripts/"
+# The toolchain runs go through the retry wrapper.
+cp "$repo/renderer/scripts/retry-resolution.sh" "$tree/renderer/scripts/"
 [[ -f "$repo/renderer/scripts/require-fork-artifacts.sh" ]] &&
     cp "$repo/renderer/scripts/require-fork-artifacts.sh" "$tree/renderer/scripts/"
 [[ -f "$repo/renderer/scripts/fork-dependencies.sh" ]] &&

@@ -72,8 +72,10 @@ chmod +x "$work/bin/dx"
 make_repo() {
     local root="$1"
     shift
-    mkdir -p "$root/scripts"
+    mkdir -p "$root/scripts" "$root/renderer/scripts"
     cp "$repo/scripts/build-sample-apks.sh" "$root/scripts/"
+    # dx runs through the retry wrapper.
+    cp "$repo/renderer/scripts/retry-resolution.sh" "$root/renderer/scripts/"
     local sample
     for sample in "$@"; do
         mkdir -p "$root/samples/$sample/src"

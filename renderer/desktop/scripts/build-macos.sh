@@ -111,7 +111,12 @@ compile_task_dirs() {
 # The compile has to actually run: an up-to-date task logs no arguments, and its arguments
 # are where the resolved klib list comes from.
 while IFS= read -r stale; do rm -rf "$stale"; done < <(compile_task_dirs)
-(cd "$PROJECT_DIR" && "$KOTLIN_WRAPPER" --log-level=debug build -m macos -m staticlib-macos) >"$build_log" 2>&1 ||
+# Through retry-resolution.sh, which keeps the last attempt's output in $build_log: the
+# build resolves the module's dependencies, and a download Maven Central refused (429) or
+# dropped is run again, while a compile error fails at once. The Kotlin/Native toolchain
+# is fetched ahead of the build with curl, which waits out a 429 (prefetch-github-assets.sh).
+(cd "$PROJECT_DIR" && DXC_PREFETCH_KOTLIN_NATIVE=1 DXC_RETRY_LOG="$build_log" "$PROJECT_DIR/scripts/retry-resolution.sh" \
+    "$KOTLIN_WRAPPER" --log-level=debug build -m macos -m staticlib-macos) >/dev/null ||
     { cat "$build_log" >&2; die "the macos module did not compile" "Full log: $build_log"; }
 
 # Exactly one: none means the compile did not run, and two would mean the toolchain wrote

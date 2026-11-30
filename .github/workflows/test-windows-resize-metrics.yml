@@ -681,10 +681,29 @@ jobs:
           mkdir -p ~/.m2/repository/org/jetbrains
           cp -R "$RUNNER_TEMP/compose-fork-desktop/." ~/.m2/repository/org/
 
+      - name: Restore the Kotlin toolchain and its downloads
+        id: kotlin-cache
+        # The toolchain keeps what it resolved from Maven Central under JetBrains\Kotlin
+        # (.m2.cache, download.cache), so a run does not fetch it all again from Central,
+        # which rate-limits runners (429). An older key is taken when the inputs changed.
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/AppData/Local/JetBrains/Kotlin
+          key: kotlin-graalvm-windows-x64-${{ hashFiles('renderer/kotlin', 'renderer/kotlin.bat', 'renderer/libs.versions.toml', 'renderer/**/module.yaml') }}
+          restore-keys: |
+            kotlin-graalvm-windows-x64-
+
       - name: Build the GraalVM Windows renderer
         id: renderer-build
         shell: powershell
         run: .\renderer\desktop\scripts\build-native-windows.ps1
+
+      - name: Keep the Kotlin toolchain and its downloads for the next run
+        if: github.event_name != 'pull_request' && steps.kotlin-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/AppData/Local/JetBrains/Kotlin
+          key: ${{ steps.kotlin-cache.outputs.cache-primary-key }}
 
       - name: Non-interactive Windows smoke test
         # The smoke host's default tree on this image: it starts, draws, measures and exits 0,
@@ -989,8 +1008,32 @@ jobs:
       - name: Install the Rust toolchain
         run: rustup toolchain install stable --profile minimal && rustup default stable
 
+      - name: Restore the Kotlin toolchain and its downloads
+        id: kotlin-cache
+        # The toolchain keeps what it resolved from Maven Central under JetBrains/Kotlin
+        # (.m2.cache, download.cache, konan), so a run does not fetch it all again from
+        # Central, which rate-limits runners (429). An older key is taken when the inputs
+        # changed.
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/Library/Caches/JetBrains/Kotlin
+            ~/.konan
+          key: kotlin-native-macos-aarch64-${{ hashFiles('renderer/kotlin', 'renderer/libs.versions.toml', 'renderer/**/module.yaml') }}
+          restore-keys: |
+            kotlin-native-macos-aarch64-
+
       - name: Build the static renderer
         run: ./renderer/desktop/scripts/build-macos.sh
+
+      - name: Keep the Kotlin toolchain and its downloads for the next run
+        if: github.event_name != 'pull_request' && steps.kotlin-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/Library/Caches/JetBrains/Kotlin
+            ~/.konan
+          key: ${{ steps.kotlin-cache.outputs.cache-primary-key }}
 
       - name: Build hand-check against the renderer
         run: |
