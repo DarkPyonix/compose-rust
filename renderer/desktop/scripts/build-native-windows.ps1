@@ -241,22 +241,57 @@ try {
     # The Kotlin CLI looks for project.yaml in the working directory and its parents, so it
     # has to be run from the Amper project rather than from wherever the build was started.
     # Pointing at the wrapper by full path is not enough: it found no project and said so.
-    Push-Location $ProjectDir
-    try {
-        # The JVM prints its settings on stderr. `2>&1` turns each of those lines into an
-        # ErrorRecord, and Tee-Object writes objects through PowerShell's formatter, which
-        # is not the text the JVM emitted: the classpath lines came out unparseable. Force
-        # every record back to its own string and write the file directly.
-        $probe = Invoke-Native {
-            & $KotlinWrapper run -m desktop --no-compose-hot-reload `
-                "--jvm-args=-XshowSettings:properties" 2>&1
-        } | ForEach-Object { $_.ToString() }
-        Set-Content -LiteralPath $JvmLog -Value $probe -Encoding UTF8
-        $probe | Write-Host
-    } finally {
-        Pop-Location
+    #
+    # The run resolves the desktop module's dependencies, and Maven Central answers 429 or
+    # drops a connection now and then. A run that failed that way is run again, the way
+    # retry-resolution.sh runs the other builds, with its failure signatures read from that
+    # script so the two never disagree; any other failure stops at once.
+    $RetryScript = Join-Path $ProjectDir "scripts\retry-resolution.sh"
+    $RetryText = Get-Content -LiteralPath $RetryScript -Raw
+    $ResolutionPattern = [regex]::Match($RetryText, "(?m)^pattern='([^']*)'").Groups[1].Value
+    $RateLimitPattern = [regex]::Match($RetryText, "(?m)^rate_limited='([^']*)'").Groups[1].Value
+    if (-not $ResolutionPattern -or -not $RateLimitPattern) {
+        Fail "could not read the download failure patterns from $RetryScript"
     }
-    if ($LASTEXITCODE -ne 0) {
+    $Attempts = if ($env:DXC_RETRY_ATTEMPTS) { [int]$env:DXC_RETRY_ATTEMPTS } else { 3 }
+    $Backoff = if ($env:DXC_RETRY_BACKOFF) { [int]$env:DXC_RETRY_BACKOFF } else { 15 }
+    $Attempts429 = if ($env:DXC_RETRY_429_ATTEMPTS) { [int]$env:DXC_RETRY_429_ATTEMPTS } else { 4 }
+    $Backoff429 = if ($env:DXC_RETRY_429_BACKOFF) { [int]$env:DXC_RETRY_429_BACKOFF } else { 60 }
+    $Attempt = 1
+    while ($true) {
+        Push-Location $ProjectDir
+        try {
+            # The JVM prints its settings on stderr. `2>&1` turns each of those lines into an
+            # ErrorRecord, and Tee-Object writes objects through PowerShell's formatter, which
+            # is not the text the JVM emitted: the classpath lines came out unparseable. Force
+            # every record back to its own string and write the file directly.
+            $probe = Invoke-Native {
+                & $KotlinWrapper run -m desktop --no-compose-hot-reload `
+                    "--jvm-args=-XshowSettings:properties" 2>&1
+            } | ForEach-Object { $_.ToString() }
+            $ProbeStatus = $LASTEXITCODE
+            Set-Content -LiteralPath $JvmLog -Value $probe -Encoding UTF8
+            $probe | Write-Host
+        } finally {
+            Pop-Location
+        }
+        if ($ProbeStatus -eq 0) { break }
+        $ProbeText = $probe -join "`n"
+        if ($ProbeText -notmatch $ResolutionPattern) { break }
+        if ($ProbeText -match $RateLimitPattern) {
+            $Limit = $Attempts429; $Wait = $Backoff429 * [math]::Pow(2, $Attempt - 1); $Why = "rate limited (429)"
+        } else {
+            $Limit = $Attempts; $Wait = $Backoff * $Attempt; $Why = "failed resolving dependencies"
+        }
+        if ($Attempt -ge $Limit) {
+            [Console]::Error.WriteLine("==> the JVM classpath probe still $Why after $Attempt attempts")
+            break
+        }
+        [Console]::Error.WriteLine("==> the JVM classpath probe $Why on attempt $Attempt; retrying in ${Wait}s")
+        Start-Sleep -Seconds $Wait
+        $Attempt++
+    }
+    if ($ProbeStatus -ne 0) {
         Fail "the JVM classpath probe failed" @(
             "See $JvmLog",
             "The Kotlin CLI must run from $ProjectDir, which holds project.yaml."

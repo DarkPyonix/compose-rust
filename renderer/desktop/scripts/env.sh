@@ -113,9 +113,14 @@ run_on_jvm() {
     # printing leaves the file empty and still fails below. Whether the renderer actually
     # works is not this function's question: the smoke test that runs the built image is,
     # and it runs either way.
+    #
+    # The run resolves the desktop module's dependencies first. Through retry-resolution.sh, a
+    # run that failed on a download Maven Central refused (429) or dropped is run again, and
+    # the log keeps the last attempt; a run that failed any other way is not repeated.
     local jvm_status=0
-    (cd "$PROJECT_DIR" && JAVA_HOME="$GRAALVM_HOME" ./kotlin run -m desktop --no-compose-hot-reload \
-        --jvm-args="-XshowSettings:properties $extra_jvm_args") 2>&1 | tee "$log" >&2 || jvm_status=$?
+    (cd "$PROJECT_DIR" && JAVA_HOME="$GRAALVM_HOME" DXC_RETRY_LOG="$log" \
+        "$PROJECT_DIR/scripts/retry-resolution.sh" ./kotlin run -m desktop --no-compose-hot-reload \
+        --jvm-args="-XshowSettings:properties $extra_jvm_args") >&2 || jvm_status=$?
     awk '
         /^ *java\.class\.path = / { sub(/^ *java\.class\.path = /, ""); print; collecting = 1; next }
         collecting && /^ {8,}[^ ]/ { sub(/^ +/, ""); print; next }

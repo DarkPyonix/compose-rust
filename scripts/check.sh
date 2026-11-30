@@ -126,6 +126,9 @@ done < <("$renderer_gate" test)
 
 echo "building for: ${build_platforms[*]//--platform /}"
 echo "testing on:   ${test_platforms[*]//--platform /}"
-./kotlin build "${build_platforms[@]}"
-./kotlin test "${test_platforms[@]}"
+# Through retry-resolution.sh: both resolve dependencies, and a download Maven Central
+# refused (429) or dropped is run again, while a compile error or a failing test is not.
+export DXC_RETRY_LOG="${DXC_RETRY_LOG:-$repo_root/renderer/build/check-retry.log}"
+./scripts/retry-resolution.sh ./kotlin build "${build_platforms[@]}"
+./scripts/retry-resolution.sh ./kotlin test "${test_platforms[@]}"
 

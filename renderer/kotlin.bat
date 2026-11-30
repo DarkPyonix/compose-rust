@@ -102,7 +102,7 @@ try { ^
         Write-Host 'Downloading %moniker%...'; ^
         [void](New-Item '%KOTLIN_CLI_BOOTSTRAP_CACHE_DIR%' -ItemType Directory -Force); ^
         if (Get-Command curl.exe -errorAction SilentlyContinue) { ^
-            curl.exe -L --silent --show-error --fail --output $temp_file '%url%'; ^
+            curl.exe -L --silent --show-error --fail --retry 5 --retry-delay 60 --connect-timeout 30 --output $temp_file '%url%'; ^
         } else { ^
             (New-Object Net.WebClient).DownloadFile('%url%', $temp_file); ^
         } ^

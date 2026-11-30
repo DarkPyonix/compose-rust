@@ -35,6 +35,8 @@ window="$fork/extended/window"
 mkdir -p "$tree/renderer/scripts" "$tree/scripts" "$window/common" "$window/graalvm/graalvm-macos" \
     "$window/graalvm/graalvm-linux" "$window/graalvm/graalvm-windows" "$window/native/macos" "$window/scene"
 cp "$repo/renderer/scripts/publish-window.sh" "$tree/renderer/scripts/"
+# The publish runs through the retry wrapper, so the copy carries it too.
+cp "$repo/renderer/scripts/retry-resolution.sh" "$tree/renderer/scripts/"
 printf '#!/usr/bin/env bash\necho "%s"\n' "$fork" > "$tree/scripts/fetch-fork-window.sh"
 chmod +x "$tree/scripts/fetch-fork-window.sh"
 printf 'modules:\n  - common\n' > "$window/project.yaml"

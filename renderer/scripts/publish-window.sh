@@ -126,10 +126,22 @@ windows_tool_path() {
     done
     echo "$kept"
 }
-"$script_dir/prefetch-github-assets.sh" || true
+# A module built for a native platform needs the Kotlin/Native toolchain, which the toolchain
+# wrapper downloads from Maven Central. Fetched here first with curl's own retries, so a 429
+# from Central is waited out before the build starts rather than ending it.
+native_modules=0
+grep -q '^  platforms: \[ jvm, ' "$window/common/module.yaml" && native_modules=1
+[[ " ${modules[*]} " == *" native/"* ]] && native_modules=1
+DXC_PREFETCH_KOTLIN_NATIVE="$native_modules" "$script_dir/prefetch-github-assets.sh" || true
+
+# Every publish resolves the modules' dependencies, so it goes through retry-resolution.sh:
+# a download Maven Central refused (429) or dropped is run again, a compile error is not.
+export DXC_RETRY_LOG="${DXC_RETRY_LOG:-$fork_dir/publish-window.log}"
+retry="$script_dir/retry-resolution.sh"
 case "$(uname -s)" in
-    MINGW*|MSYS*|CYGWIN*) PATH="$(windows_tool_path)" cmd //c kotlin.bat publish mavenLocal ;;
-    *) ./kotlin publish mavenLocal ;;
+    # env sets the PATH for kotlin.bat alone: the retry wrapper itself still needs Git's tools.
+    MINGW*|MSYS*|CYGWIN*) "$retry" env PATH="$(windows_tool_path)" cmd //c kotlin.bat publish mavenLocal ;;
+    *) "$retry" ./kotlin publish mavenLocal ;;
 esac
 
 # native/linux is published once for each architecture, under a coordinate of its own
@@ -154,7 +166,7 @@ if [[ "$(uname -s)" == "Linux" && "$(uname -m)" == "x86_64" && -d "$window/nativ
             skipping && NF == 0 { skipping = 0 }
             !skipping { print }
         ' "$linux_module.all" > "$linux_module"
-        ./kotlin publish mavenLocal
+        "$retry" ./kotlin publish mavenLocal
     done
 fi
 echo "published the window modules from $fork_dir"
