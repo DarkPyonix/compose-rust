@@ -39,10 +39,13 @@ import dev.darkpyonix.composerust.ui.CurvedCorner
 import dev.darkpyonix.composerust.ui.cornerCurve
 import dev.darkpyonix.composerust.ui.cornerCurveCorners
 import dev.darkpyonix.composerust.ui.cornerSmoothing
+import dev.darkpyonix.composerust.ui.fittedSmoothing
 import dev.darkpyonix.composerust.ui.node.nodeTestTag
 import dev.darkpyonix.composerust.ui.resolvedShape
 import dev.darkpyonix.composerust.ui.withCornerCurve
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -176,10 +179,100 @@ class CornerCurveTest {
             for (point in corners.flatMap { it.points() }) {
                 assertTrue(point.x in -0.001f..120.001f && point.y in -0.001f..40.001f, "$point at $smoothing")
             }
-            // The shrunk corner is the same curve at a smaller size, not a different one:
-            // its start is still (1 + s) r from the corner with r = 20 / (1 + s).
+            // The radius is capped at half the shorter side, 20, and the smoothing that no
+            // longer fits comes down to 0, so the corner is a plain quarter circle of radius
+            // 20 that uses the whole budget.
             assertTrue(abs((120f - topRight.start.x) - 20f) < 0.001f, "the curve uses the whole budget")
+            assertOnArc(topRight, Offset(100f, 20f), 20f, "$smoothing")
         }
+    }
+
+    /** Every point the corner's arc cubic passes through is [radius] from [centre]. */
+    private fun assertOnArc(corner: CurvedCorner, centre: Offset, radius: Float, what: String) {
+        val (p0, p1, p2, p3) = corner.cubics.subList(2, 6)
+        for (step in 0..10) {
+            val t = step / 10f
+            val u = 1f - t
+            val x = u * u * u * p0.x + 3 * u * u * t * p1.x + 3 * u * t * t * p2.x + t * t * t * p3.x
+            val y = u * u * u * p0.y + 3 * u * u * t * p1.y + 3 * u * t * t * p2.y + t * t * t * p3.y
+            assertTrue(abs(hypot(x - centre.x, y - centre.y) - radius) < 0.01f, "$what: ($x, $y) is on the arc")
+        }
+    }
+
+    /** The angle, in degrees, the corner's circular arc spans about [centre]. */
+    private fun arcDegrees(corner: CurvedCorner, centre: Offset): Double {
+        val from = corner.cubics[2]
+        val to = corner.cubics[5]
+        val turn = atan2((to.y - centre.y).toDouble(), (to.x - centre.x).toDouble()) -
+            atan2((from.y - centre.y).toDouble(), (from.x - centre.x).toDouble())
+        return abs(turn) * 180.0 / PI
+    }
+
+    /**
+     * A corner whose curve does not fit in half the shorter side keeps its radius and draws
+     * with less smoothing, the largest that fits, `short / 2 / r - 1`. A bar 64 high with
+     * radius 26 at smoothing 0.6 would need 41.6 of each side and has 32: it draws radius 26
+     * at smoothing 32 / 26 - 1, about 0.2308, so its arc spans 90 (1 - 0.2308) degrees.
+     */
+    @Test
+    fun fr50_corner_curve_keeps_the_radius_and_reduces_smoothing() {
+        val bar = RoundRect(0f, 0f, 300f, 64f, CornerRadius(26f))
+        val reduced = 32f / 26f - 1f
+        assertTrue(abs(fittedSmoothing(26f, 0.6f, 32f) - 0.2308f) < 0.0001f, "the smoothing that fits")
+        val topRight = cornerCurveCorners(bar, 0.6f)[0]
+        // The curve starts (1 + s') r = 32 from the corner, half the height, on the side.
+        assertNear(Offset(300f - 32f, 0f), topRight.start, "the curve leaves the top side at 32")
+        assertNear(Offset(300f, 32f), topRight.end, "and reaches the right side at 32")
+        assertTrue(abs(topRight.cubics[0].y) < 0.001f && abs(topRight.cubics[1].y) < 0.001f, "it leaves along the side")
+        // The arc in the middle is the radius 26 circle, not a smaller one.
+        assertOnArc(topRight, Offset(274f, 26f), 26f, "radius 26")
+        assertTrue(abs(arcDegrees(topRight, Offset(274f, 26f)) - 90.0 * (1.0 - reduced)) < 0.05, "the arc of s'")
+        // Every corner of the bar does the same, and two corners never overlap on a side.
+        val (_, bottomRight, bottomLeft, topLeft) = cornerCurveCorners(bar, 0.6f)
+        assertOnArc(bottomRight, Offset(274f, 38f), 26f, "bottom right")
+        assertOnArc(bottomLeft, Offset(26f, 38f), 26f, "bottom left")
+        assertOnArc(topLeft, Offset(26f, 26f), 26f, "top left")
+        assertTrue(topRight.end.y <= bottomRight.start.y + 0.001f, "right side")
+        assertTrue(bottomLeft.end.y + 0.001f >= topLeft.start.y, "left side")
+
+        // The other corners the change was asked for: a pill 52 high with radius 20 and a
+        // tab 34 high with radius 12 keep their radii at smoothing 0.3 and 17 / 12 - 1.
+        assertTrue(abs(fittedSmoothing(20f, 0.6f, 26f) - 0.3f) < 0.0001f, "pill")
+        assertTrue(abs(fittedSmoothing(12f, 0.6f, 17f) - (17f / 12f - 1f)) < 0.0001f, "tab")
+        val pill = cornerCurveCorners(RoundRect(0f, 0f, 120f, 52f, CornerRadius(20f)), 0.6f)[0]
+        assertOnArc(pill, Offset(100f, 20f), 20f, "pill radius 20")
+        assertNear(Offset(120f - 26f, 0f), pill.start, "the pill's curve uses half its height")
+
+        // A radius of half the shorter side has no room left for smoothing: a plain arc.
+        assertEquals(0f, fittedSmoothing(32f, 0.6f, 32f))
+        val round = RoundRect(0f, 0f, 300f, 64f, CornerRadius(32f))
+        val roundCorner = cornerCurveCorners(round, 0.6f)[0]
+        val plainCorner = cornerCurveCorners(round, 0f)[0]
+        plainCorner.points().zip(roundCorner.points()).forEachIndexed { index, (want, got) ->
+            assertNear(want, got, "half the height at 0.6 is the plain arc, point $index")
+        }
+        assertNear(Offset(268f, 0f), roundCorner.start, "the arc starts r from the corner")
+        assertOnArc(roundCorner, Offset(268f, 32f), 32f, "radius 32")
+        assertTrue(abs(arcDegrees(roundCorner, Offset(268f, 32f)) - 90.0) < 0.05, "a quarter circle")
+
+        // A radius whose curve fits, at most short / 2 / (1 + s), is drawn exactly as before:
+        // radius 16 at 0.6 on the bar is the same corner as on the 100 square, moved.
+        assertEquals(0.6f, fittedSmoothing(16f, 0.6f, 32f))
+        assertTrue(abs(fittedSmoothing(20f, 0.6f, 32f) - 0.6f) < 0.00001f, "the limit itself fits")
+        val fits = cornerCurveCorners(RoundRect(0f, 0f, 200f, 64f, CornerRadius(16f)), 0.6f)[0]
+        val reference = cornerCurveCorners(square(100f, 16f), 0.6f)[0]
+        reference.points().zip(fits.points()).forEachIndexed { index, (want, got) ->
+            assertNear(Offset(want.x + 100f, want.y), got, "a corner that fits, point $index")
+        }
+
+        // Each corner works this out from its own radius. On the bar with `CornerEach`
+        // radii 8 at the top left and 26 at the top right, the left corner keeps 0.6 and the
+        // right one alone comes down to s'.
+        val each = CornerEachShape(8f, 26f, 0f, 0f).roundRect(Size(300f, 64f), density)
+        val (eachRight, _, _, eachLeft) = cornerCurveCorners(each, 0.6f)
+        assertNear(Offset(0f, 1.6f * 8f), eachLeft.start, "radius 8 keeps 1.6 r")
+        assertNear(Offset(300f - 32f, 0f), eachRight.start, "radius 26 uses the budget")
+        assertOnArc(eachRight, Offset(274f, 26f), 26f, "CornerEach radius 26")
     }
 
     @Test
