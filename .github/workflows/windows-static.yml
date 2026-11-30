@@ -85,8 +85,12 @@ jobs:
         run: |
           set -euo pipefail
           version=0.10.0
-          curl -fsSL "https://github.com/Jake-Shadle/xwin/releases/download/$version/xwin-$version-x86_64-unknown-linux-musl.tar.gz" |
-            tar -xz -C "$RUNNER_TEMP"
+          # To a file and not through a pipe: a retried download would append to what tar
+          # already read. A 429 or a dropped connection is retried for about five minutes.
+          curl -fsSL --retry 5 --retry-delay 60 --retry-all-errors --connect-timeout 30 \
+            -o "$RUNNER_TEMP/xwin.tar.gz" \
+            "https://github.com/Jake-Shadle/xwin/releases/download/$version/xwin-$version-x86_64-unknown-linux-musl.tar.gz"
+          tar -xzf "$RUNNER_TEMP/xwin.tar.gz" -C "$RUNNER_TEMP"
           "$RUNNER_TEMP/xwin-$version-x86_64-unknown-linux-musl/xwin" --accept-license \
             splat --output "$HOME/.cache/cargo-xwin/xwin"
           ls "$HOME/.cache/cargo-xwin/xwin" "$HOME/.cache/cargo-xwin/xwin/sdk/include"
@@ -99,8 +103,11 @@ jobs:
         run: |
           set -euo pipefail
           version=2.2.20
-          curl -fsSL "https://github.com/JetBrains/kotlin/releases/download/v$version/kotlin-native-prebuilt-linux-x86_64-$version.tar.gz" |
-            tar -xz -C "$RUNNER_TEMP"
+          # To a file and not through a pipe, as xwin above, retried the same way.
+          curl -fsSL --retry 5 --retry-delay 60 --retry-all-errors --connect-timeout 30 \
+            -o "$RUNNER_TEMP/kotlin-native.tar.gz" \
+            "https://github.com/JetBrains/kotlin/releases/download/v$version/kotlin-native-prebuilt-linux-x86_64-$version.tar.gz"
+          tar -xzf "$RUNNER_TEMP/kotlin-native.tar.gz" -C "$RUNNER_TEMP"
           echo 'fun main() {}' > "$RUNNER_TEMP/empty.kt"
           "$RUNNER_TEMP/kotlin-native-prebuilt-linux-x86_64-$version/bin/konanc" \
             -target mingw_x64 "$RUNNER_TEMP/empty.kt" -o "$RUNNER_TEMP/empty"

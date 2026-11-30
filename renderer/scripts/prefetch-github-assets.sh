@@ -6,7 +6,17 @@
 # 8192 characters, which triggers io.ktor.utils.io.charsets.TooLongLineException
 # inside Amper's Ktor HTTP client. Placing the archives in download.cache before
 # Amper runs lets Amper use the cached files without contacting GitHub Releases.
+#
+# With DXC_PREFETCH_KOTLIN_NATIVE=1 the Kotlin/Native toolchain for this system is fetched as
+# well, from Maven Central. Amper downloads it itself otherwise, and gives up on the first 429
+# Central answers with; curl here waits the rate limit out. Only a build that compiles a native
+# module sets it, because the archive is a few hundred megabytes.
+#
+# The file names are Amper's own (a hash of the URL, then the file), so Amper finds them.
 set -euo pipefail
+
+konan=https://repo1.maven.org/maven2/org/jetbrains/kotlin/kotlin-native-prebuilt/2.4.10
+native="${DXC_PREFETCH_KOTLIN_NATIVE:-0}"
 
 case "$(uname -s)" in
     Darwin)
@@ -16,6 +26,7 @@ case "$(uname -s)" in
             "https://github.com/pnpm/pnpm/releases/download/v11.9.0/pnpm-darwin-arm64.tar.gz|bfff255e35-pnpm-darwin-arm64.tar.gz"
             "https://github.com/cpisciotta/xcbeautify/releases/download/3.2.1/xcbeautify-3.2.1-arm64-apple-macosx.zip|c132514727-xcbeautify-3.2.1-arm64-apple-macosx.zip"
         )
+        [ "$native" = 1 ] && items+=("$konan/kotlin-native-prebuilt-2.4.10-macos-aarch64.tar.gz|26d759b7fb-kotlin-native-prebuilt-2.4.10-macos-aarch64.tar.gz")
         ;;
     Linux)
         cache_dir="${1:-$HOME/.cache/JetBrains/Kotlin/download.cache}"
@@ -25,11 +36,13 @@ case "$(uname -s)" in
                     "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5%2B8/OpenJDK25U-jdk_x64_linux_hotspot_25.0.5_8.tar.gz|bd467c5b70-OpenJDK25U-jdk_x64_linux_hotspot_25.0.5_8.tar.gz"
                     "https://github.com/pnpm/pnpm/releases/download/v11.9.0/pnpm-linux-x64.tar.gz|d30df19002-pnpm-linux-x64.tar.gz"
                 )
+                [ "$native" = 1 ] && items+=("$konan/kotlin-native-prebuilt-2.4.10-linux-x86_64.tar.gz|691b1a7bf3-kotlin-native-prebuilt-2.4.10-linux-x86_64.tar.gz")
                 ;;
             aarch64)
                 items=(
                     "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5%2B8/OpenJDK25U-jdk_aarch64_linux_hotspot_25.0.5_8.tar.gz|e259c06f4c-OpenJDK25U-jdk_aarch64_linux_hotspot_25.0.5_8.tar.gz"
                 )
+                [ "$native" = 1 ] && items+=("$konan/kotlin-native-prebuilt-2.4.10-linux-aarch64.tar.gz|66f9a83c65-kotlin-native-prebuilt-2.4.10-linux-aarch64.tar.gz")
                 ;;
             *)
                 items=()
@@ -46,6 +59,7 @@ case "$(uname -s)" in
         items=(
             "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.4.1%2B1/OpenJDK25U-jdk_x64_windows_hotspot_25.0.4.1_1.zip|c93db5a50c-OpenJDK25U-jdk_x64_windows_hotspot_25.0.4.1_1.zip"
         )
+        [ "$native" = 1 ] && items+=("$konan/kotlin-native-prebuilt-2.4.10-windows-x86_64.zip|d191950bff-kotlin-native-prebuilt-2.4.10-windows-x86_64.zip")
         ;;
     *)
         items=()
@@ -61,7 +75,9 @@ for item in "${items[@]}"; do
     if [ ! -s "$dest" ]; then
         echo "prefetching $file..."
         tmp="$dest.tmp.$$"
-        if curl -fSL --retry 3 --retry-delay 2 "$url" -o "$tmp"; then
+        # A 429 or a dropped connection is retried for about five minutes: Maven Central's
+        # rate limit lasts minutes, and a two second wait only spends the attempts inside it.
+        if curl -fSL --retry 5 --retry-delay 60 --retry-all-errors --connect-timeout 30 "$url" -o "$tmp"; then
             mv "$tmp" "$dest"
         else
             rm -f "$tmp"
