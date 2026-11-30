@@ -48,6 +48,7 @@ jobs:
       test_samples: ${{ steps.choose.outputs.test_samples }}
       test_memory_report: ${{ steps.choose.outputs.test_memory_report }}
       publish_schema_renderer: ${{ steps.choose.outputs.publish_schema_renderer }}
+      test_android_emulator: ${{ steps.choose.outputs.test_android_emulator }}
       measure: ${{ steps.choose.outputs.measure }}
       samples: ${{ steps.choose.outputs.samples }}
       samples_desktop_only: ${{ steps.choose.outputs.samples_desktop_only }}
@@ -160,4 +161,11 @@ jobs:
     if: needs.plan.outputs.publish_schema_renderer == 'true'
     needs: plan
     uses: ./.github/workflows/publish-schema-renderer.yml
+    secrets: inherit
+  # The Android checks that need a running device, on an x86_64 emulator. In all, and
+  # skipped by leaving it out of a list.
+  test_android_emulator:
+    if: needs.plan.outputs.test_android_emulator == 'true'
+    needs: plan
+    uses: ./.github/workflows/test-android-emulator.yml
     secrets: inherit

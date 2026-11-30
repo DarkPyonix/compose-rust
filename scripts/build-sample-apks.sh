@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Usage: ./scripts/build-sample-apks.sh [--debug] [output-directory]
+# Usage: ./scripts/build-sample-apks.sh [--debug] [--abi arm64-v8a|x86_64] [--sample <name>]
+#                                       [output-directory]
 #
 # One APK per sample, built the way anyone else would build one.
 #
@@ -33,12 +34,26 @@ cd "$repo_root"
 
 profile=--release
 output=
-for argument in "$@"; do
-    case "$argument" in
+only=
+while [[ $# -gt 0 ]]; do
+    case "$1" in
         --debug) profile= ;;
-        -*) echo "unknown option $argument" >&2; exit 2 ;;
-        *) output="$argument" ;;
+        # The emulator on a hosted runner is x86_64, and an arm64 APK does not run on it.
+        --abi)
+            abi="${2:-}"
+            shift
+            case "$abi" in
+                arm64-v8a) rust_target=aarch64-linux-android ;;
+                x86_64) rust_target=x86_64-linux-android ;;
+                *) echo "unknown ABI '$abi': arm64-v8a or x86_64" >&2; exit 2 ;;
+            esac
+            ;;
+        # One sample rather than every one, for a job that runs only that one.
+        --sample) only="${2:-}"; shift ;;
+        -*) echo "unknown option $1" >&2; exit 2 ;;
+        *) output="$1" ;;
     esac
+    shift
 done
 output="${output:-$repo_root/target/sample-apks}"
 case "$output" in /*) ;; *) output="$PWD/$output" ;; esac
@@ -75,6 +90,7 @@ for manifest in samples/*/Cargo.toml; do
     # no longer tells them apart: `frames` is the one the others record their screens
     # through and it has no application in it. The binary is what says so.
     [[ -f "samples/$sample/src/main.rs" ]] || continue
+    [[ -z "$only" || "$sample" == "$only" ]] || continue
     echo "== $sample"
 
     if ! dx build --package "sample-$sample" --platform android --target "$rust_target" \

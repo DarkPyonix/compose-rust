@@ -1,0 +1,78 @@
+# Android checks that need a running device: the owner-checks sample, built for x86_64, on an
+# x86_64 emulator with KVM. Each check is a line of the "Start the emulator and run the
+# checks" step's script; add another by adding a line, and it runs on the same emulator with
+# the same APK.
+#
+# Run from ci.yml as the test_android_emulator job, which the leader's dispatch starts.
+name: Android emulator test
+
+on:
+  workflow_call: {}
+
+permissions:
+  contents: read
+
+jobs:
+  emulator:
+    name: Run the owner-checks sample on an Android emulator (x86_64, API 34)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      PACKAGE: dev.darkpyonix.composerust.samples.ownerchecks
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the pinned Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal && rustup default stable
+          rustup target add x86_64-linux-android
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install the NDK
+        # The runner's SDK has its licences accepted already; only the NDK is missing.
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          "$sdk/cmdline-tools/latest/bin/sdkmanager" --install "ndk;27.1.12297006"
+          echo "ANDROID_NDK_HOME=$sdk/ndk/27.1.12297006" >> "$GITHUB_ENV"
+
+      - name: Install the Dioxus CLI
+        run: cargo install dioxus-cli --version 0.7.10 --locked
+
+      - name: Build the owner-checks APK for x86_64
+        run: ./scripts/build-sample-apks.sh --abi x86_64 --sample owner-checks "$RUNNER_TEMP/apk"
+
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Start the emulator and run the checks
+        # Every check in this job is one line of this script, run in order on one emulator.
+        # The runner runs each line in its own shell and stops at the first that fails, so a
+        # line copies its output to the job summary before it exits with the check's status.
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: |
+            adb install -r "$RUNNER_TEMP/apk/owner-checks-android-x86_64.apk"
+            mkdir -p "$RUNNER_TEMP/android-checks"; ./.github/scripts/android-frame-clock.sh "$PACKAGE" "$RUNNER_TEMP/android-checks" > "$RUNNER_TEMP/android-checks/frame-clock.txt" 2>&1; s=$?; cat "$RUNNER_TEMP/android-checks/frame-clock.txt" | tee -a "$GITHUB_STEP_SUMMARY"; exit $s
+
+      - name: Keep the check logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-emulator-checks
+          path: ${{ runner.temp }}/android-checks/
+          if-no-files-found: ignore
+          retention-days: 14
