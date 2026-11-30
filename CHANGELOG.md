@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### `Modifier::size_motion`: a container's size moves, its children stay put
+
+`Modifier.size_motion(SizeMotion::new(MotionRole::Standard).width_only())` moves a container's width to each new width it is given while its children keep the size they measure at. They are placed at the container's start and cut or revealed by the moving edge, so a sidebar that collapses to its icons keeps the icons where they are and changes only its width. `Modifier.motion(role)` lays children out at the new size at once, which is what this replaces for such a container. `.duration_ms(ms)` and `.curve(Timing)` give a length and a curve of the application's own beside the role, the same on every design system; whichever is not given is the role's. The run plays on the renderer's clock with no batch per frame. Reduced motion makes it instant, a given length included, and `on_motion_finished` reports each run that settles, as it does for `motion`.
+
+On the wire it is the modifier `SizeMotion` (tag 49, four words: the role and the length, NaN for the role's; the curve's kind and step position and the axes; the curve's four numbers). A value that cannot be played is a protocol error. The schema hash changes (FR-24.2, [#1138](https://github.com/DarkPyonix/compose-rust/issues/1138)).
+
 ### A hover highlight colour for code
 
 `ColorRole::HoverHighlight` (role 46) is the background of the range the pointer rests on in a code editor. It is the one translucent role: every design system gives it a colour the text and the selection show through, taken from Code-OSS's `editor.hoverHighlightBackground` for Fluent and from each system's accent at the same strength elsewhere (15% light, 25% dark). A `RangeBackground` decoration takes it as well as the diff roles, and the renderer draws it as it is rather than as a wash. Token tables now have 46 rows, and the schema hash moves (FR-13.1-3, FR-38, [#1090](https://github.com/DarkPyonix/compose-rust/issues/1090)).

@@ -1501,6 +1501,18 @@ class NodeTable {
             )
             return
         }
+        if (modifier is ProtocolModifier.SizeMotion) {
+            val problem = dev.darkpyonix.composerust.ui.sizeMotionProblem(modifier)
+            if (problem != null) {
+                // A newer or a broken Host. The modifier is refused and the slot keeps what
+                // it held, so the node keeps the size it had.
+                fail(
+                    TableError.INVALID_MODIFIER,
+                    "SizeMotion modifier on node ${mutation.nodeId} cannot be played: $problem",
+                )
+                return
+            }
+        }
         if (modifier is ProtocolModifier.Backdrop && !backdropIsDrawable(modifier.blurDp, modifier.saturation)) {
             // Reported and kept: the node still has a surface, and what it is drawn with is
             // the one part of the modifier that can be honoured, its tint.

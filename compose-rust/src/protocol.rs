@@ -5,8 +5,8 @@ use crate::schema::{
     FileDialogStatus, FileOp, IoStatus, Key, MAX_MODIFIER_WORDS, MaterialRole, MessageDuration,
     MessageHorizontal, MessagePlacement, MessageVertical, Modifier, MotionRole,
     NotificationImportance, NotificationPermission, NotificationPresentation, Paint, PropertyKind,
-    SEMANTICS_STATE_MASK, Selection, SemanticsRole, ShapeRole, SpaceRole, TYPE_ROLE_COUNT, Theme,
-    WidgetKind, modifier_extra_words,
+    SEMANTICS_STATE_MASK, SIZE_MOTION_HEIGHT_BIT, SIZE_MOTION_WIDTH_BIT, Selection, SemanticsRole,
+    ShapeRole, SpaceRole, TYPE_ROLE_COUNT, Theme, WidgetKind, modifier_extra_words,
 };
 use core::fmt;
 
@@ -4152,6 +4152,38 @@ fn modifier_fields(modifier: &Modifier) -> (u16, [u64; MAX_MODIFIER_WORDS]) {
             )
         }
         Modifier::WeightUnfilled(value) => (48, two_words(float_word(*value), 0)),
+        Modifier::SizeMotion {
+            role,
+            duration_ms,
+            curve,
+            width,
+            height,
+        } => {
+            let (kind, position, [a, b, c, d]) = size_motion_curve_fields(*curve);
+            let timing = u32::from(kind) | (u32::from(position) << 8);
+            let mut flags = 0;
+            if *width {
+                flags |= SIZE_MOTION_WIDTH_BIT;
+            }
+            if *height {
+                flags |= SIZE_MOTION_HEIGHT_BIT;
+            }
+            (
+                49,
+                [
+                    (*role as u64) | (float_word(*duration_ms) << 32),
+                    u64::from(timing) | (u64::from(flags) << 32),
+                    pack_floats(a, b),
+                    pack_floats(c, d),
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                ],
+            )
+        }
         Modifier::Mask {
             brush,
             repeat,
@@ -4225,6 +4257,149 @@ fn modifier_fields(modifier: &Modifier) -> (u16, [u64; MAX_MODIFIER_WORDS]) {
             ],
         ),
     }
+}
+
+/// A `SizeMotion` value as the 32 bytes of its four wire words, the form the `size_motion`
+/// attribute carries from the app-facing Modifier to the writer. Any other modifier is
+/// empty.
+pub(crate) fn size_motion_bytes(modifier: &Modifier) -> Vec<u8> {
+    if !matches!(modifier, Modifier::SizeMotion { .. }) {
+        return Vec::new();
+    }
+    let (_, words) = modifier_fields(modifier);
+    words[..4]
+        .iter()
+        .flat_map(|word| word.to_le_bytes())
+        .collect()
+}
+
+/// Reads what [`size_motion_bytes`] wrote, with the checks the decoder makes, so a value
+/// the Renderer would refuse is never sent.
+pub(crate) fn size_motion_from_bytes(bytes: &[u8]) -> Option<Modifier> {
+    let word = |at: usize| -> Option<u64> {
+        Some(u64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?))
+    };
+    if bytes.len() != 32 {
+        return None;
+    }
+    decode_size_motion(word(0)?, word(8)?, word(16)?, word(24)?).ok()
+}
+
+/// A size motion curve as its kind, its step position and its four numbers: the kind 0 for
+/// the role's own curve, otherwise the `TimingKind`. A step count travels as a whole
+/// number in the first float, so all four numbers read the same way.
+fn size_motion_curve_fields(curve: Option<crate::schema::Timing>) -> (u8, u8, [f32; 4]) {
+    match curve {
+        None => (0, 0, [0.0; 4]),
+        Some(crate::schema::Timing::Linear) => (1, 0, [0.0; 4]),
+        Some(crate::schema::Timing::CubicBezier { x1, y1, x2, y2 }) => (2, 0, [x1, y1, x2, y2]),
+        Some(crate::schema::Timing::Steps { count, position }) => {
+            (3, position as u8, [count as f32, 0.0, 0.0, 0.0])
+        }
+        Some(crate::schema::Timing::Spring {
+            stiffness,
+            damping_ratio,
+        }) => (4, 0, [stiffness, damping_ratio, 0.0, 0.0]),
+    }
+}
+
+/// Reads a `SizeMotion` value, refusing what cannot be played: no axis, a length that is
+/// negative or infinite, an unknown curve, a reserved bit that is set, and a curve that
+/// breaks the rules a keyframe's timing keeps.
+fn decode_size_motion(
+    first: u64,
+    second: u64,
+    third: u64,
+    fourth: u64,
+) -> Result<Modifier, ProtocolError> {
+    let bad = ProtocolError::InvalidModifier(49);
+    let role = decode_role::<MotionRole>(first & 0xffff_ffff).map_err(|_| bad.clone())?;
+    let duration_ms = unpack_high(first);
+    if !duration_ms.is_nan() && !(duration_ms.is_finite() && duration_ms >= 0.0) {
+        return Err(bad);
+    }
+    let timing = second as u32;
+    let flags = (second >> 32) as u32;
+    if timing >> 16 != 0 || flags & !(SIZE_MOTION_WIDTH_BIT | SIZE_MOTION_HEIGHT_BIT) != 0 {
+        return Err(bad);
+    }
+    let width = flags & SIZE_MOTION_WIDTH_BIT != 0;
+    let height = flags & SIZE_MOTION_HEIGHT_BIT != 0;
+    if !width && !height {
+        return Err(bad);
+    }
+    let kind = timing & 0xff;
+    let raw_position = (timing >> 8) & 0xff;
+    let [a, b, c, d] = [
+        unpack_low(third),
+        unpack_high(third),
+        unpack_low(fourth),
+        unpack_high(fourth),
+    ];
+    // What a curve does not use must be zero, so a value has one encoding.
+    let unused_zero = |values: &[f32]| values.iter().all(|value| value.to_bits() == 0);
+    if kind != 3 && raw_position != 0 {
+        return Err(bad);
+    }
+    let curve = match kind {
+        0 | 1 => {
+            if !unused_zero(&[a, b, c, d]) {
+                return Err(bad);
+            }
+            (kind == 1).then_some(crate::schema::Timing::Linear)
+        }
+        2 => {
+            if ![a, b, c, d].iter().all(|value| value.is_finite())
+                || !(0.0..=1.0).contains(&a)
+                || !(0.0..=1.0).contains(&c)
+            {
+                return Err(bad);
+            }
+            Some(crate::schema::Timing::CubicBezier {
+                x1: a,
+                y1: b,
+                x2: c,
+                y2: d,
+            })
+        }
+        3 => {
+            let position = crate::schema::StepPosition::try_from(raw_position as u16)
+                .map_err(|()| bad.clone())?;
+            let least = if position == crate::schema::StepPosition::JumpNone {
+                2.0
+            } else {
+                1.0
+            };
+            if !a.is_finite() || a.fract() != 0.0 || a < least || a > u32::MAX as f32 {
+                return Err(bad);
+            }
+            if !unused_zero(&[b, c, d]) {
+                return Err(bad);
+            }
+            Some(crate::schema::Timing::Steps {
+                count: a as u32,
+                position,
+            })
+        }
+        4 => {
+            let positive = |value: f32| value.is_finite() && value > 0.0;
+            if !positive(a) || !positive(b) || !unused_zero(&[c, d]) {
+                return Err(bad);
+            }
+            Some(crate::schema::Timing::Spring {
+                stiffness: a,
+                damping_ratio: b,
+            })
+        }
+        _ => return Err(bad),
+    };
+    Ok(Modifier::SizeMotion {
+        role,
+        duration_ms,
+        curve,
+        width,
+        height,
+    })
 }
 
 fn decode_role<T: TryFrom<u16, Error = ()>>(first: u64) -> Result<T, ProtocolError> {
@@ -4532,6 +4707,7 @@ fn decode_modifier(tag: u16, words: &[u64; MAX_MODIFIER_WORDS]) -> Result<Modifi
             },
         }),
         48 => Ok(Modifier::WeightUnfilled(f32::from_bits(first as u32))),
+        49 => decode_size_motion(first, second, third, fourth),
         46 => {
             let flags = (first >> 32) as u32;
             let repeat = (flags & 0xff) as u8;

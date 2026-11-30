@@ -11,6 +11,7 @@ import dev.darkpyonix.composerust.runtime.LocalWindowDrag
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.delay
@@ -50,6 +51,8 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalDensity
 import dev.darkpyonix.composerust.protocol.WindowHeightClass
@@ -265,9 +268,26 @@ internal fun List<ProtocolModifier>.toComposeModifier(
                 it is ProtocolModifier.Alpha || it is ProtocolModifier.Offset
         }
     }
+    // A size motion moves the node's own bounds and keeps what is inside them where it was
+    // laid out, so it goes outside every size the node was given, where it can see the
+    // size they ask for and report a different one. The surface is outside it and follows
+    // the moving bounds; everything else is cut by them.
+    val sizeMotion = lastOrNull { it is ProtocolModifier.SizeMotion } as ProtocolModifier.SizeMotion?
+    val sizeMotionLayer = if (sizeMotion == null || sizeMotionProblem(sizeMotion) != null) {
+        Modifier
+    } else {
+        Modifier.sizeMotion(
+            sizeMotion,
+            theme,
+            targetWidthDp = sizeMotionTarget(width = true),
+            targetHeightDp = sizeMotionTarget(width = false),
+            clipShape = corners ?: shape,
+            finished = motionFinished,
+        )
+    }
     val outermost = hoverFade.then(if (mask != null && maskAfter < 0) maskLayer else Modifier).then(
         if (pointerEvents != null && pointerAfter < 0) pointerEvents.then(surface) else surface,
-    )
+    ).then(sizeMotionLayer)
     val folded = foldIndexed(outermost) { index, chain, value ->
         val next = when (value) {
             is ProtocolModifier.WindowDrag -> chain.composed {
@@ -437,8 +457,18 @@ internal fun List<ProtocolModifier>.toComposeModifier(
             // calls the listener only for a run that finished, never for one a newer target
             // interrupted, and never for the first layout, which has nothing to animate. A
             // node without the handler passes no listener, which is the modifier it always had.
+            //
+            // A node that also has a size motion has its size moved by that, outside the
+            // chain, and reports through it, so the two never run on one size.
             is ProtocolModifier.Motion ->
-                chain.animateContentSize(theme.motion(value.role), finishedListener = motionFinished)
+                if (sizeMotion != null) {
+                    chain
+                } else {
+                    chain.animateContentSize(theme.motion(value.role), finishedListener = motionFinished)
+                }
+
+            // Applied outside the chain, through `sizeMotionLayer` above.
+            is ProtocolModifier.SizeMotion -> chain
 
             // What this node's surface is made of, drawn above at the outside of the chain.
             is ProtocolModifier.Material -> chain
@@ -1404,6 +1434,240 @@ internal fun Modifier.pressFeedback(
                 drawOutline(shape.createOutline(size, layoutDirection, this), tintColor.copy(alpha = tint.coerceIn(0f, 1f)))
             }
         }
+}
+
+/** The bit of a `SizeMotion` flags word that moves the width. */
+internal const val SIZE_MOTION_WIDTH: Int = 1
+
+/** The bit of a `SizeMotion` flags word that moves the height. */
+internal const val SIZE_MOTION_HEIGHT: Int = 2
+
+/**
+ * Why a `SizeMotion` value cannot be played, or null when it can: the same rules the Host's
+ * decoder keeps, so a value either side refuses is refused by both.
+ */
+internal fun sizeMotionProblem(value: ProtocolModifier.SizeMotion): String? {
+    val duration = value.durationMs
+    if (!duration.isNaN() && !(duration.isFinite() && duration >= 0f)) {
+        return "its length is $duration ms; it must be zero or more, or NaN for the role's"
+    }
+    if (value.flags and (SIZE_MOTION_WIDTH or SIZE_MOTION_HEIGHT).inv() != 0) {
+        return "its flags 0x${value.flags.toString(16)} set bits other than the width (1) and the height (2)"
+    }
+    if (value.flags and (SIZE_MOTION_WIDTH or SIZE_MOTION_HEIGHT) == 0) {
+        return "it moves neither the width nor the height"
+    }
+    if (value.timing ushr 16 != 0) return "its curve word 0x${value.timing.toString(16)} sets reserved bytes"
+    val kind = value.timing and 0xff
+    val position = (value.timing ushr 8) and 0xff
+    val numbers = listOf(value.curveA, value.curveB, value.curveC, value.curveD)
+    fun zero(vararg values: Float) = values.all { it.toRawBits() == 0 }
+    if (kind != 3 && position != 0) return "its curve of kind $kind names a step position"
+    return when (kind) {
+        0, 1 -> if (zero(*numbers.toFloatArray())) null else "its curve of kind $kind carries numbers"
+        2 -> if (numbers.all { it.isFinite() } && value.curveA in 0f..1f && value.curveC in 0f..1f) {
+            null
+        } else {
+            "its cubic-bezier $numbers needs four numbers with both x between 0 and 1"
+        }
+        3 -> {
+            val least = if (position == 3) 2f else 1f
+            when {
+                position !in 1..4 -> "its step position $position is not one of 1 to 4"
+                !value.curveA.isFinite() || value.curveA % 1f != 0f || value.curveA < least ->
+                    "its step count ${value.curveA} is not a whole number of at least ${least.toInt()}"
+                !zero(value.curveB, value.curveC, value.curveD) -> "its steps carry numbers past the count"
+                else -> null
+            }
+        }
+        4 -> if (value.curveA.isFinite() && value.curveA > 0f && value.curveB.isFinite() && value.curveB > 0f &&
+            zero(value.curveC, value.curveD)
+        ) {
+            null
+        } else {
+            "its spring needs a stiffness and a damping ratio that are both above zero"
+        }
+        else -> "its curve kind $kind is not one of 0 to 4"
+    }
+}
+
+/**
+ * The curve a size motion runs along: its own, or null for the role's. Worked out once for
+ * each value, so a frame eases without allocating.
+ */
+internal fun sizeMotionEasing(value: ProtocolModifier.SizeMotion): androidx.compose.animation.core.Easing? =
+    when (value.timing and 0xff) {
+        1 -> androidx.compose.animation.core.LinearEasing
+        2 -> CubicBezierEasing(value.curveA, value.curveB, value.curveC, value.curveD)
+        3 -> {
+            val count = value.curveA.toInt()
+            val position = dev.darkpyonix.composerust.protocol.StepPosition.entries[((value.timing ushr 8) and 0xff) - 1]
+            androidx.compose.animation.core.Easing { input -> WebAnimationTiming.steps(input, count, position, false) }
+        }
+        4 -> {
+            val stiffness = value.curveA
+            val damping = value.curveB
+            val settle = SpringTiming.settleMs(stiffness, damping)
+            androidx.compose.animation.core.Easing { input -> SpringTiming.ease(stiffness, damping, input, settle) }
+        }
+        else -> null
+    }
+
+/**
+ * The spec a size motion runs on: the application's length and curve where it gave them
+ * and the role's where it did not. A reader who asked for reduced motion gets a run of no
+ * length, whatever length was given, so the size changes inside one frame.
+ */
+internal fun sizeMotionSpec(
+    value: ProtocolModifier.SizeMotion,
+    theme: ResolvedTheme,
+    reducedMotion: Boolean,
+): androidx.compose.animation.core.FiniteAnimationSpec<IntSize> {
+    if (reducedMotion) return tween(0)
+    val motion = theme.rules.motion
+    val millis = if (value.durationMs.isNaN()) motion.millis(value.role) else kotlin.math.round(value.durationMs).toInt()
+    return tween(millis, easing = sizeMotionEasing(value) ?: motion.easing(value.role))
+}
+
+/**
+ * The size in dp a node's own modifiers give it on one axis, which is where its size motion
+ * heads, or null when its content decides. `Width`, `Height` and `Size` are the sizes a node
+ * is given; a `RequiredSize` overrides its parent and is left to measure as it is.
+ */
+private fun List<ProtocolModifier>.sizeMotionTarget(width: Boolean): Float? {
+    for (index in indices.reversed()) {
+        when (val value = this[index]) {
+            is ProtocolModifier.Width -> if (width) return value.value
+            is ProtocolModifier.Height -> if (!width) return value.value
+            is ProtocolModifier.Size -> return if (width) value.width else value.height
+            else -> Unit
+        }
+    }
+    return null
+}
+
+/** What a node's size motion remembers between layouts. */
+private class SizeMotionState {
+    /** The moving size, created at the first layout, which has nothing to animate. */
+    var animatable: androidx.compose.animation.core.Animatable<IntSize, androidx.compose.animation.core.AnimationVector2D>? = null
+
+    /** Where the current run is heading, set the moment it starts. */
+    var target: IntSize = IntSize.Zero
+
+    /**
+     * The least size the node's content is laid out at while a run is going: the size it
+     * was laid out at when the run began, so content that is about to be cut away stays
+     * where it was rather than being laid out again at the smaller size. Zero once a run
+     * settles. A state, so the content is laid out at its own size again when it does.
+     */
+    val floorWidth = androidx.compose.runtime.mutableIntStateOf(0)
+    val floorHeight = androidx.compose.runtime.mutableIntStateOf(0)
+
+    /** The size the content was last laid out at, on each axis. */
+    var laidOutWidth = 0
+    var laidOutHeight = 0
+
+    /** The size last reported on an axis that does not move. */
+    var still: IntSize = IntSize.Zero
+}
+
+/**
+ * Moves the node's bounds towards the size its own modifiers ask for while its content keeps
+ * the size it measures at.
+ *
+ * The content is measured once a layout. On a moving axis with a size of its own
+ * ([targetWidthDp], [targetHeightDp]) the content is laid out at the larger of that size and
+ * the size it was laid out at when the run began, so growing lays it out at the new size at
+ * once and reveals it, and shrinking keeps it as it was and cuts it away. On a moving axis
+ * without one, the content is measured at its own size, from zero up to what the parent
+ * offers. Either way the content is placed at the start, so a child's position does not
+ * change while the bounds move, and the bounds cut it in [clipShape].
+ *
+ * The run is played on the Renderer's frame clock and read in the layout, so it never
+ * recomposes the node and never reaches the Host. [finished] hears a run that reached its
+ * target, never one a newer target interrupted, and never the first layout.
+ */
+private fun Modifier.sizeMotion(
+    value: ProtocolModifier.SizeMotion,
+    theme: ResolvedTheme,
+    targetWidthDp: Float?,
+    targetHeightDp: Float?,
+    clipShape: Shape,
+    finished: ((initialValue: IntSize, targetValue: IntSize) -> Unit)?,
+): Modifier = composed {
+    val reduced = dev.darkpyonix.composerust.ui.node.platformReducedMotion()
+    val spec = remember(value, theme, reduced) { sizeMotionSpec(value, theme, reduced) }
+    val state = remember { SizeMotionState() }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val movesWidth = value.flags and SIZE_MOTION_WIDTH != 0
+    val movesHeight = value.flags and SIZE_MOTION_HEIGHT != 0
+    clip(clipShape).layout { measurable, constraints ->
+        val explicitWidth = targetWidthDp?.takeIf { movesWidth && it.isFinite() && it >= 0f }
+            ?.let { constraints.constrainWidth(it.dp.roundToPx()) }
+        val explicitHeight = targetHeightDp?.takeIf { movesHeight && it.isFinite() && it >= 0f }
+            ?.let { constraints.constrainHeight(it.dp.roundToPx()) }
+        val running = state.animatable
+        // A new size of its own starts a run, which holds the content at the size it was
+        // laid out at until the run settles.
+        if (running != null) {
+            if (explicitWidth != null && explicitWidth != state.target.width && state.laidOutWidth > state.floorWidth.intValue) {
+                state.floorWidth.intValue = state.laidOutWidth
+            }
+            if (explicitHeight != null && explicitHeight != state.target.height && state.laidOutHeight > state.floorHeight.intValue) {
+                state.floorHeight.intValue = state.laidOutHeight
+            }
+        }
+        val layoutWidth = explicitWidth?.let { maxOf(it, state.floorWidth.intValue).coerceAtMost(constraints.maxWidth) }
+        val layoutHeight = explicitHeight?.let { maxOf(it, state.floorHeight.intValue).coerceAtMost(constraints.maxHeight) }
+        val childConstraints = Constraints(
+            minWidth = layoutWidth ?: if (movesWidth) 0 else constraints.minWidth,
+            maxWidth = layoutWidth ?: constraints.maxWidth,
+            minHeight = layoutHeight ?: if (movesHeight) 0 else constraints.minHeight,
+            maxHeight = layoutHeight ?: constraints.maxHeight,
+        )
+        val placeable = measurable.measure(childConstraints)
+        state.laidOutWidth = placeable.width
+        state.laidOutHeight = placeable.height
+        // Where the bounds are heading. An axis that does not move heads nowhere and is
+        // zero here, so a change on it starts no run.
+        val target = IntSize(
+            if (movesWidth) explicitWidth ?: constraints.constrainWidth(placeable.width) else 0,
+            if (movesHeight) explicitHeight ?: constraints.constrainHeight(placeable.height) else 0,
+        )
+        state.still = IntSize(placeable.width, placeable.height)
+        val animatable = running ?: androidx.compose.animation.core.Animatable(
+            target,
+            IntSize.VectorConverter,
+        ).also {
+            state.animatable = it
+            state.target = target
+        }
+        if (target != state.target) {
+            state.target = target
+            val from = animatable.value
+            scope.launch {
+                val result = animatable.animateTo(target, spec)
+                if (result.endReason == androidx.compose.animation.core.AnimationEndReason.Finished) {
+                    state.floorWidth.intValue = 0
+                    state.floorHeight.intValue = 0
+                    finished?.invoke(
+                        from,
+                        IntSize(
+                            if (movesWidth) target.width else state.still.width,
+                            if (movesHeight) target.height else state.still.height,
+                        ),
+                    )
+                }
+            }
+        }
+        val shown = animatable.value
+        val width = if (movesWidth) constraints.constrainWidth(shown.width) else constraints.constrainWidth(placeable.width)
+        val height = if (movesHeight) constraints.constrainHeight(shown.height) else constraints.constrainHeight(placeable.height)
+        layout(width, height) {
+            // At the start, so a child stays where it was laid out while the bounds move.
+            placeable.placeRelative(0, 0)
+        }
+    }
 }
 
 /**

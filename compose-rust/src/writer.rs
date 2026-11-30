@@ -39,7 +39,7 @@ const BUTTON_KIND_BIT: u32 = 62;
 
 /// How many Modifier slots a node has. The slot numbers are assigned in `modifier_for`,
 /// and this is one past the last of them.
-const MODIFIER_SLOTS: usize = 44;
+const MODIFIER_SLOTS: usize = 45;
 
 /// The first of the slots a node's shadow layers take, and how many there are.
 const SHADOW_BASE: u16 = 8;
@@ -479,6 +479,9 @@ impl NodeWriter {
         // The Renderer lays a mask over the node's own drawing and its children wherever it
         // sits in the list, so its slot number says nothing about what it covers.
         const MASK: u16 = 43;
+        // The Renderer moves the node's bounds outside every size the node was given,
+        // wherever it sits in the list, so its slot number says nothing about what it wraps.
+        const SIZE_MOTION: u16 = 44;
 
         let float = |value: &AttrValue<'_>| match value {
             AttrValue::Float(number) => Some(*number as f32),
@@ -528,6 +531,7 @@ impl NodeWriter {
             "content_padding" => Some(CONTENT_PADDING),
             "observe_size" | "observe_size_every_dp" => Some(OBSERVE_SIZE),
             "motion" => Some(MOTION),
+            "size_motion" => Some(SIZE_MOTION),
             "material" => Some(MATERIAL),
             "press_feedback" => Some(PRESS_FEEDBACK),
             "semantics" => Some(SEMANTICS),
@@ -830,6 +834,16 @@ impl NodeWriter {
                         tint,
                     },
                 )))
+            }
+            // The four wire words, checked the way the decoder checks them.
+            "size_motion" => {
+                let AttrValue::Bytes(bytes) = value else {
+                    return Some(None);
+                };
+                Some(
+                    crate::protocol::size_motion_from_bytes(bytes)
+                        .map(|motion| (SIZE_MOTION, motion)),
+                )
             }
             "mask" => {
                 let AttrValue::Bytes(bytes) = value else {

@@ -3718,6 +3718,22 @@ pub const MASK_VECTOR: Modifier = Modifier::Mask {
     pos_y: 2.0,
 };
 
+/// The size motion the mutation vector puts on node 4 beside its mask: a role, a length, a
+/// cubic-bezier and one axis, every number different, so a field read from the wrong half
+/// of the wrong word cannot pass.
+pub const SIZE_MOTION_VECTOR: Modifier = Modifier::SizeMotion {
+    role: crate::schema::MotionRole::Emphasized,
+    duration_ms: 240.0,
+    curve: Some(crate::schema::Timing::CubicBezier {
+        x1: 0.2,
+        y1: 0.1,
+        x2: 0.4,
+        y2: 1.5,
+    }),
+    width: true,
+    height: false,
+};
+
 /// The five runs the text with span font features is cut into, so the runs the feature
 /// table names (the second and the fifth) are runs the text has.
 pub fn span_font_feature_runs() -> crate::spans::TextSpans {
@@ -4775,6 +4791,12 @@ pub fn generate_mutation_vector() -> Result<Vec<u8>, ProtocolError> {
             node_id: 4,
             index: 0,
             modifier: MASK_VECTOR,
+        },
+        // A size motion, four words, on the same node.
+        Mutation::SetModifier {
+            node_id: 4,
+            index: 1,
+            modifier: SIZE_MOTION_VECTOR,
         },
         // The text with span font features gives two of its runs a size and a spacing of
         // their own. It has a role, so they are carried and not drawn.
