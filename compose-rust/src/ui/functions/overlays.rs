@@ -236,7 +236,10 @@ pub fn NativeView(
 /// A place files may be dropped. Desktop only in effect.
 ///
 /// `on_files_dropped` receives the files dropped on it. `alignment` is where the content
-/// sits inside it. `on_files_entered` runs when a drag carrying files enters it.
+/// sits inside it. `on_files_entered` runs when a drag carrying files enters it, and
+/// `on_files_left` runs once when those files leave it without being dropped: onto another
+/// node or empty space, out of the window, or a cancelled drag. Every entry is followed by
+/// exactly one of `on_files_left` and `on_files_dropped`.
 ///
 /// `on_motion_finished` runs once when the node's size motion comes to rest, with the size
 /// it settled at in dp; the node needs `Modifier::motion` for its size to move.
@@ -246,6 +249,7 @@ pub fn FileDropTarget(
     modifier: Modifier,
     #[default(None::<::compose_rust::ui::Alignment>)] alignment: impl Into<Option<Alignment>>,
     #[default(None::<fn()>)] on_files_entered: Option<impl FnMut() + 'static>,
+    #[default(None::<fn()>)] on_files_left: Option<impl FnMut() + 'static>,
     #[default(None::<fn(::compose_rust::MotionFinished)>)] on_motion_finished: Option<
         impl FnMut(MotionFinished) + 'static,
     >,
@@ -255,6 +259,6 @@ pub fn FileDropTarget(
         .modifier(modifier)
         .on_files_dropped(on_files_dropped);
     set!(scope; alignment);
-    set_some!(scope; on_files_entered, on_motion_finished);
+    set_some!(scope; on_files_entered, on_files_left, on_motion_finished);
     scope.content(content);
 }

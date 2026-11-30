@@ -21,6 +21,7 @@ const VALUE_TYPES: &[&str] = &[
     "Shadow",
     "LaunchBuilder",
     "BackgroundBrush",
+    "Mask",
     "SemanticsState",
     "Message",
     "KeyEvent",
@@ -56,6 +57,8 @@ const VALUE_TYPES: &[&str] = &[
     "Theme",
     // A bit set of animation moments; `union` joins two.
     "AnimationEvents",
+    // A repeating keyframe animation, made from its keyframes and then timed.
+    "KeyframeAnimation",
     // A bit set of pointer event kinds; `union` joins two.
     "PointerKinds",
     // A file dialog, built and then shown.

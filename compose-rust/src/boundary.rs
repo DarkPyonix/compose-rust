@@ -1155,12 +1155,18 @@ impl Host {
             EventPayload::Clicked => crate::message::take_action(event.handler_id),
             _ => None,
         };
-        if let Some(mut action) = message_action {
+        if let Some((mut action, context)) = message_action {
             if event.node_id != 0 {
                 return Err(ProtocolError::InvalidValueKind(0));
             }
             let _dispatch_guard = EventDispatchGuard::enter();
-            self.runtime.run_in_context(&mut *action);
+            let mut ran = false;
+            self.runtime
+                .run_in_context(&mut || ran = context.run(&mut *action));
+            // A context that is gone dropped the action, so nothing changed.
+            if !ran {
+                return self.empty_batch();
+            }
             return self.render_and_finish(0);
         }
         // Everything else names a handler on a node, and handlers belong to the runtime.

@@ -37,12 +37,14 @@
 //! thread, inside a Host call. Other threads write [`MutableState`]s and wake futures; both
 //! queue an id and ask for a frame, and the UI thread does the rest.
 
+pub(crate) mod callback_context;
 pub(crate) mod composer;
 pub(crate) mod effects;
 pub(crate) mod host;
 mod seam;
 pub(crate) mod state;
 
+pub use callback_context::{CallbackContext, clear_callback_context, set_callback_context};
 pub use compose_rust_macros::Composable;
 pub use effects::{
     CoroutineScope, DisposableEffectResult, delay, disposable_effect, launched_effect, on_dispose,
@@ -56,7 +58,7 @@ pub use state::{
     current_notification_permission, current_window_breakpoint, current_window_size,
     derived_state_of, mutable_state_of, mutable_state_of_with_policy, never_equal_policy,
     on_application_reopen, on_notification_activated, on_window_requested, remember_node_size,
-    structural_equality_policy,
+    structural_equality_policy, use_reduced_motion,
 };
 
 use composer::{Composer, GroupId};

@@ -329,6 +329,43 @@ class AnimationPlaybackTest {
     }
 
     /**
+     * A repeating keyframe animation as `Modifier.keyframes` sends it: an infinite Alternate
+     * opacity in slot 1, three keyframes, no events. Played frame by frame on the frame clock
+     * for 100 iterations and more, it is still running, still asks for frames, still runs
+     * forwards on even iterations and backwards on odd ones, and has reported nothing.
+     */
+    @Test
+    fun fr41_4_keyframes_repeat_forever() {
+        node(WidgetKind.Box, ProtocolModifier.Alpha(1f))
+        val blink = animation(
+            AnimatedProperty.Alpha, alpha(1f), alpha(1f),
+            slot = 1, durationMs = 100f, iterations = Float.POSITIVE_INFINITY,
+            direction = PlaybackDirection.Alternate,
+        ).copy(
+            keyframes = listOf(
+                Keyframe(0f, Timing.Linear, false, alpha(1f)),
+                Keyframe(0.5f, Timing.Linear, false, alpha(0.2f)),
+                Keyframe(1f, Timing.Linear, false, alpha(0.6f)),
+            ),
+        )
+        assertEquals(emptyList(), start(blink))
+
+        // 16 ms frames for a little over 100 iterations of 100 ms.
+        var time = 0.0
+        while (time < 10_100.0) {
+            frame(time)
+            time += 16.0
+        }
+        assertTrue(table.animations.needsFrames(), "still running after 100 iterations")
+        // Iteration 102 runs forwards: a quarter of the way is half way to the middle keyframe.
+        assertClose(0.6f, alphaAt(10_225.0), "iteration 102, forwards")
+        // Iteration 103 runs backwards: a quarter of its time is three quarters of the way.
+        assertClose(0.4f, alphaAt(10_325.0), "iteration 103, backwards")
+        assertTrue(table.animations.needsFrames(), "and is running still")
+        assertEquals(emptyList(), events, "it asked for no events and reported none")
+    }
+
+    /**
      * An animation with nowhere to be drawn is a protocol error once the batch is in, but
      * not before: the record that gives it somewhere may come later in the same batch.
      */

@@ -544,7 +544,9 @@
     <p>
       Animation follows the same rule as scrolling: the renderer plays it on the Compose frame
       clock, and the values in between never reach the Host. The authoring API writes the records
-      the renderer plays, with Compose's names. Both parts below are in 0.0.2.
+      the renderer plays, with Compose's names. The graphics layer and the values that animate to
+      a target are in 0.0.2. The repeating keyframe animation is on <code>develop</code> and not
+      released yet.
     </p>
     <p>
       <strong>A graphics layer.</strong> <code>Modifier.graphics_layer(GraphicsLayer { .. })</code>
@@ -595,6 +597,46 @@
       transitions follow <code>Modifier.motion(role)</code>. 3D transforms are not built yet
       (<a href="https://github.com/DarkPyonix/compose-rust/issues/105">#105</a>).
     </p>
+    <p>
+      <strong>A keyframe animation that repeats.</strong>
+      <code>Modifier.keyframes(KeyframeAnimation)</code> plays a list of keyframes over and over,
+      like Compose's <code>rememberInfiniteTransition</code> or CSS's <code>@keyframes</code> with
+      <code>animation: name 2.4s infinite</code>. Make the value with
+      <code>KeyframeAnimation::alpha</code>, <code>scale</code>, <code>rotation</code> (degrees),
+      <code>translation</code> (dp), <code>transform</code> (a <code>GraphicsLayer</code> per
+      keyframe) or <code>background</code> (a <code>Paint</code>), from
+      <code>(offset, value)</code> pairs. The offsets start at 0, end at 1 and never go back, and a
+      list that breaks this is refused with a <code>KeyframeError</code> when the value is made.
+      Then set <code>.duration_ms</code>, <code>.delay_ms</code>,
+      <code>.repeat(Repeat::Forever | Repeat::Times(n))</code> (forever unless told otherwise),
+      <code>.direction(PlaybackDirection)</code>, <code>.timing(Timing)</code> for every segment,
+      and <code>.origin(x, y)</code> for a transform (the middle unless told otherwise). A keyframe
+      made with <code>KeyframeAt::timed(offset, value, timing)</code> has a curve of its own.
+    </p>
+    <p>
+      The node sends one record when it is first composed with the animation, and again only when
+      the value changes. Nothing is sent or composed while it plays, and taking the modifier away,
+      or the node leaving the tree, cancels it. A node can carry several, such as a breath as a
+      scale and a blink as an opacity. While the platform asks for reduced motion
+      (<code>use_reduced_motion()</code>), nothing plays and the node shows the first keyframe's
+      value. When it stops asking, the animation starts.
+    </p>
+
+    <figure class="codeblock" data-copy="Copy" data-copied="Copied">
+      <figcaption>rust, an icon that breathes</figcaption>
+<pre><code><span class="k">use</span> compose_rust::runtime::*;
+<span class="k">use</span> compose_rust::ui::*;
+<span class="k">use</span> compose_rust::{<span class="ty">KeyframeAnimation</span>, <span class="ty">Repeat</span>};
+
+<span class="at">#[Composable]</span>
+<span class="k">fn</span> <span class="f">breathing</span>() {
+    <span class="k">let</span> breathe = <span class="ty">KeyframeAnimation</span>::<span class="f">scale</span>([(<span class="n">0.0</span>, <span class="n">1.0</span>), (<span class="n">0.5</span>, <span class="n">1.05</span>), (<span class="n">1.0</span>, <span class="n">1.0</span>)])
+        .<span class="f">expect</span>(<span class="s">"the offsets start at 0, end at 1 and never go back"</span>)
+        .<span class="f">duration_ms</span>(<span class="n">2400.0</span>)
+        .<span class="f">repeat</span>(<span class="ty">Repeat</span>::<span class="ty">Forever</span>);
+    <span class="f">Box!</span>(modifier = <span class="ty">Modifier</span>.<span class="f">size</span>(<span class="n">40.0</span>, <span class="n">40.0</span>).<span class="f">keyframes</span>(breathe));
+}</code></pre>
+    </figure>
 
     <h2 id="owners">Where state lives</h2>
     <p>

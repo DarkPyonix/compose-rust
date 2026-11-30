@@ -147,7 +147,7 @@
           <tr><td><code>Tooltip!(text)</code>, <code>Badge!(..)</code></td><td><code>content</code>. 배지는 <code>value</code>, <code>text</code>, <code>color</code> 를 받습니다</td></tr>
           <tr><td><code>FloatingAction!(label, on_click)</code></td><td><code>icon</code></td></tr>
           <tr><td><code>SplitPane!(on_change)</code></td><td><code>value</code>, <code>min</code>, <code>max</code>, <code>collapsible</code>, 그리고 자식이 정확히 둘인 <code>content</code></td></tr>
-          <tr><td><code>FileDropTarget!(on_files_dropped)</code></td><td><code>on_files_entered</code>, <code>content</code></td></tr>
+          <tr><td><code>FileDropTarget!(on_files_dropped)</code></td><td><code>on_files_entered</code>, <code>on_files_left</code>, <code>content</code></td></tr>
           <tr><td><code>LazyColumn!(..)</code>, <code>LazyRow!(..)</code>, <code>LazyGrid!(..)</code></td><td>격자는 <code>columns</code> 나 <code>min_column_width</code>, 항목으로 스크롤하고 처음 보이는 항목을 읽으려면 <code>remember_lazy_list_state()</code>로 만든 <code>state</code>, 그리고 <code>content = |list| ...</code>. <a href="lists-and-streaming.html#windowing">목록과 스트리밍</a>을 보세요.</td></tr>
           <tr><td><code>Image!(asset_id)</code>, <code>Icon!(asset_id)</code></td><td><code>color</code></td></tr>
           <tr><td><code>Canvas!(draw_list)</code></td><td><code>modifier</code></td></tr>
@@ -177,7 +177,8 @@
       <code>border</code>, <code>elevation</code>, <code>material</code>, <code>motion</code>,
       <code>observe_size</code>, <code>alpha</code>, <code>graphics_layer</code>, 그리고 렌더러가
       애니메이션할 목표값을 받는 <code>animated_alpha</code>, <code>animated_background</code>,
-      <code>animated_offset</code> 입니다(<a href="writing-ui.html#animation">애니메이션</a> 참고). 이름이 <code>_if</code> 로 끝나는 것은 창에 따라 달라지는
+      <code>animated_offset</code>, 반복하는 키프레임 애니메이션을 받는 <code>keyframes</code>
+      입니다(<a href="writing-ui.html#animation">애니메이션</a> 참고). 이름이 <code>_if</code> 로 끝나는 것은 창에 따라 달라지는
       Modifier를 위해 <code>Option</code> 이나 <code>bool</code> 을 받습니다. 종류마다 사슬 안의
       자리가 정해져 있으므로 부르는 순서는 상관없습니다.
     </p>
@@ -242,7 +243,7 @@
       보십시오.
     </p>
 
-    <h3 id="colorrole">ColorRole: 역할 45개</h3>
+    <h3 id="colorrole">ColorRole: 역할 46개</h3>
     <p>
       잉크를 가리키는 역할은 모두 그 잉크가 놓일 표면과 짝을 이룹니다. <code>OnPrimary</code> 는
       <code>Primary</code> 로 채운 것 위의 잉크이고, 나머지도 같습니다.
@@ -258,7 +259,7 @@
           <tr><td>컨테이너</td><td><code>PrimaryContainer</code>, <code>OnPrimaryContainer</code>, <code>SecondaryContainer</code>, <code>OnSecondaryContainer</code>, <code>TertiaryContainer</code>, <code>OnTertiaryContainer</code></td><td>강조색의 친척으로 읽히는 차분한 채움. 저마다 자기 잉크가 있습니다.</td></tr>
           <tr><td>선</td><td><code>Outline</code>, <code>OutlineVariant</code></td><td>테두리와 가는 선, 진한 것과 옅은 것.</td></tr>
           <tr><td>오류</td><td><code>Error</code>, <code>OnError</code></td><td>잘못된 것, 그리고 되돌릴 수 없는 동작의 레이블.</td></tr>
-          <tr><td>코드</td><td><code>SyntaxKeyword</code>, <code>SyntaxString</code>, <code>SyntaxComment</code> 를 비롯한 문법 역할, 그리고 <code>DiffAdded</code>, <code>DiffRemoved</code>, <code>DiffModified</code> 와 그 컨테이너, 강조</td><td>코드를 칠하는 역할 22개. 시스템마다 자기 플랫폼의 코드 편집기에서 답을 가져오고, 문법 잉크는 모두 <code>SurfaceContainer</code> 위에서 4.5:1로 읽힙니다.</td></tr>
+          <tr><td>코드</td><td><code>SyntaxKeyword</code>, <code>SyntaxString</code>, <code>SyntaxComment</code> 를 비롯한 문법 역할, 그리고 <code>DiffAdded</code>, <code>DiffRemoved</code>, <code>DiffModified</code> 와 그 컨테이너, 강조, 그리고 <code>HoverHighlight</code></td><td>코드를 칠하는 역할 23개. 시스템마다 자기 플랫폼의 코드 편집기에서 답을 가져오고, 문법 잉크는 모두 <code>SurfaceContainer</code> 위에서 4.5:1로 읽힙니다. <code>HoverHighlight</code> 는 유일하게 반투명한 역할입니다. 포인터가 머무는 범위의 배경이고, 글자와 선택이 비쳐 보이도록 글자 위에 겹칩니다. <code>RangeBackground</code> 장식이 이 역할을 받습니다.</td></tr>
         </tbody>
       </table>
     </div>
