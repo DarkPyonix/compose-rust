@@ -153,6 +153,21 @@ internal class FrameClockReport(
     }
 }
 
+/**
+ * The report for the one window of a desktop window that cannot count its display's refreshes,
+ * held to a 60 Hz timer, when `DXC_REPORT_FRAMES` is set; null otherwise. Printed on standard
+ * error.
+ */
+internal fun fallbackFrameClockReport(): FrameClockReport? {
+    if (java.lang.System.getenv("DXC_REPORT_FRAMES") == null) return null
+    return FrameClockReport(
+        window = 1,
+        emit = { java.lang.System.err.println(it) },
+        clock = FrameClockReport.fallbackName(FrameClockReport.FALLBACK_HZ),
+        fallbackHz = FrameClockReport.FALLBACK_HZ,
+    )
+}
+
 /** One report line, in the format `.github/scripts/frame-clock-check.sh` reads. */
 internal fun frameClockLine(window: Int, hostFrames: Long, clockTicks: Long, millis: Long, clock: String): String =
     "compose-rust: frame clock window=$window host_frames=$hostFrames display_ticks=$clockTicks" +

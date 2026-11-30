@@ -108,16 +108,7 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     // How often the Host was called against the window's clock, when asked. The window has no
     // synchronisation signal to count under a virtual display, so it is held to the clock it
     // should have there: a timer at the fallback rate.
-    val clockReport = if (java.lang.System.getenv("DXC_REPORT_FRAMES") != null) {
-        FrameClockReport(
-            window = 1,
-            emit = { java.lang.System.err.println(it) },
-            clock = FrameClockReport.fallbackName(FrameClockReport.FALLBACK_HZ),
-            fallbackHz = FrameClockReport.FALLBACK_HZ,
-        )
-    } else {
-        null
-    }
+    val clockReport = fallbackFrameClockReport()
     window.onTurn = {
         if (iconAsset != 0 && !windowIcon.applied) windowIcon.tryApply(iconAsset)
         host.table.notifications.pump()

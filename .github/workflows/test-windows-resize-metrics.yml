@@ -783,6 +783,35 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: A window gives the Host no more frames than its clock ticks
+        # The consumer fixture, built against the renderer this job made, animating without
+        # end. The image cannot count the compositor's frames, so the window is held to a 60 Hz
+        # timer, and the check fails when the Host is called more often than that, or under 95%
+        # as often. Last of the job, so a failure here leaves every step above with its result.
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          set -euo pipefail
+          dist="$PWD/renderer/build/native-image/dist/bin"
+          COMPOSE_RUST_RENDERER_DIR="$dist" CARGO_TARGET_DIR="$PWD/target/frame-clock" \
+            cargo build --manifest-path compose-rust/tests/fixtures/consumer/Cargo.toml
+          app="$PWD/target/frame-clock/debug/consumer.exe"
+          cp "$dist"/*.dll "$(dirname "$app")/"
+          out="$(cygpath -u "$RUNNER_TEMP")/frame-clock"
+          echo "### GraalVM Win32 frame clock" >> "$GITHUB_STEP_SUMMARY"
+          ./.github/scripts/frame-clock-check.sh "$app" --frame-clock 1 \
+            nfr9_one_frame_clock_per_window_graalvm_windows_host_frames_equal_clock_ticks "$out" 2>&1 \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the frame clock logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frame-clock-graalvm-windows
+          path: ${{ runner.temp }}/frame-clock/
+          if-no-files-found: ignore
+          retention-days: 14
+
   probe-graalvm:
     # The GraalVM renderer graalvm built in this run, dragged exactly as the probe job drags
     # hand-check: the same kit script, edges, rates, scales and window state runs, beside the

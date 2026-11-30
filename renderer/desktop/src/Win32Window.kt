@@ -288,6 +288,10 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
         // already waited for the screen inside `Present`, and waiting again on top of
         // that would halve the rate of anything that animates.
         var busy = true
+        // How often the Host was called against the clock this window should have, when asked.
+        // The image cannot count the display's refreshes from here, so the window is held to a
+        // timer at the fallback rate.
+        val clockReport = fallbackFrameClockReport()
         while (!window.closed() && !exitRequested) {
             if (autoExitMillis != null && (System.nanoTime() - started) / 1_000_000 >= autoExitMillis) {
                 break
@@ -301,6 +305,7 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
             // one Windows delivers to, so the messages of this frame arrive here or not
             // at all.
             window.pump(if (busy) 0.0 else FRAME_SECONDS)
+            clockReport?.poll()
             LatencyTrace.mark("loop turn")
             FrameMainDispatcher.runPending()
             work.runPending()
