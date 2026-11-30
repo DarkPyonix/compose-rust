@@ -97,6 +97,68 @@ internal object HostFrameCount {
 }
 
 /**
+ * Says, once a second, how many Host frames one window was given against how many times its
+ * frame clock ticked, so a check can hold the two side by side: a window should give the Host
+ * no more frames than its clock ticks, and not many fewer.
+ *
+ * Each line reads
+ * `compose-rust: frame clock window=<n> host_frames=<H> display_ticks=<D> millis=<t> clock=<c>`,
+ * the format `.github/scripts/frame-clock-check.sh` reads on every platform. The ticks and the
+ * time count from when the report was made, the Host frames from the start of the process, so
+ * a check takes the difference between two lines.
+ *
+ * D is counted one of two ways. A platform whose clock calls back counts each call with
+ * [tick] ([clock] names it). A platform whose window has no synchronisation signal of its own
+ * (a virtual display, a session with no display) is held to the clock it should have there:
+ * a timer at the rate the platform reports, or 60 Hz when it reports none. That clock is
+ * [fallbackHz], and D is the ticks such a timer makes in the time that has passed.
+ *
+ * It only counts and prints. It is made only when frames are being reported, which each
+ * platform decides from `DXC_REPORT_FRAMES` or its own equivalent, and making it changes
+ * nothing about how or when a window draws. [poll] and [tick] are called on one thread.
+ */
+internal class FrameClockReport(
+    private val window: Int,
+    private val emit: (String) -> Unit,
+    private val clock: String,
+    private val fallbackHz: Double = 0.0,
+    private val frameKey: () -> Any? = { null },
+) {
+    private val started: TimeMark = TimeSource.Monotonic.markNow()
+    private var ticks = 0L
+    private var reportedAt = 0L
+
+    /** One tick of the window's clock, for a platform that counts them itself. */
+    fun tick() {
+        ticks++
+    }
+
+    /** Prints a line when a second has passed since the last one; does nothing otherwise. */
+    fun poll() {
+        val millis = started.elapsedNow().inWholeMilliseconds
+        if (millis - reportedAt < REPORT_EVERY_MILLIS) return
+        reportedAt = millis
+        val clockTicks = if (fallbackHz > 0.0) (millis * fallbackHz / 1000.0).toLong() else ticks
+        emit(frameClockLine(window, HostFrameCount.callsFor(frameKey()), clockTicks, millis, clock))
+    }
+
+    companion object {
+        private const val REPORT_EVERY_MILLIS = 1000L
+
+        /** The rate a window with no synchronisation signal and no reported rate is held to. */
+        const val FALLBACK_HZ = 60.0
+
+        /** The name a fallback clock of [hz] is reported under. */
+        fun fallbackName(hz: Double): String = "fallback-${hz.toInt()}hz"
+    }
+}
+
+/** One report line, in the format `.github/scripts/frame-clock-check.sh` reads. */
+internal fun frameClockLine(window: Int, hostFrames: Long, clockTicks: Long, millis: Long, clock: String): String =
+    "compose-rust: frame clock window=$window host_frames=$hostFrames display_ticks=$clockTicks" +
+        " millis=$millis clock=$clock"
+
+/**
  * Serves the Host's frame requests: inside the frame clock while it runs, and directly on
  * this thread when it has stopped.
  *

@@ -105,9 +105,23 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     // The bus is read on this thread every turn, because there is no other thread to read it
     // on and nothing else would notice a press arriving while the window is idle. The icon
     // asset may also arrive after the first batch, so it is checked until applied.
+    // How often the Host was called against the window's clock, when asked. The window has no
+    // synchronisation signal to count under a virtual display, so it is held to the clock it
+    // should have there: a timer at the fallback rate.
+    val clockReport = if (java.lang.System.getenv("DXC_REPORT_FRAMES") != null) {
+        FrameClockReport(
+            window = 1,
+            emit = { java.lang.System.err.println(it) },
+            clock = FrameClockReport.fallbackName(FrameClockReport.FALLBACK_HZ),
+            fallbackHz = FrameClockReport.FALLBACK_HZ,
+        )
+    } else {
+        null
+    }
     window.onTurn = {
         if (iconAsset != 0 && !windowIcon.applied) windowIcon.tryApply(iconAsset)
         host.table.notifications.pump()
+        clockReport?.poll()
     }
     val caption = linuxWindowCaption(asked?.chrome, window.x11.caption())
     window.setContent {
