@@ -531,7 +531,8 @@
     <p>
       애니메이션은 스크롤과 같은 규칙을 따릅니다. 렌더러가 Compose 프레임 시계 위에서 재생하고, 그
       사이의 값은 Host에 닿지 않습니다. 작성 API는 렌더러가 재생하는 레코드를 Compose의 이름으로
-      씁니다. 아래 두 부분은 0.0.2에 있습니다.
+      씁니다. 그래픽 레이어와 목표값으로 애니메이션하는 값은 0.0.2에 있습니다. 반복하는 키프레임
+      애니메이션은 <code>develop</code> 에 있고 아직 릴리스되지 않았습니다.
     </p>
     <p>
       <strong>그래픽 레이어.</strong> <code>Modifier.graphics_layer(GraphicsLayer { .. })</code> 는
@@ -581,6 +582,46 @@
       <code>Modifier.motion(role)</code> 을 따릅니다. 3D 변환은 아직 만들어지지 않았습니다
       (<a href="https://github.com/DarkPyonix/compose-rust/issues/105">#105</a>).
     </p>
+    <p>
+      <strong>반복하는 키프레임 애니메이션.</strong>
+      <code>Modifier.keyframes(KeyframeAnimation)</code> 는 키프레임 목록을 되풀이해 재생합니다.
+      Compose의 <code>rememberInfiniteTransition</code>, CSS의 <code>@keyframes</code> 와
+      <code>animation: name 2.4s infinite</code> 에 해당합니다. 값은
+      <code>KeyframeAnimation::alpha</code>, <code>scale</code>, <code>rotation</code>(도),
+      <code>translation</code>(dp), <code>transform</code>(키프레임마다 <code>GraphicsLayer</code>
+      하나), <code>background</code>(<code>Paint</code>) 에 <code>(offset, value)</code> 쌍을 주어
+      만듭니다. offset은 0에서 시작해 1에서 끝나고 줄어들지 않습니다. 이것을 어긴 목록은 값을 만들 때
+      <code>KeyframeError</code> 로 거절됩니다. 그 뒤 <code>.duration_ms</code>,
+      <code>.delay_ms</code>, <code>.repeat(Repeat::Forever | Repeat::Times(n))</code>(정하지
+      않으면 끝없이), <code>.direction(PlaybackDirection)</code>, 모든 구간에 쓰는
+      <code>.timing(Timing)</code>, 변환의 <code>.origin(x, y)</code>(정하지 않으면 가운데) 를
+      붙입니다. <code>KeyframeAt::timed(offset, value, timing)</code> 으로 만든 키프레임은 자기
+      곡선을 가집니다.
+    </p>
+    <p>
+      노드는 이 애니메이션과 함께 처음 compose될 때 레코드 하나를 보내고, 값이 바뀔 때만 다시
+      보냅니다. 재생하는 동안에는 아무것도 보내거나 compose하지 않습니다. 수정자를 떼거나 노드가
+      트리를 떠나면 취소됩니다. 한 노드가 여러 개를 가질 수 있습니다. 크기로 숨쉬기와 투명도로
+      깜박임을 함께 다는 식입니다. 플랫폼이 모션 감소를 요청하는 동안
+      (<code>use_reduced_motion()</code>) 에는 아무것도 재생하지 않고 노드는 첫 키프레임의 값을
+      보입니다. 요청이 그치면 애니메이션이 시작합니다.
+    </p>
+
+    <figure class="codeblock" data-copy="복사" data-copied="복사됨">
+      <figcaption>rust, 숨쉬는 아이콘</figcaption>
+<pre><code><span class="k">use</span> compose_rust::runtime::*;
+<span class="k">use</span> compose_rust::ui::*;
+<span class="k">use</span> compose_rust::{<span class="ty">KeyframeAnimation</span>, <span class="ty">Repeat</span>};
+
+<span class="at">#[Composable]</span>
+<span class="k">fn</span> <span class="f">breathing</span>() {
+    <span class="k">let</span> breathe = <span class="ty">KeyframeAnimation</span>::<span class="f">scale</span>([(<span class="n">0.0</span>, <span class="n">1.0</span>), (<span class="n">0.5</span>, <span class="n">1.05</span>), (<span class="n">1.0</span>, <span class="n">1.0</span>)])
+        .<span class="f">expect</span>(<span class="s">"the offsets start at 0, end at 1 and never go back"</span>)
+        .<span class="f">duration_ms</span>(<span class="n">2400.0</span>)
+        .<span class="f">repeat</span>(<span class="ty">Repeat</span>::<span class="ty">Forever</span>);
+    <span class="f">Box!</span>(modifier = <span class="ty">Modifier</span>.<span class="f">size</span>(<span class="n">40.0</span>, <span class="n">40.0</span>).<span class="f">keyframes</span>(breathe));
+}</code></pre>
+    </figure>
 
     <h2 id="owners">상태가 사는 곳</h2>
     <p>

@@ -765,6 +765,7 @@ pub struct Modifier {
     animated_alpha: Option<crate::Animated<f32>>,
     animated_background: Option<crate::Animated<Paint>>,
     animated_offset: Option<crate::Animated<(f32, f32)>>,
+    keyframes: Vec<crate::KeyframeAnimation>,
     cursor: Option<crate::Cursor>,
     user_select: Option<crate::UserSelect>,
     clip: bool,
@@ -826,6 +827,7 @@ impl Modifier {
             animated_alpha: None,
             animated_background: None,
             animated_offset: None,
+            keyframes: Vec::new(),
             cursor: None,
             user_select: None,
             clip: false,
@@ -1483,6 +1485,31 @@ impl Modifier {
         self
     }
 
+    /// Plays `animation` on the node, repeating, on the Renderer's own clock, from
+    /// [`crate::KeyframeAnimation`]. Compose's `rememberInfiniteTransition`, and CSS's
+    /// `animation` with `@keyframes`.
+    ///
+    /// One record goes out when the node is first composed with it and again only when the
+    /// value changes, which plays it from the start; nothing is composed again while it
+    /// plays. Taking it away, or the node leaving the tree, cancels it.
+    ///
+    /// A node can carry several, such as a breath as a scale and a blink as an opacity. Each
+    /// takes a slot of its own for what it animates, and of two on the same kind (a scale and
+    /// a rotation are both a transform) the one added later is what shows while both play.
+    ///
+    /// It plays over the node's own value of the same kind, which shows before a delay and
+    /// after a count of repeats has run out: the `alpha`, the `background` or the transform of
+    /// a `graphics_layer`, or the first keyframe's value where the node has none. While the
+    /// platform asks for reduced motion ([`crate::runtime::use_reduced_motion`]) nothing
+    /// plays and the node shows the first keyframe's value; once it no longer asks, the
+    /// animation starts.
+    pub fn keyframes(mut self, animation: crate::KeyframeAnimation) -> Self {
+        // Read here, so that the scope composing the node runs again when the setting changes.
+        crate::runtime::use_reduced_motion();
+        self.keyframes.push(animation);
+        self
+    }
+
     /// The cursor the platform shows over the node. CSS `cursor`: the deepest node under
     /// the pointer that names one other than `Cursor::Auto` wins, and while a node holds a
     /// pointer capture its cursor stays.
@@ -1571,6 +1598,40 @@ pub(crate) fn push_modifiers(modifier: &Modifier, mods: Mods, out: &mut Attrs) {
     let standard = container || mods == Mods::Standard;
     let chip = standard || mods == Mods::Chip;
     let scaffold = mods == Mods::Scaffold;
+    // A keyframe animation plays over an underlying value of its own kind, so a node that has
+    // none of its own is given the first keyframe's. While reduced motion is on, nothing
+    // plays and that value is what shows, over the node's own. Of several animations of one
+    // kind, the last is the one that shows, so its first keyframe is the one taken.
+    let reduced = !modifier.keyframes.is_empty()
+        && crate::animation::reduced_motion() == crate::ReducedMotion::On;
+    let (mut keyframe_alpha, mut keyframe_background, mut keyframe_transform) = (None, None, None);
+    for animation in &modifier.keyframes {
+        match animation.first_value() {
+            crate::schema::Modifier::Alpha(alpha) => keyframe_alpha = Some(alpha),
+            crate::schema::Modifier::Background(paint) => keyframe_background = Some(paint),
+            crate::schema::Modifier::Transform {
+                a,
+                b,
+                c,
+                d,
+                e,
+                f,
+                origin_x,
+                origin_y,
+            } => keyframe_transform = Some([a, b, c, d, e, f, origin_x, origin_y]),
+            _ => {}
+        }
+    }
+    fn underlying<T>(reduced: bool, own: Option<T>, keyframe: Option<T>) -> Option<T> {
+        if reduced {
+            keyframe.or(own)
+        } else {
+            own.or(keyframe)
+        }
+    }
+    let base_alpha = underlying(reduced, modifier.alpha, keyframe_alpha);
+    let base_background = underlying(reduced, modifier.background, keyframe_background);
+    let base_transform = underlying(reduced, modifier.transform, keyframe_transform);
     let mut push = |always: bool, name: &'static str, value: OwnedAttr| {
         let set = !matches!(value, OwnedAttr::None | OwnedAttr::Bool(false));
         if always || set {
@@ -1620,7 +1681,7 @@ pub(crate) fn push_modifiers(modifier: &Modifier, mods: Mods, out: &mut Attrs) {
         paint(if modifier.animated_background.is_some() {
             None
         } else {
-            modifier.background
+            base_background
         }),
     );
     push(standard, "shape_role", role(modifier.shape_role));
@@ -1790,7 +1851,7 @@ pub(crate) fn push_modifiers(modifier: &Modifier, mods: Mods, out: &mut Attrs) {
         float(if modifier.animated_alpha.is_some() {
             None
         } else {
-            modifier.alpha
+            base_alpha
         }),
     );
     // The brush, the repeat and the size mode in a byte each, two reserved bytes, then the
@@ -1814,7 +1875,7 @@ pub(crate) fn push_modifiers(modifier: &Modifier, mods: Mods, out: &mut Attrs) {
     push(
         false,
         "transform",
-        match (modifier.animated_offset, modifier.transform) {
+        match (modifier.animated_offset, base_transform) {
             (None, Some(values)) => OwnedAttr::Bytes(
                 values
                     .iter()
@@ -1922,6 +1983,17 @@ pub(crate) fn push_modifiers(modifier: &Modifier, mods: Mods, out: &mut Attrs) {
                 &value.spec,
             ))
         }),
+    );
+    // Each keyframe animation's record, for the writer to start under the node once it knows
+    // the node's id. Taken away while reduced motion is on, which cancels whatever played.
+    push(
+        false,
+        "keyframes",
+        if modifier.keyframes.is_empty() || reduced {
+            OwnedAttr::None
+        } else {
+            OwnedAttr::Bytes(crate::animation::keyframes_bytes(&modifier.keyframes))
+        },
     );
     push(
         false,

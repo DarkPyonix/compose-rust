@@ -58,7 +58,7 @@ pub use state::{
     current_notification_permission, current_window_breakpoint, current_window_size,
     derived_state_of, mutable_state_of, mutable_state_of_with_policy, never_equal_policy,
     on_application_reopen, on_notification_activated, on_window_requested, remember_node_size,
-    structural_equality_policy,
+    structural_equality_policy, use_reduced_motion,
 };
 
 use composer::{Composer, GroupId};
