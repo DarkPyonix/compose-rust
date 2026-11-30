@@ -130,6 +130,8 @@ object ComposeRustRuntime {
         restoreKey: String,
     ): AndroidActivityWindow? {
         val currentHost = host()
+        // The display's vsync ticks against the Host's frames, when the launch asked for them.
+        AndroidFrameClockReport.startIfAsked(activity)
         val backend = windowBackend ?: AndroidWindowBackend(rootActivity = activity).also { createdBackend ->
             windowBackend = createdBackend
             val manager = WindowManager(currentHost, createdBackend, onExit = {})
