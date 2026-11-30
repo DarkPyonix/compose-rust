@@ -55,6 +55,12 @@ native-renderer = []
 # resources fail the link: `default-features = false, features = ["native-renderer"]`.
 # Does nothing on other platforms.
 windows-manifest = []
+# The `WebView` widget: web content in a rectangle of the window, drawn by the system's
+# webview (WKWebView, WebView2, WebKitGTK). Off by default, because it is a different renderer:
+# the one built with it links the toolkit's webview host and opens the system's webview
+# library at the first `WebView` node. Without it the renderer links no webview at all, and a
+# `WebView` node draws its fallback content and reports WebViewUnavailable.
+webview = []
 
 # Nothing from Dioxus, on purpose. This crate is the boundary, the protocol and the records,
 # and its dependency graph has no Dioxus crate in it. The Dioxus authoring layer lives in

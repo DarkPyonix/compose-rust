@@ -1,7 +1,7 @@
 package dev.darkpyonix.composerust.ui.platform
 
 import dev.darkpyonix.composerust.foundation.WebViewDataLayout
-import dev.darkpyonix.composerust.foundation.WebViewHosts
+import dev.darkpyonix.composerust.foundation.ToolkitWebViewHosts
 import dev.darkpyonix.composerust.foundation.webViewProfileRoot
 import org.thisisthepy.compose.window.WebViewHost
 import org.thisisthepy.compose.window.graalvm.webview.GraalWebViewHost
@@ -11,10 +11,10 @@ import org.thisisthepy.compose.window.graalvm.webview.GraalWebViewHost
  * one host per window. On Linux the window loop pumps GTK every turn while a view lives; on
  * Windows and macOS both calls do nothing.
  */
-internal class GraalWebViewHosts(private val application: String, private val os: String) : WebViewHosts {
-    private val made = LinkedHashMap<Long, GraalWebViewHost>()
+internal class GraalWebViewHosts(private val application: String, private val os: String) : ToolkitWebViewHosts() {
+    override fun makeHost(parentHandle: Long): WebViewHost = GraalWebViewHost(parentHandle)
 
-    override fun host(parentHandle: Long): WebViewHost = made.getOrPut(parentHandle) { GraalWebViewHost(parentHandle) }
+    private val loop: GraalWebViewHost? get() = hosts.firstOrNull() as GraalWebViewHost?
 
     override val profileRoot: String? by lazy {
         val layout = when {
@@ -26,8 +26,8 @@ internal class GraalWebViewHosts(private val application: String, private val os
     }
 
     override fun pump() {
-        made.values.firstOrNull()?.pump()
+        loop?.pump()
     }
 
-    override fun pumpTimeoutMillis(): Int = made.values.firstOrNull()?.pollDescriptors()?.second ?: -1
+    override fun pumpTimeoutMillis(): Int = loop?.pollDescriptors()?.second ?: -1
 }

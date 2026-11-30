@@ -1,7 +1,7 @@
 package dev.darkpyonix.composerust.ui.platform
 
 import dev.darkpyonix.composerust.foundation.WebViewDataLayout
-import dev.darkpyonix.composerust.foundation.WebViewHosts
+import dev.darkpyonix.composerust.foundation.ToolkitWebViewHosts
 import dev.darkpyonix.composerust.foundation.webViewProfileRoot
 import kotlinx.cinterop.toKString
 import org.thisisthepy.compose.window.WebViewHost
@@ -14,18 +14,18 @@ import platform.posix.getenv
  * pumps it every turn and waits no longer than GTK allows. GTK's loop is one for the process,
  * so any host pumps it.
  */
-internal class LinuxWebViewHosts(private val application: String) : WebViewHosts {
-    private val made = LinkedHashMap<Long, LinuxWebViewHost>()
+internal class LinuxWebViewHosts(private val application: String) : ToolkitWebViewHosts() {
+    override fun makeHost(parentHandle: Long): WebViewHost = LinuxWebViewHost(parentHandle)
 
-    override fun host(parentHandle: Long): WebViewHost = made.getOrPut(parentHandle) { LinuxWebViewHost(parentHandle) }
+    private val gtk: LinuxWebViewHost? get() = hosts.firstOrNull() as LinuxWebViewHost?
 
     override val profileRoot: String? by lazy {
         webViewProfileRoot(WebViewDataLayout.Linux, application) { name -> getenv(name)?.toKString() }
     }
 
     override fun pump() {
-        made.values.firstOrNull()?.pump()
+        gtk?.pump()
     }
 
-    override fun pumpTimeoutMillis(): Int = made.values.firstOrNull()?.pollDescriptors()?.second ?: -1
+    override fun pumpTimeoutMillis(): Int = gtk?.pollDescriptors()?.second ?: -1
 }

@@ -59,7 +59,9 @@ dependencies:
   # Win32Loop), published for mingwX64 by the same script on Windows.
   - org.thisisthepy.compose.window:windows-shared:1.11.1-ext.6
   # The webview host for `WebView` nodes: WebView2, whose loader is opened at the first node.
-  - org.thisisthepy.compose.window:windows-webview:1.11.1-ext.6
+  # Linked only into a renderer built with web content (COMPOSE_RUST_WEBVIEW=1):
+  # scripts/webview-variant.sh turns each `#webview:` line into a dependency for that build.
+  #webview: - org.thisisthepy.compose.window:windows-webview:1.11.1-ext.6
 
 test-dependencies:
   - $kotlin.test

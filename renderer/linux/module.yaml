@@ -61,7 +61,9 @@ dependencies@linuxX64:
   - org.thisisthepy.compose.runtime:runtime-saveable-linuxx64:1.11.1-ext.6
   - org.thisisthepy.compose.window:native-linux-linuxx64:1.11.1-ext.6
   - org.thisisthepy.compose.window:scene-linuxx64:1.11.1-ext.6
-  - org.thisisthepy.compose.window:linux-webview-linuxx64:1.11.1-ext.6
+  # Linked only into a renderer built with web content (COMPOSE_RUST_WEBVIEW=1):
+  # scripts/webview-variant.sh turns each `#webview:` line into a dependency for that build.
+  #webview: - org.thisisthepy.compose.window:linux-webview-linuxx64:1.11.1-ext.6
   - org.thisisthepy.compose.animation:animation-linuxx64:1.11.1-ext.6
   - org.thisisthepy.compose.animation:animation-core-linuxx64:1.11.1-ext.6
   - org.thisisthepy.compose.foundation:foundation-linuxx64:1.11.1-ext.6
@@ -82,7 +84,9 @@ dependencies@linuxArm64:
   - org.thisisthepy.compose.runtime:runtime-saveable-linuxarm64:1.11.1-ext.6
   - org.thisisthepy.compose.window:native-linux-linuxarm64:1.11.1-ext.6
   - org.thisisthepy.compose.window:scene-linuxarm64:1.11.1-ext.6
-  - org.thisisthepy.compose.window:linux-webview-linuxarm64:1.11.1-ext.6
+  # Linked only into a renderer built with web content (COMPOSE_RUST_WEBVIEW=1):
+  # scripts/webview-variant.sh turns each `#webview:` line into a dependency for that build.
+  #webview: - org.thisisthepy.compose.window:linux-webview-linuxarm64:1.11.1-ext.6
   - org.thisisthepy.compose.animation:animation-linuxarm64:1.11.1-ext.6
   - org.thisisthepy.compose.animation:animation-core-linuxarm64:1.11.1-ext.6
   - org.thisisthepy.compose.foundation:foundation-linuxarm64:1.11.1-ext.6

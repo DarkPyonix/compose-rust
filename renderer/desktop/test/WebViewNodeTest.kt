@@ -117,6 +117,20 @@ private class Node(
     )
 }
 
+/** A window with a native view slot. */
+private class SlotWindow(override val parentHandle: Long = 42L) : NativeViewWindow {
+    override val parentKind = 1
+    override val scale = 1f
+    override fun attach(id: Int, handle: Long) = true
+    override fun setFrame(id: Int, x: Int, y: Int, width: Int, height: Int) {}
+    override fun setVisibleRegion(id: Int, clip: NativeRect?, holes: List<NativeHole>) {}
+    override fun setVisible(id: Int, visible: Boolean) {}
+    override fun focus(id: Int) {}
+    override fun focusScene() {}
+    override fun detach(id: Int) {}
+    override var events: NativeViewWindowEvents? = null
+}
+
 /**
  * A `WebView` node's settings turned into the toolkit's webview, against a stand-in for the
  * toolkit's host: what the view is made with, when it shows, what the Host hears, and how the
@@ -391,9 +405,8 @@ class WebViewNodeTest {
     @Test
     fun fr92_linux_loop_runs_the_webview_only_while_one_lives() {
         var pumps = 0
-        WebViewPlatform.hosts = object : WebViewHosts {
-            val host = FakeWebViewHost()
-            override fun host(parentHandle: Long): WebViewHost = host
+        WebViewPlatform.hosts = object : ToolkitWebViewHosts() {
+            override fun makeHost(parentHandle: Long): WebViewHost = FakeWebViewHost()
             override val profileRoot: String? = null
             override fun pump() { pumps++ }
             override fun pumpTimeoutMillis(): Int = 5
@@ -402,13 +415,13 @@ class WebViewNodeTest {
         WebViewLoop.pump()
         assertEquals(0, pumps, "no view: GTK is not touched")
 
-        val node = Node()
-        node.controller.update(WebViewSettings(url = "https://example.com/"))
+        val node = webViewNode(SlotWindow(), {}, RecordedEvents())
+        node.update(WebViewSettings(url = "https://example.com/"))
         assertEquals(5, WebViewLoop.waitMillis(16))
         WebViewLoop.pump()
         assertEquals(1, pumps)
 
-        node.controller.dispose()
+        node.dispose()
         assertEquals(16, WebViewLoop.waitMillis(16), "the last view gone: the loop waits as it did")
         WebViewLoop.pump()
         assertEquals(1, pumps)
@@ -417,47 +430,66 @@ class WebViewNodeTest {
     @Test
     fun fr92_window_host_is_made_at_the_first_node_and_not_before() {
         var made = 0
-        WebViewPlatform.hosts = object : WebViewHosts {
-            override fun host(parentHandle: Long): WebViewHost {
+        val hosts = object : ToolkitWebViewHosts() {
+            override fun makeHost(parentHandle: Long): WebViewHost {
                 made++
                 return FakeWebViewHost()
             }
             override val profileRoot: String? = null
         }
-        val window = object : NativeViewWindow {
-            override val parentHandle = 42L
-            override val parentKind = 1
-            override val scale = 1f
-            override fun attach(id: Int, handle: Long) = true
-            override fun setFrame(id: Int, x: Int, y: Int, width: Int, height: Int) {}
-            override fun setVisibleRegion(id: Int, clip: NativeRect?, holes: List<NativeHole>) {}
-            override fun setVisible(id: Int, visible: Boolean) {}
-            override fun focus(id: Int) {}
-            override fun focusScene() {}
-            override fun detach(id: Int) {}
-            override var events: NativeViewWindowEvents? = null
-        }
-        val views = WindowWebViews(window)
-        assertEquals(0, made)
-        views.host().getOrThrow()
-        views.host().getOrThrow()
+        WebViewPlatform.hosts = hosts
+        val first = webViewNode(SlotWindow(), {}, RecordedEvents())
+        val second = webViewNode(SlotWindow(), {}, RecordedEvents())
+        assertEquals(0, made, "a node that has not been composed opens nothing")
+        first.update(WebViewSettings(url = "https://example.com/"))
+        second.update(WebViewSettings(url = "https://example.com/"))
         assertEquals(1, made, "one host per window")
     }
 
     @Test
-    fun fr92_renderer_without_webviews_reports_why() {
+    fun fr92_renderer_without_web_content_reports_why_and_draws_the_fallback() {
         WebViewPlatform.hosts = null
         val events = RecordedEvents()
-        val controller = WebViewNodeController(
-            host = { WindowWebViews(null).host() },
-            attach = {},
-            events = events,
-            profileRoot = null,
-            release = true,
-            clockMillis = { 0L },
-        )
-        controller.update(WebViewSettings(url = "https://example.com/"))
+        val node = webViewNode(SlotWindow(), {}, events)
+        assertTrue(node is UnavailableWebViewNode)
+        node.update(WebViewSettings(url = "https://example.com/"))
+        node.update(WebViewSettings(url = "https://example.com/b"))
+        node.evaluate(4, "1+1")
         assertEquals(listOf("unavailable this renderer was built without web content"), events.log)
+        assertFalse(node.showing)
+        assertTrue(events.scripts.single().second.isFailure)
+    }
+
+    @Test
+    fun fr92_window_without_a_slot_reports_why() {
+        WebViewPlatform.hosts = object : ToolkitWebViewHosts() {
+            override fun makeHost(parentHandle: Long): WebViewHost = FakeWebViewHost()
+            override val profileRoot: String? = null
+        }
+        val events = RecordedEvents()
+        webViewNode(null, {}, events).update(WebViewSettings(url = "https://example.com/"))
+        assertEquals(listOf("unavailable this window has no native view slot"), events.log)
+    }
+
+    @Test
+    fun fr92_slot_handle_is_the_platforms_and_is_released_with_the_view() {
+        val released = ArrayList<Long>()
+        val host = FakeWebViewHost()
+        WebViewPlatform.hosts = object : ToolkitWebViewHosts() {
+            override fun makeHost(parentHandle: Long): WebViewHost = host
+            override val profileRoot: String? = null
+            override fun profileDirectory(profile: String?): String? = profile
+            override fun slotHandle(view: WebView): Long = 77L
+            override fun releaseSlotHandle(handle: Long) { released += handle }
+        }
+        val attached = ArrayList<Long>()
+        val node = webViewNode(SlotWindow(), { attached += it }, RecordedEvents())
+        node.update(WebViewSettings(url = "https://example.com/", profile = "main"))
+        assertEquals("main", host.configs.single().profileDirectory, "Android names its profile")
+        host.ready()
+        node.dispose()
+        assertEquals(listOf(77L, 0L), attached)
+        assertEquals(listOf(77L), released)
     }
 
     @Test

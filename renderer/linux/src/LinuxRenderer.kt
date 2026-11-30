@@ -55,8 +55,9 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     var opened: LinuxWindow? = null
     var openedMany: LinuxWindowBackend? = null
     installLinuxReducedMotion()
-    // Web content: WebKitGTK is opened at the first `WebView` node, never before.
-    dev.darkpyonix.composerust.foundation.WebViewPlatform.hosts = LinuxWebViewHosts(linuxApplicationIdentity())
+    // Web content, in a renderer built with it: WebKitGTK is opened at the first `WebView`
+    // node, never before.
+    installWebViews(linuxApplicationIdentity())
     Notifications.platform = DBusNotifications(
         open = { PosixBusConnection.open() },
         bringToFront = { opened?.raise() ?: openedMany?.raiseAny() },

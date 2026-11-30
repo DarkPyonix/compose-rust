@@ -2840,3 +2840,61 @@ fn acquire_schema_for(
         fetch,
     })
 }
+
+#[test]
+fn nfr2_the_webview_renderer_is_published_and_cached_under_its_own_name() {
+    let plain = renderer_dir::variant_target("macos-aarch64", false);
+    let webview = renderer_dir::variant_target("macos-aarch64", true);
+    assert_eq!(plain, "macos-aarch64");
+    assert_eq!(webview, "macos-aarch64-webview");
+    assert_ne!(
+        artifact_file_name(SAMPLE_VERSION, &plain),
+        artifact_file_name(SAMPLE_VERSION, &webview),
+        "the two renderers never share a download"
+    );
+}
+
+#[test]
+fn nfr2_a_renderer_says_whether_it_carries_web_content() {
+    let temp = TempDir::new("webview-features");
+    let lib_dir = static_tree(temp.path(), false);
+    assert!(
+        !renderer_dir::renderer_has_webview(&lib_dir),
+        "a renderer from before the features file has no web content"
+    );
+    std::fs::write(temp.path().join(renderer_dir::RENDERER_FEATURES_FILE), "").unwrap();
+    assert!(!renderer_dir::renderer_has_webview(&lib_dir));
+    assert!(renderer_dir::webview_mismatch_message(&lib_dir, false).is_none());
+    let message = renderer_dir::webview_mismatch_message(&lib_dir, true)
+        .expect("the feature wants web content");
+    assert!(message.contains("COMPOSE_RUST_WEBVIEW=1"), "{message}");
+
+    std::fs::write(
+        temp.path().join(renderer_dir::RENDERER_FEATURES_FILE),
+        "webview\n",
+    )
+    .unwrap();
+    assert!(renderer_dir::renderer_has_webview(&lib_dir));
+    assert!(renderer_dir::webview_mismatch_message(&lib_dir, true).is_none());
+    let message = renderer_dir::webview_mismatch_message(&lib_dir, false)
+        .expect("an application without the feature must not link a webview");
+    assert!(
+        message.contains("does not turn on the `webview` feature"),
+        "{message}"
+    );
+}
+
+#[test]
+fn nfr2_android_gradle_build_names_the_webview_only_with_the_feature() {
+    let module = "plugins {\n}\ndependencies {\n    implementation(\"a:b:1\")\n}\n";
+    let deps = &renderer_dir::ANDROID_WEBVIEW_DEPENDENCIES;
+    let with = renderer_dir::with_android_dependencies(module, deps).expect("added");
+    assert!(with.contains(&format!("implementation(\"{}\")", deps[0])));
+    assert!(
+        renderer_dir::with_android_dependencies(&with, deps).is_none(),
+        "added once"
+    );
+    let without = renderer_dir::without_android_dependencies(&with, deps).expect("removed");
+    assert_eq!(without, module);
+    assert!(renderer_dir::without_android_dependencies(module, deps).is_none());
+}
