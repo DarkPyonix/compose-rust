@@ -93,6 +93,12 @@ fun main() {
     dev.darkpyonix.composerust.runtime.platformZoomLevelStore = {
         LocalStorageZoomLevel { webZoomStorageKey(appIdentifier, currentPathname()) }
     }
+    // The Host frames, published to the page when its address asks for them, so a check that
+    // counts the page's animation frames can hold the two side by side. A page has no
+    // environment, so the query parameter stands in for the variable the desktop reads.
+    if (pageAsksForFrameReport()) {
+        dev.darkpyonix.composerust.ui.platform.HostFrameCount.onCounted = { publishHostFrames(it.toDouble()) }
+    }
     NativeViewPlatform.available = true
     val nativeViews = dev.darkpyonix.composerust.ui.platform.WebNativeViewWindow()
     MainScope().launch {
@@ -224,3 +230,12 @@ private fun saveZoomLevel(key: String, level: Int): Unit = js(
         }
     }""",
 )
+
+/** Whether the page's address carries `dxc-report-frames`. */
+private fun pageAsksForFrameReport(): Boolean =
+    js("new URLSearchParams(globalThis.location ? location.search : '').has('dxc-report-frames')")
+
+/** Puts the Host frame count where the page reads it: `globalThis.composeRustHostFrames`. */
+private fun publishHostFrames(count: Double) {
+    js("globalThis.composeRustHostFrames = count")
+}

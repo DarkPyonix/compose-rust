@@ -80,8 +80,16 @@ internal object HostFrameCount {
 
     private val perWindow = HashMap<Any, Long>()
 
+    /**
+     * Told the new count after every call, for a platform whose report is read from outside
+     * the process (the web page reads it from the page). Null, and so nothing, unless frames
+     * are being reported.
+     */
+    var onCounted: ((Long) -> Unit)? = null
+
     fun counted() {
         calls++
+        onCounted?.invoke(calls)
     }
 
     /**
