@@ -23,11 +23,13 @@ import dev.darkpyonix.composerust.foundation.TextInput
 import dev.darkpyonix.composerust.foundation.TextRun
 import dev.darkpyonix.composerust.foundation.fontFeatureSettings
 import dev.darkpyonix.composerust.foundation.resolveText
+import dev.darkpyonix.composerust.foundation.runMetricsProblem
 import dev.darkpyonix.composerust.foundation.spanFontFeatureSettings
 import dev.darkpyonix.composerust.protocol.FontRefRecords
 import dev.darkpyonix.composerust.protocol.MeasureRecords
 import dev.darkpyonix.composerust.protocol.OverflowWrap
 import dev.darkpyonix.composerust.protocol.SpanFontRecords
+import dev.darkpyonix.composerust.protocol.SpanMetricRecords
 import dev.darkpyonix.composerust.protocol.SpanRecords
 import dev.darkpyonix.composerust.protocol.TYPE_ROLE_NONE
 import dev.darkpyonix.composerust.protocol.TypeRole
@@ -40,6 +42,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.ceil
 import kotlin.math.roundToInt
+import dev.darkpyonix.composerust.ui.widthPxRoundedUp
 
 /**
  * The Renderer's half of a measure call: how big a run of text, or a node the Host already
@@ -214,12 +217,18 @@ internal class MeasureContext(
             MeasureRecords.CONSTRAINT_MAX_CONTENT -> intrinsic(resolved, minimum = false, density)
             MeasureRecords.CONSTRAINT_AT_MOST -> {
                 if (width.isNaN() || width < 0f) return Measured.MALFORMED
+                // Rounded up as a text node's width is, so the text measured here is laid out
+                // at the same pixel width it is drawn at.
                 val maxWidth = if (width.isInfinite()) {
                     Constraints.Infinity
                 } else {
-                    (width * density.density).roundToInt()
+                    density.widthPxRoundedUp(width)
                 }
-                described(layout(resolved, maxWidth, density), width = null, density)
+                val laid = layout(resolved, maxWidth, density)
+                // The width before Compose rounds it up to whole pixels: an HTML layout adds
+                // text widths up along a line, and whole pixels would add a pixel or two each.
+                val unrounded = minOf(laid.multiParagraph.intrinsics.maxIntrinsicWidth, maxWidth.toFloat())
+                described(laid, width = unrounded / density.density, density)
             }
             else -> Measured.MALFORMED
         }
@@ -457,11 +466,27 @@ internal class MeasureContext(
             if (malformed) return null
             parsed ?: emptyMap()
         }
+        // The entries of the same table the `SpanMetrics` property carries, read by the same
+        // decoder, so each run is measured at the size and spacing it is drawn with. A run
+        // index the text does not have makes the request one that cannot be answered.
+        val runMetrics = SpanMetricRecords.decode(
+            requests,
+            limit,
+            int(MeasureRecords.TEXT_SPAN_METRICS_OFFSET_AT),
+            int(MeasureRecords.TEXT_SPAN_METRICS_COUNT_AT),
+        ) { why ->
+            table.report(TableError.INVALID_SPAN_METRICS, "span metrics in measure request: $why")
+        } ?: return null
+        runMetricsProblem(runMetrics, runs.size)?.let { why ->
+            table.report(TableError.INVALID_SPAN_METRICS, "span metrics in measure request: $why")
+            return null
+        }
         return TextInput(
             text = text,
             runs = runs,
             runFonts = runFonts,
             runFontFeatures = runFontFeatures,
+            runMetrics = runMetrics,
             noRole = roleTag == TYPE_ROLE_NONE,
             role = role,
             fontSize = fontSize.takeIf { it > 0f },
