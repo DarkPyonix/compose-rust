@@ -2113,6 +2113,15 @@ class NodeTable {
                     widget == WidgetKind.Text || widget == WidgetKind.TextField ||
                         widget == WidgetKind.CodeEditor
 
+                // A line height that is a multiple of the font size, on a text and on the
+                // labels that are text: a button's, a chip's, and a field's typed text and
+                // placeholder.
+                PropertyKind.LineHeightEm ->
+                    widget == WidgetKind.Text ||
+                        widget == WidgetKind.Button ||
+                        widget == WidgetKind.Chip ||
+                        widget == WidgetKind.TextField
+
                 PropertyKind.SpanFonts,
                 PropertyKind.SpanFontFeatures,
                 PropertyKind.SpanMetrics,

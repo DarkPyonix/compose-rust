@@ -21,6 +21,7 @@ import androidx.compose.ui.text.style.TextOverflow as ComposeOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.isUnspecified
 import androidx.compose.ui.unit.sp
 import dev.darkpyonix.composerust.design.ResolvedTheme
@@ -45,6 +46,7 @@ import dev.darkpyonix.composerust.protocol.TypeRole
 import dev.darkpyonix.composerust.protocol.WordBreak
 import dev.darkpyonix.composerust.ui.floatProp
 import dev.darkpyonix.composerust.ui.letterSpacingProp
+import dev.darkpyonix.composerust.ui.lineHeightEmProp
 import dev.darkpyonix.composerust.ui.lineHeightProp
 import dev.darkpyonix.composerust.ui.intProp
 import dev.darkpyonix.composerust.ui.maxLines
@@ -102,6 +104,11 @@ internal class TextInput(
     val italic: Boolean = false,
     val letterSpacing: Float? = null,
     val lineHeight: Float? = null,
+    /**
+     * The line height as a multiple of the font size, which wins over [lineHeight] where
+     * both are there. Null is none.
+     */
+    val lineHeightEm: Float? = null,
     val maxLines: Int = Int.MAX_VALUE,
     val softWrap: Boolean = true,
     val tabSize: Int = DEFAULT_TAB_SIZE,
@@ -209,7 +216,9 @@ internal fun resolveText(
         TextStyle(
             fontSize = sized(input.fontSize ?: TextInput.NO_ROLE_FONT_SIZE),
             fontWeight = FontWeight(input.fontWeight ?: TextInput.NO_ROLE_FONT_WEIGHT),
-            lineHeight = input.lineHeight?.let(::sized) ?: TextUnit.Unspecified,
+            lineHeight = input.lineHeightEm?.em
+                ?: input.lineHeight?.let(::sized)
+                ?: TextUnit.Unspecified,
             letterSpacing = tracking?.let { sized(it.spacing(input.fontSize ?: TextInput.NO_ROLE_FONT_SIZE)) }
                 ?: input.letterSpacing?.let(::sized)
                 ?: TextUnit.Unspecified,
@@ -227,7 +236,7 @@ internal fun resolveText(
         TextStyle(
             fontSize = sized(input.fontSize ?: token.size),
             fontWeight = input.fontWeight?.let { FontWeight(it) } ?: FontWeight(token.weight),
-            lineHeight = sized(input.lineHeight ?: token.lineHeight),
+            lineHeight = input.lineHeightEm?.em ?: sized(input.lineHeight ?: token.lineHeight),
             letterSpacing = sized(input.letterSpacing ?: token.letterSpacing),
             // A font named for text that has a role is ignored: the theme decides what a
             // rung is written in, and one node cannot say otherwise.
@@ -868,6 +877,7 @@ internal fun Node.textInput(
         fontWeight = intProp(PropertyKind.FontWeight)?.toInt() ?: inheritedStyle?.fontWeight,
         letterSpacing = letterSpacingProp(),
         lineHeight = lineHeightProp(),
+        lineHeightEm = lineHeightEmProp(),
         maxLines = maxLines(),
         softWrap = (property(PropertyKind.SoftWrap) as? PropertyValue.Bool)?.value != false,
         tabSize = intProp(PropertyKind.TabSize)?.toInt() ?: TextInput.DEFAULT_TAB_SIZE,

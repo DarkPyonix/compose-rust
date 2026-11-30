@@ -22,6 +22,8 @@ use compose_rust_macros::Composable;
 /// centred when it is not given. `font_size` (sp) and `font_weight` (400, 500, 600, 700)
 /// win over the values of `type_role`, the rung of the type ladder the label is set in;
 /// each one not given keeps the design system's label style for the variant.
+/// `line_height_em` is the label's line height as a multiple of its font size, like CSS's
+/// unitless `line-height`; NaN, zero or a negative value leaves the design system's.
 /// `content_padding` is `(horizontal, vertical)` dp between the button's edge and its label:
 /// it replaces the design system's padding for this button only and still gives way when
 /// the button is too small for the label and the padding together, while
@@ -45,6 +47,7 @@ pub fn Button<'a>(
     #[default(None::<f32>)] font_size: impl Into<Option<f32>>,
     #[default(None::<u16>)] font_weight: impl Into<Option<u16>>,
     #[default(None::<::compose_rust::ui::TypeRole>)] type_role: impl Into<Option<TypeRole>>,
+    #[default(None::<f32>)] line_height_em: impl Into<Option<f32>>,
     #[default(None::<(f32, f32)>)] content_padding: impl Into<Option<(f32, f32)>>,
     #[default(None::<::compose_rust::ui::IconRole>)] icon: impl Into<Option<IconRole>>,
     #[default(true)] enabled: bool,
@@ -72,6 +75,7 @@ pub fn Button<'a>(
         font_size,
         font_weight,
         type_role,
+        line_height_em,
     );
     if let Some((horizontal, vertical)) = content_padding.into() {
         scope = scope.content_padding(horizontal, vertical);
@@ -643,6 +647,8 @@ pub fn Submenu(
 /// `on_click` runs when the chip is pressed. `icon` is the meaning of the glyph on it.
 /// `max_lines` is how many lines the label may take: a chip label is one line unless this
 /// says more. `overflow` is what happens to a label longer than its lines.
+/// `line_height_em` is the label's line height as a multiple of its font size, like CSS's
+/// unitless `line-height`; NaN, zero or a negative value leaves the design system's.
 /// `on_motion_finished` runs once when the node's size motion comes to rest.
 #[Composable(widget)]
 pub fn Chip(
@@ -654,6 +660,7 @@ pub fn Chip(
     #[default(true)] enabled: bool,
     #[default(None::<u32>)] max_lines: impl Into<Option<u32>>,
     #[default(None::<::compose_rust::ui::TextOverflow>)] overflow: impl Into<Option<TextOverflow>>,
+    #[default(None::<f32>)] line_height_em: impl Into<Option<f32>>,
     #[default(None::<fn(::compose_rust::MotionFinished)>)] on_motion_finished: Option<
         impl FnMut(MotionFinished) + 'static,
     >,
@@ -663,7 +670,7 @@ pub fn Chip(
         .modifier(modifier)
         .selected(selected)
         .enabled(enabled);
-    set!(scope; icon, max_lines, overflow);
+    set!(scope; icon, max_lines, overflow, line_height_em);
     set_some!(scope; on_motion_finished);
     drop(scope);
 }

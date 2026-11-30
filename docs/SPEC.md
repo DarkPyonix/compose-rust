@@ -3363,7 +3363,7 @@ TextField!(value, on_change, label = || Text("이름"), single_line = true);    
 
 ### FR-40 HTML 텍스트 속성 (`Agreed`, 진행 중, 이슈 #106)
 
-> **현황(2026-10-25).** develop에 있습니다. PR-2.1과 함께 PR #110(`feat/measure-call`)으로 병합되었습니다. 그 경로에서 나온 후속 문제는 #90, #91입니다. 속성 태그는 FR-40의 텍스트 속성이 110-116(`Font`=110, `WordBreak`=111, `OverflowWrap`=112, `TabSize`=113, `AbsoluteSize`=114, `SoftWrap`=115, `SpanFonts`=116)을 쓰고, 100-109는 `CodeEditor`(FR-38)가 가집니다. `SpanMetrics`는 속성 태그 218, `MeasureText` 요청 레코드는 96바이트(`span_metrics_offset@88`, `span_metrics_count@92`)를 씁니다(이슈 #930).
+> **현황(2026-10-25).** develop에 있습니다. PR-2.1과 함께 PR #110(`feat/measure-call`)으로 병합되었습니다. 그 경로에서 나온 후속 문제는 #90, #91입니다. 속성 태그는 FR-40의 텍스트 속성이 110-116(`Font`=110, `WordBreak`=111, `OverflowWrap`=112, `TabSize`=113, `AbsoluteSize`=114, `SoftWrap`=115, `SpanFonts`=116)을 쓰고, 100-109는 `CodeEditor`(FR-38)가 가집니다. `SpanMetrics`는 속성 태그 218, `MeasureText` 요청 레코드는 96바이트(`span_metrics_offset@88`, `span_metrics_count@92`)를 씁니다(이슈 #930). `LineHeightEm`은 속성 태그 231이고, 그 칸을 더해 `MeasureText` 요청 레코드는 100바이트(`line_height_em@96`)입니다(이슈 #1139).
 
 CSS가 크기와 글꼴을 정하는 텍스트(HTML 경로)를 그리고 재는 데 필요한 속성입니다. 측정 호출(PR-2.1)의 값이 그려진 값과 같으려면, 그리기도 같은 칸을 같은 뜻으로 받아야 합니다. 노드 단위 글꼴은 역할이 없는 텍스트에만 엽니다(INTENT D20, 2026-10-03 소유자 결정).
 
@@ -3390,6 +3390,15 @@ CSS가 크기와 글꼴을 정하는 텍스트(HTML 경로)를 그리고 재는 
   - 구간 번호가 범위 밖이거나, 한 구간 안에서 항목이 중복되거나, 표가 버퍼 밖을 가리키면 `ProtocolError`(NFR-7)이고, 측정은 그 레코드를 `Malformed`로 돌립니다.
   - 측정과 그리기는 구간 스타일을 만드는 같은 함수(`fontSize = metrics?.fontSize ?: role...`, `letterSpacing = metrics?.letterSpacing`)를 씁니다. 그러므로 `absolute_size`, `zoom`, 글꼴 배율 규칙이 노드 크기와 똑같이 구간에도 적용됩니다.
   - 덧붙이기만 합니다. 새 속성 종류이고 스키마 해시가 바뀝니다.
+10. 글자 크기의 배수로 쓰는 행간(이슈 #1139, [leader, provisional] (darkpyonix leader, 2026-11-30), Ember D59). CSS의 단위 없는 `line-height: 1.25`처럼, 행간을 sp가 아니라 그 텍스트 글자 크기의 몇 배로 정합니다. 레이블을 글자 크기의 1.2배, 1.25배로 짜는 화면은 지금 글자 크기를 바꿀 때마다 sp 행간을 다시 계산해 보내야 하고, `Button`, `Chip`, `TextField`의 레이블에는 그 sp 행간조차 없습니다.
+  - 속성 `LineHeightEm`, 속성 태그 231, 값은 `f32`(배수, 단위 없음)입니다. `Text`, `Button`(레이블), `Chip`(레이블), `TextField`(입력한 글자와 placeholder)가 받습니다. 오늘 텍스트 모양 속성을 받지 않는 위젯(`NavigationItem`, `Tabs`, 메뉴 항목)은 받지 않습니다. 메뉴 항목은 `Button`이지만 Rust API가 글자 모양 인자를 열지 않습니다.
+  - 줄 하나의 높이는 배수 × 그 노드의 글자 크기입니다. 글자 크기는 그리기와 같은 규칙으로 정해진 값입니다: `font_size` 재정의, 없으면 역할의 크기, 역할이 없으면 14. Renderer는 Compose의 `TextStyle.lineHeight = x.em`으로 그립니다. 구간마다 크기가 다른 텍스트(9번)에서도 기준은 노드의 글자 크기이고, Compose 문단 스타일의 `em`과 같은 뜻입니다. 줄 상자(첫 줄과 마지막 줄을 자르는지)는 같은 노드에 sp 행간을 준 경우와 같습니다.
+  - **`LineHeightEm`이 `LineHeight`(sp)보다 이깁니다.** 둘 다 오면 `LineHeightEm`을 쓰고 `LineHeight`는 무시합니다. 와이어는 둘 중 어느 것이 나중에 정해졌는지 알려 주지 않으므로 순서 대신 고정된 우선순위를 둡니다. 배수가 이기는 쪽인 것은, 배수는 글자 크기가 바뀌어도 맞는 값으로 남고 sp는 그렇지 않기 때문입니다. `LineHeightEm`이 지워지면 `LineHeight`, 그것도 없으면 역할의 행간으로 돌아갑니다.
+  - 유한하고 0보다 큰 값만 배수입니다. NaN, 0, 음수, 무한대는 지정하지 않은 것과 같고 `ProtocolError`가 아닙니다. `LineHeight`가 0과 NaN을 "지정 없음"으로 읽는 것과 같은 규칙입니다. Rust API는 그런 값을 받으면 속성을 보내지 않습니다.
+  - 측정(PR-2.1)의 `MeasureText` 요청 레코드가 같은 칸 `line_height_em: f32`를 96에 싣고, 레코드는 96바이트에서 **100바이트**가 됩니다. 뜻과 우선순위는 그리기와 같고(NaN 또는 0 이하이면 지정 없음), 측정과 그리기는 같은 해석 함수로 줄 높이를 정합니다. 그래서 측정한 높이와 그린 높이가 같습니다. 기존 칸의 위치는 바뀌지 않습니다.
+  - `absolute_size`와 `zoom`은 글자 크기에 적용되고, 행간은 그 글자 크기의 배수이므로 따로 적용하지 않습니다.
+  - Rust API: `Text`, `Button`, `Chip`, `TextField`의 함수형에 `line_height_em: impl Into<Option<f32>>`(기본 `None`)를 두고, 빌더에 `line_height_em(f32)`를 둡니다. 지정하지 않은 위젯은 지금과 같은 레코드를 보냅니다.
+  - 덧붙이기만 합니다. 새 속성 종류이고 요청 레코드가 커지므로 스키마 해시가 바뀝니다.
 
 수용 기준:
 1. 같은 HTML 텍스트를 측정한 값과 그린 값이 비트 단위로 같습니다(PR-2.1 기준 1). 아래 각 경우를 모두 확인합니다.
@@ -3405,6 +3414,11 @@ CSS가 크기와 글꼴을 정하는 텍스트(HTML 경로)를 그리고 재는 
 7. `SpanMetrics`가 오고 가고(곁 표 인코딩과 디코딩, 프로토콜 벡터), 범위 밖 구간 번호는 `ProtocolError`입니다(fr40_span_metrics_round_trip, fr40_span_metrics_out_of_range_is_protocol_error).
 8. 본문 14와 구간 28, 구간 자간 2dp가 섞인 문단, 한국어 줄바꿈, `absolute_size`, `zoom` 1.5에서 측정한 너비, 높이, 첫 기준선, 줄 수, 마지막 줄 폭이 그린 값과 비트 단위로 같습니다(pr2_measured_text_matches_the_drawn_text의 확장). 구간의 크기는 더 크게 그려지고 구간의 자간은 구간을 넓히며, 역할을 가진 텍스트에서는 무시됩니다(fr40_span_font_size_draws_larger, fr40_span_letter_spacing_widens_the_run, fr40_span_metrics_ignored_when_text_has_a_role).
 9. 그릴 때 `line_height = NaN`은 역할이 없는 텍스트에서 폰트 자체의 행간(normal)으로 그려지고, 측정한 값과 그린 값이 비트 단위로 같습니다(`fr40_normal_line_height_matches_the_drawn_text`). Rust 호스트에서 `line_height(f32::NAN)`은 NaN으로 전달되며 매 프레임 재전송되지 않습니다(`fr40_normal_line_height_does_not_reemit_every_frame`).
+10. `LineHeightEm`이 속성 태그 231의 `Float`로 인코딩되고 왕복하며, 이름 `line_height_em`으로 찾아지고 스키마 서술의 속성 목록 끝에 있습니다(`fr15_line_height_em_round_trips`).
+11. `Text`, `Button`, `Chip`, `TextField`의 `line_height_em = 1.25`가 그 노드에 `LineHeightEm=Float(1.25)` 하나를 보내고, NaN, 0, 음수는 아무것도 보내지 않으며, 지정하지 않은 위젯의 레코드는 그대로입니다(`fr15_text_takes_line_height_em`, `fr15_button_label_takes_line_height_em`, `fr15_chip_label_takes_line_height_em`, `fr15_text_field_takes_line_height_em`, `fr15_line_height_em_unset_values_send_nothing`).
+12. 20sp 텍스트에 `LineHeightEm` 1.25를 주면 줄 간격(한 줄의 기준선에서 다음 줄의 기준선까지)이 25dp로 그려지고, 같은 모양을 측정한 너비, 높이, 첫 기준선, 줄 수가 그린 값과 비트 단위로 같습니다. 역할이 있는 텍스트와 역할이 없는 텍스트 둘 다 확인하고, 줄 상자를 자르지 않는 역할 없는 텍스트는 한 줄이 25dp, 두 줄이 50dp입니다(`fr40_line_height_em_measures_as_drawn`). Rust의 측정 요청이 그 배수를 96에 싣고, 테스트용 측정기가 그 줄 높이로 답합니다(`fr40_line_height_em_travels_in_the_measure_request`).
+13. `LineHeight` 40sp와 `LineHeightEm` 1.25를 함께 준 20sp 텍스트는 줄 간격이 25dp이고, `LineHeightEm`이 NaN, 0, 음수이면 40dp입니다. 측정도 같습니다(`fr40_line_height_em_wins_over_line_height`).
+14. 20sp 레이블에 `LineHeightEm` 1.25를 준 `Button`, `Chip`, `TextField`의 레이블이 줄 간격 25dp로 그려지고, 같은 레이블에 `LineHeight` 25sp를 준 것과 같은 높이입니다(`fr15_button_label_line_height_em_draws_25dp`, `fr15_chip_label_line_height_em_draws_25dp`, `fr15_text_field_line_height_em_draws_25dp`).
 
 - HTML 화면의 접근성 배율(시스템 글꼴 배율을 `absolute_size` 텍스트에 어떻게 반영할지)은 아직 정하지 않았습니다. 검토 문서를 만들어 소유자가 정합니다. `absolute_size` 칸 자체는 어느 결정에서도 필요합니다.
 ### FR-41 Transform과 렌더러가 재생하는 애니메이션 (`Agreed`, 진행 중, 이슈 #105, PR #83)
@@ -5876,6 +5890,7 @@ compose_rust_host_dispatch_event: click 1
     - `italic: u8`
     - `letter_spacing: f32` (NaN이면 역할의 값)
     - `line_height: f32` (NaN이면 normal)
+    - `line_height_em: f32` (NaN 또는 0 이하이면 지정 없음). 글자 크기의 배수인 행간이고, 있으면 `line_height`보다 이깁니다(FR-40 10번, 이슈 #1139). 레코드 끝 96에 놓여 레코드가 **100바이트**가 됩니다.
     - `max_lines: u32` (0이면 제한 없음)
     - `wrap: u8` (0은 줄을 바꾸지 않음. CSS `nowrap`, `pre`)
     - `tab_size: u8` (CSS `tab-size`, 기본 8). 탭은 다음 탭 위치까지 차지합니다.
@@ -5952,7 +5967,8 @@ compose_rust_host_dispatch_event: click 1
    - 그 절대 시간을 플랫폼별로 기록합니다.
    - (`benches/measure_sidebar`, 수치는 이 항목 아래에 기록)
 8. 다섯 플랫폼(macOS, Linux, Windows, iOS, Android)과 Web에서 기준 1의 라틴 경우가 통과합니다. CI 스모크로 확인합니다.
-9. `MeasureText` 요청 레코드가 96바이트이고 `span_metrics`의 offset과 길이가 88과 92에 고정됩니다(pr2_measure_record_carries_span_metrics).
+9. `MeasureText` 요청 레코드에서 `span_metrics`의 offset과 길이가 88과 92에 고정됩니다(pr2_measure_record_carries_span_metrics). 레코드가 96바이트였던 것은 이슈 #1139 전까지입니다.
+10. `MeasureText` 요청 레코드가 100바이트이고 `line_height_em`이 96에 고정됩니다(pr2_measure_record_carries_line_height_em).
 
 ### PR-3 스레드 규칙 (`Done`)
 - VirtualDom, 사용자 컴포넌트, 모든 `compose_rust_host_*` 호출은 Renderer UI 스레드에서만 실행합니다. 그래서 락이 필요 없습니다.

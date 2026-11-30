@@ -388,12 +388,12 @@ fn fr40_span_metrics_write_one_property_only_when_set() {
     );
 }
 
-/// The request record is 96 bytes, with where the runs' metrics start at 88 and how many
+/// The request record is 100 bytes, with where the runs' metrics start at 88 and how many
 /// there are at 92. The entries travel without the count the property's blob opens with,
 /// and a text whose runs set nothing sends a count of zero.
 #[test]
 fn pr2_measure_record_carries_span_metrics() {
-    assert_eq!(MEASURE_RECORD_LEN, 96);
+    assert_eq!(MEASURE_RECORD_LEN, 100);
     assert_eq!(TEXT_SPAN_METRICS_OFFSET_AT, 88);
     assert_eq!(TEXT_SPAN_METRICS_COUNT_AT, 92);
     const { assert!(TEXT_SPAN_FEATURES_LENGTH_AT + 4 <= TEXT_SPAN_METRICS_OFFSET_AT) };
