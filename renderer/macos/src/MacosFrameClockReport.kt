@@ -40,21 +40,22 @@ import platform.posix.getenv
  * draws. The link follows the window when it moves to another display.
  *
  * Off unless `DXC_REPORT_FRAMES` is set. Each line reads
- * `compose-rust: frame clock window=<n> host_frames=<H> display_ticks=<D> millis=<t>`, all
- * counted from when the report started, and a check takes the difference between two lines
- * to leave the start out.
+ * `compose-rust: frame clock window=<n> host_frames=<H> display_ticks=<D> millis=<t>`. The
+ * ticks and the time count from when the report started and the Host frames from the start of
+ * the process, so a check takes the difference between two lines, which leaves the start out.
+ * With several windows the Host frames are the ones made for this window's own frames.
  */
 @OptIn(ExperimentalForeignApi::class)
 internal class MacosFrameClockReport private constructor(
     private val index: Int,
     private val window: NSWindow,
+    private val frameKey: () -> Any?,
 ) {
     private val ticks = AtomicLong(0L)
     private val self = StableRef.create(this)
     private var link: CVDisplayLinkRef? = null
     private var display: UInt = 0u
     private val startedMillis = nowMillis()
-    private val startedHostFrames = HostFrameCount.calls
 
     private fun start() {
         val id = displayOf(window) ?: MAIN_DISPLAY
@@ -82,7 +83,7 @@ internal class MacosFrameClockReport private constructor(
         }
         System.err.println(
             "compose-rust: frame clock window=$index" +
-                " host_frames=${HostFrameCount.calls - startedHostFrames}" +
+                " host_frames=${HostFrameCount.callsFor(frameKey())}" +
                 " display_ticks=${ticks.value}" +
                 " millis=${nowMillis() - startedMillis}",
         )
@@ -96,11 +97,17 @@ internal class MacosFrameClockReport private constructor(
 
         private var opened = 0
 
-        /** Starts counting for [window] when frames are being reported; does nothing otherwise. */
-        fun startFor(window: NSWindow) {
+        /**
+         * Starts counting for [window] when frames are being reported; does nothing otherwise.
+         *
+         * [frameKey] names the window the shared driver counts this window's Host frames
+         * under, when there are several windows; null, the default, counts every Host frame,
+         * which is right for the one window of a single-window application.
+         */
+        fun startFor(window: NSWindow, frameKey: () -> Any? = { null }) {
             if (!enabled) return
             opened += 1
-            MacosFrameClockReport(opened, window).start()
+            MacosFrameClockReport(opened, window, frameKey).start()
         }
 
         private val onTick = staticCFunction {

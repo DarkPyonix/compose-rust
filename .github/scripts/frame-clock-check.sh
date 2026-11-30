@@ -5,7 +5,9 @@
 # 0.95 * D <= H <= D, over at least two seconds.
 #
 # The renderer writes `compose-rust: frame clock window=<n> host_frames=<H> display_ticks=<D>
-# millis=<t>` once a second per window, each counted from when that window opened. The first
+# millis=<t>` once a second per window, each counted from when that window opened. H is the
+# Host frames made for that window's own frames, so with several windows each is judged on
+# its own. The first
 # second is left out (the window is still starting), and what is judged is the difference
 # between the line after it and the last line.
 #

@@ -66,7 +66,8 @@ internal val LocalFrameRequests = staticCompositionLocalOf { FrameRequests.globa
 internal const val STOPPED_CLOCK_MILLIS = 250L
 
 /**
- * How many times [serveFrameRequests] has called the Host, over the whole process.
+ * How many times [serveFrameRequests] has called the Host, over the whole process, and in a
+ * process with several windows, for which window's frame.
  *
  * Read by a platform's frame report to compare against how often the window's display clock
  * ticked: a window should give the Host no more frames than its display shows. It only counts.
@@ -77,9 +78,22 @@ internal object HostFrameCount {
     var calls: Long = 0L
         private set
 
+    private val perWindow = HashMap<Any, Long>()
+
     fun counted() {
         calls++
     }
+
+    /**
+     * Counts a call made for the frame of [window], when several windows share one driver
+     * and each makes its own frames. Every key is a window that is still the one it counted.
+     */
+    fun countedFor(window: Any) {
+        perWindow[window] = (perWindow[window] ?: 0L) + 1
+    }
+
+    /** The calls made for [window]'s frames, or the process's when [window] is null. */
+    fun callsFor(window: Any?): Long = if (window == null) calls else perWindow[window] ?: 0L
 }
 
 /**
