@@ -411,7 +411,8 @@ async function fr68_web_checkbox_sets_aria_checked_for_each_state() {
 
 /**
  * Counts the page's animation frames against the Host frames on the page named by
- * FRAME_CLOCK_SAMPLE, which must animate without end, and writes the lines
+ * FRAME_CLOCK_SAMPLE, on its Frame clock screen (owner-checks has one, which animates without
+ * end), and writes the lines
  * `.github/scripts/frame-clock-check.sh --log` judges to FRAME_CLOCK_LOG. The page is opened
  * with `?dxc-report-frames`, which has the renderer publish its Host frame count as
  * `globalThis.composeRustHostFrames`; the animation frames are counted by a
@@ -430,6 +431,12 @@ async function nfr9_one_frame_clock_per_window_web_host_frames_equal_animation_f
         await page.goto(`${base}/${sample}/?dxc-report-frames`, { waitUntil: 'load', timeout: DRAW_TIMEOUT_MS });
         const { drawn, last } = await waitForDraw(page, problems, started);
         if (!drawn) problems.push(`no first screen: ${last}`);
+        // The sample's screen that animates without end, reached the way the checkbox check
+        // reaches its screen: through the button's accessibility overlay.
+        await page
+            .locator('[role="button"][aria-label="Frame clock"]')
+            .dispatchEvent('click', undefined, { timeout: DRAW_TIMEOUT_MS });
+        await page.waitForTimeout(1000);
         await page.evaluate(() => {
             globalThis.dxcAnimationFrames = 0;
             globalThis.dxcFramesStarted = performance.now();

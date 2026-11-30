@@ -992,6 +992,36 @@ jobs:
           PLAYWRIGHT_DIR="$RUNNER_TEMP/playwright" \
             node .github/scripts/check-sample-pages.mjs pages "${samples[@]}"
 
+      - name: The page gives the Host no more frames than it gets animation frames
+        # owner-checks' Frame clock screen animates without end. The page counts its
+        # requestAnimationFrame callbacks against the Host frames the renderer publishes, and
+        # the check fails when the Host is called more often, or under 95% as often. Last of
+        # the job, so a failure here leaves the checks above with their result.
+        run: |
+          set -euo pipefail
+          if [[ ! -d pages/owner-checks ]]; then
+            echo "owner-checks was not built in this run, so the frame clock has no page to open"
+            exit 0
+          fi
+          out="$RUNNER_TEMP/frame-clock"
+          mkdir -p "$out"
+          log="$out/nfr9_one_frame_clock_per_window_web_host_frames_equal_animation_frames.log"
+          PLAYWRIGHT_DIR="$RUNNER_TEMP/playwright" FRAME_CLOCK_SAMPLE=owner-checks FRAME_CLOCK_LOG="$log" \
+            node .github/scripts/check-sample-pages.mjs pages owner-checks
+          echo "### Web frame clock" >> "$GITHUB_STEP_SUMMARY"
+          ./.github/scripts/frame-clock-check.sh --log "$log" 1 \
+            nfr9_one_frame_clock_per_window_web_host_frames_equal_animation_frames 2>&1 \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the frame clock log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frame-clock-web
+          path: ${{ runner.temp }}/frame-clock/
+          if-no-files-found: ignore
+          retention-days: 7
+
   release:
     name: Attach the samples to the GitHub release
     needs: [build, android, ios, web]
