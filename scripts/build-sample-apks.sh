@@ -77,7 +77,13 @@ for manifest in samples/*/Cargo.toml; do
     [[ -f "samples/$sample/src/main.rs" ]] || continue
     echo "== $sample"
 
-    if ! dx build --package "sample-$sample" --platform android --target "$rust_target" \
+    # dx runs the generated project's Gradle build, which resolves the Android and Kotlin
+    # Gradle plugins from Maven Central and Google. Through retry-resolution.sh, a build that
+    # failed on a download Central refused (429) or dropped is run again; a sample that does
+    # not compile is not.
+    if ! DXC_RETRY_LOG="$repo_root/target/sample-apks-logs/$sample.log" \
+        "$repo_root/renderer/scripts/retry-resolution.sh" \
+        dx build --package "sample-$sample" --platform android --target "$rust_target" \
         ${profile:+$profile}; then
         skipped+=("$sample")
         continue
