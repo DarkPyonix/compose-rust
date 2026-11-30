@@ -1,6 +1,8 @@
 package dev.darkpyonix.composerust.ui.platform
 
 import android.app.Activity
+import android.content.Intent
+import android.system.Os
 import android.util.Log
 import android.view.Choreographer
 
@@ -20,13 +22,26 @@ import android.view.Choreographer
  * Each line is logged under the tag `compose-rust` in the format `frameClockLine` makes, so
  * `.github/scripts/frame-clock-check.sh --log` reads it from `adb logcat` as it is.
  */
-internal object AndroidFrameClockReport {
+object AndroidFrameClockReport {
     const val EXTRA = "DXC_REPORT_FRAMES"
+
+    /** The extra that asks the application to open on an animation that never ends. */
+    const val ANIMATE_EXTRA = "DXC_FRAME_CLOCK"
+
+    /**
+     * Passes [ANIMATE_EXTRA] on to the Host as the environment variable of the same name,
+     * which an application reads to open on its frame clock screen. Called by the Activity
+     * before the Host starts, because an application's process has no environment a launch
+     * can set otherwise.
+     */
+    fun prepare(intent: Intent?) {
+        if (intent?.getBooleanExtra(ANIMATE_EXTRA, false) == true) Os.setenv(ANIMATE_EXTRA, "1", true)
+    }
 
     private var started = false
 
     /** Starts counting for [activity]'s display when its intent asks; does nothing otherwise. */
-    fun startIfAsked(activity: Activity) {
+    internal fun startIfAsked(activity: Activity) {
         if (started || !activity.intent.getBooleanExtra(EXTRA, false)) return
         started = true
         @Suppress("DEPRECATION")

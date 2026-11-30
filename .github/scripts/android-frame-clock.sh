@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Runs an installed Android application that animates without end on the connected device or
+# Runs an installed Android application, opened on its animation that never ends
+# (the boolean extra DXC_FRAME_CLOCK, which the owner-checks sample answers), on the connected device or
 # emulator, with the renderer reporting its Host frames against Choreographer's vsync ticks,
 # and judges the two with frame-clock-check.sh: 0.95 * D <= H <= D.
 #
@@ -23,7 +24,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 mkdir -p "$out"
 log="$out/$name.log"
 adb logcat -c
-adb shell am start -S -W --ez DXC_REPORT_FRAMES true -n "$component" > /dev/null
+adb shell am start -S -W --ez DXC_REPORT_FRAMES true --ez DXC_FRAME_CLOCK true -n "$component" > /dev/null
 sleep "$seconds"
 adb logcat -d -s compose-rust:I > "$log"
 adb shell am force-stop "${component%%/*}"
