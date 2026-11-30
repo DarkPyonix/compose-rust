@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### A line height that is a multiple of the font size
+
+`Text`, `TextField`, `Button` and `Chip` take `line_height_em`, the line height as a multiple of the font size, like CSS's unitless `line-height`: a 20 sp label at `line_height_em = 1.25` has 25 sp lines, and keeps the proportion when its size changes. The builders take `line_height_em(f32)` too. Where both are given it wins over `line_height` in sp, because the wire cannot say which was set later; NaN, zero, a negative value or an infinity is no multiple and sends nothing. Measuring takes it as drawing does, so measured text is the drawn height.
+
+On the wire it is the property `LineHeightEm` (tag 231, a float), and the `MeasureText` request record grows from 96 to 100 bytes, with the multiple at 96. The schema hash changes (FR-40, [#1139](https://github.com/DarkPyonix/compose-rust/issues/1139)).
+
 ### A hover highlight colour for code
 
 `ColorRole::HoverHighlight` (role 46) is the background of the range the pointer rests on in a code editor. It is the one translucent role: every design system gives it a colour the text and the selection show through, taken from Code-OSS's `editor.hoverHighlightBackground` for Fluent and from each system's accent at the same strength elsewhere (15% light, 25% dark). A `RangeBackground` decoration takes it as well as the diff roles, and the renderer draws it as it is rather than as a wash. Token tables now have 46 rows, and the schema hash moves (FR-13.1-3, FR-38, [#1090](https://github.com/DarkPyonix/compose-rust/issues/1090)).

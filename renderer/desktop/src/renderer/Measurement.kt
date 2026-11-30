@@ -34,6 +34,7 @@ import dev.darkpyonix.composerust.protocol.SpanRecords
 import dev.darkpyonix.composerust.protocol.TYPE_ROLE_NONE
 import dev.darkpyonix.composerust.protocol.TypeRole
 import dev.darkpyonix.composerust.protocol.WordBreak
+import dev.darkpyonix.composerust.ui.lineHeightEm
 import dev.darkpyonix.composerust.ui.node.NodeTable
 import dev.darkpyonix.composerust.ui.node.RenderNode
 import dev.darkpyonix.composerust.ui.node.TableError
@@ -487,6 +488,7 @@ internal class MeasureContext(
             italic = byte(MeasureRecords.TEXT_ITALIC_AT) != 0,
             letterSpacing = letterSpacing.takeUnless { it.isNaN() },
             lineHeight = lineHeight.takeUnless { it.isNaN() },
+            lineHeightEm = lineHeightEm(real(MeasureRecords.TEXT_LINE_HEIGHT_EM_AT)),
             maxLines = if (maxLines <= 0) Int.MAX_VALUE else maxLines,
             softWrap = byte(MeasureRecords.TEXT_WRAP_AT) != 0,
             tabSize = if (tabSize == 0) TextInput.DEFAULT_TAB_SIZE else tabSize,

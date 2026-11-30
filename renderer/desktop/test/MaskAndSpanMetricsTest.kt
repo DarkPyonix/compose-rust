@@ -559,7 +559,7 @@ class MaskAndSpanMetricsTest {
 
     @Test
     fun pr2_measure_record_carries_span_metrics() {
-        assertEquals(96, MeasureRecords.RECORD_LENGTH)
+        assertEquals(100, MeasureRecords.RECORD_LENGTH)
         assertEquals(88, MeasureRecords.TEXT_SPAN_METRICS_OFFSET_AT)
         assertEquals(92, MeasureRecords.TEXT_SPAN_METRICS_COUNT_AT)
         assertEquals(16, SpanMetricRecords.ENTRY_LENGTH)

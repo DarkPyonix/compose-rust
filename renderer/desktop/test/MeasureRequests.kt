@@ -39,6 +39,7 @@ internal class MeasureRequests {
         val fontFeatures: ByteArray,
         val spanFeatures: ByteArray,
         val spanMetrics: ByteArray,
+        val lineHeightEm: Float,
     ) : Request
 
     private class Node(
@@ -79,11 +80,13 @@ internal class MeasureRequests {
         spanFeatures: ByteArray = ByteArray(0),
         /** The 16-byte `SpanMetrics` entries, without the count the property's blob opens with. */
         spanMetrics: ByteArray = ByteArray(0),
+        /** The line height as a multiple of the font size. NaN, zero or less is none. */
+        lineHeightEm: Float = Float.NaN,
     ): MeasureRequests {
         requests += Text(
             text, role, fontSize, fontWeight, italic, wrap, letterSpacing, lineHeight, maxLines,
             tabSize, wordBreak, overflowWrap, absoluteSize, constraint, width, spans, spanFonts, fonts,
-            zoom, fontFeatures, spanFeatures, spanMetrics,
+            zoom, fontFeatures, spanFeatures, spanMetrics, lineHeightEm,
         )
         return this
     }
@@ -161,6 +164,7 @@ internal class MeasureRequests {
                         at + MeasureRecords.TEXT_SPAN_METRICS_COUNT_AT,
                         request.spanMetrics.size / SpanMetricRecords.ENTRY_LENGTH,
                     )
+                    records.putFloat(at + MeasureRecords.TEXT_LINE_HEIGHT_EM_AT, request.lineHeightEm)
                 }
             }
         }

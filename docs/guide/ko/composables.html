@@ -288,6 +288,15 @@
         </tbody>
       </table>
     </div>
+    <p>
+      단은 행간도 정합니다. 직접 정할 때 <code>line_height</code>는 sp이고,
+      <code>line_height_em</code>은 CSS의 단위 없는 <code>line-height</code>처럼 글자 크기의
+      배수입니다. <code>Text!("Total", font_size = 20.0, line_height_em = 1.25)</code>의 한 줄은
+      25sp이고, 크기가 바뀌어도 그 비율을 지킵니다. <code>Text</code>, <code>TextField</code>,
+      <code>Button</code>과 <code>Chip</code>의 레이블이 받습니다. 둘 다 주면
+      <code>line_height_em</code>이 이기고, NaN, 0, 음수인 배수는 주지 않은 것과 같습니다.
+      레이아웃을 위해 잰 텍스트도 같은 높이로 잽니다.
+    </p>
 
     <h3 id="shaperole">ShapeRole, SpaceRole, MotionRole</h3>
     <p>

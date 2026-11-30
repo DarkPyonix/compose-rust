@@ -292,6 +292,15 @@
         </tbody>
       </table>
     </div>
+    <p>
+      A rung sets the line height too. To set it yourself, <code>line_height</code> is in sp,
+      and <code>line_height_em</code> is a multiple of the font size, like CSS's unitless
+      <code>line-height</code>: <code>Text!("Total", font_size = 20.0, line_height_em = 1.25)</code>
+      has 25 sp lines, and keeps that proportion when the size changes. <code>Text</code>,
+      <code>TextField</code> and the labels of <code>Button</code> and <code>Chip</code> take it.
+      Where both are given, <code>line_height_em</code> wins, and a multiple that is NaN, zero or
+      negative is the same as none. Text measured for a layout is measured at the same height.
+    </p>
 
     <h3 id="shaperole">ShapeRole, SpaceRole and MotionRole</h3>
     <p>
