@@ -136,6 +136,9 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
     // The window is a real one with the desktop behind it, so a design that draws glass
     // can let that show through.
     installNativeWindowHooks(backdropSupported = true)
+    // Whether a Host's platform view can be placed is settled before the Host starts: its
+    // first batch, which the window is made from, may already attach one.
+    dev.darkpyonix.composerust.foundation.NativeViewPlatform.available = APPKIT_WINDOW_HAS_SLOTS
     // The Host is started before there is a window, because what the window should look
     // like is in its first batch and a window cannot be told afterwards. Started on this
     // thread, which is the one every later call to it is made from: the boundary is a
@@ -183,6 +186,16 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
     val idleSoak = System.getenv("DXC_IDLE_SOAK_SECONDS")?.toIntOrNull()?.takeIf { it > 0 }?.let {
         IdleSoakReport(window, context, it)
     }
+    // The window's platform view slot. The window layer places, clips, orders and focuses;
+    // this passes the renderer's calls on and the window's focus and scale back.
+    val nativeViews = PlatformNativeViewWindow(
+        slots = { window.nativeViews },
+        parentKind = dev.darkpyonix.composerust.protocol.NativeViewWire.PARENT_APPKIT,
+        measuredScale = { window.measure().scale },
+    )
+    // The window that opened answers for itself from here on: one without a slot refuses
+    // every later view as unsupported.
+    dev.darkpyonix.composerust.foundation.NativeViewPlatform.available = nativeViews.hasSlots
     val measured = window.measure()
     WindowStartReport.windowOpened(measured.width, measured.height, measured.scale)
 
@@ -243,6 +256,7 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
         }
         androidx.compose.runtime.CompositionLocalProvider(
             androidx.compose.foundation.LocalContextMenuRepresentation provides menu,
+            dev.darkpyonix.composerust.foundation.LocalNativeViewWindow provides nativeViews,
         ) {
             NativeWindowContent(
                 host,
@@ -307,6 +321,8 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
             scene.density = change.density
             size = change.size
             scene.size = size
+            // A move to a screen of another scale: the Host is told it with the parent handle.
+            nativeViews.scaleChanged(backingScale.scale)
             return true
         }
         if (followScale()) heard = true
@@ -346,6 +362,7 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
                 LatencyTrace.mark("window heard ${event.kind}")
             }
             scene.receive(event)
+            nativeViews.receive(event)
             textInput.receive(event, macos = true)
             heard = true
         }
