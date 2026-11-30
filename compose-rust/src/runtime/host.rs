@@ -511,6 +511,23 @@ fn deliver(callback: &EventCallback, payload: &EventPayload<'_>) -> Result<i64, 
             (*handler.borrow_mut())(event.clone());
             return Ok(i64::from(event.consumed()));
         }
+        (EventCallback::Paste(handler), EventPayload::PasteRequested { status, len, text }) => {
+            let event = match *status {
+                crate::clipboard::read_status::TEXT => crate::PasteRequest::new(text),
+                crate::clipboard::read_status::TOO_LONG => {
+                    crate::PasteRequest::too_long(*len as usize)
+                }
+                // A paste is asked about only when there is text, so any other word is a
+                // newer or a broken Renderer, and a guess could insert what nobody saw.
+                other => {
+                    return Err(ProtocolError::InvalidValueKind(
+                        other.min(u32::from(u16::MAX)) as u16,
+                    ));
+                }
+            };
+            (*handler.borrow_mut())(event.clone());
+            return Ok(i64::from(event.consumed()));
+        }
         (EventCallback::Window(handler), payload) => {
             let Some(event) = crate::windows::WindowEvent::from_payload(payload) else {
                 return Err(ProtocolError::InvalidValueKind(0));

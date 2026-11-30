@@ -5173,6 +5173,26 @@ pub enum FileError { NotFound, PermissionDenied, ReadOnly, NotAFolder, IsAFolder
 2. 클립보드가 비었거나 글자가 아니면 "없음"이 옵니다(fr78_empty_clipboard_reads_none).
 3. 클립보드가 없는 환경에서도 이벤트가 한 번 오고("없음") 프로세스가 계속 돕니다(fr78_unavailable_clipboard_reads_none).
 
+#### 78.1 TextField의 붙여넣기를 넣기 전에 묻기 (이슈 #1128)
+
+요청한 쪽: dioxus-compose(#205, PR #323). 네이티브 `TextField`는 Command V, Control V와 문맥 메뉴의 붙여넣기를 Renderer 안에서 스스로, 동기로 처리합니다. Host는 그 뒤에 `TextChanged`로만 알게 됩니다. 위의 `read_text`로 읽은 답은 필드가 이미 붙여넣은 뒤에 오므로, `onpaste` 핸들러의 `prevent_default`가 네이티브 필드의 붙여넣기를 막지 못합니다. 브라우저는 막게 해 주고, 앱은 그것에 기댑니다(이진 데이터나 너무 큰 붙여넣기 거절, 글자를 다른 곳으로 보내는 터미널, 글자를 다듬는 필드).
+
+FR-5의 TextField 아래가 아니라 여기에 둡니다. 다루는 것이 클립보드에서 읽은 글자이고, 크기 한도와 넘을 때의 규칙이 이 항목의 것이기 때문입니다. 필드는 그대로 비제어이고(FR-5, D5), 이 항목이 더하는 것은 붙여넣기 한 번에 대한 물음 하나입니다.
+
+- **켜는 법.** 필드가 핸들러 속성 `OnPaste`(속성 232)를 가질 때만 Renderer가 붙여넣기를 가로챕니다. 없으면 아무것도 바뀌지 않고 이벤트도 가지 않습니다.
+- **가로채는 길.** 단축키(macOS의 Command V, 그 밖의 Control V), 문맥 메뉴와 텍스트 도구 막대의 붙여넣기, 그리고 플랫폼의 다른 붙여넣기 길 가운데 Compose의 텍스트 필드가 같은 붙여넣기로 처리하는 것(Linux와 Windows의 Shift Insert, 접근성의 붙여넣기 동작)입니다. 모두 같은 하나의 물음으로 옵니다.
+- **물음.** 필드는 넣기 전에 `PasteRequested`(이벤트 73, 페이로드 47 `Paste`) 하나를 그 핸들러에 보냅니다. 페이로드는 상태 단어(위 `read_status`의 1 글자, 2 너무 김), 글자의 UTF-8 바이트 길이, 글자(문자열 참조)입니다. 글자는 필드가 넣을 바로 그 일반 글자입니다.
+- **크기.** 64 KiB를 넘으면 글자를 잘라서 보내지 않고 상태 2와 길이만 보냅니다(위의 규칙과 같음). Host가 거절하지 않으면 필드는 글자 전체를 넣습니다.
+- **답.** 핸들러의 동기 결과가 정합니다(PR-1, FR-12의 `KeyDown`과 같은 모양). 핸들러가 `consume`하면 붙여넣기를 버리고 필드의 글자와 선택은 그대로입니다. 그러지 않으면 평소처럼 넣습니다. Rust에서는 `on_paste(impl FnMut(PasteRequest))`이고, `PasteRequest`는 `text()`(`Result<&str, ClipboardError>`), `len()`, `consume()`을 줍니다.
+- IME 조합 중인 글자는 이 길로 Rust에 가지 않습니다(D5). 조합은 붙여넣기가 아닙니다.
+- Renderer는 붙여넣는 글자를 로그에 남기지 않습니다(길이만).
+
+수용 기준.
+1. `OnPaste`가 있는 필드에서 붙여넣기 단축키를 누르면, 글자가 필드에 들어가기 전에 `PasteRequested`가 클립보드의 글자를 싣고 한 번 갑니다(fr78_paste_requested_before_insert).
+2. 핸들러가 거절하면(동기 결과 1) 필드의 글자와 선택이 바뀌지 않고 `TextChanged`도 가지 않습니다(fr78_refused_paste_leaves_field_unchanged).
+3. 문맥 메뉴의 붙여넣기도 같은 `PasteRequested`를 한 번 보내고 같은 답을 따릅니다(fr78_context_menu_paste_asks_too).
+4. `OnPaste`가 없는 필드는 지금처럼 붙여넣고 `PasteRequested`를 보내지 않습니다(fr78_field_without_on_paste_pastes_as_before).
+
 ### FR-79 앱 저장소: 앱만 쓰는 이름 붙은 값 (`Agreed`, 이슈 #529,)
 
 소유자 결정(2026-11-13): Web의 저장은 (b)안입니다. compose-rust가 저장 API를 주고, Web에서는 브라우저 저장소, 네이티브에서는 파일을 씁니다. notepad와 todo는 모든 대상에서 이 API를 씁니다(INTENT D26).

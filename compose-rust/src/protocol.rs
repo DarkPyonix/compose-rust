@@ -697,6 +697,11 @@ const EVENT_ASSET_WANTED: u16 = 71;
 const EVENT_BACK_REQUESTED: u16 = 70;
 /// `BackRequested` in full: the 16 byte header and the source word.
 const BACK_REQUESTED_LEN: usize = 20;
+// 73 is a paste a text field asks about before it inserts.
+const EVENT_PASTE_REQUESTED: u16 = 73;
+/// `PasteRequested` in full: the 16 byte header, the status and the length, and the text's
+/// reference.
+const PASTE_REQUESTED_LEN: usize = 32;
 const CODE_POINTER_LEN: usize = POINTER_RECORD_LEN + 8;
 /// The line and the column of a pointer that is over no character.
 const NO_CODE_POSITION: u32 = u32::MAX;
@@ -1106,6 +1111,14 @@ pub fn decode_event(bytes: &[u8]) -> Result<HostEvent<'_>, ProtocolError> {
             }
         }
         EVENT_CLIPBOARD_TEXT => return Err(ProtocolError::InvalidRecordLength),
+        EVENT_PASTE_REQUESTED if record_len == PASTE_REQUESTED_LEN => {
+            crate::schema::EventPayload::PasteRequested {
+                status: read_u32(bytes, 16)?,
+                len: read_u32(bytes, 20)?,
+                text: read_string(bytes, 24, record_len)?,
+            }
+        }
+        EVENT_PASTE_REQUESTED => return Err(ProtocolError::InvalidRecordLength),
         EVENT_CODE_METRICS if record_len == 24 => crate::schema::EventPayload::CodeMetrics {
             line_height_px: f64::from_bits(read_u64(bytes, 16)?),
         },
@@ -1907,6 +1920,21 @@ pub fn encode_event(event: &HostEvent<'_>, output: &mut Vec<u8>) -> Result<(), P
         output.extend_from_slice(text.as_bytes());
         return Ok(());
     }
+    if let crate::schema::EventPayload::PasteRequested { status, len, text } = event.payload {
+        put_event_header(
+            output,
+            EVENT_PASTE_REQUESTED,
+            PASTE_REQUESTED_LEN as u16,
+            event,
+        );
+        output.extend_from_slice(&status.to_le_bytes());
+        output.extend_from_slice(&len.to_le_bytes());
+        let text_len = u32::try_from(text.len()).map_err(|_| ProtocolError::LengthOverflow)?;
+        output.extend_from_slice(&(PASTE_REQUESTED_LEN as u32).to_le_bytes());
+        output.extend_from_slice(&text_len.to_le_bytes());
+        output.extend_from_slice(text.as_bytes());
+        return Ok(());
+    }
     match event.payload {
         crate::schema::EventPayload::CodeMetrics { line_height_px } => {
             put_event_header(output, EVENT_CODE_METRICS, 24, event);
@@ -2228,6 +2256,7 @@ pub fn encode_event(event: &HostEvent<'_>, output: &mut Vec<u8>) -> Result<(), P
         | crate::schema::EventPayload::CodeScrolled { .. }
         | crate::schema::EventPayload::FileDialogResult { .. }
         | crate::schema::EventPayload::ClipboardText { .. }
+        | crate::schema::EventPayload::PasteRequested { .. }
         | crate::schema::EventPayload::IoAnswer { .. }
         | crate::schema::EventPayload::FileHandles { .. }
         | crate::schema::EventPayload::ScrollChanged { .. }

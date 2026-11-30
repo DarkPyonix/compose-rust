@@ -12,6 +12,9 @@ On the wire it is the modifier `SizeMotion` (tag 49, four words: the role and th
 `Text`, `TextField`, `Button` and `Chip` take `line_height_em`, the line height as a multiple of the font size, like CSS's unitless `line-height`: a 20 sp label at `line_height_em = 1.25` has 25 sp lines, and keeps the proportion when its size changes. The builders take `line_height_em(f32)` too. Where both are given it wins over `line_height` in sp, because the wire cannot say which was set later; NaN, zero, a negative value or an infinity is no multiple and sends nothing. Measuring takes it as drawing does, so measured text is the drawn height.
 
 On the wire it is the property `LineHeightEm` (tag 231, a float), and the `MeasureText` request record grows from 96 to 100 bytes, with the multiple at 96. The schema hash changes (FR-40, [#1139](https://github.com/DarkPyonix/compose-rust/issues/1139)).
+### A text field can refuse a paste before it happens
+
+`TextField` takes `on_paste`, which is asked before the field pastes, from the shortcut (Command V, Control V), the context menu, the text toolbar or any other way the platform pastes, such as Shift Insert. It gets a `PasteRequest` with the text the field would insert, and calling `consume` drops the paste: the field's text and selection stay as they were and no `on_value_change` follows. Text longer than the 64 KiB clipboard limit is not carried, and `text()` says `ClipboardError::TooLong` with its length instead, so a paste can be refused without seeing part of it. A field without `on_paste` pastes as before and nothing is sent. The schema hash moves (event `PasteRequested` 73, payload type `Paste` 47, handler property `OnPaste` 232) (FR-78.1, [#1128](https://github.com/DarkPyonix/compose-rust/issues/1128)).
 
 ### A hover highlight colour for code
 

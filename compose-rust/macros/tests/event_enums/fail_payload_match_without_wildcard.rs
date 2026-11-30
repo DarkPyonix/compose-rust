@@ -69,6 +69,7 @@ fn handle(payload: &EventPayload<'_>) {
         EventPayload::AssetWanted { .. } => {}
         EventPayload::BackRequested { .. } => {}
         EventPayload::FilesLeft => {}
+        EventPayload::PasteRequested { .. } => {}
     }
 }
 

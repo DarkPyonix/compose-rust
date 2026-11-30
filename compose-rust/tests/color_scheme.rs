@@ -51,7 +51,7 @@ fn fr44_color_scheme_event_round_trips() {
     assert_eq!(u16::from(SystemColorScheme::Dark), 1);
 
     let events = include_bytes!("vectors/events.bin");
-    assert_eq!(events.len(), 1775 + 20 + 32 + 24 + 36 + 171 + 20 + 20 + 16);
+    assert_eq!(events.len(), 1775 + 20 + 32 + 24 + 36 + 171 + 20 + 20 + 16 + 47);
     assert_eq!(
         decode_event(&events[1679..1699]),
         Ok(scheme_changed(SystemColorScheme::Dark))

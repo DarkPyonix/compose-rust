@@ -181,6 +181,73 @@ impl BackRequested {
     }
 }
 
+/// A paste a text field is about to make, put to its `on_paste` handler before anything is
+/// inserted.
+///
+/// The text is the plain text the field would insert, the same the clipboard holds. Text
+/// longer than [`MAX_TEXT_BYTES`](crate::clipboard::MAX_TEXT_BYTES) is not carried, and
+/// [`text`](PasteRequest::text) says [`ClipboardError::TooLong`](crate::clipboard::ClipboardError)
+/// with its length instead, so an application can refuse a paste it cannot look at rather
+/// than see part of it.
+///
+/// A handler that calls [`consume`](PasteRequest::consume) drops the paste: the field's
+/// text and selection stay as they were and no `on_value_change` follows. A handler that
+/// does not lets the field insert the text as it would have without one.
+#[derive(Clone, Debug)]
+pub struct PasteRequest {
+    text: Result<String, crate::clipboard::ClipboardError>,
+    consumed: Rc<Cell<bool>>,
+}
+
+impl PasteRequest {
+    /// A paste of `text`.
+    pub fn new(text: &str) -> Self {
+        Self {
+            text: Ok(text.to_owned()),
+            consumed: Rc::new(Cell::new(false)),
+        }
+    }
+
+    /// A paste of text too long to carry, `len` bytes of it.
+    pub fn too_long(len: usize) -> Self {
+        Self {
+            text: Err(crate::clipboard::ClipboardError::TooLong { len }),
+            consumed: Rc::new(Cell::new(false)),
+        }
+    }
+
+    /// The text the field would insert, or [`ClipboardError::TooLong`](crate::clipboard::ClipboardError)
+    /// when it was longer than one paste carries.
+    pub fn text(&self) -> Result<&str, crate::clipboard::ClipboardError> {
+        match &self.text {
+            Ok(text) => Ok(text),
+            Err(error) => Err(*error),
+        }
+    }
+
+    /// The text's length in UTF-8 bytes, carried or not.
+    pub fn len(&self) -> usize {
+        match &self.text {
+            Ok(text) => text.len(),
+            Err(crate::clipboard::ClipboardError::TooLong { len }) => *len,
+        }
+    }
+
+    /// True when there is nothing to insert.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Drops the paste, so the field inserts nothing.
+    pub fn consume(&self) {
+        self.consumed.set(true);
+    }
+
+    pub fn consumed(&self) -> bool {
+        self.consumed.get()
+    }
+}
+
 /// The paths of the files a reader let go over a node.
 ///
 /// Separated on the wire by a NUL, which is the one byte no path on any of the three
