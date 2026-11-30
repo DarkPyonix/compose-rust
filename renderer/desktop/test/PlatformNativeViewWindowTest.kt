@@ -169,4 +169,31 @@ class PlatformNativeViewWindowTest {
         window.scaleChanged(0f)
         assertEquals(listOf(2f, 1f), events.scales)
     }
+
+    @Test
+    fun fr81_graalvm_macos_window_reports_an_appkit_parent() {
+        // The GraalVM macOS window goes through the same adapter as the X11 one, as an AppKit
+        // parent: the content view's handle and the window's backing scale.
+        val views = RecordingViews(parentHandle = 0x600000c0L)
+        val window = PlatformNativeViewWindow({ views }, NativeViewWire.PARENT_APPKIT, { 2f })
+        assertTrue(window.hasSlots)
+        assertEquals(NativeViewWire.PARENT_APPKIT, window.parentKind)
+        assertEquals(0x600000c0L, window.parentHandle)
+        assertEquals(2f, window.scale)
+        assertTrue(window.attach(4, 0x600000d0L))
+        assertEquals("attach 4 ${0x600000d0L}", views.calls.last())
+    }
+
+    @Test
+    fun fr81_graalvm_macos_window_without_a_slot_refuses_at_runtime() {
+        // A window whose layer has no slot answers so at runtime, not by a rule for the path:
+        // the same window lights up once its layer gives one.
+        var views: NativeViews? = null
+        val window = PlatformNativeViewWindow({ views }, NativeViewWire.PARENT_APPKIT, { 2f })
+        assertFalse(window.hasSlots)
+        assertFalse(window.attach(4, 0x600000d0L))
+        views = RecordingViews(parentHandle = 0x600000c0L)
+        assertTrue(window.hasSlots)
+        assertTrue(window.attach(4, 0x600000d0L))
+    }
 }
