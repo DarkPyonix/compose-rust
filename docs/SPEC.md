@@ -6057,7 +6057,7 @@ Rust(wasm32)와 Kotlin/Wasm 모듈을 메모리 공유와 직접 호출로 연�
 
 상태는 `Done`입니다. 트램펄린 코드젠(#54 (d), #84)에서 수용 기준 1-7을 2026-11-13에 확인했습니다. 아래 "트램펄린 경로의 검증"을 보십시오.
 
-- **메모리: Kotlin이 소유합니다.** Kotlin/Wasm 모듈은 항상 자기 메모리를 정의해 export하며, 외부 메모리를 import하는 경로가 없습니다. 따라서 Rust가 `--import-memory`로 그 메모리를 가져다 씁니다. PR-4의 arena는 양쪽이 제자리에서 읽습니다. 복사는 없습니다.
+- **메모리: Kotlin이 소유합니다.** Kotlin/Wasm 모듈이 자기 메모리를 정의해 export하고, Rust가 `--import-memory`로 그 메모리를 가져다 씁니다. 지금의 선택입니다. 이 항목을 쓸 때는 Kotlin/Wasm이 외부 메모리를 import할 길이 없었지만, Kotlin 2.4.20(2.4.20-Beta2부터)은 메모리를 import할 수 있습니다(python-multiplatform이 Emscripten CPython의 메모리를 그렇게 씁니다). 그래서 Kotlin이 소유하는 것은 Kotlin이 강제하는 조건이 아니라 설계로 고른 것입니다. CPython이 메모리를 갖고 Kotlin과 Rust가 둘 다 import하는 세 모듈 배치는 웹에서 Python UI를 다룰 때 python-multiplatform과 함께 설계합니다. PR-4의 arena는 양쪽이 제자리에서 읽습니다. 복사는 없습니다.
 - **함수 호출: Renderer에서 Host로 가는 호출은 wasm 트램펄린을 거쳐 직접 갑니다.** 코드젠이 경계 함수마다 `call_indirect` 함수 하나를 담은 작은 wasm 모듈(트램펄린)을 만듭니다. 트램펄린은 `WebAssembly.Table` 하나를 import하고, Kotlin은 경계 함수마다 `@WasmImport`로 트램펄린의 export에 묶입니다. 호출은 wasm `call` 하나와 `call_indirect` 하나이며, 그 사이에 JS 프레임은 없습니다.
 - **순환은 테이블이 풉니다.** Rust가 Kotlin의 메모리를 import하므로 Kotlin이 먼저 인스턴스화되어야 하고, 그 시점에 Rust export는 아직 없습니다. Kotlin/Wasm은 테이블을 import로 선언할 수 없지만 그럴 필요가 없습니다. 테이블을 import하는 것은 세 번째 모듈인 트램펄린이고, Kotlin은 그 모듈의 함수를 import할 뿐입니다. 순서는 테이블, 트램펄린, Kotlin(메모리가 생김), Rust(그 메모리를 import), 테이블 슬롯에 Rust export를 넣기입니다. JS는 이 배선에만 나오고 호출 경로에는 없습니다.
 - **반대 방향도 직접입니다.** Host가 프레임을 요청하는 `request_frame`은 Rust의 wasm import를 Kotlin이 `@WasmExport`로 내놓은 함수에 그대로 묶습니다. Rust가 나중에 인스턴스화되고 그 시점에 Kotlin export는 이미 있으므로 트램펄린도 필요 없습니다.
