@@ -92,8 +92,8 @@ pub use file_dialog::{FileDialog, FileDialogResult, FileDialogSender};
 pub use font_features::FontFeature;
 pub use fonts::{FontRef, FontRefs, FontStack};
 pub use input::{
-    BackRequested, FileDrop, KeyEvent, MotionFinished, PointerEvent, PointerKinds, RangeRequest,
-    pointer_button,
+    BackRequested, FileDrop, KeyEvent, Modifiers, MotionFinished, PointerEvent, PointerKinds,
+    RangeRequest, pointer_button,
 };
 pub use message::{Message, show_message};
 pub use notification::{
@@ -106,7 +106,10 @@ pub use preview::{PreviewContext, PreviewSize, PreviewSpec, PreviewVariant};
 pub use rich_text::{
     CharacterRun, Format, ParagraphFormat, RichDocument, RichTextError, TextFormat, Toggle, Tri,
 };
-pub use runtime::{Batch, Composable, ComposeHost, Recomposer, Runtime, application, launch};
+pub use runtime::{
+    Batch, CallbackContext, Composable, ComposeHost, Recomposer, Runtime, application,
+    clear_callback_context, launch, set_callback_context,
+};
 pub use schema::BackSource;
 pub use schema::SheetDetents;
 pub use schema::{
