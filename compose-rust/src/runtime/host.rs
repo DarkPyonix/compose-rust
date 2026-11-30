@@ -195,6 +195,8 @@ impl Recomposer {
         with_composer(Composer::flush_focus_requests);
         // Formatting asked of rich text fields goes out with it, for the same reason.
         with_composer(Composer::flush_rich_requests);
+        // So do requests to scroll a lazy list, which may name a list composed this round.
+        with_composer(Composer::flush_scroll_requests);
         // Whatever was written during this round, by the composition, an effect or a
         // future, is the next frame's.
         let pending = with_composer(|composer| {
@@ -461,6 +463,9 @@ fn deliver(callback: &EventCallback, payload: &EventPayload<'_>) -> Result<i64, 
         (
             EventCallback::Scroll(handler),
             EventPayload::ScrollChanged {
+                item,
+                can_scroll_backward,
+                can_scroll_forward,
                 x_px,
                 y_px,
                 max_x_px,
@@ -470,6 +475,9 @@ fn deliver(callback: &EventCallback, payload: &EventPayload<'_>) -> Result<i64, 
                 ..
             },
         ) => (*handler.borrow_mut())(super::composer::ScrollReport {
+            item: *item,
+            can_scroll_backward: *can_scroll_backward,
+            can_scroll_forward: *can_scroll_forward,
             x_px: *x_px,
             y_px: *y_px,
             max_x_px: *max_x_px,

@@ -148,7 +148,7 @@
           <tr><td><code>FloatingAction!(label, on_click)</code></td><td><code>icon</code></td></tr>
           <tr><td><code>SplitPane!(on_change)</code></td><td><code>value</code>, <code>min</code>, <code>max</code>, <code>collapsible</code>, 그리고 자식이 정확히 둘인 <code>content</code></td></tr>
           <tr><td><code>FileDropTarget!(on_files_dropped)</code></td><td><code>on_files_entered</code>, <code>content</code></td></tr>
-          <tr><td><code>LazyColumn!(..)</code>, <code>LazyRow!(..)</code>, <code>LazyGrid!(..)</code></td><td>격자는 <code>columns</code> 나 <code>min_column_width</code>, 그리고 <code>content = |list| ...</code>. <a href="lists-and-streaming.html#windowing">목록과 스트리밍</a>을 보세요.</td></tr>
+          <tr><td><code>LazyColumn!(..)</code>, <code>LazyRow!(..)</code>, <code>LazyGrid!(..)</code></td><td>격자는 <code>columns</code> 나 <code>min_column_width</code>, 항목으로 스크롤하고 처음 보이는 항목을 읽으려면 <code>remember_lazy_list_state()</code>로 만든 <code>state</code>, 그리고 <code>content = |list| ...</code>. <a href="lists-and-streaming.html#windowing">목록과 스트리밍</a>을 보세요.</td></tr>
           <tr><td><code>Image!(asset_id)</code>, <code>Icon!(asset_id)</code></td><td><code>color</code></td></tr>
           <tr><td><code>Canvas!(draw_list)</code></td><td><code>modifier</code></td></tr>
           <tr><td><code>LinearProgressIndicator!(progress)</code></td><td>확장 위젯입니다. <a href="#extensions">확장</a>을 보세요.</td></tr>

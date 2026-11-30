@@ -102,6 +102,19 @@
       read, so scrolling runs the list's items and nothing above it. <code>LazyGrid!</code> takes
       <code>columns = n</code> or <code>min_column_width = dp</code>.
     </p>
+    <p id="scroll-state">
+      A list scrolls from code through a <code>LazyListState</code> from
+      <code>remember_lazy_list_state()</code>, given as <code>state = s.clone()</code>.
+      <code>scroll_to_item(index, offset_dp)</code> and <code>animate_scroll_to_item</code> ask the
+      renderer to go to an item, and the renderer asks for the window there, so a jump to the end
+      of ten thousand rows still composes only the rows on screen. The state reads back
+      <code>first_visible_item()</code>, <code>first_visible_item_offset()</code>,
+      <code>viewport_size()</code>, <code>can_scroll_backward()</code> and
+      <code>can_scroll_forward()</code>, which is <code>false</code> while the end is in view.
+      Following the newest item is the app's choice: when one arrives, scroll to it only if
+      <code>can_scroll_forward()</code> is <code>false</code>, so a reader who scrolled up stays
+      where they are.
+    </p>
     <p>
       The <a href="https://github.com/DarkPyonix/compose-rust/tree/main/samples/todo"><code>todo</code></a>
       sample fills a <code>LazyColumn</code> with five thousand rows, and
