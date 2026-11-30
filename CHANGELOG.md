@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+### A hover highlight colour for code
+
+`ColorRole::HoverHighlight` (role 46) is the background of the range the pointer rests on in a code editor. It is the one translucent role: every design system gives it a colour the text and the selection show through, taken from Code-OSS's `editor.hoverHighlightBackground` for Fluent and from each system's accent at the same strength elsewhere (15% light, 25% dark). A `RangeBackground` decoration takes it as well as the diff roles, and the renderer draws it as it is rather than as a wash. Token tables now have 46 rows, and the schema hash moves (FR-13.1-3, FR-38, [#1090](https://github.com/DarkPyonix/compose-rust/issues/1090)).
+
+### A code editor's hover carries the keys held and where the pointer is
+
+`CodeHover` now has `modifiers`, the keys held as a `Modifiers` (shift, ctrl, alt, meta, in the same bits a key event carries), and `pointer`, where the pointer is in the window in dp, on both a rest and a departure. A change in the held keys while the pointer rests sends the rest again with the new keys, so letting go of Alt without moving is heard. `KeyEvent::modifiers()` and `PointerEvent::modifiers()` give the same `Modifiers` type. The `CodeHovered` record grows from 36 to 52 bytes, and the schema hash moves. Code that builds a `CodeHover` itself fills the two new fields, or takes one from an event with `CodeHover::from_payload` (FR-38, [#1089](https://github.com/DarkPyonix/compose-rust/issues/1089), [#1091](https://github.com/DarkPyonix/compose-rust/issues/1091)).
+
+### A drop target hears files leave it
+
+`FileDropTarget` takes `on_files_left`, which runs once when files that entered it leave without being dropped there: they move onto another node or empty space, leave the window, or the drag is cancelled. A drop on the target runs `on_files_dropped` and not `on_files_left`, so every `on_files_entered` is followed by exactly one of the two, and a screen that lights up on entry can always go dark again. The schema hash moves (event `FilesLeft` 72, handler property `OnFilesLeft` 230) (FR-27, [#1119](https://github.com/DarkPyonix/compose-rust/issues/1119)).
+
+### `Modifier::mask`: CSS `mask-image`
+
+`Modifier.mask(Mask::of(brush(...)).unwrap())` masks a node and its children with a registered brush, a gradient or a picture, as one composited group: where the brush is clear, so is the node. `Mask` carries CSS `mask-repeat` (`MaskRepeat`), `mask-size` (`MaskSize`: auto, cover, contain or a size in dp) and `mask-position` in dp. A picture mask is sized and tiled the way CSS does it; a gradient spans the node unless a size is given. The mask goes over the node's surface, shadow, background, border and children, inside its transform, opacity and offset, and it never changes where the node can be pressed. A brush nobody registered is reported as a protocol error and the node is drawn without a mask; a repeat or a size mode CSS does not have is refused.
+
+On the wire it is the modifier `Mask` (tag 46, three words: the brush id and the flags, the size, the position). The schema hash changes (FR-49, [#929](https://github.com/DarkPyonix/compose-rust/issues/929)).
+
+### Runs of a text with no role can set their own size and letter spacing
+
+`TextSpans::with_metrics([SpanMetric::font_size(1, 28.0)])` sets the second run at 28 dp inside a paragraph at 14, as CSS does for `<span style="font-size: 2em">`, without splitting the paragraph into texts that could not share a line. `SpanMetric::letter_spacing` spaces a run's letters. Both are read only where the text has no role, and a run with a role of its own keeps the role's. Measuring takes them as drawing does, so a measured paragraph is the drawn one, `absolute_size` and zoom included.
+
+On the wire the table is the property `SpanMetrics` (tag 218, a count and 16-byte entries), and the `MeasureText` request record grows from 88 to 96 bytes, with the entries' offset at 88 and their count at 92. A table that names a run the text does not have is a protocol error, and the measure request answers `Malformed`. The schema hash changes (FR-40, [#930](https://github.com/DarkPyonix/compose-rust/issues/930)).
+
 ### A modifier key held on its own reaches the window's `keyboardModifiers`
 
 The renderer's desktop windows now report the modifier keys held in `LocalWindowInfo.current.keyboardModifiers` as soon as one goes down or up, with no pointer move after it and no focused field, and let go of all of them when the window loses the keyboard. Before, the window said nothing about a modifier until the pointer next moved, so a code editor could not see Alt held while the pointer rested. The Windows window now hands over its keys in the numbering the macOS and X11 windows use, with Shift, Ctrl, Alt and Win reported by side: a right Shift reaches the Host as the right Shift (HID `0xE5`), where Windows used to report the left one for both. This comes with the Compose fork's window change that sends a modifier pressed alone and the Windows key numbering (fork #338, #340; [#1089](https://github.com/DarkPyonix/compose-rust/issues/1089)).
