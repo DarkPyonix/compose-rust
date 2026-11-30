@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### A message is shown in the window that said it
+
+In an application with several windows, `Message::show()` now shows the message in the window the caller is in: the window of the composable being composed, or of the handler's node. Code that shows a message later, after a worker's result is back, takes its window with `windows::current_window()` and calls `Message::show_in(window)`. Each window has its own line of messages, so one window's message neither waits behind another's nor appears there. A message for a window that has closed is shown in the main window (the first `Window`, or the one window of a single window application). The `ShowMessage` record grows from 40 to 44 bytes with `window_id` at its end, always written; a single window application writes 0 there and its messages look and behave as before. `Batch::show_window_message` writes one for a given window. The schema hash moves (FR-53, [#1129](https://github.com/DarkPyonix/compose-rust/issues/1129)).
+
 ### A hover highlight colour for code
 
 `ColorRole::HoverHighlight` (role 46) is the background of the range the pointer rests on in a code editor. It is the one translucent role: every design system gives it a colour the text and the selection show through, taken from Code-OSS's `editor.hoverHighlightBackground` for Fluent and from each system's accent at the same strength elsewhere (15% light, 25% dark). A `RangeBackground` decoration takes it as well as the diff roles, and the renderer draws it as it is rather than as a wash. Token tables now have 46 rows, and the schema hash moves (FR-13.1-3, FR-38, [#1090](https://github.com/DarkPyonix/compose-rust/issues/1090)).

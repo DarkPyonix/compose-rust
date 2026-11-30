@@ -442,6 +442,9 @@ sealed interface Mutation {
      *
      * `vertical` and `horizontal` are where the application asked for it to be drawn and
      * `offsetDp` how far from that edge; null leaves each to the design system.
+     *
+     * `windowId` is the `Window` node it is shown in, and 0 the main window. A window that
+     * no longer exists is answered by the main window.
      */
     data class ShowMessage(
         val handlerId: Long,
@@ -451,6 +454,7 @@ sealed interface Mutation {
         val vertical: MessageVertical? = null,
         val horizontal: MessageHorizontal? = null,
         val offsetDp: Float? = null,
+        val windowId: Int = 0,
     ) : Mutation
 
     /**
@@ -1514,7 +1518,7 @@ object Protocol {
                         Mutation.ReleaseAsset(readU32(batch, base, available, offset + 4).toInt())
                     }
                     TAG_SHOW_MESSAGE -> {
-                        requireRecordLength(length, 40, offset)
+                        requireRecordLength(length, 44, offset)
                         // Tag 0 in either placement word is "the design system's place",
                         // and a placement is both halves or neither.
                         val rawVertical = readU16(batch, base, available, offset + 30)
@@ -1531,6 +1535,7 @@ object Protocol {
                             if (rawVertical == 0) null else messageVertical(rawVertical, offset + 30),
                             if (rawHorizontal == 0) null else messageHorizontal(rawHorizontal, offset + 32),
                             if (rawOffset.isNaN()) null else rawOffset,
+                            readU32(batch, base, available, offset + 40).toInt(),
                         )
                     }
                     TAG_POST_NOTIFICATION -> {
@@ -3995,9 +4000,10 @@ pub fn generate_mutation_vector() -> Result<Vec<u8>, ProtocolError> {
             duration: crate::schema::MessageDuration::Long,
             placement: None,
             offset_dp: None,
+            window_id: 0,
         },
         // And one that names where it goes: two placement tags and an offset after the
-        // fields every message has.
+        // fields every message has, and the window it is shown in at the end.
         Mutation::ShowMessage {
             handler_id: 0,
             text: "복사했습니다",
@@ -4008,6 +4014,7 @@ pub fn generate_mutation_vector() -> Result<Vec<u8>, ProtocolError> {
                 horizontal: crate::schema::MessageHorizontal::Center,
             }),
             offset_dp: Some(96.0),
+            window_id: 7,
         },
         // The three notification commands: six string references and two closed enums, one
         // string reference, and a bare header that is the shortest record on the wire.

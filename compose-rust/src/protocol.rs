@@ -228,6 +228,10 @@ pub enum Mutation<'a> {
     /// and `None` leaves each to the design system. On the wire an absent placement is two
     /// zero tags and an absent offset is a NaN, so a record written before they existed
     /// reads as a message with neither.
+    ///
+    /// `window_id` is the `Window` node the message is shown in, and 0 is the main window:
+    /// the one window of a single window application, the first `Window` of a multi-window
+    /// one. A window that no longer exists is answered by the main window.
     ShowMessage {
         handler_id: u64,
         text: &'a str,
@@ -235,6 +239,7 @@ pub enum Mutation<'a> {
         duration: MessageDuration,
         placement: Option<MessagePlacement>,
         offset_dp: Option<f32>,
+        window_id: u32,
     },
     /// Asks the platform to show one notification outside the window.
     ///
@@ -2475,8 +2480,9 @@ impl BatchEncoder {
                 duration,
                 placement,
                 offset_dp,
+                window_id,
             } => {
-                self.begin_record(TAG_SHOW_MESSAGE, 36);
+                self.begin_record(TAG_SHOW_MESSAGE, 40);
                 self.put_u64(*handler_id);
                 self.put_string_ref(text)?;
                 self.put_string_ref(action)?;
@@ -2487,6 +2493,8 @@ impl BatchEncoder {
                 self.put_u16(placement.map_or(0, |placement| placement.horizontal as u16));
                 self.put_u16(0);
                 self.put_u32(offset_dp.unwrap_or(f32::NAN).to_bits());
+                // Always written, 0 included, so the record has one length.
+                self.put_u32(*window_id);
             }
             Mutation::EditCode {
                 node_id,
@@ -3454,7 +3462,7 @@ pub fn decode_batch(bytes: &[u8]) -> Result<Vec<Mutation<'_>>, ProtocolError> {
             TAG_RELEASE_ASSET if len == 8 => Mutation::ReleaseAsset {
                 asset_id: read_u32(bytes, payload)?,
             },
-            TAG_SHOW_MESSAGE if len == 40 => {
+            TAG_SHOW_MESSAGE if len == 44 => {
                 let raw_duration = read_u16(bytes, payload + 24)?;
                 let raw_vertical = read_u16(bytes, payload + 26)?;
                 let raw_horizontal = read_u16(bytes, payload + 28)?;
@@ -3479,6 +3487,7 @@ pub fn decode_batch(bytes: &[u8]) -> Result<Vec<Mutation<'_>>, ProtocolError> {
                         .map_err(|()| ProtocolError::InvalidMessageDuration(raw_duration))?,
                     placement,
                     offset_dp: (!offset.is_nan()).then_some(offset),
+                    window_id: read_u32(bytes, payload + 36)?,
                 }
             }
             TAG_EDIT_CODE if len == 40 => Mutation::EditCode {
@@ -5356,6 +5365,7 @@ mod tests {
                 horizontal: MessageHorizontal::Center,
             }),
             offset_dp: Some(96.0),
+            window_id: 0,
         };
         let unplaced = Mutation::ShowMessage {
             handler_id: 0,
@@ -5364,6 +5374,7 @@ mod tests {
             duration: MessageDuration::Long,
             placement: None,
             offset_dp: None,
+            window_id: 0,
         };
         let top_end = Mutation::ShowMessage {
             handler_id: 0,
@@ -5375,6 +5386,7 @@ mod tests {
                 horizontal: MessageHorizontal::End,
             }),
             offset_dp: None,
+            window_id: 0,
         };
         let mutations = [placed, unplaced, top_end];
         let mut encoder = BatchEncoder::default();
@@ -5384,7 +5396,7 @@ mod tests {
         let bytes = encoder.finish().unwrap();
         let record = ENVELOPE_LEN;
         assert_eq!(read_u16(bytes, record).unwrap(), TAG_SHOW_MESSAGE);
-        assert_eq!(read_u16(bytes, record + 2).unwrap(), 40);
+        assert_eq!(read_u16(bytes, record + 2).unwrap(), 44);
         // The old fields where they always were: the handler, the duration.
         assert_eq!(read_u64(bytes, record + 4).unwrap(), 9);
         assert_eq!(read_u16(bytes, record + 28).unwrap(), 1);
@@ -5393,7 +5405,7 @@ mod tests {
         assert_eq!(read_u16(bytes, record + 32).unwrap(), 2);
         assert_eq!(f32::from_bits(read_u32(bytes, record + 36).unwrap()), 96.0);
         // No placement is two zero tags, no offset a NaN.
-        let second = record + 40;
+        let second = record + 44;
         assert_eq!(read_u16(bytes, second + 30).unwrap(), 0);
         assert_eq!(read_u16(bytes, second + 32).unwrap(), 0);
         assert!(f32::from_bits(read_u32(bytes, second + 36).unwrap()).is_nan());
@@ -5412,6 +5424,45 @@ mod tests {
                 "offset {offset} set to {raw} must be refused"
             );
         }
+    }
+
+    /// The window a message is shown in rides at the end of the record, after every field
+    /// the record had, and always: a message for the main window writes 0 there.
+    #[test]
+    fn fr53_message_window_id_round_trips() {
+        let mutations = [
+            Mutation::ShowMessage {
+                handler_id: 0,
+                text: "Saved",
+                action: "",
+                duration: MessageDuration::Short,
+                placement: None,
+                offset_dp: None,
+                window_id: 0,
+            },
+            Mutation::ShowMessage {
+                handler_id: 0,
+                text: "Saved",
+                action: "",
+                duration: MessageDuration::Short,
+                placement: None,
+                offset_dp: None,
+                window_id: 17,
+            },
+        ];
+        let mut encoder = BatchEncoder::default();
+        for mutation in &mutations {
+            encoder.encode(mutation).unwrap();
+        }
+        let bytes = encoder.finish().unwrap();
+        let first = ENVELOPE_LEN;
+        let second = first + 44;
+        assert_eq!(read_u16(bytes, first + 2).unwrap(), 44);
+        assert_eq!(read_u32(bytes, first + 40).unwrap(), 0);
+        assert_eq!(read_u32(bytes, second + 40).unwrap(), 17);
+        // Everything before the window is the same for both: the window is the only change.
+        assert_eq!(bytes[first + 4..first + 40], bytes[second + 4..second + 40]);
+        assert_eq!(decode_batch(bytes).unwrap(), mutations);
     }
 
     /// An importance or a presentation this side does not know is an error, never a guess

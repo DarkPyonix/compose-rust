@@ -198,6 +198,7 @@ class ProtocolVectorsTest {
                     vertical = MessageVertical.Bottom,
                     horizontal = MessageHorizontal.Center,
                     offsetDp = 96f,
+                    windowId = 7,
                 ),
             ),
             messages,
