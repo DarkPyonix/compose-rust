@@ -1,5 +1,6 @@
 package dev.darkpyonix.composerust.ui.platform
 
+import java.lang.System
 import kotlin.concurrent.AtomicLong
 import kotlinx.cinterop.COpaquePointer
 import kotlinx.cinterop.CPointer
