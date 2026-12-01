@@ -138,6 +138,11 @@ internal class FrameClockReport(
     private var ticks = 0L
     private var reportedAt = 0L
 
+    init {
+        // A window that times its own frames reports them beside its clock.
+        FrameTimeReport.enabled = true
+    }
+
     /** One tick of the window's clock, for a platform that counts them itself. */
     fun tick() {
         ticks++
@@ -150,6 +155,7 @@ internal class FrameClockReport(
         reportedAt = millis
         val clockTicks = if (fallbackHz > 0.0) (millis * fallbackHz / 1000.0).toLong() else ticks
         emit(frameClockLine(window, HostFrameCount.callsFor(frameKey()), clockTicks, millis, clock))
+        FrameTimeReport.line()?.let(emit)
     }
 
     companion object {
@@ -235,5 +241,62 @@ internal suspend fun serveFrameRequests(
             }
             serve(now)
         }
+    }
+}
+
+/**
+ * How long a window's frames take on the UI thread, from the clock's tick to the buffer handed
+ * to the display, for a window that draws its own frames. Printed beside the frame clock
+ * report as `compose-rust: frame time p99=<ns> p50=<ns> frames=<n>`, the line a check of the
+ * cost of frame-phase timing reads, compares between two builds of one application.
+ *
+ * Counted only while frames are being reported ([enabled]), into fixed log-linear buckets
+ * (exact below 64ns, then 32 to each power of two), so a long run costs no more than a short
+ * one and recording a frame allocates nothing.
+ */
+internal object FrameTimeReport {
+    var enabled = false
+
+    private const val BUCKETS = 64 + 32 * 32
+    private val counts = LongArray(BUCKETS)
+    private var frames = 0L
+
+    /** One frame took [nanos]. */
+    fun record(nanos: Long) {
+        if (!enabled || nanos < 0) return
+        counts[bucket(nanos)]++
+        frames++
+    }
+
+    /** The line for the frames so far, or null before the first. */
+    fun line(): String? {
+        if (frames == 0L) return null
+        return "compose-rust: frame time p99=${percentile(0.99)} p50=${percentile(0.50)} frames=$frames"
+    }
+
+    private fun bucket(nanos: Long): Int {
+        if (nanos < 64) return nanos.toInt()
+        val top = 63 - nanos.coerceAtMost(Long.MAX_VALUE).countLeadingZeroBits()
+        val shift = top - 5
+        val index = 64 + (top - 6) * 32 + ((nanos ushr shift) and 31).toInt()
+        return index.coerceAtMost(BUCKETS - 1)
+    }
+
+    private fun value(bucket: Int): Long {
+        if (bucket < 64) return bucket.toLong()
+        val top = (bucket - 64) / 32 + 6
+        val shift = top - 5
+        val low = (32L + (bucket - 64) % 32) shl shift
+        return low + (1L shl shift) / 2
+    }
+
+    private fun percentile(fraction: Double): Long {
+        val rank = maxOf(1L, kotlin.math.ceil(fraction * frames).toLong())
+        var seen = 0L
+        for (bucket in 0 until BUCKETS) {
+            seen += counts[bucket]
+            if (seen >= rank) return value(bucket)
+        }
+        return 0L
     }
 }

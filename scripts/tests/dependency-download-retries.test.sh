@@ -207,7 +207,8 @@ grep -Eq 'run: \./scripts/retry-resolution\.sh \./kotlin build -p \$\{\{ matrix\
 check $? "test.yml runs the Amper build (wasmJs and the other platforms) through the retry wrapper"
 grep -Eq '\./scripts/retry-resolution\.sh \./kotlin task :web:buildWasmJsAppWasmJsDebug' "$repo/scripts/build-sample-pages.sh"
 check $? "build-sample-pages.sh builds the wasm module through the retry wrapper"
-grep -Eq 'run: \./scripts/retry-resolution\.sh \./kotlin test -p \$\{\{ matrix\.platform \}\}' "$test_yml"
+# Through with-frame-phases.sh first, which runs the JVM tests with frame phases recorded.
+grep -Eq 'run: (\./scripts/with-frame-phases\.sh )?\./scripts/retry-resolution\.sh \./kotlin test -p \$\{\{ matrix\.platform \}\}' "$test_yml"
 check $? "test.yml runs the Amper tests through the retry wrapper"
 grep -q 'DXC_RETRY_LOG: ${{ runner.temp }}/' "$test_yml"
 check $? "test.yml keeps the retry log in the runner's temp directory"

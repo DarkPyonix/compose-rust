@@ -465,6 +465,9 @@ jobs:
         if: matrix.module == 'linux'
         run: |
           set -euo pipefail
+          # The renderer built without the feature, kept for the compiled-out check below.
+          mkdir -p "$RUNNER_TEMP/renderer-off"
+          cp renderer/build/linux/*.a "$RUNNER_TEMP/renderer-off/"
           COMPOSE_RUST_FRAME_PHASES=1 ./renderer/desktop/scripts/build-linux.sh
           DXC_LINUX_NATIVE_LIB="$PWD/renderer/build/linux" CARGO_TARGET_DIR="$RUNNER_TEMP/frame-phases-target" \
             cargo build --release --features frame-phases --manifest-path compose-rust/tests/fixtures/consumer/Cargo.toml
@@ -474,12 +477,52 @@ jobs:
             "$RUNNER_TEMP/frame-phases-target/release/consumer" "$RUNNER_TEMP/frame-phases" 2>&1 \
             | tee -a "$GITHUB_STEP_SUMMARY"
 
+      - name: Frame-phase timing is compiled out of a build without it
+        # The application and the renderer built without the features, which the steps above
+        # ran: neither carries a symbol or a string of the instrumentation.
+        if: matrix.module == 'linux'
+        run: |
+          set -euo pipefail
+          echo "### Frame phases compiled out" >> "$GITHUB_STEP_SUMMARY"
+          ./.github/scripts/frame-phases-check.sh nfr9_frame_phases_compiled_out_when_off \
+            compose-rust/tests/fixtures/consumer/target/release/consumer \
+            "$(ls "$RUNNER_TEMP"/renderer-off/*.a | head -1)" 2>&1 \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Frame-phase timing costs at most 5 microseconds a frame at p99
+        # The same animation in the application built with the features and in the one built
+        # without, each reporting its frame time: the p99s differ by no more than 5000ns.
+        if: matrix.module == 'linux'
+        run: |
+          set -euo pipefail
+          echo "### Frame phase overhead" >> "$GITHUB_STEP_SUMMARY"
+          xvfb-run -a -s '-screen 0 1280x1024x24' ./.github/scripts/frame-phases-check.sh \
+            nfr9_frame_phases_overhead_within_budget \
+            "$RUNNER_TEMP/frame-phases-target/release/consumer" \
+            compose-rust/tests/fixtures/consumer/target/release/consumer \
+            "$RUNNER_TEMP/frame-phases-overhead" 2>&1 \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: The measured phases add up to the frame's CPU time
+        # Per frame, the phases other than present are within 10% of the UI thread's CPU time.
+        if: matrix.module == 'linux'
+        run: |
+          set -euo pipefail
+          echo "### Frame phases against CPU time" >> "$GITHUB_STEP_SUMMARY"
+          xvfb-run -a -s '-screen 0 1280x1024x24' ./.github/scripts/frame-phases-check.sh \
+            nfr9_frame_phases_sum_matches_frame_cpu_time \
+            "$RUNNER_TEMP/frame-phases-target/release/consumer" "$RUNNER_TEMP/frame-phases-cpu" 2>&1 \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Keep the Linux frame phase logs
         if: always() && matrix.module == 'linux'
         uses: actions/upload-artifact@v4
         with:
           name: frame-phases-linux-kn
-          path: ${{ runner.temp }}/frame-phases/
+          path: |
+            ${{ runner.temp }}/frame-phases/
+            ${{ runner.temp }}/frame-phases-overhead/
+            ${{ runner.temp }}/frame-phases-cpu/
           if-no-files-found: ignore
           retention-days: 14
 

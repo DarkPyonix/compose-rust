@@ -303,6 +303,7 @@ internal class LinuxWindow private constructor(
      */
     private val frames = WindowFrames({ x11.measure() }) { width, height, scale ->
         framePhaseWindowTick(0)
+        val frameBegun = System.nanoTime()
         val size = IntSize(width, height)
         val density = zoom.density(scale)
         if (scale > 0f && displayScale != scale) displayScale = scale
@@ -341,6 +342,7 @@ internal class LinuxWindow private constructor(
         } else {
             x11.noFrame()
         }
+        if (drew) FrameTimeReport.record(System.nanoTime() - frameBegun)
         framePhaseFrameDone()
     }
 
