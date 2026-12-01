@@ -2,7 +2,8 @@
 # Runs an application that animates without end, with the renderer reporting how often it
 # called the Host (H) against how often each window's display refreshed (D), and checks that
 # no window gives the Host more frames than its display shows and not many fewer:
-# 0.95 * D <= H <= D, over at least two seconds.
+# 0.95 * D <= H <= D, over at least two seconds. On a fallback clock (clock=fallback-*, where
+# the window has no display to count) it checks H <= D and that H is above 0.
 #
 # The renderer writes `compose-rust: frame clock window=<n> host_frames=<H> display_ticks=<D>
 # millis=<t> clock=<c>` once a second per window, each counted from when that window opened. H is the
@@ -97,6 +98,13 @@ for window in $(seq 1 "$windows"); do
             printf "%s: window %d host frames %d, display ticks %d over %.2f s (%.1f Hz display, %.1f Host frames a second, clock %s)\n", name, window, H, D, S, D / S, H / S, (clock == "" ? "display" : clock)
             if (D <= 0) { printf "%s: FAIL the display clock did not tick\n", name; exit 1 }
             if (H > D) { printf "%s: FAIL the Host was called %d times for %d display refreshes\n", name, H, D; exit 1 }
+            # A fallback clock counts time, not refreshes of a screen, so only the upper bound
+            # means anything there; a window given no Host frame at all still fails.
+            if (index(clock, "fallback-") == 1) {
+                if (H == 0) { printf "%s: FAIL window %d was given no Host frame\n", name, window; exit 1 }
+                printf "%s: ok\n", name
+                exit 0
+            }
             if (H < 0.95 * D) { printf "%s: FAIL the Host was called %d times, under 95%% of %d display refreshes\n", name, H, D; exit 1 }
             printf "%s: ok\n", name
         }
