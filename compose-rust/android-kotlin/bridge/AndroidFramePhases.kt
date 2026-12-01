@@ -17,28 +17,29 @@ import android.view.Window
  * The listener runs on the main thread, the thread the recorder belongs to, and one listener
  * and one set of values serve every frame.
  */
-internal object AndroidFramePhases {
+object AndroidFramePhases {
     private val values = FrameMetricsValues()
     private var window: Window? = null
     private var listener: Window.OnFrameMetricsAvailableListener? = null
 
     /** The boolean extra that asks for a trace, and the file in the app's own storage it goes to. */
-    const val TRACE_EXTRA = "DXC_FRAME_PHASES_TRACE"
-    const val TRACE_FILE = "frame-phases.trace.json"
+    internal const val TRACE_EXTRA = "DXC_FRAME_PHASES_TRACE"
+    internal const val TRACE_FILE = "frame-phases.trace.json"
 
     /**
      * Points the Host's trace writer at [TRACE_FILE] when the launch asked for it. An Android
      * application gets no environment from its launcher, so the extra is turned into the
-     * variable the Host reads, before the Host starts.
+     * variable the Host reads. Called by the Activity before it starts the Host; a renderer
+     * built without frame phases does nothing here.
      */
-    fun traceIfAsked(activity: Activity) {
+    fun prepare(activity: Activity) {
         if (!FRAME_PHASES) return
         if (!activity.intent.getBooleanExtra(TRACE_EXTRA, false)) return
         Os.setenv(TRACE_EXTRA, activity.filesDir.resolve(TRACE_FILE).path, true)
     }
 
     /** Listens to [activity]'s window, and to no other. Needs API 24; before it, nothing is recorded. */
-    fun attach(activity: Activity) {
+    internal fun attach(activity: Activity) {
         if (!FRAME_PHASES) return
         val recorder = framePhases ?: return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
@@ -65,7 +66,7 @@ internal object AndroidFramePhases {
         listener = heard
     }
 
-    fun detach() {
+    internal fun detach() {
         if (!FRAME_PHASES) return
         val current = window ?: return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
