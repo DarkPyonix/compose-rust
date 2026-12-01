@@ -73,7 +73,7 @@ internal val parityTwin: Boolean = parityScene != null && System.getenv("DXC_PAR
 internal fun parityTwinContent(): (@Composable () -> Unit)? {
     if (!parityTwin) return null
     return when (parityScene) {
-        "driven" -> { { WidthTwin(::drivenWidth) } }
+        "driven", "driven_raw" -> { { WidthTwin(::drivenWidth) } }
         "css" -> { { WidthTwin(::cssWidth) } }
         "renderer_played" -> { { PlayedTwin() } }
         "column" -> { { ListTwin(lazy = false) } }

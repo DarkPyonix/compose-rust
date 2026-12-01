@@ -145,6 +145,19 @@ host_observation_offsets_compose_phase() {
         "$(field offsets renderer 1 recompositions) nodes recomposed"
 }
 
+# The hand-written control beside `driven`: the same batch with no composition on the Host,
+# so a difference between the two is the Host's and not the renderer's. Reported, not judged.
+driven_raw_control() {
+    local raw composed
+    raw="$(field driven_raw renderer 1 alloc_bytes_per_frame)"
+    composed="$(field driven renderer 1 alloc_bytes_per_frame)"
+    if [[ -z "$raw" ]]; then
+        echo "driven_raw: FAIL no measurement was printed" >&2
+        return 1
+    fi
+    echo "driven_raw: renderer $raw bytes per frame by hand, $composed through the composition"
+}
+
 # The scenes each check reads.
 scenes_for() {
     case "$1" in
@@ -156,6 +169,7 @@ scenes_for() {
         nfr9_draw_column_matches_compose) echo column ;;
         nfr9_draw_lazy_column_matches_compose) echo lazy_column ;;
         host_observation_offsets_compose_phase) echo offsets ;;
+        driven_raw_control) echo driven_raw driven ;;
         *) return 1 ;;
     esac
 }
@@ -169,6 +183,7 @@ checks=(
     nfr9_draw_column_matches_compose
     nfr9_draw_lazy_column_matches_compose
     host_observation_offsets_compose_phase
+    driven_raw_control
 )
 
 [[ $# -eq 3 ]] || usage
@@ -185,7 +200,7 @@ out="$(cd "$out" && pwd)"
 
 if [[ "$check" == all ]]; then
     if [[ -n "$app" ]]; then
-        "$repo/scripts/parity/scenes.sh" "$out" "$app" driven css renderer_played empty column lazy_column offsets
+        "$repo/scripts/parity/scenes.sh" "$out" "$app" driven css renderer_played empty column lazy_column offsets driven_raw
     fi
     status=0
     for name in "${checks[@]}"; do "$name" || status=1; done

@@ -4,10 +4,16 @@
 //! (`renderer/macos/src/ParityScenes.kt`), sent the way an application sends it, so the
 //! renderer's frame costs and allocation can be held against the twin's:
 //!
-//! - `driven`: one bar whose width a component writes every frame, one `SetModifier` of
-//!   `Width` per frame.
-//! - `css`: the same bar, its width a 300 frame transition eased in and out that the Host
-//!   advances and sends: the same shape of batch with other values.
+//! - `driven`: one bar in a component whose width is a state the Host's frame callback writes
+//!   every frame. The `Recomposer` composes it again and its diff is the one `SetModifier` of
+//!   `Width` the renderer receives.
+//! - `css`: the same component, the state written by a transition the Host advances: 300
+//!   frames eased in and out, sampled each frame from the frame time the way a CSS transition
+//!   on a property the renderer cannot play is stepped by the Host. The same shape of batch
+//!   with other values.
+//! - `driven_raw`: a control, not a requirement's scene. The same bar with its `SetModifier`
+//!   written by hand, no composition, so the cost of the `Recomposer` itself can be told
+//!   apart from the renderer's. Its twin is `driven`'s.
 //! - `renderer_played`: a hundred boxes, each with an opacity, a turn and a background the
 //!   renderer plays. The Host is not called per frame.
 //! - `empty`: a frame asked for every frame and answered with no records.
@@ -18,11 +24,13 @@
 //! The renderer measures and quits by itself; this side only keeps the frames coming.
 
 use compose_rust::protocol::{HostEvent, Mutation, PropertyValue, ProtocolError};
+use compose_rust::runtime::{Composable, MutableState, Recomposer, mutable_state_of};
 use compose_rust::schema::{
     AnimatedProperty, Animation, AnimationEvents, Color, ColorInterpolation, FillMode, Keyframe,
     KeyframeValue, Modifier, Paint, PlayState, PlaybackDirection, PropertyKind, Timing,
     TransformFunction, WidgetKind,
 };
+use compose_rust::ui::*;
 use compose_rust::{Batch, Runtime};
 use std::borrow::Cow;
 use std::task::{Context, Poll};
@@ -44,6 +52,7 @@ const BLUE: Paint = Paint::Literal(Color(0xFF00_00FF));
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scene {
     Driven,
+    DrivenRaw,
     Css,
     RendererPlayed,
     Empty,
@@ -56,6 +65,7 @@ impl Scene {
     pub fn parse(name: &str) -> Option<Self> {
         Some(match name {
             "driven" => Self::Driven,
+            "driven_raw" => Self::DrivenRaw,
             "css" => Self::Css,
             "renderer_played" => Self::RendererPlayed,
             "empty" => Self::Empty,
@@ -89,6 +99,103 @@ fn driven_width(frame: u32) -> f32 {
 fn css_width(frame: u32) -> f32 {
     let t = f64::from(frame % 300) / 300.0;
     (10.0 + 300.0 * (1.0 - (t * std::f64::consts::PI).cos()) / 2.0) as f32
+}
+
+/// The runtime for `scene`: a composed component for `driven` and `css`, the hand-written
+/// batches for every other scene.
+pub fn runtime(scene: Scene) -> std::boxed::Box<dyn Runtime> {
+    match scene {
+        Scene::Driven | Scene::Css => std::boxed::Box::new(ComponentScene::new(scene)),
+        _ => std::boxed::Box::new(ParityScene::new(scene)),
+    }
+}
+
+/// The bar of `driven` and `css`: a white square holding a red bar whose width is `width`.
+#[Composable]
+fn WidthBar(width: MutableState<f32>) {
+    let current = width.get();
+    Box!(
+        modifier = compose_rust::ui::Modifier
+            .size(400.0, 400.0)
+            .background(WHITE),
+        {
+            Box!(
+                modifier = compose_rust::ui::Modifier
+                    .height(20.0)
+                    .width(current)
+                    .background(RED),
+                {}
+            );
+        }
+    );
+}
+
+/// How long the `css` transition runs, in frames of the frame clock: 300 at 60 Hz.
+const CSS_TRANSITION_NANOS: u64 = 5_000_000_000;
+
+/// `driven` and `css` as an application writes them: a component and a state.
+pub struct ComponentScene {
+    inner: Recomposer,
+    width: MutableState<f32>,
+    scene: Scene,
+    frame: u32,
+    started_nanos: Option<u64>,
+}
+
+impl ComponentScene {
+    pub fn new(scene: Scene) -> Self {
+        let width = mutable_state_of(driven_width(0));
+        Self {
+            inner: Recomposer::new(move || WidthBar(width)),
+            width,
+            scene,
+            frame: 0,
+            started_nanos: None,
+        }
+    }
+}
+
+impl Runtime for ComponentScene {
+    fn batch(&self) -> &Batch {
+        self.inner.batch()
+    }
+
+    fn batch_mut(&mut self) -> &mut Batch {
+        self.inner.batch_mut()
+    }
+
+    fn rebuild(&mut self) {
+        self.inner.rebuild();
+    }
+
+    /// The frame callback: writes the state, and the composition that follows sends the diff.
+    fn render(&mut self, frame_time_nanos: Option<u64>) {
+        if let Some(now) = frame_time_nanos {
+            self.frame = self.frame.wrapping_add(1);
+            let width = match self.scene {
+                Scene::Css => {
+                    // The transition restarts from the first frame each time it ends, as a
+                    // style toggled back and forth would.
+                    let started = *self.started_nanos.get_or_insert(now);
+                    let elapsed = now.saturating_sub(started) % CSS_TRANSITION_NANOS;
+                    let frame = (elapsed * 300 / CSS_TRANSITION_NANOS) as u32;
+                    css_width(frame)
+                }
+                _ => driven_width(self.frame),
+            };
+            self.width.update(|value| *value = width);
+        }
+        self.inner.render(frame_time_nanos);
+    }
+
+    fn handle_event(&mut self, event: &HostEvent<'_>) -> Result<i64, ProtocolError> {
+        self.inner.handle_event(event)
+    }
+
+    /// Always ready, so the Host asks for another frame after every one it renders.
+    fn poll_work(&mut self, _context: &mut Context<'_>) -> Poll<()> {
+        Poll::Ready(())
+    }
 }
 
 pub struct ParityScene {
@@ -344,7 +451,7 @@ impl Runtime for ParityScene {
 
     fn rebuild(&mut self) {
         match self.scene {
-            Scene::Driven | Scene::Css | Scene::Empty => self.bar_scene(),
+            Scene::Driven | Scene::DrivenRaw | Scene::Css | Scene::Empty => self.bar_scene(),
             Scene::RendererPlayed => self.played_scene(),
             Scene::Column => self.list_scene(false),
             Scene::LazyColumn => self.list_scene(true),
@@ -360,11 +467,11 @@ impl Runtime for ParityScene {
         self.frame = self.frame.wrapping_add(1);
         let frame = self.frame;
         match self.scene {
-            Scene::Driven | Scene::Css => {
-                let width = if self.scene == Scene::Driven {
-                    driven_width(frame)
-                } else {
+            Scene::Driven | Scene::DrivenRaw | Scene::Css => {
+                let width = if self.scene == Scene::Css {
                     css_width(frame)
+                } else {
+                    driven_width(frame)
                 };
                 self.batch.write(Mutation::SetModifier {
                     node_id: BAR,

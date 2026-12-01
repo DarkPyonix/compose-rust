@@ -15,7 +15,8 @@
 #     alloc_bytes_per_frame=<b> gc_collections=<c> valid=<0|1> recompositions=<r>
 #     compose_p99_ns=<ns> draw_p99_ns=<ns>
 #
-# Scenes: driven, css, renderer_played, empty, column, lazy_column, offsets. `empty` has no
+# Scenes: driven, css, renderer_played, empty, column, lazy_column, offsets, and driven_raw,
+# a control that sends driven's batch by hand with no composition behind it. `empty` has no
 # twin: a frame with no records is held to zero bytes, not to a twin. A run that does not end
 # by itself within SCENE_SECONDS (120 by default) is killed and leaves no line, which the
 # check reading the lines reports as a failure. .github/scripts/parity-scenes-check.sh judges

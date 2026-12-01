@@ -756,7 +756,7 @@ fn main() {
     }
     if let Some(scene) = parity_scene::argument() {
         LaunchBuilder::new().launch_runtime(move || {
-            Box::new(parity_scene::ParityScene::new(scene)) as Box<dyn Runtime>
+            parity_scene::runtime(scene)
         });
         return;
     }
