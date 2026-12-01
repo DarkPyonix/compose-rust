@@ -269,7 +269,8 @@ internal fun HostButton(
     val tint = if (enabled) {
         content.copy(alpha = content.alpha * contentAlpha)
     } else {
-        val fill = node.modifiers.filterIsInstance<ProtocolModifier.Background>().lastOrNull()
+        // Read live: a new background colour is written without composing the node again.
+        val fill = node.modifiers.lastLive<ProtocolModifier.Background>()
             ?.let { theme.color(it.paint) } ?: container
         // The surface behind the button is not known here, so the label has to hold its
         // contrast over each surface a screen puts a button on: the page, a card, a raised card.

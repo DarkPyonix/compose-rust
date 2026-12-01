@@ -1,6 +1,9 @@
 package dev.darkpyonix.composerust.ui.node
 
+import androidx.compose.runtime.MutableIntState
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.neverEqualPolicy
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -36,6 +39,7 @@ import dev.darkpyonix.composerust.foundation.fontFeatureSettings
 import dev.darkpyonix.composerust.foundation.spanFontFeatureSettings
 import dev.darkpyonix.composerust.protocol.CodeEditorRecords
 import dev.darkpyonix.composerust.protocol.HostEvent
+import dev.darkpyonix.composerust.ui.AffineParts
 import dev.darkpyonix.composerust.ui.SEMANTICS_STATE_MASK
 
 /**
@@ -110,8 +114,8 @@ internal sealed interface RichRequest {
  * invalidates only the composables that read that node.
  */
 class Node internal constructor(val id: Int, val widget: WidgetKind) {
-    internal val props = mutableStateMapOf<PropertyKind, PropertyValue>()
-    internal val modifiers = mutableStateListOf<ProtocolModifier>()
+    internal val props = NodeProps()
+    internal val modifiers = NodeModifiers()
     internal val children = mutableStateListOf<Int>()
     internal var parentId: Int = NodeTable.ROOT_ID
     internal var hostText by mutableStateOf<HostText?>(null)
@@ -244,6 +248,192 @@ class Node internal constructor(val id: Int, val widget: WidgetKind) {
 
     /** The raw bytes of a byte-valued property, such as a Canvas command list. */
     fun bytes(kind: PropertyKind): ByteArray? = (props[kind] as? PropertyValue.Bytes)?.value
+}
+
+/**
+ * A node's properties, each kind its own snapshot state.
+ *
+ * A reader observes the one kind it reads, so a `SetProp` invalidates the places that read
+ * that kind of that node and nothing else. A value equal to the one held writes nothing:
+ * the decoder makes a new object for every record, so equality is by value.
+ *
+ * The states are made the first time a kind is read, so a node pays only for the kinds
+ * something reads. What a node holds is also kept in a plain array, which is what a write
+ * compares against and what [peek] answers, so comparing reads no state.
+ */
+class NodeProps internal constructor() {
+    private val values = arrayOfNulls<PropertyValue>(KINDS)
+    private val states = arrayOfNulls<MutableState<PropertyValue?>>(KINDS)
+    private val shapes = arrayOfNulls<MutableIntState>(KINDS)
+
+    /** The value of [kind], observed by whoever reads it. */
+    operator fun get(kind: PropertyKind): PropertyValue? {
+        val index = kind.ordinal
+        val state = states[index] ?: mutableStateOf(values[index]).also { states[index] = it }
+        return state.value
+    }
+
+    /** Sets [kind] to [value]; see [write]. */
+    operator fun set(kind: PropertyKind, value: PropertyValue) {
+        write(kind, value)
+    }
+
+    /**
+     * Sets [kind] to [value] and answers whether that changed anything. An equal value
+     * leaves every state alone.
+     */
+    fun write(kind: PropertyKind, value: PropertyValue?): Boolean {
+        val index = kind.ordinal
+        val old = values[index]
+        if (old == value) return false
+        values[index] = value
+        states[index]?.value = value
+        val shape = shapes[index]
+        if (shape != null) {
+            val code = shapeOf(value)
+            if (shape.intValue != code) shape.intValue = code
+        }
+        return true
+    }
+
+    /** Clears [kind] and gives back what it held. */
+    fun remove(kind: PropertyKind): PropertyValue? {
+        val old = values[kind.ordinal]
+        write(kind, null)
+        return old
+    }
+
+    /** The value of [kind] without observing it: for comparing, and for a reader that observes [shape]. */
+    fun peek(kind: PropertyKind): PropertyValue? = values[kind.ordinal]
+
+    /**
+     * Observes only what kind of value [kind] holds: none, or which variant, and for an
+     * integer which tag its top half carries (a colour's role or literal). A reader that
+     * builds with what kind of value it is and reads the value itself while drawing reads
+     * this, and is not invalidated by a value of the same kind.
+     */
+    fun shape(kind: PropertyKind): Int {
+        val index = kind.ordinal
+        val state = shapes[index] ?: mutableIntStateOf(shapeOf(values[index])).also { shapes[index] = it }
+        return state.intValue
+    }
+
+    private companion object {
+        val KINDS = PropertyKind.entries.size
+
+        fun shapeOf(value: PropertyValue?): Int = when (value) {
+            null -> 0
+            is PropertyValue.Integer -> 1 + ((value.value ushr 32).toInt() and 0xFF)
+            else -> 0x1000
+        }
+    }
+}
+
+/**
+ * A node's modifier slots, each its own snapshot state.
+ *
+ * Every slot has two states. Its shape is what a chain is built from: which modifier it
+ * holds and every value that changes how the chain is made. Its value is everything,
+ * and is read by the drawing, layer, placement and measuring code a chain is built with.
+ * A modifier whose value only decides how the node is drawn, placed or measured (an
+ * opacity, a transform, an offset, a literal background or border colour, a width or a
+ * height) writes only its value when it changes, so the node is neither composed again nor
+ * its chain built again. Anything else writes both. An equal value writes neither.
+ *
+ * As a list it answers with the values, observing the shapes: a reader in a composition
+ * that asks what a slot holds is told the current value and invalidated only when the
+ * slot's shape changes. A reader whose result depends on such a value reads it with
+ * [live] or [lastLive] instead.
+ */
+class NodeModifiers internal constructor() : AbstractList<ProtocolModifier>() {
+    private class Slot(value: ProtocolModifier) {
+        var current: ProtocolModifier = value
+        val shape: MutableState<ProtocolModifier> = mutableStateOf(value, neverEqualPolicy())
+        val value: MutableState<ProtocolModifier> = mutableStateOf(value, neverEqualPolicy())
+    }
+
+    private val slots = ArrayList<Slot>()
+    private val count = mutableIntStateOf(0)
+    private val shapeRevision = mutableIntStateOf(0)
+
+    override val size: Int get() = count.intValue
+
+    override fun get(index: Int): ProtocolModifier {
+        val slot = slots[index]
+        slot.shape.value
+        return slot.current
+    }
+
+    /**
+     * Counts every change of a slot's shape and of how many slots there are. A chain built
+     * from these slots is kept for as long as this stays the same.
+     */
+    val revision: Int get() = shapeRevision.intValue
+
+    /** What slot [index] holds, observing nothing: for comparing. */
+    fun peek(index: Int): ProtocolModifier = slots[index].current
+
+    /** What slot [index] holds, observing every change of it. */
+    fun live(index: Int): ProtocolModifier = slots[index].value.value
+
+    /** The last slot holding a [T], read with [live], or null where none does. */
+    inline fun <reified T : ProtocolModifier> lastLive(): T? {
+        for (index in size - 1 downTo 0) {
+            if (get(index) is T) return live(index) as? T
+        }
+        return null
+    }
+
+    /** Adds a slot at the end holding [value]. */
+    fun add(value: ProtocolModifier) {
+        slots.add(Slot(value))
+        count.intValue = slots.size
+        shapeRevision.intValue++
+    }
+
+    /**
+     * Puts [value] in slot [index], adding empty slots up to it, and gives back what the
+     * slot held, or null where it already held an equal value and nothing was written.
+     */
+    fun write(index: Int, value: ProtocolModifier): ProtocolModifier? {
+        while (slots.size <= index) add(ProtocolModifier.Empty)
+        val slot = slots[index]
+        val old = slot.current
+        if (old == value) return null
+        slot.current = value
+        slot.value.value = value
+        if (!sameShape(old, value)) {
+            slot.shape.value = value
+            shapeRevision.intValue++
+        }
+        return old
+    }
+
+    internal companion object {
+        /**
+         * Whether a slot that held [old] and now holds [new] builds the same chain, which is
+         * so when the chain reads what changed while drawing, placing or measuring.
+         */
+        fun sameShape(old: ProtocolModifier, new: ProtocolModifier): Boolean = when (old) {
+            is ProtocolModifier.Alpha -> new is ProtocolModifier.Alpha
+            is ProtocolModifier.Offset -> new is ProtocolModifier.Offset
+            is ProtocolModifier.Width -> new is ProtocolModifier.Width && definite(old.value) == definite(new.value)
+            is ProtocolModifier.Height -> new is ProtocolModifier.Height && definite(old.value) == definite(new.value)
+            is ProtocolModifier.Size -> new is ProtocolModifier.Size &&
+                definite(old.width) == definite(new.width) && definite(old.height) == definite(new.height)
+            is ProtocolModifier.Transform -> new is ProtocolModifier.Transform &&
+                old.originX == new.originX && old.originY == new.originY &&
+                AffineParts.isOneLayer(old.a, old.b, old.c, old.d) == AffineParts.isOneLayer(new.a, new.b, new.c, new.d)
+            is ProtocolModifier.Background -> new is ProtocolModifier.Background &&
+                old.paint is Paint.Literal && new.paint is Paint.Literal
+            is ProtocolModifier.Border -> new is ProtocolModifier.Border && old.width == new.width &&
+                old.paint is Paint.Literal && new.paint is Paint.Literal
+            else -> false
+        }
+
+        /** A size the layout takes as given: a finite number of zero or more. */
+        private fun definite(value: Float): Boolean = value >= 0f && value.isFinite()
+    }
 }
 
 /** One node that hears a request to go back, and the handler it is sent to. */
@@ -628,7 +818,7 @@ class NodeTable {
     internal fun drainErrors(): List<TableError> {
         // Asked once the whole batch is in, because a batch may start an animation before
         // the record that gives it something to play on.
-        animations.afterBatch { code, message -> fail(code, message) }
+        animations.afterBatch(failure)
         batchSerial++
         if (errors.isEmpty()) return emptyList()
         val drained = errors.toList()
@@ -1393,10 +1583,19 @@ class NodeTable {
                 return
             }
         }
-        if (mutation.value is PropertyValue.None) {
-            node.props.remove(mutation.property)
+        val changed = if (mutation.value is PropertyValue.None) {
+            node.props.remove(mutation.property) != null
         } else {
-            node.props[mutation.property] = mutation.value
+            node.props.write(mutation.property, mutation.value)
+        }
+        // A value equal to the one the node holds writes nothing and invalidates nothing.
+        // A scroll container's stated move is the exception: the Host states it again to
+        // move there again, so it is passed on whatever it equals.
+        if (!changed) {
+            if (mutation.property == PropertyKind.Count && node.scroll != null) {
+                node.scroll.stated(batchSerial, (mutation.value as? PropertyValue.Integer)?.value ?: 0L)
+            }
+            return
         }
         if (node.code != null) feedCode(node, mutation.property, mutation.value)
         if (mutation.property == PropertyKind.OnBackRequested) {
@@ -1475,11 +1674,7 @@ class NodeTable {
                     "${modifier.saturation}; both must be numbers of zero or more, so the node is painted with its tint",
             )
         }
-        while (node.modifiers.size <= mutation.index) {
-            node.modifiers.add(ProtocolModifier.Empty)
-        }
-        val replaced = node.modifiers[mutation.index]
-        node.modifiers[mutation.index] = mutation.modifier
+        val replaced = node.modifiers.write(mutation.index, mutation.modifier) ?: return
         // Counted rather than searched for. Whether any node in the tree is made of a
         // material decides whether the window is stood up in a form that can show what is
         // behind it, and that question is asked once per frame: walking the tree to answer
@@ -1659,6 +1854,9 @@ class NodeTable {
     private fun fail(code: Int, message: String) {
         errors += TableError(code, message)
     }
+
+    /** [fail], made once, so a batch that asks whether anything failed allocates nothing. */
+    private val failure: (Int, String) -> Unit = ::fail
 
     /**
      * Records a protocol error found outside the batch itself, such as a measure request
