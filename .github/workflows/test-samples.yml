@@ -1009,8 +1009,8 @@ jobs:
           PLAYWRIGHT_DIR="$RUNNER_TEMP/playwright" FRAME_CLOCK_SAMPLE=owner-checks FRAME_CLOCK_LOG="$log" \
             node .github/scripts/check-sample-pages.mjs pages owner-checks
           echo "### Web frame clock" >> "$GITHUB_STEP_SUMMARY"
-          ./.github/scripts/frame-clock-check.sh --log "$log" 1 \
-            nfr9_one_frame_clock_per_window_web_host_frames_equal_animation_frames 2>&1 \
+          ./.github/scripts/frame-clock-check.sh nfr9_one_frame_clock_per_window_web_host_frames_equal_animation_frames \
+            --log "$log" 2>&1 \
             | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the frame clock log

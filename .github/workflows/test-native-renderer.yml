@@ -506,8 +506,8 @@ jobs:
           log="$RUNNER_TEMP/frame-clock/nfr9_one_frame_clock_per_window_ios_host_frames_equal_display_link_ticks.log"
           ./renderer/desktop/scripts/ios-smoke-test.sh --frame-clock "$log" > /dev/null
           echo "### iOS frame clock" >> "$GITHUB_STEP_SUMMARY"
-          ./.github/scripts/frame-clock-check.sh --log "$log" 1 \
-            nfr9_one_frame_clock_per_window_ios_host_frames_equal_display_link_ticks 2>&1 \
+          ./.github/scripts/frame-clock-check.sh nfr9_one_frame_clock_per_window_ios_host_frames_equal_display_link_ticks \
+            --log "$log" 2>&1 \
             | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the frame clock log

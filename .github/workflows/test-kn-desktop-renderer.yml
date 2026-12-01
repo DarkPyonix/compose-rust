@@ -303,11 +303,11 @@ jobs:
           app=compose-rust/tests/fixtures/consumer/target/release/consumer
           status=0
           echo "### macOS Kotlin/Native frame clock" >> "$GITHUB_STEP_SUMMARY"
-          ./.github/scripts/frame-clock-check.sh "$app" --frame-clock 1 \
-            nfr9_one_frame_clock_per_window_macos_host_frames_equal_display_ticks "$out" 2>&1 \
+          ./.github/scripts/frame-clock-check.sh nfr9_one_frame_clock_per_window_macos_host_frames_equal_display_ticks \
+            "$app" "$out" 2>&1 \
             | tee -a "$GITHUB_STEP_SUMMARY" || status=1
-          ./.github/scripts/frame-clock-check.sh "$app" --frame-clock-windows 2 \
-            nfr9_one_frame_clock_per_window_macos_two_windows_do_not_double_host_frames "$out" 2>&1 \
+          ./.github/scripts/frame-clock-check.sh nfr9_one_frame_clock_per_window_macos_two_windows_do_not_double_host_frames \
+            "$app" "$out" 2>&1 \
             | tee -a "$GITHUB_STEP_SUMMARY" || status=1
           exit "$status"
 
@@ -416,12 +416,12 @@ jobs:
           status=0
           echo "### Linux Kotlin/Native frame clock" >> "$GITHUB_STEP_SUMMARY"
           xvfb-run -a -s '-screen 0 1280x1024x24' ./.github/scripts/frame-clock-check.sh \
-            "$app" --frame-clock 1 \
-            nfr9_one_frame_clock_per_window_linux_host_frames_equal_clock_ticks "$RUNNER_TEMP/frame-clock" 2>&1 \
+            nfr9_one_frame_clock_per_window_linux_host_frames_equal_clock_ticks \
+            "$app" "$RUNNER_TEMP/frame-clock" 2>&1 \
             | tee -a "$GITHUB_STEP_SUMMARY" || status=1
           xvfb-run -a -s '-screen 0 1280x1024x24' ./.github/scripts/frame-clock-check.sh \
-            "$app" --frame-clock-windows 2 \
-            nfr9_one_frame_clock_per_window_linux_two_windows_do_not_double_host_frames "$RUNNER_TEMP/frame-clock" 2>&1 \
+            nfr9_one_frame_clock_per_window_linux_two_windows_do_not_double_host_frames \
+            "$app" "$RUNNER_TEMP/frame-clock" 2>&1 \
             | tee -a "$GITHUB_STEP_SUMMARY" || status=1
           exit "$status"
 

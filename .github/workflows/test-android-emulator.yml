@@ -66,7 +66,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
             adb install -r "$RUNNER_TEMP/apk/owner-checks-android-x86_64.apk"
-            mkdir -p "$RUNNER_TEMP/android-checks"; ./.github/scripts/android-frame-clock.sh "$PACKAGE" "$RUNNER_TEMP/android-checks" > "$RUNNER_TEMP/android-checks/frame-clock.txt" 2>&1; s=$?; cat "$RUNNER_TEMP/android-checks/frame-clock.txt" | tee -a "$GITHUB_STEP_SUMMARY"; exit $s
+            mkdir -p "$RUNNER_TEMP/android-checks"; ./.github/scripts/android-frame-clock.sh nfr9_one_frame_clock_per_window_android_host_frames_equal_choreographer_ticks "$PACKAGE" "$RUNNER_TEMP/android-checks" > "$RUNNER_TEMP/android-checks/frame-clock.txt" 2>&1; s=$?; cat "$RUNNER_TEMP/android-checks/frame-clock.txt" | tee -a "$GITHUB_STEP_SUMMARY"; exit $s
 
       - name: Keep the check logs
         if: always()

@@ -196,8 +196,8 @@ jobs:
         run: |
           set -euo pipefail
           echo "### GraalVM AppKit frame clock" >> "$GITHUB_STEP_SUMMARY"
-          ./.github/scripts/frame-clock-check.sh "$PWD/target/parity/debug/consumer" --frame-clock 1 \
-            nfr9_one_frame_clock_per_window_graalvm_macos_host_frames_equal_clock_ticks "$RUNNER_TEMP/frame-clock" 2>&1 \
+          ./.github/scripts/frame-clock-check.sh nfr9_one_frame_clock_per_window_graalvm_macos_host_frames_equal_clock_ticks \
+            "$PWD/target/parity/debug/consumer" "$RUNNER_TEMP/frame-clock" 2>&1 \
             | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the frame clock logs
@@ -433,8 +433,8 @@ jobs:
           set -euo pipefail
           echo "### GraalVM X11 frame clock" >> "$GITHUB_STEP_SUMMARY"
           xvfb-run -a -s '-screen 0 1280x1024x24' ./.github/scripts/frame-clock-check.sh \
-            "$PWD/target/linux-input-check-shared/debug/consumer" --frame-clock 1 \
-            nfr9_one_frame_clock_per_window_graalvm_linux_host_frames_equal_clock_ticks "$RUNNER_TEMP/frame-clock" 2>&1 \
+            nfr9_one_frame_clock_per_window_graalvm_linux_host_frames_equal_clock_ticks \
+            "$PWD/target/linux-input-check-shared/debug/consumer" "$RUNNER_TEMP/frame-clock" 2>&1 \
             | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the frame clock logs

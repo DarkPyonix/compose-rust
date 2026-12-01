@@ -420,8 +420,8 @@ jobs:
           out="$(cygpath -u "$RUNNER_TEMP")/frame-clock"
           echo "### Windows Kotlin/Native frame clock" >> "$GITHUB_STEP_SUMMARY"
           ./.github/scripts/frame-clock-check.sh \
-            target/windows-consumer-check/release/release/consumer.exe --frame-clock 1 \
-            nfr9_one_frame_clock_per_window_windows_host_frames_equal_clock_ticks "$out" 2>&1 \
+            nfr9_one_frame_clock_per_window_windows_host_frames_equal_clock_ticks \
+            target/windows-consumer-check/release/release/consumer.exe "$out" 2>&1 \
             | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the frame clock logs

@@ -13,24 +13,52 @@
 # second is left out (the window is still starting), and what is judged is the difference
 # between the line after it and the last line.
 #
-# Usage: frame-clock-check.sh <application> <argument> <windows> <test name> <output directory>
-#        frame-clock-check.sh --log <log> <windows> <test name>
+# Usage: frame-clock-check.sh <check> <application> <output directory>
+#        frame-clock-check.sh <check> --log <log>
 #
-# The second form judges a log another script already collected, for a platform whose
-# application is not started from here (a simulator, an emulator, a browser).
+# <check> is one of the functions below, each named after the requirement it checks. It says
+# how many windows are judged and which argument starts the application's animation. The
+# second form judges a log another script already collected, for a platform whose
+# application is not started from here (a simulator, an emulator, a browser). An unknown
+# check is an error.
 set -euo pipefail
 
-if [[ $# -eq 4 && "$1" == "--log" ]]; then
-    log="$2"
-    windows="$3"
-    name="$4"
+# One window, started with --frame-clock, or two, started with --frame-clock-windows.
+one_window() { windows=1; argument=--frame-clock; }
+two_windows() { windows=2; argument=--frame-clock-windows; }
+
+nfr9_one_frame_clock_per_window_macos_host_frames_equal_display_ticks() { one_window; }
+nfr9_one_frame_clock_per_window_macos_two_windows_do_not_double_host_frames() { two_windows; }
+nfr9_one_frame_clock_per_window_linux_host_frames_equal_clock_ticks() { one_window; }
+nfr9_one_frame_clock_per_window_linux_two_windows_do_not_double_host_frames() { two_windows; }
+nfr9_one_frame_clock_per_window_windows_host_frames_equal_clock_ticks() { one_window; }
+nfr9_one_frame_clock_per_window_graalvm_macos_host_frames_equal_clock_ticks() { one_window; }
+nfr9_one_frame_clock_per_window_graalvm_linux_host_frames_equal_clock_ticks() { one_window; }
+nfr9_one_frame_clock_per_window_graalvm_windows_host_frames_equal_clock_ticks() { one_window; }
+nfr9_one_frame_clock_per_window_ios_host_frames_equal_display_link_ticks() { one_window; }
+nfr9_one_frame_clock_per_window_android_host_frames_equal_choreographer_ticks() { one_window; }
+nfr9_one_frame_clock_per_window_web_host_frames_equal_animation_frames() { one_window; }
+
+usage() {
+    echo "usage: $0 <check> <application> <output directory>" >&2
+    echo "       $0 <check> --log <log>" >&2
+    exit 2
+}
+
+[[ $# -eq 3 ]] || usage
+name="$1"
+if [[ "$name" != nfr9_one_frame_clock_per_window_* ]] || [[ "$(type -t "$name" 2>/dev/null)" != function ]]; then
+    echo "frame-clock-check: '$name' is not a frame clock check" >&2
+    exit 2
+fi
+"$name"
+
+if [[ "$2" == "--log" ]]; then
+    log="$3"
     [[ -f "$log" ]] || { echo "$name: FAIL no log at $log" >&2; exit 1; }
-elif [[ $# -eq 5 ]]; then
-    app="$1"
-    argument="$2"
-    windows="$3"
-    name="$4"
-    out="$5"
+else
+    app="$2"
+    out="$3"
     seconds="${DXC_FRAME_CLOCK_SECONDS:-6}"
 
     mkdir -p "$out"
@@ -44,10 +72,6 @@ elif [[ $# -eq 5 ]]; then
     sleep 1
     kill -9 "$pid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
-else
-    echo "usage: $0 <application> <argument> <windows> <test name> <output directory>" >&2
-    echo "       $0 --log <log> <windows> <test name>" >&2
-    exit 2
 fi
 
 status=0
