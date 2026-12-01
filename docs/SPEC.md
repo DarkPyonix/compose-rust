@@ -6521,6 +6521,50 @@ pub mod frame_phases {
     레코드 칸에 들어가고, Android 레코드에 `android_frame_metrics` 비트가 선다.
 
 
+### 5.1.3 그리기 무효화 범위 (NFR-9, `Agreed`)
+
+[leader, 2026-12-01] 행 300개 목록에서 막대 하나의 너비만 매 프레임 바뀌는 화면의 그리기 단계가 프레임당 1.96ms이고, 같은 화면의 순수 Compose는 0.57ms다(#1149). 프로필에서 `GraphicsLayer#record`가 `CacheDrawModifierNodeImpl.draw`와 `onDrawBehind`를 거쳐 300행을 모두 다시 기록한다. 스냅샷 읽기 관측 비용(1.26ms 대 0.38ms)도 대부분 여기서 나온다. 이 항목은 바뀐 노드만 다시 그려지도록 정한다.
+
+원인은 셋이다. 둘은 §5.1.4와 같은 원인이고, 고치는 것도 §5.1.4다.
+- 부모 `RenderNode`가 자식과 자손의 수정자 목록을 읽는다(가중치, 교차축 내재 크기, 스크롤 자손 검사). 그래서 행 하나의 `SetModifier`가 목록 노드를 다시 구성한다. §5.1.4 규칙 1(키 단위 관찰)이 이것을 없앤다.
+- 다시 구성될 때마다 수정자 체인을 새로 만들고, 새 그리기 람다를 가진 `drawWithCache` 요소는 이전 것과 같지 않다고 판정되어 그리기 캐시가 버려지고 그리기가 무효화된다. §5.1.4 규칙 2(값만 바뀌면 체인을 다시 만들지 않음)가 이것을 없앤다.
+- 행에 자기 레이어가 없다. 모든 행이 목록이나 가장 가까운 조상의 레이어 하나에 그려지므로, 막대 하나의 배치가 바뀌면 그 레이어가 다시 기록되고 300행의 그리기가 모두 다시 실행된다. 순수 Compose의 `LazyColumn`은 항목마다 레이어를 두어 바뀐 항목 하나만 다시 기록한다. 이것이 이 항목의 고유한 규칙이다.
+
+**용어.**
+- 그리는 노드: 자기 그리기가 있는 노드. 배경, 테두리, 글자, 그림, 모양(외곽선, 그림자, 오버레이 포함) 중 하나라도 그린다.
+- 다시 기록: 그 노드의 그리기 코드(`drawBehind`, `drawWithCache`의 `onDraw*`, `drawWithContent`, 위젯 자신의 그리기)가 그 프레임에 실행되는 것. 캐시 재생성(`onBuildDrawCache`)과, 부모 레이어가 다시 기록되면서 다시 실행되는 것을 모두 센다.
+
+**규칙 1. 그리는 노드만 자기 레이어를 가진다.** 그리는 노드는 자기 그리기를 자기 레이어(`graphicsLayer`)에 기록한다. 그리는 것이 없는 노드(배치만 하는 `Column`, `Row`, `Box` 등)는 레이어를 만들지 않는다([leader, 2026-12-01]). 그래서 한 노드의 그리기나 배치가 바뀌면 그 노드의 레이어만 다시 기록되고, 부모는 자식 레이어를 다시 그리는 호출만 한다.
+
+**규칙 2. 상한.** 그리기 입력이 바뀌지 않은 노드의 다시 기록은 프레임당 0회다. 바뀐 노드는 프레임당 1회 이하다([leader, 2026-12-01]). 형제가 바뀐 노드 때문에 자리만 옮기면 레이어 위치만 바뀌고 다시 기록은 0회다.
+
+**규칙 3. 시간 상한.** §5.1.5가 할당 상한을 같은 화면의 순수 Compose 기준선에 대어 정하듯, 그리기 단계 시간도 같은 화면의 순수 Compose 쌍둥이에 대어 정한다. 아래 장면에서 K/N 배포 렌더러의 프레임당 그리기 단계 시간(§5.1.2의 프레임 단계 시각)은 기준선 × 1.1 이하다([leader, 2026-12-01]). 예열 프레임 120개를 버리고 이어지는 600프레임의 p99로 판정한다.
+
+**장면.**
+1. `column` (주 장면): 평범한 행 300개를 담은 `Column`. 각 행은 배경이 있는 막대 하나와 글자 하나를 가진다. 컴포넌트가 매 프레임 한 행의 막대 너비를 쓰고, 렌더러는 프레임마다 `SetModifier`(`Width`) 1건을 받는다. #1149에서 잰 dioxus 장면과 같은 모양이다. 기준선은 같은 행을 `Column`에 두고 막대 너비를 `mutableStateOf`로 바꾸는 순수 Compose 화면이다.
+2. `lazy_column`: 같은 행 300개를 `LazyColumn`에 둔 장면. 기준선은 같은 `LazyColumn`의 순수 Compose 화면이다.
+
+**세는 방법.** §5.1.4의 시험이 쓰는 `RenderNodeObserver`를 넓힌다. 운영에서는 null이고, null이면 체인에 아무것도 더하지 않는다(할당 0, §5.1.5).
+- `onDraw: ((nodeId: Int) -> Unit)?`: 설정되면 `RenderNode`가 노드 체인의 가장 바깥 그리기 자리에 그리기 계수기를 하나 붙인다. 부모 레이어가 다시 기록될 때도 실행되므로, 캐시가 살아 있어도 다시 실행된 그리기를 빠짐없이 센다.
+- `onBuildDrawCache: ((nodeId: Int) -> Unit)?`: 체인의 `drawWithCache` 블록이 캐시를 다시 만들 때 부른다. 버려진 캐시를 따로 잡는다.
+- 프레임 경계는 `runComposeUiTest`의 `mainClock.advanceTimeByFrame()` 한 번이다. 프레임마다 노드별 횟수를 비우고 판정한다.
+- Compose의 `GraphicsLayer.record` 횟수는 데스크톱 시험에서 공개 훅이 없어 쓰지 않는다.
+
+**수용 기준.**
+1. `column` 장면 60프레임(예열 2프레임 제외) 동안 프레임마다 바뀐 막대의 다시 기록은 1회 이하이고, 다른 299행과 그 자손, 목록과 그 조상의 다시 기록은 0회다. 시험 이름 `nfr9_draw_one_row_width_change_redraws_only_that_row_in_column`.
+2. 같은 조건을 `lazy_column` 장면에서 확인한다. 시험 이름 `nfr9_draw_one_row_width_change_redraws_only_that_row_in_lazy_column`.
+3. 막대 대신 행의 높이를 바꿔 아래 형제가 움직여도, 움직인 형제의 다시 기록은 0회다. 시험 이름 `nfr9_draw_siblings_moved_by_a_height_change_are_not_redrawn`.
+4. 프레임당 다시 기록 노드 수가 N=30과 N=300에서 같다. 시험 이름 `nfr9_draw_redraw_count_does_not_grow_with_row_count`.
+5. 렌더러가 재생하는 배경색 애니메이션(FR-41.2)과 Host가 보낸 `Background` 색 변경에서 같은 상한을 지킨다. 시험 이름 `nfr9_draw_colour_change_redraws_only_its_node`.
+6. 바뀌지 않은 노드의 `onBuildDrawCache`는 측정 구간 동안 0회다. 시험 이름 `nfr9_draw_unchanged_node_keeps_its_draw_cache`.
+7. 그리는 것이 없는 노드는 레이어를 만들지 않는다(그 노드의 체인에 `graphicsLayer`가 없음을 확인). 시험 이름 `nfr9_draw_only_drawing_nodes_get_a_layer`.
+8. 규칙 3: `column`과 `lazy_column` 장면에서 K/N 렌더러의 그리기 단계 p99가 기준선 × 1.1 이하다. `scripts/parity/` 하네스가 `parity` 줄로 내고 CI의 시험이 판정한다. 측정값과 환경(기기, OS, 빌드 설정, 기준선 값)을 이 항목에 적는다. 시험 이름 `nfr9_draw_column_matches_compose`, `nfr9_draw_lazy_column_matches_compose`.
+9. 상한을 넘으면 CI가 실패한다.
+
+**경로.** 데스크톱(macOS, Linux, Windows), iOS(`ios/src/shared/` 심링크), Android(스테이징한 복사본), 웹이 같은 해석기 파일을 쓰므로 수정은 한 번이고 1~7은 JVM 렌더러 시험으로 한 번 돈다. 8의 시간 판정은 배포되는 K/N 렌더러로 한다.
+
+---
+
 ### 5.1.4 Host 속성의 관찰 단위 (NFR-9, `Agreed`)
 
 [leader, 2026-12-01] #1149와 #1150이 같은 원인에서 나온다. Host가 노드 하나의 속성이나 수정자 하나를 바꾸면, 렌더러는 그 노드 전체를 다시 구성하고 수정자 체인 전체를 다시 만든다. `Node.props`는 `mutableStateMapOf`, `Node.modifiers`는 `mutableStateListOf`이고(`NodeTable.kt`), `RenderNode`는 맵과 목록을 통째로 읽는다. 그래서 읽은 단위가 키가 아니라 맵 전체다. 같은 화면을 순수 Compose로 쓰면 값은 `graphicsLayer {}`나 그리기 람다 안에서 읽히고, 재구성은 일어나지 않는다. 측정값은 렌더러 밖 재구성 프레임당 0.35ms, 순수 Compose 0.03ms다(#1150). 이 항목은 프레임마다 바뀌는 Host 값이 그 값을 읽는 곳만 무효화하도록 정한다.
