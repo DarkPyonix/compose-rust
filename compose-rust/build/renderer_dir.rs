@@ -425,6 +425,11 @@ pub struct Request<'a> {
     pub crate_schema_hash: Option<&'a str>,
     /// The value of [`RENDERER_URL_ENV`], if it is set.
     pub release_base_url: Option<&'a str>,
+    /// The crate's `frame-phases` feature is on. Frame phase timing needs a renderer built
+    /// with its `framePhases` feature, which the renderers published by schema
+    /// ([`SCHEMA_RELEASE_TAG`]) have and the release for a version does not. So the release
+    /// for the version is not asked, and the renderer is cached apart from the release's.
+    pub frame_phases: bool,
     /// `None` means this build may not use the network, which is how the tests run the
     /// whole search order offline.
     pub fetch: Option<Fetch<'a>>,
@@ -527,13 +532,16 @@ fn acquire_by_version(request: &Request, cache_root: &Path) -> Result<Renderer, 
 /// Steps 3 and 4 for a crate that knows its schema hash, which is every published crate.
 fn acquire_by_schema(request: &Request, cache_root: &Path, crate_hash: &str) -> Result<Renderer, String> {
     let base = release_base_url(request.release_base_url);
-    let plan = lookup_plan(
+    let mut plan = lookup_plan(
         &base,
         cache_root,
         request.crate_version,
         crate_hash,
         request.target,
     );
+    if request.frame_phases {
+        plan.cache_dir = frame_phases_cache_dir(&plan.cache_dir);
+    }
 
     // An entry counts only when the renderer in it says it was built from this schema. The
     // key already says so, and the file says it again because a directory can be left there
@@ -546,8 +554,10 @@ fn acquire_by_schema(request: &Request, cache_root: &Path, crate_hash: &str) -> 
     // was used before). One built from another schema is passed over, not trusted and not
     // left to fail the build.
     let by_version = cached_renderer_dir(cache_root, request.crate_version, request.target);
-    if let Some((lib_dir, kind)) = cached_for_schema(&by_version, request.target_os, crate_hash, true) {
-        return finish(lib_dir, kind, request, RendererSource::Cache);
+    if !request.frame_phases {
+        if let Some((lib_dir, kind)) = cached_for_schema(&by_version, request.target_os, crate_hash, true) {
+            return finish(lib_dir, kind, request, RendererSource::Cache);
+        }
     }
 
     if !PUBLISHED_TARGETS.contains(&request.target) {
@@ -561,45 +571,49 @@ fn acquire_by_schema(request: &Request, cache_root: &Path, crate_hash: &str) -> 
     // build of a released version, and then nothing else is asked for.
     let version_page = version_release_page(&base, request.crate_version);
     let version_url_of = |name: &str| version_artifact_url(&base, request.crate_version, name);
-    let version_tried = match obtain(
-        request,
-        cache_root,
-        &plan.version_artifact,
-        &version_url_of,
-        &version_page,
-    ) {
-        Ok(source) => {
-            let tarball = download_dir(cache_root).join(&plan.version_artifact);
-            verify_checksum(&tarball, cache_root)?;
-            let scratch = extract(&tarball, &cache_root.join("renderer"), &plan.version_artifact)?;
-            let hash = read_schema_hash_in(&scratch);
-            match after_version_renderer(hash.as_deref(), crate_hash) {
-                AfterVersionRenderer::Use => {
-                    // A renderer that does not say which schema it is from cannot be filed
-                    // under one, so it goes where the version key put it before.
-                    let destination = if hash.is_some() { &plan.cache_dir } else { &by_version };
-                    return install_and_finish(&tarball, &scratch, destination, request, source, false);
-                }
-                AfterVersionRenderer::TrySchemaRenderer => {
-                    // Still the right renderer for the schema it was built from, so it is
-                    // kept under that one. Failing to keep it costs a later build an unpack,
-                    // and this build nothing.
-                    let other = schema_cached_renderer_dir(
-                        cache_root,
-                        hash.as_deref().unwrap_or_default(),
-                        request.target,
-                    );
-                    if install(&scratch, &other, request.target_os, request.crate_version, request.target).is_err() {
-                        let _ = std::fs::remove_dir_all(&scratch);
+    let version_tried = if request.frame_phases {
+        Tried::NotPublished
+    } else {
+        match obtain(
+            request,
+            cache_root,
+            &plan.version_artifact,
+            &version_url_of,
+            &version_page,
+        ) {
+            Ok(source) => {
+                let tarball = download_dir(cache_root).join(&plan.version_artifact);
+                verify_checksum(&tarball, cache_root)?;
+                let scratch = extract(&tarball, &cache_root.join("renderer"), &plan.version_artifact)?;
+                let hash = read_schema_hash_in(&scratch);
+                match after_version_renderer(hash.as_deref(), crate_hash) {
+                    AfterVersionRenderer::Use => {
+                        // A renderer that does not say which schema it is from cannot be filed
+                        // under one, so it goes where the version key put it before.
+                        let destination = if hash.is_some() { &plan.cache_dir } else { &by_version };
+                        return install_and_finish(&tarball, &scratch, destination, request, source, false);
                     }
-                    Tried::Carries(hash)
+                    AfterVersionRenderer::TrySchemaRenderer => {
+                        // Still the right renderer for the schema it was built from, so it is
+                        // kept under that one. Failing to keep it costs a later build an unpack,
+                        // and this build nothing.
+                        let other = schema_cached_renderer_dir(
+                            cache_root,
+                            hash.as_deref().unwrap_or_default(),
+                            request.target,
+                        );
+                        if install(&scratch, &other, request.target_os, request.crate_version, request.target).is_err() {
+                            let _ = std::fs::remove_dir_all(&scratch);
+                        }
+                        Tried::Carries(hash)
+                    }
                 }
             }
+            // A version that has not been released yet, which a git dependency on a revision
+            // after a version bump is. The renderer published for its schema can still be there.
+            Err(Unobtained::NotFound { .. }) => Tried::NotPublished,
+            Err(Unobtained::Failed(message)) => return Err(message),
         }
-        // A version that has not been released yet, which a git dependency on a revision
-        // after a version bump is. The renderer published for its schema can still be there.
-        Err(Unobtained::NotFound { .. }) => Tried::NotPublished,
-        Err(Unobtained::Failed(message)) => return Err(message),
     };
 
     let schema_page = schema_release_page(&base);
@@ -640,6 +654,14 @@ fn acquire_by_schema(request: &Request, cache_root: &Path, crate_hash: &str) -> 
         ));
     }
     install_and_finish(&tarball, &scratch, &plan.cache_dir, request, source, true)
+}
+
+/// Where a renderer built with `framePhases` is cached: beside the entry for the same
+/// schema and target, never in it, because the two renderers differ.
+pub fn frame_phases_cache_dir(cache_dir: &Path) -> PathBuf {
+    let mut name = cache_dir.file_name().unwrap_or_default().to_os_string();
+    name.push("-frame-phases");
+    cache_dir.with_file_name(name)
 }
 
 /// The renderer in a cache entry, when the entry is one this crate's schema may use.

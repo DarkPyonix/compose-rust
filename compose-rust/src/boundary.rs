@@ -1894,6 +1894,12 @@ pub unsafe extern "C" fn compose_rust_host_init(
         // SAFETY: Validated according to the function's C ABI contract.
         let bytes = unsafe { input_slice(handshake, len) }.map_err(protocol_error)?;
         let _mode = parse_handshake(bytes).map_err(protocol_error)?;
+        // The handshake does not carry the frame-phase ring yet. When it gains
+        // `frame_phases_ptr: u64` and `frame_phases_capacity: u32`, parse_handshake returns
+        // them and they are passed here in place of 0, 0. Until then every renderer reads as
+        // one built without the feature.
+        #[cfg(feature = "frame-phases")]
+        crate::frame_phases::attach(0, 0);
         let factory = launched_app().ok_or(STATUS_NOT_INITIALIZED)?;
         HOST.with(|slot| {
             let mut host_slot = slot.borrow_mut();
@@ -1943,6 +1949,10 @@ pub unsafe extern "C" fn compose_rust_host_render_frame(
     out: *mut MutationBatch,
 ) -> i32 {
     ffi_status(|| {
+        // What the renderer recorded for the frames before this one, read before this
+        // frame's work so none of it is counted in it.
+        #[cfg(feature = "frame-phases")]
+        crate::frame_phases::pull();
         HOST.with(|slot| {
             let mut host_slot = slot.borrow_mut();
             let host = host_slot.as_mut().ok_or(STATUS_NOT_INITIALIZED)?;
@@ -1986,6 +1996,8 @@ pub extern "C" fn compose_rust_host_shutdown() {
     let _ = catch_unwind(AssertUnwindSafe(|| {
         HOST.with(|slot| *slot.borrow_mut() = None);
         FRAME_REQUESTED.store(false, Ordering::Release);
+        #[cfg(feature = "frame-phases")]
+        crate::frame_phases::detach();
     }));
 }
 

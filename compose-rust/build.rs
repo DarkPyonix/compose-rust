@@ -231,6 +231,7 @@ fn main() {
         target_os: &target_os,
         crate_schema_hash: crate_schema_hash.as_deref(),
         release_base_url: renderer_url.as_deref(),
+        frame_phases: std::env::var_os("CARGO_FEATURE_FRAME_PHASES").is_some(),
         fetch: Some(&fetch),
     }) {
         Ok(renderer) => renderer,
