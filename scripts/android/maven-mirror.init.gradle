@@ -23,18 +23,25 @@ def mirrorUrl = (System.getenv("COMPOSE_MAVEN_MIRROR") ?: "").split("[\\s,]+").f
 
 def centralHosts = ["repo.maven.apache.org", "repo1.maven.org"] as Set
 def fallbackName = "MavenCentralAfterMirror"
+// The Centrals added back are known by identity, not by name: Gradle renames a second
+// repository with the same name (MavenCentralAfterMirror2), so a name check would treat it as
+// a fresh Central and mirror it again without end.
+def addedBack = Collections.newSetFromMap(new IdentityHashMap())
 
 def mirrorCentral = { RepositoryHandler handler ->
     handler.withType(MavenArtifactRepository).all { repository ->
-        if (repository.name == fallbackName) return
+        if (addedBack.contains(repository)) return
         def asked = repository.url
         if (asked == null || !(asked.host in centralHosts)) return
         def centralUrl = asked.toString()
         repository.url = mirrorUrl
         // In this closure a local named url would shadow the repository's property.
-        handler.maven { fallback ->
-            fallback.name = fallbackName
-            fallback.url = centralUrl
+        // Marked inside the configure block: Gradle runs it before the repository joins the
+        // handler, and joining runs this `all` callback on it straight away.
+        handler.maven { added ->
+            addedBack.add(added)
+            added.name = fallbackName
+            added.url = centralUrl
         }
     }
 }
