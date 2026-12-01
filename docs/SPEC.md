@@ -7141,7 +7141,7 @@ VoiceOver 수동 절차는 `experiments/accessibility/README.md`에 있습니다
 7. 판독기가 듣지 않는 동안 서술이 0회이고, 판독기의 첫 질의에 전체 트리가 있습니다. 시험: `nfr9_accessibility_no_reader_describes_nothing`, `nfr9_accessibility_first_reader_query_sees_the_whole_tree`.
 8. **이 저장소 몫, 포크 핀과 무관하게 지금 고칩니다.** macOS Kotlin/Native 렌더러가 시작할 때 `listenForReader()`로 듣는 상태를 고정하지 않고(`MacosRenderer.kt`, `MacosWindowBackend.kt`), `onFrameDrawn`에 `describeForReaders`를 걸지 않아 그린 프레임 하나에 서술이 많아야 한 번입니다. 시험: `renderer/macos/test/`의 `nfr9_accessibility_startup_does_not_latch_reader_listening`, `nfr9_accessibility_describes_at_most_once_per_frame`(단일 창과 다중 창).
 9. 비용: 규칙 6의 방법으로 잰 (가)가 측정 하한 안에서 0이고, (나)가 측정값으로 정한 상한 안입니다. 수치를 이 항목에 적습니다. 시험: `nfr9_accessibility_cost_stays_inside_the_frame_budget`.
-10. iOS, Android, Web: 1과 2를 Compose 기본 브리지 위에서 확인합니다. 시험: `nfr9_accessibility_ios_animation_sends_nothing`, `nfr9_accessibility_android_animation_sends_nothing`, `nfr9_accessibility_web_animation_sends_nothing`. VoiceOver, TalkBack, 브라우저 판독기 확인은 **사람이 확인해야 합니다**.
+10. Android, Web, iOS: 1과 2를 Compose 기본 브리지 위에서 확인합니다([leader, 2026-12-01]). Android는 에뮬레이터에 시험용 `AccessibilityService`를 설치하고 adb로 켜서(`enabled_accessibility_services`, `accessibility_enabled 1`), 바뀌지 않는 장면 동안 그 서비스가 받은 `AccessibilityEvent`를 셉니다. 서비스가 앱 창을 보았는지와, 라벨을 한 번 바꾸면 사건이 오는지를 함께 확인해 살아 있는 서비스로 판정합니다: `nfr9_accessibility_android_animation_sends_nothing`. Web은 접근성 DOM 덧층의 변화를 셉니다: `nfr9_accessibility_web_animation_sends_nothing`. iOS는 우리가 셀 수 있는 지점이 없으므로 지금은 VoiceOver로 **사람이 확인합니다**. 그 절차는 소유자 확인 목록(darkpyonix#141)에 있습니다. TalkBack과 브라우저 판독기로 읽히는지도 사람이 확인합니다.
 
 ## 8. 열린 질문 추적
 
