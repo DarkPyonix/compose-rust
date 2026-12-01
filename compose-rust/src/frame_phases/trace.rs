@@ -11,13 +11,15 @@
 use super::{CAPACITY, FramePhaseRecord, Phase, copy_since, measured};
 use std::fmt::Write as _;
 use std::fs::File;
-use std::io::{BufWriter, Write as _};
+use std::io::{BufWriter, Seek, SeekFrom, Write as _};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 const ENV: &str = "DXC_FRAME_PHASES_TRACE";
 const PERIOD: Duration = Duration::from_millis(250);
+/// What closes the array, written after every pass.
+const CLOSE: &str = "\n]\n";
 
 struct Running {
     stop: Arc<(Mutex<bool>, Condvar)>,
@@ -141,6 +143,8 @@ struct Writer {
     text: String,
     cursor: u64,
     first: bool,
+    /// The file ends with [`CLOSE`].
+    closed: bool,
     histograms: Vec<Histogram>,
     failed: bool,
 }
@@ -154,6 +158,7 @@ impl Writer {
             text: String::with_capacity(CAPACITY * Phase::ALL.len() * 200),
             cursor: 0,
             first: true,
+            closed: false,
             histograms: (0..Phase::ALL.len()).map(|_| Histogram::new()).collect(),
             failed: false,
         }
@@ -175,9 +180,6 @@ impl Writer {
                 break;
             }
         }
-        self.text.push_str("\n]\n");
-        self.flush();
-        let _ = self.out.flush();
         self.summary();
     }
 
@@ -199,7 +201,20 @@ impl Writer {
             let record = self.batch[index];
             self.frame(&record);
         }
+        // The array is closed after every pass and the close is written over by the next,
+        // so the file is valid JSON however the process ends, a signal included.
+        self.text.push_str(CLOSE);
+        if self.closed
+            && !self.failed
+            && self.out.seek(SeekFrom::End(-(CLOSE.len() as i64))).is_err()
+        {
+            self.failed = true;
+        }
         self.flush();
+        if !self.failed && self.out.flush().is_err() {
+            self.failed = true;
+        }
+        self.closed = true;
     }
 
     fn separator(&mut self) {
