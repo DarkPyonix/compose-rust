@@ -83,6 +83,19 @@ if [[ -n "${JAVA_HOME:-}" ]]; then
     fi
 fi
 
+# Every Gradle build dx starts resolves Maven Central through Google's mirror first, with
+# Central after it, and retries a 429 or a 5xx instead of failing the build on the first one.
+# Central rate-limits addresses that many runners share. dx generates the Gradle project and
+# runs its wrapper itself, so the init script goes into the Gradle user home's init.d, where
+# every Gradle build reads it, and comes out again when this script exits so that it does not
+# outlive the build on a developer's machine.
+gradle_home="${GRADLE_USER_HOME:-$HOME/.gradle}"
+mirror_init="$gradle_home/init.d/compose-rust-maven-mirror.init.gradle"
+mkdir -p "$gradle_home/init.d"
+cp "$repo_root/scripts/android/maven-mirror.init.gradle" "$mirror_init"
+trap 'rm -f -- "${mirror_init:?}"' EXIT
+export GRADLE_OPTS="${GRADLE_OPTS:+$GRADLE_OPTS }-Dorg.gradle.internal.http.connectionTimeout=60000 -Dorg.gradle.internal.http.socketTimeout=120000 -Dorg.gradle.internal.repository.max.retries=8 -Dorg.gradle.internal.repository.initial.backoff=2000"
+
 mkdir -p "$output"
 built=()
 skipped=()
