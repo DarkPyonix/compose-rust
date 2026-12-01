@@ -54,6 +54,14 @@ grep -qx framePhases "$work/off/renderer.features" && fail "a build without the 
 build on "$work/failed" failing
 [[ "$(cat "$constant")" == "$checked_in" ]] || fail "a failed frame-phase build left the constant on"
 
+# The wrapper the desktop test run goes through: on for the command, off afterwards.
+cp "$repo_root/renderer/scripts/with-frame-phases.sh" "$work/renderer/scripts/"
+seen="$(COMPOSE_RUST_FRAME_PHASES=1 bash "$work/renderer/scripts/with-frame-phases.sh" grep -c 'FRAME_PHASES = true' "$constant" || true)"
+[[ "$seen" == 1 ]] || fail "with-frame-phases.sh did not run its command with the constant on"
+[[ "$(cat "$constant")" == "$checked_in" ]] || fail "with-frame-phases.sh left the constant on"
+seen="$(bash "$work/renderer/scripts/with-frame-phases.sh" grep -c 'FRAME_PHASES = true' "$constant" || true)"
+[[ "$seen" == 0 ]] || fail "with-frame-phases.sh turned the constant on without being asked"
+
 if [[ $failures -ne 0 ]]; then
     echo "frame-phases-variant: $failures failure(s)" >&2
     exit 1

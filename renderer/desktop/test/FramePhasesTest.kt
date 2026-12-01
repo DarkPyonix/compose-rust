@@ -245,12 +245,13 @@ class FramePhasesTest {
         )
 
         val record = recorder.last()
-        // compose is the animation callback less the host, apply and measure inside it.
-        assertEquals(10_000L - 700 - 200 - 300, record.composeNanos.toLong())
+        // compose is the animation callback less the host, apply and measure inside it. Host
+        // is exclusive: the 1000 before measure began, not the 300 measure took inside it.
+        assertEquals(10_000L - 1_000 - 200 - 300, record.composeNanos.toLong())
         assertEquals(2_000, record.layoutNanos.toLong())
         assertEquals(3_400, record.drawNanos.toLong())
         assertEquals(5_600, record.presentNanos.toLong())
-        assertEquals(700, record.hostNanos.toLong())
+        assertEquals(1_000, record.hostNanos.toLong())
         assertEquals(300, record.measureNanos.toLong())
         assertEquals(200, record.applyNanos.toLong())
         assertTrue(record.flags and FramePhaseFlags.ANDROID_FRAME_METRICS != 0)
