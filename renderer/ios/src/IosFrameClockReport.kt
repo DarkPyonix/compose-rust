@@ -5,6 +5,8 @@ package dev.darkpyonix.composerust.ui.platform
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.withFrameNanos
+import dev.darkpyonix.composerust.runtime.FRAME_PHASES
+import dev.darkpyonix.composerust.runtime.framePhases
 import kotlinx.cinterop.toKString
 import platform.UIKit.UIScreen
 import platform.posix.getenv
@@ -26,6 +28,9 @@ internal fun IosFrameClockReport() {
     LaunchedEffect(Unit) {
         val hz = UIScreen.mainScreen.maximumFramesPerSecond
         val report = FrameClockReport(window = 1, emit = { println(it) }, clock = "cadisplaylink-${hz}hz")
+        // A frame-phase record names the window the way this report does, so the two can be
+        // held side by side.
+        if (FRAME_PHASES) framePhases?.windowIdOverride = 1
         while (true) {
             withFrameNanos {
                 report.tick()
