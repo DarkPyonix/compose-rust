@@ -36,6 +36,7 @@ import dev.darkpyonix.composerust.protocol.Timing
 import dev.darkpyonix.composerust.protocol.TransformFunction
 import dev.darkpyonix.composerust.protocol.TransformFunctionKind
 import dev.darkpyonix.composerust.runtime.ComposeRustHost
+import dev.darkpyonix.composerust.ui.platform.FrameCallback
 import dev.darkpyonix.composerust.ui.platform.FrameRequestSource
 import dev.darkpyonix.composerust.ui.platform.serveFrameRequests
 import kotlin.math.PI
@@ -128,6 +129,17 @@ private fun playedScene() = buildList {
         add(infinite(node, 3 * index + 3, AnimatedProperty.Background,
             KeyframeValue.PaintValue(Paint.Literal(SCENE_RED)), KeyframeValue.PaintValue(Paint.Literal(SCENE_BLUE))))
     }
+}
+
+/**
+ * A frame clock that answers at once with [nanos], made before a measurement. A class
+ * rather than a suspend lambda: calling a suspend lambda makes a new instance of it each
+ * time, and that would be this test's allocation, not the renderer's.
+ */
+private class ImmediateClock : suspend (FrameCallback) -> Unit {
+    var nanos = 0L
+
+    override suspend fun invoke(onFrame: FrameCallback) = onFrame(nanos)
 }
 
 /**
@@ -232,12 +244,12 @@ class RendererAllocationTest {
         val connection = ScriptedConnection(barScene(), emptyArray())
         val host = ComposeRustHost(connection)
         host.start(frames)
-        var nanos = 0L
+        val clock = ImmediateClock()
         var served = 0
         val loop = launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
             serveFrameRequests(
                 frames.counter,
-                awaitFrame = { onFrame -> onFrame(nanos) },
+                awaitFrame = clock,
                 serve = { time ->
                     host.renderFrame(time)
                     served++
@@ -246,7 +258,7 @@ class RendererAllocationTest {
         }
         val thread = Thread.currentThread()
         val perFrame = bytesPerFrame(thread) {
-            nanos += 16_666_667L
+            clock.nanos += 16_666_667L
             frames.request()
         }
         loop.cancel()
