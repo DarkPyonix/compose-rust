@@ -67,6 +67,12 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorProducer
+import androidx.compose.ui.graphics.GraphicsLayerScope
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -173,6 +179,7 @@ import dev.darkpyonix.composerust.ui.horizontalAlignment
 import dev.darkpyonix.composerust.ui.horizontalArrangement
 import dev.darkpyonix.composerust.ui.maxLines
 import dev.darkpyonix.composerust.ui.overflow
+import dev.darkpyonix.composerust.ui.paintColor
 import dev.darkpyonix.composerust.ui.paintProp
 import dev.darkpyonix.composerust.ui.textStyle
 import dev.darkpyonix.composerust.ui.motionFinishedListener
@@ -235,6 +242,57 @@ private fun Node.pressedShape(theme: ResolvedTheme): Shape = when (widget) {
     WidgetKind.Card -> containerShape(theme.rules.container(ContainerRole.Card, theme), theme)
     WidgetKind.Surface -> containerShape(theme.rules.container(ContainerRole.Surface, theme), theme)
     else -> modifiers.resolvedShape(theme)
+}
+
+/** Every slot's value, read so that a change of any of them is observed. */
+private fun Node.liveModifiers(): List<dev.darkpyonix.composerust.protocol.Modifier> =
+    List(modifiers.size) { modifiers.live(it) }
+
+/** The widgets that draw something of their own, whatever their modifiers. */
+private val DRAWING_WIDGETS = setOf(WidgetKind.Text, WidgetKind.Image, WidgetKind.Icon, WidgetKind.Canvas)
+
+/**
+ * Whether the node draws anything of its own: text, a picture, or a background, border,
+ * shadow, overlay or lift of its modifiers. Only such a node is given a layer, so that what
+ * changes in it is recorded again alone; a node that only lays out has nothing to record.
+ */
+private fun Node.draws(): Boolean = widget in DRAWING_WIDGETS || modifiers.any {
+    it is dev.darkpyonix.composerust.protocol.Modifier.Background ||
+        it is dev.darkpyonix.composerust.protocol.Modifier.Border ||
+        it is dev.darkpyonix.composerust.protocol.Modifier.BorderEach ||
+        it is dev.darkpyonix.composerust.protocol.Modifier.Shadow ||
+        it is dev.darkpyonix.composerust.protocol.Modifier.BackgroundBrush ||
+        it is dev.darkpyonix.composerust.protocol.Modifier.Overlay ||
+        it is dev.darkpyonix.composerust.protocol.Modifier.Elevation
+}
+
+/** What a layer of a node's own changes: nothing. One object, so every layer element is equal. */
+private val OWN_LAYER: GraphicsLayerScope.() -> Unit = {}
+
+/**
+ * The layer a node that draws records its drawing in, and, when a test counts drawing,
+ * the counter that runs each time the layer is recorded.
+ */
+private fun ownLayer(nodeId: Int): Modifier {
+    val layer = Modifier.graphicsLayer(OWN_LAYER)
+    if (RenderNodeObserver.onDraw == null) return layer
+    return layer.then(DrawCounterElement(nodeId))
+}
+
+/** Tells the observer each time the node's drawing runs. Only in a chain built while a test counts. */
+private data class DrawCounterElement(val nodeId: Int) : ModifierNodeElement<DrawCounterNode>() {
+    override fun create() = DrawCounterNode(nodeId)
+
+    override fun update(node: DrawCounterNode) {
+        node.nodeId = nodeId
+    }
+}
+
+private class DrawCounterNode(var nodeId: Int) : Modifier.Node(), DrawModifierNode {
+    override fun ContentDrawScope.draw() {
+        RenderNodeObserver.onDraw?.invoke(nodeId)
+        drawContent()
+    }
 }
 
 /** Test tag every interpreted node carries, so tests can address nodes by Host node id. */
@@ -373,14 +431,18 @@ fun RenderNode(
     //
     // A button's four-sided padding is the room between its edge and its label, which the
     // button lays out itself. Left in the chain it would be added round the button as well.
+    //
+    // A list made here no longer lines up with the node's slots, so it is made of the slots'
+    // values, read so that any change builds the chain again.
     val ownModifiers: List<dev.darkpyonix.composerust.protocol.Modifier> =
         if (node.widget == WidgetKind.Popover) {
-            node.modifiers.filterNot { it is dev.darkpyonix.composerust.protocol.Modifier.Material }
+            node.liveModifiers().filterNot { it is dev.darkpyonix.composerust.protocol.Modifier.Material }
         } else if (node.widget == WidgetKind.Button) {
-            node.modifiers.filterNot { it is dev.darkpyonix.composerust.protocol.Modifier.PaddingEach }
+            node.liveModifiers().filterNot { it is dev.darkpyonix.composerust.protocol.Modifier.PaddingEach }
         } else {
             node.modifiers
         }
+    val madeHere: Any? = if (ownModifiers === node.modifiers) null else ownModifiers
     // Only a node that was given a motion handler hears its size motion settle. The
     // listener is made once per handler, so the chain stays equal across compositions.
     val motionFinishedHandler = node.handler(PropertyKind.OnMotionFinished)
@@ -392,23 +454,64 @@ fun RenderNode(
             motionFinishedListener(nodeId, motionFinishedHandler, motionDensity, dispatcher)
         }
     }
-    val chain = requested
-        .then(
-            ownModifiers.toComposeModifier(
-                nodeId,
-                dispatcher,
-                theme,
-                animated = { table.animations.animated(nodeId) },
-                containerClickHandler = clickHandler,
-                containerEnabled = node.flag(PropertyKind.Enabled, default = true),
-                containerShape = if (clickHandler != null) node.pressedShape(theme) else null,
-                pressColor = node.paintProp(PropertyKind.Color)?.let { theme.color(it) } ?: theme.color(ColorRole.OnSurface),
-                allowPress = node.widget != WidgetKind.TextField,
-                allowPadding = node.widget != WidgetKind.TextField,
-                pointerEvents = pointerEvents,
-                motionFinished = motionFinished,
-            ),
+    // Enabled and the colour are read only where the chain uses them, so a node that is
+    // not pressed is not composed again when either changes.
+    val pressable = clickHandler != null || ownModifiers.any {
+        it is dev.darkpyonix.composerust.protocol.Modifier.Clickable ||
+            it is dev.darkpyonix.composerust.protocol.Modifier.HoverStyle ||
+            it is dev.darkpyonix.composerust.protocol.Modifier.Border
+    }
+    val containerEnabled = if (pressable) node.flag(PropertyKind.Enabled, default = true) else true
+    val pressColor = if (pressable) {
+        node.paintProp(PropertyKind.Color)?.let { theme.color(it) } ?: theme.color(ColorRole.OnSurface)
+    } else {
+        theme.color(ColorRole.OnSurface)
+    }
+    val containerShape = if (clickHandler != null) node.pressedShape(theme) else null
+    // The chain is built again only when a slot's shape changes or something it was built
+    // with does. A value that is drawn, placed or measured is read there, so a new one
+    // reuses the chain: its elements stay the same objects and nothing is invalidated.
+    val revision = node.modifiers.revision
+    // An animation that starts playing on a border or a transform changes how the chain
+    // draws it, so the chain is built again then too.
+    val animationLayers = if (ownModifiers.any {
+            it is dev.darkpyonix.composerust.protocol.Modifier.Border ||
+                it is dev.darkpyonix.composerust.protocol.Modifier.Transform ||
+                it is dev.darkpyonix.composerust.protocol.Modifier.Transform3D
+        }
+    ) {
+        val holder = table.animations.animated(nodeId)
+        (if (holder.borderAnimated.value) 1 else 0) or
+            (if (holder.twoLayers.value) 2 else 0) or
+            (if (holder.transform3DAnimated.value) 4 else 0)
+    } else {
+        0
+    }
+    val own = remember(
+        revision, theme, dispatcher, clickHandler, containerEnabled, containerShape, pressColor,
+        pointerEvents, motionFinished, madeHere, animationLayers,
+    ) {
+        val built = ownModifiers.toComposeModifier(
+            nodeId,
+            dispatcher,
+            theme,
+            animated = { table.animations.animated(nodeId) },
+            containerClickHandler = clickHandler,
+            containerEnabled = containerEnabled,
+            containerShape = containerShape,
+            pressColor = pressColor,
+            allowPress = node.widget != WidgetKind.TextField,
+            allowPadding = node.widget != WidgetKind.TextField,
+            pointerEvents = pointerEvents,
+            motionFinished = motionFinished,
+            slots = if (ownModifiers === node.modifiers) node.modifiers else null,
         )
+        val chain = if (node.draws()) ownLayer(nodeId).then(built) else built
+        RenderNodeObserver.onModifierChain?.invoke(nodeId, chain)
+        chain
+    }
+    val chain = requested
+        .then(own)
         .testTag(nodeTestTag(nodeId))
         .hostCursor(node)
         .accessibility(
@@ -536,7 +639,7 @@ fun RenderNode(
                     dispatcher,
                     theme,
                     table.assets,
-                    remember(holder, inherited) { TextColor(node, holder, inherited) },
+                    remember(holder, inherited, theme) { TextColor(node, holder, inherited, theme) },
                 )
             }
 
@@ -846,7 +949,8 @@ private class InheritedColor(
     override fun invoke(): Color {
         val bits = holder.textColor.longValue
         if (bits != AnimatedNode.NO_COLOR) return Color(bits.toULong())
-        node.paintProp(PropertyKind.Color)?.let { return theme.color(it) }
+        val own = node.paintColor(PropertyKind.Color, theme)
+        if (own.isSpecified) return own
         return parent?.invoke() ?: Color.Unspecified
     }
 }
@@ -859,11 +963,15 @@ private class TextColor(
     private val node: Node,
     private val holder: AnimatedNode,
     private val inherited: ColorProducer?,
+    private val theme: ResolvedTheme,
 ) : ColorProducer {
     override fun invoke(): Color {
         val bits = holder.textColor.longValue
         if (bits != AnimatedNode.NO_COLOR) return Color(bits.toULong())
-        if (node.paintProp(PropertyKind.Color) != null) return Color.Unspecified
+        // The node's own colour is read here, while drawing, so a new one redraws the text
+        // and composes nothing.
+        val own = node.paintColor(PropertyKind.Color, theme)
+        if (own.isSpecified) return own
         return inherited?.invoke() ?: Color.Unspecified
     }
 }
