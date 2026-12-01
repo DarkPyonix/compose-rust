@@ -327,6 +327,7 @@ internal class FramePhaseRecorder(
             drawNanos = word(9),
             presentNanos = word(10),
             flags = word(11),
+            reserved = memory.getLong(at + 72),
         )
     }
 

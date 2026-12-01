@@ -177,6 +177,7 @@ fn record(frame: u64) -> FramePhaseRecord {
         draw_nanos: 600,
         present_nanos: 700,
         flags: 0,
+        reserved: [0; 8],
     }
 }
 
@@ -262,6 +263,7 @@ fn nfr9_frame_phases_record_layout_matches_vectors() {
         draw_nanos: 0xc1c2_c3c4,
         present_nanos: 0xd1d2_d3d4,
         flags: 0x0000_7f07,
+        reserved: [0; 8],
     };
     let mut encoded = [0u8; FRAME_PHASE_RECORD_SIZE];
     expected.encode(&mut encoded);

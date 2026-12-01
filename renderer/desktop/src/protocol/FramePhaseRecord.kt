@@ -16,8 +16,8 @@ internal const val FRAME_PHASE_RING_CAPACITY = 1024
 
 /**
  * One frame of one window. Little endian, 80 bytes: `frame`, `startNanos` and `cpuNanos` as
- * u64, the twelve fields after them as u32 (read here as `Int`, the same bits), and eight
- * reserved bytes written as zero.
+ * u64, the twelve fields after them as u32 (read here as `Int`, the same bits), and
+ * `reserved`, eight bytes written as zero.
  */
 internal data class FramePhaseRecord(
     val frame: Long,
@@ -35,6 +35,8 @@ internal data class FramePhaseRecord(
     val drawNanos: Int,
     val presentNanos: Int,
     val flags: Int,
+    /** The record's last eight bytes, `reserved[8]`, written as zero: read here as one u64. */
+    val reserved: Long = 0L,
 ) {
     /** The phase's exclusive nanoseconds, read as the unsigned value the Host reads. */
     fun phaseNanos(phase: FramePhase): Long = when (phase) {

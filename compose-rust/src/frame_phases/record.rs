@@ -11,7 +11,7 @@ pub const FRAME_PHASE_RECORD_SIZE: usize = 80;
 pub const FRAME_PHASE_RING_HEADER_SIZE: usize = 16;
 
 /// One frame of one window, as the renderer recorded it. Little endian, 80 bytes: three
-/// `u64`s, twelve `u32`s, and eight reserved bytes the renderer writes as zero.
+/// `u64`s, twelve `u32`s, and `reserved`, eight bytes written as zero.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FramePhaseRecord {
     /// The window's clock tick number.
@@ -39,6 +39,8 @@ pub struct FramePhaseRecord {
     /// bit 0 resize draw, bit 1 fallback clock, bit 2 Android FrameMetrics; bits 8 to 14
     /// mark host, apply, measure, compose, layout, draw and present as not measured.
     pub flags: u32,
+    /// The last eight bytes of the record, written as zero.
+    pub reserved: [u8; 8],
 }
 
 impl FramePhaseRecord {
@@ -65,10 +67,10 @@ impl FramePhaseRecord {
             let at = 24 + index * 4;
             out[at..at + 4].copy_from_slice(&word.to_le_bytes());
         }
-        out[72..80].fill(0);
+        out[72..80].copy_from_slice(&self.reserved);
     }
 
-    /// Reads a record written in the ring's layout. The reserved bytes are not read.
+    /// Reads a record written in the ring's layout.
     pub fn decode(bytes: &[u8; FRAME_PHASE_RECORD_SIZE]) -> Self {
         let u64_at = |at: usize| {
             let mut word = [0u8; 8];
@@ -97,6 +99,7 @@ impl FramePhaseRecord {
             draw_nanos: u32_at(9),
             present_nanos: u32_at(10),
             flags: u32_at(11),
+            reserved: bytes[72..80].try_into().unwrap_or([0; 8]),
         }
     }
 
