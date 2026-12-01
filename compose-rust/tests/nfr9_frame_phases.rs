@@ -12,7 +12,9 @@ use compose_rust::boundary::{
     compose_rust_host_render_frame, compose_rust_host_shutdown,
 };
 use compose_rust::frame_phases::{self, FramePhases, Phase};
-use compose_rust::protocol::{FRAME_PHASE_RECORD_SIZE, FRAME_PHASE_RING_HEADER_SIZE, FramePhaseRecord};
+use compose_rust::protocol::{
+    FRAME_PHASE_RECORD_SIZE, FRAME_PHASE_RING_HEADER_SIZE, FramePhaseRecord,
+};
 use compose_rust::protocol::{HostEvent, ProtocolError};
 use compose_rust::schema::{LoopMode, PROTOCOL_VERSION, SCHEMA_HASH};
 use compose_rust::{Batch, LaunchBuilder, Runtime};
@@ -96,7 +98,9 @@ fn count_allocations(f: impl FnOnce()) -> usize {
 static LAUNCH: Mutex<()> = Mutex::new(());
 
 fn launch_guard() -> MutexGuard<'static, ()> {
-    LAUNCH.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    LAUNCH
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 struct Idle {
@@ -127,7 +131,10 @@ struct FakeRing {
 impl FakeRing {
     fn new(capacity: u32) -> Self {
         let bytes = FRAME_PHASE_RING_HEADER_SIZE + capacity as usize * FRAME_PHASE_RECORD_SIZE;
-        let mut ring = Self { words: vec![0; bytes.div_ceil(8)], capacity };
+        let mut ring = Self {
+            words: vec![0; bytes.div_ceil(8)],
+            capacity,
+        };
         let header = ring.bytes_mut();
         header[8..12].copy_from_slice(&capacity.to_le_bytes());
         header[12..16].copy_from_slice(&(FRAME_PHASE_RECORD_SIZE as u32).to_le_bytes());
@@ -195,7 +202,11 @@ fn handshake(ring_ptr: u64, ring_capacity: u32) -> Vec<u8> {
 fn start(ring_ptr: u64, ring_capacity: u32) {
     LaunchBuilder::new()
         .with_mode(LoopMode::Platform)
-        .try_launch_runtime(|| Box::new(Idle { batch: Batch::new() }) as Box<dyn Runtime>);
+        .try_launch_runtime(|| {
+            Box::new(Idle {
+                batch: Batch::new(),
+            }) as Box<dyn Runtime>
+        });
     let bytes = handshake(ring_ptr, ring_capacity);
     let mut first = MutationBatch::default();
     // SAFETY: The handshake buffer and `first` are live test-owned storage.
@@ -229,7 +240,9 @@ fn child(scenario: &str, extra_env: &[(&str, &str)]) -> std::process::Output {
     for (key, value) in extra_env {
         command.env(key, value);
     }
-    command.output().expect("the child test process did not start")
+    command
+        .output()
+        .expect("the child test process did not start")
 }
 
 // ---- the record ----
@@ -267,9 +280,16 @@ fn nfr9_frame_phases_record_layout_matches_vectors() {
     };
     let mut encoded = [0u8; FRAME_PHASE_RECORD_SIZE];
     expected.encode(&mut encoded);
-    assert_eq!(encoded.as_slice(), vector.as_slice(), "the Rust encoding differs from the vector");
+    assert_eq!(
+        encoded.as_slice(),
+        vector.as_slice(),
+        "the Rust encoding differs from the vector"
+    );
     let decoded = FramePhaseRecord::decode(vector.as_slice().try_into().unwrap());
-    assert_eq!(decoded, expected, "the vector does not decode to the values it was made from");
+    assert_eq!(
+        decoded, expected,
+        "the vector does not decode to the values it was made from"
+    );
 }
 
 #[test]
@@ -288,7 +308,10 @@ fn nfr9_frame_phases_record_decodes_into_durations_and_flags() {
     assert_eq!(phases.frame, 1);
     assert_eq!(phases.start_nanos, 1_000_000);
     assert_eq!(phases.window_id, 7);
-    assert_eq!((phases.host_calls, phases.measure_calls, phases.mutations), (1, 2, 3));
+    assert_eq!(
+        (phases.host_calls, phases.measure_calls, phases.mutations),
+        (1, 2, 3)
+    );
     assert_eq!(phases.host, Duration::from_nanos(100));
     assert_eq!(phases.apply, Duration::from_nanos(200));
     assert_eq!(phases.measure, Duration::from_nanos(300));
@@ -313,7 +336,11 @@ fn nfr9_frame_phases_not_measured_bit_reads_as_none() {
         frame(index as u64 + 1);
         let got = drained();
         assert_eq!(got.len(), 1);
-        assert_eq!(got[0].phase(phase), None, "{phase:?} was marked not measured");
+        assert_eq!(
+            got[0].phase(phase),
+            None,
+            "{phase:?} was marked not measured"
+        );
         for other in PHASES.into_iter().filter(|other| *other != phase) {
             assert!(got[0].phase(other).is_some(), "{other:?} was measured");
         }
@@ -334,7 +361,10 @@ fn nfr9_frame_phases_handshake_carries_ring_address() {
     let _guard = launch_guard();
     let mut ring = FakeRing::new(CAPACITY);
     start(ring.address(), CAPACITY);
-    assert!(frame_phases::available(), "a ring named in the handshake was not taken up");
+    assert!(
+        frame_phases::available(),
+        "a ring named in the handshake was not taken up"
+    );
     compose_rust_host_shutdown();
 
     // A Renderer built without the feature sends 0, 0, and the handshake is still 24
@@ -357,11 +387,20 @@ fn nfr9_frame_phases_unavailable_without_renderer_support() {
         compose_rust_host_shutdown();
         return;
     }
-    let output = child("nfr9_frame_phases_unavailable_without_renderer_support", &[]);
+    let output = child(
+        "nfr9_frame_phases_unavailable_without_renderer_support",
+        &[],
+    );
     assert!(output.status.success(), "the Host stopped: {output:?}");
     let stderr = String::from_utf8_lossy(&output.stderr);
-    let lines = stderr.lines().filter(|line| line.contains("frame-phases")).count();
-    assert_eq!(lines, 1, "expected one line about the missing ring on stderr:\n{stderr}");
+    let lines = stderr
+        .lines()
+        .filter(|line| line.contains("frame-phases"))
+        .count();
+    assert_eq!(
+        lines, 1,
+        "expected one line about the missing ring on stderr:\n{stderr}"
+    );
 }
 
 // ---- reading ----
@@ -386,13 +425,24 @@ fn nfr9_frame_phases_host_reads_new_records_once() {
         let lost = k.saturating_sub(CAPACITY as u64);
         assert_eq!(got.len() as u64, k - lost, "{k} records written");
         for (offset, phases) in got.iter().enumerate() {
-            assert_eq!(phases.frame, first + lost + offset as u64, "out of order after {k}");
+            assert_eq!(
+                phases.frame,
+                first + lost + offset as u64,
+                "out of order after {k}"
+            );
         }
-        assert_eq!(frame_phases::dropped() - dropped_before, lost, "dropped after {k}");
+        assert_eq!(
+            frame_phases::dropped() - dropped_before,
+            lost,
+            "dropped after {k}"
+        );
         // Read once: a second frame with nothing new hands out nothing.
         frame(time);
         time += 1;
-        assert!(drained().is_empty(), "records were handed out twice after {k}");
+        assert!(
+            drained().is_empty(),
+            "records were handed out twice after {k}"
+        );
         compose_rust_host_shutdown();
     }
 }
@@ -410,7 +460,10 @@ fn nfr9_frame_phases_totals_sum_and_max_every_phase() {
     frame(1);
     let after = frame_phases::totals();
     assert_eq!(after.frames - before.frames, 2);
-    assert_eq!(after.sum(Phase::Draw) - before.sum(Phase::Draw), Duration::from_nanos(9_600));
+    assert_eq!(
+        after.sum(Phase::Draw) - before.sum(Phase::Draw),
+        Duration::from_nanos(9_600)
+    );
     assert!(after.max(Phase::Draw) >= Duration::from_nanos(9_000));
     compose_rust_host_shutdown();
 }
@@ -440,7 +493,10 @@ fn nfr9_frame_phases_zero_steady_state_allocation_when_on() {
         }
     });
     assert!(seen > 0);
-    assert_eq!(allocations, 0, "reading frame phases allocated in the steady state");
+    assert_eq!(
+        allocations, 0,
+        "reading frame phases allocated in the steady state"
+    );
     compose_rust_host_shutdown();
 }
 
@@ -470,20 +526,37 @@ fn nfr9_frame_phases_chrome_trace_is_valid_json() {
     assert!(output.status.success(), "{output:?}");
     let text = std::fs::read_to_string(&path).expect("no trace file was written");
     let trimmed = text.trim();
-    assert!(trimmed.starts_with('[') && trimmed.ends_with(']'), "not a closed JSON array:\n{text}");
+    assert!(
+        trimmed.starts_with('[') && trimmed.ends_with(']'),
+        "not a closed JSON array:\n{text}"
+    );
     // Every phase has events, and below, every frame has one of each.
-    for name in ["host", "apply", "measure", "compose", "layout", "draw", "present"] {
+    for name in [
+        "host", "apply", "measure", "compose", "layout", "draw", "present",
+    ] {
         let event = format!("\"name\":\"{name}\"");
-        assert_eq!(text.matches(&event).count(), 3, "{name} events for three frames");
+        assert_eq!(
+            text.matches(&event).count(),
+            3,
+            "{name} events for three frames"
+        );
     }
     let complete_events = text.matches("\"ph\":\"X\"").count();
-    assert_eq!(complete_events, 3 * 7, "one complete event per phase per frame:\n{text}");
+    assert_eq!(
+        complete_events,
+        3 * 7,
+        "one complete event per phase per frame:\n{text}"
+    );
     let stderr = String::from_utf8_lossy(&output.stderr);
-    for name in ["host", "apply", "measure", "compose", "layout", "draw", "present"] {
+    for name in [
+        "host", "apply", "measure", "compose", "layout", "draw", "present",
+    ] {
         assert!(
-            stderr.lines().any(|line| line.starts_with(&format!("frame-phases {name} p50="))
-                && line.contains(" p99=")
-                && line.contains(" mean=")),
+            stderr.lines().any(
+                |line| line.starts_with(&format!("frame-phases {name} p50="))
+                    && line.contains(" p99=")
+                    && line.contains(" mean=")
+            ),
             "no summary line for {name}:\n{stderr}"
         );
     }
