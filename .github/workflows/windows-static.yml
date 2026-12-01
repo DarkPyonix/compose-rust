@@ -85,8 +85,12 @@ jobs:
         run: |
           set -euo pipefail
           version=0.10.0
-          curl -fsSL "https://github.com/Jake-Shadle/xwin/releases/download/$version/xwin-$version-x86_64-unknown-linux-musl.tar.gz" |
-            tar -xz -C "$RUNNER_TEMP"
+          # Saved to a file first: a retry after a partial answer would feed tar a broken stream.
+          # GitHub's release downloads sometimes refuse a shared runner for a moment.
+          archive="$RUNNER_TEMP/xwin.tar.gz"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$archive" \
+            "https://github.com/Jake-Shadle/xwin/releases/download/$version/xwin-$version-x86_64-unknown-linux-musl.tar.gz"
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
           "$RUNNER_TEMP/xwin-$version-x86_64-unknown-linux-musl/xwin" --accept-license \
             splat --output "$HOME/.cache/cargo-xwin/xwin"
           ls "$HOME/.cache/cargo-xwin/xwin" "$HOME/.cache/cargo-xwin/xwin/sdk/include"
@@ -406,3 +410,29 @@ jobs:
             ${{ runner.temp }}/consumer-windows/multi-window/multi-window.exe
           if-no-files-found: ignore
           retention-days: 7
+
+      - name: A window gives the Host no more frames than its clock ticks
+        # An animation that never ends. The renderer counts the Host's frames against the
+        # compositor's frames (DwmFlush returns once per composed frame), or against a 60 Hz
+        # timer where the compositor does not answer, and the check fails when the Host is
+        # called more often than that clock ticks, or under 95% as often. Last of the job, so a
+        # failure here leaves every check above with its result.
+        env:
+          DXC_D3D12_WARP: '1'
+        run: |
+          set -euo pipefail
+          out="$(cygpath -u "$RUNNER_TEMP")/frame-clock"
+          echo "### Windows Kotlin/Native frame clock" >> "$GITHUB_STEP_SUMMARY"
+          ./.github/scripts/frame-clock-check.sh \
+            nfr9_one_frame_clock_per_window_windows_host_frames_equal_clock_ticks \
+            target/windows-consumer-check/release/release/consumer.exe "$out" 2>&1 \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the frame clock logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frame-clock-windows-kn
+          path: ${{ runner.temp }}/frame-clock/
+          if-no-files-found: ignore
+          retention-days: 14

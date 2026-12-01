@@ -370,6 +370,10 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
     if (!legacyResize) registerAppKitFrameCallback()
 
     try {
+        // How often the Host was called against the clock this window should have, when asked.
+        // The image cannot count the display's refreshes from here, so the window is held to a
+        // timer at the fallback rate.
+        val clockReport = fallbackFrameClockReport()
         // A plain loop rather than a clock: it waits for the window rather than for a
         // refresh. What a frame is drawn at comes from the display link, above.
         while (!isWindowClosed() && !exitRequested) {
@@ -387,6 +391,7 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
             // all. Waiting the frame's length rather than sleeping afterwards, because a
             // window with nothing happening should rest rather than spin.
             pumpWindowEvents(TURN_WAIT_SECONDS)
+            clockReport?.poll()
             LatencyTrace.mark("loop turn $frame")
             if (synthetic != null && synthetic.resizeDue(System.nanoTime())) {
                 window.scriptedResize(size.width / backingScale.scale.toInt() to size.height / backingScale.scale.toInt(),

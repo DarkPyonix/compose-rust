@@ -200,6 +200,10 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
         // a coroutine resumed on the main dispatcher reaches that one.
         work.loopWake.attach(window::wake)
         FrameMainDispatcher.loopWake.attach(window::wake)
+        // How often the Host was called against the clock this window should have, when asked.
+        // The image cannot count the display's refreshes from here, so the window is held to a
+        // timer at the fallback rate.
+        val clockReport = fallbackFrameClockReport()
         while (!closed) {
             if (autoExitMillis != null &&
                 (System.nanoTime() - autoStarted) / NANOS_PER_MILLI >= autoExitMillis
@@ -213,6 +217,7 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
             // because a window with nothing happening should rest rather than spin, and
             // because a resize that arrives during the wait is drawn inside it.
             window.pump(TURN_WAIT_MILLIS)
+            clockReport?.poll()
             // Before the events and before the drawing. What is waiting here is the
             // scene's own work, and a list that asked for rows on the last frame wants
             // them in hand before this one is measured.

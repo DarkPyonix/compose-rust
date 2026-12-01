@@ -5932,6 +5932,7 @@ compose_rust_host_dispatch_event: click 1
   - **애플리케이션과 샘플은 스레드를 직접 시작하지 않습니다.** 워커의 일은 언제나 `with_worker`를 거칩니다. 그래야 같은 코드가 데스크톱과 모바일에서는 워커 스레드에서, 웹에서는 UI 스레드에서 돌고, 스레드를 만들 수 없는 웹에서 스레드 생성이 실패해 패닉하는 경로가 없습니다.
   - 수용 기준: 웹 빌드의 모든 샘플 페이지가 페이지 오류 없이 첫 화면을 그립니다. CI가 `samples-web` 페이지를 Chromium으로 열어 확인합니다(`fr22_web_every_sample_draws_without_a_page_error`). **(구현됨: `.github/scripts/check-sample-pages.mjs`, [leader, 2026-11-21])**
 - `request_frame`은 여러 번 불러도 다음 프레임에 `render_frame` 1회로 합쳐집니다. Compose frame clock(`withFrameNanos`)이 돌고 있으면 그 안에서 실행됩니다.
+  - 초당 몇 프레임이 되는지는 창의 프레임 클록이 정합니다(§5.1.1). 요청은 클록에 합쳐질 뿐, 프레임을 새로 만들지 않습니다.
 - **프레임 클록이 멈춰 있으면 Renderer가 `render_frame`을 직접 한 번 부릅니다** (2026-10-03 개정, `Draft`). 창이 최소화되거나 가려지거나 앱이 백그라운드로 가면 Compose의 프레임 클록이 멈출 수 있고, 그때 온 요청을 다음 그리기까지 미루면 워커가 낸 결과(FR-36의 알림이 대표적입니다)가 사용자가 창을 보지 않는 동안 나가지 않습니다. 그래서 그 동안 온 `request_frame`에 대해 Renderer는 UI 스레드에 작업 하나를 올리고, 그 안에서 `render_frame`을 한 번 부른 뒤 돌아온 배치를 같은 호출 스택 안에서 적용합니다. 여러 요청이 한 번으로 합쳐지는 것은 같고, `frame_time_nanos`는 프레임 클록과 같은 단조 시계의 현재 값입니다.
   - 바뀌는 것은 Renderer가 호출을 예약하는 방법뿐입니다. 경계 함수, 스레드 간 wake 신호 하나(PR-1), VirtualDom이 UI 스레드에서만 돈다는 규칙은 그대로이고, 새 진입점도 큐도 없습니다.
   - 수용 기준: 창이 최소화되어 프레임 클록이 멈춘 동안 워커가 낸 요청이 1초 안에 `render_frame` 한 번으로 처리되고, 그 배치가 적용됩니다. 클록이 다시 돌면 요청은 이전처럼 클록 안에서 처리됩니다. **(구현됨: `renderer/desktop/src/FrameRequests.kt`, `pr3_a_request_while_the_frame_clock_is_stopped_is_served_within_a_second`, `pr3_a_running_clock_serves_the_request_inside_the_frame`, [leader, 2026-11-21])**
@@ -6204,6 +6205,7 @@ pr6 forwarder cost: 12.15 ns/call across the boundary, 0.44 ns/call in this modu
 | 경계 호출 1회 비용 | Desktop/iOS ≤ 100ns, Android ≤ 200ns(`@FastNative` 적용 시) |
 | 배치 적용 (Renderer 디코드 + 스냅샷 적용) | Mutation 100건당 ≤ 0.3ms |
 | 입력 → 화면 반영 | 기준선과 같은 프레임 수. 추가 프레임 지연 0 |
+| Host 프레임 빈도 | 연속 애니메이션 중 창 하나의 Host 프레임(`render_frame`) 수가 초당 그 창이 놓인 디스플레이의 주사율과 같다. 창마다 프레임 클록은 하나다(§5.1.1) |
 | 정상 상태 할당 | 경계 인코딩(arena 재사용) 0회. Host 전체 경로는 프레임당 200회 이하이고, 같은 상호작용을 반복해도 증가하지 않을 것. Renderer: 변경된 문자열의 `String` 생성 외 할당 0회 |
 | 프레임 드랍 | 초당 100회 추가되는 스트리밍 + 스크롤 중 드랍 0 (아이템 1만 개 목록) |
 
@@ -6212,6 +6214,68 @@ pr6 forwarder cost: 12.15 ns/call across the boundary, 0.44 ns/call in this modu
 - 벤치마크 하네스는 M0에서 함께 만들고, CI에서 회귀를 감시합니다. 기준 초과는 빌드 실패로 처리합니다.
 - 개발 빌드에서는 Host 처리가 1ms를 넘는 프레임을 경고로 남깁니다.
 - native-image의 GC pause도 프레임 드랍 요인으로 측정합니다. 기준을 넘으면 GC 설정(Serial/Epsilon, 힙 크기) 조정을 SPEC에 기록합니다.
+
+### 5.1.1 창마다 프레임 클록 하나 (NFR-9, `Agreed`)
+
+[leader, 2026-12-01]에 합의되었다(#1144).
+
+- **창 하나에 프레임 클록은 하나다.** 그 클록은 플랫폼의 디스플레이 동기 신호다. macOS는 창이
+  놓인 디스플레이의 display link, iOS는 `CADisplayLink`, Android는 `Choreographer`, Web은
+  `requestAnimationFrame`, Windows는 DXGI/DWM의 vblank, Linux는 버퍼 교환의 vsync다. 창의 Compose
+  프레임(장면의 `render`)은 이 클록이 칠 때만 만든다.
+- **Host의 프레임 요청은 그 클록에 합쳐진다.** `request_frame`은 다음 클록 틱에 그려질 프레임을
+  예약할 뿐, 그 자리에서 프레임을 만들지 않는다. 다음 틱 전에 온 요청은 몇 번이든 그 틱의
+  `render_frame` 한 번이 된다(PR-3).
+- **두 번째 프레임 원천을 두지 않는다.** 고정 주기 타이머, 이벤트 루프의 매 턴, 다시 그리기
+  요청(`needsDisplay`, `InvalidateRect`, `XClearArea` 등)이 클록과 따로 프레임을 만들면 프레임
+  원천이 둘이 되고, 애니메이션 중에는 먼저 치는 쪽이 Host를 부른다. macOS Kotlin/Native에서
+  60Hz `NSTimer` 턴과 AppKit 다시 그리기가 함께 Host 프레임을 내어, 75Hz 화면에서 초당 94~114
+  프레임이 나왔다(#1144). 이벤트 루프와 타이머는 입력과 작업을 처리할 수 있지만, 프레임은
+  클록에 요청만 한다.
+- **연속 애니메이션 중 Host 프레임 수는 디스플레이 주사율과 같다.** 프레임 하나가 예산을 넘으면
+  그보다 적을 수 있고, 많을 수는 없다.
+- **크기 조절은 예외가 아니다.** 창 가장자리를 끄는 동안 플랫폼이 그리기를 직접 요구하는 경로
+  (`WindowFrames`의 크기 조절 그리기)는 그 틱의 프레임을 그 자리에서 그리는 것이고, 같은 틱에
+  또 그리지 않는다.
+- **동기 신호가 없는 환경**(헤드리스 CI의 Xvfb, 디스플레이가 없는 세션, 최소화된 창): 플랫폼이
+  알려 주는 주사율이 있으면 그 주사율로, 알려 주지 않으면 60Hz로 도는 타이머 하나가 그 창의
+  클록이 된다([leader, 2026-12-01]). 클록은 여전히 하나다. 창이 그려지지 않아 클록이 멈추면
+  PR-3의 "프레임 클록이 멈춰 있으면" 규칙이 요청을 처리한다.
+- **창이 여럿이면 클록도 창마다 하나다.** 각 창은 자기가 놓인 디스플레이의 클록을 따르고, 다른
+  디스플레이로 옮겨진 창은 그 디스플레이의 클록으로 바꾼다. 프로세스의 Host 프레임
+  구동자(`serveWindowFrames`)는 하나로 공유하지만, 프레임은 창마다 그 창의 주사율로 만든다.
+  어느 창도 다른 창의 클록에 맞춰 Host 프레임을 더 받지 않는다([leader, 2026-12-01]).
+
+수용 기준. 측정 방법은 공통이다. Host가 매 `render_frame`에서 다음 프레임을 요청하는 연속
+애니메이션 화면을 2초 이상 띄우고, 그 동안의 Host 프레임 수 H와 클록 틱 수 D를 렌더러가 센다.
+H는 `render_frame` 호출 수, D는 그 창의 클록 콜백 수다. 상한 H ≤ D는 어느 클록에서나
+엄격하다(H > D이면 실패). 실제 디스플레이 클록(macOS Kotlin/Native의 디스플레이 링크, iOS
+`CADisplayLink`, Android `Choreographer`, Windows DWM)에서는 0.95·D ≤ H ≤ D다. 대체 클록(헤드리스,
+디스플레이 없음)에서는 H ≤ D이고, 실행 동안 모든 창의 H가 0보다 커야 한다. 그래서 프레임을 하나도
+받지 못한 창은 실패한다. 대체 클록은 화면 주사가 아니라 시간을 세므로, 거기서 0.95·D 하한은 아무것도
+보장하지 않는다([leader, 2026-12-01]). 실제 디스플레이가 있는 실행은 D/초가 그 디스플레이의 주사율과 ±5% 안인
+것도 확인하고, 그 수치를 이 항목에 기록한다. 창이 둘이면 창마다 H와 D를 따로 세고 각 창이 같은
+판정을 통과해야 한다.
+
+1. macOS Kotlin/Native, 창 하나:
+   `nfr9_one_frame_clock_per_window_macos_host_frames_equal_display_ticks`. 타이머 턴과 다시
+   그리기가 함께 Host를 부르는 지금 코드에서 실패해야 한다.
+2. macOS Kotlin/Native, 창 둘:
+   `nfr9_one_frame_clock_per_window_macos_two_windows_do_not_double_host_frames`.
+3. Linux Kotlin/Native: `nfr9_one_frame_clock_per_window_linux_host_frames_equal_clock_ticks`.
+   CI의 Xvfb에서는 대체 클록(플랫폼이 알려 주는 주사율, 없으면 60Hz 타이머)으로 판정한다.
+4. Windows Kotlin/Native: `nfr9_one_frame_clock_per_window_windows_host_frames_equal_clock_ticks`.
+5. iOS: `nfr9_one_frame_clock_per_window_ios_host_frames_equal_display_link_ticks`(시뮬레이터).
+6. Android: `nfr9_one_frame_clock_per_window_android_host_frames_equal_choreographer_ticks`
+   (에뮬레이터).
+7. Web: `nfr9_one_frame_clock_per_window_web_host_frames_equal_animation_frames`(Chromium).
+8. GraalVM 데스크톱 창(남아 있는 플랫폼만):
+   `nfr9_one_frame_clock_per_window_graalvm_<os>_host_frames_equal_clock_ticks`.
+9. JVM 개발 셸: `nfr9_one_frame_clock_per_window_devshell_one_host_frame_per_compose_frame`.
+   개발 셸은 배포물이 아니므로 Compose 테스트 시계로 프레임 하나에 Host 프레임 하나인지만 본다.
+10. 공통 단위 시험: 클록 틱 사이에 요청이 k번(k = 1, 2, 10) 와도 그 틱의 `render_frame`은 한 번이고,
+    틱이 없으면 `render_frame`도 없다(멈춘 클록의 250ms 대체 경로는 제외):
+    `nfr9_one_frame_clock_per_window_requests_between_ticks_are_one_host_frame`.
 
 ### 5.2 메모리 (NFR-3)
 

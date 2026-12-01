@@ -783,6 +783,39 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: A window gives the Host no more frames than its clock ticks
+        # The smoke host linked to the renderer this job made (graalvm\bin\hand-check.exe, from
+        # the step above), animating without end. Not the consumer fixture: the crate links
+        # only the Kotlin/Native kit on Windows and has no way to link this image's DLL. The
+        # image cannot count the compositor's frames, so the window is held to a 60 Hz timer,
+        # and the check fails when the Host is called more often than that, or under 95% as
+        # often. Last of the job, so a failure here leaves every step above with its result.
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          set -euo pipefail
+          temp="$(cygpath -u "$RUNNER_TEMP")"
+          exe="$temp/graalvm/bin/hand-check.exe"
+          [ -f "$exe" ] || { echo "no smoke host at $exe" >&2; exit 1; }
+          # The check starts the application with --frame-clock, which the smoke host ignores;
+          # its animation is asked for in its environment instead.
+          app="$temp/frame-clock-app"
+          printf '#!/bin/sh\nCOMPOSE_RUST_SMOKE_ANIMATE=1 exec "%s" "$@"\n' "$exe" > "$app"
+          chmod +x "$app"
+          echo "### GraalVM Win32 frame clock" >> "$GITHUB_STEP_SUMMARY"
+          ./.github/scripts/frame-clock-check.sh nfr9_one_frame_clock_per_window_graalvm_windows_host_frames_equal_clock_ticks \
+            "$app" "$temp/frame-clock" 2>&1 \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the frame clock logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frame-clock-graalvm-windows
+          path: ${{ runner.temp }}/frame-clock/
+          if-no-files-found: ignore
+          retention-days: 14
+
   probe-graalvm:
     # The GraalVM renderer graalvm built in this run, dragged exactly as the probe job drags
     # hand-check: the same kit script, edges, rates, scales and window state runs, beside the

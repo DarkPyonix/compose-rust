@@ -58,6 +58,7 @@ jobs=(
     test_samples
     test_memory_report
     publish_schema_renderer
+    test_android_emulator
 )
 fast=(test test_windows_c test_graalvm_renderer)
 # The jobs that run only when asked for by name: `all` leaves them out, and only their suite or

@@ -58,6 +58,11 @@ while read -r name; do
     if grep -rq "function $name\b" --include='*.mjs' .github/scripts 2>/dev/null; then
         continue
     fi
+    # A check that only CI can run because it needs a built application on a display, a
+    # simulator or an emulator, is a shell function of that name in a script there.
+    if grep -qE "^$name\(\) *\{" .github/scripts/*.sh 2>/dev/null; then
+        continue
+    fi
     # A check with no cargo or Gradle build behind it (the workflows, the guide) is a
     # function of that name in a shell test.
     if grep -qE "^$name\(\) *\{" scripts/tests/*.test.sh 2>/dev/null; then
