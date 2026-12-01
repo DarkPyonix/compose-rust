@@ -195,6 +195,28 @@ internal object RenderNodeObserver {
      * not measure it again. Set only by tests.
      */
     var onMeasure: ((Int) -> Unit)? = null
+
+    /**
+     * Told the node and the chain each time a node's modifier chain is built, so a test can
+     * assert that a value changing every frame does not build the chain again, and can look
+     * at what the chain holds (whether a node that draws nothing was given a layer). Set
+     * only by tests; null adds nothing to any chain.
+     */
+    var onModifierChain: ((Int, Modifier) -> Unit)? = null
+
+    /**
+     * Told the node each time its drawing code runs: once per run of the outermost drawing
+     * place of the node's chain, including a run caused by a parent layer being recorded
+     * again while the node's own cache is still good. Set only by tests; null adds nothing
+     * to any chain, so a production chain carries no counter.
+     */
+    var onDraw: ((Int) -> Unit)? = null
+
+    /**
+     * Told the node each time one of the `drawWithCache` blocks in its chain builds its
+     * cache again, which is how a cache thrown away every frame shows up. Set only by tests.
+     */
+    var onBuildDrawCache: ((Int) -> Unit)? = null
 }
 
 /** The containers whose `OnClick` makes them buttons. */

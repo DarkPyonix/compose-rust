@@ -212,18 +212,25 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
                     while (!dockIcon.tryApply(iconAsset)) delay(100)
                 }
             }
-            val strip = window.caption.value
-            WindowContent(
-                host,
-                caption = WindowCaption(
-                    height = strip.height,
-                    buttonsWidth = strip.buttonsWidth,
-                    buttonsAtStart = strip.buttonsAtStart,
-                    insetTop = strip.insetTop,
-                    cornerRadius = strip.cornerRadius,
-                    fullSize = asked?.chrome == Chrome.FullSize,
-                ),
-            )
+            // A parity scene's Compose twin, drawn in place of the Host's tree so the two are
+            // measured in the same window with the same harness.
+            val twin = parityTwinContent()
+            if (twin != null) {
+                twin()
+            } else {
+                val strip = window.caption.value
+                WindowContent(
+                    host,
+                    caption = WindowCaption(
+                        height = strip.height,
+                        buttonsWidth = strip.buttonsWidth,
+                        buttonsAtStart = strip.buttonsAtStart,
+                        insetTop = strip.insetTop,
+                        cornerRadius = strip.cornerRadius,
+                        fullSize = asked?.chrome == Chrome.FullSize,
+                    ),
+                )
+            }
         }
     }
     configureSingleMacosWindow(window, asked)
@@ -241,6 +248,9 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     MacosFrameClockReport.startFor(window.window)
     // The made-up input of a parity run, when `DXC_SYNTH` asks for it.
     startParityRun(window)
+    // The allocation, recomposition and phase measurement of a parity scene, when
+    // `DXC_PARITY_SCENE` asks for one.
+    startSceneMeasurement(window)
 
     application.activateIgnoringOtherApps(true)
     application.run()

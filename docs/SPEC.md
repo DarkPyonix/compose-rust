@@ -6602,7 +6602,7 @@ Host의 정상 상태 할당 규칙(경계 인코딩 0회)과 짝이 되는 렌�
 **정상 상태.** 장면을 띄우고 애니메이션을 시작한 뒤 예열 프레임 120개를 버리고, 이어지는 600프레임을 잰다([leader, 2026-12-01]). 측정 구간에는 노드의 생성, 삭제, 이동, 자산 등록이 없고, 각 프레임은 값만 다른 같은 모양의 배치를 받는다.
 
 **장면.** 대상은 Host가 모는 두 장면이다. #1150의 측정이 이 둘에서 나왔고, 어느 쪽도 FR-41.2 재생을 쓰지 않는다([leader, 2026-12-01]).
-1. `driven`: 컴포넌트가 매 프레임 VirtualDom을 거쳐 노드의 너비를 쓴다. 렌더러는 프레임마다 `SetModifier`(`Width`)를 받는다. 기준선은 같은 상자의 너비를 `mutableStateOf`로 매 프레임 바꾸는 순수 Compose 화면이다.
+1. `driven`: 컴포넌트가 매 프레임 Host의 컴포지션을 거쳐 노드의 너비를 쓴다(compose-rust는 Dioxus에 의존하지 않는다. 실제 VirtualDom 경로는 dioxus-compose의 NFR-9 측정이 이 수정 뒤에 다시 잰다, [leader, 2026-12-01]). 렌더러는 프레임마다 `SetModifier`(`Width`)를 받는다. 기준선은 같은 상자의 너비를 `mutableStateOf`로 매 프레임 바꾸는 순수 Compose 화면이다.
 2. `css`: CSS transition을 Host가 진행시키고 새 너비를 보낸다. 렌더러가 받는 것은 1과 같은 모양의 배치다. 기준선은 1과 같다.
 3. `renderer_played`: FR-41.2 애니메이션 100개(`Alpha`, `Transform`, `Background`)가 도는 화면이다. Host는 프레임마다 불리지 않는다. 기준선은 같은 값을 `rememberInfiniteTransition`으로 그리는 순수 Compose 화면이다. 지금 문제가 되는 경로는 아니지만 회귀를 막으려고 둔다.
 
@@ -7127,7 +7127,7 @@ VoiceOver 수동 절차는 `experiments/accessibility/README.md`에 있습니다
 6. **비용 상한.**
    - 변경 신호가 없는 프레임: 접근성 경로의 비용은 상수(플래그 하나 읽기)이고 할당 0회입니다.
    - 변경이 있는 프레임: 서술은 바뀐 노드 수에 비례합니다.
-   - 수치 상한은 측정에서 정합니다. #1148의 화면(dioxus-compose `experiments/nfr9-width-transition`, macOS 릴리스 빌드, Kotlin/Native)에서 판독기가 듣는 상태로 (가) semantics가 바뀌지 않는 폭 전환과 (나) 1000개 노드 중 하나의 라벨이 프레임마다 바뀌는 경우를 xctrace(Time Profiler)로 재고, 접근성 함수(`describeForReaders` 이하)의 프레임당 UI 스레드 시간 p99를 같은 화면의 순수 Compose 기준선과 함께 이 항목 아래에 기기, OS, 빌드 설정과 같이 적습니다. 원자료는 dioxus-compose `experiments/nfr9-width-transition/results/profile/`에 둡니다. 상한은 (나)의 측정값에 50% 여유를 더한 값이고, 그 값이 정해질 때 이 문장에 적습니다. 그 전까지 (가)의 기준은 측정 하한 안에서 0입니다.
+   - 수치 상한은 측정에서 정합니다. #1148의 화면(dioxus-compose `experiments/nfr9-width-transition`, macOS 릴리스 빌드, Kotlin/Native)에서 판독기가 듣는 상태로 (가) semantics가 바뀌지 않는 폭 전환과 (나) 1000개 노드 중 하나의 라벨이 프레임마다 바뀌는 경우를 xctrace(Time Profiler)로 재고, 접근성 함수(`describeForReaders` 이하)의 프레임당 UI 스레드 시간 p99를 같은 화면의 순수 Compose 기준선과 함께 이 항목 아래에 기기, OS, 빌드 설정과 같이 적습니다. 원자료는 dioxus-compose `experiments/nfr9-width-transition/results/profile/`에 둡니다. 첫 상한은 (나)의 측정값에 50% 여유를 더한 값이고, 그 값이 정해질 때 측정값과 함께 이 문장에 적습니다. 실행이 안정되면 상한을 좁힙니다([leader, 2026-12-01]). 그 전까지 (가)의 기준은 측정 하한 안에서 0입니다.
 7. **소유.** Kotlin/Native 창(macOS, Windows, Linux)과 `AccessibilityCache`, `SceneSemantics`, `ComposeWindow.describeForReaders`, 플랫폼별 트리(`AppKitAccessibilityTree`, `AtspiWindow`, `win32_window.c`의 UIA 제공자), 노드 id를 알려 주는 변경 신호는 포크(`thisisthepy/compose-multiplatform-core-extended`, `extended`)에서 고칩니다. 이 저장소의 것은 GraalVM 경로(`renderer/desktop/src/AppKitAccessibility.kt`의 `NativeSemantics`와 `AppKitWindow.kt`, `Win32Window.kt`, `X11Window.kt`의 호출)와 Kotlin/Native 렌더러의 창 연결(`renderer/macos/src/MacosRenderer.kt`, `MacosWindowBackend.kt`, `renderer/windows/src/Win32Window.kt`, `renderer/linux/src/LinuxWindow.kt`)입니다. iOS, Android, Web은 Compose 기본 접근성 브리지를 쓰고, 같은 규칙을 지키는지 시험으로 확인합니다.
 
 ### 수용 기준
@@ -7141,7 +7141,7 @@ VoiceOver 수동 절차는 `experiments/accessibility/README.md`에 있습니다
 7. 판독기가 듣지 않는 동안 서술이 0회이고, 판독기의 첫 질의에 전체 트리가 있습니다. 시험: `nfr9_accessibility_no_reader_describes_nothing`, `nfr9_accessibility_first_reader_query_sees_the_whole_tree`.
 8. **이 저장소 몫, 포크 핀과 무관하게 지금 고칩니다.** macOS Kotlin/Native 렌더러가 시작할 때 `listenForReader()`로 듣는 상태를 고정하지 않고(`MacosRenderer.kt`, `MacosWindowBackend.kt`), `onFrameDrawn`에 `describeForReaders`를 걸지 않아 그린 프레임 하나에 서술이 많아야 한 번입니다. 시험: `renderer/macos/test/`의 `nfr9_accessibility_startup_does_not_latch_reader_listening`, `nfr9_accessibility_describes_at_most_once_per_frame`(단일 창과 다중 창).
 9. 비용: 규칙 6의 방법으로 잰 (가)가 측정 하한 안에서 0이고, (나)가 측정값으로 정한 상한 안입니다. 수치를 이 항목에 적습니다. 시험: `nfr9_accessibility_cost_stays_inside_the_frame_budget`.
-10. iOS, Android, Web: 1과 2를 Compose 기본 브리지 위에서 확인합니다. 시험: `nfr9_accessibility_ios_animation_sends_nothing`, `nfr9_accessibility_android_animation_sends_nothing`, `nfr9_accessibility_web_animation_sends_nothing`. VoiceOver, TalkBack, 브라우저 판독기 확인은 **사람이 확인해야 합니다**.
+10. Android, Web, iOS: 1과 2를 Compose 기본 브리지 위에서 확인합니다([leader, 2026-12-01]). Android는 에뮬레이터에 시험용 `AccessibilityService`를 설치하고 adb로 켜서(`enabled_accessibility_services`, `accessibility_enabled 1`), 바뀌지 않는 장면 동안 그 서비스가 받은 `AccessibilityEvent`를 셉니다. 서비스가 앱 창을 보았는지와, 라벨을 한 번 바꾸면 사건이 오는지를 함께 확인해 살아 있는 서비스로 판정합니다: `nfr9_accessibility_android_animation_sends_nothing`. Web은 접근성 DOM 덧층의 변화를 셉니다: `nfr9_accessibility_web_animation_sends_nothing`. iOS는 우리가 셀 수 있는 지점이 없으므로 지금은 VoiceOver로 **사람이 확인합니다**. 그 절차는 소유자 확인 목록(darkpyonix#141)에 있습니다. TalkBack과 브라우저 판독기로 읽히는지도 사람이 확인합니다.
 
 ## 8. 열린 질문 추적
 

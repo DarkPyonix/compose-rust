@@ -49,9 +49,14 @@
 //! `DXC_REPORT_ACCESSIBILITY` set the renderer says what its accessibility described and
 //! sent, and `.github/scripts/accessibility-update-check.sh` reads that.
 //!
+//! `--parity-scene=<name>` is one of the scenes `scripts/parity/scenes.sh` measures against
+//! the same screen written in Compose; `parity_scene.rs` says what each one is.
+//!
 //! The call to launch stays in the binary because the branch is decided at run time.
 //! That is what makes the renderer a load-time dependency of this executable rather than
 //! a library the linker drops for being unused.
+
+mod parity_scene;
 
 use compose_rust::boundary::STATUS_OK;
 use compose_rust::protocol::{HostEvent, Mutation, PropertyValue, ProtocolError};
@@ -788,6 +793,12 @@ fn main() {
             eprintln!("frame-soak: the renderer loop ended with status {status}");
             std::process::exit(1);
         }
+        return;
+    }
+    if let Some(scene) = parity_scene::argument() {
+        LaunchBuilder::new().launch_runtime(move || {
+            parity_scene::runtime(scene)
+        });
         return;
     }
     if std::env::args().any(|argument| argument == "--frame-clock") {
