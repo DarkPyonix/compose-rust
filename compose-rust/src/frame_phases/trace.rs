@@ -2,16 +2,22 @@
 //! summary lines written to standard error when the Host shuts down.
 //!
 //! The file is written from a worker thread, never the UI thread: every 250ms it takes
-//! the records copied since its last pass, formats them into a buffer allocated when it
+//! the records the UI thread queued for it since its last pass, formats them into a buffer allocated when it
 //! started, and writes them. One complete event (`"ph":"X"`) per phase per frame, `tid`
 //! the window, `ts` and `dur` in microseconds. A phase the platform did not measure keeps
 //! its event, with no duration and `"measured":false` in its args, so every frame has
 //! all seven.
+//!
+//! The application is often stopped with SIGTERM, which runs no shutdown. On Unix a handler
+//! takes that signal while a trace is being written: it only raises a flag, the worker
+//! finishes its last pass and prints the summary, and then the signal is raised again with
+//! its default action, so the process still ends the way it was asked to.
 
-use super::{CAPACITY, FramePhaseRecord, Phase, copy_since, measured};
+use super::{CAPACITY, DROPPED, FramePhaseRecord, Phase, TRACE_QUEUE, measured};
 use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{BufWriter, Seek, SeekFrom, Write as _};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -27,6 +33,17 @@ struct Running {
 }
 
 static RUNNING: Mutex<Option<Running>> = Mutex::new(None);
+
+/// Whether a writer is running, read by the UI thread before it queues a record.
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// Set by the SIGTERM handler; the worker sees it within one period.
+static TERMINATED: AtomicBool = AtomicBool::new(false);
+
+/// Whether records should be queued for a writer.
+pub(super) fn active() -> bool {
+    ACTIVE.load(Ordering::Acquire)
+}
 
 fn running() -> std::sync::MutexGuard<'static, Option<Running>> {
     RUNNING
@@ -59,7 +76,11 @@ pub(super) fn start() {
         .name("compose-rust-frame-trace".into())
         .spawn(move || Writer::new(file).run(&signal));
     match thread {
-        Ok(thread) => *running = Some(Running { stop, thread }),
+        Ok(thread) => {
+            *running = Some(Running { stop, thread });
+            ACTIVE.store(true, Ordering::Release);
+            signals::install();
+        }
         Err(error) => {
             eprintln!("compose-rust: could not start the frame phase trace writer: {error}")
         }
@@ -68,6 +89,7 @@ pub(super) fn start() {
 
 /// Stops the writer after one last pass, which closes the array and prints the summary.
 pub(super) fn finish() {
+    ACTIVE.store(false, Ordering::Release);
     let Some(Running { stop, thread }) = running().take() else {
         return;
     };
@@ -141,7 +163,8 @@ struct Writer {
     /// The records of one pass, at most the Host ring's size.
     batch: Vec<FramePhaseRecord>,
     text: String,
-    cursor: u64,
+    /// `dropped` as of the last pass.
+    dropped_seen: u64,
     first: bool,
     /// The file ends with [`CLOSE`].
     closed: bool,
@@ -156,7 +179,7 @@ impl Writer {
             batch: Vec::with_capacity(CAPACITY),
             // One event is under 200 bytes.
             text: String::with_capacity(CAPACITY * Phase::ALL.len() * 200),
-            cursor: 0,
+            dropped_seen: DROPPED.load(Ordering::Relaxed),
             first: true,
             closed: false,
             histograms: (0..Phase::ALL.len()).map(|_| Histogram::new()).collect(),
@@ -175,19 +198,30 @@ impl Writer {
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
                 *guard
             };
+            let terminated = TERMINATED.load(Ordering::Acquire);
             self.pass();
-            if stopping {
+            if stopping || terminated {
                 break;
             }
         }
         self.summary();
+        if TERMINATED.load(Ordering::Acquire) {
+            signals::terminate();
+        }
     }
 
     fn pass(&mut self) {
         self.batch.clear();
-        let batch = &mut self.batch;
-        let (next, lost) = copy_since(self.cursor, |record| batch.push(*record));
-        self.cursor = next;
+        while self.batch.len() < CAPACITY {
+            match TRACE_QUEUE.pop() {
+                Some(record) => self.batch.push(record),
+                None => break,
+            }
+        }
+        // Lost since the last pass, a full queue included, as one counter event.
+        let dropped = DROPPED.load(Ordering::Relaxed);
+        let lost = dropped - self.dropped_seen;
+        self.dropped_seen = dropped;
         if lost > 0 {
             let at = self.batch.first().map_or(0, |record| record.start_nanos);
             self.separator();
@@ -278,6 +312,48 @@ impl Writer {
             }
         }
     }
+}
+
+/// SIGTERM while a trace is being written: a flag for the worker, then the default action.
+#[cfg(unix)]
+mod signals {
+    use super::{Ordering, TERMINATED};
+    use std::ffi::c_int;
+
+    const SIGTERM: c_int = 15;
+    const SIG_DFL: usize = 0;
+
+    unsafe extern "C" {
+        fn signal(signum: c_int, handler: usize) -> usize;
+        fn raise(signum: c_int) -> c_int;
+    }
+
+    extern "C" fn on_term(_: c_int) {
+        // Only an atomic store: nothing else is safe inside a signal handler.
+        TERMINATED.store(true, Ordering::Release);
+    }
+
+    pub(super) fn install() {
+        // SAFETY: `on_term` only stores to an atomic, which is async-signal-safe.
+        unsafe { signal(SIGTERM, on_term as extern "C" fn(c_int) as usize) };
+    }
+
+    /// Ends the process the way the signal asked, now that the trace is finished.
+    pub(super) fn terminate() {
+        // SAFETY: Restores the default action and raises the signal again.
+        unsafe {
+            signal(SIGTERM, SIG_DFL);
+            raise(SIGTERM);
+        }
+    }
+}
+
+/// Windows has no SIGTERM to catch: a stopped process is ended outright, and the trace is
+/// still a closed array because every pass closes it.
+#[cfg(not(unix))]
+mod signals {
+    pub(super) fn install() {}
+    pub(super) fn terminate() {}
 }
 
 /// Nanoseconds written as microseconds with three decimals, without a float.
