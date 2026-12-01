@@ -188,7 +188,6 @@ import dev.darkpyonix.composerust.ui.motionFinishedListener
 import dev.darkpyonix.composerust.ui.toComposeModifier
 import dev.darkpyonix.composerust.ui.verticalAlignment
 import dev.darkpyonix.composerust.ui.verticalArrangement
-import dev.darkpyonix.composerust.ui.ChildWeight
 import dev.darkpyonix.composerust.ui.weightOf
 
 /**
@@ -1416,72 +1415,121 @@ private class WeightedStackPolicy(
     private val horizontalAlignment: Alignment.Horizontal,
     private val verticalAlignment: Alignment.Vertical,
 ) : MeasurePolicy {
-    private var weights: List<ChildWeight?> = emptyList()
-    private var intrinsicSafe: List<Boolean> = emptyList()
+    /*
+     * What each child asks of the stack, read again on every measure into arrays kept from
+     * one measure to the next and made again only when the number of children changes, so a
+     * stack measured every frame (a width animating in it) allocates nothing for them.
+     */
+    private var weightValues = FloatArray(0)
+    private var weightFill = BooleanArray(0)
+    private var intrinsicSafe = BooleanArray(0)
+    private var places = arrayOfNulls<androidx.compose.ui.layout.Placeable>(0)
+    private var sizes = IntArray(0)
+    private var positions = IntArray(0)
+
+    private fun isWeighted(index: Int): Boolean = weightValues[index] > 0f
+
+    private fun totalWeight(): Float {
+        var total = 0f
+        for (index in weightValues.indices) total += weightValues[index]
+        return total
+    }
 
     /** Reads what each of [children] asks of the stack, in their order. */
     private fun read(children: List<IntrinsicMeasurable>) {
-        val nodes = children.map { (it.parentData as? LayoutIdParentData)?.layoutId as? Node }
-        weights = nodes.map { it?.modifiers?.weightOf() }
-        intrinsicSafe = nodes.map { it == null || !table.hasUnboundedScrollingDescendant(it.id, horizontal) }
+        val count = children.size
+        if (weightValues.size != count) {
+            weightValues = FloatArray(count)
+            weightFill = BooleanArray(count)
+            intrinsicSafe = BooleanArray(count)
+            places = arrayOfNulls(count)
+            sizes = IntArray(count)
+            positions = IntArray(count)
+        }
+        for (index in 0 until count) {
+            val node = (children[index].parentData as? LayoutIdParentData)?.layoutId as? Node
+            var weight = 0f
+            var fill = false
+            if (node != null) {
+                val slots = node.modifiers
+                for (slot in 0 until slots.size) {
+                    when (val value = slots[slot]) {
+                        is ProtocolModifier.Weight -> if (value.value > 0f) { weight = value.value; fill = true }
+                        is ProtocolModifier.WeightUnfilled -> if (value.value > 0f) { weight = value.value; fill = false }
+                        else -> Unit
+                    }
+                }
+            }
+            weightValues[index] = weight
+            weightFill[index] = fill
+            intrinsicSafe[index] = node == null || !table.hasUnboundedScrollingDescendant(node.id, horizontal)
+        }
     }
 
     private fun spacing(scope: androidx.compose.ui.unit.Density): Int = with(scope) {
         (if (horizontal) horizontalArrangement.spacing else verticalArrangement.spacing).roundToPx()
     }
 
+    private fun childConstraints(min: Int, max: Int, crossMax: Int) = if (horizontal) {
+        Constraints(minWidth = min, maxWidth = max, maxHeight = crossMax)
+    } else {
+        Constraints(minHeight = min, maxHeight = max, maxWidth = crossMax)
+    }
+
     override fun MeasureScope.measure(measurables: List<Measurable>, constraints: Constraints): MeasureResult {
         read(measurables)
+        val count = measurables.size
         val mainMax = if (horizontal) constraints.maxWidth else constraints.maxHeight
         val mainMin = if (horizontal) constraints.minWidth else constraints.minHeight
         val crossMax = if (horizontal) constraints.maxHeight else constraints.maxWidth
         val gap = spacing(this)
-        val places = arrayOfNulls<androidx.compose.ui.layout.Placeable>(measurables.size)
         var fixed = 0
-        val gaps = gap * (measurables.size - 1).coerceAtLeast(0)
-        fun childConstraints(min: Int, max: Int) = if (horizontal) {
-            Constraints(minWidth = min, maxWidth = max, maxHeight = crossMax)
-        } else {
-            Constraints(minHeight = min, maxHeight = max, maxWidth = crossMax)
-        }
-        measurables.forEachIndexed { index, measurable ->
-            if (weights[index] == null) {
+        val gaps = gap * (count - 1).coerceAtLeast(0)
+        for (index in 0 until count) {
+            if (!isWeighted(index)) {
                 val available = if (mainMax == Constraints.Infinity) mainMax else (mainMax - fixed - gaps).coerceAtLeast(0)
-                val place = measurable.measure(childConstraints(0, available))
+                val place = measurables[index].measure(childConstraints(0, available, crossMax))
                 places[index] = place
                 fixed += if (horizontal) place.width else place.height
             }
         }
         val target = if (mainMax == Constraints.Infinity) mainMin else mainMax
         val remaining = (target - fixed - gaps).coerceAtLeast(0)
-        val totalWeight = weights.mapNotNull { it?.value }.sum()
+        val totalWeight = totalWeight()
         var distributed = 0
         var remainingWeight = totalWeight
-        measurables.forEachIndexed { index, measurable ->
-            val weight = weights[index] ?: return@forEachIndexed
-            val share = if (remainingWeight == weight.value) remaining - distributed else (remaining * weight.value / totalWeight).roundToInt().coerceAtMost((remaining - distributed).coerceAtLeast(0))
+        for (index in 0 until count) {
+            if (!isWeighted(index)) continue
+            val measurable = measurables[index]
+            val weight = weightValues[index]
+            val share = if (remainingWeight == weight) remaining - distributed else (remaining * weight / totalWeight).roundToInt().coerceAtMost((remaining - distributed).coerceAtLeast(0))
             distributed += share
-            remainingWeight -= weight.value
-            places[index] = if (weight.fill) {
+            remainingWeight -= weight
+            places[index] = if (weightFill[index]) {
                 val intrinsic = intrinsic(index) { if (horizontal) measurable.minIntrinsicWidth(crossMax) else measurable.minIntrinsicHeight(crossMax) }
                 val size = maxOf(share, intrinsic).coerceAtMost(Constraints.Infinity - 1)
-                measurable.measure(childConstraints(size, size))
+                measurable.measure(childConstraints(size, size, crossMax))
             } else {
                 val max = if (mainMax == Constraints.Infinity && mainMin == 0) Constraints.Infinity else share.coerceAtMost(Constraints.Infinity - 1)
-                measurable.measure(childConstraints(0, max))
+                measurable.measure(childConstraints(0, max, crossMax))
             }
         }
-        val children = places.map { it!! }
-        val sizes = children.map { if (horizontal) it.width else it.height }.toIntArray()
-        val contentMain = (sizes.fold(0L) { sum, size -> sum + size } + gaps).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        var contentMainLong = gaps.toLong()
+        var contentCross = 0
+        for (index in 0 until count) {
+            val place = places[index]!!
+            sizes[index] = if (horizontal) place.width else place.height
+            contentMainLong += sizes[index]
+            contentCross = maxOf(contentCross, if (horizontal) place.height else place.width)
+        }
+        val contentMain = contentMainLong.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
         val main = if (horizontal) constraints.constrainWidth(contentMain) else constraints.constrainHeight(contentMain)
-        val contentCross = children.maxOfOrNull { if (horizontal) it.height else it.width } ?: 0
         val cross = if (horizontal) constraints.constrainHeight(contentCross) else constraints.constrainWidth(contentCross)
-        val positions = IntArray(children.size)
         if (horizontal) with(horizontalArrangement) { arrange(main, sizes, layoutDirection, positions) }
         else with(verticalArrangement) { arrange(main, sizes, positions) }
         return layout(if (horizontal) main else cross, if (horizontal) cross else main) {
-            children.forEachIndexed { index, place ->
+            for (index in 0 until count) {
+                val place = places[index]!!
                 if (horizontal) place.place(positions[index], verticalAlignment.align(place.height, cross))
                 else place.place(horizontalAlignment.align(place.width, cross, layoutDirection), positions[index])
             }
@@ -1498,20 +1546,20 @@ private class WeightedStackPolicy(
                 if (min) child.minIntrinsicHeight(cross) else child.maxIntrinsicHeight(cross)
             }
         } }
-        val unit = sizes.indices.filter { weights[it] != null }.maxOfOrNull { sizes[it] / weights[it]!!.value } ?: 0f
-        val weighted = (unit * weights.mapNotNull { it?.value }.sum()).roundToInt()
-        return (sizes.indices.filter { weights[it] == null }.sumOf { sizes[it].toLong() } + weighted + gap)
+        val unit = sizes.indices.filter { isWeighted(it) }.maxOfOrNull { sizes[it] / weightValues[it] } ?: 0f
+        val weighted = (unit * totalWeight()).roundToInt()
+        return (sizes.indices.filter { !isWeighted(it) }.sumOf { sizes[it].toLong() } + weighted + gap)
             .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
     }
 
     private fun IntrinsicMeasureScope.crossIntrinsic(children: List<IntrinsicMeasurable>, main: Int, min: Boolean): Int {
         read(children)
-        val total = weights.mapNotNull { it?.value }.sum()
+        val total = totalWeight()
         val remaining = if (main == Constraints.Infinity || total <= 0f) {
             Constraints.Infinity
         } else {
             val gap = spacing(this) * (children.size - 1).coerceAtLeast(0)
-            val fixed = children.indices.filter { weights[it] == null }.map { index ->
+            val fixed = children.indices.filter { !isWeighted(it) }.map { index ->
                 val child = children[index]
                 intrinsic(index) { if (horizontal) child.maxIntrinsicWidth(Constraints.Infinity) else child.maxIntrinsicHeight(Constraints.Infinity) }
             }.fold(0L) { sum, value -> sum + value }
@@ -1519,12 +1567,11 @@ private class WeightedStackPolicy(
         }
         return children.indices.maxOfOrNull { index ->
             val child = children[index]
-            val weight = weights[index]
-            val size = if (weight == null || remaining == Constraints.Infinity) {
+            val size = if (!isWeighted(index) || remaining == Constraints.Infinity) {
                 Constraints.Infinity
             } else {
-                val available = (remaining * weight.value / total).roundToInt()
-                if (weight.fill) {
+                val available = (remaining * weightValues[index] / total).roundToInt()
+                if (weightFill[index]) {
                     val minimum = intrinsic(index) { if (horizontal) child.minIntrinsicWidth(Constraints.Infinity) else child.minIntrinsicHeight(Constraints.Infinity) }
                     maxOf(available, minimum)
                 } else {
@@ -1554,23 +1601,36 @@ private class WeightedStackPolicy(
     }
 }
 
-private fun List<ProtocolModifier>.hasDefiniteCrossAxisSize(horizontal: Boolean): Boolean = any {
-    if (horizontal) {
-        (it is ProtocolModifier.Height && it.value >= 0f && it.value.isFinite()) ||
-            (it is ProtocolModifier.Size && it.height >= 0f && it.height.isFinite()) ||
-            (it is ProtocolModifier.RequiredSize && it.height >= 0f && it.height.isFinite())
-    } else {
-        (it is ProtocolModifier.Width && it.value >= 0f && it.value.isFinite()) ||
-            (it is ProtocolModifier.Size && it.width >= 0f && it.width.isFinite()) ||
-            (it is ProtocolModifier.RequiredSize && it.width >= 0f && it.width.isFinite())
+/** The widgets that scroll by themselves and take whatever length they are offered. */
+private val SCROLLERS = setOf(WidgetKind.LazyColumn, WidgetKind.LazyRow, WidgetKind.LazyGrid, WidgetKind.ScrollColumn, WidgetKind.ScrollRow)
+
+/** Read by index, so asking it while measuring every frame allocates nothing. */
+private fun NodeModifiers.hasDefiniteCrossAxisSize(horizontal: Boolean): Boolean {
+    for (index in 0 until size) {
+        val it = this[index]
+        val definite = if (horizontal) {
+            (it is ProtocolModifier.Height && it.value >= 0f && it.value.isFinite()) ||
+                (it is ProtocolModifier.Size && it.height >= 0f && it.height.isFinite()) ||
+                (it is ProtocolModifier.RequiredSize && it.height >= 0f && it.height.isFinite())
+        } else {
+            (it is ProtocolModifier.Width && it.value >= 0f && it.value.isFinite()) ||
+                (it is ProtocolModifier.Size && it.width >= 0f && it.width.isFinite()) ||
+                (it is ProtocolModifier.RequiredSize && it.width >= 0f && it.width.isFinite())
+        }
+        if (definite) return true
     }
+    return false
 }
 
 private fun NodeTable.hasUnboundedScrollingDescendant(id: Int, horizontal: Boolean): Boolean {
     val node = node(id) ?: return false
     if (node.modifiers.hasDefiniteCrossAxisSize(horizontal)) return false
-    if (node.widget in setOf(WidgetKind.LazyColumn, WidgetKind.LazyRow, WidgetKind.LazyGrid, WidgetKind.ScrollColumn, WidgetKind.ScrollRow)) return true
-    return node.children.any { hasUnboundedScrollingDescendant(it, horizontal) }
+    if (node.widget in SCROLLERS) return true
+    val children = node.children
+    for (index in 0 until children.size) {
+        if (hasUnboundedScrollingDescendant(children[index], horizontal)) return true
+    }
+    return false
 }
 
 /**
