@@ -15,8 +15,8 @@ import android.view.accessibility.AccessibilityEvent;
  *
  * E is every event from the application, C the window-content changes, W the window and
  * window-state changes, and saw_window whether one of the application's windows has been seen.
- * The application is the package in the system property debug.dxc.a11y.package, set with
- * {@code adb shell setprop} before the service is enabled. The service only counts: it asks
+ * The application is the package baked into the APK when it was built, the string resource
+ * target_package that build-accessibility-counter.sh writes. The service only counts: it asks
  * nothing of the application and changes nothing about it.
  */
 public final class CounterService extends AccessibilityService {
@@ -45,7 +45,8 @@ public final class CounterService extends AccessibilityService {
 
     @Override
     protected void onServiceConnected() {
-        target = systemProperty("debug.dxc.a11y.package");
+        int id = getResources().getIdentifier("target_package", "string", getPackageName());
+        target = id == 0 ? "" : getString(id);
         connectedAt = SystemClock.uptimeMillis();
         Log.i(TAG, "connected=1 millis=0 events=0 content_changed=0 window_changed=0 saw_window=0 package=" + target);
         handler.postDelayed(report, 1000L);
@@ -78,17 +79,5 @@ public final class CounterService extends AccessibilityService {
     public void onDestroy() {
         handler.removeCallbacks(report);
         super.onDestroy();
-    }
-
-    /** A system property, read through the hidden SystemProperties class; empty when unset. */
-    private static String systemProperty(String name) {
-        try {
-            Class<?> properties = Class.forName("android.os.SystemProperties");
-            Object value = properties.getMethod("get", String.class).invoke(null, name);
-            return value == null ? "" : value.toString();
-        } catch (ReflectiveOperationException unreadable) {
-            Log.e(TAG, "cannot read " + name + ": " + unreadable);
-            return "";
-        }
     }
 }

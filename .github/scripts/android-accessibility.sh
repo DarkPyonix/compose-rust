@@ -37,9 +37,8 @@ package="${component%%/*}"
 mkdir -p "$out"
 log="$out/$name.log"
 adb shell am force-stop "$package"
-# The service reads which application to count when it connects, so the property comes
-# first, then the service is switched off and on again to connect afresh.
-adb shell setprop debug.dxc.a11y.package "$package"
+# The service counts the package it was built for. Switched off and on again, it connects
+# afresh before the application starts, which is when Compose looks for one.
 adb shell settings put secure enabled_accessibility_services null
 adb shell settings put secure accessibility_enabled 0
 sleep 1

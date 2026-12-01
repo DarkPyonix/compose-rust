@@ -58,7 +58,7 @@ jobs:
       - name: Build the test accessibility service
         # A real AccessibilityService that counts the events owner-checks sends, so the
         # accessibility checks below are judged by what a reader is actually told.
-        run: ./.github/scripts/build-accessibility-counter.sh "$RUNNER_TEMP/accessibility-counter"
+        run: ./.github/scripts/build-accessibility-counter.sh "$PACKAGE" "$RUNNER_TEMP/accessibility-counter"
 
       - name: Let the emulator use KVM
         run: |
