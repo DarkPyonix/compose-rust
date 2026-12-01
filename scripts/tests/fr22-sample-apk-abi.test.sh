@@ -74,6 +74,8 @@ make_repo() {
     shift
     mkdir -p "$root/scripts"
     cp "$repo/scripts/build-sample-apks.sh" "$root/scripts/"
+    mkdir -p "$root/scripts/android"
+    cp "$repo/scripts/android/maven-mirror.init.gradle" "$root/scripts/android/"
     local sample
     for sample in "$@"; do
         mkdir -p "$root/samples/$sample/src"
@@ -84,7 +86,7 @@ make_repo() {
 
 run_script() {
     local root="$1"
-    env -u JAVA_HOME PATH="$work/bin:$PATH" DX_LOG="$root/dx.log" DX_STAGE="$root/stage" \
+    env -u JAVA_HOME GRADLE_USER_HOME="$root/gradle-home" PATH="$work/bin:$PATH" DX_LOG="$root/dx.log" DX_STAGE="$root/stage" \
         bash "$root/scripts/build-sample-apks.sh" "$root/out" > "$root/output.txt" 2>&1
 }
 

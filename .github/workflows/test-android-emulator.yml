@@ -43,8 +43,29 @@ jobs:
       - name: Install the Dioxus CLI
         run: cargo install dioxus-cli --version 0.7.10 --locked
 
+      - name: Cache Gradle dependencies
+        # The generated Gradle project downloads its plugins and libraries on every run
+        # otherwise, and each download is another request Maven Central can rate-limit.
+        id: gradle-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-android-emulator-${{ hashFiles('compose-rust/android-kotlin/**', 'scripts/android/**') }}
+          restore-keys: gradle-android-emulator-
+
       - name: Build the owner-checks APK for x86_64
         run: ./scripts/build-sample-apks.sh --abi x86_64 --sample owner-checks "$RUNNER_TEMP/apk"
+
+      - name: Save Gradle dependencies (not from a pull request)
+        if: github.event_name != 'pull_request' && steps.gradle-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
 
       - name: Let the emulator use KVM
         run: |
