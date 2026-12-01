@@ -55,6 +55,12 @@ native-renderer = []
 # resources fail the link: `default-features = false, features = ["native-renderer"]`.
 # Does nothing on other platforms.
 windows-manifest = []
+# Records how long each frame spends in each phase (host, apply, measure, compose, layout,
+# draw, present) from a ring the renderer writes, and exposes it as `frame_phases`. A
+# diagnostic, off by default: without it the module and every read of the ring are absent.
+# It needs a renderer built with its `framePhases` build feature, which the development
+# renderer assets have and release renderers do not.
+frame-phases = []
 
 # Nothing from Dioxus, on purpose. This crate is the boundary, the protocol and the records,
 # and its dependency graph has no Dioxus crate in it. The Dioxus authoring layer lives in
