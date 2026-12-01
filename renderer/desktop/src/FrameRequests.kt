@@ -62,7 +62,7 @@ internal class FrameRequestCounter {
 
     /** Thread-safe. Counts a request and wakes every loop waiting for one. */
     fun request() {
-        requests.incrementAndFetch()
+        requests.increment()
         val parked = waiters.load()
         for (index in parked.indices) parked[index].wake()
     }
@@ -298,6 +298,18 @@ internal fun frameClockLine(window: Int, hostFrames: Long, clockTicks: Long, mil
     "compose-rust: frame clock window=$window host_frames=$hostFrames display_ticks=$clockTicks" +
         " millis=$millis clock=$clock"
 
+/**
+ * Adds one and gives the new value, through the two operations every Kotlin version this
+ * file is compiled with has, `load` and `compareAndSet`.
+ */
+@OptIn(ExperimentalAtomicApi::class)
+private fun AtomicLong.increment(): Long {
+    while (true) {
+        val old = load()
+        if (compareAndSet(old, old + 1)) return old + 1
+    }
+}
+
 /** Called with a frame's time. An interface of its own so that the time is never boxed. */
 internal fun interface FrameCallback {
     operator fun invoke(frameTimeNanos: Long)
@@ -417,7 +429,7 @@ private class FrameLoop(
                     continue
                 }
                 applied = requests.value
-                val pass = started.incrementAndFetch()
+                val pass = started.increment()
                 waitingSince.store(now())
                 waiting.store(pass)
                 val result = awaitFrame.startCoroutineUninterceptedOrReturn(this, this)
@@ -531,7 +543,7 @@ private class FrameLoop(
             // to the loop, which serves it on this thread.
             val stale = frameJob
             newFrameJob()
-            staleWaits.incrementAndFetch()
+            staleWaits.increment()
             stale.cancel()
             settled.store(pass)
             forFrame.wake()
