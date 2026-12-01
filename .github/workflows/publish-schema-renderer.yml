@@ -10,6 +10,11 @@
 #   linux-x64, linux-arm64, windows-x64 and ios, and compose-rust-renderer-schema-<hash>.source
 #   naming the commit and renderer/ tree they were built from.
 #
+# They are built with the renderer's framePhases feature, which records how long each frame
+# spends in each phase, so a crate built with frame-phases finds them here. A release
+# renderer is built without it, so a release never promotes these: the .source says they
+# have it.
+#
 # <hash> is compose-rust/schema-hash.txt without 0x. A version tag whose schema and renderer/
 # tree match a set here releases these instead of building its own (test-native-renderer.yml).
 #
@@ -111,6 +116,8 @@ jobs:
     uses: ./.github/workflows/static-renderer.yml
     with:
       target: macos-aarch64
+      # The development renderers record frame phases; a release never does.
+      frame_phases: true
 
   linux-static:
     needs: plan
@@ -118,6 +125,8 @@ jobs:
     uses: ./.github/workflows/static-renderer.yml
     with:
       target: linux-x64
+      # The development renderers record frame phases; a release never does.
+      frame_phases: true
 
   linux-arm64-static:
     needs: plan
@@ -125,6 +134,8 @@ jobs:
     uses: ./.github/workflows/static-renderer.yml
     with:
       target: linux-arm64
+      # The development renderers record frame phases; a release never does.
+      frame_phases: true
 
   windows-static:
     needs: plan
@@ -132,6 +143,7 @@ jobs:
     uses: ./.github/workflows/windows-static.yml
     with:
       part: kit
+      frame_phases: true
 
   ios:
     needs: plan
@@ -157,9 +169,13 @@ jobs:
             kotlin-ios-
 
       - name: Build the simulator archive
+        env:
+          COMPOSE_RUST_FRAME_PHASES: '1'
         run: ./renderer/desktop/scripts/build-ios.sh
 
       - name: Build the device archive
+        env:
+          COMPOSE_RUST_FRAME_PHASES: '1'
         run: ./renderer/desktop/scripts/build-ios.sh --target device
 
       - name: Package it the way the release carries it
@@ -219,7 +235,8 @@ jobs:
           set -euo pipefail
           ls -la "$RUNNER_TEMP/built"
           ./.github/scripts/schema-renderer.sh rename "$HASH" "$RUNNER_TEMP/built" "$RUNNER_TEMP/publish"
-          ./.github/scripts/schema-renderer.sh source "$HASH" "$GITHUB_SHA" "$(git rev-parse HEAD:renderer)" "$RUNNER_TEMP/publish"
+          SCHEMA_RENDERER_FEATURES=framePhases \
+            ./.github/scripts/schema-renderer.sh source "$HASH" "$GITHUB_SHA" "$(git rev-parse HEAD:renderer)" "$RUNNER_TEMP/publish"
           count="$(ls "$RUNNER_TEMP/publish"/*.tar.gz | wc -l)"
           if [[ "$count" -ne "$(./.github/scripts/schema-renderer.sh targets | wc -l)" ]]; then
             echo "::error::$count renderers were packaged; a release promotes only a full set, so none is published"

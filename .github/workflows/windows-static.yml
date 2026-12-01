@@ -32,6 +32,13 @@ on:
         description: kit, consumer or all
         type: string
         default: all
+      frame_phases:
+        # Builds the kit with the renderer's framePhases feature, which records how long each
+        # frame spends in each phase. On for the development renderers on renderer-dev, off for
+        # everything a release carries.
+        description: Build the kit with framePhases
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -270,6 +277,8 @@ jobs:
         # konanc compiles with -g and without -opt, and that debug renderer was what the
         # windows-x64 release asset carried: larger frames on the UI thread's stack, and slower
         # code than the other platforms ship.
+        env:
+          COMPOSE_RUST_FRAME_PHASES: ${{ inputs.frame_phases && '1' || '0' }}
         run: ./renderer/desktop/scripts/build-windows.sh --release
 
       - name: Show what the renderer build left behind
@@ -297,6 +306,27 @@ jobs:
         with:
           name: windows-static-renderer-kit
           path: renderer/build/windows
+          retention-days: 3
+
+      - name: Build the kit again with framePhases
+        # For the consumer job's last check, which needs a renderer that records frame
+        # phases. After the kit above has been handed on, and moved aside, so it replaces
+        # nothing the steps below package.
+        if: ${{ !inputs.frame_phases }}
+        env:
+          COMPOSE_RUST_FRAME_PHASES: '1'
+        run: |
+          set -euo pipefail
+          mv renderer/build/windows renderer/build/windows-kit
+          ./renderer/desktop/scripts/build-windows.sh --release
+          mv renderer/build/windows renderer/build/windows-frame-phases
+          mv renderer/build/windows-kit renderer/build/windows
+
+      - name: Hand the framePhases kit to the consumer job
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-static-renderer-kit-frame-phases
+          path: ${{ inputs.frame_phases && 'renderer/build/windows' || 'renderer/build/windows-frame-phases' }}
           retention-days: 3
 
       - name: Kotlin exceptions and startup in an MSVC executable, with and without the rewrite
@@ -430,5 +460,37 @@ jobs:
         with:
           name: frame-clock-windows-kn
           path: ${{ runner.temp }}/frame-clock/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Receive the framePhases kit
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-static-renderer-kit-frame-phases
+          path: renderer/build/windows-frame-phases
+
+      - name: Every frame records its seven phases
+        # The application built with frame-phases against the kit built with framePhases,
+        # animating without end: every frame in the trace has all seven phases, measured or
+        # marked not measured, and there is a record for every clock tick. Last of the job.
+        env:
+          DXC_D3D12_WARP: '1'
+        run: |
+          set -euo pipefail
+          out="$(cygpath -u "$RUNNER_TEMP")/frame-phases"
+          DXC_WINDOWS_NATIVE_LIB="$(cygpath -w "$PWD/renderer/build/windows-frame-phases")" \
+            CARGO_TARGET_DIR="$PWD/target/frame-phases" \
+            cargo build --release --features frame-phases --manifest-path compose-rust/tests/fixtures/consumer/Cargo.toml
+          echo "### Windows Kotlin/Native frame phases" >> "$GITHUB_STEP_SUMMARY"
+          ./.github/scripts/frame-phases-check.sh nfr9_frame_phases_windows_records_every_tick \
+            target/frame-phases/release/consumer.exe "$out" 2>&1 \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the frame phase logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frame-phases-windows-kn
+          path: ${{ runner.temp }}/frame-phases/
           if-no-files-found: ignore
           retention-days: 14
