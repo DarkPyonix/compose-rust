@@ -240,6 +240,8 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
         window.host?.describeForReaders(drew = true)
     }
     startSingleWindowTurns(window)
+    // How often the display refreshed against how often the Host was called, when asked.
+    MacosFrameClockReport.startFor(window.window)
     // The made-up input of a parity run, when `DXC_SYNTH` asks for it.
     startParityRun(window)
 

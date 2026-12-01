@@ -32,6 +32,13 @@ on:
         description: kit, consumer or all
         type: string
         default: all
+      frame_phases:
+        # Builds the kit with the renderer's framePhases feature, which records how long each
+        # frame spends in each phase, and runs the consumer job's frame-phase check on it. Only
+        # when asked for: a release never carries it, and the default run builds one kit.
+        description: Build the kit with framePhases
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -85,8 +92,12 @@ jobs:
         run: |
           set -euo pipefail
           version=0.10.0
-          curl -fsSL "https://github.com/Jake-Shadle/xwin/releases/download/$version/xwin-$version-x86_64-unknown-linux-musl.tar.gz" |
-            tar -xz -C "$RUNNER_TEMP"
+          # Saved to a file first: a retry after a partial answer would feed tar a broken stream.
+          # GitHub's release downloads sometimes refuse a shared runner for a moment.
+          archive="$RUNNER_TEMP/xwin.tar.gz"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$archive" \
+            "https://github.com/Jake-Shadle/xwin/releases/download/$version/xwin-$version-x86_64-unknown-linux-musl.tar.gz"
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
           "$RUNNER_TEMP/xwin-$version-x86_64-unknown-linux-musl/xwin" --accept-license \
             splat --output "$HOME/.cache/cargo-xwin/xwin"
           ls "$HOME/.cache/cargo-xwin/xwin" "$HOME/.cache/cargo-xwin/xwin/sdk/include"
@@ -270,6 +281,8 @@ jobs:
         # konanc compiles with -g and without -opt, and that debug renderer was what the
         # windows-x64 release asset carried: larger frames on the UI thread's stack, and slower
         # code than the other platforms ship.
+        env:
+          COMPOSE_RUST_FRAME_PHASES: ${{ inputs.frame_phases && '1' || '0' }}
         run: ./renderer/desktop/scripts/build-windows.sh --release
 
       - name: Show what the renderer build left behind
@@ -406,3 +419,57 @@ jobs:
             ${{ runner.temp }}/consumer-windows/multi-window/multi-window.exe
           if-no-files-found: ignore
           retention-days: 7
+
+      - name: A window gives the Host no more frames than its clock ticks
+        # An animation that never ends. The renderer counts the Host's frames against the
+        # compositor's frames (DwmFlush returns once per composed frame), or against a 60 Hz
+        # timer where the compositor does not answer, and the check fails when the Host is
+        # called more often than that clock ticks, or under 95% as often. Last of the job, so a
+        # failure here leaves every check above with its result.
+        env:
+          DXC_D3D12_WARP: '1'
+        run: |
+          set -euo pipefail
+          out="$(cygpath -u "$RUNNER_TEMP")/frame-clock"
+          echo "### Windows Kotlin/Native frame clock" >> "$GITHUB_STEP_SUMMARY"
+          ./.github/scripts/frame-clock-check.sh \
+            nfr9_one_frame_clock_per_window_windows_host_frames_equal_clock_ticks \
+            target/windows-consumer-check/release/release/consumer.exe "$out" 2>&1 \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the frame clock logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frame-clock-windows-kn
+          path: ${{ runner.temp }}/frame-clock/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Every frame records its seven phases
+        # The application built with frame-phases against this run's kit, built with
+        # framePhases when frame_phases asked for it, animating without end: every frame in the
+        # trace has all seven phases, measured or marked not measured, and there is a record
+        # for every clock tick. Last of the job.
+        if: inputs.frame_phases
+        env:
+          DXC_D3D12_WARP: '1'
+        run: |
+          set -euo pipefail
+          out="$(cygpath -u "$RUNNER_TEMP")/frame-phases"
+          DXC_WINDOWS_NATIVE_LIB="$(cygpath -w "$PWD/renderer/build/windows")" \
+            CARGO_TARGET_DIR="$PWD/target/frame-phases" \
+            cargo build --release --features frame-phases --manifest-path compose-rust/tests/fixtures/consumer/Cargo.toml
+          echo "### Windows Kotlin/Native frame phases" >> "$GITHUB_STEP_SUMMARY"
+          ./.github/scripts/frame-phases-check.sh nfr9_frame_phases_windows_records_every_tick \
+            target/frame-phases/release/consumer.exe "$out" 2>&1 \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the frame phase logs
+        if: always() && inputs.frame_phases
+        uses: actions/upload-artifact@v4
+        with:
+          name: frame-phases-windows-kn
+          path: ${{ runner.temp }}/frame-phases/
+          if-no-files-found: ignore
+          retention-days: 14

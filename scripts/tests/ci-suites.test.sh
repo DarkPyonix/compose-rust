@@ -140,6 +140,10 @@ done
 [[ "$(on memory_report)" == "test_memory_report windows_static_kit " && "$(measures memory_report)" == false ]] &&
     ok "memory_report runs test_memory_report and the Windows kit it links, with the timings off" ||
     fail "memory_report ran $(on memory_report), measure=$(measures memory_report)"
+[[ "$(on test_android_emulator)" == "test_android_emulator " ]] &&
+    ok "the Android emulator job runs alone when named" || fail "test_android_emulator ran $(on test_android_emulator)"
+[[ "$(on all)" == *"test_android_emulator"* ]] &&
+    ok "all runs the Android emulator job" || fail "all did not run test_android_emulator"
 [[ "$(on test_memory_report)" == "test_memory_report windows_static_kit " ]] &&
     ok "test_memory_report by name runs the same" || fail "test_memory_report ran $(on test_memory_report)"
 [[ "$(on all,memory_report,publish_schema_renderer)" == "$every_name" ]] &&

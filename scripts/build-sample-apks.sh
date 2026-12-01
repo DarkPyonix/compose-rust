@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Usage: ./scripts/build-sample-apks.sh [--debug] [output-directory]
+# Usage: ./scripts/build-sample-apks.sh [--debug] [--abi arm64-v8a|x86_64] [--sample <name>]
+#                                       [output-directory]
 #
 # One APK per sample, built the way anyone else would build one.
 #
@@ -33,12 +34,30 @@ cd "$repo_root"
 
 profile=--release
 output=
-for argument in "$@"; do
-    case "$argument" in
+only=
+features=
+while [[ $# -gt 0 ]]; do
+    case "$1" in
         --debug) profile= ;;
-        -*) echo "unknown option $argument" >&2; exit 2 ;;
-        *) output="$argument" ;;
+        # The emulator on a hosted runner is x86_64, and an arm64 APK does not run on it.
+        --abi)
+            abi="${2:-}"
+            shift
+            case "$abi" in
+                arm64-v8a) rust_target=aarch64-linux-android ;;
+                x86_64) rust_target=x86_64-linux-android ;;
+                *) echo "unknown ABI '$abi': arm64-v8a or x86_64" >&2; exit 2 ;;
+            esac
+            ;;
+        # One sample rather than every one, for a job that runs only that one.
+        --sample) only="${2:-}"; shift ;;
+        # Cargo features for the sample, as dx takes them (frame-phases for the emulator's
+        # frame-phase check).
+        --features) features="${2:-}"; shift ;;
+        -*) echo "unknown option $1" >&2; exit 2 ;;
+        *) output="$1" ;;
     esac
+    shift
 done
 output="${output:-$repo_root/target/sample-apks}"
 case "$output" in /*) ;; *) output="$PWD/$output" ;; esac
@@ -64,6 +83,19 @@ if [[ -n "${JAVA_HOME:-}" ]]; then
     fi
 fi
 
+# Every Gradle build dx starts resolves Maven Central through Google's mirror first, with
+# Central after it, and retries a 429 or a 5xx instead of failing the build on the first one.
+# Central rate-limits addresses that many runners share. dx generates the Gradle project and
+# runs its wrapper itself, so the init script goes into the Gradle user home's init.d, where
+# every Gradle build reads it, and comes out again when this script exits so that it does not
+# outlive the build on a developer's machine.
+gradle_home="${GRADLE_USER_HOME:-$HOME/.gradle}"
+mirror_init="$gradle_home/init.d/compose-rust-maven-mirror.init.gradle"
+mkdir -p "$gradle_home/init.d"
+cp "$repo_root/scripts/android/maven-mirror.init.gradle" "$mirror_init"
+trap 'rm -f -- "${mirror_init:?}"' EXIT
+export GRADLE_OPTS="${GRADLE_OPTS:+$GRADLE_OPTS }-Dorg.gradle.internal.http.connectionTimeout=60000 -Dorg.gradle.internal.http.socketTimeout=120000 -Dorg.gradle.internal.repository.max.retries=8 -Dorg.gradle.internal.repository.initial.backoff=2000"
+
 mkdir -p "$output"
 built=()
 skipped=()
@@ -75,10 +107,11 @@ for manifest in samples/*/Cargo.toml; do
     # no longer tells them apart: `frames` is the one the others record their screens
     # through and it has no application in it. The binary is what says so.
     [[ -f "samples/$sample/src/main.rs" ]] || continue
+    [[ -z "$only" || "$sample" == "$only" ]] || continue
     echo "== $sample"
 
     if ! dx build --package "sample-$sample" --platform android --target "$rust_target" \
-        ${profile:+$profile}; then
+        ${profile:+$profile} ${features:+--features "$features"}; then
         skipped+=("$sample")
         continue
     fi

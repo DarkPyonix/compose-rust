@@ -27,6 +27,16 @@ rm -rf "$destination"
 mkdir -p "$destination"
 # -L to follow the symlinks rather than copy them.
 cp -RL "$source_dir/." "$destination/"
+# A renderer that records frame phases, when COMPOSE_RUST_FRAME_PHASES=1 asks for one: the
+# build constant is turned on in the staged copy only, never in the sources, so what is
+# checked in and published stays off.
+if [[ "${COMPOSE_RUST_FRAME_PHASES:-0}" == "1" ]]; then
+    constant="$destination/shared/FramePhasesBuild.kt"
+    grep -qxF 'internal const val FRAME_PHASES = false' "$constant" ||
+        { echo "$constant does not hold the frame-phase constant" >&2; exit 1; }
+    sed -i.bak -e 's/^internal const val FRAME_PHASES = false$/internal const val FRAME_PHASES = true/' "$constant"
+    rm -f -- "${constant:?}.bak"
+fi
 
 count="$(find "$destination" -name '*.kt' | wc -l | tr -d ' ')"
 links="$(find "$destination" -type l | wc -l | tr -d ' ')"

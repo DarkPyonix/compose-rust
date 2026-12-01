@@ -231,6 +231,20 @@ if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
 }
 
 New-Item -ItemType Directory -Force -Path $BuildDir | Out-Null
+# The frame-phase build, when COMPOSE_RUST_FRAME_PHASES=1 asks for it: the FRAME_PHASES build
+# constant, which every renderer module shares, is on while the Kotlin compiles and put back
+# when it has, however that ends. The same switch as renderer/scripts/frame-phases-variant.sh.
+$FramePhasesOn = $env:COMPOSE_RUST_FRAME_PHASES -eq "1"
+$FramePhasesFile = Join-Path $ProjectDir "desktop\src\renderer\FramePhasesBuild.kt"
+$FramePhasesOff = "internal const val FRAME_PHASES = false"
+$FramePhasesChecked = $null
+if ($FramePhasesOn) {
+    $FramePhasesChecked = [IO.File]::ReadAllText($FramePhasesFile)
+    if (-not $FramePhasesChecked.Contains($FramePhasesOff)) {
+        Fail "$FramePhasesFile does not hold the line '$FramePhasesOff', so the frame-phase build cannot turn it on"
+    }
+    [IO.File]::WriteAllText($FramePhasesFile, $FramePhasesChecked.Replace($FramePhasesOff, "internal const val FRAME_PHASES = true"))
+}
 $OldJavaHome = $env:JAVA_HOME
 $OldGraalHome = $env:GRAALVM_HOME
 $OldAutoExit = $env:COMPOSE_RUST_AUTOEXIT_MS
@@ -266,6 +280,9 @@ try {
     $env:JAVA_HOME = $OldJavaHome
     $env:GRAALVM_HOME = $OldGraalHome
     $env:COMPOSE_RUST_AUTOEXIT_MS = $OldAutoExit
+    if ($null -ne $FramePhasesChecked) {
+        [IO.File]::WriteAllText($FramePhasesFile, $FramePhasesChecked)
+    }
 }
 
 $ClasspathEntries = [System.Collections.Generic.List[string]]::new()
@@ -508,6 +525,9 @@ $SchemaHash = [int64]$SchemaHashLine.Matches[0].Groups[1].Value
 # Formatted as unsigned, because the hash fills all 64 bits and the other side writes it
 # the same way.
 "0x{0:x16}" -f $SchemaHash | Set-Content -Path (Join-Path $DistDir "schema-hash.txt") -Encoding ASCII
+# Which build this is, one feature a line, as the other build scripts record it.
+$Features = if ($FramePhasesOn) { "framePhases`n" } else { "" }
+[IO.File]::WriteAllText((Join-Path $DistDir "renderer.features"), $Features)
 
 # Keep headers and diagnostic reports out of the runtime bin directory.
 $IncludeDir = Join-Path $DistDir "include"

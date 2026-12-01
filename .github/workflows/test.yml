@@ -363,7 +363,10 @@ jobs:
         working-directory: renderer
         env:
           DXC_RETRY_LOG: ${{ runner.temp }}/amper-test-retry.log
-        run: ./scripts/retry-resolution.sh ./kotlin test -p ${{ matrix.platform }}
+          # The JVM tests run with frame phases recorded, so the dev shell's frame-phase test
+          # has a recorder to read. No shipped renderer is built here.
+          COMPOSE_RUST_FRAME_PHASES: ${{ matrix.platform == 'jvm' && '1' || '0' }}
+        run: ./scripts/with-frame-phases.sh ./scripts/retry-resolution.sh ./kotlin test -p ${{ matrix.platform }}
 
       - name: Save the Kotlin toolchain, konan and Maven dependencies (not from a pull request)
         if: github.event_name != 'pull_request' && steps.cache-2.outputs.cache-hit != 'true'

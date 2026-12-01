@@ -2,6 +2,8 @@
 
 package dev.darkpyonix.composerust.ui.platform
 
+import dev.darkpyonix.composerust.runtime.FRAME_PHASES
+import dev.darkpyonix.composerust.runtime.activeFramePhases
 import dev.darkpyonix.composerust.protocol.HostEvent
 import dev.darkpyonix.composerust.protocol.LoopMode
 import dev.darkpyonix.composerust.protocol.Mutation
@@ -147,6 +149,9 @@ class WebHostConnection private constructor(block: Int) : HostConnection {
     }
 
     private fun checkStatus(status: Int, operation: String, event: HostEvent? = null) {
+        // Every Host call is checked the moment it returns, before its batch is decoded:
+        // that is where host time ends and apply time begins.
+        if (FRAME_PHASES) activeFramePhases?.hostReturned()
         if (status != STATUS_OK) {
             // Which event the Host refused, as the desktop and Android connections say. A
             // bare status says a call failed and leaves the one question that locates it

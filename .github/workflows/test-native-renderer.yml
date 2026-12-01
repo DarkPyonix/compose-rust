@@ -495,6 +495,30 @@ jobs:
             ~/.m2/repository
           key: ${{ steps.cache-1.outputs.cache-primary-key }}
 
+      - name: The renderer gives the Host no more frames than the display link ticks
+        # The smoke host animating without end on the simulator. The renderer counts the
+        # display link's ticks (each frame callback of Compose's clock) against the Host's
+        # frames, and the check fails when the Host is called more often than the link ticks,
+        # or under 95% as often. Last of the job, so a failure here leaves every step above
+        # with its result.
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/frame-clock/nfr9_one_frame_clock_per_window_ios_host_frames_equal_display_link_ticks.log"
+          ./renderer/desktop/scripts/ios-smoke-test.sh --frame-clock "$log" > /dev/null
+          echo "### iOS frame clock" >> "$GITHUB_STEP_SUMMARY"
+          ./.github/scripts/frame-clock-check.sh nfr9_one_frame_clock_per_window_ios_host_frames_equal_display_link_ticks \
+            --log "$log" 2>&1 \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the frame clock log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frame-clock-ios
+          path: ${{ runner.temp }}/frame-clock/
+          if-no-files-found: ignore
+          retention-days: 7
+
   # Everything below runs only for a version tag, and only after every platform above has
   # built and smoke tested. A crates.io version can be yanked but never replaced, and the
   # crate's build script points at the release artifact for its own version, so publishing
