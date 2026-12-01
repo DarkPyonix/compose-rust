@@ -6602,7 +6602,7 @@ Host의 정상 상태 할당 규칙(경계 인코딩 0회)과 짝이 되는 렌�
 **정상 상태.** 장면을 띄우고 애니메이션을 시작한 뒤 예열 프레임 120개를 버리고, 이어지는 600프레임을 잰다([leader, 2026-12-01]). 측정 구간에는 노드의 생성, 삭제, 이동, 자산 등록이 없고, 각 프레임은 값만 다른 같은 모양의 배치를 받는다.
 
 **장면.** 대상은 Host가 모는 두 장면이다. #1150의 측정이 이 둘에서 나왔고, 어느 쪽도 FR-41.2 재생을 쓰지 않는다([leader, 2026-12-01]).
-1. `driven`: 컴포넌트가 매 프레임 VirtualDom을 거쳐 노드의 너비를 쓴다. 렌더러는 프레임마다 `SetModifier`(`Width`)를 받는다. 기준선은 같은 상자의 너비를 `mutableStateOf`로 매 프레임 바꾸는 순수 Compose 화면이다.
+1. `driven`: 컴포넌트가 매 프레임 Host의 컴포지션을 거쳐 노드의 너비를 쓴다(compose-rust는 Dioxus에 의존하지 않는다. 실제 VirtualDom 경로는 dioxus-compose의 NFR-9 측정이 이 수정 뒤에 다시 잰다, [leader, 2026-12-01]). 렌더러는 프레임마다 `SetModifier`(`Width`)를 받는다. 기준선은 같은 상자의 너비를 `mutableStateOf`로 매 프레임 바꾸는 순수 Compose 화면이다.
 2. `css`: CSS transition을 Host가 진행시키고 새 너비를 보낸다. 렌더러가 받는 것은 1과 같은 모양의 배치다. 기준선은 1과 같다.
 3. `renderer_played`: FR-41.2 애니메이션 100개(`Alpha`, `Transform`, `Background`)가 도는 화면이다. Host는 프레임마다 불리지 않는다. 기준선은 같은 값을 `rememberInfiniteTransition`으로 그리는 순수 Compose 화면이다. 지금 문제가 되는 경로는 아니지만 회귀를 막으려고 둔다.
 
