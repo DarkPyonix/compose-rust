@@ -6520,6 +6520,73 @@ pub mod frame_phases {
 13. Android 경계: `nfr9_frame_phases_android_maps_frame_metrics`. FrameMetrics의 값이 아래 Android 대응표대로
     레코드 칸에 들어가고, Android 레코드에 `android_frame_metrics` 비트가 선다.
 
+
+### 5.1.4 Host 속성의 관찰 단위 (NFR-9, `Agreed`)
+
+[leader, 2026-12-01] #1149와 #1150이 같은 원인에서 나온다. Host가 노드 하나의 속성이나 수정자 하나를 바꾸면, 렌더러는 그 노드 전체를 다시 구성하고 수정자 체인 전체를 다시 만든다. `Node.props`는 `mutableStateMapOf`, `Node.modifiers`는 `mutableStateListOf`이고(`NodeTable.kt`), `RenderNode`는 맵과 목록을 통째로 읽는다. 그래서 읽은 단위가 키가 아니라 맵 전체다. 같은 화면을 순수 Compose로 쓰면 값은 `graphicsLayer {}`나 그리기 람다 안에서 읽히고, 재구성은 일어나지 않는다. 측정값은 렌더러 밖 재구성 프레임당 0.35ms, 순수 Compose 0.03ms다(#1150). 이 항목은 프레임마다 바뀌는 Host 값이 그 값을 읽는 곳만 무효화하도록 정한다.
+
+**규칙 1. 키 단위 관찰.**
+- `SetProp`(노드, 속성 종류) 하나는 그 노드의 그 속성을 읽은 곳만 무효화한다. 같은 노드의 다른 속성을 읽은 곳, 다른 노드는 무효화하지 않는다.
+- `SetModifier`(노드, 슬롯) 하나는 그 노드의 그 슬롯을 읽은 곳만 무효화한다.
+- 들어온 값이 지금 값과 같으면(디코드한 레코드의 값이 같으면) 아무것도 쓰지 않는다. 상태 기록도, 무효화도, 할당도 없다. 디코더는 레코드마다 새 객체를 주므로 비교는 참조가 아니라 값으로 한다.
+- 노드의 생성, 삭제, 삽입, 이동은 지금처럼 부모의 자식 목록을 무효화한다. 이 규칙은 그것을 바꾸지 않는다.
+
+**규칙 2. 그리기와 배치 단계의 경로.**
+- 그리기나 배치에만 영향을 주는 Host 수정자는 값을 상태에 두고 그 상태를 그리기 단계(`drawBehind`, `drawWithContent`)나 레이어 단계(`graphicsLayer {}`), 배치 단계(`offset {}`, 레이아웃 람다 안)에서 읽는다. 값이 바뀌어도 노드는 다시 구성되지 않고, 수정자 체인은 다시 만들어지지 않는다.
+- 이 경로를 타는 것: `Alpha`, `Transform`, `Transform3D`, `Offset`, `Background`, `Border`의 색, 글자 색(`Color`).
+- 크기를 바꾸는 수정자(`Width`, `Height`, `Size`)는 다시 측정을 일으키지만 다시 구성을 일으키지 않는다. 값은 레이아웃 수정자 노드가 측정 단계에서 읽는다. 너비 애니메이션이 이 경우다.
+- FR-41.2가 렌더러가 재생하는 애니메이션에 이미 쓰는 방식(값을 상태에 쓰고 그리기 단계에서 읽음)을 Host가 보낸 값으로 넓히는 것이다.
+- 수정자의 **종류**나 **순서**가 바뀌면(슬롯의 태그가 바뀌면) 체인은 다시 만들어진다. 값만 바뀐 경우가 이 경로다.
+
+**수용 기준.**
+1. 노드 두 개를 띄우고 첫 노드의 `Text`를 `SetProp`으로 바꾸면, 두 번째 노드의 `RenderNode`는 다시 구성되지 않는다. 첫 노드에서도 그 속성을 읽는 곳만 다시 구성된다(`RenderNodeObserver`로 센다). 시험 이름 `nfr9_host_observation_set_prop_invalidates_only_that_key`.
+2. 같은 노드의 `Enabled`를 바꿔도 `Text`만 읽는 곳은 다시 구성되지 않는다. 시험 이름 `nfr9_host_observation_other_keys_of_the_node_are_not_invalidated`.
+3. 지금과 같은 값의 `SetProp`과 `SetModifier`를 보내면 재구성이 0회이고, 그 레코드를 적용하는 데 드는 할당이 디코드한 값 객체 말고는 0바이트다(JVM `ThreadMXBean`). 시험 이름 `nfr9_host_observation_equal_value_writes_nothing`.
+4. 노드 100개의 `Offset`(또는 `Transform`)을 매 프레임 새 값으로 보내는 600프레임 동안, 렌더러가 만든 `RenderNode`의 재구성이 0회이고 수정자 체인을 다시 만드는 횟수가 0회다. 화면에는 매 프레임 새 위치가 그려진다(픽셀 또는 `boundsInRoot`로 확인). 시험 이름 `nfr9_host_observation_draw_modifiers_do_not_recompose`.
+5. `Alpha`, `Background`, `Border` 색, `Color`에 대해 같은 것을 확인한다. 시험 이름 `nfr9_host_observation_paint_modifiers_do_not_recompose`.
+6. `Width`를 매 프레임 바꾸는 600프레임 동안 그 노드는 다시 측정되지만 다시 구성되지 않는다. 형제 노드의 측정은 레이아웃이 요구하는 만큼만 일어난다. 시험 이름 `nfr9_host_observation_width_animation_remeasures_without_recomposing`.
+7. 슬롯의 수정자 종류가 바뀌면(`Alpha`가 `Offset`으로) 체인이 다시 만들어지고 새 종류가 그려진다. 시험 이름 `nfr9_host_observation_changed_modifier_kind_rebuilds_the_chain`.
+8. 데스크톱, iOS, Android, 웹이 같은 해석기 파일을 쓰므로 위 시험은 JVM 렌더러 시험으로 한 번 돈다. K/N 배포 렌더러에서는 §5.1.2의 프레임 단계 시각으로 위 4번 장면의 `compose` 단계 시간이 순수 Compose 기준선과 같은 범위인 것을 재어 이 항목에 적는다.
+
+### 5.1.5 렌더러의 정상 상태 할당 (NFR-9, `Agreed`)
+
+Host의 정상 상태 할당 규칙(경계 인코딩 0회)과 짝이 되는 렌더러의 규칙이다. 렌더러는 GC가 있는 런타임(Kotlin/Native, JVM)에서 돌고, 프레임마다 쌓인 할당은 GC 스레드의 시간과 멈춤으로 돌아온다. 측정값은 연속 애니메이션에서 GC 스레드가 프레임당 3.6ms, 같은 화면의 순수 Compose가 0.2ms다(#1150). 그래서 같은 화면을 순수 Compose로 그린 것보다 더 할당하면 그만큼 프레임 예산을 잃는다.
+
+**규칙.** 연속 애니메이션이 도는 정상 상태에서, 렌더러의 프레임당 할당 바이트는 같은 화면을 순수 Compose로 그리는 기준선의 프레임당 할당 바이트를 넘지 않는다. 허용 오차는 기준선의 10%와 프레임당 1KiB 중 큰 쪽이다([leader, 2026-12-01]). Host가 보낸 문자열이 바뀐 프레임만 그 문자열의 `String` 하나를 더 만들 수 있다(§5.1 표의 기존 예외). 레코드가 0건인 프레임은 정확히 0바이트를 할당한다([leader, 2026-12-01]).
+
+**정상 상태.** 장면을 띄우고 애니메이션을 시작한 뒤 예열 프레임 120개를 버리고, 이어지는 600프레임을 잰다([leader, 2026-12-01]). 측정 구간에는 노드의 생성, 삭제, 이동, 자산 등록이 없고, 각 프레임은 값만 다른 같은 모양의 배치를 받는다.
+
+**장면.** 대상은 Host가 모는 두 장면이다. #1150의 측정이 이 둘에서 나왔고, 어느 쪽도 FR-41.2 재생을 쓰지 않는다([leader, 2026-12-01]).
+1. `driven`: 컴포넌트가 매 프레임 VirtualDom을 거쳐 노드의 너비를 쓴다. 렌더러는 프레임마다 `SetModifier`(`Width`)를 받는다. 기준선은 같은 상자의 너비를 `mutableStateOf`로 매 프레임 바꾸는 순수 Compose 화면이다.
+2. `css`: CSS transition을 Host가 진행시키고 새 너비를 보낸다. 렌더러가 받는 것은 1과 같은 모양의 배치다. 기준선은 1과 같다.
+3. `renderer_played`: FR-41.2 애니메이션 100개(`Alpha`, `Transform`, `Background`)가 도는 화면이다. Host는 프레임마다 불리지 않는다. 기준선은 같은 값을 `rememberInfiniteTransition`으로 그리는 순수 Compose 화면이다. 지금 문제가 되는 경로는 아니지만 회귀를 막으려고 둔다.
+
+**재구성.** 할당과 함께 프레임당 재구성 횟수를 센다. 세 장면 모두에서 렌더러가 만든 `RenderNode`의 재구성은 0회다. 이것은 §5.1.4(Host 속성의 관찰 단위)의 규칙 2가 지켜진 결과이고, 할당 기준을 지키려면 먼저 그것이 필요하다.
+
+**재는 방법.**
+- 할당 바이트만 잰다. 시간은 §5.1 표의 다른 행과 §5.1.2가 잰다.
+- 측정 구간의 시작과 끝에서 계수기를 읽어 그 차를 프레임 수로 나눈다. 기준선도 같은 하네스, 같은 창 크기, 같은 프레임 수로 잰다.
+- **Kotlin/Native(배포 렌더러).** `scripts/parity/`의 측정 하네스가 §5.1.2의 프레임 단계 시각과 같은 기능 플래그로 장면을 띄우고, 수치를 `parity` 줄로 낸다. CI의 시험은 그 줄을 읽어 판정한다([leader, 2026-12-01]). 바이트는 `kotlin.native.runtime.GC`로 얻는다. 구간 앞에서 `GC.collect()`를 부르고, 구간 동안 `GC.autotune = false`와 충분히 큰 `GC.targetHeapBytes`로 수집을 막는다. 구간 뒤 `GC.collect()`가 남긴 `GC.lastGCInfo`의 수집 전 힙 사용량에서 구간 앞 수집 후 힙 사용량을 뺀 것이 구간의 할당 바이트다. 구간 중에 수집이 일어나 `GCInfo.epoch`가 두 번보다 많이 늘었으면 그 측정은 무효이고 다시 잰다. 이 런타임은 모든 스레드의 할당을 함께 세므로 장면에 다른 작업 스레드를 두지 않는다. `kotlin.native.runtime.GC`는 실험 API이므로 NFR-6에 따라 그것을 쓰는 코드를 어댑터 파일 하나에 둔다([leader, 2026-12-01]).
+- **JVM 개발 셸.** `com.sun.management.ThreadMXBean.getThreadAllocatedBytes`를 UI 스레드에 대해 구간 앞뒤로 읽는다. `isThreadAllocatedMemoryEnabled`가 false이면 시험은 건너뛰지 않고 실패한다. 이 값으로 할당한 자리를 찾는다(JFR의 할당 표본을 쓰면 호출 위치까지 나온다).
+- 판정은 K/N 값으로 한다. 배포되는 것이 K/N이기 때문이다. 두 런타임의 수치와 측정 환경(기기, OS, 빌드 설정, 기준선 값)을 모두 이 항목에 적는다.
+
+**빈 프레임.** 레코드가 0건인 프레임의 할당은 0바이트다. 지금 `serveFrameRequests`(`FrameRequests.kt`)는 프레임마다 `withTimeoutOrNull`로 타임아웃 코루틴과 예약 핸들을 만들고, `TimeSource.Monotonic.markNow()`를 `TimeMark`로 받아 박싱한다. 이 둘을 할당하지 않는 방식으로 바꾼다. 멈춘 클록을 알아채는 방법은 재사용하는 타이머 하나이고, 시각은 `Long` 나노초로 든다. `renderFrame`과 `applyTransaction`도 빈 배치에서 아무것도 할당하지 않는다. 오류 목록을 미리 만들지 않고, 프레임마다 만드는 캡처 람다가 없다.
+
+**수용 기준.**
+1. `driven`과 `css` 장면에서 K/N 렌더러의 프레임당 할당 바이트가 기준선 × 1.1과 기준선 + 1KiB 중 큰 값 이하다. 측정값을 이 항목에 적는다. 시험 이름 `nfr9_renderer_allocation_driven_matches_compose`, `nfr9_renderer_allocation_css_matches_compose`.
+2. `renderer_played` 장면에서 같은 상한을 지킨다. 시험 이름 `nfr9_renderer_allocation_renderer_played_matches_compose`.
+3. JVM 개발 셸에서 같은 세 장면의 UI 스레드 할당이 같은 상한 안이다. 시험 이름은 1과 2의 이름에 `_on_the_jvm`을 붙인다. CI의 렌더러 시험에서 돈다.
+4. 레코드가 0건인 배치로 600프레임을 도는 동안 프레임 요청 처리부터 배치 적용 끝까지의 할당이 0바이트다. JVM과 K/N 모두에서 잰다. 시험 이름 `nfr9_renderer_allocation_empty_frame_allocates_nothing`.
+5. 600프레임을 두 번 연속 재었을 때 두 번째 구간의 프레임당 할당이 첫 구간보다 늘지 않는다(누수나 캐시 미작동이 없다). 시험 이름 `nfr9_renderer_allocation_does_not_grow_across_runs`.
+6. 세 장면의 측정 구간 동안 `RenderNode` 재구성이 0회다(`RenderNodeObserver`로 센다). 시험 이름 `nfr9_renderer_allocation_animation_does_not_recompose_nodes`.
+7. 상한을 넘으면 CI가 실패한다. 경고로 두지 않는다.
+
+**하지 않는 것과 그 이유.**
+- 애니메이션 장면에서 0바이트를 요구하지 않는다. 순수 Compose도 프레임마다 할당하므로(스냅샷 레코드, 그리기 명령) 0바이트는 Compose를 고쳐야만 지킬 수 있다. 같은 일을 하는 화면끼리 비교하는 것이 공정한 기준이다. 빈 프레임은 Compose가 할 일이 없으므로 0바이트다.
+- GC 시간을 기준으로 삼지 않는다. GC 시간은 힙 크기와 수집기 설정에 따라 흔들리고, 할당 바이트는 흔들리지 않는다.
+
+**참고: 측정 요청.** 측정 요청 경로(`Measurement.kt`)는 요청마다 많이 할당한다. 문자열 사본, 캐시 없는 `TextMeasurer`(`cacheSize = 0`)의 문단 배치, 노드 측정마다 재사용하지 않는 서브컴포지션이 그것이다. 다만 대상 장면은 프레임마다 측정 요청을 0회 보내므로([leader, 2026-12-01]) #1150의 원인이 아니다. 측정을 자주 하는 장면에서는 따로 다룰 일이다.
+
 ---
 
 ### 5.2 메모리 (NFR-3)
