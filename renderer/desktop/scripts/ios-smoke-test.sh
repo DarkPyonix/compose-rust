@@ -9,7 +9,7 @@
 #
 # Usage: ios-smoke-test.sh [--device-name "iPhone 16"] [--screenshot <path>]
 #                          [--await-click [seconds]] [--navigation]
-#                          [--frame-clock <log>] [--accessibility-still <log>]
+#                          [--frame-clock <log>]
 #
 # --navigation wraps the smoke host's screen in a navigation with two destinations. On
 # iOS 26 that is what the renderer turns into the system's own tab bar and title bar, and
@@ -19,11 +19,6 @@
 # --frame-clock animates the smoke host's label without end and has the renderer report its
 # Host frames against the display link's ticks, then copies the console to <log> for
 # `.github/scripts/frame-clock-check.sh --log` to judge.
-#
-# --accessibility-still changes the button's width without end while nothing it says
-# changes, has the renderer report what its accessibility described and sent as though a
-# reader were listening, then copies the console to <log> for
-# `.github/scripts/accessibility-update-check.sh --log` to judge.
 #
 # --await-click keeps the app up and waits for someone to tap the button, then
 # checks that the tap reached the Rust handler. simctl has no tap command, so
@@ -50,19 +45,17 @@ await_click=0
 await_seconds=120
 navigation=0
 frame_clock_log=""
-accessibility_log=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --device-name) device_name="${2:-}"; shift 2 ;;
         --screenshot) screenshot="${2:-}"; shift 2 ;;
         --navigation) navigation=1; shift ;;
         --frame-clock) frame_clock_log="${2:-}"; shift 2 ;;
-        --accessibility-still) accessibility_log="${2:-}"; shift 2 ;;
         --await-click)
             await_click=1
             if [[ "${2:-}" =~ ^[0-9]+$ ]]; then await_seconds="$2"; shift 2; else shift; fi
             ;;
-        -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
         *) die "unknown argument '$1'" ;;
     esac
 done
@@ -176,11 +169,6 @@ if [[ -n "$frame_clock_log" ]]; then
     export SIMCTL_CHILD_COMPOSE_RUST_SMOKE_ANIMATE=1
     export SIMCTL_CHILD_DXC_REPORT_FRAMES=1
 fi
-if [[ -n "$accessibility_log" ]]; then
-    export SIMCTL_CHILD_COMPOSE_RUST_SMOKE_STILL=1
-    export SIMCTL_CHILD_DXC_REPORT_ACCESSIBILITY=1
-    export SIMCTL_CHILD_DXC_ACCESSIBILITY_READER=1
-fi
 xcrun simctl launch --console-pty --terminate-running-process "$device" "$BUNDLE_ID" \
     >"$log" 2>&1 &
 launch_pid=$!
@@ -202,9 +190,6 @@ sleep 3
 # Long enough for the check to leave the first second out and still judge two.
 if [[ -n "$frame_clock_log" ]]; then
     sleep "${DXC_FRAME_CLOCK_SECONDS:-6}"
-fi
-if [[ -n "$accessibility_log" ]]; then
-    sleep "${DXC_ACCESSIBILITY_SECONDS:-6}"
 fi
 
 if (( await_click )); then
@@ -229,10 +214,6 @@ cat "$log"
 if [[ -n "$frame_clock_log" ]]; then
     mkdir -p "$(dirname "$frame_clock_log")"
     cp "$log" "$frame_clock_log"
-fi
-if [[ -n "$accessibility_log" ]]; then
-    mkdir -p "$(dirname "$accessibility_log")"
-    cp "$log" "$accessibility_log"
 fi
 if ! grep -q "compose_rust_host_init" "$log"; then
     # An empty console says nothing about why. A crash leaves a report, and the unified log

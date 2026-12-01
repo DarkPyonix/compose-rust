@@ -698,9 +698,17 @@ fn accessibility_still_page() {
             frames.update(|count| *count += 1);
         }
     });
-    let width = 120.0 + (frames.get() % 120) as f32;
+    let current = frames.get();
+    let width = 120.0 + (current % 120) as f32;
+    // The control run (`DXC_ACCESSIBILITY_CONTROL`) changes the words once, two seconds or so
+    // in, so a check can see that a reader is told about a change at all.
+    let words = if std::env::var_os("DXC_ACCESSIBILITY_CONTROL").is_some() && current > 120 {
+        "changed"
+    } else {
+        "still"
+    };
     Box!(modifier = Modifier.width(width), {
-        reading("still".to_string());
+        reading(words.to_string());
     });
 }
 

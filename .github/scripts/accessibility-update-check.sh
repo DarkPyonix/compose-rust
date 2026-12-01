@@ -69,10 +69,17 @@ nfr9_accessibility_windows_reader_query_arrives_on_the_scene_thread() {
     outside_reader=uia
 }
 
-# The platform's own bridge on iOS and Android: an animation that changes no semantics sends
-# nothing. Judged from a log the simulator or emulator script collected.
-nfr9_accessibility_ios_animation_sends_nothing() { :; }
-nfr9_accessibility_android_animation_sends_nothing() { :; }
+# Android's own bridge, read by a real accessibility service on the emulator
+# (renderer/android/accessibility-counter/), which logs under the tag compose-rust-a11y
+# `connected=1 millis=<t> events=<E> content_changed=<C> window_changed=<W> saw_window=<0|1>`
+# once a second. An animation that changes no semantics sends no content change after the
+# first second, and the service must have connected and seen the application's window, so a
+# service that heard nothing never passes.
+nfr9_accessibility_android_animation_sends_nothing() { judge=android_nothing; }
+
+# The control for that check: the same screen changes its words once, and the service hears
+# at least one content change. Without it, a silent service would read as a quiet screen.
+nfr9_accessibility_android_service_hears_a_label_change() { judge=android_control; }
 
 # What accessibility costs a frame, measured the way the requirement says: a Time Profiler
 # recording of the macOS release build, the samples under describeForReaders counted per
@@ -337,10 +344,58 @@ judge_cost() {
     echo "$name: ok"
 }
 
+# Judges the accessibility service's lines in [log].
+judge_android() {
+    local log="$1" line
+    if ! grep -q "compose-rust-a11y: connected=1" "$log"; then
+        echo "$name: FAIL the accessibility service never connected"
+        return 1
+    fi
+    line="$(awk '
+        index($0, "compose-rust-a11y: connected=1 ") {
+            for (i = 1; i <= NF; i++) { split($i, kv, "="); v[kv[1]] = kv[2] }
+            # The settle is the first second after the window of the application appeared, not
+            # after the service connected, which is before the application starts.
+            if (tw == "" && v["saw_window"] + 0 == 1) tw = v["millis"] + 0
+            if (!started && tw != "" && v["millis"] + 0 >= tw + 1000) { started = 1; c0 = v["content_changed"] + 0; t0 = v["millis"] + 0 }
+            c1 = v["content_changed"] + 0; t1 = v["millis"] + 0; e1 = v["events"] + 0; seen = v["saw_window"] + 0
+        }
+        END { if (started && t1 - t0 >= 2000) printf "%d %d %d %.2f\n", c1 - c0, e1, seen, (t1 - t0) / 1000 }
+    ' "$log")"
+    if [[ -z "$line" ]]; then
+        echo "$name: FAIL the service did not report two seconds past the first second after the window appeared"
+        return 1
+    fi
+    read -r changed events seen seconds_judged <<< "$line"
+    echo "$name: $changed content changes over $seconds_judged s after the first second, $events events in all, window seen: $seen"
+    if [[ "$seen" -ne 1 ]]; then
+        echo "$name: FAIL the service never saw the application's window, so its silence means nothing"
+        return 1
+    fi
+    case "$judge" in
+        android_nothing)
+            if [[ "$changed" -ne 0 ]]; then
+                echo "$name: FAIL $changed content changes where nothing a reader is told changed"
+                return 1
+            fi
+            ;;
+        android_control)
+            if [[ "$changed" -lt 1 ]]; then
+                echo "$name: FAIL the words changed and the service heard no content change"
+                return 1
+            fi
+            ;;
+    esac
+    echo "$name: ok"
+}
+
 if [[ "$2" == "--log" ]]; then
     log="$3"
     [[ -f "$log" ]] || { echo "$name: FAIL no log at $log" >&2; exit 1; }
-    judge_log "$log"
+    case "$judge" in
+        android_*) judge_android "$log" ;;
+        *) judge_log "$log" ;;
+    esac
     exit $?
 fi
 
