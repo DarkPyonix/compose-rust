@@ -6334,7 +6334,7 @@ Host의 `render_frame`이 Compose의 프레임 클록(`withFrameNanos`) 안에�
   통해서만 쓴다([leader, 2026-12-01]). 포크 쪽 작업은 포크 이슈로 따로 낸다.
 - **Android는 경계가 다르다.** Android는 포크가 아니라 상위 Jetpack Compose를 쓰므로 장면 콜백이 없다.
   Android의 `layout`, `draw`, `present`는 `Window.addOnFrameMetricsAvailableListener`(API 24+)의 값으로
-  채우고, 레코드에 `android_frame_metrics` 비트를 세운다([leader, 2026-12-01]). 대응은 다음과 같다.
+  채우고, 레코드에 `android_frame_metrics` 비트를 세운다. 아래 대응표와 프레임이 끝난 뒤에 쓰는 규칙은 리더가 정한 것이다([leader, 2026-12-01]). 대응은 다음과 같다.
 
   | 칸 | FrameMetrics 값 | 위 표와 다른 점 |
   |---|---|---|
