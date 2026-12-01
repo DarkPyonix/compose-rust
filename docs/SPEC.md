@@ -6293,9 +6293,13 @@ H는 `render_frame` 호출 수, D는 그 창의 클록 콜백 수다. 상한 H �
   Renderer에서 계측 코드는 컴파일 시각 상수(`const val FRAME_PHASES = false`) 뒤에 있어 분기째
   사라진다. 실행 중에 켜고 끄는 환경 변수는 두지 않는다. 런타임 검사 하나도 매 프레임 비용이기
   때문이다.
-- 따로 올리는 산출물은 없다([leader, 2026-12-01]). `framePhases`는 기존 개발 렌더러 산출물(`renderer-dev`
-  릴리스의 자산)에 들어가 있고, 릴리스 빌드(`v*` 태그로 올라가는 렌더러)에서는 꺼져 있다. `frame-phases`를
-  켠 크레이트는 빌드 스크립트가 개발 렌더러를 고르거나, 직접 빌드할 때 그 빌드 기능을 켠다. 둘이 어긋나면, 즉 Host는 켜졌는데
+- `framePhases` 렌더러는 요청할 때만 빌드한다([leader, 2026-12-01], 같은 날 "개발 렌더러 산출물에 늘
+  들어 있음"을 바꿈). 릴리스마다 빌드하면 `v*` 릴리스가 개발 렌더러를 승격하지 못하고 Windows 키트 빌드
+  시간이 두 배가 되기 때문이다. 얻는 방법은 둘이다. `publish_schema_renderer`와 `windows-static`에 입력
+  `frame_phases: true`를 주어 디스패치하면 그 실행이 `framePhases` 렌더러를 `renderer-dev` 릴리스의 자산으로
+  올린다. 아니면 `COMPOSE_RUST_FRAME_PHASES=1`로 렌더러를 직접 빌드하고 `COMPOSE_RUST_RENDERER_DIR`로
+  가리킨다. 릴리스 빌드(`v*` 태그로 올라가는 렌더러)에서는 늘 꺼져 있다. `frame-phases`를 켠 크레이트는
+  빌드 스크립트가 그 개발 렌더러를 고르거나, 직접 빌드한 렌더러를 쓴다. 둘이 어긋나면, 즉 Host는 켜졌는데
   Renderer가 기록 공간을 알려 주지 않으면, Host는 시작할 때 표준 오류에 한 줄로 알리고 API는 빈 결과를
   돌려준다. 프로세스는 멈추지 않는다(NFR-7). 반대로 Renderer만 켜진 경우 Renderer는 기록하지만 Host는
   읽지 않는다.
@@ -6401,6 +6405,8 @@ struct FramePhaseRecord {
                              // bit2: Android FrameMetrics 경계,
                              // bit8..bit14: host, apply, measure, compose, layout, draw, present
                              //   순서의 "재지 않음". 선 비트의 *_nanos 값은 의미가 없다
+    uint8_t  reserved[8];    // 0으로 채운다. 레코드를 8바이트 경계에 맞추고(72 → 80), 다음 칸을
+                             // 레이아웃을 바꾸지 않고 더할 자리로 남긴다([leader, 2026-12-01])
 };
 struct FramePhaseRing {
     uint64_t written;        // 지금까지 쓴 레코드 수 (단조 증가)
