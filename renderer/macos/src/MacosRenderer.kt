@@ -235,10 +235,7 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     val opened = window.measure()
     WindowStartReport.windowOpened(opened.width, opened.height, opened.scale)
     WindowStartReport.sceneCreated(opened.width, opened.height, opened.scale)
-    window.onFrameDrawn = { width, height ->
-        WindowStartReport.frameDrawn(width, height)
-        window.host?.describeForReaders(drew = true)
-    }
+    window.onFrameDrawn = { width, height -> WindowStartReport.frameDrawn(width, height) }
     startSingleWindowTurns(window)
     // How often the display refreshed against how often the Host was called, when asked.
     MacosFrameClockReport.startFor(window.window)
@@ -282,25 +279,23 @@ internal fun installMacosDeclaredElementRoles() {
 }
 
 /**
- * Starts the run-loop turns and accessibility updates for the single-window Kotlin/Native
- * macOS path.
+ * Starts the run-loop turns for the single-window Kotlin/Native macOS path.
  *
  * The window hands its scene the input it hears from its own event handlers, so input needs
  * no turn. The scene's own work does: the coroutines its dispatcher holds and the frames an
  * animation or a state change asks for run only in a turn or a draw, and nothing asks AppKit
  * to draw when such work is waiting. `NSApplication.run()` never calls `pumpHost` on its own,
  * so a timer on the main run loop (in the common modes, so it also runs during a live resize
- * or menu tracking) takes one turn per frame. `listenForReader()` is enabled up front so the window's `NSAccessibility` tree is
- * populated from the first frame for VoiceOver and external `AXUIElement` / `System Events`
- * clients without waiting for an in-process `accessibilityChildren()` call.
+ * or menu tracking) takes one turn per frame.
+ *
+ * Accessibility is the turn's own business. Each turn describes the tree once, and only
+ * while a reader listens: VoiceOver is on, or a client (VoiceOver, `System Events`, an
+ * `AXUIElement`) has asked the window for its children, which turns listening on and
+ * describes the tree before answering. Nothing here turns listening on, so a window nobody
+ * reads describes nothing, and nothing describes again after a draw, so a frame is
+ * described at most once.
  */
 internal fun startSingleWindowTurns(window: MacosWindow): NSTimer {
-    window.listenForReader()
-    val previousOnFrameDrawn = window.onFrameDrawn
-    window.onFrameDrawn = { width, height ->
-        previousOnFrameDrawn?.invoke(width, height)
-        window.host?.describeForReaders(drew = true)
-    }
     var turning = false
     val timer = NSTimer.timerWithTimeInterval(interval = SINGLE_WINDOW_TURN_SECONDS, repeats = true) { _: NSTimer? ->
         if (!turning) {
