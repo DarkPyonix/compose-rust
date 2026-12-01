@@ -3,6 +3,10 @@
 
 package dev.darkpyonix.composerust.ui.platform
 
+import dev.darkpyonix.composerust.runtime.framePhaseFrameDone
+import dev.darkpyonix.composerust.runtime.framePhasePresent
+import dev.darkpyonix.composerust.runtime.framePhaseResizeDraw
+import dev.darkpyonix.composerust.runtime.framePhaseWindowTick
 import org.graalvm.nativeimage.c.function.CFunction
 import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.scene.CanvasLayersComposeScene
@@ -378,6 +382,23 @@ private fun drawFrame(
     nanos: Long,
     textScale: WindowTextScale,
 ): IntSize? {
+    // One frame of the frame-phase record: begun at the window's tick, written once the
+    // frame is presented or skipped.
+    framePhaseWindowTick(0)
+    try {
+        return drawSceneFrame(window, context, scene, nanos, textScale)
+    } finally {
+        framePhaseFrameDone()
+    }
+}
+
+private fun drawSceneFrame(
+    window: Win32GraalWindow,
+    context: org.jetbrains.skia.DirectContext,
+    scene: ComposeScene,
+    nanos: Long,
+    textScale: WindowTextScale,
+): IntSize? {
     val resource = window.beginFrame()
     if (resource == 0L) return null
     // After the buffer and not before it, because that is where a swapchain waiting to be
@@ -426,7 +447,7 @@ private fun drawFrame(
     target.close()
     // Waits for the screen, so there is no sleep after this: presenting with an interval
     // of one is what paces a frame that was drawn.
-    window.endFrame()
+    framePhasePresent { window.endFrame() }
     return fitted
 }
 
@@ -437,6 +458,17 @@ private fun drawFrame(
  * the window before the resize returns. Null where the C side had no pixels to give.
  */
 private fun drawRasterFrame(window: Win32GraalWindow, scene: ComposeScene, nanos: Long, textScale: WindowTextScale): IntSize? {
+    // A frame of its own in the frame-phase record, drawn because the window is resizing.
+    framePhaseWindowTick(0)
+    framePhaseResizeDraw()
+    try {
+        return drawRasterSceneFrame(window, scene, nanos, textScale)
+    } finally {
+        framePhaseFrameDone()
+    }
+}
+
+private fun drawRasterSceneFrame(window: Win32GraalWindow, scene: ComposeScene, nanos: Long, textScale: WindowTextScale): IntSize? {
     val target = window.rasterBegin() ?: return null
     val measured = window.measure()
     val fitted = IntSize(target.width, target.height)

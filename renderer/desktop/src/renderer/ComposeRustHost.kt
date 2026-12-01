@@ -266,9 +266,18 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
     private fun applyTransaction(call: ((Mutation) -> Unit) -> Unit) {
         val protocolErrors = mutableListOf<TableError>()
         var editorEvents: List<HostEvent> = emptyList()
+        // Host time runs from here until the batch it returns starts to be decoded, which a
+        // connection says with hostReturned, and apply from there until the transaction has
+        // closed. A connection that does not say so is taken to have returned at its first
+        // mutation, or at the end of the call when it sent none.
+        val phases = if (FRAME_PHASES) activeFramePhases else null
+        if (FRAME_PHASES) phases?.begin(FramePhase.Host)
         Snapshot.withMutableSnapshot {
             try {
-                call { mutation -> table.apply(mutation) }
+                call { mutation ->
+                    if (FRAME_PHASES) phases?.let { it.hostReturned(); it.countMutations(1) }
+                    table.apply(mutation)
+                }
             } catch (error: Throwable) {
                 // A malformed batch must not take the process down: it becomes a reported
                 // protocol error instead.
@@ -277,7 +286,9 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
             }
             protocolErrors += table.drainErrors()
             editorEvents = table.drainEvents()
+            if (FRAME_PHASES) phases?.hostReturned()
         }
+        if (FRAME_PHASES) phases?.end(FramePhase.Apply)
         // Reported after the transaction so the Host is never re-entered mid-batch.
         //
         // A Host is free to reject the report itself: nothing promises that reporting an
@@ -530,6 +541,10 @@ private fun ComposeRustTree(
     LaunchedEffect(clearFocusRevision) {
         if (clearFocusRevision > 0L) focusManager.clearFocus()
     }
+    // The recorder this composition's frames go to, and that the Host connection, the measure
+    // entry point and the window report to while it is composed.
+    val phaseRecorder = if (FRAME_PHASES) LocalFramePhaseRecorder.current else null
+    if (FRAME_PHASES) SideEffect { activeFramePhases = phaseRecorder }
     LaunchedEffect(host, frames, windowNodeId, servesFrames) {
         if (windowNodeId != 0 || !servesFrames) return@LaunchedEffect
         // Counted from the Host's start, not from the moment this loop began listening. The
@@ -539,7 +554,18 @@ private fun ComposeRustTree(
         // unrelated event to be drawn; in a window where none came, it waited for ever.
         serveFrameRequests(
             frames.counter,
-            awaitFrame = { onFrame -> withFrameNanos(onFrame) },
+            awaitFrame = { onFrame ->
+                val recorder = if (FRAME_PHASES) phaseRecorder else null
+                if (FRAME_PHASES && recorder != null) {
+                    // The tick is where a frame starts for a window that does not mark its own.
+                    withFrameNanos { nanos ->
+                        recorder.tick(windowNodeId)
+                        onFrame(nanos)
+                    }
+                } else {
+                    withFrameNanos(onFrame)
+                }
+            },
             serve = host::renderFrame,
             alreadyServed = if (host.startedWith === frames) host.requestsBeforeStart else frames.counter.value,
         )

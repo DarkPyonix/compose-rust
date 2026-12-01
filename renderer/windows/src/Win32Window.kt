@@ -5,6 +5,10 @@
 
 package dev.darkpyonix.composerust.ui.platform
 
+import dev.darkpyonix.composerust.runtime.framePhaseFrameDone
+import dev.darkpyonix.composerust.runtime.framePhasePresent
+import dev.darkpyonix.composerust.runtime.framePhaseResizeDraw
+import dev.darkpyonix.composerust.runtime.framePhaseWindowTick
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -529,10 +533,12 @@ internal class Win32Window private constructor(
             val shared = frameNanos
             nanos = if (shared != null) shared() else ownTime.next()
             ResizeMetrics.frameBegin()
+            framePhaseWindowTick(0)
             // While the window is changing size the C side asks for the frame in CPU
             // pixels, which it copies into the window before the resize returns.
             val drawn = if (Win32Loop.rasterFrameWanted) drawRasterFrame() else drawFrame()
             ResizeMetrics.frameEnd(size.width, size.height)
+            framePhaseFrameDone()
             if (drawn) {
                 painted = true
                 drew = true
@@ -607,7 +613,7 @@ internal class Win32Window private constructor(
         surface.close()
         target.close()
         // Waits for the screen, so there is no sleep after this.
-        native.endFrame()
+        framePhasePresent { native.endFrame() }
         return true
     }
 
@@ -620,6 +626,7 @@ internal class Win32Window private constructor(
      * between the two is not visible.
      */
     private fun drawRasterFrame(): Boolean {
+        framePhaseResizeDraw()
         val target = Win32Loop.beginRasterFrame() ?: return false
         val measured = native.measure()
         val fitted = IntSize(target.width, target.height)

@@ -3,6 +3,9 @@
 
 package dev.darkpyonix.composerust.ui.platform
 
+import dev.darkpyonix.composerust.runtime.framePhaseFrameDone
+import dev.darkpyonix.composerust.runtime.framePhasePresent
+import dev.darkpyonix.composerust.runtime.framePhaseWindowTick
 import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.scene.CanvasLayersComposeScene
 import androidx.compose.ui.scene.ComposeScene
@@ -300,6 +303,23 @@ private fun drawFrame(
     nanos: Long,
     size: androidx.compose.ui.unit.IntSize,
 ): Boolean {
+    // One frame of the frame-phase record: begun at the window's tick, written once the
+    // frame is presented or skipped.
+    framePhaseWindowTick(0)
+    try {
+        return drawSceneFrame(window, context, scene, nanos, size)
+    } finally {
+        framePhaseFrameDone()
+    }
+}
+
+private fun drawSceneFrame(
+    window: ForkX11Window,
+    context: org.jetbrains.skia.DirectContext,
+    scene: ComposeScene,
+    nanos: Long,
+    size: androidx.compose.ui.unit.IntSize,
+): Boolean {
     if (!window.beginFrame()) return false
     val target = org.jetbrains.skia.BackendRenderTarget.makeGL(
         size.width, size.height, 0, 0, 0, GL_RGBA8,
@@ -322,7 +342,7 @@ private fun drawFrame(
     surface.flushAndSubmit(true)
     surface.close()
     target.close()
-    window.present(size.width, size.height)
+    framePhasePresent { window.present(size.width, size.height) }
     return true
 }
 

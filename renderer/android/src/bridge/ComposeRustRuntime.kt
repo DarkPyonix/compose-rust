@@ -1,5 +1,7 @@
 package dev.darkpyonix.composerust.ui.platform
 
+import dev.darkpyonix.composerust.runtime.AndroidFramePhases
+import dev.darkpyonix.composerust.runtime.FRAME_PHASES
 import android.app.Activity
 import dev.darkpyonix.composerust.foundation.NativeViewPlatform
 import dev.darkpyonix.composerust.protocol.HostEvent
@@ -132,6 +134,7 @@ object ComposeRustRuntime {
         val currentHost = host()
         // The display's vsync ticks against the Host's frames, when the launch asked for them.
         AndroidFrameClockReport.startIfAsked(activity)
+        if (FRAME_PHASES) AndroidFramePhases.attach(activity)
         val backend = windowBackend ?: AndroidWindowBackend(rootActivity = activity).also { createdBackend ->
             windowBackend = createdBackend
             val manager = WindowManager(currentHost, createdBackend, onExit = {})

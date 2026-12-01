@@ -1,5 +1,7 @@
 package dev.darkpyonix.composerust.ui.platform
 
+import dev.darkpyonix.composerust.runtime.FRAME_PHASES
+import dev.darkpyonix.composerust.runtime.activeFramePhases
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlinx.cinterop.ByteVar
@@ -116,6 +118,9 @@ class IosHostConnection : HostConnection {
         (this + RESULT_OFFSET)!!.reinterpret<LongVar>()[0]
 
     private fun checkStatus(status: Int, operation: String, event: HostEvent? = null) {
+        // Every Host call is checked the moment it returns, before its batch is decoded:
+        // that is where host time ends and apply time begins.
+        if (FRAME_PHASES) activeFramePhases?.hostReturned()
         if (status != STATUS_OK) {
             throw HostCallException(refusedHostCallMessage(operation, status, event))
         }

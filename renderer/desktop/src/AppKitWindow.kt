@@ -3,6 +3,9 @@
 
 package dev.darkpyonix.composerust.ui.platform
 
+import dev.darkpyonix.composerust.runtime.framePhaseFrameDone
+import dev.darkpyonix.composerust.runtime.framePhasePresent
+import dev.darkpyonix.composerust.runtime.framePhaseWindowTick
 import androidx.compose.foundation.background
 import org.thisisthepy.compose.window.graalvm.windows.Win32Frames
 import androidx.compose.foundation.clickable
@@ -564,6 +567,24 @@ private fun drawFrame(
     size: androidx.compose.ui.unit.IntSize,
     transparent: Boolean = false,
 ): Boolean {
+    // One frame of the frame-phase record: begun at the window's tick, written once the
+    // frame is presented or skipped.
+    framePhaseWindowTick(0)
+    try {
+        return drawSceneFrame(window, context, scene, nanos, size, transparent)
+    } finally {
+        framePhaseFrameDone()
+    }
+}
+
+private fun drawSceneFrame(
+    window: NativeWindow,
+    context: org.jetbrains.skia.DirectContext,
+    scene: ComposeScene,
+    nanos: Long,
+    size: androidx.compose.ui.unit.IntSize,
+    transparent: Boolean,
+): Boolean {
     val texture = window.beginFrame()
     // Zero means the system had no drawable to give, which happens when frames are made
     // faster than the screen takes them. The answer is to skip one.
@@ -592,7 +613,7 @@ private fun drawFrame(
     surface.flushAndSubmit(true)
     surface.close()
     target.close()
-    window.endFrame()
+    framePhasePresent { window.endFrame() }
     return true
 }
 

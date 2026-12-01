@@ -1,6 +1,8 @@
 package dev.darkpyonix.composerust.ui.platform
 
 import androidx.compose.runtime.staticCompositionLocalOf
+import dev.darkpyonix.composerust.runtime.FRAME_PHASES
+import dev.darkpyonix.composerust.runtime.activeFramePhases
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -225,6 +227,12 @@ internal suspend fun serveFrameRequests(
             lastFrameNanos = now
             lastFrame = TimeSource.Monotonic.markNow()
             HostFrameCount.counted()
+            if (FRAME_PHASES) {
+                activeFramePhases?.let { phases ->
+                    if (!phases.inFrame) phases.beginFrame(0)
+                    phases.markFallbackClock()
+                }
+            }
             serve(now)
         }
     }

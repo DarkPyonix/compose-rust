@@ -6,6 +6,9 @@
 
 package dev.darkpyonix.composerust.ui.platform
 
+import dev.darkpyonix.composerust.runtime.framePhaseFrameDone
+import dev.darkpyonix.composerust.runtime.framePhasePresent
+import dev.darkpyonix.composerust.runtime.framePhaseWindowTick
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -299,6 +302,7 @@ internal class LinuxWindow private constructor(
      * moment ago and nothing has told the loop.
      */
     private val frames = WindowFrames({ x11.measure() }) { width, height, scale ->
+        framePhaseWindowTick(0)
         val size = IntSize(width, height)
         val density = zoom.density(scale)
         if (scale > 0f && displayScale != scale) displayScale = scale
@@ -327,7 +331,7 @@ internal class LinuxWindow private constructor(
             LatencyTrace.frameDrawn(System.nanoTime() - begun)
             // The drawing goes to the server and then the manager is told, in that order. This
             // is the whole of what keeps a dragged edge attached to what is inside it.
-            x11.present(width, height)
+            framePhasePresent { x11.present(width, height) }
             WindowStartReport.frameDrawn(width, height)
             if (frameWaiters.isNotEmpty()) {
                 val waiting = frameWaiters.toList()
@@ -337,6 +341,7 @@ internal class LinuxWindow private constructor(
         } else {
             x11.noFrame()
         }
+        framePhaseFrameDone()
     }
 
     internal val nativeViewWindow: LinuxNativeViewWindow = LinuxNativeViewWindow(this)
