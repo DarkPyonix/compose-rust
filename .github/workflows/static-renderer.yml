@@ -110,6 +110,7 @@ jobs:
             libfontconfig1-dev libfreetype-dev
 
       - name: Install the X11, GL and font headers, and the arm64 libraries to link against
+        id: arm64-libs
         if: inputs.target == 'linux-arm64'
         run: |
           set -euo pipefail
@@ -125,11 +126,24 @@ jobs:
             'Suites: noble noble-updates noble-security' 'Components: main universe' \
             'Architectures: arm64' | sudo tee /etc/apt/sources.list.d/arm64-ports.sources
           sudo apt-get update
+          # The runner's amd64 libicu74 can be newer than the arm64 one ports has published.
+          pair=0
+          .github/scripts/apt-arm64-pair.sh || pair=$?
+          [[ "$pair" == 0 || "$pair" == 3 ]] || exit "$pair"
+          echo "icu_pin=$([[ "$pair" == 3 ]] && echo unneeded || echo active)" >> "$GITHUB_OUTPUT"
           sudo apt-get install -y build-essential pkg-config unzip binutils-aarch64-linux-gnu \
             libx11-dev libxext-dev libxrandr-dev libgl1-mesa-dev libglu1-mesa-dev \
             libfontconfig1-dev libfreetype-dev \
             libx11-dev:arm64 libxext-dev:arm64 libgl-dev:arm64 \
             libfontconfig-dev:arm64 libfreetype-dev:arm64 libegl-dev:arm64
+
+      - name: Fail when the arm64 libicu pin is no longer needed
+        # The runner and ports now agree on libicu74. Remove this step and
+        # .github/scripts/apt-arm64-pair.sh, and its call in the step above.
+        if: inputs.target == 'linux-arm64' && steps.arm64-libs.outputs.icu_pin == 'unneeded'
+        run: |
+          echo "::error::libicu74 amd64 and arm64 versions match; remove .github/scripts/apt-arm64-pair.sh and this step"
+          exit 1
 
       - name: Restore the patched Compose
         id: compose-cache
