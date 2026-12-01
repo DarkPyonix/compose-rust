@@ -1052,6 +1052,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import dev.darkpyonix.composerust.foundation.LocalNativeViewWindow
 import dev.darkpyonix.composerust.foundation.LocalOsMenuPresenter
+import dev.darkpyonix.composerust.runtime.AndroidFramePhases
 import dev.darkpyonix.composerust.runtime.ComposeRustContent
 import dev.darkpyonix.composerust.ui.platform.AndroidActivityWindow
 import dev.darkpyonix.composerust.ui.platform.AndroidFrameClockReport
@@ -1097,6 +1098,9 @@ class MainActivity : ComponentActivity() {{
         AndroidNotifications.handle(intent)
         // A launch that asks for the frame clock check tells the Host before the Host exists.
         AndroidFrameClockReport.prepare(intent)
+        // And one that asks for a frame-phase trace names its file before the Host starts,
+        // which is when the Host reads it.
+        AndroidFramePhases.prepare(this)
         val host = ComposeRustRuntime.host()
         val requestedNodeId = savedInstanceState?.getInt(AndroidWindowBackend.EXTRA_WINDOW_NODE_ID, 0)
             ?: intent.getIntExtra(AndroidWindowBackend.EXTRA_WINDOW_NODE_ID, 0)

@@ -63,7 +63,18 @@ nfr9_frame_phases_android_records_every_tick() {
     sleep "$seconds"
     adb logcat -d -s compose-rust:I > "$log"
     adb shell am force-stop "$package"
-    adb exec-out run-as "$package" cat files/frame-phases.trace.json > "$trace"
+    local err="$out/$name.run-as.err"
+    if ! adb exec-out run-as "$package" cat files/frame-phases.trace.json > "$trace" 2> "$err" ||
+        ! jq -e 'type == "array"' "$trace" > /dev/null 2>&1; then
+        # What came back instead of a trace, so a run that never wrote one (a renderer built
+        # without framePhases, a package that is not debuggable, a wrong path) says which.
+        echo "$name: the trace read back is not a JSON array. run-as said:" >&2
+        sed 's/^/  /' "$err" >&2 || true
+        echo "$name: its first bytes:" >&2
+        head -c 200 "$trace" | od -c | head -8 >&2 || true
+        echo "$name: the application's files:" >&2
+        adb shell run-as "$package" ls -la files >&2 || true
+    fi
     "$here/frame-phases-check.sh" "$name" --log "$log" --trace "$trace"
 }
 

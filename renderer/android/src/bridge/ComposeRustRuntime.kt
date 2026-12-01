@@ -131,8 +131,6 @@ object ComposeRustRuntime {
         nodeId: Int,
         restoreKey: String,
     ): AndroidActivityWindow? {
-        // Before the Host starts, which is when it reads where to write a frame-phase trace.
-        if (FRAME_PHASES) AndroidFramePhases.traceIfAsked(activity)
         val currentHost = host()
         // The display's vsync ticks against the Host's frames, when the launch asked for them.
         AndroidFrameClockReport.startIfAsked(activity)
