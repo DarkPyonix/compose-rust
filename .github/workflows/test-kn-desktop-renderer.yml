@@ -345,6 +345,28 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+      - name: The renderer allocates and draws no more than the same screens in Compose
+        # The application the step above built with frame-phases, on the renderer built with
+        # framePhases, run through each measured scene and its Compose twin: bytes per frame
+        # and recompositions in the Host-driven and renderer-played scenes, nothing at all in
+        # an empty frame, and the draw phase of a 300 row list. Every check fails the run.
+        if: matrix.module == 'macos'
+        run: |
+          set -euo pipefail
+          echo "### macOS Kotlin/Native renderer frame costs against Compose" >> "$GITHUB_STEP_SUMMARY"
+          ./.github/scripts/parity-scenes-check.sh all \
+            "$RUNNER_TEMP/frame-phases-target/release/consumer" "$RUNNER_TEMP/parity-scenes" 2>&1 \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the parity scene logs
+        if: always() && matrix.module == 'macos'
+        uses: actions/upload-artifact@v4
+        with:
+          name: parity-scenes-macos-kn
+          path: ${{ runner.temp }}/parity-scenes/
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Build and test the Linux renderer
         if: matrix.module == 'linux'
         working-directory: renderer
