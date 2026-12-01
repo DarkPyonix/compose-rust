@@ -345,6 +345,38 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+      - name: Accessibility sends a reader only what changed and costs nothing when nothing did
+        # The consumer's accessibility screens with the renderer reporting what its
+        # accessibility described and sent, then the same screens under the Time Profiler:
+        # with no semantics change the time under describeForReaders is zero at p99, and with
+        # one line of a thousand changing it is reported. Last of the macOS steps, so a
+        # failure here leaves every check above with its result.
+        if: matrix.module == 'macos'
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/accessibility"
+          app=compose-rust/tests/fixtures/consumer/target/release/consumer
+          status=0
+          echo "### macOS Kotlin/Native accessibility updates" >> "$GITHUB_STEP_SUMMARY"
+          for check in \
+            nfr9_accessibility_animation_without_semantics_change_sends_nothing \
+            nfr9_accessibility_one_node_change_updates_that_node_only \
+            nfr9_accessibility_no_reader_describes_nothing \
+            nfr9_accessibility_cost_stays_inside_the_frame_budget; do
+            ./.github/scripts/accessibility-update-check.sh "$check" "$app" "$out" 2>&1 \
+              | tee -a "$GITHUB_STEP_SUMMARY" || status=1
+          done
+          exit "$status"
+
+      - name: Keep the accessibility logs
+        if: always() && matrix.module == 'macos'
+        uses: actions/upload-artifact@v4
+        with:
+          name: accessibility-macos-kn
+          path: ${{ runner.temp }}/accessibility/
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Build and test the Linux renderer
         if: matrix.module == 'linux'
         working-directory: renderer
@@ -523,6 +555,37 @@ jobs:
             ${{ runner.temp }}/frame-phases/
             ${{ runner.temp }}/frame-phases-overhead/
             ${{ runner.temp }}/frame-phases-cpu/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Accessibility sends a reader only what changed on Linux
+        # The same accessibility screens under Xvfb, on a session bus with the AT-SPI registry,
+        # and a real AT-SPI client reading the window for the scene-thread check. Last of the
+        # Linux steps, so a failure here leaves every check above with its result.
+        if: matrix.module == 'linux'
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/accessibility"
+          app=compose-rust/tests/fixtures/consumer/target/release/consumer
+          status=0
+          echo "### Linux Kotlin/Native accessibility updates" >> "$GITHUB_STEP_SUMMARY"
+          for check in \
+            nfr9_accessibility_animation_without_semantics_change_sends_nothing \
+            nfr9_accessibility_one_node_change_updates_that_node_only \
+            nfr9_accessibility_no_reader_describes_nothing \
+            nfr9_accessibility_linux_reader_query_arrives_on_the_scene_thread; do
+            dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24' \
+              ./.github/scripts/accessibility-update-check.sh "$check" "$app" "$out" 2>&1 \
+              | tee -a "$GITHUB_STEP_SUMMARY" || status=1
+          done
+          exit "$status"
+
+      - name: Keep the Linux accessibility logs
+        if: always() && matrix.module == 'linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: accessibility-linux-kn
+          path: ${{ runner.temp }}/accessibility/
           if-no-files-found: ignore
           retention-days: 14
 

@@ -43,6 +43,12 @@
 //! against how often each window's display refreshed, and `.github/scripts/frame-clock-check.sh`
 //! reads that: a window may give the Host no more frames than its display shows.
 //!
+//! `--accessibility-still` is a box whose width changes on every frame while what it says
+//! never does, and `--accessibility-one-label` is a thousand lines of which the first changes
+//! its text on every frame. Both ask for the next frame from inside each. With
+//! `DXC_REPORT_ACCESSIBILITY` set the renderer says what its accessibility described and
+//! sent, and `.github/scripts/accessibility-update-check.sh` reads that.
+//!
 //! The call to launch stays in the binary because the branch is decided at run time.
 //! That is what makes the renderer a load-time dependency of this executable rather than
 //! a library the linker drops for being unused.
@@ -641,6 +647,28 @@ fn ClockScreen(tick: MutableState<u32>) {
     });
 }
 
+/// A box that grows and shrinks on every frame and says the same thing throughout: only its
+/// layout changes.
+#[Composable]
+fn StillScreen(tick: MutableState<u32>) {
+    let width = 200.0 + (tick.get() % 200) as f32;
+    Box!(modifier = Modifier.width(width), {
+        Text!("still");
+    });
+}
+
+/// A thousand lines, the first of which changes its text on every frame.
+#[Composable]
+fn OneLabelScreen(tick: MutableState<u32>) {
+    let current = tick.get();
+    Column!({
+        Text!(format!("changing {current}"));
+        for row in 1..1000u32 {
+            Text!(format!("line {row}"));
+        }
+    });
+}
+
 /// The same line in each of two windows, side by side.
 #[Composable]
 fn ClockWindows(tick: MutableState<u32>) {
@@ -667,13 +695,26 @@ struct FrameClock {
     tick: MutableState<u32>,
 }
 
+/// What a [`FrameClock`] shows.
+enum ClockKind {
+    Line,
+    Windows,
+    Still,
+    OneLabel,
+}
+
 impl FrameClock {
     fn new(windows: bool) -> Self {
+        Self::of(if windows { ClockKind::Windows } else { ClockKind::Line })
+    }
+
+    fn of(kind: ClockKind) -> Self {
         let tick = mutable_state_of(0u32);
-        let inner = if windows {
-            Recomposer::new(move || ClockWindows(tick))
-        } else {
-            Recomposer::new(move || ClockScreen(tick))
+        let inner = match kind {
+            ClockKind::Line => Recomposer::new(move || ClockScreen(tick)),
+            ClockKind::Windows => Recomposer::new(move || ClockWindows(tick)),
+            ClockKind::Still => Recomposer::new(move || StillScreen(tick)),
+            ClockKind::OneLabel => Recomposer::new(move || OneLabelScreen(tick)),
         };
         Self { inner, tick }
     }
@@ -751,6 +792,15 @@ fn main() {
     }
     if std::env::args().any(|argument| argument == "--frame-clock") {
         LaunchBuilder::new().launch_runtime(|| Box::new(FrameClock::new(false)) as Box<dyn Runtime>);
+        return;
+    }
+    if std::env::args().any(|argument| argument == "--accessibility-still") {
+        LaunchBuilder::new().launch_runtime(|| Box::new(FrameClock::of(ClockKind::Still)) as Box<dyn Runtime>);
+        return;
+    }
+    if std::env::args().any(|argument| argument == "--accessibility-one-label") {
+        LaunchBuilder::new()
+            .launch_runtime(|| Box::new(FrameClock::of(ClockKind::OneLabel)) as Box<dyn Runtime>);
         return;
     }
     if std::env::args().any(|argument| argument == "--frame-clock-windows") {

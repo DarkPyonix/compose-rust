@@ -472,6 +472,72 @@ async function nfr9_one_frame_clock_per_window_web_host_frames_equal_animation_f
     return [label];
 }
 
+/**
+ * The browser's accessibility tree is the page's own DOM overlay, so what the renderer sends a
+ * reader is what changes in it. owner-checks' "Accessibility still" screen is a box whose
+ * width changes on every frame while what it says never does. After the first second, the
+ * overlay must not change at all: no element added, removed or given a new attribute or text.
+ * Positions are left out, because the overlay follows the drawing by its style. Returns the
+ * failures, by name.
+ */
+async function nfr9_accessibility_web_animation_sends_nothing(sample) {
+    const label = `accessibility on ${sample}`;
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: 'en-US' });
+    const page = await context.newPage();
+    const problems = [];
+    attachProblemListeners(page, problems);
+    try {
+        const started = Date.now();
+        await page.goto(`${base}/${sample}/?dxc-report-frames`, { waitUntil: 'load', timeout: DRAW_TIMEOUT_MS });
+        const { drawn, last } = await waitForDraw(page, problems, started);
+        if (!drawn) problems.push(`no first screen: ${last}`);
+        await page
+            .locator('[role="button"][aria-label="Accessibility still"]')
+            .dispatchEvent('click', undefined, { timeout: DRAW_TIMEOUT_MS });
+        await page.waitForTimeout(1000);
+        await page.evaluate(() => {
+            globalThis.dxcOverlayChanges = [];
+            globalThis.dxcHostFramesAtStart = globalThis.composeRustHostFrames || 0;
+            const observer = new MutationObserver((records) => {
+                for (const record of records) {
+                    if (record.type === 'attributes' && record.attributeName === 'style') continue;
+                    globalThis.dxcOverlayChanges.push(
+                        `${record.type} ${record.attributeName || ''} on ${record.target.nodeName}`,
+                    );
+                }
+            });
+            observer.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+        });
+        const seconds = Number(process.env.DXC_ACCESSIBILITY_SECONDS || 5);
+        await page.waitForTimeout(seconds * 1000);
+        const { changes, frames } = await page.evaluate(() => ({
+            changes: globalThis.dxcOverlayChanges,
+            frames: (globalThis.composeRustHostFrames || 0) - globalThis.dxcHostFramesAtStart,
+        }));
+        console.log(`        ${frames} Host frames, ${changes.length} changes to the accessibility overlay`);
+        if (frames <= 0) problems.push('the screen did not animate, so there was nothing to judge');
+        if (changes.length > 0) problems.push(`the overlay changed ${changes.length} times: ${changes.slice(0, 5).join('; ')}`);
+    } catch (error) {
+        problems.push(`navigation: ${error.message}`);
+    }
+    await context.close();
+    if (problems.length === 0) {
+        console.log(`ok    ${label}`);
+        return [];
+    }
+    console.log(`FAIL  ${label}`);
+    for (const problem of problems) console.log(`        ${problem.split('\n').slice(0, 12).join('\n        ')}`);
+    return [label];
+}
+
+const accessibilitySample = process.env.ACCESSIBILITY_SAMPLE;
+if (accessibilitySample) {
+    const failures = await nfr9_accessibility_web_animation_sends_nothing(accessibilitySample);
+    await browser.close();
+    server.close();
+    process.exit(failures.length > 0 ? 1 : 0);
+}
+
 const frameClockSample = process.env.FRAME_CLOCK_SAMPLE;
 if (frameClockSample) {
     const logPath = process.env.FRAME_CLOCK_LOG;

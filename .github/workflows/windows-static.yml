@@ -469,3 +469,36 @@ jobs:
           path: ${{ runner.temp }}/frame-phases/
           if-no-files-found: ignore
           retention-days: 14
+
+      - name: Accessibility sends a reader only what changed
+        # The consumer's accessibility screens with the renderer reporting what its
+        # accessibility described and sent: an animation that changes no semantics sends
+        # nothing, one changing line of a thousand sends that line, no reader means nothing is
+        # described, and a real UI Automation client's questions arrive on the scene's thread.
+        # Last of the job, so a failure here leaves every check above with its result.
+        env:
+          DXC_D3D12_WARP: '1'
+        run: |
+          set -euo pipefail
+          out="$(cygpath -u "$RUNNER_TEMP")/accessibility"
+          app=target/windows-consumer-check/release/release/consumer.exe
+          status=0
+          echo "### Windows Kotlin/Native accessibility updates" >> "$GITHUB_STEP_SUMMARY"
+          for check in \
+            nfr9_accessibility_animation_without_semantics_change_sends_nothing \
+            nfr9_accessibility_one_node_change_updates_that_node_only \
+            nfr9_accessibility_no_reader_describes_nothing \
+            nfr9_accessibility_windows_reader_query_arrives_on_the_scene_thread; do
+            ./.github/scripts/accessibility-update-check.sh "$check" "$app" "$out" 2>&1 \
+              | tee -a "$GITHUB_STEP_SUMMARY" || status=1
+          done
+          exit "$status"
+
+      - name: Keep the accessibility logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: accessibility-windows-kn
+          path: ${{ runner.temp }}/accessibility/
+          if-no-files-found: ignore
+          retention-days: 14

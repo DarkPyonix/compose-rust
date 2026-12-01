@@ -1046,6 +1046,21 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      - name: An animation that changes no semantics leaves the page's accessibility alone
+        # owner-checks' Accessibility still screen: a box whose width changes on every frame
+        # while what it says never does. The page watches the accessibility overlay and the
+        # check fails on any change to it after the first second. Last of the job.
+        run: |
+          set -euo pipefail
+          if [[ ! -d pages/owner-checks ]]; then
+            echo "owner-checks was not built in this run, so the accessibility check has no page to open"
+            exit 0
+          fi
+          echo "### Web accessibility updates" >> "$GITHUB_STEP_SUMMARY"
+          PLAYWRIGHT_DIR="$RUNNER_TEMP/playwright" ACCESSIBILITY_SAMPLE=owner-checks \
+            node .github/scripts/check-sample-pages.mjs pages owner-checks 2>&1 \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
   release:
     name: Attach the samples to the GitHub release
     needs: [build, android, ios, web]

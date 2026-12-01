@@ -519,6 +519,29 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      - name: An animation that changes no semantics sends VoiceOver nothing
+        # The smoke host on its accessibility screen, a box whose width changes on every frame
+        # while what it says never does, with the renderer reporting what Compose's bridge
+        # sent. Last of the job, so a failure here leaves every step above with its result.
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/accessibility/nfr9_accessibility_ios_animation_sends_nothing.log"
+          mkdir -p "$(dirname "$log")"
+          ./renderer/desktop/scripts/ios-smoke-test.sh --accessibility-still "$log" > /dev/null
+          echo "### iOS accessibility updates" >> "$GITHUB_STEP_SUMMARY"
+          ./.github/scripts/accessibility-update-check.sh nfr9_accessibility_ios_animation_sends_nothing \
+            --log "$log" 2>&1 \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the accessibility log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: accessibility-ios
+          path: ${{ runner.temp }}/accessibility/
+          if-no-files-found: ignore
+          retention-days: 7
+
   # Everything below runs only for a version tag, and only after every platform above has
   # built and smoke tested. A crates.io version can be yanked but never replaced, and the
   # crate's build script points at the release artifact for its own version, so publishing

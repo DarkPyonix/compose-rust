@@ -78,6 +78,7 @@ jobs:
             mkdir -p "$RUNNER_TEMP/android-checks"; ./.github/scripts/android-frame-clock.sh nfr9_one_frame_clock_per_window_android_host_frames_equal_choreographer_ticks "$PACKAGE" "$RUNNER_TEMP/android-checks" > "$RUNNER_TEMP/android-checks/frame-clock.txt" 2>&1; s=$?; cat "$RUNNER_TEMP/android-checks/frame-clock.txt" | tee -a "$GITHUB_STEP_SUMMARY"; exit $s
             adb install -r "$RUNNER_TEMP/apk-frame-phases/owner-checks-android-x86_64.apk"
             ./.github/scripts/android-frame-clock.sh nfr9_frame_phases_android_records_every_tick "$PACKAGE" "$RUNNER_TEMP/android-checks" > "$RUNNER_TEMP/android-checks/frame-phases.txt" 2>&1; s=$?; cat "$RUNNER_TEMP/android-checks/frame-phases.txt" | tee -a "$GITHUB_STEP_SUMMARY"; exit $s
+            adb logcat -c; adb shell am start -S -W --ez DXC_REPORT_ACCESSIBILITY true --ez DXC_ACCESSIBILITY_READER true --ez DXC_ACCESSIBILITY_STILL true -n "$(adb shell cmd package resolve-activity --brief "$PACKAGE" | tr -d '\r' | tail -n 1)" > /dev/null; sleep 6; adb logcat -d -s compose-rust:I > "$RUNNER_TEMP/android-checks/accessibility.log"; ./.github/scripts/accessibility-update-check.sh nfr9_accessibility_android_animation_sends_nothing --log "$RUNNER_TEMP/android-checks/accessibility.log" > "$RUNNER_TEMP/android-checks/accessibility.txt" 2>&1; s=$?; cat "$RUNNER_TEMP/android-checks/accessibility.txt" | tee -a "$GITHUB_STEP_SUMMARY"; exit $s
 
       - name: Keep the check logs
         if: always()

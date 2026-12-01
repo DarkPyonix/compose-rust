@@ -2,6 +2,27 @@
 
 package dev.darkpyonix.composerust.test
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import dev.darkpyonix.composerust.protocol.HostEvent
 import dev.darkpyonix.composerust.protocol.Mutation
 import dev.darkpyonix.composerust.protocol.PropertyKind
@@ -17,16 +38,22 @@ import dev.darkpyonix.composerust.ui.platform.PlatformWindowConfig
 import dev.darkpyonix.composerust.ui.platform.PlatformWindowListener
 import dev.darkpyonix.composerust.ui.platform.ScreenBounds
 import dev.darkpyonix.composerust.ui.platform.startSingleWindowTurns
+import kotlinx.cinterop.useContents
+import org.thisisthepy.compose.window.AccessibleElement
 import org.thisisthepy.compose.window.MacosAx
+import org.thisisthepy.compose.window.macos.AxElement
 import org.thisisthepy.compose.window.macos.MacosWindow
 import org.thisisthepy.compose.window.macos.accessibilitySnapshot
+import platform.AppKit.NSAccessibilityProtocol
 import platform.AppKit.NSApplication
 import platform.AppKit.NSWorkspace
 import platform.Foundation.NSDate
 import platform.Foundation.NSDefaultRunLoopMode
 import platform.Foundation.NSRunLoop
+import platform.Foundation.NSThread
 import platform.Foundation.dateWithTimeIntervalSinceNow
 import platform.Foundation.runMode
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -72,16 +99,55 @@ private fun turnLoopUntil(turns: Int = 60, until: () -> Boolean) {
 private fun readerSees(label: String): Boolean =
     accessibilitySnapshot().nodes.any { it.role == MacosAx.BUTTON && it.label == label && it.width > 0.0 }
 
+/** Every element under [root], asked the way a reader asks: each one for its children. */
+private fun readerElements(root: Any?, into: MutableList<AxElement> = ArrayList()): List<AxElement> {
+    if (root is AxElement) into += root
+    for (child in (root as? NSAccessibilityProtocol)?.accessibilityChildren().orEmpty()) readerElements(child, into)
+    return into
+}
+
+/** The reader's elements of [window] by label, with what each was last told. */
+private fun readerByLabel(window: MacosWindow): Map<String, Pair<AxElement, AccessibleElement>> =
+    readerElements(window.window.contentView).associate { it.element.label to (it to it.element) }
+
+/** Opens a single window on [content], with its turns running, and closes it after [body]. */
+private fun singleWindow(name: String, content: @Composable () -> Unit, body: (MacosWindow) -> Unit) {
+    NSApplication.sharedApplication()
+    val window = MacosWindow(name = name, width = 420, height = 300)
+    @Suppress("DEPRECATION")
+    window.setContent(content)
+    val turns = startSingleWindowTurns(window)
+    try {
+        body(window)
+    } finally {
+        turns.invalidate()
+        window.host?.close()
+        window.window.close()
+        turnLoop(0.05)
+    }
+}
+
 /**
  * A window turns reader listening on only when a reader asks for its tree (or VoiceOver is
- * on), and describes the tree at most once a frame: the scene's own turn does it, and
- * nothing describes again after a draw.
+ * on), describes the tree at most once a frame, sends a reader only what changed, and answers
+ * its questions on the scene's thread with where things are drawn now.
  */
 class MacosAccessibilityUpdateTest {
     private val voiceOver: Boolean get() = NSWorkspace.sharedWorkspace.voiceOverEnabled
 
     @Test
-    fun nfr9_accessibility_startup_does_not_latch_reader_listening_single_window() {
+    fun nfr9_accessibility_startup_does_not_latch_reader_listening() {
+        startupLeavesListeningOffInTheSingleWindow()
+        startupLeavesListeningOffInAWindowOfSeveral()
+    }
+
+    @Test
+    fun nfr9_accessibility_describes_at_most_once_per_frame() {
+        singleWindowHangsNoDescribeOnTheDrawnFrame()
+        windowOfSeveralHangsNoDescribeOnTheDrawnFrame()
+    }
+
+    private fun startupLeavesListeningOffInTheSingleWindow() {
         NSApplication.sharedApplication()
         val host = ComposeRustHost(OneLabelHost("single latch"))
         host.start(FrameRequestSource())
@@ -109,8 +175,7 @@ class MacosAccessibilityUpdateTest {
         }
     }
 
-    @Test
-    fun nfr9_accessibility_startup_does_not_latch_reader_listening_multi_window() {
+    private fun startupLeavesListeningOffInAWindowOfSeveral() {
         NSApplication.sharedApplication()
         val host = ComposeRustHost(OneLabelHost("multi latch"))
         host.start(FrameRequestSource())
@@ -131,8 +196,7 @@ class MacosAccessibilityUpdateTest {
         }
     }
 
-    @Test
-    fun nfr9_accessibility_describes_at_most_once_per_frame_single_window() {
+    private fun singleWindowHangsNoDescribeOnTheDrawnFrame() {
         NSApplication.sharedApplication()
         val host = ComposeRustHost(OneLabelHost("single once"))
         host.start(FrameRequestSource())
@@ -154,8 +218,7 @@ class MacosAccessibilityUpdateTest {
         }
     }
 
-    @Test
-    fun nfr9_accessibility_describes_at_most_once_per_frame_multi_window() {
+    private fun windowOfSeveralHangsNoDescribeOnTheDrawnFrame() {
         NSApplication.sharedApplication()
         val host = ComposeRustHost(OneLabelHost("multi once"))
         host.start(FrameRequestSource())
@@ -175,6 +238,159 @@ class MacosAccessibilityUpdateTest {
         } finally {
             opened.close()
             turnLoop(0.05)
+        }
+    }
+
+    /**
+     * A box that slides without end and says the same thing throughout. Once the reader has
+     * the tree, nothing it holds is replaced: no element is made again and none is told
+     * anything new, however many frames are drawn.
+     */
+    @Test
+    fun nfr9_accessibility_animation_without_semantics_change_sends_nothing() {
+        singleWindow("still animation", {
+            val shift by rememberInfiniteTransition().animateFloat(
+                initialValue = 0f,
+                targetValue = 120f,
+                animationSpec = infiniteRepeatable(tween(400), RepeatMode.Reverse),
+            )
+            Column {
+                Box(Modifier.graphicsLayer { translationX = shift }.semantics { contentDescription = "sliding" }) {
+                    BasicText("still")
+                }
+            }
+        }) { window ->
+            turnLoopUntil { "sliding" in readerByLabel(window) }
+            val before = readerByLabel(window)
+            assertTrue("sliding" in before, "the reader finds the sliding box, found: ${before.keys}")
+            turnLoop(0.6)
+            val after = readerByLabel(window)
+            for ((label, held) in before) {
+                val now = assertNotNull(after[label], "$label left the reader's tree while nothing about it changed")
+                assertSame(held.first, now.first, "$label was made again while nothing about it changed")
+                assertSame(held.second, now.second, "$label was sent again while nothing about it changed (it only moved)")
+            }
+        }
+    }
+
+    /**
+     * A thousand lines, one of which changes its text. The reader is sent that one: the other
+     * 999 keep the same element and are told nothing.
+     */
+    @Test
+    fun nfr9_accessibility_one_node_change_updates_that_node_only() {
+        val first = mutableStateOf("changing 0")
+        singleWindow("one change", {
+            Column {
+                BasicText(first.value)
+                for (row in 1 until 1000) BasicText("line $row")
+            }
+        }) { window ->
+            turnLoopUntil { readerByLabel(window).size >= 1000 }
+            val before = readerByLabel(window)
+            assertTrue(before.size >= 1000, "the reader has all thousand lines, found ${before.size}")
+            first.value = "changing 1"
+            turnLoopUntil { "changing 1" in readerByLabel(window) }
+            val after = readerByLabel(window)
+            assertTrue("changing 1" in after, "the changed line reaches the reader")
+            var resent = 0
+            for (row in 1 until 1000) {
+                val label = "line $row"
+                val held = assertNotNull(before[label])
+                val now = assertNotNull(after[label], "$label left the reader's tree")
+                assertSame(held.first, now.first, "$label was made again")
+                if (held.second !== now.second) resent++
+            }
+            assertEquals(0, resent, "$resent of the 999 unchanged lines were sent again")
+        }
+    }
+
+    /**
+     * Nobody reads the window while its screen fills and changes. The first question a reader
+     * asks is answered with every element there is.
+     */
+    @Test
+    fun nfr9_accessibility_first_reader_query_sees_the_whole_tree() {
+        val first = mutableStateOf("changing 0")
+        singleWindow("first query", {
+            Column {
+                BasicText(first.value)
+                for (row in 1 until 300) BasicText("line $row")
+            }
+        }) { window ->
+            var drawn = 0
+            window.onFrameDrawn = { _, _ -> drawn++ }
+            turnLoopUntil { drawn > 0 }
+            for (step in 1..5) {
+                first.value = "changing $step"
+                turnLoop(0.05)
+            }
+            if (!voiceOver) assertTrue(!window.accessibilityActive, "nothing has asked yet, so nothing listens")
+            val labels = accessibilitySnapshot().nodes.map { it.label }.toSet()
+            assertTrue("changing 5" in labels, "the first query has the line as it is now")
+            val missing = (1 until 300).count { "line $it" !in labels }
+            assertEquals(0, missing, "the first query is missing $missing of 299 lines")
+        }
+    }
+
+    /**
+     * A reader's request reaches the scene on the scene's own thread, the main thread here,
+     * which is what lets a bound be read from the node when it is asked for.
+     */
+    @Test
+    fun nfr9_accessibility_macos_reader_query_arrives_on_the_scene_thread() {
+        var sceneOnMain: Boolean? = null
+        var pressOnMain: Boolean? = null
+        singleWindow("reader thread", {
+            SideEffect { sceneOnMain = NSThread.isMainThread }
+            Box(
+                Modifier.width(120.dp).height(40.dp)
+                    .semantics { contentDescription = "ask me" }
+                    .clickable { pressOnMain = NSThread.isMainThread },
+            )
+        }) { window ->
+            turnLoopUntil { readerByLabel(window).containsKey("ask me") }
+            val element = assertNotNull(readerByLabel(window)["ask me"], "the reader finds the control").first
+            assertTrue(element.accessibilityPerformPress(), "the press is taken")
+            turnLoopUntil { pressOnMain != null }
+            assertEquals(true, sceneOnMain, "the scene composes on the main thread")
+            assertEquals(sceneOnMain, pressOnMain, "the reader's press runs on the scene's thread")
+        }
+    }
+
+    /**
+     * A box whose width changes on every frame. Asked where it is at any moment, the reader is
+     * told the width it was drawn with in that frame.
+     */
+    @Test
+    fun nfr9_accessibility_bounds_are_read_when_asked_during_a_resize_animation() {
+        var drawnWidth = -1
+        singleWindow("resize animation", {
+            val width by rememberInfiniteTransition().animateFloat(
+                initialValue = 80f,
+                targetValue = 320f,
+                animationSpec = infiniteRepeatable(tween(500), RepeatMode.Reverse),
+            )
+            Box(
+                Modifier.width(width.dp).height(40.dp)
+                    .semantics { contentDescription = "growing" }
+                    .onGloballyPositioned { drawnWidth = it.size.width },
+            )
+        }) { window ->
+            val scale = window.window.backingScaleFactor
+            turnLoopUntil { readerByLabel(window).containsKey("growing") }
+            val widths = HashSet<Int>()
+            repeat(20) {
+                turnLoop(0.03)
+                val element = assertNotNull(readerByLabel(window)["growing"], "the reader finds the box").first
+                val asked = element.accessibilityFrame().useContents { size.width } * scale
+                widths += drawnWidth
+                assertTrue(
+                    abs(asked - drawnWidth) <= 1.5,
+                    "the reader was told a width of $asked px where the frame drew $drawnWidth px",
+                )
+            }
+            assertTrue(widths.size > 3, "the box should have been drawn at several widths, saw $widths")
         }
     }
 }
