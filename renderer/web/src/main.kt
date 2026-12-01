@@ -127,7 +127,7 @@ fun main() {
                     LaunchedEffect(host) {
                         serveFrameRequests(
                             FrameRequests.global.counter,
-                            awaitFrame = { onFrame -> withFrameNanos(onFrame) },
+                            awaitFrame = { onFrame -> withFrameNanos { onFrame(it) } },
                             serve = host::renderFrame,
                             alreadyServed = FrameRequests.global.counter.value,
                         )

@@ -156,7 +156,7 @@ internal fun SingleWindowHostContent(
     LaunchedEffect(session.host, frames, manager) {
         serveFrameRequests(
             requests = frames.counter,
-            awaitFrame = { onFrame -> withFrameNanos(onFrame) },
+            awaitFrame = { onFrame -> withFrameNanos { onFrame(it) } },
             serve = { frameTimeNanos ->
                 session.host.renderFrame(frameTimeNanos)
                 manager?.flushFrame()
