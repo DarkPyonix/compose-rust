@@ -38,7 +38,6 @@ class DevShellFrameClockTest {
         override fun init(onMutation: (Mutation) -> Unit) {
             onMutation(Mutation.Create(LABEL, WidgetKind.Text))
             onMutation(Mutation.SetProp(LABEL, PropertyKind.Text, PropertyValue.Text("frame 0")))
-            frames.request()
         }
 
         override fun dispatchEvent(event: HostEvent, onMutation: (Mutation) -> Unit): Long = 0
@@ -70,8 +69,13 @@ class DevShellFrameClockTest {
                 while (true) withFrameNanos { composeFrames++ }
             }
         }
-        // The first frames bring the tree up; what is measured starts after them.
+        // The first frames bring the tree up; what is measured starts after them. A request
+        // made while the Host starts counts as already served (the first batch carries it), so
+        // the animation is started here, as a worker would, and keeps itself going from then on.
         repeat(WARM_UP_FRAMES) { mainClock.advanceTimeByFrame() }
+        frames.request()
+        repeat(WARM_UP_FRAMES) { mainClock.advanceTimeByFrame() }
+        check(host.renderFrames > 0) { "the Host was never called after a frame request" }
         val hostBefore = host.renderFrames
         val composeBefore = composeFrames
         repeat(MEASURED_FRAMES) { mainClock.advanceTimeByFrame() }
