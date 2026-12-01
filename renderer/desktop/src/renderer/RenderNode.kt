@@ -23,6 +23,7 @@ import dev.darkpyonix.composerust.foundation.HostScroll
 import dev.darkpyonix.composerust.foundation.LocalAppBackdrop
 import dev.darkpyonix.composerust.foundation.LocalFloatingBarReserve
 import androidx.compose.foundation.layout.padding
+import dev.darkpyonix.composerust.foundation.BackdropSource
 import dev.darkpyonix.composerust.foundation.recordsBackdrop
 import dev.darkpyonix.composerust.foundation.rememberBackdropSource
 import dev.darkpyonix.composerust.foundation.hostCursor
@@ -83,6 +84,7 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LayoutIdParentData
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasurePolicy
@@ -601,11 +603,12 @@ fun RenderNode(
                 val sizedModifier = if (node.usesIntrinsicCrossAxis(table)) {
                     if (horizontal) laidOut.height(IntrinsicSize.Min) else laidOut.width(IntrinsicSize.Min)
                 } else laidOut
-                val weights = node.children.map { table.node(it)?.modifiers?.weightOf() }
-                val intrinsicSafe = node.children.map { child -> !table.hasUnboundedScrollingDescendant(child, horizontal) }
-                if (weights.any { it != null }) {
+                // Whether any child is weighted is counted on this node by the table, so the
+                // choice reads no child's state. Each child's weight, and whether asking it
+                // its intrinsic size is safe, are read while measuring.
+                if (node.childKinds.anyWeighted) {
                     WeightedStack(
-                        node, table, dispatcher, sizedModifier, horizontal, weights, intrinsicSafe,
+                        node, table, dispatcher, sizedModifier, horizontal,
                         node.horizontalArrangement(theme), node.verticalArrangement(theme),
                         node.horizontalAlignment(), node.verticalAlignment(), glass,
                     )
@@ -1168,9 +1171,7 @@ private fun Node.usesIntrinsicCrossAxis(table: NodeTable): Boolean {
                     it is ProtocolModifier.RequiredSize ||
                     it is ProtocolModifier.FillMaxHeight
             }
-            !boundedHeight && children.any { childId ->
-                table.node(childId)?.modifiers?.any { it is ProtocolModifier.FillMaxHeight } == true
-            }
+            !boundedHeight && childKinds.anyFillHeight
         }
         WidgetKind.Column -> {
             val boundedWidth = weightedAxis == StackingAxis.Horizontal || modifiers.any {
@@ -1179,9 +1180,7 @@ private fun Node.usesIntrinsicCrossAxis(table: NodeTable): Boolean {
                     it is ProtocolModifier.RequiredSize ||
                     it is ProtocolModifier.FillMaxWidth
             }
-            !boundedWidth && children.any { childId ->
-                table.node(childId)?.modifiers?.any { it is ProtocolModifier.FillMaxWidth } == true
-            }
+            !boundedWidth && childKinds.anyFillWidth
         }
         else -> false
     }
@@ -1376,21 +1375,19 @@ private fun WeightedStack(
     dispatcher: EventDispatcher,
     modifier: Modifier,
     horizontal: Boolean,
-    weights: List<ChildWeight?>,
-    intrinsicSafe: List<Boolean>,
     horizontalArrangement: Arrangement.Horizontal,
     verticalArrangement: Arrangement.Vertical,
     horizontalAlignment: Alignment.Horizontal,
     verticalAlignment: Alignment.Vertical,
     glass: Boolean,
 ) {
-    val policy = remember(horizontal, weights, intrinsicSafe, horizontalArrangement, verticalArrangement, horizontalAlignment, verticalAlignment) {
-        WeightedStackPolicy(horizontal, weights, intrinsicSafe, horizontalArrangement, verticalArrangement, horizontalAlignment, verticalAlignment)
+    val policy = remember(table, horizontal, horizontalArrangement, verticalArrangement, horizontalAlignment, verticalAlignment) {
+        WeightedStackPolicy(table, horizontal, horizontalArrangement, verticalArrangement, horizontalAlignment, verticalAlignment)
     }
     Layout(
         content = {
             OnGlass(glass) {
-                node.children.forEach { childId -> key(childId) { RenderNode(childId, table, dispatcher) } }
+                node.children.forEach { childId -> key(childId) { StackChild(childId, table, dispatcher) } }
             }
         },
         modifier = modifier,
@@ -1398,20 +1395,43 @@ private fun WeightedStack(
     )
 }
 
+/** A child of a weighted stack, tagged with its node so the stack's measuring can read it. */
+@Composable
+private fun StackChild(childId: Int, table: NodeTable, dispatcher: EventDispatcher) {
+    val child = table.node(childId)
+    val tagged = remember(child) { child?.let { Modifier.layoutId(it) } ?: Modifier }
+    RenderNode(childId, table, dispatcher, tagged)
+}
+
+/**
+ * Lays out a weighted stack. Each child's weight, and whether it may be asked its intrinsic
+ * size, are read from the child's node while measuring, so a change to either measures the
+ * stack again and composes nothing.
+ */
 private class WeightedStackPolicy(
+    private val table: NodeTable,
     private val horizontal: Boolean,
-    private val weights: List<ChildWeight?>,
-    private val intrinsicSafe: List<Boolean>,
     private val horizontalArrangement: Arrangement.Horizontal,
     private val verticalArrangement: Arrangement.Vertical,
     private val horizontalAlignment: Alignment.Horizontal,
     private val verticalAlignment: Alignment.Vertical,
 ) : MeasurePolicy {
+    private var weights: List<ChildWeight?> = emptyList()
+    private var intrinsicSafe: List<Boolean> = emptyList()
+
+    /** Reads what each of [children] asks of the stack, in their order. */
+    private fun read(children: List<IntrinsicMeasurable>) {
+        val nodes = children.map { (it.parentData as? LayoutIdParentData)?.layoutId as? Node }
+        weights = nodes.map { it?.modifiers?.weightOf() }
+        intrinsicSafe = nodes.map { it == null || !table.hasUnboundedScrollingDescendant(it.id, horizontal) }
+    }
+
     private fun spacing(scope: androidx.compose.ui.unit.Density): Int = with(scope) {
         (if (horizontal) horizontalArrangement.spacing else verticalArrangement.spacing).roundToPx()
     }
 
     override fun MeasureScope.measure(measurables: List<Measurable>, constraints: Constraints): MeasureResult {
+        read(measurables)
         val mainMax = if (horizontal) constraints.maxWidth else constraints.maxHeight
         val mainMin = if (horizontal) constraints.minWidth else constraints.minHeight
         val crossMax = if (horizontal) constraints.maxHeight else constraints.maxWidth
@@ -1469,6 +1489,7 @@ private class WeightedStackPolicy(
     }
 
     private fun IntrinsicMeasureScope.mainIntrinsic(children: List<IntrinsicMeasurable>, cross: Int, min: Boolean): Int {
+        read(children)
         val gap = spacing(this) * (children.size - 1).coerceAtLeast(0)
         val sizes = children.mapIndexed { index, child -> intrinsic(index) {
             if (horizontal) {
@@ -1484,6 +1505,7 @@ private class WeightedStackPolicy(
     }
 
     private fun IntrinsicMeasureScope.crossIntrinsic(children: List<IntrinsicMeasurable>, main: Int, min: Boolean): Int {
+        read(children)
         val total = weights.mapNotNull { it?.value }.sum()
         val remaining = if (main == Constraints.Infinity || total <= 0f) {
             Constraints.Infinity
@@ -1614,8 +1636,15 @@ private fun RowScope.WeightedChild(
 private fun BoxScope.Children(node: Node, table: NodeTable, dispatcher: EventDispatcher) {
     // A child that asked for a `Backdrop` blurs the children drawn before it, so those are
     // recorded for it. A box without such a child, or with it first, records nothing.
-    val lastBackdrop = node.children.indexOfLast { childId ->
-        table.node(childId)?.modifiers?.any { it is ProtocolModifier.Backdrop } == true
+    //
+    // Whether any child has one is counted on this box by the table, so a box without one
+    // reads no child's state to find out. Only a box with one looks for the last.
+    val lastBackdrop = if (node.childKinds.anyBackdrop) {
+        node.children.indexOfLast { childId ->
+            table.node(childId)?.modifiers?.any { it is ProtocolModifier.Backdrop } == true
+        }
+    } else {
+        -1
     }
     val behind = if (lastBackdrop > 0) rememberBackdropSource() else null
     node.children.forEachIndexed { index, childId ->
@@ -1623,21 +1652,36 @@ private fun BoxScope.Children(node: Node, table: NodeTable, dispatcher: EventDis
             if (table.node(childId)?.widget == WidgetKind.FloatingAction) {
                 FloatingActionArea(LocalDesignTheme.current) { RenderNode(childId, table, dispatcher) }
             } else {
-                val modifiers = table.node(childId)?.modifiers
-                val matchesParent = modifiers?.any { it is ProtocolModifier.MatchParentSize } == true
-                val placed = if (matchesParent) Modifier.matchParentSize() else Modifier
-                when {
-                    behind == null -> RenderNode(childId, table, dispatcher, placed)
-                    modifiers?.any { it is ProtocolModifier.Backdrop } == true ->
-                        CompositionLocalProvider(LocalAppBackdrop provides behind) {
-                            RenderNode(childId, table, dispatcher, placed)
-                        }
-                    index < lastBackdrop ->
-                        RenderNode(childId, table, dispatcher, placed.recordsBackdrop(behind, index))
-                    else -> RenderNode(childId, table, dispatcher, placed)
-                }
+                BoxChild(childId, table, dispatcher, behind, index < lastBackdrop, index)
             }
         }
+    }
+}
+
+/**
+ * One child of a box. Its own composable, so what it reads of the child's modifiers
+ * subscribes this scope alone and never the box.
+ */
+@Composable
+private fun BoxScope.BoxChild(
+    childId: Int,
+    table: NodeTable,
+    dispatcher: EventDispatcher,
+    behind: BackdropSource?,
+    beforeBackdrop: Boolean,
+    index: Int,
+) {
+    val modifiers = table.node(childId)?.modifiers
+    val matchesParent = modifiers?.any { it is ProtocolModifier.MatchParentSize } == true
+    val placed = if (matchesParent) Modifier.matchParentSize() else Modifier
+    when {
+        behind == null -> RenderNode(childId, table, dispatcher, placed)
+        modifiers?.any { it is ProtocolModifier.Backdrop } == true ->
+            CompositionLocalProvider(LocalAppBackdrop provides behind) {
+                RenderNode(childId, table, dispatcher, placed)
+            }
+        beforeBackdrop -> RenderNode(childId, table, dispatcher, placed.recordsBackdrop(behind, index))
+        else -> RenderNode(childId, table, dispatcher, placed)
     }
 }
 

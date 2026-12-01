@@ -118,6 +118,13 @@ class Node internal constructor(val id: Int, val widget: WidgetKind) {
     internal val modifiers = NodeModifiers()
     internal val children = mutableStateListOf<Int>()
     internal var parentId: Int = NodeTable.ROOT_ID
+
+    /**
+     * How many of this node's children carry each modifier a layout decides with, kept by
+     * the table as children come, go and change. A layout reads these, its own state, to
+     * choose how it lays its children out, so it never reads a child's state to choose.
+     */
+    internal val childKinds = ChildKinds()
     internal var hostText by mutableStateOf<HostText?>(null)
     internal var focusRequestRevision by mutableStateOf(0L)
 
@@ -251,6 +258,56 @@ class Node internal constructor(val id: Int, val widget: WidgetKind) {
 }
 
 /**
+ * Counts of a node's children by the modifiers its layout decides with: a weight, a
+ * maximum height or width, and a backdrop. Each is its own state and is written only when
+ * it changes.
+ */
+internal class ChildKinds {
+    private val weighted = mutableIntStateOf(0)
+    private val fillHeight = mutableIntStateOf(0)
+    private val fillWidth = mutableIntStateOf(0)
+    private val backdrop = mutableIntStateOf(0)
+
+    val anyWeighted: Boolean get() = weighted.intValue > 0
+    val anyFillHeight: Boolean get() = fillHeight.intValue > 0
+    val anyFillWidth: Boolean get() = fillWidth.intValue > 0
+    val anyBackdrop: Boolean get() = backdrop.intValue > 0
+
+    /** Adds ([sign] 1) or takes away ([sign] -1) one child of [flags]. */
+    fun count(flags: Int, sign: Int) {
+        if (flags == 0) return
+        if (flags and WEIGHTED != 0) weighted.intValue += sign
+        if (flags and FILL_HEIGHT != 0) fillHeight.intValue += sign
+        if (flags and FILL_WIDTH != 0) fillWidth.intValue += sign
+        if (flags and BACKDROP != 0) backdrop.intValue += sign
+    }
+
+    companion object {
+        const val WEIGHTED = 1
+        const val FILL_HEIGHT = 2
+        const val FILL_WIDTH = 4
+        const val BACKDROP = 8
+
+        /** What [node]'s slots count for in its parent, read without observing them. */
+        fun of(node: Node): Int {
+            var flags = 0
+            val slots = node.modifiers
+            for (index in 0 until slots.slotCount) {
+                flags = flags or when (val value = slots.peek(index)) {
+                    is ProtocolModifier.Weight -> if (value.value > 0f) WEIGHTED else 0
+                    is ProtocolModifier.WeightUnfilled -> if (value.value > 0f) WEIGHTED else 0
+                    is ProtocolModifier.FillMaxHeight -> FILL_HEIGHT
+                    is ProtocolModifier.FillMaxWidth -> FILL_WIDTH
+                    is ProtocolModifier.Backdrop -> BACKDROP
+                    else -> 0
+                }
+            }
+            return flags
+        }
+    }
+}
+
+/**
  * A node's properties, each kind its own snapshot state.
  *
  * A reader observes the one kind it reads, so a `SetProp` invalidates the places that read
@@ -348,6 +405,14 @@ class NodeProps internal constructor() {
 class NodeModifiers internal constructor() : AbstractList<ProtocolModifier>() {
     private class Slot(value: ProtocolModifier) {
         var current: ProtocolModifier = value
+
+        /**
+         * Whether a 3D transform in this slot has changed value since it was set. A still
+         * one is drawn through the fewest layers; the first change builds the chain once
+         * more with layers that read the matrix while drawing, and every change after that
+         * writes only the value.
+         */
+        var changing = false
         val shape: MutableState<ProtocolModifier> = mutableStateOf(value, neverEqualPolicy())
         val value: MutableState<ProtocolModifier> = mutableStateOf(value, neverEqualPolicy())
     }
@@ -370,8 +435,14 @@ class NodeModifiers internal constructor() : AbstractList<ProtocolModifier>() {
      */
     val revision: Int get() = shapeRevision.intValue
 
+    /** How many slots there are, observing nothing: for the table's own bookkeeping. */
+    internal val slotCount: Int get() = slots.size
+
     /** What slot [index] holds, observing nothing: for comparing. */
     fun peek(index: Int): ProtocolModifier = slots[index].current
+
+    /** Whether the 3D transform in slot [index] has changed value since it was set. */
+    fun isChanging(index: Int): Boolean = slots[index].changing
 
     /** What slot [index] holds, observing every change of it. */
     fun live(index: Int): ProtocolModifier = slots[index].value.value
@@ -402,7 +473,11 @@ class NodeModifiers internal constructor() : AbstractList<ProtocolModifier>() {
         if (old == value) return null
         slot.current = value
         slot.value.value = value
-        if (!sameShape(old, value)) {
+        val moving3D = old is ProtocolModifier.Transform3D && value is ProtocolModifier.Transform3D &&
+            old.originX == value.originX && old.originY == value.originY && old.backfaceHidden == value.backfaceHidden
+        val same = if (moving3D) slot.changing else sameShape(old, value)
+        slot.changing = moving3D
+        if (!same) {
             slot.shape.value = value
             shapeRevision.intValue++
         }
@@ -433,6 +508,116 @@ class NodeModifiers internal constructor() : AbstractList<ProtocolModifier>() {
 
         /** A size the layout takes as given: a finite number of zero or more. */
         private fun definite(value: Float): Boolean = value >= 0f && value.isFinite()
+    }
+}
+
+/**
+ * The table's nodes by id: an open-addressed map of int keys, so a lookup boxes nothing and
+ * allocates nothing on the apply path. It is not a snapshot state. What a composition must
+ * see change, a node created or removed, is said through [membership].
+ */
+internal class NodeMap {
+    private var keys = IntArray(64)
+    private var values = arrayOfNulls<Node>(64)
+    private var used = BooleanArray(64)
+    private var tombstones = BooleanArray(64)
+    private var count = 0
+    private var filled = 0
+    private val revision = mutableIntStateOf(0)
+
+    val size: Int get() = count
+
+    /** Read to observe nodes being created and removed. */
+    val membership: Int get() = revision.intValue
+
+    private fun slotOf(key: Int): Int {
+        val mask = keys.size - 1
+        var index = (key * -0x61c88647) ushr 7 and mask
+        while (used[index] || tombstones[index]) {
+            if (used[index] && keys[index] == key) return index
+            index = (index + 1) and mask
+        }
+        return -1
+    }
+
+    operator fun get(key: Int): Node? {
+        val index = slotOf(key)
+        return if (index < 0) null else values[index]
+    }
+
+    fun containsKey(key: Int): Boolean = slotOf(key) >= 0
+
+    operator fun set(key: Int, node: Node) {
+        val found = slotOf(key)
+        if (found >= 0) {
+            values[found] = node
+            return
+        }
+        if ((filled + 1) * 4 >= keys.size * 3) grow()
+        val mask = keys.size - 1
+        var index = (key * -0x61c88647) ushr 7 and mask
+        while (used[index]) index = (index + 1) and mask
+        if (!tombstones[index]) filled++
+        tombstones[index] = false
+        used[index] = true
+        keys[index] = key
+        values[index] = node
+        count++
+        revision.intValue++
+    }
+
+    fun remove(key: Int): Node? {
+        val index = slotOf(key)
+        if (index < 0) return null
+        val node = values[index]
+        used[index] = false
+        tombstones[index] = true
+        values[index] = null
+        count--
+        revision.intValue++
+        return node
+    }
+
+    fun clear() {
+        keys.fill(0)
+        values.fill(null)
+        used.fill(false)
+        tombstones.fill(false)
+        count = 0
+        filled = 0
+        revision.intValue++
+    }
+
+    /** The ids of the nodes [take] accepts. */
+    fun ids(take: (Node) -> Boolean): List<Int> {
+        val found = ArrayList<Int>()
+        for (index in keys.indices) {
+            val node = values[index]
+            if (used[index] && node != null && take(node)) found += keys[index]
+        }
+        return found
+    }
+
+    private fun grow() {
+        val oldKeys = keys
+        val oldValues = values
+        val oldUsed = used
+        val capacity = if (count * 2 >= oldKeys.size) oldKeys.size * 2 else oldKeys.size
+        keys = IntArray(capacity)
+        values = arrayOfNulls(capacity)
+        used = BooleanArray(capacity)
+        tombstones = BooleanArray(capacity)
+        filled = 0
+        val mask = capacity - 1
+        for (old in oldKeys.indices) {
+            if (!oldUsed[old]) continue
+            var index = (oldKeys[old] * -0x61c88647) ushr 7 and mask
+            while (used[index]) index = (index + 1) and mask
+            used[index] = true
+            keys[index] = oldKeys[old]
+            values[index] = oldValues[old]
+            filled++
+        }
     }
 }
 
@@ -498,7 +683,7 @@ data class TableError(val code: Int, val message: String) {
  * [ComposeRustHost], so no intermediate tree state is ever drawn.
  */
 class NodeTable {
-    private val nodes = mutableStateMapOf<Int, Node>()
+    private val nodes = NodeMap()
 
     /** The code editors among them, so that what they report is collected without a walk of the tree. */
     private val codeNodes = LinkedHashMap<Int, Node>()
@@ -801,7 +986,15 @@ class NodeTable {
     /** Top-level nodes, in creation order until the Host parents them. */
     val roots: List<Int> get() = rootChildren
 
-    fun node(id: Int): Node? = nodes[id]
+    /**
+     * The node [id], or null. A lookup that finds nothing observes the table's membership,
+     * so a reader that waited for a node is told when it is created. One that finds it
+     * observes nothing here: what it reads of the node is the node's own state.
+     */
+    fun node(id: Int): Node? = nodes[id] ?: run {
+        nodes.membership
+        null
+    }
 
     /** Events code editors queued while a batch was applied; drained after it commits. */
     internal fun drainEvents(): List<HostEvent> {
@@ -835,7 +1028,7 @@ class NodeTable {
      */
     fun clear() {
         // The windows go with the nodes, and a dialog open on one of them ends with a cancel.
-        nodes.filterValues { it.widget == WidgetKind.Window }.keys.toList()
+        nodes.ids { it.widget == WidgetKind.Window }
             .forEach(fileDialogs::windowRemoved)
         animations.clear()
         scrolls.clear()
@@ -1674,7 +1867,15 @@ class NodeTable {
                     "${modifier.saturation}; both must be numbers of zero or more, so the node is painted with its tint",
             )
         }
+        val before = ChildKinds.of(node)
         val replaced = node.modifiers.write(mutation.index, mutation.modifier) ?: return
+        val after = ChildKinds.of(node)
+        if (before != after) {
+            nodes[node.parentId]?.childKinds?.let { kinds ->
+                kinds.count(before, -1)
+                kinds.count(after, 1)
+            }
+        }
         // Counted rather than searched for. Whether any node in the tree is made of a
         // material decides whether the window is stood up in a form that can show what is
         // behind it, and that question is asked once per frame: walking the tree to answer
@@ -1752,7 +1953,10 @@ class NodeTable {
             index
         }
         siblings.add(position, nodeId)
-        nodes[nodeId]?.parentId = parentId
+        nodes[nodeId]?.let { child ->
+            child.parentId = parentId
+            nodes[parentId]?.childKinds?.count(ChildKinds.of(child), 1)
+        }
         // A node that hears back may have moved into or out of a window, or under an overlay.
         if (backNodes.isNotEmpty()) backRevision++
     }
@@ -1843,6 +2047,10 @@ class NodeTable {
 
     private fun detach(nodeId: Int) {
         val parent = nodes[nodeId]?.parentId ?: ROOT_ID
+        val child = nodes[nodeId]
+        if (child != null && parent != ROOT_ID && nodes[parent]?.children?.contains(nodeId) == true) {
+            nodes[parent]?.childKinds?.count(ChildKinds.of(child), -1)
+        }
         childrenOf(parent)?.remove(nodeId)
         rootChildren.remove(nodeId)
         nodes[nodeId]?.parentId = ROOT_ID

@@ -544,6 +544,10 @@ internal fun List<ProtocolModifier>.toComposeModifier(
             is ProtocolModifier.Transform3D -> {
                 val holder = if (!transform3DSeen) animated?.invoke() else null
                 transform3DSeen = true
+                // A matrix the Host has changed since it was set is read from its slot in the
+                // layer phase, the same way an animation's is, and solved again once per new
+                // value. One that has never changed keeps the fewest layers.
+                val changing = slots != null && slots.isChanging(index)
                 val base = floatArrayOf(value.m0, value.m1, value.m2, value.m3, value.m4, value.m5, value.m6, value.m7, value.m8, value.m9, value.m10, value.m11, value.m12, value.m13, value.m14, value.m15)
                 if (holder != null && holder.transform3DAnimated.value) {
                     // An animation plays on this matrix: the layers read what it shows in
@@ -552,11 +556,33 @@ internal fun List<ProtocolModifier>.toComposeModifier(
                     // origin and backface-visibility stay the modifier's.
                     val plan = Transform3DPlan()
                     var solvedVersion = Int.MIN_VALUE
+                    var solvedFor: ProtocolModifier? = null
                     chain.changingPerspectiveTransform(value.originX, value.originY) {
                         val version = holder.transform3DVersion.intValue
-                        if (version != solvedVersion) {
+                        val current = if (changing) slots!!.live(index) else value
+                        if (version != solvedVersion || current !== solvedFor) {
                             solvedVersion = version
-                            plan.solve(if (holder.transform3DShown) holder.matrix3D else base, value.backfaceHidden)
+                            solvedFor = current
+                            val matrix = if (holder.transform3DShown) {
+                                holder.matrix3D
+                            } else {
+                                (current as? ProtocolModifier.Transform3D)?.let { matrixOf(it, base) } ?: base
+                            }
+                            plan.solve(matrix, value.backfaceHidden)
+                        }
+                        plan
+                    }
+                } else if (changing) {
+                    val plan = Transform3DPlan()
+                    var solvedFor: ProtocolModifier? = null
+                    chain.changingPerspectiveTransform(value.originX, value.originY) {
+                        val current = slots!!.live(index)
+                        if (current !== solvedFor) {
+                            solvedFor = current
+                            plan.solve(
+                                (current as? ProtocolModifier.Transform3D)?.let { matrixOf(it, base) } ?: base,
+                                value.backfaceHidden,
+                            )
                         }
                         plan
                     }
@@ -588,6 +614,15 @@ internal fun List<ProtocolModifier>.toComposeModifier(
         if (index == pointerAfter && pointerEvents != null) next.then(pointerEvents) else next
     }
     return beforePadding(attachUnboundedWidthIfNeeded(folded))
+}
+
+/** The sixteen values of [value], written into [into]. */
+private fun matrixOf(value: ProtocolModifier.Transform3D, into: FloatArray): FloatArray {
+    into[0] = value.m0; into[1] = value.m1; into[2] = value.m2; into[3] = value.m3
+    into[4] = value.m4; into[5] = value.m5; into[6] = value.m6; into[7] = value.m7
+    into[8] = value.m8; into[9] = value.m9; into[10] = value.m10; into[11] = value.m11
+    into[12] = value.m12; into[13] = value.m13; into[14] = value.m14; into[15] = value.m15
+    return into
 }
 
 /**
