@@ -6214,6 +6214,7 @@ pr6 forwarder cost: 12.15 ns/call across the boundary, 0.44 ns/call in this modu
 - 벤치마크 하네스는 M0에서 함께 만들고, CI에서 회귀를 감시합니다. 기준 초과는 빌드 실패로 처리합니다.
 - 개발 빌드에서는 Host 처리가 1ms를 넘는 프레임을 경고로 남깁니다.
 - native-image의 GC pause도 프레임 드랍 요인으로 측정합니다. 기준을 넘으면 GC 설정(Serial/Epsilon, 힙 크기) 조정을 SPEC에 기록합니다.
+- 접근성은 프레임 예산 안에서 공짜여야 합니다. semantics가 바뀌지 않은 프레임에서 접근성에 드는 UI 스레드 시간은 순수 Compose와 같은 0이고, 트리를 걷지도 비교하지도 않습니다. 규칙과 수용 기준은 §7.3 (#1148, [leader, 2026-12-01]).
 
 ### 5.1.1 창마다 프레임 클록 하나 (NFR-9, `Agreed`)
 
@@ -7091,7 +7092,7 @@ Objective-C 쪽은 Java의 역할(role)을 **클래스 이름 문자열**로 바
 2026-10-03부터 배포되는 데스크톱 렌더러는 AWT 없는 Kotlin/Native 정적 라이브러리입니다(NFR-14). 각 플랫폼 창은 Compose semantics 트리를 플랫폼 접근성 트리로 내보내고, 화면 판독기와 자동화 도구가 요청하는 동작을 Compose semantics 동작과 Host 사건으로 연결해야 합니다.
 
 - **macOS (`NSAccessibility`, #418)**:
-  - 단일 창(`runRenderer`)과 다중 창(`MacosWindowBackend`) 모두 런루프 턴(`pumpHost`)을 돌아 포인터·키보드·접근성 사건을 Compose 장면으로 전달하고, 매 프레임 뒤에 `NSAccessibility` 트리(`AppKitAccessibilityTree`, `backdrop.accessibilityChildren`)를 갱신합니다.
+  - 단일 창(`runRenderer`)과 다중 창(`MacosWindowBackend`) 모두 런루프 턴(`pumpHost`)을 돌아 포인터·키보드·접근성 사건을 Compose 장면으로 전달하고, semantics가 바뀔 때마다 `NSAccessibility` 트리(`AppKitAccessibilityTree`, `backdrop.accessibilityChildren`)의 바뀐 요소를 갱신합니다(§7.3, [leader, 2026-12-01]: 기술적 정정이며 판독기는 여전히 모든 변경을 봅니다).
   - `Button`과 클릭 가능한 컨테이너(`Row`, `Column`, `Box`, `Surface`, `Card`에 `OnClick`이 붙은 노드, FR-46)가 모두 `AXButton` 역할과 자식 텍스트를 합친 라벨로 노출됩니다.
   - 외부 프로세스(`System Events` / `AXUIElement`)나 프로세스 안 스냅샷(`accessibilitySnapshot`)이 창을 처음 질의할 때부터 트리가 채워져 있어야 하며, `AXPress`(`accessibilityPerformPress`), 값 설정(`setAccessibilityValue`), 포커스 이동(`setAccessibilityFocused`)을 호출하면 `HostEvent`가 전달되고 새 프레임과 갱신된 접근성 트리가 그려집니다.
   - 요소의 `AXPosition`/`AXFrame`은 그려진 자리와 같은 화면 좌표입니다. 창의 접근성 트리는 위가 원점인 장면 좌표를 창 내용의 화면 사각형 위쪽에서부터 재서 놓습니다(호스트 뷰가 뒤집힌 뷰든 아니든 같음). 주 디스플레이의 위나 아래에 있는 디스플레이의 창도, 1x와 2x에서도 같습니다(#937, 포크 #257, 핀 c7fc0146은 #1085). 시험: 포크 `extended/window/native/macos/test/AccessibilityFrameTest.kt`의 `a_control_at_the_top_of_the_content_ends_at_the_contents_top_edge`, `a_control_at_the_bottom_of_the_content_starts_at_the_contents_bottom_edge`, `a_window_on_a_display_above_or_below_the_primary_one_keeps_its_controls_in_place`, `the_button_in_the_issue_reads_where_it_is_drawn`, `an_unflipped_host_view_still_counts_the_scenes_y_down_from_the_top`, `the_windows_reader_frames_are_where_its_view_draws_them`. 두 번째 디스플레이와 VoiceOver 커서는 사람이 확인합니다(darkpyonix#141).
@@ -7109,6 +7110,38 @@ Objective-C 쪽은 Java의 역할(role)을 **클래스 이름 문자열**로 바
 - [ ] Windows UI Automation 컨트롤 패턴·상태·계층·동작 노출 및 Narrator 확인 (#419)
 
 VoiceOver 수동 절차는 `experiments/accessibility/README.md`에 있습니다. 오늘까지는 VoiceOver를 켜는 것만으로 프로세스가 죽어서 2단계를 넘어갈 수 없었고, 이제 끝까지 진행할 수 있습니다.
+
+### 7.3 접근성 갱신은 바뀐 것만 (NFR-8, NFR-9, `Agreed`)
+
+[leader, 2026-12-01]에 합의되었다(#1148).
+
+**측정된 문제.** 2026-12-01 macOS 릴리스 빌드 xctrace 프로필에서 접근성 트리를 매 프레임 처음부터 다시 만들었습니다. `ComposeWindow.describeForReaders` → `describeTree` → `describe(SemanticsNode)`가 프레임마다 UI 스레드 1.01ms를 썼고(120Hz 예산 8.33ms의 12%), 같은 화면의 순수 Compose는 0입니다. 그린 프레임마다 트리 전체를 다시 서술하고(`pushIfChanged(afterDrawing = true)`) 그 목록을 앞 목록과 통째로 비교하기 때문입니다. 비교가 같으면 OS에는 아무것도 가지 않지만 서술과 비교 비용은 매 프레임 남습니다. macOS Kotlin/Native에서는 렌더러가 시작할 때 `listenForReader()`로 "판독기가 듣는 중"을 영구히 켜고, 단일 창 경로가 한 프레임에 서술을 세 번까지 부릅니다.
+
+**규칙.**
+
+1. **변경의 출처는 Compose입니다.** 창은 `PlatformContext.SemanticsOwnerListener`의 신호(`onSemanticsOwnerAppended`, `onSemanticsOwnerRemoved`, `onSemanticsChange`, `onLayoutChange`)만 변경으로 봅니다. 변경 신호는 무효화된 semantics 노드 id를 알려 줍니다(포크 작업). "프레임을 그렸다"는 변경이 아닙니다. 신호가 없는 프레임에서는 트리를 걷지 않고, 서술하지 않고, 비교하지 않고, OS를 부르지 않습니다.
+2. **보내는 단위는 노드입니다.** OS에 가는 것은 신호가 알려 준 노드 가운데 semantics가 실제로 바뀐 노드, 새로 생긴 노드, 사라진 노드뿐입니다. 플랫폼 요소는 semantics 노드 id로 유지되고, 바뀌지 않은 노드의 플랫폼 요소는 같은 객체로 남으며 알림도 없습니다. 구조 알림(`NSAccessibilityLayoutChangedNotification`, UIA `StructureChanged`, AT-SPI `children-changed`)은 바뀐 부모에만 보냅니다.
+3. **자리는 물을 때 계산합니다.** 판독기가 요소의 사각형을 물으면(`accessibilityFrame`, UIA `get_BoundingRectangle`, AT-SPI `GetExtents`) 그 노드의 `boundsInWindow`로 계산합니다. 그래서 레이아웃만 바뀌는 애니메이션(폭 전환, 스크롤, 이동)은 OS에 아무것도 보내지 않고, 포커스된 요소가 움직였을 때만 위치 변경 알림 하나를 보냅니다. 이 규칙은 판독기의 질의가 장면과 같은 스레드에 도착한다는 것이 플랫폼마다 시험으로 증명된 곳에만 적용됩니다. **증명되지 않거나 다른 스레드로 오는 플랫폼에서는 바뀐 노드의 사각형을 변경과 함께 보냅니다(대체 경로).** 이때도 사각형이 바뀐 노드만 보내고, 레이아웃 신호가 없는 프레임에는 보내지 않습니다.
+4. **판독기가 없으면 아무것도 하지 않습니다.** 플랫폼이 보조 기술이 듣고 있다고 말하지 않는 동안(macOS `voiceOverEnabled` 또는 창이 질의를 받음, Windows `UiaClientsAreListening`, Linux `org.a11y.Status`) 리스너는 무효화된 노드 id만 상한 있는 집합에 모으고 서술하지 않습니다. 판독기의 첫 질의에서 전체를 한 번 서술합니다. 렌더러는 시작할 때 듣는 상태를 강제로 켜지 않습니다(`listenForReader()`를 시작 시 부르지 않음).
+5. **한 프레임에 서술은 많아야 한 번입니다.** 같은 프레임의 두 번째 호출은 상수 시간에 끝납니다. `onFrameDrawn`에 서술을 거는 일은 없습니다.
+6. **비용 상한.**
+   - 변경 신호가 없는 프레임: 접근성 경로의 비용은 상수(플래그 하나 읽기)이고 할당 0회입니다.
+   - 변경이 있는 프레임: 서술은 바뀐 노드 수에 비례합니다.
+   - 수치 상한은 측정에서 정합니다. #1148의 화면(dioxus-compose `experiments/nfr9-width-transition`, macOS 릴리스 빌드, Kotlin/Native)에서 판독기가 듣는 상태로 (가) semantics가 바뀌지 않는 폭 전환과 (나) 1000개 노드 중 하나의 라벨이 프레임마다 바뀌는 경우를 xctrace(Time Profiler)로 재고, 접근성 함수(`describeForReaders` 이하)의 프레임당 UI 스레드 시간 p99를 같은 화면의 순수 Compose 기준선과 함께 이 항목 아래에 기기, OS, 빌드 설정과 같이 적습니다. 원자료는 dioxus-compose `experiments/nfr9-width-transition/results/profile/`에 둡니다. 상한은 (나)의 측정값에 50% 여유를 더한 값이고, 그 값이 정해질 때 이 문장에 적습니다. 그 전까지 (가)의 기준은 측정 하한 안에서 0입니다.
+7. **소유.** Kotlin/Native 창(macOS, Windows, Linux)과 `AccessibilityCache`, `SceneSemantics`, `ComposeWindow.describeForReaders`, 플랫폼별 트리(`AppKitAccessibilityTree`, `AtspiWindow`, `win32_window.c`의 UIA 제공자), 노드 id를 알려 주는 변경 신호는 포크(`thisisthepy/compose-multiplatform-core-extended`, `extended`)에서 고칩니다. 이 저장소의 것은 GraalVM 경로(`renderer/desktop/src/AppKitAccessibility.kt`의 `NativeSemantics`와 `AppKitWindow.kt`, `Win32Window.kt`, `X11Window.kt`의 호출)와 Kotlin/Native 렌더러의 창 연결(`renderer/macos/src/MacosRenderer.kt`, `MacosWindowBackend.kt`, `renderer/windows/src/Win32Window.kt`, `renderer/linux/src/LinuxWindow.kt`)입니다. iOS, Android, Web은 Compose 기본 접근성 브리지를 쓰고, 같은 규칙을 지키는지 시험으로 확인합니다.
+
+### 수용 기준
+
+1. 판독기가 듣는 동안, semantics를 바꾸지 않는 연속 애니메이션(투명도, `graphicsLayer` 이동, 폭 전환)이 도는 창에서 첫 프레임 뒤 OS로 가는 접근성 갱신이 0건이고 트리 서술이 0회입니다. 시험: `nfr9_accessibility_animation_without_semantics_change_sends_nothing`(macOS, Windows, Linux 각각), 포크 `extended/window/scene/test/AccessibilityUpdateTest.kt`의 `an_animation_that_changes_no_semantics_describes_nothing_after_the_first_frame`.
+2. 노드 1000개 화면에서 노드 하나의 라벨이 바뀌면 OS로 가는 갱신은 그 노드 하나이고 나머지 999개의 플랫폼 요소는 같은 객체로 남습니다. 시험: `nfr9_accessibility_one_node_change_updates_that_node_only`(플랫폼마다), 포크 `a_changed_label_updates_that_element_only`.
+3. 변경 신호가 무효화된 노드 id를 알려 줍니다. 시험: 포크 `a_semantics_change_reports_the_invalidated_node_ids`.
+4. 노드 하나가 생기거나 사라지면 구조 알림은 그 부모에만 갑니다. 시험: `nfr9_accessibility_added_node_notifies_its_parent_only`.
+5. 판독기의 질의가 장면 스레드에 도착합니다. 플랫폼마다 시험 하나: `nfr9_accessibility_macos_reader_query_arrives_on_the_scene_thread`, `nfr9_accessibility_windows_reader_query_arrives_on_the_scene_thread`, `nfr9_accessibility_linux_reader_query_arrives_on_the_scene_thread`. 통과하지 않는 플랫폼은 규칙 3의 대체 경로를 쓰고, 그 플랫폼에서 `nfr9_accessibility_fallback_pushes_bounds_of_changed_nodes_only`가 통과합니다.
+6. 레이아웃만 바뀌는 애니메이션 중에 판독기가 묻는 사각형이 그 프레임에 그려진 자리와 같습니다(§7.2의 `AXFrame` 시험과 같은 기준). 시험: `nfr9_accessibility_bounds_are_read_when_asked_during_a_resize_animation`.
+7. 판독기가 듣지 않는 동안 서술이 0회이고, 판독기의 첫 질의에 전체 트리가 있습니다. 시험: `nfr9_accessibility_no_reader_describes_nothing`, `nfr9_accessibility_first_reader_query_sees_the_whole_tree`.
+8. **이 저장소 몫, 포크 핀과 무관하게 지금 고칩니다.** macOS Kotlin/Native 렌더러가 시작할 때 `listenForReader()`로 듣는 상태를 고정하지 않고(`MacosRenderer.kt`, `MacosWindowBackend.kt`), `onFrameDrawn`에 `describeForReaders`를 걸지 않아 그린 프레임 하나에 서술이 많아야 한 번입니다. 시험: `renderer/macos/test/`의 `nfr9_accessibility_startup_does_not_latch_reader_listening`, `nfr9_accessibility_describes_at_most_once_per_frame`(단일 창과 다중 창).
+9. 비용: 규칙 6의 방법으로 잰 (가)가 측정 하한 안에서 0이고, (나)가 측정값으로 정한 상한 안입니다. 수치를 이 항목에 적습니다. 시험: `nfr9_accessibility_cost_stays_inside_the_frame_budget`.
+10. iOS, Android, Web: 1과 2를 Compose 기본 브리지 위에서 확인합니다. 시험: `nfr9_accessibility_ios_animation_sends_nothing`, `nfr9_accessibility_android_animation_sends_nothing`, `nfr9_accessibility_web_animation_sends_nothing`. VoiceOver, TalkBack, 브라우저 판독기 확인은 **사람이 확인해야 합니다**.
 
 ## 8. 열린 질문 추적
 
