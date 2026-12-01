@@ -44,14 +44,16 @@ object AndroidFrameClockReport {
      * The boolean extras passed on as environment variables: the frame clock screen, and for
      * the accessibility check, the screen that animates without changing what it says
      * (`DXC_ACCESSIBILITY_STILL`), the report of what accessibility described and sent
-     * (`DXC_REPORT_ACCESSIBILITY`), and a reader counted as listening from the first frame
-     * (`DXC_ACCESSIBILITY_READER`).
+     * (`DXC_REPORT_ACCESSIBILITY`), a reader counted as listening from the first frame
+     * (`DXC_ACCESSIBILITY_READER`), and the control run whose screen changes its words once
+     * (`DXC_ACCESSIBILITY_CONTROL`).
      */
     private val PASSED_ON = arrayOf(
         ANIMATE_EXTRA,
         "DXC_ACCESSIBILITY_STILL",
         "DXC_REPORT_ACCESSIBILITY",
         "DXC_ACCESSIBILITY_READER",
+        "DXC_ACCESSIBILITY_CONTROL",
     )
 
     private var started = false
