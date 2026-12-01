@@ -92,8 +92,12 @@ jobs:
         run: |
           set -euo pipefail
           version=0.10.0
-          curl -fsSL "https://github.com/Jake-Shadle/xwin/releases/download/$version/xwin-$version-x86_64-unknown-linux-musl.tar.gz" |
-            tar -xz -C "$RUNNER_TEMP"
+          # Saved to a file first: a retry after a partial answer would feed tar a broken stream.
+          # GitHub's release downloads sometimes refuse a shared runner for a moment.
+          archive="$RUNNER_TEMP/xwin.tar.gz"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$archive" \
+            "https://github.com/Jake-Shadle/xwin/releases/download/$version/xwin-$version-x86_64-unknown-linux-musl.tar.gz"
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
           "$RUNNER_TEMP/xwin-$version-x86_64-unknown-linux-musl/xwin" --accept-license \
             splat --output "$HOME/.cache/cargo-xwin/xwin"
           ls "$HOME/.cache/cargo-xwin/xwin" "$HOME/.cache/cargo-xwin/xwin/sdk/include"

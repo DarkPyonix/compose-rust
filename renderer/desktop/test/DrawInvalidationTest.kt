@@ -106,6 +106,7 @@ class DrawInvalidationTest {
         var watchedDraws = 0
         repeat(frames) { frame ->
             observed.draws.clear()
+            observed.cacheBuilds.clear()
             step()
             watchedDraws += observed.draws[watched]
             judge(frame)
@@ -123,12 +124,32 @@ class DrawInvalidationTest {
         }
     }
 
+    /**
+     * Asserts that on [frame] no row other than [changed] drew anything of its own, that the
+     * changed row's nodes drew at most once, and that the list and its ancestors built no
+     * draw cache again. An ancestor's layer may be replayed when a child's size changes;
+     * what it costs is held by the draw-time bound, so its own drawing is not counted here.
+     */
+    private fun assertOnlyRowDrawn(frame: Int, changed: Int, rows: Int, what: String) {
+        val rowNodes = { id: Int -> id in row(0) until row(rows) || id in bar(0) until bar(rows) || id in text(0) until text(rows) }
+        val allowed = setOf(bar(changed), row(changed), text(changed))
+        val others = observed.draws.nonZero().filter { rowNodes(it) && it !in allowed }
+        assertEquals(emptyList(), others, "$what, frame $frame: these unchanged rows were drawn again")
+        for (id in allowed) {
+            assertTrue(observed.draws[id] <= 1, "$what, frame $frame: node $id was drawn ${observed.draws[id]} times")
+        }
+        for (id in listOf(LIST, ROOT)) {
+            assertEquals(0, observed.cacheBuilds[id], "$what, frame $frame: node $id built its draw cache again")
+        }
+    }
+
     private fun oneRowWidthChange(lazy: Boolean, what: String) = runComposeUiTest {
         observed.install()
         val changed = 150
         val scene = showScene(ScriptedConnection(listScene(300, lazy), barWidthFrames(changed)))
-        val allowed = setOf(bar(changed), row(changed), text(changed))
-        val drawn = judgeFrames(scene, bar(changed)) { frame -> assertOnlyDrawn(frame, allowed, what) }
+        val drawn = judgeFrames(scene, bar(changed)) { frame ->
+            assertOnlyRowDrawn(frame, changed, 300, what)
+        }
         assertTrue(drawn >= JUDGED_FRAMES / 2, "$what: the bar that grew was drawn $drawn times in $JUDGED_FRAMES frames")
     }
 
@@ -155,6 +176,9 @@ class DrawInvalidationTest {
                     (id in text(changed + 1) until text(300))
             }
             assertEquals(emptyList(), moved, "frame $frame: rows moved by the taller row above them were drawn again")
+            for (id in listOf(LIST, ROOT)) {
+                assertEquals(0, observed.cacheBuilds[id], "frame $frame: node $id built its draw cache again")
+            }
         }
     }
 

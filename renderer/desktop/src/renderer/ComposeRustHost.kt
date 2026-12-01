@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.snapshots.MutableSnapshot
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.snapshotFlow
@@ -221,11 +222,21 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
         // where the letter was found, inside a composition or a measure call, because the
         // Host answers each with a batch that registers the font. The text set in it is
         // composed again when it arrives.
-        table.assets.drainWanted { assetId ->
-            dispatch(HostEvent.AssetWanted(nodeId = 0, handlerId = 0, assetId = assetId))
-        }
-        applyTransaction { apply -> connection.renderFrame(frameTimeNanos, apply) }
+        table.assets.drainWanted(askForAsset)
+        frameTime = frameTimeNanos
+        applyTransaction(renderCall)
     }
+
+    /** Asks the Host for a font, made once so a frame that wants none allocates nothing. */
+    private val askForAsset: (Int) -> Unit = { assetId ->
+        dispatch(HostEvent.AssetWanted(nodeId = 0, handlerId = 0, assetId = assetId))
+    }
+
+    /** The time of the frame [renderCall] asks the Host for. */
+    private var frameTime = 0L
+
+    /** Asks the Host for a frame at [frameTime]; made once, so asking captures nothing. */
+    private val renderCall: ((Mutation) -> Unit) -> Unit = { apply -> connection.renderFrame(frameTime, apply) }
 
     /**
      * Plays one frame of the animations the Host handed over, and hands the Host the events
@@ -263,8 +274,32 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
         connection.shutdown()
     }
 
+    /**
+     * Applies each mutation of a batch in one snapshot, opened at the batch's first
+     * mutation, so the batch lands at once and a batch of none opens nothing.
+     *
+     * One object for every batch, so applying one allocates nothing of its own. A batch
+     * applied while another is open (the Host answering an event dispatched from inside
+     * one) gets one of its own, which is rare enough to be made then.
+     */
+    private inner class Batch : (Mutation) -> Unit {
+        var snapshot: MutableSnapshot? = null
+        var phases: FramePhaseRecorder? = null
+        var inUse = false
+
+        override fun invoke(mutation: Mutation) {
+            if (FRAME_PHASES) phases?.let { it.hostReturned(); it.countMutations(1) }
+            val open = snapshot ?: Snapshot.takeMutableSnapshot().also { snapshot = it }
+            open.enter { table.apply(mutation) }
+        }
+    }
+
+    private val batch = Batch()
+
     private fun applyTransaction(call: ((Mutation) -> Unit) -> Unit) {
-        val protocolErrors = mutableListOf<TableError>()
+        val applier = if (batch.inUse) Batch() else batch
+        applier.inUse = true
+        var protocolErrors: MutableList<TableError>? = null
         var editorEvents: List<HostEvent> = emptyList()
         // Host time runs from here until the batch it returns starts to be decoded, which a
         // connection says with hostReturned, and apply from there until the transaction has
@@ -272,21 +307,41 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
         // mutation, or at the end of the call when it sent none.
         val phases = if (FRAME_PHASES) activeFramePhases else null
         if (FRAME_PHASES) phases?.begin(FramePhase.Host)
-        Snapshot.withMutableSnapshot {
+        applier.phases = phases
+        try {
             try {
-                call { mutation ->
-                    if (FRAME_PHASES) phases?.let { it.hostReturned(); it.countMutations(1) }
-                    table.apply(mutation)
-                }
+                call(applier)
             } catch (error: Throwable) {
                 // A malformed batch must not take the process down: it becomes a reported
                 // protocol error instead.
                 if (error is InterruptedException) throw error
-                protocolErrors += TableError(PROTOCOL_DECODE_ERROR, error.describe())
+                protocolErrors = mutableListOf(TableError(PROTOCOL_DECODE_ERROR, error.describe()))
             }
-            protocolErrors += table.drainErrors()
-            editorEvents = table.drainEvents()
+            val open = applier.snapshot
+            val errors: List<TableError>
+            if (open == null) {
+                errors = table.drainErrors()
+                editorEvents = table.drainEvents()
+            } else {
+                var drained: List<TableError> = emptyList()
+                var events: List<HostEvent> = emptyList()
+                open.enter {
+                    drained = table.drainErrors()
+                    events = table.drainEvents()
+                }
+                errors = drained
+                editorEvents = events
+                open.apply().check()
+            }
+            if (errors.isNotEmpty()) {
+                protocolErrors = (protocolErrors ?: mutableListOf()).also { it += errors }
+            }
             if (FRAME_PHASES) phases?.hostReturned()
+        } finally {
+            applier.snapshot?.dispose()
+            applier.snapshot = null
+            applier.phases = null
+            applier.inUse = false
         }
         if (FRAME_PHASES) phases?.end(FramePhase.Apply)
         // Reported after the transaction so the Host is never re-entered mid-batch.
@@ -297,7 +352,7 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
         // would turn a reported error into a crashed composition, which is the outcome the
         // report exists to prevent, so the report is best effort and the original error is
         // what gets printed.
-        protocolErrors.forEach { error ->
+        protocolErrors?.forEach { error ->
             report(
                 HostEvent.ProtocolError(
                     nodeId = NodeTable.ROOT_ID,
@@ -310,7 +365,7 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
         // What a code editor did with an edit the batch asked of it: the change it made, or
         // the refusal. After the batch for the same reason as the errors above, and each in
         // its own call, because the Host answers each one with a batch of its own.
-        editorEvents.forEach { event -> dispatch(event) }
+        if (editorEvents.isNotEmpty()) editorEvents.forEach { event -> dispatch(event) }
         afterBatch?.invoke()
     }
 
@@ -563,7 +618,7 @@ private fun ComposeRustTree(
                         onFrame(nanos)
                     }
                 } else {
-                    withFrameNanos(onFrame)
+                    withFrameNanos { onFrame(it) }
                 }
             },
             serve = host::renderFrame,
@@ -1353,8 +1408,9 @@ private fun NodeTable.paintAtTheTopOfTheWindow(roots: List<Int>): Paint? {
     var atTheRoot = true
     repeat(BAR_SEARCH_DEPTH) {
         val node = node(id) ?: return null
-        val painted = node.modifiers.firstNotNullOfOrNull {
-            (it as? ProtocolModifier.Background)?.paint
+        // Read live: a new background colour is written without composing the node again.
+        val painted = node.modifiers.indices.firstNotNullOfOrNull { index ->
+            (node.modifiers.live(index) as? ProtocolModifier.Background)?.paint
         }
         when (node.widget) {
             // Chrome, not the window. A bar or a picture takes the caption and paints that

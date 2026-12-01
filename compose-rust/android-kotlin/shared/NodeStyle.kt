@@ -87,6 +87,37 @@ internal fun Node.paintProp(kind: PropertyKind): Paint? {
     }
 }
 
+/**
+ * [paintProp] for a reader that is built with what kind of paint the node has and reads the
+ * paint itself while drawing: it observes only whether the node has one and of which kind,
+ * so a new colour of the same kind does not invalidate it.
+ */
+internal fun Node.paintPropByKind(kind: PropertyKind): Paint? {
+    props.shape(kind)
+    val bits = (props.peek(kind) as? PropertyValue.Integer)?.value?.takeIf { it != 0L } ?: return null
+    val value = bits.toInt()
+    return when ((bits ushr 32).toInt()) {
+        1 -> ColorRole.entries.getOrNull(value - 1)?.let { Paint.Role(it) }
+        2 -> Paint.Literal(value)
+        else -> null
+    }
+}
+
+/**
+ * The colour the paint in [kind] names, or [androidx.compose.ui.graphics.Color.Unspecified]
+ * where there is none. Made without a `Paint`, so drawing with it every frame allocates
+ * nothing.
+ */
+internal fun Node.paintColor(kind: PropertyKind, theme: dev.darkpyonix.composerust.design.ResolvedTheme): androidx.compose.ui.graphics.Color {
+    val bits = intProp(kind) ?: return androidx.compose.ui.graphics.Color.Unspecified
+    val value = bits.toInt()
+    return when ((bits ushr 32).toInt()) {
+        1 -> ColorRole.entries.getOrNull(value - 1)?.let { theme.color(it) } ?: androidx.compose.ui.graphics.Color.Unspecified
+        2 -> androidx.compose.ui.graphics.Color(value)
+        else -> androidx.compose.ui.graphics.Color.Unspecified
+    }
+}
+
 internal fun Node.typeRole(): TypeRole? = role(PropertyKind.TypeRole, TypeRole.entries.toTypedArray())
 
 internal fun Node.variant(): ButtonVariant =

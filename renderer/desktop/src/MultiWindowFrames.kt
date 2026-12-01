@@ -24,7 +24,7 @@ internal suspend fun serveWindowFrames(
 ) {
     serveFrameRequests(
         requests = requests.counter,
-        awaitFrame = { onFrame -> manager.awaitFrame(onFrame) },
+        awaitFrame = { onFrame -> manager.awaitFrame { onFrame(it) } },
         serve = { frameTimeNanos ->
             manager.lastFrameWindow?.let(HostFrameCount::countedFor)
             host.renderFrame(frameTimeNanos)

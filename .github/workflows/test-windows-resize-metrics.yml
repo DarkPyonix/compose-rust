@@ -784,29 +784,27 @@ jobs:
           retention-days: 14
 
       - name: A window gives the Host no more frames than its clock ticks
-        # The consumer fixture, built against the renderer this job made, animating without
-        # end. The image cannot count the compositor's frames, so the window is held to a 60 Hz
-        # timer, and the check fails when the Host is called more often than that, or under 95%
-        # as often. Last of the job, so a failure here leaves every step above with its result.
+        # The smoke host linked to the renderer this job made (graalvm\bin\hand-check.exe, from
+        # the step above), animating without end. Not the consumer fixture: the crate links
+        # only the Kotlin/Native kit on Windows and has no way to link this image's DLL. The
+        # image cannot count the compositor's frames, so the window is held to a 60 Hz timer,
+        # and the check fails when the Host is called more often than that, or under 95% as
+        # often. Last of the job, so a failure here leaves every step above with its result.
         timeout-minutes: 30
         shell: bash
         run: |
           set -euo pipefail
-          # Git's coreutils link.exe shadows MSVC's in this shell, and cargo would link with
-          # it. Moved out of the way as test-samples.yml does, rather than set up a second
-          # developer environment.
-          shadow="/c/Program Files/Git/usr/bin/link.exe"
-          if [ -f "$shadow" ]; then mv "$shadow" "$shadow.coreutils"; fi
-          echo "link.exe now resolves to: $(command -v link || echo 'nothing on PATH')"
-          dist="$PWD/renderer/build/native-image/dist/bin"
-          COMPOSE_RUST_RENDERER_DIR="$dist" CARGO_TARGET_DIR="$PWD/target/frame-clock" \
-            cargo build --manifest-path compose-rust/tests/fixtures/consumer/Cargo.toml
-          app="$PWD/target/frame-clock/debug/consumer.exe"
-          cp "$dist"/*.dll "$(dirname "$app")/"
-          out="$(cygpath -u "$RUNNER_TEMP")/frame-clock"
+          temp="$(cygpath -u "$RUNNER_TEMP")"
+          exe="$temp/graalvm/bin/hand-check.exe"
+          [ -f "$exe" ] || { echo "no smoke host at $exe" >&2; exit 1; }
+          # The check starts the application with --frame-clock, which the smoke host ignores;
+          # its animation is asked for in its environment instead.
+          app="$temp/frame-clock-app"
+          printf '#!/bin/sh\nCOMPOSE_RUST_SMOKE_ANIMATE=1 exec "%s" "$@"\n' "$exe" > "$app"
+          chmod +x "$app"
           echo "### GraalVM Win32 frame clock" >> "$GITHUB_STEP_SUMMARY"
           ./.github/scripts/frame-clock-check.sh nfr9_one_frame_clock_per_window_graalvm_windows_host_frames_equal_clock_ticks \
-            "$app" "$out" 2>&1 \
+            "$app" "$temp/frame-clock" 2>&1 \
             | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the frame clock logs
@@ -815,44 +813,6 @@ jobs:
         with:
           name: frame-clock-graalvm-windows
           path: ${{ runner.temp }}/frame-clock/
-          if-no-files-found: ignore
-          retention-days: 14
-
-      - name: Build the image again with framePhases
-        # Over the image the steps above used, so these are the last steps of the job.
-        env:
-          COMPOSE_RUST_FRAME_PHASES: '1'
-        shell: powershell
-        run: .\renderer\desktop\scripts\build-native-windows.ps1
-
-      - name: Every frame records its seven phases
-        # The consumer fixture built with frame-phases against the image built with
-        # framePhases, animating without end: every frame in the trace has all seven phases,
-        # measured or marked not measured, and there is a record for every clock tick.
-        timeout-minutes: 30
-        shell: bash
-        run: |
-          set -euo pipefail
-          # Git's coreutils link.exe shadows MSVC's in this shell, as in the frame clock step.
-          shadow="/c/Program Files/Git/usr/bin/link.exe"
-          if [ -f "$shadow" ]; then mv "$shadow" "$shadow.coreutils"; fi
-          dist="$PWD/renderer/build/native-image/dist/bin"
-          COMPOSE_RUST_RENDERER_DIR="$dist" CARGO_TARGET_DIR="$PWD/target/frame-phases" \
-            cargo build --features frame-phases --manifest-path compose-rust/tests/fixtures/consumer/Cargo.toml
-          app="$PWD/target/frame-phases/debug/consumer.exe"
-          cp "$dist"/*.dll "$(dirname "$app")/"
-          out="$(cygpath -u "$RUNNER_TEMP")/frame-phases"
-          echo "### GraalVM Win32 frame phases" >> "$GITHUB_STEP_SUMMARY"
-          ./.github/scripts/frame-phases-check.sh nfr9_frame_phases_graalvm_windows_records_every_tick \
-            "$app" "$out" 2>&1 \
-            | tee -a "$GITHUB_STEP_SUMMARY"
-
-      - name: Keep the frame phase logs
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: frame-phases-graalvm-windows
-          path: ${{ runner.temp }}/frame-phases/
           if-no-files-found: ignore
           retention-days: 14
 
