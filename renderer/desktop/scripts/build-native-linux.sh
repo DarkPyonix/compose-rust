@@ -4,6 +4,10 @@
 # Verify it with the exact commands in linux-build-evidence.md.
 set -euo pipefail
 source "$(dirname "$0")/env-linux.sh"
+# The frame-phase build, when COMPOSE_RUST_FRAME_PHASES=1 asks for it: the build constant is
+# on for this build and back off when it ends.
+source "$PROJECT_DIR/scripts/frame-phases-variant.sh"
+frame_phases_variant_begin
 bash "$(dirname "$0")/../../scripts/require-symlinks.sh"
 
 [[ -f "$NATIVE_DIR/c/renderer_entry.c" ]] || die "missing $NATIVE_DIR/c/renderer_entry.c"
@@ -238,3 +242,4 @@ schema_hash_decimal="$(
 # printf rather than awk. The hash fills all 64 bits and awk works in doubles, which
 # rounded one off by 118 and produced a file that disagreed with itself.
 printf '0x%016x\n' "$schema_hash_decimal" > "$DIST_DIR/schema-hash.txt"
+frame_phases_variant_mark "$DIST_DIR"
