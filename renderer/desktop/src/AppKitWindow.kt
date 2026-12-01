@@ -202,7 +202,8 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
     )
     val textInput = NativeTextInput()
     val synthetic = System.getenv("DXC_SYNTH")?.let { SyntheticInput(it) }
-    val semantics = NativeSemantics { elements ->
+    val sceneThread = Thread.currentThread()
+    val semantics = NativeSemantics(AccessibilityReport.forWindow { Thread.currentThread() === sceneThread }) { elements ->
         if (report) {
             System.err.println("compose-rust: the window has ${elements.size} things to say")
         }

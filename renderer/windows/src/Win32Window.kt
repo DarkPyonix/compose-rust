@@ -119,7 +119,12 @@ internal class Win32Window private constructor(
     private var editMenuFocused = false
 
     /** Handed to UI Automation, which the C side answers for. */
-    private val semantics = NativeSemantics { elements -> native.setAccessibility(elements) }
+    /** The thread this window was made on, which is the one its scene runs on. */
+    private val sceneThread = platform.windows.GetCurrentThreadId()
+
+    private val semantics = NativeSemantics(
+        AccessibilityReport.forWindow { platform.windows.GetCurrentThreadId() == sceneThread },
+    ) { elements -> native.setAccessibility(elements) }
 
     /** Where the scene's own work runs: here, on the thread that draws, once a frame. */
     private val work = FrameDispatcher()

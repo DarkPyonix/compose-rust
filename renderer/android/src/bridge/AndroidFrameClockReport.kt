@@ -35,8 +35,24 @@ object AndroidFrameClockReport {
      * can set otherwise.
      */
     fun prepare(intent: Intent?) {
-        if (intent?.getBooleanExtra(ANIMATE_EXTRA, false) == true) Os.setenv(ANIMATE_EXTRA, "1", true)
+        for (extra in PASSED_ON) {
+            if (intent?.getBooleanExtra(extra, false) == true) Os.setenv(extra, "1", true)
+        }
     }
+
+    /**
+     * The boolean extras passed on as environment variables: the frame clock screen, and for
+     * the accessibility check, the screen that animates without changing what it says
+     * (`DXC_ACCESSIBILITY_STILL`), the report of what accessibility described and sent
+     * (`DXC_REPORT_ACCESSIBILITY`), and a reader counted as listening from the first frame
+     * (`DXC_ACCESSIBILITY_READER`).
+     */
+    private val PASSED_ON = arrayOf(
+        ANIMATE_EXTRA,
+        "DXC_ACCESSIBILITY_STILL",
+        "DXC_REPORT_ACCESSIBILITY",
+        "DXC_ACCESSIBILITY_READER",
+    )
 
     private var started = false
 

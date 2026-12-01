@@ -293,9 +293,11 @@ internal fun installMacosDeclaredElementRoles() {
  * `AXUIElement`) has asked the window for its children, which turns listening on and
  * describes the tree before answering. Nothing here turns listening on, so a window nobody
  * reads describes nothing, and nothing describes again after a draw, so a frame is
- * described at most once.
+ * described at most once. The one exception is a check that asks for a reader from the start
+ * ([readerFromTheStart]), on a machine where no outside reader is allowed to ask.
  */
 internal fun startSingleWindowTurns(window: MacosWindow): NSTimer {
+    if (readerFromTheStart) window.listenForReader()
     var turning = false
     val timer = NSTimer.timerWithTimeInterval(interval = SINGLE_WINDOW_TURN_SECONDS, repeats = true) { _: NSTimer? ->
         if (!turning) {
@@ -388,3 +390,11 @@ internal fun configureSingleMacosWindow(window: MacosWindow, asked: Window?) {
         native.styleMask and NSWindowStyleMaskResizable.inv()
     }
 }
+
+/**
+ * Whether a window counts as having a reader from its first frame, the way it does once a
+ * reader has asked it something. For the accessibility checks on a CI runner, where no outside
+ * reader is trusted to ask: `DXC_ACCESSIBILITY_READER`, read once when the renderer starts.
+ * Without it nothing turns listening on but a reader's own question or VoiceOver.
+ */
+internal val readerFromTheStart: Boolean = System.getenv("DXC_ACCESSIBILITY_READER") != null

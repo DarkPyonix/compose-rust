@@ -182,7 +182,12 @@ internal class LinuxWindow private constructor(
     /** Input and resizing made up from inside the window, for the parity check. Unset, nothing runs. */
     private val synthetic = System.getenv("DXC_SYNTH")?.let { SyntheticInput(it) }
 
-    private val semantics = NativeSemantics { elements ->
+    /** The thread this window was made on, which is the one its scene runs on. */
+    private val sceneThread = platform.posix.pthread_self()
+
+    private val semantics = NativeSemantics(
+        AccessibilityReport.forWindow { platform.posix.pthread_self() == sceneThread },
+    ) { elements ->
         described = elements
         synthetic?.noteElements(elements)
         x11.setAccessibility(elements)

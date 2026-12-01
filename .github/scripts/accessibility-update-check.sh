@@ -212,72 +212,122 @@ judge_log() {
     echo "$name: ok"
 }
 
-# Records [app] on [screen] with the Time Profiler and prints the p99, over 8.33 ms frame
-# slots, of the main thread's time under describeForReaders, in milliseconds.
+# The names the accessibility's entry point can have in a backtrace. Kotlin/Native writes a
+# function as `kfun:<package>.<Class>#describeForReaders(kotlin.Boolean){}`, a default-argument
+# bridge adds `$default`, and a demangled form keeps only `ComposeWindow.describeForReaders`.
+# Every one of them contains the plain name, which is what is matched.
+describe_symbol=describeForReaders
+
+# The debug symbols for [app]: its dSYM beside it, or the one DXC_DSYM names.
+dsym_of() {
+    local app="$1"
+    if [[ -n "${DXC_DSYM:-}" && -d "$DXC_DSYM" ]]; then
+        echo "$DXC_DSYM"
+    elif [[ -d "$app.dSYM" ]]; then
+        echo "$app.dSYM"
+    fi
+}
+
+# Whether the symbol can be seen at all, in the binary or its dSYM. A profile that cannot see
+# it would read every frame as costing nothing, which is exactly the answer (a) wants, so a
+# blind profile is a failure and never a pass.
+symbol_visible() {
+    local app="$1" dsym
+    if nm -j "$app" 2>/dev/null | grep -q "$describe_symbol"; then
+        return 0
+    fi
+    dsym="$(dsym_of "$app")"
+    if [[ -n "$dsym" ]]; then
+        local dwarf
+        for dwarf in "$dsym"/Contents/Resources/DWARF/*; do
+            nm -j "$dwarf" 2>/dev/null | grep -q "$describe_symbol" && return 0
+        done
+    fi
+    return 1
+}
+
+# Records [app] on [screen] with the Time Profiler and prints, on one line, the p99 over
+# 8.33 ms frame slots of the main thread's time under the accessibility entry point in
+# milliseconds, then the samples recorded, the main thread's samples, and the main thread's
+# samples under the entry point.
 profile_p99() {
     local app="$1" screen="$2" out="$3"
-    local trace="$out/$name$screen.trace" xml="$out/$name$screen.xml"
+    local trace="$out/$name$screen.trace" xml="$out/$name$screen.xml" dsym
     rm -rf "$trace"
     DXC_ACCESSIBILITY_READER=1 xcrun xctrace record --template 'Time Profiler' --time-limit "${seconds}s" \
         --output "$trace" --launch -- "$app" "$screen" > "$out/$name$screen.record.log" 2>&1 || true
+    dsym="$(dsym_of "$app")"
+    if [[ -n "$dsym" ]]; then
+        xcrun xctrace symbolicate --input "$trace" --dsym "$dsym" > "$out/$name$screen.symbolicate.log" 2>&1 || true
+    fi
     xcrun xctrace export --input "$trace" \
-        --xpath '/trace-toc/run[@number="1"]/data/table[@schema="time-profile"]' > "$xml"
+        --xpath '/trace-toc/run[@number="1"]/data/table[@schema="time-profile"]' > "$xml" || true
     # One row per sample: its time, its thread and its backtrace, where a frame is written
-    # in full the first time and by reference after. The samples on the main thread whose
-    # backtrace has describeForReaders are the accessibility's.
-    awk -v slot_ns=8333333 '
-        {
-            line = $0
-            while (match(line, /<frame id="[0-9]+" name="[^"]*"/)) {
-                piece = substr(line, RSTART, RLENGTH)
+    # in full the first time and by reference after.
+    awk -v slot_ns=8333333 -v symbol="$describe_symbol" '
+        function note_names(text,    piece, id, fname) {
+            while (match(text, /<frame id="[0-9]+" name="[^"]*"/)) {
+                piece = substr(text, RSTART, RLENGTH)
                 id = piece; sub(/.*id="/, "", id); sub(/".*/, "", id)
                 fname = piece; sub(/.*name="/, "", fname); sub(/"$/, "", fname)
                 names[id] = fname
-                line = substr(line, RSTART + RLENGTH)
+                if (index(fname, symbol) > 0) hit = 1
+                text = substr(text, RSTART + RLENGTH)
             }
         }
         /<row>/ { inrow = 1; hit = 0; main = 0; t = -1; weight = 1000000 }
+        { note_names($0) }
         inrow && /<sample-time/ { s = $0; sub(/.*<sample-time[^>]*>/, "", s); sub(/<.*/, "", s); t = s + 0 }
         inrow && /<weight/ { w = $0; sub(/.*<weight[^>]*>/, "", w); sub(/<.*/, "", w); if (w + 0 > 0) weight = w + 0 }
         inrow && /fmt="Main Thread/ { main = 1 }
-        inrow && /describeForReaders/ { hit = 1 }
         inrow {
             rest = $0
             while (match(rest, /<frame ref="[0-9]+"/)) {
                 r = substr(rest, RSTART, RLENGTH); sub(/.*ref="/, "", r); sub(/"/, "", r)
-                if (index(names[r], "describeForReaders") > 0) hit = 1
+                if (index(names[r], symbol) > 0) hit = 1
                 rest = substr(rest, RSTART + RLENGTH)
             }
         }
         /<\/row>/ {
             inrow = 0
             if (t >= 0) {
+                samples++
                 slot = int(t / slot_ns)
                 if (first == "" || slot < first) first = slot
                 if (slot > last) last = slot
-                if (main && hit) spent[slot] += weight
+                if (main) mains++
+                if (main && hit) { spent[slot] += weight; hits++ }
             }
         }
         END {
-            if (first == "") { print "none"; exit }
+            if (samples == 0) { printf "none 0 0 0\n"; exit }
             n = 0
             for (s = first; s <= last; s++) values[n++] = spent[s] + 0
-            # Sorted by insertion, which is enough for the few hundred slots of a run.
             for (i = 1; i < n; i++) { v = values[i]; j = i - 1; while (j >= 0 && values[j] > v) { values[j + 1] = values[j]; j-- }; values[j + 1] = v }
             k = int(0.99 * (n - 1))
-            printf "%.3f\n", values[k] / 1000000
+            printf "%.3f %d %d %d\n", values[k] / 1000000, samples, mains + 0, hits + 0
         }
     ' "$xml"
 }
 
 judge_cost() {
     local app="$1" out="$2" still busy
-    still="$(profile_p99 "$app" --accessibility-still "$out")"
-    busy="$(profile_p99 "$app" --accessibility-one-label "$out")"
-    echo "$name: (a) no semantics change, p99 $still ms a frame under describeForReaders"
-    echo "$name: (b) one label of 1000 changing, p99 $busy ms a frame under describeForReaders"
-    if [[ "$still" == none || "$busy" == none ]]; then
-        echo "$name: FAIL the profiler recorded no samples"
+    if ! symbol_visible "$app"; then
+        echo "$name: FAIL $describe_symbol is in neither $app nor a dSYM beside it (or DXC_DSYM), so a profile could not tell its cost from zero"
+        return 1
+    fi
+    read -r still still_samples still_main still_hits <<< "$(profile_p99 "$app" --accessibility-still "$out")"
+    read -r busy busy_samples busy_main busy_hits <<< "$(profile_p99 "$app" --accessibility-one-label "$out")"
+    echo "$name: (a) no semantics change, p99 $still ms a frame under $describe_symbol ($still_hits of $still_main main-thread samples, $still_samples in all)"
+    echo "$name: (b) one label of 1000 changing, p99 $busy ms a frame under $describe_symbol ($busy_hits of $busy_main main-thread samples, $busy_samples in all)"
+    if [[ "$still" == none || "$busy" == none || "$still_main" -eq 0 || "$busy_main" -eq 0 ]]; then
+        echo "$name: FAIL the profiler recorded no main-thread samples, so there is nothing to judge"
+        return 1
+    fi
+    # (b) describes on every frame with a reader listening. A profile that finds no sample
+    # under the entry point there is not seeing it, and its zero for (a) means nothing.
+    if [[ "$busy_hits" -eq 0 ]]; then
+        echo "$name: FAIL no sample under $describe_symbol even with a label changing every frame: the profile cannot see the accessibility"
         return 1
     fi
     if ! awk -v v="$still" 'BEGIN { exit !(v == 0) }'; then

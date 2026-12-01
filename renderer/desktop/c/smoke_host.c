@@ -206,6 +206,16 @@ static int want_animation(void) {
     return flag != NULL && flag[0] == '1' && flag[1] == '\0';
 }
 
+/*
+ * COMPOSE_RUST_SMOKE_STILL=1 changes the button's width on every frame and asks for the next
+ * one from inside each, while nothing the button says changes: an animation that changes no
+ * semantics, for the check that a reader is sent nothing during one. Off by default.
+ */
+static int want_still_animation(void) {
+    const char *flag = getenv("COMPOSE_RUST_SMOKE_STILL");
+    return flag != NULL && flag[0] == '1' && flag[1] == '\0';
+}
+
 /* COMPOSE_RUST_SMOKE_IME=1 adds the text field on any platform. */
 static int want_text_field(void) {
 #ifdef __linux__
@@ -453,6 +463,14 @@ static void build_label_update(const char *label) {
     end_batch();
     batch_length = records_length;
     put_string(label_prop + 12, label);
+}
+
+/* The button's width, its only modifier, as one SetModifier record. */
+static void build_button_width(float dp) {
+    begin_batch();
+    set_modifier(3, 0, width_dp(dp));
+    end_batch();
+    batch_length = records_length;
 }
 
 /*
@@ -739,6 +757,15 @@ HOST_EXPORT int32_t compose_rust_host_render_frame(
         static char frame_label[64];
         snprintf(frame_label, sizeof frame_label, "smoke host: frame %d", frames_served);
         build_label_update(frame_label);
+        out->ptr = batch_bytes;
+        out->len = batch_length;
+        out->result = 0;
+        compose_rust_renderer_request_frame();
+        return STATUS_OK;
+    }
+    /* The same, with the button growing and shrinking and saying the same thing throughout. */
+    if (frames_served > 2 && want_still_animation()) {
+        build_button_width(120.0f + (float)(frames_served % 120));
         out->ptr = batch_bytes;
         out->len = batch_length;
         out->result = 0;

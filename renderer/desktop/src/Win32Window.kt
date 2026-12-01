@@ -176,7 +176,8 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
     // What the window would tell a reader who cannot see it, read after each frame that
     // painted and handed on when it has changed. Where it goes is UI Automation, which
     // the window answers for rather than this file.
-    val semantics = NativeSemantics { elements ->
+    val sceneThread = Thread.currentThread()
+    val semantics = NativeSemantics(AccessibilityReport.forWindow { Thread.currentThread() === sceneThread }) { elements ->
         if (report) {
             System.err.println("compose-rust: the window has ${elements.size} things to say")
         }

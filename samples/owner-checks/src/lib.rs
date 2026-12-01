@@ -82,17 +82,19 @@ enum Page {
     ScreenReader,
     InputMethod,
     FrameClock,
+    AccessibilityStill,
     About,
 }
 
 impl Page {
-    const ALL: [Page; 7] = [
+    const ALL: [Page; 8] = [
         Page::Notifications,
         Page::NativeView,
         Page::Caption,
         Page::ScreenReader,
         Page::InputMethod,
         Page::FrameClock,
+        Page::AccessibilityStill,
         Page::About,
     ];
 
@@ -105,6 +107,7 @@ impl Page {
             Page::ScreenReader => "Screen reader",
             Page::InputMethod => "Input method",
             Page::FrameClock => "Frame clock",
+            Page::AccessibilityStill => "Accessibility still",
             Page::About => "About this build",
         }
     }
@@ -275,6 +278,7 @@ fn page(chosen: Page, checks: Checks) {
         Page::ScreenReader => screen_reader_page(checks),
         Page::InputMethod => input_method_page(checks),
         Page::FrameClock => frame_clock_page(),
+        Page::AccessibilityStill => accessibility_still_page(),
         Page::About => about_page(),
     }
 }
@@ -646,11 +650,14 @@ fn build_commit() -> Option<&'static str> {
     option_env!("COMPOSE_RUST_SAMPLE_COMMIT").filter(|commit| !commit.is_empty())
 }
 
-/// The screen the sample opens on: the frame clock when `DXC_FRAME_CLOCK` is set (an Android
-/// launch sets it from the intent extra of the same name), the notifications otherwise.
+/// The screen the sample opens on: the frame clock when `DXC_FRAME_CLOCK` is set, the
+/// accessibility screen when `DXC_ACCESSIBILITY_STILL` is (an Android launch sets each from
+/// the intent extra of the same name), the notifications otherwise.
 fn first_page() -> Page {
     if std::env::var_os("DXC_FRAME_CLOCK").is_some() {
         Page::FrameClock
+    } else if std::env::var_os("DXC_ACCESSIBILITY_STILL").is_some() {
+        Page::AccessibilityStill
     } else {
         Page::Notifications
     }
@@ -673,6 +680,28 @@ fn frame_clock_page() {
         }
     });
     reading(format!("frame {}", frames.get()));
+}
+
+/// An animation that never ends and changes nothing a reader is told: a box that grows and
+/// shrinks on every frame around the same words. A check watches what the renderer sends the
+/// platform's accessibility while this screen is showing; it should see nothing.
+#[Composable]
+fn accessibility_still_page() {
+    header(
+        "Accessibility still",
+        "A box changes its width on every frame. What it says never changes.",
+    );
+    let frames = remember(|| mutable_state_of(0_u64));
+    launched_effect((), move || async move {
+        loop {
+            with_frame_nanos(|_| ()).await;
+            frames.update(|count| *count += 1);
+        }
+    });
+    let width = 120.0 + (frames.get() % 120) as f32;
+    Box!(modifier = Modifier.width(width), {
+        reading("still".to_string());
+    });
 }
 
 fn about_page() {
