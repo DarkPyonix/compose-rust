@@ -6505,7 +6505,7 @@ pub mod frame_phases {
    - `nfr9_frame_phases_ios_records_every_tick` (시뮬레이터)
    - `nfr9_frame_phases_android_records_every_tick` (에뮬레이터)
    - `nfr9_frame_phases_web_records_every_tick` (Chromium)
-   - `nfr9_frame_phases_graalvm_<os>_records_every_tick` (남아 있는 GraalVM 창만)
+   - `nfr9_frame_phases_graalvm_<os>_records_every_tick` (macOS와 Linux만). GraalVM Windows는 이 목록에서 뺀다. compose-rust가 Rust 앱에 내는 렌더러는 Kotlin/Native뿐이고 GraalVM은 extended 포크의 요구라서, Rust 크레이트는 GraalVM Windows DLL을 링크하지 않으며 그 이미지는 C 스모크 호스트만 쓴다. 트레이스를 쓸 Rust Host가 없으므로 그 경로의 프레임 단계는 재지 않는다([leader, 2026-12-01]).
    - `nfr9_frame_phases_devshell_records_every_frame` (JVM 개발 셸, Compose 테스트 시계)
 10. 트레이스: `nfr9_frame_phases_chrome_trace_is_valid_json`. `DXC_FRAME_PHASES_TRACE`로 쓴 파일이 JSON
     배열로 읽히고, 프레임마다 단계 이벤트가 있으며, 종료 때 닫혀 있다.
