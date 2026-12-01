@@ -792,6 +792,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Git's coreutils link.exe shadows MSVC's in this shell, and cargo would link with
+          # it. Moved out of the way as test-samples.yml does, rather than set up a second
+          # developer environment.
+          shadow="/c/Program Files/Git/usr/bin/link.exe"
+          if [ -f "$shadow" ]; then mv "$shadow" "$shadow.coreutils"; fi
+          echo "link.exe now resolves to: $(command -v link || echo 'nothing on PATH')"
           dist="$PWD/renderer/build/native-image/dist/bin"
           COMPOSE_RUST_RENDERER_DIR="$dist" CARGO_TARGET_DIR="$PWD/target/frame-clock" \
             cargo build --manifest-path compose-rust/tests/fixtures/consumer/Cargo.toml
@@ -799,8 +805,8 @@ jobs:
           cp "$dist"/*.dll "$(dirname "$app")/"
           out="$(cygpath -u "$RUNNER_TEMP")/frame-clock"
           echo "### GraalVM Win32 frame clock" >> "$GITHUB_STEP_SUMMARY"
-          ./.github/scripts/frame-clock-check.sh "$app" --frame-clock 1 \
-            nfr9_one_frame_clock_per_window_graalvm_windows_host_frames_equal_clock_ticks "$out" 2>&1 \
+          ./.github/scripts/frame-clock-check.sh nfr9_one_frame_clock_per_window_graalvm_windows_host_frames_equal_clock_ticks \
+            "$app" "$out" 2>&1 \
             | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the frame clock logs
