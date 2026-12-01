@@ -163,8 +163,8 @@ internal class FramePhaseRecorder(
     fun beginFrame(windowId: Int) {
         startNanos = monotonicNanos()
         cpuStart = threadCpuNanos()
-        this.windowId = windowId
-        frame = nextTick(windowId)
+        this.windowId = if (windowIdOverride >= 0) windowIdOverride else windowId
+        frame = nextTick(this.windowId)
         frameOpen = true
     }
 
@@ -173,6 +173,9 @@ internal class FramePhaseRecorder(
      * presents. Where no window does, [tick] marks the frames.
      */
     var windowMarksFrames = false
+
+    /** The window ID every record names, where the platform numbers its one window itself; -1 for none. */
+    var windowIdOverride = -1
 
     /**
      * A frame tick seen from inside the scene's frame clock. Where the window marks its own

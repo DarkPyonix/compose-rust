@@ -46,6 +46,15 @@ jobs:
       - name: Build the owner-checks APK for x86_64
         run: ./scripts/build-sample-apks.sh --abi x86_64 --sample owner-checks "$RUNNER_TEMP/apk"
 
+      - name: Build the owner-checks APK again with frame phases
+        # The renderer's Kotlin staged with framePhases on and the sample built with
+        # frame-phases, for the frame-phase line of the checks below.
+        run: |
+          set -euo pipefail
+          COMPOSE_RUST_FRAME_PHASES=1 ./scripts/stage-android-kotlin.sh
+          ./scripts/build-sample-apks.sh --abi x86_64 --sample owner-checks --features frame-phases "$RUNNER_TEMP/apk-frame-phases"
+          ./scripts/stage-android-kotlin.sh
+
       - name: Let the emulator use KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
@@ -67,6 +76,8 @@ jobs:
           script: |
             adb install -r "$RUNNER_TEMP/apk/owner-checks-android-x86_64.apk"
             mkdir -p "$RUNNER_TEMP/android-checks"; ./.github/scripts/android-frame-clock.sh nfr9_one_frame_clock_per_window_android_host_frames_equal_choreographer_ticks "$PACKAGE" "$RUNNER_TEMP/android-checks" > "$RUNNER_TEMP/android-checks/frame-clock.txt" 2>&1; s=$?; cat "$RUNNER_TEMP/android-checks/frame-clock.txt" | tee -a "$GITHUB_STEP_SUMMARY"; exit $s
+            adb install -r "$RUNNER_TEMP/apk-frame-phases/owner-checks-android-x86_64.apk"
+            ./.github/scripts/android-frame-clock.sh nfr9_frame_phases_android_records_every_tick "$PACKAGE" "$RUNNER_TEMP/android-checks" > "$RUNNER_TEMP/android-checks/frame-phases.txt" 2>&1; s=$?; cat "$RUNNER_TEMP/android-checks/frame-phases.txt" | tee -a "$GITHUB_STEP_SUMMARY"; exit $s
 
       - name: Keep the check logs
         if: always()

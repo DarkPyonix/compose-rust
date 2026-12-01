@@ -44,6 +44,29 @@ nfr9_one_frame_clock_per_window_android_host_frames_equal_choreographer_ticks() 
     "$here/frame-clock-check.sh" "$name" --log "$log"
 }
 
+# The same run with a frame-phase trace, from an APK built with frame-phases on a renderer
+# built with framePhases: every frame has its seven phases and a record per clock tick. The
+# trace is in the application's own storage, read back with run-as.
+nfr9_frame_phases_android_records_every_tick() {
+    if [[ "$component" != */* ]]; then
+        component="$(adb shell cmd package resolve-activity --brief "$component" | tr -d '\r' | tail -n 1)"
+        [[ "$component" == */* ]] || { echo "$name: FAIL no launcher Activity for $asked" >&2; exit 1; }
+    fi
+    local package="${component%%/*}"
+    mkdir -p "$out"
+    log="$out/$name.log"
+    local trace="$out/$name.trace.json"
+    adb shell run-as "$package" rm -f files/frame-phases.trace.json || true
+    adb logcat -c
+    adb shell am start -S -W --ez DXC_REPORT_FRAMES true --ez DXC_FRAME_CLOCK true \
+        --ez DXC_FRAME_PHASES_TRACE true -n "$component" > /dev/null
+    sleep "$seconds"
+    adb logcat -d -s compose-rust:I > "$log"
+    adb shell am force-stop "$package"
+    adb exec-out run-as "$package" cat files/frame-phases.trace.json > "$trace"
+    "$here/frame-phases-check.sh" "$name" --log "$log" --trace "$trace"
+}
+
 if [[ "$name" != nfr9_* ]] || [[ "$(type -t "$name" 2>/dev/null)" != function ]]; then
     echo "android-frame-clock: '$name' is not an Android check" >&2
     exit 2

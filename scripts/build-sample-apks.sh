@@ -35,6 +35,7 @@ cd "$repo_root"
 profile=--release
 output=
 only=
+features=
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --debug) profile= ;;
@@ -50,6 +51,9 @@ while [[ $# -gt 0 ]]; do
             ;;
         # One sample rather than every one, for a job that runs only that one.
         --sample) only="${2:-}"; shift ;;
+        # Cargo features for the sample, as dx takes them (frame-phases for the emulator's
+        # frame-phase check).
+        --features) features="${2:-}"; shift ;;
         -*) echo "unknown option $1" >&2; exit 2 ;;
         *) output="$1" ;;
     esac
@@ -94,7 +98,7 @@ for manifest in samples/*/Cargo.toml; do
     echo "== $sample"
 
     if ! dx build --package "sample-$sample" --platform android --target "$rust_target" \
-        ${profile:+$profile}; then
+        ${profile:+$profile} ${features:+--features "$features"}; then
         skipped+=("$sample")
         continue
     fi

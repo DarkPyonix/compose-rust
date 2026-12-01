@@ -4,6 +4,7 @@ import android.app.Activity
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.system.Os
 import android.view.FrameMetrics
 import android.view.Window
 
@@ -21,6 +22,21 @@ internal object AndroidFramePhases {
     private var window: Window? = null
     private var listener: Window.OnFrameMetricsAvailableListener? = null
 
+    /** The boolean extra that asks for a trace, and the file in the app's own storage it goes to. */
+    const val TRACE_EXTRA = "DXC_FRAME_PHASES_TRACE"
+    const val TRACE_FILE = "frame-phases.trace.json"
+
+    /**
+     * Points the Host's trace writer at [TRACE_FILE] when the launch asked for it. An Android
+     * application gets no environment from its launcher, so the extra is turned into the
+     * variable the Host reads, before the Host starts.
+     */
+    fun traceIfAsked(activity: Activity) {
+        if (!FRAME_PHASES) return
+        if (!activity.intent.getBooleanExtra(TRACE_EXTRA, false)) return
+        Os.setenv(TRACE_EXTRA, activity.filesDir.resolve(TRACE_FILE).path, true)
+    }
+
     /** Listens to [activity]'s window, and to no other. Needs API 24; before it, nothing is recorded. */
     fun attach(activity: Activity) {
         if (!FRAME_PHASES) return
@@ -32,6 +48,9 @@ internal object AndroidFramePhases {
         // The frame is written here, after the platform has drawn and presented it, rather
         // than at the next tick.
         recorder.windowMarksFrames = true
+        // The frame clock report names the Activity's window 1, and a record names the window
+        // the same way, so the two can be held side by side.
+        recorder.windowIdOverride = 1
         val heard = Window.OnFrameMetricsAvailableListener { _, metrics, _ ->
             values.animationDuration = metrics.getMetric(FrameMetrics.ANIMATION_DURATION)
             values.layoutMeasureDuration = metrics.getMetric(FrameMetrics.LAYOUT_MEASURE_DURATION)
