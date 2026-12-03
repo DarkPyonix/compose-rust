@@ -25,6 +25,8 @@ import dev.darkpyonix.composerust.runtime.attachScenePhases
 import dev.darkpyonix.composerust.runtime.rememberComposeRustHost
 import dev.darkpyonix.composerust.ui.platform.FrameRequestSource
 import dev.darkpyonix.composerust.ui.platform.LocalFrameRequests
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -37,6 +39,12 @@ import kotlin.test.assertTrue
  * ring is read back through the same record layout the Host decodes.
  */
 class FramePhasesTest {
+    @BeforeTest
+    fun shipped() = ShippedTags.off()
+
+    @AfterTest
+    fun restoreTags() = ShippedTags.restore()
+
     /** A monotonic clock and a thread CPU clock that move only when told. */
     private class Clocks {
         var now = 1_000_000L
@@ -296,6 +304,12 @@ class FramePhasesTest {
  */
 @OptIn(ExperimentalTestApi::class)
 class DevShellFramePhasesTest {
+    @BeforeTest
+    fun shipped() = ShippedTags.off()
+
+    @AfterTest
+    fun restoreTags() = ShippedTags.restore()
+
     private val frames = FrameRequestSource()
 
     private inner class AnimatingHost : HostConnection {

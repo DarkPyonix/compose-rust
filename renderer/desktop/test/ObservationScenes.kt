@@ -4,6 +4,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -22,6 +26,7 @@ import dev.darkpyonix.composerust.runtime.ComposeRustContent
 import dev.darkpyonix.composerust.runtime.ComposeRustHost
 import dev.darkpyonix.composerust.runtime.HostConnection
 import dev.darkpyonix.composerust.runtime.rememberComposeRustHost
+import dev.darkpyonix.composerust.ui.node.NodeTestTags
 import dev.darkpyonix.composerust.ui.node.RenderNodeObserver
 import dev.darkpyonix.composerust.ui.platform.FrameRequestSource
 import dev.darkpyonix.composerust.ui.platform.LocalFrameRequests
@@ -106,6 +111,9 @@ internal class Observed {
     val measures = NodeCounts()
     val lastChain = arrayOfNulls<Modifier>(MAX_NODE_ID)
 
+    /** Each node's coordinates, kept from when it was last placed. */
+    val placed = arrayOfNulls<LayoutCoordinates>(MAX_NODE_ID)
+
     fun install() {
         RenderNodeObserver.onCompose = compositions::count
         RenderNodeObserver.onMeasure = measures::count
@@ -115,6 +123,18 @@ internal class Observed {
             chains.count(id)
             if (id in lastChain.indices) lastChain[id] = chain
         }
+        RenderNodeObserver.onPlaced = { id, coordinates -> if (id in placed.indices) placed[id] = coordinates }
+    }
+
+    /**
+     * Where node [id] is drawn now, in the root's pixels, unclipped: its place after every
+     * offset and layer in its chain. Read through the coordinates the node was placed with,
+     * so it needs no test tag.
+     */
+    fun boundsOf(id: Int): Rect {
+        val coordinates = placed[id] ?: fail("node $id was never placed")
+        val origin = coordinates.positionInRoot()
+        return Rect(origin, Size(coordinates.size.width.toFloat(), coordinates.size.height.toFloat()))
     }
 
     fun clear() {
@@ -132,7 +152,27 @@ internal class Observed {
             RenderNodeObserver.onDraw = null
             RenderNodeObserver.onBuildDrawCache = null
             RenderNodeObserver.onModifierChain = null
+            RenderNodeObserver.onPlaced = null
         }
+    }
+}
+
+/**
+ * Runs a test class the way a shipped renderer runs: with no per-node test tags. The NFR-9
+ * and accessibility tests measure what ships, and a tag on every node is a semantics node
+ * on every node. The desktop test run turns tags on for every other test; a class that
+ * calls [off] before each test and [restore] after it is measured without them.
+ */
+internal object ShippedTags {
+    private var before: Boolean? = null
+
+    fun off() {
+        if (before == null) before = NodeTestTags.enabled
+        NodeTestTags.enabled = false
+    }
+
+    fun restore() {
+        before?.let { NodeTestTags.enabled = it }
     }
 }
 

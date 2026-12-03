@@ -3,22 +3,19 @@ package dev.darkpyonix.composerust.test
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.getUnclippedBoundsInRoot
-import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.runComposeUiTest
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.width
 import dev.darkpyonix.composerust.protocol.Modifier as ProtocolModifier
 import dev.darkpyonix.composerust.protocol.Mutation
 import dev.darkpyonix.composerust.protocol.Paint
 import dev.darkpyonix.composerust.protocol.PropertyKind
 import dev.darkpyonix.composerust.protocol.PropertyValue
 import dev.darkpyonix.composerust.protocol.WidgetKind
-import dev.darkpyonix.composerust.ui.node.nodeTestTag
 import kotlin.math.abs
 import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -41,8 +38,14 @@ private const val MOVING_COUNT = 100
 class HostObservationTest {
     private val observed = Observed()
 
+    @BeforeTest
+    fun shipped() = ShippedTags.off()
+
     @AfterTest
-    fun clear() = Observed.uninstall()
+    fun clear() {
+        Observed.uninstall()
+        ShippedTags.restore()
+    }
 
     private fun twoTexts() = buildList {
         sceneRoot(ROOT, 300f, 200f, widget = WidgetKind.Column)
@@ -64,7 +67,7 @@ class HostObservationTest {
         scene.hostFrame()
         scene.rendererFrame()
 
-        onNodeWithTag(nodeTestTag(FIRST)).assertTextEquals("changed")
+        onNodeWithText("changed").assertExists()
         assertEquals(0, observed.compositions[SECOND], "the other node was recomposed by a text it does not read")
         assertEquals(0, observed.compositions[ROOT], "the parent was recomposed by a child's text")
         assertTrue(observed.compositions[FIRST] <= 1, "the changed node was recomposed ${observed.compositions[FIRST]} times")
@@ -88,7 +91,7 @@ class HostObservationTest {
         scene.hostFrame()
         scene.rendererFrame()
 
-        onNodeWithTag(nodeTestTag(FIRST)).assertTextEquals("first")
+        onNodeWithText("first").assertExists()
         assertEquals(
             0,
             observed.compositions[FIRST],
@@ -177,11 +180,11 @@ class HostObservationTest {
                 repeat(frames) { frame ->
                     scene.hostFrame()
                     if (frame % 150 == 149) {
-                        val bounds = onNodeWithTag(nodeTestTag(MOVING)).getUnclippedBoundsInRoot()
+                        val bounds = observed.boundsOf(MOVING)
                         val x = ((frame + 1) % 300).toFloat()
                         val y = ((frame + 1) % 200).toFloat()
                         assertTrue(
-                            abs(bounds.left.value - x) < 0.5f && abs(bounds.top.value - y) < 0.5f,
+                            abs(bounds.left - x) < 0.5f && abs(bounds.top - y) < 0.5f,
                             "$name: frame ${frame + 1} drew the node at ${bounds.left}, ${bounds.top}, not $x, $y",
                         )
                     }
@@ -230,7 +233,8 @@ class HostObservationTest {
                 assertEquals(emptyList(), observed.chains.nonZero(), "$name: chains built again")
                 if (name == "Background") {
                     // The last frame sent blue: the change reached the screen.
-                    val pixel = onNodeWithTag(nodeTestTag(MOVING)).captureToImage().toPixelMap()[20, 20]
+                    val at = observed.boundsOf(MOVING)
+                    val pixel = onRoot().captureToImage().toPixelMap()[at.left.toInt() + 20, at.top.toInt() + 20]
                     assertTrue(
                         pixel.blue > 0.9f && pixel.red < 0.1f,
                         "Background: the last colour sent is not the one drawn, found $pixel",
@@ -260,8 +264,8 @@ class HostObservationTest {
         repeat(MEASURED_FRAMES) { frame ->
             scene.hostFrame()
             if (frame % 100 == 99) {
-                val drawn = onNodeWithTag(nodeTestTag(FIRST)).getUnclippedBoundsInRoot().width
-                assertTrue(abs(drawn.value - width(frame + 1)) < 0.5f, "frame ${frame + 1} drew a width of $drawn")
+                val drawn = observed.boundsOf(FIRST).width
+                assertTrue(abs(drawn - width(frame + 1)) < 0.5f, "frame ${frame + 1} drew a width of $drawn")
             }
         }
 
@@ -288,8 +292,8 @@ class HostObservationTest {
         scene.rendererFrame()
 
         assertTrue(observed.chains[FIRST] >= 1, "a slot that changed from Alpha to Offset did not build the chain again")
-        val bounds = onNodeWithTag(nodeTestTag(FIRST)).getUnclippedBoundsInRoot()
-        assertEquals(60.dp, bounds.left, "the Offset that took the slot is not drawn")
-        assertEquals(30.dp, bounds.top, "the Offset that took the slot is not drawn")
+        val bounds = observed.boundsOf(FIRST)
+        assertEquals(60f, bounds.left, "the Offset that took the slot is not drawn")
+        assertEquals(30f, bounds.top, "the Offset that took the slot is not drawn")
     }
 }

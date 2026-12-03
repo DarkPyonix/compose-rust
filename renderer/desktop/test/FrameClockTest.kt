@@ -2,6 +2,8 @@ package dev.darkpyonix.composerust.test
 
 import dev.darkpyonix.composerust.ui.platform.FrameRequestSource
 import dev.darkpyonix.composerust.ui.platform.serveFrameRequests
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlinx.coroutines.cancelAndJoin
@@ -19,6 +21,12 @@ import kotlinx.coroutines.runBlocking
  * has stopped is a separate path with its own tests, so it is set far beyond these.
  */
 class FrameClockTest {
+    @BeforeTest
+    fun shipped() = ShippedTags.off()
+
+    @AfterTest
+    fun restoreTags() = ShippedTags.restore()
+
     @Test
     fun nfr9_one_frame_clock_per_window_requests_between_ticks_are_one_host_frame() = runBlocking {
         val frames = FrameRequestSource()

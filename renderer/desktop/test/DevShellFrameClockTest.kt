@@ -15,6 +15,8 @@ import dev.darkpyonix.composerust.runtime.HostConnection
 import dev.darkpyonix.composerust.runtime.rememberComposeRustHost
 import dev.darkpyonix.composerust.ui.platform.FrameRequestSource
 import dev.darkpyonix.composerust.ui.platform.LocalFrameRequests
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -28,6 +30,12 @@ import kotlin.test.assertEquals
  */
 @OptIn(ExperimentalTestApi::class)
 class DevShellFrameClockTest {
+    @BeforeTest
+    fun shipped() = ShippedTags.off()
+
+    @AfterTest
+    fun restoreTags() = ShippedTags.restore()
+
     private val frames = FrameRequestSource()
 
     /** A Host whose every frame changes the label and asks for the next one. */

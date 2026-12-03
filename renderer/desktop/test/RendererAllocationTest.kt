@@ -43,6 +43,7 @@ import dev.darkpyonix.composerust.ui.platform.serveFrameRequests
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -186,8 +187,14 @@ private class ImmediateClock : suspend (FrameCallback) -> Unit {
 class RendererAllocationTest {
     private val observed = Observed()
 
+    @BeforeTest
+    fun shipped() = ShippedTags.off()
+
     @AfterTest
-    fun clear() = Observed.uninstall()
+    fun clear() {
+        Observed.uninstall()
+        ShippedTags.restore()
+    }
 
     /** The bar of `driven` and `css` written in Compose, its width a state changed every frame. */
     private fun twinWidthBytes(width: (Int) -> Float): Long {

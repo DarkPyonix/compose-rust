@@ -62,7 +62,6 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -91,6 +90,7 @@ import dev.darkpyonix.composerust.ui.node.Node
 import dev.darkpyonix.composerust.ui.node.NodeTable
 import dev.darkpyonix.composerust.ui.node.RenderNode
 import dev.darkpyonix.composerust.ui.node.TableError
+import dev.darkpyonix.composerust.ui.node.hostTestTag
 import dev.darkpyonix.composerust.ui.node.nodeTestTag
 import kotlin.math.roundToInt
 
@@ -522,7 +522,7 @@ private fun SplitPaneLayout(
             Row(Modifier.fillMaxSize()) {
                 Box(
                     Modifier
-                        .testTag(splitSideTestTag(node.id))
+                        .hostTestTag(splitSideTestTag(node.id))
                         .width(shown.dp)
                         .fillMaxHeight()
                         .clipToBounds()
@@ -531,7 +531,7 @@ private fun SplitPaneLayout(
                 if (line > 0f) {
                     Box(Modifier.width(style.lineWidth).fillMaxHeight().background(style.lineColor))
                 }
-                Box(Modifier.testTag(splitBodyTestTag(node.id)).weight(1f).fillMaxHeight()) {
+                Box(Modifier.hostTestTag(splitBodyTestTag(node.id)).weight(1f).fillMaxHeight()) {
                     bodyContent()
                 }
             }
@@ -543,13 +543,13 @@ private fun SplitPaneLayout(
         }
 
         SplitPanePresentation.Overlay -> Box(Modifier.fillMaxSize().then(shortcut)) {
-            Box(Modifier.testTag(splitBodyTestTag(node.id)).fillMaxSize()) { bodyContent() }
+            Box(Modifier.hostTestTag(splitBodyTestTag(node.id)).fillMaxSize()) { bodyContent() }
             if (shown > 0f && collapsible) {
                 // Pressing what the side pane covers puts it away, and that is a fold like
                 // any other: reported once, as zero.
                 Box(
                     Modifier
-                        .testTag(splitScrimTestTag(node.id))
+                        .hostTestTag(splitScrimTestTag(node.id))
                         .fillMaxSize()
                         .background(style.scrim)
                         .pointerInput(node.id) {
@@ -567,7 +567,7 @@ private fun SplitPaneLayout(
             }
             Box(
                 Modifier
-                    .testTag(splitSideTestTag(node.id))
+                    .hostTestTag(splitSideTestTag(node.id))
                     .width(shown.dp)
                     .fillMaxHeight()
                     .shadow(if (shown > 0f) 8.dp else 0.dp)
@@ -615,7 +615,7 @@ private fun SplitPaneLayout(
                             Row(Modifier.fillMaxWidth().height(BACK_BAR_HEIGHT)) {
                                 Box(
                                     Modifier
-                                        .testTag(splitBackTestTag(node.id))
+                                        .hostTestTag(splitBackTestTag(node.id))
                                         .padding(theme.space(SpaceRole.Xs))
                                         .size(BACK_BAR_HEIGHT - 8.dp)
                                         .clip(theme.shape(ShapeRole.Full))
@@ -629,7 +629,7 @@ private fun SplitPaneLayout(
                         }
                         Box(
                             Modifier
-                                .testTag(splitBodyTestTag(node.id))
+                                .hostTestTag(splitBodyTestTag(node.id))
                                 .weight(1f)
                                 .fillMaxWidth()
                                 .then(
@@ -642,7 +642,7 @@ private fun SplitPaneLayout(
                         ) { bodyContent() }
                     }
                 } else {
-                    Box(Modifier.testTag(splitSideTestTag(node.id)).fillMaxSize()) { sideContent() }
+                    Box(Modifier.hostTestTag(splitSideTestTag(node.id)).fillMaxSize()) { sideContent() }
                 }
             }
         }
@@ -702,7 +702,7 @@ private fun SplitDivider(
     val cursor = platformResizeCursor
     Box(
         modifier
-            .testTag(splitDividerTestTag(nodeId))
+            .hostTestTag(splitDividerTestTag(nodeId))
             .width(style.grabWidth)
             .fillMaxHeight()
             .then(if (style.resizeCursor && cursor != null) Modifier.pointerHoverIcon(cursor) else Modifier)
