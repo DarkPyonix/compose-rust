@@ -14,8 +14,8 @@ use compose_rust::schema::{
     WheelDeltaMode,
 };
 use compose_rust::ui::*;
-use compose_rust::{Cursor, UserSelect};
-use std::cell::RefCell;
+use compose_rust::{ComposeHost, Cursor, UserSelect};
+use std::cell::{Cell, RefCell};
 use std::sync::{Mutex, MutexGuard};
 use support::Tree;
 
@@ -410,4 +410,155 @@ fn fr46_row_hears_double_press_context_menu_and_wheel() {
             );
         });
     });
+}
+
+thread_local! {
+    /// Whether the nesting box's handler consumes its own event this time.
+    static OUTER_CONSUMES: Cell<bool> = const { Cell::new(false) };
+    /// What the event dispatched from inside that handler ended up as.
+    static INNER_CONSUMED: Cell<Option<bool>> = const { Cell::new(None) };
+    /// The press the keeping box's handler held on to past its call.
+    static KEPT: RefCell<Option<::compose_rust::PointerEvent>> = const { RefCell::new(None) };
+}
+
+/// The event a dispatch made from inside a handler hands its own handler.
+fn wheel_event(delta_y: f32) -> ::compose_rust::PointerEvent {
+    ::compose_rust::PointerEvent::new(
+        PointerKind::Wheel,
+        1,
+        PointerType::Mouse,
+        0.0,
+        0.0,
+        0,
+        0,
+        0,
+        0,
+        0.0,
+        delta_y,
+        WheelDeltaMode::Pixel,
+        0,
+    )
+}
+
+#[Composable]
+fn NestingScreen() {
+    Column!({
+        // Its handler dispatches a wheel while its own press is still being handled, and
+        // decides the opposite for the wheel of what it decides for the press.
+        Box!(
+            on_pointer = Some((PointerKinds::DOWN, |event: ::compose_rust::PointerEvent| {
+                let outer_consumes = OUTER_CONSUMES.with(Cell::get);
+                if outer_consumes {
+                    event.consume();
+                }
+                let inner = wheel_event(4.0);
+                if !outer_consumes {
+                    inner.consume();
+                }
+                INNER_CONSUMED.with(|seen| seen.set(Some(inner.consumed())));
+            })),
+            {
+                Text!("nesting");
+            }
+        );
+        // Keeps the first press it is handed and never consumes a press; consumes every
+        // release.
+        Row!(
+            on_pointer = Some((
+                PointerKinds::DOWN | PointerKinds::UP,
+                |event: ::compose_rust::PointerEvent| {
+                    if event.kind() == PointerKind::Down {
+                        KEPT.with(|kept| {
+                            kept.borrow_mut().get_or_insert_with(|| event.clone());
+                        });
+                    } else {
+                        event.consume();
+                    }
+                }
+            )),
+            {
+                Text!("keeping");
+            }
+        );
+    });
+}
+
+fn start_nesting() -> (ComposeHost, Tree) {
+    let mut host = ComposeHost::with_content(NestingScreen);
+    let mut tree = Tree::default();
+    tree.apply(host.rebuild().expect("the first batch encodes"));
+    (host, tree)
+}
+
+fn dispatch_on(host: &mut ComposeHost, event: &HostEvent<'_>) -> i64 {
+    let mut bytes = Vec::new();
+    encode_event(event, &mut bytes).unwrap();
+    let (_, result) = host.dispatch_event(&bytes).expect("the event dispatches");
+    result
+}
+
+/// An event made while another's handler is still running gets its own consumed flag, so
+/// what the Host reads back for the outer event is what the outer handler decided, whichever
+/// way each of the two decided.
+///
+/// The outer press goes through the Host's real dispatch. The Host cannot be entered again
+/// from inside a handler (the boundary holds the Host borrowed for the whole call, and
+/// `ComposeHost::dispatch_event` takes it by `&mut`), so the inner event is made with the
+/// public constructor the Host uses, at the point a reentrant dispatch would make it.
+#[test]
+fn fr46_nested_event_does_not_clobber_the_outer_consumed_flag() {
+    let (mut host, tree) = start_nesting();
+    let (node, handler) = tree.find("Box", None, 0, PropertyKind::OnPointer);
+    for outer_consumes in [true, false, true, false] {
+        OUTER_CONSUMES.with(|flag| flag.set(outer_consumes));
+        INNER_CONSUMED.with(|seen| seen.set(None));
+        let result = dispatch_on(&mut host, &pointer(PointerKind::Down, node, handler));
+        assert_eq!(
+            INNER_CONSUMED.with(Cell::get),
+            Some(!outer_consumes),
+            "the inner event keeps what its handler decided"
+        );
+        assert_eq!(
+            result,
+            i64::from(outer_consumes),
+            "the outer press reads back what the outer handler decided, not the inner one"
+        );
+    }
+}
+
+/// An event a handler keeps past its call keeps its own flag: later events, consumed or
+/// not, do not change it, and consuming it late changes nothing a later event answers.
+#[test]
+fn fr46_kept_event_keeps_its_own_consumed_flag() {
+    KEPT.with(|kept| kept.borrow_mut().take());
+    let (mut host, tree) = start_nesting();
+    let (node, handler) = tree.find("Row", None, 0, PropertyKind::OnPointer);
+
+    assert_eq!(dispatch_on(&mut host, &pointer(PointerKind::Down, node, handler)), 0);
+    let kept = KEPT
+        .with(|kept| kept.borrow().clone())
+        .expect("the handler kept its press");
+    assert!(!kept.consumed());
+
+    assert_eq!(
+        dispatch_on(&mut host, &pointer(PointerKind::Up, node, handler)),
+        1,
+        "the release is consumed"
+    );
+    assert!(!kept.consumed(), "consuming a later event does not consume the kept one");
+
+    kept.consume();
+    assert_eq!(
+        dispatch_on(&mut host, &pointer(PointerKind::Down, node, handler)),
+        0,
+        "a kept event consumed late does not answer for a new one"
+    );
+    assert!(kept.consumed(), "a new event does not reset the kept one's flag");
+
+    // Made outside any dispatch: a fresh event starts unconsumed and stays apart.
+    let fresh = wheel_event(1.0);
+    assert!(!fresh.consumed());
+    fresh.consume();
+    assert!(kept.consumed() && fresh.consumed());
+    KEPT.with(|kept| kept.borrow_mut().take());
 }

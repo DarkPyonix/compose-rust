@@ -5,10 +5,52 @@
 //! carried, the range a list asked for. Every runtime hands the same ones over.
 
 use crate::Key;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::thread::LocalKey;
+
+/// How many answer cells of one kind a thread keeps for reuse. Enough for every event that
+/// can be alive at once in practice: the one being dispatched, any dispatched from inside its
+/// handler, and the few a handler keeps. Past this, a new event gets a cell of its own that
+/// is not kept, so a handler that hoards events costs allocations rather than a longer search.
+const POOLED_CELLS: usize = 16;
+
+type CellPool<T> = RefCell<Vec<Rc<Cell<T>>>>;
+
+thread_local! {
+    static FLAG_CELLS: CellPool<bool> = const { RefCell::new(Vec::new()) };
+    static NESTED_SCROLL_CELLS: CellPool<(f32, f32)> = const { RefCell::new(Vec::new()) };
+}
+
+/// A cell for a new event's answer, set to `initial`.
+///
+/// It is the first pooled cell no live event holds, so a stream of events reuses the same
+/// few cells and allocates nothing, while two events alive at the same time (one dispatched
+/// from inside the other's handler, or one a handler kept) never share a cell.
+fn answer_cell<T: Copy + 'static>(
+    pool: &'static LocalKey<CellPool<T>>,
+    initial: T,
+) -> Rc<Cell<T>> {
+    pool.with(|pool| {
+        let mut pool = pool.borrow_mut();
+        // A count of one is the pool's own reference: no event holds the cell any more.
+        if let Some(cell) = pool.iter().find(|cell| Rc::strong_count(cell) == 1) {
+            cell.set(initial);
+            return Rc::clone(cell);
+        }
+        let cell = Rc::new(Cell::new(initial));
+        if pool.len() < POOLED_CELLS {
+            pool.push(Rc::clone(&cell));
+        }
+        cell
+    })
+}
 
 /// A key-down event whose consumption state is shared with the Host boundary.
+///
+/// The flag lives in a cell taken from a small per-thread pool, the same one pointer events
+/// and back requests use. A cell goes back to the pool once every copy of its event is
+/// dropped, so a stream of events allocates nothing and two live events never share one.
 #[derive(Clone, Debug)]
 pub struct KeyEvent {
     key: Key,
@@ -33,7 +75,7 @@ impl KeyEvent {
             repeat: false,
             code: 0,
             text: String::new(),
-            consumed: Rc::new(Cell::new(false)),
+            consumed: answer_cell(&FLAG_CELLS, false),
         }
     }
 
@@ -107,7 +149,7 @@ impl BackRequested {
     pub fn new(source: crate::schema::BackSource) -> Self {
         Self {
             source,
-            consumed: Rc::new(Cell::new(false)),
+            consumed: answer_cell(&FLAG_CELLS, false),
         }
     }
 
@@ -305,7 +347,7 @@ impl PointerEvent {
             delta_y,
             delta_mode,
             timestamp_nanos,
-            consumed: Rc::new(Cell::new(false)),
+            consumed: answer_cell(&FLAG_CELLS, false),
         }
     }
 
@@ -442,13 +484,6 @@ impl std::ops::BitOr for NestedScrollKinds {
     }
 }
 
-thread_local! {
-    /// The cell every [`NestedScroll`] on this thread writes its answer to. One cell, made
-    /// once and reset before each event, so a stream of scroll steps allocates nothing: a
-    /// handler is called once per step and per subscribed node, often several times a frame.
-    static NESTED_SCROLL_ANSWER: Rc<Cell<(f32, f32)>> = Rc::new(Cell::new((0.0, 0.0)));
-}
-
 /// One step of a nested scroll handed to a handler: what is left to scroll or fling, and
 /// what the nodes inside already took.
 ///
@@ -462,8 +497,10 @@ thread_local! {
 /// was available on each axis, so taking too much, or the wrong way, takes everything or
 /// nothing rather than failing.
 ///
-/// The answer belongs to the call it was made in. An event kept after its handler returns
-/// and consumed later takes from whatever step is being asked about then.
+/// The answer belongs to this event alone. The Host reads it when the handler returns, so
+/// consuming a kept event later changes nothing the Renderer sees. Its cell comes from a
+/// small per-thread pool and goes back once every copy of the event is dropped, which is
+/// what lets a stream of scroll steps run without allocating.
 #[derive(Clone, Debug)]
 pub struct NestedScroll {
     phase: crate::schema::NestedScrollPhase,
@@ -482,8 +519,7 @@ impl NestedScroll {
         available: (f32, f32),
         consumed_by_children: (f32, f32),
     ) -> Self {
-        let answer = NESTED_SCROLL_ANSWER.with(Rc::clone);
-        answer.set((0.0, 0.0));
+        let answer = answer_cell(&NESTED_SCROLL_CELLS, (0.0, 0.0));
         Self {
             phase,
             source,

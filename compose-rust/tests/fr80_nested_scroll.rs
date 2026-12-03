@@ -16,6 +16,7 @@ use compose_rust::schema::{
     NestedScrollSource, PropertyKind,
 };
 use compose_rust::ui::*;
+use std::cell::Cell;
 use support::Tree;
 
 const MUTATIONS: &[u8] = include_bytes!("vectors/mutations.bin");
@@ -630,4 +631,74 @@ fn fr80_scrolling_down_never_reveals() {
         &step(column, handler, NestedScrollPhase::Settled, 0.0, 0.0),
     );
     assert_eq!(pull_shown(&tree), "pull=0.0");
+}
+
+thread_local! {
+    /// Whether the outer handler takes from its own step this time.
+    static OUTER_TAKES: Cell<bool> = const { Cell::new(false) };
+    /// What the step made from inside that handler ended up answering.
+    static INNER_TOOK: Cell<Option<(f32, f32)>> = const { Cell::new(None) };
+}
+
+/// A step made while another step's handler is still running answers for itself, so what
+/// the Host reads back for the outer step is what the outer handler took, whichever of the
+/// two took something.
+///
+/// The outer step goes through the Host's real dispatch. The Host cannot be entered again
+/// from inside a handler (the boundary holds the Host borrowed for the whole call, and
+/// `ComposeHost::dispatch_event` takes it by `&mut`), so the inner step is made with the
+/// public constructor the Host uses, at the point a reentrant dispatch would make it. In
+/// the first case the outer handler answers before the inner step exists, so a cell shared
+/// between the two would be reset under it.
+#[test]
+fn fr80_nested_scroll_answer_belongs_to_its_own_event() {
+    let (mut host, mut tree) = start(|| {
+        Box!(
+            on_nested_scroll = Some((NestedScrollKinds::ALL, |event: NestedScroll| {
+                let outer_takes = OUTER_TAKES.with(Cell::get);
+                if outer_takes {
+                    event.consume(0.0, 7.0);
+                }
+                let inner = NestedScroll::new(
+                    NestedScrollPhase::PreScroll,
+                    NestedScrollSource::Drag,
+                    NestedScrollPointer::Touch,
+                    (0.0, 5.0),
+                    (0.0, 0.0),
+                );
+                if !outer_takes {
+                    inner.consume_all();
+                }
+                INNER_TOOK.with(|took| took.set(Some(inner.consumed())));
+            })),
+            {
+                Text!("outer");
+            }
+        );
+    });
+    let (node, handler) = tree.find("Box", None, 0, PropertyKind::OnNestedScroll);
+    for outer_takes in [true, false, true, false] {
+        OUTER_TAKES.with(|takes| takes.set(outer_takes));
+        INNER_TOOK.with(|took| took.set(None));
+        let (_, result) = dispatch(
+            &mut host,
+            &mut tree,
+            &step(node, handler, NestedScrollPhase::PreScroll, 40.0, 0.0),
+        );
+        let (outer, inner) = if outer_takes {
+            ((0.0, 7.0), (0.0, 0.0))
+        } else {
+            ((0.0, 0.0), (0.0, 5.0))
+        };
+        assert_eq!(
+            INNER_TOOK.with(Cell::get),
+            Some(inner),
+            "the inner step keeps what its handler took"
+        );
+        assert_eq!(
+            answer(result),
+            outer,
+            "the outer step answers what the outer handler took, not the inner one"
+        );
+    }
 }
