@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.snapshots.MutableSnapshot
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.snapshotFlow
@@ -134,8 +135,9 @@ fun interface EventDispatcher {
  * The calls are synchronous and on this thread: there is no queue between the two sides, and
  * a batch is consumed inside the call that produced it.
  *
- * Every batch is applied inside a single `Snapshot.withMutableSnapshot` transaction, so the
- * intermediate states of a batch are never drawn.
+ * Every batch is applied inside a single mutable snapshot, applied once the batch is in, so the
+ * intermediate states of a batch are never drawn. The snapshot is taken when the batch's first
+ * mutation arrives, so a call the Host answers with nothing opens none.
  */
 class ComposeRustHost(private val connection: HostConnection) : EventDispatcher {
     /**
@@ -194,6 +196,8 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
             report(event)
             return 0L
         }
+        // A plain local: `applyTransaction` is inlined, so the call below writes it directly
+        // rather than through a captured, heap-allocated reference.
         var result = 0L
         applyTransaction { apply -> result = connection.dispatchEvent(event, apply) }
         return result
@@ -231,9 +235,7 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
         // where the letter was found, inside a composition or a measure call, because the
         // Host answers each with a batch that registers the font. The text set in it is
         // composed again when it arrives.
-        table.assets.drainWanted { assetId ->
-            dispatch(HostEvent.AssetWanted(nodeId = 0, handlerId = 0, assetId = assetId))
-        }
+        table.assets.drainWanted(askForAsset)
         applyTransaction { apply -> connection.renderFrame(frameTimeNanos, apply) }
     }
 
@@ -242,7 +244,7 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
      * they asked for. Called inside a frame, on the thread the Host was started on.
      */
     internal fun tickAnimations(frameTimeNanos: Long, theme: dev.darkpyonix.composerust.design.ResolvedTheme) {
-        table.animations.tick(frameTimeNanos, theme) { event -> dispatch(event) }
+        table.animations.tick(frameTimeNanos, theme, dispatchEach)
     }
 
     /** The last system appearance told to the Host, or null before the first report. */
@@ -273,21 +275,132 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
         connection.shutdown()
     }
 
-    private fun applyTransaction(call: ((Mutation) -> Unit) -> Unit) {
-        val protocolErrors = mutableListOf<TableError>()
-        var editorEvents: List<HostEvent> = emptyList()
-        Snapshot.withMutableSnapshot {
+    /**
+     * What one batch collects until it is over: the snapshot its mutations go into, once the
+     * first arrives, and the errors and editor events to hand the Host after it.
+     *
+     * Kept and reused rather than made per call, because every event and every frame is a
+     * batch and steady state allocates nothing. One per depth: the Host is handed the errors
+     * and editor events after the batch, and each of those calls can be a batch of its own
+     * (an editor event always is; a report may be answered with another dispatch). The
+     * nested batch takes the next slot, so it never clears or adds to the list the outer one
+     * is still walking.
+     */
+    private class Transaction {
+        var snapshot: MutableSnapshot? = null
+        val errors = ArrayList<TableError>()
+        val events = ArrayList<HostEvent>()
+    }
+
+    private val transactions = ArrayList<Transaction>()
+
+    /** How many batches are open on this thread's stack, the innermost being `transactions[depth - 1]`. */
+    private var depth = 0
+
+    /**
+     * What a batch's mutations are handed to. One object for the Host's lifetime: a lambda
+     * written at each call site would be a new one per call, since it captures this Host.
+     */
+    private val applyMutation: (Mutation) -> Unit = { mutation -> applyInTransaction(mutation) }
+
+    /** What a report's answer is handed to. Each mutation is its own transaction, as before. */
+    private val applyReported: (Mutation) -> Unit = { mutation ->
+        Snapshot.withMutableSnapshot { table.apply(mutation) }
+    }
+
+    private val askForAsset: (Int) -> Unit = { assetId ->
+        dispatch(HostEvent.AssetWanted(nodeId = 0, handlerId = 0, assetId = assetId))
+    }
+
+    private val dispatchEach: (HostEvent) -> Unit = { event -> dispatch(event) }
+
+    /**
+     * Runs one boundary call as a batch.
+     *
+     * Inline so that the call written at each site, and whatever it captures (the event, the
+     * frame time, the local the result goes into), is compiled into the caller instead of
+     * becoming an object per call.
+     */
+    private inline fun applyTransaction(call: ((Mutation) -> Unit) -> Unit) {
+        val transaction = beginTransaction()
+        try {
             try {
-                call { mutation -> table.apply(mutation) }
-            } catch (error: Throwable) {
-                // A malformed batch must not take the process down: it becomes a reported
-                // protocol error instead.
-                if (error is InterruptedException) throw error
-                protocolErrors += TableError(PROTOCOL_DECODE_ERROR, error.describe())
+                try {
+                    call(applyMutation)
+                } catch (error: Throwable) {
+                    // A malformed batch must not take the process down: it becomes a
+                    // reported protocol error instead.
+                    if (error is InterruptedException) throw error
+                    transaction.errors += TableError(PROTOCOL_DECODE_ERROR, error.describe())
+                }
+                commit(transaction)
+            } finally {
+                transaction.snapshot?.dispose()
+                transaction.snapshot = null
             }
-            protocolErrors += table.drainErrors()
-            editorEvents = table.drainEvents()
+            finish(transaction)
+        } finally {
+            transaction.errors.clear()
+            transaction.events.clear()
+            depth--
         }
+    }
+
+    private fun beginTransaction(): Transaction {
+        if (depth == transactions.size) transactions.add(Transaction())
+        return transactions[depth++]
+    }
+
+    /**
+     * One mutation of the innermost open batch, applied inside its snapshot.
+     *
+     * The snapshot is taken here, on the first mutation, and not before the call: most events
+     * are answered with no mutation at all (a pointer move nobody consumed, a nested scroll
+     * step), and taking and applying a snapshot for them costs several objects each time.
+     *
+     * Each mutation enters the snapshot on its own, with `enter`, because a snapshot opened
+     * here has to stay current until the Host's call returns, and the only stable way to
+     * hold one open across that call is to enter it around each piece of work done in it.
+     * `enter` is inline and allocates nothing; between two mutations the Host is decoding,
+     * which reads no snapshot state.
+     */
+    private fun applyInTransaction(mutation: Mutation) {
+        val transaction = transactions[depth - 1]
+        val snapshot = transaction.snapshot
+            ?: Snapshot.takeMutableSnapshot().also { transaction.snapshot = it }
+        snapshot.enter { table.apply(mutation) }
+    }
+
+    /**
+     * Collects what the batch left behind and applies its snapshot, if it opened one.
+     *
+     * The drains run inside the snapshot when there is one, as they did when every batch had
+     * one: a batch may start an animation before the record it plays on, and what the drain
+     * decides about it belongs to the same transaction. With no mutation there is nothing new
+     * for them to find, and they run against the global state.
+     */
+    private fun commit(transaction: Transaction) {
+        val snapshot = transaction.snapshot
+        if (snapshot == null) {
+            drain(transaction)
+            // Applying a snapshot also told Compose about whatever had been written to the
+            // global state since the last time anyone did, so a state written outside a
+            // snapshot reached the UI with the next batch. A batch that opens none does the
+            // same here, so nothing waits for some other caller to say it. It builds nothing
+            // when no write is pending, which is every call in steady state.
+            Snapshot.sendApplyNotifications()
+            return
+        }
+        snapshot.enter { drain(transaction) }
+        snapshot.apply().check()
+    }
+
+    private fun drain(transaction: Transaction) {
+        table.drainErrors(transaction.errors)
+        table.drainEvents(transaction.events)
+    }
+
+    private fun finish(transaction: Transaction) {
         // Reported after the transaction so the Host is never re-entered mid-batch.
         //
         // A Host is free to reject the report itself: nothing promises that reporting an
@@ -296,7 +409,12 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
         // would turn a reported error into a crashed composition, which is the outcome the
         // report exists to prevent, so the report is best effort and the original error is
         // what gets printed.
-        protocolErrors.forEach { error ->
+        //
+        // By index, not with an iterator, which would be an object per batch.
+        val errors = transaction.errors
+        var index = 0
+        while (index < errors.size) {
+            val error = errors[index++]
             report(
                 HostEvent.ProtocolError(
                     nodeId = NodeTable.ROOT_ID,
@@ -309,7 +427,9 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
         // What a code editor did with an edit the batch asked of it: the change it made, or
         // the refusal. After the batch for the same reason as the errors above, and each in
         // its own call, because the Host answers each one with a batch of its own.
-        editorEvents.forEach { event -> dispatch(event) }
+        val events = transaction.events
+        index = 0
+        while (index < events.size) dispatch(events[index++])
         afterBatch?.invoke()
     }
 
@@ -320,7 +440,7 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
      */
     private fun report(event: HostEvent.ProtocolError) {
         try {
-            connection.dispatchEvent(event) { mutation -> Snapshot.withMutableSnapshot { table.apply(mutation) } }
+            connection.dispatchEvent(event, applyReported)
         } catch (refused: Throwable) {
             if (refused is InterruptedException) throw refused
             onProtocolError(TableError(event.code, event.message))

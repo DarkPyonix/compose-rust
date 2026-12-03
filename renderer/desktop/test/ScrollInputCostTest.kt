@@ -16,7 +16,12 @@ import androidx.compose.ui.unit.Density
 import dev.darkpyonix.composerust.foundation.HostNestedScrollConnection
 import dev.darkpyonix.composerust.protocol.HostEvent
 import dev.darkpyonix.composerust.protocol.Mutation
+import dev.darkpyonix.composerust.protocol.NestedScrollPhase
+import dev.darkpyonix.composerust.protocol.NestedScrollPointer
+import dev.darkpyonix.composerust.protocol.NestedScrollSource
 import dev.darkpyonix.composerust.protocol.PointerKind
+import dev.darkpyonix.composerust.protocol.PointerType
+import dev.darkpyonix.composerust.protocol.WheelDeltaMode
 import dev.darkpyonix.composerust.protocol.PropertyKind
 import dev.darkpyonix.composerust.protocol.PropertyValue
 import dev.darkpyonix.composerust.protocol.WidgetKind
@@ -59,6 +64,22 @@ private const val WHEEL_BIT = 1L shl 6
 private const val SCROLL_PHASES = 1L or 2L
 
 /**
+ * A nested scroll subscription that a held drag never sends anything for: fling steps, with no
+ * phase to send them in. The node carries the same Compose modifiers as one subscribed to the
+ * scroll phases, and the Host is never called.
+ */
+private const val QUIET_NESTED = 1L shl 5
+
+/** A pointer subscription a trackpad's pan never sends anything for: the context menu. */
+private const val QUIET_POINTER = 1L shl 7
+
+/**
+ * What a per-call figure may exceed the event record by: one object's alignment, the same
+ * slack the nested scroll connection's own check allows.
+ */
+private const val SLACK = 8
+
+/**
  * A Host that answers nothing and keeps nothing. It counts what it is sent in plain fields,
  * so it adds no allocation of its own to what is measured around it.
  */
@@ -99,27 +120,37 @@ private fun MutableList<Mutation>.column(around: Int) {
     add(Mutation.Insert(around, SCROLL, 0))
 }
 
-/** A box around a column, both subscribed to both scroll phases when `subscribed`. */
-private fun nestedScene(subscribed: Boolean) = buildList {
+/**
+ * A box around a column, both subscribed to nested scroll: to both scroll phases when
+ * `sending`, else to a mask the drag never sends for.
+ *
+ * The scene that sends nothing is subscribed too, so the two carry the same Compose modifiers.
+ * Compose's hit path copies each pointer change and builds a `PointerEvent` for every pointer
+ * input node an event passes, a subscriber's included; against a scene with no subscriber that
+ * would be counted as the Renderer's, and none of it is.
+ */
+private fun nestedScene(sending: Boolean) = buildList {
     sized(OUTER, WidgetKind.Box, 100f, 100f)
     column(OUTER)
-    if (subscribed) {
-        subscribeNested(OUTER, OUTER_HANDLER, SCROLL_PHASES)
-        subscribeNested(SCROLL, SCROLL_HANDLER, SCROLL_PHASES)
-    }
+    val mask = if (sending) SCROLL_PHASES else QUIET_NESTED
+    subscribeNested(OUTER, OUTER_HANDLER, mask)
+    subscribeNested(SCROLL, SCROLL_HANDLER, mask)
 }
 
-/** Two boxes, one inside the other, around a column; both boxes hear the wheel when `subscribed`. */
-private fun wheelScene(subscribed: Boolean) = buildList {
+/**
+ * Two boxes, one inside the other, around a column; both boxes subscribe to pointer events,
+ * to the wheel when `sending`, else to a kind a pan never produces, for the reason
+ * [nestedScene] gives.
+ */
+private fun wheelScene(sending: Boolean) = buildList {
     sized(OUTER, WidgetKind.Box, 100f, 100f)
     sized(INNER, WidgetKind.Box, 100f, 100f)
     add(Mutation.Insert(OUTER, INNER, 0))
     column(INNER)
-    if (subscribed) {
-        for ((id, handler) in listOf(OUTER to OUTER_HANDLER, INNER to INNER_HANDLER)) {
-            add(Mutation.SetProp(id, PropertyKind.OnPointer, PropertyValue.Integer(handler)))
-            add(Mutation.SetProp(id, PropertyKind.PointerKinds, PropertyValue.Integer(WHEEL_BIT)))
-        }
+    val kinds = if (sending) WHEEL_BIT else QUIET_POINTER
+    for ((id, handler) in listOf(OUTER to OUTER_HANDLER, INNER to INNER_HANDLER)) {
+        add(Mutation.SetProp(id, PropertyKind.OnPointer, PropertyValue.Integer(handler)))
+        add(Mutation.SetProp(id, PropertyKind.PointerKinds, PropertyValue.Integer(kinds)))
     }
 }
 
@@ -131,6 +162,24 @@ private fun wheelScene(subscribed: Boolean) = buildList {
 @OptIn(ExperimentalTestApi::class)
 class ScrollInputCostTest {
     private val threads = ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
+
+    /** Kept in a field so building a record cannot be optimised away while it is measured. */
+    private var recordSink: HostEvent? = null
+
+    /**
+     * What one event record costs, measured rather than worked out from the runtime's object
+     * layout, the way `BoundaryCostTest` measures a string.
+     *
+     * The record is the one thing a call has to build: the protocol's events are immutable
+     * values handed to the Host, so a call that sends one makes one. Everything else on the
+     * path, the dispatch transaction included, is meant to allocate nothing.
+     */
+    private fun bytesPerRecord(make: () -> HostEvent): Long {
+        repeat(50_000) { recordSink = make() }
+        val before = threads.currentThreadAllocatedBytes
+        repeat(200_000) { recordSink = make() }
+        return (threads.currentThreadAllocatedBytes - before) / 200_000
+    }
 
     private fun ComposeUiTest.show(connection: HostConnection) {
         setContent {
@@ -194,7 +243,9 @@ class ScrollInputCostTest {
      * A drag at 240 inputs a second through a box and the column inside it, both subscribed to
      * both scroll phases. No frame makes more than four inputs, two phases and two nodes of
      * calls, 16; the connection allocates nothing; and what the whole path allocates per call,
-     * the dispatch transaction included, is printed beside the same scene unsubscribed.
+     * the dispatch transaction included, is the event record and nothing more. It is measured
+     * against the same scene subscribed to nothing the drag sends, so what Compose spends on
+     * the subscribers' modifiers is on both sides.
      */
     @Test
     fun fr80_nfr9_nested_scroll_calls_per_frame_are_bounded() {
@@ -206,7 +257,7 @@ class ScrollInputCostTest {
         for (subscribed in listOf(false, true)) {
             runComposeUiTest {
                 mainClock.autoAdvance = false
-                val host = CountingHost(nestedScene(subscribed))
+                val host = CountingHost(nestedScene(sending = subscribed))
                 show(host)
                 onNodeWithTag(nodeTestTag(SCROLL)).performTouchInput { down(center) }
                 repeat(WARM_UP_FRAMES) { dragFrame() }
@@ -228,13 +279,33 @@ class ScrollInputCostTest {
                     assertTrue(calls > 0, "the drag reached the subscribers")
                     println("nested scroll: $calls calls in $FRAMES frames, at most $worst in one")
                 } else {
-                    assertEquals(0, host.nested, "an unsubscribed scene sends no nested scroll")
+                    assertEquals(0, host.nested, "a scene subscribed to fling steps alone sends nothing while dragged")
                 }
             }
         }
+        val perCall = (bytes[1] - bytes[0]) / calls
+        val record = bytesPerRecord {
+            HostEvent.NestedScroll(
+                nodeId = OUTER,
+                handlerId = OUTER_HANDLER,
+                phase = NestedScrollPhase.PreScroll,
+                source = NestedScrollSource.Drag,
+                pointerType = NestedScrollPointer.Touch,
+                availableX = 0f,
+                availableY = -3f,
+                consumedX = 0f,
+                consumedY = 0f,
+            )
+        }
         println(
-            "nested scroll: the Renderer allocated ${(bytes[1] - bytes[0]) / calls} bytes per call " +
-                "on the whole path, ${bytes[1]} bytes against ${bytes[0]} unsubscribed",
+            "nested scroll: the Renderer allocated $perCall bytes per call on the whole path, " +
+                "${bytes[1]} bytes against ${bytes[0]} sending nothing; one event record is ${record}B",
+        )
+        assertTrue(
+            perCall <= record + SLACK,
+            "a nested scroll call allocated $perCall bytes on the Renderer's whole path, and the " +
+                "event record it sends is ${record}B. The rest of the path, the dispatch " +
+                "transaction included, is meant to allocate nothing in steady state.",
         )
     }
 
@@ -242,7 +313,8 @@ class ScrollInputCostTest {
      * A trackpad's pan at 240 moves a second over two wheel subscribers, one inside the other,
      * around a column. Each move reaches each subscriber exactly once, so no frame makes more
      * than four moves and two nodes of calls, 8, and none is sent twice. What the whole path
-     * allocates per call is printed beside the same scene unsubscribed.
+     * allocates per call is the event record and nothing more, measured against the same scene
+     * subscribed to a kind a pan never produces.
      */
     @OptIn(InternalComposeUiApi::class)
     @Test
@@ -252,7 +324,7 @@ class ScrollInputCostTest {
         for (subscribed in listOf(false, true)) {
             runComposeUiTest {
                 mainClock.autoAdvance = false
-                val host = CountingHost(wheelScene(subscribed))
+                val host = CountingHost(wheelScene(sending = subscribed))
                 show(host)
                 val at = onNodeWithTag(nodeTestTag(SCROLL)).fetchSemanticsNode().boundsInRoot.center
                 val scene = (this as SkikoComposeUiTest).scene
@@ -291,13 +363,39 @@ class ScrollInputCostTest {
                     assertEquals(2 * (moves - firstMoves), calls, "each move reaches each subscriber once")
                     println("trackpad wheel: $calls calls in $FRAMES frames, at most $worst in one")
                 } else {
-                    assertEquals(0, host.outerWheels + host.innerWheels, "an unsubscribed scene sends no wheel")
+                    assertEquals(0, host.outerWheels + host.innerWheels, "a scene not subscribed to the wheel sends no wheel")
                 }
             }
         }
+        val perCall = (bytes[1] - bytes[0]) / calls
+        val record = bytesPerRecord {
+            HostEvent.Pointer(
+                nodeId = OUTER,
+                handlerId = OUTER_HANDLER,
+                kind = PointerKind.Wheel,
+                pointerId = 1,
+                pointerType = PointerType.Mouse,
+                x = 50f,
+                y = 50f,
+                buttons = 0,
+                button = 0,
+                modifiers = 0,
+                clickCount = 0,
+                deltaX = 0f,
+                deltaY = 3f,
+                deltaMode = WheelDeltaMode.Pixel,
+                timestampNanos = 1_000_000L,
+            )
+        }
         println(
-            "trackpad wheel: the Renderer allocated ${(bytes[1] - bytes[0]) / calls} bytes per call " +
-                "on the whole path, ${bytes[1]} bytes against ${bytes[0]} unsubscribed",
+            "trackpad wheel: the Renderer allocated $perCall bytes per call on the whole path, " +
+                "${bytes[1]} bytes against ${bytes[0]} sending nothing; one event record is ${record}B",
+        )
+        assertTrue(
+            perCall <= record + SLACK,
+            "a trackpad wheel call allocated $perCall bytes on the Renderer's whole path, and the " +
+                "event record it sends is ${record}B. The rest of the path, the dispatch " +
+                "transaction included, is meant to allocate nothing in steady state.",
         )
     }
 }

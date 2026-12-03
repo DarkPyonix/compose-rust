@@ -319,6 +319,13 @@ class NodeTable {
 
     /** The code editors among them, so that what they report is collected without a walk of the tree. */
     private val codeNodes = LinkedHashMap<Int, Node>()
+
+    /**
+     * The same editors in the order they were created, walked by index at the end of every
+     * batch. Walking the map would make an iterator per batch, and copying it, as this once
+     * did, a list per batch, for as long as any editor exists.
+     */
+    private val codeNodeList = ArrayList<Node>()
     private val rootChildren = mutableStateListOf<Int>()
     private val errors = mutableListOf<TableError>()
 
@@ -626,26 +633,49 @@ class NodeTable {
 
     /** Events code editors queued while a batch was applied; drained after it commits. */
     internal fun drainEvents(): List<HostEvent> {
+        val drained = ArrayList<HostEvent>()
+        drainEvents(drained)
+        return if (drained.isEmpty()) emptyList() else drained
+    }
+
+    /**
+     * [drainEvents] into a list the caller keeps, so a batch that queued nothing allocates
+     * nothing: every event the Renderer sends is a batch.
+     */
+    internal fun drainEvents(into: MutableList<HostEvent>) {
         // What is reported as where it ended up, the selection and the lines on screen, is
         // said once for the whole batch: several moves in it are one report.
-        if (codeNodes.isNotEmpty()) for (node in codeNodes.values.toList()) collectCode(node, includeReports = true)
-        if (outbox.isEmpty()) return emptyList()
-        val drained = outbox.toList()
+        // By index over a kept list: collecting what an editor queued reports it and creates
+        // or removes no node, so the list does not change under the walk.
+        for (index in codeNodeList.indices) collectCode(codeNodeList[index], includeReports = true)
+        if (outbox.isEmpty()) return
+        for (index in outbox.indices) into.add(outbox[index])
         outbox.clear()
-        return drained
     }
 
     /** Errors collected while applying a batch; drained after the transaction commits. */
     internal fun drainErrors(): List<TableError> {
+        val drained = ArrayList<TableError>()
+        drainErrors(drained)
+        return if (drained.isEmpty()) emptyList() else drained
+    }
+
+    /**
+     * [drainErrors] into a list the caller keeps, so a batch without errors allocates
+     * nothing: every event the Renderer sends is a batch.
+     */
+    internal fun drainErrors(into: MutableList<TableError>) {
         // Asked once the whole batch is in, because a batch may start an animation before
         // the record that gives it something to play on.
-        animations.afterBatch { code, message -> fail(code, message) }
+        animations.afterBatch(failAfterBatch)
         batchSerial++
-        if (errors.isEmpty()) return emptyList()
-        val drained = errors.toList()
+        if (errors.isEmpty()) return
+        for (index in errors.indices) into.add(errors[index])
         errors.clear()
-        return drained
     }
+
+    /** Kept, not written at the call, where capturing this table made one per batch. */
+    private val failAfterBatch: (Int, String) -> Unit = { code, message -> fail(code, message) }
 
     /**
      * Throws the whole interpreted tree away.
@@ -662,6 +692,7 @@ class NodeTable {
         scrolls.clear()
         nodes.clear()
         codeNodes.clear()
+        codeNodeList.clear()
         rootChildren.clear()
         errors.clear()
         outbox.clear()
@@ -1312,9 +1343,14 @@ class NodeTable {
 
     private fun collectCode(node: Node, includeReports: Boolean = false) {
         val code = node.code ?: return
-        val events = node.codeEvents(code.drainOutput(includeReports)) { message ->
+        val outputs = code.drainOutput(includeReports)
+        // An editor nobody touched has nothing to say, and the batch costs it nothing: the
+        // error callback below captures the node, so it is an object, made only when needed.
+        if (outputs.isEmpty()) return
+        val events = node.codeEvents(outputs) { message ->
             fail(TableError.INVALID_CODE_EDIT, "code editor ${node.id}: $message")
         }
+        if (events.isEmpty()) return
         outbox += scrolls.paired(node.scroll, events)
     }
 
@@ -1325,7 +1361,10 @@ class NodeTable {
         }
         val created = Node(mutation.nodeId, mutation.widget)
         nodes[mutation.nodeId] = created
-        if (created.code != null) codeNodes[mutation.nodeId] = created
+        if (created.code != null) {
+            codeNodes[mutation.nodeId] = created
+            codeNodeList.add(created)
+        }
         // A node the Host never inserts stays a root. The Host has no mutation that attaches
         // the application root, so the first created node is what the Renderer draws.
         // There is no mutation that attaches a root, so roots are inferred here.
@@ -1588,6 +1627,7 @@ class NodeTable {
         val node = nodes.remove(nodeId) ?: return
         node.removed = true
         if (codeNodes.remove(nodeId) != null) {
+            codeNodeList.remove(node)
             // A query the editor had not answered yet is answered now, with nothing on
             // screen: it never will be otherwise.
             for (request in node.code?.abandonQueries().orEmpty()) {
