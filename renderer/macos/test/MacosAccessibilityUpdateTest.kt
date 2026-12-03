@@ -47,6 +47,7 @@ import org.thisisthepy.compose.window.macos.accessibilitySnapshot
 import platform.AppKit.NSAccessibilityProtocol
 import platform.AppKit.NSApplication
 import platform.AppKit.NSWorkspace
+import platform.AppKit.voiceOverEnabled
 import platform.Foundation.NSDate
 import platform.Foundation.NSDefaultRunLoopMode
 import platform.Foundation.NSRunLoop
