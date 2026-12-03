@@ -152,6 +152,8 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
             }
         }
     }
+    // How often the display refreshed against how often the Host was called, when asked.
+    WindowsFrameClockReport.startIfAsked()
     try {
         window.run()
     } finally {

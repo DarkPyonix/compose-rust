@@ -75,7 +75,6 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
@@ -88,6 +87,7 @@ import dev.darkpyonix.composerust.design.LocalGlassBackdrop
 import dev.darkpyonix.composerust.protocol.HostEvent
 import dev.darkpyonix.composerust.protocol.IconRole
 import dev.darkpyonix.composerust.protocol.PropertyValue
+import dev.darkpyonix.composerust.ui.node.hostTestTag
 import dev.darkpyonix.composerust.ui.node.nodeTestTag
 import dev.darkpyonix.composerust.ui.node.TableError
 
@@ -569,7 +569,7 @@ private fun BarTitle(node: Node, title: String, theme: ResolvedTheme, room: BarO
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier
-            .testTag(barTitleTestTag(node.id))
+            .hostTestTag(barTitleTestTag(node.id))
             .let { if (room == null) it else it.givesWayToActions(room) },
     )
 }
@@ -894,7 +894,7 @@ private fun OverflowButton(
             button,
             Modifier
                 .focusRequester(buttonRequester)
-                .testTag(barOverflowTestTag(bar.id))
+                .hostTestTag(barOverflowTestTag(bar.id))
                 .semantics { contentDescription = OVERFLOW_NAME },
             table,
             local,
@@ -944,7 +944,7 @@ private fun OverflowMenu(
         CompositionLocalProvider(LocalGlassBackdrop provides null, LocalInAMenu provides true) {
             Column(
                 Modifier
-                    .testTag(barOverflowMenuTestTag(bar.id))
+                    .hostTestTag(barOverflowMenuTestTag(bar.id))
                     .menuKeys(keys)
                     .containerDecoration(surface, style, theme, overlay = true, role = ContainerRole.Menu)
                     .menuWidth(),

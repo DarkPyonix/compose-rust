@@ -5,6 +5,10 @@
 #     libcompose_rust_renderer.dylib   the renderer, with Skia (no JAWT), Compose and our code in it
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
+# The frame-phase build, when COMPOSE_RUST_FRAME_PHASES=1 asks for it: the build constant is
+# on for this build and back off when it ends.
+source "$PROJECT_DIR/scripts/frame-phases-variant.sh"
+frame_phases_variant_begin
 SCRIPT_DIR_NATIVE="$(cd "$(dirname "$0")" && pwd)"
 bash "$SCRIPT_DIR_NATIVE/../../scripts/require-symlinks.sh"
 
@@ -248,3 +252,4 @@ schema_hash_decimal="$(
 # printf rather than awk. The hash fills all 64 bits and awk works in doubles, which
 # rounded one off by 118 and produced a file that disagreed with itself.
 printf '0x%016x\n' "$schema_hash_decimal" > "$DIST_DIR/schema-hash.txt"
+frame_phases_variant_mark "$DIST_DIR"

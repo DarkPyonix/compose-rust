@@ -291,6 +291,82 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+      - name: A window gives the Host one frame per display refresh and no more
+        # An animation that never ends, in one window and then in two. The renderer counts the
+        # Host's frames against the refreshes of each window's display, and the check fails when
+        # the Host is called more often than the display refreshes, or under 95% as often.
+        # Last of the macOS steps, so a failure here leaves every check above with its result.
+        if: matrix.module == 'macos'
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/frame-clock"
+          app=compose-rust/tests/fixtures/consumer/target/release/consumer
+          status=0
+          echo "### macOS Kotlin/Native frame clock" >> "$GITHUB_STEP_SUMMARY"
+          ./.github/scripts/frame-clock-check.sh nfr9_one_frame_clock_per_window_macos_host_frames_equal_display_ticks \
+            "$app" "$out" 2>&1 \
+            | tee -a "$GITHUB_STEP_SUMMARY" || status=1
+          ./.github/scripts/frame-clock-check.sh nfr9_one_frame_clock_per_window_macos_two_windows_do_not_double_host_frames \
+            "$app" "$out" 2>&1 \
+            | tee -a "$GITHUB_STEP_SUMMARY" || status=1
+          exit "$status"
+
+      - name: Keep the frame clock logs
+        if: always() && matrix.module == 'macos'
+        uses: actions/upload-artifact@v4
+        with:
+          name: frame-clock-macos-kn
+          path: ${{ runner.temp }}/frame-clock/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Every frame records its seven phases
+        # The renderer built again with framePhases and the application with frame-phases,
+        # animating without end: every frame in the trace has all seven phases, measured or
+        # marked not measured, and there is a record for every clock tick. Builds over the
+        # renderer the steps above used, so it is the last of the macOS steps.
+        if: matrix.module == 'macos'
+        run: |
+          set -euo pipefail
+          COMPOSE_RUST_FRAME_PHASES=1 ./renderer/desktop/scripts/build-macos.sh
+          DXC_MACOS_NATIVE_LIB="$PWD/renderer/build/macos" CARGO_TARGET_DIR="$RUNNER_TEMP/frame-phases-target" \
+            cargo build --release --features frame-phases --manifest-path compose-rust/tests/fixtures/consumer/Cargo.toml
+          echo "### macOS Kotlin/Native frame phases" >> "$GITHUB_STEP_SUMMARY"
+          ./.github/scripts/frame-phases-check.sh nfr9_frame_phases_macos_records_every_tick \
+            "$RUNNER_TEMP/frame-phases-target/release/consumer" "$RUNNER_TEMP/frame-phases" 2>&1 \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the frame phase logs
+        if: always() && matrix.module == 'macos'
+        uses: actions/upload-artifact@v4
+        with:
+          name: frame-phases-macos-kn
+          path: ${{ runner.temp }}/frame-phases/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: The renderer allocates and draws no more than the same screens in Compose
+        # The application the step above built with frame-phases, on the renderer built with
+        # framePhases, run through each measured scene and its Compose twin: bytes per frame
+        # and recompositions in the Host-driven and renderer-played scenes, nothing at all in
+        # an empty frame, and the draw phase of a 300 row list. Every check fails the run.
+        if: matrix.module == 'macos'
+        run: |
+          set -euo pipefail
+          echo "### macOS Kotlin/Native renderer frame costs against Compose" >> "$GITHUB_STEP_SUMMARY"
+          ./.github/scripts/parity-scenes-check.sh all \
+            "$RUNNER_TEMP/frame-phases-target/release/consumer" "$RUNNER_TEMP/parity-scenes" 2>&1 \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the parity scene logs
+        if: always() && matrix.module == 'macos'
+        uses: actions/upload-artifact@v4
+        with:
+          name: parity-scenes-macos-kn
+          path: ${{ runner.temp }}/parity-scenes/
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Build and test the Linux renderer
         if: matrix.module == 'linux'
         working-directory: renderer
@@ -371,6 +447,104 @@ jobs:
         with:
           name: resize-metrics-linux-kn
           path: ${{ runner.temp }}/resize-metrics/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: A window gives the Host no more frames than its clock ticks
+        # The same animation as the macOS step, in one window and then in two, under Xvfb. A virtual display has no vertical
+        # sync to count, so the window is held to the clock it should have there, a 60 Hz
+        # timer, and the check fails when the Host is called more often than that clock ticks,
+        # or under 95% as often. Last of the Linux steps, so a failure here leaves every check
+        # above with its result.
+        if: matrix.module == 'linux'
+        run: |
+          set -euo pipefail
+          app=compose-rust/tests/fixtures/consumer/target/release/consumer
+          status=0
+          echo "### Linux Kotlin/Native frame clock" >> "$GITHUB_STEP_SUMMARY"
+          xvfb-run -a -s '-screen 0 1280x1024x24' ./.github/scripts/frame-clock-check.sh \
+            nfr9_one_frame_clock_per_window_linux_host_frames_equal_clock_ticks \
+            "$app" "$RUNNER_TEMP/frame-clock" 2>&1 \
+            | tee -a "$GITHUB_STEP_SUMMARY" || status=1
+          xvfb-run -a -s '-screen 0 1280x1024x24' ./.github/scripts/frame-clock-check.sh \
+            nfr9_one_frame_clock_per_window_linux_two_windows_do_not_double_host_frames \
+            "$app" "$RUNNER_TEMP/frame-clock" 2>&1 \
+            | tee -a "$GITHUB_STEP_SUMMARY" || status=1
+          exit "$status"
+
+      - name: Keep the Linux frame clock logs
+        if: always() && matrix.module == 'linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: frame-clock-linux-kn
+          path: ${{ runner.temp }}/frame-clock/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Every frame records its seven phases on Linux
+        # The same check as the macOS step, under Xvfb, whose clock is the 60 Hz fallback.
+        # Builds over the renderer the steps above used, so it is the last of the Linux steps.
+        if: matrix.module == 'linux'
+        run: |
+          set -euo pipefail
+          # The renderer built without the feature, kept for the compiled-out check below.
+          mkdir -p "$RUNNER_TEMP/renderer-off"
+          cp renderer/build/linux/*.a "$RUNNER_TEMP/renderer-off/"
+          COMPOSE_RUST_FRAME_PHASES=1 ./renderer/desktop/scripts/build-linux.sh
+          DXC_LINUX_NATIVE_LIB="$PWD/renderer/build/linux" CARGO_TARGET_DIR="$RUNNER_TEMP/frame-phases-target" \
+            cargo build --release --features frame-phases --manifest-path compose-rust/tests/fixtures/consumer/Cargo.toml
+          echo "### Linux Kotlin/Native frame phases" >> "$GITHUB_STEP_SUMMARY"
+          xvfb-run -a -s '-screen 0 1280x1024x24' ./.github/scripts/frame-phases-check.sh \
+            nfr9_frame_phases_linux_records_every_tick \
+            "$RUNNER_TEMP/frame-phases-target/release/consumer" "$RUNNER_TEMP/frame-phases" 2>&1 \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Frame-phase timing is compiled out of a build without it
+        # The application and the renderer built without the features, which the steps above
+        # ran: neither carries a symbol or a string of the instrumentation.
+        if: matrix.module == 'linux'
+        run: |
+          set -euo pipefail
+          echo "### Frame phases compiled out" >> "$GITHUB_STEP_SUMMARY"
+          ./.github/scripts/frame-phases-check.sh nfr9_frame_phases_compiled_out_when_off \
+            compose-rust/tests/fixtures/consumer/target/release/consumer \
+            "$(ls "$RUNNER_TEMP"/renderer-off/*.a | head -1)" 2>&1 \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Frame-phase timing costs at most 5 microseconds a frame at p99
+        # The same animation in the application built with the features and in the one built
+        # without, each reporting its frame time: the p99s differ by no more than 5000ns.
+        if: matrix.module == 'linux'
+        run: |
+          set -euo pipefail
+          echo "### Frame phase overhead" >> "$GITHUB_STEP_SUMMARY"
+          xvfb-run -a -s '-screen 0 1280x1024x24' ./.github/scripts/frame-phases-check.sh \
+            nfr9_frame_phases_overhead_within_budget \
+            "$RUNNER_TEMP/frame-phases-target/release/consumer" \
+            compose-rust/tests/fixtures/consumer/target/release/consumer \
+            "$RUNNER_TEMP/frame-phases-overhead" 2>&1 \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: The measured phases add up to the frame's CPU time
+        # Per frame, the phases other than present are within 10% of the UI thread's CPU time.
+        if: matrix.module == 'linux'
+        run: |
+          set -euo pipefail
+          echo "### Frame phases against CPU time" >> "$GITHUB_STEP_SUMMARY"
+          xvfb-run -a -s '-screen 0 1280x1024x24' ./.github/scripts/frame-phases-check.sh \
+            nfr9_frame_phases_sum_matches_frame_cpu_time \
+            "$RUNNER_TEMP/frame-phases-target/release/consumer" "$RUNNER_TEMP/frame-phases-cpu" 2>&1 \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the Linux frame phase logs
+        if: always() && matrix.module == 'linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: frame-phases-linux-kn
+          path: |
+            ${{ runner.temp }}/frame-phases/
+            ${{ runner.temp }}/frame-phases-overhead/
+            ${{ runner.temp }}/frame-phases-cpu/
           if-no-files-found: ignore
           retention-days: 14
 

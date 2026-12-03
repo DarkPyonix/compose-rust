@@ -59,3 +59,9 @@ settings:
     # Used only for JVM runs that collect reachability metadata with the tracing agent.
     # The native image is built as a shared library and is entered through C entry points.
     mainClass: dev.darkpyonix.composerust.ui.platform.MetadataCollectionMainKt
+    # The test run gives every Host node its test tag, which tests address nodes by. A shipped
+    # renderer has them off; the NFR-9 and accessibility test classes turn them off again
+    # (ShippedTags) so they measure what ships.
+    test:
+      systemProperties:
+        DXC_NODE_TEST_TAGS: "1"

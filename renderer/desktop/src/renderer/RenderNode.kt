@@ -1,5 +1,6 @@
 package dev.darkpyonix.composerust.ui.node
 
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -23,6 +24,7 @@ import dev.darkpyonix.composerust.foundation.HostScroll
 import dev.darkpyonix.composerust.foundation.LocalAppBackdrop
 import dev.darkpyonix.composerust.foundation.LocalFloatingBarReserve
 import androidx.compose.foundation.layout.padding
+import dev.darkpyonix.composerust.foundation.BackdropSource
 import dev.darkpyonix.composerust.foundation.recordsBackdrop
 import dev.darkpyonix.composerust.foundation.rememberBackdropSource
 import dev.darkpyonix.composerust.foundation.hostCursor
@@ -67,6 +69,12 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorProducer
+import androidx.compose.ui.graphics.GraphicsLayerScope
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -77,6 +85,7 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LayoutIdParentData
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasurePolicy
@@ -173,14 +182,15 @@ import dev.darkpyonix.composerust.ui.horizontalAlignment
 import dev.darkpyonix.composerust.ui.horizontalArrangement
 import dev.darkpyonix.composerust.ui.maxLines
 import dev.darkpyonix.composerust.ui.overflow
+import dev.darkpyonix.composerust.ui.paintColor
 import dev.darkpyonix.composerust.ui.paintProp
 import dev.darkpyonix.composerust.ui.textStyle
 import dev.darkpyonix.composerust.ui.motionFinishedListener
 import dev.darkpyonix.composerust.ui.toComposeModifier
 import dev.darkpyonix.composerust.ui.verticalAlignment
 import dev.darkpyonix.composerust.ui.verticalArrangement
-import dev.darkpyonix.composerust.ui.ChildWeight
 import dev.darkpyonix.composerust.ui.weightOf
+import java.lang.System
 
 /**
  * Counts recompositions of interpreted nodes, so a test can assert that changing one node
@@ -190,11 +200,51 @@ internal object RenderNodeObserver {
     var onCompose: ((Int) -> Unit)? = null
 
     /**
+     * Told a node's id the first time something reads one of its properties or modifier
+     * slots after that property or slot was given a new value: once per write that a reader
+     * picked up. A value that is drawn, placed or measured is read in the scope that uses it
+     * (the text inside the node, the placement of an offset), not by [RenderNode], so this
+     * counts the node being updated where [onCompose] would not. Set only by tests; while
+     * it is null a write records nothing.
+     */
+    var onUpdate: ((Int) -> Unit)? = null
+
+    /**
      * Counts measurements of a box that places its children where the Host put them, so a
      * test can assert that redrawing a node, moving it through a layer or animating it does
      * not measure it again. Set only by tests.
      */
     var onMeasure: ((Int) -> Unit)? = null
+
+    /**
+     * Told the node and the chain each time a node's modifier chain is built, so a test can
+     * assert that a value changing every frame does not build the chain again, and can look
+     * at what the chain holds (whether a node that draws nothing was given a layer). Set
+     * only by tests; null adds nothing to any chain.
+     */
+    var onModifierChain: ((Int, Modifier) -> Unit)? = null
+
+    /**
+     * Told the node each time its drawing code runs: once per run of the outermost drawing
+     * place of the node's chain, including a run caused by a parent layer being recorded
+     * again while the node's own cache is still good. Set only by tests; null adds nothing
+     * to any chain, so a production chain carries no counter.
+     */
+    var onDraw: ((Int) -> Unit)? = null
+
+    /**
+     * Told the node each time one of the `drawWithCache` blocks in its chain builds its
+     * cache again, which is how a cache thrown away every frame shows up. Set only by tests.
+     */
+    var onBuildDrawCache: ((Int) -> Unit)? = null
+
+    /**
+     * Told the node and its coordinates when the node is placed, so a test can find where a
+     * node is drawn without a test tag, which a shipped renderer does not carry. The
+     * coordinates stay valid while the node lives and answer for its current place and
+     * layers when asked. Set only by tests; null adds nothing to any chain.
+     */
+    var onPlaced: ((Int, LayoutCoordinates) -> Unit)? = null
 }
 
 /** The containers whose `OnClick` makes them buttons. */
@@ -215,8 +265,88 @@ private fun Node.pressedShape(theme: ResolvedTheme): Shape = when (widget) {
     else -> modifiers.resolvedShape(theme)
 }
 
-/** Test tag every interpreted node carries, so tests can address nodes by Host node id. */
+/** Every slot's value, read so that a change of any of them is observed. */
+private fun Node.liveModifiers(): List<dev.darkpyonix.composerust.protocol.Modifier> =
+    List(modifiers.size) { modifiers.live(it) }
+
+/** The widgets that draw something of their own, whatever their modifiers. */
+private val DRAWING_WIDGETS = setOf(WidgetKind.Text, WidgetKind.Image, WidgetKind.Icon, WidgetKind.Canvas)
+
+/**
+ * Whether the node draws anything of its own: text, a picture, or a background, border,
+ * shadow, overlay or lift of its modifiers. Only such a node is given a layer, so that what
+ * changes in it is recorded again alone; a node that only lays out has nothing to record.
+ */
+private fun Node.draws(): Boolean = widget in DRAWING_WIDGETS || modifiers.any {
+    it is dev.darkpyonix.composerust.protocol.Modifier.Background ||
+        it is dev.darkpyonix.composerust.protocol.Modifier.Border ||
+        it is dev.darkpyonix.composerust.protocol.Modifier.BorderEach ||
+        it is dev.darkpyonix.composerust.protocol.Modifier.Shadow ||
+        it is dev.darkpyonix.composerust.protocol.Modifier.BackgroundBrush ||
+        it is dev.darkpyonix.composerust.protocol.Modifier.Overlay ||
+        it is dev.darkpyonix.composerust.protocol.Modifier.Elevation
+}
+
+/** What a layer of a node's own changes: nothing. One object, so every layer element is equal. */
+private val OWN_LAYER: GraphicsLayerScope.() -> Unit = {}
+
+/**
+ * The layer a node that draws records its drawing in, and, when a test counts drawing,
+ * the counter that runs each time the layer is recorded.
+ */
+private fun ownLayer(nodeId: Int): Modifier {
+    val layer = Modifier.graphicsLayer(OWN_LAYER)
+    if (RenderNodeObserver.onDraw == null) return layer
+    return layer.then(DrawCounterElement(nodeId))
+}
+
+/** Tells the observer each time the node's drawing runs. Only in a chain built while a test counts. */
+private data class DrawCounterElement(val nodeId: Int) : ModifierNodeElement<DrawCounterNode>() {
+    override fun create() = DrawCounterNode(nodeId)
+
+    override fun update(node: DrawCounterNode) {
+        node.nodeId = nodeId
+    }
+}
+
+private class DrawCounterNode(var nodeId: Int) : Modifier.Node(), DrawModifierNode {
+    override fun ContentDrawScope.draw() {
+        RenderNodeObserver.onDraw?.invoke(nodeId)
+        drawContent()
+    }
+}
+
+/**
+ * The test tag an interpreted node carries while [NodeTestTags] is on, so tests can address
+ * nodes by Host node id.
+ */
 fun nodeTestTag(nodeId: Int): String = "compose-node-$nodeId"
+
+/**
+ * Whether every Host node carries [nodeTestTag], and the parts of a widget their own tags.
+ *
+ * Off in a shipped renderer. A test tag makes the node it is on a semantics node, so tagging
+ * every node made the accessibility tree, and the work of describing it, grow with every
+ * node on the screen rather than with what a reader can use. A test run turns it on, and so
+ * can an iOS application whose UI tests find elements by `accessibilityIdentifier`, which is
+ * where Compose puts a test tag there: `DXC_NODE_TEST_TAGS=1` in the environment, or the
+ * system property of the same name set to `1`. Read once, when the renderer first needs it.
+ */
+object NodeTestTags {
+    private const val SETTING = "DXC_NODE_TEST_TAGS"
+
+    var enabled: Boolean = System.getenv(SETTING) == "1" || System.getProperty(SETTING) == "1"
+        internal set
+}
+
+/** [tag] as a test tag while [NodeTestTags] is on; nothing otherwise. */
+fun Modifier.hostTestTag(tag: String): Modifier = if (NodeTestTags.enabled) testTag(tag) else this
+
+/** Where a test is told a node's coordinates, while it asks; nothing otherwise. */
+private fun Modifier.placedObserver(nodeId: Int): Modifier {
+    val observer = RenderNodeObserver.onPlaced ?: return this
+    return onPlaced { coordinates -> observer(nodeId, coordinates) }
+}
 
 /**
  * The widgets whose content is drawn in a window of its own over the page. One that carries
@@ -351,14 +481,18 @@ fun RenderNode(
     //
     // A button's four-sided padding is the room between its edge and its label, which the
     // button lays out itself. Left in the chain it would be added round the button as well.
+    //
+    // A list made here no longer lines up with the node's slots, so it is made of the slots'
+    // values, read so that any change builds the chain again.
     val ownModifiers: List<dev.darkpyonix.composerust.protocol.Modifier> =
         if (node.widget == WidgetKind.Popover) {
-            node.modifiers.filterNot { it is dev.darkpyonix.composerust.protocol.Modifier.Material }
+            node.liveModifiers().filterNot { it is dev.darkpyonix.composerust.protocol.Modifier.Material }
         } else if (node.widget == WidgetKind.Button) {
-            node.modifiers.filterNot { it is dev.darkpyonix.composerust.protocol.Modifier.PaddingEach }
+            node.liveModifiers().filterNot { it is dev.darkpyonix.composerust.protocol.Modifier.PaddingEach }
         } else {
             node.modifiers
         }
+    val madeHere: Any? = if (ownModifiers === node.modifiers) null else ownModifiers
     // Only a node that was given a motion handler hears its size motion settle. The
     // listener is made once per handler, so the chain stays equal across compositions.
     val motionFinishedHandler = node.handler(PropertyKind.OnMotionFinished)
@@ -370,24 +504,71 @@ fun RenderNode(
             motionFinishedListener(nodeId, motionFinishedHandler, motionDensity, dispatcher)
         }
     }
-    val chain = requested
-        .then(
-            ownModifiers.toComposeModifier(
-                nodeId,
-                dispatcher,
-                theme,
-                animated = { table.animations.animated(nodeId) },
-                containerClickHandler = clickHandler,
-                containerEnabled = node.flag(PropertyKind.Enabled, default = true),
-                containerShape = if (clickHandler != null) node.pressedShape(theme) else null,
-                pressColor = node.paintProp(PropertyKind.Color)?.let { theme.color(it) } ?: theme.color(ColorRole.OnSurface),
-                allowPress = node.widget != WidgetKind.TextField,
-                allowPadding = node.widget != WidgetKind.TextField,
-                pointerEvents = pointerEvents,
-                motionFinished = motionFinished,
-            ),
+    // Enabled and the colour are read only where the chain uses them, so a node that is
+    // not pressed is not composed again when either changes.
+    val pressable = clickHandler != null || ownModifiers.any {
+        it is dev.darkpyonix.composerust.protocol.Modifier.Clickable ||
+            it is dev.darkpyonix.composerust.protocol.Modifier.HoverStyle ||
+            it is dev.darkpyonix.composerust.protocol.Modifier.Border
+    }
+    val containerEnabled = if (pressable) node.flag(PropertyKind.Enabled, default = true) else true
+    val pressColor = if (pressable) {
+        node.paintProp(PropertyKind.Color)?.let { theme.color(it) } ?: theme.color(ColorRole.OnSurface)
+    } else {
+        theme.color(ColorRole.OnSurface)
+    }
+    val containerShape = if (clickHandler != null) node.pressedShape(theme) else null
+    // The chain is built again only when a slot's shape changes or something it was built
+    // with does. A value that is drawn, placed or measured is read there, so a new one
+    // reuses the chain: its elements stay the same objects and nothing is invalidated.
+    val revision = node.modifiers.revision
+    // An animation that starts playing on a border or a transform changes how the chain
+    // draws it, so the chain is built again then too.
+    val animationLayers = if (ownModifiers.any {
+            it is dev.darkpyonix.composerust.protocol.Modifier.Border ||
+                it is dev.darkpyonix.composerust.protocol.Modifier.Transform ||
+                it is dev.darkpyonix.composerust.protocol.Modifier.Transform3D
+        }
+    ) {
+        // The revision read above is what composes this again when a holder is made.
+        val holder = table.animations.holder(nodeId)
+        if (holder == null) {
+            0
+        } else {
+            (if (holder.borderAnimated.value) 1 else 0) or
+                (if (holder.twoLayers.value) 2 else 0) or
+                (if (holder.transform3DAnimated.value) 4 else 0)
+        }
+    } else {
+        0
+    }
+    val own = remember(
+        revision, theme, dispatcher, clickHandler, containerEnabled, containerShape, pressColor,
+        pointerEvents, motionFinished, madeHere, animationLayers,
+    ) {
+        val built = ownModifiers.toComposeModifier(
+            nodeId,
+            dispatcher,
+            theme,
+            animated = { table.animations.holder(nodeId) },
+            containerClickHandler = clickHandler,
+            containerEnabled = containerEnabled,
+            containerShape = containerShape,
+            pressColor = pressColor,
+            allowPress = node.widget != WidgetKind.TextField,
+            allowPadding = node.widget != WidgetKind.TextField,
+            pointerEvents = pointerEvents,
+            motionFinished = motionFinished,
+            slots = if (ownModifiers === node.modifiers) node.modifiers else null,
         )
-        .testTag(nodeTestTag(nodeId))
+        val chain = if (node.draws()) ownLayer(nodeId).then(built) else built
+        RenderNodeObserver.onModifierChain?.invoke(nodeId, chain)
+        chain
+    }
+    val chain = requested
+        .then(own)
+        .hostTestTag(nodeTestTag(nodeId))
+        .placedObserver(nodeId)
         .hostCursor(node)
         .accessibility(
             node,
@@ -469,18 +650,19 @@ fun RenderNode(
     // What the node's `UserSelect` asks of the text below it. Where that opens a selection
     // region, the region takes the node's modifier and the node is drawn inside it with none.
     UserSelectArea(node, table, nodeModifier) { modifier ->
-    ProvideInheritedColor(nodeId, node, table, theme) {
+    ProvideInheritedColor(node, table, theme) {
         when (node.widget) {
             WidgetKind.Column, WidgetKind.Row -> RadioGroupOrLayout(node, table, dispatcher, modifier) { laidOut ->
                 val horizontal = node.widget == WidgetKind.Row
                 val sizedModifier = if (node.usesIntrinsicCrossAxis(table)) {
                     if (horizontal) laidOut.height(IntrinsicSize.Min) else laidOut.width(IntrinsicSize.Min)
                 } else laidOut
-                val weights = node.children.map { table.node(it)?.modifiers?.weightOf() }
-                val intrinsicSafe = node.children.map { child -> !table.hasUnboundedScrollingDescendant(child, horizontal) }
-                if (weights.any { it != null }) {
+                // Whether any child is weighted is counted on this node by the table, so the
+                // choice reads no child's state. Each child's weight, and whether asking it
+                // its intrinsic size is safe, are read while measuring.
+                if (node.childKinds.anyWeighted) {
                     WeightedStack(
-                        node, table, dispatcher, sizedModifier, horizontal, weights, intrinsicSafe,
+                        node, table, dispatcher, sizedModifier, horizontal,
                         node.horizontalArrangement(theme), node.verticalArrangement(theme),
                         node.horizontalAlignment(), node.verticalAlignment(), glass,
                     )
@@ -507,14 +689,14 @@ fun RenderNode(
             // it is one piece of text, and three widgets would wrap at the seams.
             WidgetKind.Text -> {
                 val inherited = LocalInheritedTextColor.current
-                val holder = table.animations.animated(nodeId)
+                val holder = table.animations.holderIn(node)
                 HostRichText(
                     node,
                     modifier,
                     dispatcher,
                     theme,
                     table.assets,
-                    remember(holder, inherited) { TextColor(node, holder, inherited) },
+                    remember(holder, inherited, theme) { TextColor(node, holder, inherited, theme) },
                 )
             }
 
@@ -793,12 +975,13 @@ internal val INHERITS_TEXT_COLOR: Set<WidgetKind> = setOf(
 
 /**
  * Hands a container's colour down to the text inside it. Every container provides one,
- * whether or not it names a colour now, so an animation or a `color` that arrives later
- * reaches its text in the draw phase without the container being composed again.
+ * whether or not it names a colour now, so a `color` that arrives later, or an animation's
+ * next value, reaches its text in the draw phase without the container being composed
+ * again. The first animation started on the container composes it once more, which is when
+ * it is given the values an animation shows.
  */
 @Composable
 private fun ProvideInheritedColor(
-    nodeId: Int,
     node: Node,
     table: NodeTable,
     theme: ResolvedTheme,
@@ -809,7 +992,7 @@ private fun ProvideInheritedColor(
         return
     }
     val parent = LocalInheritedTextColor.current
-    val holder = table.animations.animated(nodeId)
+    val holder = table.animations.holderIn(node)
     val inherited = remember(holder, theme, parent) { InheritedColor(node, holder, theme, parent) }
     CompositionLocalProvider(LocalInheritedTextColor provides inherited, content = content)
 }
@@ -817,14 +1000,18 @@ private fun ProvideInheritedColor(
 /** What a container shows its text: an animation's colour, its own `color`, or its parent's. */
 private class InheritedColor(
     private val node: Node,
-    private val holder: AnimatedNode,
+    private val holder: AnimatedNode?,
     private val theme: ResolvedTheme,
     private val parent: ColorProducer?,
 ) : ColorProducer {
     override fun invoke(): Color {
-        val bits = holder.textColor.longValue
-        if (bits != AnimatedNode.NO_COLOR) return Color(bits.toULong())
-        node.paintProp(PropertyKind.Color)?.let { return theme.color(it) }
+        // A node no animation has started on has no holder and reads no animation state.
+        if (holder != null) {
+            val bits = holder.textColor.longValue
+            if (bits != AnimatedNode.NO_COLOR) return Color(bits.toULong())
+        }
+        val own = node.paintColor(PropertyKind.Color, theme)
+        if (own.isSpecified) return own
         return parent?.invoke() ?: Color.Unspecified
     }
 }
@@ -835,13 +1022,20 @@ private class InheritedColor(
  */
 private class TextColor(
     private val node: Node,
-    private val holder: AnimatedNode,
+    private val holder: AnimatedNode?,
     private val inherited: ColorProducer?,
+    private val theme: ResolvedTheme,
 ) : ColorProducer {
     override fun invoke(): Color {
-        val bits = holder.textColor.longValue
-        if (bits != AnimatedNode.NO_COLOR) return Color(bits.toULong())
-        if (node.paintProp(PropertyKind.Color) != null) return Color.Unspecified
+        // A node no animation has started on has no holder and reads no animation state.
+        if (holder != null) {
+            val bits = holder.textColor.longValue
+            if (bits != AnimatedNode.NO_COLOR) return Color(bits.toULong())
+        }
+        // The node's own colour is read here, while drawing, so a new one redraws the text
+        // and composes nothing.
+        val own = node.paintColor(PropertyKind.Color, theme)
+        if (own.isSpecified) return own
         return inherited?.invoke() ?: Color.Unspecified
     }
 }
@@ -1038,9 +1232,7 @@ private fun Node.usesIntrinsicCrossAxis(table: NodeTable): Boolean {
                     it is ProtocolModifier.RequiredSize ||
                     it is ProtocolModifier.FillMaxHeight
             }
-            !boundedHeight && children.any { childId ->
-                table.node(childId)?.modifiers?.any { it is ProtocolModifier.FillMaxHeight } == true
-            }
+            !boundedHeight && childKinds.anyFillHeight
         }
         WidgetKind.Column -> {
             val boundedWidth = weightedAxis == StackingAxis.Horizontal || modifiers.any {
@@ -1049,9 +1241,7 @@ private fun Node.usesIntrinsicCrossAxis(table: NodeTable): Boolean {
                     it is ProtocolModifier.RequiredSize ||
                     it is ProtocolModifier.FillMaxWidth
             }
-            !boundedWidth && children.any { childId ->
-                table.node(childId)?.modifiers?.any { it is ProtocolModifier.FillMaxWidth } == true
-            }
+            !boundedWidth && childKinds.anyFillWidth
         }
         else -> false
     }
@@ -1246,21 +1436,19 @@ private fun WeightedStack(
     dispatcher: EventDispatcher,
     modifier: Modifier,
     horizontal: Boolean,
-    weights: List<ChildWeight?>,
-    intrinsicSafe: List<Boolean>,
     horizontalArrangement: Arrangement.Horizontal,
     verticalArrangement: Arrangement.Vertical,
     horizontalAlignment: Alignment.Horizontal,
     verticalAlignment: Alignment.Vertical,
     glass: Boolean,
 ) {
-    val policy = remember(horizontal, weights, intrinsicSafe, horizontalArrangement, verticalArrangement, horizontalAlignment, verticalAlignment) {
-        WeightedStackPolicy(horizontal, weights, intrinsicSafe, horizontalArrangement, verticalArrangement, horizontalAlignment, verticalAlignment)
+    val policy = remember(table, horizontal, horizontalArrangement, verticalArrangement, horizontalAlignment, verticalAlignment) {
+        WeightedStackPolicy(table, horizontal, horizontalArrangement, verticalArrangement, horizontalAlignment, verticalAlignment)
     }
     Layout(
         content = {
             OnGlass(glass) {
-                node.children.forEach { childId -> key(childId) { RenderNode(childId, table, dispatcher) } }
+                node.children.forEach { childId -> key(childId) { StackChild(childId, table, dispatcher) } }
             }
         },
         modifier = modifier,
@@ -1268,70 +1456,142 @@ private fun WeightedStack(
     )
 }
 
+/** A child of a weighted stack, tagged with its node so the stack's measuring can read it. */
+@Composable
+private fun StackChild(childId: Int, table: NodeTable, dispatcher: EventDispatcher) {
+    val child = table.node(childId)
+    val tagged = remember(child) { child?.let { Modifier.layoutId(it) } ?: Modifier }
+    RenderNode(childId, table, dispatcher, tagged)
+}
+
+/**
+ * Lays out a weighted stack. Each child's weight, and whether it may be asked its intrinsic
+ * size, are read from the child's node while measuring, so a change to either measures the
+ * stack again and composes nothing.
+ */
 private class WeightedStackPolicy(
+    private val table: NodeTable,
     private val horizontal: Boolean,
-    private val weights: List<ChildWeight?>,
-    private val intrinsicSafe: List<Boolean>,
     private val horizontalArrangement: Arrangement.Horizontal,
     private val verticalArrangement: Arrangement.Vertical,
     private val horizontalAlignment: Alignment.Horizontal,
     private val verticalAlignment: Alignment.Vertical,
 ) : MeasurePolicy {
+    /*
+     * What each child asks of the stack, read again on every measure into arrays kept from
+     * one measure to the next and made again only when the number of children changes, so a
+     * stack measured every frame (a width animating in it) allocates nothing for them.
+     */
+    private var weightValues = FloatArray(0)
+    private var weightFill = BooleanArray(0)
+    private var intrinsicSafe = BooleanArray(0)
+    private var places = arrayOfNulls<androidx.compose.ui.layout.Placeable>(0)
+    private var sizes = IntArray(0)
+    private var positions = IntArray(0)
+
+    private fun isWeighted(index: Int): Boolean = weightValues[index] > 0f
+
+    private fun totalWeight(): Float {
+        var total = 0f
+        for (index in weightValues.indices) total += weightValues[index]
+        return total
+    }
+
+    /** Reads what each of [children] asks of the stack, in their order. */
+    private fun read(children: List<IntrinsicMeasurable>) {
+        val count = children.size
+        if (weightValues.size != count) {
+            weightValues = FloatArray(count)
+            weightFill = BooleanArray(count)
+            intrinsicSafe = BooleanArray(count)
+            places = arrayOfNulls(count)
+            sizes = IntArray(count)
+            positions = IntArray(count)
+        }
+        for (index in 0 until count) {
+            val node = (children[index].parentData as? LayoutIdParentData)?.layoutId as? Node
+            var weight = 0f
+            var fill = false
+            if (node != null) {
+                val slots = node.modifiers
+                for (slot in 0 until slots.size) {
+                    when (val value = slots[slot]) {
+                        is ProtocolModifier.Weight -> if (value.value > 0f) { weight = value.value; fill = true }
+                        is ProtocolModifier.WeightUnfilled -> if (value.value > 0f) { weight = value.value; fill = false }
+                        else -> Unit
+                    }
+                }
+            }
+            weightValues[index] = weight
+            weightFill[index] = fill
+            intrinsicSafe[index] = node == null || !table.hasUnboundedScrollingDescendant(node.id, horizontal)
+        }
+    }
+
     private fun spacing(scope: androidx.compose.ui.unit.Density): Int = with(scope) {
         (if (horizontal) horizontalArrangement.spacing else verticalArrangement.spacing).roundToPx()
     }
 
+    private fun childConstraints(min: Int, max: Int, crossMax: Int) = if (horizontal) {
+        Constraints(minWidth = min, maxWidth = max, maxHeight = crossMax)
+    } else {
+        Constraints(minHeight = min, maxHeight = max, maxWidth = crossMax)
+    }
+
     override fun MeasureScope.measure(measurables: List<Measurable>, constraints: Constraints): MeasureResult {
+        read(measurables)
+        val count = measurables.size
         val mainMax = if (horizontal) constraints.maxWidth else constraints.maxHeight
         val mainMin = if (horizontal) constraints.minWidth else constraints.minHeight
         val crossMax = if (horizontal) constraints.maxHeight else constraints.maxWidth
         val gap = spacing(this)
-        val places = arrayOfNulls<androidx.compose.ui.layout.Placeable>(measurables.size)
         var fixed = 0
-        val gaps = gap * (measurables.size - 1).coerceAtLeast(0)
-        fun childConstraints(min: Int, max: Int) = if (horizontal) {
-            Constraints(minWidth = min, maxWidth = max, maxHeight = crossMax)
-        } else {
-            Constraints(minHeight = min, maxHeight = max, maxWidth = crossMax)
-        }
-        measurables.forEachIndexed { index, measurable ->
-            if (weights[index] == null) {
+        val gaps = gap * (count - 1).coerceAtLeast(0)
+        for (index in 0 until count) {
+            if (!isWeighted(index)) {
                 val available = if (mainMax == Constraints.Infinity) mainMax else (mainMax - fixed - gaps).coerceAtLeast(0)
-                val place = measurable.measure(childConstraints(0, available))
+                val place = measurables[index].measure(childConstraints(0, available, crossMax))
                 places[index] = place
                 fixed += if (horizontal) place.width else place.height
             }
         }
         val target = if (mainMax == Constraints.Infinity) mainMin else mainMax
         val remaining = (target - fixed - gaps).coerceAtLeast(0)
-        val totalWeight = weights.mapNotNull { it?.value }.sum()
+        val totalWeight = totalWeight()
         var distributed = 0
         var remainingWeight = totalWeight
-        measurables.forEachIndexed { index, measurable ->
-            val weight = weights[index] ?: return@forEachIndexed
-            val share = if (remainingWeight == weight.value) remaining - distributed else (remaining * weight.value / totalWeight).roundToInt().coerceAtMost((remaining - distributed).coerceAtLeast(0))
+        for (index in 0 until count) {
+            if (!isWeighted(index)) continue
+            val measurable = measurables[index]
+            val weight = weightValues[index]
+            val share = if (remainingWeight == weight) remaining - distributed else (remaining * weight / totalWeight).roundToInt().coerceAtMost((remaining - distributed).coerceAtLeast(0))
             distributed += share
-            remainingWeight -= weight.value
-            places[index] = if (weight.fill) {
+            remainingWeight -= weight
+            places[index] = if (weightFill[index]) {
                 val intrinsic = intrinsic(index) { if (horizontal) measurable.minIntrinsicWidth(crossMax) else measurable.minIntrinsicHeight(crossMax) }
                 val size = maxOf(share, intrinsic).coerceAtMost(Constraints.Infinity - 1)
-                measurable.measure(childConstraints(size, size))
+                measurable.measure(childConstraints(size, size, crossMax))
             } else {
                 val max = if (mainMax == Constraints.Infinity && mainMin == 0) Constraints.Infinity else share.coerceAtMost(Constraints.Infinity - 1)
-                measurable.measure(childConstraints(0, max))
+                measurable.measure(childConstraints(0, max, crossMax))
             }
         }
-        val children = places.map { it!! }
-        val sizes = children.map { if (horizontal) it.width else it.height }.toIntArray()
-        val contentMain = (sizes.fold(0L) { sum, size -> sum + size } + gaps).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        var contentMainLong = gaps.toLong()
+        var contentCross = 0
+        for (index in 0 until count) {
+            val place = places[index]!!
+            sizes[index] = if (horizontal) place.width else place.height
+            contentMainLong += sizes[index]
+            contentCross = maxOf(contentCross, if (horizontal) place.height else place.width)
+        }
+        val contentMain = contentMainLong.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
         val main = if (horizontal) constraints.constrainWidth(contentMain) else constraints.constrainHeight(contentMain)
-        val contentCross = children.maxOfOrNull { if (horizontal) it.height else it.width } ?: 0
         val cross = if (horizontal) constraints.constrainHeight(contentCross) else constraints.constrainWidth(contentCross)
-        val positions = IntArray(children.size)
         if (horizontal) with(horizontalArrangement) { arrange(main, sizes, layoutDirection, positions) }
         else with(verticalArrangement) { arrange(main, sizes, positions) }
         return layout(if (horizontal) main else cross, if (horizontal) cross else main) {
-            children.forEachIndexed { index, place ->
+            for (index in 0 until count) {
+                val place = places[index]!!
                 if (horizontal) place.place(positions[index], verticalAlignment.align(place.height, cross))
                 else place.place(horizontalAlignment.align(place.width, cross, layoutDirection), positions[index])
             }
@@ -1339,6 +1599,7 @@ private class WeightedStackPolicy(
     }
 
     private fun IntrinsicMeasureScope.mainIntrinsic(children: List<IntrinsicMeasurable>, cross: Int, min: Boolean): Int {
+        read(children)
         val gap = spacing(this) * (children.size - 1).coerceAtLeast(0)
         val sizes = children.mapIndexed { index, child -> intrinsic(index) {
             if (horizontal) {
@@ -1347,19 +1608,20 @@ private class WeightedStackPolicy(
                 if (min) child.minIntrinsicHeight(cross) else child.maxIntrinsicHeight(cross)
             }
         } }
-        val unit = sizes.indices.filter { weights[it] != null }.maxOfOrNull { sizes[it] / weights[it]!!.value } ?: 0f
-        val weighted = (unit * weights.mapNotNull { it?.value }.sum()).roundToInt()
-        return (sizes.indices.filter { weights[it] == null }.sumOf { sizes[it].toLong() } + weighted + gap)
+        val unit = sizes.indices.filter { isWeighted(it) }.maxOfOrNull { sizes[it] / weightValues[it] } ?: 0f
+        val weighted = (unit * totalWeight()).roundToInt()
+        return (sizes.indices.filter { !isWeighted(it) }.sumOf { sizes[it].toLong() } + weighted + gap)
             .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
     }
 
     private fun IntrinsicMeasureScope.crossIntrinsic(children: List<IntrinsicMeasurable>, main: Int, min: Boolean): Int {
-        val total = weights.mapNotNull { it?.value }.sum()
+        read(children)
+        val total = totalWeight()
         val remaining = if (main == Constraints.Infinity || total <= 0f) {
             Constraints.Infinity
         } else {
             val gap = spacing(this) * (children.size - 1).coerceAtLeast(0)
-            val fixed = children.indices.filter { weights[it] == null }.map { index ->
+            val fixed = children.indices.filter { !isWeighted(it) }.map { index ->
                 val child = children[index]
                 intrinsic(index) { if (horizontal) child.maxIntrinsicWidth(Constraints.Infinity) else child.maxIntrinsicHeight(Constraints.Infinity) }
             }.fold(0L) { sum, value -> sum + value }
@@ -1367,12 +1629,11 @@ private class WeightedStackPolicy(
         }
         return children.indices.maxOfOrNull { index ->
             val child = children[index]
-            val weight = weights[index]
-            val size = if (weight == null || remaining == Constraints.Infinity) {
+            val size = if (!isWeighted(index) || remaining == Constraints.Infinity) {
                 Constraints.Infinity
             } else {
-                val available = (remaining * weight.value / total).roundToInt()
-                if (weight.fill) {
+                val available = (remaining * weightValues[index] / total).roundToInt()
+                if (weightFill[index]) {
                     val minimum = intrinsic(index) { if (horizontal) child.minIntrinsicWidth(Constraints.Infinity) else child.minIntrinsicHeight(Constraints.Infinity) }
                     maxOf(available, minimum)
                 } else {
@@ -1402,23 +1663,36 @@ private class WeightedStackPolicy(
     }
 }
 
-private fun List<ProtocolModifier>.hasDefiniteCrossAxisSize(horizontal: Boolean): Boolean = any {
-    if (horizontal) {
-        (it is ProtocolModifier.Height && it.value >= 0f && it.value.isFinite()) ||
-            (it is ProtocolModifier.Size && it.height >= 0f && it.height.isFinite()) ||
-            (it is ProtocolModifier.RequiredSize && it.height >= 0f && it.height.isFinite())
-    } else {
-        (it is ProtocolModifier.Width && it.value >= 0f && it.value.isFinite()) ||
-            (it is ProtocolModifier.Size && it.width >= 0f && it.width.isFinite()) ||
-            (it is ProtocolModifier.RequiredSize && it.width >= 0f && it.width.isFinite())
+/** The widgets that scroll by themselves and take whatever length they are offered. */
+private val SCROLLERS = setOf(WidgetKind.LazyColumn, WidgetKind.LazyRow, WidgetKind.LazyGrid, WidgetKind.ScrollColumn, WidgetKind.ScrollRow)
+
+/** Read by index, so asking it while measuring every frame allocates nothing. */
+private fun NodeModifiers.hasDefiniteCrossAxisSize(horizontal: Boolean): Boolean {
+    for (index in 0 until size) {
+        val it = this[index]
+        val definite = if (horizontal) {
+            (it is ProtocolModifier.Height && it.value >= 0f && it.value.isFinite()) ||
+                (it is ProtocolModifier.Size && it.height >= 0f && it.height.isFinite()) ||
+                (it is ProtocolModifier.RequiredSize && it.height >= 0f && it.height.isFinite())
+        } else {
+            (it is ProtocolModifier.Width && it.value >= 0f && it.value.isFinite()) ||
+                (it is ProtocolModifier.Size && it.width >= 0f && it.width.isFinite()) ||
+                (it is ProtocolModifier.RequiredSize && it.width >= 0f && it.width.isFinite())
+        }
+        if (definite) return true
     }
+    return false
 }
 
 private fun NodeTable.hasUnboundedScrollingDescendant(id: Int, horizontal: Boolean): Boolean {
     val node = node(id) ?: return false
     if (node.modifiers.hasDefiniteCrossAxisSize(horizontal)) return false
-    if (node.widget in setOf(WidgetKind.LazyColumn, WidgetKind.LazyRow, WidgetKind.LazyGrid, WidgetKind.ScrollColumn, WidgetKind.ScrollRow)) return true
-    return node.children.any { hasUnboundedScrollingDescendant(it, horizontal) }
+    if (node.widget in SCROLLERS) return true
+    val children = node.children
+    for (index in 0 until children.size) {
+        if (hasUnboundedScrollingDescendant(children[index], horizontal)) return true
+    }
+    return false
 }
 
 /**
@@ -1484,8 +1758,15 @@ private fun RowScope.WeightedChild(
 private fun BoxScope.Children(node: Node, table: NodeTable, dispatcher: EventDispatcher) {
     // A child that asked for a `Backdrop` blurs the children drawn before it, so those are
     // recorded for it. A box without such a child, or with it first, records nothing.
-    val lastBackdrop = node.children.indexOfLast { childId ->
-        table.node(childId)?.modifiers?.any { it is ProtocolModifier.Backdrop } == true
+    //
+    // Whether any child has one is counted on this box by the table, so a box without one
+    // reads no child's state to find out. Only a box with one looks for the last.
+    val lastBackdrop = if (node.childKinds.anyBackdrop) {
+        node.children.indexOfLast { childId ->
+            table.node(childId)?.modifiers?.any { it is ProtocolModifier.Backdrop } == true
+        }
+    } else {
+        -1
     }
     val behind = if (lastBackdrop > 0) rememberBackdropSource() else null
     node.children.forEachIndexed { index, childId ->
@@ -1493,21 +1774,36 @@ private fun BoxScope.Children(node: Node, table: NodeTable, dispatcher: EventDis
             if (table.node(childId)?.widget == WidgetKind.FloatingAction) {
                 FloatingActionArea(LocalDesignTheme.current) { RenderNode(childId, table, dispatcher) }
             } else {
-                val modifiers = table.node(childId)?.modifiers
-                val matchesParent = modifiers?.any { it is ProtocolModifier.MatchParentSize } == true
-                val placed = if (matchesParent) Modifier.matchParentSize() else Modifier
-                when {
-                    behind == null -> RenderNode(childId, table, dispatcher, placed)
-                    modifiers?.any { it is ProtocolModifier.Backdrop } == true ->
-                        CompositionLocalProvider(LocalAppBackdrop provides behind) {
-                            RenderNode(childId, table, dispatcher, placed)
-                        }
-                    index < lastBackdrop ->
-                        RenderNode(childId, table, dispatcher, placed.recordsBackdrop(behind, index))
-                    else -> RenderNode(childId, table, dispatcher, placed)
-                }
+                BoxChild(childId, table, dispatcher, behind, index < lastBackdrop, index)
             }
         }
+    }
+}
+
+/**
+ * One child of a box. Its own composable, so what it reads of the child's modifiers
+ * subscribes this scope alone and never the box.
+ */
+@Composable
+private fun BoxScope.BoxChild(
+    childId: Int,
+    table: NodeTable,
+    dispatcher: EventDispatcher,
+    behind: BackdropSource?,
+    beforeBackdrop: Boolean,
+    index: Int,
+) {
+    val modifiers = table.node(childId)?.modifiers
+    val matchesParent = modifiers?.any { it is ProtocolModifier.MatchParentSize } == true
+    val placed = if (matchesParent) Modifier.matchParentSize() else Modifier
+    when {
+        behind == null -> RenderNode(childId, table, dispatcher, placed)
+        modifiers?.any { it is ProtocolModifier.Backdrop } == true ->
+            CompositionLocalProvider(LocalAppBackdrop provides behind) {
+                RenderNode(childId, table, dispatcher, placed)
+            }
+        beforeBackdrop -> RenderNode(childId, table, dispatcher, placed.recordsBackdrop(behind, index))
+        else -> RenderNode(childId, table, dispatcher, placed)
     }
 }
 

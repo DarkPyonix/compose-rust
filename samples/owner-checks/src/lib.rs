@@ -81,16 +81,18 @@ enum Page {
     Caption,
     ScreenReader,
     InputMethod,
+    FrameClock,
     About,
 }
 
 impl Page {
-    const ALL: [Page; 6] = [
+    const ALL: [Page; 7] = [
         Page::Notifications,
         Page::NativeView,
         Page::Caption,
         Page::ScreenReader,
         Page::InputMethod,
+        Page::FrameClock,
         Page::About,
     ];
 
@@ -102,6 +104,7 @@ impl Page {
             Page::Caption => "Caption strip",
             Page::ScreenReader => "Screen reader",
             Page::InputMethod => "Input method",
+            Page::FrameClock => "Frame clock",
             Page::About => "About this build",
         }
     }
@@ -130,7 +133,7 @@ struct Checks {
 #[Composable]
 pub fn app() {
     let checks = remember(|| Checks {
-        page: mutable_state_of(Page::Notifications),
+        page: mutable_state_of(first_page()),
         posted: mutable_state_of(0_u32),
         pressed: mutable_state_of(String::from("nothing yet")),
         worker: mutable_state_of(String::new()),
@@ -271,6 +274,7 @@ fn page(chosen: Page, checks: Checks) {
         Page::Caption => caption_page(),
         Page::ScreenReader => screen_reader_page(checks),
         Page::InputMethod => input_method_page(checks),
+        Page::FrameClock => frame_clock_page(),
         Page::About => about_page(),
     }
 }
@@ -640,6 +644,35 @@ fn compose_rust_version() -> &'static str {
 /// sets it; a build on someone's own machine has none, and then the line is left out.
 fn build_commit() -> Option<&'static str> {
     option_env!("COMPOSE_RUST_SAMPLE_COMMIT").filter(|commit| !commit.is_empty())
+}
+
+/// The screen the sample opens on: the frame clock when `DXC_FRAME_CLOCK` is set (an Android
+/// launch sets it from the intent extra of the same name), the notifications otherwise.
+fn first_page() -> Page {
+    if std::env::var_os("DXC_FRAME_CLOCK").is_some() {
+        Page::FrameClock
+    } else {
+        Page::Notifications
+    }
+}
+
+/// An animation that never ends: every frame changes the count, which asks for the next
+/// frame. A check counts the renderer's Host frames against its display clock while this
+/// screen is showing; it should see one Host frame per tick of that clock and never more.
+#[Composable]
+fn frame_clock_page() {
+    header(
+        "Frame clock",
+        "Counts every frame. The count should rise at the display's refresh rate.",
+    );
+    let frames = remember(|| mutable_state_of(0_u64));
+    launched_effect((), move || async move {
+        loop {
+            with_frame_nanos(|_| ()).await;
+            frames.update(|count| *count += 1);
+        }
+    });
+    reading(format!("frame {}", frames.get()));
 }
 
 fn about_page() {

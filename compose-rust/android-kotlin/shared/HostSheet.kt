@@ -52,7 +52,6 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
@@ -77,6 +76,7 @@ import dev.darkpyonix.composerust.ui.intProp
 import dev.darkpyonix.composerust.ui.node.Node
 import dev.darkpyonix.composerust.ui.node.NodeTable
 import dev.darkpyonix.composerust.ui.node.RenderNode
+import dev.darkpyonix.composerust.ui.node.hostTestTag
 import dev.darkpyonix.composerust.ui.node.nodeTestTag
 import dev.darkpyonix.composerust.ui.paintProp
 import dev.darkpyonix.composerust.ui.sheetPresentation
@@ -426,7 +426,7 @@ internal fun HostSheet(
             Modifier
                 // A modal opened over this one hides it, as this one hides the page.
                 .behindModal(!exposed)
-                .testTag(sheetScrimTestTag(node.id))
+                .hostTestTag(sheetScrimTestTag(node.id))
                 .fillMaxSize()
                 // A scrim that dims the window dims a platform view too: it is covered.
                 .nativeViewOverlay(coversWindow = scrim.alpha > 0f)
@@ -597,7 +597,7 @@ internal fun HostSheet(
                 Modifier
                     .then(tall)
                     .then(aboveKeyboard)
-                    .testTag(sheetTestTag(node.id))
+                    .hostTestTag(sheetTestTag(node.id))
                     .then(focusTrap)
                     .let { if (menuKeys != null) it.menuKeys(menuKeys) else it }
                     .modalOverlaySurface(node.id, surfaceRequester)
@@ -626,7 +626,7 @@ internal fun HostSheet(
                         ) {
                             Box(
                                 Modifier
-                                    .testTag(sheetHandleTestTag(node.id))
+                                    .hostTestTag(sheetHandleTestTag(node.id))
                                     .width(if (bottom) HANDLE_LENGTH else HANDLE_THICKNESS)
                                     .height(if (bottom) HANDLE_THICKNESS else HANDLE_LENGTH)
                                     .clip(theme.shape(ShapeRole.Full))
@@ -643,7 +643,7 @@ internal fun HostSheet(
                         // sheet scrolls.
                         Column(
                             Modifier
-                                .testTag(sheetContentTestTag(node.id))
+                                .hostTestTag(sheetContentTestTag(node.id))
                                 .fillMaxWidth()
                                 .verticalScroll(rememberScrollState()),
                         ) {

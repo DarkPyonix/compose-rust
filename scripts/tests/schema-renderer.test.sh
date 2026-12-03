@@ -240,6 +240,16 @@ nfr16_no_tag_or_release_is_ever_changed() {
         bash -c "! grep -qE '^(release (create|delete|edit) |tag |api )' '$FAKE_ALL_LOG'"
 }
 
+nfr9_frame_phases_source_names_features() {
+    local out="$work/source-features"
+    SCHEMA_RENDERER_FEATURES=framePhases "$script" source 0x62b9a55ed371acad abc tree-1 "$out"
+    expect "the .source names the features the renderers were built with" \
+        grep -qx 'features framePhases' "$out/compose-rust-renderer-schema-62b9a55ed371acad.source"
+    "$script" source 0x62b9a55ed371acad abc tree-1 "$out/plain"
+    expect "and names none when built without any" \
+        bash -c "! grep -q '^features' '$out/plain/compose-rust-renderer-schema-62b9a55ed371acad.source'"
+}
+
 nfr16_promote_without_build() {
     local hash=62b9a55ed371acad target
     export FAKE_SERVED="$work/served"
@@ -260,6 +270,15 @@ nfr16_promote_without_build() {
         expect "$target's .sha256 names it and matches it" \
             test "$(cat "$file.sha256")" = "$(sha "$file")  $(basename "$file")"
     done
+
+    # Built with framePhases, as the development renderers are: a release never carries them.
+    local source="$FAKE_SERVED/compose-rust-renderer-schema-$hash.source"
+    cp "$source" "$work/source.kept"
+    printf 'features framePhases\n' >> "$source"
+    result="$("$script" promote "0x$hash" v0.0.13 tree-1 "$work/promoted-frame-phases" 2>/dev/null)"
+    expect "built with framePhases: the release builds" test "$result" = promoted=false
+    expect "and nothing is written" test ! -e "$work/promoted-frame-phases"
+    cp "$work/source.kept" "$source"
 
     result="$("$script" promote "0x$hash" v0.0.13 tree-2 "$work/promoted-other-tree" 2>/dev/null)"
     expect "built from another renderer tree: the release builds" test "$result" = promoted=false
@@ -284,6 +303,7 @@ nfr16_prune_keeps_recent_and_released
 nfr16_publish_skips_without_release
 nfr16_publish_uploads_with_clobber_and_prunes
 nfr16_promote_without_build
+nfr9_frame_phases_source_names_features
 nfr16_prune_only_on_renderer_dev
 nfr16_publish_runs_only_when_dispatched
 nfr16_no_tag_or_release_is_ever_changed

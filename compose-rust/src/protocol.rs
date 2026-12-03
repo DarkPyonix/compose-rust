@@ -10,6 +10,11 @@ use crate::schema::{
 };
 use core::fmt;
 
+#[cfg(feature = "frame-phases")]
+pub use crate::frame_phases::{
+    FRAME_PHASE_RECORD_SIZE, FRAME_PHASE_RING_HEADER_SIZE, FramePhaseRecord,
+};
+
 const TAG_ENVELOPE: u16 = 0;
 const TAG_CREATE: u16 = 1;
 const TAG_SET_PROP: u16 = 2;

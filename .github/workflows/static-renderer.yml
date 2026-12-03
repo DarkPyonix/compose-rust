@@ -34,6 +34,14 @@ on:
         required: false
         type: string
         default: ''
+      frame_phases:
+        # Builds the renderer with its framePhases feature, which records how long each frame
+        # spends in each phase. On for the development renderers on renderer-dev, off for
+        # everything a release carries.
+        description: Build the renderer with framePhases
+        required: false
+        type: boolean
+        default: false
     outputs:
       artifact:
         description: The artifact's name, which is also the release asset's
@@ -200,6 +208,8 @@ jobs:
           key: ${{ steps.compose-cache.outputs.cache-primary-key }}
 
       - name: Build the static renderer
+        env:
+          COMPOSE_RUST_FRAME_PHASES: ${{ inputs.frame_phases && '1' || '0' }}
         run: ./renderer/desktop/scripts/${{ steps.target.outputs.script }}
 
       - name: Install the Rust toolchain for the input check's application

@@ -882,6 +882,30 @@ jobs:
             ~/.m2/repository
           key: ${{ steps.cache-3.outputs.cache-primary-key }}
 
+      - name: Every frame records its seven phases on the iOS simulator
+        # The renderer built again with framePhases and owner-checks with frame-phases, run on
+        # the simulator on its animation: every frame in the trace has all seven phases, and
+        # there is a record for every display link tick. Builds over the renderer the bundles
+        # above used, so it is the last step of the job.
+        shell: bash
+        run: |
+          set -euo pipefail
+          COMPOSE_RUST_FRAME_PHASES=1 ./renderer/desktop/scripts/build-ios.sh --target simulator
+          ./renderer/desktop/scripts/build-sample-ios.sh owner-checks --release --features=frame-phases
+          echo "### iOS frame phases" >> "$GITHUB_STEP_SUMMARY"
+          ./.github/scripts/ios-frame-phases.sh nfr9_frame_phases_ios_records_every_tick \
+            renderer/build/ios/samples/sample-owner-checks.app "$RUNNER_TEMP/frame-phases" 2>&1 \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the iOS frame phase logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frame-phases-ios
+          path: ${{ runner.temp }}/frame-phases/
+          if-no-files-found: ignore
+          retention-days: 7
+
   web:
     needs: requested
     if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.desktop_only) }}
@@ -991,6 +1015,36 @@ jobs:
           done
           PLAYWRIGHT_DIR="$RUNNER_TEMP/playwright" \
             node .github/scripts/check-sample-pages.mjs pages "${samples[@]}"
+
+      - name: The page gives the Host no more frames than it gets animation frames
+        # owner-checks' Frame clock screen animates without end. The page counts its
+        # requestAnimationFrame callbacks against the Host frames the renderer publishes, and
+        # the check fails when the Host is called more often, or under 95% as often. Last of
+        # the job, so a failure here leaves the checks above with their result.
+        run: |
+          set -euo pipefail
+          if [[ ! -d pages/owner-checks ]]; then
+            echo "owner-checks was not built in this run, so the frame clock has no page to open"
+            exit 0
+          fi
+          out="$RUNNER_TEMP/frame-clock"
+          mkdir -p "$out"
+          log="$out/nfr9_one_frame_clock_per_window_web_host_frames_equal_animation_frames.log"
+          PLAYWRIGHT_DIR="$RUNNER_TEMP/playwright" FRAME_CLOCK_SAMPLE=owner-checks FRAME_CLOCK_LOG="$log" \
+            node .github/scripts/check-sample-pages.mjs pages owner-checks
+          echo "### Web frame clock" >> "$GITHUB_STEP_SUMMARY"
+          ./.github/scripts/frame-clock-check.sh nfr9_one_frame_clock_per_window_web_host_frames_equal_animation_frames \
+            --log "$log" 2>&1 \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the frame clock log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frame-clock-web
+          path: ${{ runner.temp }}/frame-clock/
+          if-no-files-found: ignore
+          retention-days: 7
 
   release:
     name: Attach the samples to the GitHub release

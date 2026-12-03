@@ -114,6 +114,10 @@ OUT_DIR="$BUILD_DIR/windows"
 LOG_DIR="$BUILD_DIR/windows-logs"
 rm -rf "$OUT_DIR"
 mkdir -p "$OUT_DIR/gcc" "$OUT_DIR/native" "$OUT_DIR/skiko" "$LOG_DIR"
+# The frame-phase build, when COMPOSE_RUST_FRAME_PHASES=1 asks for it: the build constant is
+# on for this build and back off when it ends.
+source "$PROJECT_DIR/scripts/frame-phases-variant.sh"
+frame_phases_variant_begin
 
 # 0. The fork's window modules, which the module links as org.thisisthepy.compose.window:common
 # and :windows-shared, published to the local Maven repository from the commit build-compose.sh
@@ -333,6 +337,7 @@ schema_hash_decimal="$(
 [[ -n "$schema_hash_decimal" ]] || die "could not read SCHEMA_HASH from desktop/src/protocol/Protocol.gen.kt"
 # printf rather than awk: the hash fills all 64 bits and awk works in doubles.
 printf '0x%016x\n' "$schema_hash_decimal" > "$OUT_DIR/schema-hash.txt"
+frame_phases_variant_mark "$OUT_DIR"
 
 echo
 echo "$OUT_DIR"

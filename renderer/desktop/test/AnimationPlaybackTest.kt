@@ -128,7 +128,7 @@ class AnimationPlaybackTest {
     private fun frame(atMs: Double, theme: ResolvedTheme = light) =
         table.animations.tick(ms(atMs), theme, collect)
 
-    private val shown get() = table.animations.animated(NODE)
+    private val shown get() = table.animations.holder(NODE)!!
 
     private fun alphaAt(atMs: Double): Float {
         frame(atMs)

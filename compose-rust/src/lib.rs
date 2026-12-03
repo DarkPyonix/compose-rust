@@ -38,6 +38,8 @@ mod extensions;
 pub mod file_dialog;
 pub mod font_features;
 pub mod fonts;
+#[cfg(feature = "frame-phases")]
+pub mod frame_phases;
 pub mod highlight;
 pub mod input;
 pub mod measure;
