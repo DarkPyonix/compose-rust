@@ -24,6 +24,8 @@ import dev.darkpyonix.composerust.ui.platform.NativeTextInput
 import kotlinx.coroutines.Dispatchers
 import org.jetbrains.skia.Surface
 import org.thisisthepy.compose.window.AccessibleElement
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -34,6 +36,12 @@ import kotlin.test.assertTrue
  * changed, not the whole tree again.
  */
 class NativeSemanticsUpdateTest {
+    @BeforeTest
+    fun shipped() = ShippedTags.off()
+
+    @AfterTest
+    fun restoreTags() = ShippedTags.restore()
+
     private val size = IntSize(400, 800)
 
     /** A scene on [content] whose accessibility pushes into [pushes]; [body] drives it. */
