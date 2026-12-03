@@ -109,7 +109,6 @@ internal fun nestedScrollAnswerY(result: Long): Float = Float.fromBits((result u
 internal class HostNestedScrollConnection(
     var host: HostNode,
     var dispatcher: EventDispatcher,
-    var alive: (Int) -> Boolean,
 ) : NestedScrollConnection {
     /** The input of the gesture under way, which a fling and its `Settled` carry too. */
     var pointerType: NestedScrollPointer = NestedScrollPointer.None
@@ -142,12 +141,13 @@ internal class HostNestedScrollConnection(
         consumedX: Float,
         consumedY: Float,
     ): Long {
-        val handler = host.handler(PropertyKind.OnNestedScroll) ?: return 0L
-        if (!alive(host.id)) return 0L
+        // Read as the property itself, not `handler()`, whose nullable Long would box the id.
+        val handler = host.property(PropertyKind.OnNestedScroll) as? PropertyValue.Integer ?: return 0L
+        if (host.removed) return 0L
         return dispatcher.dispatchForResult(
             HostEvent.NestedScroll(
                 nodeId = host.id,
-                handlerId = handler,
+                handlerId = handler.value,
                 phase = phase,
                 source = source,
                 pointerType = pointerType,
@@ -236,7 +236,7 @@ internal class NestedScrollRegistry {
 @Composable
 internal fun hostNestedScroll(node: HostNode, table: NodeTable, dispatcher: EventDispatcher): Modifier {
     val connection = remember(node.id, table) {
-        HostNestedScrollConnection(node, dispatcher) { id -> table.node(id) != null }
+        HostNestedScrollConnection(node, dispatcher)
     }
     connection.host = node
     connection.dispatcher = dispatcher

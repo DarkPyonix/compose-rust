@@ -229,6 +229,13 @@ class Node internal constructor(val id: Int, val widget: WidgetKind) {
     /** The last `FocusNativeView` for this node, or null before one came. */
     internal var nativeFocusRequest by mutableStateOf<NativeFocusRequest?>(null)
 
+    /**
+     * Set once the Host removes the node. A modifier that outlives the node in composition
+     * reads it before it sends anything, without looking the id up, which on a hot path such
+     * as a scroll step would box the id on every call.
+     */
+    internal var removed = false
+
     fun property(kind: PropertyKind): PropertyValue? = props[kind]
 
     fun text(kind: PropertyKind, default: String = ""): String =
@@ -1579,6 +1586,7 @@ class NodeTable {
 
     private fun removeSubtree(nodeId: Int) {
         val node = nodes.remove(nodeId) ?: return
+        node.removed = true
         if (codeNodes.remove(nodeId) != null) {
             // A query the editor had not answered yet is answered now, with nothing on
             // screen: it never will be otherwise.

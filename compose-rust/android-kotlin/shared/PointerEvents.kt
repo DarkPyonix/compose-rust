@@ -420,12 +420,14 @@ internal class HostPointerNode(
     ): Boolean {
         val editor = code
         if (editor != null) return sendCode(editor, kind, button, clickCount, deltaX, deltaY, deltaMode)
-        val handler = host.handler(PropertyKind.OnPointer) ?: return false
-        if (!router.alive(host.id)) return false
+        // The property itself, not `handler()`, whose nullable Long would box the id on every
+        // move and wheel; and the node's own flag, not a lookup that would box its id.
+        val handler = host.property(PropertyKind.OnPointer) as? PropertyValue.Integer ?: return false
+        if (host.removed) return false
         return dispatcher.dispatch(
             HostEvent.Pointer(
                 nodeId = host.id,
-                handlerId = handler,
+                handlerId = handler.value,
                 kind = kind,
                 pointerId = lastPointerId,
                 pointerType = lastPointerType,
