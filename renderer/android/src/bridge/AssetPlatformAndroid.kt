@@ -50,16 +50,27 @@ internal fun decodeVectorAsset(bytes: ByteArray): VectorDocument? = SvgDocument.
  *
  * `Typeface.createFromFile` reads every Android this renderer runs on, while the byte
  * buffer loaders arrive only in API 29, so the bytes go to the cache directory once, at
- * registration. The file is deleted as soon as the face is built: the typeface holds the
+ * registration. The file is deleted as soon as the faces are built: a typeface holds the
  * parsed font, not the path.
+ *
+ * The bytes are checked first ([fontFileProblem]). Android answers a file it cannot read
+ * with the system face rather than with nothing, so without the check garbage was taken for
+ * a font and drawn in the wrong typeface with no report. Which letters the face has is read
+ * from its `cmap` table, the way the Skia renderers read it, and asked of the typeface only
+ * where the table has no Unicode subtable this renderer reads.
  *
  * The face goes to Compose as a font of its own, at the weight and slant the file
  * declares, and not as a ready typeface. A family made from a typeface is that typeface
  * at every weight, which is how bold and semibold text came out regular here: a stack's
  * semibold file was never asked for. As fonts, a stack's files group into one family and
  * Compose sets each weight in the nearest face, drawing a bold where the family has none.
+ *
+ * A variable font with a `wght` axis is one face per standard weight within the axis, each
+ * built with its `wght` set (`Typeface.Builder.setFontVariationSettings`, API 26). Android's
+ * loader reads the axis's default otherwise, so text at 300 and at 700 came out the same.
  */
 internal fun decodeFontAsset(bytes: ByteArray): Asset.Font? {
+    if (fontFileProblem(bytes) != null) return null
     val file = File.createTempFile("dxc-font", ".ttf")
     return try {
         file.writeBytes(bytes)
@@ -70,20 +81,35 @@ internal fun decodeFontAsset(bytes: ByteArray): Asset.Font? {
             weight = if (android.os.Build.VERSION.SDK_INT >= 28) typeface.weight else if (typeface.isBold) 700 else 400,
             italic = typeface.isItalic,
         )
-        val font = LoadedFaceFont(
-            typeface,
-            FontWeight(declared.weight),
-            if (declared.italic) FontStyle.Italic else FontStyle.Normal,
-        )
-        val paint = android.graphics.Paint().apply { this.typeface = typeface }
+        val style = if (declared.italic) FontStyle.Italic else FontStyle.Normal
+        val glyphs = parseCmapRanges(bytes)
+        val hasGlyph: (Int) -> Boolean = glyphs?.let { it::contains } ?: typefaceGlyphs(typeface)
+        val axis = if (android.os.Build.VERSION.SDK_INT >= 26) variableWeightAxis(bytes) else null
+        if (axis != null) {
+            val weights = buildSet {
+                add(axis.first)
+                add(axis.last)
+                add(declared.weight.coerceIn(axis))
+                for (standard in 100..900 step 100) {
+                    if (standard in axis) add(standard)
+                }
+            }.sorted()
+            val fonts = weights.map { weight ->
+                val face = android.graphics.Typeface.Builder(file)
+                    .setFontVariationSettings("'wght' $weight")
+                    .build()
+                LoadedFaceFont(face, FontWeight(weight), style)
+            }
+            val primary = fonts.minBy { kotlin.math.abs(it.weight.weight - declared.weight) }
+            return Asset.Font(
+                family = FontFamily(fonts),
+                face = Asset.Font.Face(primary, declared.weight, declared.italic, hasGlyph, fonts),
+            )
+        }
+        val font = LoadedFaceFont(typeface, FontWeight(declared.weight), style)
         Asset.Font(
             family = FontFamily(font),
-            face = Asset.Font.Face(
-                font,
-                declared.weight,
-                declared.italic,
-                hasGlyph = { codePoint -> paint.hasGlyph(String(Character.toChars(codePoint))) },
-            ),
+            face = Asset.Font.Face(font, declared.weight, declared.italic, hasGlyph),
         )
     } catch (error: RuntimeException) {
         // An unreadable font is the application's mistake and is reported as one.
@@ -91,6 +117,12 @@ internal fun decodeFontAsset(bytes: ByteArray): Asset.Font? {
     } finally {
         file.delete()
     }
+}
+
+/** Which letters [typeface] has, asked of Android a letter at a time. */
+private fun typefaceGlyphs(typeface: android.graphics.Typeface): (Int) -> Boolean {
+    val paint = android.graphics.Paint().apply { this.typeface = typeface }
+    return { codePoint -> paint.hasGlyph(String(Character.toChars(codePoint))) }
 }
 
 /**
