@@ -22,6 +22,7 @@ import dev.darkpyonix.composerust.foundation.ResolvedText
 import dev.darkpyonix.composerust.foundation.TextInput
 import dev.darkpyonix.composerust.foundation.TextRun
 import dev.darkpyonix.composerust.foundation.fontFeatureSettings
+import dev.darkpyonix.composerust.foundation.keepWordsWhole
 import dev.darkpyonix.composerust.foundation.resolveText
 import dev.darkpyonix.composerust.foundation.spanFontFeatureSettings
 import dev.darkpyonix.composerust.protocol.FontRefRecords
@@ -40,6 +41,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.ceil
 import kotlin.math.roundToInt
+import dev.darkpyonix.composerust.ui.widthPxRoundedUp
 
 /**
  * The Renderer's half of a measure call: how big a run of text, or a node the Host already
@@ -214,12 +216,25 @@ internal class MeasureContext(
             MeasureRecords.CONSTRAINT_MAX_CONTENT -> intrinsic(resolved, minimum = false, density)
             MeasureRecords.CONSTRAINT_AT_MOST -> {
                 if (width.isNaN() || width < 0f) return Measured.MALFORMED
+                // Rounded up as a text node's width is, so the text measured here is laid out
+                // at the same pixel width it is drawn at.
                 val maxWidth = if (width.isInfinite()) {
                     Constraints.Infinity
                 } else {
-                    (width * density.density).roundToInt()
+                    density.widthPxRoundedUp(width)
                 }
-                described(layout(resolved, maxWidth, density), width = null, density)
+                // A word wider than the line that CSS keeps whole: the lines are fitted as CSS
+                // fits them, and the answer is as wide as the widest, the word included.
+                val kept = keepWordsWhole(resolved, maxWidth, density, fontFamilyResolver)
+                if (kept != null) {
+                    val laid = layout(kept.resolved, kept.layoutWidth, density)
+                    return described(laid, width = laid.multiParagraph.intrinsics.maxIntrinsicWidth / density.density, density)
+                }
+                val laid = layout(resolved, maxWidth, density)
+                // The width before Compose rounds it up to whole pixels: an HTML layout adds
+                // text widths up along a line, and whole pixels would add a pixel or two each.
+                val unrounded = minOf(laid.multiParagraph.intrinsics.maxIntrinsicWidth, maxWidth.toFloat())
+                described(laid, width = unrounded / density.density, density)
             }
             else -> Measured.MALFORMED
         }
