@@ -626,26 +626,47 @@ class NodeTable {
 
     /** Events code editors queued while a batch was applied; drained after it commits. */
     internal fun drainEvents(): List<HostEvent> {
+        val drained = ArrayList<HostEvent>()
+        drainEvents(drained)
+        return if (drained.isEmpty()) emptyList() else drained
+    }
+
+    /**
+     * [drainEvents] into a list the caller keeps, so a batch that queued nothing allocates
+     * nothing: every event the Renderer sends is a batch.
+     */
+    internal fun drainEvents(into: MutableList<HostEvent>) {
         // What is reported as where it ended up, the selection and the lines on screen, is
         // said once for the whole batch: several moves in it are one report.
         if (codeNodes.isNotEmpty()) for (node in codeNodes.values.toList()) collectCode(node, includeReports = true)
-        if (outbox.isEmpty()) return emptyList()
-        val drained = outbox.toList()
+        if (outbox.isEmpty()) return
+        for (index in outbox.indices) into.add(outbox[index])
         outbox.clear()
-        return drained
     }
 
     /** Errors collected while applying a batch; drained after the transaction commits. */
     internal fun drainErrors(): List<TableError> {
+        val drained = ArrayList<TableError>()
+        drainErrors(drained)
+        return if (drained.isEmpty()) emptyList() else drained
+    }
+
+    /**
+     * [drainErrors] into a list the caller keeps, so a batch without errors allocates
+     * nothing: every event the Renderer sends is a batch.
+     */
+    internal fun drainErrors(into: MutableList<TableError>) {
         // Asked once the whole batch is in, because a batch may start an animation before
         // the record that gives it something to play on.
-        animations.afterBatch { code, message -> fail(code, message) }
+        animations.afterBatch(failAfterBatch)
         batchSerial++
-        if (errors.isEmpty()) return emptyList()
-        val drained = errors.toList()
+        if (errors.isEmpty()) return
+        for (index in errors.indices) into.add(errors[index])
         errors.clear()
-        return drained
     }
+
+    /** Kept, not written at the call, where capturing this table made one per batch. */
+    private val failAfterBatch: (Int, String) -> Unit = { code, message -> fail(code, message) }
 
     /**
      * Throws the whole interpreted tree away.
