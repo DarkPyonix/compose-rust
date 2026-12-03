@@ -158,8 +158,8 @@ internal class Observed {
 }
 
 /**
- * Runs a test class the way a shipped renderer runs: with no per-node test tags. The NFR-9
- * and accessibility tests measure what ships, and a tag on every node is a semantics node
+ * Runs a test class the way a shipped renderer runs: with no per-node test tags. The frame
+ * cost, allocation and accessibility tests measure what ships, and a tag on every node is a semantics node
  * on every node. The desktop test run turns tags on for every other test; a class that
  * calls [off] before each test and [restore] after it is measured without them.
  */

@@ -50,8 +50,10 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 
 private const val ROOT = 1
 private const val BAR = 2
@@ -302,7 +304,7 @@ class RendererAllocationTest {
             clock.nanos += 16_666_667L
             frames.request()
         }
-        loop.cancel()
+        withTimeout(FRAME_LOOP_DEADLINE_MILLIS) { loop.cancelAndJoin() }
         assertEquals(WARM_UP_FRAMES + MEASURED_FRAMES, served, "every request was served on this thread")
         assertEquals(0L, perFrame, "a frame with no records allocated $perFrame bytes")
     }
