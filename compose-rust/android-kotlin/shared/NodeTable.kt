@@ -430,10 +430,19 @@ class NodeModifiers internal constructor() : AbstractList<ProtocolModifier>() {
     }
 
     /**
-     * Counts every change of a slot's shape and of how many slots there are. A chain built
-     * from these slots is kept for as long as this stays the same.
+     * Counts every change of a slot's shape and of how many slots there are, and the first
+     * animation started on the node. A chain built from these slots is kept for as long as
+     * this stays the same.
      */
     val revision: Int get() = shapeRevision.intValue
+
+    /**
+     * Says that the node has just been given the values an animation shows. A chain, and
+     * anything else composed while the node had none, is built once more and finds them.
+     */
+    internal fun animationArrived() {
+        shapeRevision.intValue++
+    }
 
     /** How many slots there are, observing nothing: for the table's own bookkeeping. */
     internal val slotCount: Int get() = slots.size
