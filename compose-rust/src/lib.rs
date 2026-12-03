@@ -66,7 +66,7 @@ pub mod zoom;
 
 pub use animation::{
     Animated, AnimationMoment, AnimationSpec, GraphicsLayer, animate_color_as_state,
-    animate_float_as_state, animate_offset_as_state, control_animation, reduced_motion,
+    animate_float_as_state, animate_offset_as_state, control_animation, entrance, reduced_motion,
     spring_settle_ms, start_animation, transition,
 };
 pub use asset::{AssetId, asset, lazy_asset, release_asset};

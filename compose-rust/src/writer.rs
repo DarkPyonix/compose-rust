@@ -977,13 +977,23 @@ impl NodeWriter {
             }
             // A value that is animated to. The node's underlying value becomes the target at
             // once, and from the second value on a transition from whatever is on screen to
-            // it goes out in the same batch, for the Renderer to play on its own clock.
+            // it goes out in the same batch, for the Renderer to play on its own clock. A
+            // first value with an initial one plays too, from the initial value, held
+            // during any delay, starting on the first frame that draws the node.
             "animated_alpha" | "animated_background" | "animated_offset" => {
                 use crate::schema::{AnimatedProperty, KeyframeValue, TransformFunction};
                 let AttrValue::Bytes(bytes) = value else {
                     return Some(None);
                 };
-                let (target, spec) = crate::animation::read_animated(bytes)?;
+                let crate::animation::ReadAnimated {
+                    target,
+                    initial,
+                    spec,
+                } = crate::animation::read_animated(bytes)?;
+                let initial = match initial {
+                    Some(words) => Some(animated_keyframe(name, &words)?),
+                    None => None,
+                };
                 let (slot, base, property, to, bit) = match (name, target.as_slice()) {
                     ("animated_alpha", [alpha]) => {
                         let alpha = f32::from_bits(*alpha);
@@ -1032,16 +1042,17 @@ impl NodeWriter {
                 let seen = self.animated.entry(node_id).or_insert(0);
                 let first = *seen & bit == 0;
                 *seen |= bit;
-                if !first {
-                    let animation_id = self.next_animation_id;
+                let animation = if first {
+                    initial.map(|from| {
+                        crate::animation::entrance(node_id, 0, property, from, to, spec)
+                    })
+                } else {
+                    Some(crate::animation::transition(node_id, 0, property, to, spec))
+                };
+                if let Some(mut animation) = animation {
+                    animation.animation_id = self.next_animation_id;
                     self.next_animation_id = self.next_animation_id.wrapping_add(1).max(1);
-                    self.write(Mutation::StartAnimation(crate::animation::transition(
-                        node_id,
-                        animation_id,
-                        property,
-                        to,
-                        spec,
-                    )));
+                    self.write(Mutation::StartAnimation(animation));
                 }
                 Some(Some((slot, base)))
             }
@@ -1299,6 +1310,26 @@ pub(crate) fn event_property(name: &str) -> Option<PropertyKind> {
         "change" | "onchange" => Some(PropertyKind::OnValueChange),
         _ => None,
     }
+}
+
+/// The keyframe value an animated attribute's words stand for: what `animated_bytes`
+/// wrote for `animated_alpha`, `animated_background` or `animated_offset`.
+fn animated_keyframe(name: &str, words: &[u32]) -> Option<crate::schema::KeyframeValue> {
+    use crate::schema::{KeyframeValue, TransformFunction};
+    Some(match (name, words) {
+        ("animated_alpha", [alpha]) => KeyframeValue::Alpha(f32::from_bits(*alpha)),
+        ("animated_background", [low, high]) => {
+            let bits = u64::from(*low) | (u64::from(*high) << 32);
+            KeyframeValue::Paint(crate::Paint::from_bits(bits)?)
+        }
+        ("animated_offset", [x, y]) => {
+            let (x, y) = (f32::from_bits(*x), f32::from_bits(*y));
+            KeyframeValue::Transform(std::borrow::Cow::Owned(vec![
+                TransformFunction::translate(x, y),
+            ]))
+        }
+        _ => return None,
+    })
 }
 
 #[cfg(test)]

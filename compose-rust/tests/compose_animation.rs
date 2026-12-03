@@ -11,7 +11,7 @@ use compose_rust::schema::WidgetKind;
 use compose_rust::ui::*;
 use compose_rust::{
     AnimatedProperty, AnimationSpec, ComposeHost, GraphicsLayer, KeyframeValue,
-    animate_color_as_state, animate_float_as_state, animate_offset_as_state, transition,
+    animate_color_as_state, animate_float_as_state, animate_offset_as_state, entrance, transition,
 };
 use std::cell::Cell;
 use support::Tree;
@@ -297,4 +297,131 @@ fn fr41_compose_api_animates_a_3d_matrix() {
     encoder.encode(&record).expect("the record encodes");
     let bytes = encoder.finish().expect("the batch encodes").to_vec();
     assert_eq!(decode_batch(&bytes), Ok(vec![record]));
+}
+
+#[Composable]
+fn Appearing(shown: MutableState<bool>, ticks: MutableState<u32>) {
+    // Read only so that changing it composes this again with the same values.
+    let _ = ticks.get();
+    let target = if shown.get() { 1.0 } else { 0.5 };
+    Box!(
+        modifier = Modifier.size(40.0, 40.0).animated_alpha(
+            animate_float_as_state(target, AnimationSpec::STANDARD).initial(0.0)
+        ),
+        {}
+    );
+}
+
+fn started(mutations: &[Mutation<'static>]) -> Vec<compose_rust::schema::Animation<'static>> {
+    mutations
+        .iter()
+        .filter_map(|mutation| match mutation {
+            Mutation::StartAnimation(animation) => Some(animation.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A node created with an initial value carries its target as the underlying value and
+/// one entrance in the batch that creates it: from the initial value, not from what is
+/// presented, held backwards, starting on the first frame that draws it.
+#[test]
+fn fr41_compose_api_initial_value_starts_in_the_creating_batch() {
+    use compose_rust::schema::FillMode;
+    let (shown, ticks) = (mutable_state_of(true), mutable_state_of(0_u32));
+    let (_, _, first) = start(move || Appearing(shown, ticks));
+    let boxed = node_of(&first, WidgetKind::Box);
+    let entrances = started(&first);
+    assert_eq!(entrances.len(), 1, "one entrance: {first:?}");
+    let animation = &entrances[0];
+    assert_eq!(animation.node_id, boxed);
+    assert_eq!(animation.property, AnimatedProperty::Alpha);
+    assert_eq!(animation.fill, FillMode::Backwards);
+    assert_eq!(animation.start_time_nanos, 0);
+    assert_eq!(animation.slot, 0);
+    assert_eq!(animation.keyframes.len(), 2);
+    assert!(!animation.keyframes[0].from_presented);
+    assert_eq!(animation.keyframes[0].value, KeyframeValue::Alpha(0.0));
+    assert_eq!(animation.keyframes[1].value, KeyframeValue::Alpha(1.0));
+    let expected = entrance(
+        boxed,
+        animation.animation_id,
+        AnimatedProperty::Alpha,
+        KeyframeValue::Alpha(0.0),
+        KeyframeValue::Alpha(1.0),
+        AnimationSpec::STANDARD,
+    );
+    assert_eq!(*animation, expected);
+    assert!(
+        first.iter().any(|mutation| matches!(
+            mutation,
+            Mutation::SetModifier { node_id, modifier: Wire::Alpha(value), .. }
+                if *node_id == boxed && *value == 1.0
+        )),
+        "the underlying value is the target: {first:?}"
+    );
+}
+
+/// The entrance plays once, for the node that was created. Composing it again sends
+/// nothing, and a new target is the same single transition from what is presented that a
+/// value without an initial one gets.
+#[test]
+fn fr41_initial_value_applies_only_when_the_node_is_created() {
+    let (shown, ticks) = (mutable_state_of(true), mutable_state_of(0_u32));
+    let (mut host, mut tree, first) = start(move || Appearing(shown, ticks));
+    let boxed = node_of(&first, WidgetKind::Box);
+    assert_eq!(started(&first).len(), 1);
+
+    ticks.set(1);
+    let batch = host
+        .render_frame(16_666_667)
+        .expect("the frame encodes")
+        .to_vec();
+    tree.apply(&batch);
+    let again = owned(&batch);
+    assert!(again.is_empty(), "composed again, nothing goes out: {again:?}");
+
+    shown.set(false);
+    let batch = host
+        .render_frame(2 * 16_666_667)
+        .expect("the frame encodes")
+        .to_vec();
+    tree.apply(&batch);
+    let changed = owned(&batch);
+    let transitions = started(&changed);
+    assert_eq!(transitions.len(), 1, "one transition: {changed:?}");
+    let expected = transition(
+        boxed,
+        transitions[0].animation_id,
+        AnimatedProperty::Alpha,
+        KeyframeValue::Alpha(0.5),
+        AnimationSpec::STANDARD,
+    );
+    assert_eq!(transitions[0], expected);
+    assert!(transitions[0].keyframes[0].from_presented);
+}
+
+#[Composable]
+fn Plain(animated: bool) {
+    let modifier = Modifier.size(40.0, 40.0);
+    let modifier = if animated {
+        modifier.animated_alpha(animate_float_as_state(0.5, AnimationSpec::STANDARD))
+    } else {
+        modifier.alpha(0.5)
+    };
+    Box!(modifier = modifier, {});
+}
+
+/// Without an initial value the first value is still only where the node starts: the
+/// creating batch is byte for byte the one a plain opacity writes, with no animation in it.
+#[test]
+fn fr41_without_an_initial_value_nothing_changes() {
+    let first_batch = |animated: bool| {
+        let mut host = ComposeHost::with_content(move || Plain(animated));
+        host.rebuild().expect("the first batch encodes").to_vec()
+    };
+    let animated = first_batch(true);
+    let plain = first_batch(false);
+    assert!(started(&owned(&animated)).is_empty());
+    assert_eq!(animated, plain, "the same bytes as a plain opacity");
 }
