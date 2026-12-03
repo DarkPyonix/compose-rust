@@ -412,14 +412,6 @@ class NodeProps internal constructor() {
 class NodeModifiers internal constructor() : AbstractList<ProtocolModifier>() {
     private class Slot(value: ProtocolModifier) {
         var current: ProtocolModifier = value
-
-        /**
-         * Whether a 3D transform in this slot has changed value since it was set. A still
-         * one is drawn through the fewest layers; the first change builds the chain once
-         * more with layers that read the matrix while drawing, and every change after that
-         * writes only the value.
-         */
-        var changing = false
         val shape: MutableState<ProtocolModifier> = mutableStateOf(value, neverEqualPolicy())
         val value: MutableState<ProtocolModifier> = mutableStateOf(value, neverEqualPolicy())
     }
@@ -457,9 +449,6 @@ class NodeModifiers internal constructor() : AbstractList<ProtocolModifier>() {
     /** What slot [index] holds, observing nothing: for comparing. */
     fun peek(index: Int): ProtocolModifier = slots[index].current
 
-    /** Whether the 3D transform in slot [index] has changed value since it was set. */
-    fun isChanging(index: Int): Boolean = slots[index].changing
-
     /** What slot [index] holds, observing every change of it. */
     fun live(index: Int): ProtocolModifier = slots[index].value.value
 
@@ -489,11 +478,7 @@ class NodeModifiers internal constructor() : AbstractList<ProtocolModifier>() {
         if (old == value) return null
         slot.current = value
         slot.value.value = value
-        val moving3D = old is ProtocolModifier.Transform3D && value is ProtocolModifier.Transform3D &&
-            old.originX == value.originX && old.originY == value.originY && old.backfaceHidden == value.backfaceHidden
-        val same = if (moving3D) slot.changing else sameShape(old, value)
-        slot.changing = moving3D
-        if (!same) {
+        if (!sameShape(old, value)) {
             slot.shape.value = value
             shapeRevision.intValue++
         }
@@ -519,6 +504,11 @@ class NodeModifiers internal constructor() : AbstractList<ProtocolModifier>() {
                 old.paint is Paint.Literal && new.paint is Paint.Literal
             is ProtocolModifier.Border -> new is ProtocolModifier.Border && old.width == new.width &&
                 old.paint is Paint.Literal && new.paint is Paint.Literal
+            // The layers a 3D transform is drawn through read the matrix from the slot in the
+            // layer phase from the start, so a new matrix changes no chain. Building one on
+            // the first change would measure the node again.
+            is ProtocolModifier.Transform3D -> new is ProtocolModifier.Transform3D &&
+                old.originX == new.originX && old.originY == new.originY && old.backfaceHidden == new.backfaceHidden
             else -> false
         }
 
