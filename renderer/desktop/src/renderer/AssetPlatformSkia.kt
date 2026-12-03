@@ -448,6 +448,166 @@ private fun readTracking(identity: String, weight: Int, italic: Boolean): FontTr
     return FontTracking(table) { codePoint -> face.getUTF32Glyph(codePoint) != 0.toShort() }
 }
 
+/**
+ * [family] with its face set at the optical size for letters [size] sp tall in [weight] and
+ * slant, or [family] itself where that changes nothing: where it is not a family of
+ * installed faces, where the face has no optical size axis (`opsz`), or where the face as
+ * the font manager loads it is already at that optical size.
+ *
+ * A face with an optical size axis is drawn differently at different sizes: SF, one face
+ * with `opsz` from 17 to 96, switches to its tighter Display design from 20 points.
+ * CoreText and every browser set the axis to the size of the text. Compose loads an
+ * installed face where the font manager leaves it (SF at 17) and keeps it there at every
+ * size, so text from 20 points up was set with the spacing of the small design and came
+ * out 3% wide at 20px and 11% at 32px.
+ *
+ * The size is the text's own size, before the font scale or any zoom, which is the size in
+ * points a browser on a Mac reads at no zoom, and the size the tracking is read at. It is
+ * clamped to the axis, and set to a quarter point, which no one can see and which keeps
+ * the faces made for a size that animates to a few hundred at most.
+ *
+ * The face is the one Compose itself loads: the font of the family it matches to [weight]
+ * and slant, asked of the same font manager by the same name and style. Only the optical
+ * size moves. Every other axis keeps the position the face was loaded at, so the weight is
+ * the weight that was asked for. A font that names its own optical size is left at it, as
+ * `font-variation-settings` wins over `font-optical-sizing` in CSS.
+ *
+ * The family that comes back is that one face, so it is right for letters in [weight] and
+ * slant only: a run in another weight or slant, or at another size, asks for its own. It
+ * is not a family of installed faces, so [fontTracking] does not read it: the tracking is
+ * read from [family].
+ *
+ * Kept per font and optical size: the machine's fonts do not change while the application
+ * runs, and the same family object each time is what lets Compose reuse a layout it has
+ * already made. Asking again for a size already made allocates nothing.
+ */
+@OptIn(ExperimentalTextApi::class)
+internal fun opticalSizeFamily(family: FontFamily?, size: Float, weight: Int, italic: Boolean): FontFamily? {
+    if (!(size > 0f)) return family
+    val fonts = (family as? FontListFontFamily)?.fonts ?: return family
+    val font = matchedSystemFont(fonts, weight, italic) ?: return family
+    val face = opticalFaces.getOrPut(font) { OpticalFace.load(font) }
+    return face.at(size) ?: family
+}
+
+/**
+ * The installed font of [fonts] that CSS font matching (and Compose's, which follows it)
+ * sets text in [weight] and slant in: the requested slant where the family has it, and
+ * among those the nearest weight in the order CSS gives. Null where any font of the list
+ * is not an installed one.
+ */
+@OptIn(ExperimentalTextApi::class)
+private fun matchedSystemFont(fonts: List<androidx.compose.ui.text.font.Font>, weight: Int, italic: Boolean): SystemFont? {
+    val style = if (italic) FontStyle.Italic else FontStyle.Normal
+    var best: SystemFont? = null
+    var bestRank = Int.MAX_VALUE
+    for (sameStyle in BOTH_PASSES) {
+        for (index in fonts.indices) {
+            val font = fonts[index] as? SystemFont ?: return null
+            if (sameStyle && font.style != style) continue
+            val rank = weightRank(font.weight.weight, weight)
+            if (rank < bestRank) {
+                best = font
+                bestRank = rank
+            }
+        }
+        if (best != null) return best
+    }
+    return null
+}
+
+private val BOTH_PASSES = booleanArrayOf(true, false)
+
+/**
+ * How far [weight] is from [desired] in CSS's order of preference, lower first: the weight
+ * itself; then, for 400 to 500, the weights up to 500, then the lighter ones nearest first,
+ * then the heavier; below 400 the lighter ones nearest first, then the heavier; above 500
+ * the heavier ones nearest first, then the lighter.
+ */
+private fun weightRank(weight: Int, desired: Int): Int = when {
+    weight == desired -> 0
+    desired in 400..500 -> when {
+        weight in desired..500 -> 1 + (weight - desired)
+        weight < desired -> 2000 + (desired - weight)
+        else -> 4000 + (weight - desired)
+    }
+    desired < 400 -> if (weight < desired) 1000 + (desired - weight) else 3000 + (weight - desired)
+    else -> if (weight > desired) 1000 + (weight - desired) else 3000 + (desired - weight)
+}
+
+@OptIn(ExperimentalTextApi::class)
+private val opticalFaces = HashMap<SystemFont, OpticalFace>()
+
+/**
+ * One installed font's face and the families made from it at each optical size, or a face
+ * with no axis to set, which answers null for every size.
+ */
+@OptIn(ExperimentalTextApi::class)
+private class OpticalFace private constructor(
+    private val font: SystemFont,
+    private val typeface: org.jetbrains.skia.Typeface?,
+    private val min: Float,
+    private val max: Float,
+    /** The optical size the face is at as the font manager loads it. */
+    private val loaded: Float,
+) {
+    private var sizes = FloatArray(4)
+    private var families = arrayOfNulls<FontFamily>(4)
+    private var count = 0
+
+    /** The family at the optical size for [size], or null where that is the face as loaded. */
+    fun at(size: Float): FontFamily? {
+        val face = typeface ?: return null
+        val opsz = kotlin.math.round(size.coerceIn(min, max) * 4f) / 4f
+        if (opsz == loaded) return null
+        for (index in 0 until count) {
+            if (sizes[index] == opsz) return families[index]
+        }
+        val clone = face.makeClone(arrayOf(org.jetbrains.skia.FontVariation(OPSZ, opsz)))
+        val slant = if (font.style == FontStyle.Italic) "italic" else "normal"
+        val alias = "compose-rust-opsz-${font.identity}-${font.weight.weight}-$slant-$opsz"
+        val family = FontFamily(androidx.compose.ui.text.platform.Typeface(clone, alias))
+        if (count == sizes.size) {
+            sizes = sizes.copyOf(count * 2)
+            families = families.copyOf(count * 2)
+        }
+        sizes[count] = opsz
+        families[count] = family
+        count++
+        return family
+    }
+
+    companion object {
+        private const val OPSZ = "opsz"
+
+        @OptIn(ExperimentalTextApi::class)
+        fun load(font: SystemFont): OpticalFace {
+            val none = OpticalFace(font, null, 0f, 0f, 0f)
+            if (font.variationSettings.settings.any { it.axisName == OPSZ }) return none
+            val style = org.jetbrains.skia.FontStyle(
+                font.weight.weight.coerceIn(1, 1000),
+                FontWidth.NORMAL,
+                if (font.style == FontStyle.Italic) FontSlant.ITALIC else FontSlant.UPRIGHT,
+            )
+            val loaded = FontMgr.default.matchFamilyStyle(font.identity, style)
+                ?: FontMgr.default.legacyMakeTypeface(font.identity, style)
+                ?: return none
+            val face = if (font.variationSettings.settings.isEmpty()) {
+                loaded
+            } else {
+                loaded.makeClone(
+                    font.variationSettings.settings
+                        .map { org.jetbrains.skia.FontVariation(it.axisName, it.toVariationValue(null)) }
+                        .toTypedArray(),
+                )
+            }
+            val axis = face.variationAxes?.firstOrNull { it.tag == OPSZ && it.maxValue > it.minValue } ?: return none
+            val at = face.variations?.firstOrNull { it.tag == OPSZ }?.value ?: axis.defaultValue
+            return OpticalFace(font, face, axis.minValue, axis.maxValue, at)
+        }
+    }
+}
+
 /** Draws the document into the whole of the current drawing area. */
 internal fun DrawScope.drawVectorDocument(document: VectorDocument) {
     document.setContainerSize(size.width, size.height)

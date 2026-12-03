@@ -32,6 +32,9 @@ import kotlin.test.assertTrue
  * The table is read from the face itself, so the cases that need a tracked face run only
  * where the platform's interface face has one (SF on macOS). Elsewhere no face is tracked,
  * and those cases check that nothing changed instead.
+ *
+ * The widths held to CoreText's and Chromium's are in [SystemUiTextTest], which the macOS
+ * Kotlin/Native renderer runs as well.
  */
 @OptIn(ExperimentalTestApi::class)
 class FontTrackingTest {
@@ -99,60 +102,36 @@ class FontTrackingTest {
         assertEquals(-50f / 2048f, tracking.table.em(18f), 1e-7f, "between 17 (-52) and 20 (-46)")
     }
 
-    private fun screen() = FakeHostConnection(
+    private fun screen(text: String = LINE, fontSize: Float = 16f, width: Float = 400f) = FakeHostConnection(
         listOf(
             Mutation.Create(COLUMN, WidgetKind.Column),
-            Mutation.SetModifier(COLUMN, 0, ProtocolModifier.Width(400f)),
+            Mutation.SetModifier(COLUMN, 0, ProtocolModifier.Width(width)),
             Mutation.Create(TEXT, WidgetKind.Text),
-            Mutation.SetProp(TEXT, PropertyKind.Text, PropertyValue.Text(LINE)),
+            Mutation.SetProp(TEXT, PropertyKind.Text, PropertyValue.Text(text)),
             Mutation.SetProp(TEXT, PropertyKind.TypeRole, PropertyValue.Integer(TYPE_ROLE_NONE.toLong())),
             Mutation.SetProp(TEXT, PropertyKind.Font, PropertyValue.Bytes(fontBlob(SYSTEM_UI))),
-            Mutation.SetProp(TEXT, PropertyKind.FontSize, PropertyValue.Float(16f)),
+            Mutation.SetProp(TEXT, PropertyKind.FontSize, PropertyValue.Float(fontSize)),
             Mutation.SetProp(TEXT, PropertyKind.LetterSpacing, PropertyValue.Float(0f)),
             Mutation.SetProp(TEXT, PropertyKind.AbsoluteSize, PropertyValue.Integer(1)),
             Mutation.Insert(COLUMN, TEXT, 0),
         ),
     )
 
-    private fun MeasureRequests.line(text: String = LINE, fontSize: Float = 16f, letterSpacing: Float = 0f) =
+    private fun MeasureRequests.line(
+        text: String = LINE,
+        fontSize: Float = 16f,
+        letterSpacing: Float = 0f,
+        fonts: List<FontRef> = SYSTEM_UI,
+    ) =
         text(
             text,
             role = 0,
             constraint = MeasureRecords.CONSTRAINT_MAX_CONTENT,
             fontSize = fontSize,
             letterSpacing = letterSpacing,
-            fonts = SYSTEM_UI,
+            fonts = fonts,
             absoluteSize = true,
         )
-
-    /**
-     * The line from the report, at 16px in `system-ui`, is as wide as CoreText sets it
-     * (355.77px, measured with `CTFontGetAdvancesForGlyphs` on macOS 26) rather than as wide
-     * as the untracked advances (370.77px), which is what it measured before. And it is drawn
-     * at the width it is measured at.
-     */
-    @Test
-    fun fr40_system_ui_text_is_as_wide_as_core_text_sets_it() = runComposeUiTest {
-        val tracking = systemTracking()
-        startHost(screen(), Density(1f))
-        val (status, results) = measure(
-            MeasureRequests()
-                .line()
-                .line(letterSpacing = Float.NaN)
-                .text(LINE, role = 0, fontSize = 16f, letterSpacing = 0f, fonts = SYSTEM_UI, absoluteSize = true, width = 400f),
-        )
-        assertEquals(MeasureRecords.CALL_OK, status)
-        val (zero, unset, atMost) = results
-        assertEquals(zero.width, unset.width, "an explicit zero letter spacing is tracked the same as none")
-        assertSameAsDrawn(atMost, drawnLayout(TEXT), 1f, "tracked system-ui text")
-        if (tracking == null) return@runComposeUiTest
-        // The same line with the tracking taken back out by letter spacing: what it measured
-        // before the face was tracked, the sum of SF's own advances.
-        val untracked = measure(MeasureRequests().line(letterSpacing = -tracking.table.em(16f) * 16f)).second.single()
-        println("system-ui at 16px: ${zero.width}px tracked, ${untracked.width}px untracked")
-        assertTrue(abs(untracked.width - UNTRACKED_WIDTH) <= 1f, "SF's advances sum to $UNTRACKED_WIDTH px, measured ${untracked.width}")
-        assertTrue(abs(zero.width - CORE_TEXT_WIDTH) <= 1f, "CoreText sets the line at $CORE_TEXT_WIDTH px, measured ${zero.width}")
-    }
 
     /** CSS letter spacing is added to the tracked advances, not put in place of them. */
     @Test
@@ -262,8 +241,6 @@ class FontTrackingTest {
         /** The smallest normal float, which dioxus-compose sends for a letter spacing of zero. */
         const val SMALLEST_SPACING = 1.17549435E-38f
         const val LINE = "This page is HTML and CSS, laid out by the Host."
-        const val CORE_TEXT_WIDTH = 355.77f
-        const val UNTRACKED_WIDTH = 370.77f
         val SYSTEM_UI = listOf(FontRef.Generic(GenericFamily.SystemUi))
     }
 }

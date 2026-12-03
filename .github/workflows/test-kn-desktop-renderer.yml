@@ -199,7 +199,32 @@ jobs:
         working-directory: renderer
         env:
           DXC_RETRY_LOG: ${{ runner.temp }}/amper-test-retry.log
-        run: ./scripts/retry-resolution.sh ./kotlin test -m macos
+          # Where the system-ui test writes the pangram screen's widths and its pictures, set
+          # in the toolkit's default family and in the platform's face. Checked and kept below.
+          COMPOSE_RUST_TEXT_CAPTURE: ${{ runner.temp }}/system-ui-text
+        run: |
+          mkdir -p "$COMPOSE_RUST_TEXT_CAPTURE"
+          ./scripts/retry-resolution.sh ./kotlin test -m macos
+
+      - name: System text is as wide as CoreText and Chromium set it
+        # The regular pangram at 11, 13 and 20px, measured by the renderer in SF taken by name,
+        # within a pixel of the widths CoreText and Chromium set it at. The table lists every
+        # line before and after, the bold and italic ones and 32 and 48px included.
+        if: matrix.module == 'macos'
+        run: |
+          set -o pipefail
+          { echo "### macOS Kotlin/Native system-ui widths"; ./.github/scripts/text-width-check.sh "$RUNNER_TEMP/system-ui-text"; } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the system text widths and pictures
+        # system-ui-before.png and system-ui-after.png are the same screen in the toolkit's
+        # default family and in the platform's face, for a person to compare by eye.
+        if: always() && matrix.module == 'macos'
+        uses: actions/upload-artifact@v4
+        with:
+          name: system-ui-text-macos-kn
+          path: ${{ runner.temp }}/system-ui-text/
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Build the static macOS renderer and an application on it
         if: matrix.module == 'macos'
