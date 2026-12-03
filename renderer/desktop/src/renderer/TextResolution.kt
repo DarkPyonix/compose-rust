@@ -54,6 +54,7 @@ import dev.darkpyonix.composerust.ui.node.FontTracking
 import dev.darkpyonix.composerust.ui.node.MissingGlyphFaces
 import dev.darkpyonix.composerust.ui.node.PendingFace
 import dev.darkpyonix.composerust.ui.node.fontTracking
+import dev.darkpyonix.composerust.ui.node.opticalSizeFamily
 import dev.darkpyonix.composerust.ui.node.Node
 import dev.darkpyonix.composerust.ui.node.systemFontFamily
 import dev.darkpyonix.composerust.ui.node.lineBreakOpportunities
@@ -230,7 +231,7 @@ internal fun resolveText(
             fontFamily = theme.family(role),
         )
     }
-    val style = base.merge(
+    val requested = base.merge(
         TextStyle(
             color = when {
                 forMeasure -> androidx.compose.ui.graphics.Color.Unspecified
@@ -263,7 +264,11 @@ internal fun resolveText(
         WordBreak.BreakAll -> BreakMode.BreakAll
         WordBreak.Normal, null -> BreakMode.Normal
     }
-    val text = annotate(input, runs, runFeatures, mode, chain, tracking, theme, assets, density, ::sized, link, problems)
+    val annotated = annotate(input, runs, runFeatures, mode, chain, tracking, theme, assets, density, ::sized, link, problems)
+    // Last, once every span is in: a face with an optical size axis is set at the size each
+    // stretch of letters is drawn at, whatever decided that size, its weight or its family.
+    val style = opticalStyle(requested)
+    val text = opticalSpans(annotated, requested, style)
     val (placeholders, inline) = tabStops(text, style, input.tabSize, density, fontFamilyResolver)
 
     // Breaking anywhere only matters to the narrowest width: laid out at any width, a word
@@ -271,7 +276,8 @@ internal fun resolveText(
     // made only for that question, and only where the answer differs.
     val anywhere = input.overflowWrap == OverflowWrap.Anywhere && mode != BreakMode.BreakAll
     val minContent = if (anywhere) {
-        annotate(input, runs, runFeatures, BreakMode.BreakAll, chain, tracking, theme, assets, density, ::sized, null, mutableListOf())
+        val broken = annotate(input, runs, runFeatures, BreakMode.BreakAll, chain, tracking, theme, assets, density, ::sized, null, mutableListOf())
+        opticalSpans(broken, requested, style)
     } else {
         null
     }
@@ -303,6 +309,108 @@ internal fun resolveText(
  */
 internal fun textDensity(input: TextInput, density: Density): Density =
     if (input.absoluteSize && density.fontScale != 1f) Density(density.density, 1f) else density
+
+/** What Compose sets text in where a style names no size. */
+private const val COMPOSE_DEFAULT_FONT_SIZE = 14f
+
+/** [size] in sp, [inherited] scaled where it is in em, or [inherited] where it is unset. */
+private fun spSize(size: TextUnit, inherited: Float): Float = when {
+    size.isSp -> size.value
+    size.isEm -> inherited * size.value
+    else -> inherited
+}
+
+/**
+ * [style] with its family set at the optical size of its own size, weight and slant (see
+ * [opticalSizeFamily]), or [style] itself where that changes nothing, which is every
+ * family but an installed one with an optical size axis.
+ *
+ * For a style that sets all its letters alike: a field's, or a label's. Text with spans of
+ * its own goes through [opticalSpans] as well, because a span can change any of the four.
+ */
+internal fun opticalStyle(style: TextStyle): TextStyle {
+    val family = style.fontFamily
+    val optical = opticalSizeFamily(
+        family,
+        spSize(style.fontSize, COMPOSE_DEFAULT_FONT_SIZE),
+        style.fontWeight?.weight ?: FontWeight.Normal.weight,
+        style.fontStyle == FontStyle.Italic,
+    )
+    return if (optical === family) style else style.copy(fontFamily = optical)
+}
+
+/**
+ * [text] with a span that sets the family at its optical size over every stretch of letters
+ * whose family, size, weight or slant its spans change, where that family differs from what
+ * the stretch would take from [paragraph], which is [style] at its optical size.
+ *
+ * A family set at an optical size is one face, right for one weight and slant at one size,
+ * so a bold run, an italic run, a run at its role's size and a run in its own installed
+ * family each need their own. The stretches are where the spans begin and end, and each is
+ * set the way Compose sets it: the paragraph's style, then every span over it in the order
+ * they were added, the later winning. Nothing is added where nothing differs, which is all
+ * text below the size an axis starts at, so text that has no optical size to set is laid
+ * out exactly as it was.
+ */
+private fun opticalSpans(text: AnnotatedString, style: TextStyle, paragraph: TextStyle): AnnotatedString {
+    val spans = text.spanStyles
+    if (spans.isEmpty()) return text
+    if (spans.none { it.item.fontFamily != null || !it.item.fontSize.isUnspecified || it.item.fontWeight != null || it.item.fontStyle != null }) {
+        return text
+    }
+    val baseSize = spSize(style.fontSize, COMPOSE_DEFAULT_FONT_SIZE)
+    val baseWeight = style.fontWeight?.weight ?: FontWeight.Normal.weight
+    val baseItalic = style.fontStyle == FontStyle.Italic
+    val edges = IntArray(spans.size * 2 + 2)
+    edges[0] = 0
+    edges[1] = text.length
+    for (index in spans.indices) {
+        edges[2 + index * 2] = spans[index].start.coerceIn(0, text.length)
+        edges[3 + index * 2] = spans[index].end.coerceIn(0, text.length)
+    }
+    edges.sort()
+    var added: MutableList<AnnotatedString.Range<SpanStyle>>? = null
+    var from = edges[0]
+    for (edge in edges) {
+        if (edge == from) continue
+        val to = edge
+        var family = style.fontFamily
+        var ownFamily = false
+        var size = baseSize
+        var weight = baseWeight
+        var italic = baseItalic
+        for (span in spans) {
+            if (span.start > from || span.end < to) continue
+            val item = span.item
+            item.fontFamily?.let {
+                family = it
+                ownFamily = true
+            }
+            size = spSize(item.fontSize, size)
+            item.fontWeight?.let { weight = it.weight }
+            item.fontStyle?.let { italic = it == FontStyle.Italic }
+        }
+        val optical = opticalSizeFamily(family, size, weight, italic)
+        val inherited = if (ownFamily) family else paragraph.fontFamily
+        if (optical !== inherited) {
+            val list = added ?: mutableListOf<AnnotatedString.Range<SpanStyle>>().also { added = it }
+            val last = list.lastOrNull()
+            // One span over stretches next to each other in the same face, so the shaper
+            // sees one run and kerns across where the other spans happen to begin and end.
+            if (last != null && last.end == from && last.item.fontFamily === optical) {
+                list[list.size - 1] = AnnotatedString.Range(last.item, last.start, to)
+            } else {
+                list += AnnotatedString.Range(SpanStyle(fontFamily = optical), from, to)
+            }
+        }
+        from = to
+    }
+    val extra = added ?: return text
+    return AnnotatedString.Builder(text).run {
+        for (range in extra) addStyle(range.item, range.start, range.end)
+        toAnnotatedString()
+    }
+}
 
 /**
  * How text with no role is tracked: its own letter spacing, with the tracking of the face
@@ -486,8 +594,8 @@ private fun platformMember(family: FontFamily): FontChain.Member {
 
 /**
  * CSS's `ui-serif`, `ui-sans-serif`, `ui-monospace` and `ui-rounded`: the faces this
- * platform writes its own interface in, in each of those styles. Null for any other name,
- * and for a `ui-` name this platform has no face for, which a font list passes over as a
+ * platform writes its own interface in, in each of those styles, and the two older names
+ * for `system-ui` below. Null for any other name, and for a `ui-` name this platform has no face for, which a font list passes over as a
  * browser does.
  *
  * They arrive as installed family names, because that is what a CSS list leaves them as,
@@ -496,9 +604,17 @@ private fun platformMember(family: FontFamily): FontChain.Member {
  * as any installed family answers only where it really exists, so elsewhere the name falls
  * to the platform's own generic face of the same kind. There is no rounded interface face
  * outside Apple's platforms, so `ui-rounded` is not found there and the list moves on.
+ *
+ * `-apple-system` and `BlinkMacSystemFont` are read the same way, as `system-ui`. They are
+ * the names pages wrote for the system face before `system-ui` existed, and Safari and
+ * Chromium still read them as it. No machine has a family by either name, so asked for as
+ * installed families they were passed over, and a list such as `-apple-system,
+ * BlinkMacSystemFont, sans-serif` fell to `sans-serif`: the same letters, but set without
+ * the tracking the interface face is set with. Matched without regard to case, as CSS
+ * matches family names.
  */
 internal fun cssUiFontFamily(name: String): FontFamily? = when (name.lowercase()) {
-    "ui-sans-serif" -> platformUiFamily
+    "ui-sans-serif", "-apple-system", "blinkmacsystemfont" -> platformUiFamily
     "ui-serif" -> systemFontFamily(".AppleSystemUIFontSerif") ?: FontFamily.Serif
     "ui-monospace" -> systemFontFamily(".AppleSystemUIFontMonospaced") ?: FontFamily.Monospace
     "ui-rounded" -> systemFontFamily(".AppleSystemUIFontRounded")

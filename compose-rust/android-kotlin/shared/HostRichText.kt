@@ -335,11 +335,14 @@ internal fun ThemedText(
 ) {
     val chain = LocalDesignTheme.current.chainFor(style.fontFamily)
     val spans = remember(text, chain) { chain?.spans(text).orEmpty() }
+    // The label set at its face's optical size, after the chain is found by the family the
+    // style asked for.
+    val labelStyle = remember(style) { opticalStyle(style) }
     if (spans.isEmpty()) {
         BasicText(
             text = text,
             modifier = modifier,
-            style = style,
+            style = labelStyle,
             onTextLayout = onTextLayout,
             overflow = overflow,
             softWrap = softWrap,
@@ -350,7 +353,7 @@ internal fun ThemedText(
         BasicText(
             text = AnnotatedString(text, spans),
             modifier = modifier,
-            style = style,
+            style = labelStyle,
             onTextLayout = onTextLayout,
             overflow = overflow,
             softWrap = softWrap,

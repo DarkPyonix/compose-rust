@@ -39,6 +39,9 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     // Windows' "Show animations in Windows" is the reduced-motion setting the Host is told and
     // the press feedback and motion roles follow.
     installWindowsReducedMotion(::win32ClientAreaAnimation)
+    // The interface face, before the Host starts: every piece of text drawn after this reads
+    // it. Segoe UI taken by name, a face per weight, as the desktop image takes it.
+    dev.darkpyonix.composerust.design.installPlatformUiFamily()
     // Asked for by the build that proves several windows work here (see
     // `Fr53WindowsCheck.kt`). Like the text check, it ends the run when it fails and lets the
     // application start when it passed.
