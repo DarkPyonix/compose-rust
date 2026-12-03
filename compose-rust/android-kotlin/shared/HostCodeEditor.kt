@@ -68,13 +68,17 @@ internal fun HostCodeEditor(
         ?.takeIf { it > 0 }
     // The application's own font list, where it gave one: the editor is set in its first
     // family and a letter that family lacks comes from the next one that has it.
+    // It is resolved again when what the list's ids name changes, and a font it names that
+    // is not there is reported, as a `Text` reports it.
     val fontBlob = node.bytes(PropertyKind.Font)
-    val fontChain = remember(fontBlob, assets?.size) {
-        if (fontBlob == null || assets == null) {
-            null
-        } else {
-            FontRefRecords.decodeBlob(fontBlob)?.let { resolveFontChain(it, assets, mutableListOf()) }
-        }
+    val fontRefs = remember(fontBlob) { fontBlob?.let(FontRefRecords::decodeBlob) }
+    val fontAssets = if (fontRefs != null && assets != null) fontListAssets(fontRefs, assets) else null
+    val ownFonts = remember(fontRefs, fontAssets) {
+        if (fontRefs == null || assets == null) null else resolveFontList(fontRefs, assets)
+    }
+    val fontChain = ownFonts?.chain
+    ownFonts?.problem?.let { problem ->
+        ReportRuns(node.id, "code editor fonts on node ${node.id}: $problem", dispatcher)
     }
     // Every property the look is made of is read here, so that changing one of them makes
     // a new look and leaving them alone keeps the one there is.
