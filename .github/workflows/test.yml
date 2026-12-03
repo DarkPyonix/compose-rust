@@ -80,7 +80,7 @@ jobs:
             {"platform":"jvm","runs-on":"macos-latest","test":true},
             {"platform":"iosSimulatorArm64","runs-on":"macos-latest","test":true},
             {"platform":"iosArm64","runs-on":"macos-latest","test":false},
-            {"platform":"wasmJs","runs-on":"ubuntu-latest","test":false},
+            {"platform":"wasmJs","runs-on":"ubuntu-latest","test":true},
             {"platform":"android","runs-on":"ubuntu-latest","test":true}]}'
           if [[ "$MACOS" == "false" ]]; then
             os='["ubuntu-latest"]'
@@ -296,10 +296,9 @@ jobs:
     #                       the protocol codec tests on it.
     #   iosArm64            the device slice, linked and never run: running it needs a signed
     #                       app on real hardware. It proves the arm64 slice still compiles.
-    #   wasmJs              compiled, not run: a browser test loads skiko's wasm module, and on
-    #                       this runner it arrives truncated, which aborts before any test
-    #                       starts. WebBoundaryTest would need that fixed and
-    #                       web/scripts/build-host.sh run first.
+    #   wasmJs              built and tested in a headless browser on Linux. The Rust Host is
+    #                       built as a wasm module first, because WebBoundaryTest reports a
+    #                       missing Host and passes without testing the boundary at all.
     #   android             built and tested on Linux.
     name: Build and test the renderer (${{ matrix.platform }})
     runs-on: ${{ matrix.runs-on }}
@@ -337,6 +336,20 @@ jobs:
         if: matrix.platform == 'jvm'
         run: ./renderer/scripts/publish-window.sh
 
+      - name: Install the pinned Rust toolchain and the wasm target
+        if: matrix.platform == 'wasmJs'
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal && rustup default "$RUST_TOOLCHAIN"
+          rustup target add wasm32-unknown-unknown
+
+      - name: Build the Rust Host for the web tests
+        # Without the Host beside the test page, WebBoundaryTest reports it missing and
+        # passes. build-host.sh puts it in web/resources and web/testResources, which both
+        # bundles copy, so it runs before either bundle is built: afterwards it would leave
+        # them out of date and the test step would rebuild them.
+        if: matrix.platform == 'wasmJs'
+        run: ./renderer/web/scripts/build-host.sh
+
       - name: Build the web app bundle on its own first
         # The toolchain (Kotlin CLI 0.13.0-dev-4399) unpacks skiko's wasm runtime into one
         # fixed directory, renderer/build/temp/skiko-js-wasm-runtime, for every wasm bundle
@@ -358,12 +371,28 @@ jobs:
           DXC_RETRY_LOG: ${{ runner.temp }}/retry-resolution.log
         run: ./scripts/retry-resolution.sh ./kotlin build -p ${{ matrix.platform }}
 
+      - name: Check skiko's wasm runtime in every bundle
+        # The toolchain copies skiko.wasm into each bundle from the directory it shares
+        # between bundle tasks, so a copy taken while another task was writing is cut short.
+        # The build does not notice, and the browser later fails with "section extends past
+        # end of the module", which reads like a broken download (#1156). This compares
+        # every bundled copy with skiko's jar and names the bundle that is short.
+        if: matrix.platform == 'wasmJs'
+        run: ./.github/scripts/check-skiko-wasm-runtime.sh
+
       - name: Test the renderer
+        id: test
         if: matrix.test
         working-directory: renderer
         env:
           DXC_RETRY_LOG: ${{ runner.temp }}/amper-test-retry.log
         run: ./scripts/retry-resolution.sh ./kotlin test -p ${{ matrix.platform }}
+
+      - name: Check skiko's wasm runtime again after failed web tests
+        # The test step may rebuild a bundle. If the tests failed, this says whether the
+        # bundle they ran was cut short, rather than leaving that to the browser's error.
+        if: failure() && steps.test.outcome == 'failure' && matrix.platform == 'wasmJs'
+        run: ./.github/scripts/check-skiko-wasm-runtime.sh
 
       - name: Save the Kotlin toolchain, konan and Maven dependencies (not from a pull request)
         if: github.event_name != 'pull_request' && steps.cache-2.outputs.cache-hit != 'true'
