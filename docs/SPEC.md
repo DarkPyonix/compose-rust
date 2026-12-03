@@ -3792,9 +3792,18 @@ FR-39의 compose-rust API가 같은 레코드를 씁니다. Compose의 이름을
 - `Modifier.graphics_layer { ... }`: 회전, 크기, 이동, 원점, 투명도를 받아 FR-41.1의 `Transform`과 `Alpha`로 내려갑니다.
 - `animate_float_as_state`, `animate_color_as_state`, `animate_offset_as_state` 같은 `animate_*_as_state`: 목표값이 바뀌면 `StartAnimation` 하나를 내고, 재생은 렌더러가 합니다. 반환값은 목표값입니다. 재생 중의 값은 Host가 보지 않습니다(D5).
 - 모션 역할(FR-24)이 기본이고, 길이와 곡선을 직접 주는 것은 탈출구라는 관계는 같습니다. `animate_*_as_state`는 길이와 곡선을 주지 않으면 `MotionRole::Standard`로 해석합니다.
+- **처음 값에서 시작하는 등장 애니메이션(이슈 #1116, [leader, 2026-12-03]).** `Animated<T>`에 `initial(value: T) -> Self`를 둡니다(`animate_float_as_state(1.0, spec).initial(0.0)`). 처음 값이 없으면 노드가 처음 받은 값이 출발점이고 그 뒤의 변경만 재생되므로, 처음 나타나는 노드를 움직여 들이려면 시작 값으로 한 번 그린 뒤 깃발을 바꿔야 했고 그 사이 시작 값이 멈춰 보였습니다. 와이어는 이미 됩니다: FR-41.2의 `start_time_nanos = 0`은 "이 배치가 처음 그려지는 프레임"이고, 바탕 수정자 확인은 배치를 다 적용한 뒤입니다.
+  - 처음 값이 있는 `Animated`가 노드에 **처음** 주어지면, 노드를 만드는 배치에 바탕값으로 목표값을, 그리고 `StartAnimation` 하나를 싣습니다: 키프레임 둘(처음 값, `from_presented` 끔. 목표값), `fill = Backwards`, `start_time_nanos = 0`, 그 `spec`의 길이와 곡선, slot 0. `Backwards`는 지연이 있을 때 지연 동안 처음 값이 보이게 합니다. 끝나면 바탕값인 목표값이 이어서 보이므로 경계에서 튐이 없습니다.
+  - 그 뒤의 변경은 지금과 같습니다. 같은 노드가 다시 구성되어도 등장 애니메이션은 다시 나가지 않습니다. 노드가 지워졌다 다시 만들어지면 새 노드이므로 다시 나갑니다.
+  - 모션 감소: FR-41.2대로 렌더러는 `StartAnimation`에 모션 감소를 적용하지 않습니다. `MotionRole`로 쓴 `spec`은 지금의 `animate_*_as_state`와 같이 Host가 해석합니다.
+  - 대상은 `animated_alpha`, `animated_background`, `animated_offset`입니다. 와이어 변경은 없습니다.
 - 수용 기준:
   1. compose-rust API로 쓴 `animate_float_as_state` 투명도 전환이, 같은 값을 직접 보낸 `StartAnimation`과 같은 레코드를 냅니다(`fr41_compose_api_emits_the_same_records`).
   2. 재생하는 동안 Host의 recomposition이 0번입니다(`fr41_compose_api_animation_does_not_recompose`).
+  3. 처음 값 0, 목표 1인 `animated_alpha`로 노드를 만들면, 만드는 배치에 바탕 `Alpha(1)`과 `StartAnimation` 하나가 들고, 키프레임이 0과 1, `fill = Backwards`, `start_time_nanos = 0`입니다(`fr41_compose_api_initial_value_starts_in_the_creating_batch`).
+  4. 렌더러 테스트(테스트 시계): 그 노드가 처음 그려지는 프레임의 알파가 0이고, 길이의 절반에서 곡선의 값, 끝난 뒤 1입니다. 1이 먼저 보이는 프레임이 없습니다(`fr41_initial_value_plays_from_the_first_frame`).
+  5. 같은 노드를 다시 구성해도 레코드가 더 나가지 않고, 목표를 바꾸면 지금처럼 `from_presented` 전환 하나가 나갑니다(`fr41_initial_value_applies_only_when_the_node_is_created`).
+  6. 처음 값이 없는 `Animated`는 지금과 같은 바이트를 냅니다(`fr41_without_an_initial_value_nothing_changes`).
 
 #### 비용
 
@@ -3956,7 +3965,7 @@ Host는 디스플레이 배율(밀도)을 모르고 바뀐 것도 모릅니다. 
 2. 키 하나를 눌렀다 떼면 `OnKeyDown` 다음에 같은 `code`의 `OnKeyUp`이 옵니다(fr45_key_up_follows_key_down).
 3. 핸들러가 없는 노드에는 두 이벤트 모두 경계를 건너지 않습니다(fr45_unregistered_nodes_get_no_events).
 
-### FR-46 노드 단위 포인터 이벤트 (`Agreed`, dioxus-compose 소유자 결정 D8, 이슈 #116)
+### FR-46 노드 단위 포인터 이벤트 (`Agreed`, dioxus-compose 소유자 결정 D8, 이슈 #116, 개정 이슈 #1116 [leader, 2026-12-03])
 
 요청한 쪽: dioxus-compose FR-34.5 수용 기준 1(포인터 이동, hover, `:hover`/`:active`)과 2(`mousedown`/`mouseup`, `dblclick`, `contextmenu`, `wheel`, 드래그, 포인터 캡처). dioxus-compose의 고정 rev에는 포인터 이벤트가 없고, FR-18.1이 8-15를 제스처용으로 예약만 해 두었습니다. HTML 경로는 `blitz-dom`이 만든 표시 목록을 Host가 직접 적중 판정하므로(FR-42), Renderer에 필요한 것은 "어느 HTML 상자인가"가 아니라 "구독한 노드 안에서 포인터가 어떻게 움직였는가"입니다. 그래서 위젯마다 제스처를 나누는 대신 **이벤트 하나에 종류 칸을 둡니다.**
 
@@ -4005,14 +4014,16 @@ Host는 디스플레이 배율(밀도)을 모르고 바뀐 것도 모릅니다. 
 
 - **캡처는 암묵적입니다.** `Down`을 받은 노드(`Down`을 구독한 노드)는 그 포인터의 `Up`이나 `Cancel`까지 모든 `Move`와 `Up`을 받습니다. 포인터가 노드 밖으로 나가도 마찬가지이고 좌표는 노드 밖(음수 포함)일 수 있습니다. 경계선 끌기처럼 빠르게 벗어나는 동작이 이것으로 됩니다. 캡처 중에는 다른 노드가 `Enter`, `Leave`, `Move`를 받지 않습니다. 캡처한 노드가 지워지면 이벤트는 조용히 버려지고 `Cancel`은 가지 않습니다. 받을 노드가 없기 때문입니다.
 - 명시적 해제 명령은 두지 않습니다. 끝은 `Up`과 `Cancel`뿐이고, 경계 진입점도 명령도 늘지 않습니다(PR-2).
-- **`Move`는 프레임당 노드마다 최대 한 건입니다.** 포인터 이벤트는 프레임보다 자주 오므로 합치지 않으면 한 프레임에 VirtualDom이 여러 번 돕니다(18.1의 `DragMove`와 같은 이유). Renderer가 가장 최근 위치, `buttons`, `modifiers`를 쥐고 있다가 프레임 시작에 한 건으로 보냅니다. `Wheel`은 델타를 더해 프레임당 한 건으로 합칩니다(`delta_mode`가 다르면 합치지 않고 따로). `Enter`, `Leave`, `Down`, `Up`, `Cancel`, `ContextMenu`는 합치지 않으며, 보내기 전에 쥐고 있던 `Move`를 먼저 내보내 순서가 바뀌지 않게 합니다. 합치는 상태는 노드마다 고정 크기라 정상 상태에서 할당하지 않습니다(NFR-9).
+- **`Move`는 프레임당 노드마다 최대 한 건입니다.** 포인터 이벤트는 프레임보다 자주 오므로 합치지 않으면 한 프레임에 VirtualDom이 여러 번 돕니다(18.1의 `DragMove`와 같은 이유). Renderer가 가장 최근 위치, `buttons`, `modifiers`를 쥐고 있다가 프레임 시작에 한 건으로 보냅니다. `Wheel`은 합치지 않습니다. 휠 하나가 레코드 하나이고, 그 휠을 Compose가 처리하기 전에 같은 호출 안에서 보냅니다. 핸들러의 답이 그 휠에 대한 것이어야 하기 때문입니다(46.5, 이슈 #1116, [leader, 2026-12-03]). 트랙패드의 팬(Compose의 `PanStart`, `PanMove`, `PanEnd`, FR-80.1.5)도 `Wheel`로 보냅니다. `PanMove`의 이동량을 `delta_mode = Pixel`, 휠과 같은 부호(양수가 아래로 스크롤)로 싣고, `PanStart`와 `PanEnd`는 이동량이 없으므로 보내지 않습니다. 그래서 휠을 구독한 노드는 창이 트랙패드를 팬으로 보내도 지금처럼 트랙패드를 듣습니다. Linux X11의 트랙패드는 처음부터 휠로 오므로 이미 `Wheel`입니다. `Enter`, `Leave`, `Down`, `Up`, `Cancel`, `ContextMenu`는 합치지 않으며, 보내기 전에 쥐고 있던 `Move`를 먼저 내보내 순서가 바뀌지 않게 합니다. 합치는 상태는 노드마다 고정 크기라 정상 상태에서 할당하지 않습니다(NFR-9).
 - 호출은 PR-1대로 같은 스레드의 `dispatch_event` 직접 호출이고, 큐나 스레드가 늘지 않습니다.
 
 #### 46.5 소비
 
 핸들러의 동기 반환값을 `Clicked`와 같이 읽습니다(FR-12). 0이 아니면 소비로 보아 그 이벤트는 위로 올라가지 않고, Compose의 클릭, 스크롤, 선택 같은 기본 동작도 하지 않습니다. 0이면 가장 가까운 구독한 조상으로, 그다음에는 평소 처리로 넘어갑니다. `Wheel`을 소비하지 않으면 감싸는 `ScrollColumn`이 스크롤합니다. IME 조합 중에도 포인터 이벤트는 막지 않습니다(키 이벤트와 다릅니다). 조합 자체를 바꾸지 않기 때문입니다.
 
-`Wheel`과 `Move`는 프레임 시작에 합쳐 보내므로(46.4) 핸들러의 답이 Compose가 그 입력을 처리한 뒤에 옵니다. 그래서 Renderer는 그 노드의 직전 `Wheel` 답을 다음 휠에 적용합니다. 소비하는 핸들러가 있어도 제스처의 첫 프레임 휠은 감싸는 스크롤로 넘어갈 수 있습니다. `Move`의 소비는 조상 구독 노드로 올라가는 것만 막고 Compose의 기본 동작은 막지 않습니다. 이동을 소비하면 주변의 클릭이 취소되기 때문입니다().
+`Wheel`의 소비는 그 휠에 적용됩니다. Renderer는 휠(그리고 트랙패드의 `PanMove`)을 받은 그 호출 안에서, 포인터와 구독 노드 사이의 어느 스크롤 컨테이너보다 먼저 구독 사슬(가장 깊은 구독 노드부터)에 보냅니다. 소비되면 그 휠로는 아무 컨테이너도 스크롤하지 않고, 소비되지 않으면 가장 안쪽 컨테이너가 스크롤합니다. 첫 휠도 마지막 휠도 같은 규칙입니다. 보내는 자리는 둘입니다. 가장 깊은 구독 노드가 스크롤 컨테이너 안에 있으면 그 노드의 차례에 보냅니다(Compose의 `Main` 단계는 안쪽부터이므로 컨테이너보다 먼저입니다). 구독 노드가 스크롤 컨테이너 바깥에 있으면, Renderer가 그 컨테이너의 스크롤 수정자 바로 안쪽에 둔 휠 관문의 차례에 보냅니다. 그 관문은 휠 구독 노드가 위에 있는 컨테이너에만 붙고, 휠 하나는 어느 길로든 한 번만 보냅니다. **Compose와 같은 예외가 하나 있습니다.** 앞의 휠로 시작한 부드러운 스크롤 애니메이션이 아직 도는 컨테이너는 다음 휠을 바로 자기 것으로 가져갑니다(Compose의 휠 스크롤 규칙). 그 휠도 구독 노드에 가지만, 소비해도 그 컨테이너의 스크롤을 막지 못합니다. 그 이동량을 막으려면 FR-80.1의 `PreScroll`로 가져갑니다. `PreScroll`은 애니메이션이 내는 이동량마다 오기 때문입니다. `Move`의 소비는 조상 구독 노드로 올라가는 것만 막고 Compose의 기본 동작은 막지 않습니다. 이동을 소비하면 주변의 클릭이 취소되기 때문입니다().
+
+**자식이 스크롤하는 동안의 터치.** 안쪽 스크롤 컨테이너가 끌기를 가져간 뒤에도, 그 포인터를 받던 조상 구독 노드는 `Up`까지 `Move`를 받습니다(프레임당 한 건, 자기 좌표). 컨테이너가 끌기를 가져간 것은 `Cancel`이 아닙니다. Renderer는 Compose가 그 변화를 소비했는지로 포인터 레코드를 거르지 않기 때문입니다. `Cancel`은 46.2대로 OS나 플랫폼이 입력을 가져갈 때만 옵니다(Android의 부모 뷰가 가로챌 때, iOS의 시스템 제스처, 창이 비활성이 될 때). 그래서 조상이 받는 `Move`의 위치는 손가락의 위치이지 내용의 위치가 아니며, 내용도 같이 움직입니다. 당겨서 열기처럼 스크롤과 나눠 가져야 하는 동작은 `Move`가 아니라 FR-80.1로 만듭니다(이슈 #1116, [leader, 2026-12-03]).
 
 #### 46.6 수용 기준
 
@@ -4023,7 +4034,7 @@ Host는 디스플레이 배율(밀도)을 모르고 바뀐 것도 모릅니다. 
 5. `Primary`, `Secondary`, `Tertiary`, `Back`, `Forward`를 각각 누르면 `button`과 `buttons`가 위 비트대로 옵니다. `Back`이 `Secondary`나 `Tertiary`로 합쳐지지 않습니다(fr46_button_bits_match_compose_pointer_buttons).
 6. 같은 자리를 빠르게 두 번 누르면 두 번째 `Down`과 `Up`의 `click_count`가 2입니다(fr46_double_press_reports_click_count_two).
 7. Control 누르고 클릭(macOS)과 오른쪽 버튼 누름이 각각 `ContextMenu` 한 건이고 `Down`은 나가지 않습니다. 핸들러가 소비하면 기본 메뉴가 뜨지 않습니다(fr46_context_menu_kind_and_consume).
-8. `Wheel`은 `delta_x`, `delta_y`, `delta_mode`를 싣고, 한 프레임의 여러 휠이 더해져 한 건으로 옵니다. 소비하지 않으면 감싸는 `ScrollColumn`이 스크롤합니다(fr46_wheel_deltas_sum_per_frame_and_pass_through).
+8. `Wheel`은 `delta_x`, `delta_y`, `delta_mode`를 싣고 휠 하나에 한 건으로 옵니다. 소비하지 않으면 감싸는 `ScrollColumn`이 스크롤합니다(fr46_wheel_is_sent_once_per_wheel_event_and_passes_through).
 9. `Down`을 받은 노드는 포인터가 밖으로 나가도 `Up`까지 `Move`를 받고, 그동안 다른 노드는 `Enter`, `Move`를 받지 않습니다(fr46_capture_keeps_moves_after_leaving_bounds).
 10. `Cancel`이 오면 눌림과 캡처가 끝납니다. 캡처한 노드가 지워지면 에러 없이 버려집니다(fr46_cancel_ends_capture, fr46_removed_capture_node_drops_silently).
 11. `rotate(30deg)`한 노드에서 좌표가 변환 전 공간으로 옵니다. 역행렬이 없는 변환에서는 이벤트가 가지 않습니다(fr46_coordinates_are_mapped_back_through_transform).
@@ -4032,10 +4043,17 @@ Host는 디스플레이 배율(밀도)을 모르고 바뀐 것도 모릅니다. 
 14. 모르는 `kind`는 `ProtocolError`이고 프로세스는 계속 돕니다(nfr7_unknown_pointer_kind_is_a_protocol_error).
 15. 터치에서 `Enter`는 `Down` 앞, `Leave`는 `Up` 뒤에 옵니다. 실제 마우스, 펜, 터치의 입력 확인과 `Back`/`Forward` 버튼은 기기에서 손으로 확인하고 §6과 같은 방식으로 기록합니다.
 16. 구독한 노드 천 개가 있는 장면에서 포인터를 움직이는 프레임의 시간이 NFR-9 예산 안이고, 정상 상태 할당이 0입니다. 수치를 이 항목에 기록합니다.
+17. `ScrollColumn`을 감싼 `Box`가 휠을 구독하고 소비하면, 첫 휠부터 `ScrollColumn`이 움직이지 않습니다. 소비를 멈춘 다음 휠부터는 바로 그 휠이 `ScrollColumn`을 움직이고, 먹히는 휠이 없습니다(fr46_wheel_consumption_applies_to_the_same_wheel).
+18. `ScrollColumn` 안의 구독 노드와 바깥 구독 노드가 둘 다 휠을 구독하면 안쪽이 먼저 받고, 안쪽이 소비하면 바깥은 받지 않으며 컨테이너도 움직이지 않습니다(fr46_inner_wheel_subscriber_is_asked_first).
+19. 앞의 휠로 부드러운 스크롤 애니메이션이 도는 `ScrollColumn` 위에서 다음 휠은 구독 노드가 소비해도 그 컨테이너를 움직이고, 같은 구독 노드가 FR-80.1의 `PreScroll`을 다 가져가면 움직이지 않습니다(fr46_wheel_during_a_scroll_animation_follows_compose).
+20. 휠 구독 노드가 없는 화면의 스크롤 컨테이너에는 휠 관문이 붙지 않습니다(fr46_no_wheel_gate_without_a_wheel_subscriber).
+21. 장면에 보낸 트랙패드의 `PanMove`가 휠 구독 노드에 `Wheel`, `delta_mode = Pixel`로 오고, `PanStart`와 `PanEnd`는 오지 않습니다(fr46_trackpad_pan_is_sent_as_wheel).
+22. 터치로 안쪽 `ScrollColumn`을 끄는 동안 바깥 구독 노드가 `Up`까지 `Move`를 프레임당 한 건씩 받고 `Cancel`을 받지 않습니다(데스크톱 렌더러 테스트의 터치 입력, fr46_ancestor_keeps_moves_while_a_child_scroll_drags). Android(계측 또는 Robolectric, fr46_android_ancestor_keeps_moves_while_a_child_scroll_drags)에서도 같고, iOS는 시뮬레이터에서 손으로 확인해 이 항목에 적습니다.
+23. **NFR-9 측정: 합치지 않는 휠의 비용.** 휠을 구독한 노드가 바깥과 안쪽에 하나씩 있는 화면에서, 트랙패드가 240Hz로 보내는 휠을 60Hz 프레임으로 2초 이어 가면: 프레임당 Host 호출 수가 그 프레임에 창이 전한 휠 수 × 구독 사슬에서 그 휠을 받은 노드 수(이 배치에서 4 × 2 = 8) 이하이고, 휠 하나가 사슬에서 두 번 보내지는 일이 없으며, 정상 상태 할당이 Host와 Renderer 모두 0이고, 그 호출들에 쓴 Host 시간의 합이 프레임 시간 예산의 10%(NFR-9) 안입니다. 프레임당 호출 수, 호출당 p50과 p99, 프레임당 합계를 이 항목에 적습니다(fr46_nfr9_trackpad_wheel_calls_per_frame_are_bounded).
 
 #### 46.7 비용
 
-이벤트 태그 하나(8), 속성 둘(67 재사용, 140), 이벤트 페이로드 모양 하나. 구독하지 않은 화면에는 비용이 없습니다. `pointer_id`는 터치와 펜에서 플랫폼이 준 포인터 번호이고, 접촉이 끝나면 다른 접촉이 다시 쓸 수 있습니다. 다중 터치에서는 접촉마다 따로 `Enter`, `Down`, `Up`, `Leave`가 옵니다.
+이벤트 태그 하나(8), 속성 둘(67 재사용, 140), 이벤트 페이로드 모양 하나. 구독하지 않은 화면에는 비용이 없습니다. `pointer_id`는 터치와 펜에서 플랫폼이 준 포인터 번호이고, 접촉이 끝나면 다른 접촉이 다시 쓸 수 있습니다. 다중 터치에서는 접촉마다 따로 `Enter`, `Down`, `Up`, `Leave`가 옵니다. 휠을 합치지 않으므로 트랙패드에서는 프레임당 휠 레코드가 한 건보다 많습니다. 답이 그 휠에 대한 것이려면 피할 수 없는 비용이고, 그 상한과 실제 값은 46.6 기준 23이 잽니다. 휠을 구독하지 않은 노드에는 여전히 아무것도 가지 않습니다.
 
 ### FR-47 커서 모양과 글자 선택 가능 여부 (`Agreed`, dioxus-compose 소유자 결정 D8, 이슈 #116)
 
@@ -5327,6 +5345,162 @@ pub mod storage {
 15. Host 디코더는 `ScrollChanged`의 여덟 칸을 그대로 읽고, 모르는 플래그 비트나 72바이트가 아닌 길이를 `ProtocolError`로 돌립니다(시험 이름 fr80_scroll_changed_decodes_every_field).
 16. 상태를 붙인 항목 10 000개의 `LazyColumn`에서 `scroll_to_item(9999)` 뒤에 `can_scroll_forward()`가 거짓이고 처음 보이는 항목이 9990보다 크며, Host는 FR-8의 창만 구성합니다(시험 이름 fr80_lazy_list_state_scrolls_to_the_end_and_composes_only_the_window).
 17. 같은 항목으로 `scroll_to_item`을 두 번 하면 레코드가 두 개 갑니다(시험 이름 fr80_lazy_list_state_repeats_a_scroll_to_the_same_item).
+
+### FR-80.1 겹친 스크롤과 가장자리 너머의 당김 (`Agreed`, 이슈 #1116, [leader, 2026-12-03])
+
+요청한 쪽: Ember FR-L39(darkpyonix-ember#1179). 홈 화면을 맨 위에서 더 끌어내리면 대시보드가 쏟아져 나오고, 짧게 당기면 되돌아갑니다. 지금은 스크롤 컨테이너가 "시작 가장자리 너머로 끌렸다"를 조상에게 알릴 방법이 없고, 조상이 자식보다 먼저 또는 나중에 스크롤 이동량을 가져갈 방법도 없습니다. Compose는 이것을 `NestedScrollConnection`(`onPreScroll`, `onPostScroll`, `onPreFling`, `onPostFling`)으로 풀고, 가장자리 너머의 남은 이동량이 오버스크롤입니다. 이 항목은 그 모델을 와이어에 그대로 옮깁니다.
+
+**FR-80과의 관계.** FR-80은 위치의 명령과 보고이고 같은 프레임 안의 왕복이 없습니다. 이 항목은 다릅니다. 이동량 하나를 누가 가져가는지는 그 이동량을 적용하기 **전에** 정해져야 하므로, Host의 답이 같은 호출 안에서 돌아와야 합니다. PR-1대로 동기 직접 호출이고, FR-12와 FR-46.5의 소비처럼 핸들러의 반환값이 답입니다. 큐, 스레드 이동, 다음 프레임으로 미루는 답이 없습니다. FR-80의 `ScrollChanged`는 그대로이고, 이 항목의 이벤트는 그것을 대신하지 않습니다.
+
+#### 80.1.1 듣는 쪽
+
+- 핸들러 속성 `OnNestedScroll`을 가진 노드가 듣습니다. 레이아웃 컨테이너(`Column`, `Row`, `Box`, `Card`, `Surface`, `ScrollColumn`, `ScrollRow`)와 `LazyColumn`, `LazyRow`, `LazyGrid`, `CodeEditor`가 받습니다. 그 밖의 위젯에 붙이면 기존 `TableError.UNSUPPORTED_PROPERTY`입니다.
+- 받을 단계는 비트마스크 속성 `NestedScrollKinds`(`u32`)로 고릅니다. `OnPointer`와 `PointerKinds`(FR-46.1)와 같은 짝입니다. 둘 중 하나라도 없거나 마스크가 0이면 구독이 아닙니다.
+- **듣는 범위는 그 노드 안에서 일어나는 스크롤입니다.** 노드 자신이 스크롤 컨테이너면 자기 스크롤도 듣습니다. Renderer는 그 노드의 `Modifier.nestedScroll`을 노드의 스크롤 수정자보다 바깥에 놓기 때문입니다. 그래서 Ember는 홈의 `ScrollColumn` 자체에 핸들러를 붙여 자기 위 가장자리 너머의 당김을 들을 수 있습니다.
+- **구독하지 않은 노드에는 수정자가 하나도 붙지 않습니다.** 구독한 노드가 하나도 없는 트리는 수정자 사슬도 와이어도 이 항목 전과 같습니다(NFR-9).
+- 이동량을 내는 쪽은 `ScrollColumn`, `ScrollRow`, `LazyColumn`, `LazyRow`, `LazyGrid`, `CodeEditor`(세로 스크롤과, 줄바꿈을 끈 경우의 가로 스크롤), 그리고 Renderer가 그리는 내부 스크롤(시트의 내용, 내비게이션 서랍)입니다. 모두 Compose의 스크롤 가능한 것이므로 Compose가 내는 것을 그대로 전합니다. `CodeEditor`도 자기 스크롤을 Compose의 `scrollable`로 움직이므로 같은 사슬에 들어갑니다.
+
+#### 80.1.2 단계와 순서
+
+Compose의 순서를 그대로 따릅니다.
+
+| 단계 | Compose | 뜻 | 답 |
+|---|---|---|---|
+| `PreScroll = 1` | `onPreScroll(available, source)` | 자식이 스크롤하기 전, 이동량 전부 | 가져간 이동량 |
+| `PostScroll = 2` | `onPostScroll(consumed, available, source)` | 자식이 가져가고 남은 이동량. **가장자리 너머의 당김(오버스크롤)이 이것입니다** | 가져간 이동량 |
+| `PreFling = 3` | `onPreFling(available)` | 손을 뗀 순간의 속도, 자식이 플링하기 전 | 가져간 속도 |
+| `PostFling = 4` | `onPostFling(consumed, available)` | 자식의 플링이 끝나고 남은 속도 | 가져간 속도 |
+| `Settled = 5` | (없음) | 이 사슬로 이동량을 내던 제스처와 그 플링이 끝났습니다 | 읽지 않음 |
+
+- `PreScroll`과 `PreFling`은 가장 바깥 구독 노드부터 안쪽으로, `PostScroll`과 `PostFling`은 가장 안쪽부터 바깥으로 갑니다(Compose의 `NestedScrollDispatcher`와 같습니다). 각 노드는 앞 노드가 가져가고 남은 것을 받습니다.
+- `PostScroll`은 플랫폼의 오버스크롤 효과(Android의 늘어남, iOS의 튕김)보다 먼저 옵니다. Compose가 효과에 남은 이동량을 넘기기 전에 사슬을 먼저 부르기 때문입니다. Host가 다 가져가면 효과는 아무것도 받지 않으므로, 당기는 동안 늘어남이나 튕김이 보이지 않습니다. 가져가지 않으면 지금처럼 효과가 보입니다.
+- **`Settled`가 오는 때.** 출처마다 입력이 끝났다고 말하는 신호에서 옵니다. 시간 제한으로 만들지 않습니다.
+  - 터치, 펜: 손을 떼면 Compose가 `PreFling`과 `PostFling`을 부르고, `PostFling` 바로 뒤에 한 번.
+  - 트랙패드(macOS, Windows): 창이 손가락을 뗐다고 알리면(80.1.5) Compose가 같은 흐름으로 플링하고, `PostFling` 바로 뒤에 한 번. Linux X11의 트랙패드는 휠이므로 마우스 휠의 규칙을 따릅니다.
+  - 마우스 휠: 휠에는 손을 떼는 순간이 없습니다. Compose의 휠 스크롤이 그 휠 이어짐을 멈췄다고 판정하는 때(Compose 자신의 판정, 80.1.5)에 한 번.
+- 쥐고 있던 포인터 레코드(FR-46.4의 `Move`)가 있으면 그것을 먼저 내보내고 보냅니다. 46.4와 같은 규칙으로 순서가 바뀌지 않게 합니다. 이 이벤트 자신은 합치지 않습니다. 답이 그 이동량에 대한 것이어야 하기 때문입니다.
+
+#### 80.1.3 이벤트 레코드 `NestedScroll` (이벤트 태그와 페이로드 형식 번호는 스키마 차례에 정합니다)
+
+공통 머리 16바이트(`node_id`, `handler_id`) 뒤에 페이로드가 옵니다. 44바이트 고정이고 가변 부분이 없습니다(PR-4).
+
+| 오프셋 | 칸 | 뜻 |
+|---|---|---|
+| 16 | `phase: u32` | 위 표. 모르는 값은 Host에서 `ProtocolError` |
+| 20 | `source: u32` | `Drag = 1`(손가락, 펜, 트랙패드가 끄는 동안), `Wheel = 2`(마우스 휠), `Fling = 3`(손을 뗀 뒤의 플링이 내는 이동량). 모르는 값은 `ProtocolError` |
+| 24 | `pointer_type: u32` | 그 이동량을 만든 입력. `None = 0`(포인터가 아닌 입력: 키보드, 접근성 동작), `Mouse = 1`, `Touch = 2`, `Pen = 3`, `Trackpad = 4`. 앞의 넷은 FR-46 `Pointer.pointer_type`과 같은 숫자입니다. 플링 단계와 `Settled`는 그 제스처를 시작한 입력의 값입니다. 모르는 값은 `ProtocolError` |
+| 28 | `available_x: f32` | 스크롤 단계에서는 이 노드에 남은 이동량(물리 픽셀), 플링 단계에서는 속도(물리 픽셀/초) |
+| 32 | `available_y: f32` | 위와 같음 |
+| 36 | `consumed_x: f32` | `PostScroll`, `PostFling`만: 안쪽(자식과 더 안쪽 구독 노드)이 이미 가져간 양. 그 밖의 단계는 0 |
+| 40 | `consumed_y: f32` | 위와 같음 |
+
+- **단위는 물리 픽셀입니다.** FR-80과 같은 단위이고, Compose가 넘기는 그대로라 Renderer가 나누고 Host가 다시 곱하면서 어긋나는 일이 없습니다. Host API가 dp로 바꾸는 도우미를 줍니다(80.1.6). 칸이 `f64`가 아니라 `f32`인 것은 Compose의 `Offset`과 `Velocity`가 `f32`이고, 답을 `i64` 하나에 두 칸으로 싣기 때문입니다(80.1.4).
+- **부호는 Compose의 것입니다.** 내용이 아래(오른쪽)로 움직이는 쪽이 양수입니다. 손가락을 아래로 끌면 `available_y`가 양수이고, 맨 위에서 더 끌어내리면 `PostScroll`의 `available_y`가 양수로 남습니다. 휠도 같은 규약으로 바꿔 보냅니다. FR-46의 `Pointer.delta_y`는 양수가 아래로 스크롤(내용은 위로)이므로 부호가 반대이며, 그것은 바뀌지 않습니다.
+- **`pointer_type`을 정하는 곳.** Compose의 nested scroll 콜백은 입력의 종류를 넘기지 않습니다. Renderer는 이동량을 낸 컨테이너가 그 직전에 받은 포인터 사건으로 정합니다: 누름의 포인터 종류(터치, 펜, 마우스), 휠(`Mouse`), 트랙패드의 팬(`Trackpad`, macOS와 Windows, 80.1.5). Linux X11의 트랙패드는 휠이므로 `Mouse`입니다. 포인터 사건 없이 움직인 스크롤은 `None`입니다.
+- `Settled`의 네 수치 칸은 0입니다. `source`와 `pointer_type`은 그 제스처의 것입니다.
+
+#### 80.1.4 답: 동기 반환값 하나
+
+- 핸들러는 가져간 양을 소비 표시로 남기고, 경계가 그 값을 `dispatch_event`의 `i64` 결과(`MutationBatch.result`)로 돌려줍니다. FR-12와 같은 길이고 경계 진입점은 늘지 않습니다(PR-2).
+- **인코딩: `f32` 둘이 `i64` 하나를 나눕니다.** 낮은 32비트가 x, 높은 32비트가 y의 IEEE 754 비트입니다. 스키마가 이미 `f32` 둘을 `u64` 하나에 싣는 방식(낮은 32비트가 첫 값)과 같습니다. 0은 아무것도 가져가지 않은 것이므로, 언제나 0을 돌려주는 Host는 지금처럼 아무것도 가져가지 않습니다.
+- Renderer는 답을 축마다 `available`과 같은 방향의 `[0, |available|]`로 자릅니다. NaN은 0입니다. 더 많이, 또는 반대 방향으로 가져간다는 답은 오류가 아니라 잘립니다(FR-80의 `ScrollTo`가 범위 밖 값을 자르는 것과 같습니다). `Settled`의 답은 읽지 않습니다.
+- Renderer의 `EventDispatcher`는 지금 결과를 `result != 0L`로만 읽습니다. 이 이벤트에는 결과 전체를 돌려주는 길을 둡니다(Kotlin 안의 일이고 경계는 그대로입니다).
+- 같은 호출의 배치는 지금처럼 그 자리에서 적용됩니다. 그래서 Host가 당김 거리를 상태로 들고 그 상태로 덮개의 오프셋을 바꾸면, 그 변경이 같은 프레임에 그려집니다.
+- FR-12의 Host 규칙이 그대로입니다. 핸들러 안에서 Renderer를 동기로 부르지 않습니다.
+
+#### 80.1.5 휠과 트랙패드
+
+**마우스 휠.**
+- Compose는 가장자리에서 더 갈 수 없는 휠을 스크롤 가능한 것이 소비하지 않고, 그 휠은 nested scroll로도 가지 않습니다. 그래서 마우스 휠로는 가장자리 너머의 당김이 지금 아무 데도 닿지 않습니다.
+- Renderer가 그 자리를 채웁니다. 위에 `OnNestedScroll` 구독 노드가 있는 스크롤 컨테이너에서(그런 구독이 없으면 아무것도 붙지 않습니다) 컨테이너가 소비하지 않은 휠이 그 축의 가장자리에 막힌 것이면, 그 휠을 물리 픽셀 이동량으로 바꿔 `source = Wheel`, `pointer_type = Mouse`의 `PreScroll`과 `PostScroll`로 사슬에 보냅니다. 자식이 가져간 양은 0입니다. 어느 구독 노드든 일부라도 가져가면 그 휠은 Compose에도 소비된 것으로 표시되어 더 바깥의 스크롤 컨테이너가 움직이지 않습니다.
+- **환산은 Compose의 것만 씁니다.** 휠 한 칸이 몇 픽셀인지는 같은 휠이 그 컨테이너 안을 움직이는 거리와 같아야 하고, 그 값은 Compose의 플랫폼 스크롤 설정이 플랫폼마다(Windows는 컨테이너 크기에 따라) 정합니다. 그 설정은 지금 Compose 안에 닫혀 있으므로 포크가 공개합니다(포크 이슈 "wheel step to pixels"). **가장자리 휠의 `PostScroll`은 그 공개를 담은 포크 커밋으로 `renderer/scripts/build-compose.sh`의 고정 커밋을 옮기는 변경과 함께 들어옵니다.** 그 전에 Renderer가 자기 환산으로 대신 보내지 않습니다.
+- 마우스 휠의 `Settled`도 같은 포크 공개분에서 옵니다. Compose의 휠 스크롤이 한 이어짐을 멈췄다고 보는 판정을 Renderer가 그대로 읽고, 따로 시간을 재지 않습니다.
+
+**트랙패드.**
+- 트랙패드의 두 손가락 스크롤은 휠이 아니라 팬 제스처입니다. 포크의 창은 OS가 손가락의 상태를 알려 주는 곳에서 손가락이 닿아 있는 동안을 Compose의 `PanStart`, `PanMove`, `PanEnd`로 보내고, 손가락을 뗀 순간이 `PanEnd`입니다(포크 이슈 "trackpad scroll phases"). OS가 알려 주는 곳은 macOS(`NSEvent`의 `phase`와 `momentumPhase`)와 Windows(DirectManipulation)입니다. 손가락을 뗀 뒤 OS가 보내는 관성 이동은 Compose에 넘기지 않고 버립니다. 관성은 Compose가 `PanEnd`의 속도로 시작하는 플링이 맡습니다. 그래야 관성 이동이 "더 당김"으로 읽히지 않고, 터치와 같은 `PreFling`, `PostFling`, `Settled` 흐름이 됩니다.
+- **Linux X11의 한계.** X11에는 트랙패드의 손가락 뗌을 알리는 표지가 없습니다. XI2의 부드러운 스크롤에는 끝 표지가 없고, libinput의 스크롤 멈춤은 xf86-input-libinput이 넘기지 않으며, XI 2.4의 제스처는 핀치와 스와이프만 다룹니다. 그래서 X11에서는 트랙패드가 계속 휠입니다. 창은 그것을 `PanStart`, `PanEnd` 없이 휠 이동량으로 보내고, 이 항목은 그것을 마우스 휠과 같게 다룹니다(`source = Wheel`, `pointer_type = Mouse`, 마우스 휠의 `Settled` 규칙). 손가락 뗌을 침묵으로 짐작하는 시간 제한은 두지 않습니다. [leader, 2026-12-03]
+- Wayland 창은 포크의 별도 이슈이고 이 항목에 들어 있지 않습니다. 그 창이 생기면 같은 `PanStart`, `PanMove`, `PanEnd`를 쓰므로 이 항목의 Renderer는 바뀌지 않습니다.
+- Compose의 트랙패드 스크롤은 가장자리에서도 이동량을 nested scroll로 보내므로, 트랙패드의 가장자리 너머 당김은 Renderer가 따로 채우지 않아도 `PostScroll`(`source = Drag`, `pointer_type = Trackpad`)로 옵니다. macOS와 Windows에서 그렇습니다.
+- **이 동작도 그 포크 커밋으로 고정 커밋을 옮기는 변경과 함께 들어옵니다.** 그 전의 창은 트랙패드를 휠로 보내며, Renderer는 그것을 트랙패드로 추측하지 않습니다.
+- Android의 트랙패드는 Compose가 이미 팬으로 받으므로 같은 흐름입니다. iOS는 이 항목에서 바뀌는 것이 없습니다.
+
+#### 80.1.6 Host API
+
+- `ui`의 모든 컨테이너(`container!`가 만드는 것)와 `LazyColumn`, `LazyRow`, `LazyGrid`, `CodeEditor`가 `on_nested_scroll: Option<(NestedScrollKinds, impl FnMut(NestedScroll) + 'static)>`를 받습니다(기본값 `None`). `on_pointer`와 같은 모양입니다.
+- `NestedScrollKinds`는 `PointerKinds`와 같은 비트 묶음입니다: `PRE_SCROLL`, `POST_SCROLL`, `PRE_FLING`, `POST_FLING`, `SETTLED`, 그리고 `FLING_SCROLL`(이것이 없으면 `source = Fling`인 `PreScroll`, `PostScroll`은 보내지 않습니다. 플링 동안 프레임마다 가는 이벤트를 원하지 않는 Host의 비용을 없앱니다).
+- 핸들러가 받는 `NestedScroll`:
+  - `phase() -> NestedScrollPhase`, `source() -> NestedScrollSource`, `pointer_type() -> NestedScrollPointer`
+  - `available() -> (f32, f32)`, `consumed_by_children() -> (f32, f32)`(물리 픽셀, 플링 단계는 픽셀/초)
+  - `available_dp() -> (f32, f32)`: FR-80의 `scroll_px_to_layout_dp`와 같은 밀도와 확대로 나누되 부호를 지킵니다
+  - `consume(x: f32, y: f32)`, `consume_dp(x: f32, y: f32)`, `consume_all()`
+- `rsx!` 경로: `writer::event_property`에 `"nestedscroll" | "onnestedscroll"`를 `OnNestedScroll`로, 속성 `nested_scroll_kinds`를 `NestedScrollKinds`로 매핑합니다.
+- 스키마: `EventPayload::NestedScroll { phase, source, pointer_type, available_x, available_y, consumed_x, consumed_y }`, `PropertyKind::OnNestedScroll`, `PropertyKind::NestedScrollKinds`, 열거형 `NestedScrollPhase`, `NestedScrollSource`, `NestedScrollPointer`. 경계 함수는 늘지 않습니다.
+
+Ember의 당겨서 열기는 이렇게 씁니다(설명용).
+
+```rust
+ScrollColumn(
+    modifier = Modifier::new().fill_max_size(),
+    on_nested_scroll = Some((
+        NestedScrollKinds::PRE_SCROLL | NestedScrollKinds::POST_SCROLL | NestedScrollKinds::SETTLED,
+        move |event: NestedScroll| match event.phase() {
+            // 열리던 중이면 위로 미는 손가락이 내용보다 먼저 덮개를 닫습니다.
+            NestedScrollPhase::PreScroll if pull.get() > 0.0 => {
+                let (_, dy) = event.available_dp();
+                let taken = dy.max(-pull.get());
+                pull.set(pull.get() + taken);
+                event.consume_dp(0.0, taken);
+            }
+            // 맨 위 너머로 끌어내린 만큼이 당김입니다.
+            NestedScrollPhase::PostScroll => {
+                let (_, dy) = event.available_dp();
+                if dy > 0.0 {
+                    pull.set(pull.get() + dy);
+                    event.consume_dp(0.0, dy);
+                }
+            }
+            NestedScrollPhase::Settled => settle(pull.get()), // 열거나 되돌리고, 덮개는 렌더러가 재생합니다
+            _ => {}
+        },
+    )),
+) { /* ... */ }
+```
+
+#### 80.1.7 오류(NFR-7)
+
+모두 `ProtocolError`이고 그 레코드만 버리며 프로세스는 계속 돕니다. Host 디코더: 모르는 `phase`, `source`, `pointer_type`, 44바이트가 아닌 길이. Renderer: 지원하지 않는 위젯의 `OnNestedScroll`과 `NestedScrollKinds`는 `UNSUPPORTED_PROPERTY`. 답이 범위 밖인 것은 오류가 아닙니다(80.1.4).
+
+#### 80.1.8 번호
+
+이벤트 하나(`NestedScroll`), 페이로드 형식 하나, 핸들러 속성 하나(`OnNestedScroll`), 값 속성 하나(`NestedScrollKinds`), 열거형 셋. 번호는 스키마 차례가 다음 빈 번호로 정하고, 서술 문자열 끝에 더하므로 스키마 해시가 바뀝니다. FR-18.1이 예약해 두고 아무도 쓰지 않은 이벤트 15(`Scroll`)와 속성 74(`OnScroll`)는 전송된 적이 없으므로, 스키마 차례가 FR-46이 67과 8을 다시 쓴 것과 같이 이 둘을 쓸 수 있습니다.
+
+#### 80.1.9 비용
+
+- 구독하지 않은 트리: 0. 수정자도, 레코드도 늘지 않습니다.
+- 구독한 노드 하나: 끌기나 휠 이동량 하나에 `PreScroll`, `PostScroll` 가운데 마스크가 고른 것만큼 동기 호출이 갑니다. 손가락과 트랙패드 입력은 프레임보다 자주 오므로 프레임당 여러 번일 수 있습니다. 합칠 수 없는 것은 답이 그 이동량에 대한 것이어야 하기 때문입니다. 필요한 단계만 고르게 한 것이 이 비용의 손잡이이고, 그 상한과 실제 값은 수용 기준 16이 잽니다.
+
+#### 80.1.10 구현 범위
+
+스키마와 codegen, Rust 인코더와 디코더, `ui` API와 `writer`, 공유 Kotlin 인터프리터(데스크톱 세 OS, iOS가 같은 파일, Android는 `android-kotlin/shared`의 사본), `CodeEditor`의 두 편집기 표면, 프로토콜 벡터, Android 계측 또는 Robolectric 테스트. 휠 한 칸의 픽셀 값과 그 멈춤 판정, 그리고 macOS와 Windows 트랙패드의 팬과 손가락 뗌은 포크에서 오고(80.1.5), 고정 커밋을 옮기는 변경과 함께 들어옵니다. Web은 같은 인터프리터이고, 브라우저의 휠과 터치가 같은 Compose 경로를 탑니다.
+
+#### 80.1.11 수용 기준
+
+1. `NestedScroll`, `OnNestedScroll`, `NestedScrollKinds`가 Rust와 Kotlin에서 같은 바이트로 왕복하고, 기존 벡터의 바이트는 바뀌지 않습니다. 모르는 `phase`, `source`, `pointer_type`, 44바이트가 아닌 길이는 `ProtocolError`입니다(`fr80_nested_scroll_records_round_trip_through_the_protocol_vectors`, `fr80_nested_scroll_decoder_rejects_unknown_values`).
+2. 답의 인코딩: 핸들러가 `consume(3.5, -12.0)`을 남기면 `dispatch_event`의 결과가 낮은 32비트에 3.5, 높은 32비트에 -12.0의 비트를 싣고, 아무것도 남기지 않으면 0입니다(`fr80_nested_scroll_answer_is_two_f32_in_the_result`).
+3. 오프셋 0인 `ScrollColumn`에 핸들러를 달고 터치로 120px 끌어내리면 `PostScroll`이 `source = Drag`, `pointer_type = Touch`로 오고, 그 `available_y`의 합이 터치 슬롭을 뺀 끌기 거리와 같으며 양수입니다. 내용은 움직이지 않습니다(`fr80_post_scroll_reports_the_pull_past_the_start_edge`).
+4. 맨 끝까지 스크롤한 `ScrollColumn`을 위로 더 밀면 `PostScroll`의 `available_y`가 음수로 옵니다. `ScrollRow`에서는 같은 일이 x로 일어납니다(`fr80_post_scroll_reports_the_push_past_the_end_edge`, `fr80_post_scroll_reports_on_the_cross_axis_container`).
+5. 바깥 `Box`가 `PreScroll`을 다 가져가면 안쪽 `ScrollColumn`은 움직이지 않고 `ScrollChanged`도 오지 않습니다. 절반만 가져가면 안쪽은 나머지 절반만큼 움직입니다(`fr80_pre_scroll_consumed_by_an_ancestor_does_not_scroll_the_child`, `fr80_partial_consumption_passes_the_rest_on`).
+6. 바깥과 안쪽에 구독 노드가 둘 있으면 `PreScroll`은 바깥이, `PostScroll`은 안쪽이 먼저 받고, 각자 앞의 것이 남긴 것을 받습니다(`fr80_pre_goes_outermost_first_post_goes_innermost_first`).
+7. 핸들러를 단 스크롤 컨테이너는 자기 스크롤의 `PreScroll`과 `PostScroll`을 받습니다. 바깥 `Box`의 구독 노드가 그 안의 `CodeEditor`를 맨 위 너머로 끈 것을 `PostScroll`로 받습니다(`fr80_handler_on_the_container_hears_its_own_scroll`, `fr80_code_editor_scroll_feeds_the_chain`).
+8. 답이 `available`보다 크거나, 방향이 반대이거나, NaN이면 잘리고 오류가 없습니다(`fr80_answer_is_clamped_to_what_was_available`).
+9. 손을 떼면 `PreFling`, `PostFling`, `Settled`가 이 순서로 한 번씩 옵니다. `PreFling`에서 속도를 다 가져가면 자식은 플링하지 않습니다. 마스크에 `FLING_SCROLL`이 없으면 플링 중의 `PreScroll`, `PostScroll`은 오지 않습니다(`fr80_release_sends_pre_fling_post_fling_then_settled`, `fr80_kinds_mask_limits_what_is_sent`).
+10. `PostScroll`을 다 가져가면 플랫폼 오버스크롤 효과가 아무 이동량도 받지 않고, 가져가지 않으면 받습니다(테스트용 `OverscrollEffect`로 확인, `fr80_consumed_post_scroll_leaves_nothing_for_the_overscroll_effect`).
+11. 데스크톱 마우스 휠(포크 공개분이 든 고정 커밋에서): 오프셋 0인 `ScrollColumn` 위에서 휠을 위로 굴리면 `PostScroll`이 `source = Wheel`, `pointer_type = Mouse`, 양수 `available_y`로 오고, 그 값이 같은 휠 한 칸이 그 컨테이너 안을 움직이는 픽셀과 같습니다. 핸들러가 가져가면 더 바깥의 `ScrollColumn`이 움직이지 않습니다. Compose가 그 휠 이어짐을 멈췄다고 판정하면 `Settled`가 한 번 옵니다(`fr80_wheel_past_the_edge_is_reported_as_post_scroll`, `fr80_wheel_step_matches_the_containers_own_scroll`, `fr80_wheel_settles_when_compose_ends_the_wheel_scroll`).
+12. 트랙패드(macOS와 Windows용. 포크의 팬이 든 고정 커밋에서, 렌더러 테스트는 장면에 `PanStart`, `PanMove`, `PanEnd`를 보냅니다): 맨 위에서 두 손가락으로 끌어내리면 `PostScroll`이 `source = Drag`, `pointer_type = Trackpad`로 오고, `PanEnd` 뒤에 `PreFling`, `PostFling`, `Settled`가 한 번씩 옵니다. `PanEnd` 뒤에는 `source = Fling`이 아닌 이동량이 오지 않습니다. Linux X11는 트랙패드가 휠이라는 것만 확인합니다: 창이 보낸 휠 이동량(`PanStart`, `PanEnd` 없음)이 마우스 휠과 같이 `source = Wheel`, `pointer_type = Mouse`로 오고 `Settled`는 마우스 휠의 규칙으로 한 번 옵니다(`fr80_linux_x11_trackpad_behaves_as_a_wheel`, `fr80_trackpad_pull_past_the_edge_is_post_scroll`, `fr80_trackpad_release_flings_and_settles`).
+13. **겹친 당겨서 열기(이슈의 끝 조건).** 렌더러 테스트(가짜 Host, 테스트 시계): 핸들러를 단 `ScrollColumn`을 맨 위에서 터치로 끌어내리는 동안 가짜 Host가 `PostScroll`을 가져가 덮개 노드의 오프셋을 같은 배치로 바꾸면, 그 프레임의 덮개 위치가 당긴 거리와 같고 `ScrollColumn`의 오프셋은 0입니다. 위로 되밀면 `PreScroll`이 덮개를 먼저 닫고 덮개가 닫힌 뒤에야 내용이 움직입니다. 아래로 스크롤하는 끌기는 덮개를 열지 않습니다. 같은 흐름을 트랙패드 팬과 마우스 휠로 한 번씩 더 합니다. Host 쪽 테스트는 같은 사건열을 `dispatch_event`로 넣어 같은 상태와 배치를 확인합니다(`fr80_nested_pull_to_reveal_opens_on_a_pull_past_the_top`, `fr80_nested_pull_to_reveal_closes_before_the_content_scrolls`, `fr80_scrolling_down_never_reveals`).
+14. Android: 같은 당겨서 열기가 실제 터치 입력 경로(계측 또는 Robolectric)에서 `PostScroll`로 오고, 가져간 동안 늘어남 효과가 보이지 않습니다(`fr80_android_touch_pull_reaches_post_scroll`). iOS는 시뮬레이터와 기기에서 손으로 확인하고 이 항목에 적습니다. macOS와 Windows의 실제 트랙패드, 세 데스크톱 OS의 터치와 Linux X11 트랙패드의 손맛은 사람이 확인하고 이 항목에 적습니다.
+15. 구독하지 않은 노드에는 `nestedScroll` 수정자도 휠 가장자리 처리도 붙지 않고, 아무도 구독하지 않은 트리의 배치 바이트는 이 항목 전과 같습니다. `writer`가 `onnestedscroll`과 `nested_scroll_kinds`를 매핑하고, `ui` 컨테이너, Lazy 목록, `CodeEditor`의 `on_nested_scroll`이 두 속성을 씁니다(`fr80_only_subscribed_nodes_get_a_nested_scroll_modifier`, `fr80_writer_maps_on_nested_scroll`, `fr80_ui_containers_take_on_nested_scroll`).
+16. **NFR-9 측정.** 구독한 노드가 바깥과 안쪽에 하나씩 있는 화면에서 240Hz 입력의 끌기를 60Hz 프레임으로 이어 가면: 프레임당 `NestedScroll` 호출 수가 그 프레임에 들어온 입력 수 × 마스크가 고른 스크롤 단계 수 × 구독 노드 수(이 배치에서 4 × 2 × 2 = 16) 이하이고, 정상 상태 할당이 Host와 Renderer 모두 0이며, 그 호출들에 쓴 Host 시간의 합이 프레임 시간 예산의 10%(NFR-9) 안입니다. 호출 수, 호출당 p50과 p99, 프레임당 합계를 이 항목에 적습니다(`fr80_nfr9_nested_scroll_calls_per_frame_are_bounded`).
 
 ### FR-81 `NativeView`: 플랫폼 뷰를 노드의 사각형에 놓는 자리 (`Agreed`, [leader, provisional] (darkpyonix leader, 2026-11-13), 이슈 #680, #932)
 
