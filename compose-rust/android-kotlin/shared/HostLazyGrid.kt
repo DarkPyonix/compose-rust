@@ -113,7 +113,7 @@ internal fun HostLazyGrid(
     val barReserve = LocalFloatingBarReserve.current
     LazyVerticalGrid(
         columns = cells,
-        modifier = sized,
+        modifier = sized.edgeWheel(node, table, state, vertical = true),
         state = state,
         contentPadding = PaddingValues(bottom = barReserve),
     ) {

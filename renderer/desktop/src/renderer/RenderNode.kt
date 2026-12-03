@@ -159,7 +159,10 @@ import dev.darkpyonix.composerust.foundation.SelectableRegion
 import dev.darkpyonix.composerust.foundation.Unselectable
 import dev.darkpyonix.composerust.foundation.UserSelectArea
 import dev.darkpyonix.composerust.foundation.hostKeyEvents
+import dev.darkpyonix.composerust.foundation.edgeWheel
+import dev.darkpyonix.composerust.foundation.hostNestedScroll
 import dev.darkpyonix.composerust.foundation.hostPointerEvents
+import dev.darkpyonix.composerust.foundation.subscribesToNestedScroll
 import dev.darkpyonix.composerust.foundation.subscribesToPointer
 import dev.darkpyonix.composerust.runtime.EventDispatcher
 import dev.darkpyonix.composerust.ui.floatProp
@@ -468,7 +471,15 @@ fun RenderNode(
     val glass = node.isMadeOfGlass(theme)
     // What the node's `UserSelect` asks of the text below it. Where that opens a selection
     // region, the region takes the node's modifier and the node is drawn inside it with none.
-    UserSelectArea(node, table, nodeModifier) { modifier ->
+    // A node that subscribed to nested scroll hears every scroll inside it, its own included:
+    // the connection goes on the node's own chain, which is outside the scroll modifier a
+    // scroll container adds. A node that did not subscribe carries nothing for it.
+    val nestedScroll = if (node.subscribesToNestedScroll()) {
+        nodeModifier.then(hostNestedScroll(node, table, dispatcher))
+    } else {
+        nodeModifier
+    }
+    UserSelectArea(node, table, nestedScroll) { modifier ->
     ProvideInheritedColor(nodeId, node, table, theme) {
         when (node.widget) {
             WidgetKind.Column, WidgetKind.Row -> RadioGroupOrLayout(node, table, dispatcher, modifier) { laidOut ->
@@ -555,6 +566,7 @@ fun RenderNode(
                 val barReserve = LocalFloatingBarReserve.current
                 Column(
                     modifier = modifier.hostScroll(node, table, scrollState, vertical = true)
+                        .edgeWheel(node, table, scrollState, vertical = true)
                         .verticalScroll(scrollState, flingBehavior = snap?.fling)
                         .then(if (barReserve > 0.dp) Modifier.padding(bottom = barReserve) else Modifier),
                     verticalArrangement = node.verticalArrangement(theme),
@@ -579,6 +591,7 @@ fun RenderNode(
                 val snap = rememberItemStartSnap(node, scrollState, vertical = false)
                 Row(
                     modifier = modifier.hostScroll(node, table, scrollState, vertical = false)
+                        .edgeWheel(node, table, scrollState, vertical = false)
                         .horizontalScroll(scrollState, flingBehavior = snap?.fling),
                     horizontalArrangement = node.horizontalArrangement(theme),
                     verticalAlignment = node.verticalAlignment(),

@@ -61,7 +61,7 @@ internal fun HostLazyRow(
 
     HostScroll(node, table, remember(state) { state.scrollSurface(vertical = false) })
 
-    LazyRow(modifier = modifier, state = state) {
+    LazyRow(modifier = modifier.edgeWheel(node, table, state, vertical = false), state = state) {
         items(
             count = itemCount,
             key = { index -> lazyItemKey(table, children, index - windowStart, index) },

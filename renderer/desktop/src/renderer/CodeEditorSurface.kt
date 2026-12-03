@@ -1,5 +1,6 @@
 package dev.darkpyonix.composerust.foundation.code
 
+import dev.darkpyonix.composerust.foundation.editorEdgeWheel
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.border
@@ -1288,6 +1289,16 @@ internal class EditorScroll {
         (before - next).toFloat()
     }
 
+    /**
+     * [scrollable] as something that knows its edges, for what asks only whether the view can
+     * move further. The state the gestures drive does not say, so Compose's own wheel and
+     * drag handling over the editor are unchanged by it.
+     */
+    val edges: ScrollableState = object : ScrollableState by scrollable {
+        override val canScrollBackward: Boolean get() = offset > 0
+        override val canScrollForward: Boolean get() = offset < max
+    }
+
     fun scrollTo(value: Int) {
         remainder = 0f
         offset = value.coerceIn(0, max)
@@ -1574,6 +1585,7 @@ private fun FieldSurface(
                         start = with(density) { minimapLeft.toDp() },
                         end = with(density) { minimapRight.toDp() },
                     )
+                    .editorEdgeWheel(vertical.edges, vertical = true)
                     .scrollable(vertical.scrollable, Orientation.Vertical)
                     .drawBehind {
                         val scroll = vertical.offset - padTopPx
@@ -1640,6 +1652,7 @@ private fun FieldSurface(
                         // is off by pixels once there is content padding. Along the line it
                         // still scrolls.
                         .then(KeepVerticalScroll)
+                        .editorEdgeWheel(horizontal, vertical = false)
                         .horizontalScroll(horizontal),
                 ) {
                     val minWidthPx = (viewportWidth - gutterWidthPx - textInsetPx - minimapLeft - minimapRight).coerceAtLeast(0)

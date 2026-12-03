@@ -102,7 +102,11 @@ internal fun HostLazyColumn(
 
     // Under a bar that floats over the page the list ends lower by what the bar covers.
     val barReserve = LocalFloatingBarReserve.current
-    LazyColumn(modifier = sized, state = state, contentPadding = PaddingValues(bottom = barReserve)) {
+    LazyColumn(
+        modifier = sized.edgeWheel(node, table, state, vertical = true),
+        state = state,
+        contentPadding = PaddingValues(bottom = barReserve),
+    ) {
         items(
             count = itemCount,
             key = { index -> lazyItemKey(table, children, index - windowStart, index) },

@@ -382,6 +382,10 @@ class NodeTable {
     internal val pointers: dev.darkpyonix.composerust.foundation.PointerRouter =
         dev.darkpyonix.composerust.foundation.PointerRouter { id -> nodes.containsKey(id) }
 
+    /** The nodes that carry a nested scroll connection, and the containers that fill in the wheel. */
+    internal val nestedScroll: dev.darkpyonix.composerust.foundation.NestedScrollRegistry =
+        dev.darkpyonix.composerust.foundation.NestedScrollRegistry()
+
     val notifications: dev.darkpyonix.composerust.ui.platform.NotificationCenter =
         dev.darkpyonix.composerust.ui.platform.NotificationCenter()
 
@@ -1709,6 +1713,27 @@ class NodeTable {
             WidgetKind.Window,
         )
 
+        /**
+         * The widgets that can hear the nested scroll inside them: the layout containers a
+         * screen is built from, the lazy lists and the code editor. Each of them can hold a
+         * scroll container or be one.
+         */
+        internal val NESTED_SCROLL_LISTENERS: Set<WidgetKind> = setOf(
+            WidgetKind.Column,
+            WidgetKind.Row,
+            WidgetKind.Box,
+            WidgetKind.Card,
+            WidgetKind.Surface,
+            WidgetKind.ScrollColumn,
+            WidgetKind.ScrollRow,
+            WidgetKind.SelectionContainer,
+            WidgetKind.Spacer,
+            WidgetKind.LazyColumn,
+            WidgetKind.LazyRow,
+            WidgetKind.LazyGrid,
+            WidgetKind.CodeEditor,
+        )
+
         internal fun supportsProperty(widget: WidgetKind, property: PropertyKind): Boolean =
             when (property) {
                 // The name assistive technology reads can be given to any node.
@@ -1769,6 +1794,12 @@ class NodeTable {
                 // A request to go back is heard by the containers a screen is built from,
                 // and by the window they are in.
                 PropertyKind.OnBackRequested -> widget in BACK_LISTENERS
+
+                // A nested scroll subscription, handler and mask, belongs to the widgets that
+                // can hold a scroll or be one.
+                PropertyKind.OnNestedScroll,
+                PropertyKind.NestedScrollKinds,
+                -> widget in NESTED_SCROLL_LISTENERS
 
                 // Whether a platform view shows, and who hears its focus move.
                 PropertyKind.NativeVisible,

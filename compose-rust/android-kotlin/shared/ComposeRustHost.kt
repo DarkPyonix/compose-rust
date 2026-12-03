@@ -119,6 +119,13 @@ internal val LocalWindowDragExclusion = staticCompositionLocalOf<WindowDragExclu
  */
 fun interface EventDispatcher {
     fun dispatch(event: HostEvent): Boolean
+
+    /**
+     * Sends one event and hands back the whole of the Host's answer, for an event whose answer
+     * is more than consumed or not: a nested scroll step answers with what it took, two
+     * `Float`s in the one `Long`. A dispatcher that only knows consumed answers 1 or 0.
+     */
+    fun dispatchForResult(event: HostEvent): Long = if (dispatch(event)) 1L else 0L
 }
 
 /**
@@ -174,7 +181,10 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
     }
 
     /** Dispatches synchronously and returns the Host's consumption result. */
-    override fun dispatch(event: HostEvent): Boolean {
+    override fun dispatch(event: HostEvent): Boolean = dispatchForResult(event) != 0L
+
+    /** Dispatches synchronously and returns the whole of the Host's result. */
+    override fun dispatchForResult(event: HostEvent): Long {
         // A report goes the way the errors found in a batch go, best effort, so a Host that
         // refuses it leaves the report itself to be printed. Sent like any other event, a
         // refused report became a second, empty error: "dispatch_event returned -1", with
@@ -182,11 +192,11 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
         // report, so each picture Android could not decode cost its real message.
         if (event is HostEvent.ProtocolError) {
             report(event)
-            return false
+            return 0L
         }
         var result = 0L
         applyTransaction { apply -> result = connection.dispatchEvent(event, apply) }
-        return result != 0L
+        return result
     }
 
     /**

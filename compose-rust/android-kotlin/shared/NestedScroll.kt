@@ -1,0 +1,459 @@
+package dev.darkpyonix.composerust.foundation
+
+import androidx.compose.foundation.gestures.ScrollableState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollDispatcher
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEvent
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.PointerInputModifierNode
+import androidx.compose.ui.node.requireDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.Velocity
+import dev.darkpyonix.composerust.protocol.HostEvent
+import dev.darkpyonix.composerust.protocol.NestedScrollPhase
+import dev.darkpyonix.composerust.protocol.NestedScrollPointer
+import dev.darkpyonix.composerust.protocol.NestedScrollSource as WireSource
+import dev.darkpyonix.composerust.protocol.PropertyKind
+import dev.darkpyonix.composerust.protocol.PropertyValue
+import dev.darkpyonix.composerust.runtime.EventDispatcher
+import dev.darkpyonix.composerust.ui.node.NodeTable
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource as ComposeSource
+import androidx.compose.ui.input.pointer.PointerType as ComposePointerType
+import dev.darkpyonix.composerust.ui.node.Node as HostNode
+
+/**
+ * Nested scroll for the nodes that subscribed to it.
+ *
+ * A subscribed node carries Compose's `Modifier.nestedScroll` with a connection that asks the
+ * Host, on the same call, how much of each step it takes. The modifier sits in the node's own
+ * chain, outside the scroll modifier of a node that scrolls, so a scroll container hears its
+ * own scroll as well as every scroll inside it. Compose decides the order: `PreScroll` and
+ * `PreFling` from the outermost subscriber in, `PostScroll` and `PostFling` from the innermost
+ * out, each subscriber handed what the one before it left.
+ *
+ * Lengths go to the Host in physical pixels and velocities in pixels a second, the way Compose
+ * hands them over, so nothing is divided here and multiplied again on the other side.
+ */
+
+/** The mask bit that asks for the scroll phases of a fling as well. */
+internal const val NESTED_SCROLL_FLING_SCROLL = 1 shl 5
+
+/** The bit of one phase in a subscription mask: the phase's wire tag, less one, as a shift. */
+internal fun nestedScrollPhaseBit(phase: NestedScrollPhase): Int = when (phase) {
+    NestedScrollPhase.PreScroll -> 1
+    NestedScrollPhase.PostScroll -> 1 shl 1
+    NestedScrollPhase.PreFling -> 1 shl 2
+    NestedScrollPhase.PostFling -> 1 shl 3
+    NestedScrollPhase.Settled -> 1 shl 4
+}
+
+/** The phases a node subscribed to, or 0 for a node that subscribed to none. */
+internal fun HostNode.nestedScrollKinds(): Int =
+    (property(PropertyKind.NestedScrollKinds) as? PropertyValue.Integer)?.value?.toInt() ?: 0
+
+/** Whether a node has both halves of a nested scroll subscription: a handler and a phase. */
+internal fun HostNode.subscribesToNestedScroll(): Boolean =
+    handler(PropertyKind.OnNestedScroll) != null && nestedScrollKinds() != 0
+
+/**
+ * Whether `nodeId` or a node above it subscribes to nested scroll. Read in composition, so a
+ * subscription that comes or goes above a scroll container recomposes the container.
+ */
+internal fun NodeTable.nestedScrollSubscriberAtOrAbove(nodeId: Int): Boolean {
+    var current = nodeId
+    var steps = 0
+    while (current != NodeTable.ROOT_ID && steps++ <= 1024) {
+        val entry = node(current) ?: return false
+        if (entry.subscribesToNestedScroll()) return true
+        current = entry.parentId
+    }
+    return false
+}
+
+/**
+ * The part of the Host's answer that may be taken: the same direction as `available`, and no
+ * more than it. A NaN, a step the other way or a step past what was there is cut rather than
+ * refused, the way a scroll request past the end is.
+ */
+internal fun clampNestedScrollAnswer(answer: Float, available: Float): Float = when {
+    answer.isNaN() || available == 0f -> 0f
+    available > 0f -> answer.coerceIn(0f, available)
+    else -> answer.coerceIn(available, 0f)
+}
+
+/** The x the Host took, from the low 32 bits of its answer. */
+internal fun nestedScrollAnswerX(result: Long): Float = Float.fromBits(result.toInt())
+
+/** The y the Host took, from the high 32 bits of its answer. */
+internal fun nestedScrollAnswerY(result: Long): Float = Float.fromBits((result ushr 32).toInt())
+
+/**
+ * One subscribed node's connection to Compose's nested scroll.
+ *
+ * Compose's callbacks do not say what input a step came from, so the node also watches the
+ * pointer events that reach it on their way in ([NestedScrollInputNode]): a press says which
+ * pointer, a wheel says mouse, a trackpad's pan says trackpad. Those are the events that make
+ * the scroll containers inside it move, so the last one seen is the input of the next step.
+ */
+internal class HostNestedScrollConnection(
+    var host: HostNode,
+    var dispatcher: EventDispatcher,
+    var alive: (Int) -> Boolean,
+) : NestedScrollConnection {
+    /** The input of the gesture under way, which a fling and its `Settled` carry too. */
+    var pointerType: NestedScrollPointer = NestedScrollPointer.None
+
+    /** Whether the input under way is a mouse wheel, which makes Compose's user input `Wheel`. */
+    var wheel = false
+
+    /** The source of the gesture's steps, which its fling phases and `Settled` report. */
+    private var gestureSource: WireSource = WireSource.Drag
+
+    /** Whether anything of this gesture was handed to this node, so a `Settled` belongs to it. */
+    private var active = false
+
+    private fun mask(): Int = host.nestedScrollKinds()
+
+    private fun wants(phase: NestedScrollPhase): Boolean = mask() and nestedScrollPhaseBit(phase) != 0
+
+    private fun wireSource(source: ComposeSource): WireSource = when {
+        source == ComposeSource.SideEffect -> WireSource.Fling
+        wheel -> WireSource.Wheel
+        else -> WireSource.Drag
+    }
+
+    /** Sends one phase and answers what the Host took, as raw bits. 0 when nothing was sent. */
+    private fun send(
+        phase: NestedScrollPhase,
+        source: WireSource,
+        availableX: Float,
+        availableY: Float,
+        consumedX: Float,
+        consumedY: Float,
+    ): Long {
+        val handler = host.handler(PropertyKind.OnNestedScroll) ?: return 0L
+        if (!alive(host.id)) return 0L
+        return dispatcher.dispatchForResult(
+            HostEvent.NestedScroll(
+                nodeId = host.id,
+                handlerId = handler,
+                phase = phase,
+                source = source,
+                pointerType = pointerType,
+                availableX = availableX,
+                availableY = availableY,
+                consumedX = consumedX,
+                consumedY = consumedY,
+            ),
+        )
+    }
+
+    /** A scroll step, both phases: what the Host took, cut to what was available. */
+    private fun scroll(phase: NestedScrollPhase, consumed: Offset, available: Offset, source: ComposeSource): Offset {
+        val wire = wireSource(source)
+        // A fling's steps come every frame. A Host that did not ask for them is not called.
+        if (wire == WireSource.Fling && mask() and NESTED_SCROLL_FLING_SCROLL == 0) return Offset.Zero
+        if (wire != WireSource.Fling) gestureSource = wire
+        active = true
+        if (!wants(phase)) return Offset.Zero
+        val result = send(phase, wire, available.x, available.y, consumed.x, consumed.y)
+        if (result == 0L) return Offset.Zero
+        return Offset(
+            clampNestedScrollAnswer(nestedScrollAnswerX(result), available.x),
+            clampNestedScrollAnswer(nestedScrollAnswerY(result), available.y),
+        )
+    }
+
+    private fun fling(phase: NestedScrollPhase, consumed: Velocity, available: Velocity): Velocity {
+        active = true
+        if (!wants(phase)) return Velocity.Zero
+        val result = send(phase, gestureSource, available.x, available.y, consumed.x, consumed.y)
+        if (result == 0L) return Velocity.Zero
+        return Velocity(
+            clampNestedScrollAnswer(nestedScrollAnswerX(result), available.x),
+            clampNestedScrollAnswer(nestedScrollAnswerY(result), available.y),
+        )
+    }
+
+    override fun onPreScroll(available: Offset, source: ComposeSource): Offset =
+        scroll(NestedScrollPhase.PreScroll, Offset.Zero, available, source)
+
+    override fun onPostScroll(consumed: Offset, available: Offset, source: ComposeSource): Offset =
+        scroll(NestedScrollPhase.PostScroll, consumed, available, source)
+
+    override suspend fun onPreFling(available: Velocity): Velocity =
+        fling(NestedScrollPhase.PreFling, Velocity.Zero, available)
+
+    override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+        val taken = fling(NestedScrollPhase.PostFling, consumed, available)
+        // The finger is up and the fling it started is over: the gesture has settled.
+        settle()
+        return taken
+    }
+
+    /**
+     * Tells the Host the gesture that was handing it steps is over, once, and forgets its
+     * input. A gesture that never reached this node says nothing.
+     */
+    fun settle() {
+        if (!active) return
+        active = false
+        if (wants(NestedScrollPhase.Settled)) send(NestedScrollPhase.Settled, gestureSource, 0f, 0f, 0f, 0f)
+        pointerType = NestedScrollPointer.None
+        wheel = false
+        gestureSource = WireSource.Drag
+    }
+}
+
+/**
+ * How many nodes of one table carry the nested scroll pieces: a subscriber's connection, and a
+ * scroll container's edge wheel. A tree with no subscriber carries neither.
+ */
+internal class NestedScrollRegistry {
+    var connections = 0
+        internal set
+    var edgeWheels = 0
+        internal set
+}
+
+/**
+ * The modifier of a node that subscribes to nested scroll. Call it only for such a node.
+ *
+ * The connection is kept across compositions, so a gesture under way keeps its input when the
+ * node recomposes, and the chain stays equal when nothing about the subscription changed.
+ */
+@Composable
+internal fun hostNestedScroll(node: HostNode, table: NodeTable, dispatcher: EventDispatcher): Modifier {
+    val connection = remember(node.id, table) {
+        HostNestedScrollConnection(node, dispatcher) { id -> table.node(id) != null }
+    }
+    connection.host = node
+    connection.dispatcher = dispatcher
+    return remember(connection) {
+        NestedScrollInputElement(connection, table.nestedScroll).nestedScroll(connection)
+    }
+}
+
+private data class NestedScrollInputElement(
+    val connection: HostNestedScrollConnection,
+    val registry: NestedScrollRegistry,
+) : ModifierNodeElement<NestedScrollInputNode>() {
+    override fun create() = NestedScrollInputNode(connection, registry)
+
+    override fun update(node: NestedScrollInputNode) {
+        node.connection = connection
+        if (node.registry !== registry) {
+            node.registry.connections--
+            registry.connections++
+            node.registry = registry
+        }
+    }
+}
+
+/**
+ * Watches, without taking anything, the pointer events that pass a subscribed node on their way
+ * in, to know what input the next scroll step comes from. A mouse wheel has no release, so
+ * this is also where the end of a run of wheel events is waited for, by Compose's own rule.
+ */
+internal class NestedScrollInputNode(
+    var connection: HostNestedScrollConnection,
+    var registry: NestedScrollRegistry,
+) : Modifier.Node(), PointerInputModifierNode {
+    override fun onAttach() {
+        registry.connections++
+    }
+
+    private var lastWheelMillis = 0L
+    private var wheelRun: Job? = null
+
+    override fun onPointerEvent(pointerEvent: PointerEvent, pass: PointerEventPass, bounds: IntSize) {
+        if (pass != PointerEventPass.Initial) return
+        val changes = pointerEvent.changes
+        if (changes.isEmpty()) return
+        val change = changes[0]
+        when (pointerEvent.type) {
+            PointerEventType.Press -> {
+                connection.wheel = false
+                connection.pointerType = when (change.type) {
+                    ComposePointerType.Touch -> NestedScrollPointer.Touch
+                    ComposePointerType.Stylus, ComposePointerType.Eraser -> NestedScrollPointer.Pen
+                    else -> NestedScrollPointer.Mouse
+                }
+            }
+            PointerEventType.Scroll -> {
+                connection.wheel = true
+                connection.pointerType = NestedScrollPointer.Mouse
+                lastWheelMillis = change.uptimeMillis
+                awaitWheelRunEnd()
+            }
+            PointerEventType.PanStart, PointerEventType.PanMove -> {
+                connection.wheel = false
+                connection.pointerType = NestedScrollPointer.Trackpad
+            }
+            else -> Unit
+        }
+    }
+
+    /** Settles the run of wheel events when Compose's wheel scroll would end it. */
+    private fun awaitWheelRunEnd() {
+        val rule = wheelScrollRule ?: return
+        if (wheelRun?.isActive == true || !isAttached) return
+        wheelRun = coroutineScope.launch {
+            rule.awaitRunEnd { lastWheelMillis }
+            wheelRun = null
+            if (connection.wheel) connection.settle()
+        }
+    }
+
+    override fun onCancelPointerInput() = Unit
+
+    override fun onDetach() {
+        registry.connections--
+        wheelRun?.cancel()
+        wheelRun = null
+    }
+}
+
+/**
+ * Compose's own rules for a mouse wheel over a scroll container: how many pixels one wheel
+ * event moves it, and when a run of wheel events has ended. Both are decided inside Compose's
+ * wheel scrolling and are not public in Compose itself, so the Compose fork exposes them and
+ * the renderer reads them here. Null until the pinned fork commit does.
+ *
+ * Until then the renderer does nothing in their place: a wheel past a container's edge reaches
+ * no `PostScroll`, and a run of wheel events sends no `Settled`. Guessing a step or a timeout
+ * here would make the pull a wheel gives differ from the distance the same wheel scrolls.
+ */
+internal interface WheelScrollRule {
+    /**
+     * The step one wheel event with `scrollDelta` makes in a container whose viewport is
+     * `viewport` pixels, signed as Compose signs a scroll: positive moves the content down or
+     * right. The same number Compose's wheel scroll would hand the container.
+     */
+    fun pixels(density: Density, scrollDelta: Offset, viewport: IntSize): Offset
+
+    /**
+     * Returns when Compose's wheel scroll would end the run of wheel events whose latest
+     * arrived at `lastWheelMillis()` (uptime). Read again while waiting, as more arrive.
+     */
+    suspend fun awaitRunEnd(lastWheelMillis: () -> Long)
+}
+
+/** The fork's wheel rules, set by the adapter that reads them. */
+internal var wheelScrollRule: WheelScrollRule? = null
+
+/**
+ * The part of a scroll container that hands a nested scroll subscriber above it the wheel
+ * the container itself could not use because it is at the edge on that axis. Compose's wheel
+ * scroll does not consume such a wheel and sends it nowhere, so a pull past the edge with a
+ * mouse would otherwise reach no `PostScroll`.
+ *
+ * Placed outside the container's scroll modifier, so it sees the wheel after the container did
+ * and only when the container left it. Nothing is placed without a subscriber at or above the
+ * container, or without the fork's wheel rules.
+ */
+@Composable
+internal fun Modifier.edgeWheel(
+    node: HostNode,
+    table: NodeTable,
+    state: ScrollableState,
+    vertical: Boolean,
+): Modifier {
+    val rule = wheelScrollRule ?: return this
+    if (!table.nestedScrollSubscriberAtOrAbove(node.id)) return this
+    val dispatcher = remember(node.id) { NestedScrollDispatcher() }
+    return this
+        .nestedScroll(EdgeWheelConnection, dispatcher)
+        .then(EdgeWheelElement(rule, dispatcher, state, vertical, table.nestedScroll))
+}
+
+/** The edge filler's own connection: it never takes anything, it only dispatches. */
+private object EdgeWheelConnection : NestedScrollConnection
+
+private data class EdgeWheelElement(
+    val rule: WheelScrollRule,
+    val dispatcher: NestedScrollDispatcher,
+    val state: ScrollableState,
+    val vertical: Boolean,
+    val registry: NestedScrollRegistry,
+) : ModifierNodeElement<EdgeWheelNode>() {
+    override fun create() = EdgeWheelNode(rule, dispatcher, state, vertical, registry)
+
+    override fun update(node: EdgeWheelNode) {
+        node.rule = rule
+        node.dispatcher = dispatcher
+        node.state = state
+        node.vertical = vertical
+        if (node.registry !== registry) {
+            node.registry.edgeWheels--
+            registry.edgeWheels++
+            node.registry = registry
+        }
+    }
+}
+
+internal class EdgeWheelNode(
+    var rule: WheelScrollRule,
+    var dispatcher: NestedScrollDispatcher,
+    var state: ScrollableState,
+    var vertical: Boolean,
+    var registry: NestedScrollRegistry,
+) : Modifier.Node(), PointerInputModifierNode {
+    override fun onAttach() {
+        registry.edgeWheels++
+    }
+
+    override fun onDetach() {
+        registry.edgeWheels--
+    }
+
+    override fun onPointerEvent(pointerEvent: PointerEvent, pass: PointerEventPass, bounds: IntSize) {
+        if (pass != PointerEventPass.Main || pointerEvent.type != PointerEventType.Scroll) return
+        val changes = pointerEvent.changes
+        if (changes.isEmpty()) return
+        val change = changes[0]
+        if (change.isConsumed) return
+        val step = rule.pixels(requireDensity(), change.scrollDelta, bounds)
+        // Only the container's own axis, and only towards an edge it cannot pass.
+        val along = if (vertical) step.y else step.x
+        val blocked = (along > 0f && !state.canScrollBackward) || (along < 0f && !state.canScrollForward)
+        if (along == 0f || !blocked) return
+        val available = if (vertical) Offset(0f, along) else Offset(along, 0f)
+        val before = dispatcher.dispatchPreScroll(available, ComposeSource.UserInput)
+        val left = available - before
+        val after = dispatcher.dispatchPostScroll(Offset.Zero, left, ComposeSource.UserInput)
+        // Taken by any subscriber: the wheel is spent, and no container further out moves.
+        if (before != Offset.Zero || after != Offset.Zero) {
+            for (index in changes.indices) changes[index].consume()
+        }
+    }
+
+    override fun onCancelPointerInput() = Unit
+}
+
+/**
+ * The node a code editor's surface is drawn for, so the surface, which knows nothing of nodes,
+ * can put the scroll pieces a node's scroll container gets around its own scroll modifiers.
+ * Provided by the renderer around the surface; null where a surface is drawn without a node.
+ */
+internal class ScrollHost(val node: HostNode, val table: NodeTable)
+
+internal val LocalScrollHost = staticCompositionLocalOf<ScrollHost?> { null }
+
+/** [edgeWheel] for a code editor's surface, through the node [LocalScrollHost] names. */
+@Composable
+internal fun Modifier.editorEdgeWheel(state: ScrollableState, vertical: Boolean): Modifier {
+    val host = LocalScrollHost.current ?: return this
+    return edgeWheel(host.node, host.table, state, vertical)
+}
