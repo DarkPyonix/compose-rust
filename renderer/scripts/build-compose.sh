@@ -64,7 +64,7 @@ set -euo pipefail
 # one used them (fork #286; the renderer uses neither). compose-fork.changes lists what this commit
 # must hold at every path it changes, and scripts/tests/compose-fork.test.sh checks it.
 FORK="https://github.com/thisisthepy/compose-multiplatform-core-extended.git"
-REVISION="82ef47d599563ffce82fc342236b5036dfabfbcb"
+REVISION="7defb802a6d6b63b4df13bc56f76df21c6b4c56a"
 # The window modules and skiko's builds are not Compose sources: the renderer builds them from
 # this commit (scripts/fetch-fork-window.sh and fetch-fork-skiko.sh) into artifacts of its own,
 # so they can move without moving the Compose build above. This is the tip of the fork's
@@ -148,7 +148,9 @@ REVISION="82ef47d599563ffce82fc342236b5036dfabfbcb"
 # pressed alone reaching the scene and HeldModifiers (fork #338), the X11 answer to
 # dxc_native_popup_menu (fork #339), and the Win32 window's keys in the shared AppKit numbering
 # (fork #340), with fork #334.
-WINDOW_REVISION="82ef47d599563ffce82fc342236b5036dfabfbcb"
+# 7defb802 is 82ef47d5 plus fork #352's skiko mirror init fix (Central repositories tracked by identity,
+# not by name), pinned as the PR's own commit so the pin stays on the 1.11.1 base.
+WINDOW_REVISION="7defb802a6d6b63b4df13bc56f76df21c6b4c56a"
 # The commit the Windows build takes. It was its own pin while the Windows Compose lived on a
 # branch apart from the Compose pin; the fork's `extended` now holds mingwX64 for every Compose UI
 # module, the skiko build for mingwX64 (extended/skiko/build-skiko-mingw.sh, which also compiles
@@ -156,7 +158,7 @@ WINDOW_REVISION="82ef47d599563ffce82fc342236b5036dfabfbcb"
 # pin's commit, as the window pin is: the merge of fork #314, after the v1.11.1-ext.6 tag.
 # The name stays so the Windows pin can move apart again. compose-fork-mingw.changes lists
 # what this commit must hold, and scripts/tests/compose-fork.test.sh checks both pins.
-MINGW_REVISION="82ef47d599563ffce82fc342236b5036dfabfbcb"
+MINGW_REVISION="7defb802a6d6b63b4df13bc56f76df21c6b4c56a"
 # What the pinned commit publishes as: its gradle.properties gives every library line a version
 # of the form <upstream version>-ext.<N>. The renderer modules ask for these by name, and
 # scripts/tests/fork-versions.test.sh checks that they do; this script checks the pinned

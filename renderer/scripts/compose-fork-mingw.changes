@@ -22,7 +22,7 @@ d6e6121ba32898944ed7ae8221dd106e55205588 .github/workflows/ci.yml
 3b33b17adf7b0e17824c26ec36bd84d321894021 .github/workflows/compose-publish-dry-run.yml
 fa459748e73ebed5a8b22b56626951aa488a1a2b .github/workflows/compose-tests.yml
 ed3e3ef9f067d9cc8cb8ae755fdede0b7bbceeae .github/workflows/design-systems.yml
-c1b5d41adc07cfee51f692dd70b15ecb06b38862 .github/workflows/extended-coordinates.yml
+79718b7d3d9e802ee6b242f4e9d2dda2cf16943b .github/workflows/extended-coordinates.yml
 58c7a8a15d5283aacae8b079f72627f1fb9dd419 .github/workflows/extended-desktop-test.yml
 cf03e29751ed2f4bf73d5aaec5f494e81b121075 .github/workflows/extended-foundation-macos.yml
 cfc4c6ee4e435d4d1950745e8e98e4cb025f9631 .github/workflows/extended-foundation-text.yml
@@ -272,6 +272,7 @@ cdbcb36f2d545fb74e74abf64fd6eb4e927f7f68 extended/compose/tests/buildsrc-tests.s
 8244ec7b7adf981d80931a8d73f49da449092d17 extended/compose/tests/macos_runners_test.py
 79f63a72efb8251a130b2b06185c1836a5aca1d7 extended/compose/tests/maven-mirror.test.sh
 5a04acb9e882cd3800d72b343537ebb29b350d60 extended/compose/tests/retry-network.test.sh
+85e834780c8e2c02253af85ea8807e08a379d0fb extended/compose/tests/skiko-mirror-init.test.sh
 0ad72804ddcd4753bfb4940585d4b5199ceee43a extended/compose/tests/web-compile-retry.test.sh
 c6a8386c8163f2346f936fb07f115b908aec005d extended/design-systems/.gitignore
 988c06d8a14602f1ca611742dcb8ceab3c5e5244 extended/design-systems/README.md
@@ -368,7 +369,7 @@ e8aa9ec2ce7aa7da0531fb4ba4e0e731fb27e5d8 extended/skiko/build-skiko-mingw.sh
 e60a2512c0693ee0f7caa1ecc0a0dead4958174a extended/skiko/build-skiko-static-jvm.sh
 710305a7ac975ebde413737dd6e444fa047b9982 extended/skiko/embedded_icu.cpp
 4067ea3ab3d5afafcd76fa89a365194900504d22 extended/skiko/extend-skiko-root.py
-aa16fe379a1cd95d8f731674648d1ff02d6e6589 extended/skiko/maven-mirror.init.gradle
+cb20da651f5ea09fe246184b9302362fd3401867 extended/skiko/maven-mirror.init.gradle
 da74c6c415db4cfe8522b94a82ee926b591fcab8 extended/skiko/repoint-desktop-skiko.py
 5483793e9cff9025064d1bc643d59bf7a3db47de extended/skiko/republish-skiko-awt.py
 63f10a62e07a4447b3727db7d994b7b142963224 extended/skiko/republish-skiko-mingw.py
