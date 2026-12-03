@@ -889,6 +889,10 @@ object ScrollWire {
             EventPayloadType::Density => output.push_str(", val scale: kotlin.Float"),
             EventPayloadType::AssetWanted => output.push_str(", val assetId: Int"),
             EventPayloadType::Back => output.push_str(", val source: BackSource"),
+            // Physical pixels, pixels a second in the fling phases, with Compose's sign.
+            EventPayloadType::NestedScroll => output.push_str(
+                ", val phase: NestedScrollPhase, val source: NestedScrollSource, val pointerType: NestedScrollPointer, val availableX: kotlin.Float, val availableY: kotlin.Float, val consumedX: kotlin.Float, val consumedY: kotlin.Float",
+            ),
             EventPayloadType::Pointer => output.push_str(
                 ", val kind: PointerKind, val pointerId: Int, val pointerType: PointerType, val x: kotlin.Float, val y: kotlin.Float, val buttons: Int, val button: Int, val modifiers: Int, val clickCount: Int, val deltaX: kotlin.Float, val deltaY: kotlin.Float, val deltaMode: WheelDeltaMode, val timestampNanos: Long",
             ),
@@ -1830,6 +1834,7 @@ object Protocol {
             | EventPayloadType::Density
             | EventPayloadType::AssetWanted
             | EventPayloadType::Back
+            | EventPayloadType::NestedScroll
             | EventPayloadType::Pointer
             | EventPayloadType::CodeSelection
             | EventPayloadType::CodeVisibleRange
@@ -1885,6 +1890,8 @@ object Protocol {
             EventPayloadType::AssetWanted => 20,
             // The source word.
             EventPayloadType::Back => 20,
+            // Three words and four floats.
+            EventPayloadType::NestedScroll => 44,
             EventPayloadType::Pointer => 72,
             EventPayloadType::CodeSelection => 36,
             EventPayloadType::CodeVisibleRange => 28,
@@ -2143,6 +2150,21 @@ object Protocol {
                     event.name
                 )
                 .unwrap();
+            }
+            EventPayloadType::NestedScroll => {
+                writeln!(output, "                is HostEvent.{} -> {{", event.name).unwrap();
+                output
+                    .push_str("                    out.putInt(nestedScrollPhaseTag(event.phase))\n");
+                output.push_str(
+                    "                    out.putInt(nestedScrollSourceTag(event.source))\n",
+                );
+                output.push_str(
+                    "                    out.putInt(nestedScrollPointerTag(event.pointerType))\n",
+                );
+                for field in ["availableX", "availableY", "consumedX", "consumedY"] {
+                    writeln!(output, "                    out.putFloat(event.{field})").unwrap();
+                }
+                output.push_str("                }\n");
             }
             EventPayloadType::Pointer | EventPayloadType::CodePointer => {
                 writeln!(output, "                is HostEvent.{} -> {{", event.name).unwrap();
@@ -2637,6 +2659,21 @@ object Protocol {
             "wheelDeltaModeTag",
             "WheelDeltaMode",
             crate::schema::WHEEL_DELTA_MODE_SCHEMA,
+        ),
+        (
+            "nestedScrollPhaseTag",
+            "NestedScrollPhase",
+            crate::schema::NESTED_SCROLL_PHASE_SCHEMA,
+        ),
+        (
+            "nestedScrollSourceTag",
+            "NestedScrollSource",
+            crate::schema::NESTED_SCROLL_SOURCE_SCHEMA,
+        ),
+        (
+            "nestedScrollPointerTag",
+            "NestedScrollPointer",
+            crate::schema::NESTED_SCROLL_POINTER_SCHEMA,
         ),
     ] {
         writeln!(
@@ -4740,6 +4777,18 @@ pub fn generate_mutation_vector() -> Result<Vec<u8>, ProtocolError> {
                 tint: Paint::Literal(Color::argb(0x66ff_ffff)),
             },
         },
+        // The root box hears the nested scrolls inside it: before and after the child
+        // scrolls, and when the gesture settles (1 | 2 | 16).
+        Mutation::SetProp {
+            node_id: 1,
+            property: PropertyKind::OnNestedScroll,
+            value: PropertyValue::Integer(116),
+        },
+        Mutation::SetProp {
+            node_id: 1,
+            property: PropertyKind::NestedScrollKinds,
+            value: PropertyValue::Integer(19),
+        },
     ];
     let mut encoder = BatchEncoder::default();
     for mutation in &mutations {
@@ -5287,6 +5336,22 @@ pub fn generate_event_vector() -> Result<Vec<u8>, ProtocolError> {
                 source: crate::schema::BackSource::EdgeSwipe,
             },
         },
+        // A pull past the top of a scroll column: what is left after the column took 12.5
+        // pixels of a finger's drag, to the root box's nested scroll handler. Every field
+        // is a different value, so a field read from the wrong word cannot pass.
+        HostEvent {
+            node_id: 1,
+            handler_id: 116,
+            payload: EventPayload::NestedScroll {
+                phase: crate::schema::NestedScrollPhase::PostScroll,
+                source: crate::schema::NestedScrollSource::Drag,
+                pointer_type: crate::schema::NestedScrollPointer::Touch,
+                available_x: -1.25,
+                available_y: 37.5,
+                consumed_x: 0.5,
+                consumed_y: 12.5,
+            },
+        },
     ];
     let mut output = Vec::new();
     let mut encoded = Vec::new();
@@ -5306,7 +5371,7 @@ pub fn generate_vector_description() -> String {
   "mutations": {{
     "file": "mutations.bin",
     "description": "One batch covering every record, property value, modifier layout, drawing command, asset, message, notification command, palette entry, text run, split pane property, the HTML and CSS drawing elements, the animations the Renderer plays and code editor record",
-    "recordCount": 165,
+    "recordCount": 167,
     "palette": [
       {{ "role": "Primary", "scheme": "Light", "argb": "ffe8590c" }},
       {{ "role": "Primary", "scheme": "Dark", "argb": "ffff8a4c" }},
@@ -5341,7 +5406,7 @@ pub fn generate_vector_description() -> String {
   }},
   "events": {{
     "file": "events.bin",
-    "description": "Fifty-six independently decodable event records concatenated in schema order",
+    "description": "Fifty-seven independently decodable event records concatenated in schema order",
     "records": [
       {{ "type": "Clicked", "offset": 0, "length": 16, "nodeId": 7, "handlerId": 11 }},
       {{ "type": "TextChanged", "offset": 16, "length": 30, "nodeId": 8, "handlerId": 12, "text": "한글" }},
@@ -5398,7 +5463,8 @@ pub fn generate_vector_description() -> String {
       {{ "type": "TextFormatAtSelection", "offset": 1835, "length": 36, "nodeId": 26, "handlerId": 34, "bold": "All", "italic": "Mixed", "underline": "None", "strikethrough": "All", "colorMixed": false, "color": "ffcc3300", "role": "Heading", "list": "Numbered", "indent": 2, "quote": "Mixed" }},
       {{ "type": "RichTextChanged", "offset": 1871, "length": 171, "nodeId": 26, "handlerId": 35, "text": "제목\n굵게 보통\n항목", "characters": [[7, 6, "bold"], [14, 6, "italic", "ffcc3300"], [21, 6, "underline strikethrough"]], "paragraphs": [[0, "Title", "None", 0, false], [21, "Subheading", "Numbered", 2, true]] }},
       {{ "type": "AssetWanted", "offset": 2042, "length": 20, "nodeId": 0, "handlerId": 0, "assetId": 42 }},
-      {{ "type": "BackRequested", "offset": 2062, "length": 20, "nodeId": 1, "handlerId": 302, "source": "EdgeSwipe" }}
+      {{ "type": "BackRequested", "offset": 2062, "length": 20, "nodeId": 1, "handlerId": 302, "source": "EdgeSwipe" }},
+      {{ "type": "NestedScroll", "offset": 2082, "length": 44, "nodeId": 1, "handlerId": 116, "phase": "PostScroll", "source": "Drag", "pointerType": "Touch", "availableX": -1.25, "availableY": 37.5, "consumedX": 0.5, "consumedY": 12.5 }}
     ]
   }}
 }}
