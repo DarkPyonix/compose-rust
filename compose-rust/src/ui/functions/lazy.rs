@@ -14,8 +14,8 @@
 //! list and says what its items are, so it is given by name and not as a trailing block.
 
 use super::{set, set_some};
-use crate::{MotionFinished, NestedScroll, NestedScrollKinds};
 use crate::ui::{LazyListScope, LazyListState, Modifier};
+use crate::{MotionFinished, NestedScroll, NestedScrollKinds};
 use compose_rust_macros::Composable;
 
 /// A vertical list that composes only the items on screen. Compose's `LazyColumn`.

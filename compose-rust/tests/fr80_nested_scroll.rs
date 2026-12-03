@@ -263,7 +263,10 @@ fn dispatch(host: &mut ComposeHost, tree: &mut Tree, event: &HostEvent<'_>) -> (
 /// the high 32.
 fn answer(result: i64) -> (f32, f32) {
     let bits = result as u64;
-    (f32::from_bits(bits as u32), f32::from_bits((bits >> 32) as u32))
+    (
+        f32::from_bits(bits as u32),
+        f32::from_bits((bits >> 32) as u32),
+    )
 }
 
 /// A scroll step from a finger on a touch screen, as the Renderer sends it.
@@ -312,7 +315,13 @@ fn fr80_nested_scroll_answer_is_two_f32_in_the_result() {
     let (_, result) = dispatch(
         &mut host,
         &mut tree,
-        &step(taker, taker_handler, NestedScrollPhase::PreScroll, 40.0, 0.0),
+        &step(
+            taker,
+            taker_handler,
+            NestedScrollPhase::PreScroll,
+            40.0,
+            0.0,
+        ),
     );
     assert_eq!(result as u64 & 0xffff_ffff, u64::from(3.5_f32.to_bits()));
     assert_eq!((result as u64) >> 32, u64::from((-12.0_f32).to_bits()));

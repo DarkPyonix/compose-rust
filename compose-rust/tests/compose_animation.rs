@@ -305,9 +305,9 @@ fn Appearing(shown: MutableState<bool>, ticks: MutableState<u32>) {
     let _ = ticks.get();
     let target = if shown.get() { 1.0 } else { 0.5 };
     Box!(
-        modifier = Modifier.size(40.0, 40.0).animated_alpha(
-            animate_float_as_state(target, AnimationSpec::STANDARD).initial(0.0)
-        ),
+        modifier = Modifier
+            .size(40.0, 40.0)
+            .animated_alpha(animate_float_as_state(target, AnimationSpec::STANDARD).initial(0.0)),
         {}
     );
 }
@@ -379,7 +379,10 @@ fn fr41_initial_value_applies_only_when_the_node_is_created() {
         .to_vec();
     tree.apply(&batch);
     let again = owned(&batch);
-    assert!(again.is_empty(), "composed again, nothing goes out: {again:?}");
+    assert!(
+        again.is_empty(),
+        "composed again, nothing goes out: {again:?}"
+    );
 
     shown.set(false);
     let batch = host

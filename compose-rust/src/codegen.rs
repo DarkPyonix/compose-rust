@@ -2153,8 +2153,9 @@ object Protocol {
             }
             EventPayloadType::NestedScroll => {
                 writeln!(output, "                is HostEvent.{} -> {{", event.name).unwrap();
-                output
-                    .push_str("                    out.putInt(nestedScrollPhaseTag(event.phase))\n");
+                output.push_str(
+                    "                    out.putInt(nestedScrollPhaseTag(event.phase))\n",
+                );
                 output.push_str(
                     "                    out.putInt(nestedScrollSourceTag(event.source))\n",
                 );

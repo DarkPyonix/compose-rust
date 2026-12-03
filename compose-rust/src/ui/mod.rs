@@ -1750,7 +1750,11 @@ pub(crate) fn push_modifiers(modifier: &Modifier, mods: Mods, out: &mut Attrs) {
         modifier.animated_alpha.map_or(OwnedAttr::None, |value| {
             OwnedAttr::Bytes(crate::animation::animated_bytes(
                 &[value.target.to_bits()],
-                value.initial.map(f32::to_bits).as_ref().map(std::slice::from_ref),
+                value
+                    .initial
+                    .map(f32::to_bits)
+                    .as_ref()
+                    .map(std::slice::from_ref),
                 &value.spec,
             ))
         }),

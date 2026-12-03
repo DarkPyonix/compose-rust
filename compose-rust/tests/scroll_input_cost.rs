@@ -98,7 +98,9 @@ fn measure(what: &str, host: &mut ComposeHost, per_frame: &[Vec<u8>]) {
             calls.push(spent);
             sum += spent;
         }
-        let batch = host.render_frame(frame * FRAME_NANOS).expect("the frame encodes");
+        let batch = host
+            .render_frame(frame * FRAME_NANOS)
+            .expect("the frame encodes");
         std::hint::black_box(batch.len());
         sum
     };
@@ -123,7 +125,10 @@ fn measure(what: &str, host: &mut ComposeHost, per_frame: &[Vec<u8>]) {
     let p99 = calls[(calls.len() * 99) / 100];
     let worst = sums.iter().copied().max().unwrap_or_default();
     let total: Duration = sums.iter().sum();
-    println!("{what}: {} calls a frame, one call p50 {p50:?} p99 {p99:?}", per_frame.len());
+    println!(
+        "{what}: {} calls a frame, one call p50 {p50:?} p99 {p99:?}",
+        per_frame.len()
+    );
     println!(
         "{what}: a frame's calls {:?} on average, {worst:?} at worst, budget {:?}",
         total / FRAMES as u32,
@@ -212,8 +217,18 @@ fn fr80_nfr9_nested_scroll_calls_per_frame_are_bounded() {
         // one before it left.
         per_frame.push(step(outer, NestedScrollPhase::PreScroll, dy, 0.0));
         per_frame.push(step(inner, NestedScrollPhase::PreScroll, dy, 0.0));
-        per_frame.push(step(inner, NestedScrollPhase::PostScroll, dy * 0.25, dy * 0.75));
-        per_frame.push(step(outer, NestedScrollPhase::PostScroll, dy * 0.25, dy * 0.75));
+        per_frame.push(step(
+            inner,
+            NestedScrollPhase::PostScroll,
+            dy * 0.25,
+            dy * 0.75,
+        ));
+        per_frame.push(step(
+            outer,
+            NestedScrollPhase::PostScroll,
+            dy * 0.25,
+            dy * 0.75,
+        ));
     }
     assert_eq!(per_frame.len(), INPUTS_PER_FRAME * 2 * 2);
     measure("nested scroll", &mut host, &per_frame);

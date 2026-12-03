@@ -2119,17 +2119,8 @@ pub fn encode_event(event: &HostEvent<'_>, output: &mut Vec<u8>) -> Result<(), P
         consumed_y,
     } = event.payload
     {
-        put_event_header(
-            output,
-            EVENT_NESTED_SCROLL,
-            NESTED_SCROLL_LEN as u16,
-            event,
-        );
-        for word in [
-            u16::from(phase),
-            u16::from(source),
-            u16::from(pointer_type),
-        ] {
+        put_event_header(output, EVENT_NESTED_SCROLL, NESTED_SCROLL_LEN as u16, event);
+        for word in [u16::from(phase), u16::from(source), u16::from(pointer_type)] {
             output.extend_from_slice(&u32::from(word).to_le_bytes());
         }
         for value in [available_x, available_y, consumed_x, consumed_y] {

@@ -1324,9 +1324,9 @@ fn animated_keyframe(name: &str, words: &[u32]) -> Option<crate::schema::Keyfram
         }
         ("animated_offset", [x, y]) => {
             let (x, y) = (f32::from_bits(*x), f32::from_bits(*y));
-            KeyframeValue::Transform(std::borrow::Cow::Owned(vec![
-                TransformFunction::translate(x, y),
-            ]))
+            KeyframeValue::Transform(std::borrow::Cow::Owned(vec![TransformFunction::translate(
+                x, y,
+            )]))
         }
         _ => return None,
     })
@@ -1419,14 +1419,24 @@ mod tests {
 
     #[test]
     fn fr80_writer_maps_on_nested_scroll() {
-        assert_eq!(event_property("nestedscroll"), Some(PropertyKind::OnNestedScroll));
-        assert_eq!(event_property("onnestedscroll"), Some(PropertyKind::OnNestedScroll));
+        assert_eq!(
+            event_property("nestedscroll"),
+            Some(PropertyKind::OnNestedScroll)
+        );
+        assert_eq!(
+            event_property("onnestedscroll"),
+            Some(PropertyKind::OnNestedScroll)
+        );
         let mut writer = NodeWriter::new();
         let column = writer.allocate_node(WidgetKind::ScrollColumn);
         writer.place_after(PLACEHOLDER_NODE, column, None);
         writer.set_listener(column, "onnestedscroll", 116);
         writer.set_attribute(column, "nested_scroll_kinds", &AttrValue::Int(19));
-        let bytes = writer.batch_mut().finish().expect("the batch is valid").to_vec();
+        let bytes = writer
+            .batch_mut()
+            .finish()
+            .expect("the batch is valid")
+            .to_vec();
         let mutations = crate::protocol::decode_batch(&bytes).expect("the batch decodes");
         assert!(mutations.contains(&Mutation::SetProp {
             node_id: column,
