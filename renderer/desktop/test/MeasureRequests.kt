@@ -1,9 +1,11 @@
 package dev.darkpyonix.composerust.test
 
+import androidx.compose.ui.text.TextLayoutResult
 import dev.darkpyonix.composerust.protocol.FontRef
 import dev.darkpyonix.composerust.protocol.MeasureRecords
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.test.assertEquals
 
 /**
  * Measure requests written the way the Host writes them, for tests that stand in for it.
@@ -290,3 +292,23 @@ internal fun spanRecord(start: Int, length: Int, role: Int = 0, flags: Int = 0):
         .putLong(0)
         .putLong(0)
         .array()
+
+/** The measured answer is the drawn layout, field by field and bit for bit. */
+internal fun assertSameAsDrawn(measured: MeasuredResult, drawn: TextLayoutResult, density: Float, case: String) {
+    assertEquals(MeasureRecords.STATUS_OK, measured.status, "$case: status")
+    // The answer is the width before Compose rounds it up to whole pixels; the drawn box is
+    // that width rounded up.
+    val bound = drawn.layoutInput.constraints.let { if (it.hasBoundedWidth) it.maxWidth.toFloat() else Float.POSITIVE_INFINITY }
+    assertEquals(minOf(drawn.multiParagraph.intrinsics.maxIntrinsicWidth, bound) / density, measured.width, "$case: width")
+    assertEquals(drawn.size.width, kotlin.math.ceil(measured.width * density - 1e-3f).toInt(), "$case: drawn width rounded up")
+    assertEquals(drawn.size.height / density, measured.height, "$case: height")
+    assertEquals(drawn.firstBaseline / density, measured.firstBaseline, "$case: first baseline")
+    assertEquals(drawn.lineCount, measured.lineCount, "$case: line count")
+    val last = drawn.lineCount - 1
+    assertEquals(
+        (drawn.getLineRight(last) - drawn.getLineLeft(last)) / density,
+        measured.lastLineWidth,
+        "$case: last line width",
+    )
+    assertEquals(drawn.multiParagraph.didExceedMaxLines, measured.truncated, "$case: truncated")
+}
