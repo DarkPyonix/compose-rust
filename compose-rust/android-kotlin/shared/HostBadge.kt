@@ -22,7 +22,6 @@ import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.SemanticsModifierNode
 import androidx.compose.ui.node.invalidateSemantics
 import androidx.compose.ui.platform.InspectorInfo
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -44,6 +43,7 @@ import dev.darkpyonix.composerust.runtime.EventDispatcher
 import dev.darkpyonix.composerust.ui.node.Node
 import dev.darkpyonix.composerust.ui.node.NodeTable
 import dev.darkpyonix.composerust.ui.node.RenderNode
+import dev.darkpyonix.composerust.ui.node.hostTestTag
 import dev.darkpyonix.composerust.ui.node.nodeTestTag
 import dev.darkpyonix.composerust.ui.paintProp
 
@@ -271,7 +271,7 @@ private fun BadgeMark(
         spoken = if (standalone) content.description() else null,
         style = style,
         theme = theme,
-        modifier = modifier.testTag(badgeMarkTestTag(node.id)),
+        modifier = modifier.hostTestTag(badgeMarkTestTag(node.id)),
     )
 }
 

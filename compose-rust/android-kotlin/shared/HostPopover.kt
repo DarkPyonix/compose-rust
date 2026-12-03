@@ -16,7 +16,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.popup
 import androidx.compose.ui.semantics.semantics
@@ -46,6 +45,7 @@ import dev.darkpyonix.composerust.ui.declaredSemanticsRole
 import dev.darkpyonix.composerust.ui.node.Node
 import dev.darkpyonix.composerust.ui.node.NodeTable
 import dev.darkpyonix.composerust.ui.node.RenderNode
+import dev.darkpyonix.composerust.ui.node.hostTestTag
 import dev.darkpyonix.composerust.ui.node.nodeTestTag
 import dev.darkpyonix.composerust.ui.paintProp
 import dev.darkpyonix.composerust.ui.role
@@ -273,7 +273,7 @@ internal fun HostPopover(
     Box(
         parentModifier
             .focusRequester(anchorRequester)
-            .testTag(popoverAnchorTestTag(node.id)),
+            .hostTestTag(popoverAnchorTestTag(node.id)),
         // A weight or a width the parent gave reaches the anchor, so the box the content
         // is placed by is the anchor and not a larger box with the anchor in its corner.
         propagateMinConstraints = true,
@@ -317,7 +317,7 @@ private fun PopoverScrim(node: Node, theme: ResolvedTheme) {
                 // A scrim that dims the window dims a platform view too: it is covered.
                 .nativeViewOverlay(coversWindow = color.alpha > 0f)
                 .background(color)
-                .testTag(popoverScrimTestTag(node.id)),
+                .hostTestTag(popoverScrimTestTag(node.id)),
         )
     }
 }
