@@ -127,7 +127,7 @@ internal fun List<ProtocolModifier>.toComposeModifier(
     nodeId: Int,
     dispatcher: EventDispatcher,
     theme: ResolvedTheme,
-    animated: (() -> dev.darkpyonix.composerust.ui.node.AnimatedNode)? = null,
+    animated: (() -> dev.darkpyonix.composerust.ui.node.AnimatedNode?)? = null,
     containerClickHandler: Long? = null,
     containerEnabled: Boolean = true,
     containerShape: Shape? = null,
