@@ -453,8 +453,8 @@ private fun platformMember(family: FontFamily): FontChain.Member {
 
 /**
  * CSS's `ui-serif`, `ui-sans-serif`, `ui-monospace` and `ui-rounded`: the faces this
- * platform writes its own interface in, in each of those styles. Null for any other name,
- * and for a `ui-` name this platform has no face for, which a font list passes over as a
+ * platform writes its own interface in, in each of those styles, and the two older names
+ * for `system-ui` below. Null for any other name, and for a `ui-` name this platform has no face for, which a font list passes over as a
  * browser does.
  *
  * They arrive as installed family names, because that is what a CSS list leaves them as,
@@ -463,9 +463,17 @@ private fun platformMember(family: FontFamily): FontChain.Member {
  * as any installed family answers only where it really exists, so elsewhere the name falls
  * to the platform's own generic face of the same kind. There is no rounded interface face
  * outside Apple's platforms, so `ui-rounded` is not found there and the list moves on.
+ *
+ * `-apple-system` and `BlinkMacSystemFont` are read the same way, as `system-ui`. They are
+ * the names pages wrote for the system face before `system-ui` existed, and Safari and
+ * Chromium still read them as it. No machine has a family by either name, so asked for as
+ * installed families they were passed over, and a list such as `-apple-system,
+ * BlinkMacSystemFont, sans-serif` fell to `sans-serif`: the same letters, but set without
+ * the tracking the interface face is set with. Matched without regard to case, as CSS
+ * matches family names.
  */
 internal fun cssUiFontFamily(name: String): FontFamily? = when (name.lowercase()) {
-    "ui-sans-serif" -> platformUiFamily
+    "ui-sans-serif", "-apple-system", "blinkmacsystemfont" -> platformUiFamily
     "ui-serif" -> systemFontFamily(".AppleSystemUIFontSerif") ?: FontFamily.Serif
     "ui-monospace" -> systemFontFamily(".AppleSystemUIFontMonospaced") ?: FontFamily.Monospace
     "ui-rounded" -> systemFontFamily(".AppleSystemUIFontRounded")
