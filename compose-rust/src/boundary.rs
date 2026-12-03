@@ -1264,7 +1264,7 @@ impl Host {
         // whole batch before drawing any of it, but because a batch read by a person
         // debugging one reads in the order the screen was built.
         crate::asset::drain(|pending| {
-            batch.register_asset(pending.asset_id, pending.kind, pending.bytes);
+            batch.register_asset(pending.asset_id, pending.kind, &pending.bytes);
         });
         crate::asset::drain_releases(|asset_id| batch.release_asset(asset_id));
         crate::message::drain(|message| {

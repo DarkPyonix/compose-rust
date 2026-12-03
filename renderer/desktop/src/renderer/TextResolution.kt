@@ -430,6 +430,39 @@ internal fun resolveFontChain(
 }
 
 /**
+ * What each registered font [refs] names is now: the asset under each `Asset` and
+ * `LazyAsset` id, or null where there is none.
+ *
+ * For a widget that keeps the chain it resolved from its font list ([resolveFontList]).
+ * Read in composition, so the widget is composed again when one of those ids is registered,
+ * released, or registered again with other bytes, and it keys what it keeps on this. Not on
+ * how many assets there are: releasing one and registering another in one batch leaves the
+ * count as it was and the list naming a font that is gone.
+ */
+internal fun fontListAssets(refs: List<FontRef>, assets: AssetCache): List<Asset?> = refs.mapNotNull { ref ->
+    when (ref) {
+        is FontRef.Asset -> ref.assetId
+        is FontRef.LazyAsset -> ref.assetId
+        is FontRef.System, is FontRef.Generic -> null
+    }
+}.map(assets::asset)
+
+/** A font list resolved for a widget, and the first thing wrong with it, for the widget to report. */
+internal class ResolvedFontList(val chain: FontChain, val problem: String?)
+
+/**
+ * [resolveFontChain] for a widget that keeps the result: the chain, and what was wrong with
+ * the list, which the widget reports as a `Text` reports its own. A text field and a code
+ * editor resolve their lists here, so a font that is not there is said the same way
+ * whichever widget named it.
+ */
+internal fun resolveFontList(refs: List<FontRef>, assets: AssetCache): ResolvedFontList {
+    val problems = mutableListOf<String>()
+    val chain = resolveFontChain(refs, assets, problems)
+    return ResolvedFontList(chain, problems.firstOrNull())
+}
+
+/**
  * The chain member for an installed or a generic [family].
  *
  * On platforms with system fonts ([platformDefaultChain] is null), the family's letters are

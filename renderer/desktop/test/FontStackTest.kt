@@ -268,6 +268,44 @@ class FontStackTest {
         )
     }
 
+    /**
+     * An upright and an italic file of one family, in a stack: italic text is set in the
+     * italic file, which here is wider, rather than in the upright one slanted by Compose.
+     */
+    @Test
+    fun fr48_slant_comes_from_the_font_file() = runComposeUiTest {
+        val upright = TinyIconFont.build(family = "Tiny Slant", advance = 1000)
+        val italic = TinyIconFont.build(family = "Tiny Slant", advance = 1600, italic = true)
+        val noRole = PropertyKind.TypeRole to PropertyValue.Integer(TYPE_ROLE_NONE.toLong())
+        val fonts = PropertyValue.Bytes(fontBlob(listOf(FontRef.Asset(STACK))))
+        val size = 20f
+        val batch = listOf(
+            register(LATIN, upright),
+            register(HANGUL, italic),
+            register(STACK, stack(listOf(LATIN, HANGUL))),
+            Mutation.Create(COLUMN, WidgetKind.Column),
+            Mutation.Create(NODE, WidgetKind.Text),
+            Mutation.SetProp(NODE, PropertyKind.Text, PropertyValue.Text("A")),
+            Mutation.SetProp(NODE, noRole.first, noRole.second),
+            Mutation.SetProp(NODE, PropertyKind.FontSize, PropertyValue.Float(size)),
+            Mutation.SetProp(NODE, PropertyKind.Font, fonts),
+            Mutation.Create(SECOND, WidgetKind.Text),
+            Mutation.SetProp(SECOND, PropertyKind.Text, PropertyValue.Text("A")),
+            Mutation.SetProp(SECOND, noRole.first, noRole.second),
+            Mutation.SetProp(SECOND, PropertyKind.FontSize, PropertyValue.Float(size)),
+            Mutation.SetProp(SECOND, PropertyKind.Font, fonts),
+            // Italic through a run over the whole text, the way a Host writes `<em>`.
+            Mutation.SetProp(SECOND, PropertyKind.Spans, PropertyValue.Bytes(spanRecord(0, 1, flags = SPAN_ITALIC))),
+            Mutation.Insert(COLUMN, NODE, 0),
+            Mutation.Insert(COLUMN, SECOND, 1),
+        )
+        startHost(FakeHostConnection(batch), Density(1f))
+        val uprightWidth = drawnLayout(NODE).let { it.getLineRight(0) - it.getLineLeft(0) }
+        val italicWidth = drawnLayout(SECOND).let { it.getLineRight(0) - it.getLineLeft(0) }
+        assertTrue(abs(uprightWidth - 1.0f * size) <= 0.51f, "upright text is set in the upright file, drew $uprightWidth")
+        assertTrue(abs(italicWidth - 1.6f * size) <= 0.51f, "italic text is set in the italic file, drew $italicWidth")
+    }
+
     @Test
     fun fr48_missing_glyph_falls_to_next_font() = runComposeUiTest {
         val fonts = listOf(FontRef.Asset(LATIN), FontRef.Asset(HANGUL), FontRef.Generic(GenericFamily.SansSerif))
@@ -483,5 +521,6 @@ class FontStackTest {
         const val HANGUL = 42
         const val STACK = 43
         const val SECOND_FACE = 44
+        const val SPAN_ITALIC = 2
     }
 }
