@@ -383,6 +383,12 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
         val snapshot = transaction.snapshot
         if (snapshot == null) {
             drain(transaction)
+            // Applying a snapshot also told Compose about whatever had been written to the
+            // global state since the last time anyone did, so a state written outside a
+            // snapshot reached the UI with the next batch. A batch that opens none does the
+            // same here, so nothing waits for some other caller to say it. It builds nothing
+            // when no write is pending, which is every call in steady state.
+            Snapshot.sendApplyNotifications()
             return
         }
         snapshot.enter { drain(transaction) }

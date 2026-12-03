@@ -1,13 +1,23 @@
 package dev.darkpyonix.composerust.test
 
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.runComposeUiTest
 import dev.darkpyonix.composerust.protocol.HostEvent
 import dev.darkpyonix.composerust.protocol.Mutation
 import dev.darkpyonix.composerust.protocol.PropertyKind
 import dev.darkpyonix.composerust.protocol.PropertyValue
 import dev.darkpyonix.composerust.protocol.WidgetKind
+import dev.darkpyonix.composerust.runtime.ComposeRustContent
 import dev.darkpyonix.composerust.runtime.ComposeRustHost
 import dev.darkpyonix.composerust.runtime.HostConnection
+import dev.darkpyonix.composerust.runtime.rememberComposeRustHost
 import java.lang.management.ManagementFactory
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -31,12 +41,16 @@ private class QuietHost(private val withEditor: Boolean = false) : HostConnectio
     var result = 0L
     private var next = 0
 
+    /** Run inside every dispatch, before the answer; null for a Host that does nothing there. */
+    var during: (() -> Unit)? = null
+
     override fun init(onMutation: (Mutation) -> Unit) {
         onMutation(Mutation.Create(NODE, WidgetKind.Box))
         if (withEditor) onMutation(Mutation.Create(EDITOR, WidgetKind.CodeEditor))
     }
 
     override fun dispatchEvent(event: HostEvent, onMutation: (Mutation) -> Unit): Long {
+        during?.invoke()
         if (answers.isNotEmpty()) {
             onMutation(answers[next])
             next = (next + 1) % answers.size
@@ -247,7 +261,78 @@ class DispatchCostTest {
         assertEquals(emptyList(), reported, "a batch with no error reports none")
     }
 
+    /**
+     * A state the composition reads, written outside any snapshot and then followed by an
+     * event the Host answers with no mutation, shows on screen by the next frame, whether it
+     * was written before the call ([writeInside] false) or during it.
+     *
+     * Every batch used to apply a snapshot, and applying one also tells Compose about what
+     * was written to the global state since. A batch with no mutation no longer opens one, so
+     * this is what shows that nothing it used to deliver now waits.
+     */
+    @OptIn(ExperimentalTestApi::class)
+    private fun globalWriteReachesTheNextFrame(writeInside: Boolean) = runComposeUiTest {
+        mainClock.autoAdvance = false
+        val label = mutableStateOf("before")
+        val connection = QuietHost()
+        var host: ComposeRustHost? = null
+        setContent {
+            val remembered = rememberComposeRustHost(connection)
+            host = remembered
+            ComposeRustContent(remembered)
+            BasicText(label.value, Modifier.testTag(LABEL))
+        }
+        mainClock.advanceTimeByFrame()
+        onNodeWithTag(LABEL).assertTextEquals("before")
+
+        runOnUiThread {
+            assertTrue(!Snapshot.isInSnapshot, "the write is outside any snapshot")
+            if (writeInside) {
+                connection.during = { label.value = "written" }
+            } else {
+                label.value = "written"
+            }
+            assertEquals(0L, host!!.dispatchForResult(event), "the Host answered with nothing")
+            connection.during = null
+        }
+        mainClock.advanceTimeByFrame()
+        onNodeWithTag(LABEL).assertTextEquals("written")
+    }
+
+    @Test
+    fun nfr9_a_global_state_write_without_a_mutation_reaches_the_ui_by_the_next_frame() {
+        globalWriteReachesTheNextFrame(writeInside = false)
+    }
+
+    @Test
+    fun nfr9_a_global_state_write_inside_a_dispatch_without_a_mutation_reaches_the_ui_by_the_next_frame() {
+        globalWriteReachesTheNextFrame(writeInside = true)
+    }
+
+    /**
+     * What tells Compose about pending global writes when a batch opens no snapshot costs
+     * nothing when none is pending, and delivers the one that is.
+     */
+    @Test
+    fun nfr9_a_dispatch_with_a_pending_global_write_delivers_it_and_allocates_nothing_without_one() {
+        val host = started(QuietHost())
+        val state = mutableStateOf(0)
+        // Read inside the callback: the set Compose hands an observer is only valid there.
+        var announced = false
+        val handle = Snapshot.registerApplyObserver { changed, _ -> if (state in changed) announced = true }
+        try {
+            state.value = 1
+            host.dispatchForResult(event)
+            assertTrue(announced, "the write was announced by the time the dispatch returned")
+        } finally {
+            handle.dispose()
+        }
+        val bytes = bytesPerCall { host.dispatchForResult(event) }
+        assertEquals(0L, bytes, "with no write pending, a dispatch cost $bytes bytes per call")
+    }
+
     private companion object {
+        const val LABEL = "label"
         const val WARMUP = 20_000
         const val MEASURED = 20_000
         const val FRAME_NANOS = 16_666_667L
