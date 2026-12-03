@@ -31,10 +31,12 @@ dependencies:
 
 # The renderer's Android tests run on the JVM under Robolectric, with real touch input through
 # Compose's test injector, so they need no device. The manifest artifact declares the
-# activity the Compose test rule starts.
+# activity the Compose test rule starts. Both are named by their coordinates: Amper offers
+# `$compose.*` catalogue entries to test dependencies only when Compose is enabled for tests,
+# and naming the artifact needs no setting that could reach the other modules.
 test-dependencies:
   - $kotlin.test
-  - $compose.uiTestJUnit4
+  - androidx.compose.ui:ui-test-junit4:1.9.0
   - androidx.compose.ui:ui-test-manifest:1.9.0
   - junit:junit:4.13.2
   - org.robolectric:robolectric:4.14.1
