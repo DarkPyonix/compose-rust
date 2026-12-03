@@ -81,16 +81,20 @@ enum Page {
     Caption,
     ScreenReader,
     InputMethod,
+    FrameClock,
+    AccessibilityStill,
     About,
 }
 
 impl Page {
-    const ALL: [Page; 6] = [
+    const ALL: [Page; 8] = [
         Page::Notifications,
         Page::NativeView,
         Page::Caption,
         Page::ScreenReader,
         Page::InputMethod,
+        Page::FrameClock,
+        Page::AccessibilityStill,
         Page::About,
     ];
 
@@ -102,6 +106,8 @@ impl Page {
             Page::Caption => "Caption strip",
             Page::ScreenReader => "Screen reader",
             Page::InputMethod => "Input method",
+            Page::FrameClock => "Frame clock",
+            Page::AccessibilityStill => "Accessibility still",
             Page::About => "About this build",
         }
     }
@@ -130,7 +136,7 @@ struct Checks {
 #[Composable]
 pub fn app() {
     let checks = remember(|| Checks {
-        page: mutable_state_of(Page::Notifications),
+        page: mutable_state_of(first_page()),
         posted: mutable_state_of(0_u32),
         pressed: mutable_state_of(String::from("nothing yet")),
         worker: mutable_state_of(String::new()),
@@ -271,6 +277,8 @@ fn page(chosen: Page, checks: Checks) {
         Page::Caption => caption_page(),
         Page::ScreenReader => screen_reader_page(checks),
         Page::InputMethod => input_method_page(checks),
+        Page::FrameClock => frame_clock_page(),
+        Page::AccessibilityStill => accessibility_still_page(),
         Page::About => about_page(),
     }
 }
@@ -640,6 +648,68 @@ fn compose_rust_version() -> &'static str {
 /// sets it; a build on someone's own machine has none, and then the line is left out.
 fn build_commit() -> Option<&'static str> {
     option_env!("COMPOSE_RUST_SAMPLE_COMMIT").filter(|commit| !commit.is_empty())
+}
+
+/// The screen the sample opens on: the frame clock when `DXC_FRAME_CLOCK` is set, the
+/// accessibility screen when `DXC_ACCESSIBILITY_STILL` is (an Android launch sets each from
+/// the intent extra of the same name), the notifications otherwise.
+fn first_page() -> Page {
+    if std::env::var_os("DXC_FRAME_CLOCK").is_some() {
+        Page::FrameClock
+    } else if std::env::var_os("DXC_ACCESSIBILITY_STILL").is_some() {
+        Page::AccessibilityStill
+    } else {
+        Page::Notifications
+    }
+}
+
+/// An animation that never ends: every frame changes the count, which asks for the next
+/// frame. A check counts the renderer's Host frames against its display clock while this
+/// screen is showing; it should see one Host frame per tick of that clock and never more.
+#[Composable]
+fn frame_clock_page() {
+    header(
+        "Frame clock",
+        "Counts every frame. The count should rise at the display's refresh rate.",
+    );
+    let frames = remember(|| mutable_state_of(0_u64));
+    launched_effect((), move || async move {
+        loop {
+            with_frame_nanos(|_| ()).await;
+            frames.update(|count| *count += 1);
+        }
+    });
+    reading(format!("frame {}", frames.get()));
+}
+
+/// An animation that never ends and changes nothing a reader is told: a box that grows and
+/// shrinks on every frame around the same words. A check watches what the renderer sends the
+/// platform's accessibility while this screen is showing; it should see nothing.
+#[Composable]
+fn accessibility_still_page() {
+    header(
+        "Accessibility still",
+        "A box changes its width on every frame. What it says never changes.",
+    );
+    let frames = remember(|| mutable_state_of(0_u64));
+    launched_effect((), move || async move {
+        loop {
+            with_frame_nanos(|_| ()).await;
+            frames.update(|count| *count += 1);
+        }
+    });
+    let current = frames.get();
+    let width = 120.0 + (current % 120) as f32;
+    // The control run (`DXC_ACCESSIBILITY_CONTROL`) changes the words once, two seconds or so
+    // in, so a check can see that a reader is told about a change at all.
+    let words = if std::env::var_os("DXC_ACCESSIBILITY_CONTROL").is_some() && current > 120 {
+        "changed"
+    } else {
+        "still"
+    };
+    Box!(modifier = Modifier.width(width), {
+        reading(words.to_string());
+    });
 }
 
 fn about_page() {

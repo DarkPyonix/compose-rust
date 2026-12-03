@@ -52,6 +52,7 @@ class InterpreterTest {
     @AfterTest
     fun clearObserver() {
         RenderNodeObserver.onCompose = null
+        RenderNodeObserver.onUpdate = null
     }
 
     @Test
@@ -241,7 +242,9 @@ class InterpreterTest {
     @Test
     fun fr4_set_prop_does_not_recompose_siblings() = runComposeUiTest {
         val compositions = mutableMapOf<Int, Int>()
+        val updates = mutableMapOf<Int, Int>()
         RenderNodeObserver.onCompose = { id -> compositions[id] = (compositions[id] ?: 0) + 1 }
+        RenderNodeObserver.onUpdate = { id -> updates[id] = (updates[id] ?: 0) + 1 }
         val connection = FakeHostConnection(twoTextColumn())
         connection.respondWith {
             HostResponse(
@@ -252,16 +255,21 @@ class InterpreterTest {
         setContent { host = rememberComposeRustHost(connection) ; ComposeRustContent(host) }
         waitForIdle()
         val before = compositions.toMap()
+        val updatedBefore = updates.toMap()
 
         host.dispatch(HostEvent.Clicked(COLUMN, 0))
         waitForIdle()
 
+        // The text is read inside the Text node, not where the node is interpreted, so the
+        // change is counted where it is read: once, and showing the new value.
         onNodeWithTag(nodeTestTag(LEFT)).assertTextEquals("changed")
         assertEquals(
-            (before[LEFT] ?: 0) + 1,
-            compositions[LEFT],
-            "the changed Text must recompose exactly once",
+            (updatedBefore[LEFT] ?: 0) + 1,
+            updates[LEFT],
+            "the changed Text must be updated exactly once",
         )
+        assertEquals(updatedBefore[RIGHT], updates[RIGHT], "the sibling Text must not be updated")
+        assertEquals(before[LEFT], compositions[LEFT], "the changed Text is not interpreted again")
         assertEquals(before[RIGHT], compositions[RIGHT], "the sibling Text must not recompose")
         assertEquals(before[COLUMN], compositions[COLUMN], "the parent Column must not recompose")
     }

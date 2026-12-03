@@ -96,6 +96,9 @@ internal fun runWindows(application: NSApplication, host: ComposeRustHost, asked
         val duties = starts.next()
         if (duties.startReport) reportWindowStart(window)
         if (duties.parityRun) startParityRun(window)
+        MacosFrameClockReport.startFor(window.window) {
+            windows.windows.firstOrNull { (it as? MacosPlatformWindow)?.nativeWindow === window.window }
+        }
     }
     // A dialog on node 0 has no `Window` node of its own here, so it goes to the window in
     // use, or the first one open.

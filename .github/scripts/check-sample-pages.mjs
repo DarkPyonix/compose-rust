@@ -1,6 +1,10 @@
 // Usage: PLAYWRIGHT_DIR=<dir holding node_modules/playwright> [CHROMIUM_EXECUTABLE=<path>] \
 //        node .github/scripts/check-sample-pages.mjs <pages-directory> <sample>...
 //
+// With FRAME_CLOCK_SAMPLE=<sample> and FRAME_CLOCK_LOG=<file> it instead counts that page's
+// animation frames against its Host frames and writes the lines frame-clock-check.sh --log
+// judges; see nfr9_one_frame_clock_per_window_web_host_frames_equal_animation_frames.
+//
 // Opens every sample's page in Chromium and fails if one of them does not draw.
 //
 // A page that does not draw is what a reader of the web build sees when a sample panics
@@ -25,7 +29,7 @@
 
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, stat, writeFile } from 'node:fs/promises';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 
 const [pagesArgument, ...samples] = process.argv.slice(2);
@@ -403,6 +407,148 @@ async function fr68_web_checkbox_sets_aria_checked_for_each_state() {
     } finally {
         await context.close();
     }
+}
+
+/**
+ * Counts the page's animation frames against the Host frames on the page named by
+ * FRAME_CLOCK_SAMPLE, on its Frame clock screen (owner-checks has one, which animates without
+ * end), and writes the lines
+ * `.github/scripts/frame-clock-check.sh --log` judges to FRAME_CLOCK_LOG. The page is opened
+ * with `?dxc-report-frames`, which has the renderer publish its Host frame count as
+ * `globalThis.composeRustHostFrames`; the animation frames are counted by a
+ * `requestAnimationFrame` callback the page posts again from inside itself, which draws
+ * nothing and asks the renderer for nothing. Returns the failures, by name.
+ */
+async function nfr9_one_frame_clock_per_window_web_host_frames_equal_animation_frames(sample, logPath) {
+    const label = `frame clock on ${sample}`;
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: 'en-US' });
+    const page = await context.newPage();
+    const problems = [];
+    attachProblemListeners(page, problems);
+    const lines = [];
+    try {
+        const started = Date.now();
+        await page.goto(`${base}/${sample}/?dxc-report-frames`, { waitUntil: 'load', timeout: DRAW_TIMEOUT_MS });
+        const { drawn, last } = await waitForDraw(page, problems, started);
+        if (!drawn) problems.push(`no first screen: ${last}`);
+        // The sample's screen that animates without end, reached the way the checkbox check
+        // reaches its screen: through the button's accessibility overlay.
+        await page
+            .locator('[role="button"][aria-label="Frame clock"]')
+            .dispatchEvent('click', undefined, { timeout: DRAW_TIMEOUT_MS });
+        await page.waitForTimeout(1000);
+        await page.evaluate(() => {
+            globalThis.dxcAnimationFrames = 0;
+            globalThis.dxcFramesStarted = performance.now();
+            const count = () => {
+                globalThis.dxcAnimationFrames += 1;
+                requestAnimationFrame(count);
+            };
+            requestAnimationFrame(count);
+        });
+        const seconds = Number(process.env.DXC_FRAME_CLOCK_SECONDS || 6);
+        for (let i = 0; i < seconds; i += 1) {
+            await page.waitForTimeout(1000);
+            const { host, ticks, millis } = await page.evaluate(() => ({
+                host: globalThis.composeRustHostFrames || 0,
+                ticks: globalThis.dxcAnimationFrames,
+                millis: Math.round(performance.now() - globalThis.dxcFramesStarted),
+            }));
+            lines.push(
+                `compose-rust: frame clock window=1 host_frames=${host} display_ticks=${ticks} millis=${millis} clock=raf`,
+            );
+        }
+    } catch (error) {
+        problems.push(`navigation: ${error.message}`);
+    }
+    await writeFile(logPath, lines.join('\n') + '\n');
+    await context.close();
+    if (problems.length === 0) {
+        console.log(`ok    ${label}`);
+        return [];
+    }
+    console.log(`FAIL  ${label}`);
+    for (const problem of problems) console.log(`        ${problem.split('\n').slice(0, 12).join('\n        ')}`);
+    return [label];
+}
+
+/**
+ * The browser's accessibility tree is the page's own DOM overlay, so what the renderer sends a
+ * reader is what changes in it. owner-checks' "Accessibility still" screen is a box whose
+ * width changes on every frame while what it says never does. After the first second, the
+ * overlay must not change at all: no element added, removed or given a new attribute or text.
+ * Positions are left out, because the overlay follows the drawing by its style. Returns the
+ * failures, by name.
+ */
+async function nfr9_accessibility_web_animation_sends_nothing(sample) {
+    const label = `accessibility on ${sample}`;
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: 'en-US' });
+    const page = await context.newPage();
+    const problems = [];
+    attachProblemListeners(page, problems);
+    try {
+        const started = Date.now();
+        await page.goto(`${base}/${sample}/?dxc-report-frames`, { waitUntil: 'load', timeout: DRAW_TIMEOUT_MS });
+        const { drawn, last } = await waitForDraw(page, problems, started);
+        if (!drawn) problems.push(`no first screen: ${last}`);
+        await page
+            .locator('[role="button"][aria-label="Accessibility still"]')
+            .dispatchEvent('click', undefined, { timeout: DRAW_TIMEOUT_MS });
+        await page.waitForTimeout(1000);
+        await page.evaluate(() => {
+            globalThis.dxcOverlayChanges = [];
+            globalThis.dxcHostFramesAtStart = globalThis.composeRustHostFrames || 0;
+            const observer = new MutationObserver((records) => {
+                for (const record of records) {
+                    if (record.type === 'attributes' && record.attributeName === 'style') continue;
+                    globalThis.dxcOverlayChanges.push(
+                        `${record.type} ${record.attributeName || ''} on ${record.target.nodeName}`,
+                    );
+                }
+            });
+            observer.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+        });
+        const seconds = Number(process.env.DXC_ACCESSIBILITY_SECONDS || 5);
+        await page.waitForTimeout(seconds * 1000);
+        const { changes, frames } = await page.evaluate(() => ({
+            changes: globalThis.dxcOverlayChanges,
+            frames: (globalThis.composeRustHostFrames || 0) - globalThis.dxcHostFramesAtStart,
+        }));
+        console.log(`        ${frames} Host frames, ${changes.length} changes to the accessibility overlay`);
+        if (frames <= 0) problems.push('the screen did not animate, so there was nothing to judge');
+        if (changes.length > 0) problems.push(`the overlay changed ${changes.length} times: ${changes.slice(0, 5).join('; ')}`);
+    } catch (error) {
+        problems.push(`navigation: ${error.message}`);
+    }
+    await context.close();
+    if (problems.length === 0) {
+        console.log(`ok    ${label}`);
+        return [];
+    }
+    console.log(`FAIL  ${label}`);
+    for (const problem of problems) console.log(`        ${problem.split('\n').slice(0, 12).join('\n        ')}`);
+    return [label];
+}
+
+const accessibilitySample = process.env.ACCESSIBILITY_SAMPLE;
+if (accessibilitySample) {
+    const failures = await nfr9_accessibility_web_animation_sends_nothing(accessibilitySample);
+    await browser.close();
+    server.close();
+    process.exit(failures.length > 0 ? 1 : 0);
+}
+
+const frameClockSample = process.env.FRAME_CLOCK_SAMPLE;
+if (frameClockSample) {
+    const logPath = process.env.FRAME_CLOCK_LOG;
+    if (!logPath) {
+        console.error('FRAME_CLOCK_LOG is not set: it names the file the frame clock lines are written to');
+        process.exit(2);
+    }
+    const failures = await nfr9_one_frame_clock_per_window_web_host_frames_equal_animation_frames(frameClockSample, logPath);
+    await browser.close();
+    server.close();
+    process.exit(failures.length > 0 ? 1 : 0);
 }
 
 const failures = await fr22_web_every_sample_draws_without_a_page_error();

@@ -5932,6 +5932,7 @@ compose_rust_host_dispatch_event: click 1
   - **애플리케이션과 샘플은 스레드를 직접 시작하지 않습니다.** 워커의 일은 언제나 `with_worker`를 거칩니다. 그래야 같은 코드가 데스크톱과 모바일에서는 워커 스레드에서, 웹에서는 UI 스레드에서 돌고, 스레드를 만들 수 없는 웹에서 스레드 생성이 실패해 패닉하는 경로가 없습니다.
   - 수용 기준: 웹 빌드의 모든 샘플 페이지가 페이지 오류 없이 첫 화면을 그립니다. CI가 `samples-web` 페이지를 Chromium으로 열어 확인합니다(`fr22_web_every_sample_draws_without_a_page_error`). **(구현됨: `.github/scripts/check-sample-pages.mjs`, [leader, 2026-11-21])**
 - `request_frame`은 여러 번 불러도 다음 프레임에 `render_frame` 1회로 합쳐집니다. Compose frame clock(`withFrameNanos`)이 돌고 있으면 그 안에서 실행됩니다.
+  - 초당 몇 프레임이 되는지는 창의 프레임 클록이 정합니다(§5.1.1). 요청은 클록에 합쳐질 뿐, 프레임을 새로 만들지 않습니다.
 - **프레임 클록이 멈춰 있으면 Renderer가 `render_frame`을 직접 한 번 부릅니다** (2026-10-03 개정, `Draft`). 창이 최소화되거나 가려지거나 앱이 백그라운드로 가면 Compose의 프레임 클록이 멈출 수 있고, 그때 온 요청을 다음 그리기까지 미루면 워커가 낸 결과(FR-36의 알림이 대표적입니다)가 사용자가 창을 보지 않는 동안 나가지 않습니다. 그래서 그 동안 온 `request_frame`에 대해 Renderer는 UI 스레드에 작업 하나를 올리고, 그 안에서 `render_frame`을 한 번 부른 뒤 돌아온 배치를 같은 호출 스택 안에서 적용합니다. 여러 요청이 한 번으로 합쳐지는 것은 같고, `frame_time_nanos`는 프레임 클록과 같은 단조 시계의 현재 값입니다.
   - 바뀌는 것은 Renderer가 호출을 예약하는 방법뿐입니다. 경계 함수, 스레드 간 wake 신호 하나(PR-1), VirtualDom이 UI 스레드에서만 돈다는 규칙은 그대로이고, 새 진입점도 큐도 없습니다.
   - 수용 기준: 창이 최소화되어 프레임 클록이 멈춘 동안 워커가 낸 요청이 1초 안에 `render_frame` 한 번으로 처리되고, 그 배치가 적용됩니다. 클록이 다시 돌면 요청은 이전처럼 클록 안에서 처리됩니다. **(구현됨: `renderer/desktop/src/FrameRequests.kt`, `pr3_a_request_while_the_frame_clock_is_stopped_is_served_within_a_second`, `pr3_a_running_clock_serves_the_request_inside_the_frame`, [leader, 2026-11-21])**
@@ -6204,6 +6205,7 @@ pr6 forwarder cost: 12.15 ns/call across the boundary, 0.44 ns/call in this modu
 | 경계 호출 1회 비용 | Desktop/iOS ≤ 100ns, Android ≤ 200ns(`@FastNative` 적용 시) |
 | 배치 적용 (Renderer 디코드 + 스냅샷 적용) | Mutation 100건당 ≤ 0.3ms |
 | 입력 → 화면 반영 | 기준선과 같은 프레임 수. 추가 프레임 지연 0 |
+| Host 프레임 빈도 | 연속 애니메이션 중 창 하나의 Host 프레임(`render_frame`) 수가 초당 그 창이 놓인 디스플레이의 주사율과 같다. 창마다 프레임 클록은 하나다(§5.1.1) |
 | 정상 상태 할당 | 경계 인코딩(arena 재사용) 0회. Host 전체 경로는 프레임당 200회 이하이고, 같은 상호작용을 반복해도 증가하지 않을 것. Renderer: 변경된 문자열의 `String` 생성 외 할당 0회 |
 | 프레임 드랍 | 초당 100회 추가되는 스트리밍 + 스크롤 중 드랍 0 (아이템 1만 개 목록) |
 
@@ -6212,6 +6214,426 @@ pr6 forwarder cost: 12.15 ns/call across the boundary, 0.44 ns/call in this modu
 - 벤치마크 하네스는 M0에서 함께 만들고, CI에서 회귀를 감시합니다. 기준 초과는 빌드 실패로 처리합니다.
 - 개발 빌드에서는 Host 처리가 1ms를 넘는 프레임을 경고로 남깁니다.
 - native-image의 GC pause도 프레임 드랍 요인으로 측정합니다. 기준을 넘으면 GC 설정(Serial/Epsilon, 힙 크기) 조정을 SPEC에 기록합니다.
+- 접근성은 프레임 예산 안에서 공짜여야 합니다. semantics가 바뀌지 않은 프레임에서 접근성에 드는 UI 스레드 시간은 순수 Compose와 같은 0이고, 트리를 걷지도 비교하지도 않습니다. 규칙과 수용 기준은 §7.3 (#1148, [leader, 2026-12-01]).
+
+### 5.1.1 창마다 프레임 클록 하나 (NFR-9, `Agreed`)
+
+[leader, 2026-12-01]에 합의되었다(#1144).
+
+- **창 하나에 프레임 클록은 하나다.** 그 클록은 플랫폼의 디스플레이 동기 신호다. macOS는 창이
+  놓인 디스플레이의 display link, iOS는 `CADisplayLink`, Android는 `Choreographer`, Web은
+  `requestAnimationFrame`, Windows는 DXGI/DWM의 vblank, Linux는 버퍼 교환의 vsync다. 창의 Compose
+  프레임(장면의 `render`)은 이 클록이 칠 때만 만든다.
+- **Host의 프레임 요청은 그 클록에 합쳐진다.** `request_frame`은 다음 클록 틱에 그려질 프레임을
+  예약할 뿐, 그 자리에서 프레임을 만들지 않는다. 다음 틱 전에 온 요청은 몇 번이든 그 틱의
+  `render_frame` 한 번이 된다(PR-3).
+- **두 번째 프레임 원천을 두지 않는다.** 고정 주기 타이머, 이벤트 루프의 매 턴, 다시 그리기
+  요청(`needsDisplay`, `InvalidateRect`, `XClearArea` 등)이 클록과 따로 프레임을 만들면 프레임
+  원천이 둘이 되고, 애니메이션 중에는 먼저 치는 쪽이 Host를 부른다. macOS Kotlin/Native에서
+  60Hz `NSTimer` 턴과 AppKit 다시 그리기가 함께 Host 프레임을 내어, 75Hz 화면에서 초당 94~114
+  프레임이 나왔다(#1144). 이벤트 루프와 타이머는 입력과 작업을 처리할 수 있지만, 프레임은
+  클록에 요청만 한다.
+- **연속 애니메이션 중 Host 프레임 수는 디스플레이 주사율과 같다.** 프레임 하나가 예산을 넘으면
+  그보다 적을 수 있고, 많을 수는 없다.
+- **크기 조절은 예외가 아니다.** 창 가장자리를 끄는 동안 플랫폼이 그리기를 직접 요구하는 경로
+  (`WindowFrames`의 크기 조절 그리기)는 그 틱의 프레임을 그 자리에서 그리는 것이고, 같은 틱에
+  또 그리지 않는다.
+- **동기 신호가 없는 환경**(헤드리스 CI의 Xvfb, 디스플레이가 없는 세션, 최소화된 창): 플랫폼이
+  알려 주는 주사율이 있으면 그 주사율로, 알려 주지 않으면 60Hz로 도는 타이머 하나가 그 창의
+  클록이 된다([leader, 2026-12-01]). 클록은 여전히 하나다. 창이 그려지지 않아 클록이 멈추면
+  PR-3의 "프레임 클록이 멈춰 있으면" 규칙이 요청을 처리한다.
+- **창이 여럿이면 클록도 창마다 하나다.** 각 창은 자기가 놓인 디스플레이의 클록을 따르고, 다른
+  디스플레이로 옮겨진 창은 그 디스플레이의 클록으로 바꾼다. 프로세스의 Host 프레임
+  구동자(`serveWindowFrames`)는 하나로 공유하지만, 프레임은 창마다 그 창의 주사율로 만든다.
+  어느 창도 다른 창의 클록에 맞춰 Host 프레임을 더 받지 않는다([leader, 2026-12-01]).
+
+수용 기준. 측정 방법은 공통이다. Host가 매 `render_frame`에서 다음 프레임을 요청하는 연속
+애니메이션 화면을 2초 이상 띄우고, 그 동안의 Host 프레임 수 H와 클록 틱 수 D를 렌더러가 센다.
+H는 `render_frame` 호출 수, D는 그 창의 클록 콜백 수다. 상한 H ≤ D는 어느 클록에서나
+엄격하다(H > D이면 실패). 실제 디스플레이 클록(macOS Kotlin/Native의 디스플레이 링크, iOS
+`CADisplayLink`, Android `Choreographer`, Windows DWM)에서는 0.95·D ≤ H ≤ D다. 대체 클록(헤드리스,
+디스플레이 없음)에서는 H ≤ D이고, 실행 동안 모든 창의 H가 0보다 커야 한다. 그래서 프레임을 하나도
+받지 못한 창은 실패한다. 대체 클록은 화면 주사가 아니라 시간을 세므로, 거기서 0.95·D 하한은 아무것도
+보장하지 않는다([leader, 2026-12-01]). 실제 디스플레이가 있는 실행은 D/초가 그 디스플레이의 주사율과 ±5% 안인
+것도 확인하고, 그 수치를 이 항목에 기록한다. 창이 둘이면 창마다 H와 D를 따로 세고 각 창이 같은
+판정을 통과해야 한다.
+
+1. macOS Kotlin/Native, 창 하나:
+   `nfr9_one_frame_clock_per_window_macos_host_frames_equal_display_ticks`. 타이머 턴과 다시
+   그리기가 함께 Host를 부르는 지금 코드에서 실패해야 한다.
+2. macOS Kotlin/Native, 창 둘:
+   `nfr9_one_frame_clock_per_window_macos_two_windows_do_not_double_host_frames`.
+3. Linux Kotlin/Native: `nfr9_one_frame_clock_per_window_linux_host_frames_equal_clock_ticks`.
+   CI의 Xvfb에서는 대체 클록(플랫폼이 알려 주는 주사율, 없으면 60Hz 타이머)으로 판정한다.
+4. Windows Kotlin/Native: `nfr9_one_frame_clock_per_window_windows_host_frames_equal_clock_ticks`.
+5. iOS: `nfr9_one_frame_clock_per_window_ios_host_frames_equal_display_link_ticks`(시뮬레이터).
+6. Android: `nfr9_one_frame_clock_per_window_android_host_frames_equal_choreographer_ticks`
+   (에뮬레이터).
+7. Web: `nfr9_one_frame_clock_per_window_web_host_frames_equal_animation_frames`(Chromium).
+8. GraalVM 데스크톱 창(남아 있는 플랫폼만):
+   `nfr9_one_frame_clock_per_window_graalvm_<os>_host_frames_equal_clock_ticks`.
+9. JVM 개발 셸: `nfr9_one_frame_clock_per_window_devshell_one_host_frame_per_compose_frame`.
+   개발 셸은 배포물이 아니므로 Compose 테스트 시계로 프레임 하나에 Host 프레임 하나인지만 본다.
+10. 공통 단위 시험: 클록 틱 사이에 요청이 k번(k = 1, 2, 10) 와도 그 틱의 `render_frame`은 한 번이고,
+    틱이 없으면 `render_frame`도 없다(멈춘 클록의 250ms 대체 경로는 제외):
+    `nfr9_one_frame_clock_per_window_requests_between_ticks_are_one_host_frame`.
+
+### 5.1.2 프레임 단계 시각 (NFR-9, `Agreed`)
+
+[leader, 2026-12-01]에 합의되었다(#1146).
+
+ dioxus-compose의 NFR-9 측정에서 Dioxus 앱은 CPU를 초당 976ms 쓰고 같은 화면의 Compose 앱은
+393ms를 쓴다. Host 벤치 밖에서 프레임마다 약 4.5ms가 더 든다. 그 시간이 Renderer의 어느 단계에 있는지
+지금은 아무도 볼 수 없다. 이 항목은 그것을 보이게 하는 계측이다. 기능이 아니라 진단 수단이므로 기본은
+꺼져 있고, 꺼져 있을 때는 비용이 없다.
+
+#### 켜는 방법
+
+- **Cargo 기능 `frame-phases`** (`compose-rust` 크레이트). 기본 기능에 들어가지 않는다.
+- **Renderer 빌드 기능 `framePhases`**. 이 기능으로 빌드한 Renderer만 시각을 잰다. 기능이 꺼진
+  Renderer에서 계측 코드는 컴파일 시각 상수(`const val FRAME_PHASES = false`) 뒤에 있어 분기째
+  사라진다. 실행 중에 켜고 끄는 환경 변수는 두지 않는다. 런타임 검사 하나도 매 프레임 비용이기
+  때문이다.
+- `framePhases` 렌더러는 요청할 때만 빌드한다([leader, 2026-12-01], 같은 날 "개발 렌더러 산출물에 늘
+  들어 있음"을 바꿈). 릴리스마다 빌드하면 `v*` 릴리스가 개발 렌더러를 승격하지 못하고 Windows 키트 빌드
+  시간이 두 배가 되기 때문이다. 얻는 방법은 둘이다. `publish_schema_renderer`와 `windows-static`에 입력
+  `frame_phases: true`를 주어 디스패치하면 그 실행이 `framePhases` 렌더러를 `renderer-dev` 릴리스의 자산으로
+  올린다. 아니면 `COMPOSE_RUST_FRAME_PHASES=1`로 렌더러를 직접 빌드하고 `COMPOSE_RUST_RENDERER_DIR`로
+  가리킨다. 릴리스 빌드(`v*` 태그로 올라가는 렌더러)에서는 늘 꺼져 있다. `frame-phases`를 켠 크레이트는
+  빌드 스크립트가 그 개발 렌더러를 고르거나, 직접 빌드한 렌더러를 쓴다. 둘이 어긋나면, 즉 Host는 켜졌는데
+  Renderer가 기록 공간을 알려 주지 않으면, Host는 시작할 때 표준 오류에 한 줄로 알리고 API는 빈 결과를
+  돌려준다. 프로세스는 멈추지 않는다(NFR-7). 반대로 Renderer만 켜진 경우 Renderer는 기록하지만 Host는
+  읽지 않는다.
+
+#### 단계와 경계
+
+한 프레임은 창 하나의 클록 틱 하나다(§5.1.1). 프레임 번호는 그 창의 클록 틱마다 1씩 오른다. 단계는
+서로 겹치지 않는 구간으로 정의하고, 안에 들어간 다른 단계의 시간은 빼서 **배타 시간**으로 기록한다.
+Host의 `render_frame`이 Compose의 프레임 클록(`withFrameNanos`) 안에서 불리기 때문에, 겹침을 빼지
+않으면 같은 시간이 두 번 센다.
+
+| 단계 | 시작 | 끝 | 포함하지 않는 것 |
+|---|---|---|---|
+| `host` | Renderer가 `compose_rust_host_render_frame` 또는 `compose_rust_host_dispatch_event`를 부르기 직전 | 그 호출이 돌아온 직후 | 그 안에서 Host가 부른 `measure` |
+| `apply` | 돌아온 배치의 디코드를 시작할 때 | 배치를 적용한 스냅샷 트랜잭션(`Snapshot.withMutableSnapshot`)이 닫힌 직후 | `host` |
+| `measure` | `compose_rust_renderer_measure` 진입 | 결과를 다 쓰고 돌아가기 직전 | 없음 |
+| `compose` | 장면의 `render`가 프레임 클록에 프레임을 보낼 때(`frameClock.sendFrame`) | 재구성이 끝나고 첫 레이아웃이 시작되기 직전 | 그 안의 `host`, `apply`, `measure` |
+| `layout` | 장면의 첫 `measureAndLayout` 시작 | 그리기 직전의 마지막 `measureAndLayout`과 스냅샷 알림 송신이 끝날 때 | 없음 |
+| `draw` | 장면의 `draw(canvas)` 시작 | 그리기 명령이 GPU에 제출된 직후(`flushAndSubmit` 또는 플랫폼의 같은 호출) | 없음 |
+| `present` | 제출 직후 | 화면에 버퍼를 넘기는 호출이 돌아왔을 때(`presentDrawable`, `glXSwapBuffers`, DXGI `Present`/`endFrame` 등) | 없음 |
+
+- 단계는 일곱이다([leader, 2026-12-01]). 이슈가 이름 붙인 다섯 단계는 `apply`, `measure`, `layout`,
+  `draw`, `present`이고, `host`와 `compose`는 같은 4.5ms를 설명하는 데 빠질 수 없어 함께 둔다. Host 시간을 따로 재지 않으면 Renderer 쪽 합이 무엇과
+  비교되는지 알 수 없고, 재구성은 Compose 프레임에서 큰 몫을 차지할 수 있는 단계다.
+- 한 프레임 사이에 입력으로 `dispatch_event`가 여러 번 오면, 그 `host`와 `apply`는 다음 틱 프레임의 같은
+  단계에 더한다. 호출 수는 `host_calls`에 센다.
+- 크기 조절 중 플랫폼이 직접 요구한 그리기(§5.1.1의 크기 조절 예외)도 그 틱의 프레임 하나로 기록한다.
+- `present`가 vsync를 기다리는 플랫폼(Windows의 `endFrame`, Linux의 버퍼 교환)에서는 기다린 시간이
+  `present`에 들어간다. 이것은 CPU 시간이 아니라 벽시계 시간이다. CPU 시간은 프레임 전체에 대해 하나만
+  잰다(시계 절).
+- 잴 수 없는 단계는 0으로 두지 않고 그 단계의 "재지 않음" 비트를 세운다([leader, 2026-12-01]). 0은 "쟀고
+  0이었다"이다. Web의 `present`(브라우저 합성기)가 그 예다.
+- `compose`, `layout`, `draw`의 경계는 포크의 장면 단계 콜백이 알린다. 포크의
+  `BaseComposeScene.render`가 이 셋을 한 호출 안에서 돌리므로 Renderer 바깥에서는 나눌 수 없다. 포크는
+  셋 각각의 시작과 끝을 부르는 작은 콜백을 장면에 두고, Renderer는 그 콜백을 NFR-6의 어댑터 파일 하나를
+  통해서만 쓴다([leader, 2026-12-01]). 포크 쪽 작업은 포크 이슈로 따로 낸다.
+- **Android는 경계가 다르다.** Android는 포크가 아니라 상위 Jetpack Compose를 쓰므로 장면 콜백이 없다.
+  Android의 `layout`, `draw`, `present`는 `Window.addOnFrameMetricsAvailableListener`(API 24+)의 값으로
+  채우고, 레코드에 `android_frame_metrics` 비트를 세운다. 아래 대응표와 프레임이 끝난 뒤에 쓰는 규칙은 리더가 정한 것이다([leader, 2026-12-01]). 대응은 다음과 같다.
+
+  | 칸 | FrameMetrics 값 | 위 표와 다른 점 |
+  |---|---|---|
+  | `compose` | `ANIMATION_DURATION` | Choreographer의 애니메이션 콜백 전체다. 재구성과 그 안의 `host`, `apply`가 모두 든다. 배타 시간은 Renderer가 잰 `host`, `apply`, `measure`를 빼서 만든다 |
+  | `layout` | `LAYOUT_MEASURE_DURATION` | 뷰 계층 전체의 측정과 배치다. `AndroidComposeView` 밖의 뷰도 든다 |
+  | `draw` | `DRAW_DURATION` + `SYNC_DURATION` | 디스플레이 목록 기록과 RenderThread로의 동기화다. GPU 제출은 들지 않는다 |
+  | `present` | `COMMAND_ISSUE_DURATION` + `SWAP_BUFFERS_DURATION` | RenderThread의 시간이다. UI 스레드 시간이 아니다 |
+
+  FrameMetrics는 프레임이 끝난 뒤 다른 스레드로 오므로, Android 레코드는 그 값이 도착한 뒤에 쓴다. 할당
+  없이 받기 위해 리스너는 미리 만든 하나를 재사용한다.
+
+#### 시계
+
+- 단조 시계, 나노초. Kotlin/Native와 JVM은 `TimeSource.Monotonic`, Android는 `System.nanoTime()`,
+  Web은 `performance.now()`를 나노초로 바꾼 값이다. 기록하는 쪽은 Renderer 하나이므로 Host와 시계를
+  맞출 필요가 없다.
+- 단계 시간은 단조 시계의 벽시계 시간이다. 그와 별도로 프레임마다 **스레드 CPU 시계를 한 쌍** 읽어
+  프레임 전체의 UI 스레드 CPU 시간을 `cpu_nanos`에 둔다. 단계마다 읽지 않는다. 클록 틱 콜백 진입에서
+  한 번, 레코드를 쓰기 직전에 한 번이다([leader, 2026-12-01]). Kotlin/Native와 GraalVM은
+  `clock_gettime(CLOCK_THREAD_CPUTIME_ID)`(macOS와 iOS도 같은 호출), Windows는 `GetThreadTimes`, Android는
+  `SystemClock.currentThreadTimeMillis`가 아닌 `Debug.threadCpuTimeNanos()`, JVM은
+  `ThreadMXBean.getCurrentThreadCpuTime()`이다. Web에는 스레드 CPU 시계가 없어 `cpu_nanos`는 0이고 그
+  사실은 플랫폼 표에 적는다.
+- 레코드의 시각은 프레임 시작(클록 틱 콜백 진입) 기준의 오프셋이 아니라 단계별 **지속 시간**이다.
+  프레임 시작 시각 하나만 절대값으로 둔다. 트레이스 파일이 프레임을 시간축에 놓는 데 그것으로 충분하다.
+
+#### 전송: Renderer가 소유한 기록 링, 핸드셰이크로 주소를 알린다
+
+새 경계 진입점은 만들지 않는다(PR-2).
+
+- 링은 Renderer가 소유한다([leader, 2026-12-01]). `framePhases` Renderer는 시작할 때 레코드 1024개짜리
+  링 하나(헤더 포함 약 80KB, 120Hz에서 8.5초)를 한 번 할당한다(Kotlin/Native는
+  `nativeHeap`, Android는 직접 `ByteBuffer`, Web은 Kotlin/Wasm이 소유한 그 `WebAssembly.Memory` 안,
+  GraalVM은 비관리 메모리). 프레임마다 할당하지 않는다.
+- 링의 주소와 용량은 **핸드셰이크 레코드**에 실린다(`compose_rust_host_init`의 `handshake` 인자).
+  필드는 `frame_phases_ptr: u64`, `frame_phases_capacity: u32`이고, 기능이 꺼진 Renderer는 0, 0을
+  보낸다. 필드는 항상 있으므로 기능의 켜짐 여부가 스키마 해시를 바꾸지 않는다. 핸드셰이크 레이아웃이
+  바뀌므로 스키마 해시는 이 변경 한 번 움직이고, 그것을 받아들인다([leader, 2026-12-01]).
+- Renderer는 프레임의 `present`가 끝난 뒤 그 프레임의 레코드를 링의 다음 칸에 쓰고, 마지막으로 링
+  머리의 `written` 카운터를 올린다. 쓰기는 평범한 저장 명령 몇 개다.
+- Host는 UI 스레드에서 다음 `render_frame` 진입 때 `written`을 보고 새 칸만 읽는다. Renderer와 Host가
+  같은 스레드에서 번갈아 돌기 때문에(PR-1) 잠금도 원자 연산도 필요 없다. Host가 읽지 못한 사이 링이
+  한 바퀴를 넘으면 `written`과 용량으로 잃은 수를 알고, `dropped`에 센다.
+
+레코드 레이아웃(코드젠이 생성, 고정 길이, 리틀 엔디언, 80바이트):
+
+```
+struct FramePhaseRecord {
+    uint64_t frame;          // 그 창의 클록 틱 번호
+    uint64_t start_nanos;    // 클록 틱 콜백 진입, 단조 시계
+    uint64_t cpu_nanos;      // 프레임 전체의 UI 스레드 CPU 시간(스레드 CPU 시계 읽기 한 쌍)
+    uint32_t window_id;      // Window 노드 ID, 단일 창 앱은 0
+    uint32_t host_calls;     // 이 프레임에 더한 render_frame + dispatch_event 수
+    uint32_t measure_calls;  // 이 프레임의 measure 호출 수
+    uint32_t mutations;      // 이 프레임에 적용한 Mutation 수
+    uint32_t host_nanos;     // 이하 단계별 배타 시간, 나노초 (u32: 약 4.29초까지)
+    uint32_t apply_nanos;
+    uint32_t measure_nanos;
+    uint32_t compose_nanos;
+    uint32_t layout_nanos;
+    uint32_t draw_nanos;
+    uint32_t present_nanos;
+    uint32_t flags;          // bit0: 크기 조절 그리기, bit1: 클록 없이 대체 경로로 그린 프레임,
+                             // bit2: Android FrameMetrics 경계,
+                             // bit8..bit14: host, apply, measure, compose, layout, draw, present
+                             //   순서의 "재지 않음". 선 비트의 *_nanos 값은 의미가 없다
+    uint8_t  reserved[8];    // 0으로 채운다. 레코드를 8바이트 경계에 맞추고(72 → 80), 다음 칸을
+                             // 레이아웃을 바꾸지 않고 더할 자리로 남긴다([leader, 2026-12-01])
+};
+struct FramePhaseRing {
+    uint64_t written;        // 지금까지 쓴 레코드 수 (단조 증가)
+    uint32_t capacity;       // 레코드 칸 수, 1024 고정
+    uint32_t record_size;    // 80
+    FramePhaseRecord records[capacity];
+};
+```
+
+#### Host API (Rust, `frame-phases` 기능 아래)
+
+```rust
+pub mod frame_phases {
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct FramePhases {
+        pub frame: u64, pub start_nanos: u64, pub window_id: u32,
+        pub host_calls: u32, pub measure_calls: u32, pub mutations: u32,
+        pub host: Duration, pub apply: Duration, pub measure: Duration,
+        pub compose: Duration, pub layout: Duration, pub draw: Duration, pub present: Duration,
+        pub cpu: Duration,
+        pub resize_draw: bool, pub fallback_clock: bool, pub android_frame_metrics: bool,
+    }
+    impl FramePhases {
+        /// 그 단계를 이 플랫폼에서 잴 수 없었으면 None. 0과 "재지 않음"을 섞지 않는다.
+        pub fn phase(&self, phase: Phase) -> Option<Duration>;
+    }
+    pub enum Phase { Host, Apply, Measure, Compose, Layout, Draw, Present }
+    /// 지금까지 쌓인 단계별 합계, 최댓값, 프레임 수. 할당하지 않는다.
+    pub fn totals() -> PhaseTotals;
+    /// 마지막으로 읽은 뒤 새로 들어온 프레임 레코드를 넘긴다. UI 스레드 밖에서 부르면 Host가
+    /// 복사해 둔 사본을 읽는다. 할당하지 않는다.
+    pub fn drain(f: impl FnMut(&FramePhases));
+    /// 링이 넘쳐 잃은 레코드 수.
+    pub fn dropped() -> u64;
+    /// Renderer가 기록 공간을 알려 왔는지. 어긋난 빌드에서 false.
+    pub fn available() -> bool;
+}
+```
+
+- `drain`은 Host 안의 고정 크기 사본 링(용량은 Renderer 링과 같다)에서 읽는다. Host는 `render_frame`
+  진입 때 새 칸을 그 사본으로 복사한다. 복사는 레코드 수 × 80바이트의 `memcpy`이고 할당이 없다.
+- 기능이 꺼진 크레이트에는 이 모듈이 없다. 쓰는 코드는 `#[cfg(feature = "frame-phases")]` 뒤에 둔다.
+
+#### 트레이스 출력
+
+- 환경 변수 `DXC_FRAME_PHASES_TRACE=<경로>`가 있으면 Host가 Chrome Trace Event 형식(JSON 배열, `ph: "X"`
+  완결 이벤트)의 파일을 쓴다. 프레임마다 단계 하나가 이벤트 하나이고, `tid`는 창 ID, `ts`는 마이크로초다.
+  Perfetto와 `chrome://tracing`이 그대로 연다.
+- 파일 쓰기는 UI 스레드에서 하지 않는다(PR-3). Host의 작업 스레드 하나가 사본 링을 주기적으로(250ms)
+  읽어 미리 할당한 버퍼에 형식화하고 쓴다. UI 스레드는 다 쓴 레코드를 고정 크기의 단일 생산자 단일
+  소비자 큐로 그 스레드에 넘긴다. 큐는 시작할 때 한 번 할당하고, 쓰는 쪽과 읽는 쪽이 원자 인덱스를 하나씩
+  가지며, 잠금이 없고 할당도 없다([leader, 2026-12-01]). Renderer 링에는 잠금이 없다. Host와 Renderer가
+  같은 스레드이기 때문이다(PR-1). 큐가 필요한 것은 트레이스 작업 스레드가 다른 스레드이기 때문이다(PR-3).
+  큐가 차면 넘친 레코드는 이벤트 대신 `dropped` 카운터 이벤트로 남는다.
+- 종료(`compose_rust_host_shutdown`) 때 남은 레코드를 비우고 JSON 배열을 닫는다.
+- 환경 변수가 없으면 작업 스레드는 시작하지 않는다. 그 경우에도 `totals()`와 `drain()`은 쓸 수 있다.
+- 같은 변수 하나로 끝에 단계별 p50, p99, 평균을 표준 오류에 `frame-phases <phase> p50=<ns> p99=<ns>
+  mean=<ns>` 한 줄씩 남긴다. CI 로그와 `baseline.json` 기록이 이 줄을 읽는다.
+
+#### 비용
+
+- **꺼졌을 때 0.** `frame-phases` 없이 빌드한 Host 바이너리에 계측 코드가 없다. `framePhases` 없이 빌드한
+  Renderer에는 시계 읽기도 분기도 없다. 핸드셰이크의 두 필드(12바이트)는 시작할 때 한 번 넘는다.
+  판정: 기능을 끈 빌드의 Host 벤치(FR-39 `scripts/bench/fr39-baseline.env`)와 §5.1의 프레임 시간이 기능을
+  넣기 전 커밋과 측정 오차 안에서 같고, 렌더러 바이너리에 계측 심볼이 없다.
+- **켜졌을 때.** 프레임당 단조 시계 읽기 14회 이하, 스레드 CPU 시계 읽기 2회, 80바이트 쓰기 1회. 프레임당 추가 시간 ≤ 5µs(p99,
+  120Hz 기준 프레임 예산의 0.06%). 정상 상태 할당은 Host와 Renderer 모두 0회다(링은 시작할 때 한 번만
+  할당한다). 트레이스 파일을 쓰는 작업 스레드의 형식화 버퍼도 시작할 때 한 번 할당한다.
+- 측정값이 계측 자체의 비용을 포함하지 않도록, 각 단계의 시계 읽기는 단계 경계에서 한 번만 하고 이웃
+  단계와 공유한다(한 단계의 끝이 다음 단계의 시작).
+
+#### 수용 기준
+
+1. 형식: `nfr9_frame_phases_record_layout_matches_vectors`. 코드젠이 만든 Rust와 Kotlin의
+   `FramePhaseRecord`가 체크인된 프로토콜 벡터와 바이트 단위로 같다.
+2. 전송: `nfr9_frame_phases_handshake_carries_ring_address`. `framePhases` Renderer의 핸드셰이크가
+   0이 아닌 주소와 용량을 싣고, 끈 Renderer는 0, 0을 싣는다(`FakeHostConnection`과 목 렌더러).
+3. 읽기: `nfr9_frame_phases_host_reads_new_records_once`. 가짜 링에 레코드 k개(k = 1, 7, capacity + 3)를
+   쓰면 `drain`이 새 레코드를 순서대로 한 번씩 넘기고, 넘친 경우 `dropped`가 정확하다.
+4. 어긋난 빌드: `nfr9_frame_phases_unavailable_without_renderer_support`. Host 기능만 켜졌을 때
+   `available()`이 false이고, 프로세스가 멈추지 않으며 표준 오류에 한 줄이 남는다.
+5. 단계 경계: `nfr9_frame_phases_nested_host_time_is_excluded_from_compose`. `withFrameNanos` 안에서
+   불린 `render_frame`이 알려진 시간 동안 머물면, 그 시간은 `host`에 있고 `compose`에는 없다. 같은 꼴로
+   `nfr9_frame_phases_measure_inside_host_is_excluded_from_host`.
+6. 할당: `nfr9_frame_phases_zero_steady_state_allocation_when_on`. 기능을 켠 Host가 같은 상호작용을
+   반복하는 동안 프레임당 할당 수가 기능을 끈 Host와 같다(§5.1의 할당 기준, 할당 계측 테스트).
+7. 꺼짐 비용: `nfr9_frame_phases_compiled_out_when_off`. 기능을 끈 Host 라이브러리와 Renderer 산출물에
+   계측 심볼(`frame_phases`, `FramePhaseRing`)이 없다(심볼 표 검사).
+8. 켜짐 비용: `nfr9_frame_phases_overhead_within_budget`. 연속 애니메이션 화면에서 켠 빌드와 끈 빌드의
+   프레임 시간 차이가 p99 ≤ 5µs. 수치를 이 항목에 기록한다.
+9. 플랫폼별, 실제 창에서 연속 애니메이션 2초 동안 모든 프레임에 일곱 단계가 다 기록되고(그 플랫폼에서
+   잴 수 없는 단계는 "재지 않음" 비트가 서 있고, 잰 단계에는 그 비트가 없다), 레코드 수가 그 창의 클록 틱 수와 같다:
+   - `nfr9_frame_phases_macos_records_every_tick` (Kotlin/Native)
+   - `nfr9_frame_phases_linux_records_every_tick` (Kotlin/Native, CI는 Xvfb의 대체 클록)
+   - `nfr9_frame_phases_windows_records_every_tick` (Kotlin/Native)
+   - `nfr9_frame_phases_ios_records_every_tick` (시뮬레이터)
+   - `nfr9_frame_phases_android_records_every_tick` (에뮬레이터)
+   - `nfr9_frame_phases_web_records_every_tick` (Chromium)
+   - `nfr9_frame_phases_graalvm_<os>_records_every_tick` (macOS와 Linux만). GraalVM Windows는 이 목록에서 뺀다. compose-rust가 Rust 앱에 내는 렌더러는 Kotlin/Native뿐이고 GraalVM은 extended 포크의 요구라서, Rust 크레이트는 GraalVM Windows DLL을 링크하지 않으며 그 이미지는 C 스모크 호스트만 쓴다. 트레이스를 쓸 Rust Host가 없으므로 그 경로의 프레임 단계는 재지 않는다([leader, 2026-12-01]).
+   - `nfr9_frame_phases_devshell_records_every_frame` (JVM 개발 셸, Compose 테스트 시계)
+10. 트레이스: `nfr9_frame_phases_chrome_trace_is_valid_json`. `DXC_FRAME_PHASES_TRACE`로 쓴 파일이 JSON
+    배열로 읽히고, 프레임마다 단계 이벤트가 있으며, 종료 때 닫혀 있다.
+11. 진단 결과: dioxus-compose의 NFR-9 측정 화면에서 단계별 p50/p99를 재어 이 항목에 기록한다.
+    판정은 프레임마다의 비교다. 잰 단계(`present` 제외, vsync 대기가 CPU 시간이 아니므로)의 합과 그
+    프레임의 `cpu_nanos`의 차이가 `cpu_nanos`의 10% 안이어야 이 계측이 4.5ms를 설명한다고 본다
+    ([leader, 2026-12-01]): `nfr9_frame_phases_sum_matches_frame_cpu_time`.
+
+12. 포크 관찰자: 포크(`extended`)의 장면 단계 콜백 시험이 통과한다(포크 이슈의 시험 목록). 이 저장소에서는
+    `nfr9_frame_phases_scene_callback_reaches_adapter`가 어댑터를 거쳐 `compose`, `layout`, `draw`의
+    시작과 끝이 순서대로 오는지 본다.
+13. Android 경계: `nfr9_frame_phases_android_maps_frame_metrics`. FrameMetrics의 값이 아래 Android 대응표대로
+    레코드 칸에 들어가고, Android 레코드에 `android_frame_metrics` 비트가 선다.
+
+
+### 5.1.3 그리기 무효화 범위 (NFR-9, `Agreed`)
+
+[leader, 2026-12-01] 행 300개 목록에서 막대 하나의 너비만 매 프레임 바뀌는 화면의 그리기 단계가 프레임당 1.96ms이고, 같은 화면의 순수 Compose는 0.57ms다(#1149). 프로필에서 `GraphicsLayer#record`가 `CacheDrawModifierNodeImpl.draw`와 `onDrawBehind`를 거쳐 300행을 모두 다시 기록한다. 스냅샷 읽기 관측 비용(1.26ms 대 0.38ms)도 대부분 여기서 나온다. 이 항목은 바뀐 노드만 다시 그려지도록 정한다.
+
+원인은 셋이다. 둘은 §5.1.4와 같은 원인이고, 고치는 것도 §5.1.4다.
+- 부모 `RenderNode`가 자식과 자손의 수정자 목록을 읽는다(가중치, 교차축 내재 크기, 스크롤 자손 검사). 그래서 행 하나의 `SetModifier`가 목록 노드를 다시 구성한다. §5.1.4 규칙 1(키 단위 관찰)이 이것을 없앤다.
+- 다시 구성될 때마다 수정자 체인을 새로 만들고, 새 그리기 람다를 가진 `drawWithCache` 요소는 이전 것과 같지 않다고 판정되어 그리기 캐시가 버려지고 그리기가 무효화된다. §5.1.4 규칙 2(값만 바뀌면 체인을 다시 만들지 않음)가 이것을 없앤다.
+- 행에 자기 레이어가 없다. 모든 행이 목록이나 가장 가까운 조상의 레이어 하나에 그려지므로, 막대 하나의 배치가 바뀌면 그 레이어가 다시 기록되고 300행의 그리기가 모두 다시 실행된다. 순수 Compose의 `LazyColumn`은 항목마다 레이어를 두어 바뀐 항목 하나만 다시 기록한다. 이것이 이 항목의 고유한 규칙이다.
+
+**용어.**
+- 그리는 노드: 자기 그리기가 있는 노드. 배경, 테두리, 글자, 그림, 모양(외곽선, 그림자, 오버레이 포함) 중 하나라도 그린다.
+- 다시 기록: 그 노드의 그리기 코드(`drawBehind`, `drawWithCache`의 `onDraw*`, `drawWithContent`, 위젯 자신의 그리기)가 그 프레임에 실행되는 것. 캐시 재생성(`onBuildDrawCache`)과, 부모 레이어가 다시 기록되면서 다시 실행되는 것을 모두 센다.
+
+**규칙 1. 그리는 노드만 자기 레이어를 가진다.** 그리는 노드는 자기 그리기를 자기 레이어(`graphicsLayer`)에 기록한다. 그리는 것이 없는 노드(배치만 하는 `Column`, `Row`, `Box` 등)는 레이어를 만들지 않는다([leader, 2026-12-01]). 그래서 한 노드의 그리기나 배치가 바뀌면 그 노드의 레이어만 다시 기록되고, 부모는 자식 레이어를 다시 그리는 호출만 한다.
+
+**규칙 2. 상한.** 그리기 입력이 바뀌지 않은 노드의 다시 기록은 프레임당 0회다. 바뀐 노드는 프레임당 1회 이하다([leader, 2026-12-01]). 형제가 바뀐 노드 때문에 자리만 옮기면 레이어 위치만 바뀌고 다시 기록은 0회다. 조상은 자기 그리기의 다시 기록(그리기 캐시를 다시 만드는 것)으로 센다. 자식의 크기가 바뀌어 조상의 레이어가 다시 재생되는 것은 허용하고, 그 비용은 규칙 3의 순수 Compose 쌍 대비 1.1배 그리기 시간 상한이 묶는다. 순수 Compose의 `Column`도 같은 재생을 치르기 때문이다([leader, 2026-12-01]).
+
+**규칙 3. 시간 상한.** §5.1.5가 할당 상한을 같은 화면의 순수 Compose 기준선에 대어 정하듯, 그리기 단계 시간도 같은 화면의 순수 Compose 쌍둥이에 대어 정한다. 아래 장면에서 K/N 배포 렌더러의 프레임당 그리기 단계 시간(§5.1.2의 프레임 단계 시각)은 기준선 × 1.1 이하다([leader, 2026-12-01]). 예열 프레임 120개를 버리고 이어지는 600프레임의 p99로 판정한다.
+
+**장면.**
+1. `column` (주 장면): 평범한 행 300개를 담은 `Column`. 각 행은 배경이 있는 막대 하나와 글자 하나를 가진다. 컴포넌트가 매 프레임 한 행의 막대 너비를 쓰고, 렌더러는 프레임마다 `SetModifier`(`Width`) 1건을 받는다. #1149에서 잰 dioxus 장면과 같은 모양이다. 기준선은 같은 행을 `Column`에 두고 막대 너비를 `mutableStateOf`로 바꾸는 순수 Compose 화면이다.
+2. `lazy_column`: 같은 행 300개를 `LazyColumn`에 둔 장면. 기준선은 같은 `LazyColumn`의 순수 Compose 화면이다.
+
+**세는 방법.** §5.1.4의 시험이 쓰는 `RenderNodeObserver`를 넓힌다. 운영에서는 null이고, null이면 체인에 아무것도 더하지 않는다(할당 0, §5.1.5).
+- `onDraw: ((nodeId: Int) -> Unit)?`: 설정되면 `RenderNode`가 노드 체인의 가장 바깥 그리기 자리에 그리기 계수기를 하나 붙인다. 부모 레이어가 다시 기록될 때도 실행되므로, 캐시가 살아 있어도 다시 실행된 그리기를 빠짐없이 센다.
+- `onBuildDrawCache: ((nodeId: Int) -> Unit)?`: 체인의 `drawWithCache` 블록이 캐시를 다시 만들 때 부른다. 버려진 캐시를 따로 잡는다.
+- 프레임 경계는 `runComposeUiTest`의 `mainClock.advanceTimeByFrame()` 한 번이다. 프레임마다 노드별 횟수를 비우고 판정한다.
+- Compose의 `GraphicsLayer.record` 횟수는 데스크톱 시험에서 공개 훅이 없어 쓰지 않는다.
+
+**수용 기준.**
+1. `column` 장면 60프레임(예열 2프레임 제외) 동안 프레임마다 바뀐 막대의 다시 기록은 1회 이하이고, 다른 299행과 그 자손의 다시 기록은 0회이고, 목록과 그 조상의 그리기 캐시 재생성은 0회다(레이어 재생은 규칙 2대로 허용). 시험 이름 `nfr9_draw_one_row_width_change_redraws_only_that_row_in_column`.
+2. 같은 조건을 `lazy_column` 장면에서 확인한다. 시험 이름 `nfr9_draw_one_row_width_change_redraws_only_that_row_in_lazy_column`.
+3. 막대 대신 행의 높이를 바꿔 아래 형제가 움직여도, 움직인 형제의 다시 기록은 0회다. 시험 이름 `nfr9_draw_siblings_moved_by_a_height_change_are_not_redrawn`.
+4. 프레임당 다시 기록 노드 수가 N=30과 N=300에서 같다. 시험 이름 `nfr9_draw_redraw_count_does_not_grow_with_row_count`.
+5. 렌더러가 재생하는 배경색 애니메이션(FR-41.2)과 Host가 보낸 `Background` 색 변경에서 같은 상한을 지킨다. 시험 이름 `nfr9_draw_colour_change_redraws_only_its_node`.
+6. 바뀌지 않은 노드의 `onBuildDrawCache`는 측정 구간 동안 0회다. 시험 이름 `nfr9_draw_unchanged_node_keeps_its_draw_cache`.
+7. 그리는 것이 없는 노드는 레이어를 만들지 않는다(그 노드의 체인에 `graphicsLayer`가 없음을 확인). 시험 이름 `nfr9_draw_only_drawing_nodes_get_a_layer`.
+8. 규칙 3: `column`과 `lazy_column` 장면에서 K/N 렌더러의 그리기 단계 p99가 기준선 × 1.1 이하다. `scripts/parity/` 하네스가 `parity` 줄로 내고 CI의 시험이 판정한다. 측정값과 환경(기기, OS, 빌드 설정, 기준선 값)을 이 항목에 적는다. 시험 이름 `nfr9_draw_column_matches_compose`, `nfr9_draw_lazy_column_matches_compose`.
+9. 상한을 넘으면 CI가 실패한다.
+
+**경로.** 데스크톱(macOS, Linux, Windows), iOS(`ios/src/shared/` 심링크), Android(스테이징한 복사본), 웹이 같은 해석기 파일을 쓰므로 수정은 한 번이고 1~7은 JVM 렌더러 시험으로 한 번 돈다. 8의 시간 판정은 배포되는 K/N 렌더러로 한다.
+
+---
+
+### 5.1.4 Host 속성의 관찰 단위 (NFR-9, `Agreed`)
+
+[leader, 2026-12-01] #1149와 #1150이 같은 원인에서 나온다. Host가 노드 하나의 속성이나 수정자 하나를 바꾸면, 렌더러는 그 노드 전체를 다시 구성하고 수정자 체인 전체를 다시 만든다. `Node.props`는 `mutableStateMapOf`, `Node.modifiers`는 `mutableStateListOf`이고(`NodeTable.kt`), `RenderNode`는 맵과 목록을 통째로 읽는다. 그래서 읽은 단위가 키가 아니라 맵 전체다. 같은 화면을 순수 Compose로 쓰면 값은 `graphicsLayer {}`나 그리기 람다 안에서 읽히고, 재구성은 일어나지 않는다. 측정값은 렌더러 밖 재구성 프레임당 0.35ms, 순수 Compose 0.03ms다(#1150). 이 항목은 프레임마다 바뀌는 Host 값이 그 값을 읽는 곳만 무효화하도록 정한다.
+
+**규칙 1. 키 단위 관찰.**
+- `SetProp`(노드, 속성 종류) 하나는 그 노드의 그 속성을 읽은 곳만 무효화한다. 같은 노드의 다른 속성을 읽은 곳, 다른 노드는 무효화하지 않는다.
+- `SetModifier`(노드, 슬롯) 하나는 그 노드의 그 슬롯을 읽은 곳만 무효화한다.
+- 들어온 값이 지금 값과 같으면(디코드한 레코드의 값이 같으면) 아무것도 쓰지 않는다. 상태 기록도, 무효화도, 할당도 없다. 디코더는 레코드마다 새 객체를 주므로 비교는 참조가 아니라 값으로 한다.
+- 노드의 생성, 삭제, 삽입, 이동은 지금처럼 부모의 자식 목록을 무효화한다. 이 규칙은 그것을 바꾸지 않는다.
+
+**규칙 2. 그리기와 배치 단계의 경로.**
+- 그리기나 배치에만 영향을 주는 Host 수정자는 값을 상태에 두고 그 상태를 그리기 단계(`drawBehind`, `drawWithContent`)나 레이어 단계(`graphicsLayer {}`), 배치 단계(`offset {}`, 레이아웃 람다 안)에서 읽는다. 값이 바뀌어도 노드는 다시 구성되지 않고, 수정자 체인은 다시 만들어지지 않는다.
+- 이 경로를 타는 것: `Alpha`, `Transform`, `Transform3D`, `Offset`, `Background`, `Border`의 색, 글자 색(`Color`).
+- 크기를 바꾸는 수정자(`Width`, `Height`, `Size`)는 다시 측정을 일으키지만 다시 구성을 일으키지 않는다. 값은 레이아웃 수정자 노드가 측정 단계에서 읽는다. 너비 애니메이션이 이 경우다.
+- FR-41.2가 렌더러가 재생하는 애니메이션에 이미 쓰는 방식(값을 상태에 쓰고 그리기 단계에서 읽음)을 Host가 보낸 값으로 넓히는 것이다.
+- 수정자의 **종류**나 **순서**가 바뀌면(슬롯의 태그가 바뀌면) 체인은 다시 만들어진다. 값만 바뀐 경우가 이 경로다.
+
+**수용 기준.**
+1. 노드 두 개를 띄우고 첫 노드의 `Text`를 `SetProp`으로 바꾸면, 두 번째 노드의 `RenderNode`는 다시 구성되지 않는다. 첫 노드에서도 그 속성을 읽는 곳만 다시 구성된다(`RenderNodeObserver`로 센다). 시험 이름 `nfr9_host_observation_set_prop_invalidates_only_that_key`.
+2. 같은 노드의 `Enabled`를 바꿔도 `Text`만 읽는 곳은 다시 구성되지 않는다. 시험 이름 `nfr9_host_observation_other_keys_of_the_node_are_not_invalidated`.
+3. 지금과 같은 값의 `SetProp`과 `SetModifier`를 보내면 재구성이 0회이고, 그 레코드를 적용하는 데 드는 할당이 디코드한 값 객체 말고는 0바이트다(JVM `ThreadMXBean`). 시험 이름 `nfr9_host_observation_equal_value_writes_nothing`.
+4. 노드 100개의 `Offset`(또는 `Transform`)을 매 프레임 새 값으로 보내는 600프레임 동안, 렌더러가 만든 `RenderNode`의 재구성이 0회이고 수정자 체인을 다시 만드는 횟수가 0회다. 화면에는 매 프레임 새 위치가 그려진다(픽셀 또는 `boundsInRoot`로 확인). 시험 이름 `nfr9_host_observation_draw_modifiers_do_not_recompose`.
+5. `Alpha`, `Background`, `Border` 색, `Color`에 대해 같은 것을 확인한다. 시험 이름 `nfr9_host_observation_paint_modifiers_do_not_recompose`.
+6. `Width`를 매 프레임 바꾸는 600프레임 동안 그 노드는 다시 측정되지만 다시 구성되지 않는다. 형제 노드의 측정은 레이아웃이 요구하는 만큼만 일어난다. 시험 이름 `nfr9_host_observation_width_animation_remeasures_without_recomposing`.
+7. 슬롯의 수정자 종류가 바뀌면(`Alpha`가 `Offset`으로) 체인이 다시 만들어지고 새 종류가 그려진다. 시험 이름 `nfr9_host_observation_changed_modifier_kind_rebuilds_the_chain`.
+8. 데스크톱, iOS, Android, 웹이 같은 해석기 파일을 쓰므로 위 시험은 JVM 렌더러 시험으로 한 번 돈다. K/N 배포 렌더러에서는 §5.1.2의 프레임 단계 시각으로 위 4번 장면의 `compose` 단계 시간이 순수 Compose 기준선과 같은 범위인 것을 재어 이 항목에 적는다.
+
+### 5.1.5 렌더러의 정상 상태 할당 (NFR-9, `Agreed`)
+
+Host의 정상 상태 할당 규칙(경계 인코딩 0회)과 짝이 되는 렌더러의 규칙이다. 렌더러는 GC가 있는 런타임(Kotlin/Native, JVM)에서 돌고, 프레임마다 쌓인 할당은 GC 스레드의 시간과 멈춤으로 돌아온다. 측정값은 연속 애니메이션에서 GC 스레드가 프레임당 3.6ms, 같은 화면의 순수 Compose가 0.2ms다(#1150). 그래서 같은 화면을 순수 Compose로 그린 것보다 더 할당하면 그만큼 프레임 예산을 잃는다.
+
+**규칙.** 연속 애니메이션이 도는 정상 상태에서, 렌더러의 프레임당 할당 바이트는 같은 화면을 순수 Compose로 그리는 기준선의 프레임당 할당 바이트를 넘지 않는다. 허용 오차는 기준선의 10%와 프레임당 1KiB 중 큰 쪽이다([leader, 2026-12-01]). Host가 보낸 문자열이 바뀐 프레임만 그 문자열의 `String` 하나를 더 만들 수 있다(§5.1 표의 기존 예외). 레코드가 0건인 프레임은 정확히 0바이트를 할당한다([leader, 2026-12-01]).
+
+**정상 상태.** 장면을 띄우고 애니메이션을 시작한 뒤 예열 프레임 120개를 버리고, 이어지는 600프레임을 잰다([leader, 2026-12-01]). 측정 구간에는 노드의 생성, 삭제, 이동, 자산 등록이 없고, 각 프레임은 값만 다른 같은 모양의 배치를 받는다.
+
+**장면.** 대상은 Host가 모는 두 장면이다. #1150의 측정이 이 둘에서 나왔고, 어느 쪽도 FR-41.2 재생을 쓰지 않는다([leader, 2026-12-01]).
+1. `driven`: 컴포넌트가 매 프레임 Host의 컴포지션을 거쳐 노드의 너비를 쓴다(compose-rust는 Dioxus에 의존하지 않는다. 실제 VirtualDom 경로는 dioxus-compose의 NFR-9 측정이 이 수정 뒤에 다시 잰다, [leader, 2026-12-01]). 렌더러는 프레임마다 `SetModifier`(`Width`)를 받는다. 기준선은 같은 상자의 너비를 `mutableStateOf`로 매 프레임 바꾸는 순수 Compose 화면이다.
+2. `css`: CSS transition을 Host가 진행시키고 새 너비를 보낸다. 렌더러가 받는 것은 1과 같은 모양의 배치다. 기준선은 1과 같다.
+3. `renderer_played`: FR-41.2 애니메이션 100개(`Alpha`, `Transform`, `Background`)가 도는 화면이다. Host는 프레임마다 불리지 않는다. 기준선은 같은 값을 `rememberInfiniteTransition`으로 그리는 순수 Compose 화면이다. 지금 문제가 되는 경로는 아니지만 회귀를 막으려고 둔다.
+
+**재구성.** 할당과 함께 프레임당 재구성 횟수를 센다. 세 장면 모두에서 렌더러가 만든 `RenderNode`의 재구성은 0회다. 이것은 §5.1.4(Host 속성의 관찰 단위)의 규칙 2가 지켜진 결과이고, 할당 기준을 지키려면 먼저 그것이 필요하다.
+
+**재는 방법.**
+- 할당 바이트만 잰다. 시간은 §5.1 표의 다른 행과 §5.1.2가 잰다.
+- 측정 구간의 시작과 끝에서 계수기를 읽어 그 차를 프레임 수로 나눈다. 기준선도 같은 하네스, 같은 창 크기, 같은 프레임 수로 잰다.
+- **Kotlin/Native(배포 렌더러).** `scripts/parity/`의 측정 하네스가 §5.1.2의 프레임 단계 시각과 같은 기능 플래그로 장면을 띄우고, 수치를 `parity` 줄로 낸다. CI의 시험은 그 줄을 읽어 판정한다([leader, 2026-12-01]). 바이트는 `kotlin.native.runtime.GC`로 얻는다. 구간 앞에서 `GC.collect()`를 부르고, 구간 동안 `GC.autotune = false`와 충분히 큰 `GC.targetHeapBytes`로 수집을 막는다. 구간 뒤 `GC.collect()`가 남긴 `GC.lastGCInfo`의 수집 전 힙 사용량에서 구간 앞 수집 후 힙 사용량을 뺀 것이 구간의 할당 바이트다. 구간 중에 수집이 일어나 `GCInfo.epoch`가 두 번보다 많이 늘었으면 그 측정은 무효이고 다시 잰다. 이 런타임은 모든 스레드의 할당을 함께 세므로 장면에 다른 작업 스레드를 두지 않는다. `kotlin.native.runtime.GC`는 실험 API이므로 NFR-6에 따라 그것을 쓰는 코드를 어댑터 파일 하나에 둔다([leader, 2026-12-01]).
+- **JVM 개발 셸.** `com.sun.management.ThreadMXBean.getThreadAllocatedBytes`를 UI 스레드에 대해 구간 앞뒤로 읽는다. `isThreadAllocatedMemoryEnabled`가 false이면 시험은 건너뛰지 않고 실패한다. 이 값으로 할당한 자리를 찾는다(JFR의 할당 표본을 쓰면 호출 위치까지 나온다).
+- 판정은 K/N 값으로 한다. 배포되는 것이 K/N이기 때문이다. 두 런타임의 수치와 측정 환경(기기, OS, 빌드 설정, 기준선 값)을 모두 이 항목에 적는다.
+
+**빈 프레임.** 레코드가 0건인 프레임의 할당은 0바이트다. 지금 `serveFrameRequests`(`FrameRequests.kt`)는 프레임마다 `withTimeoutOrNull`로 타임아웃 코루틴과 예약 핸들을 만들고, `TimeSource.Monotonic.markNow()`를 `TimeMark`로 받아 박싱한다. 이 둘을 할당하지 않는 방식으로 바꾼다. 멈춘 클록을 알아채는 방법은 재사용하는 타이머 하나이고, 시각은 `Long` 나노초로 든다. `renderFrame`과 `applyTransaction`도 빈 배치에서 아무것도 할당하지 않는다. 오류 목록을 미리 만들지 않고, 프레임마다 만드는 캡처 람다가 없다.
+
+**수용 기준.**
+1. `driven`과 `css` 장면에서 K/N 렌더러의 프레임당 할당 바이트가 기준선 × 1.1과 기준선 + 1KiB 중 큰 값 이하다. 측정값을 이 항목에 적는다. 시험 이름 `nfr9_renderer_allocation_driven_matches_compose`, `nfr9_renderer_allocation_css_matches_compose`.
+2. `renderer_played` 장면에서 같은 상한을 지킨다. 시험 이름 `nfr9_renderer_allocation_renderer_played_matches_compose`.
+3. JVM 개발 셸에서 같은 세 장면의 UI 스레드 할당이 같은 상한 안이다. 시험 이름은 1과 2의 이름에 `_on_the_jvm`을 붙인다. CI의 렌더러 시험에서 돈다.
+4. 레코드가 0건인 배치로 600프레임을 도는 동안 프레임 요청 처리부터 배치 적용 끝까지의 할당이 0바이트다. JVM과 K/N 모두에서 잰다. 시험 이름 `nfr9_renderer_allocation_empty_frame_allocates_nothing`.
+5. 600프레임을 두 번 연속 재었을 때 두 번째 구간의 프레임당 할당이 첫 구간보다 늘지 않는다(누수나 캐시 미작동이 없다). 시험 이름 `nfr9_renderer_allocation_does_not_grow_across_runs`.
+6. 세 장면의 측정 구간 동안 `RenderNode` 재구성이 0회다(`RenderNodeObserver`로 센다). 시험 이름 `nfr9_renderer_allocation_animation_does_not_recompose_nodes`.
+7. 돌고 있는 애니메이션이 없는 노드는 애니메이션 상태를 갖지 않는다. 애니메이션 보관소는 그 노드에 애니메이션이 시작될 때 처음 만든다. 정적인 행 300개 화면은 보관소 0개다([leader, 2026-12-01]). 시험 이름 `nfr9_renderer_allocation_nodes_without_animation_have_no_holder`.
+8. 상한을 넘으면 CI가 실패한다. 경고로 두지 않는다.
+
+**하지 않는 것과 그 이유.**
+- 애니메이션 장면에서 0바이트를 요구하지 않는다. 순수 Compose도 프레임마다 할당하므로(스냅샷 레코드, 그리기 명령) 0바이트는 Compose를 고쳐야만 지킬 수 있다. 같은 일을 하는 화면끼리 비교하는 것이 공정한 기준이다. 빈 프레임은 Compose가 할 일이 없으므로 0바이트다.
+- GC 시간을 기준으로 삼지 않는다. GC 시간은 힙 크기와 수집기 설정에 따라 흔들리고, 할당 바이트는 흔들리지 않는다.
+
+**참고: 측정 요청.** 측정 요청 경로(`Measurement.kt`)는 요청마다 많이 할당한다. 문자열 사본, 캐시 없는 `TextMeasurer`(`cacheSize = 0`)의 문단 배치, 노드 측정마다 재사용하지 않는 서브컴포지션이 그것이다. 다만 대상 장면은 프레임마다 측정 요청을 0회 보내므로([leader, 2026-12-01]) #1150의 원인이 아니다. 측정을 자주 하는 장면에서는 따로 다룰 일이다.
+
+---
 
 ### 5.2 메모리 (NFR-3)
 
@@ -6671,7 +7093,7 @@ Objective-C 쪽은 Java의 역할(role)을 **클래스 이름 문자열**로 바
 2026-10-03부터 배포되는 데스크톱 렌더러는 AWT 없는 Kotlin/Native 정적 라이브러리입니다(NFR-14). 각 플랫폼 창은 Compose semantics 트리를 플랫폼 접근성 트리로 내보내고, 화면 판독기와 자동화 도구가 요청하는 동작을 Compose semantics 동작과 Host 사건으로 연결해야 합니다.
 
 - **macOS (`NSAccessibility`, #418)**:
-  - 단일 창(`runRenderer`)과 다중 창(`MacosWindowBackend`) 모두 런루프 턴(`pumpHost`)을 돌아 포인터·키보드·접근성 사건을 Compose 장면으로 전달하고, 매 프레임 뒤에 `NSAccessibility` 트리(`AppKitAccessibilityTree`, `backdrop.accessibilityChildren`)를 갱신합니다.
+  - 단일 창(`runRenderer`)과 다중 창(`MacosWindowBackend`) 모두 런루프 턴(`pumpHost`)을 돌아 포인터·키보드·접근성 사건을 Compose 장면으로 전달하고, semantics가 바뀔 때마다 `NSAccessibility` 트리(`AppKitAccessibilityTree`, `backdrop.accessibilityChildren`)의 바뀐 요소를 갱신합니다(§7.3, [leader, 2026-12-01]: 기술적 정정이며 판독기는 여전히 모든 변경을 봅니다).
   - `Button`과 클릭 가능한 컨테이너(`Row`, `Column`, `Box`, `Surface`, `Card`에 `OnClick`이 붙은 노드, FR-46)가 모두 `AXButton` 역할과 자식 텍스트를 합친 라벨로 노출됩니다.
   - 외부 프로세스(`System Events` / `AXUIElement`)나 프로세스 안 스냅샷(`accessibilitySnapshot`)이 창을 처음 질의할 때부터 트리가 채워져 있어야 하며, `AXPress`(`accessibilityPerformPress`), 값 설정(`setAccessibilityValue`), 포커스 이동(`setAccessibilityFocused`)을 호출하면 `HostEvent`가 전달되고 새 프레임과 갱신된 접근성 트리가 그려집니다.
   - 요소의 `AXPosition`/`AXFrame`은 그려진 자리와 같은 화면 좌표입니다. 창의 접근성 트리는 위가 원점인 장면 좌표를 창 내용의 화면 사각형 위쪽에서부터 재서 놓습니다(호스트 뷰가 뒤집힌 뷰든 아니든 같음). 주 디스플레이의 위나 아래에 있는 디스플레이의 창도, 1x와 2x에서도 같습니다(#937, 포크 #257, 핀 c7fc0146은 #1085). 시험: 포크 `extended/window/native/macos/test/AccessibilityFrameTest.kt`의 `a_control_at_the_top_of_the_content_ends_at_the_contents_top_edge`, `a_control_at_the_bottom_of_the_content_starts_at_the_contents_bottom_edge`, `a_window_on_a_display_above_or_below_the_primary_one_keeps_its_controls_in_place`, `the_button_in_the_issue_reads_where_it_is_drawn`, `an_unflipped_host_view_still_counts_the_scenes_y_down_from_the_top`, `the_windows_reader_frames_are_where_its_view_draws_them`. 두 번째 디스플레이와 VoiceOver 커서는 사람이 확인합니다(darkpyonix#141).
@@ -6689,6 +7111,39 @@ Objective-C 쪽은 Java의 역할(role)을 **클래스 이름 문자열**로 바
 - [ ] Windows UI Automation 컨트롤 패턴·상태·계층·동작 노출 및 Narrator 확인 (#419)
 
 VoiceOver 수동 절차는 `experiments/accessibility/README.md`에 있습니다. 오늘까지는 VoiceOver를 켜는 것만으로 프로세스가 죽어서 2단계를 넘어갈 수 없었고, 이제 끝까지 진행할 수 있습니다.
+
+### 7.3 접근성 갱신은 바뀐 것만 (NFR-8, NFR-9, `Agreed`)
+
+[leader, 2026-12-01]에 합의되었다(#1148).
+
+**측정된 문제.** 2026-12-01 macOS 릴리스 빌드 xctrace 프로필에서 접근성 트리를 매 프레임 처음부터 다시 만들었습니다. `ComposeWindow.describeForReaders` → `describeTree` → `describe(SemanticsNode)`가 프레임마다 UI 스레드 1.01ms를 썼고(120Hz 예산 8.33ms의 12%), 같은 화면의 순수 Compose는 0입니다. 그린 프레임마다 트리 전체를 다시 서술하고(`pushIfChanged(afterDrawing = true)`) 그 목록을 앞 목록과 통째로 비교하기 때문입니다. 비교가 같으면 OS에는 아무것도 가지 않지만 서술과 비교 비용은 매 프레임 남습니다. macOS Kotlin/Native에서는 렌더러가 시작할 때 `listenForReader()`로 "판독기가 듣는 중"을 영구히 켜고, 단일 창 경로가 한 프레임에 서술을 세 번까지 부릅니다.
+
+**규칙.**
+
+1. **변경의 출처는 Compose입니다.** 창은 `PlatformContext.SemanticsOwnerListener`의 신호(`onSemanticsOwnerAppended`, `onSemanticsOwnerRemoved`, `onSemanticsChange`, `onLayoutChange`)만 변경으로 봅니다. 변경 신호는 무효화된 semantics 노드 id를 알려 줍니다(포크 작업). "프레임을 그렸다"는 변경이 아닙니다. 신호가 없는 프레임에서는 트리를 걷지 않고, 서술하지 않고, 비교하지 않고, OS를 부르지 않습니다.
+2. **보내는 단위는 노드입니다.** OS에 가는 것은 신호가 알려 준 노드 가운데 semantics가 실제로 바뀐 노드, 새로 생긴 노드, 사라진 노드뿐입니다. 플랫폼 요소는 semantics 노드 id로 유지되고, 바뀌지 않은 노드의 플랫폼 요소는 같은 객체로 남으며 알림도 없습니다. 구조 알림(`NSAccessibilityLayoutChangedNotification`, UIA `StructureChanged`, AT-SPI `children-changed`)은 바뀐 부모에만 보냅니다.
+3. **자리는 물을 때 계산합니다.** 판독기가 요소의 사각형을 물으면(`accessibilityFrame`, UIA `get_BoundingRectangle`, AT-SPI `GetExtents`) 그 노드의 `boundsInWindow`로 계산합니다. 그래서 레이아웃만 바뀌는 애니메이션(폭 전환, 스크롤, 이동)은 OS에 아무것도 보내지 않고, 포커스된 요소가 움직였을 때만 위치 변경 알림 하나를 보냅니다. 이 규칙은 판독기의 질의가 장면과 같은 스레드에 도착한다는 것이 플랫폼마다 시험으로 증명된 곳에만 적용됩니다. **증명되지 않거나 다른 스레드로 오는 플랫폼에서는 바뀐 노드의 사각형을 변경과 함께 보냅니다(대체 경로).** 이때도 사각형이 바뀐 노드만 보내고, 레이아웃 신호가 없는 프레임에는 보내지 않습니다.
+4. **판독기가 없으면 아무것도 하지 않습니다.** 플랫폼이 보조 기술이 듣고 있다고 말하지 않는 동안(macOS `voiceOverEnabled` 또는 창이 질의를 받음, Windows `UiaClientsAreListening`, Linux `org.a11y.Status`) 리스너는 무효화된 노드 id만 상한 있는 집합에 모으고 서술하지 않습니다. 판독기의 첫 질의에서 전체를 한 번 서술합니다. 렌더러는 시작할 때 듣는 상태를 강제로 켜지 않습니다(`listenForReader()`를 시작 시 부르지 않음).
+5. **한 프레임에 서술은 많아야 한 번입니다.** 같은 프레임의 두 번째 호출은 상수 시간에 끝납니다. `onFrameDrawn`에 서술을 거는 일은 없습니다.
+6. **비용 상한.**
+   - 변경 신호가 없는 프레임: 접근성 경로의 비용은 상수(플래그 하나 읽기)이고 할당 0회입니다.
+   - 변경이 있는 프레임: 서술은 바뀐 노드 수에 비례합니다.
+   - 수치 상한은 측정에서 정합니다. #1148의 화면(dioxus-compose `experiments/nfr9-width-transition`, macOS 릴리스 빌드, Kotlin/Native)에서 판독기가 듣는 상태로 (가) semantics가 바뀌지 않는 폭 전환과 (나) 1000개 노드 중 하나의 라벨이 프레임마다 바뀌는 경우를 xctrace(Time Profiler)로 재고, 접근성 함수(`describeForReaders` 이하)의 프레임당 UI 스레드 시간 p99를 같은 화면의 순수 Compose 기준선과 함께 이 항목 아래에 기기, OS, 빌드 설정과 같이 적습니다. 원자료는 dioxus-compose `experiments/nfr9-width-transition/results/profile/`에 둡니다. 첫 상한은 (나)의 측정값에 50% 여유를 더한 값이고, 그 값이 정해질 때 측정값과 함께 이 문장에 적습니다. 실행이 안정되면 상한을 좁힙니다([leader, 2026-12-01]). 그 전까지 (가)의 기준은 측정 하한 안에서 0입니다.
+7. **소유.** Kotlin/Native 창(macOS, Windows, Linux)과 `AccessibilityCache`, `SceneSemantics`, `ComposeWindow.describeForReaders`, 플랫폼별 트리(`AppKitAccessibilityTree`, `AtspiWindow`, `win32_window.c`의 UIA 제공자), 노드 id를 알려 주는 변경 신호는 포크(`thisisthepy/compose-multiplatform-core-extended`, `extended`)에서 고칩니다. 이 저장소의 것은 GraalVM 경로(`renderer/desktop/src/AppKitAccessibility.kt`의 `NativeSemantics`와 `AppKitWindow.kt`, `Win32Window.kt`, `X11Window.kt`의 호출)와 Kotlin/Native 렌더러의 창 연결(`renderer/macos/src/MacosRenderer.kt`, `MacosWindowBackend.kt`, `renderer/windows/src/Win32Window.kt`, `renderer/linux/src/LinuxWindow.kt`)입니다. iOS, Android, Web은 Compose 기본 접근성 브리지를 쓰고, 같은 규칙을 지키는지 시험으로 확인합니다.
+8. **노드마다 시험 태그를 달지 않습니다.** 배포되는 렌더러는 Host 노드마다 `testTag`를 붙이지 않습니다. 태그가 붙으면 모든 노드가 semantics 노드가 되어 접근성 트리와 그 서술 비용이 노드 수만큼 자라기 때문입니다. 시험 실행만 시작할 때 한 번 읽는 설정(`DXC_NODE_TEST_TAGS=1` 또는 같은 이름의 JVM 속성)으로 켭니다. iOS는 `testTag`를 `accessibilityIdentifier`로 내보내므로, 그 식별자가 필요한 앱도 이 설정으로 켭니다. NFR-9 시험(§5.1)과 §7.3의 접근성 시험은 이 설정을 끈 채 돌아 배포되는 렌더러를 잽니다([leader, 2026-12-01]).
+
+### 수용 기준
+
+1. 판독기가 듣는 동안, semantics를 바꾸지 않는 연속 애니메이션(투명도, `graphicsLayer` 이동, 폭 전환)이 도는 창에서 첫 프레임 뒤 OS로 가는 접근성 갱신이 0건이고 트리 서술이 0회입니다. 시험: `nfr9_accessibility_animation_without_semantics_change_sends_nothing`(macOS, Windows, Linux 각각), 포크 `extended/window/scene/test/AccessibilityUpdateTest.kt`의 `an_animation_that_changes_no_semantics_describes_nothing_after_the_first_frame`.
+2. 노드 1000개 화면에서 노드 하나의 라벨이 바뀌면 OS로 가는 갱신은 그 노드 하나이고 나머지 999개의 플랫폼 요소는 같은 객체로 남습니다. 시험: `nfr9_accessibility_one_node_change_updates_that_node_only`(플랫폼마다), 포크 `a_changed_label_updates_that_element_only`.
+3. 변경 신호가 무효화된 노드 id를 알려 줍니다. 시험: 포크 `a_semantics_change_reports_the_invalidated_node_ids`.
+4. 노드 하나가 생기거나 사라지면 구조 알림은 그 부모에만 갑니다. 시험: `nfr9_accessibility_added_node_notifies_its_parent_only`.
+5. 판독기의 질의가 장면 스레드에 도착합니다. 플랫폼마다 시험 하나: `nfr9_accessibility_macos_reader_query_arrives_on_the_scene_thread`, `nfr9_accessibility_windows_reader_query_arrives_on_the_scene_thread`, `nfr9_accessibility_linux_reader_query_arrives_on_the_scene_thread`. 통과하지 않는 플랫폼은 규칙 3의 대체 경로를 쓰고, 그 플랫폼에서 `nfr9_accessibility_fallback_pushes_bounds_of_changed_nodes_only`가 통과합니다.
+6. 레이아웃만 바뀌는 애니메이션 중에 판독기가 묻는 사각형이 그 프레임에 그려진 자리와 같습니다(§7.2의 `AXFrame` 시험과 같은 기준). 시험: `nfr9_accessibility_bounds_are_read_when_asked_during_a_resize_animation`.
+7. 판독기가 듣지 않는 동안 서술이 0회이고, 판독기의 첫 질의에 전체 트리가 있습니다. 시험: `nfr9_accessibility_no_reader_describes_nothing`, `nfr9_accessibility_first_reader_query_sees_the_whole_tree`.
+8. **이 저장소 몫, 포크 핀과 무관하게 지금 고칩니다.** macOS Kotlin/Native 렌더러가 시작할 때 `listenForReader()`로 듣는 상태를 고정하지 않고(`MacosRenderer.kt`, `MacosWindowBackend.kt`), `onFrameDrawn`에 `describeForReaders`를 걸지 않아 그린 프레임 하나에 서술이 많아야 한 번입니다. 시험: `renderer/macos/test/`의 `nfr9_accessibility_startup_does_not_latch_reader_listening`, `nfr9_accessibility_describes_at_most_once_per_frame`(단일 창과 다중 창).
+9. 비용: 규칙 6의 방법으로 잰 (가)가 측정 하한 안에서 0이고, (나)가 측정값으로 정한 상한 안입니다. 수치를 이 항목에 적습니다. 시험: `nfr9_accessibility_cost_stays_inside_the_frame_budget`.
+10. Android, Web, iOS: 1과 2를 Compose 기본 브리지 위에서 확인합니다([leader, 2026-12-01]). Android는 에뮬레이터에 시험용 `AccessibilityService`를 설치하고 adb로 켜서(`enabled_accessibility_services`, `accessibility_enabled 1`), 바뀌지 않는 장면 동안 그 서비스가 받은 `AccessibilityEvent`를 셉니다. 서비스가 앱 창을 보았는지와, 라벨을 한 번 바꾸면 사건이 오는지를 함께 확인해 살아 있는 서비스로 판정합니다: `nfr9_accessibility_android_animation_sends_nothing`. Web은 접근성 DOM 덧층의 변화를 셉니다: `nfr9_accessibility_web_animation_sends_nothing`. iOS는 우리가 셀 수 있는 지점이 없으므로 지금은 VoiceOver로 **사람이 확인합니다**. 그 절차는 소유자 확인 목록(darkpyonix#141)에 있습니다. TalkBack과 브라우저 판독기로 읽히는지도 사람이 확인합니다.
 
 ## 8. 열린 질문 추적
 

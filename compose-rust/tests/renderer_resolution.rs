@@ -475,6 +475,7 @@ fn nfr14_a_workspace_static_build_comes_before_the_native_image() {
             target_os: SAMPLE_TARGET_OS,
             crate_schema_hash: None,
             release_base_url: None,
+            frame_phases: false,
             fetch: None,
         })
     };
@@ -530,6 +531,7 @@ fn nfr14_a_windows_workspace_kit_is_static() {
         target_os: WINDOWS_OS,
         crate_schema_hash: None,
         release_base_url: None,
+        frame_phases: false,
         fetch: None,
     })
     .expect("the kit is there");
@@ -867,6 +869,7 @@ fn nfr11_a_renderer_built_in_the_workspace_is_named_after_where_it_sits() {
         target_os: "macos",
         crate_schema_hash: None,
         release_base_url: None,
+        frame_phases: false,
         fetch: None,
     })
     .expect("the workspace has a renderer in it");
@@ -898,6 +901,7 @@ fn nfr10_a_renderer_the_variable_points_at_is_named_after_where_it_sits() {
         target_os: "macos",
         crate_schema_hash: None,
         release_base_url: None,
+        frame_phases: false,
         fetch: None,
     })
     .expect("the variable points at a renderer");
@@ -961,6 +965,7 @@ fn nfr11_a_renderer_that_already_answers_to_its_location_is_left_alone() {
         target_os: "macos",
         crate_schema_hash: None,
         release_base_url: None,
+        frame_phases: false,
         fetch: None,
     });
 
@@ -1352,6 +1357,7 @@ fn acquire_for(
         target_os,
         crate_schema_hash: None,
         release_base_url: None,
+        frame_phases: false,
         fetch: match fetch {
             Network::Forbidden => None,
             Network::Allowed(fetch) => Some(fetch),
@@ -2837,6 +2843,7 @@ fn acquire_schema_for(
         target_os,
         crate_schema_hash: Some(crate_hash),
         release_base_url: base,
+        frame_phases: false,
         fetch,
     })
 }

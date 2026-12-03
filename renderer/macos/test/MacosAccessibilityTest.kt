@@ -27,6 +27,8 @@ import org.thisisthepy.compose.window.macos.accessibilitySnapshot
 import platform.AppKit.NSAccessibilityProtocol
 import platform.AppKit.NSApplication
 import platform.AppKit.NSWindow
+import platform.AppKit.NSWorkspace
+import platform.AppKit.voiceOverEnabled
 import platform.Foundation.NSDate
 import platform.Foundation.NSDefaultRunLoopMode
 import platform.Foundation.NSRunLoop
@@ -140,13 +142,14 @@ class MacosAccessibilityTest {
         }
         val turns = startSingleWindowTurns(window)
         try {
-            // Wait for the single-window turn loop to run without any in-process caller
-            // touching accessibilityChildren() first. Once turns run, accessibilityActive is
-            // true and the controls have non-zero measured bounds in accessibilitySnapshot().
-            spinLoopUntil { window.accessibilityActive }
-            assertTrue(
+            // Nobody has asked for the tree yet, so nothing listens unless VoiceOver is on.
+            // The snapshot below asks the way an outside client does, and that query alone
+            // must be enough to fill the tree.
+            spinLoop(0.2)
+            assertEquals(
+                NSWorkspace.sharedWorkspace.voiceOverEnabled,
                 window.accessibilityActive,
-                "Single-window turn loop must activate accessibility from the first frame so external System Events / AX clients see the tree",
+                "starting the turns must not turn reader listening on by itself",
             )
 
             spinLoopUntil {
@@ -333,9 +336,10 @@ class MacosAccessibilityTest {
         try {
             val platformWindow = opened as dev.darkpyonix.composerust.ui.platform.MacosPlatformWindow
             val nsWindow: NSWindow = platformWindow.nativeWindow
-            assertTrue(
+            assertEquals(
+                NSWorkspace.sharedWorkspace.voiceOverEnabled,
                 platformWindow.accessibilityActive,
-                "Multi-window NSWindow must activate accessibility on open so external System Events / AX clients see the tree",
+                "opening a window must not turn reader listening on by itself",
             )
             spinLoopUntil {
                 findAxElements(nsWindow.contentView).any {

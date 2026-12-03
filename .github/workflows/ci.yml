@@ -17,6 +17,13 @@ on:
         description: 'all, fast, measure, owner_checks, memory_report, publish_schema_renderer, or suites and job names separated by commas'
         type: string
         default: all
+      frame_phases:
+        # Builds the Windows kit and, with publish_schema_renderer, the renderer-dev renderers
+        # with the renderer's framePhases feature, which records how long each frame spends in
+        # each phase. Off by default; a release never carries it.
+        description: 'Build the renderers with framePhases'
+        type: boolean
+        default: false
 
 concurrency:
   group: dev-ci
@@ -48,6 +55,7 @@ jobs:
       test_samples: ${{ steps.choose.outputs.test_samples }}
       test_memory_report: ${{ steps.choose.outputs.test_memory_report }}
       publish_schema_renderer: ${{ steps.choose.outputs.publish_schema_renderer }}
+      test_android_emulator: ${{ steps.choose.outputs.test_android_emulator }}
       measure: ${{ steps.choose.outputs.measure }}
       samples: ${{ steps.choose.outputs.samples }}
       samples_desktop_only: ${{ steps.choose.outputs.samples_desktop_only }}
@@ -76,6 +84,7 @@ jobs:
     uses: ./.github/workflows/windows-static.yml
     with:
       part: kit
+      frame_phases: ${{ inputs.frame_phases == true }}
     secrets: inherit
   windows_static_consumer:
     if: needs.plan.outputs.windows_static_consumer == 'true'
@@ -83,6 +92,7 @@ jobs:
     uses: ./.github/workflows/windows-static.yml
     with:
       part: consumer
+      frame_phases: ${{ inputs.frame_phases == true }}
     secrets: inherit
   # The resize gate drags the kit's renderer, the release build that ships, rather than
   # building a debug one of its own, which took almost two hours of its three.
@@ -160,4 +170,13 @@ jobs:
     if: needs.plan.outputs.publish_schema_renderer == 'true'
     needs: plan
     uses: ./.github/workflows/publish-schema-renderer.yml
+    with:
+      frame_phases: ${{ inputs.frame_phases == true }}
+    secrets: inherit
+  # The Android checks that need a running device, on an x86_64 emulator. In all, and
+  # skipped by leaving it out of a list.
+  test_android_emulator:
+    if: needs.plan.outputs.test_android_emulator == 'true'
+    needs: plan
+    uses: ./.github/workflows/test-android-emulator.yml
     secrets: inherit

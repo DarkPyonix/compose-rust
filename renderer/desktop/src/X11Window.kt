@@ -3,6 +3,9 @@
 
 package dev.darkpyonix.composerust.ui.platform
 
+import dev.darkpyonix.composerust.runtime.framePhaseFrameDone
+import dev.darkpyonix.composerust.runtime.framePhasePresent
+import dev.darkpyonix.composerust.runtime.framePhaseWindowTick
 import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.scene.CanvasLayersComposeScene
 import androidx.compose.ui.scene.ComposeScene
@@ -107,7 +110,8 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
     val textInput = NativeTextInput()
     // Input and resizing made up from inside the window, for the parity check. Unset, nothing runs.
     val synthetic = System.getenv("DXC_SYNTH")?.let { SyntheticInput(it) }
-    val semantics = NativeSemantics { elements ->
+    val sceneThread = Thread.currentThread()
+    val semantics = NativeSemantics(AccessibilityReport.forWindow { Thread.currentThread() === sceneThread }) { elements ->
         if (report) {
             System.err.println("compose-rust: the window has ${elements.size} things to say")
         }
@@ -200,6 +204,10 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
         // a coroutine resumed on the main dispatcher reaches that one.
         work.loopWake.attach(window::wake)
         FrameMainDispatcher.loopWake.attach(window::wake)
+        // How often the Host was called against the clock this window should have, when asked.
+        // The image cannot count the display's refreshes from here, so the window is held to a
+        // timer at the fallback rate.
+        val clockReport = fallbackFrameClockReport()
         while (!closed) {
             if (autoExitMillis != null &&
                 (System.nanoTime() - autoStarted) / NANOS_PER_MILLI >= autoExitMillis
@@ -213,6 +221,7 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
             // because a window with nothing happening should rest rather than spin, and
             // because a resize that arrives during the wait is drawn inside it.
             window.pump(TURN_WAIT_MILLIS)
+            clockReport?.poll()
             // Before the events and before the drawing. What is waiting here is the
             // scene's own work, and a list that asked for rows on the last frame wants
             // them in hand before this one is measured.
@@ -295,6 +304,23 @@ private fun drawFrame(
     nanos: Long,
     size: androidx.compose.ui.unit.IntSize,
 ): Boolean {
+    // One frame of the frame-phase record: begun at the window's tick, written once the
+    // frame is presented or skipped.
+    framePhaseWindowTick(0)
+    try {
+        return drawSceneFrame(window, context, scene, nanos, size)
+    } finally {
+        framePhaseFrameDone()
+    }
+}
+
+private fun drawSceneFrame(
+    window: ForkX11Window,
+    context: org.jetbrains.skia.DirectContext,
+    scene: ComposeScene,
+    nanos: Long,
+    size: androidx.compose.ui.unit.IntSize,
+): Boolean {
     if (!window.beginFrame()) return false
     val target = org.jetbrains.skia.BackendRenderTarget.makeGL(
         size.width, size.height, 0, 0, 0, GL_RGBA8,
@@ -317,7 +343,7 @@ private fun drawFrame(
     surface.flushAndSubmit(true)
     surface.close()
     target.close()
-    window.present(size.width, size.height)
+    framePhasePresent { window.present(size.width, size.height) }
     return true
 }
 

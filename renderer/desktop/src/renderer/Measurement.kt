@@ -79,6 +79,17 @@ object RendererMeasure {
      * measured. Nothing here throws into the caller, which is native code.
      */
     fun measure(requests: ByteBuffer, count: Int, results: ByteBuffer): Int {
+        if (!FRAME_PHASES) return measureRecords(requests, count, results)
+        val phases = activeFramePhases ?: return measureRecords(requests, count, results)
+        phases.begin(FramePhase.Measure)
+        try {
+            return measureRecords(requests, count, results)
+        } finally {
+            phases.end(FramePhase.Measure)
+        }
+    }
+
+    private fun measureRecords(requests: ByteBuffer, count: Int, results: ByteBuffer): Int {
         val thread = uiThread ?: return MeasureRecords.CALL_UNAVAILABLE
         if (currentThreadToken() != thread) return MeasureRecords.CALL_OFF_UI_THREAD
         val context = context ?: return MeasureRecords.CALL_UNAVAILABLE

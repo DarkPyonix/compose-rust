@@ -1,5 +1,7 @@
 package dev.darkpyonix.composerust.ui.platform
 
+import dev.darkpyonix.composerust.runtime.FRAME_PHASES
+import dev.darkpyonix.composerust.runtime.activeFramePhases
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import org.graalvm.nativeimage.PinnedObject
@@ -125,6 +127,9 @@ class NativeHostConnection : HostConnection {
     override fun shutdown() = hostShutdown()
 
     private fun checkStatus(status: Int, operation: String, event: HostEvent? = null) {
+        // Every Host call is checked the moment it returns, before its batch is decoded:
+        // that is where host time ends and apply time begins.
+        if (FRAME_PHASES) activeFramePhases?.hostReturned()
         if (status != STATUS_OK) {
             // Which event, and from where. A bare status says a call was refused and
             // leaves the two questions that actually locate it unanswered: -2 is the Host

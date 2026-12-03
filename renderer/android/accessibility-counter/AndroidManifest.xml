@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  A test accessibility service for the emulator checks: it counts the accessibility events an
+  application sends and logs the counts, so a check can tell an animation that sends a reader
+  nothing from one that sends everything. Built by .github/scripts/build-accessibility-counter.sh
+  with the SDK's own tools; it is never shipped.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="dev.darkpyonix.composerust.accessibilitycounter">
+    <application android:label="@string/name">
+        <service
+            android:name=".CounterService"
+            android:exported="true"
+            android:label="@string/name"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/counter_service" />
+        </service>
+    </application>
+</manifest>

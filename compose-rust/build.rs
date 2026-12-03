@@ -231,6 +231,7 @@ fn main() {
         target_os: &target_os,
         crate_schema_hash: crate_schema_hash.as_deref(),
         release_base_url: renderer_url.as_deref(),
+        frame_phases: std::env::var_os("CARGO_FEATURE_FRAME_PHASES").is_some(),
         fetch: Some(&fetch),
     }) {
         Ok(renderer) => renderer,
@@ -1051,8 +1052,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import dev.darkpyonix.composerust.foundation.LocalNativeViewWindow
 import dev.darkpyonix.composerust.foundation.LocalOsMenuPresenter
+import dev.darkpyonix.composerust.runtime.AndroidFramePhases
 import dev.darkpyonix.composerust.runtime.ComposeRustContent
 import dev.darkpyonix.composerust.ui.platform.AndroidActivityWindow
+import dev.darkpyonix.composerust.ui.platform.AndroidFrameClockReport
 import dev.darkpyonix.composerust.ui.platform.AndroidNativeViewWindow
 import dev.darkpyonix.composerust.ui.platform.AndroidNotifications
 import dev.darkpyonix.composerust.ui.platform.AndroidOsMenuPresenter
@@ -1093,6 +1096,11 @@ class MainActivity : ComponentActivity() {{
             notificationPermission.launch("android.permission.POST_NOTIFICATIONS")
         }}
         AndroidNotifications.handle(intent)
+        // A launch that asks for the frame clock check tells the Host before the Host exists.
+        AndroidFrameClockReport.prepare(intent)
+        // And one that asks for a frame-phase trace names its file before the Host starts,
+        // which is when the Host reads it.
+        AndroidFramePhases.prepare(this)
         val host = ComposeRustRuntime.host()
         val requestedNodeId = savedInstanceState?.getInt(AndroidWindowBackend.EXTRA_WINDOW_NODE_ID, 0)
             ?: intent.getIntExtra(AndroidWindowBackend.EXTRA_WINDOW_NODE_ID, 0)

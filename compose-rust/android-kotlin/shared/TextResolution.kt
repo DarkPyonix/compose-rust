@@ -57,7 +57,7 @@ import dev.darkpyonix.composerust.ui.node.fontTracking
 import dev.darkpyonix.composerust.ui.node.Node
 import dev.darkpyonix.composerust.ui.node.systemFontFamily
 import dev.darkpyonix.composerust.ui.overflow
-import dev.darkpyonix.composerust.ui.paintProp
+import dev.darkpyonix.composerust.ui.paintPropByKind
 import dev.darkpyonix.composerust.ui.role
 import dev.darkpyonix.composerust.ui.typeRole
 
@@ -846,7 +846,9 @@ internal fun Node.textInput(
             else -> false
         },
         fonts = bytes(PropertyKind.Font)?.let(FontRefRecords::decodeBlob) ?: emptyList(),
-        color = paintProp(PropertyKind.Color),
+        // Observed only for what kind of colour it is. The colour itself is read while the
+        // text is drawn, through the colour the text is given, so a new colour redraws it.
+        color = paintPropByKind(PropertyKind.Color),
         textAlign = role(PropertyKind.TextAlign, TextAlign.entries.toTypedArray()),
         overflow = overflow(),
         fontFeatures = fontFeatures,

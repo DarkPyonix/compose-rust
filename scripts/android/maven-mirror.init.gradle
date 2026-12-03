@@ -1,0 +1,58 @@
+// Installed by scripts/build-sample-apks.sh into the Gradle user home's init.d for as long as
+// the build runs, because `dx build --platform android` generates the Gradle project and runs
+// its wrapper itself, so there is no command line to pass `--init-script` on.
+//
+// Maven Central answers 429 Too Many Requests when runners share an address, and a 429 ends
+// the resolution there: the repositories after Central are never asked. Every repository that
+// is Maven Central becomes Google's mirror of it (COMPOSE_MAVEN_MIRROR overrides which), in
+// its place, and Central is added again after it for anything the mirror lacks. That holds for
+// the plugin, settings, buildscript and project repositories.
+
+def mirrorUrl = (System.getenv("COMPOSE_MAVEN_MIRROR") ?: "").split("[\\s,]+").find { !it.isEmpty() } ?:
+    "https://maven-central.storage-download.googleapis.com/maven2/"
+
+// Retry a 429 or a 5xx with backoff, and wait longer for a slow answer. GRADLE_OPTS carries
+// the same values to the client; they are set here as well because the build runs in the
+// daemon, and a property already given on the command line is left as it is.
+[
+    "org.gradle.internal.http.connectionTimeout": "60000",
+    "org.gradle.internal.http.socketTimeout": "120000",
+    "org.gradle.internal.repository.max.retries": "8",
+    "org.gradle.internal.repository.initial.backoff": "2000",
+].each { key, value -> if (System.getProperty(key) == null) System.setProperty(key, value) }
+
+def centralHosts = ["repo.maven.apache.org", "repo1.maven.org"] as Set
+def fallbackName = "MavenCentralAfterMirror"
+// The Centrals added back are known by identity, not by name: Gradle renames a second
+// repository with the same name (MavenCentralAfterMirror2), so a name check would treat it as
+// a fresh Central and mirror it again without end.
+def addedBack = Collections.newSetFromMap(new IdentityHashMap())
+
+def mirrorCentral = { RepositoryHandler handler ->
+    handler.withType(MavenArtifactRepository).all { repository ->
+        if (addedBack.contains(repository)) return
+        def asked = repository.url
+        if (asked == null || !(asked.host in centralHosts)) return
+        def centralUrl = asked.toString()
+        repository.url = mirrorUrl
+        // In this closure a local named url would shadow the repository's property.
+        // Marked inside the configure block: Gradle runs it before the repository joins the
+        // handler, and joining runs this `all` callback on it straight away.
+        handler.maven { added ->
+            addedBack.add(added)
+            added.name = fallbackName
+            added.url = centralUrl
+        }
+    }
+}
+
+beforeSettings { settings ->
+    mirrorCentral(settings.pluginManagement.repositories)
+    mirrorCentral(settings.buildscript.repositories)
+    mirrorCentral(settings.dependencyResolutionManagement.repositories)
+}
+
+beforeProject { project ->
+    mirrorCentral(project.buildscript.repositories)
+    mirrorCentral(project.repositories)
+}

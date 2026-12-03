@@ -183,12 +183,10 @@ class MacosWindowBackend(
             created.leaveRightClickMenuToCompose()
             @Suppress("DEPRECATION")
             created.setContent(content)
-            created.listenForReader()
-            val previousOnFrameDrawn = created.onFrameDrawn
-            created.onFrameDrawn = { width, height ->
-                previousOnFrameDrawn?.invoke(width, height)
-                created.host?.describeForReaders(drew = true)
-            }
+            // Listening is not turned on here and nothing describes after a draw: the
+            // window's turn describes its tree once a frame, and only once a reader asks
+            // for it or VoiceOver is on, or a check asked for a reader from the start.
+            if (readerFromTheStart) created.listenForReader()
         } else {
             created.initWindow()
         }
