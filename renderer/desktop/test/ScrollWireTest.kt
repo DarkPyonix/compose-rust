@@ -411,6 +411,40 @@ class ScrollWireTest {
         assertTrue(screen.errors.isEmpty(), "${screen.errors}")
     }
 
+    /**
+     * What a Host's lazy list state reads after asking for the last item: the list stops at
+     * its end, so the first item in view is a few before the last, it can scroll back and
+     * not forward, and the end-of-list answer comes in the report that follows the request.
+     */
+    @Test
+    fun fr80_lazy_list_state_scroll_to_the_last_item_reports_the_end() = runComposeUiTest {
+        val screen = screen(
+            listOf(
+                Mutation.Create(LIST, WidgetKind.LazyColumn),
+                Mutation.SetModifier(LIST, 0, ProtocolModifier.Size(200f, 120f)),
+                Mutation.SetProp(LIST, PropertyKind.ItemCount, PropertyValue.Integer(10_000L)),
+                Mutation.SetProp(LIST, PropertyKind.OnScrollChanged, PropertyValue.Integer(HANDLER)),
+            ),
+        )
+        val top = screen.reports.last()
+        assertEquals(0, top.item)
+        assertEquals(0, top.flags and ScrollWire.CHANGED_CAN_SCROLL_BACKWARD, "the top is in view")
+        assertTrue(top.flags and ScrollWire.CHANGED_CAN_SCROLL_FORWARD != 0, "the end is not in view")
+
+        send(screen, scrollTo(LIST, y = 0.0, item = 9999))
+        val end = screen.reports.last()
+        assertTrue(end.item in 9991..9999, "the last item ends the viewport: $end")
+        assertEquals(0, end.flags and ScrollWire.CHANGED_CAN_SCROLL_FORWARD, "the end is in view: $end")
+        assertTrue(end.flags and ScrollWire.CHANGED_CAN_SCROLL_BACKWARD != 0, "it can go back: $end")
+        assertTrue(end.settled)
+
+        // The same request again moves nothing and so says nothing new.
+        val before = screen.reports.size
+        send(screen, scrollTo(LIST, y = 0.0, item = 9999))
+        assertEquals(before, screen.reports.size, "a request that moves nothing is not reported")
+        assertTrue(screen.errors.isEmpty(), "${screen.errors}")
+    }
+
     @Test
     fun fr80_only_nodes_with_a_handler_report() = runComposeUiTest {
         val screen = screen(scrollColumn(handler = false))

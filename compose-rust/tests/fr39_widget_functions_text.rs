@@ -79,6 +79,7 @@ mod macros {
         LazyColumn!(
             modifier = Modifier.fill_max_width(),
             on_motion_finished = Some(|_: MotionFinished| {}),
+            state = remember_lazy_list_state(),
             content = |list| {
                 list.item(|| {
                     Text!("header");
@@ -92,6 +93,7 @@ mod macros {
         LazyGrid!(
             columns = 3,
             min_column_width = 120.0,
+            state = LazyListState::new(),
             content = |list| list.items(2, |_| {}),
         );
     }
@@ -250,6 +252,7 @@ mod functions {
         LazyColumn(
             Modifier.fill_max_width(),
             Some(|_: MotionFinished| {}),
+            remember_lazy_list_state(),
             |list| {
                 list.item(|| {
                     Text!("header");
@@ -259,14 +262,18 @@ mod functions {
                 });
             },
         );
-        LazyRow(Modifier::new(), None::<fn(MotionFinished)>, |list| {
-            list.items(2, |_| {})
-        });
+        LazyRow(
+            Modifier::new(),
+            None::<fn(MotionFinished)>,
+            None::<LazyListState>,
+            |list| list.items(2, |_| {}),
+        );
         LazyGrid(
             Modifier::new(),
             3,
             120.0,
             None::<fn(MotionFinished)>,
+            Some(LazyListState::new()),
             |list| list.items(2, |_| {}),
         );
     }

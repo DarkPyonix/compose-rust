@@ -4,6 +4,7 @@ package dev.darkpyonix.composerust
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -11,6 +12,8 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.window.ComposeViewport
+import dev.darkpyonix.composerust.foundation.LocalNativeViewWindow
+import dev.darkpyonix.composerust.foundation.NativeViewPlatform
 import dev.darkpyonix.composerust.protocol.WindowMode
 import dev.darkpyonix.composerust.runtime.ComposeRustContent
 import dev.darkpyonix.composerust.runtime.HostConnection
@@ -90,6 +93,8 @@ fun main() {
     dev.darkpyonix.composerust.runtime.platformZoomLevelStore = {
         LocalStorageZoomLevel { webZoomStorageKey(appIdentifier, currentPathname()) }
     }
+    NativeViewPlatform.available = true
+    val nativeViews = dev.darkpyonix.composerust.ui.platform.WebNativeViewWindow()
     MainScope().launch {
         // The default family's real faces, fetched while the Host is instantiated, so the
         // first frame is already set in them: a canvas has none of the machine's fonts.
@@ -97,37 +102,39 @@ fun main() {
         val connection: HostConnection = WebHostConnection.install() ?: m0DemoHost()
         fonts.await()
         ComposeViewport {
-            val host = rememberComposeRustHost(remember { connection })
-            val windowBackend = remember(host) { WebWindowBackend() }
-            val windowManager = remember(host, windowBackend) {
-                WindowManager(host, windowBackend, onExit = {})
-            }
-            DisposableEffect(windowManager) {
-                windowManager.attach()
-                onDispose { windowManager.shutdown() }
-            }
-            val multiWindow = host.table.window?.mode == WindowMode.Windows
-            if (multiWindow) {
-                // Multi-window mode renders only the first Window node in the page; any
-                // additional Window node receives WindowUnavailable from WindowManager.
-                // Because ComposeRustContent skips its own frame loop when windowNodeId != 0,
-                // this single effect drives frame requests for the process.
-                LaunchedEffect(host) {
-                    serveFrameRequests(
-                        FrameRequests.global.counter,
-                        awaitFrame = { onFrame -> withFrameNanos(onFrame) },
-                        serve = host::renderFrame,
-                        alreadyServed = FrameRequests.global.counter.value,
-                    )
+            CompositionLocalProvider(LocalNativeViewWindow provides nativeViews) {
+                val host = rememberComposeRustHost(remember { connection })
+                val windowBackend = remember(host) { WebWindowBackend() }
+                val windowManager = remember(host, windowBackend) {
+                    WindowManager(host, windowBackend, onExit = {})
                 }
-                val activeNodeId = windowBackend.activeNodeId
-                if (activeNodeId != 0) {
-                    ComposeRustContent(host, Modifier.fillMaxSize(), windowNodeId = activeNodeId)
+                DisposableEffect(windowManager) {
+                    windowManager.attach()
+                    onDispose { windowManager.shutdown() }
+                }
+                val multiWindow = host.table.window?.mode == WindowMode.Windows
+                if (multiWindow) {
+                    // Multi-window mode renders only the first Window node in the page; any
+                    // additional Window node receives WindowUnavailable from WindowManager.
+                    // Because ComposeRustContent skips its own frame loop when windowNodeId != 0,
+                    // this single effect drives frame requests for the process.
+                    LaunchedEffect(host) {
+                        serveFrameRequests(
+                            FrameRequests.global.counter,
+                            awaitFrame = { onFrame -> withFrameNanos(onFrame) },
+                            serve = host::renderFrame,
+                            alreadyServed = FrameRequests.global.counter.value,
+                        )
+                    }
+                    val activeNodeId = windowBackend.activeNodeId
+                    if (activeNodeId != 0) {
+                        ComposeRustContent(host, Modifier.fillMaxSize(), windowNodeId = activeNodeId)
+                    } else {
+                        Box(Modifier.fillMaxSize())
+                    }
                 } else {
-                    Box(Modifier.fillMaxSize())
+                    ComposeRustContent(host, Modifier.fillMaxSize())
                 }
-            } else {
-                ComposeRustContent(host, Modifier.fillMaxSize())
             }
         }
     }

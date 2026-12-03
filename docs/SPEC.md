@@ -2389,6 +2389,7 @@ FR-20은 창의 크기를 답합니다. 이것은 특정 노드의 크기를 답
 - 구독하지 않은 노드는 모디파이어 목록에 이 항목이 없으므로, 측정 콜백도 마지막 클래스를 담을 자리도 생기지 않습니다.
 - **크기 변화도 받는 노드**(이슈 #538): `Modifier::ObserveSize { handler_id, every_dp: bool }`로 옵트인하면 같은 클래스 안에서도 폭이나 높이를 정수 dp로 반올림한 값이 바뀔 때마다 이벤트를 보냅니다(FR-20.8과 같은 반올림 규칙입니다). 한 프레임에 여러 번 바뀌어도 마지막 크기로 한 번만 보냅니다. 기본값은 `false`이고, 끈 노드의 동작은 지금과 같습니다. 수정자 와이어가 바뀌므로 스키마 해시가 움직입니다. 수용 기준: `every_dp` 노드를 520dp에서 580dp로 넓히면 같은 클래스 안에서도 마지막 크기로 한 번 보고합니다(fr28_every_dp_node_reports_a_resize_inside_one_class). 처음 측정은 어느 노드든 한 번 보고합니다(fr28_first_measurement_always_reports).
 - 수용 기준: 구독이 하나도 없는 트리의 프레임당 경계 호출 수가 FR-20만 있을 때와 같습니다. 구독한 노드의 폭이 클래스 경계를 넘으면 이벤트가 한 번 오고, 같은 클래스 안에서 바뀌는 동안에는 오지 않습니다. 노드가 트리에서 사라지면 구독도 사라집니다.
+- **토큰으로 노드 찾기**(이슈 #1117): 컴포지션을 감싸는 런타임(dioxus-compose의 `DioxusView`)은 컴포저블이 `observe_size`에 준 토큰으로 그 노드를 찾아 자기 트리를 그 아래에 씁니다. `Recomposer::observed_nodes()`는 `ObserveSize`가 붙은 노드를 `(node_id, token)`으로 모두 node_id 순서대로 돌려주고, 트리에서 사라진 노드는 그 프레임 뒤로 돌려주지 않습니다. 약속은 셋입니다. 컴포저블은 그 노드 아래에 어느 재구성에서도 자식을 내지 않습니다(컴포지션의 `Insert`와 `Move` 위치는 자기 자식만 세기 때문입니다). 다른 쪽은 컴포지션이 할당하지 않는 노드 id만 씁니다. 컴포지션이 노드를 지우면 렌더러가 그 아래 남의 트리도 함께 지우고 따로 알리지 않으므로, 다른 쪽은 `observed_nodes()`에서 노드가 빠진 것으로 알아챕니다. 수용 기준: 토큰을 준 노드가 `observed_nodes()`에 그 토큰과 함께 나오고, 노드가 컴포지션에서 빠진 뒤에는 나오지 않습니다(fr28_observed_nodes_name_the_node_a_token_is_on).
 
 #### 28.1 노드의 폭 경계 (`Agreed`, 이슈 #967, [leader, provisional])
 
@@ -4265,7 +4266,7 @@ FR-49의 24바이트 값에 아직 없는 CSS 마스크 속성입니다. 버리�
 
 #### 50.3 모양
 
-Figma 모서리 매끄러움의 경로입니다. 모서리 하나는 **세제곱 베지어 3개와 원호 1개**입니다. 반지름 `r`, 매끄러움 `s`일 때 모서리 한쪽 변에서 곡선이 시작하는 거리는 `(1 + s) * r`이고, 그 거리가 짧은 변의 절반을 넘으면 `r`을 줄여 맞춥니다. 곧, **반지름은 짧은 변의 절반이 상한**이고, 줄인 뒤에도 같은 `s`로 같은 경로를 만듭니다. `s = 0`이면 베지어 구간의 길이가 0이 되어 원호 하나만 남습니다. 네 모서리는 각자의 반지름으로 이 규칙을 따로 씁니다. 이웃한 두 모서리가 한 변을 나눠 쓰면 `CornerEach`의 CSS 규칙(합이 변을 넘으면 같은 비율로 줄임)을 먼저 적용합니다.
+Figma 모서리 매끄러움의 경로입니다. 모서리 하나는 **세제곱 베지어 3개와 원호 1개**입니다. 반지름 `r`, 매끄러움 `s`일 때 모서리 한쪽 변에서 곡선이 시작하는 거리는 `(1 + s) * r`입니다. **반지름은 짧은 변의 절반이 상한**이고, 그 밖의 이유로는 줄이지 않습니다. `(1 + s) * r`이 짧은 변의 절반을 넘으면 `r`은 그대로 두고 `s`를 들어가는 가장 큰 값 `s' = min(s, 짧은 변 / 2 / r - 1)`로 줄입니다. `r`이 짧은 변의 절반이면 `s'`는 0이고 모서리는 원호 하나입니다. Figma와 iOS가 이렇게 그리고, 앱이 고른 반지름이 눈에 보이는 크기 그대로 남습니다. 반지름이 `짧은 변 / 2 / (1 + s)` 이하인 노드는 곡선이 들어가므로 바뀌지 않습니다. `s = 0`이면 베지어 구간의 길이가 0이 되어 원호 하나만 남습니다. 네 모서리는 각자의 반지름으로 이 규칙을 따로 쓰므로, 줄어든 `s'`도 모서리마다 다를 수 있습니다. 이웃한 두 모서리가 한 변을 나눠 쓰면 `CornerEach`의 CSS 규칙(합이 변을 넘으면 같은 비율로 줄임)을 먼저 적용합니다.
 
 #### 50.4 모든 렌더러가 구현합니다
 
@@ -4292,6 +4293,7 @@ Figma 모서리 매끄러움의 경로입니다. 모서리 하나는 **세제곱
 10. 매끄러움 0인 정상 프레임의 할당과 그리기 비용이 도입 전과 같습니다(NFR-9, 벤치마크 수치를 이 항목에 기록합니다).
 11. **사람이 확인해야 합니다.** macOS, Windows, Linux 데스크톱에서 매끄러움 0과 0.6의 카드를 나란히 놓고, 0.6의 모서리가 직선에서 곡선으로 이어지는 곳에 꺾임이 보이지 않는지 눈으로 봅니다. 확인한 날짜와 운영체제를 이 항목에 적습니다.
 12. Android, iOS, 웹 렌더러에서 1~9가 같은 결과입니다.
+13. 곡선이 들어가지 않으면 반지름은 그대로 두고 매끄러움을 줄입니다. 높이 64px, 반지름 26, 매끄러움 0.6인 노드는 반지름 26으로 그리고 매끄러움은 `32 / 26 - 1`(약 0.23)입니다. 반지름이 짧은 변의 절반이면 매끄러움 0의 원호이고, 반지름이 `짧은 변 / 2 / (1 + s)` 이하인 노드는 바뀌지 않습니다(fr50_corner_curve_keeps_the_radius_and_reduces_smoothing). Kotlin 단위 테스트입니다.
 
 #### 50.6 비용
 
@@ -5351,6 +5353,11 @@ pub mod storage {
 - **Host API.** `runtime::Batch::scroll_to(node_id, ScrollTo { x_px: Option<f64>, y_px: Option<f64>, item: u32, animate: bool })`와 `runtime::Batch::scroll_into_view(node_id, ScrollIntoView { target: ScrollTarget, align_x: ScrollAlign, align_y: ScrollAlign, animate: bool })`가 명령을 배치에 기록하고(`ScrollTarget::{Content(Rect), Node(u32, Rect), Item(u32, Rect)}`), `Mutation::ScrollTo`, `Mutation::ScrollIntoView`, `EventPayload::ScrollChanged`, `PropertyKind::OnScrollChanged`가 스키마에 있습니다. 경계 함수는 늘지 않습니다(PR-2).
 - **번호.** 명령 30은 FR-38(#544)의 `SetScrollOffset`, 31은 FR-78의 `ReadClipboard`, 32는 FR-79의 `StorageCall`, 33과 34는 FR-72의 `FileCall`, `ReleaseFileHandle`이므로 35, 36입니다. 이벤트 54, 55는 FR-38(#544)의 `CodeMetrics`, `CodeScrolled`, 56은 FR-78의 `ClipboardText`, 57과 59는 FR-79의 `IoAnswer`, `StorageLocation`, 58은 FR-72의 `FileHandles`이므로 60입니다. 속성 178-184는 FR-38(#544)의 편집기 모양과 핸들러, 185는 FR-21(#526)의 `CompactNavigation`이므로 186입니다. 위젯 하나의 블록이 아니라 여러 위젯이 함께 쓰는 핸들러 하나이므로 15.2.2의 십 단위 블록을 열지 않고 마지막 사용분 바로 뒤를 씁니다. 스키마 서술 문자열 끝에 더하므로(`commands=...,ScrollTo,ScrollIntoView`, `events=...,ScrollChanged`, `properties=...,on_scroll_changed`) **스키마 해시가 바뀝니다**. 다른 항목이 먼저 병합되면 번호는 그대로 두고 서술 문자열의 순서만 태그 순서에 맞춥니다.
 - **구현 범위.** 스키마와 codegen, Rust 인코더와 디코더, 데스크톱 Kotlin 렌더러(macOS, Windows, Linux가 같은 코드)와 `android-kotlin/shared`의 `NodeTable`, 프로토콜 벡터입니다. dioxus-compose의 HTML 연결(`scrollIntoView`, `scrollTop`/`scrollLeft`, `onscroll`)은 dioxus-compose#200과 #179가 이 와이어 위에 만듭니다.
+- **Lazy 목록의 스크롤 상태 (이슈 #1120)** ([leader, 2026-11-29]). `ui` 위젯의 `LazyColumn`도 코드에서 스크롤하고 위치를 읽을 수 있어야 합니다. 대화 기록처럼 맨 끝에서 열리고 새 항목을 따라가는 목록이 그렇습니다. 와이어는 바뀌지 않습니다. 이 항목의 `ScrollTo`, `ScrollChanged`, `OnScrollChanged` 위에 만듭니다.
+  - `LazyListState`와 `remember_lazy_list_state()`를 둡니다. `LazyColumn`, `LazyRow`, `LazyGrid`는 `state: Option<LazyListState>`를 받습니다(기본값 `None`). 상태가 없으면 와이어에 새로 실리는 것이 없습니다.
+  - 명령: `scroll_to_item(index, offset_dp)`와 `animate_scroll_to_item(index, offset_dp)`는 이 항목의 `ScrollTo`를 `item = index`로, 목록의 주축으로 보냅니다.
+  - 읽기(관찰 가능한 상태이며 `ScrollChanged`에서 옵니다): `first_visible_item() -> usize`, `first_visible_item_offset() -> f32`(dp), `can_scroll_forward() -> bool`(거짓이면 끝이 보이는 것입니다), `can_scroll_backward()`, `viewport_size()`.
+  - 새 항목을 따라가는 일은 앱의 몫입니다. 새 항목이 오면 `if !s.can_scroll_forward() { s.scroll_to_item(last, 0.0) }`입니다. 위로 스크롤해 둔 독자는 그 자리에 머뭅니다.
 
 수용 기준.
 1. `ScrollTo`와 `ScrollIntoView`가 `mutations.bin`에, `ScrollChanged`가 `events.bin`에 레코드로 더해지고(`vectors.json`의 `recordCount`와 이벤트 목록이 늘어남), Rust와 Kotlin이 같은 바이트로 왕복합니다(시험 이름 fr80_scroll_records_round_trip_through_the_protocol_vectors).
@@ -5368,6 +5375,8 @@ pub mod storage {
 13. `CodeEditor`에서 `SetScrollOffset(o)`와 `ScrollTo(y = o)`는 같은 자리로 옮기고, 같은 프레임의 `CodeScrolled.offset_px`와 `ScrollChanged.y_px`가 같습니다(시험 이름 fr80_code_editor_set_scroll_offset_and_scroll_to_agree).
 14. 없는 노드는 `UNKNOWN_NODE`, `Box`에 온 명령은 `NOT_SCROLLABLE`, 위 목록의 잘못된 값은 저마다 `INVALID_SCROLL`로 보고되고, 같은 배치의 나머지 레코드는 적용되며 프로세스는 계속 돕니다(시험 이름 fr80_unknown_node_is_a_protocol_error, fr80_non_scroll_node_is_a_protocol_error, fr80_invalid_scroll_values_are_protocol_errors).
 15. Host 디코더는 `ScrollChanged`의 여덟 칸을 그대로 읽고, 모르는 플래그 비트나 72바이트가 아닌 길이를 `ProtocolError`로 돌립니다(시험 이름 fr80_scroll_changed_decodes_every_field).
+16. 상태를 붙인 항목 10 000개의 `LazyColumn`에서 `scroll_to_item(9999)` 뒤에 `can_scroll_forward()`가 거짓이고 처음 보이는 항목이 9990보다 크며, Host는 FR-8의 창만 구성합니다(시험 이름 fr80_lazy_list_state_scrolls_to_the_end_and_composes_only_the_window).
+17. 같은 항목으로 `scroll_to_item`을 두 번 하면 레코드가 두 개 갑니다(시험 이름 fr80_lazy_list_state_repeats_a_scroll_to_the_same_item).
 
 ### FR-81 `NativeView`: 플랫폼 뷰를 노드의 사각형에 놓는 자리 (`Agreed`, [leader, provisional] (darkpyonix leader, 2026-11-13), 이슈 #680, #932)
 
@@ -5388,7 +5397,7 @@ pub mod storage {
 - **포커스: 이벤트 `NativeViewFocus`(이벤트 태그 62)와 명령 `FocusNativeView`(명령 태그 38).** 이벤트는 머리 16바이트 뒤에 `focused: u32@16`가 오는 24바이트입니다(나머지는 0). 핸들러 속성 `OnNativeViewFocus`(속성 태그 191)가 붙은 노드만 보냅니다. 뷰 안을 누르면 플랫폼이 그 뷰에 키보드 포커스를 줍니다. 그러면 Renderer는 Compose의 포커스를 거두어(어느 필드에도 캐럿이 남지 않게) `focused=1`을 보냅니다. 명령 `FocusNativeView`는 16바이트 고정 레코드(`tag=38, len=16`)이며 머리 4바이트 뒤에 `node_id: u32@4`, `focus: u32@8`, `reserved: u32@12`(0)가 오고, `focus=1`이면 `focus(id)`, `0`이면 `focusScene()`입니다. 포커스를 가진 뷰가 숨거나 떼어지거나 노드가 지워지면 포커스는 Compose로 돌아가고 `focused=0`이 옵니다. 창이 비활성화되면 `focused=0`, 다시 활성화되어 그 뷰가 다시 포커스를 받으면 `focused=1`입니다. FR-65의 `RequestFocus`가 Compose 노드에 포커스를 주면 뷰는 포커스를 잃고 `focused=0`이 옵니다.
 - **입력.** 보이는 영역 안의 포인터, 스크롤, 끌어 놓기, 커서 모양은 뷰의 것입니다. Compose 장면은 거기서 아무것도 받지 않고, FR-27의 파일 놓기도 영역 밖에서만 받습니다. 포인터가 장면에서 뷰로 들어가면 장면이 hover하던 노드는 포인터가 나간 것으로 처리됩니다(FR-46의 `Exit`). 돌아오면 다시 들어온 것으로 처리됩니다. 구멍 안의 입력은 장면의 것입니다. 키와 IME는 키보드 포커스를 가진 쪽이 받습니다. macOS 메뉴 막대의 키(`performKeyEquivalent`)는 뷰가 포커스를 가져도 지금처럼 앱 메뉴에 갑니다. 그 밖에 앱 단축키를 뷰에서 앱으로 넘기는 일은 뷰를 만든 쪽이 합니다(웹뷰 크레이트는 페이지가 처리하지 않은 keydown을 넘깁니다). 이 위젯은 키를 가로채지 않습니다.
 - **여러 개.** 한 창에 `NativeView`를 몇 개든 둘 수 있습니다. 서로 겹치면 나중에 붙인 뷰가 위입니다. 나중에 순서를 바꾸는 명령은 없습니다. 플랫폼 뷰를 다시 넣으면 키 포커스를 잃기 때문입니다.
-- **플랫폼.** macOS Kotlin/Native가 먼저입니다(포크 #207). GraalVM macOS 경로에는 슬롯이 없으므로(`nativeViews == null`, 소유자 결정 2026-11-13, 포크 #208), 거기서 `AttachNativeView`는 `TableError.NATIVE_VIEW_UNSUPPORTED`이고 `NativeViewParent`는 나오지 않습니다. Windows(최상위 HWND의 자식, `dxc_surface`의 형제), Linux X11(최상위 창의 자식 X 창), Android(Compose `AndroidView`), iOS(`UIKitView`)는 같은 와이어로 뒤따르고, 플랫폼마다 이슈를 둡니다. Web에서는 핸들이 DOM 요소여야 하므로, 와이어 모양을 따로 정해야 하고, 이것도 이슈를 따로 둡니다.
+- **플랫폼.** macOS Kotlin/Native가 먼저입니다(포크 #207). GraalVM macOS 경로에도 슬롯이 있습니다. 소유자가 2026-12-01에 2026-11-13의 결정(슬롯 없음, `nativeViews == null`, 포크 #208)을 다시 열어 바꿨습니다: "다시 열어 만듦". 그래서 `WebView`(FR-92)가 모든 경로에서 동작합니다. 포크가 그 창에 슬롯을 내기 전까지 이 경로의 `AttachNativeView`는 `TableError.NATIVE_VIEW_UNSUPPORTED`입니다(#932). Windows(최상위 HWND의 자식, `dxc_surface`의 형제), Linux X11(최상위 창의 자식 X 창), Android(Compose `AndroidView`), iOS(`UIKitView`)는 같은 와이어로 뒤따르고, 플랫폼마다 이슈를 둡니다. Web에서는 핸들이 DOM 요소여야 하므로, 와이어 모양을 따로 정해야 하고, 이것도 이슈를 따로 둡니다.
 - **macOS 창의 배경 재질.** macOS에서 네이티브 뷰가 하나라도 보이는 동안, 창은 배경 재질을 키 창이 아닌 창처럼 그립니다. 창 뒤의 내용을 실시간으로 흐리게 하지 않습니다. 실시간 흐림이 켜져 있으면 창 서버가 뷰의 새 자리와 같은 차례의 프레임을 언제나 함께 합성하지는 않기 때문입니다. 이 방식은 잠정적이며 포크가 추적합니다(포크 #233, #239).
 - **오류(NFR-7).** 모두 `ProtocolError`로 보고하고 그 레코드만 버리며, 배치의 나머지는 적용되고 프로세스는 죽지 않습니다.
   - 없는 `node_id`는 `TableError.UNKNOWN_NODE`입니다.
@@ -5425,7 +5434,7 @@ pub mod storage {
 10. 포인터가 hover 중인 Compose 노드에서 뷰로 들어가면 그 노드에 `Exit`가 오고, 뷰 안에서는 장면이 포인터 이벤트를 받지 않으며, 장면의 커서 갱신이 뷰의 커서를 덮지 않습니다(시험 이름 fr81_pointer_inside_the_view_belongs_to_the_view). [**증명됨**: `fr81_pointer_inside_the_view_belongs_to_the_view`, macOS Kotlin/Native, #698]
 11. 겹친 두 `NativeView`는 나중에 붙인 쪽이 위에 그려집니다(시험 이름 fr81_later_attached_view_is_above). [**증명됨**: `fr81_later_attached_view_is_above`, macOS Kotlin/Native, #698]
 12. `handle=0`이나 노드 삭제 뒤에 뷰는 창에서 빠지고 파괴되지 않습니다(Host가 쥔 `NSView`가 살아 있음, 시험 이름 fr81_detach_removes_without_destroying). [**증명됨**: `fr81_detach_removes_without_destroying`, macOS Kotlin/Native, #698]
-13. 없는 노드는 `UNKNOWN_NODE`, `Box`에 온 명령은 `NOT_NATIVE_VIEW`, 이미 붙은 핸들은 `NATIVE_VIEW_REJECTED`, GraalVM macOS의 `AttachNativeView`는 `NATIVE_VIEW_UNSUPPORTED`로 보고되고, 같은 배치의 나머지 레코드는 적용되며 프로세스는 계속 돕니다(시험 이름 fr81_native_view_errors_are_protocol_errors). [**증명됨**: `fr81_native_view_errors_are_protocol_errors`, macOS Kotlin/Native, #698]
+13. 없는 노드는 `UNKNOWN_NODE`, `Box`에 온 명령은 `NOT_NATIVE_VIEW`, 이미 붙은 핸들은 `NATIVE_VIEW_REJECTED`, 슬롯이 없는 창의 `AttachNativeView`는 `NATIVE_VIEW_UNSUPPORTED`로 보고되고, 같은 배치의 나머지 레코드는 적용되며 프로세스는 계속 돕니다(시험 이름 fr81_native_view_errors_are_protocol_errors). [**증명됨**: `fr81_native_view_errors_are_protocol_errors`, macOS Kotlin/Native, #698]
 14. 손으로 하는 확인(§6과 같이 자동화할 수 없음): 붙인 `NSTextField`에 한국어 IME로 조합하면 조합과 후보 창이 그 필드에 나타나고 Compose의 필드에는 아무것도 들어가지 않습니다. 포커스를 장면에 돌리면 Compose 필드의 IME가 그대로 동작합니다. [**손 확인 대기**: 소유자 확인 항목(darkpyonix#141)]
 15. 성능: `NativeView` 넷을 둔 창에서 스크롤하는 동안의 프레임 시간이 그것이 없는 같은 창보다 NFR-9의 예산(10%) 안에서 늘고, 측정값을 이 항목 옆에 적습니다(시험 이름 fr81_native_views_stay_inside_the_frame_budget). [**증명됨**: `fr81_native_views_stay_inside_the_frame_budget`, macOS Kotlin/Native, #698]
     - 측정값(2026-11-16, macOS arm64, 창 핀 a187dd1e, 디버그 빌드, 다섯 번 실행): 뷰가 없을 때 프레임 시간 1.34~1.43ms, 뷰 넷일 때 1.47~1.51ms입니다. 뷰 넷의 비용은 프레임당 0.08~0.14ms이고, 허용치(뷰 없는 값의 10% + 0.05ms)까지 가장 가까웠던 실행의 여유는 0.04ms입니다. 여유가 얇으므로 이 시험이 다시 실패하면 잡음이 아니라 비용이 늘어난 것으로 읽습니다. 같은 기기가 평소 부하를 받는 상태에서(2026-11-16, 두 커밋에서 서른 쌍) 뷰 넷의 비용은 프레임당 평균 0.166ms이고, 이때 뷰 없는 프레임 시간은 평균 1.92ms, 허용치는 0.242ms입니다. 한 쌍의 차이는 약 0.3ms씩 흔들리고, 두 화면을 재는 순서에 따른 차이는 없습니다([leader, provisional] (darkpyonix leader, 2026-11-16)).
@@ -6098,7 +6107,7 @@ Rust(wasm32)와 Kotlin/Wasm 모듈을 메모리 공유와 직접 호출로 연�
 
 상태는 `Done`입니다. 트램펄린 코드젠(#54 (d), #84)에서 수용 기준 1-7을 2026-11-13에 확인했습니다. 아래 "트램펄린 경로의 검증"을 보십시오.
 
-- **메모리: Kotlin이 소유합니다.** Kotlin/Wasm 모듈은 항상 자기 메모리를 정의해 export하며, 외부 메모리를 import하는 경로가 없습니다. 따라서 Rust가 `--import-memory`로 그 메모리를 가져다 씁니다. PR-4의 arena는 양쪽이 제자리에서 읽습니다. 복사는 없습니다.
+- **메모리: Kotlin이 소유합니다.** Kotlin/Wasm 모듈이 자기 메모리를 정의해 export하고, Rust가 `--import-memory`로 그 메모리를 가져다 씁니다. 지금의 선택입니다. 이 항목을 쓸 때는 Kotlin/Wasm이 외부 메모리를 import할 길이 없었지만, Kotlin 2.4.20(2.4.20-Beta2부터)은 메모리를 import할 수 있습니다(python-multiplatform이 Emscripten CPython의 메모리를 그렇게 씁니다). 그래서 Kotlin이 소유하는 것은 Kotlin이 강제하는 조건이 아니라 설계로 고른 것입니다. CPython이 메모리를 갖고 Kotlin과 Rust가 둘 다 import하는 세 모듈 배치는 웹에서 Python UI를 다룰 때 python-multiplatform과 함께 설계합니다. PR-4의 arena는 양쪽이 제자리에서 읽습니다. 복사는 없습니다.
 - **함수 호출: Renderer에서 Host로 가는 호출은 wasm 트램펄린을 거쳐 직접 갑니다.** 코드젠이 경계 함수마다 `call_indirect` 함수 하나를 담은 작은 wasm 모듈(트램펄린)을 만듭니다. 트램펄린은 `WebAssembly.Table` 하나를 import하고, Kotlin은 경계 함수마다 `@WasmImport`로 트램펄린의 export에 묶입니다. 호출은 wasm `call` 하나와 `call_indirect` 하나이며, 그 사이에 JS 프레임은 없습니다.
 - **순환은 테이블이 풉니다.** Rust가 Kotlin의 메모리를 import하므로 Kotlin이 먼저 인스턴스화되어야 하고, 그 시점에 Rust export는 아직 없습니다. Kotlin/Wasm은 테이블을 import로 선언할 수 없지만 그럴 필요가 없습니다. 테이블을 import하는 것은 세 번째 모듈인 트램펄린이고, Kotlin은 그 모듈의 함수를 import할 뿐입니다. 순서는 테이블, 트램펄린, Kotlin(메모리가 생김), Rust(그 메모리를 import), 테이블 슬롯에 Rust export를 넣기입니다. JS는 이 배선에만 나오고 호출 경로에는 없습니다.
 - **반대 방향도 직접입니다.** Host가 프레임을 요청하는 `request_frame`은 Rust의 wasm import를 Kotlin이 `@WasmExport`로 내놓은 함수에 그대로 묶습니다. Rust가 나중에 인스턴스화되고 그 시점에 Kotlin export는 이미 있으므로 트램펄린도 필요 없습니다.
