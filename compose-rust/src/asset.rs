@@ -10,12 +10,45 @@
 
 use crate::schema::AssetKind;
 use std::cell::{Cell, RefCell};
+use std::sync::Arc;
+
+/// The bytes of one registration: compiled into the program, or handed over at run time.
+///
+/// Bytes handed over at run time belong to the registry, which drops them when the asset is
+/// released. A font a page loads and lets go of is a megabyte, and keeping every one for the
+/// life of the process is a leak however rarely it happens. `Arc` rather than `Rc` because a
+/// thread's registrations move to the thread the UI runs on.
+#[derive(Clone)]
+pub(crate) enum AssetBytes {
+    Static(&'static [u8]),
+    Owned(Arc<[u8]>),
+}
+
+impl AssetBytes {
+    fn is(&self, bytes: &'static [u8]) -> bool {
+        match self {
+            AssetBytes::Static(known) => std::ptr::eq(*known, bytes),
+            AssetBytes::Owned(_) => false,
+        }
+    }
+}
+
+impl std::ops::Deref for AssetBytes {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        match self {
+            AssetBytes::Static(bytes) => bytes,
+            AssetBytes::Owned(bytes) => bytes,
+        }
+    }
+}
 
 /// One registration, waiting for the batch that carries it.
 pub(crate) struct PendingAsset {
     pub(crate) asset_id: u32,
     pub(crate) kind: AssetKind,
-    pub(crate) bytes: &'static [u8],
+    pub(crate) bytes: AssetBytes,
 }
 
 thread_local! {
@@ -23,7 +56,7 @@ thread_local! {
     ///
     /// The kind is kept beside the bytes because a new Renderer has to be told all of this
     /// again, and a registration is bytes, an id and what the bytes are.
-    static REGISTERED: RefCell<Vec<(&'static [u8], u32, AssetKind)>> =
+    static REGISTERED: RefCell<Vec<(AssetBytes, u32, AssetKind)>> =
         const { RefCell::new(Vec::new()) };
     static QUEUE: RefCell<Vec<PendingAsset>> = const { RefCell::new(Vec::new()) };
     /// Ids the application let go of, waiting for the batch that tells the Renderer.
@@ -61,9 +94,18 @@ pub fn asset(kind: AssetKind, bytes: &'static [u8]) -> u32 {
     if let Some(id) = REGISTERED.with_borrow(|registered| registered_id(registered, bytes)) {
         return id;
     }
+    register(kind, AssetBytes::Static(bytes))
+}
+
+/// Registers bytes no registration holds yet, under the id `lazy_asset` gave them or a new one.
+fn register(kind: AssetKind, bytes: AssetBytes) -> u32 {
     // Bytes set aside by `lazy_asset` already have their id, and font lists name them by
     // it, so registering them now sends them under that id rather than a new one.
-    let set_aside = LAZY.with_borrow(|lazy| registered_id(lazy, bytes));
+    let set_aside = LAZY.with_borrow(|lazy| {
+        lazy.iter()
+            .find(|(known, _, _)| **known == *bytes)
+            .map(|(_, id, _)| *id)
+    });
     // Ids start at one. Zero is what a node with no asset property reads as, so handing it
     // out would make "no picture" and "the first picture" the same value on the wire.
     let asset_id = REGISTERED.with_borrow_mut(|registered| {
@@ -72,7 +114,7 @@ pub fn asset(kind: AssetKind, bytes: &'static [u8]) -> u32 {
             LAST_ID.set(asset_id);
             asset_id
         });
-        registered.push((bytes, asset_id, kind));
+        registered.push((bytes.clone(), asset_id, kind));
         asset_id
     });
     QUEUE.with_borrow_mut(|queue| {
@@ -113,7 +155,12 @@ pub fn lazy_asset(kind: AssetKind, bytes: &'static [u8]) -> u32 {
     if let Some(id) = REGISTERED.with_borrow(|registered| registered_id(registered, bytes)) {
         return id;
     }
-    if let Some(id) = LAZY.with_borrow(|lazy| registered_id(lazy, bytes)) {
+    if let Some(id) = LAZY.with_borrow(|lazy| {
+        lazy.iter()
+            .find(|(known, _, _)| std::ptr::eq(*known, bytes))
+            .or_else(|| lazy.iter().find(|(known, _, _)| *known == bytes))
+            .map(|(_, id, _)| *id)
+    }) {
         return id;
     }
     let asset_id = LAST_ID.get() + 1;
@@ -133,7 +180,7 @@ pub(crate) fn want(asset_id: u32) -> bool {
         registered
             .iter()
             .find(|(_, id, _)| *id == asset_id)
-            .map(|(bytes, _, kind)| (*bytes, *kind))
+            .map(|(bytes, _, kind)| (bytes.clone(), *kind))
     });
     let (bytes, kind) = match registered {
         Some(found) => found,
@@ -145,10 +192,11 @@ pub(crate) fn want(asset_id: u32) -> bool {
             }) else {
                 return false;
             };
+            let bytes = AssetBytes::Static(set_aside.0);
             REGISTERED.with_borrow_mut(|registered| {
-                registered.push((set_aside.0, asset_id, set_aside.1));
+                registered.push((bytes.clone(), asset_id, set_aside.1));
             });
-            set_aside
+            (bytes, set_aside.1)
         }
     };
     QUEUE.with_borrow_mut(|queue| {
@@ -166,25 +214,25 @@ pub(crate) fn want(asset_id: u32) -> bool {
     true
 }
 
-/// Registers bytes this process built rather than bytes it was compiled with.
+/// Registers bytes this process built or read rather than bytes it was compiled with.
 ///
-/// A gradient is worked out at run time, so there is no `include_bytes!` to point at. The
-/// bytes are handed to the registry to keep for the life of the process, which is what
-/// `'static` means here and what a registration is anyway: an asset has to outlive every
-/// frame that draws it, and nothing ever un-registers by dropping.
+/// A gradient is worked out at run time and a page's `@font-face` file is read at run time,
+/// so there is no `include_bytes!` to point at. The registry takes the bytes and keeps them
+/// until the asset is released with [`release_asset`] or [`release_owned`], and then drops
+/// them: a font let go of is not kept for the life of the process.
 ///
 /// The content comparison runs first, so building the same gradient on every render keeps
-/// one copy. Only a brush nobody has registered before is kept.
+/// one copy. Only bytes nobody has registered before are kept.
 pub fn register_owned(kind: AssetKind, bytes: Vec<u8>) -> u32 {
     if let Some(id) = REGISTERED.with_borrow(|registered| {
         registered
             .iter()
-            .find(|(known, _, _)| *known == bytes.as_slice())
+            .find(|(known, _, _)| **known == *bytes.as_slice())
             .map(|(_, id, _)| *id)
     }) {
         return id;
     }
-    asset(kind, Box::leak(bytes.into_boxed_slice()))
+    register(kind, AssetBytes::Owned(Arc::from(bytes)))
 }
 
 /// The id these bytes were registered under, by address first and by content after.
@@ -195,14 +243,11 @@ pub fn register_owned(kind: AssetKind, bytes: Vec<u8>) -> u32 {
 /// own, so a catalogue written as a `const` array hands out two pointers to one file and
 /// the shop registers the same cover twice under two ids. The full comparison only runs
 /// when the address misses, which is once per new picture and never in the steady state.
-fn registered_id(
-    registered: &[(&'static [u8], u32, AssetKind)],
-    bytes: &'static [u8],
-) -> Option<u32> {
+fn registered_id(registered: &[(AssetBytes, u32, AssetKind)], bytes: &'static [u8]) -> Option<u32> {
     registered
         .iter()
-        .find(|(known, _, _)| std::ptr::eq(*known, bytes))
-        .or_else(|| registered.iter().find(|(known, _, _)| *known == bytes))
+        .find(|(known, _, _)| known.is(bytes))
+        .or_else(|| registered.iter().find(|(known, _, _)| **known == *bytes))
         .map(|(_, id, _)| *id)
 }
 
@@ -211,8 +256,8 @@ fn registered_id(
 ///
 /// A screen that builds its pictures at run time, a picture per colour an icon is drawn
 /// in for example, would otherwise grow the Renderer's cache for the life of the app.
-/// The bytes leave the registry, so registering the same bytes again gives a new id and
-/// sends them again. The release goes out on the next batch, as [`crate::release_brush`]
+/// The bytes leave the registry, and bytes it was handed by [`register_owned`] are dropped
+/// with it, so registering the same bytes again gives a new id and sends them again. The release goes out on the next batch, as [`crate::release_brush`]
 /// sends one. Returns false, and sends nothing, for an id that is not registered as
 /// `kind` or was already released. Releasing a picture a node still draws is the caller's
 /// mistake, reported by the Renderer as a protocol error rather than a crash.
@@ -318,9 +363,10 @@ pub(crate) fn drain_releases(mut emit: impl FnMut(u32)) {
 
 /// What one thread has registered, for the thread the UI runs on to take over.
 ///
-/// Bytes that live for the whole program, ids and kinds, so it can go to another thread.
+/// Bytes that live for the whole program or are shared, ids and kinds, so it can go to
+/// another thread.
 pub(crate) struct Registrations {
-    registered: Vec<(&'static [u8], u32, AssetKind)>,
+    registered: Vec<(AssetBytes, u32, AssetKind)>,
     lazy: Vec<(&'static [u8], u32, AssetKind)>,
     last_id: u32,
 }
@@ -385,7 +431,7 @@ pub(crate) fn requeue_all() {
             .map(|(bytes, asset_id, kind)| PendingAsset {
                 asset_id: *asset_id,
                 kind: *kind,
-                bytes,
+                bytes: bytes.clone(),
             })
             .collect()
     });
