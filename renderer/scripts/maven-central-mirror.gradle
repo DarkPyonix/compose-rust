@@ -16,28 +16,57 @@
 // next repository, so Central placed before google() or the plugin portal failed every
 // artifact that lives only there (run 45488752618: develocity-gradle-plugin 4.3 from the
 // portal, com.android.settings.gradle.plugin 8.12.0 from Google, both 404 on the mirror).
+//
+// Another init script can do the same thing in the same build: the Compose fork's skiko build
+// applies its own, which mirrors every Central by host and adds a "MavenCentralAfterMirror"
+// Central behind it. The two once fed each other without end (StackOverflowError at once on
+// the mingwX64 job): a Central the other script added was mirrored here and answered with a
+// fallback of ours, which the other script mirrored and answered with another Central, and so
+// on. Gradle renames a second repository of the same name, so a name check did not stop it,
+// and our fallback was not yet assigned while repos.maven ran the callbacks. So our fallback is
+// known by identity, one is added per repository list at most, guarded against re-entry, and
+// a Central another script added as its own fallback is left alone and kept behind the other
+// repositories, like ours.
 def mirror = '@MIRROR@'
 def fallbackName = 'MavenCentralBehindMirror'
 def centralUrls = ['https://repo.maven.apache.org/maven2', 'https://repo1.maven.org/maven2']
+// Names another init script gives the Central it adds back behind its own mirror.
+def foreignFallbackPrefixes = ['MavenCentralAfterMirror']
+
+def isForeignFallback = { repo ->
+    foreignFallbackPrefixes.any { repo.name?.startsWith(it) }
+}
 
 def mirrorCentral = { RepositoryHandler repos ->
-    def fallback = null
+    // Known by identity: Gradle renames a repository whose name is taken.
+    def fallbacks = Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>())
+    def adding = false
     repos.withType(MavenArtifactRepository).all { repo ->
-        if (repo.name == fallbackName) return
+        if (adding || repo.name == fallbackName || fallbacks.contains(repo)) return
+        if (isForeignFallback(repo)) return
         if (!centralUrls.contains(repo.url.toString().replaceAll('/+$', ''))) return
         repo.url = mirror
-        if (fallback == null) {
-            fallback = repos.maven {
-                name = fallbackName
-                url = 'https://repo.maven.apache.org/maven2/'
+        if (!fallbacks.isEmpty()) return
+        adding = true
+        try {
+            def added = repos.maven { fallback ->
+                fallbacks.add(fallback)
+                fallback.name = fallbackName
+                fallback.url = 'https://repo.maven.apache.org/maven2/'
             }
+            fallbacks.add(added)
+        } finally {
+            adding = false
         }
     }
-    // Whatever a build adds after the fallback goes ahead of it.
+    // Whatever a build adds after a fallback goes ahead of it; ours and other scripts' stay last.
+    def isFallback = { r -> fallbacks.contains(r) || (r instanceof MavenArtifactRepository && isForeignFallback(r)) }
     repos.whenObjectAdded { added ->
-        if (fallback == null || added.is(fallback) || repos.last().is(fallback)) return
-        repos.remove(fallback)
-        repos.addLast(fallback)
+        if (isFallback(added)) return
+        def behind = repos.findAll { isFallback(it) }
+        if (repos.toList().takeLast(behind.size()).every { isFallback(it) }) return
+        behind.each { repos.remove(it) }
+        behind.each { repos.addLast(it) }
     }
 }
 

@@ -111,6 +111,16 @@ check $? "a curl download answered 404 is not retried (status $status, runs $run
 mirror_init="$repo/renderer/scripts/maven-central-mirror.gradle"
 grep -q "@MIRROR@" "$mirror_init" && grep -q "repo.maven.apache.org" "$mirror_init"
 check $? "maven-central-mirror.gradle points Maven Central at @MIRROR@ and keeps Central behind it"
+# Another init script that mirrors Central and adds Central back (the fork's skiko build has
+# one) must not feed ours: a Central it added, mirrored here, used to be answered with a fallback
+# of ours, which it mirrored and answered again, until the stack overflowed. These are the
+# guards against that; the Gradle probe below runs both scripts when Gradle is present.
+grep -q "IdentityHashMap" "$mirror_init"
+check $? "maven-central-mirror.gradle knows its fallback by identity, not by a name Gradle may rename"
+grep -q "if (adding ||" "$mirror_init" && grep -q "if (!fallbacks.isEmpty()) return" "$mirror_init"
+check $? "maven-central-mirror.gradle adds at most one fallback per repository list and guards re-entry"
+grep -q "'MavenCentralAfterMirror'" "$mirror_init" && grep -q "if (isForeignFallback(repo)) return" "$mirror_init"
+check $? "maven-central-mirror.gradle leaves another script's Central fallback unmirrored and keeps it last"
 # Where Central goes: Gradle gives up on a 429 rather than asking the next repository, so
 # Central behind the mirror has to come after every other repository. Run 45488752618 lost
 # the fork build to it: the plugin portal's develocity-gradle-plugin and Google's
@@ -151,6 +161,46 @@ GRADLE
     [ "$(line project)" = "local $m $google $portal $m $central" ]
     check $? "a project's repositories keep their order with Central once, at the end ($(line project))"
     [ "$probe_status" -eq 0 ] || sed 's/^/    /' "$work/probe.out"
+    # The Compose fork's skiko build applies its own mirror script as well. Together the two
+    # once added Centrals to each other without end (StackOverflowError on the mingwX64 job).
+    # This copy is the fork's extended/skiko/maven-mirror.init.gradle, trimmed of comments.
+    cat > "$work/fork-mirror-init.gradle" <<'GRADLE'
+def mirrorUrl = (System.getenv("COMPOSE_MAVEN_MIRROR") ?: "").split("[\\s,]+").find { !it.isEmpty() }
+if (mirrorUrl == null) return
+def centralHosts = ["repo.maven.apache.org", "repo1.maven.org"] as Set
+def fallbacks = Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>())
+def mirrorCentral = { RepositoryHandler handler ->
+    handler.withType(MavenArtifactRepository).all { repository ->
+        if (repository in fallbacks) return
+        def asked = repository.url
+        if (asked == null || !(asked.host in centralHosts)) return
+        def centralUrl = asked.toString()
+        repository.url = mirrorUrl
+        handler.maven { fallback ->
+            fallbacks.add(fallback)
+            fallback.name = "MavenCentralAfterMirror"
+            fallback.url = centralUrl
+        }
+    }
+}
+beforeSettings { settings ->
+    mirrorCentral(settings.pluginManagement.repositories)
+    mirrorCentral(settings.buildscript.repositories)
+    mirrorCentral(settings.dependencyResolutionManagement.repositories)
+}
+beforeProject { project ->
+    mirrorCentral(project.buildscript.repositories)
+    mirrorCentral(project.repositories)
+}
+GRADLE
+    COMPOSE_MAVEN_MIRROR=https://mirror.example/m2/ "$gradle_bin" -q --offline --no-daemon \
+        --gradle-user-home "$work/probe-home" -I "$work/mirror-init.gradle" \
+        -I "$work/fork-mirror-init.gradle" -p "$probe" help > "$work/probe.out" 2>&1
+    probe_status=$?
+    [ "$probe_status" -eq 0 ] && [ "$(line pluginManagement | awk '{print $NF}')" = "$central" ] \
+        && [ "$(line project | awk '{print $NF}')" = "$central" ]
+    check $? "with the fork's mirror script too, the build configures and Central stays last (status $probe_status; $(line project))"
+    [ "$probe_status" -eq 0 ] || sed 's/^/    /' "$work/probe.out" | head -40
 else
     echo "skip - no Gradle on PATH or in DXC_GRADLE, so the repository order is not run"
 fi
