@@ -1281,6 +1281,7 @@ pub(crate) fn event_property(name: &str) -> Option<PropertyKind> {
         "filesentered" | "onfilesentered" => Some(PropertyKind::OnFilesEntered),
         "filesdropped" | "onfilesdropped" => Some(PropertyKind::OnFilesDropped),
         "pointer" | "onpointer" => Some(PropertyKind::OnPointer),
+        "nestedscroll" | "onnestedscroll" => Some(PropertyKind::OnNestedScroll),
         "scrollchanged" | "onscrollchanged" => Some(PropertyKind::OnScrollChanged),
         "motionfinished" | "onmotionfinished" => Some(PropertyKind::OnMotionFinished),
         "nativeviewfocus" | "onnativeviewfocus" => Some(PropertyKind::OnNativeViewFocus),
@@ -1383,5 +1384,28 @@ mod tests {
         assert!(matches!(accepted, Some(Some(_))));
         let refused = writer.modifier_for(1, "semantics", &AttrValue::Int(role | (1 << (16 + 15))));
         assert!(matches!(refused, Some(None)));
+    }
+
+    #[test]
+    fn fr80_writer_maps_on_nested_scroll() {
+        assert_eq!(event_property("nestedscroll"), Some(PropertyKind::OnNestedScroll));
+        assert_eq!(event_property("onnestedscroll"), Some(PropertyKind::OnNestedScroll));
+        let mut writer = NodeWriter::new();
+        let column = writer.allocate_node(WidgetKind::ScrollColumn);
+        writer.place_after(PLACEHOLDER_NODE, column, None);
+        writer.set_listener(column, "onnestedscroll", 116);
+        writer.set_attribute(column, "nested_scroll_kinds", &AttrValue::Int(19));
+        let bytes = writer.batch_mut().finish().expect("the batch is valid").to_vec();
+        let mutations = crate::protocol::decode_batch(&bytes).expect("the batch decodes");
+        assert!(mutations.contains(&Mutation::SetProp {
+            node_id: column,
+            property: PropertyKind::OnNestedScroll,
+            value: PropertyValue::Integer(116),
+        }));
+        assert!(mutations.contains(&Mutation::SetProp {
+            node_id: column,
+            property: PropertyKind::NestedScrollKinds,
+            value: PropertyValue::Integer(19),
+        }));
     }
 }

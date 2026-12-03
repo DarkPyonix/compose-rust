@@ -361,6 +361,13 @@ pub fn application(content: fn()) {
     launch(content);
 }
 
+/// What a nested scroll handler took, as the one `i64` a `dispatch_event` returns: the bits
+/// of `x` in the low 32 bits and those of `y` in the high 32, the way the schema packs two
+/// `f32` into a `u64` elsewhere. Nothing taken is 0, the answer of a Host that never answers.
+pub(crate) fn nested_scroll_answer((x, y): (f32, f32)) -> i64 {
+    ((u64::from(y.to_bits()) << 32) | u64::from(x.to_bits())) as i64
+}
+
 /// Calls a handler with an event's payload, converted to what the handler takes.
 fn deliver(callback: &EventCallback, payload: &EventPayload<'_>) -> Result<i64, ProtocolError> {
     match (callback, payload) {
@@ -509,6 +516,28 @@ fn deliver(callback: &EventCallback, payload: &EventPayload<'_>) -> Result<i64, 
             let event = crate::BackRequested::new(*source);
             (*handler.borrow_mut())(event.clone());
             return Ok(i64::from(event.consumed()));
+        }
+        (
+            EventCallback::NestedScroll(handler),
+            EventPayload::NestedScroll {
+                phase,
+                source,
+                pointer_type,
+                available_x,
+                available_y,
+                consumed_x,
+                consumed_y,
+            },
+        ) => {
+            let event = crate::NestedScroll::new(
+                *phase,
+                *source,
+                *pointer_type,
+                (*available_x, *available_y),
+                (*consumed_x, *consumed_y),
+            );
+            (*handler.borrow_mut())(event.clone());
+            return Ok(nested_scroll_answer(event.consumed()));
         }
         (EventCallback::Window(handler), payload) => {
             let Some(event) = crate::windows::WindowEvent::from_payload(payload) else {

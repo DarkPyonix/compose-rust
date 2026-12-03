@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Nested scroll: a container hears the scroll inside it and takes some of it
+
+Every `ui` container, `LazyColumn`, `LazyRow` and `LazyGrid` take `on_nested_scroll`, a `NestedScrollKinds` mask and a handler, the way they take `on_pointer`. The handler gets a `NestedScroll` for each phase it asked for: `PreScroll` before the scroll inside it moves, `PostScroll` with what is left after it moved (a pull past the start edge is this), `PreFling`, `PostFling`, and `Settled` once the gesture and its fling are over. It reads `available()` and `consumed_by_children()` in physical pixels, or `available_dp()`, and answers with `consume`, `consume_dp` or `consume_all`, on the same call: what it takes is gone before the step is applied. A pull-to-reveal cover above a column is a handler on the column. `rsx!` writes it as `onnestedscroll` and `nested_scroll_kinds`. A node without a subscription costs nothing and a tree without one sends the bytes it sent before. The schema hash moves (event 15 `NestedScroll`, payload 48, properties 74 and 233) (FR-80.1, [#1116](https://github.com/DarkPyonix/compose-rust/issues/1116)).
+
 ### `NativeView` on the Windows Kotlin/Native renderer
 
 The Windows renderer places a Host's platform view in its window. The view is an `HWND` made against the handle that `NativeViewParent` reports, with `kind` `Win32`. The window puts it in a child window of its own, above the frame and above every view attached before it. The view is cut to its ancestors' clip, the surfaces drawn above it are cut out of it, and it moves with the frame it was laid out in. Its focus is reported, and the pointer leaving the scene for it and coming back reaches the scene as an exit and an enter. The view is never destroyed: it is hidden when it is detached or the window closes. See [#932](https://github.com/DarkPyonix/compose-rust/issues/932).

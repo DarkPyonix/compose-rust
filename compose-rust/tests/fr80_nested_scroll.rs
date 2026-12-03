@@ -4,13 +4,19 @@
 //! Which node hears a step, in which order and how the answer is cut to what was available
 //! is the Renderer's, and is tested on its side.
 
+mod support;
+
+use compose_rust::ComposeHost;
 use compose_rust::protocol::{
     HostEvent, Mutation, PropertyValue, ProtocolError, decode_batch, decode_event, encode_event,
 };
+use compose_rust::runtime::*;
 use compose_rust::schema::{
     EVENT_SCHEMA, EventPayload, EventPayloadType, NestedScrollPhase, NestedScrollPointer,
     NestedScrollSource, PropertyKind,
 };
+use compose_rust::ui::*;
+use support::Tree;
 
 const MUTATIONS: &[u8] = include_bytes!("vectors/mutations.bin");
 const EVENTS: &[u8] = include_bytes!("vectors/events.bin");
@@ -233,4 +239,386 @@ fn fr80_nested_scroll_decoder_rejects_unknown_values() {
             "a record of {len} bytes"
         );
     }
+}
+
+fn start(content: impl Fn() + Send + Sync + 'static) -> (ComposeHost, Tree) {
+    let mut host = ComposeHost::with_content(content);
+    let mut tree = Tree::default();
+    tree.apply(host.rebuild().expect("the first batch encodes"));
+    (host, tree)
+}
+
+/// Sends `event` as the Renderer does, applies the batch the call returns, and hands back the
+/// kinds of record in that batch and the call's result.
+fn dispatch(host: &mut ComposeHost, tree: &mut Tree, event: &HostEvent<'_>) -> (Vec<String>, i64) {
+    let mut encoded = Vec::new();
+    encode_event(event, &mut encoded).expect("the event encodes");
+    let (batch, result) = host.dispatch_event(&encoded).expect("the event dispatches");
+    let batch = batch.to_vec();
+    tree.apply(&batch);
+    (support::kinds(&batch), result)
+}
+
+/// A call's result read back as the two `f32` a handler took: x from the low 32 bits, y from
+/// the high 32.
+fn answer(result: i64) -> (f32, f32) {
+    let bits = result as u64;
+    (f32::from_bits(bits as u32), f32::from_bits((bits >> 32) as u32))
+}
+
+/// A scroll step from a finger on a touch screen, as the Renderer sends it.
+fn step(
+    node: u32,
+    handler: u64,
+    phase: NestedScrollPhase,
+    available_y: f32,
+    consumed_y: f32,
+) -> HostEvent<'static> {
+    nested(
+        node,
+        handler,
+        phase,
+        NestedScrollSource::Drag,
+        NestedScrollPointer::Touch,
+        (0.0, available_y),
+        (0.0, consumed_y),
+    )
+}
+
+/// A handler that takes `3.5` and `-12.0` hands both back in the one `i64` the call returns,
+/// x in the low 32 bits and y in the high 32. A handler that takes nothing returns 0, the
+/// answer of a Host that never answers.
+#[test]
+fn fr80_nested_scroll_answer_is_two_f32_in_the_result() {
+    let (mut host, mut tree) = start(|| {
+        Column!({
+            Box!(
+                on_nested_scroll = Some((NestedScrollKinds::ALL, |event: NestedScroll| {
+                    event.consume(3.5, -12.0);
+                })),
+                {
+                    Text!("takes");
+                }
+            );
+            Column!(
+                on_nested_scroll = Some((NestedScrollKinds::ALL, |_: NestedScroll| {})),
+                {
+                    Text!("leaves");
+                }
+            );
+        });
+    });
+    let (taker, taker_handler) = tree.find("Box", None, 0, PropertyKind::OnNestedScroll);
+    let (_, result) = dispatch(
+        &mut host,
+        &mut tree,
+        &step(taker, taker_handler, NestedScrollPhase::PreScroll, 40.0, 0.0),
+    );
+    assert_eq!(result as u64 & 0xffff_ffff, u64::from(3.5_f32.to_bits()));
+    assert_eq!((result as u64) >> 32, u64::from((-12.0_f32).to_bits()));
+    assert_eq!(answer(result), (3.5, -12.0));
+
+    let leaver = tree.handled("Column", PropertyKind::OnNestedScroll);
+    assert_eq!(leaver.len(), 1, "{}", tree.dump());
+    let (node, handler) = leaver[0];
+    let (_, result) = dispatch(
+        &mut host,
+        &mut tree,
+        &step(node, handler, NestedScrollPhase::PostScroll, 40.0, 0.0),
+    );
+    assert_eq!(result, 0, "a handler that took nothing answers 0");
+
+    // The answer of one call does not leak into the next.
+    let (_, result) = dispatch(
+        &mut host,
+        &mut tree,
+        &step(taker, taker_handler, NestedScrollPhase::Settled, 0.0, 0.0),
+    );
+    assert_eq!(answer(result), (3.5, -12.0));
+    let (_, result) = dispatch(
+        &mut host,
+        &mut tree,
+        &step(node, handler, NestedScrollPhase::Settled, 0.0, 0.0),
+    );
+    assert_eq!(result, 0);
+}
+
+/// Every `ui` container, the lazy lists among them, writes the handler and the mask when it is
+/// given `on_nested_scroll`. A container given none, or given a mask of no phases, writes
+/// neither, so a tree with no subscription sends exactly the bytes it sent before.
+#[test]
+fn fr80_ui_containers_take_on_nested_scroll() {
+    fn kinds() -> NestedScrollKinds {
+        NestedScrollKinds::PRE_SCROLL | NestedScrollKinds::POST_SCROLL | NestedScrollKinds::SETTLED
+    }
+    let (_host, tree) = start(|| {
+        Column!(on_nested_scroll = Some((kinds(), |_: NestedScroll| {})), {
+            Row!(on_nested_scroll = Some((kinds(), |_: NestedScroll| {})), {});
+            Box!(on_nested_scroll = Some((kinds(), |_: NestedScroll| {})), {});
+            Card!(on_nested_scroll = Some((kinds(), |_: NestedScroll| {})), {});
+            Surface!(on_nested_scroll = Some((kinds(), |_: NestedScroll| {})), {});
+            ScrollColumn!(on_nested_scroll = Some((kinds(), |_: NestedScroll| {})), {});
+            ScrollRow!(on_nested_scroll = Some((kinds(), |_: NestedScroll| {})), {});
+            SelectionContainer!(on_nested_scroll = Some((kinds(), |_: NestedScroll| {})), {});
+            LazyColumn!(
+                on_nested_scroll = Some((kinds(), |_: NestedScroll| {})),
+                content = |list| list.item(|| {})
+            );
+            LazyRow!(
+                on_nested_scroll = Some((kinds(), |_: NestedScroll| {})),
+                content = |list| list.item(|| {})
+            );
+            LazyGrid!(
+                columns = 2,
+                on_nested_scroll = Some((kinds(), |_: NestedScroll| {})),
+                content = |list| list.item(|| {})
+            );
+            // Not subscribed, and subscribed to nothing.
+            Box!({});
+            Box!(
+                on_nested_scroll = Some((NestedScrollKinds::NONE, |_: NestedScroll| {})),
+                {}
+            );
+            ScrollColumn!({});
+        });
+    });
+    let dump = tree.dump();
+    for widget in [
+        "Column",
+        "Row",
+        "Card",
+        "Surface",
+        "ScrollColumn",
+        "ScrollRow",
+        "SelectionContainer",
+        "LazyColumn",
+        "LazyRow",
+        "LazyGrid",
+    ] {
+        assert_eq!(
+            tree.handled(widget, PropertyKind::OnNestedScroll).len(),
+            1,
+            "{widget} writes OnNestedScroll once: {dump}"
+        );
+    }
+    assert_eq!(
+        tree.handled("Box", PropertyKind::OnNestedScroll).len(),
+        1,
+        "of three boxes only the subscribed one writes the handler: {dump}"
+    );
+    assert_eq!(
+        dump.matches("NestedScrollKinds=Integer(19)").count(),
+        11,
+        "PreScroll | PostScroll | Settled is 1 | 2 | 16: {dump}"
+    );
+    assert_eq!(dump.matches("NestedScrollKinds=").count(), 11, "{dump}");
+    assert_eq!(
+        [
+            NestedScrollKinds::PRE_SCROLL,
+            NestedScrollKinds::POST_SCROLL,
+            NestedScrollKinds::PRE_FLING,
+            NestedScrollKinds::POST_FLING,
+            NestedScrollKinds::SETTLED,
+            NestedScrollKinds::FLING_SCROLL,
+            NestedScrollKinds::ALL,
+        ]
+        .map(NestedScrollKinds::bits),
+        [1, 2, 4, 8, 16, 32, 0x3f]
+    );
+    assert!(kinds().contains(NestedScrollPhase::Settled));
+    assert!(!kinds().contains(NestedScrollPhase::PreFling));
+}
+
+/// How far the cover is pulled open, in dp, past which letting go opens it all the way.
+const OPEN_PAST: f32 = 40.0;
+/// How far the cover moves when it opens all the way.
+const OPEN: f32 = 200.0;
+
+/// The pull-to-reveal of the issue: a cover above a scrolling column, opened by a pull past
+/// the column's top and closed by a push back before the column scrolls. The cover's offset
+/// and a line of text both read the pull, so the tree shows where it is.
+fn reveal_screen() {
+    let pull = remember(|| mutable_state_of(0.0_f32));
+    Box!({
+        Box!(modifier = Modifier.offset(0.0, pull.get()), {
+            Text!(format!("pull={:.1}", pull.get()));
+        });
+        ScrollColumn!(
+            modifier = Modifier.fill_max_size(),
+            on_nested_scroll = Some((
+                NestedScrollKinds::PRE_SCROLL
+                    | NestedScrollKinds::POST_SCROLL
+                    | NestedScrollKinds::SETTLED,
+                move |event: NestedScroll| match event.phase() {
+                    // While it is open, a finger pushing up closes the cover before the
+                    // content moves.
+                    NestedScrollPhase::PreScroll if pull.get() > 0.0 => {
+                        let (_, dy) = event.available_dp();
+                        let taken = dy.max(-pull.get());
+                        if taken < 0.0 {
+                            pull.set(pull.get() + taken);
+                            event.consume_dp(0.0, taken);
+                        }
+                    }
+                    // What is dragged down past the top is the pull.
+                    NestedScrollPhase::PostScroll => {
+                        let (_, dy) = event.available_dp();
+                        if dy > 0.0 {
+                            pull.set(pull.get() + dy);
+                            event.consume_dp(0.0, dy);
+                        }
+                    }
+                    NestedScrollPhase::Settled => {
+                        pull.set(if pull.get() > OPEN_PAST { OPEN } else { 0.0 });
+                    }
+                    _ => {}
+                },
+            )),
+            {
+                Text!("content");
+            }
+        );
+    });
+}
+
+fn pull_shown(tree: &Tree) -> String {
+    tree.texts()
+        .into_iter()
+        .find(|text| text.starts_with("pull="))
+        .expect("the pull is on screen")
+}
+
+/// A finger dragged down at the top of the column: the column has nothing to scroll, so the
+/// Renderer sends what is left in `PostScroll`, the handler takes all of it, and the cover
+/// moves by that much in the batch of the same call.
+#[test]
+fn fr80_nested_pull_to_reveal_opens_on_a_pull_past_the_top() {
+    let (mut host, mut tree) = start(reveal_screen);
+    let (column, handler) = tree.find("ScrollColumn", None, 0, PropertyKind::OnNestedScroll);
+    assert_eq!(pull_shown(&tree), "pull=0.0");
+
+    let mut pulled = 0.0;
+    for dy in [12.0_f32, 18.0, 25.0] {
+        // Before the column scrolls, nothing is open, so nothing is taken.
+        let (records, result) = dispatch(
+            &mut host,
+            &mut tree,
+            &step(column, handler, NestedScrollPhase::PreScroll, dy, 0.0),
+        );
+        assert_eq!(result, 0);
+        assert!(records.is_empty(), "{records:?}");
+        // The column is at its top and leaves the whole step.
+        let (records, result) = dispatch(
+            &mut host,
+            &mut tree,
+            &step(column, handler, NestedScrollPhase::PostScroll, dy, 0.0),
+        );
+        pulled += dy;
+        assert_eq!(answer(result), (0.0, dy), "the pull past the top is taken");
+        assert!(
+            records.iter().any(|record| record == "SetModifier"),
+            "the cover moves in the batch of the same call: {records:?}"
+        );
+        assert_eq!(pull_shown(&tree), format!("pull={pulled:.1}"));
+    }
+
+    // Let go past the threshold: the cover opens all the way.
+    dispatch(
+        &mut host,
+        &mut tree,
+        &step(column, handler, NestedScrollPhase::Settled, 0.0, 0.0),
+    );
+    assert_eq!(pull_shown(&tree), format!("pull={OPEN:.1}"));
+}
+
+/// A short pull is pushed back: `PreScroll` closes the cover before the column moves, takes
+/// exactly what closing needs, and leaves the rest of the step to the content.
+#[test]
+fn fr80_nested_pull_to_reveal_closes_before_the_content_scrolls() {
+    let (mut host, mut tree) = start(reveal_screen);
+    let (column, handler) = tree.find("ScrollColumn", None, 0, PropertyKind::OnNestedScroll);
+    dispatch(
+        &mut host,
+        &mut tree,
+        &step(column, handler, NestedScrollPhase::PostScroll, 30.0, 0.0),
+    );
+    assert_eq!(pull_shown(&tree), "pull=30.0");
+
+    // Pushing up by 12 closes the cover by 12 and the column gets nothing.
+    let (_, result) = dispatch(
+        &mut host,
+        &mut tree,
+        &step(column, handler, NestedScrollPhase::PreScroll, -12.0, 0.0),
+    );
+    assert_eq!(answer(result), (0.0, -12.0));
+    assert_eq!(pull_shown(&tree), "pull=18.0");
+
+    // Pushing up by 25 takes the 18 left to close it; the other 7 go to the column.
+    let (_, result) = dispatch(
+        &mut host,
+        &mut tree,
+        &step(column, handler, NestedScrollPhase::PreScroll, -25.0, 0.0),
+    );
+    assert_eq!(answer(result), (0.0, -18.0));
+    assert_eq!(pull_shown(&tree), "pull=0.0");
+    // The column took the 7 and nothing is left past its top.
+    let (_, result) = dispatch(
+        &mut host,
+        &mut tree,
+        &step(column, handler, NestedScrollPhase::PostScroll, 0.0, -7.0),
+    );
+    assert_eq!(result, 0);
+
+    // Closed, the cover takes nothing more: the content scrolls.
+    let (_, result) = dispatch(
+        &mut host,
+        &mut tree,
+        &step(column, handler, NestedScrollPhase::PreScroll, -9.0, 0.0),
+    );
+    assert_eq!(result, 0);
+
+    // A short pull let go springs back.
+    let short = OPEN_PAST - 5.0;
+    dispatch(
+        &mut host,
+        &mut tree,
+        &step(column, handler, NestedScrollPhase::PostScroll, short, 0.0),
+    );
+    dispatch(
+        &mut host,
+        &mut tree,
+        &step(column, handler, NestedScrollPhase::Settled, 0.0, 0.0),
+    );
+    assert_eq!(pull_shown(&tree), "pull=0.0");
+}
+
+/// A drag that scrolls the content down (the finger moving up) never opens the cover: its
+/// steps are negative, and a push past the bottom is negative too.
+#[test]
+fn fr80_scrolling_down_never_reveals() {
+    let (mut host, mut tree) = start(reveal_screen);
+    let (column, handler) = tree.find("ScrollColumn", None, 0, PropertyKind::OnNestedScroll);
+    for (pre, left) in [(-20.0_f32, 0.0_f32), (-35.0, 0.0), (-15.0, -6.0)] {
+        let took = pre - left;
+        let (records, result) = dispatch(
+            &mut host,
+            &mut tree,
+            &step(column, handler, NestedScrollPhase::PreScroll, pre, 0.0),
+        );
+        assert_eq!(result, 0);
+        assert!(records.is_empty(), "{records:?}");
+        let (records, result) = dispatch(
+            &mut host,
+            &mut tree,
+            &step(column, handler, NestedScrollPhase::PostScroll, left, took),
+        );
+        assert_eq!(result, 0, "nothing past the bottom is a pull");
+        assert!(records.is_empty(), "{records:?}");
+    }
+    dispatch(
+        &mut host,
+        &mut tree,
+        &step(column, handler, NestedScrollPhase::Settled, 0.0, 0.0),
+    );
+    assert_eq!(pull_shown(&tree), "pull=0.0");
 }
