@@ -1,5 +1,6 @@
 package dev.darkpyonix.composerust.ui.node
 
+import dev.darkpyonix.composerust.foundation.wheelGate
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -568,6 +569,7 @@ fun RenderNode(
                     modifier = modifier.hostScroll(node, table, scrollState, vertical = true)
                         .edgeWheel(node, table, scrollState, vertical = true)
                         .verticalScroll(scrollState, flingBehavior = snap?.fling)
+                        .wheelGate(node, table)
                         .then(if (barReserve > 0.dp) Modifier.padding(bottom = barReserve) else Modifier),
                     verticalArrangement = node.verticalArrangement(theme),
                     horizontalAlignment = node.horizontalAlignment(),
@@ -592,7 +594,8 @@ fun RenderNode(
                 Row(
                     modifier = modifier.hostScroll(node, table, scrollState, vertical = false)
                         .edgeWheel(node, table, scrollState, vertical = false)
-                        .horizontalScroll(scrollState, flingBehavior = snap?.fling),
+                        .horizontalScroll(scrollState, flingBehavior = snap?.fling)
+                        .wheelGate(node, table),
                     horizontalArrangement = node.horizontalArrangement(theme),
                     verticalAlignment = node.verticalAlignment(),
                 ) {

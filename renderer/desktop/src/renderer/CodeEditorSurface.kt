@@ -1,6 +1,7 @@
 package dev.darkpyonix.composerust.foundation.code
 
 import dev.darkpyonix.composerust.foundation.editorEdgeWheel
+import dev.darkpyonix.composerust.foundation.editorWheelGate
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.border
@@ -1587,6 +1588,7 @@ private fun FieldSurface(
                     )
                     .editorEdgeWheel(vertical.edges, vertical = true)
                     .scrollable(vertical.scrollable, Orientation.Vertical)
+                    .editorWheelGate()
                     .drawBehind {
                         val scroll = vertical.offset - padTopPx
                         translate(top = -scroll.toFloat()) {
@@ -1653,7 +1655,8 @@ private fun FieldSurface(
                         // still scrolls.
                         .then(KeepVerticalScroll)
                         .editorEdgeWheel(horizontal, vertical = false)
-                        .horizontalScroll(horizontal),
+                        .horizontalScroll(horizontal)
+                        .editorWheelGate(),
                 ) {
                     val minWidthPx = (viewportWidth - gutterWidthPx - textInsetPx - minimapLeft - minimapRight).coerceAtLeast(0)
                     run {
@@ -1764,7 +1767,8 @@ private fun FieldSurface(
                     rowPx,
                     Modifier
                         .align(if (look.minimapSide == MinimapSide.Left) Alignment.TopStart else Alignment.TopEnd)
-                        .scrollable(vertical.scrollable, Orientation.Vertical),
+                        .scrollable(vertical.scrollable, Orientation.Vertical)
+                        .editorWheelGate(),
                     padTopPx,
                     padBottomPx,
                 )

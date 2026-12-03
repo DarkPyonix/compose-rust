@@ -15,6 +15,7 @@ import dev.darkpyonix.composerust.protocol.Mutation
 import dev.darkpyonix.composerust.protocol.NestedScrollPhase
 import dev.darkpyonix.composerust.protocol.NestedScrollPointer
 import dev.darkpyonix.composerust.protocol.NestedScrollSource
+import dev.darkpyonix.composerust.protocol.PointerKind
 import dev.darkpyonix.composerust.protocol.PropertyKind
 import dev.darkpyonix.composerust.protocol.PropertyValue
 import dev.darkpyonix.composerust.protocol.WidgetKind
@@ -31,8 +32,10 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import dev.darkpyonix.composerust.protocol.Modifier as ProtocolModifier
 
+private const val OUTER = 1
 private const val SCROLL = 3
 private const val CONTENT = 4
+private const val OUTER_HANDLER = 81L
 private const val SCROLL_HANDLER = 83L
 
 /** The Host's answer that it took `x` and `y`: x in the low 32 bits, y in the high 32. */
@@ -149,5 +152,42 @@ class AndroidScrollInputTest {
         assertTrue(factory.effects.isNotEmpty(), "the column uses the platform's overscroll effect")
         assertTrue(factory.effects.all { it.reached.isEmpty() && !it.isInProgress }, "the stretch got nothing")
         compose.onNodeWithTag(nodeTestTag(SCROLL)).performTouchInput { up() }
+    }
+
+    @Test
+    fun fr46_android_ancestor_keeps_moves_while_a_child_scroll_drags() {
+        // Down, Move, Up and Cancel: the wire tags less one, as shifts.
+        val mask = (1L shl 3) or 1L or (1L shl 4) or (1L shl 5)
+        val tree = listOf(
+            Mutation.Create(OUTER, WidgetKind.Box),
+            Mutation.SetModifier(OUTER, 0, ProtocolModifier.RequiredSize(200f, 200f)),
+            Mutation.SetProp(OUTER, PropertyKind.OnPointer, PropertyValue.Integer(OUTER_HANDLER)),
+            Mutation.SetProp(OUTER, PropertyKind.PointerKinds, PropertyValue.Integer(mask)),
+            Mutation.Create(SCROLL, WidgetKind.ScrollColumn),
+            Mutation.SetModifier(SCROLL, 0, ProtocolModifier.RequiredSize(200f, 200f)),
+            Mutation.Create(CONTENT, WidgetKind.Box),
+            Mutation.SetModifier(CONTENT, 0, ProtocolModifier.RequiredSize(200f, 800f)),
+            Mutation.Insert(SCROLL, CONTENT, 0),
+            Mutation.Insert(OUTER, SCROLL, 0),
+        )
+        val host = RecordingHost(tree)
+        compose.setContent { ComposeRustContent(rememberComposeRustHost(host)) }
+        compose.waitForIdle()
+        val before = compose.onNodeWithTag(nodeTestTag(CONTENT)).fetchSemanticsNode().positionInRoot.y
+        compose.onNodeWithTag(nodeTestTag(OUTER)).performTouchInput {
+            down(center)
+            repeat(10) { moveBy(Offset(0f, -25f)) }
+            up()
+        }
+        compose.waitForIdle()
+        assertTrue(
+            compose.onNodeWithTag(nodeTestTag(CONTENT)).fetchSemanticsNode().positionInRoot.y < before,
+            "the column took the drag and scrolled",
+        )
+        val kinds = host.events.filterIsInstance<HostEvent.Pointer>().filter { it.nodeId == OUTER }.map { it.kind }
+        assertEquals(PointerKind.Down, kinds.first())
+        assertEquals(PointerKind.Up, kinds.last(), "the press ends with an Up")
+        assertTrue(PointerKind.Cancel !in kinds, "a scroll taking the drag is no cancel: $kinds")
+        assertTrue(kinds.count { it == PointerKind.Move } >= 5, "the moves keep coming while the column scrolls: $kinds")
     }
 }

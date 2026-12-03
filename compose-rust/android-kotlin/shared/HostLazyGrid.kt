@@ -111,6 +111,8 @@ internal fun HostLazyGrid(
 
     // Under a bar that floats over the page the grid ends lower by what the bar covers.
     val barReserve = LocalFloatingBarReserve.current
+    // Each item carries the wheel gate, the one place inside the grid's own scroll.
+    val gate = Modifier.wheelGate(node, table)
     LazyVerticalGrid(
         columns = cells,
         modifier = sized.edgeWheel(node, table, state, vertical = true),
@@ -123,9 +125,9 @@ internal fun HostLazyGrid(
         ) { index ->
             val childId = children.getOrNull(index - windowStart)
             if (childId == null) {
-                Spacer(Modifier.fillMaxWidth().height(GRID_GAP_HEIGHT))
+                Spacer(gate.fillMaxWidth().height(GRID_GAP_HEIGHT))
             } else {
-                RenderNode(childId, table, dispatcher)
+                RenderNode(childId, table, dispatcher, gate)
             }
         }
     }
