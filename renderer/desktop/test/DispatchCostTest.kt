@@ -17,6 +17,7 @@ import kotlin.test.assertTrue
 // boxes one shows up as an allocation.
 private const val NODE = 1001
 private const val HANDLER = 9001L
+private const val EDITOR = 1002
 
 /**
  * A Host that answers every event with at most one prepared mutation and a fixed result, and
@@ -25,13 +26,14 @@ private const val HANDLER = 9001L
  * When [answers] holds two mutations it alternates between them, so every call really changes
  * the node: the same value twice would be a write that changes nothing.
  */
-private class QuietHost : HostConnection {
+private class QuietHost(private val withEditor: Boolean = false) : HostConnection {
     var answers: Array<Mutation> = emptyArray()
     var result = 0L
     private var next = 0
 
     override fun init(onMutation: (Mutation) -> Unit) {
         onMutation(Mutation.Create(NODE, WidgetKind.Box))
+        if (withEditor) onMutation(Mutation.Create(EDITOR, WidgetKind.CodeEditor))
     }
 
     override fun dispatchEvent(event: HostEvent, onMutation: (Mutation) -> Unit): Long {
@@ -92,6 +94,25 @@ class DispatchCostTest {
             "an event the Host answers with no mutation cost $bytes bytes per call. Nothing in " +
                 "it has to be built: no snapshot is needed when nothing is written, and the " +
                 "lists a batch collects into are kept from one call to the next.",
+        )
+    }
+
+    /**
+     * A code editor is asked at the end of every batch what it has to report. One nobody is
+     * typing in has nothing, and asking it must cost nothing, or every event in an
+     * application with an editor on screen allocates.
+     */
+    @Test
+    fun nfr9_a_dispatch_with_an_idle_code_editor_allocates_nothing() {
+        val host = started(QuietHost(withEditor = true))
+        assertTrue(host.table.node(EDITOR)?.code != null, "the scene holds a code editor")
+        val bytes = bytesPerCall { host.dispatchForResult(event) }
+        println("nfr9 dispatch with an idle code editor: ${bytes}B per call")
+        assertEquals(
+            0L,
+            bytes,
+            "an event cost $bytes bytes per call while a code editor nobody touched was on " +
+                "screen. Asking an editor with nothing queued what it has to report builds nothing.",
         )
     }
 
