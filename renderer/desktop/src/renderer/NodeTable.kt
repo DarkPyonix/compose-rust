@@ -114,8 +114,8 @@ internal sealed interface RichRequest {
  * invalidates only the composables that read that node.
  */
 class Node internal constructor(val id: Int, val widget: WidgetKind) {
-    internal val props = NodeProps()
-    internal val modifiers = NodeModifiers()
+    internal val props = NodeProps(id)
+    internal val modifiers = NodeModifiers(id)
     internal val children = mutableStateListOf<Int>()
     internal var parentId: Int = NodeTable.ROOT_ID
 
@@ -325,15 +325,26 @@ internal class ChildKinds {
  * something reads. What a node holds is also kept in a plain array, which is what a write
  * compares against and what [peek] answers, so comparing reads no state.
  */
-class NodeProps internal constructor() {
+class NodeProps internal constructor(private val owner: Int) {
     private val values = arrayOfNulls<PropertyValue>(KINDS)
     private val states = arrayOfNulls<MutableState<PropertyValue?>>(KINDS)
     private val shapes = arrayOfNulls<MutableIntState>(KINDS)
+
+    /**
+     * Kinds written since anything last read them, kept only while a test observes updates
+     * (see [RenderNodeObserver.onUpdate]). Null, and never touched, otherwise.
+     */
+    private var unread: BooleanArray? = null
 
     /** The value of [kind], observed by whoever reads it. */
     operator fun get(kind: PropertyKind): PropertyValue? {
         val index = kind.ordinal
         val state = states[index] ?: mutableStateOf(values[index]).also { states[index] = it }
+        val pending = unread
+        if (pending != null && pending[index]) {
+            pending[index] = false
+            RenderNodeObserver.onUpdate?.invoke(owner)
+        }
         return state.value
     }
 
@@ -352,6 +363,9 @@ class NodeProps internal constructor() {
         if (old == value) return false
         values[index] = value
         states[index]?.value = value
+        if (RenderNodeObserver.onUpdate != null) {
+            (unread ?: BooleanArray(KINDS).also { unread = it })[index] = true
+        }
         val shape = shapes[index]
         if (shape != null) {
             val code = shapeOf(value)
@@ -409,17 +423,15 @@ class NodeProps internal constructor() {
  * slot's shape changes. A reader whose result depends on such a value reads it with
  * [live] or [lastLive] instead.
  */
-class NodeModifiers internal constructor() : AbstractList<ProtocolModifier>() {
+class NodeModifiers internal constructor(private val owner: Int) : AbstractList<ProtocolModifier>() {
     private class Slot(value: ProtocolModifier) {
         var current: ProtocolModifier = value
 
         /**
-         * Whether a 3D transform in this slot has changed value since it was set. A still
-         * one is drawn through the fewest layers; the first change builds the chain once
-         * more with layers that read the matrix while drawing, and every change after that
-         * writes only the value.
+         * Written since anything last read it. Set only while a test observes updates (see
+         * [RenderNodeObserver.onUpdate]).
          */
-        var changing = false
+        var unread = false
         val shape: MutableState<ProtocolModifier> = mutableStateOf(value, neverEqualPolicy())
         val value: MutableState<ProtocolModifier> = mutableStateOf(value, neverEqualPolicy())
     }
@@ -433,7 +445,14 @@ class NodeModifiers internal constructor() : AbstractList<ProtocolModifier>() {
     override fun get(index: Int): ProtocolModifier {
         val slot = slots[index]
         slot.shape.value
+        if (slot.unread) read(slot)
         return slot.current
+    }
+
+    /** Tells the observer that [slot]'s new value has been read, once per write. */
+    private fun read(slot: Slot) {
+        slot.unread = false
+        RenderNodeObserver.onUpdate?.invoke(owner)
     }
 
     /**
@@ -457,11 +476,13 @@ class NodeModifiers internal constructor() : AbstractList<ProtocolModifier>() {
     /** What slot [index] holds, observing nothing: for comparing. */
     fun peek(index: Int): ProtocolModifier = slots[index].current
 
-    /** Whether the 3D transform in slot [index] has changed value since it was set. */
-    fun isChanging(index: Int): Boolean = slots[index].changing
-
     /** What slot [index] holds, observing every change of it. */
-    fun live(index: Int): ProtocolModifier = slots[index].value.value
+    fun live(index: Int): ProtocolModifier {
+        val slot = slots[index]
+        val value = slot.value.value
+        if (slot.unread) read(slot)
+        return value
+    }
 
     /** The last slot holding a [T], read with [live], or null where none does. */
     inline fun <reified T : ProtocolModifier> lastLive(): T? {
@@ -489,11 +510,8 @@ class NodeModifiers internal constructor() : AbstractList<ProtocolModifier>() {
         if (old == value) return null
         slot.current = value
         slot.value.value = value
-        val moving3D = old is ProtocolModifier.Transform3D && value is ProtocolModifier.Transform3D &&
-            old.originX == value.originX && old.originY == value.originY && old.backfaceHidden == value.backfaceHidden
-        val same = if (moving3D) slot.changing else sameShape(old, value)
-        slot.changing = moving3D
-        if (!same) {
+        if (RenderNodeObserver.onUpdate != null) slot.unread = true
+        if (!sameShape(old, value)) {
             slot.shape.value = value
             shapeRevision.intValue++
         }
@@ -519,6 +537,11 @@ class NodeModifiers internal constructor() : AbstractList<ProtocolModifier>() {
                 old.paint is Paint.Literal && new.paint is Paint.Literal
             is ProtocolModifier.Border -> new is ProtocolModifier.Border && old.width == new.width &&
                 old.paint is Paint.Literal && new.paint is Paint.Literal
+            // The layers a 3D transform is drawn through read the matrix from the slot in the
+            // layer phase from the start, so a new matrix changes no chain. Building one on
+            // the first change would measure the node again.
+            is ProtocolModifier.Transform3D -> new is ProtocolModifier.Transform3D &&
+                old.originX == new.originX && old.originY == new.originY && old.backfaceHidden == new.backfaceHidden
             else -> false
         }
 

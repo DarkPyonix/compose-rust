@@ -200,6 +200,16 @@ internal object RenderNodeObserver {
     var onCompose: ((Int) -> Unit)? = null
 
     /**
+     * Told a node's id the first time something reads one of its properties or modifier
+     * slots after that property or slot was given a new value: once per write that a reader
+     * picked up. A value that is drawn, placed or measured is read in the scope that uses it
+     * (the text inside the node, the placement of an offset), not by [RenderNode], so this
+     * counts the node being updated where [onCompose] would not. Set only by tests; while
+     * it is null a write records nothing.
+     */
+    var onUpdate: ((Int) -> Unit)? = null
+
+    /**
      * Counts measurements of a box that places its children where the Host put them, so a
      * test can assert that redrawing a node, moving it through a layer or animating it does
      * not measure it again. Set only by tests.

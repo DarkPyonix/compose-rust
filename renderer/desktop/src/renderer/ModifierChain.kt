@@ -544,10 +544,12 @@ internal fun List<ProtocolModifier>.toComposeModifier(
             is ProtocolModifier.Transform3D -> {
                 val holder = if (!transform3DSeen) animated?.invoke() else null
                 transform3DSeen = true
-                // A matrix the Host has changed since it was set is read from its slot in the
-                // layer phase, the same way an animation's is, and solved again once per new
-                // value. One that has never changed keeps the fewest layers.
-                val changing = slots != null && slots.isChanging(index)
+                // A matrix the Host can change is read from its slot in the layer phase, the
+                // same way an animation's is, and solved again once per new value. The layers
+                // are the changing kind from the start: switching to them on the first change
+                // would build the chain again and measure the node again. A chain built
+                // without slots has a fixed matrix and keeps the fewest layers.
+                val changing = slots != null
                 val base = floatArrayOf(value.m0, value.m1, value.m2, value.m3, value.m4, value.m5, value.m6, value.m7, value.m8, value.m9, value.m10, value.m11, value.m12, value.m13, value.m14, value.m15)
                 if (holder != null && holder.transform3DAnimated.value) {
                     // An animation plays on this matrix: the layers read what it shows in
