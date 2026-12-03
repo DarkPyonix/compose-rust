@@ -5354,7 +5354,7 @@ pub mod storage {
 
 #### 80.1.1 듣는 쪽
 
-- 핸들러 속성 `OnNestedScroll`을 가진 노드가 듣습니다. 레이아웃 컨테이너(`Column`, `Row`, `Box`, `Card`, `Surface`, `ScrollColumn`, `ScrollRow`)와 `LazyColumn`, `LazyRow`, `LazyGrid`, `CodeEditor`가 받습니다. 그 밖의 위젯에 붙이면 기존 `TableError.UNSUPPORTED_PROPERTY`입니다.
+- 핸들러 속성 `OnNestedScroll`을 가진 노드가 듣습니다. **받는 위젯은 이 목록 하나입니다**: `ui`의 컨테이너(`container!`가 만드는 `Column`, `Row`, `Box`, `Card`, `Surface`, `ScrollColumn`, `ScrollRow`, `SelectionContainer`, `Spacer`. `OnPointer`를 받는 컨테이너와 같습니다)와 `LazyColumn`, `LazyRow`, `LazyGrid`, `CodeEditor`. 이 항목의 다른 곳은 이 목록을 "80.1.1의 위젯"이라고 부릅니다. 그 밖의 위젯에 붙이면 기존 `TableError.UNSUPPORTED_PROPERTY`입니다.
 - 받을 단계는 비트마스크 속성 `NestedScrollKinds`(`u32`)로 고릅니다. `OnPointer`와 `PointerKinds`(FR-46.1)와 같은 짝입니다. 둘 중 하나라도 없거나 마스크가 0이면 구독이 아닙니다.
 - **듣는 범위는 그 노드 안에서 일어나는 스크롤입니다.** 노드 자신이 스크롤 컨테이너면 자기 스크롤도 듣습니다. Renderer는 그 노드의 `Modifier.nestedScroll`을 노드의 스크롤 수정자보다 바깥에 놓기 때문입니다. 그래서 Ember는 홈의 `ScrollColumn` 자체에 핸들러를 붙여 자기 위 가장자리 너머의 당김을 들을 수 있습니다.
 - **구독하지 않은 노드에는 수정자가 하나도 붙지 않습니다.** 구독한 노드가 하나도 없는 트리는 수정자 사슬도 와이어도 이 항목 전과 같습니다(NFR-9).
@@ -5426,7 +5426,7 @@ Compose의 순서를 그대로 따릅니다.
 
 #### 80.1.6 Host API
 
-- `ui`의 모든 컨테이너(`container!`가 만드는 것)와 `LazyColumn`, `LazyRow`, `LazyGrid`, `CodeEditor`가 `on_nested_scroll: Option<(NestedScrollKinds, impl FnMut(NestedScroll) + 'static)>`를 받습니다(기본값 `None`). `on_pointer`와 같은 모양입니다.
+- 80.1.1의 위젯이 `on_nested_scroll: Option<(NestedScrollKinds, impl FnMut(NestedScroll) + 'static)>`를 받습니다(기본값 `None`). `on_pointer`와 같은 모양입니다. `CodeEditor`는 `ui` 함수가 없으므로 `rsx!`의 `onnestedscroll`과 `nested_scroll_kinds`로 받습니다.
 - `NestedScrollKinds`는 `PointerKinds`와 같은 비트 묶음입니다: `PRE_SCROLL`, `POST_SCROLL`, `PRE_FLING`, `POST_FLING`, `SETTLED`, 그리고 `FLING_SCROLL`(이것이 없으면 `source = Fling`인 `PreScroll`, `PostScroll`은 보내지 않습니다. 플링 동안 프레임마다 가는 이벤트를 원하지 않는 Host의 비용을 없앱니다).
 - 핸들러가 받는 `NestedScroll`:
   - `phase() -> NestedScrollPhase`, `source() -> NestedScrollSource`, `pointer_type() -> NestedScrollPointer`
@@ -5499,7 +5499,7 @@ ScrollColumn(
 12. 트랙패드(macOS와 Windows용. 포크의 팬이 든 고정 커밋에서, 렌더러 테스트는 장면에 `PanStart`, `PanMove`, `PanEnd`를 보냅니다): 맨 위에서 두 손가락으로 끌어내리면 `PostScroll`이 `source = Drag`, `pointer_type = Trackpad`로 오고, `PanEnd` 뒤에 `PreFling`, `PostFling`, `Settled`가 한 번씩 옵니다. `PanEnd` 뒤에는 `source = Fling`이 아닌 이동량이 오지 않습니다. Linux X11는 트랙패드가 휠이라는 것만 확인합니다: 창이 보낸 휠 이동량(`PanStart`, `PanEnd` 없음)이 마우스 휠과 같이 `source = Wheel`, `pointer_type = Mouse`로 오고 `Settled`는 마우스 휠의 규칙으로 한 번 옵니다(`fr80_linux_x11_trackpad_behaves_as_a_wheel`, `fr80_trackpad_pull_past_the_edge_is_post_scroll`, `fr80_trackpad_release_flings_and_settles`).
 13. **겹친 당겨서 열기(이슈의 끝 조건).** 렌더러 테스트(가짜 Host, 테스트 시계): 핸들러를 단 `ScrollColumn`을 맨 위에서 터치로 끌어내리는 동안 가짜 Host가 `PostScroll`을 가져가 덮개 노드의 오프셋을 같은 배치로 바꾸면, 그 프레임의 덮개 위치가 당긴 거리와 같고 `ScrollColumn`의 오프셋은 0입니다. 위로 되밀면 `PreScroll`이 덮개를 먼저 닫고 덮개가 닫힌 뒤에야 내용이 움직입니다. 아래로 스크롤하는 끌기는 덮개를 열지 않습니다. 같은 흐름을 트랙패드 팬과 마우스 휠로 한 번씩 더 합니다. Host 쪽 테스트는 같은 사건열을 `dispatch_event`로 넣어 같은 상태와 배치를 확인합니다(`fr80_nested_pull_to_reveal_opens_on_a_pull_past_the_top`, `fr80_nested_pull_to_reveal_closes_before_the_content_scrolls`, `fr80_scrolling_down_never_reveals`).
 14. Android: 같은 당겨서 열기가 실제 터치 입력 경로(계측 또는 Robolectric)에서 `PostScroll`로 오고, 가져간 동안 늘어남 효과가 보이지 않습니다(`fr80_android_touch_pull_reaches_post_scroll`). iOS는 시뮬레이터와 기기에서 손으로 확인하고 이 항목에 적습니다. macOS와 Windows의 실제 트랙패드, 세 데스크톱 OS의 터치와 Linux X11 트랙패드의 손맛은 사람이 확인하고 이 항목에 적습니다.
-15. 구독하지 않은 노드에는 `nestedScroll` 수정자도 휠 가장자리 처리도 붙지 않고, 아무도 구독하지 않은 트리의 배치 바이트는 이 항목 전과 같습니다. `writer`가 `onnestedscroll`과 `nested_scroll_kinds`를 매핑하고, `ui` 컨테이너, Lazy 목록, `CodeEditor`의 `on_nested_scroll`이 두 속성을 씁니다(`fr80_only_subscribed_nodes_get_a_nested_scroll_modifier`, `fr80_writer_maps_on_nested_scroll`, `fr80_ui_containers_take_on_nested_scroll`).
+15. 구독하지 않은 노드에는 `nestedScroll` 수정자도 휠 가장자리 처리도 붙지 않고, 아무도 구독하지 않은 트리의 배치 바이트는 이 항목 전과 같습니다. `writer`가 `onnestedscroll`과 `nested_scroll_kinds`를 매핑하고, 80.1.1의 위젯이 `ui`의 `on_nested_scroll`이나 `rsx!`로 두 속성을 씁니다(`fr80_only_subscribed_nodes_get_a_nested_scroll_modifier`, `fr80_writer_maps_on_nested_scroll`, `fr80_ui_containers_take_on_nested_scroll`).
 16. **NFR-9 측정.** 구독한 노드가 바깥과 안쪽에 하나씩 있는 화면에서 240Hz 입력의 끌기를 60Hz 프레임으로 이어 가면: 프레임당 `NestedScroll` 호출 수가 그 프레임에 들어온 입력 수 × 마스크가 고른 스크롤 단계 수 × 구독 노드 수(이 배치에서 4 × 2 × 2 = 16) 이하이고, 정상 상태 할당이 Host와 Renderer 모두 0이며, 그 호출들에 쓴 Host 시간의 합이 프레임 시간 예산의 10%(NFR-9) 안입니다. 호출 수, 호출당 p50과 p99, 프레임당 합계를 이 항목에 적습니다(`fr80_nfr9_nested_scroll_calls_per_frame_are_bounded`).
 
 ### FR-81 `NativeView`: 플랫폼 뷰를 노드의 사각형에 놓는 자리 (`Agreed`, [leader, provisional] (darkpyonix leader, 2026-11-13), 이슈 #680, #932)
