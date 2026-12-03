@@ -549,6 +549,15 @@ pub enum ProtocolError {
     /// The Renderer asked for the bytes of an asset id the Host never handed out, or let
     /// go of without setting the bytes aside: there is nothing to send it.
     UnknownAsset(u32),
+    /// A Canvas command that cannot be drawn: an unknown or retired tag, a path whose verbs
+    /// or point count do not hold together, data outside the list, a coordinate or stroke
+    /// width that is not a finite number, or a style, alignment or reserved word with a
+    /// value nobody defined. `command` counts records from zero, and `verb` counts the
+    /// path's verbs from zero where one verb is the problem.
+    InvalidDrawCommand {
+        command: u32,
+        verb: Option<u32>,
+    },
 }
 
 /// One event the Renderer sent the Host: the node it happened on, the handler that hears

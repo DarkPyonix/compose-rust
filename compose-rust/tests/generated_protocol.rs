@@ -1,7 +1,7 @@
 use compose_rust::codegen::{
-    LINKED_HOST_FUNCTION, generate_background_brush_vector, generate_event_vector, generate_kotlin,
-    generate_linux_host_def, generate_mutation_vector, generate_transform_3d_vector,
-    generate_vector_description,
+    LINKED_HOST_FUNCTION, generate_background_brush_vector, generate_canvas_path_vector,
+    generate_event_vector, generate_kotlin, generate_linux_host_def, generate_mutation_vector,
+    generate_transform_3d_vector, generate_vector_description,
 };
 use compose_rust::protocol::{
     BatchEncoder, HostEvent, Mutation, PropertyValue, decode_batch, decode_event, encode_event,
@@ -84,6 +84,11 @@ fn fr7_generated_vectors_match_schema() {
         include_bytes!("vectors/background_brush.bin").as_slice(),
         generate_background_brush_vector().unwrap(),
         "background brush vector is stale; run `cargo run -p compose-rust --bin codegen`",
+    );
+    assert_eq!(
+        include_bytes!("vectors/canvas_path.bin").as_slice(),
+        generate_canvas_path_vector(),
+        "canvas path vector is stale; run `cargo run -p compose-rust --bin codegen`",
     );
     assert_eq!(
         include_bytes!("vectors/events.bin").as_slice(),
