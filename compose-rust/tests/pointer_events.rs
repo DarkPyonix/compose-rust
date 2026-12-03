@@ -534,7 +534,10 @@ fn fr46_kept_event_keeps_its_own_consumed_flag() {
     let (mut host, tree) = start_nesting();
     let (node, handler) = tree.find("Row", None, 0, PropertyKind::OnPointer);
 
-    assert_eq!(dispatch_on(&mut host, &pointer(PointerKind::Down, node, handler)), 0);
+    assert_eq!(
+        dispatch_on(&mut host, &pointer(PointerKind::Down, node, handler)),
+        0
+    );
     let kept = KEPT
         .with(|kept| kept.borrow().clone())
         .expect("the handler kept its press");
@@ -545,7 +548,10 @@ fn fr46_kept_event_keeps_its_own_consumed_flag() {
         1,
         "the release is consumed"
     );
-    assert!(!kept.consumed(), "consuming a later event does not consume the kept one");
+    assert!(
+        !kept.consumed(),
+        "consuming a later event does not consume the kept one"
+    );
 
     kept.consume();
     assert_eq!(
@@ -553,7 +559,10 @@ fn fr46_kept_event_keeps_its_own_consumed_flag() {
         0,
         "a kept event consumed late does not answer for a new one"
     );
-    assert!(kept.consumed(), "a new event does not reset the kept one's flag");
+    assert!(
+        kept.consumed(),
+        "a new event does not reset the kept one's flag"
+    );
 
     // Made outside any dispatch: a fresh event starts unconsumed and stays apart.
     let fresh = wheel_event(1.0);

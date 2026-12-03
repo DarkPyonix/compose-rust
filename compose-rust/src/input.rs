@@ -27,10 +27,7 @@ thread_local! {
 /// It is the first pooled cell no live event holds, so a stream of events reuses the same
 /// few cells and allocates nothing, while two events alive at the same time (one dispatched
 /// from inside the other's handler, or one a handler kept) never share a cell.
-fn answer_cell<T: Copy + 'static>(
-    pool: &'static LocalKey<CellPool<T>>,
-    initial: T,
-) -> Rc<Cell<T>> {
+fn answer_cell<T: Copy + 'static>(pool: &'static LocalKey<CellPool<T>>, initial: T) -> Rc<Cell<T>> {
     pool.with(|pool| {
         let mut pool = pool.borrow_mut();
         // A count of one is the pool's own reference: no event holds the cell any more.
