@@ -3,9 +3,6 @@ package dev.darkpyonix.composerust.ui.platform
 import androidx.compose.runtime.staticCompositionLocalOf
 import dev.darkpyonix.composerust.runtime.FRAME_PHASES
 import dev.darkpyonix.composerust.runtime.activeFramePhases
-import kotlin.concurrent.atomics.AtomicLong
-import kotlin.concurrent.atomics.AtomicReference
-import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.coroutineContext
@@ -52,17 +49,16 @@ internal class FrameRequestSource {
  * Asking and waking allocate nothing: the count is a plain atomic number, never a boxed
  * one, and each loop that waits has one place it parks in, made when it starts.
  */
-@OptIn(ExperimentalAtomicApi::class)
 internal class FrameRequestCounter {
-    private val requests = AtomicLong(0L)
-    private val waiters = AtomicReference<Array<FrameParking>>(emptyArray())
+    private val requests = FrameAtomicLong(0L)
+    private val waiters = FrameAtomicReference<Array<FrameParking>>(emptyArray())
 
     /** The requests made so far. */
     val value: Long get() = requests.load()
 
     /** Thread-safe. Counts a request and wakes every loop waiting for one. */
     fun request() {
-        requests.increment()
+        requests.incrementAndGet()
         val parked = waiters.load()
         for (index in parked.indices) parked[index].wake()
     }
@@ -115,9 +111,8 @@ internal class FrameRequestCounter {
  * park finds the coroutine there. [unpark] takes it back when the condition already holds;
  * where it cannot, someone is waking it and it stays suspended until they do.
  */
-@OptIn(ExperimentalAtomicApi::class)
 internal class FrameParking {
-    private val parked = AtomicReference<Continuation<Unit>?>(null)
+    private val parked = FrameAtomicReference<Continuation<Unit>?>(null)
 
     fun park(continuation: Continuation<Unit>) = parked.store(continuation)
 
@@ -298,18 +293,6 @@ internal fun frameClockLine(window: Int, hostFrames: Long, clockTicks: Long, mil
     "compose-rust: frame clock window=$window host_frames=$hostFrames display_ticks=$clockTicks" +
         " millis=$millis clock=$clock"
 
-/**
- * Adds one and gives the new value, through the two operations every Kotlin version this
- * file is compiled with has, `load` and `compareAndSet`.
- */
-@OptIn(ExperimentalAtomicApi::class)
-private fun AtomicLong.increment(): Long {
-    while (true) {
-        val old = load()
-        if (compareAndSet(old, old + 1)) return old + 1
-    }
-}
-
 /** Called with a frame's time. An interface of its own so that the time is never boxed. */
 internal fun interface FrameCallback {
     operator fun invoke(frameTimeNanos: Long)
@@ -355,7 +338,7 @@ internal suspend fun serveFrameRequests(
  * clock's wait has ended without one, which is what the timer ends it with when the clock
  * has stopped.
  */
-@OptIn(ExperimentalAtomicApi::class, InternalCoroutinesApi::class)
+@OptIn(InternalCoroutinesApi::class)
 private class FrameLoop(
     private val scope: CoroutineScope,
     private val requests: FrameRequestCounter,
@@ -371,19 +354,19 @@ private class FrameLoop(
     private val forTimer = FrameParking()
 
     /** The last pass started, the last one served, and the last one done with its frame. */
-    private val started = AtomicLong(0L)
-    private val served = AtomicLong(0L)
-    private val settled = AtomicLong(0L)
+    private val started = FrameAtomicLong(0L)
+    private val served = FrameAtomicLong(0L)
+    private val settled = FrameAtomicLong(0L)
 
     /** The pass waiting for a frame that has not come, or 0 for none, and since when. */
-    private val waiting = AtomicLong(0L)
-    private val waitingSince = AtomicLong(0L)
+    private val waiting = FrameAtomicLong(0L)
+    private val waitingSince = FrameAtomicLong(0L)
 
     /** What the frame clock's wait ended with, where it ended in an error. */
     private var frameFailure: Throwable? = null
 
     /** Waits the timer gave up on that have not ended yet. Their ends are nobody's to report. */
-    private val staleWaits = AtomicLong(0L)
+    private val staleWaits = FrameAtomicLong(0L)
 
     private var lastFrameNanos = 0L
     private var lastFrameAt = 0L
@@ -429,7 +412,7 @@ private class FrameLoop(
                     continue
                 }
                 applied = requests.value
-                val pass = started.increment()
+                val pass = started.incrementAndGet()
                 waitingSince.store(now())
                 waiting.store(pass)
                 val result = awaitFrame.startCoroutineUninterceptedOrReturn(this, this)
@@ -543,7 +526,7 @@ private class FrameLoop(
             // to the loop, which serves it on this thread.
             val stale = frameJob
             newFrameJob()
-            staleWaits.increment()
+            staleWaits.incrementAndGet()
             stale.cancel()
             settled.store(pass)
             forFrame.wake()

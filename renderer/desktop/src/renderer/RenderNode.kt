@@ -481,10 +481,15 @@ fun RenderNode(
                 it is dev.darkpyonix.composerust.protocol.Modifier.Transform3D
         }
     ) {
-        val holder = table.animations.animated(nodeId)
-        (if (holder.borderAnimated.value) 1 else 0) or
-            (if (holder.twoLayers.value) 2 else 0) or
-            (if (holder.transform3DAnimated.value) 4 else 0)
+        // The revision read above is what composes this again when a holder is made.
+        val holder = table.animations.holder(nodeId)
+        if (holder == null) {
+            0
+        } else {
+            (if (holder.borderAnimated.value) 1 else 0) or
+                (if (holder.twoLayers.value) 2 else 0) or
+                (if (holder.transform3DAnimated.value) 4 else 0)
+        }
     } else {
         0
     }
@@ -496,7 +501,7 @@ fun RenderNode(
             nodeId,
             dispatcher,
             theme,
-            animated = { table.animations.animated(nodeId) },
+            animated = { table.animations.holder(nodeId) },
             containerClickHandler = clickHandler,
             containerEnabled = containerEnabled,
             containerShape = containerShape,
@@ -595,7 +600,7 @@ fun RenderNode(
     // What the node's `UserSelect` asks of the text below it. Where that opens a selection
     // region, the region takes the node's modifier and the node is drawn inside it with none.
     UserSelectArea(node, table, nodeModifier) { modifier ->
-    ProvideInheritedColor(nodeId, node, table, theme) {
+    ProvideInheritedColor(node, table, theme) {
         when (node.widget) {
             WidgetKind.Column, WidgetKind.Row -> RadioGroupOrLayout(node, table, dispatcher, modifier) { laidOut ->
                 val horizontal = node.widget == WidgetKind.Row
@@ -634,7 +639,7 @@ fun RenderNode(
             // it is one piece of text, and three widgets would wrap at the seams.
             WidgetKind.Text -> {
                 val inherited = LocalInheritedTextColor.current
-                val holder = table.animations.animated(nodeId)
+                val holder = table.animations.holderIn(node)
                 HostRichText(
                     node,
                     modifier,
@@ -920,12 +925,13 @@ internal val INHERITS_TEXT_COLOR: Set<WidgetKind> = setOf(
 
 /**
  * Hands a container's colour down to the text inside it. Every container provides one,
- * whether or not it names a colour now, so an animation or a `color` that arrives later
- * reaches its text in the draw phase without the container being composed again.
+ * whether or not it names a colour now, so a `color` that arrives later, or an animation's
+ * next value, reaches its text in the draw phase without the container being composed
+ * again. The first animation started on the container composes it once more, which is when
+ * it is given the values an animation shows.
  */
 @Composable
 private fun ProvideInheritedColor(
-    nodeId: Int,
     node: Node,
     table: NodeTable,
     theme: ResolvedTheme,
@@ -936,7 +942,7 @@ private fun ProvideInheritedColor(
         return
     }
     val parent = LocalInheritedTextColor.current
-    val holder = table.animations.animated(nodeId)
+    val holder = table.animations.holderIn(node)
     val inherited = remember(holder, theme, parent) { InheritedColor(node, holder, theme, parent) }
     CompositionLocalProvider(LocalInheritedTextColor provides inherited, content = content)
 }
@@ -944,13 +950,16 @@ private fun ProvideInheritedColor(
 /** What a container shows its text: an animation's colour, its own `color`, or its parent's. */
 private class InheritedColor(
     private val node: Node,
-    private val holder: AnimatedNode,
+    private val holder: AnimatedNode?,
     private val theme: ResolvedTheme,
     private val parent: ColorProducer?,
 ) : ColorProducer {
     override fun invoke(): Color {
-        val bits = holder.textColor.longValue
-        if (bits != AnimatedNode.NO_COLOR) return Color(bits.toULong())
+        // A node no animation has started on has no holder and reads no animation state.
+        if (holder != null) {
+            val bits = holder.textColor.longValue
+            if (bits != AnimatedNode.NO_COLOR) return Color(bits.toULong())
+        }
         val own = node.paintColor(PropertyKind.Color, theme)
         if (own.isSpecified) return own
         return parent?.invoke() ?: Color.Unspecified
@@ -963,13 +972,16 @@ private class InheritedColor(
  */
 private class TextColor(
     private val node: Node,
-    private val holder: AnimatedNode,
+    private val holder: AnimatedNode?,
     private val inherited: ColorProducer?,
     private val theme: ResolvedTheme,
 ) : ColorProducer {
     override fun invoke(): Color {
-        val bits = holder.textColor.longValue
-        if (bits != AnimatedNode.NO_COLOR) return Color(bits.toULong())
+        // A node no animation has started on has no holder and reads no animation state.
+        if (holder != null) {
+            val bits = holder.textColor.longValue
+            if (bits != AnimatedNode.NO_COLOR) return Color(bits.toULong())
+        }
         // The node's own colour is read here, while drawing, so a new one redraws the text
         // and composes nothing.
         val own = node.paintColor(PropertyKind.Color, theme)
