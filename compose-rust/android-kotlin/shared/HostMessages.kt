@@ -20,7 +20,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -39,6 +38,7 @@ import dev.darkpyonix.composerust.protocol.MessageHorizontal
 import dev.darkpyonix.composerust.protocol.MessageVertical
 import dev.darkpyonix.composerust.runtime.EventDispatcher
 import kotlinx.coroutines.delay
+import dev.darkpyonix.composerust.ui.node.hostTestTag
 
 /**
  * One thing the Host asked to say.
@@ -282,7 +282,7 @@ internal fun HostMessages(
     ) {
         Row(
             Modifier
-                .testTag(MESSAGE_CONTAINER_TEST_TAG)
+                .hostTestTag(MESSAGE_CONTAINER_TEST_TAG)
                 .nativeViewOverlay(shape)
                 .then(lift)
                 .clip(shape)
@@ -310,14 +310,14 @@ internal fun HostMessages(
             )
             ThemedText(
                 text = message.text,
-                modifier = Modifier.testTag(MESSAGE_TEST_TAG),
+                modifier = Modifier.hostTestTag(MESSAGE_TEST_TAG),
                 style = base.copy(color = content),
             )
             if (message.action.isNotEmpty()) {
                 ThemedText(
                     text = message.action,
                     modifier = Modifier
-                        .testTag(MESSAGE_ACTION_TEST_TAG)
+                        .hostTestTag(MESSAGE_ACTION_TEST_TAG)
                         .clickable {
                             // The message owns no node, so the press reports the "no node"
                             // id with the handler the Host sent.

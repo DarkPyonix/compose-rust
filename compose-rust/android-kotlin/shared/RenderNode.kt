@@ -1,5 +1,6 @@
 package dev.darkpyonix.composerust.ui.node
 
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -189,6 +190,7 @@ import dev.darkpyonix.composerust.ui.toComposeModifier
 import dev.darkpyonix.composerust.ui.verticalAlignment
 import dev.darkpyonix.composerust.ui.verticalArrangement
 import dev.darkpyonix.composerust.ui.weightOf
+import java.lang.System
 
 /**
  * Counts recompositions of interpreted nodes, so a test can assert that changing one node
@@ -225,6 +227,14 @@ internal object RenderNodeObserver {
      * cache again, which is how a cache thrown away every frame shows up. Set only by tests.
      */
     var onBuildDrawCache: ((Int) -> Unit)? = null
+
+    /**
+     * Told the node and its coordinates when the node is placed, so a test can find where a
+     * node is drawn without a test tag, which a shipped renderer does not carry. The
+     * coordinates stay valid while the node lives and answer for its current place and
+     * layers when asked. Set only by tests; null adds nothing to any chain.
+     */
+    var onPlaced: ((Int, LayoutCoordinates) -> Unit)? = null
 }
 
 /** The containers whose `OnClick` makes them buttons. */
@@ -296,8 +306,37 @@ private class DrawCounterNode(var nodeId: Int) : Modifier.Node(), DrawModifierNo
     }
 }
 
-/** Test tag every interpreted node carries, so tests can address nodes by Host node id. */
+/**
+ * The test tag an interpreted node carries while [NodeTestTags] is on, so tests can address
+ * nodes by Host node id.
+ */
 fun nodeTestTag(nodeId: Int): String = "compose-node-$nodeId"
+
+/**
+ * Whether every Host node carries [nodeTestTag], and the parts of a widget their own tags.
+ *
+ * Off in a shipped renderer. A test tag makes the node it is on a semantics node, so tagging
+ * every node made the accessibility tree, and the work of describing it, grow with every
+ * node on the screen rather than with what a reader can use. A test run turns it on, and so
+ * can an iOS application whose UI tests find elements by `accessibilityIdentifier`, which is
+ * where Compose puts a test tag there: `DXC_NODE_TEST_TAGS=1` in the environment, or the
+ * system property of the same name set to `1`. Read once, when the renderer first needs it.
+ */
+object NodeTestTags {
+    private const val SETTING = "DXC_NODE_TEST_TAGS"
+
+    var enabled: Boolean = System.getenv(SETTING) == "1" || System.getProperty(SETTING) == "1"
+        internal set
+}
+
+/** [tag] as a test tag while [NodeTestTags] is on; nothing otherwise. */
+fun Modifier.hostTestTag(tag: String): Modifier = if (NodeTestTags.enabled) testTag(tag) else this
+
+/** Where a test is told a node's coordinates, while it asks; nothing otherwise. */
+private fun Modifier.placedObserver(nodeId: Int): Modifier {
+    val observer = RenderNodeObserver.onPlaced ?: return this
+    return onPlaced { coordinates -> observer(nodeId, coordinates) }
+}
 
 /**
  * The widgets whose content is drawn in a window of its own over the page. One that carries
@@ -518,7 +557,8 @@ fun RenderNode(
     }
     val chain = requested
         .then(own)
-        .testTag(nodeTestTag(nodeId))
+        .hostTestTag(nodeTestTag(nodeId))
+        .placedObserver(nodeId)
         .hostCursor(node)
         .accessibility(
             node,

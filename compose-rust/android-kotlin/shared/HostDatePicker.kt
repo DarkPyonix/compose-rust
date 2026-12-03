@@ -22,7 +22,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
@@ -41,6 +40,7 @@ import dev.darkpyonix.composerust.protocol.SpaceRole
 import dev.darkpyonix.composerust.protocol.TypeRole
 import dev.darkpyonix.composerust.runtime.EventDispatcher
 import dev.darkpyonix.composerust.ui.node.Node
+import dev.darkpyonix.composerust.ui.node.hostTestTag
 import dev.darkpyonix.composerust.ui.node.nodeTestTag
 
 /** The earliest and latest day this picker will show, about four centuries either way. */
@@ -310,7 +310,7 @@ private fun CalendarFlyout(
             ) {
                 Box(
                     Modifier
-                        .testTag(datePopupTestTag(nodeId))
+                        .hostTestTag(datePopupTestTag(nodeId))
                         .nativeViewOverlay(style.shape)
                         .clip(style.shape)
                         .background(style.container, style.shape)
