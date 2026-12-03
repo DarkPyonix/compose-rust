@@ -493,10 +493,44 @@ class AnimationTable internal constructor(private val table: NodeTable) {
     /** Counts the frames played, to mark which frame a node's winners were chosen in. */
     private var frame = 0L
 
-    /** The node's draw-phase values, made the first time anything asks. */
+    /**
+     * The draw-phase values of each node an animation has started on. A node no animation
+     * has started on has none: most nodes never animate, and a holder for each would be
+     * state made and observed for nothing.
+     */
     private val nodes = HashMap<Int, AnimatedNode>()
 
-    fun animated(nodeId: Int): AnimatedNode = nodes.getOrPut(nodeId) { AnimatedNode() }
+    /** How many nodes hold animated values. */
+    internal val holderCount: Int get() = nodes.size
+
+    /**
+     * The values an animation shows on [nodeId], or null where none has started on it. Null
+     * is the one "not animated" answer every such node shares, so nothing is made for it and
+     * nothing is observed through it. Read outside composition, or in a composition that
+     * already reads the node's modifier revision; otherwise read [holderIn].
+     */
+    fun holder(nodeId: Int): AnimatedNode? = if (nodes.isEmpty()) null else nodes[nodeId]
+
+    /**
+     * [holder], for a composition: it reads the node's modifier revision, which the first
+     * animation started on the node moves, so a reader that found none composes again once
+     * there is one.
+     */
+    internal fun holderIn(node: Node): AnimatedNode? {
+        node.modifiers.revision
+        return holder(node.id)
+    }
+
+    /** The node's holder, made with the first animation started on it. */
+    private fun holderFor(nodeId: Int): AnimatedNode {
+        nodes[nodeId]?.let { return it }
+        val made = AnimatedNode()
+        nodes[nodeId] = made
+        // What was composed while the node had no holder reads none; this composes it again,
+        // once, with this one.
+        table.node(nodeId)?.modifiers?.animationArrived()
+        return made
+    }
 
     internal fun start(animation: Animation) {
         entries.removeAll {
@@ -504,7 +538,7 @@ class AnimationTable internal constructor(private val table: NodeTable) {
                 it.animation.property == animation.property &&
                 it.animation.slot == animation.slot
         }
-        val holder = animated(animation.nodeId)
+        val holder = holderFor(animation.nodeId)
         entries += Entry(animation, holder)
         if (animation.property == AnimatedProperty.Transform) {
             holder.twoLayers.value = true

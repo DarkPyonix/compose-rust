@@ -35,6 +35,7 @@ import dev.darkpyonix.composerust.protocol.PlaybackDirection
 import dev.darkpyonix.composerust.protocol.Timing
 import dev.darkpyonix.composerust.protocol.TransformFunction
 import dev.darkpyonix.composerust.protocol.TransformFunctionKind
+import dev.darkpyonix.composerust.protocol.WidgetKind
 import dev.darkpyonix.composerust.runtime.ComposeRustHost
 import dev.darkpyonix.composerust.ui.platform.FrameCallback
 import dev.darkpyonix.composerust.ui.platform.FrameRequestSource
@@ -44,6 +45,7 @@ import kotlin.math.cos
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -130,6 +132,38 @@ private fun playedScene() = buildList {
             KeyframeValue.PaintValue(Paint.Literal(SCENE_RED)), KeyframeValue.PaintValue(Paint.Literal(SCENE_BLUE))))
     }
 }
+
+/** The first row and the first label of `quiet_rows`, and how many rows it has. */
+private const val QUIET_ROW = 1000
+private const val QUIET_LABEL = 3000
+private const val QUIET_ROWS = 300
+
+/**
+ * `quiet_rows`: three hundred rows in a column, each a box with every modifier an animation
+ * can play on (a background, an opacity, a turn and a border) holding a text, and nothing
+ * playing on any of them.
+ */
+private fun quietRowsScene() = buildList {
+    sceneRoot(ROOT, SCENE_WIDTH, SCENE_HEIGHT, widget = WidgetKind.Column)
+    for (index in 0 until QUIET_ROWS) {
+        val row = QUIET_ROW + index
+        sceneChild(
+            row,
+            ROOT,
+            ProtocolModifier.Height(4f),
+            ProtocolModifier.Width(drivenWidth(index)),
+            ProtocolModifier.Background(Paint.Literal(SCENE_RED)),
+            ProtocolModifier.Alpha(1f),
+            ProtocolModifier.Transform(1f, 0f, 0f, 1f, 0f, 0f, 0.5f, 0.5f),
+            ProtocolModifier.Border(1f, Paint.Literal(SCENE_BLUE)),
+        )
+        sceneText(QUIET_LABEL + index, row, "row")
+    }
+}
+
+/** Every frame of `quiet_rows`: the first row's width, so the Host's frames keep coming. */
+private fun quietFrames(count: Int, extra: (Int) -> List<Mutation> = { emptyList() }) =
+    scripted(count) { listOf(Mutation.SetModifier(QUIET_ROW, 1, ProtocolModifier.Width(drivenWidth(it + 1)))) + extra(it) }
 
 /**
  * A frame clock that answers at once with [nanos], made before a measurement. A class
@@ -299,5 +333,51 @@ class RendererAllocationTest {
             repeat(MEASURED_FRAMES) { scene.rendererFrame() }
             assertEquals(emptyList(), observed.compositions.nonZero(), "renderer_played: nodes recomposed")
         }
+    }
+
+    /**
+     * A node no animation has started on is given nothing to hold an animation's values:
+     * three hundred rows that carry every modifier an animation can play on, and their
+     * texts, composed and drawn for a while, make no holder at all.
+     */
+    @Test
+    fun nfr9_renderer_allocation_nodes_without_animation_have_no_holder() = runComposeUiTest {
+        val scene = showScene(ScriptedConnection(quietRowsScene(), quietFrames(WARM_UP_FRAMES)))
+        repeat(WARM_UP_FRAMES) { scene.hostFrame() }
+        assertEquals(0, scene.host.table.animations.holderCount, "holders made for rows nothing animates")
+    }
+
+    /**
+     * An animation that starts on a node composed without a holder still plays: the node is
+     * given one, its chain is built once more to read it, and the value it shows is written.
+     * Only that node gets a holder.
+     */
+    @Test
+    fun nfr9_renderer_allocation_animation_started_later_reaches_its_node() = runComposeUiTest {
+        observed.install()
+        val target = QUIET_ROW + 7
+        val startAt = 10
+        val scene = showScene(
+            ScriptedConnection(
+                quietRowsScene(),
+                quietFrames(startAt + 1) {
+                    if (it == startAt) {
+                        listOf(infinite(target, 1, AnimatedProperty.Alpha, KeyframeValue.Alpha(0.2f), KeyframeValue.Alpha(1f)))
+                    } else {
+                        emptyList()
+                    }
+                },
+            ),
+        )
+        repeat(startAt) { scene.hostFrame() }
+        assertEquals(0, scene.host.table.animations.holderCount, "a holder before anything started")
+        observed.clear()
+        scene.hostFrame()
+        repeat(5) { scene.rendererFrame() }
+        assertEquals(1, scene.host.table.animations.holderCount, "holders after one node started playing")
+        val holder = assertNotNull(scene.host.table.animations.holder(target), "the playing node has no holder")
+        assertTrue(!holder.alpha.floatValue.isNaN(), "the playing node shows no animated opacity")
+        assertTrue(observed.chains[target] >= 1, "the playing node's chain was not built again to read its holder")
+        assertEquals(0, observed.chains[QUIET_ROW + 8], "a row nothing started on had its chain built again")
     }
 }
