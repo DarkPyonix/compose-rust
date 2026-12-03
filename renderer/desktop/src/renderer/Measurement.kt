@@ -207,7 +207,9 @@ internal class MeasureContext(
         val width = Float.fromBits(requests.getInt(at + MeasureRecords.TEXT_WIDTH_AT))
         val resolved = resolveText(input, theme, table.assets, density, fontFamilyResolver, forMeasure = true)
         resolved.runsProblem?.let { table.report(TableError.UNSUPPORTED_PROPERTY, "text runs in a measure request: $it") }
-        resolved.problems.forEach { table.report(TableError.UNKNOWN_ASSET, it) }
+        // Once per call however many requests name the same missing font, as drawn text
+        // reports it once per node.
+        resolved.problems.forEach { table.reportOnce(TableError.UNKNOWN_ASSET, it) }
         resolved.ignoredFonts?.let { table.reportOnce(TableError.UNSUPPORTED_PROPERTY, "text fonts in a measure request: $it") }
         return when (constraint) {
             MeasureRecords.CONSTRAINT_MIN_CONTENT -> intrinsic(resolved, minimum = true, density)

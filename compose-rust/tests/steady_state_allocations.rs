@@ -145,3 +145,47 @@ fn nfr9_a_slow_frame_allocates_no_more_than_a_fast_one() {
         "slow frames allocated {slow} where fast ones took {fast}"
     );
 }
+
+/// Stand-in font bytes: the Host does not read them, the Renderer does.
+static STEADY_FONT: &[u8] = b"\x00\x01\x00\x00fr48 steady frames, a face the screen names";
+
+#[test]
+fn fr48_a_frame_naming_a_registered_font_allocates_nothing() {
+    use compose_rust::runtime::*;
+    use compose_rust::schema::AssetKind;
+    use compose_rust::ui::*;
+    use compose_rust::{FontRef, FontRefs, GenericFamily, asset};
+
+    // A screen as an application writes one: the font registered where it is used, on
+    // every render, and a list made once and kept.
+    let mut host = compose_rust::ComposeHost::with_content(|| {
+        let id = asset(AssetKind::Font, STEADY_FONT);
+        let fonts = remember(move || {
+            FontRefs::new([
+                FontRef::Asset(id),
+                FontRef::Generic(GenericFamily::SansSerif),
+            ])
+        });
+        Column!({
+            Text!("\u{EA60}", type_role = TypeRole::None, font = fonts.clone());
+        });
+    });
+    host.rebuild().unwrap();
+    // Warm: the first frames size the scratch buffers the later ones reuse.
+    for frame in 1..5u64 {
+        host.render_frame(frame).unwrap();
+    }
+
+    let measurement = AllocationMeasurement::start();
+    for frame in 5..65u64 {
+        host.render_frame(frame).unwrap();
+    }
+    // What the component body does on a render, done again outside one: a lookup.
+    let again = asset(AssetKind::Font, STEADY_FONT);
+    let allocations = measurement.finish();
+    assert_ne!(again, 0);
+    assert_eq!(
+        allocations, 0,
+        "sixty frames naming a registered font allocated {allocations} times"
+    );
+}

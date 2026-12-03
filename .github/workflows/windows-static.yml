@@ -272,6 +272,16 @@ jobs:
         # code than the other platforms ship.
         run: ./renderer/desktop/scripts/build-windows.sh --release
 
+      - name: Test the Windows renderer
+        # The module's own tests, and the ones it shares with the other renderers through
+        # links in renderer/windows/test (the fonts the Host registers, read here by
+        # DirectWrite through Skia). After the build, which published the fork's window
+        # modules the test compile resolves.
+        working-directory: renderer
+        env:
+          DXC_RETRY_LOG: ${{ runner.temp }}/amper-test-retry.log
+        run: ./scripts/retry-resolution.sh ./kotlin test -m windows
+
       - name: Show what the renderer build left behind
         if: failure()
         run: |

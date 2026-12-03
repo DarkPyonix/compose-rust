@@ -40,6 +40,11 @@ sealed interface Asset {
         val family: FontFamily,
         val face: Face? = null,
         val chain: FontChain? = null,
+        /**
+         * The bytes of the font files this font draws with: its own file, or every file of
+         * a stack. The cache lets go of each when nothing it holds draws with it any more.
+         */
+        val bytes: List<FontBytes> = listOfNotNull(face?.bytes),
     ) : Asset {
         /**
          * The families this font's letters are looked for in: the stack, or for one font
@@ -69,6 +74,8 @@ sealed interface Asset {
             val italic: Boolean,
             val hasGlyph: (Int) -> Boolean,
             val fonts: List<androidx.compose.ui.text.font.Font> = listOf(font),
+            /** The file's bytes, where the platform reads them again after registration. */
+            val bytes: FontBytes? = null,
         )
     }
 
@@ -87,6 +94,31 @@ sealed interface Asset {
      * Material 3, which a picture or a system icon name could never do.
      */
     data class Symbol(val role: IconRole) : Asset
+}
+
+/**
+ * The bytes of one font file, which the platform's font loader reads through rather than
+ * holding the array itself.
+ *
+ * Compose keeps the fonts it has loaded, and every font keeps the function that reads its
+ * bytes, in caches this renderer cannot empty. Read through here, the bytes go when the
+ * font is released ([AssetCache.release]) whatever those caches still hold: a font that
+ * stayed in memory after the Host let go of it would be there until the process ended.
+ */
+class FontBytes(bytes: ByteArray) {
+    private var held: ByteArray? = bytes
+
+    /**
+     * The bytes, or none once they were let go of. Nothing draws with a released font, so
+     * only a loader that had not read it yet could ask, and it gets a file it cannot read.
+     */
+    fun read(): ByteArray = held ?: ByteArray(0)
+
+    val released: Boolean get() = held == null
+
+    internal fun release() {
+        held = null
+    }
 }
 
 /**
@@ -180,6 +212,12 @@ class AssetCache {
                 "asset $assetId has kind tag $kindTag, which this renderer cannot read",
             )
         decodeWarning = null
+        // Every platform refuses the same bytes, before its own loader sees them: one loader
+        // reads WOFF and another does not, and Android's answers bytes it cannot read with
+        // the system face rather than with nothing.
+        if (kind == AssetKind.Font && !isFontStack(bytes)) {
+            fontFileProblem(bytes)?.let { return TableError(TableError.UNREADABLE_ASSET, "asset $assetId $it") }
+        }
         val asset = try {
             decode(kind, bytes)
         } catch (error: Throwable) {
@@ -199,7 +237,8 @@ class AssetCache {
             }
             return TableError(TableError.UNREADABLE_ASSET, "asset $assetId $reason")
         }
-        entries[assetId] = asset
+        val replaced = entries.put(assetId, asset)
+        if (replaced is Asset.Font) letGoOfBytes(replaced)
         holding.remove(assetId)
         if (kind == AssetKind.Font) {
             if (isFontStack(bytes)) {
@@ -226,7 +265,9 @@ class AssetCache {
      * assign from nothing, so keeping the old entries would leave pictures nobody names.
      */
     internal fun clear() {
+        val fonts = entries.values.filterIsInstance<Asset.Font>()
         entries.clear()
+        fonts.forEach(::letGoOfBytes)
         requested.clear()
         wanted.clear()
         lazyStacks.clear()
@@ -235,18 +276,33 @@ class AssetCache {
     }
 
     internal fun release(assetId: Int): TableError? {
-        if (entries.remove(assetId) == null) {
-            return TableError(
+        val removed = entries.remove(assetId)
+            ?: return TableError(
                 TableError.UNKNOWN_ASSET,
                 "ReleaseAsset for asset $assetId, which is not registered",
             )
-        }
+        if (removed is Asset.Font) letGoOfBytes(removed)
         // A face let go of is asked for again the next time a letter needs it.
         requested.remove(assetId)
         heldOnce.remove(assetId)
         lazyStacks.remove(assetId)
         remakeStacksNaming(assetId)
         return null
+    }
+
+    /**
+     * Lets go of the bytes of [font]'s files that no font still registered draws with. A
+     * face released while a stack still names it keeps its bytes until the stack goes too.
+     */
+    private fun letGoOfBytes(font: Asset.Font) {
+        if (font.bytes.isEmpty()) return
+        val kept = HashSet<FontBytes>()
+        for (other in entries.values) {
+            if (other is Asset.Font) kept.addAll(other.bytes)
+        }
+        for (bytes in font.bytes) {
+            if (bytes !in kept) bytes.release()
+        }
     }
 
     /**
@@ -263,7 +319,8 @@ class AssetCache {
                 // The id became something that is not a face. The stack stays as it was.
                 continue
             }
-            entries[stackId] = remade
+            val old = entries.put(stackId, remade)
+            if (old is Asset.Font) letGoOfBytes(old)
         }
     }
 
@@ -1110,6 +1167,7 @@ internal fun decodeFontStack(
     require(count in 1..MAX_FONT_STACK_FAMILIES) { "a font stack holds 1 to $MAX_FONT_STACK_FAMILIES families, not $count" }
     var at = 12
     val members = ArrayList<FontChain.Member>(count)
+    val files = ArrayList<FontBytes>()
     repeat(count) {
         val lazy = if (version == FONT_STACK_LAZY_VERSION) {
             val kind = word(at)
@@ -1136,6 +1194,7 @@ internal fun decodeFontStack(
                 val font = found as? Asset.Font
                 require(font?.face != null) { "the font stack names asset $id, which is not a registered font file" }
                 fonts += font!!
+                files += font.bytes
             }
         }
         members += if (missing.isEmpty()) {
@@ -1150,7 +1209,7 @@ internal fun decodeFontStack(
     require(at == bytes.size) { "the font stack has ${bytes.size - at} bytes after its last family" }
     // The chain's first family is made here and is a family no other text is set in: that
     // is what lets the theme tell text in this stack from text in its first face.
-    return Asset.Font(family = members.first().family, chain = FontChain(members))
+    return Asset.Font(family = members.first().family, chain = FontChain(members), bytes = files.distinct())
 }
 
 /**
@@ -1236,6 +1295,290 @@ internal fun declaredFaceStyle(bytes: ByteArray): DeclaredFaceStyle? {
         // Bit 0 says italic and bit 9 oblique; a slanted face is set for italic text either way.
         val italic = selection and 0x0201 != 0
         return DeclaredFaceStyle(weight.coerceIn(1, 1000), italic)
+    }
+    return null
+}
+
+/**
+ * Sorted, non-overlapping inclusive `[start, end]` pairs of Unicode code points the face
+ * maps to a non-zero glyph id.
+ *
+ * A face with a few hundred ranges takes a couple of kilobytes instead of a second
+ * multi-megabyte Skia typeface in native memory.
+ */
+internal class GlyphRanges(private val ranges: IntArray) {
+    fun contains(codePoint: Int): Boolean {
+        var low = 0
+        var high = (ranges.size ushr 1) - 1
+        while (low <= high) {
+            val mid = (low + high) ushr 1
+            val at = mid shl 1
+            val start = ranges[at]
+            val end = ranges[at + 1]
+            when {
+                codePoint < start -> high = mid - 1
+                codePoint > end -> low = mid + 1
+                else -> return true
+            }
+        }
+        return false
+    }
+}
+
+internal class RangeBuilder {
+    private var data = IntArray(64)
+    var size = 0
+        private set
+
+    fun add(start: Int, end: Int) {
+        if (start > end) return
+        if (size >= 2 && data[size - 2] <= start && start <= data[size - 1] + 1) {
+            if (end > data[size - 1]) data[size - 1] = end
+            return
+        }
+        if (size + 2 > data.size) data = data.copyOf(data.size * 2)
+        data[size++] = start
+        data[size++] = end
+    }
+
+    fun finish(): GlyphRanges {
+        if (size <= 2) return GlyphRanges(data.copyOf(size))
+        // Subtables are usually in code-point order; sort and merge if any were not.
+        var sorted = true
+        var at = 2
+        while (at < size) {
+            if (data[at] <= data[at - 1] + 1) {
+                sorted = false
+                break
+            }
+            at += 2
+        }
+        if (sorted) return GlyphRanges(data.copyOf(size))
+        val pairs = ArrayList<IntRange>(size ushr 1)
+        var index = 0
+        while (index < size) {
+            pairs += data[index]..data[index + 1]
+            index += 2
+        }
+        pairs.sortBy { it.first }
+        val merged = RangeBuilder()
+        for (range in pairs) merged.add(range.first, range.last)
+        return GlyphRanges(merged.data.copyOf(merged.size))
+    }
+}
+
+/**
+ * Reads the Unicode `cmap` subtable (format 12 first, then format 4) of a TrueType or
+ * OpenType file, or the first face of a `ttcf` collection. Null where the file has neither
+ * format, so the caller can fall back to asking the Skia typeface before closing it.
+ */
+internal fun parseCmapRanges(bytes: ByteArray): GlyphRanges? {
+    fun u16(at: Int): Int? = if (at < 0 || at + 2 > bytes.size) {
+        null
+    } else {
+        ((bytes[at].toInt() and 0xFF) shl 8) or (bytes[at + 1].toInt() and 0xFF)
+    }
+    fun s16(at: Int): Int? = u16(at)?.toShort()?.toInt()
+    fun u32(at: Int): Int? {
+        val high = u16(at) ?: return null
+        val low = u16(at + 2) ?: return null
+        return (high shl 16) or low
+    }
+    fun tag(at: Int, name: String): Boolean =
+        at + 4 <= bytes.size && (0 until 4).all { bytes[at + it] == name[it].code.toByte() }
+
+    val start = if (tag(0, "ttcf")) u32(12) ?: return null else 0
+    val tables = u16(start + 4) ?: return null
+    var cmap = -1
+    for (index in 0 until tables) {
+        val record = start + 12 + 16 * index
+        if (tag(record, "cmap")) {
+            cmap = u32(record + 8) ?: return null
+            break
+        }
+    }
+    if (cmap < 0) return null
+    val numTables = u16(cmap + 2) ?: return null
+    var format12 = -1
+    var format4 = -1
+    for (index in 0 until numTables) {
+        val record = cmap + 4 + 8 * index
+        val platform = u16(record) ?: return null
+        val encoding = u16(record + 2) ?: return null
+        val offset = u32(record + 4) ?: return null
+        if (offset <= 0 || cmap.toLong() + offset >= bytes.size) continue
+        val sub = cmap + offset
+        val unicode = platform == 0 || (platform == 3 && (encoding == 1 || encoding == 10))
+        if (!unicode) continue
+        when (u16(sub)) {
+            12 -> if (format12 < 0) format12 = sub
+            4 -> if (format4 < 0) format4 = sub
+        }
+    }
+    if (format12 >= 0) {
+        val count = u32(format12 + 12) ?: return null
+        if (count in 0..0x100000 && format12.toLong() + 16 + count.toLong() * 12 <= bytes.size) {
+            val out = RangeBuilder()
+            for (index in 0 until count) {
+                val group = format12 + 16 + 12 * index
+                val startCode = u32(group) ?: return null
+                val endCode = u32(group + 4) ?: return null
+                val startGlyph = u32(group + 8) ?: return null
+                if (startCode < 0 || endCode < startCode) return null
+                if (startGlyph != 0) {
+                    out.add(startCode, endCode)
+                } else if (endCode > startCode) {
+                    out.add(startCode + 1, endCode)
+                }
+            }
+            return out.finish()
+        }
+    }
+    if (format4 >= 0) {
+        val segCountX2 = u16(format4 + 6) ?: return null
+        val segCount = segCountX2 ushr 1
+        val endBase = format4 + 14
+        val startBase = endBase + segCountX2 + 2
+        val deltaBase = startBase + segCountX2
+        val rangeBase = deltaBase + segCountX2
+        if (segCount > 0 && rangeBase.toLong() + segCountX2 <= bytes.size) {
+            val out = RangeBuilder()
+            for (seg in 0 until segCount) {
+                val endCode = u16(endBase + 2 * seg) ?: return null
+                val startCode = u16(startBase + 2 * seg) ?: return null
+                val delta = s16(deltaBase + 2 * seg) ?: return null
+                val rangeOffset = u16(rangeBase + 2 * seg) ?: return null
+                if (startCode == 0xFFFF && endCode == 0xFFFF) break
+                if (endCode < startCode) return null
+                if (rangeOffset == 0) {
+                    var c = startCode
+                    while (c <= endCode) {
+                        if (((c + delta) and 0xFFFF) != 0) {
+                            val zero = (-delta) and 0xFFFF
+                            val runEnd = if (zero in (c + 1)..endCode) zero - 1 else endCode
+                            out.add(c, runEnd)
+                            c = runEnd + 1
+                        } else {
+                            c++
+                        }
+                    }
+                } else {
+                    val rangeAddr = rangeBase + 2 * seg
+                    for (c in startCode..endCode) {
+                        val glyphAddr = rangeAddr + rangeOffset + 2 * (c - startCode)
+                        val glyph = u16(glyphAddr) ?: return null
+                        if (glyph != 0 && ((glyph + delta) and 0xFFFF) != 0) {
+                            out.add(c, c)
+                        }
+                    }
+                }
+            }
+            return out.finish()
+        }
+    }
+    return null
+}
+
+/**
+ * What is wrong with [bytes] as a font file, said after "asset N", or null where they are
+ * one: a TrueType or OpenType file, or a collection of them, whose tables all lie inside it.
+ *
+ * The same answer on every platform, before any platform's loader is asked. Skia reads WOFF
+ * on some machines and not on others, and Android answers a file it cannot read with the
+ * system face, so leaving the question to the loader drew the same bytes on one OS and in
+ * the wrong face, or not at all, on another.
+ */
+internal fun fontFileProblem(bytes: ByteArray): String? {
+    fun u16(at: Int): Int? = if (at < 0 || at + 2 > bytes.size) {
+        null
+    } else {
+        ((bytes[at].toInt() and 0xFF) shl 8) or (bytes[at + 1].toInt() and 0xFF)
+    }
+    fun u32(at: Int): Long? {
+        val high = u16(at) ?: return null
+        val low = u16(at + 2) ?: return null
+        return (high.toLong() shl 16) or low.toLong()
+    }
+    fun tag(at: Int): String? =
+        if (at < 0 || at + 4 > bytes.size) null else (0 until 4).map { (bytes[at + it].toInt() and 0xFF).toChar() }.joinToString("")
+
+    when (tag(0)) {
+        "wOFF" -> return "is WOFF, which this renderer does not decompress: register the TrueType or OpenType file inside it"
+        "wOF2" -> return "is WOFF2, which this renderer does not decompress: register the TrueType or OpenType file inside it"
+    }
+    val start = when (tag(0)) {
+        "ttcf" -> u32(12)?.takeIf { (u32(8) ?: 0L) >= 1L && it < bytes.size }?.toInt()
+            ?: return "is a font collection whose first face is not inside it"
+        null -> return "is not a font file: ${bytes.size} bytes are too few"
+        else -> 0
+    }
+    val version = u32(start)
+    if (version != 0x00010000L && tag(start) != "OTTO" && tag(start) != "true") {
+        return "is not a font file: it starts with none of the TrueType, OpenType or collection signatures"
+    }
+    val tables = u16(start + 4) ?: return "is not a font file: it ends inside its header"
+    if (tables == 0 || start.toLong() + 12 + 16L * tables > bytes.size) {
+        return "is not a font file: its table directory does not fit in it"
+    }
+    val found = HashSet<String>()
+    for (index in 0 until tables) {
+        val record = start + 12 + 16 * index
+        val name = tag(record) ?: return "is not a font file: its table directory does not fit in it"
+        val offset = u32(record + 8)!!
+        val length = u32(record + 12)!!
+        if (offset + length > bytes.size) {
+            return "is not a whole font file: its '$name' table runs past its end, at ${bytes.size} bytes"
+        }
+        found += name
+    }
+    val missing = REQUIRED_FONT_TABLES.filter { it !in found }
+    if (missing.isNotEmpty()) return "is not a font file: it has no ${missing.joinToString { "'$it'" }} table"
+    return null
+}
+
+/** The tables every TrueType and OpenType face has, without which no loader can draw it. */
+private val REQUIRED_FONT_TABLES = listOf("cmap", "head", "hhea", "hmtx", "maxp")
+
+/**
+ * The range of the `wght` axis of a variable font, read from its `fvar` table, or null for a
+ * font with no such axis. The weights are clamped to 1 to 1000.
+ *
+ * Read from the bytes so a platform whose loader does not say (Android's) can still make one
+ * face per weight with the axis set.
+ */
+internal fun variableWeightAxis(bytes: ByteArray): IntRange? {
+    fun u16(at: Int): Int? = if (at < 0 || at + 2 > bytes.size) {
+        null
+    } else {
+        ((bytes[at].toInt() and 0xFF) shl 8) or (bytes[at + 1].toInt() and 0xFF)
+    }
+    fun u32(at: Int): Int? {
+        val high = u16(at) ?: return null
+        val low = u16(at + 2) ?: return null
+        return (high shl 16) or low
+    }
+    fun tag(at: Int, name: String): Boolean =
+        at + 4 <= bytes.size && (0 until 4).all { bytes[at + it] == name[it].code.toByte() }
+
+    val start = if (tag(0, "ttcf")) u32(12) ?: return null else 0
+    val tables = u16(start + 4) ?: return null
+    for (index in 0 until tables) {
+        val record = start + 12 + 16 * index
+        if (!tag(record, "fvar")) continue
+        val fvar = u32(record + 8) ?: return null
+        val axesAt = fvar + (u16(fvar + 4) ?: return null)
+        val axes = u16(fvar + 8) ?: return null
+        val axisSize = u16(fvar + 10) ?: return null
+        for (axis in 0 until axes) {
+            val at = axesAt + axis * axisSize
+            if (!tag(at, "wght")) continue
+            // Fixed 16.16: the whole part is the weight.
+            val min = (u32(at + 4) ?: return null) shr 16
+            val max = (u32(at + 12) ?: return null) shr 16
+            if (max <= min) return null
+            return min.coerceIn(1, 1000)..max.coerceIn(1, 1000)
+        }
+        return null
     }
     return null
 }

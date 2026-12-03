@@ -4087,28 +4087,37 @@ Host는 디스플레이 배율(밀도)을 모르고 바뀐 것도 모릅니다. 
 
 #### 48.1 규칙
 
-1. **등록은 `asset(AssetKind::Font, bytes)`입니다.** 돌려받는 id는 FR-40의 `font` 목록의 `Asset(id)`에 그대로 넣습니다. 같은 바이트는 같은 id입니다(FR-16.4 3). 글꼴 파일이 TrueType, OpenType(`.ttf`, `.otf`), 그리고 그 모음(`.ttc`)인지는 Renderer가 바이트로 알아보며, 그 종류를 `kind`에 따로 싣지 않습니다. WOFF와 WOFF2는 Host가 풀어서 보냅니다(풀기는 CSS 쪽 도구가 하는 일이고 Renderer는 압축을 모릅니다). 알아볼 수 없는 바이트는 `ProtocolError`이고 그 id는 등록되지 않습니다.
-2. **굵기와 기울임은 파일에서 읽습니다.** 한 글꼴 패밀리의 굵기마다 파일이 따로이면 Host가 `@font-face`마다 등록하고, FR-40의 목록에 CSS가 고른 face의 id를 넣습니다. 레코드에 굵기와 기울임 칸을 새로 만들지 않습니다. 가변 글꼴은 `wght` 축을 `font_weight`가 정하는 값으로 씁니다.
+1. **등록은 `asset(AssetKind::Font, bytes)`입니다.** 돌려받는 id는 FR-40의 `font` 목록의 `Asset(id)`에 그대로 넣습니다. 같은 바이트는 같은 id입니다(FR-16.4 3). 글꼴 파일이 TrueType, OpenType(`.ttf`, `.otf`), 그리고 그 모음(`.ttc`)인지는 Renderer가 바이트로 알아보며, 그 종류를 `kind`에 따로 싣지 않습니다. WOFF와 WOFF2는 Host가 풀어서 보냅니다(풀기는 CSS 쪽 도구가 하는 일이고 Renderer는 압축을 모릅니다). 풀지 않은 WOFF와 WOFF2 바이트는 모든 플랫폼에서 `ProtocolError`이고 등록되지 않습니다. Skia가 WOFF를 읽을 수 있는 플랫폼도 같습니다. 같은 바이트가 어떤 OS에서는 그려지고 다른 OS에서는 거절되지 않게 동작을 하나로 둡니다(리더 결정 2026-12-03). 알아볼 수 없는 바이트도 `ProtocolError`이고 그 id는 등록되지 않습니다. Android도 같습니다. 플랫폼의 글꼴 읽기가 읽지 못한 파일 대신 시스템 글꼴을 돌려주더라도, Renderer가 바이트를 글꼴로 알아보지 못하면 등록하지 않습니다.
+2. **굵기와 기울임은 파일에서 읽습니다.** 한 글꼴 패밀리의 굵기마다 파일이 따로이면 Host가 `@font-face`마다 등록하고, FR-40의 목록에 CSS가 고른 face의 id를 넣습니다. 레코드에 굵기와 기울임 칸을 새로 만들지 않습니다. 가변 글꼴은 `wght` 축을 `font_weight`가 정하는 값으로 씁니다. Android도 같습니다. Android의 글꼴 읽기는 축을 따로 지정해야 하므로, Renderer가 굵기마다 그 값의 `wght`로 face를 만듭니다(리더 결정 2026-12-03).
 3. **목록의 해석은 FR-40 그대로입니다.** 앞에서부터 처음 해석되는 것을 쓰고, 없는 id는 `ProtocolError`와 함께 다음 항목으로 넘어갑니다. 글꼴에 없는 글자(글리프)는 목록의 다음 글꼴로 넘어가는 것이 CSS의 규칙입니다. 아이콘 글꼴은 사설 영역 글자만 갖고 있어서 이 규칙이 그대로 필요합니다.
 4. **사설 영역(U+E000 이후)도 그 글꼴로 그립니다.** 기본 글꼴 쪽이 먼저 글리프를 낚아채지 않도록, 목록 앞의 글꼴이 글자를 가지고 있으면 그것을 씁니다.
-5. **수명.** 등록한 글꼴은 `ReleaseAsset(id)`까지 살고 Host가 소유합니다(FR-16.2 4). `'static` 바이트를 쓰는 `asset()`(FR-16.4)은 Host가 끝날 때까지 두는 것이 기본이고, 쓰다가 내리고 싶은 경우를 위해 `release_asset(id)`를 작성 API에 둡니다. 새 경계 진입점이 아니라 배치에 `ReleaseAsset`을 싣는 길입니다. 내린 글꼴의 id를 목록에 둔 텍스트는 다음 갱신에서 규칙 3대로 다음 글꼴로 넘어가고 `ProtocolError`가 한 번 옵니다. 글꼴을 내려도 이미 지난 프레임의 그림이 깨지지 않고, 다음 프레임부터 바뀝니다.
-6. **측정과 그리기가 같은 글꼴을 풉니다**(FR-40). 등록한 글꼴이 아직 디코딩 전이어도 측정 호출(PR-2.1)이 그리기와 같은 값을 돌려줍니다. Renderer는 등록 호출 안에서 바이트를 복사하고 글꼴 얼굴을 한 번 만듭니다(FR-16.2 2).
+5. **수명.** 등록한 글꼴은 `ReleaseAsset(id)`까지 살고 Host가 소유합니다(FR-16.2 4). `'static` 바이트를 쓰는 `asset()`(FR-16.4)은 Host가 끝날 때까지 두는 것이 기본이고, 쓰다가 내리고 싶은 경우를 위해 `release_asset(id)`를 작성 API에 둡니다. 새 경계 진입점이 아니라 배치에 `ReleaseAsset`을 싣는 길입니다. 내린 글꼴의 id를 목록에 둔 텍스트는 다음 갱신에서 규칙 3대로 다음 글꼴로 넘어가고 `ProtocolError`가 한 번 옵니다. 글꼴을 내려도 이미 지난 프레임의 그림이 깨지지 않고, 다음 프레임부터 바뀝니다. **글꼴을 내리면 바이트도 놓습니다**(리더 결정 2026-12-03). `register_owned`로 넘긴 바이트(`@font-face`에서 읽은 글꼴)는 Host가 내리는 순간 해제하고, Renderer는 `ReleaseAsset`을 받으면 그 글꼴의 바이트와 face를 어디에도 붙잡아 두지 않습니다. 내린 뒤에도 프로세스가 끝날 때까지 남는 바이트는 결함입니다. `'static` 바이트는 Host 쪽에 해제할 것이 없고, Renderer 쪽 복사본은 같이 놓습니다.
+6. **측정과 그리기가 같은 글꼴을 풉니다**(FR-40). 등록한 글꼴이 아직 디코딩 전이어도 측정 호출(PR-2.1)이 그리기와 같은 값을 돌려줍니다. Renderer는 등록 호출 안에서 바이트를 복사하고 글꼴 얼굴을 한 번 만듭니다(FR-16.2 2). 글꼴 목록을 푸는 규칙과 그 문제 보고는 글자를 그리는 모든 위젯에 같습니다. `Text`, 버튼 라벨, `TextField`, 코드 편집기, 측정 호출이 한 해석을 쓰고, 어느 것도 문제를 버리지 않습니다. 위젯이 풀어 둔 글꼴 목록은 그 목록이 가리키는 에셋이 무엇인지(등록, 해제, 같은 id의 재등록)에 따라 다시 풀립니다. 등록된 에셋의 개수로 판단하지 않습니다. 개수는 한 배치에서 하나를 내리고 하나를 등록하면 그대로이기 때문입니다(리더 결정 2026-12-03).
 7. 글꼴 패밀리 이름으로 찾는 길을 만들지 않습니다. 이름 해석은 Host의 `@font-face` 표(CSS)가 하고 Renderer에는 id만 옵니다. `System(name)`은 시스템에 설치된 패밀리용이고 등록한 글꼴과 섞이지 않습니다.
 
 #### 48.2 수용 기준
 
-1. codicon 같은 아이콘 글꼴 바이트를 `asset(AssetKind::Font, ...)`로 등록하고 `font`의 목록 `[Asset(id), Generic(SansSerif)]`을 쓴 텍스트의 사설 영역 한 글자가 그 글꼴로 그려지고 크기가 0이 아닙니다(fr48_registered_icon_font_draws_private_use_glyph, FR-40 기준 2와 같은 확인).
+1. codicon 같은 아이콘 글꼴 바이트를 `asset(AssetKind::Font, ...)`로 등록하고 `font`의 목록 `[Asset(id), Generic(SansSerif)]`을 쓴 텍스트의 사설 영역 한 글자가 그 글꼴로 그려지고 크기가 0이 아닙니다. 너비가 그 글꼴의 advance와 같고, 화면을 찍은 그림에서 그 글리프의 모양이 그 자리에 있습니다(fr48_registered_icon_font_draws_private_use_glyph, FR-40 기준 2와 같은 확인).
 2. 같은 바이트를 두 번 등록하면 같은 id가 나오고 두 번째 등록은 큐에 들어가지 않습니다(fr48_same_font_bytes_register_once).
-3. 굵기가 다른 두 파일을 등록하고 두 텍스트가 각자의 id를 쓰면 다른 굵기로 그려집니다. 가변 글꼴에 `font_weight` 300과 700을 주면 다른 굵기로 그려집니다(fr48_weight_comes_from_the_font_file).
+3. 굵기가 다른 두 파일을 등록하고 두 텍스트가 각자의 id를 쓰면 다른 굵기로 그려집니다. 가변 글꼴에 `font_weight` 300과 700을 주면 다른 굵기로 그려지고, Android에서도 같습니다(fr48_weight_comes_from_the_font_file). 같은 패밀리의 보통 파일과 기울임 파일을 스택에 두면 `italic` 텍스트는 기울임 파일로 그려집니다(fr48_slant_comes_from_the_font_file).
 4. 글리프가 없는 글자는 목록의 다음 글꼴로 넘어갑니다(fr48_missing_glyph_falls_to_next_font).
-5. `ReleaseAsset` 뒤 그 id를 쓰는 텍스트는 `ProtocolError`와 함께 다음 글꼴로 그려지고 프로세스는 계속 돕니다(fr48_released_font_falls_back_with_protocol_error).
-6. 알아볼 수 없는 바이트는 `ProtocolError`이고 등록되지 않습니다(nfr7_garbage_font_bytes_are_a_protocol_error).
-7. 등록된 글꼴을 쓰는 텍스트의 측정값과 그린 값이 같습니다(FR-40 기준 1을 글꼴 에셋으로 반복, fr48_measure_and_draw_agree_for_registered_font).
-8. 정상 프레임(등록도 해제도 없는)에서 Host 쪽 할당이 0입니다(NFR-9).
+5. `ReleaseAsset` 뒤 그 id를 쓰는 텍스트는 `ProtocolError`와 함께 다음 글꼴로 그려지고 프로세스는 계속 돕니다. `Text`, 버튼 라벨, `TextField`, 코드 편집기가 모두 그렇고, 측정 호출도 다음 글꼴의 값을 돌려줍니다. 오류는 노드마다 한 번이고, 측정 호출에서는 요청이 몇 번이든 한 번입니다(fr48_released_font_falls_back_with_protocol_error).
+6. 알아볼 수 없는 바이트는 Android를 포함한 모든 플랫폼에서 `ProtocolError`이고 등록되지 않습니다(nfr7_garbage_font_bytes_are_a_protocol_error). 풀지 않은 WOFF와 WOFF2 바이트도 모든 플랫폼에서 `ProtocolError`이고 등록되지 않습니다(nfr7_woff_font_bytes_are_a_protocol_error).
+7. 등록된 글꼴을 쓰는 텍스트의 측정값과 그린 값이 같습니다(FR-40 기준 1을 글꼴 에셋으로 반복). 글꼴을 등록한 배치 바로 뒤, 그 글꼴로 아직 아무 텍스트도 그려지지 않았을 때의 측정값도 나중에 그린 값과 같습니다(fr48_measure_and_draw_agree_for_registered_font).
+8. 정상 프레임(등록도 해제도 없는)에서 Host 쪽 할당이 0입니다(NFR-9, fr48_a_frame_naming_a_registered_font_allocates_nothing).
+9. `register_owned`로 등록한 글꼴을 `release_asset`으로 내리면 다음 배치 뒤 Host가 그 바이트를 해제하고, Renderer도 `ReleaseAsset` 뒤 그 바이트를 붙잡아 두지 않습니다(fr48_released_owned_font_bytes_are_freed, fr48_a_released_font_lets_go_of_its_bytes).
+10. 한 배치에서 글꼴 하나를 내리고 다른 에셋을 등록해 등록 개수가 그대로여도, 내린 글꼴을 쓰던 `TextField`와 코드 편집기가 다음 글꼴로 넘어가고 `ProtocolError`를 냅니다(fr48_font_cache_follows_asset_identity).
+11. **플랫폼 범위**(리더 결정 2026-12-03). SPEC이 정한 모든 Renderer에서 확인해야 `Done`입니다.
+    - 데스크톱 JVM(개발 셸, GraalVM 이미지와 같은 소스): 기준 1부터 7, 9, 10의 시험이 `./kotlin test -p jvm`에서 통과합니다(`FontAssetTest`, `FontStackTest`).
+    - Kotlin/Native macOS(Skia, CoreText), Linux(Skia, FreeType), Windows(Skia, DirectWrite): 기준 1, 3, 4, 6, 7의 같은 이름 시험이 공유 시험 파일로 각 모듈의 `./kotlin test -m macos`, `-m linux`, `-m windows`에서 통과합니다.
+    - iOS: 같은 공유 시험이 시뮬레이터의 `./kotlin test -m ios`에서 통과합니다.
+    - Web(Kotlin/Wasm, 같은 Skia 파일): 같은 공유 시험이 브라우저에서 통과합니다.
+    - Android: Galaxy Z Flip 4(SM-F721N)에서 adb로 확인합니다(fr48_android_device_check). 시험 화면을 띄워 `screencap`으로 기준 1의 글리프와 기준 3의 가변 글꼴 300, 700의 다른 굵기를 확인하고, 깨진 바이트와 WOFF를 등록했을 때 logcat에 `ProtocolError`가 하나씩 나오고 `FATAL EXCEPTION`이 없음을 확인합니다(기준 6). 사람 손으로 확인하는 항목이며, 결과는 날짜와 기기, 빌드를 이 줄 아래에 적습니다.
+    - Rust 쪽 기준 2, 8, 9는 `cargo test`에서 통과합니다.
 
 #### 48.3 비용
 
-새 레코드도 태그도 없습니다. 스키마 해시가 움직이지 않습니다. 작성 API에 `release_asset(id)` 하나. Renderer는 글꼴 바이트의 형식 판별과 가변 글꼴 축 지정이 필요합니다.
+새 레코드도 태그도 없습니다. 스키마 해시가 움직이지 않습니다. 작성 API에 `release_asset(id)` 하나. Renderer는 글꼴 바이트의 형식 판별(WOFF와 WOFF2 거절 포함, 모든 플랫폼에서 같은 판별)과 가변 글꼴 축 지정(Android 포함)이 필요합니다. Host는 `register_owned`의 바이트를 해제할 수 있게 소유해야 합니다. Kotlin/Native와 iOS, Web에서 돌 공유 글꼴 시험 파일 하나와 Android 기기 확인 하나가 늘어납니다.
 
 #### 48.4 늦게 싣는 글꼴 (`Draft`, 이슈 #1057)
 

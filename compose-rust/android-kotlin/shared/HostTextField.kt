@@ -137,15 +137,21 @@ internal fun HostTextField(
     // A field with no role names its own fonts, as a `Text` with no role does; a field with
     // a role is set in the theme's font for it, which may be a stack. Either way the letters
     // the first family lacks are set in the next family of the chain that has them.
+    //
+    // The list is resolved again when what its ids name changes (a font registered, released,
+    // or registered again under the same id), and a font it names that is not there is
+    // reported, as a `Text` reports it.
     val fontBlob = node.bytes(PropertyKind.Font)
-    val ownChain = remember(fontBlob, assets?.size) {
-        val noRole = (node.property(PropertyKind.TypeRole) as? PropertyValue.Integer)?.value ==
-            TYPE_ROLE_NONE.toLong()
-        if (!noRole || fontBlob == null || assets == null) {
-            null
-        } else {
-            FontRefRecords.decodeBlob(fontBlob)?.let { resolveFontChain(it, assets, mutableListOf()) }
-        }
+    val noRole = (node.property(PropertyKind.TypeRole) as? PropertyValue.Integer)?.value ==
+        TYPE_ROLE_NONE.toLong()
+    val fontRefs = remember(fontBlob) { fontBlob?.let(FontRefRecords::decodeBlob) }
+    val fontAssets = if (noRole && fontRefs != null && assets != null) fontListAssets(fontRefs, assets) else null
+    val ownFonts = remember(noRole, fontRefs, fontAssets) {
+        if (!noRole || fontRefs == null || assets == null) null else resolveFontList(fontRefs, assets)
+    }
+    val ownChain = ownFonts?.chain
+    ownFonts?.problem?.let { problem ->
+        ReportRuns(node.id, "text field fonts on node ${node.id}: $problem", dispatcher)
     }
     // A font list on a field with a role is thrown away, and the Host is told so: on
     // screen it would only be letters in a face nobody asked for.
