@@ -284,7 +284,12 @@ internal class Win32Window private constructor(
         // anything that animates.
         var busy = true
         if (System.getenv("DXC_HITTEST_CHECK") == "1") native.debugHitTest()
-        while (!Win32Loop.closed) busy = step(busy)
+        while (!Win32Loop.closed) {
+            busy = step(busy)
+            // Between turns, where no frame is in flight: the frame report reads the Host
+            // frames and the display's refreshes together here, when frames are reported.
+            WindowsFrameClockReport.poll()
+        }
     }
 
     /** What [run] does before its loop: from here on a resize draws this window. */
