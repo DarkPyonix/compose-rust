@@ -128,6 +128,13 @@ class Node internal constructor(val id: Int, val widget: WidgetKind) {
     internal var hostText by mutableStateOf<HostText?>(null)
     internal var focusRequestRevision by mutableStateOf(0L)
 
+    /**
+     * Set once the table lets go of this node: removed, thrown away with the whole tree, or
+     * replaced by a new node under the same id. A reader that found the node observes this,
+     * so it looks the id up again instead of drawing a node the table no longer holds.
+     */
+    internal val released = mutableIntStateOf(0)
+
     /** Whether a `TextField` keeps character and paragraph formatting (`RichText`). */
     internal val rich: Boolean get() = flag(PropertyKind.RichText, default = false)
 
@@ -559,6 +566,7 @@ internal class NodeMap {
     operator fun set(key: Int, node: Node) {
         val found = slotOf(key)
         if (found >= 0) {
+            values[found]?.takeIf { it !== node }?.released?.intValue = 1
             values[found] = node
             return
         }
@@ -579,6 +587,7 @@ internal class NodeMap {
         val index = slotOf(key)
         if (index < 0) return null
         val node = values[index]
+        node?.released?.intValue = 1
         used[index] = false
         tombstones[index] = true
         values[index] = null
@@ -588,6 +597,7 @@ internal class NodeMap {
     }
 
     fun clear() {
+        for (index in values.indices) if (used[index]) values[index]?.released?.intValue = 1
         keys.fill(0)
         values.fill(null)
         used.fill(false)
@@ -998,11 +1008,18 @@ class NodeTable {
     /**
      * The node [id], or null. A lookup that finds nothing observes the table's membership,
      * so a reader that waited for a node is told when it is created. One that finds it
-     * observes nothing here: what it reads of the node is the node's own state.
+     * observes only whether that node is let go: a resync, or a remove and a create of the
+     * same id, puts a new node under the id, and the reader has to look it up again. What
+     * it reads of the node besides is the node's own state.
      */
-    fun node(id: Int): Node? = nodes[id] ?: run {
-        nodes.membership
-        null
+    fun node(id: Int): Node? {
+        val found = nodes[id]
+        if (found == null) {
+            nodes.membership
+            return null
+        }
+        found.released.intValue
+        return found
     }
 
     /** Events code editors queued while a batch was applied; drained after it commits. */
