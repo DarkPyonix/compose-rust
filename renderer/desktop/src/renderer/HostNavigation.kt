@@ -55,7 +55,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import dev.darkpyonix.composerust.design.NavigationExtent
@@ -78,6 +77,7 @@ import dev.darkpyonix.composerust.ui.node.Node
 import dev.darkpyonix.composerust.ui.paintProp
 import dev.darkpyonix.composerust.ui.node.NodeTable
 import dev.darkpyonix.composerust.ui.node.RenderNode
+import dev.darkpyonix.composerust.ui.node.hostTestTag
 import dev.darkpyonix.composerust.ui.node.nodeTestTag
 import dev.darkpyonix.composerust.ui.role
 import dev.darkpyonix.composerust.ui.textStyle
@@ -457,7 +457,7 @@ private fun BarStrip(
     if (material == null || style.floatingInset <= 0.dp) {
         Row(
             Modifier
-                .testTag(navigationStripTestTag(navigationId))
+                .hostTestTag(navigationStripTestTag(navigationId))
                 .fillMaxWidth()
                 .background(style.container)
                 // The strip the system's gesture bar sits in belongs to this bar: its
@@ -486,7 +486,7 @@ private fun BarStrip(
         // test measures is the one on the screen.
         Row(
             Modifier
-                .testTag(navigationStripTestTag(navigationId))
+                .hostTestTag(navigationStripTestTag(navigationId))
                 .fillMaxWidth()
                 .height(style.barHeight)
                 .glassLift(material, style.stripShape)
@@ -627,7 +627,7 @@ private fun SideStrip(
     if (!floating) {
         Column(
             Modifier
-                .testTag(navigationStripTestTag(navigationId))
+                .hostTestTag(navigationStripTestTag(navigationId))
                 .width(width)
                 .fillMaxHeight()
                 .background(style.container)
@@ -668,7 +668,7 @@ private fun SideStrip(
     ) {
         Column(
             Modifier
-                .testTag(navigationStripTestTag(navigationId))
+                .hostTestTag(navigationStripTestTag(navigationId))
                 .fillMaxSize()
                 .glassLift(material!!, shape)
                 .clip(shape)
@@ -814,7 +814,7 @@ internal fun Destination(
 
     Box(
         modifier
-            .testTag(nodeTestTag(node.id))
+            .hostTestTag(nodeTestTag(node.id))
             // `selectable` rather than `clickable`: one of a set is chosen, and saying so
             // is what puts "selected" in the accessibility tree instead of leaving a
             // screen reader to announce every destination identically.
@@ -873,7 +873,7 @@ internal fun Destination(
                         modifier = Modifier,
                         attached = { Box { DestinationIcon(role, tint, theme) } },
                     ) {
-                        CountMark(count, badge, theme, Modifier.testTag(navigationCountTestTag(node.id)))
+                        CountMark(count, badge, theme, Modifier.hostTestTag(navigationCountTestTag(node.id)))
                     }
                 }
                 DestinationLabel(node, label, showLabel, tint, style, theme)
@@ -974,7 +974,7 @@ private fun DestinationCount(
 ) {
     ThemedText(
         text = count.toString(),
-        modifier = Modifier.testTag(navigationCountTestTag(node.id)),
+        modifier = Modifier.hostTestTag(navigationCountTestTag(node.id)),
         style = node.textStyle(theme, style.typeRole).copy(color = ink),
         maxLines = 1,
         softWrap = false,
@@ -1178,7 +1178,7 @@ private fun FloatingBarStrip(
             Modifier
                 // The tag is on the capsule rather than on the room around it, so the strip a
                 // test measures is the one on the screen.
-                .testTag(navigationStripTestTag(navigationId))
+                .hostTestTag(navigationStripTestTag(navigationId))
                 .fillMaxWidth()
                 .height(style.barHeight)
                 .then(lifted)
@@ -1308,7 +1308,7 @@ private fun PutAwayButton(
                 top = if (fromTheCorner) caption.insetTop + padding else padding,
             )
             .size(PUT_AWAY_BUTTON)
-            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
+            .then(if (testTag != null) Modifier.hostTestTag(testTag) else Modifier)
             .clip(theme.shape(ShapeRole.Small))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,

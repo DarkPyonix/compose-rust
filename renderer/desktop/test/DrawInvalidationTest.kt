@@ -19,6 +19,7 @@ import dev.darkpyonix.composerust.protocol.PropertyValue
 import dev.darkpyonix.composerust.protocol.Timing
 import dev.darkpyonix.composerust.protocol.WidgetKind
 import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -86,8 +87,14 @@ private fun Modifier.hasLayer(): Boolean =
 class DrawInvalidationTest {
     private val observed = Observed()
 
+    @BeforeTest
+    fun shipped() = ShippedTags.off()
+
     @AfterTest
-    fun clear() = Observed.uninstall()
+    fun clear() {
+        Observed.uninstall()
+        ShippedTags.restore()
+    }
 
     /**
      * Runs [frames] frames of [scene] after it settles, calling [judge] with the draws of each

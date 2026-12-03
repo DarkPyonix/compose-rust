@@ -88,7 +88,6 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
@@ -117,6 +116,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import dev.darkpyonix.composerust.ui.node.hostTestTag
 
 /** How a diagnostic is marked under the text it is about. */
 enum class UnderlineShape { Wavy, Straight, Dotted }
@@ -1671,7 +1671,7 @@ private fun FieldSurface(
                                     focusOutput.send(callbacks)
                                 }
                                 .focusRequester(focus)
-                                .testTag(CODE_EDITOR_FIELD_TAG)
+                                .hostTestTag(CODE_EDITOR_FIELD_TAG)
                                 // A document of lines: a reader is told a text area.
                                 .semantics { this[dev.darkpyonix.composerust.ui.MultiLineText] = true }
                                 .onPreviewKeyEvent { event ->
@@ -2534,7 +2534,7 @@ internal fun Minimap(
         modifier
             .width(look.minimapWidth)
             .fillMaxHeight()
-            .testTag(CODE_EDITOR_MINIMAP_TAG)
+            .hostTestTag(CODE_EDITOR_MINIMAP_TAG)
             .pointerInput(vertical, padTopPx, padBottomPx) {
                 awaitPointerEventScope {
                     var dragging = false
@@ -2706,7 +2706,7 @@ internal fun SnippetChoices(
     Column(
         Modifier
             .offset { IntOffset(at.left.roundToInt(), at.bottom.roundToInt()) }
-            .testTag(CODE_EDITOR_CHOICES_TAG)
+            .hostTestTag(CODE_EDITOR_CHOICES_TAG)
             .background(look.gutter)
             .border(1.dp, look.lineNumber.copy(alpha = look.lineNumber.alpha * 0.4f)),
     ) {

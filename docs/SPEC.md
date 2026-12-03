@@ -6624,7 +6624,8 @@ Host의 정상 상태 할당 규칙(경계 인코딩 0회)과 짝이 되는 렌�
 4. 레코드가 0건인 배치로 600프레임을 도는 동안 프레임 요청 처리부터 배치 적용 끝까지의 할당이 0바이트다. JVM과 K/N 모두에서 잰다. 시험 이름 `nfr9_renderer_allocation_empty_frame_allocates_nothing`.
 5. 600프레임을 두 번 연속 재었을 때 두 번째 구간의 프레임당 할당이 첫 구간보다 늘지 않는다(누수나 캐시 미작동이 없다). 시험 이름 `nfr9_renderer_allocation_does_not_grow_across_runs`.
 6. 세 장면의 측정 구간 동안 `RenderNode` 재구성이 0회다(`RenderNodeObserver`로 센다). 시험 이름 `nfr9_renderer_allocation_animation_does_not_recompose_nodes`.
-7. 상한을 넘으면 CI가 실패한다. 경고로 두지 않는다.
+7. 돌고 있는 애니메이션이 없는 노드는 애니메이션 상태를 갖지 않는다. 애니메이션 보관소는 그 노드에 애니메이션이 시작될 때 처음 만든다. 정적인 행 300개 화면은 보관소 0개다([leader, 2026-12-01]). 시험 이름 `nfr9_renderer_allocation_nodes_without_animation_have_no_holder`.
+8. 상한을 넘으면 CI가 실패한다. 경고로 두지 않는다.
 
 **하지 않는 것과 그 이유.**
 - 애니메이션 장면에서 0바이트를 요구하지 않는다. 순수 Compose도 프레임마다 할당하므로(스냅샷 레코드, 그리기 명령) 0바이트는 Compose를 고쳐야만 지킬 수 있다. 같은 일을 하는 화면끼리 비교하는 것이 공정한 기준이다. 빈 프레임은 Compose가 할 일이 없으므로 0바이트다.
@@ -7129,6 +7130,7 @@ VoiceOver 수동 절차는 `experiments/accessibility/README.md`에 있습니다
    - 변경이 있는 프레임: 서술은 바뀐 노드 수에 비례합니다.
    - 수치 상한은 측정에서 정합니다. #1148의 화면(dioxus-compose `experiments/nfr9-width-transition`, macOS 릴리스 빌드, Kotlin/Native)에서 판독기가 듣는 상태로 (가) semantics가 바뀌지 않는 폭 전환과 (나) 1000개 노드 중 하나의 라벨이 프레임마다 바뀌는 경우를 xctrace(Time Profiler)로 재고, 접근성 함수(`describeForReaders` 이하)의 프레임당 UI 스레드 시간 p99를 같은 화면의 순수 Compose 기준선과 함께 이 항목 아래에 기기, OS, 빌드 설정과 같이 적습니다. 원자료는 dioxus-compose `experiments/nfr9-width-transition/results/profile/`에 둡니다. 첫 상한은 (나)의 측정값에 50% 여유를 더한 값이고, 그 값이 정해질 때 측정값과 함께 이 문장에 적습니다. 실행이 안정되면 상한을 좁힙니다([leader, 2026-12-01]). 그 전까지 (가)의 기준은 측정 하한 안에서 0입니다.
 7. **소유.** Kotlin/Native 창(macOS, Windows, Linux)과 `AccessibilityCache`, `SceneSemantics`, `ComposeWindow.describeForReaders`, 플랫폼별 트리(`AppKitAccessibilityTree`, `AtspiWindow`, `win32_window.c`의 UIA 제공자), 노드 id를 알려 주는 변경 신호는 포크(`thisisthepy/compose-multiplatform-core-extended`, `extended`)에서 고칩니다. 이 저장소의 것은 GraalVM 경로(`renderer/desktop/src/AppKitAccessibility.kt`의 `NativeSemantics`와 `AppKitWindow.kt`, `Win32Window.kt`, `X11Window.kt`의 호출)와 Kotlin/Native 렌더러의 창 연결(`renderer/macos/src/MacosRenderer.kt`, `MacosWindowBackend.kt`, `renderer/windows/src/Win32Window.kt`, `renderer/linux/src/LinuxWindow.kt`)입니다. iOS, Android, Web은 Compose 기본 접근성 브리지를 쓰고, 같은 규칙을 지키는지 시험으로 확인합니다.
+8. **노드마다 시험 태그를 달지 않습니다.** 배포되는 렌더러는 Host 노드마다 `testTag`를 붙이지 않습니다. 태그가 붙으면 모든 노드가 semantics 노드가 되어 접근성 트리와 그 서술 비용이 노드 수만큼 자라기 때문입니다. 시험 실행만 시작할 때 한 번 읽는 설정(`DXC_NODE_TEST_TAGS=1` 또는 같은 이름의 JVM 속성)으로 켭니다. iOS는 `testTag`를 `accessibilityIdentifier`로 내보내므로, 그 식별자가 필요한 앱도 이 설정으로 켭니다. NFR-9 시험(§5.1)과 §7.3의 접근성 시험은 이 설정을 끈 채 돌아 배포되는 렌더러를 잽니다([leader, 2026-12-01]).
 
 ### 수용 기준
 
