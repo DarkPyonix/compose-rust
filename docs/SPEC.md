@@ -3295,15 +3295,15 @@ TextField!(value, on_change, label = || Text("이름"), single_line = true);    
 
 ### FR-92 `WebView`: 창 안의 웹 콘텐츠 위젯 (`Agreed`, 포크 #332, PR #1127, [owner, 2026-12-04], [leader, 2026-12-04])
 
-> **출처.** 소유자 2026-11-27(INTENT C1): "UI 구현을 웹뷰로 하면 안된다는거지 웹뷰가 없어도 된다는 말이 아니잖아", 그리고 웹뷰 호스트는 "extended에 있어야지. 그리고 그걸 compose-rust랑 dioxus-compose에 넣어야지". 포크의 설계는 `extended/window/docs/webview-host.md`(포크 이슈 #332)이고, API는 포크 PR #333(`org.thisisthepy.compose.window`의 `WebViewHost`, macOS 백엔드), #335(Windows 백엔드), #341(Linux 백엔드와 데스크톱 백엔드가 함께 쓰는 `NativeWebViewHost`), #344, #345(iOS와 GraalVM 경로)에 있다. Kotlin/Native에서는 `AppleWebViewHost`(macOS, iOS), `WindowsWebViewHost`, `LinuxWebViewHost`가 모두 `NativeWebViewHost`이고, GraalVM에서는 `GraalWebViewHost` 하나가 모든 OS를 맡는다. 각 OS 이미지의 링크 줄은 포크의 `extended/window/graalvm/graalvm-webview/README.md`에 있다. 이 항목은 compose-rust 쪽 위젯의 규칙만 정하고, dioxus-compose의 `<webview>` 요소(dioxus-compose FR-92, 초안 PR #318)는 이 와이어를 쓴다. 코드는 아직 없다.
+> **출처.** 소유자 2026-11-27(INTENT C1): "UI 구현을 웹뷰로 하면 안된다는거지 웹뷰가 없어도 된다는 말이 아니잖아", 그리고 웹뷰 호스트는 "extended에 있어야지. 그리고 그걸 compose-rust랑 dioxus-compose에 넣어야지". 포크의 설계는 `extended/window/docs/webview-host.md`(포크 이슈 #332)이고, API는 포크 PR #333(`org.thisisthepy.compose.window`의 `WebViewHost`, macOS 백엔드), #335(Windows 백엔드), #341(Linux 백엔드와 데스크톱 백엔드가 함께 쓰는 `NativeWebViewHost`), #344, #345(iOS와 GraalVM 경로), #347(Android 백엔드)에 있다. 여섯 PR은 #333부터 차례로 쌓인 한 줄이고 서로를 대신하지 않는다. 허용할 출처 목록은 포크 이슈 #357, `file://` 폴더는 포크 이슈 #359가 맡는다. Kotlin/Native에서는 `AppleWebViewHost`(macOS, iOS), `WindowsWebViewHost`, `LinuxWebViewHost`가 모두 `NativeWebViewHost`이고, GraalVM에서는 `GraalWebViewHost` 하나가 모든 OS를 맡는다. 각 OS 이미지의 링크 줄은 포크의 `extended/window/graalvm/graalvm-webview/README.md`에 있다. 이 항목은 compose-rust 쪽 위젯의 규칙만 정하고, dioxus-compose의 `<webview>` 요소(dioxus-compose FR-92, 초안 PR #318)는 이 와이어를 쓴다. 코드는 아직 없다.
 >
 > **합의(2026-12-04).** 소유자: `WebView`는 모든 대상에 있다. 웹, iOS, Android도 1.0의 수용 범위다. 휴대폰에도 PWA가 설치되기 때문이다. 웹은 대체 내용만 그리지 않고 진짜 `<iframe>`을 FR-81의 Web 자리에 놓는다(INTENT C1). 리더가 2026-11-29에 정한 것: Cargo 기능 `webview`(기본 꺼짐), Linux는 X11과 XEmbed. 리더가 2026-12-04에 정한 것: 초안의 열린 질문들의 답이고, 아래 각 줄에 들어 있다.
 
 창 안의 한 사각형에 OS 웹뷰를 놓는 위젯이다. VS Code Web 세션(Ember의 `ember/ide-webview`, Ember INTENT D58), 플러그인의 웹 페이지, 문서 미리보기, 로그인 페이지처럼 **앱이 만들지 않은 웹 콘텐츠**를 보이는 자리다. 앱의 UI를 HTML로 짜는 자리가 아니다(C1). 탭, 방문 기록 화면, 다운로드 같은 브라우저 기능도 없다. 필요한 앱이 Compose로 만든다.
 
 - **FR-81 위에 선다.** 배치, 조상의 클립, 위에 뜬 오버레이(메뉴, 팝오버, 다이얼로그, 시트)의 구멍, 겹침 순서, 숨김, 포커스 사건은 FR-81의 `NativeView` 자리가 이미 한다. FR-81에서는 Host가 만든 뷰를 받았지만, `WebView`에서는 **Renderer가 뷰를 만들고** 그 핸들을 같은 자리에 붙인다. 핸들은 경계를 건너지 않는다. 그래서 FR-81의 배치, 입력, 포커스 규칙(같은 프레임에 따라 움직임, 구멍 안의 입력은 장면의 것, 키와 IME는 포커스를 가진 쪽의 것)이 그대로 적용된다.
-- **플랫폼별 웹뷰.** 아래 표와 같다. 데스크톱과 iOS의 뷰를 만드는 코드는 포크의 창 모듈 `extended/window/webview`에 있다. Android 백엔드(`AndroidWebViewHost`, `android.webkit.WebView`)도 같은 모듈에 같은 `WebViewHost` 모양으로 들어간다. 웹 대상의 `<iframe>`은 Renderer의 Kotlin/Wasm이 DOM에 직접 만든다. 이 저장소에는 Renderer의 연결 코드만 둔다(AGENTS.md의 포크 규칙).
-- **Cargo 기능 `webview`, 기본 꺼짐(NFR-2).** `WebView` 위젯의 Rust API, Renderer의 연결 코드, 포크의 웹뷰 모듈(`native-macos-webview`, `windows-webview`, `linux-webview`, iOS와 Android의 웹뷰 모듈)은 앱이 이 기능을 켤 때만 빌드되고 링크된다. 그래서 렌더러 릴리스 자산은 데스크톱 OS마다 두 벌(웹뷰 있음, 없음)이고, Host의 빌드 스크립트가 기능 `webview`에 따라 하나를 고른다. 웹뷰 모듈을 늘 링크하고 늦게 불러오기만 하는 한 벌로는 기준 2(기호도 참조도 없음)를 지킬 수 없기 때문이다. 기능을 켜지 않은 앱의 실행 파일에는 웹뷰 코드도 웹뷰 라이브러리 참조도 없다. 기능을 켠 앱도 웹뷰 라이브러리와 런타임(WebView2 로더, WebKitGTK, macOS의 WebKit 프레임워크)은 첫 `WebView` 노드가 만들어질 때 불러온다(Linux는 `dlopen`). 기능을 켰을 때 실행 파일이 늘어나는 크기는 측정해 이 항목에 적는다. iOS와 Android는 앱 패키지 하나에 들어가므로 자산을 나누지 않고, 기능이 꺼지면 연결 코드를 컴파일하지 않는다. 웹은 `<iframe>`이 브라우저의 것이라 불러올 라이브러리가 없다.
+- **플랫폼별 웹뷰.** 아래 표와 같다. 뷰를 만드는 코드는 포크의 창 모듈에 백엔드마다 하나씩 있다: `extended/window/apple-webview`(`AppleWebViewHost`, macOS와 iOS, 포크 PR #333, #344), `extended/window/windows-webview`(`WindowsWebViewHost`, #335), `extended/window/linux-webview`(`LinuxWebViewHost`, #341), `extended/window/graalvm/graalvm-webview`(`GraalWebViewHost`, #345), `extended/window/android-webview`(`AndroidWebViewHost`, `android.webkit.WebView`, #347). 공통 API(`WebViewHost`, `NativeWebViewHost`, `WebViewBridge`, `WebViewOrigins`)는 `extended/window/common`에 있다. 웹 대상의 `<iframe>`은 Renderer의 Kotlin/Wasm이 DOM에 직접 만든다. 이 저장소에는 Renderer의 연결 코드만 둔다(AGENTS.md의 포크 규칙).
+- **Cargo 기능 `webview`, 기본 꺼짐(NFR-2).** `WebView` 위젯의 Rust API, Renderer의 연결 코드, 포크의 웹뷰 모듈(`apple-webview`, `windows-webview`, `linux-webview`, `graalvm-webview`, `android-webview`)은 앱이 이 기능을 켤 때만 빌드되고 링크된다. 그래서 렌더러 릴리스 자산은 데스크톱 OS마다 두 벌(웹뷰 있음, 없음)이고, Host의 빌드 스크립트가 기능 `webview`에 따라 하나를 고른다. 웹뷰 모듈을 늘 링크하고 늦게 불러오기만 하는 한 벌로는 기준 2(기호도 참조도 없음)를 지킬 수 없기 때문이다. 기능을 켜지 않은 앱의 실행 파일에는 웹뷰 코드도 웹뷰 라이브러리 참조도 없다. 기능을 켠 앱도 웹뷰 라이브러리와 런타임(WebView2 로더, WebKitGTK, macOS의 WebKit 프레임워크)은 첫 `WebView` 노드가 만들어질 때 불러온다(Linux는 `dlopen`). 기능을 켰을 때 실행 파일이 늘어나는 크기는 측정해 이 항목에 적는다. iOS와 Android는 앱 패키지 하나에 들어가므로 자산을 나누지 않고, 기능이 꺼지면 연결 코드를 컴파일하지 않는다. 웹은 `<iframe>`이 브라우저의 것이라 불러올 라이브러리가 없다.
 - **만들기는 비동기다.** WebView2는 만드는 데 몇십 ms가 걸리고 결과를 콜백으로 준다. 뷰가 준비되기 전과, 웹뷰를 쓸 수 없을 때, 그리고 웹 콘텐츠 프로세스가 죽은 뒤에는 노드의 **대체 내용 슬롯**(자식들)을 Compose로 그린다. 앱이 대체 내용을 주지 않으면 빈 사각형이다. 포크의 `WebViewHost.availability`가 `Unavailable(reason)`이거나 만들기가 실패하면(`onFailed`) `WebViewUnavailable` 이벤트가 노드마다 한 번 온다. 페이로드는 이유 문자열 하나다(FR-53의 `WindowUnavailable`과 같은 모양). 이유는 없는 라이브러리나 런타임의 이름, 또는 실패 내용이다. XWayland 없는 Wayland 세션의 이유는 `"Wayland session without XWayland"`다(FR-81과 같은 처지). 뷰가 준비되면(`onReady`, 언제나 만들기 호출이 돌아온 뒤) 대체 내용 대신 뷰가 보인다.
 - **속성.** 내용은 `url` 하나, 또는 `html`과 선택적 `base_url`이다. `url`이나 `html`이 바뀌면 다시 불러온다. 다음 속성은 **만들 때 읽고, 바뀌면 뷰를 다시 만든다**: 개발자 도구 `dev_tools`, 쿠키와 저장소를 둘 `profile`(이름 하나, 경로는 Renderer가 앱의 데이터 폴더 아래에 정한다; 비면 임시), 문서 시작 스크립트 `document_start_scripts`, 사용자 에이전트 접미사 `user_agent_suffix`, 앱이 답하는 스킴 이름 `schemes`(`app`, `ember` 등), 앱의 출처로 칠 출처 목록 `allowed_origins`(설정한 `url`의 출처와 앱 스킴은 늘 들어간다), `file://`을 허용할 폴더 하나 `file_root`(절대 경로; 비면 `file://`은 막힌다). 다시 만들면 페이지 상태가 사라지므로, Host는 그런 변경이 처음 일어난 노드마다 한 번 디버그 경고를 로그에 남긴다. 투명한 바탕은 없다. macOS에 공개 API가 없어 포크가 넣지 않았다.
 - **개발자 도구.** Host가 정한다. Rust 프로필이 `debug_assertions`를 끈 빌드(릴리스)에서 Host는 `dev_tools`에 늘 거짓을 보내고, Renderer는 받은 값을 그대로 따른다. Renderer는 Rust 프로필을 볼 수 없으므로 판단하지 않는다.
@@ -3327,6 +3327,18 @@ TextField!(value, on_change, label = || Text("이름"), single_line = true);    
   - **앱 스킴.** 앱 스킴 `s`의 URL `s://host/path`는 페이지의 출처 아래 `/__compose_rust/s/host/path`로 보이고, Renderer가 등록한 서비스 워커가 받는다. 서비스 워커는 요청을 `MessageChannel`로 Renderer에 넘기고, Renderer는 그것을 `WebResourceRequested`로 보낸다. 이벤트의 URL은 `s://host/path` 모양이다. 이 길의 JS(서비스 워커와 그 메시지)는 페이지와 Renderer 사이의 일이고, Host와 Renderer 사이의 경계 호출 길에는 JS가 없다(PR-6). 서비스 워커를 쓸 수 없으면(HTTPS도 `localhost`도 아닌 페이지, 또는 브라우저가 막음) `schemes`가 비어 있지 않은 노드는 `WebViewUnavailable("service worker unavailable")`을 받고 대체 내용을 그린다.
   - **포커스.** Renderer는 `<iframe>` 앞뒤에 `tabindex=0`인 보이지 않는 경계 요소를 둔다. `<iframe>`이 포커스를 잃고 뒤 경계가 포커스를 받으면 `WebFocusLeaving(Forward)`, 앞 경계면 `Backward`이고, 그 뒤 포커스를 Compose 캔버스로 돌린다. 다른 출처의 문서에서도 같다.
   - **쓰지 않는 것.** `dev_tools`, `profile`, `user_agent_suffix`는 웹에서 아무 일도 하지 않는다. 브라우저의 개발자 도구와 저장소는 브라우저의 것이고, 사용자 에이전트는 페이지가 바꿀 수 없다. `file://`은 늘 막힌다. `WebProcessGone`은 오지 않는다(브라우저가 알리지 않는다). 서비스 워커 경우 밖의 `WebViewUnavailable`도 오지 않는다.
+  - **웹의 한계.** 아래는 웹 대상에서만 생기는 한계이고, 각각 정해진 결과로 끝난다. 앱 코드는 이 결과를 보고 웹에서 다르게 할 수 있다.
+    1. 다른 출처의 문서 안의 이동은 가로챌 수 없다. `WebNavigationStarting`이 오지 않고, 핸들러가 이동을 막을 수 없다.
+    2. 다른 출처의 문서의 `WebLoadFinished`는 성공 비트가 늘 1이다. 브라우저가 실패를 알리지 않는다.
+    3. 다른 출처의 문서에서 `evaluate_javascript`는 `WebScriptResult`의 오류 `"cross-origin document"`로 끝난다.
+    4. 다른 출처의 문서에는 다리와 `document_start_scripts`가 들어가지 않는다. `allowed_origins`의 출처가 보낸 `{ darkpyonix: json }`만 `WebMessage`가 되고, 다른 출처의 메시지는 버린다. `post_message`는 그 문서에 닿지 않는다.
+    5. 다른 출처의 문서는 `WebTitleChanged`를 보내지 않는다. 제목을 읽을 수 없다.
+    6. 다른 출처의 문서는 새 창을 열 수 없고(`sandbox`), `WebNewWindowRequested`도 오지 않는다.
+    7. 다른 출처의 문서가 포커스를 가진 동안 앱 단축키는 앱에 오지 않는다. 키는 그 문서의 것이다.
+    8. `WebProcessGone`은 어느 문서에서도 오지 않는다.
+    9. `dev_tools`, `profile`, `user_agent_suffix`는 아무 일도 하지 않는다. 바꿔도 뷰를 다시 만들지 않고 디버그 경고도 없다.
+    10. `file://`은 `file_root`와 상관없이 늘 막힌다.
+    11. 앱 스킴은 서비스 워커가 있어야 한다. 없으면 `WebViewUnavailable("service worker unavailable")`이고, 이것이 웹의 유일한 `WebViewUnavailable`이다.
 - **수명.** 노드가 처음 구성될 때 만들고, 숨겨지면(FR-81의 숨김, 예를 들어 선택되지 않은 탭) 페이지와 상태를 그대로 둔다. 노드가 트리에서 빠지면 떼고 없앤다. 같은 `profile`을 쓰는 여러 `WebView`는 쿠키와 저장소를 나눈다.
 - **dioxus-compose**는 이것을 `<webview>` 요소로 드러낸다. 그 행은 dioxus-compose의 SPEC이 정한다.
 
@@ -3418,8 +3430,20 @@ TextField!(value, on_change, label = || Text("이름"), single_line = true);    
 18. Android(에뮬레이터): 기준 3, 4, 5, 6, 8이 `android.webkit.WebView`에서 같은 결과다. 페이지는 `https://appassets.androidplatform.net/app/...`에서 오지만 `WebResourceRequested`의 URL은 `app://...`이다. `onRenderProcessGone`은 `WebProcessGone`이 되고, 시스템 WebView를 끈 에뮬레이터에서는 `WebViewUnavailable`이다(fr92_android_web_view_runs_the_shared_cases, fr92_android_scheme_url_is_reported_canonically, fr92_android_unavailable_and_process_gone).
 19. 웹(헤드리스 Chromium): `<iframe>`이 FR-81의 Web 자리에서 노드의 사각형을 따라 같은 프레임에 움직이고, 조상의 자르기와 구멍(`clip-path`)을 따른다. 같은 출처의 `srcdoc` 문서에서 기준 3, 4, 5가 같은 결과다. 다른 출처의 문서에서는 `evaluate_javascript`가 `"cross-origin document"` 오류이고, `allowed_origins`의 출처가 보낸 `{ darkpyonix: json }`만 `WebMessage`가 된다. 서비스 워커가 답한 `app://` 요청의 바이트가 페이지에 보인다. 앞뒤 경계 요소로 Tab이 나가면 `WebFocusLeaving`이 방향과 함께 온다(fr92_web_iframe_follows_the_web_slot, fr92_web_same_origin_document_runs_the_shared_cases, fr92_web_cross_origin_document_rules, fr92_web_app_scheme_through_the_service_worker, fr92_web_focus_leaves_through_the_sentinels).
 20. 웹: 서비스 워커를 쓸 수 없는 페이지에서 `schemes`를 준 노드는 `WebViewUnavailable("service worker unavailable")`을 받고 대체 내용을 그린다(fr92_web_without_service_worker_is_unavailable).
-21. 기능을 켰을 때 늘어나는 실행 파일 크기를 데스크톱 OS마다 재어 이 항목에 적는다(fr92_web_view_feature_size_is_recorded).
-22. 손 확인(§6, §7과 같이 자동화할 수 없음): 페이지 안의 한국어 IME 입력(macOS, Windows, iOS와 Android의 화면 키보드, 웹의 Chromium과 Safari), 그리고 VoiceOver(macOS, iOS), Narrator, TalkBack이 페이지 내용을 읽는 것. 소유자 확인 항목이다(darkpyonix#141).
+21. 웹의 한계(헤드리스 Chromium): 위 "웹의 한계"의 각 줄이 적힌 결과로 끝나고, 아무것도 죽지 않는다.
+   1. 다른 출처의 문서 안에서 링크를 누르면 이동은 일어나고 `WebNavigationStarting`은 오지 않으며, 소비하는 핸들러가 있어도 막히지 않는다(fr92_web_cross_origin_navigation_is_not_intercepted).
+   2. 없는 경로를 가리키는 다른 출처의 문서도 `WebLoadFinished`의 성공 비트가 1이다(fr92_web_cross_origin_load_always_reports_success).
+   3. 다른 출처의 문서에 `evaluate_javascript`를 보내면 `WebScriptResult`가 오류 `"cross-origin document"`로 온다(fr92_web_cross_origin_evaluate_javascript_fails).
+   4. 다른 출처의 문서에는 `window.darkpyonix`와 `document_start_scripts`가 없고, `allowed_origins` 밖의 출처가 보낸 `{ darkpyonix: json }`은 `WebMessage`가 되지 않으며, `post_message`는 그 문서의 `message` 사건이 되지 않는다(fr92_web_cross_origin_gets_no_bridge_or_scripts).
+   5. 다른 출처의 문서가 `document.title`을 바꿔도 `WebTitleChanged`가 오지 않는다(fr92_web_cross_origin_title_is_not_reported).
+   6. 다른 출처의 문서의 `window.open`은 창을 열지 않고 `WebNewWindowRequested`도 오지 않는다(fr92_web_cross_origin_new_window_is_blocked_silently).
+   7. 다른 출처의 문서가 포커스를 가진 동안 앱 단축키를 누르면 `KeyDown`이 앱에 오지 않는다(fr92_web_cross_origin_focus_keeps_app_shortcuts).
+   8. `<iframe>`의 문서가 무한 루프로 멈추거나 브라우저가 프레임을 버려도 `WebProcessGone`이 오지 않는다(fr92_web_never_reports_process_gone).
+   9. `dev_tools`, `profile`, `user_agent_suffix`를 바꿔도 `<iframe>`이 다시 만들어지지 않고(페이지 상태가 남음) 디버그 경고가 없다(fr92_web_ignores_dev_tools_profile_and_user_agent).
+   10. `file_root`를 준 노드에서도 `file://` 이동과 `fetch`가 막힌다(fr92_web_blocks_file_urls_regardless_of_file_root).
+   11. 서비스 워커가 있는 페이지에서는 어떤 설정으로도 `WebViewUnavailable`이 오지 않는다(fr92_web_reports_unavailable_only_without_service_worker). 서비스 워커가 없는 경우는 기준 20이다.
+22. 기능을 켰을 때 늘어나는 실행 파일 크기를 데스크톱 OS마다 재어 이 항목에 적는다(fr92_web_view_feature_size_is_recorded).
+23. 손 확인(§6, §7과 같이 자동화할 수 없음): 페이지 안의 한국어 IME 입력(macOS, Windows, iOS와 Android의 화면 키보드, 웹의 Chromium과 Safari), 그리고 VoiceOver(macOS, iOS), Narrator, TalkBack이 페이지 내용을 읽는 것. 소유자 확인 항목이다(darkpyonix#141).
 
 ### FR-91 앱 수준의 뒤로 가기: `BackRequested` (`Agreed`, 이슈 #302, [leader, 2026-11-22])
 
