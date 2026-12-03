@@ -1,0 +1,1 @@
+../../desktop/test/RegisteredFontTest.kt
