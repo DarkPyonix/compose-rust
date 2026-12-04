@@ -21,10 +21,10 @@ use crate::font_features::FontFeature;
 use crate::fonts::FontRefs;
 use crate::runtime::composer::{EventCallback, OwnedAttr};
 use crate::schema::{
-    Alignment, Arrangement, ButtonKind, ButtonVariant, ColorRole, CompactNavigation, ContentScale,
-    HorizontalAlignment, IconRole, OverflowWrap, Paint, PopoverAlign, PopoverPlacement,
-    SheetDetents, SheetPresentation, SlotRole, Snap, SpaceRole, TextAlign, TextOverflow, TypeRole,
-    VerticalAlignment, WidgetKind, WordBreak,
+    Alignment, Arrangement, AssetKind, ButtonKind, ButtonVariant, ColorRole, CompactNavigation,
+    ContentScale, HorizontalAlignment, ICON_ROLE_SCHEMA, IconRole, OverflowWrap, Paint,
+    PopoverAlign, PopoverPlacement, SheetDetents, SheetPresentation, SlotRole, Snap, SpaceRole,
+    TextAlign, TextOverflow, TypeRole, VerticalAlignment, WidgetKind, WordBreak,
 };
 use crate::spans::TextSpans;
 use crate::{BackRequested, FileDrop, KeyEvent, MotionFinished, PointerEvent, PointerKinds};
@@ -2586,10 +2586,46 @@ pub(crate) fn Icon(asset_id: u32) -> AssetScope {
     }
 }
 
-/// The other ways to make an `Icon`, beside [`Icon()`] with an id registered by role.
+/// The other ways to make an `Icon`, beside [`Icon()`] with an id already registered.
 pub(crate) enum Icon {}
 
+/// One past the highest `IconRole` tag, so the table below has a slot for every role.
+const ICON_ROLE_SLOTS: usize = {
+    let mut highest = 0;
+    let mut index = 0;
+    while index < ICON_ROLE_SCHEMA.len() {
+        if ICON_ROLE_SCHEMA[index].tag > highest {
+            highest = ICON_ROLE_SCHEMA[index].tag;
+        }
+        index += 1;
+    }
+    highest as usize + 1
+};
+
+/// What a `VectorIcon` asset carries for each role: its tag, little endian, indexed by the
+/// tag. Kept in a static so every role has one `'static` address, which is what lets the
+/// registry find a role it has already sent with one comparison and no allocation.
+static ICON_ROLE_BYTES: [[u8; 2]; ICON_ROLE_SLOTS] = {
+    let mut table = [[0u8; 2]; ICON_ROLE_SLOTS];
+    let mut tag = 0;
+    while tag < ICON_ROLE_SLOTS {
+        table[tag] = (tag as u16).to_le_bytes();
+        tag += 1;
+    }
+    table
+};
+
 impl Icon {
+    /// An icon drawn from a role, in the design system's own artwork for it.
+    ///
+    /// The role is registered as a `VectorIcon` asset the first time it is drawn, and every
+    /// later call for the same role gets the same id and queues nothing, so a screen that
+    /// draws it every frame registers it once.
+    pub(crate) fn role(role: IconRole) -> AssetScope {
+        let bytes: &'static [u8] = &ICON_ROLE_BYTES[usize::from(u16::from(role))];
+        Icon(crate::asset::asset(AssetKind::VectorIcon, bytes))
+    }
+
     /// An icon drawn from an SVG the application ships, registered with
     /// [`asset`](crate::asset::asset) as [`AssetKind::Svg`](crate::schema::AssetKind::Svg).
     ///

@@ -390,6 +390,18 @@ private fun DrawScope.drawRole(role: IconRole, style: IconStyle, tint: Color) {
         if (points.size < 2) return@forEach
         drawPath(turnedPath(points.map(::at), style.corner.toPx()), tint, style = outline)
     }
+    geometry.fills.forEach { points ->
+        if (points.size < 3) return@forEach
+        val shape = Path()
+        val first = at(points.first())
+        shape.moveTo(first.x, first.y)
+        points.drop(1).forEach { point ->
+            val here = at(point)
+            shape.lineTo(here.x, here.y)
+        }
+        shape.close()
+        drawPath(shape, tint, style = Fill)
+    }
     geometry.dots.forEach { dot ->
         drawCircle(
             color = tint,

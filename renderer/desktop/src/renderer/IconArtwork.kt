@@ -17,6 +17,11 @@ data class IconGeometry(
     val strokes: List<List<Offset>>,
     /** Closed round shapes, stroked or filled. */
     val dots: List<IconDot>,
+    /**
+     * Closed runs filled solid, for the part of a glyph that is a shape rather than a line:
+     * the filled half of a half star. Empty for almost every role.
+     */
+    val fills: List<List<Offset>> = emptyList(),
 )
 
 data class IconDot(val center: Offset, val radius: Float, val filled: Boolean)
@@ -504,4 +509,394 @@ fun iconGeometry(role: IconRole): IconGeometry = when (role) {
         ),
         dots = emptyList(),
     )
+
+    // ----- the common meanings a standalone icon needs ------------------------------------
+
+    // A paperclip: two nested loops, the inner one shorter, open at the top.
+    IconRole.AttachFile -> IconGeometry(
+        strokes = listOf(
+            pts(
+                0.66f, 0.34f, 0.66f, 0.72f, 0.60f, 0.82f, 0.50f, 0.86f, 0.40f, 0.82f,
+                0.34f, 0.72f, 0.34f, 0.24f, 0.38f, 0.16f, 0.46f, 0.12f, 0.54f, 0.16f,
+                0.58f, 0.24f, 0.58f, 0.68f, 0.54f, 0.74f, 0.46f, 0.74f, 0.42f, 0.68f,
+                0.42f, 0.34f,
+            ),
+        ),
+        dots = emptyList(),
+    )
+
+    // A calendar page with today marked near the start of the grid.
+    IconRole.CalendarToday -> IconGeometry(
+        strokes = calendarPage() + listOf(rect(0.24f, 0.52f, 0.42f, 0.70f)),
+        dots = emptyList(),
+    )
+
+    // A handset with an arrow leaving it: placing a call, not the phone itself.
+    IconRole.Call -> IconGeometry(
+        strokes = listOf(
+            handset(),
+            pts(0.58f, 0.42f, 0.86f, 0.14f),
+            pts(0.66f, 0.14f, 0.86f, 0.14f, 0.86f, 0.34f),
+        ),
+        dots = emptyList(),
+    )
+
+    // A body, the hump the viewfinder sits in, and the lens.
+    IconRole.Camera -> IconGeometry(
+        strokes = listOf(
+            pts(
+                0.10f, 0.30f, 0.34f, 0.30f, 0.40f, 0.18f, 0.60f, 0.18f, 0.66f, 0.30f,
+                0.90f, 0.30f, 0.90f, 0.82f, 0.10f, 0.82f, 0.10f, 0.30f,
+            ),
+        ),
+        dots = listOf(IconDot(Offset(0.50f, 0.56f), 0.16f, filled = false)),
+    )
+
+    // An arrow coming down onto a line: into this machine.
+    IconRole.Download -> IconGeometry(
+        strokes = listOf(
+            pts(0.50f, 0.12f, 0.50f, 0.68f),
+            pts(0.26f, 0.44f, 0.50f, 0.68f, 0.74f, 0.44f),
+            pts(0.18f, 0.86f, 0.82f, 0.86f),
+        ),
+        dots = emptyList(),
+    )
+
+    // A pencil on its own. `Compose` puts the pen over the page it writes on; this one
+    // changes something that already exists.
+    IconRole.Edit -> IconGeometry(
+        strokes = listOf(
+            pts(0.18f, 0.82f, 0.22f, 0.66f, 0.66f, 0.22f, 0.78f, 0.34f, 0.34f, 0.78f, 0.18f, 0.82f),
+            pts(0.58f, 0.30f, 0.70f, 0.42f),
+        ),
+        dots = emptyList(),
+    )
+
+    // A calendar page with one entry blocked out in the lower right: an appointment.
+    IconRole.Event -> IconGeometry(
+        strokes = calendarPage() + listOf(rect(0.54f, 0.58f, 0.76f, 0.78f)),
+        dots = listOf(IconDot(Offset(0.65f, 0.68f), 0.05f, filled = true)),
+    )
+
+    // A stop sign with an exclamation mark: something went wrong.
+    IconRole.Error -> IconGeometry(
+        strokes = listOf(
+            pts(
+                0.34f, 0.12f, 0.66f, 0.12f, 0.88f, 0.34f, 0.88f, 0.66f, 0.66f, 0.88f,
+                0.34f, 0.88f, 0.12f, 0.66f, 0.12f, 0.34f, 0.34f, 0.12f,
+            ),
+            pts(0.50f, 0.30f, 0.50f, 0.56f),
+        ),
+        dots = listOf(IconDot(Offset(0.50f, 0.70f), 0.05f, filled = true)),
+    )
+
+    IconRole.FastForward -> IconGeometry(
+        strokes = listOf(
+            pts(0.12f, 0.24f, 0.48f, 0.50f, 0.12f, 0.76f, 0.12f, 0.24f),
+            pts(0.50f, 0.24f, 0.86f, 0.50f, 0.50f, 0.76f, 0.50f, 0.24f),
+        ),
+        dots = emptyList(),
+    )
+
+    // The heart's outline, broken: the off state of a favourite toggle. `Favorite` already
+    // draws the whole outline, so the off state cannot be that and still be told apart.
+    IconRole.FavoriteOff -> IconGeometry(
+        strokes = broken(heart()),
+        dots = emptyList(),
+    )
+
+    // A folder with its tab.
+    IconRole.Folder -> IconGeometry(
+        strokes = listOf(
+            pts(
+                0.10f, 0.24f, 0.40f, 0.24f, 0.48f, 0.32f, 0.90f, 0.32f, 0.90f, 0.80f,
+                0.10f, 0.80f, 0.10f, 0.24f,
+            ),
+            pts(0.10f, 0.42f, 0.90f, 0.42f),
+        ),
+        dots = emptyList(),
+    )
+
+    // A question mark in a ring.
+    IconRole.Help -> IconGeometry(
+        strokes = listOf(
+            pts(
+                0.36f, 0.38f, 0.40f, 0.28f, 0.50f, 0.24f, 0.60f, 0.28f, 0.64f, 0.38f,
+                0.60f, 0.46f, 0.50f, 0.52f, 0.50f, 0.60f,
+            ),
+        ),
+        dots = listOf(
+            IconDot(Offset(0.50f, 0.50f), 0.40f, filled = false),
+            IconDot(Offset(0.50f, 0.72f), 0.05f, filled = true),
+        ),
+    )
+
+    // A lower-case i in a ring.
+    IconRole.Info -> IconGeometry(
+        strokes = listOf(pts(0.50f, 0.46f, 0.50f, 0.72f)),
+        dots = listOf(
+            IconDot(Offset(0.50f, 0.50f), 0.40f, filled = false),
+            IconDot(Offset(0.50f, 0.32f), 0.05f, filled = true),
+        ),
+    )
+
+    // A map pin with the hole through its head.
+    IconRole.LocationOn -> IconGeometry(
+        strokes = listOf(
+            pts(
+                0.50f, 0.90f, 0.30f, 0.62f, 0.22f, 0.44f, 0.24f, 0.28f, 0.34f, 0.16f,
+                0.50f, 0.10f, 0.66f, 0.16f, 0.76f, 0.28f, 0.78f, 0.44f, 0.70f, 0.62f,
+                0.50f, 0.90f,
+            ),
+        ),
+        dots = listOf(IconDot(Offset(0.50f, 0.40f), 0.10f, filled = false)),
+    )
+
+    // `Lock` with the shackle swung free of the body on one side.
+    IconRole.LockOpen -> IconGeometry(
+        strokes = listOf(
+            rect(0.25f, 0.45f, 0.75f, 0.85f),
+            pts(0.66f, 0.45f, 0.66f, 0.29f, 0.61f, 0.18f, 0.50f, 0.14f, 0.39f, 0.18f, 0.34f, 0.29f, 0.34f, 0.35f),
+        ),
+        dots = emptyList(),
+    )
+
+    // An envelope and its flap.
+    IconRole.Mail -> IconGeometry(
+        strokes = listOf(
+            rect(0.10f, 0.22f, 0.90f, 0.78f),
+            pts(0.10f, 0.22f, 0.50f, 0.54f, 0.90f, 0.22f),
+        ),
+        dots = emptyList(),
+    )
+
+    // `Bell` struck through.
+    IconRole.NotificationsOff -> IconGeometry(
+        strokes = bell() + listOf(pts(0.12f, 0.12f, 0.88f, 0.88f)),
+        dots = emptyList(),
+    )
+
+    IconRole.Pause -> IconGeometry(
+        strokes = listOf(pts(0.34f, 0.20f, 0.34f, 0.80f), pts(0.66f, 0.20f, 0.66f, 0.80f)),
+        dots = emptyList(),
+    )
+
+    // A card with its magnetic stripe and a line of digits.
+    IconRole.Payment -> IconGeometry(
+        strokes = listOf(
+            rect(0.08f, 0.22f, 0.92f, 0.78f),
+            pts(0.08f, 0.38f, 0.92f, 0.38f),
+            pts(0.18f, 0.64f, 0.40f, 0.64f),
+        ),
+        dots = emptyList(),
+    )
+
+    // The handset alone: a phone number, or the phone.
+    IconRole.Phone -> IconGeometry(
+        strokes = listOf(handset()),
+        dots = emptyList(),
+    )
+
+    // A printer: the sheet going in at the top, the body, and the sheet coming out.
+    IconRole.Print -> IconGeometry(
+        strokes = listOf(
+            rect(0.10f, 0.38f, 0.90f, 0.72f),
+            pts(0.28f, 0.38f, 0.28f, 0.14f, 0.72f, 0.14f, 0.72f, 0.38f),
+            pts(0.28f, 0.60f, 0.28f, 0.88f, 0.72f, 0.88f, 0.72f, 0.60f),
+        ),
+        dots = listOf(IconDot(Offset(0.80f, 0.48f), 0.04f, filled = true)),
+    )
+
+    IconRole.Rewind -> IconGeometry(
+        strokes = listOf(
+            pts(0.88f, 0.24f, 0.52f, 0.50f, 0.88f, 0.76f, 0.88f, 0.24f),
+            pts(0.50f, 0.24f, 0.14f, 0.50f, 0.50f, 0.76f, 0.50f, 0.24f),
+        ),
+        dots = emptyList(),
+    )
+
+    IconRole.SkipNext -> IconGeometry(
+        strokes = listOf(
+            pts(0.20f, 0.20f, 0.66f, 0.50f, 0.20f, 0.80f, 0.20f, 0.20f),
+            pts(0.78f, 0.20f, 0.78f, 0.80f),
+        ),
+        dots = emptyList(),
+    )
+
+    IconRole.SkipPrevious -> IconGeometry(
+        strokes = listOf(
+            pts(0.80f, 0.20f, 0.34f, 0.50f, 0.80f, 0.80f, 0.80f, 0.20f),
+            pts(0.22f, 0.20f, 0.22f, 0.80f),
+        ),
+        dots = emptyList(),
+    )
+
+    // The star's outline with its leading half filled: a half point in a rating.
+    IconRole.StarHalf -> IconGeometry(
+        strokes = listOf(star()),
+        dots = emptyList(),
+        fills = listOf(
+            pts(
+                0.50f, 0.10f, 0.50f, 0.70f, 0.25f, 0.86f, 0.32f, 0.57f, 0.10f, 0.38f,
+                0.39f, 0.36f, 0.50f, 0.10f,
+            ),
+        ),
+    )
+
+    // The star's outline, broken, for the same reason as `FavoriteOff`.
+    IconRole.StarOff -> IconGeometry(
+        strokes = broken(star()),
+        dots = emptyList(),
+    )
+
+    IconRole.Stop -> IconGeometry(
+        strokes = listOf(rect(0.22f, 0.22f, 0.78f, 0.78f)),
+        dots = emptyList(),
+    )
+
+    // An arrow leaving a line: out of this machine.
+    IconRole.Upload -> IconGeometry(
+        strokes = listOf(
+            pts(0.50f, 0.70f, 0.50f, 0.14f),
+            pts(0.26f, 0.38f, 0.50f, 0.14f, 0.74f, 0.38f),
+            pts(0.18f, 0.86f, 0.82f, 0.86f),
+        ),
+        dots = emptyList(),
+    )
+
+    IconRole.Visibility -> IconGeometry(
+        strokes = eye(),
+        dots = listOf(IconDot(Offset(0.50f, 0.50f), 0.13f, filled = false)),
+    )
+
+    IconRole.VisibilityOff -> IconGeometry(
+        strokes = eye() + listOf(pts(0.16f, 0.14f, 0.84f, 0.86f)),
+        dots = listOf(IconDot(Offset(0.50f, 0.50f), 0.13f, filled = false)),
+    )
+
+    // One wave: quieter.
+    IconRole.VolumeDown -> IconGeometry(
+        strokes = listOf(speaker(), pts(0.58f, 0.40f, 0.63f, 0.50f, 0.58f, 0.60f)),
+        dots = emptyList(),
+    )
+
+    // The speaker with nothing coming out of it.
+    IconRole.VolumeMute -> IconGeometry(
+        strokes = listOf(speaker()),
+        dots = emptyList(),
+    )
+
+    // The speaker with a cross where the sound would be: switched off.
+    IconRole.VolumeOff -> IconGeometry(
+        strokes = listOf(
+            speaker(),
+            pts(0.60f, 0.38f, 0.84f, 0.62f),
+            pts(0.84f, 0.38f, 0.60f, 0.62f),
+        ),
+        dots = emptyList(),
+    )
+
+    // Two waves: louder.
+    IconRole.VolumeUp -> IconGeometry(
+        strokes = listOf(
+            speaker(),
+            pts(0.58f, 0.40f, 0.63f, 0.50f, 0.58f, 0.60f),
+            pts(0.68f, 0.26f, 0.78f, 0.38f, 0.82f, 0.50f, 0.78f, 0.62f, 0.68f, 0.74f),
+        ),
+        dots = emptyList(),
+    )
+
+    // A triangle with an exclamation mark: take care.
+    IconRole.Warning -> IconGeometry(
+        strokes = listOf(
+            pts(0.50f, 0.12f, 0.92f, 0.86f, 0.08f, 0.86f, 0.50f, 0.12f),
+            pts(0.50f, 0.38f, 0.50f, 0.62f),
+        ),
+        dots = listOf(IconDot(Offset(0.50f, 0.74f), 0.05f, filled = true)),
+    )
+
+    // `More` turned upright: three dots stacked.
+    IconRole.MoreVertical -> IconGeometry(
+        strokes = emptyList(),
+        dots = listOf(
+            IconDot(Offset(0.50f, 0.20f), 0.08f, filled = true),
+            IconDot(Offset(0.50f, 0.50f), 0.08f, filled = true),
+            IconDot(Offset(0.50f, 0.80f), 0.08f, filled = true),
+        ),
+    )
+
+    // A person inside a ring: this account, rather than a person.
+    IconRole.AccountCircle -> IconGeometry(
+        strokes = listOf(pts(0.24f, 0.80f, 0.32f, 0.68f, 0.50f, 0.62f, 0.68f, 0.68f, 0.76f, 0.80f)),
+        dots = listOf(
+            IconDot(Offset(0.50f, 0.50f), 0.42f, filled = false),
+            IconDot(Offset(0.50f, 0.38f), 0.13f, filled = false),
+        ),
+    )
 }
+
+/** A run of points from `x, y` pairs. */
+private fun pts(vararg xy: Float): List<Offset> =
+    List(xy.size / 2) { index -> Offset(xy[2 * index], xy[2 * index + 1]) }
+
+/** A closed rectangle from its left, top, right and bottom. */
+private fun rect(left: Float, top: Float, right: Float, bottom: Float): List<Offset> =
+    pts(left, top, right, top, right, bottom, left, bottom, left, top)
+
+/**
+ * A closed outline drawn as a dash along each edge, which is how a glyph says "empty" when
+ * the whole outline already means the filled state.
+ */
+private fun broken(outline: List<Offset>): List<List<Offset>> =
+    outline.zipWithNext { from, to -> listOf(from, from + (to - from) * 0.6f) }
+
+/** A calendar page: the frame, the rule under its header and the two rings on top. */
+private fun calendarPage(): List<List<Offset>> = listOf(
+    rect(0.14f, 0.22f, 0.86f, 0.86f),
+    pts(0.14f, 0.40f, 0.86f, 0.40f),
+    pts(0.32f, 0.12f, 0.32f, 0.28f),
+    pts(0.68f, 0.12f, 0.68f, 0.28f),
+)
+
+/** A telephone handset, earpiece at the upper left. */
+private fun handset(): List<Offset> = pts(
+    0.20f, 0.18f, 0.34f, 0.14f, 0.42f, 0.32f, 0.34f, 0.40f, 0.44f, 0.56f,
+    0.60f, 0.66f, 0.68f, 0.58f, 0.86f, 0.66f, 0.82f, 0.80f, 0.70f, 0.86f,
+    0.46f, 0.78f, 0.26f, 0.60f, 0.14f, 0.36f, 0.20f, 0.18f,
+)
+
+/** The heart `Favorite` draws. */
+private fun heart(): List<Offset> = pts(
+    0.50f, 0.82f, 0.20f, 0.54f, 0.14f, 0.38f, 0.18f, 0.25f, 0.28f, 0.18f,
+    0.40f, 0.19f, 0.50f, 0.30f, 0.60f, 0.19f, 0.72f, 0.18f, 0.82f, 0.25f,
+    0.86f, 0.38f, 0.80f, 0.54f, 0.50f, 0.82f,
+)
+
+/** The star `Star` draws. */
+private fun star(): List<Offset> = pts(
+    0.50f, 0.10f, 0.61f, 0.36f, 0.90f, 0.38f, 0.68f, 0.57f, 0.75f, 0.86f,
+    0.50f, 0.70f, 0.25f, 0.86f, 0.32f, 0.57f, 0.10f, 0.38f, 0.39f, 0.36f,
+    0.50f, 0.10f,
+)
+
+/** The bell `Bell` draws: its body and its clapper. */
+private fun bell(): List<List<Offset>> = listOf(
+    pts(
+        0.17f, 0.72f, 0.25f, 0.62f, 0.25f, 0.40f, 0.30f, 0.25f, 0.40f, 0.18f,
+        0.50f, 0.15f, 0.60f, 0.18f, 0.70f, 0.25f, 0.75f, 0.40f, 0.75f, 0.62f,
+        0.83f, 0.72f, 0.17f, 0.72f,
+    ),
+    pts(0.40f, 0.80f, 0.45f, 0.86f, 0.55f, 0.86f, 0.60f, 0.80f),
+)
+
+/** An eye: the two lids meeting at the corners. */
+private fun eye(): List<List<Offset>> = listOf(
+    pts(0.08f, 0.50f, 0.22f, 0.34f, 0.36f, 0.26f, 0.50f, 0.24f, 0.64f, 0.26f, 0.78f, 0.34f, 0.92f, 0.50f),
+    pts(0.08f, 0.50f, 0.22f, 0.66f, 0.36f, 0.74f, 0.50f, 0.76f, 0.64f, 0.74f, 0.78f, 0.66f, 0.92f, 0.50f),
+)
+
+/** A speaker: the box and the cone opening to the right. */
+private fun speaker(): List<Offset> = pts(
+    0.10f, 0.38f, 0.26f, 0.38f, 0.46f, 0.20f, 0.46f, 0.80f, 0.26f, 0.62f,
+    0.10f, 0.62f, 0.10f, 0.38f,
+)

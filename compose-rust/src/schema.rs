@@ -1184,6 +1184,51 @@ define_wire_enum!(ICON_ROLE_SCHEMA, IconRole {
     Calculator = 38,
     Refresh = 39,
     Delete = 40,
+    // The common meanings a standalone icon needs: attaching, the calendar, media
+    // transport, volume, status, visibility, files and payment. Some pairs may be drawn
+    // with one glyph (`Call` and `Phone`, `Edit` and `Compose`, `VolumeMute` and
+    // `VolumeOff`, `Person` and `AccountCircle`) and stay two roles because they mean two
+    // things. `FavoriteOff` and `StarOff` are the outline of the shape, the off state of a
+    // toggle or a rating, and not a struck-through "cannot".
+    AttachFile = 41,
+    CalendarToday = 42,
+    Call = 43,
+    Camera = 44,
+    Download = 45,
+    Edit = 46,
+    Event = 47,
+    Error = 48,
+    FastForward = 49,
+    FavoriteOff = 50,
+    Folder = 51,
+    Help = 52,
+    Info = 53,
+    LocationOn = 54,
+    LockOpen = 55,
+    Mail = 56,
+    NotificationsOff = 57,
+    Pause = 58,
+    Payment = 59,
+    Phone = 60,
+    Print = 61,
+    Rewind = 62,
+    SkipNext = 63,
+    SkipPrevious = 64,
+    StarHalf = 65,
+    StarOff = 66,
+    Stop = 67,
+    Upload = 68,
+    Visibility = 69,
+    VisibilityOff = 70,
+    VolumeDown = 71,
+    VolumeMute = 72,
+    VolumeOff = 73,
+    VolumeUp = 74,
+    Warning = 75,
+    // Three dots stacked. `More` stays the three dots in a row it has always drawn.
+    MoreVertical = 76,
+    // "This account": a person in a circle, for the account menu and a profile slot.
+    AccountCircle = 77,
 });
 
 // How long a transient message stays on screen. Closed, and deliberately short: a message

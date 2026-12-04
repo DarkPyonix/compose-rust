@@ -3,6 +3,7 @@ package dev.darkpyonix.composerust.ui.platform
 import dev.darkpyonix.composerust.foundation.ShellDestination
 import dev.darkpyonix.composerust.foundation.platformNavigationShell
 import dev.darkpyonix.composerust.protocol.IconRole
+import platform.UIKit.UIImage
 import platform.UIKit.UINavigationController
 import platform.UIKit.UITabBarController
 import platform.UIKit.UIViewController
@@ -218,5 +219,54 @@ class IosNavigationShellTest {
         assertNotEquals(content, root)
         assertEquals(content.parentViewController, root)
         assertNotNull(platformNavigationShell, "the interpreter has to be able to find it")
+    }
+
+    @Test
+    fun fr16_7_ios_tab_bar_maps_new_roles() {
+        val expected = listOf(
+            IconRole.AttachFile to "paperclip",
+            IconRole.CalendarToday to "calendar",
+            IconRole.Call to "phone.arrow.up.right",
+            IconRole.Camera to "camera",
+            IconRole.Download to "arrow.down.to.line",
+            IconRole.Edit to "pencil",
+            IconRole.Event to "calendar.badge.clock",
+            IconRole.Error to "exclamationmark.octagon",
+            IconRole.FastForward to "forward",
+            IconRole.FavoriteOff to "heart",
+            IconRole.Folder to "folder",
+            IconRole.Help to "questionmark.circle",
+            IconRole.Info to "info.circle",
+            IconRole.LocationOn to "mappin.and.ellipse",
+            IconRole.LockOpen to "lock.open",
+            IconRole.Mail to "envelope",
+            IconRole.NotificationsOff to "bell.slash",
+            IconRole.Pause to "pause",
+            IconRole.Payment to "creditcard",
+            IconRole.Phone to "phone",
+            IconRole.Print to "printer",
+            IconRole.Rewind to "backward",
+            IconRole.SkipNext to "forward.end",
+            IconRole.SkipPrevious to "backward.end",
+            IconRole.StarHalf to "star.leadinghalf.filled",
+            IconRole.StarOff to "star",
+            IconRole.Stop to "stop",
+            IconRole.Upload to "arrow.up.to.line",
+            IconRole.Visibility to "eye",
+            IconRole.VisibilityOff to "eye.slash",
+            IconRole.VolumeDown to "speaker.wave.1",
+            IconRole.VolumeMute to "speaker",
+            IconRole.VolumeOff to "speaker.slash",
+            IconRole.VolumeUp to "speaker.wave.3",
+            IconRole.Warning to "exclamationmark.triangle",
+            IconRole.MoreVertical to "ellipsis",
+            IconRole.AccountCircle to "person.crop.circle",
+        )
+        assertEquals(37, expected.size)
+        for ((role, name) in expected) {
+            assertEquals(name, symbolName(role), "$role")
+            // A misspelt name is an empty tab item, so the system has to know each one.
+            assertNotNull(UIImage.systemImageNamed(name), "$name is not an SF Symbol")
+        }
     }
 }

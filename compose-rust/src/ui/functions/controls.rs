@@ -408,10 +408,55 @@ picture! {
     Image(asset_id: u32) = crate::ui::widgets::Image
 }
 
-picture! {
-    /// A registered icon, tinted. Compose's `Icon`. `IconAsset` draws an SVG the
-    /// application ships instead.
-    Icon(asset_id: u32) = crate::ui::widgets::Icon
+/// An icon. Compose's `Icon`.
+///
+/// `role` draws a meaning in the design system's own artwork, which is the usual way:
+///
+/// ```ignore
+/// Icon!(role = IconRole::Warning, color = Paint::Role(ColorRole::Error));
+/// Icon!(role = IconRole::Info, modifier = Modifier.label("Details"));
+/// ```
+///
+/// The role is registered once, the first time it is drawn, and reused after that. Give
+/// either `role` or `asset_id`, a registered icon, not both. `IconAsset` draws an SVG the
+/// application ships instead.
+///
+/// A standalone icon is decorative: assistive technology skips it, as Compose's `Icon` with
+/// no `contentDescription`. Name it with `Modifier.label` when the
+/// picture says something the text beside it does not. A button's icon is different: an
+/// icon-only button is named after its role, because a button has to have a name.
+///
+/// `color` is the tint, the design system's icon colour when not given. `content_scale`
+/// is an image's and an icon ignores it. `on_motion_finished` runs once when the node's
+/// size motion comes to rest.
+#[Composable(widget)]
+pub fn Icon(
+    #[default(0u32)] asset_id: u32,
+    modifier: Modifier,
+    #[default(None::<::compose_rust::ui::IconRole>)] role: impl Into<Option<IconRole>>,
+    #[default(None::<::compose_rust::ui::Paint>)] color: impl Into<Option<Paint>>,
+    #[default(None::<::compose_rust::ui::ContentScale>)] content_scale: impl Into<Option<ContentScale>>,
+    #[default(None::<fn(::compose_rust::MotionFinished)>)] on_motion_finished: Option<
+        impl FnMut(MotionFinished) + 'static,
+    >,
+) {
+    let role = role.into();
+    debug_assert!(
+        asset_id == 0 || role.is_none(),
+        "Icon! was given both `asset_id` {asset_id} and `role` {role:?}; give one of them"
+    );
+    debug_assert!(
+        asset_id != 0 || role.is_some(),
+        "Icon! needs `role` or a registered `asset_id`; it was given neither"
+    );
+    let scope = match role {
+        Some(role) => crate::ui::widgets::Icon::role(role),
+        None => crate::ui::widgets::Icon(asset_id),
+    };
+    let mut scope = scope.modifier(modifier);
+    set!(scope; color, content_scale);
+    set_some!(scope; on_motion_finished);
+    drop(scope);
 }
 
 picture! {

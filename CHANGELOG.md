@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### A standalone `Icon` by role, and 37 more icon roles
+
+`Icon!(role = IconRole::Warning)` draws a meaning in the design system's own artwork, with `color` as the tint. The role is registered once as a `VectorIcon` asset the first time it is drawn, and a steady screen allocates nothing for it. A standalone icon is decorative unless `Modifier.label` names it. `IconRole` gains tags 41 to 77: `AttachFile`, `CalendarToday`, `Call`, `Camera`, `Download`, `Edit`, `Event`, `Error`, `FastForward`, `FavoriteOff`, `Folder`, `Help`, `Info`, `LocationOn`, `LockOpen`, `Mail`, `NotificationsOff`, `Pause`, `Payment`, `Phone`, `Print`, `Rewind`, `SkipNext`, `SkipPrevious`, `StarHalf`, `StarOff`, `Stop`, `Upload`, `Visibility`, `VisibilityOff`, `VolumeDown`, `VolumeMute`, `VolumeOff`, `VolumeUp`, `Warning`, `MoreVertical` and `AccountCircle`. Each has artwork in every design system and an SF Symbol in the iOS tab bar. The schema hash changes (FR-16.7, [#1166](https://github.com/DarkPyonix/compose-rust/issues/1166)).
+
 ### `NativeView` on the Windows Kotlin/Native renderer
 
 The Windows renderer places a Host's platform view in its window. The view is an `HWND` made against the handle that `NativeViewParent` reports, with `kind` `Win32`. The window puts it in a child window of its own, above the frame and above every view attached before it. The view is cut to its ancestors' clip, the surfaces drawn above it are cut out of it, and it moves with the frame it was laid out in. Its focus is reported, and the pointer leaving the scene for it and coming back reaches the scene as an exit and an enter. The view is never destroyed: it is hidden when it is detached or the window closes. See [#932](https://github.com/DarkPyonix/compose-rust/issues/932).
