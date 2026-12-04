@@ -484,7 +484,7 @@ class ProtocolVectorsTest {
         assertTrue(Mutation.SetProp(25, PropertyKind.OnNativeViewFocus, PropertyValue.Integer(301L)) in mutations)
 
         val bytes = vectorFile("events.bin").readBytes()
-        assertEquals(1811 + 24 + 36 + 171 + 20 + 20, bytes.size, "the two rich text events, the font request and then the back request follow the two platform view events")
+        assertEquals(1811 + 24 + 36 + 171 + 20 + 20 + 20, bytes.size, "the two rich text events, the font request, the back request and then the power mode report follow the two platform view events")
         val out = ByteBuffer.allocate(64)
         val parentLength = Protocol.encodeEvent(
             HostEvent.NativeViewParent(
