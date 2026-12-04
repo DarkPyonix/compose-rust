@@ -150,7 +150,7 @@
           <tr><td><code>SplitPane!(on_change)</code></td><td><code>value</code>, <code>min</code>, <code>max</code>, <code>collapsible</code>, <code>content</code> with exactly two children</td></tr>
           <tr><td><code>FileDropTarget!(on_files_dropped)</code></td><td><code>on_files_entered</code>, <code>content</code></td></tr>
           <tr><td><code>LazyColumn!(..)</code>, <code>LazyRow!(..)</code>, <code>LazyGrid!(..)</code></td><td><code>columns</code> or <code>min_column_width</code> for a grid, <code>state</code> from <code>remember_lazy_list_state()</code> to scroll to an item and read the first item in view, and <code>content = |list| ...</code>. See <a href="lists-and-streaming.html#windowing">Lists &amp; streaming</a>.</td></tr>
-          <tr><td><code>Image!(asset_id)</code>, <code>Icon!(asset_id)</code></td><td><code>color</code></td></tr>
+          <tr><td><code>Image!(asset_id)</code>, <code>Icon!(asset_id = id)</code></td><td><code>color</code></td></tr>
           <tr><td><code>Icon!(role = IconRole::Info)</code></td><td><code>color</code>, <code>modifier</code>. Draws a meaning in the design system's own artwork. It is decorative unless <code>Modifier.label</code> names it.</td></tr>
           <tr><td><code>Canvas!(draw_list)</code></td><td><code>modifier</code></td></tr>
           <tr><td><code>LinearProgressIndicator!(progress)</code></td><td>The extension widget. See <a href="#extensions">Extensions</a>.</td></tr>
