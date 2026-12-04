@@ -1060,6 +1060,7 @@ import dev.darkpyonix.composerust.foundation.LocalOsMenuPresenter
 import dev.darkpyonix.composerust.runtime.ComposeRustContent
 import dev.darkpyonix.composerust.ui.platform.AndroidActivityWindow
 import dev.darkpyonix.composerust.ui.platform.AndroidNativeViewWindow
+import dev.darkpyonix.composerust.ui.platform.AndroidMedia
 import dev.darkpyonix.composerust.ui.platform.AndroidNotifications
 import dev.darkpyonix.composerust.ui.platform.AndroidOsMenuPresenter
 import dev.darkpyonix.composerust.ui.platform.AndroidWindowBackend
@@ -1091,6 +1092,8 @@ class MainActivity : ComponentActivity() {{
         // Where the application's storage lives: its own files directory, which only a
         // Context knows, so the Host hears it from here.
         installStorageLocation(this)
+        // The media players: MediaPlayer and the media session.
+        AndroidMedia.install(this)
         super.onCreate(savedInstanceState)
         ComposeRustRuntime.load("{library}")
         // Before the Host: a press on a notification that started this process is in the
