@@ -10,7 +10,7 @@ import org.thisisthepy.compose.window.PixelRoundRect
 import org.thisisthepy.compose.window.WindowEvent
 
 /**
- * The platform view slot of one GraalVM window (X11 on Linux, AppKit on macOS): the renderer's
+ * The platform view slot of one GraalVM window (X11 on Linux, AppKit on macOS, Win32 on Windows): the renderer's
  * [NativeViewWindow] over the fork's `nativeViews` of that window, the way the Kotlin/Native
  * windows adapt theirs. The fork puts each view into the window above the scene, places, clips
  * and focuses it; a `WebView` node's view is made against [parentHandle] and attached here.

@@ -26,7 +26,7 @@ import org.thisisthepy.compose.window.WebViewHost
 import org.thisisthepy.compose.window.WebViewListener
 import org.thisisthepy.compose.window.WindowEvent
 
-/** The fork's slots of a GraalVM window (X11 or AppKit) as a list of the calls made on them. */
+/** The fork's slots of a GraalVM window (X11, AppKit or Win32) as a list of the calls made on them. */
 private class RecordingSlots(override var parentHandle: Long) : NativeViews {
     val calls = mutableListOf<String>()
     val attached = mutableMapOf<Int, Long>()
@@ -136,7 +136,7 @@ private fun focusEvent(kind: Int, id: Int) = WindowEvent(
 )
 
 /**
- * A `WebView` in a GraalVM image attaches to its window: the GraalVM X11 and AppKit windows hand
+ * A `WebView` in a GraalVM image attaches to its window: the GraalVM X11, AppKit and Win32 windows hand
  * the fork's native view slots to the renderer through [GraalNativeViewWindow], so the webview
  * host is made against the window's real parent, its view is placed, clipped and holed by the
  * fork, and its focus is reported, as on the Kotlin/Native windows.
@@ -151,6 +151,7 @@ class GraalNativeViewWindowTest {
     private val kinds = listOf(
         "X11" to NativeViewWire.PARENT_X11,
         "AppKit" to NativeViewWire.PARENT_APPKIT,
+        "Win32" to NativeViewWire.PARENT_WIN32,
     )
 
     @Test
