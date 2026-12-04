@@ -59,6 +59,8 @@ pub mod tokens;
 pub mod ui;
 #[doc(hidden)]
 pub mod web_event_buffer;
+#[cfg(feature = "webview")]
+pub mod web_view;
 pub mod window;
 pub mod windows;
 mod writer;

@@ -471,6 +471,9 @@ impl Host {
         // and never sent is that Host's business.
         crate::zoom::reset_zoom();
         crate::native_view::reset_native_parents();
+        // A web view's open requests, answers and commands were the old Renderer's.
+        #[cfg(feature = "webview")]
+        crate::web_view::reset();
         // The density is reported again at start as well, before the first frame.
         crate::density::reset_density();
         // The windows' commands and registrations belong to the Host that queued them.
@@ -1300,6 +1303,10 @@ impl Host {
         // Animations an application started from a handler, a component or a worker.
         let batch = self.runtime.batch_mut();
         crate::animation::drain(|mutation| batch.write(mutation));
+        // What web view handles asked of their pages, and the answers to the pages'
+        // requests, workers' answers among them.
+        #[cfg(feature = "webview")]
+        crate::web_view::drain(self.runtime.batch_mut());
     }
 
     /// Writes the notification commands waiting in the Host into this batch.

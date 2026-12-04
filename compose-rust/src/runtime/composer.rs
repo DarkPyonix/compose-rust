@@ -195,6 +195,10 @@ pub(crate) enum EventCallback {
     Window(Rc<RefCell<dyn FnMut(crate::windows::WindowEvent)>>),
     /// Where a scroll container is, for the `ScrollState` bound to it.
     Scroll(Rc<RefCell<dyn FnMut(ScrollReport)>>),
+    /// One of a web view's reports. The handler says whether it consumed it, which only a
+    /// navigation about to start reads.
+    #[cfg(feature = "webview")]
+    Web(Rc<RefCell<dyn FnMut(crate::web_view::WebEvent) -> bool>>),
 }
 
 /// Where a scroll container is, as the Renderer reports it: physical pixels on both axes.

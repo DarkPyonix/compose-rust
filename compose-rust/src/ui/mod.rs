@@ -85,6 +85,8 @@ pub use text_handle::{TextFieldHandle, use_text_field_handle};
 // Each name is a function and a call macro. The macro is hidden where it is defined, and
 // rustdoc leaves out a re-export of a hidden item unless the re-export is inlined, so
 // without this `ui` would list the functions and none of the macros.
+#[cfg(feature = "webview")]
+pub use crate::web_view::{WebViewHandle, use_web_view_handle};
 #[doc(inline)]
 pub use functions::{
     Badge, Box, Button, Canvas, Card, Checkbox, Chip, Column, DatePicker, Dialog, Divider,
@@ -95,6 +97,9 @@ pub use functions::{
     Spacer, SplitPane, Submenu, Surface, Switch, Tabs, Text, TextField, TimePicker, Tooltip,
     TopAppBar, Window,
 };
+#[cfg(feature = "webview")]
+#[doc(inline)]
+pub use functions::{WebSource, WebView, WebViewConfig};
 pub use lazy::LazyListScope;
 pub use lazy_state::{LazyListState, remember_lazy_list_state};
 pub use widgets::{ScrollState, remember_scroll_state};

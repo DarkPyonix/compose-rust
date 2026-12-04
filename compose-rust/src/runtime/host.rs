@@ -155,7 +155,7 @@ impl Recomposer {
         // handler's node is in.
         let window = with_composer(|composer| composer.writer.window_of(node)).unwrap_or(0);
         let _window = crate::windows::DispatchWindow::enter(window);
-        deliver(&callback, &event.payload)
+        deliver(&callback, node, &event.payload)
     }
 
     /// Runs code the application handed to the Host, a message's action for one, with
@@ -362,7 +362,15 @@ pub fn application(content: fn()) {
 }
 
 /// Calls a handler with an event's payload, converted to what the handler takes.
-fn deliver(callback: &EventCallback, payload: &EventPayload<'_>) -> Result<i64, ProtocolError> {
+fn deliver(
+    callback: &EventCallback,
+    node: u32,
+    payload: &EventPayload<'_>,
+) -> Result<i64, ProtocolError> {
+    // Only a web view's reports need the node: a request and its answer are numbered per
+    // node.
+    #[cfg(not(feature = "webview"))]
+    let _ = node;
     match (callback, payload) {
         (
             EventCallback::Unit(handler),
@@ -509,6 +517,16 @@ fn deliver(callback: &EventCallback, payload: &EventPayload<'_>) -> Result<i64, 
             let event = crate::BackRequested::new(*source);
             (*handler.borrow_mut())(event.clone());
             return Ok(i64::from(event.consumed()));
+        }
+        // A web view's report, turned into what its handler takes. Only a navigation
+        // about to start reads the answer: a consumed one does not happen.
+        #[cfg(feature = "webview")]
+        (EventCallback::Web(handler), payload) => {
+            let Some(event) = crate::web_view::WebEvent::from_payload(node, payload) else {
+                return Err(ProtocolError::InvalidValueKind(0));
+            };
+            let consumed = (*handler.borrow_mut())(event);
+            return Ok(i64::from(consumed));
         }
         (EventCallback::Window(handler), payload) => {
             let Some(event) = crate::windows::WindowEvent::from_payload(payload) else {

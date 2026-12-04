@@ -55,6 +55,12 @@ native-renderer = []
 # resources fail the link: `default-features = false, features = ["native-renderer"]`.
 # Does nothing on other platforms.
 windows-manifest = []
+# The `WebView` widget: a web page in the window, in the platform's own web view (WKWebView,
+# WebView2, WebKitGTK, Android's WebView, an `<iframe>` on the web). Off by default, so an
+# application that shows no web content builds and links no web view code, and the build
+# script picks the renderer built without the web view modules. The wire numbers are the
+# same either way; only the Rust API and the renderer this crate links change.
+webview = []
 
 # Nothing from Dioxus, on purpose. This crate is the boundary, the protocol and the records,
 # and its dependency graph has no Dioxus crate in it. The Dioxus authoring layer lives in

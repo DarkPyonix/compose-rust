@@ -316,6 +316,64 @@ impl Batch {
         self.write(Mutation::FocusNativeView { node_id, focus });
     }
 
+    /// Writes one request to the page of the `WebView` node `node_id`: reload, stop, go
+    /// back or forward, or zoom to `value` (read only by `WebViewOp::SetZoom`).
+    #[cfg(feature = "webview")]
+    pub fn web_view_action(&mut self, node_id: u32, op: crate::schema::WebViewOp, value: f32) {
+        self.write(Mutation::WebViewAction { node_id, op, value });
+    }
+
+    /// Writes one JSON text for the page's bridge of the `WebView` node `node_id`. A text
+    /// too long for one record fails the batch with `LengthOverflow`; check it first with
+    /// [`crate::protocol::web_text_command_len`].
+    #[cfg(feature = "webview")]
+    pub fn web_post_message(&mut self, node_id: u32, json: &str) {
+        self.write(Mutation::WebPostMessage { node_id, json });
+    }
+
+    /// Writes one script to run in the page of the `WebView` node `node_id`, answered once
+    /// by a `WebScriptResult` carrying `request_id`.
+    #[cfg(feature = "webview")]
+    pub fn web_evaluate_javascript(&mut self, node_id: u32, request_id: u32, script: &str) {
+        self.write(Mutation::WebEvaluateJavascript {
+            node_id,
+            request_id,
+            script,
+        });
+    }
+
+    /// Writes the answer to the page's request `request_id`. `headers` is
+    /// `name\0value\0` pairs. A body longer than fits in one record has to be registered
+    /// as an asset and named instead; [`crate::web_view`] does that for an application.
+    #[cfg(feature = "webview")]
+    pub fn web_answer_resource(
+        &mut self,
+        node_id: u32,
+        request_id: u32,
+        status: u16,
+        mime: &str,
+        headers: &str,
+        body: crate::protocol::WebResourceBody<'_>,
+    ) {
+        self.write(Mutation::WebAnswerResource {
+            node_id,
+            request_id,
+            status,
+            mime,
+            headers,
+            body,
+        });
+    }
+
+    /// Writes that the page's request `request_id` ends as a network error.
+    #[cfg(feature = "webview")]
+    pub fn web_fail_resource(&mut self, node_id: u32, request_id: u32) {
+        self.write(Mutation::WebFailResource {
+            node_id,
+            request_id,
+        });
+    }
+
     /// Writes one file dialog request. Like a notification it names no node: the dialog is
     /// not in the tree, and `window` only says which window it is modal for.
     pub(crate) fn file_dialog(&mut self, request: &crate::file_dialog::Request) {
