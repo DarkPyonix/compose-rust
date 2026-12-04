@@ -64,6 +64,12 @@ mkdir -p "$obj" "$lib"
 
 cc -c -O2 -fPIC -o "$obj/renderer_entry.o" "$NATIVE_DIR/c/renderer_entry.c"
 cc -c -O2 -fPIC -o "$obj/x11_window.o" "$x11_source"
+# The native view slots' X requests, which the window's Kotlin binds with @CFunction. The fork
+# keeps them in linux-shared so the Kotlin/Native window links the same file; its SHAPE calls
+# are libXext's, which the link below already names.
+native_views_source="$fork_window/linux-shared/c/x11_native_views.c"
+[[ -f "$native_views_source" ]] || die "missing $native_views_source"
+cc -c -O2 -fPIC -o "$obj/x11_native_views.o" "$native_views_source"
 cc -c -O2 -fPIC -o "$obj/linux_host_references.o" "$NATIVE_DIR/c/linux_host_references.c"
 
 # Why the C shim is not handed to native-image here, the way build-native.sh does on macOS.
@@ -120,6 +126,7 @@ image_name="${LIBRARY_NAME}_image"
     -H:+PrintAnalysisCallTree \
     -H:PrintAnalysisCallTreeType=TXT \
     "-H:NativeLinkerOption=$obj/x11_window.o" \
+    "-H:NativeLinkerOption=$obj/x11_native_views.o" \
     '-H:NativeLinkerOption=-lX11' \
     '-H:NativeLinkerOption=-lGL' \
     '-H:NativeLinkerOption=-lXext' \

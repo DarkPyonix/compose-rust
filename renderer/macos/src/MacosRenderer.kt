@@ -237,7 +237,7 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     WindowStartReport.sceneCreated(opened.width, opened.height, opened.scale)
     window.onFrameDrawn = { width, height ->
         WindowStartReport.frameDrawn(width, height)
-        window.host?.describeForReaders(drew = true)
+        window.host?.describeForReaders()
     }
     startSingleWindowTurns(window)
     // The made-up input of a parity run, when `DXC_SYNTH` asks for it.
@@ -297,7 +297,7 @@ internal fun startSingleWindowTurns(window: MacosWindow): NSTimer {
     val previousOnFrameDrawn = window.onFrameDrawn
     window.onFrameDrawn = { width, height ->
         previousOnFrameDrawn?.invoke(width, height)
-        window.host?.describeForReaders(drew = true)
+        window.host?.describeForReaders()
     }
     var turning = false
     val timer = NSTimer.timerWithTimeInterval(interval = SINGLE_WINDOW_TURN_SECONDS, repeats = true) { _: NSTimer? ->
