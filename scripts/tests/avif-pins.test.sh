@@ -30,6 +30,20 @@ has "a checksum mismatch stops the build" 'does not have the pinned sha256' "$bu
 lacks "no source is cloned, which would follow a moved tag" 'git clone' "$build"
 has "CI fetches and checks the sources up front" 'build-avif\.sh" --fetch-only' "$install"
 
+# The build tools are pinned the same way, for every OS CI runs on.
+has "meson is pinned to a release" '^MESON_VERSION="[0-9]+\.[0-9]+\.[0-9]+"$' "$install"
+has "ninja is pinned to a release tag" '^NINJA_VERSION="v[0-9]+\.[0-9]+\.[0-9]+"$' "$install"
+has "cmake is pinned to a release" '^CMAKE_VERSION="[0-9]+\.[0-9]+\.[0-9]+"$' "$install"
+has "nasm is pinned to a release" '^NASM_VERSION="[0-9]+\.[0-9]+\.[0-9]+"$' "$install"
+for pin in MESON NINJA_LINUX_X64 NINJA_LINUX_ARM64 NINJA_MACOS NINJA_WINDOWS_X64 \
+    CMAKE_LINUX_X64 CMAKE_LINUX_ARM64 CMAKE_MACOS CMAKE_WINDOWS_X64 \
+    NASM_SOURCE NASM_MACOS NASM_WINDOWS_X64; do
+    has "$pin has a sha256" "^${pin}_SHA256=\"[0-9a-f]{64}\"$" "$install"
+done
+lacks "no tool comes from a package manager" '(apt-get|brew|choco|uv tool) install' "$install"
+has "a tool with the wrong sha256 is refused" 'does not have the pinned sha256' "$install"
+has "build-avif.sh puts the pinned tools first on PATH" 'tools/bin:\$PATH' "$build"
+
 # The check itself: run fetch_pinned against a local file with the wrong checksum.
 work="$repo/.scratch/avif-pins-test"
 rm -rf "$work"; mkdir -p "$work/src/pkg"

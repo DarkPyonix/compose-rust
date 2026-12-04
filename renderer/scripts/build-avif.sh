@@ -38,6 +38,14 @@ RENDERER_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 REPO_DIR="$(cd "$RENDERER_DIR/.." && pwd)"
 WORK_DIR="$REPO_DIR/.scratch/avif"
 
+# The pinned meson, ninja, cmake and nasm that .github/scripts/install-avif-tools.sh fetched,
+# ahead of whatever the machine has, so a local build uses the same tools CI does.
+if [[ -d "$WORK_DIR/tools/bin" ]]; then
+    PATH="$WORK_DIR/tools/bin:$PATH"
+    [[ -f "$WORK_DIR/tools/cmake-bin-path" ]] && PATH="$(cat "$WORK_DIR/tools/cmake-bin-path"):$PATH"
+    export PATH
+fi
+
 die() {
     echo "error: $1" >&2
     shift
