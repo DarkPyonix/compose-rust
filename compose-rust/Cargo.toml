@@ -59,10 +59,13 @@ windows-manifest = []
 # WebView2, WebKitGTK, Android's WebView, an `<iframe>` on the web). Off by default, so an
 # application that shows no web content builds and links no web view code, and the build
 # script picks the renderer built without the web view modules. The wire numbers are the
-# same either way; only the Rust API and the renderer this crate links change. In a browser
-# build it also brings in `ui::web`, which registers the Host's own DOM elements for a
-# `NativeView`, and the `web-sys` bindings that takes.
-webview = ["dep:web-sys", "dep:js-sys", "dep:wasm-bindgen"]
+# same either way; only the Rust API and the renderer this crate links change. It turns on
+# `web-dom`, because the page's `<iframe>` sits in the same web slot.
+webview = ["web-dom"]
+# `ui::web`, which registers the Host's own DOM elements with the browser's native view slot
+# so a `NativeView` can place them, and the `web-sys` bindings that takes. Only a browser
+# build links anything for it; on other targets it adds nothing.
+web-dom = ["dep:web-sys", "dep:js-sys", "dep:wasm-bindgen"]
 
 # Nothing from Dioxus, on purpose. This crate is the boundary, the protocol and the records,
 # and its dependency graph has no Dioxus crate in it. The Dioxus authoring layer lives in
@@ -79,7 +82,7 @@ compose-rust-macros = { path = "macros", version = "0.0.12" }
 jni = "0.21"
 
 # The DOM bindings `ui::web` registers elements with. Only a browser build with the
-# `webview` feature links them.
+# `web-dom` feature links them.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = { version = "0.3", optional = true }
 wasm-bindgen = { version = "0.2", optional = true }

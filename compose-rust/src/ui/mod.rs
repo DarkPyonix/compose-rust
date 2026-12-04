@@ -41,7 +41,7 @@ mod lazy;
 pub(crate) mod lazy_state;
 pub(crate) mod rich;
 pub(crate) mod text_handle;
-#[cfg(all(feature = "webview", target_arch = "wasm32"))]
+#[cfg(all(feature = "web-dom", target_arch = "wasm32"))]
 pub mod web;
 pub(crate) mod widgets;
 

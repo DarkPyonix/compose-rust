@@ -21,14 +21,18 @@ fn fr81_web_slot_api_has_the_specified_signatures() {
 }
 
 #[test]
-fn fr81_web_slot_api_exists_only_in_a_browser_build_with_webview() {
+fn fr81_web_slot_api_exists_only_in_a_browser_build_with_web_dom() {
     assert!(
-        UI.contains("#[cfg(all(feature = \"webview\", target_arch = \"wasm32\"))]\npub mod web;"),
-        "ui::web is compiled only for wasm32 with the webview feature"
+        UI.contains("#[cfg(all(feature = \"web-dom\", target_arch = \"wasm32\"))]\npub mod web;"),
+        "ui::web is compiled only for wasm32 with the web-dom feature"
     );
     assert!(
-        MANIFEST.contains("webview = [\"dep:web-sys\", \"dep:js-sys\", \"dep:wasm-bindgen\"]"),
-        "the webview feature is what brings the DOM bindings in"
+        MANIFEST.contains("web-dom = [\"dep:web-sys\", \"dep:js-sys\", \"dep:wasm-bindgen\"]"),
+        "the web-dom feature is what brings the DOM bindings in"
+    );
+    assert!(
+        MANIFEST.contains("webview = [\"web-dom\"]"),
+        "webview turns web-dom on"
     );
     let wasm_only = MANIFEST
         .split("[target.'cfg(target_arch = \"wasm32\")'.dependencies]")

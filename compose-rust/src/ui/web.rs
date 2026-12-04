@@ -16,7 +16,8 @@
 //! element out of the overlay and leaves it in the registry, because the Host owns it. Call
 //! [`unregister_element`] once the view is detached and the element is no longer wanted.
 //!
-//! Exists only when compiling for `wasm32` with the `webview` feature, because
+//! Exists only when compiling for `wasm32` with the `web-dom` feature (which `webview`
+//! turns on), because
 //! [`HtmlElement`] comes from `web-sys` and only the browser has a DOM to register in.
 
 use std::cell::Cell;
