@@ -23,7 +23,7 @@ dependencies:
   - androidx.activity:activity-compose:1.13.0
   # The same coordinates as the `#webview:` line of renderer/android/module.yaml; they move
   # together with the fork pin.
-  - org.thisisthepy.compose.window:android-webview:1.13.0-rc01-ext.1-dev
+  - org.thisisthepy.compose.window:android-webview:1.13.0-rc01-ext.2
 
 settings:
   compose: enabled

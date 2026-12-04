@@ -1987,7 +1987,7 @@ pub fn webview_mismatch_message(lib_dir: &Path, wanted: bool) -> Option<String> 
 /// What an Android application with the `webview` feature adds to its Gradle build: the
 /// toolkit's Android webview host, which brings the window types and androidx.webkit with it.
 pub const ANDROID_WEBVIEW_DEPENDENCIES: [&str; 1] =
-    ["org.thisisthepy.compose.window:android-webview:1.13.0-rc01-ext.1-dev"];
+    ["org.thisisthepy.compose.window:android-webview:1.13.0-rc01-ext.2"];
 
 /// The module text with an `implementation` line for each of `coordinates` it lacks, in its
 /// last `dependencies {` block, or `None` when it has them all or has no such block.

@@ -19,11 +19,6 @@ version="$(sed -n 's/^SKIKO_AWT_AS="\([^"]*\)"$/\1/p' "$script")"
 [[ $# -eq 1 ]] || { echo "usage: publish-skiko-awt.sh <work-dir>" >&2; exit 1; }
 
 fork="$("$repo/scripts/fetch-fork-skiko.sh")"
-# A -dev SKIKO_AWT_AS is a pin past the fork's release: the script names the release, and is
-# made to say -dev first.
-# shellcheck source=../renderer/scripts/fork-dev-version.sh
-source "$repo/renderer/scripts/fork-dev-version.sh"
-fork_dev_version_apply "$fork/extended/skiko" "$version"
 published="$(sed -n 's/^PUBLISHED_AS="\([^"]*\)"$/\1/p' "$fork/extended/skiko/build-skiko-awt.sh")"
 [[ "$published" == "$version" ]] || {
     echo "error: the fork's build-skiko-awt.sh publishes skiko-awt as '$published', and the renderer asks for $version" >&2

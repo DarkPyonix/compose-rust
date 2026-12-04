@@ -31,7 +31,7 @@ dependencies:
   # The webview host for `WebView` nodes, which only an application with the Cargo feature
   # `webview` gets: its build script adds it to the application's Gradle build, and puts the
   # files of webview/ into the sources (scripts/webview-variant.sh does the same here).
-  #webview: - org.thisisthepy.compose.window:android-webview:1.13.0-rc01-ext.1-dev
+  #webview: - org.thisisthepy.compose.window:android-webview:1.13.0-rc01-ext.2
 
 settings:
   compose: enabled

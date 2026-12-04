@@ -2,9 +2,9 @@
 
 ## Unreleased
 
-### Compose fork moved to 1.13.0-rc01-ext.1-dev
+### Compose fork moved to 1.13.0-rc01-ext.2
 
-The renderer now builds with the Compose fork at `53696b6`, past its `v1.13.0-rc01-ext.1` tag (`93fac31`). The fork's upstream base is Compose Multiplatform `1.13.0-rc01` (skiko `0.156.1`). The Linux and Windows renderers name upstream's new `ui-skiko` and `material3-ripple` modules. Because the pinned commit is past the tag, the renderer builds and asks for Compose, skiko-awt and the window modules as `1.13.0-rc01-ext.1-dev`, so a local build never stands in for the released `1.13.0-rc01-ext.1`. WebKit is no longer linked into a macOS or iOS application: the toolkit opens it when the first `WebView` is made, so a window with no web content never loads it. On Linux the window loop waits on WebKitGTK's own descriptors, so a web view's work runs as soon as it is ready instead of at the next frame.
+The renderer now builds with the Compose fork's `1.13.0-rc01-ext.2` release. The fork's upstream base is Compose Multiplatform `1.13.0-rc01` (skiko `0.156.1`). The Linux and Windows renderers name upstream's new `ui-skiko` and `material3-ripple` modules. WebKit is no longer linked into a macOS or iOS application: the toolkit opens it when the first `WebView` is made, so a window with no web content never loads it. On Linux the window loop waits on WebKitGTK's own descriptors, so a web view's work runs as soon as it is ready instead of at the next frame.
 
 ### `NativeView` on the Windows Kotlin/Native renderer
 

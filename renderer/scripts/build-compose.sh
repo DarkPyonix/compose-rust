@@ -10,7 +10,7 @@
 # edits by hand, and runs the fork's own extended/compose/publish-local.sh, which publishes
 # every module the renderer draws with to the local Maven repository.
 #
-# The fork publishes under its own group and version, org.thisisthepy.compose.*:1.13.0-rc01-ext.1-dev
+# The fork publishes under its own group and version, org.thisisthepy.compose.*:1.13.0-rc01-ext.2
 # (its extended/COORDINATES.md), and the renderer modules ask for exactly those. Nothing
 # JetBrains publishes sits at those coordinates, so a resolver that already holds JetBrains'
 # Compose (Amper's cache does) cannot take JetBrains' jars in their place, and nothing here
@@ -77,9 +77,8 @@ set -euo pipefail
 # pumping GLib's default main context (fork #381) and waiting on descriptors a caller adds
 # (`pump(timeoutMillis, extraDescriptors)`, fork #383, both the Kotlin/Native and GraalVM paths),
 # which the Linux webview host's WebKitGTK needs to be woken by its own sockets.
-# Its gradle.properties still says 1.13.0-rc01-ext.1, the tag's version, so what it builds is
-# published as 1.13.0-rc01-ext.1-dev (COMPOSE_AS below): never under the released version, which
-# a local repository shared by every checkout may already hold with the tag's content.
+# The fork releases all of it as 1.13.0-rc01-ext.2, the version every line publishes as
+# (COMPOSE_AS below).
 FORK="https://github.com/thisisthepy/compose-multiplatform-core-extended.git"
 REVISION="53696b60648f9e7318b6e557bfec9021816a1427"
 # The window modules and skiko's builds are not Compose sources: the renderer builds them from
@@ -162,7 +161,7 @@ REVISION="53696b60648f9e7318b6e557bfec9021816a1427"
 # (fork #262, #268), the GDI route as the Windows default with a composition wait per drag step
 # (fork #259, #277) and the GraalVM vertical resize sync (fork #273).
 # It is the Compose pin's commit again, 53696b6, with the webview hosts and the GLib pump above.
-# The window modules publish on the same line, 1.13.0-rc01-ext.1-dev (publish-window.sh).
+# The window modules publish on the same line, 1.13.0-rc01-ext.2 (publish-window.sh).
 WINDOW_REVISION="53696b60648f9e7318b6e557bfec9021816a1427"
 # The commit the Windows build takes. It was its own pin while the Windows Compose lived on a
 # branch apart from the Compose pin; the fork's `extended` now holds mingwX64 for every Compose UI
@@ -176,17 +175,13 @@ MINGW_REVISION="53696b60648f9e7318b6e557bfec9021816a1427"
 # of the form <upstream version>-ext.<N>. The renderer modules ask for these by name, and
 # scripts/tests/fork-versions.test.sh checks that they do; this script checks the pinned
 # commit's gradle.properties says the same before it builds anything.
-# A version ending in -dev is a pin past the fork's release of that number: gradle.properties
-# still names the release, and the build publishes it with the suffix (the fork's
-# -Pextended.publication.dev=true, and fork-dev-version.sh for the window modules and skiko-awt),
-# so it never replaces the released artifacts in a local repository every checkout shares.
-COMPOSE_AS="1.13.0-rc01-ext.1-dev"
-MATERIAL3_AS="1.13.0-rc01-ext.1-dev"
+COMPOSE_AS="1.13.0-rc01-ext.2"
+MATERIAL3_AS="1.13.0-rc01-ext.2"
 # The fork's patched skiko-awt, published by its extended/skiko/build-skiko-awt.sh (through
 # scripts/publish-skiko-awt.sh). It goes out as org.thisisthepy.compose.skiko:skiko-awt on the
 # fork's version line. Since 1.11.1-ext.4 its module metadata declares its own capability only
 # (fork #167); ext.3's also declared JetBrains' skiko-awt, which publish-skiko-awt.sh drops.
-SKIKO_AWT_AS="1.13.0-rc01-ext.1-dev"
+SKIKO_AWT_AS="1.13.0-rc01-ext.2"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RENDERER_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -296,9 +291,7 @@ check="$WORK/extended/compose/check-local.py"
 
 # The versions the pin publishes as are the ones the renderer modules name. Read before the
 # build, so a pin that moved the versions fails in seconds rather than after an hour of Gradle.
-# shellcheck source=fork-dev-version.sh
-source "$SCRIPT_DIR/fork-dev-version.sh"
-for line in "COMPOSE=$(fork_release_version "$COMPOSE_AS")" "COMPOSE_MATERIAL3=$(fork_release_version "$MATERIAL3_AS")"; do
+for line in "COMPOSE=$COMPOSE_AS" "COMPOSE_MATERIAL3=$MATERIAL3_AS"; do
     grep -qx "jetbrains.publication.version.$line" "$WORK/gradle.properties" ||
         die "the fork at $REVISION does not publish jetbrains.publication.version.$line" \
             "Its gradle.properties holds: $(grep '^jetbrains.publication.version.COMPOSE' "$WORK/gradle.properties" | paste -sd' ' -)" \
@@ -306,9 +299,7 @@ for line in "COMPOSE=$(fork_release_version "$COMPOSE_AS")" "COMPOSE_MATERIAL3=$
 done
 
 echo "==> publishing the fork's Compose for ${publish_targets[*]} as $COMPOSE_AS"
-compose_args=()
-fork_is_dev_version "$COMPOSE_AS" && compose_args=(-- -Pextended.publication.dev=true)
-"$RETRY" "$publish" "${publish_targets[@]}" ${compose_args[@]+"${compose_args[@]}"}
+"$RETRY" "$publish" "${publish_targets[@]}"
 
 # Every sibling a published module names is there, nothing names JetBrains' copy of a module the
 # fork publishes, and nothing at JetBrains' coordinates carries a fork version.

@@ -35,8 +35,6 @@ window="$fork/extended/window"
 mkdir -p "$tree/renderer/scripts" "$tree/scripts" "$window/common" "$window/graalvm/graalvm-macos" \
     "$window/graalvm/graalvm-linux" "$window/graalvm/graalvm-windows" "$window/native/macos" "$window/scene"
 cp "$repo/renderer/scripts/publish-window.sh" "$tree/renderer/scripts/"
-# The version line the modules publish on, and the -dev rewrite it may ask for.
-cp "$repo/renderer/scripts/build-compose.sh" "$repo/renderer/scripts/fork-dev-version.sh" "$tree/renderer/scripts/"
 printf '#!/usr/bin/env bash\necho "%s"\n' "$fork" > "$tree/scripts/fetch-fork-window.sh"
 chmod +x "$tree/scripts/fetch-fork-window.sh"
 printf 'modules:\n  - common\n' > "$window/project.yaml"
