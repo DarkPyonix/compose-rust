@@ -10,6 +10,10 @@ Every `ui` container, `LazyColumn`, `LazyRow` and `LazyGrid` take `on_nested_scr
 
 `Animated` takes `initial(value)`: `animate_float_as_state(1.0, spec).initial(0.0)` fades a node in the moment it is created. The batch that creates the node carries the target as its value and one animation from the initial value, which the Renderer starts on the first frame that draws the node and holds at the initial value through any delay. Composing the node again sends nothing, and a new target is the same transition as before. It works with `animated_alpha`, `animated_background` and `animated_offset`. Without `initial`, nothing changes: the first value is still where the node starts.
 
+### Compose fork moved to 1.13.0-rc01-ext.1
+
+The renderer now builds with the Compose fork at `93fac31`, the merge of its move to the new upstream base. The fork's upstream base is Compose Multiplatform `1.13.0-rc01` (skiko `0.156.1`), so Compose, skiko-awt and the window modules all publish as `1.13.0-rc01-ext.1`. The Linux and Windows renderers name upstream's new `ui-skiko` and `material3-ripple` modules.
+
 ### `NativeView` on the Windows Kotlin/Native renderer
 
 The Windows renderer places a Host's platform view in its window. The view is an `HWND` made against the handle that `NativeViewParent` reports, with `kind` `Win32`. The window puts it in a child window of its own, above the frame and above every view attached before it. The view is cut to its ancestors' clip, the surfaces drawn above it are cut out of it, and it moves with the frame it was laid out in. Its focus is reported, and the pointer leaving the scene for it and coming back reaches the scene as an exit and an enter. The view is never destroyed: it is hidden when it is detached or the window closes. See [#932](https://github.com/DarkPyonix/compose-rust/issues/932).

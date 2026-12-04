@@ -787,8 +787,15 @@ internal class PointerRouter(val alive: (Int) -> Boolean) {
                 PointerEventType.Enter -> hover(entry, own, event, inside = true)
                 PointerEventType.Exit -> hover(entry, own, event, inside = false)
                 else -> {
+                    // Compose delivers the move that carried the pointer in after the Enter it
+                    // made of it, at the same place. A move that tells the node nothing it was
+                    // not just told is not a move.
+                    val repeat = event.type == PointerEventType.Move &&
+                        own.position.x == entry.lastX &&
+                        own.position.y == entry.lastY &&
+                        buttonsOf(event, own) == entry.lastButtons
                     entry.remember(own, event)
-                    if (index <= start && entry.wants(PointerKind.Move)) {
+                    if (!repeat && index <= start && entry.wants(PointerKind.Move)) {
                         entry.movePending = true
                         enqueue(entry)
                     }

@@ -340,6 +340,37 @@ private class DrawnState(
         callbacks.onOutput()
     }
 
+    override fun select(start: Int, end: Int) {
+        // What is still being composed is kept first, so the offsets name the line as it is.
+        finishComposing()
+        val caret = model.selection.caret
+        val length = model.document.line(caret.line).length
+        model.selection = CodeSelection(
+            CodePosition(caret.line, start.coerceIn(0, length)),
+            CodePosition(caret.line, end.coerceIn(0, length)),
+        )
+        moved()
+        followCaretMove()
+    }
+
+    override fun composeRegion(start: Int, end: Int) {
+        finishComposing()
+        val caret = model.selection.caret
+        val line = model.document.line(caret.line)
+        val from = min(start, end).coerceIn(0, line.length)
+        val to = max(start, end).coerceIn(0, line.length)
+        if (from == to) return
+        // The text leaves the document and comes back as the composition at the same place,
+        // so the line reads the same and the input method can go on composing it.
+        val text = line.substring(from, to)
+        val at = CodePosition(caret.line, from)
+        model.edit(at, CodePosition(caret.line, to), "")
+        model.selection = CodeSelection.at(at)
+        composing = text
+        moved()
+        composingChanged()
+    }
+
     override fun layout(): TextLayoutResult? = view(model.selection.caret.line).layout
 
     override fun caretRectInRoot(): Rect {
