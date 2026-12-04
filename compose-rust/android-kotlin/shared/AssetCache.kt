@@ -89,9 +89,8 @@ sealed interface Asset {
     data class Symbol(val role: IconRole) : Asset
 
     /**
-     * Bytes the application has, kept as they came: a short sound or a clip a media player
-     * opens. Nothing reads them at registration, because what they are is the player's
-     * question.
+     * Bytes kept as they came, for a record whose content was too large to carry itself: a
+     * web page's message, script or resource body. Read where the record is applied.
      */
     class Bytes(val bytes: ByteArray) : Asset
 }
@@ -297,7 +296,7 @@ class AssetCache {
         // else. There is no artwork on the wire and no icon name to look up at run time.
         AssetKind.VectorIcon -> iconRole(bytes)?.let(Asset::Symbol)
 
-        // Kept as they are, for a media player to open.
+        // Nothing to read: the record that names it takes the bytes as they are.
         AssetKind.Bytes -> Asset.Bytes(bytes)
     }
 

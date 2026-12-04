@@ -1132,8 +1132,9 @@ define_wire_enum!(ASSET_KIND_SCHEMA, AssetKind {
     // are the brush's own fixed layout rather than a file: nothing on any platform stores
     // a list of stops as a document, and a format would be a parser to write and keep.
     Brush = 6,
-    // Bytes the application has, taken as they are with no format asked of them: a short
-    // sound or a clip shipped with the application, which a media player opens.
+    // Bytes the Renderer hands on unread: the body of an answer to a web page's request
+    // that is too long to ride in its record. Registered, named by the answer and released
+    // in the same batch, so the Renderer takes its copy while it applies the answer.
     Bytes = 7,
 });
 
