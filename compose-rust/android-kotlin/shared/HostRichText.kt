@@ -163,10 +163,7 @@ internal fun HostRichText(
             )
         },
     )
-    val wordFloor = if (input.softWrap && (input.wordBreak == null || input.wordBreak == WordBreak.Normal) && input.overflowWrap != OverflowWrap.Anywhere) {
-        val words = resolveText(input, theme, assets, density, fontResolver, intrinsicWordBreak = WordBreak.KeepAll)
-        kotlin.math.ceil(MultiParagraphIntrinsics(words.text, words.style, words.placeholders, density, fontResolver).minIntrinsicWidth).toInt()
-    } else 0
+    val wordFloor = longestWordWidth(input, theme, assets, density, fontResolver)
     // A text that may break a token too long for its line anywhere is as narrow as its
     // widest letter, whatever its tokens are, so a parent that sizes it by the narrowest
     // width it can take gives it a width it then wraps in. Asked at its own breaks, a
@@ -220,7 +217,7 @@ internal fun HostRichText(
         val named = if (spoken === resolved.text) modifier else modifier.semantics { this.text = spoken }
         BasicText(
             text = text,
-            modifier = named.then(if (minContent != null) MinContentWidth(minContent) else WordFloor(wordFloor, keepWords = !oneLine && resolved.softWrap && resolved.maxLines == Int.MAX_VALUE && input.wordBreak != WordBreak.Normal)),
+            modifier = named.then(if (minContent != null) MinContentWidth(minContent) else WordFloor(wordFloor, keepWords = !oneLine && keepsWords(input, resolved))),
             style = resolved.style,
             overflow = if (cutShort) TextOverflow.Ellipsis else resolved.overflow,
             softWrap = if (oneLine) false else resolved.softWrap,
@@ -230,6 +227,28 @@ internal fun HostRichText(
         )
     }
 }
+
+/**
+ * The width of the longest keep-all word in a text that wraps at CSS `normal` breaks, in
+ * pixels, or 0 where the text has no such floor of its own.
+ */
+internal fun longestWordWidth(
+    input: TextInput,
+    theme: ResolvedTheme,
+    assets: AssetCache,
+    density: androidx.compose.ui.unit.Density,
+    fontResolver: androidx.compose.ui.text.font.FontFamily.Resolver,
+): Int = if (input.softWrap && (input.wordBreak == null || input.wordBreak == WordBreak.Normal) && input.overflowWrap != OverflowWrap.Anywhere) {
+    val words = resolveText(input, theme, assets, density, fontResolver, intrinsicWordBreak = WordBreak.KeepAll)
+    kotlin.math.ceil(MultiParagraphIntrinsics(words.text, words.style, words.placeholders, density, fontResolver).minIntrinsicWidth).toInt()
+} else 0
+
+/**
+ * Whether a text is laid out no narrower than its longest word, even where its parent leaves
+ * less room. The drawn text and the measure call both ask this, so they lay it out alike.
+ */
+internal fun keepsWords(input: TextInput, resolved: ResolvedText): Boolean =
+    resolved.minContentText == null && resolved.softWrap && resolved.maxLines == Int.MAX_VALUE && input.wordBreak != WordBreak.Normal
 
 /**
  * Keeps a wrapping text from breaking inside its longest word. Its narrowest width is [width]

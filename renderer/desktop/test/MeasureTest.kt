@@ -91,10 +91,21 @@ internal fun ComposeUiTest.drawnLayout(nodeId: Int): TextLayoutResult {
     return assertNotNull(find(node), "node $nodeId has no text layout to compare with")
 }
 
-/** The measured answer is the drawn layout, field by field and bit for bit. */
-internal fun assertSameAsDrawn(measured: MeasuredResult, drawn: TextLayoutResult, density: Float, case: String) {
+/** The width, in pixels, the Text node [nodeId] takes in its parent. */
+@OptIn(ExperimentalTestApi::class)
+internal fun ComposeUiTest.shownWidth(nodeId: Int): Int =
+    onNodeWithTag(nodeTestTag(nodeId), useUnmergedTree = true).fetchSemanticsNode().size.width
+
+/**
+ * The measured answer is the drawn layout, field by field and bit for bit.
+ *
+ * [shown] is the width the node takes, where the test has it. A word longer than the
+ * parent's bound is laid out whole and clipped at that bound, so the node is narrower than
+ * its paragraph, and the node's width is the one a parent lays out with.
+ */
+internal fun assertSameAsDrawn(measured: MeasuredResult, drawn: TextLayoutResult, density: Float, case: String, shown: Int? = null) {
     assertEquals(MeasureRecords.STATUS_OK, measured.status, "$case: status")
-    assertEquals(drawn.size.width / density, measured.width, "$case: width")
+    assertEquals((shown ?: drawn.size.width) / density, measured.width, "$case: width")
     assertEquals(drawn.size.height / density, measured.height, "$case: height")
     assertEquals(drawn.firstBaseline / density, measured.firstBaseline, "$case: first baseline")
     assertEquals(drawn.lineCount, measured.lineCount, "$case: line count")
