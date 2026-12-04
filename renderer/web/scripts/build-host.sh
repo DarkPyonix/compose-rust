@@ -98,23 +98,18 @@ fi
 # reaches the page through them. `wasm-bindgen --target bundler` replaces them with one
 # namespace, `./compose_rust_host_bg.js`, and writes that glue file beside the module; the
 # loader finds the namespace and imports the file. The boundary is untouched: it still
-# binds the Host's exports into the trampoline's table, wasm to wasm. The CLI has to be the
-# version in Cargo.lock, because the glue and the module's custom section must agree.
+# binds the Host's exports into the trampoline's table, wasm to wasm. Without the CLI, or
+# with a version other than the one Cargo.lock pins, the build stops and says which.
 glue_file=
 if grep -q "__wbindgen_placeholder__" "$built"; then
-    if command -v wasm-bindgen >/dev/null 2>&1; then
-        bindgen_out="$target_dir/$target/$profile_dir/web-host-bindgen"
-        rm -rf "$bindgen_out"
-        mkdir -p "$bindgen_out"
-        wasm-bindgen --target bundler --out-dir "$bindgen_out" \
-            --out-name compose_rust_host "$built"
-        built="$bindgen_out/compose_rust_host_bg.wasm"
-        glue_file="$bindgen_out/compose_rust_host_bg.js"
-    else
-        echo "note: the Host imports wasm-bindgen placeholders and no wasm-bindgen CLI is on" >&2
-        echo "      PATH, so its DOM calls (ui::web) will throw on the page. Install the" >&2
-        echo "      wasm-bindgen-cli version Cargo.lock names to wire them." >&2
-    fi
+    "$script_dir/wasm-bindgen-cli.sh" check "$built"
+    bindgen_out="$target_dir/$target/$profile_dir/web-host-bindgen"
+    rm -rf "$bindgen_out"
+    mkdir -p "$bindgen_out"
+    wasm-bindgen --target bundler --out-dir "$bindgen_out" \
+        --out-name compose_rust_host "$built"
+    built="$bindgen_out/compose_rust_host_bg.wasm"
+    glue_file="$bindgen_out/compose_rust_host_bg.js"
 fi
 
 destination="$module_dir/resources/compose_rust_host.wasm"

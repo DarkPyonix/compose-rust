@@ -414,6 +414,26 @@ jobs:
         # dependency that added an import would reach a browser before anyone noticed.
         run: rustup target add wasm32-unknown-unknown
 
+      - name: Read the wasm-bindgen version Cargo.lock pins
+        id: wasm-bindgen
+        run: echo "version=$(renderer/web/scripts/wasm-bindgen-cli.sh version)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the wasm-bindgen CLI
+        id: cache-wasm-bindgen
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/wasm-bindgen
+            ~/.cargo/bin/wasm-bindgen-test-runner
+            ~/.cargo/bin/wasm2es6js
+          key: wasm-bindgen-cli-${{ runner.os }}-${{ steps.wasm-bindgen.outputs.version }}
+
+      - name: Install the wasm-bindgen CLI
+        # build-host.sh runs it on a Host that makes DOM calls through web-sys, and refuses a
+        # CLI whose version differs from the wasm-bindgen crate in Cargo.lock.
+        if: steps.cache-wasm-bindgen.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version "${{ steps.wasm-bindgen.outputs.version }}" --locked
+
       - name: Install patchelf
         # The same test bundles that application the way one that ships would, which means
         # rewriting the executable's DT_NEEDED entry. Without patchelf it says so and skips
