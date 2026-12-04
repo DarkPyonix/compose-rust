@@ -3234,6 +3234,46 @@ object Protocol {
     }
 
     /**
+     * Encodes one `NestedScroll` event from its fields into `out` (little-endian), returns bytes
+     * written: the record [encodeEvent] writes for it, with no event object built first.
+     */
+    fun encodeNestedScroll(
+        nodeId: Int,
+        handlerId: Long,
+        phase: NestedScrollPhase,
+        source: NestedScrollSource,
+        pointerType: NestedScrollPointer,
+        availableX: kotlin.Float,
+        availableY: kotlin.Float,
+        consumedX: kotlin.Float,
+        consumedY: kotlin.Float,
+        out: ByteBuffer,
+    ): Int {
+        if (out.remaining() < 44) {
+            throw ProtocolException("event output buffer is too small", 0)
+        }
+        val start = out.position()
+        val previousOrder = out.order()
+        out.order(ByteOrder.LITTLE_ENDIAN)
+        try {
+            out.putShort(15.toShort())
+            out.putShort(44.toShort())
+            out.putInt(nodeId)
+            out.putLong(handlerId)
+            out.putInt(nestedScrollPhaseTag(phase))
+            out.putInt(nestedScrollSourceTag(source))
+            out.putInt(nestedScrollPointerTag(pointerType))
+            out.putFloat(availableX)
+            out.putFloat(availableY)
+            out.putFloat(consumedX)
+            out.putFloat(consumedY)
+            return out.position() - start
+        } finally {
+            out.order(previousOrder)
+        }
+    }
+
+    /**
      * Handshake payload the Renderer sends to compose_rust_host_init.
      *
      * `loopMode` says who owns the frame loop: the Renderer on desktop, the platform on

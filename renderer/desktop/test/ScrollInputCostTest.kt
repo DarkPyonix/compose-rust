@@ -16,6 +16,9 @@ import androidx.compose.ui.unit.Density
 import dev.darkpyonix.composerust.foundation.HostNestedScrollConnection
 import dev.darkpyonix.composerust.protocol.HostEvent
 import dev.darkpyonix.composerust.protocol.Mutation
+import dev.darkpyonix.composerust.protocol.NestedScrollPhase
+import dev.darkpyonix.composerust.protocol.NestedScrollPointer
+import dev.darkpyonix.composerust.protocol.NestedScrollSource
 import dev.darkpyonix.composerust.protocol.PointerKind
 import dev.darkpyonix.composerust.protocol.PropertyKind
 import dev.darkpyonix.composerust.protocol.PropertyValue
@@ -139,6 +142,10 @@ class ScrollInputCostTest {
             }
         }
         waitForIdle()
+        // The Host's tree arrives once the Host starts, after the first composition, and is
+        // composed on the next frame. Compose's test clock runs no frame while it is frozen,
+        // so a test that froze it plays that one frame itself.
+        if (!mainClock.autoAdvance) mainClock.advanceTimeByFrame()
     }
 
     /** One frame of a finger's drag: four moves, then the frame. */
@@ -167,7 +174,19 @@ class ScrollInputCostTest {
 
             override fun dispatch(event: HostEvent): Boolean = false
 
-            override fun dispatchForResult(event: HostEvent): Long {
+            override fun dispatchForResult(event: HostEvent): Long = fail("a nested scroll step is sent as fields, not as $event")
+
+            override fun dispatchNestedScroll(
+                nodeId: Int,
+                handlerId: Long,
+                phase: NestedScrollPhase,
+                source: NestedScrollSource,
+                pointerType: NestedScrollPointer,
+                availableX: Float,
+                availableY: Float,
+                consumedX: Float,
+                consumedY: Float,
+            ): Long {
                 calls++
                 return took(0f, -1f)
             }

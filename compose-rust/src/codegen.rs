@@ -2452,7 +2452,11 @@ object Protocol {
         }
     }
 
-    /**
+"#,
+    );
+    write_nested_scroll_encoder(&mut output);
+    output.push_str(
+        r#"    /**
      * Handshake payload the Renderer sends to compose_rust_host_init.
      *
      * `loopMode` says who owns the frame loop: the Renderer on desktop, the platform on
@@ -3169,6 +3173,63 @@ object Protocol {
 
 /// The token tables are authored in Rust and executed in the Renderer, so they are
 /// generated into the Renderer binary at build time instead of crossing the boundary.
+/// `Protocol.encodeNestedScroll`: the record `encodeEvent` writes for a `NestedScroll`, from
+/// its fields. A nested scroll step is sent several times on every frame of a scroll, so the
+/// Renderer sends it without building an event object for each one.
+fn write_nested_scroll_encoder(output: &mut String) {
+    let event = EVENT_SCHEMA
+        .iter()
+        .find(|event| event.payload == EventPayloadType::NestedScroll)
+        .expect("the event schema has a NestedScroll event");
+    writeln!(
+        output,
+        r#"    /**
+     * Encodes one `{name}` event from its fields into `out` (little-endian), returns bytes
+     * written: the record [encodeEvent] writes for it, with no event object built first.
+     */
+    fun encodeNestedScroll(
+        nodeId: Int,
+        handlerId: Long,
+        phase: NestedScrollPhase,
+        source: NestedScrollSource,
+        pointerType: NestedScrollPointer,
+        availableX: kotlin.Float,
+        availableY: kotlin.Float,
+        consumedX: kotlin.Float,
+        consumedY: kotlin.Float,
+        out: ByteBuffer,
+    ): Int {{
+        if (out.remaining() < {length}) {{
+            throw ProtocolException("event output buffer is too small", 0)
+        }}
+        val start = out.position()
+        val previousOrder = out.order()
+        out.order(ByteOrder.LITTLE_ENDIAN)
+        try {{
+            out.putShort({tag}.toShort())
+            out.putShort({length}.toShort())
+            out.putInt(nodeId)
+            out.putLong(handlerId)
+            out.putInt(nestedScrollPhaseTag(phase))
+            out.putInt(nestedScrollSourceTag(source))
+            out.putInt(nestedScrollPointerTag(pointerType))
+            out.putFloat(availableX)
+            out.putFloat(availableY)
+            out.putFloat(consumedX)
+            out.putFloat(consumedY)
+            return out.position() - start
+        }} finally {{
+            out.order(previousOrder)
+        }}
+    }}
+"#,
+        name = event.name,
+        tag = event.tag,
+        length = 44,
+    )
+    .unwrap();
+}
+
 fn write_design_tokens(output: &mut String) {
     output.push_str(
         r#"

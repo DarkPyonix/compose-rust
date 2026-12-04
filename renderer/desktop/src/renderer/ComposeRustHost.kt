@@ -62,6 +62,9 @@ import dev.darkpyonix.composerust.ui.platform.serveFrameRequests
 import androidx.compose.ui.platform.LocalWindowInfo
 import dev.darkpyonix.composerust.protocol.HostEvent
 import dev.darkpyonix.composerust.protocol.Mutation
+import dev.darkpyonix.composerust.protocol.NestedScrollPhase
+import dev.darkpyonix.composerust.protocol.NestedScrollPointer
+import dev.darkpyonix.composerust.protocol.NestedScrollSource
 import androidx.compose.runtime.SideEffect
 import dev.darkpyonix.composerust.protocol.DesignSystem
 import dev.darkpyonix.composerust.protocol.Paint
@@ -126,6 +129,25 @@ fun interface EventDispatcher {
      * `Float`s in the one `Long`. A dispatcher that only knows consumed answers 1 or 0.
      */
     fun dispatchForResult(event: HostEvent): Long = if (dispatch(event)) 1L else 0L
+
+    /**
+     * [dispatchForResult] for a `NestedScroll` event given as its fields. A scroll sends one
+     * to each subscribed node several times a frame, and the input path allocates nothing, so
+     * a dispatcher that can hand the fields on overrides this and builds no event object.
+     */
+    fun dispatchNestedScroll(
+        nodeId: Int,
+        handlerId: Long,
+        phase: NestedScrollPhase,
+        source: NestedScrollSource,
+        pointerType: NestedScrollPointer,
+        availableX: Float,
+        availableY: Float,
+        consumedX: Float,
+        consumedY: Float,
+    ): Long = dispatchForResult(
+        HostEvent.NestedScroll(nodeId, handlerId, phase, source, pointerType, availableX, availableY, consumedX, consumedY),
+    )
 }
 
 /**
@@ -196,6 +218,27 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
         }
         var result = 0L
         applyTransaction { apply -> result = connection.dispatchEvent(event, apply) }
+        return result
+    }
+
+    override fun dispatchNestedScroll(
+        nodeId: Int,
+        handlerId: Long,
+        phase: NestedScrollPhase,
+        source: NestedScrollSource,
+        pointerType: NestedScrollPointer,
+        availableX: Float,
+        availableY: Float,
+        consumedX: Float,
+        consumedY: Float,
+    ): Long {
+        var result = 0L
+        applyTransaction { apply ->
+            result = connection.dispatchNestedScroll(
+                nodeId, handlerId, phase, source, pointerType,
+                availableX, availableY, consumedX, consumedY, apply,
+            )
+        }
         return result
     }
 
