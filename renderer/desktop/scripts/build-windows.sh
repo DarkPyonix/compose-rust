@@ -134,6 +134,9 @@ compile_task_dirs() {
 }
 # The compile has to actually run: an up-to-date task logs no arguments.
 while IFS= read -r stale; do rm -rf "$stale"; done < <(compile_task_dirs)
+# Web content or not, as COMPOSE_RUST_WEBVIEW asks (scripts/webview-variant.sh).
+source "$PROJECT_DIR/scripts/webview-variant.sh"
+webview_variant_begin "$PROJECT_DIR/windows"
 echo "==> kotlin build -m windows -m staticlib-windows ($amper_platform)"
 (cd "$PROJECT_DIR" && "$KOTLIN_WRAPPER" --log-level=debug build -m windows -m staticlib-windows) \
     >"$build_log" 2>&1 || { tail -80 "$build_log" >&2; die "the windows module did not compile" "Full log: $build_log"; }
@@ -306,8 +309,24 @@ rm -rf "$OUT_DIR/static-ucrt"
 # does not: it travels in the rlib to every application. Whole, because nothing calls into
 # the ICU loader or the initialiser the bridge registers, and a member nothing calls is a
 # member the linker leaves out.
+# The webview C of a renderer with web content: the fork's WebView2 host, compiled against the
+# WebView2 SDK, and the SDK's static loader beside it for the Host to link, so no
+# WebView2Loader.dll ships. The runtime itself is found and loaded at the first `WebView` node.
+rm -f -- "$OUT_DIR/native/WebView2LoaderStatic.lib"
+webview_objects=()
+if webview_variant_on; then
+    webview_dir="$(dirname "$c_dir")/../windows-webview"
+    webview2_sdk="$BUILD_DIR/webview2-sdk"
+    bash "$webview_dir/fetch-webview2-sdk.sh" "$webview2_sdk" || die "could not fetch the WebView2 SDK"
+    compile "$webview_dir/c/win32_webview.cpp" "$OUT_DIR/native/win32_webview.obj" \
+        "/I$(tool_path "$webview_dir/cinterop/include")" "/I$(tool_path "$webview2_sdk/include")" \
+        /std:c++17 /GR- /EHs-c-
+    cp "$webview2_sdk/x64/WebView2LoaderStatic.lib" "$OUT_DIR/native/"
+    webview_objects=(win32_webview.obj)
+fi
 (cd "$OUT_DIR/native" && "$llvm_ar" rcs dxc-windows-native.lib win32_window.obj win32_dcomp.obj \
-    win32_notifications.obj win32_file_dialog.obj mingw_bridge.obj embedded_icu.obj)
+    win32_notifications.obj win32_file_dialog.obj mingw_bridge.obj embedded_icu.obj \
+    ${webview_objects[@]+"${webview_objects[@]}"})
 cp "$SKIKO_OUT/skiko-bridges.lib" "$OUT_DIR/skiko/"
 cp "$SKIKO_OUT"/skia/*.lib "$OUT_DIR/skiko/"
 
@@ -333,6 +352,7 @@ schema_hash_decimal="$(
 [[ -n "$schema_hash_decimal" ]] || die "could not read SCHEMA_HASH from desktop/src/protocol/Protocol.gen.kt"
 # printf rather than awk: the hash fills all 64 bits and awk works in doubles.
 printf '0x%016x\n' "$schema_hash_decimal" > "$OUT_DIR/schema-hash.txt"
+webview_variant_mark "$OUT_DIR"
 
 echo
 echo "$OUT_DIR"

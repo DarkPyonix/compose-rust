@@ -163,6 +163,10 @@ fn main() {
     let target_arch =
         std::env::var("CARGO_CFG_TARGET_ARCH").expect("Cargo sets CARGO_CFG_TARGET_ARCH");
     let target = artifact_target(&target_os, &target_arch);
+    // Web content is a renderer of its own: the `webview` feature asks for the renderer built
+    // with it, and an application without the feature gets one that links no webview.
+    let webview = std::env::var_os("CARGO_FEATURE_WEBVIEW").is_some();
+    let renderer_target = renderer_dir::variant_target(&target, webview);
 
     // A static renderer built in a checkout, named by the variable that has always named it.
     let static_override = match target_os.as_str() {
@@ -185,6 +189,7 @@ fn main() {
             );
         }
         check_schema_agreement(&dir);
+        check_webview_agreement(&dir, webview);
         link_static(&target_os, &target, &dir);
         return;
     }
@@ -227,7 +232,7 @@ fn main() {
         workspace_dirs: &workspace_dirs,
         cache_root: cache_root.as_deref(),
         crate_version: &crate_version,
-        target: &target,
+        target: &renderer_target,
         target_os: &target_os,
         crate_schema_hash: crate_schema_hash.as_deref(),
         release_base_url: renderer_url.as_deref(),
@@ -268,6 +273,7 @@ fn main() {
 
     let lib_dir = renderer.lib_dir;
     check_schema_agreement(&lib_dir);
+    check_webview_agreement(&lib_dir, webview);
     match renderer.kind {
         RendererKind::Static if target_os == "windows" => link_windows_native(&lib_dir),
         RendererKind::Static => link_static(&target_os, &target, &lib_dir),
@@ -367,6 +373,10 @@ fn link_static(target_os: &str, target: &str, lib_dir: &Path) {
     println!("cargo:rustc-link-lib=static=compose_rust_renderer");
     for framework in link.frameworks {
         println!("cargo:rustc-link-lib=framework={framework}");
+    }
+    // A renderer with web content calls WKWebView, which is the system's WebKit.
+    if matches!(target_os, "macos" | "ios") && renderer_dir::renderer_has_webview(lib_dir) {
+        println!("cargo:rustc-link-lib=framework=WebKit");
     }
     for path in link.search_paths {
         println!("cargo:rustc-link-search=native={path}");
@@ -484,6 +494,14 @@ fn link_windows_native(dir: &Path) {
     // linked whole: nothing calls the ICU loader or the initialiser the bridge registers by
     // name, and a member nothing calls is one the linker leaves out.
     println!("cargo:rustc-link-lib=static:+whole-archive,+verbatim=dxc-windows-native.lib");
+    // A renderer with web content carries the WebView2 SDK's static loader beside it, so no
+    // WebView2Loader.dll ships; the runtime itself is found when the first view is made.
+    if dir.join("native/WebView2LoaderStatic.lib").is_file() {
+        println!("cargo:rustc-link-lib=static:+verbatim=WebView2LoaderStatic.lib");
+        for library in ["shlwapi", "advapi32", "ole32", "oleaut32"] {
+            println!("cargo:rustc-link-lib=dylib={library}");
+        }
+    }
     // The GCC runtime the renderer object carries, as Kotlin/Native links it into a MinGW
     // executable of its own: statically.
     for library in ["libstdc++.a", "libgcc.a", "libgcc_eh.a", "libwinpthread.a"] {
@@ -887,9 +905,69 @@ fn unpack_android_kotlin() {
             destination.display()
         );
     }
+    place_android_webview(&destination, &staged);
     write_android_activity(&destination, package);
     add_compose_to_gradle(&destination);
     add_notification_permission(&destination);
+}
+
+/// Puts the renderer's web content into the application's sources when the `webview` feature
+/// is on, and takes it out when it is off: the files staged beside the Kotlin
+/// (`android-kotlin-webview`) go over it, the webview's `WebViewInstall.kt` in place of the one
+/// that installs nothing, and the toolkit's Android webview goes into the Gradle build. Without
+/// the feature the application's sources and build name no webview, and a `WebView` node draws
+/// its fallback and reports WebViewUnavailable.
+fn place_android_webview(destination: &Path, staged: &Path) {
+    let webview_staged = staged.with_file_name(format!("{ANDROID_KOTLIN_DIR}-webview"));
+    println!("cargo:rerun-if-changed={}", webview_staged.display());
+    let on = std::env::var_os("CARGO_FEATURE_WEBVIEW").is_some();
+    if on {
+        if let Err(error) = copy_tree(&webview_staged, destination) {
+            panic!(
+                "\n\ncompose-rust: could not put the renderer's web content into {}: {error}\n\n",
+                destination.display()
+            );
+        }
+    } else if let Ok(entries) = std::fs::read_dir(webview_staged.join("bridge")) {
+        // A build with the feature before this one left its files; the no-webview
+        // WebViewInstall.kt was already copied back over its own.
+        for entry in entries.flatten() {
+            if entry.file_name() != "WebViewInstall.kt" {
+                let _ = std::fs::remove_file(destination.join("bridge").join(entry.file_name()));
+            }
+        }
+    }
+    let Some(module_dir) = destination
+        .parent()
+        .and_then(Path::parent)
+        .and_then(Path::parent)
+    else {
+        return;
+    };
+    let module_path = module_dir.join("build.gradle.kts");
+    let Ok(module) = std::fs::read_to_string(&module_path) else {
+        return;
+    };
+    let text = if on {
+        renderer_dir::with_android_dependencies(
+            &module,
+            &renderer_dir::ANDROID_WEBVIEW_DEPENDENCIES,
+        )
+    } else {
+        renderer_dir::without_android_dependencies(
+            &module,
+            &renderer_dir::ANDROID_WEBVIEW_DEPENDENCIES,
+        )
+    };
+    let Some(text) = text else {
+        return;
+    };
+    if let Err(error) = std::fs::write(&module_path, text) {
+        panic!(
+            "\n\ncompose-rust: could not update {}: {error}\n\n",
+            module_path.display()
+        );
+    }
 }
 
 /// Declares the notification permission in the application's generated manifest.
@@ -1208,6 +1286,20 @@ class MainActivity : ComponentActivity() {{
 /// at run time: the program builds, starts, opens a window and draws nothing, and the
 /// report comes back as a white window rather than as two artifacts that do not match.
 /// Both numbers are already on disk while there is still a build to stop.
+/// Stops the build when the renderer found was not built the way the `webview` feature asks.
+fn check_webview_agreement(lib_dir: &Path, webview: bool) {
+    println!(
+        "cargo:rerun-if-changed={}",
+        lib_dir
+            .join("..")
+            .join(renderer_dir::RENDERER_FEATURES_FILE)
+            .display()
+    );
+    if let Some(message) = renderer_dir::webview_mismatch_message(lib_dir, webview) {
+        panic!("\n\n{message}\n\n");
+    }
+}
+
 fn check_schema_agreement(lib_dir: &Path) {
     let renderer_hash = read_hash(&lib_dir.join("..").join("schema-hash.txt"))
         .or_else(|| read_hash(&lib_dir.join("schema-hash.txt")));

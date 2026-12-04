@@ -81,6 +81,8 @@ object ComposeRustRuntime {
         installAndroidBack()
         installAndroidOverlayWindow()
         NativeViewPlatform.available = true
+        // Web content goes in the same slot, in a renderer built with it.
+        installWebViews()
         val created = ComposeRustHost(connection)
         created.start()
         // Before the first frame, so an application's first read finds where its values are.

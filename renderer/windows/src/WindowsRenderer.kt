@@ -23,6 +23,9 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     // with no ICU data file beside it. A failure stops here, before a window, so the build
     // sees it.
     if (runTextSelfCheckIfAsked() == false) return RendererApi.RUN_FAILED
+    // Web content, in a renderer built with it: WebView2 is loaded at the first `WebView`
+    // node, never before.
+    installWebViews(applicationIdentity(executablePath()))
     // Toasts, before the Host starts: its first batch may already post one. A press on the
     // body of one brings this application's window forward, which the C side does itself
     // because it is the side that knows the window.

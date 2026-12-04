@@ -4,6 +4,9 @@
 # Verify it with the exact commands in linux-build-evidence.md.
 set -euo pipefail
 source "$(dirname "$0")/env-linux.sh"
+# Web content or not, as COMPOSE_RUST_WEBVIEW asks (scripts/webview-variant.sh).
+source "$PROJECT_DIR/scripts/webview-variant.sh"
+webview_variant_begin "$PROJECT_DIR/desktop"
 bash "$(dirname "$0")/../../scripts/require-symlinks.sh"
 
 [[ -f "$NATIVE_DIR/c/renderer_entry.c" ]] || die "missing $NATIVE_DIR/c/renderer_entry.c"
@@ -64,6 +67,13 @@ mkdir -p "$obj" "$lib"
 
 cc -c -O2 -fPIC -o "$obj/renderer_entry.o" "$NATIVE_DIR/c/renderer_entry.c"
 cc -c -O2 -fPIC -o "$obj/x11_window.o" "$x11_source"
+# The webview C of an image with web content, as the fork's graalvm-webview README links it:
+# GTK, WebKitGTK and libsoup are opened with dlopen at the first view, so only libdl is linked.
+webview_link=()
+if webview_variant_on; then
+    cc -c -O2 -fPIC -o "$obj/x11_webview.o" "$fork_window/linux-webview/cinterop/include/x11_webview.c"
+    webview_link=("-H:NativeLinkerOption=$obj/x11_webview.o" '-H:NativeLinkerOption=-ldl' '-H:NativeLinkerOption=-lpthread')
+fi
 cc -c -O2 -fPIC -o "$obj/linux_host_references.o" "$NATIVE_DIR/c/linux_host_references.c"
 
 # Why the C shim is not handed to native-image here, the way build-native.sh does on macOS.
@@ -120,6 +130,7 @@ image_name="${LIBRARY_NAME}_image"
     -H:+PrintAnalysisCallTree \
     -H:PrintAnalysisCallTreeType=TXT \
     "-H:NativeLinkerOption=$obj/x11_window.o" \
+    ${webview_link[@]+"${webview_link[@]}"} \
     '-H:NativeLinkerOption=-lX11' \
     '-H:NativeLinkerOption=-lGL' \
     '-H:NativeLinkerOption=-lXext' \
@@ -238,3 +249,4 @@ schema_hash_decimal="$(
 # printf rather than awk. The hash fills all 64 bits and awk works in doubles, which
 # rounded one off by 118 and produced a file that disagreed with itself.
 printf '0x%016x\n' "$schema_hash_decimal" > "$DIST_DIR/schema-hash.txt"
+webview_variant_mark "$DIST_DIR"

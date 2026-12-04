@@ -92,6 +92,16 @@ else
     cp "$header" "$staging/include/"
 fi
 cp "$hash" "$staging/schema-hash.txt"
+# What the renderer was built with (a line `webview` for web content), which the Host's build
+# script compares with its own `webview` feature.
+if [[ -f "$build_dir/renderer.features" ]]; then
+    cp "$build_dir/renderer.features" "$staging/renderer.features"
+fi
+# The WebView2 SDK's static loader, which only a renderer with web content carries.
+if [[ "$target" == windows-x64* && -f "$build_dir/native/WebView2LoaderStatic.lib" ]]; then
+    mkdir -p "$staging/native"
+    cp "$build_dir/native/WebView2LoaderStatic.lib" "$staging/native/"
+fi
 echo "$version" > "$staging/renderer.version"
 if [[ "$target" == windows-x64 ]]; then
     for file in "${windows_kit[@]}"; do

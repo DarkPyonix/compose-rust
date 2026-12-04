@@ -20,6 +20,11 @@ dependencies:
   - $compose.foundation
   - $compose.material3
   - $compose.ui
+  # The webview host for `WebView` nodes (WKWebView), and the toolkit types it is written against.
+  # Linked only into a renderer built with web content (COMPOSE_RUST_WEBVIEW=1):
+  # scripts/webview-variant.sh turns each `#webview:` line into a dependency for that build.
+  #webview: - org.thisisthepy.compose.window:common:1.11.1-ext.6
+  #webview: - org.thisisthepy.compose.window:apple-webview:1.11.1-ext.6
 
 test-dependencies:
   - $kotlin.test

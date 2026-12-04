@@ -56,12 +56,12 @@ native-renderer = []
 # Does nothing on other platforms.
 windows-manifest = []
 # The `WebView` widget: a web page in the window, in the platform's own web view (WKWebView,
-# WebView2, WebKitGTK, Android's WebView, an `<iframe>` on the web). Off by default, so an
-# application that shows no web content builds no web view API. The wire numbers are the
-# same either way; only the Rust API changes. The build script does not yet look at this
-# feature: it links the same renderer with or without it, and picking a renderer built
-# without the web view modules arrives with the renderer's half of the widget. It turns on
-# `web-dom`, because the page's `<iframe>` sits in the same web slot.
+# WebView2, WebKitGTK, Android's WebView, an `<iframe>` on the web). Off by default, because it
+# is a different renderer: the one built with it links the toolkit's web view host and opens the
+# system's web view library at the first `WebView` node. Without it the renderer links no web
+# view at all, and a `WebView` node draws its fallback content and reports WebViewUnavailable.
+# The wire numbers are the same either way. It turns on `web-dom`, because the page's
+# `<iframe>` sits in the same web slot.
 webview = ["web-dom"]
 # `ui::web`, which registers the Host's own DOM elements with the browser's native view slot
 # so a `NativeView` can place them, and the `web-sys` bindings that takes. Only a browser

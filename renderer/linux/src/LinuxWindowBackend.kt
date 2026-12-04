@@ -2,6 +2,7 @@
 
 package dev.darkpyonix.composerust.ui.platform
 
+import dev.darkpyonix.composerust.foundation.WebViewLoop
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.ImageBitmap
 import dev.darkpyonix.composerust.protocol.ColorScheme
@@ -133,8 +134,10 @@ internal class LinuxWindowBackend(
             // Nothing to hear on: wait out the frame, then run what was sent meanwhile.
             usleep(FRAME_MICROSECONDS)
         } else {
-            pumper.x11.pump(FRAME_MILLISECONDS)
+            pumper.x11.pump(WebViewLoop.waitMillis(FRAME_MILLISECONDS.toInt()).toLong())
         }
+        // A webview's own loop (WebKitGTK) runs once a turn while one lives.
+        WebViewLoop.pump()
         for (window in windows.toList()) window.window.pollFocus()
         val anyKey = windows.any { it.isKey }
         if (anyKey != applicationFocused) {
