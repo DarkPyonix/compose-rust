@@ -53,7 +53,7 @@ private val onMac = System.getProperty("os.name").orEmpty().startsWith("Mac")
 
 /** What a copy or a cut put on the clipboard, whichever clipboard it went through. */
 @OptIn(ExperimentalComposeUiApi::class)
-private class RecordingClipboards {
+private class ObscuredFieldClipboards {
     var copied: String? = null
 
     val clipboard = object : Clipboard {
@@ -100,7 +100,7 @@ private fun field(obscured: Boolean): List<Mutation> = buildList {
 class TextFieldObscuredTest {
     private fun ComposeUiTest.show(
         connection: FakeHostConnection,
-        clipboards: RecordingClipboards,
+        clipboards: ObscuredFieldClipboards,
         frames: FrameRequestSource = FrameRequestSource(),
     ) {
         setContent {
@@ -146,7 +146,7 @@ class TextFieldObscuredTest {
     @Test
     fun fr5_obscured_masks_the_text_and_reports_the_value() = runComposeUiTest {
         val connection = FakeHostConnection(field(obscured = true))
-        show(connection, RecordingClipboards())
+        show(connection, ObscuredFieldClipboards())
         typeAbc()
 
         assertEquals("$MASK$MASK$MASK", shownText())
@@ -157,7 +157,7 @@ class TextFieldObscuredTest {
     /** The copy and cut shortcuts leave the clipboard as it was and the value in the field. */
     @Test
     fun fr5_obscured_blocks_copy_and_cut() = runComposeUiTest {
-        val clipboards = RecordingClipboards()
+        val clipboards = ObscuredFieldClipboards()
         val connection = FakeHostConnection(field(obscured = true))
         show(connection, clipboards)
         typeAbc()
@@ -172,7 +172,7 @@ class TextFieldObscuredTest {
     /** The same steps on a plain field do copy, so the test above is not passing by accident. */
     @Test
     fun fr5_obscured_plain_field_still_copies() = runComposeUiTest {
-        val clipboards = RecordingClipboards()
+        val clipboards = ObscuredFieldClipboards()
         show(FakeHostConnection(field(obscured = false)), clipboards)
         typeAbc()
 
@@ -184,7 +184,7 @@ class TextFieldObscuredTest {
     /** Assistive technology hears a password field and is not given the value. */
     @Test
     fun fr5_obscured_is_a_password_to_accessibility() = runComposeUiTest {
-        show(FakeHostConnection(field(obscured = true)), RecordingClipboards())
+        show(FakeHostConnection(field(obscured = true)), ObscuredFieldClipboards())
         typeAbc()
 
         assertTrue(isPassword(), "the field is not marked as a password")
@@ -196,7 +196,7 @@ class TextFieldObscuredTest {
     fun fr5_obscured_toggle_keeps_the_value() = runComposeUiTest {
         val frames = FrameRequestSource()
         val connection = FakeHostConnection(field(obscured = true))
-        show(connection, RecordingClipboards(), frames)
+        show(connection, ObscuredFieldClipboards(), frames)
         typeAbc()
         assertEquals("$MASK$MASK$MASK", shownText())
 

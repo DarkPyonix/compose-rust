@@ -177,10 +177,7 @@ fn Keyboarded() {
 
 fn input_kind_records(kind: TextInputKind) -> Vec<(u32, PropertyKind, Option<i64>)> {
     KIND.with(|cell| cell.set(kind));
-    let mut host = ComposeHost::with_theme(
-        Keyboarded,
-        Theme::unified(DesignSystem::Material3),
-    );
+    let mut host = ComposeHost::with_theme(Keyboarded, Theme::unified(DesignSystem::Material3));
     let first = host.rebuild().expect("the first frame encodes").to_vec();
     let records = field_records(&decode_batch(&first).expect("the first frame decodes"));
     KIND.with(|cell| cell.set(TextInputKind::Text));
