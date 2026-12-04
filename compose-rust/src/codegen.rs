@@ -7793,6 +7793,14 @@ pub const WEB_TEST_LOADER_RELATIVE_PATH: &str =
 /// file next to that one, which is where the loader is copied.
 pub const WEB_LOADER_FILE_NAME: &str = "compose-rust-host.gen.mjs";
 
+/// The global the loader leaves the Host's wasm-bindgen glue on (`{ namespace, module }`),
+/// or `null` when the Host makes no DOM calls.
+pub const WEB_GLUE_GLOBAL: &str = "__composeRustHostGlue";
+
+/// The import namespace `wasm-bindgen --target bundler` gives the glue it writes: the
+/// relative path of a `_bg.js` file beside the module. A JavaScript regular expression.
+pub const WEB_GLUE_PATTERN: &str = r"/^\.\/[A-Za-z0-9_-]+_bg\.js$/";
+
 const WEB_KOTLIN_PACKAGE: &str = "dev.darkpyonix.composerust.ui.platform";
 
 /// The file name the loader fetches the Host from, next to itself.
@@ -8096,6 +8104,7 @@ const INSTALL_HOST_KOTLIN: &str = r##"/**
       'creates it, and this module imports the loader, so a page without it was not ' +
       'built from the generated files.');
   }
+  const glue = globalThis.GLUE_GLOBAL;
   const memory = wasmExports.memory;
   const pages = memory.buffer.byteLength / 65536;
   // This module's memory starts at zero pages and the Host's import declares a minimum,
@@ -8135,8 +8144,16 @@ const INSTALL_HOST_KOTLIN: &str = r##"/**
     },
     __wbindgen_placeholder__: unbound('__wbindgen_placeholder__'),
     __wbindgen_externref_xform__: unbound('__wbindgen_externref_xform__'),
+    // The glue wasm-bindgen wrote for the Host's DOM calls, when it has any (see the loader).
+    ...(glue ? { [glue.namespace]: glue.module } : {}),
   }).then((instance) => {
     const host = instance.exports;
+    if (glue) {
+      // The glue calls back into the Host's exports, so it has to hold them before the
+      // Host starts, and wasm-bindgen's start sets up the table its references live in.
+      glue.module.__wbg_set_wasm(host);
+      if (host.__wbindgen_start) host.__wbindgen_start();
+    }
     const block = host.START_SYMBOL();
     if (block < REGION_BASE) {
       // Either the Host could not start, or its data landed in the half of the memory this
@@ -8319,6 +8336,7 @@ pub fn generate_web_bridge_kotlin() -> String {
         INSTALL_HOST_KOTLIN
             .replace("MODULE_GLOBAL", WEB_MODULE_GLOBAL)
             .replace("TABLE_GLOBAL", WEB_TABLE_GLOBAL)
+            .replace("GLUE_GLOBAL", WEB_GLUE_GLOBAL)
             .replace("TABLE_SLOTS", &web_table_slots())
             .replace("RENDERER_IMPORT_MODULE", WEB_RENDERER_IMPORT_MODULE)
             .replace("START_SYMBOL", WEB_START_SYMBOL)
@@ -8434,7 +8452,30 @@ pub fn generate_web_loader_js() -> String {
       'The renderer will draw its development host instead.',
   );
 }
-"#,
+
+// The Host's DOM bindings. A Host that calls web-sys is run through `wasm-bindgen
+// --target bundler`, which turns its placeholder imports into one namespace named after
+// the JavaScript file it writes beside the module (`./<name>_bg.js`). That file is the glue
+// for the Host's own DOM calls, and only those: no boundary call goes near it, because the
+// boundary is the trampoline's table and the Renderer's exports, bound wasm to wasm. A Host
+// with no DOM calls has no such namespace and nothing is loaded.
+globalThis.GLUE_GLOBAL = null;
+if (globalThis.MODULE_GLOBAL) {
+  const glue = WebAssembly.Module.imports(globalThis.MODULE_GLOBAL)
+    .map((entry) => entry.module)
+    .find((namespace) => GLUE_PATTERN.test(namespace));
+  if (glue) {
+    globalThis.GLUE_GLOBAL = {
+      namespace: glue,
+      module: await import(new URL(glue, import.meta.url).href),
+    };
+  }
+}
+"#
+        .replace("MODULE_GLOBAL", WEB_MODULE_GLOBAL)
+        .replace("GLUE_GLOBAL", WEB_GLUE_GLOBAL)
+        .replace("GLUE_PATTERN", WEB_GLUE_PATTERN)
+        .as_str(),
     );
     output
 }
