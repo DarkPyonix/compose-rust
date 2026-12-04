@@ -1275,11 +1275,11 @@ iOS 메모의 뒤로·실행 취소·공유·더 보기·완료, Gemini의 새 �
 와이어에는 길이 이미 있다. `VectorIcon` 에셋(16.2)의 바이트는 `IconRole` 태그(`u16`)이고 Renderer가 그것을 역할의 그림으로 읽는다. 막힌 곳은 작성 API다. 역할로 아이콘을 등록하는 함수는 경계 객체에만 있고 사용자 코드는 경계를 부르지 않는다(PR-3). 그래서 앱은 흔한 아이콘에도 SVG를 싣는다. 새 위젯, 새 속성, 새 명령은 없다. 늘어나는 것은 어휘와 작성 API뿐이다.
 
 1. **작성 API.** `Icon { role: IconRole }`(빌더 `Icon::role(IconRole)`)는 역할 하나를 아이콘 자리에 그린다. 크기와 색(`color`가 없으면 디자인 시스템의 아이콘 색)은 `Button`의 `icon`과 같은 규칙이다. 안에서는 크레이트가 가진 역할별 `'static` 두 바이트 표로 `VectorIcon` 에셋을 등록하고(16.4 3의 중복 제거로 같은 역할은 같은 id) `Icon` 노드에 그 id를 싣는다. 스틸 프레임 할당은 0이다(NFR-9). `asset_id`와 `role`을 함께 주면 debug 빌드의 단언이다.
-2. **접근성.** 단독 `Icon`은 기본으로 장식이고 접근성 트리에 나오지 않는다. Compose `Icon(contentDescription = null)`과 같다. 앱이 `content_description`(FR-68)을 주면 그 이름을 가진 그림이 된다. 버튼과 달리 역할 이름을 자동으로 붙이지 않는다. 그림만 있는 아이콘이 낭독기에 단어를 하나씩 읽히면 시끄럽기 때문이다. 버튼의 아이콘은 지금처럼 역할 이름을 단다.
+2. **접근성.** 단독 `Icon`은 기본으로 장식이고 접근성 트리에 나오지 않는다. Compose `Icon(contentDescription = null)`과 같다. 앱이 `Modifier.label`(FR-68)로 이름을 주면 그 이름을 가진 그림이 된다. 버튼과 달리 역할 이름을 자동으로 붙이지 않는다. 그림만 있는 아이콘이 낭독기에 단어를 하나씩 읽히면 시끄럽기 때문이다. 버튼의 아이콘은 지금처럼 역할 이름을 단다.
 3. **어휘 추가(추가 전용).** 기존 태그 1–40은 그대로 두고 아래 표를 끝에 붙인다.
 4. **뜻이지 그림이 아니다(16.2).** `Call`과 `Phone`, `Edit`와 `Compose`, `VolumeMute`와 `VolumeOff`, `Person`과 `AccountCircle`은 같은 그림이 될 수 있어도 뜻이 다르므로 둘 다 둔다. 이 네 쌍만 한 디자인 시스템에서 같은 글리프여도 된다(허용 쌍).
-5. **`More`의 방향.** `More`=8은 지금처럼 가로 점 셋이다. `MoreVertical`은 세로 점 셋이다. 기존 태그의 그림은 바뀌지 않는다.
-6. **꺼진 상태는 빈 모양이다.** `FavoriteOff`와 `StarOff`는 외곽선만 있는 하트와 별이다. 빗금은 "할 수 없음"으로 읽히기 때문이다. 평점과 즐겨찾기 토글의 꺼진 상태가 이것이다.
+5. **`More`의 방향.** `More`=8은 지금처럼 가로 점 셋이다. `MoreVertical`은 세로 점 셋이다. 아래 6의 `Favorite`와 `Star` 말고는 기존 태그의 그림이 바뀌지 않는다.
+6. **켜진 상태는 채운 모양, 꺼진 상태는 빈 모양이다.** Material과 A2UI처럼 `Favorite`와 `Star`는 채운 하트와 별이고(iOS `heart.fill`, `star.fill`), `FavoriteOff`와 `StarOff`는 외곽선만 있는 하트와 별이다(iOS `heart`, `star`). 빗금은 "할 수 없음"으로 읽히기 때문에 쓰지 않는다. 평점과 즐겨찾기 토글이 두 모양을 오간다. 지금까지 외곽선이던 `Favorite`와 `Star`의 그림은 그래서 바뀐다[leader, 2026-12-04, 이슈 #1166].
 7. **그림은 Renderer가 갖는다.** 포크 `designsystem/Roles.kt`의 `IconRole`과 어휘를 맞추는 일은 이 항목에 들지 않는다. 디자인 시스템이 아이콘 기하를 소유하게 옮기는 일은 별도 이슈다.
 
 | 태그 | 역할 | 뜻 | SF Symbol(iOS 탭 막대) |
@@ -1329,7 +1329,7 @@ iOS 메모의 뒤로·실행 취소·공유·더 보기·완료, Gemini의 새 �
 2. `Icon { role }`의 첫 배치에 `VectorIcon` 등록이 한 건이고, 같은 역할을 여러 번 그려도 한 건이며, 두 번째 프레임에는 등록이 없고 스틸 프레임 할당이 0이다(fr16_7_icon_by_role_registers_once).
 3. 일곱 디자인 시스템 모두, 밝음과 어두움에서, 41–77의 각 역할이 빈 글리프가 아닌 그림으로 그려지고, 둘씩 비교해 픽셀이 같은 역할 쌍이 4의 허용 쌍 밖에 없다(fr16_7_every_new_role_has_artwork_in_every_system_and_scheme).
 4. `Icon { role, color }`의 그림 픽셀이 그 색이고, `color`가 없으면 디자인 시스템의 아이콘 색이다(fr16_7_icon_by_role_takes_the_tint).
-5. 단독 `Icon`은 `content_description`이 없으면 접근성 트리에 나오지 않고, 있으면 그 이름의 그림으로 나온다(fr16_7_standalone_icon_is_decorative_unless_named).
+5. 단독 `Icon`은 `Modifier.label`이 없으면 접근성 트리에 나오지 않고, 있으면 그 이름의 그림으로 나온다(fr16_7_standalone_icon_is_decorative_unless_named).
 6. `More`는 가로, `MoreVertical`은 세로 점 셋이다(fr16_7_more_and_more_vertical_differ).
 7. iOS 탭 막대가 41–77을 표의 SF Symbol로 옮긴다(fr16_7_ios_tab_bar_maps_new_roles).
 
