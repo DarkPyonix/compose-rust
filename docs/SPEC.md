@@ -5830,7 +5830,7 @@ DOM에서 `tabindex`와 `onkeydown`을 가진 요소는 자기가 포커스를 �
 4. CI(macOS 러너, 시뮬레이터): FR-94로 묶은 `samples/academic`이 `run --expect-mark ready --screenshot`으로 0을 내고 스크린샷이 생긴다(`fr95_sample_runs_to_its_first_frame_on_the_simulator`).
 5. CI: 시작하자마자 `panic!`하는 고정 앱 `scripts/tests/ios-crash-fixture`에서 종료 코드 3이고 출력 디렉터리에 크래시 보고서나 통합 로그가 있다(`fr95_a_crashing_app_reports_its_crash`).
 6. `ios-smoke-test.sh`가 이 명령 위에서 지금과 같은 단언(측정 일치)으로 통과한다.
-7. #1173의 기준 7이 이 도구로 돈다.
+7. FR-93(#1173)의 기준 9가 이 도구로 돈다(`fr93_ios_app_goes_to_background_and_back_on_the_simulator`).
 
 #### 95.4 손으로 확인하는 것
 
