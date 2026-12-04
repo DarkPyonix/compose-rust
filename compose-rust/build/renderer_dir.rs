@@ -481,7 +481,7 @@ fn acquire_by_version(request: &Request, cache_root: &Path) -> Result<Renderer, 
         return finish(lib_dir, kind, request, RendererSource::Cache);
     }
 
-    if !PUBLISHED_TARGETS.contains(&request.target) {
+    if !is_published_target(request.target) {
         return Err(unpublished_target_message(
             request.crate_version,
             request.target,
@@ -550,7 +550,7 @@ fn acquire_by_schema(request: &Request, cache_root: &Path, crate_hash: &str) -> 
         return finish(lib_dir, kind, request, RendererSource::Cache);
     }
 
-    if !PUBLISHED_TARGETS.contains(&request.target) {
+    if !is_published_target(request.target) {
         return Err(unpublished_target_message(
             request.crate_version,
             request.target,
@@ -1924,6 +1924,13 @@ pub fn schema_agreement(renderer_hash: Option<&str>, crate_hash: Option<&str>) -
 /// line `webview` for a renderer with web content, nothing for one without. A renderer
 /// published before the file existed has no web content.
 pub const RENDERER_FEATURES_FILE: &str = "renderer.features";
+
+/// Whether the release carries a renderer under this name: a published platform target, alone
+/// or with `-webview` (every desktop system ships both variants).
+pub fn is_published_target(target: &str) -> bool {
+    let platform = target.strip_suffix("-webview").unwrap_or(target);
+    PUBLISHED_TARGETS.contains(&platform)
+}
 
 /// The name the release and the cache know a renderer by: the platform target, with
 /// `-webview` for the renderer built with web content, so the two never share a download or
