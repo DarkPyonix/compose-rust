@@ -19,7 +19,7 @@ import platform.darwin.dispatch_get_main_queue
 internal fun applePowerMode(): PowerMode {
     val info = NSProcessInfo.processInfo
     if (!info.respondsToSelector(NSSelectorFromString("isLowPowerModeEnabled"))) return PowerMode.Unknown
-    return if (info.lowPowerModeEnabled) PowerMode.Low else PowerMode.Normal
+    return if (info.isLowPowerModeEnabled()) PowerMode.Low else PowerMode.Normal
 }
 
 /**
