@@ -76,9 +76,9 @@ internal fun HostImage(
             // A symbol carries a meaning rather than a picture, so drawn as a picture it
             // takes the surface's own colour.
             is Asset.Symbol -> Unit
-            // Neither a face nor a fill is a picture. An `Image` that names one is a
+            // Neither a face, a fill nor raw bytes is a picture. An `Image` that names one is a
             // mistake, and the report above is what says so.
-            is Asset.Font, is Asset.Brush -> Unit
+            is Asset.Font, is Asset.Brush, is Asset.Bytes -> Unit
             null -> Unit
         }
     }
@@ -130,7 +130,7 @@ internal fun HostIcon(
 
         // Neither a face nor a fill has a shape to draw. An `Icon` that names one is a
         // mistake, and the report above is what says so.
-        is Asset.Font, is Asset.Brush -> Box(modifier)
+        is Asset.Font, is Asset.Brush, is Asset.Bytes -> Box(modifier)
 
         null -> Box(modifier)
     }
@@ -158,8 +158,8 @@ private fun TintedIcon(picture: Asset?, tint: Color, theme: ResolvedTheme, modif
             val style = theme.rules.icon(picture.role, theme)
             Canvas(modifier.size(style.size)) { drawSymbol(picture, style, tint) }
         }
-        // Neither a face nor a fill is a picture, and a missing id has been reported.
-        is Asset.Font, is Asset.Brush, null -> Box(sized)
+        // Neither a face, a fill nor raw bytes is a picture, and a missing id has been reported.
+        is Asset.Font, is Asset.Brush, is Asset.Bytes, null -> Box(sized)
     }
 }
 
