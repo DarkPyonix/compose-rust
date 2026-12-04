@@ -403,7 +403,7 @@ fn fr24_1_indicators_and_media_report_motion_finished() {
                 on_motion_finished = Some(hears(heard, "Image"))
             );
             Icon!(
-                2,
+                asset_id = 2,
                 modifier = moving(),
                 on_motion_finished = Some(hears(heard, "Icon"))
             );

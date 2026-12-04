@@ -596,7 +596,7 @@ fn icon_button(picture: &'static [u8], name: &'static str, tint: Paint, on_click
         alignment = Alignment::Center,
         {
             Icon!(
-                compose_rust::asset::asset(AssetKind::VectorIcon, picture),
+                asset_id = compose_rust::asset::asset(AssetKind::VectorIcon, picture),
                 color = tint
             );
             let press = Rc::clone(&on_click);

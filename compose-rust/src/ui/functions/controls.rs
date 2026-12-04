@@ -431,8 +431,8 @@ picture! {
 /// size motion comes to rest.
 #[Composable(widget)]
 pub fn Icon(
-    #[default(0u32)] asset_id: u32,
     modifier: Modifier,
+    #[default(0u32)] asset_id: u32,
     #[default(None::<::compose_rust::ui::IconRole>)] role: impl Into<Option<IconRole>>,
     #[default(None::<::compose_rust::ui::Paint>)] color: impl Into<Option<Paint>>,
     #[default(None::<::compose_rust::ui::ContentScale>)] content_scale: impl Into<Option<ContentScale>>,

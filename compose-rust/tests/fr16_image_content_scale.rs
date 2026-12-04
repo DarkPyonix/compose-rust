@@ -23,7 +23,7 @@ fn Pictures() {
         content_scale = scale
     );
     // An icon takes its design system's optical size, so it is never sent a scale.
-    Icon!(8, content_scale = scale);
+    Icon!(asset_id = 8, content_scale = scale);
 }
 
 /// The `ContentScale` records the first frame wrote, with the widget each was written on,

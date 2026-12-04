@@ -5,9 +5,9 @@
 //! allocation once the screen is steady.
 
 use compose_rust::ComposeHost;
-use compose_rust::protocol::{Mutation, PropertyKind, PropertyValue, decode_batch};
+use compose_rust::protocol::{Mutation, PropertyValue, decode_batch};
 use compose_rust::runtime::*;
-use compose_rust::schema::{AssetKind, WidgetKind};
+use compose_rust::schema::{AssetKind, PropertyKind, WidgetKind};
 use compose_rust::ui::*;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -218,8 +218,8 @@ fn icon_frame_allocations(by_role: bool) -> usize {
                 Icon!(role = IconRole::Warning);
                 Icon!(role = IconRole::VolumeUp);
             } else {
-                Icon!(1);
-                Icon!(2);
+                Icon!(asset_id = 1);
+                Icon!(asset_id = 2);
             }
         });
     });

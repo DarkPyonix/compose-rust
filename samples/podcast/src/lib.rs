@@ -212,7 +212,7 @@ fn icon_button(
 
 /// One registered meaning, tinted.
 fn icon_face(picture: &'static [u8], tint: Paint) {
-    Icon!(asset(AssetKind::VectorIcon, picture), color = tint);
+    Icon!(asset_id = asset(AssetKind::VectorIcon, picture), color = tint);
 }
 
 /// One drawn mark, at the size the controls use.

@@ -187,7 +187,7 @@ mod macros {
             on_motion_finished = Some(|_: MotionFinished| {}),
         );
         Icon!(
-            2,
+            asset_id = 2,
             modifier = Modifier.padding(2.0),
             color = OUTLINE,
             content_scale = ContentScale::FillBounds,
@@ -204,7 +204,7 @@ mod macros {
 
     pub fn plain_pictures() {
         Image!(1);
-        Icon!(2);
+        Icon!(asset_id = 2);
         IconAsset!(3);
     }
 
@@ -357,7 +357,7 @@ mod macros {
             color = ColorRole::Primary,
             on_motion_finished = Some(|_: MotionFinished| {}),
             {
-                Icon!(2);
+                Icon!(asset_id = 2);
             }
         );
     }
@@ -499,8 +499,9 @@ mod functions {
             Some(|_: MotionFinished| {}),
         );
         Icon(
-            2,
             Modifier.padding(2.0),
+            2,
+            None::<IconRole>,
             OUTLINE,
             ContentScale::FillBounds,
             Some(|_: MotionFinished| {}),
@@ -639,7 +640,7 @@ mod functions {
             ColorRole::Primary,
             Some(|_: MotionFinished| {}),
             || {
-                Icon!(2);
+                Icon!(asset_id = 2);
             },
         );
     }

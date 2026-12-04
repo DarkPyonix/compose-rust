@@ -851,7 +851,7 @@ fn settings_row(entry: &'static str, glyph: Option<&'static [u8]>, separated: bo
                     alignment = Alignment::Center,
                     {
                         if let Some(glyph) = glyph {
-                            Icon!(asset(AssetKind::VectorIcon, glyph), color = palette::INK);
+                            Icon!(asset_id = asset(AssetKind::VectorIcon, glyph), color = palette::INK);
                         }
                     }
                 );
@@ -862,7 +862,7 @@ fn settings_row(entry: &'static str, glyph: Option<&'static [u8]>, separated: bo
                     modifier = Modifier.weight(1.0)
                 );
                 Icon!(
-                    asset(AssetKind::VectorIcon, &icon::CHEVRON),
+                    asset_id = asset(AssetKind::VectorIcon, &icon::CHEVRON),
                     color = palette::MUTED
                 );
             }
@@ -915,7 +915,7 @@ fn bar_item(choice: Destination, selected: bool, go: MutableState<Destination>) 
             if selected {
                 Column!(space_role = SpaceRole::Xs, alignment = Alignment::Center, {
                     Icon!(
-                        asset(AssetKind::VectorIcon, choice.icon()),
+                        asset_id = asset(AssetKind::VectorIcon, choice.icon()),
                         color = palette::ON_LIGHT
                     );
                     Text!(
@@ -926,7 +926,7 @@ fn bar_item(choice: Destination, selected: bool, go: MutableState<Destination>) 
                 });
             } else {
                 Icon!(
-                    asset(AssetKind::VectorIcon, choice.icon()),
+                    asset_id = asset(AssetKind::VectorIcon, choice.icon()),
                     color = palette::INK
                 );
             }

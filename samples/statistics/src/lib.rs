@@ -311,7 +311,7 @@ fn today_page(page: MutableState<Page>) {
                         alignment = Alignment::CenterStart,
                         {
                             Icon!(
-                                asset(AssetKind::VectorIcon, &icon::BACK),
+                                asset_id = asset(AssetKind::VectorIcon, &icon::BACK),
                                 color = palette::GREY
                             );
                         }

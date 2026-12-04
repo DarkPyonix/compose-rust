@@ -72,7 +72,7 @@ fn opening_messages() -> Vec<Message> {
 
 /// The mark, drawn in an icon's place so the design system says how big it is.
 fn spark() {
-    Icon!(compose_rust::asset::asset(
+    Icon!(asset_id = compose_rust::asset::asset(
         compose_rust::schema::AssetKind::Svg,
         include_bytes!("../assets/spark.svg"),
     ));
@@ -80,7 +80,7 @@ fn spark() {
 
 /// The account's picture, at an icon's size for the same reason.
 fn account_picture() {
-    Icon!(compose_rust::asset::asset(
+    Icon!(asset_id = compose_rust::asset::asset(
         compose_rust::schema::AssetKind::Svg,
         include_bytes!("../assets/avatar.svg"),
     ));

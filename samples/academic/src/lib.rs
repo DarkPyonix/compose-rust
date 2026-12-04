@@ -244,7 +244,7 @@ fn skills_page(on_open: &OpenSubject, destination: MutableState<Destination>) {
                         on_click = Some(move || destination.set(Destination::Plan)),
                         {
                             Icon!(
-                                compose_rust::asset(AssetKind::VectorIcon, &icon::BACK),
+                                asset_id = compose_rust::asset(AssetKind::VectorIcon, &icon::BACK),
                                 color = palette::TEXT,
                                 modifier = Modifier.size(CHEVRON_SIDE, CHEVRON_SIDE)
                             );
@@ -259,7 +259,7 @@ fn skills_page(on_open: &OpenSubject, destination: MutableState<Destination>) {
                         {
                             capitals("YOUR PROGRESS", palette::TEXT);
                             Icon!(
-                                compose_rust::asset(AssetKind::VectorIcon, &icon::FORWARD),
+                                asset_id = compose_rust::asset(AssetKind::VectorIcon, &icon::FORWARD),
                                 color = palette::TEXT,
                                 modifier = Modifier.size(CHEVRON_SIDE, CHEVRON_SIDE)
                             );

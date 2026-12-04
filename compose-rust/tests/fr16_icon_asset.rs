@@ -19,7 +19,7 @@ fn Icons() {
         let picture = asset(AssetKind::Svg, STROKE);
         IconAsset!(picture, color = PRIMARY);
         // The same picture through the plain constructor is a picture in its own colours.
-        Icon!(picture);
+        Icon!(asset_id = picture);
     });
 }
 
