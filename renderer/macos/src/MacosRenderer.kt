@@ -104,6 +104,9 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     // The notification centre, before the Host exists: the Host's first batch may already
     // post one. A press on the body brings this application to the front and its window
     // back from the Dock, which is what the platform does for an application it launches.
+    // The media players: AVPlayer, the menu bar's Now Playing and the media keys.
+    dev.darkpyonix.composerust.ui.platform.installAppleMedia(ios = false)
+    dev.darkpyonix.composerust.ui.platform.observeAppleMediaLifecycle()
     Notifications.platform = AppleNotifications(
         withdrawAtExit = true,
         bringToFront = {

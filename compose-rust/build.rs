@@ -311,6 +311,12 @@ fn static_link(target_os: &str) -> Option<StaticLink> {
                 "UserNotifications",
                 // The file open and save sheets name the types a filter lets through.
                 "UniformTypeIdentifiers",
+                // The media players: AVPlayer decodes, CoreVideo holds the frames it hands
+                // over, and MediaPlayer is the system's now playing display and media keys.
+                "AVFoundation",
+                "CoreMedia",
+                "CoreVideo",
+                "MediaPlayer",
             ],
             libraries: &["c++", "z"],
             arm64_libraries: &[],

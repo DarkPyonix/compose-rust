@@ -1,0 +1,329 @@
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class, kotlinx.cinterop.BetaInteropApi::class)
+
+package dev.darkpyonix.composerust.ui.platform
+
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import dev.darkpyonix.composerust.foundation.MediaEngine
+import dev.darkpyonix.composerust.foundation.MediaEngineEvents
+import dev.darkpyonix.composerust.foundation.MediaEngineFactory
+import dev.darkpyonix.composerust.foundation.MediaPlatform
+import dev.darkpyonix.composerust.foundation.MediaSourceSpec
+import dev.darkpyonix.composerust.foundation.MediaSystemCommands
+import dev.darkpyonix.composerust.foundation.MediaSystemControls
+import dev.darkpyonix.composerust.protocol.MediaErrorCode
+import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.readBytes
+import kotlinx.cinterop.reinterpret
+import kotlinx.cinterop.useContents
+import kotlinx.cinterop.usePinned
+import org.jetbrains.skia.ColorAlphaType
+import org.jetbrains.skia.ColorType
+import org.jetbrains.skia.Image
+import org.jetbrains.skia.ImageInfo
+import platform.AVFoundation.AVPlayer
+import platform.AVFoundation.AVPlayerItem
+import platform.AVFoundation.AVPlayerItemDidPlayToEndTimeNotification
+import platform.AVFoundation.AVPlayerItemFailedToPlayToEndTimeNotification
+import platform.AVFoundation.AVPlayerItemStatusFailed
+import platform.AVFoundation.AVPlayerItemStatusReadyToPlay
+import platform.AVFoundation.AVPlayerItemVideoOutput
+import platform.AVFoundation.AVPlayerTimeControlStatusPlaying
+import platform.AVFoundation.AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate
+import platform.AVFoundation.currentItem
+import platform.AVFoundation.currentTime
+import platform.AVFoundation.duration
+import platform.AVFoundation.pause
+import platform.AVFoundation.play
+import platform.AVFoundation.presentationSize
+import platform.AVFoundation.rate
+import platform.AVFoundation.seekToTime
+import platform.AVFoundation.setMuted
+import platform.AVFoundation.setRate
+import platform.AVFoundation.setVolume
+import platform.AVFoundation.timeControlStatus
+import platform.CoreMedia.CMTimeGetSeconds
+import platform.CoreMedia.CMTimeMakeWithSeconds
+import platform.CoreVideo.CVPixelBufferGetBaseAddress
+import platform.CoreVideo.CVPixelBufferGetBytesPerRow
+import platform.CoreVideo.CVPixelBufferGetHeight
+import platform.CoreVideo.CVPixelBufferGetWidth
+import platform.CoreVideo.CVPixelBufferLockBaseAddress
+import platform.CoreVideo.CVPixelBufferRelease
+import platform.CoreVideo.CVPixelBufferUnlockBaseAddress
+import platform.CoreVideo.kCVPixelBufferLock_ReadOnly
+import platform.CoreVideo.kCVPixelBufferPixelFormatTypeKey
+import platform.CoreVideo.kCVPixelFormatType_32BGRA
+import platform.Foundation.NSBundle
+import platform.Foundation.NSData
+import platform.Foundation.NSFileManager
+import platform.Foundation.NSNotificationCenter
+import platform.Foundation.NSNumber
+import platform.Foundation.NSOperationQueue
+import platform.Foundation.NSTemporaryDirectory
+import platform.Foundation.NSTimer
+import platform.Foundation.NSURL
+import platform.Foundation.NSUUID
+import platform.Foundation.create
+import platform.Foundation.writeToFile
+import platform.MediaPlayer.MPChangePlaybackPositionCommandEvent
+import platform.MediaPlayer.MPMediaItemPropertyPlaybackDuration
+import platform.MediaPlayer.MPMediaItemPropertyTitle
+import platform.MediaPlayer.MPNowPlayingInfoCenter
+import platform.MediaPlayer.MPNowPlayingInfoPropertyElapsedPlaybackTime
+import platform.MediaPlayer.MPNowPlayingInfoPropertyPlaybackRate
+import platform.MediaPlayer.MPRemoteCommandCenter
+import platform.MediaPlayer.MPRemoteCommandHandlerStatusCommandFailed
+import platform.MediaPlayer.MPRemoteCommandHandlerStatusSuccess
+import platform.MediaPlayer.MPSkipIntervalCommandEvent
+import platform.darwin.NSObjectProtocol
+import kotlin.math.roundToLong
+
+/**
+ * AVPlayer behind the renderer's media players, on macOS and iOS.
+ *
+ * Frames come out through an `AVPlayerItemVideoOutput` asking for BGRA, and each new one is
+ * copied into a Skia image: the CPU path. The player's state is read by a short timer rather
+ * than by key-value observing, which Kotlin/Native cannot subclass for cheaply; the timer
+ * only runs while a player is open.
+ */
+class AppleMediaEngine(private val video: Boolean, private val events: MediaEngineEvents) : MediaEngine {
+    private val player = AVPlayer()
+    private var output: AVPlayerItemVideoOutput? = null
+    private var timer: NSTimer? = null
+    private val observers = ArrayList<NSObjectProtocol>()
+    private var reportedReady = false
+    private var reportedPlaying = false
+    private var looping = false
+    private var rate = 1f
+    private var wantPlaying = false
+    private var temporaryFile: String? = null
+    private var lastWidth = 0
+    private var lastHeight = 0
+
+    override fun open(source: MediaSourceSpec) {
+        val url = when (source) {
+            is MediaSourceSpec.Url -> NSURL.URLWithString(source.url)
+            is MediaSourceSpec.Bytes -> writeTemporary(source.bytes)
+        }
+        if (url == null) {
+            events.failed(MediaErrorCode.Unsupported, "not a URL AVPlayer can open")
+            return
+        }
+        val item = AVPlayerItem(uRL = url)
+        if (video) {
+            val attributes = mapOf<Any?, Any?>(kCVPixelBufferPixelFormatTypeKey to NSNumber(unsignedInt = kCVPixelFormatType_32BGRA))
+            val made = AVPlayerItemVideoOutput(pixelBufferAttributes = attributes)
+            item.addOutput(made)
+            output = made
+        }
+        player.replaceCurrentItemWithPlayerItem(item)
+        val center = NSNotificationCenter.defaultCenter
+        observers += center.addObserverForName(AVPlayerItemDidPlayToEndTimeNotification, item, NSOperationQueue.mainQueue) { _ ->
+            if (looping) {
+                player.seekToTime(CMTimeMakeWithSeconds(0.0, 600))
+                player.play()
+                player.setRate(rate)
+            } else {
+                wantPlaying = false
+                reportedPlaying = false
+                events.ended()
+            }
+        }
+        observers += center.addObserverForName(AVPlayerItemFailedToPlayToEndTimeNotification, item, NSOperationQueue.mainQueue) { _ ->
+            events.failed(MediaErrorCode.Network, "playback stopped before the end")
+        }
+        timer = NSTimer.scheduledTimerWithTimeInterval(0.1, repeats = true) { _ -> poll() }
+    }
+
+    private fun writeTemporary(bytes: ByteArray): NSURL? {
+        val path = NSTemporaryDirectory() + "compose-rust-media-" + NSUUID().UUIDString
+        val data = bytes.usePinned { NSData.create(bytes = it.addressOf(0), length = bytes.size.toULong()) }
+        if (!data.writeToFile(path, atomically = true)) return null
+        temporaryFile = path
+        return NSURL.fileURLWithPath(path)
+    }
+
+    private fun poll() {
+        val item = player.currentItem ?: return
+        when (item.status) {
+            AVPlayerItemStatusFailed -> {
+                timer?.invalidate()
+                timer = null
+                val message = item.error?.localizedDescription ?: "AVPlayer could not open the media"
+                val code = if (item.error?.domain == "NSURLErrorDomain") MediaErrorCode.Network else MediaErrorCode.Decode
+                events.failed(code, message)
+                return
+            }
+            AVPlayerItemStatusReadyToPlay -> if (!reportedReady) {
+                reportedReady = true
+                events.ready()
+            }
+            else -> return
+        }
+        item.presentationSize.useContents {
+            val w = width.toInt()
+            val h = height.toInt()
+            if (w > 0 && h > 0 && (w != lastWidth || h != lastHeight)) {
+                lastWidth = w
+                lastHeight = h
+                events.videoSize(w, h)
+            }
+        }
+        when (player.timeControlStatus) {
+            AVPlayerTimeControlStatusPlaying -> if (!reportedPlaying) {
+                reportedPlaying = true
+                events.playing()
+            }
+            AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate -> if (!reportedPlaying) events.buffering()
+            else -> if (reportedPlaying && !wantPlaying) {
+                reportedPlaying = false
+                events.paused()
+            }
+        }
+    }
+
+    override fun play() {
+        wantPlaying = true
+        player.play()
+        player.setRate(rate)
+    }
+
+    override fun pause() {
+        wantPlaying = false
+        player.pause()
+        if (reportedPlaying) {
+            reportedPlaying = false
+            events.paused()
+        }
+    }
+
+    override fun seek(positionMs: Long) {
+        player.seekToTime(CMTimeMakeWithSeconds(positionMs / 1000.0, 600))
+    }
+
+    override fun setMuted(muted: Boolean) = player.setMuted(muted)
+    override fun setVolume(volume: Float) = player.setVolume(volume)
+    override fun setLooping(looping: Boolean) { this.looping = looping }
+
+    override fun setRate(rate: Float) {
+        this.rate = rate
+        if (wantPlaying) player.setRate(rate)
+    }
+
+    override val positionMs: Long
+        get() = seconds(CMTimeGetSeconds(player.currentTime())) ?: 0L
+
+    override val durationMs: Long
+        get() = player.currentItem?.let { seconds(CMTimeGetSeconds(it.duration)) } ?: -1L
+
+    private fun seconds(value: Double): Long? =
+        if (value.isNaN() || value.isInfinite() || value < 0) null else (value * 1000).roundToLong()
+
+    override fun frame(): ImageBitmap? {
+        val output = output ?: return null
+        val time = output.itemTimeForHostTime(platform.QuartzCore.CACurrentMediaTime())
+        if (!output.hasNewPixelBufferForItemTime(time)) return null
+        val buffer = output.copyPixelBufferForItemTime(time, itemTimeForDisplay = null) ?: return null
+        try {
+            CVPixelBufferLockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly)
+            val width = CVPixelBufferGetWidth(buffer).toInt()
+            val height = CVPixelBufferGetHeight(buffer).toInt()
+            val rowBytes = CVPixelBufferGetBytesPerRow(buffer).toInt()
+            val base = CVPixelBufferGetBaseAddress(buffer) ?: return null
+            val bytes = base.reinterpret<kotlinx.cinterop.ByteVar>().readBytes(rowBytes * height)
+            CVPixelBufferUnlockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly)
+            val info = ImageInfo(width, height, ColorType.BGRA_8888, ColorAlphaType.OPAQUE)
+            return Image.makeRaster(info, bytes, rowBytes).toComposeImageBitmap()
+        } finally {
+            CVPixelBufferRelease(buffer)
+        }
+    }
+
+    override fun release() {
+        timer?.invalidate()
+        timer = null
+        observers.forEach { NSNotificationCenter.defaultCenter.removeObserver(it) }
+        observers.clear()
+        player.pause()
+        player.replaceCurrentItemWithPlayerItem(null)
+        temporaryFile?.let { NSFileManager.defaultManager.removeItemAtPath(it, null) }
+        temporaryFile = null
+    }
+}
+
+/**
+ * The now playing display and the media keys: MPNowPlayingInfoCenter and
+ * MPRemoteCommandCenter, which are the Control Centre and lock screen on iOS and the media
+ * keys and menu bar's Now Playing on macOS.
+ */
+class AppleMediaSystem(private val ios: Boolean) : MediaSystemControls {
+    private var owner: MediaSystemCommands? = null
+    private val targets = ArrayList<Pair<platform.MediaPlayer.MPRemoteCommand, Any>>()
+
+    override fun claim(commands: MediaSystemCommands, title: String, video: Boolean) {
+        owner = commands
+        if (targets.isNotEmpty()) return
+        val center = MPRemoteCommandCenter.sharedCommandCenter()
+        fun add(command: platform.MediaPlayer.MPRemoteCommand, act: (Any?) -> Boolean) {
+            command.enabled = true
+            val target = command.addTargetWithHandler { event ->
+                if (act(event)) MPRemoteCommandHandlerStatusSuccess else MPRemoteCommandHandlerStatusCommandFailed
+            }
+            targets += command to target
+        }
+        add(center.playCommand) { owner?.play() != null }
+        add(center.pauseCommand) { owner?.pause() != null }
+        add(center.togglePlayPauseCommand) { owner?.toggle() != null }
+        add(center.changePlaybackPositionCommand) { event ->
+            val at = (event as? MPChangePlaybackPositionCommandEvent)?.positionTime ?: return@add false
+            owner?.seek((at * 1000).roundToLong()) != null
+        }
+        center.skipForwardCommand.preferredIntervals = listOf(NSNumber(double = 15.0))
+        center.skipBackwardCommand.preferredIntervals = listOf(NSNumber(double = 15.0))
+        add(center.skipForwardCommand) { event ->
+            val by = (event as? MPSkipIntervalCommandEvent)?.interval ?: 15.0
+            owner?.skipBy((by * 1000).roundToLong()) != null
+        }
+        add(center.skipBackwardCommand) { event ->
+            val by = (event as? MPSkipIntervalCommandEvent)?.interval ?: 15.0
+            owner?.skipBy(-(by * 1000).roundToLong()) != null
+        }
+        if (ios) activateAudioSession()
+    }
+
+    override fun update(title: String, playing: Boolean, positionMs: Long, durationMs: Long, rate: Float) {
+        val info = mutableMapOf<Any?, Any?>(
+            MPMediaItemPropertyTitle to title,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime to NSNumber(double = positionMs / 1000.0),
+            MPNowPlayingInfoPropertyPlaybackRate to NSNumber(double = if (playing) rate.toDouble() else 0.0),
+        )
+        if (durationMs >= 0) info[MPMediaItemPropertyPlaybackDuration] = NSNumber(double = durationMs / 1000.0)
+        MPNowPlayingInfoCenter.defaultCenter().nowPlayingInfo = info
+    }
+
+    override fun release(commands: MediaSystemCommands) {
+        if (owner !== commands) return
+        owner = null
+        for ((command, target) in targets) command.removeTarget(target)
+        targets.clear()
+        MPNowPlayingInfoCenter.defaultCenter().nowPlayingInfo = null
+    }
+
+    /** iOS keeps playing in the background only for an application that declares audio. */
+    override fun backgroundAllowed(): Boolean {
+        if (!ios) return true
+        val modes = NSBundle.mainBundle.objectForInfoDictionaryKey("UIBackgroundModes") as? List<*>
+        return modes?.contains("audio") == true
+    }
+
+    private fun activateAudioSession() {
+        appleActivatePlaybackSession()
+    }
+}
+
+/** Installs AVPlayer and the system controls as the renderer's media. */
+fun installAppleMedia(ios: Boolean) {
+    MediaPlatform.engines = MediaEngineFactory { video, events -> AppleMediaEngine(video, events) }
+    MediaPlatform.system = AppleMediaSystem(ios)
+}
