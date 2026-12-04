@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### `Favorite` and `Star` icons are now filled
+
+`IconRole::Favorite` and `IconRole::Star` draw a filled heart and a filled star in every design system, and `heart.fill` and `star.fill` in the iOS tab bar. They were outlines. The outlines are now `FavoriteOff` and `StarOff`, so a favourite or rating toggle shows filled for on and outline for off, as in Material and A2UI. A screen that used `Favorite` or `Star` for an off state should switch to the `Off` role (FR-16.7, [#1166](https://github.com/DarkPyonix/compose-rust/issues/1166)).
+
 ### A standalone `Icon` by role, and 37 more icon roles
 
 `Icon!(role = IconRole::Warning)` draws a meaning in the design system's own artwork, with `color` as the tint. The role is registered once as a `VectorIcon` asset the first time it is drawn, and a steady screen allocates nothing for it. A standalone icon is decorative unless `Modifier.label` names it. `IconRole` gains tags 41 to 77: `AttachFile`, `CalendarToday`, `Call`, `Camera`, `Download`, `Edit`, `Event`, `Error`, `FastForward`, `FavoriteOff`, `Folder`, `Help`, `Info`, `LocationOn`, `LockOpen`, `Mail`, `NotificationsOff`, `Pause`, `Payment`, `Phone`, `Print`, `Rewind`, `SkipNext`, `SkipPrevious`, `StarHalf`, `StarOff`, `Stop`, `Upload`, `Visibility`, `VisibilityOff`, `VolumeDown`, `VolumeMute`, `VolumeOff`, `VolumeUp`, `Warning`, `MoreVertical` and `AccountCircle`. Each has artwork in every design system and an SF Symbol in the iOS tab bar. The schema hash changes (FR-16.7, [#1166](https://github.com/DarkPyonix/compose-rust/issues/1166)).

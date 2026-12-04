@@ -19,7 +19,7 @@ data class IconGeometry(
     val dots: List<IconDot>,
     /**
      * Closed runs filled solid, for the part of a glyph that is a shape rather than a line:
-     * the filled half of a half star. Empty for almost every role.
+     * a filled heart or star, or the filled half of a half star. Empty for most roles.
      */
     val fills: List<List<Offset>> = emptyList(),
 )
@@ -337,11 +337,11 @@ fun iconGeometry(role: IconRole): IconGeometry = when (role) {
         dots = emptyList(),
     )
 
+    // A filled heart: this is a favourite. `FavoriteOff` is its outline.
     IconRole.Favorite -> IconGeometry(
-        strokes = listOf(
-            listOf(Offset(0.50f, 0.82f), Offset(0.20f, 0.54f), Offset(0.14f, 0.38f), Offset(0.18f, 0.25f), Offset(0.28f, 0.18f), Offset(0.40f, 0.19f), Offset(0.50f, 0.30f), Offset(0.60f, 0.19f), Offset(0.72f, 0.18f), Offset(0.82f, 0.25f), Offset(0.86f, 0.38f), Offset(0.80f, 0.54f), Offset(0.50f, 0.82f)),
-        ),
+        strokes = listOf(heart()),
         dots = emptyList(),
+        fills = listOf(heart()),
     )
 
     IconRole.Book -> IconGeometry(
@@ -409,11 +409,11 @@ fun iconGeometry(role: IconRole): IconGeometry = when (role) {
         dots = emptyList(),
     )
 
+    // A filled star: this is starred. `StarOff` is its outline.
     IconRole.Star -> IconGeometry(
-        strokes = listOf(
-            listOf(Offset(0.50f, 0.10f), Offset(0.61f, 0.36f), Offset(0.90f, 0.38f), Offset(0.68f, 0.57f), Offset(0.75f, 0.86f), Offset(0.50f, 0.70f), Offset(0.25f, 0.86f), Offset(0.32f, 0.57f), Offset(0.10f, 0.38f), Offset(0.39f, 0.36f), Offset(0.50f, 0.10f)),
-        ),
+        strokes = listOf(star()),
         dots = emptyList(),
+        fills = listOf(star()),
     )
 
     IconRole.Bag -> IconGeometry(
@@ -598,10 +598,9 @@ fun iconGeometry(role: IconRole): IconGeometry = when (role) {
         dots = emptyList(),
     )
 
-    // The heart's outline, broken: the off state of a favourite toggle. `Favorite` already
-    // draws the whole outline, so the off state cannot be that and still be told apart.
+    // The heart's outline: the off state of a favourite toggle, beside the filled `Favorite`.
     IconRole.FavoriteOff -> IconGeometry(
-        strokes = broken(heart()),
+        strokes = listOf(heart()),
         dots = emptyList(),
     )
 
@@ -743,9 +742,9 @@ fun iconGeometry(role: IconRole): IconGeometry = when (role) {
         ),
     )
 
-    // The star's outline, broken, for the same reason as `FavoriteOff`.
+    // The star's outline: an empty point in a rating, beside the filled `Star`.
     IconRole.StarOff -> IconGeometry(
-        strokes = broken(star()),
+        strokes = listOf(star()),
         dots = emptyList(),
     )
 
@@ -843,13 +842,6 @@ private fun pts(vararg xy: Float): List<Offset> =
 private fun rect(left: Float, top: Float, right: Float, bottom: Float): List<Offset> =
     pts(left, top, right, top, right, bottom, left, bottom, left, top)
 
-/**
- * A closed outline drawn as a dash along each edge, which is how a glyph says "empty" when
- * the whole outline already means the filled state.
- */
-private fun broken(outline: List<Offset>): List<List<Offset>> =
-    outline.zipWithNext { from, to -> listOf(from, from + (to - from) * 0.6f) }
-
 /** A calendar page: the frame, the rule under its header and the two rings on top. */
 private fun calendarPage(): List<List<Offset>> = listOf(
     rect(0.14f, 0.22f, 0.86f, 0.86f),
@@ -865,14 +857,14 @@ private fun handset(): List<Offset> = pts(
     0.46f, 0.78f, 0.26f, 0.60f, 0.14f, 0.36f, 0.20f, 0.18f,
 )
 
-/** The heart `Favorite` draws. */
+/** The heart `Favorite` fills and `FavoriteOff` outlines. */
 private fun heart(): List<Offset> = pts(
     0.50f, 0.82f, 0.20f, 0.54f, 0.14f, 0.38f, 0.18f, 0.25f, 0.28f, 0.18f,
     0.40f, 0.19f, 0.50f, 0.30f, 0.60f, 0.19f, 0.72f, 0.18f, 0.82f, 0.25f,
     0.86f, 0.38f, 0.80f, 0.54f, 0.50f, 0.82f,
 )
 
-/** The star `Star` draws. */
+/** The star `Star` fills and `StarOff` and `StarHalf` outline. */
 private fun star(): List<Offset> = pts(
     0.50f, 0.10f, 0.61f, 0.36f, 0.90f, 0.38f, 0.68f, 0.57f, 0.75f, 0.86f,
     0.50f, 0.70f, 0.25f, 0.86f, 0.32f, 0.57f, 0.10f, 0.38f, 0.39f, 0.36f,

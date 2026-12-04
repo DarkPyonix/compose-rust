@@ -247,6 +247,18 @@ class IconByRoleTest {
         )
     }
 
+    /** The on state is the filled shape and the off state its outline, as in Material and A2UI. */
+    @Test
+    fun fr16_7_favorite_and_star_are_filled_and_their_off_roles_are_outlines() {
+        for ((on, off) in listOf(IconRole.Favorite to IconRole.FavoriteOff, IconRole.Star to IconRole.StarOff)) {
+            val filled = iconGeometry(on)
+            val outline = iconGeometry(off)
+            assertTrue(filled.fills.isNotEmpty(), "$on is filled")
+            assertTrue(outline.fills.isEmpty(), "$off is an outline only")
+            assertEquals(filled.strokes, outline.strokes, "$off outlines the shape $on fills")
+        }
+    }
+
     /** `More` is three dots in a row; `MoreVertical` is the same three dots stacked. */
     @Test
     fun fr16_7_more_and_more_vertical_differ() {

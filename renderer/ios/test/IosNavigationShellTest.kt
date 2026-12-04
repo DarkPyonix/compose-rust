@@ -263,6 +263,9 @@ class IosNavigationShellTest {
             IconRole.AccountCircle to "person.crop.circle",
         )
         assertEquals(37, expected.size)
+        // The on states are the filled symbols, beside the outlines their off roles use.
+        assertEquals("heart.fill", symbolName(IconRole.Favorite))
+        assertEquals("star.fill", symbolName(IconRole.Star))
         for ((role, name) in expected) {
             assertEquals(name, symbolName(role), "$role")
             // A misspelt name is an empty tab item, so the system has to know each one.
