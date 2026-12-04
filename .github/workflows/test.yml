@@ -296,11 +296,13 @@ jobs:
     #                       the protocol codec tests on it.
     #   iosArm64            the device slice, linked and never run: running it needs a signed
     #                       app on real hardware. It proves the arm64 slice still compiles.
-    #   wasmJs              built and tested in Google Chrome on Linux, against a Host built by
+    #   wasmJs              built and tested on Linux, against a Host built by
     #                       web/scripts/build-host.sh. skiko's wasm module once reached the test
     #                       page truncated: the app bundle and the test bundle unpacked it into
     #                       the same directory at the same time. The bundles are now built one
     #                       at a time, and a step checks every copy of skiko.wasm before testing.
+    #                       The toolchain runs the page in Playwright's Chromium and offers no way
+    #                       to choose Google Chrome, so tests that need H.264 cannot run here yet.
     #   android             built and tested on Linux.
     name: Build and test the renderer (${{ matrix.platform }})
     runs-on: ${{ matrix.runs-on }}
@@ -387,14 +389,6 @@ jobs:
       - name: Build the Host for the web tests
         if: matrix.platform == 'wasmJs'
         run: ./renderer/web/scripts/build-host.sh
-
-      - name: Put Google Chrome where the web tests start their browser
-        # The runner's preinstalled Google Chrome, not Playwright's open-source Chromium: the
-        # media tests need H.264, which only Chrome decodes.
-        if: matrix.platform == 'wasmJs'
-        env:
-          CHROME_BIN: /usr/bin/google-chrome
-        run: ./.github/scripts/web/use-google-chrome.sh
 
       - name: Test the renderer
         if: matrix.test
