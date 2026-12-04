@@ -25,13 +25,17 @@ import dev.darkpyonix.composerust.foundation.WebViewSettings
 // keeps any document from moving the top page or opening a window.
 //
 // App schemes (`app://host/path`) are served under the page's own origin at
-// `<page folder>/__compose_rust/<scheme>/host/path` by a service worker
+// `<page folder>/__compose_rust/<scheme>/<node>/host/path` by a service worker
 // (`compose-rust-webview-sw.js`), which hands each request to this page over a
-// `MessageChannel`. That is the page talking to its own worker; the Host and the renderer
-// still call each other directly. A page that cannot have a service worker (not HTTPS and not
-// localhost, or the browser refuses one) cannot serve app schemes, and a node that names any
-// reports `WebViewUnavailable("service worker unavailable")`: the only time a web node is
-// unavailable.
+// `MessageChannel`. A `url` on the page's own origin is loaded through the same worker at
+// `<page folder>/__compose_rust/-/<node>/path`, which fetches it and puts the bridge and the
+// start scripts in front of the document's own scripts. `<node>` is a key of the node, so a
+// request reaches the node whose frame made it and no other. That is the page talking to its
+// own worker; the Host and the renderer still call each other directly. A page that cannot
+// have a service worker (not HTTPS and not localhost, or the browser refuses one) cannot serve
+// app schemes, and a node that names any reports `WebViewUnavailable("service worker
+// unavailable")`: the only time a web node is unavailable. Such a page still loads a `url` of
+// its own origin directly, and the bridge and start scripts arrive at the document's load.
 //
 // Nothing here ever reports a lost content process (the browser does not say), and
 // `dev_tools`, `profile` and `user_agent_suffix` do nothing: the browser's developer tools and
@@ -99,12 +103,12 @@ internal class WebWebViewHosts(
 }
 
 /**
- * Routes the service worker's requests to the node they belong to. The worker asks every
- * renderer page it controls; each answers how sure it is that one of its nodes made the
- * request, and the surest one is given it.
+ * Routes the service worker's requests to the node they belong to. Every mapped URL carries the
+ * key of the node whose `<iframe>` it is under, and the worker asks each window it serves for
+ * that key: only the page holding the node claims it.
  */
 internal object WebViewWorkerRouter {
-    private val nodes = LinkedHashSet<WebIframeNode>()
+    private val nodes = LinkedHashMap<String, WebIframeNode>()
     private val claims = HashMap<Int, WebIframeNode>()
     private var installed = false
 
@@ -116,43 +120,36 @@ internal object WebViewWorkerRouter {
 
     fun add(node: WebIframeNode) {
         install()
-        nodes += node
+        nodes[node.nodeKey] = node
     }
 
     fun remove(node: WebIframeNode) {
-        nodes -= node
+        if (nodes[node.nodeKey] === node) nodes.remove(node.nodeKey)
         claims.entries.removeAll { it.value === node }
     }
 
-    private fun claim(key: Int, url: String, referrer: String): Int {
-        var best: WebIframeNode? = null
-        var bestScore = 0
-        for (node in nodes) {
-            val score = node.claim(url, referrer)
-            if (score > bestScore) {
-                best = node
-                bestScore = score
-            }
-        }
-        if (best != null) claims[key] = best
-        return bestScore
+    private fun claim(ticket: Int, nodeKey: String): Int {
+        val node = nodes[nodeKey] ?: return 0
+        if (!node.claims()) return 0
+        claims[ticket] = node
+        return 1
     }
 
-    private fun serve(key: Int) {
-        val node = claims.remove(key)
+    private fun serve(ticket: Int) {
+        val node = claims.remove(ticket)
         if (node == null) {
-            workerReplyFail(key)
+            workerReplyFail(ticket)
             return
         }
-        node.workerRequest(key)
+        node.workerRequest(ticket)
     }
 
-    private fun cancel(key: Int) {
-        for (node in nodes) node.workerCancelled(key)
+    private fun cancel(ticket: Int) {
+        for (node in nodes.values) node.workerCancelled(ticket)
     }
 
-    private fun drop(key: Int) {
-        claims.remove(key)
+    private fun drop(ticket: Int) {
+        claims.remove(ticket)
     }
 }
 
@@ -164,13 +161,18 @@ internal class WebIframeNode(
     private val attach: (handle: Long) -> Unit,
     private val events: WebViewNodeEvents,
 ) : WebViewNode {
-    private class Pending(val key: Int, val started: Double, val document: Boolean, val url: String)
+    private class Pending(val ticket: Int, val started: Double, val document: Boolean, val url: String)
+
+    /** The key this node's mapped URLs carry, so the worker's requests come to it and no other node. */
+    val nodeKey: String = webRandomKey()
 
     private var settings: WebViewSettings? = null
+    private var applied: WebViewSettings? = null
     private var frame: JsAny? = null
     private var handle = 0L
     private var unavailable = false
     private var waitingForWorker = false
+    private var workerState = WORKER_UNKNOWN
     private var disposed = false
     private var loadedUrl = ""
     private var failedDocument: String? = null
@@ -191,9 +193,41 @@ internal class WebIframeNode(
 
     override fun update(next: WebViewSettings) {
         if (disposed || unavailable) return
-        val previous = settings
         settings = next
         if (waitingForWorker) return
+        if (workerState == WORKER_UNKNOWN && needsWorker(next)) {
+            // App schemes, and the start scripts of a document of the page's origin, go
+            // through the service worker: it has to be there before anything loads.
+            waitingForWorker = true
+            worker.start(
+                ready = { workerSettled(WORKER_READY) },
+                failed = { workerSettled(WORKER_FAILED) },
+            )
+            return
+        }
+        applySettings(next)
+    }
+
+    private fun workerSettled(state: Int) {
+        workerState = state
+        waitingForWorker = false
+        if (disposed || unavailable) return
+        settings?.let { applySettings(it) }
+    }
+
+    private fun needsWorker(next: WebViewSettings): Boolean =
+        next.schemes.isNotEmpty() || (next.html == null && next.url?.let { isPageOrigin(it) } == true)
+
+    private fun applySettings(next: WebViewSettings) {
+        if (next.schemes.isNotEmpty() && workerState == WORKER_FAILED) {
+            teardown()
+            unavailable = true
+            showing = false
+            events.unavailable("service worker unavailable")
+            return
+        }
+        val previous = applied
+        applied = next
         if (frame != null && previous != null) {
             if (sameFrame(previous, next)) {
                 if (previous.url != next.url || previous.html != next.html || previous.baseUrl != next.baseUrl) load(next)
@@ -201,32 +235,14 @@ internal class WebIframeNode(
             }
             teardown()
         }
-        if (next.schemes.isNotEmpty()) {
-            // App schemes need the service worker before anything loads.
-            waitingForWorker = true
-            worker.start(
-                ready = {
-                    waitingForWorker = false
-                    if (!disposed && !unavailable && frame == null) settings?.let { build(it) }
-                },
-                failed = {
-                    waitingForWorker = false
-                    if (!disposed && !unavailable) {
-                        unavailable = true
-                        showing = false
-                        events.unavailable("service worker unavailable")
-                    }
-                },
-            )
-            return
-        }
         build(next)
     }
 
     /**
      * Whether [next] can stay in the same `<iframe>`. Only what the web reads when it makes one
      * counts: developer tools, the profile and the user agent suffix do nothing here, so a change
-     * to them neither makes the frame again nor loses the page.
+     * to them neither makes the frame again nor loses the page. The file root does nothing
+     * either: no folder opens a file on the web.
      */
     private fun sameFrame(previous: WebViewSettings, next: WebViewSettings): Boolean =
         previous.documentStartScripts == next.documentStartScripts &&
@@ -274,18 +290,26 @@ internal class WebIframeNode(
         }
         if (url == null) return
         if (isFileUrl(url)) {
-            // No folder makes a file reachable from a page: the frame keeps what it had.
+            // No folder makes a file reachable from a page, whatever the file root says: the
+            // frame keeps what it had.
             loadedUrl = url
             events.loadFinished(url, false)
             return
         }
         val scheme = schemeOf(url)
-        val src = if (scheme != null && scheme in next.schemes) {
-            if (page.isNotEmpty()) origins += page
-            mapToWorker(url)
-        } else {
-            originOf(url)?.let { origins += it }
-            url
+        val src = when {
+            scheme != null && scheme in next.schemes -> {
+                if (page.isNotEmpty()) origins += page
+                mapScheme(url)
+            }
+            isPageOrigin(url) && workerState == WORKER_READY -> {
+                origins += page
+                mapPageOrigin(url)
+            }
+            else -> {
+                originOf(url)?.let { origins += it }
+                url
+            }
         }
         loadedUrl = url
         webFrameSetSrc(target, src)
@@ -316,7 +340,19 @@ internal class WebIframeNode(
                 failedDocument = null
                 events.loadFinished(url, success)
             }
-            FRAME_NAVIGATE -> return if (allowNavigation(canonical(a), n == 1)) 0 else 1
+            FRAME_NAVIGATE -> {
+                val url = canonical(a)
+                if (!allowNavigation(url, n == 1)) return 1
+                // A document of the page's origin is loaded through the worker, so its start
+                // scripts run first: the navigation is made again under the node's path.
+                if (workerState == WORKER_READY && !a.startsWith(worker.prefix) && isPageOrigin(url)) {
+                    val target = frame ?: return 1
+                    loadedUrl = url
+                    webFrameSetSrcLater(target, mapPageOrigin(url))
+                    return 1
+                }
+                return 0
+            }
             FRAME_NEW_WINDOW -> events.newWindowRequested(canonical(a), n == 1)
             FRAME_TITLE -> events.titleChanged(a)
             FRAME_MESSAGE -> events.message(a)
@@ -342,76 +378,79 @@ internal class WebIframeNode(
         val lower = url.lowercase()
         if (lower.startsWith("about:")) return true
         val scheme = schemeOf(url)
-        val current = settings ?: return false
+        val current = applied ?: return false
         if (scheme != null && scheme in current.schemes) return true
         val origin = originOf(url) ?: return false
         return origin in origins
     }
 
-    /** A URL the frame reported, with a worker path turned back into the app scheme URL it stands for. */
+    /** A URL the frame reported, with a worker path turned back into the URL it stands for. */
     private fun canonical(url: String): String {
         val prefix = worker.prefix
         if (!url.startsWith(prefix)) return url
-        val rest = url.substring(prefix.length)
-        val slash = rest.indexOf('/')
-        if (slash <= 0) return url
-        return rest.substring(0, slash) + "://" + rest.substring(slash + 1)
+        val parts = url.substring(prefix.length).split('/', limit = 3)
+        if (parts.size < 3) return url
+        return if (parts[0] == PAGE_ORIGIN_KIND) pageOrigin() + "/" + parts[2] else parts[0] + "://" + parts[2]
     }
 
-    private fun mapToWorker(url: String): String {
+    /** `app://host/path` as `<prefix>app/<node>/host/path`. */
+    private fun mapScheme(url: String): String {
         val colon = url.indexOf("://")
-        return worker.prefix + url.substring(0, colon) + "/" + url.substring(colon + 3)
+        return worker.prefix + url.substring(0, colon) + "/" + nodeKey + "/" + url.substring(colon + 3)
     }
 
-    // ----- app scheme requests from the service worker -----
-
-    /** How sure this node is that it made a request for [url]: 2 sure, 1 its scheme, 0 not its. */
-    fun claim(url: String, referrer: String): Int {
-        val current = settings ?: return 0
-        if (frame == null) return 0
-        val scheme = schemeOf(url) ?: return 0
-        if (scheme !in current.schemes) return 0
-        val target = frame ?: return 0
-        if (url == loadedUrl) return 2
-        if (referrer.isNotEmpty() && webFrameDocumentUrl(target) == referrer) return 2
-        return 1
+    /** `<origin>/path` as `<prefix>-/<node>/path`. */
+    private fun mapPageOrigin(url: String): String {
+        val rest = pathOf(url).removePrefix("/")
+        return worker.prefix + PAGE_ORIGIN_KIND + "/" + nodeKey + "/" + rest
     }
 
-    fun workerRequest(key: Int) {
-        val id = nextRequestId++
-        val url = workerRequestUrl(key)
-        val destination = workerRequestDestination(key)
+    // ----- requests from the service worker -----
+
+    /** Whether this node takes a request the worker made under its key. */
+    fun claims(): Boolean = frame != null && !disposed
+
+    fun workerRequest(ticket: Int) {
+        val destination = workerRequestDestination(ticket)
         val document = destination == "document" || destination == "iframe"
-        pending[id] = Pending(key, now(), document, url)
+        if (workerRequestKind(ticket) == PAGE_ORIGIN_KIND) {
+            // The worker fetches a page of this origin itself; the node only adds what goes first.
+            workerReplyProxy(ticket, if (document) applied?.let { prelude(it) } ?: "" else "")
+            return
+        }
+        val id = nextRequestId++
+        val url = workerRequestUrl(ticket)
+        pending[id] = Pending(ticket, now(), document, url)
         val headers = LinkedHashMap<String, String>()
-        val pairs = workerRequestHeaders(key).split('\u0000')
+        val pairs = workerRequestHeaders(ticket).split('\u0000')
         var index = 0
         while (index + 1 < pairs.size) {
             headers[pairs[index]] = pairs[index + 1]
             index += 2
         }
-        val body = workerRequestBody(key)?.let { bytesOfJs(it) }
-        events.resourceRequested(id, url, workerRequestMethod(key), headers, body)
+        val body = workerRequestBody(ticket)?.let { bytesOfJs(it) }
+        events.resourceRequested(id, url, workerRequestMethod(ticket), headers, body)
     }
 
-    fun workerCancelled(key: Int) {
-        val entry = pending.entries.firstOrNull { it.value.key == key } ?: return
+    fun workerCancelled(ticket: Int) {
+        val entry = pending.entries.firstOrNull { it.value.ticket == ticket } ?: return
         pending.remove(entry.key)
-        workerForget(key)
+        workerForget(ticket)
         events.resourceCancelled(entry.key)
     }
 
-    override fun answer(requestId: Long, status: Int, mime: String, body: ByteArray) {
+    override fun answer(requestId: Long, status: Int, mime: String, headers: Map<String, String>, body: ByteArray) {
         val request = pending.remove(requestId) ?: return
         val html = mime.substringBefore(';').trim().equals("text/html", ignoreCase = true)
-        val prelude = if (request.document && html) settings?.let { prelude(it) } ?: "" else ""
-        workerReplyAnswer(request.key, status, mime, jsBytesOfKotlin(body), prelude)
+        val prelude = if (request.document && html) applied?.let { prelude(it) } ?: "" else ""
+        val names = headers.entries.joinToString("\u0000") { it.key.replace("\u0000", "") + "\u0000" + it.value.replace("\u0000", "") }
+        workerReplyAnswer(request.ticket, status, mime, names, jsBytesOfKotlin(body), prelude)
     }
 
     override fun fail(requestId: Long) {
         val request = pending.remove(requestId) ?: return
         if (request.document) failedDocument = request.url
-        workerReplyFail(request.key)
+        workerReplyFail(request.ticket)
     }
 
     override fun expire() {
@@ -421,7 +460,7 @@ internal class WebIframeNode(
         for ((id, request) in late) {
             pending.remove(id)
             if (request.document) failedDocument = request.url
-            workerReplyFail(request.key)
+            workerReplyFail(request.ticket)
             events.resourceCancelled(id)
         }
     }
@@ -432,7 +471,7 @@ internal class WebIframeNode(
         val open = pending.toList()
         pending.clear()
         for ((id, request) in open) {
-            workerReplyFail(request.key)
+            workerReplyFail(request.ticket)
             events.resourceCancelled(id)
         }
     }
@@ -487,7 +526,13 @@ internal class WebIframeNode(
     companion object {
         private const val ANSWER_LIMIT_MILLIS = 30_000.0
         const val CROSS_ORIGIN = "cross-origin document"
+        /** The first path segment of a mapped URL on the page's own origin; no scheme starts with `-`. */
+        const val PAGE_ORIGIN_KIND = "-"
         private var nextRequestId = 1L
+
+        private const val WORKER_UNKNOWN = 0
+        private const val WORKER_READY = 1
+        private const val WORKER_FAILED = 2
 
         const val FRAME_LOAD = 1
         const val FRAME_NAVIGATE = 2
@@ -511,6 +556,25 @@ internal class WebScriptError(message: String) : Exception(message)
 private const val BRIDGE_PRELUDE =
     "(function(){try{var f=window.frameElement;var h=f&&f.parentNode&&f.parentNode.__composeRustInstall;" +
         "if(typeof h==='function')h(window,true);}catch(e){}})();"
+
+/** Whether [url] is an http(s) URL on the page's own origin. */
+private fun isPageOrigin(url: String): Boolean {
+    val page = pageOrigin()
+    return page.isNotEmpty() && originOf(url) == page
+}
+
+private fun pathOf(url: String): String = js(
+    """(() => { try { const u = new URL(url, document.baseURI); return u.pathname + u.search; } catch (e) { return '/'; } })()"""
+)
+
+private fun webRandomKey(): String = js(
+    """(() => {
+        const bytes = new Uint8Array(12);
+        if (globalThis.crypto && crypto.getRandomValues) crypto.getRandomValues(bytes);
+        else for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+        return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    })()"""
+)
 
 private fun isFileUrl(url: String): Boolean = url.trimStart().lowercase().startsWith("file:")
 
@@ -613,7 +677,7 @@ private fun registerAppSchemeWorker(script: String, ready: () -> Unit, failed: (
 )
 
 private fun installWorkerDispatcher(
-    claim: (Int, String, String) -> Int,
+    claim: (Int, String) -> Int,
     serve: (Int) -> Unit,
     cancel: (Int) -> Unit,
     drop: (Int) -> Unit,
@@ -624,26 +688,26 @@ private fun installWorkerDispatcher(
         let next = 1;
         g.__composeRustWebViewWorker = (data, port) => {
             if (!data || data.t !== 'compose-rust-claim' || !port) return;
-            const key = next++;
-            table.set(key, { port, url: String(data.url || ''), serve: null });
-            const score = claim(key, String(data.url || ''), String(data.referrer || ''));
+            const ticket = next++;
+            table.set(ticket, { port, url: String(data.url || ''), kind: String(data.kind || ''), serve: null });
+            const score = claim(ticket, String(data.node || ''));
             if (score <= 0) {
-                table.delete(key);
+                table.delete(ticket);
                 port.postMessage({ score: 0 });
                 return;
             }
             port.onmessage = (event) => {
                 const message = event.data || {};
-                const entry = table.get(key);
+                const entry = table.get(ticket);
                 if (message.t === 'serve' && entry) {
                     entry.serve = message;
-                    serve(key);
+                    serve(ticket);
                 } else if (message.t === 'cancel') {
-                    cancel(key);
-                    table.delete(key);
+                    cancel(ticket);
+                    table.delete(ticket);
                 } else if (message.t === 'release') {
-                    drop(key);
-                    table.delete(key);
+                    drop(ticket);
+                    table.delete(ticket);
                 }
             };
             port.postMessage({ score });
@@ -656,21 +720,25 @@ private fun installWorkerDispatcher(
     }"""
 )
 
-private fun workerRequestUrl(key: Int): String = js(
-    """(() => { const e = globalThis.__composeRustWebViewRequests.get(key); return e ? e.url : ''; })()"""
+private fun workerRequestUrl(ticket: Int): String = js(
+    """(() => { const e = globalThis.__composeRustWebViewRequests.get(ticket); return e ? e.url : ''; })()"""
 )
 
-private fun workerRequestMethod(key: Int): String = js(
-    """(() => { const e = globalThis.__composeRustWebViewRequests.get(key); return (e && e.serve && e.serve.method) ? String(e.serve.method) : 'GET'; })()"""
+private fun workerRequestKind(ticket: Int): String = js(
+    """(() => { const e = globalThis.__composeRustWebViewRequests.get(ticket); return e ? e.kind : ''; })()"""
 )
 
-private fun workerRequestDestination(key: Int): String = js(
-    """(() => { const e = globalThis.__composeRustWebViewRequests.get(key); return (e && e.serve && e.serve.destination) ? String(e.serve.destination) : ''; })()"""
+private fun workerRequestMethod(ticket: Int): String = js(
+    """(() => { const e = globalThis.__composeRustWebViewRequests.get(ticket); return (e && e.serve && e.serve.method) ? String(e.serve.method) : 'GET'; })()"""
 )
 
-private fun workerRequestHeaders(key: Int): String = js(
+private fun workerRequestDestination(ticket: Int): String = js(
+    """(() => { const e = globalThis.__composeRustWebViewRequests.get(ticket); return (e && e.serve && e.serve.destination) ? String(e.serve.destination) : ''; })()"""
+)
+
+private fun workerRequestHeaders(ticket: Int): String = js(
     """(() => {
-        const e = globalThis.__composeRustWebViewRequests.get(key);
+        const e = globalThis.__composeRustWebViewRequests.get(ticket);
         const list = (e && e.serve && e.serve.headers) || [];
         const out = [];
         for (const pair of list) { out.push(String(pair[0]).split('\u0000').join(''), String(pair[1]).split('\u0000').join('')); }
@@ -678,39 +746,53 @@ private fun workerRequestHeaders(key: Int): String = js(
     })()"""
 )
 
-private fun workerRequestBody(key: Int): JsAny? = js(
+private fun workerRequestBody(ticket: Int): JsAny? = js(
     """(() => {
-        const e = globalThis.__composeRustWebViewRequests.get(key);
+        const e = globalThis.__composeRustWebViewRequests.get(ticket);
         const b = e && e.serve && e.serve.body;
         if (!b) return null;
         return (b instanceof Uint8Array) ? b : new Uint8Array(b);
     })()"""
 )
 
-private fun workerReplyAnswer(key: Int, status: Int, mime: String, body: JsAny, prelude: String): Unit = js(
+private fun workerReplyAnswer(ticket: Int, status: Int, mime: String, headers: String, body: JsAny, prelude: String): Unit = js(
     """{
         const table = globalThis.__composeRustWebViewRequests;
-        const e = table && table.get(key);
+        const e = table && table.get(ticket);
         if (e) {
-            table.delete(key);
-            try { e.port.postMessage({ t: 'answer', status, mime, body, prelude }, [body.buffer]); } catch (err) {}
+            table.delete(ticket);
+            const flat = headers ? headers.split('\u0000') : [];
+            const pairs = [];
+            for (let i = 0; i + 1 < flat.length; i += 2) pairs.push([flat[i], flat[i + 1]]);
+            try { e.port.postMessage({ t: 'answer', status, mime, headers: pairs, body, prelude }); } catch (err) {}
         }
     }"""
 )
 
-private fun workerReplyFail(key: Int): Unit = js(
+private fun workerReplyProxy(ticket: Int, prelude: String): Unit = js(
     """{
         const table = globalThis.__composeRustWebViewRequests;
-        const e = table && table.get(key);
+        const e = table && table.get(ticket);
         if (e) {
-            table.delete(key);
+            table.delete(ticket);
+            try { e.port.postMessage({ t: 'proxy', prelude }); } catch (err) {}
+        }
+    }"""
+)
+
+private fun workerReplyFail(ticket: Int): Unit = js(
+    """{
+        const table = globalThis.__composeRustWebViewRequests;
+        const e = table && table.get(ticket);
+        if (e) {
+            table.delete(ticket);
             try { e.port.postMessage({ t: 'fail' }); } catch (err) {}
         }
     }"""
 )
 
-private fun workerForget(key: Int): Unit = js(
-    """{ const table = globalThis.__composeRustWebViewRequests; if (table) table.delete(key); }"""
+private fun workerForget(ticket: Int): Unit = js(
+    """{ const table = globalThis.__composeRustWebViewRequests; if (table) table.delete(ticket); }"""
 )
 
 /**
@@ -757,7 +839,16 @@ private fun createWebFrame(reportFn: (Int, String, String, Int) -> Int, prelude:
         const report = (kind, a, b, n) => st.report(kind, a, b, n);
 
         const sameDoc = () => { try { return iframe.contentDocument ? iframe.contentWindow : null; } catch (e) { return null; } };
-        const canvas = () => document.querySelector('canvas');
+        // Compose draws into a canvas inside its viewport's shadow root.
+        const canvas = () => {
+            const direct = document.querySelector('canvas');
+            if (direct) return direct;
+            for (const el of document.querySelectorAll('*')) {
+                const c = el.shadowRoot && el.shadowRoot.querySelector('canvas');
+                if (c) return c;
+            }
+            return null;
+        };
 
         // The bridge and the hooks, in one same-origin window. The prelude calls this before the
         // document's own scripts; a document that came without it gets it at its load.
@@ -930,6 +1021,18 @@ private fun webFrameSetSrc(wrapper: JsAny, src: String): Unit = js(
         st.src = src;
         st.iframe.removeAttribute('srcdoc');
         st.iframe.src = src;
+    }"""
+)
+
+private fun webFrameSetSrcLater(wrapper: JsAny, src: String): Unit = js(
+    """{
+        const st = wrapper.__crw;
+        setTimeout(() => {
+            st.selfNav = true;
+            st.src = src;
+            st.iframe.removeAttribute('srcdoc');
+            st.iframe.src = src;
+        }, 0);
     }"""
 )
 

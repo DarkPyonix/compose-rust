@@ -2,6 +2,11 @@
 
 package dev.darkpyonix.composerust.ui.platform
 
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.remember
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.window.ComposeViewport
 import dev.darkpyonix.composerust.foundation.NativeHole
 import dev.darkpyonix.composerust.foundation.NativeRect
 import dev.darkpyonix.composerust.foundation.NativeViewWindowEvents
@@ -9,6 +14,16 @@ import dev.darkpyonix.composerust.foundation.WebNavigationVerdict
 import dev.darkpyonix.composerust.foundation.WebViewNode
 import dev.darkpyonix.composerust.foundation.WebViewNodeEvents
 import dev.darkpyonix.composerust.foundation.WebViewSettings
+import dev.darkpyonix.composerust.protocol.HostEvent
+import dev.darkpyonix.composerust.tooling.HostResponse
+import dev.darkpyonix.composerust.protocol.Modifier as ProtocolModifier
+import dev.darkpyonix.composerust.protocol.Mutation
+import dev.darkpyonix.composerust.protocol.PropertyKind
+import dev.darkpyonix.composerust.protocol.PropertyValue
+import dev.darkpyonix.composerust.protocol.WidgetKind
+import dev.darkpyonix.composerust.runtime.ComposeRustContent
+import dev.darkpyonix.composerust.runtime.rememberComposeRustHost
+import dev.darkpyonix.composerust.tooling.FakeHostConnection
 import kotlin.js.Promise
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -18,6 +33,7 @@ import kotlin.test.fail
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.promise
+import kotlinx.coroutines.withTimeout
 
 /**
  * The web's `WebView`, in the browser the test runs in: a real `<iframe>` in the page, placed
@@ -25,10 +41,12 @@ import kotlinx.coroutines.promise
  * (its origin is opaque, so the page cannot reach into it) and a `srcdoc` one for a document of
  * the page's own origin.
  *
- * The service worker is the page's own and cannot be registered from a test page, so the app
- * scheme tests put a stand-in for it and drive the page's half of its protocol, the
- * `MessageChannel` the worker talks over, exactly as the worker does.
+ * The service worker tests register the real worker: `testResources` (the tree the toolchain
+ * serves beside the test page) carries `compose-rust-webview-sw.js` and a page of the test
+ * page's own origin. The routing and 30 second tests drive the page's half of the worker's
+ * `MessageChannel` directly, because they need a clock and answers the test controls.
  */
+@OptIn(ExperimentalComposeUiApi::class)
 class WebWebViewHostsTest {
     private class FakeWorker(private val available: Boolean) : AppSchemeWorker {
         var started = 0
@@ -84,13 +102,18 @@ class WebWebViewHostsTest {
         val window: WebNativeViewWindow,
         val node: WebViewNode,
         val events: Recorder,
-        val worker: FakeWorker,
+        val worker: AppSchemeWorker,
         val clock: DoubleArray,
     ) {
         val element: JsAny get() = (node as WebIframeNode).element ?: fail("the node made no frame")
     }
 
-    private fun harness(id: Int, workerAvailable: Boolean = true, shared: ArrayList<String>? = null): Harness {
+    private fun harness(
+        id: Int,
+        workerAvailable: Boolean = true,
+        shared: ArrayList<String>? = null,
+        realWorker: Boolean = false,
+    ): Harness {
         val window = WebNativeViewWindow()
         val events = Recorder(shared)
         if (shared != null) {
@@ -99,7 +122,7 @@ class WebWebViewHostsTest {
                 override fun scaleChanged(scale: Float) {}
             }
         }
-        val worker = FakeWorker(workerAvailable)
+        val worker: AppSchemeWorker = if (realWorker) BrowserAppSchemeWorker else FakeWorker(workerAvailable)
         val clock = doubleArrayOf(1_000.0)
         val hosts = WebWebViewHosts(window, worker) { clock[0] }
         val node = hosts.node(window.parentHandle, { handle ->
@@ -203,47 +226,150 @@ class WebWebViewHostsTest {
 
     @Test
     fun fr92_web_app_scheme_through_the_service_worker(): Promise<JsAny?> = GlobalScope.promise<JsAny?> {
-        val h = harness(9204)
-        h.node.update(WebViewSettings(url = "app://main/index.html", schemes = listOf("app")))
-        assertEquals(1, h.worker.started)
-        assertEquals("http://page.test/__compose_rust/app/main/index.html", frameSrc(frameOf(h.element)))
-
-        val channel = workerAsk("app://main/index.html", "")
-        waitUntil("the claim") { workerReply(channel) != "" }
-        assertEquals("score 2", workerReply(channel))
-        workerServe(channel, "GET", "iframe")
-        waitUntil("the request") { h.events.requests.isNotEmpty() }
+        if (!serviceWorkersAvailable()) fail("this page cannot register a service worker; the test requires a secure context in Chromium")
+        val h = harness(9204, realWorker = true)
+        h.node.update(
+            WebViewSettings(
+                url = "app://main/index.html",
+                schemes = listOf("app"),
+                documentStartScripts = listOf("window.__first = !document.getElementById('x');"),
+            ),
+        )
+        waitUntil("the page's request", timeoutMillis = 8000) { h.events.requests.isNotEmpty() }
         assertEquals("request GET app://main/index.html", h.events.first("request "))
+        h.node.answer(
+            h.events.requests[0],
+            200,
+            "text/html",
+            mapOf("x-served-by" to "host"),
+            (
+                "<!doctype html><p id=x>from the app</p><script>" +
+                    "fetch('data.txt').then((r) => r.text()).then((t) => " +
+                    "window.darkpyonix.postMessage(document.getElementById('x').textContent + '|' + window.__first + '|' + t));" +
+                    "</script>"
+                ).encodeToByteArray(),
+        )
+        // The page's relative request stays under the node's key and comes back to it.
+        waitUntil("the subresource request", timeoutMillis = 4000) { h.events.requests.size == 2 }
+        assertEquals("request GET app://main/data.txt", h.events.log.last { it.startsWith("request ") })
+        h.node.answer(h.events.requests[1], 200, "text/plain", emptyMap(), "payload".encodeToByteArray())
+        waitUntil("the page's message", timeoutMillis = 4000) { h.events.count("message ") == 1 }
+        assertEquals("message \"from the app|true|payload\"", h.events.first("message "))
+        assertEquals("from the app", frameEval(frameOf(h.element), "document.getElementById('x').textContent"))
+        assertEquals("load true app://main/index.html", h.events.first("load "))
+        h.node.dispose()
+        null
+    }
 
-        h.node.answer(h.events.requests[0], 200, "text/html", "<p>from the app</p>".encodeToByteArray())
+    @Test
+    fun fr92_web_same_origin_url_runs_start_scripts_first(): Promise<JsAny?> = GlobalScope.promise<JsAny?> {
+        if (!serviceWorkersAvailable()) fail("this page cannot register a service worker; the test requires a secure context in Chromium")
+        val page = resolveUrl("webview-same-origin.html")
+        val h = harness(9207, realWorker = true)
+        h.node.update(WebViewSettings(url = page, documentStartScripts = listOf("window.__started = 'first';")))
+        waitUntil("the load", timeoutMillis = 8000) { h.events.count("load ") == 1 }
+        assertEquals("load true $page", h.events.first("load "))
+        assertTrue(frameSrc(frameOf(h.element)).contains("/__compose_rust/-/"), frameSrc(frameOf(h.element)))
+        // What the page's own first script saw: the bridge and the start script already there.
+        assertEquals("object,first", frameEval(frameOf(h.element), "window.__seen"))
+        assertEquals("title Same origin", h.events.first("title "))
+        h.node.dispose()
+        null
+    }
+
+    @Test
+    fun fr92_web_app_scheme_requests_reach_only_their_node(): Promise<JsAny?> = GlobalScope.promise<JsAny?> {
+        val a = harness(9208)
+        val b = harness(9209)
+        a.node.update(WebViewSettings(url = "app://main/index.html", schemes = listOf("app")))
+        b.node.update(WebViewSettings(url = "app://main/index.html", schemes = listOf("app")))
+        assertEquals(1, (a.worker as FakeWorker).started)
+        val keyA = (a.node as WebIframeNode).nodeKey
+        val keyB = (b.node as WebIframeNode).nodeKey
+        assertTrue(keyA != keyB)
+        assertEquals("http://page.test/__compose_rust/app/$keyB/main/index.html", frameSrc(frameOf(b.element)))
+
+        // The same URL under b's key is b's, and only b's.
+        val channel = workerAsk("app://main/index.html", "app", keyB)
+        waitUntil("the claim") { workerReply(channel) != "" }
+        assertEquals("score 1", workerReply(channel))
+        workerServe(channel, "GET", "iframe")
+        waitUntil("the request") { b.events.requests.isNotEmpty() }
+        assertEquals(0, a.events.count("request "))
+        b.node.answer(b.events.requests[0], 200, "text/html", mapOf("x-a" to "1"), "<p>from the app</p>".encodeToByteArray())
         waitUntil("the answer") { workerReply(channel).startsWith("answer") }
         val answer = workerReply(channel)
-        assertTrue(answer.startsWith("answer 200 text/html <p>from the app</p>"), answer)
+        assertTrue(answer.startsWith("answer 200 text/html x-a=1 <p>from the app</p>"), answer)
         assertTrue(answer.contains("__composeRustInstall"), "a document answer carries the bridge prelude")
 
-        // A request for a scheme the node does not serve is nobody's.
-        val foreign = workerAsk("other://main/x", "")
+        // A key no node has is nobody's.
+        val foreign = workerAsk("app://main/x", "app", "no-such-node")
         waitUntil("the refusal") { workerReply(foreign) != "" }
         assertEquals("score 0", workerReply(foreign))
 
         // Failed, and unanswered past 30 seconds: both a network error, the second cancelled.
-        val failed = workerAsk("app://main/a.js", "")
+        val failed = workerAsk("app://main/a.js", "app", keyA)
         waitUntil("the claim") { workerReply(failed) != "" }
         workerServe(failed, "GET", "script")
-        waitUntil("the request") { h.events.requests.size == 2 }
-        h.node.fail(h.events.requests[1])
+        waitUntil("the request") { a.events.requests.size == 1 }
+        a.node.fail(a.events.requests[0])
         waitUntil("the failure") { workerReply(failed) == "fail" }
 
-        val late = workerAsk("app://main/b.js", "")
+        val late = workerAsk("app://main/b.js", "app", keyA)
         waitUntil("the claim") { workerReply(late) != "" }
         workerServe(late, "GET", "script")
-        waitUntil("the request") { h.events.requests.size == 3 }
-        h.clock[0] += 30_000.0
-        h.node.expire()
+        waitUntil("the request") { a.events.requests.size == 2 }
+        a.clock[0] += 30_000.0
+        a.node.expire()
         waitUntil("the timeout") { workerReply(late) == "fail" }
-        assertEquals("cancelled ${h.events.requests[2]}", h.events.first("cancelled "))
+        assertEquals("cancelled ${a.events.requests[1]}", a.events.first("cancelled "))
+        assertEquals(0, b.events.count("cancelled "))
 
-        h.node.dispose()
+        a.node.dispose()
+        b.node.dispose()
+        null
+    }
+
+    @Test
+    fun fr92_web_app_shortcut_in_a_same_origin_frame_reaches_compose(): Promise<JsAny?> = GlobalScope.promise<JsAny?> {
+        createKeyViewport()
+        val connection = FakeHostConnection(
+            listOf(
+                Mutation.Create(KEY_ROOT, WidgetKind.Box),
+                Mutation.SetModifier(KEY_ROOT, 0, ProtocolModifier.FillMaxWidth),
+                Mutation.SetModifier(KEY_ROOT, 1, ProtocolModifier.FillMaxHeight),
+                Mutation.SetProp(KEY_ROOT, PropertyKind.OnKeyDown, PropertyValue.Integer(KEY_HANDLER)),
+                Mutation.RequestFocus(KEY_ROOT),
+            ),
+        )
+        connection.respondWith { event -> HostResponse(result = if (event is HostEvent.KeyDown) 1 else 0) }
+        try {
+            ComposeViewport(KEY_VIEWPORT) {
+                ComposeRustContent(rememberComposeRustHost(remember { connection }), Modifier.fillMaxSize())
+            }
+            withTimeout(10_000) {
+                while (!connection.initialized || !keyCanvasReady()) delay(20)
+            }
+            delay(250)
+            val h = harness(9210)
+            h.node.update(WebViewSettings(html = "<input id=a>"))
+            waitUntil("the load") { h.events.count("load ") == 1 }
+            val prevented = frameEval(
+                frameOf(h.element),
+                "(() => { const e = new KeyboardEvent('keydown', { key: 'w', code: 'KeyW', ctrlKey: true, bubbles: true, cancelable: true });" +
+                    " document.getElementById('a').dispatchEvent(e); return e.defaultPrevented; })()",
+            )
+            withTimeout(5_000) {
+                while (connection.events.none { it is HostEvent.KeyDown }) delay(20)
+            }
+            val key = connection.events.filterIsInstance<HostEvent.KeyDown>().first()
+            assertEquals(KEY_HANDLER, key.handlerId)
+            assertTrue(key.ctrlKey, "the shortcut kept its Ctrl")
+            assertEquals("true", prevented, "the application consumed the shortcut, so the page did not get it")
+            h.node.dispose()
+        } finally {
+            removeKeyViewport()
+        }
         null
     }
 
@@ -470,19 +596,20 @@ class WebWebViewHostsTest {
             WebViewSettings(
                 html = "<script>window.__kept = 1; fetch('file:///etc/hosts').then(" +
                     "() => window.darkpyonix.postMessage('read'), () => window.darkpyonix.postMessage('blocked'));</script>",
+                fileRoot = "/etc",
             ),
         )
         waitUntil("the fetch") { h.events.count("message ") == 1 }
         assertEquals("message \"blocked\"", h.events.first("message "))
 
-        // A navigation to a file is refused even when the handler lets it through.
+        // A navigation to a file under the file root is refused even when the handler lets it through.
         frameEval(frameOf(h.element), "(location.href = 'file:///etc/hosts', '')")
         delay(150)
         assertEquals("1", frameEval(frameOf(h.element), "String(window.__kept)"))
 
         // So is a file as the node's url: nothing loads.
         val src = frameSrc(frameOf(h.element))
-        h.node.update(WebViewSettings(html = null, url = "file:///etc/hosts"))
+        h.node.update(WebViewSettings(html = null, url = "file:///etc/hosts", fileRoot = "/etc"))
         assertEquals("load false file:///etc/hosts", h.events.log.last { it.startsWith("load ") })
         assertEquals(src, frameSrc(frameOf(h.element)))
         h.node.dispose()
@@ -603,18 +730,20 @@ private fun removeCanvasKeyCounter(): Unit = js(
     "{ const c = document.getElementById('compose-rust-test-canvas'); if (c) c.remove(); }"
 )
 
-/** Asks the page, as the service worker does, whose request [url] is; returns the worker's end of the channel. */
-private fun workerAsk(url: String, referrer: String): JsAny = js(
+/** Asks the page, as the service worker does, for node [node]'s request [url]; returns the worker's end of the channel. */
+private fun workerAsk(url: String, kind: String, node: String): JsAny = js(
     """(() => {
         const channel = new MessageChannel();
         const state = { port: channel.port1, reply: '' };
         channel.port1.onmessage = (event) => {
             const m = event.data || {};
             if ('score' in m) state.reply = 'score ' + m.score;
-            else if (m.t === 'answer') state.reply = 'answer ' + m.status + ' ' + m.mime + ' ' + new TextDecoder().decode(m.body) + ' ' + (m.prelude || '');
+            else if (m.t === 'answer') state.reply = 'answer ' + m.status + ' ' + m.mime + ' ' +
+                (m.headers || []).map((p) => p[0] + '=' + p[1]).join(',') + ' ' +
+                new TextDecoder().decode(m.body) + ' ' + (m.prelude || '');
             else if (m.t === 'fail') state.reply = 'fail';
         };
-        globalThis.__composeRustWebViewWorker({ t: 'compose-rust-claim', url, referrer }, channel.port2);
+        globalThis.__composeRustWebViewWorker({ t: 'compose-rust-claim', url, kind, node }, channel.port2);
         return state;
     })()"""
 )
@@ -624,3 +753,30 @@ private fun workerReply(state: JsAny): String = js("state.reply")
 private fun workerServe(state: JsAny, method: String, destination: String): Unit = js(
     "{ state.reply = ''; state.port.postMessage({ t: 'serve', method, headers: [['accept', '*/*']], body: null, destination }); }"
 )
+
+private fun serviceWorkersAvailable(): Boolean = js(
+    "!!(globalThis.isSecureContext && typeof navigator !== 'undefined' && navigator.serviceWorker)"
+)
+
+private fun resolveUrl(path: String): String = js("new URL(path, document.baseURI).href")
+
+private const val KEY_VIEWPORT = "web-webview-key-test"
+private const val KEY_ROOT = 1
+private const val KEY_HANDLER = 77L
+
+private fun createKeyViewport(): Unit = js("""{
+    const old = document.getElementById('web-webview-key-test');
+    if (old) old.remove();
+    const container = document.createElement('div');
+    container.id = 'web-webview-key-test';
+    container.style.width = '400px';
+    container.style.height = '300px';
+    document.body.appendChild(container);
+}""")
+
+private fun keyCanvasReady(): Boolean = js("""(() => {
+    const root = document.getElementById('web-webview-key-test');
+    return !!root?.firstElementChild?.firstElementChild?.shadowRoot?.querySelector('canvas');
+})()""")
+
+private fun removeKeyViewport(): Unit = js("document.getElementById('web-webview-key-test')?.remove()")

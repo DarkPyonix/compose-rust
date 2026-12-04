@@ -386,7 +386,14 @@ private fun domBlurSlot(id: Int): Unit = js(
 private fun domFocusCanvas(): Unit = js(
     """{
         if (typeof document !== 'undefined') {
-            const canvas = document.querySelector('canvas');
+            let canvas = document.querySelector('canvas');
+            if (!canvas) {
+                // Compose draws into a canvas inside its viewport's shadow root.
+                for (const el of document.querySelectorAll('*')) {
+                    canvas = el.shadowRoot && el.shadowRoot.querySelector('canvas');
+                    if (canvas) break;
+                }
+            }
             if (canvas && typeof canvas.focus === 'function') canvas.focus({ preventScroll: true });
         }
     }"""
