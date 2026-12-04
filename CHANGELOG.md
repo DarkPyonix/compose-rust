@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Video and audio players
+
+`VideoPlayer!` and `AudioPlayer!` play media with each platform's own player: AVPlayer on macOS and iOS, `MediaPlayer` on Android, Media Foundation on Windows, GStreamer (opened at run time) on Linux, and the document's own `<video>` and `<audio>` on the web. A video's frames are drawn into its node like a picture, so corners, clipping, alpha and anything laid over it work as they do on any node, and the design system draws the controls over it. The source is a URL or an asset registered as the new `AssetKind::Bytes`. Playback state stays in the Renderer: `playing`, `muted`, `volume`, `looping` and `rate` say what the application wants, `use_media_controller()` sends `play`, `pause`, `seek` and `seek_by`, and `on_state_changed` hears the state and, once a second unless told otherwise, the position. A failure is an `on_error` event, never a crash, and where no player can be made the player's children are drawn instead. The playing player answers the keyboard's media keys and shows in the system's now playing display; `background = true` keeps it playing while the application is in the background. The schema hash moves (widgets 50 and 51, properties 258 to 271, events 86 to 88, payloads 52 and 53, command 49) (FR-96, [#1168](https://github.com/DarkPyonix/compose-rust/issues/1168)).
+
 ### `NativeView` on the Windows Kotlin/Native renderer
 
 The Windows renderer places a Host's platform view in its window. The view is an `HWND` made against the handle that `NativeViewParent` reports, with `kind` `Win32`. The window puts it in a child window of its own, above the frame and above every view attached before it. The view is cut to its ancestors' clip, the surfaces drawn above it are cut out of it, and it moves with the frame it was laid out in. Its focus is reported, and the pointer leaving the scene for it and coming back reaches the scene as an exit and an enter. The view is never destroyed: it is hidden when it is detached or the window closes. See [#932](https://github.com/DarkPyonix/compose-rust/issues/932).

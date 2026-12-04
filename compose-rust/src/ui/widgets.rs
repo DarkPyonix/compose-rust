@@ -3675,6 +3675,266 @@ impl NativeViewScope {
 
 composed_on_drop!(NativeViewScope);
 
+// ----- media players --------------------------------------------------------------------
+
+/// A `VideoPlayer` or an `AudioPlayer` and its builder.
+pub(crate) struct MediaPlayerScope {
+    modifier: Modifier,
+    widget: WidgetKind,
+    source: crate::ui::MediaSource,
+    playing: bool,
+    muted: bool,
+    volume: Option<f32>,
+    looping: bool,
+    rate: Option<f32>,
+    controls: bool,
+    position_interval: Option<std::time::Duration>,
+    description: Option<String>,
+    background: bool,
+    poster: Option<u32>,
+    content_scale: Option<ContentScale>,
+    controller: Option<crate::ui::MediaController>,
+    on_state_changed: Option<Box<dyn FnMut(crate::ui::MediaEvent)>>,
+    on_error: Option<Box<dyn FnMut(crate::ui::MediaFailure)>>,
+    done: bool,
+}
+
+fn media_player(widget: WidgetKind, source: crate::ui::MediaSource) -> MediaPlayerScope {
+    MediaPlayerScope {
+        modifier: Modifier::new(),
+        widget,
+        source,
+        playing: false,
+        muted: false,
+        volume: None,
+        looping: false,
+        rate: None,
+        controls: true,
+        position_interval: None,
+        description: None,
+        background: false,
+        poster: None,
+        content_scale: None,
+        controller: None,
+        on_state_changed: None,
+        on_error: None,
+        done: false,
+    }
+}
+
+/// A video, played by the platform's player and drawn into the node like a picture.
+pub(crate) fn VideoPlayer(source: crate::ui::MediaSource) -> MediaPlayerScope {
+    media_player(WidgetKind::VideoPlayer, source)
+}
+
+/// A sound, played by the platform's player, with the design system's controls.
+pub(crate) fn AudioPlayer(source: crate::ui::MediaSource) -> MediaPlayerScope {
+    media_player(WidgetKind::AudioPlayer, source)
+}
+
+impl MediaPlayerScope {
+    /// Whether the application wants it playing. The Renderer follows a change of this
+    /// value; the user can still pause with the controls or a media key, which the state
+    /// handler hears.
+    pub(crate) fn playing(mut self, playing: bool) -> Self {
+        self.playing = playing;
+        self
+    }
+
+    /// Whether the sound is off.
+    pub(crate) fn muted(mut self, muted: bool) -> Self {
+        self.muted = muted;
+        self
+    }
+
+    /// How loud, from 0 to 1. A value outside is taken to the nearer end.
+    pub(crate) fn volume(mut self, volume: f32) -> Self {
+        self.volume = Some(volume);
+        self
+    }
+
+    /// Whether it starts again from the beginning at the end.
+    pub(crate) fn looping(mut self, looping: bool) -> Self {
+        self.looping = looping;
+        self
+    }
+
+    /// How fast, from 0.5 to 2. A value outside is taken to the nearer end.
+    pub(crate) fn rate(mut self, rate: f32) -> Self {
+        self.rate = Some(rate);
+        self
+    }
+
+    /// Whether the design system draws the controls. Without them the application draws
+    /// its own and drives the player through a controller.
+    pub(crate) fn controls(mut self, controls: bool) -> Self {
+        self.controls = controls;
+        self
+    }
+
+    /// How often a playing player reports its position. Zero is never; less than 100 ms
+    /// is 100 ms. Once a second when it is not said.
+    pub(crate) fn position_interval(mut self, interval: std::time::Duration) -> Self {
+        self.position_interval = Some(interval);
+        self
+    }
+
+    /// What the media is: shown beside an audio player's controls, its accessible name,
+    /// and the title the system's now playing display shows.
+    pub(crate) fn description(mut self, description: impl Into<String>) -> Self {
+        self.description = Some(description.into());
+        self
+    }
+
+    /// Whether it keeps playing while the application is in the background. It pauses
+    /// there unless asked; on iOS and Android the application has to declare background
+    /// audio for this to be allowed.
+    pub(crate) fn background(mut self, background: bool) -> Self {
+        self.background = background;
+        self
+    }
+
+    /// A raster asset drawn before the first frame of a video.
+    pub(crate) fn poster(mut self, asset_id: u32) -> Self {
+        self.poster = Some(asset_id);
+        self
+    }
+
+    /// How a video sits in the node, as an `Image` does. `Fit` when it is not said.
+    pub(crate) fn content_scale(mut self, scale: ContentScale) -> Self {
+        self.content_scale = Some(scale);
+        self
+    }
+
+    /// Binds a controller to this player.
+    pub(crate) fn controller(mut self, controller: &crate::ui::MediaController) -> Self {
+        self.controller = Some(controller.clone());
+        self
+    }
+
+    /// Hears the player's state change and, while it plays, its position reports.
+    pub(crate) fn on_state_changed(
+        mut self,
+        handler: impl FnMut(crate::ui::MediaEvent) + 'static,
+    ) -> Self {
+        self.on_state_changed = Some(std::boxed::Box::new(handler));
+        self
+    }
+
+    /// Hears the player fail.
+    pub(crate) fn on_error(mut self, handler: impl FnMut(crate::ui::MediaFailure) + 'static) -> Self {
+        self.on_error = Some(std::boxed::Box::new(handler));
+        self
+    }
+
+    fn compose(&mut self, content: impl FnOnce()) {
+        let modifier = std::mem::take(&mut self.modifier);
+        let widget = self.widget;
+        let source = std::mem::replace(&mut self.source, crate::ui::MediaSource::Asset(0));
+        let (playing, muted, looping, controls, background) = (
+            self.playing,
+            self.muted,
+            self.looping,
+            self.controls,
+            self.background,
+        );
+        let (volume, rate, interval) = (self.volume, self.rate, self.position_interval);
+        let description = self.description.take();
+        let (poster, content_scale) = (self.poster, self.content_scale);
+        let controller = self.controller.take();
+        let mut listeners = Vec::new();
+        let state_handler = self.on_state_changed.take();
+        if controller.is_some() || state_handler.is_some() {
+            let reader = controller.clone();
+            let mut handler = state_handler;
+            listeners.push((
+                "onmediastatechanged",
+                EventCallback::Media(Rc::new(RefCell::new(move |event: crate::ui::MediaEvent| {
+                    if let Some(reader) = &reader {
+                        reader.read(&event);
+                    }
+                    if let Some(handler) = handler.as_mut() {
+                        handler(event);
+                    }
+                }))),
+            ));
+        }
+        let error_handler = self.on_error.take();
+        if controller.is_some() || error_handler.is_some() {
+            let reader = controller.clone();
+            let mut handler = error_handler;
+            listeners.push((
+                "onmediaerror",
+                EventCallback::MediaError(Rc::new(RefCell::new(
+                    move |failure: crate::ui::MediaFailure| {
+                        if let Some(reader) = &reader {
+                            reader.failed();
+                        }
+                        if let Some(handler) = handler.as_mut() {
+                            handler(failure);
+                        }
+                    },
+                ))),
+            ));
+        }
+        crate::ui::media::bind_media_controller(controller.as_ref());
+        let key = if widget == WidgetKind::VideoPlayer {
+            widget_key("compose_rust::ui::VideoPlayer")
+        } else {
+            widget_key("compose_rust::ui::AudioPlayer")
+        };
+        emit(
+            key,
+            widget,
+            |attrs| {
+                push_modifiers(&modifier, Mods::Standard, attrs);
+                match source {
+                    crate::ui::MediaSource::Url(url) => {
+                        attrs.push(("media_url", OwnedAttr::Text(url)));
+                    }
+                    crate::ui::MediaSource::Asset(id) => {
+                        attrs.push(("media_asset", OwnedAttr::Int(i64::from(id))));
+                    }
+                }
+                // The booleans are written every time, so turning one off is a change the
+                // Renderer sees rather than a property that went quiet.
+                attrs.push(("media_playing", OwnedAttr::Bool(playing)));
+                attrs.push(("media_muted", OwnedAttr::Bool(muted)));
+                if let Some(volume) = volume {
+                    let volume = if volume.is_finite() { volume.clamp(0.0, 1.0) } else { 1.0 };
+                    attrs.push(("media_volume", OwnedAttr::Float(f64::from(volume))));
+                }
+                attrs.push(("media_looping", OwnedAttr::Bool(looping)));
+                if let Some(rate) = rate {
+                    let rate = if rate.is_finite() { rate.clamp(0.5, 2.0) } else { 1.0 };
+                    attrs.push(("media_rate", OwnedAttr::Float(f64::from(rate))));
+                }
+                attrs.push(("media_controls", OwnedAttr::Bool(controls)));
+                if let Some(interval) = interval {
+                    let ms = u32::try_from(interval.as_millis()).unwrap_or(u32::MAX);
+                    attrs.push(("media_position_interval_ms", OwnedAttr::Int(i64::from(ms))));
+                }
+                if let Some(poster) = poster {
+                    attrs.push(("video_poster", OwnedAttr::Int(i64::from(poster))));
+                }
+                if let Some(scale) = content_scale {
+                    attrs.push(("content_scale", role_or_zero(Some(scale))));
+                }
+                if let Some(description) = description {
+                    attrs.push(("media_description", OwnedAttr::Text(description)));
+                }
+                if background {
+                    attrs.push(("media_background", OwnedAttr::Bool(true)));
+                }
+            },
+            listeners,
+            content,
+        );
+    }
+}
+
+container!(MediaPlayerScope);
+
 /// A `Tabs` and its builder.
 pub(crate) struct TabsScope {
     modifier: Modifier,

@@ -254,6 +254,13 @@ pub enum EventPayloadType {
     /// One `u32`: where a request to go back came from, a `BackSource` tag. A fixed
     /// 20-byte record.
     Back,
+    /// Where a media player is: a `MediaState` word, a reserved word, then the length and
+    /// the position in milliseconds as two `u64`, the length `u64::MAX` while it is not
+    /// known. A fixed 40-byte record.
+    MediaState,
+    /// Why a media player failed: a `MediaErrorCode` word and the message as one string
+    /// reference, the protocol error's shape. A fixed 28-byte record and its text.
+    MediaError,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -266,14 +273,14 @@ pub struct EventSchema {
 /// Canonical schema text. Variant order is wire-significant and must only be appended to.
 pub const SCHEMA_DESCRIPTOR: &str = concat!(
     "compose-rust/v1;",
-    "widgets=Column,Row,Box,Text,TextField,Button,Spacer,LazyColumn,ScrollColumn,Image,Icon,Checkbox,RadioButton,Switch,Slider,ProgressIndicator,Divider,Card,Surface,Dialog,Menu,Tabs,TopAppBar,LazyRow,Tooltip,Canvas,DatePicker,TimePicker,Dropdown,Navigation,NavigationItem,Sheet,Scaffold,ScaffoldSlot,LazyGrid,FileDropTarget,ScrollRow,Chip,FloatingAction,Badge,SelectionContainer,SplitPane,CodeEditor,AbsoluteBox,Window,FlowRow,Popover,NativeView;",
-    "properties=text,placeholder,enabled,multiline,on_click,on_value_change,on_submit,on_focus_lost,on_key_down,item_count,item_key,on_range_requested,type_role,font_size,font_weight,line_height,letter_spacing,color,text_align,max_lines,overflow,arrangement,spacing,space_role,alignment,variant,asset,checked,steps,determinate,circular,vertical,open,on_dismiss,selected_index,commands,value,min,max,icon,slot,columns,min_column_width,spans,on_files_entered,on_files_dropped,section,count,collapsible,button_kind,decorations,syntax_spans,tab_width,on_edit_rejected,on_hover,on_save,on_decoration_click,folds,gutter_decorations,on_selection_change,font,word_break,overflow_wrap,tab_size,absolute_size,soft_wrap,span_fonts,on_visible_range_change,on_editor_focus_change,on_fold_change,on_composition_change,on_pointer,pointer_kinds,cursor,user_select,island_zoom,window_title,window_size,window_min_size,window_resizable,window_chrome,window_title_bar,window_icon,window_position,window_restore_key,window_zoom_level,drag_from_pointer,on_window_close_requested,on_window_focus_changed,on_window_moved,on_window_drag,on_window_unavailable,on_window_closed,on_window_drag_over,tear_off_key,on_focus_gained,on_key_up,accessible_name,track_color,thumb_color,active_track_color,container_color,check_color,control_size,report_size,scrim,bare,horizontal_spacing,vertical_spacing,horizontal_alignment,vertical_alignment,max_items_in_each_row,placement,align,offset_dp,line_numbers,gutter_min_width_dp,gutter_padding_dp,text_inset_dp,code_editor_colors,on_code_metrics,on_code_scrolled,compact_navigation,on_scroll_changed,collapse_below,snap,max_height_fraction,font_feature_settings,on_motion_finished,on_edit_group_result,on_caret_rect,on_key_preview,on_code_pointer,radio_group,minimap,view_zones,word_wrap,content_scale,thumb_size,placeholder_color,caret_color,icon_asset,presentation,max_width,separator,span_font_features,content_padding_dp,fixed_gutter_columns,thumb_elevation,track_border,sheet_handle,read_only,native_visible,on_native_view_focus,indeterminate,outline_color,rich_text,on_text_format,on_rich_text_changed,fold_column_width_dp,insert_spaces,on_back_requested,sheet_detents,sheet_drag_to_dismiss,active_descendant,shortcut_label,menu_entry;",
+    "widgets=Column,Row,Box,Text,TextField,Button,Spacer,LazyColumn,ScrollColumn,Image,Icon,Checkbox,RadioButton,Switch,Slider,ProgressIndicator,Divider,Card,Surface,Dialog,Menu,Tabs,TopAppBar,LazyRow,Tooltip,Canvas,DatePicker,TimePicker,Dropdown,Navigation,NavigationItem,Sheet,Scaffold,ScaffoldSlot,LazyGrid,FileDropTarget,ScrollRow,Chip,FloatingAction,Badge,SelectionContainer,SplitPane,CodeEditor,AbsoluteBox,Window,FlowRow,Popover,NativeView,VideoPlayer,AudioPlayer;",
+    "properties=text,placeholder,enabled,multiline,on_click,on_value_change,on_submit,on_focus_lost,on_key_down,item_count,item_key,on_range_requested,type_role,font_size,font_weight,line_height,letter_spacing,color,text_align,max_lines,overflow,arrangement,spacing,space_role,alignment,variant,asset,checked,steps,determinate,circular,vertical,open,on_dismiss,selected_index,commands,value,min,max,icon,slot,columns,min_column_width,spans,on_files_entered,on_files_dropped,section,count,collapsible,button_kind,decorations,syntax_spans,tab_width,on_edit_rejected,on_hover,on_save,on_decoration_click,folds,gutter_decorations,on_selection_change,font,word_break,overflow_wrap,tab_size,absolute_size,soft_wrap,span_fonts,on_visible_range_change,on_editor_focus_change,on_fold_change,on_composition_change,on_pointer,pointer_kinds,cursor,user_select,island_zoom,window_title,window_size,window_min_size,window_resizable,window_chrome,window_title_bar,window_icon,window_position,window_restore_key,window_zoom_level,drag_from_pointer,on_window_close_requested,on_window_focus_changed,on_window_moved,on_window_drag,on_window_unavailable,on_window_closed,on_window_drag_over,tear_off_key,on_focus_gained,on_key_up,accessible_name,track_color,thumb_color,active_track_color,container_color,check_color,control_size,report_size,scrim,bare,horizontal_spacing,vertical_spacing,horizontal_alignment,vertical_alignment,max_items_in_each_row,placement,align,offset_dp,line_numbers,gutter_min_width_dp,gutter_padding_dp,text_inset_dp,code_editor_colors,on_code_metrics,on_code_scrolled,compact_navigation,on_scroll_changed,collapse_below,snap,max_height_fraction,font_feature_settings,on_motion_finished,on_edit_group_result,on_caret_rect,on_key_preview,on_code_pointer,radio_group,minimap,view_zones,word_wrap,content_scale,thumb_size,placeholder_color,caret_color,icon_asset,presentation,max_width,separator,span_font_features,content_padding_dp,fixed_gutter_columns,thumb_elevation,track_border,sheet_handle,read_only,native_visible,on_native_view_focus,indeterminate,outline_color,rich_text,on_text_format,on_rich_text_changed,fold_column_width_dp,insert_spaces,on_back_requested,sheet_detents,sheet_drag_to_dismiss,active_descendant,shortcut_label,menu_entry,media_url,media_asset,media_playing,media_muted,media_volume,media_looping,media_rate,media_controls,media_position_interval_ms,video_poster,media_description,on_media_state_changed,media_background,on_media_error;",
     "modifiers=Empty,Padding,FillMaxWidth,FillMaxHeight,Width,Height,Size,Background,Clickable,PaddingRole,PaddingEach,Weight,Shape,ShapeRole,Border,Elevation,ObserveSize,Motion,Material,Offset,RequiredSize,BorderEach,CornerEach,Shadow,Clip,Alpha,Transform,Transform3D,MatchParentSize,WindowDrag,PressFeedback,Semantics,CornerCurve,BackgroundBrush,SizeIn,AspectRatio,MinTouchTarget,Overlay,Sticky,UnboundedWidth,BorderDash,HoverStyle,FocusRing,PressStyle,WeightUnfilled,Backdrop;",
     "keys=Enter,Other;",
-    "events=Clicked,TextChanged,TextSubmitted,FocusLost,ProtocolError,KeyDown,RangeRequested,ValueChanged,WindowSizeChanged,DesignSystemResolved,FilesEntered,FilesDropped,NotificationActivated,NotificationPermissionChanged,CodeChanged,CodeEditRejected,CodeHovered,CodeSaveRequested,DecorationActivated,AnimationEvent,ReducedMotionChanged,Pointer,ZoomChanged,SelectionChanged,VisibleRangeChanged,EditorFocusChanged,FoldChanged,CompositionChanged,WindowCloseRequested,WindowFocusChanged,WindowMoved,WindowDrag,WindowDragOver,WindowUnavailable,WindowClosed,WindowRequested,ApplicationReopen,FocusGained,KeyUp,FileDialogResult,CodeEditGroupResult,ClipboardText,CodeMetrics,CodeScrolled,IoAnswer,FileHandles,StorageLocation,ScrollChanged,NativeViewParent,NativeViewFocus,MotionFinished,CaretRect,PositionRect,CodePointer,ColorSchemeChanged,SelectionsChanged,DensityChanged,TextFormatAtSelection,RichTextChanged,AssetWanted,BackRequested;",
+    "events=Clicked,TextChanged,TextSubmitted,FocusLost,ProtocolError,KeyDown,RangeRequested,ValueChanged,WindowSizeChanged,DesignSystemResolved,FilesEntered,FilesDropped,NotificationActivated,NotificationPermissionChanged,CodeChanged,CodeEditRejected,CodeHovered,CodeSaveRequested,DecorationActivated,AnimationEvent,ReducedMotionChanged,Pointer,ZoomChanged,SelectionChanged,VisibleRangeChanged,EditorFocusChanged,FoldChanged,CompositionChanged,WindowCloseRequested,WindowFocusChanged,WindowMoved,WindowDrag,WindowDragOver,WindowUnavailable,WindowClosed,WindowRequested,ApplicationReopen,FocusGained,KeyUp,FileDialogResult,CodeEditGroupResult,ClipboardText,CodeMetrics,CodeScrolled,IoAnswer,FileHandles,StorageLocation,ScrollChanged,NativeViewParent,NativeViewFocus,MotionFinished,CaretRect,PositionRect,CodePointer,ColorSchemeChanged,SelectionsChanged,DensityChanged,TextFormatAtSelection,RichTextChanged,AssetWanted,BackRequested,MediaStateChanged,MediaPosition,MediaError;",
     "windowsizeclasses=Compact,Medium,Expanded;",
     "windowheightclasses=Compact,Medium,Expanded;",
-    "commands=Create,SetProp,SetModifier,Insert,Move,Remove,SetText,AppendText,SetTheme,SetWindow,RegisterAsset,ReleaseAsset,ShowMessage,PostNotification,WithdrawNotification,RequestNotificationPermission,EditCode,StartAnimation,ControlAnimation,SetSelection,RevealRange,SetFolded,SetWindowTheme,FocusWindow,RequestFocus,ShowFileDialog,SetOverlayTokens,EditCodeGroup,SetClipboardText,ReadClipboard,SetScrollOffset,StorageCall,FileCall,ReleaseFileHandle,ScrollTo,ScrollIntoView,AttachNativeView,FocusNativeView,QueryPositionRect,InsertSnippet,SetSelections,FormatText,SetRichText;",
+    "commands=Create,SetProp,SetModifier,Insert,Move,Remove,SetText,AppendText,SetTheme,SetWindow,RegisterAsset,ReleaseAsset,ShowMessage,PostNotification,WithdrawNotification,RequestNotificationPermission,EditCode,StartAnimation,ControlAnimation,SetSelection,RevealRange,SetFolded,SetWindowTheme,FocusWindow,RequestFocus,ShowFileDialog,SetOverlayTokens,EditCodeGroup,SetClipboardText,ReadClipboard,SetScrollOffset,StorageCall,FileCall,ReleaseFileHandle,ScrollTo,ScrollIntoView,AttachNativeView,FocusNativeView,QueryPositionRect,InsertSnippet,SetSelections,FormatText,SetRichText,MediaAction;",
     // The fields of the overlay tokens record in wire order. A field is only appended, and
     // appending one changes the record's length, so it is part of what the hash covers.
     "overlaytokens=sheet_corner_radius,dialog_corner_radius,popup_corner_radius,sheet_elevation,popup_elevation,dialog_elevation,sheet_padding,dialog_padding,popup_padding,scrim,toast_elevation,toast_corner_radius,toast_container_light,toast_container_dark,toast_content_light,toast_content_dark,toast_border_width,toast_padding_horizontal,toast_padding_vertical,toast_font_size,toast_line_height;",
@@ -461,6 +468,9 @@ const fn schema_hash() -> u64 {
                 EventPayloadType::RichText => 44,
                 EventPayloadType::Back => 45,
                 EventPayloadType::AssetWanted => 46,
+                // 47 to 51 are held by payload types on other branches.
+                EventPayloadType::MediaState => 52,
+                EventPayloadType::MediaError => 53,
             }],
         );
         index += 1;
@@ -681,6 +691,14 @@ crate::extensions::define_widget_schema_with_extensions!(define_wire_enum; WIDGE
     // children and has no size of its own: its modifiers and its parent's constraints size
     // it, and what the modifiers draw shows only where the view does not cover the node.
     NativeView = 48,
+    // A video, decoded by the platform's player and drawn into this node like a picture, so
+    // that clipping, corners, alpha and anything laid over it apply as they do to any node.
+    // The design system draws the controls over it. Playback state is the Renderer's: the
+    // Host says what it wants and hears what happened. The children are what is drawn where
+    // no player can be made. 49 is held by a widget on another branch.
+    VideoPlayer = 50,
+    // The same player with nothing to draw but its controls and a line of text.
+    AudioPlayer = 51,
 });
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -1114,6 +1132,9 @@ define_wire_enum!(ASSET_KIND_SCHEMA, AssetKind {
     // are the brush's own fixed layout rather than a file: nothing on any platform stores
     // a list of stops as a document, and a format would be a parser to write and keep.
     Brush = 6,
+    // Bytes the application has, taken as they are with no format asked of them: a short
+    // sound or a clip shipped with the application, which a media player opens.
+    Bytes = 7,
 });
 
 // How a brush carries on past the area it was given.
@@ -1463,6 +1484,45 @@ define_wire_enum!(BACK_SOURCE_SCHEMA, BackSource {
     PointerBack = 3,
     // A swipe in from the leading edge of an iOS screen.
     EdgeSwipe = 4,
+});
+
+// What a `MediaAction` asks a media player to do.
+define_wire_enum!(MEDIA_OP_SCHEMA, MediaOp {
+    Play = 1,
+    Pause = 2,
+    // To the position the record carries, from the start.
+    Seek = 3,
+    // By the amount the record carries, from where the player is now. Negative goes back.
+    SeekBy = 4,
+});
+
+// Where a media player is, as the Renderer reports it.
+define_wire_enum!(MEDIA_STATE_SCHEMA, MediaState {
+    // Opening the source; nothing is known about it yet.
+    Loading = 1,
+    // Opened, with its length known, and not playing.
+    Ready = 2,
+    Playing = 3,
+    Paused = 4,
+    // Reached the end and stopped there. A looping player never says this.
+    Ended = 5,
+    // Failed; the `MediaError` event said why.
+    Error = 6,
+});
+
+// Why a media player failed.
+define_wire_enum!(MEDIA_ERROR_CODE_SCHEMA, MediaErrorCode {
+    // The source could not be fetched: no such file, no network, a refused request.
+    Network = 1,
+    // The bytes were fetched and could not be decoded.
+    Decode = 2,
+    // A format or a scheme this platform's player does not take.
+    Unsupported = 3,
+    // No player can be made here at all, such as Linux without GStreamer.
+    Unavailable = 4,
+    // The platform refused: autoplay with sound outside a user gesture on the web, or
+    // background playback the application did not declare.
+    NotAllowed = 5,
 });
 
 define_wire_enum!(POINTER_KIND_SCHEMA, PointerKind {
@@ -1877,6 +1937,18 @@ pub const ROLE_ENUM_SCHEMA: &[RoleEnumSchema] = &[
     RoleEnumSchema {
         name: "BackSource",
         variants: BACK_SOURCE_SCHEMA,
+    },
+    RoleEnumSchema {
+        name: "MediaOp",
+        variants: MEDIA_OP_SCHEMA,
+    },
+    RoleEnumSchema {
+        name: "MediaState",
+        variants: MEDIA_STATE_SCHEMA,
+    },
+    RoleEnumSchema {
+        name: "MediaErrorCode",
+        variants: MEDIA_ERROR_CODE_SCHEMA,
     },
 ];
 
@@ -4596,6 +4668,43 @@ crate::extensions::define_property_schema_with_extensions!(define_wire_enum; PRO
     // entries is a separator and needs no mark. A menu made only of entries is one the
     // operating system can put up as its own.
     MenuEntry = 229,
+    // A `VideoPlayer`'s and an `AudioPlayer`'s properties. 230 to 257 are held by properties
+    // on other branches.
+    //
+    // Where the media comes from: an `https:`, `http:` or `file:` URL. Giving this and
+    // `MediaAsset` both is a protocol error.
+    MediaUrl = 258,
+    // Where the media comes from: an asset registered as `Bytes`, at most 16 MiB.
+    MediaAsset = 259,
+    // Whether the application wants it playing, a boolean. Absent is no. The Renderer
+    // follows a change of this value; the user can still pause and play with the controls,
+    // and the application hears it in `OnMediaStateChanged`.
+    MediaPlaying = 260,
+    // Whether the sound is off, a boolean. Absent is no.
+    MediaMuted = 261,
+    // How loud, an f32 from 0 to 1. Absent is 1.
+    MediaVolume = 262,
+    // Whether it starts again from the beginning at the end, a boolean. Absent is no.
+    MediaLooping = 263,
+    // How fast, an f32 from 0.5 to 2. Absent is 1.
+    MediaRate = 264,
+    // Whether the design system draws the controls, a boolean. Absent is yes.
+    MediaControls = 265,
+    // How often a playing player reports its position, a u32 in milliseconds. Absent is
+    // 1000, 0 is never, and less than 100 is 100.
+    MediaPositionIntervalMs = 266,
+    // A `VideoPlayer`'s picture before its first frame, a raster asset id.
+    VideoPoster = 267,
+    // What the media is, as text: shown beside an `AudioPlayer`'s controls, its accessible
+    // name, and the title the system's now playing display shows for either widget.
+    MediaDescription = 268,
+    // The handler that hears the player's state change and its position reports.
+    OnMediaStateChanged = 269,
+    // Whether it keeps playing while the application is in the background, a boolean.
+    // Absent is no: it pauses when the application goes to the background.
+    MediaBackground = 270,
+    // The handler that hears the player fail.
+    OnMediaError = 271,
 });
 
 /// What happened, for each event the Renderer can send.
@@ -5058,6 +5167,26 @@ pub enum EventPayload<'a> {
     /// consumes it.
     BackRequested {
         source: BackSource,
+    },
+    /// A media player's state changed: it opened, became ready, started, paused, ended or
+    /// failed. Reported to the node's `OnMediaStateChanged` handler with the length (`None`
+    /// while it is not known) and the position, both in milliseconds.
+    MediaStateChanged {
+        state: MediaState,
+        duration_ms: Option<u64>,
+        position_ms: u64,
+    },
+    /// A playing media player's position, reported at the node's position interval to its
+    /// `OnMediaStateChanged` handler. The same fields as `MediaStateChanged`.
+    MediaPosition {
+        state: MediaState,
+        duration_ms: Option<u64>,
+        position_ms: u64,
+    },
+    /// A media player failed, reported to the node's `OnMediaError` handler.
+    MediaError {
+        code: MediaErrorCode,
+        message: &'a str,
     },
 }
 
@@ -5571,6 +5700,23 @@ pub const EVENT_SCHEMA: &[EventSchema] = &[
         name: "BackRequested",
         tag: 70,
         payload: EventPayloadType::Back,
+    },
+    // A media player's state, its position and its failures. 72 to 85 are held by events on
+    // other branches.
+    EventSchema {
+        name: "MediaStateChanged",
+        tag: 86,
+        payload: EventPayloadType::MediaState,
+    },
+    EventSchema {
+        name: "MediaPosition",
+        tag: 87,
+        payload: EventPayloadType::MediaState,
+    },
+    EventSchema {
+        name: "MediaError",
+        tag: 88,
+        payload: EventPayloadType::MediaError,
     },
 ];
 

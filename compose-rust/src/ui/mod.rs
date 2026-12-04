@@ -39,6 +39,7 @@ pub(crate) mod focus;
 mod functions;
 mod lazy;
 pub(crate) mod lazy_state;
+pub(crate) mod media;
 pub(crate) mod rich;
 pub(crate) mod text_handle;
 pub(crate) mod widgets;
@@ -79,7 +80,11 @@ pub use crate::{
     Cursor, FileDrop, KeyEvent, PointerEvent, PointerKind, PointerKinds, RangeRequest, UserSelect,
     asset, pointer_button,
 };
+pub use crate::schema::{MediaErrorCode, MediaState};
 pub use focus::{FocusHandle, use_focus_handle};
+pub use media::{
+    MediaController, MediaEvent, MediaFailure, MediaSource, use_media_controller,
+};
 pub use rich::{RichTextState, remember_rich_text_state};
 pub use text_handle::{TextFieldHandle, use_text_field_handle};
 // Each name is a function and a call macro. The macro is hidden where it is defined, and
@@ -87,13 +92,14 @@ pub use text_handle::{TextFieldHandle, use_text_field_handle};
 // without this `ui` would list the functions and none of the macros.
 #[doc(inline)]
 pub use functions::{
-    Badge, Box, Button, Canvas, Card, Checkbox, Chip, Column, DatePicker, Dialog, Divider,
+    AudioPlayer, Badge, Box, Button, Canvas, Card, Checkbox, Chip, Column, DatePicker, Dialog,
+    Divider,
     Dropdown, FileDropTarget, FloatingAction, FlowRow, Icon, IconAsset, Image,
     IndeterminateProgressIndicator, LazyColumn, LazyGrid, LazyRow, LinearProgressIndicator, Menu,
     MenuItem, NativeView, Navigation, NavigationItem, Popover, ProgressIndicator, RadioButton, Row,
     Scaffold, ScrollColumn, ScrollRow, Select, SelectionContainer, Separator, Sheet, Slider,
     Spacer, SplitPane, Submenu, Surface, Switch, Tabs, Text, TextField, TimePicker, Tooltip,
-    TopAppBar, Window,
+    TopAppBar, VideoPlayer, Window,
 };
 pub use lazy::LazyListScope;
 pub use lazy_state::{LazyListState, remember_lazy_list_state};

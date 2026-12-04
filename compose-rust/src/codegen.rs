@@ -799,6 +799,12 @@ sealed interface Mutation {
 
     /** Gives keyboard focus to the platform view of [nodeId] ([focus] true), or back to the scene. */
     data class FocusNativeView(val nodeId: Int, val focus: Boolean) : Mutation
+
+    /**
+     * Asks the media player of [nodeId] to play, pause, go to [positionMs] from the start
+     * (`Seek`) or move by [positionMs] from where it is (`SeekBy`, negative going back).
+     */
+    data class MediaAction(val nodeId: Int, val op: MediaOp, val positionMs: Long) : Mutation
 }
 
 /** The words of the platform view records: the kinds of window handle a view is made against. */
@@ -889,6 +895,13 @@ object ScrollWire {
             EventPayloadType::Density => output.push_str(", val scale: kotlin.Float"),
             EventPayloadType::AssetWanted => output.push_str(", val assetId: Int"),
             EventPayloadType::Back => output.push_str(", val source: BackSource"),
+            // The length is -1, all bits set, while the player does not know it.
+            EventPayloadType::MediaState => output.push_str(
+                ", val state: MediaState, val durationMs: Long, val positionMs: Long",
+            ),
+            EventPayloadType::MediaError => {
+                output.push_str(", val code: MediaErrorCode, val message: String");
+            }
             EventPayloadType::Pointer => output.push_str(
                 ", val kind: PointerKind, val pointerId: Int, val pointerType: PointerType, val x: kotlin.Float, val y: kotlin.Float, val buttons: Int, val button: Int, val modifiers: Int, val clickCount: Int, val deltaX: kotlin.Float, val deltaY: kotlin.Float, val deltaMode: WheelDeltaMode, val timestampNanos: Long",
             ),
@@ -1085,6 +1098,7 @@ object Protocol {
     private const val TAG_SET_SELECTIONS = 41
     private const val TAG_FORMAT_TEXT = 42
     private const val TAG_SET_RICH_TEXT = 43
+    private const val TAG_MEDIA_ACTION = 49
     private const val ENVELOPE_LENGTH = 12
     private const val ANIMATION_HEADER_LENGTH = 52
     private const val KEYFRAME_HEAD_LENGTH = 24
@@ -1370,6 +1384,27 @@ object Protocol {
                         Mutation.FocusNativeView(
                             nodeId = readU32(batch, base, available, offset + 4).toInt(),
                             focus = focus == 1L,
+                        )
+                    }
+                    TAG_MEDIA_ACTION -> {
+                        requireRecordLength(length, 24, offset)
+                        val op = mediaOp(readU16(batch, base, available, offset + 8), offset + 8)
+                        if (readU16(batch, base, available, offset + 10) != 0) {
+                            throw ProtocolException("reserved half word is not zero", offset + 10)
+                        }
+                        if (readU32(batch, base, available, offset + 12) != 0L) {
+                            throw ProtocolException("reserved word is not zero", offset + 12)
+                        }
+                        val positionMs = readU64(batch, base, available, offset + 16)
+                        // A play or a pause carrying a position would have it dropped
+                        // without a word, so the record is one the sides disagree on.
+                        if ((op == MediaOp.Play || op == MediaOp.Pause) && positionMs != 0L) {
+                            throw ProtocolException("a $op carries the position $positionMs", offset + 16)
+                        }
+                        Mutation.MediaAction(
+                            nodeId = readU32(batch, base, available, offset + 4).toInt(),
+                            op = op,
+                            positionMs = positionMs,
                         )
                     }
                     TAG_EDIT_CODE_GROUP -> {
@@ -1724,7 +1759,7 @@ object Protocol {
                 )
                 .unwrap();
             }
-            EventPayloadType::ProtocolError => {
+            EventPayloadType::ProtocolError | EventPayloadType::MediaError => {
                 writeln!(
                     output,
                     "                is HostEvent.{} -> event.message.toByteArray(StandardCharsets.UTF_8)",
@@ -1830,6 +1865,7 @@ object Protocol {
             | EventPayloadType::Density
             | EventPayloadType::AssetWanted
             | EventPayloadType::Back
+            | EventPayloadType::MediaState
             | EventPayloadType::Pointer
             | EventPayloadType::CodeSelection
             | EventPayloadType::CodeVisibleRange
@@ -1885,6 +1921,10 @@ object Protocol {
             EventPayloadType::AssetWanted => 20,
             // The source word.
             EventPayloadType::Back => 20,
+            // The state, a reserved word, then the length and the position.
+            EventPayloadType::MediaState => 40,
+            // A word and a string reference, the protocol error's shape.
+            EventPayloadType::MediaError => 28,
             EventPayloadType::Pointer => 72,
             EventPayloadType::CodeSelection => 36,
             EventPayloadType::CodeVisibleRange => 28,
@@ -2143,6 +2183,22 @@ object Protocol {
                     event.name
                 )
                 .unwrap();
+            }
+            EventPayloadType::MediaState => {
+                writeln!(output, "                is HostEvent.{} -> {{", event.name).unwrap();
+                output.push_str("                    out.putInt(mediaStateTag(event.state))\n");
+                output.push_str("                    out.putInt(0)\n");
+                output.push_str("                    out.putLong(event.durationMs)\n");
+                output.push_str("                    out.putLong(event.positionMs)\n");
+                output.push_str("                }\n");
+            }
+            EventPayloadType::MediaError => {
+                writeln!(output, "                is HostEvent.{} -> {{", event.name).unwrap();
+                output.push_str("                    out.putInt(mediaErrorCodeTag(event.code))\n");
+                output.push_str(
+                    "                    writeStringReference(out, recordLength, text!!)\n",
+                );
+                output.push_str("                }\n");
             }
             EventPayloadType::Pointer | EventPayloadType::CodePointer => {
                 writeln!(output, "                is HostEvent.{} -> {{", event.name).unwrap();
@@ -4740,6 +4796,103 @@ pub fn generate_mutation_vector() -> Result<Vec<u8>, ProtocolError> {
                 tint: Paint::Literal(Color::argb(0x66ff_ffff)),
             },
         },
+        // A video player with every property it takes and both listeners, an audio player
+        // playing an asset, and three commands. After every older record, so none of them
+        // moves. The relative move is negative, so a reader that takes the position as
+        // unsigned cannot pass.
+        Mutation::Create {
+            node_id: 28,
+            widget: WidgetKind::VideoPlayer,
+        },
+        Mutation::SetProp {
+            node_id: 28,
+            property: PropertyKind::MediaUrl,
+            value: PropertyValue::String("file:///clips/한글.mp4"),
+        },
+        Mutation::SetProp {
+            node_id: 28,
+            property: PropertyKind::MediaPlaying,
+            value: PropertyValue::Bool(true),
+        },
+        Mutation::SetProp {
+            node_id: 28,
+            property: PropertyKind::MediaVolume,
+            value: PropertyValue::Float(0.5),
+        },
+        Mutation::SetProp {
+            node_id: 28,
+            property: PropertyKind::MediaRate,
+            value: PropertyValue::Float(1.5),
+        },
+        Mutation::SetProp {
+            node_id: 28,
+            property: PropertyKind::MediaPositionIntervalMs,
+            value: PropertyValue::Integer(250),
+        },
+        Mutation::SetProp {
+            node_id: 28,
+            property: PropertyKind::VideoPoster,
+            value: PropertyValue::Integer(5),
+        },
+        Mutation::SetProp {
+            node_id: 28,
+            property: PropertyKind::MediaBackground,
+            value: PropertyValue::Bool(true),
+        },
+        Mutation::SetProp {
+            node_id: 28,
+            property: PropertyKind::OnMediaStateChanged,
+            value: PropertyValue::Integer(401),
+        },
+        Mutation::SetProp {
+            node_id: 28,
+            property: PropertyKind::OnMediaError,
+            value: PropertyValue::Integer(402),
+        },
+        Mutation::Create {
+            node_id: 29,
+            widget: WidgetKind::AudioPlayer,
+        },
+        Mutation::SetProp {
+            node_id: 29,
+            property: PropertyKind::MediaAsset,
+            value: PropertyValue::Integer(7),
+        },
+        Mutation::SetProp {
+            node_id: 29,
+            property: PropertyKind::MediaDescription,
+            value: PropertyValue::String("에피소드 12"),
+        },
+        Mutation::SetProp {
+            node_id: 29,
+            property: PropertyKind::MediaMuted,
+            value: PropertyValue::Bool(true),
+        },
+        Mutation::SetProp {
+            node_id: 29,
+            property: PropertyKind::MediaLooping,
+            value: PropertyValue::Bool(true),
+        },
+        Mutation::SetProp {
+            node_id: 29,
+            property: PropertyKind::MediaControls,
+            value: PropertyValue::Bool(false),
+        },
+        Mutation::MediaAction {
+            node_id: 28,
+            op: crate::schema::MediaOp::Seek,
+            position_ms: 1500,
+        },
+        Mutation::MediaAction {
+            node_id: 28,
+            op: crate::schema::MediaOp::SeekBy,
+            position_ms: -2500,
+        },
+        Mutation::MediaAction {
+            node_id: 29,
+            op: crate::schema::MediaOp::Play,
+            position_ms: 0,
+        },
     ];
     let mut encoder = BatchEncoder::default();
     for mutation in &mutations {
@@ -4747,6 +4900,10 @@ pub fn generate_mutation_vector() -> Result<Vec<u8>, ProtocolError> {
     }
     Ok(encoder.finish()?.to_vec())
 }
+
+/// The length the event vector's video player reports, with bits in both halves of its
+/// `u64`.
+pub const MEDIA_VECTOR_DURATION_MS: u64 = 0x0000_0001_0000_07d0;
 
 /// The platform view handle the mutation vector attaches and the window handle the event
 /// vector reports: both halves of the `u64` set.
@@ -5287,6 +5444,35 @@ pub fn generate_event_vector() -> Result<Vec<u8>, ProtocolError> {
                 source: crate::schema::BackSource::EdgeSwipe,
             },
         },
+        // The video player of the mutation vector became ready, with its length, then
+        // reported its position while playing, and the audio player failed. The length
+        // fills both halves of its `u64`.
+        HostEvent {
+            node_id: 28,
+            handler_id: 401,
+            payload: EventPayload::MediaStateChanged {
+                state: crate::schema::MediaState::Ready,
+                duration_ms: Some(MEDIA_VECTOR_DURATION_MS),
+                position_ms: 0,
+            },
+        },
+        HostEvent {
+            node_id: 28,
+            handler_id: 401,
+            payload: EventPayload::MediaPosition {
+                state: crate::schema::MediaState::Playing,
+                duration_ms: Some(MEDIA_VECTOR_DURATION_MS),
+                position_ms: 1500,
+            },
+        },
+        HostEvent {
+            node_id: 28,
+            handler_id: 402,
+            payload: EventPayload::MediaError {
+                code: crate::schema::MediaErrorCode::Network,
+                message: "no such file",
+            },
+        },
     ];
     let mut output = Vec::new();
     let mut encoded = Vec::new();
@@ -5313,7 +5499,7 @@ pub fn generate_vector_description() -> String {
       {{ "role": "SyntaxKeyword", "scheme": "Light", "argb": "80112233" }}
     ],
     "spanRecordLength": 36,
-    "strings": ["안녕", "compose", " token", "필터", "New", "삭제했습니다", "Undo", "session/7", "세션이 끝났습니다", "테스트 214개 통과", "세션", "열기", "", "session/7", "fn main() {{\n    let 한 = \"😀\";\n}}\n", "mut ", "문서", "보조 창", "ws/1:2", "tab/3", "파일 고르기", "/home/한글", "보고서.txt", "이미지\u0000png,jpg\u0000문서\u0000pdf,txt", "초대 링크", "dev.darkpyonix.composerust.samples.todo", "tasks.tsv", "", "새 문서.txt", "제목\n굵게 보통\n항목"],
+    "strings": ["안녕", "compose", " token", "필터", "New", "삭제했습니다", "Undo", "session/7", "세션이 끝났습니다", "테스트 214개 통과", "세션", "열기", "", "session/7", "fn main() {{\n    let 한 = \"😀\";\n}}\n", "mut ", "문서", "보조 창", "ws/1:2", "tab/3", "파일 고르기", "/home/한글", "보고서.txt", "이미지\u0000png,jpg\u0000문서\u0000pdf,txt", "초대 링크", "dev.darkpyonix.composerust.samples.todo", "tasks.tsv", "", "새 문서.txt", "제목\n굵게 보통\n항목", "file:///clips/한글.mp4", "에피소드 12"],
     "assets": [{{ "assetId": 5, "kind": "Png", "bytes": "89504e47" }}]
   }},
   "transform3d": {{
@@ -5398,7 +5584,10 @@ pub fn generate_vector_description() -> String {
       {{ "type": "TextFormatAtSelection", "offset": 1835, "length": 36, "nodeId": 26, "handlerId": 34, "bold": "All", "italic": "Mixed", "underline": "None", "strikethrough": "All", "colorMixed": false, "color": "ffcc3300", "role": "Heading", "list": "Numbered", "indent": 2, "quote": "Mixed" }},
       {{ "type": "RichTextChanged", "offset": 1871, "length": 171, "nodeId": 26, "handlerId": 35, "text": "제목\n굵게 보통\n항목", "characters": [[7, 6, "bold"], [14, 6, "italic", "ffcc3300"], [21, 6, "underline strikethrough"]], "paragraphs": [[0, "Title", "None", 0, false], [21, "Subheading", "Numbered", 2, true]] }},
       {{ "type": "AssetWanted", "offset": 2042, "length": 20, "nodeId": 0, "handlerId": 0, "assetId": 42 }},
-      {{ "type": "BackRequested", "offset": 2062, "length": 20, "nodeId": 1, "handlerId": 302, "source": "EdgeSwipe" }}
+      {{ "type": "BackRequested", "offset": 2062, "length": 20, "nodeId": 1, "handlerId": 302, "source": "EdgeSwipe" }},
+      {{ "type": "MediaStateChanged", "offset": 2082, "length": 40, "nodeId": 28, "handlerId": 401, "state": "Ready", "durationMs": 4294969296, "positionMs": 0 }},
+      {{ "type": "MediaPosition", "offset": 2122, "length": 40, "nodeId": 28, "handlerId": 401, "state": "Playing", "durationMs": 4294969296, "positionMs": 1500 }},
+      {{ "type": "MediaError", "offset": 2162, "length": 40, "nodeId": 28, "handlerId": 402, "code": "Network", "message": "no such file" }}
     ]
   }}
 }}
