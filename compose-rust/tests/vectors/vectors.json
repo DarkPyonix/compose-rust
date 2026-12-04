@@ -1,6 +1,6 @@
 {
   "format": "compose-rust protocol vectors v1",
-  "schemaHashUnsigned": "6501917796730031735",
+  "schemaHashUnsigned": "11637748560530951200",
   "byteOrder": "little-endian",
   "mutations": {
     "file": "mutations.bin",
