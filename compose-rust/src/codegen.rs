@@ -5204,6 +5204,7 @@ pub fn generate_event_vector() -> Result<Vec<u8>, ProtocolError> {
                 delta_mode: crate::schema::WheelDeltaMode::Pixel,
                 timestamp_nanos: 123_456_789_000,
                 position: Some(crate::code::Position::new(1, 13)),
+                gutter_line: None,
             },
         },
         // What became of the grouped edit in the mutation vector: both of its edits went

@@ -1272,13 +1272,15 @@ pub fn decode_event(bytes: &[u8]) -> Result<HostEvent<'_>, ProtocolError> {
             };
             let line = read_u32(bytes, POINTER_RECORD_LEN)?;
             let column = read_u32(bytes, POINTER_RECORD_LEN + 4)?;
-            let position = match (line, column) {
-                (NO_CODE_POSITION, NO_CODE_POSITION) => None,
-                // One half of "nowhere" is a record the two sides disagree on.
-                (NO_CODE_POSITION, _) | (_, NO_CODE_POSITION) => {
+            let (position, gutter_line) = match (line, column) {
+                (NO_CODE_POSITION, NO_CODE_POSITION) => (None, None),
+                // A line with no column is the gutter beside that line.
+                (line, NO_CODE_POSITION) => (None, Some(line)),
+                // A column with no line is a record the two sides disagree on.
+                (NO_CODE_POSITION, _) => {
                     return Err(ProtocolError::InvalidValueKind(u16::MAX));
                 }
-                (line, column) => Some(crate::code::Position::new(line, column)),
+                (line, column) => (Some(crate::code::Position::new(line, column)), None),
             };
             crate::schema::EventPayload::CodePointer {
                 kind,
@@ -1295,6 +1297,7 @@ pub fn decode_event(bytes: &[u8]) -> Result<HostEvent<'_>, ProtocolError> {
                 delta_mode,
                 timestamp_nanos,
                 position,
+                gutter_line,
             }
         }
         EVENT_CODE_POINTER => return Err(ProtocolError::InvalidRecordLength),
@@ -1593,6 +1596,7 @@ pub fn encode_event(event: &HostEvent<'_>, output: &mut Vec<u8>) -> Result<(), P
         delta_mode,
         timestamp_nanos,
         position,
+        gutter_line,
     } = event.payload
     {
         // The pointer record as a `Pointer` event writes it, under this tag and length.
@@ -1620,9 +1624,13 @@ pub fn encode_event(event: &HostEvent<'_>, output: &mut Vec<u8>) -> Result<(), P
         )?;
         output[0..2].copy_from_slice(&EVENT_CODE_POINTER.to_le_bytes());
         output[2..4].copy_from_slice(&(CODE_POINTER_LEN as u16).to_le_bytes());
-        let (line, column) = position.map_or((NO_CODE_POSITION, NO_CODE_POSITION), |at| {
-            (at.line, at.column)
-        });
+        // Over the gutter, the line goes without a column. A character, where there is
+        // one, is the place, so a record never says both.
+        let (line, column) = match (position, gutter_line) {
+            (Some(at), _) => (at.line, at.column),
+            (None, Some(line)) => (line, NO_CODE_POSITION),
+            (None, None) => (NO_CODE_POSITION, NO_CODE_POSITION),
+        };
         output.extend_from_slice(&line.to_le_bytes());
         output.extend_from_slice(&column.to_le_bytes());
         return Ok(());

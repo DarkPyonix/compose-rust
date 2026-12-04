@@ -1391,6 +1391,21 @@ internal class FieldPlaces(private val window: FieldWindow) : CodePointerTarget 
         return window.toDoc(offset)
     }
 
+    override fun gutterLineAt(x: Float, y: Float): Int? {
+        if (x < 0f || x >= gutterWidthPx) return null
+        val view = viewport?.takeIf { it.isAttached } ?: return null
+        val coordinates = field?.takeIf { it.isAttached } ?: return null
+        val result = layout?.invoke() ?: return null
+        val point = coordinates.localPositionOf(view, Offset(x, y))
+        if (point.y < 0f || point.y >= result.size.height) return null
+        // The row beside the point, and the document's line it starts in.
+        val row = result.getLineForVerticalPosition(point.y)
+        val (offset, insertion) = window.toFieldOffset(result.getLineStart(row))
+        // A lens row and the rows a suggestion adds are shown, not the document's text.
+        if (insertion != null) return null
+        return window.toDoc(offset).line
+    }
+
     /**
      * Tells the model how to find positions and where the caret is, and answers the queries
      * that waited for the editor to be drawn. Answers whether the Host has something to hear.

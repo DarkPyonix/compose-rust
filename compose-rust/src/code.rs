@@ -1742,6 +1742,12 @@ pub struct CodePointer {
     /// The character under the pointer, or None where it is over none: the gutter, past the
     /// end of a line, or below the last one.
     pub position: Option<Position>,
+    /// The line (0-based) of the row under the pointer where it is over the gutter: the line
+    /// numbers, the gutter decorations, the fold markers or the change bars. None anywhere
+    /// else, and over a gutter row that is not one of the document's (a lens, a row a
+    /// suggestion adds, a view zone) or below the last line. A secondary `Down` with this
+    /// set is where a gutter menu opens.
+    pub gutter_line: Option<u32>,
 }
 
 impl CodePointer {
@@ -1763,6 +1769,7 @@ impl CodePointer {
                 delta_mode,
                 timestamp_nanos,
                 position,
+                gutter_line,
             } => Some(Self {
                 event: crate::PointerEvent::new(
                     kind,
@@ -1780,6 +1787,7 @@ impl CodePointer {
                     timestamp_nanos,
                 ),
                 position,
+                gutter_line,
             }),
             _ => None,
         }
