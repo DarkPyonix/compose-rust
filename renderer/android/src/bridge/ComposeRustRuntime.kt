@@ -173,6 +173,18 @@ object ComposeRustRuntime {
     }
 
     /**
+     * The Activity whose native view slot is [nativeViews] is being destroyed: the web views
+     * made in it are destroyed and its webview host is dropped, so nothing keeps the Activity's
+     * context alive. A recreated Activity makes its views again in its own slot. Called before
+     * the slot is closed, while it still has its handle.
+     */
+    fun windowClosing(nativeViews: AndroidNativeViewWindow?) {
+        val handle = nativeViews?.parentHandle ?: return
+        if (handle == 0L) return
+        releaseWebViews(handle)
+    }
+
+    /**
      * One Activity was destroyed. Only when no Activity remains attached does the unattended
      * loop take over so worker notifications still go out while the process is backgrounded.
      */

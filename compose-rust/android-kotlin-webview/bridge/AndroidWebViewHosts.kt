@@ -30,13 +30,22 @@ import org.thisisthepy.compose.window.android.webview.AndroidWebViewHost
 internal object AndroidWebViewHosts : ToolkitWebViewHosts() {
     private val byWindow = HashMap<Long, AndroidWebViewHost>()
 
+    /** The toolkit host under each host this object made, so [closeHost] finds its window. */
+    private val inner = HashMap<WebViewHost, AndroidWebViewHost>()
+
     override fun makeHost(parentHandle: Long): WebViewHost {
         val root = checkNotNull(AndroidNativeViews.lookup(parentHandle)) {
             "the window's native view slot is gone"
         }
         val host = AndroidWebViewHost(root.context)
         byWindow[parentHandle] = host
-        return ProcessGoneBuryingHost(host) { view -> bury(host, view) }
+        return ProcessGoneBuryingHost(host) { view -> bury(host, view) }.also { inner[it] = host }
+    }
+
+    /** The window is gone: its host, and the Activity context it was made with, are let go. */
+    override fun closeHost(host: WebViewHost) {
+        val android = inner.remove(host) ?: return
+        byWindow.values.remove(android)
     }
 
     /**

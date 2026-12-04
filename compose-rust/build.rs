@@ -1260,6 +1260,8 @@ class MainActivity : ComponentActivity() {{
         activityWindow = null
         osMenus?.close()
         osMenus = null
+        // Its web views go with it, before the slot lets go of its handle.
+        ComposeRustRuntime.windowClosing(nativeViews)
         nativeViews?.close()
         nativeViews = null
         // The process may stay without an Activity, and a worker's notification still has
