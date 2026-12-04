@@ -127,6 +127,13 @@ interface MediaEngine {
     fun frame(): ImageBitmap?
 
     fun release()
+
+    /**
+     * Reads what the platform said since the last call, for an engine whose platform reports
+     * by being asked rather than by calling back. Called about ten times a second while the
+     * player is open, whatever its state.
+     */
+    fun poll() {}
 }
 
 /** Makes a platform's players. */
@@ -439,6 +446,10 @@ class MediaPlayback internal constructor(
         positionMs = engine.positionMs
     }
 
+    internal fun poll() {
+        engine?.poll()
+    }
+
     /** Sends the position report, at the interval the Host chose. */
     internal fun reportPosition() {
         val handler = node.handler(PropertyKind.OnMediaStateChanged) ?: return
@@ -565,6 +576,12 @@ internal fun HostMediaPlayer(
     LaunchedEffect(node, state == MediaState.Playing) {
         if (state != MediaState.Playing) return@LaunchedEffect
         while (true) withFrameNanos { playback.onFrame() }
+    }
+    LaunchedEffect(node) {
+        while (true) {
+            delay(MEDIA_POLL_MS)
+            playback.poll()
+        }
     }
 
     if (playback.unavailable) {
@@ -804,6 +821,9 @@ internal fun formatMediaTime(ms: Long): String {
     val ss = s.toString().padStart(2, '0')
     return if (h > 0) "$h:${m.toString().padStart(2, '0')}:$ss" else "$m:$ss"
 }
+
+/** How often an engine that is asked rather than calling back is asked. */
+internal const val MEDIA_POLL_MS = 100L
 
 /** How long the controls stay after the last pointer while a video plays. */
 internal const val CONTROLS_HIDE_MS = 3000L
