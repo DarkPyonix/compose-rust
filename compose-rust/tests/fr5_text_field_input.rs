@@ -171,16 +171,14 @@ fn fr5_obscured_matches_the_protocol_vector() {
 }
 
 #[Composable]
-fn Keyboarded(count: MutableState<i32>) {
-    let _ = count.get();
+fn Keyboarded() {
     TextField!("", |_| {}, input_kind = KIND.with(Cell::get));
 }
 
 fn input_kind_records(kind: TextInputKind) -> Vec<(u32, PropertyKind, Option<i64>)> {
     KIND.with(|cell| cell.set(kind));
-    let count = mutable_state_of(0);
     let mut host = ComposeHost::with_theme(
-        move || Keyboarded(count),
+        Keyboarded,
         Theme::unified(DesignSystem::Material3),
     );
     let first = host.rebuild().expect("the first frame encodes").to_vec();
