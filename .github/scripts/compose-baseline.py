@@ -11,7 +11,8 @@ file under the directory, read the way compare-maven-repos.py reads them (an arc
 entry by content so zip timestamps do not count, a Gradle .module without its size and digest
 fields, maven-metadata without <lastUpdated>, checksum sidecars left out), and the version
 suffix `-ext.<N>` is read as `-ext.N`, so moving the fork to its next release alone moves
-nothing.
+nothing. A development build of a release, `-ext.<N>-dev` (a pin past the release, published
+under its own version so it never replaces the release locally), is read as `-ext.N` too.
 
 `check` fails on any directory whose digest differs from the baseline, that is missing from
 either side, unless its module is allowed to differ: a module whose sources
@@ -30,7 +31,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GROUP_PATH = "org/thisisthepy/compose"
-VERSION = re.compile(rb"-ext\.\d+")
+VERSION = re.compile(rb"-ext\.\d+(?:-dev)?")
 
 spec = importlib.util.spec_from_file_location("compare_maven_repos", os.path.join(HERE, "compare-maven-repos.py"))
 cmp = importlib.util.module_from_spec(spec)
