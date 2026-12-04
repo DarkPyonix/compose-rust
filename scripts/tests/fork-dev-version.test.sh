@@ -33,8 +33,7 @@ module='product:
     version: 1.13.0-rc01-ext.1
 dependencies:
   - org.thisisthepy.compose.ui:ui-linuxx64:1.13.0-rc01-ext.1
-  - org.thisisthepy.compose.window:common:1.13.0-rc01-ext.1-dev
-'
+  - org.thisisthepy.compose.window:common:1.13.0-rc01-ext.1-dev'
 printf '%s' "$module" > "$window/native/linux/module.yaml"
 printf 'version: 1.13.0-rc01-ext.1\n' > "$window/common/module.yaml"
 printf 'Published as 1.13.0-rc01-ext.1.\n' > "$window/README.md"
@@ -51,8 +50,7 @@ expected='product:
     version: 1.13.0-rc01-ext.1-dev
 dependencies:
   - org.thisisthepy.compose.ui:ui-linuxx64:1.13.0-rc01-ext.1-dev
-  - org.thisisthepy.compose.window:common:1.13.0-rc01-ext.1-dev
-'
+  - org.thisisthepy.compose.window:common:1.13.0-rc01-ext.1-dev'
 [[ "$(cat "$window/native/linux/module.yaml")" == "$expected" ]] ||
     fail "native/linux/module.yaml does not name -dev everywhere: $(cat "$window/native/linux/module.yaml")"
 grep -qx 'version: 1.13.0-rc01-ext.1-dev' "$window/common/module.yaml" || fail "common/module.yaml was not rewritten"
