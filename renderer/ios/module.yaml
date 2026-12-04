@@ -18,7 +18,10 @@ repositories:
 dependencies:
   - $compose.runtime
   - $compose.foundation
-  - $compose.material3
+  # Amper resolves $compose.material3 on its own line (1.11.0-alpha07), which lacks the
+  # SliderState slider that takes onValueChange and a thumb. JetBrains pairs Compose
+  # 1.13.0-rc01 with Material 3 1.13.0-rc01.
+  - org.jetbrains.compose.material3:material3:1.13.0-rc01
   - $compose.ui
   # The webview host for `WebView` nodes (WKWebView), and the toolkit types it is written against.
   # Linked only into a renderer built with web content (COMPOSE_RUST_WEBVIEW=1):
@@ -30,7 +33,13 @@ test-dependencies:
   - $kotlin.test
 
 settings:
-  compose: enabled
+  # JetBrains' Compose at the release the fork's Compose is built from. The interpreter sources
+  # in src/shared/ are the desktop renderer's, written against that Compose and the skiko it
+  # pins (0.156.1); the toolchain's default Compose is older and lacks the font and Slider API
+  # they call. JetBrains publishes 1.13.0-rc01 for iosArm64 and iosSimulatorArm64.
+  compose:
+    enabled: true
+    version: 1.13.0-rc01
   kotlin:
     optIns:
       - kotlinx.cinterop.ExperimentalForeignApi
