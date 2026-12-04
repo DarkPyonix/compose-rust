@@ -252,7 +252,7 @@ dependencies = [
 
 [[package]]
 name = "compose-rust"
-version = "0.0.12"
+version = "0.0.13"
 dependencies = [
  "compose-rust-macros",
  "jni",
@@ -260,7 +260,7 @@ dependencies = [
 
 [[package]]
 name = "compose-rust-macros"
-version = "0.0.12"
+version = "0.0.13"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -859,7 +859,7 @@ dependencies = [
 name = "fr39-candidate"
 version = "0.0.0"
 dependencies = [
- "compose-rust 0.0.12",
+ "compose-rust 0.0.13",
  "fr39-scenarios",
  "fr39-screen-calculator",
  "fr39-screen-chat",
@@ -879,28 +879,28 @@ dependencies = [
 name = "fr39-screen-calculator"
 version = "0.0.0"
 dependencies = [
- "compose-rust 0.0.12",
+ "compose-rust 0.0.13",
 ]
 
 [[package]]
 name = "fr39-screen-chat"
 version = "0.0.0"
 dependencies = [
- "compose-rust 0.0.12",
+ "compose-rust 0.0.13",
 ]
 
 [[package]]
 name = "fr39-screen-minimal"
 version = "0.0.0"
 dependencies = [
- "compose-rust 0.0.12",
+ "compose-rust 0.0.13",
 ]
 
 [[package]]
 name = "fr39-screen-todo"
 version = "0.0.0"
 dependencies = [
- "compose-rust 0.0.12",
+ "compose-rust 0.0.13",
 ]
 
 [[package]]
