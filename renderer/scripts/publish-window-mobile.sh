@@ -47,6 +47,13 @@ fi
 fork_dir="$("$repo/scripts/fetch-fork-window.sh")"
 window="$fork_dir/extended/window"
 
+# The same version line as publish-window.sh: a -dev COMPOSE_AS makes the module files say -dev.
+version="$(sed -n 's/^COMPOSE_AS="\([^"]*\)"$/\1/p' "$script_dir/build-compose.sh")"
+[[ -n "$version" ]] || { echo "error: $script_dir/build-compose.sh names no COMPOSE_AS" >&2; exit 1; }
+# shellcheck source=fork-dev-version.sh
+source "$script_dir/fork-dev-version.sh"
+fork_dev_version_apply "$window" "$version"
+
 modules=(common)
 missing=()
 [[ "$android" == 1 ]] && { [[ -d "$window/android-webview" ]] && modules+=(android-webview) || missing+=(android-webview); }

@@ -60,6 +60,12 @@ internal interface DrawnInputTarget {
     /** Deletes around the caret, in UTF-16 units. */
     fun deleteAround(before: Int, after: Int)
 
+    /** Selects from [start] to [end] in [text], the caret at [end]. */
+    fun select(start: Int, end: Int)
+
+    /** Takes the text from [start] to [end] in [text] back into the composition. */
+    fun composeRegion(start: Int, end: Int)
+
     fun layout(): TextLayoutResult?
 
     fun caretRectInRoot(): Rect
@@ -124,6 +130,8 @@ private class DrawnRequest(private val target: DrawnInputTarget) : PlatformTextI
 
         override val composition: TextRange? get() = target.composition()
 
+        override val text: String get() = target.text()
+
         override fun toString(): String = target.text()
     }
 
@@ -174,6 +182,14 @@ private class DrawnRequest(private val target: DrawnInputTarget) : PlatformTextI
 
                 override fun finishComposingText() {
                     target.finishComposing()
+                }
+
+                override fun setSelection(start: Int, end: Int) {
+                    target.select(start, end)
+                }
+
+                override fun setComposingRegion(start: Int, end: Int) {
+                    target.composeRegion(start, end)
                 }
             },
         )

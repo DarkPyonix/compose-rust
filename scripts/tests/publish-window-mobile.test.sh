@@ -29,6 +29,8 @@ home="$work/home"
 mkdir -p "$tree/renderer/scripts" "$tree/scripts" "$window/common" "$window/android-webview" \
     "$window/apple-webview" "$home"
 cp "$repo/renderer/scripts/publish-window-mobile.sh" "$tree/renderer/scripts/"
+# The version line the modules publish on, and the -dev rewrite it may ask for.
+cp "$repo/renderer/scripts/build-compose.sh" "$repo/renderer/scripts/fork-dev-version.sh" "$tree/renderer/scripts/"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$tree/renderer/scripts/prefetch-github-assets.sh"
 printf '#!/usr/bin/env bash\necho "%s"\n' "$fork" > "$tree/scripts/fetch-fork-window.sh"
 chmod +x "$tree/scripts/fetch-fork-window.sh" "$tree/renderer/scripts/prefetch-github-assets.sh"

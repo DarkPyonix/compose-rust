@@ -4,7 +4,7 @@
 # Usage: publish-window.sh
 #
 # The window code is the Compose fork's, at the commit build-compose.sh pins. The renderer
-# depends on it as org.thisisthepy.compose.window:<module>:1.13.0-rc01-ext.1, so the modules are built
+# depends on it as org.thisisthepy.compose.window:<module>:<COMPOSE_AS>, so the modules are built
 # from that commit and published under ~/.m2 before the renderer is, the same way the patched
 # Compose is. common is published on every machine. The GraalVM window modules and the scene
 # they name are published wherever the fork's desktop Compose is in the local repository, which
@@ -25,6 +25,14 @@ repo="$(cd "$script_dir/../.." && pwd)"
 
 fork_dir="$("$repo/scripts/fetch-fork-window.sh")"
 window="$fork_dir/extended/window"
+
+# The modules publish on the Compose line build-compose.sh names. A -dev one is a pin past the
+# fork's release, and the module files, which name the release, are made to say -dev first.
+version="$(sed -n 's/^COMPOSE_AS="\([^"]*\)"$/\1/p' "$script_dir/build-compose.sh")"
+[[ -n "$version" ]] || { echo "error: $script_dir/build-compose.sh names no COMPOSE_AS" >&2; exit 1; }
+# shellcheck source=fork-dev-version.sh
+source "$script_dir/fork-dev-version.sh"
+fork_dev_version_apply "$window" "$version"
 
 # Ensure the toolchain distribution is provisioned and its Ktor line limit is patched
 # before entering the fork window directory.
@@ -197,4 +205,4 @@ if [[ "$(uname -s)" == "Linux" && "$(uname -m)" == "x86_64" && -d "$window/nativ
         ./kotlin publish mavenLocal
     done
 fi
-echo "published the window modules from $fork_dir"
+echo "published the window modules from $fork_dir as $version"

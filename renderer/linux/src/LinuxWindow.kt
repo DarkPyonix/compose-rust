@@ -27,7 +27,8 @@ import androidx.compose.ui.platform.NativeClipboard
 import androidx.compose.ui.platform.PlatformContext
 import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.platform.WindowInfo
-import androidx.compose.ui.scene.CanvasLayersComposeScene
+import androidx.compose.ui.scene.ComposeScene
+import dev.darkpyonix.composerust.ui.SceneFrames
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
@@ -244,12 +245,14 @@ internal class LinuxWindow private constructor(
             }
         }
 
-    private val scene = CanvasLayersComposeScene(
+    private val frames = SceneFrames(
+        work = work,
         density = zoom.density(displayScale),
         size = x11.measure().let { IntSize(it.width, it.height) },
-        coroutineContext = work,
         platformContext = platformContext,
     )
+
+    private val scene: ComposeScene = frames.scene
 
     init {
         // How far the start got, in the words the native image's window uses: the window is
@@ -315,9 +318,9 @@ internal class LinuxWindow private constructor(
         val begun = System.nanoTime()
         val drew = x11.draw(width, height) { canvas ->
             if (edgeMark) {
-                EdgeMark.around(canvas, width, height) { scene.render(canvas.asComposeCanvas(), nanos) }
+                EdgeMark.around(canvas, width, height) { frames.render(canvas.asComposeCanvas(), nanos) }
             } else {
-                scene.render(canvas.asComposeCanvas(), nanos)
+                frames.render(canvas.asComposeCanvas(), nanos)
             }
             if (keepFrames) lastFrame = readCanvas(canvas, width, height)
         }
@@ -591,7 +594,7 @@ internal class LinuxWindow private constructor(
         // Only when there is something to draw. A window that is being resized has
         // already had its frame drawn by the resize, and a window where nothing is
         // happening should leave the screen alone.
-        val drew = if (!painted || zoomDirty || turnHeard || scene.hasInvalidations() || frameWaiters.isNotEmpty()) {
+        val drew = if (!painted || zoomDirty || turnHeard || frames.needsFrame() || frameWaiters.isNotEmpty()) {
             frames.draw().also { if (it) zoomDirty = false }
         } else {
             false
@@ -624,7 +627,7 @@ internal class LinuxWindow private constructor(
         if (closed) return
         closed = true
         scene.forgetPointer()
-        scene.close()
+        frames.close()
         x11.close()
     }
 
