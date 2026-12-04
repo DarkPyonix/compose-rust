@@ -1,0 +1,59 @@
+# The `WebView` widget on Android (an emulator) and iOS (the simulator), through the renderer's
+# own mobile hosts and the toolkit's webview modules, which renderer/scripts/publish-window-mobile.sh
+# publishes from the pinned fork commit. Run by hand, or called by the development CI.
+name: Mobile webview test
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.event_name == 'workflow_dispatch' && 'dev-ci-mobile-webview' || format('called-mobile-webview-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+env:
+  KOTLIN_DEFAULT_MAVEN_CENTRAL_URL: https://maven-central.storage-download.googleapis.com/maven2
+
+jobs:
+  android:
+    name: Run the webview cases (Android, emulator)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Publish the fork's Android webview host
+        run: ./renderer/scripts/publish-window-mobile.sh android
+
+      - name: Build the webview probe app
+        working-directory: renderer/android/webview/probe
+        run: ../../../kotlin build
+
+      - name: Run the probe on an emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          script: ./renderer/android/webview/probe/run-probe.sh
+
+  ios:
+    name: Run the webview cases (iOS, simulator)
+    # macos-26 for the iOS 26 SDK Compose's iOS artifacts are built against.
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Publish the fork's iOS webview host
+        run: ./renderer/scripts/publish-window-mobile.sh ios
+
+      - name: Webview tests on the simulator
+        working-directory: renderer/ios/webview/simulator
+        run: ../../../kotlin test -p iosSimulatorArm64
