@@ -39,6 +39,9 @@ pub const MUTATION_VECTOR_RELATIVE_PATH: &str = "tests/vectors/mutations.bin";
 pub const EVENT_VECTOR_RELATIVE_PATH: &str = "tests/vectors/events.bin";
 pub const TRANSFORM_3D_VECTOR_RELATIVE_PATH: &str = "tests/vectors/transform3d.bin";
 pub const BACKGROUND_BRUSH_VECTOR_RELATIVE_PATH: &str = "tests/vectors/background_brush.bin";
+/// A Canvas command list on its own, not a batch: the bytes one `Commands` property value
+/// carries. See [`canvas_path_vector`].
+pub const CANVAS_PATH_VECTOR_RELATIVE_PATH: &str = "tests/vectors/canvas_path.bin";
 pub const VECTOR_DESCRIPTION_RELATIVE_PATH: &str = "tests/vectors/vectors.json";
 const KOTLIN_PACKAGE: &str = "dev.darkpyonix.composerust.protocol";
 
@@ -3257,7 +3260,61 @@ fn upper_snake(name: &str) -> String {
     output
 }
 
-/// One of each drawing command, in schema order, with a string region behind them.
+/// The record the retired `PolylineRef` command wrote: tag 6, a `Secondary` paint, asset
+/// id 42 and a stroke of 3 dp.
+fn retired_polyline_ref_record() -> [u8; crate::drawing::COMMAND_LEN] {
+    let mut record = [0_u8; crate::drawing::COMMAND_LEN];
+    record[0..2].copy_from_slice(&crate::drawing::TAG_RETIRED_POLYLINE_REF.to_le_bytes());
+    record[2..4].copy_from_slice(&(crate::drawing::COMMAND_LEN as u16).to_le_bytes());
+    record[4..12].copy_from_slice(&Paint::Role(ColorRole::Secondary).to_bits().to_le_bytes());
+    record[12..16].copy_from_slice(&42_u32.to_le_bytes());
+    record[16..20].copy_from_slice(&3.0_f32.to_le_bytes());
+    record
+}
+
+/// The curve the path vector carries: up from (0, 100), a cubic through (0, 0) and
+/// (100, 0) down to (100, 100), then closed.
+pub fn canvas_path_vector_path() -> crate::drawing::Path {
+    crate::drawing::Path::new()
+        .move_to(0.0, 100.0)
+        .cubic_to(0.0, 0.0, 100.0, 0.0, 100.0, 100.0)
+        .close()
+        .fill_type(crate::schema::PathFillType::EvenOdd)
+}
+
+/// The path commands and anchored text: the path above filled with brush asset 9 and
+/// stroked in `Primary` 2 dp wide with round ends, sharing one copy of the path's data,
+/// then "축" in `Caption` with its box's right middle on (50, 25). Every style field is a
+/// value other than its default, so a field read from the wrong byte cannot pass.
+pub fn canvas_path_vector() -> crate::drawing::DrawList {
+    crate::drawing::DrawList::builder()
+        .path(
+            &canvas_path_vector_path(),
+            Some(Paint::Asset(9)),
+            Some((
+                Paint::Role(ColorRole::Primary),
+                crate::drawing::Stroke::new(2.0).round(),
+            )),
+        )
+        .text(
+            Paint::Role(ColorRole::OnSurfaceVariant),
+            "축",
+            50.0,
+            25.0,
+            crate::schema::TypeRole::Caption,
+            crate::schema::Alignment::CenterEnd,
+        )
+        .build()
+}
+
+/// The path vector's bytes, which is the list itself.
+pub fn generate_canvas_path_vector() -> Vec<u8> {
+    canvas_path_vector().as_bytes().to_vec()
+}
+
+/// One of each drawing command that existed before paths, in schema order, with a string
+/// region behind them. Its bytes have not changed since it was written: the path commands
+/// have a vector of their own, [`canvas_path_vector`].
 pub fn canvas_vector() -> crate::drawing::DrawList {
     crate::drawing::DrawList::builder()
         .line(Paint::Role(ColorRole::Primary), 1.0, 2.0, 3.0, 4.0, 1.5)
@@ -3288,7 +3345,9 @@ pub fn canvas_vector() -> crate::drawing::DrawList {
             90.0,
             2.0,
         )
-        .polyline_ref(Paint::Role(ColorRole::Secondary), 42, 3.0)
+        // The retired `PolylineRef` (tag 6) stays in the vector, byte for byte, so a reader
+        // is shown one and has to report it rather than draw it.
+        .push_raw(retired_polyline_ref_record())
         .text_at(
             Paint::Role(ColorRole::OnSurface),
             "한글",
@@ -5380,6 +5439,18 @@ pub fn generate_vector_description() -> String {
     "tileWidth": 56.0,
     "tileHeight": 30.0
   }},
+  "canvasPath": {{
+    "file": "canvas_path.bin",
+    "description": "One Canvas command list, not a batch: a filled and a stroked Path sharing one copy of their data, then a TextAt with an alignment. Records, then path data (points, then verbs), then text, all offsets from the start of the list",
+    "length": 146,
+    "commands": [
+      {{ "tag": 8, "name": "Path", "paint": "Asset(9)", "dataOffset": 108, "verbCount": 3, "pointCount": 4, "strokeWidth": 0.0, "fillType": "EvenOdd", "cap": "Butt", "join": "Miter" }},
+      {{ "tag": 8, "name": "Path", "paint": "Role(Primary)", "dataOffset": 108, "verbCount": 3, "pointCount": 4, "strokeWidth": 2.0, "fillType": "EvenOdd", "cap": "Round", "join": "Round" }},
+      {{ "tag": 7, "name": "TextAt", "paint": "Role(OnSurfaceVariant)", "textOffset": 143, "textLength": 3, "x": 50.0, "y": 25.0, "typeRole": "Caption", "alignment": "CenterEnd", "text": "축" }}
+    ],
+    "points": [[0.0, 100.0], [0.0, 0.0], [100.0, 0.0], [100.0, 100.0]],
+    "verbs": ["MoveTo", "CubicTo", "Close"]
+  }},
   "events": {{
     "file": "events.bin",
     "description": "Fifty-six independently decodable event records concatenated in schema order",
@@ -5516,7 +5587,9 @@ fn lower_camel(name: &str) -> String {
 /// The drawing command vocabulary, mirrored into Kotlin with a decoder for the byte blob a
 /// `Canvas` node carries.
 fn write_draw_commands(output: &mut String) {
-    use crate::drawing::{COMMAND_LEN, DRAW_COMMAND_SCHEMA, DrawFieldType};
+    use crate::drawing::{
+        COMMAND_LEN, DRAW_COMMAND_SCHEMA, DrawFieldType, POINT_LEN, RETIRED_DRAW_TAGS,
+    };
 
     output.push_str(
         "/**\n * One drawing command. Coordinates are dp from the Canvas's top-left corner.\n *\n \
@@ -5535,7 +5608,7 @@ fn write_draw_commands(output: &mut String) {
         for field in command.fields {
             let ty = match field.ty {
                 DrawFieldType::Float => "kotlin.Float",
-                DrawFieldType::U32 => "Int",
+                DrawFieldType::U32 | DrawFieldType::DataOffset => "Int",
                 DrawFieldType::Role(name) => name,
             };
             write!(output, ", val {}: {ty}", field.name).unwrap();
@@ -5545,64 +5618,199 @@ fn write_draw_commands(output: &mut String) {
     output.push_str("}\n\n");
 
     output.push_str(
-        r#"/** Decodes a Canvas command list: fixed-size records, then the TextAt strings. */
+        r#"/**
+ * Decodes a Canvas command list: fixed-size records, then the data area they point into,
+ * which holds path points and verbs and then the TextAt strings.
+ */
 object DrawCommands {
 "#,
     );
-    writeln!(output, "    const val COMMAND_LENGTH = {COMMAND_LEN}\n").unwrap();
+    writeln!(output, "    const val COMMAND_LENGTH = {COMMAND_LEN}").unwrap();
+    writeln!(output, "    const val POINT_LENGTH = {POINT_LEN}\n").unwrap();
     output.push_str(
-        r#"    fun decode(bytes: ByteArray): List<DrawCommand> {
+        r#"    fun decode(bytes: ByteArray): List<DrawCommand> = decode(bytes, null)
+
+    /**
+     * The commands in [bytes], in order. A record that is not a command this decoder can
+     * draw is left out and, when [problems] is given, described there; the rest of the
+     * list still decodes. [indices], when given, receives each returned command's record
+     * number, so a later problem with it can name the record.
+     *
+     * The records end at the smallest data offset any record carries. Point data can look
+     * like a record by chance, so the end cannot be guessed from the bytes themselves; a
+     * list with no data offsets is records all the way to its end.
+     */
+    fun decode(
+        bytes: ByteArray,
+        problems: MutableList<String>?,
+        indices: MutableList<Int>? = null,
+    ): List<DrawCommand> {
         val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         val commands = ArrayList<DrawCommand>(bytes.size / COMMAND_LENGTH)
+        var end = bytes.size
         var offset = 0
-        while (offset + COMMAND_LENGTH <= bytes.size) {
-            val tag = buffer.getShort(offset).toInt() and 0xffff
-            val length = buffer.getShort(offset + 2).toInt() and 0xffff
-            // The text region starts where the records stop decoding, so an unreadable
-            // record ends the list rather than failing the whole batch.
-            if (length != COMMAND_LENGTH) break
-            val paintBits = buffer.getLong(offset + 4)
-            val kind = (paintBits ushr 32).toInt()
-            val paint = when (kind) {
-                1 -> Paint.Role(colorRoleOrNull(paintBits.toInt()) ?: break)
-                2 -> Paint.Literal(paintBits.toInt())
-                3 -> Paint.Asset(paintBits.toInt())
-                else -> break
+        var index = 0
+        while (offset + COMMAND_LENGTH <= end) {
+            val at = offset
+            val tag = buffer.getShort(at).toInt() and 0xffff
+            val length = buffer.getShort(at + 2).toInt() and 0xffff
+            if (length != COMMAND_LENGTH) {
+                problems?.add("draw command $index is $length bytes long; every command is $COMMAND_LENGTH, so nothing after it can be found")
+                break
             }
-            fun word(index: Int): Int = buffer.getInt(offset + 12 + index * 4)
-            fun real(index: Int): kotlin.Float = kotlin.Float.fromBits(word(index))
-            val command = when (tag) {
+            fun word(field: Int): Int = buffer.getInt(at + 12 + field * 4)
+            fun real(field: Int): kotlin.Float = kotlin.Float.fromBits(word(field))
+            val dataOffset = when (tag) {
 "#,
     );
     for command in DRAW_COMMAND_SCHEMA {
-        write!(
-            output,
-            "                {} -> DrawCommand.{}(paint",
-            command.tag, command.name
-        )
-        .unwrap();
-        for field in command.fields {
-            match field.ty {
-                DrawFieldType::Float => write!(output, ", real({})", field.word).unwrap(),
-                DrawFieldType::U32 => write!(output, ", word({})", field.word).unwrap(),
-                DrawFieldType::Role(name) => write!(
-                    output,
-                    ", {}OrNull(word({})) ?: break",
-                    lower_first(name),
-                    field.word
-                )
-                .unwrap(),
-            }
+        if let Some(field) = command
+            .fields
+            .iter()
+            .find(|field| field.ty == DrawFieldType::DataOffset)
+        {
+            writeln!(
+                output,
+                "                {} -> word({}).toLong() and 0xffffffffL",
+                command.tag, field.word
+            )
+            .unwrap();
         }
-        output.push_str(")\n");
     }
     output.push_str(
-        r#"                else -> break
+        r#"                else -> -1L
             }
-            commands.add(command)
+            if (dataOffset >= at + COMMAND_LENGTH && dataOffset < end) end = dataOffset.toInt()
+            val paintBits = buffer.getLong(at + 4)
+            val paint = when ((paintBits ushr 32).toInt()) {
+                1 -> colorRoleOrNull(paintBits.toInt())?.let { Paint.Role(it) }
+                2 -> Paint.Literal(paintBits.toInt())
+                3 -> Paint.Asset(paintBits.toInt())
+                else -> null
+            }
+            val command: DrawCommand? = if (paint == null) {
+                problems?.add("draw command $index (tag $tag) has a paint that is not a role, a colour or a brush")
+                null
+            } else {
+                when (tag) {
+"#,
+    );
+    for command in DRAW_COMMAND_SCHEMA {
+        let roles: Vec<_> = command
+            .fields
+            .iter()
+            .filter_map(|field| match field.ty {
+                DrawFieldType::Role(name) => Some((name, field.word)),
+                _ => None,
+            })
+            .collect();
+        let mut arguments = String::from("paint");
+        for field in command.fields {
+            match field.ty {
+                DrawFieldType::Float => write!(arguments, ", real({})", field.word).unwrap(),
+                DrawFieldType::U32 | DrawFieldType::DataOffset => {
+                    write!(arguments, ", word({})", field.word).unwrap()
+                }
+                DrawFieldType::Role(_) => write!(arguments, ", role{}", field.word).unwrap(),
+            }
+        }
+        if roles.is_empty() {
+            writeln!(
+                output,
+                "                    {} -> DrawCommand.{}({arguments})",
+                command.tag, command.name
+            )
+            .unwrap();
+            continue;
+        }
+        writeln!(output, "                    {} -> {{", command.tag).unwrap();
+        for (role, word) in &roles {
+            writeln!(
+                output,
+                "                        val role{word} = {}OrNull(word({word}))",
+                lower_first(role)
+            )
+            .unwrap();
+        }
+        let condition = roles
+            .iter()
+            .map(|(_, word)| format!("role{word} != null"))
+            .collect::<Vec<_>>()
+            .join(" && ");
+        writeln!(
+            output,
+            "                        if ({condition}) DrawCommand.{}({arguments}) else {{",
+            command.name
+        )
+        .unwrap();
+        writeln!(
+            output,
+            "                            problems?.add(\"draw command $index ({}) names a role this renderer does not know\")",
+            command.name
+        )
+        .unwrap();
+        output.push_str(
+            "                            null\n                        }\n                    }\n",
+        );
+    }
+    for (tag, name) in RETIRED_DRAW_TAGS {
+        writeln!(output, "                    {tag} -> {{").unwrap();
+        writeln!(
+            output,
+            "                        problems?.add(\"draw command $index uses tag {tag}, the retired {name}, which is not drawn\")"
+        )
+        .unwrap();
+        output.push_str("                        null\n                    }\n");
+    }
+    output.push_str(
+        r#"                    else -> {
+                        problems?.add("draw command $index has tag $tag, which names no command")
+                        null
+                    }
+                }
+            }
+            if (command != null) {
+                commands.add(command)
+                indices?.add(index)
+            }
             offset += COMMAND_LENGTH
+            index += 1
         }
         return commands
+    }
+
+    /** Where [decode] found the records to end: the start of the data area. */
+    fun recordsEnd(bytes: ByteArray): Int {
+        val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        var end = bytes.size
+        var offset = 0
+        while (offset + COMMAND_LENGTH <= end) {
+            if ((buffer.getShort(offset + 2).toInt() and 0xffff) != COMMAND_LENGTH) return offset
+            val dataOffset = when (buffer.getShort(offset).toInt() and 0xffff) {
+"#,
+    );
+    for command in DRAW_COMMAND_SCHEMA {
+        if let Some(field) = command
+            .fields
+            .iter()
+            .find(|field| field.ty == DrawFieldType::DataOffset)
+        {
+            writeln!(
+                output,
+                "                {} -> buffer.getInt(offset + {}).toLong() and 0xffffffffL",
+                command.tag,
+                12 + usize::from(field.word) * 4
+            )
+            .unwrap();
+        }
+    }
+    output.push_str(
+        r#"                else -> -1L
+            }
+            if (dataOffset >= offset + COMMAND_LENGTH && dataOffset < end) end = dataOffset.toInt()
+            offset += COMMAND_LENGTH
+        }
+        return offset
     }
 
     /** The string a TextAt points at, measured from the start of the list. */
@@ -5617,7 +5825,7 @@ object DrawCommands {
 "#,
     );
     // Role lookups that answer null rather than throwing: a command list is data inside a
-    // property value, and one bad word must end the list, not the batch.
+    // property value, and one bad word must drop that command, not the batch.
     let mut roles: Vec<&str> = DRAW_COMMAND_SCHEMA
         .iter()
         .flat_map(|command| command.fields.iter())

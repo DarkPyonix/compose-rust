@@ -397,6 +397,7 @@ const fn schema_hash() -> u64 {
                     crate::drawing::DrawFieldType::Float => 1,
                     crate::drawing::DrawFieldType::U32 => 2,
                     crate::drawing::DrawFieldType::Role(_) => 3,
+                    crate::drawing::DrawFieldType::DataOffset => 4,
                 }],
             );
             if let crate::drawing::DrawFieldType::Role(role) = field.ty {
@@ -1572,6 +1573,38 @@ define_wire_enum!(LIST_KIND_SCHEMA, ListKind {
     Numbered = 3,
 });
 
+// A Canvas path's verbs, named after Compose `Path`'s own calls. The tag is also how many
+// points a verb takes, shifted: MoveTo and LineTo take one, QuadraticTo two, CubicTo
+// three and Close none.
+define_wire_enum!(PATH_VERB_SCHEMA, PathVerb {
+    MoveTo = 1,
+    LineTo = 2,
+    QuadraticTo = 3,
+    CubicTo = 4,
+    Close = 5,
+});
+
+// Which side of a self-crossing path is inside. Zero on the wire means "not given", which
+// is Compose's default, `NonZero`.
+define_wire_enum!(PATH_FILL_TYPE_SCHEMA, PathFillType {
+    NonZero = 1,
+    EvenOdd = 2,
+});
+
+// How a stroked path's open ends are drawn. Zero on the wire is Compose's default, `Butt`.
+define_wire_enum!(STROKE_CAP_SCHEMA, StrokeCap {
+    Butt = 1,
+    Round = 2,
+    Square = 3,
+});
+
+// How a stroked path's corners are drawn. Zero on the wire is Compose's default, `Miter`.
+define_wire_enum!(STROKE_JOIN_SCHEMA, StrokeJoin {
+    Miter = 1,
+    Round = 2,
+    Bevel = 3,
+});
+
 /// Every role enum codegen mirrors, in wire order. Appending is the only allowed edit.
 pub const ROLE_ENUM_SCHEMA: &[RoleEnumSchema] = &[
     RoleEnumSchema {
@@ -1877,6 +1910,22 @@ pub const ROLE_ENUM_SCHEMA: &[RoleEnumSchema] = &[
     RoleEnumSchema {
         name: "BackSource",
         variants: BACK_SOURCE_SCHEMA,
+    },
+    RoleEnumSchema {
+        name: "PathVerb",
+        variants: PATH_VERB_SCHEMA,
+    },
+    RoleEnumSchema {
+        name: "PathFillType",
+        variants: PATH_FILL_TYPE_SCHEMA,
+    },
+    RoleEnumSchema {
+        name: "StrokeCap",
+        variants: STROKE_CAP_SCHEMA,
+    },
+    RoleEnumSchema {
+        name: "StrokeJoin",
+        variants: STROKE_JOIN_SCHEMA,
     },
 ];
 

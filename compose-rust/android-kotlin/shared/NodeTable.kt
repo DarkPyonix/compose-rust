@@ -298,6 +298,14 @@ data class TableError(val code: Int, val message: String) {
         const val NATIVE_VIEW_UNSUPPORTED = 23
         /** A font feature list that cannot be read. The text is drawn without features. */
         const val INVALID_FONT_FEATURES = 24
+        /**
+         * A Canvas command that cannot be drawn: an unknown or retired tag, a path whose verbs
+         * and points do not agree, data outside the list, a value that is not a finite number,
+         * or a style or alignment nobody defined. That command is skipped, the rest of the list
+         * is drawn, and the problem is reported once per list rather than once per frame.
+         * 25 is assigned to other work.
+         */
+        const val INVALID_DRAW_COMMAND = 26
     }
 }
 

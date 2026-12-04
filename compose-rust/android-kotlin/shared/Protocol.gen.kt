@@ -8,7 +8,7 @@ import java.nio.charset.StandardCharsets
 
 enum class WidgetKind { Column, Row, Box, Text, TextField, Button, Spacer, LazyColumn, ScrollColumn, Image, Icon, Checkbox, RadioButton, Switch, Slider, ProgressIndicator, Divider, Card, Surface, Dialog, Menu, Tabs, TopAppBar, LazyRow, Tooltip, Canvas, DatePicker, TimePicker, Dropdown, Navigation, NavigationItem, Sheet, Scaffold, ScaffoldSlot, LazyGrid, FileDropTarget, ScrollRow, Chip, FloatingAction, Badge, SelectionContainer, SplitPane, CodeEditor, AbsoluteBox, Window, FlowRow, Popover, NativeView, LinearProgressIndicator }
 
-enum class PropertyKind { Text, Placeholder, Enabled, Multiline, OnClick, OnValueChange, OnSubmit, OnFocusLost, OnKeyDown, ItemCount, ItemKey, OnRangeRequested, TypeRole, FontSize, FontWeight, LineHeight, LetterSpacing, Color, TextAlign, MaxLines, Overflow, Arrangement, Spacing, SpaceRole, Alignment, Variant, Asset, Checked, Steps, Determinate, Circular, Vertical, Open, OnDismiss, SelectedIndex, Commands, Value, Min, Max, Icon, Slot, Columns, MinColumnWidth, Spans, OnFilesEntered, OnFilesDropped, Section, Count, Collapsible, ButtonKind, Decorations, SyntaxSpans, TabWidth, OnEditRejected, OnHover, OnSave, OnDecorationClick, Folds, GutterDecorations, OnSelectionChange, Font, WordBreak, OverflowWrap, TabSize, AbsoluteSize, SoftWrap, SpanFonts, OnVisibleRangeChange, OnEditorFocusChange, OnFoldChange, OnCompositionChange, OnPointer, PointerKinds, Cursor, UserSelect, IslandZoom, WindowTitle, WindowSize, WindowMinSize, WindowResizable, WindowChrome, WindowTitleBar, WindowIcon, WindowPosition, WindowRestoreKey, WindowZoomLevel, DragFromPointer, OnWindowCloseRequested, OnWindowFocusChanged, OnWindowMoved, OnWindowDrag, OnWindowUnavailable, OnWindowClosed, OnWindowDragOver, TearOffKey, OnFocusGained, OnKeyUp, AccessibleName, TrackColor, ThumbColor, ActiveTrackColor, ContainerColor, CheckColor, ControlSize, ReportSize, Scrim, Bare, HorizontalSpacing, VerticalSpacing, HorizontalAlignment, VerticalAlignment, MaxItemsInEachRow, Placement, Align, OffsetDp, LineNumbers, GutterMinWidthDp, GutterPaddingDp, TextInsetDp, CodeEditorColors, OnCodeMetrics, OnCodeScrolled, CompactNavigation, OnScrollChanged, CollapseBelow, Snap, MaxHeightFraction, FontFeatureSettings, OnMotionFinished, OnEditGroupResult, OnCaretRect, OnKeyPreview, OnCodePointer, RadioGroup, Minimap, ViewZones, WordWrap, ContentScale, ThumbSize, PlaceholderColor, CaretColor, IconAsset, Presentation, MaxWidth, Separator, SpanFontFeatures, ContentPaddingDp, FixedGutterColumns, ThumbElevation, TrackBorder, SheetHandle, ReadOnly, NativeVisible, OnNativeViewFocus, Indeterminate, OutlineColor, RichText, OnTextFormat, OnRichTextChanged, FoldColumnWidthDp, InsertSpaces, OnBackRequested, SheetDetents, SheetDragToDismiss, ActiveDescendant, ShortcutLabel, MenuEntry, TextFieldObscured, TextFieldInputKind, Progress }
+enum class PropertyKind { Text, Placeholder, Enabled, Multiline, OnClick, OnValueChange, OnSubmit, OnFocusLost, OnKeyDown, ItemCount, ItemKey, OnRangeRequested, TypeRole, FontSize, FontWeight, LineHeight, LetterSpacing, Color, TextAlign, MaxLines, Overflow, Arrangement, Spacing, SpaceRole, Alignment, Variant, Asset, Checked, Steps, Determinate, Circular, Vertical, Open, OnDismiss, SelectedIndex, Commands, Value, Min, Max, Icon, Slot, Columns, MinColumnWidth, Spans, OnFilesEntered, OnFilesDropped, Section, Count, Collapsible, ButtonKind, Decorations, SyntaxSpans, TabWidth, OnEditRejected, OnHover, OnSave, OnDecorationClick, Folds, GutterDecorations, OnSelectionChange, Font, WordBreak, OverflowWrap, TabSize, AbsoluteSize, SoftWrap, SpanFonts, OnVisibleRangeChange, OnEditorFocusChange, OnFoldChange, OnCompositionChange, OnPointer, PointerKinds, Cursor, UserSelect, IslandZoom, WindowTitle, WindowSize, WindowMinSize, WindowResizable, WindowChrome, WindowTitleBar, WindowIcon, WindowPosition, WindowRestoreKey, WindowZoomLevel, DragFromPointer, OnWindowCloseRequested, OnWindowFocusChanged, OnWindowMoved, OnWindowDrag, OnWindowUnavailable, OnWindowClosed, OnWindowDragOver, TearOffKey, OnFocusGained, OnKeyUp, AccessibleName, TrackColor, ThumbColor, ActiveTrackColor, ContainerColor, CheckColor, ControlSize, ReportSize, Scrim, Bare, HorizontalSpacing, VerticalSpacing, HorizontalAlignment, VerticalAlignment, MaxItemsInEachRow, Placement, Align, OffsetDp, LineNumbers, GutterMinWidthDp, GutterPaddingDp, TextInsetDp, CodeEditorColors, OnCodeMetrics, OnCodeScrolled, CompactNavigation, OnScrollChanged, CollapseBelow, Snap, MaxHeightFraction, FontFeatureSettings, OnMotionFinished, OnEditGroupResult, OnCaretRect, OnKeyPreview, OnCodePointer, RadioGroup, Minimap, ViewZones, WordWrap, ContentScale, ThumbSize, PlaceholderColor, CaretColor, IconAsset, Presentation, MaxWidth, Separator, SpanFontFeatures, ContentPaddingDp, FixedGutterColumns, ThumbElevation, TrackBorder, SheetHandle, ReadOnly, NativeVisible, OnNativeViewFocus, Indeterminate, OutlineColor, RichText, OnTextFormat, OnRichTextChanged, FoldColumnWidthDp, InsertSpaces, OnBackRequested, SheetDetents, SheetDragToDismiss, ActiveDescendant, ShortcutLabel, MenuEntry, Progress }
 
 enum class Key { Enter, Other, Escape, Tab, Backspace, Delete, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Home, End, PageUp, PageDown, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, ContextMenu }
 
@@ -167,6 +167,14 @@ enum class BackgroundRepeat { NoRepeat, Repeat, RepeatX, RepeatY }
 enum class SheetPresentation { Edge, Centered }
 
 enum class BackSource { SystemBack, Escape, PointerBack, EdgeSwipe }
+
+enum class PathVerb { MoveTo, LineTo, QuadraticTo, CubicTo, Close }
+
+enum class PathFillType { NonZero, EvenOdd }
+
+enum class StrokeCap { Butt, Round, Square }
+
+enum class StrokeJoin { Miter, Round, Bevel }
 
 /**
  * The `TypeRole` property of text with no rung of the ladder at all: CSS text, whose
@@ -354,48 +362,117 @@ sealed interface DrawCommand {
     data class RoundRect(override val paint: Paint, val x: kotlin.Float, val y: kotlin.Float, val width: kotlin.Float, val height: kotlin.Float, val radius: kotlin.Float, val strokeWidth: kotlin.Float) : DrawCommand
     data class Circle(override val paint: Paint, val centerX: kotlin.Float, val centerY: kotlin.Float, val radius: kotlin.Float, val strokeWidth: kotlin.Float) : DrawCommand
     data class Arc(override val paint: Paint, val centerX: kotlin.Float, val centerY: kotlin.Float, val radius: kotlin.Float, val startDegrees: kotlin.Float, val sweepDegrees: kotlin.Float, val strokeWidth: kotlin.Float) : DrawCommand
-    data class PolylineRef(override val paint: Paint, val assetId: Int, val strokeWidth: kotlin.Float) : DrawCommand
-    data class TextAt(override val paint: Paint, val textOffset: Int, val textLength: Int, val x: kotlin.Float, val y: kotlin.Float, val typeRole: TypeRole) : DrawCommand
+    data class TextAt(override val paint: Paint, val textOffset: Int, val textLength: Int, val x: kotlin.Float, val y: kotlin.Float, val typeRole: TypeRole, val alignment: Int) : DrawCommand
+    data class Path(override val paint: Paint, val dataOffset: Int, val verbCount: Int, val pointCount: Int, val strokeWidth: kotlin.Float, val style: Int, val reserved: Int) : DrawCommand
 }
 
-/** Decodes a Canvas command list: fixed-size records, then the TextAt strings. */
+/**
+ * Decodes a Canvas command list: fixed-size records, then the data area they point into,
+ * which holds path points and verbs and then the TextAt strings.
+ */
 object DrawCommands {
     const val COMMAND_LENGTH = 36
+    const val POINT_LENGTH = 8
 
-    fun decode(bytes: ByteArray): List<DrawCommand> {
+    fun decode(bytes: ByteArray): List<DrawCommand> = decode(bytes, null)
+
+    /**
+     * The commands in [bytes], in order. A record that is not a command this decoder can
+     * draw is left out and, when [problems] is given, described there; the rest of the
+     * list still decodes. [indices], when given, receives each returned command's record
+     * number, so a later problem with it can name the record.
+     *
+     * The records end at the smallest data offset any record carries. Point data can look
+     * like a record by chance, so the end cannot be guessed from the bytes themselves; a
+     * list with no data offsets is records all the way to its end.
+     */
+    fun decode(
+        bytes: ByteArray,
+        problems: MutableList<String>?,
+        indices: MutableList<Int>? = null,
+    ): List<DrawCommand> {
         val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         val commands = ArrayList<DrawCommand>(bytes.size / COMMAND_LENGTH)
+        var end = bytes.size
         var offset = 0
-        while (offset + COMMAND_LENGTH <= bytes.size) {
-            val tag = buffer.getShort(offset).toInt() and 0xffff
-            val length = buffer.getShort(offset + 2).toInt() and 0xffff
-            // The text region starts where the records stop decoding, so an unreadable
-            // record ends the list rather than failing the whole batch.
-            if (length != COMMAND_LENGTH) break
-            val paintBits = buffer.getLong(offset + 4)
-            val kind = (paintBits ushr 32).toInt()
-            val paint = when (kind) {
-                1 -> Paint.Role(colorRoleOrNull(paintBits.toInt()) ?: break)
+        var index = 0
+        while (offset + COMMAND_LENGTH <= end) {
+            val at = offset
+            val tag = buffer.getShort(at).toInt() and 0xffff
+            val length = buffer.getShort(at + 2).toInt() and 0xffff
+            if (length != COMMAND_LENGTH) {
+                problems?.add("draw command $index is $length bytes long; every command is $COMMAND_LENGTH, so nothing after it can be found")
+                break
+            }
+            fun word(field: Int): Int = buffer.getInt(at + 12 + field * 4)
+            fun real(field: Int): kotlin.Float = kotlin.Float.fromBits(word(field))
+            val dataOffset = when (tag) {
+                7 -> word(0).toLong() and 0xffffffffL
+                8 -> word(0).toLong() and 0xffffffffL
+                else -> -1L
+            }
+            if (dataOffset >= at + COMMAND_LENGTH && dataOffset < end) end = dataOffset.toInt()
+            val paintBits = buffer.getLong(at + 4)
+            val paint = when ((paintBits ushr 32).toInt()) {
+                1 -> colorRoleOrNull(paintBits.toInt())?.let { Paint.Role(it) }
                 2 -> Paint.Literal(paintBits.toInt())
                 3 -> Paint.Asset(paintBits.toInt())
-                else -> break
+                else -> null
             }
-            fun word(index: Int): Int = buffer.getInt(offset + 12 + index * 4)
-            fun real(index: Int): kotlin.Float = kotlin.Float.fromBits(word(index))
-            val command = when (tag) {
-                1 -> DrawCommand.Line(paint, real(0), real(1), real(2), real(3), real(4))
-                2 -> DrawCommand.Rect(paint, real(0), real(1), real(2), real(3), real(4))
-                3 -> DrawCommand.RoundRect(paint, real(0), real(1), real(2), real(3), real(4), real(5))
-                4 -> DrawCommand.Circle(paint, real(0), real(1), real(2), real(3))
-                5 -> DrawCommand.Arc(paint, real(0), real(1), real(2), real(3), real(4), real(5))
-                6 -> DrawCommand.PolylineRef(paint, word(0), real(1))
-                7 -> DrawCommand.TextAt(paint, word(0), word(1), real(2), real(3), typeRoleOrNull(word(4)) ?: break)
-                else -> break
+            val command: DrawCommand? = if (paint == null) {
+                problems?.add("draw command $index (tag $tag) has a paint that is not a role, a colour or a brush")
+                null
+            } else {
+                when (tag) {
+                    1 -> DrawCommand.Line(paint, real(0), real(1), real(2), real(3), real(4))
+                    2 -> DrawCommand.Rect(paint, real(0), real(1), real(2), real(3), real(4))
+                    3 -> DrawCommand.RoundRect(paint, real(0), real(1), real(2), real(3), real(4), real(5))
+                    4 -> DrawCommand.Circle(paint, real(0), real(1), real(2), real(3))
+                    5 -> DrawCommand.Arc(paint, real(0), real(1), real(2), real(3), real(4), real(5))
+                    7 -> {
+                        val role4 = typeRoleOrNull(word(4))
+                        if (role4 != null) DrawCommand.TextAt(paint, word(0), word(1), real(2), real(3), role4, word(5)) else {
+                            problems?.add("draw command $index (TextAt) names a role this renderer does not know")
+                            null
+                        }
+                    }
+                    8 -> DrawCommand.Path(paint, word(0), word(1), word(2), real(3), word(4), word(5))
+                    6 -> {
+                        problems?.add("draw command $index uses tag 6, the retired PolylineRef, which is not drawn")
+                        null
+                    }
+                    else -> {
+                        problems?.add("draw command $index has tag $tag, which names no command")
+                        null
+                    }
+                }
             }
-            commands.add(command)
+            if (command != null) {
+                commands.add(command)
+                indices?.add(index)
+            }
             offset += COMMAND_LENGTH
+            index += 1
         }
         return commands
+    }
+
+    /** Where [decode] found the records to end: the start of the data area. */
+    fun recordsEnd(bytes: ByteArray): Int {
+        val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        var end = bytes.size
+        var offset = 0
+        while (offset + COMMAND_LENGTH <= end) {
+            if ((buffer.getShort(offset + 2).toInt() and 0xffff) != COMMAND_LENGTH) return offset
+            val dataOffset = when (buffer.getShort(offset).toInt() and 0xffff) {
+                7 -> buffer.getInt(offset + 12).toLong() and 0xffffffffL
+                8 -> buffer.getInt(offset + 12).toLong() and 0xffffffffL
+                else -> -1L
+            }
+            if (dataOffset >= offset + COMMAND_LENGTH && dataOffset < end) end = dataOffset.toInt()
+            offset += COMMAND_LENGTH
+        }
+        return offset
     }
 
     /** The string a TextAt points at, measured from the start of the list. */
@@ -2026,7 +2103,7 @@ class ProtocolException(message: String, val offset: Int) :
     IllegalArgumentException("$message at byte offset $offset")
 
 object Protocol {
-    const val SCHEMA_HASH: Long = 3531134471671372691L
+    const val SCHEMA_HASH: Long = 2834056723018376604L
     const val PROTOCOL_VERSION: Int = 1
 
     private const val TAG_ENVELOPE = 0
@@ -3464,8 +3541,6 @@ object Protocol {
         219 -> PropertyKind.ActiveDescendant
         228 -> PropertyKind.ShortcutLabel
         229 -> PropertyKind.MenuEntry
-        255 -> PropertyKind.TextFieldObscured
-        256 -> PropertyKind.TextFieldInputKind
         27 -> PropertyKind.Progress
         else -> throw ProtocolException("unknown property tag $tag", offset)
     }
@@ -4401,6 +4476,35 @@ object Protocol {
         3 -> BackSource.PointerBack
         4 -> BackSource.EdgeSwipe
         else -> throw ProtocolException("unknown BackSource tag $tag", offset)
+    }
+
+    private fun pathVerb(tag: Int, offset: Int): PathVerb = when (tag) {
+        1 -> PathVerb.MoveTo
+        2 -> PathVerb.LineTo
+        3 -> PathVerb.QuadraticTo
+        4 -> PathVerb.CubicTo
+        5 -> PathVerb.Close
+        else -> throw ProtocolException("unknown PathVerb tag $tag", offset)
+    }
+
+    private fun pathFillType(tag: Int, offset: Int): PathFillType = when (tag) {
+        1 -> PathFillType.NonZero
+        2 -> PathFillType.EvenOdd
+        else -> throw ProtocolException("unknown PathFillType tag $tag", offset)
+    }
+
+    private fun strokeCap(tag: Int, offset: Int): StrokeCap = when (tag) {
+        1 -> StrokeCap.Butt
+        2 -> StrokeCap.Round
+        3 -> StrokeCap.Square
+        else -> throw ProtocolException("unknown StrokeCap tag $tag", offset)
+    }
+
+    private fun strokeJoin(tag: Int, offset: Int): StrokeJoin = when (tag) {
+        1 -> StrokeJoin.Miter
+        2 -> StrokeJoin.Round
+        3 -> StrokeJoin.Bevel
+        else -> throw ProtocolException("unknown StrokeJoin tag $tag", offset)
     }
 
     private fun paint(bits: Long, offset: Int): Paint {
