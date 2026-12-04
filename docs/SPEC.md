@@ -5108,6 +5108,24 @@ pub enum FileError { NotFound, PermissionDenied, ReadOnly, NotAFolder, IsAFolder
 - 표면은 `ContainerRole.Menu`와 오버레이 토큰의 `popup_*` 값을 씁니다. 새 컨테이너 역할은 없습니다.
 - **메뉴를 담은 `Popover`의 키보드**(이슈 #810, [leader, provisional] (darkpyonix leader, 2026-11-15)). `Popover` 자신이나 내용 안의 노드가 `Role::Menu`를 선언했거나 내용 안에 `Role::MenuItem` 노드가 있으면(중첩된 `Popover`, `Menu`, `Dialog`, `Sheet` 안은 내려가지 않습니다) 메뉴로 봅니다. `Role::MenuItem` 노드가 있으면 그 노드들이 트리 순서대로 항목이고, 없으면 `Role::Menu`를 선언한 노드의 직접 자식들이 항목입니다. 열릴 때 선택된 항목(`MenuItem::selected` 또는 `SemanticsState::selected(true)`)으로, 없으면 첫 포커스 가능한 항목으로 포커스가 가고, 위·아래 화살표(양 끝에서 순환하며 구분선과 비활성 항목을 건너뜀), Home·End, Enter·Space가 FR-64의 메뉴 키보드 규칙과 똑같이 동작합니다. Escape는 `OnDismiss`를 한 번 보내고 포커스를 연 노드로 돌려주며, 이 키들은 Host로 새지 않습니다.
 
+#### 77.1 옆 상자: 기준점과 다른 상자 옆에 열기 [leader, 2026-12-04, 이슈 #1178]
+
+요청한 쪽: darkpyonix-ember(FR-L10.4, 홈 작성창의 칩에서 여는 메뉴). 메뉴의 x는 칩의 시작 가장자리에서 오지만, y는 칩이 아니라 칩을 감싼 작성창 카드의 아래 8 dp입니다. 아래에 자리가 없으면 카드 위 8 dp로 갑니다. 지금 `Popover`는 기준점 하나로 뒤집고 밀어 넣으므로 "카드 위"를 말할 수 없고, 앱은 좌표를 스스로 정하지 않습니다.
+
+- 속성 `PopoverSideBox`(정수, 노드 id). 0이거나 없으면 없음이고, 어느 노드에도 없는 id나 아직 그려지지 않은 노드도 없음으로 읽습니다. 다시 그리는 중인 화면이 막 사라진 노드를 가리킬 수 있기 때문입니다(`ActiveDescendant`와 같은 규칙).
+- Rust API는 `Popover`의 `side_box: &FocusHandle`입니다. 상자 위젯에 `focus_handle = &handle`을 주고 `Popover`에 `side_box = &handle`을 줍니다. 묶이지 않은 핸들은 아무것도 보내지 않습니다. 핸들을 묶어도 상자가 포커스를 받을 수 있게 되지는 않습니다.
+- 상자가 있으면, `Placement`가 말하는 쪽(`Top`과 `Bottom`이면 위와 아래, `Start`와 `End`이면 앞과 뒤)의 위치와 뒤집기는 기준점 대신 상자로 정합니다. 내용은 상자에서 `OffsetDp`만큼 떨어지고, 그쪽에 자리가 없으면 상자의 반대쪽에서 `OffsetDp`만큼 떨어집니다. 그 쪽을 가로지르는 위치(`Align`)는 여전히 기준점으로 정합니다. 창 가장자리 안으로 밀어 넣는 규칙(shift)과 여백은 FR-77 그대로입니다.
+- 상자는 조상이 아니어도 됩니다. 같은 창에 그려진 노드면 됩니다. 다른 창에 있거나 화면 밖이면 없는 것으로 봅니다.
+- 상자가 움직이거나 크기가 바뀌면, 기준점이 그대로여도 같은 프레임에 다시 배치합니다.
+- 배치는 모든 Renderer(macOS, Windows, Linux, Android, iOS, Web)가 같은 공유 코드(`HostPopover`)로 합니다. 경계 함수는 늘지 않고(PR-2) 스키마 해시가 움직입니다.
+
+수용 기준(77.1).
+7. 작성창 카드를 상자로, 그 안의 칩을 기준점으로 하고 `OffsetDp` 8로 열면, 내용의 위쪽 가장자리가 카드 아래 가장자리에서 8 dp 아래에 있고 왼쪽 가장자리가 칩의 시작 가장자리에 있습니다(fr77_1_popover_opens_below_the_side_box_at_the_anchors_edge).
+8. 카드 아래에 자리가 없으면 내용의 아래쪽 가장자리가 카드 위쪽 가장자리에서 8 dp 위에 있고, x는 7과 같습니다(fr77_1_popover_flips_above_the_side_box).
+9. 상자가 없거나, 0이거나, 없는 노드를 가리키면 배치가 FR-77의 수용 기준 1과 2와 같습니다(fr77_1_popover_without_a_side_box_places_by_its_anchor). 7부터 9는 배치 함수의 단위 시험으로 확인합니다.
+10. Rust에서 묶인 핸들은 그 노드 id를 `PopoverSideBox`로 보내고, 묶이지 않은 핸들과 `side_box`가 없는 `Popover`는 이 속성을 보내지 않습니다(fr77_1_popover_side_box_sends_the_bound_node).
+11. 같은 세 경우를 Android, iOS, Web Renderer의 시험 세트에서도 돌려 같은 위치를 얻고(fr77_1_popover_side_box_placement_on_android, fr77_1_popover_side_box_placement_on_ios, fr77_1_popover_side_box_placement_on_web), 데스크톱에서는 열린 상태에서 카드의 높이가 바뀌면 다음 프레임에 내용이 따라 움직입니다(fr77_1_popover_follows_the_side_box).
+
 수용 기준.
 1. 기준점 바로 아래 `OffsetDp`만큼 떨어져 내용이 열리고, 기준점의 시작 가장자리에 맞춥니다(fr77_popover_opens_below_anchor).
 2. 창 아래쪽 끝의 기준점에서 열면 위로 뒤집힙니다. 오른쪽 끝에서 열면 창 안으로 밀려 들어옵니다(fr77_popover_flips_and_shifts).
