@@ -15,22 +15,32 @@ import dev.darkpyonix.composerust.protocol.MediaErrorCode
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.CFunction
 import kotlinx.cinterop.COpaquePointer
+import kotlinx.cinterop.COpaquePointerVar
 import kotlinx.cinterop.CPointer
+import kotlinx.cinterop.CPointerVar
 import kotlinx.cinterop.IntVar
 import kotlinx.cinterop.LongVar
+import kotlinx.cinterop.ULongVar
+import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.allocArray
 import kotlinx.cinterop.cstr
+import kotlinx.cinterop.free
 import kotlinx.cinterop.get
 import kotlinx.cinterop.invoke
 import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.nativeHeap
+import kotlinx.cinterop.plus
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.reinterpret
+import kotlinx.cinterop.set
+import kotlinx.cinterop.staticCFunction
 import kotlinx.cinterop.toKString
-import kotlinx.cinterop.value
-import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.toLong
+import kotlinx.cinterop.toCPointer
 import kotlinx.cinterop.usePinned
+import kotlinx.cinterop.value
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.Image
@@ -39,14 +49,17 @@ import platform.posix.RTLD_LAZY
 import platform.posix.RTLD_LOCAL
 import platform.posix.dlopen
 import platform.posix.dlsym
-import platform.posix.getpid
+import platform.posix.memcpy
 
 /**
  * GStreamer, opened at run time with `dlopen`, so an application runs on a machine without
  * it and its players draw their fallback content and report Unavailable there.
  *
- * Nothing is linked: every function is looked up by name from `libgstreamer-1.0.so.0` and
- * `libgstapp-1.0.so.0`, which every desktop distribution that plays video ships.
+ * Nothing is linked: every function is looked up by name from `libgstreamer-1.0.so.0`,
+ * `libgstapp-1.0.so.0` and GLib, which every desktop distribution that plays video ships.
+ * No variadic function is called: properties are set one at a time through a `GValue`
+ * with `g_object_set_property`, because calling a variadic C function through a
+ * fixed-argument pointer passes a double in the wrong register on x86_64.
  */
 internal object GStreamer {
     private var tried = false
@@ -56,29 +69,47 @@ internal object GStreamer {
     lateinit var init: CPointer<CFunction<(COpaquePointer?, COpaquePointer?) -> Unit>>
     lateinit var elementFactoryMake: CPointer<CFunction<(CPointer<ByteVar>?, CPointer<ByteVar>?) -> COpaquePointer?>>
     lateinit var capsFromString: CPointer<CFunction<(CPointer<ByteVar>?) -> COpaquePointer?>>
-    lateinit var objectSetString: CPointer<CFunction<(COpaquePointer?, CPointer<ByteVar>?, CPointer<ByteVar>?, COpaquePointer?) -> Unit>>
-    lateinit var objectSetPointer: CPointer<CFunction<(COpaquePointer?, CPointer<ByteVar>?, COpaquePointer?, COpaquePointer?) -> Unit>>
-    lateinit var objectSetDouble: CPointer<CFunction<(COpaquePointer?, CPointer<ByteVar>?, Double, COpaquePointer?) -> Unit>>
-    lateinit var objectSetBool: CPointer<CFunction<(COpaquePointer?, CPointer<ByteVar>?, Int, COpaquePointer?) -> Unit>>
+    lateinit var capsUnref: CPointer<CFunction<(COpaquePointer?) -> Unit>>
     lateinit var setState: CPointer<CFunction<(COpaquePointer?, Int) -> Int>>
     lateinit var queryPosition: CPointer<CFunction<(COpaquePointer?, Int, CPointer<LongVar>?) -> Int>>
     lateinit var queryDuration: CPointer<CFunction<(COpaquePointer?, Int, CPointer<LongVar>?) -> Int>>
-    lateinit var seekSimple: CPointer<CFunction<(COpaquePointer?, Int, Int, Long) -> Int>>
     lateinit var seek: CPointer<CFunction<(COpaquePointer?, Double, Int, Int, Int, Long, Int, Long) -> Int>>
     lateinit var getBus: CPointer<CFunction<(COpaquePointer?) -> COpaquePointer?>>
     lateinit var busPop: CPointer<CFunction<(COpaquePointer?) -> COpaquePointer?>>
     lateinit var messageUnref: CPointer<CFunction<(COpaquePointer?) -> Unit>>
+    lateinit var messageNewEos: CPointer<CFunction<(COpaquePointer?) -> COpaquePointer?>>
+    lateinit var messageNewBuffering: CPointer<CFunction<(COpaquePointer?, Int) -> COpaquePointer?>>
     lateinit var objectUnref: CPointer<CFunction<(COpaquePointer?) -> Unit>>
-    lateinit var parseError: CPointer<CFunction<(COpaquePointer?, CPointer<kotlinx.cinterop.CPointerVar<ByteVar>>?, CPointer<kotlinx.cinterop.CPointerVar<ByteVar>>?) -> Unit>>
+    lateinit var parseError: CPointer<CFunction<(COpaquePointer?, CPointer<COpaquePointerVar>?, CPointer<CPointerVar<ByteVar>>?) -> Unit>>
     lateinit var appSinkTryPull: CPointer<CFunction<(COpaquePointer?, Long) -> COpaquePointer?>>
+    lateinit var appSrcPushBuffer: CPointer<CFunction<(COpaquePointer?, COpaquePointer?) -> Int>>
+    lateinit var appSrcEndOfStream: CPointer<CFunction<(COpaquePointer?) -> Int>>
+    lateinit var bufferNewAllocate: CPointer<CFunction<(COpaquePointer?, ULong, COpaquePointer?) -> COpaquePointer?>>
+    lateinit var bufferFill: CPointer<CFunction<(COpaquePointer?, ULong, COpaquePointer?, ULong) -> ULong>>
     lateinit var sampleGetBuffer: CPointer<CFunction<(COpaquePointer?) -> COpaquePointer?>>
     lateinit var sampleGetCaps: CPointer<CFunction<(COpaquePointer?) -> COpaquePointer?>>
     lateinit var capsGetStructure: CPointer<CFunction<(COpaquePointer?, UInt) -> COpaquePointer?>>
     lateinit var structureGetInt: CPointer<CFunction<(COpaquePointer?, CPointer<ByteVar>?, CPointer<IntVar>?) -> Int>>
-    lateinit var bufferExtractDup: CPointer<CFunction<(COpaquePointer?, ULong, ULong, CPointer<kotlinx.cinterop.COpaquePointerVar>?, CPointer<kotlinx.cinterop.ULongVar>?) -> Unit>>
+    lateinit var bufferExtractDup: CPointer<CFunction<(COpaquePointer?, ULong, ULong, CPointer<COpaquePointerVar>?, CPointer<ULongVar>?) -> Unit>>
     lateinit var sampleUnref: CPointer<CFunction<(COpaquePointer?) -> Unit>>
     lateinit var gFree: CPointer<CFunction<(COpaquePointer?) -> Unit>>
     lateinit var errorFree: CPointer<CFunction<(COpaquePointer?) -> Unit>>
+    lateinit var valueInit: CPointer<CFunction<(COpaquePointer?, ULong) -> COpaquePointer?>>
+    lateinit var valueUnset: CPointer<CFunction<(COpaquePointer?) -> Unit>>
+    lateinit var valueSetBoolean: CPointer<CFunction<(COpaquePointer?, Int) -> Unit>>
+    lateinit var valueSetInt: CPointer<CFunction<(COpaquePointer?, Int) -> Unit>>
+    lateinit var valueSetUint: CPointer<CFunction<(COpaquePointer?, UInt) -> Unit>>
+    lateinit var valueSetInt64: CPointer<CFunction<(COpaquePointer?, Long) -> Unit>>
+    lateinit var valueSetUint64: CPointer<CFunction<(COpaquePointer?, ULong) -> Unit>>
+    lateinit var valueSetDouble: CPointer<CFunction<(COpaquePointer?, Double) -> Unit>>
+    lateinit var valueSetEnum: CPointer<CFunction<(COpaquePointer?, Int) -> Unit>>
+    lateinit var valueSetString: CPointer<CFunction<(COpaquePointer?, CPointer<ByteVar>?) -> Unit>>
+    lateinit var valueSetObject: CPointer<CFunction<(COpaquePointer?, COpaquePointer?) -> Unit>>
+    lateinit var valueSetBoxed: CPointer<CFunction<(COpaquePointer?, COpaquePointer?) -> Unit>>
+    lateinit var objectSetProperty: CPointer<CFunction<(COpaquePointer?, CPointer<ByteVar>?, COpaquePointer?) -> Unit>>
+    lateinit var classFindProperty: CPointer<CFunction<(COpaquePointer?, CPointer<ByteVar>?) -> COpaquePointer?>>
+    lateinit var typeFundamental: CPointer<CFunction<(ULong) -> ULong>>
+    lateinit var signalConnectData: CPointer<CFunction<(COpaquePointer?, CPointer<ByteVar>?, COpaquePointer?, COpaquePointer?, COpaquePointer?, Int) -> ULong>>
 
     fun load(): Boolean {
         if (tried) return available
@@ -92,33 +123,118 @@ internal object GStreamer {
         init = find(core, "gst_init") ?: return false
         elementFactoryMake = find(core, "gst_element_factory_make") ?: return false
         capsFromString = find(core, "gst_caps_from_string") ?: return false
-        objectSetString = find(gobject, "g_object_set") ?: return false
-        objectSetPointer = find(gobject, "g_object_set") ?: return false
-        objectSetDouble = find(gobject, "g_object_set") ?: return false
-        objectSetBool = find(gobject, "g_object_set") ?: return false
+        capsUnref = find(core, "gst_mini_object_unref") ?: return false
         setState = find(core, "gst_element_set_state") ?: return false
         queryPosition = find(core, "gst_element_query_position") ?: return false
         queryDuration = find(core, "gst_element_query_duration") ?: return false
-        seekSimple = find(core, "gst_element_seek_simple") ?: return false
         seek = find(core, "gst_element_seek") ?: return false
         getBus = find(core, "gst_element_get_bus") ?: return false
         busPop = find(core, "gst_bus_pop") ?: return false
-        messageUnref = find(core, "gst_message_unref") ?: return false
+        messageUnref = find(core, "gst_mini_object_unref") ?: return false
+        messageNewEos = find(core, "gst_message_new_eos") ?: return false
+        messageNewBuffering = find(core, "gst_message_new_buffering") ?: return false
         objectUnref = find(core, "gst_object_unref") ?: return false
         parseError = find(core, "gst_message_parse_error") ?: return false
         appSinkTryPull = find(app, "gst_app_sink_try_pull_sample") ?: return false
+        appSrcPushBuffer = find(app, "gst_app_src_push_buffer") ?: return false
+        appSrcEndOfStream = find(app, "gst_app_src_end_of_stream") ?: return false
+        bufferNewAllocate = find(core, "gst_buffer_new_allocate") ?: return false
+        bufferFill = find(core, "gst_buffer_fill") ?: return false
         sampleGetBuffer = find(core, "gst_sample_get_buffer") ?: return false
         sampleGetCaps = find(core, "gst_sample_get_caps") ?: return false
         capsGetStructure = find(core, "gst_caps_get_structure") ?: return false
         structureGetInt = find(core, "gst_structure_get_int") ?: return false
         bufferExtractDup = find(core, "gst_buffer_extract_dup") ?: return false
-        sampleUnref = find(core, "gst_sample_unref") ?: return false
+        sampleUnref = find(core, "gst_mini_object_unref") ?: return false
         gFree = find(glib, "g_free") ?: return false
         errorFree = find(glib, "g_error_free") ?: return false
+        valueInit = find(gobject, "g_value_init") ?: return false
+        valueUnset = find(gobject, "g_value_unset") ?: return false
+        valueSetBoolean = find(gobject, "g_value_set_boolean") ?: return false
+        valueSetInt = find(gobject, "g_value_set_int") ?: return false
+        valueSetUint = find(gobject, "g_value_set_uint") ?: return false
+        valueSetInt64 = find(gobject, "g_value_set_int64") ?: return false
+        valueSetUint64 = find(gobject, "g_value_set_uint64") ?: return false
+        valueSetDouble = find(gobject, "g_value_set_double") ?: return false
+        valueSetEnum = find(gobject, "g_value_set_enum") ?: return false
+        valueSetString = find(gobject, "g_value_set_string") ?: return false
+        valueSetObject = find(gobject, "g_value_set_object") ?: return false
+        valueSetBoxed = find(gobject, "g_value_set_boxed") ?: return false
+        objectSetProperty = find(gobject, "g_object_set_property") ?: return false
+        classFindProperty = find(gobject, "g_object_class_find_property") ?: return false
+        typeFundamental = find(gobject, "g_type_fundamental") ?: return false
+        signalConnectData = find(gobject, "g_signal_connect_data") ?: return false
         init(null, null)
+        if (!messageTypeOffsetHolds()) return false
         available = true
         return true
     }
+
+    /**
+     * Where a GstMessage keeps its type: right after the GstMiniObject it starts with. On
+     * LP64 that header is 64 bytes (GType 8, refcount 4, lockstate 4, flags 4 and 4 of
+     * padding, the copy, dispose and free pointers 24, priv_uint 4 and 4 of padding,
+     * priv_pointer 8). The headers are not here to take `sizeof` from, so the offset is
+     * checked once against two messages whose types are known; a GStreamer laid out
+     * otherwise is treated as absent rather than read wrongly.
+     */
+    const val MESSAGE_TYPE_OFFSET = 64
+
+    private fun messageTypeOffsetHolds(): Boolean {
+        val eos = messageNewEos(null) ?: return false
+        val buffering = messageNewBuffering(null, 50) ?: run { messageUnref(eos); return false }
+        val holds = messageType(eos) == MESSAGE_EOS && messageType(buffering) == MESSAGE_BUFFERING
+        messageUnref(eos)
+        messageUnref(buffering)
+        return holds
+    }
+
+    fun messageType(message: COpaquePointer): Int =
+        message.reinterpret<IntVar>()[MESSAGE_TYPE_OFFSET / 4]
+
+    /**
+     * Sets one property on a GObject through a GValue of the property's own type. The value
+     * is taken as the fundamental type asks: a Boolean, a number, a String, or a pointer to
+     * an object or boxed value.
+     */
+    fun setProperty(target: COpaquePointer, name: String, value: Any?) = memScoped {
+        // G_OBJECT_GET_CLASS: the first word of an instance is its class.
+        val klass = target.reinterpret<COpaquePointerVar>()[0]
+        val spec = classFindProperty(klass, name.cstr.ptr) ?: return@memScoped
+        // GParamSpec: GTypeInstance 8, name 8, flags 4 and 4 of padding, then value_type.
+        val type = spec.reinterpret<ULongVar>()[3]
+        // GValue is a GType and two 8 byte words, and must start zeroed.
+        val gvalue = allocArray<LongVar>(3)
+        gvalue[0] = 0L; gvalue[1] = 0L; gvalue[2] = 0L
+        valueInit(gvalue, type)
+        when (typeFundamental(type)) {
+            TYPE_BOOLEAN -> valueSetBoolean(gvalue, if (value == true) 1 else 0)
+            TYPE_INT -> valueSetInt(gvalue, (value as Number).toInt())
+            TYPE_UINT -> valueSetUint(gvalue, (value as Number).toInt().toUInt())
+            TYPE_INT64 -> valueSetInt64(gvalue, (value as Number).toLong())
+            TYPE_UINT64 -> valueSetUint64(gvalue, (value as Number).toLong().toULong())
+            TYPE_ENUM -> valueSetEnum(gvalue, (value as Number).toInt())
+            TYPE_DOUBLE -> valueSetDouble(gvalue, (value as Number).toDouble())
+            TYPE_STRING -> valueSetString(gvalue, (value as String).cstr.ptr)
+            TYPE_OBJECT -> valueSetObject(gvalue, value as COpaquePointer?)
+            TYPE_BOXED -> valueSetBoxed(gvalue, value as COpaquePointer?)
+            else -> { valueUnset(gvalue); return@memScoped }
+        }
+        objectSetProperty(target, name.cstr.ptr, gvalue)
+        valueUnset(gvalue)
+    }
+
+    // Fundamental GTypes, which are their number shifted left by two.
+    private const val TYPE_BOOLEAN = 5uL shl 2
+    private const val TYPE_INT = 6uL shl 2
+    private const val TYPE_UINT = 7uL shl 2
+    private const val TYPE_INT64 = 10uL shl 2
+    private const val TYPE_UINT64 = 11uL shl 2
+    private const val TYPE_ENUM = 12uL shl 2
+    private const val TYPE_DOUBLE = 15uL shl 2
+    private const val TYPE_STRING = 16uL shl 2
+    private const val TYPE_BOXED = 18uL shl 2
+    private const val TYPE_OBJECT = 20uL shl 2
 
     // GstState
     const val STATE_NULL = 1
@@ -131,12 +247,62 @@ internal object GStreamer {
     // GstSeekFlags: FLUSH | ACCURATE
     const val SEEK_FLAGS = 1 or 2
 
-    // GstMessageType bits, read from the message's own `type` field.
+    // GstMessageType bits.
     const val MESSAGE_EOS = 1
     const val MESSAGE_ERROR = 2
     const val MESSAGE_BUFFERING = 32
-    const val MESSAGE_STATE_CHANGED = 64
     const val MESSAGE_ASYNC_DONE = 1 shl 21
+
+    // GstAppStreamType: seekable, so a bytes asset can be sought in.
+    const val APP_STREAM_SEEKABLE = 1
+}
+
+/*
+ * A bytes asset fed to playbin through `appsrc://`, with no file written. The bytes are
+ * copied once into native memory the engine owns, laid out as [address, size, position],
+ * and the appsrc's signals, which arrive on a streaming thread, read from it there.
+ */
+private const val FEED_ADDRESS = 0
+private const val FEED_SIZE = 1
+private const val FEED_POSITION = 2
+
+private fun feedPush(appsrc: COpaquePointer?, feed: CPointer<LongVar>) {
+    val g = GStreamer
+    val size = feed[FEED_SIZE]
+    val position = feed[FEED_POSITION]
+    if (position < size) {
+        val count = (size - position).toULong()
+        val buffer = g.bufferNewAllocate(null, count, null)
+        if (buffer != null) {
+            val from = feed[FEED_ADDRESS].toCPointer<ByteVar>()!! + position
+            g.bufferFill(buffer, 0u, from, count)
+            g.appSrcPushBuffer(appsrc, buffer)
+            feed[FEED_POSITION] = size
+        }
+    }
+    g.appSrcEndOfStream(appsrc)
+}
+
+private val needData = staticCFunction { appsrc: COpaquePointer?, _: UInt, feed: COpaquePointer? ->
+    feedPush(appsrc, feed!!.reinterpret())
+}
+
+private val seekData = staticCFunction { _: COpaquePointer?, offset: ULong, feed: COpaquePointer? ->
+    val at = feed!!.reinterpret<LongVar>()
+    if (offset.toLong() > at[FEED_SIZE]) 0 else { at[FEED_POSITION] = offset.toLong(); 1 }
+}
+
+private val sourceSetup = staticCFunction { _: COpaquePointer?, source: COpaquePointer?, feed: COpaquePointer? ->
+    val g = GStreamer
+    val at = feed!!.reinterpret<LongVar>()
+    if (source != null) {
+        g.setProperty(source, "stream-type", GStreamer.APP_STREAM_SEEKABLE)
+        g.setProperty(source, "size", at[FEED_SIZE])
+        memScoped {
+            g.signalConnectData(source, "need-data".cstr.ptr, needData, feed, null, 0)
+            g.signalConnectData(source, "seek-data".cstr.ptr, seekData, feed, null, 0)
+        }
+    }
 }
 
 /**
@@ -152,74 +318,75 @@ class GStreamerMediaEngine(private val video: Boolean, private val events: Media
     private var playing = false
     private var looping = false
     private var rate = 1.0
-    private var temporaryFile: String? = null
+    private var feed: CPointer<LongVar>? = null
+    private var feedBytes: CPointer<ByteVar>? = null
     private var width = 0
     private var height = 0
 
     init {
-        memScoped {
-            if (sink != null && playbin != null) {
-                val caps = g.capsFromString("video/x-raw,format=RGBA".cstr.ptr)
-                g.objectSetPointer(sink, "caps".cstr.ptr, caps, null)
-                g.objectSetBool(sink, "max-buffers".cstr.ptr, 2, null)
-                g.objectSetBool(sink, "drop".cstr.ptr, 1, null)
-                g.objectSetPointer(playbin, "video-sink".cstr.ptr, sink, null)
-            } else if (playbin != null && !video) {
+        if (playbin != null) {
+            if (sink != null) {
+                val caps = memScoped { g.capsFromString("video/x-raw,format=RGBA".cstr.ptr) }
+                g.setProperty(sink, "caps", caps)
+                g.capsUnref(caps)
+                g.setProperty(sink, "max-buffers", 2)
+                g.setProperty(sink, "drop", true)
+                g.setProperty(playbin, "video-sink", sink)
+            } else {
                 // Sound only: a fake video sink so a file with a picture does not open a window.
-                val none = g.elementFactoryMake("fakesink".cstr.ptr, null)
-                g.objectSetPointer(playbin, "video-sink".cstr.ptr, none, null)
+                val none = memScoped { g.elementFactoryMake("fakesink".cstr.ptr, null) }
+                g.setProperty(playbin, "video-sink", none)
             }
         }
     }
 
     override fun open(source: MediaSourceSpec) {
+        val playbin = playbin
         if (playbin == null) {
             events.failed(MediaErrorCode.Unavailable, "GStreamer has no playbin element")
             return
         }
-        val uri = when (source) {
-            is MediaSourceSpec.Url -> source.url
-            is MediaSourceSpec.Bytes -> "file://" + writeTemporary(source.bytes)
-        }
-        memScoped { g.objectSetString(playbin, "uri".cstr.ptr, uri.cstr.ptr, null) }
-        g.setState(playbin, GStreamer.STATE_PAUSED)
-    }
-
-    private fun writeTemporary(bytes: ByteArray): String {
-        val path = "/tmp/compose-rust-media-${getpid()}-${hashCode()}"
-        val file = platform.posix.fopen(path, "wb")
-        if (file != null) {
-            bytes.usePinned { pinned ->
-                platform.posix.fwrite(pinned.addressOf(0), 1u, bytes.size.toULong(), file)
+        when (source) {
+            is MediaSourceSpec.Url -> g.setProperty(playbin, "uri", source.url)
+            is MediaSourceSpec.Bytes -> {
+                val bytes = source.bytes
+                val copy = nativeHeap.allocArray<ByteVar>(bytes.size.coerceAtLeast(1))
+                if (bytes.isNotEmpty()) bytes.usePinned { memcpy(copy, it.addressOf(0), bytes.size.toULong()) }
+                val block = nativeHeap.allocArray<LongVar>(3)
+                block[FEED_ADDRESS] = copy.toLong()
+                block[FEED_SIZE] = bytes.size.toLong()
+                block[FEED_POSITION] = 0L
+                feed = block
+                feedBytes = copy
+                memScoped { g.signalConnectData(playbin, "source-setup".cstr.ptr, sourceSetup, block, null, 0) }
+                g.setProperty(playbin, "uri", "appsrc://")
             }
-            platform.posix.fclose(file)
         }
-        temporaryFile = path
-        return path
+        g.setState(playbin, GStreamer.STATE_PAUSED)
     }
 
     override fun poll() {
         val bus = bus ?: return
         while (true) {
             val message = g.busPop(bus) ?: return
-            // GstMessage starts with a GstMiniObject (64 bytes on 64-bit), then `type`.
-            val type = message.reinterpret<IntVar>()[16]
+            val type = g.messageType(message)
             when {
                 type and GStreamer.MESSAGE_ERROR != 0 -> {
                     val text = memScoped {
-                        val error = alloc<kotlinx.cinterop.CPointerVar<ByteVar>>()
-                        val debug = alloc<kotlinx.cinterop.CPointerVar<ByteVar>>()
+                        val error = alloc<COpaquePointerVar>()
+                        val debug = alloc<CPointerVar<ByteVar>>()
                         g.parseError(message, error.ptr, debug.ptr)
-                        // GError: domain u32, code i32, message char*.
+                        // GError: domain u32, code i32, then the message.
                         val gerror = error.value
-                        val said = gerror?.reinterpret<kotlinx.cinterop.CPointerVar<ByteVar>>()?.get(1)?.toKString()
+                        val said = gerror?.reinterpret<CPointerVar<ByteVar>>()?.get(1)?.toKString()
                         gerror?.let { g.errorFree(it) }
                         debug.value?.let { g.gFree(it) }
                         said ?: "GStreamer could not play the media"
                     }
+                    val lower = text.lowercase()
                     val code = when {
-                        "resource" in text.lowercase() || "http" in text.lowercase() -> MediaErrorCode.Network
-                        "codec" in text.lowercase() || "decoder" in text.lowercase() -> MediaErrorCode.Unsupported
+                        "resource" in lower || "http" in lower -> MediaErrorCode.Network
+                        "codec" in lower || "decoder" in lower -> MediaErrorCode.Unsupported
                         else -> MediaErrorCode.Decode
                     }
                     events.failed(code, text)
@@ -244,7 +411,7 @@ class GStreamerMediaEngine(private val video: Boolean, private val events: Media
         val playbin = playbin ?: return
         g.setState(playbin, GStreamer.STATE_PLAYING)
         playing = true
-        applyRate()
+        if (rate != 1.0) applyRate()
         events.playing()
     }
 
@@ -262,17 +429,14 @@ class GStreamerMediaEngine(private val video: Boolean, private val events: Media
         g.seek(playbin, rate, GStreamer.FORMAT_TIME, GStreamer.SEEK_FLAGS, 1, positionMs * 1_000_000L, 0, -1L)
     }
 
-    private fun applyRate() {
-        val playbin = playbin ?: return
-        g.seek(playbin, rate, GStreamer.FORMAT_TIME, GStreamer.SEEK_FLAGS, 1, positionMs * 1_000_000L, 0, -1L)
-    }
+    private fun applyRate() = seek(positionMs)
 
     override fun setMuted(muted: Boolean) {
-        memScoped { playbin?.let { g.objectSetBool(it, "mute".cstr.ptr, if (muted) 1 else 0, null) } }
+        playbin?.let { g.setProperty(it, "mute", muted) }
     }
 
     override fun setVolume(volume: Float) {
-        memScoped { playbin?.let { g.objectSetDouble(it, "volume".cstr.ptr, volume.toDouble(), null) } }
+        playbin?.let { g.setProperty(it, "volume", volume.toDouble()) }
     }
 
     override fun setLooping(looping: Boolean) { this.looping = looping }
@@ -314,8 +478,8 @@ class GStreamerMediaEngine(private val video: Boolean, private val events: Media
                     height = h.value
                     events.videoSize(width, height)
                 }
-                val data = alloc<kotlinx.cinterop.COpaquePointerVar>()
-                val size = alloc<kotlinx.cinterop.ULongVar>()
+                val data = alloc<COpaquePointerVar>()
+                val size = alloc<ULongVar>()
                 g.bufferExtractDup(g.sampleGetBuffer(sample), 0u, ULong.MAX_VALUE, data.ptr, size.ptr)
                 val pointer = data.value ?: return@memScoped null
                 val bytes = pointer.reinterpret<ByteVar>().readBytes(size.value.toInt())
@@ -335,8 +499,11 @@ class GStreamerMediaEngine(private val video: Boolean, private val events: Media
             g.objectUnref(it)
         }
         bus?.let { g.objectUnref(it) }
-        temporaryFile?.let { platform.posix.remove(it) }
-        temporaryFile = null
+        // After the pipeline is at NULL, no streaming thread reads the feed any more.
+        feed?.let { nativeHeap.free(it) }
+        feedBytes?.let { nativeHeap.free(it) }
+        feed = null
+        feedBytes = null
     }
 }
 
