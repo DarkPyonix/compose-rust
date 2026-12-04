@@ -220,7 +220,7 @@ internal fun HostRichText(
         val named = if (spoken === resolved.text) modifier else modifier.semantics { this.text = spoken }
         BasicText(
             text = text,
-            modifier = named.then(if (minContent != null) MinContentWidth(minContent) else WordFloor(wordFloor, keepWords = !oneLine && resolved.softWrap && resolved.maxLines == Int.MAX_VALUE)),
+            modifier = named.then(if (minContent != null) MinContentWidth(minContent) else WordFloor(wordFloor, keepWords = !oneLine && resolved.softWrap && resolved.maxLines == Int.MAX_VALUE && input.wordBreak != WordBreak.Normal)),
             style = resolved.style,
             overflow = if (cutShort) TextOverflow.Ellipsis else resolved.overflow,
             softWrap = if (oneLine) false else resolved.softWrap,
@@ -237,9 +237,17 @@ internal fun HostRichText(
  * less room than that, the text is still laid out at the width of its longest word, so no
  * word is broken, and it takes only the room it was given: what does not fit is clipped at
  * that edge rather than drawn over its neighbours.
+ *
+ * A text that asked for `WordBreak.Normal` may break between any two syllables, the way CSS
+ * breaks CJK text, so it is never widened: it wraps at the width it is given, which is also
+ * the width the measure call answers with.
+ *
+ * The clip is taken at the width this layout reports, not at the draw scope's size: the draw
+ * may run with the size of the wider text inside it, and clipping to that would clip nothing.
  */
 private class WordFloor(private val width: Int, private val keepWords: Boolean) : LayoutModifier, DrawModifier {
     private var clipped = false
+    private var shownWidth = 0
 
     override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
         val floor = if (keepWords && constraints.hasBoundedWidth) {
@@ -251,6 +259,7 @@ private class WordFloor(private val width: Int, private val keepWords: Boolean) 
         val placeable = measurable.measure(if (wide) constraints.copy(maxWidth = floor) else constraints)
         val shown = constraints.constrainWidth(placeable.width)
         clipped = placeable.width > shown
+        shownWidth = shown
         return layout(shown, placeable.height) { placeable.placeRelative(0, 0) }
     }
 
@@ -258,7 +267,7 @@ private class WordFloor(private val width: Int, private val keepWords: Boolean) 
         maxOf(width, measurable.minIntrinsicWidth(height))
 
     override fun ContentDrawScope.draw() {
-        if (clipped) clipRect { this@draw.drawContent() } else drawContent()
+        if (clipped) clipRect(right = shownWidth.toFloat()) { this@draw.drawContent() } else drawContent()
     }
 }
 
