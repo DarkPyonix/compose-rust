@@ -474,9 +474,8 @@ impl DrawCommand {
     }
 
     /// Reads the record at position `index` of its list. Every way a record can fail to be
-    /// a command is [`ProtocolError::InvalidDrawCommand`] naming `index`, except a length
-    /// that is not 36, which is [`ProtocolError::InvalidRecordLength`] because nothing
-    /// after it can be found either.
+    /// a command is [`ProtocolError::InvalidDrawCommand`] naming `index`, a length that is
+    /// not 36 included. Decoding stops there, because nothing after it can be found.
     fn read_from(record: &[u8], index: u32) -> Result<Self, ProtocolError> {
         let invalid = ProtocolError::InvalidDrawCommand {
             command: index,
@@ -485,7 +484,7 @@ impl DrawCommand {
         let tag = u16::from_le_bytes([record[0], record[1]]);
         let length = u16::from_le_bytes([record[2], record[3]]);
         if usize::from(length) != COMMAND_LEN {
-            return Err(ProtocolError::InvalidRecordLength);
+            return Err(invalid);
         }
         let paint_bits = u64::from_le_bytes(record[4..12].try_into().expect("eight bytes"));
         let paint = Paint::from_bits(paint_bits).ok_or(invalid.clone())?;

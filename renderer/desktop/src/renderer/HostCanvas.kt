@@ -399,7 +399,7 @@ private fun preparePath(
     if (!strokeWidth.isFinite() || strokeWidth < 0f) return refuse("stroke width $strokeWidth is not a finite number of dp, zero or more")
     if (command.reserved != 0) return refuse("its reserved word is ${command.reserved}, not 0")
     val style = command.style
-    if (style ushr 24 != 0) return refuse("style ${Integer.toHexString(style)} sets its fourth byte, which must be 0")
+    if (style ushr 24 != 0) return refuse("style ${style.toUInt().toString(16)} sets its fourth byte, which must be 0")
     val fillType = when (style and 0xff) {
         0, PathFillType.NonZero.ordinal + 1 -> ComposeFillType.NonZero
         PathFillType.EvenOdd.ordinal + 1 -> ComposeFillType.EvenOdd
@@ -438,7 +438,7 @@ private fun preparePath(
     if (used != pointCount) return refuse("the verbs use $used points and the command gives $pointCount")
     val points = FloatArray((pointCount * 2).toInt())
     for (i in points.indices) {
-        val value = buffer.getFloat(start.toInt() + i * 4)
+        val value = Float.fromBits(buffer.getInt(start.toInt() + i * 4))
         if (!value.isFinite()) return refuse("point ${i / 2} has a coordinate that is not a finite number")
         points[i] = value
     }

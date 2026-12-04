@@ -402,6 +402,14 @@ fn fr17_bad_path_decodes_to_invalid_draw_command() {
             None,
         ),
         (
+            "a record whose length is not 36",
+            Box::new(move |b: &mut Vec<u8>| {
+                b[path_record + 2..path_record + 4].copy_from_slice(&40_u16.to_le_bytes())
+            }),
+            1,
+            None,
+        ),
+        (
             "the retired PolylineRef tag",
             Box::new(|b: &mut Vec<u8>| b[0..2].copy_from_slice(&6_u16.to_le_bytes())),
             0,
