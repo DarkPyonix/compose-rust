@@ -19,5 +19,9 @@ renderer_root="$(cd "$module_dir/.." && pwd)"
 "$script_dir/build-host.sh" "$@"
 
 cd "$renderer_root"
+# The app bundle on its own first. A test run on a cold tree otherwise makes the app bundle and
+# the test bundle at once, and both unpack skiko's runtime into the same directory, which can
+# leave the test page with a truncated skiko.wasm.
+./kotlin task :web:buildWasmJsAppWasmJsDebug
 exec ./kotlin test -p wasmJs --include-module web --include-classes \
     dev.darkpyonix.composerust.ui.platform.WebBoundaryTest
