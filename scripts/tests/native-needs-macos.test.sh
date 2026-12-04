@@ -36,7 +36,7 @@ check_wf() { # description pattern expected(yes|no)
 check_wf "no job-level if reads the matrix" '^    if:.*matrix\.' no
 check_wf "macos-static follows the macOS decision" "needs.changed.outputs.renderer == 'true' && needs.changed.outputs.macos != 'false'" yes
 check_wf "single-executable takes its matrix from changed" 'fromJSON\(needs.changed.outputs.executables\)' yes
-[[ "$(grep -c "needs.changed.outputs.macos != 'false'" "$wf")" -eq 2 ]] && echo "ok   - exactly macos-static and ios follow it" || { echo "FAIL - the macOS decision is used by other jobs than macos-static and ios"; failures=$((failures + 1)); }
+[[ "$(grep -c "needs.changed.outputs.macos != 'false'" "$wf")" -eq 3 ]] && echo "ok   - exactly macos-static, macos-static-webview and ios follow it" || { echo "FAIL - the macOS decision is used by other jobs than macos-static, macos-static-webview and ios"; failures=$((failures + 1)); }
 
 # The macOS Kotlin/Native renderer test is not started by the Windows build's own files.
 # It used to leave them out of its pull_request path filter. It now runs only when the
