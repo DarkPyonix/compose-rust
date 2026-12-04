@@ -10,8 +10,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
+import androidx.compose.ui.draw.DrawModifier
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.LayoutModifier
 import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.IntrinsicMeasurable
 import androidx.compose.ui.layout.IntrinsicMeasureScope
@@ -215,7 +219,7 @@ internal fun HostRichText(
         val named = if (spoken === resolved.text) modifier else modifier.semantics { this.text = spoken }
         BasicText(
             text = text,
-            modifier = named.then(if (minContent != null) MinContentWidth(minContent) else WordFloor(wordFloor)),
+            modifier = named.then(if (minContent != null) MinContentWidth(minContent) else WordFloor(wordFloor, keepWords = !oneLine && resolved.softWrap && resolved.maxLines == Int.MAX_VALUE)),
             style = resolved.style,
             overflow = if (cutShort) TextOverflow.Ellipsis else resolved.overflow,
             softWrap = if (oneLine) false else resolved.softWrap,
@@ -226,14 +230,35 @@ internal fun HostRichText(
     }
 }
 
-private class WordFloor(private val width: Int) : LayoutModifier {
-    override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints) =
-        measurable.measure(constraints).let { placeable ->
-            layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
+/**
+ * Keeps a wrapping text from breaking inside its longest word. Its narrowest width is [width]
+ * (the longest word, where the text's own answer would be narrower). When the parent leaves
+ * less room than that, the text is still laid out at the width of its longest word, so no
+ * word is broken, and it takes only the room it was given: what does not fit is clipped at
+ * that edge rather than drawn over its neighbours.
+ */
+private class WordFloor(private val width: Int, private val keepWords: Boolean) : LayoutModifier, DrawModifier {
+    private var clipped = false
+
+    override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
+        val floor = if (keepWords && constraints.hasBoundedWidth) {
+            maxOf(width, measurable.minIntrinsicWidth(constraints.maxHeight))
+        } else {
+            0
         }
+        val wide = floor > constraints.maxWidth
+        val placeable = measurable.measure(if (wide) constraints.copy(maxWidth = floor) else constraints)
+        val shown = constraints.constrainWidth(placeable.width)
+        clipped = placeable.width > shown
+        return layout(shown, placeable.height) { placeable.placeRelative(0, 0) }
+    }
 
     override fun IntrinsicMeasureScope.minIntrinsicWidth(measurable: IntrinsicMeasurable, height: Int): Int =
         maxOf(width, measurable.minIntrinsicWidth(height))
+
+    override fun ContentDrawScope.draw() {
+        if (clipped) clipRect { this@draw.drawContent() } else drawContent()
+    }
 }
 
 /** The narrowest width of a text that may break anywhere: [width], not its longest token. */
