@@ -66,6 +66,18 @@ cc -c -O2 -fPIC -o "$obj/renderer_entry.o" "$NATIVE_DIR/c/renderer_entry.c"
 cc -c -O2 -fPIC -o "$obj/x11_window.o" "$x11_source"
 cc -c -O2 -fPIC -o "$obj/linux_host_references.o" "$NATIVE_DIR/c/linux_host_references.c"
 
+# The AVIF decoder: libavif and dav1d, built at their pinned versions, and the slots the
+# image's Kotlin calls them through. Linux has no system decoder, so without this an AVIF
+# would be unreadable. See renderer/scripts/build-avif.sh.
+case "$(uname -m)" in
+    aarch64|arm64) avif_target="linux-arm64" ;;
+    *) avif_target="linux-x64" ;;
+esac
+echo "==> AVIF decoder (libavif, dav1d) for $avif_target"
+bash "$PROJECT_DIR/scripts/build-avif.sh" --target "$avif_target" --out "$obj/avif" >"$obj/avif.log" 2>&1 ||
+    { tail -40 "$obj/avif.log" >&2; die "the AVIF decoder did not build" "Full log: $obj/avif.log"; }
+cc -c -O2 -fPIC -o "$obj/dxc_avif_graal.o" "$NATIVE_DIR/c/dxc_avif_graal.c"
+
 # Why the C shim is not handed to native-image here, the way build-native.sh does on macOS.
 #
 # When Native Image links a shared library on Linux it always writes its own linker version
@@ -120,6 +132,10 @@ image_name="${LIBRARY_NAME}_image"
     -H:+PrintAnalysisCallTree \
     -H:PrintAnalysisCallTreeType=TXT \
     "-H:NativeLinkerOption=$obj/x11_window.o" \
+    "-H:NativeLinkerOption=$obj/dxc_avif_graal.o" \
+    "-H:NativeLinkerOption=$obj/avif/libdxc_avif.a" \
+    '-H:NativeLinkerOption=-lm' \
+    '-H:NativeLinkerOption=-lpthread' \
     '-H:NativeLinkerOption=-lX11' \
     '-H:NativeLinkerOption=-lGL' \
     '-H:NativeLinkerOption=-lXext' \

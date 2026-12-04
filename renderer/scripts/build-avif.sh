@@ -20,7 +20,7 @@
 #
 # Usage: build-avif.sh --target <target> --out <dir>
 #        build-avif.sh --fetch-only     fetch and check the pinned sources, build nothing
-#   targets: macos-arm64, ios-arm64, ios-simulator-arm64, linux-x64, linux-arm64, windows-x64
+#   targets: macos-arm64, macos-x64, ios-arm64, ios-simulator-arm64, linux-x64, linux-arm64, windows-x64
 set -euo pipefail
 
 # Pinned by tag and by the sha256 of the release tarball. A tarball that does not match is
@@ -76,6 +76,9 @@ cflags=""
 case "$target" in
     macos-arm64)
         cpu="aarch64"; system="darwin"; cflags="-arch arm64 -mmacosx-version-min=11.0" ;;
+    macos-x64)
+        # The GraalVM image on an Intel Mac (desktop/scripts/build-native.sh).
+        cpu="x86_64"; system="darwin"; cflags="-arch x86_64 -mmacosx-version-min=11.0" ;;
     ios-arm64)
         cpu="aarch64"; system="darwin"
         cc="xcrun --sdk iphoneos clang"
@@ -94,7 +97,7 @@ case "$target" in
         # so the libraries link into the same MSVC executable.
         cpu="x86_64"; system="windows"; cc="clang-cl"; ar="llvm-lib" ;;
     *) die "unknown target '$target'" \
-        "known: macos-arm64, ios-arm64, ios-simulator-arm64, linux-x64, linux-arm64, windows-x64" ;;
+        "known: macos-arm64, macos-x64, ios-arm64, ios-simulator-arm64, linux-x64, linux-arm64, windows-x64" ;;
 esac
 if [[ "$cpu" == "x86_64" ]]; then
     command -v nasm >/dev/null || die "nasm is not installed" \

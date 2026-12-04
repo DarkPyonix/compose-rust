@@ -73,6 +73,14 @@ cc -c -O2 -arch "$arch" -o "$obj/macos_main_thread.o" "$NATIVE_DIR/c/macos_main_
 cc -c -O2 -fobjc-arc -arch "$arch" -o "$obj/appkit_window.o" "$appkit_source"
 # Notifications through UNUserNotificationCenter. With ARC for the same reason as the window.
 cc -c -O2 -fobjc-arc -arch "$arch" -o "$obj/macos_notifications.o" "$NATIVE_DIR/c/macos_notifications.m"
+# The AVIF decoder: libavif and dav1d at their pinned versions, for macOS before 13, whose
+# ImageIO cannot read AVIF, and the slots the image's Kotlin reaches it through. See
+# renderer/scripts/build-avif.sh.
+if [[ "$arch" == "arm64" ]]; then avif_target="macos-arm64"; else avif_target="macos-x64"; fi
+echo "==> AVIF decoder (libavif, dav1d) for $avif_target"
+bash "$PROJECT_DIR/scripts/build-avif.sh" --target "$avif_target" --out "$obj/avif" >"$obj/avif.log" 2>&1 ||
+    { tail -40 "$obj/avif.log" >&2; die "the AVIF decoder did not build" "Full log: $obj/avif.log"; }
+cc -c -O2 -arch "$arch" -o "$obj/dxc_avif_graal.o" "$NATIVE_DIR/c/dxc_avif_graal.c"
 
 exported=(compose_rust_renderer_run compose_rust_renderer_request_frame compose_rust_renderer_measure)
 # The renderer calls the Host's compose_rust_host_* functions, which live in the Rust
@@ -83,6 +91,8 @@ linker_args=("-H:NativeLinkerOption=-Wl,-undefined,dynamic_lookup"
              "-H:NativeLinkerOption=$obj/macos_main_thread.o"
              "-H:NativeLinkerOption=$obj/appkit_window.o"
              "-H:NativeLinkerOption=$obj/macos_notifications.o"
+             "-H:NativeLinkerOption=$obj/dxc_avif_graal.o"
+             "-H:NativeLinkerOption=$obj/avif/libdxc_avif.a"
              # Named rather than left to the loader. AppKit resolves today because the
              # toolkit has already opened it; a window that does not use the toolkit has
              # nobody to borrow it from.

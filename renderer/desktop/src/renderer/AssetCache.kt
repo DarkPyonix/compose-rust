@@ -406,7 +406,7 @@ class AssetCache {
             later(bytes) { bitmap -> arrived(assetId, bitmap) }
             return AvifRead.Later
         }
-        if (tried.isEmpty()) tried += "this renderer was built without an AVIF decoder"
+        if (tried.isEmpty()) tried += NO_AVIF_DECODER
         return AvifRead.Now(null, tried.joinToString("; "))
     }
 

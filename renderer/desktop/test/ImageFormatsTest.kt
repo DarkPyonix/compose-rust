@@ -39,6 +39,7 @@ import kotlin.math.abs
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -273,6 +274,26 @@ class ImageFormatsTest {
         val (nothing, unreadable) = registered(AVIF, ImageFixtures.AVIF)
         assertNull(nothing)
         assertEquals(TableError.UNREADABLE_ASSET, unreadable?.code)
+    }
+
+    /**
+     * The JVM development shell links no C, so it has no AVIF decoder. An AVIF there is
+     * reported unreadable, and the report says why, rather than the picture drawing blank.
+     */
+    @Test
+    fun fr16_8_jvm_dev_shell_reports_avif_unreadable_with_its_reason() {
+        platformAvifDecoder = null
+        bundledAvifDecoder = null
+        laterAvifDecoder = null
+        val cache = AssetCache()
+        val error = cache.register(4, AVIF, ImageFixtures.AVIF)
+        assertEquals(TableError.UNREADABLE_ASSET, error?.code)
+        assertTrue(
+            error!!.message.contains("JVM development shell"),
+            "the report names the reason, got: ${error.message}",
+        )
+        assertNull(cache.asset(4))
+        assertFalse(cache.isPending(4), "nothing will answer later, so the id does not wait")
     }
 
     /**
