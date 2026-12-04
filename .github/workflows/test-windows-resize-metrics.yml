@@ -989,6 +989,10 @@ jobs:
       - name: Install the Rust toolchain
         run: rustup toolchain install stable --profile minimal && rustup default stable
 
+      - name: Install what the AVIF decoder is built with
+        shell: bash
+        run: bash .github/scripts/install-avif-tools.sh
+
       - name: Build the static renderer
         run: ./renderer/desktop/scripts/build-macos.sh
 

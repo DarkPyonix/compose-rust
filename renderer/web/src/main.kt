@@ -93,6 +93,8 @@ fun main() {
     dev.darkpyonix.composerust.runtime.platformZoomLevelStore = {
         LocalStorageZoomLevel { webZoomStorageKey(appIdentifier, currentPathname()) }
     }
+    // AVIF through the browser's own decoder.
+    dev.darkpyonix.composerust.ui.platform.installWebAvif()
     NativeViewPlatform.available = true
     val nativeViews = dev.darkpyonix.composerust.ui.platform.WebNativeViewWindow()
     MainScope().launch {

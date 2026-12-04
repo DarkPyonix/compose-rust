@@ -156,6 +156,10 @@ jobs:
           restore-keys: |
             kotlin-ios-
 
+      - name: Install what the AVIF decoder is built with
+        shell: bash
+        run: bash .github/scripts/install-avif-tools.sh
+
       - name: Build the simulator archive
         run: ./renderer/desktop/scripts/build-ios.sh
 

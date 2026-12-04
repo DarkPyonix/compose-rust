@@ -292,6 +292,12 @@ compile "$c_dir/win32_file_dialog.c" "$OUT_DIR/native/win32_file_dialog.obj" "/I
 compile "$c_dir/win32_dcomp.cpp" "$OUT_DIR/native/win32_dcomp.obj" "/I$(tool_path "$c_dir")" \
     /std:c++17 /GR- /EHs-c-
 compile "$PROJECT_DIR/windows/native/mingw_bridge.c" "$OUT_DIR/native/mingw_bridge.obj"
+# Windows' own AVIF decoder through WIC, for a machine with the AV1 extension.
+compile "$PROJECT_DIR/windows/native/dxc_wic_avif.c" "$OUT_DIR/native/dxc_wic_avif.obj"
+# And the one the renderer carries for a machine without it: libavif with dav1d, and the
+# renderer's C that hands them to it. See scripts/build-avif.sh.
+bash "$PROJECT_DIR/scripts/build-avif.sh" --target windows-x64 --out "$OUT_DIR/avif" >"$LOG_DIR/avif.log" 2>&1 ||
+    { tail -40 "$LOG_DIR/avif.log" >&2; die "the AVIF decoder did not build" "Full log: $LOG_DIR/avif.log"; }
 # Skia's ICU data, compiled in by the fork's skiko build (embedded_icu.obj), so no icudtl.dat sits
 # beside the executable. Taken as it is built: the fork compiles it with the flags clang 19 needs.
 cp "$SKIKO_OUT/embedded_icu.obj" "$OUT_DIR/native/embedded_icu.obj"
@@ -306,8 +312,18 @@ rm -rf "$OUT_DIR/static-ucrt"
 # does not: it travels in the rlib to every application. Whole, because nothing calls into
 # the ICU loader or the initialiser the bridge registers, and a member nothing calls is a
 # member the linker leaves out.
-(cd "$OUT_DIR/native" && "$llvm_ar" rcs dxc-windows-native.lib win32_window.obj win32_dcomp.obj \
-    win32_notifications.obj win32_file_dialog.obj mingw_bridge.obj embedded_icu.obj)
+# The AVIF decoders are in it too, WIC's and the one the renderer carries (libavif with
+# dav1d), so both register themselves when the program starts.
+(cd "$OUT_DIR/native" && {
+    echo "create dxc-windows-native.lib"
+    for object in win32_window.obj win32_dcomp.obj win32_notifications.obj win32_file_dialog.obj \
+        mingw_bridge.obj embedded_icu.obj dxc_wic_avif.obj; do
+        echo "addmod $object"
+    done
+    echo "addlib $(tool_path "$OUT_DIR/avif/dxc_avif.lib")"
+    echo "save"
+    echo "end"
+} | "$llvm_ar" -M)
 cp "$SKIKO_OUT/skiko-bridges.lib" "$OUT_DIR/skiko/"
 cp "$SKIKO_OUT"/skia/*.lib "$OUT_DIR/skiko/"
 

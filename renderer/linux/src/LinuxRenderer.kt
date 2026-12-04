@@ -58,6 +58,8 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     var opened: LinuxWindow? = null
     var openedMany: LinuxWindowBackend? = null
     installLinuxReducedMotion()
+    // Linux has no system AVIF decoder, so the one the renderer carries reads AVIF.
+    dev.darkpyonix.composerust.ui.node.installNativeAvif()
     Notifications.platform = DBusNotifications(
         open = { PosixBusConnection.open() },
         bringToFront = { opened?.raise() ?: openedMany?.raiseAny() },
