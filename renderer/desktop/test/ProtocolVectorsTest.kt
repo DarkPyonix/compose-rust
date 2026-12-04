@@ -20,6 +20,7 @@ import dev.darkpyonix.composerust.protocol.HostEvent
 import dev.darkpyonix.composerust.protocol.ProtocolException
 import dev.darkpyonix.composerust.protocol.SyntaxSpanRecord
 import dev.darkpyonix.composerust.protocol.Severity
+import dev.darkpyonix.composerust.protocol.WebViewWire
 import dev.darkpyonix.composerust.protocol.HoverPhase
 import dev.darkpyonix.composerust.protocol.DecorationRecord
 import dev.darkpyonix.composerust.protocol.DecorationKind
@@ -165,6 +166,16 @@ class ProtocolVectorsTest {
                 is Mutation.StartAnimation -> mutation.animation.nodeId !in created
                 // A control for a key nothing plays under is left alone, not reported.
                 is Mutation.ControlAnimation -> false
+                // The vector's web commands name its WebView node. No page is made under the
+                // test, so an inline one waits for a page rather than being reported. One that
+                // carries its body by asset names an asset the vector never registers, and
+                // that is reported.
+                is Mutation.WebViewAction -> mutation.nodeId !in created
+                is Mutation.WebPostMessage -> mutation.nodeId !in created || mutation.assetId != null
+                is Mutation.WebEvaluateJavascript -> mutation.nodeId !in created || mutation.assetId != null
+                is Mutation.WebAnswerResource -> mutation.nodeId !in created ||
+                    mutation.flags and WebViewWire.ANSWER_ASSET != 0
+                is Mutation.WebFailResource -> mutation.nodeId !in created
             }
         }
         assertEquals(
@@ -484,7 +495,7 @@ class ProtocolVectorsTest {
         assertTrue(Mutation.SetProp(25, PropertyKind.OnNativeViewFocus, PropertyValue.Integer(301L)) in mutations)
 
         val bytes = vectorFile("events.bin").readBytes()
-        assertEquals(1811 + 24 + 36 + 171 + 20 + 20, bytes.size, "the two rich text events, the font request and then the back request follow the two platform view events")
+        assertEquals(1811 + 24 + 36 + 171 + 20 + 20 + 568, bytes.size, "the two rich text events, the font request and then the back request follow the two platform view events, and the web view block ends the vector")
         val out = ByteBuffer.allocate(64)
         val parentLength = Protocol.encodeEvent(
             HostEvent.NativeViewParent(
@@ -1196,7 +1207,7 @@ class ProtocolVectorsTest {
         )
         assertEquals(20, length)
         assertEquals(bytes.copyOfRange(1663, 1683).toList(), out.array().copyOf(length).toList())
-        assertEquals(1759 + 20 + 32 + 24 + 36 + 171 + 20 + 20, bytes.size)
+        assertEquals(1759 + 20 + 32 + 24 + 36 + 171 + 20 + 20 + 568, bytes.size)
         val light = ByteBuffer.allocate(32).order(ByteOrder.LITTLE_ENDIAN)
         assertEquals(
             20,
@@ -1220,7 +1231,7 @@ class ProtocolVectorsTest {
         val out = ByteBuffer.allocate(32).order(ByteOrder.LITTLE_ENDIAN)
         val length = Protocol.encodeEvent(HostEvent.DensityChanged(0, 0, 2f), out)
         assertEquals(20, length)
-        assertEquals(1759 + 20 + 32 + 24 + 36 + 171 + 20 + 20, bytes.size)
+        assertEquals(1759 + 20 + 32 + 24 + 36 + 171 + 20 + 20 + 568, bytes.size)
         assertEquals(bytes.copyOfRange(1759, 1779).toList(), out.array().copyOf(length).toList())
         assertEquals(53, out.getShort(0).toInt())
         assertEquals(20, out.getShort(2).toInt())
@@ -1252,7 +1263,7 @@ class ProtocolVectorsTest {
         val out = ByteBuffer.allocate(32).order(ByteOrder.LITTLE_ENDIAN)
         val length = Protocol.encodeEvent(HostEvent.AssetWanted(0, 0L, 42), out)
         assertEquals(20, length)
-        assertEquals(1759 + 20 + 32 + 24 + 36 + 171 + 20 + 20, bytes.size)
+        assertEquals(1759 + 20 + 32 + 24 + 36 + 171 + 20 + 20 + 568, bytes.size)
         // After the two rich text events, and before the back request.
         assertEquals(bytes.copyOfRange(2042, 2062).toList(), out.array().copyOf(length).toList())
         assertEquals(71, out.getShort(0).toInt())
@@ -1446,7 +1457,7 @@ class ProtocolVectorsTest {
             )
         }
         // The platform view events follow the density report, two records of 32 and 24 bytes.
-        assertEquals(1759 + 20 + 32 + 24 + 36 + 171 + 20 + 20, bytes.size)
+        assertEquals(1759 + 20 + 32 + 24 + 36 + 171 + 20 + 20 + 568, bytes.size)
     }
 
     /**
@@ -1461,7 +1472,7 @@ class ProtocolVectorsTest {
         val length = Protocol.encodeEvent(HostEvent.MotionFinished(14, 30L, 240.5f, 0f), buffer)
         assertEquals(24, length)
         assertTrue(buffer.array().copyOf(length).contentEquals(bytes.copyOfRange(1443, 1467)))
-        assertEquals(1759 + 20 + 32 + 24 + 36 + 171 + 20 + 20, bytes.size)
+        assertEquals(1759 + 20 + 32 + 24 + 36 + 171 + 20 + 20 + 568, bytes.size)
 
         // A SetProp of the handler, written by hand: the record header, the node, the
         // property tag 193 and an integer value holding the handler id.
@@ -1640,7 +1651,7 @@ class ProtocolVectorsTest {
         val document = encoded(HostEvent.RichTextChanged(26, 35L, text, characters, paragraphs))
         assertEquals(171, document.size)
         assertEquals(bytes.copyOfRange(1871, 1871 + 171).toList(), document.toList())
-        assertEquals(1871 + 171 + 20 + 20, bytes.size)
+        assertEquals(1871 + 171 + 20 + 20 + 568, bytes.size)
     }
 
     private fun decodeVector(name: String): List<Mutation> {
