@@ -291,6 +291,14 @@ pub fn WebView<'a>(
     // The node and the create-only properties last written for it, and whether the
     // warning about a change to them has been given.
     let sent: Rc<Cell<(u32, u64)>> = crate::runtime::remember(|| Rc::new(Cell::new((0, 0))));
+    // The handle learns when the widget leaves, so a call made between Host calls, with no
+    // composer to ask, still does nothing for a widget that is gone.
+    if let Some(target) = &target {
+        let left = Rc::clone(target);
+        crate::runtime::disposable_effect(Rc::as_ptr(target) as usize, move || {
+            crate::runtime::on_dispose(move || left.placed.set(false))
+        });
+    }
     emit_node(
         crate::schema::WidgetKind::WebView,
         |attrs| {
@@ -346,6 +354,7 @@ pub fn WebView<'a>(
             if let Some(node) = node {
                 if let Some(target) = &target {
                     target.node.set(node);
+                    target.placed.set(true);
                 }
                 let (sent_node, sent_key) = sent.get();
                 if sent_node == node && sent_key != create_key {

@@ -453,12 +453,8 @@ mod runtime {
                 }
             );
         });
-        let kinds = support::kinds(&batch);
-        assert!(
-            kinds.iter().any(|kind| kind.contains("WebView")),
-            "{kinds:?}"
-        );
         let text = format!("{:?}", decode_batch(&batch).unwrap());
+        assert!(text.contains("widget: WebView"), "{text}");
         assert!(text.contains("https://example.com/"));
         assert!(text.contains("WebSchemes"));
         assert!(text.contains("WebProfile"));
@@ -871,14 +867,11 @@ mod runtime {
 
     #[test]
     fn fr92_create_only_change_is_warned_once_per_node() {
-        use std::sync::atomic::{AtomicBool, Ordering};
-        static PRIVATE: AtomicBool = AtomicBool::new(false);
+        use compose_rust::runtime::{mutable_state_of, remember};
+        // A state, so a click recomposes the view with the other profile.
         let (mut host, tree, _) = start(|| {
-            let profile = if PRIVATE.load(Ordering::SeqCst) {
-                "b"
-            } else {
-                "a"
-            };
+            let private = remember(|| mutable_state_of(false));
+            let profile = if private.get() { "b" } else { "a" };
             WebView!(
                 "https://example.com/",
                 config = WebViewConfig {
@@ -886,10 +879,7 @@ mod runtime {
                     ..WebViewConfig::default()
                 }
             );
-            Button!(
-                "toggle",
-                on_click = || PRIVATE.fetch_xor(true, Ordering::SeqCst)
-            );
+            Button!("toggle", on_click = move || private.update(|on| *on = !*on));
         });
         let before = compose_rust::web_view::create_only_warnings().len();
         for _ in 0..2 {

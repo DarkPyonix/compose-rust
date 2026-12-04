@@ -296,6 +296,7 @@ impl Drop for WebResourceResponder {
     fn drop(&mut self) {
         if !self.done {
             stage(Staged {
+                host: self.host,
                 node: self.node,
                 request_id: self.request_id,
                 reply: Reply::Fail,
@@ -401,6 +402,9 @@ thread_local! {
 #[derive(Default)]
 pub(crate) struct WebViewTarget {
     pub(crate) node: Cell<u32>,
+    /// Whether the widget is in the composition. A handle called between Host calls, when
+    /// no composer is current to ask, reads this instead.
+    pub(crate) placed: Cell<bool>,
     last_request: Cell<u32>,
 }
 
@@ -489,7 +493,7 @@ impl WebViewHandle {
         let node = self.target.node.get();
         let placed = node != 0
             && crate::runtime::with_composer_if_idle(|composer| composer.writer.is_placed(node))
-                .unwrap_or(false);
+                .unwrap_or_else(|| self.target.placed.get());
         if !placed {
             return false;
         }
