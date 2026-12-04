@@ -5794,6 +5794,49 @@ DOM에서 `tabindex`와 `onkeydown`을 가진 요소는 자기가 포커스를 �
 - 실제 기기 설치와 실행, TestFlight 업로드는 Apple 개발자 계정과 인증서가 있어야 하므로 손으로 확인하고 날짜, 기기, iOS 버전을 이 항목에 적는다. CI에는 그 비밀이 없다. 업로드는 앱의 CI가 한다(94.1.4).
 - 아이콘과 실행 화면이 기기 홈 화면과 앱 전환기에서 맞게 보이는지.
 
+### FR-95 앱을 iOS 시뮬레이터에서 띄우고 확인하는 `compose-rust-ios run` (`Agreed`, [leader, 2026-12-04, 이슈 #1174])
+
+요청한 쪽: Ember iOS CI(darkpyonix-ember#1333, macos-26 러너의 "Build iOS app (simulator)" 잡). 지금 시뮬레이터를 다루는 코드는 `renderer/desktop/scripts/ios-smoke-test.sh`에만 있고, 첫 프레임 판정이 smoke 호스트가 찍는 줄과 고정 `sleep 3`에 묶여 있어 다른 앱에는 쓸 수 없다. 이 FR은 앱마다 시뮬레이터 다루는 코드를 다시 쓰지 않게 한다. FR-94와 짝이지만 따로 둔다. 번들을 다른 방법으로 만든 앱도 쓸 수 있어야 하기 때문이다.
+
+#### 95.1 결정
+
+1. **도구의 형태는 FR-94 실행 파일의 하위 명령이다(Q1 (a)).** `compose-rust-ios run`. 한 번 설치로 둘 다 얻고, 종료 코드와 장치 고르기를 단위 시험할 수 있다.
+2. **탭과 입력 흉내는 이 FR에 없다(Q2, 리더 결정).** `simctl`에는 탭 명령이 없고, 탭과 입력은 XCUITest(FR-53이 이미 쓴다)의 몫이다. 이 도구는 기동, 첫 프레임, 앱이 찍는 표지, 스크린샷까지다. 이것은 남은 일이 아니라 경계다. 사람이 만져야 하는 확인은 `--keep-running`으로 띄워 둔 앱에서 한다.
+3. **렌더러가 표준 오류에 시험 표지를 찍는다(Q3).** 환경 변수로만 켜진다. 로그 문구 맞추기보다 튼튼하고, 꺼진 상태의 비용은 분기 하나다. 경계에 시험용 진입점을 더하는 대안은 PR-2상 SPEC 변경이 필요하고 더 무겁다.
+4. **샘플은 첫 화면에서 `test_marker("ready")`를 부른다(Q4).** 샘플 CI가 사용자와 같은 방법으로 도구를 쓰고, 복사되는 샘플이 앱이 따라 할 예가 된다.
+
+#### 95.2 동작
+
+1. **입력.** `.app` 경로(필수), `--device "<이름>"`(기본: 가장 새 iOS 런타임의 첫 iPhone), `--runtime <iOS 버전>`, `--env KEY=VALUE`(여러 번, `SIMCTL_CHILD_KEY`로 넘긴다), `--arg <값>`(실행 인자, 여러 번), `--screenshot <경로>`(여러 장이면 `--screenshot-every <ms> --frames <n>`), `--timeout <초>`(기본 180), `--expect-mark <이름>`(여러 번), `--allow-protocol-error`, `--keep-running`, `--erase`(실행 전 `simctl erase`), `--out <경로>`.
+2. **순서.** 장치를 찾고, 그 이름의 장치가 없을 때만 만든다(`simctl create`). 꺼져 있으면 부팅하고 `bootstatus -b`로 기다린다. 같은 식별자로 이미 설치된 앱을 지우고 설치한 뒤 `launch --console-pty --terminate-running-process`로 띄운다. 띄울 때 `SIMCTL_CHILD_COMPOSE_RUST_TEST_MARKERS=1`을 늘 넘긴다.
+3. **표지.** 환경 `COMPOSE_RUST_TEST_MARKERS`가 켜지면(비어 있지 않고 `0`이 아님) 다음 줄이 표준 오류에 한 번씩 찍힌다.
+   - `compose-rust: host-init`: iOS 렌더러가 Host를 시작하고 첫 배치를 적용한 직후.
+   - `compose-rust: first-frame <width>x<height>`: 첫 배치가 적용된 화면을 Compose가 처음 그린 다음 프레임(점 단위 창 크기).
+   - `compose-rust: protocol-error <code>`: 렌더러가 Host에 `ProtocolError`를 보고할 때마다.
+   - `compose-rust: mark <이름>`: 앱 Rust 코드가 `compose_rust::test_marker("<이름>")`을 부를 때마다. 모든 대상에서 같다.
+   환경이 없으면 아무것도 찍지 않는다. 공유 인터프리터는 바뀌지 않는다. iOS 쪽은 `renderer/ios/src/IosTestMarkers.kt`가 Host 연결을 감싸 보고를 보고, 첫 프레임은 뷰 컨트롤러의 내용에서 본다.
+4. **기다림과 단언.** `first-frame`이 `--timeout` 안에 오지 않으면 시간 초과다. `first-frame`이 왔어도 `--expect-mark`가 모두 오지 않으면 단언 실패다. `protocol-error`가 하나라도 오면 단언 실패다(`--allow-protocol-error`로 끈다). 성공 조건이 차기 전에 앱이 끝나면 앱이 죽은 것이다.
+5. **결과.** 종료 코드 0 성공, 1 단언 실패, 2 시간 초과, 3 앱이 죽음, 4 환경 문제(Xcode, 런타임, 장치 없음). 출력 디렉터리(기본 `target/compose-rust-ios/run/<UTC 시각>/`)에 콘솔 로그 `console.log`, 스크린샷, 실패하면 크래시 보고서와 통합 로그 마지막 2분 `unified.log`, 그리고 기계가 읽는 `result.json`(종료 코드, 결과 이름, 표지와 그 시각, 장치, 런타임, 스크린샷, 메시지)이 남는다. 고칠 방법이 있는 실패는 `fix:` 줄을 붙인다.
+6. **마치기.** `--keep-running`이 없으면 앱을 끝내고, 이 명령이 부팅한 장치만 종료한다. 이미 켜져 있던 장치는 그대로 둔다.
+7. **`ios-smoke-test.sh`.** 장치 고르기, 부팅, 설치, 실행, 로그 수집을 이 명령에 맡기고 smoke 전용 단언(측정 일치, `--await-click`의 탭)만 남긴다. smoke 호스트는 표지가 켜지면 측정이 맞을 때 `mark measure`를, 탭을 받으면 `mark clicked`를 찍는다. `test-native-renderer.yml`의 잡 이름은 그대로다.
+
+와이어는 바뀌지 않는다. 표지는 프로토콜이 아니라 표준 오류의 텍스트다. Rust API는 `pub fn compose_rust::test_marker(name: &str)` 하나다. 꺼져 있으면 원자 읽기 하나로 끝난다.
+
+#### 95.3 수용 기준
+
+1. 선택지 해석과 `SIMCTL_CHILD_` 변환, 장치 고르기 규칙(가장 새 런타임의 첫 iPhone)이 `simctl list -j` 고정 출력으로 단위 시험된다(`fr95_env_is_passed_with_the_simctl_child_prefix`, `fr95_default_device_is_the_newest_iphone`).
+2. 종료 코드 표가 가짜 `xcrun`(PATH 앞의 기록용 스크립트)으로 다섯 경우 모두 확인되고, 각 경우의 `result.json`이 같은 코드를 적는다(`fr95_exit_codes_distinguish_timeout_crash_and_assertion`).
+3. iOS 렌더러 시험: 표지 환경이 켜지면 `host-init`, `first-frame` 순으로 한 번씩 찍히고, 꺼지면 아무것도 찍히지 않는다(`fr95_ios_markers_print_only_when_asked`). Rust 쪽 `test_marker`도 같다(`fr95_test_marker_prints_only_when_asked`).
+4. CI(macOS 러너, 시뮬레이터): FR-94로 묶은 `samples/academic`이 `run --expect-mark ready --screenshot`으로 0을 내고 스크린샷이 생긴다(`fr95_sample_runs_to_its_first_frame_on_the_simulator`).
+5. CI: 시작하자마자 `panic!`하는 고정 앱 `scripts/tests/ios-crash-fixture`에서 종료 코드 3이고 출력 디렉터리에 크래시 보고서나 통합 로그가 있다(`fr95_a_crashing_app_reports_its_crash`).
+6. `ios-smoke-test.sh`가 이 명령 위에서 지금과 같은 단언(측정 일치)으로 통과한다.
+7. #1173의 기준 7이 이 도구로 돈다.
+
+#### 95.4 손으로 확인하는 것
+
+- 탭과 입력은 자동화하지 않는다(95.1.2). `--keep-running`으로 띄워 둔 앱을 사람이 만진다.
+- Ember 쪽 macos-26 러너에서 Ember 앱이 같은 명령으로 도는 것은 Ember CI가 확인하고, 그 첫 성공 실행의 링크를 이 항목에 적는다.
+
 ## 4. 경계 프로토콜
 
 ### FR-86 오늘 날짜와 지역 시각 (`Agreed`, 이슈 #630)
