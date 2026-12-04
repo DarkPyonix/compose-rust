@@ -305,11 +305,7 @@ internal fun HostTextField(
         // guard that keeps Enter away from Rust during a Korean composition.
         .onPreviewKeyEvent { event ->
             val composingNow = value.composition != null
-            if (obscured && isCopyOrCutShortcut(event)) {
-                // Taken here so the text field never sees it: what a masked field holds
-                // does not leave it through the clipboard.
-                true
-            } else if (composingNow && event.type == KeyEventType.KeyDown &&
+            if (composingNow && event.type == KeyEventType.KeyDown &&
                 (event.key == Key.Escape || event.key == Key.Back)
             ) {
                 applyValueChange(value.copy(composition = null))
@@ -320,6 +316,11 @@ internal fun HostTextField(
                 val consumedByHandler = keyDownHandler != null &&
                     dispatchKeyDown(nodeId, keyDownHandler, event, composingNow, dispatcher, heldKeys)
                 if (consumedByHandler) {
+                    true
+                } else if (obscured && isCopyOrCutShortcut(event)) {
+                    // Taken after the Host's key handler has seen it, so the app still gets
+                    // the press and its held keys stay paired, but before the text field
+                    // does: what a masked field holds does not leave it through the clipboard.
                     true
                 } else if (keyUpHandler != null && isDispatchableKeyUp(event, composingNow)) {
                     dispatchKeyUp(nodeId, keyUpHandler, event, composingNow, dispatcher)
@@ -408,6 +409,7 @@ internal fun HostTextField(
         readOnly = readOnly,
         singleLine = !multiline,
         textStyle = textStyle,
+        // Masking replaces the rich-text transformation, so a masked field shows no spans.
         visualTransformation = if (obscured) masked else fieldText,
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
         cursorBrush = SolidColor(caretColor),
@@ -499,16 +501,16 @@ internal fun textFieldKeyboardType(tag: Long?, obscured: Boolean): KeyboardType 
 }
 
 /**
- * Whether [event] is a key press that copies or cuts: Ctrl or Command with C or X,
- * Ctrl+Insert, Shift+Delete, or a keyboard's own Copy and Cut keys.
+ * Whether [event] is a key press that copies or cuts: Ctrl or Command with C or X, or a
+ * keyboard's own Copy and Cut keys. Ctrl+Insert and Shift+Delete are left alone: Shift+Delete
+ * deletes forward when nothing is selected; with a selection, Compose itself refuses to copy
+ * or cut through a password transformation.
  */
 internal fun isCopyOrCutShortcut(event: KeyEvent): Boolean {
     if (event.type != KeyEventType.KeyDown) return false
     val command = event.isCtrlPressed || event.isMetaPressed
     return when (event.key) {
         Key.C, Key.X -> command
-        Key.Insert -> event.isCtrlPressed
-        Key.Delete -> event.isShiftPressed
         Key.Copy, Key.Cut -> true
         else -> false
     }
