@@ -335,6 +335,14 @@ class MediaPlayerTest {
     }
 
     @Test
+    fun fr96_now_playing_title_falls_back_to_the_url() = runComposeUiTest {
+        val screen = screen(page(player(AUDIO, WidgetKind.AudioPlayer, 0,
+            PropertyKind.MediaUrl to PropertyValue.Text("https://example.com/shows/episode-12.mp3?token=1"))))
+        send(screen, Mutation.MediaAction(AUDIO, MediaOp.Play, 0))
+        assertEquals("episode-12.mp3", system.title)
+    }
+
+    @Test
     fun fr96_background_playback_is_opt_in() = runComposeUiTest {
         val screen = screen(page(
             player(VIDEO, WidgetKind.VideoPlayer, 0, url, PropertyKind.MediaPlaying to PropertyValue.Bool(true)),

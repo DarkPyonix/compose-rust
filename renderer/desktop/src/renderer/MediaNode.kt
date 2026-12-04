@@ -557,7 +557,10 @@ internal fun HostMediaPlayer(
     val volume = node.number(PropertyKind.MediaVolume) ?: 1f
     val looping = node.flag(PropertyKind.MediaLooping, default = false)
     val rate = (node.number(PropertyKind.MediaRate) ?: 1f).coerceIn(0.5f, 2f)
-    val title = node.text(PropertyKind.MediaDescription)
+    // What the now playing display shows: the description, or the last part of the URL's path.
+    val title = node.text(PropertyKind.MediaDescription).ifEmpty {
+        node.text(PropertyKind.MediaUrl).substringBefore('?').substringBefore('#').trimEnd('/').substringAfterLast('/')
+    }
     val background = node.flag(PropertyKind.MediaBackground, default = false)
     playback.follow(playing, muted, volume, looping, rate, title, background)
 
