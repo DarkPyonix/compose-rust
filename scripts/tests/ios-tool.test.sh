@@ -9,6 +9,7 @@
 #   fr94_host_symbols_are_exported
 #   fr94_device_link_refuses_unsigned_and_calls_the_hook
 #   fr95_a_crashing_app_reports_its_crash
+#   fr93_ios_app_goes_to_background_and_back_on_the_simulator
 #   fr94_out_of_tree_crate_bundles_with_the_released_renderer
 #
 # The Samples test's iOS job runs them after build-sample-ios.sh has bundled every sample
@@ -138,6 +139,52 @@ fr95_a_crashing_app_reports_its_crash() {
         fail "a crash left no crash report and no simulator log in $out"
     else
         pass "a crashing application is reported as a crash, with its evidence"
+    fi
+}
+
+fr93_ios_app_goes_to_background_and_back_on_the_simulator() {
+    # The fixture prints a mark each time the Host hears the application left the screen
+    # or came back. compose-rust-ios run watches for both while this function puts
+    # Settings in front of it and then launches the fixture again, which brings the
+    # running process back rather than starting a new one.
+    local fixture="$repo_root/scripts/tests/ios-lifecycle-fixture" out="$out_root/lifecycle"
+    local bundle_id="dev.darkpyonix.composerust.tests.lifecyclefixture"
+    if ! "$tool" build --manifest-path "$fixture/Cargo.toml" --target sim \
+        --renderer "$repo_root/renderer/build/ios/simulator"; then
+        fail "the lifecycle fixture did not bundle"
+        return
+    fi
+    rm -rf "$out"
+    mkdir -p "$out"
+    "$tool" run "$fixture/target/aarch64-apple-ios-sim/debug/bundle/ios/LifecycleFixture.app" \
+        --expect-mark ready --expect-mark background --expect-mark foreground \
+        --timeout 240 --out "$out" &
+    local run_pid=$! waited=0
+    until grep -q "compose-rust: mark ready" "$out/console.log" 2>/dev/null; do
+        if ! kill -0 "$run_pid" 2>/dev/null || [[ $waited -ge 180 ]]; then
+            wait "$run_pid"
+            fail "the lifecycle fixture never printed its ready mark" "$(cat "$out/result.json" 2>/dev/null)"
+            return
+        fi
+        sleep 1
+        waited=$((waited + 1))
+    done
+    sleep 2
+    xcrun simctl launch booted com.apple.Preferences >/dev/null ||
+        fail "could not put Settings in front of the fixture"
+    sleep 3
+    xcrun simctl launch booted "$bundle_id" >/dev/null ||
+        fail "could not bring the fixture back to the front"
+    wait "$run_pid"
+    local code=$?
+    local order
+    order="$(grep -oE "compose-rust: mark (background|foreground)" "$out/console.log" | head -2 | tr '\n' ' ')"
+    if [[ $code -ne 0 ]]; then
+        fail "run exited $code waiting for the background and foreground marks" "$(cat "$out/result.json" 2>/dev/null)"
+    elif [[ "$order" != "compose-rust: mark background compose-rust: mark foreground " ]]; then
+        fail "the Host did not see the background before the foreground" "saw: $order"
+    else
+        pass "the Host saw LifecycleStop and then LifecycleStart as the application left and came back"
     fi
 }
 

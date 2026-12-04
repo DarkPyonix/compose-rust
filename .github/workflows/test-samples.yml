@@ -898,6 +898,12 @@ jobs:
           IOS_TOOL_OUT: ${{ runner.temp }}/ios-tool
         run: ./scripts/tests/ios-tool.test.sh fr95_a_crashing_app_reports_its_crash
 
+      - name: Send an application to the background and back on the simulator
+        env:
+          IOS_TOOL_CI: 1
+          IOS_TOOL_OUT: ${{ runner.temp }}/ios-tool
+        run: ./scripts/tests/ios-tool.test.sh fr93_ios_app_goes_to_background_and_back_on_the_simulator
+
       - name: Bundle an application outside the workspace with the released renderer
         # Only for a release: the fixture depends on compose-rust from crates.io, so the
         # version being released has to be there, with its renderer on its GitHub release.
