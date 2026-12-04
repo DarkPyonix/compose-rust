@@ -102,7 +102,6 @@ private class RecordedEvents(var verdict: WebNavigationVerdict = WebNavigationVe
 private class Node(
     val host: FakeWebViewHost = FakeWebViewHost(),
     val events: RecordedEvents = RecordedEvents(),
-    release: Boolean = true,
     profileRoot: String? = null,
 ) {
     var now = 0L
@@ -112,7 +111,6 @@ private class Node(
         attach = { attached += it },
         events = events,
         profileRoot = profileRoot,
-        release = release,
         clockMillis = { now },
     )
 }
@@ -182,7 +180,7 @@ class WebViewNodeTest {
 
     @Test
     fun fr92_settings_reach_the_config() {
-        val node = Node(release = false, profileRoot = "/home/u/.local/share/app/webview")
+        val node = Node(profileRoot = "/home/u/.local/share/app/webview")
         node.controller.update(
             WebViewSettings(
                 html = "<p>hi</p>",
@@ -192,7 +190,6 @@ class WebViewNodeTest {
                 documentStartScripts = listOf("window.x = 1"),
                 userAgentSuffix = "Ember/1",
                 schemes = listOf("app"),
-                runtimeDirectory = "C:\\app\\webview2",
             ),
         )
         val config = node.host.configs.single()
@@ -204,14 +201,65 @@ class WebViewNodeTest {
         assertEquals(listOf("window.x = 1"), config.documentStartScripts)
         assertEquals("Ember/1", config.userAgentSuffix)
         assertEquals(setOf("app"), config.schemes.keys)
-        assertEquals("C:\\app\\webview2", config.runtimeDirectory)
     }
 
     @Test
-    fun fr92_dev_tools_are_off_in_a_release_build() {
-        val node = Node(release = true)
-        node.controller.update(WebViewSettings(url = "https://example.com/", devTools = true))
-        assertFalse(node.host.configs.single().devTools)
+    fun fr92_release_profile_sends_dev_tools_off() {
+        // The Host's release profile sends false; the renderer cannot see the profile and
+        // follows what it was sent, both ways.
+        val off = Node()
+        off.controller.update(WebViewSettings(url = "https://example.com/", devTools = false))
+        assertFalse(off.host.configs.single().devTools)
+        val on = Node()
+        on.controller.update(WebViewSettings(url = "https://example.com/", devTools = true))
+        assertTrue(on.host.configs.single().devTools)
+    }
+
+    @Test
+    fun fr92_create_only_change_recreates_and_warns_once() {
+        // The warning is the Host's; the renderer's part is making the view again for each
+        // create-time property, and loading in place for content.
+        val node = Node()
+        val base = WebViewSettings(url = "https://example.com/")
+        node.controller.update(base)
+        node.host.ready()
+        val changes = listOf(
+            base.copy(devTools = true),
+            base.copy(devTools = true, profile = "p"),
+            base.copy(devTools = true, profile = "p", documentStartScripts = listOf("1")),
+            base.copy(devTools = true, profile = "p", documentStartScripts = listOf("1"), userAgentSuffix = "U"),
+            base.copy(devTools = true, profile = "p", documentStartScripts = listOf("1"), userAgentSuffix = "U", schemes = listOf("app")),
+            base.copy(devTools = true, profile = "p", documentStartScripts = listOf("1"), userAgentSuffix = "U", schemes = listOf("app"), allowedOrigins = listOf("https://a.b")),
+            base.copy(devTools = true, profile = "p", documentStartScripts = listOf("1"), userAgentSuffix = "U", schemes = listOf("app"), allowedOrigins = listOf("https://a.b"), fileRoot = "/srv"),
+        )
+        for (change in changes) node.controller.update(change)
+        assertEquals(1 + changes.size, node.host.views.size)
+        assertTrue(node.host.views.dropLast(1).all { it.destroyed })
+        assertEquals(1, WebViewPlatform.live)
+    }
+
+    @Test
+    fun fr92_navigation_policy_and_file_root() {
+        val blocked = Node()
+        blocked.controller.update(WebViewSettings(url = "https://example.com/"))
+        val closed = blocked.host.listeners.single()
+        assertEquals(NavigationDecision.Deny, closed.onNavigationStarting("file:///srv/site/a.html", true, true))
+        assertEquals(NavigationDecision.Deny, closed.onNavigationStarting("file:///srv/site/a.html", false, false))
+
+        val events = RecordedEvents(WebNavigationVerdict.Allowed)
+        val open = Node(events = events)
+        open.controller.update(WebViewSettings(url = "https://example.com/", fileRoot = "/srv/site"))
+        val listener = open.host.listeners.single()
+        assertEquals(NavigationDecision.Allow, listener.onNavigationStarting("file:///srv/site/a.html", true, true))
+        assertEquals(NavigationDecision.Allow, listener.onNavigationStarting("file://localhost/srv/site/sub/b%20c.png", false, false))
+        assertEquals(NavigationDecision.Deny, listener.onNavigationStarting("file:///srv/site/../secret", true, true), "a handler cannot open a folder outside the root")
+        assertEquals(NavigationDecision.Deny, listener.onNavigationStarting("file:///srv/site%2F..%2F..%2Fetc", true, true))
+        assertEquals(NavigationDecision.Deny, listener.onNavigationStarting("file:///srv/sitex/a", true, true))
+        assertEquals(NavigationDecision.Deny, listener.onNavigationStarting("file://server/srv/site/a", true, true))
+
+        assertTrue(isUnderFileRoot("file:///C:/app/www/index.html", "C:\\app\\www"))
+        assertFalse(isUnderFileRoot("file:///C:/app/other.html", "C:\\app\\www"))
+        assertFalse(isUnderFileRoot("file:///srv/site/a", null))
     }
 
     @Test
@@ -339,16 +387,16 @@ class WebViewNodeTest {
         node.host.configs.single().schemes.getValue("app").handle(request, reply)
         val id = node.events.requests.single()
         assertEquals("resource $id POST app://local/data.json {X-Token=t}", node.events.log.single())
-        node.controller.answer(id, 200, "application/json", byteArrayOf(9))
+        node.controller.answer(id, 200, "application/json", mapOf("Cache-Control" to "no-store"), byteArrayOf(9))
         assertEquals(200, reply.status)
-        assertEquals(mapOf("Content-Type" to "application/json"), reply.headers)
+        assertEquals(mapOf("Content-Type" to "application/json", "Cache-Control" to "no-store"), reply.headers)
         assertContentEquals(byteArrayOf(9), reply.body)
-        node.controller.answer(id, 500, "text/plain", byteArrayOf())
+        node.controller.answer(id, 500, "text/plain", emptyMap(), byteArrayOf())
         assertEquals(200, reply.status, "a request is answered once")
     }
 
     @Test
-    fun fr92_failed_cancelled_and_forgotten_requests_end() {
+    fun fr92_unanswered_requests_end_as_network_errors() {
         val node = Node()
         node.controller.update(WebViewSettings(url = "app://local/", schemes = listOf("app")))
         val handler = node.host.configs.single().schemes.getValue("app")
@@ -367,15 +415,20 @@ class WebViewNodeTest {
 
         cancelledRequest.onCancelled!!.invoke()
         assertTrue("cancelled $b" in node.events.log)
-        node.controller.answer(b, 200, "text/plain", byteArrayOf(1))
+        node.controller.answer(b, 200, "text/plain", emptyMap(), byteArrayOf(1))
         assertNull(cancelled.status, "an answer after the page gave up is dropped")
 
         node.now = WebViewNodeController.RESOURCE_TIMEOUT_MILLIS + 999
         node.controller.expire()
-        assertNull(forgotten.status, "not yet thirty seconds")
+        assertFalse(forgotten.failed, "not yet thirty seconds")
         node.now = WebViewNodeController.RESOURCE_TIMEOUT_MILLIS + 1_000
         node.controller.expire()
-        assertEquals(404, forgotten.status)
+        assertTrue(forgotten.failed, "a request nobody answered ends as a network error")
+        assertNull(forgotten.status)
+        val c = node.events.requests[2]
+        assertEquals("cancelled $c", node.events.log.last(), "the Host hears the request is closed")
+        node.controller.answer(c, 200, "text/plain", emptyMap(), byteArrayOf(1))
+        assertNull(forgotten.status, "a late answer is dropped")
     }
 
     @Test
@@ -490,6 +543,39 @@ class WebViewNodeTest {
         node.dispose()
         assertEquals(listOf(77L, 0L), attached)
         assertEquals(listOf(77L), released)
+    }
+
+    @Test
+    fun fr92_released_window_destroys_its_views_and_drops_its_host() {
+        val made = ArrayList<FakeWebViewHost>()
+        val closed = ArrayList<WebViewHost>()
+        val hosts = object : ToolkitWebViewHosts() {
+            override fun makeHost(parentHandle: Long): WebViewHost = FakeWebViewHost().also { made += it }
+            override val profileRoot: String? = null
+            override fun closeHost(host: WebViewHost) { closed += host }
+        }
+        WebViewPlatform.hosts = hosts
+        val window = SlotWindow(7L)
+        val other = SlotWindow(8L)
+        val a = webViewNode(window, {}, RecordedEvents())
+        val b = webViewNode(other, {}, RecordedEvents())
+        a.update(WebViewSettings(url = "https://example.com/"))
+        b.update(WebViewSettings(url = "https://example.com/"))
+        made[0].ready()
+        assertEquals(2, WebViewPlatform.live)
+
+        hosts.releaseWindow(7L)
+        assertTrue(made[0].views.single().destroyed)
+        assertFalse(made[1].views.single().destroyed, "another window keeps its views")
+        assertEquals(listOf<WebViewHost>(made[0]), closed)
+        assertEquals(1, WebViewPlatform.live)
+        a.dispose()
+        assertEquals(1, WebViewPlatform.live, "disposing a released node again changes nothing")
+
+        // A new window with the same handle (a recreated Activity) gets a new host.
+        webViewNode(SlotWindow(7L), {}, RecordedEvents()).update(WebViewSettings(url = "https://example.com/"))
+        assertEquals(3, made.size)
+        hosts.releaseWindow(99L)
     }
 
     @Test

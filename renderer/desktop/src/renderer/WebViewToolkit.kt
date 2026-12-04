@@ -53,6 +53,27 @@ abstract class ToolkitWebViewHosts : WebViewHosts {
     /** The slot no longer needs [handle]. */
     open fun releaseSlotHandle(handle: Long) {}
 
+    /** The nodes made over each window's host, so the window can take them down with it. */
+    private val nodes = LinkedHashMap<Long, MutableList<WebViewNodeController>>()
+
+    /**
+     * Ends what a platform host holds once its window is gone: its context, its loop. Called
+     * by [releaseWindow] after every view of the window was destroyed. Does nothing by default.
+     */
+    protected open fun closeHost(host: WebViewHost) {}
+
+    /**
+     * The window whose native view slot has [parentHandle] is gone (an Android Activity that
+     * is destroyed, a closed desktop window): every view made in it is destroyed, its open
+     * requests end, and its host is dropped, so nothing keeps the window or its context alive.
+     * A node of a later window with the same handle makes a new host.
+     */
+    fun releaseWindow(parentHandle: Long) {
+        nodes.remove(parentHandle)?.toList()?.forEach { it.dispose() }
+        val host = made.remove(parentHandle)?.getOrNull() ?: return
+        closeHost(host)
+    }
+
     /** The window's host, made once, or why it could not be. */
     fun hostFor(parentHandle: Long): Result<WebViewHost> = made.getOrPut(parentHandle) {
         try {
@@ -62,17 +83,21 @@ abstract class ToolkitWebViewHosts : WebViewHosts {
         }
     }
 
-    override fun node(parentHandle: Long, attach: (handle: Long) -> Unit, events: WebViewNodeEvents): WebViewNode =
-        WebViewNodeController(
+    override fun node(parentHandle: Long, attach: (handle: Long) -> Unit, events: WebViewNodeEvents): WebViewNode {
+        lateinit var controller: WebViewNodeController
+        controller = WebViewNodeController(
             host = { hostFor(parentHandle) },
             attach = attach,
             events = events,
             profileDirectory = ::profileDirectory,
-            release = WebViewPlatform.release,
             clockMillis = ::monotonicMillis,
             slotHandle = ::slotHandle,
             releaseSlotHandle = ::releaseSlotHandle,
+            onDisposed = { nodes[parentHandle]?.remove(controller) },
         )
+        nodes.getOrPut(parentHandle) { ArrayList() } += controller
+        return controller
+    }
 }
 
 /**
@@ -88,10 +113,10 @@ class WebViewNodeController internal constructor(
     private val attach: (handle: Long) -> Unit,
     private val events: WebViewNodeEvents,
     private val profileDirectory: (String?) -> String?,
-    private val release: Boolean,
     private val clockMillis: () -> Long,
     private val slotHandle: (WebView) -> Long,
     private val releaseSlotHandle: (Long) -> Unit,
+    private val onDisposed: () -> Unit = {},
 ) : WebViewNode {
     /** A controller over [host], for a renderer that has its host already (and for tests). */
     constructor(
@@ -99,10 +124,9 @@ class WebViewNodeController internal constructor(
         attach: (handle: Long) -> Unit,
         events: WebViewNodeEvents,
         profileRoot: String? = null,
-        release: Boolean = true,
         clockMillis: () -> Long = ::monotonicMillis,
     ) : this(
-        { Result.success(host) }, attach, events, { webViewProfileDirectory(profileRoot, it) }, release, clockMillis,
+        { Result.success(host) }, attach, events, { webViewProfileDirectory(profileRoot, it) }, clockMillis,
         { it.handle }, {},
     )
 
@@ -177,7 +201,7 @@ class WebViewNodeController internal constructor(
         }
         val origins = ownOrigins(settings)
         view = try {
-            host.create(config, Listener(made, origins))
+            host.create(config, Listener(made, origins, settings.fileRoot))
         } catch (error: Throwable) {
             unavailable(error.message ?: error.toString())
             return
@@ -195,9 +219,10 @@ class WebViewNodeController internal constructor(
         schemes = settings.schemes.associateWith { scheme -> WebResourceHandler { request, reply -> requested(request, reply) } },
         documentStartScripts = settings.documentStartScripts,
         profileDirectory = profileDirectory(settings.profile),
-        devTools = settings.devTools && !release,
+        // The Host decides: a release profile sends false. The renderer cannot see the
+        // application's build profile, so it takes the value as it comes.
+        devTools = settings.devTools,
         userAgentSuffix = settings.userAgentSuffix,
-        runtimeDirectory = settings.runtimeDirectory,
     )
 
     /** The origins a page may go to with no handler: the content's, the custom schemes, and the allowed list. */
@@ -218,10 +243,18 @@ class WebViewNodeController internal constructor(
         events.resourceRequested(id, request.url, request.method, request.headers, request.body)
     }
 
-    /** The Host's answer to request [requestId]. Dropped when the page gave up on it or it was answered. */
-    override fun answer(requestId: Long, status: Int, mime: String, body: ByteArray) {
+    /**
+     * The Host's answer to request [requestId]. Dropped when the page gave up on it or it was
+     * answered. [mime] becomes the `Content-Type` unless [headers] name one themselves.
+     */
+    override fun answer(requestId: Long, status: Int, mime: String, headers: Map<String, String>, body: ByteArray) {
         val request = pending.remove(requestId) ?: return
-        request.reply.respond(status, if (mime.isEmpty()) emptyMap() else mapOf("Content-Type" to mime), body)
+        val all = LinkedHashMap<String, String>()
+        if (mime.isNotEmpty() && headers.keys.none { it.equals("Content-Type", ignoreCase = true) }) {
+            all["Content-Type"] = mime
+        }
+        all.putAll(headers)
+        request.reply.respond(status, all, body)
     }
 
     /** The Host failed request [requestId]: the page sees a network error. */
@@ -230,14 +263,19 @@ class WebViewNodeController internal constructor(
     }
 
     /**
-     * Closes every request nobody answered in time with a 404, so a page never waits on a Host
-     * that lost track of one. Called by the node on a timer.
+     * Ends every request nobody answered in time as a network error, the same end as a failed
+     * one, so a page never waits on a Host that lost track of one. The Host hears that the
+     * request is closed, and an answer it sends after is dropped. Called by the node on a timer.
      */
     override fun expire() {
         if (pending.isEmpty()) return
         val now = clockMillis()
         val due = pending.filterValues { it.deadline <= now }.keys
-        for (id in due) pending.remove(id)?.reply?.respond(404, emptyMap(), ByteArray(0))
+        for (id in due) {
+            val request = pending.remove(id) ?: continue
+            request.reply.fail()
+            events.resourceCancelled(id)
+        }
     }
 
     override fun evaluate(requestId: Long, script: String) {
@@ -289,6 +327,7 @@ class WebViewNodeController internal constructor(
     override fun dispose() {
         takeDown()
         settings = null
+        onDisposed()
     }
 
     private fun takeDown() {
@@ -316,7 +355,11 @@ class WebViewNodeController internal constructor(
         onShowingChanged?.invoke(value)
     }
 
-    private inner class Listener(private val made: Int, private val origins: WebViewOrigins) : WebViewListener {
+    private inner class Listener(
+        private val made: Int,
+        private val origins: WebViewOrigins,
+        private val fileRoot: String?,
+    ) : WebViewListener {
         private val current: Boolean get() = made == generation
 
         override fun onReady(view: WebView) {
@@ -337,12 +380,20 @@ class WebViewNodeController internal constructor(
         }
 
         override fun onNavigationStarting(url: String, isMainFrame: Boolean, userInitiated: Boolean): NavigationDecision {
-            if (!current || !isMainFrame) return NavigationDecision.Allow
-            return when (events.navigationStarting(url, userInitiated)) {
+            if (!current) return NavigationDecision.Allow
+            // A `file:` URL opens only under the file root, whoever asks and whatever a
+            // handler says: no other folder is the page's to read.
+            val file = isFileUrl(url)
+            if (!isMainFrame) {
+                return if (file && !isUnderFileRoot(url, fileRoot)) NavigationDecision.Deny else NavigationDecision.Allow
+            }
+            val verdict = events.navigationStarting(url, userInitiated)
+            if (file && !isUnderFileRoot(url, fileRoot)) return NavigationDecision.Deny
+            return when (verdict) {
                 WebNavigationVerdict.Consumed -> NavigationDecision.Deny
                 WebNavigationVerdict.Allowed -> NavigationDecision.Allow
                 WebNavigationVerdict.NoHandler ->
-                    if (isOwnNavigation(url, origins)) NavigationDecision.Allow else NavigationDecision.Deny
+                    if (file || isOwnNavigation(url, origins)) NavigationDecision.Allow else NavigationDecision.Deny
             }
         }
 
@@ -376,15 +427,15 @@ class WebViewNodeController internal constructor(
     }
 
     companion object {
-        /** How long a custom-scheme request waits for the Host before it is closed with a 404. */
+        /** How long a custom-scheme request waits for the Host before it ends as a network error. */
         const val RESOURCE_TIMEOUT_MILLIS = 30_000L
     }
 }
 
 /**
  * Whether a page may go to [url] with no handler to ask: the application's own origins, and
- * the pages a view starts on before anything loads. A `file:` URL never is, as no folder is
- * opened to the page.
+ * the pages a view starts on before anything loads. A `file:` URL is not decided here: it
+ * opens only under the node's file root ([isUnderFileRoot]).
  */
 internal fun isOwnNavigation(url: String, origins: WebViewOrigins): Boolean {
     val lower = url.lowercase()
@@ -397,3 +448,79 @@ private val clockStart = TimeSource.Monotonic.markNow()
 
 /** Milliseconds on a clock that only moves forward, for request deadlines. */
 internal fun monotonicMillis(): Long = clockStart.elapsedNow().inWholeMilliseconds
+
+/** Whether [url] is a `file:` URL. */
+internal fun isFileUrl(url: String): Boolean = url.length >= 5 && url.regionMatches(0, "file:", 0, 5, ignoreCase = true)
+
+/**
+ * Whether the `file:` URL [url] names a file inside the folder [root]. Null or empty [root]
+ * opens nothing. The URL's path is percent-decoded and its `.` and `..` steps are resolved
+ * before it is compared, so a path cannot climb out of the root; a URL naming another machine
+ * (`file://server/share`) is never inside it.
+ */
+internal fun isUnderFileRoot(url: String, root: String?): Boolean {
+    if (root.isNullOrEmpty() || !isFileUrl(url)) return false
+    var rest = url.substring(5).substringBefore('#').substringBefore('?')
+    if (rest.startsWith("//")) {
+        rest = rest.substring(2)
+        val slash = rest.indexOf('/')
+        val host = if (slash < 0) rest else rest.substring(0, slash)
+        if (host.isNotEmpty() && !host.equals("localhost", ignoreCase = true)) return false
+        rest = if (slash < 0) "/" else rest.substring(slash)
+    }
+    val decoded = percentDecode(rest) ?: return false
+    // `/C:/dir` is a Windows path whose drive the URL put after a slash.
+    val windowsUrl = decoded.length >= 3 && decoded[0] == '/' && decoded[1].isLetter() && decoded[2] == ':'
+    val path = normalisedPath(if (windowsUrl) decoded.substring(1) else decoded) ?: return false
+    val folder = normalisedPath(root) ?: return false
+    val windows = folder.length >= 2 && folder[1] == ':'
+    val prefix = if (folder.endsWith('/')) folder else "$folder/"
+    return if (windows) {
+        path.startsWith(prefix, ignoreCase = true) || path.equals(folder, ignoreCase = true)
+    } else {
+        path.startsWith(prefix) || path == folder
+    }
+}
+
+/** [path] with `\` as `/`, its `.` and `..` steps resolved; null where `..` climbs past the top. */
+private fun normalisedPath(path: String): String? {
+    val forward = path.replace('\\', '/')
+    val drive = if (forward.length >= 2 && forward[1] == ':' && forward[0].isLetter()) forward.substring(0, 2) else ""
+    val body = forward.substring(drive.length)
+    if (!body.startsWith("/")) return null
+    val steps = ArrayList<String>()
+    for (step in body.split('/')) {
+        when (step) {
+            "", "." -> Unit
+            ".." -> if (steps.isEmpty()) return null else steps.removeAt(steps.size - 1)
+            else -> steps += step
+        }
+    }
+    return drive + "/" + steps.joinToString("/")
+}
+
+/** [text] with its `%XX` escapes decoded as UTF-8; null where an escape is broken or the bytes are not UTF-8. */
+private fun percentDecode(text: String): String? {
+    if ('%' !in text) return text
+    val bytes = ArrayList<Byte>(text.length)
+    var index = 0
+    while (index < text.length) {
+        val c = text[index]
+        if (c == '%') {
+            if (index + 2 >= text.length) return null
+            val value = text.substring(index + 1, index + 3).toIntOrNull(16) ?: return null
+            bytes += value.toByte()
+            index += 3
+        } else {
+            var end = index
+            while (end < text.length && text[end] != '%') end++
+            for (b in text.substring(index, end).encodeToByteArray()) bytes += b
+            index = end
+        }
+    }
+    return try {
+        bytes.toByteArray().decodeToString(throwOnInvalidSequence = true)
+    } catch (error: Exception) {
+        null
+    }
+}

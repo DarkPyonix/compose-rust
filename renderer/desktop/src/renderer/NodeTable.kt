@@ -36,6 +36,8 @@ import dev.darkpyonix.composerust.foundation.fontFeatureSettings
 import dev.darkpyonix.composerust.foundation.spanFontFeatureSettings
 import dev.darkpyonix.composerust.protocol.CodeEditorRecords
 import dev.darkpyonix.composerust.protocol.HostEvent
+import dev.darkpyonix.composerust.protocol.WebViewWire
+import dev.darkpyonix.composerust.foundation.WebViewNode
 import dev.darkpyonix.composerust.ui.SEMANTICS_STATE_MASK
 
 /**
@@ -228,6 +230,27 @@ class Node internal constructor(val id: Int, val widget: WidgetKind) {
 
     /** The last `FocusNativeView` for this node, or null before one came. */
     internal var nativeFocusRequest by mutableStateOf<NativeFocusRequest?>(null)
+
+    /**
+     * A `WebView`'s live view, while the node is composed: what its commands go to. Null
+     * before the node is first drawn and after it leaves.
+     */
+    internal var webView: WebViewNode? = null
+        set(value) {
+            field = value
+            if (value != null && webPending.isNotEmpty()) {
+                val waiting = webPending.toList()
+                webPending.clear()
+                waiting.forEach { it(value) }
+            }
+        }
+
+    /**
+     * Commands for a `WebView` that came before its view did (in the batch that created the
+     * node, say), in order, run when it arrives. Bounded, so a Host that keeps sending to a
+     * node that is never drawn does not grow it for ever.
+     */
+    internal val webPending = ArrayList<(WebViewNode) -> Unit>()
 
     fun property(kind: PropertyKind): PropertyValue? = props[kind]
 
@@ -871,16 +894,170 @@ class NodeTable {
             // the view itself is put into the window where the node is drawn.
             is Mutation.AttachNativeView -> attachNativeView(mutation)
             is Mutation.FocusNativeView -> focusNativeView(mutation)
+
+            // Commands for a page. Each goes to the node's view when it has one and waits for
+            // it otherwise. Content sent as an asset is read here, while the asset is still
+            // registered: the Host releases it once the batch is applied.
+            is Mutation.WebViewAction -> webViewAction(mutation)
+            is Mutation.WebPostMessage -> webPostMessage(mutation)
+            is Mutation.WebEvaluateJavascript -> webEvaluateJavascript(mutation)
+            is Mutation.WebAnswerResource -> webAnswerResource(mutation)
+            is Mutation.WebFailResource -> webNode(mutation.nodeId, "WebFailResource")?.let { node ->
+                val id = mutation.requestId.toLong() and 0xFFFF_FFFFL
+                node.webView?.fail(id)
+            }
         }
     }
 
-    /** The `NativeView` a command names, or null after reporting that it names none. */
-    private fun nativeViewNode(nodeId: Int, command: String): Node? {
+    /** The `WebView` a web command names, or null after reporting that it names none. */
+    private fun webNode(nodeId: Int, command: String): Node? {
         val node = nodes[nodeId] ?: run {
             fail(TableError.UNKNOWN_NODE, "$command for unknown node $nodeId")
             return null
         }
-        if (node.widget != WidgetKind.NativeView) {
+        if (node.widget != WidgetKind.WebView) {
+            fail(TableError.INVALID_WEB_COMMAND, "$command on ${node.widget} node $nodeId, which is not a WebView")
+            return null
+        }
+        return node
+    }
+
+    /** Runs [command] on the node's view now, or once it has one. */
+    private fun toWebView(node: Node, command: (WebViewNode) -> Unit) {
+        val view = node.webView
+        if (view != null) {
+            command(view)
+            return
+        }
+        if (node.webPending.size >= MAX_PENDING_WEB_COMMANDS) {
+            log("web view ${node.id} is not drawn and holds $MAX_PENDING_WEB_COMMANDS commands already; one is dropped")
+            return
+        }
+        node.webPending += command
+    }
+
+    /**
+     * The bytes of the `Bytes` asset [assetId], or null after reporting why there are none.
+     */
+    private fun webAssetBytes(assetId: Int, command: String, nodeId: Int): ByteArray? {
+        val asset = assets.asset(assetId)
+        if (asset !is Asset.Bytes) {
+            fail(
+                TableError.INVALID_WEB_COMMAND,
+                if (asset == null) {
+                    "$command on node $nodeId names asset $assetId, which is not registered"
+                } else {
+                    "$command on node $nodeId names asset $assetId, which is not a Bytes asset"
+                },
+            )
+            return null
+        }
+        return asset.bytes
+    }
+
+    /** The text of the `Bytes` asset [assetId] as UTF-8, or null after reporting why it is not. */
+    private fun webAssetText(assetId: Int, command: String, nodeId: Int): String? {
+        val bytes = webAssetBytes(assetId, command, nodeId) ?: return null
+        return try {
+            bytes.decodeToString(throwOnInvalidSequence = true)
+        } catch (error: Exception) {
+            fail(TableError.INVALID_WEB_COMMAND, "$command on node $nodeId: asset $assetId is not UTF-8")
+            null
+        }
+    }
+
+    private fun webViewAction(mutation: Mutation.WebViewAction) {
+        val node = webNode(mutation.nodeId, "WebViewAction") ?: return
+        val command: (WebViewNode) -> Unit = when (mutation.op) {
+            WebViewWire.OP_RELOAD -> ({ view -> view.reload() })
+            WebViewWire.OP_STOP -> ({ view -> view.stop() })
+            WebViewWire.OP_GO_BACK -> ({ view -> view.goBack() })
+            WebViewWire.OP_GO_FORWARD -> ({ view -> view.goForward() })
+            WebViewWire.OP_SET_ZOOM -> {
+                val factor = mutation.value
+                if (!factor.isFinite() || factor <= 0f) {
+                    fail(
+                        TableError.INVALID_WEB_COMMAND,
+                        "WebViewAction on node ${node.id}: zoom $factor is not a positive factor",
+                    )
+                    return
+                }
+                val zoom = factor.toDouble()
+                ({ view -> view.setZoom(zoom) })
+            }
+            else -> {
+                fail(
+                    TableError.INVALID_WEB_COMMAND,
+                    "WebViewAction on node ${node.id}: op ${mutation.op.toLong() and 0xFFFF_FFFFL} is not " +
+                        "reload (0), stop (1), go back (2), go forward (3) or set zoom (4)",
+                )
+                return
+            }
+        }
+        toWebView(node, command)
+    }
+
+    private fun webPostMessage(mutation: Mutation.WebPostMessage) {
+        val node = webNode(mutation.nodeId, "WebPostMessage") ?: return
+        mutation.malformed?.let { problem ->
+            fail(TableError.INVALID_WEB_COMMAND, "node ${node.id}: $problem")
+            return
+        }
+        val json = mutation.assetId?.let { webAssetText(it, "WebPostMessage", node.id) ?: return } ?: mutation.json
+        toWebView(node) { view -> view.postMessage(json) }
+    }
+
+    private fun webEvaluateJavascript(mutation: Mutation.WebEvaluateJavascript) {
+        val node = webNode(mutation.nodeId, "WebEvaluateJavascript") ?: return
+        val requestId = mutation.requestId.toLong() and 0xFFFF_FFFFL
+        val problem = mutation.malformed
+        val script = if (problem != null) {
+            fail(TableError.INVALID_WEB_COMMAND, "node ${node.id}: $problem")
+            null
+        } else {
+            mutation.assetId?.let { webAssetText(it, "WebEvaluateJavascript", node.id) } ?: mutation.script.takeIf { mutation.assetId == null }
+        }
+        if (script == null) {
+            // The Host waits for one result per request, so a script that was never run
+            // still ends, as an error.
+            toWebView(node) { view ->
+                view.evaluate(requestId, FAILED_SCRIPT)
+            }
+            return
+        }
+        toWebView(node) { view -> view.evaluate(requestId, script) }
+    }
+
+    private fun webAnswerResource(mutation: Mutation.WebAnswerResource) {
+        val node = webNode(mutation.nodeId, "WebAnswerResource") ?: return
+        val requestId = mutation.requestId.toLong() and 0xFFFF_FFFFL
+        mutation.malformed?.let { problem ->
+            fail(TableError.INVALID_WEB_COMMAND, "node ${node.id}: $problem")
+            // The request still ends, as a network error.
+            node.webView?.fail(requestId)
+            return
+        }
+        val body = if ((mutation.flags and WebViewWire.ANSWER_ASSET) != 0) {
+            webAssetBytes(mutation.assetId, "WebAnswerResource", node.id)?.copyOf() ?: run {
+                node.webView?.fail(requestId)
+                return
+            }
+        } else {
+            mutation.body
+        }
+        val headers = webHeaders(mutation.headers)
+        // A request only exists while the view does, so an answer with no view is for one
+        // that already ended, and is dropped like any late answer.
+        node.webView?.answer(requestId, mutation.status, mutation.mime, headers, body)
+    }
+
+    /** The `NativeView` a command names, or null after reporting that it names none. */
+    private fun nativeViewNode(nodeId: Int, command: String, webViewToo: Boolean = false): Node? {
+        val node = nodes[nodeId] ?: run {
+            fail(TableError.UNKNOWN_NODE, "$command for unknown node $nodeId")
+            return null
+        }
+        if (node.widget != WidgetKind.NativeView && !(webViewToo && node.widget == WidgetKind.WebView)) {
             fail(TableError.NOT_NATIVE_VIEW, "$command on ${node.widget}, which holds no platform view")
             return null
         }
@@ -914,7 +1091,8 @@ class NodeTable {
     }
 
     private fun focusNativeView(mutation: Mutation.FocusNativeView) {
-        val node = nativeViewNode(mutation.nodeId, "FocusNativeView") ?: return
+        // A `WebView` takes focus through the same command: its view is in a platform view slot.
+        val node = nativeViewNode(mutation.nodeId, "FocusNativeView", webViewToo = true) ?: return
         revision += 1
         node.nativeFocusRequest = NativeFocusRequest(mutation.focus, revision)
     }
@@ -1399,6 +1577,13 @@ class NodeTable {
                 return
             }
         }
+        webPropertyProblem(mutation.property, mutation.value)?.let { problem ->
+            // A list that cannot be read or a folder that is not one: the view is made as
+            // if the property had not been sent, which opens nothing it was not asked to.
+            fail(TableError.UNSUPPORTED_PROPERTY, "web view ${node.id} was given $problem; it is ignored")
+            node.props.remove(mutation.property)
+            return
+        }
         if (mutation.value is PropertyValue.None) {
             node.props.remove(mutation.property)
         } else {
@@ -1591,6 +1776,7 @@ class NodeTable {
         node.scroll?.let(scrolls::forget)
         if (backNodes.remove(nodeId)) backRevision++
         if (node.nativeHandle != 0L) nativeHandles.remove(node.nativeHandle)
+        node.webPending.clear()
         if (node.widget == WidgetKind.Window) {
             windowThemes.remove(nodeId)
             fileDialogs.windowRemoved(nodeId)
@@ -1776,10 +1962,35 @@ class NodeTable {
                 // and by the window they are in.
                 PropertyKind.OnBackRequested -> widget in BACK_LISTENERS
 
-                // Whether a platform view shows, and who hears its focus move.
+                // Whether a platform view shows, and who hears its focus move. A `WebView` is
+                // a platform view slot whose view the renderer makes, so it takes both.
                 PropertyKind.NativeVisible,
                 PropertyKind.OnNativeViewFocus,
-                -> widget == WidgetKind.NativeView
+                -> widget == WidgetKind.NativeView || widget == WidgetKind.WebView
+
+                // What a web view loads, how its view is made, and who hears what the page does.
+                PropertyKind.WebUrl,
+                PropertyKind.WebHtml,
+                PropertyKind.WebBaseUrl,
+                PropertyKind.WebDevTools,
+                PropertyKind.WebProfile,
+                PropertyKind.WebDocumentStartScripts,
+                PropertyKind.WebUserAgentSuffix,
+                PropertyKind.WebSchemes,
+                PropertyKind.WebAllowedOrigins,
+                PropertyKind.WebFileRoot,
+                PropertyKind.OnWebNavigationStarting,
+                PropertyKind.OnWebNewWindowRequested,
+                PropertyKind.OnWebLoadFinished,
+                PropertyKind.OnWebTitleChanged,
+                PropertyKind.OnWebMessage,
+                PropertyKind.OnWebResourceRequested,
+                PropertyKind.OnWebResourceCancelled,
+                PropertyKind.OnWebScriptResult,
+                PropertyKind.OnWebFocusLeaving,
+                PropertyKind.OnWebProcessGone,
+                PropertyKind.OnWebViewUnavailable,
+                -> widget == WidgetKind.WebView
 
                 // Pointer subscription, cursor and selectability belong to the nodes a
                 // pointer can sit over as a region: the containers, text and the HTML
@@ -2239,4 +2450,49 @@ class NodeTable {
                 PropertyKind.Progress -> widget == WidgetKind.LinearProgressIndicator
             }
     }
+}
+
+/** How many commands a `WebView` that is not drawn yet holds for its view. */
+internal const val MAX_PENDING_WEB_COMMANDS = 256
+
+/** What runs in place of a script that could not be read: it ends its request with an error. */
+private const val FAILED_SCRIPT = "throw new Error('the script could not be read')"
+
+/** A web view property's value that cannot be used, said as a phrase, or null for a good one. */
+internal fun webPropertyProblem(kind: PropertyKind, value: PropertyValue): String? = when (kind) {
+    PropertyKind.WebDocumentStartScripts,
+    PropertyKind.WebSchemes,
+    PropertyKind.WebAllowedOrigins,
+    -> {
+        val bytes = (value as? PropertyValue.Bytes)?.value
+        if (bytes != null && WebViewWire.decodeStringList(bytes) == null) {
+            "a $kind list whose bytes are not a count and that many strings"
+        } else {
+            null
+        }
+    }
+    PropertyKind.WebFileRoot -> {
+        val root = (value as? PropertyValue.Text)?.value
+        if (root != null && root.isNotEmpty() && !isAbsoluteFolder(root)) "the file root \"$root\", which is not an absolute path" else null
+    }
+    else -> null
+}
+
+/** Whether [path] is absolute: `/...`, a drive (`C:\\` or `C:/`), or a share (`\\\\server`). */
+internal fun isAbsoluteFolder(path: String): Boolean =
+    path.startsWith("/") ||
+        path.startsWith("\\\\") ||
+        (path.length >= 3 && path[0].isLetter() && path[1] == ':' && (path[2] == '\\' || path[2] == '/'))
+
+/** `name\u0000value\u0000` pairs as a map; a later name wins. */
+internal fun webHeaders(pairs: String): Map<String, String> {
+    if (pairs.isEmpty()) return emptyMap()
+    val parts = pairs.split('\u0000')
+    val headers = LinkedHashMap<String, String>()
+    var index = 0
+    while (index + 1 < parts.size) {
+        if (parts[index].isNotEmpty()) headers[parts[index]] = parts[index + 1]
+        index += 2
+    }
+    return headers
 }
