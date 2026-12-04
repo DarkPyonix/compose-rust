@@ -256,6 +256,17 @@ class LinuxMediaTest {
         system.release(commands)
         assertTrue(bus.closed, "the player leaves the bus with its owner")
     }
+
+    /** The 1080p30 frame cost on this target's player; the printed line is the record. */
+    @Test
+    fun fr96_video_frame_cost_is_recorded_linux() {
+        if (!available()) return
+        val engine = GStreamerMediaEngine(video = true, events = RecordedEvents())
+        val result = VideoFrameCost.measure("linux", engine) { seconds, until -> spin(seconds, until) }
+        println(result.line)
+        assertTrue(result.overheadMs <= VideoFrameCost.BUDGET_MS, result.line)
+    }
+
 }
 
 /** A session bus that answers nothing and hands over what the test queued. */

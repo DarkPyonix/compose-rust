@@ -174,4 +174,15 @@ class WindowsMediaTest {
         assertTrue("ready" in after.said, "said ${after.said}")
         next.release()
     }
+
+    /** The 1080p30 frame cost on this target's player; the printed line is the record. */
+    @Test
+    fun fr96_video_frame_cost_is_recorded_windows() {
+        if (!available()) return
+        val engine = WindowsMediaEngine(video = true, events = RecordedEvents())
+        val result = VideoFrameCost.measure("windows", engine) { seconds, until -> spin(seconds, until) }
+        println(result.line)
+        assertTrue(result.overheadMs <= VideoFrameCost.BUDGET_MS, result.line)
+    }
+
 }

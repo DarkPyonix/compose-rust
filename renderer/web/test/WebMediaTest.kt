@@ -5,6 +5,11 @@ package dev.darkpyonix.composerust.ui.platform
 import dev.darkpyonix.composerust.foundation.MediaEngineEvents
 import dev.darkpyonix.composerust.foundation.MediaPlatform
 import dev.darkpyonix.composerust.foundation.MediaSystemCommands
+import dev.darkpyonix.composerust.foundation.drawVideoFrame
+import dev.darkpyonix.composerust.test.MediaFixtures
+import dev.darkpyonix.composerust.test.RecordedEvents
+import dev.darkpyonix.composerust.test.VideoFrameCost
+import androidx.compose.ui.graphics.toPixelMap
 import dev.darkpyonix.composerust.foundation.MediaSourceSpec
 import dev.darkpyonix.composerust.protocol.MediaErrorCode
 import kotlin.js.Promise
@@ -65,6 +70,25 @@ private fun elementCurrentTime(): Double = js("""globalThis.__composeRustLastEle
 private fun elementMuted(): Boolean = js("""globalThis.__composeRustLastElement.muted""")
 private fun elementRate(): Double = js("""globalThis.__composeRustLastElement.playbackRate""")
 private fun elementLoop(): Boolean = js("""globalThis.__composeRustLastElement.loop""")
+
+/** A promise settled after [ms] milliseconds, so a real element can decode in between. */
+private fun after(ms: Int): Promise<JsAny?> = js("new Promise((resolve) => setTimeout(() => resolve(null), ms))")
+
+/**
+ * Polls [step] every 20 ms until it is true or [seconds] pass, then runs [then]. A real
+ * `<video>` decodes on the browser's own time, so the test yields to it between polls.
+ */
+private fun pollUntil(seconds: Double, step: () -> Boolean, then: () -> Unit): Promise<JsAny?> {
+    val start = kotlin.time.TimeSource.Monotonic.markNow()
+    fun loop(): Promise<JsAny?> =
+        if (step() || start.elapsedNow().inWholeMilliseconds > seconds * 1000) {
+            then()
+            after(0)
+        } else {
+            after(20).then { _ -> loop() }
+        }
+    return loop()
+}
 
 /** A `navigator.mediaSession` the test can read and press, in place of the browser's. */
 private fun installFakeMediaSession(): Unit = js(
@@ -262,6 +286,90 @@ class WebMediaTest {
         } finally {
             MediaPlatform.engines = null
             MediaPlatform.system = null
+        }
+    }
+
+}
+
+/**
+ * The browser's own `<video>` decoding the fixture, no stand-in: the SPEC's formats are MP4
+ * with H.264 and MP3, so the browser running these must decode H.264. Chromium built without
+ * its proprietary codecs cannot, and fails here with a decode or unsupported error; Google
+ * Chrome, Safari and Firefox can.
+ */
+class WebMediaDecodingTest {
+    @Test
+    fun fr96_video_draws_decoded_frames_web(): Promise<JsAny?> {
+        val events = RecordedEvents()
+        val engine = WebMediaEngine(video = true, events = events)
+        engine.open(MediaSourceSpec.Bytes(MediaFixtures.clip))
+        var frame: androidx.compose.ui.graphics.ImageBitmap? = null
+        return pollUntil(5.0, { "ready" in events.said || events.failure != null }) {
+            assertNull(events.failure, "the browser could not open MP4 with H.264: ${events.failure}")
+            engine.setMuted(true)
+            engine.play()
+        }.then { _ ->
+            pollUntil(4.0, {
+                engine.frame()?.let { frame = it }
+                engine.positionMs >= 1200 && frame != null
+            }) {
+                assertTrue("playing" in events.said, "said ${events.said}")
+                val drawn = assertNotNull(frame, "a frame came out")
+                assertEquals(MediaFixtures.CLIP_WIDTH, drawn.width)
+                assertEquals(MediaFixtures.CLIP_HEIGHT, drawn.height)
+                val pixel = drawn.toPixelMap()[drawn.width / 2, drawn.height / 2]
+                assertTrue(pixel.green > 0.7f && pixel.red < 0.3f, "the frame at 1 s is green, got $pixel")
+                engine.release()
+            }
+        }
+    }
+
+    /** The 1080p30 frame cost in this browser; the printed line is the record. */
+    @Test
+    fun fr96_video_frame_cost_is_recorded_web(): Promise<JsAny?> {
+        val events = RecordedEvents()
+        val engine = WebMediaEngine(video = true, events = events)
+        engine.open(MediaSourceSpec.Bytes(MediaFixtures.hdClip))
+        engine.setMuted(true)
+        engine.setLooping(true)
+        val target = androidx.compose.ui.graphics.ImageBitmap(1920, 1080)
+        val canvas = androidx.compose.ui.graphics.Canvas(target)
+        val scope = androidx.compose.ui.graphics.drawscope.CanvasDrawScope()
+        var picture: androidx.compose.ui.graphics.ImageBitmap? = null
+        fun drawScreen(video: Boolean) {
+            scope.draw(androidx.compose.ui.unit.Density(1f), androidx.compose.ui.unit.LayoutDirection.Ltr, canvas,
+                androidx.compose.ui.geometry.Size(1920f, 1080f)) {
+                drawRect(androidx.compose.ui.graphics.Color.Black)
+                if (video) picture?.let { drawVideoFrame(it, dev.darkpyonix.composerust.protocol.ContentScale.Fit) }
+            }
+        }
+        var withVideo = 0L
+        var frames = 0
+        val began = kotlin.time.TimeSource.Monotonic.markNow()
+        return pollUntil(5.0, { "ready" in events.said || events.failure != null }) {
+            assertNull(events.failure, "the browser could not open MP4 with H.264: ${events.failure}")
+            engine.play()
+        }.then { _ ->
+            pollUntil(4.0, {
+                val start = kotlin.time.TimeSource.Monotonic.markNow()
+                val fresh = engine.frame()
+                if (fresh != null) {
+                    picture = fresh
+                    drawScreen(video = true)
+                    withVideo += start.elapsedNow().inWholeNanoseconds
+                    frames++
+                }
+                began.elapsedNow().inWholeMilliseconds > 3000 && frames >= 30
+            }) {
+                assertTrue(frames > 0, "no picture came while playing")
+                val plainStart = kotlin.time.TimeSource.Monotonic.markNow()
+                repeat(frames) { drawScreen(video = false) }
+                val result = VideoFrameCost.Result("web", withVideo / 1e6 / frames,
+                    plainStart.elapsedNow().inWholeNanoseconds / 1e6 / frames, frames)
+                println(result.line)
+                engine.release()
+                assertTrue(result.overheadMs <= VideoFrameCost.BUDGET_MS, result.line)
+            }
         }
     }
 }

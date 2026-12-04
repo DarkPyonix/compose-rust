@@ -267,6 +267,16 @@ class IosMediaTest {
         // The observers run on the main queue.
         spin(0.2) { false }
     }
+
+    /** The 1080p30 frame cost on this target's player; the printed line is the record. */
+    @Test
+    fun fr96_video_frame_cost_is_recorded_ios() {
+        val engine = AppleMediaEngine(video = true, events = RecordedEvents())
+        val result = VideoFrameCost.measure("ios", engine) { seconds, until -> spin(seconds, until) }
+        println(result.line)
+        assertTrue(result.overheadMs <= VideoFrameCost.BUDGET_MS, result.line)
+    }
+
 }
 
 private class StandInEngine(val events: MediaEngineEvents) : MediaEngine {

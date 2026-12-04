@@ -205,4 +205,14 @@ class AppleMediaTest {
         system.release(commands)
         assertEquals(null, MPNowPlayingInfoCenter.defaultCenter().nowPlayingInfo)
     }
+
+    /** The 1080p30 frame cost on this target's player; the printed line is the record. */
+    @Test
+    fun fr96_video_frame_cost_is_recorded_macos() {
+        val engine = AppleMediaEngine(video = true, events = RecordedEvents())
+        val result = VideoFrameCost.measure("macos", engine) { seconds, until -> spin(seconds, until) }
+        println(result.line)
+        assertTrue(result.overheadMs <= VideoFrameCost.BUDGET_MS, result.line)
+    }
+
 }
