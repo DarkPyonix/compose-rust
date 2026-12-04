@@ -171,6 +171,18 @@ for symbol in compose_rust_renderer_run compose_rust_renderer_request_frame comp
             "Check the @CName annotations in staticlib/src/IosEntryPoints.kt."
 done
 
+# The schema this renderer was generated from, written beside it. The release packages it
+# with the XCFramework, and compose-rust-ios refuses a renderer whose schema is not the one
+# of the compose-rust an application builds against.
+schema_hash_decimal="$(
+    grep -o 'const val SCHEMA_HASH: Long = -\?[0-9]*' \
+        "$PROJECT_DIR/desktop/src/protocol/Protocol.gen.kt" |
+        grep -o -- '-\?[0-9]*$'
+)"
+[[ -n "$schema_hash_decimal" ]] || die "could not read SCHEMA_HASH from desktop/src/protocol/Protocol.gen.kt"
+# printf rather than awk: the hash fills all 64 bits and awk works in doubles.
+printf '0x%016x\n' "$schema_hash_decimal" > "$OUT_DIR/schema-hash.txt"
+
 echo
 echo "$archive"
 ls -la "$OUT_DIR"

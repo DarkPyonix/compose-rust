@@ -196,6 +196,20 @@ static int want_navigation(void) {
     return flag != NULL && flag[0] == '1' && flag[1] == '\0';
 }
 
+/*
+ * The marks compose-rust-ios run waits on, the stand-in for compose_rust::test_marker: one
+ * line on standard error, only when COMPOSE_RUST_TEST_MARKERS is set to something other
+ * than empty or 0.
+ */
+static void test_mark(const char *name) {
+    const char *flag = getenv("COMPOSE_RUST_TEST_MARKERS");
+    if (flag == NULL || flag[0] == '\0' || (flag[0] == '0' && flag[1] == '\0')) {
+        return;
+    }
+    fprintf(stderr, "compose-rust: mark %s\n", name);
+    fflush(stderr);
+}
+
 /* COMPOSE_RUST_SMOKE_IME=1 adds the text field on any platform. */
 static int want_text_field(void) {
 #ifdef __linux__
@@ -578,6 +592,9 @@ static void measure_round_trip(void) {
     int agree = status == 0 && same(&results[0], &results[1]) && same(&results[2], &results[3]);
     printf("compose_rust_renderer_measure: %s\n", agree ? "agree" : "disagree");
     fflush(stdout);
+    if (agree) {
+        test_mark("measure");
+    }
 }
 
 /* A monotonic clock in nanoseconds, for timing the sidebar below. */
@@ -691,6 +708,8 @@ HOST_EXPORT int32_t compose_rust_host_dispatch_event(
     build_label_update(label);
     snprintf(measured_label, sizeof measured_label, "%s", label);
     printf("compose_rust_host_dispatch_event: click %d\n", clicks);
+    fflush(stdout);
+    test_mark("clicked");
     out->ptr = batch_bytes;
     out->len = batch_length;
     out->result = 1;

@@ -82,6 +82,10 @@ class FakeHostConnection(
         if (event is HostEvent.ReducedMotionChanged) return 0
         // And the system's light or dark appearance.
         if (event is HostEvent.ColorSchemeChanged) return 0
+        // And the power mode, reported at start and on every change.
+        if (event is HostEvent.PowerModeChanged) return 0
+        // And the lifecycle: the platform stopping and starting the UI.
+        if (event is HostEvent.LifecycleStop || event is HostEvent.LifecycleStart) return 0
         // And the zoom, reported at start and on every change.
         if (event is HostEvent.ZoomChanged) return 0
         // And the display's scale, the same kind of report.

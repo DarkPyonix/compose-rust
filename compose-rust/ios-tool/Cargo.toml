@@ -1,0 +1,32 @@
+[package]
+name = "compose-rust-ios"
+# Released with compose-rust and at the same version, because the renderer it downloads is
+# the one published for the compose-rust version an application pins.
+version = "0.0.12"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Bundles a compose-rust application for iOS and runs it on the simulator."
+repository = "https://github.com/DarkPyonix/compose-rust"
+keywords = ["ios", "bundle", "simulator", "compose", "ui"]
+categories = ["development-tools::build-utils"]
+
+[lib]
+name = "compose_rust_ios"
+path = "src/lib.rs"
+bench = false
+
+[[bin]]
+name = "compose-rust-ios"
+path = "src/main.rs"
+bench = false
+
+# Nothing from compose-rust: the tool builds the application's crate with cargo and links
+# what that produces, so it never links the library itself.
+[dependencies]
+serde_json = "1"
+sha2 = "0.11"
+toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
+
+[lints]
+workspace = true

@@ -889,6 +889,7 @@ object ScrollWire {
             EventPayloadType::Density => output.push_str(", val scale: kotlin.Float"),
             EventPayloadType::AssetWanted => output.push_str(", val assetId: Int"),
             EventPayloadType::Back => output.push_str(", val source: BackSource"),
+            EventPayloadType::PowerMode => output.push_str(", val mode: PowerMode"),
             EventPayloadType::Pointer => output.push_str(
                 ", val kind: PointerKind, val pointerId: Int, val pointerType: PointerType, val x: kotlin.Float, val y: kotlin.Float, val buttons: Int, val button: Int, val modifiers: Int, val clickCount: Int, val deltaX: kotlin.Float, val deltaY: kotlin.Float, val deltaMode: WheelDeltaMode, val timestampNanos: Long",
             ),
@@ -1830,6 +1831,7 @@ object Protocol {
             | EventPayloadType::Density
             | EventPayloadType::AssetWanted
             | EventPayloadType::Back
+            | EventPayloadType::PowerMode
             | EventPayloadType::Pointer
             | EventPayloadType::CodeSelection
             | EventPayloadType::CodeVisibleRange
@@ -1885,6 +1887,7 @@ object Protocol {
             EventPayloadType::AssetWanted => 20,
             // The source word.
             EventPayloadType::Back => 20,
+            EventPayloadType::PowerMode => 20,
             EventPayloadType::Pointer => 72,
             EventPayloadType::CodeSelection => 36,
             EventPayloadType::CodeVisibleRange => 28,
@@ -2140,6 +2143,14 @@ object Protocol {
                 writeln!(
                     output,
                     "                is HostEvent.{} -> out.putInt(backSourceTag(event.source))",
+                    event.name
+                )
+                .unwrap();
+            }
+            EventPayloadType::PowerMode => {
+                writeln!(
+                    output,
+                    "                is HostEvent.{} -> out.putInt(powerModeTag(event.mode))",
                     event.name
                 )
                 .unwrap();
@@ -2622,6 +2633,11 @@ object Protocol {
             "backSourceTag",
             "BackSource",
             crate::schema::BACK_SOURCE_SCHEMA,
+        ),
+        (
+            "powerModeTag",
+            "PowerMode",
+            crate::schema::POWER_MODE_SCHEMA,
         ),
         (
             "pointerKindTag",
@@ -5287,6 +5303,12 @@ pub fn generate_event_vector() -> Result<Vec<u8>, ProtocolError> {
                 source: crate::schema::BackSource::EdgeSwipe,
             },
         },
+        // The platform starting to save power, addressed to the Host.
+        HostEvent {
+            node_id: 0,
+            handler_id: 0,
+            payload: EventPayload::PowerModeChanged(crate::schema::PowerMode::Low),
+        },
     ];
     let mut output = Vec::new();
     let mut encoded = Vec::new();
@@ -5341,7 +5363,7 @@ pub fn generate_vector_description() -> String {
   }},
   "events": {{
     "file": "events.bin",
-    "description": "Fifty-six independently decodable event records concatenated in schema order",
+    "description": "Fifty-seven independently decodable event records concatenated in schema order",
     "records": [
       {{ "type": "Clicked", "offset": 0, "length": 16, "nodeId": 7, "handlerId": 11 }},
       {{ "type": "TextChanged", "offset": 16, "length": 30, "nodeId": 8, "handlerId": 12, "text": "한글" }},
@@ -5398,7 +5420,8 @@ pub fn generate_vector_description() -> String {
       {{ "type": "TextFormatAtSelection", "offset": 1835, "length": 36, "nodeId": 26, "handlerId": 34, "bold": "All", "italic": "Mixed", "underline": "None", "strikethrough": "All", "colorMixed": false, "color": "ffcc3300", "role": "Heading", "list": "Numbered", "indent": 2, "quote": "Mixed" }},
       {{ "type": "RichTextChanged", "offset": 1871, "length": 171, "nodeId": 26, "handlerId": 35, "text": "제목\n굵게 보통\n항목", "characters": [[7, 6, "bold"], [14, 6, "italic", "ffcc3300"], [21, 6, "underline strikethrough"]], "paragraphs": [[0, "Title", "None", 0, false], [21, "Subheading", "Numbered", 2, true]] }},
       {{ "type": "AssetWanted", "offset": 2042, "length": 20, "nodeId": 0, "handlerId": 0, "assetId": 42 }},
-      {{ "type": "BackRequested", "offset": 2062, "length": 20, "nodeId": 1, "handlerId": 302, "source": "EdgeSwipe" }}
+      {{ "type": "BackRequested", "offset": 2062, "length": 20, "nodeId": 1, "handlerId": 302, "source": "EdgeSwipe" }},
+      {{ "type": "PowerModeChanged", "offset": 2082, "length": 20, "nodeId": 0, "handlerId": 0, "mode": "Low" }}
     ]
   }}
 }}

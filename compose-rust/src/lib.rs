@@ -6,6 +6,7 @@
 extern crate self as compose_rust;
 
 pub mod animation;
+pub mod app_state;
 pub mod asset;
 pub mod boundary;
 /// Generated JNI shims. Compiled only for Android, where the Host is a cdylib that the
@@ -53,6 +54,7 @@ pub mod runtime;
 pub mod schema;
 pub mod spans;
 pub mod storage;
+mod test_marker;
 pub mod theme;
 pub mod time;
 pub mod tokens;
@@ -68,6 +70,10 @@ pub use animation::{
     Animated, AnimationMoment, AnimationSpec, GraphicsLayer, animate_color_as_state,
     animate_float_as_state, animate_offset_as_state, control_animation, reduced_motion,
     spring_settle_ms, start_animation, transition,
+};
+pub use app_state::{
+    AppLifecycle, AppLifecycleSubscription, PowerModeSubscription, app_lifecycle, power_mode,
+    subscribe_app_lifecycle, subscribe_power_mode,
 };
 pub use asset::{AssetId, asset, lazy_asset, release_asset};
 pub use boundary::{
@@ -106,7 +112,10 @@ pub use preview::{PreviewContext, PreviewSize, PreviewSpec, PreviewVariant};
 pub use rich_text::{
     CharacterRun, Format, ParagraphFormat, RichDocument, RichTextError, TextFormat, Toggle, Tri,
 };
-pub use runtime::{Batch, Composable, ComposeHost, Recomposer, Runtime, application, launch};
+pub use runtime::{
+    Batch, Composable, ComposeHost, Recomposer, Runtime, application, launch, use_app_lifecycle,
+    use_power_mode,
+};
 pub use schema::BackSource;
 pub use schema::SheetDetents;
 pub use schema::{
@@ -122,7 +131,7 @@ pub use schema::{
 };
 pub use schema::{
     AnimatedProperty, Animation, AnimationControl, AnimationEventKind, AnimationEvents,
-    ColorInterpolation, FillMode, Keyframe, KeyframeValue, PlayState, PlaybackDirection,
+    ColorInterpolation, FillMode, Keyframe, KeyframeValue, PlayState, PlaybackDirection, PowerMode,
     ReducedMotion, StepPosition, SystemColorScheme, Timing, TransformFunction,
     TransformFunctionKind,
 };
@@ -130,6 +139,7 @@ pub use schema::{Cursor, PointerKind, PointerType, UserSelect, WheelDeltaMode};
 pub use schema::{FormatOp, ListKind, ParagraphRole};
 pub use schema::{MinimapSide, WordWrapMode};
 pub use schema::{NativeHandle, NativeParentKind};
+pub use test_marker::{TEST_MARKERS_ENV, test_marker};
 pub use theme::{
     ThemeHandle, resolved_color_scheme, subscribe_system_color_scheme, system_color_scheme,
 };
@@ -149,7 +159,8 @@ pub use zoom::{Zoom, ZoomHandle, zoom};
 /// Kotlin/Native archive and the two are linked into a single executable, so there is no
 /// Activity to load anything and no page to fetch anything. What there is instead is a
 /// `main`, and a `main` in an application bundle has to be C, so this exports the launch
-/// under a name that C can call.
+/// under a name that C can call. `compose-rust-ios build` generates that C `main` when it
+/// links the bundle, so the application carries no C file of its own.
 ///
 /// ```ignore
 /// compose_rust::ios_main!(launch);

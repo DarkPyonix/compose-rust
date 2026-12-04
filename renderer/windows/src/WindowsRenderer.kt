@@ -67,6 +67,9 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     val host = ComposeRustHost(connection())
     fileDialogs.nodeWindow = { id -> host.table.fileDialogs.windowResolver(id) }
     host.start()
+    // The energy saver, before the first frame and on every change. A desktop window has no
+    // lifecycle to report: being minimised or covered is the window's state, not a stop.
+    installWindowsPowerMode(host)
 
     // What the application asked for. A window that said nothing is listed under whatever
     // this renderer happens to be called, and a measurement of zero means it did not ask.

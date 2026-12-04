@@ -5812,6 +5812,155 @@ DOM에서 `tabindex`와 `onkeydown`을 가진 요소는 자기가 포커스를 �
 4. 부모 레이아웃 관점에서는 `UnboundedWidth` 노드의 레이아웃 크기가 부모의 제약 폭으로 유지됩니다 (`fr87_unbounded_width_layout_clamped_to_parent`).
 5. 슬롯보다 넓은 내용물은 슬롯에 맞춰 잘려 그려집니다. 슬롯의 오른쪽 가장자리 바로 바깥 픽셀은 내용물의 색이 아니라 뒤의 바탕색입니다 (`fr87_unbounded_width_content_is_clipped_to_the_slot`).
 
+### FR-94 앱 크레이트의 iOS 번들: 패키징 도구 `compose-rust-ios` (`Agreed`, [leader, 2026-12-04, 이슈 #1172])
+
+요청한 쪽: Ember iOS 클라이언트(darkpyonix-ember#1333, FR-L36.1). 지금 iOS 번들을 만드는 길은 이 저장소의 `renderer/desktop/scripts/build-sample-ios.sh`뿐이고, 그 스크립트에는 `samples/<name>`과 샘플의 번들 식별자가 박혀 있다. `compose-rust/build.rs`는 iOS에서 렌더러를 링크하지 않으므로(`RendererLinkage::Provided`) 렌더러를 앱에 넣는 일이 사용자 몫으로 남아 있고, FR-22.4의 표도 iOS를 "사용자 경로 없음"으로 적는다. 이 FR은 크레이트를 쓰는 아무 앱이 저장소 파일 없이 iOS `.app`과 `.ipa`를 만드는 길이다. FR-22.6(이 저장소 샘플의 데스크톱 릴리스)의 하위가 아니다.
+
+#### 94.1 결정
+
+1. **도구의 형태는 실행 파일이다(Q1 (a)).** `compose-rust/ios-tool/`의 작은 크레이트 `compose-rust-ios`가 같은 이름의 실행 파일을 내고, `compose-rust`와 같은 버전으로 crates.io에 나간다(`cargo install compose-rust-ios`). 저장소 스크립트가 아닌 이유는 FR-22.4가 적은 대로 저장소에만 있는 스크립트는 크레이트만 쓰는 사람에게 없기 때문이다. 별도 크레이트인 이유는 설정 읽기와 JSON에 드는 의존성을 라이브러리 `compose-rust`의 의존성 그래프에 넣지 않기 위해서다. `dx`가 링크 단계를 부를 수 있게 되면 같은 코드를 그 안으로 옮긴다.
+2. **`main`은 도구가 링크 때 만든다(Q2 (b)).** 앱은 `main.c`를 들고 다니지 않는다. 도구가 `compose_rust_ios_main`(`compose_rust::ios_main!`이 내는 기호)을 부르는 작은 C `main`을 생성해 같이 컴파일한다. 크레이트의 staticlib 안에 `main`을 두지 않는 이유는 다른 진입점을 쓰려는 앱에서 기호가 충돌하기 때문이다.
+3. **저장소 밖 크레이트의 시험은 `scripts/tests/ios-bundle-fixture`로 한다(Q3).** 경로 의존 없이 릴리스된 `compose-rust` 버전만 고정한 작은 크레이트다. Ember를 CI에 끌어오면 다른 저장소의 비밀과 일정에 묶인다.
+4. **App Store 업로드는 도구가 하지 않는다(Q4, 리더 결정).** 도구는 서명한 `.app`과 `.ipa`까지 만든다. 업로드는 계정 자격 증명을 다뤄야 하므로 앱의 CI가 자기 비밀로 `xcrun altool`이나 `notarytool`을 부른다. Ember는 자기 CI에서 이렇게 올린다. 이것은 남은 일이 아니라 경계다.
+5. **iOS Info.plist 템플릿은 포크에 둔다(Q5).** FR-22.6.11과 같은 규칙이다. 템플릿은 core-extended의 `extended/packaging/templates/ios-Info.plist.in`이고, `scripts/packaging-templates/`의 고정 복사본으로 이 저장소에 온다. 도구 크레이트는 그 파일을 바이트 그대로 하나 더 들고 있다(출판된 크레이트는 저장소 디렉터리를 읽을 수 없다).
+6. **최소 iOS 기본값은 15.0이다(Q6).** `[ios] minimum_os`로 올릴 수 있고, 렌더러가 15.0으로 링크되어 있으므로 그보다 낮은 값은 거부한다.
+
+#### 94.2 동작
+
+1. **입력.** 앱 크레이트의 `Cargo.toml`(`--manifest-path`, 기본은 현재 디렉터리), 대상(`--target sim`이 `aarch64-apple-ios-sim`, `--target device`가 `aarch64-apple-ios`, 기본 `sim`), 프로파일(`--release`). 하위 명령 `build`가 기본이다.
+2. **설정.** 앱 설정은 그 크레이트의 `Dioxus.toml`에서 읽는다. `[application] name`, `[bundle] identifier`, `version`(없으면 크레이트 버전), `icon`, 그리고 새 표 `[ios]`의 `minimum_os`(기본 15.0), `device_family`(기본 `[1, 2]`), `display_name`(기본 `name`), `build_number`(기본 `1`), `launch_screen`(컴파일한 `.storyboardc`의 경로), `icon`(`[bundle] icon`보다 먼저), `signing_identity`, `provisioning_profile`, `entitlements`. 샘플과 데스크톱 패키저가 읽는 파일과 같으므로 앱이 같은 사실을 두 곳에 적지 않는다.
+3. **검사 먼저.** 잘못된 식별자, 버전, 빌드 번호, 최소 OS, 기기 종류, 1024px가 아닌 아이콘, 장치 빌드의 빠진 서명 사실은 어떤 파일도 쓰기 전에 거부하고, 설정해야 할 키 이름을 적는다(22.6.3과 같은 규칙).
+4. **앱 크레이트 빌드.** `cargo build --target <대상> --lib`로 staticlib을 만든다. 크레이트 유형에 `staticlib`이 없으면 빌드 전에 `[lib] crate-type`에 넣을 줄을 알려 주고 멈춘다.
+5. **렌더러.** 앱이 고정한 `compose-rust` 버전의 iOS XCFramework를 받는다. 레지스트리 버전이면 그 버전의 릴리스 자산 `compose-rust-renderer-v<버전>-ios.tar.gz`를 먼저 보고, git이나 경로 의존이면 `renderer-dev` 릴리스의 `compose-rust-renderer-schema-<해시>-ios.tar.gz`를 먼저 본다. 어느 쪽이든 `.sha256`과 대조한 뒤 풀고, 자산 안의 `schema-hash.txt`가 크레이트의 `schema-hash.txt`와 같아야 쓴다. 풀어 둔 곳은 `target/compose-rust-ios/renderer/<자산 이름>/`이다. sha256이 맞지 않으면 바로 멈추고, 스키마 해시가 다르면 다른 쪽 자산을 보고 그것도 아니면 멈춘다. 멈출 때는 받은 값과 기대한 값을 둘 다 적는다. `--renderer <경로>`는 XCFramework나 `libcompose_rust_renderer.a`와 `schema-hash.txt`가 있는 디렉터리를 받아 내려받기를 건너뛴다(이 저장소의 CI가 쓴다). 그때도 스키마 해시는 대조한다.
+6. **링크.** XCFramework에서 대상에 맞는 조각을 고르고, 생성한 `main`과 앱의 staticlib과 함께 `xcrun clang -target arm64-apple-ios<min>[-simulator]`로 링크한다. `-Wl,-export_dynamic`이 들어간다. 렌더러가 `compose_rust_host_*`를 `dlsym`으로 찾기 때문이다. 프레임워크 목록과 `-lc++ -lsqlite3 -lz`는 지금 샘플 스크립트의 것이다.
+7. **Info.plist.** 포크의 템플릿을 채운 뒤 더하기만 한다(FR-22.6.11의 규칙). 반드시 들어가는 키: `CFBundleExecutable`, `CFBundleIdentifier`, `CFBundleName`, `CFBundleDisplayName`, `CFBundleShortVersionString`, `CFBundleVersion`, `CFBundlePackageType APPL`, `LSRequiresIPhoneOS`, `MinimumOSVersion`, `UIDeviceFamily`(기본 `[1, 2]`), `UILaunchScreen`, `CADisableMinimumFrameDurationOnPhone true`(없으면 Compose가 시작하지 않는다). 아이콘이 있으면 `CFBundleIcons`와 `CFBundleIcons~ipad`, 장치 빌드면 `UIRequiredDeviceCapabilities arm64`, `launch_screen`이 있으면 `UILaunchStoryboardName`을 더한다. 아이콘은 1024px PNG 하나에서 `actool`로 `Assets.car`를 만든다. 같은 입력은 같은 바이트의 Info.plist를 만든다.
+8. **서명.**
+   - 시뮬레이터: ad hoc(`codesign --force --sign -`). 실패하면 멈춘다.
+   - 장치: `signing_identity`와 `provisioning_profile`이 있어야 한다. 프로파일을 `embedded.mobileprovision`으로 넣고, 엔타이틀먼트는 앱의 `entitlements` 파일에 프로파일의 것을 합쳐(앱이 적은 키가 이긴다) `codesign --sign <identity> --entitlements`로 서명한다.
+   - 훅: `--sign-command <명령>`이 있으면 위 단계를 건너뛰고 `.app` 경로를 마지막 인자로 그 명령을 한 번 부른다(fastlane match, CI 키체인 등). 이때 장치 빌드도 서명 사실을 요구하지 않는다. 자격 증명은 도구가 다루지 않는다.
+   - `--ipa`면 서명한 `.app`을 `Payload/`에 넣어 `.ipa`로 묶는다. 업로드는 하지 않는다(94.1.4).
+9. **출력.** `target/<대상>/<프로파일>/bundle/ios/<name>.app`(와 `--ipa`면 `<name>.ipa`), 그리고 각 산출물의 `.sha256`. `.app`의 `.sha256`은 번들 안 모든 파일의 sha256을 경로 순으로 적은 목록이다. 실패는 종료 코드 1과 `error:`, 고칠 방법이 있으면 `fix:` 줄이다.
+10. **샘플.** `build-sample-ios.sh`는 이 도구를 부르는 몇 줄이 되고, 샘플의 `ios/main.c`는 없어진다. FR-22.4 표의 "iOS: 사용자 경로 없음" 행은 이 FR이 `Done`이 될 때 고친다.
+
+와이어는 바뀌지 않는다. 스키마도 경계 함수도 그대로다. 렌더러 쪽 변경은 iOS 자산에 `schema-hash.txt`를 넣는 것(`build-ios.sh`가 쓰고 `.github/scripts/package-ios-renderer.sh`가 묶는다) 하나다.
+
+#### 94.3 수용 기준
+
+1. 설정 읽기와 Info.plist 채우기가 단위 시험으로 확인된다. 필수 키가 모두 있고 `UIDeviceFamily`가 `[1, 2]`이며 같은 입력은 같은 바이트다(`fr94_info_plist_has_every_required_key`, `fr94_info_plist_is_deterministic`). 도구가 든 템플릿은 고정 복사본과 같은 바이트다(`fr94_the_tool_template_is_the_pinned_copy`).
+2. 잘못된 식별자나 빠진 서명 사실은 어떤 파일도 쓰기 전에 키 이름과 함께 거부된다(`fr94_bad_settings_are_refused_before_any_file_is_written`, `fr94_device_build_without_identity_names_the_key`).
+3. 렌더러 자산의 sha256이나 스키마 해시가 맞지 않으면 두 값을 적고 멈춘다(`fr94_renderer_checksum_mismatch_stops`, `fr94_renderer_schema_mismatch_stops`).
+4. CI(macOS 러너): `samples/academic`을 `--target sim`으로 묶은 `.app`이 FR-95의 `compose-rust-ios run`으로 시뮬레이터에서 첫 프레임까지 뜬다(`fr94_sample_bundle_runs_on_the_simulator`). `test-samples.yml`의 "Build the sample (iOS, simulator)" 잡이 이 도구를 부르는 `build-sample-ios.sh`를 쓴다.
+5. CI: `--target device`로 링크까지 되고, 서명 사실이 없으면 2번대로 멈추며, `--sign-command`에 기록용 명령을 주면 그 명령이 `.app` 경로로 한 번 불린다(`fr94_sign_command_hook_receives_the_app`).
+6. CI: `codesign --verify --deep --strict`가 시뮬레이터 번들에서 통과하고, `nm -gU`로 본 실행 파일의 동적 기호표에 `compose_rust_host_*`가 있다(`fr94_host_symbols_are_exported`).
+7. 저장소 밖 크레이트 `scripts/tests/ios-bundle-fixture`가 저장소 파일 없이 크레이트 버전 고정만으로 같은 결과를 낸다(`fr94_out_of_tree_crate_bundles_with_the_released_renderer`). 릴리스 자산이 `schema-hash.txt`를 가진 첫 버전부터, 그 버전의 태그에서 돈다.
+
+#### 94.4 손으로 확인하는 것
+
+- 실제 기기 설치와 실행, TestFlight 업로드는 Apple 개발자 계정과 인증서가 있어야 하므로 손으로 확인하고 날짜, 기기, iOS 버전을 이 항목에 적는다. CI에는 그 비밀이 없다. 업로드는 앱의 CI가 한다(94.1.4).
+- 아이콘과 실행 화면이 기기 홈 화면과 앱 전환기에서 맞게 보이는지.
+
+### FR-95 앱을 iOS 시뮬레이터에서 띄우고 확인하는 `compose-rust-ios run` (`Agreed`, [leader, 2026-12-04, 이슈 #1174])
+
+요청한 쪽: Ember iOS CI(darkpyonix-ember#1333, macos-26 러너의 "Build iOS app (simulator)" 잡). 지금 시뮬레이터를 다루는 코드는 `renderer/desktop/scripts/ios-smoke-test.sh`에만 있고, 첫 프레임 판정이 smoke 호스트가 찍는 줄과 고정 `sleep 3`에 묶여 있어 다른 앱에는 쓸 수 없다. 이 FR은 앱마다 시뮬레이터 다루는 코드를 다시 쓰지 않게 한다. FR-94와 짝이지만 따로 둔다. 번들을 다른 방법으로 만든 앱도 쓸 수 있어야 하기 때문이다.
+
+#### 95.1 결정
+
+1. **도구의 형태는 FR-94 실행 파일의 하위 명령이다(Q1 (a)).** `compose-rust-ios run`. 한 번 설치로 둘 다 얻고, 종료 코드와 장치 고르기를 단위 시험할 수 있다.
+2. **탭과 입력 흉내는 이 FR에 없다(Q2, 리더 결정).** `simctl`에는 탭 명령이 없고, 탭과 입력은 XCUITest(FR-53이 이미 쓴다)의 몫이다. 이 도구는 기동, 첫 프레임, 앱이 찍는 표지, 스크린샷까지다. 이것은 남은 일이 아니라 경계다. 사람이 만져야 하는 확인은 `--keep-running`으로 띄워 둔 앱에서 한다.
+3. **렌더러가 표준 오류에 시험 표지를 찍는다(Q3).** 환경 변수로만 켜진다. 로그 문구 맞추기보다 튼튼하고, 꺼진 상태의 비용은 분기 하나다. 경계에 시험용 진입점을 더하는 대안은 PR-2상 SPEC 변경이 필요하고 더 무겁다.
+4. **샘플은 첫 화면에서 `test_marker("ready")`를 부른다(Q4).** 샘플 CI가 사용자와 같은 방법으로 도구를 쓰고, 복사되는 샘플이 앱이 따라 할 예가 된다.
+
+#### 95.2 동작
+
+1. **입력.** `.app` 경로(필수), `--device "<이름>"`(기본: 가장 새 iOS 런타임의 첫 iPhone), `--runtime <iOS 버전>`, `--env KEY=VALUE`(여러 번, `SIMCTL_CHILD_KEY`로 넘긴다), `--arg <값>`(실행 인자, 여러 번), `--screenshot <경로>`(여러 장이면 `--screenshot-every <ms> --frames <n>`), `--timeout <초>`(기본 180), `--expect-mark <이름>`(여러 번), `--allow-protocol-error`, `--keep-running`, `--erase`(실행 전 `simctl erase`), `--out <경로>`.
+2. **순서.** 장치를 찾고, 그 이름의 장치가 없을 때만 만든다(`simctl create`). 꺼져 있으면 부팅하고 `bootstatus -b`로 기다린다. 같은 식별자로 이미 설치된 앱을 지우고 설치한 뒤 `launch --console-pty --terminate-running-process`로 띄운다. 띄울 때 `SIMCTL_CHILD_COMPOSE_RUST_TEST_MARKERS=1`을 늘 넘긴다.
+3. **표지.** 환경 `COMPOSE_RUST_TEST_MARKERS`가 켜지면(비어 있지 않고 `0`이 아님) 다음 줄이 표준 오류에 한 번씩 찍힌다.
+   - `compose-rust: host-init`: iOS 렌더러가 Host를 시작하고 첫 배치를 적용한 직후.
+   - `compose-rust: first-frame <width>x<height>`: 첫 배치가 적용된 화면을 Compose가 처음 그린 다음 프레임(점 단위 창 크기).
+   - `compose-rust: protocol-error <code>`: 렌더러가 Host에 `ProtocolError`를 보고할 때마다.
+   - `compose-rust: mark <이름>`: 앱 Rust 코드가 `compose_rust::test_marker("<이름>")`을 부를 때마다. 모든 대상에서 같다.
+   환경이 없으면 아무것도 찍지 않는다. 공유 인터프리터는 바뀌지 않는다. iOS 쪽은 `renderer/ios/src/IosTestMarkers.kt`가 Host 연결을 감싸 보고를 보고, 첫 프레임은 뷰 컨트롤러의 내용에서 본다.
+4. **기다림과 단언.** `first-frame`이 `--timeout` 안에 오지 않으면 시간 초과다. `first-frame`이 왔어도 `--expect-mark`가 모두 오지 않으면 단언 실패다. `protocol-error`가 하나라도 오면 단언 실패다(`--allow-protocol-error`로 끈다). 성공 조건이 차기 전에 앱이 끝나면 앱이 죽은 것이다.
+5. **결과.** 종료 코드 0 성공, 1 단언 실패, 2 시간 초과, 3 앱이 죽음, 4 환경 문제(Xcode, 런타임, 장치 없음). 출력 디렉터리(기본 `target/compose-rust-ios/run/<UTC 시각>/`)에 콘솔 로그 `console.log`, 스크린샷, 실패하면 크래시 보고서와 통합 로그 마지막 2분 `unified.log`, 그리고 기계가 읽는 `result.json`(종료 코드, 결과 이름, 표지와 그 시각, 장치, 런타임, 스크린샷, 메시지)이 남는다. 고칠 방법이 있는 실패는 `fix:` 줄을 붙인다.
+6. **마치기.** `--keep-running`이 없으면 앱을 끝내고, 이 명령이 부팅한 장치만 종료한다. 이미 켜져 있던 장치는 그대로 둔다.
+7. **`ios-smoke-test.sh`.** 장치 고르기, 부팅, 설치, 실행, 로그 수집을 이 명령에 맡기고 smoke 전용 단언(측정 일치, `--await-click`의 탭)만 남긴다. smoke 호스트는 표지가 켜지면 측정이 맞을 때 `mark measure`를, 탭을 받으면 `mark clicked`를 찍는다. `test-native-renderer.yml`의 잡 이름은 그대로다.
+
+와이어는 바뀌지 않는다. 표지는 프로토콜이 아니라 표준 오류의 텍스트다. Rust API는 `pub fn compose_rust::test_marker(name: &str)` 하나다. 꺼져 있으면 원자 읽기 하나로 끝난다.
+
+#### 95.3 수용 기준
+
+1. 선택지 해석과 `SIMCTL_CHILD_` 변환, 장치 고르기 규칙(가장 새 런타임의 첫 iPhone)이 `simctl list -j` 고정 출력으로 단위 시험된다(`fr95_env_is_passed_with_the_simctl_child_prefix`, `fr95_default_device_is_the_newest_iphone`).
+2. 종료 코드 표가 가짜 `xcrun`(PATH 앞의 기록용 스크립트)으로 다섯 경우 모두 확인되고, 각 경우의 `result.json`이 같은 코드를 적는다(`fr95_exit_codes_distinguish_timeout_crash_and_assertion`).
+3. iOS 렌더러 시험: 표지 환경이 켜지면 `host-init`, `first-frame` 순으로 한 번씩 찍히고, 꺼지면 아무것도 찍히지 않는다(`fr95_ios_markers_print_only_when_asked`). Rust 쪽 `test_marker`도 같다(`fr95_test_marker_prints_only_when_asked`).
+4. CI(macOS 러너, 시뮬레이터): FR-94로 묶은 `samples/academic`이 `run --expect-mark ready --screenshot`으로 0을 내고 스크린샷이 생긴다(`fr95_sample_runs_to_its_first_frame_on_the_simulator`).
+5. CI: 시작하자마자 `panic!`하는 고정 앱 `scripts/tests/ios-crash-fixture`에서 종료 코드 3이고 출력 디렉터리에 크래시 보고서나 통합 로그가 있다(`fr95_a_crashing_app_reports_its_crash`).
+6. `ios-smoke-test.sh`가 이 명령 위에서 지금과 같은 단언(측정 일치)으로 통과한다.
+7. FR-93(#1173)의 기준 9가 이 도구로 돈다(`fr93_ios_app_goes_to_background_and_back_on_the_simulator`).
+
+#### 95.4 손으로 확인하는 것
+
+- 탭과 입력은 자동화하지 않는다(95.1.2). `--keep-running`으로 띄워 둔 앱을 사람이 만진다.
+- Ember 쪽 macos-26 러너에서 Ember 앱이 같은 명령으로 도는 것은 Ember CI가 확인하고, 그 첫 성공 실행의 링크를 이 항목에 적는다.
+
+### FR-93 앱 생명주기와 저전력 모드를 Host가 압니다 (`Agreed`, `[leader, 2026-12-04, 이슈 #1173]`)
+
+요청한 쪽: darkpyonix-ember의 iOS 클라이언트(darkpyonix-ember#1333). Ember는 플랫폼 접착 코드를 직접 쓸 수 없습니다. 지금 Host는 `LifecycleStop`을 받으면 타이머와 애니메이션을 억제하지만, 앱 코드가 그 상태를 읽을 Rust API가 없습니다. 그래서 Ember Android는 자기 접착 코드를 따로 두고 있습니다. iOS 렌더러는 `LifecycleStart`/`LifecycleStop`을 보내지 않아서, iOS 앱은 백그라운드에서도 Host 타이머가 돕니다. 저전력 모드는 와이어에도 Rust에도 Kotlin에도 없습니다.
+
+#### 93.1 생명주기
+
+- 와이어는 그대로 씁니다. `LifecycleStart`(태그 19)와 `LifecycleStop`(태그 20)의 뜻은 PR-5와 같습니다. 그리는 일이 실제로 멈추는 경계입니다.
+- iOS: `UIApplicationDidEnterBackgroundNotification`에서 `LifecycleStop`을, `UIApplicationWillEnterForegroundNotification`에서 `LifecycleStart`를 보냅니다. 장면이 여럿이면 마지막 장면이 백그라운드로 갈 때 한 번, 첫 장면이 돌아올 때 한 번입니다. 앱 단위 알림이 이미 그렇게 오기 때문입니다.
+- iOS의 비활성(`willResignActive`/`didBecomeActive`: 제어 센터, 전화, 앱 전환기)은 생명주기가 아닙니다. 그동안에도 화면은 보이고 그리기는 멈추지 않습니다. 지금처럼 `WindowFocusChanged`(FR-53)로 갑니다. 비활성을 `LifecycleStop`으로 치면 전화가 올 때마다 타이머가 멈추고 Android와 뜻이 갈립니다.
+- Android: 지금 그대로 `onStop`/`onStart`입니다(PR-5).
+- Web: `document`의 `visibilitychange`에서 `document.hidden`이 참이 되면 `LifecycleStop`을, 거짓이 되면 `LifecycleStart`를 보냅니다. 탭이 숨으면 브라우저가 `requestAnimationFrame`을 멈추므로 그리는 일이 실제로 멈추는 경계이고, 뜻이 PR-5와 같습니다. 그래서 모든 대상에서 앱이 같은 훅 하나를 읽습니다.
+- 데스크톱(macOS, Windows, Linux): 보내지 않습니다. 창의 최소화와 가려짐은 FR-53의 창 상태입니다.
+- 같은 값은 연달아 보내지 않습니다. 시작할 때 앱이 이미 백그라운드이면(iOS의 백그라운드 실행, Web의 숨은 탭에서 연 페이지) 첫 프레임 전에 `LifecycleStop`을 한 번 보냅니다. 앞에서 시작하면 아무것도 보내지 않습니다. Host의 시작값이 실행 중이기 때문입니다.
+
+#### 93.2 저전력 모드
+
+- 새 이벤트 `PowerModeChanged`, 이벤트 태그 85, 이벤트 페이로드 타입 51 `PowerMode`입니다. `ReducedMotionChanged`(FR-41.2), `ColorSchemeChanged`(FR-44)처럼 노드가 아니라 Host에게 오며, `node_id = 0`, `handler_id = 0`입니다.
+- 페이로드는 `mode: u32`이고 열거형 `PowerMode`(`Normal = 1`, `Low = 2`, `Unknown = 3`)입니다. 레코드는 20바이트(머리 16, `mode@16`)입니다. 모르는 값은 `ProtocolError`입니다.
+- 렌더러가 시작한 뒤 첫 프레임 전에 한 번, 그 뒤 값이 바뀔 때만 보냅니다. 같은 값은 연달아 오지 않습니다.
+- 읽는 곳:
+  - iOS와 macOS: `NSProcessInfo.processInfo.isLowPowerModeEnabled`, 바뀜은 `NSProcessInfoPowerStateDidChangeNotification`입니다. 이 알림은 아무 스레드에서나 오므로 메인 큐로 옮긴 뒤 보냅니다. 보내기는 PR-1대로 UI 스레드에서만 합니다. macOS 12보다 낮아 값이 없으면 `Unknown`입니다.
+  - Android: `PowerManager.isPowerSaveMode`, 바뀜은 `ACTION_POWER_SAVE_MODE_CHANGED` 브로드캐스트입니다.
+  - Windows: `GetSystemPowerStatus`의 `SystemStatusFlag`(절전 모드 켜짐)이고, 바뀜은 `GUID_POWER_SAVING_STATUS` 알림 등록으로 압니다.
+  - Linux와 Web: 읽을 OS 값이 없으므로 `Unknown`을 한 번 보냅니다.
+- 데스크톱의 전원 상태 읽기는 렌더러가 OS에 묻는 것이고 창 코드가 아니므로 포크 규칙(D19)에 걸리지 않습니다.
+- **렌더러는 이 값으로 스스로 아무것도 줄이지 않습니다.** 무엇을 늦출지(푸시 주기 등)는 Host의 앱이 정합니다. OS가 이미 하는 일(화면 주사율 제한 등)은 그대로 둡니다.
+- 스키마 해시가 바뀌고 `EventPayloadType`이 하나 늘며 프로토콜 벡터에 레코드가 하나 붙습니다. 기존 레코드의 바이트는 그대로입니다.
+
+#### 93.3 Rust API
+
+```rust
+pub enum AppLifecycle { Foreground, Background }   // 시작값은 Foreground
+pub fn use_app_lifecycle() -> AppLifecycle;        // 구독, 바뀌면 그 컴포넌트를 다시 그립니다
+pub fn app_lifecycle() -> AppLifecycle;            // 구독 없는 읽기, 워커 스레드에서도 읽힙니다
+
+pub enum PowerMode { Normal, Low, Unknown }        // 스키마의 와이어 열거형, 시작값은 Unknown
+pub fn use_power_mode() -> PowerMode;
+pub fn power_mode() -> PowerMode;
+```
+
+- `use_reduced_motion`/`reduced_motion`과 같은 짝입니다. 값은 Host의 원자 변수에 두어 PR-3의 워커 스레드(푸시 루프 등)가 UI 스레드를 거치지 않고 읽습니다.
+- 워커가 기다릴 수 있도록 바뀔 때 깨우는 구독을 둡니다(`subscribe_app_lifecycle`, `subscribe_power_mode`, 돌려받은 값을 떨어뜨리면 풀립니다). 이 구독이 Ember Android의 접착 코드를 대신합니다.
+- `use_app_lifecycle`은 기존 생명주기 억제 상태를 읽는 공개 창입니다. 억제 동작 자체는 바뀌지 않습니다.
+- 정상 상태 힙 할당은 0입니다(NFR-9). 이벤트 하나에 원자 쓰기 하나와 구독자 깨우기입니다.
+
+#### 93.4 수용 기준
+
+1. `PowerModeChanged`가 Rust와 Kotlin에서 같은 바이트로 인코딩, 디코딩되고 20바이트입니다. 모르는 `mode`는 `ProtocolError`입니다(`fr93_power_mode_event_round_trips`, `fr93_unknown_power_mode_is_a_protocol_error`).
+2. Host: `LifecycleStop`을 받으면 `app_lifecycle()`이 `Background`가 되고 `use_app_lifecycle`을 읽는 컴포넌트만 다시 그려지며, `LifecycleStart`에서 `Foreground`로 돌아옵니다. 기존 타이머 억제는 그대로입니다(`fr93_lifecycle_events_reach_the_app_api`).
+3. Host: `PowerModeChanged(Low)`가 `power_mode()`와 구독한 워커 스레드에 닿습니다(`fr93_power_mode_wakes_a_worker_subscription`). 정상 상태 할당은 0입니다(`fr93_power_mode_event_allocates_nothing`).
+4. iOS 렌더러(시뮬레이터, `./kotlin test -m ios`): 알림 센터에 백그라운드 진입과 앞 복귀 알림을 직접 게시하면 `FakeHostConnection`이 `LifecycleStop`, `LifecycleStart`를 차례로 한 번씩 받고, 같은 알림을 두 번 게시해도 한 번입니다(`fr93_ios_background_and_foreground_send_lifecycle_once`). `willResignActive`만 게시하면 생명주기 이벤트가 오지 않습니다(`fr93_ios_resign_active_is_not_a_lifecycle_stop`).
+5. iOS 렌더러: 시작할 때 `PowerModeChanged`가 첫 프레임 전에 한 번 오고, 전원 상태 알림을 게시하면 값이 바뀐 때만 다시 옵니다(`fr93_ios_power_mode_is_reported_at_start_and_on_change`).
+6. Android(에뮬레이터 계측): 같은 시험입니다(`fr93_android_power_mode_is_reported_at_start_and_on_change`). 생명주기는 PR-5의 기존 시험입니다. 에뮬레이터는 `adb shell settings put global low_power 1`로 자동화됩니다.
+7. macOS와 Windows 렌더러: 시작할 때 현재 값이 한 번 오고, 전원 상태 알림에서 값이 바뀐 때만 다시 옵니다(`fr93_macos_power_mode_is_reported_at_start_and_on_change`, `fr93_windows_power_mode_is_reported_at_start_and_on_change`). Linux 렌더러는 `Unknown`을 한 번 보냅니다(`fr93_linux_power_mode_is_unknown`).
+8. Web 렌더러: `visibilitychange`로 숨으면 `LifecycleStop`, 보이면 `LifecycleStart`가 한 번씩 오고, 같은 상태가 다시 와도 보내지 않습니다. 전원 모드는 `Unknown` 한 번입니다(`fr93_web_visibility_change_sends_lifecycle_once`).
+9. 시뮬레이터 실행(#1174): 앱을 띄우고 `xcrun simctl launch`로 다른 앱을 앞에 세웠다가 돌아오면 로그에 `Background` 뒤 `Foreground`가 찍힙니다(`fr93_ios_app_goes_to_background_and_back_on_the_simulator`).
+
+손으로 확인하는 것: 실제 iOS 기기와 macOS, Windows에서 저전력 모드(절전 모드)를 켜고 끄면 재시작 없이 `PowerModeChanged`가 옵니다. 시뮬레이터에는 저전력 모드 스위치가 없어 기준 5는 알림 게시로만 자동화됩니다. 기기 확인은 손으로 하고 이 항목에 날짜와 기기를 적습니다.
+
 ## 4. 경계 프로토콜
 
 ### FR-86 오늘 날짜와 지역 시각 (`Agreed`, 이슈 #630)
@@ -6050,6 +6199,7 @@ compose_rust_host_dispatch_event: click 1
   - Surface 파괴와 config change: Compose만 재구성됩니다. VirtualDom도 노드 테이블도 프로세스에 남으므로, 다시 만들어진 Activity는 같은 테이블을 그대로 그립니다. 경계 호출도 상태 손실도 없고, `Resync`는 이 자리에서 보내지 않습니다.
   - `Resync`는 노드 테이블을 지킬 수 없는 Renderer를 위한 것입니다. Host는 이미 보낸 트리의 사본을 들고 있지 않아서 애플리케이션을 처음부터 다시 만들어 답하며, 그래서 돌아오는 배치의 노드 id는 1부터 다시 시작하고 컴포넌트 상태는 사라집니다. 받는 쪽은 그 배치가 오기 전에 기존 트리와 에셋과 메시지를 먼저 버려야 합니다. 지킬 수 있는 테이블은 지키는 쪽이 언제나 낫습니다.
   - `onStop`/`onStart`: `LifecycleStop`과 `LifecycleStart`를 보냅니다. Host는 그 사이에 도착한 워커의 프레임 요청을 기억만 해 두었다가 시작할 때 한 번 내보내고, 그동안 타이머와 애니메이션은 억제됩니다. `Resumed`/`Paused`/`Destroyed`로 나누지 않습니다. 그리는 일이 실제로 멈추는 경계는 `onStop`이고, `Destroyed`는 프로세스가 사라지는 자리라 Host가 들을 수 없습니다.
+    - 다른 플랫폼(iOS, Web)의 생명주기와 앱이 이 상태를 읽는 API는 FR-93이 정합니다.
     - 예외는 알림입니다(FR-36, 2026-10-03, `Draft`). 멈춘 동안 Host의 알림 대기열에 알림이 들어오면 Host는 그 요청을 미루지 않고 내보내고, Renderer는 PR-3의 개정대로 멈춘 클록 밖에서 `render_frame`을 한 번 부릅니다. 알림은 사용자가 화면을 보지 않을 때 나가야 하는 것이기 때문입니다. 타이머와 애니메이션의 억제는 그대로입니다.
   - 프로세스 kill: 메모리 상태는 복원하지 않습니다. 필요하면 `SaveState`로 작은 blob을 `onSaveInstanceState`에 저장합니다.
 - 에셋: Android은 렌더러 자신의 SVG 읽개로 SVG를 읽고, 데스크톱 Skia와 같은 규칙을 따릅니다(이슈 #567). 루트의 `width`와 `height`는 SVG의 뜻 그대로 픽셀입니다. `VectorIcon`은 영향이 없습니다. 모양을 그리는 것은 디자인 시스템이기 때문입니다.
