@@ -401,6 +401,18 @@ var platformAvifDecoder: ((ByteArray) -> ImageBitmap?)? = null
 var bundledAvifDecoder: ((ByteArray) -> ImageBitmap?)? = null
 
 /**
+ * Why an AVIF is unreadable where no decoder is installed at all.
+ *
+ * Every renderer a build script produces installs one: the system's, the bundled libavif, or
+ * the browser's. What is left is the JVM development shell, which links no C and so has none,
+ * and a module's own test executable. The picture is reported unreadable with this reason
+ * rather than drawn blank, so a developer sees why it is missing.
+ */
+const val NO_AVIF_DECODER: String =
+    "no AVIF decoder is linked in: the JVM development shell has none, " +
+        "and only a native renderer build carries libavif and dav1d"
+
+/**
  * A decoder that answers after the registration has returned, the browser's. The picture
  * draws once it has answered; a picture it cannot read is reported then.
  */
