@@ -5,6 +5,7 @@ package dev.darkpyonix.composerust.ui.platform
 import dev.darkpyonix.composerust.foundation.MediaEngineEvents
 import dev.darkpyonix.composerust.foundation.MediaSourceSpec
 import dev.darkpyonix.composerust.protocol.MediaErrorCode
+import kotlin.js.Promise
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -47,6 +48,9 @@ private fun installFakeElement(refusePlay: Boolean): Unit = js(
         globalThis.__composeRustLastElement = element;
         return element; }; }""",
 )
+
+/** A promise settled after the current microtasks and one macrotask have run. */
+private fun afterMicrotasks(): Promise<JsAny?> = js("new Promise((resolve) => setTimeout(() => resolve(null), 0))")
 
 private fun removeFakeElement(): Unit = js("""{ delete globalThis.__composeRustMediaElement; }""")
 private fun fire(name: String): Unit = js("""{ globalThis.__composeRustLastElement.dispatchEvent(new Event(name)); }""")
@@ -127,5 +131,22 @@ class WebMediaTest {
         val engine = WebMediaEngine(video = false, events = Said())
         assertNull(engine.frame())
         engine.release()
+    }
+
+    @Test
+    fun fr96_web_refused_autoplay_reports_not_allowed(): Promise<JsAny?> {
+        installFakeElement(refusePlay = true)
+        val said = Said()
+        val engine = WebMediaEngine(video = true, events = said)
+        engine.open(MediaSourceSpec.Url("https://example.com/clip.mp4"))
+        engine.play()
+        // The refusal is a rejected promise, handled on a later microtask.
+        assertNull(said.failure, "nothing is reported before the promise settles")
+        return afterMicrotasks().then { _ ->
+            assertEquals(MediaErrorCode.NotAllowed, said.failure)
+            assertTrue("playing" !in said.said, "a refused play never reports playing")
+            engine.release()
+            null
+        }
     }
 }
