@@ -1,0 +1,1 @@
+../resources/compose-rust-webview-sw.js
