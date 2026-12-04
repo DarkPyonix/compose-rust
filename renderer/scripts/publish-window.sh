@@ -26,14 +26,6 @@ repo="$(cd "$script_dir/../.." && pwd)"
 fork_dir="$("$repo/scripts/fetch-fork-window.sh")"
 window="$fork_dir/extended/window"
 
-# The modules publish on the Compose line build-compose.sh names. A -dev one is a pin past the
-# fork's release, and the module files, which name the release, are made to say -dev first.
-version="$(sed -n 's/^COMPOSE_AS="\([^"]*\)"$/\1/p' "$script_dir/build-compose.sh")"
-[[ -n "$version" ]] || { echo "error: $script_dir/build-compose.sh names no COMPOSE_AS" >&2; exit 1; }
-# shellcheck source=fork-dev-version.sh
-source "$script_dir/fork-dev-version.sh"
-fork_dev_version_apply "$window" "$version"
-
 # Ensure the toolchain distribution is provisioned and its Ktor line limit is patched
 # before entering the fork window directory.
 if [[ -x "$repo/renderer/kotlin" ]]; then
@@ -205,4 +197,4 @@ if [[ "$(uname -s)" == "Linux" && "$(uname -m)" == "x86_64" && -d "$window/nativ
         ./kotlin publish mavenLocal
     done
 fi
-echo "published the window modules from $fork_dir as $version"
+echo "published the window modules from $fork_dir"
