@@ -4,7 +4,7 @@
   "description": "Runs the web renderer's Kotlin/Wasm test bundle in Google Chrome",
   "type": "module",
   "scripts": {
-    "test": "node --test teamcity.test.mjs"
+    "test": "node --test teamcity.test.mjs serve.test.mjs"
   },
   "dependencies": {
     "playwright-core": "1.61.0"

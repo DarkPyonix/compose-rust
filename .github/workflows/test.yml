@@ -394,24 +394,13 @@ jobs:
       - name: Run the web tests in Google Chrome
         # Not `kotlin test -p wasmJs`: the toolchain launches Playwright's open-source Chromium
         # and has no setting for another browser, and Chromium cannot decode H.264, which the
-        # media tests need. This opens the test bundle the build above made, with the page
-        # the toolchain generated, in the runner's Google Chrome (Playwright channel chrome).
+        # media tests need. test-in-chrome.sh opens the test bundle the build above made, with
+        # the page the toolchain generated, in the runner's Google Chrome (Playwright channel
+        # chrome), through web/browser-tests/run.mjs. test-boundary.sh runs the same locally.
         # The harness fails on a failed test, on no tests, on a page error and on a timeout,
         # and checks that the browser is Google Chrome.
         if: matrix.platform == 'wasmJs'
-        run: |
-          mapfile -t pages < <(find renderer/build -name test.html -type f)
-          if (( ${#pages[@]} != 1 )); then
-            echo "expected one web test bundle, found: ${pages[*]:-none}" >&2
-            exit 1
-          fi
-          bundle="$(dirname "${pages[0]}")"
-          [[ -f "$bundle/compose_rust_host.wasm" ]] || { echo "no Host in $bundle" >&2; exit 1; }
-          google-chrome --version
-          cd renderer/web/browser-tests
-          npm ci --no-audit --no-fund
-          npm test
-          node run.mjs "$GITHUB_WORKSPACE/$bundle"
+        run: ./renderer/web/scripts/test-in-chrome.sh
 
       - name: Test the renderer
         # The wasmJs leg runs its tests in Google Chrome in the step above.
