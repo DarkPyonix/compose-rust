@@ -78,7 +78,7 @@ internal fun HostImage(
             is Asset.Symbol -> Unit
             // Neither a face nor a fill is a picture. An `Image` that names one is a
             // mistake, and the report above is what says so.
-            is Asset.Font, is Asset.Brush -> Unit
+            is Asset.Font, is Asset.Brush, is Asset.Bytes -> Unit
             null -> Unit
         }
     }
@@ -130,7 +130,7 @@ internal fun HostIcon(
 
         // Neither a face nor a fill has a shape to draw. An `Icon` that names one is a
         // mistake, and the report above is what says so.
-        is Asset.Font, is Asset.Brush -> Box(modifier)
+        is Asset.Font, is Asset.Brush, is Asset.Bytes -> Box(modifier)
 
         null -> Box(modifier)
     }
@@ -159,7 +159,7 @@ private fun TintedIcon(picture: Asset?, tint: Color, theme: ResolvedTheme, modif
             Canvas(modifier.size(style.size)) { drawSymbol(picture, style, tint) }
         }
         // Neither a face nor a fill is a picture, and a missing id has been reported.
-        is Asset.Font, is Asset.Brush, null -> Box(sized)
+        is Asset.Font, is Asset.Brush, is Asset.Bytes, null -> Box(sized)
     }
 }
 

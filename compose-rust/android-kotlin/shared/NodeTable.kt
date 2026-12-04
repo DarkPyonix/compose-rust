@@ -229,6 +229,20 @@ class Node internal constructor(val id: Int, val widget: WidgetKind) {
     /** The last `FocusNativeView` for this node, or null before one came. */
     internal var nativeFocusRequest by mutableStateOf<NativeFocusRequest?>(null)
 
+    /**
+     * A media player's playback: the platform's player, the state it reported last, and the
+     * frame it drew last. Held by the node rather than by the composition, so that a player
+     * moved to another parent goes on playing where it was; it is let go of when the node
+     * is removed.
+     */
+    internal var media: dev.darkpyonix.composerust.foundation.MediaPlayback? = null
+
+    /** `MediaAction` commands for this player not yet carried out, oldest first. */
+    internal val mediaCommands = ArrayDeque<Mutation.MediaAction>()
+
+    /** Moves each time a command is queued, so the player's composition hears of it. */
+    internal var mediaCommandRevision by androidx.compose.runtime.mutableLongStateOf(0L)
+
     fun property(kind: PropertyKind): PropertyValue? = props[kind]
 
     fun text(kind: PropertyKind, default: String = ""): String =
@@ -298,6 +312,14 @@ data class TableError(val code: Int, val message: String) {
         const val NATIVE_VIEW_UNSUPPORTED = 23
         /** A font feature list that cannot be read. The text is drawn without features. */
         const val INVALID_FONT_FEATURES = 24
+
+        /**
+         * A media command for a node that is not a media player, a player given a URL and an
+         * asset both, or an asset a player cannot open: not registered as bytes, or larger
+         * than a player keeps. The command or the source is dropped. 25 to 27 are held by
+         * codes on other branches.
+         */
+        const val INVALID_MEDIA_COMMAND = 28
     }
 }
 
@@ -307,6 +329,9 @@ data class TableError(val code: Int, val message: String) {
  * A whole batch is applied inside one `Snapshot.withMutableSnapshot` transaction by
  * [ComposeRustHost], so no intermediate tree state is ever drawn.
  */
+/** The most bytes a media player keeps from an asset; anything longer is opened by URL. */
+internal const val MEDIA_ASSET_LIMIT_BYTES = 16 * 1024 * 1024
+
 class NodeTable {
     private val nodes = mutableStateMapOf<Int, Node>()
 
@@ -865,7 +890,27 @@ class NodeTable {
             // the view itself is put into the window where the node is drawn.
             is Mutation.AttachNativeView -> attachNativeView(mutation)
             is Mutation.FocusNativeView -> focusNativeView(mutation)
+
+            // A command to a media player. Checked here and queued on the node; the player
+            // carries it out where the node is drawn, in the order the commands came.
+            is Mutation.MediaAction -> mediaAction(mutation)
         }
+    }
+
+    private fun mediaAction(mutation: Mutation.MediaAction) {
+        val node = nodes[mutation.nodeId] ?: run {
+            fail(TableError.UNKNOWN_NODE, "MediaAction for unknown node ${mutation.nodeId}")
+            return
+        }
+        if (node.widget != WidgetKind.VideoPlayer && node.widget != WidgetKind.AudioPlayer) {
+            fail(
+                TableError.INVALID_MEDIA_COMMAND,
+                "MediaAction ${mutation.op} on ${node.widget} ${node.id}, which plays nothing",
+            )
+            return
+        }
+        node.mediaCommands.addLast(mutation)
+        node.mediaCommandRevision += 1
     }
 
     /** The `NativeView` a command names, or null after reporting that it names none. */
@@ -1399,6 +1444,35 @@ class NodeTable {
             node.props[mutation.property] = mutation.value
         }
         if (node.code != null) feedCode(node, mutation.property, mutation.value)
+        if (mutation.property == PropertyKind.MediaUrl || mutation.property == PropertyKind.MediaAsset) {
+            // One source or the other. Both is a player the Host has not decided about, and
+            // guessing one would play something nobody chose, so neither is kept.
+            if (node.props.containsKey(PropertyKind.MediaUrl) && node.props.containsKey(PropertyKind.MediaAsset)) {
+                fail(
+                    TableError.INVALID_MEDIA_COMMAND,
+                    "${node.widget} ${node.id} was given a URL and an asset both; it plays neither",
+                )
+                node.props.remove(PropertyKind.MediaUrl)
+                node.props.remove(PropertyKind.MediaAsset)
+            }
+        }
+        if (mutation.property == PropertyKind.MediaAsset) {
+            // An asset registered already is checked now; one registered later is checked
+            // when the player opens it, and fails there with Unsupported.
+            val id = (mutation.value as? PropertyValue.Integer)?.value?.toInt()
+            val asset = id?.let { assets.asset(it) }
+            val refusal = when {
+                asset == null -> null
+                asset !is Asset.Bytes -> "asset $id is not registered as bytes"
+                asset.bytes.size > MEDIA_ASSET_LIMIT_BYTES ->
+                    "asset $id is ${asset.bytes.size} bytes; a player keeps at most $MEDIA_ASSET_LIMIT_BYTES"
+                else -> null
+            }
+            if (refusal != null) {
+                fail(TableError.INVALID_MEDIA_COMMAND, "${node.widget} ${node.id}: $refusal; it plays nothing")
+                node.props.remove(PropertyKind.MediaAsset)
+            }
+        }
         if (mutation.property == PropertyKind.OnBackRequested) {
             val changed = if (mutation.value is PropertyValue.Integer) backNodes.add(node.id) else backNodes.remove(node.id)
             if (changed) backRevision++
@@ -1585,6 +1659,11 @@ class NodeTable {
         node.scroll?.let(scrolls::forget)
         if (backNodes.remove(nodeId)) backRevision++
         if (node.nativeHandle != 0L) nativeHandles.remove(node.nativeHandle)
+        // The platform's player goes with its node, and only then: a player moved to
+        // another parent keeps playing.
+        node.media?.release()
+        node.media = null
+        node.mediaCommands.clear()
         if (node.widget == WidgetKind.Window) {
             windowThemes.remove(nodeId)
             fileDialogs.windowRemoved(nodeId)
@@ -1774,6 +1853,25 @@ class NodeTable {
                 PropertyKind.NativeVisible,
                 PropertyKind.OnNativeViewFocus,
                 -> widget == WidgetKind.NativeView
+
+                // A media player's source, the state the Host wants, its controls and its
+                // listeners. A poster is a video's alone.
+                PropertyKind.MediaUrl,
+                PropertyKind.MediaAsset,
+                PropertyKind.MediaPlaying,
+                PropertyKind.MediaMuted,
+                PropertyKind.MediaVolume,
+                PropertyKind.MediaLooping,
+                PropertyKind.MediaRate,
+                PropertyKind.MediaControls,
+                PropertyKind.MediaPositionIntervalMs,
+                PropertyKind.MediaDescription,
+                PropertyKind.MediaBackground,
+                PropertyKind.OnMediaStateChanged,
+                PropertyKind.OnMediaError,
+                -> widget == WidgetKind.VideoPlayer || widget == WidgetKind.AudioPlayer
+
+                PropertyKind.VideoPoster -> widget == WidgetKind.VideoPlayer
 
                 // Pointer subscription, cursor and selectability belong to the nodes a
                 // pointer can sit over as a region: the containers, text and the HTML
@@ -2214,7 +2312,7 @@ class NodeTable {
 
                 // How a picture is laid into its box. An icon takes its design system's
                 // optical size, so only an image has a box to lay it into.
-                PropertyKind.ContentScale -> widget == WidgetKind.Image
+                PropertyKind.ContentScale -> widget == WidgetKind.Image || widget == WidgetKind.VideoPlayer
 
                 // Whether a bar across the top of a screen draws the design system's
                 // hairline separator underneath.

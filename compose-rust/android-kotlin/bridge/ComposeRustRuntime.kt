@@ -93,11 +93,14 @@ object ComposeRustRuntime {
 
     /** The UI came back on screen. Timers and animations resume. */
     fun start() {
+        dev.darkpyonix.composerust.foundation.MediaPlatform.enteredForeground()
         host?.dispatch(HostEvent.LifecycleStart(NO_NODE, NO_HANDLER))
     }
 
     /** The UI left the screen. The Host suppresses timers and animations. */
     fun stop() {
+        // Players that did not ask to play in the background pause with the UI.
+        dev.darkpyonix.composerust.foundation.MediaPlatform.enteredBackground()
         host?.dispatch(HostEvent.LifecycleStop(NO_NODE, NO_HANDLER))
     }
 
