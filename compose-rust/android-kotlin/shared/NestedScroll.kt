@@ -1,6 +1,9 @@
 package dev.darkpyonix.composerust.foundation
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.gestures.ScrollableState
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
@@ -283,6 +286,32 @@ internal class NestedScrollInputNode(
 
     /** Follows the wheel events that pass this node by Compose's rule for ending a wheel run. */
     private var wheelFollower: WheelRun? = null
+
+    /**
+     * How far the container under the wheel can still go each way in the run under way, in
+     * pixels: read from the container when the run takes its first step and then reduced by
+     * what the run takes, so the run splits a step at the edge where Compose's own run does,
+     * whatever the container's state shows while Compose moves it alongside.
+     */
+    private var runRoomBackward = 0f
+    private var runRoomForward = 0f
+    private var runRoomRead = false
+
+    private fun dispatchWheel(step: Offset): Offset {
+        val container = registry.wheelContainer ?: return step
+        if (!runRoomRead) {
+            runRoomBackward = container.roomBackward()
+            runRoomForward = container.roomForward()
+            runRoomRead = true
+        }
+        val along = if (container.vertical) step.y else step.x
+        val taken = when {
+            along > 0f -> minOf(along, runRoomBackward).also { runRoomBackward -= it; runRoomForward += it }
+            along < 0f -> maxOf(along, -runRoomForward).also { runRoomForward += it; runRoomBackward -= it }
+            else -> 0f
+        }
+        return if (container.vertical) Offset(step.x, taken) else Offset(taken, step.y)
+    }
     private var wheelRun: Job? = null
 
     override fun onPointerEvent(pointerEvent: PointerEvent, pass: PointerEventPass, bounds: IntSize) {
@@ -320,9 +349,9 @@ internal class NestedScrollInputNode(
     private fun followWheel(event: PointerEvent, bounds: IntSize) {
         val rule = wheelScrollRule ?: return
         if (!isAttached) return
-        val follower = wheelFollower ?: rule.follow(this) { step ->
-            registry.wheelContainer?.consumeWheel(step) ?: step
-        }.also { wheelFollower = it }
+        val follower = wheelFollower ?: rule.follow(this, ::dispatchWheel).also { wheelFollower = it }
+        // A wheel outside a run starts a new one, which reads the container's room afresh.
+        if (!follower.isRunning) runRoomRead = false
         follower.onWheel(event, rule.pixels(this, event, bounds))
         if (wheelRun?.isActive == true) return
         wheelRun = coroutineScope.launch {
@@ -443,15 +472,11 @@ internal class EdgeWheelNode(
         if (registry.wheelContainer === this) registry.wheelContainer = null
     }
 
-    /**
-     * What this container would consume of `step`: all of it, unless it is at the edge the
-     * step goes towards on its own axis, where it takes nothing.
-     */
-    fun consumeWheel(step: Offset): Offset {
-        val along = if (vertical) step.y else step.x
-        val blocked = (along > 0f && !state.canScrollBackward) || (along < 0f && !state.canScrollForward)
-        return if (along != 0f && blocked) Offset.Zero else step
-    }
+    /** How far this container can still scroll backward (towards its start), in pixels. */
+    fun roomBackward(): Float = scrollRoom(state, vertical, forward = false)
+
+    /** How far this container can still scroll forward (towards its end), in pixels. */
+    fun roomForward(): Float = scrollRoom(state, vertical, forward = true)
 
     override fun onPointerEvent(pointerEvent: PointerEvent, pass: PointerEventPass, bounds: IntSize) {
         // The Initial pass runs from the outside in, so the last container to see it is the
@@ -481,6 +506,59 @@ internal class EdgeWheelNode(
     }
 
     override fun onCancelPointerInput() = Unit
+}
+
+/** A scrollable that can say how far it can still go each way, in pixels. */
+internal interface ScrollRoom {
+    fun roomBackward(): Float
+    fun roomForward(): Float
+}
+
+/**
+ * How far `state` can still scroll one way, in pixels, for each scrollable the renderer uses.
+ * A ScrollState knows its value and its maximum. A lazy list or grid knows it only once its
+ * first or last item is laid out, which is when an edge is near; until then the room is more
+ * than any wheel step.
+ */
+internal fun scrollRoom(state: ScrollableState, vertical: Boolean, forward: Boolean): Float {
+    if (forward && !state.canScrollForward) return 0f
+    if (!forward && !state.canScrollBackward) return 0f
+    return when (state) {
+        is ScrollRoom -> if (forward) state.roomForward() else state.roomBackward()
+        is ScrollState -> if (forward) (state.maxValue - state.value).toFloat() else state.value.toFloat()
+        is LazyListState -> {
+            val info = state.layoutInfo
+            val items = info.visibleItemsInfo
+            if (items.isEmpty()) return Float.POSITIVE_INFINITY
+            if (forward) {
+                val last = items.last()
+                if (last.index != info.totalItemsCount - 1) return Float.POSITIVE_INFINITY
+                (last.offset + last.size - (info.viewportEndOffset - info.afterContentPadding)).coerceAtLeast(0).toFloat()
+            } else {
+                val first = items.first()
+                if (first.index != 0) return Float.POSITIVE_INFINITY
+                (-first.offset).coerceAtLeast(0).toFloat()
+            }
+        }
+        is LazyGridState -> {
+            val info = state.layoutInfo
+            val items = info.visibleItemsInfo
+            if (items.isEmpty()) return Float.POSITIVE_INFINITY
+            fun start(item: androidx.compose.foundation.lazy.grid.LazyGridItemInfo) =
+                if (vertical) item.offset.y else item.offset.x
+            fun length(item: androidx.compose.foundation.lazy.grid.LazyGridItemInfo) =
+                if (vertical) item.size.height else item.size.width
+            if (forward) {
+                if (items.none { it.index == info.totalItemsCount - 1 }) return Float.POSITIVE_INFINITY
+                val end = items.maxOf { start(it) + length(it) }
+                (end - (info.viewportEndOffset - info.afterContentPadding)).coerceAtLeast(0).toFloat()
+            } else {
+                if (items.none { it.index == 0 }) return Float.POSITIVE_INFINITY
+                (-items.minOf { start(it) }).coerceAtLeast(0).toFloat()
+            }
+        }
+        else -> Float.POSITIVE_INFINITY
+    }
 }
 
 /**

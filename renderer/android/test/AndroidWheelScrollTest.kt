@@ -1,7 +1,10 @@
 package dev.darkpyonix.composerust.android
 
 import android.view.ViewConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -23,6 +26,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import dev.darkpyonix.composerust.protocol.Modifier as ProtocolModifier
@@ -127,5 +131,51 @@ class AndroidWheelScrollTest {
         val settledAt = host.events.indexOfFirst { it is HostEvent.NestedScroll && it.phase == NestedScrollPhase.Settled }
         val lastPush = host.events.indexOfLast { it is HostEvent.NestedScroll && it.phase == NestedScrollPhase.PostScroll }
         assertTrue(settledAt > lastPush, "Settled comes after the last push, not in the middle of the step")
+    }
+
+    @Test
+    fun fr80_android_wheel_cancels_on_the_frame_that_crosses_the_edge() {
+        // Ten dp to scroll and one wheel step much longer. Compose's run splits the frame that
+        // reaches the end: the part that fits scrolls the column and the rest is PostScroll, in
+        // that one frame, and its animation ends there. The follower must end its animation on
+        // the same frame, so the stop wait starts there and Settled comes at that frame's time
+        // plus 50 ms less the animation's length, not one frame later.
+        val host = RecordingHost(wheelColumn(inside = 210f))
+        val times = mutableListOf<Long>()
+        host.answer = { times += compose.mainClock.currentTime; 0L }
+        lateinit var configuration: ViewConfiguration
+        lateinit var density: Density
+        compose.setContent {
+            configuration = ViewConfiguration.get(LocalView.current.context)
+            density = LocalDensity.current
+            ComposeRustContent(rememberComposeRustHost(host))
+        }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithTag(nodeTestTag(COLUMN)).performMouseInput {
+            moveTo(center)
+            scroll(1f)
+        }
+        repeat(100) { compose.mainClock.advanceTimeByFrame() }
+        val events = host.events
+        fun timeOf(index: Int) = times[index]
+        val crossing = events.indices.firstOrNull { index ->
+            val event = events[index]
+            event is HostEvent.NestedScroll && event.phase == NestedScrollPhase.PostScroll &&
+                event.consumedY < 0f && event.availableY < 0f
+        }
+        assertTrue(crossing != null, "one frame both scrolled the column to its end and pushed past it: $events")
+        val settled = events.indices.single { (events[it] as? HostEvent.NestedScroll)?.phase == NestedScrollPhase.Settled }
+        // The animation the step started, as the fork's rule times it.
+        val step = configuration.scaledVerticalScrollFactor
+        val threshold = with(density) { 6.dp.toPx() }
+        val speed = with(density) { 1.dp.toPx() }
+        val animation = ((step - threshold) / speed).roundToInt().coerceAtMost(100)
+        val wait = maxOf(0L, 50L - animation)
+        assertEquals(
+            timeOf(crossing!!) + wait,
+            timeOf(settled),
+            "the run stopped $wait ms after the frame that crossed the edge (the animation took $animation ms)",
+        )
     }
 }

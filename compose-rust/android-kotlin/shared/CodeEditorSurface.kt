@@ -1,5 +1,6 @@
 package dev.darkpyonix.composerust.foundation.code
 
+import dev.darkpyonix.composerust.foundation.ScrollRoom
 import dev.darkpyonix.composerust.foundation.editorEdgeWheel
 import dev.darkpyonix.composerust.foundation.editorWheelGate
 import androidx.compose.foundation.background
@@ -1295,9 +1296,13 @@ internal class EditorScroll {
      * move further. The state the gestures drive does not say, so Compose's own wheel and
      * drag handling over the editor are unchanged by it.
      */
-    val edges: ScrollableState = object : ScrollableState by scrollable {
+    val edges: ScrollableState = object : ScrollableState by scrollable, ScrollRoom {
         override val canScrollBackward: Boolean get() = offset > 0
         override val canScrollForward: Boolean get() = offset < max
+
+        override fun roomBackward(): Float = offset.toFloat()
+
+        override fun roomForward(): Float = (max - offset).toFloat()
     }
 
     fun scrollTo(value: Int) {
