@@ -25,13 +25,21 @@ fork_release_version() { # <version>
 # In a fetched fork directory, rewrites every <release> to <release>-dev in the files that name
 # it, documentation and tests aside, when <version> is a -dev one. A version that already says
 # -dev stays as it is, so running it twice changes nothing. A release version changes nothing.
+#
+# The exclusions are matched here, against each path relative to <dir>, not with grep's
+# --exclude: BSD grep (macOS) matches --exclude against the whole path it walked, so a fork
+# fetched under any directory whose name holds "test" had every file excluded, while GNU grep
+# matches the base name only.
 fork_dev_version_apply() { # <dir> <version>
-    local dir="$1" version="$2" release file
+    local dir="$1" version="$2" release file rel name
     fork_is_dev_version "$version" || return 0
     release="$(fork_release_version "$version")"
     while IFS= read -r file; do
         [[ -n "$file" ]] || continue
-        RELEASE="$release" perl -pi -e 's/\Q$ENV{RELEASE}\E(?!-dev)/$ENV{RELEASE}-dev/g' "$file"
-    done < <(grep -rlF --exclude='*.md' --exclude='*test*' --exclude-dir='tests' --exclude-dir='test' \
-        --exclude-dir='.git' -- "$release" "$dir" || true)
+        rel="${file#./}"
+        name="${rel##*/}"
+        case "$name" in *.md | *test*) continue ;; esac
+        case "/$rel" in */test/* | */tests/* | */.git/*) continue ;; esac
+        RELEASE="$release" perl -pi -e 's/\Q$ENV{RELEASE}\E(?!-dev)/$ENV{RELEASE}-dev/g' "$dir/$rel"
+    done < <(cd "$dir" && command grep -rlF -- "$release" . || true)
 }
