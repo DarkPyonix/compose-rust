@@ -50,11 +50,15 @@ if grep -q 'output filename collision' target/check-test-build.log; then
     echo "Give the library one feature set across the workspace members." >&2
     exit 1
 fi
-cargo test --workspace
+# --no-fail-fast runs every test binary, so one failing binary does not hide the result of
+# the ones after it. The status is kept so the headless run below still happens.
+status=0
+cargo test --workspace --no-fail-fast || status=$?
 # The renderer is a default feature, so the run above never builds the crate the way a
 # headless or documentation build gets it. That build has to compile, and the tests that
 # assert it does not quietly pretend to have a renderer only exist in it.
-cargo test -p compose-rust --no-default-features
+cargo test -p compose-rust --no-default-features --no-fail-fast || status=$?
+[ "$status" -eq 0 ] || exit "$status"
 # The generated JNI shims are behind cfg(target_os = "android"), so nothing above compiles
 # them. The staleness test proves the checked-in file is what the generator writes; this
 # proves the generator writes something that builds. Skipped where the target is missing,
