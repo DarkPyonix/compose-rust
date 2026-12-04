@@ -292,7 +292,7 @@ class WebMediaTest {
 }
 
 /**
- * The browser's own `<video>` decoding the fixture, no stand-in: the SPEC's formats are MP4
+ * The browser's own `<video>` decoding the fixture, no stand-in. The formats every player promises are MP4
  * with H.264 and MP3, so the browser running these must decode H.264. Chromium built without
  * its proprietary codecs cannot, and fails here with a decode or unsupported error; Google
  * Chrome, Safari and Firefox can.
