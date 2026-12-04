@@ -61,7 +61,12 @@ private val MAY_SHARE_A_GLYPH = setOf(
 )
 
 private const val PAGE = 1
-private const val WHITE = 0xFFFFFFFF.toInt()
+/**
+ * The page behind the icons. A mid grey, not white: Cupertino draws an icon in its dark `label`
+ * colour and Gnome in its dark `OnSurface`, and both are pure white, so on a white page a fully
+ * drawn icon would read as an empty glyph. No system uses this grey for an icon.
+ */
+private const val PAGE_GREY = 0xFF808080.toInt()
 private const val TINT_LIGHT = 0xFFE8590C.toInt()
 private const val TINT_DARK = 0xFF2E7DFF.toInt()
 private const val ICON_LIGHT = 0xFF1B5E20.toInt()
@@ -83,12 +88,12 @@ private fun roleBytes(role: IconRole) = byteArrayOf((tag(role) and 0xFF).toByte(
 private fun assetId(role: IconRole) = 1000 + tag(role)
 private fun iconNode(role: IconRole) = 2000 + tag(role)
 
-/** A white page holding one standalone icon per role, each registered by its role. */
+/** A grey page holding one standalone icon per role, each registered by its role. */
 private fun page(roles: List<IconRole>, theme: Theme, extra: (IconRole) -> List<Mutation> = { emptyList() }) =
     buildList {
         add(Mutation.SetTheme(theme))
         add(Mutation.Create(PAGE, WidgetKind.Row))
-        add(Mutation.SetModifier(PAGE, 0, ProtocolModifier.Background(Paint.Literal(WHITE))))
+        add(Mutation.SetModifier(PAGE, 0, ProtocolModifier.Background(Paint.Literal(PAGE_GREY))))
         roles.forEachIndexed { index, role ->
             add(Mutation.RegisterAsset(assetId(role), AssetKind.VectorIcon.ordinal + 1, roleBytes(role)))
             add(Mutation.Create(iconNode(role), WidgetKind.Icon))
@@ -115,7 +120,7 @@ class IconByRoleTest {
     }
 
     /**
-     * Seven systems, light and dark: every new role draws something on the white page, and
+     * Seven systems, light and dark: every new role draws something on the grey page, and
      * no two roles draw the same pixels unless they are one of the pairs allowed to.
      */
     @Test
