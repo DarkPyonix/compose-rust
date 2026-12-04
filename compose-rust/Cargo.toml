@@ -59,8 +59,10 @@ windows-manifest = []
 # WebView2, WebKitGTK, Android's WebView, an `<iframe>` on the web). Off by default, so an
 # application that shows no web content builds and links no web view code, and the build
 # script picks the renderer built without the web view modules. The wire numbers are the
-# same either way; only the Rust API and the renderer this crate links change.
-webview = []
+# same either way; only the Rust API and the renderer this crate links change. In a browser
+# build it also brings in `ui::web`, which registers the Host's own DOM elements for a
+# `NativeView`, and the `web-sys` bindings that takes.
+webview = ["dep:web-sys", "dep:js-sys", "dep:wasm-bindgen"]
 
 # Nothing from Dioxus, on purpose. This crate is the boundary, the protocol and the records,
 # and its dependency graph has no Dioxus crate in it. The Dioxus authoring layer lives in
@@ -75,6 +77,16 @@ compose-rust-macros = { path = "macros", version = "0.0.12" }
 # per-call cost.
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
+
+# The DOM bindings `ui::web` registers elements with. Only a browser build with the
+# `webview` feature links them.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { version = "0.3", optional = true }
+wasm-bindgen = { version = "0.2", optional = true }
+web-sys = { version = "0.3", optional = true, features = ["Document", "Element", "HtmlElement", "Window"] }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "0.3"
 
 [lints]
 workspace = true
