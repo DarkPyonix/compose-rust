@@ -4,7 +4,7 @@
 # Usage: publish-window.sh
 #
 # The window code is the Compose fork's, at the commit build-compose.sh pins. The renderer
-# depends on it as org.thisisthepy.compose.window:<module>:1.13.0-rc01-ext.1, so the modules are built
+# depends on it as org.thisisthepy.compose.window:<module>:<COMPOSE_AS>, so the modules are built
 # from that commit and published under ~/.m2 before the renderer is, the same way the patched
 # Compose is. common is published on every machine. The GraalVM window modules and the scene
 # they name are published wherever the fork's desktop Compose is in the local repository, which
@@ -12,6 +12,12 @@
 # coordinates that module asks for. native/macos is published on a Mac and native/linux on
 # Linux, because each is built from that system's headers, and windows-shared on Windows, the
 # host the Windows renderer is built on.
+#
+# The webview hosts (a renderer built with web content links one) are published beside the
+# window of the same system: graalvm-webview with the GraalVM modules, apple-webview with
+# native/macos, linux-webview with native/linux, windows-webview with windows-shared. A pinned
+# fork commit older than the webview hosts has none of their folders, and each is skipped with
+# a message saying so; a renderer without web content does not ask for them.
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -20,6 +26,14 @@ repo="$(cd "$script_dir/../.." && pwd)"
 fork_dir="$("$repo/scripts/fetch-fork-window.sh")"
 window="$fork_dir/extended/window"
 
+# The modules publish on the Compose line build-compose.sh names. A -dev one is a pin past the
+# fork's release, and the module files, which name the release, are made to say -dev first.
+version="$(sed -n 's/^COMPOSE_AS="\([^"]*\)"$/\1/p' "$script_dir/build-compose.sh")"
+[[ -n "$version" ]] || { echo "error: $script_dir/build-compose.sh names no COMPOSE_AS" >&2; exit 1; }
+# shellcheck source=fork-dev-version.sh
+source "$script_dir/fork-dev-version.sh"
+fork_dev_version_apply "$window" "$version"
+
 # Ensure the toolchain distribution is provisioned and its Ktor line limit is patched
 # before entering the fork window directory.
 if [[ -x "$repo/renderer/kotlin" ]]; then
@@ -27,12 +41,21 @@ if [[ -x "$repo/renderer/kotlin" ]]; then
 fi
 
 modules=(common)
+# Adds the webview module at extended/window/$1 when the pinned commit has it.
+add_webview_module() {
+    if [[ -d "$window/$1" ]]; then
+        modules+=("$1")
+    else
+        echo "publish-window: the pinned fork commit has no extended/window/$1; skipping it (a renderer with web content cannot resolve it until the pin includes it)" >&2
+    fi
+}
 # The GraalVM window modules name scene (compile-only, for the window surfaces runComposeWindow
 # uses), and scene compiles against the fork's Compose for the desktop, which only a build that
 # published it has (build-compose.sh, or the compose-fork-desktop artifact in CI). A
 # Kotlin/Native build needs none of the three, and would fail resolving scene's Compose.
 if [[ -d "$HOME/.m2/repository/org/thisisthepy/compose/ui/ui-desktop" ]]; then
     modules+=(scene graalvm/graalvm-macos graalvm/graalvm-linux graalvm/graalvm-windows)
+    add_webview_module graalvm/graalvm-webview
 fi
 # native/macos compiles against the fork's Compose for macosArm64, which only a build that ran
 # build-compose.sh --target macosArm64 has; a desktop-only build has no use for it.
@@ -43,10 +66,14 @@ case "$(uname -s)" in
             # has only the macosArm64 Compose and not the desktop one.
             [[ " ${modules[*]} " == *" scene "* ]] || modules+=(scene)
             modules+=(native/macos)
+            add_webview_module apple-webview
         fi ;;
     # The Windows window's Kotlin/Native layer, for mingwX64. Its C is compiled by MSVC from
     # the same fetched checkout (windows-shared/c) by the build that links it.
-    MINGW*|MSYS*|CYGWIN*) modules+=(windows-shared) ;;
+    # windows-webview's C (win32_webview.cpp) is compiled the same way, against the WebView2 SDK.
+    MINGW*|MSYS*|CYGWIN*)
+        modules+=(windows-shared)
+        add_webview_module windows-webview ;;
 esac
 
 # The fork's project lists every module, and a machine that cannot build one of them lists
@@ -106,6 +133,13 @@ if [[ " ${modules[*]} " == *" scene "* ]]; then
     sed -i.orig "s/^  platforms: \\[.*\\]\$/  platforms: [ $scene_platforms_list ]/" "$window/scene/module.yaml"
     rm -f "$window/scene/module.yaml.orig"
 fi
+# apple-webview also lists iOS, and common is published here for the JVM and macosArm64 only, so it
+# is built for macosArm64 alone, as the macOS renderer links it. The iOS renderer's copy is not
+# published by this script.
+if [[ " ${modules[*]} " == *" apple-webview "* ]]; then
+    sed -i.orig 's/^  platforms: \[.*\]$/  platforms: [ macosArm64 ]/' "$window/apple-webview/module.yaml"
+    rm -f "$window/apple-webview/module.yaml.orig"
+fi
 # The PATH kotlin.bat runs with on Windows: System32 first, and none of Git's own directories
 # but Git\cmd (git itself). Started from Git Bash, kotlin.bat would otherwise unpack its toolchain
 # with Git's GNU tar, which takes C:\... for a remote host, and the toolchain's launcher (busybox)
@@ -142,8 +176,19 @@ if [[ "$(uname -s)" == "Linux" && "$(uname -m)" == "x86_64" && -d "$window/nativ
       -d "$HOME/.m2/repository/org/thisisthepy/compose/ui/ui-linuxx64" ]]; then
     linux_module="$window/native/linux/module.yaml"
     cp "$linux_module" "$linux_module.all"
-    trap 'mv "$linux_module.all" "$linux_module"; mv "$window/project.yaml.all" "$window/project.yaml"' EXIT
-    printf 'modules:\n  - common\n  - native/linux\n' > "$window/project.yaml"
+    # linux-webview is published the same way, as linux-webview-linuxx64 and
+    # linux-webview-linuxarm64, when the pinned commit has it.
+    webview_module="$window/linux-webview/module.yaml"
+    linux_modules='  - common\n  - native/linux\n'
+    if [[ -f "$webview_module" ]]; then
+        cp "$webview_module" "$webview_module.all"
+        linux_modules="$linux_modules"'  - linux-webview\n'
+        trap 'mv "$linux_module.all" "$linux_module"; mv "$webview_module.all" "$webview_module"; mv "$window/project.yaml.all" "$window/project.yaml"' EXIT
+    else
+        echo "publish-window: the pinned fork commit has no extended/window/linux-webview; skipping it (a renderer with web content cannot resolve it until the pin includes it)" >&2
+        trap 'mv "$linux_module.all" "$linux_module"; mv "$window/project.yaml.all" "$window/project.yaml"' EXIT
+    fi
+    printf "modules:\n$linux_modules" > "$window/project.yaml"
     for architecture in linuxX64 linuxArm64; do
         other=linuxArm64
         [[ "$architecture" == "linuxArm64" ]] && other=linuxX64
@@ -154,7 +199,10 @@ if [[ "$(uname -s)" == "Linux" && "$(uname -m)" == "x86_64" && -d "$window/nativ
             skipping && NF == 0 { skipping = 0 }
             !skipping { print }
         ' "$linux_module.all" > "$linux_module"
+        if [[ -f "$webview_module.all" ]]; then
+            sed "s/^  platforms: \\[.*\\]\$/  platforms: [ $architecture ]/" "$webview_module.all" > "$webview_module"
+        fi
         ./kotlin publish mavenLocal
     done
 fi
-echo "published the window modules from $fork_dir"
+echo "published the window modules from $fork_dir as $version"

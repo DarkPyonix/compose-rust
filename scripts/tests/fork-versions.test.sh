@@ -18,8 +18,11 @@ material3_as="$(sed -n 's/^MATERIAL3_AS="\([^"]*\)"$/\1/p' "$script")"
 skiko_as="$(sed -n 's/^SKIKO_AWT_AS="\([^"]*\)"$/\1/p' "$script")"
 [ -n "$compose_as" ] && [ -n "$material3_as" ] && [ -n "$skiko_as" ] ||
     { fail "build-compose.sh names no COMPOSE_AS, MATERIAL3_AS or SKIKO_AWT_AS"; exit 1; }
-[[ "$compose_as" =~ -ext\.[0-9]+$ ]] || fail "COMPOSE_AS $compose_as is not a fork version (<upstream>-ext.<N>)"
-[[ "$material3_as" =~ -ext\.[0-9]+$ ]] || fail "MATERIAL3_AS $material3_as is not a fork version (<upstream>-ext.<N>)"
+# -ext.<N>-dev is a pin past the fork's release N, published under its own version so it never
+# replaces the release in a shared local repository.
+[[ "$compose_as" =~ -ext\.[0-9]+(-dev)?$ ]] || fail "COMPOSE_AS $compose_as is not a fork version (<upstream>-ext.<N>, or -ext.<N>-dev)"
+[[ "$material3_as" =~ -ext\.[0-9]+(-dev)?$ ]] || fail "MATERIAL3_AS $material3_as is not a fork version (<upstream>-ext.<N>, or -ext.<N>-dev)"
+[[ "$skiko_as" =~ -ext\.[0-9]+(-dev)?$ ]] || fail "SKIKO_AWT_AS $skiko_as is not a fork version (<upstream>-ext.<N>, or -ext.<N>-dev)"
 grep -q 'EXTENDED_AS\|DXC_COMPOSE_EXTENDED_AS\|fork-dependencies.sh" repair' "$script" &&
     fail "build-compose.sh still overrides the fork's version or rewrites what it published"
 

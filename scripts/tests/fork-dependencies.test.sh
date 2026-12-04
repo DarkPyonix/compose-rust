@@ -35,6 +35,10 @@ compose_script="$repo/renderer/scripts/build-compose.sh"
 fork_as="$(sed -n 's/^COMPOSE_AS="\([^"]*\)"$/\1/p' "$compose_script")"
 material3_as="$(sed -n 's/^MATERIAL3_AS="\([^"]*\)"$/\1/p' "$compose_script")"
 [[ -n "$fork_as" && -n "$material3_as" ]] || { fail "build-compose.sh names no COMPOSE_AS or MATERIAL3_AS"; exit 1; }
+# What the pinned commit's gradle.properties says: a -dev version is a build of that release,
+# which the fork's build turns into -dev when it is given -Pextended.publication.dev=true.
+fork_release="${fork_as%-dev}"
+material3_release="${material3_as%-dev}"
 
 tree="$work/tree"
 mkdir -p "$tree/renderer/scripts" "$tree/bin"
@@ -51,16 +55,33 @@ chmod +x "$tree/bin/git"
 # The fake fork checkout: the version lines build-compose.sh reads, a check that passes, and a
 # publish-local.sh that writes each module's root and its target's publication, naming its
 # siblings at the fork version and an atomic group of constraints, as the fork's build does.
+# Like the fork's, it takes Gradle arguments after `--` and publishes -dev when one of them is
+# -Pextended.publication.dev=true.
 compose="$work/compose-build"
 mkdir -p "$compose/.git" "$compose/extended/compose"
 printf 'jetbrains.publication.version.COMPOSE=%s\njetbrains.publication.version.COMPOSE_MATERIAL3=%s\n' \
-    "$fork_as" "$material3_as" > "$compose/gradle.properties"
+    "$fork_release" "$material3_release" > "$compose/gradle.properties"
 printf 'import sys\nsys.exit(0)\n' > "$compose/extended/compose/check-local.py"
 cat > "$compose/extended/compose/publish-local.sh" <<'PUBLISH'
 #!/usr/bin/env bash
 set -euo pipefail
 compose_version="$(sed -n 's/^jetbrains.publication.version.COMPOSE=//p' "$(dirname "$0")/../../gradle.properties")"
 material3_version="$(sed -n 's/^jetbrains.publication.version.COMPOSE_MATERIAL3=//p' "$(dirname "$0")/../../gradle.properties")"
+targets=()
+while [[ $# -gt 0 ]]; do
+    if [[ "$1" == -- ]]; then
+        shift
+        for argument in "$@"; do
+            if [[ "$argument" == -Pextended.publication.dev=true ]]; then
+                compose_version="$compose_version-dev"
+                material3_version="$material3_version-dev"
+            fi
+        done
+        break
+    fi
+    targets+=("$1")
+    shift
+done
 modules="${FAKE_MODULES:-runtime ui-util ui-text ui foundation material3}"
 m2="$HOME/.m2/repository"
 group_of() {
@@ -111,7 +132,7 @@ publish() { # <module> <artifact> <suffix>
         printf '  </dependencies>\n</project>\n'
     } > "$directory/$artifact-$version.pom"
 }
-for target in "$@"; do
+for target in "${targets[@]}"; do
     case "$target" in
         macosArm64) suffix=macosarm64 ;;
         desktop) suffix=desktop ;;
@@ -160,13 +181,13 @@ fi
 # A pin that publishes another version is refused before anything is built.
 moved="$work/compose-moved"
 cp -R "$compose" "$moved"
-printf 'jetbrains.publication.version.COMPOSE=1.11.1-ext.9\njetbrains.publication.version.COMPOSE_MATERIAL3=%s\n' "$material3_as" > "$moved/gradle.properties"
+printf 'jetbrains.publication.version.COMPOSE=1.11.1-ext.9\njetbrains.publication.version.COMPOSE_MATERIAL3=%s\n' "$material3_release" > "$moved/gradle.properties"
 mkdir -p "$work/home-moved"
 if HOME="$work/home-moved" PATH="$tree/bin:$PATH" JAVA_HOME="$work/jdk" DXC_COMPOSE_BUILD="$moved" \
         bash "$tree/renderer/scripts/build-compose.sh" --target macosArm64 > "$work/out" 2>&1; then
     fail "build-compose.sh built a pin that publishes 1.11.1-ext.9 while the renderer asks for $fork_as"
 else
-    grep -q "does not publish jetbrains.publication.version.COMPOSE=$fork_as" "$work/out" ||
+    grep -q "does not publish jetbrains.publication.version.COMPOSE=$fork_release" "$work/out" ||
         fail "build-compose.sh refused the moved pin without saying which version: $(tail -1 "$work/out")"
     [[ ! -d "$work/home-moved/.m2" ]] || fail "build-compose.sh published something before refusing the moved pin"
 fi
