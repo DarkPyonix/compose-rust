@@ -406,7 +406,7 @@ class MediaPlayerTest {
     }
 
     @Test
-    fun fr96_media_keys_and_now_playing_on_windows() = runComposeUiTest {
+    fun fr96_media_keys_and_now_playing_windows() = runComposeUiTest {
         val calls = FakeTransportCalls()
         val controls = MediaTransportControls(calls)
         MediaPlatform.system = controls

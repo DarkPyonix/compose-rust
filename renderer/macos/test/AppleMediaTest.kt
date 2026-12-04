@@ -6,7 +6,12 @@ import dev.darkpyonix.composerust.foundation.MediaEngine
 import dev.darkpyonix.composerust.foundation.MediaSourceSpec
 import dev.darkpyonix.composerust.protocol.MediaErrorCode
 import dev.darkpyonix.composerust.foundation.MediaPlatform
+import dev.darkpyonix.composerust.foundation.MediaSystemCommands
 import dev.darkpyonix.composerust.ui.platform.AppleMediaEngine
+import dev.darkpyonix.composerust.ui.platform.AppleMediaSystem
+import platform.MediaPlayer.MPMediaItemPropertyPlaybackDuration
+import platform.MediaPlayer.MPMediaItemPropertyTitle
+import platform.MediaPlayer.MPNowPlayingInfoCenter
 import dev.darkpyonix.composerust.ui.platform.installAppleMedia
 import platform.AppKit.NSApplicationDidHideNotification
 import platform.Foundation.NSNotificationCenter
@@ -174,5 +179,30 @@ class AppleMediaTest {
             MediaPlatform.engines = null
             MediaPlatform.system = null
         }
+    }
+
+    /**
+     * What the menu bar's Now Playing shows: the title and the length, from the owner's
+     * update, withdrawn with the owner. The media keys' presses come from the system and
+     * cannot be sent from a test; that a pause reaches the owner and is reported as Paused is
+     * the shared `fr96_media_keys_and_now_playing`, and the keys are checked by hand.
+     */
+    @Test
+    fun fr96_media_keys_and_now_playing_macos() {
+        val system = AppleMediaSystem(ios = false)
+        val commands = object : MediaSystemCommands {
+            override fun play() {}
+            override fun pause() {}
+            override fun toggle() {}
+            override fun seek(positionMs: Long) {}
+            override fun skipBy(deltaMs: Long) {}
+        }
+        system.claim(commands, "Episode 12", video = false)
+        system.update("Episode 12", playing = true, positionMs = 500, durationMs = 2000, rate = 1f)
+        val info = assertNotNull(MPNowPlayingInfoCenter.defaultCenter().nowPlayingInfo)
+        assertEquals("Episode 12", info[MPMediaItemPropertyTitle])
+        assertEquals(2.0, (info[MPMediaItemPropertyPlaybackDuration] as platform.Foundation.NSNumber).doubleValue)
+        system.release(commands)
+        assertEquals(null, MPNowPlayingInfoCenter.defaultCenter().nowPlayingInfo)
     }
 }
