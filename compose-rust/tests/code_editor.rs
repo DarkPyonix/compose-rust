@@ -2078,3 +2078,40 @@ fn fr38_insert_spaces_keeps_its_tag_and_round_trips() {
         ]
     );
 }
+
+/// An editor's font features travel on property 192 as the records `Text` takes, eight bytes
+/// each. An empty list is no records, so an editor that sets none has nothing to send.
+#[test]
+fn fr83_code_editor_font_feature_settings_round_trip() {
+    use compose_rust::FontFeature;
+    use compose_rust::font_features::font_feature_bytes;
+    assert_eq!(PropertyKind::FontFeatureSettings as u16, 192);
+    assert!(font_feature_bytes(&[]).is_empty());
+
+    let features = [FontFeature::NO_LIGATURES, FontFeature::new(b"calt", 0)];
+    let bytes = font_feature_bytes(&features);
+    assert_eq!(bytes, b"liga\0\0\0\0calt\0\0\0\0".to_vec());
+
+    let mut encoder = BatchEncoder::default();
+    encoder
+        .encode(&Mutation::Create {
+            node_id: 2,
+            widget: WidgetKind::CodeEditor,
+        })
+        .unwrap();
+    encoder
+        .encode(&Mutation::SetProp {
+            node_id: 2,
+            property: PropertyKind::FontFeatureSettings,
+            value: PropertyValue::Bytes(&bytes),
+        })
+        .unwrap();
+    let batch = encoder.finish().unwrap().to_vec();
+    assert_eq!(
+        records(&batch),
+        vec![
+            Record::Create(2, WidgetKind::CodeEditor),
+            Record::Prop(2, PropertyKind::FontFeatureSettings, Value::Bytes(bytes)),
+        ]
+    );
+}
