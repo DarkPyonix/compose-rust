@@ -62,6 +62,10 @@ jobs:
           name: compose-fork-desktop
           path: ~/.m2/repository/org
 
+      - name: Install what the AVIF decoder is built with
+        shell: bash
+        run: bash .github/scripts/install-avif-tools.sh
+
       - name: Build the renderer shared library
         # With the fork's skiko built without JAWT and linked in, so the image carries no AWT.
         run: ./renderer/desktop/scripts/build-native.sh
@@ -321,6 +325,10 @@ jobs:
       - name: Run the Linux metadata contract test
         run: bash scripts/tests/renderer/linux-metadata.test.sh
 
+      - name: Install what the AVIF decoder is built with
+        shell: bash
+        run: bash .github/scripts/install-avif-tools.sh
+
       - name: Build the Linux renderer under Xvfb
         run: xvfb-run -a ./renderer/desktop/scripts/build-native-linux.sh
 
@@ -440,6 +448,10 @@ jobs:
         with:
           name: compose-fork-desktop
           path: ~/.m2/repository/org
+
+      - name: Install what the AVIF decoder is built with
+        shell: bash
+        run: bash .github/scripts/install-avif-tools.sh
 
       - name: Build the Linux renderer under Xvfb
         run: xvfb-run -a ./renderer/desktop/scripts/build-native-linux.sh

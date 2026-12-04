@@ -40,7 +40,9 @@ jobs:
             (Join-Path "renderer/desktop/c" "renderer_entry.c"),
             (Join-Path $env:WINDOW_C "win32_window.c"),
             (Join-Path $env:WINDOW_C "win32_notifications.c"),
-            (Join-Path $env:WINDOW_C "win32_file_dialog.c")
+            (Join-Path $env:WINDOW_C "win32_file_dialog.c"),
+            (Join-Path "renderer/desktop/c" "dxc_avif_graal.c"),
+            (Join-Path "renderer/windows/native" "dxc_wic_avif.c")
           )
           New-Item -ItemType Directory -Force -Path obj | Out-Null
           $failed = @()
