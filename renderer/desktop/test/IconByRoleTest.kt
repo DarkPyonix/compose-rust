@@ -9,6 +9,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.Density
 import dev.darkpyonix.composerust.design.iconGeometry
 import dev.darkpyonix.composerust.protocol.AssetKind
@@ -66,6 +67,13 @@ private const val TINT_DARK = 0xFF2E7DFF.toInt()
 private const val ICON_LIGHT = 0xFF1B5E20.toInt()
 private const val ICON_DARK = 0xFFB2FF59.toInt()
 
+/**
+ * A window wide enough for every role in one row. The default 1024 pixels holds 42 icons of
+ * 24 dp, and a row gives the icons past its edge no width, so they could not be captured.
+ */
+private const val ROW_WIDTH = 2048
+private const val ROW_HEIGHT = 256
+
 private fun tag(role: IconRole) = role.ordinal + 1
 
 /** What the Host registers for a role: its tag as two little-endian bytes. */
@@ -111,7 +119,7 @@ class IconByRoleTest {
      * no two roles draw the same pixels unless they are one of the pairs allowed to.
      */
     @Test
-    fun fr16_7_every_new_role_has_artwork_in_every_system_and_scheme() = runComposeUiTest {
+    fun fr16_7_every_new_role_has_artwork_in_every_system_and_scheme() = runDesktopComposeUiTest(ROW_WIDTH, ROW_HEIGHT) {
         // The new roles, and the old ones a new role could be mistaken for.
         val roles = NEW_ROLES + listOf(
             IconRole.More, IconRole.Favorite, IconRole.Star, IconRole.Lock, IconRole.Bell,

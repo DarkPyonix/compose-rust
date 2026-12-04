@@ -851,7 +851,10 @@ fn settings_row(entry: &'static str, glyph: Option<&'static [u8]>, separated: bo
                     alignment = Alignment::Center,
                     {
                         if let Some(glyph) = glyph {
-                            Icon!(asset_id = asset(AssetKind::VectorIcon, glyph), color = palette::INK);
+                            Icon!(
+                                asset_id = asset(AssetKind::VectorIcon, glyph),
+                                color = palette::INK
+                            );
                         }
                     }
                 );

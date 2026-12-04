@@ -156,7 +156,10 @@ fn icon_button(picture: &'static [u8], tint: Paint, on_click: Rc<dyn Fn()>) {
         alignment = Alignment::Center,
         on_click = Some(move || press()),
         {
-            Icon!(asset_id = asset(AssetKind::VectorIcon, picture), color = tint);
+            Icon!(
+                asset_id = asset(AssetKind::VectorIcon, picture),
+                color = tint
+            );
         }
     );
 }
