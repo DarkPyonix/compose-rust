@@ -23,6 +23,8 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     // with no ICU data file beside it. A failure stops here, before a window, so the build
     // sees it.
     if (runTextSelfCheckIfAsked() == false) return RendererApi.RUN_FAILED
+    // The media players: Media Foundation's media engine.
+    installWindowsMedia()
     // Toasts, before the Host starts: its first batch may already post one. A press on the
     // body of one brings this application's window forward, which the C side does itself
     // because it is the side that knows the window.
