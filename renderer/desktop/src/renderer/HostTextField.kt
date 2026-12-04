@@ -13,6 +13,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -396,79 +397,90 @@ internal fun HostTextField(
 
     val readOnly = node.flag(PropertyKind.ReadOnly, default = false)
 
-    BasicTextField(
-        value = value,
-        onValueChange = applyValueChange,
-        modifier = (if (readOnly) inputModifier.semantics { isEditable = false } else inputModifier)
-            // A field of many lines is a text area to a reader.
-            .then(if (multiline) Modifier.semantics { this[MultiLineText] = true } else Modifier)
-            // Said here as well as by the masking itself, so a reader hears a password
-            // field whatever the text field infers.
-            .then(if (obscured) Modifier.semantics { password() } else Modifier),
-        enabled = enabled,
-        readOnly = readOnly,
-        singleLine = !multiline,
-        textStyle = textStyle,
-        // Masking replaces the rich-text transformation, so a masked field shows no spans.
-        visualTransformation = if (obscured) masked else fieldText,
-        keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
-        cursorBrush = SolidColor(caretColor),
-        decorationBox = { inner ->
-            Box(
-                Modifier
-                    // The whole of the room it was given, not the width of what is typed
-                    // in it. A field that wraps its own text leaves the rest of the space
-                    // it was laid out in belonging to nothing: the composer was a bar you
-                    // could only put the caret in by hitting the words.
-                    .fillMaxWidth()
-                    .let { if (fillsHeight) it.fillMaxHeight() else it }
-                    .let {
-                        if (setsOwnHeight || bare) it else it.defaultMinSize(minHeight = frame.minHeight)
-                    }
-                    // A bare field clips only to a corner the node named itself. Its scrolled
-                    // text needs no clip of its own: the text field already draws only inside
-                    // its bounds, scrolled or not.
-                    .let { if (bare && !ownShape) it else it.clip(frameShape) }
-                    .let {
-                        if (ownFill || bare) {
-                            it
-                        } else {
-                            it.background(if (focused) frame.containerFocused else frame.container)
+    // The text field's semantics node takes its password flag from the transformation it is
+    // created with and never updates it: it compares each new flag against a stored one that
+    // is never written. A field that stopped masking would go on telling assistive technology
+    // it is a password field. So turning masking on or off builds the field afresh. The value
+    // and the caret are held above, in `value`, and stay; focus is given back if it had it.
+    val focusedWhenBuilt = focused
+    LaunchedEffect(obscured) {
+        if (focusedWhenBuilt) focusRequester.requestFocus()
+    }
+    key(obscured) {
+        BasicTextField(
+            value = value,
+            onValueChange = applyValueChange,
+            modifier = (if (readOnly) inputModifier.semantics { isEditable = false } else inputModifier)
+                // A field of many lines is a text area to a reader.
+                .then(if (multiline) Modifier.semantics { this[MultiLineText] = true } else Modifier)
+                // Said here as well as by the masking itself, so a reader hears a password
+                // field whatever the text field infers.
+                .then(if (obscured) Modifier.semantics { password() } else Modifier),
+            enabled = enabled,
+            readOnly = readOnly,
+            singleLine = !multiline,
+            textStyle = textStyle,
+            // Masking replaces the rich-text transformation, so a masked field shows no spans.
+            visualTransformation = if (obscured) masked else fieldText,
+            keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+            cursorBrush = SolidColor(caretColor),
+            decorationBox = { inner ->
+                Box(
+                    Modifier
+                        // The whole of the room it was given, not the width of what is typed
+                        // in it. A field that wraps its own text leaves the rest of the space
+                        // it was laid out in belonging to nothing: the composer was a bar you
+                        // could only put the caret in by hitting the words.
+                        .fillMaxWidth()
+                        .let { if (fillsHeight) it.fillMaxHeight() else it }
+                        .let {
+                            if (setsOwnHeight || bare) it else it.defaultMinSize(minHeight = frame.minHeight)
                         }
-                    }
-                    .let { if (ownLine || bare) it else it.fieldBorder(frame.copy(shape = frameShape), focused) }
-                    .let { if (ownLine || ownFill || bare) it else it.fieldUnderline(frame.underline, focused) }
-                    .padding(
-                        if (bare) {
-                            node.contentPadding(theme, 0.dp, 0.dp)
-                        } else {
-                            node.contentPadding(theme, frame.horizontalPadding, frame.verticalPadding)
-                        },
-                    ),
-                // Single-line fields centre their text vertically in whatever height they are
-                // given (including bare fields inside a taller search pill or composer); multiline
-                // fields start at the top.
-                contentAlignment = if (multiline) Alignment.TopStart else Alignment.CenterStart,
-            ) {
-                if (value.text.isEmpty() && placeholder.isNotEmpty()) {
-                    val placeholderColor = node.paintProp(PropertyKind.PlaceholderColor)?.let { theme.color(it) }
-                        ?: theme.color(ColorRole.OnSurfaceVariant).copy(alpha = PLACEHOLDER_ALPHA)
-                    // A single-line field has one line to show a placeholder on, so a longer
-                    // one ends in an ellipsis there rather than wrapping onto lines the field
-                    // clips away. A multiline field has room for it to wrap.
-                    ThemedText(
-                        brokenPlaceholder,
-                        style = textStyle.copy(
-                            color = placeholderColor,
+                        // A bare field clips only to a corner the node named itself. Its scrolled
+                        // text needs no clip of its own: the text field already draws only inside
+                        // its bounds, scrolled or not.
+                        .let { if (bare && !ownShape) it else it.clip(frameShape) }
+                        .let {
+                            if (ownFill || bare) {
+                                it
+                            } else {
+                                it.background(if (focused) frame.containerFocused else frame.container)
+                            }
+                        }
+                        .let { if (ownLine || bare) it else it.fieldBorder(frame.copy(shape = frameShape), focused) }
+                        .let { if (ownLine || ownFill || bare) it else it.fieldUnderline(frame.underline, focused) }
+                        .padding(
+                            if (bare) {
+                                node.contentPadding(theme, 0.dp, 0.dp)
+                            } else {
+                                node.contentPadding(theme, frame.horizontalPadding, frame.verticalPadding)
+                            },
                         ),
-                        maxLines = if (multiline) Int.MAX_VALUE else 1,
-                        overflow = if (multiline) TextOverflow.Clip else TextOverflow.Ellipsis,
-                    )
+                    // Single-line fields centre their text vertically in whatever height they are
+                    // given (including bare fields inside a taller search pill or composer); multiline
+                    // fields start at the top.
+                    contentAlignment = if (multiline) Alignment.TopStart else Alignment.CenterStart,
+                ) {
+                    if (value.text.isEmpty() && placeholder.isNotEmpty()) {
+                        val placeholderColor = node.paintProp(PropertyKind.PlaceholderColor)?.let { theme.color(it) }
+                            ?: theme.color(ColorRole.OnSurfaceVariant).copy(alpha = PLACEHOLDER_ALPHA)
+                        // A single-line field has one line to show a placeholder on, so a longer
+                        // one ends in an ellipsis there rather than wrapping onto lines the field
+                        // clips away. A multiline field has room for it to wrap.
+                        ThemedText(
+                            brokenPlaceholder,
+                            style = textStyle.copy(
+                                color = placeholderColor,
+                            ),
+                            maxLines = if (multiline) Int.MAX_VALUE else 1,
+                            overflow = if (multiline) TextOverflow.Clip else TextOverflow.Ellipsis,
+                        )
+                    }
+                    inner()
                 }
-                inner()
-            }
-        },
-    )
+            },
+        )
+    }
 }
 
 /**
