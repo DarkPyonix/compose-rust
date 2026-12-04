@@ -3697,6 +3697,23 @@ object Protocol {
         WheelDeltaMode.Page -> 2
     }
 
+    private fun mediaStateTag(value: MediaState): Int = when (value) {
+        MediaState.Loading -> 1
+        MediaState.Ready -> 2
+        MediaState.Playing -> 3
+        MediaState.Paused -> 4
+        MediaState.Ended -> 5
+        MediaState.Error -> 6
+    }
+
+    private fun mediaErrorCodeTag(value: MediaErrorCode): Int = when (value) {
+        MediaErrorCode.Network -> 1
+        MediaErrorCode.Decode -> 2
+        MediaErrorCode.Unsupported -> 3
+        MediaErrorCode.Unavailable -> 4
+        MediaErrorCode.NotAllowed -> 5
+    }
+
     private fun paletteRole(tag: Int): ColorRole? = when (tag) {
         1 -> ColorRole.Primary
         2 -> ColorRole.OnPrimary

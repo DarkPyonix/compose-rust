@@ -2694,6 +2694,16 @@ object Protocol {
             "WheelDeltaMode",
             crate::schema::WHEEL_DELTA_MODE_SCHEMA,
         ),
+        (
+            "mediaStateTag",
+            "MediaState",
+            crate::schema::MEDIA_STATE_SCHEMA,
+        ),
+        (
+            "mediaErrorCodeTag",
+            "MediaErrorCode",
+            crate::schema::MEDIA_ERROR_CODE_SCHEMA,
+        ),
     ] {
         writeln!(
             output,
