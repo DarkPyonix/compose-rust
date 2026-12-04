@@ -2066,9 +2066,18 @@ object Protocol {
                 )
                 .unwrap();
             }
-            // A web request's parts ride inside the record, written with the record below.
+            // A web request whose four parts are too long for its record has them follow
+            // the record in the same buffer, in order. Parts that fit ride inside, written
+            // below.
+            EventPayloadType::WebResourceRequest => {
+                writeln!(
+                    output,
+                    "                is HostEvent.{} -> webRequestParts(event).takeIf {{ parts -> !webRecordFits(40, parts.sumOf {{ it.size }}) }}?.let {{ parts -> parts.reduce {{ all, part -> all + part }} }}",
+                    event.name
+                )
+                .unwrap();
+            }
             EventPayloadType::None
-            | EventPayloadType::WebResourceRequest
             | EventPayloadType::TextFormat
             | EventPayloadType::ScrollChanged
             | EventPayloadType::NativeViewParent
@@ -2157,7 +2166,7 @@ object Protocol {
             EventPayloadType::WebResourceRequest => {
                 writeln!(
                     output,
-                    "                is HostEvent.{} -> webRecordLength(36, event.method.toByteArray(StandardCharsets.UTF_8).size + event.url.toByteArray(StandardCharsets.UTF_8).size + event.headers.toByteArray(StandardCharsets.UTF_8).size + event.body.size)",
+                    "                is HostEvent.{} -> if (text != null) 40 else webRecordLength(40, webRequestParts(event).sumOf {{ it.size }})",
                     event.name
                 )
                 .unwrap();
@@ -2480,15 +2489,21 @@ object Protocol {
             }
             EventPayloadType::WebResourceRequest => {
                 writeln!(output, "                is HostEvent.{} -> {{", event.name).unwrap();
-                output.push_str(
-                    "                    val parts = listOf(event.method.toByteArray(StandardCharsets.UTF_8), event.url.toByteArray(StandardCharsets.UTF_8), event.headers.toByteArray(StandardCharsets.UTF_8), event.body)\n",
-                );
+                output.push_str("                    val parts = webRequestParts(event)\n");
                 output.push_str("                    out.putInt(event.requestId)\n");
                 output.push_str("                    for (part in parts) out.putInt(part.size)\n");
-                output.push_str("                    for (part in parts) out.put(part)\n");
                 output.push_str(
-                    "                    repeat(recordLength - 36 - parts.sumOf { it.size }) { out.put(0.toByte()) }\n",
+                    "                    out.putShort((if (text != null) WebViewWire.CONTENT_ASSET else 0).toShort())\n",
                 );
+                output.push_str("                    out.putShort(0)\n");
+                output
+                    .push_str("                    // Parts too long for the record follow it.\n");
+                output.push_str("                    if (text == null) {\n");
+                output.push_str("                        for (part in parts) out.put(part)\n");
+                output.push_str(
+                    "                        repeat(recordLength - 40 - parts.sumOf { it.size }) { out.put(0.toByte()) }\n",
+                );
+                output.push_str("                    }\n");
                 output.push_str("                }\n");
             }
             EventPayloadType::Pointer | EventPayloadType::CodePointer => {
@@ -2805,7 +2820,19 @@ object Protocol {
      * inside it, padded to four. A record's length is two bytes, so a longer one cannot be
      * sent.
      */
-    private fun webTextFits(textLength: Int): Boolean = 32 + textLength <= 65532
+    private fun webTextFits(textLength: Int): Boolean = webRecordFits(32, textLength)
+
+    private fun webRecordFits(head: Int, parts: Int): Boolean = head + parts <= 65532
+
+    /** A scheme request's method, URL, headers and body, in their order on the wire. */
+    private fun webRequestParts(event: HostEvent.WebResourceRequested): List<ByteArray> =
+        listOf(
+            event.method.toByteArray(StandardCharsets.UTF_8),
+            event.url.toByteArray(StandardCharsets.UTF_8),
+            event.headers.toByteArray(StandardCharsets.UTF_8),
+            event.body,
+        )
+
 
     private fun webRecordLength(head: Int, parts: Int): Int {
         val length = (head + parts + 3) and 3.inv()
@@ -6102,12 +6129,12 @@ pub fn generate_vector_description() -> String {
       {{ "type": "WebLoadFinished", "offset": 2238, "length": 52, "nodeId": 28, "handlerId": 403, "requestId": 0, "flags": 1, "text": "data:text/html,<p>1</p>" }},
       {{ "type": "WebTitleChanged", "offset": 2290, "length": 36, "nodeId": 28, "handlerId": 404, "requestId": 0, "flags": 0, "text": "제목" }},
       {{ "type": "WebMessage", "offset": 2326, "length": 40, "nodeId": 28, "handlerId": 405, "requestId": 0, "flags": 0, "text": "{{\"한\":1}}" }},
-      {{ "type": "WebResourceRequested", "offset": 2366, "length": 84, "nodeId": 28, "handlerId": 406, "requestId": 9, "method": "POST", "url": "app://local/index.html", "headers": "accept\u0000text/html\u0000", "body": "00ff7f" }},
-      {{ "type": "WebResourceCancelled", "offset": 2450, "length": 28, "nodeId": 28, "handlerId": 407, "requestId": 10, "flags": 0, "text": "" }},
-      {{ "type": "WebScriptResult", "offset": 2478, "length": 32, "nodeId": 28, "handlerId": 408, "requestId": 7, "flags": 0, "text": "2" }},
-      {{ "type": "WebFocusLeaving", "offset": 2510, "length": 28, "nodeId": 28, "handlerId": 409, "requestId": 0, "flags": 1, "text": "" }},
-      {{ "type": "WebProcessGone", "offset": 2538, "length": 36, "nodeId": 28, "handlerId": 410, "requestId": 0, "flags": 0, "text": "crashed" }},
-      {{ "type": "NativeViewParent", "offset": 2574, "length": 32, "nodeId": 0, "handlerId": 0, "handle": 1, "kind": 6, "scale": 1.5 }}
+      {{ "type": "WebResourceRequested", "offset": 2366, "length": 88, "nodeId": 28, "handlerId": 406, "requestId": 9, "method": "POST", "url": "app://local/index.html", "headers": "accept\u0000text/html\u0000", "body": "00ff7f" }},
+      {{ "type": "WebResourceCancelled", "offset": 2454, "length": 28, "nodeId": 28, "handlerId": 407, "requestId": 10, "flags": 0, "text": "" }},
+      {{ "type": "WebScriptResult", "offset": 2482, "length": 32, "nodeId": 28, "handlerId": 408, "requestId": 7, "flags": 0, "text": "2" }},
+      {{ "type": "WebFocusLeaving", "offset": 2514, "length": 28, "nodeId": 28, "handlerId": 409, "requestId": 0, "flags": 1, "text": "" }},
+      {{ "type": "WebProcessGone", "offset": 2542, "length": 36, "nodeId": 28, "handlerId": 410, "requestId": 0, "flags": 0, "text": "crashed" }},
+      {{ "type": "NativeViewParent", "offset": 2578, "length": 32, "nodeId": 0, "handlerId": 0, "handle": 1, "kind": 6, "scale": 1.5 }}
     ]
   }}
 }}

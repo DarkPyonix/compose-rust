@@ -18,9 +18,9 @@ use compose_rust::schema::{
 
 const MUTATIONS: &[u8] = include_bytes!("vectors/mutations.bin");
 const EVENTS: &[u8] = include_bytes!("vectors/events.bin");
-/// The web view's eleven events and the `Dom` parent report are the last 564 bytes of
+/// The web view's eleven events and the `Dom` parent report are the last 568 bytes of
 /// the event vector.
-const WEB_EVENTS_LEN: usize = 564;
+const WEB_EVENTS_LEN: usize = 568;
 
 /// Where the records of a one record batch end, which is where its only record ends.
 fn records_end(batch: &[u8]) -> usize {
@@ -356,6 +356,81 @@ fn fr92_page_text_record_layout_and_asset_flag() {
     padded_record[2..4].copy_from_slice(&36u16.to_le_bytes());
     padded_record.extend_from_slice(&[0; 4]);
     padded_record.extend_from_slice(long.as_bytes());
+    assert!(decode_event(&padded_record).is_err());
+}
+
+#[test]
+fn fr92_scheme_request_record_layout_and_asset_flag() {
+    let event = HostEvent::new(
+        3,
+        4,
+        EventPayload::WebResourceRequest {
+            request_id: 9,
+            method: "POST",
+            url: "app://a/",
+            headers: "k\0v\0",
+            body: &[1, 2, 3],
+        },
+    );
+    let mut bytes = Vec::new();
+    encode_event(&event, &mut bytes).unwrap();
+    // 40 bytes of head and 4 + 8 + 4 + 3 of parts, padded to 60.
+    assert_eq!(bytes.len(), 60);
+    assert_eq!(&bytes[2..4], &60u16.to_le_bytes(), "record length");
+    assert_eq!(&bytes[16..20], &9u32.to_le_bytes(), "request");
+    assert_eq!(&bytes[20..24], &4u32.to_le_bytes(), "method length");
+    assert_eq!(&bytes[24..28], &8u32.to_le_bytes(), "url length");
+    assert_eq!(&bytes[28..32], &4u32.to_le_bytes(), "headers length");
+    assert_eq!(&bytes[32..36], &3u32.to_le_bytes(), "body length");
+    assert_eq!(&bytes[36..38], &0u16.to_le_bytes(), "asset flags");
+    assert_eq!(&bytes[38..40], &0u16.to_le_bytes(), "reserved");
+    assert_eq!(&bytes[40..59], b"POSTapp://a/k\0v\0\x01\x02\x03");
+    assert_eq!(decode_event(&bytes).unwrap(), event);
+
+    let mut reserved = bytes.clone();
+    reserved[38] = 1;
+    assert!(decode_event(&reserved).is_err());
+    let mut unknown = bytes.clone();
+    unknown[36] = 2;
+    assert!(decode_event(&unknown).is_err());
+    // Nothing may follow parts that ride in their record.
+    let mut trailing = bytes.clone();
+    trailing.extend_from_slice(b"xxxx");
+    assert!(decode_event(&trailing).is_err());
+
+    // Parts longer than a record follow a 40 byte record in the same buffer, in order,
+    // with bit 0 of the asset flags set.
+    let body = vec![0xa5_u8; MAX_RECORD_LEN];
+    let event = HostEvent::new(
+        3,
+        4,
+        EventPayload::WebResourceRequest {
+            request_id: 9,
+            method: "POST",
+            url: "app://a/",
+            headers: "k\0v\0",
+            body: &body,
+        },
+    );
+    let mut after = Vec::new();
+    encode_event(&event, &mut after).unwrap();
+    assert_eq!(after.len(), 40 + 16 + body.len());
+    assert_eq!(&after[2..4], &40u16.to_le_bytes(), "record length");
+    assert_eq!(&after[32..36], &(body.len() as u32).to_le_bytes());
+    assert_eq!(&after[36..38], &1u16.to_le_bytes(), "asset flags");
+    assert_eq!(&after[40..56], b"POSTapp://a/k\0v\0");
+    assert_eq!(&after[56..], &body[..]);
+    assert_eq!(decode_event(&after).unwrap(), event);
+    // The buffer ends where the parts do: short or long is a protocol error.
+    assert!(decode_event(&after[..after.len() - 1]).is_err());
+    let mut longer = after.clone();
+    longer.push(0);
+    assert!(decode_event(&longer).is_err());
+    // The record itself is 40 bytes when bit 0 is set.
+    let mut padded_record = after[..40].to_vec();
+    padded_record[2..4].copy_from_slice(&44u16.to_le_bytes());
+    padded_record.extend_from_slice(&[0; 4]);
+    padded_record.extend_from_slice(&after[40..]);
     assert!(decode_event(&padded_record).is_err());
 }
 
@@ -799,6 +874,61 @@ mod runtime {
         host.dispatch(decode_event(&wire).expect("the long message decodes"))
             .unwrap();
         assert_eq!(HEARD.lock().unwrap().as_deref(), Some(json.as_str()));
+    }
+
+    #[test]
+    fn fr92_a_large_scheme_request_body_reaches_the_host() {
+        static TAKEN: Mutex<Vec<WebResourceRequest>> = Mutex::new(Vec::new());
+        let (mut host, tree, _) = start(|| {
+            WebView!(
+                "app://local/",
+                config = WebViewConfig {
+                    schemes: vec!["app".into()],
+                    ..WebViewConfig::default()
+                },
+                on_resource_requested = Some(|request: WebResourceRequest| {
+                    TAKEN.lock().unwrap().push(request);
+                })
+            );
+        });
+        let (node, handler) = tree.handled("WebView", PropertyKind::OnWebResourceRequested)[0];
+        let body: Vec<u8> = (0..200_000_u32).map(|index| (index % 251) as u8).collect();
+        let mut wire = Vec::new();
+        encode_event(
+            &HostEvent::new(
+                node,
+                handler,
+                EventPayload::WebResourceRequest {
+                    request_id: 5,
+                    method: "POST",
+                    url: "app://local/upload",
+                    headers: "Content-Type\0application/octet-stream\0",
+                    body: &body,
+                },
+            ),
+            &mut wire,
+        )
+        .unwrap();
+        assert_eq!(
+            &wire[2..4],
+            &40u16.to_le_bytes(),
+            "the parts follow the record"
+        );
+        host.dispatch(decode_event(&wire).expect("the large request decodes"))
+            .unwrap();
+        let request = TAKEN.lock().unwrap().pop().expect("the handler heard it");
+        assert_eq!(request.request_id, 5);
+        assert_eq!(request.method, "POST");
+        assert_eq!(request.url, "app://local/upload");
+        assert_eq!(
+            request.headers,
+            [(
+                "Content-Type".to_owned(),
+                "application/octet-stream".to_owned()
+            )]
+        );
+        assert_eq!(request.body.len(), 200_000);
+        assert!(request.body == body, "the body arrives whole");
     }
 
     #[test]

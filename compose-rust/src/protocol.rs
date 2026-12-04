@@ -771,15 +771,17 @@ const EVENT_BACK_REQUESTED: u16 = 70;
 const BACK_REQUESTED_LEN: usize = 20;
 // 74 to 84 are a `WebView`'s reports. All but 80 carry one text inside the record after
 // the request number, a flags word and the text's length; 80 carries a request's method,
-// URL, headers and body the same way.
+// URL, headers and body the same way. Content too long for a record follows it in the
+// same event buffer instead.
 const EVENT_WEB_FIRST: u16 = 74;
 const EVENT_WEB_RESOURCE_REQUESTED: u16 = 80;
 const EVENT_WEB_LAST: u16 = 84;
 /// A `WebText` event before its text: the event head, the request, the flags word, the
 /// asset flags and reserved halves, and the text's length.
 const WEB_TEXT_HEAD: usize = 32;
-/// A `WebResourceRequest` event before its four parts.
-const WEB_RESOURCE_REQUEST_HEAD: usize = 36;
+/// A `WebResourceRequest` event before its four parts: the event head, the request, the
+/// four lengths, the asset flags and the reserved half.
+const WEB_RESOURCE_REQUEST_HEAD: usize = 40;
 const CODE_POINTER_LEN: usize = POINTER_RECORD_LEN + 8;
 /// The line and the column of a pointer that is over no character.
 const NO_CODE_POSITION: u32 = u32::MAX;
@@ -2196,7 +2198,19 @@ pub fn encode_event(event: &HostEvent<'_>, output: &mut Vec<u8>) -> Result<(), P
     } = event.payload
     {
         let parts = [method.as_bytes(), url.as_bytes(), headers.as_bytes(), body];
-        let record_len = inline_record_len(WEB_RESOURCE_REQUEST_HEAD, &parts)?;
+        // Parts that fit ride in the record. Longer ones follow the 40 byte record in the
+        // same event buffer, in the same order, and bit 0 of the asset flags says so.
+        let (record_len, asset_flags) = match inline_record_len(WEB_RESOURCE_REQUEST_HEAD, &parts) {
+            Ok(len) => (len, 0),
+            Err(_) => (
+                WEB_RESOURCE_REQUEST_HEAD,
+                crate::schema::web_flags::CONTENT_ASSET,
+            ),
+        };
+        let mut lengths = [0_u32; 4];
+        for (length, part) in lengths.iter_mut().zip(parts) {
+            *length = u32::try_from(part.len()).map_err(|_| ProtocolError::LengthOverflow)?;
+        }
         put_event_header(
             output,
             EVENT_WEB_RESOURCE_REQUESTED,
@@ -2204,10 +2218,18 @@ pub fn encode_event(event: &HostEvent<'_>, output: &mut Vec<u8>) -> Result<(), P
             event,
         );
         output.extend_from_slice(&request_id.to_le_bytes());
-        for part in parts {
-            output.extend_from_slice(&(part.len() as u32).to_le_bytes());
+        for length in lengths {
+            output.extend_from_slice(&length.to_le_bytes());
         }
-        put_inline_parts(output, &parts);
+        output.extend_from_slice(&asset_flags.to_le_bytes());
+        output.extend_from_slice(&0_u16.to_le_bytes());
+        if asset_flags == 0 {
+            put_inline_parts(output, &parts);
+        } else {
+            for part in parts {
+                output.extend_from_slice(part);
+            }
+        }
         return Ok(());
     }
     if let crate::schema::EventPayload::BackRequested { source } = event.payload {
@@ -4945,7 +4967,8 @@ fn decode_web_text(
     })
 }
 
-/// One `WebResourceRequest` event: the request, four lengths and the four parts.
+/// One `WebResourceRequest` event: the request, four lengths, the asset flags and the
+/// four parts.
 fn decode_web_resource_request(
     bytes: &[u8],
     record_len: usize,
@@ -4959,8 +4982,44 @@ fn decode_web_resource_request(
         read_u32(bytes, 28)?,
         read_u32(bytes, 32)?,
     ];
-    let [method, url, headers, body] =
-        inline_parts(bytes, WEB_RESOURCE_REQUEST_HEAD, lengths, record_len)?;
+    let asset_flags = read_u16(bytes, 36)?;
+    if read_u16(bytes, 38)? != 0 {
+        return Err(ProtocolError::InvalidRecordLength);
+    }
+    if asset_flags & !crate::schema::web_flags::CONTENT_ASSET != 0 {
+        return Err(ProtocolError::InvalidValueKind(asset_flags));
+    }
+    let [method, url, headers, body] = if asset_flags & crate::schema::web_flags::CONTENT_ASSET != 0
+    {
+        // Parts longer than a record follow the 40 byte record in the same buffer, in
+        // order, and the buffer ends where they do.
+        if record_len != WEB_RESOURCE_REQUEST_HEAD {
+            return Err(ProtocolError::InvalidRecordLength);
+        }
+        let mut parts: [&[u8]; 4] = [&[]; 4];
+        let mut start = WEB_RESOURCE_REQUEST_HEAD;
+        for (part, length) in parts.iter_mut().zip(lengths) {
+            let length = usize::try_from(length).map_err(|_| ProtocolError::LengthOverflow)?;
+            let end = start
+                .checked_add(length)
+                .ok_or(ProtocolError::LengthOverflow)?;
+            if end > bytes.len() {
+                return Err(ProtocolError::InvalidRecordLength);
+            }
+            *part = &bytes[start..end];
+            start = end;
+        }
+        if start != bytes.len() {
+            return Err(ProtocolError::InvalidRecordLength);
+        }
+        parts
+    } else {
+        // The parts are in the record, and nothing follows it.
+        if bytes.len() != record_len {
+            return Err(ProtocolError::InvalidRecordLength);
+        }
+        inline_parts(bytes, WEB_RESOURCE_REQUEST_HEAD, lengths, record_len)?
+    };
     let headers = inline_str(headers)?;
     check_web_headers(headers)?;
     Ok(crate::schema::EventPayload::WebResourceRequest {

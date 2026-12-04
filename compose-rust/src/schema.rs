@@ -260,7 +260,10 @@ pub enum EventPayloadType {
     WebText,
     /// A request a web page made of one of the application's schemes: the request number,
     /// then the lengths of the method, the URL, the headers (`name\0value\0` pairs) and the
-    /// body, then the four inside the record in that order, padded to four bytes.
+    /// body, an asset flags half word and a reserved one, then the four inside the record
+    /// in that order, padded to four bytes. When the four are too long for one record, bit
+    /// 0 of the asset flags is set, the record ends after its 40 byte head, and the four
+    /// follow it in the same event buffer.
     WebResourceRequest,
 }
 
@@ -5218,7 +5221,9 @@ pub mod web_flags {
     /// `WebAnswerResource`'s own flags half word: the body is an asset id.
     pub const ANSWER_ASSET: u16 = 1;
     /// The flags half of `WebPostMessage` and `WebEvaluateJavascript`, and a `WebText`
-    /// event's asset flags half: an asset id stands where the text would be.
+    /// event's asset flags half: an asset id stands where the text would be. In a
+    /// `WebText` or `WebResourceRequest` event it says the content follows the record in
+    /// the same event buffer.
     pub const CONTENT_ASSET: u16 = 1;
 }
 
