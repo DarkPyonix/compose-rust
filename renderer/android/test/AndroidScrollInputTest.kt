@@ -24,6 +24,7 @@ import dev.darkpyonix.composerust.runtime.HostConnection
 import dev.darkpyonix.composerust.runtime.rememberComposeRustHost
 import dev.darkpyonix.composerust.ui.node.nodeTestTag
 import org.junit.Rule
+import org.junit.rules.RuleChain
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -115,8 +116,10 @@ private fun scrollingColumn(): List<Mutation> = listOf(
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class AndroidScrollInputTest {
-    @get:Rule
     val compose = createComposeRule()
+
+    @get:Rule
+    val rules: RuleChain = RuleChain.outerRule(ComposeActivityRegistered()).around(compose)
 
     @Test
     fun fr80_android_touch_pull_reaches_post_scroll() {

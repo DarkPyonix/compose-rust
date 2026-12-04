@@ -21,6 +21,7 @@ import dev.darkpyonix.composerust.runtime.ComposeRustContent
 import dev.darkpyonix.composerust.runtime.rememberComposeRustHost
 import dev.darkpyonix.composerust.ui.node.nodeTestTag
 import org.junit.Rule
+import org.junit.rules.RuleChain
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -51,8 +52,10 @@ private fun wheelColumn(inside: Float = 800f): List<Mutation> = listOf(
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class AndroidWheelScrollTest {
-    @get:Rule
     val compose = createComposeRule()
+
+    @get:Rule
+    val rules: RuleChain = RuleChain.outerRule(ComposeActivityRegistered()).around(compose)
 
     private fun show(host: RecordingHost): ViewConfiguration {
         lateinit var configuration: ViewConfiguration

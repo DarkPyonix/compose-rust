@@ -43,6 +43,10 @@ test-dependencies:
 
 settings:
   compose: enabled
+  # Robolectric reads every class it loads with its own ASM, which reads class files up to
+  # Java 23. The toolchain's JDK would otherwise compile the tests to its own newer level.
+  jvm:
+    release: 17
   android:
     namespace: dev.darkpyonix.composerust
     # The oldest Android this renderer compiles for. An application's own build decides
