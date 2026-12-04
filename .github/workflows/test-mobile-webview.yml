@@ -1,6 +1,9 @@
 # The `WebView` widget on Android (an emulator) and iOS (the simulator), through the renderer's
 # own mobile hosts and the toolkit's webview modules, which renderer/scripts/publish-window-mobile.sh
-# publishes from the pinned fork commit. Run by hand, or called by the development CI.
+# publishes from the pinned fork commit. The Android job also runs the app lifecycle and
+# Battery Saver cases in the same probe app: the Host hears the app go to the background and
+# come back, and Battery Saver go on and off, in order. Run by hand, or called by the
+# development CI.
 name: Mobile webview test
 
 on:
@@ -16,7 +19,7 @@ env:
 
 jobs:
   android:
-    name: Run the webview cases (Android, emulator)
+    name: Run the webview and lifecycle cases (Android, emulator)
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -35,7 +38,7 @@ jobs:
         working-directory: renderer/android/webview/probe
         run: ../../../kotlin build
 
-      - name: Run the probe on an emulator
+      - name: Run the webview, lifecycle and Battery Saver cases on an emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34

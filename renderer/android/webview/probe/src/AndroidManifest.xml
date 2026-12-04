@@ -9,5 +9,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- run-probe.sh's lifecycle and Battery Saver check. singleTask, so starting it again
+             brings the same Activity back and its verdict intent arrives in onNewIntent. -->
+        <activity
+            android:name="dev.darkpyonix.composerust.ui.platform.LifecycleProbeActivity"
+            android:exported="true"
+            android:launchMode="singleTask" />
     </application>
 </manifest>

@@ -1,7 +1,9 @@
 # The device test of the Android renderer's webview: an app that drives `WebView` nodes through
 # the renderer's own Android hosts and the toolkit's android.webkit.WebView on an emulator, and
 # writes "webview probe: ..." lines to logcat (tag DxcWebViewProbe), ending in "ok" or
-# "N failed". run-probe.sh installs it, runs each mode and reads the verdicts.
+# "N failed". It also holds LifecycleProbeActivity, which checks that the Host hears the app
+# lifecycle and Battery Saver in order. run-probe.sh installs it, runs each mode and reads the
+# verdicts.
 #
 # A project of its own (this folder has its own project.yaml; run renderer/kotlin from here), not a module of renderer/project.yaml: it needs
 # the toolkit's android-webview, which only a renderer with web content links. Its sources are
