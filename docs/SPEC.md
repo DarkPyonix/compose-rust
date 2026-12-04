@@ -1270,6 +1270,71 @@ iOS 메모의 뒤로·실행 취소·공유·더 보기·완료, Gemini의 새 �
 
 **SVG 에셋 아이콘**(이슈 #303). `Icon::asset(AssetId)`(속성 `IconAsset`, 속성 태그 205): FR-16의 SVG 에셋을 아이콘 자리에 그리고, 아이콘의 색(역할 또는 `color`)으로 칠합니다. 채움과 선의 색을 그 색으로 바꾸고 알파는 유지합니다. 아이콘 크기 규칙은 `IconRole` 아이콘과 같습니다. 수용 기준: 검은 선의 SVG를 `ColorRole::Primary` 아이콘으로 그리면 선 픽셀이 Primary 색이고, 밝음과 어두움에서 각각 그 색입니다(fr16_icon_asset_takes_the_icon_tint).
 
+#### 16.7 역할로 그리는 단독 아이콘과 일반 아이콘 역할 (`Agreed`) [leader, 2026-12-04, 이슈 #1166]
+
+와이어에는 길이 이미 있다. `VectorIcon` 에셋(16.2)의 바이트는 `IconRole` 태그(`u16`)이고 Renderer가 그것을 역할의 그림으로 읽는다. 막힌 곳은 작성 API다. 역할로 아이콘을 등록하는 함수는 경계 객체에만 있고 사용자 코드는 경계를 부르지 않는다(PR-3). 그래서 앱은 흔한 아이콘에도 SVG를 싣는다. 새 위젯, 새 속성, 새 명령은 없다. 늘어나는 것은 어휘와 작성 API뿐이다.
+
+1. **작성 API.** `Icon { role: IconRole }`(빌더 `Icon::role(IconRole)`)는 역할 하나를 아이콘 자리에 그린다. 크기와 색(`color`가 없으면 디자인 시스템의 아이콘 색)은 `Button`의 `icon`과 같은 규칙이다. 안에서는 크레이트가 가진 역할별 `'static` 두 바이트 표로 `VectorIcon` 에셋을 등록하고(16.4 3의 중복 제거로 같은 역할은 같은 id) `Icon` 노드에 그 id를 싣는다. 스틸 프레임 할당은 0이다(NFR-9). `asset_id`와 `role`을 함께 주면 debug 빌드의 단언이다.
+2. **접근성.** 단독 `Icon`은 기본으로 장식이고 접근성 트리에 나오지 않는다. Compose `Icon(contentDescription = null)`과 같다. 앱이 `content_description`(FR-68)을 주면 그 이름을 가진 그림이 된다. 버튼과 달리 역할 이름을 자동으로 붙이지 않는다. 그림만 있는 아이콘이 낭독기에 단어를 하나씩 읽히면 시끄럽기 때문이다. 버튼의 아이콘은 지금처럼 역할 이름을 단다.
+3. **어휘 추가(추가 전용).** 기존 태그 1–40은 그대로 두고 아래 표를 끝에 붙인다.
+4. **뜻이지 그림이 아니다(16.2).** `Call`과 `Phone`, `Edit`와 `Compose`, `VolumeMute`와 `VolumeOff`, `Person`과 `AccountCircle`은 같은 그림이 될 수 있어도 뜻이 다르므로 둘 다 둔다. 이 네 쌍만 한 디자인 시스템에서 같은 글리프여도 된다(허용 쌍).
+5. **`More`의 방향.** `More`=8은 지금처럼 가로 점 셋이다. `MoreVertical`은 세로 점 셋이다. 기존 태그의 그림은 바뀌지 않는다.
+6. **꺼진 상태는 빈 모양이다.** `FavoriteOff`와 `StarOff`는 외곽선만 있는 하트와 별이다. 빗금은 "할 수 없음"으로 읽히기 때문이다. 평점과 즐겨찾기 토글의 꺼진 상태가 이것이다.
+7. **그림은 Renderer가 갖는다.** 포크 `designsystem/Roles.kt`의 `IconRole`과 어휘를 맞추는 일은 이 항목에 들지 않는다. 디자인 시스템이 아이콘 기하를 소유하게 옮기는 일은 별도 이슈다.
+
+| 태그 | 역할 | 뜻 | SF Symbol(iOS 탭 막대) |
+|---|---|---|---|
+| 41 | `AttachFile` | 파일을 붙인다 | `paperclip` |
+| 42 | `CalendarToday` | 날짜, 오늘 | `calendar` |
+| 43 | `Call` | 전화를 건다 | `phone.arrow.up.right` |
+| 44 | `Camera` | 사진을 찍는다 | `camera` |
+| 45 | `Download` | 내려받는다 | `arrow.down.to.line` |
+| 46 | `Edit` | 있는 것을 고친다 | `pencil` |
+| 47 | `Event` | 일정 하나 | `calendar.badge.clock` |
+| 48 | `Error` | 오류 | `exclamationmark.octagon` |
+| 49 | `FastForward` | 앞으로 감는다 | `forward` |
+| 50 | `FavoriteOff` | 즐겨찾기가 아니다(빈 하트) | `heart` |
+| 51 | `Folder` | 폴더 | `folder` |
+| 52 | `Help` | 도움말 | `questionmark.circle` |
+| 53 | `Info` | 정보 | `info.circle` |
+| 54 | `LocationOn` | 위치 | `mappin.and.ellipse` |
+| 55 | `LockOpen` | 잠기지 않음, 잠금을 푼다 | `lock.open` |
+| 56 | `Mail` | 메일 | `envelope` |
+| 57 | `NotificationsOff` | 알림 끔 | `bell.slash` |
+| 58 | `Pause` | 멈춤(재생 중) | `pause` |
+| 59 | `Payment` | 결제 | `creditcard` |
+| 60 | `Phone` | 전화 번호, 전화기 | `phone` |
+| 61 | `Print` | 인쇄 | `printer` |
+| 62 | `Rewind` | 뒤로 감는다 | `backward` |
+| 63 | `SkipNext` | 다음 항목 | `forward.end` |
+| 64 | `SkipPrevious` | 이전 항목 | `backward.end` |
+| 65 | `StarHalf` | 반 별(평점) | `star.leadinghalf.filled` |
+| 66 | `StarOff` | 별이 아니다(빈 별) | `star` |
+| 67 | `Stop` | 정지 | `stop` |
+| 68 | `Upload` | 올린다 | `arrow.up.to.line` |
+| 69 | `Visibility` | 보인다, 보이게 한다 | `eye` |
+| 70 | `VisibilityOff` | 숨긴다 | `eye.slash` |
+| 71 | `VolumeDown` | 소리를 줄인다 | `speaker.wave.1` |
+| 72 | `VolumeMute` | 음소거 | `speaker` |
+| 73 | `VolumeOff` | 소리 꺼짐 | `speaker.slash` |
+| 74 | `VolumeUp` | 소리를 키운다 | `speaker.wave.3` |
+| 75 | `Warning` | 경고 | `exclamationmark.triangle` |
+| 76 | `MoreVertical` | 더 보기(세로) | `ellipsis`(iOS에는 세로 점 심볼이 없다) |
+| 77 | `AccountCircle` | 이 계정(원 안의 사람) | `person.crop.circle` |
+
+`IconRole`의 값이 늘었으므로 스키마 해시가 바뀐다. 그 밖의 태그는 그대로다.
+
+수용 기준:
+1. `IconRole` 41–77이 각자의 고정 태그로 인코딩, 디코딩되고 기존 1–40과 모르는 태그의 동작이 변하지 않는다(fr16_7_new_icon_roles_have_stable_tags).
+2. `Icon { role }`의 첫 배치에 `VectorIcon` 등록이 한 건이고, 같은 역할을 여러 번 그려도 한 건이며, 두 번째 프레임에는 등록이 없고 스틸 프레임 할당이 0이다(fr16_7_icon_by_role_registers_once).
+3. 일곱 디자인 시스템 모두, 밝음과 어두움에서, 41–77의 각 역할이 빈 글리프가 아닌 그림으로 그려지고, 둘씩 비교해 픽셀이 같은 역할 쌍이 4의 허용 쌍 밖에 없다(fr16_7_every_new_role_has_artwork_in_every_system_and_scheme).
+4. `Icon { role, color }`의 그림 픽셀이 그 색이고, `color`가 없으면 디자인 시스템의 아이콘 색이다(fr16_7_icon_by_role_takes_the_tint).
+5. 단독 `Icon`은 `content_description`이 없으면 접근성 트리에 나오지 않고, 있으면 그 이름의 그림으로 나온다(fr16_7_standalone_icon_is_decorative_unless_named).
+6. `More`는 가로, `MoreVertical`은 세로 점 셋이다(fr16_7_more_and_more_vertical_differ).
+7. iOS 탭 막대가 41–77을 표의 SF Symbol로 옮긴다(fr16_7_ios_tab_bar_maps_new_roles).
+
+손으로 확인하는 것: 일곱 시스템의 그림이 그 시스템의 아이콘처럼 보이는지(시각 판정, 기준 3은 "그려진다"와 "서로 다르다"까지만 자동이다), 그리고 iOS 시뮬레이터에서 각 SF Symbol 이름이 실제로 있는지.
+
 ### FR-17 커스텀 드로잉 (`Agreed`)
 
 FR-15의 위젯 25개는 사각형, 모서리, 테두리, 그림자까지입니다. 기존 위젯을 아무리 조합해도 **새 픽셀은 나오지 않습니다.** 차트, 스파크라인, 서명 패드, 커스텀 로딩 표시, 아바타 링이 전부 여기 걸립니다.
