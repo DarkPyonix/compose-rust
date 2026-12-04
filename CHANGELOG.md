@@ -26,9 +26,9 @@ The Kotlin/Native Linux renderer now draws a new frame as soon as `Xft.dpi` chan
 
 When the build cannot use a renderer, its message names the repository's build scripts only as something to run in a checkout of the compose-rust repository, with its address. An incomplete or unreadable Windows renderer kit now says to delete the cached download so the next build fetches it again, and an unreadable MSVC library points at the C++ build tools; before, all of these said to run `build-windows.sh`, which the published crate does not carry (NFR-10).
 
-### A scroll container removed in the middle of a frame's reports no longer reports
+### A scroll container the Host removed no longer reports
 
-A frame's scroll reports go out one after another, and the Host's answer to one could remove a container whose report came later in the same frame. That container still reported with the handler the Host had just forgotten, the Host refused it, and the desktop renderer printed `dispatch_event returned -1` (protocol error 100). Ember saw it at its editor window's first frame. A container removed during the reports now sends nothing (FR-80, #1077).
+A scroll container's handler was the copy its composition had attached, and a composition runs a frame after the batch that removed the node or replaced its handler. In between the container is still composed, and its first layout, or a move, queued a report for the next frame with the handler the Host had already forgotten. The Host refused it and the desktop renderer printed `dispatch_event returned -1` (protocol error 100), twice for an HTML `overflow: auto` element, which is two containers. Ember saw it at its editor window's first frames, where a batch outside the reports (the window's first size report, for one) lays the page out again. A report now goes only to the handler the node table still gives the node, checked when it is queued and again when it is sent, so a removed container, a removed handler or a replaced one hears nothing; a replaced handler gets its first report once the composition attaches it (FR-80, [#1077](https://github.com/DarkPyonix/compose-rust/issues/1077)).
 
 ### `CodeEditor` takes font feature settings
 

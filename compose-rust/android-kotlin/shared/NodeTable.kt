@@ -430,8 +430,14 @@ class NodeTable {
      */
     private var batchSerial = 0L
 
-    /** The scroll reports waiting for the next frame, from the containers the Host listens to. */
-    internal val scrolls: ScrollReports = ScrollReports()
+    /**
+     * The scroll reports waiting for the next frame, from the containers the Host listens to.
+     * A report goes only to the handler the node still has in this table, so none is sent
+     * for a node the Host removed or a handler it replaced.
+     */
+    internal val scrolls: ScrollReports = ScrollReports { port ->
+        nodes[port.nodeId]?.takeIf { it.scroll === port }?.handler(PropertyKind.OnScrollChanged)
+    }
 
     private var revision = 0L
 
