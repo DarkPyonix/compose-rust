@@ -76,6 +76,7 @@ nfr16_ios_package_names_the_release_asset() {
         mkdir -p "$build/$slice"
         echo archive > "$build/$slice/libcompose_rust_renderer.a"
         echo "// header" > "$build/$slice/libcompose_rust_renderer_api.h"
+        echo 0123abcd > "$build/$slice/schema-hash.txt"
     done
     mkdir -p "$work/ios-bin"
     cat > "$work/ios-bin/xcodebuild" <<'XC'
