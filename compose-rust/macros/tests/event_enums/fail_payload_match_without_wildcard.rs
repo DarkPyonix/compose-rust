@@ -68,6 +68,8 @@ fn handle(payload: &EventPayload<'_>) {
         EventPayload::RichTextChanged { .. } => {}
         EventPayload::AssetWanted { .. } => {}
         EventPayload::BackRequested { .. } => {}
+        EventPayload::WebText { .. } => {}
+        EventPayload::WebResourceRequest { .. } => {}
     }
 }
 

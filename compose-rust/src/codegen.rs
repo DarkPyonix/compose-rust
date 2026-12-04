@@ -799,6 +799,65 @@ sealed interface Mutation {
 
     /** Gives keyboard focus to the platform view of [nodeId] ([focus] true), or back to the scene. */
     data class FocusNativeView(val nodeId: Int, val focus: Boolean) : Mutation
+
+    /**
+     * Asks the page of the `WebView` [nodeId] to reload, stop, go back or forward, or zoom to
+     * [value]. [op] is a `WebViewWire.OP_*` word as it came: one this side has no name for
+     * is the table's to report, not the decoder's.
+     */
+    data class WebViewAction(val nodeId: Int, val op: Int, val value: kotlin.Float) : Mutation
+
+    /**
+     * Hands [json] to the page's bridge. [malformed] is set, and [json] empty, where the
+     * record's head could be read and the rest could not; the table reports it.
+     */
+    data class WebPostMessage(val nodeId: Int, val json: String, val malformed: String? = null) : Mutation
+
+    /**
+     * Runs [script] in the page, answered once by `WebScriptResult` with [requestId].
+     * [malformed] is as in [WebPostMessage].
+     */
+    data class WebEvaluateJavascript(
+        val nodeId: Int,
+        val requestId: Int,
+        val script: String,
+        val malformed: String? = null,
+    ) : Mutation
+
+    /**
+     * Answers the page's request [requestId]. [headers] is `name\u0000value\u0000` pairs.
+     * The body is [body], or, where [flags] has `WebViewWire.ANSWER_ASSET`, the asset
+     * [assetId] and [body] is empty. [malformed] is as in [WebPostMessage]; the request
+     * still has to end, as a network error.
+     */
+    class WebAnswerResource(
+        val nodeId: Int,
+        val requestId: Int,
+        val status: Int,
+        val flags: Int,
+        val mime: String,
+        val headers: String,
+        val body: ByteArray,
+        val assetId: Int,
+        val malformed: String? = null,
+    ) : Mutation {
+        override fun equals(other: Any?): Boolean =
+            this === other ||
+                (other is WebAnswerResource && nodeId == other.nodeId && requestId == other.requestId &&
+                    status == other.status && flags == other.flags && mime == other.mime &&
+                    headers == other.headers && body.contentEquals(other.body) &&
+                    assetId == other.assetId && malformed == other.malformed)
+
+        override fun hashCode(): Int =
+            ((nodeId * 31 + requestId) * 31 + status) * 31 + body.contentHashCode()
+
+        override fun toString(): String =
+            "WebAnswerResource(nodeId=$nodeId, requestId=$requestId, status=$status, flags=$flags, " +
+                "mime=$mime, bodyLength=${body.size}, assetId=$assetId, malformed=$malformed)"
+    }
+
+    /** Ends the page's request [requestId] as a network error. */
+    data class WebFailResource(val nodeId: Int, val requestId: Int) : Mutation
 }
 
 /** The words of the platform view records: the kinds of window handle a view is made against. */
@@ -808,6 +867,67 @@ object NativeViewWire {
     const val PARENT_X11 = 3
     const val PARENT_ANDROID = 4
     const val PARENT_UIKIT = 5
+    const val PARENT_DOM = 6
+}
+
+/** The words of a `WebView`'s records and events. */
+object WebViewWire {
+    const val OP_RELOAD = 0
+    const val OP_STOP = 1
+    const val OP_GO_BACK = 2
+    const val OP_GO_FORWARD = 3
+    const val OP_SET_ZOOM = 4
+
+    const val FOCUS_FORWARD = 0
+    const val FOCUS_BACKWARD = 1
+
+    /** `WebNavigationStarting` and `WebNewWindowRequested`: the user started it. */
+    const val FLAG_USER_INITIATED = 1
+    /** `WebLoadFinished`: the load succeeded. */
+    const val FLAG_SUCCESS = 1
+    /** `WebScriptResult`: the text is an error. */
+    const val FLAG_ERROR = 1
+
+    /** `WebAnswerResource`'s flags: the body is an asset id. */
+    const val ANSWER_ASSET = 1
+    /** The most body bytes one `WebAnswerResource` may carry in a batch. */
+    const val MAX_INLINE_BODY = 1048576
+
+    /**
+     * A string list property (`WebDocumentStartScripts`, `WebSchemes`, `WebAllowedOrigins`):
+     * a count, then for each entry its length and its UTF-8, each entry padded to four bytes,
+     * all little-endian. Null where the bytes do not hold exactly such a list.
+     */
+    fun decodeStringList(bytes: ByteArray): List<String>? {
+        fun word(at: Int): Long? =
+            if (at < 0 || at + 4 > bytes.size) {
+                null
+            } else {
+                (bytes[at].toLong() and 0xff) or
+                    ((bytes[at + 1].toLong() and 0xff) shl 8) or
+                    ((bytes[at + 2].toLong() and 0xff) shl 16) or
+                    ((bytes[at + 3].toLong() and 0xff) shl 24)
+            }
+        val count = word(0) ?: return null
+        var at = 4
+        val entries = ArrayList<String>()
+        var index = 0L
+        while (index < count) {
+            val length = word(at) ?: return null
+            val start = at + 4
+            if (length > bytes.size - start) return null
+            val end = start + length.toInt()
+            val entry = try {
+                bytes.decodeToString(start, end, throwOnInvalidSequence = true)
+            } catch (error: Exception) {
+                return null
+            }
+            entries += entry
+            at = (end + 3) and 3.inv()
+            index += 1
+        }
+        return if (at == bytes.size) entries else null
+    }
 }
 
 /** The words of the scroll records: flag bits, target kinds and alignments. */
@@ -889,6 +1009,15 @@ object ScrollWire {
             EventPayloadType::Density => output.push_str(", val scale: kotlin.Float"),
             EventPayloadType::AssetWanted => output.push_str(", val assetId: Int"),
             EventPayloadType::Back => output.push_str(", val source: BackSource"),
+            // `flags` holds the bits the event defines (`WebViewWire.FLAG_*`, or a
+            // `WebViewWire.FOCUS_*` word for `WebFocusLeaving`).
+            EventPayloadType::WebText => {
+                output.push_str(", val requestId: Int, val flags: Int, val text: String")
+            }
+            // `headers` is `name\u0000value\u0000` pairs.
+            EventPayloadType::WebResourceRequest => output.push_str(
+                ", val requestId: Int, val method: String, val url: String, val headers: String, val body: ByteArray",
+            ),
             EventPayloadType::Pointer => output.push_str(
                 ", val kind: PointerKind, val pointerId: Int, val pointerType: PointerType, val x: kotlin.Float, val y: kotlin.Float, val buttons: Int, val button: Int, val modifiers: Int, val clickCount: Int, val deltaX: kotlin.Float, val deltaY: kotlin.Float, val deltaMode: WheelDeltaMode, val timestampNanos: Long",
             ),
@@ -1009,6 +1138,15 @@ object ScrollWire {
                 name = event.name
             )
             .unwrap();
+        } else if event.payload == EventPayloadType::WebResourceRequest {
+            // A request body is the page's data, so no log line that prints the event
+            // prints it.
+            writeln!(
+                output,
+                ") : HostEvent {{\n        override fun equals(other: Any?): Boolean =\n            this === other ||\n                (other is {name} && nodeId == other.nodeId && handlerId == other.handlerId &&\n                    requestId == other.requestId && method == other.method && url == other.url &&\n                    headers == other.headers && body.contentEquals(other.body))\n\n        override fun hashCode(): Int = ((nodeId * 31 + requestId) * 31 + url.hashCode()) * 31 + body.contentHashCode()\n\n        override fun toString(): String =\n            \"{name}(nodeId=$nodeId, requestId=$requestId, method=$method, url=$url, bodyLength=${{body.size}})\"\n    }}",
+                name = event.name
+            )
+            .unwrap();
         } else if event.payload == EventPayloadType::ClipboardText {
             // What the clipboard held can be anything the user copied, so no log line that
             // prints the event prints the text.
@@ -1085,6 +1223,11 @@ object Protocol {
     private const val TAG_SET_SELECTIONS = 41
     private const val TAG_FORMAT_TEXT = 42
     private const val TAG_SET_RICH_TEXT = 43
+    private const val TAG_WEB_VIEW_ACTION = 44
+    private const val TAG_WEB_POST_MESSAGE = 45
+    private const val TAG_WEB_EVALUATE_JAVASCRIPT = 46
+    private const val TAG_WEB_ANSWER_RESOURCE = 47
+    private const val TAG_WEB_FAIL_RESOURCE = 48
     private const val ENVELOPE_LENGTH = 12
     private const val ANIMATION_HEADER_LENGTH = 52
     private const val KEYFRAME_HEAD_LENGTH = 24
@@ -1370,6 +1513,112 @@ object Protocol {
                         Mutation.FocusNativeView(
                             nodeId = readU32(batch, base, available, offset + 4).toInt(),
                             focus = focus == 1L,
+                        )
+                    }
+                    TAG_WEB_VIEW_ACTION -> {
+                        requireRecordLength(length, 16, offset)
+                        Mutation.WebViewAction(
+                            nodeId = readU32(batch, base, available, offset + 4).toInt(),
+                            op = readU32(batch, base, available, offset + 8).toInt(),
+                            value = kotlin.Float.fromBits(readU32(batch, base, available, offset + 12).toInt()),
+                        )
+                    }
+                    TAG_WEB_POST_MESSAGE -> {
+                        // A record whose head cannot be read is a framing error; one whose
+                        // text does not add up still names its node, and the table reports
+                        // it as a web command it could not carry out.
+                        if (length < 12) requireRecordLength(length, 12, offset)
+                        val nodeId = readU32(batch, base, available, offset + 4).toInt()
+                        val textLength = readU32(batch, base, available, offset + 8)
+                        val problem = webPartsProblem(length, 12, longArrayOf(textLength))
+                        val json = if (problem == null) {
+                            inlineText(batch, base, available, offset + 12, textLength.toInt())
+                        } else {
+                            null
+                        }
+                        if (json == null) {
+                            Mutation.WebPostMessage(nodeId, "", "a WebPostMessage record ${problem ?: "carries text that is not UTF-8"}")
+                        } else {
+                            Mutation.WebPostMessage(nodeId, json)
+                        }
+                    }
+                    TAG_WEB_EVALUATE_JAVASCRIPT -> {
+                        if (length < 16) requireRecordLength(length, 16, offset)
+                        val nodeId = readU32(batch, base, available, offset + 4).toInt()
+                        val requestId = readU32(batch, base, available, offset + 8).toInt()
+                        val textLength = readU32(batch, base, available, offset + 12)
+                        val problem = webPartsProblem(length, 16, longArrayOf(textLength))
+                        val script = if (problem == null) {
+                            inlineText(batch, base, available, offset + 16, textLength.toInt())
+                        } else {
+                            null
+                        }
+                        if (script == null) {
+                            Mutation.WebEvaluateJavascript(
+                                nodeId,
+                                requestId,
+                                "",
+                                "a WebEvaluateJavascript record ${problem ?: "carries a script that is not UTF-8"}",
+                            )
+                        } else {
+                            Mutation.WebEvaluateJavascript(nodeId, requestId, script)
+                        }
+                    }
+                    TAG_WEB_ANSWER_RESOURCE -> {
+                        if (length < 28) requireRecordLength(length, 28, offset)
+                        val nodeId = readU32(batch, base, available, offset + 4).toInt()
+                        val requestId = readU32(batch, base, available, offset + 8).toInt()
+                        val status = readU16(batch, base, available, offset + 12)
+                        val flags = readU16(batch, base, available, offset + 14)
+                        val mimeLength = readU32(batch, base, available, offset + 16)
+                        val headersLength = readU32(batch, base, available, offset + 20)
+                        val bodyLength = readU32(batch, base, available, offset + 24)
+                        val asset = (flags and WebViewWire.ANSWER_ASSET) != 0
+                        val problem = webPartsProblem(length, 28, longArrayOf(mimeLength, headersLength, bodyLength))
+                            ?: when {
+                                (flags and WebViewWire.ANSWER_ASSET.inv()) != 0 -> "has the unknown flags $flags"
+                                asset && bodyLength != 4L -> "names an asset in $bodyLength bytes, not 4"
+                                !asset && bodyLength > WebViewWire.MAX_INLINE_BODY ->
+                                    "carries a body of $bodyLength bytes, more than ${WebViewWire.MAX_INLINE_BODY}"
+                                else -> null
+                            }
+                        val mimeAt = offset + 28
+                        val headersAt = mimeAt + mimeLength.toInt()
+                        val bodyAt = headersAt + headersLength.toInt()
+                        val mime = if (problem == null) inlineText(batch, base, available, mimeAt, mimeLength.toInt()) else null
+                        val headers = if (mime != null) inlineText(batch, base, available, headersAt, headersLength.toInt()) else null
+                        val headersProblem = when {
+                            problem != null -> problem
+                            mime == null || headers == null -> "carries a MIME type or headers that are not UTF-8"
+                            headers.isNotEmpty() && (!headers.endsWith('\u0000') || headers.count { it == '\u0000' } % 2 != 0) ->
+                                "carries headers that are not name and value pairs"
+                            else -> null
+                        }
+                        if (headersProblem != null) {
+                            Mutation.WebAnswerResource(
+                                nodeId, requestId, status, flags, "", "", ByteArray(0), 0,
+                                "a WebAnswerResource record $headersProblem",
+                            )
+                        } else if (asset) {
+                            Mutation.WebAnswerResource(
+                                nodeId, requestId, status, flags, mime!!, headers!!, ByteArray(0),
+                                readU32(batch, base, available, bodyAt).toInt(),
+                            )
+                        } else {
+                            Mutation.WebAnswerResource(
+                                nodeId, requestId, status, flags, mime!!, headers!!,
+                                inlineBytes(batch, base, available, bodyAt, bodyLength.toInt()), 0,
+                            )
+                        }
+                    }
+                    TAG_WEB_FAIL_RESOURCE -> {
+                        requireRecordLength(length, 16, offset)
+                        if (readU32(batch, base, available, offset + 12) != 0L) {
+                            throw ProtocolException("reserved word is not zero", offset + 12)
+                        }
+                        Mutation.WebFailResource(
+                            nodeId = readU32(batch, base, available, offset + 4).toInt(),
+                            requestId = readU32(batch, base, available, offset + 8).toInt(),
                         )
                     }
                     TAG_EDIT_CODE_GROUP -> {
@@ -1782,7 +2031,10 @@ object Protocol {
                 )
                 .unwrap();
             }
+            // A web event's text rides inside the record, written with the record below.
             EventPayloadType::None
+            | EventPayloadType::WebText
+            | EventPayloadType::WebResourceRequest
             | EventPayloadType::TextFormat
             | EventPayloadType::ScrollChanged
             | EventPayloadType::NativeViewParent
@@ -1857,7 +2109,32 @@ object Protocol {
 "#,
     );
     for event in EVENT_SCHEMA {
+        // A web event is as long as its head and what rides inside it, padded to four.
+        match event.payload {
+            EventPayloadType::WebText => {
+                writeln!(
+                    output,
+                    "                is HostEvent.{} -> webRecordLength(28, event.text.toByteArray(StandardCharsets.UTF_8).size)",
+                    event.name
+                )
+                .unwrap();
+                continue;
+            }
+            EventPayloadType::WebResourceRequest => {
+                writeln!(
+                    output,
+                    "                is HostEvent.{} -> webRecordLength(36, event.method.toByteArray(StandardCharsets.UTF_8).size + event.url.toByteArray(StandardCharsets.UTF_8).size + event.headers.toByteArray(StandardCharsets.UTF_8).size + event.body.size)",
+                    event.name
+                )
+                .unwrap();
+                continue;
+            }
+            _ => {}
+        }
         let length = match event.payload {
+            EventPayloadType::WebText | EventPayloadType::WebResourceRequest => {
+                unreachable!("written above")
+            }
             EventPayloadType::None => 16,
             EventPayloadType::Text => 24,
             EventPayloadType::ProtocolError => 28,
@@ -2143,6 +2420,33 @@ object Protocol {
                     event.name
                 )
                 .unwrap();
+            }
+            EventPayloadType::WebText => {
+                writeln!(output, "                is HostEvent.{} -> {{", event.name).unwrap();
+                output.push_str(
+                    "                    val bytes = event.text.toByteArray(StandardCharsets.UTF_8)\n",
+                );
+                output.push_str("                    out.putInt(event.requestId)\n");
+                output.push_str("                    out.putInt(event.flags)\n");
+                output.push_str("                    out.putInt(bytes.size)\n");
+                output.push_str("                    out.put(bytes)\n");
+                output.push_str(
+                    "                    repeat(recordLength - 28 - bytes.size) { out.put(0.toByte()) }\n",
+                );
+                output.push_str("                }\n");
+            }
+            EventPayloadType::WebResourceRequest => {
+                writeln!(output, "                is HostEvent.{} -> {{", event.name).unwrap();
+                output.push_str(
+                    "                    val parts = listOf(event.method.toByteArray(StandardCharsets.UTF_8), event.url.toByteArray(StandardCharsets.UTF_8), event.headers.toByteArray(StandardCharsets.UTF_8), event.body)\n",
+                );
+                output.push_str("                    out.putInt(event.requestId)\n");
+                output.push_str("                    for (part in parts) out.putInt(part.size)\n");
+                output.push_str("                    for (part in parts) out.put(part)\n");
+                output.push_str(
+                    "                    repeat(recordLength - 36 - parts.sumOf { it.size }) { out.put(0.toByte()) }\n",
+                );
+                output.push_str("                }\n");
             }
             EventPayloadType::Pointer | EventPayloadType::CodePointer => {
                 writeln!(output, "                is HostEvent.{} -> {{", event.name).unwrap();
@@ -2451,6 +2755,19 @@ object Protocol {
         } finally {
             out.order(previousOrder)
         }
+    }
+
+    /**
+     * The length of a web event whose head is [head] bytes and which carries [parts] bytes
+     * inside it, padded to four. A record's length is two bytes, so a longer one cannot be
+     * sent.
+     */
+    private fun webRecordLength(head: Int, parts: Int): Int {
+        val length = (head + parts + 3) and 3.inv()
+        if (length > 65532) {
+            throw ProtocolException("a web event of $length bytes does not fit in one record", 0)
+        }
+        return length
     }
 
     private fun writeStringReference(out: ByteBuffer, offset: Int, bytes: ByteArray) {
@@ -3109,6 +3426,42 @@ object Protocol {
     private fun readU64(batch: ByteBuffer, base: Int, available: Int, offset: Int): Long {
         requireRange(available, offset, 8, offset)
         return batch.getLong(base + offset)
+    }
+
+    /**
+     * Why a web record of [length] bytes, [head] of them before its parts, does not hold
+     * parts of [partLengths], or null where it does: the parts have to end inside it, and
+     * the record has to end at the next four byte boundary after them.
+     */
+    private fun webPartsProblem(length: Int, head: Int, partLengths: LongArray): String? {
+        var end = head.toLong()
+        for (part in partLengths) end += part
+        val expected = (end + 3) and 3L.inv()
+        return if (expected != length.toLong()) "is $length bytes, not $expected" else null
+    }
+
+    /** UTF-8 text inside a record, or null where it is not UTF-8. */
+    private fun inlineText(batch: ByteBuffer, base: Int, available: Int, at: Int, length: Int): String? {
+        requireRange(available, at, length, at)
+        if (length == 0) {
+            return ""
+        }
+        try {
+            requireUtf8(batch, base + at, length, at)
+        } catch (error: ProtocolException) {
+            return null
+        }
+        val scratch = stringBytes(length)
+        copyOut(batch, base + at, scratch, length)
+        return String(scratch, 0, length, StandardCharsets.UTF_8)
+    }
+
+    /** Bytes inside a record, copied out once. */
+    private fun inlineBytes(batch: ByteBuffer, base: Int, available: Int, at: Int, length: Int): ByteArray {
+        requireRange(available, at, length, at)
+        val copy = ByteArray(length)
+        copyOut(batch, base + at, copy, length)
+        return copy
     }
 
     private fun requireRecordLength(actual: Int, expected: Int, offset: Int) {
@@ -4745,7 +5098,260 @@ pub fn generate_mutation_vector() -> Result<Vec<u8>, ProtocolError> {
     for mutation in &mutations {
         encoder.encode(mutation)?;
     }
+    // A web view with every property, then each of its commands. Last, after every older
+    // record, so none of them moves.
+    let web_lists = WebViewVectorLists::new();
+    for mutation in web_view_vector_mutations(&web_lists) {
+        encoder.encode(&mutation)?;
+    }
     Ok(encoder.finish()?.to_vec())
+}
+
+/// The node the web view records of the protocol vectors name.
+pub const WEB_VIEW_VECTOR_NODE: u32 = 28;
+/// The handler id of the first of the web view's eleven handlers in the vectors, in
+/// property tag order (`OnWebNavigationStarting` first); each next one is one more.
+pub const WEB_VIEW_VECTOR_FIRST_HANDLER: i64 = 401;
+pub const WEB_VIEW_VECTOR_URL: &str = "https://example.com/한글";
+pub const WEB_VIEW_VECTOR_HTML: &str = "<p>안녕</p>";
+pub const WEB_VIEW_VECTOR_BASE_URL: &str = "app://local/";
+pub const WEB_VIEW_VECTOR_PROFILE: &str = "work";
+pub const WEB_VIEW_VECTOR_SCRIPTS: [&str; 2] = ["window.ready = 1;", "한"];
+pub const WEB_VIEW_VECTOR_USER_AGENT_SUFFIX: &str = "Ember/1";
+pub const WEB_VIEW_VECTOR_SCHEMES: [&str; 2] = ["app", "ember"];
+pub const WEB_VIEW_VECTOR_ORIGINS: [&str; 1] = ["https://example.com"];
+pub const WEB_VIEW_VECTOR_FILE_ROOT: &str = "/srv/문서";
+
+/// The three string list properties of the vector's web view, encoded.
+pub struct WebViewVectorLists {
+    pub scripts: Vec<u8>,
+    pub schemes: Vec<u8>,
+    pub origins: Vec<u8>,
+}
+
+impl WebViewVectorLists {
+    pub fn new() -> Self {
+        let mut lists = Self {
+            scripts: Vec::new(),
+            schemes: Vec::new(),
+            origins: Vec::new(),
+        };
+        crate::protocol::encode_string_list(&WEB_VIEW_VECTOR_SCRIPTS, &mut lists.scripts);
+        crate::protocol::encode_string_list(&WEB_VIEW_VECTOR_SCHEMES, &mut lists.schemes);
+        crate::protocol::encode_string_list(&WEB_VIEW_VECTOR_ORIGINS, &mut lists.origins);
+        lists
+    }
+}
+
+impl Default for WebViewVectorLists {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The web view records at the end of the mutation vector: the node with every property
+/// and handler, then each command. The text and the bytes are chosen so a reader that
+/// takes the wrong length, the wrong padding or the wrong part cannot pass: Korean text,
+/// lengths that are not multiples of four, headers, and an answer of each body kind.
+pub fn web_view_vector_mutations(lists: &WebViewVectorLists) -> Vec<Mutation<'_>> {
+    use crate::protocol::WebResourceBody;
+    let node_id = WEB_VIEW_VECTOR_NODE;
+    let mut records = vec![Mutation::Create {
+        node_id,
+        widget: WidgetKind::WebView,
+    }];
+    for (property, value) in [
+        (
+            PropertyKind::WebUrl,
+            PropertyValue::String(WEB_VIEW_VECTOR_URL),
+        ),
+        (
+            PropertyKind::WebHtml,
+            PropertyValue::String(WEB_VIEW_VECTOR_HTML),
+        ),
+        (
+            PropertyKind::WebBaseUrl,
+            PropertyValue::String(WEB_VIEW_VECTOR_BASE_URL),
+        ),
+        (PropertyKind::WebDevTools, PropertyValue::Bool(true)),
+        (
+            PropertyKind::WebProfile,
+            PropertyValue::String(WEB_VIEW_VECTOR_PROFILE),
+        ),
+        (
+            PropertyKind::WebDocumentStartScripts,
+            PropertyValue::Bytes(&lists.scripts),
+        ),
+        (
+            PropertyKind::WebUserAgentSuffix,
+            PropertyValue::String(WEB_VIEW_VECTOR_USER_AGENT_SUFFIX),
+        ),
+        (
+            PropertyKind::WebSchemes,
+            PropertyValue::Bytes(&lists.schemes),
+        ),
+        (
+            PropertyKind::WebAllowedOrigins,
+            PropertyValue::Bytes(&lists.origins),
+        ),
+        (
+            PropertyKind::WebFileRoot,
+            PropertyValue::String(WEB_VIEW_VECTOR_FILE_ROOT),
+        ),
+    ] {
+        records.push(Mutation::SetProp {
+            node_id,
+            property,
+            value,
+        });
+    }
+    for (index, property) in WEB_VIEW_HANDLER_PROPERTIES.iter().enumerate() {
+        records.push(Mutation::SetProp {
+            node_id,
+            property: *property,
+            value: PropertyValue::Integer(WEB_VIEW_VECTOR_FIRST_HANDLER + index as i64),
+        });
+    }
+    records.extend([
+        Mutation::WebViewAction {
+            node_id,
+            op: crate::schema::WebViewOp::SetZoom,
+            value: 1.25,
+        },
+        Mutation::WebViewAction {
+            node_id,
+            op: crate::schema::WebViewOp::Reload,
+            value: 0.0,
+        },
+        Mutation::WebPostMessage {
+            node_id,
+            json: "{\"한\":1}",
+        },
+        Mutation::WebEvaluateJavascript {
+            node_id,
+            request_id: 7,
+            script: "document.title = '제목'",
+        },
+        Mutation::WebAnswerResource {
+            node_id,
+            request_id: 9,
+            status: 200,
+            mime: "text/html",
+            headers: "x-a\0b\0",
+            body: WebResourceBody::Inline(b"<b>hi</b>"),
+        },
+        Mutation::WebAnswerResource {
+            node_id,
+            request_id: 10,
+            status: 206,
+            mime: "application/wasm",
+            headers: "",
+            body: WebResourceBody::Asset(5),
+        },
+        Mutation::WebFailResource {
+            node_id,
+            request_id: 11,
+        },
+    ]);
+    records
+}
+
+/// A web view's handler properties in tag order.
+pub const WEB_VIEW_HANDLER_PROPERTIES: [PropertyKind; 11] = [
+    PropertyKind::OnWebNavigationStarting,
+    PropertyKind::OnWebNewWindowRequested,
+    PropertyKind::OnWebLoadFinished,
+    PropertyKind::OnWebTitleChanged,
+    PropertyKind::OnWebMessage,
+    PropertyKind::OnWebResourceRequested,
+    PropertyKind::OnWebResourceCancelled,
+    PropertyKind::OnWebScriptResult,
+    PropertyKind::OnWebFocusLeaving,
+    PropertyKind::OnWebProcessGone,
+    PropertyKind::OnWebViewUnavailable,
+];
+
+/// The handler id the vectors give the web view's handler at `index` of
+/// [`WEB_VIEW_HANDLER_PROPERTIES`].
+const fn web_vector_handler(index: u64) -> u64 {
+    WEB_VIEW_VECTOR_FIRST_HANDLER as u64 + index
+}
+
+/// The web view events at the end of the event vector, one of each in tag order, each to
+/// its handler on the vector's web view node, then the web page's parent report.
+pub fn web_view_vector_events() -> Vec<HostEvent<'static>> {
+    use crate::schema::WebTextEvent;
+    let node = WEB_VIEW_VECTOR_NODE;
+    let text =
+        |event: WebTextEvent, handler: u64, request_id: u32, flags: u32, words: &'static str| {
+            HostEvent {
+                node_id: node,
+                handler_id: web_vector_handler(handler),
+                payload: EventPayload::WebText {
+                    event,
+                    request_id,
+                    flags,
+                    text: words,
+                },
+            }
+        };
+    vec![
+        text(
+            WebTextEvent::Unavailable,
+            10,
+            0,
+            0,
+            "WebView2 runtime not found",
+        ),
+        text(
+            WebTextEvent::NavigationStarting,
+            0,
+            0,
+            1,
+            "https://example.com/next",
+        ),
+        text(
+            WebTextEvent::NewWindowRequested,
+            1,
+            0,
+            0,
+            "https://example.org/",
+        ),
+        text(
+            WebTextEvent::LoadFinished,
+            2,
+            0,
+            1,
+            "data:text/html,<p>1</p>",
+        ),
+        text(WebTextEvent::TitleChanged, 3, 0, 0, "제목"),
+        text(WebTextEvent::Message, 4, 0, 0, "{\"한\":1}"),
+        HostEvent {
+            node_id: node,
+            handler_id: web_vector_handler(5),
+            payload: EventPayload::WebResourceRequest {
+                request_id: 9,
+                method: "POST",
+                url: "app://local/index.html",
+                headers: "accept\0text/html\0",
+                body: &[0x00, 0xff, 0x7f],
+            },
+        },
+        text(WebTextEvent::ResourceCancelled, 6, 10, 0, ""),
+        text(WebTextEvent::ScriptResult, 7, 7, 0, "2"),
+        text(WebTextEvent::FocusLeaving, 8, 0, 1, ""),
+        text(WebTextEvent::ProcessGone, 9, 0, 0, "crashed"),
+        // The web target's overlay element, the first entry of its element registry.
+        HostEvent {
+            node_id: 0,
+            handler_id: 0,
+            payload: EventPayload::NativeViewParent {
+                handle: crate::schema::NativeHandle(1),
+                kind: crate::schema::NativeParentKind::Dom,
+                scale: 1.5,
+            },
+        },
+    ]
 }
 
 /// The platform view handle the mutation vector attaches and the window handle the event
@@ -5290,7 +5896,7 @@ pub fn generate_event_vector() -> Result<Vec<u8>, ProtocolError> {
     ];
     let mut output = Vec::new();
     let mut encoded = Vec::new();
-    for event in &events {
+    for event in events.iter().chain(&web_view_vector_events()) {
         encode_event(event, &mut encoded)?;
         output.extend_from_slice(&encoded);
     }
@@ -5306,7 +5912,7 @@ pub fn generate_vector_description() -> String {
   "mutations": {{
     "file": "mutations.bin",
     "description": "One batch covering every record, property value, modifier layout, drawing command, asset, message, notification command, palette entry, text run, split pane property, the HTML and CSS drawing elements, the animations the Renderer plays and code editor record",
-    "recordCount": 165,
+    "recordCount": 194,
     "palette": [
       {{ "role": "Primary", "scheme": "Light", "argb": "ffe8590c" }},
       {{ "role": "Primary", "scheme": "Dark", "argb": "ffff8a4c" }},
@@ -5314,7 +5920,30 @@ pub fn generate_vector_description() -> String {
     ],
     "spanRecordLength": 36,
     "strings": ["안녕", "compose", " token", "필터", "New", "삭제했습니다", "Undo", "session/7", "세션이 끝났습니다", "테스트 214개 통과", "세션", "열기", "", "session/7", "fn main() {{\n    let 한 = \"😀\";\n}}\n", "mut ", "문서", "보조 창", "ws/1:2", "tab/3", "파일 고르기", "/home/한글", "보고서.txt", "이미지\u0000png,jpg\u0000문서\u0000pdf,txt", "초대 링크", "dev.darkpyonix.composerust.samples.todo", "tasks.tsv", "", "새 문서.txt", "제목\n굵게 보통\n항목"],
-    "assets": [{{ "assetId": 5, "kind": "Png", "bytes": "89504e47" }}]
+    "assets": [{{ "assetId": 5, "kind": "Png", "bytes": "89504e47" }}],
+    "webView": {{
+      "description": "The last 29 records: a WebView on node 28 with every property and its eleven handlers (401 to 411 in property tag order), then WebViewAction SetZoom 1.25 and Reload, WebPostMessage, WebEvaluateJavascript, a WebAnswerResource with an inline body and one naming asset 5, and WebFailResource",
+      "nodeId": 28,
+      "url": "https://example.com/한글",
+      "html": "<p>안녕</p>",
+      "baseUrl": "app://local/",
+      "devTools": true,
+      "profile": "work",
+      "documentStartScripts": ["window.ready = 1;", "한"],
+      "userAgentSuffix": "Ember/1",
+      "schemes": ["app", "ember"],
+      "allowedOrigins": ["https://example.com"],
+      "fileRoot": "/srv/문서",
+      "firstHandlerId": 401,
+      "actions": [{{ "op": 4, "value": 1.25 }}, {{ "op": 0, "value": 0.0 }}],
+      "postMessage": "{{\"한\":1}}",
+      "evaluateJavascript": {{ "requestId": 7, "script": "document.title = '제목'" }},
+      "answers": [
+        {{ "requestId": 9, "status": 200, "flags": 0, "mime": "text/html", "headers": "x-a\u0000b\u0000", "body": "3c623e68693c2f623e" }},
+        {{ "requestId": 10, "status": 206, "flags": 1, "mime": "application/wasm", "headers": "", "assetId": 5 }}
+      ],
+      "failRequestId": 11
+    }}
   }},
   "transform3d": {{
     "file": "transform3d.bin",
@@ -5341,7 +5970,7 @@ pub fn generate_vector_description() -> String {
   }},
   "events": {{
     "file": "events.bin",
-    "description": "Fifty-six independently decodable event records concatenated in schema order",
+    "description": "Independently decodable event records concatenated in schema order, the web view reports and the web page parent report last",
     "records": [
       {{ "type": "Clicked", "offset": 0, "length": 16, "nodeId": 7, "handlerId": 11 }},
       {{ "type": "TextChanged", "offset": 16, "length": 30, "nodeId": 8, "handlerId": 12, "text": "한글" }},
@@ -5398,7 +6027,19 @@ pub fn generate_vector_description() -> String {
       {{ "type": "TextFormatAtSelection", "offset": 1835, "length": 36, "nodeId": 26, "handlerId": 34, "bold": "All", "italic": "Mixed", "underline": "None", "strikethrough": "All", "colorMixed": false, "color": "ffcc3300", "role": "Heading", "list": "Numbered", "indent": 2, "quote": "Mixed" }},
       {{ "type": "RichTextChanged", "offset": 1871, "length": 171, "nodeId": 26, "handlerId": 35, "text": "제목\n굵게 보통\n항목", "characters": [[7, 6, "bold"], [14, 6, "italic", "ffcc3300"], [21, 6, "underline strikethrough"]], "paragraphs": [[0, "Title", "None", 0, false], [21, "Subheading", "Numbered", 2, true]] }},
       {{ "type": "AssetWanted", "offset": 2042, "length": 20, "nodeId": 0, "handlerId": 0, "assetId": 42 }},
-      {{ "type": "BackRequested", "offset": 2062, "length": 20, "nodeId": 1, "handlerId": 302, "source": "EdgeSwipe" }}
+      {{ "type": "BackRequested", "offset": 2062, "length": 20, "nodeId": 1, "handlerId": 302, "source": "EdgeSwipe" }},
+      {{ "type": "WebViewUnavailable", "offset": 2082, "length": 56, "nodeId": 28, "handlerId": 411, "requestId": 0, "flags": 0, "text": "WebView2 runtime not found" }},
+      {{ "type": "WebNavigationStarting", "offset": 2138, "length": 52, "nodeId": 28, "handlerId": 401, "requestId": 0, "flags": 1, "text": "https://example.com/next" }},
+      {{ "type": "WebNewWindowRequested", "offset": 2190, "length": 48, "nodeId": 28, "handlerId": 402, "requestId": 0, "flags": 0, "text": "https://example.org/" }},
+      {{ "type": "WebLoadFinished", "offset": 2238, "length": 52, "nodeId": 28, "handlerId": 403, "requestId": 0, "flags": 1, "text": "data:text/html,<p>1</p>" }},
+      {{ "type": "WebTitleChanged", "offset": 2290, "length": 36, "nodeId": 28, "handlerId": 404, "requestId": 0, "flags": 0, "text": "제목" }},
+      {{ "type": "WebMessage", "offset": 2326, "length": 40, "nodeId": 28, "handlerId": 405, "requestId": 0, "flags": 0, "text": "{{\"한\":1}}" }},
+      {{ "type": "WebResourceRequested", "offset": 2366, "length": 84, "nodeId": 28, "handlerId": 406, "requestId": 9, "method": "POST", "url": "app://local/index.html", "headers": "accept\u0000text/html\u0000", "body": "00ff7f" }},
+      {{ "type": "WebResourceCancelled", "offset": 2450, "length": 28, "nodeId": 28, "handlerId": 407, "requestId": 10, "flags": 0, "text": "" }},
+      {{ "type": "WebScriptResult", "offset": 2478, "length": 32, "nodeId": 28, "handlerId": 408, "requestId": 7, "flags": 0, "text": "2" }},
+      {{ "type": "WebFocusLeaving", "offset": 2510, "length": 28, "nodeId": 28, "handlerId": 409, "requestId": 0, "flags": 1, "text": "" }},
+      {{ "type": "WebProcessGone", "offset": 2538, "length": 36, "nodeId": 28, "handlerId": 410, "requestId": 0, "flags": 0, "text": "crashed" }},
+      {{ "type": "NativeViewParent", "offset": 2574, "length": 32, "nodeId": 0, "handlerId": 0, "handle": 1, "kind": 6, "scale": 1.5 }}
     ]
   }}
 }}
