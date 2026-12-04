@@ -124,10 +124,15 @@ class OverflowWrapTest {
     fun fr58_without_overflow_wrap_a_keep_all_token_keeps_the_text_wide() {
         // What `Anywhere` is for: without it, a keep-all token is never broken. Longer than the
         // row, it stays on one line, and the row's edge wins: the text takes the row's 120 and
-        // what does not fit is clipped there.
+        // what does not fit is clipped there. The row sits in a wider column, so the captured
+        // window reaches past the row's edge and there are pixels there to look at.
         val token = "가나다라마바사아자차카타파하가나다라마바사아자차카타파하가나다라마바사아자차카"
+        val wide = listOf(
+            Mutation.Create(OUTER, WidgetKind.Column),
+            Mutation.SetModifier(OUTER, 0, ProtocolModifier.Width(COLUMN_WIDTH * 4)),
+        ) + weightedText(token, anywhere = false) + Mutation.Insert(OUTER, ROW, 0)
         runComposeUiTest {
-            val connection = FakeHostConnection(weightedText(token, anywhere = false))
+            val connection = FakeHostConnection(wide)
             startHost(connection, Density(1f))
             waitForIdle()
             assertEquals(emptyList(), connection.events.filterIsInstance<HostEvent.ProtocolError>(), "no protocol error")
@@ -255,6 +260,7 @@ class OverflowWrapTest {
         const val COLUMN = 1
         const val TEXT = 2
         const val FIELD = 2
+        const val OUTER = 3
         const val ON_CHANGE = 9L
     }
 }
