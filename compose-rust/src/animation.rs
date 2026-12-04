@@ -493,6 +493,26 @@ pub fn transition(
     }
 }
 
+/// An entrance: from `from` to `to`, once, along `spec`, in slot 0, with no events,
+/// starting on the first frame that draws it. `from` shows during any delay, and `to`,
+/// the node's underlying value, carries on from the end without a jump.
+pub fn entrance(
+    node_id: u32,
+    animation_id: u32,
+    property: AnimatedProperty,
+    from: crate::schema::KeyframeValue,
+    to: crate::schema::KeyframeValue,
+    spec: AnimationSpec,
+) -> Animation<'static> {
+    let mut animation = transition(node_id, animation_id, property, to, spec);
+    animation.fill = crate::schema::FillMode::Backwards;
+    if let Some(first) = animation.keyframes.to_mut().first_mut() {
+        first.from_presented = false;
+        first.value = from;
+    }
+    animation
+}
+
 /// What Compose's `graphicsLayer` takes, drawn without moving the layout: a rotation in
 /// degrees, a scale, a translation in dp, the origin they turn about as a fraction of the
 /// node's size, and an opacity for the whole group.
@@ -552,11 +572,16 @@ impl GraphicsLayer {
 /// Given to a Modifier (`animated_alpha`, `animated_background`, `animated_offset`). The
 /// first value a node is given is where it starts; every later one is a change, written
 /// as one `StartAnimation` that the Renderer plays on its own clock, so nothing is composed
-/// again while it plays.
+/// again while it plays. With an [`initial`](Self::initial) value, the first one plays
+/// too: from the initial value to the target, starting on the first frame that draws the
+/// node.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Animated<T> {
     pub target: T,
     pub spec: AnimationSpec,
+    /// Where a node given this value for the first time starts from, or `None` to start
+    /// at the target.
+    pub initial: Option<T>,
 }
 
 impl<T: Copy> Animated<T> {
@@ -564,12 +589,27 @@ impl<T: Copy> Animated<T> {
     pub fn value(&self) -> T {
         self.target
     }
+
+    /// Starts a node that is given this value for the first time at `value`, and plays
+    /// from there to the target along the spec, from the first frame that draws it. That
+    /// is an entrance: `animate_float_as_state(1.0, spec).initial(0.0)` fades a new node
+    /// in. A node composed again keeps playing what it has; only a new node plays it
+    /// again.
+    #[must_use]
+    pub fn initial(mut self, value: T) -> Self {
+        self.initial = Some(value);
+        self
+    }
 }
 
 /// An opacity the Renderer animates to whenever `target` changes. Compose's
 /// `animateFloatAsState`, for the one float a node draws without laying out again.
 pub fn animate_float_as_state(target: f32, spec: AnimationSpec) -> Animated<f32> {
-    Animated { target, spec }
+    Animated {
+        target,
+        spec,
+        initial: None,
+    }
 }
 
 /// A background the Renderer animates to whenever `target` changes.
@@ -577,20 +617,34 @@ pub fn animate_color_as_state(
     target: crate::schema::Paint,
     spec: AnimationSpec,
 ) -> Animated<crate::schema::Paint> {
-    Animated { target, spec }
+    Animated {
+        target,
+        spec,
+        initial: None,
+    }
 }
 
 /// A translation in dp the Renderer animates to whenever `target` changes. Drawn as a
 /// transform, so the layout does not move.
 pub fn animate_offset_as_state(target: (f32, f32), spec: AnimationSpec) -> Animated<(f32, f32)> {
-    Animated { target, spec }
+    Animated {
+        target,
+        spec,
+        initial: None,
+    }
 }
 
 /// How an animated value travels as a widget attribute, which carries scalars and bytes
-/// only: the target's words, then the spec. Read back by [`read_animated`].
-pub(crate) fn animated_bytes(target: &[u32], spec: &AnimationSpec) -> Vec<u8> {
+/// only: the target's words, then the spec, then the initial value's words if there is
+/// one. Without an initial value the bytes are what they always were. Read back by
+/// [`read_animated`].
+pub(crate) fn animated_bytes(
+    target: &[u32],
+    initial: Option<&[u32]>,
+    spec: &AnimationSpec,
+) -> Vec<u8> {
     use crate::schema::Timing;
-    let mut out = Vec::with_capacity(4 * target.len() + 28);
+    let mut out = Vec::with_capacity(8 * target.len() + 28);
     out.push(target.len() as u8);
     for word in target {
         out.extend_from_slice(&word.to_le_bytes());
@@ -619,12 +673,22 @@ pub(crate) fn animated_bytes(target: &[u32], spec: &AnimationSpec) -> Vec<u8> {
             out.extend_from_slice(&damping_ratio.to_le_bytes());
         }
     }
+    for word in initial.unwrap_or_default() {
+        out.extend_from_slice(&word.to_le_bytes());
+    }
     out
 }
 
-/// The target's words and the spec [`animated_bytes`] wrote, or `None` for bytes it did
-/// not write.
-pub(crate) fn read_animated(bytes: &[u8]) -> Option<(Vec<u32>, AnimationSpec)> {
+/// What [`animated_bytes`] wrote, read back.
+pub(crate) struct ReadAnimated {
+    pub(crate) target: Vec<u32>,
+    pub(crate) initial: Option<Vec<u32>>,
+    pub(crate) spec: AnimationSpec,
+}
+
+/// The target's words, the spec and the initial value's words [`animated_bytes`] wrote,
+/// or `None` for bytes it did not write.
+pub(crate) fn read_animated(bytes: &[u8]) -> Option<ReadAnimated> {
     use crate::schema::{StepPosition, Timing};
     let word = |at: usize| -> Option<u32> {
         Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
@@ -658,12 +722,30 @@ pub(crate) fn read_animated(bytes: &[u8]) -> Option<(Vec<u32>, AnimationSpec)> {
         },
         _ => return None,
     };
-    Some((
+    let end = at
+        + 9
+        + match timing {
+            Timing::Linear => 0,
+            Timing::CubicBezier { .. } => 16,
+            Timing::Steps { .. } => 6,
+            Timing::Spring { .. } => 8,
+        };
+    let initial = match bytes.len().checked_sub(end)? {
+        0 => None,
+        left if left == 4 * count => Some(
+            (0..count)
+                .map(|index| word(end + 4 * index))
+                .collect::<Option<Vec<_>>>()?,
+        ),
+        _ => return None,
+    };
+    Some(ReadAnimated {
         target,
-        AnimationSpec {
+        initial,
+        spec: AnimationSpec {
             duration_ms,
             delay_ms,
             timing,
         },
-    ))
+    })
 }

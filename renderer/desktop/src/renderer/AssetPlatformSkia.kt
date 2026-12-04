@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.Shader
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asComposeShader
 import androidx.compose.ui.graphics.skiaShader
+import androidx.compose.ui.graphics.skiaPaint
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.draw.CacheDrawScope
 import androidx.compose.ui.graphics.Brush
@@ -174,7 +175,7 @@ internal fun rewriteSkiaEllipseGradients(bytes: ByteArray): ByteArray {
 internal fun decodeFontAsset(bytes: ByteArray): Asset.Font? {
     val typeface = FontMgr.default.makeFromData(Data.makeFromBytes(bytes)) ?: return null
     val declared = typeface.fontStyle
-    val weight = declared.weight.coerceIn(1, 1000)
+    val weight = declared.weight.value.coerceIn(1, 1000)
     val italic = declared.slant != FontSlant.UPRIGHT
     val wghtBounds = typeface.variationAxes
         ?.firstOrNull { it.tag == "wght" && it.maxValue > it.minValue }
@@ -447,7 +448,7 @@ private fun buildSystemFontFamily(name: String): FontFamily? {
         val face = set.getTypeface(index) ?: continue
         if (!face.familyName.equals(name, ignoreCase = true)) continue
         val declared = face.fontStyle
-        faces += declared.weight.coerceIn(1, 1000) to (declared.slant != FontSlant.UPRIGHT)
+        faces += declared.weight.value.coerceIn(1, 1000) to (declared.slant != FontSlant.UPRIGHT)
     }
     if (faces.isEmpty()) return null
     return FontFamily(
@@ -493,7 +494,7 @@ private val trackings = HashMap<TrackingKey, KnownTracking>()
 
 private fun readTracking(identity: String, weight: Int, italic: Boolean): FontTracking? {
     val style = org.jetbrains.skia.FontStyle(
-        weight.coerceIn(1, 1000),
+        org.jetbrains.skia.FontWeight(weight.coerceIn(1, 1000)),
         FontWidth.NORMAL,
         if (italic) FontSlant.ITALIC else FontSlant.UPRIGHT,
     )
@@ -610,5 +611,5 @@ internal fun CacheDrawScope.blurredShadow(
  */
 internal fun blurredShadowPaint(brush: Brush, size: Size, sigma: Float): Paint = Paint().also {
     brush.applyTo(size, it, 1f)
-    it.asFrameworkPaint().maskFilter = MaskFilter.makeBlur(FilterBlurMode.NORMAL, sigma, true)
+    it.skiaPaint.maskFilter = MaskFilter.makeBlur(FilterBlurMode.NORMAL, sigma, true)
 }

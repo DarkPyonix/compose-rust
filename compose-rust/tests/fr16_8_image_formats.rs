@@ -148,10 +148,15 @@ fn fr16_8_sniff_recognises_headers() {
     heic.extend_from_slice(b"ftypheic\0\0\0\0mif1heic");
     assert_eq!(AssetKind::sniff(&heic), None);
     assert_eq!(
-        AssetKind::sniff(b"\xEF\xBB\xBF<?xml version='1.0'?>\n<!-- drawn -->\n<!DOCTYPE svg>\n<svg/>"),
+        AssetKind::sniff(
+            b"\xEF\xBB\xBF<?xml version='1.0'?>\n<!-- drawn -->\n<!DOCTYPE svg>\n<svg/>"
+        ),
         Some(AssetKind::Svg)
     );
-    assert_eq!(AssetKind::sniff(b"  <svg viewBox='0 0 1 1'/>"), Some(AssetKind::Svg));
+    assert_eq!(
+        AssetKind::sniff(b"  <svg viewBox='0 0 1 1'/>"),
+        Some(AssetKind::Svg)
+    );
     assert_eq!(AssetKind::sniff(b"<html><svg/></html>"), None);
     assert_eq!(AssetKind::sniff(b"RIFF\0\0\0\0WAVE"), None);
     assert_eq!(AssetKind::sniff(b""), None);

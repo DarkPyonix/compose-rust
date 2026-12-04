@@ -25,6 +25,7 @@ import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.PointerInputModifierNode
+import dev.darkpyonix.composerust.ui.node.NodeTable
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.unit.IntSize
@@ -66,9 +67,14 @@ import dev.darkpyonix.composerust.ui.node.Node as HostNode
  * - A node that took a `Down` keeps that pointer until it is released or cancelled. Its
  *   `Move` and `Up` start at that node wherever the pointer is, and no node is told about
  *   entering or leaving until the press is over.
- * - `Move` is held and sent once a frame for each node, with the latest position. `Wheel`
- *   is held the same way with its travel added up. Every other kind is sent at once, after
- *   whatever was being held, so the order a handler sees is the order things happened in.
+ * - `Move` is held and sent once a frame for each node, with the latest position. Every
+ *   other kind is sent at once, after whatever was being held, so the order a handler sees
+ *   is the order things happened in.
+ * - A `Wheel` is sent once for each wheel event, inside the call that delivers it and before
+ *   Compose scrolls with it, so what the handler answers is about that wheel: a consumed one
+ *   scrolls nothing. A trackpad's pan (`PanMove`) is sent as a `Wheel` in pixels, signed like
+ *   one. Where the subscriber is outside a scroll container, the container's wheel gate
+ *   sends it, because Compose reaches the container before the subscriber.
  * - A consumed `Down`, `Up` or `ContextMenu` is consumed for Compose as well, so no click
  *   and no menu follows it. A consumed `Move` only stops at the handler: taking the move
  *   from Compose would cancel the click of every pressable thing around it.
@@ -308,17 +314,6 @@ internal class HostPointerNode(
     var pressed = 0
 
     var movePending = false
-    var wheelPending = false
-    var wheelX = 0f
-    var wheelY = 0f
-    var wheelPendingMode = WheelDeltaMode.Line
-
-    /**
-     * What the handler answered to the last wheel. A wheel is added up and sent at the next
-     * frame, and by then Compose has finished with the event, so whether Compose may scroll
-     * with it is decided by the last answer.
-     */
-    var wheelTaken = false
 
     private var longPress: Job? = null
 
@@ -343,10 +338,6 @@ internal class HostPointerNode(
         insideWhilePressed = false
         pressed = 0
         movePending = false
-        wheelPending = false
-        wheelX = 0f
-        wheelY = 0f
-        wheelTaken = false
         cancelLongPress()
     }
 
@@ -358,10 +349,6 @@ internal class HostPointerNode(
             if (pass != PointerEventPass.Initial) return
             current = pointerEvent
             router.begin(this)
-            if (pointerEvent.type == PointerEventType.Scroll && wheelTaken && wants(PointerKind.Wheel)) {
-                val changes = pointerEvent.changes
-                for (index in changes.indices) changes[index].consume()
-            }
             router.finish(this, pointerEvent)
             return
         }
@@ -371,10 +358,6 @@ internal class HostPointerNode(
             PointerEventPass.Initial -> {
                 current = pointerEvent
                 router.begin(this)
-                if (pointerEvent.type == PointerEventType.Scroll && wheelTaken && wants(PointerKind.Wheel)) {
-                    val changes = pointerEvent.changes
-                    for (index in changes.indices) changes[index].consume()
-                }
             }
             PointerEventPass.Main -> router.finish(this, pointerEvent)
             else -> Unit
@@ -437,12 +420,14 @@ internal class HostPointerNode(
     ): Boolean {
         val editor = code
         if (editor != null) return sendCode(editor, kind, button, clickCount, deltaX, deltaY, deltaMode)
-        val handler = host.handler(PropertyKind.OnPointer) ?: return false
-        if (!router.alive(host.id)) return false
+        // The property itself, not `handler()`, whose nullable Long would box the id on every
+        // move and wheel; and the node's own flag, not a lookup that would box its id.
+        val handler = host.property(PropertyKind.OnPointer) as? PropertyValue.Integer ?: return false
+        if (host.removed) return false
         return dispatcher.dispatch(
             HostEvent.Pointer(
                 nodeId = host.id,
-                handlerId = handler,
+                handlerId = handler.value,
                 kind = kind,
                 pointerId = lastPointerId,
                 pointerType = lastPointerType,
@@ -556,6 +541,10 @@ internal class PointerRouter(val alive: (Int) -> Boolean) {
     var subscribedNodes = 0
         private set
 
+    /** How many scroll containers carry a wheel gate, which only a wheel subscriber above adds. */
+    var wheelGates = 0
+        internal set
+
     private var stack = arrayOfNulls<HostPointerNode>(16)
     private var depth = 0
 
@@ -577,7 +566,7 @@ internal class PointerRouter(val alive: (Int) -> Boolean) {
     private val takenPointers = LongArray(MAX_POINTERS)
     private var takenCount = 0
 
-    /** Nodes with a move or a wheel waiting for the frame, innermost first. */
+    /** Nodes with a move waiting for the frame, innermost first. */
     private val pending = ArrayList<HostPointerNode>()
     private var scheduled = false
     private var flushing = false
@@ -685,7 +674,7 @@ internal class PointerRouter(val alive: (Int) -> Boolean) {
         when (event.type) {
             PointerEventType.Press -> press(top, event, change)
             PointerEventType.Release -> release(top, event, change)
-            PointerEventType.Scroll -> wheel(top, change)
+            PointerEventType.Scroll, PointerEventType.PanMove -> wheel(top, event, change)
             PointerEventType.Move, PointerEventType.Enter, PointerEventType.Exit -> motion(top, change)
             else -> Unit
         }
@@ -798,8 +787,15 @@ internal class PointerRouter(val alive: (Int) -> Boolean) {
                 PointerEventType.Enter -> hover(entry, own, event, inside = true)
                 PointerEventType.Exit -> hover(entry, own, event, inside = false)
                 else -> {
+                    // Compose delivers the move that carried the pointer in after the Enter it
+                    // made of it, at the same place. A move that tells the node nothing it was
+                    // not just told is not a move.
+                    val repeat = event.type == PointerEventType.Move &&
+                        own.position.x == entry.lastX &&
+                        own.position.y == entry.lastY &&
+                        buttonsOf(event, own) == entry.lastButtons
                     entry.remember(own, event)
-                    if (index <= start && entry.wants(PointerKind.Move)) {
+                    if (!repeat && index <= start && entry.wants(PointerKind.Move)) {
                         entry.movePending = true
                         enqueue(entry)
                     }
@@ -847,26 +843,50 @@ internal class PointerRouter(val alive: (Int) -> Boolean) {
         unsettled.clear()
     }
 
-    private fun wheel(top: Int, change: PointerInputChange) {
+    /**
+     * Sends one wheel, or one trackpad pan, along the chain at once, innermost first, until a
+     * handler consumes it. A consumed one is consumed for Compose too, so nothing scrolls with
+     * it. A move held from before goes first, so the wheel does not overtake it.
+     */
+    private fun wheel(top: Int, event: PointerEvent, change: PointerInputChange) {
         val pointer = change.id.value
-        val deltaX = change.scrollDelta.x
-        val deltaY = change.scrollDelta.y
+        val pan = event.type == PointerEventType.PanMove
+        var consumed = false
         for (index in top downTo 0) {
             val entry = stack[index] ?: continue
-            val event = entry.current ?: continue
+            val seen = entry.current ?: continue
             val own = entry.changeFor(pointer) ?: continue
-            entry.remember(own, event)
-            if (!entry.wants(PointerKind.Wheel)) continue
-            val mode = entry.wheelMode
-            // Travel that is not added to what is held is sent first, not mixed into it.
-            if (entry.wheelPending && entry.wheelPendingMode != mode) flush()
+            entry.remember(own, seen)
+            if (consumed || !entry.wants(PointerKind.Wheel)) continue
+            flush()
+            // A pan is pixels already. Its offset is the way the fingers moved, which is the
+            // way a wheel's travel points: positive scrolls down, the content going up.
+            val mode = if (pan) WheelDeltaMode.Pixel else entry.wheelMode
+            val travel = if (pan) own.panOffset else own.scrollDelta
             // Pixels are a length like a position is, so they are sent in the same unit.
             val scale = if (mode == WheelDeltaMode.Pixel) 1f / entry.pxPerUnit else 1f
-            entry.wheelX += deltaX * scale
-            entry.wheelY += deltaY * scale
-            entry.wheelPendingMode = mode
-            entry.wheelPending = true
-            enqueue(entry)
+            if (entry.send(PointerKind.Wheel, deltaX = travel.x * scale, deltaY = travel.y * scale, deltaMode = mode)) {
+                consumed = true
+            }
+        }
+        if (consumed) {
+            val changes = event.changes
+            for (index in changes.indices) changes[index].consume()
+        }
+    }
+
+    /**
+     * Routes a wheel from a scroll container's wheel gate, which Compose reaches before the
+     * container and before the subscribers above it. Everything still on the stack then is
+     * above the gate. A wheel already routed, by a subscriber inside the container, is not
+     * routed again.
+     */
+    fun routeWheelEarly(event: PointerEvent) {
+        if (depth == 0) return
+        val changes = event.changes
+        for (index in changes.indices) {
+            val change = changes[index]
+            if (markRouted(change.id.value)) route(depth - 1, event, change)
         }
     }
 
@@ -881,9 +901,6 @@ internal class PointerRouter(val alive: (Int) -> Boolean) {
         if (held) flush()
         node.pressed = 0
         node.movePending = false
-        node.wheelPending = false
-        node.wheelX = 0f
-        node.wheelY = 0f
         // A Host that answers a held Move by tearing a window off cancels from inside the
         // flush that sent it. The flush is walking the list and empties it when it is done.
         if (!flushing) pending.remove(node)
@@ -1026,8 +1043,8 @@ internal class PointerRouter(val alive: (Int) -> Boolean) {
     }
 
     /**
-     * Sends every held move and wheel, innermost node first. Called at the start of a frame,
-     * and before anything that is sent at once so nothing overtakes a move that came first.
+     * Sends every held move, innermost node first. Called at the start of a frame, and before
+     * anything that is sent at once so nothing overtakes a move that came first.
      */
     fun flush() {
         if (flushing) return
@@ -1037,7 +1054,6 @@ internal class PointerRouter(val alive: (Int) -> Boolean) {
         try {
             var moveTaken = false
             var moveTakenPointer = 0
-            var wheelTaken = false
             var index = 0
             while (index < pending.size) {
                 val node = pending[index++]
@@ -1046,23 +1062,6 @@ internal class PointerRouter(val alive: (Int) -> Boolean) {
                     if (!(moveTaken && moveTakenPointer == node.lastPointerId) && node.send(PointerKind.Move)) {
                         moveTaken = true
                         moveTakenPointer = node.lastPointerId
-                    }
-                }
-                if (node.wheelPending) {
-                    node.wheelPending = false
-                    val deltaX = node.wheelX
-                    val deltaY = node.wheelY
-                    node.wheelX = 0f
-                    node.wheelY = 0f
-                    if (!wheelTaken) {
-                        val taken = node.send(
-                            PointerKind.Wheel,
-                            deltaX = deltaX,
-                            deltaY = deltaY,
-                            deltaMode = node.wheelPendingMode,
-                        )
-                        node.wheelTaken = taken
-                        wheelTaken = taken
                     }
                 }
             }
@@ -1155,4 +1154,74 @@ internal class PointerRouter(val alive: (Int) -> Boolean) {
         for (index in 0 until longPressDepth) longPressChain[index] = null
         longPressDepth = 0
     }
+}
+
+/** Whether a node subscribed to the wheel among its pointer events. */
+internal fun HostNode.subscribesToWheel(): Boolean =
+    subscribesToPointer() && pointerKinds() and pointerKindBit(PointerKind.Wheel) != 0
+
+/** Whether a node strictly above `nodeId` subscribes to the wheel. Read in composition too. */
+internal fun NodeTable.wheelSubscriberAbove(nodeId: Int): Boolean {
+    var current = node(nodeId)?.parentId ?: return false
+    var steps = 0
+    while (current != NodeTable.ROOT_ID && steps++ <= 1024) {
+        val entry = node(current) ?: return false
+        if (entry.subscribesToWheel()) return true
+        current = entry.parentId
+    }
+    return false
+}
+
+/**
+ * The wheel gate of a scroll container with a wheel subscriber above it: placed just inside
+ * the container's scroll modifier, so in Compose's main pass it is reached before the
+ * container is. It routes the wheel to the subscribers above at once, and a wheel one of them
+ * consumed is consumed for Compose too, so the container does not scroll with it. The wheel is
+ * routed once, whichever of the gate and a subscriber inside the container reaches it first.
+ */
+@Composable
+internal fun Modifier.wheelGate(node: HostNode, table: NodeTable): Modifier {
+    if (!table.wheelSubscriberAbove(node.id)) return this
+    return this.then(WheelGateElement(table.pointers))
+}
+
+private data class WheelGateElement(val router: PointerRouter) : ModifierNodeElement<WheelGateNode>() {
+    override fun create() = WheelGateNode(router)
+
+    override fun update(node: WheelGateNode) {
+        if (node.router !== router) {
+            node.router.wheelGates--
+            router.wheelGates++
+            node.router = router
+        }
+    }
+}
+
+internal class WheelGateNode(var router: PointerRouter) : Modifier.Node(), PointerInputModifierNode {
+    override fun onAttach() {
+        router.wheelGates++
+    }
+
+    override fun onDetach() {
+        router.wheelGates--
+    }
+
+    override fun onPointerEvent(pointerEvent: PointerEvent, pass: PointerEventPass, bounds: IntSize) {
+        if (pass != PointerEventPass.Main) return
+        val type = pointerEvent.type
+        if (type != PointerEventType.Scroll && type != PointerEventType.PanMove) return
+        router.routeWheelEarly(pointerEvent)
+    }
+
+    override fun onCancelPointerInput() = Unit
+}
+
+/**
+ * [wheelGate] for a code editor's surface, through the node [LocalScrollHost] names. Goes just
+ * inside the surface's scroll modifier, like a container's.
+ */
+@Composable
+internal fun Modifier.editorWheelGate(): Modifier {
+    val host = LocalScrollHost.current ?: return this
+    return wheelGate(host.node, host.table)
 }

@@ -8,7 +8,7 @@ import java.nio.charset.StandardCharsets
 
 enum class WidgetKind { Column, Row, Box, Text, TextField, Button, Spacer, LazyColumn, ScrollColumn, Image, Icon, Checkbox, RadioButton, Switch, Slider, ProgressIndicator, Divider, Card, Surface, Dialog, Menu, Tabs, TopAppBar, LazyRow, Tooltip, Canvas, DatePicker, TimePicker, Dropdown, Navigation, NavigationItem, Sheet, Scaffold, ScaffoldSlot, LazyGrid, FileDropTarget, ScrollRow, Chip, FloatingAction, Badge, SelectionContainer, SplitPane, CodeEditor, AbsoluteBox, Window, FlowRow, Popover, NativeView, LinearProgressIndicator }
 
-enum class PropertyKind { Text, Placeholder, Enabled, Multiline, OnClick, OnValueChange, OnSubmit, OnFocusLost, OnKeyDown, ItemCount, ItemKey, OnRangeRequested, TypeRole, FontSize, FontWeight, LineHeight, LetterSpacing, Color, TextAlign, MaxLines, Overflow, Arrangement, Spacing, SpaceRole, Alignment, Variant, Asset, Checked, Steps, Determinate, Circular, Vertical, Open, OnDismiss, SelectedIndex, Commands, Value, Min, Max, Icon, Slot, Columns, MinColumnWidth, Spans, OnFilesEntered, OnFilesDropped, Section, Count, Collapsible, ButtonKind, Decorations, SyntaxSpans, TabWidth, OnEditRejected, OnHover, OnSave, OnDecorationClick, Folds, GutterDecorations, OnSelectionChange, Font, WordBreak, OverflowWrap, TabSize, AbsoluteSize, SoftWrap, SpanFonts, OnVisibleRangeChange, OnEditorFocusChange, OnFoldChange, OnCompositionChange, OnPointer, PointerKinds, Cursor, UserSelect, IslandZoom, WindowTitle, WindowSize, WindowMinSize, WindowResizable, WindowChrome, WindowTitleBar, WindowIcon, WindowPosition, WindowRestoreKey, WindowZoomLevel, DragFromPointer, OnWindowCloseRequested, OnWindowFocusChanged, OnWindowMoved, OnWindowDrag, OnWindowUnavailable, OnWindowClosed, OnWindowDragOver, TearOffKey, OnFocusGained, OnKeyUp, AccessibleName, TrackColor, ThumbColor, ActiveTrackColor, ContainerColor, CheckColor, ControlSize, ReportSize, Scrim, Bare, HorizontalSpacing, VerticalSpacing, HorizontalAlignment, VerticalAlignment, MaxItemsInEachRow, Placement, Align, OffsetDp, LineNumbers, GutterMinWidthDp, GutterPaddingDp, TextInsetDp, CodeEditorColors, OnCodeMetrics, OnCodeScrolled, CompactNavigation, OnScrollChanged, CollapseBelow, Snap, MaxHeightFraction, FontFeatureSettings, OnMotionFinished, OnEditGroupResult, OnCaretRect, OnKeyPreview, OnCodePointer, RadioGroup, Minimap, ViewZones, WordWrap, ContentScale, ThumbSize, PlaceholderColor, CaretColor, IconAsset, Presentation, MaxWidth, Separator, SpanFontFeatures, ContentPaddingDp, FixedGutterColumns, ThumbElevation, TrackBorder, SheetHandle, ReadOnly, NativeVisible, OnNativeViewFocus, Indeterminate, OutlineColor, RichText, OnTextFormat, OnRichTextChanged, FoldColumnWidthDp, InsertSpaces, OnBackRequested, SheetDetents, SheetDragToDismiss, ActiveDescendant, ShortcutLabel, MenuEntry, ImagePlayback, Progress }
+enum class PropertyKind { Text, Placeholder, Enabled, Multiline, OnClick, OnValueChange, OnSubmit, OnFocusLost, OnKeyDown, ItemCount, ItemKey, OnRangeRequested, TypeRole, FontSize, FontWeight, LineHeight, LetterSpacing, Color, TextAlign, MaxLines, Overflow, Arrangement, Spacing, SpaceRole, Alignment, Variant, Asset, Checked, Steps, Determinate, Circular, Vertical, Open, OnDismiss, SelectedIndex, Commands, Value, Min, Max, Icon, Slot, Columns, MinColumnWidth, Spans, OnFilesEntered, OnFilesDropped, Section, Count, Collapsible, ButtonKind, Decorations, SyntaxSpans, TabWidth, OnEditRejected, OnHover, OnSave, OnDecorationClick, Folds, GutterDecorations, OnSelectionChange, Font, WordBreak, OverflowWrap, TabSize, AbsoluteSize, SoftWrap, SpanFonts, OnVisibleRangeChange, OnEditorFocusChange, OnFoldChange, OnCompositionChange, OnPointer, PointerKinds, Cursor, UserSelect, IslandZoom, WindowTitle, WindowSize, WindowMinSize, WindowResizable, WindowChrome, WindowTitleBar, WindowIcon, WindowPosition, WindowRestoreKey, WindowZoomLevel, DragFromPointer, OnWindowCloseRequested, OnWindowFocusChanged, OnWindowMoved, OnWindowDrag, OnWindowUnavailable, OnWindowClosed, OnWindowDragOver, TearOffKey, OnFocusGained, OnKeyUp, AccessibleName, TrackColor, ThumbColor, ActiveTrackColor, ContainerColor, CheckColor, ControlSize, ReportSize, Scrim, Bare, HorizontalSpacing, VerticalSpacing, HorizontalAlignment, VerticalAlignment, MaxItemsInEachRow, Placement, Align, OffsetDp, LineNumbers, GutterMinWidthDp, GutterPaddingDp, TextInsetDp, CodeEditorColors, OnCodeMetrics, OnCodeScrolled, CompactNavigation, OnScrollChanged, CollapseBelow, Snap, MaxHeightFraction, FontFeatureSettings, OnMotionFinished, OnEditGroupResult, OnCaretRect, OnKeyPreview, OnCodePointer, RadioGroup, Minimap, ViewZones, WordWrap, ContentScale, ThumbSize, PlaceholderColor, CaretColor, IconAsset, Presentation, MaxWidth, Separator, SpanFontFeatures, ContentPaddingDp, FixedGutterColumns, ThumbElevation, TrackBorder, SheetHandle, ReadOnly, NativeVisible, OnNativeViewFocus, Indeterminate, OutlineColor, RichText, OnTextFormat, OnRichTextChanged, FoldColumnWidthDp, InsertSpaces, OnBackRequested, SheetDetents, SheetDragToDismiss, ActiveDescendant, ShortcutLabel, MenuEntry, OnNestedScroll, NestedScrollKinds, ImagePlayback, Progress }
 
 enum class Key { Enter, Other, Escape, Tab, Backspace, Delete, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Home, End, PageUp, PageDown, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, ContextMenu }
 
@@ -169,6 +169,12 @@ enum class BackgroundRepeat { NoRepeat, Repeat, RepeatX, RepeatY }
 enum class SheetPresentation { Edge, Centered }
 
 enum class BackSource { SystemBack, Escape, PointerBack, EdgeSwipe }
+
+enum class NestedScrollPhase { PreScroll, PostScroll, PreFling, PostFling, Settled }
+
+enum class NestedScrollSource { Drag, Wheel, Fling }
+
+enum class NestedScrollPointer { None, Mouse, Touch, Pen, Trackpad }
 
 /**
  * The `TypeRole` property of text with no rung of the ladder at all: CSS text, whose
@@ -2022,13 +2028,14 @@ sealed interface HostEvent {
     }
     data class AssetWanted(override val nodeId: Int, override val handlerId: Long, val assetId: Int) : HostEvent
     data class BackRequested(override val nodeId: Int, override val handlerId: Long, val source: BackSource) : HostEvent
+    data class NestedScroll(override val nodeId: Int, override val handlerId: Long, val phase: NestedScrollPhase, val source: NestedScrollSource, val pointerType: NestedScrollPointer, val availableX: kotlin.Float, val availableY: kotlin.Float, val consumedX: kotlin.Float, val consumedY: kotlin.Float) : HostEvent
 }
 
 class ProtocolException(message: String, val offset: Int) :
     IllegalArgumentException("$message at byte offset $offset")
 
 object Protocol {
-    const val SCHEMA_HASH: Long = -4502448220158099061L
+    const val SCHEMA_HASH: Long = -3045972397184128006L
     const val PROTOCOL_VERSION: Int = 1
 
     private const val TAG_ENVELOPE = 0
@@ -2766,6 +2773,7 @@ object Protocol {
                 is HostEvent.RichTextChanged -> event.text.toByteArray(StandardCharsets.UTF_8) + event.characters + event.paragraphs
                 is HostEvent.AssetWanted -> null
                 is HostEvent.BackRequested -> null
+                is HostEvent.NestedScroll -> null
             }
             val recordLength = when (event) {
                 is HostEvent.Clicked -> 16
@@ -2832,6 +2840,7 @@ object Protocol {
                 is HostEvent.RichTextChanged -> 40
                 is HostEvent.AssetWanted -> 20
                 is HostEvent.BackRequested -> 20
+                is HostEvent.NestedScroll -> 44
             }
             val totalLength = recordLength.toLong() + (text?.size ?: 0)
             if (totalLength > Int.MAX_VALUE || totalLength > out.remaining().toLong()) {
@@ -2902,6 +2911,7 @@ object Protocol {
                 is HostEvent.RichTextChanged -> 69
                 is HostEvent.AssetWanted -> 71
                 is HostEvent.BackRequested -> 70
+                is HostEvent.NestedScroll -> 15
             }
             out.putShort(tag.toShort())
             out.putShort(recordLength.toShort())
@@ -3208,8 +3218,57 @@ object Protocol {
                 }
                 is HostEvent.AssetWanted -> out.putInt(event.assetId)
                 is HostEvent.BackRequested -> out.putInt(backSourceTag(event.source))
+                is HostEvent.NestedScroll -> {
+                    out.putInt(nestedScrollPhaseTag(event.phase))
+                    out.putInt(nestedScrollSourceTag(event.source))
+                    out.putInt(nestedScrollPointerTag(event.pointerType))
+                    out.putFloat(event.availableX)
+                    out.putFloat(event.availableY)
+                    out.putFloat(event.consumedX)
+                    out.putFloat(event.consumedY)
+                }
             }
             if (text != null) out.put(text)
+            return out.position() - start
+        } finally {
+            out.order(previousOrder)
+        }
+    }
+
+    /**
+     * Encodes one `NestedScroll` event from its fields into `out` (little-endian), returns bytes
+     * written: the record [encodeEvent] writes for it, with no event object built first.
+     */
+    fun encodeNestedScroll(
+        nodeId: Int,
+        handlerId: Long,
+        phase: NestedScrollPhase,
+        source: NestedScrollSource,
+        pointerType: NestedScrollPointer,
+        availableX: kotlin.Float,
+        availableY: kotlin.Float,
+        consumedX: kotlin.Float,
+        consumedY: kotlin.Float,
+        out: ByteBuffer,
+    ): Int {
+        if (out.remaining() < 44) {
+            throw ProtocolException("event output buffer is too small", 0)
+        }
+        val start = out.position()
+        val previousOrder = out.order()
+        out.order(ByteOrder.LITTLE_ENDIAN)
+        try {
+            out.putShort(15.toShort())
+            out.putShort(44.toShort())
+            out.putInt(nodeId)
+            out.putLong(handlerId)
+            out.putInt(nestedScrollPhaseTag(phase))
+            out.putInt(nestedScrollSourceTag(source))
+            out.putInt(nestedScrollPointerTag(pointerType))
+            out.putFloat(availableX)
+            out.putFloat(availableY)
+            out.putFloat(consumedX)
+            out.putFloat(consumedY)
             return out.position() - start
         } finally {
             out.order(previousOrder)
@@ -3466,6 +3525,8 @@ object Protocol {
         219 -> PropertyKind.ActiveDescendant
         228 -> PropertyKind.ShortcutLabel
         229 -> PropertyKind.MenuEntry
+        74 -> PropertyKind.OnNestedScroll
+        233 -> PropertyKind.NestedScrollKinds
         257 -> PropertyKind.ImagePlayback
         27 -> PropertyKind.Progress
         else -> throw ProtocolException("unknown property tag $tag", offset)
@@ -3620,6 +3681,28 @@ object Protocol {
         WheelDeltaMode.Pixel -> 0
         WheelDeltaMode.Line -> 1
         WheelDeltaMode.Page -> 2
+    }
+
+    private fun nestedScrollPhaseTag(value: NestedScrollPhase): Int = when (value) {
+        NestedScrollPhase.PreScroll -> 1
+        NestedScrollPhase.PostScroll -> 2
+        NestedScrollPhase.PreFling -> 3
+        NestedScrollPhase.PostFling -> 4
+        NestedScrollPhase.Settled -> 5
+    }
+
+    private fun nestedScrollSourceTag(value: NestedScrollSource): Int = when (value) {
+        NestedScrollSource.Drag -> 1
+        NestedScrollSource.Wheel -> 2
+        NestedScrollSource.Fling -> 3
+    }
+
+    private fun nestedScrollPointerTag(value: NestedScrollPointer): Int = when (value) {
+        NestedScrollPointer.None -> 0
+        NestedScrollPointer.Mouse -> 1
+        NestedScrollPointer.Touch -> 2
+        NestedScrollPointer.Pen -> 3
+        NestedScrollPointer.Trackpad -> 4
     }
 
     private fun paletteRole(tag: Int): ColorRole? = when (tag) {
@@ -4412,6 +4495,31 @@ object Protocol {
         3 -> BackSource.PointerBack
         4 -> BackSource.EdgeSwipe
         else -> throw ProtocolException("unknown BackSource tag $tag", offset)
+    }
+
+    private fun nestedScrollPhase(tag: Int, offset: Int): NestedScrollPhase = when (tag) {
+        1 -> NestedScrollPhase.PreScroll
+        2 -> NestedScrollPhase.PostScroll
+        3 -> NestedScrollPhase.PreFling
+        4 -> NestedScrollPhase.PostFling
+        5 -> NestedScrollPhase.Settled
+        else -> throw ProtocolException("unknown NestedScrollPhase tag $tag", offset)
+    }
+
+    private fun nestedScrollSource(tag: Int, offset: Int): NestedScrollSource = when (tag) {
+        1 -> NestedScrollSource.Drag
+        2 -> NestedScrollSource.Wheel
+        3 -> NestedScrollSource.Fling
+        else -> throw ProtocolException("unknown NestedScrollSource tag $tag", offset)
+    }
+
+    private fun nestedScrollPointer(tag: Int, offset: Int): NestedScrollPointer = when (tag) {
+        0 -> NestedScrollPointer.None
+        1 -> NestedScrollPointer.Mouse
+        2 -> NestedScrollPointer.Touch
+        3 -> NestedScrollPointer.Pen
+        4 -> NestedScrollPointer.Trackpad
+        else -> throw ProtocolException("unknown NestedScrollPointer tag $tag", offset)
     }
 
     private fun paint(bits: Long, offset: Int): Paint {
