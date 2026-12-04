@@ -85,7 +85,7 @@ fn lifecycle(running: bool) -> HostEvent<'static> {
 }
 
 /// Starts a Host for `content` with the power mode forgotten and the UI running.
-fn start(content: impl Fn() + 'static) -> (ComposeHost, Tree) {
+fn start(content: impl Fn() + Send + Sync + 'static) -> (ComposeHost, Tree) {
     compose_rust::app_state::reset_power_mode();
     let mut host = ComposeHost::with_content(content);
     let mut tree = Tree::default();
