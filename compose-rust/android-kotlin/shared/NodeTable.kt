@@ -2205,6 +2205,9 @@ class NodeTable {
 
                 // Whether a text field rejects edits while keeping focus, selection and copy.
                 PropertyKind.ReadOnly,
+                // Whether it masks its text, and which soft keyboard it asks for.
+                PropertyKind.TextFieldObscured,
+                PropertyKind.TextFieldInputKind,
                 // Whether it keeps character and paragraph formatting, and the two handlers
                 // that hear the formatting at the selection and the document.
                 PropertyKind.RichText,

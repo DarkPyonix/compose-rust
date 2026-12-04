@@ -20,6 +20,11 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.isEditable
+import androidx.compose.ui.semantics.password
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -31,6 +36,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -120,6 +127,15 @@ internal fun HostTextField(
     // already drew one, and a second frame inside the first reads as a field in a field.
     val bare = node.flag(PropertyKind.Bare, default = false)
     val enabled = node.flag(PropertyKind.Enabled, default = true)
+    // A masked field draws a mask character for each character, refuses copy and cut, and
+    // is a password field to assistive technology. Its value is still the typed one, and
+    // that is what the Host is told. Turning it on or off redraws the same field: the value
+    // and the caret are this node's state and stay.
+    val obscured = node.flag(PropertyKind.TextFieldObscured, default = false)
+    val keyboardType = textFieldKeyboardType(
+        (node.property(PropertyKind.TextFieldInputKind) as? PropertyValue.Integer)?.value,
+        obscured,
+    )
     val changeHandler = node.handler(PropertyKind.OnValueChange)
     val submitHandler = node.handler(PropertyKind.OnSubmit)
     val keyDownHandler = node.handler(PropertyKind.OnKeyDown)
@@ -194,6 +210,7 @@ internal fun HostTextField(
     // parent to size it by. The tokens that fit keep the mode's breaks, which is all
     // `Anywhere` asks of them.
     val breakMode = fieldBreakMode(node.role(PropertyKind.WordBreak, WordBreak.entries.toTypedArray()))
+    val masked = remember { PasswordVisualTransformation() }
     val fieldText = remember(chain, breakMode) {
         if (chain == null && breakMode == BreakMode.Normal) {
             VisualTransformation.None
@@ -288,7 +305,11 @@ internal fun HostTextField(
         // guard that keeps Enter away from Rust during a Korean composition.
         .onPreviewKeyEvent { event ->
             val composingNow = value.composition != null
-            if (composingNow && event.type == KeyEventType.KeyDown &&
+            if (obscured && isCopyOrCutShortcut(event)) {
+                // Taken here so the text field never sees it: what a masked field holds
+                // does not leave it through the clipboard.
+                true
+            } else if (composingNow && event.type == KeyEventType.KeyDown &&
                 (event.key == Key.Escape || event.key == Key.Back)
             ) {
                 applyValueChange(value.copy(composition = null))
@@ -379,12 +400,16 @@ internal fun HostTextField(
         onValueChange = applyValueChange,
         modifier = (if (readOnly) inputModifier.semantics { isEditable = false } else inputModifier)
             // A field of many lines is a text area to a reader.
-            .then(if (multiline) Modifier.semantics { this[MultiLineText] = true } else Modifier),
+            .then(if (multiline) Modifier.semantics { this[MultiLineText] = true } else Modifier)
+            // Said here as well as by the masking itself, so a reader hears a password
+            // field whatever the text field infers.
+            .then(if (obscured) Modifier.semantics { password() } else Modifier),
         enabled = enabled,
         readOnly = readOnly,
         singleLine = !multiline,
         textStyle = textStyle,
-        visualTransformation = fieldText,
+        visualTransformation = if (obscured) masked else fieldText,
+        keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
         cursorBrush = SolidColor(caretColor),
         decorationBox = { inner ->
             Box(
@@ -453,6 +478,41 @@ internal fun HostTextField(
  * was going to be replaced the moment you started typing.
  */
 private const val PLACEHOLDER_ALPHA = 0.55f
+
+/**
+ * The soft keyboard a field asks for, from its input kind tag: 0 Text, 1 Number, 2 Decimal,
+ * 3 Phone, 4 Email, 5 Uri. Absent, or a tag this renderer does not know, is Text. A masked
+ * field asks for the password keyboard whatever its kind, which turns off suggestions and
+ * learning on the platforms that have them.
+ *
+ * It is a hint and not a filter: the field takes whatever a hardware keyboard or a paste
+ * gives it, because filtering inside an input method composition breaks the composition.
+ */
+internal fun textFieldKeyboardType(tag: Long?, obscured: Boolean): KeyboardType = when {
+    obscured -> KeyboardType.Password
+    tag == 1L -> KeyboardType.Number
+    tag == 2L -> KeyboardType.Decimal
+    tag == 3L -> KeyboardType.Phone
+    tag == 4L -> KeyboardType.Email
+    tag == 5L -> KeyboardType.Uri
+    else -> KeyboardType.Text
+}
+
+/**
+ * Whether [event] is a key press that copies or cuts: Ctrl or Command with C or X,
+ * Ctrl+Insert, Shift+Delete, or a keyboard's own Copy and Cut keys.
+ */
+internal fun isCopyOrCutShortcut(event: KeyEvent): Boolean {
+    if (event.type != KeyEventType.KeyDown) return false
+    val command = event.isCtrlPressed || event.isMetaPressed
+    return when (event.key) {
+        Key.C, Key.X -> command
+        Key.Insert -> event.isCtrlPressed
+        Key.Delete -> event.isShiftPressed
+        Key.Copy, Key.Cut -> true
+        else -> false
+    }
+}
 
 /**
  * Test hook that receives the value-change callback of the mounted [HostTextField] so a test
