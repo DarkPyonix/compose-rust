@@ -72,18 +72,22 @@ fn opening_messages() -> Vec<Message> {
 
 /// The mark, drawn in an icon's place so the design system says how big it is.
 fn spark() {
-    Icon!(asset_id = compose_rust::asset::asset(
-        compose_rust::schema::AssetKind::Svg,
-        include_bytes!("../assets/spark.svg"),
-    ));
+    Icon!(
+        asset_id = compose_rust::asset::asset(
+            compose_rust::schema::AssetKind::Svg,
+            include_bytes!("../assets/spark.svg"),
+        )
+    );
 }
 
 /// The account's picture, at an icon's size for the same reason.
 fn account_picture() {
-    Icon!(asset_id = compose_rust::asset::asset(
-        compose_rust::schema::AssetKind::Svg,
-        include_bytes!("../assets/avatar.svg"),
-    ));
+    Icon!(
+        asset_id = compose_rust::asset::asset(
+            compose_rust::schema::AssetKind::Svg,
+            include_bytes!("../assets/avatar.svg"),
+        )
+    );
 }
 
 /// What an empty conversation is called, centred over what it is.
