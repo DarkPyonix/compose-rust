@@ -47,7 +47,6 @@ import dev.darkpyonix.composerust.runtime.rememberComposeRustHost
 import dev.darkpyonix.composerust.ui.node.nodeTestTag
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
@@ -186,9 +185,9 @@ private fun wheelColumn(inside: Float = 800f): List<Mutation> = listOf(
  * Every line goes to logcat as "scroll probe: ..." under DxcScrollProbe; the last is
  * "scroll probe: ok" or "scroll probe: N failed".
  *
- * Time is the device's: where a case waits, it waits real milliseconds and frames, not a test
- * clock's. A check of when something happens counts frames of Compose's own clock, so it
- * holds however slow the device is.
+ * No case waits on wall time. A case waits a number of frames, or for an event with a bound
+ * in frames, and a check of when something happens counts frames of Compose's own clock, so
+ * every case holds however slow the device is.
  */
 class ScrollProbeActivity : ComponentActivity() {
     private val scope = MainScope()
@@ -254,6 +253,16 @@ class ScrollProbeActivity : ComponentActivity() {
         setContent(content = content)
         idle()
         check(bounds(SCROLL) != null || bounds(OUTER) != null, "the Host's tree is laid out")
+    }
+
+    /**
+     * Frames until a Settled arrives, then a few more, so a second one would show. Bounded in
+     * frames, not time: a slow device takes longer and still gets the same frames.
+     */
+    private suspend fun untilSettled(host: RecordingHost) {
+        var frames = 0
+        while (host.nested(NestedScrollPhase.Settled).isEmpty() && frames++ < 600) awaitFrame()
+        idle(10)
     }
 
     private fun roots(): List<ViewRootForTest> {
@@ -406,7 +415,7 @@ class ScrollProbeActivity : ComponentActivity() {
         val configuration = ViewConfiguration.get(this)
         // Up at the top: the column cannot go that way, so the whole step is a pull past it.
         wheel(bounds(SCROLL)!!.center, -1f)
-        delay(1_000)
+        untilSettled(host)
         val pulls = host.nested(NestedScrollPhase.PostScroll).filter { it.availableY > 0f }
         check(pulls.isNotEmpty(), "a wheel up at the top is a pull past the edge")
         check(pulls.all { it.source == NestedScrollSource.Wheel && it.pointerType == NestedScrollPointer.Mouse }, "$pulls")
@@ -416,22 +425,64 @@ class ScrollProbeActivity : ComponentActivity() {
     }
 
     private suspend fun fr80_android_wheel_settles_after_the_stop_rule() {
-        val host = RecordingHost(wheelColumn())
-        show { ComposeRustContent(rememberComposeRustHost(host)) }
+        // Counted in frames of Compose's own clock, as the crossing case below is: the second
+        // wheel goes in on the frame after the first, while the first step is still animating,
+        // and Settled must come in the frame the stop rule's wait after the run's last step
+        // ends in, and in no frame before it.
+        val clock = FrameRecorder(AndroidUiDispatcher.CurrentThread[MonotonicFrameClock]!!)
+        val host = RecordingHost(wheelColumn(), clock)
+        lateinit var density: Density
+        showOnClock(clock) {
+            density = LocalDensity.current
+            LaunchedEffect(Unit) { while (true) withFrameNanos { } }
+            ComposeRustContent(rememberComposeRustHost(host))
+        }
         val at = bounds(SCROLL)!!.center
         wheel(at, 1f)
-        // Inside the run: the step's animation and the 50 ms after it have not passed.
-        delay(30)
+        clock.withFrameNanos { }
         check(host.nested(NestedScrollPhase.Settled).isEmpty(), "no Settled while the run goes on")
-        // A second wheel within the run keeps it one run.
+        val second = System.nanoTime()
         wheel(at, 1f)
-        delay(30)
-        check(host.nested(NestedScrollPhase.Settled).isEmpty(), "a wheel inside the run extends it")
-        delay(1_000)
-        val settled = host.nested(NestedScrollPhase.Settled)
-        check(settled.size == 1, "one Settled once no wheel came for the stop rule's time: $settled")
-        check(settled.singleOrNull()?.source == NestedScrollSource.Wheel, "Settled says Wheel: $settled")
-        check(settled.singleOrNull()?.pointerType == NestedScrollPointer.Mouse, "Settled says Mouse: $settled")
+        untilSettled(host)
+        val events = host.events
+        val settled = events.indices.filter { (events[it] as? HostEvent.NestedScroll)?.phase == NestedScrollPhase.Settled }
+        check(settled.size == 1, "one Settled for the one run: $events")
+        check(settled.singleOrNull()?.let { (events[it] as HostEvent.NestedScroll).source } == NestedScrollSource.Wheel, "Settled says Wheel")
+        check(
+            settled.singleOrNull()?.let { (events[it] as HostEvent.NestedScroll).pointerType } == NestedScrollPointer.Mouse,
+            "Settled says Mouse",
+        )
+        if (settled.size != 1) return
+        // The steps the run sent, each with the frame it was sent in.
+        val steps = events.indices.filter { (events[it] as? HostEvent.NestedScroll)?.phase == NestedScrollPhase.PostScroll }
+        // The second wheel joins the run where the run finds it, inside a frame of the first
+        // step's animation: that frame sends the animation's step and then the new step's
+        // first part, so it is the first frame after the wheel with two steps in it.
+        val joined = steps.filter { host.times[it] > second }.groupBy { host.inFrame[it] }.values.firstOrNull { it.size >= 2 }
+        check(joined != null, "the second wheel joined the run while its first step animated: $events")
+        if (joined == null) return
+        // The last animation runs from just after the joined frame's first part to the end of
+        // both steps; its length in ms is the fork's rule on that distance.
+        val first = joined[1]
+        val distance = steps.filter { it > first }.sumOf { abs((events[it] as HostEvent.NestedScroll).consumedY).toDouble() }.toFloat()
+        val speed = with(density) { 1.dp.toPx() }
+        val animation = (distance / speed).roundToInt().coerceAtMost(100)
+        val wait = maxOf(0L, 50L - animation)
+        val last = steps.last()
+        val frames = clock.frames
+        val expected = if (wait == 0L) {
+            frames.indexOf(host.inFrame[last])
+        } else {
+            val due = host.times[last] + wait * 1_000_000L
+            frames.indexOfLast { it <= due }
+        }
+        val actual = frames.indexOf(host.inFrame[settled.single()])
+        check(actual >= expected, "no Settled before the frame the stop rule's wait ends in: frame $actual, $expected expected")
+        check(
+            actual == expected,
+            "Settled came in frame $actual, the stop rule's $wait ms after the last step ends in frame $expected " +
+                "(the last animation took $animation ms)",
+        )
     }
 
     private suspend fun fr80_android_wheel_reaching_the_edge_mid_animation_settles_by_the_stop_rule() {
@@ -443,7 +494,7 @@ class ScrollProbeActivity : ComponentActivity() {
         wheel(bounds(SCROLL)!!.center, 1f)
         awaitFrame()
         check(host.nested(NestedScrollPhase.Settled).isEmpty(), "no Settled at the first frame of the step")
-        delay(1_000)
+        untilSettled(host)
         val pushes = host.nested(NestedScrollPhase.PostScroll).filter { it.availableY < 0f }
         check(pushes.isNotEmpty(), "what the column could not take went on as PostScroll")
         check(pushes.all { it.source == NestedScrollSource.Wheel }, "$pushes")
@@ -476,7 +527,7 @@ class ScrollProbeActivity : ComponentActivity() {
         }
         val configuration = ViewConfiguration.get(this)
         wheel(bounds(SCROLL)!!.center, 1f)
-        delay(1_500)
+        untilSettled(host)
         val events = host.events
         val crossing = events.indices.firstOrNull { index ->
             val event = events[index]
