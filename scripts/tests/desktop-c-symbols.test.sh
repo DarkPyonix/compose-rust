@@ -59,9 +59,11 @@ declared="$(printf '%s\n' $declared $loop_names | sort -u)"
 # again here, so that adding a file to a build is not a way of quietly failing this.
 macos_files="$(grep -ho 'c/[a-z0-9_]*\.[mc]' "$scripts/build-native.sh" | sort -u)
 $fork_window/graalvm/graalvm-macos/native/appkit_window.m
-$fork_window/graalvm/graalvm-macos/native/appkit_accessibility.h"
+$fork_window/graalvm/graalvm-macos/native/appkit_accessibility.h
+$fork_window/graalvm/graalvm-macos/native/appkit_native_views.h"
 linux_files="$(grep -ho 'c/[a-z0-9_]*\.[mc]' "$scripts/build-native-linux.sh" | sort -u)
-$fork_window/graalvm/graalvm-linux/c/x11_window.c"
+$fork_window/graalvm/graalvm-linux/c/x11_window.c
+$fork_window/linux-shared/c/x11_native_views.c"
 windows_files="$(grep -ho 'c[/\\][a-z0-9_]*\.[mc]' "$scripts/build-native-windows.ps1" |
     tr '\\' '/' | sort -u)
 $fork_window/windows-shared/c/win32_window.c
@@ -125,7 +127,8 @@ check() {
         for file in $files; do
             [ -f "$file" ] || continue
             local count
-            count="$(for_desktop "$macro" "$file" |
+            # A prototype (the line ends in ");") declares a name and defines nothing.
+            count="$(for_desktop "$macro" "$file" | grep -Ev '\)[[:space:]]*;[[:space:]]*$' |
                 grep -Ec "^[a-zA-Z_][a-zA-Z0-9_ *]*[ *]$symbol\(" || true)"
             defined=$((defined + count))
         done
