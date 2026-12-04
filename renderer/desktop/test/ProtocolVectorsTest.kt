@@ -23,6 +23,7 @@ import dev.darkpyonix.composerust.protocol.Severity
 import dev.darkpyonix.composerust.protocol.HoverPhase
 import dev.darkpyonix.composerust.protocol.DecorationRecord
 import dev.darkpyonix.composerust.protocol.DecorationKind
+import dev.darkpyonix.composerust.protocol.DrawCommands
 import dev.darkpyonix.composerust.protocol.CodeEditorRecords
 import dev.darkpyonix.composerust.protocol.FoldRecord
 import dev.darkpyonix.composerust.protocol.GutterDecorationKind
@@ -167,8 +168,18 @@ class ProtocolVectorsTest {
                 is Mutation.ControlAnimation -> false
             }
         }
+        // A Canvas reports each command it cannot draw once, for the list it ends up with.
+        // The vector's list keeps the retired tag 6 record, which is one such command.
+        val drawProblems = mutations.filterIsInstance<Mutation.SetProp>()
+            .filter { it.nodeId in created && it.property == PropertyKind.Commands }
+            .associateBy { it.nodeId }
+            .values
+            .sumOf { set ->
+                val bytes = (set.value as? PropertyValue.Bytes)?.value ?: return@sumOf 0
+                ArrayList<String>().also { DrawCommands.decode(bytes, it) }.size
+            }
         assertEquals(
-            badRecords,
+            badRecords + drawProblems,
             errors.size,
             "every unknown-node record must be reported, and nothing else: " +
                 errors.map { it.message },
