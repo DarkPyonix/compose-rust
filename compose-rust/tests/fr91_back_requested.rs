@@ -19,7 +19,7 @@ const MUTATIONS: &[u8] = include_bytes!("vectors/mutations.bin");
 const EVENTS: &[u8] = include_bytes!("vectors/events.bin");
 
 /// Where the back request sits in the event vector.
-const BACK_AT: usize = 2062;
+const BACK_AT: usize = 2066;
 const BACK_LEN: usize = 20;
 
 fn back(node_id: u32, handler_id: u64, source: BackSource) -> HostEvent<'static> {

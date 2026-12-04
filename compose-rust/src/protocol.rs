@@ -692,9 +692,12 @@ const EVENT_ASSET_WANTED: u16 = 71;
 const EVENT_BACK_REQUESTED: u16 = 70;
 /// `BackRequested` in full: the 16 byte header and the source word.
 const BACK_REQUESTED_LEN: usize = 20;
-const CODE_POINTER_LEN: usize = POINTER_RECORD_LEN + 8;
+/// The pointer record, the line and the column, then the gutter line.
+const CODE_POINTER_LEN: usize = POINTER_RECORD_LEN + 12;
 /// The line and the column of a pointer that is over no character.
 const NO_CODE_POSITION: u32 = u32::MAX;
+/// The gutter line of a pointer that is not over a gutter row.
+const NO_GUTTER_LINE: u32 = u32::MAX;
 
 /// Where `SetWindow` keeps the mode and the last window policy: in the bits of the
 /// `resizable` word above the flag.
@@ -1280,6 +1283,10 @@ pub fn decode_event(bytes: &[u8]) -> Result<HostEvent<'_>, ProtocolError> {
                 }
                 (line, column) => Some(crate::code::Position::new(line, column)),
             };
+            let gutter_line = match read_u32(bytes, POINTER_RECORD_LEN + 8)? {
+                NO_GUTTER_LINE => None,
+                line => Some(line),
+            };
             crate::schema::EventPayload::CodePointer {
                 kind,
                 pointer_id,
@@ -1295,6 +1302,7 @@ pub fn decode_event(bytes: &[u8]) -> Result<HostEvent<'_>, ProtocolError> {
                 delta_mode,
                 timestamp_nanos,
                 position,
+                gutter_line,
             }
         }
         EVENT_CODE_POINTER => return Err(ProtocolError::InvalidRecordLength),
@@ -1593,6 +1601,7 @@ pub fn encode_event(event: &HostEvent<'_>, output: &mut Vec<u8>) -> Result<(), P
         delta_mode,
         timestamp_nanos,
         position,
+        gutter_line,
     } = event.payload
     {
         // The pointer record as a `Pointer` event writes it, under this tag and length.
@@ -1625,6 +1634,7 @@ pub fn encode_event(event: &HostEvent<'_>, output: &mut Vec<u8>) -> Result<(), P
         });
         output.extend_from_slice(&line.to_le_bytes());
         output.extend_from_slice(&column.to_le_bytes());
+        output.extend_from_slice(&gutter_line.unwrap_or(NO_GUTTER_LINE).to_le_bytes());
         return Ok(());
     }
     if let crate::schema::EventPayload::ReducedMotionChanged(state) = event.payload {

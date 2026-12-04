@@ -1990,7 +1990,7 @@ sealed interface HostEvent {
     data class MotionFinished(override val nodeId: Int, override val handlerId: Long, val widthDp: kotlin.Float, val heightDp: kotlin.Float) : HostEvent
     data class CaretRect(override val nodeId: Int, override val handlerId: Long, val line: Int, val column: Int, val x: kotlin.Float, val y: kotlin.Float, val width: kotlin.Float, val height: kotlin.Float) : HostEvent
     data class PositionRect(override val nodeId: Int, override val handlerId: Long, val request: Int, val found: Boolean, val x: kotlin.Float, val y: kotlin.Float, val width: kotlin.Float, val height: kotlin.Float) : HostEvent
-    data class CodePointer(override val nodeId: Int, override val handlerId: Long, val kind: PointerKind, val pointerId: Int, val pointerType: PointerType, val x: kotlin.Float, val y: kotlin.Float, val buttons: Int, val button: Int, val modifiers: Int, val clickCount: Int, val deltaX: kotlin.Float, val deltaY: kotlin.Float, val deltaMode: WheelDeltaMode, val timestampNanos: Long, val line: Int, val column: Int) : HostEvent
+    data class CodePointer(override val nodeId: Int, override val handlerId: Long, val kind: PointerKind, val pointerId: Int, val pointerType: PointerType, val x: kotlin.Float, val y: kotlin.Float, val buttons: Int, val button: Int, val modifiers: Int, val clickCount: Int, val deltaX: kotlin.Float, val deltaY: kotlin.Float, val deltaMode: WheelDeltaMode, val timestampNanos: Long, val line: Int, val column: Int, val gutterLine: Int = -1) : HostEvent
     data class ColorSchemeChanged(override val nodeId: Int, override val handlerId: Long, val scheme: SystemColorScheme) : HostEvent
     data class SelectionsChanged(override val nodeId: Int, override val handlerId: Long, val version: Int, val selections: IntArray) : HostEvent {
         override fun equals(other: Any?): Boolean =
@@ -2822,7 +2822,7 @@ object Protocol {
                 is HostEvent.MotionFinished -> 24
                 is HostEvent.CaretRect -> 40
                 is HostEvent.PositionRect -> 40
-                is HostEvent.CodePointer -> 80
+                is HostEvent.CodePointer -> 84
                 is HostEvent.ColorSchemeChanged -> 20
                 is HostEvent.SelectionsChanged -> 28
                 is HostEvent.DensityChanged -> 20
@@ -3178,6 +3178,7 @@ object Protocol {
                     out.putLong(event.timestampNanos)
                     out.putInt(event.line)
                     out.putInt(event.column)
+                    out.putInt(event.gutterLine)
                 }
                 is HostEvent.ColorSchemeChanged -> {
                     out.putInt(systemColorSchemeTag(event.scheme))

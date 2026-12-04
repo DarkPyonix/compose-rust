@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Which line a `CodeEditor` gutter pointer is on
+
+A `CodePointer` over the gutter (line numbers, gutter decorations, fold markers and the change bar) now carries `gutter_line: Option<u32>`, the line of the row under the pointer from 0, whether or not that row is decorated. It is `None` over the text and below the last line. An application can open a menu at the pointer for a secondary press in the gutter, such as a breakpoint editor. On the wire a `u32` is appended to the payload, with `u32::MAX` for none, so the record is 84 bytes ([#1169](https://github.com/DarkPyonix/compose-rust/issues/1169)).
+
 ### `NativeView` on the Windows Kotlin/Native renderer
 
 The Windows renderer places a Host's platform view in its window. The view is an `HWND` made against the handle that `NativeViewParent` reports, with `kind` `Win32`. The window puts it in a child window of its own, above the frame and above every view attached before it. The view is cut to its ancestors' clip, the surfaces drawn above it are cut out of it, and it moves with the frame it was laid out in. Its focus is reported, and the pointer leaving the scene for it and coming back reaches the scene as an exit and an enter. The view is never destroyed: it is hidden when it is detached or the window closes. See [#932](https://github.com/DarkPyonix/compose-rust/issues/932).

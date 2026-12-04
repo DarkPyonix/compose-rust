@@ -1335,8 +1335,13 @@ internal class FieldPlaces(private val window: FieldWindow) : CodePointerTarget 
     /** The editor's view: everything the reader can see of it. */
     var viewport: LayoutCoordinates? = null
     var layout: (() -> TextLayoutResult?)? = null
+    /** Where the gutter starts and ends, after a minimap on the left. */
+    var gutterLeftPx = 0f
     var gutterWidthPx = 0f
     var textLeftPx = 0f
+
+    /** The line of the gutter row a point this many pixels down the view is on, set where the rows and the scroll are known. */
+    var gutterRowAt: (Float) -> Int? = { null }
 
     /** What a minimap on the right takes off the text's width. */
     var rightInsetPx = 0f
@@ -1374,6 +1379,9 @@ internal class FieldPlaces(private val window: FieldWindow) : CodePointerTarget 
         val rect = caretInRoot(window.model.selection.caret)?.takeIf { caretOnScreen(it, viewport, textLeftPx, rightInsetPx) } ?: return null
         return rect.translate(-view.localToRoot(Offset.Zero))
     }
+
+    override fun gutterLineAt(x: Float, y: Float): Int? =
+        if (x >= gutterLeftPx && x < gutterWidthPx) gutterRowAt(y) else null
 
     override fun positionAt(x: Float, y: Float): CodePosition? {
         if (x < gutterWidthPx) return null
@@ -1528,7 +1536,9 @@ private fun FieldSurface(
     // Where the caret is drawn and where a position is, read after layout. What they find
     // is sent from a coroutine rather than from inside the pass that found it.
     val places = remember(window) { FieldPlaces(window).also { it.layout = { layoutHolder[0]?.invoke() } } }
+    places.gutterLeftPx = minimapLeft.toFloat()
     places.gutterWidthPx = (minimapLeft + gutterWidthPx).toFloat()
+    places.gutterRowAt = { y -> gutterLineAtPx(rows, y + (vertical.offset - padTopPx), rowPx) }
     places.textLeftPx = (minimapLeft + gutterWidthPx + textInsetPx).toFloat()
     places.rightInsetPx = minimapRight.toFloat()
     places.density = density.density
@@ -1899,6 +1909,17 @@ internal fun scrollToReveal(
         RevealAlign.Center -> vertical.scrollTo((top + bottom) / 2 - viewportHeight / 2)
         RevealAlign.Top -> vertical.scrollTo(top)
     }
+}
+
+/**
+ * The line of the gutter row [at] pixels down the document, or null above the first line
+ * and below the last. Any row of a line is that line's, decorated or not.
+ */
+internal fun gutterLineAtPx(rows: RowMap, at: Float, rowPx: Int): Int? {
+    if (at < 0f) return null
+    val y = at.toInt()
+    if (y >= rows.totalPx(rowPx)) return null
+    return rows.lineAtPx(y, rowPx).takeIf { it in 0 until rows.lineCount }
 }
 
 /**

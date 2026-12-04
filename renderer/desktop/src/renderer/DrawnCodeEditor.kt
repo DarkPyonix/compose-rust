@@ -427,6 +427,13 @@ private class DrawnState(
         return answered || model.caretUntold
     }
 
+    override fun gutterLineAt(x: Float, y: Float): Int? {
+        // The gutter is the editor's first columns, after a minimap on the left.
+        val inside = x - originX
+        if (inside < 0f || inside >= gutterWidth) return null
+        return gutterLineAtPx(rows, y + docOffset, rowPx)
+    }
+
     override fun positionAt(x: Float, y: Float): CodePosition? {
         // Asked in the editor's own coordinates, which a minimap on the left moves this part of.
         val inside = x - originX

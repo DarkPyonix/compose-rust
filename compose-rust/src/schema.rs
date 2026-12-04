@@ -4990,7 +4990,9 @@ pub enum EventPayload<'a> {
     /// A pointer event over a code editor: every field a `Pointer` event has, with the same
     /// meaning and the same rules, and the place in the text under the pointer. `position`
     /// is `None` where the pointer is not over a character: over the gutter, past the end
-    /// of a line or below the last one.
+    /// of a line or below the last one. `gutter_line` is the line (from 0) of the gutter row
+    /// under the pointer, whether or not it carries a decoration, and `None` anywhere else:
+    /// over the text, or below the last line.
     CodePointer {
         kind: PointerKind,
         pointer_id: u32,
@@ -5006,6 +5008,7 @@ pub enum EventPayload<'a> {
         delta_mode: WheelDeltaMode,
         timestamp_nanos: u64,
         position: Option<crate::code::Position>,
+        gutter_line: Option<u32>,
     },
     /// Every selection of a code editor, the primary first, read against `version`: sent
     /// while there is more than one, and once more when it comes back to one, to the same

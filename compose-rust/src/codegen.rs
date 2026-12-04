@@ -971,7 +971,7 @@ object ScrollWire {
                 output.push_str(", val version: Int, val selections: IntArray")
             }
             EventPayloadType::CodePointer => output.push_str(
-                ", val kind: PointerKind, val pointerId: Int, val pointerType: PointerType, val x: kotlin.Float, val y: kotlin.Float, val buttons: Int, val button: Int, val modifiers: Int, val clickCount: Int, val deltaX: kotlin.Float, val deltaY: kotlin.Float, val deltaMode: WheelDeltaMode, val timestampNanos: Long, val line: Int, val column: Int",
+                ", val kind: PointerKind, val pointerId: Int, val pointerType: PointerType, val x: kotlin.Float, val y: kotlin.Float, val buttons: Int, val button: Int, val modifiers: Int, val clickCount: Int, val deltaX: kotlin.Float, val deltaY: kotlin.Float, val deltaMode: WheelDeltaMode, val timestampNanos: Long, val line: Int, val column: Int, val gutterLine: Int = -1",
             ),
             // The wire words of the selection's formatting. `flags` holds two bits for each
             // of bold, italic, underline and strikethrough from the lowest bit (0 none, 1 all,
@@ -1917,8 +1917,8 @@ object Protocol {
             EventPayloadType::MotionFinished => 24,
             // Two words and four floats.
             EventPayloadType::CodeCaretRect | EventPayloadType::CodePositionRect => 40,
-            // The pointer record and two words.
-            EventPayloadType::CodePointer => 80,
+            // The pointer record and three words.
+            EventPayloadType::CodePointer => 84,
             // Five words.
             EventPayloadType::CodeEditGroupResult => 36,
             // The version, then the selections' reference.
@@ -2166,6 +2166,7 @@ object Protocol {
                 if event.payload == EventPayloadType::CodePointer {
                     output.push_str("                    out.putInt(event.line)\n");
                     output.push_str("                    out.putInt(event.column)\n");
+                    output.push_str("                    out.putInt(event.gutterLine)\n");
                 }
                 output.push_str("                }\n");
             }
@@ -5204,6 +5205,7 @@ pub fn generate_event_vector() -> Result<Vec<u8>, ProtocolError> {
                 delta_mode: crate::schema::WheelDeltaMode::Pixel,
                 timestamp_nanos: 123_456_789_000,
                 position: Some(crate::code::Position::new(1, 13)),
+                gutter_line: None,
             },
         },
         // What became of the grouped edit in the mutation vector: both of its edits went
@@ -5388,17 +5390,17 @@ pub fn generate_vector_description() -> String {
       {{ "type": "MotionFinished", "offset": 1443, "length": 24, "nodeId": 14, "handlerId": 30, "widthDp": 240.5, "heightDp": 0.0 }},
       {{ "type": "CaretRect", "offset": 1467, "length": 40, "nodeId": 12, "handlerId": 30, "line": 1, "column": 8, "x": 120.5, "y": 64.25, "width": 2.0, "height": 20.0 }},
       {{ "type": "PositionRect", "offset": 1507, "length": 40, "nodeId": 12, "handlerId": 0, "request": 17, "found": true, "x": 88.75, "y": 64.25, "width": 2.0, "height": 20.0 }},
-      {{ "type": "CodePointer", "offset": 1547, "length": 80, "nodeId": 12, "handlerId": 31, "kind": "Down", "pointerId": 1, "pointerType": "Mouse", "x": 96.5, "y": 30.25, "buttons": 1, "button": 1, "modifiers": 8, "clickCount": 1, "deltaX": 0.0, "deltaY": 0.0, "deltaMode": "Pixel", "timestampNanos": 123456789000, "line": 1, "column": 13 }},
-      {{ "type": "CodeEditGroupResult", "offset": 1627, "length": 36, "nodeId": 12, "handlerId": 32, "requestId": 8, "status": "Applied", "baseVersion": 1, "currentVersion": 3, "index": 2 }},
-      {{ "type": "ColorSchemeChanged", "offset": 1663, "length": 20, "nodeId": 0, "handlerId": 0, "scheme": "Dark" }},
-      {{ "type": "SelectionsChanged", "offset": 1683, "length": 76, "nodeId": 12, "handlerId": 33, "version": 4, "selections": [[0, 3, 0, 7], [1, 12, 1, 8], [2, 0, 2, 0]] }},
-      {{ "type": "DensityChanged", "offset": 1759, "length": 20, "nodeId": 0, "handlerId": 0, "scale": 2.0 }},
-      {{ "type": "NativeViewParent", "offset": 1779, "length": 32, "nodeId": 20, "handlerId": 0, "handle": 105553296416496, "kind": 1, "scale": 2.0 }},
-      {{ "type": "NativeViewFocus", "offset": 1811, "length": 24, "nodeId": 25, "handlerId": 301, "focused": true }},
-      {{ "type": "TextFormatAtSelection", "offset": 1835, "length": 36, "nodeId": 26, "handlerId": 34, "bold": "All", "italic": "Mixed", "underline": "None", "strikethrough": "All", "colorMixed": false, "color": "ffcc3300", "role": "Heading", "list": "Numbered", "indent": 2, "quote": "Mixed" }},
-      {{ "type": "RichTextChanged", "offset": 1871, "length": 171, "nodeId": 26, "handlerId": 35, "text": "제목\n굵게 보통\n항목", "characters": [[7, 6, "bold"], [14, 6, "italic", "ffcc3300"], [21, 6, "underline strikethrough"]], "paragraphs": [[0, "Title", "None", 0, false], [21, "Subheading", "Numbered", 2, true]] }},
-      {{ "type": "AssetWanted", "offset": 2042, "length": 20, "nodeId": 0, "handlerId": 0, "assetId": 42 }},
-      {{ "type": "BackRequested", "offset": 2062, "length": 20, "nodeId": 1, "handlerId": 302, "source": "EdgeSwipe" }}
+      {{ "type": "CodePointer", "offset": 1547, "length": 84, "nodeId": 12, "handlerId": 31, "kind": "Down", "pointerId": 1, "pointerType": "Mouse", "x": 96.5, "y": 30.25, "buttons": 1, "button": 1, "modifiers": 8, "clickCount": 1, "deltaX": 0.0, "deltaY": 0.0, "deltaMode": "Pixel", "timestampNanos": 123456789000, "line": 1, "column": 13, "gutterLine": null }},
+      {{ "type": "CodeEditGroupResult", "offset": 1631, "length": 36, "nodeId": 12, "handlerId": 32, "requestId": 8, "status": "Applied", "baseVersion": 1, "currentVersion": 3, "index": 2 }},
+      {{ "type": "ColorSchemeChanged", "offset": 1667, "length": 20, "nodeId": 0, "handlerId": 0, "scheme": "Dark" }},
+      {{ "type": "SelectionsChanged", "offset": 1687, "length": 76, "nodeId": 12, "handlerId": 33, "version": 4, "selections": [[0, 3, 0, 7], [1, 12, 1, 8], [2, 0, 2, 0]] }},
+      {{ "type": "DensityChanged", "offset": 1763, "length": 20, "nodeId": 0, "handlerId": 0, "scale": 2.0 }},
+      {{ "type": "NativeViewParent", "offset": 1783, "length": 32, "nodeId": 20, "handlerId": 0, "handle": 105553296416496, "kind": 1, "scale": 2.0 }},
+      {{ "type": "NativeViewFocus", "offset": 1815, "length": 24, "nodeId": 25, "handlerId": 301, "focused": true }},
+      {{ "type": "TextFormatAtSelection", "offset": 1839, "length": 36, "nodeId": 26, "handlerId": 34, "bold": "All", "italic": "Mixed", "underline": "None", "strikethrough": "All", "colorMixed": false, "color": "ffcc3300", "role": "Heading", "list": "Numbered", "indent": 2, "quote": "Mixed" }},
+      {{ "type": "RichTextChanged", "offset": 1875, "length": 171, "nodeId": 26, "handlerId": 35, "text": "제목\n굵게 보통\n항목", "characters": [[7, 6, "bold"], [14, 6, "italic", "ffcc3300"], [21, 6, "underline strikethrough"]], "paragraphs": [[0, "Title", "None", 0, false], [21, "Subheading", "Numbered", 2, true]] }},
+      {{ "type": "AssetWanted", "offset": 2046, "length": 20, "nodeId": 0, "handlerId": 0, "assetId": 42 }},
+      {{ "type": "BackRequested", "offset": 2066, "length": 20, "nodeId": 1, "handlerId": 302, "source": "EdgeSwipe" }}
     ]
   }}
 }}

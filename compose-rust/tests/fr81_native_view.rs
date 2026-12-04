@@ -26,9 +26,9 @@ const MUTATIONS: &[u8] = include_bytes!("vectors/mutations.bin");
 const EVENTS: &[u8] = include_bytes!("vectors/events.bin");
 
 /// Where the two events sit in the event vector.
-const PARENT_AT: usize = 1779;
+const PARENT_AT: usize = 1783;
 const PARENT_LEN: usize = 32;
-const FOCUS_AT: usize = 1811;
+const FOCUS_AT: usize = 1815;
 const FOCUS_LEN: usize = 24;
 /// The two rich text events that follow them: the formatting at a selection, then a document.
 const RICH_TEXT_EVENTS_LEN: usize = 36 + 171;

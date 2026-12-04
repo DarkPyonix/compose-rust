@@ -1371,11 +1371,12 @@ fn code_pointer(
         delta_mode: compose_rust::WheelDeltaMode::Pixel,
         timestamp_nanos: 123_456_789_000,
         position,
+        gutter_line: None,
     }
 }
 
-/// A pointer over the editor is the 72 byte pointer record and the line and the column
-/// under it, 80 bytes under its own tag, and both halves of the place are `u32::MAX` where
+/// A pointer over the editor is the 72 byte pointer record, the line and the column under
+/// it and the gutter line, 84 bytes under its own tag, and both halves of the place are `u32::MAX` where
 /// it is over no character. Read back, it is a pointer event with the place beside it.
 #[test]
 fn fr38_editor_pointer_reports_text_position_on_the_wire() {
@@ -1388,7 +1389,7 @@ fn fr38_editor_pointer_reports_text_position_on_the_wire() {
 
     let over = code_pointer(compose_rust::PointerKind::Down, Some(Position::new(1, 13)));
     let (length, decoded) = round_trip(over.clone());
-    assert_eq!(length, 80);
+    assert_eq!(length, 84);
     let read = CodePointer::from_payload(&decoded.payload).expect("a code pointer");
     assert_eq!(read.position, Some(Position::new(1, 13)));
     assert_eq!(read.event.kind(), compose_rust::PointerKind::Down);
@@ -1425,13 +1426,14 @@ fn fr38_editor_pointer_reports_text_position_on_the_wire() {
         &mut pointer,
     )
     .unwrap();
-    assert_eq!(&wire[0..4], &[66, 0, 80, 0]);
+    assert_eq!(&wire[0..4], &[66, 0, 84, 0]);
     assert_eq!(&wire[4..72], &pointer[4..72]);
     assert_eq!(&wire[72..80], &[1, 0, 0, 0, 13, 0, 0, 0]);
+    assert_eq!(&wire[80..84], &[0xff; 4]);
 
     // Over no character.
     let (length, decoded) = round_trip(code_pointer(compose_rust::PointerKind::Move, None));
-    assert_eq!(length, 80);
+    assert_eq!(length, 84);
     assert_eq!(
         CodePointer::from_payload(&decoded.payload)
             .unwrap()
@@ -1444,7 +1446,7 @@ fn fr38_editor_pointer_reports_text_position_on_the_wire() {
         &mut nowhere,
     )
     .unwrap();
-    assert_eq!(&nowhere[72..80], &[0xff; 8]);
+    assert_eq!(&nowhere[72..84], &[0xff; 12]);
     // Half of nowhere is a record the two sides disagree on, and a short one is refused.
     nowhere[72..76].copy_from_slice(&0_u32.to_le_bytes());
     assert!(decode_event(&nowhere).is_err());
@@ -1467,7 +1469,53 @@ fn fr38_editor_pointer_reports_text_position_on_the_wire() {
         &mut expected,
     )
     .unwrap();
-    assert_eq!(&events[1547..1627], expected.as_slice());
+    assert_eq!(&events[1547..1631], expected.as_slice());
+}
+
+/// A pointer over the gutter carries the line of the row it is on after the place in the
+/// text, `u32::MAX` where it is over no gutter row, and reads back as the same line.
+#[test]
+fn fr38_gutter_pointer_round_trips() {
+    let gutter = EventPayload::CodePointer {
+        kind: compose_rust::PointerKind::Down,
+        pointer_id: 1,
+        pointer_type: compose_rust::PointerType::Mouse,
+        x: 12.0,
+        y: 50.0,
+        buttons: 2,
+        button: 2,
+        modifiers: 0,
+        click_count: 1,
+        delta_x: 0.0,
+        delta_y: 0.0,
+        delta_mode: compose_rust::WheelDeltaMode::Pixel,
+        timestamp_nanos: 7,
+        position: None,
+        gutter_line: Some(2),
+    };
+    let (length, decoded) = round_trip(gutter.clone());
+    assert_eq!(length, 84);
+    let read = CodePointer::from_payload(&decoded.payload).expect("a code pointer");
+    assert_eq!(read.gutter_line, Some(2));
+    assert_eq!(read.position, None);
+    assert_eq!(read.event.button(), 2);
+
+    let mut wire = Vec::new();
+    encode_event(&HostEvent::new(3, 9, gutter), &mut wire).unwrap();
+    assert_eq!(&wire[72..80], &[0xff; 8]);
+    assert_eq!(&wire[80..84], &[2, 0, 0, 0]);
+
+    // Over the text there is no gutter line.
+    let (_, decoded) = round_trip(code_pointer(
+        compose_rust::PointerKind::Down,
+        Some(Position::new(1, 13)),
+    ));
+    assert_eq!(
+        CodePointer::from_payload(&decoded.payload)
+            .unwrap()
+            .gutter_line,
+        None
+    );
 }
 
 /// The two backgrounds are decoration kinds 5 and 6, after the four there were, in the
@@ -1656,8 +1704,8 @@ fn fr38_edit_group_round_trips_on_the_wire() {
         )]
     );
     let events = compose_rust::codegen::generate_event_vector().unwrap();
-    assert_eq!(events.len(), 1759 + 20 + 32 + 24 + 36 + 171 + 20 + 20);
-    assert_eq!(&events[1627..1663], wire.as_slice());
+    assert_eq!(events.len(), 1763 + 20 + 32 + 24 + 36 + 171 + 20 + 20);
+    assert_eq!(&events[1631..1667], wire.as_slice());
 }
 
 /// An empty group is no request at all, so nothing is written for it.
@@ -1942,8 +1990,8 @@ fn fr38_selections_round_trip_on_the_wire() {
 
     // The selections of the mutation vector's editor, the record before the vector's last.
     let events = include_bytes!("vectors/events.bin");
-    assert_eq!(events.len(), 1759 + 20 + 32 + 24 + 36 + 171 + 20 + 20);
-    let last = decode_event(&events[1683..1759]).unwrap();
+    assert_eq!(events.len(), 1763 + 20 + 32 + 24 + 36 + 171 + 20 + 20);
+    let last = decode_event(&events[1687..1763]).unwrap();
     assert_eq!((last.node_id, last.handler_id), (12, 33));
     assert_eq!(
         SelectionsChange::from_payload(&last.payload),
