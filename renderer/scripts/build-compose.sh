@@ -10,7 +10,7 @@
 # edits by hand, and runs the fork's own extended/compose/publish-local.sh, which publishes
 # every module the renderer draws with to the local Maven repository.
 #
-# The fork publishes under its own group and version, org.thisisthepy.compose.*:1.11.1-ext.6
+# The fork publishes under its own group and version, org.thisisthepy.compose.*:1.13.0-rc01-ext.1
 # (its extended/COORDINATES.md), and the renderer modules ask for exactly those. Nothing
 # JetBrains publishes sits at those coordinates, so a resolver that already holds JetBrains'
 # Compose (Amper's cache does) cannot take JetBrains' jars in their place, and nothing here
@@ -63,8 +63,13 @@ set -euo pipefail
 # mingwX64 targets of animation-graphics and material-navigation, which are dropped because no
 # one used them (fork #286; the renderer uses neither). compose-fork.changes lists what this commit
 # must hold at every path it changes, and scripts/tests/compose-fork.test.sh checks it.
+# It is now 93fac31, the merge of fork #355 on `extended`, which moved the upstream base to the
+# v1.13.0-rc01 tag (f39822e6; Jetpack Compose sources 1.12.0-beta01, skiko 0.156.1), so every
+# line publishes as 1.13.0-rc01-ext.1, and upstream's new ui-skiko and material3-ripple join the
+# per-target lists of the Linux and Windows modules. Lifecycle, SavedState and NavigationEvent are
+# no longer published by the fork; Google's androidx artifacts stand in for them.
 FORK="https://github.com/thisisthepy/compose-multiplatform-core-extended.git"
-REVISION="c7fc0146067460cb641c8d07a1c64d7906802f54"
+REVISION="93fac31785fe43889c305b2fd8bbb25cf2bd3039"
 # The window modules and skiko's builds are not Compose sources: the renderer builds them from
 # this commit (scripts/fetch-fork-window.sh and fetch-fork-skiko.sh) into artifacts of its own,
 # so they can move without moving the Compose build above. This is the tip of the fork's
@@ -144,26 +149,28 @@ REVISION="c7fc0146067460cb641c8d07a1c64d7906802f54"
 # Win32Notifications.kt), UI Automation patterns (fork #261), Windows and Linux native views
 # (fork #262, #268), the GDI route as the Windows default with a composition wait per drag step
 # (fork #259, #277) and the GraalVM vertical resize sync (fork #273).
-WINDOW_REVISION="c7fc0146067460cb641c8d07a1c64d7906802f54"
+# It is the Compose pin's commit again, 93fac31. The window modules publish on the same line,
+# 1.13.0-rc01-ext.1.
+WINDOW_REVISION="93fac31785fe43889c305b2fd8bbb25cf2bd3039"
 # The commit the Windows build takes. It was its own pin while the Windows Compose lived on a
 # branch apart from the Compose pin; the fork's `extended` now holds mingwX64 for every Compose UI
 # module, the skiko build for mingwX64 (extended/skiko/build-skiko-mingw.sh, which also compiles
 # Skia's ICU data in as embedded_icu.obj) and publish-local.sh mingwX64, so it is the Compose
-# pin's commit, as the window pin is: the merge of fork #314, after the v1.11.1-ext.6 tag.
+# pin's commit, as the window pin is: 93fac31, the merge of fork #355.
 # The name stays so the Windows pin can move apart again. compose-fork-mingw.changes lists
 # what this commit must hold, and scripts/tests/compose-fork.test.sh checks both pins.
-MINGW_REVISION="c7fc0146067460cb641c8d07a1c64d7906802f54"
+MINGW_REVISION="93fac31785fe43889c305b2fd8bbb25cf2bd3039"
 # What the pinned commit publishes as: its gradle.properties gives every library line a version
 # of the form <upstream version>-ext.<N>. The renderer modules ask for these by name, and
 # scripts/tests/fork-versions.test.sh checks that they do; this script checks the pinned
 # commit's gradle.properties says the same before it builds anything.
-COMPOSE_AS="1.11.1-ext.6"
-MATERIAL3_AS="1.11.1-ext.6"
+COMPOSE_AS="1.13.0-rc01-ext.1"
+MATERIAL3_AS="1.13.0-rc01-ext.1"
 # The fork's patched skiko-awt, published by its extended/skiko/build-skiko-awt.sh (through
 # scripts/publish-skiko-awt.sh). It goes out as org.thisisthepy.compose.skiko:skiko-awt on the
 # fork's version line. Since 1.11.1-ext.4 its module metadata declares its own capability only
 # (fork #167); ext.3's also declared JetBrains' skiko-awt, which publish-skiko-awt.sh drops.
-SKIKO_AWT_AS="1.11.1-ext.6"
+SKIKO_AWT_AS="1.13.0-rc01-ext.1"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RENDERER_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
