@@ -29,24 +29,8 @@ dependencies:
   - $compose.preview
   - $compose.uiTooling
 
-# The renderer's Android tests run on the JVM under Robolectric, with real touch input through
-# Compose's test injector, so they need no device. The manifest artifact declares the
-# activity the Compose test rule starts. Both are named by their coordinates: Amper offers
-# `$compose.*` catalogue entries to test dependencies only when Compose is enabled for tests,
-# and naming the artifact needs no setting that could reach the other modules.
-test-dependencies:
-  - $kotlin.test
-  - androidx.compose.ui:ui-test-junit4:1.9.0
-  - androidx.compose.ui:ui-test-manifest:1.9.0
-  - junit:junit:4.13.2
-  - org.robolectric:robolectric:4.14.1
-
 settings:
   compose: enabled
-  # Robolectric reads every class it loads with its own ASM, which reads class files up to
-  # Java 23. The toolchain's JDK would otherwise compile the tests to its own newer level.
-  jvm:
-    release: 17
   android:
     namespace: dev.darkpyonix.composerust
     # The oldest Android this renderer compiles for. An application's own build decides
