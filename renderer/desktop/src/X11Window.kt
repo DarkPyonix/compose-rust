@@ -46,6 +46,10 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
     // thread, which is the one every later call to it is made from.
     // The window shows nothing behind itself, so a design is told it has no material.
     installNativeWindowHooks(backdropSupported = false)
+    // The window places platform views (a `WebView` node's among them) through the fork's
+    // slots, so a view is not refused as unsupported. Said before the Host starts, because its
+    // first batch can already ask for one.
+    dev.darkpyonix.composerust.foundation.NativeViewPlatform.available = true
     val host = dev.darkpyonix.composerust.runtime.ComposeRustHost(NativeHostConnection())
     host.start()
     var closed = false
@@ -54,6 +58,13 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
     val asked = host.table.window
     val options = nativeWindowOptions(host, backdropSupported = false)
     val window = ForkX11Window()
+    // The window's platform view slot: views are made against its X window and placed above
+    // the scene by the fork's X11 native views.
+    val nativeViews = GraalNativeViewWindow(
+        slots = { window.nativeViews },
+        parentKind = dev.darkpyonix.composerust.protocol.NativeViewWire.PARENT_X11,
+        measuredScale = { window.measure().scale },
+    )
     window.resizable = options.resizable
     window.backdrop = false
     val heard = ArrayList<WindowEvent>()
@@ -66,7 +77,12 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
             semanticsRef?.perform(id, action, argument) ?: false
 
         override fun onEvent(event: WindowEvent) {
+            nativeViews.onWindowEvent(event)
             heard.add(event)
+        }
+
+        override fun onScaleChanged(scale: Float) {
+            nativeViews.onScaleChanged(scale)
         }
 
         // Queued with the rest, so the scene takes the new size on the loop's turn.
@@ -152,6 +168,7 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
         dev.darkpyonix.composerust.foundation.DrawnOsMenuHost(drawnMenu) {
             androidx.compose.runtime.CompositionLocalProvider(
                 androidx.compose.foundation.LocalContextMenuRepresentation provides contextMenu,
+                dev.darkpyonix.composerust.foundation.LocalNativeViewWindow provides nativeViews,
             ) {
                 NativeWindowContent(
                     host,
