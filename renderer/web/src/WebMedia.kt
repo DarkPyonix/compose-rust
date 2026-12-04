@@ -10,6 +10,8 @@ import dev.darkpyonix.composerust.foundation.MediaSourceSpec
 import dev.darkpyonix.composerust.foundation.MediaSystemCommands
 import dev.darkpyonix.composerust.foundation.MediaSystemControls
 import dev.darkpyonix.composerust.protocol.MediaErrorCode
+import kotlin.wasm.unsafe.UnsafeWasmMemoryApi
+import kotlin.wasm.unsafe.withScopedMemoryAllocator
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.Image
@@ -22,6 +24,7 @@ import org.jetbrains.skia.ImageInfo
  * current frame is drawn into an offscreen canvas and its pixels are read back into a
  * Skia image, the same CPU path every platform has.
  */
+@OptIn(UnsafeWasmMemoryApi::class)
 class WebMediaEngine(private val video: Boolean, private val events: MediaEngineEvents) : MediaEngine {
     private val id = nextId++
 
@@ -41,11 +44,13 @@ class WebMediaEngine(private val video: Boolean, private val events: MediaEngine
 
     override fun open(source: MediaSourceSpec) = when (source) {
         is MediaSourceSpec.Url -> mediaOpenUrl(id, source.url)
-        is MediaSourceSpec.Bytes -> {
-            mediaBeginBytes(id, source.bytes.size)
-            // Bytes cross one at a time; an asset is at most 16 MiB and is sent once.
-            for (index in source.bytes.indices) mediaPutByte(id, index, source.bytes[index].toInt())
-            mediaOpenBytes(id)
+        is MediaSourceSpec.Bytes -> withScopedMemoryAllocator { allocator ->
+            // Into linear memory inside the module, then one slice out of it into a Blob:
+            // no call across to JavaScript per byte.
+            val bytes = source.bytes
+            val at = allocator.allocate(bytes.size)
+            for (index in bytes.indices) (at + index).storeByte(bytes[index])
+            mediaOpenBytes(id, at.address.toInt(), bytes.size)
         }
     }
 
@@ -69,18 +74,15 @@ class WebMediaEngine(private val video: Boolean, private val events: MediaEngine
         if (!video || !mediaCaptureFrame(id)) return null
         val width = mediaFrameWidth(id)
         val height = mediaFrameHeight(id)
-        val bytes = ByteArray(width * height * 4)
-        var word = 0
-        var offset = 0
-        val words = width * height
-        while (word < words) {
-            val rgba = mediaFrameWord(id, word)
-            bytes[offset] = rgba.toByte()
-            bytes[offset + 1] = (rgba ushr 8).toByte()
-            bytes[offset + 2] = (rgba ushr 16).toByte()
-            bytes[offset + 3] = (rgba ushr 24).toByte()
-            offset += 4
-            word += 1
+        val size = width * height * 4
+        // One bulk copy of the frame's pixels into this module's linear memory, done by the
+        // browser with a typed array over `wasmExports.memory`; then a loop inside the module
+        // moves them into the array Skia takes. No call crosses to JavaScript per pixel.
+        val bytes = ByteArray(size)
+        withScopedMemoryAllocator { allocator ->
+            val at = allocator.allocate(size)
+            mediaCopyFrame(id, at.address.toInt())
+            for (index in 0 until size) bytes[index] = (at + index).loadByte()
         }
         val info = ImageInfo(width, height, ColorType.RGBA_8888, ColorAlphaType.UNPREMUL)
         return Image.makeRaster(info, bytes, width * 4).toComposeImageBitmap()
@@ -148,7 +150,9 @@ private fun mediaCreate(
     onSize: (Int, Int) -> Unit,
 ): Unit = js(
     """{ const all = globalThis.__composeRustMedia || (globalThis.__composeRustMedia = new Map());
-        const element = document.createElement(video ? 'video' : 'audio');
+        // A test puts a stand-in for the element here; a page never does.
+        const make = globalThis.__composeRustMediaElement;
+        const element = make ? make(video) : document.createElement(video ? 'video' : 'audio');
         element.preload = 'auto';
         element.playsInline = true;
         element.crossOrigin = 'anonymous';
@@ -172,18 +176,10 @@ private fun mediaOpenUrl(id: Int, url: String): Unit = js(
     """{ const entry = globalThis.__composeRustMedia.get(id); entry.element.src = url; entry.element.load(); }""",
 )
 
-private fun mediaBeginBytes(id: Int, size: Int): Unit = js(
-    """{ globalThis.__composeRustMedia.get(id).bytes = new Uint8Array(size); }""",
-)
-
-private fun mediaPutByte(id: Int, index: Int, value: Int): Unit = js(
-    """{ globalThis.__composeRustMedia.get(id).bytes[index] = value; }""",
-)
-
-private fun mediaOpenBytes(id: Int): Unit = js(
+/** Opens [length] bytes at [address] in linear memory, copied once into a Blob. */
+private fun mediaOpenBytes(id: Int, address: Int, length: Int): Unit = js(
     """{ const entry = globalThis.__composeRustMedia.get(id);
-        entry.url = URL.createObjectURL(new Blob([entry.bytes]));
-        entry.bytes = null;
+        entry.url = URL.createObjectURL(new Blob([new Uint8Array(wasmExports.memory.buffer, address, length).slice()]));
         entry.element.src = entry.url; entry.element.load(); }""",
 )
 
@@ -216,13 +212,18 @@ private fun mediaCaptureFrame(id: Int): Boolean = js(
             entry.context = entry.canvas.getContext('2d', { willReadFrequently: true });
         }
         entry.context.drawImage(element, 0, 0);
-        entry.pixels = new Uint32Array(entry.context.getImageData(0, 0, entry.canvas.width, entry.canvas.height).data.buffer);
+        entry.pixels = entry.context.getImageData(0, 0, entry.canvas.width, entry.canvas.height).data;
         return true; })()""",
 )
 
 private fun mediaFrameWidth(id: Int): Int = js("""globalThis.__composeRustMedia.get(id).canvas.width""")
 private fun mediaFrameHeight(id: Int): Int = js("""globalThis.__composeRustMedia.get(id).canvas.height""")
-private fun mediaFrameWord(id: Int, index: Int): Int = js("""globalThis.__composeRustMedia.get(id).pixels[index] | 0""")
+/** Copies the captured frame's RGBA bytes to [address] in linear memory in one `set`. */
+private fun mediaCopyFrame(id: Int, address: Int): Unit = js(
+    """{ const entry = globalThis.__composeRustMedia.get(id);
+        new Uint8Array(wasmExports.memory.buffer, address, entry.pixels.length).set(entry.pixels);
+        entry.pixels = null; }""",
+)
 
 private fun mediaRelease(id: Int): Unit = js(
     """{ const all = globalThis.__composeRustMedia; const entry = all.get(id); if (!entry) return;
