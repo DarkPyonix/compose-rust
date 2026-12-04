@@ -2166,15 +2166,25 @@ pub fn encode_event(event: &HostEvent<'_>, output: &mut Vec<u8>) -> Result<(), P
         text,
     } = event.payload
     {
-        let record_len = inline_record_len(WEB_TEXT_HEAD, &[text.as_bytes()])?;
+        // A text that fits rides in the record. A longer one follows the 32 byte record in
+        // the same event buffer, and bit 0 of the asset flags says so.
+        let inline = inline_record_len(WEB_TEXT_HEAD, &[text.as_bytes()]);
+        let (record_len, asset_flags) = match inline {
+            Ok(len) => (len, 0),
+            Err(_) => (WEB_TEXT_HEAD, crate::schema::web_flags::CONTENT_ASSET),
+        };
+        let text_len = u32::try_from(text.len()).map_err(|_| ProtocolError::LengthOverflow)?;
         put_event_header(output, web as u16, record_len as u16, event);
         output.extend_from_slice(&request_id.to_le_bytes());
         output.extend_from_slice(&flags.to_le_bytes());
-        // The text rides in the record: no asset, and the reserved half.
+        output.extend_from_slice(&asset_flags.to_le_bytes());
         output.extend_from_slice(&0_u16.to_le_bytes());
-        output.extend_from_slice(&0_u16.to_le_bytes());
-        output.extend_from_slice(&(text.len() as u32).to_le_bytes());
-        put_inline_parts(output, &[text.as_bytes()]);
+        output.extend_from_slice(&text_len.to_le_bytes());
+        if asset_flags == 0 {
+            put_inline_parts(output, &[text.as_bytes()]);
+        } else {
+            output.extend_from_slice(text.as_bytes());
+        }
         return Ok(());
     }
     if let crate::schema::EventPayload::WebResourceRequest {
@@ -4892,19 +4902,29 @@ fn decode_web_text(
     if read_u16(bytes, 26)? != 0 {
         return Err(ProtocolError::InvalidRecordLength);
     }
-    let [text] = inline_parts(bytes, WEB_TEXT_HEAD, [read_u32(bytes, 28)?], record_len)?;
     if asset_flags & !crate::schema::web_flags::CONTENT_ASSET != 0 {
         return Err(ProtocolError::InvalidValueKind(asset_flags));
     }
-    if asset_flags & crate::schema::web_flags::CONTENT_ASSET != 0 {
-        // The text is in an asset the Renderer holds for the length of the dispatch call.
-        // The boundary gives the Host no way to read a Renderer's asset, so the report
-        // cannot be delivered whole and is refused rather than delivered empty.
-        if text.len() != 4 {
+    let text_len =
+        usize::try_from(read_u32(bytes, 28)?).map_err(|_| ProtocolError::LengthOverflow)?;
+    let text = if asset_flags & crate::schema::web_flags::CONTENT_ASSET != 0 {
+        // A text longer than a record follows the 32 byte record in the same buffer, and
+        // the buffer ends where it does.
+        let end = WEB_TEXT_HEAD
+            .checked_add(text_len)
+            .ok_or(ProtocolError::LengthOverflow)?;
+        if record_len != WEB_TEXT_HEAD || bytes.len() != end {
             return Err(ProtocolError::InvalidRecordLength);
         }
-        return Err(ProtocolError::UnknownAsset(read_u32(text, 0)?));
-    }
+        &bytes[WEB_TEXT_HEAD..end]
+    } else {
+        // The text is in the record, and nothing follows it.
+        if bytes.len() != record_len {
+            return Err(ProtocolError::InvalidRecordLength);
+        }
+        let [text] = inline_parts(bytes, WEB_TEXT_HEAD, [read_u32(bytes, 28)?], record_len)?;
+        text
+    };
     // A bit the event does not define, or a direction that is neither way, is a newer or a
     // broken Renderer; a handler acting on a guess would be worse than no report.
     let unknown = if event == crate::schema::WebTextEvent::FocusLeaving {

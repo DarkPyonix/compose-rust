@@ -1021,11 +1021,9 @@ object ScrollWire {
             EventPayloadType::Back => output.push_str(", val source: BackSource"),
             // `flags` holds the bits the event defines (`WebViewWire.FLAG_*`, or a
             // `WebViewWire.FOCUS_*` word for `WebFocusLeaving`).
-            // Where `textAssetId` is not null the text rides in that `Bytes` asset, held
-            // for the dispatch call, and `text` is not sent.
-            EventPayloadType::WebText => output.push_str(
-                ", val requestId: Int, val flags: Int, val text: String, val textAssetId: Int? = null",
-            ),
+            EventPayloadType::WebText => {
+                output.push_str(", val requestId: Int, val flags: Int, val text: String")
+            }
             // `headers` is `name\u0000value\u0000` pairs.
             EventPayloadType::WebResourceRequest => output.push_str(
                 ", val requestId: Int, val method: String, val url: String, val headers: String, val body: ByteArray",
@@ -2058,9 +2056,18 @@ object Protocol {
                 )
                 .unwrap();
             }
-            // A web event's text rides inside the record, written with the record below.
+            // A web text too long for its record follows the record in the same buffer,
+            // the way a string arena does. One that fits rides inside, written below.
+            EventPayloadType::WebText => {
+                writeln!(
+                    output,
+                    "                is HostEvent.{} -> event.text.toByteArray(StandardCharsets.UTF_8).takeIf {{ !webTextFits(it.size) }}",
+                    event.name
+                )
+                .unwrap();
+            }
+            // A web request's parts ride inside the record, written with the record below.
             EventPayloadType::None
-            | EventPayloadType::WebText
             | EventPayloadType::WebResourceRequest
             | EventPayloadType::TextFormat
             | EventPayloadType::ScrollChanged
@@ -2141,7 +2148,7 @@ object Protocol {
             EventPayloadType::WebText => {
                 writeln!(
                     output,
-                    "                is HostEvent.{} -> webRecordLength(32, if (event.textAssetId != null) 4 else event.text.toByteArray(StandardCharsets.UTF_8).size)",
+                    "                is HostEvent.{} -> if (text != null) 32 else webRecordLength(32, event.text.toByteArray(StandardCharsets.UTF_8).size)",
                     event.name
                 )
                 .unwrap();
@@ -2450,20 +2457,19 @@ object Protocol {
             }
             EventPayloadType::WebText => {
                 writeln!(output, "                is HostEvent.{} -> {{", event.name).unwrap();
-                output.push_str("                    val assetId = event.textAssetId\n");
-                output.push_str(
-                    "                    val bytes = if (assetId != null) ByteArray(0) else event.text.toByteArray(StandardCharsets.UTF_8)\n",
-                );
                 output.push_str("                    out.putInt(event.requestId)\n");
                 output.push_str("                    out.putInt(event.flags)\n");
                 output.push_str(
-                    "                    out.putShort((if (assetId != null) WebViewWire.CONTENT_ASSET else 0).toShort())\n",
+                    "                    out.putShort((if (text != null) WebViewWire.CONTENT_ASSET else 0).toShort())\n",
                 );
                 output.push_str("                    out.putShort(0)\n");
-                output.push_str("                    if (assetId != null) {\n");
-                output.push_str("                        out.putInt(4)\n");
-                output.push_str("                        out.putInt(assetId)\n");
+                output.push_str("                    if (text != null) {\n");
+                output.push_str("                        // The text follows the record.\n");
+                output.push_str("                        out.putInt(text.size)\n");
                 output.push_str("                    } else {\n");
+                output.push_str(
+                    "                        val bytes = event.text.toByteArray(StandardCharsets.UTF_8)\n",
+                );
                 output.push_str("                        out.putInt(bytes.size)\n");
                 output.push_str("                        out.put(bytes)\n");
                 output.push_str(
@@ -2799,6 +2805,8 @@ object Protocol {
      * inside it, padded to four. A record's length is two bytes, so a longer one cannot be
      * sent.
      */
+    private fun webTextFits(textLength: Int): Boolean = 32 + textLength <= 65532
+
     private fun webRecordLength(head: Int, parts: Int): Int {
         val length = (head + parts + 3) and 3.inv()
         if (length > 65532) {

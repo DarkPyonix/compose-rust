@@ -313,15 +313,47 @@ fn fr92_page_text_record_layout_and_asset_flag() {
     let mut unknown = bytes.clone();
     unknown[24] = 2;
     assert!(decode_event(&unknown).is_err());
+    // Nothing may follow a text that rides in its record.
+    let mut trailing = bytes.clone();
+    trailing.extend_from_slice(b"xxxx");
+    assert!(decode_event(&trailing).is_err());
 
-    // Bit 0 names an asset in the text's place. Until the Host can read the bytes the
-    // Renderer holds under it, the report is refused rather than delivered empty.
-    let mut by_asset = bytes[..32].to_vec();
-    by_asset[2..4].copy_from_slice(&36u16.to_le_bytes());
-    by_asset[24] = 1;
-    by_asset[28..32].copy_from_slice(&4u32.to_le_bytes());
-    by_asset.extend_from_slice(&9u32.to_le_bytes());
-    assert_eq!(decode_event(&by_asset), Err(ProtocolError::UnknownAsset(9)));
+    // A text longer than a record follows a 32 byte record in the same buffer, bit 0 of
+    // the asset flags set and the length counting the bytes that follow.
+    let long = format!("\"{}\"", "한".repeat(MAX_RECORD_LEN / 3));
+    let event = HostEvent::new(
+        3,
+        4,
+        EventPayload::WebText {
+            event: WebTextEvent::Message,
+            request_id: 0,
+            flags: 0,
+            text: &long,
+        },
+    );
+    let mut after = Vec::new();
+    encode_event(&event, &mut after).unwrap();
+    assert_eq!(after.len(), 32 + long.len());
+    assert_eq!(&after[2..4], &32u16.to_le_bytes(), "record length");
+    assert_eq!(&after[24..26], &1u16.to_le_bytes(), "asset flags");
+    assert_eq!(
+        &after[28..32],
+        &(long.len() as u32).to_le_bytes(),
+        "text length"
+    );
+    assert_eq!(&after[32..], long.as_bytes());
+    assert_eq!(decode_event(&after).unwrap(), event);
+    // The buffer ends where the text does: short or long is a protocol error.
+    assert!(decode_event(&after[..after.len() - 1]).is_err());
+    let mut longer = after.clone();
+    longer.push(b' ');
+    assert!(decode_event(&longer).is_err());
+    // The record itself is 32 bytes when bit 0 is set.
+    let mut padded_record = after[..32].to_vec();
+    padded_record[2..4].copy_from_slice(&36u16.to_le_bytes());
+    padded_record.extend_from_slice(&[0; 4]);
+    padded_record.extend_from_slice(long.as_bytes());
+    assert!(decode_event(&padded_record).is_err());
 }
 
 #[test]
@@ -742,6 +774,32 @@ mod runtime {
             panic!("a large body rides as an asset: {:?}", all[answer]);
         };
         assert_eq!(by_asset(&all, answer, asset_id), &body[..]);
+    }
+
+    #[test]
+    fn fr92_a_page_message_over_the_record_limit_arrives_whole() {
+        static HEARD: Mutex<Option<String>> = Mutex::new(None);
+        let (mut host, tree, _) = start(|| {
+            WebView!(
+                "https://example.com/",
+                on_message = Some(|json: String| {
+                    *HEARD.lock().unwrap() = Some(json);
+                })
+            );
+        });
+        let (node, handler) = tree.handled("WebView", PropertyKind::OnWebMessage)[0];
+        let json = format!("{{\"a\":\"{}\"}}", "x".repeat(100_000 - 8));
+        assert_eq!(json.len(), 100_000);
+        let mut wire = Vec::new();
+        encode_event(
+            &text_event(node, handler, WebTextEvent::Message, 0, &json),
+            &mut wire,
+        )
+        .unwrap();
+        assert_eq!(wire.len(), 32 + json.len(), "the text follows the record");
+        host.dispatch(decode_event(&wire).expect("the long message decodes"))
+            .unwrap();
+        assert_eq!(HEARD.lock().unwrap().as_deref(), Some(json.as_str()));
     }
 
     #[test]
