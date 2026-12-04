@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### WebP, GIF and AVIF pictures, and animated GIF and WebP
+
+`AssetKind` has `Webp` (8), `Gif` (9) and `Avif` (10), drawn by `Image` and image brushes like a PNG. The kind is a promise: bytes whose header names another format are refused with `UNREADABLE_ASSET` and the id is not registered. A PNG or JPEG whose header disagrees is still drawn, with a warning. `AssetKind::sniff(&bytes)` names the format from the header, for bytes fetched with a wrong `Content-Type`. An animated GIF or WebP plays in the renderer, as the file says; `Image` takes `playback`: `ImagePlayback::Paused` holds the first frame and `Once` plays it through once and holds the last, which `on_motion_finished` hears. Reduced motion holds the first frame. No frame crosses the boundary. AVIF reads on every target: through the system's decoder where there is one (ImageIO on macOS 13 and iOS 16, WIC with the AV1 extension, the browser, Android 12), and through libavif and dav1d linked into the renderer where there is not. On the wire this is the property `ImagePlayback` (tag 257) and its enum; the schema hash changes (FR-16.8, [#1167](https://github.com/DarkPyonix/compose-rust/issues/1167)).
+
 ### `NativeView` on the Windows Kotlin/Native renderer
 
 The Windows renderer places a Host's platform view in its window. The view is an `HWND` made against the handle that `NativeViewParent` reports, with `kind` `Win32`. The window puts it in a child window of its own, above the frame and above every view attached before it. The view is cut to its ancestors' clip, the surfaces drawn above it are cut out of it, and it moves with the frame it was laid out in. Its focus is reported, and the pointer leaving the scene for it and coming back reaches the scene as an exit and an enter. The view is never destroyed: it is hidden when it is detached or the window closes. See [#932](https://github.com/DarkPyonix/compose-rust/issues/932).

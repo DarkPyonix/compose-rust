@@ -4740,6 +4740,21 @@ pub fn generate_mutation_vector() -> Result<Vec<u8>, ProtocolError> {
                 tint: Paint::Literal(Color::argb(0x66ff_ffff)),
             },
         },
+        // An animated GIF, played once and held on its last frame.
+        Mutation::RegisterAsset {
+            asset_id: 6,
+            kind: crate::schema::AssetKind::Gif,
+            bytes: b"GIF89a",
+        },
+        Mutation::Create {
+            node_id: 28,
+            widget: WidgetKind::Image,
+        },
+        Mutation::SetProp {
+            node_id: 28,
+            property: PropertyKind::ImagePlayback,
+            value: PropertyValue::Integer(2),
+        },
     ];
     let mut encoder = BatchEncoder::default();
     for mutation in &mutations {
@@ -5306,7 +5321,7 @@ pub fn generate_vector_description() -> String {
   "mutations": {{
     "file": "mutations.bin",
     "description": "One batch covering every record, property value, modifier layout, drawing command, asset, message, notification command, palette entry, text run, split pane property, the HTML and CSS drawing elements, the animations the Renderer plays and code editor record",
-    "recordCount": 165,
+    "recordCount": 168,
     "palette": [
       {{ "role": "Primary", "scheme": "Light", "argb": "ffe8590c" }},
       {{ "role": "Primary", "scheme": "Dark", "argb": "ffff8a4c" }},

@@ -22,9 +22,9 @@ use crate::fonts::FontRefs;
 use crate::runtime::composer::{EventCallback, OwnedAttr};
 use crate::schema::{
     Alignment, Arrangement, ButtonKind, ButtonVariant, ColorRole, CompactNavigation, ContentScale,
-    HorizontalAlignment, IconRole, OverflowWrap, Paint, PopoverAlign, PopoverPlacement,
-    SheetDetents, SheetPresentation, SlotRole, Snap, SpaceRole, TextAlign, TextOverflow, TypeRole,
-    VerticalAlignment, WidgetKind, WordBreak,
+    HorizontalAlignment, IconRole, ImagePlayback, OverflowWrap, Paint, PopoverAlign,
+    PopoverPlacement, SheetDetents, SheetPresentation, SlotRole, Snap, SpaceRole, TextAlign,
+    TextOverflow, TypeRole, VerticalAlignment, WidgetKind, WordBreak,
 };
 use crate::spans::TextSpans;
 use crate::{BackRequested, FileDrop, KeyEvent, MotionFinished, PointerEvent, PointerKinds};
@@ -2554,6 +2554,7 @@ pub(crate) struct AssetScope {
     tinted: bool,
     color: Option<Paint>,
     content_scale: Option<ContentScale>,
+    playback: ImagePlayback,
     on_motion_finished: Option<Box<dyn FnMut(MotionFinished)>>,
     done: bool,
 }
@@ -2567,6 +2568,7 @@ pub(crate) fn Image(asset_id: u32) -> AssetScope {
         tinted: false,
         color: None,
         content_scale: None,
+        playback: ImagePlayback::Auto,
         on_motion_finished: None,
         done: false,
     }
@@ -2581,6 +2583,7 @@ pub(crate) fn Icon(asset_id: u32) -> AssetScope {
         tinted: false,
         color: None,
         content_scale: None,
+        playback: ImagePlayback::Auto,
         on_motion_finished: None,
         done: false,
     }
@@ -2611,6 +2614,7 @@ impl Icon {
             tinted: true,
             color: None,
             content_scale: None,
+            playback: ImagePlayback::Auto,
             on_motion_finished: None,
             done: false,
         }
@@ -2621,6 +2625,17 @@ impl AssetScope {
     /// The tint. An icon only; an image ignores it, as the rsx widget has no such property.
     pub(crate) fn color(mut self, paint: Paint) -> Self {
         self.color = Some(paint);
+        self
+    }
+
+    /// Whether an animated GIF or WebP plays. An image only.
+    ///
+    /// Not calling it is `ImagePlayback::Auto`, which plays the picture as the file says.
+    /// `Paused` holds the first frame and `Once` holds the last one after a single run,
+    /// which `on_motion_finished` hears. Where the system asks for reduced motion every
+    /// picture holds its first frame. A still picture ignores it.
+    pub(crate) fn playback(mut self, playback: ImagePlayback) -> Self {
+        self.playback = playback;
         self
     }
 
@@ -2639,6 +2654,7 @@ impl AssetScope {
         let (widget, asset_id, tinted, color) =
             (self.widget, self.asset_id, self.tinted, self.color);
         let content_scale = self.content_scale;
+        let playback = self.playback;
         let key = if widget == WidgetKind::Icon {
             widget_key("compose_rust::ui::Icon")
         } else {
@@ -2659,6 +2675,13 @@ impl AssetScope {
                 // Renderer exactly as it did before there was one.
                 if let (WidgetKind::Image, Some(scale)) = (widget, content_scale) {
                     attrs.push(("content_scale", OwnedAttr::Int(i64::from(u16::from(scale)))));
+                }
+                // `Auto` is what a picture does without being told, so it is not sent.
+                if widget == WidgetKind::Image && playback != ImagePlayback::Auto {
+                    attrs.push((
+                        "image_playback",
+                        OwnedAttr::Int(i64::from(u16::from(playback))),
+                    ));
                 }
             },
             with_motion(Vec::new(), motion),
