@@ -435,12 +435,12 @@ mod tests {
                           must leave it as it is";
         assert_eq!(
             WIDGET_SCHEMA.len(),
-            49,
+            50,
             "the number of widgets moved: {on_purpose}"
         );
         assert_eq!(
             PROPERTY_SCHEMA.len(),
-            168,
+            189,
             "the number of properties moved: {on_purpose}"
         );
         assert_eq!(
@@ -449,7 +449,7 @@ mod tests {
             "the number of modifiers moved: {on_purpose}"
         );
         assert_eq!(
-            tables_hash, 0x8e0c_ecd0_9128_63a9,
+            tables_hash, 0x0cab_420b_bd35_355d,
             "the names, tags or modifier fields of the widget, property and modifier tables \
              moved, and now hash to {tables_hash:#018x}: {on_purpose}"
         );

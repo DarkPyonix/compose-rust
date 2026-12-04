@@ -98,8 +98,11 @@ fn fr92_web_records_round_trip_through_the_protocol_vectors() {
 
     let events = codegen::web_view_vector_events();
     let mut encoded = Vec::new();
+    let mut one = Vec::new();
     for event in &events {
-        encode_event(event, &mut encoded).expect("the event encodes");
+        // encode_event clears its buffer, so each event is appended from its own.
+        encode_event(event, &mut one).expect("the event encodes");
+        encoded.extend_from_slice(&one);
     }
     assert_eq!(encoded.len(), WEB_EVENTS_LEN);
     assert_eq!(&EVENTS[EVENTS.len() - WEB_EVENTS_LEN..], &encoded[..]);
