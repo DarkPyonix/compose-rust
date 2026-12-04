@@ -100,7 +100,7 @@ else
 fi
 
 t="$(pointed bumped)"
-expect fr22_6_11_bump_copies_the_fork_and_moves_the_pin ok "pinned 8 files of extended/packaging at $second" "$t" --bump "$second"
+expect fr22_6_11_bump_copies_the_fork_and_moves_the_pin ok "pinned 10 files of extended/packaging at $second" "$t" --bump "$second"
 if grep -qx "revision $second" "$t/scripts/packaging-templates/PIN" \
     && cmp -s "$t/scripts/packaging-templates/templates/app.desktop.in" "$fork/extended/packaging/templates/app.desktop.in" \
     && [[ -f "$t/scripts/packaging-templates/templates/new.plist.in" && ! -e "$t/scripts/packaging-templates/formats.md" ]]; then
