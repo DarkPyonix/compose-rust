@@ -38,6 +38,7 @@ object ComposeRustRuntime {
     private var windowBackend: AndroidWindowBackend? = null
     private var windowManager: WindowManager? = null
     private var attachedActivities = 0
+    private var powerMode: AndroidPowerModeReporter? = null
 
     /**
      * The application's files directory, set by [installStorageLocation] before the Host is
@@ -95,12 +96,12 @@ object ComposeRustRuntime {
 
     /** The UI came back on screen. Timers and animations resume. */
     fun start() {
-        host?.dispatch(HostEvent.LifecycleStart(NO_NODE, NO_HANDLER))
+        host?.reportLifecycle(running = true)
     }
 
     /** The UI left the screen. The Host suppresses timers and animations. */
     fun stop() {
-        host?.dispatch(HostEvent.LifecycleStop(NO_NODE, NO_HANDLER))
+        host?.reportLifecycle(running = false)
     }
 
     /**
@@ -132,6 +133,11 @@ object ComposeRustRuntime {
         restoreKey: String,
     ): AndroidActivityWindow? {
         val currentHost = host()
+        // Battery Saver, told to the Host before the first frame the first Activity draws,
+        // and listened for on the application's context for as long as the process lives.
+        if (powerMode == null) {
+            powerMode = AndroidPowerModeReporter(activity.applicationContext, currentHost).also { it.install() }
+        }
         val backend = windowBackend ?: AndroidWindowBackend(rootActivity = activity).also { createdBackend ->
             windowBackend = createdBackend
             val manager = WindowManager(currentHost, createdBackend, onExit = {})
@@ -206,7 +212,7 @@ object ComposeRustRuntime {
     /** True once the Host exists, so a recreated Activity can tell the two cases apart. */
     val isStarted: Boolean get() = host != null
 
-    /** A lifecycle event addresses the Host itself, so it carries no node and no handler. */
+    /** A report about the process addresses the Host itself, so it carries no node and no handler. */
     private const val NO_NODE = 0
     private const val NO_HANDLER = 0L
 }

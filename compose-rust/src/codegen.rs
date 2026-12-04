@@ -1038,6 +1038,7 @@ object ScrollWire {
             EventPayloadType::WebResourceRequest => output.push_str(
                 ", val requestId: Int, val method: String, val url: String, val headers: String, val body: ByteArray",
             ),
+            EventPayloadType::PowerMode => output.push_str(", val mode: PowerMode"),
             EventPayloadType::Pointer => output.push_str(
                 ", val kind: PointerKind, val pointerId: Int, val pointerType: PointerType, val x: kotlin.Float, val y: kotlin.Float, val buttons: Int, val button: Int, val modifiers: Int, val clickCount: Int, val deltaX: kotlin.Float, val deltaY: kotlin.Float, val deltaMode: WheelDeltaMode, val timestampNanos: Long",
             ),
@@ -2150,6 +2151,7 @@ object Protocol {
             | EventPayloadType::Density
             | EventPayloadType::AssetWanted
             | EventPayloadType::Back
+            | EventPayloadType::PowerMode
             | EventPayloadType::Pointer
             | EventPayloadType::CodeSelection
             | EventPayloadType::CodeVisibleRange
@@ -2230,6 +2232,7 @@ object Protocol {
             EventPayloadType::AssetWanted => 20,
             // The source word.
             EventPayloadType::Back => 20,
+            EventPayloadType::PowerMode => 20,
             EventPayloadType::Pointer => 72,
             EventPayloadType::CodeSelection => 36,
             EventPayloadType::CodeVisibleRange => 28,
@@ -2530,6 +2533,14 @@ object Protocol {
                 );
                 output.push_str("                    }\n");
                 output.push_str("                }\n");
+            }
+            EventPayloadType::PowerMode => {
+                writeln!(
+                    output,
+                    "                is HostEvent.{} -> out.putInt(powerModeTag(event.mode))",
+                    event.name
+                )
+                .unwrap();
             }
             EventPayloadType::Pointer | EventPayloadType::CodePointer => {
                 writeln!(output, "                is HostEvent.{} -> {{", event.name).unwrap();
@@ -3036,6 +3047,11 @@ object Protocol {
             "backSourceTag",
             "BackSource",
             crate::schema::BACK_SOURCE_SCHEMA,
+        ),
+        (
+            "powerModeTag",
+            "PowerMode",
+            crate::schema::POWER_MODE_SCHEMA,
         ),
         (
             "pointerKindTag",
@@ -6018,9 +6034,20 @@ pub fn generate_event_vector() -> Result<Vec<u8>, ProtocolError> {
             },
         },
     ];
+    // The platform starting to save power, addressed to the Host. It follows the web view
+    // block, so the records before it keep their offsets.
+    let power_mode = HostEvent {
+        node_id: 0,
+        handler_id: 0,
+        payload: EventPayload::PowerModeChanged(crate::schema::PowerMode::Low),
+    };
     let mut output = Vec::new();
     let mut encoded = Vec::new();
-    for event in events.iter().chain(&web_view_vector_events()) {
+    for event in events
+        .iter()
+        .chain(&web_view_vector_events())
+        .chain(std::iter::once(&power_mode))
+    {
         encode_event(event, &mut encoded)?;
         output.extend_from_slice(&encoded);
     }
@@ -6094,7 +6121,7 @@ pub fn generate_vector_description() -> String {
   }},
   "events": {{
     "file": "events.bin",
-    "description": "Independently decodable event records concatenated in schema order, the web view reports and the web page parent report last",
+    "description": "Independently decodable event records concatenated in schema order, then the web view reports, the web page parent report and the power mode report last",
     "records": [
       {{ "type": "Clicked", "offset": 0, "length": 16, "nodeId": 7, "handlerId": 11 }},
       {{ "type": "TextChanged", "offset": 16, "length": 30, "nodeId": 8, "handlerId": 12, "text": "한글" }},
@@ -6163,7 +6190,8 @@ pub fn generate_vector_description() -> String {
       {{ "type": "WebScriptResult", "offset": 2482, "length": 32, "nodeId": 28, "handlerId": 408, "requestId": 7, "flags": 0, "text": "2" }},
       {{ "type": "WebFocusLeaving", "offset": 2514, "length": 28, "nodeId": 28, "handlerId": 409, "requestId": 0, "flags": 1, "text": "" }},
       {{ "type": "WebProcessGone", "offset": 2542, "length": 36, "nodeId": 28, "handlerId": 410, "requestId": 0, "flags": 0, "text": "crashed" }},
-      {{ "type": "NativeViewParent", "offset": 2578, "length": 32, "nodeId": 0, "handlerId": 0, "handle": 1, "kind": 6, "scale": 1.5 }}
+      {{ "type": "NativeViewParent", "offset": 2578, "length": 32, "nodeId": 0, "handlerId": 0, "handle": 1, "kind": 6, "scale": 1.5 }},
+      {{ "type": "PowerModeChanged", "offset": 2650, "length": 20, "nodeId": 0, "handlerId": 0, "mode": "Low" }}
     ]
   }}
 }}

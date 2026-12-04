@@ -33,6 +33,9 @@ dependencies:
   # files of webview/ into the sources (scripts/webview-variant.sh does the same here).
   #webview: - org.thisisthepy.compose.window:android-webview:1.13.0-rc01-ext.2
 
+test-dependencies:
+  - $kotlin.test
+
 settings:
   compose: enabled
   android:

@@ -41,17 +41,20 @@ impl Recomposer {
     /// A runtime for `content`, composed by [`Recomposer::rebuild`].
     pub fn new(content: impl Fn() + 'static) -> Self {
         let composition = Composition::new();
-        let (window, design, permission) = {
+        let (window, design, permission, lifecycle, power) = {
             let composer = composition.composer.borrow();
             (
                 composer.ambient.window,
                 composer.ambient.design,
                 composer.ambient.permission,
+                composer.ambient.lifecycle,
+                composer.ambient.power,
             )
         };
         // The values themselves stay in the modules the Host publishes them to. A state
         // per value is what lets a composable read one and be run again when it moves,
         // and the subscription is what moves it.
+        let owner = std::thread::current().id();
         let subscriptions: Vec<Box<dyn Any>> = vec![
             Box::new(crate::window::subscribe(Arc::new(move || {
                 window.set(crate::window::window_size())
@@ -61,6 +64,23 @@ impl Recomposer {
             }))),
             Box::new(crate::notification::subscribe_permission(Arc::new(
                 move || permission.set(crate::notification::notification_permission()),
+            ))),
+            // These two are process-wide, because a worker thread reads them too. A
+            // composition's states belong to the thread that composes it, so only a
+            // report on that thread moves them.
+            Box::new(crate::app_state::subscribe_app_lifecycle(Arc::new(
+                move || {
+                    if std::thread::current().id() == owner {
+                        lifecycle.set(crate::app_state::app_lifecycle());
+                    }
+                },
+            ))),
+            Box::new(crate::app_state::subscribe_power_mode(Arc::new(
+                move || {
+                    if std::thread::current().id() == owner {
+                        power.set(crate::app_state::power_mode());
+                    }
+                },
             ))),
         ];
         Self {

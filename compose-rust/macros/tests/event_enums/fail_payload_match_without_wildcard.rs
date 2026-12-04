@@ -70,6 +70,7 @@ fn handle(payload: &EventPayload<'_>) {
         EventPayload::BackRequested { .. } => {}
         EventPayload::WebText { .. } => {}
         EventPayload::WebResourceRequest { .. } => {}
+        EventPayload::PowerModeChanged(_) => {}
     }
 }
 

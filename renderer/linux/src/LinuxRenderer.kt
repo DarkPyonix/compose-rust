@@ -78,6 +78,9 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     NativeViewPlatform.available = true
     val host = ComposeRustHost(connection())
     host.start()
+    // Linux has no power saving setting every desktop shares to read, so the Host is told it
+    // is unknown, once, before the first frame. A desktop window has no lifecycle to report.
+    installLinuxPowerMode(host)
 
     // What the application asked for. A window that said nothing is listed under whatever this
     // renderer happens to be called, which is the library's name and not any application's, and a
@@ -317,4 +320,13 @@ private fun runQuery(command: String): String? {
     } finally {
         platform.posix.pclose(pipe)
     }
+}
+
+/**
+ * Tells the Host the power mode, which on Linux is always `Unknown`: no setting is shared by
+ * every desktop and distribution, so there is nothing that could be read the same way
+ * everywhere.
+ */
+internal fun installLinuxPowerMode(host: ComposeRustHost) {
+    host.reportPowerMode(dev.darkpyonix.composerust.protocol.PowerMode.Unknown)
 }

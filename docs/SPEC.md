@@ -5910,6 +5910,65 @@ DOM에서 `tabindex`와 `onkeydown`을 가진 요소는 자기가 포커스를 �
 4. 부모 레이아웃 관점에서는 `UnboundedWidth` 노드의 레이아웃 크기가 부모의 제약 폭으로 유지됩니다 (`fr87_unbounded_width_layout_clamped_to_parent`).
 5. 슬롯보다 넓은 내용물은 슬롯에 맞춰 잘려 그려집니다. 슬롯의 오른쪽 가장자리 바로 바깥 픽셀은 내용물의 색이 아니라 뒤의 바탕색입니다 (`fr87_unbounded_width_content_is_clipped_to_the_slot`).
 
+### FR-93 앱 생명주기와 저전력 모드를 Host가 압니다 (`Agreed`, `[leader, 2026-12-04, 이슈 #1173]`)
+
+요청한 쪽: darkpyonix-ember의 iOS 클라이언트(darkpyonix-ember#1333). Ember는 플랫폼 접착 코드를 직접 쓸 수 없습니다. 지금 Host는 `LifecycleStop`을 받으면 타이머와 애니메이션을 억제하지만, 앱 코드가 그 상태를 읽을 Rust API가 없습니다. 그래서 Ember Android는 자기 접착 코드를 따로 두고 있습니다. iOS 렌더러는 `LifecycleStart`/`LifecycleStop`을 보내지 않아서, iOS 앱은 백그라운드에서도 Host 타이머가 돕니다. 저전력 모드는 와이어에도 Rust에도 Kotlin에도 없습니다.
+
+#### 93.1 생명주기
+
+- 와이어는 그대로 씁니다. `LifecycleStart`(태그 19)와 `LifecycleStop`(태그 20)의 뜻은 PR-5와 같습니다. 그리는 일이 실제로 멈추는 경계입니다.
+- iOS: `UIApplicationDidEnterBackgroundNotification`에서 `LifecycleStop`을, `UIApplicationWillEnterForegroundNotification`에서 `LifecycleStart`를 보냅니다. 장면이 여럿이면 마지막 장면이 백그라운드로 갈 때 한 번, 첫 장면이 돌아올 때 한 번입니다. 앱 단위 알림이 이미 그렇게 오기 때문입니다.
+- iOS의 비활성(`willResignActive`/`didBecomeActive`: 제어 센터, 전화, 앱 전환기)은 생명주기가 아닙니다. 그동안에도 화면은 보이고 그리기는 멈추지 않습니다. 지금처럼 `WindowFocusChanged`(FR-53)로 갑니다. 비활성을 `LifecycleStop`으로 치면 전화가 올 때마다 타이머가 멈추고 Android와 뜻이 갈립니다.
+- Android: 지금 그대로 `onStop`/`onStart`입니다(PR-5).
+- Web: `document`의 `visibilitychange`에서 `document.hidden`이 참이 되면 `LifecycleStop`을, 거짓이 되면 `LifecycleStart`를 보냅니다. 탭이 숨으면 브라우저가 `requestAnimationFrame`을 멈추므로 그리는 일이 실제로 멈추는 경계이고, 뜻이 PR-5와 같습니다. 그래서 모든 대상에서 앱이 같은 훅 하나를 읽습니다.
+- 데스크톱(macOS, Windows, Linux): 보내지 않습니다. 창의 최소화와 가려짐은 FR-53의 창 상태입니다.
+- 같은 값은 연달아 보내지 않습니다. 시작할 때 앱이 이미 백그라운드이면(iOS의 백그라운드 실행, Web의 숨은 탭에서 연 페이지) 첫 프레임 전에 `LifecycleStop`을 한 번 보냅니다. 앞에서 시작하면 아무것도 보내지 않습니다. Host의 시작값이 실행 중이기 때문입니다.
+
+#### 93.2 저전력 모드
+
+- 새 이벤트 `PowerModeChanged`, 이벤트 태그 85, 이벤트 페이로드 타입 51 `PowerMode`입니다. `ReducedMotionChanged`(FR-41.2), `ColorSchemeChanged`(FR-44)처럼 노드가 아니라 Host에게 오며, `node_id = 0`, `handler_id = 0`입니다.
+- 페이로드는 `mode: u32`이고 열거형 `PowerMode`(`Normal = 1`, `Low = 2`, `Unknown = 3`)입니다. 레코드는 20바이트(머리 16, `mode@16`)입니다. 모르는 값은 `ProtocolError`입니다.
+- 렌더러가 시작한 뒤 첫 프레임 전에 한 번, 그 뒤 값이 바뀔 때만 보냅니다. 같은 값은 연달아 오지 않습니다.
+- 읽는 곳:
+  - iOS와 macOS: `NSProcessInfo.processInfo.isLowPowerModeEnabled`, 바뀜은 `NSProcessInfoPowerStateDidChangeNotification`입니다. 이 알림은 아무 스레드에서나 오므로 메인 큐로 옮긴 뒤 보냅니다. 보내기는 PR-1대로 UI 스레드에서만 합니다. macOS 12보다 낮아 값이 없으면 `Unknown`입니다.
+  - Android: `PowerManager.isPowerSaveMode`, 바뀜은 `ACTION_POWER_SAVE_MODE_CHANGED` 브로드캐스트입니다.
+  - Windows: `GetSystemPowerStatus`의 `SystemStatusFlag`(절전 모드 켜짐)이고, 바뀜은 `GUID_POWER_SAVING_STATUS` 알림 등록으로 압니다.
+  - Linux와 Web: 읽을 OS 값이 없으므로 `Unknown`을 한 번 보냅니다.
+- 데스크톱의 전원 상태 읽기는 렌더러가 OS에 묻는 것이고 창 코드가 아니므로 포크 규칙(D19)에 걸리지 않습니다.
+- **렌더러는 이 값으로 스스로 아무것도 줄이지 않습니다.** 무엇을 늦출지(푸시 주기 등)는 Host의 앱이 정합니다. OS가 이미 하는 일(화면 주사율 제한 등)은 그대로 둡니다.
+- 스키마 해시가 바뀌고 `EventPayloadType`이 하나 늘며 프로토콜 벡터에 레코드가 하나 붙습니다. 기존 레코드의 바이트는 그대로입니다.
+
+#### 93.3 Rust API
+
+```rust
+pub enum AppLifecycle { Foreground, Background }   // 시작값은 Foreground
+pub fn use_app_lifecycle() -> AppLifecycle;        // 구독, 바뀌면 그 컴포넌트를 다시 그립니다
+pub fn app_lifecycle() -> AppLifecycle;            // 구독 없는 읽기, 워커 스레드에서도 읽힙니다
+
+pub enum PowerMode { Normal, Low, Unknown }        // 스키마의 와이어 열거형, 시작값은 Unknown
+pub fn use_power_mode() -> PowerMode;
+pub fn power_mode() -> PowerMode;
+```
+
+- `use_reduced_motion`/`reduced_motion`과 같은 짝입니다. 값은 Host의 원자 변수에 두어 PR-3의 워커 스레드(푸시 루프 등)가 UI 스레드를 거치지 않고 읽습니다.
+- 워커가 기다릴 수 있도록 바뀔 때 깨우는 구독을 둡니다(`subscribe_app_lifecycle`, `subscribe_power_mode`, 돌려받은 값을 떨어뜨리면 풀립니다). 이 구독이 Ember Android의 접착 코드를 대신합니다.
+- `use_app_lifecycle`은 기존 생명주기 억제 상태를 읽는 공개 창입니다. 억제 동작 자체는 바뀌지 않습니다.
+- 정상 상태 힙 할당은 0입니다(NFR-9). 이벤트 하나에 원자 쓰기 하나와 구독자 깨우기입니다.
+
+#### 93.4 수용 기준
+
+1. `PowerModeChanged`가 Rust와 Kotlin에서 같은 바이트로 인코딩, 디코딩되고 20바이트입니다. 모르는 `mode`는 `ProtocolError`입니다(`fr93_power_mode_event_round_trips`, `fr93_unknown_power_mode_is_a_protocol_error`).
+2. Host: `LifecycleStop`을 받으면 `app_lifecycle()`이 `Background`가 되고 `use_app_lifecycle`을 읽는 컴포넌트만 다시 그려지며, `LifecycleStart`에서 `Foreground`로 돌아옵니다. 기존 타이머 억제는 그대로입니다(`fr93_lifecycle_events_reach_the_app_api`).
+3. Host: `PowerModeChanged(Low)`가 `power_mode()`와 구독한 워커 스레드에 닿습니다(`fr93_power_mode_wakes_a_worker_subscription`). 정상 상태 할당은 0입니다(`fr93_power_mode_event_allocates_nothing`).
+4. iOS 렌더러(시뮬레이터, `./kotlin test -m ios`): 알림 센터에 백그라운드 진입과 앞 복귀 알림을 직접 게시하면 `FakeHostConnection`이 `LifecycleStop`, `LifecycleStart`를 차례로 한 번씩 받고, 같은 알림을 두 번 게시해도 한 번입니다(`fr93_ios_background_and_foreground_send_lifecycle_once`). `willResignActive`만 게시하면 생명주기 이벤트가 오지 않습니다(`fr93_ios_resign_active_is_not_a_lifecycle_stop`).
+5. iOS 렌더러: 시작할 때 `PowerModeChanged`가 첫 프레임 전에 한 번 오고, 전원 상태 알림을 게시하면 값이 바뀐 때만 다시 옵니다(`fr93_ios_power_mode_is_reported_at_start_and_on_change`).
+6. Android(에뮬레이터 계측): 같은 시험입니다(`fr93_android_power_mode_is_reported_at_start_and_on_change`). 생명주기는 PR-5의 기존 시험입니다. 에뮬레이터는 `adb shell settings put global low_power 1`로 자동화됩니다.
+7. macOS와 Windows 렌더러: 시작할 때 현재 값이 한 번 오고, 전원 상태 알림에서 값이 바뀐 때만 다시 옵니다(`fr93_macos_power_mode_is_reported_at_start_and_on_change`, `fr93_windows_power_mode_is_reported_at_start_and_on_change`). Linux 렌더러는 `Unknown`을 한 번 보냅니다(`fr93_linux_power_mode_is_unknown`).
+8. Web 렌더러: `visibilitychange`로 숨으면 `LifecycleStop`, 보이면 `LifecycleStart`가 한 번씩 오고, 같은 상태가 다시 와도 보내지 않습니다. 전원 모드는 `Unknown` 한 번입니다(`fr93_web_visibility_change_sends_lifecycle_once`).
+9. 시뮬레이터 실행(#1174): 앱을 띄우고 `xcrun simctl launch`로 다른 앱을 앞에 세웠다가 돌아오면 로그에 `Background` 뒤 `Foreground`가 찍힙니다(`fr93_ios_app_goes_to_background_and_back_on_the_simulator`).
+
+손으로 확인하는 것: 실제 iOS 기기와 macOS, Windows에서 저전력 모드(절전 모드)를 켜고 끄면 재시작 없이 `PowerModeChanged`가 옵니다. 시뮬레이터에는 저전력 모드 스위치가 없어 기준 5는 알림 게시로만 자동화됩니다. 기기 확인은 손으로 하고 이 항목에 날짜와 기기를 적습니다.
+
 ## 4. 경계 프로토콜
 
 ### FR-86 오늘 날짜와 지역 시각 (`Agreed`, 이슈 #630)
@@ -6148,6 +6207,7 @@ compose_rust_host_dispatch_event: click 1
   - Surface 파괴와 config change: Compose만 재구성됩니다. VirtualDom도 노드 테이블도 프로세스에 남으므로, 다시 만들어진 Activity는 같은 테이블을 그대로 그립니다. 경계 호출도 상태 손실도 없고, `Resync`는 이 자리에서 보내지 않습니다.
   - `Resync`는 노드 테이블을 지킬 수 없는 Renderer를 위한 것입니다. Host는 이미 보낸 트리의 사본을 들고 있지 않아서 애플리케이션을 처음부터 다시 만들어 답하며, 그래서 돌아오는 배치의 노드 id는 1부터 다시 시작하고 컴포넌트 상태는 사라집니다. 받는 쪽은 그 배치가 오기 전에 기존 트리와 에셋과 메시지를 먼저 버려야 합니다. 지킬 수 있는 테이블은 지키는 쪽이 언제나 낫습니다.
   - `onStop`/`onStart`: `LifecycleStop`과 `LifecycleStart`를 보냅니다. Host는 그 사이에 도착한 워커의 프레임 요청을 기억만 해 두었다가 시작할 때 한 번 내보내고, 그동안 타이머와 애니메이션은 억제됩니다. `Resumed`/`Paused`/`Destroyed`로 나누지 않습니다. 그리는 일이 실제로 멈추는 경계는 `onStop`이고, `Destroyed`는 프로세스가 사라지는 자리라 Host가 들을 수 없습니다.
+    - 다른 플랫폼(iOS, Web)의 생명주기와 앱이 이 상태를 읽는 API는 FR-93이 정합니다.
     - 예외는 알림입니다(FR-36, 2026-10-03, `Draft`). 멈춘 동안 Host의 알림 대기열에 알림이 들어오면 Host는 그 요청을 미루지 않고 내보내고, Renderer는 PR-3의 개정대로 멈춘 클록 밖에서 `render_frame`을 한 번 부릅니다. 알림은 사용자가 화면을 보지 않을 때 나가야 하는 것이기 때문입니다. 타이머와 애니메이션의 억제는 그대로입니다.
   - 프로세스 kill: 메모리 상태는 복원하지 않습니다. 필요하면 `SaveState`로 작은 blob을 `onSaveInstanceState`에 저장합니다.
 - 에셋: Android은 렌더러 자신의 SVG 읽개로 SVG를 읽고, 데스크톱 Skia와 같은 규칙을 따릅니다(이슈 #567). 루트의 `width`와 `height`는 SVG의 뜻 그대로 픽셀입니다. `VectorIcon`은 영향이 없습니다. 모양을 그리는 것은 디자인 시스템이기 때문입니다.

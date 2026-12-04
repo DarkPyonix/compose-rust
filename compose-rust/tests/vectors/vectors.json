@@ -63,7 +63,7 @@
   },
   "events": {
     "file": "events.bin",
-    "description": "Independently decodable event records concatenated in schema order, the web view reports and the web page parent report last",
+    "description": "Independently decodable event records concatenated in schema order, then the web view reports, the web page parent report and the power mode report last",
     "records": [
       { "type": "Clicked", "offset": 0, "length": 16, "nodeId": 7, "handlerId": 11 },
       { "type": "TextChanged", "offset": 16, "length": 30, "nodeId": 8, "handlerId": 12, "text": "한글" },
@@ -132,7 +132,8 @@
       { "type": "WebScriptResult", "offset": 2482, "length": 32, "nodeId": 28, "handlerId": 408, "requestId": 7, "flags": 0, "text": "2" },
       { "type": "WebFocusLeaving", "offset": 2514, "length": 28, "nodeId": 28, "handlerId": 409, "requestId": 0, "flags": 1, "text": "" },
       { "type": "WebProcessGone", "offset": 2542, "length": 36, "nodeId": 28, "handlerId": 410, "requestId": 0, "flags": 0, "text": "crashed" },
-      { "type": "NativeViewParent", "offset": 2578, "length": 32, "nodeId": 0, "handlerId": 0, "handle": 1, "kind": 6, "scale": 1.5 }
+      { "type": "NativeViewParent", "offset": 2578, "length": 32, "nodeId": 0, "handlerId": 0, "handle": 1, "kind": 6, "scale": 1.5 },
+      { "type": "PowerModeChanged", "offset": 2650, "length": 20, "nodeId": 0, "handlerId": 0, "mode": "Low" }
     ]
   }
 }

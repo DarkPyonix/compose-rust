@@ -68,6 +68,11 @@ static DEFERRED_FRAME_REQUEST: AtomicBool = AtomicBool::new(false);
 /// asked to draw.
 static LIFECYCLE_SUPPRESSED: AtomicBool = AtomicBool::new(false);
 
+/// Whether the Renderer stopped the UI and has not started it again.
+pub(crate) fn lifecycle_suppressed() -> bool {
+    LIFECYCLE_SUPPRESSED.load(Ordering::Acquire)
+}
+
 pub fn install_renderer_api(api: RendererApi) -> Result<(), RendererApi> {
     RENDERER_API.set(api)
 }
@@ -554,17 +559,26 @@ impl Host {
 
     /// Suppresses timers and animations while the UI is off screen, and releases the
     /// request that arrived while it was, so nothing is lost by stopping.
+    ///
+    /// A change also reaches the application: a component reading the lifecycle runs
+    /// again, and a worker that subscribed is woken. A repeat of the same report reaches
+    /// nobody.
     fn set_lifecycle_running(&mut self, running: bool) -> Result<(&[u8], i64), ProtocolError> {
-        LIFECYCLE_SUPPRESSED.store(!running, Ordering::Release);
+        let changed = LIFECYCLE_SUPPRESSED.swap(!running, Ordering::AcqRel) == running;
         if running {
             if DEFERRED_FRAME_REQUEST.swap(false, Ordering::AcqRel) {
                 (renderer_api().request_frame)();
             }
             FRAME_REQUESTED.store(false, Ordering::Release);
         }
-        // An empty batch, not a frame: starting again is the Renderer's cue to draw, and
-        // it asks for that frame itself.
+        // An empty batch, not a frame, when nothing reads the lifecycle: starting again
+        // is the Renderer's cue to draw, and it asks for that frame itself.
         self.batch().begin();
+        if changed && crate::app_state::lifecycle_changed() {
+            self.runtime.render(None);
+            self.flush_messages();
+            self.arm_scheduler_wake();
+        }
         Ok((self.runtime.batch_mut().finish()?, 0))
     }
 
@@ -890,6 +904,20 @@ impl Host {
                 }
                 self.batch().begin();
                 if crate::animation::publish_reduced_motion(state) {
+                    self.runtime.render(None);
+                }
+                self.flush_messages();
+                self.arm_scheduler_wake();
+                return Ok((self.runtime.batch_mut().finish()?, 0));
+            }
+            // Whether the platform is saving power, the same kind of report: no node, no
+            // handler, and only a change wakes anyone.
+            EventPayload::PowerModeChanged(mode) => {
+                if event.node_id != 0 || event.handler_id != 0 {
+                    return Err(ProtocolError::InvalidValueKind(0));
+                }
+                self.batch().begin();
+                if crate::app_state::publish_power_mode(mode) {
                     self.runtime.render(None);
                 }
                 self.flush_messages();

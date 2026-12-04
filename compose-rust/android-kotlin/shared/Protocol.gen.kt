@@ -168,6 +168,8 @@ enum class SheetPresentation { Edge, Centered }
 
 enum class BackSource { SystemBack, Escape, PointerBack, EdgeSwipe }
 
+enum class PowerMode { Normal, Low, Unknown }
+
 /**
  * The `TypeRole` property of text with no rung of the ladder at all: CSS text, whose
  * size, weight and font are its own. Present and zero; an absent property is the
@@ -2182,6 +2184,7 @@ sealed interface HostEvent {
     data class WebScriptResult(override val nodeId: Int, override val handlerId: Long, val requestId: Int, val flags: Int, val text: String) : HostEvent
     data class WebFocusLeaving(override val nodeId: Int, override val handlerId: Long, val requestId: Int, val flags: Int, val text: String) : HostEvent
     data class WebProcessGone(override val nodeId: Int, override val handlerId: Long, val requestId: Int, val flags: Int, val text: String) : HostEvent
+    data class PowerModeChanged(override val nodeId: Int, override val handlerId: Long, val mode: PowerMode) : HostEvent
 }
 
 class ProtocolException(message: String, val offset: Int) :
@@ -3078,6 +3081,7 @@ object Protocol {
                 is HostEvent.WebScriptResult -> event.text.toByteArray(StandardCharsets.UTF_8).takeIf { !webTextFits(it.size) }
                 is HostEvent.WebFocusLeaving -> event.text.toByteArray(StandardCharsets.UTF_8).takeIf { !webTextFits(it.size) }
                 is HostEvent.WebProcessGone -> event.text.toByteArray(StandardCharsets.UTF_8).takeIf { !webTextFits(it.size) }
+                is HostEvent.PowerModeChanged -> null
             }
             val recordLength = when (event) {
                 is HostEvent.Clicked -> 16
@@ -3155,6 +3159,7 @@ object Protocol {
                 is HostEvent.WebScriptResult -> if (text != null) 32 else webRecordLength(32, event.text.toByteArray(StandardCharsets.UTF_8).size)
                 is HostEvent.WebFocusLeaving -> if (text != null) 32 else webRecordLength(32, event.text.toByteArray(StandardCharsets.UTF_8).size)
                 is HostEvent.WebProcessGone -> if (text != null) 32 else webRecordLength(32, event.text.toByteArray(StandardCharsets.UTF_8).size)
+                is HostEvent.PowerModeChanged -> 20
             }
             val totalLength = recordLength.toLong() + (text?.size ?: 0)
             if (totalLength > Int.MAX_VALUE || totalLength > out.remaining().toLong()) {
@@ -3236,6 +3241,7 @@ object Protocol {
                 is HostEvent.WebScriptResult -> 82
                 is HostEvent.WebFocusLeaving -> 83
                 is HostEvent.WebProcessGone -> 84
+                is HostEvent.PowerModeChanged -> 85
             }
             out.putShort(tag.toShort())
             out.putShort(recordLength.toShort())
@@ -3704,6 +3710,7 @@ object Protocol {
                         repeat(recordLength - 32 - bytes.size) { out.put(0.toByte()) }
                     }
                 }
+                is HostEvent.PowerModeChanged -> out.putInt(powerModeTag(event.mode))
             }
             if (text != null) out.put(text)
             return out.position() - start
@@ -4141,6 +4148,12 @@ object Protocol {
         BackSource.Escape -> 2
         BackSource.PointerBack -> 3
         BackSource.EdgeSwipe -> 4
+    }
+
+    private fun powerModeTag(value: PowerMode): Int = when (value) {
+        PowerMode.Normal -> 1
+        PowerMode.Low -> 2
+        PowerMode.Unknown -> 3
     }
 
     private fun pointerKindTag(value: PointerKind): Int = when (value) {
@@ -4947,6 +4960,13 @@ object Protocol {
         3 -> BackSource.PointerBack
         4 -> BackSource.EdgeSwipe
         else -> throw ProtocolException("unknown BackSource tag $tag", offset)
+    }
+
+    private fun powerMode(tag: Int, offset: Int): PowerMode = when (tag) {
+        1 -> PowerMode.Normal
+        2 -> PowerMode.Low
+        3 -> PowerMode.Unknown
+        else -> throw ProtocolException("unknown PowerMode tag $tag", offset)
     }
 
     private fun paint(bits: Long, offset: Int): Paint {
