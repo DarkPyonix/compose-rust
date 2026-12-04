@@ -2898,3 +2898,89 @@ fn nfr2_android_gradle_build_names_the_webview_only_with_the_feature() {
     assert_eq!(without, module);
     assert!(renderer_dir::without_android_dependencies(module, deps).is_none());
 }
+
+/// Every desktop system's renderer with web content is a release asset, so an application with
+/// the `webview` feature downloads it like any other: the build script asks for the
+/// `-webview` name and unpacks what comes back, and never takes the renderer without it.
+#[test]
+fn fr92_the_webview_feature_downloads_the_webview_asset() {
+    for platform in PUBLISHED_TARGETS {
+        let target = renderer_dir::variant_target(platform, true);
+        assert!(
+            renderer_dir::is_published_target(&target),
+            "{target} is released, so the build script may download it"
+        );
+    }
+    assert!(!renderer_dir::is_published_target("ios-webview"));
+
+    let temp = TempDir::new("webview-download");
+    let release = temp.path().join("release");
+    let target = renderer_dir::variant_target(SAMPLE_TARGET, true);
+    let staging = release.join("staging");
+    static_tree(&staging, false);
+    std::fs::write(staging.join("renderer.features"), "webview\n").unwrap();
+    let prepared = pack(&staging, &release, Checksum::Correct, &target);
+
+    let asked = std::cell::RefCell::new(Vec::<String>::new());
+    let served = prepared.clone();
+    let fetch = |url: &str, destination: &Path| -> Result<(), FetchError> {
+        asked.borrow_mut().push(url.to_owned());
+        let source = if url.ends_with(".sha256") {
+            sibling_checksum(&served)
+        } else {
+            served.clone()
+        };
+        std::fs::copy(source, destination)
+            .map(|_| ())
+            .map_err(|error| FetchError::Failed(error.to_string()))
+    };
+    let no_workspace = temp.path().join("no-workspace/lib");
+    let cache = temp.path().join("cache");
+    let renderer = acquire_renderer(&Request {
+        env_dir: None,
+        workspace_dirs: &[no_workspace.as_path()],
+        cache_root: Some(cache.as_path()),
+        crate_version: SAMPLE_VERSION,
+        target: &target,
+        target_os: SAMPLE_TARGET_OS,
+        crate_schema_hash: None,
+        release_base_url: None,
+        fetch: Some(&fetch),
+    })
+    .expect("the release serves the webview renderer");
+    assert_eq!(renderer.source, RendererSource::Download);
+    assert!(renderer_dir::renderer_has_webview(&renderer.lib_dir));
+    let asked = asked.borrow();
+    assert!(
+        asked
+            .iter()
+            .any(|url| url.ends_with(&format!("-{SAMPLE_TARGET}-webview.tar.gz"))),
+        "asked for {asked:?}"
+    );
+    assert!(
+        !asked
+            .iter()
+            .any(|url| url.ends_with(&format!("-{SAMPLE_TARGET}.tar.gz"))),
+        "the renderer without web content was asked for: {asked:?}"
+    );
+}
+
+/// The names the packaging script accepts are the names the build script asks for, both
+/// variants of every desktop system, so a release cannot carry an asset nobody downloads or
+/// lack one somebody does.
+#[test]
+fn fr92_the_packaging_script_packages_both_variants_the_build_script_asks_for() {
+    let script = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../.github/scripts/package-static-renderer.sh"),
+    )
+    .expect("the packaging script is in this checkout");
+    for platform in STATIC_TARGETS {
+        for webview in [false, true] {
+            let target = renderer_dir::variant_target(platform, webview);
+            assert!(
+                script.contains(&format!("{target}|")) || script.contains(&format!("{target})")),
+                "package-static-renderer.sh does not package {target}"
+            );
+        }
+    }
+}

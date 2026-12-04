@@ -50,7 +50,7 @@ check "build-native-windows.ps1 chooses and records the variant" \
 
 build_rs="$repo_root/compose-rust/build.rs"
 check "the crate has a webview feature, off by default" \
-  "grep -q '^webview = \\[\\]' '$repo_root/compose-rust/Cargo.toml' && ! grep -E '^default = ' '$repo_root/compose-rust/Cargo.toml' | grep -q webview"
+  "grep -Eq '^webview = \\[' '$repo_root/compose-rust/Cargo.toml' && ! grep -E '^default = ' '$repo_root/compose-rust/Cargo.toml' | grep -q webview"
 check "the Host's build script compares the renderer with its feature" \
   "grep -q 'check_webview_agreement' '$build_rs' && grep -q 'CARGO_FEATURE_WEBVIEW' '$build_rs'"
 
@@ -93,5 +93,107 @@ check "with COMPOSE_RUST_WEBVIEW=1 the dependency and the hosts go in (step $cod
 check "a renderer with web content says so" "grep -qx webview '$out/renderer.features'"
 check "the module is put back when the build ends" \
   "[[ \"\$(cat '$module/module.yaml')\" == \"\$original_yaml\" && ! -e '$module/src/Hosts.kt' ]] && ! grep -q 'hosts()' '$module/src/WebViewInstall.kt'"
+
+# Android keeps WebViewInstall.kt in src/bridge/; the webview files go in beside it.
+amodule="$scratch/renderer/android-like"
+mkdir -p "$amodule/src/bridge" "$amodule/webview"
+printf 'dependencies:\n  #webview: - org.thisisthepy.compose.window:android-webview:1\n' > "$amodule/module.yaml"
+echo 'internal fun installWebViews() {}' > "$amodule/src/bridge/WebViewInstall.kt"
+echo 'internal fun installWebViews() { hosts() }' > "$amodule/webview/WebViewInstall.kt"
+echo 'class AndroidHosts' > "$amodule/webview/AndroidHosts.kt"
+(
+  export COMPOSE_RUST_WEBVIEW=1
+  source "$variant"
+  webview_variant_begin "$amodule"
+  grep -q 'hosts()' "$amodule/src/bridge/WebViewInstall.kt" || exit 1
+  [[ -f "$amodule/src/bridge/AndroidHosts.kt" && ! -e "$amodule/src/WebViewInstall.kt" ]] || exit 2
+  grep -q '^  - org.thisisthepy.compose.window:android-webview:1' "$amodule/module.yaml" || exit 3
+) ; code=$?
+check "Android layout: the webview files go beside src/bridge/WebViewInstall.kt (step $code)" "[[ $code -eq 0 ]]"
+check "Android layout: put back when the build ends" \
+  "! grep -q 'hosts()' '$amodule/src/bridge/WebViewInstall.kt' && [[ ! -e '$amodule/src/bridge/AndroidHosts.kt' ]]"
+check "the real Android module has its WebViewInstall.kt in src/bridge/" \
+  "[[ -f '$renderer/android/src/bridge/WebViewInstall.kt' && -f '$renderer/android/webview/WebViewInstall.kt' ]]"
+two="$scratch/renderer/two-installs"
+mkdir -p "$two/src/a" "$two/src/b" "$two/webview"
+touch "$two/module.yaml" "$two/src/a/WebViewInstall.kt" "$two/src/b/WebViewInstall.kt" "$two/webview/WebViewInstall.kt"
+check "a module with two WebViewInstall.kt is refused" \
+  "! ( export COMPOSE_RUST_WEBVIEW=1; source '$variant'; webview_variant_begin '$two' ) 2>/dev/null"
+
+# The symbol check, with a stand-in nm that prints what each test needs.
+bin="$scratch/bin"
+mkdir -p "$bin"
+cat > "$bin/fake-nm" <<'NM'
+#!/usr/bin/env bash
+cat "$FAKE_NM_SYMBOLS"
+NM
+chmod +x "$bin/fake-nm"
+archive="$scratch/libcompose_rust_renderer.a"
+echo '!<arch>' > "$archive"
+plain_symbols="$scratch/plain.txt"
+printf '%s\n' '0000 T _compose_rust_renderer_run' '0000 t _kfun:renderer#HostWebView' > "$plain_symbols"
+system_ref="$scratch/system.txt"
+printf '%s\n' '0000 T _compose_rust_renderer_run' '         U _OBJC_CLASS_$_WKWebView' > "$system_ref"
+host_symbols="$scratch/host.txt"
+printf '%s\n' '0000 T _compose_rust_renderer_run' '0000 t _kfun:org.thisisthepy.compose.window.apple.AppleWebViewHost#<init>' > "$host_symbols"
+symcheck() { NM="$bin/fake-nm" FAKE_NM_SYMBOLS="$1" bash "$variant" check "$archive" "$2" >/dev/null 2>&1; }
+check "off: a renderer naming no webview passes" "symcheck '$plain_symbols' off"
+check "off: a reference to WKWebView fails" "! symcheck '$system_ref' off"
+check "off: a webview host compiled in fails" "! symcheck '$host_symbols' off"
+check "on: a renderer carrying the webview host passes" "symcheck '$host_symbols' on"
+check "on: a renderer without the webview host fails" "! symcheck '$plain_symbols' on"
+check "nm is read once into a variable, never piped into grep -q" \
+  "! grep -REn 'nm[^|]*\\|[[:space:]]*grep[^|]*-[a-zA-Z]*q' '$variant' '$repo_root/.github/scripts/package-static-renderer.sh' '$repo_root/.github/workflows'"
+
+# The packaging script, on stand-in build directories.
+package="$repo_root/.github/scripts/package-static-renderer.sh"
+make_build() { # dir features
+  mkdir -p "$1"
+  echo '!<arch>' > "$1/libcompose_rust_renderer.a"
+  touch "$1/libcompose_rust_renderer_api.h"
+  echo 0x1 > "$1/schema-hash.txt"
+  printf '%s' "$2" > "$1/renderer.features"
+}
+make_build "$scratch/build-plain" ''
+make_build "$scratch/build-web" $'webview\n'
+pkg() { NM="$bin/fake-nm" FAKE_NM_SYMBOLS="$1" bash "$package" "$2" "$3" 0.0.0 "$scratch/out-pkg" >/dev/null 2>&1; }
+check "package: the plain build is packaged as the plain asset" \
+  "pkg '$plain_symbols' '$scratch/build-plain' macos-aarch64 && [[ -f '$scratch/out-pkg/compose-rust-renderer-v0.0.0-macos-aarch64.tar.gz' ]]"
+check "package: the webview build is packaged as the -webview asset" \
+  "pkg '$host_symbols' '$scratch/build-web' linux-x64-webview && [[ -f '$scratch/out-pkg/compose-rust-renderer-v0.0.0-linux-x64-webview.tar.gz' ]]"
+check "package: the -webview asset carries renderer.features saying so" \
+  "tar -xOzf '$scratch/out-pkg/compose-rust-renderer-v0.0.0-linux-x64-webview.tar.gz' ./renderer.features | grep -qx webview"
+check "package: a plain build is not released under the -webview name" \
+  "! pkg '$plain_symbols' '$scratch/build-plain' linux-x64-webview"
+check "package: a webview build is not released under the plain name" \
+  "! pkg '$host_symbols' '$scratch/build-web' linux-x64"
+check "package: a plain build whose symbols name a webview is not released" \
+  "! pkg '$system_ref' '$scratch/build-plain' linux-x64"
+check "package: a build without renderer.features is refused" \
+  "rm '$scratch/build-plain/renderer.features' && ! pkg '$plain_symbols' '$scratch/build-plain' linux-x64"
+
+# CI builds and publishes both variants of every desktop system.
+wf="$repo_root/.github/workflows"
+check "static-renderer.yml takes a webview input and builds with it" \
+  "grep -q '^      webview:' '$wf/static-renderer.yml' && grep -q \"COMPOSE_RUST_WEBVIEW: \\\${{ inputs.webview\" '$wf/static-renderer.yml'"
+check "windows-static.yml takes a webview input and builds with it" \
+  "grep -q '^      webview:' '$wf/windows-static.yml' && grep -q \"COMPOSE_RUST_WEBVIEW: \\\${{ inputs.webview\" '$wf/windows-static.yml'"
+for w in test-native-renderer.yml publish-schema-renderer.yml; do
+  for j in macos-static-webview linux-static-webview linux-arm64-static-webview windows-static-webview; do
+    check "$w builds $j and its publishing job waits for it" \
+      "grep -q '^  $j:' '$wf/$w' && grep -Eq '^    needs: .*[ ,\\[]$j[],]' '$wf/$w'"
+  done
+done
+check "the release promotes the webview assets as well" \
+  "grep -q 'promoted/compose-rust-renderer-\\\${{ github.ref_name }}-windows-x64-webview.tar.gz' '$wf/test-native-renderer.yml'"
+check "every desktop OS runs the loaded-library check on both variants" \
+  "grep -q 'fixtures/webview-load/Cargo.toml' '$wf/static-renderer.yml' && grep -q 'fixtures/webview-load/Cargo.toml' '$wf/windows-static.yml'"
+fixture="$repo_root/compose-rust/tests/fixtures/webview-load"
+check "the loaded-library fixture forwards the webview feature" \
+  "grep -q 'webview = \\[\"compose-rust/webview\"\\]' '$fixture/Cargo.toml'"
+check "the fixture fails when a webview library is loaded before the first node" \
+  "grep -q 'a webview library was loaded with no WebView node' '$fixture/src/main.rs'"
+check "the fixture fails when no webview library is loaded after the first node" \
+  "grep -q 'no webview library was loaded after a WebView node was made' '$fixture/src/main.rs'"
 
 exit $red
