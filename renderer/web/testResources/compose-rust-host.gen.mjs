@@ -101,9 +101,15 @@ try {
 // with no DOM calls has no such namespace and nothing is loaded.
 globalThis.__composeRustHostGlue = null;
 if (globalThis.__composeRustHostModule) {
-  const glue = WebAssembly.Module.imports(globalThis.__composeRustHostModule)
-    .map((entry) => entry.module)
-    .find((namespace) => /^\.\/[A-Za-z0-9_-]+_bg\.js$/.test(namespace));
+  // A loop rather than callbacks: the loader defines no JavaScript function of its own.
+  let glue = null;
+  for (const entry of WebAssembly.Module.imports(globalThis.__composeRustHostModule)) {
+    const namespace = entry.module;
+    if (/^\.\/[A-Za-z0-9_-]+_bg\.js$/.test(namespace)) {
+      glue = namespace;
+      break;
+    }
+  }
   if (glue) {
     globalThis.__composeRustHostGlue = {
       namespace: glue,

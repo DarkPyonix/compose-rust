@@ -8529,9 +8529,15 @@ pub fn generate_web_loader_js() -> String {
 // with no DOM calls has no such namespace and nothing is loaded.
 globalThis.GLUE_GLOBAL = null;
 if (globalThis.MODULE_GLOBAL) {
-  const glue = WebAssembly.Module.imports(globalThis.MODULE_GLOBAL)
-    .map((entry) => entry.module)
-    .find((namespace) => GLUE_PATTERN.test(namespace));
+  // A loop rather than callbacks: the loader defines no JavaScript function of its own.
+  let glue = null;
+  for (const entry of WebAssembly.Module.imports(globalThis.MODULE_GLOBAL)) {
+    const namespace = entry.module;
+    if (GLUE_PATTERN.test(namespace)) {
+      glue = namespace;
+      break;
+    }
+  }
   if (glue) {
     globalThis.GLUE_GLOBAL = {
       namespace: glue,
