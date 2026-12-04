@@ -57,8 +57,21 @@ class WheelRoomTest {
         return found
     }
 
+    /**
+     * The room toward the near edge is exact. Toward the far edge the edge item is not laid
+     * out, so a lazy list cannot know how far it is (the items between were never measured),
+     * and the room is infinite: more than any wheel step. There the list must really have more
+     * than its whole 200 pixel viewport to go.
+     */
     private fun assertExact(rooms: List<Pair<Float, Float>>, what: String) {
-        for ((room, moved) in rooms) assertEquals(moved, room, 0.5f, "$what: the room is what the list can scroll")
+        assertTrue(rooms.any { it.first.isFinite() }, "$what: the near edge is laid out, so its room is known: $rooms")
+        for ((room, moved) in rooms) {
+            if (room.isInfinite()) {
+                assertTrue(moved > 200f, "$what: an unknown room is only for an edge more than a viewport away, moved $moved")
+            } else {
+                assertEquals(moved, room, 0.5f, "$what: the room is what the list can scroll")
+            }
+        }
     }
 
     @Test

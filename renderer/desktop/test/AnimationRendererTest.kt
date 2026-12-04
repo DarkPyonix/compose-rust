@@ -234,6 +234,9 @@ class AnimationRendererTest {
                 },
             ),
         )
+        // The tree arrives once the Host starts and is composed on the next frame, which a
+        // frozen test clock only runs when asked: this is the first frame that draws it.
+        mainClock.advanceTimeByFrame()
         // Red at opacity a over white has green 1 - a, so green reads the opacity back.
         fun opacities(): Pair<Float, Float> {
             val pixels = onNodeWithTag(nodeTestTag(ROOT)).captureToImage().toPixelMap()

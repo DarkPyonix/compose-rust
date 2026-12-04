@@ -172,6 +172,10 @@ class NestedScrollTest {
             }
         }
         waitForIdle()
+        // The Host's tree arrives once the Host starts, after the first composition, and is
+        // composed on the next frame. Compose's test clock runs no frame while it is frozen,
+        // so a test that froze it plays that one frame itself.
+        if (!mainClock.autoAdvance) mainClock.advanceTimeByFrame()
         return shown
     }
 
@@ -310,7 +314,11 @@ class NestedScrollTest {
             ),
             first.map { it.nodeId to it.phase },
         )
-        val (outerPre, innerPre, innerPost, outerPost) = first
+        // The values from the last step, a whole 10 pixels: the first is what is left of the
+        // drag past the touch slop, which can be smaller than the 3 pixels the two nodes take.
+        val (outerPre, innerPre, innerPost, outerPost) = connection.nested().takeLast(4)
+        assertEquals(first.map { it.nodeId to it.phase }, listOf(outerPre, innerPre, innerPost, outerPost).map { it.nodeId to it.phase })
+        assertNear(10f, outerPre.availableY, "the last step is a whole move", within = 0.01f)
         assertNear(outerPre.availableY - 1f, innerPre.availableY, "the inner node gets what the outer one left", within = 0.01f)
         assertNear(innerPost.availableY - 2f, outerPost.availableY, "the outer node gets what the inner one left", within = 0.01f)
         assertNear(innerPost.consumedY + 2f, outerPost.consumedY, "and what the inner one took counts as consumed", within = 0.01f)
@@ -573,7 +581,10 @@ class NestedScrollTest {
         // Two fingers moving down: Compose scrolls by the opposite of the pan, which pulls
         // the content down past its top.
         pan(SCROLL, Offset(0f, -12f), 6)
-        val posts = connection.nested(SCROLL).filter { it.phase == NestedScrollPhase.PostScroll && it.availableY > 0f }
+        // The fling after the pan end pulls too, and is reported as a fling.
+        val posts = connection.nested(SCROLL).filter {
+            it.phase == NestedScrollPhase.PostScroll && it.availableY > 0f && it.source != NestedScrollSource.Fling
+        }
         assertTrue(posts.isNotEmpty(), "the trackpad's pull reaches PostScroll")
         assertTrue(posts.all { it.source == NestedScrollSource.Drag && it.pointerType == NestedScrollPointer.Trackpad }, "$posts")
         assertEquals(before, top(CONTENT))
@@ -594,7 +605,11 @@ class NestedScrollTest {
             events.map { it.phase }.filter { it != NestedScrollPhase.PreScroll && it != NestedScrollPhase.PostScroll },
         )
         assertTrue(
-            events.drop(flingAt).none { it.source == NestedScrollSource.Drag || it.source == NestedScrollSource.Wheel },
+            // The steps: the fling phases and Settled carry the source of the gesture that
+            // flung, which is the pan's Drag.
+            events.drop(flingAt)
+                .filter { it.phase == NestedScrollPhase.PreScroll || it.phase == NestedScrollPhase.PostScroll }
+                .none { it.source != NestedScrollSource.Fling },
             "after the fingers lift nothing but the fling moves the content",
         )
         assertTrue(events.all { it.pointerType == NestedScrollPointer.Trackpad })
