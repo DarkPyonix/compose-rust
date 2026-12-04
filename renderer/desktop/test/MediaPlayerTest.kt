@@ -1,0 +1,394 @@
+package dev.darkpyonix.composerust.test
+
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.assertExists
+import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import dev.darkpyonix.composerust.foundation.MediaEngine
+import dev.darkpyonix.composerust.foundation.MediaEngineEvents
+import dev.darkpyonix.composerust.foundation.MediaEngineFactory
+import dev.darkpyonix.composerust.foundation.MediaPlatform
+import dev.darkpyonix.composerust.foundation.MediaSourceSpec
+import dev.darkpyonix.composerust.foundation.MediaSystemCommands
+import dev.darkpyonix.composerust.foundation.MediaSystemControls
+import dev.darkpyonix.composerust.foundation.drawVideoFrame
+import dev.darkpyonix.composerust.foundation.formatMediaTime
+import dev.darkpyonix.composerust.protocol.ColorScheme
+import dev.darkpyonix.composerust.protocol.ContentScale
+import dev.darkpyonix.composerust.protocol.DesignSystem
+import dev.darkpyonix.composerust.protocol.HostEvent
+import dev.darkpyonix.composerust.protocol.MediaErrorCode
+import dev.darkpyonix.composerust.protocol.MediaOp
+import dev.darkpyonix.composerust.protocol.MediaState
+import dev.darkpyonix.composerust.protocol.Modifier as ProtocolModifier
+import dev.darkpyonix.composerust.protocol.Mutation
+import dev.darkpyonix.composerust.protocol.PropertyKind
+import dev.darkpyonix.composerust.protocol.PropertyValue
+import dev.darkpyonix.composerust.protocol.Theme
+import dev.darkpyonix.composerust.protocol.WidgetKind
+import dev.darkpyonix.composerust.runtime.ComposeRustContent
+import dev.darkpyonix.composerust.runtime.ComposeRustHost
+import dev.darkpyonix.composerust.runtime.rememberComposeRustHost
+import dev.darkpyonix.composerust.tooling.FakeHostConnection
+import dev.darkpyonix.composerust.ui.node.TableError
+import dev.darkpyonix.composerust.ui.node.nodeTestTag
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import kotlin.time.TimeSource
+
+private const val ROOT = 1
+private const val VIDEO = 2
+private const val AUDIO = 3
+private const val FALLBACK = 4
+private const val PLAIN = 5
+private const val STATE_HANDLER = 71L
+private const val ERROR_HANDLER = 72L
+private const val BYTES_KIND = 7
+
+/** A platform player that plays on a clock the test moves. */
+private class FakeEngine(val video: Boolean, val events: MediaEngineEvents) : MediaEngine {
+    var opened: MediaSourceSpec? = null
+    var playing = false
+    var muted = false
+    var volume = 1f
+    var looping = false
+    var rate = 1f
+    var released = false
+    val seeks = ArrayList<Long>()
+    override var positionMs = 0L
+    override var durationMs = 10_000L
+    var nextFrame: ImageBitmap? = null
+
+    override fun open(source: MediaSourceSpec) {
+        opened = source
+        events.videoSize(1920, 1080)
+        events.ready()
+    }
+
+    override fun play() {
+        playing = true
+        events.playing()
+    }
+
+    override fun pause() {
+        playing = false
+        events.paused()
+    }
+
+    override fun seek(positionMs: Long) {
+        seeks += positionMs
+        this.positionMs = positionMs
+    }
+
+    override fun setMuted(muted: Boolean) { this.muted = muted }
+    override fun setVolume(volume: Float) { this.volume = volume }
+    override fun setLooping(looping: Boolean) { this.looping = looping }
+    override fun setRate(rate: Float) { this.rate = rate }
+    override fun frame(): ImageBitmap? = nextFrame.also { nextFrame = null }
+    override fun release() { released = true }
+}
+
+private class FakeSystem : MediaSystemControls {
+    var owner: MediaSystemCommands? = null
+    var title = ""
+    var playing = false
+    var allowBackground = true
+    override fun claim(commands: MediaSystemCommands, title: String, video: Boolean) {
+        owner = commands
+        this.title = title
+    }
+    override fun update(title: String, playing: Boolean, positionMs: Long, durationMs: Long, rate: Float) {
+        this.title = title
+        this.playing = playing
+    }
+    override fun release(commands: MediaSystemCommands) {
+        if (owner === commands) owner = null
+    }
+    override fun backgroundAllowed() = allowBackground
+}
+
+private class MediaScreen(val connection: FakeHostConnection, val host: ComposeRustHost) {
+    val errors get() = connection.events.filterIsInstance<HostEvent.ProtocolError>()
+    val states get() = connection.events.filterIsInstance<HostEvent.MediaStateChanged>()
+    val positions get() = connection.events.filterIsInstance<HostEvent.MediaPosition>()
+    val failures get() = connection.events.filterIsInstance<HostEvent.MediaError>()
+}
+
+private fun theme() = Mutation.SetTheme(Theme(DesignSystem.Material3, DesignSystem.Material3, ColorScheme.Light, adaptive = false))
+
+private fun player(id: Int, widget: WidgetKind, index: Int, vararg props: Pair<PropertyKind, PropertyValue>): List<Mutation> = buildList {
+    add(Mutation.Create(id, widget))
+    add(Mutation.SetModifier(id, 0, ProtocolModifier.Size(320f, 180f)))
+    add(Mutation.SetProp(id, PropertyKind.OnMediaStateChanged, PropertyValue.Integer(STATE_HANDLER)))
+    add(Mutation.SetProp(id, PropertyKind.OnMediaError, PropertyValue.Integer(ERROR_HANDLER)))
+    for ((kind, value) in props) add(Mutation.SetProp(id, kind, value))
+    add(Mutation.Insert(ROOT, id, index))
+}
+
+private fun page(vararg more: List<Mutation>): List<Mutation> = buildList {
+    add(theme())
+    add(Mutation.Create(ROOT, WidgetKind.Column))
+    more.forEach { addAll(it) }
+}
+
+private val url = PropertyKind.MediaUrl to PropertyValue.Text("file:///clip.mp4")
+
+@OptIn(ExperimentalTestApi::class)
+private fun ComposeUiTest.screen(batch: List<Mutation>): MediaScreen {
+    val connection = FakeHostConnection(batch)
+    lateinit var host: ComposeRustHost
+    setContent {
+        CompositionLocalProvider(LocalDensity provides Density(1f)) {
+            host = rememberComposeRustHost(connection)
+            ComposeRustContent(host, Modifier.fillMaxSize())
+        }
+    }
+    waitForIdle()
+    return MediaScreen(connection, host)
+}
+
+@OptIn(ExperimentalTestApi::class)
+private fun ComposeUiTest.send(screen: MediaScreen, vararg mutations: Mutation) {
+    runOnIdle {
+        screen.connection.scheduleFrame(mutations.toList())
+        screen.host.renderFrame(0L)
+    }
+    waitForIdle()
+}
+
+/**
+ * The media players on the renderer's side, against a fake platform player: what the Host is
+ * told and when, which commands are refused, who owns the media keys, and what happens in the
+ * background. The platform players themselves are tested on each target.
+ */
+@OptIn(ExperimentalTestApi::class)
+class MediaPlayerTest {
+    private val engines = ArrayList<FakeEngine>()
+    private val system = FakeSystem()
+
+    @BeforeTest
+    fun installFakes() {
+        MediaPlatform.engines = MediaEngineFactory { video, events -> FakeEngine(video, events).also { engines += it } }
+        MediaPlatform.system = system
+        MediaPlatform.enteredForeground()
+    }
+
+    @AfterTest
+    fun removeFakes() {
+        MediaPlatform.engines = null
+        MediaPlatform.system = null
+        MediaPlatform.enteredForeground()
+    }
+
+    @Test
+    fun fr96_player_opens_its_source_and_follows_the_properties() = runComposeUiTest {
+        val screen = screen(page(player(VIDEO, WidgetKind.VideoPlayer, 0, url,
+            PropertyKind.MediaMuted to PropertyValue.Bool(true),
+            PropertyKind.MediaVolume to PropertyValue.Float(0.25f),
+            PropertyKind.MediaRate to PropertyValue.Float(1.5f),
+            PropertyKind.MediaLooping to PropertyValue.Bool(true))))
+        val engine = engines.single()
+        assertTrue(engine.video)
+        assertEquals("file:///clip.mp4", (engine.opened as MediaSourceSpec.Url).url)
+        assertTrue(engine.muted)
+        assertEquals(0.25f, engine.volume)
+        assertEquals(1.5f, engine.rate)
+        assertTrue(engine.looping)
+        assertEquals(MediaState.Ready, screen.states.last().state)
+        assertEquals(10_000L, screen.states.last().durationMs)
+
+        send(screen, Mutation.SetProp(VIDEO, PropertyKind.MediaPlaying, PropertyValue.Bool(true)))
+        assertTrue(engine.playing)
+        assertEquals(MediaState.Playing, screen.states.last().state)
+    }
+
+    @Test
+    fun fr96_playback_crosses_the_boundary_only_at_the_interval() = runComposeUiTest {
+        mainClock.autoAdvance = false
+        val screen = screen(page(player(AUDIO, WidgetKind.AudioPlayer, 0, url,
+            PropertyKind.MediaPositionIntervalMs to PropertyValue.Integer(500),
+            PropertyKind.MediaPlaying to PropertyValue.Bool(true))))
+        val engine = engines.single()
+        val before = screen.connection.events.size
+        repeat(60) {
+            engine.positionMs += 16
+            mainClock.advanceTimeByFrame()
+        }
+        // About a second of frames: two reports, and nothing else crossed.
+        val reports = screen.positions
+        assertTrue(reports.size in 1..2, "reports at 500 ms over ~1 s, got ${reports.size}")
+        assertEquals(reports.size, screen.connection.events.size - before)
+        assertTrue(reports.all { it.state == MediaState.Playing })
+    }
+
+    @Test
+    fun fr96_interval_zero_never_reports() = runComposeUiTest {
+        mainClock.autoAdvance = false
+        val screen = screen(page(player(AUDIO, WidgetKind.AudioPlayer, 0, url,
+            PropertyKind.MediaPositionIntervalMs to PropertyValue.Integer(0),
+            PropertyKind.MediaPlaying to PropertyValue.Bool(true))))
+        mainClock.advanceTimeBy(3_000)
+        assertTrue(screen.positions.isEmpty())
+    }
+
+    @Test
+    fun fr96_media_actions_play_pause_and_seek() = runComposeUiTest {
+        val screen = screen(page(player(VIDEO, WidgetKind.VideoPlayer, 0, url)))
+        val engine = engines.single()
+        send(screen, Mutation.MediaAction(VIDEO, MediaOp.Play, 0))
+        assertTrue(engine.playing)
+        send(screen, Mutation.MediaAction(VIDEO, MediaOp.Seek, 1_500), Mutation.MediaAction(VIDEO, MediaOp.SeekBy, -500))
+        assertEquals(listOf(1_500L, 1_000L), engine.seeks)
+        send(screen, Mutation.MediaAction(VIDEO, MediaOp.Seek, 99_000))
+        assertEquals(10_000L, engine.seeks.last(), "a seek stops at the end")
+        send(screen, Mutation.MediaAction(VIDEO, MediaOp.Pause, 0))
+        assertTrue(!engine.playing)
+        assertEquals(MediaState.Paused, screen.states.last().state)
+    }
+
+    @Test
+    fun fr96_media_action_for_a_node_that_plays_nothing_is_a_table_error() = runComposeUiTest {
+        val screen = screen(page(listOf(Mutation.Create(PLAIN, WidgetKind.Box), Mutation.Insert(ROOT, PLAIN, 0))))
+        send(screen, Mutation.MediaAction(PLAIN, MediaOp.Play, 0))
+        assertEquals(TableError.INVALID_MEDIA_COMMAND, screen.errors.single().code)
+    }
+
+    @Test
+    fun fr96_url_and_asset_both_play_neither() = runComposeUiTest {
+        val screen = screen(page(
+            listOf(Mutation.RegisterAsset(9, BYTES_KIND, ByteArray(16))),
+            player(VIDEO, WidgetKind.VideoPlayer, 0, url, PropertyKind.MediaAsset to PropertyValue.Integer(9)),
+        ))
+        assertEquals(TableError.INVALID_MEDIA_COMMAND, screen.errors.single().code)
+        assertTrue(engines.isEmpty(), "nothing was opened")
+    }
+
+    @Test
+    fun fr96_asset_that_is_not_bytes_or_too_large_is_refused() = runComposeUiTest {
+        val screen = screen(page(
+            listOf(Mutation.RegisterAsset(9, BYTES_KIND, ByteArray(16 * 1024 * 1024 + 1))),
+            player(AUDIO, WidgetKind.AudioPlayer, 0, PropertyKind.MediaAsset to PropertyValue.Integer(9)),
+        ))
+        assertEquals(TableError.INVALID_MEDIA_COMMAND, screen.errors.single().code)
+        assertTrue(engines.isEmpty())
+    }
+
+    @Test
+    fun fr96_bytes_asset_is_handed_to_the_player() = runComposeUiTest {
+        val bytes = ByteArray(32) { it.toByte() }
+        screen(page(
+            listOf(Mutation.RegisterAsset(9, BYTES_KIND, bytes)),
+            player(AUDIO, WidgetKind.AudioPlayer, 0, PropertyKind.MediaAsset to PropertyValue.Integer(9)),
+        ))
+        val opened = engines.single().opened as MediaSourceSpec.Bytes
+        assertTrue(opened.bytes.contentEquals(bytes))
+    }
+
+    @Test
+    fun fr96_no_player_draws_the_fallback_and_reports_unavailable() = runComposeUiTest {
+        MediaPlatform.engines = null
+        val screen = screen(page(
+            player(VIDEO, WidgetKind.VideoPlayer, 0, url),
+            listOf(Mutation.Create(FALLBACK, WidgetKind.Text), Mutation.SetProp(FALLBACK, PropertyKind.Text, PropertyValue.Text("no video")), Mutation.Insert(VIDEO, FALLBACK, 0)),
+        ))
+        assertEquals(MediaErrorCode.Unavailable, screen.failures.single().code)
+        onNodeWithTag(nodeTestTag(FALLBACK)).assertExists()
+    }
+
+    @Test
+    fun fr96_removing_the_player_releases_it() = runComposeUiTest {
+        val screen = screen(page(player(VIDEO, WidgetKind.VideoPlayer, 0, url)))
+        send(screen, Mutation.Remove(VIDEO))
+        assertTrue(engines.single().released)
+    }
+
+    @Test
+    fun fr96_media_keys_belong_to_the_player_that_started_last() = runComposeUiTest {
+        val screen = screen(page(
+            player(VIDEO, WidgetKind.VideoPlayer, 0, url, PropertyKind.MediaDescription to PropertyValue.Text("Trailer")),
+            player(AUDIO, WidgetKind.AudioPlayer, 1, url, PropertyKind.MediaDescription to PropertyValue.Text("Episode")),
+        ))
+        send(screen, Mutation.MediaAction(VIDEO, MediaOp.Play, 0))
+        assertEquals("Trailer", system.title)
+        send(screen, Mutation.MediaAction(AUDIO, MediaOp.Play, 0))
+        assertEquals("Episode", system.title)
+        // A media key reaches the owner only.
+        runOnIdle { system.owner!!.pause() }
+        waitForIdle()
+        assertTrue(!engines[1].playing)
+        assertTrue(engines[0].playing)
+    }
+
+    @Test
+    fun fr96_background_playback_is_opt_in() = runComposeUiTest {
+        val screen = screen(page(
+            player(VIDEO, WidgetKind.VideoPlayer, 0, url, PropertyKind.MediaPlaying to PropertyValue.Bool(true)),
+            player(AUDIO, WidgetKind.AudioPlayer, 1, url,
+                PropertyKind.MediaPlaying to PropertyValue.Bool(true),
+                PropertyKind.MediaBackground to PropertyValue.Bool(true)),
+        ))
+        runOnIdle { MediaPlatform.enteredBackground() }
+        waitForIdle()
+        assertTrue(!engines[0].playing, "a player that did not ask pauses")
+        assertTrue(engines[1].playing, "a player that asked goes on")
+
+        // Where the application did not declare background audio, asking is refused.
+        runOnIdle {
+            MediaPlatform.enteredForeground()
+            engines[1].play()
+            system.allowBackground = false
+            MediaPlatform.enteredBackground()
+        }
+        waitForIdle()
+        assertTrue(!engines[1].playing)
+        assertEquals(MediaErrorCode.NotAllowed, screen.failures.last().code)
+    }
+
+    @Test
+    fun fr96_time_is_written_as_minutes_and_seconds() {
+        assertEquals("0:00", formatMediaTime(0))
+        assertEquals("1:05", formatMediaTime(65_400))
+        assertEquals("1:00:01", formatMediaTime(3_601_000))
+    }
+
+    /**
+     * The CPU path's own cost: drawing one 1080p frame into a 1080p node. Recorded rather than
+     * asserted tightly, because the machine decides most of it; the ceiling is a tenth of a
+     * 30 fps frame, which is the budget the path is held to.
+     */
+    @Test
+    fun fr96_video_frame_cost_is_recorded() {
+        val frame = ImageBitmap(1920, 1080)
+        val target = ImageBitmap(1920, 1080)
+        val canvas = Canvas(target)
+        val scope = CanvasDrawScope()
+        val draw = {
+            scope.draw(Density(1f), LayoutDirection.Ltr, canvas, Size(1920f, 1080f)) {
+                drawVideoFrame(frame, ContentScale.Fit)
+            }
+        }
+        repeat(30) { draw() }
+        val frames = 300
+        val start = TimeSource.Monotonic.markNow()
+        repeat(frames) { draw() }
+        val perFrameMs = start.elapsedNow().inWholeMicroseconds / 1000.0 / frames
+        println("fr96 1080p frame draw: ${"%.3f".format(perFrameMs)} ms per frame")
+        assertNotNull(perFrameMs)
+        assertTrue(perFrameMs < 33.3 * 0.10, "a 1080p frame took $perFrameMs ms; the budget is 3.33 ms")
+    }
+}
