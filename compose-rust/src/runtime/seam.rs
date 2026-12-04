@@ -323,18 +323,25 @@ impl Batch {
         self.write(Mutation::WebViewAction { node_id, op, value });
     }
 
-    /// Writes one JSON text for the page's bridge of the `WebView` node `node_id`. A text
-    /// too long for one record fails the batch with `LengthOverflow`; check it first with
-    /// [`crate::protocol::web_text_command_len`].
+    /// Writes one JSON text for the page's bridge of the `WebView` node `node_id`. An inline
+    /// text too long for one record fails the batch with `LengthOverflow`; check it first
+    /// with [`crate::protocol::web_text_command_len`] and register a longer one as a `Bytes`
+    /// asset, which [`crate::web_view`] does for an application.
     #[cfg(feature = "webview")]
-    pub fn web_post_message(&mut self, node_id: u32, json: &str) {
+    pub fn web_post_message(&mut self, node_id: u32, json: crate::protocol::WebTextBody<'_>) {
         self.write(Mutation::WebPostMessage { node_id, json });
     }
 
     /// Writes one script to run in the page of the `WebView` node `node_id`, answered once
-    /// by a `WebScriptResult` carrying `request_id`.
+    /// by a `WebScriptResult` carrying `request_id`. A longer script than one record holds
+    /// goes as a `Bytes` asset, as for [`web_post_message`](Self::web_post_message).
     #[cfg(feature = "webview")]
-    pub fn web_evaluate_javascript(&mut self, node_id: u32, request_id: u32, script: &str) {
+    pub fn web_evaluate_javascript(
+        &mut self,
+        node_id: u32,
+        request_id: u32,
+        script: crate::protocol::WebTextBody<'_>,
+    ) {
         self.write(Mutation::WebEvaluateJavascript {
             node_id,
             request_id,

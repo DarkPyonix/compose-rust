@@ -5217,11 +5217,10 @@ pub mod web_flags {
     pub const ERROR: u32 = 1;
     /// `WebAnswerResource`'s own flags half word: the body is an asset id.
     pub const ANSWER_ASSET: u16 = 1;
+    /// The flags half of `WebPostMessage` and `WebEvaluateJavascript`, and a `WebText`
+    /// event's asset flags half: an asset id stands where the text would be.
+    pub const CONTENT_ASSET: u16 = 1;
 }
-
-/// The most body bytes one `WebAnswerResource` may carry in a batch. A larger body goes
-/// through the asset path, so one answer never makes a batch megabytes long.
-pub const WEB_INLINE_BODY_LIMIT: usize = 1_048_576;
 
 /// What a `WebViewAction` asks of a page.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]

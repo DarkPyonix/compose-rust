@@ -808,20 +808,27 @@ sealed interface Mutation {
     data class WebViewAction(val nodeId: Int, val op: Int, val value: kotlin.Float) : Mutation
 
     /**
-     * Hands [json] to the page's bridge. [malformed] is set, and [json] empty, where the
-     * record's head could be read and the rest could not; the table reports it.
+     * Hands [json] to the page's bridge. Where [assetId] is not null the text is the UTF-8
+     * of that `Bytes` asset and [json] is empty. [malformed] is set, and [json] empty, where
+     * the record's head could be read and the rest could not; the table reports it.
      */
-    data class WebPostMessage(val nodeId: Int, val json: String, val malformed: String? = null) : Mutation
+    data class WebPostMessage(
+        val nodeId: Int,
+        val json: String,
+        val malformed: String? = null,
+        val assetId: Int? = null,
+    ) : Mutation
 
     /**
      * Runs [script] in the page, answered once by `WebScriptResult` with [requestId].
-     * [malformed] is as in [WebPostMessage].
+     * [assetId] and [malformed] are as in [WebPostMessage].
      */
     data class WebEvaluateJavascript(
         val nodeId: Int,
         val requestId: Int,
         val script: String,
         val malformed: String? = null,
+        val assetId: Int? = null,
     ) : Mutation
 
     /**
@@ -890,8 +897,11 @@ object WebViewWire {
 
     /** `WebAnswerResource`'s flags: the body is an asset id. */
     const val ANSWER_ASSET = 1
-    /** The most body bytes one `WebAnswerResource` may carry in a batch. */
-    const val MAX_INLINE_BODY = 1048576
+    /**
+     * The flags of `WebPostMessage` and `WebEvaluateJavascript`, and a `WebText` event's
+     * asset flags: an asset id stands where the text would be.
+     */
+    const val CONTENT_ASSET = 1
 
     /**
      * A string list property (`WebDocumentStartScripts`, `WebSchemes`, `WebAllowedOrigins`):
@@ -1011,9 +1021,11 @@ object ScrollWire {
             EventPayloadType::Back => output.push_str(", val source: BackSource"),
             // `flags` holds the bits the event defines (`WebViewWire.FLAG_*`, or a
             // `WebViewWire.FOCUS_*` word for `WebFocusLeaving`).
-            EventPayloadType::WebText => {
-                output.push_str(", val requestId: Int, val flags: Int, val text: String")
-            }
+            // Where `textAssetId` is not null the text rides in that `Bytes` asset, held
+            // for the dispatch call, and `text` is not sent.
+            EventPayloadType::WebText => output.push_str(
+                ", val requestId: Int, val flags: Int, val text: String, val textAssetId: Int? = null",
+            ),
             // `headers` is `name\u0000value\u0000` pairs.
             EventPayloadType::WebResourceRequest => output.push_str(
                 ", val requestId: Int, val method: String, val url: String, val headers: String, val body: ByteArray",
@@ -1527,33 +1539,50 @@ object Protocol {
                         // A record whose head cannot be read is a framing error; one whose
                         // text does not add up still names its node, and the table reports
                         // it as a web command it could not carry out.
-                        if (length < 12) requireRecordLength(length, 12, offset)
+                        if (length < 16) requireRecordLength(length, 16, offset)
                         val nodeId = readU32(batch, base, available, offset + 4).toInt()
-                        val textLength = readU32(batch, base, available, offset + 8)
-                        val problem = webPartsProblem(length, 12, longArrayOf(textLength))
-                        val json = if (problem == null) {
-                            inlineText(batch, base, available, offset + 12, textLength.toInt())
+                        val flags = readU16(batch, base, available, offset + 8)
+                        val reserved = readU16(batch, base, available, offset + 10)
+                        val textLength = readU32(batch, base, available, offset + 12)
+                        val asset = (flags and WebViewWire.CONTENT_ASSET) != 0
+                        val problem = webTextProblem(length, 16, flags, reserved, textLength)
+                        if (problem == null && asset) {
+                            Mutation.WebPostMessage(nodeId, "", assetId = readU32(batch, base, available, offset + 16).toInt())
                         } else {
-                            null
-                        }
-                        if (json == null) {
-                            Mutation.WebPostMessage(nodeId, "", "a WebPostMessage record ${problem ?: "carries text that is not UTF-8"}")
-                        } else {
-                            Mutation.WebPostMessage(nodeId, json)
+                            val json = if (problem == null) {
+                                inlineText(batch, base, available, offset + 16, textLength.toInt())
+                            } else {
+                                null
+                            }
+                            if (json == null) {
+                                Mutation.WebPostMessage(nodeId, "", "a WebPostMessage record ${problem ?: "carries text that is not UTF-8"}")
+                            } else {
+                                Mutation.WebPostMessage(nodeId, json)
+                            }
                         }
                     }
                     TAG_WEB_EVALUATE_JAVASCRIPT -> {
-                        if (length < 16) requireRecordLength(length, 16, offset)
+                        if (length < 20) requireRecordLength(length, 20, offset)
                         val nodeId = readU32(batch, base, available, offset + 4).toInt()
                         val requestId = readU32(batch, base, available, offset + 8).toInt()
-                        val textLength = readU32(batch, base, available, offset + 12)
-                        val problem = webPartsProblem(length, 16, longArrayOf(textLength))
-                        val script = if (problem == null) {
-                            inlineText(batch, base, available, offset + 16, textLength.toInt())
+                        val flags = readU16(batch, base, available, offset + 12)
+                        val reserved = readU16(batch, base, available, offset + 14)
+                        val textLength = readU32(batch, base, available, offset + 16)
+                        val asset = (flags and WebViewWire.CONTENT_ASSET) != 0
+                        val problem = webTextProblem(length, 20, flags, reserved, textLength)
+                        val script = if (problem == null && !asset) {
+                            inlineText(batch, base, available, offset + 20, textLength.toInt())
                         } else {
                             null
                         }
-                        if (script == null) {
+                        if (problem == null && asset) {
+                            Mutation.WebEvaluateJavascript(
+                                nodeId,
+                                requestId,
+                                "",
+                                assetId = readU32(batch, base, available, offset + 20).toInt(),
+                            )
+                        } else if (script == null) {
                             Mutation.WebEvaluateJavascript(
                                 nodeId,
                                 requestId,
@@ -1578,8 +1607,6 @@ object Protocol {
                             ?: when {
                                 (flags and WebViewWire.ANSWER_ASSET.inv()) != 0 -> "has the unknown flags $flags"
                                 asset && bodyLength != 4L -> "names an asset in $bodyLength bytes, not 4"
-                                !asset && bodyLength > WebViewWire.MAX_INLINE_BODY ->
-                                    "carries a body of $bodyLength bytes, more than ${WebViewWire.MAX_INLINE_BODY}"
                                 else -> null
                             }
                         val mimeAt = offset + 28
@@ -2114,7 +2141,7 @@ object Protocol {
             EventPayloadType::WebText => {
                 writeln!(
                     output,
-                    "                is HostEvent.{} -> webRecordLength(28, event.text.toByteArray(StandardCharsets.UTF_8).size)",
+                    "                is HostEvent.{} -> webRecordLength(32, if (event.textAssetId != null) 4 else event.text.toByteArray(StandardCharsets.UTF_8).size)",
                     event.name
                 )
                 .unwrap();
@@ -2423,16 +2450,26 @@ object Protocol {
             }
             EventPayloadType::WebText => {
                 writeln!(output, "                is HostEvent.{} -> {{", event.name).unwrap();
+                output.push_str("                    val assetId = event.textAssetId\n");
                 output.push_str(
-                    "                    val bytes = event.text.toByteArray(StandardCharsets.UTF_8)\n",
+                    "                    val bytes = if (assetId != null) ByteArray(0) else event.text.toByteArray(StandardCharsets.UTF_8)\n",
                 );
                 output.push_str("                    out.putInt(event.requestId)\n");
                 output.push_str("                    out.putInt(event.flags)\n");
-                output.push_str("                    out.putInt(bytes.size)\n");
-                output.push_str("                    out.put(bytes)\n");
                 output.push_str(
-                    "                    repeat(recordLength - 28 - bytes.size) { out.put(0.toByte()) }\n",
+                    "                    out.putShort((if (assetId != null) WebViewWire.CONTENT_ASSET else 0).toShort())\n",
                 );
+                output.push_str("                    out.putShort(0)\n");
+                output.push_str("                    if (assetId != null) {\n");
+                output.push_str("                        out.putInt(4)\n");
+                output.push_str("                        out.putInt(assetId)\n");
+                output.push_str("                    } else {\n");
+                output.push_str("                        out.putInt(bytes.size)\n");
+                output.push_str("                        out.put(bytes)\n");
+                output.push_str(
+                    "                        repeat(recordLength - 32 - bytes.size) { out.put(0.toByte()) }\n",
+                );
+                output.push_str("                    }\n");
                 output.push_str("                }\n");
             }
             EventPayloadType::WebResourceRequest => {
@@ -3439,6 +3476,20 @@ object Protocol {
         val expected = (end + 3) and 3L.inv()
         return if (expected != length.toLong()) "is $length bytes, not $expected" else null
     }
+
+    /**
+     * Why a `WebPostMessage` or `WebEvaluateJavascript` record does not hold together, or
+     * null where it does: known flags, a zero reserved half, a text that ends the record,
+     * and exactly four bytes where an asset id stands in for the text.
+     */
+    private fun webTextProblem(length: Int, head: Int, flags: Int, reserved: Int, textLength: Long): String? =
+        when {
+            (flags and WebViewWire.CONTENT_ASSET.inv()) != 0 -> "has the unknown flags $flags"
+            reserved != 0 -> "has a reserved half of $reserved, not 0"
+            (flags and WebViewWire.CONTENT_ASSET) != 0 && textLength != 4L ->
+                "names an asset in $textLength bytes, not 4"
+            else -> webPartsProblem(length, head, longArrayOf(textLength))
+        }
 
     /** UTF-8 text inside a record, or null where it is not UTF-8. */
     private fun inlineText(batch: ByteBuffer, base: Int, available: Int, at: Int, length: Int): String? {
@@ -5154,7 +5205,7 @@ impl Default for WebViewVectorLists {
 /// takes the wrong length, the wrong padding or the wrong part cannot pass: Korean text,
 /// lengths that are not multiples of four, headers, and an answer of each body kind.
 pub fn web_view_vector_mutations(lists: &WebViewVectorLists) -> Vec<Mutation<'_>> {
-    use crate::protocol::WebResourceBody;
+    use crate::protocol::{WebResourceBody, WebTextBody};
     let node_id = WEB_VIEW_VECTOR_NODE;
     let mut records = vec![Mutation::Create {
         node_id,
@@ -5225,12 +5276,21 @@ pub fn web_view_vector_mutations(lists: &WebViewVectorLists) -> Vec<Mutation<'_>
         },
         Mutation::WebPostMessage {
             node_id,
-            json: "{\"한\":1}",
+            json: WebTextBody::Inline("{\"한\":1}"),
         },
         Mutation::WebEvaluateJavascript {
             node_id,
             request_id: 7,
-            script: "document.title = '제목'",
+            script: WebTextBody::Inline("document.title = '제목'"),
+        },
+        Mutation::WebPostMessage {
+            node_id,
+            json: WebTextBody::Asset(6),
+        },
+        Mutation::WebEvaluateJavascript {
+            node_id,
+            request_id: 8,
+            script: WebTextBody::Asset(7),
         },
         Mutation::WebAnswerResource {
             node_id,
@@ -5912,7 +5972,7 @@ pub fn generate_vector_description() -> String {
   "mutations": {{
     "file": "mutations.bin",
     "description": "One batch covering every record, property value, modifier layout, drawing command, asset, message, notification command, palette entry, text run, split pane property, the HTML and CSS drawing elements, the animations the Renderer plays and code editor record",
-    "recordCount": 194,
+    "recordCount": 196,
     "palette": [
       {{ "role": "Primary", "scheme": "Light", "argb": "ffe8590c" }},
       {{ "role": "Primary", "scheme": "Dark", "argb": "ffff8a4c" }},
@@ -5922,7 +5982,7 @@ pub fn generate_vector_description() -> String {
     "strings": ["안녕", "compose", " token", "필터", "New", "삭제했습니다", "Undo", "session/7", "세션이 끝났습니다", "테스트 214개 통과", "세션", "열기", "", "session/7", "fn main() {{\n    let 한 = \"😀\";\n}}\n", "mut ", "문서", "보조 창", "ws/1:2", "tab/3", "파일 고르기", "/home/한글", "보고서.txt", "이미지\u0000png,jpg\u0000문서\u0000pdf,txt", "초대 링크", "dev.darkpyonix.composerust.samples.todo", "tasks.tsv", "", "새 문서.txt", "제목\n굵게 보통\n항목"],
     "assets": [{{ "assetId": 5, "kind": "Png", "bytes": "89504e47" }}],
     "webView": {{
-      "description": "The last 29 records: a WebView on node 28 with every property and its eleven handlers (401 to 411 in property tag order), then WebViewAction SetZoom 1.25 and Reload, WebPostMessage, WebEvaluateJavascript, a WebAnswerResource with an inline body and one naming asset 5, and WebFailResource",
+      "description": "The last 31 records: a WebView on node 28 with every property and its eleven handlers (401 to 411 in property tag order), then WebViewAction SetZoom 1.25 and Reload, WebPostMessage, WebEvaluateJavascript, the same two naming assets 6 and 7, a WebAnswerResource with an inline body and one naming asset 5, and WebFailResource",
       "nodeId": 28,
       "url": "https://example.com/한글",
       "html": "<p>안녕</p>",

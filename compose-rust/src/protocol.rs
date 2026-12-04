@@ -122,18 +122,19 @@ const FOCUS_NATIVE_VIEW_LEN: usize = 16;
 // 44 to 48 are a `WebView`'s commands. Unlike the records before them, the text and the
 // bytes 45 to 47 carry ride inside the record, padded to four bytes, so the record's own
 // length says where it ends.
-const TAG_WEB_VIEW_ACTION: u16 = 44;
-const TAG_WEB_POST_MESSAGE: u16 = 45;
-const TAG_WEB_EVALUATE_JAVASCRIPT: u16 = 46;
-const TAG_WEB_ANSWER_RESOURCE: u16 = 47;
-const TAG_WEB_FAIL_RESOURCE: u16 = 48;
+pub const TAG_WEB_VIEW_ACTION: u16 = 44;
+pub const TAG_WEB_POST_MESSAGE: u16 = 45;
+pub const TAG_WEB_EVALUATE_JAVASCRIPT: u16 = 46;
+pub const TAG_WEB_ANSWER_RESOURCE: u16 = 47;
+pub const TAG_WEB_FAIL_RESOURCE: u16 = 48;
 /// `WebViewAction` in full: the 4 byte head, the node, the operation and the zoom.
 const WEB_VIEW_ACTION_LEN: usize = 16;
-/// `WebPostMessage` before its text: the head, the node and the text's length.
-const WEB_POST_MESSAGE_HEAD: usize = 12;
-/// `WebEvaluateJavascript` before its script: the head, the node, the request and the
-/// script's length.
-const WEB_EVALUATE_JAVASCRIPT_HEAD: usize = 16;
+/// `WebPostMessage` before its text: the head, the node, the flags and reserved halves,
+/// and the text's length.
+const WEB_POST_MESSAGE_HEAD: usize = 16;
+/// `WebEvaluateJavascript` before its script: the head, the node, the request, the flags
+/// and reserved halves, and the script's length.
+const WEB_EVALUATE_JAVASCRIPT_HEAD: usize = 20;
 /// `WebAnswerResource` before its MIME type, headers and body: the head, the node, the
 /// request, the status and flags halves, and three lengths.
 const WEB_ANSWER_RESOURCE_HEAD: usize = 28;
@@ -181,9 +182,19 @@ pub enum PropertyValue<'a> {
 /// Where the body of a `WebAnswerResource` is.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum WebResourceBody<'a> {
-    /// In the record, at most [`crate::schema::WEB_INLINE_BODY_LIMIT`] bytes.
+    /// In the record, as much as one record holds with the MIME type and the headers.
     Inline(&'a [u8]),
     /// In the asset registered under this id, for a body too long to ride in a record.
+    Asset(u32),
+}
+
+/// Where the text of a `WebPostMessage` or a `WebEvaluateJavascript` is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum WebTextBody<'a> {
+    /// In the record, as much as one record holds.
+    Inline(&'a str),
+    /// In the `Bytes` asset registered under this id, as UTF-8, for a text too long to ride
+    /// in a record.
     Asset(u32),
 }
 
@@ -483,13 +494,13 @@ pub enum Mutation<'a> {
     /// Hands the JSON text `json` to the page's bridge, as a `message` event in the page.
     WebPostMessage {
         node_id: u32,
-        json: &'a str,
+        json: WebTextBody<'a>,
     },
     /// Runs `script` in the page. Answered once by a `WebScriptResult` with `request_id`.
     WebEvaluateJavascript {
         node_id: u32,
         request_id: u32,
-        script: &'a str,
+        script: WebTextBody<'a>,
     },
     /// Answers the page's request `request_id` to one of the application's schemes.
     /// `headers` is `name\0value\0` pairs; the body rides in the record or is a
@@ -764,8 +775,9 @@ const BACK_REQUESTED_LEN: usize = 20;
 const EVENT_WEB_FIRST: u16 = 74;
 const EVENT_WEB_RESOURCE_REQUESTED: u16 = 80;
 const EVENT_WEB_LAST: u16 = 84;
-/// A `WebText` event before its text.
-const WEB_TEXT_HEAD: usize = 28;
+/// A `WebText` event before its text: the event head, the request, the flags word, the
+/// asset flags and reserved halves, and the text's length.
+const WEB_TEXT_HEAD: usize = 32;
 /// A `WebResourceRequest` event before its four parts.
 const WEB_RESOURCE_REQUEST_HEAD: usize = 36;
 const CODE_POINTER_LEN: usize = POINTER_RECORD_LEN + 8;
@@ -2158,6 +2170,9 @@ pub fn encode_event(event: &HostEvent<'_>, output: &mut Vec<u8>) -> Result<(), P
         put_event_header(output, web as u16, record_len as u16, event);
         output.extend_from_slice(&request_id.to_le_bytes());
         output.extend_from_slice(&flags.to_le_bytes());
+        // The text rides in the record: no asset, and the reserved half.
+        output.extend_from_slice(&0_u16.to_le_bytes());
+        output.extend_from_slice(&0_u16.to_le_bytes());
         output.extend_from_slice(&(text.len() as u32).to_le_bytes());
         put_inline_parts(output, &[text.as_bytes()]);
         return Ok(());
@@ -2909,11 +2924,15 @@ impl BatchEncoder {
                 self.put_u32(value.to_bits());
             }
             Mutation::WebPostMessage { node_id, json } => {
-                let parts = [json.as_bytes()];
+                let mut asset_word = [0_u8; 4];
+                let (flags, part) = web_text_part(*json, &mut asset_word);
+                let parts = [part];
                 let len = inline_record_len(WEB_POST_MESSAGE_HEAD, &parts)?;
                 self.begin_record(TAG_WEB_POST_MESSAGE, (len - 4) as u16);
                 self.put_u32(*node_id);
-                self.put_u32(json.len() as u32);
+                self.put_u16(flags);
+                self.put_u16(0);
+                self.put_u32(part.len() as u32);
                 put_inline_parts(&mut self.records, &parts);
             }
             Mutation::WebEvaluateJavascript {
@@ -2921,12 +2940,16 @@ impl BatchEncoder {
                 request_id,
                 script,
             } => {
-                let parts = [script.as_bytes()];
+                let mut asset_word = [0_u8; 4];
+                let (flags, part) = web_text_part(*script, &mut asset_word);
+                let parts = [part];
                 let len = inline_record_len(WEB_EVALUATE_JAVASCRIPT_HEAD, &parts)?;
                 self.begin_record(TAG_WEB_EVALUATE_JAVASCRIPT, (len - 4) as u16);
                 self.put_u32(*node_id);
                 self.put_u32(*request_id);
-                self.put_u32(script.len() as u32);
+                self.put_u16(flags);
+                self.put_u16(0);
+                self.put_u32(part.len() as u32);
                 put_inline_parts(&mut self.records, &parts);
             }
             Mutation::WebAnswerResource {
@@ -2939,12 +2962,7 @@ impl BatchEncoder {
             } => {
                 let asset_word;
                 let (flags, body): (u16, &[u8]) = match body {
-                    WebResourceBody::Inline(bytes) => {
-                        if bytes.len() > crate::schema::WEB_INLINE_BODY_LIMIT {
-                            return Err(ProtocolError::LengthOverflow);
-                        }
-                        (0, *bytes)
-                    }
+                    WebResourceBody::Inline(bytes) => (0, *bytes),
                     WebResourceBody::Asset(asset_id) => {
                         asset_word = asset_id.to_le_bytes();
                         (crate::schema::web_flags::ANSWER_ASSET, &asset_word)
@@ -3567,25 +3585,17 @@ pub fn decode_batch(bytes: &[u8]) -> Result<Vec<Mutation<'_>>, ProtocolError> {
             }
             TAG_WEB_POST_MESSAGE if len >= WEB_POST_MESSAGE_HEAD => {
                 let record = &bytes[position..position + len];
-                let [json] =
-                    inline_parts(record, WEB_POST_MESSAGE_HEAD, [read_u32(record, 8)?], len)?;
                 Mutation::WebPostMessage {
                     node_id: read_u32(record, 4)?,
-                    json: inline_str(json)?,
+                    json: read_web_text(record, 8, WEB_POST_MESSAGE_HEAD, len)?,
                 }
             }
             TAG_WEB_EVALUATE_JAVASCRIPT if len >= WEB_EVALUATE_JAVASCRIPT_HEAD => {
                 let record = &bytes[position..position + len];
-                let [script] = inline_parts(
-                    record,
-                    WEB_EVALUATE_JAVASCRIPT_HEAD,
-                    [read_u32(record, 12)?],
-                    len,
-                )?;
                 Mutation::WebEvaluateJavascript {
                     node_id: read_u32(record, 4)?,
                     request_id: read_u32(record, 8)?,
-                    script: inline_str(script)?,
+                    script: read_web_text(record, 12, WEB_EVALUATE_JAVASCRIPT_HEAD, len)?,
                 }
             }
             TAG_WEB_ANSWER_RESOURCE if len >= WEB_ANSWER_RESOURCE_HEAD => {
@@ -3608,9 +3618,6 @@ pub fn decode_batch(bytes: &[u8]) -> Result<Vec<Mutation<'_>>, ProtocolError> {
                     }
                     WebResourceBody::Asset(read_u32(body, 0)?)
                 } else {
-                    if body.len() > crate::schema::WEB_INLINE_BODY_LIMIT {
-                        return Err(ProtocolError::InvalidRecordLength);
-                    }
                     WebResourceBody::Inline(body)
                 };
                 let headers = inline_str(headers)?;
@@ -4881,7 +4888,23 @@ fn decode_web_text(
     }
     let request_id = read_u32(bytes, 16)?;
     let flags = read_u32(bytes, 20)?;
-    let [text] = inline_parts(bytes, WEB_TEXT_HEAD, [read_u32(bytes, 24)?], record_len)?;
+    let asset_flags = read_u16(bytes, 24)?;
+    if read_u16(bytes, 26)? != 0 {
+        return Err(ProtocolError::InvalidRecordLength);
+    }
+    let [text] = inline_parts(bytes, WEB_TEXT_HEAD, [read_u32(bytes, 28)?], record_len)?;
+    if asset_flags & !crate::schema::web_flags::CONTENT_ASSET != 0 {
+        return Err(ProtocolError::InvalidValueKind(asset_flags));
+    }
+    if asset_flags & crate::schema::web_flags::CONTENT_ASSET != 0 {
+        // The text is in an asset the Renderer holds for the length of the dispatch call.
+        // The boundary gives the Host no way to read a Renderer's asset, so the report
+        // cannot be delivered whole and is refused rather than delivered empty.
+        if text.len() != 4 {
+            return Err(ProtocolError::InvalidRecordLength);
+        }
+        return Err(ProtocolError::UnknownAsset(read_u32(text, 0)?));
+    }
     // A bit the event does not define, or a direction that is neither way, is a newer or a
     // broken Renderer; a handler acting on a guess would be worse than no report.
     let unknown = if event == crate::schema::WebTextEvent::FocusLeaving {
@@ -5006,10 +5029,49 @@ pub fn web_answer_record_len(
         .and_then(|len| len.checked_add(body_len))
         .ok_or(ProtocolError::LengthOverflow)?;
     let len = padded(len);
-    if len > MAX_RECORD_LEN || body_len > crate::schema::WEB_INLINE_BODY_LIMIT {
+    if len > MAX_RECORD_LEN {
         return Err(ProtocolError::LengthOverflow);
     }
     Ok(len)
+}
+
+/// The flags half and the bytes a `WebPostMessage` or a `WebEvaluateJavascript` carries:
+/// the text itself, or the asset id that names it, written into `asset_word`.
+fn web_text_part<'a>(text: WebTextBody<'a>, asset_word: &'a mut [u8; 4]) -> (u16, &'a [u8]) {
+    match text {
+        WebTextBody::Inline(text) => (0, text.as_bytes()),
+        WebTextBody::Asset(asset_id) => {
+            *asset_word = asset_id.to_le_bytes();
+            let word: &'a [u8; 4] = asset_word;
+            (crate::schema::web_flags::CONTENT_ASSET, &word[..])
+        }
+    }
+}
+
+/// The text of a `WebPostMessage` or a `WebEvaluateJavascript` whose flags half is at
+/// `flags_at` and whose text follows a head of `head` bytes.
+fn read_web_text(
+    record: &[u8],
+    flags_at: usize,
+    head: usize,
+    len: usize,
+) -> Result<WebTextBody<'_>, ProtocolError> {
+    let flags = read_u16(record, flags_at)?;
+    if flags & !crate::schema::web_flags::CONTENT_ASSET != 0 {
+        return Err(ProtocolError::InvalidValueKind(flags));
+    }
+    if read_u16(record, flags_at + 2)? != 0 {
+        return Err(ProtocolError::InvalidRecordLength);
+    }
+    let [text] = inline_parts(record, head, [read_u32(record, flags_at + 4)?], len)?;
+    if flags & crate::schema::web_flags::CONTENT_ASSET != 0 {
+        // An asset id in the text's place, and nothing else.
+        if text.len() != 4 {
+            return Err(ProtocolError::InvalidRecordLength);
+        }
+        return Ok(WebTextBody::Asset(read_u32(text, 0)?));
+    }
+    Ok(WebTextBody::Inline(inline_str(text)?))
 }
 
 /// How long a `WebPostMessage` (`script` false) or a `WebEvaluateJavascript` (`script`
