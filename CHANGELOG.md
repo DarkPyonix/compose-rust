@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### A text field can mask its text and pick a soft keyboard
+
+`TextField!` takes `obscured` and `input_kind`. `obscured = true` draws a mask character for each character, refuses copy and cut, is a password field to assistive technology without its value, and opens the platform keyboard in its password mode. `on_value_change` and `on_submit` still hear the typed value. `input_kind = TextInputKind::Number` (or `Decimal`, `Phone`, `Email`, `Uri`) picks the soft keyboard on Android, iOS and the web. It is a hint, not a filter: a hardware keyboard or a paste can still put any character in. Either can change while the field is on screen, and the field keeps its text and caret. They travel as the properties `TextFieldObscured` (tag 255, a boolean) and `TextFieldInputKind` (tag 256, the kind's tag from 0 to 5; a tag the renderer does not know is `Text`), each sent only when it differs from the default. The schema hash changes.
+
 ### `NativeView` on the Windows Kotlin/Native renderer
 
 The Windows renderer places a Host's platform view in its window. The view is an `HWND` made against the handle that `NativeViewParent` reports, with `kind` `Win32`. The window puts it in a child window of its own, above the frame and above every view attached before it. The view is cut to its ancestors' clip, the surfaces drawn above it are cut out of it, and it moves with the frame it was laid out in. Its focus is reported, and the pointer leaving the scene for it and coming back reaches the scene as an exit and an enter. The view is never destroyed: it is hidden when it is detached or the window closes. See [#932](https://github.com/DarkPyonix/compose-rust/issues/932).
