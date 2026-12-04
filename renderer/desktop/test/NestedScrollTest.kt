@@ -44,10 +44,15 @@ import dev.darkpyonix.composerust.tooling.HostResponse
 import dev.darkpyonix.composerust.ui.node.NodeTable
 import dev.darkpyonix.composerust.ui.node.TableError
 import dev.darkpyonix.composerust.ui.node.nodeTestTag
+import dev.darkpyonix.composerust.ui.platform.PAN_END
+import dev.darkpyonix.composerust.ui.platform.PAN_MOVE
+import dev.darkpyonix.composerust.ui.platform.PAN_START
+import dev.darkpyonix.composerust.ui.platform.receive
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import org.thisisthepy.compose.window.WindowEvent
 import dev.darkpyonix.composerust.protocol.Modifier as ProtocolModifier
 
 private const val OUTER = 1
@@ -200,6 +205,26 @@ class NestedScrollTest {
             scene.sendPointerEvent(PointerEventType.PanStart, at)
             repeat(steps) { scene.sendPointerEvent(PointerEventType.PanMove, at, panGestureOffset = step) }
             scene.sendPointerEvent(PointerEventType.PanEnd, at)
+        }
+        waitForIdle()
+    }
+
+    /**
+     * The same two fingers as a window of our own hears them: the pointer moved over the middle
+     * of `id`, then the window's PAN_START, `steps` PAN_MOVE records and PAN_END, handed to the
+     * scene the way the macOS and Windows windows hand them. `win32` reads the modifiers as the
+     * Windows window records them.
+     */
+    @OptIn(InternalComposeUiApi::class)
+    private fun ComposeUiTest.windowPan(id: Int, step: Offset, steps: Int, win32: Boolean = false) {
+        val at = onNodeWithTag(nodeTestTag(id)).fetchSemanticsNode().boundsInRoot.center
+        fun record(kind: Int, x: Float, y: Float) = WindowEvent(kind, x, y, 0, 0, 0, 0, "")
+        runOnIdle {
+            val scene = (this as SkikoComposeUiTest).scene
+            scene.receive(record(WindowEvent.POINTER_MOVE, at.x, at.y), win32)
+            scene.receive(record(PAN_START, 0f, 0f), win32)
+            repeat(steps) { scene.receive(record(PAN_MOVE, step.x, step.y), win32) }
+            scene.receive(record(PAN_END, 0f, 0f), win32)
         }
         waitForIdle()
     }
@@ -616,6 +641,53 @@ class NestedScrollTest {
     }
 
     @Test
+    fun fr80_trackpad_window_pan_pull_past_the_edge_is_post_scroll() {
+        for (win32 in listOf(false, true)) runComposeUiTest {
+            val connection = FakeHostConnection(scrollingColumn(EVERY_PHASE))
+            show(connection)
+            val before = top(CONTENT)
+            // The window's pan has the sign of a scroll: a negative y asks for what is above,
+            // which at the top pulls the content down past its edge.
+            windowPan(SCROLL, Offset(0f, -12f), 6, win32)
+            val posts = connection.nested(SCROLL).filter {
+                it.phase == NestedScrollPhase.PostScroll && it.availableY > 0f && it.source != NestedScrollSource.Fling
+            }
+            assertTrue(posts.isNotEmpty(), "the window's pan reaches PostScroll (win32 $win32)")
+            assertTrue(posts.all { it.source == NestedScrollSource.Drag && it.pointerType == NestedScrollPointer.Trackpad }, "$posts")
+            assertEquals(before, top(CONTENT))
+        }
+    }
+
+    @Test
+    fun fr80_trackpad_window_pan_scrolls_the_way_a_scroll_does() = runComposeUiTest {
+        val connection = FakeHostConnection(scrollingColumn(EVERY_PHASE))
+        show(connection)
+        val before = top(CONTENT)
+        // A positive y asks for what is below, as WindowEvent.SCROLL's does: the content moves up.
+        windowPan(SCROLL, Offset(0f, 12f), 6)
+        val steps = connection.nested(SCROLL).filter { it.phase == NestedScrollPhase.PreScroll && it.source == NestedScrollSource.Drag }
+        assertTrue(steps.isNotEmpty(), "the window's pan scrolls through the chain")
+        assertTrue(steps.all { it.availableY < 0f && it.pointerType == NestedScrollPointer.Trackpad }, "$steps")
+        assertTrue(top(CONTENT) < before, "the content moved up")
+    }
+
+    @Test
+    fun fr80_trackpad_window_pan_release_flings_and_settles() = runComposeUiTest {
+        val connection = FakeHostConnection(scrollingColumn(EVERY_PHASE))
+        show(connection)
+        windowPan(SCROLL, Offset(0f, 15f), 6)
+        mainClock.advanceTimeBy(3_000)
+        waitForIdle()
+        val events = connection.nested(SCROLL)
+        assertTrue(events.any { it.phase == NestedScrollPhase.PreFling }, "the window pan's end flings: ${events.map { it.phase }}")
+        assertEquals(
+            listOf(NestedScrollPhase.PreFling, NestedScrollPhase.PostFling, NestedScrollPhase.Settled),
+            events.map { it.phase }.filter { it != NestedScrollPhase.PreScroll && it != NestedScrollPhase.PostScroll },
+        )
+        assertTrue(events.all { it.pointerType == NestedScrollPointer.Trackpad })
+    }
+
+    @Test
     fun fr80_linux_x11_trackpad_behaves_as_a_wheel() = runComposeUiTest {
         val connection = FakeHostConnection(scrollingColumn(nestedKinds(NestedScrollPhase.PreScroll, NestedScrollPhase.Settled)))
         show(connection)
@@ -696,6 +768,20 @@ class NestedScrollTest {
         val contentAt = top(CONTENT)
         pan(SCROLL, Offset(0f, -10f), 6)
         assertTrue(reveal.pull > 0f, "the trackpad's pull opened the cover")
+        assertNear(reveal.pull * SCALE, top(COVER) - coverAt, "the cover follows the trackpad")
+        assertEquals(contentAt, top(CONTENT))
+    }
+
+    @Test
+    fun fr80_nested_pull_to_reveal_opens_on_a_window_trackpad_pan() = runComposeUiTest {
+        val reveal = RevealHost()
+        val connection = FakeHostConnection(reveal.tree())
+        connection.respondWith(reveal::answer)
+        show(connection)
+        val coverAt = top(COVER)
+        val contentAt = top(CONTENT)
+        windowPan(SCROLL, Offset(0f, -10f), 6)
+        assertTrue(reveal.pull > 0f, "the window's trackpad pan opened the cover")
         assertNear(reveal.pull * SCALE, top(COVER) - coverAt, "the cover follows the trackpad")
         assertEquals(contentAt, top(CONTENT))
     }
