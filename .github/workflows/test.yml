@@ -433,7 +433,7 @@ jobs:
 
       - name: Cache the wasm-bindgen CLI
         id: cache-wasm-bindgen
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: |
             ~/.cargo/bin/wasm-bindgen
@@ -446,6 +446,16 @@ jobs:
         # CLI whose version differs from the wasm-bindgen crate in Cargo.lock.
         if: steps.cache-wasm-bindgen.outputs.cache-hit != 'true'
         run: cargo install wasm-bindgen-cli --version "${{ steps.wasm-bindgen.outputs.version }}" --locked
+
+      - name: Save the wasm-bindgen CLI (not from a pull request)
+        if: github.event_name != 'pull_request' && steps.cache-wasm-bindgen.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/bin/wasm-bindgen
+            ~/.cargo/bin/wasm-bindgen-test-runner
+            ~/.cargo/bin/wasm2es6js
+          key: ${{ steps.cache-wasm-bindgen.outputs.cache-primary-key }}
 
       - name: Install patchelf
         # The same test bundles that application the way one that ships would, which means
