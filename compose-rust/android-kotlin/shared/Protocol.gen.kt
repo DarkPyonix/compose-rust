@@ -1917,8 +1917,10 @@ sealed interface Mutation {
     /**
      * Answers the page's request [requestId]. [headers] is `name\u0000value\u0000` pairs.
      * The body is [body], or, where [flags] has `WebViewWire.ANSWER_ASSET`, the asset
-     * [assetId] and [body] is empty. [malformed] is as in [WebPostMessage]; the request
-     * still has to end, as a network error.
+     * [assetId] and [body] is empty. Where [flags] has `WebViewWire.ANSWER_HEAD_ASSET`,
+     * [mime] and [headers] are empty and the `Bytes` asset [headAssetId] holds them: the
+     * MIME type, a zero byte, then the header pairs. [malformed] is as in
+     * [WebPostMessage]; the request still has to end, as a network error.
      */
     class WebAnswerResource(
         val nodeId: Int,
@@ -1930,20 +1932,23 @@ sealed interface Mutation {
         val body: ByteArray,
         val assetId: Int,
         val malformed: String? = null,
+        val headAssetId: Int = 0,
     ) : Mutation {
         override fun equals(other: Any?): Boolean =
             this === other ||
                 (other is WebAnswerResource && nodeId == other.nodeId && requestId == other.requestId &&
                     status == other.status && flags == other.flags && mime == other.mime &&
                     headers == other.headers && body.contentEquals(other.body) &&
-                    assetId == other.assetId && malformed == other.malformed)
+                    assetId == other.assetId && malformed == other.malformed &&
+                    headAssetId == other.headAssetId)
 
         override fun hashCode(): Int =
             ((nodeId * 31 + requestId) * 31 + status) * 31 + body.contentHashCode()
 
         override fun toString(): String =
             "WebAnswerResource(nodeId=$nodeId, requestId=$requestId, status=$status, flags=$flags, " +
-                "mime=$mime, bodyLength=${body.size}, assetId=$assetId, malformed=$malformed)"
+                "mime=$mime, bodyLength=${body.size}, assetId=$assetId, headAssetId=$headAssetId, " +
+                "malformed=$malformed)"
     }
 
     /** Ends the page's request [requestId] as a network error. */
@@ -1980,6 +1985,11 @@ object WebViewWire {
 
     /** `WebAnswerResource`'s flags: the body is an asset id. */
     const val ANSWER_ASSET = 1
+    /**
+     * `WebAnswerResource`'s flags: the MIME type and the headers are an asset id, the asset
+     * holding the MIME type, a zero byte and the header pairs.
+     */
+    const val ANSWER_HEAD_ASSET = 2
     /**
      * The flags of `WebPostMessage` and `WebEvaluateJavascript`, and a `WebText` event's
      * asset flags: an asset id stands where the text would be.
@@ -2593,17 +2603,30 @@ object Protocol {
                         val headersLength = readU32(batch, base, available, offset + 20)
                         val bodyLength = readU32(batch, base, available, offset + 24)
                         val asset = (flags and WebViewWire.ANSWER_ASSET) != 0
+                        val headAsset = (flags and WebViewWire.ANSWER_HEAD_ASSET) != 0
                         val problem = webPartsProblem(length, 28, longArrayOf(mimeLength, headersLength, bodyLength))
                             ?: when {
-                                (flags and WebViewWire.ANSWER_ASSET.inv()) != 0 -> "has the unknown flags $flags"
+                                (flags and (WebViewWire.ANSWER_ASSET or WebViewWire.ANSWER_HEAD_ASSET).inv()) != 0 ->
+                                    "has the unknown flags $flags"
                                 asset && bodyLength != 4L -> "names an asset in $bodyLength bytes, not 4"
+                                headAsset && (mimeLength != 0L || headersLength != 4L) ->
+                                    "names a MIME and headers asset in $mimeLength and $headersLength bytes, not 0 and 4"
                                 else -> null
                             }
                         val mimeAt = offset + 28
                         val headersAt = mimeAt + mimeLength.toInt()
                         val bodyAt = headersAt + headersLength.toInt()
-                        val mime = if (problem == null) inlineText(batch, base, available, mimeAt, mimeLength.toInt()) else null
-                        val headers = if (mime != null) inlineText(batch, base, available, headersAt, headersLength.toInt()) else null
+                        val headAssetId = if (problem == null && headAsset) readU32(batch, base, available, headersAt).toInt() else 0
+                        val mime = when {
+                            problem != null -> null
+                            headAsset -> ""
+                            else -> inlineText(batch, base, available, mimeAt, mimeLength.toInt())
+                        }
+                        val headers = when {
+                            mime == null -> null
+                            headAsset -> ""
+                            else -> inlineText(batch, base, available, headersAt, headersLength.toInt())
+                        }
                         val headersProblem = when {
                             problem != null -> problem
                             mime == null || headers == null -> "carries a MIME type or headers that are not UTF-8"
@@ -2620,11 +2643,13 @@ object Protocol {
                             Mutation.WebAnswerResource(
                                 nodeId, requestId, status, flags, mime!!, headers!!, ByteArray(0),
                                 readU32(batch, base, available, bodyAt).toInt(),
+                                headAssetId = headAssetId,
                             )
                         } else {
                             Mutation.WebAnswerResource(
                                 nodeId, requestId, status, flags, mime!!, headers!!,
                                 inlineBytes(batch, base, available, bodyAt, bodyLength.toInt()), 0,
+                                headAssetId = headAssetId,
                             )
                         }
                     }
@@ -3048,7 +3073,7 @@ object Protocol {
                 is HostEvent.WebLoadFinished -> event.text.toByteArray(StandardCharsets.UTF_8).takeIf { !webTextFits(it.size) }
                 is HostEvent.WebTitleChanged -> event.text.toByteArray(StandardCharsets.UTF_8).takeIf { !webTextFits(it.size) }
                 is HostEvent.WebMessage -> event.text.toByteArray(StandardCharsets.UTF_8).takeIf { !webTextFits(it.size) }
-                is HostEvent.WebResourceRequested -> null
+                is HostEvent.WebResourceRequested -> webRequestParts(event).takeIf { parts -> !webRecordFits(40, parts.sumOf { it.size }) }?.let { parts -> parts.reduce { all, part -> all + part } }
                 is HostEvent.WebResourceCancelled -> event.text.toByteArray(StandardCharsets.UTF_8).takeIf { !webTextFits(it.size) }
                 is HostEvent.WebScriptResult -> event.text.toByteArray(StandardCharsets.UTF_8).takeIf { !webTextFits(it.size) }
                 is HostEvent.WebFocusLeaving -> event.text.toByteArray(StandardCharsets.UTF_8).takeIf { !webTextFits(it.size) }
@@ -3125,7 +3150,7 @@ object Protocol {
                 is HostEvent.WebLoadFinished -> if (text != null) 32 else webRecordLength(32, event.text.toByteArray(StandardCharsets.UTF_8).size)
                 is HostEvent.WebTitleChanged -> if (text != null) 32 else webRecordLength(32, event.text.toByteArray(StandardCharsets.UTF_8).size)
                 is HostEvent.WebMessage -> if (text != null) 32 else webRecordLength(32, event.text.toByteArray(StandardCharsets.UTF_8).size)
-                is HostEvent.WebResourceRequested -> webRecordLength(36, event.method.toByteArray(StandardCharsets.UTF_8).size + event.url.toByteArray(StandardCharsets.UTF_8).size + event.headers.toByteArray(StandardCharsets.UTF_8).size + event.body.size)
+                is HostEvent.WebResourceRequested -> if (text != null) 40 else webRecordLength(40, webRequestParts(event).sumOf { it.size })
                 is HostEvent.WebResourceCancelled -> if (text != null) 32 else webRecordLength(32, event.text.toByteArray(StandardCharsets.UTF_8).size)
                 is HostEvent.WebScriptResult -> if (text != null) 32 else webRecordLength(32, event.text.toByteArray(StandardCharsets.UTF_8).size)
                 is HostEvent.WebFocusLeaving -> if (text != null) 32 else webRecordLength(32, event.text.toByteArray(StandardCharsets.UTF_8).size)
@@ -3608,11 +3633,16 @@ object Protocol {
                     }
                 }
                 is HostEvent.WebResourceRequested -> {
-                    val parts = listOf(event.method.toByteArray(StandardCharsets.UTF_8), event.url.toByteArray(StandardCharsets.UTF_8), event.headers.toByteArray(StandardCharsets.UTF_8), event.body)
+                    val parts = webRequestParts(event)
                     out.putInt(event.requestId)
                     for (part in parts) out.putInt(part.size)
-                    for (part in parts) out.put(part)
-                    repeat(recordLength - 36 - parts.sumOf { it.size }) { out.put(0.toByte()) }
+                    out.putShort((if (text != null) WebViewWire.CONTENT_ASSET else 0).toShort())
+                    out.putShort(0)
+                    // Parts too long for the record follow it.
+                    if (text == null) {
+                        for (part in parts) out.put(part)
+                        repeat(recordLength - 40 - parts.sumOf { it.size }) { out.put(0.toByte()) }
+                    }
                 }
                 is HostEvent.WebResourceCancelled -> {
                     out.putInt(event.requestId)
@@ -3711,7 +3741,19 @@ object Protocol {
      * inside it, padded to four. A record's length is two bytes, so a longer one cannot be
      * sent.
      */
-    private fun webTextFits(textLength: Int): Boolean = 32 + textLength <= 65532
+    private fun webTextFits(textLength: Int): Boolean = webRecordFits(32, textLength)
+
+    private fun webRecordFits(head: Int, parts: Int): Boolean = head + parts <= 65532
+
+    /** A scheme request's method, URL, headers and body, in their order on the wire. */
+    private fun webRequestParts(event: HostEvent.WebResourceRequested): List<ByteArray> =
+        listOf(
+            event.method.toByteArray(StandardCharsets.UTF_8),
+            event.url.toByteArray(StandardCharsets.UTF_8),
+            event.headers.toByteArray(StandardCharsets.UTF_8),
+            event.body,
+        )
+
 
     private fun webRecordLength(head: Int, parts: Int): Int {
         val length = (head + parts + 3) and 3.inv()
