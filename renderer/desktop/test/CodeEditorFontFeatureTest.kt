@@ -29,6 +29,7 @@ import org.jetbrains.skia.Font
 import org.jetbrains.skia.FontFeature
 import org.jetbrains.skia.FontMgr
 import org.jetbrains.skia.FontStyle
+import org.jetbrains.skia.Point
 import org.jetbrains.skia.shaper.Shaper
 import org.jetbrains.skia.shaper.ShapingOptions
 
@@ -117,7 +118,7 @@ class CodeEditorFontFeatureTest {
             FontFeature(tag, value.toInt())
         }.toTypedArray()
         val blob = Shaper.makeShapeDontWrapOrReorder().use { shaper ->
-            shaper.shape("->", font, ShapingOptions.DEFAULT.withFeatures(features))
+            shaper.shape("->", font, ShapingOptions.DEFAULT.withFeatures(features), Float.POSITIVE_INFINITY, Point.ZERO)
         }
         val glyphs = blob!!.glyphs
         assertEquals(2, glyphs.size, "the arrow is two glyphs")
