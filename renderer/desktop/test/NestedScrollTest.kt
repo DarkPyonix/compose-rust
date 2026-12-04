@@ -26,7 +26,6 @@ import dev.darkpyonix.composerust.foundation.clampNestedScrollAnswer
 import dev.darkpyonix.composerust.foundation.nestedScrollAnswerX
 import dev.darkpyonix.composerust.foundation.nestedScrollAnswerY
 import dev.darkpyonix.composerust.foundation.nestedScrollPhaseBit
-import dev.darkpyonix.composerust.foundation.wheelScrollRule
 import dev.darkpyonix.composerust.protocol.HostEvent
 import dev.darkpyonix.composerust.protocol.Mutation
 import dev.darkpyonix.composerust.protocol.NestedScrollPhase
@@ -45,7 +44,6 @@ import dev.darkpyonix.composerust.tooling.HostResponse
 import dev.darkpyonix.composerust.ui.node.NodeTable
 import dev.darkpyonix.composerust.ui.node.TableError
 import dev.darkpyonix.composerust.ui.node.nodeTestTag
-import org.junit.Assume.assumeTrue
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -64,10 +62,6 @@ private const val REPORT_HANDLER = 84L
 
 /** Every scene is drawn at two pixels to the dp, so a length sent in dp would show. */
 private const val SCALE = 2f
-
-/** Why a wheel test cannot run yet, said where it is skipped. */
-private const val NEEDS_WHEEL_RULE =
-    "the pinned Compose fork does not expose the wheel step and the wheel stop rule yet (fork issue: wheel step to pixels)"
 
 internal fun nestedKinds(vararg phases: NestedScrollPhase, flingScroll: Boolean = false): Long {
     var mask = phases.fold(0) { bits, phase -> bits or nestedScrollPhaseBit(phase) }
@@ -471,7 +465,6 @@ class NestedScrollTest {
 
     @Test
     fun fr80_wheel_past_the_edge_is_reported_as_post_scroll() = runComposeUiTest {
-        assumeTrue(NEEDS_WHEEL_RULE, wheelScrollRule != null)
         // A column inside a taller page that scrolls too.
         val tree = buildList {
             node(OUTER, 100f, 100f, WidgetKind.ScrollColumn)
@@ -516,7 +509,6 @@ class NestedScrollTest {
 
     @Test
     fun fr80_wheel_step_matches_the_containers_own_scroll() = runComposeUiTest {
-        assumeTrue(NEEDS_WHEEL_RULE, wheelScrollRule != null)
         val connection = FakeHostConnection(scrollingColumn(SCROLL_PHASES))
         show(connection)
         val before = top(CONTENT)
@@ -539,7 +531,6 @@ class NestedScrollTest {
 
     @Test
     fun fr80_wheel_settles_when_compose_ends_the_wheel_scroll() = runComposeUiTest {
-        assumeTrue(NEEDS_WHEEL_RULE, wheelScrollRule != null)
         val connection = FakeHostConnection(scrollingColumn(nestedKinds(NestedScrollPhase.PostScroll, NestedScrollPhase.Settled)))
         show(connection)
         onNodeWithTag(nodeTestTag(SCROLL)).performMouseInput {
@@ -553,6 +544,25 @@ class NestedScrollTest {
         assertEquals(1, settled.size, "one Settled for the run")
         assertEquals(NestedScrollSource.Wheel, settled.single().source)
         assertEquals(NestedScrollPointer.Mouse, settled.single().pointerType)
+    }
+
+    @Test
+    fun fr80_wheel_settles_only_after_compose_stops_the_run() = runComposeUiTest {
+        mainClock.autoAdvance = false
+        val connection = FakeHostConnection(scrollingColumn(nestedKinds(NestedScrollPhase.PreScroll, NestedScrollPhase.Settled)))
+        show(connection)
+        // Down, inside the column: the column scrolls, and Compose's run is still going one
+        // frame later, so nothing may say it settled yet.
+        onNodeWithTag(nodeTestTag(SCROLL)).performMouseInput {
+            moveTo(center)
+            scroll(1f)
+        }
+        mainClock.advanceTimeByFrame()
+        assertEquals(0, connection.nested(SCROLL).count { it.phase == NestedScrollPhase.Settled }, "not while the run goes on")
+        // Another wheel in the run keeps it going: still one run, still one Settled at its end.
+        onNodeWithTag(nodeTestTag(SCROLL)).performMouseInput { scroll(1f) }
+        mainClock.advanceTimeBy(2_000)
+        assertEquals(1, connection.nested(SCROLL).count { it.phase == NestedScrollPhase.Settled }, "one Settled once the run stopped")
     }
 
     @Test
@@ -606,7 +616,6 @@ class NestedScrollTest {
         val steps = connection.nested(SCROLL).filter { it.phase == NestedScrollPhase.PreScroll }
         assertTrue(steps.isNotEmpty(), "the wheel travel scrolls the column through the chain")
         assertTrue(steps.all { it.source == NestedScrollSource.Wheel && it.pointerType == NestedScrollPointer.Mouse }, "$steps")
-        assumeTrue(NEEDS_WHEEL_RULE, wheelScrollRule != null)
         assertEquals(1, connection.nested(SCROLL).count { it.phase == NestedScrollPhase.Settled }, "settled by the mouse wheel's rule")
     }
 
@@ -678,7 +687,6 @@ class NestedScrollTest {
 
     @Test
     fun fr80_nested_pull_to_reveal_opens_on_a_wheel_pull() = runComposeUiTest {
-        assumeTrue(NEEDS_WHEEL_RULE, wheelScrollRule != null)
         val reveal = RevealHost()
         val connection = FakeHostConnection(reveal.tree())
         connection.respondWith(reveal::answer)
@@ -760,7 +768,7 @@ class NestedScrollTest {
         runComposeUiTest {
             val host = show(FakeHostConnection(scrollingColumn(SCROLL_PHASES)))
             assertEquals(1, host.table.nestedScroll.connections)
-            assertEquals(if (wheelScrollRule != null) 1 else 0, host.table.nestedScroll.edgeWheels)
+            assertEquals(1, host.table.nestedScroll.edgeWheels, "the column under a subscriber carries the edge wheel")
         }
         // A widget that cannot hold a scroll refuses both properties.
         val table = NodeTable()

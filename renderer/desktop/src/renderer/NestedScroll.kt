@@ -3,6 +3,7 @@ package dev.darkpyonix.composerust.foundation
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -12,10 +13,9 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.PointerInputModifierNode
-import androidx.compose.ui.node.requireDensity
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Velocity
 import dev.darkpyonix.composerust.protocol.HostEvent
@@ -27,6 +27,7 @@ import dev.darkpyonix.composerust.protocol.PropertyValue
 import dev.darkpyonix.composerust.runtime.EventDispatcher
 import dev.darkpyonix.composerust.ui.node.NodeTable
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource as ComposeSource
 import androidx.compose.ui.input.pointer.PointerType as ComposePointerType
@@ -269,12 +270,13 @@ private data class NestedScrollInputElement(
 internal class NestedScrollInputNode(
     var connection: HostNestedScrollConnection,
     var registry: NestedScrollRegistry,
-) : Modifier.Node(), PointerInputModifierNode {
+) : Modifier.Node(), PointerInputModifierNode, CompositionLocalConsumerModifierNode {
     override fun onAttach() {
         registry.connections++
     }
 
-    private var lastWheelMillis = 0L
+    /** Follows the wheel events that pass this node by Compose's rule for ending a wheel run. */
+    private var wheelFollower: WheelRun? = null
     private var wheelRun: Job? = null
 
     override fun onPointerEvent(pointerEvent: PointerEvent, pass: PointerEventPass, bounds: IntSize) {
@@ -294,8 +296,7 @@ internal class NestedScrollInputNode(
             PointerEventType.Scroll -> {
                 connection.wheel = true
                 connection.pointerType = NestedScrollPointer.Mouse
-                lastWheelMillis = change.uptimeMillis
-                awaitWheelRunEnd()
+                followWheel(pointerEvent, bounds)
             }
             PointerEventType.PanStart, PointerEventType.PanMove -> {
                 connection.wheel = false
@@ -305,12 +306,20 @@ internal class NestedScrollInputNode(
         }
     }
 
-    /** Settles the run of wheel events when Compose's wheel scroll would end it. */
-    private fun awaitWheelRunEnd() {
+    /**
+     * Feeds one wheel event to the follower and settles the run when Compose's wheel scroll
+     * would stop it: once the follower's run has started and then stopped. A wheel too small to
+     * start a run starts none in Compose either, and the waiting carries over to the next one.
+     */
+    private fun followWheel(event: PointerEvent, bounds: IntSize) {
         val rule = wheelScrollRule ?: return
-        if (wheelRun?.isActive == true || !isAttached) return
+        if (!isAttached) return
+        val follower = wheelFollower ?: rule.follow(this).also { wheelFollower = it }
+        follower.onWheel(event, rule.pixels(this, event, bounds))
+        if (wheelRun?.isActive == true) return
         wheelRun = coroutineScope.launch {
-            rule.awaitRunEnd { lastWheelMillis }
+            snapshotFlow { follower.isRunning }.first { it }
+            snapshotFlow { follower.isRunning }.first { !it }
             wheelRun = null
             if (connection.wheel) connection.settle()
         }
@@ -322,36 +331,39 @@ internal class NestedScrollInputNode(
         registry.connections--
         wheelRun?.cancel()
         wheelRun = null
+        wheelFollower = null
     }
 }
 
 /**
  * Compose's own rules for a mouse wheel over a scroll container: how many pixels one wheel
  * event moves it, and when a run of wheel events has ended. Both are decided inside Compose's
- * wheel scrolling and are not public in Compose itself, so the Compose fork exposes them and
- * the renderer reads them here. Null until the pinned fork commit does.
- *
- * Until then the renderer does nothing in their place: a wheel past a container's edge reaches
- * no `PostScroll`, and a run of wheel events sends no `Settled`. Guessing a step or a timeout
- * here would make the pull a wheel gives differ from the distance the same wheel scrolls.
+ * wheel scrolling and are not public in Compose itself; the Compose fork opens them, and
+ * `wheelScrollRule` in WheelScrollSlot.kt reads them. It is null where the Compose a renderer
+ * builds against does not have them (Android and iOS), and the renderer guesses nothing in
+ * their place: a guessed step or timeout would make the pull a wheel gives differ from the
+ * distance the same wheel scrolls.
  */
 internal interface WheelScrollRule {
     /**
-     * The step one wheel event with `scrollDelta` makes in a container whose viewport is
-     * `viewport` pixels, signed as Compose signs a scroll: positive moves the content down or
-     * right. The same number Compose's wheel scroll would hand the container.
+     * The step `event`, a wheel event, makes in a container of `bounds` pixels at `node`, signed
+     * as Compose signs a scroll: positive moves the content down or right. The same number
+     * Compose's wheel scroll would hand the container's nested scroll.
      */
-    fun pixels(density: Density, scrollDelta: Offset, viewport: IntSize): Offset
+    fun pixels(node: CompositionLocalConsumerModifierNode, event: PointerEvent, bounds: IntSize): Offset
 
-    /**
-     * Returns when Compose's wheel scroll would end the run of wheel events whose latest
-     * arrived at `lastWheelMillis()` (uptime). Read again while waiting, as more arrive.
-     */
-    suspend fun awaitRunEnd(lastWheelMillis: () -> Long)
+    /** A follower of the wheel events that reach `node`, by the rule that ends a wheel scroll. */
+    fun follow(node: CompositionLocalConsumerModifierNode): WheelRun
 }
 
-/** The fork's wheel rules, set by the adapter that reads them. */
-internal var wheelScrollRule: WheelScrollRule? = null
+/** Follows a run of wheel events the way Compose's wheel scroll does. */
+internal interface WheelRun {
+    /** Feeds one wheel event and the step it makes. */
+    fun onWheel(event: PointerEvent, delta: Offset)
+
+    /** True while a run is in progress; snapshot state, so its change can be waited for. */
+    val isRunning: Boolean
+}
 
 /**
  * The part of a scroll container that hands a nested scroll subscriber above it the wheel
@@ -361,7 +373,7 @@ internal var wheelScrollRule: WheelScrollRule? = null
  *
  * Placed outside the container's scroll modifier, so it sees the wheel after the container did
  * and only when the container left it. Nothing is placed without a subscriber at or above the
- * container, or without the fork's wheel rules.
+ * container, or where the Compose the renderer builds against has no wheel rules.
  */
 @Composable
 internal fun Modifier.edgeWheel(
@@ -409,7 +421,7 @@ internal class EdgeWheelNode(
     var state: ScrollableState,
     var vertical: Boolean,
     var registry: NestedScrollRegistry,
-) : Modifier.Node(), PointerInputModifierNode {
+) : Modifier.Node(), PointerInputModifierNode, CompositionLocalConsumerModifierNode {
     override fun onAttach() {
         registry.edgeWheels++
     }
@@ -424,7 +436,7 @@ internal class EdgeWheelNode(
         if (changes.isEmpty()) return
         val change = changes[0]
         if (change.isConsumed) return
-        val step = rule.pixels(requireDensity(), change.scrollDelta, bounds)
+        val step = rule.pixels(this, pointerEvent, bounds)
         // Only the container's own axis, and only towards an edge it cannot pass.
         val along = if (vertical) step.y else step.x
         val blocked = (along > 0f && !state.canScrollBackward) || (along < 0f && !state.canScrollForward)
