@@ -24,7 +24,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.node.PointerInputModifierNode
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Velocity
-import dev.darkpyonix.composerust.protocol.HostEvent
 import dev.darkpyonix.composerust.protocol.NestedScrollPhase
 import dev.darkpyonix.composerust.protocol.NestedScrollPointer
 import dev.darkpyonix.composerust.protocol.NestedScrollSource as WireSource
@@ -151,18 +150,10 @@ internal class HostNestedScrollConnection(
         // Read as the property itself, not `handler()`, whose nullable Long would box the id.
         val handler = host.property(PropertyKind.OnNestedScroll) as? PropertyValue.Integer ?: return 0L
         if (host.removed) return 0L
-        return dispatcher.dispatchForResult(
-            HostEvent.NestedScroll(
-                nodeId = host.id,
-                handlerId = handler.value,
-                phase = phase,
-                source = source,
-                pointerType = pointerType,
-                availableX = availableX,
-                availableY = availableY,
-                consumedX = consumedX,
-                consumedY = consumedY,
-            ),
+        // As fields, not a HostEvent: an event object per step was 56 bytes on every call.
+        return dispatcher.dispatchNestedScroll(
+            host.id, handler.value, phase, source, pointerType,
+            availableX, availableY, consumedX, consumedY,
         )
     }
 
