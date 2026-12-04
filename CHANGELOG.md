@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.0.13
 
 ### `NativeView` on the Windows Kotlin/Native renderer
 

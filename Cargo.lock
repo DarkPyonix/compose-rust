@@ -107,7 +107,7 @@ dependencies = [
 
 [[package]]
 name = "compose-rust"
-version = "0.0.12"
+version = "0.0.13"
 dependencies = [
  "compose-rust-macros",
  "jni",
@@ -115,7 +115,7 @@ dependencies = [
 
 [[package]]
 name = "compose-rust-macros"
-version = "0.0.12"
+version = "0.0.13"
 dependencies = [
  "compose-rust",
  "proc-macro2",
