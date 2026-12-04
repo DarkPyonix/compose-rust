@@ -18,7 +18,10 @@ repositories:
 dependencies:
   - $compose.runtime
   - $compose.foundation
-  - $compose.material3
+  # Amper resolves $compose.material3 on its own line (1.11.0-alpha07), which lacks the
+  # SliderState slider that takes onValueChange and a thumb. JetBrains pairs Compose
+  # 1.13.0-rc01 with Material 3 1.13.0-rc01.
+  - org.jetbrains.compose.material3:material3:1.13.0-rc01
   - $compose.ui
 
 test-dependencies:
