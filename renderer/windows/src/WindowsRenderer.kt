@@ -31,6 +31,9 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     // its own on a right click, and the window puts up the system's instead (Win32EditMenu),
     // keeping Compose's shut while it does.
     androidx.compose.foundation.ComposeFoundationFlags.isNewContextMenuEnabled = false
+    // This renderer's windows have a place for the Host's platform views, so a batch
+    // that attaches one is not refused.
+    dev.darkpyonix.composerust.foundation.NativeViewPlatform.available = true
     Win32EditMenu.install()
     Notifications.platform = Win32Notifications()
     // Windows' "Show animations in Windows" is the reduced-motion setting the Host is told and
@@ -166,8 +169,8 @@ private const val DEFAULT_HEIGHT = 360
  * What every Windows window gives its content, whatever its chrome: a `WindowDrag(true)` node
  * moves [window] (through [windowsWindowDrag]), the system's dark setting is
  * followed while the window is open, entry menus are the window's own popup menus
- * ([Win32Window.osMenu]), and the window wears icon asset [icon] once it has arrived (0 for
- * none).
+ * ([Win32Window.osMenu]), a `NativeView` node is placed in the window's slot for platform
+ * views, and the window wears icon asset [icon] once it has arrived (0 for none).
  */
 @androidx.compose.runtime.Composable
 internal fun WindowsPlatformLocals(
@@ -180,6 +183,8 @@ internal fun WindowsPlatformLocals(
     androidx.compose.runtime.CompositionLocalProvider(
         dev.darkpyonix.composerust.runtime.LocalWindowDrag provides { windowsWindowDrag(window) },
         dev.darkpyonix.composerust.runtime.LocalSystemDarkObserver provides { rememberWin32SystemDark().value },
+        // The window's place for the Host's platform views, one for the window's life.
+        dev.darkpyonix.composerust.foundation.LocalNativeViewWindow provides window.nativeViews,
     ) {
         // The window's own entry menus, put up as Windows' popup menus by its loop.
         dev.darkpyonix.composerust.foundation.ProvideOsMenu(window.osMenu, content)
