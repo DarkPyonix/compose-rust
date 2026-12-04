@@ -301,8 +301,8 @@ jobs:
     #                       page truncated: the app bundle and the test bundle unpacked it into
     #                       the same directory at the same time. The bundles are now built one
     #                       at a time, and a step checks every copy of skiko.wasm before testing.
-    #                       The toolchain runs the page in Playwright's Chromium and offers no way
-    #                       to choose Google Chrome, so tests that need H.264 cannot run here yet.
+    #                       The tests run in Google Chrome through web/browser-tests/run.mjs,
+    #                       because the toolchain's runner only launches open-source Chromium.
     #   android             built and tested on Linux.
     name: Build and test the renderer (${{ matrix.platform }})
     runs-on: ${{ matrix.runs-on }}
@@ -339,6 +339,19 @@ jobs:
         # build-compose.sh pins.
         if: matrix.platform == 'jvm'
         run: ./renderer/scripts/publish-window.sh
+
+      - name: Install the pinned Rust toolchain and the wasm target
+        # The web tests load the Host beside the test page, and WebBoundaryTest fails when it
+        # is missing. build-host.sh puts it in web/testResources, which the test bundle
+        # copies, so it is built before the bundles are.
+        if: matrix.platform == 'wasmJs'
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
+          rustup default "$RUST_TOOLCHAIN"
+
+      - name: Build the Host for the web tests
+        if: matrix.platform == 'wasmJs'
+        run: ./renderer/web/scripts/build-host.sh
 
       - name: Build the web app bundle on its own first
         # The toolchain (Kotlin CLI 0.13.0-dev-4399) unpacks skiko's wasm runtime into one
@@ -378,20 +391,31 @@ jobs:
             cmp "${copies[0]}" "$copy" || { echo "$copy differs from ${copies[0]}" >&2; exit 1; }
           done
 
-      - name: Install the pinned Rust toolchain and the wasm target
-        # The web tests load the Host beside the test page, and WebBoundaryTest fails when it
-        # is missing, so the Host is built before they run.
+      - name: Run the web tests in Google Chrome
+        # Not `kotlin test -p wasmJs`: the toolchain launches Playwright's open-source Chromium
+        # and has no setting for another browser, and Chromium cannot decode H.264, which the
+        # media tests need. This opens the test bundle the build above made, with the page
+        # the toolchain generated, in the runner's Google Chrome (Playwright channel chrome).
+        # The harness fails on a failed test, on no tests, on a page error and on a timeout,
+        # and checks that the browser is Google Chrome.
         if: matrix.platform == 'wasmJs'
         run: |
-          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
-          rustup default "$RUST_TOOLCHAIN"
-
-      - name: Build the Host for the web tests
-        if: matrix.platform == 'wasmJs'
-        run: ./renderer/web/scripts/build-host.sh
+          mapfile -t pages < <(find renderer/build -name test.html -type f)
+          if (( ${#pages[@]} != 1 )); then
+            echo "expected one web test bundle, found: ${pages[*]:-none}" >&2
+            exit 1
+          fi
+          bundle="$(dirname "${pages[0]}")"
+          [[ -f "$bundle/compose_rust_host.wasm" ]] || { echo "no Host in $bundle" >&2; exit 1; }
+          google-chrome --version
+          cd renderer/web/browser-tests
+          npm ci --no-audit --no-fund
+          npm test
+          node run.mjs "$GITHUB_WORKSPACE/$bundle"
 
       - name: Test the renderer
-        if: matrix.test
+        # The wasmJs leg runs its tests in Google Chrome in the step above.
+        if: matrix.test && matrix.platform != 'wasmJs'
         working-directory: renderer
         env:
           DXC_RETRY_LOG: ${{ runner.temp }}/amper-test-retry.log
