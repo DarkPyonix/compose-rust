@@ -29,6 +29,9 @@ dependencies:
   - $compose.preview
   - $compose.uiTooling
 
+test-dependencies:
+  - $kotlin.test
+
 settings:
   compose: enabled
   android:
