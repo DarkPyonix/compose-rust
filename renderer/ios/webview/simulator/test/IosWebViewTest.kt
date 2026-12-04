@@ -87,4 +87,25 @@ class IosWebViewTest {
         assertFalse(node.showing, "the node stops showing and draws its fallback")
         node.dispose()
     }
+
+    @Test
+    fun fr92_ios_closing_a_window_releases_its_web_views() {
+        val events = WebViewSharedCases.Recorder()
+        val node = node(events)
+        node.update(WebViewSettings(url = "data:text/html,<p>alive"))
+        assertTrue(spin(WebViewSharedCases.TIMEOUT) { node.showing }, "the page shows")
+        assertTrue(attached.isNotEmpty(), "the view is in the window's slot")
+
+        // What sceneDidDisconnect does for the window's handle.
+        IosWebViewHosts.releaseWindow(slot.parentHandle)
+        assertTrue(attached.isEmpty(), "the released window's view left its slot")
+        assertFalse(node.showing, "the released node no longer shows")
+
+        // A node of a window with the same handle afterwards makes its view again.
+        val again = node(WebViewSharedCases.Recorder())
+        again.update(WebViewSettings(url = "data:text/html,<p>again"))
+        assertTrue(spin(WebViewSharedCases.TIMEOUT) { again.showing }, "a later node in the same window shows")
+        again.dispose()
+        node.dispose()
+    }
 }

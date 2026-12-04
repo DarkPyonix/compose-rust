@@ -15,6 +15,8 @@ import dev.darkpyonix.composerust.runtime.ComposeRustHost
 import dev.darkpyonix.composerust.runtime.HostConnection
 import dev.darkpyonix.composerust.runtime.reduceTransparency
 import kotlinx.cinterop.ObjCObjectBase.OverrideInit
+import kotlinx.cinterop.objcPtr
+import kotlinx.cinterop.toLong
 import platform.Foundation.NSClassFromString
 import platform.Foundation.NSItemProvider
 import platform.Foundation.NSNotificationCenter
@@ -384,6 +386,8 @@ private class RendererSceneDelegate : UIResponder, UIWindowSceneDelegateProtocol
 
     override fun sceneDidDisconnect(scene: UIScene) {
         trackedScene?.disconnect()
+        // The window's web views go with it; its native view slot was keyed by the window.
+        sceneWindowHandle?.let { releaseWebViews(it.objcPtr().toLong()) }
         sceneWindowHandle = null
     }
 
