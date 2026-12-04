@@ -62,6 +62,11 @@ import dev.darkpyonix.composerust.ui.role
  *
  * `Start` and `End` mean left and right in a left to right layout and swap in a right to
  * left one, for the side and for the edge alike.
+ *
+ * [sideBox], when there is one, takes the anchor's place along the side: the content stands
+ * [offset] away from that box, and the flip compares the room around the box. Across the
+ * side it still lines up with the anchor. A composer's menu opened from a chip inside a
+ * card goes below the card, or above it when there is no room, at the chip's edge.
  */
 fun popoverPosition(
     anchor: IntRect,
@@ -72,12 +77,14 @@ fun popoverPosition(
     offset: Int,
     margin: Int,
     layoutDirection: LayoutDirection,
+    sideBox: IntRect? = null,
 ): IntOffset {
     val rtl = layoutDirection == LayoutDirection.Rtl
+    val side = sideBox ?: anchor
     return when (placement) {
         PopoverPlacement.Top, PopoverPlacement.Bottom -> {
             val y = alongSide(
-                anchor.top, anchor.bottom, content.height, window.height, offset, margin,
+                side.top, side.bottom, content.height, window.height, offset, margin,
                 after = placement == PopoverPlacement.Bottom,
             )
             // Across a top or bottom side the edges are the leading and trailing ones,
@@ -88,7 +95,7 @@ fun popoverPosition(
         }
         PopoverPlacement.Start, PopoverPlacement.End -> {
             val x = alongSide(
-                anchor.left, anchor.right, content.width, window.width, offset, margin,
+                side.left, side.right, content.width, window.width, offset, margin,
                 after = (placement == PopoverPlacement.End) != rtl,
             )
             val y = acrossSide(anchor.top, anchor.bottom, content.height, align)
@@ -168,12 +175,17 @@ private fun shiftInside(position: Int, size: Int, window: Int, margin: Int): Int
  * window changes size. The size the popup hands this provider is read from the window's
  * description when the popup is composed, and a window that does not announce a change of
  * size leaves that reading at the size the popover opened in.
+ *
+ * [sideBox] is the box the content opens beside, in window pixels, or null to open beside
+ * the anchor. It is part of the provider's value, so a box that moved is a new provider and
+ * the popup asks it again.
  */
 internal data class PopoverPositionProvider(
     val placement: PopoverPlacement,
     val align: PopoverAlign,
     val offset: Int,
     val margin: Int,
+    val sideBox: IntRect? = null,
 ) : PopupPositionProvider {
     /** The window the content was last measured against, or null before the first measure. */
     var measuredIn: IntSize? = null
@@ -192,6 +204,7 @@ internal data class PopoverPositionProvider(
         offset = offset,
         margin = margin,
         layoutDirection = layoutDirection,
+        sideBox = sideBox,
     )
 }
 
@@ -233,6 +246,28 @@ internal fun popoverWindowMargin(theme: ResolvedTheme): Dp = theme.space(SpaceRo
 
 /** The gap between an anchor and its popover when the Host names none. */
 internal fun popoverDefaultOffset(theme: ResolvedTheme): Dp = theme.space(SpaceRole.Xs)
+
+/**
+ * The box a popover opens beside, as its bounds in the popover's window, or null to open
+ * beside the anchor.
+ *
+ * The popover names it by node id. No id, 0, an id no node has, a node in another window
+ * and a node not drawn (or drawn wholly outside the window) are all none, because a screen
+ * being redrawn can name a node that has just gone. While a box is named, its placement is
+ * watched, so the popover follows it when only the box moved or changed size.
+ */
+@Composable
+internal fun popoverSideBox(node: Node, table: NodeTable): IntRect? {
+    val boxId = node.handler(PropertyKind.PopoverSideBox)?.toInt()?.takeIf { it != 0 }
+        ?: return null
+    val box = table.node(boxId) ?: return null
+    DisposableEffect(box) {
+        box.watchPlacement()
+        onDispose { box.unwatchPlacement() }
+    }
+    if (table.windowOf(boxId) != table.windowOf(node.id)) return null
+    return box.placedBounds?.takeIf { it.width > 0 && it.height > 0 }
+}
 
 /** Test tag of the scrim a popover draws over the window when it was asked for one. */
 fun popoverScrimTestTag(nodeId: Int): String = "${nodeTestTag(nodeId)}-scrim"
@@ -341,10 +376,16 @@ private fun PopoverContent(
         ?: PopoverAlign.Start
     val offsetPx = with(density) { offset.roundToPx() }
     val marginPx = with(density) { margin.roundToPx() }
+    val sideBox = popoverSideBox(node, table)
     // One provider for as long as the rule is the same, so the one the popup asks is the
-    // one the content tells the window it was measured against.
-    val provider = remember(placement, align, offsetPx, marginPx) {
-        PopoverPositionProvider(placement, align, offsetPx, marginPx)
+    // one the content tells the window it was measured against. A new one, for a box that
+    // moved, starts from the window the last one was measured against.
+    val previous = remember(node.id) { arrayOfNulls<PopoverPositionProvider>(1) }
+    val provider = remember(placement, align, offsetPx, marginPx, sideBox) {
+        PopoverPositionProvider(placement, align, offsetPx, marginPx, sideBox).also {
+            it.measuredIn = previous[0]?.measuredIn
+            previous[0] = it
+        }
     }
     // The surface is a popup's: the same fill, corner, height and padding a menu takes
     // from the design system and from the application's overlay tokens. A material the

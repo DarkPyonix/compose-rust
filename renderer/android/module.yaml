@@ -29,6 +29,11 @@ dependencies:
   - $compose.preview
   - $compose.uiTooling
 
+# Local unit tests of the shared interpreter code, on the JVM the Android toolchain tests
+# with. They check the shared pure code compiles and behaves the same in the Android build.
+test-dependencies:
+  - $kotlin.test
+
 settings:
   compose: enabled
   android:
