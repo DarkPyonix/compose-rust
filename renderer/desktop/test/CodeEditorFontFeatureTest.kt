@@ -24,6 +24,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.test.fail
 import org.jetbrains.skia.Font
 import org.jetbrains.skia.FontFeature
 import org.jetbrains.skia.FontMgr
@@ -81,10 +82,18 @@ class CodeEditorFontFeatureTest {
 
     @Test
     fun fr83_code_editor_draws_arrow_as_two_glyphs() {
-        // JetBrains Mono joins `->` through `calt`. No copy of it ships with the repository,
-        // so the check runs where the machine has it installed and says so where it does not.
+        // JetBrains Mono joins `->` through `calt`. No copy of it ships with the repository.
+        // CI installs a pinned release (.github/scripts/install-jetbrains-mono.sh), so there a
+        // missing font is a broken job, not a reason to skip. Elsewhere the check runs where the
+        // machine has the font and says so where it does not.
         val face = FontMgr.default.matchFamilyStyle("JetBrains Mono", FontStyle.NORMAL)
         if (face == null || !face.familyName.equals("JetBrains Mono", ignoreCase = true)) {
+            if (System.getenv("CI") == "true") {
+                fail(
+                    "JetBrains Mono was not installed on this CI machine; " +
+                        "install-jetbrains-mono.sh must run before the renderer tests",
+                )
+            }
             println("JetBrains Mono is not installed; the arrow check did not run")
             return
         }
