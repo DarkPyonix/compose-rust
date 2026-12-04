@@ -50,7 +50,7 @@ enum class ColorScheme { Light, Dark, FollowSystem }
 
 enum class AssetKind { Png, Jpeg, Svg, VectorIcon, Font, Brush }
 
-enum class IconRole { Back, Forward, Close, Search, Add, Check, Settings, More, Home, List, Inbox, Menu, History, Send, Mic, Image, Video, Library, Sidebar, Compose, Collapse, Lock, Favorite, Book, Play, Shuffle, ExpandMore, Person, Clock, Tune, Chat, Star, Bag, Bell, Share, Language, CompactOverlay, Calculator, Refresh, Delete, AttachFile, CalendarToday, Call, Camera, Download, Edit, Event, Error, FastForward, FavoriteOff, Folder, Help, Info, LocationOn, LockOpen, Mail, NotificationsOff, Pause, Payment, Phone, Print, Rewind, SkipNext, SkipPrevious, StarHalf, StarOff, Stop, Upload, Visibility, VisibilityOff, VolumeDown, VolumeMute, VolumeOff, VolumeUp, Warning, MoreVertical, AccountCircle }
+enum class IconRole { Back, Forward, Close, Search, Add, Check, Settings, More, Home, List, Inbox, Menu, History, Send, Mic, Image, Video, Library, Sidebar, Compose, Collapse, Lock, Favorite, Book, Play, Shuffle, ExpandMore, Person, Clock, Tune, Chat, Star, Bag, Bell, Share, Language, CompactOverlay, Calculator, Refresh, Delete }
 
 enum class MessageDuration { Short, Long }
 
@@ -167,6 +167,8 @@ enum class BackgroundRepeat { NoRepeat, Repeat, RepeatX, RepeatY }
 enum class SheetPresentation { Edge, Centered }
 
 enum class BackSource { SystemBack, Escape, PointerBack, EdgeSwipe }
+
+enum class PowerMode { Normal, Low, Unknown }
 
 /**
  * The `TypeRole` property of text with no rung of the ladder at all: CSS text, whose
@@ -2020,13 +2022,14 @@ sealed interface HostEvent {
     }
     data class AssetWanted(override val nodeId: Int, override val handlerId: Long, val assetId: Int) : HostEvent
     data class BackRequested(override val nodeId: Int, override val handlerId: Long, val source: BackSource) : HostEvent
+    data class PowerModeChanged(override val nodeId: Int, override val handlerId: Long, val mode: PowerMode) : HostEvent
 }
 
 class ProtocolException(message: String, val offset: Int) :
     IllegalArgumentException("$message at byte offset $offset")
 
 object Protocol {
-    const val SCHEMA_HASH: Long = 139267554264303393L
+    const val SCHEMA_HASH: Long = 8662894611422983789L
     const val PROTOCOL_VERSION: Int = 1
 
     private const val TAG_ENVELOPE = 0
@@ -2764,6 +2767,7 @@ object Protocol {
                 is HostEvent.RichTextChanged -> event.text.toByteArray(StandardCharsets.UTF_8) + event.characters + event.paragraphs
                 is HostEvent.AssetWanted -> null
                 is HostEvent.BackRequested -> null
+                is HostEvent.PowerModeChanged -> null
             }
             val recordLength = when (event) {
                 is HostEvent.Clicked -> 16
@@ -2830,6 +2834,7 @@ object Protocol {
                 is HostEvent.RichTextChanged -> 40
                 is HostEvent.AssetWanted -> 20
                 is HostEvent.BackRequested -> 20
+                is HostEvent.PowerModeChanged -> 20
             }
             val totalLength = recordLength.toLong() + (text?.size ?: 0)
             if (totalLength > Int.MAX_VALUE || totalLength > out.remaining().toLong()) {
@@ -2900,6 +2905,7 @@ object Protocol {
                 is HostEvent.RichTextChanged -> 69
                 is HostEvent.AssetWanted -> 71
                 is HostEvent.BackRequested -> 70
+                is HostEvent.PowerModeChanged -> 85
             }
             out.putShort(tag.toShort())
             out.putShort(recordLength.toShort())
@@ -3206,6 +3212,7 @@ object Protocol {
                 }
                 is HostEvent.AssetWanted -> out.putInt(event.assetId)
                 is HostEvent.BackRequested -> out.putInt(backSourceTag(event.source))
+                is HostEvent.PowerModeChanged -> out.putInt(powerModeTag(event.mode))
             }
             if (text != null) out.put(text)
             return out.position() - start
@@ -3596,6 +3603,12 @@ object Protocol {
         BackSource.EdgeSwipe -> 4
     }
 
+    private fun powerModeTag(value: PowerMode): Int = when (value) {
+        PowerMode.Normal -> 1
+        PowerMode.Low -> 2
+        PowerMode.Unknown -> 3
+    }
+
     private fun pointerKindTag(value: PointerKind): Int = when (value) {
         PointerKind.Move -> 1
         PointerKind.Enter -> 2
@@ -3927,43 +3940,6 @@ object Protocol {
         38 -> IconRole.Calculator
         39 -> IconRole.Refresh
         40 -> IconRole.Delete
-        41 -> IconRole.AttachFile
-        42 -> IconRole.CalendarToday
-        43 -> IconRole.Call
-        44 -> IconRole.Camera
-        45 -> IconRole.Download
-        46 -> IconRole.Edit
-        47 -> IconRole.Event
-        48 -> IconRole.Error
-        49 -> IconRole.FastForward
-        50 -> IconRole.FavoriteOff
-        51 -> IconRole.Folder
-        52 -> IconRole.Help
-        53 -> IconRole.Info
-        54 -> IconRole.LocationOn
-        55 -> IconRole.LockOpen
-        56 -> IconRole.Mail
-        57 -> IconRole.NotificationsOff
-        58 -> IconRole.Pause
-        59 -> IconRole.Payment
-        60 -> IconRole.Phone
-        61 -> IconRole.Print
-        62 -> IconRole.Rewind
-        63 -> IconRole.SkipNext
-        64 -> IconRole.SkipPrevious
-        65 -> IconRole.StarHalf
-        66 -> IconRole.StarOff
-        67 -> IconRole.Stop
-        68 -> IconRole.Upload
-        69 -> IconRole.Visibility
-        70 -> IconRole.VisibilityOff
-        71 -> IconRole.VolumeDown
-        72 -> IconRole.VolumeMute
-        73 -> IconRole.VolumeOff
-        74 -> IconRole.VolumeUp
-        75 -> IconRole.Warning
-        76 -> IconRole.MoreVertical
-        77 -> IconRole.AccountCircle
         else -> throw ProtocolException("unknown IconRole tag $tag", offset)
     }
 
@@ -4436,6 +4412,13 @@ object Protocol {
         3 -> BackSource.PointerBack
         4 -> BackSource.EdgeSwipe
         else -> throw ProtocolException("unknown BackSource tag $tag", offset)
+    }
+
+    private fun powerMode(tag: Int, offset: Int): PowerMode = when (tag) {
+        1 -> PowerMode.Normal
+        2 -> PowerMode.Low
+        3 -> PowerMode.Unknown
+        else -> throw ProtocolException("unknown PowerMode tag $tag", offset)
     }
 
     private fun paint(bits: Long, offset: Int): Paint {
