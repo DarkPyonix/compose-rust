@@ -1,6 +1,7 @@
 package dev.darkpyonix.composerust.foundation
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -33,7 +34,10 @@ data class WebViewSettings(
     val url: String? = null,
     val html: String? = null,
     val baseUrl: String? = null,
-    /** Asked for by the application; never granted in a release build. */
+    /**
+     * Developer tools for the page. The Host decides: its release profile always sends false,
+     * and the renderer, which cannot see that profile, takes the value as it comes.
+     */
     val devTools: Boolean = false,
     /** A name for the cookies and storage to keep; null keeps them for this view only. */
     val profile: String? = null,
@@ -44,10 +48,10 @@ data class WebViewSettings(
     /** Origins (`https://host[:port]`) the page may navigate to without a handler saying so. */
     val allowedOrigins: List<String> = emptyList(),
     /**
-     * Windows: the folder of a Fixed Version WebView2 runtime the application ships, in place of
-     * the installed Evergreen runtime. Unused where the webview is the system's.
+     * The one folder whose files a page may open with a `file:` URL, as an absolute path. Null
+     * (the wire's empty value) opens no folder: every `file:` navigation is refused.
      */
-    val runtimeDirectory: String? = null,
+    val fileRoot: String? = null,
 ) {
     /** Whether a change from [other] to this can be loaded into the same view. */
     internal fun sameViewAs(other: WebViewSettings): Boolean =
@@ -113,8 +117,11 @@ interface WebViewNode {
     /** The node's settings now: makes the view the first time, loads or makes it again after. */
     fun update(next: WebViewSettings)
 
-    /** The Host's answer to request [requestId]. Dropped when the page gave up on it or it was answered. */
-    fun answer(requestId: Long, status: Int, mime: String, body: ByteArray)
+    /**
+     * The Host's answer to request [requestId]: its status, MIME type, the response headers
+     * (name to value) and the body. Dropped when the page gave up on it or it was answered.
+     */
+    fun answer(requestId: Long, status: Int, mime: String, headers: Map<String, String>, body: ByteArray)
 
     /** The Host failed request [requestId]: the page sees a network error. */
     fun fail(requestId: Long)
@@ -159,13 +166,10 @@ interface WebViewHosts {
     fun pumpTimeoutMillis(): Int = -1
 }
 
-/** The webview hosts of this process, and whether this is a release build. */
+/** The webview hosts of this process, and how many views are alive. */
 object WebViewPlatform {
     /** Null in a renderer built without web content. */
     var hosts: WebViewHosts? = null
-
-    /** A release build: no page gets developer tools, whatever the application asked. */
-    var release: Boolean = true
 
     /** How many `WebView` views are alive in the process: the window loop runs the webview's loop while any are. */
     var live: Int = 0
@@ -207,7 +211,7 @@ class UnavailableWebViewNode(private val reason: String, private val events: Web
         events.unavailable(reason)
     }
 
-    override fun answer(requestId: Long, status: Int, mime: String, body: ByteArray) {}
+    override fun answer(requestId: Long, status: Int, mime: String, headers: Map<String, String>, body: ByteArray) {}
     override fun fail(requestId: Long) {}
     override fun expire() {}
     override fun evaluate(requestId: Long, script: String) {
@@ -255,6 +259,10 @@ fun webViewProfileDirectory(root: String?, profile: String?): String? {
  * view is ready, when it cannot be made, and after its content process ended, [fallback] (the
  * node's children) is drawn in its place. [onNode] receives the view the node's commands go to,
  * and null when the node leaves.
+ *
+ * [focus] is the last `FocusNativeView` for the node (true into the page, false back to the
+ * scene, null before one came), and [focusRevision] makes a second request of the same kind a
+ * new one.
  */
 @Composable
 internal fun HostWebView(
@@ -264,7 +272,9 @@ internal fun HostWebView(
     visible: Boolean,
     events: WebViewNodeEvents,
     onNode: (WebViewNode?) -> Unit,
-    fallback: @Composable () -> Unit,
+    focus: Boolean? = null,
+    focusRevision: Long = 0L,
+    fallback: @Composable BoxScope.() -> Unit,
 ) {
     val views = LocalNativeViews.current
     val window = LocalNativeViewWindow.current
@@ -289,6 +299,18 @@ internal fun HostWebView(
     DisposableEffect(views, nodeId, visible, showing) {
         views?.setWantsVisible(nodeId, visible && showing)
         onDispose { }
+    }
+    LaunchedEffect(views, node, focus, focusRevision) {
+        when (focus) {
+            null -> Unit
+            // The slot moves the window's keyboard focus to the view, and the page puts it
+            // where it last was.
+            true -> {
+                views?.focusView(nodeId, true)
+                node.focus(null)
+            }
+            false -> views?.focusView(nodeId, false)
+        }
     }
     LaunchedEffect(node) {
         while (true) {
