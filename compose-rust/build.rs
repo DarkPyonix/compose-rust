@@ -374,10 +374,9 @@ fn link_static(target_os: &str, target: &str, lib_dir: &Path) {
     for framework in link.frameworks {
         println!("cargo:rustc-link-lib=framework={framework}");
     }
-    // A renderer with web content calls WKWebView, which is the system's WebKit.
-    if matches!(target_os, "macos" | "ios") && renderer_dir::renderer_has_webview(lib_dir) {
-        println!("cargo:rustc-link-lib=framework=WebKit");
-    }
+    // WebKit is not linked, even into a renderer with web content: the toolkit opens it with
+    // dlopen when the first WKWebView host is made, so an application whose window shows no
+    // web content never loads it.
     for path in link.search_paths {
         println!("cargo:rustc-link-search=native={path}");
     }

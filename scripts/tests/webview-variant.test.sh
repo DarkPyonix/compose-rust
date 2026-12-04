@@ -196,4 +196,11 @@ check "the fixture fails when a webview library is loaded before the first node"
 check "the fixture fails when no webview library is loaded after the first node" \
   "grep -q 'no webview library was loaded after a WebView node was made' '$fixture/src/main.rs'"
 
+# WebKit is opened by the toolkit at the first host, so nothing links it: an application whose
+# window shows no web content must not load it, with the feature or without it.
+check "the Host links no WebKit framework" \
+  "! grep -q 'framework=WebKit' '$repo_root/compose-rust/build.rs'"
+check "the GraalVM macOS image links no WebKit framework" \
+  "! grep -q 'NativeLinkerOption=WebKit' '$renderer/desktop/scripts/build-native.sh'"
+
 exit $red

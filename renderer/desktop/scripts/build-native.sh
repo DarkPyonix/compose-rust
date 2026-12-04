@@ -75,12 +75,13 @@ cc -c -O2 -arch "$arch" -o "$obj/macos_main_thread.o" "$NATIVE_DIR/c/macos_main_
 # this project has no reason to invite.
 cc -c -O2 -fobjc-arc -arch "$arch" -o "$obj/appkit_window.o" "$appkit_source"
 # The webview C of an image with web content, as the fork's graalvm-webview README links it.
+# WebKit is not linked: apple_webview.m opens it with dlopen at the first host, so an image
+# whose window shows no web content never loads it.
 webview_link=()
 if webview_variant_on; then
     cc -c -O2 -fobjc-arc -arch "$arch" -o "$obj/apple_webview.o" \
         "$fork_window/apple-webview/cinterop/include/apple_webview.m"
     webview_link=("-H:NativeLinkerOption=$obj/apple_webview.o"
-                  "-H:NativeLinkerOption=-framework" "-H:NativeLinkerOption=WebKit"
                   "-H:NativeLinkerOption=-framework" "-H:NativeLinkerOption=CoreGraphics")
 fi
 # Notifications through UNUserNotificationCenter. With ARC for the same reason as the window.
