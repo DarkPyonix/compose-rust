@@ -25,7 +25,13 @@ test-dependencies:
   - $kotlin.test
 
 settings:
-  compose: enabled
+  # JetBrains' Compose at the release the fork's Compose is built from. The interpreter sources
+  # in src/shared/ are the desktop renderer's, written against that Compose and the skiko it
+  # pins (0.156.1); the toolchain's default Compose is older and lacks the font and Slider API
+  # they call. JetBrains publishes 1.13.0-rc01 for iosArm64 and iosSimulatorArm64.
+  compose:
+    enabled: true
+    version: 1.13.0-rc01
   kotlin:
     optIns:
       - kotlinx.cinterop.ExperimentalForeignApi
