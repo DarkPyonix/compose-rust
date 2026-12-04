@@ -1270,6 +1270,71 @@ iOS 메모의 뒤로·실행 취소·공유·더 보기·완료, Gemini의 새 �
 
 **SVG 에셋 아이콘**(이슈 #303). `Icon::asset(AssetId)`(속성 `IconAsset`, 속성 태그 205): FR-16의 SVG 에셋을 아이콘 자리에 그리고, 아이콘의 색(역할 또는 `color`)으로 칠합니다. 채움과 선의 색을 그 색으로 바꾸고 알파는 유지합니다. 아이콘 크기 규칙은 `IconRole` 아이콘과 같습니다. 수용 기준: 검은 선의 SVG를 `ColorRole::Primary` 아이콘으로 그리면 선 픽셀이 Primary 색이고, 밝음과 어두움에서 각각 그 색입니다(fr16_icon_asset_takes_the_icon_tint).
 
+#### 16.8 WebP, GIF, AVIF 그림 (`Agreed`, `[leader, 2026-12-04, 이슈 #1167]`)
+
+웹에서 받는 그림의 대부분은 PNG와 JPEG가 아니라 WebP, GIF, AVIF다. 새 위젯은 없다. 16.2의 `RegisterAsset`과 `Image`, 16.4의 `asset`과 `register_owned`를 그대로 쓰고 `AssetKind`에 값을 더한다. **한 선언이 모든 대상에서 같은 그림을 그린다.** 어느 형식도 어느 대상에서 "읽을 수 없음"으로 끝나지 않는다.
+
+1. **새 종류.** `Webp=8`, `Gif=9`, `Avif=10`(7은 `Bytes`에 예약되어 있다). Renderer는 셋을 `Png`, `Jpeg`와 같은 래스터 그림으로 읽는다. `Image`와 이미지 브러시(`Brush`)에 쓸 수 있다. `Icon::asset`은 지금처럼 SVG만 받는다.
+2. **종류는 약속이다.** 바이트의 머리(`RIFF....WEBP`, `GIF87a`/`GIF89a`, `ftyp` 상자의 `avif`/`avis`)가 종류와 다르면 `TableError.UNREADABLE_ASSET`이고 그 id는 등록되지 않는다. 해독기가 바이트로 형식을 알아보더라도 받아들이지 않는다. 기존 `Png`, `Jpeg`는 지금 앱을 깨뜨리지 않도록 머리가 달라도 그리고 경고(`UNREADABLE_ASSET` 이유 문구)만 보낸다. 1.0 전에 엄격하게 바꿀지는 따로 정한다.
+3. **형식 알아보기 도우미.** `AssetKind::sniff(&[u8]) -> Option<AssetKind>`는 PNG, JPEG, WebP, GIF, AVIF, SVG 머리를 알아보고 나머지는 `None`이다. URL에서 받은 바이트의 `Content-Type`은 자주 틀리므로 앱이 머리로 종류를 고를 수 있게 한다. 순수 Rust이고 의존성이 없다. 런타임 바이트는 이미 있는 `register_owned(kind, Vec<u8>)`로 등록한다.
+4. **Renderer가 읽을 수 있는 형식을 Host가 미리 묻는 길은 두지 않는다.** 모든 대상이 세 형식을 다 읽으므로 물을 것이 없고, 손상된 파일은 등록 실패(`ProtocolError`)와 이유 문구로 온다.
+
+**해독 위치.**
+
+| 형식 | 데스크톱(macOS, Windows, Linux) | iOS | 웹 | Android(minSdk 26) |
+|---|---|---|---|---|
+| WebP, GIF 정지 | Skia(libwebp, wuffs) | Skia | Skia | `BitmapFactory` |
+| 움직이는 GIF, WebP | skiko `Codec` | skiko `Codec` | skiko `Codec` | API 28 이상 `ImageDecoder` + `AnimatedImageDrawable`, 26-27은 첫 프레임과 경고 |
+| AVIF, OS 해독기 | macOS 13 이상 ImageIO, Windows WIC(AV1 확장이 있을 때) | iOS 16 이상 ImageIO | 브라우저 `ImageDecoder` | API 31 이상 `ImageDecoder` |
+| AVIF, 동봉 해독기 | libavif + dav1d(Linux 전부, AV1 확장이 없는 Windows, macOS 12 이하) | libavif + dav1d(iOS 15 이하) | 필요 없다(아래) | libavif의 Android 배포물(API 26-30) |
+
+- **AVIF는 OS 해독기를 먼저 쓰고, 없거나 실패하면 동봉 해독기를 쓴다.** OS 해독기는 바이너리에 비용이 없고 하드웨어 해독을 쓸 수 있다. 동봉 해독기는 OS가 읽지 못하는 곳에서도 같은 그림을 보장한다.
+- **동봉 해독기는 렌더러 자신의 네이티브 링크에 산다. Compose와 skiko 포크는 바꾸지 않는다.** Skia에 libavif를 켜는 길(skia-pack을 포크에서 빌드)은 Android에 닿지 않고(Android는 skiko를 쓰지 않는다) Skia 전체의 빌드를 포크가 떠안게 한다. 대신 Kotlin/Native 렌더러(macOS, Linux, Windows, iOS)는 고정한 버전의 libavif와 dav1d를 정적 라이브러리로 빌드해 `libcompose_rust_renderer.a`(Windows는 `dxc-windows-native.lib`)에 함께 넣고, 렌더러의 C 조각 하나(`dxc_avif_decode`)를 이름으로 부른다. 창 코드가 아니므로 D19에 걸리지 않고, 경계 shim이 아니므로 FR-7에 걸리지 않는다. Android는 libavif 프로젝트가 내는 Android 배포물을 Maven 좌표로 받는다(PR-5와 같은 방식). 손으로 쓴 JNI는 없다.
+- **웹에는 동봉하지 않는다.** Kotlin/Wasm 렌더러가 도는 브라우저(WasmGC 필요: Chrome 119, Firefox 120, Safari 18.2 이상)는 Edge 119-120을 빼면 모두 AVIF를 읽고, 그 두 판은 이미 지원이 끝났다.
+- **비용(배포된 아티팩트에서 잰 값, 2026-12-04).** dav1d 1.5: Homebrew arm64 공유 라이브러리 830,176바이트, Debian trixie amd64 `libdav1d7` 1.5.1 패키지 545.5kB(압축). libavif: Debian trixie amd64 `libavif16` 1.2.1 패키지 130.0kB(압축). 렌더러 하나는 대략 1MB 늘어날 것으로 본다. 정적 링크와 8비트 전용 dav1d 구성에서 실제로 늘어나는 크기와 Android 배포물의 ABI별 크기는 **아직 재지 않았고**, 구현 PR에서 대상마다 재어 여기에 적는다.
+- **웹의 브라우저 해독은 비동기다.** 등록은 그 호출 안에서 끝나야 하므로(16.2) 등록은 바로 성공하고, 해독이 끝날 때까지 `Image`는 빈 자리로 그려진다. 해독에 실패하면 그때 `ProtocolError`를 낸다. 경계 호출에 JS가 끼는 것이 아니다. PR-6은 경계 호출에 대한 규칙이고 이것은 Renderer 안의 해독이다.
+
+#### 16.8.1 움직이는 그림 (`Agreed`)
+
+1. 프레임이 둘 이상인 GIF와 WebP는 기본으로 재생된다(브라우저와 같다). 반복 횟수는 파일이 정한 대로이고 없으면 한 번이다(GIF의 반복 확장이 없는 파일은 한 번 돈다). 프레임 길이는 파일의 값이고 10ms 미만은 100ms로 읽는다(브라우저들의 관례).
+2. 재생 상태는 Renderer가 갖는다(D5, 16.6과 같은 규칙). 프레임마다 경계를 넘는 것은 없다.
+3. 속성 `ImagePlayback`(태그 257, u32 enum `ImagePlayback`: `Auto=0`, `Paused=1`, `Once=2`, `Image`에만): `Auto`(기본, 재생), `Paused`(첫 프레임에 멈춤), `Once`(한 번 돌고 마지막 프레임에 멈춤). 모르는 값은 `ProtocolError`이고 `Auto`로 그린다.
+4. 시스템의 "동작 줄이기"(macOS/iOS Reduce Motion, Windows 애니메이션 끄기, Linux 설정, Android 애니메이션 배율 0, 웹 `prefers-reduced-motion`)가 켜져 있으면 `Auto`와 `Once`도 첫 프레임에 멈춘다. FR-41의 동작 줄이기 규칙과 같다.
+5. 끝났다는 것만 이벤트로 온다. 기존 `on_motion_finished`(속성 193 `OnMotionFinished`, 이벤트 페이로드 34 `MotionFinished`, 그림의 크기를 dp로 싣는다)를 그대로 쓰고, 새 이벤트 태그는 없다. 반복이 끝나 마지막 프레임에 멈출 때 한 번 온다. 무한 반복과 멈춘 그림은 보내지 않는다.
+6. 화면 밖(보이는 영역이 빈 노드)에서는 프레임을 넘기지 않는다. 다시 보이면 멈춘 자리에서 이어서 돈다.
+7. 프레임 해독은 UI 스레드에서 하지 않는다. 다음 프레임을 미리 해독하는 일은 Renderer의 작업 스레드가 하고, UI 스레드는 준비된 그림만 그린다(NFR-9). 메모리는 그림마다 프레임 두 장(지금 것과 다음 것)이고 전체 프레임을 쌓지 않는다.
+8. Android 26-27에서는 `ImageDecoder`가 없으므로 첫 프레임만 그리고 경고(`UNREADABLE_ASSET` 이유 문구)를 보낸다. 폐기 예정인 `android.graphics.Movie`는 쓰지 않는다.
+
+**와이어.** `AssetKind 8 Webp, 9 Gif, 10 Avif`, 속성 257 `ImagePlayback`, enum `ImagePlayback`. 새 이벤트, 새 명령, 새 경계 진입점은 없다. 스키마 해시는 바뀐다.
+
+```rust
+static BANNER: &[u8] = include_bytes!("../assets/banner.webp");
+static SPINNER: &[u8] = include_bytes!("../assets/loading.gif");
+rsx! {
+    Image { asset_id: asset(AssetKind::Webp, BANNER) }
+    Image { asset_id: asset(AssetKind::Gif, SPINNER), playback: ImagePlayback::Once,
+            on_motion_finished: move |_| done.set(true) }
+}
+```
+
+수용 기준:
+1. 손실 없는 WebP 한 장을 `AssetKind::Webp`로 등록해 `Image`로 그리면 기준 PNG와 픽셀이 같다. 데스크톱, iOS, 웹, Android에서 같다(fr16_8_webp_draws_like_the_png).
+2. GIF 정지 그림이 같은 방식으로 그려진다(fr16_8_gif_draws_like_the_png).
+3. 종류와 머리가 다른 바이트(`Webp`로 보낸 PNG)는 `UNREADABLE_ASSET`이고 id가 등록되지 않는다(fr16_8_kind_and_header_must_agree).
+4. 프레임 셋, 각 100ms인 GIF가 `Auto`에서 시각 0, 100, 200ms에 각 프레임을 그리고(시험 시계 주입), `Once`는 마지막 프레임에 멈추며 끝남 이벤트가 한 번 온다(fr16_8_1_animated_gif_plays_by_frame_duration, fr16_8_1_once_stops_and_reports_finished).
+5. `Paused`와 동작 줄이기는 첫 프레임에 멈춘다(fr16_8_1_paused_and_reduced_motion_hold_the_first_frame).
+6. 움직이는 GIF가 있는 화면의 스틸 프레임에서 Host의 할당은 0이고 배치가 비어 있다(fr16_8_1_animation_crosses_no_boundary).
+7. 화면 밖의 움직이는 그림은 프레임을 넘기지 않는다(fr16_8_1_offscreen_animation_does_not_advance).
+8. 움직이는 WebP가 GIF와 같은 결과다(fr16_8_1_animated_webp_plays).
+9. AVIF가 모든 대상에서 기준 PNG와 허용 오차 안에서 같다. OS 해독기가 있는 대상은 그것으로, 없는 대상(Linux, 해독기를 뺀 시험 구성)은 동봉 해독기로 그린다(fr16_8_avif_draws_on_every_target, fr16_8_avif_falls_back_to_the_bundled_decoder).
+10. `AssetKind::sniff`가 PNG, JPEG, WebP, GIF, AVIF, SVG 머리를 알아보고 나머지는 `None`이다(fr16_8_sniff_recognises_headers).
+11. `ImagePlayback`이 태그 257로 인코딩·디코딩되고, 보내지 않은 `Image`는 이전과 같은 배치를 쓴다(fr16_8_1_image_playback_round_trips).
+
+손으로 확인하는 것:
+- 움직이는 그림이 실제 창에서 매끄러운지(프레임 시간 측정은 자동, 체감은 손).
+- Windows에서 AV1 확장이 있을 때(WIC)와 없을 때(동봉 해독기). CI 이미지에는 확장을 깔 수 없다.
+- 큰 GIF(500프레임, 1080p)의 메모리와 프레임 시간을 재서 여기에 숫자를 적는다(NFR-3, NFR-9).
+
 ### FR-17 커스텀 드로잉 (`Agreed`)
 
 FR-15의 위젯 25개는 사각형, 모서리, 테두리, 그림자까지입니다. 기존 위젯을 아무리 조합해도 **새 픽셀은 나오지 않습니다.** 차트, 스파크라인, 서명 패드, 커스텀 로딩 표시, 아바타 링이 전부 여기 걸립니다.
