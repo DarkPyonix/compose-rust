@@ -32,6 +32,7 @@ fail() { echo "FAIL: $1" >&2; echo "$out" >&2; exit 1; }
 out="$(run)"
 grep -q "would publish compose-rust-macros $version" <<<"$out" || fail "nothing published: macros should be published"
 grep -q "would publish compose-rust $version" <<<"$out" || fail "nothing published: compose-rust should be published"
+grep -q "would publish compose-rust-ios $version" <<<"$out" || fail "nothing published: compose-rust-ios should be published"
 
 publish compose-rust-macros
 out="$(run)"
@@ -41,6 +42,11 @@ grep -q "would publish compose-rust $version" <<<"$out" || fail "compose-rust mu
 publish compose-rust
 out="$(run)"
 grep -q "compose-rust $version is already on crates.io, skipping" <<<"$out" || fail "a published compose-rust version must be skipped"
-! grep -q "would publish" <<<"$out" || fail "nothing should be published when both versions exist"
+grep -q "would publish compose-rust-ios $version" <<<"$out" || fail "compose-rust-ios must still be published after the library was"
+
+publish compose-rust-ios
+out="$(run)"
+grep -q "compose-rust-ios $version is already on crates.io, skipping" <<<"$out" || fail "a published compose-rust-ios version must be skipped"
+! grep -q "would publish" <<<"$out" || fail "nothing should be published when every version exists"
 
 echo "ok    the crates.io publish skips versions that are already published"

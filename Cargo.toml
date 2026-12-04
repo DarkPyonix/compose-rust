@@ -2,6 +2,8 @@
 members = [
     "compose-rust",
     "compose-rust/macros",
+    # The iOS bundler and simulator runner, compose-rust-ios.
+    "compose-rust/ios-tool",
     "compose-rust-preview",
     # The sample applications, written on the compose-rust authoring API, and the library
     # their recording tests draw their screens through.

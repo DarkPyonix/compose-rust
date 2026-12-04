@@ -1,6 +1,6 @@
 # packaging-templates
 
-The format templates every desktop packager here fills, and the placeholder map they are
+The format templates every packager here fills, and the placeholder map they are
 filled by. They are not this repository's: they are a copy of
 `extended/packaging/` in the Compose fork (`thisisthepy/compose-multiplatform-core-extended`)
 at the commit `PIN` names, with the git blob id of each file.
@@ -12,6 +12,8 @@ at the commit `PIN` names, with the git blob id of each file.
 | `templates/app.metainfo.xml.in` | packager-linux |
 | `templates/flatpak-manifest.json.in` | packager-linux (Flathub manifest) |
 | `templates/AppxManifest.xml.in` | packager-windows (`.msix`) |
+| `templates/app.wxs.in` | nothing here yet: the fork's MSI template, pinned because every template of the fork's directory is |
+| `templates/ios-Info.plist.in` | compose-rust-ios (the iOS `.app` and `.ipa`); `compose-rust/ios-tool/templates/ios-Info.plist.in` is a byte-for-byte copy, because the published tool cannot read this directory |
 | `templates/application.manifest.in` | the manifest every Windows executable built on the crate carries; `compose-rust/build/application.manifest` is a byte-for-byte copy, because the published crate cannot read this directory |
 | `metadata-map.md` | what each `{{placeholder}}` is and its default |
 

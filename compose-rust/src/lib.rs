@@ -149,7 +149,8 @@ pub use zoom::{Zoom, ZoomHandle, zoom};
 /// Kotlin/Native archive and the two are linked into a single executable, so there is no
 /// Activity to load anything and no page to fetch anything. What there is instead is a
 /// `main`, and a `main` in an application bundle has to be C, so this exports the launch
-/// under a name that C can call.
+/// under a name that C can call. `compose-rust-ios build` generates that C `main` when it
+/// links the bundle, so the application carries no C file of its own.
 ///
 /// ```ignore
 /// compose_rust::ios_main!(launch);
