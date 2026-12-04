@@ -5747,6 +5747,53 @@ DOM에서 `tabindex`와 `onkeydown`을 가진 요소는 자기가 포커스를 �
 4. 부모 레이아웃 관점에서는 `UnboundedWidth` 노드의 레이아웃 크기가 부모의 제약 폭으로 유지됩니다 (`fr87_unbounded_width_layout_clamped_to_parent`).
 5. 슬롯보다 넓은 내용물은 슬롯에 맞춰 잘려 그려집니다. 슬롯의 오른쪽 가장자리 바로 바깥 픽셀은 내용물의 색이 아니라 뒤의 바탕색입니다 (`fr87_unbounded_width_content_is_clipped_to_the_slot`).
 
+### FR-94 앱 크레이트의 iOS 번들: 패키징 도구 `compose-rust-ios` (`Agreed`, [leader, 2026-12-04, 이슈 #1172])
+
+요청한 쪽: Ember iOS 클라이언트(darkpyonix-ember#1333, FR-L36.1). 지금 iOS 번들을 만드는 길은 이 저장소의 `renderer/desktop/scripts/build-sample-ios.sh`뿐이고, 그 스크립트에는 `samples/<name>`과 샘플의 번들 식별자가 박혀 있다. `compose-rust/build.rs`는 iOS에서 렌더러를 링크하지 않으므로(`RendererLinkage::Provided`) 렌더러를 앱에 넣는 일이 사용자 몫으로 남아 있고, FR-22.4의 표도 iOS를 "사용자 경로 없음"으로 적는다. 이 FR은 크레이트를 쓰는 아무 앱이 저장소 파일 없이 iOS `.app`과 `.ipa`를 만드는 길이다. FR-22.6(이 저장소 샘플의 데스크톱 릴리스)의 하위가 아니다.
+
+#### 94.1 결정
+
+1. **도구의 형태는 실행 파일이다(Q1 (a)).** `compose-rust/ios-tool/`의 작은 크레이트 `compose-rust-ios`가 같은 이름의 실행 파일을 내고, `compose-rust`와 같은 버전으로 crates.io에 나간다(`cargo install compose-rust-ios`). 저장소 스크립트가 아닌 이유는 FR-22.4가 적은 대로 저장소에만 있는 스크립트는 크레이트만 쓰는 사람에게 없기 때문이다. 별도 크레이트인 이유는 설정 읽기와 JSON에 드는 의존성을 라이브러리 `compose-rust`의 의존성 그래프에 넣지 않기 위해서다. `dx`가 링크 단계를 부를 수 있게 되면 같은 코드를 그 안으로 옮긴다.
+2. **`main`은 도구가 링크 때 만든다(Q2 (b)).** 앱은 `main.c`를 들고 다니지 않는다. 도구가 `compose_rust_ios_main`(`compose_rust::ios_main!`이 내는 기호)을 부르는 작은 C `main`을 생성해 같이 컴파일한다. 크레이트의 staticlib 안에 `main`을 두지 않는 이유는 다른 진입점을 쓰려는 앱에서 기호가 충돌하기 때문이다.
+3. **저장소 밖 크레이트의 시험은 `scripts/tests/ios-bundle-fixture`로 한다(Q3).** 경로 의존 없이 릴리스된 `compose-rust` 버전만 고정한 작은 크레이트다. Ember를 CI에 끌어오면 다른 저장소의 비밀과 일정에 묶인다.
+4. **App Store 업로드는 도구가 하지 않는다(Q4, 리더 결정).** 도구는 서명한 `.app`과 `.ipa`까지 만든다. 업로드는 계정 자격 증명을 다뤄야 하므로 앱의 CI가 자기 비밀로 `xcrun altool`이나 `notarytool`을 부른다. Ember는 자기 CI에서 이렇게 올린다. 이것은 남은 일이 아니라 경계다.
+5. **iOS Info.plist 템플릿은 포크에 둔다(Q5).** FR-22.6.11과 같은 규칙이다. 템플릿은 core-extended의 `extended/packaging/templates/ios-Info.plist.in`이고, `scripts/packaging-templates/`의 고정 복사본으로 이 저장소에 온다. 도구 크레이트는 그 파일을 바이트 그대로 하나 더 들고 있다(출판된 크레이트는 저장소 디렉터리를 읽을 수 없다).
+6. **최소 iOS 기본값은 15.0이다(Q6).** `[ios] minimum_os`로 올릴 수 있고, 렌더러가 15.0으로 링크되어 있으므로 그보다 낮은 값은 거부한다.
+
+#### 94.2 동작
+
+1. **입력.** 앱 크레이트의 `Cargo.toml`(`--manifest-path`, 기본은 현재 디렉터리), 대상(`--target sim`이 `aarch64-apple-ios-sim`, `--target device`가 `aarch64-apple-ios`, 기본 `sim`), 프로파일(`--release`). 하위 명령 `build`가 기본이다.
+2. **설정.** 앱 설정은 그 크레이트의 `Dioxus.toml`에서 읽는다. `[application] name`, `[bundle] identifier`, `version`(없으면 크레이트 버전), `icon`, 그리고 새 표 `[ios]`의 `minimum_os`(기본 15.0), `device_family`(기본 `[1, 2]`), `display_name`(기본 `name`), `build_number`(기본 `1`), `launch_screen`(컴파일한 `.storyboardc`의 경로), `icon`(`[bundle] icon`보다 먼저), `signing_identity`, `provisioning_profile`, `entitlements`. 샘플과 데스크톱 패키저가 읽는 파일과 같으므로 앱이 같은 사실을 두 곳에 적지 않는다.
+3. **검사 먼저.** 잘못된 식별자, 버전, 빌드 번호, 최소 OS, 기기 종류, 1024px가 아닌 아이콘, 장치 빌드의 빠진 서명 사실은 어떤 파일도 쓰기 전에 거부하고, 설정해야 할 키 이름을 적는다(22.6.3과 같은 규칙).
+4. **앱 크레이트 빌드.** `cargo build --target <대상> --lib`로 staticlib을 만든다. 크레이트 유형에 `staticlib`이 없으면 빌드 전에 `[lib] crate-type`에 넣을 줄을 알려 주고 멈춘다.
+5. **렌더러.** 앱이 고정한 `compose-rust` 버전의 iOS XCFramework를 받는다. 레지스트리 버전이면 그 버전의 릴리스 자산 `compose-rust-renderer-v<버전>-ios.tar.gz`를 먼저 보고, git이나 경로 의존이면 `renderer-dev` 릴리스의 `compose-rust-renderer-schema-<해시>-ios.tar.gz`를 먼저 본다. 어느 쪽이든 `.sha256`과 대조한 뒤 풀고, 자산 안의 `schema-hash.txt`가 크레이트의 `schema-hash.txt`와 같아야 쓴다. 풀어 둔 곳은 `target/compose-rust-ios/renderer/<자산 이름>/`이다. sha256이 맞지 않으면 바로 멈추고, 스키마 해시가 다르면 다른 쪽 자산을 보고 그것도 아니면 멈춘다. 멈출 때는 받은 값과 기대한 값을 둘 다 적는다. `--renderer <경로>`는 XCFramework나 `libcompose_rust_renderer.a`와 `schema-hash.txt`가 있는 디렉터리를 받아 내려받기를 건너뛴다(이 저장소의 CI가 쓴다). 그때도 스키마 해시는 대조한다.
+6. **링크.** XCFramework에서 대상에 맞는 조각을 고르고, 생성한 `main`과 앱의 staticlib과 함께 `xcrun clang -target arm64-apple-ios<min>[-simulator]`로 링크한다. `-Wl,-export_dynamic`이 들어간다. 렌더러가 `compose_rust_host_*`를 `dlsym`으로 찾기 때문이다. 프레임워크 목록과 `-lc++ -lsqlite3 -lz`는 지금 샘플 스크립트의 것이다.
+7. **Info.plist.** 포크의 템플릿을 채운 뒤 더하기만 한다(FR-22.6.11의 규칙). 반드시 들어가는 키: `CFBundleExecutable`, `CFBundleIdentifier`, `CFBundleName`, `CFBundleDisplayName`, `CFBundleShortVersionString`, `CFBundleVersion`, `CFBundlePackageType APPL`, `LSRequiresIPhoneOS`, `MinimumOSVersion`, `UIDeviceFamily`(기본 `[1, 2]`), `UILaunchScreen`, `CADisableMinimumFrameDurationOnPhone true`(없으면 Compose가 시작하지 않는다). 아이콘이 있으면 `CFBundleIcons`와 `CFBundleIcons~ipad`, 장치 빌드면 `UIRequiredDeviceCapabilities arm64`, `launch_screen`이 있으면 `UILaunchStoryboardName`을 더한다. 아이콘은 1024px PNG 하나에서 `actool`로 `Assets.car`를 만든다. 같은 입력은 같은 바이트의 Info.plist를 만든다.
+8. **서명.**
+   - 시뮬레이터: ad hoc(`codesign --force --sign -`). 실패하면 멈춘다.
+   - 장치: `signing_identity`와 `provisioning_profile`이 있어야 한다. 프로파일을 `embedded.mobileprovision`으로 넣고, 엔타이틀먼트는 앱의 `entitlements` 파일에 프로파일의 것을 합쳐(앱이 적은 키가 이긴다) `codesign --sign <identity> --entitlements`로 서명한다.
+   - 훅: `--sign-command <명령>`이 있으면 위 단계를 건너뛰고 `.app` 경로를 마지막 인자로 그 명령을 한 번 부른다(fastlane match, CI 키체인 등). 이때 장치 빌드도 서명 사실을 요구하지 않는다. 자격 증명은 도구가 다루지 않는다.
+   - `--ipa`면 서명한 `.app`을 `Payload/`에 넣어 `.ipa`로 묶는다. 업로드는 하지 않는다(94.1.4).
+9. **출력.** `target/<대상>/<프로파일>/bundle/ios/<name>.app`(와 `--ipa`면 `<name>.ipa`), 그리고 각 산출물의 `.sha256`. `.app`의 `.sha256`은 번들 안 모든 파일의 sha256을 경로 순으로 적은 목록이다. 실패는 종료 코드 1과 `error:`, 고칠 방법이 있으면 `fix:` 줄이다.
+10. **샘플.** `build-sample-ios.sh`는 이 도구를 부르는 몇 줄이 되고, 샘플의 `ios/main.c`는 없어진다. FR-22.4 표의 "iOS: 사용자 경로 없음" 행은 이 FR이 `Done`이 될 때 고친다.
+
+와이어는 바뀌지 않는다. 스키마도 경계 함수도 그대로다. 렌더러 쪽 변경은 iOS 자산에 `schema-hash.txt`를 넣는 것(`build-ios.sh`가 쓰고 `.github/scripts/package-ios-renderer.sh`가 묶는다) 하나다.
+
+#### 94.3 수용 기준
+
+1. 설정 읽기와 Info.plist 채우기가 단위 시험으로 확인된다. 필수 키가 모두 있고 `UIDeviceFamily`가 `[1, 2]`이며 같은 입력은 같은 바이트다(`fr94_info_plist_has_every_required_key`, `fr94_info_plist_is_deterministic`). 도구가 든 템플릿은 고정 복사본과 같은 바이트다(`fr94_the_tool_template_is_the_pinned_copy`).
+2. 잘못된 식별자나 빠진 서명 사실은 어떤 파일도 쓰기 전에 키 이름과 함께 거부된다(`fr94_bad_settings_are_refused_before_any_file_is_written`, `fr94_device_build_without_identity_names_the_key`).
+3. 렌더러 자산의 sha256이나 스키마 해시가 맞지 않으면 두 값을 적고 멈춘다(`fr94_renderer_checksum_mismatch_stops`, `fr94_renderer_schema_mismatch_stops`).
+4. CI(macOS 러너): `samples/academic`을 `--target sim`으로 묶은 `.app`이 FR-95의 `compose-rust-ios run`으로 시뮬레이터에서 첫 프레임까지 뜬다(`fr94_sample_bundle_runs_on_the_simulator`). `test-samples.yml`의 "Build the sample (iOS, simulator)" 잡이 이 도구를 부르는 `build-sample-ios.sh`를 쓴다.
+5. CI: `--target device`로 링크까지 되고, 서명 사실이 없으면 2번대로 멈추며, `--sign-command`에 기록용 명령을 주면 그 명령이 `.app` 경로로 한 번 불린다(`fr94_sign_command_hook_receives_the_app`).
+6. CI: `codesign --verify --deep --strict`가 시뮬레이터 번들에서 통과하고, `nm -gU`로 본 실행 파일의 동적 기호표에 `compose_rust_host_*`가 있다(`fr94_host_symbols_are_exported`).
+7. 저장소 밖 크레이트 `scripts/tests/ios-bundle-fixture`가 저장소 파일 없이 크레이트 버전 고정만으로 같은 결과를 낸다(`fr94_out_of_tree_crate_bundles_with_the_released_renderer`). 릴리스 자산이 `schema-hash.txt`를 가진 첫 버전부터, 그 버전의 태그에서 돈다.
+
+#### 94.4 손으로 확인하는 것
+
+- 실제 기기 설치와 실행, TestFlight 업로드는 Apple 개발자 계정과 인증서가 있어야 하므로 손으로 확인하고 날짜, 기기, iOS 버전을 이 항목에 적는다. CI에는 그 비밀이 없다. 업로드는 앱의 CI가 한다(94.1.4).
+- 아이콘과 실행 화면이 기기 홈 화면과 앱 전환기에서 맞게 보이는지.
+
 ## 4. 경계 프로토콜
 
 ### FR-86 오늘 날짜와 지역 시각 (`Agreed`, 이슈 #630)
