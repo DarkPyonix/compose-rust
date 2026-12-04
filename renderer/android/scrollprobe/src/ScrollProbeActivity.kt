@@ -15,6 +15,13 @@ import androidx.compose.foundation.OverscrollEffect
 import androidx.compose.foundation.OverscrollFactory
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MonotonicFrameClock
+import androidx.compose.runtime.Recomposer
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.platform.AndroidUiDispatcher
+import androidx.compose.ui.platform.ComposeView
+import kotlinx.coroutines.CoroutineScope
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource as ComposeSource
@@ -59,19 +66,25 @@ private fun took(x: Float, y: Float): Long =
     (y.toRawBits().toLong() shl 32) or (x.toRawBits().toLong() and 0xffff_ffffL)
 
 /**
- * A Host held in memory: the first batch on start, every event recorded in order with the
- * uptime it arrived at, and an answer scripted per event.
+ * A Host held in memory: the first batch on start, every event recorded in order with when it
+ * arrived (System.nanoTime, the clock Choreographer's frame times are on) and the frame it
+ * arrived in when a [FrameRecorder] is given, and an answer scripted per event.
  */
-internal class RecordingHost(private val initial: List<Mutation>) : HostConnection {
+internal class RecordingHost(
+    private val initial: List<Mutation>,
+    private val frames: FrameRecorder? = null,
+) : HostConnection {
     val events = mutableListOf<HostEvent>()
     val times = mutableListOf<Long>()
+    val inFrame = mutableListOf<Long>()
     var answer: (HostEvent) -> Long = { 0L }
 
     override fun init(onMutation: (Mutation) -> Unit) = initial.forEach(onMutation)
 
     override fun dispatchEvent(event: HostEvent, onMutation: (Mutation) -> Unit): Long {
         events += event
-        times += SystemClock.uptimeMillis()
+        times += System.nanoTime()
+        inFrame += frames?.current ?: -1L
         return answer(event)
     }
 
@@ -81,6 +94,27 @@ internal class RecordingHost(private val initial: List<Mutation>) : HostConnecti
 
     fun nested(phase: NestedScrollPhase) =
         events.filterIsInstance<HostEvent.NestedScroll>().filter { it.phase == phase }
+}
+
+/**
+ * Compose's frame clock with a note of each frame: its frame time, in the order frames came.
+ * [current] is the frame whose work is running, set before any of that frame's callbacks, so
+ * whatever a frame's work sends carries that frame, and what comes between frames (a timer)
+ * carries the last one.
+ */
+internal class FrameRecorder(private val inner: MonotonicFrameClock) : MonotonicFrameClock {
+    val frames = mutableListOf<Long>()
+    var current = -1L
+        private set
+
+    override suspend fun <R> withFrameNanos(onFrame: (frameTimeNanos: Long) -> R): R =
+        inner.withFrameNanos { time ->
+            if (time != current) {
+                current = time
+                frames += time
+            }
+            onFrame(time)
+        }
 }
 
 /** The platform's own overscroll effect, with a note of everything that reached it. */
@@ -153,8 +187,8 @@ private fun wheelColumn(inside: Float = 800f): List<Mutation> = listOf(
  * "scroll probe: ok" or "scroll probe: N failed".
  *
  * Time is the device's: where a case waits, it waits real milliseconds and frames, not a test
- * clock's. A check of an exact time allows half a frame either way for the scheduling of a
- * real main thread.
+ * clock's. A check of when something happens counts frames of Compose's own clock, so it
+ * holds however slow the device is.
  */
 class ScrollProbeActivity : ComponentActivity() {
     private val scope = MainScope()
@@ -201,6 +235,7 @@ class ScrollProbeActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        clocks.forEach { it() }
         scope.cancel()
         super.onDestroy()
     }
@@ -422,12 +457,21 @@ class ScrollProbeActivity : ComponentActivity() {
         // Ten dp to scroll and one wheel step much longer. Compose's run splits the frame that
         // reaches the end: the part that fits scrolls the column and the rest is PostScroll, in
         // that one frame, and its animation ends there. The follower must end its animation on
-        // the same frame, so the stop wait starts there and Settled comes at that frame's time
-        // plus 50 ms less the animation's length, not one frame later.
-        val host = RecordingHost(wheelColumn(inside = 210f))
+        // the same frame, so the stop wait starts there and Settled comes in the frame that wait
+        // ends in, not one frame later.
+        //
+        // Counted in frames, not milliseconds, so a slow emulator cannot fail it: every event is
+        // marked with the frame of Compose's own clock it was sent in, the content keeps a frame
+        // coming every vsync, and the frame Settled must be in is read from the frame times
+        // that were recorded. The wait is a timer on the main thread, which runs between
+        // frames in the order of its due time, so Settled belongs to the last frame that
+        // started at or before the crossing plus the wait.
+        val clock = FrameRecorder(AndroidUiDispatcher.CurrentThread[MonotonicFrameClock]!!)
+        val host = RecordingHost(wheelColumn(inside = 210f), clock)
         lateinit var density: Density
-        show {
+        showOnClock(clock) {
             density = LocalDensity.current
+            LaunchedEffect(Unit) { while (true) withFrameNanos { } }
             ComposeRustContent(rememberComposeRustHost(host))
         }
         val configuration = ViewConfiguration.get(this)
@@ -443,22 +487,44 @@ class ScrollProbeActivity : ComponentActivity() {
         val settled = events.indices.filter { (events[it] as? HostEvent.NestedScroll)?.phase == NestedScrollPhase.Settled }
         check(settled.size == 1, "one Settled: $events")
         if (crossing == null || settled.size != 1) return
+        check(host.inFrame[crossing] >= 0, "the crossing was sent inside a frame")
         // The animation the step started, as the fork's rule times it.
         val step = configuration.scaledVerticalScrollFactor
         val threshold = with(density) { 6.dp.toPx() }
         val speed = with(density) { 1.dp.toPx() }
         val animation = ((step - threshold) / speed).roundToInt().coerceAtMost(100)
         val wait = maxOf(0L, 50L - animation)
-        val waited = host.times[settled.single()] - host.times[crossing]
-        // Half a frame either way: one frame later would be the bug this case is for.
+        val due = host.times[crossing] + wait * 1_000_000L
+        val frames = clock.frames
+        val crossingFrame = frames.indexOf(host.inFrame[crossing])
+        val expected = frames.indexOfLast { it <= due }
+        val actual = frames.indexOf(host.inFrame[settled.single()])
         check(
-            abs(waited - wait) < HALF_FRAME_MS,
-            "the run stopped $waited ms after the frame that crossed the edge, $wait expected (the animation took $animation ms)",
+            actual == expected,
+            "Settled came ${actual - crossingFrame} frames after the crossing frame, " +
+                "the stop rule's $wait ms from it ends ${expected - crossingFrame} frames after " +
+                "(the animation took $animation ms; frame times ${frames.drop(crossingFrame).take(8)})",
         )
     }
 
+    /** [show], with the content's composition, effects and nodes on `clock`. */
+    private suspend fun showOnClock(clock: MonotonicFrameClock, content: @Composable () -> Unit) {
+        val context = AndroidUiDispatcher.CurrentThread + clock
+        val recomposer = Recomposer(context)
+        val recomposing = CoroutineScope(context).launch { recomposer.runRecomposeAndApplyChanges() }
+        val view = ComposeView(this)
+        view.setParentCompositionContext(recomposer)
+        view.setContent(content)
+        setContentView(view)
+        idle()
+        check(bounds(SCROLL) != null, "the Host's tree is laid out")
+        clocks += { recomposer.cancel(); recomposing.cancel() }
+    }
+
+    /** What stops each composition [showOnClock] started, run when the probe ends. */
+    private val clocks = mutableListOf<() -> Unit>()
+
     private companion object {
         const val TAG = "DxcScrollProbe"
-        const val HALF_FRAME_MS = 8L
     }
 }
