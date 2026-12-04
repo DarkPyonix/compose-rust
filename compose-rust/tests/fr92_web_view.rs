@@ -8,19 +8,24 @@ mod support;
 
 use compose_rust::codegen;
 use compose_rust::protocol::{
-    self, HostEvent, MAX_RECORD_LEN, Mutation, ProtocolError, WebResourceBody, decode_batch,
-    decode_event, decode_string_list, encode_event, encode_string_list,
+    self, HostEvent, MAX_RECORD_LEN, Mutation, ProtocolError, WebResourceBody, WebTextBody,
+    decode_batch, decode_event, decode_string_list, encode_event, encode_string_list,
 };
 use compose_rust::schema::{
-    AssetKind, EVENT_SCHEMA, EventPayload, NativeParentKind, PropertyKind, WEB_INLINE_BODY_LIMIT,
-    WebFocusDirection, WebTextEvent, WebViewOp, WidgetKind,
+    AssetKind, EVENT_SCHEMA, EventPayload, NativeParentKind, PropertyKind, WebFocusDirection,
+    WebTextEvent, WebViewOp, WidgetKind,
 };
 
 const MUTATIONS: &[u8] = include_bytes!("vectors/mutations.bin");
 const EVENTS: &[u8] = include_bytes!("vectors/events.bin");
-/// The web view's eleven events and the `Dom` parent report are the last 524 bytes of
+/// The web view's eleven events and the `Dom` parent report are the last 564 bytes of
 /// the event vector.
-const WEB_EVENTS_LEN: usize = 524;
+const WEB_EVENTS_LEN: usize = 564;
+
+/// Where the records of a one record batch end, which is where its only record ends.
+fn records_end(batch: &[u8]) -> usize {
+    u32::from_le_bytes(batch[4..8].try_into().unwrap()) as usize
+}
 
 fn web_records(batch: &[u8]) -> Vec<Mutation<'_>> {
     decode_batch(batch)
@@ -131,26 +136,64 @@ fn fr92_web_record_layout_is_fixed() {
         body: WebResourceBody::Asset(5),
     }])
     .unwrap();
-    let record = answer
-        .windows(2)
-        .position(|head| head == [47, 0])
-        .expect("the answer record is there");
+    assert_eq!(
+        web_records(&answer),
+        [Mutation::WebAnswerResource {
+            node_id: 7,
+            request_id: 9,
+            status: 200,
+            mime: "text/html",
+            headers: "",
+            body: WebResourceBody::Asset(5),
+        }]
+    );
+    // 28 bytes of head, nine of MIME type and four of asset id, padded to 44.
+    let record = records_end(&answer) - 44;
+    assert_eq!(&answer[record..record + 2], &47u16.to_le_bytes());
     // u16 status at 12, u16 flags at 14 with bit 0 saying the body is an asset id.
     assert_eq!(&answer[record + 12..record + 14], &200u16.to_le_bytes());
     assert_eq!(&answer[record + 14..record + 16], &1u16.to_le_bytes());
+
+    // `WebPostMessage`: u16 flags at 8, a zero half at 10, the length at 12, then an asset
+    // id where the text would be.
+    let post = encode(&[Mutation::WebPostMessage {
+        node_id: 7,
+        json: WebTextBody::Asset(6),
+    }])
+    .unwrap();
+    let record = records_end(&post) - 20;
+    assert_eq!(&post[record..record + 2], &45u16.to_le_bytes());
+    assert_eq!(&post[record + 8..record + 10], &1u16.to_le_bytes());
+    assert_eq!(&post[record + 10..record + 12], &0u16.to_le_bytes());
+    assert_eq!(&post[record + 12..record + 16], &4u32.to_le_bytes());
+    assert_eq!(&post[record + 16..record + 20], &6u32.to_le_bytes());
+
+    // `WebEvaluateJavascript`: the same after the request number.
+    let script = encode(&[Mutation::WebEvaluateJavascript {
+        node_id: 7,
+        request_id: 3,
+        script: WebTextBody::Inline("1"),
+    }])
+    .unwrap();
+    let record = records_end(&script) - 24;
+    assert_eq!(&script[record..record + 2], &46u16.to_le_bytes());
+    assert_eq!(&script[record + 8..record + 12], &3u32.to_le_bytes());
+    assert_eq!(&script[record + 12..record + 14], &0u16.to_le_bytes());
+    assert_eq!(&script[record + 16..record + 20], &1u32.to_le_bytes());
+    assert_eq!(script[record + 20], b'1');
 }
 
 #[test]
 fn fr92_string_lists_round_trip_and_refuse_what_they_cannot_read() {
     let mut bytes = Vec::new();
-    encode_string_list(["app", "한글", ""], &mut bytes);
+    encode_string_list(&["app", "한글", ""], &mut bytes);
     assert_eq!(bytes.len() % 4, 0);
     assert_eq!(decode_string_list(&bytes).unwrap(), ["app", "한글", ""]);
     let mut short = bytes.clone();
     short.truncate(short.len() - 4);
     assert!(decode_string_list(&short).is_err());
     let mut bad = Vec::new();
-    encode_string_list(["ab"], &mut bad);
+    encode_string_list(&["ab"], &mut bad);
     bad[4] = 0xff;
     bad[5] = 0xfe;
     assert!(decode_string_list(&bad).is_err());
@@ -177,33 +220,108 @@ fn fr92_web_records_refuse_what_they_cannot_read() {
 
     let post = encode(&[Mutation::WebPostMessage {
         node_id: 7,
-        json: "{}",
+        json: WebTextBody::Inline("{}"),
     }])
     .unwrap();
-    let at = post.windows(2).position(|head| head == [45, 0]).unwrap();
+    // 16 bytes of head and two of text, padded to 20.
+    let at = records_end(&post) - 20;
     let mut bad_utf8 = post.clone();
-    bad_utf8[at + 12] = 0xff;
+    bad_utf8[at + 16] = 0xff;
     assert!(decode_batch(&bad_utf8).is_err(), "bad UTF-8 was accepted");
+    let mut unknown_flag = post.clone();
+    unknown_flag[at + 8] = 2;
+    assert!(
+        decode_batch(&unknown_flag).is_err(),
+        "an unknown flag was accepted"
+    );
+    let mut reserved = post.clone();
+    reserved[at + 10] = 1;
+    assert!(
+        decode_batch(&reserved).is_err(),
+        "a reserved half that is not zero was accepted"
+    );
 
-    // A text longer than one record is refused when it is written, not cut.
+    // An inline text longer than one record is refused when it is written, not cut. The
+    // Host sends such a text as an asset instead.
     let long = "x".repeat(MAX_RECORD_LEN);
     assert!(protocol::web_text_command_len(&long, false).is_err());
     assert!(
         encode(&[Mutation::WebPostMessage {
             node_id: 7,
-            json: &long,
+            json: WebTextBody::Inline(&long),
         }])
         .is_err()
     );
 }
 
 #[test]
-fn fr92_inline_body_is_capped_and_large_bodies_need_the_asset_path() {
-    assert_eq!(WEB_INLINE_BODY_LIMIT, 1 << 20);
+fn fr92_inline_content_goes_up_to_the_record_limit() {
+    // A record holds 65,532 bytes; the answer's 28 byte head leaves the rest for the body.
+    assert_eq!(MAX_RECORD_LEN, 65_532);
+    assert!(protocol::web_answer_record_len("", "", MAX_RECORD_LEN - 28).is_ok());
+    assert!(protocol::web_answer_record_len("", "", MAX_RECORD_LEN - 27).is_err());
     assert!(protocol::web_answer_record_len("text/html", "", 1024).is_ok());
-    assert!(protocol::web_answer_record_len("text/html", "", WEB_INLINE_BODY_LIMIT + 1).is_err());
     // An asset id is always four bytes, whatever the body's length.
     assert!(protocol::web_answer_record_len("text/html", "", 4).is_ok());
+    // A message has a 16 byte head and a script a 20 byte one.
+    let message = "x".repeat(MAX_RECORD_LEN - 16);
+    assert!(protocol::web_text_command_len(&message, false).is_ok());
+    assert!(protocol::web_text_command_len(&message, true).is_err());
+    let script = "x".repeat(MAX_RECORD_LEN - 20);
+    assert!(protocol::web_text_command_len(&script, true).is_ok());
+    let body = vec![1u8; MAX_RECORD_LEN - 28];
+    let batch = encode(&[Mutation::WebAnswerResource {
+        node_id: 7,
+        request_id: 1,
+        status: 200,
+        mime: "",
+        headers: "",
+        body: WebResourceBody::Inline(&body),
+    }])
+    .expect("a body up to the record limit rides in the record");
+    assert!(matches!(
+        web_records(&batch)[..],
+        [Mutation::WebAnswerResource { body: WebResourceBody::Inline(inline), .. }] if inline == &body[..]
+    ));
+}
+
+#[test]
+fn fr92_page_text_record_layout_and_asset_flag() {
+    let event = HostEvent::new(
+        3,
+        4,
+        EventPayload::WebText {
+            event: WebTextEvent::Message,
+            request_id: 0,
+            flags: 0,
+            text: "{}",
+        },
+    );
+    let mut bytes = Vec::new();
+    encode_event(&event, &mut bytes).unwrap();
+    // 32 bytes of head and two of text, padded to 36.
+    assert_eq!(bytes.len(), 36);
+    assert_eq!(&bytes[24..26], &0u16.to_le_bytes(), "asset flags");
+    assert_eq!(&bytes[26..28], &0u16.to_le_bytes(), "reserved");
+    assert_eq!(&bytes[28..32], &2u32.to_le_bytes(), "text length");
+    assert_eq!(&bytes[32..34], b"{}");
+    assert_eq!(decode_event(&bytes).unwrap(), event);
+
+    let mut reserved = bytes.clone();
+    reserved[26] = 1;
+    assert!(decode_event(&reserved).is_err());
+    let mut unknown = bytes.clone();
+    unknown[24] = 2;
+    assert!(decode_event(&unknown).is_err());
+
+    // Bit 0 names an asset in the text's place. Until the Host can read the bytes the
+    // Renderer holds under it, the report is refused rather than delivered empty.
+    let mut by_asset = bytes[..32].to_vec();
+    by_asset[2..4].copy_from_slice(&36u16.to_le_bytes());
+    by_asset[24] = 1;
+    by_asset[28..32].copy_from_slice(&4u32.to_le_bytes());
+    by_asset.extend_from_slice(&9u32.to_le_bytes());
+    assert_eq!(decode_event(&by_asset), Err(ProtocolError::UnknownAsset(9)));
 }
 
 #[test]
@@ -350,13 +468,13 @@ mod runtime {
         assert!(matches!(
             records[0],
             Mutation::WebPostMessage {
-                json: "{\"a\":1}",
+                json: WebTextBody::Inline("{\"a\":1}"),
                 ..
             }
         ));
         assert!(matches!(
             records[1],
-            Mutation::WebEvaluateJavascript { request_id, script: "1 + 1", .. } if request_id == request
+            Mutation::WebEvaluateJavascript { request_id, script: WebTextBody::Inline("1 + 1"), .. } if request_id == request
         ));
         assert!(matches!(
             records[2],
@@ -453,8 +571,145 @@ mod runtime {
         assert!(web_records(&host.render_frame(1).unwrap().to_vec()).is_empty());
     }
 
+    /// The batch's records with the asset each `Bytes` asset id names, checked to be
+    /// registered before `record` and released after it.
+    fn by_asset<'a>(all: &[Mutation<'a>], record: usize, asset_id: u32) -> &'a [u8] {
+        let bytes = all[..record]
+            .iter()
+            .find_map(|m| match m {
+                Mutation::RegisterAsset {
+                    asset_id: id,
+                    kind: AssetKind::Bytes,
+                    bytes,
+                } if *id == asset_id => Some(*bytes),
+                _ => None,
+            })
+            .expect("the asset is registered before the record that names it");
+        assert!(
+            all[record..]
+                .iter()
+                .any(|m| matches!(m, Mutation::ReleaseAsset { asset_id: id } if *id == asset_id)),
+            "the asset is released after the record that names it"
+        );
+        bytes
+    }
+
+    fn kept_handle() -> (ComposeHost, WebViewHandle) {
+        thread_local!(static KEPT: std::cell::RefCell<Option<WebViewHandle>> = const { std::cell::RefCell::new(None) });
+        let (host, _tree, _) = start(|| {
+            let handle = use_web_view_handle();
+            KEPT.with_borrow_mut(|kept| *kept = Some(handle.clone()));
+            WebView!("https://example.com/", handle = &handle);
+        });
+        let handle = KEPT
+            .with_borrow(|kept| kept.clone())
+            .expect("the handle is kept");
+        (host, handle)
+    }
+
     #[test]
-    fn fr92_large_answer_goes_through_the_asset_path() {
+    fn fr92_a_post_message_over_the_record_limit_goes_by_asset() {
+        let (mut host, handle) = kept_handle();
+        let json = format!("\"{}한\"", "x".repeat(MAX_RECORD_LEN));
+        assert!(handle.post_message(&json));
+        let batch = host.render_frame(0).unwrap().to_vec();
+        let all = decode_batch(&batch).unwrap();
+        let record = all
+            .iter()
+            .position(|m| matches!(m, Mutation::WebPostMessage { .. }))
+            .expect("the message is there");
+        let Mutation::WebPostMessage {
+            json: WebTextBody::Asset(asset_id),
+            ..
+        } = all[record]
+        else {
+            panic!("a long message rides as an asset: {:?}", all[record]);
+        };
+        assert_eq!(by_asset(&all, record, asset_id), json.as_bytes());
+    }
+
+    #[test]
+    fn fr92_a_script_over_the_record_limit_goes_by_asset() {
+        let (mut host, handle) = kept_handle();
+        let script = format!("/* {} */ 1", "한".repeat(MAX_RECORD_LEN / 3));
+        let request = handle
+            .evaluate_javascript(&script)
+            .expect("a long script is sent");
+        let batch = host.render_frame(0).unwrap().to_vec();
+        let all = decode_batch(&batch).unwrap();
+        let record = all
+            .iter()
+            .position(|m| matches!(m, Mutation::WebEvaluateJavascript { .. }))
+            .expect("the script is there");
+        let Mutation::WebEvaluateJavascript {
+            request_id,
+            script: WebTextBody::Asset(asset_id),
+            ..
+        } = all[record]
+        else {
+            panic!("a long script rides as an asset: {:?}", all[record]);
+        };
+        assert_eq!(request_id, request);
+        assert_eq!(by_asset(&all, record, asset_id), script.as_bytes());
+    }
+
+    #[test]
+    fn fr92_hosts_on_other_threads_keep_their_own_answers() {
+        use std::sync::mpsc;
+        static TAKEN: Mutex<Vec<WebResourceRequest>> = Mutex::new(Vec::new());
+        let (answered, wait_answered) = mpsc::channel::<()>();
+        let (other_done, wait_other) = mpsc::channel::<()>();
+        let first = std::thread::spawn(move || {
+            let (mut host, tree, _) = start(|| {
+                WebView!(
+                    "app://local/",
+                    on_resource_requested = Some(|request: WebResourceRequest| {
+                        TAKEN.lock().unwrap().push(request);
+                    })
+                );
+            });
+            let (node, handler) = tree.handled("WebView", PropertyKind::OnWebResourceRequested)[0];
+            host.dispatch(request(node, handler, 1)).unwrap();
+            let request = TAKEN.lock().unwrap().pop().expect("the handler heard it");
+            request
+                .responder
+                .answer(200, "text/plain", &[], b"mine".to_vec());
+            answered.send(()).unwrap();
+            // Another Host is made and draws a frame on its own thread meanwhile.
+            wait_other.recv().unwrap();
+            let batch = host.render_frame(0).unwrap().to_vec();
+            assert_eq!(
+                web_records(&batch),
+                [Mutation::WebAnswerResource {
+                    node_id: node,
+                    request_id: 1,
+                    status: 200,
+                    mime: "text/plain",
+                    headers: "",
+                    body: WebResourceBody::Inline(b"mine"),
+                }],
+                "the answer stays with the Host whose page asked"
+            );
+        });
+        let second = std::thread::spawn(move || {
+            wait_answered.recv().unwrap();
+            let (mut host, _, first_batch) = start(|| {
+                Text!("another host");
+            });
+            assert!(web_records(&first_batch).is_empty());
+            let batch = host.render_frame(0).unwrap().to_vec();
+            assert!(
+                web_records(&batch).is_empty(),
+                "another Host's answer was written into this one's batch"
+            );
+            other_done.send(()).unwrap();
+        });
+        second.join().unwrap();
+        first.join().unwrap();
+    }
+
+    #[test]
+    fn fr92_a_body_over_the_record_limit_goes_by_asset() {
         static TAKEN: Mutex<Vec<WebResourceRequest>> = Mutex::new(Vec::new());
         let (mut host, tree, _) = start(|| {
             WebView!(
@@ -467,10 +722,12 @@ mod runtime {
         let (node, handler) = tree.handled("WebView", PropertyKind::OnWebResourceRequested)[0];
         host.dispatch(request(node, handler, 3)).unwrap();
         let request = TAKEN.lock().unwrap().pop().unwrap();
-        let body = vec![7u8; 200_000];
-        request
-            .responder
-            .answer(200, "application/octet-stream", &[], body.clone());
+        // One byte more than the record holds after the head and the MIME type.
+        let mime = "application/octet-stream";
+        let body: Vec<u8> = (0..MAX_RECORD_LEN - 28 - mime.len() + 1)
+            .map(|index| (index % 251) as u8)
+            .collect();
+        request.responder.answer(200, mime, &[], body.clone());
         let batch = host.render_frame(0).unwrap().to_vec();
         let all = decode_batch(&batch).unwrap();
         let answer = all
@@ -484,14 +741,7 @@ mod runtime {
         else {
             panic!("a large body rides as an asset: {:?}", all[answer]);
         };
-        assert!(all[..answer].iter().any(|m| matches!(
-            m,
-            Mutation::RegisterAsset { asset_id: id, kind: AssetKind::Bytes, bytes } if *id == asset_id && bytes.len() == body.len()
-        )));
-        assert!(all[answer..].iter().any(|m| matches!(
-            m,
-            Mutation::ReleaseAsset { asset_id: id } if *id == asset_id
-        )));
+        assert_eq!(by_asset(&all, answer, asset_id), &body[..]);
     }
 
     #[test]

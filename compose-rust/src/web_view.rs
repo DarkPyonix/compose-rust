@@ -22,9 +22,9 @@ use std::cell::{Cell, RefCell};
 use std::fmt;
 use std::rc::Rc;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use crate::protocol::WebResourceBody;
+use crate::protocol::{WebResourceBody, WebTextBody};
 use crate::runtime::Batch;
 use crate::schema::{AssetKind, EventPayload, WebTextEvent, web_flags};
 
@@ -190,6 +190,7 @@ impl WebEvent {
                     headers: split_headers(headers),
                     body: body.to_vec(),
                     responder: WebResourceResponder {
+                        host: current_host(),
                         node,
                         request_id,
                         done: false,
@@ -237,11 +238,15 @@ fn join_headers(headers: &[(String, String)]) -> String {
 /// failure or the Renderer's 30 second timeout. An answer to a request the page already
 /// let go of (it navigated away, or closed) is dropped without an error.
 ///
-/// A body up to 1 MiB that fits in one record rides in it. A longer one is registered as
-/// an asset for the one batch that carries the answer, and the record names it, so a large
-/// answer never makes a batch megabytes longer.
+/// A body that fits in one record with the MIME type and the headers (a record holds up
+/// to 65,532 bytes) rides in it. A longer one is registered as a `Bytes` asset for the one
+/// batch that carries the answer, and the record names it.
+///
+/// The answer belongs to the Host whose page asked. If that Host is replaced before the
+/// answer is written, the answer is dropped: the new Renderer never heard of the request.
 #[derive(Debug)]
 pub struct WebResourceResponder {
+    host: u64,
     node: u32,
     request_id: u32,
     done: bool,
@@ -263,6 +268,7 @@ impl WebResourceResponder {
     ) {
         self.done = true;
         stage(Staged {
+            host: self.host,
             node: self.node,
             request_id: self.request_id,
             reply: Reply::Answer {
@@ -278,6 +284,7 @@ impl WebResourceResponder {
     pub fn fail(mut self) {
         self.done = true;
         stage(Staged {
+            host: self.host,
             node: self.node,
             request_id: self.request_id,
             reply: Reply::Fail,
@@ -308,17 +315,34 @@ enum Reply {
 }
 
 struct Staged {
+    host: u64,
     node: u32,
     request_id: u32,
     reply: Reply,
 }
 
-/// Answers kept for the next batch, from whichever thread gave them.
+/// Answers kept for the next batch, from whichever thread gave them, each stamped with the
+/// Host it belongs to. Several Hosts can run at once, one per UI thread (tests do), and each
+/// takes only its own.
 static STAGED: Mutex<Vec<Staged>> = Mutex::new(Vec::new());
 /// Whether `STAGED` has anything, so a frame with no answer takes no lock.
 static HAS_STAGED: AtomicBool = AtomicBool::new(false);
-/// The requests the page is still waiting on, as `(node, request)`. Few at a time.
-static OPEN: Mutex<Vec<(u32, u32)>> = Mutex::new(Vec::new());
+/// The requests pages are still waiting on, as `(host, node, request)`. Few at a time.
+static OPEN: Mutex<Vec<(u64, u32, u32)>> = Mutex::new(Vec::new());
+/// The last Host number handed out. 0 is no Host.
+static LAST_HOST: AtomicU64 = AtomicU64::new(0);
+
+thread_local! {
+    /// The Host this UI thread runs, numbered by [`reset`] when it is made.
+    static HOST: Cell<u64> = const { Cell::new(0) };
+    /// The answers one [`drain`] writes, kept so their room is used again.
+    static DRAINING_STAGED: RefCell<Vec<Staged>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The Host running on this thread.
+fn current_host() -> u64 {
+    HOST.get()
+}
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poison| poison.into_inner())
@@ -334,18 +358,24 @@ fn stage(staged: Staged) {
 }
 
 fn open_request(node: u32, request_id: u32) {
+    let entry = (current_host(), node, request_id);
     let mut open = lock(&OPEN);
-    if !open.contains(&(node, request_id)) {
-        open.push((node, request_id));
+    if !open.contains(&entry) {
+        open.push(entry);
     }
 }
 
-/// Closes a request, returning whether it was open.
-fn close_request(node: u32, request_id: u32) -> bool {
+/// Closes a request of `host`, returning whether it was open.
+fn close_request_of(host: u64, node: u32, request_id: u32) -> bool {
     let mut open = lock(&OPEN);
     let before = open.len();
-    open.retain(|entry| *entry != (node, request_id));
+    open.retain(|entry| *entry != (host, node, request_id));
     open.len() != before
+}
+
+/// Closes a request of the Host on this thread.
+fn close_request(node: u32, request_id: u32) -> bool {
+    close_request_of(current_host(), node, request_id)
 }
 
 // ----- what an application asks of a page -----------------------------------------------
@@ -360,6 +390,8 @@ enum Command {
 
 thread_local! {
     static COMMANDS: RefCell<Vec<(u32, Command)>> = const { RefCell::new(Vec::new()) };
+    /// The commands one [`drain`] writes, kept so their room is used again.
+    static DRAINING_COMMANDS: RefCell<Vec<(u32, Command)>> = const { RefCell::new(Vec::new()) };
     /// The nodes the create-only warning was given for, each once.
     static WARNED: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
 }
@@ -402,25 +434,18 @@ impl WebViewHandle {
 
     /// Hands the JSON text `json` to the page, as a `message` event of the page's
     /// `window.darkpyonix`. Returns whether it was sent: not while the widget is off
-    /// screen, and not for a text longer than one record can carry (about 64 KiB).
+    /// screen. A text longer than one record holds goes as a `Bytes` asset for the batch
+    /// that carries it, and reaches the page whole.
     pub fn post_message(&self, json: impl AsRef<str>) -> bool {
-        let json = json.as_ref();
-        if crate::protocol::web_text_command_len(json, false).is_err() {
-            warn_too_long("a message", json.len());
-            return false;
-        }
-        self.queue(Command::Post(json.to_owned()))
+        self.queue(Command::Post(json.as_ref().to_owned()))
     }
 
     /// Runs `script` in the page. The page's answer comes back to the widget's
     /// `on_script_result` with the number returned here. Returns `None`, and runs nothing,
-    /// while the widget is off screen or for a script longer than one record can carry.
+    /// while the widget is off screen. A script of any length is sent, a long one as a
+    /// `Bytes` asset, as for [`post_message`](Self::post_message).
     pub fn evaluate_javascript(&self, script: impl AsRef<str>) -> Option<u32> {
         let script = script.as_ref();
-        if crate::protocol::web_text_command_len(script, true).is_err() {
-            warn_too_long("a script", script.len());
-            return None;
-        }
         // Never 0, which no request is, and counted per handle, which is per node.
         let request = match self.target.last_request.get().wrapping_add(1) {
             0 => 1,
@@ -510,43 +535,83 @@ fn warn_too_long(what: &str, len: usize) {
 // ----- the batch ------------------------------------------------------------------------
 
 /// Writes what handles asked and the answers kept since the last batch into this one.
-/// Called on the UI thread, inside a Host call, for every batch the Host closes.
+/// Called on the UI thread, inside a Host call, for every batch the Host closes. It takes
+/// only this Host's answers; another Host's stay for that Host's own batch.
 pub(crate) fn drain(batch: &mut Batch) {
-    let commands = COMMANDS.with_borrow_mut(std::mem::take);
-    for (node, command) in &commands {
-        match command {
-            Command::Action(op, value) => batch.web_view_action(*node, *op, *value),
-            Command::Post(json) => batch.web_post_message(*node, json),
-            Command::Evaluate(request, script) => {
-                batch.web_evaluate_javascript(*node, *request, script);
+    DRAINING_COMMANDS.with_borrow_mut(|draining| {
+        COMMANDS.with_borrow_mut(|commands| draining.extend(commands.drain(..)));
+        for (node, command) in draining.drain(..) {
+            match command {
+                Command::Action(op, value) => batch.web_view_action(node, op, value),
+                Command::Post(json) => write_text(batch, false, &json, |batch, text| {
+                    batch.web_post_message(node, text);
+                }),
+                Command::Evaluate(request, script) => {
+                    write_text(batch, true, &script, |batch, text| {
+                        batch.web_evaluate_javascript(node, request, text);
+                    });
+                }
+                Command::Focus => batch.focus_native_view(node, true),
             }
-            Command::Focus => batch.focus_native_view(*node, true),
         }
-    }
-    if !HAS_STAGED.swap(false, Ordering::AcqRel) {
+    });
+    if !HAS_STAGED.load(Ordering::Acquire) {
         return;
     }
-    let staged = std::mem::take(&mut *lock(&STAGED));
-    for Staged {
-        node,
-        request_id,
-        reply,
-    } in staged
-    {
-        // A request the page let go of, or one a Host before this one opened, has nobody
-        // waiting for it.
-        if !close_request(node, request_id) {
-            continue;
+    let host = current_host();
+    DRAINING_STAGED.with_borrow_mut(|draining| {
+        {
+            let mut staged = lock(&STAGED);
+            let mut at = 0;
+            while at < staged.len() {
+                if staged[at].host == host {
+                    draining.push(staged.remove(at));
+                } else {
+                    at += 1;
+                }
+            }
+            HAS_STAGED.store(!staged.is_empty(), Ordering::Release);
         }
-        match reply {
-            Reply::Fail => batch.web_fail_resource(node, request_id),
-            Reply::Answer {
-                status,
-                mime,
-                headers,
-                body,
-            } => write_answer(batch, node, request_id, status, &mime, &headers, &body),
+        for Staged {
+            host,
+            node,
+            request_id,
+            reply,
+        } in draining.drain(..)
+        {
+            // A request the page let go of has nobody waiting for it.
+            if !close_request_of(host, node, request_id) {
+                continue;
+            }
+            match reply {
+                Reply::Fail => batch.web_fail_resource(node, request_id),
+                Reply::Answer {
+                    status,
+                    mime,
+                    headers,
+                    body,
+                } => write_answer(batch, node, request_id, status, &mime, &headers, &body),
+            }
         }
+    });
+}
+
+/// One message or script: in its record when it fits, and otherwise as a `Bytes` asset
+/// registered, named and released in the same batch. The Renderer applies the records in
+/// order and takes its copy of the bytes when it applies the command.
+fn write_text(
+    batch: &mut Batch,
+    script: bool,
+    text: &str,
+    write: impl FnOnce(&mut Batch, WebTextBody<'_>),
+) {
+    if crate::protocol::web_text_command_len(text, script).is_ok() {
+        write(batch, WebTextBody::Inline(text));
+    } else {
+        let asset_id = crate::asset::transient_id();
+        batch.register_asset(asset_id, AssetKind::Bytes, text.as_bytes());
+        write(batch, WebTextBody::Asset(asset_id));
+        batch.release_asset(asset_id);
     }
 }
 
@@ -593,14 +658,23 @@ fn write_answer(
     }
 }
 
-/// Forgets everything kept for the Host this one replaces: its commands, its answers and
-/// its open requests, which the new Renderer never heard of.
+/// Forgets everything kept for the Host this one replaces on this thread: its commands, its
+/// answers and its open requests, which the new Renderer never heard of. Hosts on other
+/// threads keep theirs. The new Host gets a number of its own, so an answer still owed to
+/// the old one is dropped when it arrives.
 pub(crate) fn reset() {
+    let old = HOST.replace(LAST_HOST.fetch_add(1, Ordering::Relaxed) + 1);
     COMMANDS.with_borrow_mut(Vec::clear);
-    lock(&STAGED).clear();
-    HAS_STAGED.store(false, Ordering::Release);
-    lock(&OPEN).clear();
     WARNED.with_borrow_mut(Vec::clear);
+    if old == 0 {
+        return;
+    }
+    {
+        let mut staged = lock(&STAGED);
+        staged.retain(|staged| staged.host != old);
+        HAS_STAGED.store(!staged.is_empty(), Ordering::Release);
+    }
+    lock(&OPEN).retain(|(host, _, _)| *host != old);
 }
 
 // ----- create-only properties -----------------------------------------------------------
