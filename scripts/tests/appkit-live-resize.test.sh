@@ -85,16 +85,20 @@ else
     echo "skipped the accounting: no C compiler"
 fi
 
-# What a message does, between its definition and the closing brace at the margin.
+# What a message does, between its definition and the closing brace at the margin. With a
+# second argument, the definition is looked for only after that line, so a message several
+# classes define is read from the class named there.
 body() {
-    awk -v pattern="$1" '
-        index($0, pattern) { inside = 1 }
+    awk -v pattern="$1" -v after="${2:-}" '
+        after == "" || index($0, after) { reached = 1 }
+        reached && index($0, pattern) { inside = 1 }
         inside { print }
         inside && /^}/ { exit }
     ' "$source_file"
 }
 
-resized="$(body '- (void)setFrameSize:(NSSize)size')"
+# The slot root that holds the Metal view and platform views has a setFrameSize: of its own.
+resized="$(body '- (void)setFrameSize:(NSSize)size' '@implementation DxcView')"
 grep -q 'layer.drawableSize' <<< "$resized" || fail "setFrameSize does not set the layer's drawable size"
 grep -q 'dxc_draw_frame(dxc_draw_thread)' <<< "$resized" ||
     fail "setFrameSize does not draw a frame at the size it just took"
