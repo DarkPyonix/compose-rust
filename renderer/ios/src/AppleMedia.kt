@@ -151,7 +151,15 @@ class AppleMediaEngine(private val video: Boolean, private val events: MediaEngi
                 timer?.invalidate()
                 timer = null
                 val message = item.error?.localizedDescription ?: "AVPlayer could not open the media"
-                val code = if (item.error?.domain == "NSURLErrorDomain") MediaErrorCode.Network else MediaErrorCode.Decode
+                // Not reaching the media (a URL that does not answer, a file that is not there)
+                // comes from the URL, Cocoa or POSIX error domains; AVFoundation's own domain is
+                // media it reached and could not decode.
+                val domain = item.error?.domain
+                val code = if (domain == "NSURLErrorDomain" || domain == "NSCocoaErrorDomain" || domain == "NSPOSIXErrorDomain") {
+                    MediaErrorCode.Network
+                } else {
+                    MediaErrorCode.Decode
+                }
                 events.failed(code, message)
                 return
             }

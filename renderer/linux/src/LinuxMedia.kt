@@ -62,6 +62,17 @@ import platform.posix.memcpy
  * fixed-argument pointer passes a double in the wrong register on x86_64.
  */
 internal object GStreamer {
+    /**
+     * The core library's name. A test points it at a name no machine has, to stand for a
+     * machine without GStreamer, and calls [forget] so the next player looks again.
+     */
+    internal var coreLibrary = "libgstreamer-1.0.so.0"
+
+    internal fun forget() {
+        tried = false
+        available = false
+    }
+
     private var tried = false
     var available = false
         private set
@@ -114,7 +125,7 @@ internal object GStreamer {
     fun load(): Boolean {
         if (tried) return available
         tried = true
-        val core = dlopen("libgstreamer-1.0.so.0", RTLD_LAZY or RTLD_LOCAL) ?: return false
+        val core = dlopen(coreLibrary, RTLD_LAZY or RTLD_LOCAL) ?: return false
         val app = dlopen("libgstapp-1.0.so.0", RTLD_LAZY or RTLD_LOCAL) ?: return false
         val glib = dlopen("libglib-2.0.so.0", RTLD_LAZY or RTLD_LOCAL) ?: return false
         val gobject = dlopen("libgobject-2.0.so.0", RTLD_LAZY or RTLD_LOCAL) ?: return false

@@ -1,6 +1,8 @@
 package dev.darkpyonix.composerust.test
 
-import dev.darkpyonix.composerust.foundation.MediaEngineEvents
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.toPixelMap
+import dev.darkpyonix.composerust.foundation.MediaEngine
 import dev.darkpyonix.composerust.foundation.MediaSourceSpec
 import dev.darkpyonix.composerust.protocol.MediaErrorCode
 import dev.darkpyonix.composerust.ui.platform.AppleMediaEngine
@@ -8,8 +10,10 @@ import platform.Foundation.NSDate
 import platform.Foundation.NSRunLoop
 import platform.Foundation.dateWithTimeIntervalSinceNow
 import platform.Foundation.runUntilDate
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.TimeSource
@@ -21,33 +25,108 @@ private fun spin(seconds: Double, until: () -> Boolean) {
     }
 }
 
-/** AVPlayer as the renderer drives it, on the two fixtures. */
+/** Whether [rgb] is within [tolerance] of [expected] in each channel. */
+private fun near(rgb: Int, expected: Int, tolerance: Int = 48): Boolean =
+    (0..2).all { shift -> abs(((rgb shr (8 * shift)) and 0xff) - ((expected shr (8 * shift)) and 0xff)) <= tolerance }
+
+private fun centre(frame: ImageBitmap): Int {
+    val colour = frame.toPixelMap()[frame.width / 2, frame.height / 2]
+    return ((colour.red * 255).toInt() shl 16) or ((colour.green * 255).toInt() shl 8) or (colour.blue * 255).toInt()
+}
+
+private fun opened(video: Boolean, bytes: ByteArray, events: RecordedEvents): MediaEngine {
+    val engine = AppleMediaEngine(video = video, events = events)
+    engine.open(MediaSourceSpec.Bytes(bytes))
+    spin(5.0) { "ready" in events.said || events.failure != null }
+    return engine
+}
+
+/** AVPlayer as the renderer drives it, on the fixtures. */
 class AppleMediaTest {
     @Test
-    fun fr96_apple_player_reports_ready_length_and_frames() {
+    fun fr96_video_reports_ready_and_duration() {
         val events = RecordedEvents()
-        val engine = AppleMediaEngine(video = true, events = events)
-        engine.open(MediaSourceSpec.Bytes(MediaFixtures.clip))
-        spin(5.0) { "ready" in events.said || events.failure != null }
-        assertTrue("ready" in events.said, "said ${events.said}")
-        assertTrue(kotlin.math.abs(engine.durationMs - MediaFixtures.CLIP_DURATION_MS) < 150, "length ${engine.durationMs}")
-        engine.play()
-        var frame: androidx.compose.ui.graphics.ImageBitmap? = null
-        spin(3.0) { engine.poll(); frame = frame ?: engine.frame(); frame != null }
-        assertNotNull(frame, "a frame came out")
-        assertEquals(MediaFixtures.CLIP_WIDTH, frame!!.width)
-        assertEquals(MediaFixtures.CLIP_HEIGHT, frame!!.height)
-        spin(3.0) { "ended" in events.said }
-        assertTrue("ended" in events.said, "said ${events.said}")
+        val engine = opened(video = true, bytes = MediaFixtures.clip, events = events)
+        assertEquals(listOf("ready"), events.said.filter { it != "buffering" }, "said ${events.said}")
+        assertTrue(abs(engine.durationMs - MediaFixtures.CLIP_DURATION_MS) <= 50, "length ${engine.durationMs}")
         engine.release()
     }
 
     @Test
-    fun fr96_apple_sound_player_plays_to_the_end() {
+    fun fr96_video_draws_decoded_frames() {
         val events = RecordedEvents()
-        val engine = AppleMediaEngine(video = false, events = events)
-        engine.open(MediaSourceSpec.Bytes(MediaFixtures.tone))
-        spin(5.0) { "ready" in events.said }
+        val engine = opened(video = true, bytes = MediaFixtures.clip, events = events)
+        engine.setMuted(true)
+        engine.play()
+        spin(2.0) { "playing" in events.said }
+        assertTrue("playing" in events.said, "said ${events.said}")
+        // One second in, the clip has turned from red to green.
+        var frame: ImageBitmap? = null
+        spin(3.0) {
+            engine.frame()?.let { frame = it }
+            engine.positionMs >= 1200 && frame != null
+        }
+        val drawn = assertNotNull(frame, "a frame came out")
+        assertEquals(MediaFixtures.CLIP_WIDTH, drawn.width)
+        assertEquals(MediaFixtures.CLIP_HEIGHT, drawn.height)
+        val colour = centre(drawn)
+        assertTrue(near(colour, MediaFixtures.CLIP_SECOND_COLOUR), "the frame at 1 s is green, got ${colour.toString(16)}")
+        assertFalse(near(colour, MediaFixtures.CLIP_FIRST_COLOUR), "and not the first second's red")
+        engine.release()
+    }
+
+    @Test
+    fun fr96_video_ends_or_loops() {
+        val ends = RecordedEvents()
+        val once = opened(video = true, bytes = MediaFixtures.clip, events = ends)
+        once.setMuted(true)
+        once.play()
+        spin(4.0) { "ended" in ends.said }
+        assertTrue("ended" in ends.said, "said ${ends.said}")
+        once.release()
+
+        val loops = RecordedEvents()
+        val looping = opened(video = true, bytes = MediaFixtures.clip, events = loops)
+        looping.setMuted(true)
+        looping.setLooping(true)
+        looping.play()
+        var wentBack = false
+        var last = 0L
+        spin(3.5) {
+            val now = looping.positionMs
+            if (now + 500 < last) wentBack = true
+            last = now
+            false
+        }
+        assertFalse("ended" in loops.said, "a looping player does not end: ${loops.said}")
+        assertTrue(wentBack, "the position went back to the start")
+        looping.release()
+    }
+
+    @Test
+    fun fr96_seek_moves_the_position() {
+        val events = RecordedEvents()
+        val engine = opened(video = true, bytes = MediaFixtures.clip, events = events)
+        engine.seek(1500)
+        spin(2.0) { abs(engine.positionMs - 1500) <= 100 }
+        assertTrue(abs(engine.positionMs - 1500) <= 100, "position ${engine.positionMs}")
+        engine.release()
+    }
+
+    /**
+     * The sound half of the criterion: a 2 s MP3 reports ready and its length, seeks and
+     * ends like a video. That `description` is the accessible name is
+     * `fr96_audio_player_description_is_its_accessible_name` in the shared tests.
+     */
+    @Test
+    fun fr96_audio_player_plays_and_is_named() {
+        val events = RecordedEvents()
+        val engine = opened(video = false, bytes = MediaFixtures.sound, events = events)
+        assertTrue("ready" in events.said, "said ${events.said}")
+        assertTrue(abs(engine.durationMs - MediaFixtures.SOUND_DURATION_MS) <= 80, "length ${engine.durationMs}")
+        engine.seek(1500)
+        spin(2.0) { abs(engine.positionMs - 1500) <= 100 }
+        assertTrue(abs(engine.positionMs - 1500) <= 100, "position ${engine.positionMs}")
         engine.setMuted(true)
         engine.play()
         spin(3.0) { "ended" in events.said }
@@ -56,12 +135,25 @@ class AppleMediaTest {
     }
 
     @Test
-    fun fr96_apple_unreachable_url_fails_without_stopping() {
-        val events = RecordedEvents()
-        val engine = AppleMediaEngine(video = true, events = events)
-        engine.open(MediaSourceSpec.Url("file:///nonexistent/compose-rust-missing.mp4"))
-        spin(5.0) { events.failure != null }
-        assertNotNull(events.failure)
-        engine.release()
+    fun fr96_errors_are_events_not_aborts() {
+        val missing = RecordedEvents()
+        val nowhere = AppleMediaEngine(video = true, events = missing)
+        nowhere.open(MediaSourceSpec.Url("file:///nonexistent/compose-rust-missing.mp4"))
+        spin(5.0) { missing.failure != null }
+        assertEquals(MediaErrorCode.Network, missing.failure)
+        nowhere.release()
+
+        val broken = RecordedEvents()
+        val garbage = AppleMediaEngine(video = true, events = broken)
+        garbage.open(MediaSourceSpec.Bytes(MediaFixtures.garbage))
+        spin(5.0) { broken.failure != null }
+        assertEquals(MediaErrorCode.Decode, broken.failure)
+        garbage.release()
+
+        // Still here, and a player made afterwards still plays.
+        val after = RecordedEvents()
+        val next = opened(video = false, bytes = MediaFixtures.tone, events = after)
+        assertTrue("ready" in after.said)
+        next.release()
     }
 }

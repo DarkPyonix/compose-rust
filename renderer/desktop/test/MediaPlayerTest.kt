@@ -11,6 +11,14 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.Density
@@ -115,9 +123,11 @@ private class FakeSystem : MediaSystemControls {
         owner = commands
         this.title = title
     }
+    var durationMs = -1L
     override fun update(title: String, playing: Boolean, positionMs: Long, durationMs: Long, rate: Float) {
         this.title = title
         this.playing = playing
+        this.durationMs = durationMs
     }
     override fun release(commands: MediaSystemCommands) {
         if (owner === commands) owner = null
@@ -482,5 +492,91 @@ class MediaPlayerTest {
         println("fr96 1080p frame draw: ${"%.3f".format(perFrameMs)} ms per frame")
         assertNotNull(perFrameMs)
         assertTrue(perFrameMs < 33.3 * 0.10, "a 1080p frame took $perFrameMs ms; the budget is 3.33 ms")
+    }
+
+    /** A video frame of one colour, as the fake engine hands it over. */
+    private fun solidFrame(colour: Color): ImageBitmap {
+        val frame = ImageBitmap(64, 36)
+        androidx.compose.ui.graphics.Canvas(frame).drawRect(
+            0f, 0f, 64f, 36f, androidx.compose.ui.graphics.Paint().apply { color = colour },
+        )
+        return frame
+    }
+
+    @Test
+    fun fr96_controls_and_clip_draw_over_the_video() = runComposeUiTest {
+        mainClock.autoAdvance = false
+        val screen = screen(page(player(VIDEO, WidgetKind.VideoPlayer, 0, url, PropertyKind.MediaPlaying to PropertyValue.Bool(true))))
+        send(screen,
+            Mutation.SetModifier(VIDEO, 1, ProtocolModifier.Shape(24f, 24f, 24f, 24f)),
+            Mutation.SetModifier(VIDEO, 2, ProtocolModifier.Clip(true)),
+        )
+        engines.single().nextFrame = solidFrame(Color.Red)
+        mainClock.advanceTimeByFrame()
+        mainClock.advanceTimeByFrame()
+        val image = onNodeWithTag(nodeTestTag(VIDEO)).captureToImage().toPixelMap()
+        val middle = image[image.width / 2, image.height / 3]
+        assertTrue(middle.red > 0.9f && middle.green < 0.1f, "the video's frame is drawn in the node, got $middle")
+        val corner = image[1, 1]
+        assertTrue(!(corner.red > 0.9f && corner.green < 0.1f && corner.alpha > 0.9f), "the rounded corner clips the video, got $corner")
+        // The controls row sits over the bottom of the video, darkening it where it is.
+        val underControls = image[image.width / 2, image.height - 4]
+        assertTrue(underControls.red < 0.8f, "the controls draw over the video's pixels, got $underControls")
+    }
+
+    @Test
+    fun fr96_controls_play_and_are_accessible() = runComposeUiTest {
+        val screen = screen(page(player(VIDEO, WidgetKind.VideoPlayer, 0, url)))
+        val engine = engines.single()
+        onNodeWithContentDescription("Play").assertExists().performClick()
+        waitForIdle()
+        assertTrue(engine.playing)
+        assertEquals(MediaState.Playing, screen.states.last().state)
+        onNodeWithContentDescription("Pause").assertExists()
+        onNodeWithContentDescription("Position", useUnmergedTree = true)
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo))
+    }
+
+    @Test
+    fun fr96_moving_the_node_keeps_playback() = runComposeUiTest {
+        val screen = screen(page(
+            listOf(Mutation.Create(PLAIN, WidgetKind.Box), Mutation.Insert(ROOT, PLAIN, 0)),
+            player(VIDEO, WidgetKind.VideoPlayer, 1, url, PropertyKind.MediaPlaying to PropertyValue.Bool(true)),
+        ))
+        val engine = engines.single()
+        engine.positionMs = 4_200
+        send(screen, Mutation.Move(PLAIN, VIDEO, 0))
+        assertEquals(1, engines.size, "no second player was made")
+        assertTrue(!engine.released, "the player was kept")
+        assertTrue(engine.playing)
+        assertEquals(4_200L, engine.positionMs)
+        assertTrue(engine.seeks.isEmpty(), "nothing moved the position")
+    }
+
+    @Test
+    fun fr96_media_keys_and_now_playing() = runComposeUiTest {
+        val screen = screen(page(player(VIDEO, WidgetKind.VideoPlayer, 0, url,
+            PropertyKind.MediaDescription to PropertyValue.Text("Trailer"))))
+        send(screen, Mutation.MediaAction(VIDEO, MediaOp.Play, 0))
+        assertEquals("Trailer", system.title)
+        assertEquals(10_000L, system.durationMs)
+        assertTrue(system.playing)
+        // The play/pause key.
+        runOnIdle { system.owner!!.toggle() }
+        waitForIdle()
+        assertTrue(!engines.single().playing)
+        assertEquals(MediaState.Paused, screen.states.last().state)
+        assertTrue(!system.playing)
+    }
+
+    @Test
+    fun fr96_audio_player_description_is_its_accessible_name() = runComposeUiTest {
+        screen(page(player(AUDIO, WidgetKind.AudioPlayer, 0, url,
+            PropertyKind.MediaDescription to PropertyValue.Text("Episode 12"))))
+        onNodeWithTag(nodeTestTag(AUDIO)).assert(
+            SemanticsMatcher("named Episode 12") { node ->
+                node.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Episode 12") == true
+            },
+        )
     }
 }
