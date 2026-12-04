@@ -1,6 +1,7 @@
 package dev.darkpyonix.composerust.ui.node
 
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.unit.roundToIntRect
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -456,9 +457,18 @@ fun RenderNode(
         WindowDropTargets.update(windowId, nodeId, bounds.left, bounds.top, bounds.right, bounds.bottom, density, depth)
     } else focusableModifier
     val dropTarget = platformFileDrop(dropModifier, node, dispatcher)
-    // Where the node is drawn, recorded only while a scroll request needs to know.
+    // Where the node is drawn, recorded only while something needs to know: a scroll
+    // request, or an open popover placed beside this node. The bounds are a snapshot value
+    // so the popover is placed again when only this node moved.
     val nodeModifier = if (node.placementWanted) {
-        dropTarget.onPlaced { coordinates -> node.placement = coordinates }
+        DisposableEffect(node) {
+            // A node that leaves the screen is no longer anywhere to be placed beside.
+            onDispose { node.placedBounds = null }
+        }
+        dropTarget.onPlaced { coordinates ->
+            node.placement = coordinates
+            node.placedBounds = coordinates.boundsInWindow().roundToIntRect()
+        }
     } else {
         dropTarget
     }

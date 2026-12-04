@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### A popover opens beside a box other than its anchor
+
+`Popover` takes `side_box: &handle`, a `FocusHandle` bound to another widget with `focus_handle: &handle`. Along the side `placement` names, the content stands `offset` away from that widget and flips to its other side when there is no room; across that side it still lines up with the anchor. A menu opened from a chip inside a composer card goes 8 dp below the card, or above it, at the chip's edge, with no coordinates in the application. The popover follows the box when only the box moves or changes size. A handle bound to no node, an id no node has, or a node in another window places by the anchor as before. The schema hash moves (property 272 `PopoverSideBox`) (FR-77.1, [#1178](https://github.com/DarkPyonix/compose-rust/issues/1178)).
+
 ### `NativeView` on the Windows Kotlin/Native renderer
 
 The Windows renderer places a Host's platform view in its window. The view is an `HWND` made against the handle that `NativeViewParent` reports, with `kind` `Win32`. The window puts it in a child window of its own, above the frame and above every view attached before it. The view is cut to its ancestors' clip, the surfaces drawn above it are cut out of it, and it moves with the frame it was laid out in. Its focus is reported, and the pointer leaving the scene for it and coming back reaches the scene as an exit and an enter. The view is never destroyed: it is hidden when it is detached or the window closes. See [#932](https://github.com/DarkPyonix/compose-rust/issues/932).

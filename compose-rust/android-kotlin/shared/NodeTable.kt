@@ -211,13 +211,24 @@ class Node internal constructor(val id: Int, val widget: WidgetKind) {
     internal val placementWanted: Boolean get() = placementWatchers > 0
     internal var placement: androidx.compose.ui.layout.LayoutCoordinates? = null
 
+    /**
+     * The node's bounds in its window, in pixels, while placement is watched: a snapshot
+     * value, so what reads it (an open popover placed beside this node) is told when the
+     * node moves or changes size even though nothing else about it changed. Null while
+     * unwatched, and while the node is not drawn.
+     */
+    internal var placedBounds by mutableStateOf<androidx.compose.ui.unit.IntRect?>(null)
+
     internal fun watchPlacement() {
         placementWatchers++
     }
 
     internal fun unwatchPlacement() {
         placementWatchers = (placementWatchers - 1).coerceAtLeast(0)
-        if (placementWatchers == 0) placement = null
+        if (placementWatchers == 0) {
+            placement = null
+            placedBounds = null
+        }
     }
 
     /**
@@ -1993,6 +2004,8 @@ class NodeTable {
                 PropertyKind.Placement,
                 PropertyKind.Align,
                 PropertyKind.OffsetDp,
+                // The node a popover opens beside instead of its anchor.
+                PropertyKind.PopoverSideBox,
                 -> widget == WidgetKind.Popover
                 // A field drawn without the design system's frame.
                 PropertyKind.Bare -> widget == WidgetKind.TextField ||

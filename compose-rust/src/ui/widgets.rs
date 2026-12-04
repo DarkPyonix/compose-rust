@@ -3443,6 +3443,7 @@ pub(crate) struct PopoverScope<'a> {
     placement: Option<PopoverPlacement>,
     align: Option<PopoverAlign>,
     offset: Option<f32>,
+    side_box: u32,
     scrim: bool,
     scrim_color: Option<Paint>,
     on_dismiss: Option<Box<dyn FnMut()>>,
@@ -3471,6 +3472,7 @@ pub(crate) fn Popover<'a>(open: bool) -> PopoverScope<'a> {
         placement: None,
         align: None,
         offset: None,
+        side_box: 0,
         scrim: false,
         scrim_color: None,
         on_dismiss: None,
@@ -3506,6 +3508,15 @@ impl<'a> PopoverScope<'a> {
         self
     }
 
+    /// The box the content opens beside, instead of the anchor: the node `handle` is
+    /// bound to when this is called. Along the side `placement` names the content stands
+    /// `offset` away from this box; across it, the content still lines up with the anchor.
+    /// A handle bound to no node yet sends nothing.
+    pub(crate) fn side_box(mut self, handle: &crate::ui::FocusHandle) -> Self {
+        self.side_box = handle.bound_node();
+        self
+    }
+
     /// Whether the window behind the box is dimmed while it is open. It is not, unless
     /// asked.
     pub(crate) fn scrim(mut self, scrim: bool) -> Self {
@@ -3529,6 +3540,7 @@ impl<'a> PopoverScope<'a> {
         let modifier = std::mem::take(&mut self.modifier);
         let open = self.open;
         let (placement, align, offset) = (self.placement, self.align, self.offset);
+        let side_box = self.side_box;
         let (scrim, scrim_color) = (self.scrim, self.scrim_color);
         let anchor = self.anchor.take();
         let motion = self.on_motion_finished.take();
@@ -3546,6 +3558,9 @@ impl<'a> PopoverScope<'a> {
                 }
                 if let Some(offset) = offset {
                     attrs.push(("offset_dp", OwnedAttr::Float(f64::from(offset))));
+                }
+                if side_box != 0 {
+                    attrs.push(("popover_side_box", OwnedAttr::Int(i64::from(side_box))));
                 }
                 if let Some(color) = scrim_color {
                     attrs.push(("scrim", super::paint(Some(color))));

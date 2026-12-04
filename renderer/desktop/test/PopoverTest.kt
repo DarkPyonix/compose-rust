@@ -67,6 +67,8 @@ private const val MENU_COLUMN = 10
 private const val MENU_HEADER = 11
 private val MENU_ITEMS = listOf(12, 13, 14)
 private const val DISABLED_MENU_ITEM = 15
+private const val CARD = 20
+private const val CARD_HEIGHT = 200f
 
 private fun menuClickHandler(id: Int) = 200L + id
 
@@ -114,6 +116,36 @@ private fun popoverBatch(
     Mutation.Insert(POPOVER, CONTENT, 1),
     Mutation.Insert(FRAME, POPOVER, 0),
 ) + extra
+
+/**
+ * An open popover inside a card that is [cardHeight] tall, with the card as its side box
+ * when [sideBox] is not null. The card is a column at the window's top, so the anchor sits
+ * at its top and the card's bottom edge is well below the anchor's.
+ */
+private fun sideBoxBatch(sideBox: Long?, cardHeight: Float = CARD_HEIGHT) = buildList {
+    add(Mutation.SetTheme(Theme(DesignSystem.Material3, DesignSystem.Material3, ColorScheme.Light, adaptive = false)))
+    add(Mutation.Create(FRAME, WidgetKind.Box))
+    add(Mutation.SetModifier(FRAME, 0, ProtocolModifier.FillMaxWidth))
+    add(Mutation.SetModifier(FRAME, 1, ProtocolModifier.FillMaxHeight))
+    add(Mutation.Create(CARD, WidgetKind.Column))
+    add(Mutation.SetModifier(CARD, 0, ProtocolModifier.FillMaxWidth))
+    add(Mutation.SetModifier(CARD, 1, ProtocolModifier.Height(cardHeight)))
+    add(Mutation.Create(POPOVER, WidgetKind.Popover))
+    add(Mutation.SetProp(POPOVER, PropertyKind.Open, PropertyValue.Bool(true)))
+    add(Mutation.SetProp(POPOVER, PropertyKind.OnDismiss, PropertyValue.Integer(DISMISS)))
+    add(Mutation.SetProp(POPOVER, PropertyKind.OffsetDp, PropertyValue.Float(OFFSET)))
+    if (sideBox != null) {
+        add(Mutation.SetProp(POPOVER, PropertyKind.PopoverSideBox, PropertyValue.Integer(sideBox)))
+    }
+    add(Mutation.Create(ANCHOR, WidgetKind.TextField))
+    add(Mutation.SetModifier(ANCHOR, 0, ProtocolModifier.Width(120f)))
+    add(Mutation.Insert(POPOVER, ANCHOR, 0))
+    add(Mutation.Create(CONTENT, WidgetKind.Text))
+    add(Mutation.SetProp(CONTENT, PropertyKind.Text, PropertyValue.Text("Opus")))
+    add(Mutation.Insert(POPOVER, CONTENT, 1))
+    add(Mutation.Insert(CARD, POPOVER, 0))
+    add(Mutation.Insert(FRAME, CARD, 0))
+}
 
 /**
  * An open popover holding a menu: a header text followed by three pressable rows inside a
@@ -290,6 +322,73 @@ class PopoverTest {
             offset = 8, margin = 8, LayoutDirection.Ltr,
         )
         assertEquals(IntOffset(100, WINDOW_HEIGHT - 8 - 400), placed)
+    }
+
+    // ----- a side box: placed beside one box, lined up with another ----------------------
+
+    /**
+     * A composer's chip menu: the card is the side box and the chip inside it the anchor.
+     * The content opens 8 below the card, at the chip's leading edge.
+     */
+    @Test
+    fun fr77_1_popover_opens_below_the_side_box_at_the_anchors_edge() {
+        val card = IntRect(left = 40, top = 300, right = 760, bottom = 420)
+        val chip = IntRect(left = 60, top = 380, right = 140, bottom = 404)
+        fun at(placement: PopoverPlacement, align: PopoverAlign = PopoverAlign.Start) =
+            popoverPosition(
+                chip, WINDOW, BOX, placement, align,
+                offset = 8, margin = 8, LayoutDirection.Ltr, sideBox = card,
+            )
+        assertEquals(IntOffset(60, 420 + 8), at(PopoverPlacement.Bottom))
+        assertEquals(IntOffset(60, 300 - 8 - 120), at(PopoverPlacement.Top))
+        // Across the side it still lines up with the chip, not the card: the chip's end
+        // edge less the content's width is past the window's start, so it is slid to the
+        // margin. Lined up with the card's end it would have been at 560.
+        assertEquals(IntOffset(8, 428), at(PopoverPlacement.Bottom, PopoverAlign.End))
+
+        // Sideways the box gives the side and the chip the height.
+        val list = IntRect(left = 100, top = 40, right = 300, bottom = 560)
+        val row = IntRect(left = 100, top = 200, right = 300, bottom = 240)
+        assertEquals(
+            IntOffset(300 + 8, 200),
+            popoverPosition(
+                row, WINDOW, BOX, PopoverPlacement.End, PopoverAlign.Start,
+                offset = 8, margin = 8, LayoutDirection.Ltr, sideBox = list,
+            ),
+        )
+    }
+
+    /** No room below the card: the content goes 8 above it, at the same x. */
+    @Test
+    fun fr77_1_popover_flips_above_the_side_box() {
+        val card = IntRect(left = 40, top = 420, right = 760, bottom = 540)
+        val chip = IntRect(left = 60, top = 500, right = 140, bottom = 524)
+        val placed = popoverPosition(
+            chip, WINDOW, BOX, PopoverPlacement.Bottom, PopoverAlign.Start,
+            offset = 8, margin = 8, LayoutDirection.Ltr, sideBox = card,
+        )
+        // Below the card, 548 + 120 runs past 592. Above it there is room.
+        assertEquals(IntOffset(60, 420 - 8 - 120), placed)
+    }
+
+    /** Without a side box the anchor decides both axes, exactly as before. */
+    @Test
+    fun fr77_1_popover_without_a_side_box_places_by_its_anchor() {
+        val chip = IntRect(left = 60, top = 380, right = 140, bottom = 404)
+        fun at(anchor: IntRect, sideBox: IntRect?) = popoverPosition(
+            anchor, WINDOW, BOX, PopoverPlacement.Bottom, PopoverAlign.Start,
+            offset = 8, margin = 8, LayoutDirection.Ltr, sideBox = sideBox,
+        )
+        assertEquals(IntOffset(60, 404 + 8), at(chip, null))
+        val low = IntRect(left = 100, top = 540, right = 180, bottom = 580)
+        assertEquals(IntOffset(100, 540 - 8 - 120), at(low, null))
+        assertEquals(
+            popoverPosition(
+                chip, WINDOW, BOX, PopoverPlacement.Bottom, PopoverAlign.Start,
+                offset = 8, margin = 8, LayoutDirection.Ltr,
+            ),
+            at(chip, null),
+        )
     }
 
     /** Content may be as large as the window less the margin on every side, and no larger. */
@@ -474,6 +573,50 @@ class PopoverTest {
         mainClock.advanceTimeByFrame()
         waitForIdle()
         check(900, 700)
+    }
+
+    /**
+     * On screen, with the card as the side box: the content stands below the card, at the
+     * anchor's leading edge, and follows the card when only the card grows.
+     */
+    @Test
+    fun fr77_1_popover_follows_the_side_box() = runDesktopComposeUiTest(WINDOW_WIDTH, WINDOW_HEIGHT) {
+        val connection = FakeHostConnection(sideBoxBatch(sideBox = CARD.toLong()))
+        show(connection)
+
+        fun check(cardHeight: Float) {
+            val card = onNodeWithTag(nodeTestTag(CARD)).getBoundsInRoot()
+            val anchor = onNodeWithTag(popoverAnchorTestTag(POPOVER)).getBoundsInRoot()
+            val box = onNodeWithTag(nodeTestTag(POPOVER)).getBoundsInRoot()
+            near(cardHeight.dp, card.bottom - card.top, "the card's height")
+            near(card.bottom + OFFSET.dp, box.top, "the box's top below a $cardHeight tall card")
+            assertTrue(box.left >= anchor.left, "the box starts at or after the anchor: $box")
+            assertTrue(box.left.value <= 16f, "and no further in than the margin: $box")
+        }
+        check(CARD_HEIGHT)
+
+        // Only the card changes. The anchor stays where it was, at the card's top.
+        val anchorBefore = onNodeWithTag(popoverAnchorTestTag(POPOVER)).getBoundsInRoot()
+        send(connection, Mutation.SetModifier(CARD, 1, ProtocolModifier.Height(300f)))
+        near(
+            anchorBefore.top,
+            onNodeWithTag(popoverAnchorTestTag(POPOVER)).getBoundsInRoot().top,
+            "the anchor's top",
+        )
+        check(300f)
+    }
+
+    /** A side box of 0, or of a node the table does not have, is no side box. */
+    @Test
+    fun fr77_1_popover_without_a_side_box_places_by_its_anchor_on_screen() {
+        for (sideBox in listOf(null, 0L, 999L)) {
+            runDesktopComposeUiTest(WINDOW_WIDTH, WINDOW_HEIGHT) {
+                show(FakeHostConnection(sideBoxBatch(sideBox)))
+                val anchor = onNodeWithTag(popoverAnchorTestTag(POPOVER)).getBoundsInRoot()
+                val box = onNodeWithTag(nodeTestTag(POPOVER)).getBoundsInRoot()
+                near(anchor.bottom + OFFSET.dp, box.top, "the box's top with side box $sideBox")
+            }
+        }
     }
 
     /** A scrim is drawn only when the node asked for one, and covers the window. */
