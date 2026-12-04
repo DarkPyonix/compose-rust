@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Usage: renderer/android/scrollprobe/run-probe.sh [apk]
 #
-# Runs the Android renderer's scrolling cases on the device or emulator adb sees: installs the
-# probe app, starts it and waits for its verdict in logcat. "scroll probe: ok" passes;
-# "scroll probe: N failed", or no verdict in 180 s, fails. Every "scroll probe:" line is
-# printed.
+# Runs the Android renderer's device cases on the device or emulator adb sees: installs the
+# probe app, then for each case set starts its activity and waits for its verdict in logcat.
+# The sets are the scrolling cases ("scroll probe:", DxcScrollProbe) and the picture format
+# cases ("image probe:", DxcImageProbe). "<set> probe: ok" passes a set; "<set> probe: N
+# failed", or no verdict in 180 s, fails it. Every probe line is printed, and the script
+# fails if any set failed. PROBE_SETS="image" runs only the named sets.
 #
 # Build the app first, from this folder:
 #   ../../kotlin build
@@ -14,24 +16,36 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 apk="${1:-$(find "$here/build" -name '*.apk' ! -name '*unsigned*' 2>/dev/null | head -1)}"
 [[ -n "$apk" && -f "$apk" ]] || { echo "run-probe.sh: no probe APK; build the probe first" >&2; exit 1; }
 package=dev.darkpyonix.composerust.scrollprobe
-activity=dev.darkpyonix.composerust.android.ScrollProbeActivity
 
 adb install -r "$apk" >/dev/null
-adb shell am force-stop "$package"
-adb logcat -c
-adb shell am start -n "$package/$activity" >/dev/null
 
-lines=""
-for _ in $(seq 1 180); do
-    lines="$(adb logcat -d -s DxcScrollProbe:I | grep 'scroll probe:' || true)"
-    if grep -qE 'scroll probe: (ok|[0-9]+ failed)$' <<<"$lines"; then
-        echo "$lines"
-        grep -qE 'scroll probe: ok$' <<<"$lines"
-        exit
-    fi
-    sleep 1
+# <set> <activity> <logcat tag>
+run_set() {
+    local set="$1" activity="$2" tag="$3" lines=""
+    adb shell am force-stop "$package"
+    adb logcat -c
+    adb shell am start -n "$package/dev.darkpyonix.composerust.android.$activity" >/dev/null
+    for _ in $(seq 1 180); do
+        lines="$(adb logcat -d -s "$tag:I" | grep "$set probe:" || true)"
+        if grep -qE "$set probe: (ok|[0-9]+ failed)\$" <<<"$lines"; then
+            echo "$lines"
+            grep -qE "$set probe: ok\$" <<<"$lines"
+            return
+        fi
+        sleep 1
+    done
+    echo "$lines"
+    echo "run-probe.sh: no verdict from the $set cases in 180 s" >&2
+    adb logcat -d | tail -200 >&2
+    return 1
+}
+
+failed=0
+for set in ${PROBE_SETS:-scroll image}; do
+    case "$set" in
+        scroll) run_set scroll ScrollProbeActivity DxcScrollProbe || failed=1 ;;
+        image) run_set image ImageProbeActivity DxcImageProbe || failed=1 ;;
+        *) echo "run-probe.sh: no case set '$set'" >&2; failed=1 ;;
+    esac
 done
-echo "$lines"
-echo "run-probe.sh: no verdict from the scroll cases in 180 s" >&2
-adb logcat -d | tail -200 >&2
-exit 1
+exit $failed

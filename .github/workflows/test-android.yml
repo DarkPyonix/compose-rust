@@ -1,6 +1,7 @@
-# The Android renderer's scrolling on an emulator: renderer/android/scrollprobe, an app that
+# The Android renderer on an emulator: renderer/android/scrollprobe, an app that
 # drives the renderer's tree with real touch and mouse wheel events and reports each case to
-# logcat. These cases need a device: Amper builds no R classes for an Android unit test's
+# logcat, and the picture format cases (WebP, GIF, AVIF through Android's own decoders) in
+# the same app. These cases need a device: Amper builds no R classes for an Android unit test's
 # AAR dependencies, which Compose's ComposeView needs, and has no instrumented test task.
 # Called by the development CI.
 name: Android test
@@ -13,7 +14,7 @@ env:
 
 jobs:
   scroll:
-    name: Run the scrolling cases (Android, emulator)
+    name: Run the scrolling and picture cases (Android, emulator)
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
