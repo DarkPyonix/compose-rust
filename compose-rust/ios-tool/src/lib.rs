@@ -22,10 +22,14 @@
 pub mod args;
 pub mod bundle;
 pub mod config;
+pub mod outcome;
 pub mod plist;
 pub mod process;
 pub mod renderer;
+pub mod run;
 pub mod sha;
+pub mod simctl;
+pub mod time;
 
 /// A fresh directory for a unit test, under the workspace's `target/` so a test run
 /// leaves nothing outside the checkout.

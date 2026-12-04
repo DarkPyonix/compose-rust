@@ -1,7 +1,7 @@
 //! `compose-rust-ios`: see the crate documentation, or `compose-rust-ios --help`.
 
 use compose_rust_ios::args::{self, Command};
-use compose_rust_ios::bundle;
+use compose_rust_ios::{bundle, run};
 
 fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -17,10 +17,7 @@ fn main() {
                 1
             }
         },
-        Ok(Command::Run(_)) => {
-            eprintln!("error: run is not part of this build");
-            4
-        }
+        Ok(Command::Run(run_args)) => run::run(&run_args),
         Err(message) => {
             eprintln!("error: {message}");
             eprint!("{}", args::USAGE);

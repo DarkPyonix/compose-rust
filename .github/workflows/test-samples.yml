@@ -830,7 +830,7 @@ jobs:
       - name: Install the pinned Rust toolchain
         run: |
           rustup toolchain install stable --profile minimal && rustup default stable
-          rustup target add aarch64-apple-ios-sim
+          rustup target add aarch64-apple-ios-sim aarch64-apple-ios
 
       - name: Cache the Kotlin toolchain and Maven dependencies
         id: cache-3
@@ -867,6 +867,53 @@ jobs:
           done
           [[ $built -gt 0 ]] || { echo "::error::no sample built for iOS"; exit 1; }
           cd artifacts && shasum -a 256 *.tar.gz > SHA256SUMS-ios-simulator
+
+      # The sample bundle above is compose-rust-ios's. From here the same tool is checked
+      # the way an application uses it: the bundle runs to its first frame on the
+      # simulator, its signature and its exported Host symbols hold, a device build stops
+      # without signing facts and hands the bundle to a sign command, and a crashing
+      # application is reported as one. scripts/tests/ios-tool.test.sh holds each check.
+      - name: Run the sample bundle on the simulator with compose-rust-ios run
+        env:
+          IOS_TOOL_CI: 1
+          IOS_TOOL_OUT: ${{ runner.temp }}/ios-tool
+        run: |
+          ./scripts/tests/ios-tool.test.sh \
+            fr94_sample_bundle_runs_on_the_simulator \
+            fr95_sample_runs_to_its_first_frame_on_the_simulator \
+            fr94_host_symbols_are_exported
+
+      - name: Build the renderer for a device
+        run: ./renderer/desktop/scripts/build-ios.sh --target device
+
+      - name: Link for a device, refuse it unsigned, and sign it through the hook
+        env:
+          IOS_TOOL_CI: 1
+          IOS_TOOL_OUT: ${{ runner.temp }}/ios-tool
+        run: ./scripts/tests/ios-tool.test.sh fr94_device_link_refuses_unsigned_and_calls_the_hook
+
+      - name: Report a crashing application as a crash
+        env:
+          IOS_TOOL_CI: 1
+          IOS_TOOL_OUT: ${{ runner.temp }}/ios-tool
+        run: ./scripts/tests/ios-tool.test.sh fr95_a_crashing_app_reports_its_crash
+
+      - name: Bundle an application outside the workspace with the released renderer
+        # Only for a release: the fixture depends on compose-rust from crates.io, so the
+        # version being released has to be there, with its renderer on its GitHub release.
+        if: ${{ inputs.tag != '' }}
+        env:
+          IOS_TOOL_CI: 1
+          IOS_TOOL_OUT: ${{ runner.temp }}/ios-tool
+        run: ./scripts/tests/ios-tool.test.sh fr94_out_of_tree_crate_bundles_with_the_released_renderer
+
+      - name: Keep what compose-rust-ios run saw
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-tool-runs
+          path: ${{ runner.temp }}/ios-tool/
+          if-no-files-found: ignore
 
       - uses: actions/upload-artifact@v4
         with:

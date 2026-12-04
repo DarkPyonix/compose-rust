@@ -1,0 +1,16 @@
+# An application that panics as it starts, so compose-rust-ios run can be seen to report
+# a crash (exit code 3) with the evidence it collects. Its own workspace, built against
+# this checkout's compose-rust.
+[package]
+name = "ios-crash-fixture"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+
+[dependencies]
+compose-rust = { path = "../../../compose-rust" }
+
+[workspace]

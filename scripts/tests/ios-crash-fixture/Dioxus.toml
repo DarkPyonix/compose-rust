@@ -1,0 +1,5 @@
+[application]
+name = "CrashFixture"
+
+[bundle]
+identifier = "dev.darkpyonix.composerust.tests.crashfixture"

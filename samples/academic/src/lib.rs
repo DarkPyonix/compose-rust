@@ -697,6 +697,11 @@ pub fn app() {
         Some(PAGE_MEASURE)
     };
 
+    // Says, once, that the first screen has been composed. It prints only when
+    // COMPOSE_RUST_TEST_MARKERS is set, which is how `compose-rust-ios run --expect-mark
+    // ready` knows the sample reached its own code and not just the renderer.
+    remember(|| compose_rust::test_marker("ready"));
+
     let destination = remember(|| mutable_state_of(Destination::Skills));
     let chosen_stage = remember(|| mutable_state_of(2_u32));
 

@@ -15,6 +15,7 @@ import dev.darkpyonix.composerust.runtime.ComposeRustHost
 import dev.darkpyonix.composerust.runtime.HostConnection
 import dev.darkpyonix.composerust.runtime.reduceTransparency
 import kotlinx.cinterop.ObjCObjectBase.OverrideInit
+import kotlinx.cinterop.useContents
 import platform.Foundation.NSClassFromString
 import platform.Foundation.NSItemProvider
 import platform.Foundation.NSNotificationCenter
@@ -171,8 +172,12 @@ private object IosRendererSession {
     fun ensureHost(): ComposeRustHost {
         host?.let { return it }
         ensurePlatformConfigured()
-        val created = ComposeRustHost(hostConnectionFactory())
+        val connection = hostConnectionFactory()
+        val created = ComposeRustHost(
+            if (iosTestMarkers.enabled) MarkingHostConnection(connection, iosTestMarkers) else connection,
+        )
         created.start()
+        iosTestMarkers.hostInit()
         host = created
         return created
     }
@@ -219,6 +224,9 @@ private object IosRendererSession {
                     Modifier.fillMaxSize(),
                     windowNodeId = windowNodeId,
                 )
+                FirstFrameMarker(iosTestMarkers) {
+                    window.bounds.useContents { size.width.toInt() to size.height.toInt() }
+                }
             }
         }
         return rendererRootViewController(content)

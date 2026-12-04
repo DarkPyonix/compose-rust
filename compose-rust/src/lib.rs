@@ -53,6 +53,7 @@ pub mod runtime;
 pub mod schema;
 pub mod spans;
 pub mod storage;
+mod test_marker;
 pub mod theme;
 pub mod time;
 pub mod tokens;
@@ -130,6 +131,7 @@ pub use schema::{Cursor, PointerKind, PointerType, UserSelect, WheelDeltaMode};
 pub use schema::{FormatOp, ListKind, ParagraphRole};
 pub use schema::{MinimapSide, WordWrapMode};
 pub use schema::{NativeHandle, NativeParentKind};
+pub use test_marker::{TEST_MARKERS_ENV, test_marker};
 pub use theme::{
     ThemeHandle, resolved_color_scheme, subscribe_system_color_scheme, system_color_scheme,
 };
