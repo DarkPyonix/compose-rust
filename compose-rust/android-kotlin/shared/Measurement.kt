@@ -22,6 +22,8 @@ import dev.darkpyonix.composerust.foundation.ResolvedText
 import dev.darkpyonix.composerust.foundation.TextInput
 import dev.darkpyonix.composerust.foundation.TextRun
 import dev.darkpyonix.composerust.foundation.fontFeatureSettings
+import dev.darkpyonix.composerust.foundation.keepsWords
+import dev.darkpyonix.composerust.foundation.longestWordWidth
 import dev.darkpyonix.composerust.foundation.resolveText
 import dev.darkpyonix.composerust.foundation.spanFontFeatureSettings
 import dev.darkpyonix.composerust.protocol.FontRefRecords
@@ -219,7 +221,21 @@ internal class MeasureContext(
                 } else {
                     (width * density.density).roundToInt()
                 }
-                described(layout(resolved, maxWidth, density), width = null, density)
+                // Laid out the way the drawn text is: no narrower than its longest word, and
+                // when that word is wider than the bound, it reports the bound and the word is
+                // clipped there.
+                val floor = if (maxWidth != Constraints.Infinity && keepsWords(input, resolved)) {
+                    val own = ceil(MultiParagraphIntrinsics(resolved.text, resolved.style, resolved.placeholders, density, fontFamilyResolver).minIntrinsicWidth).toInt()
+                    maxOf(longestWordWidth(input, theme, table.assets, density, fontFamilyResolver), own)
+                } else {
+                    0
+                }
+                if (floor > maxWidth) {
+                    val laid = layout(resolved, floor, density)
+                    described(laid, width = minOf(laid.size.width, maxWidth) / density.density, density)
+                } else {
+                    described(layout(resolved, maxWidth, density), width = null, density)
+                }
             }
             else -> Measured.MALFORMED
         }
