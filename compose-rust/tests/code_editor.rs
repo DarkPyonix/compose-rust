@@ -1356,6 +1356,14 @@ fn code_pointer(
     kind: compose_rust::PointerKind,
     position: Option<Position>,
 ) -> EventPayload<'static> {
+    code_pointer_at(kind, position, None)
+}
+
+fn code_pointer_at(
+    kind: compose_rust::PointerKind,
+    position: Option<Position>,
+    gutter_line: Option<u32>,
+) -> EventPayload<'static> {
     EventPayload::CodePointer {
         kind,
         pointer_id: 1,
@@ -1371,6 +1379,7 @@ fn code_pointer(
         delta_mode: compose_rust::WheelDeltaMode::Pixel,
         timestamp_nanos: 123_456_789_000,
         position,
+        gutter_line,
     }
 }
 
@@ -1445,8 +1454,9 @@ fn fr38_editor_pointer_reports_text_position_on_the_wire() {
     )
     .unwrap();
     assert_eq!(&nowhere[72..80], &[0xff; 8]);
-    // Half of nowhere is a record the two sides disagree on, and a short one is refused.
-    nowhere[72..76].copy_from_slice(&0_u32.to_le_bytes());
+    // A column with no line is a record the two sides disagree on, and a short one is
+    // refused. (A line with no column is the gutter: fr38_editor_pointer_over_the_gutter_carries_the_line.)
+    nowhere[76..80].copy_from_slice(&0_u32.to_le_bytes());
     assert!(decode_event(&nowhere).is_err());
     wire[2] = 72;
     assert_eq!(
@@ -1468,6 +1478,55 @@ fn fr38_editor_pointer_reports_text_position_on_the_wire() {
     )
     .unwrap();
     assert_eq!(&events[1547..1627], expected.as_slice());
+}
+
+/// Over the gutter, the record carries the line of the row under the pointer and no column,
+/// and the Host reads it as that line with no character, beside the button, so a secondary
+/// press there can open a menu for the line.
+#[test]
+fn fr38_editor_pointer_over_the_gutter_carries_the_line() {
+    let mut gutter = code_pointer_at(compose_rust::PointerKind::Down, None, Some(7));
+    if let EventPayload::CodePointer { buttons, button, .. } = &mut gutter {
+        *buttons = 2;
+        *button = 2;
+    }
+    let (length, decoded) = round_trip(gutter.clone());
+    assert_eq!(length, 80);
+    let read = CodePointer::from_payload(&decoded.payload).expect("a code pointer");
+    assert_eq!(read.gutter_line, Some(7));
+    assert_eq!(read.position, None);
+    assert_eq!(read.event.button(), 2);
+    assert_eq!(read.event.kind(), compose_rust::PointerKind::Down);
+
+    // On the wire: the line, then no column.
+    let mut wire = Vec::new();
+    encode_event(&HostEvent::new(3, 9, gutter), &mut wire).unwrap();
+    assert_eq!(&wire[72..80], &[7, 0, 0, 0, 0xff, 0xff, 0xff, 0xff]);
+
+    // The first line is line 0.
+    let (_, decoded) = round_trip(code_pointer_at(
+        compose_rust::PointerKind::Down,
+        None,
+        Some(0),
+    ));
+    assert_eq!(
+        CodePointer::from_payload(&decoded.payload).unwrap().gutter_line,
+        Some(0)
+    );
+
+    // Over a character, there is no gutter line.
+    let (_, decoded) = round_trip(code_pointer(
+        compose_rust::PointerKind::Down,
+        Some(Position::new(1, 13)),
+    ));
+    assert_eq!(
+        CodePointer::from_payload(&decoded.payload).unwrap().gutter_line,
+        None
+    );
+    // Over neither, neither.
+    let (_, decoded) = round_trip(code_pointer(compose_rust::PointerKind::Move, None));
+    let read = CodePointer::from_payload(&decoded.payload).unwrap();
+    assert_eq!((read.position, read.gutter_line), (None, None));
 }
 
 /// The two backgrounds are decoration kinds 5 and 6, after the four there were, in the

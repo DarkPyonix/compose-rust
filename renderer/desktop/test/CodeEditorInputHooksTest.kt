@@ -10,6 +10,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.MouseButton
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
@@ -214,7 +215,7 @@ class CodeEditorInputHooksTest {
                         Mutation.SetProp(
                             EDITOR,
                             PropertyKind.PointerKinds,
-                            PropertyValue.Integer(pointerKindBit(PointerKind.Down).toLong()),
+                            PropertyValue.Integer((pointerKindBit(PointerKind.Down) or pointerKindBit(PointerKind.ContextMenu)).toLong()),
                         ),
                         // Where the `b` of `beta` is, which is where the test clicks.
                         Mutation.QueryPositionRect(EDITOR, 1, 1, 4),
@@ -266,12 +267,40 @@ class CodeEditorInputHooksTest {
                 assertEquals(0, pointers().last().modifiers, "$path")
                 assertEquals(CodePosition(1, 4), caret().caret, "$path: a press the Host let go did not move the caret")
 
-                // Over the gutter there is no character.
+                // Over the gutter there is no character, and the line beside it goes without
+                // a column (fr38_editor_pointer_over_the_gutter_carries_the_line).
                 mainClock.advanceTimeBy(2_000)
                 editor.performMouseInput {
                     moveTo(Offset(2f, point.y))
                     press()
                     release()
+                }
+                waitForIdle()
+                assertEquals(1 to -1, pointers().last().let { it.line to it.column }, "$path")
+                assertEquals(PointerKind.Down, pointers().last().kind, "$path")
+
+                // A secondary press over the gutter beside the first line is the menu, and says
+                // which line it is beside, so a gutter menu can open there for that line.
+                take = true
+                mainClock.advanceTimeBy(2_000)
+                val first = Offset(2f, point.y - letter.height)
+                editor.performMouseInput {
+                    moveTo(first)
+                    press(MouseButton.Secondary)
+                    release(MouseButton.Secondary)
+                }
+                waitForIdle()
+                val menu = pointers().last()
+                assertEquals(PointerKind.ContextMenu, menu.kind, "$path")
+                assertEquals(0 to -1, menu.line to menu.column, "$path: the menu is beside the first line")
+                assertTrue(abs(first.x - menu.x) <= 0.6f && abs(first.y - menu.y) <= 0.6f, "$path: at $first, sent $menu")
+
+                // Below the last line (the text is three lines in a 160 dp editor), the gutter is beside no line.
+                mainClock.advanceTimeBy(2_000)
+                editor.performMouseInput {
+                    moveTo(Offset(2f, editor.fetchSemanticsNode().size.height - 4f))
+                    press(MouseButton.Secondary)
+                    release(MouseButton.Secondary)
                 }
                 waitForIdle()
                 assertEquals(-1 to -1, pointers().last().let { it.line to it.column }, "$path")

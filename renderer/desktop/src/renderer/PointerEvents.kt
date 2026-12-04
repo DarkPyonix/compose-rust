@@ -150,6 +150,14 @@ interface CodePointerTarget {
      * shows that is not the document's.
      */
     fun positionAt(x: Float, y: Float): CodePosition?
+
+    /**
+     * The line (0-based) of the row beside a point of the editor's view that is over the
+     * gutter, in its pixels, or null where the point is not over the gutter, or the row there
+     * is not one of the document's lines: a lens, a row a suggestion adds, a view zone, or
+     * below the last line.
+     */
+    fun gutterLineAt(x: Float, y: Float): Int?
 }
 
 /**
@@ -473,6 +481,8 @@ internal class HostPointerNode(
         val handler = host.handler(PropertyKind.OnCodePointer) ?: return false
         if (!router.alive(host.id)) return false
         val position = editor.positionAt(lastX, lastY)
+        // Over the gutter, the line goes without a column.
+        val gutterLine = if (position == null) editor.gutterLineAt(lastX, lastY) else null
         return dispatcher.dispatch(
             HostEvent.CodePointer(
                 nodeId = host.id,
@@ -490,7 +500,7 @@ internal class HostPointerNode(
                 deltaY = deltaY,
                 deltaMode = deltaMode,
                 timestampNanos = lastUptimeMillis * 1_000_000L,
-                line = position?.line ?: -1,
+                line = position?.line ?: gutterLine ?: -1,
                 column = position?.column ?: -1,
             ),
         )

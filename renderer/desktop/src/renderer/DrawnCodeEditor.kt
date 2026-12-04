@@ -447,6 +447,18 @@ private class DrawnState(
         return CodePosition(line, view.columnOnRow(row, local))
     }
 
+    override fun gutterLineAt(x: Float, y: Float): Int? {
+        // Asked in the editor's own coordinates, which a minimap on the left moves this part of.
+        val inside = x - originX
+        if (inside < 0f || inside >= gutterWidth) return null
+        val at = (y + docOffset).toInt()
+        if (y + docOffset < 0f || at >= rows.totalPx(rowPx)) return null
+        val line = rows.lineAtPx(at, rowPx)
+        // A lens above the line, the rows a suggestion adds and a view zone are not the line.
+        if (rows.textRowAtPx(line, at, rowPx) < 0) return null
+        return line
+    }
+
     fun positionAt(point: Offset): Pair<CodePosition, Boolean> {
         val at = (point.y + docOffset).toInt().coerceAtLeast(0)
         val line = rows.lineAtPx(at, rowPx).coerceIn(0, model.document.lineCount - 1)
