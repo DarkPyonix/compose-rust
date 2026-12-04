@@ -15,6 +15,7 @@ import androidx.compose.ui.scene.CanvasLayersComposeScene
 import androidx.compose.ui.scene.ComposeScene
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
+import dev.darkpyonix.composerust.foundation.WindowsMediaSession
 import dev.darkpyonix.composerust.protocol.Chrome
 import dev.darkpyonix.composerust.ui.node.LayoutProfile
 import java.lang.System
@@ -82,6 +83,11 @@ internal class Win32Window private constructor(
 ) {
 
     private val reportInput = System.getenv("DXC_REPORT_INPUT") != null
+
+    init {
+        // Counted among the windows that, all hidden, put the application in the background.
+        WindowsMediaSession.visibility.opened(this)
+    }
 
     /** The size the scene was last told. Changed only where a frame finds the buffer is new. */
     private var size = IntSize(measured.width, measured.height)
@@ -300,6 +306,9 @@ internal class Win32Window private constructor(
         // Windows delivers to, so the messages of this frame arrive here or not at all.
         Win32Loop.pump(if (busy) 0.0 else FRAME_SECONDS)
         deliverWindowsFileDialogs()
+        // The media keys pressed since the last turn, and the controls attached once the
+        // window they belong to is shown.
+        WindowsMediaSession.poll()
         work.runPending()
         if (DrawBench.due()) DrawBench.run(scene, context) { nanos }
         if (ResizeMetrics.due()) {
@@ -326,6 +335,7 @@ internal class Win32Window private constructor(
                 System.err.println("compose-rust: window heard $event")
             }
             textScale.receive(event)
+            receiveVisibility(this, event)
             // Files let go over the window go to the node under them.
             routeFileDrop(event)
             // Told which desktop it is, because the key numbers are Windows' own.
@@ -363,6 +373,7 @@ internal class Win32Window private constructor(
         drew = false
         work.runPending()
         applyPointerCancel()
+        WindowsMediaSession.poll()
         var heard = false
         Win32EditMenu.current = editMenu
         for (event in Win32Loop.drainEvents()) {
@@ -370,6 +381,7 @@ internal class Win32Window private constructor(
                 System.err.println("compose-rust: window heard $event")
             }
             textScale.receive(event)
+            receiveVisibility(this, event)
             routeFileDrop(event)
             if (!withheld(event)) scene.receive(event, win32 = true)
             nativeViews.receive(event)
@@ -496,6 +508,7 @@ internal class Win32Window private constructor(
         if (gone) return
         gone = true
         live.remove(native.window.rawValue.toLong())
+        WindowsMediaSession.visibility.closed(this)
         if (live.isEmpty()) Win32Loop.setDrawCallback(null)
         destroyHandle(native.window)
     }
@@ -510,6 +523,7 @@ internal class Win32Window private constructor(
 
     /** In this order: a message dispatched after the scene has closed would draw into it. */
     fun close() {
+        WindowsMediaSession.visibility.closed(this)
         Win32Loop.setDrawCallback(null)
         resizing = null
         scene.forgetPointer()

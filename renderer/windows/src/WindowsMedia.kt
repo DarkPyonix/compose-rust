@@ -9,6 +9,9 @@ import dev.darkpyonix.composerust.foundation.MediaEngineEvents
 import dev.darkpyonix.composerust.foundation.MediaEngineFactory
 import dev.darkpyonix.composerust.foundation.MediaPlatform
 import dev.darkpyonix.composerust.foundation.MediaSourceSpec
+import dev.darkpyonix.composerust.foundation.MediaTransportCalls
+import dev.darkpyonix.composerust.foundation.MediaTransportControls
+import dev.darkpyonix.composerust.foundation.WindowsMediaSession
 import dev.darkpyonix.composerust.protocol.MediaErrorCode
 import kotlin.concurrent.AtomicInt
 import kotlin.concurrent.AtomicLong
@@ -24,6 +27,7 @@ import kotlinx.cinterop.UIntVar
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.allocArray
+import kotlinx.cinterop.cstr
 import kotlinx.cinterop.get
 import kotlinx.cinterop.invoke
 import kotlinx.cinterop.memScoped
@@ -38,6 +42,7 @@ import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
 import kotlinx.cinterop.wcstr
 import org.jetbrains.skia.ColorAlphaType
+import org.thisisthepy.compose.window.WindowEvent
 import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageInfo
@@ -387,13 +392,84 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
     }
 }
 
+// The media transport controls of the Compose fork's
+// `extended/window/windows-shared/c/win32_media_controls.c`, compiled for MSVC and linked into
+// the same executable, called by symbol name as the toasts are. The native image reaches the
+// same C through the fork's graalvm-windows module.
+
+@SymbolName("dxc_media_controls_set_wake")
+private external fun mediaControlsSetWake(wake: CPointer<CFunction<() -> Unit>>?)
+
+@SymbolName("dxc_media_controls_start")
+private external fun mediaControlsStart(): Int
+
+@SymbolName("dxc_media_controls_update")
+private external fun mediaControlsUpdate(
+    title: CPointer<ByteVar>?,
+    playing: Int,
+    positionMs: Long,
+    durationMs: Long,
+    rate: Double,
+)
+
+@SymbolName("dxc_media_controls_clear")
+private external fun mediaControlsClear()
+
+@SymbolName("dxc_media_controls_next_event")
+private external fun mediaControlsNextEvent(value: CPointer<LongVar>?): Int
+
+/** Thread-safe: a press asks for the frame whose window turn takes it. */
+private fun wakeForPress() = RendererApi.requestFrame()
+
 /**
- * Installs Media Foundation's players. The system media transport controls are attached to
- * the window's HWND, which is the fork's window layer; until it exports them, Windows has
- * players without media keys.
+ * The system media transport controls of the application's window, through the fork's C.
+ * Every call is made on the UI thread; a press arrives on a thread of the system's, is queued
+ * by the C, and asks for a frame, and the window loop drains it through [MediaTransportControls.poll].
+ */
+internal object WindowsMediaCalls : MediaTransportCalls {
+    override fun start(): Boolean = mediaControlsStart() != 0
+
+    override fun update(title: String, playing: Boolean, positionMs: Long, durationMs: Long, rate: Double) {
+        memScoped {
+            mediaControlsUpdate(title.cstr.ptr, if (playing) 1 else 0, positionMs, durationMs, rate)
+        }
+    }
+
+    override fun clear() = mediaControlsClear()
+
+    override fun drain(onPress: (kind: Int, value: Long) -> Unit) {
+        memScoped {
+            val value = alloc<LongVar>()
+            while (true) {
+                value.value = 0L
+                val kind = mediaControlsNextEvent(value.ptr)
+                if (kind == 0) return
+                onPress(kind, value.value)
+            }
+        }
+    }
+}
+
+/**
+ * Installs Media Foundation's players, and the media keys and Now Playing flyout of the
+ * system media transport controls on the application's window.
  */
 fun installWindowsMedia() {
     MediaPlatform.engines = MediaEngineFactory { video, events ->
         if (MediaFoundation.load()) WindowsMediaEngine(video, events) else null
+    }
+    mediaControlsSetWake(staticCFunction(::wakeForPress))
+    WindowsMediaSession.install(WindowsMediaCalls)
+}
+
+/**
+ * Tells the media players what a window's hidden and shown events say: minimised or behind a
+ * locked session is hidden, and when every window is, a player that did not ask to play in
+ * the background pauses, as it does when an application goes to the background elsewhere.
+ */
+internal fun receiveVisibility(window: Any, event: WindowEvent) {
+    when {
+        event.isWindowHidden -> WindowsMediaSession.visibility.hidden(window)
+        event.isWindowShown -> WindowsMediaSession.visibility.shown(window)
     }
 }

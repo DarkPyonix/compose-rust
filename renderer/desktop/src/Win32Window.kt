@@ -12,6 +12,7 @@ import org.graalvm.nativeimage.c.type.CCharPointer
 import org.graalvm.nativeimage.c.type.CTypeConversion
 import org.graalvm.word.Pointer
 import org.graalvm.word.WordFactory
+import dev.darkpyonix.composerust.foundation.WindowsMediaSession
 import org.thisisthepy.compose.window.TextScale
 import org.thisisthepy.compose.window.WindowEvent
 import org.thisisthepy.compose.window.graalvm.windows.SWAPCHAIN_FORMAT
@@ -98,6 +99,8 @@ private external fun textScalePercent(): Int
  * it after that long, for the smoke runs.
  */
 internal fun runWin32Window(autoExitMillis: Long? = null) {
+    // The media keys, before the Host starts: its first batch may already play something.
+    installWin32MediaTransport()
     // The Host is started before there is a window, because what the window should look
     // like is in its first batch and a window cannot be told afterwards. Started on this
     // thread, which is the one every later call to it is made from: the boundary is a
@@ -145,6 +148,8 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
         host.shutdown()
         return
     }
+    // Counted as the application's one window, which hidden puts it in the background.
+    WindowsMediaSession.visibility.opened(window)
     // The window's own light or dark, for what the system draws of it: the caption of a window
     // with the system's chrome, and the frame of every window. Given before the first frame
     // from the theme the first batch set, and again in the scene below whenever it changes.
@@ -302,6 +307,9 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
             // at all.
             window.pump(if (busy) 0.0 else FRAME_SECONDS)
             LatencyTrace.mark("loop turn")
+            // The media keys pressed since the last turn, and the controls attached once the
+            // window is shown.
+            WindowsMediaSession.poll()
             FrameMainDispatcher.runPending()
             work.runPending()
             var heard = false
@@ -324,6 +332,7 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
                 if (event.isTextScaleChanged) {
                     textScale.receive(WindowEvent.TextScaleChanged(TextScale.fromWindowsPercent(event.x.toInt())))
                 }
+                receiveWin32Visibility(window, event)
                 // Told which desktop it is, because the key numbers differ: the shared
                 // table is macOS's, and without this Home arrives as Enter.
                 scene.receive(event, win32 = true)
@@ -348,6 +357,7 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
         // be a frame drawn into it.
         Win32Frames.paint = null
         window.forgetFrameCallback()
+        WindowsMediaSession.visibility.closed(window)
         scene.forgetPointer()
         scene.close()
         context.close()

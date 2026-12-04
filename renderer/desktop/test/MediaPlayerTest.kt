@@ -22,6 +22,9 @@ import dev.darkpyonix.composerust.foundation.MediaPlatform
 import dev.darkpyonix.composerust.foundation.MediaSourceSpec
 import dev.darkpyonix.composerust.foundation.MediaSystemCommands
 import dev.darkpyonix.composerust.foundation.MediaSystemControls
+import dev.darkpyonix.composerust.foundation.MediaTransportCalls
+import dev.darkpyonix.composerust.foundation.MediaTransportControls
+import dev.darkpyonix.composerust.foundation.WindowVisibility
 import dev.darkpyonix.composerust.foundation.drawVideoFrame
 import dev.darkpyonix.composerust.foundation.formatMediaTime
 import dev.darkpyonix.composerust.protocol.ColorScheme
@@ -120,6 +123,30 @@ private class FakeSystem : MediaSystemControls {
         if (owner === commands) owner = null
     }
     override fun backgroundAllowed() = allowBackground
+}
+
+/** The C of the Windows media transport controls, with a window that appears when told. */
+private class FakeTransportCalls : MediaTransportCalls {
+    var window = false
+    var title = ""
+    var playing = false
+    var durationMs = 0L
+    val presses = ArrayDeque<Pair<Int, Long>>()
+    override fun start() = window
+    override fun update(title: String, playing: Boolean, positionMs: Long, durationMs: Long, rate: Double) {
+        this.title = title
+        this.playing = playing
+        this.durationMs = durationMs
+    }
+    override fun clear() {
+        title = ""
+    }
+    override fun drain(onPress: (kind: Int, value: Long) -> Unit) {
+        while (presses.isNotEmpty()) {
+            val (kind, value) = presses.removeFirst()
+            onPress(kind, value)
+        }
+    }
 }
 
 private class MediaScreen(val connection: FakeHostConnection, val host: ComposeRustHost) {
@@ -365,6 +392,63 @@ class MediaPlayerTest {
         waitForIdle()
         assertTrue(!engines[1].playing)
         assertEquals(MediaErrorCode.NotAllowed, screen.failures.last().code)
+    }
+
+    @Test
+    fun fr96_media_keys_and_now_playing_on_windows() = runComposeUiTest {
+        val calls = FakeTransportCalls()
+        val controls = MediaTransportControls(calls)
+        MediaPlatform.system = controls
+        val screen = screen(page(player(AUDIO, WidgetKind.AudioPlayer, 0, url,
+            PropertyKind.MediaDescription to PropertyValue.Text("Episode"))))
+        send(screen, Mutation.MediaAction(AUDIO, MediaOp.Play, 0))
+        // Before the window is shown the controls find nothing to attach to.
+        assertTrue(!controls.attached)
+        runOnIdle {
+            calls.window = true
+            controls.poll()
+        }
+        assertEquals("Episode", calls.title)
+        assertEquals(10_000L, calls.durationMs)
+        assertTrue(calls.playing)
+
+        // The pause key, taken on the window's turn, pauses the player and is reported.
+        runOnIdle {
+            calls.presses += MediaTransportControls.PRESS_PAUSE to 0L
+            controls.poll()
+        }
+        waitForIdle()
+        assertTrue(!engines[0].playing)
+        assertEquals(MediaState.Paused, screen.states.last().state)
+        assertTrue(!calls.playing, "the flyout shows it paused")
+    }
+
+    @Test
+    fun fr96_background_playback_is_opt_in_on_windows() = runComposeUiTest {
+        val visibility = WindowVisibility(MediaPlatform::enteredBackground, MediaPlatform::enteredForeground)
+        val window = Any()
+        val screen = screen(page(
+            player(VIDEO, WidgetKind.VideoPlayer, 0, url, PropertyKind.MediaPlaying to PropertyValue.Bool(true)),
+            player(AUDIO, WidgetKind.AudioPlayer, 1, url,
+                PropertyKind.MediaPlaying to PropertyValue.Bool(true),
+                PropertyKind.MediaBackground to PropertyValue.Bool(true)),
+        ))
+        runOnIdle {
+            visibility.opened(window)
+            // Minimised, or behind a locked session.
+            visibility.hidden(window)
+        }
+        waitForIdle()
+        assertTrue(!engines[0].playing, "a player that did not ask pauses")
+        assertTrue(screen.states.any { it.state == MediaState.Paused }, "the pause is reported")
+        assertTrue(engines[1].playing, "a player that asked goes on")
+        assertTrue(screen.failures.isEmpty(), "Windows needs nothing declared to play in the background")
+
+        // Shown again, the paused player stays paused until it is played again.
+        runOnIdle { visibility.shown(window) }
+        waitForIdle()
+        assertTrue(!MediaPlatform.inBackground)
+        assertTrue(!engines[0].playing)
     }
 
     @Test
