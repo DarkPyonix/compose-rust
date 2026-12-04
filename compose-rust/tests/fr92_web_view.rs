@@ -8,8 +8,8 @@ mod support;
 
 use compose_rust::codegen;
 use compose_rust::protocol::{
-    self, HostEvent, MAX_RECORD_LEN, Mutation, ProtocolError, WebResourceBody, WebTextBody,
-    decode_batch, decode_event, decode_string_list, encode_event, encode_string_list,
+    self, HostEvent, MAX_RECORD_LEN, Mutation, ProtocolError, WebAnswerHead, WebResourceBody,
+    WebTextBody, decode_batch, decode_event, decode_string_list, encode_event, encode_string_list,
 };
 use compose_rust::schema::{
     AssetKind, EVENT_SCHEMA, EventPayload, NativeParentKind, PropertyKind, WebFocusDirection,
@@ -134,8 +134,10 @@ fn fr92_web_record_layout_is_fixed() {
         node_id: 7,
         request_id: 9,
         status: 200,
-        mime: "text/html",
-        headers: "",
+        head: WebAnswerHead::Inline {
+            mime: "text/html",
+            headers: "",
+        },
         body: WebResourceBody::Asset(5),
     }])
     .unwrap();
@@ -145,8 +147,10 @@ fn fr92_web_record_layout_is_fixed() {
             node_id: 7,
             request_id: 9,
             status: 200,
-            mime: "text/html",
-            headers: "",
+            head: WebAnswerHead::Inline {
+                mime: "text/html",
+                headers: "",
+            },
             body: WebResourceBody::Asset(5),
         }]
     );
@@ -277,8 +281,10 @@ fn fr92_inline_content_goes_up_to_the_record_limit() {
         node_id: 7,
         request_id: 1,
         status: 200,
-        mime: "",
-        headers: "",
+        head: WebAnswerHead::Inline {
+            mime: "",
+            headers: "",
+        },
         body: WebResourceBody::Inline(&body),
     }])
     .expect("a body up to the record limit rides in the record");
@@ -627,8 +633,10 @@ mod runtime {
                 node_id: node,
                 request_id: 1,
                 status: 200,
-                mime: "text/plain",
-                headers: "",
+                head: WebAnswerHead::Inline {
+                    mime: "text/plain",
+                    headers: "",
+                },
                 body: WebResourceBody::Inline(b"hello"),
             }]
         );
@@ -790,8 +798,10 @@ mod runtime {
                     node_id: node,
                     request_id: 1,
                     status: 200,
-                    mime: "text/plain",
-                    headers: "",
+                    head: WebAnswerHead::Inline {
+                        mime: "text/plain",
+                        headers: "",
+                    },
                     body: WebResourceBody::Inline(b"mine"),
                 }],
                 "the answer stays with the Host whose page asked"
@@ -848,6 +858,89 @@ mod runtime {
             panic!("a large body rides as an asset: {:?}", all[answer]);
         };
         assert_eq!(by_asset(&all, answer, asset_id), &body[..]);
+    }
+
+    #[test]
+    fn fr92_large_answer_headers_go_by_asset() {
+        static TAKEN: Mutex<Vec<WebResourceRequest>> = Mutex::new(Vec::new());
+        let (mut host, tree, _) = start(|| {
+            WebView!(
+                "app://local/",
+                on_resource_requested = Some(|request: WebResourceRequest| {
+                    TAKEN.lock().unwrap().push(request);
+                })
+            );
+        });
+        let (node, handler) = tree.handled("WebView", PropertyKind::OnWebResourceRequested)[0];
+        host.dispatch(request(node, handler, 4)).unwrap();
+        host.dispatch(request(node, handler, 5)).unwrap();
+        let mut taken = std::mem::take(&mut *TAKEN.lock().unwrap());
+        let both = taken.pop().unwrap();
+        let headers_only = taken.pop().unwrap();
+        // Headers alone longer than a record: once with a small body, once with a large one.
+        let cookie = "c".repeat(MAX_RECORD_LEN);
+        let headers = vec![("Set-Cookie".to_owned(), cookie.clone())];
+        let wire_headers = format!("Set-Cookie\0{cookie}\0");
+        let mime = "text/plain";
+        let large: Vec<u8> = (0..MAX_RECORD_LEN + 1)
+            .map(|index| (index % 251) as u8)
+            .collect();
+        headers_only
+            .responder
+            .answer(200, mime, &headers, b"small".to_vec());
+        both.responder.answer(200, mime, &headers, large.clone());
+        let batch = host.render_frame(0).unwrap().to_vec();
+        let all = decode_batch(&batch).unwrap();
+        let mut answers = all
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| matches!(m, Mutation::WebAnswerResource { .. }));
+        let mut head_bytes = format!("{mime}\0").into_bytes();
+        head_bytes.extend_from_slice(wire_headers.as_bytes());
+        for (index, expected_body) in [(4, &b"small"[..]), (5, &large[..])] {
+            let (at, answer) = answers.next().expect("both requests are answered");
+            let Mutation::WebAnswerResource {
+                request_id,
+                head: WebAnswerHead::Asset(head_asset),
+                body,
+                ..
+            } = *answer
+            else {
+                panic!("large headers ride as an asset: {answer:?}");
+            };
+            assert_eq!(request_id, index);
+            assert_eq!(by_asset(&all, at, head_asset), &head_bytes[..]);
+            match body {
+                WebResourceBody::Inline(inline) => assert_eq!(inline, expected_body),
+                WebResourceBody::Asset(body_asset) => {
+                    assert_ne!(body_asset, head_asset);
+                    assert_eq!(by_asset(&all, at, body_asset), expected_body);
+                }
+            }
+        }
+        assert!(
+            !all.iter()
+                .any(|m| matches!(m, Mutation::WebFailResource { .. })),
+            "nothing fails for its size"
+        );
+
+        // The record: bit 1 set, no MIME type, four header bytes holding the asset id.
+        let answer = encode(&[Mutation::WebAnswerResource {
+            node_id: 7,
+            request_id: 9,
+            status: 200,
+            head: WebAnswerHead::Asset(12),
+            body: WebResourceBody::Asset(13),
+        }])
+        .unwrap();
+        let record = records_end(&answer) - 36;
+        assert_eq!(&answer[record..record + 2], &47u16.to_le_bytes());
+        assert_eq!(&answer[record + 14..record + 16], &3u16.to_le_bytes());
+        assert_eq!(&answer[record + 16..record + 20], &0u32.to_le_bytes());
+        assert_eq!(&answer[record + 20..record + 24], &4u32.to_le_bytes());
+        assert_eq!(&answer[record + 24..record + 28], &4u32.to_le_bytes());
+        assert_eq!(&answer[record + 28..record + 32], &12u32.to_le_bytes());
+        assert_eq!(&answer[record + 32..record + 36], &13u32.to_le_bytes());
     }
 
     #[test]

@@ -834,8 +834,10 @@ sealed interface Mutation {
     /**
      * Answers the page's request [requestId]. [headers] is `name\u0000value\u0000` pairs.
      * The body is [body], or, where [flags] has `WebViewWire.ANSWER_ASSET`, the asset
-     * [assetId] and [body] is empty. [malformed] is as in [WebPostMessage]; the request
-     * still has to end, as a network error.
+     * [assetId] and [body] is empty. Where [flags] has `WebViewWire.ANSWER_HEAD_ASSET`,
+     * [mime] and [headers] are empty and the `Bytes` asset [headAssetId] holds them: the
+     * MIME type, a zero byte, then the header pairs. [malformed] is as in
+     * [WebPostMessage]; the request still has to end, as a network error.
      */
     class WebAnswerResource(
         val nodeId: Int,
@@ -847,20 +849,23 @@ sealed interface Mutation {
         val body: ByteArray,
         val assetId: Int,
         val malformed: String? = null,
+        val headAssetId: Int = 0,
     ) : Mutation {
         override fun equals(other: Any?): Boolean =
             this === other ||
                 (other is WebAnswerResource && nodeId == other.nodeId && requestId == other.requestId &&
                     status == other.status && flags == other.flags && mime == other.mime &&
                     headers == other.headers && body.contentEquals(other.body) &&
-                    assetId == other.assetId && malformed == other.malformed)
+                    assetId == other.assetId && malformed == other.malformed &&
+                    headAssetId == other.headAssetId)
 
         override fun hashCode(): Int =
             ((nodeId * 31 + requestId) * 31 + status) * 31 + body.contentHashCode()
 
         override fun toString(): String =
             "WebAnswerResource(nodeId=$nodeId, requestId=$requestId, status=$status, flags=$flags, " +
-                "mime=$mime, bodyLength=${body.size}, assetId=$assetId, malformed=$malformed)"
+                "mime=$mime, bodyLength=${body.size}, assetId=$assetId, headAssetId=$headAssetId, " +
+                "malformed=$malformed)"
     }
 
     /** Ends the page's request [requestId] as a network error. */
@@ -897,6 +902,11 @@ object WebViewWire {
 
     /** `WebAnswerResource`'s flags: the body is an asset id. */
     const val ANSWER_ASSET = 1
+    /**
+     * `WebAnswerResource`'s flags: the MIME type and the headers are an asset id, the asset
+     * holding the MIME type, a zero byte and the header pairs.
+     */
+    const val ANSWER_HEAD_ASSET = 2
     /**
      * The flags of `WebPostMessage` and `WebEvaluateJavascript`, and a `WebText` event's
      * asset flags: an asset id stands where the text would be.
@@ -1601,17 +1611,30 @@ object Protocol {
                         val headersLength = readU32(batch, base, available, offset + 20)
                         val bodyLength = readU32(batch, base, available, offset + 24)
                         val asset = (flags and WebViewWire.ANSWER_ASSET) != 0
+                        val headAsset = (flags and WebViewWire.ANSWER_HEAD_ASSET) != 0
                         val problem = webPartsProblem(length, 28, longArrayOf(mimeLength, headersLength, bodyLength))
                             ?: when {
-                                (flags and WebViewWire.ANSWER_ASSET.inv()) != 0 -> "has the unknown flags $flags"
+                                (flags and (WebViewWire.ANSWER_ASSET or WebViewWire.ANSWER_HEAD_ASSET).inv()) != 0 ->
+                                    "has the unknown flags $flags"
                                 asset && bodyLength != 4L -> "names an asset in $bodyLength bytes, not 4"
+                                headAsset && (mimeLength != 0L || headersLength != 4L) ->
+                                    "names a MIME and headers asset in $mimeLength and $headersLength bytes, not 0 and 4"
                                 else -> null
                             }
                         val mimeAt = offset + 28
                         val headersAt = mimeAt + mimeLength.toInt()
                         val bodyAt = headersAt + headersLength.toInt()
-                        val mime = if (problem == null) inlineText(batch, base, available, mimeAt, mimeLength.toInt()) else null
-                        val headers = if (mime != null) inlineText(batch, base, available, headersAt, headersLength.toInt()) else null
+                        val headAssetId = if (problem == null && headAsset) readU32(batch, base, available, headersAt).toInt() else 0
+                        val mime = when {
+                            problem != null -> null
+                            headAsset -> ""
+                            else -> inlineText(batch, base, available, mimeAt, mimeLength.toInt())
+                        }
+                        val headers = when {
+                            mime == null -> null
+                            headAsset -> ""
+                            else -> inlineText(batch, base, available, headersAt, headersLength.toInt())
+                        }
                         val headersProblem = when {
                             problem != null -> problem
                             mime == null || headers == null -> "carries a MIME type or headers that are not UTF-8"
@@ -1628,11 +1651,13 @@ object Protocol {
                             Mutation.WebAnswerResource(
                                 nodeId, requestId, status, flags, mime!!, headers!!, ByteArray(0),
                                 readU32(batch, base, available, bodyAt).toInt(),
+                                headAssetId = headAssetId,
                             )
                         } else {
                             Mutation.WebAnswerResource(
                                 nodeId, requestId, status, flags, mime!!, headers!!,
                                 inlineBytes(batch, base, available, bodyAt, bodyLength.toInt()), 0,
+                                headAssetId = headAssetId,
                             )
                         }
                     }
@@ -5240,7 +5265,7 @@ impl Default for WebViewVectorLists {
 /// takes the wrong length, the wrong padding or the wrong part cannot pass: Korean text,
 /// lengths that are not multiples of four, headers, and an answer of each body kind.
 pub fn web_view_vector_mutations(lists: &WebViewVectorLists) -> Vec<Mutation<'_>> {
-    use crate::protocol::{WebResourceBody, WebTextBody};
+    use crate::protocol::{WebAnswerHead, WebResourceBody, WebTextBody};
     let node_id = WEB_VIEW_VECTOR_NODE;
     let mut records = vec![Mutation::Create {
         node_id,
@@ -5331,16 +5356,20 @@ pub fn web_view_vector_mutations(lists: &WebViewVectorLists) -> Vec<Mutation<'_>
             node_id,
             request_id: 9,
             status: 200,
-            mime: "text/html",
-            headers: "x-a\0b\0",
+            head: WebAnswerHead::Inline {
+                mime: "text/html",
+                headers: "x-a\0b\0",
+            },
             body: WebResourceBody::Inline(b"<b>hi</b>"),
         },
         Mutation::WebAnswerResource {
             node_id,
             request_id: 10,
             status: 206,
-            mime: "application/wasm",
-            headers: "",
+            head: WebAnswerHead::Inline {
+                mime: "application/wasm",
+                headers: "",
+            },
             body: WebResourceBody::Asset(5),
         },
         Mutation::WebFailResource {

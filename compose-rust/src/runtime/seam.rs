@@ -358,16 +358,14 @@ impl Batch {
         node_id: u32,
         request_id: u32,
         status: u16,
-        mime: &str,
-        headers: &str,
+        head: crate::protocol::WebAnswerHead<'_>,
         body: crate::protocol::WebResourceBody<'_>,
     ) {
         self.write(Mutation::WebAnswerResource {
             node_id,
             request_id,
             status,
-            mime,
-            headers,
+            head,
             body,
         });
     }

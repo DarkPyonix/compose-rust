@@ -24,7 +24,7 @@ use std::rc::Rc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use crate::protocol::{WebResourceBody, WebTextBody};
+use crate::protocol::{WebAnswerHead, WebResourceBody, WebTextBody};
 use crate::runtime::Batch;
 use crate::schema::{AssetKind, EventPayload, WebTextEvent, web_flags};
 
@@ -240,7 +240,8 @@ fn join_headers(headers: &[(String, String)]) -> String {
 ///
 /// A body that fits in one record with the MIME type and the headers (a record holds up
 /// to 65,532 bytes) rides in it. A longer one is registered as a `Bytes` asset for the one
-/// batch that carries the answer, and the record names it.
+/// batch that carries the answer, and the record names it. MIME type and headers too long
+/// for a record go the same way, so an answer of any size reaches the page.
 ///
 /// The answer belongs to the Host whose page asked. If that Host is replaced before the
 /// answer is written, the answer is dropped: the new Renderer never heard of the request.
@@ -526,16 +527,6 @@ pub fn use_web_view_handle() -> WebViewHandle {
     crate::runtime::remember(WebViewHandle::new)
 }
 
-fn warn_too_long(what: &str, len: usize) {
-    #[cfg(debug_assertions)]
-    eprintln!(
-        "compose-rust: {what} of {len} bytes for a web view is longer than one record can \
-         carry and was not sent"
-    );
-    #[cfg(not(debug_assertions))]
-    let _ = (what, len);
-}
-
 // ----- the batch ------------------------------------------------------------------------
 
 /// Writes what handles asked and the answers kept since the last batch into this one.
@@ -619,8 +610,12 @@ fn write_text(
     }
 }
 
-/// One answer: in its record when it fits, through the asset path when only the body is
-/// too long, and as a failure when not even the MIME type and the headers fit.
+/// One answer. The MIME type and the headers ride in the record when they fit with the
+/// body or with an asset id in the body's place, and otherwise go as one `Bytes` asset (the
+/// MIME type, a zero byte, the header pairs). The body rides in the record when it fits
+/// beside them, and otherwise goes as an asset too. Each asset is registered, named and
+/// released in the same batch: the Renderer applies the records in order and takes its
+/// copy of the bytes when it applies the answer.
 fn write_answer(
     batch: &mut Batch,
     node: u32,
@@ -630,35 +625,44 @@ fn write_answer(
     headers: &str,
     body: &[u8],
 ) {
-    if crate::protocol::web_answer_record_len(mime, headers, body.len()).is_ok() {
-        batch.web_answer_resource(
-            node,
-            request_id,
-            status,
-            mime,
-            headers,
-            WebResourceBody::Inline(body),
-        );
-    } else if crate::protocol::web_answer_record_len(mime, headers, 4).is_ok() {
-        // Registered, named and released in the same batch: the Renderer applies the
-        // records in order and takes its copy of the bytes when it applies the answer.
+    use crate::protocol::web_answer_record_len;
+    // An asset id stands in for the MIME type and the headers as four header bytes.
+    let head_inline = web_answer_record_len(mime, headers, 4).is_ok();
+    let body_inline = if head_inline {
+        web_answer_record_len(mime, headers, body.len()).is_ok()
+    } else {
+        web_answer_record_len("", "\0\0\0\0", body.len()).is_ok()
+    };
+    let head_asset = if head_inline {
+        None
+    } else {
+        let asset_id = crate::asset::transient_id();
+        let mut bytes = Vec::with_capacity(mime.len() + 1 + headers.len());
+        bytes.extend_from_slice(mime.as_bytes());
+        bytes.push(0);
+        bytes.extend_from_slice(headers.as_bytes());
+        batch.register_asset(asset_id, AssetKind::Bytes, &bytes);
+        Some(asset_id)
+    };
+    let body_asset = if body_inline {
+        None
+    } else {
         let asset_id = crate::asset::transient_id();
         batch.register_asset(asset_id, AssetKind::Bytes, body);
-        batch.web_answer_resource(
-            node,
-            request_id,
-            status,
-            mime,
-            headers,
-            WebResourceBody::Asset(asset_id),
-        );
+        Some(asset_id)
+    };
+    batch.web_answer_resource(
+        node,
+        request_id,
+        status,
+        head_asset.map_or(
+            WebAnswerHead::Inline { mime, headers },
+            WebAnswerHead::Asset,
+        ),
+        body_asset.map_or(WebResourceBody::Inline(body), WebResourceBody::Asset),
+    );
+    for asset_id in head_asset.into_iter().chain(body_asset) {
         batch.release_asset(asset_id);
-    } else {
-        warn_too_long(
-            "an answer's MIME type and headers",
-            mime.len() + headers.len(),
-        );
-        batch.web_fail_resource(node, request_id);
     }
 }
 

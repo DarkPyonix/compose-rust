@@ -5220,6 +5220,9 @@ pub mod web_flags {
     pub const ERROR: u32 = 1;
     /// `WebAnswerResource`'s own flags half word: the body is an asset id.
     pub const ANSWER_ASSET: u16 = 1;
+    /// `WebAnswerResource`'s own flags half word: the MIME type and the headers are an
+    /// asset id, the asset holding the MIME type, a zero byte and the header pairs.
+    pub const ANSWER_HEAD_ASSET: u16 = 2;
     /// The flags half of `WebPostMessage` and `WebEvaluateJavascript`, and a `WebText`
     /// event's asset flags half: an asset id stands where the text would be. In a
     /// `WebText` or `WebResourceRequest` event it says the content follows the record in

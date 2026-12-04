@@ -1045,10 +1045,30 @@ class NodeTable {
         } else {
             mutation.body
         }
-        val headers = webHeaders(mutation.headers)
+        var mime = mutation.mime
+        var pairs = mutation.headers
+        if ((mutation.flags and WebViewWire.ANSWER_HEAD_ASSET) != 0) {
+            // The MIME type, a zero byte, then the header pairs, as the record would hold them.
+            val text = webAssetText(mutation.headAssetId, "WebAnswerResource", node.id)
+            val split = text?.indexOf('\u0000') ?: -1
+            val rest = if (split >= 0) text!!.substring(split + 1) else null
+            if (rest == null || (rest.isNotEmpty() && (!rest.endsWith('\u0000') || rest.count { it == '\u0000' } % 2 != 0))) {
+                if (text != null) {
+                    fail(
+                        TableError.INVALID_WEB_COMMAND,
+                        "WebAnswerResource on node ${node.id}: asset ${mutation.headAssetId} is not a MIME type and header pairs",
+                    )
+                }
+                node.webView?.fail(requestId)
+                return
+            }
+            mime = text!!.substring(0, split)
+            pairs = rest
+        }
+        val headers = webHeaders(pairs)
         // A request only exists while the view does, so an answer with no view is for one
         // that already ended, and is dropped like any late answer.
-        node.webView?.answer(requestId, mutation.status, mutation.mime, headers, body)
+        node.webView?.answer(requestId, mutation.status, mime, headers, body)
     }
 
     /** The `NativeView` a command names, or null after reporting that it names none. */

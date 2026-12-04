@@ -188,6 +188,16 @@ pub enum WebResourceBody<'a> {
     Asset(u32),
 }
 
+/// Where the MIME type and the headers of a `WebAnswerResource` are.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum WebAnswerHead<'a> {
+    /// In the record. `headers` is `name\0value\0` pairs.
+    Inline { mime: &'a str, headers: &'a str },
+    /// In the `Bytes` asset registered under this id, for a MIME type and headers too long
+    /// to ride in a record: the MIME type, a zero byte, then the header pairs.
+    Asset(u32),
+}
+
 /// Where the text of a `WebPostMessage` or a `WebEvaluateJavascript` is.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum WebTextBody<'a> {
@@ -503,14 +513,13 @@ pub enum Mutation<'a> {
         script: WebTextBody<'a>,
     },
     /// Answers the page's request `request_id` to one of the application's schemes.
-    /// `headers` is `name\0value\0` pairs; the body rides in the record or is a
-    /// registered asset.
+    /// The MIME type and the headers, and separately the body, each ride in the record or
+    /// are a registered asset.
     WebAnswerResource {
         node_id: u32,
         request_id: u32,
         status: u16,
-        mime: &'a str,
-        headers: &'a str,
+        head: WebAnswerHead<'a>,
         body: WebResourceBody<'a>,
     },
     /// Ends the page's request `request_id` as a network error.
@@ -2988,19 +2997,30 @@ impl BatchEncoder {
                 node_id,
                 request_id,
                 status,
-                mime,
-                headers,
+                head,
                 body,
             } => {
                 let asset_word;
-                let (flags, body): (u16, &[u8]) = match body {
+                let (body_flag, body): (u16, &[u8]) = match body {
                     WebResourceBody::Inline(bytes) => (0, *bytes),
                     WebResourceBody::Asset(asset_id) => {
                         asset_word = asset_id.to_le_bytes();
                         (crate::schema::web_flags::ANSWER_ASSET, &asset_word)
                     }
                 };
-                let parts = [mime.as_bytes(), headers.as_bytes(), body];
+                let head_word;
+                let (head_flag, mime, headers): (u16, &[u8], &[u8]) = match head {
+                    WebAnswerHead::Inline { mime, headers } => {
+                        (0, mime.as_bytes(), headers.as_bytes())
+                    }
+                    WebAnswerHead::Asset(asset_id) => {
+                        // No MIME type, and the asset id where the headers would be.
+                        head_word = asset_id.to_le_bytes();
+                        (crate::schema::web_flags::ANSWER_HEAD_ASSET, &[], &head_word)
+                    }
+                };
+                let flags = body_flag | head_flag;
+                let parts = [mime, headers, body];
                 let len = inline_record_len(WEB_ANSWER_RESOURCE_HEAD, &parts)?;
                 self.begin_record(TAG_WEB_ANSWER_RESOURCE, (len - 4) as u16);
                 self.put_u32(*node_id);
@@ -3633,7 +3653,11 @@ pub fn decode_batch(bytes: &[u8]) -> Result<Vec<Mutation<'_>>, ProtocolError> {
             TAG_WEB_ANSWER_RESOURCE if len >= WEB_ANSWER_RESOURCE_HEAD => {
                 let record = &bytes[position..position + len];
                 let flags = read_u16(record, 14)?;
-                if flags & !crate::schema::web_flags::ANSWER_ASSET != 0 {
+                if flags
+                    & !(crate::schema::web_flags::ANSWER_ASSET
+                        | crate::schema::web_flags::ANSWER_HEAD_ASSET)
+                    != 0
+                {
                     return Err(ProtocolError::InvalidValueKind(flags));
                 }
                 let body_len = read_u32(record, 24)?;
@@ -3652,14 +3676,25 @@ pub fn decode_batch(bytes: &[u8]) -> Result<Vec<Mutation<'_>>, ProtocolError> {
                 } else {
                     WebResourceBody::Inline(body)
                 };
-                let headers = inline_str(headers)?;
-                check_web_headers(headers)?;
+                let head = if flags & crate::schema::web_flags::ANSWER_HEAD_ASSET != 0 {
+                    // No MIME type, and an asset id in the headers' place.
+                    if !mime.is_empty() || headers.len() != 4 {
+                        return Err(ProtocolError::InvalidRecordLength);
+                    }
+                    WebAnswerHead::Asset(read_u32(headers, 0)?)
+                } else {
+                    let headers = inline_str(headers)?;
+                    check_web_headers(headers)?;
+                    WebAnswerHead::Inline {
+                        mime: inline_str(mime)?,
+                        headers,
+                    }
+                };
                 Mutation::WebAnswerResource {
                     node_id: read_u32(record, 4)?,
                     request_id: read_u32(record, 8)?,
                     status: read_u16(record, 12)?,
-                    mime: inline_str(mime)?,
-                    headers,
+                    head,
                     body,
                 }
             }

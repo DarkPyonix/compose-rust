@@ -159,6 +159,95 @@ class WebViewInterpreterTest {
     }
 
     @Test
+    fun fr92_large_answer_headers_go_by_asset() {
+        table.node(WEB)!!.webView = view
+        val cookie = "c".repeat(70_000)
+        val head = "text/plain\u0000Set-Cookie\u0000$cookie\u0000".encodeToByteArray()
+        table.apply(Mutation.RegisterAsset(50, AssetKind.Bytes.ordinal + 1, head))
+        table.apply(
+            Mutation.WebAnswerResource(
+                WEB, 3, 200, WebViewWire.ANSWER_HEAD_ASSET, "", "", "hi".encodeToByteArray(), 0,
+                headAssetId = 50,
+            ),
+        )
+        assertEquals(listOf("answer 3 200 text/plain {Set-Cookie=$cookie}"), view.calls)
+        assertContentEquals("hi".encodeToByteArray(), view.bodies.last())
+
+        // Both bits: the body is an asset as well.
+        val body = ByteArray(100_000) { (it % 251).toByte() }
+        table.apply(Mutation.RegisterAsset(51, AssetKind.Bytes.ordinal + 1, body))
+        table.apply(
+            Mutation.WebAnswerResource(
+                WEB, 4, 200, WebViewWire.ANSWER_ASSET or WebViewWire.ANSWER_HEAD_ASSET, "", "", ByteArray(0), 51,
+                headAssetId = 50,
+            ),
+        )
+        table.apply(Mutation.ReleaseAsset(50))
+        table.apply(Mutation.ReleaseAsset(51))
+        assertEquals("answer 4 200 text/plain {Set-Cookie=$cookie}", view.calls.last())
+        assertContentEquals(body, view.bodies.last())
+        assertTrue(codes().isEmpty())
+
+        // An asset with no zero byte after the MIME type, or none at all, ends the request.
+        table.apply(Mutation.RegisterAsset(52, AssetKind.Bytes.ordinal + 1, "text/plain".encodeToByteArray()))
+        table.apply(Mutation.WebAnswerResource(WEB, 5, 200, WebViewWire.ANSWER_HEAD_ASSET, "", "", ByteArray(0), 0, headAssetId = 52))
+        assertEquals("fail 5", view.calls.last())
+        table.apply(Mutation.WebAnswerResource(WEB, 6, 200, WebViewWire.ANSWER_HEAD_ASSET, "", "", ByteArray(0), 0, headAssetId = 53))
+        assertEquals("fail 6", view.calls.last())
+        assertEquals(listOf(TableError.INVALID_WEB_COMMAND, TableError.INVALID_WEB_COMMAND), codes())
+
+        // On the wire: bit 1, no MIME type, and the asset id in the headers' four bytes.
+        val record = ByteBuffer.allocate(36).order(ByteOrder.LITTLE_ENDIAN)
+        record.putShort(47).putShort(36).putInt(WEB).putInt(7).putShort(200.toShort())
+            .putShort(WebViewWire.ANSWER_HEAD_ASSET.toShort()).putInt(0).putInt(4).putInt(2)
+            .putInt(50).put("ok".encodeToByteArray()).putShort(0)
+        val batch = ByteBuffer.allocate(12 + 36).order(ByteOrder.LITTLE_ENDIAN)
+        batch.putShort(0).putShort(12).putInt(12 + 36).putInt(1).put(record.array())
+        val decoded = ArrayList<Mutation>()
+        Protocol.decode(ByteBuffer.wrap(batch.array()).order(ByteOrder.LITTLE_ENDIAN)) { decoded += it }
+        val answer = decoded.single() as Mutation.WebAnswerResource
+        assertNull(answer.malformed)
+        assertEquals(50, answer.headAssetId)
+        assertEquals("", answer.mime)
+        assertContentEquals("ok".encodeToByteArray(), answer.body)
+    }
+
+    @Test
+    fun fr92_an_event_over_the_buffer_ceiling_is_refused_cleanly() {
+        val node = table.node(WEB)!!
+        node.webView = view
+        for ((index, kind) in listOf(
+            PropertyKind.OnWebMessage, PropertyKind.OnWebResourceRequested, PropertyKind.OnWebScriptResult,
+        ).withIndex()) {
+            table.apply(Mutation.SetProp(WEB, kind, PropertyValue.Integer(200L + index)))
+        }
+        val sent = ArrayList<HostEvent>()
+        val sink = WebViewEventSink(node) { event -> sent += event; false }
+        // Lowered so the test need not build a 64 MiB event.
+        sink.maxEventBytes = 1_000
+
+        // At the ceiling exactly, each still goes.
+        sink.message("x".repeat(1_000 - 32))
+        sink.resourceRequested(1, "u", "GET", emptyMap(), ByteArray(1_000 - 40 - 4))
+        // One byte over, none of them does.
+        sink.message("x".repeat(1_000 - 31))
+        sink.scriptResult(2, Result.success("y".repeat(5_000)))
+        sink.resourceRequested(3, "u", "GET", emptyMap(), ByteArray(1_000 - 40 - 3))
+        sink.flush()
+
+        assertEquals(
+            listOf("HostEvent.WebMessage", "HostEvent.WebResourceRequested", "HostEvent.ProtocolError", "HostEvent.ProtocolError"),
+            sent.map { "HostEvent." + it::class.simpleName },
+        )
+        val errors = sent.filterIsInstance<HostEvent.ProtocolError>()
+        assertEquals(listOf(TableError.INVALID_WEB_COMMAND, TableError.INVALID_WEB_COMMAND), errors.map { it.code })
+        assertTrue(errors[0].message.contains("1001 bytes"), errors[0].message)
+        assertTrue(errors[1].message.contains("${32 + 5_000} bytes"), errors[1].message)
+        // The request too large to send ends as a network error, and is not also reported.
+        assertEquals(listOf("fail 3"), view.calls)
+    }
+
+    @Test
     fun fr92_settings_come_from_the_properties() {
         fun set(kind: PropertyKind, value: PropertyValue) = table.apply(Mutation.SetProp(WEB, kind, value))
         set(PropertyKind.WebUrl, PropertyValue.Text("app://local/index.html"))

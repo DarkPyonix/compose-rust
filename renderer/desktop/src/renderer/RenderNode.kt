@@ -1652,12 +1652,9 @@ internal fun Node.webViewSettings(): dev.darkpyonix.composerust.foundation.WebVi
     )
 }
 
-/**
- * The largest web resource request one event record carries. A request whose method, URL,
- * headers and body come to more is ended as a network error rather than sent: the record's
- * length is two bytes.
- */
-internal const val MAX_WEB_REQUEST_PARTS = 65_532 - 36
+/** A `WebText` event before its text, and a `WebResourceRequest` event before its parts. */
+private const val WEB_TEXT_HEAD = 32
+private const val WEB_REQUEST_HEAD = 40
 
 /**
  * What a `WebView` node's page does, as events for the Host, each to the handler the node
@@ -1672,6 +1669,36 @@ internal class WebViewEventSink(
 ) : dev.darkpyonix.composerust.foundation.WebViewNodeEvents {
     private val outbox = ArrayList<HostEvent>()
     val generation = mutableIntStateOf(0)
+
+    /**
+     * The largest event the connection's dispatch buffer will build, record and the content
+     * that follows it together. A page report larger than this is never sent: a request
+     * ends as a network error, and any other report is dropped with one `ProtocolError`
+     * that names its size. A test lowers it rather than building an event that large.
+     */
+    internal var maxEventBytes: Int = dev.darkpyonix.composerust.ui.platform.GrowingEventBuffer.MAX_BYTES
+
+    /** Whether an event of [length] bytes fits the dispatch buffer. */
+    private fun fits(length: Long): Boolean = length <= maxEventBytes
+
+    /** Whether an event of [length] bytes fits, after reporting once that it does not. */
+    private fun fitsOrReport(length: Long, what: String): Boolean {
+        if (fits(length)) return true
+        // Posted for the frame like the reports themselves: a page can report from inside
+        // a batch, and nothing may enter the Host from there.
+        outbox.add(
+            HostEvent.ProtocolError(
+                nodeId = node.id,
+                handlerId = 0,
+                code = TableError.INVALID_WEB_COMMAND,
+                message = "web view ${node.id}: $what of $length bytes is larger than the " +
+                    "$maxEventBytes bytes one event can carry to the Host, and was dropped",
+            ),
+        )
+        generation.intValue++
+        return false
+    }
+
     val hasPending: Boolean get() = outbox.isNotEmpty()
 
     fun flush() {
@@ -1688,6 +1715,8 @@ internal class WebViewEventSink(
     }
 
     private fun text(kind: PropertyKind, flags: Int, text: String, requestId: Long = 0L) {
+        if (node.handler(kind) == null) return
+        if (!fitsOrReport(WEB_TEXT_HEAD.toLong() + text.encodeToByteArray().size, "a ${kind.name} report")) return
         val id = requestId.toInt()
         val nodeId = node.id
         post(kind) { handler ->
@@ -1713,6 +1742,10 @@ internal class WebViewEventSink(
             ?: return dev.darkpyonix.composerust.foundation.WebNavigationVerdict.NoHandler
         // What the page said before goes first, so the Host hears it in order.
         flush()
+        // A URL too long to send is decided by the renderer's own policy, as with no handler.
+        if (!fitsOrReport(WEB_TEXT_HEAD.toLong() + url.encodeToByteArray().size, "a navigation's URL")) {
+            return dev.darkpyonix.composerust.foundation.WebNavigationVerdict.NoHandler
+        }
         val flags = if (userInitiated) dev.darkpyonix.composerust.protocol.WebViewWire.FLAG_USER_INITIATED else 0
         val consumed = dispatcher.dispatch(HostEvent.WebNavigationStarting(node.id, handler, 0, flags, url))
         return if (consumed) {
@@ -1739,10 +1772,18 @@ internal class WebViewEventSink(
             }
         }
         val bytes = body ?: ByteArray(0)
-        val parts = method.encodeToByteArray().size + url.encodeToByteArray().size + pairs.encodeToByteArray().size + bytes.size
-        if (handler == null || parts > MAX_WEB_REQUEST_PARTS) {
-            // Nobody would answer it, or it cannot be said in one record: the page sees a
-            // network error now rather than after the wait.
+        if (handler == null) {
+            // Nobody would answer it: the page sees a network error now rather than after
+            // the wait.
+            node.webView?.fail(requestId)
+            return
+        }
+        // Parts too long for the record follow it in the same buffer, so the only limit is
+        // the buffer's own. A request past it ends as a network error, and the Host's
+        // handler never sees a part of it.
+        val length = WEB_REQUEST_HEAD.toLong() + method.encodeToByteArray().size +
+            url.encodeToByteArray().size + pairs.encodeToByteArray().size + bytes.size
+        if (!fits(length)) {
             node.webView?.fail(requestId)
             return
         }
