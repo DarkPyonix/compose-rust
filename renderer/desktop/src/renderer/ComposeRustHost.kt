@@ -20,6 +20,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.rememberUpdatedState
 import kotlinx.coroutines.launch
+import dev.darkpyonix.composerust.protocol.PowerMode
 import dev.darkpyonix.composerust.protocol.ReducedMotion
 import dev.darkpyonix.composerust.protocol.SystemColorScheme
 import dev.darkpyonix.composerust.ui.node.platformReducedMotionSetting
@@ -217,6 +218,9 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
         table.clipboardReads.drain()
         table.fileCalls.drain()
         table.storage.drain()
+        // A power mode a platform heard about on another thread, which asked for this frame
+        // so it is told on the Host's thread.
+        powerModeChanges?.invoke()?.let(::reportPowerMode)
         // Fonts the last frame found letters for and has no bytes of. Asked here and not
         // where the letter was found, inside a composition or a measure call, because the
         // Host answers each with a batch that registers the font. The text set in it is
@@ -252,6 +256,53 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
         if (reportedScheme == scheme) return
         reportedScheme = scheme
         dispatch(HostEvent.ColorSchemeChanged(nodeId = 0, handlerId = 0, scheme = scheme))
+    }
+
+    /**
+     * Where a platform that hears of a power mode change on another thread leaves it: read
+     * at the start of each frame, on the Host's thread, and null when nothing is waiting.
+     * The platform asks for a frame when it leaves one. Platforms that hear on the Host's
+     * thread call [reportPowerMode] directly and leave this unset.
+     */
+    var powerModeChanges: (() -> PowerMode?)? = null
+
+    /** The last power mode told to the Host, or null before the first report. */
+    private var reportedPowerMode: PowerMode? = null
+
+    /**
+     * Tells the Host whether the platform is saving power, the first time and then only when
+     * it changes. Each platform calls it once before the first frame, with `Unknown` where it
+     * has no such setting to read, and again from the platform's own change notification.
+     *
+     * The renderer slows nothing down on its own account: what to defer is the
+     * application's choice, made on the Host.
+     */
+    fun reportPowerMode(mode: PowerMode) {
+        if (reportedPowerMode == mode) return
+        reportedPowerMode = mode
+        dispatch(HostEvent.PowerModeChanged(nodeId = 0, handlerId = 0, mode = mode))
+    }
+
+    /** Whether the Host was last told the UI is running. It starts running. */
+    private var lifecycleRunning = true
+
+    /**
+     * Tells the Host the UI stopped (`running = false`) or came back, only when that changes.
+     *
+     * Stopped means drawing really stops: Android's `onStop`, iOS entering the background, a
+     * web page being hidden. Being inactive while still visible is not a stop. The Host
+     * starts out running, so a platform that starts in the foreground says nothing.
+     */
+    fun reportLifecycle(running: Boolean) {
+        if (lifecycleRunning == running) return
+        lifecycleRunning = running
+        dispatch(
+            if (running) {
+                HostEvent.LifecycleStart(nodeId = 0, handlerId = 0)
+            } else {
+                HostEvent.LifecycleStop(nodeId = 0, handlerId = 0)
+            },
+        )
     }
 
     fun shutdown() {

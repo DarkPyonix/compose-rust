@@ -104,6 +104,13 @@ fun main() {
         ComposeViewport {
             CompositionLocalProvider(LocalNativeViewWindow provides nativeViews) {
                 val host = rememberComposeRustHost(remember { connection })
+                // The page being hidden and shown, as the lifecycle, and the power mode, which
+                // a browser does not say. Before the Host's first frame is served.
+                DisposableEffect(host) {
+                    val appState = dev.darkpyonix.composerust.ui.platform.WebAppStateReporter(host)
+                    appState.install()
+                    onDispose { appState.dispose() }
+                }
                 val windowBackend = remember(host) { WebWindowBackend() }
                 val windowManager = remember(host, windowBackend) {
                     WindowManager(host, windowBackend, onExit = {})

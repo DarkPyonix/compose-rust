@@ -173,6 +173,10 @@ private object IosRendererSession {
         ensurePlatformConfigured()
         val created = ComposeRustHost(hostConnectionFactory())
         created.start()
+        // Before the first frame: whether the application starts in the background, and
+        // the power mode, then each change the system announces.
+        IosLifecycleReporter(created).install()
+        ApplePowerModeReporter(created).install()
         host = created
         return created
     }
