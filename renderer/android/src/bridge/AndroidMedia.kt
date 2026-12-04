@@ -35,95 +35,104 @@ import dev.darkpyonix.composerust.foundation.MediaSystemControls
 import dev.darkpyonix.composerust.protocol.MediaErrorCode
 
 /**
- * MediaPlayer behind the renderer's media players on Android.
- *
- * A video decodes into an [ImageReader]'s surface in RGBA, and the newest image is copied
- * into a [Bitmap] drawn by Compose: the same CPU path every platform has, so the node's clip,
- * corners and transforms apply to the video as they do elsewhere.
+ * What the playback needs of a platform player: MediaPlayer on a device, a stand-in in a
+ * test. Every call is made on the UI thread, and the listener is called there too.
  */
-class AndroidMediaEngine(
-    private val context: Context,
-    private val video: Boolean,
+interface AndroidPlayer {
+    fun setListener(listener: AndroidPlayerListener)
+
+    /** Points the player at [source]; throws what MediaPlayer throws for a source it refuses. */
+    fun setSource(source: MediaSourceSpec)
+    fun prepareAsync()
+    fun start()
+    fun pause()
+    val isPlaying: Boolean
+    fun seekTo(positionMs: Long)
+    fun setVolume(volume: Float)
+    fun setLooping(looping: Boolean)
+    val isLooping: Boolean
+    fun setSpeed(rate: Float)
+    val currentPositionMs: Int
+    val durationMs: Int
+
+    /** The newest decoded picture, or null when there is none newer. */
+    fun frame(): ImageBitmap?
+    fun release()
+}
+
+interface AndroidPlayerListener {
+    fun prepared()
+    fun completed()
+    fun error(what: Int, extra: Int)
+    fun bufferingStarted()
+    fun bufferingEnded()
+    fun videoSize(width: Int, height: Int)
+}
+
+/**
+ * The playback on Android: what MediaPlayer reports, turned into the renderer's states, and
+ * the renderer's commands held until the player can take them. It names nothing of Android,
+ * so the JVM tests drive it with a stand-in player.
+ */
+class AndroidPlaybackMachine(
+    private val player: AndroidPlayer,
     private val events: MediaEngineEvents,
-) : MediaEngine {
-    private val main = Handler(Looper.getMainLooper())
-    private val player = MediaPlayer()
-    private var reader: ImageReader? = null
-    private var bitmap: Bitmap? = null
-    @Volatile private var fresh = false
+) : MediaEngine, AndroidPlayerListener {
     private var prepared = false
-    private var rate = 1f
     private var playing = false
+    private var rate = 1f
+    private var volume = 1f
+    private var muted = false
 
     init {
-        player.setAudioAttributes(
-            AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(if (video) AudioAttributes.CONTENT_TYPE_MOVIE else AudioAttributes.CONTENT_TYPE_MUSIC)
-                .build(),
-        )
-        player.setOnPreparedListener {
-            prepared = true
-            events.ready()
-        }
-        player.setOnCompletionListener {
-            if (!player.isLooping) {
-                playing = false
-                events.ended()
-            }
-        }
-        player.setOnErrorListener { _, what, extra ->
-            val code = when (extra) {
-                MediaPlayer.MEDIA_ERROR_IO, MediaPlayer.MEDIA_ERROR_TIMED_OUT -> MediaErrorCode.Network
-                MediaPlayer.MEDIA_ERROR_UNSUPPORTED -> MediaErrorCode.Unsupported
-                else -> MediaErrorCode.Decode
-            }
-            events.failed(code, "MediaPlayer error $what/$extra")
-            true
-        }
-        player.setOnInfoListener { _, what, _ ->
-            when (what) {
-                MediaPlayer.MEDIA_INFO_BUFFERING_START -> events.buffering()
-                MediaPlayer.MEDIA_INFO_BUFFERING_END -> if (playing) events.playing()
-            }
-            false
-        }
-        player.setOnVideoSizeChangedListener { _, width, height ->
-            if (width > 0 && height > 0) {
-                events.videoSize(width, height)
-                attachReader(width, height)
-            }
-        }
-    }
-
-    private fun attachReader(width: Int, height: Int) {
-        val current = reader
-        if (current != null && current.width == width && current.height == height) return
-        val made = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
-        made.setOnImageAvailableListener({ fresh = true }, main)
-        player.setSurface(made.surface)
-        current?.close()
-        reader = made
+        player.setListener(this)
     }
 
     override fun open(source: MediaSourceSpec) {
         try {
-            when (source) {
-                is MediaSourceSpec.Url -> player.setDataSource(context, android.net.Uri.parse(source.url))
-                is MediaSourceSpec.Bytes -> player.setDataSource(BytesSource(source.bytes))
-            }
-            // A first surface before the size is known, so the decoder has somewhere to go.
-            if (video) attachReader(16, 16)
+            player.setSource(source)
             player.prepareAsync()
         } catch (failure: Exception) {
             events.failed(MediaErrorCode.Unsupported, failure.message ?: "MediaPlayer could not open the media")
         }
     }
 
+    override fun prepared() {
+        prepared = true
+        events.ready()
+    }
+
+    override fun completed() {
+        if (!player.isLooping) {
+            playing = false
+            events.ended()
+        }
+    }
+
+    override fun error(what: Int, extra: Int) {
+        val code = when (extra) {
+            ERROR_IO, ERROR_TIMED_OUT -> MediaErrorCode.Network
+            ERROR_UNSUPPORTED, ERROR_MALFORMED -> MediaErrorCode.Unsupported
+            else -> MediaErrorCode.Decode
+        }
+        playing = false
+        events.failed(code, "MediaPlayer error $what/$extra")
+    }
+
+    override fun bufferingStarted() = events.buffering()
+
+    override fun bufferingEnded() {
+        if (playing) events.playing()
+    }
+
+    override fun videoSize(width: Int, height: Int) {
+        if (width > 0 && height > 0) events.videoSize(width, height)
+    }
+
     override fun play() {
         if (!prepared) return
         player.start()
-        player.playbackParams = PlaybackParams().setSpeed(rate)
+        player.setSpeed(rate)
         playing = true
         events.playing()
     }
@@ -138,39 +147,117 @@ class AndroidMediaEngine(
     }
 
     override fun seek(positionMs: Long) {
-        if (prepared) player.seekTo(positionMs, MediaPlayer.SEEK_CLOSEST)
+        if (prepared) player.seekTo(positionMs)
     }
 
     override fun setMuted(muted: Boolean) {
-        muteVolume = if (muted) 0f else null
-        applyVolume()
-    }
-
-    private var volume = 1f
-    private var muteVolume: Float? = null
-
-    private fun applyVolume() {
-        val v = muteVolume ?: volume
-        player.setVolume(v, v)
+        this.muted = muted
+        player.setVolume(if (muted) 0f else volume)
     }
 
     override fun setVolume(volume: Float) {
         this.volume = volume
-        applyVolume()
+        if (!muted) player.setVolume(volume)
     }
 
-    override fun setLooping(looping: Boolean) {
-        player.isLooping = looping
-    }
+    override fun setLooping(looping: Boolean) = player.setLooping(looping)
 
     override fun setRate(rate: Float) {
         this.rate = rate
-        if (prepared && player.isPlaying) player.playbackParams = PlaybackParams().setSpeed(rate)
+        if (prepared && player.isPlaying) player.setSpeed(rate)
     }
 
-    override val positionMs: Long get() = if (prepared) player.currentPosition.toLong() else 0L
+    override val positionMs: Long get() = if (prepared) player.currentPositionMs.toLong() else 0L
 
-    override val durationMs: Long get() = if (prepared) player.duration.toLong().takeIf { it > 0 } ?: -1L else -1L
+    override val durationMs: Long
+        get() = if (prepared) player.durationMs.toLong().takeIf { it > 0 } ?: -1L else -1L
+
+    override fun frame(): ImageBitmap? = player.frame()
+
+    override fun release() = player.release()
+
+    private companion object {
+        // MediaPlayer's `extra` codes, as android.media.MediaPlayer defines them.
+        const val ERROR_IO = -1004
+        const val ERROR_MALFORMED = -1007
+        const val ERROR_UNSUPPORTED = -1010
+        const val ERROR_TIMED_OUT = -110
+    }
+}
+
+/**
+ * MediaPlayer behind the renderer's media players on Android.
+ *
+ * A video decodes into an [ImageReader]'s surface in RGBA, and the newest image is copied
+ * into a [Bitmap] drawn by Compose: the same CPU path every platform has, so the node's clip,
+ * corners and transforms apply to the video as they do elsewhere.
+ */
+class MediaPlayerAndroidPlayer(private val context: Context, private val video: Boolean) : AndroidPlayer {
+    private val main = Handler(Looper.getMainLooper())
+    private val player = MediaPlayer()
+    private var reader: ImageReader? = null
+    private var bitmap: Bitmap? = null
+    @Volatile private var fresh = false
+
+    init {
+        player.setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(if (video) AudioAttributes.CONTENT_TYPE_MOVIE else AudioAttributes.CONTENT_TYPE_MUSIC)
+                .build(),
+        )
+    }
+
+    override fun setListener(listener: AndroidPlayerListener) {
+        player.setOnPreparedListener { listener.prepared() }
+        player.setOnCompletionListener { listener.completed() }
+        player.setOnErrorListener { _, what, extra ->
+            listener.error(what, extra)
+            true
+        }
+        player.setOnInfoListener { _, what, _ ->
+            when (what) {
+                MediaPlayer.MEDIA_INFO_BUFFERING_START -> listener.bufferingStarted()
+                MediaPlayer.MEDIA_INFO_BUFFERING_END -> listener.bufferingEnded()
+            }
+            false
+        }
+        player.setOnVideoSizeChangedListener { _, width, height ->
+            if (width > 0 && height > 0) attachReader(width, height)
+            listener.videoSize(width, height)
+        }
+    }
+
+    private fun attachReader(width: Int, height: Int) {
+        val current = reader
+        if (current != null && current.width == width && current.height == height) return
+        val made = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+        made.setOnImageAvailableListener({ fresh = true }, main)
+        player.setSurface(made.surface)
+        current?.close()
+        reader = made
+    }
+
+    override fun setSource(source: MediaSourceSpec) {
+        when (source) {
+            is MediaSourceSpec.Url -> player.setDataSource(context, android.net.Uri.parse(source.url))
+            is MediaSourceSpec.Bytes -> player.setDataSource(BytesSource(source.bytes))
+        }
+        // A first surface before the size is known, so the decoder has somewhere to go.
+        if (video) attachReader(16, 16)
+    }
+
+    override fun prepareAsync() = player.prepareAsync()
+    override fun start() = player.start()
+    override fun pause() = player.pause()
+    override val isPlaying: Boolean get() = player.isPlaying
+    override fun seekTo(positionMs: Long) = player.seekTo(positionMs, MediaPlayer.SEEK_CLOSEST)
+    override fun setVolume(volume: Float) = player.setVolume(volume, volume)
+    override fun setLooping(looping: Boolean) { player.isLooping = looping }
+    override val isLooping: Boolean get() = player.isLooping
+    override fun setSpeed(rate: Float) { player.playbackParams = PlaybackParams().setSpeed(rate) }
+    override val currentPositionMs: Int get() = player.currentPosition
+    override val durationMs: Int get() = player.duration
 
     override fun frame(): ImageBitmap? {
         if (!fresh) return null
@@ -316,7 +403,7 @@ object AndroidMedia {
     fun install(context: Context) {
         if (MediaPlatform.engines != null) return
         val app = context.applicationContext
-        MediaPlatform.engines = MediaEngineFactory { video, events -> AndroidMediaEngine(app, video, events) }
+        MediaPlatform.engines = MediaEngineFactory { video, events -> AndroidPlaybackMachine(MediaPlayerAndroidPlayer(app, video), events) }
         MediaPlatform.system = AndroidMediaSystem(app)
     }
 }

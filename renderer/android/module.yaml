@@ -29,6 +29,11 @@ dependencies:
   - $compose.preview
   - $compose.uiTooling
 
+# Plain JVM unit tests: the playback state machine names nothing of Android, so it is
+# tested with a stand-in player and no device.
+test-dependencies:
+  - $kotlin.test
+
 settings:
   compose: enabled
   android:
