@@ -80,7 +80,7 @@ class CodeEditorFontFeatureTest {
     }
 
     @Test
-    fun fr38_font_feature_settings_draws_arrow_as_two_glyphs() {
+    fun fr83_code_editor_draws_arrow_as_two_glyphs() {
         // JetBrains Mono joins `->` through `calt`. No copy of it ships with the repository,
         // so the check runs where the machine has it installed and says so where it does not.
         val face = FontMgr.default.matchFamilyStyle("JetBrains Mono", FontStyle.NORMAL)

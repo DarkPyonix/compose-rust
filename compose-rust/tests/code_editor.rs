@@ -2082,7 +2082,7 @@ fn fr38_insert_spaces_keeps_its_tag_and_round_trips() {
 /// An editor's font features travel on property 192 as the records `Text` takes, eight bytes
 /// each. An empty list is no records, so an editor that sets none has nothing to send.
 #[test]
-fn fr38_font_feature_settings_writes_one_property_only_when_set() {
+fn fr83_code_editor_font_feature_settings_round_trip() {
     use compose_rust::FontFeature;
     use compose_rust::font_features::font_feature_bytes;
     assert_eq!(PropertyKind::FontFeatureSettings as u16, 192);
