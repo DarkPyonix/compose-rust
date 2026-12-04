@@ -28,6 +28,9 @@ import androidx.compose.ui.text.font.FontWeight
 import kotlin.math.abs
 import androidx.compose.ui.text.platform.Font
 import androidx.compose.ui.text.platform.SystemFont
+import org.jetbrains.skia.Bitmap
+import org.jetbrains.skia.Canvas
+import org.jetbrains.skia.Codec
 import org.jetbrains.skia.Data
 import org.jetbrains.skia.FontMgr
 import org.jetbrains.skia.FontSlant
@@ -50,6 +53,58 @@ typealias VectorDocument = SVGDOM
 
 internal fun decodeRasterAsset(bytes: ByteArray): ImageBitmap? =
     Image.makeFromEncoded(bytes).toComposeImageBitmap()
+
+/**
+ * A GIF or a WebP with more than one frame, as a picture the renderer plays; null for one
+ * with a single frame, which is read as a still.
+ *
+ * Skia's codec reads both: the GIF through wuffs and the WebP through libwebp, which skiko
+ * already carries, so playing them adds no decoder to the renderer.
+ */
+internal fun decodeAnimatedAsset(bytes: ByteArray, warn: (String) -> Unit): AnimatedPicture? {
+    val codec = Codec.makeFromData(Data.makeFromBytes(bytes))
+    if (codec.frameCount < 2) return null
+    val frames = CodecFrames(codec)
+    return FramePicture(frames.frame(0), frames)
+}
+
+/**
+ * The frames of an animated picture, from Skia's codec.
+ *
+ * A GIF frame is often drawn over the one before it. The codec says which earlier frame a
+ * frame is built on, and when that is the frame decoded last, its pixels are the start and
+ * only the new frame is decoded. Otherwise the codec builds the frame from the start, which
+ * it does on its own. Two bitmaps are alive at a time: the one on screen and the next.
+ */
+private class CodecFrames(private val codec: Codec) : FrameSource {
+    private val infos = codec.framesInfo
+    override val frameCount: Int = codec.frameCount
+    override val repetitionCount: Int = codec.repetitionCount
+    private var last: Bitmap? = null
+    private var lastIndex = -1
+
+    override fun durationMillis(index: Int): Int = infos[index].duration
+
+    override fun frame(index: Int): ImageBitmap {
+        val bitmap = Bitmap()
+        bitmap.allocPixels(codec.imageInfo)
+        val required = infos[index].requiredFrame
+        val prior = last
+        if (required >= 0 && required == lastIndex && prior != null) {
+            // The frame it is built on, copied in: drawn over a clear bitmap, which leaves it
+            // exactly as it was.
+            bitmap.erase(0)
+            Canvas(bitmap).drawImage(Image.makeFromBitmap(prior), 0f, 0f)
+            codec.readPixels(bitmap, index, required)
+        } else {
+            codec.readPixels(bitmap, index)
+        }
+        bitmap.setImmutable()
+        last = bitmap
+        lastIndex = index
+        return Image.makeFromBitmap(bitmap).toComposeImageBitmap()
+    }
+}
 
 internal fun decodeVectorAsset(bytes: ByteArray): VectorDocument? =
     SVGDOM(Data.makeFromBytes(rewriteSkiaEllipseGradients(bytes)))

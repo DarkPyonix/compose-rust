@@ -1363,6 +1363,20 @@ class NodeTable {
                 return
             }
         }
+        if (mutation.property == PropertyKind.ImagePlayback) {
+            val tag = (mutation.value as? PropertyValue.Integer)?.value
+            if (tag != null && tag !in 0L..2L) {
+                // A way of playing this renderer does not know is a newer or a broken Host.
+                // The picture plays as one that never chose does.
+                fail(
+                    TableError.UNSUPPORTED_PROPERTY,
+                    "image ${node.id} was given playback $tag, which is not Auto (0), " +
+                        "Paused (1) or Once (2); it plays as Auto",
+                )
+                node.props.remove(mutation.property)
+                return
+            }
+        }
         if (mutation.property == PropertyKind.SheetDetents) {
             val bits = (mutation.value as? PropertyValue.Integer)?.value
             if (bits != null && bits and SHEET_DETENT_MASK.toLong().inv() != 0L) {
@@ -2215,6 +2229,9 @@ class NodeTable {
                 // How a picture is laid into its box. An icon takes its design system's
                 // optical size, so only an image has a box to lay it into.
                 PropertyKind.ContentScale -> widget == WidgetKind.Image
+
+                // Whether an animated picture plays. Only an image plays one.
+                PropertyKind.ImagePlayback -> widget == WidgetKind.Image
 
                 // Whether a bar across the top of a screen draws the design system's
                 // hairline separator underneath.

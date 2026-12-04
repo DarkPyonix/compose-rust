@@ -26,6 +26,9 @@ dependencies:
   - $compose.material3
   - $compose.ui
   - $libs.androidx.activity.compose
+  # AVIF on an Android before 12, which has no decoder for it: libavif with dav1d, from the
+  # libavif project's own Android library.
+  - $libs.avif.android
   - $compose.preview
   - $compose.uiTooling
 

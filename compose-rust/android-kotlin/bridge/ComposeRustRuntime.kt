@@ -80,6 +80,7 @@ object ComposeRustRuntime {
         }
         installAndroidBack()
         installAndroidOverlayWindow()
+        dev.darkpyonix.composerust.ui.node.installAndroidAvif()
         NativeViewPlatform.available = true
         val created = ComposeRustHost(connection)
         created.start()
