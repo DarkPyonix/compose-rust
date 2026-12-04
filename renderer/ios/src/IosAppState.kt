@@ -2,6 +2,7 @@ package dev.darkpyonix.composerust.ui.platform
 
 import dev.darkpyonix.composerust.runtime.ComposeRustHost
 import platform.Foundation.NSNotificationCenter
+import platform.Foundation.NSOperationQueue
 import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationDidEnterBackgroundNotification
 import platform.UIKit.UIApplicationState
@@ -27,6 +28,9 @@ internal fun iosStartsInBackground(): Boolean =
 internal class IosLifecycleReporter(
     private val host: ComposeRustHost,
     private val startsInBackground: () -> Boolean = ::iosStartsInBackground,
+    private val afterLaunch: (() -> Unit) -> Unit = { block ->
+        NSOperationQueue.mainQueue.addOperationWithBlock(block)
+    },
 ) {
     private val observers = mutableListOf<Any>()
 
@@ -34,7 +38,15 @@ internal class IosLifecycleReporter(
         // Launched straight into the background (a background fetch, a location update):
         // the Host is told before the first frame. In the foreground it is told nothing,
         // because it starts out running.
-        if (startsInBackground()) host.reportLifecycle(running = false)
+        //
+        // The state is read again once launching has finished, not while it is under way.
+        // This runs inside didFinishLaunching, where recent iOS reports the background even
+        // for an application the user just opened; only afterwards does it move to the
+        // foreground and post the will-enter-foreground notification. Reading it then told
+        // the Host the application stopped and started again before its first frame.
+        if (startsInBackground()) {
+            afterLaunch { if (startsInBackground()) host.reportLifecycle(running = false) }
+        }
         val center = NSNotificationCenter.defaultCenter
         observers += center.addObserverForName(
             name = UIApplicationDidEnterBackgroundNotification,

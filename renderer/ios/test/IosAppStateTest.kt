@@ -61,12 +61,39 @@ class IosAppStateTest {
 
         // Launched into the background, the Host hears so before anything else.
         val background = RecordingHost()
-        val backgroundReporter = IosLifecycleReporter(ComposeRustHost(background), startsInBackground = { true })
+        val backgroundReporter = IosLifecycleReporter(
+            ComposeRustHost(background),
+            startsInBackground = { true },
+            afterLaunch = { it() },
+        )
         try {
             backgroundReporter.install()
             assertEquals(listOf("stop"), lifecycle(background.events))
         } finally {
             backgroundReporter.dispose()
+        }
+    }
+
+    @Test
+    fun fr93_ios_foreground_launch_that_reads_background_while_launching_says_nothing() {
+        // While didFinishLaunching runs, the application can still read as backgrounded
+        // even though the user opened it. By the time launching is over it is not.
+        val connection = RecordingHost()
+        var launching = true
+        var deferred: (() -> Unit)? = null
+        val reporter = IosLifecycleReporter(
+            ComposeRustHost(connection),
+            startsInBackground = { launching },
+            afterLaunch = { deferred = it },
+        )
+        try {
+            reporter.install()
+            launching = false
+            post(UIApplicationWillEnterForegroundNotification)
+            deferred?.invoke()
+            assertEquals(emptyList(), lifecycle(connection.events), "a foreground launch says nothing")
+        } finally {
+            reporter.dispose()
         }
     }
 
