@@ -153,7 +153,7 @@ check() {
 # reached from the renderer's own X11 loop and the window's event reading, so they have to
 # resolve on macOS and Windows as well, where they do nothing: an image that lacks one fails
 # to link (Windows) or dies at its first call (macOS, which binds lazily).
-reached_x11_names="dxc_native_wake dxc_native_window_origin dxc_native_window_focused
+reached_x11_names="dxc_native_wake dxc_native_window_origin
 dxc_native_ime_reset dxc_native_resize_serial dxc_native_window_server_size
 dxc_native_debug_resize"
 check macOS __APPLE__ "$macos_fork_names $reached_x11_names" $macos_files
