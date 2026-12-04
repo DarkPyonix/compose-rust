@@ -148,7 +148,7 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
         host.shutdown()
         return
     }
-    // Counted as the application's one window, which hidden puts it in the background.
+    // Counted among the windows whose showing lets the media controls attach.
     WindowsMediaSession.visibility.opened(window)
     // The window's own light or dark, for what the system draws of it: the caption of a window
     // with the system's chrome, and the frame of every window. Given before the first frame

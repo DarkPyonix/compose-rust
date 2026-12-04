@@ -3,6 +3,7 @@
 package dev.darkpyonix.composerust.ui.platform
 
 import dev.darkpyonix.composerust.foundation.MediaEngineEvents
+import dev.darkpyonix.composerust.foundation.MediaPlatform
 import dev.darkpyonix.composerust.foundation.MediaSourceSpec
 import dev.darkpyonix.composerust.protocol.MediaErrorCode
 import kotlin.js.Promise
@@ -63,6 +64,14 @@ private fun elementCurrentTime(): Double = js("""globalThis.__composeRustLastEle
 private fun elementMuted(): Boolean = js("""globalThis.__composeRustLastElement.muted""")
 private fun elementRate(): Double = js("""globalThis.__composeRustLastElement.playbackRate""")
 private fun elementLoop(): Boolean = js("""globalThis.__composeRustLastElement.loop""")
+
+/** Hides the page as a switched-away tab does, and tells it so. */
+private fun hidePage(): Unit = js(
+    """{ Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+        document.dispatchEvent(new Event('visibilitychange'));
+        delete document.visibilityState; delete document.hidden; }""",
+)
 
 /** The browser player's state machine, against a stand-in element. */
 class WebMediaTest {
@@ -147,6 +156,20 @@ class WebMediaTest {
             assertTrue("playing" !in said.said, "a refused play never reports playing")
             engine.release()
             null
+        }
+    }
+
+    @Test
+    fun fr96_hidden_page_keeps_playing_web() {
+        // A hidden tab is not a background: the page's players go on, as the browser's do.
+        installWebMedia()
+        try {
+            MediaPlatform.enteredForeground()
+            hidePage()
+            assertTrue(!MediaPlatform.inBackground, "hiding the page must not pause its players")
+        } finally {
+            MediaPlatform.engines = null
+            MediaPlatform.system = null
         }
     }
 }

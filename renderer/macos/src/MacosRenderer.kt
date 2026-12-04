@@ -105,8 +105,8 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     // post one. A press on the body brings this application to the front and its window
     // back from the Dock, which is what the platform does for an application it launches.
     // The media players: AVPlayer, the menu bar's Now Playing and the media keys.
+    // Nothing pauses them when the application is hidden: a desktop player goes on playing.
     dev.darkpyonix.composerust.ui.platform.installAppleMedia(ios = false)
-    dev.darkpyonix.composerust.ui.platform.observeAppleMediaLifecycle()
     Notifications.platform = AppleNotifications(
         withdrawAtExit = true,
         bringToFront = {

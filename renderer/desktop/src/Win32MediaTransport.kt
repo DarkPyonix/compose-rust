@@ -36,8 +36,8 @@ internal fun installWin32MediaTransport() {
 }
 
 /**
- * Tells the media players what the window's hidden and shown events say: minimised or behind
- * a locked session is hidden, and a player that did not ask to play in the background pauses.
+ * Hands the window's hidden and shown events (minimised, or behind a locked session) to the
+ * media session. Playback goes on while hidden; a shown window lets the controls attach.
  */
 internal fun receiveWin32Visibility(window: Any, event: WindowEvent) {
     when {

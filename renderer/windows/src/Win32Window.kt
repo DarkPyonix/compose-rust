@@ -85,7 +85,7 @@ internal class Win32Window private constructor(
     private val reportInput = System.getenv("DXC_REPORT_INPUT") != null
 
     init {
-        // Counted among the windows that, all hidden, put the application in the background.
+        // Counted among the windows whose showing lets the media controls attach.
         WindowsMediaSession.visibility.opened(this)
     }
 

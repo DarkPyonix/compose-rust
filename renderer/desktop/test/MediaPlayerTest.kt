@@ -32,7 +32,7 @@ import dev.darkpyonix.composerust.foundation.MediaSystemCommands
 import dev.darkpyonix.composerust.foundation.MediaSystemControls
 import dev.darkpyonix.composerust.foundation.MediaTransportCalls
 import dev.darkpyonix.composerust.foundation.MediaTransportControls
-import dev.darkpyonix.composerust.foundation.WindowVisibility
+import dev.darkpyonix.composerust.foundation.WindowsMediaSession
 import dev.darkpyonix.composerust.foundation.drawVideoFrame
 import dev.darkpyonix.composerust.foundation.formatMediaTime
 import dev.darkpyonix.composerust.protocol.ColorScheme
@@ -230,6 +230,7 @@ class MediaPlayerTest {
         MediaPlatform.engines = null
         MediaPlatform.system = null
         MediaPlatform.enteredForeground()
+        WindowsMediaSession.uninstall()
     }
 
     @Test
@@ -434,8 +435,12 @@ class MediaPlayerTest {
     }
 
     @Test
-    fun fr96_background_playback_is_opt_in_on_windows() = runComposeUiTest {
-        val visibility = WindowVisibility(MediaPlatform::enteredBackground, MediaPlatform::enteredForeground)
+    fun fr96_hidden_window_keeps_playing_on_windows() = runComposeUiTest {
+        // The Windows renderers' own session: minimised or behind a locked session is a hidden
+        // window, not a background, and a desktop player goes on playing behind it whether or
+        // not it asked to play in the background.
+        val calls = FakeTransportCalls()
+        WindowsMediaSession.install(calls)
         val window = Any()
         val screen = screen(page(
             player(VIDEO, WidgetKind.VideoPlayer, 0, url, PropertyKind.MediaPlaying to PropertyValue.Bool(true)),
@@ -444,21 +449,26 @@ class MediaPlayerTest {
                 PropertyKind.MediaBackground to PropertyValue.Bool(true)),
         ))
         runOnIdle {
-            visibility.opened(window)
-            // Minimised, or behind a locked session.
-            visibility.hidden(window)
+            WindowsMediaSession.visibility.opened(window)
+            WindowsMediaSession.visibility.hidden(window)
         }
         waitForIdle()
-        assertTrue(!engines[0].playing, "a player that did not ask pauses")
-        assertTrue(screen.states.any { it.state == MediaState.Paused }, "the pause is reported")
+        assertTrue(engines[0].playing, "a player that did not ask goes on while the window is hidden")
         assertTrue(engines[1].playing, "a player that asked goes on")
-        assertTrue(screen.failures.isEmpty(), "Windows needs nothing declared to play in the background")
+        assertTrue(!MediaPlatform.inBackground, "a hidden window is not the background")
+        assertTrue(screen.states.none { it.state == MediaState.Paused }, "no pause is reported")
+        assertTrue(screen.failures.isEmpty())
 
-        // Shown again, the paused player stays paused until it is played again.
-        runOnIdle { visibility.shown(window) }
+        // Shown again, the controls find the window and say what plays.
+        runOnIdle {
+            calls.window = true
+            WindowsMediaSession.visibility.shown(window)
+            WindowsMediaSession.visibility.closed(window)
+        }
         waitForIdle()
-        assertTrue(!MediaPlatform.inBackground)
-        assertTrue(!engines[0].playing)
+        assertTrue(WindowsMediaSession.controls?.attached == true)
+        assertTrue(calls.playing)
+        assertTrue(engines[0].playing && engines[1].playing)
     }
 
     @Test

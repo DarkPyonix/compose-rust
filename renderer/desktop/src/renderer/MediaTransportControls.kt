@@ -111,16 +111,17 @@ class MediaTransportControls(private val calls: MediaTransportCalls) : MediaSyst
 
 /**
  * Whether every window of the application is hidden, from the window's hidden and shown
- * events (minimised, or behind a locked session). Windows has no application background of
- * its own, so this is it: when the last window is hidden the application has gone to the
- * background, and when one is shown again it has come back.
+ * events (minimised, or behind a locked session). It is not a background: a desktop
+ * application keeps playing while its windows cannot be seen, so nothing here pauses a
+ * player. What it is for is the controls, which attach to a shown window and may find one
+ * only once a hidden window is shown again.
  */
 class WindowVisibility(
-    private val enteredBackground: () -> Unit,
-    private val enteredForeground: () -> Unit,
+    private val allHidden: () -> Unit,
+    private val oneShown: () -> Unit,
 ) {
     private val hidden = mutableMapOf<Any, Boolean>()
-    private var background = false
+    private var everyHidden = false
 
     fun opened(window: Any) {
         hidden[window] = false
@@ -144,9 +145,9 @@ class WindowVisibility(
 
     private fun settle() {
         val now = hidden.isNotEmpty() && hidden.values.all { it }
-        if (now == background) return
-        background = now
-        if (now) enteredBackground() else enteredForeground()
+        if (now == everyHidden) return
+        everyHidden = now
+        if (now) allHidden() else oneShown()
     }
 }
 
@@ -160,19 +161,22 @@ object WindowsMediaSession {
         private set
 
     val visibility = WindowVisibility(
-        enteredBackground = { MediaPlatform.enteredBackground() },
-        enteredForeground = {
-            // A player paused by going to the background stays paused: playing is the
-            // renderer's state, and the application or the user plays it again.
-            MediaPlatform.enteredForeground()
-            controls?.windowShown()
-        },
+        // Minimised or locked is not the background: players go on, as they do on every
+        // desktop, whether or not they asked to play in the background.
+        allHidden = {},
+        oneShown = { controls?.windowShown() },
     )
 
     fun install(calls: MediaTransportCalls) {
         val made = MediaTransportControls(calls)
         controls = made
         MediaPlatform.system = made
+    }
+
+    /** Takes the controls out again, for a test that installed its own. */
+    fun uninstall() {
+        if (MediaPlatform.system === controls) MediaPlatform.system = null
+        controls = null
     }
 
     /** One turn of a window loop: attach if it can now, and take the presses. */

@@ -132,26 +132,26 @@ class MediaTransportControlsTest {
     }
 
     @Test
-    fun fr96_background_playback_is_opt_in_when_every_window_is_hidden() {
+    fun fr96_media_keys_and_now_playing_follow_every_window_hidden_and_one_shown() {
         val heard = ArrayList<String>()
-        val visibility = WindowVisibility({ heard += "background" }, { heard += "foreground" })
+        val visibility = WindowVisibility(allHidden = { heard += "hidden" }, oneShown = { heard += "shown" })
         val main = Any()
         val second = Any()
         visibility.opened(main)
         visibility.opened(second)
         visibility.hidden(main)
-        assertTrue(heard.isEmpty(), "one window still seen keeps the application in front")
+        assertTrue(heard.isEmpty(), "one window still seen is not every window hidden")
         visibility.hidden(second)
-        assertEquals(listOf("background"), heard)
+        assertEquals(listOf("hidden"), heard)
         // A second reason while hidden says nothing new.
         visibility.hidden(second)
-        assertEquals(listOf("background"), heard)
+        assertEquals(listOf("hidden"), heard)
         visibility.shown(main)
-        assertEquals(listOf("background", "foreground"), heard)
+        assertEquals(listOf("hidden", "shown"), heard)
         // The seen window closing leaves only a hidden one.
         visibility.closed(main)
-        assertEquals(listOf("background", "foreground", "background"), heard)
+        assertEquals(listOf("hidden", "shown", "hidden"), heard)
         visibility.closed(second)
-        assertEquals(listOf("background", "foreground", "background", "foreground"), heard)
+        assertEquals(listOf("hidden", "shown", "hidden", "shown"), heard)
     }
 }

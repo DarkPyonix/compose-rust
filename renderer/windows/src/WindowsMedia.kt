@@ -463,9 +463,9 @@ fun installWindowsMedia() {
 }
 
 /**
- * Tells the media players what a window's hidden and shown events say: minimised or behind a
- * locked session is hidden, and when every window is, a player that did not ask to play in
- * the background pauses, as it does when an application goes to the background elsewhere.
+ * Hands a window's hidden and shown events (minimised, or behind a locked session) to the
+ * media session. Playback goes on while hidden, as on every desktop; a shown window lets the
+ * controls attach.
  */
 internal fun receiveVisibility(window: Any, event: WindowEvent) {
     when {

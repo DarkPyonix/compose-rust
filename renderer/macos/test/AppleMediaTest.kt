@@ -5,7 +5,11 @@ import androidx.compose.ui.graphics.toPixelMap
 import dev.darkpyonix.composerust.foundation.MediaEngine
 import dev.darkpyonix.composerust.foundation.MediaSourceSpec
 import dev.darkpyonix.composerust.protocol.MediaErrorCode
+import dev.darkpyonix.composerust.foundation.MediaPlatform
 import dev.darkpyonix.composerust.ui.platform.AppleMediaEngine
+import dev.darkpyonix.composerust.ui.platform.installAppleMedia
+import platform.AppKit.NSApplicationDidHideNotification
+import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSDate
 import platform.Foundation.NSRunLoop
 import platform.Foundation.dateWithTimeIntervalSinceNow
@@ -155,5 +159,20 @@ class AppleMediaTest {
         val next = opened(video = false, bytes = MediaFixtures.tone, events = after)
         assertTrue("ready" in after.said)
         next.release()
+    }
+
+    @Test
+    fun fr96_hidden_application_keeps_playing_macos() {
+        // A hidden application is not a background on macOS: what it plays goes on.
+        installAppleMedia(ios = false)
+        try {
+            MediaPlatform.enteredForeground()
+            NSNotificationCenter.defaultCenter.postNotificationName(NSApplicationDidHideNotification, null)
+            spin(0.1) { false }
+            assertFalse(MediaPlatform.inBackground, "hiding the application must not pause its players")
+        } finally {
+            MediaPlatform.engines = null
+            MediaPlatform.system = null
+        }
     }
 }

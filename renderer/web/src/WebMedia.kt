@@ -128,14 +128,13 @@ class WebMediaSystem : MediaSystemControls {
     }
 }
 
-/** Installs the browser's players, and the page's visibility as the background. */
+/**
+ * Installs the browser's players. A hidden tab is not a background: the page's players keep
+ * playing, as the browser's own do, so the page's visibility is not watched.
+ */
 fun installWebMedia() {
     MediaPlatform.engines = MediaEngineFactory { video, events -> WebMediaEngine(video, events) }
     MediaPlatform.system = WebMediaSystem()
-    observeVisibility(
-        hidden = { MediaPlatform.enteredBackground() },
-        shown = { MediaPlatform.enteredForeground() },
-    )
 }
 
 private fun mediaCreate(
@@ -261,7 +260,3 @@ private fun sessionClear(): Unit = js(
             try { session.setActionHandler(action, null); } catch (_) {} } }""",
 )
 
-private fun observeVisibility(hidden: () -> Unit, shown: () -> Unit): Unit = js(
-    """{ document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'hidden') hidden(); else shown(); }); }""",
-)
