@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import dev.darkpyonix.composerust.ui.node.Asset
 import dev.darkpyonix.composerust.ui.node.AssetCache
+import dev.darkpyonix.composerust.ui.node.NO_AVIF_DECODER
 import dev.darkpyonix.composerust.ui.node.bundledAvifDecoder
 import dev.darkpyonix.composerust.ui.node.platformAvifDecoder
 import kotlin.io.encoding.Base64
@@ -84,7 +85,7 @@ class BundledAvifTest {
         if (dxc_avif_has_bundled() == 0) {
             println("BundledAvifTest: libavif is not linked into this test executable")
             assertNull(drawn)
-            assertTrue(error!!.contains("without an AVIF decoder"), error)
+            assertTrue(error!!.contains(NO_AVIF_DECODER), error)
             return
         }
         assertNull(error, "the bundled decoder did not read the AVIF: $error")
