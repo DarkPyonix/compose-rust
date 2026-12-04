@@ -298,6 +298,12 @@ data class TableError(val code: Int, val message: String) {
         const val NATIVE_VIEW_UNSUPPORTED = 23
         /** A font feature list that cannot be read. The text is drawn without features. */
         const val INVALID_FONT_FEATURES = 24
+        /**
+         * A web view command (44 to 48) for a node that is not a `WebView`, an unknown
+         * `WebViewOp`, a length that does not add up, or an asset id nobody registered. The
+         * record is dropped and the rest of the batch applies.
+         */
+        const val INVALID_WEB_COMMAND = 27
     }
 }
 
