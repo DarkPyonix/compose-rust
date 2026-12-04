@@ -134,7 +134,7 @@ internal class LinuxWindowBackend(
             // Nothing to hear on: wait out the frame, then run what was sent meanwhile.
             usleep(FRAME_MICROSECONDS)
         } else {
-            pumper.x11.pump(WebViewLoop.waitMillis(FRAME_MILLISECONDS.toInt()).toLong())
+            WebViewLoop.wait(FRAME_MILLISECONDS.toInt()) { millis, descriptors -> pumper.x11.pump(millis, descriptors) }
         }
         // A webview's own loop (WebKitGTK) runs once a turn while one lives.
         WebViewLoop.pump()

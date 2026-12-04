@@ -214,8 +214,9 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
             // or not at all. Waiting the frame's length rather than sleeping afterwards,
             // because a window with nothing happening should rest rather than spin, and
             // because a resize that arrives during the wait is drawn inside it.
-            window.pump(WebViewLoop.waitMillis(TURN_WAIT_MILLIS.toInt()).toLong())
-            // A webview's own loop (WebKitGTK) runs once a turn while one lives, after the wait.
+            WebViewLoop.wait(TURN_WAIT_MILLIS.toInt()) { millis, descriptors -> window.pump(millis, descriptors) }
+            // A webview's own loop (WebKitGTK) runs once a turn while one lives, after the wait,
+            // which its descriptors end as soon as one is readable.
             WebViewLoop.pump()
             // Before the events and before the drawing. What is waiting here is the
             // scene's own work, and a list that asked for rows on the last frame wants

@@ -162,9 +162,20 @@ interface WebViewHosts {
      */
     fun pump() {}
 
-    /** The longest the window loop may wait before the next [pump], in milliseconds; -1 for no limit. */
-    fun pumpTimeoutMillis(): Int = -1
+    /**
+     * What the webview's loop waits on, for a window loop that runs it: the descriptors to wait
+     * on beside the window's own, and the longest the wait may be before the next [pump]. Null
+     * where the system runs the loop itself.
+     */
+    fun poll(): WebViewPoll? = null
 }
+
+/**
+ * What a webview's loop waits on this turn: [descriptors] to wake the window's wait when one is
+ * readable (they are never read by the window), and [timeoutMillis], the longest the wait may be
+ * before the loop has work of its own due (-1 for no limit).
+ */
+class WebViewPoll(val descriptors: IntArray, val timeoutMillis: Int)
 
 /** The webview hosts of this process, and how many views are alive. */
 object WebViewPlatform {
@@ -176,16 +187,28 @@ object WebViewPlatform {
 }
 
 /**
- * The part of a window loop that belongs to webviews. While a view is alive the loop runs the
- * webview's own loop every turn and waits no longer than it allows; with none alive both are
- * nothing, and the loop is what it was.
+ * The part of a window loop that belongs to webviews. While a view is alive the window's wait
+ * also ends when one of the webview's descriptors is readable, is no longer than the webview's
+ * next timer allows, and the webview's own loop runs every turn after it; with none alive the
+ * wait is the window's alone, and the loop is what it was.
  */
 object WebViewLoop {
-    /** How long the window may wait this turn, given the [frameMillis] it would wait otherwise. */
-    fun waitMillis(frameMillis: Int): Int {
-        if (WebViewPlatform.live == 0) return frameMillis
-        val limit = WebViewPlatform.hosts?.pumpTimeoutMillis() ?: -1
-        return if (limit < 0) frameMillis else minOf(frameMillis, limit)
+    /** What the window waits on beside its own while no view is alive: nothing. */
+    val noDescriptors: IntArray = IntArray(0)
+
+    /**
+     * The window's wait for this turn: calls [windowWait] with how long it may wait, given the
+     * [frameMillis] it would wait otherwise, and the webview descriptors to wait on beside its
+     * own. Asks the webview once, and not at all while no view is alive.
+     */
+    inline fun wait(frameMillis: Int, windowWait: (timeoutMillis: Long, descriptors: IntArray) -> Unit) {
+        val poll = if (WebViewPlatform.live == 0) null else WebViewPlatform.hosts?.poll()
+        if (poll == null) {
+            windowWait(frameMillis.toLong(), noDescriptors)
+        } else {
+            val limit = poll.timeoutMillis
+            windowWait((if (limit < 0) frameMillis else minOf(frameMillis, limit)).toLong(), poll.descriptors)
+        }
     }
 
     /** Runs what the webview's loop has ready. Called once a turn, after the window's wait. */

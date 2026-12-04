@@ -509,9 +509,10 @@ internal class LinuxWindow private constructor(
                 // at all. Waiting the frame's length rather than sleeping afterwards, because a
                 // window with nothing happening should rest rather than spin, and because a
                 // resize that arrives during the wait is drawn inside it.
-                // A webview's own loop (WebKitGTK) runs here too while one lives: the wait is no
-                // longer than it allows, and what it has ready runs after the wait.
-                x11.pump(WebViewLoop.waitMillis(FRAME_MILLISECONDS.toInt()).toLong())
+                // A webview's own loop (WebKitGTK) runs here too while one lives: its descriptors
+                // end the wait as soon as one is readable, the wait is no longer than its next
+                // timer, and what it has ready runs after the wait.
+                WebViewLoop.wait(FRAME_MILLISECONDS.toInt()) { millis, descriptors -> x11.pump(millis, descriptors) }
                 WebViewLoop.pump()
                 focused = x11.isFocused
                 onTurn()
@@ -551,7 +552,7 @@ internal class LinuxWindow private constructor(
      * scene's work, and [processTurn]. Waits up to a frame's length for the server first.
      */
     internal fun stepOnce() {
-        x11.pump(WebViewLoop.waitMillis(FRAME_MILLISECONDS.toInt()).toLong())
+        WebViewLoop.wait(FRAME_MILLISECONDS.toInt()) { millis, descriptors -> x11.pump(millis, descriptors) }
         WebViewLoop.pump()
         focused = x11.isFocused
         onTurn()

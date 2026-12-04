@@ -38,12 +38,12 @@ private class StandInHost : WebViewHost {
 
 /**
  * The hosts of a desktop where GTK runs in the window loop, the way the Linux backends are:
- * [timeout] is GLib's next timeout, [ready] whether a GTK descriptor has something to read,
- * and every question to GTK is counted.
+ * [timeout] is GLib's next timeout, [descriptors] what GTK waits on, and every question to GTK
+ * is counted.
  */
 private class GtkLoopHosts(private val failWith: String? = null) : ToolkitWebViewHosts() {
     var timeout = -1
-    var ready = false
+    var descriptors = intArrayOf(11, 12)
     var pumps = 0
     var queries = 0
     val made = ArrayList<Long>()
@@ -60,9 +60,9 @@ private class GtkLoopHosts(private val failWith: String? = null) : ToolkitWebVie
         pumps++
     }
 
-    override fun pumpTimeoutMillis(): Int {
+    override fun poll(): WebViewPoll {
         queries++
-        return if (ready) 0 else timeout
+        return WebViewPoll(descriptors, timeout)
     }
 }
 
@@ -102,6 +102,19 @@ private class Heard : WebViewNodeEvents {
 class DesktopWebViewBackendTest {
     private val frame = 16
 
+    /** The descriptors the last [waitMillis] handed the window's wait. */
+    private var waitedOn = IntArray(0)
+
+    /** How long the window loop waits this turn, as the X11 loops ask it. */
+    private fun waitMillis(frameMillis: Int): Int {
+        var waited = -1L
+        WebViewLoop.wait(frameMillis) { millis, descriptors ->
+            waited = millis
+            waitedOn = descriptors
+        }
+        return waited.toInt()
+    }
+
     @AfterTest
     fun noViewsLeft() {
         WebViewPlatform.live = 0
@@ -114,7 +127,8 @@ class DesktopWebViewBackendTest {
         WebViewPlatform.hosts = hosts
 
         // No view: the loop is what it was, and GTK is neither asked nor run.
-        assertEquals(frame, WebViewLoop.waitMillis(frame))
+        assertEquals(frame, waitMillis(frame))
+        assertEquals(0, waitedOn.size, "no view: the window waits on its own descriptors alone")
         WebViewLoop.pump()
         assertEquals(0, hosts.pumps)
         assertEquals(0, hosts.queries, "no view: GTK's descriptors are not asked for")
@@ -122,29 +136,35 @@ class DesktopWebViewBackendTest {
         val node = webViewNode(Window(7L), {}, Heard())
         node.update(WebViewSettings(url = "https://example.com/"))
 
+        // GTK's descriptors are waited on beside the window's own, so work arriving on one of
+        // them ends the wait at once.
+        assertEquals(frame, waitMillis(frame))
+        assertEquals(listOf(11, 12), waitedOn.toList(), "the window does not wait on GTK's descriptors")
+
         // A page timer due in 4 ms: the window wakes for it with no input.
         hosts.timeout = 4
-        assertEquals(4, WebViewLoop.waitMillis(frame))
+        assertEquals(4, waitMillis(frame))
         WebViewLoop.pump()
         assertEquals(1, hosts.pumps)
 
         // GLib with no timeout never lets the wait grow past a frame.
         hosts.timeout = -1
-        assertEquals(frame, WebViewLoop.waitMillis(frame))
+        assertEquals(frame, waitMillis(frame))
 
         // A timeout longer than a frame is capped by the frame.
         hosts.timeout = 250
-        assertEquals(frame, WebViewLoop.waitMillis(frame))
+        assertEquals(frame, waitMillis(frame))
 
-        // A GTK descriptor with something to read: the window does not wait at all.
-        hosts.ready = true
-        assertEquals(0, WebViewLoop.waitMillis(frame))
+        // GTK with something ready now (timeout 0): the window does not wait at all.
+        hosts.timeout = 0
+        assertEquals(0, waitMillis(frame))
         WebViewLoop.pump()
         assertEquals(2, hosts.pumps)
 
         node.dispose()
         val asked = hosts.queries
-        assertEquals(frame, WebViewLoop.waitMillis(frame), "the last view gone: the loop waits as it did")
+        assertEquals(frame, waitMillis(frame), "the last view gone: the loop waits as it did")
+        assertEquals(0, waitedOn.size, "the last view gone: GTK's descriptors are not waited on")
         WebViewLoop.pump()
         assertEquals(2, hosts.pumps, "the last view gone: GTK is not run")
         assertEquals(asked, hosts.queries, "the last view gone: GTK's descriptors are not waited on")
@@ -164,9 +184,9 @@ class DesktopWebViewBackendTest {
 
         first.dispose()
         other.dispose()
-        assertEquals(3, WebViewLoop.waitMillis(frame), "a view still lives, so GTK still runs")
+        assertEquals(3, waitMillis(frame), "a view still lives, so GTK still runs")
         second.dispose()
-        assertEquals(frame, WebViewLoop.waitMillis(frame))
+        assertEquals(frame, waitMillis(frame))
         assertEquals(0, WebViewPlatform.live)
     }
 
@@ -188,7 +208,7 @@ class DesktopWebViewBackendTest {
         assertEquals(listOf(reason), second.unavailable, "every node hears it")
 
         assertEquals(0, WebViewPlatform.live, "no view lives, so the loop never touches GTK")
-        assertEquals(frame, WebViewLoop.waitMillis(frame))
+        assertEquals(frame, waitMillis(frame))
     }
 
     @Test

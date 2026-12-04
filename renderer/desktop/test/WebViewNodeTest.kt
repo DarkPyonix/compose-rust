@@ -462,20 +462,25 @@ class WebViewNodeTest {
             override fun makeHost(parentHandle: Long): WebViewHost = FakeWebViewHost()
             override val profileRoot: String? = null
             override fun pump() { pumps++ }
-            override fun pumpTimeoutMillis(): Int = 5
+            override fun poll(): WebViewPoll = WebViewPoll(intArrayOf(9), 5)
         }
-        assertEquals(16, WebViewLoop.waitMillis(16), "no view: the loop waits as it did")
+        fun waitMillis(frame: Int): Int {
+            var waited = -1L
+            WebViewLoop.wait(frame) { millis, _ -> waited = millis }
+            return waited.toInt()
+        }
+        assertEquals(16, waitMillis(16), "no view: the loop waits as it did")
         WebViewLoop.pump()
         assertEquals(0, pumps, "no view: GTK is not touched")
 
         val node = webViewNode(SlotWindow(), {}, RecordedEvents())
         node.update(WebViewSettings(url = "https://example.com/"))
-        assertEquals(5, WebViewLoop.waitMillis(16))
+        assertEquals(5, waitMillis(16))
         WebViewLoop.pump()
         assertEquals(1, pumps)
 
         node.dispose()
-        assertEquals(16, WebViewLoop.waitMillis(16), "the last view gone: the loop waits as it did")
+        assertEquals(16, waitMillis(16), "the last view gone: the loop waits as it did")
         WebViewLoop.pump()
         assertEquals(1, pumps)
     }
