@@ -6,6 +6,7 @@
 extern crate self as compose_rust;
 
 pub mod animation;
+pub mod app_state;
 pub mod asset;
 pub mod boundary;
 /// Generated JNI shims. Compiled only for Android, where the Host is a cdylib that the
@@ -69,6 +70,10 @@ pub use animation::{
     animate_float_as_state, animate_offset_as_state, control_animation, reduced_motion,
     spring_settle_ms, start_animation, transition,
 };
+pub use app_state::{
+    AppLifecycle, AppLifecycleSubscription, PowerModeSubscription, app_lifecycle, power_mode,
+    subscribe_app_lifecycle, subscribe_power_mode,
+};
 pub use asset::{AssetId, asset, lazy_asset, release_asset};
 pub use boundary::{
     Host, LaunchBuilder, MutationBatch, RendererApi, RuntimeFactory, demo_theme, demo_theme_for,
@@ -106,7 +111,10 @@ pub use preview::{PreviewContext, PreviewSize, PreviewSpec, PreviewVariant};
 pub use rich_text::{
     CharacterRun, Format, ParagraphFormat, RichDocument, RichTextError, TextFormat, Toggle, Tri,
 };
-pub use runtime::{Batch, Composable, ComposeHost, Recomposer, Runtime, application, launch};
+pub use runtime::{
+    Batch, Composable, ComposeHost, Recomposer, Runtime, application, launch, use_app_lifecycle,
+    use_power_mode,
+};
 pub use schema::BackSource;
 pub use schema::SheetDetents;
 pub use schema::{
@@ -122,7 +130,7 @@ pub use schema::{
 };
 pub use schema::{
     AnimatedProperty, Animation, AnimationControl, AnimationEventKind, AnimationEvents,
-    ColorInterpolation, FillMode, Keyframe, KeyframeValue, PlayState, PlaybackDirection,
+    ColorInterpolation, FillMode, Keyframe, KeyframeValue, PlayState, PlaybackDirection, PowerMode,
     ReducedMotion, StepPosition, SystemColorScheme, Timing, TransformFunction,
     TransformFunctionKind,
 };

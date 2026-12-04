@@ -690,6 +690,9 @@ const RICH_TEXT_CHANGED_LEN: usize = 40;
 const EVENT_ASSET_WANTED: u16 = 71;
 // 70 is a request to go back that reached the application.
 const EVENT_BACK_REQUESTED: u16 = 70;
+// 85 is the platform's power mode: one `PowerMode` word after the header. 72 to 84 are held
+// by events on other branches.
+const EVENT_POWER_MODE_CHANGED: u16 = 85;
 /// `BackRequested` in full: the 16 byte header and the source word.
 const BACK_REQUESTED_LEN: usize = 20;
 const CODE_POINTER_LEN: usize = POINTER_RECORD_LEN + 8;
@@ -909,6 +912,16 @@ pub fn decode_event(bytes: &[u8]) -> Result<HostEvent<'_>, ProtocolError> {
                     raw.min(u32::from(u16::MAX)) as u16,
                 ))?;
             crate::schema::EventPayload::ColorSchemeChanged(scheme)
+        }
+        EVENT_POWER_MODE_CHANGED if record_len == 20 => {
+            let raw = read_u32(bytes, 16)?;
+            let mode = u16::try_from(raw)
+                .ok()
+                .and_then(|tag| crate::schema::PowerMode::try_from(tag).ok())
+                .ok_or(ProtocolError::InvalidValueKind(
+                    raw.min(u32::from(u16::MAX)) as u16,
+                ))?;
+            crate::schema::EventPayload::PowerModeChanged(mode)
         }
         EVENT_DENSITY_CHANGED if record_len == 20 => {
             let scale = f32::from_bits(read_u32(bytes, 16)?);
@@ -1375,6 +1388,7 @@ pub fn decode_event(bytes: &[u8]) -> Result<HostEvent<'_>, ProtocolError> {
         | EVENT_POINTER
         | EVENT_REDUCED_MOTION_CHANGED
         | EVENT_COLOR_SCHEME_CHANGED
+        | EVENT_POWER_MODE_CHANGED
         | EVENT_DENSITY_CHANGED
         | EVENT_ASSET_WANTED
         | EVENT_ZOOM_CHANGED
@@ -1641,6 +1655,14 @@ pub fn encode_event(event: &HostEvent<'_>, output: &mut Vec<u8>) -> Result<(), P
         output.extend_from_slice(&event.node_id.to_le_bytes());
         output.extend_from_slice(&event.handler_id.to_le_bytes());
         output.extend_from_slice(&u32::from(u16::from(scheme)).to_le_bytes());
+        return Ok(());
+    }
+    if let crate::schema::EventPayload::PowerModeChanged(mode) = event.payload {
+        output.extend_from_slice(&EVENT_POWER_MODE_CHANGED.to_le_bytes());
+        output.extend_from_slice(&20_u16.to_le_bytes());
+        output.extend_from_slice(&event.node_id.to_le_bytes());
+        output.extend_from_slice(&event.handler_id.to_le_bytes());
+        output.extend_from_slice(&u32::from(u16::from(mode)).to_le_bytes());
         return Ok(());
     }
     if let crate::schema::EventPayload::DensityChanged { scale } = event.payload {
@@ -2227,6 +2249,7 @@ pub fn encode_event(event: &HostEvent<'_>, output: &mut Vec<u8>) -> Result<(), P
         | crate::schema::EventPayload::Pointer { .. }
         | crate::schema::EventPayload::ReducedMotionChanged(_)
         | crate::schema::EventPayload::ColorSchemeChanged(_)
+        | crate::schema::EventPayload::PowerModeChanged(_)
         | crate::schema::EventPayload::DensityChanged { .. }
         | crate::schema::EventPayload::AssetWanted { .. }
         | crate::schema::EventPayload::ZoomChanged { .. } => unreachable!(),
