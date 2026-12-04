@@ -18,6 +18,9 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.currentValueOf
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.node.PointerInputModifierNode
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Velocity
@@ -293,21 +296,21 @@ internal class NestedScrollInputNode(
      * what the run takes, so the run splits a step at the edge where Compose's own run does,
      * whatever the container's state shows while Compose moves it alongside.
      */
-    private var runRoomBackward = 0f
-    private var runRoomForward = 0f
+    private var runRoomPositive = 0f
+    private var runRoomNegative = 0f
     private var runRoomRead = false
 
     private fun dispatchWheel(step: Offset): Offset {
         val container = registry.wheelContainer ?: return step
         if (!runRoomRead) {
-            runRoomBackward = container.roomBackward()
-            runRoomForward = container.roomForward()
+            runRoomPositive = container.roomToward(1f)
+            runRoomNegative = container.roomToward(-1f)
             runRoomRead = true
         }
         val along = if (container.vertical) step.y else step.x
         val taken = when {
-            along > 0f -> minOf(along, runRoomBackward).also { runRoomBackward -= it; runRoomForward += it }
-            along < 0f -> maxOf(along, -runRoomForward).also { runRoomForward += it; runRoomBackward -= it }
+            along > 0f -> minOf(along, runRoomPositive).also { runRoomPositive -= it; runRoomNegative += it }
+            along < 0f -> maxOf(along, -runRoomNegative).also { runRoomNegative += it; runRoomPositive -= it }
             else -> 0f
         }
         return if (container.vertical) Offset(step.x, taken) else Offset(taken, step.y)
@@ -472,11 +475,27 @@ internal class EdgeWheelNode(
         if (registry.wheelContainer === this) registry.wheelContainer = null
     }
 
-    /** How far this container can still scroll backward (towards its start), in pixels. */
-    fun roomBackward(): Float = scrollRoom(state, vertical, forward = false)
+    /**
+     * Whether a step of positive sign (content moving down or right on the screen) scrolls this
+     * container forward, towards its last item. Compose's own rule
+     * (ScrollableDefaults.reverseDirection): a container scrolls backward on a positive step,
+     * unless its layout is reversed, and a horizontal one the other way again right to left.
+     */
+    private fun positiveIsForward(): Boolean {
+        val reversed = when (val scrolled = state) {
+            is LazyListState -> scrolled.layoutInfo.reverseLayout
+            is LazyGridState -> scrolled.layoutInfo.reverseLayout
+            else -> false
+        }
+        return positiveScrollsForward(reversed, vertical, currentValueOf(LocalLayoutDirection))
+    }
 
-    /** How far this container can still scroll forward (towards its end), in pixels. */
-    fun roomForward(): Float = scrollRoom(state, vertical, forward = true)
+    /** How far this container can still go for a step of `along`'s sign on its axis, in pixels. */
+    fun roomToward(along: Float): Float {
+        if (along == 0f) return 0f
+        val forward = (along > 0f) == positiveIsForward()
+        return scrollRoom(state, vertical, forward)
+    }
 
     override fun onPointerEvent(pointerEvent: PointerEvent, pass: PointerEventPass, bounds: IntSize) {
         // The Initial pass runs from the outside in, so the last container to see it is the
@@ -493,8 +512,7 @@ internal class EdgeWheelNode(
         val step = rule.pixels(this, pointerEvent, bounds)
         // Only the container's own axis, and only towards an edge it cannot pass.
         val along = if (vertical) step.y else step.x
-        val blocked = (along > 0f && !state.canScrollBackward) || (along < 0f && !state.canScrollForward)
-        if (along == 0f || !blocked) return
+        if (along == 0f || roomToward(along) > 0f) return
         val available = if (vertical) Offset(0f, along) else Offset(along, 0f)
         val before = dispatcher.dispatchPreScroll(available, ComposeSource.UserInput)
         val left = available - before
@@ -508,6 +526,13 @@ internal class EdgeWheelNode(
     override fun onCancelPointerInput() = Unit
 }
 
+/**
+ * Whether a positive step on the screen scrolls a container forward: Compose's
+ * ScrollableDefaults.reverseDirection with the layout's reverseLayout as reverseScrolling.
+ */
+internal fun positiveScrollsForward(reversed: Boolean, vertical: Boolean, direction: LayoutDirection): Boolean =
+    reversed != (!vertical && direction == LayoutDirection.Rtl)
+
 /** A scrollable that can say how far it can still go each way, in pixels. */
 internal interface ScrollRoom {
     fun roomBackward(): Float
@@ -518,7 +543,11 @@ internal interface ScrollRoom {
  * How far `state` can still scroll one way, in pixels, for each scrollable the renderer uses.
  * A ScrollState knows its value and its maximum. A lazy list or grid knows it only once its
  * first or last item is laid out, which is when an edge is near; until then the room is more
- * than any wheel step.
+ * than any wheel step. Item offsets are measured along the layout's own direction from where
+ * the content starts after `beforeContentPadding`, whether or not the layout is reversed: at
+ * the start the first item sits at 0, and at the end the last item ends at
+ * `viewportEndOffset - afterContentPadding`, which is where Compose's own scroll bounds put
+ * both paddings. Which way a step on the screen goes is the caller's (positiveIsForward).
  */
 internal fun scrollRoom(state: ScrollableState, vertical: Boolean, forward: Boolean): Float {
     if (forward && !state.canScrollForward) return 0f
