@@ -95,6 +95,7 @@ $ForkWindowDir = Join-Path $RepoDir ".scratch\fork-window\$WindowRevision"
 $WindowCDir = Join-Path $ForkWindowDir "extended\window\windows-shared\c"
 $WindowSource = Join-Path $WindowCDir "win32_window.c"
 $NotificationsSource = Join-Path $WindowCDir "win32_notifications.c"
+$MediaControlsSource = Join-Path $WindowCDir "win32_media_controls.c"
 $DcompSource = Join-Path $WindowCDir "win32_dcomp.cpp"
 $KotlinWrapper = Join-Path $ProjectDir "kotlin.bat"
 $ClasspathFile = Join-Path $BuildDir "classpath-windows.txt"
@@ -346,6 +347,15 @@ if ($LASTEXITCODE -ne 0) {
     Fail "MSVC could not compile $NotificationsSource"
 }
 
+# The media keys and the Now Playing flyout, through the Windows Runtime's
+# SystemMediaTransportControls. Plain C by the same means as the toasts, with its press queue
+# in a header beside it.
+$MediaControlsObject = Join-Path $ObjDir "win32_media_controls.obj"
+Invoke-Native { & cl.exe /nologo /c /O2 /std:c11 "/I$WindowCDir" "/Fo$MediaControlsObject" $MediaControlsSource }
+if ($LASTEXITCODE -ne 0) {
+    Fail "MSVC could not compile $MediaControlsSource"
+}
+
 # PE/COFF requires the Host boundary to resolve at DLL link time. renderer_entry.obj supplies
 # forwarding definitions that use GetProcAddress on the host executable. Only the two public
 # Renderer functions are exported from the DLL.
@@ -391,6 +401,7 @@ $NativeImageArgs = @(
     "-H:NativeLinkerOption=$WindowObject",
     "-H:NativeLinkerOption=$DcompObject",
     "-H:NativeLinkerOption=$NotificationsObject",
+    "-H:NativeLinkerOption=$MediaControlsObject",
     # Named rather than left to the linker. Direct3D and DXGI resolve nowhere else, and
     # dxguid carries the interface identifiers that C code has to name as values because
     # it cannot ask for them the way C++ does. user32 is where the window, its messages

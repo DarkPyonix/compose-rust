@@ -285,6 +285,8 @@ c_dir="$("$PROJECT_DIR/../scripts/fetch-fork-window.sh")/extended/window/windows
 [[ -f "$c_dir/win32_window.c" ]] || die "the pinned fork commit has no extended/window/windows-shared/c/win32_window.c"
 compile "$c_dir/win32_window.c" "$OUT_DIR/native/win32_window.obj" "/I$(tool_path "$c_dir")"
 compile "$c_dir/win32_notifications.c" "$OUT_DIR/native/win32_notifications.obj"
+# The media keys and the Now Playing flyout, beside the toasts and by the same means.
+compile "$c_dir/win32_media_controls.c" "$OUT_DIR/native/win32_media_controls.obj" "/I$(tool_path "$c_dir")"
 compile "$c_dir/win32_file_dialog.c" "$OUT_DIR/native/win32_file_dialog.obj" "/I$(tool_path "$c_dir")"
 # The window's DirectComposition calls, the fork's one C++ file. No exceptions and no RTTI, so
 # it needs no C++ runtime: what it calls is COM, and dcomp.dll is loaded when it runs.
@@ -307,7 +309,7 @@ rm -rf "$OUT_DIR/static-ucrt"
 # the ICU loader or the initialiser the bridge registers, and a member nothing calls is a
 # member the linker leaves out.
 (cd "$OUT_DIR/native" && "$llvm_ar" rcs dxc-windows-native.lib win32_window.obj win32_dcomp.obj \
-    win32_notifications.obj win32_file_dialog.obj mingw_bridge.obj embedded_icu.obj)
+    win32_notifications.obj win32_media_controls.obj win32_file_dialog.obj mingw_bridge.obj embedded_icu.obj)
 cp "$SKIKO_OUT/skiko-bridges.lib" "$OUT_DIR/skiko/"
 cp "$SKIKO_OUT"/skia/*.lib "$OUT_DIR/skiko/"
 
