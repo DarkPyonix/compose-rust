@@ -10,19 +10,28 @@
 # without the AV1 extension, macOS before 13 and iOS before 16. Where the system can, the
 # renderer asks it first and this is not used.
 #
-# Sources are cloned once into .scratch/avif/src and kept; builds go to .scratch/avif/build.
+# Source tarballs are fetched once into .scratch/avif/src, checked against their pinned
+# sha256 and unpacked there; builds go to .scratch/avif/build.
 # Both are inside the repository, as everything this project makes is.
 #
-# Needs: git, a C compiler for the target, meson and ninja (dav1d), cmake (libavif), and
+# Needs: curl, tar, a C compiler for the target, meson and ninja (dav1d), cmake (libavif), and
 # nasm for an x86-64 target (dav1d's x86 assembly). Without nasm an x86-64 build stops and
 # says so, rather than carrying a decoder several times slower than it should be.
 #
 # Usage: build-avif.sh --target <target> --out <dir>
+#        build-avif.sh --fetch-only     fetch and check the pinned sources, build nothing
 #   targets: macos-arm64, ios-arm64, ios-simulator-arm64, linux-x64, linux-arm64, windows-x64
 set -euo pipefail
 
+# Pinned by tag and by the sha256 of the release tarball. A tarball that does not match is
+# refused: what the renderer links is exactly what was reviewed. Moving a version means
+# moving its checksum in the same change (scripts/tests/avif-pins.test.sh reads both).
 DAV1D_VERSION="1.5.1"
+DAV1D_URL="https://downloads.videolan.org/pub/videolan/dav1d/$DAV1D_VERSION/dav1d-$DAV1D_VERSION.tar.xz"
+DAV1D_SHA256="401813f1f89fa8fd4295805aa5284d9aed9bc7fc1fdbe554af4292f64cbabe21"
 LIBAVIF_VERSION="v1.3.0"
+LIBAVIF_URL="https://github.com/AOMediaCodec/libavif/archive/refs/tags/$LIBAVIF_VERSION.tar.gz"
+LIBAVIF_SHA256="0a545e953cc049bf5bcf4ee467306a2f113a75110edf59e61248873101cd26c1"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RENDERER_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -39,20 +48,23 @@ die() {
 
 target=""
 out=""
+fetch_only=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --target) target="${2:-}"; shift 2 ;;
         --out) out="${2:-}"; shift 2 ;;
-        -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
+        --fetch-only) fetch_only=1; shift ;;
+        -h|--help) sed -n '2,23p' "$0"; exit 0 ;;
         *) die "unknown argument '$1'" "usage: build-avif.sh --target <target> --out <dir>" ;;
     esac
 done
-[[ -n "$target" && -n "$out" ]] || die "both --target and --out are needed" \
+[[ $fetch_only -eq 1 || ( -n "$target" && -n "$out" ) ]] || die "both --target and --out are needed" \
     "usage: build-avif.sh --target <target> --out <dir>"
 
-for tool in git meson ninja cmake; do
+for tool in curl tar meson ninja cmake; do
     command -v "$tool" >/dev/null || die "$tool is not installed" \
-        "The AVIF decoder is built from source with git, meson, ninja and cmake."
+        "The AVIF decoder is built from source with meson, ninja and cmake;" \
+        "CI installs them with .github/scripts/install-avif-tools.sh."
 done
 
 # What each target is compiled with. A cross file tells meson, a toolchain file tells cmake.
@@ -89,17 +101,32 @@ if [[ "$cpu" == "x86_64" ]]; then
         "dav1d's x86-64 assembly needs it; without it the decoder is several times slower."
 fi
 
+sha256_of() {
+    if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi
+}
+
+# Fetches a tarball once, refuses it unless its sha256 is the pinned one, and unpacks it
+# into <dir>, whose name the tarball's own top folder has.
+fetch_pinned() {
+    local url="$1" sha="$2" tarball="$3" dir="$4"
+    [[ -d "$dir" ]] && return 0
+    [[ -f "$tarball" ]] || curl -fsSL --retry 3 -o "$tarball" "$url" || die "could not download $url"
+    local actual
+    actual="$(sha256_of "$tarball")"
+    if [[ "$actual" != "$sha" ]]; then
+        rm -f "$tarball"
+        die "$url does not have the pinned sha256" "expected $sha" "got      $actual"
+    fi
+    tar -xf "$tarball" -C "$(dirname "$dir")"
+    [[ -d "$dir" ]] || die "$tarball did not unpack into $dir"
+}
+
 # Sources, at the pinned versions, fetched once.
 src="$WORK_DIR/src"
 mkdir -p "$src"
-if [[ ! -d "$src/dav1d-$DAV1D_VERSION" ]]; then
-    git clone --quiet --depth 1 --branch "$DAV1D_VERSION" \
-        https://code.videolan.org/videolan/dav1d.git "$src/dav1d-$DAV1D_VERSION"
-fi
-if [[ ! -d "$src/libavif-$LIBAVIF_VERSION" ]]; then
-    git clone --quiet --depth 1 --branch "$LIBAVIF_VERSION" \
-        https://github.com/AOMediaCodec/libavif.git "$src/libavif-$LIBAVIF_VERSION"
-fi
+fetch_pinned "$DAV1D_URL" "$DAV1D_SHA256" "$src/dav1d-$DAV1D_VERSION.tar.xz" "$src/dav1d-$DAV1D_VERSION"
+fetch_pinned "$LIBAVIF_URL" "$LIBAVIF_SHA256" "$src/libavif-$LIBAVIF_VERSION.tar.gz" "$src/libavif-${LIBAVIF_VERSION#v}"
+[[ $fetch_only -eq 1 ]] && exit 0
 
 build="$WORK_DIR/build/$target"
 prefix="$build/prefix"
@@ -145,7 +172,7 @@ toolchain="$build/toolchain.cmake"
     echo "set(CMAKE_C_COMPILER ${cc##* })"
     echo "set(CMAKE_C_FLAGS \"$cflags\")"
 } >"$toolchain"
-PKG_CONFIG_PATH="$prefix/lib/pkgconfig" cmake -S "$src/libavif-$LIBAVIF_VERSION" -B "$build/libavif" \
+PKG_CONFIG_PATH="$prefix/lib/pkgconfig" cmake -S "$src/libavif-${LIBAVIF_VERSION#v}" -B "$build/libavif" \
     -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE="$toolchain" \
     -DCMAKE_BUILD_TYPE=Release \
