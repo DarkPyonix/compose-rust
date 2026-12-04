@@ -3311,7 +3311,7 @@ TextField!(value, on_change, label = || Text("이름"), single_line = true);    
 - **명령(Host에서 페이지로).** 손잡이 `WebViewHandle`(`use_web_view_handle()`, FR-5의 `TextFieldHandle`과 같은 모양)이 `post_message(json)`, `evaluate_javascript(script) -> 요청 번호`, `reload`, `stop`, `go_back`, `go_forward`, `set_zoom`, `focus`를 준다. 각각 명령 레코드 하나로 같은 노드에 간다. `focus`는 FR-81의 `FocusNativeView`(명령 38)다.
 - **자원 요청의 답.** 앱 스킴 요청의 답은 `answer_resource(요청 번호, 상태, MIME, 헤더, 바이트)`, 실패는 `fail_resource(요청 번호)`다. 실패는 페이지에 네트워크 오류로 보인다(포크의 `WebResourceReply.fail()`).
   - **워커 스레드.** 응답자(`WebResourceResponder`)는 `Send`이고 워커 스레드에서 답할 수 있다(PR-3: 파일 읽기 같은 I/O는 워커의 일이다). 경계 호출은 UI 스레드에서만 일어난다(PR-1). 그래서 워커의 답은 Host가 쥐고 있다가 다음 프레임의 배치에 명령 레코드로 쓰고, 답을 쥐는 순간 프레임을 요청한다. 워커가 경계 함수를 부르는 일은 없다.
-  - **본문 크기.** 레코드 안에 바로 담는 내용은 프로토콜 레코드의 한도까지다. 레코드 길이가 `u16`이므로 한 레코드에는 65,532바이트까지 들어간다. 그보다 큰 것은 방향과 상관없이 자산 경로로 간다: 자원 답의 본문, `post_message`의 메시지, 실행할 JavaScript, 페이지에서 오는 메시지 모두 그렇다. 큰 바이트는 `AssetKind` 7 `Bytes`(가공하지 않은 바이트)로 등록되고, 레코드는 내용 대신 자산 id를 싣는다. 명령 47 `WebAnswerResource`에서는 `flags` 비트 0이 켜지면 본문 대신 자산 id다. 레코드 길이를 늘리지 않고 큰 바이트를 자산 경로의 방식대로 옮기기 위해서다(PR-4). 레코드 한도를 넘는 내용을 레코드에 바로 담을 수는 없다.
+  - **본문 크기.** 레코드 안에 바로 담는 내용은 프로토콜 레코드의 한도까지다. 레코드 길이가 `u16`이므로 한 레코드에는 65,532바이트까지 들어간다. 그보다 큰 것은 방향과 상관없이 자산 경로로 간다: 자원 답의 본문, `post_message`의 메시지, 실행할 JavaScript, 페이지에서 오는 메시지 모두 그렇다. 큰 바이트는 `AssetKind` 7 `Bytes`(가공하지 않은 바이트)로 등록되고, 레코드는 내용 대신 자산 id를 싣는다. 명령 45 `WebPostMessage`, 46 `WebEvaluateJavascript`, 47 `WebAnswerResource`의 `flags`와 이벤트 페이로드 49 `WebText`의 `asset_flags`는 비트 0이 켜지면 내용 대신 자산 id다. 명령에서는 Host가 자산을 등록하고(`RegisterAsset`) 명령이 적용된 뒤 해제한다. 이벤트에서는 Renderer가 바이트를 그 id로 이벤트를 보내는 호출 동안만 붙들고, Host는 같은 호출 안에서 그 바이트를 읽어 `EventPayload::WebText`의 글자로 넘긴다. 그래서 핸들러가 보는 값은 크기와 상관없이 같은 모양이다. 레코드 길이를 늘리지 않고 큰 바이트를 자산 경로의 방식대로 옮기기 위해서다(PR-4). 레코드 한도를 넘는 내용을 레코드에 바로 담을 수는 없다.
   - **답이 없을 때.** `fail_resource`, 답 없이 버려진 응답자(Rust의 `Drop`이 같은 실패를 보낸다), 시간 초과는 모두 같은 결과, 네트워크 오류다. 시간 초과는 30초이고 Renderer가 잰다. 요청이 시작된 곳이 Renderer이고, Host는 그 시계를 볼 수 없기 때문이다. 시간 초과로 닫힌 요청에는 `WebResourceCancelled`가 온다.
   - 페이지가 버린 요청(이동, 닫힘)에는 `WebResourceCancelled`(요청 번호)가 오고, 그 뒤의 답은 오류 없이 버린다. 포크의 `WebResourceReply`가 어느 스레드에서든 한 번, 나중에 답하는 모양이라 이 흐름이 그대로 맞는다.
 - **페이지 쪽 다리.** Renderer가 문서 시작 스크립트 하나로 `window.darkpyonix.postMessage(json)`(페이지에서 Host로, `WebMessage`)와 `window.darkpyonix.addEventListener('message', ...)`(Host에서 페이지로)를 정의한다. 이 다리는 앱의 출처(설정한 `url`의 출처, 앱 스킴, `allowed_origins`; 포크의 `WebViewOrigins`)에만 설치되고, 다른 출처나 프레임의 메시지는 버린다. `WebFocusLeaving`과 `WebTitleChanged`는 출처와 상관없이 어느 페이지에서나 온다. 웹 대상의 차이는 아래 "웹 대상"에 있다.
@@ -3373,7 +3373,7 @@ TextField!(value, on_change, label = || Text("이름"), single_line = true);    
 | 244~254 | `OnWebNavigationStarting`, `OnWebNewWindowRequested`, `OnWebLoadFinished`, `OnWebTitleChanged`, `OnWebMessage`, `OnWebResourceRequested`, `OnWebResourceCancelled`, `OnWebScriptResult`, `OnWebFocusLeaving`, `OnWebProcessGone`, `OnWebViewUnavailable` | 핸들러 | |
 
 - **이벤트 페이로드 형식 둘.**
-  - 49 `WebText`: 머리 16바이트, `request_id: u32@16`, `flags: u32@20`, `text_len: u32@24`, 28부터 UTF-8. 길이는 28 + 글자이고 4로 채운다.
+  - 49 `WebText`: 머리 16바이트, `request_id: u32@16`, `flags: u32@20`, `asset_flags: u16@24`, 예약 `u16@26`(0), `text_len: u32@28`, 32부터 UTF-8. 길이는 32 + 글자이고 4로 채운다. `asset_flags` 비트 0이 켜지면 글자 자리에 자산 id `u32` 하나가 오고 `text_len`은 4다(명령 47과 같은 뜻). `flags`는 아래 표의 이벤트별 뜻을 그대로 갖는다. 큰 글자가 올 수 있는 것은 `WebMessage`와 `WebScriptResult`이지만 규칙은 모든 49 이벤트에 같다.
   - 50 `WebResourceRequest`: 머리 16바이트, `request_id: u32@16`, `method_len: u32@20`, `url_len: u32@24`, `headers_len: u32@28`, `body_len: u32@32`, 그 뒤에 메서드, URL, 헤더(`name\0value\0` 쌍), 본문. 길이는 36 + 각 부분이고 4로 채운다.
 
 | 이벤트 | 이름 | 페이로드 | `request_id` | `flags` | 글자 |
@@ -3397,8 +3397,8 @@ TextField!(value, on_change, label = || Text("이름"), single_line = true);    
 | 태그 | 이름 | 모양 |
 |---|---|---|
 | 44 | `WebViewAction` | 머리 4, `node_id: u32@4`, `op: u32@8`(`WebViewOp`), `value: f32@12`(확대 배율). 16바이트 고정 |
-| 45 | `WebPostMessage` | 머리 4, `node_id: u32@4`, `len: u32@8`, 12부터 UTF-8 JSON, 4로 채움 |
-| 46 | `WebEvaluateJavascript` | 머리 4, `node_id: u32@4`, `request_id: u32@8`, `len: u32@12`, 16부터 UTF-8 스크립트, 4로 채움 |
+| 45 | `WebPostMessage` | 머리 4, `node_id: u32@4`, `flags: u16@8`, 예약 `u16@10`(0), `len: u32@12`, 16부터 UTF-8 JSON, 4로 채움. `flags` 비트 0이 켜지면 JSON 자리에 자산 id `u32` 하나가 오고 `len`은 4다 |
+| 46 | `WebEvaluateJavascript` | 머리 4, `node_id: u32@4`, `request_id: u32@8`, `flags: u16@12`, 예약 `u16@14`(0), `len: u32@16`, 20부터 UTF-8 스크립트, 4로 채움. `flags` 비트 0이 켜지면 스크립트 자리에 자산 id `u32` 하나가 오고 `len`은 4다 |
 | 47 | `WebAnswerResource` | 머리 4, `node_id: u32@4`, `request_id: u32@8`, `status: u16@12`, `flags: u16@14`, `mime_len: u32@16`, `headers_len: u32@20`, `body_len: u32@24`, 28부터 MIME, 헤더(`name\0value\0` 쌍), 본문, 4로 채움. `flags` 비트 0이 켜지면 본문 자리에 자산 id `u32` 하나가 오고 `body_len`은 4다. `body_len`은 레코드 한도(65,532바이트) 안이다 |
 | 48 | `WebFailResource` | 머리 4, `node_id: u32@4`, `request_id: u32@8`, `reserved: u32@12`(0). 16바이트 고정 |
 
@@ -3416,7 +3416,7 @@ TextField!(value, on_change, label = || Text("이름"), single_line = true);    
 4. `evaluate_javascript("1+1")`의 결과가 `WebScriptResult`로 `2`다(fr92_evaluate_javascript_returns_the_result).
 5. 다리 왕복: 페이지의 `window.darkpyonix.postMessage`가 `WebMessage`로 오고, `post_message`가 페이지의 `message` 사건으로 간다. 다른 출처의 iframe이 보낸 메시지는 오지 않는다(fr92_bridge_round_trips_and_drops_foreign_origins).
 6. `app://` 요청이 `WebResourceRequested`로 오고, 워커 스레드에서 보낸 `answer_resource`의 바이트가 다음 프레임의 배치로 가서 페이지에 보인다. `fail_resource`, 답 없이 버려진 응답자, 30초 시간 초과는 모두 페이지의 `fetch`를 네트워크 오류로 끝내고, 시간 초과에는 `WebResourceCancelled`가 온다(fr92_app_scheme_answer_from_a_worker_reaches_the_page, fr92_unanswered_requests_end_as_network_errors). 시간 초과 시험은 Renderer의 시계를 바꿔 끼워 30초를 기다리지 않는다.
-7. 레코드 한도(65,532바이트)를 넘는 본문의 답은 `AssetKind` 7 `Bytes` 자산으로 가고 페이지가 같은 바이트를 그대로 받는다. 한도를 넘는 `post_message` 메시지, 실행할 스크립트, 페이지에서 오는 메시지도 같은 길로 가서 그대로 닿는다(fr92_a_body_over_the_record_limit_goes_by_asset).
+7. 레코드 한도(65,532바이트)를 넘는 본문의 답은 `AssetKind` 7 `Bytes` 자산으로 가고 페이지가 같은 바이트를 그대로 받는다. 한도를 넘는 `post_message` 메시지, 실행할 스크립트, 페이지에서 오는 메시지도 같은 길로 가서 그대로 닿는다(fr92_a_body_over_the_record_limit_goes_by_asset, fr92_a_post_message_over_the_record_limit_goes_by_asset, fr92_a_script_over_the_record_limit_goes_by_asset, fr92_a_page_message_over_the_record_limit_arrives_whole). 한도 안의 내용은 비트 0이 꺼진 채 레코드에 바로 담긴다.
 8. 핸들러가 소비한 `WebNavigationStarting`은 이동을 막고, 핸들러가 없으면 앱의 출처 밖으로의 이동이 막힌다. 새 창 요청은 창을 열지 않고 `WebNewWindowRequested` 하나가 된다. `file_root`가 비면 `file://`이 막히고, 폴더를 주면 그 아래만 열린다(fr92_navigation_policy_and_file_root).
 9. 만들 때 읽는 속성을 바꾸면 뷰가 다시 만들어지고, Host의 디버그 경고가 그 노드에 한 번만 나온다(fr92_create_only_change_recreates_and_warns_once).
 10. 릴리스 프로필의 Host는 `dev_tools=true`를 받아도 거짓을 보낸다(fr92_release_profile_sends_dev_tools_off).
