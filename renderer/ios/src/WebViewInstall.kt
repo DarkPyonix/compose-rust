@@ -7,3 +7,7 @@ package dev.darkpyonix.composerust.ui.platform
  * folder in this one's place (scripts/webview-variant.sh).
  */
 internal fun installWebViews() {}
+
+/** A window is going away. This renderer made no web views in it, so there is nothing to end. */
+@Suppress("UNUSED_PARAMETER")
+internal fun releaseWebViews(parentHandle: Long) {}
