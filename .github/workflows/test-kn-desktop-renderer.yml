@@ -194,6 +194,10 @@ jobs:
       - name: Publish the fork's window modules
         run: ./renderer/scripts/publish-window.sh
 
+      - name: Install JetBrains Mono for the code editor glyph test
+        if: matrix.module == 'macos'
+        run: ./.github/scripts/install-jetbrains-mono.sh
+
       - name: Build and test the macOS renderer
         if: matrix.module == 'macos'
         working-directory: renderer
@@ -290,6 +294,10 @@ jobs:
           path: ${{ runner.temp }}/resize-metrics/
           if-no-files-found: ignore
           retention-days: 14
+
+      - name: Install JetBrains Mono for the code editor glyph test
+        if: matrix.module == 'linux'
+        run: ./.github/scripts/install-jetbrains-mono.sh
 
       - name: Build and test the Linux renderer
         if: matrix.module == 'linux'

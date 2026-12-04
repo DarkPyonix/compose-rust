@@ -358,6 +358,10 @@ jobs:
           DXC_RETRY_LOG: ${{ runner.temp }}/retry-resolution.log
         run: ./scripts/retry-resolution.sh ./kotlin build -p ${{ matrix.platform }}
 
+      - name: Install JetBrains Mono for the code editor glyph test
+        if: matrix.platform == 'jvm'
+        run: ./.github/scripts/install-jetbrains-mono.sh
+
       - name: Test the renderer
         if: matrix.test
         working-directory: renderer

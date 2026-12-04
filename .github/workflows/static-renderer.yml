@@ -206,6 +206,10 @@ jobs:
         if: inputs.target == 'linux-x64'
         run: rustup toolchain install stable --profile minimal && rustup default stable
 
+      - name: Install JetBrains Mono for the code editor glyph test
+        if: inputs.target == 'linux-x64'
+        run: ./.github/scripts/install-jetbrains-mono.sh
+
       - name: Test the Linux renderer
         if: inputs.target == 'linux-x64'
         # The unit tests of the window's input method and accessibility handling, and the
