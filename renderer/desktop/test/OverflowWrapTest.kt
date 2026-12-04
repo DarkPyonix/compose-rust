@@ -122,10 +122,24 @@ class OverflowWrapTest {
 
     @Test
     fun fr58_without_overflow_wrap_a_keep_all_token_keeps_the_text_wide() {
-        // What `Anywhere` is for: asked how narrow it can be, a keep-all text says the width
-        // of its longest token, and the row lays it out that wide.
-        val laid = laidOut(weightedText("가나다라마바사아자차카타파하가나다라마바사아자차카타파하가나다라마바사아자차카", anywhere = false))
-        assertTrue(laid.width > COLUMN_WIDTH.toInt(), "the keep-all token is laid out wider than the row: ${laid.width}")
+        // What `Anywhere` is for: without it, a keep-all token is never broken. Longer than the
+        // row, it stays on one line, and the row's edge wins: the text takes the row's 120 and
+        // what does not fit is clipped there.
+        val token = "가나다라마바사아자차카타파하가나다라마바사아자차카타파하가나다라마바사아자차카"
+        runComposeUiTest {
+            val connection = FakeHostConnection(weightedText(token, anywhere = false))
+            startHost(connection, Density(1f))
+            waitForIdle()
+            assertEquals(emptyList(), connection.events.filterIsInstance<HostEvent.ProtocolError>(), "no protocol error")
+            val node = onNodeWithTag(nodeTestTag(TEXT), useUnmergedTree = true).fetchSemanticsNode()
+            val layout = drawnLayout(TEXT)
+            assertEquals(1, layout.lineCount, "the keep-all token is on one line: ${lines(layout)}")
+            assertEquals(token, lines(layout).single(), "the whole token is on that line")
+            assertEquals(COLUMN_WIDTH.toInt(), node.size.width, "the text takes the row's width")
+            val tokenRight = node.positionInRoot.x + layout.getLineRight(0)
+            assertTrue(tokenRight >= COLUMN_WIDTH + 2f, "the token is laid out past the row's edge, to $tokenRight")
+            assertClippedAt(this, node.positionInRoot.x + COLUMN_WIDTH, tokenRight, node.positionInRoot.y, node.positionInRoot.y + node.size.height)
+        }
     }
 
     /** Where offset [offset] of the drawn string is in the original string. */
