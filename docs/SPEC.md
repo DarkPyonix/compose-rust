@@ -5747,6 +5747,130 @@ DOM에서 `tabindex`와 `onkeydown`을 가진 요소는 자기가 포커스를 �
 4. 부모 레이아웃 관점에서는 `UnboundedWidth` 노드의 레이아웃 크기가 부모의 제약 폭으로 유지됩니다 (`fr87_unbounded_width_layout_clamped_to_parent`).
 5. 슬롯보다 넓은 내용물은 슬롯에 맞춰 잘려 그려집니다. 슬롯의 오른쪽 가장자리 바로 바깥 픽셀은 내용물의 색이 아니라 뒤의 바탕색입니다 (`fr87_unbounded_width_content_is_clipped_to_the_slot`).
 
+### FR-96 `VideoPlayer`와 `AudioPlayer`: 미디어 재생 위젯 (`Agreed`, 이슈 #1168, [leader, 2026-12-04, 이슈 #1168])
+
+플랫폼 재생기가 해독하고, 재생 상태는 Renderer가 갖고, 조작부는 디자인 시스템이 그리는 위젯 두 개다. Compose Multiplatform에는 영상이나 소리를 재생하는 API가 없으므로 Renderer가 대상마다 시스템 재생기를 감싼다.
+
+#### 96.1 결정
+
+1. **영상은 Compose에 그린다.** 플랫폼 재생기가 해독한 프레임을 Renderer가 CPU 메모리로 받아 Compose `ImageBitmap`으로 노드에 그린다. 그래서 영상은 보통 노드이고 자르기, 둥근 모서리, `Alpha`, 변환, 겹침이 다른 노드와 같은 규칙으로 먹으며, 디자인 시스템의 조작부를 영상 위에 겹쳐 그릴 수 있다. 플랫폼 뷰(FR-81)에 영상을 놓는 길은 조작부를 영상 위에 그릴 수 없으므로 쓰지 않는다. Android는 `AndroidView(TextureView)`로 같은 결과를 얻는다. `TextureView`는 Compose의 그리기 순서 안에 있어서 그 위에 조작부를 그릴 수 있고 자르기와 `Alpha`가 먹는다.
+2. **GPU 텍스처 가져오기는 지금 하지 않는다.** Compose 공개 API에 외부 GPU 텍스처를 Skia 그림으로 감싸는 길이 없다. CPU 복사 길은 공개 API(`ImageBitmap`, `Canvas`)만으로 된다. 1080p30 영상의 프레임 시간을 측정해 기록하고(기준 13), NFR-9의 10% 예산을 넘는 대상이 있을 때만 그 대상의 GPU 경로를 별도 항목으로 연다.
+3. **Renderer와 OS 사이의 cinterop은 허용한다.** "손으로 쓴 JNI, cinterop glue 없음"은 Host와 Renderer 사이 경계 shim에 대한 규칙이다. Windows Media Foundation, Linux GStreamer, Apple AVFoundation을 Renderer가 부르는 것은 OS 라이브러리 바인딩이며 경계(`compose_rust_*`)에 닿지 않는다.
+4. **하나의 항목이다.** 재생기, 상태, 이벤트, 명령이 같고 `VideoPlayer`는 그 위에 그릴 면 하나를 더한 것이다. `AudioPlayer`는 영상 없이 증명되는 기준(9)을 따로 갖는다.
+5. **재생기 코드는 코어 Renderer에 둔다.** 확장(FR-11)도 같은 Renderer 바이너리에 들어가므로 크기 차이가 없다. 대상마다 Renderer 크기 증가를 재어 이 항목에 적는다.
+6. **미디어 키와 Now Playing을 넣는다.** 키보드의 재생 키가 안 먹는 재생기는 데스크톱에서 망가진 것으로 보인다. 백그라운드 재생(앱이 가려져도 계속)은 옵트인 속성이다. iOS의 `UIBackgroundModes audio`와 Android의 포그라운드 서비스는 앱 매니페스트를 바꿔야 하기 때문이다.
+
+#### 96.2 대상별 재생기
+
+| 대상 | 재생기 | 프레임을 Compose로 |
+|---|---|---|
+| macOS, iOS | AVFoundation `AVPlayer` | `AVPlayerItemVideoOutput`의 `CVPixelBuffer`(BGRA)를 프레임마다 한 번 복사한다 |
+| Android | `android.media.MediaPlayer`(의존성 0) | `AndroidView(TextureView)`. ExoPlayer(media3)는 HLS/DASH가 필요해질 때 PR-5의 Maven 좌표로 더하고 그때 크기를 잰다 |
+| Windows | Media Foundation `IMFMediaEngine`(Windows 8 이상) | `TransferVideoFrame`으로 BGRA 텍스처에 받고 CPU로 한 번 복사한다 |
+| Linux | GStreamer를 실행 중에 연다(`dlopen`), `playbin` + `appsink` | `appsink`의 RGBA 프레임을 복사한다. 열 수 없으면 `MediaError(Unavailable)`이고 대체 내용을 그린다 |
+| 웹 | 문서의 숨긴 `<video>`, `<audio>` 요소 | `<video>`를 2D 캔버스에 그리고 픽셀을 한 번 복사한다 |
+
+웹뷰는 쓰지 않는다. 웹 대상의 `<video>`와 `<audio>`는 Renderer가 이미 도는 문서의 요소다. 데스크톱이나 모바일에서 웹뷰(FR-92의 `WebView` 포함)로 미디어를 트는 길은 금지다.
+
+#### 96.3 동작
+
+1. **원천.** `url`(문자열: `https:`, `http:`, `file:`) 또는 `asset`(`AssetKind::Bytes`로 등록한 자산 id) 가운데 하나다. 앱 바이트는 짧은 소리와 번들 클립용이고 16MiB를 넘으면 `ProtocolError`이며 그 노드는 원천 없이 그려진다. 긴 미디어는 `file:` URL로 연다. 둘 다 주면 `ProtocolError`이고 둘 다 버린다. SPEC이 약속하는 형식은 MP4(H.264 + AAC)와 MP3뿐이다. 그 밖의 형식(HLS 등)은 플랫폼이 읽으면 읽는다. Linux는 GStreamer의 해당 플러그인이 있을 때 읽는다.
+2. **상태는 Renderer가 갖는다(D5).** Host가 말하는 것은 원하는 상태다: `playing`, `muted`, `volume`(0~1, 밖의 값은 끝으로 자른다), `looping`, `rate`(0.5~2.0, 밖의 값은 끝으로 자른다). 재생 위치는 Renderer가 갖는다. 사용자가 조작부나 미디어 키로 멈추면 Renderer는 멈추고 `MediaStateChanged`를 보낸다. Host는 그 값을 자기 상태에 반영한다. `playing`은 TextField의 글처럼 비제어 값이다. 같은 값이 다시 와도 Renderer의 상태를 덮지 않고, 값이 바뀌었을 때만 따른다.
+3. **명령.** 재생, 멈춤, 찾기(절대 위치), 상대 찾기는 명령 `MediaAction`이다. 명령은 다음 배치에 실린다(FR-80의 스크롤 명령과 같은 모양). 노드가 아직 화면에 없으면 노드가 생긴 배치에 실린다.
+4. **이벤트(Renderer에서 Host로).** `MediaStateChanged`(상태, 길이, 위치)는 상태가 바뀔 때마다 한 번 온다. `MediaPosition`(같은 모양)은 재생 중에 `position_interval_ms`마다 온다. 기본은 1000ms, 0이면 보내지 않고, 100보다 작은 값은 100으로 올린다. 프레임마다 보내지 않는 것은 NFR-9 때문이다. `MediaError`(이유 코드와 문구)는 재생기가 실패할 때 온다. 실패는 이벤트이고 프로세스를 멈추지 않는다(NFR-7).
+5. **조작부.** `controls`(기본 true)이면 디자인 시스템이 조작부를 그린다: 재생/멈춤 단추, 끌어서 찾는 진행 막대, 현재 시간과 길이, 음소거 단추. 진행 막대는 그 시스템의 `Slider` 규칙을 따른다. `controls=false`이면 아무것도 그리지 않고 앱이 자기 조작부를 만든다. 전체 화면 단추는 그리지 않는다(7).
+6. **접근성.** 각 단추는 이름(재생, 멈춤, 음소거, 음소거 해제)과 단추 역할을 갖고, 진행 막대는 FR-71의 조절 가능 값이다(`setProgress`로 찾는다).
+7. **전체 화면.** 이 항목은 전체 화면을 만들지 않는다. 앱이 `VideoPlayer`를 창 전체 크기의 노드로 옮기면 된다. 영상이 보통 노드이므로 노드가 움직여도 재생이 끊기지 않는다(기준 8). 창을 전체 화면으로 만드는 것은 기존 창 API다.
+8. **노드의 수명.** 노드를 지우면 재생기를 해제한다. 같은 `key`로 다른 부모에 옮기면(Host가 같은 노드로 옮기면) 재생이 이어진다.
+9. **쓸 수 없는 곳.** 재생기를 만들 수 없으면(Linux에서 GStreamer를 열 수 없음 등) `MediaError(Unavailable)`이고 위젯은 자식(대체 내용)을 그린다. 자식이 없으면 빈 면을 그린다.
+10. **소리 세션.** iOS는 `AVAudioSession` 범주를 `playback`으로 둔다(무음 스위치를 무시하는 것이 미디어 앱의 관례다). 다른 대상은 시스템 기본이다.
+11. **미디어 키와 Now Playing.** 재생을 가장 최근에 시작한 미디어 노드가 그 창의 "지금 재생 중"이다. 그 노드가 OS의 재생 키(재생/멈춤, 재생, 멈춤, 다음 찾기, 이전 찾기)를 받고, OS의 지금 재생 중 표시에 제목(`description`, 없으면 URL의 마지막 경로 조각), 길이, 위치, 재생 속도를 알린다. 재생 키로 바뀐 상태는 조작부로 바뀐 상태와 같이 `MediaStateChanged`로 온다. 대상마다: macOS와 iOS는 `MPRemoteCommandCenter`와 `MPNowPlayingInfoCenter`, Android는 `MediaSession`, Windows는 `SystemMediaTransportControls`, Linux는 D-Bus의 MPRIS, 웹은 `navigator.mediaSession`이다. 노드가 지워지거나 끝나면 알림을 거둔다.
+12. **백그라운드 재생(옵트인).** `background=true`인 노드는 앱이 가려지거나 백그라운드로 가도 계속 재생한다. 기본(false)은 앱이 백그라운드로 가면 멈추고 `MediaStateChanged(Paused)`를 보낸다. iOS는 앱의 `Info.plist`에 `UIBackgroundModes audio`가 있어야 하고, Android는 Renderer가 내는 포그라운드 서비스(`mediaPlayback` 종류)를 앱 매니페스트에 선언해야 한다. 선언이 없으면 `MediaError(NotAllowed)`이고 기본 동작으로 돌아간다. 데스크톱과 웹은 창이 가려져도 재생이 이어지므로 이 값이 동작을 바꾸지 않는다.
+
+`VideoPlayer`만:
+
+- `poster`(래스터 자산 id): 첫 프레임이 준비되기 전과 재생 전에 그린다. 없으면 `ColorRole::SurfaceContainer`(그 시스템의 어두운 면)다.
+- `content_scale`: `Image`의 16.3-2 값(`Fit`, `Crop`, `FillBounds`)을 그대로 쓴다. 기본 `Fit`.
+- 내재 크기는 영상의 가로세로 비다. 준비되기 전에는 16:9다. 수정자가 크기를 주면 그것을 따른다.
+- 조작부는 영상 아래쪽에 겹친다. 재생 중 3초 동안 포인터나 터치가 없으면 사라지고, 멈췄을 때는 남는다.
+
+`AudioPlayer`만:
+
+- `description`(문자열): 조작부 옆에 보이는 글이고(A2UI `AudioPlayer.description`) 접근성 이름이기도 하다.
+- 내재 크기는 조작부 한 줄이다(디자인 시스템의 `ListItem` 높이 규칙).
+
+#### 96.4 와이어
+
+경계 진입점은 늘지 않는다. 스키마 해시가 움직인다.
+
+- **위젯**: 50 `VideoPlayer`, 51 `AudioPlayer`. 자식은 대체 내용이다(9).
+- **속성**:
+  - 258 `MediaUrl`(문자열), 259 `MediaAsset`(`u32` 자산 id), 260 `MediaPlaying`(bool, 없으면 false), 261 `MediaMuted`(bool), 262 `MediaVolume`(f32, 없으면 1), 263 `MediaLooping`(bool), 264 `MediaRate`(f32, 없으면 1), 265 `MediaControls`(bool, 없으면 true), 266 `MediaPositionIntervalMs`(`u32`, 없으면 1000), 267 `VideoPoster`(`u32` 자산 id), 268 `MediaDescription`(문자열), 270 `MediaBackground`(bool, 없으면 false).
+  - 핸들러: 269 `OnMediaStateChanged`는 `MediaStateChanged`와 `MediaPosition`을 함께 듣고, 271 `OnMediaError`는 `MediaError`를 듣는다. 위치 보고에 핸들러를 따로 두지 않는 것은 둘이 같은 레코드이고 받는 쪽이 같은 상태를 고치기 때문이다.
+  - `content_scale`은 기존 속성 37을 쓴다.
+  - 미디어 노드가 아닌 노드에 온 이 속성들은 기존 `TableError.UNSUPPORTED_PROPERTY`다.
+- **이벤트**: 86 `MediaStateChanged`와 87 `MediaPosition`은 페이로드 형식 52 `MediaState`다. 40바이트: 머리 16, `state: u32@16`(`MediaState`), 예약 `u32@20`(0), `duration_ms: u64@24`(모르면 `u64::MAX`), `position_ms: u64@32`. 88 `MediaError`는 페이로드 형식 53 `MediaError`다. 28바이트: 머리 16, `code: u32@16`(`MediaErrorCode`), 문구 참조 `(offset: u32@20, len: u32@24)`(`ProtocolError`와 같은 모양). 모르는 상태나 코드는 `ProtocolError`다.
+- **명령**: 49 `MediaAction`. 24바이트: 머리 4, `node_id: u32@4`, `op: u16@8`(`MediaOp`), 예약 `u16@10`, 예약 `u32@12`, `position_ms: i64@16`(8바이트 경계). `Play`와 `Pause`에서 `position_ms`는 0이어야 한다. `Seek`은 절대 위치(음수는 0), `SeekBy`는 지금 위치에서 더하는 양이다. 길이 밖은 끝으로 자른다.
+- **열거형**: `MediaOp`(`Play=1`, `Pause=2`, `Seek=3`, `SeekBy=4`), `MediaState`(`Loading=1`, `Ready=2`, `Playing=3`, `Paused=4`, `Ended=5`, `Error=6`), `MediaErrorCode`(`Network=1`, `Decode=2`, `Unsupported=3`, `Unavailable=4`, `NotAllowed=5`).
+- **자산 종류**: `AssetKind` 7 `Bytes`(FR-92가 예약한 것과 같은 뜻: 형식을 묻지 않는 앱 바이트).
+- **오류(NFR-7)**: 모두 `ProtocolError`이고 그 레코드만 버리며 프로세스는 죽지 않는다.
+  - 모르는 `MediaOp`, 예약 칸이 0이 아닌 레코드, `Play`/`Pause`의 0이 아닌 위치는 디코딩 오류다.
+  - 미디어 노드가 아닌 노드에 온 `MediaAction`, `url`과 `asset`을 함께 준 노드, 16MiB를 넘거나 `Bytes`가 아닌 자산은 새 코드 `TableError.INVALID_MEDIA_COMMAND`(28)다.
+  - 없는 `node_id`는 `TableError.UNKNOWN_NODE`다.
+
+#### 96.5 Rust API
+
+```rust
+let playing = mutable_state_of(false);
+let player = use_media_controller(); // VideoPlayer나 AudioPlayer 하나에 붙는 명령 손잡이
+
+VideoPlayer!(
+    MediaSource::url("https://example.com/clip.mp4"),
+    poster = POSTER,
+    playing = playing.get(),
+    controller = &player,
+    on_state_changed = move |e: MediaEvent| playing.set(e.state() == MediaState::Playing),
+    { Text!("Video is not available here"); } // 대체 내용
+);
+AudioPlayer!(MediaSource::url("https://example.com/episode.mp3"), description = "Episode 12");
+let skip = player.clone();
+Button!("Skip 30s", move || skip.seek_by(Duration::from_secs(30)));
+```
+
+- `use_media_controller()`는 `play()`, `pause()`, `seek(Duration)`, `seek_by(Duration)`, `seek_back(Duration)`를 갖고, 마지막 보고에서 `state()`, `position()`, `duration()`을 읽는다. 읽는 값은 관찰 상태라서 읽은 composable이 다시 구성된다.
+- 매개변수: `muted`, `volume`, `looping`, `rate`, `controls`, `position_interval`, `description`, `background`, `content_scale`(영상만), `poster`(영상만), `on_state_changed`, `on_error`.
+- dioxus-compose의 `rsx!` 이름은 그쪽 일이다.
+
+#### 96.6 수용 기준
+
+자동 시험은 데스크톱 macOS Kotlin/Native에서 먼저 돌고, 나머지 대상은 대상마다 같은 이름에 `_<target>` 접미사를 붙인다. 시험 자산은 저장소의 작은 파일이다(2초 MP4 H.264 + AAC, 2초 MP3, 2초 1080p30 MP4).
+
+1. 2초 MP4를 `VideoPlayer`로 열면 `MediaStateChanged`가 `Loading`, `Ready` 순으로 오고 길이가 2000ms ±50이다(`fr96_video_reports_ready_and_duration`).
+2. `playing=true`이면 `Playing`이 오고, 1초 뒤 그려진 픽셀이 포스터와 다르며 시험 영상의 1초 프레임 색과 허용 오차 안에서 같다(`fr96_video_draws_decoded_frames`).
+3. 끝에 닿으면 `Ended`가 오고, `looping=true`이면 `Ended` 없이 위치가 0으로 돌아간다(`fr96_video_ends_or_loops`).
+4. `MediaAction(Seek, 1500)` 뒤 다음 `MediaPosition`이 1500 ±100이다(`fr96_seek_moves_the_position`).
+5. 재생 중 정지 프레임에서 Host 할당이 0이고, 경계 호출은 `position_interval_ms`의 주기에만 있다(`fr96_playback_crosses_the_boundary_only_at_the_interval`).
+6. `VideoPlayer` 위에 겹친 조작부가 영상 픽셀 위에 그려지고, 둥근 모서리 수정자가 영상 모서리를 자른다(`fr96_controls_and_clip_draw_over_the_video`).
+7. 조작부의 재생 단추를 누르면 `Playing`과 `MediaStateChanged`가 오고, 접근성 트리에 이름 있는 재생 단추와 조절 가능한 진행 막대가 있다(`fr96_controls_play_and_are_accessible`).
+8. 같은 `key`의 `VideoPlayer`를 다른 부모로 옮겨도 위치가 이어진다(`fr96_moving_the_node_keeps_playback`).
+9. `AudioPlayer`로 2초 MP3를 재생하면 1, 3, 4와 같은 결과이고 `description`이 접근성 이름이다(`fr96_audio_player_plays_and_is_named`).
+10. 없는 URL은 `MediaError(Network)`, 해독할 수 없는 바이트는 `MediaError(Decode)`이고 프로세스가 멈추지 않는다(`fr96_errors_are_events_not_aborts`).
+11. Linux에서 GStreamer를 찾을 수 없게 한 환경은 `MediaError(Unavailable)`와 대체 내용이다(`fr96_linux_without_gstreamer_draws_the_fallback`).
+12. `url`과 `asset`을 함께 준 노드, 모르는 `MediaOp`, 미디어 노드가 아닌 노드의 `MediaAction`은 `ProtocolError`다(`fr96_bad_media_records_are_protocol_errors`).
+13. 1080p30 영상 재생 중 프레임 시간을 영상 없는 같은 화면과 비교해 기록한다. 예산은 NFR-9의 10% 이내다. 대상마다 숫자를 이 항목에 적는다. 예산을 넘는 대상이 있으면 그 대상의 GPU 텍스처 경로를 별도 항목으로 연다(`fr96_video_frame_cost_is_recorded`).
+14. 와이어의 위젯, 속성, 이벤트, 명령이 Rust와 Kotlin에서 같은 바이트로 인코딩되고 디코딩된다. 체크인된 프로토콜 벡터에 덧붙고 기존 레코드는 그대로다(`fr96_media_records_round_trip`).
+15. 재생 중인 노드가 미디어 키의 재생/멈춤으로 멈추고 `MediaStateChanged(Paused)`가 오며, OS의 지금 재생 중 정보에 제목과 길이가 있다(`fr96_media_keys_and_now_playing`). OS 쪽 표시는 대상마다 손으로도 확인한다.
+16. `background=false`인 노드는 앱이 백그라운드로 가면 `Paused`가 오고, `background=true`인 노드는 계속 `Playing`이다(`fr96_background_playback_is_opt_in`, iOS와 Android).
+
+손으로 확인하는 것:
+
+- 소리가 실제로 들리는지, 영상과 소리가 맞는지(립싱크). 자동 시험은 상태와 픽셀까지다.
+- iOS 무음 스위치, Android 오디오 포커스(전화가 오면 멈추는지).
+- 웹의 자동 재생 정책이 브라우저마다(Safari, Chrome, Firefox) 같은 결과인지. 소리 있는 재생이 사용자 동작 밖에서 막히면 `MediaError(NotAllowed)`다.
+- 화면 낭독기로 조작부를 쓰는 것(§7 체크리스트에 항목을 더한다).
+- Windows의 HDR과 색 공간, 높은 배율 화면에서 영상이 흐리지 않은지(FR-82).
+- 대상마다 OS의 지금 재생 중 표시와 재생 키.
+
 ## 4. 경계 프로토콜
 
 ### FR-86 오늘 날짜와 지역 시각 (`Agreed`, 이슈 #630)
