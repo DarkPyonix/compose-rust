@@ -31,14 +31,14 @@ private const val COLUMN = 3
 private const val INSIDE = 4
 private const val COLUMN_HANDLER = 83L
 
-/** A column at offset 0 that hears its PostScroll and Settled. */
-private fun wheelColumn(): List<Mutation> = listOf(
+/** A column at offset 0 that hears its PostScroll and Settled, `inside` dp of content tall. */
+private fun wheelColumn(inside: Float = 800f): List<Mutation> = listOf(
     Mutation.Create(COLUMN, WidgetKind.ScrollColumn),
     Mutation.SetModifier(COLUMN, 0, ProtocolModifier.RequiredSize(200f, 200f)),
     Mutation.SetProp(COLUMN, PropertyKind.OnNestedScroll, PropertyValue.Integer(COLUMN_HANDLER)),
     Mutation.SetProp(COLUMN, PropertyKind.NestedScrollKinds, PropertyValue.Integer(2L or 16L)),
     Mutation.Create(INSIDE, WidgetKind.Box),
-    Mutation.SetModifier(INSIDE, 0, ProtocolModifier.RequiredSize(200f, 800f)),
+    Mutation.SetModifier(INSIDE, 0, ProtocolModifier.RequiredSize(200f, inside)),
     Mutation.Insert(COLUMN, INSIDE, 0),
 )
 
@@ -103,5 +103,29 @@ class AndroidWheelScrollTest {
         assertEquals(1, settled.size, "one Settled once no wheel came for the stop rule's time")
         assertEquals(NestedScrollSource.Wheel, settled.single().source)
         assertEquals(NestedScrollPointer.Mouse, settled.single().pointerType)
+    }
+
+    @Test
+    fun fr80_android_wheel_reaching_the_edge_mid_animation_settles_by_the_stop_rule() {
+        // Ten dp to scroll, and a wheel step much longer: the step's animation reaches the end
+        // of the column part way, the frame there is not consumed in full, and the animation
+        // ends. The rest is a push past the end, and the run stops by the wait after it.
+        val host = RecordingHost(wheelColumn(inside = 210f))
+        show(host)
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithTag(nodeTestTag(COLUMN)).performMouseInput {
+            moveTo(center)
+            scroll(1f)
+        }
+        compose.mainClock.advanceTimeBy(16)
+        assertEquals(0, host.nested(NestedScrollPhase.Settled).size, "no Settled at the first frame of the step")
+        compose.mainClock.advanceTimeBy(1_000)
+        val pushes = host.nested(NestedScrollPhase.PostScroll).filter { it.availableY < 0f }
+        assertTrue(pushes.isNotEmpty(), "what the column could not take went on as PostScroll")
+        assertTrue(pushes.all { it.source == NestedScrollSource.Wheel }, "$pushes")
+        assertEquals(1, host.nested(NestedScrollPhase.Settled).size, "one Settled once the run stopped")
+        val settledAt = host.events.indexOfFirst { it is HostEvent.NestedScroll && it.phase == NestedScrollPhase.Settled }
+        val lastPush = host.events.indexOfLast { it is HostEvent.NestedScroll && it.phase == NestedScrollPhase.PostScroll }
+        assertTrue(settledAt > lastPush, "Settled comes after the last push, not in the middle of the step")
     }
 }

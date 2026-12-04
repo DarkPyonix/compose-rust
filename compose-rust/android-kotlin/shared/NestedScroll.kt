@@ -226,6 +226,12 @@ internal class NestedScrollRegistry {
         internal set
     var edgeWheels = 0
         internal set
+
+    /**
+     * The scroll container the latest wheel event reached, innermost, so a wheel run's follower
+     * knows what the container would consume of each step.
+     */
+    internal var wheelContainer: EdgeWheelNode? = null
 }
 
 /**
@@ -314,7 +320,9 @@ internal class NestedScrollInputNode(
     private fun followWheel(event: PointerEvent, bounds: IntSize) {
         val rule = wheelScrollRule ?: return
         if (!isAttached) return
-        val follower = wheelFollower ?: rule.follow(this).also { wheelFollower = it }
+        val follower = wheelFollower ?: rule.follow(this) { step ->
+            registry.wheelContainer?.consumeWheel(step) ?: step
+        }.also { wheelFollower = it }
         follower.onWheel(event, rule.pixels(this, event, bounds))
         if (wheelRun?.isActive == true) return
         wheelRun = coroutineScope.launch {
@@ -339,10 +347,9 @@ internal class NestedScrollInputNode(
  * Compose's own rules for a mouse wheel over a scroll container: how many pixels one wheel
  * event moves it, and when a run of wheel events has ended. Both are decided inside Compose's
  * wheel scrolling and are not public in Compose itself; the Compose fork opens them, and
- * `wheelScrollRule` in WheelScrollSlot.kt reads them. It is null where the Compose a renderer
- * builds against does not have them (Android and iOS), and the renderer guesses nothing in
- * their place: a guessed step or timeout would make the pull a wheel gives differ from the
- * distance the same wheel scrolls.
+ * `wheelScrollRule` in WheelScrollSlot.kt reads them. Android and iOS build against a Compose
+ * that keeps them closed, so their WheelScrollSlot.kt takes the step from the same platform
+ * numbers their Compose scrolls by and follows the run with the fork's rule (WheelStopRule.kt).
  */
 internal interface WheelScrollRule {
     /**
@@ -352,8 +359,13 @@ internal interface WheelScrollRule {
      */
     fun pixels(node: CompositionLocalConsumerModifierNode, event: PointerEvent, bounds: IntSize): Offset
 
-    /** A follower of the wheel events that reach `node`, by the rule that ends a wheel scroll. */
-    fun follow(node: CompositionLocalConsumerModifierNode): WheelRun
+    /**
+     * A follower of the wheel events that reach `node`, by the rule that ends a wheel scroll.
+     * `dispatch` applies a step the way the scroll container under the wheel would and returns
+     * what it consumed: a step the container cannot take in full ends the run's animation, as
+     * it ends a scrollable's.
+     */
+    fun follow(node: CompositionLocalConsumerModifierNode, dispatch: (Offset) -> Offset): WheelRun
 }
 
 /** Follows a run of wheel events the way Compose's wheel scroll does. */
@@ -428,9 +440,26 @@ internal class EdgeWheelNode(
 
     override fun onDetach() {
         registry.edgeWheels--
+        if (registry.wheelContainer === this) registry.wheelContainer = null
+    }
+
+    /**
+     * What this container would consume of `step`: all of it, unless it is at the edge the
+     * step goes towards on its own axis, where it takes nothing.
+     */
+    fun consumeWheel(step: Offset): Offset {
+        val along = if (vertical) step.y else step.x
+        val blocked = (along > 0f && !state.canScrollBackward) || (along < 0f && !state.canScrollForward)
+        return if (along != 0f && blocked) Offset.Zero else step
     }
 
     override fun onPointerEvent(pointerEvent: PointerEvent, pass: PointerEventPass, bounds: IntSize) {
+        // The Initial pass runs from the outside in, so the last container to see it is the
+        // innermost one under the wheel.
+        if (pass == PointerEventPass.Initial && pointerEvent.type == PointerEventType.Scroll) {
+            registry.wheelContainer = this
+            return
+        }
         if (pass != PointerEventPass.Main || pointerEvent.type != PointerEventType.Scroll) return
         val changes = pointerEvent.changes
         if (changes.isEmpty()) return

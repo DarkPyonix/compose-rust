@@ -14,17 +14,17 @@ import androidx.compose.ui.unit.IntSize
 // opens them as `mouseWheelScrollDelta` (how far one wheel event scrolls a container of a given
 // size) and `MouseWheelScrollRun` (when a run of wheel events stops, by the rule a scrollable
 // uses), both marked InternalFoundationApi, so this file is the one place that opts in.
-// Android builds against Google's foundation, which has neither, so Android has a file of its
-// own under the same name (android/src/bridge/WheelScrollSlot.kt).
+// Android builds against Google's foundation and iOS against JetBrains' Compose, which have
+// neither, so each has a file of its own under the same name (android/src/bridge/ and ios/src/)
+// that takes the step from its platform and follows the run by WheelStopRule.kt.
 
 /** The fork's wheel rules. */
 internal val wheelScrollRule: WheelScrollRule? = object : WheelScrollRule {
     override fun pixels(node: CompositionLocalConsumerModifierNode, event: PointerEvent, bounds: IntSize): Offset =
         node.mouseWheelScrollDelta(event, bounds)
 
-    override fun follow(node: CompositionLocalConsumerModifierNode): WheelRun = object : WheelRun {
-        // Every delta counts as consumed: only the moment the run stops is read.
-        private val run = MouseWheelScrollRun(node)
+    override fun follow(node: CompositionLocalConsumerModifierNode, dispatch: (Offset) -> Offset): WheelRun = object : WheelRun {
+        private val run = MouseWheelScrollRun(node, dispatch)
 
         override fun onWheel(event: PointerEvent, delta: Offset) = run.onWheel(event, delta)
 
