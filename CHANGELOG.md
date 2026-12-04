@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Compose fork moved to 1.13.0-rc01-ext.1
+
+The renderer now builds with the Compose fork at `7e0f584`, the merge of its webview hosts. The fork's upstream base is Compose Multiplatform `1.13.0-rc01` (skiko `0.156.1`), so Compose, skiko-awt and the window modules all publish as `1.13.0-rc01-ext.1`. The Linux and Windows renderers name upstream's new `ui-skiko` and `material3-ripple` modules. WebKit is no longer linked into a macOS or iOS application: the toolkit opens it when the first `WebView` is made, so a window with no web content never loads it.
+
 ### `NativeView` on the Windows Kotlin/Native renderer
 
 The Windows renderer places a Host's platform view in its window. The view is an `HWND` made against the handle that `NativeViewParent` reports, with `kind` `Win32`. The window puts it in a child window of its own, above the frame and above every view attached before it. The view is cut to its ancestors' clip, the surfaces drawn above it are cut out of it, and it moves with the frame it was laid out in. Its focus is reported, and the pointer leaving the scene for it and coming back reaches the scene as an exit and an enter. The view is never destroyed: it is hidden when it is detached or the window closes. See [#932](https://github.com/DarkPyonix/compose-rust/issues/932).

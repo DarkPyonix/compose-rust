@@ -1,7 +1,7 @@
 // Taking text from the platform's input session without a text field in between is not
 // something Compose offers through a settled API: the request type and the session are
 // marked as still moving. They are used in this file and nowhere else, and are pinned to
-// Compose 1.11.1, so a version that changes them fails this file rather than quietly
+// Compose 1.13.0-rc01, so a version that changes them fails this file rather than quietly
 // typing nothing into the drawn editor.
 @file:OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 
