@@ -160,27 +160,19 @@ internal fun ComposeScene.receive(event: WindowEvent, win32: Boolean = false): B
         // a nested scroll hears a trackpad drag and the lift flings. The step rides in x and y
         // in scene pixels, with the sign of a scroll, which is the sign of Compose's pan offset.
         // Like a scroll, a pan happens where the pointer already was in this window.
-        PAN_START, PAN_MOVE, PAN_END -> sendPointerEvent(
+        WindowEvent.PAN_START, WindowEvent.PAN_MOVE, WindowEvent.PAN_END -> sendPointerEvent(
             eventType = when (event.kind) {
-                PAN_START -> PointerEventType.PanStart
-                PAN_MOVE -> PointerEventType.PanMove
+                WindowEvent.PAN_START -> PointerEventType.PanStart
+                WindowEvent.PAN_MOVE -> PointerEventType.PanMove
                 else -> PointerEventType.PanEnd
             },
             position = lastPointerPositions[this] ?: Offset.Zero,
             keyboardModifiers = keyboardModifiersOf(event.modifiers, win32),
-            panGestureOffset = if (event.kind == PAN_MOVE) Offset(event.x, event.y) else Offset.Zero,
+            panGestureOffset = if (event.kind == WindowEvent.PAN_MOVE) Offset(event.x, event.y) else Offset.Zero,
         )
     }
     return keyConsumed
 }
-
-// The window's trackpad pan records: a start when the fingers go down, a move for each step
-// and an end when they lift. The numbers are the window module's WindowEvent.PAN_START,
-// PAN_MOVE and PAN_END, written out here so this file builds against a window module from
-// before it named them; a window that does not send them never reaches these branches.
-internal const val PAN_START = 25
-internal const val PAN_MOVE = 26
-internal const val PAN_END = 27
 
 
 /**
