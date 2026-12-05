@@ -15,7 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asComposeCanvas
-import androidx.compose.ui.scene.CanvasLayersComposeScene
+import dev.darkpyonix.composerust.ui.SceneFrames
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
@@ -251,21 +251,22 @@ internal fun hiDpiReferenceSurface(window: HiDpiSurface?, geometry: PixelGeometr
  * surface could not draw it.
  */
 internal fun drawHiDpiScene(surface: HiDpiSurface, density: Density, width: Int, height: Int): HiDpiImage? {
-    val scene = CanvasLayersComposeScene(
+    val frames = SceneFrames(
+        work = Dispatchers.Unconfined,
         density = density,
         size = IntSize(width, height),
-        coroutineContext = Dispatchers.Unconfined,
     )
+    val scene = frames.scene
     try {
         scene.setContent { HiDpiMarkerScene() }
         return surface.draw(width, height) { canvas ->
             // The scene paints every pixel white first; this only keeps whatever the surface held
             // before out of a corner the scene might leave.
             canvas.clear(0xFFFFFFFF.toInt())
-            scene.render(canvas.asComposeCanvas(), 0L)
+            frames.render(canvas.asComposeCanvas(), 0L)
         }
     } finally {
-        scene.close()
+        frames.close()
     }
 }
 

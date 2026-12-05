@@ -30,6 +30,10 @@ On the wire the table is the property `SpanMetrics` (tag 218, a count and 16-byt
 
 The renderer's desktop windows now report the modifier keys held in `LocalWindowInfo.current.keyboardModifiers` as soon as one goes down or up, with no pointer move after it and no focused field, and let go of all of them when the window loses the keyboard. Before, the window said nothing about a modifier until the pointer next moved, so a code editor could not see Alt held while the pointer rested. The Windows window now hands over its keys in the numbering the macOS and X11 windows use, with Shift, Ctrl, Alt and Win reported by side: a right Shift reaches the Host as the right Shift (HID `0xE5`), where Windows used to report the left one for both. This comes with the Compose fork's window change that sends a modifier pressed alone and the Windows key numbering (fork #338, #340; [#1089](https://github.com/DarkPyonix/compose-rust/issues/1089)).
 
+### Compose fork moved to 1.13.0-rc01-ext.2
+
+The renderer now builds with the Compose fork's `1.13.0-rc01-ext.2` release (`295ea31`). The fork's upstream base is Compose Multiplatform `1.13.0-rc01` (skiko `0.156.1`), so Compose, skiko-awt and the window modules all publish as `1.13.0-rc01-ext.2`. The Linux and Windows renderers name upstream's new `ui-skiko` and `material3-ripple` modules.
+
 ### `NativeView` on the Windows Kotlin/Native renderer
 
 The Windows renderer places a Host's platform view in its window. The view is an `HWND` made against the handle that `NativeViewParent` reports, with `kind` `Win32`. The window puts it in a child window of its own, above the frame and above every view attached before it. The view is cut to its ancestors' clip, the surfaces drawn above it are cut out of it, and it moves with the frame it was laid out in. Its focus is reported, and the pointer leaving the scene for it and coming back reaches the scene as an exit and an enter. The view is never destroyed: it is hidden when it is detached or the window closes. See [#932](https://github.com/DarkPyonix/compose-rust/issues/932).

@@ -42,7 +42,7 @@ grep -q 'fun x11KeyNumber(' "$table" || fail "the shared key table is gone from 
 # the named keys, and -1 for a key with no number.
 # A table may sit on one line, and a sed range would then run on into the next table, so the
 # lines are read up to the first closing parenthesis, the opening line included.
-hex_list() { awk -v name="$1" 'index($0, "internal val " name " = intArrayOf(") == 1 { on = 1 }
+hex_list() { awk -v name="$1" 'index($0, "val " name " = intArrayOf(") && $0 ~ /^(private |internal )?val / { on = 1 }
         on { print } on && /\)/ { exit }' "$table" | tr -d '\n' |
     sed -E 's/.*intArrayOf\(//; s/\).*//' | tr ',' '\n' | sed -E 's/ //g' | grep . ; }
 letters=($(hex_list APPKIT_LETTERS))

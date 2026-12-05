@@ -4,7 +4,7 @@
 package dev.darkpyonix.composerust.ui.platform
 
 import androidx.compose.ui.graphics.asComposeCanvas
-import androidx.compose.ui.scene.CanvasLayersComposeScene
+import dev.darkpyonix.composerust.ui.SceneFrames
 import androidx.compose.ui.scene.ComposeScene
 import androidx.compose.ui.unit.dp
 import org.thisisthepy.compose.window.FrameClock
@@ -123,10 +123,10 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
     val textScale = WindowTextScale(window.textScale())
     // The modifier keys held, which the scene's WindowInfo reports.
     val modifiers = WindowModifiers()
-    val scene = CanvasLayersComposeScene(
+    val sceneFrames = SceneFrames(
+        work = work,
         density = textScale.density(measured.scale),
         size = size,
-        coroutineContext = work,
         platformContext = NativePlatformContext(
             { size },
             textInput,
@@ -135,6 +135,7 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
             keyboardModifiers = { modifiers.value },
         ),
     )
+    val scene = sceneFrames.scene
     WindowStartReport.sceneCreated(size.width, size.height, measured.scale)
     // The application's own tree, drawn by the same interpreter the toolkit path uses.
     // Nothing in it knows which of the two it is running on, which is the point.
@@ -191,7 +192,7 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
         }
         size = fitted
         val begun = System.nanoTime()
-        if (drawFrame(window, context, scene, frameClock.frameNanos(), fitted)) {
+        if (drawFrame(window, context, sceneFrames, frameClock.frameNanos(), fitted)) {
             painted = true
             LatencyTrace.frameDrawn(System.nanoTime() - begun)
             WindowStartReport.frameDrawn(fitted.width, fitted.height)
@@ -267,7 +268,7 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
             // Only when there is something to draw. A window that is being resized has
             // already had its frame drawn by the resize, and a window where nothing is
             // happening should leave the screen alone.
-            if (!painted || anyHeard || scene.hasInvalidations()) {
+            if (!painted || anyHeard || sceneFrames.needsFrame()) {
                 drew = frames.draw()
             }
             // Every frame, and after the drawing. After, because that is when what is in
@@ -286,7 +287,7 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
         LatencyTrace.summary()
         if (System.getenv("DXC_REPORT_RESIZE") != null) System.err.println(window.resizeReport())
         scene.forgetPointer()
-        scene.close()
+        sceneFrames.close()
         context.close()
         singleWindow.shutdown()
         host.shutdown()
@@ -303,7 +304,7 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
 private fun drawFrame(
     window: ForkX11Window,
     context: org.jetbrains.skia.DirectContext,
-    scene: ComposeScene,
+    frames: SceneFrames,
     nanos: Long,
     size: androidx.compose.ui.unit.IntSize,
 ): Boolean {
@@ -323,7 +324,7 @@ private fun drawFrame(
         target.close()
         return false
     }
-    scene.render(surface.canvas.asComposeCanvas(), nanos)
+    frames.render(surface.canvas.asComposeCanvas(), nanos)
     // Submitted, not only recorded. Skia keeps the frame in work of its own, and a buffer
     // swapped before that work runs is a buffer with nothing in it.
     surface.flushAndSubmit(true)

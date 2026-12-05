@@ -84,6 +84,15 @@ class NativePlatformContext(
     override val inputModeManager: InputModeManager = NativeInputModeManager()
     override val semanticsOwnerListener: PlatformContext.SemanticsOwnerListener = semantics
 
+    // Compose asks every platform for these since 1.13; upstream's own defaults, which is what
+    // the scene used before it asked.
+    private val defaults = PlatformContext.Empty()
+    override val taskDispatchers: androidx.compose.ui.platform.TaskDispatchers get() = defaults.taskDispatchers
+    override val clipboard: androidx.compose.ui.platform.Clipboard get() = defaults.clipboard
+    override val uriHandler: androidx.compose.ui.platform.UriHandler get() = defaults.uriHandler
+    override val fontFamilyResolver: androidx.compose.ui.text.font.FontFamily.Resolver
+        get() = defaults.fontFamilyResolver
+
     /**
      * The shape the pointer takes over whatever it is on.
      *
