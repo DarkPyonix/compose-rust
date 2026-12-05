@@ -181,6 +181,28 @@ class ThemeResolutionTest {
 }
 
 class DesignTokenWiringTest {
+    /**
+     * The hover highlight is laid over code, so in every design system and both schemes it
+     * resolves to a colour the text and the selection show through: some alpha, not all.
+     */
+    @Test
+    fun fr38_hover_highlight_role_is_translucent() {
+        DesignSystem.entries.forEach { system ->
+            listOf(false, true).forEach { dark ->
+                val theme = resolved(system, dark)
+                val highlight = theme.color(ColorRole.HoverHighlight)
+                assertTrue(highlight.alpha < 1f, "$system dark=$dark: the hover highlight is opaque")
+                assertTrue(highlight.alpha > 0f, "$system dark=$dark: the hover highlight is invisible")
+                // A range background in the role is drawn with it as it is, not as a wash.
+                assertEquals(
+                    highlight,
+                    dev.darkpyonix.composerust.foundation.diffTint(ColorRole.HoverHighlight, theme, strong = true),
+                    "$system dark=$dark",
+                )
+            }
+        }
+    }
+
     @Test
     fun fr14_1_every_system_resolves_all_four_generated_tables() {
         DesignSystem.entries.forEach { system ->
