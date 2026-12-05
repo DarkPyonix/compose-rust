@@ -21,11 +21,7 @@ def fallbackName = 'MavenCentralBehindMirror'
 def centralUrls = ['https://repo.maven.apache.org/maven2', 'https://repo1.maven.org/maven2']
 
 def mirrorCentral = { RepositoryHandler repos ->
-    // A list this script has already reached (the same handler handed over twice) keeps the
-    // fallback it has, so there is never a second one to trade places with.
-    def fallback = repos.findByName(fallbackName)
-    def seen = Collections.newSetFromMap(new IdentityHashMap())
-    def moving = false
+    def fallback = null
     repos.withType(MavenArtifactRepository).all { repo ->
         if (repo.name == fallbackName) return
         if (!centralUrls.contains(repo.url.toString().replaceAll('/+$', ''))) return
@@ -37,20 +33,11 @@ def mirrorCentral = { RepositoryHandler repos ->
             }
         }
     }
-    // Whatever a build adds after the fallback goes ahead of it, once. A repository that is
-    // added again was moved by another hook that keeps its own repository last; following it
-    // each time is how the two hooks traded places until the stack ran out (StackOverflowError
-    // at the maven { } above, building skiko 0.156.1 for mingwX64).
+    // Whatever a build adds after the fallback goes ahead of it.
     repos.whenObjectAdded { added ->
-        if (moving || fallback == null || added.is(fallback) || added.name == fallbackName) return
-        if (!seen.add(added) || repos.last().is(fallback)) return
-        moving = true
-        try {
-            repos.remove(fallback)
-            repos.addLast(fallback)
-        } finally {
-            moving = false
-        }
+        if (fallback == null || added.is(fallback) || repos.last().is(fallback)) return
+        repos.remove(fallback)
+        repos.addLast(fallback)
     }
 }
 
