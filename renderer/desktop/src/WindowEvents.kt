@@ -155,6 +155,21 @@ internal fun ComposeScene.receive(event: WindowEvent, win32: Boolean = false): B
             scrollDelta = Offset(event.x, event.y),
             keyboardModifiers = keyboardModifiersOf(event.modifiers, win32),
         )
+
+        // A trackpad's fingers on the pad: Compose's own pan, so a scrollable drags with them,
+        // a nested scroll hears a trackpad drag and the lift flings. The step rides in x and y
+        // in scene pixels, with the sign of a scroll, which is the sign of Compose's pan offset.
+        // Like a scroll, a pan happens where the pointer already was in this window.
+        WindowEvent.PAN_START, WindowEvent.PAN_MOVE, WindowEvent.PAN_END -> sendPointerEvent(
+            eventType = when (event.kind) {
+                WindowEvent.PAN_START -> PointerEventType.PanStart
+                WindowEvent.PAN_MOVE -> PointerEventType.PanMove
+                else -> PointerEventType.PanEnd
+            },
+            position = lastPointerPositions[this] ?: Offset.Zero,
+            keyboardModifiers = keyboardModifiersOf(event.modifiers, win32),
+            panGestureOffset = if (event.kind == WindowEvent.PAN_MOVE) Offset(event.x, event.y) else Offset.Zero,
+        )
     }
     return keyConsumed
 }

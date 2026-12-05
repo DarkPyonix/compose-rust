@@ -5,6 +5,9 @@ package dev.darkpyonix.composerust.ui.platform
 import dev.darkpyonix.composerust.protocol.HostEvent
 import dev.darkpyonix.composerust.protocol.LoopMode
 import dev.darkpyonix.composerust.protocol.Mutation
+import dev.darkpyonix.composerust.protocol.NestedScrollPhase
+import dev.darkpyonix.composerust.protocol.NestedScrollPointer
+import dev.darkpyonix.composerust.protocol.NestedScrollSource
 import dev.darkpyonix.composerust.protocol.Protocol
 import dev.darkpyonix.composerust.protocol.ProtocolException
 import dev.darkpyonix.composerust.protocol.MeasureRecords
@@ -80,6 +83,28 @@ class WebHostConnection private constructor(block: Int) : HostConnection {
         // anything is sent, rather than cut short.
         val length = events.encode(event)
         checkStatus(hostDispatchEvent(events.backing.address, length, outAddress), "dispatch_event", event)
+        val result = out.getLong(BATCH_RESULT_OFFSET)
+        readBatch(onMutation)
+        return result
+    }
+
+    /** [dispatchEvent] for a nested scroll step, encoded from its fields with no event object. */
+    override fun dispatchNestedScroll(
+        nodeId: Int,
+        handlerId: Long,
+        phase: NestedScrollPhase,
+        source: NestedScrollSource,
+        pointerType: NestedScrollPointer,
+        availableX: Float,
+        availableY: Float,
+        consumedX: Float,
+        consumedY: Float,
+        onMutation: (Mutation) -> Unit,
+    ): Long {
+        val length = events.encodeNestedScroll(
+            nodeId, handlerId, phase, source, pointerType, availableX, availableY, consumedX, consumedY,
+        )
+        checkStatus(hostDispatchEvent(events.backing.address, length, outAddress), "dispatch_event")
         val result = out.getLong(BATCH_RESULT_OFFSET)
         readBatch(onMutation)
         return result

@@ -254,6 +254,10 @@ pub enum EventPayloadType {
     /// One `u32`: where a request to go back came from, a `BackSource` tag. A fixed
     /// 20-byte record.
     Back,
+    /// One step of a nested scroll: the phase, the source and the input that made it as
+    /// three `u32`, then what is available and what the inner nodes already took as four
+    /// `f32` in physical pixels (pixels a second for a fling). A fixed 44-byte record.
+    NestedScroll,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -267,10 +271,10 @@ pub struct EventSchema {
 pub const SCHEMA_DESCRIPTOR: &str = concat!(
     "compose-rust/v1;",
     "widgets=Column,Row,Box,Text,TextField,Button,Spacer,LazyColumn,ScrollColumn,Image,Icon,Checkbox,RadioButton,Switch,Slider,ProgressIndicator,Divider,Card,Surface,Dialog,Menu,Tabs,TopAppBar,LazyRow,Tooltip,Canvas,DatePicker,TimePicker,Dropdown,Navigation,NavigationItem,Sheet,Scaffold,ScaffoldSlot,LazyGrid,FileDropTarget,ScrollRow,Chip,FloatingAction,Badge,SelectionContainer,SplitPane,CodeEditor,AbsoluteBox,Window,FlowRow,Popover,NativeView;",
-    "properties=text,placeholder,enabled,multiline,on_click,on_value_change,on_submit,on_focus_lost,on_key_down,item_count,item_key,on_range_requested,type_role,font_size,font_weight,line_height,letter_spacing,color,text_align,max_lines,overflow,arrangement,spacing,space_role,alignment,variant,asset,checked,steps,determinate,circular,vertical,open,on_dismiss,selected_index,commands,value,min,max,icon,slot,columns,min_column_width,spans,on_files_entered,on_files_dropped,section,count,collapsible,button_kind,decorations,syntax_spans,tab_width,on_edit_rejected,on_hover,on_save,on_decoration_click,folds,gutter_decorations,on_selection_change,font,word_break,overflow_wrap,tab_size,absolute_size,soft_wrap,span_fonts,on_visible_range_change,on_editor_focus_change,on_fold_change,on_composition_change,on_pointer,pointer_kinds,cursor,user_select,island_zoom,window_title,window_size,window_min_size,window_resizable,window_chrome,window_title_bar,window_icon,window_position,window_restore_key,window_zoom_level,drag_from_pointer,on_window_close_requested,on_window_focus_changed,on_window_moved,on_window_drag,on_window_unavailable,on_window_closed,on_window_drag_over,tear_off_key,on_focus_gained,on_key_up,accessible_name,track_color,thumb_color,active_track_color,container_color,check_color,control_size,report_size,scrim,bare,horizontal_spacing,vertical_spacing,horizontal_alignment,vertical_alignment,max_items_in_each_row,placement,align,offset_dp,line_numbers,gutter_min_width_dp,gutter_padding_dp,text_inset_dp,code_editor_colors,on_code_metrics,on_code_scrolled,compact_navigation,on_scroll_changed,collapse_below,snap,max_height_fraction,font_feature_settings,on_motion_finished,on_edit_group_result,on_caret_rect,on_key_preview,on_code_pointer,radio_group,minimap,view_zones,word_wrap,content_scale,thumb_size,placeholder_color,caret_color,icon_asset,presentation,max_width,separator,span_font_features,content_padding_dp,fixed_gutter_columns,thumb_elevation,track_border,sheet_handle,read_only,native_visible,on_native_view_focus,indeterminate,outline_color,rich_text,on_text_format,on_rich_text_changed,fold_column_width_dp,insert_spaces,on_back_requested,sheet_detents,sheet_drag_to_dismiss,active_descendant,shortcut_label,menu_entry;",
+    "properties=text,placeholder,enabled,multiline,on_click,on_value_change,on_submit,on_focus_lost,on_key_down,item_count,item_key,on_range_requested,type_role,font_size,font_weight,line_height,letter_spacing,color,text_align,max_lines,overflow,arrangement,spacing,space_role,alignment,variant,asset,checked,steps,determinate,circular,vertical,open,on_dismiss,selected_index,commands,value,min,max,icon,slot,columns,min_column_width,spans,on_files_entered,on_files_dropped,section,count,collapsible,button_kind,decorations,syntax_spans,tab_width,on_edit_rejected,on_hover,on_save,on_decoration_click,folds,gutter_decorations,on_selection_change,font,word_break,overflow_wrap,tab_size,absolute_size,soft_wrap,span_fonts,on_visible_range_change,on_editor_focus_change,on_fold_change,on_composition_change,on_pointer,pointer_kinds,cursor,user_select,island_zoom,window_title,window_size,window_min_size,window_resizable,window_chrome,window_title_bar,window_icon,window_position,window_restore_key,window_zoom_level,drag_from_pointer,on_window_close_requested,on_window_focus_changed,on_window_moved,on_window_drag,on_window_unavailable,on_window_closed,on_window_drag_over,tear_off_key,on_focus_gained,on_key_up,accessible_name,track_color,thumb_color,active_track_color,container_color,check_color,control_size,report_size,scrim,bare,horizontal_spacing,vertical_spacing,horizontal_alignment,vertical_alignment,max_items_in_each_row,placement,align,offset_dp,line_numbers,gutter_min_width_dp,gutter_padding_dp,text_inset_dp,code_editor_colors,on_code_metrics,on_code_scrolled,compact_navigation,on_scroll_changed,collapse_below,snap,max_height_fraction,font_feature_settings,on_motion_finished,on_edit_group_result,on_caret_rect,on_key_preview,on_code_pointer,radio_group,minimap,view_zones,word_wrap,content_scale,thumb_size,placeholder_color,caret_color,icon_asset,presentation,max_width,separator,span_font_features,content_padding_dp,fixed_gutter_columns,thumb_elevation,track_border,sheet_handle,read_only,native_visible,on_native_view_focus,indeterminate,outline_color,rich_text,on_text_format,on_rich_text_changed,fold_column_width_dp,insert_spaces,on_back_requested,sheet_detents,sheet_drag_to_dismiss,active_descendant,shortcut_label,menu_entry,on_nested_scroll,nested_scroll_kinds;",
     "modifiers=Empty,Padding,FillMaxWidth,FillMaxHeight,Width,Height,Size,Background,Clickable,PaddingRole,PaddingEach,Weight,Shape,ShapeRole,Border,Elevation,ObserveSize,Motion,Material,Offset,RequiredSize,BorderEach,CornerEach,Shadow,Clip,Alpha,Transform,Transform3D,MatchParentSize,WindowDrag,PressFeedback,Semantics,CornerCurve,BackgroundBrush,SizeIn,AspectRatio,MinTouchTarget,Overlay,Sticky,UnboundedWidth,BorderDash,HoverStyle,FocusRing,PressStyle,WeightUnfilled,Backdrop;",
     "keys=Enter,Other;",
-    "events=Clicked,TextChanged,TextSubmitted,FocusLost,ProtocolError,KeyDown,RangeRequested,ValueChanged,WindowSizeChanged,DesignSystemResolved,FilesEntered,FilesDropped,NotificationActivated,NotificationPermissionChanged,CodeChanged,CodeEditRejected,CodeHovered,CodeSaveRequested,DecorationActivated,AnimationEvent,ReducedMotionChanged,Pointer,ZoomChanged,SelectionChanged,VisibleRangeChanged,EditorFocusChanged,FoldChanged,CompositionChanged,WindowCloseRequested,WindowFocusChanged,WindowMoved,WindowDrag,WindowDragOver,WindowUnavailable,WindowClosed,WindowRequested,ApplicationReopen,FocusGained,KeyUp,FileDialogResult,CodeEditGroupResult,ClipboardText,CodeMetrics,CodeScrolled,IoAnswer,FileHandles,StorageLocation,ScrollChanged,NativeViewParent,NativeViewFocus,MotionFinished,CaretRect,PositionRect,CodePointer,ColorSchemeChanged,SelectionsChanged,DensityChanged,TextFormatAtSelection,RichTextChanged,AssetWanted,BackRequested;",
+    "events=Clicked,TextChanged,TextSubmitted,FocusLost,ProtocolError,KeyDown,RangeRequested,ValueChanged,WindowSizeChanged,DesignSystemResolved,FilesEntered,FilesDropped,NotificationActivated,NotificationPermissionChanged,CodeChanged,CodeEditRejected,CodeHovered,CodeSaveRequested,DecorationActivated,AnimationEvent,ReducedMotionChanged,Pointer,ZoomChanged,SelectionChanged,VisibleRangeChanged,EditorFocusChanged,FoldChanged,CompositionChanged,WindowCloseRequested,WindowFocusChanged,WindowMoved,WindowDrag,WindowDragOver,WindowUnavailable,WindowClosed,WindowRequested,ApplicationReopen,FocusGained,KeyUp,FileDialogResult,CodeEditGroupResult,ClipboardText,CodeMetrics,CodeScrolled,IoAnswer,FileHandles,StorageLocation,ScrollChanged,NativeViewParent,NativeViewFocus,MotionFinished,CaretRect,PositionRect,CodePointer,ColorSchemeChanged,SelectionsChanged,DensityChanged,TextFormatAtSelection,RichTextChanged,AssetWanted,BackRequested,NestedScroll;",
     "windowsizeclasses=Compact,Medium,Expanded;",
     "windowheightclasses=Compact,Medium,Expanded;",
     "commands=Create,SetProp,SetModifier,Insert,Move,Remove,SetText,AppendText,SetTheme,SetWindow,RegisterAsset,ReleaseAsset,ShowMessage,PostNotification,WithdrawNotification,RequestNotificationPermission,EditCode,StartAnimation,ControlAnimation,SetSelection,RevealRange,SetFolded,SetWindowTheme,FocusWindow,RequestFocus,ShowFileDialog,SetOverlayTokens,EditCodeGroup,SetClipboardText,ReadClipboard,SetScrollOffset,StorageCall,FileCall,ReleaseFileHandle,ScrollTo,ScrollIntoView,AttachNativeView,FocusNativeView,QueryPositionRect,InsertSnippet,SetSelections,FormatText,SetRichText;",
@@ -461,6 +465,8 @@ const fn schema_hash() -> u64 {
                 EventPayloadType::RichText => 44,
                 EventPayloadType::Back => 45,
                 EventPayloadType::AssetWanted => 46,
+                // 47 is held by a payload type on another branch.
+                EventPayloadType::NestedScroll => 48,
             }],
         );
         index += 1;
@@ -1488,6 +1494,42 @@ define_wire_enum!(WHEEL_DELTA_MODE_SCHEMA, WheelDeltaMode {
     Page = 2,
 });
 
+// Where in Compose's nested scroll one `NestedScroll` event is. The first four are
+// `NestedScrollConnection`'s callbacks; `Settled` says the gesture and its fling are over.
+define_wire_enum!(NESTED_SCROLL_PHASE_SCHEMA, NestedScrollPhase {
+    // Before the child scrolls: everything the gesture moved.
+    PreScroll = 1,
+    // After the child scrolled: what it left. Past an edge, this is the overscroll.
+    PostScroll = 2,
+    // The release velocity, before the child flings.
+    PreFling = 3,
+    // The velocity left once the child's fling ended.
+    PostFling = 4,
+    // The gesture that moved this chain, and its fling, ended.
+    Settled = 5,
+});
+
+// What moved a nested scroll.
+define_wire_enum!(NESTED_SCROLL_SOURCE_SCHEMA, NestedScrollSource {
+    // A finger, a pen or a trackpad while it is held on the surface.
+    Drag = 1,
+    // A mouse wheel, and a Linux X11 trackpad, which arrives as one.
+    Wheel = 2,
+    // The fling after a release.
+    Fling = 3,
+});
+
+// The input that made a nested scroll. The first four are `PointerType`'s numbers.
+define_wire_enum!(NESTED_SCROLL_POINTER_SCHEMA, NestedScrollPointer {
+    // Not a pointer: the keyboard, or an action of assistive technology.
+    None = 0,
+    Mouse = 1,
+    Touch = 2,
+    Pen = 3,
+    // A trackpad whose window reports when the fingers are lifted (macOS and Windows).
+    Trackpad = 4,
+});
+
 // CSS `cursor` keywords, by name and in the order CSS lists them. `Auto` is "let the widget
 // under the pointer decide".
 define_wire_enum!(CURSOR_SCHEMA, Cursor {
@@ -1877,6 +1919,18 @@ pub const ROLE_ENUM_SCHEMA: &[RoleEnumSchema] = &[
     RoleEnumSchema {
         name: "BackSource",
         variants: BACK_SOURCE_SCHEMA,
+    },
+    RoleEnumSchema {
+        name: "NestedScrollPhase",
+        variants: NESTED_SCROLL_PHASE_SCHEMA,
+    },
+    RoleEnumSchema {
+        name: "NestedScrollSource",
+        variants: NESTED_SCROLL_SOURCE_SCHEMA,
+    },
+    RoleEnumSchema {
+        name: "NestedScrollPointer",
+        variants: NESTED_SCROLL_POINTER_SCHEMA,
     },
 ];
 
@@ -4596,6 +4650,13 @@ crate::extensions::define_property_schema_with_extensions!(define_wire_enum; PRO
     // entries is a separator and needs no mark. A menu made only of entries is one the
     // operating system can put up as its own.
     MenuEntry = 229,
+    // A node's nested scroll subscription, the pair `OnPointer` and `PointerKinds` are: the
+    // handler that hears the scrolls inside the node, and the phases it wants as a bit mask
+    // (`1 << (phase - 1)`, and bit 5 for the fling's own scrolls). 74 was reserved for a
+    // scroll gesture that was never sent, so it is free to carry the handler. 230 to 232
+    // are held by properties on other branches.
+    OnNestedScroll = 74,
+    NestedScrollKinds = 233,
 });
 
 /// What happened, for each event the Renderer can send.
@@ -5059,6 +5120,23 @@ pub enum EventPayload<'a> {
     BackRequested {
         source: BackSource,
     },
+    /// One step of Compose's nested scroll inside a node with an `OnNestedScroll` handler,
+    /// sent before the step is applied. The handler's answer is what it takes, as two `f32`
+    /// in the call's result (x in the low 32 bits, y in the high 32 bits).
+    ///
+    /// Lengths are physical pixels and a fling's are pixels a second, with Compose's sign:
+    /// positive moves the content down and to the right. `consumed` is what the child and
+    /// the subscribers inside this node already took, and is zero except in `PostScroll`
+    /// and `PostFling`. A `Settled` event carries no numbers.
+    NestedScroll {
+        phase: NestedScrollPhase,
+        source: NestedScrollSource,
+        pointer_type: NestedScrollPointer,
+        available_x: f32,
+        available_y: f32,
+        consumed_x: f32,
+        consumed_y: f32,
+    },
 }
 
 /// A platform view, or the window it is made in, as the platform names it: an `NSView*`
@@ -5248,7 +5326,7 @@ pub const EVENT_SCHEMA: &[EventSchema] = &[
     },
     EventSchema {
         name: "ValueChanged",
-        // Tag 8 is the pointer event and 9 to 15 are reserved for the gesture events.
+        // Tag 8 is the pointer event, 9 to 14 are reserved and 15 is the nested scroll.
         tag: 16,
         payload: EventPayloadType::Double,
     },
@@ -5341,7 +5419,7 @@ pub const EVENT_SCHEMA: &[EventSchema] = &[
         tag: 32,
         payload: EventPayloadType::ReducedMotion,
     },
-    // Tag 8 is the pointer event and 9 stays reserved. It is listed last because this table
+    // Tag 8 is the pointer event and 9 stays reserved. It is listed here because this table
     // is append only, not because its tag is the highest.
     EventSchema {
         name: "Pointer",
@@ -5571,6 +5649,13 @@ pub const EVENT_SCHEMA: &[EventSchema] = &[
         name: "BackRequested",
         tag: 70,
         payload: EventPayloadType::Back,
+    },
+    // One step of a nested scroll, to the node's `OnNestedScroll` handler. 15 was reserved
+    // for a scroll gesture that was never sent, so it is free to carry this one.
+    EventSchema {
+        name: "NestedScroll",
+        tag: 15,
+        payload: EventPayloadType::NestedScroll,
     },
 ];
 
