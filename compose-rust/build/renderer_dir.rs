@@ -481,7 +481,7 @@ fn acquire_by_version(request: &Request, cache_root: &Path) -> Result<Renderer, 
         return finish(lib_dir, kind, request, RendererSource::Cache);
     }
 
-    if !PUBLISHED_TARGETS.contains(&request.target) {
+    if !is_published_target(request.target) {
         return Err(unpublished_target_message(
             request.crate_version,
             request.target,
@@ -550,7 +550,7 @@ fn acquire_by_schema(request: &Request, cache_root: &Path, crate_hash: &str) -> 
         return finish(lib_dir, kind, request, RendererSource::Cache);
     }
 
-    if !PUBLISHED_TARGETS.contains(&request.target) {
+    if !is_published_target(request.target) {
         return Err(unpublished_target_message(
             request.crate_version,
             request.target,
@@ -1918,4 +1918,110 @@ pub fn schema_agreement(renderer_hash: Option<&str>, crate_hash: Option<&str>) -
             crate_hash: crate_hash.to_owned(),
         }
     }
+}
+
+/// The file a renderer build writes beside its schema hash, naming what it was built with: a
+/// line `webview` for a renderer with web content, nothing for one without. A renderer
+/// published before the file existed has no web content.
+pub const RENDERER_FEATURES_FILE: &str = "renderer.features";
+
+/// Whether the release carries a renderer under this name: a published platform target, alone
+/// or with `-webview` (every desktop system ships both variants).
+pub fn is_published_target(target: &str) -> bool {
+    let platform = target.strip_suffix("-webview").unwrap_or(target);
+    PUBLISHED_TARGETS.contains(&platform)
+}
+
+/// The name the release and the cache know a renderer by: the platform target, with
+/// `-webview` for the renderer built with web content, so the two never share a download or
+/// a cache entry.
+pub fn variant_target(target: &str, webview: bool) -> String {
+    if webview {
+        format!("{target}-webview")
+    } else {
+        target.to_string()
+    }
+}
+
+/// Whether the renderer whose libraries are in `lib_dir` was built with web content, by the
+/// features file in that directory or the one above it.
+pub fn renderer_has_webview(lib_dir: &Path) -> bool {
+    [
+        lib_dir.join(RENDERER_FEATURES_FILE),
+        lib_dir.join("..").join(RENDERER_FEATURES_FILE),
+    ]
+    .iter()
+    .find_map(|path| std::fs::read_to_string(path).ok())
+    .is_some_and(|text| text.lines().any(|line| line.trim() == "webview"))
+}
+
+/// What to say when the renderer found does not match the `webview` feature, or `None` when it
+/// does. A renderer without web content under the feature would draw every `WebView` node's
+/// fallback; one with it under no feature would link a webview the application never asked for.
+pub fn webview_mismatch_message(lib_dir: &Path, wanted: bool) -> Option<String> {
+    let has = renderer_has_webview(lib_dir);
+    if has == wanted {
+        return None;
+    }
+    let (feature, renderer, rebuild) = if wanted {
+        (
+            "turns on the `webview` feature",
+            "was built without web content",
+            "COMPOSE_RUST_WEBVIEW=1",
+        )
+    } else {
+        (
+            "does not turn on the `webview` feature",
+            "was built with web content and links the system's webview",
+            "COMPOSE_RUST_WEBVIEW unset",
+        )
+    };
+    Some(format!(
+        "compose-rust: this application {feature}, but the renderer at {} {renderer}.\n\n\
+         Build the renderer again with {rebuild}, point COMPOSE_RUST_RENDERER_DIR at one that \
+         matches, or unset it and let the build fetch the published one.",
+        lib_dir.display()
+    ))
+}
+
+/// What an Android application with the `webview` feature adds to its Gradle build: the
+/// toolkit's Android webview host, which brings the window types and androidx.webkit with it.
+pub const ANDROID_WEBVIEW_DEPENDENCIES: [&str; 1] =
+    ["org.thisisthepy.compose.window:android-webview:1.13.0-rc01-ext.2"];
+
+/// The module text with an `implementation` line for each of `coordinates` it lacks, in its
+/// last `dependencies {` block, or `None` when it has them all or has no such block.
+pub fn with_android_dependencies(module: &str, coordinates: &[&str]) -> Option<String> {
+    let missing: Vec<&str> = coordinates
+        .iter()
+        .copied()
+        .filter(|coordinate| !module.contains(coordinate))
+        .collect();
+    if missing.is_empty() {
+        return None;
+    }
+    let block = module.rfind("dependencies {")?;
+    let after = module[block..].find('\n')? + block + 1;
+    let lines: String = missing
+        .iter()
+        .map(|coordinate| format!("    implementation(\"{coordinate}\")\n"))
+        .collect();
+    let mut text = module.to_owned();
+    text.insert_str(after, &lines);
+    Some(text)
+}
+
+/// The module text without the `implementation` lines [`with_android_dependencies`] adds for
+/// `coordinates`, or `None` when it has none of them.
+pub fn without_android_dependencies(module: &str, coordinates: &[&str]) -> Option<String> {
+    let kept: Vec<&str> = module
+        .split_inclusive('\n')
+        .filter(|line| {
+            !coordinates
+                .iter()
+                .any(|coordinate| line.trim() == format!("implementation(\"{coordinate}\")"))
+        })
+        .collect();
+    let text = kept.concat();
+    (text != module).then_some(text)
 }

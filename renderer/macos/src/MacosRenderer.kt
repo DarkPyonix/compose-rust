@@ -1,5 +1,5 @@
 // Asking the platform to draw the text context menu is behind a flag while it is being
-// finished upstream. It is read here and nowhere else, and pinned to Compose 1.11.1: a
+// finished upstream. It is read here and nowhere else, and pinned to Compose 1.13.0-rc01: a
 // version that settles the question removes the flag and fails this file rather than
 // quietly going back to a menu Compose drew.
 @file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
@@ -75,6 +75,9 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     // This renderer's windows have a place for the Host's platform views, so a batch that
     // attaches one is not refused.
     dev.darkpyonix.composerust.foundation.NativeViewPlatform.available = true
+    // Web content goes in the same slot, in a renderer built with it. Nothing of WebKit is
+    // touched until the first `WebView` node asks for a view.
+    installWebViews()
     val application = NSApplication.sharedApplication()
     // An executable that is not inside a bundle is not, by default, something the system
     // will put in front of anything else: it has no place in the dock and cannot take the
@@ -119,6 +122,9 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     val host = ComposeRustHost(connection())
     fileDialogs.nodeWindow = { id -> host.table.fileDialogs.windowResolver(id) }
     host.start()
+    // Low Power Mode, before the first frame and on every change. A desktop window has no
+    // lifecycle to report: being minimised or covered is the window's state, not a stop.
+    ApplePowerModeReporter(host).install()
     // Quitting ends the process from inside the run loop, so `run` below never returns to
     // say so. What this application posted is taken back when the platform says it is
     // about to go: a notification left behind would point at work no process knows about.
@@ -237,7 +243,7 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     WindowStartReport.sceneCreated(opened.width, opened.height, opened.scale)
     window.onFrameDrawn = { width, height ->
         WindowStartReport.frameDrawn(width, height)
-        window.host?.describeForReaders(drew = true)
+        window.host?.describeForReaders()
     }
     startSingleWindowTurns(window)
     // The made-up input of a parity run, when `DXC_SYNTH` asks for it.
@@ -297,7 +303,7 @@ internal fun startSingleWindowTurns(window: MacosWindow): NSTimer {
     val previousOnFrameDrawn = window.onFrameDrawn
     window.onFrameDrawn = { width, height ->
         previousOnFrameDrawn?.invoke(width, height)
-        window.host?.describeForReaders(drew = true)
+        window.host?.describeForReaders()
     }
     var turning = false
     val timer = NSTimer.timerWithTimeInterval(interval = SINGLE_WINDOW_TURN_SECONDS, repeats = true) { _: NSTimer? ->

@@ -5,7 +5,7 @@ package dev.darkpyonix.composerust.ui.platform
 
 import org.graalvm.nativeimage.c.function.CFunction
 import androidx.compose.ui.graphics.asComposeCanvas
-import androidx.compose.ui.scene.CanvasLayersComposeScene
+import dev.darkpyonix.composerust.ui.SceneFrames
 import androidx.compose.ui.scene.ComposeScene
 import androidx.compose.ui.unit.IntSize
 import org.graalvm.nativeimage.c.type.CCharPointer
@@ -102,6 +102,10 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
     // like is in its first batch and a window cannot be told afterwards. Started on this
     // thread, which is the one every later call to it is made from: the boundary is a
     // direct call on one thread and the Host keeps its state there.
+    // The window places platform views (a `WebView` node's among them) through the fork's
+    // slots, so a view is not refused as unsupported. Said before the Host starts, because its
+    // first batch can already ask for one.
+    dev.darkpyonix.composerust.foundation.NativeViewPlatform.available = true
     val host = dev.darkpyonix.composerust.runtime.ComposeRustHost(NativeHostConnection())
     host.start()
     var exitRequested = false
@@ -148,6 +152,16 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
     // The window's own light or dark, for what the system draws of it: the caption of a window
     // with the system's chrome, and the frame of every window. Given before the first frame
     // from the theme the first batch set, and again in the scene below whenever it changes.
+    // The window's platform view slot: views are made against its HWND and placed above the
+    // scene by the fork's Win32 native views.
+    val nativeViews = GraalNativeViewWindow(
+        slots = { window.nativeViews },
+        parentKind = dev.darkpyonix.composerust.protocol.NativeViewWire.PARENT_WIN32,
+        measuredScale = { window.measure().scale },
+    )
+    // The scale the views were last told of. The window reports no scale change of its own, so
+    // it is read each turn, as the frame reads it.
+    var viewScale = window.measure().scale
     val colorScheme = WindowSchemeFollower { scheme -> setWindowColorScheme(windowAppearanceCode(scheme)) }
     colorScheme.follow(host.table.theme)
     // Resize frames on the CPU, copied into the window before the resize returns, unless
@@ -186,10 +200,10 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
     val work = FrameDispatcher()
     // The system's text size, the scene's font scale, followed while the window is open.
     val textScale = WindowTextScale(TextScale.fromWindowsPercent(textScalePercent()))
-    val scene = CanvasLayersComposeScene(
+    val frames = SceneFrames(
+        work = work,
         density = textScale.density(measured.scale),
         size = size,
-        coroutineContext = work,
         platformContext = NativePlatformContext(
             { size },
             textInput,
@@ -198,6 +212,7 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
             setCursorShape = { shape -> setCursorId(shape.win32Idc) },
         ),
     )
+    val scene = frames.scene
     // The application's own tree, drawn by the same interpreter the toolkit path uses.
     // Nothing in it knows which of the two it is running on, which is the point.
     // The window's own clipboard (dxc_native_clipboard_read and _write), as the AppKit and X11
@@ -241,6 +256,7 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
             androidx.compose.ui.platform.LocalClipboardManager provides WindowClipboardManagerInstance,
             dev.darkpyonix.composerust.runtime.LocalWindowActions provides actions,
             dev.darkpyonix.composerust.runtime.LocalWindowDrag provides { beginNativeWindowDrag(0) },
+            dev.darkpyonix.composerust.foundation.LocalNativeViewWindow provides nativeViews,
         ) {
             SingleWindowHostContent(singleWindow, caption = caption)
         }
@@ -269,8 +285,8 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
         // refresh rate and through a late frame.
         nanos = window.frameTimeNanos()
         val begun = System.nanoTime()
-        LatencyTrace.mark("draw begin (invalidated=${scene.hasInvalidations()})")
-        val at = if (window.rasterFrame()) drawRasterFrame(window, scene, nanos, textScale) else drawFrame(window, context, scene, nanos, textScale)
+        LatencyTrace.mark("draw begin (invalidated=${frames.needsFrame()})")
+        val at = if (window.rasterFrame()) drawRasterFrame(window, frames, nanos, textScale) else drawFrame(window, context, frames, nanos, textScale)
         if (at != null) {
             size = at
             painted = true
@@ -313,6 +329,7 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
                 LatencyTrace.mark("synthetic ${event.kind} sent")
             }
             for (event in window.drainEvents()) {
+                nativeViews.onWindowEvent(event)
                 if (report && event.kind != WindowEvent.POINTER_MOVE) {
                     System.err.println("compose-rust: window heard $event")
                 }
@@ -330,9 +347,15 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
                 textInput.receive(event)
                 heard = true
             }
+            // A move to a screen of another density: the Host hears the new scale with the views.
+            val nowScale = window.measure().scale
+            if (nowScale != viewScale) {
+                viewScale = nowScale
+                nativeViews.onScaleChanged(nowScale)
+            }
             // Only when there is something to draw. A window that is being looked at
             // rather than used should cost a comparison a frame.
-            if (!painted || heard || scene.hasInvalidations()) {
+            if (!painted || heard || frames.needsFrame()) {
                 Win32Frames.draw()
             }
             // Every frame, and after the drawing. After, because that is when what is in
@@ -349,7 +372,7 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
         Win32Frames.paint = null
         window.forgetFrameCallback()
         scene.forgetPointer()
-        scene.close()
+        frames.close()
         context.close()
         singleWindow.shutdown()
         host.shutdown()
@@ -369,10 +392,11 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
 private fun drawFrame(
     window: Win32GraalWindow,
     context: org.jetbrains.skia.DirectContext,
-    scene: ComposeScene,
+    frames: SceneFrames,
     nanos: Long,
     textScale: WindowTextScale,
 ): IntSize? {
+    val scene = frames.scene
     val resource = window.beginFrame()
     if (resource == 0L) return null
     // After the buffer and not before it, because that is where a swapchain waiting to be
@@ -411,7 +435,7 @@ private fun drawFrame(
         window.endFrame()
         return null
     }
-    scene.render(surface.canvas.asComposeCanvas(), nanos)
+    frames.render(surface.canvas.asComposeCanvas(), nanos)
     // Submitted, not only recorded. Skia's Direct3D backend keeps the frame in a command
     // list of its own, and a buffer presented before that list runs is a buffer with
     // nothing in it: on macOS the same mistake made the window come up black with the
@@ -431,7 +455,8 @@ private fun drawFrame(
  * space and pixel geometry so the switch between the two is not visible, then copied into
  * the window before the resize returns. Null where the C side had no pixels to give.
  */
-private fun drawRasterFrame(window: Win32GraalWindow, scene: ComposeScene, nanos: Long, textScale: WindowTextScale): IntSize? {
+private fun drawRasterFrame(window: Win32GraalWindow, frames: SceneFrames, nanos: Long, textScale: WindowTextScale): IntSize? {
+    val scene = frames.scene
     val target = window.rasterBegin() ?: return null
     val measured = window.measure()
     val fitted = IntSize(target.width, target.height)
@@ -452,7 +477,7 @@ private fun drawRasterFrame(window: Win32GraalWindow, scene: ComposeScene, nanos
         target.rowBytes,
         org.jetbrains.skia.SurfaceProps(org.jetbrains.skia.PixelGeometry.RGB_H),
     )
-    scene.render(surface.canvas.asComposeCanvas(), nanos)
+    frames.render(surface.canvas.asComposeCanvas(), nanos)
     surface.close()
     window.rasterEnd()
     return fitted

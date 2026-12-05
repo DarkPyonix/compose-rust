@@ -611,6 +611,9 @@ fun RenderNode(
             // A place for a platform view the Host made. The window puts the view over the
             // node; the node itself is only the box it is placed by.
             WidgetKind.NativeView -> HostNativeView(node, modifier)
+            // A place for a web page whose view the renderer makes. Its children are drawn in
+            // its place until the page shows, and whenever it cannot.
+            WidgetKind.WebView -> WebViewContent(node, modifier, table, dispatcher)
             WidgetKind.Tabs -> Unselectable { HostTabs(node, modifier, table, dispatcher, theme) }
             WidgetKind.Tooltip -> HostTooltip(node, modifier, table, dispatcher, theme)
             WidgetKind.LazyRow -> HostLazyRow(node, modifier, table, dispatcher)
@@ -1630,3 +1633,229 @@ private fun Modifier.minTouchTarget(node: Node, dispatcher: EventDispatcher): Mo
     return minimumHitArea(size.dp, area, margin)
 }
 
+/** A `WebView` node's settings, as its properties say now. */
+internal fun Node.webViewSettings(): dev.darkpyonix.composerust.foundation.WebViewSettings {
+    fun textOrNull(kind: PropertyKind): String? = (props[kind] as? PropertyValue.Text)?.value?.takeIf { it.isNotEmpty() }
+    fun list(kind: PropertyKind): List<String> =
+        bytes(kind)?.let { dev.darkpyonix.composerust.protocol.WebViewWire.decodeStringList(it) }.orEmpty()
+    return dev.darkpyonix.composerust.foundation.WebViewSettings(
+        url = textOrNull(PropertyKind.WebUrl),
+        html = textOrNull(PropertyKind.WebHtml),
+        baseUrl = textOrNull(PropertyKind.WebBaseUrl),
+        devTools = flag(PropertyKind.WebDevTools, default = false),
+        profile = textOrNull(PropertyKind.WebProfile),
+        documentStartScripts = list(PropertyKind.WebDocumentStartScripts),
+        userAgentSuffix = textOrNull(PropertyKind.WebUserAgentSuffix),
+        schemes = list(PropertyKind.WebSchemes),
+        allowedOrigins = list(PropertyKind.WebAllowedOrigins),
+        fileRoot = textOrNull(PropertyKind.WebFileRoot),
+    )
+}
+
+/** A `WebText` event before its text, and a `WebResourceRequest` event before its parts. */
+private const val WEB_TEXT_HEAD = 32
+private const val WEB_REQUEST_HEAD = 40
+
+/**
+ * What a `WebView` node's page does, as events for the Host, each to the handler the node
+ * has for it now. A navigation is asked synchronously, because the Host's answer decides it.
+ * The rest wait for the next frame: the page reports from inside a batch (a script that cannot
+ * run fails at once) and from inside composition (a view that cannot be made), and neither
+ * may enter the Host.
+ */
+internal class WebViewEventSink(
+    private val node: Node,
+    var dispatcher: EventDispatcher,
+) : dev.darkpyonix.composerust.foundation.WebViewNodeEvents {
+    private val outbox = ArrayList<HostEvent>()
+    val generation = mutableIntStateOf(0)
+
+    /**
+     * The largest event the connection's dispatch buffer will build, record and the content
+     * that follows it together. A page report larger than this is never sent: a request
+     * ends as a network error, and any other report is dropped with one `ProtocolError`
+     * that names its size. A test lowers it rather than building an event that large.
+     */
+    internal var maxEventBytes: Int = dev.darkpyonix.composerust.ui.platform.GrowingEventBuffer.MAX_BYTES
+
+    /** Whether an event of [length] bytes fits the dispatch buffer. */
+    private fun fits(length: Long): Boolean = length <= maxEventBytes
+
+    /** Whether an event of [length] bytes fits, after reporting once that it does not. */
+    private fun fitsOrReport(length: Long, what: String): Boolean {
+        if (fits(length)) return true
+        // Posted for the frame like the reports themselves: a page can report from inside
+        // a batch, and nothing may enter the Host from there.
+        outbox.add(
+            HostEvent.ProtocolError(
+                nodeId = node.id,
+                handlerId = 0,
+                code = TableError.INVALID_WEB_COMMAND,
+                message = "web view ${node.id}: $what of $length bytes is larger than the " +
+                    "$maxEventBytes bytes one event can carry to the Host, and was dropped",
+            ),
+        )
+        generation.intValue++
+        return false
+    }
+
+    val hasPending: Boolean get() = outbox.isNotEmpty()
+
+    fun flush() {
+        if (outbox.isEmpty()) return
+        val drained = outbox.toList()
+        outbox.clear()
+        drained.forEach { dispatcher.dispatch(it) }
+    }
+
+    private fun post(kind: PropertyKind, make: (handler: Long) -> HostEvent) {
+        val handler = node.handler(kind) ?: return
+        outbox += make(handler)
+        generation.intValue++
+    }
+
+    private fun text(kind: PropertyKind, flags: Int, text: String, requestId: Long = 0L) {
+        if (node.handler(kind) == null) return
+        if (!fitsOrReport(WEB_TEXT_HEAD.toLong() + text.encodeToByteArray().size, "a ${kind.name} report")) return
+        val id = requestId.toInt()
+        val nodeId = node.id
+        post(kind) { handler ->
+            when (kind) {
+                PropertyKind.OnWebViewUnavailable -> HostEvent.WebViewUnavailable(nodeId, handler, id, flags, text)
+                PropertyKind.OnWebNewWindowRequested -> HostEvent.WebNewWindowRequested(nodeId, handler, id, flags, text)
+                PropertyKind.OnWebLoadFinished -> HostEvent.WebLoadFinished(nodeId, handler, id, flags, text)
+                PropertyKind.OnWebTitleChanged -> HostEvent.WebTitleChanged(nodeId, handler, id, flags, text)
+                PropertyKind.OnWebMessage -> HostEvent.WebMessage(nodeId, handler, id, flags, text)
+                PropertyKind.OnWebResourceCancelled -> HostEvent.WebResourceCancelled(nodeId, handler, id, flags, text)
+                PropertyKind.OnWebScriptResult -> HostEvent.WebScriptResult(nodeId, handler, id, flags, text)
+                PropertyKind.OnWebFocusLeaving -> HostEvent.WebFocusLeaving(nodeId, handler, id, flags, text)
+                PropertyKind.OnWebProcessGone -> HostEvent.WebProcessGone(nodeId, handler, id, flags, text)
+                else -> error("$kind carries no page text")
+            }
+        }
+    }
+
+    override fun unavailable(reason: String) = text(PropertyKind.OnWebViewUnavailable, 0, reason)
+
+    override fun navigationStarting(url: String, userInitiated: Boolean): dev.darkpyonix.composerust.foundation.WebNavigationVerdict {
+        val handler = node.handler(PropertyKind.OnWebNavigationStarting)
+            ?: return dev.darkpyonix.composerust.foundation.WebNavigationVerdict.NoHandler
+        // What the page said before goes first, so the Host hears it in order.
+        flush()
+        // A URL too long to send is decided by the renderer's own policy, as with no handler.
+        if (!fitsOrReport(WEB_TEXT_HEAD.toLong() + url.encodeToByteArray().size, "a navigation's URL")) {
+            return dev.darkpyonix.composerust.foundation.WebNavigationVerdict.NoHandler
+        }
+        val flags = if (userInitiated) dev.darkpyonix.composerust.protocol.WebViewWire.FLAG_USER_INITIATED else 0
+        val consumed = dispatcher.dispatch(HostEvent.WebNavigationStarting(node.id, handler, 0, flags, url))
+        return if (consumed) {
+            dev.darkpyonix.composerust.foundation.WebNavigationVerdict.Consumed
+        } else {
+            dev.darkpyonix.composerust.foundation.WebNavigationVerdict.Allowed
+        }
+    }
+
+    override fun newWindowRequested(url: String) = text(PropertyKind.OnWebNewWindowRequested, 0, url)
+
+    override fun loadFinished(url: String, success: Boolean) =
+        text(PropertyKind.OnWebLoadFinished, if (success) dev.darkpyonix.composerust.protocol.WebViewWire.FLAG_SUCCESS else 0, url)
+
+    override fun titleChanged(title: String) = text(PropertyKind.OnWebTitleChanged, 0, title)
+
+    override fun message(json: String) = text(PropertyKind.OnWebMessage, 0, json)
+
+    override fun resourceRequested(requestId: Long, url: String, method: String, headers: Map<String, String>, body: ByteArray?) {
+        val handler = node.handler(PropertyKind.OnWebResourceRequested)
+        val pairs = buildString {
+            for ((name, value) in headers) {
+                append(name).append('\u0000').append(value).append('\u0000')
+            }
+        }
+        val bytes = body ?: ByteArray(0)
+        if (handler == null) {
+            // Nobody would answer it: the page sees a network error now rather than after
+            // the wait.
+            node.webView?.fail(requestId)
+            return
+        }
+        // Parts too long for the record follow it in the same buffer, so the only limit is
+        // the buffer's own. A request past it ends as a network error, and the Host's
+        // handler never sees a part of it.
+        val length = WEB_REQUEST_HEAD.toLong() + method.encodeToByteArray().size +
+            url.encodeToByteArray().size + pairs.encodeToByteArray().size + bytes.size
+        if (!fits(length)) {
+            node.webView?.fail(requestId)
+            return
+        }
+        outbox += HostEvent.WebResourceRequested(node.id, handler, requestId.toInt(), method, url, pairs, bytes)
+        generation.intValue++
+    }
+
+    override fun resourceCancelled(requestId: Long) = text(PropertyKind.OnWebResourceCancelled, 0, "", requestId)
+
+    override fun scriptResult(requestId: Long, result: Result<String>) {
+        val error = result.exceptionOrNull()
+        if (error == null) {
+            text(PropertyKind.OnWebScriptResult, 0, result.getOrThrow(), requestId)
+        } else {
+            text(
+                PropertyKind.OnWebScriptResult,
+                dev.darkpyonix.composerust.protocol.WebViewWire.FLAG_ERROR,
+                error.message ?: error.toString(),
+                requestId,
+            )
+        }
+    }
+
+    override fun focusLeaving(forward: Boolean) = text(
+        PropertyKind.OnWebFocusLeaving,
+        if (forward) dev.darkpyonix.composerust.protocol.WebViewWire.FOCUS_FORWARD else dev.darkpyonix.composerust.protocol.WebViewWire.FOCUS_BACKWARD,
+        "",
+    )
+
+    override fun processGone(reason: String) = text(PropertyKind.OnWebProcessGone, 0, reason)
+}
+
+/** A `WebView` node: its view in the node's platform view slot, its children in its place until the page shows. */
+@Composable
+private fun WebViewContent(node: Node, modifier: Modifier, table: NodeTable, dispatcher: EventDispatcher) {
+    val sink = remember(node) { WebViewEventSink(node, dispatcher) }
+    sink.dispatcher = dispatcher
+    LaunchedEffect(sink) {
+        snapshotFlow { sink.generation.intValue }.collect {
+            while (sink.hasPending) androidx.compose.runtime.withFrameNanos { sink.flush() }
+        }
+    }
+    // Read here so a change to any of them recomposes this node, and only then is the
+    // settings value made again.
+    val keys = WEB_SETTING_PROPERTIES.map { node.props[it] }
+    val settings = remember(keys) { node.webViewSettings() }
+    val visible = node.flag(PropertyKind.NativeVisible, default = true)
+    val focus = node.nativeFocusRequest
+    dev.darkpyonix.composerust.foundation.HostWebView(
+        nodeId = node.id,
+        modifier = modifier,
+        settings = settings,
+        visible = visible,
+        events = sink,
+        onNode = { view -> node.webView = view },
+        focus = focus?.focus,
+        focusRevision = focus?.revision ?: 0L,
+    ) {
+        Children(node, table, dispatcher)
+    }
+}
+
+/** The properties a `WebView`'s settings are made from. */
+private val WEB_SETTING_PROPERTIES = listOf(
+    PropertyKind.WebUrl,
+    PropertyKind.WebHtml,
+    PropertyKind.WebBaseUrl,
+    PropertyKind.WebDevTools,
+    PropertyKind.WebProfile,
+    PropertyKind.WebDocumentStartScripts,
+    PropertyKind.WebUserAgentSuffix,
+    PropertyKind.WebSchemes,
+    PropertyKind.WebAllowedOrigins,
+    PropertyKind.WebFileRoot,
+)

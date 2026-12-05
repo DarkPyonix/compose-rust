@@ -97,7 +97,8 @@ fn fr81_native_view_tags_are_appended_and_fixed() {
     assert_eq!(NativeParentKind::Android as u16, 4);
     assert_eq!(NativeParentKind::UIKit as u16, 5);
     assert_eq!(NativeParentKind::try_from(0), Err(()));
-    assert_eq!(NativeParentKind::try_from(6), Err(()));
+    assert_eq!(NativeParentKind::try_from(6), Ok(NativeParentKind::Dom));
+    assert_eq!(NativeParentKind::try_from(7), Err(()));
     let events: Vec<(&str, u16)> = compose_rust::schema::EVENT_SCHEMA
         .iter()
         .filter(|event| event.name.starts_with("NativeView"))
@@ -146,10 +147,11 @@ fn fr81_native_view_records_round_trip_through_the_protocol_vectors() {
     assert_eq!(native_records(&written), expected);
 
     // The two events sit at their place in the event vector, byte for byte. The rich text
-    // events, the font request's 20 bytes and the back request's 20 bytes come after them.
+    // events, the font request's 20 bytes, the back request's 20 bytes and the web view's
+    // 568 and the power mode's 20 come after them.
     assert_eq!(
         EVENTS.len(),
-        FOCUS_AT + FOCUS_LEN + RICH_TEXT_EVENTS_LEN + 20 + 20
+        FOCUS_AT + FOCUS_LEN + RICH_TEXT_EVENTS_LEN + 20 + 20 + 568 + 20
     );
     for (at, len, event) in [
         (PARENT_AT, PARENT_LEN, vector_parent()),

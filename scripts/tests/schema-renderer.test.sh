@@ -52,7 +52,8 @@ sha() {
 
 hash_n() { printf '%016x' "$((0x100 + $1))"; }
 
-targets=(macos-aarch64 linux-x64 linux-arm64 windows-x64 ios)
+targets=(macos-aarch64 linux-x64 linux-arm64 windows-x64 ios
+    macos-aarch64-webview linux-x64-webview linux-arm64-webview windows-x64-webview)
 
 nfr16_publish_asset_names() {
     local got
@@ -62,8 +63,8 @@ nfr16_publish_asset_names() {
     got="$("$script" asset-name 62B9A55ED371ACAD macos-aarch64)"
     expect "any spelling of the hash names the same asset" \
         test "$got" = compose-rust-renderer-schema-62b9a55ed371acad-macos-aarch64.tar.gz
-    expect "the five targets a release carries" \
-        test "$("$script" targets | tr '\n' ' ')" = "macos-aarch64 linux-x64 linux-arm64 windows-x64 ios "
+    expect "the nine targets a release carries, each desktop one with and without webview" \
+        test "$("$script" targets | tr '\n' ' ')" = "macos-aarch64 linux-x64 linux-arm64 windows-x64 ios macos-aarch64-webview linux-x64-webview linux-arm64-webview windows-x64-webview "
     expect "something that is not a hash is refused" \
         bash -c "! '$script' asset-name not-a-hash linux-x64 2>/dev/null"
 }

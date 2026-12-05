@@ -17,6 +17,13 @@
 #                              executable as well.
 #   ios                        the Kotlin/Native archive as an XCFramework.
 #
+# Every desktop row ships twice: as above, with no webview linked at all, and as
+# <target>-webview, built with web content for applications that turn on the crate's
+# `webview` feature, whose build script then downloads that one. iOS is one package, as the
+# application's own build compiles the webview wiring in or leaves it out. A promotion from
+# renderer-dev carries both variants of every desktop row, as publish-schema-renderer.yml
+# puts both there.
+#
 # The crate stays an ordinary crate that builds with no renderer present, and each
 # renderer ships as a checksummed tarball on the release for its tag. The build script
 # links whichever kind the tarball holds.
@@ -143,7 +150,7 @@ jobs:
 
       # A tag whose renderers develop has already built is released with those, not built
       # again: publish-schema-renderer.yml put them on renderer-dev under the tag's schema
-      # hash. They are taken only when all five are there, each matches its .sha256, and
+      # hash. They are taken only when all nine are there, each matches its .sha256, and
       # they were built from the same renderer/ tree as the tag, so what ships is what this
       # commit would have built. Anything else and every build below runs as it always has.
       # The single-executable check still runs on the promoted tarballs.
@@ -195,6 +202,42 @@ jobs:
             ${{ runner.temp }}/promoted/compose-rust-renderer-${{ github.ref_name }}-windows-x64.tar.gz
             ${{ runner.temp }}/promoted/compose-rust-renderer-${{ github.ref_name }}-windows-x64.tar.gz.sha256
           retention-days: 7
+      - name: Hand on the promoted macOS renderer with webview
+        if: steps.promote.outputs.promoted == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: compose-rust-renderer-${{ github.ref_name }}-macos-aarch64-webview
+          path: |
+            ${{ runner.temp }}/promoted/compose-rust-renderer-${{ github.ref_name }}-macos-aarch64-webview.tar.gz
+            ${{ runner.temp }}/promoted/compose-rust-renderer-${{ github.ref_name }}-macos-aarch64-webview.tar.gz.sha256
+          retention-days: 7
+      - name: Hand on the promoted Linux x64 renderer with webview
+        if: steps.promote.outputs.promoted == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: compose-rust-renderer-${{ github.ref_name }}-linux-x64-webview
+          path: |
+            ${{ runner.temp }}/promoted/compose-rust-renderer-${{ github.ref_name }}-linux-x64-webview.tar.gz
+            ${{ runner.temp }}/promoted/compose-rust-renderer-${{ github.ref_name }}-linux-x64-webview.tar.gz.sha256
+          retention-days: 7
+      - name: Hand on the promoted Linux arm64 renderer with webview
+        if: steps.promote.outputs.promoted == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: compose-rust-renderer-${{ github.ref_name }}-linux-arm64-webview
+          path: |
+            ${{ runner.temp }}/promoted/compose-rust-renderer-${{ github.ref_name }}-linux-arm64-webview.tar.gz
+            ${{ runner.temp }}/promoted/compose-rust-renderer-${{ github.ref_name }}-linux-arm64-webview.tar.gz.sha256
+          retention-days: 7
+      - name: Hand on the promoted Windows renderer with webview
+        if: steps.promote.outputs.promoted == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: compose-rust-renderer-${{ github.ref_name }}-windows-x64-webview
+          path: |
+            ${{ runner.temp }}/promoted/compose-rust-renderer-${{ github.ref_name }}-windows-x64-webview.tar.gz
+            ${{ runner.temp }}/promoted/compose-rust-renderer-${{ github.ref_name }}-windows-x64-webview.tar.gz.sha256
+          retention-days: 7
       - name: Hand on the promoted iOS renderer
         if: steps.promote.outputs.promoted == 'true'
         uses: actions/upload-artifact@v4
@@ -228,6 +271,33 @@ jobs:
     uses: ./.github/workflows/static-renderer.yml
     with:
       target: linux-arm64
+
+  # The same three with web content, packaged as <target>-webview. Packaging checks each
+  # archive's symbols against its variant, and an application on each reports which webview
+  # libraries it loaded before and after its first WebView node.
+  macos-static-webview:
+    needs: changed
+    if: needs.changed.outputs.renderer == 'true' && needs.changed.outputs.macos != 'false' && needs.changed.outputs.promoted != 'true'
+    uses: ./.github/workflows/static-renderer.yml
+    with:
+      target: macos-aarch64
+      webview: true
+
+  linux-static-webview:
+    needs: changed
+    if: needs.changed.outputs.renderer == 'true' && needs.changed.outputs.promoted != 'true'
+    uses: ./.github/workflows/static-renderer.yml
+    with:
+      target: linux-x64
+      webview: true
+
+  linux-arm64-static-webview:
+    needs: changed
+    if: needs.changed.outputs.renderer == 'true' && needs.changed.outputs.promoted != 'true'
+    uses: ./.github/workflows/static-renderer.yml
+    with:
+      target: linux-arm64
+      webview: true
 
   # Every compose-rust desktop application is one executable. This builds one the way a
   # consumer does, with no build script of its own and no variable pointing anywhere, from
@@ -315,6 +385,16 @@ jobs:
     needs: changed
     if: needs.changed.outputs.renderer == 'true' && !inputs.windows_kit_built && needs.changed.outputs.promoted != 'true'
     uses: ./.github/workflows/windows-static.yml
+
+  # The Windows kit with web content, released as windows-x64-webview. Its own Compose build
+  # job comes from the cache the one above fills.
+  windows-static-webview:
+    needs: changed
+    if: needs.changed.outputs.renderer == 'true' && needs.changed.outputs.promoted != 'true'
+    uses: ./.github/workflows/windows-static.yml
+    with:
+      part: kit
+      webview: true
 
   # Whether that renderer's window is sharp at every display scale: the renderer checks its own
   # marker scene against the screen at 100%, 125%, 150% and 200%, built with and without the
@@ -502,7 +582,7 @@ jobs:
   # never be made to work.
   release:
     name: Attach the renderer to the GitHub release
-    needs: [changed, windows-static, macos-static, linux-static, linux-arm64-static, single-executable, ios]
+    needs: [changed, windows-static, macos-static, linux-static, linux-arm64-static, single-executable, ios, windows-static-webview, macos-static-webview, linux-static-webview, linux-arm64-static-webview]
     # Every job above has to have succeeded, as before. The one exception is a release
     # whose renderers were promoted from renderer-dev: then the build jobs did not run, and
     # what has to have succeeded is the promotion and the single-executable check of the

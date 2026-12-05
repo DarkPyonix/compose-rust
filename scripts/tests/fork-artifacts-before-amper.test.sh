@@ -70,6 +70,9 @@ cp "$repo/renderer/scripts/require-symlinks.sh" "$tree/renderer/scripts/"
     cp "$repo/renderer/scripts/require-fork-artifacts.sh" "$tree/renderer/scripts/"
 [[ -f "$repo/renderer/scripts/fork-dependencies.sh" ]] &&
     cp "$repo/renderer/scripts/fork-dependencies.sh" "$tree/renderer/scripts/"
+# The build scripts choose the web content variant first, before anything else runs.
+[[ -f "$repo/renderer/scripts/webview-variant.sh" ]] &&
+    cp "$repo/renderer/scripts/webview-variant.sh" "$tree/renderer/scripts/"
 for module in macos desktop linux; do
     mkdir -p "$tree/renderer/$module"
     cp "$repo/renderer/$module/module.yaml" "$tree/renderer/$module/"

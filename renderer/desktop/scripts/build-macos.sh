@@ -95,6 +95,9 @@ mkdir -p "$OUT_DIR" "$LOG_DIR"
 # its classpath too (build-native.sh reads java.class.path from the JVM run): the linking
 # step must be handed exactly what the compile used, not a list maintained by hand.
 build_log="$LOG_DIR/$amper_platform-build.log"
+# Web content or not, as COMPOSE_RUST_WEBVIEW asks (scripts/webview-variant.sh).
+source "$PROJECT_DIR/scripts/webview-variant.sh"
+webview_variant_begin "$PROJECT_DIR/macos"
 echo "==> kotlin build -m macos -m staticlib-macos ($amper_platform)"
 # The task's output directory is found rather than spelled out. Its name follows the
 # toolchain's task name, whose capitalisation is the toolchain's to choose, and a name written
@@ -214,6 +217,7 @@ schema_hash_decimal="$(
 [[ -n "$schema_hash_decimal" ]] || die "could not read SCHEMA_HASH from desktop/src/protocol/Protocol.gen.kt"
 # printf rather than awk: the hash fills all 64 bits and awk works in doubles.
 printf '0x%016x\n' "$schema_hash_decimal" > "$OUT_DIR/schema-hash.txt"
+webview_variant_mark "$OUT_DIR"
 
 echo
 echo "$archive"

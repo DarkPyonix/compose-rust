@@ -5,6 +5,9 @@
 #     libcompose_rust_renderer.dylib   the renderer, with Skia (no JAWT), Compose and our code in it
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
+# Web content or not, as COMPOSE_RUST_WEBVIEW asks (scripts/webview-variant.sh).
+source "$PROJECT_DIR/scripts/webview-variant.sh"
+webview_variant_begin "$PROJECT_DIR/desktop"
 SCRIPT_DIR_NATIVE="$(cd "$(dirname "$0")" && pwd)"
 bash "$SCRIPT_DIR_NATIVE/../../scripts/require-symlinks.sh"
 
@@ -71,6 +74,16 @@ cc -c -O2 -arch "$arch" -o "$obj/macos_main_thread.o" "$NATIVE_DIR/c/macos_main_
 # holds AppKit and Metal objects, and reference counting them by hand is a class of bug
 # this project has no reason to invite.
 cc -c -O2 -fobjc-arc -arch "$arch" -o "$obj/appkit_window.o" "$appkit_source"
+# The webview C of an image with web content, as the fork's graalvm-webview README links it.
+# WebKit is not linked: apple_webview.m opens it with dlopen at the first host, so an image
+# whose window shows no web content never loads it.
+webview_link=()
+if webview_variant_on; then
+    cc -c -O2 -fobjc-arc -arch "$arch" -o "$obj/apple_webview.o" \
+        "$fork_window/apple-webview/cinterop/include/apple_webview.m"
+    webview_link=("-H:NativeLinkerOption=$obj/apple_webview.o"
+                  "-H:NativeLinkerOption=-framework" "-H:NativeLinkerOption=CoreGraphics")
+fi
 # Notifications through UNUserNotificationCenter. With ARC for the same reason as the window.
 cc -c -O2 -fobjc-arc -arch "$arch" -o "$obj/macos_notifications.o" "$NATIVE_DIR/c/macos_notifications.m"
 
@@ -96,6 +109,7 @@ linker_args=("-H:NativeLinkerOption=-Wl,-undefined,dynamic_lookup"
 for symbol in "${exported[@]}"; do
     linker_args+=("-H:NativeLinkerOption=-Wl,-exported_symbol,_$symbol")
 done
+linker_args+=(${webview_link[@]+"${webview_link[@]}"})
 
 # Heap and GC settings, in service of the desktop memory target (an empty window under
 # 56MB of physical footprint). `-R:` options are baked in as the image's runtime defaults. Measure with desktop/scripts/measure-memory.sh.
@@ -248,3 +262,4 @@ schema_hash_decimal="$(
 # printf rather than awk. The hash fills all 64 bits and awk works in doubles, which
 # rounded one off by 118 and produced a file that disagreed with itself.
 printf '0x%016x\n' "$schema_hash_decimal" > "$DIST_DIR/schema-hash.txt"
+webview_variant_mark "$DIST_DIR"

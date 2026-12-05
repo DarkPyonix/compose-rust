@@ -87,6 +87,12 @@ sealed interface Asset {
      * Material 3, which a picture or a system icon name could never do.
      */
     data class Symbol(val role: IconRole) : Asset
+
+    /**
+     * Bytes kept as they came, for a record whose content was too large to carry itself: a
+     * web page's message, script or resource body. Read where the record is applied.
+     */
+    class Bytes(val bytes: ByteArray) : Asset
 }
 
 /**
@@ -289,6 +295,9 @@ class AssetCache {
         // A vector icon registers a meaning, so its bytes are the role tag and nothing
         // else. There is no artwork on the wire and no icon name to look up at run time.
         AssetKind.VectorIcon -> iconRole(bytes)?.let(Asset::Symbol)
+
+        // Nothing to read: the record that names it takes the bytes as they are.
+        AssetKind.Bytes -> Asset.Bytes(bytes)
     }
 
     private fun iconRole(bytes: ByteArray): IconRole? {

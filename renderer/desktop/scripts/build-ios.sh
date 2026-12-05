@@ -83,6 +83,9 @@ mkdir -p "$OUT_DIR" "$LOG_DIR"
 # its classpath too (build-native.sh reads java.class.path from the JVM run): the linking
 # step must be handed exactly what the compile used, not a list maintained by hand.
 build_log="$LOG_DIR/$amper_platform-build.log"
+# Web content or not, as COMPOSE_RUST_WEBVIEW asks (scripts/webview-variant.sh).
+source "$PROJECT_DIR/scripts/webview-variant.sh"
+webview_variant_begin "$PROJECT_DIR/ios"
 echo "==> kotlin build -m ios -m staticlib ($amper_platform)"
 # The compile has to actually run: an up-to-date task logs no arguments, and its arguments
 # are where the resolved klib list comes from.
@@ -177,3 +180,4 @@ ls -la "$OUT_DIR"
 echo
 echo "exported boundary symbols:"
 grep " T _compose_rust_renderer" "$symbols_file"
+webview_variant_mark "$OUT_DIR"

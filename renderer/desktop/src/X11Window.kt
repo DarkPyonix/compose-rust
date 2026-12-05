@@ -3,8 +3,9 @@
 
 package dev.darkpyonix.composerust.ui.platform
 
+import dev.darkpyonix.composerust.foundation.WebViewLoop
 import androidx.compose.ui.graphics.asComposeCanvas
-import androidx.compose.ui.scene.CanvasLayersComposeScene
+import dev.darkpyonix.composerust.ui.SceneFrames
 import androidx.compose.ui.scene.ComposeScene
 import androidx.compose.ui.unit.dp
 import org.thisisthepy.compose.window.FrameClock
@@ -45,6 +46,10 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
     // thread, which is the one every later call to it is made from.
     // The window shows nothing behind itself, so a design is told it has no material.
     installNativeWindowHooks(backdropSupported = false)
+    // The window places platform views (a `WebView` node's among them) through the fork's
+    // slots, so a view is not refused as unsupported. Said before the Host starts, because its
+    // first batch can already ask for one.
+    dev.darkpyonix.composerust.foundation.NativeViewPlatform.available = true
     val host = dev.darkpyonix.composerust.runtime.ComposeRustHost(NativeHostConnection())
     host.start()
     var closed = false
@@ -53,6 +58,13 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
     val asked = host.table.window
     val options = nativeWindowOptions(host, backdropSupported = false)
     val window = ForkX11Window()
+    // The window's platform view slot: views are made against its X window and placed above
+    // the scene by the fork's X11 native views.
+    val nativeViews = GraalNativeViewWindow(
+        slots = { window.nativeViews },
+        parentKind = dev.darkpyonix.composerust.protocol.NativeViewWire.PARENT_X11,
+        measuredScale = { window.measure().scale },
+    )
     window.resizable = options.resizable
     window.backdrop = false
     val heard = ArrayList<WindowEvent>()
@@ -65,7 +77,12 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
             semanticsRef?.perform(id, action, argument) ?: false
 
         override fun onEvent(event: WindowEvent) {
+            nativeViews.onWindowEvent(event)
             heard.add(event)
+        }
+
+        override fun onScaleChanged(scale: Float) {
+            nativeViews.onScaleChanged(scale)
         }
 
         // Queued with the rest, so the scene takes the new size on the loop's turn.
@@ -121,12 +138,13 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
     val work = FrameDispatcher()
     // The system's text size, the scene's font scale, followed while the window is open.
     val textScale = WindowTextScale(window.textScale())
-    val scene = CanvasLayersComposeScene(
+    val sceneFrames = SceneFrames(
+        work = work,
         density = textScale.density(measured.scale),
         size = size,
-        coroutineContext = work,
         platformContext = NativePlatformContext({ size }, textInput, semantics, window::setCursor),
     )
+    val scene = sceneFrames.scene
     WindowStartReport.sceneCreated(size.width, size.height, measured.scale)
     // The application's own tree, drawn by the same interpreter the toolkit path uses.
     // Nothing in it knows which of the two it is running on, which is the point.
@@ -150,6 +168,7 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
         dev.darkpyonix.composerust.foundation.DrawnOsMenuHost(drawnMenu) {
             androidx.compose.runtime.CompositionLocalProvider(
                 androidx.compose.foundation.LocalContextMenuRepresentation provides contextMenu,
+                dev.darkpyonix.composerust.foundation.LocalNativeViewWindow provides nativeViews,
             ) {
                 NativeWindowContent(
                     host,
@@ -183,7 +202,7 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
         }
         size = fitted
         val begun = System.nanoTime()
-        if (drawFrame(window, context, scene, frameClock.frameNanos(), fitted)) {
+        if (drawFrame(window, context, sceneFrames, frameClock.frameNanos(), fitted)) {
             painted = true
             LatencyTrace.frameDrawn(System.nanoTime() - begun)
             WindowStartReport.frameDrawn(fitted.width, fitted.height)
@@ -212,7 +231,10 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
             // or not at all. Waiting the frame's length rather than sleeping afterwards,
             // because a window with nothing happening should rest rather than spin, and
             // because a resize that arrives during the wait is drawn inside it.
-            window.pump(TURN_WAIT_MILLIS)
+            WebViewLoop.wait(TURN_WAIT_MILLIS.toInt()) { millis, descriptors -> window.pump(millis, descriptors) }
+            // A webview's own loop (WebKitGTK) runs once a turn while one lives, after the wait,
+            // which its descriptors end as soon as one is readable.
+            WebViewLoop.pump()
             // Before the events and before the drawing. What is waiting here is the
             // scene's own work, and a list that asked for rows on the last frame wants
             // them in hand before this one is measured.
@@ -255,7 +277,7 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
             // Only when there is something to draw. A window that is being resized has
             // already had its frame drawn by the resize, and a window where nothing is
             // happening should leave the screen alone.
-            if (!painted || anyHeard || scene.hasInvalidations()) {
+            if (!painted || anyHeard || sceneFrames.needsFrame()) {
                 drew = frames.draw()
             }
             // Every frame, and after the drawing. After, because that is when what is in
@@ -274,7 +296,7 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
         LatencyTrace.summary()
         if (System.getenv("DXC_REPORT_RESIZE") != null) System.err.println(window.resizeReport())
         scene.forgetPointer()
-        scene.close()
+        sceneFrames.close()
         context.close()
         singleWindow.shutdown()
         host.shutdown()
@@ -291,7 +313,7 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
 private fun drawFrame(
     window: ForkX11Window,
     context: org.jetbrains.skia.DirectContext,
-    scene: ComposeScene,
+    frames: SceneFrames,
     nanos: Long,
     size: androidx.compose.ui.unit.IntSize,
 ): Boolean {
@@ -311,7 +333,7 @@ private fun drawFrame(
         target.close()
         return false
     }
-    scene.render(surface.canvas.asComposeCanvas(), nanos)
+    frames.render(surface.canvas.asComposeCanvas(), nanos)
     // Submitted, not only recorded. Skia keeps the frame in work of its own, and a buffer
     // swapped before that work runs is a buffer with nothing in it.
     surface.flushAndSubmit(true)

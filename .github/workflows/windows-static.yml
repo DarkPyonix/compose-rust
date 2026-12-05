@@ -32,6 +32,14 @@ on:
         description: kit, consumer or all
         type: string
         default: all
+      webview:
+        # The kit with web content (COMPOSE_RUST_WEBVIEW=1), released as windows-x64-webview,
+        # which an application gets under the crate's `webview` feature. Its artifacts carry a
+        # -webview suffix so a run can build both kits. The consumer checks are for the kit
+        # without it and do not run for this one.
+        description: Build the kit with web content
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -43,7 +51,7 @@ env:
 
 jobs:
   compose:
-    name: Compose and skiko for mingwX64 (built on Linux)
+    name: Compose and skiko for mingwX64 (built on Linux${{ inputs.webview && ', for the webview kit' || '' }})
     if: inputs.part != 'consumer'
     runs-on: ubuntu-24.04
     timeout-minutes: 300
@@ -155,7 +163,7 @@ jobs:
       - name: Hand them to the Windows job
         uses: actions/upload-artifact@v4
         with:
-          name: compose-mingwx64
+          name: compose-mingwx64${{ inputs.webview && '-webview' || '' }}
           # The local Maven repository holds only what these builds published: Gradle keeps
           # what it downloads in its own cache, not here. Both directories are hidden ones,
           # which the upload leaves out unless told.
@@ -169,7 +177,7 @@ jobs:
           retention-days: 3
 
   renderer:
-    name: Windows x64 Kotlin/Native static renderer
+    name: Windows x64 Kotlin/Native static renderer${{ inputs.webview && ' with webview' || '' }}
     needs: compose
     if: inputs.part != 'consumer'
     runs-on: windows-latest
@@ -209,7 +217,7 @@ jobs:
       - name: Receive Compose and skiko for mingwX64
         uses: actions/download-artifact@v4
         with:
-          name: compose-mingwx64
+          name: compose-mingwx64${{ inputs.webview && '-webview' || '' }}
           path: ${{ runner.temp }}/compose-mingwx64
 
       - name: Put them where the builds look
@@ -270,6 +278,8 @@ jobs:
         # konanc compiles with -g and without -opt, and that debug renderer was what the
         # windows-x64 release asset carried: larger frames on the UI thread's stack, and slower
         # code than the other platforms ship.
+        env:
+          COMPOSE_RUST_WEBVIEW: ${{ inputs.webview && '1' || '0' }}
         run: ./renderer/desktop/scripts/build-windows.sh --release
 
       - name: Show what the renderer build left behind
@@ -283,7 +293,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: windows-static-renderer-logs
+          name: windows-static-renderer${{ inputs.webview && '-webview' || '' }}-logs
           path: renderer/build/windows-logs/
           retention-days: 7
 
@@ -295,7 +305,7 @@ jobs:
       - name: Hand the renderer kit to workflows that call this one
         uses: actions/upload-artifact@v4
         with:
-          name: windows-static-renderer-kit
+          name: windows-static-renderer-kit${{ inputs.webview && '-webview' || '' }}
           path: renderer/build/windows
           retention-days: 3
 
@@ -312,8 +322,31 @@ jobs:
         run: |
           set -euo pipefail
           version="$(sed -n 's/^version = "\(.*\)"$/\1/p' compose-rust/Cargo.toml | head -1)"
-          ./.github/scripts/package-static-renderer.sh renderer/build/windows windows-x64 "$version" "$RUNNER_TEMP/artifact"
-          echo "name=compose-rust-renderer-v$version-windows-x64" >> "$GITHUB_OUTPUT"
+          asset="windows-x64${{ inputs.webview && '-webview' || '' }}"
+          # Checks the archive's symbols against the variant before it packages anything.
+          ./.github/scripts/package-static-renderer.sh renderer/build/windows "$asset" "$version" "$RUNNER_TEMP/artifact"
+          echo "name=compose-rust-renderer-v$version-$asset" >> "$GITHUB_OUTPUT"
+
+      - name: Webview libraries load only at the first WebView node
+        # The fixture reads its own loaded modules. Without web content none may be the
+        # WebView2 runtime's; with it, none may be before the first WebView node and one has
+        # to be after it. A hosted runner has the WebView2 runtime installed.
+        if: steps.renderer.outcome == 'success'
+        timeout-minutes: 30
+        env:
+          DXC_D3D12_WARP: '1'
+        run: |
+          set -euo pipefail
+          features=()
+          [[ "${{ inputs.webview }}" == true ]] && features=(--features webview)
+          export DXC_WINDOWS_NATIVE_LIB="$(cygpath -w "$PWD/renderer/build/windows")"
+          export CARGO_TARGET_DIR="$PWD/target/webview-load"
+          cargo build --manifest-path compose-rust/tests/fixtures/webview-load/Cargo.toml ${features[@]+"${features[@]}"}
+          app="$CARGO_TARGET_DIR/debug/webview-load.exe"
+          # The executable's size with and without web content, for the record of what the
+          # feature costs; the two jobs' summaries side by side give the difference.
+          echo "webview-load (webview ${{ inputs.webview }}): $(wc -c < "$app") bytes" | tee -a "$GITHUB_STEP_SUMMARY"
+          "$app"
 
       - name: Keep the artifact
         if: steps.package.outcome == 'success'
@@ -330,7 +363,7 @@ jobs:
     # against the renderer build and a run can see which of the two took the time.
     name: An application that depends on the crate, against the Windows renderer
     needs: renderer
-    if: ${{ !cancelled() && inputs.part != 'kit' && (needs.renderer.result == 'success' || needs.renderer.result == 'skipped') }}
+    if: ${{ !cancelled() && inputs.part != 'kit' && !inputs.webview && (needs.renderer.result == 'success' || needs.renderer.result == 'skipped') }}
     runs-on: windows-latest
     timeout-minutes: 150
     defaults:
