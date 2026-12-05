@@ -69,18 +69,24 @@ set -euo pipefail
 # ui-skiko and material3-ripple join the per-target lists of the Linux and Windows modules.
 # Lifecycle, SavedState and NavigationEvent are no longer published by the fork; Google's androidx
 # artifacts stand in for them.
-# It is now 53696b6, the merge of fork #383 on `extended`, past the tag. On top of the tag it holds
-# the OS webview host (fork #333 to #347): extended/window/{common,apple-webview,windows-webview,
-# linux-webview,graalvm/graalvm-webview,android-webview}, which the renderer links only in a build
-# with web content, and apple-webview opening WebKit with dlopen at the first host (fork #385), so
-# a macOS application that makes no web view never loads WebKit. It also holds the X11 windows
-# pumping GLib's default main context (fork #381) and waiting on descriptors a caller adds
-# (`pump(timeoutMillis, extraDescriptors)`, fork #383, both the Kotlin/Native and GraalVM paths),
-# which the Linux webview host's WebKitGTK needs to be woken by its own sockets.
+# It is now 295ea31, the merge of fork #404 on `extended` and the v1.13.0-rc01-ext.2 tag. On top of
+# ext.1 it holds the OS webview host (fork #333 to #347): extended/window/{common,apple-webview,
+# windows-webview,linux-webview,graalvm/graalvm-webview,android-webview}, which the renderer links
+# only in a build with web content, and apple-webview opening WebKit with dlopen at the first host
+# (fork #385), so a macOS application that makes no web view never loads WebKit. It also holds the
+# X11 windows pumping GLib's default main context (fork #381) and waiting on descriptors a caller
+# adds (`pump(timeoutMillis, extraDescriptors)`, fork #383, both the Kotlin/Native and GraalVM
+# paths), which the Linux webview host's WebKitGTK needs to be woken by its own sockets; the
+# wheel's scroll delta and the end of a wheel run (fork #377); a trackpad edge pull reaching
+# nested scroll and overscroll (fork #378); native view slots on the GraalVM Linux and macOS
+# windows (fork #379, #380); the Windows window reporting minimise, restore and session lock
+# (fork #388) and the system media transport controls (fork #390); `java.awt.Desktop` kept behind
+# compose.awt for opening links (fork #403); and a trackpad scroll sent as `WindowEvent.PAN_START`,
+# `PAN_MOVE` and `PAN_END` on macOS and Windows (fork #402).
 # The fork releases all of it as 1.13.0-rc01-ext.2, the version every line publishes as
 # (COMPOSE_AS below).
 FORK="https://github.com/thisisthepy/compose-multiplatform-core-extended.git"
-REVISION="53696b60648f9e7318b6e557bfec9021816a1427"
+REVISION="295ea312b14d8f64d71742b6772c4281c7794864"
 # The window modules and skiko's builds are not Compose sources: the renderer builds them from
 # this commit (scripts/fetch-fork-window.sh and fetch-fork-skiko.sh) into artifacts of its own,
 # so they can move without moving the Compose build above. This is the tip of the fork's
@@ -160,17 +166,17 @@ REVISION="53696b60648f9e7318b6e557bfec9021816a1427"
 # Win32Notifications.kt), UI Automation patterns (fork #261), Windows and Linux native views
 # (fork #262, #268), the GDI route as the Windows default with a composition wait per drag step
 # (fork #259, #277) and the GraalVM vertical resize sync (fork #273).
-# It is the Compose pin's commit again, 53696b6, with the webview hosts and the GLib pump above.
+# It is the Compose pin's commit again, 295ea31, with the webview hosts and the GLib pump above.
 # The window modules publish on the same line, 1.13.0-rc01-ext.2 (publish-window.sh).
-WINDOW_REVISION="53696b60648f9e7318b6e557bfec9021816a1427"
+WINDOW_REVISION="295ea312b14d8f64d71742b6772c4281c7794864"
 # The commit the Windows build takes. It was its own pin while the Windows Compose lived on a
 # branch apart from the Compose pin; the fork's `extended` now holds mingwX64 for every Compose UI
 # module, the skiko build for mingwX64 (extended/skiko/build-skiko-mingw.sh, which also compiles
 # Skia's ICU data in as embedded_icu.obj) and publish-local.sh mingwX64, so it is the Compose
-# pin's commit, as the window pin is: 53696b6, the merge of fork #383.
+# pin's commit, as the window pin is: 295ea31, the merge of fork #404.
 # The name stays so the Windows pin can move apart again. compose-fork-mingw.changes lists
 # what this commit must hold, and scripts/tests/compose-fork.test.sh checks both pins.
-MINGW_REVISION="53696b60648f9e7318b6e557bfec9021816a1427"
+MINGW_REVISION="295ea312b14d8f64d71742b6772c4281c7794864"
 # What the pinned commit publishes as: its gradle.properties gives every library line a version
 # of the form <upstream version>-ext.<N>. The renderer modules ask for these by name, and
 # scripts/tests/fork-versions.test.sh checks that they do; this script checks the pinned
