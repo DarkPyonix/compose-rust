@@ -2,9 +2,9 @@
 
 ## Unreleased
 
-### Compose fork moved to 1.13.0-rc01-ext.1
+### Compose fork moved to 1.13.0-rc01-ext.2
 
-The renderer now builds with the Compose fork at `93fac31`, the merge of its move to the new upstream base. The fork's upstream base is Compose Multiplatform `1.13.0-rc01` (skiko `0.156.1`), so Compose, skiko-awt and the window modules all publish as `1.13.0-rc01-ext.1`. The Linux and Windows renderers name upstream's new `ui-skiko` and `material3-ripple` modules.
+The renderer now builds with the Compose fork's `1.13.0-rc01-ext.2` release (`295ea31`). The fork's upstream base is Compose Multiplatform `1.13.0-rc01` (skiko `0.156.1`), so Compose, skiko-awt and the window modules all publish as `1.13.0-rc01-ext.2`. The Linux and Windows renderers name upstream's new `ui-skiko` and `material3-ripple` modules.
 
 ### `NativeView` on the Windows Kotlin/Native renderer
 
