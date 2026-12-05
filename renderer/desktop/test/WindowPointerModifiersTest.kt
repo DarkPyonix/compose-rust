@@ -13,7 +13,7 @@ import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isMetaPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.scene.CanvasLayersComposeScene
+import dev.darkpyonix.composerust.ui.SceneFrames
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import dev.darkpyonix.composerust.ui.platform.receive
@@ -39,7 +39,8 @@ class WindowPointerModifiersTest {
     /** What the scene heard as held with each press, move and release, after [events]. */
     private fun heard(events: List<WindowEvent>): List<Pair<PointerEventType, Held>> {
         val seen = mutableListOf<Pair<PointerEventType, Held>>()
-        val scene = CanvasLayersComposeScene(density = Density(1f), size = IntSize(100, 100), coroutineContext = Dispatchers.Unconfined)
+        val sceneFrames = SceneFrames(density = Density(1f), size = IntSize(100, 100), work = Dispatchers.Unconfined)
+        val scene = sceneFrames.scene
         try {
             scene.setContent {
                 Box(
@@ -57,10 +58,10 @@ class WindowPointerModifiersTest {
                     },
                 )
             }
-            scene.render(Surface.makeRasterN32Premul(100, 100).canvas.asComposeCanvas(), 0L)
+            sceneFrames.render(Surface.makeRasterN32Premul(100, 100).canvas.asComposeCanvas(), 0L)
             for (event in events) scene.receive(event)
         } finally {
-            scene.close()
+            sceneFrames.close()
         }
         return seen
     }

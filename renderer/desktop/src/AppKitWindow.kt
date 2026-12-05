@@ -29,8 +29,8 @@ import androidx.compose.ui.graphics.asSkiaBitmap
 import dev.darkpyonix.composerust.runtime.asksForWindowMaterial
 import dev.darkpyonix.composerust.protocol.Chrome
 import dev.darkpyonix.composerust.protocol.TitleBar
-import androidx.compose.ui.scene.CanvasLayersComposeScene
 import androidx.compose.ui.scene.ComposeScene
+import dev.darkpyonix.composerust.ui.SceneFrames
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -217,10 +217,10 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
     // macOS has no system text size of its own, so the font scale stays 1. The display scale
     // is followed: a window moved between a 1x and a 2x screen changes it without resizing.
     val backingScale = WindowBackingScale(measured.scale, WindowTextScale(1f))
-    val scene = CanvasLayersComposeScene(
+    val frames = SceneFrames(
+        work = work,
         density = backingScale.density(),
         size = size,
-        coroutineContext = work,
         platformContext = NativePlatformContext(
             { size },
             textInput,
@@ -230,6 +230,7 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
             keyboardModifiers = { modifiers.value },
         ),
     )
+    val scene = frames.scene
     WindowStartReport.sceneCreated(size.width, size.height, measured.scale)
     // Entry menus as `NSMenu`, anchored in this window's pixels. The loop below puts a waiting
     // one up after the frame, because `NSMenu` holds the thread while it tracks.
@@ -374,10 +375,10 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
         // AppKit answers everything else: sixty of those a second left the input method
         // unable to reach this process at all, which showed up as every letter being
         // committed on its own instead of composing.
-        if (!painted || heard || scene.hasInvalidations()) {
+        if (!painted || heard || frames.needsFrame()) {
             val begun = System.nanoTime()
-            LatencyTrace.mark("draw begin (heard=$heard invalidated=${scene.hasInvalidations()})")
-            if (drawFrame(window, context, scene, frameClock.frameNanos(), size, backdrop)) {
+            LatencyTrace.mark("draw begin (heard=$heard invalidated=${frames.needsFrame()})")
+            if (drawFrame(window, context, frames, frameClock.frameNanos(), size, backdrop)) {
                 WindowStartReport.frameDrawn(size.width, size.height)
             }
             LatencyTrace.mark("draw end")
@@ -439,7 +440,7 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
         Win32Frames.paint = null
         forgetAppKitFrameCallback()
         scene.forgetPointer()
-        scene.close()
+        frames.close()
         context.close()
         singleWindow.shutdown()
         host.shutdown()
@@ -581,7 +582,7 @@ private class IdleSoakReport(
 private fun drawFrame(
     window: NativeWindow,
     context: org.jetbrains.skia.DirectContext,
-    scene: ComposeScene,
+    frames: SceneFrames,
     nanos: Long,
     size: androidx.compose.ui.unit.IntSize,
     transparent: Boolean = false,
@@ -607,7 +608,7 @@ private fun drawFrame(
     // A drawable comes back with whatever was last in it, and a window that shows what is
     // behind it must start every frame from nothing rather than from the last one.
     if (transparent) surface.canvas.clear(0)
-    scene.render(surface.canvas.asComposeCanvas(), nanos)
+    frames.render(surface.canvas.asComposeCanvas(), nanos)
     // Submitted, not only recorded. Skia's Metal backend keeps the frame in a command
     // buffer of its own, and a drawable presented before that buffer runs is a drawable
     // with nothing in it: the window came up black with the paint never reaching the GPU.
