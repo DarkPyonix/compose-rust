@@ -802,4 +802,10 @@ int32_t dxc_native_window_set_color_scheme(int32_t scheme) {
     (void)scheme;
     return 0;
 }
+
+/* The Win32 window's activation changes, which Win32Window.kt drains to let go of held modifiers. */
+int32_t dxc_native_take_activation(int32_t *active) {
+    (void)active;
+    return 0;
+}
 #endif

@@ -241,7 +241,31 @@ internal fun List<ProtocolModifier>.toComposeModifier(
         ?.takeIf { it.isFinite() && it != 1f }
         ?.let { alpha -> Modifier.hoverFade(containerEnabled, alpha.coerceIn(0f, 1f)) }
         ?: Modifier
-    val outermost = hoverFade.then(
+    // An alpha mask covers everything the node draws, its surface, shadow, background,
+    // border and children, as one composited group, so it goes outside all of them whatever
+    // slot it came in. It goes inside the node's transform, opacity and offset, the way CSS
+    // masks an element in its own box: the mask turns and moves with the node, and fading
+    // the masked group is the same as masking the faded one.
+    val mask = (lastOrNull { it is ProtocolModifier.Mask } as ProtocolModifier.Mask?)
+        ?.takeIf { maskFlagsAreKnown(it.flags) }
+    val maskLayer = if (mask == null) {
+        Modifier
+    } else {
+        val maskPaint = dev.darkpyonix.composerust.protocol.Paint.Asset(mask.brush)
+        theme.brush(maskPaint)?.let { brush -> Modifier.alphaMask(brush, mask) }
+            ?: Modifier.composed {
+                reportUnknownBrush(nodeId, maskPaint, dispatcher, "so node $nodeId was drawn without its mask")
+            }
+    }
+    val maskAfter = if (mask == null) {
+        -1
+    } else {
+        indexOfLast {
+            it is ProtocolModifier.Transform || it is ProtocolModifier.Transform3D ||
+                it is ProtocolModifier.Alpha || it is ProtocolModifier.Offset
+        }
+    }
+    val outermost = hoverFade.then(if (mask != null && maskAfter < 0) maskLayer else Modifier).then(
         if (pointerEvents != null && pointerAfter < 0) pointerEvents.then(surface) else surface,
     )
     val folded = foldIndexed(outermost) { index, chain, value ->
@@ -275,6 +299,8 @@ internal fun List<ProtocolModifier>.toComposeModifier(
             is ProtocolModifier.PressFeedback -> chain
             // Drawn as the node's surface, through `surface` above.
             is ProtocolModifier.Backdrop -> chain
+            // Laid over everything the node draws, through `maskLayer` above.
+            is ProtocolModifier.Mask -> chain
             // Read through `hoverStyle`, `focusRing` and `pressStyle` above: they change how
             // the press, the hover and the focus are drawn, and on their own draw nothing.
             is ProtocolModifier.HoverStyle -> chain
@@ -534,7 +560,8 @@ internal fun List<ProtocolModifier>.toComposeModifier(
                 }
             }
         }
-        if (index == pointerAfter && pointerEvents != null) next.then(pointerEvents) else next
+        val masked = if (index == maskAfter) next.then(maskLayer) else next
+        if (index == pointerAfter && pointerEvents != null) masked.then(pointerEvents) else masked
     }
     return beforePadding(attachUnboundedWidthIfNeeded(folded))
 }
@@ -751,6 +778,8 @@ private fun Modifier.reportUnknownBrush(
     nodeId: Int,
     paint: dev.darkpyonix.composerust.protocol.Paint,
     dispatcher: EventDispatcher,
+    /** What became of the node for want of the brush, as the end of the report's sentence. */
+    consequence: String = "so node $nodeId was not painted",
 ): Modifier {
     val assetId = (paint as? dev.darkpyonix.composerust.protocol.Paint.Asset)?.assetId ?: return this
     LaunchedEffect(nodeId, assetId) {
@@ -759,7 +788,7 @@ private fun Modifier.reportUnknownBrush(
                 nodeId = nodeId,
                 handlerId = 0,
                 code = TableError.UNKNOWN_ASSET,
-                message = "brush $assetId is not registered, so node $nodeId was not painted",
+                message = "brush $assetId is not registered, $consequence",
             ),
         )
     }
@@ -1529,3 +1558,186 @@ private fun Modifier.reportSizeTo(nodeId: Int, dispatcher: EventDispatcher): Mod
             }
         }
     }
+
+/** The repeats an alpha mask can name, as CSS `mask-repeat`. */
+private const val MASK_REPEAT_BOTH = 0
+private const val MASK_REPEAT_X = 1
+private const val MASK_REPEAT_Y = 2
+private const val MASK_REPEAT_SPACE = 4
+private const val MASK_REPEAT_ROUND = 5
+private const val MASK_REPEAT_LAST = 5
+
+/** The sizes an alpha mask can name, as CSS `mask-size`. */
+private const val MASK_SIZE_COVER = 1
+private const val MASK_SIZE_CONTAIN = 2
+private const val MASK_SIZE_EXPLICIT = 3
+private const val MASK_SIZE_LAST = 3
+
+/**
+ * Whether a `Mask` modifier's flags word is one this renderer can draw: the repeat in the
+ * low byte, the size mode in the next, and the two bytes above them zero.
+ */
+internal fun maskFlagsAreKnown(flags: Int): Boolean =
+    flags ushr 16 == 0 && (flags and 0xff) <= MASK_REPEAT_LAST && ((flags ushr 8) and 0xff) <= MASK_SIZE_LAST
+
+/**
+ * Masks the node and everything drawn inside it with [brush], as CSS `mask-image` does:
+ * the content is drawn into a layer of its own, the mask is drawn into a second layer, and
+ * the second is laid over the first so that only as much of the content stays as the mask
+ * is opaque. Drawing only: what the node takes up and where it is pressed stay the same.
+ */
+private fun Modifier.alphaMask(brush: Brush, mask: ProtocolModifier.Mask): Modifier {
+    val group = Paint()
+    val keep = Paint().apply { blendMode = androidx.compose.ui.graphics.BlendMode.DstIn }
+    return drawWithContent {
+        if (size.width <= 0f || size.height <= 0f) {
+            drawContent()
+            return@drawWithContent
+        }
+        val bounds = Rect(androidx.compose.ui.geometry.Offset.Zero, size)
+        val repeat = mask.flags and 0xff
+        val sizeMode = (mask.flags ushr 8) and 0xff
+        // The whole box, not the tiles: the layer is laid over the content as one picture,
+        // so where no tile reaches the mask is clear and so is the content.
+        drawContext.canvas.saveLayer(bounds, group)
+        drawContent()
+        drawContext.canvas.saveLayer(bounds, keep)
+        if (brush is dev.darkpyonix.composerust.ui.node.ImageBrush) {
+            drawImageMask(brush.bitmap, repeat, sizeMode, mask)
+        } else {
+            drawBrushMask(brush, repeat, sizeMode, mask)
+        }
+        drawContext.canvas.restore()
+        drawContext.canvas.restore()
+    }
+}
+
+/**
+ * Where the copies of a mask tile start along one side of the box, and how long each is,
+ * in px. [origin] is where the mask was placed; a repeated mask is tiled out from there in
+ * both directions until the box is covered.
+ */
+private fun maskTiles(
+    boxLength: Float,
+    tileLength: Float,
+    origin: Float,
+    repeated: Boolean,
+    space: Boolean,
+    round: Boolean,
+): Pair<Float, List<Float>> {
+    if (tileLength <= 0f || tileLength.isNaN()) return tileLength to emptyList()
+    if (round) {
+        // As many copies as fit to the nearest whole one, stretched to fill the box.
+        val count = max(1, kotlin.math.round(boxLength / tileLength).toInt())
+        val stretched = boxLength / count
+        return stretched to List(count) { it * stretched }
+    }
+    if (space) {
+        // As many whole copies as fit, the first and last at the edges and the room left
+        // spread between them. One that does not fit twice is placed once.
+        val count = floor(boxLength / tileLength).toInt()
+        if (count <= 1) return tileLength to listOf(origin)
+        val gap = (boxLength - count * tileLength) / (count - 1)
+        return tileLength to List(count) { it * (tileLength + gap) }
+    }
+    if (!repeated) return tileLength to listOf(origin)
+    val tiles = ArrayList<Float>()
+    var at = origin - kotlin.math.ceil(origin / tileLength) * tileLength
+    while (at < boxLength) {
+        tiles += at
+        at += tileLength
+    }
+    return tileLength to tiles
+}
+
+/** Tiles a picture mask over the box, at the size and repeat CSS would give it. */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawImageMask(
+    bitmap: androidx.compose.ui.graphics.ImageBitmap,
+    repeat: Int,
+    sizeMode: Int,
+    mask: ProtocolModifier.Mask,
+) {
+    val imageWidth = bitmap.width.toFloat()
+    val imageHeight = bitmap.height.toFloat()
+    if (imageWidth <= 0f || imageHeight <= 0f) return
+    val (width, height) = when (sizeMode) {
+        MASK_SIZE_COVER -> {
+            val scale = max(size.width / imageWidth, size.height / imageHeight)
+            imageWidth * scale to imageHeight * scale
+        }
+        MASK_SIZE_CONTAIN -> {
+            val scale = kotlin.math.min(size.width / imageWidth, size.height / imageHeight)
+            imageWidth * scale to imageHeight * scale
+        }
+        MASK_SIZE_EXPLICIT -> {
+            // A side given below zero follows the other in the picture's proportions, and
+            // with neither given the picture keeps its own size.
+            val hasWidth = mask.sizeWidth >= 0f
+            val hasHeight = mask.sizeHeight >= 0f
+            when {
+                hasWidth && hasHeight -> mask.sizeWidth.dp.toPx() to mask.sizeHeight.dp.toPx()
+                hasWidth -> mask.sizeWidth.dp.toPx().let { it to it * imageHeight / imageWidth }
+                hasHeight -> mask.sizeHeight.dp.toPx().let { it * imageWidth / imageHeight to it }
+                else -> imageWidth to imageHeight
+            }
+        }
+        else -> imageWidth to imageHeight
+    }
+    val (tileWidth, xs) = maskTiles(
+        size.width, width, mask.posX.dp.toPx(),
+        repeated = repeat == MASK_REPEAT_BOTH || repeat == MASK_REPEAT_X,
+        space = repeat == MASK_REPEAT_SPACE,
+        round = repeat == MASK_REPEAT_ROUND,
+    )
+    val (tileHeight, ys) = maskTiles(
+        size.height, height, mask.posY.dp.toPx(),
+        repeated = repeat == MASK_REPEAT_BOTH || repeat == MASK_REPEAT_Y,
+        space = repeat == MASK_REPEAT_SPACE,
+        round = repeat == MASK_REPEAT_ROUND,
+    )
+    if (tileWidth <= 0f || tileHeight <= 0f) return
+    val tile = IntSize(max(1, kotlin.math.round(tileWidth).toInt()), max(1, kotlin.math.round(tileHeight).toInt()))
+    for (y in ys) {
+        for (x in xs) {
+            drawImage(
+                image = bitmap,
+                dstOffset = androidx.compose.ui.unit.IntOffset(kotlin.math.round(x).toInt(), kotlin.math.round(y).toInt()),
+                dstSize = tile,
+            )
+        }
+    }
+}
+
+/**
+ * Tiles a gradient mask over the box. A gradient has no size of its own, so it spans the
+ * box unless the mask names a size, and is measured against each tile it fills.
+ */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawBrushMask(
+    brush: Brush,
+    repeat: Int,
+    sizeMode: Int,
+    mask: ProtocolModifier.Mask,
+) {
+    val explicit = sizeMode == MASK_SIZE_EXPLICIT
+    val width = if (explicit && mask.sizeWidth >= 0f) mask.sizeWidth.dp.toPx() else size.width
+    val height = if (explicit && mask.sizeHeight >= 0f) mask.sizeHeight.dp.toPx() else size.height
+    val (tileWidth, xs) = maskTiles(
+        size.width, width, mask.posX.dp.toPx(),
+        repeated = repeat == MASK_REPEAT_BOTH || repeat == MASK_REPEAT_X,
+        space = repeat == MASK_REPEAT_SPACE,
+        round = repeat == MASK_REPEAT_ROUND,
+    )
+    val (tileHeight, ys) = maskTiles(
+        size.height, height, mask.posY.dp.toPx(),
+        repeated = repeat == MASK_REPEAT_BOTH || repeat == MASK_REPEAT_Y,
+        space = repeat == MASK_REPEAT_SPACE,
+        round = repeat == MASK_REPEAT_ROUND,
+    )
+    if (tileWidth <= 0f || tileHeight <= 0f) return
+    val tile = Size(tileWidth, tileHeight)
+    for (y in ys) {
+        for (x in xs) {
+            translate(x, y) { drawRect(brush = brush, size = tile) }
+        }
+    }
+}
