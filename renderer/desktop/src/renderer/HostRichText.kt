@@ -221,7 +221,7 @@ internal fun HostRichText(
         val named = if (spoken === resolved.text) modifier else modifier.semantics { this.text = spoken }
         BasicText(
             text = text,
-            modifier = named.then(if (minContent != null) MinContentWidth(minContent) else wordFloor(wordFloor, keepWords = !oneLine && keepsWords(input, resolved))),
+            modifier = named.then(if (minContent != null) MinContentWidth(minContent) else wordFloorModifier(wordFloor, keepWords = !oneLine && keepsWords(input, resolved))),
             style = resolved.style,
             overflow = if (cutShort) TextOverflow.Ellipsis else resolved.overflow,
             softWrap = if (oneLine) false else resolved.softWrap,
@@ -271,10 +271,10 @@ internal fun keepsWords(input: TextInput, resolved: ResolvedText): Boolean =
  * every recomposition, and drawn through on every frame, left the graphics memory of a
  * window being resized settling higher than without it.
  */
-internal fun wordFloor(width: Int, keepWords: Boolean): Modifier =
+internal fun wordFloorModifier(width: Int, keepWords: Boolean): Modifier =
     if (keepWords) KeptWordsElement(width) else WordFloorElement(width)
 
-/** Counts the nodes [wordFloor] builds, so a test can tell a kept node from a rebuilt one. */
+/** Counts the nodes [wordFloorModifier] builds, so a test can tell a kept node from a rebuilt one. */
 internal object WordFloorNodes {
     /** Nodes attached, clipping or not. */
     var attached = 0

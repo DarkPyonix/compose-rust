@@ -9,7 +9,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.Density
 import dev.darkpyonix.composerust.foundation.WordFloorNodes
-import dev.darkpyonix.composerust.foundation.wordFloor
+import dev.darkpyonix.composerust.foundation.wordFloorModifier
 import dev.darkpyonix.composerust.protocol.Mutation
 import dev.darkpyonix.composerust.protocol.PropertyKind
 import dev.darkpyonix.composerust.protocol.PropertyValue
@@ -36,10 +36,10 @@ class WordFloorNodeTest {
 
     @Test
     fun fr70_word_floor_elements_compare_by_width_and_choice() {
-        assertEquals(wordFloor(120, keepWords = true), wordFloor(120, keepWords = true))
-        assertEquals(wordFloor(120, keepWords = false), wordFloor(120, keepWords = false))
-        assertNotEquals(wordFloor(120, keepWords = true), wordFloor(121, keepWords = true))
-        assertNotEquals(wordFloor(120, keepWords = true), wordFloor(120, keepWords = false))
+        assertEquals(wordFloorModifier(120, keepWords = true), wordFloorModifier(120, keepWords = true))
+        assertEquals(wordFloorModifier(120, keepWords = false), wordFloorModifier(120, keepWords = false))
+        assertNotEquals(wordFloorModifier(120, keepWords = true), wordFloorModifier(121, keepWords = true))
+        assertNotEquals(wordFloorModifier(120, keepWords = true), wordFloorModifier(120, keepWords = false))
     }
 
     @Test
