@@ -815,9 +815,98 @@ private fun startOf(
     return paragraph.getHorizontalPosition(offset, usePrimaryDirection = true)
 }
 
-/** What a `Text` node says about how it is set, read off its properties. */
+/**
+ * The properties a `Text` node's [TextInput] is read from. [textInput] keeps the value each
+ * of them held when it last built one, and builds again only when one of them holds another.
+ */
+private val TEXT_INPUT_PROPERTIES = arrayOf(
+    PropertyKind.Text,
+    PropertyKind.Spans,
+    PropertyKind.SpanFonts,
+    PropertyKind.TypeRole,
+    PropertyKind.FontSize,
+    PropertyKind.FontWeight,
+    PropertyKind.LetterSpacing,
+    PropertyKind.LineHeight,
+    PropertyKind.MaxLines,
+    PropertyKind.SoftWrap,
+    PropertyKind.TabSize,
+    PropertyKind.WordBreak,
+    PropertyKind.OverflowWrap,
+    PropertyKind.AbsoluteSize,
+    PropertyKind.Font,
+    PropertyKind.Color,
+    PropertyKind.TextAlign,
+    PropertyKind.Overflow,
+)
+
+/**
+ * The [TextInput] a node last gave, and everything it was read from.
+ *
+ * Reading a text's input decodes its runs and its fonts and builds a dozen objects, and
+ * the text is read on every composition of it. Kept here, a composition in which nothing
+ * the text is set from has changed reads the same input again and allocates nothing.
+ */
+internal class TextInputCache {
+    /** What each of [TEXT_INPUT_PROPERTIES] held, by position, compared by identity. */
+    val sources = arrayOfNulls<PropertyValue>(TEXT_INPUT_PROPERTIES.size)
+    var spanFontFeatures: Map<Int, String>? = null
+    var fontFeatures: String? = null
+    var inheritedStyle: dev.darkpyonix.composerust.ui.node.InheritedTextStyle? = null
+
+    /** Null until the first read, and while a read that found a change is building. */
+    var input: TextInput? = null
+}
+
+/**
+ * What a `Text` node says about how it is set, read off its properties.
+ *
+ * The same instance comes back for as long as none of what it was read from has changed,
+ * so a text read on every composition allocates nothing when it stays as it was. Every
+ * property is still read on every call, so a composition that reads the text is told of a
+ * change to any of them exactly as it would be if the input were built each time.
+ */
 internal fun Node.textInput(
     inheritedStyle: dev.darkpyonix.composerust.ui.node.InheritedTextStyle? = null,
+): TextInput {
+    val cache = textInputCache ?: TextInputCache().also { textInputCache = it }
+    val sources = cache.sources
+    var changed = false
+    for (index in TEXT_INPUT_PROPERTIES.indices) {
+        val value = property(TEXT_INPUT_PROPERTIES[index])
+        if (value !== sources[index]) {
+            sources[index] = value
+            changed = true
+        }
+    }
+    // Both made when their property arrived and kept on the node. Never read from the
+    // bytes here: a table that was refused stays refused.
+    val spanFeatures = spanFontFeatures
+    val features = fontFeatures
+    val kept = cache.input
+    if (!changed && kept != null && spanFeatures === cache.spanFontFeatures &&
+        features === cache.fontFeatures && inheritedStyle == cache.inheritedStyle
+    ) {
+        return kept
+    }
+    // Cleared first, so a build that throws leaves nothing to be taken for current.
+    cache.input = null
+    val input = buildTextInput(inheritedStyle, spanFeatures, features)
+    cache.spanFontFeatures = spanFeatures
+    cache.fontFeatures = features
+    cache.inheritedStyle = inheritedStyle
+    cache.input = input
+    return input
+}
+
+/**
+ * The input built afresh. Reads no property outside [TEXT_INPUT_PROPERTIES]: one read here
+ * and missing there is a change [textInput] would never see.
+ */
+private fun Node.buildTextInput(
+    inheritedStyle: dev.darkpyonix.composerust.ui.node.InheritedTextStyle?,
+    spanFeatures: Map<Int, String>?,
+    features: String?,
 ): TextInput {
     val blob = (property(PropertyKind.Spans) as? PropertyValue.Bytes)?.value
     val decoded = blob?.let(::decodeRuns)
@@ -826,9 +915,7 @@ internal fun Node.textInput(
         text = text(PropertyKind.Text),
         runs = decoded ?: emptyList(),
         runFonts = bytes(PropertyKind.SpanFonts)?.let(SpanFontRecords::decodeBlob) ?: emptyMap(),
-        // Made when the table arrived and kept on the node. Never read from the bytes here:
-        // this runs on every composition, and a table that was refused stays refused.
-        runFontFeatures = spanFontFeatures ?: emptyMap(),
+        runFontFeatures = spanFeatures ?: emptyMap(),
         noRole = noRole,
         role = if (noRole) null else (typeRole() ?: inheritedStyle?.typeRole),
         fontSize = floatProp(PropertyKind.FontSize),
@@ -849,7 +936,7 @@ internal fun Node.textInput(
         color = paintProp(PropertyKind.Color),
         textAlign = role(PropertyKind.TextAlign, TextAlign.entries.toTypedArray()),
         overflow = overflow(),
-        fontFeatures = fontFeatures,
+        fontFeatures = features,
     )
 }
 

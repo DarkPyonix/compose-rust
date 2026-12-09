@@ -183,6 +183,13 @@ class Node internal constructor(val id: Int, val widget: WidgetKind) {
     internal var spanFontFeatures by mutableStateOf<Map<Int, String>?>(null)
 
     /**
+     * What a `Text` node was last read as, kept so that reading it again when nothing it is
+     * set from has changed allocates nothing. Null until it is first read. Not snapshot
+     * state: whoever reads it compares it against the properties, which are.
+     */
+    internal var textInputCache: dev.darkpyonix.composerust.foundation.TextInputCache? = null
+
+    /**
      * A code editor's document and everything over it. Created with the node and kept for
      * its life, because the document is the Renderer's from the moment it opens: the Host
      * feeds it through the node's properties and its edit records, and never replaces it.

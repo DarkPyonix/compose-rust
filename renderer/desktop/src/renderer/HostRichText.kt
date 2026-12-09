@@ -6,6 +6,8 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
@@ -147,35 +149,62 @@ internal fun HostRichText(
     /** The colour an animation shows in the draw phase, or the style's own where none does. */
     color: androidx.compose.ui.graphics.ColorProducer? = null,
 ) {
+    HostRichTextWork.composed++
     val input = node.textInput(dev.darkpyonix.composerust.ui.node.LocalInheritedTextStyle.current)
     val density = textDensity(input, LocalDensity.current)
     val fontResolver = LocalFontFamilyResolver.current
-    val resolved = resolveText(
-        input,
-        theme,
-        assets,
-        density,
-        fontResolver,
-        link = { run ->
-            // A link is a press on a range, and a press is the event the boundary already
-            // has. No new event tag for a thing that is already a click.
-            LinkAnnotation.Clickable(
-                tag = "compose-link-${run.start}",
-                linkInteractionListener = {
-                    dispatcher.dispatch(HostEvent.Clicked(node.id, run.handlerId))
+    // Resolving a text and measuring its longest word are the dearest things done here, and a
+    // text is composed again for much that leaves them as they were: a parent recomposing, a
+    // modifier, an animated colour. So they are worked out once and kept. The keys are every
+    // plain value the work reads:
+    // - input: the node's text and everything it is set with. The node hands back the same
+    //   instance until one of its properties or the inherited style changes.
+    // - theme: the roles' type, families, stacks and colours.
+    // - assets: the cache the text's own fonts and brushes are looked up in.
+    // - density: the sizes, tab stops and widths, with the font scale already taken out
+    //   for text in CSS pixels.
+    // - fontResolver: the faces the widths are measured in.
+    // - node and dispatcher: what a link run reports its press to.
+    // What the work reads from snapshot state rather than from these values (a font or brush
+    // that the Host registers or lets go of, a face still loading, the window's size class a
+    // colour can depend on) changes without any key changing. Reading it inside
+    // derivedStateOf is what keeps that right: the kept answer is worked out again when any
+    // of it changes, and the text is composed again with it, exactly as when it was read here
+    // directly on every composition.
+    val shape by remember(input, theme, assets, density, fontResolver, node, dispatcher) {
+        derivedStateOf {
+            HostRichTextWork.resolved++
+            val resolved = resolveText(
+                input,
+                theme,
+                assets,
+                density,
+                fontResolver,
+                link = { run ->
+                    // A link is a press on a range, and a press is the event the boundary
+                    // already has. No new event tag for a thing that is already a click.
+                    LinkAnnotation.Clickable(
+                        tag = "compose-link-${run.start}",
+                        linkInteractionListener = {
+                            dispatcher.dispatch(HostEvent.Clicked(node.id, run.handlerId))
+                        },
+                    )
                 },
             )
-        },
-    )
-    val wordFloor = longestWordWidth(input, theme, assets, density, fontResolver)
-    // A text that may break a token too long for its line anywhere is as narrow as its
-    // widest letter, whatever its tokens are, so a parent that sizes it by the narrowest
-    // width it can take gives it a width it then wraps in. Asked at its own breaks, a
-    // `KeepAll` text would say the width of its longest token, and a 40 letter path in a
-    // narrow column would be laid out wider than the column and cut off.
-    val minContent = resolved.minContentText?.takeIf { input.softWrap }?.let { text ->
-        kotlin.math.ceil(MultiParagraphIntrinsics(text, resolved.style, resolved.minContentPlaceholders, density, fontResolver).minIntrinsicWidth).toInt()
+            // A text that may break a token too long for its line anywhere is as narrow as its
+            // widest letter, whatever its tokens are, so a parent that sizes it by the narrowest
+            // width it can take gives it a width it then wraps in. Asked at its own breaks, a
+            // `KeepAll` text would say the width of its longest token, and a 40 letter path in a
+            // narrow column would be laid out wider than the column and cut off.
+            val minContent = resolved.minContentText?.takeIf { input.softWrap }?.let { text ->
+                kotlin.math.ceil(MultiParagraphIntrinsics(text, resolved.style, resolved.minContentPlaceholders, density, fontResolver).minIntrinsicWidth).toInt()
+            }
+            TextShape(resolved, longestWordWidth(input, theme, assets, density, fontResolver), minContent)
+        }
     }
+    val resolved = shape.resolved
+    val wordFloor = shape.wordFloor
+    val minContent = shape.minContent
     val runs = node.runsDecodeProblem() ?: resolved.runsProblem
     val fonts = node.fontListProblem() ?: resolved.problems.firstOrNull()
     val problem = when {
@@ -230,6 +259,21 @@ internal fun HostRichText(
             color = color,
         )
     }
+}
+
+/** What [HostRichText] works out from a text's input, kept while nothing it read changes. */
+private class TextShape(val resolved: ResolvedText, val wordFloor: Int, val minContent: Int?)
+
+/**
+ * Counts what [HostRichText] does, so a test can tell a text that was only composed again
+ * from one that was resolved and measured again.
+ */
+internal object HostRichTextWork {
+    /** Compositions of a text, whether or not anything was worked out again. */
+    var composed = 0
+
+    /** Times a text's input was resolved and its widths measured. */
+    var resolved = 0
 }
 
 /**
