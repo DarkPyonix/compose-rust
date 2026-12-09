@@ -10,10 +10,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
-import androidx.compose.ui.draw.DrawModifier
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.LayoutModifier
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.LayoutModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.invalidateDraw
+import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
@@ -217,7 +221,7 @@ internal fun HostRichText(
         val named = if (spoken === resolved.text) modifier else modifier.semantics { this.text = spoken }
         BasicText(
             text = text,
-            modifier = named.then(if (minContent != null) MinContentWidth(minContent) else WordFloor(wordFloor, keepWords = !oneLine && keepsWords(input, resolved))),
+            modifier = named.then(if (minContent != null) MinContentWidth(minContent) else wordFloor(wordFloor, keepWords = !oneLine && keepsWords(input, resolved))),
             style = resolved.style,
             overflow = if (cutShort) TextOverflow.Ellipsis else resolved.overflow,
             softWrap = if (oneLine) false else resolved.softWrap,
@@ -259,17 +263,94 @@ internal fun keepsWords(input: TextInput, resolved: ResolvedText): Boolean =
  *
  * A text that asked for `WordBreak.Normal` may break between any two syllables, the way CSS
  * breaks CJK text, so it is never widened: it wraps at the width it is given, which is also
- * the width the measure call answers with.
+ * the width the measure call answers with. Such a text can never be wider than its
+ * constraints, so it gets a node that only measures and no draw node at all.
+ *
+ * The elements compare by value, so a recomposition that hands the same width and the same
+ * choice keeps the node it already has instead of building a new one. A node rebuilt on
+ * every recomposition, and drawn through on every frame, left the graphics memory of a
+ * window being resized settling higher than without it.
+ */
+internal fun wordFloor(width: Int, keepWords: Boolean): Modifier =
+    if (keepWords) KeptWordsElement(width) else WordFloorElement(width)
+
+/** Counts the nodes [wordFloor] builds, so a test can tell a kept node from a rebuilt one. */
+internal object WordFloorNodes {
+    /** Nodes attached, clipping or not. */
+    var attached = 0
+
+    /** Of those, the ones that can clip and so draw. */
+    var clipping = 0
+
+    /** Nodes handed a different width by a recomposition, and changed in place. */
+    var updated = 0
+}
+
+/** A text that is never widened: it measures, and has nothing to clip. */
+private data class WordFloorElement(val width: Int) : ModifierNodeElement<WordFloorNode>() {
+    override fun create() = WordFloorNode(width)
+
+    override fun update(node: WordFloorNode) {
+        WordFloorNodes.updated++
+        node.width = width
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "wordFloor"
+        properties["width"] = width
+        properties["keepWords"] = false
+    }
+}
+
+/** A text laid out no narrower than its longest word, clipped where that is wider than its room. */
+private data class KeptWordsElement(val width: Int) : ModifierNodeElement<KeptWordsNode>() {
+    override fun create() = KeptWordsNode(width)
+
+    override fun update(node: KeptWordsNode) {
+        WordFloorNodes.updated++
+        node.width = width
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "wordFloor"
+        properties["width"] = width
+        properties["keepWords"] = true
+    }
+}
+
+/** The floor's measure, without a floor: the text is measured as it is given. */
+private open class WordFloorNode(var width: Int) : Modifier.Node(), LayoutModifierNode {
+    override fun onAttach() {
+        WordFloorNodes.attached++
+    }
+
+    override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
+        val placeable = measurable.measure(constraints)
+        return layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
+    }
+
+    override fun IntrinsicMeasureScope.minIntrinsicWidth(measurable: IntrinsicMeasurable, height: Int): Int =
+        maxOf(width, measurable.minIntrinsicWidth(height))
+}
+
+/**
+ * The floor's measure and its clip.
  *
  * The clip is taken at the width this layout reports, not at the draw scope's size: the draw
  * may run with the size of the wider text inside it, and clipping to that would clip nothing.
+ * A text that fits draws straight through, with no clip.
  */
-private class WordFloor(private val width: Int, private val keepWords: Boolean) : LayoutModifier, DrawModifier {
+private class KeptWordsNode(width: Int) : WordFloorNode(width), DrawModifierNode {
     private var clipped = false
     private var shownWidth = 0
 
+    override fun onAttach() {
+        super.onAttach()
+        WordFloorNodes.clipping++
+    }
+
     override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
-        val floor = if (keepWords && constraints.hasBoundedWidth) {
+        val floor = if (constraints.hasBoundedWidth) {
             maxOf(width, measurable.minIntrinsicWidth(constraints.maxHeight))
         } else {
             0
@@ -277,13 +358,14 @@ private class WordFloor(private val width: Int, private val keepWords: Boolean) 
         val wide = floor > constraints.maxWidth
         val placeable = measurable.measure(if (wide) constraints.copy(maxWidth = floor) else constraints)
         val shown = constraints.constrainWidth(placeable.width)
-        clipped = placeable.width > shown
+        val nowClipped = placeable.width > shown
+        // The reported size changing redraws the node, but whether it clips can change at
+        // the same size: a wider word under the same room.
+        if (nowClipped != clipped || (nowClipped && shown != shownWidth)) invalidateDraw()
+        clipped = nowClipped
         shownWidth = shown
         return layout(shown, placeable.height) { placeable.placeRelative(0, 0) }
     }
-
-    override fun IntrinsicMeasureScope.minIntrinsicWidth(measurable: IntrinsicMeasurable, height: Int): Int =
-        maxOf(width, measurable.minIntrinsicWidth(height))
 
     override fun ContentDrawScope.draw() {
         if (clipped) clipRect(right = shownWidth.toFloat()) { this@draw.drawContent() } else drawContent()
