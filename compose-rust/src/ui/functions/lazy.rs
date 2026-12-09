@@ -14,8 +14,8 @@
 //! list and says what its items are, so it is given by name and not as a trailing block.
 
 use super::{set, set_some};
-use crate::MotionFinished;
 use crate::ui::{LazyListScope, LazyListState, Modifier};
+use crate::{MotionFinished, NestedScroll, NestedScrollKinds};
 use compose_rust_macros::Composable;
 
 /// A vertical list that composes only the items on screen. Compose's `LazyColumn`.
@@ -26,6 +26,9 @@ use compose_rust_macros::Composable;
 /// `state` binds a [`LazyListState`] to scroll the list to an item and to read the first
 /// item in view, how far into it the list is, and whether the end is in view. Without one
 /// the list is scrolled only by the user.
+///
+/// `on_nested_scroll` hears the phases in its mask of the list's own scroll and of every
+/// scroll inside its items, and answers each with what it takes, the way a container does.
 #[Composable(widget)]
 pub fn LazyColumn(
     modifier: Modifier,
@@ -33,11 +36,16 @@ pub fn LazyColumn(
         impl FnMut(MotionFinished) + 'static,
     >,
     #[default(None::<::compose_rust::ui::LazyListState>)] state: impl Into<Option<LazyListState>>,
+    #[default(None::<(::compose_rust::NestedScrollKinds, fn(::compose_rust::NestedScroll))>)]
+    on_nested_scroll: Option<(NestedScrollKinds, impl FnMut(NestedScroll) + 'static)>,
     content: impl FnOnce(&mut LazyListScope),
 ) {
     let mut scope = crate::ui::lazy::LazyColumn().modifier(modifier);
     set_some!(scope; on_motion_finished);
     set!(scope; state);
+    if let Some((kinds, handler)) = on_nested_scroll {
+        scope = scope.on_nested_scroll(kinds, handler);
+    }
     scope.content(content);
 }
 
@@ -50,11 +58,16 @@ pub fn LazyRow(
         impl FnMut(MotionFinished) + 'static,
     >,
     #[default(None::<::compose_rust::ui::LazyListState>)] state: impl Into<Option<LazyListState>>,
+    #[default(None::<(::compose_rust::NestedScrollKinds, fn(::compose_rust::NestedScroll))>)]
+    on_nested_scroll: Option<(NestedScrollKinds, impl FnMut(NestedScroll) + 'static)>,
     content: impl FnOnce(&mut LazyListScope),
 ) {
     let mut scope = crate::ui::lazy::LazyRow().modifier(modifier);
     set_some!(scope; on_motion_finished);
     set!(scope; state);
+    if let Some((kinds, handler)) = on_nested_scroll {
+        scope = scope.on_nested_scroll(kinds, handler);
+    }
     scope.content(content);
 }
 
@@ -73,11 +86,16 @@ pub fn LazyGrid(
         impl FnMut(MotionFinished) + 'static,
     >,
     #[default(None::<::compose_rust::ui::LazyListState>)] state: impl Into<Option<LazyListState>>,
+    #[default(None::<(::compose_rust::NestedScrollKinds, fn(::compose_rust::NestedScroll))>)]
+    on_nested_scroll: Option<(NestedScrollKinds, impl FnMut(NestedScroll) + 'static)>,
     content: impl FnOnce(&mut LazyListScope),
 ) {
     let mut scope = crate::ui::lazy::LazyGrid().modifier(modifier);
     set!(scope; columns, min_column_width);
     set_some!(scope; on_motion_finished);
     set!(scope; state);
+    if let Some((kinds, handler)) = on_nested_scroll {
+        scope = scope.on_nested_scroll(kinds, handler);
+    }
     scope.content(content);
 }

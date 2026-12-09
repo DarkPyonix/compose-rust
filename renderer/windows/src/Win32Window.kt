@@ -11,7 +11,7 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.platform.PlatformContext
 import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.platform.WindowInfo
-import androidx.compose.ui.scene.CanvasLayersComposeScene
+import dev.darkpyonix.composerust.ui.SceneFrames
 import androidx.compose.ui.scene.ComposeScene
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
@@ -210,12 +210,14 @@ internal class Win32Window private constructor(
     /** The system's text size, which the scene gets as its font scale and follows when it changes. */
     private val textScale = WindowTextScale(Win32Loop.textScale())
 
-    private val scene: ComposeScene = CanvasLayersComposeScene(
+    private val frames = SceneFrames(
+        work = work,
         density = textScale.density(measured.scale),
         size = size,
-        coroutineContext = work,
         platformContext = platformContext,
     )
+
+    private val scene: ComposeScene = frames.scene
 
     private var nanos = 0L
     /** This window's own clock, for a window on its own; one of several reads [frameNanos]. */
@@ -310,7 +312,7 @@ internal class Win32Window private constructor(
         // window they belong to is shown.
         WindowsMediaSession.poll()
         work.runPending()
-        if (DrawBench.due()) DrawBench.run(scene, context) { nanos }
+        if (DrawBench.due()) DrawBench.run(frames, context) { nanos }
         if (ResizeMetrics.due()) {
             ResizeMetrics.run(
                 phase = { name ->
@@ -345,7 +347,7 @@ internal class Win32Window private constructor(
             noteForEditMenu(event)
             heard = true
         }
-        if (!painted || heard || scene.hasInvalidations()) {
+        if (!painted || heard || frames.needsFrame()) {
             draw()
         }
         updateEditMenu(changed = heard || drew)
@@ -393,7 +395,7 @@ internal class Win32Window private constructor(
             // A handler of that event may have torn a window off under the pointer.
             applyPointerCancel()
         }
-        if (!painted || heard || scene.hasInvalidations() || frameWanted()) {
+        if (!painted || heard || frames.needsFrame() || frameWanted()) {
             draw()
         }
         if (gone) return true
@@ -516,7 +518,7 @@ internal class Win32Window private constructor(
     /** Takes the scene and everything under it down after [destroy]. */
     fun release() {
         scene.forgetPointer()
-        scene.close()
+        frames.close()
         context.close()
         releaseHandle(native.window)
     }
@@ -527,7 +529,7 @@ internal class Win32Window private constructor(
         Win32Loop.setDrawCallback(null)
         resizing = null
         scene.forgetPointer()
-        scene.close()
+        frames.close()
         context.close()
     }
 
@@ -608,7 +610,7 @@ internal class Win32Window private constructor(
             target.close()
             return false
         }
-        scene.render(surface.canvas.asComposeCanvas(), nanos)
+        frames.render(surface.canvas.asComposeCanvas(), nanos)
         // After the layout of this frame, so the views placed again for a new scale are placed
         // where it put them; they reach the screen with this frame (the window places them
         // after the present).
@@ -645,7 +647,7 @@ internal class Win32Window private constructor(
         }
         size = fitted
         RasterDraw.draw(RasterVariant.chosen, target.pixels, target.rowBytes, fitted.width, fitted.height) { canvas ->
-            scene.render(canvas.asComposeCanvas(), nanos)
+            frames.render(canvas.asComposeCanvas(), nanos)
         }
         nativeViews.scaleSeen(measured.scale)
         if (keepFrames) {

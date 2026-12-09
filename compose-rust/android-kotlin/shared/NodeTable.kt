@@ -243,6 +243,13 @@ class Node internal constructor(val id: Int, val widget: WidgetKind) {
     /** Moves each time a command is queued, so the player's composition hears of it. */
     internal var mediaCommandRevision by androidx.compose.runtime.mutableLongStateOf(0L)
 
+    /**
+     * Set once the Host removes the node. A modifier that outlives the node in composition
+     * reads it before it sends anything, without looking the id up, which on a hot path such
+     * as a scroll step would box the id on every call.
+     */
+    internal var removed = false
+
     fun property(kind: PropertyKind): PropertyValue? = props[kind]
 
     fun text(kind: PropertyKind, default: String = ""): String =
@@ -406,6 +413,10 @@ class NodeTable {
      */
     internal val pointers: dev.darkpyonix.composerust.foundation.PointerRouter =
         dev.darkpyonix.composerust.foundation.PointerRouter { id -> nodes.containsKey(id) }
+
+    /** The nodes that carry a nested scroll connection, and the containers that fill in the wheel. */
+    internal val nestedScroll: dev.darkpyonix.composerust.foundation.NestedScrollRegistry =
+        dev.darkpyonix.composerust.foundation.NestedScrollRegistry()
 
     val notifications: dev.darkpyonix.composerust.ui.platform.NotificationCenter =
         dev.darkpyonix.composerust.ui.platform.NotificationCenter()
@@ -1408,6 +1419,20 @@ class NodeTable {
                 return
             }
         }
+        if (mutation.property == PropertyKind.ImagePlayback) {
+            val tag = (mutation.value as? PropertyValue.Integer)?.value
+            if (tag != null && tag !in 0L..2L) {
+                // A way of playing this renderer does not know is a newer or a broken Host.
+                // The picture plays as one that never chose does.
+                fail(
+                    TableError.UNSUPPORTED_PROPERTY,
+                    "image ${node.id} was given playback $tag, which is not Auto (0), " +
+                        "Paused (1) or Once (2); it plays as Auto",
+                )
+                node.props.remove(mutation.property)
+                return
+            }
+        }
         if (mutation.property == PropertyKind.SheetDetents) {
             val bits = (mutation.value as? PropertyValue.Integer)?.value
             if (bits != null && bits and SHEET_DETENT_MASK.toLong().inv() != 0L) {
@@ -1649,6 +1674,7 @@ class NodeTable {
 
     private fun removeSubtree(nodeId: Int) {
         val node = nodes.remove(nodeId) ?: return
+        node.removed = true
         if (codeNodes.remove(nodeId) != null) {
             // A query the editor had not answered yet is answered now, with nothing on
             // screen: it never will be otherwise.
@@ -1788,6 +1814,27 @@ class NodeTable {
             WidgetKind.Window,
         )
 
+        /**
+         * The widgets that can hear the nested scroll inside them: the layout containers a
+         * screen is built from, the lazy lists and the code editor. Each of them can hold a
+         * scroll container or be one.
+         */
+        internal val NESTED_SCROLL_LISTENERS: Set<WidgetKind> = setOf(
+            WidgetKind.Column,
+            WidgetKind.Row,
+            WidgetKind.Box,
+            WidgetKind.Card,
+            WidgetKind.Surface,
+            WidgetKind.ScrollColumn,
+            WidgetKind.ScrollRow,
+            WidgetKind.SelectionContainer,
+            WidgetKind.Spacer,
+            WidgetKind.LazyColumn,
+            WidgetKind.LazyRow,
+            WidgetKind.LazyGrid,
+            WidgetKind.CodeEditor,
+        )
+
         internal fun supportsProperty(widget: WidgetKind, property: PropertyKind): Boolean =
             when (property) {
                 // The name assistive technology reads can be given to any node.
@@ -1848,6 +1895,12 @@ class NodeTable {
                 // A request to go back is heard by the containers a screen is built from,
                 // and by the window they are in.
                 PropertyKind.OnBackRequested -> widget in BACK_LISTENERS
+
+                // A nested scroll subscription, handler and mask, belongs to the widgets that
+                // can hold a scroll or be one.
+                PropertyKind.OnNestedScroll,
+                PropertyKind.NestedScrollKinds,
+                -> widget in NESTED_SCROLL_LISTENERS
 
                 // Whether a platform view shows, and who hears its focus move.
                 PropertyKind.NativeVisible,
@@ -2313,6 +2366,9 @@ class NodeTable {
                 // How a picture is laid into its box. An icon takes its design system's
                 // optical size, so only an image has a box to lay it into.
                 PropertyKind.ContentScale -> widget == WidgetKind.Image || widget == WidgetKind.VideoPlayer
+
+                // Whether an animated picture plays. Only an image plays one.
+                PropertyKind.ImagePlayback -> widget == WidgetKind.Image
 
                 // Whether a bar across the top of a screen draws the design system's
                 // hairline separator underneath.

@@ -68,6 +68,7 @@ fn handle(payload: &EventPayload<'_>) {
         EventPayload::RichTextChanged { .. } => {}
         EventPayload::AssetWanted { .. } => {}
         EventPayload::BackRequested { .. } => {}
+        EventPayload::NestedScroll { .. } => {}
         EventPayload::MediaStateChanged { .. } => {}
         EventPayload::MediaPosition { .. } => {}
         EventPayload::MediaError { .. } => {}

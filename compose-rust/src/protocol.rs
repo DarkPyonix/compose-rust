@@ -601,10 +601,13 @@ const EVENT_FOCUS_LOST: u16 = 4;
 const EVENT_PROTOCOL_ERROR: u16 = 5;
 const EVENT_KEY_DOWN: u16 = 6;
 const EVENT_RANGE_REQUESTED: u16 = 7;
-// Tag 8 is the pointer event and 9 to 15 are reserved for the gesture events, so this one
-// starts at 16 and the window size report continues from 17.
+// Tag 8 is the pointer event, 9 to 14 are reserved and 15 is the nested scroll, so the value
+// change starts at 16 and the window size report continues from 17.
 const EVENT_POINTER: u16 = 8;
 const POINTER_RECORD_LEN: usize = 72;
+// 15 is one step of a nested scroll: the header, three words and four floats.
+const EVENT_NESTED_SCROLL: u16 = 15;
+const NESTED_SCROLL_LEN: usize = 44;
 const EVENT_VALUE_CHANGED: u16 = 16;
 const EVENT_WINDOW_SIZE_CHANGED: u16 = 17;
 const EVENT_RESYNC: u16 = 18;
@@ -1375,6 +1378,8 @@ pub fn decode_event(bytes: &[u8]) -> Result<HostEvent<'_>, ProtocolError> {
             crate::schema::EventPayload::BackRequested { source }
         }
         EVENT_BACK_REQUESTED => return Err(ProtocolError::InvalidRecordLength),
+        EVENT_NESTED_SCROLL if record_len == NESTED_SCROLL_LEN => decode_nested_scroll(bytes)?,
+        EVENT_NESTED_SCROLL => return Err(ProtocolError::InvalidRecordLength),
         EVENT_MEDIA_STATE_CHANGED | EVENT_MEDIA_POSITION if record_len == MEDIA_STATE_LEN => {
             let raw = read_u32(bytes, 16)?;
             // A state this Host has no name for is a newer or a broken Renderer; reading it
@@ -1460,6 +1465,31 @@ pub fn decode_event(bytes: &[u8]) -> Result<HostEvent<'_>, ProtocolError> {
         node_id,
         handler_id,
         payload,
+    })
+}
+
+/// One word of a nested scroll record read as one of an enum's tags. A word this Host has
+/// no name for is a newer or a broken Renderer, and reading it as one of the names would
+/// hand a handler a phase, a source or an input that never happened.
+fn nested_scroll_word<T: TryFrom<u16>>(bytes: &[u8], offset: usize) -> Result<T, ProtocolError> {
+    let raw = read_u32(bytes, offset)?;
+    u16::try_from(raw)
+        .ok()
+        .and_then(|tag| T::try_from(tag).ok())
+        .ok_or(ProtocolError::InvalidValueKind(
+            raw.min(u32::from(u16::MAX)) as u16,
+        ))
+}
+
+fn decode_nested_scroll(bytes: &[u8]) -> Result<crate::schema::EventPayload<'_>, ProtocolError> {
+    Ok(crate::schema::EventPayload::NestedScroll {
+        phase: nested_scroll_word(bytes, 16)?,
+        source: nested_scroll_word(bytes, 20)?,
+        pointer_type: nested_scroll_word(bytes, 24)?,
+        available_x: f32::from_bits(read_u32(bytes, 28)?),
+        available_y: f32::from_bits(read_u32(bytes, 32)?),
+        consumed_x: f32::from_bits(read_u32(bytes, 36)?),
+        consumed_y: f32::from_bits(read_u32(bytes, 40)?),
     })
 }
 
@@ -2177,6 +2207,25 @@ pub fn encode_event(event: &HostEvent<'_>, output: &mut Vec<u8>) -> Result<(), P
         output.extend_from_slice(&u32::from(u16::from(source)).to_le_bytes());
         return Ok(());
     }
+    if let crate::schema::EventPayload::NestedScroll {
+        phase,
+        source,
+        pointer_type,
+        available_x,
+        available_y,
+        consumed_x,
+        consumed_y,
+    } = event.payload
+    {
+        put_event_header(output, EVENT_NESTED_SCROLL, NESTED_SCROLL_LEN as u16, event);
+        for word in [u16::from(phase), u16::from(source), u16::from(pointer_type)] {
+            output.extend_from_slice(&u32::from(word).to_le_bytes());
+        }
+        for value in [available_x, available_y, consumed_x, consumed_y] {
+            output.extend_from_slice(&value.to_bits().to_le_bytes());
+        }
+        return Ok(());
+    }
     if let crate::schema::EventPayload::NativeViewFocus { focused } = event.payload {
         put_event_header(
             output,
@@ -2320,6 +2369,7 @@ pub fn encode_event(event: &HostEvent<'_>, output: &mut Vec<u8>) -> Result<(), P
         | crate::schema::EventPayload::NativeViewParent { .. }
         | crate::schema::EventPayload::NativeViewFocus { .. }
         | crate::schema::EventPayload::BackRequested { .. }
+        | crate::schema::EventPayload::NestedScroll { .. }
         | crate::schema::EventPayload::MediaStateChanged { .. }
         | crate::schema::EventPayload::MediaPosition { .. }
         | crate::schema::EventPayload::MotionFinished { .. }
@@ -3498,7 +3548,10 @@ pub fn decode_batch(bytes: &[u8]) -> Result<Vec<Mutation<'_>>, ProtocolError> {
                 let op = crate::schema::MediaOp::try_from(raw_op)
                     .map_err(|()| ProtocolError::InvalidValueKind(raw_op))?;
                 if read_u16(bytes, payload + 6)? != 0 {
-                    return Err(ProtocolError::InvalidValueKind(read_u16(bytes, payload + 6)?));
+                    return Err(ProtocolError::InvalidValueKind(read_u16(
+                        bytes,
+                        payload + 6,
+                    )?));
                 }
                 require_zero_word(bytes, payload + 8)?;
                 let position_ms = read_u64(bytes, payload + 12)? as i64;

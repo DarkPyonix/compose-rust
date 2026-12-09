@@ -895,6 +895,10 @@ object ScrollWire {
             EventPayloadType::Density => output.push_str(", val scale: kotlin.Float"),
             EventPayloadType::AssetWanted => output.push_str(", val assetId: Int"),
             EventPayloadType::Back => output.push_str(", val source: BackSource"),
+            // Physical pixels, pixels a second in the fling phases, with Compose's sign.
+            EventPayloadType::NestedScroll => output.push_str(
+                ", val phase: NestedScrollPhase, val source: NestedScrollSource, val pointerType: NestedScrollPointer, val availableX: kotlin.Float, val availableY: kotlin.Float, val consumedX: kotlin.Float, val consumedY: kotlin.Float",
+            ),
             // The length is -1, all bits set, while the player does not know it.
             EventPayloadType::MediaState => output.push_str(
                 ", val state: MediaState, val durationMs: Long, val positionMs: Long",
@@ -1865,6 +1869,7 @@ object Protocol {
             | EventPayloadType::Density
             | EventPayloadType::AssetWanted
             | EventPayloadType::Back
+            | EventPayloadType::NestedScroll
             | EventPayloadType::MediaState
             | EventPayloadType::Pointer
             | EventPayloadType::CodeSelection
@@ -1921,6 +1926,8 @@ object Protocol {
             EventPayloadType::AssetWanted => 20,
             // The source word.
             EventPayloadType::Back => 20,
+            // Three words and four floats.
+            EventPayloadType::NestedScroll => 44,
             // The state, a reserved word, then the length and the position.
             EventPayloadType::MediaState => 40,
             // A word and a string reference, the protocol error's shape.
@@ -2183,6 +2190,22 @@ object Protocol {
                     event.name
                 )
                 .unwrap();
+            }
+            EventPayloadType::NestedScroll => {
+                writeln!(output, "                is HostEvent.{} -> {{", event.name).unwrap();
+                output.push_str(
+                    "                    out.putInt(nestedScrollPhaseTag(event.phase))\n",
+                );
+                output.push_str(
+                    "                    out.putInt(nestedScrollSourceTag(event.source))\n",
+                );
+                output.push_str(
+                    "                    out.putInt(nestedScrollPointerTag(event.pointerType))\n",
+                );
+                for field in ["availableX", "availableY", "consumedX", "consumedY"] {
+                    writeln!(output, "                    out.putFloat(event.{field})").unwrap();
+                }
+                output.push_str("                }\n");
             }
             EventPayloadType::MediaState => {
                 writeln!(output, "                is HostEvent.{} -> {{", event.name).unwrap();
@@ -2485,7 +2508,11 @@ object Protocol {
         }
     }
 
-    /**
+"#,
+    );
+    write_nested_scroll_encoder(&mut output);
+    output.push_str(
+        r#"    /**
      * Handshake payload the Renderer sends to compose_rust_host_init.
      *
      * `loopMode` says who owns the frame loop: the Renderer on desktop, the platform on
@@ -2693,6 +2720,21 @@ object Protocol {
             "wheelDeltaModeTag",
             "WheelDeltaMode",
             crate::schema::WHEEL_DELTA_MODE_SCHEMA,
+        ),
+        (
+            "nestedScrollPhaseTag",
+            "NestedScrollPhase",
+            crate::schema::NESTED_SCROLL_PHASE_SCHEMA,
+        ),
+        (
+            "nestedScrollSourceTag",
+            "NestedScrollSource",
+            crate::schema::NESTED_SCROLL_SOURCE_SCHEMA,
+        ),
+        (
+            "nestedScrollPointerTag",
+            "NestedScrollPointer",
+            crate::schema::NESTED_SCROLL_POINTER_SCHEMA,
         ),
         (
             "mediaStateTag",
@@ -3197,6 +3239,63 @@ object Protocol {
 
 /// The token tables are authored in Rust and executed in the Renderer, so they are
 /// generated into the Renderer binary at build time instead of crossing the boundary.
+/// `Protocol.encodeNestedScroll`: the record `encodeEvent` writes for a `NestedScroll`, from
+/// its fields. A nested scroll step is sent several times on every frame of a scroll, so the
+/// Renderer sends it without building an event object for each one.
+fn write_nested_scroll_encoder(output: &mut String) {
+    let event = EVENT_SCHEMA
+        .iter()
+        .find(|event| event.payload == EventPayloadType::NestedScroll)
+        .expect("the event schema has a NestedScroll event");
+    writeln!(
+        output,
+        r#"    /**
+     * Encodes one `{name}` event from its fields into `out` (little-endian), returns bytes
+     * written: the record [encodeEvent] writes for it, with no event object built first.
+     */
+    fun encodeNestedScroll(
+        nodeId: Int,
+        handlerId: Long,
+        phase: NestedScrollPhase,
+        source: NestedScrollSource,
+        pointerType: NestedScrollPointer,
+        availableX: kotlin.Float,
+        availableY: kotlin.Float,
+        consumedX: kotlin.Float,
+        consumedY: kotlin.Float,
+        out: ByteBuffer,
+    ): Int {{
+        if (out.remaining() < {length}) {{
+            throw ProtocolException("event output buffer is too small", 0)
+        }}
+        val start = out.position()
+        val previousOrder = out.order()
+        out.order(ByteOrder.LITTLE_ENDIAN)
+        try {{
+            out.putShort({tag}.toShort())
+            out.putShort({length}.toShort())
+            out.putInt(nodeId)
+            out.putLong(handlerId)
+            out.putInt(nestedScrollPhaseTag(phase))
+            out.putInt(nestedScrollSourceTag(source))
+            out.putInt(nestedScrollPointerTag(pointerType))
+            out.putFloat(availableX)
+            out.putFloat(availableY)
+            out.putFloat(consumedX)
+            out.putFloat(consumedY)
+            return out.position() - start
+        }} finally {{
+            out.order(previousOrder)
+        }}
+    }}
+"#,
+        name = event.name,
+        tag = event.tag,
+        length = 44,
+    )
+    .unwrap();
+}
+
 fn write_design_tokens(output: &mut String) {
     output.push_str(
         r#"
@@ -4806,100 +4905,127 @@ pub fn generate_mutation_vector() -> Result<Vec<u8>, ProtocolError> {
                 tint: Paint::Literal(Color::argb(0x66ff_ffff)),
             },
         },
+        // An animated GIF, played once and held on its last frame.
+        Mutation::RegisterAsset {
+            asset_id: 6,
+            kind: crate::schema::AssetKind::Gif,
+            bytes: b"GIF89a",
+        },
+        Mutation::Create {
+            node_id: 28,
+            widget: WidgetKind::Image,
+        },
+        Mutation::SetProp {
+            node_id: 28,
+            property: PropertyKind::ImagePlayback,
+            value: PropertyValue::Integer(2),
+        },
+        // The root box hears the nested scrolls inside it: before and after the child
+        // scrolls, and when the gesture settles (1 | 2 | 16).
+        Mutation::SetProp {
+            node_id: 1,
+            property: PropertyKind::OnNestedScroll,
+            value: PropertyValue::Integer(116),
+        },
+        Mutation::SetProp {
+            node_id: 1,
+            property: PropertyKind::NestedScrollKinds,
+            value: PropertyValue::Integer(19),
+        },
         // A video player with every property it takes and both listeners, an audio player
         // playing an asset, and three commands. After every older record, so none of them
         // moves. The relative move is negative, so a reader that takes the position as
         // unsigned cannot pass.
         Mutation::Create {
-            node_id: 28,
+            node_id: 29,
             widget: WidgetKind::VideoPlayer,
         },
         Mutation::SetProp {
-            node_id: 28,
+            node_id: 29,
             property: PropertyKind::MediaUrl,
             value: PropertyValue::String("file:///clips/한글.mp4"),
         },
         Mutation::SetProp {
-            node_id: 28,
+            node_id: 29,
             property: PropertyKind::MediaPlaying,
             value: PropertyValue::Bool(true),
         },
         Mutation::SetProp {
-            node_id: 28,
+            node_id: 29,
             property: PropertyKind::MediaVolume,
             value: PropertyValue::Float(0.5),
         },
         Mutation::SetProp {
-            node_id: 28,
+            node_id: 29,
             property: PropertyKind::MediaRate,
             value: PropertyValue::Float(1.5),
         },
         Mutation::SetProp {
-            node_id: 28,
+            node_id: 29,
             property: PropertyKind::MediaPositionIntervalMs,
             value: PropertyValue::Integer(250),
         },
         Mutation::SetProp {
-            node_id: 28,
+            node_id: 29,
             property: PropertyKind::VideoPoster,
             value: PropertyValue::Integer(5),
         },
         Mutation::SetProp {
-            node_id: 28,
+            node_id: 29,
             property: PropertyKind::MediaBackground,
             value: PropertyValue::Bool(true),
         },
         Mutation::SetProp {
-            node_id: 28,
+            node_id: 29,
             property: PropertyKind::OnMediaStateChanged,
             value: PropertyValue::Integer(401),
         },
         Mutation::SetProp {
-            node_id: 28,
+            node_id: 29,
             property: PropertyKind::OnMediaError,
             value: PropertyValue::Integer(402),
         },
         Mutation::Create {
-            node_id: 29,
+            node_id: 30,
             widget: WidgetKind::AudioPlayer,
         },
         Mutation::SetProp {
-            node_id: 29,
+            node_id: 30,
             property: PropertyKind::MediaAsset,
             value: PropertyValue::Integer(7),
         },
         Mutation::SetProp {
-            node_id: 29,
+            node_id: 30,
             property: PropertyKind::MediaDescription,
             value: PropertyValue::String("에피소드 12"),
         },
         Mutation::SetProp {
-            node_id: 29,
+            node_id: 30,
             property: PropertyKind::MediaMuted,
             value: PropertyValue::Bool(true),
         },
         Mutation::SetProp {
-            node_id: 29,
+            node_id: 30,
             property: PropertyKind::MediaLooping,
             value: PropertyValue::Bool(true),
         },
         Mutation::SetProp {
-            node_id: 29,
+            node_id: 30,
             property: PropertyKind::MediaControls,
             value: PropertyValue::Bool(false),
         },
         Mutation::MediaAction {
-            node_id: 28,
+            node_id: 29,
             op: crate::schema::MediaOp::Seek,
             position_ms: 1500,
         },
         Mutation::MediaAction {
-            node_id: 28,
+            node_id: 29,
             op: crate::schema::MediaOp::SeekBy,
             position_ms: -2500,
         },
         Mutation::MediaAction {
-            node_id: 29,
+            node_id: 30,
             op: crate::schema::MediaOp::Play,
             position_ms: 0,
         },
@@ -5454,11 +5580,27 @@ pub fn generate_event_vector() -> Result<Vec<u8>, ProtocolError> {
                 source: crate::schema::BackSource::EdgeSwipe,
             },
         },
+        // A pull past the top of a scroll column: what is left after the column took 12.5
+        // pixels of a finger's drag, to the root box's nested scroll handler. Every field
+        // is a different value, so a field read from the wrong word cannot pass.
+        HostEvent {
+            node_id: 1,
+            handler_id: 116,
+            payload: EventPayload::NestedScroll {
+                phase: crate::schema::NestedScrollPhase::PostScroll,
+                source: crate::schema::NestedScrollSource::Drag,
+                pointer_type: crate::schema::NestedScrollPointer::Touch,
+                available_x: -1.25,
+                available_y: 37.5,
+                consumed_x: 0.5,
+                consumed_y: 12.5,
+            },
+        },
         // The video player of the mutation vector became ready, with its length, then
         // reported its position while playing, and the audio player failed. The length
         // fills both halves of its `u64`.
         HostEvent {
-            node_id: 28,
+            node_id: 29,
             handler_id: 401,
             payload: EventPayload::MediaStateChanged {
                 state: crate::schema::MediaState::Ready,
@@ -5467,7 +5609,7 @@ pub fn generate_event_vector() -> Result<Vec<u8>, ProtocolError> {
             },
         },
         HostEvent {
-            node_id: 28,
+            node_id: 29,
             handler_id: 401,
             payload: EventPayload::MediaPosition {
                 state: crate::schema::MediaState::Playing,
@@ -5476,7 +5618,7 @@ pub fn generate_event_vector() -> Result<Vec<u8>, ProtocolError> {
             },
         },
         HostEvent {
-            node_id: 28,
+            node_id: 29,
             handler_id: 402,
             payload: EventPayload::MediaError {
                 code: crate::schema::MediaErrorCode::Network,
@@ -5502,7 +5644,7 @@ pub fn generate_vector_description() -> String {
   "mutations": {{
     "file": "mutations.bin",
     "description": "One batch covering every record, property value, modifier layout, drawing command, asset, message, notification command, palette entry, text run, split pane property, the HTML and CSS drawing elements, the animations the Renderer plays and code editor record",
-    "recordCount": 165,
+    "recordCount": 170,
     "palette": [
       {{ "role": "Primary", "scheme": "Light", "argb": "ffe8590c" }},
       {{ "role": "Primary", "scheme": "Dark", "argb": "ffff8a4c" }},
@@ -5537,7 +5679,7 @@ pub fn generate_vector_description() -> String {
   }},
   "events": {{
     "file": "events.bin",
-    "description": "Fifty-six independently decodable event records concatenated in schema order",
+    "description": "Fifty-seven independently decodable event records concatenated in schema order",
     "records": [
       {{ "type": "Clicked", "offset": 0, "length": 16, "nodeId": 7, "handlerId": 11 }},
       {{ "type": "TextChanged", "offset": 16, "length": 30, "nodeId": 8, "handlerId": 12, "text": "한글" }},
@@ -5595,9 +5737,10 @@ pub fn generate_vector_description() -> String {
       {{ "type": "RichTextChanged", "offset": 1871, "length": 171, "nodeId": 26, "handlerId": 35, "text": "제목\n굵게 보통\n항목", "characters": [[7, 6, "bold"], [14, 6, "italic", "ffcc3300"], [21, 6, "underline strikethrough"]], "paragraphs": [[0, "Title", "None", 0, false], [21, "Subheading", "Numbered", 2, true]] }},
       {{ "type": "AssetWanted", "offset": 2042, "length": 20, "nodeId": 0, "handlerId": 0, "assetId": 42 }},
       {{ "type": "BackRequested", "offset": 2062, "length": 20, "nodeId": 1, "handlerId": 302, "source": "EdgeSwipe" }},
-      {{ "type": "MediaStateChanged", "offset": 2082, "length": 40, "nodeId": 28, "handlerId": 401, "state": "Ready", "durationMs": 4294969296, "positionMs": 0 }},
-      {{ "type": "MediaPosition", "offset": 2122, "length": 40, "nodeId": 28, "handlerId": 401, "state": "Playing", "durationMs": 4294969296, "positionMs": 1500 }},
-      {{ "type": "MediaError", "offset": 2162, "length": 40, "nodeId": 28, "handlerId": 402, "code": "Network", "message": "no such file" }}
+      {{ "type": "NestedScroll", "offset": 2082, "length": 44, "nodeId": 1, "handlerId": 116, "phase": "PostScroll", "source": "Drag", "pointerType": "Touch", "availableX": -1.25, "availableY": 37.5, "consumedX": 0.5, "consumedY": 12.5 }},
+      {{ "type": "MediaStateChanged", "offset": 2126, "length": 40, "nodeId": 29, "handlerId": 401, "state": "Ready", "durationMs": 4294969296, "positionMs": 0 }},
+      {{ "type": "MediaPosition", "offset": 2166, "length": 40, "nodeId": 29, "handlerId": 401, "state": "Playing", "durationMs": 4294969296, "positionMs": 1500 }},
+      {{ "type": "MediaError", "offset": 2206, "length": 40, "nodeId": 29, "handlerId": 402, "code": "Network", "message": "no such file" }}
     ]
   }}
 }}

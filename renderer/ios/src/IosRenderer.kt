@@ -149,6 +149,10 @@ private object IosRendererSession {
                 dev.darkpyonix.composerust.protocol.ReducedMotion.Off
             }
         }
+        // AVIF through ImageIO from iOS 16, and through the decoder the renderer carries
+        // before it.
+        dev.darkpyonix.composerust.ui.node.installAppleAvif()
+        dev.darkpyonix.composerust.ui.node.installNativeAvif()
         // Respect OS "Reduce Transparency" at startup and whenever the user toggles it live.
         syncReduceTransparency()
         reduceTransparencyObserver = NSNotificationCenter.defaultCenter.addObserverForName(

@@ -1,5 +1,5 @@
 // Asking the platform to draw the text context menu is behind a flag while it is being
-// finished upstream. It is read here and nowhere else, and pinned to Compose 1.11.1: a
+// finished upstream. It is read here and nowhere else, and pinned to Compose 1.13.0-rc01: a
 // version that settles the question removes the flag and fails this file rather than
 // quietly going back to a menu Compose drew.
 @file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
@@ -100,6 +100,10 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     declareWindowBackdrop()
     installMacosDeclaredElementRoles()
     installMacosReducedMotion()
+    // AVIF through ImageIO, and through the decoder the renderer carries where this macOS is
+    // older than ImageIO's AVIF support.
+    dev.darkpyonix.composerust.ui.node.installAppleAvif()
+    dev.darkpyonix.composerust.ui.node.installNativeAvif()
     installMacosZoomLevelStore()
     // The notification centre, before the Host exists: the Host's first batch may already
     // post one. A press on the body brings this application to the front and its window
@@ -240,7 +244,7 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     WindowStartReport.sceneCreated(opened.width, opened.height, opened.scale)
     window.onFrameDrawn = { width, height ->
         WindowStartReport.frameDrawn(width, height)
-        window.host?.describeForReaders(drew = true)
+        window.host?.describeForReaders()
     }
     startSingleWindowTurns(window)
     // The made-up input of a parity run, when `DXC_SYNTH` asks for it.
@@ -300,7 +304,7 @@ internal fun startSingleWindowTurns(window: MacosWindow): NSTimer {
     val previousOnFrameDrawn = window.onFrameDrawn
     window.onFrameDrawn = { width, height ->
         previousOnFrameDrawn?.invoke(width, height)
-        window.host?.describeForReaders(drew = true)
+        window.host?.describeForReaders()
     }
     var turning = false
     val timer = NSTimer.timerWithTimeInterval(interval = SINGLE_WINDOW_TURN_SECONDS, repeats = true) { _: NSTimer? ->

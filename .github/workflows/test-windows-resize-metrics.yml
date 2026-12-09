@@ -681,6 +681,10 @@ jobs:
           mkdir -p ~/.m2/repository/org/jetbrains
           cp -R "$RUNNER_TEMP/compose-fork-desktop/." ~/.m2/repository/org/
 
+      - name: Install what the AVIF decoder is built with
+        shell: bash
+        run: bash .github/scripts/install-avif-tools.sh
+
       - name: Build the GraalVM Windows renderer
         id: renderer-build
         shell: powershell
@@ -988,6 +992,10 @@ jobs:
 
       - name: Install the Rust toolchain
         run: rustup toolchain install stable --profile minimal && rustup default stable
+
+      - name: Install what the AVIF decoder is built with
+        shell: bash
+        run: bash .github/scripts/install-avif-tools.sh
 
       - name: Build the static renderer
         run: ./renderer/desktop/scripts/build-macos.sh

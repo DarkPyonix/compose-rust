@@ -22,12 +22,15 @@ use crate::fonts::FontRefs;
 use crate::runtime::composer::{EventCallback, OwnedAttr};
 use crate::schema::{
     Alignment, Arrangement, ButtonKind, ButtonVariant, ColorRole, CompactNavigation, ContentScale,
-    HorizontalAlignment, IconRole, OverflowWrap, Paint, PopoverAlign, PopoverPlacement,
-    SheetDetents, SheetPresentation, SlotRole, Snap, SpaceRole, TextAlign, TextOverflow, TypeRole,
-    VerticalAlignment, WidgetKind, WordBreak,
+    HorizontalAlignment, IconRole, ImagePlayback, OverflowWrap, Paint, PopoverAlign,
+    PopoverPlacement, SheetDetents, SheetPresentation, SlotRole, Snap, SpaceRole, TextAlign,
+    TextOverflow, TypeRole, VerticalAlignment, WidgetKind, WordBreak,
 };
 use crate::spans::TextSpans;
-use crate::{BackRequested, FileDrop, KeyEvent, MotionFinished, PointerEvent, PointerKinds};
+use crate::{
+    BackRequested, FileDrop, KeyEvent, MotionFinished, NestedScroll, NestedScrollKinds,
+    PointerEvent, PointerKinds,
+};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -170,6 +173,69 @@ macro_rules! pointer_subscription {
                     kinds,
                     handler: std::boxed::Box::new(handler),
                 });
+                self
+            }
+        }
+    };
+}
+
+/// A node's subscription to the nested scroll inside it: the phases it wants and the handler
+/// that answers them. A node without one gets no nested scroll modifier at all.
+pub(crate) struct NestedScrollSubscription {
+    kinds: NestedScrollKinds,
+    handler: Box<dyn FnMut(NestedScroll)>,
+}
+
+impl NestedScrollSubscription {
+    pub(crate) fn new(
+        kinds: NestedScrollKinds,
+        handler: impl FnMut(NestedScroll) + 'static,
+    ) -> Self {
+        Self {
+            kinds,
+            handler: std::boxed::Box::new(handler),
+        }
+    }
+}
+
+/// Writes a nested scroll subscription as the handler and the mask the wire needs. A
+/// subscription of no phases writes neither, so it is not a subscription.
+pub(crate) fn nested_scroll_input(
+    subscription: Option<NestedScrollSubscription>,
+    attrs: &mut Attrs,
+    listeners: &mut Vec<(&'static str, EventCallback)>,
+) {
+    let Some(subscription) = subscription else {
+        return;
+    };
+    if subscription.kinds == NestedScrollKinds::NONE {
+        return;
+    }
+    attrs.push((
+        "nested_scroll_kinds",
+        OwnedAttr::Int(i64::from(subscription.kinds.bits())),
+    ));
+    listeners.push((
+        "onnestedscroll",
+        EventCallback::NestedScroll(Rc::new(RefCell::new(subscription.handler))),
+    ));
+}
+
+/// Adds `on_nested_scroll` to a builder that has a `nested_scroll` field.
+macro_rules! nested_scroll_subscription {
+    ($name:ident) => {
+        impl $name {
+            /// Subscribes the node to the phases in `kinds` of every scroll inside it, its
+            /// own included when it scrolls. The handler runs on the same call as the step
+            /// and answers with `consume`: what it takes is gone before the step is applied.
+            ///
+            /// A node that never calls this gets no nested scroll modifier, and costs nothing.
+            pub(crate) fn on_nested_scroll(
+                mut self,
+                kinds: NestedScrollKinds,
+                handler: impl FnMut(NestedScroll) + 'static,
+            ) -> Self {
+                self.nested_scroll = Some(NestedScrollSubscription::new(kinds, handler));
                 self
             }
         }
@@ -443,6 +509,7 @@ macro_rules! linear {
             modifier: Modifier,
             linear: Linear,
             pointer: Option<PointerSubscription>,
+            nested_scroll: Option<NestedScrollSubscription>,
             on_click: Option<Box<dyn FnMut()>>,
             focus_and_keys: FocusAndKeyHandlers,
             tear_off: Option<TearOff>,
@@ -455,6 +522,7 @@ macro_rules! linear {
                 modifier: Modifier::new(),
                 linear: Linear::default(),
                 pointer: None,
+                nested_scroll: None,
                 on_click: None,
                 focus_and_keys: FocusAndKeyHandlers::default(),
                 tear_off: None,
@@ -516,6 +584,7 @@ macro_rules! linear {
                 let mut listeners = Vec::new();
                 let mut subscription = Attrs::new();
                 pointer_input(pointer, &mut subscription, &mut listeners);
+                nested_scroll_input(self.nested_scroll.take(), &mut subscription, &mut listeners);
                 click_input(self.on_click.take(), &mut listeners);
                 focus_and_key_input(std::mem::take(&mut self.focus_and_keys), &mut listeners);
                 tear_off_input(tear_off, &mut subscription, &mut listeners);
@@ -535,6 +604,7 @@ macro_rules! linear {
 
         container!($name);
         pointer_subscription!($name);
+        nested_scroll_subscription!($name);
         click_handler!($name);
         focus_and_key_handlers!($name);
         tear_off!($name);
@@ -651,6 +721,7 @@ pub(crate) struct ComposeBox {
     modifier: Modifier,
     alignment: Option<Alignment>,
     pointer: Option<PointerSubscription>,
+    nested_scroll: Option<NestedScrollSubscription>,
     on_click: Option<Box<dyn FnMut()>>,
     focus_and_keys: FocusAndKeyHandlers,
     tear_off: Option<TearOff>,
@@ -663,6 +734,7 @@ pub(crate) fn Box() -> ComposeBox {
         modifier: Modifier::new(),
         alignment: None,
         pointer: None,
+        nested_scroll: None,
         on_click: None,
         focus_and_keys: FocusAndKeyHandlers::default(),
         tear_off: None,
@@ -684,6 +756,7 @@ impl ComposeBox {
         let mut listeners = Vec::new();
         let mut subscription = Attrs::new();
         pointer_input(pointer, &mut subscription, &mut listeners);
+        nested_scroll_input(self.nested_scroll.take(), &mut subscription, &mut listeners);
         click_input(self.on_click.take(), &mut listeners);
         focus_and_key_input(std::mem::take(&mut self.focus_and_keys), &mut listeners);
         tear_off_input(tear_off, &mut subscription, &mut listeners);
@@ -703,6 +776,7 @@ impl ComposeBox {
 
 container!(ComposeBox);
 pointer_subscription!(ComposeBox);
+nested_scroll_subscription!(ComposeBox);
 click_handler!(ComposeBox);
 focus_and_key_handlers!(ComposeBox);
 tear_off!(ComposeBox);
@@ -714,6 +788,7 @@ macro_rules! plain_container {
         pub(crate) struct $name {
             modifier: Modifier,
             pointer: Option<PointerSubscription>,
+            nested_scroll: Option<NestedScrollSubscription>,
             on_click: Option<Box<dyn FnMut()>>,
             focus_and_keys: FocusAndKeyHandlers,
             done: bool,
@@ -724,6 +799,7 @@ macro_rules! plain_container {
             $name {
                 modifier: Modifier::new(),
                 pointer: None,
+                nested_scroll: None,
                 on_click: None,
                 focus_and_keys: FocusAndKeyHandlers::default(),
                 done: false,
@@ -737,6 +813,7 @@ macro_rules! plain_container {
                 let mut listeners = Vec::new();
                 let mut subscription = Attrs::new();
                 pointer_input(pointer, &mut subscription, &mut listeners);
+                nested_scroll_input(self.nested_scroll.take(), &mut subscription, &mut listeners);
                 click_input(self.on_click.take(), &mut listeners);
                 focus_and_key_input(std::mem::take(&mut self.focus_and_keys), &mut listeners);
                 emit(
@@ -754,6 +831,7 @@ macro_rules! plain_container {
 
         container!($name);
         pointer_subscription!($name);
+        nested_scroll_subscription!($name);
         click_handler!($name);
         focus_and_key_handlers!($name);
     };
@@ -927,6 +1005,7 @@ macro_rules! scroll_container {
             scroll_state: Option<ScrollState>,
             snap: Snap,
             pointer: Option<PointerSubscription>,
+            nested_scroll: Option<NestedScrollSubscription>,
             on_click: Option<Box<dyn FnMut()>>,
             focus_and_keys: FocusAndKeyHandlers,
             done: bool,
@@ -939,6 +1018,7 @@ macro_rules! scroll_container {
                 scroll_state: None,
                 snap: Snap::None,
                 pointer: None,
+                nested_scroll: None,
                 on_click: None,
                 focus_and_keys: FocusAndKeyHandlers::default(),
                 done: false,
@@ -974,6 +1054,7 @@ macro_rules! scroll_container {
                 let mut subscription = Attrs::new();
                 scroll_state_input(scroll_state, $vertical, &mut subscription, &mut listeners);
                 pointer_input(pointer, &mut subscription, &mut listeners);
+                nested_scroll_input(self.nested_scroll.take(), &mut subscription, &mut listeners);
                 click_input(self.on_click.take(), &mut listeners);
                 focus_and_key_input(std::mem::take(&mut self.focus_and_keys), &mut listeners);
                 emit(
@@ -996,6 +1077,7 @@ macro_rules! scroll_container {
 
         container!($name);
         pointer_subscription!($name);
+        nested_scroll_subscription!($name);
         click_handler!($name);
         focus_and_key_handlers!($name);
     };
@@ -2554,6 +2636,7 @@ pub(crate) struct AssetScope {
     tinted: bool,
     color: Option<Paint>,
     content_scale: Option<ContentScale>,
+    playback: ImagePlayback,
     on_motion_finished: Option<Box<dyn FnMut(MotionFinished)>>,
     done: bool,
 }
@@ -2567,6 +2650,7 @@ pub(crate) fn Image(asset_id: u32) -> AssetScope {
         tinted: false,
         color: None,
         content_scale: None,
+        playback: ImagePlayback::Auto,
         on_motion_finished: None,
         done: false,
     }
@@ -2581,6 +2665,7 @@ pub(crate) fn Icon(asset_id: u32) -> AssetScope {
         tinted: false,
         color: None,
         content_scale: None,
+        playback: ImagePlayback::Auto,
         on_motion_finished: None,
         done: false,
     }
@@ -2611,6 +2696,7 @@ impl Icon {
             tinted: true,
             color: None,
             content_scale: None,
+            playback: ImagePlayback::Auto,
             on_motion_finished: None,
             done: false,
         }
@@ -2621,6 +2707,17 @@ impl AssetScope {
     /// The tint. An icon only; an image ignores it, as the rsx widget has no such property.
     pub(crate) fn color(mut self, paint: Paint) -> Self {
         self.color = Some(paint);
+        self
+    }
+
+    /// Whether an animated GIF or WebP plays. An image only.
+    ///
+    /// Not calling it is `ImagePlayback::Auto`, which plays the picture as the file says.
+    /// `Paused` holds the first frame and `Once` holds the last one after a single run,
+    /// which `on_motion_finished` hears. Where the system asks for reduced motion every
+    /// picture holds its first frame. A still picture ignores it.
+    pub(crate) fn playback(mut self, playback: ImagePlayback) -> Self {
+        self.playback = playback;
         self
     }
 
@@ -2639,6 +2736,7 @@ impl AssetScope {
         let (widget, asset_id, tinted, color) =
             (self.widget, self.asset_id, self.tinted, self.color);
         let content_scale = self.content_scale;
+        let playback = self.playback;
         let key = if widget == WidgetKind::Icon {
             widget_key("compose_rust::ui::Icon")
         } else {
@@ -2659,6 +2757,13 @@ impl AssetScope {
                 // Renderer exactly as it did before there was one.
                 if let (WidgetKind::Image, Some(scale)) = (widget, content_scale) {
                     attrs.push(("content_scale", OwnedAttr::Int(i64::from(u16::from(scale)))));
+                }
+                // `Auto` is what a picture does without being told, so it is not sent.
+                if widget == WidgetKind::Image && playback != ImagePlayback::Auto {
+                    attrs.push((
+                        "image_playback",
+                        OwnedAttr::Int(i64::from(u16::from(playback))),
+                    ));
                 }
             },
             with_motion(Vec::new(), motion),
@@ -3822,7 +3927,10 @@ impl MediaPlayerScope {
     }
 
     /// Hears the player fail.
-    pub(crate) fn on_error(mut self, handler: impl FnMut(crate::ui::MediaFailure) + 'static) -> Self {
+    pub(crate) fn on_error(
+        mut self,
+        handler: impl FnMut(crate::ui::MediaFailure) + 'static,
+    ) -> Self {
         self.on_error = Some(std::boxed::Box::new(handler));
         self
     }
@@ -3849,14 +3957,16 @@ impl MediaPlayerScope {
             let mut handler = state_handler;
             listeners.push((
                 "onmediastatechanged",
-                EventCallback::Media(Rc::new(RefCell::new(move |event: crate::ui::MediaEvent| {
-                    if let Some(reader) = &reader {
-                        reader.read(&event);
-                    }
-                    if let Some(handler) = handler.as_mut() {
-                        handler(event);
-                    }
-                }))),
+                EventCallback::Media(Rc::new(RefCell::new(
+                    move |event: crate::ui::MediaEvent| {
+                        if let Some(reader) = &reader {
+                            reader.read(&event);
+                        }
+                        if let Some(handler) = handler.as_mut() {
+                            handler(event);
+                        }
+                    },
+                ))),
             ));
         }
         let error_handler = self.on_error.take();
@@ -3901,12 +4011,20 @@ impl MediaPlayerScope {
                 attrs.push(("media_playing", OwnedAttr::Bool(playing)));
                 attrs.push(("media_muted", OwnedAttr::Bool(muted)));
                 if let Some(volume) = volume {
-                    let volume = if volume.is_finite() { volume.clamp(0.0, 1.0) } else { 1.0 };
+                    let volume = if volume.is_finite() {
+                        volume.clamp(0.0, 1.0)
+                    } else {
+                        1.0
+                    };
                     attrs.push(("media_volume", OwnedAttr::Float(f64::from(volume))));
                 }
                 attrs.push(("media_looping", OwnedAttr::Bool(looping)));
                 if let Some(rate) = rate {
-                    let rate = if rate.is_finite() { rate.clamp(0.5, 2.0) } else { 1.0 };
+                    let rate = if rate.is_finite() {
+                        rate.clamp(0.5, 2.0)
+                    } else {
+                        1.0
+                    };
                     attrs.push(("media_rate", OwnedAttr::Float(f64::from(rate))));
                 }
                 attrs.push(("media_controls", OwnedAttr::Bool(controls)));

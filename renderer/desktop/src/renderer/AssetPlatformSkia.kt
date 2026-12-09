@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.Shader
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asComposeShader
 import androidx.compose.ui.graphics.skiaShader
+import androidx.compose.ui.graphics.skiaPaint
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.draw.CacheDrawScope
 import androidx.compose.ui.graphics.Brush
@@ -28,6 +29,9 @@ import androidx.compose.ui.text.font.FontWeight
 import kotlin.math.abs
 import androidx.compose.ui.text.platform.Font
 import androidx.compose.ui.text.platform.SystemFont
+import org.jetbrains.skia.Bitmap
+import org.jetbrains.skia.Canvas
+import org.jetbrains.skia.Codec
 import org.jetbrains.skia.Data
 import org.jetbrains.skia.FontMgr
 import org.jetbrains.skia.FontSlant
@@ -50,6 +54,58 @@ typealias VectorDocument = SVGDOM
 
 internal fun decodeRasterAsset(bytes: ByteArray): ImageBitmap? =
     Image.makeFromEncoded(bytes).toComposeImageBitmap()
+
+/**
+ * A GIF or a WebP with more than one frame, as a picture the renderer plays; null for one
+ * with a single frame, which is read as a still.
+ *
+ * Skia's codec reads both: the GIF through wuffs and the WebP through libwebp, which skiko
+ * already carries, so playing them adds no decoder to the renderer.
+ */
+internal fun decodeAnimatedAsset(bytes: ByteArray, warn: (String) -> Unit): AnimatedPicture? {
+    val codec = Codec.makeFromData(Data.makeFromBytes(bytes))
+    if (codec.frameCount < 2) return null
+    val frames = CodecFrames(codec)
+    return FramePicture(frames.frame(0), frames)
+}
+
+/**
+ * The frames of an animated picture, from Skia's codec.
+ *
+ * A GIF frame is often drawn over the one before it. The codec says which earlier frame a
+ * frame is built on, and when that is the frame decoded last, its pixels are the start and
+ * only the new frame is decoded. Otherwise the codec builds the frame from the start, which
+ * it does on its own. Two bitmaps are alive at a time: the one on screen and the next.
+ */
+private class CodecFrames(private val codec: Codec) : FrameSource {
+    private val infos = codec.framesInfo
+    override val frameCount: Int = codec.frameCount
+    override val repetitionCount: Int = codec.repetitionCount
+    private var last: Bitmap? = null
+    private var lastIndex = -1
+
+    override fun durationMillis(index: Int): Int = infos[index].duration
+
+    override fun frame(index: Int): ImageBitmap {
+        val bitmap = Bitmap()
+        bitmap.allocPixels(codec.imageInfo)
+        val required = infos[index].requiredFrame
+        val prior = last
+        if (required >= 0 && required == lastIndex && prior != null) {
+            // The frame it is built on, copied in: drawn over a clear bitmap, which leaves it
+            // exactly as it was.
+            bitmap.erase(0)
+            Canvas(bitmap).drawImage(Image.makeFromBitmap(prior), 0f, 0f)
+            codec.readPixels(bitmap, index, required)
+        } else {
+            codec.readPixels(bitmap, index)
+        }
+        bitmap.setImmutable()
+        last = bitmap
+        lastIndex = index
+        return Image.makeFromBitmap(bitmap).toComposeImageBitmap()
+    }
+}
 
 internal fun decodeVectorAsset(bytes: ByteArray): VectorDocument? =
     SVGDOM(Data.makeFromBytes(rewriteSkiaEllipseGradients(bytes)))
@@ -119,7 +175,7 @@ internal fun rewriteSkiaEllipseGradients(bytes: ByteArray): ByteArray {
 internal fun decodeFontAsset(bytes: ByteArray): Asset.Font? {
     val typeface = FontMgr.default.makeFromData(Data.makeFromBytes(bytes)) ?: return null
     val declared = typeface.fontStyle
-    val weight = declared.weight.coerceIn(1, 1000)
+    val weight = declared.weight.value.coerceIn(1, 1000)
     val italic = declared.slant != FontSlant.UPRIGHT
     val wghtBounds = typeface.variationAxes
         ?.firstOrNull { it.tag == "wght" && it.maxValue > it.minValue }
@@ -392,7 +448,7 @@ private fun buildSystemFontFamily(name: String): FontFamily? {
         val face = set.getTypeface(index) ?: continue
         if (!face.familyName.equals(name, ignoreCase = true)) continue
         val declared = face.fontStyle
-        faces += declared.weight.coerceIn(1, 1000) to (declared.slant != FontSlant.UPRIGHT)
+        faces += declared.weight.value.coerceIn(1, 1000) to (declared.slant != FontSlant.UPRIGHT)
     }
     if (faces.isEmpty()) return null
     return FontFamily(
@@ -438,7 +494,7 @@ private val trackings = HashMap<TrackingKey, KnownTracking>()
 
 private fun readTracking(identity: String, weight: Int, italic: Boolean): FontTracking? {
     val style = org.jetbrains.skia.FontStyle(
-        weight.coerceIn(1, 1000),
+        org.jetbrains.skia.FontWeight(weight.coerceIn(1, 1000)),
         FontWidth.NORMAL,
         if (italic) FontSlant.ITALIC else FontSlant.UPRIGHT,
     )
@@ -555,5 +611,5 @@ internal fun CacheDrawScope.blurredShadow(
  */
 internal fun blurredShadowPaint(brush: Brush, size: Size, sigma: Float): Paint = Paint().also {
     brush.applyTo(size, it, 1f)
-    it.asFrameworkPaint().maskFilter = MaskFilter.makeBlur(FilterBlurMode.NORMAL, sigma, true)
+    it.skiaPaint.maskFilter = MaskFilter.makeBlur(FilterBlurMode.NORMAL, sigma, true)
 }

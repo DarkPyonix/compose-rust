@@ -10,6 +10,9 @@ import org.graalvm.nativeimage.c.type.CTypeConversion
 import org.graalvm.word.Pointer
 import dev.darkpyonix.composerust.protocol.HostEvent
 import dev.darkpyonix.composerust.protocol.Mutation
+import dev.darkpyonix.composerust.protocol.NestedScrollPhase
+import dev.darkpyonix.composerust.protocol.NestedScrollPointer
+import dev.darkpyonix.composerust.protocol.NestedScrollSource
 import dev.darkpyonix.composerust.protocol.Protocol
 import dev.darkpyonix.composerust.runtime.HostConnection
 
@@ -77,7 +80,30 @@ class NativeHostConnection : HostConnection {
 
     override fun dispatchEvent(event: HostEvent, onMutation: (Mutation) -> Unit): Long {
         dev.darkpyonix.composerust.ui.platform.LatencyTrace.mark("dispatch_event in")
-        val length = events.encode(event)
+        return sendEncoded(events.encode(event), event, onMutation)
+    }
+
+    override fun dispatchNestedScroll(
+        nodeId: Int,
+        handlerId: Long,
+        phase: NestedScrollPhase,
+        source: NestedScrollSource,
+        pointerType: NestedScrollPointer,
+        availableX: Float,
+        availableY: Float,
+        consumedX: Float,
+        consumedY: Float,
+        onMutation: (Mutation) -> Unit,
+    ): Long {
+        dev.darkpyonix.composerust.ui.platform.LatencyTrace.mark("dispatch_event in")
+        val length = events.encodeNestedScroll(
+            nodeId, handlerId, phase, source, pointerType, availableX, availableY, consumedX, consumedY,
+        )
+        return sendEncoded(length, null, onMutation)
+    }
+
+    /** Sends the event already encoded in [events], `length` bytes of it. [event] names it in an error. */
+    private fun sendEncoded(length: Int, event: HostEvent?, onMutation: (Mutation) -> Unit): Long {
         var result = 0L
         val pinned = PinnedObject.create(events.backing)
         try {

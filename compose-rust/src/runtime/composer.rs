@@ -191,6 +191,8 @@ pub(crate) enum EventCallback {
     RichText(Rc<RefCell<dyn FnMut(crate::rich_text::RichDocument)>>),
     /// A request to go back, which the handler consumes or leaves.
     Back(Rc<RefCell<dyn FnMut(crate::BackRequested)>>),
+    /// One step of a nested scroll, which the handler takes some of or leaves.
+    NestedScroll(Rc<RefCell<dyn FnMut(crate::NestedScroll)>>),
     /// A media player's state change or position report.
     Media(Rc<RefCell<dyn FnMut(crate::ui::MediaEvent)>>),
     /// A media player's failure.
@@ -1290,9 +1292,7 @@ impl Composer {
             } else if node != 0 && self.writer.is_placed(node) {
                 target.queued.set(false);
                 target.drain(|op, position_ms| {
-                    self.writer
-                        .batch_mut()
-                        .media_action(node, op, position_ms);
+                    self.writer.batch_mut().media_action(node, op, position_ms);
                 });
                 requests.swap_remove(index);
             } else {

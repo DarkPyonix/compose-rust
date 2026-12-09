@@ -1,0 +1,49 @@
+# Where the renderer finds the AVIF decoders written in C: the libavif and dav1d it carries,
+# and on Windows the system's WIC.
+#
+# The decoders are not called by name. Each one is an object a renderer build links in
+# (`c/dxc_avif.c`, `windows/native/dxc_wic_avif.c`), and each puts its function into one of
+# the slots below when the program starts. The slots are defined here, so the renderer
+# module links on its own: its test executable has no decoder in it, the slots stay empty,
+# and an AVIF is then read by whatever else the platform has. A name the module referred to
+# instead would be an undefined symbol in that executable.
+#
+# One copy, linked into the cinterop folder of each Kotlin/Native renderer module.
+package = renderer_avif
+
+---
+#include <stddef.h>
+#include <stdint.h>
+
+/* Decodes `size` bytes of an AVIF file into 8-bit RGBA, not premultiplied, `width * 4` bytes
+   to a row. Returns 0 and the pixels in `*rgba`, to be given back to the matching free
+   function, or a nonzero value and nothing. */
+typedef int (*dxc_image_decode_fn)(const uint8_t *data, size_t size, uint32_t *width,
+                                   uint32_t *height, uint8_t **rgba);
+typedef void (*dxc_image_free_fn)(uint8_t *rgba);
+
+dxc_image_decode_fn dxc_avif_bundled_decode = 0;
+dxc_image_free_fn dxc_avif_bundled_free = 0;
+dxc_image_decode_fn dxc_avif_system_decode = 0;
+dxc_image_free_fn dxc_avif_system_free = 0;
+
+static inline int dxc_avif_has_bundled(void) { return dxc_avif_bundled_decode != 0; }
+static inline int dxc_avif_has_system(void) { return dxc_avif_system_decode != 0; }
+
+static inline int dxc_avif_decode_bundled(const uint8_t *data, size_t size, uint32_t *width,
+                                          uint32_t *height, uint8_t **rgba) {
+    return dxc_avif_bundled_decode ? dxc_avif_bundled_decode(data, size, width, height, rgba) : -1;
+}
+
+static inline void dxc_avif_free_bundled(uint8_t *rgba) {
+    if (dxc_avif_bundled_free) dxc_avif_bundled_free(rgba);
+}
+
+static inline int dxc_avif_decode_system(const uint8_t *data, size_t size, uint32_t *width,
+                                         uint32_t *height, uint8_t **rgba) {
+    return dxc_avif_system_decode ? dxc_avif_system_decode(data, size, width, height, rgba) : -1;
+}
+
+static inline void dxc_avif_free_system(uint8_t *rgba) {
+    if (dxc_avif_system_free) dxc_avif_system_free(rgba);
+}

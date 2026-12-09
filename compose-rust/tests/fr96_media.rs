@@ -23,10 +23,11 @@ use support::Tree;
 const MUTATIONS: &[u8] = include_bytes!("vectors/mutations.bin");
 const EVENTS: &[u8] = include_bytes!("vectors/events.bin");
 
-/// Where the media events sit in the event vector, after the back request.
-const STATE_AT: usize = 2082;
-const POSITION_AT: usize = 2122;
-const ERROR_AT: usize = 2162;
+/// Where the media events sit in the event vector, after the back request and the nested
+/// scroll's 44 bytes.
+const STATE_AT: usize = 2126;
+const POSITION_AT: usize = 2166;
+const ERROR_AT: usize = 2206;
 const STATE_LEN: usize = 40;
 /// The error's record and its twelve byte message.
 const ERROR_LEN: usize = 40;
@@ -136,7 +137,11 @@ fn fr96_media_records_round_trip() {
         ),
         (PropertyKind::VideoPoster, 267, "video_poster"),
         (PropertyKind::MediaDescription, 268, "media_description"),
-        (PropertyKind::OnMediaStateChanged, 269, "on_media_state_changed"),
+        (
+            PropertyKind::OnMediaStateChanged,
+            269,
+            "on_media_state_changed",
+        ),
         (PropertyKind::MediaBackground, 270, "media_background"),
         (PropertyKind::OnMediaError, 271, "on_media_error"),
     ];
@@ -157,7 +162,13 @@ fn fr96_media_records_round_trip() {
         assert_eq!(schema.payload, payload);
     }
     assert_eq!(
-        [MediaOp::Play, MediaOp::Pause, MediaOp::Seek, MediaOp::SeekBy].map(u16::from),
+        [
+            MediaOp::Play,
+            MediaOp::Pause,
+            MediaOp::Seek,
+            MediaOp::SeekBy
+        ]
+        .map(u16::from),
         [1, 2, 3, 4]
     );
     assert_eq!(
@@ -189,40 +200,40 @@ fn fr96_media_records_round_trip() {
     let mutations = decode_batch(MUTATIONS).expect("the mutation vector decodes");
     for expected in [
         Mutation::Create {
-            node_id: 28,
+            node_id: 29,
             widget: WidgetKind::VideoPlayer,
         },
         Mutation::SetProp {
-            node_id: 28,
+            node_id: 29,
             property: PropertyKind::MediaUrl,
             value: PropertyValue::String("file:///clips/한글.mp4"),
         },
         Mutation::SetProp {
-            node_id: 28,
+            node_id: 29,
             property: PropertyKind::OnMediaStateChanged,
             value: PropertyValue::Integer(401),
         },
         Mutation::Create {
-            node_id: 29,
+            node_id: 30,
             widget: WidgetKind::AudioPlayer,
         },
         Mutation::SetProp {
-            node_id: 29,
+            node_id: 30,
             property: PropertyKind::MediaDescription,
             value: PropertyValue::String("에피소드 12"),
         },
         Mutation::MediaAction {
-            node_id: 28,
+            node_id: 29,
             op: MediaOp::Seek,
             position_ms: 1500,
         },
         Mutation::MediaAction {
-            node_id: 28,
+            node_id: 29,
             op: MediaOp::SeekBy,
             position_ms: -2500,
         },
         Mutation::MediaAction {
-            node_id: 29,
+            node_id: 30,
             op: MediaOp::Play,
             position_ms: 0,
         },
@@ -249,7 +260,7 @@ fn fr96_media_records_round_trip() {
             STATE_AT,
             STATE_LEN,
             HostEvent::new(
-                28,
+                29,
                 401,
                 EventPayload::MediaStateChanged {
                     state: MediaState::Ready,
@@ -262,7 +273,7 @@ fn fr96_media_records_round_trip() {
             POSITION_AT,
             STATE_LEN,
             HostEvent::new(
-                28,
+                29,
                 401,
                 EventPayload::MediaPosition {
                     state: MediaState::Playing,
@@ -275,7 +286,7 @@ fn fr96_media_records_round_trip() {
             ERROR_AT,
             ERROR_LEN,
             HostEvent::new(
-                28,
+                29,
                 402,
                 EventPayload::MediaError {
                     code: MediaErrorCode::Network,
@@ -363,7 +374,10 @@ fn fr96_bad_media_records_are_protocol_errors() {
     let mut short = state.clone();
     short[2..4].copy_from_slice(&36_u16.to_le_bytes());
     short.truncate(36);
-    assert_eq!(decode_event(&short), Err(ProtocolError::InvalidRecordLength));
+    assert_eq!(
+        decode_event(&short),
+        Err(ProtocolError::InvalidRecordLength)
+    );
 
     let mut error = Vec::new();
     encode_event(
@@ -409,7 +423,11 @@ fn fr96_video_and_audio_players_write_their_properties() {
                     Text!("No video here");
                 }
             );
-            AudioPlayer!(MediaSource::asset(7), description = "Episode 12", controls = false);
+            AudioPlayer!(
+                MediaSource::asset(7),
+                description = "Episode 12",
+                controls = false
+            );
         });
     });
     let video = created(&batch, WidgetKind::VideoPlayer)[0];
@@ -424,16 +442,33 @@ fn fr96_video_and_audio_players_write_their_properties() {
         (PropertyKind::MediaVolume, "Float(0.25)".to_owned()),
         // A rate past the end is taken to it.
         (PropertyKind::MediaRate, "Float(2.0)".to_owned()),
-        (PropertyKind::MediaPositionIntervalMs, "Integer(250)".to_owned()),
+        (
+            PropertyKind::MediaPositionIntervalMs,
+            "Integer(250)".to_owned(),
+        ),
         (PropertyKind::VideoPoster, "Integer(9)".to_owned()),
         (PropertyKind::ContentScale, "Integer(2)".to_owned()),
-        (PropertyKind::MediaDescription, "String(\"Clip\")".to_owned()),
+        (
+            PropertyKind::MediaDescription,
+            "String(\"Clip\")".to_owned(),
+        ),
         (PropertyKind::MediaBackground, "Bool(true)".to_owned()),
     ] {
-        assert!(video_props.contains(&expected), "{expected:?} in {video_props:?}");
+        assert!(
+            video_props.contains(&expected),
+            "{expected:?} in {video_props:?}"
+        );
     }
-    assert_eq!(tree.handled("VideoPlayer", PropertyKind::OnMediaStateChanged).len(), 1);
-    assert_eq!(tree.handled("VideoPlayer", PropertyKind::OnMediaError).len(), 1);
+    assert_eq!(
+        tree.handled("VideoPlayer", PropertyKind::OnMediaStateChanged)
+            .len(),
+        1
+    );
+    assert_eq!(
+        tree.handled("VideoPlayer", PropertyKind::OnMediaError)
+            .len(),
+        1
+    );
     // The fallback is the player's child.
     assert!(tree.texts().contains(&"No video here".to_owned()));
 
@@ -454,7 +489,10 @@ fn fr96_video_and_audio_players_write_their_properties() {
         );
     }
     // A player with no handler and no controller listens for nothing.
-    assert!(tree.handled("AudioPlayer", PropertyKind::OnMediaStateChanged).is_empty());
+    assert!(
+        tree.handled("AudioPlayer", PropertyKind::OnMediaStateChanged)
+            .is_empty()
+    );
 }
 
 /// A controller's commands go out with the next batch as `MediaAction` records for its
@@ -485,7 +523,11 @@ fn fr96_controller_sends_media_actions_for_its_player() {
     assert!(actions(&first).is_empty(), "nothing was asked yet");
     let video = created(&first, WidgetKind::VideoPlayer)[0];
     // The controller listens even with no handler of the application's.
-    assert_eq!(tree.handled("VideoPlayer", PropertyKind::OnMediaStateChanged).len(), 1);
+    assert_eq!(
+        tree.handled("VideoPlayer", PropertyKind::OnMediaStateChanged)
+            .len(),
+        1
+    );
 
     let batch = click(&mut host, &mut tree, "Play");
     assert_eq!(actions(&batch), vec![(video, MediaOp::Play, 0)]);

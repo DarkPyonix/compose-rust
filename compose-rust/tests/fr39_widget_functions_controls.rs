@@ -184,6 +184,7 @@ mod macros {
             modifier = Modifier.padding(1.0),
             color = PRIMARY,
             content_scale = ContentScale::FillBounds,
+            playback = ImagePlayback::Once,
             on_motion_finished = Some(|_: MotionFinished| {}),
         );
         Icon!(
@@ -191,6 +192,7 @@ mod macros {
             modifier = Modifier.padding(2.0),
             color = OUTLINE,
             content_scale = ContentScale::FillBounds,
+            playback = ImagePlayback::Once,
             on_motion_finished = Some(|_: MotionFinished| {}),
         );
         IconAsset!(
@@ -198,6 +200,7 @@ mod macros {
             modifier = Modifier.padding(3.0),
             color = ERROR,
             content_scale = ContentScale::FillBounds,
+            playback = ImagePlayback::Once,
             on_motion_finished = Some(|_: MotionFinished| {}),
         );
     }
@@ -496,6 +499,7 @@ mod functions {
             Modifier.padding(1.0),
             PRIMARY,
             ContentScale::FillBounds,
+            ImagePlayback::Once,
             Some(|_: MotionFinished| {}),
         );
         Icon(
@@ -503,6 +507,7 @@ mod functions {
             Modifier.padding(2.0),
             OUTLINE,
             ContentScale::FillBounds,
+            ImagePlayback::Once,
             Some(|_: MotionFinished| {}),
         );
         IconAsset(
@@ -510,6 +515,7 @@ mod functions {
             Modifier.padding(3.0),
             ERROR,
             ContentScale::FillBounds,
+            ImagePlayback::Once,
             Some(|_: MotionFinished| {}),
         );
     }

@@ -42,9 +42,7 @@ pub fn VideoPlayer<'a>(
     #[default(true)] controls: bool,
     #[default(None::<::std::time::Duration>)] position_interval: impl Into<Option<Duration>>,
     #[default(None::<u32>)] poster: impl Into<Option<u32>>,
-    #[default(None::<::compose_rust::ui::ContentScale>)] content_scale: impl Into<
-        Option<ContentScale>,
-    >,
+    #[default(None::<::compose_rust::ui::ContentScale>)] content_scale: impl Into<Option<ContentScale>>,
     #[default(None::<&str>)] description: impl Into<Option<&'a str>>,
     #[default(false)] background: bool,
     #[default(None::<&::compose_rust::ui::MediaController>)] controller: impl Into<

@@ -36,6 +36,9 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     // This renderer's windows have a place for the Host's platform views, so a batch
     // that attaches one is not refused.
     dev.darkpyonix.composerust.foundation.NativeViewPlatform.available = true
+    // AVIF through WIC where the AV1 extension is installed, and through the decoder the
+    // renderer carries where it is not.
+    dev.darkpyonix.composerust.ui.node.installNativeAvif()
     Win32EditMenu.install()
     Notifications.platform = Win32Notifications()
     // Windows' "Show animations in Windows" is the reduced-motion setting the Host is told and
