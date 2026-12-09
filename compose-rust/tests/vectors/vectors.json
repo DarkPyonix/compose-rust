@@ -1,6 +1,6 @@
 {
   "format": "compose-rust protocol vectors v1",
-  "schemaHashUnsigned": "15400771676525423610",
+  "schemaHashUnsigned": "13657284581606231868",
   "byteOrder": "little-endian",
   "mutations": {
     "file": "mutations.bin",
@@ -12,7 +12,7 @@
       { "role": "SyntaxKeyword", "scheme": "Light", "argb": "80112233" }
     ],
     "spanRecordLength": 36,
-    "strings": ["안녕", "compose", " token", "필터", "New", "삭제했습니다", "Undo", "session/7", "세션이 끝났습니다", "테스트 214개 통과", "세션", "열기", "", "session/7", "fn main() {\n    let 한 = \"😀\";\n}\n", "mut ", "문서", "보조 창", "ws/1:2", "tab/3", "파일 고르기", "/home/한글", "보고서.txt", "이미지\u0000png,jpg\u0000문서\u0000pdf,txt", "초대 링크", "dev.darkpyonix.composerust.samples.todo", "tasks.tsv", "", "새 문서.txt", "제목\n굵게 보통\n항목"],
+    "strings": ["안녕", "compose", " token", "필터", "New", "삭제했습니다", "Undo", "session/7", "세션이 끝났습니다", "테스트 214개 통과", "세션", "열기", "", "session/7", "fn main() {\n    let 한 = \"😀\";\n}\n", "mut ", "문서", "보조 창", "ws/1:2", "tab/3", "파일 고르기", "/home/한글", "보고서.txt", "이미지\u0000png,jpg\u0000문서\u0000pdf,txt", "초대 링크", "dev.darkpyonix.composerust.samples.todo", "tasks.tsv", "", "새 문서.txt", "제목\n굵게 보통\n항목", "file:///clips/한글.mp4", "에피소드 12"],
     "assets": [{ "assetId": 5, "kind": "Png", "bytes": "89504e47" }]
   },
   "transform3d": {
@@ -98,7 +98,10 @@
       { "type": "RichTextChanged", "offset": 1871, "length": 171, "nodeId": 26, "handlerId": 35, "text": "제목\n굵게 보통\n항목", "characters": [[7, 6, "bold"], [14, 6, "italic", "ffcc3300"], [21, 6, "underline strikethrough"]], "paragraphs": [[0, "Title", "None", 0, false], [21, "Subheading", "Numbered", 2, true]] },
       { "type": "AssetWanted", "offset": 2042, "length": 20, "nodeId": 0, "handlerId": 0, "assetId": 42 },
       { "type": "BackRequested", "offset": 2062, "length": 20, "nodeId": 1, "handlerId": 302, "source": "EdgeSwipe" },
-      { "type": "NestedScroll", "offset": 2082, "length": 44, "nodeId": 1, "handlerId": 116, "phase": "PostScroll", "source": "Drag", "pointerType": "Touch", "availableX": -1.25, "availableY": 37.5, "consumedX": 0.5, "consumedY": 12.5 }
+      { "type": "NestedScroll", "offset": 2082, "length": 44, "nodeId": 1, "handlerId": 116, "phase": "PostScroll", "source": "Drag", "pointerType": "Touch", "availableX": -1.25, "availableY": 37.5, "consumedX": 0.5, "consumedY": 12.5 },
+      { "type": "MediaStateChanged", "offset": 2126, "length": 40, "nodeId": 29, "handlerId": 401, "state": "Ready", "durationMs": 4294969296, "positionMs": 0 },
+      { "type": "MediaPosition", "offset": 2166, "length": 40, "nodeId": 29, "handlerId": 401, "state": "Playing", "durationMs": 4294969296, "positionMs": 1500 },
+      { "type": "MediaError", "offset": 2206, "length": 40, "nodeId": 29, "handlerId": 402, "code": "Network", "message": "no such file" }
     ]
   }
 }

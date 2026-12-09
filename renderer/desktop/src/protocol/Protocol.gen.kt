@@ -6,9 +6,9 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
 
-enum class WidgetKind { Column, Row, Box, Text, TextField, Button, Spacer, LazyColumn, ScrollColumn, Image, Icon, Checkbox, RadioButton, Switch, Slider, ProgressIndicator, Divider, Card, Surface, Dialog, Menu, Tabs, TopAppBar, LazyRow, Tooltip, Canvas, DatePicker, TimePicker, Dropdown, Navigation, NavigationItem, Sheet, Scaffold, ScaffoldSlot, LazyGrid, FileDropTarget, ScrollRow, Chip, FloatingAction, Badge, SelectionContainer, SplitPane, CodeEditor, AbsoluteBox, Window, FlowRow, Popover, NativeView, LinearProgressIndicator }
+enum class WidgetKind { Column, Row, Box, Text, TextField, Button, Spacer, LazyColumn, ScrollColumn, Image, Icon, Checkbox, RadioButton, Switch, Slider, ProgressIndicator, Divider, Card, Surface, Dialog, Menu, Tabs, TopAppBar, LazyRow, Tooltip, Canvas, DatePicker, TimePicker, Dropdown, Navigation, NavigationItem, Sheet, Scaffold, ScaffoldSlot, LazyGrid, FileDropTarget, ScrollRow, Chip, FloatingAction, Badge, SelectionContainer, SplitPane, CodeEditor, AbsoluteBox, Window, FlowRow, Popover, NativeView, VideoPlayer, AudioPlayer, LinearProgressIndicator }
 
-enum class PropertyKind { Text, Placeholder, Enabled, Multiline, OnClick, OnValueChange, OnSubmit, OnFocusLost, OnKeyDown, ItemCount, ItemKey, OnRangeRequested, TypeRole, FontSize, FontWeight, LineHeight, LetterSpacing, Color, TextAlign, MaxLines, Overflow, Arrangement, Spacing, SpaceRole, Alignment, Variant, Asset, Checked, Steps, Determinate, Circular, Vertical, Open, OnDismiss, SelectedIndex, Commands, Value, Min, Max, Icon, Slot, Columns, MinColumnWidth, Spans, OnFilesEntered, OnFilesDropped, Section, Count, Collapsible, ButtonKind, Decorations, SyntaxSpans, TabWidth, OnEditRejected, OnHover, OnSave, OnDecorationClick, Folds, GutterDecorations, OnSelectionChange, Font, WordBreak, OverflowWrap, TabSize, AbsoluteSize, SoftWrap, SpanFonts, OnVisibleRangeChange, OnEditorFocusChange, OnFoldChange, OnCompositionChange, OnPointer, PointerKinds, Cursor, UserSelect, IslandZoom, WindowTitle, WindowSize, WindowMinSize, WindowResizable, WindowChrome, WindowTitleBar, WindowIcon, WindowPosition, WindowRestoreKey, WindowZoomLevel, DragFromPointer, OnWindowCloseRequested, OnWindowFocusChanged, OnWindowMoved, OnWindowDrag, OnWindowUnavailable, OnWindowClosed, OnWindowDragOver, TearOffKey, OnFocusGained, OnKeyUp, AccessibleName, TrackColor, ThumbColor, ActiveTrackColor, ContainerColor, CheckColor, ControlSize, ReportSize, Scrim, Bare, HorizontalSpacing, VerticalSpacing, HorizontalAlignment, VerticalAlignment, MaxItemsInEachRow, Placement, Align, OffsetDp, LineNumbers, GutterMinWidthDp, GutterPaddingDp, TextInsetDp, CodeEditorColors, OnCodeMetrics, OnCodeScrolled, CompactNavigation, OnScrollChanged, CollapseBelow, Snap, MaxHeightFraction, FontFeatureSettings, OnMotionFinished, OnEditGroupResult, OnCaretRect, OnKeyPreview, OnCodePointer, RadioGroup, Minimap, ViewZones, WordWrap, ContentScale, ThumbSize, PlaceholderColor, CaretColor, IconAsset, Presentation, MaxWidth, Separator, SpanFontFeatures, ContentPaddingDp, FixedGutterColumns, ThumbElevation, TrackBorder, SheetHandle, ReadOnly, NativeVisible, OnNativeViewFocus, Indeterminate, OutlineColor, RichText, OnTextFormat, OnRichTextChanged, FoldColumnWidthDp, InsertSpaces, OnBackRequested, SheetDetents, SheetDragToDismiss, ActiveDescendant, ShortcutLabel, MenuEntry, OnNestedScroll, NestedScrollKinds, ImagePlayback, Progress }
+enum class PropertyKind { Text, Placeholder, Enabled, Multiline, OnClick, OnValueChange, OnSubmit, OnFocusLost, OnKeyDown, ItemCount, ItemKey, OnRangeRequested, TypeRole, FontSize, FontWeight, LineHeight, LetterSpacing, Color, TextAlign, MaxLines, Overflow, Arrangement, Spacing, SpaceRole, Alignment, Variant, Asset, Checked, Steps, Determinate, Circular, Vertical, Open, OnDismiss, SelectedIndex, Commands, Value, Min, Max, Icon, Slot, Columns, MinColumnWidth, Spans, OnFilesEntered, OnFilesDropped, Section, Count, Collapsible, ButtonKind, Decorations, SyntaxSpans, TabWidth, OnEditRejected, OnHover, OnSave, OnDecorationClick, Folds, GutterDecorations, OnSelectionChange, Font, WordBreak, OverflowWrap, TabSize, AbsoluteSize, SoftWrap, SpanFonts, OnVisibleRangeChange, OnEditorFocusChange, OnFoldChange, OnCompositionChange, OnPointer, PointerKinds, Cursor, UserSelect, IslandZoom, WindowTitle, WindowSize, WindowMinSize, WindowResizable, WindowChrome, WindowTitleBar, WindowIcon, WindowPosition, WindowRestoreKey, WindowZoomLevel, DragFromPointer, OnWindowCloseRequested, OnWindowFocusChanged, OnWindowMoved, OnWindowDrag, OnWindowUnavailable, OnWindowClosed, OnWindowDragOver, TearOffKey, OnFocusGained, OnKeyUp, AccessibleName, TrackColor, ThumbColor, ActiveTrackColor, ContainerColor, CheckColor, ControlSize, ReportSize, Scrim, Bare, HorizontalSpacing, VerticalSpacing, HorizontalAlignment, VerticalAlignment, MaxItemsInEachRow, Placement, Align, OffsetDp, LineNumbers, GutterMinWidthDp, GutterPaddingDp, TextInsetDp, CodeEditorColors, OnCodeMetrics, OnCodeScrolled, CompactNavigation, OnScrollChanged, CollapseBelow, Snap, MaxHeightFraction, FontFeatureSettings, OnMotionFinished, OnEditGroupResult, OnCaretRect, OnKeyPreview, OnCodePointer, RadioGroup, Minimap, ViewZones, WordWrap, ContentScale, ThumbSize, PlaceholderColor, CaretColor, IconAsset, Presentation, MaxWidth, Separator, SpanFontFeatures, ContentPaddingDp, FixedGutterColumns, ThumbElevation, TrackBorder, SheetHandle, ReadOnly, NativeVisible, OnNativeViewFocus, Indeterminate, OutlineColor, RichText, OnTextFormat, OnRichTextChanged, FoldColumnWidthDp, InsertSpaces, OnBackRequested, SheetDetents, SheetDragToDismiss, ActiveDescendant, ShortcutLabel, MenuEntry, OnNestedScroll, NestedScrollKinds, ImagePlayback, MediaUrl, MediaAsset, MediaPlaying, MediaMuted, MediaVolume, MediaLooping, MediaRate, MediaControls, MediaPositionIntervalMs, VideoPoster, MediaDescription, OnMediaStateChanged, MediaBackground, OnMediaError, Progress }
 
 enum class Key { Enter, Other, Escape, Tab, Backspace, Delete, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Home, End, PageUp, PageDown, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, ContextMenu }
 
@@ -48,7 +48,7 @@ enum class DesignSystem { Material3, Cupertino, Fluent, Gnome, Breeze, Deepin, L
 
 enum class ColorScheme { Light, Dark, FollowSystem }
 
-enum class AssetKind { Png, Jpeg, Svg, VectorIcon, Font, Brush, Webp, Gif, Avif }
+enum class AssetKind { Png, Jpeg, Svg, VectorIcon, Font, Brush, Bytes, Webp, Gif, Avif }
 
 enum class IconRole { Back, Forward, Close, Search, Add, Check, Settings, More, Home, List, Inbox, Menu, History, Send, Mic, Image, Video, Library, Sidebar, Compose, Collapse, Lock, Favorite, Book, Play, Shuffle, ExpandMore, Person, Clock, Tune, Chat, Star, Bag, Bell, Share, Language, CompactOverlay, Calculator, Refresh, Delete }
 
@@ -175,6 +175,12 @@ enum class NestedScrollPhase { PreScroll, PostScroll, PreFling, PostFling, Settl
 enum class NestedScrollSource { Drag, Wheel, Fling }
 
 enum class NestedScrollPointer { None, Mouse, Touch, Pen, Trackpad }
+
+enum class MediaOp { Play, Pause, Seek, SeekBy }
+
+enum class MediaState { Loading, Ready, Playing, Paused, Ended, Error }
+
+enum class MediaErrorCode { Network, Decode, Unsupported, Unavailable, NotAllowed }
 
 /**
  * The `TypeRole` property of text with no rung of the ladder at all: CSS text, whose
@@ -1890,6 +1896,12 @@ sealed interface Mutation {
 
     /** Gives keyboard focus to the platform view of [nodeId] ([focus] true), or back to the scene. */
     data class FocusNativeView(val nodeId: Int, val focus: Boolean) : Mutation
+
+    /**
+     * Asks the media player of [nodeId] to play, pause, go to [positionMs] from the start
+     * (`Seek`) or move by [positionMs] from where it is (`SeekBy`, negative going back).
+     */
+    data class MediaAction(val nodeId: Int, val op: MediaOp, val positionMs: Long) : Mutation
 }
 
 /** The words of the platform view records: the kinds of window handle a view is made against. */
@@ -2029,13 +2041,16 @@ sealed interface HostEvent {
     data class AssetWanted(override val nodeId: Int, override val handlerId: Long, val assetId: Int) : HostEvent
     data class BackRequested(override val nodeId: Int, override val handlerId: Long, val source: BackSource) : HostEvent
     data class NestedScroll(override val nodeId: Int, override val handlerId: Long, val phase: NestedScrollPhase, val source: NestedScrollSource, val pointerType: NestedScrollPointer, val availableX: kotlin.Float, val availableY: kotlin.Float, val consumedX: kotlin.Float, val consumedY: kotlin.Float) : HostEvent
+    data class MediaStateChanged(override val nodeId: Int, override val handlerId: Long, val state: MediaState, val durationMs: Long, val positionMs: Long) : HostEvent
+    data class MediaPosition(override val nodeId: Int, override val handlerId: Long, val state: MediaState, val durationMs: Long, val positionMs: Long) : HostEvent
+    data class MediaError(override val nodeId: Int, override val handlerId: Long, val code: MediaErrorCode, val message: String) : HostEvent
 }
 
 class ProtocolException(message: String, val offset: Int) :
     IllegalArgumentException("$message at byte offset $offset")
 
 object Protocol {
-    const val SCHEMA_HASH: Long = -3045972397184128006L
+    const val SCHEMA_HASH: Long = -4789459492103319748L
     const val PROTOCOL_VERSION: Int = 1
 
     private const val TAG_ENVELOPE = 0
@@ -2082,6 +2097,7 @@ object Protocol {
     private const val TAG_SET_SELECTIONS = 41
     private const val TAG_FORMAT_TEXT = 42
     private const val TAG_SET_RICH_TEXT = 43
+    private const val TAG_MEDIA_ACTION = 49
     private const val ENVELOPE_LENGTH = 12
     private const val ANIMATION_HEADER_LENGTH = 52
     private const val KEYFRAME_HEAD_LENGTH = 24
@@ -2367,6 +2383,27 @@ object Protocol {
                         Mutation.FocusNativeView(
                             nodeId = readU32(batch, base, available, offset + 4).toInt(),
                             focus = focus == 1L,
+                        )
+                    }
+                    TAG_MEDIA_ACTION -> {
+                        requireRecordLength(length, 24, offset)
+                        val op = mediaOp(readU16(batch, base, available, offset + 8), offset + 8)
+                        if (readU16(batch, base, available, offset + 10) != 0) {
+                            throw ProtocolException("reserved half word is not zero", offset + 10)
+                        }
+                        if (readU32(batch, base, available, offset + 12) != 0L) {
+                            throw ProtocolException("reserved word is not zero", offset + 12)
+                        }
+                        val positionMs = readU64(batch, base, available, offset + 16)
+                        // A play or a pause carrying a position would have it dropped
+                        // without a word, so the record is one the sides disagree on.
+                        if ((op == MediaOp.Play || op == MediaOp.Pause) && positionMs != 0L) {
+                            throw ProtocolException("a $op carries the position $positionMs", offset + 16)
+                        }
+                        Mutation.MediaAction(
+                            nodeId = readU32(batch, base, available, offset + 4).toInt(),
+                            op = op,
+                            positionMs = positionMs,
                         )
                     }
                     TAG_EDIT_CODE_GROUP -> {
@@ -2774,6 +2811,9 @@ object Protocol {
                 is HostEvent.AssetWanted -> null
                 is HostEvent.BackRequested -> null
                 is HostEvent.NestedScroll -> null
+                is HostEvent.MediaStateChanged -> null
+                is HostEvent.MediaPosition -> null
+                is HostEvent.MediaError -> event.message.toByteArray(StandardCharsets.UTF_8)
             }
             val recordLength = when (event) {
                 is HostEvent.Clicked -> 16
@@ -2841,6 +2881,9 @@ object Protocol {
                 is HostEvent.AssetWanted -> 20
                 is HostEvent.BackRequested -> 20
                 is HostEvent.NestedScroll -> 44
+                is HostEvent.MediaStateChanged -> 40
+                is HostEvent.MediaPosition -> 40
+                is HostEvent.MediaError -> 28
             }
             val totalLength = recordLength.toLong() + (text?.size ?: 0)
             if (totalLength > Int.MAX_VALUE || totalLength > out.remaining().toLong()) {
@@ -2912,6 +2955,9 @@ object Protocol {
                 is HostEvent.AssetWanted -> 71
                 is HostEvent.BackRequested -> 70
                 is HostEvent.NestedScroll -> 15
+                is HostEvent.MediaStateChanged -> 86
+                is HostEvent.MediaPosition -> 87
+                is HostEvent.MediaError -> 88
             }
             out.putShort(tag.toShort())
             out.putShort(recordLength.toShort())
@@ -3227,6 +3273,22 @@ object Protocol {
                     out.putFloat(event.consumedX)
                     out.putFloat(event.consumedY)
                 }
+                is HostEvent.MediaStateChanged -> {
+                    out.putInt(mediaStateTag(event.state))
+                    out.putInt(0)
+                    out.putLong(event.durationMs)
+                    out.putLong(event.positionMs)
+                }
+                is HostEvent.MediaPosition -> {
+                    out.putInt(mediaStateTag(event.state))
+                    out.putInt(0)
+                    out.putLong(event.durationMs)
+                    out.putLong(event.positionMs)
+                }
+                is HostEvent.MediaError -> {
+                    out.putInt(mediaErrorCodeTag(event.code))
+                    writeStringReference(out, recordLength, text!!)
+                }
             }
             if (text != null) out.put(text)
             return out.position() - start
@@ -3353,6 +3415,8 @@ object Protocol {
         46 -> WidgetKind.FlowRow
         47 -> WidgetKind.Popover
         48 -> WidgetKind.NativeView
+        50 -> WidgetKind.VideoPlayer
+        51 -> WidgetKind.AudioPlayer
         100 -> WidgetKind.LinearProgressIndicator
         else -> throw ProtocolException("unknown widget tag $tag", offset)
     }
@@ -3528,6 +3592,20 @@ object Protocol {
         74 -> PropertyKind.OnNestedScroll
         233 -> PropertyKind.NestedScrollKinds
         257 -> PropertyKind.ImagePlayback
+        258 -> PropertyKind.MediaUrl
+        259 -> PropertyKind.MediaAsset
+        260 -> PropertyKind.MediaPlaying
+        261 -> PropertyKind.MediaMuted
+        262 -> PropertyKind.MediaVolume
+        263 -> PropertyKind.MediaLooping
+        264 -> PropertyKind.MediaRate
+        265 -> PropertyKind.MediaControls
+        266 -> PropertyKind.MediaPositionIntervalMs
+        267 -> PropertyKind.VideoPoster
+        268 -> PropertyKind.MediaDescription
+        269 -> PropertyKind.OnMediaStateChanged
+        270 -> PropertyKind.MediaBackground
+        271 -> PropertyKind.OnMediaError
         27 -> PropertyKind.Progress
         else -> throw ProtocolException("unknown property tag $tag", offset)
     }
@@ -3703,6 +3781,23 @@ object Protocol {
         NestedScrollPointer.Touch -> 2
         NestedScrollPointer.Pen -> 3
         NestedScrollPointer.Trackpad -> 4
+    }
+
+    private fun mediaStateTag(value: MediaState): Int = when (value) {
+        MediaState.Loading -> 1
+        MediaState.Ready -> 2
+        MediaState.Playing -> 3
+        MediaState.Paused -> 4
+        MediaState.Ended -> 5
+        MediaState.Error -> 6
+    }
+
+    private fun mediaErrorCodeTag(value: MediaErrorCode): Int = when (value) {
+        MediaErrorCode.Network -> 1
+        MediaErrorCode.Decode -> 2
+        MediaErrorCode.Unsupported -> 3
+        MediaErrorCode.Unavailable -> 4
+        MediaErrorCode.NotAllowed -> 5
     }
 
     private fun paletteRole(tag: Int): ColorRole? = when (tag) {
@@ -3969,6 +4064,7 @@ object Protocol {
         4 -> AssetKind.VectorIcon
         5 -> AssetKind.Font
         6 -> AssetKind.Brush
+        7 -> AssetKind.Bytes
         8 -> AssetKind.Webp
         9 -> AssetKind.Gif
         10 -> AssetKind.Avif
@@ -4520,6 +4616,33 @@ object Protocol {
         3 -> NestedScrollPointer.Pen
         4 -> NestedScrollPointer.Trackpad
         else -> throw ProtocolException("unknown NestedScrollPointer tag $tag", offset)
+    }
+
+    private fun mediaOp(tag: Int, offset: Int): MediaOp = when (tag) {
+        1 -> MediaOp.Play
+        2 -> MediaOp.Pause
+        3 -> MediaOp.Seek
+        4 -> MediaOp.SeekBy
+        else -> throw ProtocolException("unknown MediaOp tag $tag", offset)
+    }
+
+    private fun mediaState(tag: Int, offset: Int): MediaState = when (tag) {
+        1 -> MediaState.Loading
+        2 -> MediaState.Ready
+        3 -> MediaState.Playing
+        4 -> MediaState.Paused
+        5 -> MediaState.Ended
+        6 -> MediaState.Error
+        else -> throw ProtocolException("unknown MediaState tag $tag", offset)
+    }
+
+    private fun mediaErrorCode(tag: Int, offset: Int): MediaErrorCode = when (tag) {
+        1 -> MediaErrorCode.Network
+        2 -> MediaErrorCode.Decode
+        3 -> MediaErrorCode.Unsupported
+        4 -> MediaErrorCode.Unavailable
+        5 -> MediaErrorCode.NotAllowed
+        else -> throw ProtocolException("unknown MediaErrorCode tag $tag", offset)
     }
 
     private fun paint(bits: Long, offset: Int): Paint {
