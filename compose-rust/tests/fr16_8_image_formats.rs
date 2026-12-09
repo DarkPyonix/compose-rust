@@ -170,7 +170,11 @@ fn fr16_8_new_kinds_round_trip_on_the_wire() {
     assert_eq!(u16::from(AssetKind::Webp), 8);
     assert_eq!(u16::from(AssetKind::Gif), 9);
     assert_eq!(u16::from(AssetKind::Avif), 10);
-    assert_eq!(AssetKind::try_from(7), Err(()), "7 is held for raw bytes");
+    assert_eq!(
+        AssetKind::try_from(7),
+        Ok(AssetKind::Bytes),
+        "7 is the raw bytes kind"
+    );
 
     for (asset_id, kind, bytes) in [
         (1, AssetKind::Webp, WEBP),
