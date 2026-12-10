@@ -50,6 +50,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import org.thisisthepy.compose.window.WindowEvent
+import org.thisisthepy.compose.window.win32SharedEvent
 import dev.darkpyonix.composerust.protocol.Modifier as ProtocolModifier
 
 private const val OUTER = 1
@@ -209,19 +210,21 @@ class NestedScrollTest {
     /**
      * The same two fingers as a window of our own hears them: the pointer moved over the middle
      * of `id`, then the window's PAN_START, `steps` PAN_MOVE records and PAN_END, handed to the
-     * scene the way the macOS and Windows windows hand them. `win32` reads the modifiers as the
-     * Windows window records them.
+     * scene the way the macOS and Windows windows hand them. `win32` passes each record through
+     * the fork's `win32SharedEvent` first, which is what the Windows window does before it hands
+     * a record over, so the Windows path reaches the scene in the shared numbering.
      */
     @OptIn(InternalComposeUiApi::class)
     private fun ComposeUiTest.windowPan(id: Int, step: Offset, steps: Int, win32: Boolean = false) {
         val at = onNodeWithTag(nodeTestTag(id)).fetchSemanticsNode().boundsInRoot.center
         fun record(kind: Int, x: Float, y: Float) = WindowEvent(kind, x, y, 0, 0, 0, 0, "")
+            .let { if (win32) win32SharedEvent(it) else it }
         runOnIdle {
             val scene = (this as SkikoComposeUiTest).scene
-            scene.receive(record(WindowEvent.POINTER_MOVE, at.x, at.y), win32)
-            scene.receive(record(WindowEvent.PAN_START, 0f, 0f), win32)
-            repeat(steps) { scene.receive(record(WindowEvent.PAN_MOVE, step.x, step.y), win32) }
-            scene.receive(record(WindowEvent.PAN_END, 0f, 0f), win32)
+            scene.receive(record(WindowEvent.POINTER_MOVE, at.x, at.y)
+            scene.receive(record(WindowEvent.PAN_START, 0f, 0f)
+            repeat(steps) { scene.receive(record(WindowEvent.PAN_MOVE, step.x, step.y) }
+            scene.receive(record(WindowEvent.PAN_END, 0f, 0f)
         }
         waitForIdle()
     }
