@@ -147,10 +147,11 @@ fn fr81_native_view_records_round_trip_through_the_protocol_vectors() {
 
     // The two events sit at their place in the event vector, byte for byte. The rich text
     // events, the font request's 20 bytes, the back request's 20 bytes, the files-left
-    // event's 16 bytes and the nested scroll's 44 come after them.
+    // event's 16 bytes, the nested scroll's 44 and the three media events (40 bytes each)
+    // come after them.
     assert_eq!(
         EVENTS.len(),
-        FOCUS_AT + FOCUS_LEN + RICH_TEXT_EVENTS_LEN + 20 + 20 + 16 + 44
+        FOCUS_AT + FOCUS_LEN + RICH_TEXT_EVENTS_LEN + 20 + 20 + 16 + 44 + 40 + 40 + 40
     );
     for (at, len, event) in [
         (PARENT_AT, PARENT_LEN, vector_parent()),

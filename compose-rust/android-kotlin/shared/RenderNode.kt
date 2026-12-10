@@ -135,6 +135,7 @@ import dev.darkpyonix.composerust.foundation.HostDialog
 import dev.darkpyonix.composerust.foundation.HostDivider
 import dev.darkpyonix.composerust.foundation.HostProgressIndicator
 import dev.darkpyonix.composerust.foundation.HostSlider
+import dev.darkpyonix.composerust.foundation.HostMediaPlayer
 import dev.darkpyonix.composerust.foundation.HostSplitPane
 import dev.darkpyonix.composerust.foundation.HostToggle
 import dev.darkpyonix.composerust.foundation.HostCanvas
@@ -627,6 +628,17 @@ fun RenderNode(
             // A place for a platform view the Host made. The window puts the view over the
             // node; the node itself is only the box it is placed by.
             WidgetKind.NativeView -> HostNativeView(node, modifier)
+
+            // The media players. The platform decodes and this draws; the children are what
+            // is drawn instead where no player can be made.
+            WidgetKind.VideoPlayer, WidgetKind.AudioPlayer -> HostMediaPlayer(
+                node,
+                modifier,
+                table,
+                dispatcher,
+                theme,
+                video = node.widget == WidgetKind.VideoPlayer,
+            ) { node.children.forEach { childId -> key(childId) { RenderNode(childId, table, dispatcher) } } }
             WidgetKind.Tabs -> Unselectable { HostTabs(node, modifier, table, dispatcher, theme) }
             WidgetKind.Tooltip -> HostTooltip(node, modifier, table, dispatcher, theme)
             WidgetKind.LazyRow -> HostLazyRow(node, modifier, table, dispatcher)

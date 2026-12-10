@@ -611,6 +611,20 @@ private fun ComposeRustTree(
     // A font the Host has not sent is asked for at the top of the frame after the one that
     // found a letter for it.
     SideEffect { host.table.assets.wake = frames::request }
+    // A picture a decoder answers for after its registration returned (the browser's AVIF
+    // decoder) and could not read is reported when the answer comes.
+    SideEffect {
+        host.table.assets.lateError = { error ->
+            host.dispatch(
+                HostEvent.ProtocolError(
+                    nodeId = NodeTable.ROOT_ID,
+                    handlerId = 0,
+                    code = error.code,
+                    message = error.message,
+                ),
+            )
+        }
+    }
     // The clipboard the Host's copies go to is the one this composition sees. Every window
     // shares the system's clipboard, so one window serves it: the one that opened last, and
     // when it goes, the one before it. A window of several draws its own node

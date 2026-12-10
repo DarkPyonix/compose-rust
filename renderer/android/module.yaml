@@ -26,8 +26,16 @@ dependencies:
   - $compose.material3
   - $compose.ui
   - $libs.androidx.activity.compose
+  # AVIF on an Android before 12, which has no decoder for it: libavif with dav1d, from the
+  # libavif project's own Android library.
+  - $libs.avif.android
   - $compose.preview
   - $compose.uiTooling
+
+# Plain JVM unit tests: the playback state machine names nothing of Android, so it is
+# tested with a stand-in player and no device.
+test-dependencies:
+  - $kotlin.test
 
 settings:
   compose: enabled

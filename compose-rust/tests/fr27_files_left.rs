@@ -22,8 +22,8 @@ const EVENTS: &[u8] = include_bytes!("vectors/events.bin");
 /// before it.
 const LEFT_AT: usize = 2098;
 const LEFT_LEN: usize = 16;
-/// The nested scroll, the one record after the leave.
-const NESTED_SCROLL_LEN: usize = 44;
+/// The nested scroll and the three media events, the records after the leave.
+const AFTER_LEFT_LEN: usize = 44 + 40 + 40 + 40;
 
 fn start(content: impl Fn() + Send + Sync + 'static) -> (ComposeHost, Tree) {
     let mut host = ComposeHost::with_content(content);
@@ -70,8 +70,8 @@ fn fr27_files_left_round_trips() {
     let vector = HostEvent::new(19, 303, EventPayload::FilesLeft);
     assert_eq!(
         EVENTS.len(),
-        LEFT_AT + LEFT_LEN + NESTED_SCROLL_LEN,
-        "only the nested scroll follows the leave"
+        LEFT_AT + LEFT_LEN + AFTER_LEFT_LEN,
+        "only the nested scroll and the media events follow the leave"
     );
     assert_eq!(
         decode_event(&EVENTS[LEFT_AT..LEFT_AT + LEFT_LEN]),

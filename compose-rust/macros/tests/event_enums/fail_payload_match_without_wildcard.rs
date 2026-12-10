@@ -70,6 +70,9 @@ fn handle(payload: &EventPayload<'_>) {
         EventPayload::BackRequested { .. } => {}
         EventPayload::FilesLeft => {}
         EventPayload::NestedScroll { .. } => {}
+        EventPayload::MediaStateChanged { .. } => {}
+        EventPayload::MediaPosition { .. } => {}
+        EventPayload::MediaError { .. } => {}
     }
 }
 

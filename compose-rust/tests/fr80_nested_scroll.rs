@@ -161,8 +161,9 @@ fn fr80_nested_scroll_records_round_trip_through_the_protocol_vectors() {
     assert_eq!(float(&bytes, 40), -8.5);
     assert_eq!(decode_event(&bytes), Ok(event));
 
-    // The vector's record, byte for byte, with the back request still where it was before.
-    assert_eq!(EVENTS.len(), NESTED_AT + NESTED_LEN);
+    // The vector's record, byte for byte, with the back request still where it was before
+    // and the three media events (40 bytes each) after it.
+    assert_eq!(EVENTS.len(), NESTED_AT + NESTED_LEN + 3 * 40);
     assert_eq!(
         u16::from_le_bytes([EVENTS[2062], EVENTS[2063]]),
         70,
@@ -189,10 +190,16 @@ fn fr80_nested_scroll_records_round_trip_through_the_protocol_vectors() {
     };
     let handler_at = mutations.iter().position(|m| *m == handler);
     let mask_at = mutations.iter().position(|m| *m == mask);
+    // The media players' 19 records come after them: two creations, fourteen properties
+    // and three commands.
+    let media_records = 19;
     assert_eq!(
         (handler_at, mask_at),
-        (Some(mutations.len() - 2), Some(mutations.len() - 1)),
-        "the two properties are the last records, after every older one"
+        (
+            Some(mutations.len() - media_records - 2),
+            Some(mutations.len() - media_records - 1)
+        ),
+        "the two properties come after every older record, and the media records follow"
     );
 }
 

@@ -193,6 +193,10 @@ pub(crate) enum EventCallback {
     Back(Rc<RefCell<dyn FnMut(crate::BackRequested)>>),
     /// One step of a nested scroll, which the handler takes some of or leaves.
     NestedScroll(Rc<RefCell<dyn FnMut(crate::NestedScroll)>>),
+    /// A media player's state change or position report.
+    Media(Rc<RefCell<dyn FnMut(crate::ui::MediaEvent)>>),
+    /// A media player's failure.
+    MediaError(Rc<RefCell<dyn FnMut(crate::ui::MediaFailure)>>),
     /// A window's report, or a dragged window passing over a node.
     Window(Rc<RefCell<dyn FnMut(crate::windows::WindowEvent)>>),
     /// Where a scroll container is, for the `ScrollState` bound to it.
@@ -314,6 +318,11 @@ pub(crate) struct Composer {
     /// The lazy list states with a request waiting, each once. A state whose list is not
     /// on screen stays here until it is.
     scroll_requests: Vec<Rc<crate::ui::lazy_state::LazyListTarget>>,
+    /// The media controller the player being composed asked to be bound to its node.
+    media_binding: Option<Rc<crate::ui::media::MediaTarget>>,
+    /// The media controllers with commands waiting, each once. A controller whose player
+    /// is not on screen stays here until it is.
+    media_requests: Vec<Rc<crate::ui::media::MediaTarget>>,
 }
 
 impl Composer {
@@ -360,6 +369,8 @@ impl Composer {
             text_requests: Vec::new(),
             scroll_binding: None,
             scroll_requests: Vec::new(),
+            media_binding: None,
+            media_requests: Vec::new(),
         }
     }
 
@@ -1235,7 +1246,61 @@ impl Composer {
                 self.request_scroll(target);
             }
         }
+        if let Some(target) = self.media_binding.take() {
+            target.node.set(node);
+            // Commands given before the player was composed go out with this batch.
+            if target.has_pending() {
+                self.request_media(target);
+            }
+        }
         node
+    }
+
+    /// Binds a media controller to the node the next `update_node` creates or updates,
+    /// which is the node of the player that asked.
+    pub(crate) fn bind_media_to_next_node(&mut self, target: Rc<crate::ui::media::MediaTarget>) {
+        if self.composing() {
+            self.media_binding = Some(target);
+        }
+    }
+
+    /// Records that a media controller has commands waiting, to be written with the next
+    /// batch once its player is on screen. A controller is listed once however often it
+    /// asks.
+    pub(crate) fn request_media(&mut self, target: Rc<crate::ui::media::MediaTarget>) {
+        if !target.queued.replace(true) {
+            self.media_requests.push(target);
+        }
+    }
+
+    /// Writes the `MediaAction` records of each media controller whose player is on
+    /// screen, in the order they were asked for. A controller whose player is not there
+    /// yet keeps its commands, and one nobody holds any more drops them.
+    pub(crate) fn flush_media_requests(&mut self) {
+        if self.media_requests.is_empty() {
+            return;
+        }
+        let mut requests = std::mem::take(&mut self.media_requests);
+        let mut index = 0;
+        while index < requests.len() {
+            let target = &requests[index];
+            let node = target.node.get();
+            if Rc::strong_count(target) == 1 {
+                target.clear();
+                target.queued.set(false);
+                requests.swap_remove(index);
+            } else if node != 0 && self.writer.is_placed(node) {
+                target.queued.set(false);
+                target.drain(|op, position_ms| {
+                    self.writer.batch_mut().media_action(node, op, position_ms);
+                });
+                requests.swap_remove(index);
+            } else {
+                index += 1;
+            }
+        }
+        // What is left waits for its player. The buffer is kept for its capacity.
+        self.media_requests = requests;
     }
 
     /// Binds a rich text state to the node the next `update_node` creates or updates, which

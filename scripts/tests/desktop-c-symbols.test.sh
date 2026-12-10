@@ -47,12 +47,15 @@ linux_fork_names="$(fork_names graalvm-linux)"
 # text factor are among them since the window pin of v0.0.8: a desktop whose C does not define
 # them fails the native-image link, which is how v0.0.8's Windows renderer failed. The text
 # factor call carries the desktop scale beside the factor since the 1.11.1-ext.3 window pin,
-# under the name dxc_native_set_text_factor_for.
+# under the name dxc_native_set_text_factor_for. The Windows media transport controls are
+# reached through the fork's Win32MediaControls from the Win32 loop, so every desktop answers them.
 loop_names="dxc_native_window_open dxc_native_window_size dxc_native_frame_begin
 dxc_native_frame_end dxc_native_poll_event dxc_native_pump dxc_native_window_closed
 dxc_native_set_cursor dxc_native_set_accessibility dxc_native_install_menu
 dxc_native_set_frame_callback
-dxc_native_set_appearance dxc_native_set_text_factor_for"
+dxc_native_set_appearance dxc_native_set_text_factor_for
+dxc_media_controls_start dxc_media_controls_update dxc_media_controls_clear
+dxc_media_controls_next_event"
 declared="$(printf '%s\n' $declared $loop_names | sort -u)"
 
 # Which C files each desktop compiles, read from its own build script rather than listed
@@ -67,7 +70,8 @@ $fork_window/linux-shared/c/x11_native_views.c"
 windows_files="$(grep -ho 'c[/\\][a-z0-9_]*\.[mc]' "$scripts/build-native-windows.ps1" |
     tr '\\' '/' | sort -u)
 $fork_window/windows-shared/c/win32_window.c
-$fork_window/windows-shared/c/win32_notifications.c"
+$fork_window/windows-shared/c/win32_notifications.c
+$fork_window/windows-shared/c/win32_media_controls.c"
 
 # What one desktop's compiler sees of a file: the lines inside conditionals that hold on
 # that desktop. Only the platform macros are known (`_WIN32`, `__APPLE__`, `__linux__`);

@@ -217,6 +217,8 @@ impl Recomposer {
         with_composer(Composer::flush_rich_requests);
         // So do requests to scroll a lazy list, which may name a list composed this round.
         with_composer(Composer::flush_scroll_requests);
+        // So do commands to a media player, which may name a player composed this round.
+        with_composer(Composer::flush_media_requests);
         // Whatever was written during this round, by the composition, an effect or a
         // future, is the next frame's.
         let pending = with_composer(|composer| {
@@ -513,6 +515,35 @@ fn deliver(callback: &EventCallback, payload: &EventPayload<'_>) -> Result<i64, 
             viewport_width_px: *viewport_width_px,
             viewport_height_px: *viewport_height_px,
         }),
+        (
+            EventCallback::Media(handler),
+            EventPayload::MediaStateChanged {
+                state,
+                duration_ms,
+                position_ms,
+            },
+        ) => (*handler.borrow_mut())(crate::ui::MediaEvent::new(
+            *state,
+            *duration_ms,
+            *position_ms,
+            false,
+        )),
+        (
+            EventCallback::Media(handler),
+            EventPayload::MediaPosition {
+                state,
+                duration_ms,
+                position_ms,
+            },
+        ) => (*handler.borrow_mut())(crate::ui::MediaEvent::new(
+            *state,
+            *duration_ms,
+            *position_ms,
+            true,
+        )),
+        (EventCallback::MediaError(handler), EventPayload::MediaError { code, message }) => {
+            (*handler.borrow_mut())(crate::ui::MediaFailure::new(*code, message))
+        }
         (EventCallback::Back(handler), EventPayload::BackRequested { source }) => {
             let event = crate::BackRequested::new(*source);
             (*handler.borrow_mut())(event.clone());

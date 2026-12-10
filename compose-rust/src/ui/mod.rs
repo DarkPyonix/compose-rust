@@ -39,6 +39,7 @@ pub(crate) mod focus;
 mod functions;
 mod lazy;
 pub(crate) mod lazy_state;
+pub(crate) mod media;
 pub(crate) mod rich;
 pub(crate) mod text_handle;
 pub(crate) mod widgets;
@@ -56,10 +57,10 @@ pub use crate::runtime::{application, launch};
 pub use crate::schema::SemanticsRole as Role;
 pub use crate::schema::{
     Alignment, Arrangement, BackgroundRepeat, ButtonKind, ButtonVariant, Color, ColorRole,
-    ColorScheme, CompactNavigation, ContentScale, DesignSystem, HorizontalAlignment, IconRole, Key,
-    MaterialRole, MessageDuration, MessageHorizontal, MessagePlacement, MessageVertical,
-    MotionRole, Paint, PopoverAlign, PopoverPlacement, SemanticsRole, ShapeRole, SheetDetents,
-    SheetPresentation, Snap, SpaceRole, TextAlign, TextOverflow, Theme, TypeRole,
+    ColorScheme, CompactNavigation, ContentScale, DesignSystem, HorizontalAlignment, IconRole,
+    ImagePlayback, Key, MaterialRole, MessageDuration, MessageHorizontal, MessagePlacement,
+    MessageVertical, MotionRole, Paint, PopoverAlign, PopoverPlacement, SemanticsRole, ShapeRole,
+    SheetDetents, SheetPresentation, Snap, SpaceRole, TextAlign, TextOverflow, Theme, TypeRole,
     VerticalAlignment, WindowHeightClass, WindowSizeClass,
 };
 pub use crate::schema::{ListKind, ParagraphRole};
@@ -72,6 +73,7 @@ pub fn theme() -> ThemeHandle {
     ThemeHandle::default()
 }
 pub use crate::asset::AssetId;
+pub use crate::schema::{MediaErrorCode, MediaState};
 pub use crate::window::{NodeSize, WindowSafeArea, WindowSize};
 pub use crate::windows::{WindowDragEvent, WindowDragOver, WindowFrame};
 pub use crate::{BackRequested, BackSource, MotionFinished, OverflowWrap, WordBreak};
@@ -83,6 +85,7 @@ pub use crate::{
     NestedScroll, NestedScrollKinds, NestedScrollPhase, NestedScrollPointer, NestedScrollSource,
 };
 pub use focus::{FocusHandle, use_focus_handle};
+pub use media::{MediaController, MediaEvent, MediaFailure, MediaSource, use_media_controller};
 pub use rich::{RichTextState, remember_rich_text_state};
 pub use text_handle::{TextFieldHandle, use_text_field_handle};
 // Each name is a function and a call macro. The macro is hidden where it is defined, and
@@ -90,13 +93,13 @@ pub use text_handle::{TextFieldHandle, use_text_field_handle};
 // without this `ui` would list the functions and none of the macros.
 #[doc(inline)]
 pub use functions::{
-    Badge, Box, Button, Canvas, Card, Checkbox, Chip, Column, DatePicker, Dialog, Divider,
-    Dropdown, FileDropTarget, FloatingAction, FlowRow, Icon, IconAsset, Image,
+    AudioPlayer, Badge, Box, Button, Canvas, Card, Checkbox, Chip, Column, DatePicker, Dialog,
+    Divider, Dropdown, FileDropTarget, FloatingAction, FlowRow, Icon, IconAsset, Image,
     IndeterminateProgressIndicator, LazyColumn, LazyGrid, LazyRow, LinearProgressIndicator, Menu,
     MenuItem, NativeView, Navigation, NavigationItem, Popover, ProgressIndicator, RadioButton, Row,
     Scaffold, ScrollColumn, ScrollRow, Select, SelectionContainer, Separator, Sheet, Slider,
     Spacer, SplitPane, Submenu, Surface, Switch, Tabs, Text, TextField, TimePicker, Tooltip,
-    TopAppBar, Window,
+    TopAppBar, VideoPlayer, Window,
 };
 pub use lazy::LazyListScope;
 pub use lazy_state::{LazyListState, remember_lazy_list_state};

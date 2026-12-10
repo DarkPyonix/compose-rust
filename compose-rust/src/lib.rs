@@ -108,6 +108,7 @@ pub use rich_text::{
 };
 pub use runtime::{Batch, Composable, ComposeHost, Recomposer, Runtime, application, launch};
 pub use schema::BackSource;
+pub use schema::ImagePlayback;
 pub use schema::SheetDetents;
 pub use schema::{
     Alignment, Arrangement, AssetKind, BackgroundRepeat, ButtonKind, ButtonVariant, Chrome, Color,

@@ -119,6 +119,12 @@ const ATTACH_NATIVE_VIEW_LEN: usize = 24;
 /// `FocusNativeView` in full: the 4 byte head, the node, the focus word, and a trailing
 /// reserved word.
 const FOCUS_NATIVE_VIEW_LEN: usize = 16;
+// 49 asks a media player to play, pause or move. 44 to 48 are held by commands on other
+// branches.
+const TAG_MEDIA_ACTION: u16 = 49;
+/// `MediaAction` in full: the 4 byte head, the node, the operation, a reserved half word, a
+/// reserved word, and the position as an `i64` on an eight byte boundary.
+const MEDIA_ACTION_LEN: usize = 24;
 /// The head of a `StartAnimation` record, before its keyframes.
 const ANIMATION_HEADER_LEN: usize = 52;
 /// A keyframe before its value: offset, timing, step position, flags and four numbers.
@@ -441,6 +447,14 @@ pub enum Mutation<'a> {
         node_id: u32,
         focus: bool,
     },
+    /// Asks the media player of the `VideoPlayer` or `AudioPlayer` node `node_id` to play,
+    /// pause, go to `position_ms` from the start (`Seek`) or move by `position_ms` from
+    /// where it is (`SeekBy`). `position_ms` is 0 for `Play` and `Pause`.
+    MediaAction {
+        node_id: u32,
+        op: crate::schema::MediaOp,
+        position_ms: i64,
+    },
     /// Asks the code editor `node_id` where a caret at `line` and `column` would be drawn.
     /// Answered exactly once, by a `PositionRect` event carrying `request`: a rectangle in
     /// the window's dp, or none where the position is not on screen.
@@ -700,6 +714,17 @@ const EVENT_ASSET_WANTED: u16 = 71;
 const EVENT_BACK_REQUESTED: u16 = 70;
 /// `BackRequested` in full: the 16 byte header and the source word.
 const BACK_REQUESTED_LEN: usize = 20;
+// 86 is a media player's state changing and 87 its position while it plays, both with the
+// state word, a reserved word, the length and the position. 88 is a media player failing,
+// with the protocol error's shape.
+const EVENT_MEDIA_STATE_CHANGED: u16 = 86;
+const EVENT_MEDIA_POSITION: u16 = 87;
+const EVENT_MEDIA_ERROR: u16 = 88;
+/// `MediaStateChanged` and `MediaPosition` in full: the 16 byte header, the state word, a
+/// reserved word and two `u64`.
+const MEDIA_STATE_LEN: usize = 40;
+/// The length a media player reports while it does not know its length.
+const MEDIA_DURATION_UNKNOWN: u64 = u64::MAX;
 const CODE_POINTER_LEN: usize = POINTER_RECORD_LEN + 8;
 /// The line and the column of a pointer that is over no character.
 const NO_CODE_POSITION: u32 = u32::MAX;
@@ -1364,6 +1389,53 @@ pub fn decode_event(bytes: &[u8]) -> Result<HostEvent<'_>, ProtocolError> {
         EVENT_BACK_REQUESTED => return Err(ProtocolError::InvalidRecordLength),
         EVENT_NESTED_SCROLL if record_len == NESTED_SCROLL_LEN => decode_nested_scroll(bytes)?,
         EVENT_NESTED_SCROLL => return Err(ProtocolError::InvalidRecordLength),
+        EVENT_MEDIA_STATE_CHANGED | EVENT_MEDIA_POSITION if record_len == MEDIA_STATE_LEN => {
+            let raw = read_u32(bytes, 16)?;
+            // A state this Host has no name for is a newer or a broken Renderer; reading it
+            // as one of the six would tell the application something that did not happen.
+            let state = u16::try_from(raw)
+                .ok()
+                .and_then(|tag| crate::schema::MediaState::try_from(tag).ok())
+                .ok_or(ProtocolError::InvalidValueKind(
+                    raw.min(u32::from(u16::MAX)) as u16,
+                ))?;
+            if read_u32(bytes, 20)? != 0 {
+                return Err(ProtocolError::InvalidValueKind(0));
+            }
+            let duration = read_u64(bytes, 24)?;
+            let duration_ms = (duration != MEDIA_DURATION_UNKNOWN).then_some(duration);
+            let position_ms = read_u64(bytes, 32)?;
+            if tag == EVENT_MEDIA_STATE_CHANGED {
+                crate::schema::EventPayload::MediaStateChanged {
+                    state,
+                    duration_ms,
+                    position_ms,
+                }
+            } else {
+                crate::schema::EventPayload::MediaPosition {
+                    state,
+                    duration_ms,
+                    position_ms,
+                }
+            }
+        }
+        EVENT_MEDIA_STATE_CHANGED | EVENT_MEDIA_POSITION => {
+            return Err(ProtocolError::InvalidRecordLength);
+        }
+        EVENT_MEDIA_ERROR if record_len == 28 => {
+            let raw = read_u32(bytes, 16)?;
+            let code = u16::try_from(raw)
+                .ok()
+                .and_then(|tag| crate::schema::MediaErrorCode::try_from(tag).ok())
+                .ok_or(ProtocolError::InvalidValueKind(
+                    raw.min(u32::from(u16::MAX)) as u16,
+                ))?;
+            crate::schema::EventPayload::MediaError {
+                code,
+                message: read_string(bytes, 20, record_len)?,
+            }
+        }
+        EVENT_MEDIA_ERROR => return Err(ProtocolError::InvalidRecordLength),
         EVENT_WINDOW_CLOSE_REQUESTED..=EVENT_APPLICATION_REOPEN => {
             return Err(ProtocolError::InvalidRecordLength);
         }
@@ -2117,6 +2189,32 @@ pub fn encode_event(event: &HostEvent<'_>, output: &mut Vec<u8>) -> Result<(), P
         output.extend_from_slice(&scale.to_bits().to_le_bytes());
         return Ok(());
     }
+    if let crate::schema::EventPayload::MediaStateChanged {
+        state,
+        duration_ms,
+        position_ms,
+    }
+    | crate::schema::EventPayload::MediaPosition {
+        state,
+        duration_ms,
+        position_ms,
+    } = event.payload
+    {
+        let tag = if matches!(
+            event.payload,
+            crate::schema::EventPayload::MediaStateChanged { .. }
+        ) {
+            EVENT_MEDIA_STATE_CHANGED
+        } else {
+            EVENT_MEDIA_POSITION
+        };
+        put_event_header(output, tag, MEDIA_STATE_LEN as u16, event);
+        output.extend_from_slice(&u32::from(u16::from(state)).to_le_bytes());
+        output.extend_from_slice(&0_u32.to_le_bytes());
+        output.extend_from_slice(&duration_ms.unwrap_or(MEDIA_DURATION_UNKNOWN).to_le_bytes());
+        output.extend_from_slice(&position_ms.to_le_bytes());
+        return Ok(());
+    }
     if let crate::schema::EventPayload::BackRequested { source } = event.payload {
         put_event_header(
             output,
@@ -2252,6 +2350,13 @@ pub fn encode_event(event: &HostEvent<'_>, output: &mut Vec<u8>) -> Result<(), P
         crate::schema::EventPayload::NotificationActivated { action, key } => {
             (EVENT_NOTIFICATION_ACTIVATED, 28, Some(*key), Some(*action))
         }
+        // The same shape again: the reason's code, then the message.
+        crate::schema::EventPayload::MediaError { code, message } => (
+            EVENT_MEDIA_ERROR,
+            28,
+            Some(*message),
+            Some(u32::from(u16::from(*code))),
+        ),
         crate::schema::EventPayload::KeyDown { .. }
         | crate::schema::EventPayload::KeyUp { .. }
         | crate::schema::EventPayload::RangeRequested { .. }
@@ -2284,6 +2389,8 @@ pub fn encode_event(event: &HostEvent<'_>, output: &mut Vec<u8>) -> Result<(), P
         | crate::schema::EventPayload::NativeViewFocus { .. }
         | crate::schema::EventPayload::BackRequested { .. }
         | crate::schema::EventPayload::NestedScroll { .. }
+        | crate::schema::EventPayload::MediaStateChanged { .. }
+        | crate::schema::EventPayload::MediaPosition { .. }
         | crate::schema::EventPayload::MotionFinished { .. }
         | crate::schema::EventPayload::CaretRect { .. }
         | crate::schema::EventPayload::PositionRect { .. }
@@ -2852,6 +2959,24 @@ impl BatchEncoder {
                 self.put_u32(*node_id);
                 self.put_u32(u32::from(*focus));
                 self.put_u32(0);
+            }
+            Mutation::MediaAction {
+                node_id,
+                op,
+                position_ms,
+            } => {
+                self.begin_record(TAG_MEDIA_ACTION, (MEDIA_ACTION_LEN - 4) as u16);
+                self.put_u32(*node_id);
+                self.put_u16(u16::from(*op));
+                self.put_u16(0);
+                self.put_u32(0);
+                // Play and pause carry no position, so the record says the same thing
+                // whatever the caller passed.
+                let position = match op {
+                    crate::schema::MediaOp::Play | crate::schema::MediaOp::Pause => 0,
+                    _ => *position_ms,
+                };
+                self.put_u64(position as u64);
             }
             Mutation::SetWindow(window) => {
                 self.begin_record(TAG_SET_WINDOW, 28);
@@ -3437,6 +3562,33 @@ pub fn decode_batch(bytes: &[u8]) -> Result<Vec<Mutation<'_>>, ProtocolError> {
                     focus: read_flag(bytes, payload + 4)?,
                 }
             }
+            TAG_MEDIA_ACTION if len == MEDIA_ACTION_LEN => {
+                let raw_op = read_u16(bytes, payload + 4)?;
+                let op = crate::schema::MediaOp::try_from(raw_op)
+                    .map_err(|()| ProtocolError::InvalidValueKind(raw_op))?;
+                if read_u16(bytes, payload + 6)? != 0 {
+                    return Err(ProtocolError::InvalidValueKind(read_u16(
+                        bytes,
+                        payload + 6,
+                    )?));
+                }
+                require_zero_word(bytes, payload + 8)?;
+                let position_ms = read_u64(bytes, payload + 12)? as i64;
+                // A play or a pause that carries a position is a record the sides disagree
+                // on: the position would be silently dropped.
+                if matches!(
+                    op,
+                    crate::schema::MediaOp::Play | crate::schema::MediaOp::Pause
+                ) && position_ms != 0
+                {
+                    return Err(ProtocolError::InvalidValueKind(raw_op));
+                }
+                Mutation::MediaAction {
+                    node_id: read_u32(bytes, payload)?,
+                    op,
+                    position_ms,
+                }
+            }
             TAG_SET_WINDOW if len == 32 => {
                 let chrome = read_u16(bytes, payload)?;
                 let title_bar = read_u16(bytes, payload + 2)?;
@@ -3707,7 +3859,8 @@ pub fn decode_batch(bytes: &[u8]) -> Result<Vec<Mutation<'_>>, ProtocolError> {
             | TAG_SCROLL_TO
             | TAG_SCROLL_INTO_VIEW
             | TAG_ATTACH_NATIVE_VIEW
-            | TAG_FOCUS_NATIVE_VIEW => {
+            | TAG_FOCUS_NATIVE_VIEW
+            | TAG_MEDIA_ACTION => {
                 return Err(ProtocolError::InvalidRecordLength);
             }
             other => return Err(ProtocolError::InvalidTag(other)),
