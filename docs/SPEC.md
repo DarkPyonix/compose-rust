@@ -3374,6 +3374,8 @@ CSS가 크기와 글꼴을 정하는 텍스트(HTML 경로)를 그리고 재는 
 7. `SpanMetrics`가 오고 가고(곁 표 인코딩과 디코딩, 프로토콜 벡터), 범위 밖 구간 번호는 `ProtocolError`입니다(fr40_span_metrics_round_trip, fr40_span_metrics_out_of_range_is_protocol_error).
 8. 본문 14와 구간 28, 구간 자간 2dp가 섞인 문단, 한국어 줄바꿈, `absolute_size`, `zoom` 1.5에서 측정한 너비, 높이, 첫 기준선, 줄 수, 마지막 줄 폭이 그린 값과 비트 단위로 같습니다(pr2_measured_text_matches_the_drawn_text의 확장). 구간의 크기는 더 크게 그려지고 구간의 자간은 구간을 넓히며, 역할을 가진 텍스트에서는 무시됩니다(fr40_span_font_size_draws_larger, fr40_span_letter_spacing_widens_the_run, fr40_span_metrics_ignored_when_text_has_a_role).
 9. 그릴 때 `line_height = NaN`은 역할이 없는 텍스트에서 폰트 자체의 행간(normal)으로 그려지고, 측정한 값과 그린 값이 비트 단위로 같습니다(`fr40_normal_line_height_matches_the_drawn_text`). Rust 호스트에서 `line_height(f32::NAN)`은 NaN으로 전달되며 매 프레임 재전송되지 않습니다(`fr40_normal_line_height_does_not_reemit_every_frame`).
+10. CSS 글꼴 목록의 `-apple-system`과 `BlinkMacSystemFont`는 `Generic(SystemUi)`와 같게 해석합니다([leader, 2026-12-03], 이슈 #1109). 두 이름은 Chromium이 시스템 글꼴(macOS의 SF)로 읽는 별칭이고, 지금은 `System(name)`으로 와서 같은 이름의 설치 글꼴이 없어 해석되지 않고 건너뜁니다. 그러면 목록은 `sans-serif`로 떨어져 SF의 `trak` 자간이 빠진 채로 그려집니다. 해석은 `System(name)`을 시스템 글꼴 이름으로 찾기 전에 하는 렌더러의 CSS 패밀리 해석(`cssUiFontFamily`, `systemFontFamily`)에서 하므로 모든 Host가 같은 결과를 얻습니다. 측정과 그리기는 같은 해석 함수를 쓰므로 둘 다 같습니다. `fr40_apple_system_is_set_as_system_ui`: 13px 판그램("The quick brown fox jumps over the lazy dog", 43자)을 `[System("-apple-system"), System("BlinkMacSystemFont"), Generic(SansSerif)]`로 잰 너비가 `[Generic(SystemUi)]`로 잰 너비와 같고(0.01px 이내), 자간 없이 잰 너비보다 43 x 12/2048 x 13 = 3.28px 좁습니다(허용 0.5px). macOS에서만 검사하고, `trak` 표가 없는 플랫폼에서는 두 너비가 같음만 봅니다.
+11. 시스템 글꼴(SF)은 글꼴 크기에 맞춰 광학 크기 축 `opsz`를 정해 그리고 잽니다([leader, 2026-12-03], 이슈 #1109). SF는 `opsz` 17에서 96까지의 가변 글꼴이고, CoreText와 Chromium은 `opsz`를 글꼴 크기(pt)로 둡니다. 지금 렌더러는 글꼴이 불러진 상태인 `opsz` 17에 고정해 두어, 20px 이상에서 SF의 좁은 Display 설계가 아니라 Text 설계의 간격으로 그립니다. 값은 축 범위(17 이상 96 이하)로 자릅니다. 측정과 그리기는 같은 값을 쓰고, 굵기(`wght`)는 요청한 값을 그대로 둡니다. `fr40_system_ui_sets_sf_at_its_optical_size`: `system-ui` 판그램(위와 같음)의 너비를 11px, 13px, 20px에서 잰 값이, 각각 `opsz`를 그 크기로 복제한 `.AppleSystemUIFont`의 커닝된 너비에 `trak` 자간(`trak` 표의 보통 트랙, 글리프당 값/2048 x 크기)을 더한 기준값과 0.5px 이내이고, 기록해 둔 CoreText와 Chromium 너비 234.11(11px), 270.12(13px), 388.66(20px)과 1px 이내입니다. 11px의 `opsz`는 17로 자릅니다. 기준값 계산에 쓰는 `trak` 값은 11px +12, 13px -12, 20px -46 글꼴 단위(unitsPerEm 2048)입니다. macOS에서만 검사합니다. 20px 판그램은 이 변경 없이는 약 420.6px로 32px 넓습니다.
 
 - HTML 화면의 접근성 배율(시스템 글꼴 배율을 `absolute_size` 텍스트에 어떻게 반영할지)은 아직 정하지 않았습니다. 검토 문서를 만들어 소유자가 정합니다. `absolute_size` 칸 자체는 어느 결정에서도 필요합니다.
 ### FR-41 Transform과 렌더러가 재생하는 애니메이션 (`Agreed`, 진행 중, 이슈 #105, PR #83)
@@ -5901,7 +5903,7 @@ compose_rust_host_dispatch_event: click 1
 
 ### 수용 기준
 
-1. **측정값과 그려진 크기가 같습니다.** 같은 텍스트와 모양을 `AtMost(w)`로 잰 결과와, Renderer가 폭 `w`의 `Text` 노드로 그린 결과의 너비, 높이, 첫 기준선, 줄 수가 비트 단위로 같습니다. 대상은 다음 네 가지입니다.
+1. **측정값과 그려진 크기가 같습니다.** 같은 텍스트와 모양을 `AtMost(w)`로 잰 결과와, Renderer가 폭 `w`의 `Text` 노드로 그린 결과의 높이, 첫 기준선, 줄 수가 비트 단위로 같습니다. **너비는 반올림하지 않은 값입니다**(#1107, 리더 승인 2026-11-27): 줄을 바꾼 글의 가장 넓은 폭(`min(maxIntrinsicWidth, w)`)을 소수로 돌려주고, 그려진 상자는 그 값을 장치 픽셀 단위로 올린 크기입니다. HTML 레이아웃은 글자 폭을 소수로 더해 나가므로, 정수로 올린 값을 돌려주면 한 덩이마다 1~2 px씩 넓어지고 한 줄에 놓인 덩이들의 오차가 쌓입니다(탭 줄 하나에서 4.97 px). 그 대신 **텍스트 노드에 준 폭 제약은 장치 픽셀로 바꿀 때 올리고 내리지 않습니다.** Host가 잰 소수 폭(예: 88.44 dp)을 그대로 노드 폭으로 주면 반올림한 88 px 제약에서 마지막 낱말이 다음 줄로 넘어가기 때문입니다. 대상은 다음 네 가지입니다.
    - 라틴
    - 한국어(단어 경계 줄바꿈)
    - 이모지
@@ -5909,7 +5911,7 @@ compose_rust_host_dispatch_event: click 1
 
    마지막 줄 폭과 `truncated`도 같아야 합니다. 같은 기준을 FR-40의 칸에도 적용합니다. 한국어 `word_break`의 `Normal`과 `KeepAll`, 탭이 든 `pre` 문자열, `absolute_size` 문자열입니다.
 
-   (pr2_measured_text_matches_the_drawn_text, Kotlin 측 테스트)
+   (pr2_measured_text_matches_the_drawn_text, Kotlin 측 테스트. 소수 너비는 pr2_measured_width_is_not_rounded_to_whole_pixels, 그 폭을 받은 노드가 줄을 더 바꾸지 않는 것은 pr2_a_text_given_its_measured_width_keeps_its_lines)
 2. `MinContent`와 `MaxContent`가 Compose `ParagraphIntrinsics`의 `minIntrinsicWidth`, `maxIntrinsicWidth`와 같습니다(pr2_intrinsic_widths_match_compose).
 3. 이미 적용된 노드를 잰 크기가, 같은 제약에서 Compose 레이아웃이 그 노드에 준 크기와 같습니다. 대상은 `Button`, `TextField`, `Column` 안의 `Text` 둘입니다(pr2_measured_node_matches_its_layout).
 4. 아직 적용되지 않은 노드는 `UnknownNode`를 받고, 같은 호출의 나머지 요청은 정상으로 잽니다(pr2_unknown_node_is_reported_per_record).

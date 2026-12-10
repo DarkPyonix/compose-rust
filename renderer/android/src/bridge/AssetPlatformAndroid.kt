@@ -165,6 +165,14 @@ private fun buildSystemFontFamily(name: String): FontFamily? {
 @Suppress("UNUSED_PARAMETER")
 internal fun fontTracking(family: FontFamily?, weight: Int, italic: Boolean): FontTracking? = null
 
+/**
+ * [family] itself: no face here is given an optical size. Android sets text through its own
+ * text stack rather than Skia's paragraph, which loads a face once and keeps it at one
+ * optical size, and Android's own faces (Roboto, Noto) have no optical size axis to set.
+ */
+@Suppress("UNUSED_PARAMETER")
+internal fun opticalSizeFamily(family: FontFamily?, size: Float, weight: Int, italic: Boolean): FontFamily? = family
+
 /** Draws the document into the whole of the current drawing area. */
 internal fun DrawScope.drawVectorDocument(document: VectorDocument) = drawSvgDocument(document)
 
@@ -233,3 +241,20 @@ internal fun CacheDrawScope.blurredShadow(
  * is nothing to blur.
  */
 private fun composeBlurRadius(sigma: Float): Float = kotlin.math.max(0f, (sigma - 0.5f) / 0.57735f)
+
+/**
+ * Where a line of [text] may end, as offsets after 0 in increasing order, the end of the
+ * text last: ICU's opportunities, which are the ones Android's line breaker breaks at.
+ */
+internal fun lineBreakOpportunities(text: String): IntArray {
+    if (text.isEmpty()) return IntArray(0)
+    val breaks = android.icu.text.BreakIterator.getLineInstance()
+    breaks.setText(text)
+    val out = ArrayList<Int>()
+    var at = breaks.next()
+    while (at != android.icu.text.BreakIterator.DONE) {
+        if (at > 0) out += at
+        at = breaks.next()
+    }
+    return out.toIntArray()
+}
