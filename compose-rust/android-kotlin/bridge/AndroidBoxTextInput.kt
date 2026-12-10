@@ -90,7 +90,7 @@ private class AndroidBoxTextInputNode(
                         startInputMethod(
                             object : PlatformTextInputMethodRequest {
                                 override fun createInputConnection(outAttributes: EditorInfo): InputConnection =
-                                    BoxInputConnection(node, outAttributes)
+                                    BoxInputConnection(node.view, { node.input }, node::caretInRoot, outAttributes)
                             },
                         )
                     }
@@ -108,41 +108,48 @@ private class AndroidBoxTextInputNode(
         session = null
     }
 
-    /** Tells the input method where the caret is, for a floating or handwriting keyboard. */
-    fun reportCaret() {
-        val caret = input.caretRectInRoot(bounds, density)
-        val onScreen = IntArray(2)
-        view.getLocationOnScreen(onScreen)
-        val matrix = Matrix().apply { setTranslate(onScreen[0].toFloat(), onScreen[1].toFloat()) }
-        val info = CursorAnchorInfo.Builder()
-            .setMatrix(matrix)
-            .setSelectionRange(input.composing.length, input.composing.length)
-            .apply {
-                if (input.isComposing) setComposingText(0, input.composing)
-            }
-            .setInsertionMarkerLocation(
-                caret.left,
-                caret.top,
-                caret.bottom,
-                caret.bottom,
-                CursorAnchorInfo.FLAG_HAS_VISIBLE_REGION,
-            )
-            .build()
-        val manager = view.context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-        manager.updateCursorAnchorInfo(view, info)
-    }
+    /** Where the caret is in the root view, in pixels. */
+    fun caretInRoot(): Rect = input.caretRectInRoot(bounds, density)
+}
+
+/**
+ * Where the caret is, as an input method reads it: [caretInRoot] in the view's pixels,
+ * with a matrix that moves the view's pixels to the screen's, which [viewOnScreen] says.
+ */
+internal fun boxCursorAnchorInfo(input: BoxTextInput, caretInRoot: Rect, viewOnScreen: IntArray): CursorAnchorInfo {
+    val matrix = Matrix().apply { setTranslate(viewOnScreen[0].toFloat(), viewOnScreen[1].toFloat()) }
+    return CursorAnchorInfo.Builder()
+        .setMatrix(matrix)
+        .setSelectionRange(input.composing.length, input.composing.length)
+        .apply {
+            if (input.isComposing) setComposingText(0, input.composing)
+        }
+        .setInsertionMarkerLocation(
+            caretInRoot.left,
+            caretInRoot.top,
+            caretInRoot.bottom,
+            caretInRoot.bottom,
+            CursorAnchorInfo.FLAG_HAS_VISIBLE_REGION,
+        )
+        .build()
 }
 
 /**
  * What the keyboard edits: the composition alone, which is reported to the Host and never
  * kept as text of the renderer's. Deletion outside a composition is sent on as the
  * Backspace or Delete key, so it reaches the node's key handlers as a hardware key would.
+ *
+ * [keySink] and [cursorSink] are where those keys and the caret go; the defaults hand them
+ * to the view and to the input method manager, and a test records them instead.
  */
-private class BoxInputConnection(
-    private val node: AndroidBoxTextInputNode,
+internal class BoxInputConnection(
+    private val view: View,
+    private val input: () -> BoxTextInput,
+    private val caretInRoot: () -> Rect,
     outAttributes: EditorInfo,
-) : BaseInputConnection(node.view, false) {
-    private val input: BoxTextInput get() = node.input
+    private val keySink: ((KeyEvent) -> Unit)? = null,
+    private val cursorSink: ((CursorAnchorInfo) -> Unit)? = null,
+) : BaseInputConnection(view, false) {
     private var cursorUpdates = false
 
     init {
@@ -153,24 +160,24 @@ private class BoxInputConnection(
     }
 
     override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
-        input.compose(text?.toString().orEmpty())
-        if (cursorUpdates) node.reportCaret()
+        input().compose(text?.toString().orEmpty())
+        if (cursorUpdates) reportCaret()
         return true
     }
 
     override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
-        input.commit(text?.toString().orEmpty())
-        if (cursorUpdates) node.reportCaret()
+        input().commit(text?.toString().orEmpty())
+        if (cursorUpdates) reportCaret()
         return true
     }
 
     override fun finishComposingText(): Boolean {
-        input.finishComposing()
+        input().finishComposing()
         return true
     }
 
     override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
-        if (input.isComposing) return true
+        if (input().isComposing) return true
         repeat(beforeLength) { sendKey(KeyEvent.KEYCODE_DEL) }
         repeat(afterLength) { sendKey(KeyEvent.KEYCODE_FORWARD_DEL) }
         return true
@@ -179,13 +186,30 @@ private class BoxInputConnection(
     override fun requestCursorUpdates(cursorUpdateMode: Int): Boolean {
         cursorUpdates = cursorUpdateMode and InputConnection.CURSOR_UPDATE_MONITOR != 0
         if (cursorUpdateMode and InputConnection.CURSOR_UPDATE_IMMEDIATE != 0 || cursorUpdates) {
-            node.reportCaret()
+            reportCaret()
         }
         return true
     }
 
+    /** Tells the input method where the caret is, for a floating or handwriting keyboard. */
+    private fun reportCaret() {
+        val onScreen = IntArray(2)
+        view.getLocationOnScreen(onScreen)
+        val info = boxCursorAnchorInfo(input(), caretInRoot(), onScreen)
+        val sink = cursorSink
+        if (sink != null) {
+            sink(info)
+        } else {
+            val manager = view.context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            manager.updateCursorAnchorInfo(view, info)
+        }
+    }
+
     private fun sendKey(code: Int) {
-        sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
-        sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+        for (action in intArrayOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+            val event = KeyEvent(action, code)
+            val sink = keySink
+            if (sink != null) sink(event) else sendKeyEvent(event)
+        }
     }
 }
