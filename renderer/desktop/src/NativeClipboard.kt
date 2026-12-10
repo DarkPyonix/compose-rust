@@ -15,8 +15,6 @@ import org.thisisthepy.compose.window.TextPasteboard
 import org.thisisthepy.compose.window.copyText
 import org.thisisthepy.compose.window.hasText
 import org.thisisthepy.compose.window.pasteText
-import org.thisisthepy.compose.window.graalvm.macos.readClipboard
-import org.thisisthepy.compose.window.graalvm.macos.writeClipboard
 import java.awt.datatransfer.Transferable
 
 // The clipboard of a window that has no toolkit.
@@ -77,7 +75,7 @@ internal class PasteboardClipboard(
 
 @Suppress("DEPRECATION")
 internal class WindowClipboardManager(
-    private val pasteboard: PasteboardClipboard = PasteboardClipboard(::readClipboard, ::writeClipboard),
+    private val pasteboard: PasteboardClipboard = PasteboardClipboard(::readNativeClipboard, ::writeNativeClipboard),
 ) : ClipboardManager {
     override fun getText(): AnnotatedString? =
         pasteboard.getContents(null)?.let { AnnotatedString(it.getTransferData(DataFlavor.stringFlavor) as String) }
@@ -89,7 +87,7 @@ internal class WindowClipboardManager(
 }
 
 internal class WindowClipboardImpl(
-    private val pasteboard: PasteboardClipboard = PasteboardClipboard(::readClipboard, ::writeClipboard),
+    private val pasteboard: PasteboardClipboard = PasteboardClipboard(::readNativeClipboard, ::writeNativeClipboard),
 ) : Clipboard {
     override suspend fun getClipEntry(): ClipEntry? = pasteboard.getContents(null)?.let(::ClipEntry)
 

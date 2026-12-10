@@ -3,14 +3,18 @@
 package dev.darkpyonix.composerust.ui.platform
 
 import androidx.compose.ui.graphics.asSkiaBitmap
+import org.graalvm.nativeimage.UnmanagedMemory
 import org.graalvm.nativeimage.c.function.CFunction
-import org.thisisthepy.compose.window.graalvm.macos.setApplicationIcon
+import org.graalvm.nativeimage.c.type.CCharPointer
+import org.graalvm.nativeimage.c.type.CTypeConversion
+import org.graalvm.word.Pointer
 
 // The few calls into a window's C that the Compose half makes and the fork's window modules do
 // not wrap: the caret for the input method, what the application's own caption buttons do, the
 // hand-off of a drag to the window manager, and a paste the window is holding. The C symbols are
-// the ones the fork's `x11_window.c` and `appkit_window.m` define, and every desktop's C answers
-// them, so these are declared once here.
+// the ones the fork's `x11_window.c`, `appkit_window.m` and `win32_window.c` all define, so these
+// are declared once here. The Win32 and X11 loops reach the clipboard and the icon through these
+// rather than through the AppKit module's wrappers, so their images name nothing of that module.
 
 @CFunction("dxc_native_set_ime_spot")
 private external fun setImeSpot(x: Float, y: Float)
@@ -20,6 +24,54 @@ private external fun windowAction(action: Int)
 
 @CFunction("dxc_native_window_begin_drag")
 private external fun beginWindowDrag(edge: Int)
+
+@CFunction("dxc_native_clipboard_read")
+private external fun clipboardRead(out: Pointer?, capacity: Int): Int
+
+@CFunction("dxc_native_clipboard_write")
+private external fun clipboardWrite(text: CCharPointer?)
+
+@CFunction("dxc_native_set_icon")
+private external fun setIcon(rgba: CCharPointer?, width: Int, height: Int)
+
+/** The most text a paste reads from the window's clipboard, in UTF-8 bytes. */
+private const val CLIPBOARD_BYTES = 4 * 1024 * 1024
+
+/** What is on the window's clipboard, or empty where it holds something that is not text. */
+internal fun readNativeClipboard(): String {
+    val buffer = UnmanagedMemory.malloc<Pointer>(CLIPBOARD_BYTES)
+    try {
+        val length = clipboardRead(buffer, CLIPBOARD_BYTES)
+        if (length <= 0) return ""
+        val bytes = ByteArray(length)
+        for (index in 0 until length) {
+            bytes[index] = buffer.readByte(index)
+        }
+        return String(bytes, Charsets.UTF_8)
+    } finally {
+        UnmanagedMemory.free(buffer)
+    }
+}
+
+/** Puts text on the window's clipboard, replacing what was there. */
+internal fun writeNativeClipboard(text: String) {
+    val holder = CTypeConversion.toCString(text)
+    try {
+        clipboardWrite(holder.get())
+    } finally {
+        holder.close()
+    }
+}
+
+/** Puts premultiplied RGBA pixels, row after row, on the application as its icon. */
+private fun setNativeIcon(rgba: ByteArray, width: Int, height: Int) {
+    val holder = CTypeConversion.toCBytes(rgba)
+    try {
+        setIcon(holder.get(), width, height)
+    } finally {
+        holder.close()
+    }
+}
 
 /** Tells the window where the caret is, so the input method's candidates open beside it. */
 internal fun reportCaret(textInput: NativeTextInput) {
@@ -59,12 +111,12 @@ internal fun applyNamedIcon(host: dev.darkpyonix.composerust.runtime.ComposeRust
     val raster = host.table.assets.asset(id) as? dev.darkpyonix.composerust.ui.node.Asset.Raster
         ?: return false
     iconPixels(raster.bitmap)?.let { (pixels, width, height) ->
-        setApplicationIcon(pixels, width, height)
+        setNativeIcon(pixels, width, height)
     }
     return true
 }
 
-/** The pixels [setApplicationIcon] takes, from a picture Compose holds. */
+/** The pixels [setNativeIcon] takes, from a picture Compose holds. */
 internal fun iconPixels(picture: androidx.compose.ui.graphics.ImageBitmap): Triple<ByteArray, Int, Int>? {
     val bitmap = picture.asSkiaBitmap()
     val info = org.jetbrains.skia.ImageInfo(
