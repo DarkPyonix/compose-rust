@@ -5591,21 +5591,6 @@ pub mod storage {
 3. `OnCompositionChange` 핸들러가 붙은 `TextField`에서 조합 범위가 생기면 `CompositionChanged(true)`가, 조합이 끝나면 `CompositionChanged(false)`가 그 핸들러 id로 전달됩니다(`fr65_text_field_reports_composition_changes`).
 4. **`ui`에서의 포커스 요청**(이슈 #476). `ui` 위젯 스코프에 `.focus_handle(&FocusHandle)`이 있고, `FocusHandle::request()`가 다음 배치에 그 노드의 `RequestFocus`를 한 번 기록합니다. Dialog나 Sheet가 아닌 오버레이(서랍, 팝업 메뉴)를 연 앱이, 열 때 오버레이 컨테이너에 포커스를 주고 Esc로 닫을 때 연 컨트롤로 되돌리는 데 씁니다. 와이어 변경은 없습니다(`fr65_ui_focus_handle_requests_focus_for_its_node`).
 5. **누를 수 있는 컨테이너의 포커스**(이슈 #473). `OnClick`이나 `Clickable`을 가진 컨테이너에 대한 `RequestFocus`는 자식이 아니라 그 컨테이너 자신에게 포커스를 줍니다. 눈에 보이는 동작 변경입니다. 전에는 요청이 컨테이너의 클릭 대상 뒤에 붙어 자식 쪽으로 포커스를 옮겼습니다(fr71_focus_action_reaches_a_pressable_container_and_a_text_field).
-6. **포커스된 비입력 노드의 텍스트 입력**(이슈 #1155, dioxus-compose#345 요청, [leader, 2026-12-11]). 자기 글자를 직접 그리는 포커스 가능한 상자(HTML의 `div tabindex=0`, 예를 들어 Ember 편집기의 터미널)는 지금 키보드 포커스와 키 이벤트는 받지만 플랫폼 텍스트 입력이 붙지 않아, OS IME가 조합할 곳이 없고 조합 이벤트도 오지 않습니다.
-   - **`PropertyKind::OnTextInput`**(핸들러 id, 속성 태그 274). `Box`, `Column`, `Row`에만 허용합니다. 이 속성이 있는 노드는 포커스 대상이 되고, 그 노드가 포커스를 가진 동안 Renderer는 플랫폼 텍스트 입력 세션(Compose의 `PlatformTextInputModifierNode`와 `establishTextInputSession`)을 엽니다. macOS, Windows, Linux, iOS, 웹은 skiko의 입력 요청으로, Android는 그 요청이 만드는 `InputConnection`으로 엽니다. 여섯 플랫폼 모두 같은 단계와 같은 규칙을 따릅니다. 속성이 없는 노드에는 아무것도 붙지 않으며, 그런 트리의 와이어는 지금과 한 바이트도 다르지 않습니다.
-   - **`HostEvent::TextInput { phase: u32, text: &str }`**(이벤트 태그 89, 페이로드 형식 50, 28바이트 고정 레코드: 16바이트 머리, `phase: u32`, 글의 문자열 참조). `phase`는 0 조합 시작(그 순간 조합 중인 글), 1 조합 갱신(조합 중인 글 전체), 2 조합 끝(확정된 글, 취소면 빈 글), 3 조합 없이 확정된 글(조합을 거치지 않는 입력의 문자 하나 또는 IME가 바로 넣은 글)입니다. 3을 넘는 `phase`는 `ProtocolError`이고 프로세스는 죽지 않습니다.
-   - **키가 먼저입니다.** `OnKeyDown`이 소비한 키는 IME와 텍스트 입력으로 가지 않으므로 그 키의 글자는 `TextInput`으로 오지 않습니다. 조합 중에는 FR-12의 규칙대로 `KeyDown`과 `KeyUp`이 Host로 가지 않습니다.
-   - **포커스를 잃으면** 열린 조합은 그때까지 조합한 글로 `phase = 2` 한 번을 보내고 끝납니다. 세션은 포커스와 함께 닫힙니다. 조합 중에 `OnTextInput`이 지워지거나 노드가 사라져도 같은 `phase = 2` 한 번이 마지막 핸들러 id로 갑니다.
-   - **`PropertyKind::TextInputCaret`**(blob, 속성 태그 275). 노드 기준 dp 사각형 `x, y, width, height`(`f32` 네 개, 16바이트)이며 Host가 자기가 그린 캐럿 위치를 알려 줍니다. `Box`, `Column`, `Row`에만 허용합니다. 있으면 IME 후보 창(Android에서는 `CursorAnchorInfo`의 삽입 표시)을 모든 플랫폼에서 그 사각형에 둡니다. 없거나 16바이트가 아니면 노드의 왼쪽 가장자리, 노드 높이만큼의 캐럿으로 두어 후보 창이 노드 바로 아래 왼쪽에 열립니다. `ui`의 `Box`, `Column`, `Row`에 `text_input_caret: Option<[f32; 4]>`가 있습니다.
-   - **D5는 그대로입니다.** 조합 상태는 Renderer의 것이고 Host는 알림과 확정된 글을 받을 뿐입니다. Host가 글을 Renderer로 돌려보내는 경로는 없습니다.
-   - `ui`의 `Box`, `Column`, `Row`에 `on_text_input(impl FnMut(TextInput))`가 있고(`TextInput::phase()`가 `TextInputPhase`, `TextInput::text()`가 글), `writer::event_property`는 `"textinput" | "ontextinput"`를 이 속성으로 매핑합니다. dioxus-compose가 `oncompositionstart`, `oncompositionupdate`, `oncompositionend`와 확정된 글을 여기에 매핑합니다.
-
-   수용 기준.
-   1. `TextInput` 이벤트가 네 `phase` 모두에 대해 같은 바이트로 왕복하고, 범위 밖 `phase`와 길이가 틀린 레코드는 오류로 보고됩니다. Kotlin의 `Protocol.encodeEvent`가 같은 바이트를 만듭니다(`fr65_text_input_round_trips`).
-   2. `on_text_input`을 준 `Box`, `Column`, `Row`는 `OnTextInput` 하나를 보내고, 주지 않은 노드는 보내지 않습니다. 핸들러는 `phase`와 글을 받습니다(`fr65_on_text_input_travels_as_a_handler_property`, `fr65_text_input_reaches_the_handler`).
-   3. `OnTextInput`이 있는 상자가 포커스를 가지면 조합 시작, 갱신, 확정이 0, 1, 2 순서로 그 핸들러 id에 가고, 조합 없는 글자는 3으로 갑니다. 조합 중에 포커스를 잃거나 `OnTextInput`이 지워지면 2가 한 번 갑니다(`fr65_removing_on_text_input_ends_the_composition`). `OnKeyDown`이 소비한 키의 글자는 오지 않습니다. `OnTextInput`이 없는 노드나 허용되지 않은 위젯에는 텍스트 입력이 붙지 않습니다(`fr65_box_text_input_reports_composition_phases`, `fr65_box_text_input_skips_keys_the_host_consumed`, `fr65_on_text_input_is_only_for_box_column_and_row`).
-   4. `text_input_caret`을 준 `Box`, `Column`, `Row`는 16바이트 `TextInputCaret` 하나를 보내고, 주지 않으면 보내지 않습니다. Renderer는 그 사각형을 노드 위치와 밀도로 루트 좌표로 옮겨 후보 창 위치로 쓰고, 없으면 노드 왼쪽 가장자리를 씁니다(`fr65_text_input_caret_travels_as_sixteen_bytes`, `fr65_text_input_caret_places_the_candidate_window`).
-   5. 수동 검사(§6 방식): `OnTextInput`이 있는 포커스된 tabindex 상자에서 macOS, Windows, Linux, Android, iOS, 웹의 한글 2벌식 입력이 조합 이벤트를 만들고, 후보 창이 `TextInputCaret` 위치에 열리며, 표시가 없는 상자에서는 아무 이벤트도 만들지 않습니다. 데스크톱은 native-image 빌드, Android와 iOS는 기기 또는 시뮬레이터, 웹은 브라우저에서 확인합니다.
 
 ### FR-83 글꼴 기능 설정: 탭 숫자와 OpenType 기능 (`Draft`, 이슈 #306,)
 
