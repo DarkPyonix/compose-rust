@@ -123,7 +123,8 @@ check() {
     local missing="" duplicated=""
     for symbol in $declared $own; do
         # A definition, not a mention: the name after a return type at the start of a
-        # line, which is how every one of these files writes them.
+        # line, which is how every one of these files writes them. A prototype, which ends
+        # in a semicolon, is a mention.
         local defined
         # Ending in `|| true`, because a symbol nothing defines is what this is looking
         # for and grep answers that with a failure the shell would otherwise exit on.
@@ -131,9 +132,8 @@ check() {
         for file in $files; do
             [ -f "$file" ] || continue
             local count
-            # A prototype (the line ends in ");") declares a name and defines nothing.
-            count="$(for_desktop "$macro" "$file" | grep -Ev '\)[[:space:]]*;[[:space:]]*$' |
-                grep -Ec "^[a-zA-Z_][a-zA-Z0-9_ *]*[ *]$symbol\(" || true)"
+            count="$(for_desktop "$macro" "$file" |
+                grep -E "^[a-zA-Z_][a-zA-Z0-9_ *]*[ *]$symbol\(" | grep -Evc '\)[ \t]*;[ \t]*$' || true)"
             defined=$((defined + count))
         done
         [ -n "$defined" ] || defined=0
@@ -157,7 +157,7 @@ check() {
 # reached from the renderer's own X11 loop and the window's event reading, so they have to
 # resolve on macOS and Windows as well, where they do nothing: an image that lacks one fails
 # to link (Windows) or dies at its first call (macOS, which binds lazily).
-reached_x11_names="dxc_native_wake dxc_native_window_origin
+reached_x11_names="dxc_native_wake dxc_native_window_origin dxc_native_window_focused
 dxc_native_ime_reset dxc_native_resize_serial dxc_native_window_server_size
 dxc_native_debug_resize"
 check macOS __APPLE__ "$macos_fork_names $reached_x11_names" $macos_files
