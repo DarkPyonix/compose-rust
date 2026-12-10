@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### A first transition from what is presented no longer jumps to its end
+
+A transition whose first keyframe is marked `from_presented` starts from its own first value when no animation of that property is playing on the node. Before, it started from the node's modifier, which the same batch had already set to the end value, so a CSS transition on opacity, a background colour or a transform played from end to end and appeared to jump. A transition that changes course mid-way still carries on from what the node shows. No wire change ([#1214](https://github.com/DarkPyonix/compose-rust/issues/1214)).
+
 ### `NativeView` on the Windows Kotlin/Native renderer
 
 The Windows renderer places a Host's platform view in its window. The view is an `HWND` made against the handle that `NativeViewParent` reports, with `kind` `Win32`. The window puts it in a child window of its own, above the frame and above every view attached before it. The view is cut to its ancestors' clip, the surfaces drawn above it are cut out of it, and it moves with the frame it was laid out in. Its focus is reported, and the pointer leaving the scene for it and coming back reaches the scene as an exit and an enter. The view is never destroyed: it is hidden when it is detached or the window closes. See [#932](https://github.com/DarkPyonix/compose-rust/issues/932).
