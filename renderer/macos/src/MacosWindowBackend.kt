@@ -191,7 +191,7 @@ class MacosWindowBackend(
             val previousOnFrameDrawn = created.onFrameDrawn
             created.onFrameDrawn = { width, height ->
                 previousOnFrameDrawn?.invoke(width, height)
-                created.host?.describeForReaders(drew = true)
+                created.host?.describeForReaders()
                 osMenu?.afterFrame()
             }
         } else {
