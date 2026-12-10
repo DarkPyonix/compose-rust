@@ -23,8 +23,8 @@ use crate::runtime::composer::{EventCallback, OwnedAttr};
 use crate::schema::{
     Alignment, Arrangement, ButtonKind, ButtonVariant, ColorRole, CompactNavigation, ContentScale,
     HorizontalAlignment, IconRole, OverflowWrap, Paint, PopoverAlign, PopoverPlacement,
-    SheetDetents, SheetPresentation, SlotRole, Snap, SpaceRole, TextAlign, TextOverflow, TypeRole,
-    VerticalAlignment, WidgetKind, WordBreak,
+    ScrollbarWidth, SheetDetents, SheetPresentation, SlotRole, Snap, SpaceRole, TextAlign,
+    TextOverflow, TypeRole, VerticalAlignment, WidgetKind, WordBreak,
 };
 use crate::spans::TextSpans;
 use crate::{BackRequested, FileDrop, KeyEvent, MotionFinished, PointerEvent, PointerKinds};
@@ -926,6 +926,7 @@ macro_rules! scroll_container {
             modifier: Modifier,
             scroll_state: Option<ScrollState>,
             snap: Snap,
+            scrollbar: ScrollbarWidth,
             pointer: Option<PointerSubscription>,
             on_click: Option<Box<dyn FnMut()>>,
             focus_and_keys: FocusAndKeyHandlers,
@@ -938,6 +939,7 @@ macro_rules! scroll_container {
                 modifier: Modifier::new(),
                 scroll_state: None,
                 snap: Snap::None,
+                scrollbar: ScrollbarWidth::Auto,
                 pointer: None,
                 on_click: None,
                 focus_and_keys: FocusAndKeyHandlers::default(),
@@ -965,9 +967,20 @@ macro_rules! scroll_container {
                 self
             }
 
+            /// How the scrollbar is drawn, like CSS `scrollbar-width`.
+            ///
+            /// `ScrollbarWidth::Auto`, the default, draws it at the design system's
+            /// thickness and colour. `Thin` draws it at half that thickness. `None` draws
+            /// no bar; the content still scrolls.
+            pub(crate) fn scrollbar(mut self, scrollbar: ScrollbarWidth) -> Self {
+                self.scrollbar = scrollbar;
+                self
+            }
+
             fn compose(&mut self, content: impl FnOnce()) {
                 let modifier = std::mem::take(&mut self.modifier);
                 let snap = self.snap;
+                let scrollbar = self.scrollbar;
                 let scroll_state = self.scroll_state.take();
                 let pointer = self.pointer.take();
                 let mut listeners = Vec::new();
@@ -985,6 +998,13 @@ macro_rules! scroll_container {
                         // container that says nothing travels as it did before snapping.
                         if snap != Snap::None {
                             attrs.push(("snap", OwnedAttr::Int(i64::from(u16::from(snap)))));
+                        }
+                        // The design system's bar is the default and is not sent.
+                        if scrollbar != ScrollbarWidth::Auto {
+                            attrs.push((
+                                "scrollbar_width",
+                                OwnedAttr::Int(i64::from(u16::from(scrollbar))),
+                            ));
                         }
                         attrs.append(&mut subscription);
                     },

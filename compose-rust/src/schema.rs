@@ -1823,6 +1823,10 @@ pub const ROLE_ENUM_SCHEMA: &[RoleEnumSchema] = &[
         variants: SNAP_SCHEMA,
     },
     RoleEnumSchema {
+        name: "ScrollbarWidth",
+        variants: SCROLLBAR_WIDTH_SCHEMA,
+    },
+    RoleEnumSchema {
         name: "MinimapSide",
         variants: MINIMAP_SIDE_SCHEMA,
     },
@@ -2073,6 +2077,19 @@ define_wire_enum!(SNAP_SCHEMA, Snap {
     ItemStart = 1,
 } unlisted {
     None = 0,
+});
+
+// How a `ScrollRow` or `ScrollColumn` draws its scrollbar, as CSS `scrollbar-width`.
+//
+// `Auto`, the default and never sent, draws the bar at the design system's scrollbar
+// thickness. `Thin` draws it at half that thickness. `None` draws no bar and leaves
+// scrolling as it was. The bar's colour and whether it stays visible are the design
+// system's.
+define_wire_enum!(SCROLLBAR_WIDTH_SCHEMA, ScrollbarWidth {
+    Thin = 1,
+    None = 2,
+} unlisted {
+    Auto = 0,
 });
 
 // How an `Image` lays its picture into the box it was given, as Compose's `ContentScale`.
@@ -4596,6 +4613,10 @@ crate::extensions::define_property_schema_with_extensions!(define_wire_enum; PRO
     // entries is a separator and needs no mark. A menu made only of entries is one the
     // operating system can put up as its own.
     MenuEntry = 229,
+    // How a `ScrollRow` or `ScrollColumn` draws its scrollbar, as a `ScrollbarWidth` tag.
+    // Absent or 0 draws it at the design system's thickness. 230 to 272 are held by
+    // properties on other branches.
+    ScrollbarWidth = 273,
 });
 
 /// What happened, for each event the Renderer can send.
