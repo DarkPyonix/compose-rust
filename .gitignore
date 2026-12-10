@@ -59,3 +59,4 @@ compose-build/
 
 # A test once left a cargo target directory named after itself in the root.
 /target-*/
+renderer/web/browser-tests/node_modules/
