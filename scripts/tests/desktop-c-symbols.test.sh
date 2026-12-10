@@ -59,9 +59,11 @@ declared="$(printf '%s\n' $declared $loop_names | sort -u)"
 # again here, so that adding a file to a build is not a way of quietly failing this.
 macos_files="$(grep -ho 'c/[a-z0-9_]*\.[mc]' "$scripts/build-native.sh" | sort -u)
 $fork_window/graalvm/graalvm-macos/native/appkit_window.m
-$fork_window/graalvm/graalvm-macos/native/appkit_accessibility.h"
+$fork_window/graalvm/graalvm-macos/native/appkit_accessibility.h
+$fork_window/graalvm/graalvm-macos/native/appkit_native_views.h"
 linux_files="$(grep -ho 'c/[a-z0-9_]*\.[mc]' "$scripts/build-native-linux.sh" | sort -u)
-$fork_window/graalvm/graalvm-linux/c/x11_window.c"
+$fork_window/graalvm/graalvm-linux/c/x11_window.c
+$fork_window/linux-shared/c/x11_native_views.c"
 windows_files="$(grep -ho 'c[/\\][a-z0-9_]*\.[mc]' "$scripts/build-native-windows.ps1" |
     tr '\\' '/' | sort -u)
 $fork_window/windows-shared/c/win32_window.c
@@ -117,7 +119,8 @@ check() {
     local missing="" duplicated=""
     for symbol in $declared $own; do
         # A definition, not a mention: the name after a return type at the start of a
-        # line, which is how every one of these files writes them.
+        # line, which is how every one of these files writes them. A prototype, which ends
+        # in a semicolon, is a mention.
         local defined
         # Ending in `|| true`, because a symbol nothing defines is what this is looking
         # for and grep answers that with a failure the shell would otherwise exit on.
@@ -126,7 +129,7 @@ check() {
             [ -f "$file" ] || continue
             local count
             count="$(for_desktop "$macro" "$file" |
-                grep -Ec "^[a-zA-Z_][a-zA-Z0-9_ *]*[ *]$symbol\(" || true)"
+                grep -E "^[a-zA-Z_][a-zA-Z0-9_ *]*[ *]$symbol\(" | grep -Evc '\)[ \t]*;[ \t]*$' || true)"
             defined=$((defined + count))
         done
         [ -n "$defined" ] || defined=0
