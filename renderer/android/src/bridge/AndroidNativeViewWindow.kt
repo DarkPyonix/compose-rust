@@ -59,6 +59,9 @@ class AndroidNativeViewWindow(private val root: View) : NativeViewWindow {
 
     private val slots = mutableStateMapOf<Int, Slot>()
     private var focusedSlotId: Int? = null
+
+    // The slot that had focus when the window went inactive, to take it back on return.
+    private var suspendedSlotId: Int? = null
     private var handle: Long = AndroidNativeViews.register(root)
 
     // A press inside a view gives it Android focus without anything here asking for it; this
@@ -107,6 +110,7 @@ class AndroidNativeViewWindow(private val root: View) : NativeViewWindow {
             slot.view.clearFocus()
             loseFocus(id)
         }
+        if (!visible && suspendedSlotId == id) suspendedSlotId = null
         slot.visible = visible
         // Hidden, not removed: the view keeps its state (a page, a caret) for when it shows again.
         slot.view.visibility = if (visible) View.VISIBLE else View.INVISIBLE
@@ -119,6 +123,7 @@ class AndroidNativeViewWindow(private val root: View) : NativeViewWindow {
     }
 
     override fun focusScene() {
+        suspendedSlotId = null
         val previous = focusedSlotId ?: return
         slots[previous]?.view?.clearFocus()
         loseFocus(previous)
@@ -126,6 +131,7 @@ class AndroidNativeViewWindow(private val root: View) : NativeViewWindow {
 
     override fun detach(id: Int) {
         val slot = slots.remove(id) ?: return
+        if (suspendedSlotId == id) suspendedSlotId = null
         if (focusedSlotId == id) {
             slot.view.clearFocus()
             loseFocus(id)
@@ -183,6 +189,22 @@ class AndroidNativeViewWindow(private val root: View) : NativeViewWindow {
             at = at.parent as? View
         }
         return null
+    }
+
+    /**
+     * The window stopped being the active one ([active] false) or became it again. A view
+     * with focus reports losing it, and reports taking it back when the window returns.
+     */
+    fun windowFocusChanged(active: Boolean) {
+        if (!active) {
+            val id = focusedSlotId ?: return
+            suspendedSlotId = id
+            loseFocus(id)
+        } else {
+            val id = suspendedSlotId ?: return
+            suspendedSlotId = null
+            if (id in slots) takeFocus(id)
+        }
     }
 
     private fun takeFocus(id: Int) {

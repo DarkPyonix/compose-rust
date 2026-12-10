@@ -1157,6 +1157,7 @@ class MainActivity : ComponentActivity() {{
     override fun onWindowFocusChanged(hasFocus: Boolean) {{
         super.onWindowFocusChanged(hasFocus)
         activityWindow?.focusChanged(hasFocus)
+        nativeViews?.windowFocusChanged(hasFocus)
     }}
 
     override fun onStart() {{
