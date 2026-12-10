@@ -4527,6 +4527,14 @@ Rust 테스트와 Kotlin 인터프리터 테스트는 CI의 "Test"에서, 창을
 
 **스크롤 맞춤**(이슈 #547). `ScrollRow`과 `ScrollColumn`에 `snap(Snap)`이 있습니다. `Snap::None`(기본)과 `Snap::ItemStart`입니다. `ItemStart`이면 끌기나 튕기기가 끝난 뒤 가장 가까운 직접 자식의 시작 가장자리가 보이는 영역의 시작에 맞춰 멈춥니다(CSS `scroll-snap-type: x mandatory`와 `scroll-snap-align: start`). Compose의 snap fling 동작으로 그립니다. 속성 `Snap` 하나를 보내고, 부르지 않으면 보내지 않습니다. 수용 기준: 폭 390dp인 `ScrollRow` 안의 390dp 자식 셋에서 첫 자식의 절반을 넘게 끌고 놓으면 둘째 자식의 시작에 멈추고, 절반이 안 되게 끌면 첫 자식으로 돌아옵니다(fr62_scroll_row_snaps_to_item_start). `Snap::None`은 지금과 같습니다.
 
+**스크롤바 모양**(이슈 #1059, [leader] (darkpyonix leader, 2026-12-11; 목업 토큰을 따르기로 결정)). `ScrollRow`과 `ScrollColumn`에 `scrollbar(ScrollbarWidth)`가 있습니다. `ScrollbarWidth::Auto`(기본), `ScrollbarWidth::Thin`, `ScrollbarWidth::None`이고, CSS `scrollbar-width`의 `auto`, `thin`, `none`에 대응합니다(`::-webkit-scrollbar { display: none }`과 폭 0도 `None`입니다). 모양은 디자인 시스템의 스크롤 토큰(`ScrollStyle`)을 따릅니다. 막대는 스크롤 축 끝 가장자리에 내용 위로 겹쳐 그리고, 굵기는 `Auto`에서 `scrollbarThickness`(기본 4dp), `Thin`에서 그 절반, 색은 `scrollbarColor`(기본 `OutlineVariant` 역할)입니다. `persistentScrollbar`가 false인 시스템에서는 스크롤하는 동안 나타나고 멈추면 사라지며, true이면 늘 보입니다. 내용이 영역보다 짧으면 어느 값에서도 막대를 그리지 않습니다. `None`이면 막대를 그리지 않고 스크롤은 그대로 됩니다. 막대 색을 앱이 정하는 길은 두지 않습니다. 목업이 쓰는 것은 `none`과 `thin`뿐이고, 색은 디자인 시스템이 정합니다. 속성 `ScrollbarWidth` 273 하나를 보내고(`Thin`은 1, `None`은 2), `Auto`이면 보내지 않습니다. 다른 위젯에 오면 `ProtocolError`를 보내고 무시합니다.
+
+수용 기준.
+1. `scrollbar`를 부르지 않은 컨테이너와 `ScrollbarWidth::Auto`는 속성을 보내지 않고, `Thin`은 1, `None`은 2를 보냅니다(fr62_scrollbar_width_round_trips).
+2. 내용이 넘치는 `ScrollColumn`을 스크롤하는 동안 끝 가장자리에 굵기 4dp, `OutlineVariant` 색의 막대가 보이고, 스크롤이 멈추면 사라집니다(fr62_scrollbar_auto_follows_design_system_tokens). `Thin`이면 굵기가 2dp입니다(fr62_scrollbar_thin_is_half_the_token_thickness).
+3. `None`인 `ScrollRow`는 스크롤하는 동안에도 막대를 그리지 않고, 끌면 스크롤됩니다(fr62_scrollbar_none_hides_the_bar_and_keeps_scrolling).
+4. 내용이 영역에 다 들어가면 막대를 그리지 않습니다(fr62_scrollbar_not_drawn_without_overflow).
+
 ### FR-54 화면 미리보기와 PNG 내보내기 (`Draft`, 이슈 #357)
 
 요청한 쪽: 소유자(2026-10-26, "미리보기 도구는 필요할거 같아. 구현할 방향 찾아서 스펙에 추가하도록 해."). 결정과 폐기한 대안은 INTENT D24입니다. 화면 하나, 또는 상태를 정한 컴포넌트 하나를 1440, 1024, 768, 390 폭과 라이트, 다크에서 저장 후 몇 초 안에 보고, 같은 그림을 창 없이 PNG로 뽑아 목업과 나란히 놓거나 CI 이미지 시험에 씁니다. dioxus-compose의 rsx 화면에 대한 빠른 길(컴파일 없는 템플릿 반영)은 dioxus-compose SPEC FR-54입니다.
