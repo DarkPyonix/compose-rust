@@ -22,8 +22,7 @@ import dev.darkpyonix.composerust.foundation.ResolvedText
 import dev.darkpyonix.composerust.foundation.TextInput
 import dev.darkpyonix.composerust.foundation.TextRun
 import dev.darkpyonix.composerust.foundation.fontFeatureSettings
-import dev.darkpyonix.composerust.foundation.keepsWords
-import dev.darkpyonix.composerust.foundation.longestWordWidth
+import dev.darkpyonix.composerust.foundation.keepWordsWhole
 import dev.darkpyonix.composerust.foundation.resolveText
 import dev.darkpyonix.composerust.foundation.spanFontFeatureSettings
 import dev.darkpyonix.composerust.protocol.FontRefRecords
@@ -42,6 +41,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.ceil
 import kotlin.math.roundToInt
+import dev.darkpyonix.composerust.ui.widthPxRoundedUp
 
 /**
  * The Renderer's half of a measure call: how big a run of text, or a node the Host already
@@ -216,33 +216,25 @@ internal class MeasureContext(
             MeasureRecords.CONSTRAINT_MAX_CONTENT -> intrinsic(resolved, minimum = false, density)
             MeasureRecords.CONSTRAINT_AT_MOST -> {
                 if (width.isNaN() || width < 0f) return Measured.MALFORMED
+                // Rounded up as a text node's width is, so the text measured here is laid out
+                // at the same pixel width it is drawn at.
                 val maxWidth = if (width.isInfinite()) {
                     Constraints.Infinity
                 } else {
-                    (width * density.density).roundToInt()
+                    density.widthPxRoundedUp(width)
                 }
-                // Laid out the way the drawn text is: no narrower than its longest word, and
-                // when that word is wider than the bound, it reports the bound and the word is
-                // clipped there.
-                //
-                // Most text wraps only at spaces, and then every word sits whole on a line no
-                // wider than the bound, so no word can be wider than it. Only a text that broke
-                // somewhere else is asked how wide its longest word is, which is a second
-                // resolve and a paragraph of its own, and is laid out again only when that
-                // word does not fit.
+                // A word wider than the line that CSS keeps whole: the lines are fitted as CSS
+                // fits them, and the answer is as wide as the widest, the word included.
+                val kept = keepWordsWhole(resolved, maxWidth, density, fontFamilyResolver)
+                if (kept != null) {
+                    val laid = layout(kept.resolved, kept.layoutWidth, density)
+                    return described(laid, width = laid.multiParagraph.intrinsics.maxIntrinsicWidth / density.density, density)
+                }
                 val laid = layout(resolved, maxWidth, density)
-                val floor = if (maxWidth != Constraints.Infinity && keepsWords(input, resolved) && !wrapsAtSpaces(laid, maxWidth)) {
-                    val own = ceil(laid.multiParagraph.intrinsics.minIntrinsicWidth).toInt()
-                    maxOf(longestWordWidth(input, theme, table.assets, density, fontFamilyResolver), own)
-                } else {
-                    0
-                }
-                if (floor > maxWidth) {
-                    val wide = layout(resolved, floor, density)
-                    described(wide, width = minOf(wide.size.width, maxWidth) / density.density, density)
-                } else {
-                    described(laid, width = null, density)
-                }
+                // The width before Compose rounds it up to whole pixels: an HTML layout adds
+                // text widths up along a line, and whole pixels would add a pixel or two each.
+                val unrounded = minOf(laid.multiParagraph.intrinsics.maxIntrinsicWidth, maxWidth.toFloat())
+                described(laid, width = unrounded / density.density, density)
             }
             else -> Measured.MALFORMED
         }
@@ -300,29 +292,6 @@ internal class MeasureContext(
             density = density,
             fontFamilyResolver = fontFamilyResolver,
         )
-
-    /**
-     * Whether every line of [laid] fits in [maxWidth] and ends at a space, a tab, a newline,
-     * a zero width space or the end of the text. A word never spans such a break, keep-all
-     * or not (keep-all only joins letters), so each word then fits within the bound. A line
-     * broken anywhere else may have broken inside a word, and is not taken as proof.
-     * Reads the layout in place and allocates nothing.
-     */
-    private fun wrapsAtSpaces(laid: TextLayoutResult, maxWidth: Int): Boolean {
-        val text = laid.layoutInput.text.text
-        val last = laid.lineCount - 1
-        for (line in 0..last) {
-            if (laid.getLineRight(line) - laid.getLineLeft(line) > maxWidth) return false
-            if (line == last) break
-            val end = laid.getLineEnd(line)
-            if (end <= 0 || end >= text.length) return false
-            when (text[end - 1]) {
-                ' ', '\t', '\n', '​' -> {}
-                else -> return false
-            }
-        }
-        return true
-    }
 
     /** A laid out text as a result record. [width] replaces the laid out width where given. */
     private fun described(result: TextLayoutResult, width: Float?, density: Density): Measured {
