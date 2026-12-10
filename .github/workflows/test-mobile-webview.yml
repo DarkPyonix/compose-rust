@@ -8,7 +8,6 @@ name: Mobile webview test
 
 on:
   workflow_call:
-  workflow_dispatch:
 
 concurrency:
   group: ${{ github.event_name == 'workflow_dispatch' && 'dev-ci-mobile-webview' || format('called-mobile-webview-{0}', github.run_id) }}
