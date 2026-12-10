@@ -95,6 +95,7 @@ class RichTextRequestsTest {
         table.apply(Mutation.FormatText(FIELD, FormatOp.Indent, 1, null))
         table.apply(Mutation.FormatText(FIELD, FormatOp.Italic, 1, Paint.Literal(-1)))
         assertEquals(List(5) { TableError.INVALID_RICH_TEXT }, table.drainErrors().map { it.code })
+        assertEquals(29, TableError.INVALID_RICH_TEXT)
         assertTrue(table.node(FIELD)!!.pendingRich.isEmpty())
     }
 

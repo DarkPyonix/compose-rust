@@ -329,7 +329,7 @@ data class TableError(val code: Int, val message: String) {
          * A rich text command whose value the operation does not take, or a document whose
          * runs or paragraphs do not hold together. The field keeps what it has.
          */
-        const val INVALID_RICH_TEXT = 25
+        const val INVALID_RICH_TEXT = 29
     }
 }
 
