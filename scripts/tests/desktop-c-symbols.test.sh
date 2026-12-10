@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# Every C symbol the desktop renderer names, answered by every desktop it is built for.
+# Every C symbol a desktop's renderer image names, answered by that desktop's C.
 #
-# One piece of Kotlin drives all three desktops and reaches their windows by name. Exactly
-# one of the C files is compiled into an image, so each of them has to answer every name,
-# including the ones that mean nothing on it. What "answer" means there is a function that
-# does nothing and says why.
+# The image is told which window it opens while it is built (Platform.includedIn in
+# RendererEntryPoints.kt), so each desktop's image reaches its own window's Kotlin and the
+# shared Kotlin, and never another desktop's. Each desktop's C therefore has to answer the
+# shared names and its own window's names, and nothing else. A desktop that answers another
+# desktop's name with a function that does nothing hides a real gap, so renderer_entry.c holds
+# none (renderer-entry-standins.test.sh).
 #
 # This is checked here rather than left to the build because of how it fails. On macOS the
 # linker is told to look names up at load time, so a missing one links and the image runs;
@@ -28,31 +30,41 @@ echo "desktop C symbols"
 
 # The Host's own exports are left out. Those are the application's, resolved when it
 # loads the renderer, and no C file here defines them or should.
-declared="$(grep -rho '@CFunction("[a-z0-9_]*")' "$src" |
-    sed 's/@CFunction("\(.*\)")/\1/' | grep -v '^compose_rust_host_' | sort -u)"
-[ -n "$declared" ] || { echo "  FAIL: no @CFunction declarations found at all" >&2; exit 1; }
+names_in() {
+    grep -ho '@CFunction("[a-z0-9_]*")' "$@" |
+        sed 's/@CFunction("\(.*\)")/\1/' | grep -v '^compose_rust_host_' | sort -u || true
+}
+# One window file per desktop; every other file is reached by all three images.
+macos_window="$src/AppKitWindow.kt"
+windows_window="$src/Win32Window.kt"
+linux_window="$src/X11Window.kt"
+for window in "$macos_window" "$windows_window" "$linux_window"; do
+    [ -f "$window" ] || { echo "  FAIL: $window is gone; this test reads each desktop's window from it" >&2; exit 1; }
+done
+shared_files="$(grep -rl '@CFunction("' "$src" --include='*.kt' |
+    grep -vxF -e "$macos_window" -e "$windows_window" -e "$linux_window" || true)"
+declared="$(names_in $shared_files)"
+[ -n "$declared" ] || { echo "  FAIL: no shared @CFunction declarations found at all" >&2; exit 1; }
+macos_own="$(names_in "$macos_window")"
+windows_own="$(names_in "$windows_window")"
+linux_own="$(names_in "$linux_window")"
 
-# What the fork's two wrappers declare, which only their own desktop's C has to answer in full:
-# the wrappers carry calls (window actions, debug hooks) that the renderer's loops never make, so
-# an image for another desktop never links them.
+# What the fork's wrappers declare, which only their own desktop's C has to answer in full.
 fork_names() {
     grep -rho '@CFunction("[a-z0-9_]*")' "$fork_src/$1" --include='*.kt' |
         sed 's/@CFunction("\(.*\)")/\1/' | sort -u
 }
 macos_fork_names="$(fork_names graalvm-macos)"
 linux_fork_names="$(fork_names graalvm-linux)"
-# The calls the renderer's own loops make through those wrappers, which every desktop's image
-# reaches because the platform switch names all three loops.
-# The appearance setter (the AppKit window follows the theme's scheme) and the X11 window's
-# text factor are among them since the window pin of v0.0.8: a desktop whose C does not define
-# them fails the native-image link, which is how v0.0.8's Windows renderer failed. The text
-# factor call carries the desktop scale beside the factor since the 1.11.1-ext.3 window pin,
-# under the name dxc_native_set_text_factor_for.
+# The Windows wrapper's media controls are left out: nothing in the renderer reaches them, and the
+# Windows build does not compile their C (win32_media_controls.c).
+windows_fork_names="$(grep -ho '@CFunction("[a-z0-9_]*")' "$fork_src/graalvm-windows" -r --include='*.kt' \
+    --exclude='Win32MediaControls.kt' | sed 's/@CFunction("\(.*\)")/\1/' | sort -u)"
+# The loop every desktop's window runs, which each desktop's C answers for its own window.
 loop_names="dxc_native_window_open dxc_native_window_size dxc_native_frame_begin
 dxc_native_frame_end dxc_native_poll_event dxc_native_pump dxc_native_window_closed
 dxc_native_set_cursor dxc_native_set_accessibility dxc_native_install_menu
-dxc_native_set_frame_callback
-dxc_native_set_appearance dxc_native_set_text_factor_for"
+dxc_native_set_frame_callback"
 declared="$(printf '%s\n' $declared $loop_names | sort -u)"
 
 # Which C files each desktop compiles, read from its own build script rather than listed
@@ -148,17 +160,27 @@ check() {
     fi
 }
 
-# The renderer's one jar carries both GraalVM window modules on every desktop, and a native
-# image links every C function its reachable code can call. The X11 window's calls below are
-# reached from the renderer's own X11 loop and the window's event reading, so they have to
-# resolve on macOS and Windows as well, where they do nothing: an image that lacks one fails
-# to link (Windows) or dies at its first call (macOS, which binds lazily).
-reached_x11_names="dxc_native_wake dxc_native_window_origin dxc_native_window_focused
-dxc_native_ime_reset dxc_native_resize_serial dxc_native_window_server_size
-dxc_native_debug_resize"
-check macOS __APPLE__ "$macos_fork_names $reached_x11_names" $macos_files
-check Linux __linux__ "$linux_fork_names" $linux_files
-check Windows _WIN32 "$reached_x11_names" $windows_files
+check macOS __APPLE__ "$macos_fork_names $macos_own" $macos_files
+check Linux __linux__ "$linux_fork_names $linux_own" $linux_files
+check Windows _WIN32 "$windows_fork_names $windows_own" $windows_files
+
+# Names only one other desktop's window has. The Windows image must name none of them: each is
+# a function the Win32 window's C does not define, reached only if another window's Kotlin
+# came into the image.
+appkit_only="$(printf '%s\n' $macos_own | grep '^dxc_appkit_' || true)"
+x11_only="dxc_native_pump_fds dxc_native_set_focus dxc_native_take_focus_dirty
+dxc_native_set_text_factor_for dxc_native_window_begin_drag_at"
+windows_reached="$(printf '%s\n' $declared $windows_fork_names $windows_own | sort -u)"
+leaked=""
+for name in $appkit_only $x11_only; do
+    printf '%s\n' $windows_reached | grep -qx "$name" && leaked="$leaked $name"
+done
+if [ -n "$leaked" ]; then
+    echo "  FAIL: the Windows image reaches names only another window has:$leaked" >&2
+    failures=$((failures + 1))
+else
+    echo "  ok: the Windows image reaches no AppKit or X11 name"
+fi
 
 if [ "$failures" -ne 0 ]; then
     echo "  $failures of 3 desktops would not link" >&2
