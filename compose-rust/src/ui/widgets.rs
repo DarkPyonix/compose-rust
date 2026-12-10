@@ -1400,6 +1400,8 @@ pub(crate) struct TextFieldScope {
     text_handle: Option<super::TextFieldHandle>,
     bare: bool,
     read_only: bool,
+    obscured: bool,
+    input_kind: crate::schema::TextInputKind,
     rich: bool,
     rich_state: Option<super::rich::RichTextState>,
     on_text_format: Option<Box<dyn FnMut(crate::rich_text::TextFormat)>>,
@@ -1441,6 +1443,8 @@ pub(crate) fn TextField() -> TextFieldScope {
         text_handle: None,
         bare: false,
         read_only: false,
+        obscured: false,
+        input_kind: crate::schema::TextInputKind::Text,
         rich: false,
         rich_state: None,
         on_text_format: None,
@@ -1633,6 +1637,21 @@ impl TextFieldScope {
         self
     }
 
+    /// Draws the text as mask characters, refuses copy and cut, announces a password field
+    /// and opens the platform keyboard in its password mode. The value still reaches
+    /// `on_value_change` as typed.
+    pub(crate) fn obscured(mut self, obscured: bool) -> Self {
+        self.obscured = obscured;
+        self
+    }
+
+    /// Which soft keyboard the field asks for. `Number` and `Decimal` also keep out what
+    /// is not a number.
+    pub(crate) fn input_kind(mut self, kind: crate::schema::TextInputKind) -> Self {
+        self.input_kind = kind;
+        self
+    }
+
     /// Turns on rich text for the field and binds `state` to it. The Renderer then keeps
     /// character and paragraph formatting for the text, `state.format(..)` formats the
     /// selection, and the state reads back the formatting at the selection and the
@@ -1669,6 +1688,7 @@ impl TextFieldScope {
         let placeholder = std::mem::take(&mut self.placeholder);
         let (enabled, multiline, type_role) = (self.enabled, self.multiline, self.type_role);
         let (bare, read_only, rich) = (self.bare, self.read_only, self.rich);
+        let (obscured, input_kind) = (self.obscured, self.input_kind);
         let (font_size, font_weight, line_height) =
             (self.font_size, self.font_weight, self.line_height);
         let (letter_spacing, color) = (self.letter_spacing, self.color);
@@ -1729,6 +1749,18 @@ impl TextFieldScope {
                 attrs.push(("multiline", OwnedAttr::Bool(multiline)));
                 if read_only {
                     attrs.push(("read_only", OwnedAttr::Bool(true)));
+                }
+                // Each written only when it differs from the default, so a plain field sends
+                // what it always did. Turning one back off drops it, which the Renderer
+                // reads as the default on the same node.
+                if obscured {
+                    attrs.push(("text_field_obscured", OwnedAttr::Bool(true)));
+                }
+                if input_kind != crate::schema::TextInputKind::Text {
+                    attrs.push((
+                        "text_field_input_kind",
+                        OwnedAttr::Int(i64::from(input_kind.wire())),
+                    ));
                 }
                 // Written only for a rich field, so a plain one sends what it always did.
                 if rich {

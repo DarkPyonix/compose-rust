@@ -162,10 +162,16 @@ private fun Char.isMacControl(): Boolean = code < 0x20 || code == 0x7F
 internal object KeyLog {
     val enabled: Boolean = System.getenv("DXC_KEY_LOG") == "1"
 
+    /**
+     * A field that hides what it holds has the keyboard. While it does, the log writes no
+     * characters and no letter keys, so a password typed with the log on is not in it.
+     */
+    var masked: Boolean = false
+
     fun platform(keyCode: Int, modifierFlags: Long, characters: String?, down: Boolean) {
         if (!enabled) return
         line(
-            "nsevent ${if (down) "down" else "up"} keyCode=0x${keyCode.toString(16)} " +
+            "nsevent ${if (down) "down" else "up"} keyCode=${if (masked) MASKED else "0x" + keyCode.toString(16)} " +
                 "modifiers=${modifierNames(modifierFlags)} characters=${visible(characters)}",
         )
     }
@@ -179,7 +185,8 @@ internal object KeyLog {
             if (event.isShiftPressed) add("shift")
         }.joinToString("+").ifEmpty { "none" }
         val outcome = if (consumed == null) "" else " consumed=$consumed"
-        line("compose ${event.type} key=${event.key} modifiers=$modifiers$outcome")
+        val key = if (masked) MASKED else event.key.toString()
+        line("compose ${event.type} key=$key modifiers=$modifiers$outcome")
     }
 
     fun insertText(text: String, inserted: String) {
@@ -199,6 +206,9 @@ internal object KeyLog {
 
     fun line(text: String) = System.err.println("compose-rust key: $text")
 
+    /** What the log writes in place of a character typed into a masked field. */
+    const val MASKED = "<masked>"
+
     private fun modifierNames(flags: Long): String = buildList {
         if (flags and MacModifiers.COMMAND != 0L) add("command")
         if (flags and MacModifiers.CONTROL != 0L) add("control")
@@ -210,6 +220,7 @@ internal object KeyLog {
     // the log rather than as nothing.
     private fun visible(text: String?): String {
         if (text == null) return "null"
+        if (masked) return MASKED
         return "\"" + text.map {
             if (it.isMacControl()) "\\u" + it.code.toString(16).padStart(4, '0') else it.toString()
         }.joinToString("") + "\""
