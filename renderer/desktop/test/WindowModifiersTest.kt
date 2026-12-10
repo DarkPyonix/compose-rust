@@ -11,10 +11,10 @@ import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.input.pointer.isAltPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.scene.CanvasLayersComposeScene
 import androidx.compose.ui.scene.ComposeScene
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
+import dev.darkpyonix.composerust.ui.SceneFrames
 import dev.darkpyonix.composerust.ui.platform.NativePlatformContext
 import dev.darkpyonix.composerust.ui.platform.NativeSemantics
 import dev.darkpyonix.composerust.ui.platform.NativeTextInput
@@ -24,7 +24,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import kotlinx.coroutines.Dispatchers
 import org.jetbrains.skia.Surface
 import org.thisisthepy.compose.window.ModifierKeys
 import org.thisisthepy.compose.window.WindowEvent
@@ -48,12 +47,12 @@ class WindowModifiersTest {
             setCursor = { },
             keyboardModifiers = { modifiers.value },
         )
-        val scene: ComposeScene = CanvasLayersComposeScene(
+        val frames = SceneFrames(
             density = Density(1f),
             size = IntSize(100, 100),
-            coroutineContext = Dispatchers.Unconfined,
             platformContext = context,
         )
+        val scene: ComposeScene = frames.scene
         private val surface = Surface.makeRasterN32Premul(100, 100)
 
         /** What composition last read as Alt held. */
@@ -77,7 +76,7 @@ class WindowModifiersTest {
 
         fun frame() {
             Snapshot.sendApplyNotifications()
-            scene.render(surface.canvas.asComposeCanvas(), 0L)
+            frames.render(surface.canvas.asComposeCanvas(), 0L)
         }
     }
 
@@ -98,7 +97,7 @@ class WindowModifiersTest {
             assertFalse(window.context.windowInfo.keyboardModifiers.isAltPressed, "Alt was let go and still reads as held")
             assertEquals(false, window.composedAlt)
         } finally {
-            window.scene.close()
+            window.frames.close()
         }
     }
 
@@ -123,7 +122,7 @@ class WindowModifiersTest {
             window.modifiers.follow(focused = false)
             assertTrue(window.context.windowInfo.keyboardModifiers.isShiftPressed)
         } finally {
-            window.scene.close()
+            window.frames.close()
         }
     }
 }
