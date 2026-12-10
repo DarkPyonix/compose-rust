@@ -259,6 +259,7 @@ data class Window(
     write_text_spans(&mut output);
     write_code_editor_records(&mut output);
     write_font_refs(&mut output);
+    write_span_metrics(&mut output);
     write_measure_records(&mut output);
 
     output.push_str("sealed interface Modifier {\n");
@@ -877,7 +878,7 @@ object ScrollWire {
                 ", val requestId: Int, val baseVersion: Int, val currentVersion: Int, val startLine: Int, val startColumn: Int, val endLine: Int, val endColumn: Int",
             ),
             EventPayloadType::CodeHover => output.push_str(
-                ", val decoration: Long, val line: Int, val column: Int, val phase: HoverPhase",
+                ", val decoration: Long, val line: Int, val column: Int, val phase: HoverPhase, val modifiers: Int, val xDp: kotlin.Float, val yDp: kotlin.Float",
             ),
             EventPayloadType::CodeSave => output.push_str(", val version: Int"),
             EventPayloadType::Decoration => output.push_str(", val decoration: Long"),
@@ -1877,7 +1878,7 @@ object Protocol {
             EventPayloadType::NotificationPermission => 20,
             EventPayloadType::CodeChange => 44,
             EventPayloadType::CodeEditRejected => 44,
-            EventPayloadType::CodeHover => 36,
+            EventPayloadType::CodeHover => 52,
             // A version and the padding that keeps the record a multiple of four.
             EventPayloadType::CodeSave => 24,
             EventPayloadType::Decoration => 24,
@@ -2076,6 +2077,10 @@ object Protocol {
                 output.push_str("                    out.putInt(event.line)\n");
                 output.push_str("                    out.putInt(event.column)\n");
                 output.push_str("                    out.putInt(hoverPhaseTag(event.phase))\n");
+                output.push_str("                    out.putInt(event.modifiers)\n");
+                output.push_str("                    out.putFloat(event.xDp)\n");
+                output.push_str("                    out.putFloat(event.yDp)\n");
+                output.push_str("                    out.putInt(0)\n");
                 output.push_str("                }\n");
             }
             EventPayloadType::CodeSave => {
@@ -3790,6 +3795,28 @@ pub fn span_font_feature_vector() -> Vec<(u32, Vec<crate::font_features::FontFea
     ]
 }
 
+/// The sizes and letter spacing the mutation vector's text with span font features gives
+/// two of its runs: the second at 28 dp, the fifth spaced by 2 dp.
+pub fn span_metrics_vector() -> Vec<crate::spans::SpanMetric> {
+    use crate::spans::SpanMetric;
+    vec![
+        SpanMetric::font_size(1, 28.0),
+        SpanMetric::letter_spacing(4, 2.0),
+    ]
+}
+
+/// The mask the mutation vector puts on node 4, which it never creates: every field a
+/// different value, so a field read from the wrong half of the wrong word cannot pass.
+pub const MASK_VECTOR: Modifier = Modifier::Mask {
+    brush: 9,
+    repeat: 3,
+    size_mode: 2,
+    size_width: 64.0,
+    size_height: 32.0,
+    pos_x: 4.0,
+    pos_y: 2.0,
+};
+
 /// The five runs the text with span font features is cut into, so the runs the feature
 /// table names (the second and the fifth) are runs the text has.
 pub fn span_font_feature_runs() -> crate::spans::TextSpans {
@@ -3817,6 +3844,8 @@ pub fn generate_mutation_vector() -> Result<Vec<u8>, ProtocolError> {
     let span_font_feature_runs = span_font_feature_runs();
     let span_font_features = crate::spans::encode_feature_table(&span_font_feature_vector())
         .expect("the vector names features");
+    let span_metrics = crate::spans::encode_metrics_table(&span_metrics_vector())
+        .expect("the vector names metrics");
     let edit_group = code_edit_group_vector()?;
     let view_zones = code_view_zone_vector();
     let code_selections = code_selections_vector();
@@ -4839,6 +4868,20 @@ pub fn generate_mutation_vector() -> Result<Vec<u8>, ProtocolError> {
                 tint: Paint::Literal(Color::argb(0x66ff_ffff)),
             },
         },
+        // An alpha mask, three words, on a node the vector never creates, so the brush it
+        // names is never looked for.
+        Mutation::SetModifier {
+            node_id: 4,
+            index: 0,
+            modifier: MASK_VECTOR,
+        },
+        // The text with span font features gives two of its runs a size and a spacing of
+        // their own. It has a role, so they are carried and not drawn.
+        Mutation::SetProp {
+            node_id: 24,
+            property: PropertyKind::SpanMetrics,
+            value: PropertyValue::Bytes(&span_metrics),
+        },
         // The root box hears the nested scrolls inside it: before and after the child
         // scrolls, and when the gesture settles (1 | 2 | 16).
         Mutation::SetProp {
@@ -5031,6 +5074,10 @@ pub fn generate_event_vector() -> Result<Vec<u8>, ProtocolError> {
                 line: 0,
                 column: 4,
                 phase: crate::schema::HoverPhase::Rest,
+                // Alt held, the pointer at (312.5, 96.25) dp in the window.
+                modifiers: 4,
+                x_dp: 312.5,
+                y_dp: 96.25,
             },
         },
         HostEvent {
@@ -5398,6 +5445,13 @@ pub fn generate_event_vector() -> Result<Vec<u8>, ProtocolError> {
                 source: crate::schema::BackSource::EdgeSwipe,
             },
         },
+        // Files that entered the drop target leaving it without a drop, to its leave
+        // handler.
+        HostEvent {
+            node_id: 19,
+            handler_id: 303,
+            payload: EventPayload::FilesLeft,
+        },
         // A pull past the top of a scroll column: what is left after the column took 12.5
         // pixels of a finger's drag, to the root box's nested scroll handler. Every field
         // is a different value, so a field read from the wrong word cannot pass.
@@ -5433,7 +5487,7 @@ pub fn generate_vector_description() -> String {
   "mutations": {{
     "file": "mutations.bin",
     "description": "One batch covering every record, property value, modifier layout, drawing command, asset, message, notification command, palette entry, text run, split pane property, the HTML and CSS drawing elements, the animations the Renderer plays and code editor record",
-    "recordCount": 167,
+    "recordCount": 169,
     "palette": [
       {{ "role": "Primary", "scheme": "Light", "argb": "ffe8590c" }},
       {{ "role": "Primary", "scheme": "Dark", "argb": "ffff8a4c" }},
@@ -5468,7 +5522,7 @@ pub fn generate_vector_description() -> String {
   }},
   "events": {{
     "file": "events.bin",
-    "description": "Fifty-seven independently decodable event records concatenated in schema order",
+    "description": "Fifty-eight independently decodable event records concatenated in schema order",
     "records": [
       {{ "type": "Clicked", "offset": 0, "length": 16, "nodeId": 7, "handlerId": 11 }},
       {{ "type": "TextChanged", "offset": 16, "length": 30, "nodeId": 8, "handlerId": 12, "text": "한글" }},
@@ -5483,50 +5537,51 @@ pub fn generate_vector_description() -> String {
       {{ "type": "NotificationPermissionChanged", "offset": 295, "length": 20, "nodeId": 0, "handlerId": 0, "state": "Denied" }},
       {{ "type": "CodeChanged", "offset": 315, "length": 48, "nodeId": 12, "handlerId": 18, "version": 1, "startLine": 1, "startColumn": 8, "endLine": 1, "endColumn": 8, "text": "mut " }},
       {{ "type": "CodeEditRejected", "offset": 363, "length": 44, "nodeId": 12, "handlerId": 19, "requestId": 7, "baseVersion": 0, "currentVersion": 2, "startLine": 1, "startColumn": 8, "endLine": 1, "endColumn": 9 }},
-      {{ "type": "CodeHovered", "offset": 407, "length": 36, "nodeId": 12, "handlerId": 20, "decoration": 42, "line": 0, "column": 4, "phase": "Rest" }},
-      {{ "type": "CodeSaveRequested", "offset": 443, "length": 24, "nodeId": 12, "handlerId": 21, "version": 2 }},
-      {{ "type": "DecorationActivated", "offset": 467, "length": 24, "nodeId": 12, "handlerId": 22, "decoration": 41 }},
-      {{ "type": "AnimationEvent", "offset": 491, "length": 40, "nodeId": 8, "handlerId": 0, "animationId": 7, "kind": "End", "property": "Transform", "slot": 2, "iteration": 3, "elapsedMs": 3000.0, "timeNanos": 123456789012 }},
-      {{ "type": "ReducedMotionChanged", "offset": 531, "length": 20, "nodeId": 0, "handlerId": 0, "state": "On" }},
-      {{ "type": "Pointer", "offset": 551, "length": 72, "nodeId": 13, "handlerId": 23, "kind": "Down", "pointerId": 1, "pointerType": "Mouse", "x": 12.5, "y": -3.0, "buttons": 9, "button": 8, "modifiers": 5, "clickCount": 2, "deltaX": 0.0, "deltaY": 0.0, "deltaMode": "Pixel", "timestampNanos": 987654321000 }},
-      {{ "type": "SelectionChanged", "offset": 623, "length": 36, "nodeId": 12, "handlerId": 23, "version": 2, "anchorLine": 1, "anchorColumn": 12, "activeLine": 0, "activeColumn": 3 }},
-      {{ "type": "VisibleRangeChanged", "offset": 659, "length": 28, "nodeId": 12, "handlerId": 24, "version": 2, "firstLine": 0, "lastLine": 3 }},
-      {{ "type": "EditorFocusChanged", "offset": 687, "length": 24, "nodeId": 12, "handlerId": 25, "focused": true }},
-      {{ "type": "FoldChanged", "offset": 711, "length": 24, "nodeId": 12, "handlerId": 26, "startLine": 0, "collapsed": true }},
-      {{ "type": "CompositionChanged", "offset": 735, "length": 24, "nodeId": 12, "handlerId": 27, "composing": true }},
-      {{ "type": "WindowCloseRequested", "offset": 759, "length": 16, "nodeId": 20, "handlerId": 201 }},
-      {{ "type": "WindowFocusChanged", "offset": 775, "length": 20, "nodeId": 20, "handlerId": 202, "focused": true }},
-      {{ "type": "WindowMoved", "offset": 795, "length": 32, "nodeId": 20, "handlerId": 203, "x": 100.5, "y": -20.0, "width": 800.0, "height": 600.0 }},
-      {{ "type": "WindowDrag", "offset": 827, "length": 32, "nodeId": 20, "handlerId": 204, "phase": 2, "screenX": 640.25, "screenY": 360.5, "overWindow": 21 }},
-      {{ "type": "WindowDragOver", "offset": 859, "length": 32, "nodeId": 1, "handlerId": 207, "kind": 4, "window": 20, "x": 12.5, "y": 3.0 }},
-      {{ "type": "WindowUnavailable", "offset": 891, "length": 16, "nodeId": 20, "handlerId": 205 }},
-      {{ "type": "WindowClosed", "offset": 907, "length": 16, "nodeId": 20, "handlerId": 206 }},
-      {{ "type": "WindowRequested", "offset": 923, "length": 34, "nodeId": 0, "handlerId": 0, "request": 3, "key": "ws/1:2" }},
-      {{ "type": "ApplicationReopen", "offset": 957, "length": 16, "nodeId": 0, "handlerId": 0 }},
-      {{ "type": "FileDialogResult", "offset": 973, "length": 73, "nodeId": 0, "handlerId": 0, "request": 7, "status": "Chosen", "filter": 1, "paths": "/Users/한글/문서.txt\u0000/tmp/a b.png" }},
-      {{ "type": "ClipboardText", "offset": 1046, "length": 51, "nodeId": 0, "handlerId": 0, "request": 9, "status": 1, "textLength": 15, "text": "한글\n줄 🙂" }},
-      {{ "type": "IoAnswer", "offset": 1097, "length": 37, "nodeId": 0, "handlerId": 0, "request": 11, "status": "Ok", "data": "eab09200ff" }},
-      {{ "type": "IoAnswer", "offset": 1134, "length": 36, "nodeId": 0, "handlerId": 0, "request": 2147483665, "status": "Ok", "data": "00ff7f80" }},
-      {{ "type": "FileHandles", "offset": 1170, "length": 71, "nodeId": 0, "handlerId": 0, "request": 7, "status": "Chosen", "filter": 1, "delivery": "Handle", "firstHandle": 3, "names": "문서.txt\u0000사진", "kinds": "fd" }},
-      {{ "type": "StorageLocation", "offset": 1241, "length": 82, "nodeId": 0, "handlerId": 0, "text": "/data/user/0/dev.darkpyonix.composerust.samples.todo/files" }},
-      {{ "type": "ScrollChanged", "offset": 1323, "length": 72, "nodeId": 10, "handlerId": 21, "item": 3, "flags": 3, "xPx": 0.0, "yPx": 700.5, "maxXPx": 0.0, "maxYPx": -1.0, "viewportWidthPx": 320.0, "viewportHeightPx": 300.0 }},
-      {{ "type": "CodeMetrics", "offset": 1395, "length": 24, "nodeId": 12, "handlerId": 28, "value": 40.0 }},
-      {{ "type": "CodeScrolled", "offset": 1419, "length": 24, "nodeId": 12, "handlerId": 29, "value": 1234.5 }},
-      {{ "type": "MotionFinished", "offset": 1443, "length": 24, "nodeId": 14, "handlerId": 30, "widthDp": 240.5, "heightDp": 0.0 }},
-      {{ "type": "CaretRect", "offset": 1467, "length": 40, "nodeId": 12, "handlerId": 30, "line": 1, "column": 8, "x": 120.5, "y": 64.25, "width": 2.0, "height": 20.0 }},
-      {{ "type": "PositionRect", "offset": 1507, "length": 40, "nodeId": 12, "handlerId": 0, "request": 17, "found": true, "x": 88.75, "y": 64.25, "width": 2.0, "height": 20.0 }},
-      {{ "type": "CodePointer", "offset": 1547, "length": 80, "nodeId": 12, "handlerId": 31, "kind": "Down", "pointerId": 1, "pointerType": "Mouse", "x": 96.5, "y": 30.25, "buttons": 1, "button": 1, "modifiers": 8, "clickCount": 1, "deltaX": 0.0, "deltaY": 0.0, "deltaMode": "Pixel", "timestampNanos": 123456789000, "line": 1, "column": 13 }},
-      {{ "type": "CodeEditGroupResult", "offset": 1627, "length": 36, "nodeId": 12, "handlerId": 32, "requestId": 8, "status": "Applied", "baseVersion": 1, "currentVersion": 3, "index": 2 }},
-      {{ "type": "ColorSchemeChanged", "offset": 1663, "length": 20, "nodeId": 0, "handlerId": 0, "scheme": "Dark" }},
-      {{ "type": "SelectionsChanged", "offset": 1683, "length": 76, "nodeId": 12, "handlerId": 33, "version": 4, "selections": [[0, 3, 0, 7], [1, 12, 1, 8], [2, 0, 2, 0]] }},
-      {{ "type": "DensityChanged", "offset": 1759, "length": 20, "nodeId": 0, "handlerId": 0, "scale": 2.0 }},
-      {{ "type": "NativeViewParent", "offset": 1779, "length": 32, "nodeId": 20, "handlerId": 0, "handle": 105553296416496, "kind": 1, "scale": 2.0 }},
-      {{ "type": "NativeViewFocus", "offset": 1811, "length": 24, "nodeId": 25, "handlerId": 301, "focused": true }},
-      {{ "type": "TextFormatAtSelection", "offset": 1835, "length": 36, "nodeId": 26, "handlerId": 34, "bold": "All", "italic": "Mixed", "underline": "None", "strikethrough": "All", "colorMixed": false, "color": "ffcc3300", "role": "Heading", "list": "Numbered", "indent": 2, "quote": "Mixed" }},
-      {{ "type": "RichTextChanged", "offset": 1871, "length": 171, "nodeId": 26, "handlerId": 35, "text": "제목\n굵게 보통\n항목", "characters": [[7, 6, "bold"], [14, 6, "italic", "ffcc3300"], [21, 6, "underline strikethrough"]], "paragraphs": [[0, "Title", "None", 0, false], [21, "Subheading", "Numbered", 2, true]] }},
-      {{ "type": "AssetWanted", "offset": 2042, "length": 20, "nodeId": 0, "handlerId": 0, "assetId": 42 }},
-      {{ "type": "BackRequested", "offset": 2062, "length": 20, "nodeId": 1, "handlerId": 302, "source": "EdgeSwipe" }},
-      {{ "type": "NestedScroll", "offset": 2082, "length": 44, "nodeId": 1, "handlerId": 116, "phase": "PostScroll", "source": "Drag", "pointerType": "Touch", "availableX": -1.25, "availableY": 37.5, "consumedX": 0.5, "consumedY": 12.5 }}
+      {{ "type": "CodeHovered", "offset": 407, "length": 52, "nodeId": 12, "handlerId": 20, "decoration": 42, "line": 0, "column": 4, "phase": "Rest", "modifiers": 4, "xDp": 312.5, "yDp": 96.25 }},
+      {{ "type": "CodeSaveRequested", "offset": 459, "length": 24, "nodeId": 12, "handlerId": 21, "version": 2 }},
+      {{ "type": "DecorationActivated", "offset": 483, "length": 24, "nodeId": 12, "handlerId": 22, "decoration": 41 }},
+      {{ "type": "AnimationEvent", "offset": 507, "length": 40, "nodeId": 8, "handlerId": 0, "animationId": 7, "kind": "End", "property": "Transform", "slot": 2, "iteration": 3, "elapsedMs": 3000.0, "timeNanos": 123456789012 }},
+      {{ "type": "ReducedMotionChanged", "offset": 547, "length": 20, "nodeId": 0, "handlerId": 0, "state": "On" }},
+      {{ "type": "Pointer", "offset": 567, "length": 72, "nodeId": 13, "handlerId": 23, "kind": "Down", "pointerId": 1, "pointerType": "Mouse", "x": 12.5, "y": -3.0, "buttons": 9, "button": 8, "modifiers": 5, "clickCount": 2, "deltaX": 0.0, "deltaY": 0.0, "deltaMode": "Pixel", "timestampNanos": 987654321000 }},
+      {{ "type": "SelectionChanged", "offset": 639, "length": 36, "nodeId": 12, "handlerId": 23, "version": 2, "anchorLine": 1, "anchorColumn": 12, "activeLine": 0, "activeColumn": 3 }},
+      {{ "type": "VisibleRangeChanged", "offset": 675, "length": 28, "nodeId": 12, "handlerId": 24, "version": 2, "firstLine": 0, "lastLine": 3 }},
+      {{ "type": "EditorFocusChanged", "offset": 703, "length": 24, "nodeId": 12, "handlerId": 25, "focused": true }},
+      {{ "type": "FoldChanged", "offset": 727, "length": 24, "nodeId": 12, "handlerId": 26, "startLine": 0, "collapsed": true }},
+      {{ "type": "CompositionChanged", "offset": 751, "length": 24, "nodeId": 12, "handlerId": 27, "composing": true }},
+      {{ "type": "WindowCloseRequested", "offset": 775, "length": 16, "nodeId": 20, "handlerId": 201 }},
+      {{ "type": "WindowFocusChanged", "offset": 791, "length": 20, "nodeId": 20, "handlerId": 202, "focused": true }},
+      {{ "type": "WindowMoved", "offset": 811, "length": 32, "nodeId": 20, "handlerId": 203, "x": 100.5, "y": -20.0, "width": 800.0, "height": 600.0 }},
+      {{ "type": "WindowDrag", "offset": 843, "length": 32, "nodeId": 20, "handlerId": 204, "phase": 2, "screenX": 640.25, "screenY": 360.5, "overWindow": 21 }},
+      {{ "type": "WindowDragOver", "offset": 875, "length": 32, "nodeId": 1, "handlerId": 207, "kind": 4, "window": 20, "x": 12.5, "y": 3.0 }},
+      {{ "type": "WindowUnavailable", "offset": 907, "length": 16, "nodeId": 20, "handlerId": 205 }},
+      {{ "type": "WindowClosed", "offset": 923, "length": 16, "nodeId": 20, "handlerId": 206 }},
+      {{ "type": "WindowRequested", "offset": 939, "length": 34, "nodeId": 0, "handlerId": 0, "request": 3, "key": "ws/1:2" }},
+      {{ "type": "ApplicationReopen", "offset": 973, "length": 16, "nodeId": 0, "handlerId": 0 }},
+      {{ "type": "FileDialogResult", "offset": 989, "length": 73, "nodeId": 0, "handlerId": 0, "request": 7, "status": "Chosen", "filter": 1, "paths": "/Users/한글/문서.txt\u0000/tmp/a b.png" }},
+      {{ "type": "ClipboardText", "offset": 1062, "length": 51, "nodeId": 0, "handlerId": 0, "request": 9, "status": 1, "textLength": 15, "text": "한글\n줄 🙂" }},
+      {{ "type": "IoAnswer", "offset": 1113, "length": 37, "nodeId": 0, "handlerId": 0, "request": 11, "status": "Ok", "data": "eab09200ff" }},
+      {{ "type": "IoAnswer", "offset": 1150, "length": 36, "nodeId": 0, "handlerId": 0, "request": 2147483665, "status": "Ok", "data": "00ff7f80" }},
+      {{ "type": "FileHandles", "offset": 1186, "length": 71, "nodeId": 0, "handlerId": 0, "request": 7, "status": "Chosen", "filter": 1, "delivery": "Handle", "firstHandle": 3, "names": "문서.txt\u0000사진", "kinds": "fd" }},
+      {{ "type": "StorageLocation", "offset": 1257, "length": 82, "nodeId": 0, "handlerId": 0, "text": "/data/user/0/dev.darkpyonix.composerust.samples.todo/files" }},
+      {{ "type": "ScrollChanged", "offset": 1339, "length": 72, "nodeId": 10, "handlerId": 21, "item": 3, "flags": 3, "xPx": 0.0, "yPx": 700.5, "maxXPx": 0.0, "maxYPx": -1.0, "viewportWidthPx": 320.0, "viewportHeightPx": 300.0 }},
+      {{ "type": "CodeMetrics", "offset": 1411, "length": 24, "nodeId": 12, "handlerId": 28, "value": 40.0 }},
+      {{ "type": "CodeScrolled", "offset": 1435, "length": 24, "nodeId": 12, "handlerId": 29, "value": 1234.5 }},
+      {{ "type": "MotionFinished", "offset": 1459, "length": 24, "nodeId": 14, "handlerId": 30, "widthDp": 240.5, "heightDp": 0.0 }},
+      {{ "type": "CaretRect", "offset": 1483, "length": 40, "nodeId": 12, "handlerId": 30, "line": 1, "column": 8, "x": 120.5, "y": 64.25, "width": 2.0, "height": 20.0 }},
+      {{ "type": "PositionRect", "offset": 1523, "length": 40, "nodeId": 12, "handlerId": 0, "request": 17, "found": true, "x": 88.75, "y": 64.25, "width": 2.0, "height": 20.0 }},
+      {{ "type": "CodePointer", "offset": 1563, "length": 80, "nodeId": 12, "handlerId": 31, "kind": "Down", "pointerId": 1, "pointerType": "Mouse", "x": 96.5, "y": 30.25, "buttons": 1, "button": 1, "modifiers": 8, "clickCount": 1, "deltaX": 0.0, "deltaY": 0.0, "deltaMode": "Pixel", "timestampNanos": 123456789000, "line": 1, "column": 13 }},
+      {{ "type": "CodeEditGroupResult", "offset": 1643, "length": 36, "nodeId": 12, "handlerId": 32, "requestId": 8, "status": "Applied", "baseVersion": 1, "currentVersion": 3, "index": 2 }},
+      {{ "type": "ColorSchemeChanged", "offset": 1679, "length": 20, "nodeId": 0, "handlerId": 0, "scheme": "Dark" }},
+      {{ "type": "SelectionsChanged", "offset": 1699, "length": 76, "nodeId": 12, "handlerId": 33, "version": 4, "selections": [[0, 3, 0, 7], [1, 12, 1, 8], [2, 0, 2, 0]] }},
+      {{ "type": "DensityChanged", "offset": 1775, "length": 20, "nodeId": 0, "handlerId": 0, "scale": 2.0 }},
+      {{ "type": "NativeViewParent", "offset": 1795, "length": 32, "nodeId": 20, "handlerId": 0, "handle": 105553296416496, "kind": 1, "scale": 2.0 }},
+      {{ "type": "NativeViewFocus", "offset": 1827, "length": 24, "nodeId": 25, "handlerId": 301, "focused": true }},
+      {{ "type": "TextFormatAtSelection", "offset": 1851, "length": 36, "nodeId": 26, "handlerId": 34, "bold": "All", "italic": "Mixed", "underline": "None", "strikethrough": "All", "colorMixed": false, "color": "ffcc3300", "role": "Heading", "list": "Numbered", "indent": 2, "quote": "Mixed" }},
+      {{ "type": "RichTextChanged", "offset": 1887, "length": 171, "nodeId": 26, "handlerId": 35, "text": "제목\n굵게 보통\n항목", "characters": [[7, 6, "bold"], [14, 6, "italic", "ffcc3300"], [21, 6, "underline strikethrough"]], "paragraphs": [[0, "Title", "None", 0, false], [21, "Subheading", "Numbered", 2, true]] }},
+      {{ "type": "AssetWanted", "offset": 2058, "length": 20, "nodeId": 0, "handlerId": 0, "assetId": 42 }},
+      {{ "type": "BackRequested", "offset": 2078, "length": 20, "nodeId": 1, "handlerId": 302, "source": "EdgeSwipe" }},
+      {{ "type": "FilesLeft", "offset": 2098, "length": 16, "nodeId": 19, "handlerId": 303 }},
+      {{ "type": "NestedScroll", "offset": 2114, "length": 44, "nodeId": 1, "handlerId": 116, "phase": "PostScroll", "source": "Drag", "pointerType": "Touch", "availableX": -1.25, "availableY": 37.5, "consumedX": 0.5, "consumedY": 12.5 }}
     ]
   }}
 }}
@@ -6530,6 +6585,121 @@ object SpanFontFeatureRecords {
     );
 }
 
+/// The size and letter spacing runs of a Text set for themselves: the `SpanMetrics`
+/// property, and the same entries inside a measure request.
+fn write_span_metrics(output: &mut String) {
+    use crate::spans::{
+        SPAN_METRIC_FONT_SIZE_AT, SPAN_METRIC_LETTER_SPACING_AT, SPAN_METRIC_RESERVED_AT,
+        SPAN_METRIC_SPAN_AT, SPAN_METRICS_ENTRY_LEN,
+    };
+    output.push_str(
+        r#"/**
+ * A run's own size and letter spacing, in dp. Each is NaN where the run leaves it to the
+ * text. Read only for text with no role, and only for a run with no role of its own.
+ */
+data class SpanMetric(val fontSize: Float, val letterSpacing: Float)
+
+/**
+ * Which runs of a Text set their own size or letter spacing, and to what: the
+ * `SpanMetrics` property, or the same entries inside a measure request. Keyed by the run's
+ * index in its run list.
+ *
+ * The property's blob opens with the number of entries; a measure request carries the
+ * entries alone and the count in its record. Each entry is a run index, a size, a letter
+ * spacing and a reserved word that is zero.
+ */
+object SpanMetricRecords {
+"#,
+    );
+    writeln!(
+        output,
+        "    const val ENTRY_LENGTH = {SPAN_METRICS_ENTRY_LEN}"
+    )
+    .unwrap();
+    for (name, value) in [
+        ("SPAN_AT", SPAN_METRIC_SPAN_AT),
+        ("FONT_SIZE_AT", SPAN_METRIC_FONT_SIZE_AT),
+        ("LETTER_SPACING_AT", SPAN_METRIC_LETTER_SPACING_AT),
+        ("RESERVED_AT", SPAN_METRIC_RESERVED_AT),
+    ] {
+        writeln!(output, "    private const val {name} = {value}").unwrap();
+    }
+    output.push_str(
+        r#"
+    /**
+     * The [count] entries starting at [at] in [buffer], by run index, or null where they
+     * break the layout: [onError] is then told what broke, once.
+     *
+     * Refused are entries that reach past [limit], a run index above the largest an `Int`
+     * holds, a reserved word that is not zero and a run named twice. Whether a run index is
+     * one of the text's runs is for the caller, which knows how many there are.
+     */
+    fun decode(
+        buffer: ByteBuffer,
+        limit: Int,
+        at: Int,
+        count: Int,
+        onError: (String) -> Unit,
+    ): Map<Int, SpanMetric>? {
+        if (count == 0) return emptyMap()
+        if (count < 0 || at < 0 || at.toLong() + count.toLong() * ENTRY_LENGTH > limit.toLong()) {
+            onError("${count.toUInt()} entries at ${at.toUInt()} do not fit in $limit bytes")
+            return null
+        }
+        val previous = buffer.order()
+        buffer.order(ByteOrder.LITTLE_ENDIAN)
+        try {
+            val metrics = LinkedHashMap<Int, SpanMetric>(count)
+            for (index in 0 until count) {
+                val entry = at + index * ENTRY_LENGTH
+                val span = buffer.getInt(entry + SPAN_AT)
+                if (span < 0) {
+                    onError("entry $index names run ${span.toUInt()}, which no text has")
+                    return null
+                }
+                if (buffer.getInt(entry + RESERVED_AT) != 0) {
+                    onError("entry $index has a reserved word that is not zero")
+                    return null
+                }
+                if (metrics.containsKey(span)) {
+                    onError("run $span is named twice")
+                    return null
+                }
+                metrics[span] = SpanMetric(
+                    Float.fromBits(buffer.getInt(entry + FONT_SIZE_AT)),
+                    Float.fromBits(buffer.getInt(entry + LETTER_SPACING_AT)),
+                )
+            }
+            return metrics
+        } finally {
+            buffer.order(previous)
+        }
+    }
+
+    /**
+     * The table a `SpanMetrics` property carries: a count, then exactly that many entries.
+     * An empty blob is a table with no entries.
+     */
+    fun decodeBlob(bytes: ByteArray, onError: (String) -> Unit): Map<Int, SpanMetric>? {
+        if (bytes.isEmpty()) return emptyMap()
+        if (bytes.size < 4) {
+            onError("${bytes.size} bytes cannot hold the table's entry count")
+            return null
+        }
+        val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        val count = buffer.getInt(0)
+        if (count < 0 || 4L + count.toLong() * ENTRY_LENGTH != bytes.size.toLong()) {
+            onError("${count.toUInt()} entries are not what ${bytes.size} bytes hold")
+            return null
+        }
+        return decode(buffer, bytes.size, 4, count, onError)
+    }
+}
+
+"#,
+    );
+}
+
 /// The record layout of a measure call, as constants both sides read the same bytes by.
 fn write_measure_records(output: &mut String) {
     use crate::measure as m;
@@ -6592,6 +6762,14 @@ object MeasureRecords {
         (
             "TEXT_SPAN_FEATURES_LENGTH_AT",
             m::TEXT_SPAN_FEATURES_LENGTH_AT as i64,
+        ),
+        (
+            "TEXT_SPAN_METRICS_OFFSET_AT",
+            m::TEXT_SPAN_METRICS_OFFSET_AT as i64,
+        ),
+        (
+            "TEXT_SPAN_METRICS_COUNT_AT",
+            m::TEXT_SPAN_METRICS_COUNT_AT as i64,
         ),
         ("NODE_ID_AT", m::NODE_ID_AT as i64),
         ("NODE_MIN_WIDTH_AT", m::NODE_MIN_WIDTH_AT as i64),

@@ -8,7 +8,9 @@ import androidx.compose.ui.graphics.asComposeCanvas
 import dev.darkpyonix.composerust.ui.SceneFrames
 import androidx.compose.ui.scene.ComposeScene
 import androidx.compose.ui.unit.IntSize
+import org.graalvm.nativeimage.StackValue
 import org.graalvm.nativeimage.c.type.CCharPointer
+import org.graalvm.nativeimage.c.type.CIntPointer
 import org.graalvm.nativeimage.c.type.CTypeConversion
 import org.graalvm.word.Pointer
 import org.graalvm.word.WordFactory
@@ -85,6 +87,27 @@ private external fun isZoomed(window: Pointer?): Int
  */
 @CFunction("dxc_native_text_scale_percent")
 private external fun textScalePercent(): Int
+
+/**
+ * 1 once for each change of the window's activation since the last call, with whether it is
+ * active now in [active]; 0 when nothing changed. The window's C defines it on Windows and
+ * renderer_entry.c answers 0 on the other desktops.
+ */
+@CFunction("dxc_native_take_activation")
+private external fun takeActivation(active: CIntPointer?): Int
+
+/**
+ * Whether the window stopped being the active one since the last call. Every change it reported
+ * is taken, so a deactivation is seen even when the window was active again by this turn.
+ */
+private fun deactivatedSinceLastTurn(): Boolean {
+    val active = StackValue.get(CIntPointer::class.java)
+    var lost = false
+    while (takeActivation(active) != 0) {
+        if (active.read() == 0) lost = true
+    }
+    return lost
+}
 
 
 /**
@@ -186,6 +209,8 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
     val work = FrameDispatcher()
     // The system's text size, the scene's font scale, followed while the window is open.
     val textScale = WindowTextScale(TextScale.fromWindowsPercent(textScalePercent()))
+    // The modifier keys held, which the scene's WindowInfo reports.
+    val modifiers = WindowModifiers()
     val frames = SceneFrames(
         work = work,
         density = textScale.density(measured.scale),
@@ -196,6 +221,7 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
             semantics,
             window::setCursor,
             setCursorShape = { shape -> setCursorId(shape.win32Idc) },
+            keyboardModifiers = { modifiers.value },
         ),
     )
     val scene = frames.scene
@@ -228,6 +254,11 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
             CTypeConversion.toCBytes(packed).use { items -> contextMenu(WordFactory.pointer(window.window), items.get()) }
         }
     }
+    // Entry menus as Windows' own popup menus, anchored in this window's pixels. The loop below
+    // puts a waiting one up after the frame, because `TrackPopupMenuEx` holds the thread.
+    val osMenu = dev.darkpyonix.composerust.foundation.BlockingOsMenuPresenter(
+        Win32BlockingOsMenu(window) { window.measure().scale },
+    )
     @Suppress("DEPRECATION")
     scene.setContent {
         // A theme the application sends later moves the window's caption and frame with it.
@@ -243,7 +274,9 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
             dev.darkpyonix.composerust.runtime.LocalWindowActions provides actions,
             dev.darkpyonix.composerust.runtime.LocalWindowDrag provides { beginNativeWindowDrag(0) },
         ) {
-            SingleWindowHostContent(singleWindow, caption = caption)
+            dev.darkpyonix.composerust.foundation.ProvideOsMenu(osMenu) {
+                SingleWindowHostContent(singleWindow, caption = caption)
+            }
         }
     }
     WindowStartReport.sceneCreated(size.width, size.height, measured.scale)
@@ -301,15 +334,18 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
             // The window's own turn, before anything is read from it. This thread is the
             // one Windows delivers to, so the messages of this frame arrive here or not
             // at all.
-            window.pump(if (busy) 0.0 else FRAME_SECONDS)
+            window.pump(if (busy || osMenu.waiting) 0.0 else FRAME_SECONDS)
             LatencyTrace.mark("loop turn")
             FrameMainDispatcher.runPending()
             work.runPending()
             var heard = false
+            // A modifier let go while another window had the keyboard is never heard here.
+            if (deactivatedSinceLastTurn()) modifiers.clear()
             // DXC_SYNTH's type and click modes, as window events. Its resize and keys modes
             // are not wired here: the probe drives real drags from outside the process.
             for (event in synthetic?.due(System.nanoTime(), size) ?: emptyList()) {
-                scene.receive(event, win32 = true)
+                modifiers.heard(event)
+                scene.receive(event)
                 textInput.receive(event)
                 LatencyTrace.mark("synthetic ${event.kind} sent")
             }
@@ -325,9 +361,8 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
                 if (event.isTextScaleChanged) {
                     textScale.receive(WindowEvent.TextScaleChanged(TextScale.fromWindowsPercent(event.x.toInt())))
                 }
-                // Told which desktop it is, because the key numbers differ: the shared
-                // table is macOS's, and without this Home arrives as Enter.
-                scene.receive(event, win32 = true)
+                modifiers.heard(event)
+                scene.receive(event)
                 textInput.receive(event)
                 heard = true
             }
@@ -341,7 +376,10 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
             // tree that changed on the last one is a tree nobody has been told about, and
             // a window that has gone still is exactly where that would be forgotten.
             semantics.pushIfChanged(scene.density.density, afterDrawing = drew)
-            busy = heard || drew
+            // Last, with the frame presented and outside the frame door: `TrackPopupMenuEx`
+            // runs the system's menu loop until the menu closes.
+            val menu = dev.darkpyonix.composerust.foundation.runOsMenuAfterFrame(osMenu)
+            busy = heard || drew || menu
         }
         LatencyTrace.summary()
     } finally {

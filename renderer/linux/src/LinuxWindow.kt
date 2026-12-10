@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.ClipboardManager
@@ -156,6 +157,9 @@ internal class LinuxWindow private constructor(
      */
     private var focused by mutableStateOf(true)
 
+    /** The modifier keys held, which the scene's WindowInfo reports. */
+    private val modifiers = WindowModifiers()
+
     /**
      * Runs once every turn of the loop, after the window has heard the server.
      *
@@ -197,6 +201,7 @@ internal class LinuxWindow private constructor(
 
     private val windowInfo = object : WindowInfo {
         override val isWindowFocused: Boolean get() = focused
+        override val keyboardModifiers: PointerKeyboardModifiers get() = modifiers.value
         override val containerSize: IntSize
             get() = x11.measure().let { IntSize(it.width, it.height) }
     }
@@ -570,6 +575,8 @@ internal class LinuxWindow private constructor(
         if (zoom.refresh()) zoomDirty = true
         reportZoom()
         val turnHeard = heard.isNotEmpty() || woken
+        // A modifier let go while another window had the keyboard is never heard here.
+        modifiers.follow(focused)
         for (event in heard) {
             if (reportInput && event.kind != WindowEvent.POINTER_MOVE) {
                 System.err.println("compose-rust: window heard $event")
@@ -582,6 +589,7 @@ internal class LinuxWindow private constructor(
                     event.text
                 }
             }
+            modifiers.heard(event)
             scene.receive(event)
             textInput.receive(event)
         }
