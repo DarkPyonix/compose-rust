@@ -44,9 +44,6 @@ import dev.darkpyonix.composerust.tooling.HostResponse
 import dev.darkpyonix.composerust.ui.node.NodeTable
 import dev.darkpyonix.composerust.ui.node.TableError
 import dev.darkpyonix.composerust.ui.node.nodeTestTag
-import dev.darkpyonix.composerust.ui.platform.PAN_END
-import dev.darkpyonix.composerust.ui.platform.PAN_MOVE
-import dev.darkpyonix.composerust.ui.platform.PAN_START
 import dev.darkpyonix.composerust.ui.platform.receive
 import kotlin.math.abs
 import kotlin.test.Test
@@ -225,9 +222,9 @@ class NestedScrollTest {
         runOnIdle {
             val scene = (this as SkikoComposeUiTest).scene
             scene.receive(record(WindowEvent.POINTER_MOVE, at.x, at.y)
-            scene.receive(record(PAN_START, 0f, 0f)
-            repeat(steps) { scene.receive(record(PAN_MOVE, step.x, step.y) }
-            scene.receive(record(PAN_END, 0f, 0f)
+            scene.receive(record(WindowEvent.PAN_START, 0f, 0f)
+            repeat(steps) { scene.receive(record(WindowEvent.PAN_MOVE, step.x, step.y) }
+            scene.receive(record(WindowEvent.PAN_END, 0f, 0f)
         }
         waitForIdle()
     }
