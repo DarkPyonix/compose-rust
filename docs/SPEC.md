@@ -4728,7 +4728,7 @@ Rust 테스트와 Kotlin 인터프리터 테스트는 CI의 "Test"에서, 창을
 
 수용 기준.
 1. 폭 300의 `Row`에 `[Column.weight(1){긴 Text 둘}, 폭을 정하지 않은 Box{Text}]`를 넣으면 Box의 폭이 그 Text의 `maxIntrinsicWidth`에 안쪽 여백을 더한 값과 같고 `Row`의 폭보다 작습니다.
-2. 같은 `Row`에서 Column의 폭은 가장 긴 어절의 폭 이상이고, 어떤 줄도 한 글자만 담지 않습니다. 폭 300의 `Row`에 `[Column.weight(1){Text}, 폭 290의 Box]`를 넣어 남은 폭(10)이 가장 긴 어절보다 좁으면, Column의 폭은 10이고 그 어절은 한 줄에 남아 끊기지 않으며 그림은 Column의 경계에서 잘립니다 `[leader, 2026-12-04, 이슈 #1171]`(fr70_weighted_text_keeps_room_for_the_longest_word).
+2. 같은 `Row`에서 Column의 폭은 가장 긴 어절의 폭 이상이고, 어떤 줄도 한 글자만 담지 않습니다. 폭 300의 `Row`에 `[Column.weight(1){Text}, 폭 290의 Box]`를 넣어 남은 폭(10)이 가장 긴 어절보다 좁으면, Column의 폭은 10이고 그 어절은 한 줄에 남아 끊기지 않으며 그림은 Column의 경계에서 잘립니다 `[leader, 2026-12-04, 이슈 #1171]`(fr70_weighted_text_keeps_room_for_the_longest_word). 측정 호출은 부모의 경계가 아니라 가장 긴 어절을 포함한 전체 폭을 답하고, 그 어절은 경계를 넘칩니다(CSS `overflow-wrap: normal`). 경계에서 잘리는 것은 가중치를 받은 `Row` 안에서 그려지는 `Text`뿐입니다 `[leader, 2026-12-11, 이슈 #1107, #1171]`.
 3. FR-61의 기존 시험은 그대로 통과합니다.
 4. 테두리와 `PaddingEach(20, 16, 20, 16)`을 가진 `Box` 안의 `Row` -> `Column(Weight(1))` -> `Canvas`에서 `x = 0` 위치의 1px 스트로크가 잘리지 않고 `Padding(16) + Spacer(4)` 구성과 픽셀 단위로 일치합니다(`PaddingXyWeightedClipTest`, `fr70_padding_xy_slot_order`).
 
@@ -5525,7 +5525,7 @@ pub mod storage {
 3. 그림자도 오프셋도 없는 노드는 둘 다 보내지 않습니다.
 4. `Text`와 `TextField`는 준 글꼴과 `Text`의 `word_break`를 속성으로 보내고, 주지 않으면 보내지 않습니다.
 
-**긴 토큰의 줄바꿈과 TextField의 단어 나눔**(이슈 #443, #444). `Text::overflow_wrap(OverflowWrap)`이 있습니다. `Normal`(기본)과 `Anywhere`입니다. `Anywhere`이면 한 줄에 들어가지 않는 긴 토큰(경로, URL, 붙여 쓴 영문)은 `word_break`가 `KeepAll`이어도 그 안에서 줄을 바꿉니다. 들어가는 토큰의 줄바꿈 규칙은 바뀌지 않습니다(CSS `overflow-wrap: anywhere`). `TextField`에도 `word_break(WordBreak)`와 `overflow_wrap(OverflowWrap)`이 있고, 입력한 글과 자리표시 글자 모두에 적용됩니다. 각각 속성 하나를 보내고, 부르지 않으면 보내지 않습니다. 수용 기준: 폭 120dp에서 `KeepAll`과 `Anywhere`인 글의 공백 없는 40자 토큰이 잘리지 않고 여러 줄로 그려지고, 한글 문장은 여전히 띄어쓰기에서만 줄을 바꿉니다(fr58_overflow_wrap_anywhere_breaks_long_tokens). `Anywhere` 없이 `KeepAll`인 글이 폭 120dp의 `Row`에서 `weight`를 받으면, 공백 없는 긴 토큰은 한 줄에 남아 그 안에서 줄을 바꾸지 않고, 글의 폭은 부모의 경계가 남긴 120이며 그림은 그 경계에서 잘립니다 `[leader, 2026-12-04, 이슈 #1171]`(fr58_without_overflow_wrap_a_keep_all_token_keeps_the_text_wide). `KeepAll`인 필드의 한글 자리표시 글자가 낱말 가운데에서 줄을 바꾸지 않습니다(fr58_text_field_word_break_applies_to_the_hint).
+**긴 토큰의 줄바꿈과 TextField의 단어 나눔**(이슈 #443, #444). `Text::overflow_wrap(OverflowWrap)`이 있습니다. `Normal`(기본)과 `Anywhere`입니다. `Anywhere`이면 한 줄에 들어가지 않는 긴 토큰(경로, URL, 붙여 쓴 영문)은 `word_break`가 `KeepAll`이어도 그 안에서 줄을 바꿉니다. 들어가는 토큰의 줄바꿈 규칙은 바뀌지 않습니다(CSS `overflow-wrap: anywhere`). `TextField`에도 `word_break(WordBreak)`와 `overflow_wrap(OverflowWrap)`이 있고, 입력한 글과 자리표시 글자 모두에 적용됩니다. 각각 속성 하나를 보내고, 부르지 않으면 보내지 않습니다. 수용 기준: 폭 120dp에서 `KeepAll`과 `Anywhere`인 글의 공백 없는 40자 토큰이 잘리지 않고 여러 줄로 그려지고, 한글 문장은 여전히 띄어쓰기에서만 줄을 바꿉니다(fr58_overflow_wrap_anywhere_breaks_long_tokens). `Anywhere` 없이 `KeepAll`인 글이 폭 120dp의 `Row`에서 `weight`를 받으면, 공백 없는 긴 토큰은 한 줄에 남아 그 안에서 줄을 바꾸지 않고, 그려지는 글의 폭은 부모의 경계가 남긴 120이며 그림은 그 경계에서 잘립니다 `[leader, 2026-12-04, 이슈 #1171]`. 같은 글의 측정 호출은 잘리지 않은 토큰 전체의 폭을 답하고, 그 토큰은 경계를 넘칩니다(CSS `overflow-wrap: normal`). 잘림은 가중치를 받은 `Row` 안에서 그려지는 `Text`에만 적용됩니다 `[leader, 2026-12-11, 이슈 #1107, #1171]`(fr58_without_overflow_wrap_a_keep_all_token_keeps_the_text_wide). `KeepAll`인 필드의 한글 자리표시 글자가 낱말 가운데에서 줄을 바꾸지 않습니다(fr58_text_field_word_break_applies_to_the_hint).
 
 ### FR-59 작은 진행 표시 고리의 획 굵기 (`Agreed`, 이슈 #377)
 
@@ -5902,7 +5902,7 @@ compose_rust_host_dispatch_event: click 1
 
 ### 수용 기준
 
-1. **측정값과 그려진 크기가 같습니다.** 같은 텍스트와 모양을 `AtMost(w)`로 잰 결과와, Renderer가 폭 `w`의 `Text` 노드로 그린 결과의 너비, 높이, 첫 기준선, 줄 수가 비트 단위로 같습니다. 대상은 다음 네 가지입니다.
+1. **측정값과 그려진 크기가 같습니다.** 같은 텍스트와 모양을 `AtMost(w)`로 잰 결과와, Renderer가 폭 `w`의 `Text` 노드로 그린 결과의 높이, 첫 기준선, 줄 수가 비트 단위로 같습니다. **너비는 반올림하지 않은 값입니다**(#1107, 리더 승인 2026-11-27): 줄을 바꾼 글의 가장 넓은 폭(`min(maxIntrinsicWidth, w)`)을 소수로 돌려주고, 그려진 상자는 그 값을 장치 픽셀 단위로 올린 크기입니다. HTML 레이아웃은 글자 폭을 소수로 더해 나가므로, 정수로 올린 값을 돌려주면 한 덩이마다 1~2 px씩 넓어지고 한 줄에 놓인 덩이들의 오차가 쌓입니다(탭 줄 하나에서 4.97 px). 그 대신 **텍스트 노드에 준 폭 제약은 장치 픽셀로 바꿀 때 올리고 내리지 않습니다.** Host가 잰 소수 폭(예: 88.44 dp)을 그대로 노드 폭으로 주면 반올림한 88 px 제약에서 마지막 낱말이 다음 줄로 넘어가기 때문입니다. 대상은 다음 네 가지입니다.
    - 라틴
    - 한국어(단어 경계 줄바꿈)
    - 이모지
@@ -5910,7 +5910,7 @@ compose_rust_host_dispatch_event: click 1
 
    마지막 줄 폭과 `truncated`도 같아야 합니다. 같은 기준을 FR-40의 칸에도 적용합니다. 한국어 `word_break`의 `Normal`과 `KeepAll`, 탭이 든 `pre` 문자열, `absolute_size` 문자열입니다.
 
-   (pr2_measured_text_matches_the_drawn_text, Kotlin 측 테스트)
+   (pr2_measured_text_matches_the_drawn_text, Kotlin 측 테스트. 소수 너비는 pr2_measured_width_is_not_rounded_to_whole_pixels, 그 폭을 받은 노드가 줄을 더 바꾸지 않는 것은 pr2_a_text_given_its_measured_width_keeps_its_lines)
 2. `MinContent`와 `MaxContent`가 Compose `ParagraphIntrinsics`의 `minIntrinsicWidth`, `maxIntrinsicWidth`와 같습니다(pr2_intrinsic_widths_match_compose).
 3. 이미 적용된 노드를 잰 크기가, 같은 제약에서 Compose 레이아웃이 그 노드에 준 크기와 같습니다. 대상은 `Button`, `TextField`, `Column` 안의 `Text` 둘입니다(pr2_measured_node_matches_its_layout).
 4. 아직 적용되지 않은 노드는 `UnknownNode`를 받고, 같은 호출의 나머지 요청은 정상으로 잽니다(pr2_unknown_node_is_reported_per_record).

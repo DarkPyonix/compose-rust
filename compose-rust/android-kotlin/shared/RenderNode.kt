@@ -22,6 +22,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import dev.darkpyonix.composerust.foundation.HostScroll
 import dev.darkpyonix.composerust.foundation.LocalAppBackdrop
 import dev.darkpyonix.composerust.foundation.LocalFloatingBarReserve
+import dev.darkpyonix.composerust.foundation.LocalInWeightedRow
 import androidx.compose.foundation.layout.padding
 import dev.darkpyonix.composerust.foundation.recordsBackdrop
 import dev.darkpyonix.composerust.foundation.rememberBackdropSource
@@ -385,6 +386,7 @@ fun RenderNode(
                 allowPadding = node.widget != WidgetKind.TextField,
                 pointerEvents = pointerEvents,
                 motionFinished = motionFinished,
+                roundWidthUp = node.widget == WidgetKind.Text,
             ),
         )
         .testTag(nodeTestTag(nodeId))
@@ -1260,7 +1262,9 @@ private fun WeightedStack(
     Layout(
         content = {
             OnGlass(glass) {
-                node.children.forEach { childId -> key(childId) { RenderNode(childId, table, dispatcher) } }
+                CompositionLocalProvider(LocalInWeightedRow provides (horizontal || LocalInWeightedRow.current)) {
+                    node.children.forEach { childId -> key(childId) { RenderNode(childId, table, dispatcher) } }
+                }
             }
         },
         modifier = modifier,

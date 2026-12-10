@@ -48,6 +48,7 @@ import dev.darkpyonix.composerust.runtime.EventDispatcher
 import dev.darkpyonix.composerust.ui.node.AssetCache
 import dev.darkpyonix.composerust.ui.node.Node
 import dev.darkpyonix.composerust.ui.node.TableError
+import dev.darkpyonix.composerust.ui.widthPxRoundedUp
 
 /**
  * One run of different treatment inside a string.
@@ -205,6 +206,25 @@ internal fun HostRichText(
     val resolved = shape.resolved
     val wordFloor = shape.wordFloor
     val minContent = shape.minContent
+    // A word wider than its line stays whole where CSS keeps it whole. The lines are fitted
+    // at the width the node is given, which is the width the Host measured them at, and the
+    // text is laid out wide enough for the word, which overflows the node's end.
+    val givenWidth = node.modifiers.lastOrNull {
+        it is dev.darkpyonix.composerust.protocol.Modifier.Width || it is dev.darkpyonix.composerust.protocol.Modifier.Size
+    }?.let {
+        when (it) {
+            is dev.darkpyonix.composerust.protocol.Modifier.Width -> it.value
+            is dev.darkpyonix.composerust.protocol.Modifier.Size -> it.width
+            else -> null
+        }
+    }
+    val kept = if (resolved.keepWords && givenWidth != null && !LocalOneLineLabel.current) {
+        val pixels = density.widthPxRoundedUp(givenWidth)
+        remember(resolved.text, resolved.style, pixels, density) { keepWordsWhole(resolved, pixels, density, fontResolver) }
+    } else {
+        null
+    }
+    val laidOut = kept?.resolved ?: resolved
     val runs = node.runsDecodeProblem() ?: resolved.runsProblem
     val fonts = node.fontListProblem() ?: resolved.problems.firstOrNull()
     val problem = when {
@@ -229,13 +249,13 @@ internal fun HostRichText(
     // selection colour.
     val text = if (LocalSelectedWhole.current) {
         val background = LocalTextSelectionColors.current.backgroundColor
-        remember(resolved.text, background) {
-            AnnotatedString.Builder(resolved.text).apply {
-                addStyle(SpanStyle(background = background), 0, resolved.text.length)
+        remember(laidOut.text, background) {
+            AnnotatedString.Builder(laidOut.text).apply {
+                addStyle(SpanStyle(background = background), 0, laidOut.text.length)
             }.toAnnotatedString()
         }
     } else {
-        resolved.text
+        laidOut.text
     }
     // Text in CSS pixels is laid out in a density whose font scale is one, so the system's
     // text size does not reach it. Everything else is laid out where it stands.
@@ -246,16 +266,24 @@ internal fun HostRichText(
     CompositionLocalProvider(LocalDensity provides density) {
         // The joiners and spaces that keep or break words steer the layout only: a reader and
         // a lookup by name get the string the Host sent (#1094).
-        val spoken = remember(resolved.text, input.text) { spokenText(resolved.text, input.text) }
-        val named = if (spoken === resolved.text) modifier else modifier.semantics { this.text = spoken }
+        val spoken = remember(laidOut.text, input.text) { spokenText(laidOut.text, input.text) }
+        val named = if (spoken === laidOut.text) modifier else modifier.semantics { this.text = spoken }
         BasicText(
             text = text,
-            modifier = named.then(if (minContent != null) MinContentWidth(minContent) else wordFloorModifier(wordFloor, keepWords = !oneLine && keepsWords(input, resolved))),
+            modifier = named
+                .then(
+                    if (minContent != null) {
+                        MinContentWidth(minContent)
+                    } else {
+                        wordFloorModifier(wordFloor, keepWords = !oneLine && LocalInWeightedRow.current && keepsWords(input, resolved))
+                    },
+                )
+                .then(if (kept != null) LaidOutAt(kept.layoutWidth) else Modifier),
             style = resolved.style,
             overflow = if (cutShort) TextOverflow.Ellipsis else resolved.overflow,
             softWrap = if (oneLine) false else resolved.softWrap,
             maxLines = if (oneLine) 1 else resolved.maxLines,
-            inlineContent = resolved.inlineContent,
+            inlineContent = laidOut.inlineContent,
             color = color,
         )
     }
@@ -277,6 +305,14 @@ internal object HostRichTextWork {
 }
 
 /**
+ * Whether a text is drawn inside a `Row` that splits its width by weight. Only there can a
+ * parent leave a text less room than its longest word, and only there is the word laid out
+ * whole and clipped at the edge of that room. Elsewhere the word stays whole and overflows,
+ * as CSS draws it, and the measure call answers its full width.
+ */
+internal val LocalInWeightedRow = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+/**
  * The width of the longest keep-all word in a text that wraps at CSS `normal` breaks, in
  * pixels, or 0 where the text has no such floor of its own.
  */
@@ -293,7 +329,8 @@ internal fun longestWordWidth(
 
 /**
  * Whether a text is laid out no narrower than its longest word, even where its parent leaves
- * less room. The drawn text and the measure call both ask this, so they lay it out alike.
+ * less room. Only a text drawn inside a weighted `Row` is asked: the measure call answers a
+ * word's full width instead, and the word overflows.
  */
 internal fun keepsWords(input: TextInput, resolved: ResolvedText): Boolean =
     resolved.minContentText == null && resolved.softWrap && resolved.maxLines == Int.MAX_VALUE && input.wordBreak != WordBreak.Normal
@@ -303,7 +340,8 @@ internal fun keepsWords(input: TextInput, resolved: ResolvedText): Boolean =
  * (the longest word, where the text's own answer would be narrower). When the parent leaves
  * less room than that, the text is still laid out at the width of its longest word, so no
  * word is broken, and it takes only the room it was given: what does not fit is clipped at
- * that edge rather than drawn over its neighbours.
+ * that edge rather than drawn over its neighbours. Only a text drawn inside a weighted `Row`
+ * is clipped: that is the one parent that hands a text less room than its longest word.
  *
  * A text that asked for `WordBreak.Normal` may break between any two syllables, the way CSS
  * breaks CJK text, so it is never widened: it wraps at the width it is given, which is also
@@ -413,6 +451,21 @@ private class KeptWordsNode(width: Int) : WordFloorNode(width), DrawModifierNode
 
     override fun ContentDrawScope.draw() {
         if (clipped) clipRect(right = shownWidth.toFloat()) { this@draw.drawContent() } else drawContent()
+    }
+}
+
+/**
+ * Lays the text out [width] pixels wide inside the width it is given, from its start, so the
+ * word [keepWordsWhole] kept whole is drawn past the end of that width, as CSS draws it.
+ */
+private class LaidOutAt(private val width: Int) : LayoutModifier {
+    override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): androidx.compose.ui.layout.MeasureResult {
+        val placeable = measurable.measure(
+            constraints.copy(minWidth = minOf(constraints.minWidth, width), maxWidth = maxOf(width, constraints.minWidth)),
+        )
+        return layout(constraints.constrainWidth(placeable.width), constraints.constrainHeight(placeable.height)) {
+            placeable.placeRelative(0, 0)
+        }
     }
 }
 
