@@ -48,6 +48,11 @@ import kotlin.math.roundToInt
 // Placement is done inside Compose's layout pass, from `onGloballyPositioned`, and never posted
 // for later: a view placed one frame after the content it sits in trails the content by a frame
 // while it scrolls.
+//
+// Android and iOS do none of that here. Their windows compose each view into the scene with
+// Compose's own interop (`AndroidView`, `UIKitView`), which lays it out in the node's place,
+// clips it with its ancestors and keeps the surfaces opened later above it, so the window says
+// it [NativeViewWindow.composesViews] and the node becomes the window's [NativeViewWindow.ViewContent].
 
 /** A rectangle in window pixels, from the top left of the window's content. */
 data class NativeRect(val x: Int, val y: Int, val width: Int, val height: Int) {
@@ -116,6 +121,25 @@ interface NativeViewWindow {
     fun focus(id: Int)
     fun focusScene()
     fun detach(id: Int)
+
+    /**
+     * Whether the window composes each view into the scene itself, as Compose's own interop
+     * does (`AndroidView` on Android, `UIKitView` on iOS). Compose then places the view,
+     * clips it to its ancestors, draws the surfaces opened above it on top, and routes input
+     * to it, so the renderer computes no frame and no region: [ViewContent] is the node.
+     * Windows that place views from outside the scene (macOS, Windows, X11) leave it false.
+     */
+    val composesViews: Boolean get() = false
+
+    /**
+     * The `NativeView` node [id] in the scene, for a window that [composesViews]: the view
+     * attached as slot [id] laid out with [modifier]. Before a view is attached, or where the
+     * window places views itself, it is an empty box with the node's modifiers.
+     */
+    @Composable
+    fun ViewContent(id: Int, modifier: Modifier) {
+        Box(modifier)
+    }
 
     /**
      * Where the window says what happened: a slot took or lost keyboard focus, and the
@@ -198,6 +222,9 @@ internal class NativeViewCoordinator(
     private var parentReported = false
     private var reportedScale = 0f
     private var reportedHandle = 0L
+
+    /** The window composes its views into the scene, so there is nothing to place or cut. */
+    val composesViews: Boolean = window?.composesViews == true
 
     /** The slot that holds keyboard focus, or null for the scene. */
     var focused: Int? = null
@@ -317,6 +344,7 @@ internal class NativeViewCoordinator(
     }
 
     fun overlayPositioned(key: Any, coordinates: LayoutCoordinates, radiusPx: Float, shadowPx: Float, coversWindow: Boolean) {
+        if (composesViews) return
         val overlay = overlays[key] ?: return
         overlay.coordinates = coordinates
         overlay.coversWindow = coversWindow
@@ -403,6 +431,11 @@ internal class NativeViewCoordinator(
 
     private fun place(window: NativeViewWindow, slot: Slot) {
         if (!slot.attached) return
+        if (composesViews) {
+            // Compose lays the view out where the node is and clips it with the node.
+            show(window, slot, slot.wantsVisible)
+            return
+        }
         val coordinates = slot.coordinates?.takeIf { it.isAttached }
         if (coordinates == null) {
             show(window, slot, false)
@@ -519,6 +552,7 @@ internal fun Modifier.nativeViewOverlay(
     coversWindow: Boolean = false,
 ): Modifier = composed {
     val views = LocalNativeViews.current ?: return@composed Modifier
+    if (views.composesViews) return@composed Modifier
     val key = remember { Any() }
     DisposableEffect(views, key) {
         views.overlayEntered(key)
@@ -625,6 +659,11 @@ internal fun HostNativeView(node: Node, modifier: Modifier) {
     val focusRequest = node.nativeFocusRequest
     LaunchedEffect(views, nodeId, focusRequest) {
         if (focusRequest != null) views.focusView(nodeId, focusRequest.focus)
+    }
+    val window = LocalNativeViewWindow.current
+    if (views.composesViews && window != null) {
+        window.ViewContent(nodeId, modifier)
+        return
     }
     Box(modifier.onGloballyPositioned { coordinates -> views.positioned(nodeId, coordinates) })
 }
