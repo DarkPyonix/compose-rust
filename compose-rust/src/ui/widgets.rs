@@ -1246,6 +1246,7 @@ impl TextScope {
                 // Left out entirely when there are none, as the rsx widget leaves it out.
                 let span_fonts = spans.font_table().to_vec();
                 let span_features = spans.shared_feature_table();
+                let span_metrics = spans.shared_metrics_table();
                 attrs.push((
                     "spans",
                     if spans.is_empty() {
@@ -1268,6 +1269,11 @@ impl TextScope {
                 // cleared because it left the list.
                 if let Some(table) = span_features {
                     attrs.push(("span_font_features", OwnedAttr::Shared(table)));
+                }
+                // The sizes and letter spacing styled runs set travel beside the runs, left
+                // out where no run sets any, for the same reason as the features above.
+                if let Some(table) = span_metrics {
+                    attrs.push(("span_metrics", OwnedAttr::Shared(table)));
                 }
                 // The font list, the break rules and the features are each left out when
                 // unset, for the same reason: their tags are outside the range the writer
@@ -4158,6 +4164,7 @@ pub(crate) struct FileDropTargetScope {
     modifier: Modifier,
     alignment: Option<Alignment>,
     on_files_entered: Option<Box<dyn FnMut()>>,
+    on_files_left: Option<Box<dyn FnMut()>>,
     on_files_dropped: Option<Box<dyn FnMut(FileDrop)>>,
     on_motion_finished: Option<Box<dyn FnMut(MotionFinished)>>,
     done: bool,
@@ -4169,6 +4176,7 @@ pub(crate) fn FileDropTarget() -> FileDropTargetScope {
         modifier: Modifier::new(),
         alignment: None,
         on_files_entered: None,
+        on_files_left: None,
         on_files_dropped: None,
         on_motion_finished: None,
         done: false,
@@ -4183,6 +4191,13 @@ impl FileDropTargetScope {
 
     pub(crate) fn on_files_entered(mut self, handler: impl FnMut() + 'static) -> Self {
         self.on_files_entered = Some(std::boxed::Box::new(handler));
+        self
+    }
+
+    /// Runs once when files that entered this target leave it without being dropped: onto
+    /// another node or empty space, out of the window, or a cancelled drag.
+    pub(crate) fn on_files_left(mut self, handler: impl FnMut() + 'static) -> Self {
+        self.on_files_left = Some(std::boxed::Box::new(handler));
         self
     }
 
@@ -4209,6 +4224,7 @@ impl FileDropTargetScope {
             with_motion(
                 vec![
                     ("onfilesentered", unit(self.on_files_entered.take())),
+                    ("onfilesleft", unit(self.on_files_left.take())),
                     ("onfilesdropped", dropped),
                 ],
                 motion,

@@ -119,7 +119,7 @@ class WebFontsTest {
             null
         }
 
-    private fun weightOf(family: FontFamily, weight: Int): Int = typeface(family, weight).fontStyle.weight
+    private fun weightOf(family: FontFamily, weight: Int): Int = typeface(family, weight).fontStyle.weight.value
 
     private fun hasGlyph(family: FontFamily, codePoint: Int): Boolean =
         typeface(family, 400).getUTF32Glyph(codePoint) != 0.toShort()
