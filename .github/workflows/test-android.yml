@@ -1,0 +1,38 @@
+# The Android renderer's scrolling on an emulator: renderer/android/scrollprobe, an app that
+# drives the renderer's tree with real touch and mouse wheel events and reports each case to
+# logcat. These cases need a device: Amper builds no R classes for an Android unit test's
+# AAR dependencies, which Compose's ComposeView needs, and has no instrumented test task.
+# Called by the development CI.
+name: Android test
+
+on:
+  workflow_call:
+
+env:
+  KOTLIN_DEFAULT_MAVEN_CENTRAL_URL: https://maven-central.storage-download.googleapis.com/maven2
+
+jobs:
+  scroll:
+    name: Run the scrolling cases (Android, emulator)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Build the scroll probe app
+        working-directory: renderer/android/scrollprobe
+        run: ../../kotlin build
+
+      - name: Run the probe on an emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          script: ./renderer/android/scrollprobe/run-probe.sh

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Nested scroll: a container hears the scroll inside it and takes some of it
+
+Every `ui` container, `LazyColumn`, `LazyRow` and `LazyGrid` take `on_nested_scroll`, a `NestedScrollKinds` mask and a handler, the way they take `on_pointer`. The handler gets a `NestedScroll` for each phase it asked for: `PreScroll` before the scroll inside it moves, `PostScroll` with what is left after it moved (a pull past the start edge is this), `PreFling`, `PostFling`, and `Settled` once the gesture and its fling are over. It reads `available()` and `consumed_by_children()` in physical pixels, or `available_dp()`, and answers with `consume`, `consume_dp` or `consume_all`, on the same call: what it takes is gone before the step is applied. A pull-to-reveal cover above a column is a handler on the column. `rsx!` writes it as `onnestedscroll` and `nested_scroll_kinds`. A node without a subscription costs nothing and a tree without one sends the bytes it sent before. The schema hash moves (event 15 `NestedScroll`, payload 48, properties 74 and 233) (FR-80.1, [#1116](https://github.com/DarkPyonix/compose-rust/issues/1116)).
+
+### An animated value can start from an initial one
+
+`Animated` takes `initial(value)`: `animate_float_as_state(1.0, spec).initial(0.0)` fades a node in the moment it is created. The batch that creates the node carries the target as its value and one animation from the initial value, which the Renderer starts on the first frame that draws the node and holds at the initial value through any delay. Composing the node again sends nothing, and a new target is the same transition as before. It works with `animated_alpha`, `animated_background` and `animated_offset`. Without `initial`, nothing changes: the first value is still where the node starts.
+
 ### A hover highlight colour for code
 
 `ColorRole::HoverHighlight` (role 46) is the background of the range the pointer rests on in a code editor. It is the one translucent role: every design system gives it a colour the text and the selection show through, taken from Code-OSS's `editor.hoverHighlightBackground` for Fluent and from each system's accent at the same strength elsewhere (15% light, 25% dark). A `RangeBackground` decoration takes it as well as the diff roles, and the renderer draws it as it is rather than as a wash. Token tables now have 46 rows, and the schema hash moves (FR-13.1-3, FR-38, [#1090](https://github.com/DarkPyonix/compose-rust/issues/1090)).
@@ -32,7 +40,7 @@ The renderer's desktop windows now report the modifier keys held in `LocalWindow
 
 ### Compose fork moved to 1.13.0-rc01-ext.2
 
-The renderer now builds with the Compose fork's `1.13.0-rc01-ext.2` release (`295ea31`). The fork's upstream base is Compose Multiplatform `1.13.0-rc01` (skiko `0.156.1`), so Compose, skiko-awt and the window modules all publish as `1.13.0-rc01-ext.2`. The Linux and Windows renderers name upstream's new `ui-skiko` and `material3-ripple` modules.
+The renderer now builds with the Compose fork's `1.13.0-rc01-ext.2` release (`295ea31`). The fork's upstream base is Compose Multiplatform `1.13.0-rc01` (skiko `0.156.1`), so Compose, skiko-awt and the window modules all publish as `1.13.0-rc01-ext.2`. The Linux and Windows renderers name upstream's new `ui-skiko` and `material3-ripple` modules. WebKit is no longer linked into a macOS or iOS application: the toolkit opens it when the first `WebView` is made, so a window with no web content never loads it. On Linux the window loop waits on WebKitGTK's own descriptors, so a web view's work runs as soon as it is ready instead of at the next frame.
 
 ### `NativeView` on the Windows Kotlin/Native renderer
 

@@ -191,6 +191,8 @@ pub(crate) enum EventCallback {
     RichText(Rc<RefCell<dyn FnMut(crate::rich_text::RichDocument)>>),
     /// A request to go back, which the handler consumes or leaves.
     Back(Rc<RefCell<dyn FnMut(crate::BackRequested)>>),
+    /// One step of a nested scroll, which the handler takes some of or leaves.
+    NestedScroll(Rc<RefCell<dyn FnMut(crate::NestedScroll)>>),
     /// A window's report, or a dragged window passing over a node.
     Window(Rc<RefCell<dyn FnMut(crate::windows::WindowEvent)>>),
     /// Where a scroll container is, for the `ScrollState` bound to it.

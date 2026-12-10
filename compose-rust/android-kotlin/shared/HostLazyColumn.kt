@@ -102,16 +102,22 @@ internal fun HostLazyColumn(
 
     // Under a bar that floats over the page the list ends lower by what the bar covers.
     val barReserve = LocalFloatingBarReserve.current
-    LazyColumn(modifier = sized, state = state, contentPadding = PaddingValues(bottom = barReserve)) {
+    // Each item carries the wheel gate, the one place inside the list's own scroll.
+    val gate = Modifier.wheelGate(node, table)
+    LazyColumn(
+        modifier = sized.edgeWheel(node, table, state, vertical = true),
+        state = state,
+        contentPadding = PaddingValues(bottom = barReserve),
+    ) {
         items(
             count = itemCount,
             key = { index -> lazyItemKey(table, children, index - windowStart, index) },
         ) { index ->
             val childId = children.getOrNull(index - windowStart)
             if (childId == null) {
-                Spacer(Modifier.fillMaxWidth().height(gapHeight))
+                Spacer(gate.fillMaxWidth().height(gapHeight))
             } else {
-                RenderNode(childId, table, dispatcher)
+                RenderNode(childId, table, dispatcher, gate)
             }
         }
     }

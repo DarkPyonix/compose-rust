@@ -484,7 +484,7 @@ class ProtocolVectorsTest {
         assertTrue(Mutation.SetProp(25, PropertyKind.OnNativeViewFocus, PropertyValue.Integer(301L)) in mutations)
 
         val bytes = vectorFile("events.bin").readBytes()
-        assertEquals(1827 + 24 + 36 + 171 + 20 + 20 + 16, bytes.size, "the two rich text events, the font request and then the back request follow the two platform view events")
+        assertEquals(1827 + 24 + 36 + 171 + 20 + 20 + 16 + 44, bytes.size, "the two rich text events, the font request, the back request, the files-left event and then the nested scroll follow the two platform view events")
         val out = ByteBuffer.allocate(64)
         val parentLength = Protocol.encodeEvent(
             HostEvent.NativeViewParent(
@@ -542,9 +542,9 @@ class ProtocolVectorsTest {
         val length = Protocol.encodeEvent(HostEvent.FilesLeft(19, 303L), out)
         assertEquals(16, length)
         assertEquals(72, out.getShort(0).toInt())
-        // The last record of the vector.
+        // The last record before the nested scroll.
         val at = 2098
-        assertEquals(at + 16, bytes.size)
+        assertEquals(at + 16 + 44, bytes.size)
         assertEquals(bytes.copyOfRange(at, at + 16).toList(), out.array().copyOf(length).toList())
 
         // A SetProp of the handler, written by hand: the record header, the node, the
@@ -568,6 +568,79 @@ class ProtocolVectorsTest {
         assertEquals(
             listOf<Mutation>(Mutation.SetProp(19, PropertyKind.OnFilesLeft, PropertyValue.Integer(303L))),
             decoded,
+        )
+    }
+
+    /**
+     * The nested scroll and the two properties of its subscription, against the bytes the
+     * Host wrote: the header, three words and four floats, 44 bytes, after every older event.
+     */
+    @Test
+    fun fr80_nested_scroll_records_round_trip_through_the_protocol_vectors() {
+        val mutations = decodeVector("mutations.bin")
+        assertEquals(
+            listOf(
+                Mutation.SetProp(1, PropertyKind.OnNestedScroll, PropertyValue.Integer(116L)),
+                Mutation.SetProp(1, PropertyKind.NestedScrollKinds, PropertyValue.Integer(19L)),
+            ),
+            mutations.takeLast(2),
+            "the two properties are the last records, after every older one",
+        )
+        val bytes = vectorFile("events.bin").readBytes()
+        assertEquals(2114 + 44, bytes.size)
+        val out = ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN)
+        val length = Protocol.encodeEvent(
+            HostEvent.NestedScroll(
+                nodeId = 1,
+                handlerId = 116L,
+                phase = dev.darkpyonix.composerust.protocol.NestedScrollPhase.PostScroll,
+                source = dev.darkpyonix.composerust.protocol.NestedScrollSource.Drag,
+                pointerType = dev.darkpyonix.composerust.protocol.NestedScrollPointer.Touch,
+                availableX = -1.25f,
+                availableY = 37.5f,
+                consumedX = 0.5f,
+                consumedY = 12.5f,
+            ),
+            out,
+        )
+        assertEquals(44, length)
+        assertEquals(bytes.copyOfRange(2114, 2158).toList(), out.array().copyOf(length).toList())
+        assertEquals(15, out.getShort(0).toInt())
+        // Each name is its own word, the numbers the Host reads.
+        val phases = dev.darkpyonix.composerust.protocol.NestedScrollPhase.entries.map { phase ->
+            val one = ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN)
+            Protocol.encodeEvent(
+                HostEvent.NestedScroll(
+                    1, 116L, phase,
+                    dev.darkpyonix.composerust.protocol.NestedScrollSource.Wheel,
+                    dev.darkpyonix.composerust.protocol.NestedScrollPointer.None,
+                    0f, 0f, 0f, 0f,
+                ),
+                one,
+            )
+            phase.name to one.getInt(16)
+        }
+        assertEquals(
+            listOf("PreScroll" to 1, "PostScroll" to 2, "PreFling" to 3, "PostFling" to 4, "Settled" to 5),
+            phases,
+        )
+        val pointers = dev.darkpyonix.composerust.protocol.NestedScrollPointer.entries.map { pointer ->
+            val one = ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN)
+            Protocol.encodeEvent(
+                HostEvent.NestedScroll(
+                    1, 116L,
+                    dev.darkpyonix.composerust.protocol.NestedScrollPhase.Settled,
+                    dev.darkpyonix.composerust.protocol.NestedScrollSource.Fling,
+                    pointer,
+                    0f, 0f, 0f, 0f,
+                ),
+                one,
+            )
+            pointer.name to (one.getInt(20) to one.getInt(24))
+        }
+        assertEquals(
+            listOf("None" to (3 to 0), "Mouse" to (3 to 1), "Touch" to (3 to 2), "Pen" to (3 to 3), "Trackpad" to (3 to 4)),
+            pointers,
         )
     }
 
@@ -1238,7 +1311,7 @@ class ProtocolVectorsTest {
         )
         assertEquals(20, length)
         assertEquals(bytes.copyOfRange(1679, 1699).toList(), out.array().copyOf(length).toList())
-        assertEquals(1775 + 20 + 32 + 24 + 36 + 171 + 20 + 20 + 16, bytes.size)
+        assertEquals(1775 + 20 + 32 + 24 + 36 + 171 + 20 + 20 + 16 + 44, bytes.size)
         val light = ByteBuffer.allocate(32).order(ByteOrder.LITTLE_ENDIAN)
         assertEquals(
             20,
@@ -1262,7 +1335,7 @@ class ProtocolVectorsTest {
         val out = ByteBuffer.allocate(32).order(ByteOrder.LITTLE_ENDIAN)
         val length = Protocol.encodeEvent(HostEvent.DensityChanged(0, 0, 2f), out)
         assertEquals(20, length)
-        assertEquals(1775 + 20 + 32 + 24 + 36 + 171 + 20 + 20 + 16, bytes.size)
+        assertEquals(1775 + 20 + 32 + 24 + 36 + 171 + 20 + 20 + 16 + 44, bytes.size)
         assertEquals(bytes.copyOfRange(1775, 1795).toList(), out.array().copyOf(length).toList())
         assertEquals(53, out.getShort(0).toInt())
         assertEquals(20, out.getShort(2).toInt())
@@ -1294,7 +1367,7 @@ class ProtocolVectorsTest {
         val out = ByteBuffer.allocate(32).order(ByteOrder.LITTLE_ENDIAN)
         val length = Protocol.encodeEvent(HostEvent.AssetWanted(0, 0L, 42), out)
         assertEquals(20, length)
-        assertEquals(1775 + 20 + 32 + 24 + 36 + 171 + 20 + 20 + 16, bytes.size)
+        assertEquals(1775 + 20 + 32 + 24 + 36 + 171 + 20 + 20 + 16 + 44, bytes.size)
         // After the two rich text events, and before the back request.
         assertEquals(bytes.copyOfRange(2058, 2078).toList(), out.array().copyOf(length).toList())
         assertEquals(71, out.getShort(0).toInt())
@@ -1488,7 +1561,7 @@ class ProtocolVectorsTest {
             )
         }
         // The platform view events follow the density report, two records of 32 and 24 bytes.
-        assertEquals(1775 + 20 + 32 + 24 + 36 + 171 + 20 + 20 + 16, bytes.size)
+        assertEquals(1775 + 20 + 32 + 24 + 36 + 171 + 20 + 20 + 16 + 44, bytes.size)
     }
 
     /**
@@ -1503,7 +1576,7 @@ class ProtocolVectorsTest {
         val length = Protocol.encodeEvent(HostEvent.MotionFinished(14, 30L, 240.5f, 0f), buffer)
         assertEquals(24, length)
         assertTrue(buffer.array().copyOf(length).contentEquals(bytes.copyOfRange(1459, 1483)))
-        assertEquals(1775 + 20 + 32 + 24 + 36 + 171 + 20 + 20 + 16, bytes.size)
+        assertEquals(1775 + 20 + 32 + 24 + 36 + 171 + 20 + 20 + 16 + 44, bytes.size)
 
         // A SetProp of the handler, written by hand: the record header, the node, the
         // property tag 193 and an integer value holding the handler id.
@@ -1682,7 +1755,7 @@ class ProtocolVectorsTest {
         val document = encoded(HostEvent.RichTextChanged(26, 35L, text, characters, paragraphs))
         assertEquals(171, document.size)
         assertEquals(bytes.copyOfRange(1887, 1887 + 171).toList(), document.toList())
-        assertEquals(1887 + 171 + 20 + 20 + 16, bytes.size)
+        assertEquals(1887 + 171 + 20 + 20 + 16 + 44, bytes.size)
     }
 
     private fun decodeVector(name: String): List<Mutation> {

@@ -1,6 +1,7 @@
 package dev.darkpyonix.composerust.foundation
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -152,21 +153,24 @@ internal fun HostCodeEditor(
         if (hearsMetrics || hearsScroll || hearsCaret) callbacks.onOutput()
     }
     val focusRequest = node.focusRequestRevision
-    CodeEditorSurface(model, look, callbacks, modifier, focusRequest = focusRequest) { scrolling ->
-        // The editor scrolls down its document by an offset it keeps itself and along its
-        // lines by an ordinary scroll state. Both take the Host's scroll requests and
-        // both are in the report.
-        HostScroll(
-            node,
-            table,
-            remember(scrolling) {
-                OffsetScrollSurface(
-                    x = scrolling.horizontal?.axis(),
-                    y = scrolling.vertical.axis(scrolling.viewportHeight),
-                    mainVertical = true,
-                )
-            },
-        )
+    // The surface puts the pieces a node's scroll container gets around its own scrolls.
+    CompositionLocalProvider(LocalScrollHost provides remember(node, table) { ScrollHost(node, table) }) {
+        CodeEditorSurface(model, look, callbacks, modifier, focusRequest = focusRequest) { scrolling ->
+            // The editor scrolls down its document by an offset it keeps itself and along its
+            // lines by an ordinary scroll state. Both take the Host's scroll requests and
+            // both are in the report.
+            HostScroll(
+                node,
+                table,
+                remember(scrolling) {
+                    OffsetScrollSurface(
+                        x = scrolling.horizontal?.axis(),
+                        y = scrolling.vertical.axis(scrolling.viewportHeight),
+                        mainVertical = true,
+                    )
+                },
+            )
+        }
     }
 }
 

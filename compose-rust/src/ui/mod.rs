@@ -79,6 +79,9 @@ pub use crate::{
     Cursor, FileDrop, KeyEvent, PointerEvent, PointerKind, PointerKinds, RangeRequest, UserSelect,
     asset, pointer_button,
 };
+pub use crate::{
+    NestedScroll, NestedScrollKinds, NestedScrollPhase, NestedScrollPointer, NestedScrollSource,
+};
 pub use focus::{FocusHandle, use_focus_handle};
 pub use rich::{RichTextState, remember_rich_text_state};
 pub use text_handle::{TextFieldHandle, use_text_field_handle};
@@ -1896,6 +1899,11 @@ pub(crate) fn push_modifiers(modifier: &Modifier, mods: Mods, out: &mut Attrs) {
         modifier.animated_alpha.map_or(OwnedAttr::None, |value| {
             OwnedAttr::Bytes(crate::animation::animated_bytes(
                 &[value.target.to_bits()],
+                value
+                    .initial
+                    .map(f32::to_bits)
+                    .as_ref()
+                    .map(std::slice::from_ref),
                 &value.spec,
             ))
         }),
@@ -1906,9 +1914,13 @@ pub(crate) fn push_modifiers(modifier: &Modifier, mods: Mods, out: &mut Attrs) {
         modifier
             .animated_background
             .map_or(OwnedAttr::None, |value| {
-                let bits = value.target.to_bits();
+                let words = |paint: Paint| {
+                    let bits = paint.to_bits();
+                    [bits as u32, (bits >> 32) as u32]
+                };
                 OwnedAttr::Bytes(crate::animation::animated_bytes(
-                    &[bits as u32, (bits >> 32) as u32],
+                    &words(value.target),
+                    value.initial.map(words).as_ref().map(|words| &words[..]),
                     &value.spec,
                 ))
             }),
@@ -1917,8 +1929,10 @@ pub(crate) fn push_modifiers(modifier: &Modifier, mods: Mods, out: &mut Attrs) {
         false,
         "animated_offset",
         modifier.animated_offset.map_or(OwnedAttr::None, |value| {
+            let words = |(x, y): (f32, f32)| [x.to_bits(), y.to_bits()];
             OwnedAttr::Bytes(crate::animation::animated_bytes(
-                &[value.target.0.to_bits(), value.target.1.to_bits()],
+                &words(value.target),
+                value.initial.map(words).as_ref().map(|words| &words[..]),
                 &value.spec,
             ))
         }),
