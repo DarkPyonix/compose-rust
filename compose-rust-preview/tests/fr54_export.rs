@@ -244,3 +244,65 @@ fn fr54_compare_and_check() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// The tool builds a real crate with previews on, runs its `#[Preview]` function, and the
+/// batch it gets back is that function's composition. With a renderer classpath in
+/// `COMPOSE_RUST_PREVIEW_RENDERER_CP` the batch is drawn as well, and the PNG must hold
+/// more than the flat background the placeholder rasterizer used to write.
+#[test]
+fn fr54_export_draws_the_preview_function() {
+    use compose_rust::preview::PreviewJob;
+    use compose_rust_preview::harness::{build_preview_batches, preview_target_dir};
+    use compose_rust_preview::render::export_batch_via_renderer;
+
+    let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../samples/minimal");
+    let found = discover_in_crate(&crate_dir, "sample-minimal").unwrap();
+    let preview = found
+        .iter()
+        .find(|p| p.id == "sample_minimal::minimal_preview")
+        .expect("samples/minimal declares minimal_preview");
+
+    let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("fr54-export-draws");
+    let _ = fs::remove_dir_all(&out);
+    let job = PreviewJob {
+        size: PreviewSize::Phone,
+        scheme: ColorScheme::Light,
+        system: DesignSystem::Material3,
+        scale: 1.0,
+        out: out.join("minimal.batch"),
+    };
+    build_preview_batches(
+        &crate_dir,
+        "sample-minimal",
+        &preview_target_dir(&crate_dir),
+        None,
+        &preview.id,
+        std::slice::from_ref(&job),
+    )
+    .unwrap();
+    let batch = fs::read(&job.out).unwrap();
+    assert!(
+        batch.windows(b"Amount".len()).any(|w| w == b"Amount"),
+        "the batch does not carry the sample's `Amount` label, so it is not the preview's \
+         composition"
+    );
+
+    if std::env::var_os("COMPOSE_RUST_PREVIEW_RENDERER_CP").is_some() {
+        let req = ExportRequest {
+            id: preview.id.clone(),
+            size: job.size,
+            scale: job.scale,
+            scheme: job.scheme,
+            system: job.system,
+            at_ms: None,
+            animation_duration_ms: None,
+        };
+        let (png, _) = export_batch_via_renderer(&req, &job.out, &out).unwrap();
+        let img = read_png_rgba(&png).unwrap();
+        assert_eq!((img.width, img.height), (390, 844));
+        let bg = color_to_rgba(background_color(job.system, job.scheme));
+        let drawn = img.pixels.chunks_exact(4).filter(|px| *px != bg[..]).count();
+        assert!(drawn > 0, "the PNG is only the background colour");
+    }
+    let _ = fs::remove_dir_all(&out);
+}

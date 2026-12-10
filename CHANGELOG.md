@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### `compose-rust-preview export` draws the `#[Preview]` function
+
+`export` and `watch` now build the crate's library tests with `--cfg compose_rust_preview` in `target/compose-rust-preview/`, run the test `#[Preview]` adds for the chosen preview, and draw the batch its function composes through the desktop renderer (`COMPOSE_RUST_PREVIEW_RENDERER_CP`). Before, without `--batch` they wrote the design system's flat background for every preview. `--features` passes features to that build. The preview test exists only in that build, so ordinary builds and test runs do not change ([#1183](https://github.com/DarkPyonix/compose-rust/issues/1183)).
+
 ### `NativeView` on the Windows Kotlin/Native renderer
 
 The Windows renderer places a Host's platform view in its window. The view is an `HWND` made against the handle that `NativeViewParent` reports, with `kind` `Win32`. The window puts it in a child window of its own, above the frame and above every view attached before it. The view is cut to its ancestors' clip, the surfaces drawn above it are cut out of it, and it moves with the frame it was laid out in. Its focus is reported, and the pointer leaving the scene for it and coming back reaches the scene as an exit and an enter. The view is never destroyed: it is hidden when it is detached or the window closes. See [#932](https://github.com/DarkPyonix/compose-rust/issues/932).
