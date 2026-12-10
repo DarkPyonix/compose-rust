@@ -8,13 +8,12 @@ mod support;
 
 use compose_rust::codegen;
 use compose_rust::protocol::{
-    self, decode_batch, decode_event, decode_string_list, encode_event, encode_string_list,
-    HostEvent, Mutation, ProtocolError, WebAnswerHead, WebResourceBody, WebTextBody,
-    MAX_RECORD_LEN,
+    self, HostEvent, MAX_RECORD_LEN, Mutation, ProtocolError, WebAnswerHead, WebResourceBody,
+    WebTextBody, decode_batch, decode_event, decode_string_list, encode_event, encode_string_list,
 };
 use compose_rust::schema::{
-    AssetKind, EventPayload, NativeParentKind, PropertyKind, WebFocusDirection, WebTextEvent,
-    WebViewOp, WidgetKind, EVENT_SCHEMA,
+    AssetKind, EVENT_SCHEMA, EventPayload, NativeParentKind, PropertyKind, WebFocusDirection,
+    WebTextEvent, WebViewOp, WidgetKind,
 };
 
 const MUTATIONS: &[u8] = include_bytes!("vectors/mutations.bin");
@@ -258,11 +257,13 @@ fn fr92_web_records_refuse_what_they_cannot_read() {
     // Host sends such a text as an asset instead.
     let long = "x".repeat(MAX_RECORD_LEN);
     assert!(protocol::web_text_command_len(&long, false).is_err());
-    assert!(encode(&[Mutation::WebPostMessage {
-        node_id: 7,
-        json: WebTextBody::Inline(&long),
-    }])
-    .is_err());
+    assert!(
+        encode(&[Mutation::WebPostMessage {
+            node_id: 7,
+            json: WebTextBody::Inline(&long),
+        }])
+        .is_err()
+    );
 }
 
 #[test]
@@ -479,9 +480,9 @@ fn fr92_web_events_decode_with_their_flags() {
 #[cfg(feature = "webview")]
 mod runtime {
     use super::*;
+    use compose_rust::ComposeHost;
     use compose_rust::ui::*;
     use compose_rust::web_view::{WebResourceRequest, WebViewHandle};
-    use compose_rust::ComposeHost;
     use std::sync::Mutex;
     use support::Tree;
 

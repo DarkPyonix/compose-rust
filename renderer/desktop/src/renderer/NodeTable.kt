@@ -14,6 +14,7 @@ import dev.darkpyonix.composerust.foundation.ScrollReports
 import dev.darkpyonix.composerust.foundation.ScrollRequest
 import dev.darkpyonix.composerust.foundation.SHEET_DETENT_MASK
 import dev.darkpyonix.composerust.foundation.backdropIsDrawable
+import dev.darkpyonix.composerust.ui.maskFlagsAreKnown
 import dev.darkpyonix.composerust.protocol.ScrollWire
 import dev.darkpyonix.composerust.protocol.ContentScale
 import dev.darkpyonix.composerust.protocol.FormatOp
@@ -22,6 +23,8 @@ import dev.darkpyonix.composerust.protocol.OverlayTokens
 import dev.darkpyonix.composerust.protocol.Paint
 import dev.darkpyonix.composerust.protocol.PropertyKind
 import dev.darkpyonix.composerust.protocol.PropertyValue
+import dev.darkpyonix.composerust.protocol.SpanMetric
+import dev.darkpyonix.composerust.protocol.SpanMetricRecords
 import dev.darkpyonix.composerust.protocol.TextAlign
 import dev.darkpyonix.composerust.protocol.Theme
 import dev.darkpyonix.composerust.protocol.Window
@@ -185,6 +188,13 @@ class Node internal constructor(val id: Int, val widget: WidgetKind) {
     internal var spanFontFeatures by mutableStateOf<Map<Int, String>?>(null)
 
     /**
+     * The size and letter spacing runs of a `Text` set for themselves, by run index, or
+     * null where no run sets any or the table could not be read. Made once when the
+     * `SpanMetrics` property changes, so drawing the text parses nothing.
+     */
+    internal var spanMetrics by mutableStateOf<Map<Int, SpanMetric>?>(null)
+
+    /**
      * A code editor's document and everything over it. Created with the node and kept for
      * its life, because the document is the Renderer's from the moment it opens: the Host
      * feeds it through the node's properties and its edit records, and never replaces it.
@@ -321,6 +331,11 @@ data class TableError(val code: Int, val message: String) {
         const val NATIVE_VIEW_UNSUPPORTED = 23
         /** A font feature list that cannot be read. The text is drawn without features. */
         const val INVALID_FONT_FEATURES = 24
+        /**
+         * A table of the sizes and letter spacing a text's runs set that cannot be read, or
+         * that names a run the text does not have. The text is drawn without it.
+         */
+        const val INVALID_SPAN_METRICS = 25
         /**
          * A web view command (44 to 48) for a node that is not a `WebView`, an unknown
          * `WebViewOp`, a length that does not add up, or an asset id nobody registered. The
@@ -1636,6 +1651,16 @@ class NodeTable {
                 }
             }
         }
+        if (mutation.property == PropertyKind.SpanMetrics) {
+            node.spanMetrics = (mutation.value as? PropertyValue.Bytes)?.value?.let { bytes ->
+                SpanMetricRecords.decodeBlob(bytes) { why ->
+                    fail(
+                        TableError.INVALID_SPAN_METRICS,
+                        "span metrics on node ${node.id}: $why; the text is drawn without span metrics",
+                    )
+                }
+            }?.takeIf { it.isNotEmpty() }
+        }
         // The revision of a scroll container's own stated move. Where a scroll request is
         // already waiting from this batch, its place among them is kept, so the two are
         // applied in the order the batch wrote them.
@@ -1674,6 +1699,16 @@ class NodeTable {
                 TableError.INVALID_MODIFIER,
                 "Semantics modifier on node ${mutation.nodeId} sets state or action bits this renderer " +
                     "does not know: 0x${unknown.toString(16)}",
+            )
+            return
+        }
+        if (modifier is ProtocolModifier.Mask && !maskFlagsAreKnown(modifier.flags)) {
+            // A repeat or a size this renderer has no meaning for is a newer or a broken
+            // Host. The modifier is refused and the slot keeps what it held.
+            fail(
+                TableError.INVALID_MODIFIER,
+                "Mask modifier on node ${mutation.nodeId} has flags 0x${modifier.flags.toString(16)}; the repeat " +
+                    "must be 0 to 5, the size mode 0 to 3 and the two bytes above them 0",
             )
             return
         }
@@ -2305,6 +2340,7 @@ class NodeTable {
 
                 PropertyKind.SpanFonts,
                 PropertyKind.SpanFontFeatures,
+                PropertyKind.SpanMetrics,
                 PropertyKind.TabSize,
                 PropertyKind.AbsoluteSize,
                 PropertyKind.SoftWrap,
@@ -2381,11 +2417,12 @@ class NodeTable {
                 PropertyKind.OnCompositionChange ->
                     widget == WidgetKind.CodeEditor || widget == WidgetKind.TextField
 
-                // Files over a node and files let go on it. Only the widget that exists
-                // to receive them, because a handler is attached whether or not a screen
-                // supplied one: on any container these would cost every container in the
-                // tree three records for saying nothing.
+                // Files over a node, files that left it and files let go on it. Only the
+                // widget that exists to receive them, because a handler is attached
+                // whether or not a screen supplied one: on any container these would cost
+                // every container in the tree records for saying nothing.
                 PropertyKind.OnFilesEntered,
+                PropertyKind.OnFilesLeft,
                 PropertyKind.OnFilesDropped,
                 -> widget == WidgetKind.FileDropTarget
 

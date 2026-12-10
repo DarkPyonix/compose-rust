@@ -167,6 +167,9 @@ REVISION="295ea312b14d8f64d71742b6772c4281c7794864"
 # (fork #262, #268), the GDI route as the Windows default with a composition wait per drag step
 # (fork #259, #277) and the GraalVM vertical resize sync (fork #273).
 # It is the Compose pin's commit again, 295ea31, with the webview hosts and the GLib pump above.
+# It also holds the HoverHighlight colour role (fork #336), a modifier key pressed alone reaching
+# the scene (fork #338), the X11 dxc_native_popup_menu (fork #339) and the Win32 keys in the
+# shared AppKit numbering (fork #340), with fork #334.
 # The window modules publish on the same line, 1.13.0-rc01-ext.2 (publish-window.sh).
 WINDOW_REVISION="295ea312b14d8f64d71742b6772c4281c7794864"
 # The commit the Windows build takes. It was its own pin while the Windows Compose lived on a

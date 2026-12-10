@@ -190,6 +190,16 @@ internal fun HostRichText(
             TableError.INVALID_FONT_FEATURES,
         )
     }
+    // And the sizes and letter spacing the runs set, which are left out the same way.
+    val runMetrics = resolved.runMetricsProblem
+    if (runs == null && runMetrics != null) {
+        ReportRuns(
+            node.id,
+            "span metrics on node ${node.id}: $runMetrics; the text is drawn without span metrics",
+            dispatcher,
+            TableError.INVALID_SPAN_METRICS,
+        )
+    }
     // A node selected whole shows it the way a selection does: every letter on the
     // selection colour.
     val text = if (LocalSelectedWhole.current) {

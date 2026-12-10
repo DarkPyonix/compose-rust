@@ -138,11 +138,19 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
     val work = FrameDispatcher()
     // The system's text size, the scene's font scale, followed while the window is open.
     val textScale = WindowTextScale(window.textScale())
+    // The modifier keys held, which the scene's WindowInfo reports.
+    val modifiers = WindowModifiers()
     val sceneFrames = SceneFrames(
         work = work,
         density = textScale.density(measured.scale),
         size = size,
-        platformContext = NativePlatformContext({ size }, textInput, semantics, window::setCursor),
+        platformContext = NativePlatformContext(
+            { size },
+            textInput,
+            semantics,
+            window::setCursor,
+            keyboardModifiers = { modifiers.value },
+        ),
     )
     val scene = sceneFrames.scene
     WindowStartReport.sceneCreated(size.width, size.height, measured.scale)
@@ -242,10 +250,13 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
             work.runPending()
             var anyHeard = false
             var drew = false
+            // A modifier let go while another window had the keyboard is never heard here.
+            modifiers.follow(window.isFocused)
             for (event in synthetic?.due(System.nanoTime(), size) ?: emptyList()) {
                 if (event.kind == WindowEvent.TEXT_COMMIT) LatencyTrace.inputSent()
                 // The parity script waits for these before it presses the shortcuts.
                 LatencyTrace.mark("synthetic ${event.kind} sent")
+                modifiers.heard(event)
                 scene.receive(event)
                 textInput.receive(event)
                 anyHeard = true
@@ -269,6 +280,7 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
                     }
                 }
                 textScale.receive(event)
+                modifiers.heard(event)
                 scene.receive(event)
                 textInput.receive(event)
                 anyHeard = true

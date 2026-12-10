@@ -397,7 +397,8 @@ fn deliver(
             EventPayload::Clicked
             | EventPayload::FocusLost
             | EventPayload::FocusGained
-            | EventPayload::FilesEntered,
+            | EventPayload::FilesEntered
+            | EventPayload::FilesLeft,
         ) => (*handler.borrow_mut())(),
         (EventCallback::Text(handler), EventPayload::TextChanged(text))
         | (EventCallback::Text(handler), EventPayload::TextSubmitted(text)) => {

@@ -138,6 +138,7 @@ mod macros {
             modifier = Modifier.padding(8.0),
             alignment = Alignment::Center,
             on_files_entered = Some(|| {}),
+            on_files_left = Some(|| {}),
             on_motion_finished = Some(|_: MotionFinished| {}),
             {
                 child("Drop here");
@@ -359,6 +360,7 @@ mod functions {
             |_: FileDrop| {},
             Modifier.padding(8.0),
             Alignment::Center,
+            Some(|| {}),
             Some(|| {}),
             Some(|_: MotionFinished| {}),
             || {

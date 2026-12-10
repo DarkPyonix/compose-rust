@@ -174,9 +174,9 @@ private const val DEFAULT_HEIGHT = 360
 /**
  * What every Windows window gives its content, whatever its chrome: a `WindowDrag(true)` node
  * moves [window] (through [windowsWindowDrag]), the system's dark setting is
- * followed while the window is open, a `NativeView` node is placed in the window's slot for
- * platform views, and the window wears icon asset [icon] once it
- * has arrived (0 for none).
+ * followed while the window is open, entry menus are the window's own popup menus
+ * ([Win32Window.osMenu]), a `NativeView` node is placed in the window's slot for platform
+ * views, and the window wears icon asset [icon] once it has arrived (0 for none).
  */
 @androidx.compose.runtime.Composable
 internal fun WindowsPlatformLocals(
@@ -192,7 +192,8 @@ internal fun WindowsPlatformLocals(
         // The window's place for the Host's platform views, one for the window's life.
         dev.darkpyonix.composerust.foundation.LocalNativeViewWindow provides window.nativeViews,
     ) {
-        content()
+        // The window's own entry menus, put up as Windows' popup menus by its loop.
+        dev.darkpyonix.composerust.foundation.ProvideOsMenu(window.osMenu, content)
     }
 }
 
