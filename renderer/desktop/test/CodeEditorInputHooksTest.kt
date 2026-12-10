@@ -17,6 +17,7 @@ import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.unit.Density
 import dev.darkpyonix.composerust.design.HostPlatform
 import dev.darkpyonix.composerust.foundation.code.CODE_EDITOR_FIELD_TAG
@@ -281,5 +282,60 @@ class CodeEditorInputHooksTest {
         assertTrue(NodeTable.supportsProperty(WidgetKind.CodeEditor, PropertyKind.PointerKinds))
         assertFalse(NodeTable.supportsProperty(WidgetKind.CodeEditor, PropertyKind.OnPointer))
         assertFalse(NodeTable.supportsProperty(WidgetKind.TextField, PropertyKind.OnCodePointer))
+    }
+
+    /**
+     * A key the editor leaves alone bubbles to a key handler around it, the way a key a
+     * Code-OSS editor has no command for reaches the workbench. The page's keydown in an
+     * HTML page is such a handler. F5 is offered to the editor's preview, not taken, not
+     * used by the editor, and reaches the box. A typed letter and Ctrl+Z are the editor's
+     * and stop there. Both editor paths behave the same.
+     */
+    @Test
+    fun fr85_keys_the_code_editor_leaves_reach_the_box_around_it() {
+        installDrawnCodeEditor()
+        val box = 3
+        val boxKeys = 52L
+        for (path in listOf(CodeEditorPath.Windowed, CodeEditorPath.Drawn)) {
+            defaultCodeEditorPath = path
+            runComposeUiTest {
+                val connection = FakeHostConnection(
+                    buildList {
+                        add(Mutation.Create(box, WidgetKind.Box))
+                        add(Mutation.SetModifier(box, 0, ProtocolModifier.Size(320f, 200f)))
+                        add(Mutation.SetProp(box, PropertyKind.OnKeyDown, PropertyValue.Integer(boxKeys)))
+                        addAll(page("first\nsecond", Mutation.SetProp(EDITOR, PropertyKind.OnKeyPreview, PropertyValue.Integer(ON_PREVIEW))))
+                        add(Mutation.Insert(box, EDITOR, 0))
+                        add(Mutation.Insert(0, box, 0))
+                    },
+                )
+                // The preview takes nothing.
+                connection.respondWith { HostResponse() }
+                show(connection)
+                val target = if (path == CodeEditorPath.Drawn) {
+                    val editor = onNodeWithTag(nodeTestTag(EDITOR))
+                    editor.performMouseInput { click(Offset(width - 4f, 4f)) }
+                    editor
+                } else {
+                    onNodeWithTag(CODE_EDITOR_FIELD_TAG, useUnmergedTree = true).also { it.requestFocus() }
+                }
+                waitForIdle()
+
+                target.performKeyInput { pressKey(Key.F5) }
+                target.performKeyInput { pressKey(Key.A) }
+                target.performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.Z) } }
+                waitForIdle()
+
+                val keys = connection.nodeEvents.filterIsInstance<HostEvent.KeyDown>()
+                val atBox = keys.filter { it.nodeId == box }
+                assertEquals(listOf(ProtocolKey.F5), atBox.map { it.key }, "$path: the box heard $atBox")
+                assertEquals(boxKeys, atBox.single().handlerId)
+                assertTrue(keys.any { it.nodeId == EDITOR && it.key == ProtocolKey.F5 }, "$path: F5 was not offered to the preview first")
+                assertTrue(
+                    keys.indexOfFirst { it.nodeId == EDITOR && it.key == ProtocolKey.F5 } < keys.indexOfFirst { it.nodeId == box },
+                    "$path: the box heard F5 before the editor's preview",
+                )
+            }
+        }
     }
 }

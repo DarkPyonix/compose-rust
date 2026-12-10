@@ -1163,9 +1163,16 @@ private fun drawnKey(event: KeyEvent, state: DrawnState): Boolean {
             if (model.ghostText == null) return false
             model.dismissGhostText()
         }
-        else -> return false
+        // The press of a key that types a character is the editor's too, though the
+        // character itself arrives as an event of its own. Left unconsumed, the press would
+        // bubble to a key handler around the editor, which would hear a letter the editor
+        // typed. Any other key the editor has no use for goes on to that handler.
+        else -> return !command && typesCharacter(event.utf16CodePoint)
     }
     return true
 }
+
+private fun typesCharacter(codePoint: Int): Boolean =
+    codePoint > 0 && Character.isValidCodePoint(codePoint) && !Character.isISOControl(codePoint)
 
 private const val PAGE_LINES = 30
