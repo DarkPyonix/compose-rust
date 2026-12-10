@@ -3453,6 +3453,55 @@ TextField!(value, on_change, label = || Text("이름"), single_line = true);    
 22. 기능을 켰을 때 늘어나는 실행 파일 크기를 데스크톱 OS마다 재어 이 항목에 적는다(fr92_web_view_feature_size_is_recorded).
 23. 손 확인(§6, §7과 같이 자동화할 수 없음): 페이지 안의 한국어 IME 입력(macOS, Windows, iOS와 Android의 화면 키보드, 웹의 Chromium과 Safari), 그리고 VoiceOver(macOS, iOS), Narrator, TalkBack이 페이지 내용을 읽는 것. 소유자 확인 항목이다(darkpyonix#141).
 
+#### 92.3 Android: 별도 Activity와 프로세스의 웹뷰 화면 (`Agreed`, 이슈 #1180, 요청: Ember #80, Ember FR-W5i, [leader, 2026-12-11])
+
+요청한 쪽: Ember #80(휴대폰 IDE 창, Ember FR-W5i). 휴대폰의 IDE 창은 툴킷의 `WebView` 위젯이지만, 런처
+프로세스는 웹뷰를 한 번도 만들지 않아야 한다. 웹뷰 프로세스의 메모리와 충돌이 런처를 끌고 가지 않게 하기
+위해서다. 툴킷 자신의 UI는 그대로 Compose이고(INTENT §2), 이 화면은 앱이 고른 웹 콘텐츠다.
+
+- **API(기능 `webview`, Android만).** `compose_rust::android::open_web_screen(WebScreen) -> Result<WebScreenHandle, WebScreenError>`.
+  `WebScreen`은 `url`(필수), `allowed_origins`(기본: `url`의 출처 하나), `loopback_only: bool`(기본 true),
+  `title`(최근 앱 목록에 보이는 이름)을 갖는다. 핸들은 `close()`와 `on_closed(FnMut(WebScreenClosed))`를 갖고,
+  `WebScreenClosed`는 `Back`(사용자가 뒤로 가기로 닫음), `Closed`(앱이 `close()`), `ProcessGone`(웹뷰 프로세스가
+  죽음)이다. 한 번에 하나의 화면만 열린다. 이미 열려 있으면 그 화면을 앞으로 가져오고 같은 핸들을 돌려준다.
+- **Activity와 프로세스.** 크레이트가 싣는 Android Kotlin이 `WebScreenActivity`를 두고, 앱 매니페스트에
+  `android:process=":web"`으로 선언된다(dx 템플릿의 매니페스트 병합). Activity는 그 프로세스에서
+  `android.webkit.WebView`를 만들고, `WebView.setDataDirectorySuffix("web")`를 첫 웹뷰 전에 부른다.
+  런처 프로세스에서는 `WebView` 클래스, `WebViewFactory`, 웹뷰 패키지가 한 번도 불러지지 않는다.
+- **출처 제한.** `loopback_only`가 true이면 `url`과 모든 이동은 `http(s)://127.0.0.1`, `[::1]`,
+  `localhost`의 출처만 허용한다. 허용 밖으로의 이동과 새 창 요청은 막고, 막은 것은 `WebScreenError`가 아니라
+  로그 한 줄로 남긴다. `loopback_only`가 true인데 `url`이 루프백이 아니면 열지 않고
+  `WebScreenError::OriginNotAllowed`를 돌려준다.
+- **경계.** 런처와 `:web` 프로세스 사이는 Android의 바인더 하나(`Messenger`)로 열기, 닫기, 닫힘 신호만 오간다.
+  페이지와 앱의 데이터는 이 길로 오가지 않는다. 데이터는 앱이 루프백에 연 서버로 간다(Ember의 설계).
+  새 `compose_rust_host_*`/`compose_rust_renderer_*` 함수는 없다. 여는 요청은 Host의 Android 연결층이
+  JNI 없이 크레이트의 Kotlin을 부르는 기존 길(FR-7 생성 심)로 간다. 생성 심에 항목을 더해야 하면 그 항목이
+  이 요구의 일부다.
+- **뒤로 가기.** 웹뷰가 뒤로 갈 기록이 있으면 페이지 안에서 뒤로 가고, 없으면 Activity를 끝내고 `Back`을 보낸다.
+- **수명.** 런처 Activity가 끝나면 웹 화면도 끝나고 `Closed`가 온다. `:web` 프로세스가 죽으면(`onRenderProcessGone`
+  이나 프로세스 종료) 런처는 `ProcessGone`을 받고, 런처는 영향을 받지 않는다.
+- **iOS.** 같은 API의 iOS 쪽은 별도 이슈로 뒤따른다(iOS는 별도 프로세스를 앱이 만들 수 없으므로 같은 프로세스의
+  모달 화면이 된다). 이 절은 Android만 정한다.
+
+
+수용 기준(Android 에뮬레이터):
+
+1. `open_web_screen`으로 `http://127.0.0.1:<port>/`를 열면 `:web` 프로세스의 Activity에 페이지가 그려지고,
+   `adb shell ps`에 `<package>:web` 프로세스가 보인다(fr92_android_web_screen_opens_in_its_own_process).
+2. 런처 프로세스의 `/proc/self/maps`에 웹뷰 패키지의 라이브러리(`libwebviewchromium.so`)가 열기 전에도, 연 뒤에도,
+   닫은 뒤에도 없다(fr92_android_launcher_process_never_loads_the_webview).
+3. 루프백이 아닌 `url`은 `OriginNotAllowed`로 거절되고 Activity가 뜨지 않는다. 열린 페이지가 루프백 밖으로
+   이동하려 하면 막히고 페이지가 그대로다(fr92_android_web_screen_is_loopback_only).
+4. 기록이 없을 때 뒤로 가기는 화면을 닫고 `on_closed(Back)`이 한 번 온다. `close()`는 `Closed`를 한 번 보낸다
+   (fr92_android_web_screen_reports_back_and_close).
+5. `:web` 프로세스를 `kill`하면 `ProcessGone`이 오고 런처 화면은 계속 입력을 받는다
+   (fr92_android_web_process_death_leaves_the_launcher_running).
+6. 이미 열린 상태에서 다시 열면 새 Activity를 만들지 않고 같은 핸들을 돌려준다
+   (fr92_android_second_open_reuses_the_screen).
+7. 기능 `webview`를 끈 빌드에는 `open_web_screen`이 없고, 매니페스트에 `WebScreenActivity`가 병합되지 않는다
+   (fr92_android_web_screen_absent_without_the_feature).
+
+
 ### FR-91 앱 수준의 뒤로 가기: `BackRequested` (`Agreed`, 이슈 #302, [leader, 2026-11-22])
 
 휴대폰 폭에서 목록과 상세를 오가는 화면은 앱이 자기 탐색 스택을 갖고, 시스템의 뒤로 가기가 그 스택을 꺼내야 합니다. 지금은 열린 오버레이만 Esc와 Android Back으로 닫히고(21.3.2), 열린 오버레이가 없을 때의 뒤로 가기는 앱에 닿지 않습니다. 앱이 그것을 들을 방법이 없습니다.
