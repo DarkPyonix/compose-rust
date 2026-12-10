@@ -76,19 +76,25 @@ Host 상태가 변경되면 변경분만 전송하고, Renderer는 해당 노드
 
 #### FR-5.2 입력란이 아닌 노드의 IME 조합 (`Draft`, 이슈 #1155) `[leader, 2026-12-11]`
 - 터미널, 직접 그리는 코드 편집기, 캔버스 위 글자 도구처럼 `TextField`가 아닌 노드도 한글, 일본어, 중국어 조합을 받아야 합니다. 키 이벤트(FR-45)만으로는 조합이 되지 않기 때문입니다.
-- 포커스를 받을 수 있는 노드(`Box`, `Column`, `Row`)에 핸들러 속성 `OnTextInput`(`PropertyKind` 274)을 둡니다. 이 속성이 있으면 노드는 포커스 대상이 되고, 포커스를 가진 동안 Renderer가 Compose의 `PlatformTextInputModifierNode`와 `establishTextInputSession`으로 OS 입력기 세션을 엽니다. 포커스를 잃으면 세션을 닫습니다. 스키마는 Rust에 정의하고 Kotlin은 codegen이 만듭니다.
+- 포커스를 받을 수 있는 노드(`Box`, `Column`, `Row`)에 핸들러 속성 `OnTextInput`(`PropertyKind` 274)을 둡니다. 이 속성이 있으면 노드는 포커스 대상이 되고, 포커스를 가진 동안 Renderer가 Compose의 `PlatformTextInputModifierNode`와 `establishTextInputSession`으로 OS 입력기 세션을 엽니다. 포커스를 잃으면 세션을 닫습니다. macOS, Windows, Linux, Android, iOS, 웹 모두에서 엽니다. Ember의 화면은 모든 OS에서 같고, 휴대폰에서도 터미널을 쓰기 때문입니다. `Box`, `Column`, `Row`가 아닌 위젯에 `OnTextInput`이나 `TextInputCaret`을 쓰면 Renderer는 `UNSUPPORTED_PROPERTY`로 알리고 무시합니다. 스키마는 Rust에 정의하고 Kotlin은 codegen이 만듭니다.
 - **조합 상태는 Renderer가 가집니다(D5).** Host는 알림만 받고 조합 글자를 Renderer로 돌려보내지 않습니다.
 - Host 이벤트 `TextInput { phase, text }`(이벤트 태그 89, `EventPayloadType` 50)로 알립니다. `phase`는 0 조합 시작, 1 조합 갱신(지금 조합 중인 글자), 2 조합 끝(확정된 글자, 취소면 빈 글자), 3 조합 없이 바로 확정된 글자(영문 등)입니다. 3보다 큰 `phase`나 길이가 맞지 않는 레코드는 `ProtocolError`입니다. 지우기, 커서 이동 같은 편집 명령은 지금처럼 키 이벤트(FR-45)로 옵니다.
 - 후보 창의 위치: 노드는 속성 `TextInputCaret`(`PropertyKind` 275, 노드 안 dp 좌표의 `x, y, w, h`)로 캐럿 자리를 알립니다. Renderer는 그것을 루트 좌표로 옮겨 세션의 캐럿 사각형으로 넘기고, 없으면 노드의 사각형을 씁니다.
-- 조합 중에는 키가 Host로 가지 않습니다. 조합에 먹힌 키가 두 번 처리되지 않게 하기 위해서입니다.
+- 조합 중에는 키가 Host로 가지 않습니다. 조합에 먹힌 키가 두 번 처리되지 않게 하기 위해서입니다. 조합을 시작하는 첫 키는 조합 전이므로 `KeyDown`으로 먼저 Host에 갑니다.
+- Host가 `OnKeyDown`으로 소비한 키는 입력기의 다음 호출(조합 시작, 확정, 바로 확정된 글자)을 막습니다. 글자를 만들지 않는 키(화살표, 수정키와 함께 누른 단축키)는 막지 않습니다. 그래서 터미널처럼 글자를 `OnTextInput`으로 받는 노드는 글자를 내는 키를 소비하지 않아야 합니다. 소비하면 그 키로는 조합이 시작되지 않습니다.
+- 조합이 열린 채 포커스를 잃거나, `OnTextInput`이 지워지거나, 노드가 지워지면 Renderer는 그때까지의 글자로 phase 2를 한 번 보내고 조합을 닫습니다. Host가 끝나지 않은 조합을 들고 있지 않게 하기 위해서입니다.
 - 수용 기준:
   1. `OnTextInput`을 가진 노드에 포커스를 주면 입력기 세션이 열리고, 포커스를 잃으면 닫힙니다(`fr5_2_non_field_node_opens_input_session`).
   2. 가짜 입력기로 "ㅎ", "하", "한"을 조합하고 확정하면 Host가 phase 0, phase 1 셋, phase 2 "한"을 이 순서로 받습니다(`fr5_2_composition_events_in_order`).
   3. 조합 중에 Host가 트리를 바꾸는 재구성이 와도 조합이 끊기지 않습니다(`fr5_2_composition_survives_recomposition`).
   4. 조합에 쓰인 키는 `KeyDown`으로 Host에 가지 않습니다(`fr5_2_composed_keys_not_reported`).
   5. `TextInputCaret`이 세션의 캐럿 사각형으로 넘어갑니다(`fr5_2_caret_rect_reaches_session`).
-  6. macOS, Windows, Linux의 native 빌드에서 한글, 일본어, 중국어 입력기로 조합하고 후보 창이 캐럿 옆에 뜨는 것을 §6의 방식으로 손으로 확인합니다. 캐럿 사각형이 어느 OS의 후보 창에 닿지 않으면 포크가 먼저 고칩니다.
-  7. 속성이 없는 노드는 프로토콜 벡터와 동작이 지금과 같습니다.
+  6. macOS, Windows, Linux의 native 빌드, Android 기기, iOS 시뮬레이터, 웹 브라우저에서 한글, 일본어, 중국어 입력기로 조합하고 후보 창이 캐럿 옆에 뜨는 것을 §6의 방식으로 손으로 확인합니다. 캐럿 사각형이 어느 OS의 후보 창에 닿지 않으면 포크가 먼저 고칩니다.
+  7. 속성이 없는 노드는 동작이 지금과 같고, 기존 프로토콜 벡터의 바이트도 같습니다. 새 속성과 이벤트 종류가 스키마에 들어가므로 `schema-hash.txt`는 바뀝니다.
+  8. 포커스를 잃거나 `OnTextInput`이나 노드가 지워질 때 열린 조합이 phase 2로 한 번 끝납니다(`fr5_2_removing_on_text_input_ends_the_composition`).
+  9. Host가 소비한 글자 키는 조합을 시작하지 않고, 소비한 화살표 키는 입력기의 확정 글자를 막지 않습니다(`fr5_2_consumed_key_does_not_start_a_composition`, `fr5_2_consumed_arrow_keeps_input_method_text`).
+  10. `Box`, `Column`, `Row`가 아닌 위젯의 `OnTextInput`은 `UNSUPPORTED_PROPERTY`입니다(`fr5_2_on_text_input_is_only_for_box_column_and_row`).
+  11. 조합이 없을 때 입력기가 보내는 지우기(예: iOS 화면 키보드의 지우기)는 `Backspace`나 `Delete` 키 이벤트로 Host에 갑니다(`fr5_2_input_method_deletion_comes_as_a_key`).
 
 ### FR-6 Dioxus 렌더러 (`Done`)
 `dioxus-core` VirtualDom의 `Mutations`를 프로토콜 Mutation으로 변환하는 렌더러를 제공합니다.
