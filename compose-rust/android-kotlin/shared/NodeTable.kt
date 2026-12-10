@@ -2152,7 +2152,10 @@ class NodeTable {
                 // terminal. The containers a focusable element is drawn as: the property is
                 // what makes one take platform text input, so a widget that is not one of
                 // them would hold a session nothing can type into.
-                PropertyKind.OnTextInput -> widget in BOX_TEXT_INPUT_WIDGETS
+                PropertyKind.OnTextInput,
+                // Where such a node draws its caret, for the input method's candidate window.
+                PropertyKind.TextInputCaret,
+                -> widget in BOX_TEXT_INPUT_WIDGETS
 
                 // Files over a node and files let go on it. Only the widget that exists
                 // to receive them, because a handler is attached whether or not a screen

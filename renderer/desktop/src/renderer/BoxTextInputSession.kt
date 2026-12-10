@@ -16,6 +16,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.node.GlobalPositionAwareModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.platform.PlatformTextInputModifierNode
 import androidx.compose.ui.platform.establishTextInputSession
@@ -38,32 +39,37 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
- * Gives a node that takes text input the desktop's input session. Called once, before the
+ * Gives a node that takes text input the platform's input session. Called once, before the
  * first frame, by the platforms whose input session takes this request: the desktop
- * windows on macOS, Windows and Linux.
+ * windows on macOS, Windows and Linux, iOS and the web. Android's session takes a request
+ * of another type, which its bridge installs.
  */
 internal fun installBoxTextInputSession() {
     platformBoxTextInput = { modifier, input ->
         val measurer = rememberTextMeasurer()
-        modifier then BoxTextInputElement(input, measurer)
+        val density = LocalDensity.current.density
+        modifier then BoxTextInputElement(input, measurer, density)
     }
 }
 
 private class BoxTextInputElement(
     val input: BoxTextInput,
     val measurer: TextMeasurer,
+    val density: Float,
 ) : ModifierNodeElement<BoxTextInputNode>() {
-    override fun create() = BoxTextInputNode(input, measurer)
+    override fun create() = BoxTextInputNode(input, measurer, density)
 
     override fun update(node: BoxTextInputNode) {
         node.input = input
         node.measurer = measurer
+        node.density = density
     }
 
     override fun equals(other: Any?) =
-        other is BoxTextInputElement && other.input === input && other.measurer === measurer
+        other is BoxTextInputElement && other.input === input && other.measurer === measurer &&
+            other.density == density
 
-    override fun hashCode() = input.hashCode() * 31 + measurer.hashCode()
+    override fun hashCode() = (input.hashCode() * 31 + measurer.hashCode()) * 31 + density.hashCode()
 }
 
 /**
@@ -73,6 +79,7 @@ private class BoxTextInputElement(
 private class BoxTextInputNode(
     var input: BoxTextInput,
     var measurer: TextMeasurer,
+    var density: Float,
 ) : Modifier.Node(),
     PlatformTextInputModifierNode,
     FocusEventModifierNode,
@@ -110,7 +117,7 @@ private class BoxTextInputNode(
 /**
  * What the box offers the platform's input session: the composition and nothing else, since
  * the text around it is drawn by the application and is not the renderer's to show. The
- * candidate window is placed against the node's bounds.
+ * candidate window is placed at the Host's caret, or below the node's leading edge.
  */
 private class BoxTextInputRequest(private val node: BoxTextInputNode) : PlatformTextInputMethodRequest {
     private val input: BoxTextInput get() = node.input
@@ -157,12 +164,8 @@ private class BoxTextInputRequest(private val node: BoxTextInputNode) : Platform
 
     override val textLayoutResult: () -> TextLayoutResult = { node.measurer.measure(input.composing) }
 
-    override val focusedRectInRoot: () -> Rect = {
-        // A caret at the node's leading edge, as tall as the node, so the candidate window
-        // opens just below it.
-        val bounds = node.bounds
-        Rect(bounds.left, bounds.top, bounds.left + 1f, bounds.bottom)
-    }
+    // The Host's caret where it said where, else the node's leading edge.
+    override val focusedRectInRoot: () -> Rect = { input.caretRectInRoot(node.bounds, node.density) }
 
     override val textFieldRectInRoot: () -> Rect = { node.bounds }
 

@@ -2,6 +2,7 @@ package dev.darkpyonix.composerust.foundation
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -41,7 +42,15 @@ internal class BoxTextInput(
     val nodeId: Int,
     private val handlerId: () -> Long?,
     private val dispatcher: EventDispatcher,
+    /** Where the node draws its caret, `x, y, width, height` in dp, or null where unsaid. */
+    private val caretDp: () -> FloatArray? = { null },
 ) {
+    /**
+     * The handler the last report went to. A composition that is still open when the
+     * handler is taken away ends there, since there is no other handler to tell.
+     */
+    private var lastHandler: Long? = null
+
     /** What is being composed, empty when nothing is. */
     var composing: String = ""
         private set
@@ -90,6 +99,28 @@ internal class BoxTextInput(
     }
 
     /**
+     * The node stopped taking text input, because `OnTextInput` was removed or the node
+     * was: a composition still open ends with what it had, to the handler that heard it
+     * start.
+     */
+    fun removed() {
+        finishComposing()
+        keyTaken = false
+    }
+
+    /**
+     * Where the caret is in the root, in pixels, given the node's [bounds] in the root and
+     * the [density]: the Host's caret where it said where, and otherwise a caret at the
+     * node's leading edge as tall as the node, so the candidate window opens below it.
+     */
+    fun caretRectInRoot(bounds: Rect, density: Float): Rect {
+        val caret = caretDp() ?: return Rect(bounds.left, bounds.top, bounds.left + 1f, bounds.bottom)
+        val left = bounds.left + caret[0] * density
+        val top = bounds.top + caret[1] * density
+        return Rect(left, top, left + caret[2] * density, top + caret[3] * density)
+    }
+
+    /**
      * Notes a key press or release that passed the node's key handlers, and whether the
      * Host consumed the press.
      */
@@ -128,9 +159,28 @@ internal class BoxTextInput(
     }
 
     private fun send(phase: Int, text: String) {
-        val handler = handlerId() ?: return
+        val handler = handlerId() ?: lastHandler ?: return
+        lastHandler = handler
         dispatcher.dispatch(HostEvent.TextInput(nodeId, handler, phase, text))
     }
+}
+
+/**
+ * A `TextInputCaret` blob read as `x, y, width, height` in dp, or null for one that is not
+ * four little-endian `f32`, which leaves the caret at its fallback.
+ */
+internal fun textInputCaret(bytes: ByteArray?): FloatArray? {
+    if (bytes == null || bytes.size != 16) return null
+    val values = FloatArray(4) { index ->
+        val at = index * 4
+        Float.fromBits(
+            (bytes[at].toInt() and 0xFF) or
+                ((bytes[at + 1].toInt() and 0xFF) shl 8) or
+                ((bytes[at + 2].toInt() and 0xFF) shl 16) or
+                ((bytes[at + 3].toInt() and 0xFF) shl 24),
+        )
+    }
+    return if (values.all { it.isFinite() } && values[2] >= 0f && values[3] >= 0f) values else null
 }
 
 /** The text one typed code point makes, or null for a control character or none at all. */

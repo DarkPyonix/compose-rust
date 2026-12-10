@@ -29,6 +29,7 @@ import dev.darkpyonix.composerust.foundation.hostCursor
 import dev.darkpyonix.composerust.foundation.BoxTextInput
 import dev.darkpyonix.composerust.foundation.boxTextInputHook
 import dev.darkpyonix.composerust.foundation.platformBoxTextInput
+import dev.darkpyonix.composerust.foundation.textInputCaret
 import dev.darkpyonix.composerust.foundation.OffsetScrollSurface
 import dev.darkpyonix.composerust.foundation.axis
 import androidx.compose.foundation.focusable
@@ -290,9 +291,18 @@ fun RenderNode(
     val textInput = if (node.widget in NodeTable.BOX_TEXT_INPUT_WIDGETS &&
         node.handler(PropertyKind.OnTextInput) != null
     ) {
-        remember(nodeId, table, dispatcher) {
-            BoxTextInput(nodeId, { table.node(nodeId)?.handler(PropertyKind.OnTextInput) }, dispatcher)
-        }.also { boxTextInputHook?.invoke(it) }
+        val input = remember(nodeId, table, dispatcher) {
+            BoxTextInput(
+                nodeId,
+                { table.node(nodeId)?.handler(PropertyKind.OnTextInput) },
+                dispatcher,
+                { textInputCaret(table.node(nodeId)?.bytes(PropertyKind.TextInputCaret)) },
+            )
+        }
+        // Taking `OnTextInput` away, or the node, ends a composition that is still open.
+        DisposableEffect(input) { onDispose { input.removed() } }
+        boxTextInputHook?.invoke(input)
+        input
     } else {
         null
     }

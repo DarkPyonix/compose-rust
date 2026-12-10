@@ -1,5 +1,6 @@
 package dev.darkpyonix.composerust.test
 
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -22,6 +23,7 @@ import dev.darkpyonix.composerust.protocol.PropertyKind
 import dev.darkpyonix.composerust.protocol.PropertyValue
 import dev.darkpyonix.composerust.protocol.WidgetKind
 import dev.darkpyonix.composerust.runtime.ComposeRustContent
+import dev.darkpyonix.composerust.runtime.ComposeRustHost
 import dev.darkpyonix.composerust.runtime.rememberComposeRustHost
 import dev.darkpyonix.composerust.tooling.FakeHostConnection
 import dev.darkpyonix.composerust.tooling.HostResponse
@@ -230,6 +232,78 @@ class BoxTextInputTest {
             val errors = connection.events.filterIsInstance<HostEvent.ProtocolError>()
             assertEquals(listOf(TableError.UNSUPPORTED_PROPERTY), errors.map { it.code })
             assertTrue(!attached, "a node took text input without being able to")
+        }
+    }
+
+    /**
+     * Taking `OnTextInput` away while a composition is open ends it with phase 2, to the
+     * handler that heard it start.
+     */
+    @Test
+    fun fr65_removing_on_text_input_ends_the_composition() = withSession {
+        runComposeUiTest {
+            val connection = FakeHostConnection(screen())
+            lateinit var host: ComposeRustHost
+            var captured: BoxTextInput? = null
+            boxTextInputHook = { captured = it }
+            setContent {
+                host = rememberComposeRustHost(connection)
+                ComposeRustContent(host)
+            }
+            waitForIdle()
+            focus(TERMINAL)
+            runOnIdle { requireNotNull(captured).compose("ㅎ") }
+            runOnIdle {
+                connection.scheduleFrame(
+                    listOf(Mutation.SetProp(TERMINAL, PropertyKind.OnTextInput, PropertyValue.None)),
+                )
+                host.renderFrame(0L)
+            }
+            waitForIdle()
+            assertEquals(listOf(input(0, "ㅎ"), input(2, "ㅎ")), connection.textInputs)
+        }
+    }
+
+    /**
+     * The caret the Host sets is where the candidate window goes, moved into the root by
+     * the node's place and the density. Without one, or with a blob that is not four
+     * floats, the caret is the node's leading edge.
+     */
+    @Test
+    fun fr65_text_input_caret_places_the_candidate_window() = withSession {
+        val bounds = Rect(10f, 20f, 210f, 120f)
+        fun caretBlob(vararg values: Float): ByteArray {
+            val buffer = ByteBuffer.allocate(values.size * 4).order(ByteOrder.LITTLE_ENDIAN)
+            values.forEach { buffer.putFloat(it) }
+            return buffer.array()
+        }
+        runComposeUiTest {
+            val connection = FakeHostConnection(
+                screen() + Mutation.SetProp(
+                    TERMINAL,
+                    PropertyKind.TextInputCaret,
+                    PropertyValue.Bytes(caretBlob(12f, 4.5f, 1f, 18f)),
+                ),
+            )
+            val input = show(connection)
+            assertTrue(connection.events.none { it is HostEvent.ProtocolError }, "events were ${connection.events}")
+            assertEquals(Rect(34f, 29f, 36f, 65f), input().caretRectInRoot(bounds, 2f))
+        }
+        runComposeUiTest {
+            val input = show(FakeHostConnection(screen()))
+            assertEquals(Rect(10f, 20f, 11f, 120f), input().caretRectInRoot(bounds, 2f))
+        }
+        runComposeUiTest {
+            val input = show(
+                FakeHostConnection(
+                    screen() + Mutation.SetProp(
+                        TERMINAL,
+                        PropertyKind.TextInputCaret,
+                        PropertyValue.Bytes(caretBlob(12f, 4.5f, 1f)),
+                    ),
+                ),
+            )
+            assertEquals(Rect(10f, 20f, 11f, 120f), input().caretRectInRoot(bounds, 2f))
         }
     }
 }

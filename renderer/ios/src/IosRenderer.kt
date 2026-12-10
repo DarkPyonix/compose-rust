@@ -166,6 +166,8 @@ private object IosRendererSession {
         dev.darkpyonix.composerust.runtime.platformZoomLevelStore = { UserDefaultsZoomLevel }
         NativeViewPlatform.available = true
         installIosBack()
+        // A box that draws its own text and asked for input method text gets the input session.
+        dev.darkpyonix.composerust.foundation.installBoxTextInputSession()
     }
 
     fun ensureHost(): ComposeRustHost {
