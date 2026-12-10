@@ -132,6 +132,14 @@ on:
 permissions:
   contents: read
 
+env:
+  # Maven Central answers a runner's shared address "429 Too Many Requests" for minutes.
+  # The Kotlin toolchain (Amper) takes its Maven Central URL from this variable, for what it
+  # fetches for itself (the compiler, build tools, compiler plugins, the Kotlin/Native
+  # distribution) and for the Central it adds to every module, so all of it comes from
+  # Google's mirror of Central instead (scripts/tests/amper-central-mirror.test.sh).
+  KOTLIN_DEFAULT_MAVEN_CENTRAL_URL: https://maven-central.storage-download.googleapis.com/maven2
+
 jobs:
   requested:
     name: Heavy checks requested
@@ -786,6 +794,20 @@ jobs:
             ~/.m2/repository
           key: gradle-android-${{ hashFiles('compose-rust/android-kotlin/**') }}
           restore-keys: gradle-android-
+
+      - name: Send Gradle to the Maven Central mirror
+        # dx generates each sample's Android project and runs its Gradle, which resolves its
+        # buildscript classpath and plugins from Maven Central. On a shared runner address
+        # Central answers 429 for minutes (run 48628686873 lost kotlin-gradle-plugin, asm and
+        # slf4j that way), so the init script points every Central repository, buildscript
+        # and pluginManagement included, at Google's mirror, and keeps Central last for
+        # anything the mirror does not hold.
+        run: |
+          set -euo pipefail
+          init_d="${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          mkdir -p "$init_d"
+          sed "s#@MIRROR@#https://maven-central.storage-download.googleapis.com/maven2/#" \
+            renderer/scripts/maven-central-mirror.gradle > "$init_d/dxc-maven-central-mirror.gradle"
 
       - name: Install the Dioxus CLI
         # The samples are built the way anyone else would build them. Pinned, so that an
