@@ -21,6 +21,7 @@ const VALUE_TYPES: &[&str] = &[
     "Shadow",
     "LaunchBuilder",
     "BackgroundBrush",
+    "Mask",
     "SemanticsState",
     "Message",
     "KeyEvent",
@@ -58,6 +59,11 @@ const VALUE_TYPES: &[&str] = &[
     "AnimationEvents",
     // A bit set of pointer event kinds; `union` joins two.
     "PointerKinds",
+    // A bit set of nested scroll phases; `union` joins two.
+    "NestedScrollKinds",
+    // An animated value, passed to the modifier that plays it; `initial` gives a new node
+    // the value it enters from.
+    "Animated",
     // A file dialog, built and then shown.
     "FileDialog",
     // A font fallback stack.

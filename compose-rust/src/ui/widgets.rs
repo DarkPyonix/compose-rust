@@ -27,7 +27,10 @@ use crate::schema::{
     VerticalAlignment, WidgetKind, WordBreak,
 };
 use crate::spans::TextSpans;
-use crate::{BackRequested, FileDrop, KeyEvent, MotionFinished, PointerEvent, PointerKinds};
+use crate::{
+    BackRequested, FileDrop, KeyEvent, MotionFinished, NestedScroll, NestedScrollKinds,
+    PointerEvent, PointerKinds,
+};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -170,6 +173,69 @@ macro_rules! pointer_subscription {
                     kinds,
                     handler: std::boxed::Box::new(handler),
                 });
+                self
+            }
+        }
+    };
+}
+
+/// A node's subscription to the nested scroll inside it: the phases it wants and the handler
+/// that answers them. A node without one gets no nested scroll modifier at all.
+pub(crate) struct NestedScrollSubscription {
+    kinds: NestedScrollKinds,
+    handler: Box<dyn FnMut(NestedScroll)>,
+}
+
+impl NestedScrollSubscription {
+    pub(crate) fn new(
+        kinds: NestedScrollKinds,
+        handler: impl FnMut(NestedScroll) + 'static,
+    ) -> Self {
+        Self {
+            kinds,
+            handler: std::boxed::Box::new(handler),
+        }
+    }
+}
+
+/// Writes a nested scroll subscription as the handler and the mask the wire needs. A
+/// subscription of no phases writes neither, so it is not a subscription.
+pub(crate) fn nested_scroll_input(
+    subscription: Option<NestedScrollSubscription>,
+    attrs: &mut Attrs,
+    listeners: &mut Vec<(&'static str, EventCallback)>,
+) {
+    let Some(subscription) = subscription else {
+        return;
+    };
+    if subscription.kinds == NestedScrollKinds::NONE {
+        return;
+    }
+    attrs.push((
+        "nested_scroll_kinds",
+        OwnedAttr::Int(i64::from(subscription.kinds.bits())),
+    ));
+    listeners.push((
+        "onnestedscroll",
+        EventCallback::NestedScroll(Rc::new(RefCell::new(subscription.handler))),
+    ));
+}
+
+/// Adds `on_nested_scroll` to a builder that has a `nested_scroll` field.
+macro_rules! nested_scroll_subscription {
+    ($name:ident) => {
+        impl $name {
+            /// Subscribes the node to the phases in `kinds` of every scroll inside it, its
+            /// own included when it scrolls. The handler runs on the same call as the step
+            /// and answers with `consume`: what it takes is gone before the step is applied.
+            ///
+            /// A node that never calls this gets no nested scroll modifier, and costs nothing.
+            pub(crate) fn on_nested_scroll(
+                mut self,
+                kinds: NestedScrollKinds,
+                handler: impl FnMut(NestedScroll) + 'static,
+            ) -> Self {
+                self.nested_scroll = Some(NestedScrollSubscription::new(kinds, handler));
                 self
             }
         }
@@ -443,6 +509,7 @@ macro_rules! linear {
             modifier: Modifier,
             linear: Linear,
             pointer: Option<PointerSubscription>,
+            nested_scroll: Option<NestedScrollSubscription>,
             on_click: Option<Box<dyn FnMut()>>,
             focus_and_keys: FocusAndKeyHandlers,
             tear_off: Option<TearOff>,
@@ -455,6 +522,7 @@ macro_rules! linear {
                 modifier: Modifier::new(),
                 linear: Linear::default(),
                 pointer: None,
+                nested_scroll: None,
                 on_click: None,
                 focus_and_keys: FocusAndKeyHandlers::default(),
                 tear_off: None,
@@ -516,6 +584,7 @@ macro_rules! linear {
                 let mut listeners = Vec::new();
                 let mut subscription = Attrs::new();
                 pointer_input(pointer, &mut subscription, &mut listeners);
+                nested_scroll_input(self.nested_scroll.take(), &mut subscription, &mut listeners);
                 click_input(self.on_click.take(), &mut listeners);
                 focus_and_key_input(std::mem::take(&mut self.focus_and_keys), &mut listeners);
                 tear_off_input(tear_off, &mut subscription, &mut listeners);
@@ -535,6 +604,7 @@ macro_rules! linear {
 
         container!($name);
         pointer_subscription!($name);
+        nested_scroll_subscription!($name);
         click_handler!($name);
         focus_and_key_handlers!($name);
         tear_off!($name);
@@ -651,6 +721,7 @@ pub(crate) struct ComposeBox {
     modifier: Modifier,
     alignment: Option<Alignment>,
     pointer: Option<PointerSubscription>,
+    nested_scroll: Option<NestedScrollSubscription>,
     on_click: Option<Box<dyn FnMut()>>,
     focus_and_keys: FocusAndKeyHandlers,
     tear_off: Option<TearOff>,
@@ -663,6 +734,7 @@ pub(crate) fn Box() -> ComposeBox {
         modifier: Modifier::new(),
         alignment: None,
         pointer: None,
+        nested_scroll: None,
         on_click: None,
         focus_and_keys: FocusAndKeyHandlers::default(),
         tear_off: None,
@@ -684,6 +756,7 @@ impl ComposeBox {
         let mut listeners = Vec::new();
         let mut subscription = Attrs::new();
         pointer_input(pointer, &mut subscription, &mut listeners);
+        nested_scroll_input(self.nested_scroll.take(), &mut subscription, &mut listeners);
         click_input(self.on_click.take(), &mut listeners);
         focus_and_key_input(std::mem::take(&mut self.focus_and_keys), &mut listeners);
         tear_off_input(tear_off, &mut subscription, &mut listeners);
@@ -703,6 +776,7 @@ impl ComposeBox {
 
 container!(ComposeBox);
 pointer_subscription!(ComposeBox);
+nested_scroll_subscription!(ComposeBox);
 click_handler!(ComposeBox);
 focus_and_key_handlers!(ComposeBox);
 tear_off!(ComposeBox);
@@ -714,6 +788,7 @@ macro_rules! plain_container {
         pub(crate) struct $name {
             modifier: Modifier,
             pointer: Option<PointerSubscription>,
+            nested_scroll: Option<NestedScrollSubscription>,
             on_click: Option<Box<dyn FnMut()>>,
             focus_and_keys: FocusAndKeyHandlers,
             done: bool,
@@ -724,6 +799,7 @@ macro_rules! plain_container {
             $name {
                 modifier: Modifier::new(),
                 pointer: None,
+                nested_scroll: None,
                 on_click: None,
                 focus_and_keys: FocusAndKeyHandlers::default(),
                 done: false,
@@ -737,6 +813,7 @@ macro_rules! plain_container {
                 let mut listeners = Vec::new();
                 let mut subscription = Attrs::new();
                 pointer_input(pointer, &mut subscription, &mut listeners);
+                nested_scroll_input(self.nested_scroll.take(), &mut subscription, &mut listeners);
                 click_input(self.on_click.take(), &mut listeners);
                 focus_and_key_input(std::mem::take(&mut self.focus_and_keys), &mut listeners);
                 emit(
@@ -754,6 +831,7 @@ macro_rules! plain_container {
 
         container!($name);
         pointer_subscription!($name);
+        nested_scroll_subscription!($name);
         click_handler!($name);
         focus_and_key_handlers!($name);
     };
@@ -927,6 +1005,7 @@ macro_rules! scroll_container {
             scroll_state: Option<ScrollState>,
             snap: Snap,
             pointer: Option<PointerSubscription>,
+            nested_scroll: Option<NestedScrollSubscription>,
             on_click: Option<Box<dyn FnMut()>>,
             focus_and_keys: FocusAndKeyHandlers,
             done: bool,
@@ -939,6 +1018,7 @@ macro_rules! scroll_container {
                 scroll_state: None,
                 snap: Snap::None,
                 pointer: None,
+                nested_scroll: None,
                 on_click: None,
                 focus_and_keys: FocusAndKeyHandlers::default(),
                 done: false,
@@ -974,6 +1054,7 @@ macro_rules! scroll_container {
                 let mut subscription = Attrs::new();
                 scroll_state_input(scroll_state, $vertical, &mut subscription, &mut listeners);
                 pointer_input(pointer, &mut subscription, &mut listeners);
+                nested_scroll_input(self.nested_scroll.take(), &mut subscription, &mut listeners);
                 click_input(self.on_click.take(), &mut listeners);
                 focus_and_key_input(std::mem::take(&mut self.focus_and_keys), &mut listeners);
                 emit(
@@ -996,6 +1077,7 @@ macro_rules! scroll_container {
 
         container!($name);
         pointer_subscription!($name);
+        nested_scroll_subscription!($name);
         click_handler!($name);
         focus_and_key_handlers!($name);
     };
@@ -1226,6 +1308,7 @@ impl TextScope {
                 // Left out entirely when there are none, as the rsx widget leaves it out.
                 let span_fonts = spans.font_table().to_vec();
                 let span_features = spans.shared_feature_table();
+                let span_metrics = spans.shared_metrics_table();
                 attrs.push((
                     "spans",
                     if spans.is_empty() {
@@ -1248,6 +1331,11 @@ impl TextScope {
                 // cleared because it left the list.
                 if let Some(table) = span_features {
                     attrs.push(("span_font_features", OwnedAttr::Shared(table)));
+                }
+                // The sizes and letter spacing styled runs set travel beside the runs, left
+                // out where no run sets any, for the same reason as the features above.
+                if let Some(table) = span_metrics {
+                    attrs.push(("span_metrics", OwnedAttr::Shared(table)));
                 }
                 // The font list, the break rules and the features are each left out when
                 // unset, for the same reason: their tags are outside the range the writer
@@ -4138,6 +4226,7 @@ pub(crate) struct FileDropTargetScope {
     modifier: Modifier,
     alignment: Option<Alignment>,
     on_files_entered: Option<Box<dyn FnMut()>>,
+    on_files_left: Option<Box<dyn FnMut()>>,
     on_files_dropped: Option<Box<dyn FnMut(FileDrop)>>,
     on_motion_finished: Option<Box<dyn FnMut(MotionFinished)>>,
     done: bool,
@@ -4149,6 +4238,7 @@ pub(crate) fn FileDropTarget() -> FileDropTargetScope {
         modifier: Modifier::new(),
         alignment: None,
         on_files_entered: None,
+        on_files_left: None,
         on_files_dropped: None,
         on_motion_finished: None,
         done: false,
@@ -4163,6 +4253,13 @@ impl FileDropTargetScope {
 
     pub(crate) fn on_files_entered(mut self, handler: impl FnMut() + 'static) -> Self {
         self.on_files_entered = Some(std::boxed::Box::new(handler));
+        self
+    }
+
+    /// Runs once when files that entered this target leave it without being dropped: onto
+    /// another node or empty space, out of the window, or a cancelled drag.
+    pub(crate) fn on_files_left(mut self, handler: impl FnMut() + 'static) -> Self {
+        self.on_files_left = Some(std::boxed::Box::new(handler));
         self
     }
 
@@ -4189,6 +4286,7 @@ impl FileDropTargetScope {
             with_motion(
                 vec![
                     ("onfilesentered", unit(self.on_files_entered.take())),
+                    ("onfilesleft", unit(self.on_files_left.take())),
                     ("onfilesdropped", dropped),
                 ],
                 motion,

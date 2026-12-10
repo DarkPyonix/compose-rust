@@ -187,9 +187,9 @@ mod tests {
     /// the wire and never stamps a literal ARGB colour into the batch.
     #[test]
     fn fr13_1_3_highlighted_rust_text_carries_no_literal_colour_on_the_wire() {
-        use crate::protocol::{Mutation, PropertyValue, decode_batch};
+        use crate::protocol::{decode_batch, Mutation, PropertyValue};
         use crate::schema::{Modifier as WireModifier, PropertyKind};
-        use crate::spans::{SPAN_COLOR_AT, SPAN_LEN, TextSpans};
+        use crate::spans::{TextSpans, SPAN_COLOR_AT, SPAN_LEN};
 
         let source = "pub fn total(items: &[u32]) -> u32 { // forty-two\n    items.len() + 42\n}";
         let tokens = [
@@ -330,12 +330,11 @@ mod tests {
     fn fr13_1_3_code_roles_leave_widget_property_and_modifier_schemas_unchanged() {
         use crate::protocol::{BatchEncoder, Mutation, PropertyValue};
         use crate::schema::{
-            COLOR_ROLE_COUNT, COLOR_ROLE_SCHEMA, EnumVariantSchema, FieldSlot, FieldType,
-            MODIFIER_SCHEMA, Modifier, PROPERTY_SCHEMA, PropertyKind, SCHEMA_DESCRIPTOR,
-            WIDGET_SCHEMA,
+            EnumVariantSchema, FieldSlot, FieldType, Modifier, PropertyKind, COLOR_ROLE_COUNT,
+            COLOR_ROLE_SCHEMA, MODIFIER_SCHEMA, PROPERTY_SCHEMA, SCHEMA_DESCRIPTOR, WIDGET_SCHEMA,
         };
 
-        assert_eq!(COLOR_ROLE_COUNT, 45);
+        assert_eq!(COLOR_ROLE_COUNT, 46);
         assert_eq!(COLOR_ROLE_SCHEMA.len(), COLOR_ROLE_COUNT);
         assert_eq!(COLOR_ROLE_SCHEMA[22].name, "OnTertiaryContainer");
         assert_eq!(COLOR_ROLE_SCHEMA[22].tag, 23);
@@ -343,6 +342,8 @@ mod tests {
         assert_eq!(COLOR_ROLE_SCHEMA[23].tag, 24);
         assert_eq!(COLOR_ROLE_SCHEMA[44].name, "DiffRemovedEmphasis");
         assert_eq!(COLOR_ROLE_SCHEMA[44].tag, 45);
+        assert_eq!(COLOR_ROLE_SCHEMA[45].name, "HoverHighlight");
+        assert_eq!(COLOR_ROLE_SCHEMA[45].tag, 46);
         for (index, entry) in COLOR_ROLE_SCHEMA.iter().enumerate() {
             assert_eq!(
                 entry.tag as usize,
@@ -440,16 +441,16 @@ mod tests {
         );
         assert_eq!(
             PROPERTY_SCHEMA.len(),
-            168,
+            172,
             "the number of properties moved: {on_purpose}"
         );
         assert_eq!(
             MODIFIER_SCHEMA.len(),
-            46,
+            47,
             "the number of modifiers moved: {on_purpose}"
         );
         assert_eq!(
-            tables_hash, 0x8e0c_ecd0_9128_63a9,
+            tables_hash, 0xc75c_5479_651e_8733,
             "the names, tags or modifier fields of the widget, property and modifier tables \
              moved, and now hash to {tables_hash:#018x}: {on_purpose}"
         );

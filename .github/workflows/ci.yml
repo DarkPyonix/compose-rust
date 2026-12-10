@@ -45,6 +45,7 @@ jobs:
       package_windows: ${{ steps.choose.outputs.package_windows }}
       packager_macos: ${{ steps.choose.outputs.packager_macos }}
       test_compose_from_fork: ${{ steps.choose.outputs.test_compose_from_fork }}
+      test_android: ${{ steps.choose.outputs.test_android }}
       test_samples: ${{ steps.choose.outputs.test_samples }}
       test_memory_report: ${{ steps.choose.outputs.test_memory_report }}
       publish_schema_renderer: ${{ steps.choose.outputs.publish_schema_renderer }}
@@ -136,6 +137,12 @@ jobs:
     if: needs.plan.outputs.test_compose_from_fork == 'true'
     needs: plan
     uses: ./.github/workflows/test-compose-from-fork.yml
+    secrets: inherit
+  # The Android renderer's scrolling cases on an emulator.
+  test_android:
+    if: needs.plan.outputs.test_android == 'true'
+    needs: plan
+    uses: ./.github/workflows/test-android.yml
     secrets: inherit
   test_samples:
     if: needs.plan.outputs.test_samples == 'true'

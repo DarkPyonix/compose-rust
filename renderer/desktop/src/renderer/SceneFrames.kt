@@ -1,0 +1,61 @@
+@file:OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+
+package dev.darkpyonix.composerust.ui
+
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.platform.FrameRecomposer
+import androidx.compose.ui.platform.PlatformContext
+import androidx.compose.ui.platform.registerSkikoComposeImplementation
+import androidx.compose.ui.scene.CanvasLayersComposeScene
+import androidx.compose.ui.scene.ComposeScene
+import androidx.compose.ui.scene.hasInvalidations
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
+import kotlin.coroutines.CoroutineContext
+
+// A window's scene and the recomposer that drives it, made and drawn the way upstream's own
+// containers do it. Compose's scene API is internal, and since Compose 1.13 the scene no longer
+// owns its recomposer: a FrameRecomposer runs the frame clock and recomposition, the scene only
+// lays out and draws, and graphics and text reach Skia through a registry the host fills. Every
+// window that makes a scene of its own goes through this file, so the next change to those
+// internals is made here once. It is pinned to Compose 1.13.0-rc01.
+class SceneFrames(
+    work: CoroutineContext = kotlinx.coroutines.Dispatchers.Unconfined,
+    density: Density = Density(1f),
+    size: IntSize? = null,
+    platformContext: PlatformContext = PlatformContext.Empty(),
+) : AutoCloseable {
+    init {
+        // Idempotent; upstream's containers call it for every window they open.
+        registerSkikoComposeImplementation()
+    }
+
+    val recomposer = FrameRecomposer(work)
+
+    val scene: ComposeScene = CanvasLayersComposeScene(
+        frameRecomposer = recomposer,
+        density = density,
+        size = size,
+        platformContext = platformContext,
+    )
+
+    /** Layout or drawing the scene owes, or work the recomposer has not done yet. */
+    fun needsFrame(): Boolean = scene.hasInvalidations() || recomposer.hasPendingWork()
+
+    /** One frame: the recomposer's frame at [nanos], then layout, then drawing into [canvas]. */
+    fun render(canvas: Canvas, nanos: Long) {
+        recomposer.performFrame(nanos)
+        scene.measureAndLayout()
+        scene.draw(canvas)
+    }
+
+    private var closed = false
+
+    /** The scene first, then the recomposer it composed with. Safe to call twice. */
+    override fun close() {
+        if (closed) return
+        closed = true
+        scene.close()
+        recomposer.close()
+    }
+}

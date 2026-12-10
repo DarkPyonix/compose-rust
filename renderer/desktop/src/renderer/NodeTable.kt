@@ -14,6 +14,7 @@ import dev.darkpyonix.composerust.foundation.ScrollReports
 import dev.darkpyonix.composerust.foundation.ScrollRequest
 import dev.darkpyonix.composerust.foundation.SHEET_DETENT_MASK
 import dev.darkpyonix.composerust.foundation.backdropIsDrawable
+import dev.darkpyonix.composerust.ui.maskFlagsAreKnown
 import dev.darkpyonix.composerust.protocol.ScrollWire
 import dev.darkpyonix.composerust.protocol.ContentScale
 import dev.darkpyonix.composerust.protocol.FormatOp
@@ -22,6 +23,8 @@ import dev.darkpyonix.composerust.protocol.OverlayTokens
 import dev.darkpyonix.composerust.protocol.Paint
 import dev.darkpyonix.composerust.protocol.PropertyKind
 import dev.darkpyonix.composerust.protocol.PropertyValue
+import dev.darkpyonix.composerust.protocol.SpanMetric
+import dev.darkpyonix.composerust.protocol.SpanMetricRecords
 import dev.darkpyonix.composerust.protocol.TextAlign
 import dev.darkpyonix.composerust.protocol.Theme
 import dev.darkpyonix.composerust.protocol.Window
@@ -183,6 +186,13 @@ class Node internal constructor(val id: Int, val widget: WidgetKind) {
     internal var spanFontFeatures by mutableStateOf<Map<Int, String>?>(null)
 
     /**
+     * The size and letter spacing runs of a `Text` set for themselves, by run index, or
+     * null where no run sets any or the table could not be read. Made once when the
+     * `SpanMetrics` property changes, so drawing the text parses nothing.
+     */
+    internal var spanMetrics by mutableStateOf<Map<Int, SpanMetric>?>(null)
+
+    /**
      * A code editor's document and everything over it. Created with the node and kept for
      * its life, because the document is the Renderer's from the moment it opens: the Host
      * feeds it through the node's properties and its edit records, and never replaces it.
@@ -228,6 +238,13 @@ class Node internal constructor(val id: Int, val widget: WidgetKind) {
 
     /** The last `FocusNativeView` for this node, or null before one came. */
     internal var nativeFocusRequest by mutableStateOf<NativeFocusRequest?>(null)
+
+    /**
+     * Set once the Host removes the node. A modifier that outlives the node in composition
+     * reads it before it sends anything, without looking the id up, which on a hot path such
+     * as a scroll step would box the id on every call.
+     */
+    internal var removed = false
 
     fun property(kind: PropertyKind): PropertyValue? = props[kind]
 
@@ -298,6 +315,11 @@ data class TableError(val code: Int, val message: String) {
         const val NATIVE_VIEW_UNSUPPORTED = 23
         /** A font feature list that cannot be read. The text is drawn without features. */
         const val INVALID_FONT_FEATURES = 24
+        /**
+         * A table of the sizes and letter spacing a text's runs set that cannot be read, or
+         * that names a run the text does not have. The text is drawn without it.
+         */
+        const val INVALID_SPAN_METRICS = 25
     }
 }
 
@@ -381,6 +403,10 @@ class NodeTable {
      */
     internal val pointers: dev.darkpyonix.composerust.foundation.PointerRouter =
         dev.darkpyonix.composerust.foundation.PointerRouter { id -> nodes.containsKey(id) }
+
+    /** The nodes that carry a nested scroll connection, and the containers that fill in the wheel. */
+    internal val nestedScroll: dev.darkpyonix.composerust.foundation.NestedScrollRegistry =
+        dev.darkpyonix.composerust.foundation.NestedScrollRegistry()
 
     val notifications: dev.darkpyonix.composerust.ui.platform.NotificationCenter =
         dev.darkpyonix.composerust.ui.platform.NotificationCenter()
@@ -1425,6 +1451,16 @@ class NodeTable {
                 }
             }
         }
+        if (mutation.property == PropertyKind.SpanMetrics) {
+            node.spanMetrics = (mutation.value as? PropertyValue.Bytes)?.value?.let { bytes ->
+                SpanMetricRecords.decodeBlob(bytes) { why ->
+                    fail(
+                        TableError.INVALID_SPAN_METRICS,
+                        "span metrics on node ${node.id}: $why; the text is drawn without span metrics",
+                    )
+                }
+            }?.takeIf { it.isNotEmpty() }
+        }
         // The revision of a scroll container's own stated move. Where a scroll request is
         // already waiting from this batch, its place among them is kept, so the two are
         // applied in the order the batch wrote them.
@@ -1463,6 +1499,16 @@ class NodeTable {
                 TableError.INVALID_MODIFIER,
                 "Semantics modifier on node ${mutation.nodeId} sets state or action bits this renderer " +
                     "does not know: 0x${unknown.toString(16)}",
+            )
+            return
+        }
+        if (modifier is ProtocolModifier.Mask && !maskFlagsAreKnown(modifier.flags)) {
+            // A repeat or a size this renderer has no meaning for is a newer or a broken
+            // Host. The modifier is refused and the slot keeps what it held.
+            fail(
+                TableError.INVALID_MODIFIER,
+                "Mask modifier on node ${mutation.nodeId} has flags 0x${modifier.flags.toString(16)}; the repeat " +
+                    "must be 0 to 5, the size mode 0 to 3 and the two bytes above them 0",
             )
             return
         }
@@ -1575,6 +1621,7 @@ class NodeTable {
 
     private fun removeSubtree(nodeId: Int) {
         val node = nodes.remove(nodeId) ?: return
+        node.removed = true
         if (codeNodes.remove(nodeId) != null) {
             // A query the editor had not answered yet is answered now, with nothing on
             // screen: it never will be otherwise.
@@ -1709,6 +1756,27 @@ class NodeTable {
             WidgetKind.Window,
         )
 
+        /**
+         * The widgets that can hear the nested scroll inside them: the layout containers a
+         * screen is built from, the lazy lists and the code editor. Each of them can hold a
+         * scroll container or be one.
+         */
+        internal val NESTED_SCROLL_LISTENERS: Set<WidgetKind> = setOf(
+            WidgetKind.Column,
+            WidgetKind.Row,
+            WidgetKind.Box,
+            WidgetKind.Card,
+            WidgetKind.Surface,
+            WidgetKind.ScrollColumn,
+            WidgetKind.ScrollRow,
+            WidgetKind.SelectionContainer,
+            WidgetKind.Spacer,
+            WidgetKind.LazyColumn,
+            WidgetKind.LazyRow,
+            WidgetKind.LazyGrid,
+            WidgetKind.CodeEditor,
+        )
+
         internal fun supportsProperty(widget: WidgetKind, property: PropertyKind): Boolean =
             when (property) {
                 // The name assistive technology reads can be given to any node.
@@ -1769,6 +1837,12 @@ class NodeTable {
                 // A request to go back is heard by the containers a screen is built from,
                 // and by the window they are in.
                 PropertyKind.OnBackRequested -> widget in BACK_LISTENERS
+
+                // A nested scroll subscription, handler and mask, belongs to the widgets that
+                // can hold a scroll or be one.
+                PropertyKind.OnNestedScroll,
+                PropertyKind.NestedScrollKinds,
+                -> widget in NESTED_SCROLL_LISTENERS
 
                 // Whether a platform view shows, and who hears its focus move.
                 PropertyKind.NativeVisible,
@@ -2068,6 +2142,7 @@ class NodeTable {
 
                 PropertyKind.SpanFonts,
                 PropertyKind.SpanFontFeatures,
+                PropertyKind.SpanMetrics,
                 PropertyKind.TabSize,
                 PropertyKind.AbsoluteSize,
                 PropertyKind.SoftWrap,
@@ -2144,11 +2219,12 @@ class NodeTable {
                 PropertyKind.OnCompositionChange ->
                     widget == WidgetKind.CodeEditor || widget == WidgetKind.TextField
 
-                // Files over a node and files let go on it. Only the widget that exists
-                // to receive them, because a handler is attached whether or not a screen
-                // supplied one: on any container these would cost every container in the
-                // tree three records for saying nothing.
+                // Files over a node, files that left it and files let go on it. Only the
+                // widget that exists to receive them, because a handler is attached
+                // whether or not a screen supplied one: on any container these would cost
+                // every container in the tree records for saying nothing.
                 PropertyKind.OnFilesEntered,
+                PropertyKind.OnFilesLeft,
                 PropertyKind.OnFilesDropped,
                 -> widget == WidgetKind.FileDropTarget
 
