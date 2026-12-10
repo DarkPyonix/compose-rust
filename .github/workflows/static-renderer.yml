@@ -42,6 +42,14 @@ on:
 permissions:
   contents: read
 
+env:
+  # Maven Central answers a runner's shared address "429 Too Many Requests" for minutes.
+  # The Kotlin toolchain (Amper) takes its Maven Central URL from this variable, for what it
+  # fetches for itself (the compiler, build tools, compiler plugins, the Kotlin/Native
+  # distribution) and for the Central it adds to every module, so all of it comes from
+  # Google's mirror of Central instead (scripts/tests/amper-central-mirror.test.sh).
+  KOTLIN_DEFAULT_MAVEN_CENTRAL_URL: https://maven-central.storage-download.googleapis.com/maven2
+
 jobs:
   build:
     name: ${{ inputs.target }} static renderer
