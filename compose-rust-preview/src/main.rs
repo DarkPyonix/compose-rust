@@ -1,18 +1,20 @@
 //! `compose-rust-preview` CLI: `list`, `export`, and `watch`.
 
 use compose_rust::preview::{
-    PreviewSize, format_scale, platform_default_system, scheme_slug, system_slug,
+    PreviewJob, PreviewSize, format_scale, platform_default_system, preview_filename, scheme_slug,
+    system_slug,
 };
 use compose_rust::{ColorScheme, DesignSystem};
 use compose_rust_preview::discover::{
     DiscoveredPreview, discover_in_crate, matches_glob, parse_system_name,
 };
+use compose_rust_preview::harness::{build_preview_batches, preview_target_dir};
 use compose_rust_preview::image_cmp::compare_pngs;
-use compose_rust_preview::render::{ExportRequest, export_batch_via_renderer, export_preview_png};
+use compose_rust_preview::render::{ClockAdvance, ExportRequest, export_batch_via_renderer};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::ExitCode;
 use std::time::{Duration, Instant, SystemTime};
 use walkdir::WalkDir;
 
@@ -152,6 +154,7 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
     let mut check_dir: Option<PathBuf> = None;
     let mut max_diff: f64 = 0.0;
     let mut update = false;
+    let mut features: Option<String> = None;
 
     let mut i = 0;
     while i < args.len() {
@@ -233,6 +236,10 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
             "--update" => {
                 update = true;
             }
+            "--features" => {
+                i += 1;
+                features = Some(args.get(i).ok_or("--features requires a list")?.clone());
+            }
             other => return Err(format!("unknown flag `{other}` for export")),
         }
         i += 1;
@@ -250,6 +257,7 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
         ));
     }
 
+    let target_dir = preview_target_dir(&dir);
     let mut written = Vec::new();
     for p in previews {
         let sizes = size_override
@@ -265,11 +273,12 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
             .map(|s| vec![s])
             .unwrap_or_else(|| p.effective_scales());
 
+        let mut requests = Vec::new();
         for size in sizes {
             for &scale in &scales {
                 for &scheme in &schemes {
                     for &system in &systems {
-                        let req = ExportRequest {
+                        requests.push(ExportRequest {
                             id: p.id.clone(),
                             size,
                             scale,
@@ -277,23 +286,35 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
                             system,
                             at_ms,
                             animation_duration_ms: None,
-                        };
-                        let (png_path, clock) = if let Some(bp) = batch_path.as_deref() {
-                            export_batch_via_renderer(&req, bp, &out_dir)?
-                        } else {
-                            export_preview_png(&req, &out_dir)?
-                        };
-                        if clock.capped_at_limit {
-                            eprintln!(
-                                "warning: {} did not settle within 10s; captured at 10000ms",
-                                p.id
-                            );
-                        }
-                        println!("{}", png_path.display());
-                        written.push(png_path);
+                        });
                     }
                 }
             }
+        }
+
+        let results = match batch_path.as_deref() {
+            Some(bp) => requests
+                .iter()
+                .map(|req| export_batch_via_renderer(req, bp, &out_dir))
+                .collect::<Result<Vec<_>, _>>()?,
+            None => export_previews(
+                &dir,
+                &name,
+                &target_dir,
+                features.as_deref(),
+                &requests,
+                &out_dir,
+            )?,
+        };
+        for (png_path, clock) in results {
+            if clock.capped_at_limit {
+                eprintln!(
+                    "warning: {} did not settle within 10s; captured at 10000ms",
+                    p.id
+                );
+            }
+            println!("{}", png_path.display());
+            written.push(png_path);
         }
     }
 
@@ -351,6 +372,47 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// Build the crate with previews on, compose every request of one preview into a batch,
+/// and draw each batch through the renderer into a PNG in `out_dir`.
+///
+/// All requests must share one preview id, so one build covers them.
+fn export_previews(
+    crate_dir: &Path,
+    crate_name: &str,
+    target_dir: &Path,
+    features: Option<&str>,
+    requests: &[ExportRequest],
+    out_dir: &Path,
+) -> Result<Vec<(PathBuf, ClockAdvance)>, String> {
+    let Some(first) = requests.first() else {
+        return Ok(Vec::new());
+    };
+    let batch_dir = target_dir.join("batches");
+    let jobs: Vec<PreviewJob> = requests
+        .iter()
+        .map(|req| PreviewJob {
+            size: req.size,
+            scheme: req.scheme,
+            system: req.system,
+            scale: req.scale,
+            out: batch_dir.join(format!(
+                "{}.batch",
+                preview_filename(&req.id, req.size, req.scale, req.scheme, req.system)
+            )),
+        })
+        .collect();
+    build_preview_batches(
+        crate_dir, crate_name, target_dir, features, &first.id, &jobs,
+    )?;
+    let mut out = Vec::with_capacity(requests.len());
+    for (req, job) in requests.iter().zip(&jobs) {
+        let result = export_batch_via_renderer(req, &job.out, out_dir);
+        let _ = fs::remove_file(&job.out);
+        out.push(result?);
+    }
+    Ok(out)
+}
+
 fn cmd_watch(args: &[String]) -> Result<(), String> {
     let mut package: Option<String> = None;
     let mut preview_glob = String::from("*");
@@ -359,6 +421,7 @@ fn cmd_watch(args: &[String]) -> Result<(), String> {
     let mut system = platform_default_system();
     let mut scale = 1.0_f32;
     let mut once = false;
+    let mut features: Option<String> = None;
 
     let mut i = 0;
     while i < args.len() {
@@ -403,29 +466,21 @@ fn cmd_watch(args: &[String]) -> Result<(), String> {
             "--once" => {
                 once = true;
             }
+            "--features" => {
+                i += 1;
+                features = Some(args.get(i).ok_or("--features requires a list")?.clone());
+            }
             other => return Err(format!("unknown flag `{other}` for watch")),
         }
         i += 1;
     }
 
     let (crate_dir, crate_name) = resolve_crate(package.as_deref())?;
-    let target_dir = crate_dir.join("target").join("compose-rust-preview");
+    let target_dir = preview_target_dir(&crate_dir);
     let out_dir = target_dir.join("frames");
 
     let run_cycle = || -> Result<(), String> {
         let t0 = Instant::now();
-        let build = Command::new("cargo")
-            .args(["check", "-p", &crate_name])
-            .env("CARGO_TARGET_DIR", &target_dir)
-            .env("RUSTFLAGS", "--cfg compose_rust_preview")
-            .status()
-            .map_err(|e| format!("failed to run cargo check: {e}"))?;
-        let build_ms = t0.elapsed().as_millis();
-        if !build.success() {
-            eprintln!("watch build failed ({build_ms} ms); keeping last good frame");
-            return Ok(());
-        }
-        let t_render = Instant::now();
         let previews = discover_in_crate(&crate_dir, &crate_name)?;
         let selected = previews
             .into_iter()
@@ -440,16 +495,25 @@ fn cmd_watch(args: &[String]) -> Result<(), String> {
             at_ms: None,
             animation_duration_ms: None,
         };
-        let (path, _) = export_preview_png(&req, &out_dir)?;
-        let render_ms = t_render.elapsed().as_millis();
-        let total_ms = t0.elapsed().as_millis();
-        println!(
-            "frame {} (build={}ms render={}ms total={}ms)",
-            path.display(),
-            build_ms,
-            render_ms,
-            total_ms
+        let exported = export_previews(
+            &crate_dir,
+            &crate_name,
+            &target_dir,
+            features.as_deref(),
+            std::slice::from_ref(&req),
+            &out_dir,
         );
+        let total_ms = t0.elapsed().as_millis();
+        match exported {
+            Ok(frames) => {
+                for (path, _) in frames {
+                    println!("frame {} (total={}ms)", path.display(), total_ms);
+                }
+            }
+            Err(e) => {
+                eprintln!("watch: {e} ({total_ms} ms); keeping the last good frame");
+            }
+        }
         Ok(())
     };
 
