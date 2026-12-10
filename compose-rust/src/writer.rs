@@ -39,7 +39,7 @@ const BUTTON_KIND_BIT: u32 = 62;
 
 /// How many Modifier slots a node has. The slot numbers are assigned in `modifier_for`,
 /// and this is one past the last of them.
-const MODIFIER_SLOTS: usize = 43;
+const MODIFIER_SLOTS: usize = 44;
 
 /// Owner tag for an unwritten or cleared Modifier slot. Any attribute that writes a slot
 /// stores a non-zero tag scoped to that slot, so clearing one attribute never clears a
@@ -52,7 +52,7 @@ const OWNER_LAYER: u8 = 1;
 
 /// Compact per-node table of which attribute last wrote each Modifier slot.
 ///
-/// Storing a 1-byte per-slot owner tag keeps each entry at 43 bytes inline with zero
+/// Storing a 1-byte per-slot owner tag keeps each entry at 44 bytes inline with zero
 /// heap indirection, instead of `[&'static str; 42]` (672 bytes).
 type ModifierSlotOwners = [u8; MODIFIER_SLOTS];
 
@@ -521,6 +521,9 @@ impl NodeWriter {
         const FOCUS_RING: u16 = 40;
         const PRESS_STYLE: u16 = 41;
         const BACKDROP: u16 = 42;
+        // The Renderer lays a mask over the node's own drawing and its children wherever it
+        // sits in the list, so its slot number says nothing about what it covers.
+        const MASK: u16 = 43;
 
         let float = |value: &AttrValue<'_>| match value {
             AttrValue::Float(number) => Some(*number as f32),
@@ -572,6 +575,7 @@ impl NodeWriter {
                 "focus_ring" => Some((FOCUS_RING, 1)),
                 "press_style" => Some((PRESS_STYLE, 1)),
                 "backdrop" => Some((BACKDROP, 1)),
+                "mask" => Some((MASK, 1)),
                 "elevation" => Some((ELEVATION, 1)),
                 "onclickable" => Some((CLICKABLE, 1)),
                 "padding" => Some((PADDING, 1)),
@@ -881,6 +885,25 @@ impl NodeWriter {
                         blur_dp,
                         saturation,
                         tint,
+                    },
+                )))
+            }
+            "mask" => {
+                let AttrValue::Bytes(bytes) = value else {
+                    return Some(None);
+                };
+                let word =
+                    |at: usize| -> Option<[u8; 4]> { bytes.get(at..at + 4)?.try_into().ok() };
+                Some(Some((
+                    MASK,
+                    Modifier::Mask {
+                        brush: u32::from_le_bytes(word(0)?),
+                        repeat: *bytes.get(4)?,
+                        size_mode: *bytes.get(5)?,
+                        size_width: f32::from_le_bytes(word(8)?),
+                        size_height: f32::from_le_bytes(word(12)?),
+                        pos_x: f32::from_le_bytes(word(16)?),
+                        pos_y: f32::from_le_bytes(word(20)?),
                     },
                 )))
             }
@@ -1365,6 +1388,7 @@ pub(crate) fn event_property(name: &str) -> Option<PropertyKind> {
         "rangerequest" | "onrangerequest" => Some(PropertyKind::OnRangeRequested),
         "dismiss" | "ondismiss" => Some(PropertyKind::OnDismiss),
         "filesentered" | "onfilesentered" => Some(PropertyKind::OnFilesEntered),
+        "filesleft" | "onfilesleft" => Some(PropertyKind::OnFilesLeft),
         "filesdropped" | "onfilesdropped" => Some(PropertyKind::OnFilesDropped),
         "pointer" | "onpointer" => Some(PropertyKind::OnPointer),
         "scrollchanged" | "onscrollchanged" => Some(PropertyKind::OnScrollChanged),
