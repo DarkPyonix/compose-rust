@@ -1,14 +1,17 @@
 package dev.darkpyonix.composerust.ui.platform
 
-import android.content.Context
-import android.graphics.Canvas
-import android.graphics.Path
-import android.graphics.RectF
-import android.os.Build
-import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.widget.FrameLayout
+import android.view.ViewTreeObserver
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.viewinterop.AndroidView
 import dev.darkpyonix.composerust.foundation.NativeHole
 import dev.darkpyonix.composerust.foundation.NativeRect
 import dev.darkpyonix.composerust.foundation.NativeViewWindow
@@ -39,27 +42,34 @@ object AndroidNativeViews {
 }
 
 /**
- * The platform view slot of one Android [FrameLayout] root: places Host-owned Android [View]
- * instances above the `ComposeView`, clips them to ancestor bounds, cuts rounded holes for
- * Compose overlays, and lets touches inside holes pass through to Compose.
+ * The platform view slot of one Activity's content, whose [root] is the view the Host makes
+ * its views against (its `Context` is the Activity).
+ *
+ * Each attached view is composed into the scene with Compose's `AndroidView`, in the place of
+ * its `NativeView` node. Compose lays it out, clips it with the node's ancestors, draws the
+ * surfaces opened after it (a popover, a menu, a dialog) on top of it, routes touches to it,
+ * and moves focus between it and the scene, so nothing here places, clips or cuts holes.
+ *
+ * The Host owns every view. Taking one out removes it from the scene and leaves it alive.
  */
-class AndroidNativeViewWindow(private val root: FrameLayout) : NativeViewWindow {
-    private class Slot(
-        val id: Int,
-        val handle: Long,
-        val view: View,
-        val container: NativeViewSlotFrame,
-    ) {
-        var frame: NativeRect = NativeRect.EMPTY
-        var clip: NativeRect? = null
-        var holes: List<NativeHole> = emptyList()
-        var requestedVisible: Boolean = false
-        var regionEmpty: Boolean = true
+class AndroidNativeViewWindow(private val root: View) : NativeViewWindow {
+    private class Slot(val handle: Long, val view: View) {
+        var visible by mutableStateOf(false)
     }
 
-    private val slots = LinkedHashMap<Int, Slot>()
+    private val slots = mutableStateMapOf<Int, Slot>()
     private var focusedSlotId: Int? = null
     private var handle: Long = AndroidNativeViews.register(root)
+
+    // A press inside a view gives it Android focus without anything here asking for it; this
+    // is how the scene hears that the view took the keyboard, and that it gave it up.
+    private val focusListener = ViewTreeObserver.OnGlobalFocusChangeListener { _, newFocus ->
+        focusMoved(newFocus)
+    }
+
+    init {
+        root.viewTreeObserver.addOnGlobalFocusChangeListener(focusListener)
+    }
 
     override var events: NativeViewWindowEvents? = null
 
@@ -72,176 +82,120 @@ class AndroidNativeViewWindow(private val root: FrameLayout) : NativeViewWindow 
     override val scale: Float
         get() = root.resources.displayMetrics.density.takeIf { it > 0f } ?: 1f
 
+    override val composesViews: Boolean
+        get() = true
+
     override fun attach(id: Int, handle: Long): Boolean {
         if (handle == 0L || this.handle == 0L) return false
-        if (slots.values.any { it.handle == handle && it.id != id }) return false
+        if (slots.entries.any { it.value.handle == handle && it.key != id }) return false
         val view = AndroidNativeViews.lookup(handle) ?: return false
-
         detach(id)
-
-        (view.parent as? ViewGroup)?.removeView(view)
-        val container = NativeViewSlotFrame(root.context)
-        container.visibility = View.GONE
-        container.clipChildren = true
-        container.clipToPadding = true
-        container.addView(view, FrameLayout.LayoutParams(0, 0))
-        root.addView(container, FrameLayout.LayoutParams(0, 0))
-
-        slots[id] = Slot(id = id, handle = handle, view = view, container = container)
+        slots[id] = Slot(handle, view)
         return true
     }
 
-    override fun setFrame(id: Int, x: Int, y: Int, width: Int, height: Int) {
-        val slot = slots[id] ?: return
-        slot.frame = NativeRect(x, y, width, height)
-        applyLayout(slot)
-    }
+    // Compose places and clips the view: there is nothing to do with a frame or a region.
+    override fun setFrame(id: Int, x: Int, y: Int, width: Int, height: Int) {}
 
-    override fun setVisibleRegion(id: Int, clip: NativeRect?, holes: List<NativeHole>) {
-        val slot = slots[id] ?: return
-        slot.clip = clip
-        slot.holes = holes
-        applyLayout(slot)
-    }
+    override fun setVisibleRegion(id: Int, clip: NativeRect?, holes: List<NativeHole>) {}
 
-    override fun setFrameAndVisibleRegion(
-        id: Int,
-        frame: NativeRect,
-        clip: NativeRect?,
-        holes: List<NativeHole>,
-    ) {
-        val slot = slots[id] ?: return
-        slot.frame = frame
-        slot.clip = clip
-        slot.holes = holes
-        applyLayout(slot)
-    }
+    override fun setFrameAndVisibleRegion(id: Int, frame: NativeRect, clip: NativeRect?, holes: List<NativeHole>) {}
 
     override fun setVisible(id: Int, visible: Boolean) {
         val slot = slots[id] ?: return
-        slot.requestedVisible = visible
-        slot.container.visibility = if (slot.requestedVisible && !slot.regionEmpty) View.VISIBLE else View.GONE
         if (!visible && focusedSlotId == id) {
             slot.view.clearFocus()
-            focusedSlotId = null
-            events?.focusChanged(id, false)
+            loseFocus(id)
         }
+        slot.visible = visible
+        // Hidden, not removed: the view keeps its state (a page, a caret) for when it shows again.
+        slot.view.visibility = if (visible) View.VISIBLE else View.INVISIBLE
     }
 
     override fun focus(id: Int) {
         val slot = slots[id] ?: return
-        val previous = focusedSlotId
-        if (previous != null && previous != id) {
-            slots[previous]?.view?.clearFocus()
-            focusedSlotId = null
-            events?.focusChanged(previous, false)
-        }
         slot.view.requestFocus()
-        focusedSlotId = id
-        events?.focusChanged(id, true)
+        takeFocus(id)
     }
 
     override fun focusScene() {
         val previous = focusedSlotId ?: return
         slots[previous]?.view?.clearFocus()
-        focusedSlotId = null
-        events?.focusChanged(previous, false)
+        loseFocus(previous)
     }
 
     override fun detach(id: Int) {
         val slot = slots.remove(id) ?: return
         if (focusedSlotId == id) {
             slot.view.clearFocus()
-            focusedSlotId = null
-            events?.focusChanged(id, false)
+            loseFocus(id)
         }
-        slot.container.removeView(slot.view)
-        root.removeView(slot.container)
+        // The AndroidView that held it leaves the composition with the slot and lets go of it
+        // there; taking it out here as well leaves the scene with no view for a frame between.
+        (slot.view.parent as? ViewGroup)?.removeView(slot.view)
+    }
+
+    @Composable
+    override fun ViewContent(id: Int, modifier: Modifier) {
+        val slot = slots[id]
+        if (slot == null) {
+            Box(modifier)
+            return
+        }
+        // A new handle for the node is a new view: the old one's AndroidView goes with it.
+        key(slot.handle) {
+            AndroidView(
+                factory = {
+                    // A view can have one parent; one taken from another node lets go of it first.
+                    (slot.view.parent as? ViewGroup)?.removeView(slot.view)
+                    slot.view
+                },
+                modifier = modifier,
+                update = { view -> view.visibility = if (slot.visible) View.VISIBLE else View.INVISIBLE },
+                // The Host owns the view and destroys it; leaving the scene only lets go of it.
+                onRelease = { view -> (view.parent as? ViewGroup)?.removeView(view) },
+            )
+        }
     }
 
     /** Detaches all views and releases the parent handle when the Activity is destroyed. */
     fun close() {
-        for (id in slots.keys.toList()) {
-            detach(id)
-        }
+        for (id in slots.keys.toList()) detach(id)
+        if (root.viewTreeObserver.isAlive) root.viewTreeObserver.removeOnGlobalFocusChangeListener(focusListener)
         AndroidNativeViews.unregister(handle)
         handle = 0L
     }
 
-    private fun applyLayout(slot: Slot) {
-        val effective = slot.clip?.intersect(slot.frame) ?: slot.frame
-        slot.regionEmpty = effective.isEmpty
-        if (effective.isEmpty) {
-            slot.container.visibility = View.GONE
-            slot.container.setHoles(emptyList())
-            return
-        }
-
-        val containerParams = FrameLayout.LayoutParams(effective.width, effective.height).apply {
-            leftMargin = effective.x
-            topMargin = effective.y
-        }
-        slot.container.layoutParams = containerParams
-
-        val viewParams = FrameLayout.LayoutParams(slot.frame.width, slot.frame.height).apply {
-            leftMargin = slot.frame.x - effective.x
-            topMargin = slot.frame.y - effective.y
-        }
-        slot.view.layoutParams = viewParams
-
-        val localHoles = slot.holes.mapNotNull { hole ->
-            val clipped = hole.rect.intersect(effective)
-            if (clipped.isEmpty) null
-            else LocalAndroidHole(
-                rect = RectF(
-                    (clipped.x - effective.x).toFloat(),
-                    (clipped.y - effective.y).toFloat(),
-                    (clipped.right - effective.x).toFloat(),
-                    (clipped.bottom - effective.y).toFloat(),
-                ),
-                radius = hole.cornerRadius.toFloat(),
-            )
-        }
-        slot.container.setHoles(localHoles)
-        slot.container.visibility = if (slot.requestedVisible) View.VISIBLE else View.GONE
-    }
-}
-
-private data class LocalAndroidHole(val rect: RectF, val radius: Float)
-
-private class NativeViewSlotFrame(context: Context) : FrameLayout(context) {
-    private var holes: List<LocalAndroidHole> = emptyList()
-    private val holePath = Path()
-
-    fun setHoles(newHoles: List<LocalAndroidHole>) {
-        holes = newHoles
-        holePath.reset()
-        for (h in holes) {
-            holePath.addRoundRect(h.rect, h.radius, h.radius, Path.Direction.CW)
-        }
-        invalidate()
-    }
-
-    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (holes.any { it.rect.contains(ev.x, ev.y) }) {
-            return false
-        }
-        return super.dispatchTouchEvent(ev)
-    }
-
-    override fun dispatchDraw(canvas: Canvas) {
-        if (holes.isEmpty()) {
-            super.dispatchDraw(canvas)
-            return
-        }
-        val save = canvas.save()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            canvas.clipOutPath(holePath)
+    private fun focusMoved(newFocus: View?) {
+        val owner = newFocus?.let { slotHolding(it) }
+        if (owner != null) {
+            takeFocus(owner)
         } else {
-            @Suppress("DEPRECATION")
-            canvas.clipPath(holePath, android.graphics.Region.Op.DIFFERENCE)
+            focusedSlotId?.let { loseFocus(it) }
         }
-        super.dispatchDraw(canvas)
-        canvas.restoreToCount(save)
+    }
+
+    /** The slot whose view is [view] or holds it. */
+    private fun slotHolding(view: View): Int? {
+        var at: View? = view
+        while (at != null) {
+            for ((id, slot) in slots) if (slot.view === at) return id
+            at = at.parent as? View
+        }
+        return null
+    }
+
+    private fun takeFocus(id: Int) {
+        val previous = focusedSlotId
+        if (previous == id) return
+        if (previous != null) loseFocus(previous)
+        focusedSlotId = id
+        events?.focusChanged(id, true)
+    }
+
+    private fun loseFocus(id: Int) {
+        if (focusedSlotId != id) return
+        focusedSlotId = null
+        events?.focusChanged(id, false)
     }
 }
