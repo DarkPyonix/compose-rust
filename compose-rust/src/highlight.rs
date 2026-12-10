@@ -187,9 +187,9 @@ mod tests {
     /// the wire and never stamps a literal ARGB colour into the batch.
     #[test]
     fn fr13_1_3_highlighted_rust_text_carries_no_literal_colour_on_the_wire() {
-        use crate::protocol::{Mutation, PropertyValue, decode_batch};
+        use crate::protocol::{decode_batch, Mutation, PropertyValue};
         use crate::schema::{Modifier as WireModifier, PropertyKind};
-        use crate::spans::{SPAN_COLOR_AT, SPAN_LEN, TextSpans};
+        use crate::spans::{TextSpans, SPAN_COLOR_AT, SPAN_LEN};
 
         let source = "pub fn total(items: &[u32]) -> u32 { // forty-two\n    items.len() + 42\n}";
         let tokens = [
@@ -330,9 +330,8 @@ mod tests {
     fn fr13_1_3_code_roles_leave_widget_property_and_modifier_schemas_unchanged() {
         use crate::protocol::{BatchEncoder, Mutation, PropertyValue};
         use crate::schema::{
-            COLOR_ROLE_COUNT, COLOR_ROLE_SCHEMA, EnumVariantSchema, FieldSlot, FieldType,
-            MODIFIER_SCHEMA, Modifier, PROPERTY_SCHEMA, PropertyKind, SCHEMA_DESCRIPTOR,
-            WIDGET_SCHEMA,
+            EnumVariantSchema, FieldSlot, FieldType, Modifier, PropertyKind, COLOR_ROLE_COUNT,
+            COLOR_ROLE_SCHEMA, MODIFIER_SCHEMA, PROPERTY_SCHEMA, SCHEMA_DESCRIPTOR, WIDGET_SCHEMA,
         };
 
         assert_eq!(COLOR_ROLE_COUNT, 46);
@@ -451,8 +450,7 @@ mod tests {
             "the number of modifiers moved: {on_purpose}"
         );
         assert_eq!(
-            tables_hash,
-            0xc75c_5479_651e_8733,
+            tables_hash, 0xc75c_5479_651e_8733,
             "the names, tags or modifier fields of the widget, property and modifier tables \
              moved, and now hash to {tables_hash:#018x}: {on_purpose}"
         );
