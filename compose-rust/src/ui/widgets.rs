@@ -163,6 +163,14 @@ macro_rules! tear_off {
                 self.focus_and_keys.on_text_input = Some(std::boxed::Box::new(handler));
                 self
             }
+
+            /// Where this node draws its caret, as `[x, y, width, height]` in dp from its
+            /// top left. The input method opens its candidate window there; without it the
+            /// window opens below the node's leading edge.
+            pub(crate) fn text_input_caret(mut self, caret: [f32; 4]) -> Self {
+                self.focus_and_keys.text_input_caret = Some(caret);
+                self
+            }
         }
     };
 }
@@ -231,7 +239,20 @@ struct FocusAndKeyHandlers {
     on_motion_finished: Option<Box<dyn FnMut(MotionFinished)>>,
     on_back_requested: Option<Box<dyn FnMut(BackRequested)>>,
     on_text_input: Option<Box<dyn FnMut(TextInput)>>,
+    text_input_caret: Option<[f32; 4]>,
     focus_handle: Option<super::FocusHandle>,
+}
+
+/// Writes where a node that takes text input draws its caret, four `f32` in dp. A node
+/// that was given none writes nothing.
+fn text_input_caret_attr(caret: Option<[f32; 4]>, attrs: &mut Attrs) {
+    if let Some(caret) = caret {
+        let mut bytes = Vec::with_capacity(16);
+        for value in caret {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        attrs.push(("text_input_caret", OwnedAttr::Bytes(bytes)));
+    }
 }
 
 /// Writes a text input handler as the listener the wire needs. A node that was given none
@@ -548,6 +569,7 @@ macro_rules! linear {
                 let mut subscription = Attrs::new();
                 pointer_input(pointer, &mut subscription, &mut listeners);
                 click_input(self.on_click.take(), &mut listeners);
+                text_input_caret_attr(self.focus_and_keys.text_input_caret.take(), &mut subscription);
                 focus_and_key_input(std::mem::take(&mut self.focus_and_keys), &mut listeners);
                 tear_off_input(tear_off, &mut subscription, &mut listeners);
                 emit(
@@ -716,6 +738,10 @@ impl ComposeBox {
         let mut subscription = Attrs::new();
         pointer_input(pointer, &mut subscription, &mut listeners);
         click_input(self.on_click.take(), &mut listeners);
+        text_input_caret_attr(
+            self.focus_and_keys.text_input_caret.take(),
+            &mut subscription,
+        );
         focus_and_key_input(std::mem::take(&mut self.focus_and_keys), &mut listeners);
         tear_off_input(tear_off, &mut subscription, &mut listeners);
         emit(

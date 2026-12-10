@@ -21,9 +21,11 @@ use compose_rust_macros::Composable;
 /// platform's input method while it has focus, for one that draws its own text such as a
 /// terminal. The handler hears compositions start, change and end, and text committed
 /// without one. A key `on_key_down` consumes never reaches the input method.
+/// `text_input_caret` is where the container draws its caret, `[x, y, width, height]` in dp
+/// from its top left, and the input method's candidate window opens there.
 ///
 /// `tear_off: true` marks `Box`, `Column` and `Row`. It adds the two parameters of a node
-/// the user can pull out into a window, and `on_text_input`.
+/// the user can pull out into a window, `on_text_input` and `text_input_caret`.
 macro_rules! container {
     (
         $(#[$doc:meta])*
@@ -68,6 +70,7 @@ macro_rules! container {
             on_back_requested: Option<impl FnMut(BackRequested) + 'static>,
             #[default(None::<fn(::compose_rust::TextInput)>)]
             on_text_input: Option<impl FnMut(TextInput) + 'static>,
+            #[default(None::<[f32; 4]>)] text_input_caret: Option<[f32; 4]>,
             #[default(None::<&str>)] tear_off_key: impl Into<Option<&'a str>>,
             #[default(None::<fn(::compose_rust::windows::WindowDragOver)>)]
             on_window_drag_over: Option<impl FnMut(WindowDragOver) + 'static>,
@@ -89,6 +92,7 @@ macro_rules! container {
                 on_motion_finished,
                 on_back_requested,
                 on_text_input,
+                text_input_caret,
                 on_window_drag_over,
             );
             $scope.content(content);

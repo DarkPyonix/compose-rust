@@ -93,6 +93,7 @@ mod functions {
             Some(|_: MotionFinished| {}),
             None::<fn(BackRequested)>,
             None::<fn(TextInput)>,
+            None::<[f32; 4]>,
             "pane",
             Some(|_: WindowDragOver| {}),
             || {
@@ -114,6 +115,7 @@ mod functions {
                     None::<fn(MotionFinished)>,
                     None::<fn(BackRequested)>,
                     None::<fn(TextInput)>,
+                    None::<[f32; 4]>,
                     None::<&str>,
                     None::<fn(WindowDragOver)>,
                     || {
@@ -130,6 +132,7 @@ mod functions {
                             None::<fn(MotionFinished)>,
                             None::<fn(BackRequested)>,
                             None::<fn(TextInput)>,
+                            None::<[f32; 4]>,
                             None::<&str>,
                             None::<fn(WindowDragOver)>,
                             || {
@@ -255,6 +258,7 @@ mod functions {
             None::<fn(MotionFinished)>,
             None::<fn(BackRequested)>,
             None::<fn(TextInput)>,
+            None::<[f32; 4]>,
             None::<&str>,
             None::<fn(WindowDragOver)>,
             || {
@@ -276,6 +280,7 @@ mod functions {
                     None::<fn(MotionFinished)>,
                     None::<fn(BackRequested)>,
                     None::<fn(TextInput)>,
+                    None::<[f32; 4]>,
                     None::<&str>,
                     None::<fn(WindowDragOver)>,
                     || {},

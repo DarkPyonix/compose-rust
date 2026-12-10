@@ -177,3 +177,47 @@ fn fr65_text_input_reaches_the_handler() {
     }
     assert_eq!(TextInputPhase::from_wire(4), None);
 }
+
+/// A container given a caret writes it as one 16-byte `TextInputCaret`, four `f32` in dp in
+/// the order x, y, width, height; one given none writes nothing.
+#[test]
+fn fr65_text_input_caret_travels_as_sixteen_bytes() {
+    use compose_rust::protocol::{Mutation, PropertyValue, decode_batch};
+    assert_eq!(PropertyKind::TextInputCaret as u16, 231);
+    assert_eq!(
+        PropertyKind::from_name("text_input_caret"),
+        Ok(PropertyKind::TextInputCaret)
+    );
+
+    let mut host = ComposeHost::with_content(|| {
+        Column!({
+            Box!(
+                on_text_input = Some(|_: TextInput| {}),
+                text_input_caret = Some([12.0, 4.5, 1.0, 18.0])
+            );
+            Row!(on_text_input = Some(|_: TextInput| {}));
+        });
+    });
+    let batch = host.rebuild().expect("the first batch encodes").to_vec();
+    let carets: Vec<Vec<u8>> = decode_batch(&batch)
+        .expect("the batch decodes")
+        .into_iter()
+        .filter_map(|mutation| match mutation {
+            Mutation::SetProp {
+                property: PropertyKind::TextInputCaret,
+                value: PropertyValue::Bytes(bytes),
+                ..
+            } => Some(bytes.to_vec()),
+            _ => None,
+        })
+        .collect();
+    let mut expected = Vec::new();
+    for value in [12.0_f32, 4.5, 1.0, 18.0] {
+        expected.extend_from_slice(&value.to_le_bytes());
+    }
+    assert_eq!(
+        carets,
+        vec![expected],
+        "only the box that was given a caret sends one"
+    );
+}
