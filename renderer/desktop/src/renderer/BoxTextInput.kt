@@ -3,6 +3,7 @@ package dev.darkpyonix.composerust.foundation
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -48,6 +49,9 @@ internal class BoxTextInput(
     private val dispatcher: EventDispatcher,
     /** Where the node draws its caret, `x, y, width, height` in dp, or null where unsaid. */
     private val caretDp: () -> FloatArray? = { null },
+    /** The node's `OnKeyDown` and `OnKeyUp` handlers, where a deletion goes as keys. */
+    private val keyDownHandler: () -> Long? = { null },
+    private val keyUpHandler: () -> Long? = { null },
 ) {
     /**
      * The handler the last report went to. A composition that is still open when the
@@ -185,6 +189,42 @@ internal class BoxTextInput(
         val text = typedText(event.utf16CodePoint) ?: return false
         send(TEXT_INPUT_COMMIT, text)
         return true
+    }
+
+    /**
+     * An input method's deletion around the caret. Inside a composition it is the input
+     * method's own and goes nowhere. Outside one the text around the caret is the
+     * application's, so each code point goes to the node's key handlers as a Backspace
+     * (before the caret) or a Delete (after it), pressed and released, as a hardware key
+     * would.
+     */
+    fun deleteSurrounding(before: Int, after: Int) {
+        if (isComposing) return
+        repeat(before.coerceAtLeast(0)) { pressKey(Key.Backspace) }
+        repeat(after.coerceAtLeast(0)) { pressKey(Key.Delete) }
+    }
+
+    private fun pressKey(key: Key) {
+        val protocol = protocolKey(key)
+        val name = keyName(key, shift = false)
+        keyDownHandler()?.let { handler ->
+            dispatcher.dispatch(
+                HostEvent.KeyDown(
+                    nodeId = nodeId, handlerId = handler, key = protocol,
+                    shiftKey = false, ctrlKey = false, altKey = false, metaKey = false,
+                    repeat = false, code = name.code, text = name.text,
+                ),
+            )
+        }
+        keyUpHandler()?.let { handler ->
+            dispatcher.dispatch(
+                HostEvent.KeyUp(
+                    nodeId = nodeId, handlerId = handler, key = protocol,
+                    shiftKey = false, ctrlKey = false, altKey = false, metaKey = false,
+                    repeat = false, code = name.code, text = name.text,
+                ),
+            )
+        }
     }
 
     private fun end(text: String) {

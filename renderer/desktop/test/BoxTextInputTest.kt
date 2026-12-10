@@ -3,6 +3,7 @@ package dev.darkpyonix.composerust.test
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.PlatformTextInputMethodRequest
+import androidx.compose.ui.text.input.DeleteSurroundingTextInCodePointsCommand
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.keyDown
@@ -18,6 +19,7 @@ import dev.darkpyonix.composerust.foundation.boxTextInputSessionObserver
 import dev.darkpyonix.composerust.foundation.installBoxTextInputSession
 import dev.darkpyonix.composerust.foundation.platformBoxTextInput
 import dev.darkpyonix.composerust.protocol.HostEvent
+import dev.darkpyonix.composerust.protocol.Key as ProtocolKey
 import dev.darkpyonix.composerust.protocol.Modifier as ProtocolModifier
 import dev.darkpyonix.composerust.protocol.Mutation
 import dev.darkpyonix.composerust.protocol.Protocol
@@ -41,6 +43,7 @@ private const val ROOT = 1
 private const val TERMINAL = 2
 private const val OTHER = 3
 private const val SIBLING = 4
+private const val KEY_UP_HANDLER = 44L
 private const val TEXT_INPUT_HANDLER = 61L
 private const val KEY_HANDLER = 62L
 private const val OTHER_KEY_HANDLER = 63L
@@ -340,6 +343,41 @@ class BoxTextInputTest {
             }
             waitForIdle()
             assertEquals(listOf(input(0, ""), input(1, "ㅎ"), input(2, "ㅎ")), connection.textInputs)
+        }
+    }
+
+    /**
+     * An input method that deletes around the caret with nothing composing deletes the
+     * application's text, so it reaches the Host the way a hardware key would: one code
+     * point before the caret is a Backspace pressed and released, and no text input.
+     */
+    @Test
+    fun fr5_2_input_method_deletion_comes_as_a_key() = withSession {
+        runComposeUiTest {
+            var request: PlatformTextInputMethodRequest? = null
+            boxTextInputSessionObserver = { _, opened -> if (opened != null) request = opened }
+            val connection = FakeHostConnection(
+                screen() + Mutation.SetProp(TERMINAL, PropertyKind.OnKeyUp, PropertyValue.Integer(KEY_UP_HANDLER)),
+            )
+            show(connection)
+            focus(TERMINAL)
+            val before = connection.events.size
+
+            runOnIdle {
+                requireNotNull(request) { "no session opened" }
+                    .onEditCommand(listOf(DeleteSurroundingTextInCodePointsCommand(1, 0)))
+            }
+            waitForIdle()
+
+            val sent = connection.events.drop(before)
+            assertEquals(emptyList(), sent.filterIsInstance<HostEvent.TextInput>())
+            val down = sent.filterIsInstance<HostEvent.KeyDown>()
+            val up = sent.filterIsInstance<HostEvent.KeyUp>()
+            assertEquals(listOf(ProtocolKey.Backspace), down.map { it.key })
+            assertEquals(listOf(KEY_HANDLER), down.map { it.handlerId })
+            assertEquals(listOf(ProtocolKey.Backspace), up.map { it.key })
+            assertEquals(listOf(KEY_UP_HANDLER), up.map { it.handlerId })
+            assertTrue(sent.indexOf(down.single()) < sent.indexOf(up.single()), "the key was released first")
         }
     }
 

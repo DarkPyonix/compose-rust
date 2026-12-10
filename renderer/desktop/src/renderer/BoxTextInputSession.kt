@@ -26,6 +26,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.BackspaceCommand
 import androidx.compose.ui.text.input.CommitTextCommand
 import androidx.compose.ui.text.input.DeleteSurroundingTextCommand
+import androidx.compose.ui.text.input.DeleteSurroundingTextInCodePointsCommand
 import androidx.compose.ui.text.input.EditCommand
 import androidx.compose.ui.text.input.FinishComposingTextCommand
 import androidx.compose.ui.text.input.ImeAction
@@ -165,10 +166,13 @@ private class BoxTextInputRequest(private val node: BoxTextInputNode) : Platform
                 is CommitTextCommand -> input.commit(command.text)
                 is SetComposingTextCommand -> input.compose(command.text)
                 is FinishComposingTextCommand -> input.finishComposing()
-                // There is no text of the renderer's around the caret to delete: what the
-                // node shows is the application's, and the keys that edit it reach the
-                // application as keys.
-                is DeleteSurroundingTextCommand, is BackspaceCommand -> Unit
+                // The text around the caret is the application's, so a deletion reaches
+                // it as the keys that would have made it.
+                is DeleteSurroundingTextCommand ->
+                    input.deleteSurrounding(command.lengthBeforeCursor, command.lengthAfterCursor)
+                is DeleteSurroundingTextInCodePointsCommand ->
+                    input.deleteSurrounding(command.lengthBeforeCursor, command.lengthAfterCursor)
+                is BackspaceCommand -> input.deleteSurrounding(1, 0)
                 else -> Unit
             }
         }
@@ -190,7 +194,9 @@ private class BoxTextInputRequest(private val node: BoxTextInputNode) : Platform
     override val editText: ((TextEditingScope) -> Unit) -> Unit = { block ->
         block(
             object : TextEditingScope {
-                override fun deleteSurroundingTextInCodePoints(lengthBeforeCursor: Int, lengthAfterCursor: Int) = Unit
+                override fun deleteSurroundingTextInCodePoints(lengthBeforeCursor: Int, lengthAfterCursor: Int) {
+                    input.deleteSurrounding(lengthBeforeCursor, lengthAfterCursor)
+                }
 
                 override fun commitText(text: CharSequence, newCursorPosition: Int) {
                     input.commit(text.toString())
