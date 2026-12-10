@@ -41,17 +41,20 @@ impl Recomposer {
     /// A runtime for `content`, composed by [`Recomposer::rebuild`].
     pub fn new(content: impl Fn() + 'static) -> Self {
         let composition = Composition::new();
-        let (window, design, permission) = {
+        let (window, design, permission, lifecycle, power) = {
             let composer = composition.composer.borrow();
             (
                 composer.ambient.window,
                 composer.ambient.design,
                 composer.ambient.permission,
+                composer.ambient.lifecycle,
+                composer.ambient.power,
             )
         };
         // The values themselves stay in the modules the Host publishes them to. A state
         // per value is what lets a composable read one and be run again when it moves,
         // and the subscription is what moves it.
+        let owner = std::thread::current().id();
         let subscriptions: Vec<Box<dyn Any>> = vec![
             Box::new(crate::window::subscribe(Arc::new(move || {
                 window.set(crate::window::window_size())
@@ -61,6 +64,23 @@ impl Recomposer {
             }))),
             Box::new(crate::notification::subscribe_permission(Arc::new(
                 move || permission.set(crate::notification::notification_permission()),
+            ))),
+            // These two are process-wide, because a worker thread reads them too. A
+            // composition's states belong to the thread that composes it, so only a
+            // report on that thread moves them.
+            Box::new(crate::app_state::subscribe_app_lifecycle(Arc::new(
+                move || {
+                    if std::thread::current().id() == owner {
+                        lifecycle.set(crate::app_state::app_lifecycle());
+                    }
+                },
+            ))),
+            Box::new(crate::app_state::subscribe_power_mode(Arc::new(
+                move || {
+                    if std::thread::current().id() == owner {
+                        power.set(crate::app_state::power_mode());
+                    }
+                },
             ))),
         ];
         Self {
@@ -155,7 +175,7 @@ impl Recomposer {
         // handler's node is in.
         let window = with_composer(|composer| composer.writer.window_of(node)).unwrap_or(0);
         let _window = crate::windows::DispatchWindow::enter(window);
-        deliver(&callback, &event.payload)
+        deliver(&callback, node, &event.payload)
     }
 
     /// Runs code the application handed to the Host, a message's action for one, with
@@ -371,7 +391,15 @@ pub(crate) fn nested_scroll_answer((x, y): (f32, f32)) -> i64 {
 }
 
 /// Calls a handler with an event's payload, converted to what the handler takes.
-fn deliver(callback: &EventCallback, payload: &EventPayload<'_>) -> Result<i64, ProtocolError> {
+fn deliver(
+    callback: &EventCallback,
+    node: u32,
+    payload: &EventPayload<'_>,
+) -> Result<i64, ProtocolError> {
+    // Only a web view's reports need the node: a request and its answer are numbered per
+    // node.
+    #[cfg(not(feature = "webview"))]
+    let _ = node;
     match (callback, payload) {
         (
             EventCallback::Unit(handler),
@@ -570,6 +598,16 @@ fn deliver(callback: &EventCallback, payload: &EventPayload<'_>) -> Result<i64, 
             );
             (*handler.borrow_mut())(event.clone());
             return Ok(nested_scroll_answer(event.consumed()));
+        }
+        // A web view's report, turned into what its handler takes. Only a navigation
+        // about to start reads the answer: a consumed one does not happen.
+        #[cfg(feature = "webview")]
+        (EventCallback::Web(handler), payload) => {
+            let Some(event) = crate::web_view::WebEvent::from_payload(node, payload) else {
+                return Err(ProtocolError::InvalidValueKind(0));
+            };
+            let consumed = (*handler.borrow_mut())(event);
+            return Ok(i64::from(consumed));
         }
         (EventCallback::Window(handler), payload) => {
             let Some(event) = crate::windows::WindowEvent::from_payload(payload) else {

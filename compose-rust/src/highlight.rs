@@ -187,9 +187,9 @@ mod tests {
     /// the wire and never stamps a literal ARGB colour into the batch.
     #[test]
     fn fr13_1_3_highlighted_rust_text_carries_no_literal_colour_on_the_wire() {
-        use crate::protocol::{decode_batch, Mutation, PropertyValue};
+        use crate::protocol::{Mutation, PropertyValue, decode_batch};
         use crate::schema::{Modifier as WireModifier, PropertyKind};
-        use crate::spans::{TextSpans, SPAN_COLOR_AT, SPAN_LEN};
+        use crate::spans::{SPAN_COLOR_AT, SPAN_LEN, TextSpans};
 
         let source = "pub fn total(items: &[u32]) -> u32 { // forty-two\n    items.len() + 42\n}";
         let tokens = [
@@ -330,8 +330,9 @@ mod tests {
     fn fr13_1_3_code_roles_leave_widget_property_and_modifier_schemas_unchanged() {
         use crate::protocol::{BatchEncoder, Mutation, PropertyValue};
         use crate::schema::{
-            EnumVariantSchema, FieldSlot, FieldType, Modifier, PropertyKind, COLOR_ROLE_COUNT,
-            COLOR_ROLE_SCHEMA, MODIFIER_SCHEMA, PROPERTY_SCHEMA, SCHEMA_DESCRIPTOR, WIDGET_SCHEMA,
+            COLOR_ROLE_COUNT, COLOR_ROLE_SCHEMA, EnumVariantSchema, FieldSlot, FieldType,
+            MODIFIER_SCHEMA, Modifier, PROPERTY_SCHEMA, PropertyKind, SCHEMA_DESCRIPTOR,
+            WIDGET_SCHEMA,
         };
 
         assert_eq!(COLOR_ROLE_COUNT, 46);
@@ -436,12 +437,12 @@ mod tests {
                           must leave it as it is";
         assert_eq!(
             WIDGET_SCHEMA.len(),
-            51,
+            52,
             "the number of widgets moved: {on_purpose}"
         );
         assert_eq!(
             PROPERTY_SCHEMA.len(),
-            187,
+            208,
             "the number of properties moved: {on_purpose}"
         );
         assert_eq!(
@@ -450,7 +451,7 @@ mod tests {
             "the number of modifiers moved: {on_purpose}"
         );
         assert_eq!(
-            tables_hash, 0xa808_d7cb_b7a0_caf5,
+            tables_hash, 0x0e55_77db_1f7c_c76c,
             "the names, tags or modifier fields of the widget, property and modifier tables \
              moved, and now hash to {tables_hash:#018x}: {on_purpose}"
         );

@@ -266,6 +266,19 @@ pub enum EventPayloadType {
     /// Why a media player failed: a `MediaErrorCode` word and the message as one string
     /// reference, the protocol error's shape. A fixed 28-byte record and its text.
     MediaError,
+    /// A web view's report that carries one text: the request number, a flags word and the
+    /// text's length, then the UTF-8 text inside the record, padded to four bytes. Every
+    /// web view event but `WebResourceRequested` has this shape.
+    WebText,
+    /// A request a web page made of one of the application's schemes: the request number,
+    /// then the lengths of the method, the URL, the headers (`name\0value\0` pairs) and the
+    /// body, an asset flags half word and a reserved one, then the four inside the record
+    /// in that order, padded to four bytes. When the four are too long for one record, bit
+    /// 0 of the asset flags is set, the record ends after its 40 byte head, and the four
+    /// follow it in the same event buffer.
+    WebResourceRequest,
+    /// One `u32`: the platform's power mode, a `PowerMode` tag. A fixed 20-byte record.
+    PowerMode,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -278,14 +291,14 @@ pub struct EventSchema {
 /// Canonical schema text. Variant order is wire-significant and must only be appended to.
 pub const SCHEMA_DESCRIPTOR: &str = concat!(
     "compose-rust/v1;",
-    "widgets=Column,Row,Box,Text,TextField,Button,Spacer,LazyColumn,ScrollColumn,Image,Icon,Checkbox,RadioButton,Switch,Slider,ProgressIndicator,Divider,Card,Surface,Dialog,Menu,Tabs,TopAppBar,LazyRow,Tooltip,Canvas,DatePicker,TimePicker,Dropdown,Navigation,NavigationItem,Sheet,Scaffold,ScaffoldSlot,LazyGrid,FileDropTarget,ScrollRow,Chip,FloatingAction,Badge,SelectionContainer,SplitPane,CodeEditor,AbsoluteBox,Window,FlowRow,Popover,NativeView,VideoPlayer,AudioPlayer;",
-    "properties=text,placeholder,enabled,multiline,on_click,on_value_change,on_submit,on_focus_lost,on_key_down,item_count,item_key,on_range_requested,type_role,font_size,font_weight,line_height,letter_spacing,color,text_align,max_lines,overflow,arrangement,spacing,space_role,alignment,variant,asset,checked,steps,determinate,circular,vertical,open,on_dismiss,selected_index,commands,value,min,max,icon,slot,columns,min_column_width,spans,on_files_entered,on_files_dropped,section,count,collapsible,button_kind,decorations,syntax_spans,tab_width,on_edit_rejected,on_hover,on_save,on_decoration_click,folds,gutter_decorations,on_selection_change,font,word_break,overflow_wrap,tab_size,absolute_size,soft_wrap,span_fonts,on_visible_range_change,on_editor_focus_change,on_fold_change,on_composition_change,on_pointer,pointer_kinds,cursor,user_select,island_zoom,window_title,window_size,window_min_size,window_resizable,window_chrome,window_title_bar,window_icon,window_position,window_restore_key,window_zoom_level,drag_from_pointer,on_window_close_requested,on_window_focus_changed,on_window_moved,on_window_drag,on_window_unavailable,on_window_closed,on_window_drag_over,tear_off_key,on_focus_gained,on_key_up,accessible_name,track_color,thumb_color,active_track_color,container_color,check_color,control_size,report_size,scrim,bare,horizontal_spacing,vertical_spacing,horizontal_alignment,vertical_alignment,max_items_in_each_row,placement,align,offset_dp,line_numbers,gutter_min_width_dp,gutter_padding_dp,text_inset_dp,code_editor_colors,on_code_metrics,on_code_scrolled,compact_navigation,on_scroll_changed,collapse_below,snap,max_height_fraction,font_feature_settings,on_motion_finished,on_edit_group_result,on_caret_rect,on_key_preview,on_code_pointer,radio_group,minimap,view_zones,word_wrap,content_scale,thumb_size,placeholder_color,caret_color,icon_asset,presentation,max_width,separator,span_font_features,content_padding_dp,fixed_gutter_columns,thumb_elevation,track_border,sheet_handle,read_only,native_visible,on_native_view_focus,indeterminate,outline_color,rich_text,on_text_format,on_rich_text_changed,fold_column_width_dp,insert_spaces,on_back_requested,sheet_detents,sheet_drag_to_dismiss,active_descendant,shortcut_label,menu_entry,on_files_left,span_metrics,on_nested_scroll,nested_scroll_kinds,image_playback,media_url,media_asset,media_playing,media_muted,media_volume,media_looping,media_rate,media_controls,media_position_interval_ms,video_poster,media_description,on_media_state_changed,media_background,on_media_error;",
+    "widgets=Column,Row,Box,Text,TextField,Button,Spacer,LazyColumn,ScrollColumn,Image,Icon,Checkbox,RadioButton,Switch,Slider,ProgressIndicator,Divider,Card,Surface,Dialog,Menu,Tabs,TopAppBar,LazyRow,Tooltip,Canvas,DatePicker,TimePicker,Dropdown,Navigation,NavigationItem,Sheet,Scaffold,ScaffoldSlot,LazyGrid,FileDropTarget,ScrollRow,Chip,FloatingAction,Badge,SelectionContainer,SplitPane,CodeEditor,AbsoluteBox,Window,FlowRow,Popover,NativeView,WebView,VideoPlayer,AudioPlayer;",
+    "properties=text,placeholder,enabled,multiline,on_click,on_value_change,on_submit,on_focus_lost,on_key_down,item_count,item_key,on_range_requested,type_role,font_size,font_weight,line_height,letter_spacing,color,text_align,max_lines,overflow,arrangement,spacing,space_role,alignment,variant,asset,checked,steps,determinate,circular,vertical,open,on_dismiss,selected_index,commands,value,min,max,icon,slot,columns,min_column_width,spans,on_files_entered,on_files_dropped,section,count,collapsible,button_kind,decorations,syntax_spans,tab_width,on_edit_rejected,on_hover,on_save,on_decoration_click,folds,gutter_decorations,on_selection_change,font,word_break,overflow_wrap,tab_size,absolute_size,soft_wrap,span_fonts,on_visible_range_change,on_editor_focus_change,on_fold_change,on_composition_change,on_pointer,pointer_kinds,cursor,user_select,island_zoom,window_title,window_size,window_min_size,window_resizable,window_chrome,window_title_bar,window_icon,window_position,window_restore_key,window_zoom_level,drag_from_pointer,on_window_close_requested,on_window_focus_changed,on_window_moved,on_window_drag,on_window_unavailable,on_window_closed,on_window_drag_over,tear_off_key,on_focus_gained,on_key_up,accessible_name,track_color,thumb_color,active_track_color,container_color,check_color,control_size,report_size,scrim,bare,horizontal_spacing,vertical_spacing,horizontal_alignment,vertical_alignment,max_items_in_each_row,placement,align,offset_dp,line_numbers,gutter_min_width_dp,gutter_padding_dp,text_inset_dp,code_editor_colors,on_code_metrics,on_code_scrolled,compact_navigation,on_scroll_changed,collapse_below,snap,max_height_fraction,font_feature_settings,on_motion_finished,on_edit_group_result,on_caret_rect,on_key_preview,on_code_pointer,radio_group,minimap,view_zones,word_wrap,content_scale,thumb_size,placeholder_color,caret_color,icon_asset,presentation,max_width,separator,span_font_features,content_padding_dp,fixed_gutter_columns,thumb_elevation,track_border,sheet_handle,read_only,native_visible,on_native_view_focus,indeterminate,outline_color,rich_text,on_text_format,on_rich_text_changed,fold_column_width_dp,insert_spaces,on_back_requested,sheet_detents,sheet_drag_to_dismiss,active_descendant,shortcut_label,menu_entry,on_files_left,span_metrics,on_nested_scroll,nested_scroll_kinds,image_playback,media_url,media_asset,media_playing,media_muted,media_volume,media_looping,media_rate,media_controls,media_position_interval_ms,video_poster,media_description,on_media_state_changed,media_background,on_media_error,web_url,web_html,web_base_url,web_dev_tools,web_profile,web_document_start_scripts,web_user_agent_suffix,web_schemes,web_allowed_origins,web_file_root,on_web_navigation_starting,on_web_new_window_requested,on_web_load_finished,on_web_title_changed,on_web_message,on_web_resource_requested,on_web_resource_cancelled,on_web_script_result,on_web_focus_leaving,on_web_process_gone,on_web_view_unavailable;",
     "modifiers=Empty,Padding,FillMaxWidth,FillMaxHeight,Width,Height,Size,Background,Clickable,PaddingRole,PaddingEach,Weight,Shape,ShapeRole,Border,Elevation,ObserveSize,Motion,Material,Offset,RequiredSize,BorderEach,CornerEach,Shadow,Clip,Alpha,Transform,Transform3D,MatchParentSize,WindowDrag,PressFeedback,Semantics,CornerCurve,BackgroundBrush,SizeIn,AspectRatio,MinTouchTarget,Overlay,Sticky,UnboundedWidth,BorderDash,HoverStyle,FocusRing,PressStyle,WeightUnfilled,Backdrop,Mask;",
     "keys=Enter,Other;",
-    "events=Clicked,TextChanged,TextSubmitted,FocusLost,ProtocolError,KeyDown,RangeRequested,ValueChanged,WindowSizeChanged,DesignSystemResolved,FilesEntered,FilesDropped,NotificationActivated,NotificationPermissionChanged,CodeChanged,CodeEditRejected,CodeHovered,CodeSaveRequested,DecorationActivated,AnimationEvent,ReducedMotionChanged,Pointer,ZoomChanged,SelectionChanged,VisibleRangeChanged,EditorFocusChanged,FoldChanged,CompositionChanged,WindowCloseRequested,WindowFocusChanged,WindowMoved,WindowDrag,WindowDragOver,WindowUnavailable,WindowClosed,WindowRequested,ApplicationReopen,FocusGained,KeyUp,FileDialogResult,CodeEditGroupResult,ClipboardText,CodeMetrics,CodeScrolled,IoAnswer,FileHandles,StorageLocation,ScrollChanged,NativeViewParent,NativeViewFocus,MotionFinished,CaretRect,PositionRect,CodePointer,ColorSchemeChanged,SelectionsChanged,DensityChanged,TextFormatAtSelection,RichTextChanged,AssetWanted,BackRequested,FilesLeft,NestedScroll,MediaStateChanged,MediaPosition,MediaError;",
+    "events=Clicked,TextChanged,TextSubmitted,FocusLost,ProtocolError,KeyDown,RangeRequested,ValueChanged,WindowSizeChanged,DesignSystemResolved,FilesEntered,FilesDropped,NotificationActivated,NotificationPermissionChanged,CodeChanged,CodeEditRejected,CodeHovered,CodeSaveRequested,DecorationActivated,AnimationEvent,ReducedMotionChanged,Pointer,ZoomChanged,SelectionChanged,VisibleRangeChanged,EditorFocusChanged,FoldChanged,CompositionChanged,WindowCloseRequested,WindowFocusChanged,WindowMoved,WindowDrag,WindowDragOver,WindowUnavailable,WindowClosed,WindowRequested,ApplicationReopen,FocusGained,KeyUp,FileDialogResult,CodeEditGroupResult,ClipboardText,CodeMetrics,CodeScrolled,IoAnswer,FileHandles,StorageLocation,ScrollChanged,NativeViewParent,NativeViewFocus,MotionFinished,CaretRect,PositionRect,CodePointer,ColorSchemeChanged,SelectionsChanged,DensityChanged,TextFormatAtSelection,RichTextChanged,AssetWanted,BackRequested,FilesLeft,NestedScroll,MediaStateChanged,MediaPosition,MediaError,WebViewUnavailable,WebNavigationStarting,WebNewWindowRequested,WebLoadFinished,WebTitleChanged,WebMessage,WebResourceRequested,WebResourceCancelled,WebScriptResult,WebFocusLeaving,WebProcessGone,PowerModeChanged;",
     "windowsizeclasses=Compact,Medium,Expanded;",
     "windowheightclasses=Compact,Medium,Expanded;",
-    "commands=Create,SetProp,SetModifier,Insert,Move,Remove,SetText,AppendText,SetTheme,SetWindow,RegisterAsset,ReleaseAsset,ShowMessage,PostNotification,WithdrawNotification,RequestNotificationPermission,EditCode,StartAnimation,ControlAnimation,SetSelection,RevealRange,SetFolded,SetWindowTheme,FocusWindow,RequestFocus,ShowFileDialog,SetOverlayTokens,EditCodeGroup,SetClipboardText,ReadClipboard,SetScrollOffset,StorageCall,FileCall,ReleaseFileHandle,ScrollTo,ScrollIntoView,AttachNativeView,FocusNativeView,QueryPositionRect,InsertSnippet,SetSelections,FormatText,SetRichText,MediaAction;",
+    "commands=Create,SetProp,SetModifier,Insert,Move,Remove,SetText,AppendText,SetTheme,SetWindow,RegisterAsset,ReleaseAsset,ShowMessage,PostNotification,WithdrawNotification,RequestNotificationPermission,EditCode,StartAnimation,ControlAnimation,SetSelection,RevealRange,SetFolded,SetWindowTheme,FocusWindow,RequestFocus,ShowFileDialog,SetOverlayTokens,EditCodeGroup,SetClipboardText,ReadClipboard,SetScrollOffset,StorageCall,FileCall,ReleaseFileHandle,ScrollTo,ScrollIntoView,AttachNativeView,FocusNativeView,QueryPositionRect,InsertSnippet,SetSelections,FormatText,SetRichText,MediaAction,WebViewAction,WebPostMessage,WebEvaluateJavascript,WebAnswerResource,WebFailResource;",
     // The fields of the overlay tokens record in wire order. A field is only appended, and
     // appending one changes the record's length, so it is part of what the hash covers.
     "overlaytokens=sheet_corner_radius,dialog_corner_radius,popup_corner_radius,sheet_elevation,popup_elevation,dialog_elevation,sheet_padding,dialog_padding,popup_padding,scrim,toast_elevation,toast_corner_radius,toast_container_light,toast_container_dark,toast_content_light,toast_content_dark,toast_border_width,toast_padding_horizontal,toast_padding_vertical,toast_font_size,toast_line_height;",
@@ -479,7 +492,9 @@ const fn schema_hash() -> u64 {
                 EventPayloadType::AssetWanted => 46,
                 // 47 is held by a payload type on another branch.
                 EventPayloadType::NestedScroll => 48,
-                // 49 to 51 are held by payload types on other branches.
+                EventPayloadType::WebText => 49,
+                EventPayloadType::WebResourceRequest => 50,
+                EventPayloadType::PowerMode => 51,
                 EventPayloadType::MediaState => 52,
                 EventPayloadType::MediaError => 53,
             }],
@@ -702,6 +717,11 @@ crate::extensions::define_widget_schema_with_extensions!(define_wire_enum; WIDGE
     // children and has no size of its own: its modifiers and its parent's constraints size
     // it, and what the modifiers draw shows only where the view does not cover the node.
     NativeView = 48,
+    // A web page in the node's rectangle, in a web view the Renderer makes with the
+    // platform's own engine and puts in the place a `NativeView` would take. Unlike a
+    // `NativeView` it takes children: they are the fallback content, drawn until the view
+    // is ready, when no web view can be made, and after its content process has gone.
+    WebView = 49,
     // A video, decoded by the platform's player and drawn into this node like a picture, so
     // that clipping, corners, alpha and anything laid over it apply as they do to any node.
     // The design system draws the controls over it. Playback state is the Renderer's: the
@@ -1497,6 +1517,14 @@ define_wire_enum!(SYSTEM_COLOR_SCHEME_SCHEMA, SystemColorScheme {
     Dark = 1,
 });
 
+// Whether the platform is saving power: iOS and macOS Low Power Mode, Android's battery
+// saver, Windows' energy saver. `Unknown` where the platform has no such setting to read.
+define_wire_enum!(POWER_MODE_SCHEMA, PowerMode {
+    Normal = 1,
+    Low = 2,
+    Unknown = 3,
+});
+
 // Where a request to go back came from. The application usually treats them alike; the
 // source is there for the one that wants Escape to mean something else.
 define_wire_enum!(BACK_SOURCE_SCHEMA, BackSource {
@@ -2025,6 +2053,10 @@ pub const ROLE_ENUM_SCHEMA: &[RoleEnumSchema] = &[
     RoleEnumSchema {
         name: "MediaErrorCode",
         variants: MEDIA_ERROR_CODE_SCHEMA,
+    },
+    RoleEnumSchema {
+        name: "PowerMode",
+        variants: POWER_MODE_SCHEMA,
     },
 ];
 
@@ -4874,6 +4906,49 @@ crate::extensions::define_property_schema_with_extensions!(define_wire_enum; PRO
     MediaBackground = 270,
     // The handler that hears the player fail.
     OnMediaError = 271,
+    // A `WebView`'s properties. 230 to 233 are held by properties other work has numbered.
+    //
+    // The page to load, a string. A change loads the new one.
+    WebUrl = 234,
+    // A document to show instead of a URL, a string. A change loads it again.
+    WebHtml = 235,
+    // The address `WebHtml` is read against, a string. Read together with `WebHtml`.
+    WebBaseUrl = 236,
+    // Whether the page's developer tools may open, a boolean. The Host sends false from a
+    // build without debug assertions, whatever the application asked. Read when the view
+    // is made; a change makes the view again.
+    WebDevTools = 237,
+    // The name of the profile that keeps cookies and storage, a string. Empty is a profile
+    // that lasts as long as the view. Read when the view is made.
+    WebProfile = 238,
+    // Scripts that run at the start of every document, a string list as bytes: a `u32`
+    // count, then for each a `u32` length and its UTF-8, little-endian, each entry padded
+    // to four bytes. Read when the view is made.
+    WebDocumentStartScripts = 239,
+    // Text added to the end of the user agent, a string. Read when the view is made.
+    WebUserAgentSuffix = 240,
+    // The URL schemes the application answers itself, a string list as bytes, in the same
+    // layout. Read when the view is made.
+    WebSchemes = 241,
+    // Origins that count as the application's own, a string list as bytes, in the same
+    // layout. The origin of `WebUrl` and the application's schemes always count. Read when
+    // the view is made.
+    WebAllowedOrigins = 242,
+    // The one folder `file://` may open below, an absolute path as a string. Empty blocks
+    // `file://`. Read when the view is made.
+    WebFileRoot = 243,
+    // The handlers of a `WebView`'s eleven events, in event tag order.
+    OnWebNavigationStarting = 244,
+    OnWebNewWindowRequested = 245,
+    OnWebLoadFinished = 246,
+    OnWebTitleChanged = 247,
+    OnWebMessage = 248,
+    OnWebResourceRequested = 249,
+    OnWebResourceCancelled = 250,
+    OnWebScriptResult = 251,
+    OnWebFocusLeaving = 252,
+    OnWebProcessGone = 253,
+    OnWebViewUnavailable = 254,
 });
 
 /// What happened, for each event the Renderer can send.
@@ -5034,6 +5109,10 @@ pub enum EventPayload<'a> {
     /// Whether the system appearance is light or dark, sent once before the first frame and
     /// then only when it changes. It is sent whatever the theme's `color_scheme` is.
     ColorSchemeChanged(SystemColorScheme),
+    /// Whether the platform is saving power, sent once before the first frame and then only
+    /// when it changes. The Renderer slows nothing down on its own account; what to defer
+    /// is the application's choice.
+    PowerModeChanged(PowerMode),
     /// A pointer did something inside a node that subscribed to it. Coordinates are in dp
     /// from the node's top left corner, `buttons` is what is held now and `button` is the
     /// one that caused a `Down` or an `Up`. `timestamp_nanos` is on the frame time's clock.
@@ -5384,6 +5463,158 @@ pub enum EventPayload<'a> {
         code: MediaErrorCode,
         message: &'a str,
     },
+    /// One of a `WebView`'s reports that carries a text, to the handler for `event` on the
+    /// node. `request_id` is the number of the script or resource request it answers, 0
+    /// for the others; `flags` holds the bits the event defines (see [`web_flags`]); `text`
+    /// is the URL, title, message, result or reason the event names.
+    WebText {
+        event: WebTextEvent,
+        request_id: u32,
+        flags: u32,
+        text: &'a str,
+    },
+    /// A request a page made of one of the application's schemes, to the node's
+    /// `OnWebResourceRequested` handler. `headers` is `name\0value\0` pairs. The answer
+    /// goes back as a `WebAnswerResource` or a `WebFailResource` with the same number.
+    WebResourceRequest {
+        request_id: u32,
+        method: &'a str,
+        url: &'a str,
+        headers: &'a str,
+        body: &'a [u8],
+    },
+}
+
+/// Which `WebView` report a [`EventPayload::WebText`] is, named by its event tag.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[repr(u16)]
+pub enum WebTextEvent {
+    /// No web view could be made for the node, or making it failed. The text is why.
+    Unavailable = 74,
+    /// The main frame is about to go to the URL in the text. A handler that consumes it
+    /// stops the navigation.
+    NavigationStarting = 75,
+    /// The page asked for a new window at the URL in the text. No window opens.
+    NewWindowRequested = 76,
+    /// A load ended at the URL in the text, successfully or not.
+    LoadFinished = 77,
+    /// The page's title changed to the text.
+    TitleChanged = 78,
+    /// The page sent the JSON text through its bridge.
+    Message = 79,
+    /// The page let go of the resource request `request_id`; an answer to it is dropped.
+    ResourceCancelled = 81,
+    /// A script the Host asked to run finished: its JSON result, or an error message when
+    /// bit 0 of the flags is set.
+    ScriptResult = 82,
+    /// Tab or Shift+Tab left the end of the page. The flags word is a
+    /// [`WebFocusDirection`].
+    FocusLeaving = 83,
+    /// The web content process ended. The text is why.
+    ProcessGone = 84,
+}
+
+impl WebTextEvent {
+    /// The flag bits the event may carry. A bit outside them is a newer or broken
+    /// Renderer.
+    pub const fn known_flags(self) -> u32 {
+        match self {
+            Self::NavigationStarting | Self::NewWindowRequested => web_flags::USER_INITIATED,
+            Self::LoadFinished => web_flags::SUCCESS,
+            Self::ScriptResult => web_flags::ERROR,
+            Self::FocusLeaving => 1,
+            _ => 0,
+        }
+    }
+}
+
+impl TryFrom<u16> for WebTextEvent {
+    type Error = ();
+
+    fn try_from(tag: u16) -> Result<Self, ()> {
+        Ok(match tag {
+            74 => Self::Unavailable,
+            75 => Self::NavigationStarting,
+            76 => Self::NewWindowRequested,
+            77 => Self::LoadFinished,
+            78 => Self::TitleChanged,
+            79 => Self::Message,
+            81 => Self::ResourceCancelled,
+            82 => Self::ScriptResult,
+            83 => Self::FocusLeaving,
+            84 => Self::ProcessGone,
+            _ => return Err(()),
+        })
+    }
+}
+
+/// The bits of a `WebText` event's flags word.
+pub mod web_flags {
+    /// `WebNavigationStarting` and `WebNewWindowRequested`: the user started it.
+    pub const USER_INITIATED: u32 = 1;
+    /// `WebLoadFinished`: the load succeeded.
+    pub const SUCCESS: u32 = 1;
+    /// `WebScriptResult`: the text is an error, not a result.
+    pub const ERROR: u32 = 1;
+    /// `WebAnswerResource`'s own flags half word: the body is an asset id.
+    pub const ANSWER_ASSET: u16 = 1;
+    /// `WebAnswerResource`'s own flags half word: the MIME type and the headers are an
+    /// asset id, the asset holding the MIME type, a zero byte and the header pairs.
+    pub const ANSWER_HEAD_ASSET: u16 = 2;
+    /// The flags half of `WebPostMessage` and `WebEvaluateJavascript`, and a `WebText`
+    /// event's asset flags half: an asset id stands where the text would be. In a
+    /// `WebText` or `WebResourceRequest` event it says the content follows the record in
+    /// the same event buffer.
+    pub const CONTENT_ASSET: u16 = 1;
+}
+
+/// What a `WebViewAction` asks of a page.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[repr(u32)]
+pub enum WebViewOp {
+    Reload = 0,
+    Stop = 1,
+    GoBack = 2,
+    GoForward = 3,
+    /// Sets the page's zoom to the record's value, 1.0 being the page's own size.
+    SetZoom = 4,
+}
+
+impl TryFrom<u32> for WebViewOp {
+    type Error = ();
+
+    fn try_from(value: u32) -> Result<Self, ()> {
+        Ok(match value {
+            0 => Self::Reload,
+            1 => Self::Stop,
+            2 => Self::GoBack,
+            3 => Self::GoForward,
+            4 => Self::SetZoom,
+            _ => return Err(()),
+        })
+    }
+}
+
+/// Which way keyboard focus left a page.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[repr(u32)]
+pub enum WebFocusDirection {
+    /// Tab past the last element.
+    Forward = 0,
+    /// Shift+Tab past the first element.
+    Backward = 1,
+}
+
+impl TryFrom<u32> for WebFocusDirection {
+    type Error = ();
+
+    fn try_from(value: u32) -> Result<Self, ()> {
+        match value {
+            0 => Ok(Self::Forward),
+            1 => Ok(Self::Backward),
+            _ => Err(()),
+        }
+    }
 }
 
 /// A platform view, or the window it is made in, as the platform names it: an `NSView*`
@@ -5416,6 +5647,8 @@ pub enum NativeParentKind {
     Android = 4,
     /// The `UIView*` of an iOS window's content.
     UIKit = 5,
+    /// The page's overlay element on the web, number 1 of the element registry.
+    Dom = 6,
 }
 
 impl TryFrom<u16> for NativeParentKind {
@@ -5428,6 +5661,7 @@ impl TryFrom<u16> for NativeParentKind {
             3 => Ok(Self::X11),
             4 => Ok(Self::Android),
             5 => Ok(Self::UIKit),
+            6 => Ok(Self::Dom),
             _ => Err(()),
         }
     }
@@ -5927,6 +6161,70 @@ pub const EVENT_SCHEMA: &[EventSchema] = &[
         name: "MediaError",
         tag: 88,
         payload: EventPayloadType::MediaError,
+    },
+    // A `WebView`'s reports, to the handler of each on the node. 72 and 73 are held by
+    // events other work has numbered.
+    EventSchema {
+        name: "WebViewUnavailable",
+        tag: 74,
+        payload: EventPayloadType::WebText,
+    },
+    EventSchema {
+        name: "WebNavigationStarting",
+        tag: 75,
+        payload: EventPayloadType::WebText,
+    },
+    EventSchema {
+        name: "WebNewWindowRequested",
+        tag: 76,
+        payload: EventPayloadType::WebText,
+    },
+    EventSchema {
+        name: "WebLoadFinished",
+        tag: 77,
+        payload: EventPayloadType::WebText,
+    },
+    EventSchema {
+        name: "WebTitleChanged",
+        tag: 78,
+        payload: EventPayloadType::WebText,
+    },
+    EventSchema {
+        name: "WebMessage",
+        tag: 79,
+        payload: EventPayloadType::WebText,
+    },
+    EventSchema {
+        name: "WebResourceRequested",
+        tag: 80,
+        payload: EventPayloadType::WebResourceRequest,
+    },
+    EventSchema {
+        name: "WebResourceCancelled",
+        tag: 81,
+        payload: EventPayloadType::WebText,
+    },
+    EventSchema {
+        name: "WebScriptResult",
+        tag: 82,
+        payload: EventPayloadType::WebText,
+    },
+    EventSchema {
+        name: "WebFocusLeaving",
+        tag: 83,
+        payload: EventPayloadType::WebText,
+    },
+    EventSchema {
+        name: "WebProcessGone",
+        tag: 84,
+        payload: EventPayloadType::WebText,
+    },
+    // About the platform rather than a node, like the reduced motion setting. Tags 74 to 84
+    // are web view events.
+    EventSchema {
+        name: "PowerModeChanged",
+        tag: 85,
+        payload: EventPayloadType::PowerMode,
     },
 ];
 

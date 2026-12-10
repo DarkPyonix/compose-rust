@@ -163,7 +163,8 @@ fn fr80_nested_scroll_records_round_trip_through_the_protocol_vectors() {
 
     // The vector's record, byte for byte, with the back request still where it was before
     // and the three media events (40 bytes each) after it.
-    assert_eq!(EVENTS.len(), NESTED_AT + NESTED_LEN + 3 * 40);
+    // The three media events, the web view block and the power mode report follow it.
+    assert_eq!(EVENTS.len(), NESTED_AT + NESTED_LEN + 3 * 40 + 568 + 20);
     assert_eq!(
         u16::from_le_bytes([EVENTS[2062], EVENTS[2063]]),
         70,
@@ -190,9 +191,9 @@ fn fr80_nested_scroll_records_round_trip_through_the_protocol_vectors() {
     };
     let handler_at = mutations.iter().position(|m| *m == handler);
     let mask_at = mutations.iter().position(|m| *m == mask);
-    // The media players' 19 records come after them: two creations, fourteen properties
-    // and three commands.
-    let media_records = 19;
+    // The media players' 19 records come after them (two creations, fourteen properties
+    // and three commands), and the web view's 31 after those.
+    let media_records = 19 + 31;
     assert_eq!(
         (handler_at, mask_at),
         (

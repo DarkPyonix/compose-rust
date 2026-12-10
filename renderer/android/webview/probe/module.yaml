@@ -1,0 +1,35 @@
+# The device test of the Android renderer's webview: an app that drives `WebView` nodes through
+# the renderer's own Android hosts and the toolkit's android.webkit.WebView on an emulator, and
+# writes "webview probe: ..." lines to logcat (tag DxcWebViewProbe), ending in "ok" or
+# "N failed". It also holds LifecycleProbeActivity, which checks that the Host hears the app
+# lifecycle and Battery Saver in order. run-probe.sh installs it, runs each mode and reads the
+# verdicts.
+#
+# A project of its own (this folder has its own project.yaml; run renderer/kotlin from here), not a module of renderer/project.yaml: it needs
+# the toolkit's android-webview, which only a renderer with web content links. Its sources are
+# the Android renderer's (src/shared and src/bridge are links to them) and the files of
+# renderer/android/webview, so it tests exactly what an application with the `webview` feature
+# compiles.
+product: android/app
+
+repositories:
+  - https://maven-central.storage-download.googleapis.com/maven2/
+  - id: mavenLocal
+    url: mavenLocal
+
+dependencies:
+  - $compose.runtime
+  - $compose.foundation
+  - $compose.material3
+  - $compose.ui
+  - androidx.activity:activity-compose:1.13.0
+  # The same coordinates as the `#webview:` line of renderer/android/module.yaml; they move
+  # together with the fork pin.
+  - org.thisisthepy.compose.window:android-webview:1.13.0-rc01-ext.2
+
+settings:
+  compose: enabled
+  android:
+    namespace: dev.darkpyonix.composerust.webviewprobe
+    applicationId: dev.darkpyonix.composerust.webviewprobe
+    minSdk: 26

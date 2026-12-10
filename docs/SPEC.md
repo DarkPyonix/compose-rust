@@ -3366,6 +3366,208 @@ TextField!(value, on_change, label = || Text("이름"), single_line = true);    
 
 이 변경은 공개 API를 바꾸므로 compose-rust 1.0.0(2026-11-28, 소유자 2026-11-21) 전에, 한 릴리스 안에서 함께 끝냅니다(이슈 #278). 샘플 12개, 크레이트의 테스트, 가이드(`docs/guide/`의 영어와 한국어)와 README 예시가 같은 릴리스에서 새 모양으로 옮겨 갑니다. 속성 이름이 `#[composable]`에서 `#[Composable]`로 바뀌는 것도 같은 이행에 들어갑니다. 1.0.0 전이므로 옛 호출 모양(빌더 체인)과 옛 속성 이름의 별칭을 두지 않습니다. dioxus-compose 어댑터는 `#[Composable]`과 이 호출 모양을 쓰지 않으므로 영향이 없을 것으로 봅니다. 이것은 확인이 필요한 항목이고, 상태 핸들 구현(`Copy` 핸들)의 PR에서 확인합니다.
 
+### FR-92 `WebView`: 창 안의 웹 콘텐츠 위젯 (`Agreed`, 포크 #332, PR #1127, [owner, 2026-12-04], [leader, 2026-12-04])
+
+> **출처.** 소유자 2026-11-27(INTENT C1): "UI 구현을 웹뷰로 하면 안된다는거지 웹뷰가 없어도 된다는 말이 아니잖아", 그리고 웹뷰 호스트는 "extended에 있어야지. 그리고 그걸 compose-rust랑 dioxus-compose에 넣어야지". 포크의 설계는 `extended/window/docs/webview-host.md`(포크 이슈 #332)이고, API는 포크 PR #333(`org.thisisthepy.compose.window`의 `WebViewHost`, macOS 백엔드), #335(Windows 백엔드), #341(Linux 백엔드와 데스크톱 백엔드가 함께 쓰는 `NativeWebViewHost`), #344, #345(iOS와 GraalVM 경로), #347(Android 백엔드)에 있다. 여섯 PR은 #333부터 차례로 쌓인 한 줄이고 서로를 대신하지 않는다. 허용할 출처 목록은 포크 이슈 #357, `file://` 폴더는 포크 이슈 #359가 맡는다. Kotlin/Native에서는 `AppleWebViewHost`(macOS, iOS), `WindowsWebViewHost`, `LinuxWebViewHost`가 모두 `NativeWebViewHost`이고, GraalVM에서는 `GraalWebViewHost` 하나가 모든 OS를 맡는다. 각 OS 이미지의 링크 줄은 포크의 `extended/window/graalvm/graalvm-webview/README.md`에 있다. 이 항목은 compose-rust 쪽 위젯의 규칙만 정하고, dioxus-compose의 `<webview>` 요소(dioxus-compose FR-92, 초안 PR #318)는 이 와이어를 쓴다. 코드는 아직 없다.
+>
+> **합의(2026-12-04).** 소유자: `WebView`는 모든 대상에 있다. 웹, iOS, Android도 1.0의 수용 범위다. 휴대폰에도 PWA가 설치되기 때문이다. 웹은 대체 내용만 그리지 않고 진짜 `<iframe>`을 FR-81의 Web 자리에 놓는다(INTENT C1). 리더가 2026-11-29에 정한 것: Cargo 기능 `webview`(기본 꺼짐), Linux는 X11과 XEmbed. 리더가 2026-12-04에 정한 것: 초안의 열린 질문들의 답이고, 아래 각 줄에 들어 있다.
+
+창 안의 한 사각형에 OS 웹뷰를 놓는 위젯이다. VS Code Web 세션(Ember의 `ember/ide-webview`, Ember INTENT D58), 플러그인의 웹 페이지, 문서 미리보기, 로그인 페이지처럼 **앱이 만들지 않은 웹 콘텐츠**를 보이는 자리다. 앱의 UI를 HTML로 짜는 자리가 아니다(C1). 탭, 방문 기록 화면, 다운로드 같은 브라우저 기능도 없다. 필요한 앱이 Compose로 만든다.
+
+- **FR-81 위에 선다.** 배치, 조상의 클립, 위에 뜬 오버레이(메뉴, 팝오버, 다이얼로그, 시트)의 구멍, 겹침 순서, 숨김, 포커스 사건은 FR-81의 `NativeView` 자리가 이미 한다. FR-81에서는 Host가 만든 뷰를 받았지만, `WebView`에서는 **Renderer가 뷰를 만들고** 그 핸들을 같은 자리에 붙인다. 핸들은 경계를 건너지 않는다. 그래서 FR-81의 배치, 입력, 포커스 규칙(같은 프레임에 따라 움직임, 구멍 안의 입력은 장면의 것, 키와 IME는 포커스를 가진 쪽의 것)이 그대로 적용된다.
+- **플랫폼별 웹뷰.** 아래 표와 같다. 뷰를 만드는 코드는 포크의 창 모듈에 백엔드마다 하나씩 있다: `extended/window/apple-webview`(`AppleWebViewHost`, macOS와 iOS, 포크 PR #333, #344), `extended/window/windows-webview`(`WindowsWebViewHost`, #335), `extended/window/linux-webview`(`LinuxWebViewHost`, #341), `extended/window/graalvm/graalvm-webview`(`GraalWebViewHost`, #345), `extended/window/android-webview`(`AndroidWebViewHost`, `android.webkit.WebView`, #347). 공통 API(`WebViewHost`, `NativeWebViewHost`, `WebViewBridge`, `WebViewOrigins`)는 `extended/window/common`에 있다. 웹 대상의 `<iframe>`은 Renderer의 Kotlin/Wasm이 DOM에 직접 만든다. 이 저장소에는 Renderer의 연결 코드만 둔다(AGENTS.md의 포크 규칙).
+- **Cargo 기능 `webview`, 기본 꺼짐(NFR-2).** 와이어(위젯, 속성, 이벤트, 명령, 열거형)는 기능과 상관없이 모든 빌드에 늘 있다. 스키마 해시가 하나여야 Host와 Renderer가 기능 조합마다 어긋나지 않기 때문이다. 기능 `webview` 뒤에 있는 것은 Rust의 작성 API뿐이다. `WebView` 위젯의 Rust API, Renderer의 연결 코드, 포크의 웹뷰 모듈(`apple-webview`, `windows-webview`, `linux-webview`, `graalvm-webview`, `android-webview`)은 앱이 이 기능을 켤 때만 빌드되고 링크된다. 그래서 렌더러 릴리스 자산은 데스크톱 OS마다 두 벌(웹뷰 있음, 없음)이고, Host의 빌드 스크립트가 기능 `webview`에 따라 하나를 고른다. 웹뷰 모듈을 늘 링크하고 늦게 불러오기만 하는 한 벌로는 기준 2(기호도 참조도 없음)를 지킬 수 없기 때문이다. 기능을 켜지 않은 앱의 실행 파일에는 웹뷰 코드도 웹뷰 라이브러리 참조도 없다. 기능을 켠 앱도 웹뷰 라이브러리와 런타임(WebView2 로더, WebKitGTK, macOS의 WebKit 프레임워크)은 첫 `WebView` 노드가 만들어질 때 불러온다(Linux는 `dlopen`). 기능을 켰을 때 실행 파일이 늘어나는 크기는 측정해 이 항목에 적는다. iOS와 Android는 앱 패키지 하나에 들어가므로 자산을 나누지 않고, 기능이 꺼지면 연결 코드를 컴파일하지 않는다. 웹은 `<iframe>`이 브라우저의 것이라 불러올 라이브러리가 없다.
+- **만들기는 비동기다.** WebView2는 만드는 데 몇십 ms가 걸리고 결과를 콜백으로 준다. 뷰가 준비되기 전과, 웹뷰를 쓸 수 없을 때, 그리고 웹 콘텐츠 프로세스가 죽은 뒤에는 노드의 **대체 내용 슬롯**(자식들)을 Compose로 그린다. 앱이 대체 내용을 주지 않으면 빈 사각형이다. 포크의 `WebViewHost.availability`가 `Unavailable(reason)`이거나 만들기가 실패하면(`onFailed`) `WebViewUnavailable` 이벤트가 노드마다 한 번 온다. 페이로드는 이유 문자열 하나다(FR-53의 `WindowUnavailable`과 같은 모양). 이유는 없는 라이브러리나 런타임의 이름, 또는 실패 내용이다. XWayland 없는 Wayland 세션의 이유는 `"Wayland session without XWayland"`다(FR-81과 같은 처지). 뷰가 준비되면(`onReady`, 언제나 만들기 호출이 돌아온 뒤) 대체 내용 대신 뷰가 보인다.
+- **속성.** 내용은 `url` 하나, 또는 `html`과 선택적 `base_url`이다. `url`이나 `html`이 바뀌면 다시 불러온다. 다음 속성은 **만들 때 읽고, 바뀌면 뷰를 다시 만든다**: 개발자 도구 `dev_tools`, 쿠키와 저장소를 둘 `profile`(이름 하나, 경로는 Renderer가 앱의 데이터 폴더 아래에 정한다; 비면 임시), 문서 시작 스크립트 `document_start_scripts`, 사용자 에이전트 접미사 `user_agent_suffix`, 앱이 답하는 스킴 이름 `schemes`(`app`, `ember` 등), 앱의 출처로 칠 출처 목록 `allowed_origins`(설정한 `url`의 출처와 앱 스킴은 늘 들어간다), `file://`을 허용할 폴더 하나 `file_root`(절대 경로; 비면 `file://`은 막힌다). 다시 만들면 페이지 상태가 사라지므로, Host는 그런 변경이 처음 일어난 노드마다 한 번 디버그 경고를 로그에 남긴다. 투명한 바탕은 없다. macOS에 공개 API가 없어 포크가 넣지 않았다.
+- **개발자 도구.** Host가 정한다. Rust 프로필이 `debug_assertions`를 끈 빌드(릴리스)에서 Host는 `dev_tools`에 늘 거짓을 보내고, Renderer는 받은 값을 그대로 따른다. Renderer는 Rust 프로필을 볼 수 없으므로 판단하지 않는다.
+- **이벤트(페이지에서 Host로).** `WebNavigationStarting`(주 프레임 이동, URL과 사용자가 시작했는지; 핸들러가 소비하면 막는다, FR-12의 동기 반환값), `WebNewWindowRequested`(URL; 어느 백엔드도 새 창을 열지 않으므로 알림이다. 앱이 시스템 브라우저로 열 수 있다), `WebLoadFinished`(URL, 성공 여부), `WebTitleChanged`, `WebMessage`(페이지가 보낸 JSON 문자열), `WebResourceRequested`(앱 스킴 요청: 요청 번호, URL, 메서드, 헤더, 본문), `WebResourceCancelled`(요청 번호), `WebScriptResult`(요청 번호, 결과 JSON 또는 오류), `WebFocusLeaving`(Tab이나 Shift+Tab으로 페이지의 끝을 지남, 방향), `WebProcessGone`(이유), `WebViewUnavailable`(이유). 포커스가 들고 나는 것은 FR-81의 `NativeViewFocus`(이벤트 62, 핸들러 속성 191)다.
+- **명령(Host에서 페이지로).** 손잡이 `WebViewHandle`(`use_web_view_handle()`, FR-5의 `TextFieldHandle`과 같은 모양)이 `post_message(json)`, `evaluate_javascript(script) -> 요청 번호`, `reload`, `stop`, `go_back`, `go_forward`, `set_zoom`, `focus`를 준다. 각각 명령 레코드 하나로 같은 노드에 간다. `focus`는 FR-81의 `FocusNativeView`(명령 38)다.
+- **자원 요청의 답.** 앱 스킴 요청의 답은 `answer_resource(요청 번호, 상태, MIME, 헤더, 바이트)`, 실패는 `fail_resource(요청 번호)`다. 실패는 페이지에 네트워크 오류로 보인다(포크의 `WebResourceReply.fail()`).
+  - **워커 스레드.** 응답자(`WebResourceResponder`)는 `Send`이고 워커 스레드에서 답할 수 있다(PR-3: 파일 읽기 같은 I/O는 워커의 일이다). 경계 호출은 UI 스레드에서만 일어난다(PR-1). 그래서 워커의 답은 Host가 쥐고 있다가 다음 프레임의 배치에 명령 레코드로 쓰고, 답을 쥐는 순간 프레임을 요청한다. 워커가 경계 함수를 부르는 일은 없다.
+  - **본문 크기.** 레코드 안에 바로 담는 내용은 프로토콜 레코드의 한도까지다. 레코드 길이가 `u16`이므로 한 레코드에는 65,532바이트까지 들어간다. 그보다 큰 것은 방향과 상관없이 자산 경로로 간다: 자원 답의 본문, `post_message`의 메시지, 실행할 JavaScript, 페이지에서 오는 메시지 모두 그렇다. 큰 바이트는 `AssetKind` 7 `Bytes`(가공하지 않은 바이트)로 등록되고, 레코드는 내용 대신 자산 id를 싣는다. 명령 45 `WebPostMessage`, 46 `WebEvaluateJavascript`, 47 `WebAnswerResource`의 `flags`는 비트 0이 켜지면 내용 대신 자산 id다. 명령에서는 Host가 자산을 등록하고(`RegisterAsset`) 명령이 적용된 뒤 해제한다. 이벤트에는 자산 id가 없다. 자산은 Host에서 Renderer로만 가고, Host가 Renderer의 바이트를 읽는 경계 함수는 없기 때문이다. 대신 `WebText`의 `asset_flags` 비트 0은 "글자가 레코드 뒤에 온다"는 뜻이다: 레코드에는 글자 자리가 비고 `text_len`이 뒤따르는 바이트 수이며, 그 바이트는 같은 `compose_rust_host_dispatch_event` 버퍼에서 레코드 바로 뒤에 놓인다. 버퍼 길이는 `u32` 인자이므로 레코드 한도에 묶이지 않는다. Host는 그 호출 안에서 둘을 함께 읽어 `EventPayload::WebText`의 글자로 넘기므로, 핸들러가 보는 값은 크기와 상관없이 같은 모양이다. 새 경계 함수는 없다(PR-2). 레코드 길이를 늘리지 않고 큰 바이트를 자산 경로의 방식대로 옮기기 위해서다(PR-4). 레코드 한도를 넘는 내용을 레코드에 바로 담을 수는 없다.
+  - **이벤트 버퍼의 상한.** Renderer의 디스패치 버퍼는 64MiB까지 자란다. 레코드와 뒤따르는 내용을 합쳐 그보다 큰 이벤트는 보내지 않는다: 자원 요청이면 그 요청을 네트워크 오류로 끝내고, 페이지 메시지나 스크립트 결과이면 버리고 크기를 적은 `ProtocolError`를 한 번 보낸다. Host 쪽 핸들러는 잘린 값을 보지 않는다(fr92_an_event_over_the_buffer_ceiling_is_refused_cleanly).
+  - **답이 없을 때.** `fail_resource`, 답 없이 버려진 응답자(Rust의 `Drop`이 같은 실패를 보낸다), 시간 초과는 모두 같은 결과, 네트워크 오류다. 시간 초과는 30초이고 Renderer가 잰다. 요청이 시작된 곳이 Renderer이고, Host는 그 시계를 볼 수 없기 때문이다. 시간 초과로 닫힌 요청에는 `WebResourceCancelled`가 온다.
+  - 페이지가 버린 요청(이동, 닫힘)에는 `WebResourceCancelled`(요청 번호)가 오고, 그 뒤의 답은 오류 없이 버린다. 포크의 `WebResourceReply`가 어느 스레드에서든 한 번, 나중에 답하는 모양이라 이 흐름이 그대로 맞는다.
+- **페이지 쪽 다리.** Renderer가 문서 시작 스크립트 하나로 `window.darkpyonix.postMessage(json)`(페이지에서 Host로, `WebMessage`)와 `window.darkpyonix.addEventListener('message', ...)`(Host에서 페이지로)를 정의한다. 이 다리는 앱의 출처(설정한 `url`의 출처, 앱 스킴, `allowed_origins`; 포크의 `WebViewOrigins`)에만 설치되고, 다른 출처나 프레임의 메시지는 버린다. `WebFocusLeaving`과 `WebTitleChanged`는 출처와 상관없이 어느 페이지에서나 온다. 웹 대상의 차이는 아래 "웹 대상"에 있다.
+- **보안 기본값.** 주 프레임 이동은 모두 `WebNavigationStarting`을 거친다. 핸들러가 없으면 앱의 출처(위와 같음)만 허용한다. 새 창은 열리지 않고 `WebNewWindowRequested`로 알려질 뿐이다. `file://`은 `file_root`가 비어 있으면 막고, 있으면 그 폴더 아래만 허용한다. 개발자 도구는 꺼져 있다.
+- **포커스, 키, IME.** 페이지 안의 글자 입력과 IME 조합은 웹뷰의 것이고, 장면의 IME 세션은 웹뷰가 포커스를 가진 동안 끝나 있다(C5는 Compose가 그리는 글자에 대한 조건이고, 웹 페이지의 글자는 그 페이지의 것이다). 페이지를 누르면 Compose 포커스가 이 노드로 오고 `NativeViewFocus(1)`이 온다. Tab으로 노드에 들어오면 페이지의 첫 요소(Shift+Tab이면 마지막)에 포커스가 가고, 페이지 끝에서 Tab이 나가면 `WebFocusLeaving`(방향) 뒤에 `NativeViewFocus(0)`이 오고 Compose 포커스가 다음(또는 앞) 노드로 간다. 앱의 단축키(Cmd/Ctrl+W, Q, 앱의 키맵)는 페이지보다 먼저 앱에 오며, FR-12의 `KeyDown`으로 와서 소비되지 않으면 페이지로 간다. iOS와 Android의 화면 키보드는 페이지의 입력 칸이 띄우고, Compose의 IME 세션과 섞이지 않는다.
+- **Linux 창 루프.** WebKitGTK는 창의 스레드에서 GTK 메인 컨텍스트를 돌려야 한다. `WebView`가 하나라도 살아 있는 동안 Renderer의 X11 창 루프(Kotlin/Native와 GraalVM 둘 다)는 창의 X 연결과 함께 포크의 `pollDescriptors()`(GLib의 `g_main_context_query`가 준 서술자들)를 기다리고, 돌 때마다 `pump()`를 부른다. 만든 뒤의 `onReady`는 그 첫 `pump()`에서 온다. 살아 있는 `WebView`가 없으면 루프는 지금과 같고 GTK를 건드리지 않는다. Windows와 macOS에서는 두 호출이 아무 일도 하지 않으므로, 루프는 OS와 상관없이 같은 모양으로 부를 수 있다. 이 둘은 Renderer 안의 호출이고 경계 진입점이 아니다.
+- **뷰의 핸들.** Windows의 자식 HWND, Apple의 `NSView`/`UIView`, Linux의 GtkPlug X 창은 포크의 `NativeViews.attach`로, Android의 `View`는 `AndroidView`로, 웹의 `<iframe>`은 FR-81의 Web 자리로 붙는다.
+- **iOS.** `WKWebView`를 FR-81의 iOS 자리(`UIKitView`)에 붙인다. 앱 스킴은 `WKURLSchemeHandler`가 받는다. 웹 콘텐츠 프로세스가 끝나면(`webViewWebContentProcessDidTerminate`) `WebProcessGone`이다. `dev_tools`는 iOS 16.4 이상의 `isInspectable`이다. 앱 단축키는 하드웨어 키보드가 있을 때 `UIKeyCommand`로 먼저 앱에 온다.
+- **Android.** `android.webkit.WebView`를 FR-81의 Android 자리(`AndroidView`)에 붙인다. Android의 WebView는 임의의 스킴으로 문서를 열 수 없다. 그래서 앱 스킴 `s`의 URL `s://host/path`는 페이지에서 `https://host.s.localhost/path`로 보이고(스킴마다 따로인 출처. `.localhost`는 네트워크로 해석되지 않는다. 스킴마다 출처가 달라서 허용 출처와 저장소가 스킴끼리 섞이지 않는다. fork #347의 `SchemeHosts`), `shouldInterceptRequest`가 받는다. 이벤트의 URL은 언제나 `s://host/path`의 모양이므로 Host 코드는 OS마다 같다. `shouldInterceptRequest`는 WebView의 스레드에서 불리므로, Renderer는 요청을 UI 스레드로 넘겨 이벤트로 보내고 그 스레드는 답을 기다린다(30초 규칙은 같다). 시스템 WebView 패키지가 없거나 꺼져 있으면 `WebViewUnavailable`, 렌더러 프로세스가 끝나면(`onRenderProcessGone`) `WebProcessGone`이다. `dev_tools`는 `setWebContentsDebuggingEnabled`이다. 시스템의 뒤로 가기는 FR-91의 규칙을 따르고, 페이지의 기록을 거슬러 가는 일은 앱이 `go_back`으로 한다.
+- **웹 대상.** Renderer(Kotlin/Wasm)가 `<iframe>`을 만들어 FR-81의 Web 자리에 붙인다. 브라우저의 동일 출처 규칙 때문에 다른 출처의 문서에는 스크립트를 넣을 수도, 그 안의 일을 볼 수도 없다. 그래서 규칙은 문서의 출처에 따라 둘로 나뉜다.
+  - **페이지와 같은 출처의 문서**(`html`은 `srcdoc`로, 앱 스킴, 같은 출처의 `url`): Renderer가 다리와 `document_start_scripts`를 문서의 첫 스크립트로 넣는다(`srcdoc`에는 앞에 붙이고, 앱 스킴 응답에는 서비스 워커가 앞에 붙인다). 이 문서에서는 데스크톱과 같이 `WebNavigationStarting`(Navigation API의 `navigate` 사건), `WebNewWindowRequested`(`window.open`과 `target=_blank`), `WebTitleChanged`, `evaluate_javascript`, 앱 단축키를 먼저 앱에 주는 일이 모두 된다.
+  - **다른 출처의 문서.** `<iframe>`은 `sandbox="allow-scripts allow-same-origin allow-forms"`이므로 최상위 페이지를 옮기거나 새 창을 열 수 없다. 그 안의 이동은 미리 볼 수 없어 `WebNavigationStarting`이 오지 않고, `WebLoadFinished`만 `load` 사건에서 온다. 브라우저가 실패를 알리지 않으므로 성공 비트는 늘 1이다. `evaluate_javascript`는 `WebScriptResult`의 오류 `"cross-origin document"`로 끝난다. `allowed_origins`에 든 출처의 문서는 다리 없이 `window.parent.postMessage({ darkpyonix: json }, '*')`로 보내고 같은 모양의 `message` 사건으로 받는다. Renderer는 `event.source`가 그 `<iframe>`이고 `event.origin`이 앱의 출처일 때만 `WebMessage`로 넘긴다. 키는 포커스를 가진 문서의 것이므로, 이 문서가 포커스를 가진 동안 앱 단축키는 앱에 오지 않는다.
+  - **앱 스킴.** 앱 스킴 `s`의 URL `s://host/path`는 페이지의 출처 아래 `/__compose_rust/s/<node-key>/host/path`로 보이고, Renderer가 등록한 서비스 워커가 받는다. `<node-key>`는 노드마다 Renderer가 정하는 무작위 열쇠다: 같은 스킴을 쓰는 `WebView`가 여럿이어도 요청이 그것을 만든 노드에만 가고, 페이지의 상대 요청도 열쇠를 지닌다. 같은 출처의 `url`도 `/__compose_rust/-/<node-key>/path`로 이 워커를 지나, 문서 시작 스크립트가 페이지 자신의 스크립트보다 먼저 돈다. 서비스 워커는 요청을 `MessageChannel`로 Renderer에 넘기고, Renderer는 그것을 `WebResourceRequested`로 보낸다. 이벤트의 URL은 `s://host/path` 모양이다. 이 길의 JS(서비스 워커와 그 메시지)는 페이지와 Renderer 사이의 일이고, Host와 Renderer 사이의 경계 호출 길에는 JS가 없다(PR-6). 서비스 워커를 쓸 수 없으면(HTTPS도 `localhost`도 아닌 페이지, 또는 브라우저가 막음) `schemes`가 비어 있지 않은 노드는 `WebViewUnavailable("service worker unavailable")`을 받고 대체 내용을 그린다.
+  - **포커스.** Renderer는 `<iframe>` 앞뒤에 `tabindex=0`인 보이지 않는 경계 요소를 둔다. `<iframe>`이 포커스를 잃고 뒤 경계가 포커스를 받으면 `WebFocusLeaving(Forward)`, 앞 경계면 `Backward`이고, 그 뒤 포커스를 Compose 캔버스로 돌린다. 다른 출처의 문서에서도 같다.
+  - **쓰지 않는 것.** `dev_tools`, `profile`, `user_agent_suffix`는 웹에서 아무 일도 하지 않는다. 브라우저의 개발자 도구와 저장소는 브라우저의 것이고, 사용자 에이전트는 페이지가 바꿀 수 없다. `file://`은 늘 막힌다. `WebProcessGone`은 오지 않는다(브라우저가 알리지 않는다). 서비스 워커 경우 밖의 `WebViewUnavailable`도 오지 않는다.
+  - **웹의 한계.** 아래는 웹 대상에서만 생기는 한계이고, 각각 정해진 결과로 끝난다. 앱 코드는 이 결과를 보고 웹에서 다르게 할 수 있다.
+    1. 다른 출처의 문서 안의 이동은 가로챌 수 없다. `WebNavigationStarting`이 오지 않고, 핸들러가 이동을 막을 수 없다.
+    2. 다른 출처의 문서의 `WebLoadFinished`는 성공 비트가 늘 1이다. 브라우저가 실패를 알리지 않는다.
+    3. 다른 출처의 문서에서 `evaluate_javascript`는 `WebScriptResult`의 오류 `"cross-origin document"`로 끝난다.
+    4. 다른 출처의 문서에는 다리와 `document_start_scripts`가 들어가지 않는다. `allowed_origins`의 출처가 보낸 `{ darkpyonix: json }`만 `WebMessage`가 되고, 다른 출처의 메시지는 버린다. `post_message`는 그 문서에 닿지 않는다.
+    5. 다른 출처의 문서는 `WebTitleChanged`를 보내지 않는다. 제목을 읽을 수 없다.
+    6. 다른 출처의 문서는 새 창을 열 수 없고(`sandbox`), `WebNewWindowRequested`도 오지 않는다.
+    7. 다른 출처의 문서가 포커스를 가진 동안 앱 단축키는 앱에 오지 않는다. 키는 그 문서의 것이다.
+    8. `WebProcessGone`은 어느 문서에서도 오지 않는다.
+    9. `dev_tools`, `profile`, `user_agent_suffix`는 아무 일도 하지 않는다. 바꿔도 뷰를 다시 만들지 않고 디버그 경고도 없다.
+    10. `file://`은 `file_root`와 상관없이 늘 막힌다.
+    11. 앱 스킴은 서비스 워커가 있어야 한다. 없으면 `WebViewUnavailable("service worker unavailable")`이고, 이것이 웹의 유일한 `WebViewUnavailable`이다.
+- **수명.** 노드가 처음 구성될 때 만들고, 숨겨지면(FR-81의 숨김, 예를 들어 선택되지 않은 탭) 페이지와 상태를 그대로 둔다. 노드가 트리에서 빠지면 떼고 없앤다. 같은 `profile`을 쓰는 여러 `WebView`는 쿠키와 저장소를 나눈다.
+- **dioxus-compose**는 이것을 `<webview>` 요소로 드러낸다. 그 행은 dioxus-compose의 SPEC이 정한다.
+
+| 플랫폼 | 웹뷰 | 사용할 수 없을 때 |
+|---|---|---|
+| macOS | `WKWebView`(시스템 WebKit, 배포할 것 없음) | 없음(macOS에는 늘 있음) |
+| Windows | WebView2 Evergreen 런타임 | 런타임이 없음: `WebViewUnavailable`과 대체 내용 |
+| Linux(X11) | WebKitGTK 4.1, XEmbed | 라이브러리가 없음, 또는 XWayland 없는 Wayland: 같음 |
+| Android | `android.webkit.WebView` | 시스템 WebView 패키지가 없거나 꺼짐: 같음 |
+| iOS | `WKWebView` | 없음 |
+| 웹 | `<iframe>`, FR-81의 Web 자리 | 서비스 워커가 없는데 `schemes`를 씀: 같음 |
+
+#### 92.1 와이어
+
+새 번호는 스키마 차례 6에 원장에 예약하고 추가 전용으로 붙인다. 스키마 해시가 바뀐다. 경계 진입점은 늘지 않는다(PR-2).
+
+- **위젯 49 `WebView`.** `NativeView`와 달리 자식을 받는다. 자식은 대체 내용 슬롯이다.
+- **속성.** 문자열 목록(239, 241, 242)은 `count: u32` 뒤에 항목마다 `len: u32`와 UTF-8이 오는 `Bytes`다. 리틀 엔디언, 4바이트 정렬이고, 새 필드 형식은 없다. 숨김은 FR-81의 190 `NativeVisible`, 포커스 핸들러는 191 `OnNativeViewFocus`를 그대로 쓴다.
+
+| 태그 | 이름 | 형식 | 읽는 때 |
+|---|---|---|---|
+| 234 | `WebUrl` | String | 바뀌면 다시 불러옴 |
+| 235 | `WebHtml` | String | 바뀌면 다시 불러옴 |
+| 236 | `WebBaseUrl` | String | `WebHtml`과 함께 |
+| 237 | `WebDevTools` | Bool | 만들 때(바뀌면 다시 만듦) |
+| 238 | `WebProfile` | String(빈 값은 임시) | 만들 때 |
+| 239 | `WebDocumentStartScripts` | Bytes(문자열 목록) | 만들 때 |
+| 240 | `WebUserAgentSuffix` | String | 만들 때 |
+| 241 | `WebSchemes` | Bytes(문자열 목록) | 만들 때 |
+| 242 | `WebAllowedOrigins` | Bytes(문자열 목록) | 만들 때 |
+| 243 | `WebFileRoot` | String(절대 폴더, 빈 값은 막음) | 만들 때 |
+| 244~254 | `OnWebNavigationStarting`, `OnWebNewWindowRequested`, `OnWebLoadFinished`, `OnWebTitleChanged`, `OnWebMessage`, `OnWebResourceRequested`, `OnWebResourceCancelled`, `OnWebScriptResult`, `OnWebFocusLeaving`, `OnWebProcessGone`, `OnWebViewUnavailable` | 핸들러 | |
+
+- **이벤트 페이로드 형식 둘.**
+  - 49 `WebText`: 머리 16바이트, `request_id: u32@16`, `flags: u32@20`, `asset_flags: u16@24`, 예약 `u16@26`(0), `text_len: u32@28`, 32부터 UTF-8. 길이는 32 + 글자이고 4로 채운다. `asset_flags` 비트 0이 켜지면 레코드는 32바이트에서 끝나고, `text_len`바이트의 UTF-8 글자가 같은 디스패치 버퍼에서 레코드 바로 뒤에 온다(위 "본문 크기"). `flags`는 아래 표의 이벤트별 뜻을 그대로 갖는다. 큰 글자가 올 수 있는 것은 `WebMessage`와 `WebScriptResult`이지만 규칙은 모든 49 이벤트에 같다.
+  - 50 `WebResourceRequest`: 머리 16바이트, `request_id: u32@16`, `method_len: u32@20`, `url_len: u32@24`, `headers_len: u32@28`, `body_len: u32@32`, `asset_flags: u16@36`, 예약 `u16@38`(0), 그 뒤 40부터 메서드, URL, 헤더(`name\0value\0` 쌍), 본문. 길이는 40 + 각 부분이고 4로 채운다. 네 부분을 합쳐 레코드 한도를 넘으면 `asset_flags` 비트 0을 켜고 레코드는 40바이트에서 끝나며, 네 부분이 같은 순서로 같은 디스패치 버퍼에서 레코드 바로 뒤에 온다(`WebText`와 같은 규칙). 큰 POST 본문을 앱 스킴으로 올리는 경우다.
+
+| 이벤트 | 이름 | 페이로드 | `request_id` | `flags` | 글자 |
+|---|---|---|---|---|---|
+| 74 | `WebViewUnavailable` | 49 | 0 | 0 | 이유 |
+| 75 | `WebNavigationStarting` | 49 | 0 | 비트 0 사용자가 시작 | URL |
+| 76 | `WebNewWindowRequested` | 49 | 0 | 비트 0 사용자가 시작 | URL |
+| 77 | `WebLoadFinished` | 49 | 0 | 비트 0 성공 | URL |
+| 78 | `WebTitleChanged` | 49 | 0 | 0 | 제목 |
+| 79 | `WebMessage` | 49 | 0 | 0 | JSON |
+| 80 | `WebResourceRequested` | 50 | 번호 | | |
+| 81 | `WebResourceCancelled` | 49 | 번호 | 0 | 빈 값 |
+| 82 | `WebScriptResult` | 49 | 번호 | 비트 0 오류 | 결과 JSON 또는 오류 |
+| 83 | `WebFocusLeaving` | 49 | 0 | `WebFocusDirection` | 빈 값 |
+| 84 | `WebProcessGone` | 49 | 0 | 0 | 이유 |
+
+`WebNavigationStarting`의 소비는 FR-12의 동기 반환값이고 새 칸이 없다.
+
+- **명령.**
+
+| 태그 | 이름 | 모양 |
+|---|---|---|
+| 44 | `WebViewAction` | 머리 4, `node_id: u32@4`, `op: u32@8`(`WebViewOp`), `value: f32@12`(확대 배율). 16바이트 고정 |
+| 45 | `WebPostMessage` | 머리 4, `node_id: u32@4`, `flags: u16@8`, 예약 `u16@10`(0), `len: u32@12`, 16부터 UTF-8 JSON, 4로 채움. `flags` 비트 0이 켜지면 JSON 자리에 자산 id `u32` 하나가 오고 `len`은 4다 |
+| 46 | `WebEvaluateJavascript` | 머리 4, `node_id: u32@4`, `request_id: u32@8`, `flags: u16@12`, 예약 `u16@14`(0), `len: u32@16`, 20부터 UTF-8 스크립트, 4로 채움. `flags` 비트 0이 켜지면 스크립트 자리에 자산 id `u32` 하나가 오고 `len`은 4다 |
+| 47 | `WebAnswerResource` | 머리 4, `node_id: u32@4`, `request_id: u32@8`, `status: u16@12`, `flags: u16@14`, `mime_len: u32@16`, `headers_len: u32@20`, `body_len: u32@24`, 28부터 MIME, 헤더(`name\0value\0` 쌍), 본문, 4로 채움. `flags` 비트 0이 켜지면 본문 자리에 자산 id `u32` 하나가 오고 `body_len`은 4다. `flags` 비트 1이 켜지면 MIME과 헤더 자리에 자산 id `u32` 하나가 오고 `mime_len`은 0, `headers_len`은 4이며, 그 `Bytes` 자산은 `mime\0` 뒤에 헤더 쌍이 오는 같은 모양이다. 두 비트는 함께 켤 수 있다. `body_len`은 레코드 한도(65,532바이트) 안이다 |
+| 48 | `WebFailResource` | 머리 4, `node_id: u32@4`, `request_id: u32@8`, `reserved: u32@12`(0). 16바이트 고정 |
+
+- **열거형.** `WebViewOp`(u32): 0 `Reload`, 1 `Stop`, 2 `GoBack`, 3 `GoForward`, 4 `SetZoom`. `WebFocusDirection`(u32): 0 `Forward`(Tab), 1 `Backward`(Shift+Tab).
+- **오류(NFR-7).** 새 코드 `TableError.INVALID_WEB_COMMAND`(27): 명령 44~48이 `WebView`가 아닌 노드를 향함, 모르는 `WebViewOp`, 맞지 않는 길이, 없는 자산 id. 그 레코드만 버리고 `ProtocolError`로 보고하며 프로세스는 죽지 않는다. 페이지가 이미 버린 요청 번호에 온 답은 오류가 아니고 조용히 버린다. `WebView`가 아닌 노드의 `Web*` 속성은 기존 `UNSUPPORTED_PROPERTY`다.
+- **Host API.** `ui::WebView`(위 속성과 `on_*` 핸들러, 자식은 대체 내용), `WebViewHandle`(`use_web_view_handle()`), `WebResourceResponder`(`Send`; `answer`, `fail`, `Drop`은 `fail`), 이벤트 `EventPayload::WebText`와 `EventPayload::WebResourceRequest`, 열거형 `WebViewOp`, `WebFocusDirection`. 이 Rust 작성 API는 모두 기능 `webview` 뒤에 있다. 와이어의 열거형과 레코드는 기능과 상관없이 늘 있다.
+
+#### 92.2 수용 기준
+
+시험 이름은 아래와 같다. 플랫폼 시험은 그 OS의 CI 러너(iOS는 시뮬레이터, Android는 에뮬레이터, 웹은 헤드리스 Chromium)에서 돈다.
+
+1. 새 위젯과 속성, 이벤트, 명령이 Rust와 Kotlin에서 같은 바이트로 인코딩되고 디코딩되며, 체크인된 프로토콜 벡터에 덧붙고 기존 레코드는 그대로다(fr92_web_view_records_round_trip_through_the_protocol_vectors).
+2. `webview` 기능을 켜지 않은 앱의 실행 파일에는 웹뷰 기호와 라이브러리 참조가 없고, 기능을 켰지만 `WebView`를 띄우지 않은 앱은 웹뷰 라이브러리를 불러오지 않는다. 각 데스크톱 OS에서 두 앱을 띄워, 불러온 라이브러리 목록에 WebKit/WebView2/WebKitGTK가 없는 것을 확인한다(NFR-2, fr92_web_view_feature_off_links_no_web_view, fr92_web_view_library_loads_on_first_node).
+3. `data:` 페이지를 불러오면 `WebLoadFinished`가 성공으로 한 번 온다(fr92_data_page_reports_load_finished).
+4. `evaluate_javascript("1+1")`의 결과가 `WebScriptResult`로 `2`다(fr92_evaluate_javascript_returns_the_result).
+5. 다리 왕복: 페이지의 `window.darkpyonix.postMessage`가 `WebMessage`로 오고, `post_message`가 페이지의 `message` 사건으로 간다. 다른 출처의 iframe이 보낸 메시지는 오지 않는다(fr92_bridge_round_trips_and_drops_foreign_origins).
+6. `app://` 요청이 `WebResourceRequested`로 오고, 워커 스레드에서 보낸 `answer_resource`의 바이트가 다음 프레임의 배치로 가서 페이지에 보인다. `fail_resource`, 답 없이 버려진 응답자, 30초 시간 초과는 모두 페이지의 `fetch`를 네트워크 오류로 끝내고, 시간 초과에는 `WebResourceCancelled`가 온다(fr92_app_scheme_answer_from_a_worker_reaches_the_page, fr92_unanswered_requests_end_as_network_errors). 시간 초과 시험은 Renderer의 시계를 바꿔 끼워 30초를 기다리지 않는다.
+7. 레코드 한도(65,532바이트)를 넘는 본문의 답은 `AssetKind` 7 `Bytes` 자산으로 가고 페이지가 같은 바이트를 그대로 받는다. 한도를 넘는 `post_message` 메시지, 실행할 스크립트, 페이지에서 오는 메시지와 앱 스킴으로 가는 큰 요청 본문도 같은 길로 가서 그대로 닿는다(fr92_large_answer_headers_go_by_asset, fr92_a_large_scheme_request_body_reaches_the_host, fr92_a_body_over_the_record_limit_goes_by_asset, fr92_a_post_message_over_the_record_limit_goes_by_asset, fr92_a_script_over_the_record_limit_goes_by_asset, fr92_a_page_message_over_the_record_limit_arrives_whole). 한도 안의 내용은 비트 0이 꺼진 채 레코드에 바로 담긴다.
+8. 핸들러가 소비한 `WebNavigationStarting`은 이동을 막고, 핸들러가 없으면 앱의 출처 밖으로의 이동이 막힌다. 새 창 요청은 창을 열지 않고 `WebNewWindowRequested` 하나가 된다. `file_root`가 비면 `file://`이 막히고, 폴더를 주면 그 아래만 열린다(fr92_navigation_policy_and_file_root).
+9. 만들 때 읽는 속성을 바꾸면 뷰가 다시 만들어지고, Host의 디버그 경고가 그 노드에 한 번만 나온다(fr92_create_only_change_recreates_and_warns_once).
+10. 릴리스 프로필의 Host는 `dev_tools=true`를 받아도 거짓을 보낸다(fr92_release_profile_sends_dev_tools_off).
+11. 배치: 스크롤 컨테이너에 잘리고 메뉴 구멍이 난 `WebView`의 화면 캡처가 FR-81의 기준과 같은 결과다. Windows에서는 DPI가 바뀐 뒤에도 같다(fr92_web_view_is_clipped_and_holed_like_a_native_view).
+12. 포커스: 누름과 Tab으로 들어가 `NativeViewFocus(1)`이 오고, Tab으로 나오면 `WebFocusLeaving(Forward)` 뒤에 `NativeViewFocus(0)`이 온다. 페이지가 포커스를 가진 동안 앱 단축키가 `KeyDown`으로 앱에 먼저 온다(fr92_focus_enters_and_leaves_the_page, fr92_app_shortcuts_reach_the_app_first).
+13. 사용할 수 없음: Windows에서 런타임 경로를 숨기고, Linux에서 라이브러리 없이 띄우고, XWayland 없는 Wayland에서 띄우면 `WebViewUnavailable`이 이유 문자열과 함께 노드마다 한 번 오고 대체 내용이 그려지며, 아무것도 죽지 않는다(NFR-7, fr92_unavailable_web_view_draws_the_fallback).
+14. 웹 콘텐츠 프로세스를 죽이면 `WebProcessGone`이 오고 대체 내용이 그려진다(fr92_process_gone_draws_the_fallback).
+15. Linux: `WebView`가 살아 있는 동안 창이 아무 입력 없이도 페이지의 타이머(`setInterval`)를 제때 돌리고, 마지막 `WebView`가 없어진 뒤에는 루프가 GTK 서술자를 기다리지 않는다(fr92_linux_loop_pumps_gtk_only_while_a_web_view_lives).
+16. `WebView`가 아닌 노드를 향한 명령 44~48과 모르는 `WebViewOp`는 `INVALID_WEB_COMMAND`로 보고되고, 같은 배치의 나머지는 적용된다(fr92_web_command_errors_are_protocol_errors).
+17. iOS(시뮬레이터): 기준 3, 4, 5, 6, 8이 `WKWebView`에서 같은 결과이고, `WKURLSchemeHandler`가 앱 스킴을 받으며, 웹 콘텐츠 프로세스를 끝내면 `WebProcessGone`이 온다(fr92_ios_web_view_runs_the_shared_cases, fr92_ios_process_gone_draws_the_fallback).
+18. Android(에뮬레이터): 기준 3, 4, 5, 6, 8이 `android.webkit.WebView`에서 같은 결과다. 페이지는 `https://<host>.app.localhost/...`에서 오지만 `WebResourceRequested`의 URL은 `app://...`이다. `onRenderProcessGone`은 `WebProcessGone`이 되고, 시스템 WebView를 끈 에뮬레이터에서는 `WebViewUnavailable`이다(fr92_android_web_view_runs_the_shared_cases, fr92_android_scheme_url_is_reported_canonically, fr92_android_unavailable_and_process_gone).
+19. 웹(헤드리스 Chromium): `<iframe>`이 FR-81의 Web 자리에서 노드의 사각형을 따라 같은 프레임에 움직이고, 조상의 자르기와 구멍(`clip-path`)을 따른다. 같은 출처의 `srcdoc` 문서에서 기준 3, 4, 5가 같은 결과다. 다른 출처의 문서에서는 `evaluate_javascript`가 `"cross-origin document"` 오류이고, `allowed_origins`의 출처가 보낸 `{ darkpyonix: json }`만 `WebMessage`가 된다. 서비스 워커가 답한 `app://` 요청의 바이트가 페이지에 보인다. 앞뒤 경계 요소로 Tab이 나가면 `WebFocusLeaving`이 방향과 함께 온다(fr92_web_iframe_follows_the_web_slot, fr92_web_same_origin_document_runs_the_shared_cases, fr92_web_cross_origin_document_rules, fr92_web_app_scheme_through_the_service_worker, fr92_web_focus_leaves_through_the_sentinels).
+20. 웹: 서비스 워커를 쓸 수 없는 페이지에서 `schemes`를 준 노드는 `WebViewUnavailable("service worker unavailable")`을 받고 대체 내용을 그린다(fr92_web_without_service_worker_is_unavailable).
+21. 웹의 한계(헤드리스 Chromium): 위 "웹의 한계"의 각 줄이 적힌 결과로 끝나고, 아무것도 죽지 않는다.
+   1. 다른 출처의 문서 안에서 링크를 누르면 이동은 일어나고 `WebNavigationStarting`은 오지 않으며, 소비하는 핸들러가 있어도 막히지 않는다(fr92_web_cross_origin_navigation_is_not_intercepted).
+   2. 없는 경로를 가리키는 다른 출처의 문서도 `WebLoadFinished`의 성공 비트가 1이다(fr92_web_cross_origin_load_always_reports_success).
+   3. 다른 출처의 문서에 `evaluate_javascript`를 보내면 `WebScriptResult`가 오류 `"cross-origin document"`로 온다(fr92_web_cross_origin_evaluate_javascript_fails).
+   4. 다른 출처의 문서에는 `window.darkpyonix`와 `document_start_scripts`가 없고, `allowed_origins` 밖의 출처가 보낸 `{ darkpyonix: json }`은 `WebMessage`가 되지 않으며, `post_message`는 그 문서의 `message` 사건이 되지 않는다(fr92_web_cross_origin_gets_no_bridge_or_scripts).
+   5. 다른 출처의 문서가 `document.title`을 바꿔도 `WebTitleChanged`가 오지 않는다(fr92_web_cross_origin_title_is_not_reported).
+   6. 다른 출처의 문서의 `window.open`은 창을 열지 않고 `WebNewWindowRequested`도 오지 않는다(fr92_web_cross_origin_new_window_is_blocked_silently).
+   7. 다른 출처의 문서가 포커스를 가진 동안 앱 단축키를 누르면 `KeyDown`이 앱에 오지 않는다(fr92_web_cross_origin_focus_keeps_app_shortcuts).
+   8. `<iframe>`의 문서가 무한 루프로 멈추거나 브라우저가 프레임을 버려도 `WebProcessGone`이 오지 않는다(fr92_web_never_reports_process_gone).
+   9. `dev_tools`, `profile`, `user_agent_suffix`를 바꿔도 `<iframe>`이 다시 만들어지지 않고(페이지 상태가 남음) 디버그 경고가 없다(fr92_web_ignores_dev_tools_profile_and_user_agent).
+   10. `file_root`를 준 노드에서도 `file://` 이동과 `fetch`가 막힌다(fr92_web_blocks_file_urls_regardless_of_file_root).
+   11. 서비스 워커가 있는 페이지에서는 어떤 설정으로도 `WebViewUnavailable`이 오지 않는다(fr92_web_reports_unavailable_only_without_service_worker). 서비스 워커가 없는 경우는 기준 20이다.
+22. 기능을 켰을 때 늘어나는 실행 파일 크기를 데스크톱 OS마다 재어 이 항목에 적는다(fr92_web_view_feature_size_is_recorded).
+23. 손 확인(§6, §7과 같이 자동화할 수 없음): 페이지 안의 한국어 IME 입력(macOS, Windows, iOS와 Android의 화면 키보드, 웹의 Chromium과 Safari), 그리고 VoiceOver(macOS, iOS), Narrator, TalkBack이 페이지 내용을 읽는 것. 소유자 확인 항목이다(darkpyonix#141).
+
+#### 92.3 Android: 별도 Activity와 프로세스의 웹뷰 화면 (`Agreed`, 이슈 #1180, 요청: Ember #80, Ember FR-W5i, [leader, 2026-12-11])
+
+요청한 쪽: Ember #80(휴대폰 IDE 창, Ember FR-W5i). 휴대폰의 IDE 창은 툴킷의 `WebView` 위젯이지만, 런처
+프로세스는 웹뷰를 한 번도 만들지 않아야 한다. 웹뷰 프로세스의 메모리와 충돌이 런처를 끌고 가지 않게 하기
+위해서다. 툴킷 자신의 UI는 그대로 Compose이고(INTENT §2), 이 화면은 앱이 고른 웹 콘텐츠다.
+
+- **API(기능 `webview`, Android만).** `compose_rust::android::open_web_screen(WebScreen) -> Result<WebScreenHandle, WebScreenError>`.
+  `WebScreen`은 `url`(필수), `allowed_origins`(기본: `url`의 출처 하나), `loopback_only: bool`(기본 true),
+  `title`(최근 앱 목록에 보이는 이름)을 갖는다. 핸들은 `close()`와 `on_closed(FnMut(WebScreenClosed))`를 갖고,
+  `WebScreenClosed`는 `Back`(사용자가 뒤로 가기로 닫음), `Closed`(앱이 `close()`), `ProcessGone`(웹뷰 프로세스가
+  죽음)이다. 한 번에 하나의 화면만 열린다. 이미 열려 있으면 그 화면을 앞으로 가져오고 같은 핸들을 돌려준다.
+- **Activity와 프로세스.** 크레이트가 싣는 Android Kotlin이 `WebScreenActivity`를 두고, 앱 매니페스트에
+  `android:process=":web"`으로 선언된다(dx 템플릿의 매니페스트 병합). Activity는 그 프로세스에서
+  `android.webkit.WebView`를 만들고, `WebView.setDataDirectorySuffix("web")`를 첫 웹뷰 전에 부른다.
+  런처 프로세스에서는 `WebView` 클래스, `WebViewFactory`, 웹뷰 패키지가 한 번도 불러지지 않는다.
+- **출처 제한.** `loopback_only`가 true이면 `url`과 모든 이동은 `http(s)://127.0.0.1`, `[::1]`,
+  `localhost`의 출처만 허용한다. 허용 밖으로의 이동과 새 창 요청은 막고, 막은 것은 `WebScreenError`가 아니라
+  로그 한 줄로 남긴다. `loopback_only`가 true인데 `url`이 루프백이 아니면 열지 않고
+  `WebScreenError::OriginNotAllowed`를 돌려준다.
+- **경계.** 런처와 `:web` 프로세스 사이는 Android의 바인더 하나(`Messenger`)로 열기, 닫기, 닫힘 신호만 오간다.
+  페이지와 앱의 데이터는 이 길로 오가지 않는다. 데이터는 앱이 루프백에 연 서버로 간다(Ember의 설계).
+  새 `compose_rust_host_*`/`compose_rust_renderer_*` 함수는 없다. 여는 요청은 Host의 Android 연결층이
+  JNI 없이 크레이트의 Kotlin을 부르는 기존 길(FR-7 생성 심)로 간다. 생성 심에 항목을 더해야 하면 그 항목이
+  이 요구의 일부다.
+- **뒤로 가기.** 웹뷰가 뒤로 갈 기록이 있으면 페이지 안에서 뒤로 가고, 없으면 Activity를 끝내고 `Back`을 보낸다.
+- **수명.** 런처 Activity가 끝나면 웹 화면도 끝나고 `Closed`가 온다. `:web` 프로세스가 죽으면(`onRenderProcessGone`
+  이나 프로세스 종료) 런처는 `ProcessGone`을 받고, 런처는 영향을 받지 않는다.
+- **iOS.** 같은 API의 iOS 쪽은 별도 이슈로 뒤따른다(iOS는 별도 프로세스를 앱이 만들 수 없으므로 같은 프로세스의
+  모달 화면이 된다). 이 절은 Android만 정한다.
+
+
+수용 기준(Android 에뮬레이터):
+
+1. `open_web_screen`으로 `http://127.0.0.1:<port>/`를 열면 `:web` 프로세스의 Activity에 페이지가 그려지고,
+   `adb shell ps`에 `<package>:web` 프로세스가 보인다(fr92_android_web_screen_opens_in_its_own_process).
+2. 런처 프로세스의 `/proc/self/maps`에 웹뷰 패키지의 라이브러리(`libwebviewchromium.so`)가 열기 전에도, 연 뒤에도,
+   닫은 뒤에도 없다(fr92_android_launcher_process_never_loads_the_webview).
+3. 루프백이 아닌 `url`은 `OriginNotAllowed`로 거절되고 Activity가 뜨지 않는다. 열린 페이지가 루프백 밖으로
+   이동하려 하면 막히고 페이지가 그대로다(fr92_android_web_screen_is_loopback_only).
+4. 기록이 없을 때 뒤로 가기는 화면을 닫고 `on_closed(Back)`이 한 번 온다. `close()`는 `Closed`를 한 번 보낸다
+   (fr92_android_web_screen_reports_back_and_close).
+5. `:web` 프로세스를 `kill`하면 `ProcessGone`이 오고 런처 화면은 계속 입력을 받는다
+   (fr92_android_web_process_death_leaves_the_launcher_running).
+6. 이미 열린 상태에서 다시 열면 새 Activity를 만들지 않고 같은 핸들을 돌려준다
+   (fr92_android_second_open_reuses_the_screen).
+7. 기능 `webview`를 끈 빌드에는 `open_web_screen`이 없고, 매니페스트에 `WebScreenActivity`가 병합되지 않는다
+   (fr92_android_web_screen_absent_without_the_feature).
+
+
 ### FR-91 앱 수준의 뒤로 가기: `BackRequested` (`Agreed`, 이슈 #302, [leader, 2026-11-22])
 
 휴대폰 폭에서 목록과 상세를 오가는 화면은 앱이 자기 탐색 스택을 갖고, 시스템의 뒤로 가기가 그 스택을 꺼내야 합니다. 지금은 열린 오버레이만 Esc와 Android Back으로 닫히고(21.3.2), 열린 오버레이가 없을 때의 뒤로 가기는 앱에 닿지 않습니다. 앱이 그것을 들을 방법이 없습니다.
@@ -5579,12 +5781,12 @@ ScrollColumn(
 
 요청한 쪽은 darkpyonix-ember의 에디터 창입니다(ember INTENT D44, `docs/design/EDITOR-WEBVIEWS.md`, ember #823). 확장의 웹뷰 패널, 커스텀 편집기, 노트북 출력은 창 안의 자기 패널에서 플랫폼 웹뷰로 돕니다. 그러려면 Compose가 그린 창의 한 사각형에 플랫폼 뷰를 놓고, 배치를 따라 옮기고, 자르고, 겹침 순서를 맞추고, 포커스를 주고받는 자리가 필요합니다.
 
-**이 항목은 웹뷰가 아닙니다.** compose-rust는 여기서 뷰를 만들지 않고 새로 링크하는 것도 없습니다. Host나 Host가 쓰는 크레이트가 만든 뷰(NSView, HWND, X11 창, Android `View`)를 받아 놓기만 합니다. 그래서 INTENT C1과 NFR-2는 이 항목으로 바뀌지 않습니다. 웹뷰를 만드는 opt-in 크레이트는 별도 항목이고, C1 개정에 대한 소유자의 결정을 기다립니다.
+**이 항목은 웹뷰가 아닙니다.** compose-rust는 여기서 뷰를 만들지 않고 새로 링크하는 것도 없습니다. Host나 Host가 쓰는 크레이트가 만든 뷰(NSView, HWND, X11 창, Android `View`)를 받아 놓기만 합니다. 그래서 INTENT C1과 NFR-2는 이 항목으로 바뀌지 않습니다. 웹뷰를 만들어 이 자리에 붙이는 것은 FR-92의 `WebView` 위젯이며, 그 뷰는 Host가 아니라 Renderer가 포크의 웹뷰 호스트로 만듭니다(INTENT C1, 소유자 2026-11-27).
 
 창 쪽의 일은 포크의 `WindowPlatform.nativeViews`가 합니다(포크 PR #207, INTENT D19). 그 인터페이스는 `parentHandle`, `attach(id, handle)`, `setFrame`(픽셀), `setVisibleRegion(clip, holes)`(구멍은 둥근 사각형), `setVisible`, `focus(id)`, `focusScene()`, `detach`, 그리고 창 이벤트 `NATIVE_VIEW_FOCUS_IN`/`OUT`, `POINTER_ENTER`/`EXIT`, `onScaleChanged`입니다. 이 저장소는 그 호출을 부르는 Renderer 쪽 연결과 와이어만 둡니다.
 
 - **새 위젯 `NativeView`(`WidgetKind` 48).** 자식을 받지 않습니다. 자식을 넣으면 `ProtocolError`입니다. 내재 크기는 0이고, 크기는 수정자(`Size`, `FillMax*`, `Weight`)와 부모의 제약으로 정합니다. 배경, 테두리, 모양 수정자는 뷰 밑의 Compose 면에 그려지며, 뷰가 덮지 않은 곳(뷰가 아직 붙지 않았거나 숨었을 때)에서만 보입니다.
-- **부모 핸들의 보고: 이벤트 `NativeViewParent`(이벤트 태그 61).** Host는 뷰를 그 창의 부모 핸들에 대고 만듭니다. Renderer는 `NativeView` 노드가 처음 들어온 창에 대해 이 이벤트를 한 번 보냅니다. 핸들이 바뀌거나 창이 닫히면 다시 보내고, 닫힐 때의 핸들은 0입니다. 레코드는 머리 16바이트(노드 id는 그 `Window` 노드, 루트 창이면 루트) 뒤에 `handle: u64@16`, `kind: u16@24`, `reserved: u16@26`, `scale: f32@28`가 오는 32바이트입니다. `kind`는 `AppKit=1`, `Win32=2`, `X11=3`, `Android=4`, `UIKit=5`이고, `scale`은 그 창의 backing scale입니다. scale이 바뀌면 같은 이벤트가 새 값으로 다시 옵니다. `NativeView`가 하나도 없는 트리에서는 이 이벤트가 나오지 않습니다.
+- **부모 핸들의 보고: 이벤트 `NativeViewParent`(이벤트 태그 61).** Host는 뷰를 그 창의 부모 핸들에 대고 만듭니다. Renderer는 `NativeView` 노드가 처음 들어온 창에 대해 이 이벤트를 한 번 보냅니다. 핸들이 바뀌거나 창이 닫히면 다시 보내고, 닫힐 때의 핸들은 0입니다. 레코드는 머리 16바이트(노드 id는 그 `Window` 노드, 루트 창이면 루트) 뒤에 `handle: u64@16`, `kind: u16@24`, `reserved: u16@26`, `scale: f32@28`가 오는 32바이트입니다. `kind`는 `AppKit=1`, `Win32=2`, `X11=3`, `Android=4`, `UIKit=5`, `Dom=6`(Web 자리)이고, `scale`은 그 창의 backing scale입니다. scale이 바뀌면 같은 이벤트가 새 값으로 다시 옵니다. `NativeView`가 하나도 없는 트리에서는 이 이벤트가 나오지 않습니다.
 - **뷰 붙이기: 명령 `AttachNativeView`(명령 태그 37).** 24바이트 고정 레코드(`tag=37, len=24`)이며 머리 4바이트 뒤에 `node_id: u32@4`, `reserved: u32@8`, `reserved: u32@12`, `handle: u64@16`이 옵니다(`handle`을 8바이트 경계에 맞춥니다). 예약 칸은 0이어야 합니다. Renderer는 그 노드의 창에 `attach(node_id, handle)`를 부르고, 처음에는 숨긴 채 다음 배치 뒤에 자리와 보이는 영역을 정한 다음 보입니다. `handle = 0`은 떼기입니다. 노드를 지워도 떼어집니다. 뷰의 주인은 언제나 Host입니다. Renderer는 뷰를 놓고 뗄 뿐 파괴하지 않습니다. Host는 떼기가 적용된 배치 뒤에 뷰를 파괴합니다. 한 노드에 이미 뷰가 붙어 있으면 새 핸들이 옛 핸들을 대신합니다(옛 것은 떼어짐).
 - **자리(Renderer의 것, D5).** Renderer는 노드의 `boundsInWindow`를 물리 픽셀로 `setFrame`에 넘깁니다. 배치, 스크롤, 창 크기, 확대 배율(FR-43)이 바뀔 때마다 보내되, Host와의 왕복은 없습니다. 뷰의 새 자리는 그 자리를 만든 프레임과 같은 프레임에 보여야 합니다. 스크롤하는 동안 뷰가 Compose 내용보다 한 프레임 늦게 따라오지 않아야 합니다(NFR-9의 "입력 지연 프레임 없음"). Host는 노드의 위치를 받지 않습니다.
 - **보이는 영역.** `clip`은 조상들의 자르기(스크롤 컨테이너, `Clip` 수정자, 창 가장자리)를 합친 사각형입니다. 노드가 완전히 밖으로 나가면 뷰를 숨깁니다(영역이 비면 `setVisible(false)`와 같습니다). `holes`는 그 노드보다 위에 그려지는 Compose 층이 뷰와 겹치는 곳입니다. 그런 층은 `Popover`(FR-77), 메뉴, 닫힌 선택 필드의 목록(FR-64), 대화상자와 시트, 서랍(FR-21), 툴팁, 일시 메시지입니다. 구멍은 그 층의 모양을 따른 둥근 사각형이고 그림자 범위를 포함합니다. 구멍에서는 뷰가 가려지고 그 밑의 Compose 면이 그린 층이 보이므로, 겹친 층이 뷰 위에 있는 것처럼 보입니다. 층이 열리거나 닫히거나 움직이면 같은 프레임에 영역을 다시 보냅니다. 대화상자의 어두운 막처럼 창 전체를 덮는 막은 구멍 대신 뷰 전체를 가립니다.
@@ -5592,7 +5794,15 @@ ScrollColumn(
 - **포커스: 이벤트 `NativeViewFocus`(이벤트 태그 62)와 명령 `FocusNativeView`(명령 태그 38).** 이벤트는 머리 16바이트 뒤에 `focused: u32@16`가 오는 24바이트입니다(나머지는 0). 핸들러 속성 `OnNativeViewFocus`(속성 태그 191)가 붙은 노드만 보냅니다. 뷰 안을 누르면 플랫폼이 그 뷰에 키보드 포커스를 줍니다. 그러면 Renderer는 Compose의 포커스를 거두어(어느 필드에도 캐럿이 남지 않게) `focused=1`을 보냅니다. 명령 `FocusNativeView`는 16바이트 고정 레코드(`tag=38, len=16`)이며 머리 4바이트 뒤에 `node_id: u32@4`, `focus: u32@8`, `reserved: u32@12`(0)가 오고, `focus=1`이면 `focus(id)`, `0`이면 `focusScene()`입니다. 포커스를 가진 뷰가 숨거나 떼어지거나 노드가 지워지면 포커스는 Compose로 돌아가고 `focused=0`이 옵니다. 창이 비활성화되면 `focused=0`, 다시 활성화되어 그 뷰가 다시 포커스를 받으면 `focused=1`입니다. FR-65의 `RequestFocus`가 Compose 노드에 포커스를 주면 뷰는 포커스를 잃고 `focused=0`이 옵니다.
 - **입력.** 보이는 영역 안의 포인터, 스크롤, 끌어 놓기, 커서 모양은 뷰의 것입니다. Compose 장면은 거기서 아무것도 받지 않고, FR-27의 파일 놓기도 영역 밖에서만 받습니다. 포인터가 장면에서 뷰로 들어가면 장면이 hover하던 노드는 포인터가 나간 것으로 처리됩니다(FR-46의 `Exit`). 돌아오면 다시 들어온 것으로 처리됩니다. 구멍 안의 입력은 장면의 것입니다. 키와 IME는 키보드 포커스를 가진 쪽이 받습니다. macOS 메뉴 막대의 키(`performKeyEquivalent`)는 뷰가 포커스를 가져도 지금처럼 앱 메뉴에 갑니다. 그 밖에 앱 단축키를 뷰에서 앱으로 넘기는 일은 뷰를 만든 쪽이 합니다(웹뷰 크레이트는 페이지가 처리하지 않은 keydown을 넘깁니다). 이 위젯은 키를 가로채지 않습니다.
 - **여러 개.** 한 창에 `NativeView`를 몇 개든 둘 수 있습니다. 서로 겹치면 나중에 붙인 뷰가 위입니다. 나중에 순서를 바꾸는 명령은 없습니다. 플랫폼 뷰를 다시 넣으면 키 포커스를 잃기 때문입니다.
-- **플랫폼.** macOS Kotlin/Native가 먼저입니다(포크 #207). GraalVM macOS 경로에도 슬롯이 있습니다. 소유자가 2026-12-01에 2026-11-13의 결정(슬롯 없음, `nativeViews == null`, 포크 #208)을 다시 열어 바꿨습니다: "다시 열어 만듦". 그래서 `WebView`(FR-92)가 모든 경로에서 동작합니다. 포크가 그 창에 슬롯을 내기 전까지 이 경로의 `AttachNativeView`는 `TableError.NATIVE_VIEW_UNSUPPORTED`입니다(#932). Windows(최상위 HWND의 자식, `dxc_surface`의 형제), Linux X11(최상위 창의 자식 X 창), Android(Compose `AndroidView`), iOS(`UIKitView`)는 같은 와이어로 뒤따르고, 플랫폼마다 이슈를 둡니다. Web에서는 핸들이 DOM 요소여야 하므로, 와이어 모양을 따로 정해야 하고, 이것도 이슈를 따로 둡니다.
+- **플랫폼.** macOS Kotlin/Native가 먼저입니다(포크 #207). GraalVM macOS 경로에도 슬롯이 있습니다. 소유자가 2026-12-01에 2026-11-13의 결정(슬롯 없음, `nativeViews == null`, 포크 #208)을 다시 열어 바꿨습니다: "다시 열어 만듦". 그래서 `WebView`(FR-92)가 모든 경로에서 동작합니다. 포크가 그 창에 슬롯을 내기 전까지 이 경로의 `AttachNativeView`는 `TableError.NATIVE_VIEW_UNSUPPORTED`입니다(#932). Windows(최상위 HWND의 자식, `dxc_surface`의 형제), Linux X11(최상위 창의 자식 X 창), Android(Compose `AndroidView`), iOS(`UIKitView`)는 같은 와이어로 뒤따르고, 플랫폼마다 이슈를 둡니다. Web의 자리는 아래 "Web 자리"가 정합니다.
+- **Web 자리(`Agreed`, [owner, 2026-12-04], [leader, 2026-12-04]).** 웹 대상에서는 Renderer(Kotlin/Wasm)가 Compose 캔버스 위에 덮개 요소 하나(`position: fixed`, 페이지 전체, `pointer-events: none`)를 두고, 그 안에 뷰마다 담는 요소 하나를 둔다. 와이어는 데스크톱과 같다. 새 태그는 없고 `NativeParentKind`에 값 하나가 더해진다.
+  - **부모 핸들.** `NativeViewParent`의 `kind`는 새 값 `Dom = 6`이고, `handle`은 덮개 요소의 번호 1이다. `scale`은 `window.devicePixelRatio`다.
+  - **핸들은 요소 등록부의 번호다.** 페이지 전역의 등록부 `globalThis.__composeRustNativeViews`(번호에서 `HTMLElement`로 가는 `Map`)에 Host가 자기 요소를 넣고 받은 번호(2 이상)를 `AttachNativeView`의 `handle`로 보낸다. 번호 1은 덮개 요소의 것이다. Host는 Rust API `ui::web::register_element(&HtmlElement) -> NativeHandle`과 `ui::web::unregister_element(NativeHandle)`로 등록한다. 이것은 Host가 자기 DOM 바인딩으로 하는 일이고 경계 호출이 아니다. 이 두 함수는 `web-sys`를 쓰고, `web-sys`는 기능 `web-dom` 아래의 선택 의존성이며 wasm32에서만 들어간다. `webview`는 `web-dom`을 켜므로, `WebView` 없이 `NativeView`에 자기 DOM 요소를 넣는 앱은 `web-dom`만 켜면 된다. 경계 호출 길에는 JS가 없다(PR-6). 등록부에 없는 번호는 `NATIVE_VIEW_REJECTED`다.
+  - **자리와 보이는 영역.** Renderer는 `setFrame`의 물리 픽셀을 `devicePixelRatio`로 나눈 CSS 픽셀로 요소를 놓는다. 조상의 자르기와 구멍은 담는 요소의 `clip-path`(`evenodd` 규칙의 `path()`, 구멍은 둥근 사각형)로 만든다. 브라우저는 `clip-path` 밖에서 포인터를 받지 않으므로, 구멍 안의 입력은 캔버스의 것이 된다. 같은 프레임 규칙은 데스크톱과 같다.
+  - **포커스.** 요소 안의 `focusin`은 `NativeViewFocus(1)`, `focusout`으로 포커스가 요소 밖으로 나가면 `NativeViewFocus(0)`이다. `FocusNativeView`는 요소의 `focus()`와 캔버스의 `focus()`다.
+  - **떼기.** 요소를 덮개에서 빼되 등록부에서는 지우지 않는다. 요소의 주인은 Host다.
+  - Renderer가 스스로 만든 요소(FR-92의 `<iframe>`)는 등록부를 거치지 않고 Renderer 안에서 같은 자리에 붙는다.
+  - 수용 기준은 아래 16, 17이다.
 - **macOS 창의 배경 재질.** macOS에서 네이티브 뷰가 하나라도 보이는 동안, 창은 배경 재질을 키 창이 아닌 창처럼 그립니다. 창 뒤의 내용을 실시간으로 흐리게 하지 않습니다. 실시간 흐림이 켜져 있으면 창 서버가 뷰의 새 자리와 같은 차례의 프레임을 언제나 함께 합성하지는 않기 때문입니다. 이 방식은 잠정적이며 포크가 추적합니다(포크 #233, #239).
 - **오류(NFR-7).** 모두 `ProtocolError`로 보고하고 그 레코드만 버리며, 배치의 나머지는 적용되고 프로세스는 죽지 않습니다.
   - 없는 `node_id`는 `TableError.UNKNOWN_NODE`입니다.
@@ -5636,6 +5846,8 @@ ScrollColumn(
     - #855의 비교(2026-11-19, macOS arm64, 디버그 빌드, 같은 기기와 같은 세션, 부하가 큰 상태): 고치기 전(창 핀 146d920b)의 뷰 넷 비용은 프레임당 0.132ms(표준오차 0.025ms), 뷰 없는 프레임 시간 1.757ms, 허용치 0.225ms입니다. 고친 뒤(창 핀 07ab59eb, 위치만 바뀐 뷰는 `setFrameOrigin:`으로 옮기고 위에 가린 것이 없으면 구멍 목록을 만들지 않음)는 0.138ms(표준오차 0.025ms), 1.732ms, 허용치 0.223ms입니다. 차이는 잡음 안에 있어 줄었다고 볼 수 없습니다. 포크의 측정에서 줄어든 몫은 뷰 넷에 프레임당 10~15µs로, 이 방법의 표준오차보다 작습니다. 뷰마다 드는 비용의 대부분은 뷰의 frame이 바뀔 때 AppKit이 창의 드래그 여백을 다시 계산하는 일(`_resetDragMarginsIfNeeded`)과 그에 따른 Core Animation 반영입니다. 레이어 위치만 옮기면 프레임당 29~33µs로 더 싸지만, NSView의 frame이 그려진 자리와 달라져 히트 테스트와 접근성 frame이 어긋나므로 쓰지 않습니다([leader, provisional] (darkpyonix leader, 2026-11-19)).
     - 재는 방법: 뷰가 없는 화면을 재고 바로 이어서 뷰 넷인 화면을 재는 한 쌍을 열두 번 되풀이합니다. 비용은 쌍마다 잰 차이(뷰 넷 빼기 뷰 없음)의 평균이고, 허용치는 뷰 없는 값 평균의 10% + 0.05ms입니다. 비용에서 그 평균의 표준오차 두 배를 뺀 값이 허용치보다 크면 실패합니다. 이 방법은 기준을 프레임당 약 0.3ms의 분해능으로 확인합니다. 허용치를 그보다 적게 넘는 비용은 감당할 수 있는 표본에서 잡음과 구별되지 않습니다. 구별하려면 약 65쌍, 10분 가량의 측정이 필요합니다. 방법이 실제 비용에서 실패한다는 것은 따로 시험합니다: 뷰 넷인 화면의 스크롤 프레임마다 뷰 없는 화면만큼(0.5ms 이상)의 시간을 일부러 더하면 판정이 예산 초과로 나와야 하고, 이 시험은 CI에서도 판정합니다(시험 이름 fr81_the_frame_budget_method_catches_an_added_cost). 판정 규칙 자체는 창 없이 시험합니다(fr81_frame_budget_does_not_tell_an_overrun_inside_the_noise_from_noise_by_design 등). 어느 측정이든 프레임이 서른 장에 못 미치면 실패합니다([leader, provisional] (darkpyonix leader, 2026-11-16)).
     - CI 러너에서는 두 값을 "budget not judged on CI"라는 말과 함께 찍고 판정하지 않습니다(환경 변수 `CI`가 `true`일 때). 공유 러너의 프레임 시간은 예산의 10%보다 크게 흔들립니다. 프레임이 모자라면 CI에서도 실패합니다. 예산은 개발자 기기와 병합 게이트에서 판정합니다([leader, provisional] (darkpyonix leader, 2026-11-16)).
+16. Web(헤드리스 Chromium): 등록부에 넣은 `<div>`를 붙이면 `NativeViewParent`가 `kind=Dom`, `handle=1`로 한 번 오고, 요소가 노드의 사각형을 따라 같은 프레임에 움직이며, 스크롤 밖으로 나간 절반과 위에 연 `Popover`의 둥근 구멍이 `clip-path`로 가려지고 구멍 안의 누름은 캔버스로 간다(시험 이름 fr81_web_slot_places_clips_and_holes_a_dom_element).
+17. Web: 요소 안의 `focusin`과 밖으로의 `focusout`이 `NativeViewFocus(1)`과 `(0)`을 보내고, 떼기는 요소를 덮개에서 빼되 등록부에 남기며, 등록부에 없는 번호는 `NATIVE_VIEW_REJECTED`다(시험 이름 fr81_web_slot_focus_detach_and_rejection).
 
 ### FR-82 HiDPI 선명도: 장치 픽셀로 그리고, 배율이 바뀌면 새 배율로 다시 그립니다 (`Agreed`, [leader, provisional] (darkpyonix leader, 2026-11-13), 이슈 #18)
 
@@ -5991,6 +6203,65 @@ DOM에서 `tabindex`와 `onkeydown`을 가진 요소는 자기가 포커스를 �
 3. 폭이 좁게 제약된 부모 안에서 `UnboundedWidth`와 `ObserveSize`를 가진 노드가 부모의 최대 폭보다 넓은 고유 너비를 `ObserveSize`로 보고합니다 (`fr87_unbounded_width_reports_natural_size`).
 4. 부모 레이아웃 관점에서는 `UnboundedWidth` 노드의 레이아웃 크기가 부모의 제약 폭으로 유지됩니다 (`fr87_unbounded_width_layout_clamped_to_parent`).
 5. 슬롯보다 넓은 내용물은 슬롯에 맞춰 잘려 그려집니다. 슬롯의 오른쪽 가장자리 바로 바깥 픽셀은 내용물의 색이 아니라 뒤의 바탕색입니다 (`fr87_unbounded_width_content_is_clipped_to_the_slot`).
+
+### FR-93 앱 생명주기와 저전력 모드를 Host가 압니다 (`Agreed`, `[leader, 2026-12-04, 이슈 #1173]`)
+
+요청한 쪽: darkpyonix-ember의 iOS 클라이언트(darkpyonix-ember#1333). Ember는 플랫폼 접착 코드를 직접 쓸 수 없습니다. 지금 Host는 `LifecycleStop`을 받으면 타이머와 애니메이션을 억제하지만, 앱 코드가 그 상태를 읽을 Rust API가 없습니다. 그래서 Ember Android는 자기 접착 코드를 따로 두고 있습니다. iOS 렌더러는 `LifecycleStart`/`LifecycleStop`을 보내지 않아서, iOS 앱은 백그라운드에서도 Host 타이머가 돕니다. 저전력 모드는 와이어에도 Rust에도 Kotlin에도 없습니다.
+
+#### 93.1 생명주기
+
+- 와이어는 그대로 씁니다. `LifecycleStart`(태그 19)와 `LifecycleStop`(태그 20)의 뜻은 PR-5와 같습니다. 그리는 일이 실제로 멈추는 경계입니다.
+- iOS: `UIApplicationDidEnterBackgroundNotification`에서 `LifecycleStop`을, `UIApplicationWillEnterForegroundNotification`에서 `LifecycleStart`를 보냅니다. 장면이 여럿이면 마지막 장면이 백그라운드로 갈 때 한 번, 첫 장면이 돌아올 때 한 번입니다. 앱 단위 알림이 이미 그렇게 오기 때문입니다.
+- iOS의 비활성(`willResignActive`/`didBecomeActive`: 제어 센터, 전화, 앱 전환기)은 생명주기가 아닙니다. 그동안에도 화면은 보이고 그리기는 멈추지 않습니다. 지금처럼 `WindowFocusChanged`(FR-53)로 갑니다. 비활성을 `LifecycleStop`으로 치면 전화가 올 때마다 타이머가 멈추고 Android와 뜻이 갈립니다.
+- Android: 지금 그대로 `onStop`/`onStart`입니다(PR-5).
+- Web: `document`의 `visibilitychange`에서 `document.hidden`이 참이 되면 `LifecycleStop`을, 거짓이 되면 `LifecycleStart`를 보냅니다. 탭이 숨으면 브라우저가 `requestAnimationFrame`을 멈추므로 그리는 일이 실제로 멈추는 경계이고, 뜻이 PR-5와 같습니다. 그래서 모든 대상에서 앱이 같은 훅 하나를 읽습니다.
+- 데스크톱(macOS, Windows, Linux): 보내지 않습니다. 창의 최소화와 가려짐은 FR-53의 창 상태입니다.
+- 같은 값은 연달아 보내지 않습니다. 시작할 때 앱이 이미 백그라운드이면(iOS의 백그라운드 실행, Web의 숨은 탭에서 연 페이지) 첫 프레임 전에 `LifecycleStop`을 한 번 보냅니다. 앞에서 시작하면 아무것도 보내지 않습니다. Host의 시작값이 실행 중이기 때문입니다.
+
+#### 93.2 저전력 모드
+
+- 새 이벤트 `PowerModeChanged`, 이벤트 태그 85, 이벤트 페이로드 타입 51 `PowerMode`입니다. `ReducedMotionChanged`(FR-41.2), `ColorSchemeChanged`(FR-44)처럼 노드가 아니라 Host에게 오며, `node_id = 0`, `handler_id = 0`입니다.
+- 페이로드는 `mode: u32`이고 열거형 `PowerMode`(`Normal = 1`, `Low = 2`, `Unknown = 3`)입니다. 레코드는 20바이트(머리 16, `mode@16`)입니다. 모르는 값은 `ProtocolError`입니다.
+- 렌더러가 시작한 뒤 첫 프레임 전에 한 번, 그 뒤 값이 바뀔 때만 보냅니다. 같은 값은 연달아 오지 않습니다.
+- 읽는 곳:
+  - iOS와 macOS: `NSProcessInfo.processInfo.isLowPowerModeEnabled`, 바뀜은 `NSProcessInfoPowerStateDidChangeNotification`입니다. 이 알림은 아무 스레드에서나 오므로 메인 큐로 옮긴 뒤 보냅니다. 보내기는 PR-1대로 UI 스레드에서만 합니다. macOS 12보다 낮아 값이 없으면 `Unknown`입니다.
+  - Android: `PowerManager.isPowerSaveMode`, 바뀜은 `ACTION_POWER_SAVE_MODE_CHANGED` 브로드캐스트입니다.
+  - Windows: `GetSystemPowerStatus`의 `SystemStatusFlag`(절전 모드 켜짐)이고, 바뀜은 `GUID_POWER_SAVING_STATUS` 알림 등록으로 압니다.
+  - Linux와 Web: 읽을 OS 값이 없으므로 `Unknown`을 한 번 보냅니다.
+- 데스크톱의 전원 상태 읽기는 렌더러가 OS에 묻는 것이고 창 코드가 아니므로 포크 규칙(D19)에 걸리지 않습니다.
+- **렌더러는 이 값으로 스스로 아무것도 줄이지 않습니다.** 무엇을 늦출지(푸시 주기 등)는 Host의 앱이 정합니다. OS가 이미 하는 일(화면 주사율 제한 등)은 그대로 둡니다.
+- 스키마 해시가 바뀌고 `EventPayloadType`이 하나 늘며 프로토콜 벡터에 레코드가 하나 붙습니다. 기존 레코드의 바이트는 그대로입니다.
+
+#### 93.3 Rust API
+
+```rust
+pub enum AppLifecycle { Foreground, Background }   // 시작값은 Foreground
+pub fn use_app_lifecycle() -> AppLifecycle;        // 구독, 바뀌면 그 컴포넌트를 다시 그립니다
+pub fn app_lifecycle() -> AppLifecycle;            // 구독 없는 읽기, 워커 스레드에서도 읽힙니다
+
+pub enum PowerMode { Normal, Low, Unknown }        // 스키마의 와이어 열거형, 시작값은 Unknown
+pub fn use_power_mode() -> PowerMode;
+pub fn power_mode() -> PowerMode;
+```
+
+- `use_reduced_motion`/`reduced_motion`과 같은 짝입니다. 값은 Host의 원자 변수에 두어 PR-3의 워커 스레드(푸시 루프 등)가 UI 스레드를 거치지 않고 읽습니다.
+- 워커가 기다릴 수 있도록 바뀔 때 깨우는 구독을 둡니다(`subscribe_app_lifecycle`, `subscribe_power_mode`, 돌려받은 값을 떨어뜨리면 풀립니다). 이 구독이 Ember Android의 접착 코드를 대신합니다.
+- `use_app_lifecycle`은 기존 생명주기 억제 상태를 읽는 공개 창입니다. 억제 동작 자체는 바뀌지 않습니다.
+- 정상 상태 힙 할당은 0입니다(NFR-9). 이벤트 하나에 원자 쓰기 하나와 구독자 깨우기입니다.
+
+#### 93.4 수용 기준
+
+1. `PowerModeChanged`가 Rust와 Kotlin에서 같은 바이트로 인코딩, 디코딩되고 20바이트입니다. 모르는 `mode`는 `ProtocolError`입니다(`fr93_power_mode_event_round_trips`, `fr93_unknown_power_mode_is_a_protocol_error`).
+2. Host: `LifecycleStop`을 받으면 `app_lifecycle()`이 `Background`가 되고 `use_app_lifecycle`을 읽는 컴포넌트만 다시 그려지며, `LifecycleStart`에서 `Foreground`로 돌아옵니다. 기존 타이머 억제는 그대로입니다(`fr93_lifecycle_events_reach_the_app_api`).
+3. Host: `PowerModeChanged(Low)`가 `power_mode()`와 구독한 워커 스레드에 닿습니다(`fr93_power_mode_wakes_a_worker_subscription`). 정상 상태 할당은 0입니다(`fr93_power_mode_event_allocates_nothing`).
+4. iOS 렌더러(시뮬레이터, `./kotlin test -m ios`): 알림 센터에 백그라운드 진입과 앞 복귀 알림을 직접 게시하면 `FakeHostConnection`이 `LifecycleStop`, `LifecycleStart`를 차례로 한 번씩 받고, 같은 알림을 두 번 게시해도 한 번입니다(`fr93_ios_background_and_foreground_send_lifecycle_once`). `willResignActive`만 게시하면 생명주기 이벤트가 오지 않습니다(`fr93_ios_resign_active_is_not_a_lifecycle_stop`).
+5. iOS 렌더러: 시작할 때 `PowerModeChanged`가 첫 프레임 전에 한 번 오고, 전원 상태 알림을 게시하면 값이 바뀐 때만 다시 옵니다(`fr93_ios_power_mode_is_reported_at_start_and_on_change`).
+6. Android(에뮬레이터 계측): 같은 시험입니다(`fr93_android_power_mode_is_reported_at_start_and_on_change`). 생명주기는 PR-5의 기존 시험입니다. 에뮬레이터는 `adb shell settings put global low_power 1`로 자동화됩니다.
+7. macOS와 Windows 렌더러: 시작할 때 현재 값이 한 번 오고, 전원 상태 알림에서 값이 바뀐 때만 다시 옵니다(`fr93_macos_power_mode_is_reported_at_start_and_on_change`, `fr93_windows_power_mode_is_reported_at_start_and_on_change`). Linux 렌더러는 `Unknown`을 한 번 보냅니다(`fr93_linux_power_mode_is_unknown`).
+8. Web 렌더러: `visibilitychange`로 숨으면 `LifecycleStop`, 보이면 `LifecycleStart`가 한 번씩 오고, 같은 상태가 다시 와도 보내지 않습니다. 전원 모드는 `Unknown` 한 번입니다(`fr93_web_visibility_change_sends_lifecycle_once`).
+9. 시뮬레이터 실행(#1174): 앱을 띄우고 `xcrun simctl launch`로 다른 앱을 앞에 세웠다가 돌아오면 로그에 `Background` 뒤 `Foreground`가 찍힙니다(`fr93_ios_app_goes_to_background_and_back_on_the_simulator`).
+
+손으로 확인하는 것: 실제 iOS 기기와 macOS, Windows에서 저전력 모드(절전 모드)를 켜고 끄면 재시작 없이 `PowerModeChanged`가 옵니다. 시뮬레이터에는 저전력 모드 스위치가 없어 기준 5는 알림 게시로만 자동화됩니다. 기기 확인은 손으로 하고 이 항목에 날짜와 기기를 적습니다.
 
 ### FR-96 `VideoPlayer`와 `AudioPlayer`: 미디어 재생 위젯 (`Agreed`, 이슈 #1168, [leader, 2026-12-04, 이슈 #1168])
 
@@ -6354,6 +6625,7 @@ compose_rust_host_dispatch_event: click 1
   - Surface 파괴와 config change: Compose만 재구성됩니다. VirtualDom도 노드 테이블도 프로세스에 남으므로, 다시 만들어진 Activity는 같은 테이블을 그대로 그립니다. 경계 호출도 상태 손실도 없고, `Resync`는 이 자리에서 보내지 않습니다.
   - `Resync`는 노드 테이블을 지킬 수 없는 Renderer를 위한 것입니다. Host는 이미 보낸 트리의 사본을 들고 있지 않아서 애플리케이션을 처음부터 다시 만들어 답하며, 그래서 돌아오는 배치의 노드 id는 1부터 다시 시작하고 컴포넌트 상태는 사라집니다. 받는 쪽은 그 배치가 오기 전에 기존 트리와 에셋과 메시지를 먼저 버려야 합니다. 지킬 수 있는 테이블은 지키는 쪽이 언제나 낫습니다.
   - `onStop`/`onStart`: `LifecycleStop`과 `LifecycleStart`를 보냅니다. Host는 그 사이에 도착한 워커의 프레임 요청을 기억만 해 두었다가 시작할 때 한 번 내보내고, 그동안 타이머와 애니메이션은 억제됩니다. `Resumed`/`Paused`/`Destroyed`로 나누지 않습니다. 그리는 일이 실제로 멈추는 경계는 `onStop`이고, `Destroyed`는 프로세스가 사라지는 자리라 Host가 들을 수 없습니다.
+    - 다른 플랫폼(iOS, Web)의 생명주기와 앱이 이 상태를 읽는 API는 FR-93이 정합니다.
     - 예외는 알림입니다(FR-36, 2026-10-03, `Draft`). 멈춘 동안 Host의 알림 대기열에 알림이 들어오면 Host는 그 요청을 미루지 않고 내보내고, Renderer는 PR-3의 개정대로 멈춘 클록 밖에서 `render_frame`을 한 번 부릅니다. 알림은 사용자가 화면을 보지 않을 때 나가야 하는 것이기 때문입니다. 타이머와 애니메이션의 억제는 그대로입니다.
   - 프로세스 kill: 메모리 상태는 복원하지 않습니다. 필요하면 `SaveState`로 작은 blob을 `onSaveInstanceState`에 저장합니다.
 - 에셋: Android은 렌더러 자신의 SVG 읽개로 SVG를 읽고, 데스크톱 Skia와 같은 규칙을 따릅니다(이슈 #567). 루트의 `width`와 `height`는 SVG의 뜻 그대로 픽셀입니다. `VectorIcon`은 영향이 없습니다. 모양을 그리는 것은 디자인 시스템이기 때문입니다.
@@ -6545,7 +6817,7 @@ pr6 forwarder cost: 12.15 ns/call across the boundary, 0.44 ns/call in this modu
 | ID | 요구사항 | 수용 기준 | 상태 |
 |---|---|---|---|
 | NFR-1 | JVM 불필요 | 배포물에 JRE가 없고, `java`가 없는 머신에서 실행됨 | Agreed |
-| NFR-2 | 코어 웹뷰 불필요 | 코어 크레이트는 WKWebView, WebView2, WebKitGTK에 링크하지 않음(웹뷰는 opt-in 별도 크레이트로만 제공) | Agreed |
+| NFR-2 | 웹뷰는 쓸 때만 | `WebView`(FR-92)와 웹뷰 연결 코드는 Cargo 기능 `webview`(기본 꺼짐)를 켠 앱에만 빌드되고 링크되며, 켠 앱도 웹뷰 라이브러리(WKWebView, WebView2, WebKitGTK)는 첫 `WebView` 노드가 만들어질 때 불러옴(INTENT C1, 소유자 2026-11-27, [leader, 2026-11-29]). 2026-12-04에 옛 NFR-2("코어 웹뷰 불필요")를 이 문장이 한 번에 대신했다([leader, 2026-12-04]). 데스크톱 렌더러 자산은 웹뷰 있음과 없음 두 벌이다(FR-92) | Agreed |
 | NFR-3 | 데스크톱 무게 | 빈 창 < 56MB(OS별 지표는 아래), 배포 용량 < 100MB. 측정 기준과 근거는 §5.2. 한도는 56MB 그대로이고, 지표와 상태는 OS별이다 ([leader, 2026-11-22]). **macOS**: 지표 physical footprint. 충족. Kotlin/Native 렌더러의 값은 35.1~39MB이고 `docs/platforms.md`의 "빈 창 하나가 쓰는 메모리"가 적고 있다. **Windows**: 지표 private working set. 충족. +60초 18.8MiB, +10초 19.9MiB. CI 러너의 WARP(소프트웨어 D3D12) 어댑터에서 잰 값이고 실행 45010220308이 근거다. **Linux**: 지표 PSS. CI에서는 판정하지 않음. Xvfb 위의 Mesa 소프트웨어 GL(llvmpipe)에서 +60초 81.1MiB, +10초 82.3MiB이고 실행 45010220308이 근거다. 소프트웨어 GL이 약 40MiB이고 나머지는 중앙값에서 약 41MiB다. 하드웨어 GPU를 쓰는 Linux의 판독은 소유자 항목이다(DarkPyonix/darkpyonix#141) | Agreed |
 | NFR-4 | 플랫폼 | macOS, Windows, Linux 데스크톱, iOS, Android, Web(wasm). Android와 Web의 경계는 PR-5, PR-6 참조. **2026-09-22 충족으로 적었던 기록**: 같은 샘플을 macOS와 iOS 시뮬레이터와 Android 에뮬레이터와 Chromium에서 띄워 같은 화면이 나오는 것을 확인했고, Linux와 Windows는 CI가 빌드하고 스모크 테스트를 돌립니다. **2026-11-21에 `Done`에서 `Agreed`로 되돌렸습니다([leader, 2026-11-21]).** 이 기록이 스스로 적듯 Linux와 Windows는 빌드와 스모크 테스트까지이고, 같은 화면을 확인한 기록이 없습니다. 또 macOS의 확인은 데스크톱 렌더러가 Kotlin/Native 정적 렌더러로 바뀌기(NFR-14, 2026-10-04) 전의 렌더러로 한 것입니다 | Agreed |
 | NFR-5 | 개발 경험 | Renderer는 JVM 개발 셸에서 hot reload와 `@Preview`로 작업 가능. native-image 빌드는 개발 루프에 필요 없음. 새 머신의 준비 상태를 `scripts/setup-check.sh` 한 번으로 확인 가능 | Agreed |

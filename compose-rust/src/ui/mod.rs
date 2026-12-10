@@ -42,6 +42,8 @@ pub(crate) mod lazy_state;
 pub(crate) mod media;
 pub(crate) mod rich;
 pub(crate) mod text_handle;
+#[cfg(all(feature = "web-dom", target_arch = "wasm32"))]
+pub mod web;
 pub(crate) mod widgets;
 
 pub use crate::boundary::LaunchBuilder;
@@ -91,6 +93,8 @@ pub use text_handle::{TextFieldHandle, use_text_field_handle};
 // Each name is a function and a call macro. The macro is hidden where it is defined, and
 // rustdoc leaves out a re-export of a hidden item unless the re-export is inlined, so
 // without this `ui` would list the functions and none of the macros.
+#[cfg(feature = "webview")]
+pub use crate::web_view::{WebViewHandle, use_web_view_handle};
 #[doc(inline)]
 pub use functions::{
     AudioPlayer, Badge, Box, Button, Canvas, Card, Checkbox, Chip, Column, DatePicker, Dialog,
@@ -101,6 +105,9 @@ pub use functions::{
     Spacer, SplitPane, Submenu, Surface, Switch, Tabs, Text, TextField, TimePicker, Tooltip,
     TopAppBar, VideoPlayer, Window,
 };
+#[cfg(feature = "webview")]
+#[doc(inline)]
+pub use functions::{WebSource, WebView, WebViewConfig};
 pub use lazy::LazyListScope;
 pub use lazy_state::{LazyListState, remember_lazy_list_state};
 pub use widgets::{ScrollState, remember_scroll_state};

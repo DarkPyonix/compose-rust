@@ -6,6 +6,7 @@
 
 package dev.darkpyonix.composerust.ui.platform
 
+import dev.darkpyonix.composerust.foundation.WebViewLoop
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -513,7 +514,11 @@ internal class LinuxWindow private constructor(
                 // at all. Waiting the frame's length rather than sleeping afterwards, because a
                 // window with nothing happening should rest rather than spin, and because a
                 // resize that arrives during the wait is drawn inside it.
-                x11.pump(FRAME_MILLISECONDS)
+                // A webview's own loop (WebKitGTK) runs here too while one lives: its descriptors
+                // end the wait as soon as one is readable, the wait is no longer than its next
+                // timer, and what it has ready runs after the wait.
+                WebViewLoop.wait(FRAME_MILLISECONDS.toInt()) { millis, descriptors -> x11.pump(millis, descriptors) }
+                WebViewLoop.pump()
                 focused = x11.isFocused
                 onTurn()
                 // Before the events and before the drawing. What is waiting here is the scene's
@@ -552,7 +557,8 @@ internal class LinuxWindow private constructor(
      * scene's work, and [processTurn]. Waits up to a frame's length for the server first.
      */
     internal fun stepOnce() {
-        x11.pump(FRAME_MILLISECONDS)
+        WebViewLoop.wait(FRAME_MILLISECONDS.toInt()) { millis, descriptors -> x11.pump(millis, descriptors) }
+        WebViewLoop.pump()
         focused = x11.isFocused
         onTurn()
         val woken = work.takeWake()

@@ -3,6 +3,7 @@
 
 package dev.darkpyonix.composerust.ui.platform
 
+import dev.darkpyonix.composerust.foundation.WebViewLoop
 import androidx.compose.ui.graphics.asComposeCanvas
 import dev.darkpyonix.composerust.ui.SceneFrames
 import androidx.compose.ui.scene.ComposeScene
@@ -45,6 +46,10 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
     // thread, which is the one every later call to it is made from.
     // The window shows nothing behind itself, so a design is told it has no material.
     installNativeWindowHooks(backdropSupported = false)
+    // The window places platform views (a `WebView` node's among them) through the fork's
+    // slots, so a view is not refused as unsupported. Said before the Host starts, because its
+    // first batch can already ask for one.
+    dev.darkpyonix.composerust.foundation.NativeViewPlatform.available = true
     val host = dev.darkpyonix.composerust.runtime.ComposeRustHost(NativeHostConnection())
     host.start()
     var closed = false
@@ -53,6 +58,13 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
     val asked = host.table.window
     val options = nativeWindowOptions(host, backdropSupported = false)
     val window = ForkX11Window()
+    // The window's platform view slot: views are made against its X window and placed above
+    // the scene by the fork's X11 native views.
+    val nativeViews = GraalNativeViewWindow(
+        slots = { window.nativeViews },
+        parentKind = dev.darkpyonix.composerust.protocol.NativeViewWire.PARENT_X11,
+        measuredScale = { window.measure().scale },
+    )
     window.resizable = options.resizable
     window.backdrop = false
     val heard = ArrayList<WindowEvent>()
@@ -65,7 +77,12 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
             semanticsRef?.perform(id, action, argument) ?: false
 
         override fun onEvent(event: WindowEvent) {
+            nativeViews.onWindowEvent(event)
             heard.add(event)
+        }
+
+        override fun onScaleChanged(scale: Float) {
+            nativeViews.onScaleChanged(scale)
         }
 
         // Queued with the rest, so the scene takes the new size on the loop's turn.
@@ -159,6 +176,7 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
         dev.darkpyonix.composerust.foundation.DrawnOsMenuHost(drawnMenu) {
             androidx.compose.runtime.CompositionLocalProvider(
                 androidx.compose.foundation.LocalContextMenuRepresentation provides contextMenu,
+                dev.darkpyonix.composerust.foundation.LocalNativeViewWindow provides nativeViews,
             ) {
                 NativeWindowContent(
                     host,
@@ -221,7 +239,10 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
             // or not at all. Waiting the frame's length rather than sleeping afterwards,
             // because a window with nothing happening should rest rather than spin, and
             // because a resize that arrives during the wait is drawn inside it.
-            window.pump(TURN_WAIT_MILLIS)
+            WebViewLoop.wait(TURN_WAIT_MILLIS.toInt()) { millis, descriptors -> window.pump(millis, descriptors) }
+            // A webview's own loop (WebKitGTK) runs once a turn while one lives, after the wait,
+            // which its descriptors end as soon as one is readable.
+            WebViewLoop.pump()
             // Before the events and before the drawing. What is waiting here is the
             // scene's own work, and a list that asked for rows on the last frame wants
             // them in hand before this one is measured.

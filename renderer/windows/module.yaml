@@ -60,6 +60,10 @@ dependencies:
   # The window itself: the Kotlin/Native layer over the fork's Win32 C (Win32NativeWindow,
   # Win32Loop), published for mingwX64 by the same script on Windows.
   - org.thisisthepy.compose.window:windows-shared:1.13.0-rc01-ext.2
+  # The webview host for `WebView` nodes: WebView2, whose loader is opened at the first node.
+  # Linked only into a renderer built with web content (COMPOSE_RUST_WEBVIEW=1):
+  # scripts/webview-variant.sh turns each `#webview:` line into a dependency for that build.
+  #webview: - org.thisisthepy.compose.window:windows-webview:1.13.0-rc01-ext.2
 
 test-dependencies:
   - $kotlin.test

@@ -210,6 +210,17 @@ pub fn lazy_asset(kind: AssetKind, bytes: &'static [u8]) -> u32 {
     asset_id
 }
 
+/// An id for bytes that are registered, used and released inside one batch, such as the
+/// body of a web answer too long for its record. Counted with every other id, so it never
+/// names an asset the application holds, and never kept, so nothing is sent again after a
+/// resync.
+#[cfg(feature = "webview")]
+pub(crate) fn transient_id() -> u32 {
+    let asset_id = LAST_ID.get() + 1;
+    LAST_ID.set(asset_id);
+    asset_id
+}
+
 /// The Renderer needs the bytes of `asset_id`: queues its registration for the next batch.
 ///
 /// Returns false for an id the Host has nothing for, which is the Renderer's mistake and

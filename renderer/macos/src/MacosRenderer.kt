@@ -77,6 +77,9 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     // This renderer's windows have a place for the Host's platform views, so a batch that
     // attaches one is not refused.
     dev.darkpyonix.composerust.foundation.NativeViewPlatform.available = true
+    // Web content goes in the same slot, in a renderer built with it. Nothing of WebKit is
+    // touched until the first `WebView` node asks for a view.
+    installWebViews()
     val application = NSApplication.sharedApplication()
     // An executable that is not inside a bundle is not, by default, something the system
     // will put in front of anything else: it has no place in the dock and cannot take the
@@ -128,6 +131,9 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     val host = ComposeRustHost(connection())
     fileDialogs.nodeWindow = { id -> host.table.fileDialogs.windowResolver(id) }
     host.start()
+    // Low Power Mode, before the first frame and on every change. A desktop window has no
+    // lifecycle to report: being minimised or covered is the window's state, not a stop.
+    ApplePowerModeReporter(host).install()
     // Quitting ends the process from inside the run loop, so `run` below never returns to
     // say so. What this application posted is taken back when the platform says it is
     // about to go: a notification left behind would point at work no process knows about.

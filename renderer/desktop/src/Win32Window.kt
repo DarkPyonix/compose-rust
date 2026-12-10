@@ -128,6 +128,10 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
     // like is in its first batch and a window cannot be told afterwards. Started on this
     // thread, which is the one every later call to it is made from: the boundary is a
     // direct call on one thread and the Host keeps its state there.
+    // The window places platform views (a `WebView` node's among them) through the fork's
+    // slots, so a view is not refused as unsupported. Said before the Host starts, because its
+    // first batch can already ask for one.
+    dev.darkpyonix.composerust.foundation.NativeViewPlatform.available = true
     val host = dev.darkpyonix.composerust.runtime.ComposeRustHost(NativeHostConnection())
     host.start()
     var exitRequested = false
@@ -176,6 +180,16 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
     // The window's own light or dark, for what the system draws of it: the caption of a window
     // with the system's chrome, and the frame of every window. Given before the first frame
     // from the theme the first batch set, and again in the scene below whenever it changes.
+    // The window's platform view slot: views are made against its HWND and placed above the
+    // scene by the fork's Win32 native views.
+    val nativeViews = GraalNativeViewWindow(
+        slots = { window.nativeViews },
+        parentKind = dev.darkpyonix.composerust.protocol.NativeViewWire.PARENT_WIN32,
+        measuredScale = { window.measure().scale },
+    )
+    // The scale the views were last told of. The window reports no scale change of its own, so
+    // it is read each turn, as the frame reads it.
+    var viewScale = window.measure().scale
     val colorScheme = WindowSchemeFollower { scheme -> setWindowColorScheme(windowAppearanceCode(scheme)) }
     colorScheme.follow(host.table.theme)
     // Resize frames on the CPU, copied into the window before the resize returns, unless
@@ -278,6 +292,7 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
             androidx.compose.ui.platform.LocalClipboardManager provides WindowClipboardManagerInstance,
             dev.darkpyonix.composerust.runtime.LocalWindowActions provides actions,
             dev.darkpyonix.composerust.runtime.LocalWindowDrag provides { beginNativeWindowDrag(0) },
+            dev.darkpyonix.composerust.foundation.LocalNativeViewWindow provides nativeViews,
         ) {
             dev.darkpyonix.composerust.foundation.ProvideOsMenu(osMenu) {
                 SingleWindowHostContent(singleWindow, caption = caption)
@@ -358,6 +373,7 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
                 LatencyTrace.mark("synthetic ${event.kind} sent")
             }
             for (event in window.drainEvents()) {
+                nativeViews.onWindowEvent(event)
                 if (report && event.kind != WindowEvent.POINTER_MOVE) {
                     System.err.println("compose-rust: window heard $event")
                 }
@@ -374,6 +390,12 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
                 scene.receive(event)
                 textInput.receive(event)
                 heard = true
+            }
+            // A move to a screen of another density: the Host hears the new scale with the views.
+            val nowScale = window.measure().scale
+            if (nowScale != viewScale) {
+                viewScale = nowScale
+                nativeViews.onScaleChanged(nowScale)
             }
             // Only when there is something to draw. A window that is being looked at
             // rather than used should cost a comparison a frame.

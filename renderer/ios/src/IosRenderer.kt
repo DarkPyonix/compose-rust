@@ -15,6 +15,8 @@ import dev.darkpyonix.composerust.runtime.ComposeRustHost
 import dev.darkpyonix.composerust.runtime.HostConnection
 import dev.darkpyonix.composerust.runtime.reduceTransparency
 import kotlinx.cinterop.ObjCObjectBase.OverrideInit
+import kotlinx.cinterop.objcPtr
+import kotlinx.cinterop.toLong
 import platform.Foundation.NSClassFromString
 import platform.Foundation.NSItemProvider
 import platform.Foundation.NSNotificationCenter
@@ -172,6 +174,9 @@ private object IosRendererSession {
         // are already the application's own.
         dev.darkpyonix.composerust.runtime.platformZoomLevelStore = { UserDefaultsZoomLevel }
         NativeViewPlatform.available = true
+        // Web content goes in the same slot, in a renderer built with it; WebKit is touched
+        // at the first `WebView` node.
+        installWebViews()
         installIosBack()
     }
 
@@ -180,6 +185,10 @@ private object IosRendererSession {
         ensurePlatformConfigured()
         val created = ComposeRustHost(hostConnectionFactory())
         created.start()
+        // Before the first frame: whether the application starts in the background, and
+        // the power mode, then each change the system announces.
+        IosLifecycleReporter(created).install()
+        ApplePowerModeReporter(created).install()
         host = created
         return created
     }
@@ -388,6 +397,8 @@ private class RendererSceneDelegate : UIResponder, UIWindowSceneDelegateProtocol
 
     override fun sceneDidDisconnect(scene: UIScene) {
         trackedScene?.disconnect()
+        // The window's web views go with it; its native view slot was keyed by the window.
+        sceneWindowHandle?.let { releaseWebViews(it.objcPtr().toLong()) }
         sceneWindowHandle = null
     }
 

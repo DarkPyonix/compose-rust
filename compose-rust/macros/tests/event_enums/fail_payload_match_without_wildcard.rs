@@ -73,6 +73,9 @@ fn handle(payload: &EventPayload<'_>) {
         EventPayload::MediaStateChanged { .. } => {}
         EventPayload::MediaPosition { .. } => {}
         EventPayload::MediaError { .. } => {}
+        EventPayload::WebText { .. } => {}
+        EventPayload::WebResourceRequest { .. } => {}
+        EventPayload::PowerModeChanged(_) => {}
     }
 }
 

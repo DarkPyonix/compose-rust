@@ -133,6 +133,7 @@ external fun hostLendEventBuffer(minLength: Int): Int
       'creates it, and this module imports the loader, so a page without it was not ' +
       'built from the generated files.');
   }
+  const glue = globalThis.__composeRustHostGlue;
   const memory = wasmExports.memory;
   const pages = memory.buffer.byteLength / 65536;
   // This module's memory starts at zero pages and the Host's import declares a minimum,
@@ -172,8 +173,16 @@ external fun hostLendEventBuffer(minLength: Int): Int
     },
     __wbindgen_placeholder__: unbound('__wbindgen_placeholder__'),
     __wbindgen_externref_xform__: unbound('__wbindgen_externref_xform__'),
+    // The glue wasm-bindgen wrote for the Host's DOM calls, when it has any (see the loader).
+    ...(glue ? { [glue.namespace]: glue.module } : {}),
   }).then((instance) => {
     const host = instance.exports;
+    if (glue) {
+      // The glue calls back into the Host's exports, so it has to hold them before the
+      // Host starts, and wasm-bindgen's start sets up the table its references live in.
+      glue.module.__wbg_set_wasm(host);
+      if (host.__wbindgen_start) host.__wbindgen_start();
+    }
     const block = host.compose_rust_host_web_start();
     if (block < 4194304) {
       // Either the Host could not start, or its data landed in the half of the memory this

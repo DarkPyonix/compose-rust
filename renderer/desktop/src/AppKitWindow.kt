@@ -44,7 +44,6 @@ import org.thisisthepy.compose.window.graalvm.macos.NativeWindow
 import org.thisisthepy.compose.window.graalvm.macos.resizeSoakState
 import org.thisisthepy.compose.window.graalvm.macos.configureNativeWindow
 import org.thisisthepy.compose.window.graalvm.macos.describeTo
-import org.thisisthepy.compose.window.graalvm.macos.drainWindowEvents
 import org.thisisthepy.compose.window.graalvm.macos.forgetFrameCallback
 import org.thisisthepy.compose.window.graalvm.macos.frameTimeNanos
 import org.thisisthepy.compose.window.graalvm.macos.installApplicationMenu
@@ -140,6 +139,10 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
     // like is in its first batch and a window cannot be told afterwards. Started on this
     // thread, which is the one every later call to it is made from: the boundary is a
     // direct call on one thread and the Host keeps its state there.
+    // The window places platform views (a `WebView` node's among them) through the fork's
+    // slots, so a view is not refused as unsupported. Said before the Host starts, because its
+    // first batch can already ask for one.
+    dev.darkpyonix.composerust.foundation.NativeViewPlatform.available = true
     val host = dev.darkpyonix.composerust.runtime.ComposeRustHost(NativeHostConnection())
     host.start()
     var exitRequested = false
@@ -171,6 +174,13 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
     // The window's appearance is the theme's scheme, not the system's: the material behind
     // the scene is drawn in it. Given before the first frame from the theme the first batch
     // set, and again in the scene below whenever the application changes it.
+    // The window's platform view slot: views are made against its slot root NSView and placed
+    // above the scene by the fork's AppKit native views.
+    val nativeViews = GraalNativeViewWindow(
+        slots = { window.nativeViews },
+        parentKind = dev.darkpyonix.composerust.protocol.NativeViewWire.PARENT_APPKIT,
+        measuredScale = { window.measure().scale },
+    )
     val appearance = WindowSchemeFollower { scheme -> window.setAppearanceCode(windowAppearanceCode(scheme)) }
     appearance.follow(host.table.theme)
     val context = org.jetbrains.skia.DirectContext.makeMetal(window.device, window.queue)
@@ -258,6 +268,7 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
         }
         androidx.compose.runtime.CompositionLocalProvider(
             androidx.compose.foundation.LocalContextMenuRepresentation provides menu,
+            dev.darkpyonix.composerust.foundation.LocalNativeViewWindow provides nativeViews,
         ) {
             dev.darkpyonix.composerust.foundation.ProvideOsMenu(osMenu) {
                 NativeWindowContent(
@@ -323,13 +334,16 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
         fun followScale(): Boolean {
             val now = window.measure()
             val change = backingScale.follow(now.width, now.height, now.scale) ?: return false
+            if (change.density.density != scene.density.density) nativeViews.onScaleChanged(now.scale)
             scene.density = change.density
             size = change.size
             scene.size = size
             return true
         }
         if (followScale()) heard = true
-        val events = drainWindowEvents()
+        // Through the window rather than the process queue: the window puts where the focus went
+        // among its native views into what it hands back.
+        val events = window.drainEvents()
         for (event in synthetic?.due(System.nanoTime(), size) ?: emptyList()) {
             modifiers.heard(event)
             scene.receive(event)
@@ -337,6 +351,7 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
             LatencyTrace.mark("synthetic ${event.kind} sent")
         }
         for (event in events) {
+            nativeViews.onWindowEvent(event)
             // A reader asked a control to do something. It goes to the control, not to the
             // scene as input; a new value arrives apart from the event because it can be
             // longer than an event's text.

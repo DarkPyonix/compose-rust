@@ -6,9 +6,9 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
 
-enum class WidgetKind { Column, Row, Box, Text, TextField, Button, Spacer, LazyColumn, ScrollColumn, Image, Icon, Checkbox, RadioButton, Switch, Slider, ProgressIndicator, Divider, Card, Surface, Dialog, Menu, Tabs, TopAppBar, LazyRow, Tooltip, Canvas, DatePicker, TimePicker, Dropdown, Navigation, NavigationItem, Sheet, Scaffold, ScaffoldSlot, LazyGrid, FileDropTarget, ScrollRow, Chip, FloatingAction, Badge, SelectionContainer, SplitPane, CodeEditor, AbsoluteBox, Window, FlowRow, Popover, NativeView, VideoPlayer, AudioPlayer, LinearProgressIndicator }
+enum class WidgetKind { Column, Row, Box, Text, TextField, Button, Spacer, LazyColumn, ScrollColumn, Image, Icon, Checkbox, RadioButton, Switch, Slider, ProgressIndicator, Divider, Card, Surface, Dialog, Menu, Tabs, TopAppBar, LazyRow, Tooltip, Canvas, DatePicker, TimePicker, Dropdown, Navigation, NavigationItem, Sheet, Scaffold, ScaffoldSlot, LazyGrid, FileDropTarget, ScrollRow, Chip, FloatingAction, Badge, SelectionContainer, SplitPane, CodeEditor, AbsoluteBox, Window, FlowRow, Popover, NativeView, WebView, LinearProgressIndicator }
 
-enum class PropertyKind { Text, Placeholder, Enabled, Multiline, OnClick, OnValueChange, OnSubmit, OnFocusLost, OnKeyDown, ItemCount, ItemKey, OnRangeRequested, TypeRole, FontSize, FontWeight, LineHeight, LetterSpacing, Color, TextAlign, MaxLines, Overflow, Arrangement, Spacing, SpaceRole, Alignment, Variant, Asset, Checked, Steps, Determinate, Circular, Vertical, Open, OnDismiss, SelectedIndex, Commands, Value, Min, Max, Icon, Slot, Columns, MinColumnWidth, Spans, OnFilesEntered, OnFilesDropped, Section, Count, Collapsible, ButtonKind, Decorations, SyntaxSpans, TabWidth, OnEditRejected, OnHover, OnSave, OnDecorationClick, Folds, GutterDecorations, OnSelectionChange, Font, WordBreak, OverflowWrap, TabSize, AbsoluteSize, SoftWrap, SpanFonts, OnVisibleRangeChange, OnEditorFocusChange, OnFoldChange, OnCompositionChange, OnPointer, PointerKinds, Cursor, UserSelect, IslandZoom, WindowTitle, WindowSize, WindowMinSize, WindowResizable, WindowChrome, WindowTitleBar, WindowIcon, WindowPosition, WindowRestoreKey, WindowZoomLevel, DragFromPointer, OnWindowCloseRequested, OnWindowFocusChanged, OnWindowMoved, OnWindowDrag, OnWindowUnavailable, OnWindowClosed, OnWindowDragOver, TearOffKey, OnFocusGained, OnKeyUp, AccessibleName, TrackColor, ThumbColor, ActiveTrackColor, ContainerColor, CheckColor, ControlSize, ReportSize, Scrim, Bare, HorizontalSpacing, VerticalSpacing, HorizontalAlignment, VerticalAlignment, MaxItemsInEachRow, Placement, Align, OffsetDp, LineNumbers, GutterMinWidthDp, GutterPaddingDp, TextInsetDp, CodeEditorColors, OnCodeMetrics, OnCodeScrolled, CompactNavigation, OnScrollChanged, CollapseBelow, Snap, MaxHeightFraction, FontFeatureSettings, OnMotionFinished, OnEditGroupResult, OnCaretRect, OnKeyPreview, OnCodePointer, RadioGroup, Minimap, ViewZones, WordWrap, ContentScale, ThumbSize, PlaceholderColor, CaretColor, IconAsset, Presentation, MaxWidth, Separator, SpanFontFeatures, ContentPaddingDp, FixedGutterColumns, ThumbElevation, TrackBorder, SheetHandle, ReadOnly, NativeVisible, OnNativeViewFocus, Indeterminate, OutlineColor, RichText, OnTextFormat, OnRichTextChanged, FoldColumnWidthDp, InsertSpaces, OnBackRequested, SheetDetents, SheetDragToDismiss, ActiveDescendant, ShortcutLabel, MenuEntry, OnFilesLeft, SpanMetrics, OnNestedScroll, NestedScrollKinds, ImagePlayback, MediaUrl, MediaAsset, MediaPlaying, MediaMuted, MediaVolume, MediaLooping, MediaRate, MediaControls, MediaPositionIntervalMs, VideoPoster, MediaDescription, OnMediaStateChanged, MediaBackground, OnMediaError, Progress }
+enum class PropertyKind { Text, Placeholder, Enabled, Multiline, OnClick, OnValueChange, OnSubmit, OnFocusLost, OnKeyDown, ItemCount, ItemKey, OnRangeRequested, TypeRole, FontSize, FontWeight, LineHeight, LetterSpacing, Color, TextAlign, MaxLines, Overflow, Arrangement, Spacing, SpaceRole, Alignment, Variant, Asset, Checked, Steps, Determinate, Circular, Vertical, Open, OnDismiss, SelectedIndex, Commands, Value, Min, Max, Icon, Slot, Columns, MinColumnWidth, Spans, OnFilesEntered, OnFilesDropped, Section, Count, Collapsible, ButtonKind, Decorations, SyntaxSpans, TabWidth, OnEditRejected, OnHover, OnSave, OnDecorationClick, Folds, GutterDecorations, OnSelectionChange, Font, WordBreak, OverflowWrap, TabSize, AbsoluteSize, SoftWrap, SpanFonts, OnVisibleRangeChange, OnEditorFocusChange, OnFoldChange, OnCompositionChange, OnPointer, PointerKinds, Cursor, UserSelect, IslandZoom, WindowTitle, WindowSize, WindowMinSize, WindowResizable, WindowChrome, WindowTitleBar, WindowIcon, WindowPosition, WindowRestoreKey, WindowZoomLevel, DragFromPointer, OnWindowCloseRequested, OnWindowFocusChanged, OnWindowMoved, OnWindowDrag, OnWindowUnavailable, OnWindowClosed, OnWindowDragOver, TearOffKey, OnFocusGained, OnKeyUp, AccessibleName, TrackColor, ThumbColor, ActiveTrackColor, ContainerColor, CheckColor, ControlSize, ReportSize, Scrim, Bare, HorizontalSpacing, VerticalSpacing, HorizontalAlignment, VerticalAlignment, MaxItemsInEachRow, Placement, Align, OffsetDp, LineNumbers, GutterMinWidthDp, GutterPaddingDp, TextInsetDp, CodeEditorColors, OnCodeMetrics, OnCodeScrolled, CompactNavigation, OnScrollChanged, CollapseBelow, Snap, MaxHeightFraction, FontFeatureSettings, OnMotionFinished, OnEditGroupResult, OnCaretRect, OnKeyPreview, OnCodePointer, RadioGroup, Minimap, ViewZones, WordWrap, ContentScale, ThumbSize, PlaceholderColor, CaretColor, IconAsset, Presentation, MaxWidth, Separator, SpanFontFeatures, ContentPaddingDp, FixedGutterColumns, ThumbElevation, TrackBorder, SheetHandle, ReadOnly, NativeVisible, OnNativeViewFocus, Indeterminate, OutlineColor, RichText, OnTextFormat, OnRichTextChanged, FoldColumnWidthDp, InsertSpaces, OnBackRequested, SheetDetents, SheetDragToDismiss, ActiveDescendant, ShortcutLabel, MenuEntry, OnFilesLeft, SpanMetrics, WebUrl, WebHtml, WebBaseUrl, WebDevTools, WebProfile, WebDocumentStartScripts, WebUserAgentSuffix, WebSchemes, WebAllowedOrigins, WebFileRoot, OnWebNavigationStarting, OnWebNewWindowRequested, OnWebLoadFinished, OnWebTitleChanged, OnWebMessage, OnWebResourceRequested, OnWebResourceCancelled, OnWebScriptResult, OnWebFocusLeaving, OnWebProcessGone, OnWebViewUnavailable, Progress }
 
 enum class Key { Enter, Other, Escape, Tab, Backspace, Delete, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Home, End, PageUp, PageDown, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, ContextMenu }
 
@@ -48,7 +48,7 @@ enum class DesignSystem { Material3, Cupertino, Fluent, Gnome, Breeze, Deepin, L
 
 enum class ColorScheme { Light, Dark, FollowSystem }
 
-enum class AssetKind { Png, Jpeg, Svg, VectorIcon, Font, Brush, Bytes, Webp, Gif, Avif }
+enum class AssetKind { Png, Jpeg, Svg, VectorIcon, Font, Brush, Bytes }
 
 enum class IconRole { Back, Forward, Close, Search, Add, Check, Settings, More, Home, List, Inbox, Menu, History, Send, Mic, Image, Video, Library, Sidebar, Compose, Collapse, Lock, Favorite, Book, Play, Shuffle, ExpandMore, Person, Clock, Tune, Chat, Star, Bag, Bell, Share, Language, CompactOverlay, Calculator, Refresh, Delete }
 
@@ -162,25 +162,13 @@ enum class PopoverAlign { Start, Center, End }
 
 enum class ContentScale { Fit, Crop, FillBounds }
 
-enum class ImagePlayback { Auto, Paused, Once }
-
 enum class BackgroundRepeat { NoRepeat, Repeat, RepeatX, RepeatY }
 
 enum class SheetPresentation { Edge, Centered }
 
 enum class BackSource { SystemBack, Escape, PointerBack, EdgeSwipe }
 
-enum class NestedScrollPhase { PreScroll, PostScroll, PreFling, PostFling, Settled }
-
-enum class NestedScrollSource { Drag, Wheel, Fling }
-
-enum class NestedScrollPointer { None, Mouse, Touch, Pen, Trackpad }
-
-enum class MediaOp { Play, Pause, Seek, SeekBy }
-
-enum class MediaState { Loading, Ready, Playing, Paused, Ended, Error }
-
-enum class MediaErrorCode { Network, Decode, Unsupported, Unavailable, NotAllowed }
+enum class PowerMode { Normal, Low, Unknown }
 
 /**
  * The `TypeRole` property of text with no rung of the ladder at all: CSS text, whose
@@ -1996,10 +1984,75 @@ sealed interface Mutation {
     data class FocusNativeView(val nodeId: Int, val focus: Boolean) : Mutation
 
     /**
-     * Asks the media player of [nodeId] to play, pause, go to [positionMs] from the start
-     * (`Seek`) or move by [positionMs] from where it is (`SeekBy`, negative going back).
+     * Asks the page of the `WebView` [nodeId] to reload, stop, go back or forward, or zoom to
+     * [value]. [op] is a `WebViewWire.OP_*` word as it came: one this side has no name for
+     * is the table's to report, not the decoder's.
      */
-    data class MediaAction(val nodeId: Int, val op: MediaOp, val positionMs: Long) : Mutation
+    data class WebViewAction(val nodeId: Int, val op: Int, val value: kotlin.Float) : Mutation
+
+    /**
+     * Hands [json] to the page's bridge. Where [assetId] is not null the text is the UTF-8
+     * of that `Bytes` asset and [json] is empty. [malformed] is set, and [json] empty, where
+     * the record's head could be read and the rest could not; the table reports it.
+     */
+    data class WebPostMessage(
+        val nodeId: Int,
+        val json: String,
+        val malformed: String? = null,
+        val assetId: Int? = null,
+    ) : Mutation
+
+    /**
+     * Runs [script] in the page, answered once by `WebScriptResult` with [requestId].
+     * [assetId] and [malformed] are as in [WebPostMessage].
+     */
+    data class WebEvaluateJavascript(
+        val nodeId: Int,
+        val requestId: Int,
+        val script: String,
+        val malformed: String? = null,
+        val assetId: Int? = null,
+    ) : Mutation
+
+    /**
+     * Answers the page's request [requestId]. [headers] is `name\u0000value\u0000` pairs.
+     * The body is [body], or, where [flags] has `WebViewWire.ANSWER_ASSET`, the asset
+     * [assetId] and [body] is empty. Where [flags] has `WebViewWire.ANSWER_HEAD_ASSET`,
+     * [mime] and [headers] are empty and the `Bytes` asset [headAssetId] holds them: the
+     * MIME type, a zero byte, then the header pairs. [malformed] is as in
+     * [WebPostMessage]; the request still has to end, as a network error.
+     */
+    class WebAnswerResource(
+        val nodeId: Int,
+        val requestId: Int,
+        val status: Int,
+        val flags: Int,
+        val mime: String,
+        val headers: String,
+        val body: ByteArray,
+        val assetId: Int,
+        val malformed: String? = null,
+        val headAssetId: Int = 0,
+    ) : Mutation {
+        override fun equals(other: Any?): Boolean =
+            this === other ||
+                (other is WebAnswerResource && nodeId == other.nodeId && requestId == other.requestId &&
+                    status == other.status && flags == other.flags && mime == other.mime &&
+                    headers == other.headers && body.contentEquals(other.body) &&
+                    assetId == other.assetId && malformed == other.malformed &&
+                    headAssetId == other.headAssetId)
+
+        override fun hashCode(): Int =
+            ((nodeId * 31 + requestId) * 31 + status) * 31 + body.contentHashCode()
+
+        override fun toString(): String =
+            "WebAnswerResource(nodeId=$nodeId, requestId=$requestId, status=$status, flags=$flags, " +
+                "mime=$mime, bodyLength=${body.size}, assetId=$assetId, headAssetId=$headAssetId, " +
+                "malformed=$malformed)"
+    }
+
+    /** Ends the page's request [requestId] as a network error. */
+    data class WebFailResource(val nodeId: Int, val requestId: Int) : Mutation
 }
 
 /** The words of the platform view records: the kinds of window handle a view is made against. */
@@ -2009,6 +2062,75 @@ object NativeViewWire {
     const val PARENT_X11 = 3
     const val PARENT_ANDROID = 4
     const val PARENT_UIKIT = 5
+    const val PARENT_DOM = 6
+}
+
+/** The words of a `WebView`'s records and events. */
+object WebViewWire {
+    const val OP_RELOAD = 0
+    const val OP_STOP = 1
+    const val OP_GO_BACK = 2
+    const val OP_GO_FORWARD = 3
+    const val OP_SET_ZOOM = 4
+
+    const val FOCUS_FORWARD = 0
+    const val FOCUS_BACKWARD = 1
+
+    /** `WebNavigationStarting` and `WebNewWindowRequested`: the user started it. */
+    const val FLAG_USER_INITIATED = 1
+    /** `WebLoadFinished`: the load succeeded. */
+    const val FLAG_SUCCESS = 1
+    /** `WebScriptResult`: the text is an error. */
+    const val FLAG_ERROR = 1
+
+    /** `WebAnswerResource`'s flags: the body is an asset id. */
+    const val ANSWER_ASSET = 1
+    /**
+     * `WebAnswerResource`'s flags: the MIME type and the headers are an asset id, the asset
+     * holding the MIME type, a zero byte and the header pairs.
+     */
+    const val ANSWER_HEAD_ASSET = 2
+    /**
+     * The flags of `WebPostMessage` and `WebEvaluateJavascript`, and a `WebText` event's
+     * asset flags: an asset id stands where the text would be.
+     */
+    const val CONTENT_ASSET = 1
+
+    /**
+     * A string list property (`WebDocumentStartScripts`, `WebSchemes`, `WebAllowedOrigins`):
+     * a count, then for each entry its length and its UTF-8, each entry padded to four bytes,
+     * all little-endian. Null where the bytes do not hold exactly such a list.
+     */
+    fun decodeStringList(bytes: ByteArray): List<String>? {
+        fun word(at: Int): Long? =
+            if (at < 0 || at + 4 > bytes.size) {
+                null
+            } else {
+                (bytes[at].toLong() and 0xff) or
+                    ((bytes[at + 1].toLong() and 0xff) shl 8) or
+                    ((bytes[at + 2].toLong() and 0xff) shl 16) or
+                    ((bytes[at + 3].toLong() and 0xff) shl 24)
+            }
+        val count = word(0) ?: return null
+        var at = 4
+        val entries = ArrayList<String>()
+        var index = 0L
+        while (index < count) {
+            val length = word(at) ?: return null
+            val start = at + 4
+            if (length > bytes.size - start) return null
+            val end = start + length.toInt()
+            val entry = try {
+                bytes.decodeToString(start, end, throwOnInvalidSequence = true)
+            } catch (error: Exception) {
+                return null
+            }
+            entries += entry
+            at = (end + 3) and 3.inv()
+            index += 1
+        }
+        return if (at == bytes.size) entries else null
+    }
 }
 
 /** The words of the scroll records: flag bits, target kinds and alignments. */
@@ -2139,17 +2261,36 @@ sealed interface HostEvent {
     data class AssetWanted(override val nodeId: Int, override val handlerId: Long, val assetId: Int) : HostEvent
     data class BackRequested(override val nodeId: Int, override val handlerId: Long, val source: BackSource) : HostEvent
     data class FilesLeft(override val nodeId: Int, override val handlerId: Long) : HostEvent
-    data class NestedScroll(override val nodeId: Int, override val handlerId: Long, val phase: NestedScrollPhase, val source: NestedScrollSource, val pointerType: NestedScrollPointer, val availableX: kotlin.Float, val availableY: kotlin.Float, val consumedX: kotlin.Float, val consumedY: kotlin.Float) : HostEvent
-    data class MediaStateChanged(override val nodeId: Int, override val handlerId: Long, val state: MediaState, val durationMs: Long, val positionMs: Long) : HostEvent
-    data class MediaPosition(override val nodeId: Int, override val handlerId: Long, val state: MediaState, val durationMs: Long, val positionMs: Long) : HostEvent
-    data class MediaError(override val nodeId: Int, override val handlerId: Long, val code: MediaErrorCode, val message: String) : HostEvent
+    data class WebViewUnavailable(override val nodeId: Int, override val handlerId: Long, val requestId: Int, val flags: Int, val text: String) : HostEvent
+    data class WebNavigationStarting(override val nodeId: Int, override val handlerId: Long, val requestId: Int, val flags: Int, val text: String) : HostEvent
+    data class WebNewWindowRequested(override val nodeId: Int, override val handlerId: Long, val requestId: Int, val flags: Int, val text: String) : HostEvent
+    data class WebLoadFinished(override val nodeId: Int, override val handlerId: Long, val requestId: Int, val flags: Int, val text: String) : HostEvent
+    data class WebTitleChanged(override val nodeId: Int, override val handlerId: Long, val requestId: Int, val flags: Int, val text: String) : HostEvent
+    data class WebMessage(override val nodeId: Int, override val handlerId: Long, val requestId: Int, val flags: Int, val text: String) : HostEvent
+    data class WebResourceRequested(override val nodeId: Int, override val handlerId: Long, val requestId: Int, val method: String, val url: String, val headers: String, val body: ByteArray) : HostEvent {
+        override fun equals(other: Any?): Boolean =
+            this === other ||
+                (other is WebResourceRequested && nodeId == other.nodeId && handlerId == other.handlerId &&
+                    requestId == other.requestId && method == other.method && url == other.url &&
+                    headers == other.headers && body.contentEquals(other.body))
+
+        override fun hashCode(): Int = ((nodeId * 31 + requestId) * 31 + url.hashCode()) * 31 + body.contentHashCode()
+
+        override fun toString(): String =
+            "WebResourceRequested(nodeId=$nodeId, requestId=$requestId, method=$method, url=$url, bodyLength=${body.size})"
+    }
+    data class WebResourceCancelled(override val nodeId: Int, override val handlerId: Long, val requestId: Int, val flags: Int, val text: String) : HostEvent
+    data class WebScriptResult(override val nodeId: Int, override val handlerId: Long, val requestId: Int, val flags: Int, val text: String) : HostEvent
+    data class WebFocusLeaving(override val nodeId: Int, override val handlerId: Long, val requestId: Int, val flags: Int, val text: String) : HostEvent
+    data class WebProcessGone(override val nodeId: Int, override val handlerId: Long, val requestId: Int, val flags: Int, val text: String) : HostEvent
+    data class PowerModeChanged(override val nodeId: Int, override val handlerId: Long, val mode: PowerMode) : HostEvent
 }
 
 class ProtocolException(message: String, val offset: Int) :
     IllegalArgumentException("$message at byte offset $offset")
 
 object Protocol {
-    const val SCHEMA_HASH: Long = 2321280414383076342L
+    const val SCHEMA_HASH: Long = -5689118895022435386L
     const val PROTOCOL_VERSION: Int = 1
 
     private const val TAG_ENVELOPE = 0
@@ -2196,7 +2337,11 @@ object Protocol {
     private const val TAG_SET_SELECTIONS = 41
     private const val TAG_FORMAT_TEXT = 42
     private const val TAG_SET_RICH_TEXT = 43
-    private const val TAG_MEDIA_ACTION = 49
+    private const val TAG_WEB_VIEW_ACTION = 44
+    private const val TAG_WEB_POST_MESSAGE = 45
+    private const val TAG_WEB_EVALUATE_JAVASCRIPT = 46
+    private const val TAG_WEB_ANSWER_RESOURCE = 47
+    private const val TAG_WEB_FAIL_RESOURCE = 48
     private const val ENVELOPE_LENGTH = 12
     private const val ANIMATION_HEADER_LENGTH = 52
     private const val KEYFRAME_HEAD_LENGTH = 24
@@ -2484,25 +2629,140 @@ object Protocol {
                             focus = focus == 1L,
                         )
                     }
-                    TAG_MEDIA_ACTION -> {
-                        requireRecordLength(length, 24, offset)
-                        val op = mediaOp(readU16(batch, base, available, offset + 8), offset + 8)
-                        if (readU16(batch, base, available, offset + 10) != 0) {
-                            throw ProtocolException("reserved half word is not zero", offset + 10)
+                    TAG_WEB_VIEW_ACTION -> {
+                        requireRecordLength(length, 16, offset)
+                        Mutation.WebViewAction(
+                            nodeId = readU32(batch, base, available, offset + 4).toInt(),
+                            op = readU32(batch, base, available, offset + 8).toInt(),
+                            value = kotlin.Float.fromBits(readU32(batch, base, available, offset + 12).toInt()),
+                        )
+                    }
+                    TAG_WEB_POST_MESSAGE -> {
+                        // A record whose head cannot be read is a framing error; one whose
+                        // text does not add up still names its node, and the table reports
+                        // it as a web command it could not carry out.
+                        if (length < 16) requireRecordLength(length, 16, offset)
+                        val nodeId = readU32(batch, base, available, offset + 4).toInt()
+                        val flags = readU16(batch, base, available, offset + 8)
+                        val reserved = readU16(batch, base, available, offset + 10)
+                        val textLength = readU32(batch, base, available, offset + 12)
+                        val asset = (flags and WebViewWire.CONTENT_ASSET) != 0
+                        val problem = webTextProblem(length, 16, flags, reserved, textLength)
+                        if (problem == null && asset) {
+                            Mutation.WebPostMessage(nodeId, "", assetId = readU32(batch, base, available, offset + 16).toInt())
+                        } else {
+                            val json = if (problem == null) {
+                                inlineText(batch, base, available, offset + 16, textLength.toInt())
+                            } else {
+                                null
+                            }
+                            if (json == null) {
+                                Mutation.WebPostMessage(nodeId, "", "a WebPostMessage record ${problem ?: "carries text that is not UTF-8"}")
+                            } else {
+                                Mutation.WebPostMessage(nodeId, json)
+                            }
                         }
+                    }
+                    TAG_WEB_EVALUATE_JAVASCRIPT -> {
+                        if (length < 20) requireRecordLength(length, 20, offset)
+                        val nodeId = readU32(batch, base, available, offset + 4).toInt()
+                        val requestId = readU32(batch, base, available, offset + 8).toInt()
+                        val flags = readU16(batch, base, available, offset + 12)
+                        val reserved = readU16(batch, base, available, offset + 14)
+                        val textLength = readU32(batch, base, available, offset + 16)
+                        val asset = (flags and WebViewWire.CONTENT_ASSET) != 0
+                        val problem = webTextProblem(length, 20, flags, reserved, textLength)
+                        val script = if (problem == null && !asset) {
+                            inlineText(batch, base, available, offset + 20, textLength.toInt())
+                        } else {
+                            null
+                        }
+                        if (problem == null && asset) {
+                            Mutation.WebEvaluateJavascript(
+                                nodeId,
+                                requestId,
+                                "",
+                                assetId = readU32(batch, base, available, offset + 20).toInt(),
+                            )
+                        } else if (script == null) {
+                            Mutation.WebEvaluateJavascript(
+                                nodeId,
+                                requestId,
+                                "",
+                                "a WebEvaluateJavascript record ${problem ?: "carries a script that is not UTF-8"}",
+                            )
+                        } else {
+                            Mutation.WebEvaluateJavascript(nodeId, requestId, script)
+                        }
+                    }
+                    TAG_WEB_ANSWER_RESOURCE -> {
+                        if (length < 28) requireRecordLength(length, 28, offset)
+                        val nodeId = readU32(batch, base, available, offset + 4).toInt()
+                        val requestId = readU32(batch, base, available, offset + 8).toInt()
+                        val status = readU16(batch, base, available, offset + 12)
+                        val flags = readU16(batch, base, available, offset + 14)
+                        val mimeLength = readU32(batch, base, available, offset + 16)
+                        val headersLength = readU32(batch, base, available, offset + 20)
+                        val bodyLength = readU32(batch, base, available, offset + 24)
+                        val asset = (flags and WebViewWire.ANSWER_ASSET) != 0
+                        val headAsset = (flags and WebViewWire.ANSWER_HEAD_ASSET) != 0
+                        val problem = webPartsProblem(length, 28, longArrayOf(mimeLength, headersLength, bodyLength))
+                            ?: when {
+                                (flags and (WebViewWire.ANSWER_ASSET or WebViewWire.ANSWER_HEAD_ASSET).inv()) != 0 ->
+                                    "has the unknown flags $flags"
+                                asset && bodyLength != 4L -> "names an asset in $bodyLength bytes, not 4"
+                                headAsset && (mimeLength != 0L || headersLength != 4L) ->
+                                    "names a MIME and headers asset in $mimeLength and $headersLength bytes, not 0 and 4"
+                                else -> null
+                            }
+                        val mimeAt = offset + 28
+                        val headersAt = mimeAt + mimeLength.toInt()
+                        val bodyAt = headersAt + headersLength.toInt()
+                        val headAssetId = if (problem == null && headAsset) readU32(batch, base, available, headersAt).toInt() else 0
+                        val mime = when {
+                            problem != null -> null
+                            headAsset -> ""
+                            else -> inlineText(batch, base, available, mimeAt, mimeLength.toInt())
+                        }
+                        val headers = when {
+                            mime == null -> null
+                            headAsset -> ""
+                            else -> inlineText(batch, base, available, headersAt, headersLength.toInt())
+                        }
+                        val headersProblem = when {
+                            problem != null -> problem
+                            mime == null || headers == null -> "carries a MIME type or headers that are not UTF-8"
+                            headers.isNotEmpty() && (!headers.endsWith('\u0000') || headers.count { it == '\u0000' } % 2 != 0) ->
+                                "carries headers that are not name and value pairs"
+                            else -> null
+                        }
+                        if (headersProblem != null) {
+                            Mutation.WebAnswerResource(
+                                nodeId, requestId, status, flags, "", "", ByteArray(0), 0,
+                                "a WebAnswerResource record $headersProblem",
+                            )
+                        } else if (asset) {
+                            Mutation.WebAnswerResource(
+                                nodeId, requestId, status, flags, mime!!, headers!!, ByteArray(0),
+                                readU32(batch, base, available, bodyAt).toInt(),
+                                headAssetId = headAssetId,
+                            )
+                        } else {
+                            Mutation.WebAnswerResource(
+                                nodeId, requestId, status, flags, mime!!, headers!!,
+                                inlineBytes(batch, base, available, bodyAt, bodyLength.toInt()), 0,
+                                headAssetId = headAssetId,
+                            )
+                        }
+                    }
+                    TAG_WEB_FAIL_RESOURCE -> {
+                        requireRecordLength(length, 16, offset)
                         if (readU32(batch, base, available, offset + 12) != 0L) {
                             throw ProtocolException("reserved word is not zero", offset + 12)
                         }
-                        val positionMs = readU64(batch, base, available, offset + 16)
-                        // A play or a pause carrying a position would have it dropped
-                        // without a word, so the record is one the sides disagree on.
-                        if ((op == MediaOp.Play || op == MediaOp.Pause) && positionMs != 0L) {
-                            throw ProtocolException("a $op carries the position $positionMs", offset + 16)
-                        }
-                        Mutation.MediaAction(
+                        Mutation.WebFailResource(
                             nodeId = readU32(batch, base, available, offset + 4).toInt(),
-                            op = op,
-                            positionMs = positionMs,
+                            requestId = readU32(batch, base, available, offset + 8).toInt(),
                         )
                     }
                     TAG_EDIT_CODE_GROUP -> {
@@ -2910,10 +3170,18 @@ object Protocol {
                 is HostEvent.AssetWanted -> null
                 is HostEvent.BackRequested -> null
                 is HostEvent.FilesLeft -> null
-                is HostEvent.NestedScroll -> null
-                is HostEvent.MediaStateChanged -> null
-                is HostEvent.MediaPosition -> null
-                is HostEvent.MediaError -> event.message.toByteArray(StandardCharsets.UTF_8)
+                is HostEvent.WebViewUnavailable -> event.text.toByteArray(StandardCharsets.UTF_8).takeIf { !webTextFits(it.size) }
+                is HostEvent.WebNavigationStarting -> event.text.toByteArray(StandardCharsets.UTF_8).takeIf { !webTextFits(it.size) }
+                is HostEvent.WebNewWindowRequested -> event.text.toByteArray(StandardCharsets.UTF_8).takeIf { !webTextFits(it.size) }
+                is HostEvent.WebLoadFinished -> event.text.toByteArray(StandardCharsets.UTF_8).takeIf { !webTextFits(it.size) }
+                is HostEvent.WebTitleChanged -> event.text.toByteArray(StandardCharsets.UTF_8).takeIf { !webTextFits(it.size) }
+                is HostEvent.WebMessage -> event.text.toByteArray(StandardCharsets.UTF_8).takeIf { !webTextFits(it.size) }
+                is HostEvent.WebResourceRequested -> webRequestParts(event).takeIf { parts -> !webRecordFits(40, parts.sumOf { it.size }) }?.let { parts -> parts.reduce { all, part -> all + part } }
+                is HostEvent.WebResourceCancelled -> event.text.toByteArray(StandardCharsets.UTF_8).takeIf { !webTextFits(it.size) }
+                is HostEvent.WebScriptResult -> event.text.toByteArray(StandardCharsets.UTF_8).takeIf { !webTextFits(it.size) }
+                is HostEvent.WebFocusLeaving -> event.text.toByteArray(StandardCharsets.UTF_8).takeIf { !webTextFits(it.size) }
+                is HostEvent.WebProcessGone -> event.text.toByteArray(StandardCharsets.UTF_8).takeIf { !webTextFits(it.size) }
+                is HostEvent.PowerModeChanged -> null
             }
             val recordLength = when (event) {
                 is HostEvent.Clicked -> 16
@@ -2981,10 +3249,18 @@ object Protocol {
                 is HostEvent.AssetWanted -> 20
                 is HostEvent.BackRequested -> 20
                 is HostEvent.FilesLeft -> 16
-                is HostEvent.NestedScroll -> 44
-                is HostEvent.MediaStateChanged -> 40
-                is HostEvent.MediaPosition -> 40
-                is HostEvent.MediaError -> 28
+                is HostEvent.WebViewUnavailable -> if (text != null) 32 else webRecordLength(32, event.text.toByteArray(StandardCharsets.UTF_8).size)
+                is HostEvent.WebNavigationStarting -> if (text != null) 32 else webRecordLength(32, event.text.toByteArray(StandardCharsets.UTF_8).size)
+                is HostEvent.WebNewWindowRequested -> if (text != null) 32 else webRecordLength(32, event.text.toByteArray(StandardCharsets.UTF_8).size)
+                is HostEvent.WebLoadFinished -> if (text != null) 32 else webRecordLength(32, event.text.toByteArray(StandardCharsets.UTF_8).size)
+                is HostEvent.WebTitleChanged -> if (text != null) 32 else webRecordLength(32, event.text.toByteArray(StandardCharsets.UTF_8).size)
+                is HostEvent.WebMessage -> if (text != null) 32 else webRecordLength(32, event.text.toByteArray(StandardCharsets.UTF_8).size)
+                is HostEvent.WebResourceRequested -> if (text != null) 40 else webRecordLength(40, webRequestParts(event).sumOf { it.size })
+                is HostEvent.WebResourceCancelled -> if (text != null) 32 else webRecordLength(32, event.text.toByteArray(StandardCharsets.UTF_8).size)
+                is HostEvent.WebScriptResult -> if (text != null) 32 else webRecordLength(32, event.text.toByteArray(StandardCharsets.UTF_8).size)
+                is HostEvent.WebFocusLeaving -> if (text != null) 32 else webRecordLength(32, event.text.toByteArray(StandardCharsets.UTF_8).size)
+                is HostEvent.WebProcessGone -> if (text != null) 32 else webRecordLength(32, event.text.toByteArray(StandardCharsets.UTF_8).size)
+                is HostEvent.PowerModeChanged -> 20
             }
             val totalLength = recordLength.toLong() + (text?.size ?: 0)
             if (totalLength > Int.MAX_VALUE || totalLength > out.remaining().toLong()) {
@@ -3056,10 +3332,18 @@ object Protocol {
                 is HostEvent.AssetWanted -> 71
                 is HostEvent.BackRequested -> 70
                 is HostEvent.FilesLeft -> 72
-                is HostEvent.NestedScroll -> 15
-                is HostEvent.MediaStateChanged -> 86
-                is HostEvent.MediaPosition -> 87
-                is HostEvent.MediaError -> 88
+                is HostEvent.WebViewUnavailable -> 74
+                is HostEvent.WebNavigationStarting -> 75
+                is HostEvent.WebNewWindowRequested -> 76
+                is HostEvent.WebLoadFinished -> 77
+                is HostEvent.WebTitleChanged -> 78
+                is HostEvent.WebMessage -> 79
+                is HostEvent.WebResourceRequested -> 80
+                is HostEvent.WebResourceCancelled -> 81
+                is HostEvent.WebScriptResult -> 82
+                is HostEvent.WebFocusLeaving -> 83
+                is HostEvent.WebProcessGone -> 84
+                is HostEvent.PowerModeChanged -> 85
             }
             out.putShort(tag.toShort())
             out.putShort(recordLength.toShort())
@@ -3371,73 +3655,171 @@ object Protocol {
                 is HostEvent.AssetWanted -> out.putInt(event.assetId)
                 is HostEvent.BackRequested -> out.putInt(backSourceTag(event.source))
                 is HostEvent.FilesLeft -> Unit
-                is HostEvent.NestedScroll -> {
-                    out.putInt(nestedScrollPhaseTag(event.phase))
-                    out.putInt(nestedScrollSourceTag(event.source))
-                    out.putInt(nestedScrollPointerTag(event.pointerType))
-                    out.putFloat(event.availableX)
-                    out.putFloat(event.availableY)
-                    out.putFloat(event.consumedX)
-                    out.putFloat(event.consumedY)
+                is HostEvent.WebViewUnavailable -> {
+                    out.putInt(event.requestId)
+                    out.putInt(event.flags)
+                    out.putShort((if (text != null) WebViewWire.CONTENT_ASSET else 0).toShort())
+                    out.putShort(0)
+                    if (text != null) {
+                        // The text follows the record.
+                        out.putInt(text.size)
+                    } else {
+                        val bytes = event.text.toByteArray(StandardCharsets.UTF_8)
+                        out.putInt(bytes.size)
+                        out.put(bytes)
+                        repeat(recordLength - 32 - bytes.size) { out.put(0.toByte()) }
+                    }
                 }
-                is HostEvent.MediaStateChanged -> {
-                    out.putInt(mediaStateTag(event.state))
-                    out.putInt(0)
-                    out.putLong(event.durationMs)
-                    out.putLong(event.positionMs)
+                is HostEvent.WebNavigationStarting -> {
+                    out.putInt(event.requestId)
+                    out.putInt(event.flags)
+                    out.putShort((if (text != null) WebViewWire.CONTENT_ASSET else 0).toShort())
+                    out.putShort(0)
+                    if (text != null) {
+                        // The text follows the record.
+                        out.putInt(text.size)
+                    } else {
+                        val bytes = event.text.toByteArray(StandardCharsets.UTF_8)
+                        out.putInt(bytes.size)
+                        out.put(bytes)
+                        repeat(recordLength - 32 - bytes.size) { out.put(0.toByte()) }
+                    }
                 }
-                is HostEvent.MediaPosition -> {
-                    out.putInt(mediaStateTag(event.state))
-                    out.putInt(0)
-                    out.putLong(event.durationMs)
-                    out.putLong(event.positionMs)
+                is HostEvent.WebNewWindowRequested -> {
+                    out.putInt(event.requestId)
+                    out.putInt(event.flags)
+                    out.putShort((if (text != null) WebViewWire.CONTENT_ASSET else 0).toShort())
+                    out.putShort(0)
+                    if (text != null) {
+                        // The text follows the record.
+                        out.putInt(text.size)
+                    } else {
+                        val bytes = event.text.toByteArray(StandardCharsets.UTF_8)
+                        out.putInt(bytes.size)
+                        out.put(bytes)
+                        repeat(recordLength - 32 - bytes.size) { out.put(0.toByte()) }
+                    }
                 }
-                is HostEvent.MediaError -> {
-                    out.putInt(mediaErrorCodeTag(event.code))
-                    writeStringReference(out, recordLength, text!!)
+                is HostEvent.WebLoadFinished -> {
+                    out.putInt(event.requestId)
+                    out.putInt(event.flags)
+                    out.putShort((if (text != null) WebViewWire.CONTENT_ASSET else 0).toShort())
+                    out.putShort(0)
+                    if (text != null) {
+                        // The text follows the record.
+                        out.putInt(text.size)
+                    } else {
+                        val bytes = event.text.toByteArray(StandardCharsets.UTF_8)
+                        out.putInt(bytes.size)
+                        out.put(bytes)
+                        repeat(recordLength - 32 - bytes.size) { out.put(0.toByte()) }
+                    }
                 }
+                is HostEvent.WebTitleChanged -> {
+                    out.putInt(event.requestId)
+                    out.putInt(event.flags)
+                    out.putShort((if (text != null) WebViewWire.CONTENT_ASSET else 0).toShort())
+                    out.putShort(0)
+                    if (text != null) {
+                        // The text follows the record.
+                        out.putInt(text.size)
+                    } else {
+                        val bytes = event.text.toByteArray(StandardCharsets.UTF_8)
+                        out.putInt(bytes.size)
+                        out.put(bytes)
+                        repeat(recordLength - 32 - bytes.size) { out.put(0.toByte()) }
+                    }
+                }
+                is HostEvent.WebMessage -> {
+                    out.putInt(event.requestId)
+                    out.putInt(event.flags)
+                    out.putShort((if (text != null) WebViewWire.CONTENT_ASSET else 0).toShort())
+                    out.putShort(0)
+                    if (text != null) {
+                        // The text follows the record.
+                        out.putInt(text.size)
+                    } else {
+                        val bytes = event.text.toByteArray(StandardCharsets.UTF_8)
+                        out.putInt(bytes.size)
+                        out.put(bytes)
+                        repeat(recordLength - 32 - bytes.size) { out.put(0.toByte()) }
+                    }
+                }
+                is HostEvent.WebResourceRequested -> {
+                    val parts = webRequestParts(event)
+                    out.putInt(event.requestId)
+                    for (part in parts) out.putInt(part.size)
+                    out.putShort((if (text != null) WebViewWire.CONTENT_ASSET else 0).toShort())
+                    out.putShort(0)
+                    // Parts too long for the record follow it.
+                    if (text == null) {
+                        for (part in parts) out.put(part)
+                        repeat(recordLength - 40 - parts.sumOf { it.size }) { out.put(0.toByte()) }
+                    }
+                }
+                is HostEvent.WebResourceCancelled -> {
+                    out.putInt(event.requestId)
+                    out.putInt(event.flags)
+                    out.putShort((if (text != null) WebViewWire.CONTENT_ASSET else 0).toShort())
+                    out.putShort(0)
+                    if (text != null) {
+                        // The text follows the record.
+                        out.putInt(text.size)
+                    } else {
+                        val bytes = event.text.toByteArray(StandardCharsets.UTF_8)
+                        out.putInt(bytes.size)
+                        out.put(bytes)
+                        repeat(recordLength - 32 - bytes.size) { out.put(0.toByte()) }
+                    }
+                }
+                is HostEvent.WebScriptResult -> {
+                    out.putInt(event.requestId)
+                    out.putInt(event.flags)
+                    out.putShort((if (text != null) WebViewWire.CONTENT_ASSET else 0).toShort())
+                    out.putShort(0)
+                    if (text != null) {
+                        // The text follows the record.
+                        out.putInt(text.size)
+                    } else {
+                        val bytes = event.text.toByteArray(StandardCharsets.UTF_8)
+                        out.putInt(bytes.size)
+                        out.put(bytes)
+                        repeat(recordLength - 32 - bytes.size) { out.put(0.toByte()) }
+                    }
+                }
+                is HostEvent.WebFocusLeaving -> {
+                    out.putInt(event.requestId)
+                    out.putInt(event.flags)
+                    out.putShort((if (text != null) WebViewWire.CONTENT_ASSET else 0).toShort())
+                    out.putShort(0)
+                    if (text != null) {
+                        // The text follows the record.
+                        out.putInt(text.size)
+                    } else {
+                        val bytes = event.text.toByteArray(StandardCharsets.UTF_8)
+                        out.putInt(bytes.size)
+                        out.put(bytes)
+                        repeat(recordLength - 32 - bytes.size) { out.put(0.toByte()) }
+                    }
+                }
+                is HostEvent.WebProcessGone -> {
+                    out.putInt(event.requestId)
+                    out.putInt(event.flags)
+                    out.putShort((if (text != null) WebViewWire.CONTENT_ASSET else 0).toShort())
+                    out.putShort(0)
+                    if (text != null) {
+                        // The text follows the record.
+                        out.putInt(text.size)
+                    } else {
+                        val bytes = event.text.toByteArray(StandardCharsets.UTF_8)
+                        out.putInt(bytes.size)
+                        out.put(bytes)
+                        repeat(recordLength - 32 - bytes.size) { out.put(0.toByte()) }
+                    }
+                }
+                is HostEvent.PowerModeChanged -> out.putInt(powerModeTag(event.mode))
             }
             if (text != null) out.put(text)
-            return out.position() - start
-        } finally {
-            out.order(previousOrder)
-        }
-    }
-
-    /**
-     * Encodes one `NestedScroll` event from its fields into `out` (little-endian), returns bytes
-     * written: the record [encodeEvent] writes for it, with no event object built first.
-     */
-    fun encodeNestedScroll(
-        nodeId: Int,
-        handlerId: Long,
-        phase: NestedScrollPhase,
-        source: NestedScrollSource,
-        pointerType: NestedScrollPointer,
-        availableX: kotlin.Float,
-        availableY: kotlin.Float,
-        consumedX: kotlin.Float,
-        consumedY: kotlin.Float,
-        out: ByteBuffer,
-    ): Int {
-        if (out.remaining() < 44) {
-            throw ProtocolException("event output buffer is too small", 0)
-        }
-        val start = out.position()
-        val previousOrder = out.order()
-        out.order(ByteOrder.LITTLE_ENDIAN)
-        try {
-            out.putShort(15.toShort())
-            out.putShort(44.toShort())
-            out.putInt(nodeId)
-            out.putLong(handlerId)
-            out.putInt(nestedScrollPhaseTag(phase))
-            out.putInt(nestedScrollSourceTag(source))
-            out.putInt(nestedScrollPointerTag(pointerType))
-            out.putFloat(availableX)
-            out.putFloat(availableY)
-            out.putFloat(consumedX)
-            out.putFloat(consumedY)
             return out.position() - start
         } finally {
             out.order(previousOrder)
@@ -3466,6 +3848,33 @@ object Protocol {
         } finally {
             out.order(previousOrder)
         }
+    }
+
+    /**
+     * The length of a web event whose head is [head] bytes and which carries [parts] bytes
+     * inside it, padded to four. A record's length is two bytes, so a longer one cannot be
+     * sent.
+     */
+    private fun webTextFits(textLength: Int): Boolean = webRecordFits(32, textLength)
+
+    private fun webRecordFits(head: Int, parts: Int): Boolean = head + parts <= 65532
+
+    /** A scheme request's method, URL, headers and body, in their order on the wire. */
+    private fun webRequestParts(event: HostEvent.WebResourceRequested): List<ByteArray> =
+        listOf(
+            event.method.toByteArray(StandardCharsets.UTF_8),
+            event.url.toByteArray(StandardCharsets.UTF_8),
+            event.headers.toByteArray(StandardCharsets.UTF_8),
+            event.body,
+        )
+
+
+    private fun webRecordLength(head: Int, parts: Int): Int {
+        val length = (head + parts + 3) and 3.inv()
+        if (length > 65532) {
+            throw ProtocolException("a web event of $length bytes does not fit in one record", 0)
+        }
+        return length
     }
 
     private fun writeStringReference(out: ByteBuffer, offset: Int, bytes: ByteArray) {
@@ -3522,8 +3931,7 @@ object Protocol {
         46 -> WidgetKind.FlowRow
         47 -> WidgetKind.Popover
         48 -> WidgetKind.NativeView
-        50 -> WidgetKind.VideoPlayer
-        51 -> WidgetKind.AudioPlayer
+        49 -> WidgetKind.WebView
         100 -> WidgetKind.LinearProgressIndicator
         else -> throw ProtocolException("unknown widget tag $tag", offset)
     }
@@ -3698,23 +4106,27 @@ object Protocol {
         229 -> PropertyKind.MenuEntry
         230 -> PropertyKind.OnFilesLeft
         218 -> PropertyKind.SpanMetrics
-        74 -> PropertyKind.OnNestedScroll
-        233 -> PropertyKind.NestedScrollKinds
-        257 -> PropertyKind.ImagePlayback
-        258 -> PropertyKind.MediaUrl
-        259 -> PropertyKind.MediaAsset
-        260 -> PropertyKind.MediaPlaying
-        261 -> PropertyKind.MediaMuted
-        262 -> PropertyKind.MediaVolume
-        263 -> PropertyKind.MediaLooping
-        264 -> PropertyKind.MediaRate
-        265 -> PropertyKind.MediaControls
-        266 -> PropertyKind.MediaPositionIntervalMs
-        267 -> PropertyKind.VideoPoster
-        268 -> PropertyKind.MediaDescription
-        269 -> PropertyKind.OnMediaStateChanged
-        270 -> PropertyKind.MediaBackground
-        271 -> PropertyKind.OnMediaError
+        234 -> PropertyKind.WebUrl
+        235 -> PropertyKind.WebHtml
+        236 -> PropertyKind.WebBaseUrl
+        237 -> PropertyKind.WebDevTools
+        238 -> PropertyKind.WebProfile
+        239 -> PropertyKind.WebDocumentStartScripts
+        240 -> PropertyKind.WebUserAgentSuffix
+        241 -> PropertyKind.WebSchemes
+        242 -> PropertyKind.WebAllowedOrigins
+        243 -> PropertyKind.WebFileRoot
+        244 -> PropertyKind.OnWebNavigationStarting
+        245 -> PropertyKind.OnWebNewWindowRequested
+        246 -> PropertyKind.OnWebLoadFinished
+        247 -> PropertyKind.OnWebTitleChanged
+        248 -> PropertyKind.OnWebMessage
+        249 -> PropertyKind.OnWebResourceRequested
+        250 -> PropertyKind.OnWebResourceCancelled
+        251 -> PropertyKind.OnWebScriptResult
+        252 -> PropertyKind.OnWebFocusLeaving
+        253 -> PropertyKind.OnWebProcessGone
+        254 -> PropertyKind.OnWebViewUnavailable
         27 -> PropertyKind.Progress
         else -> throw ProtocolException("unknown property tag $tag", offset)
     }
@@ -3847,6 +4259,12 @@ object Protocol {
         BackSource.EdgeSwipe -> 4
     }
 
+    private fun powerModeTag(value: PowerMode): Int = when (value) {
+        PowerMode.Normal -> 1
+        PowerMode.Low -> 2
+        PowerMode.Unknown -> 3
+    }
+
     private fun pointerKindTag(value: PointerKind): Int = when (value) {
         PointerKind.Move -> 1
         PointerKind.Enter -> 2
@@ -3868,45 +4286,6 @@ object Protocol {
         WheelDeltaMode.Pixel -> 0
         WheelDeltaMode.Line -> 1
         WheelDeltaMode.Page -> 2
-    }
-
-    private fun nestedScrollPhaseTag(value: NestedScrollPhase): Int = when (value) {
-        NestedScrollPhase.PreScroll -> 1
-        NestedScrollPhase.PostScroll -> 2
-        NestedScrollPhase.PreFling -> 3
-        NestedScrollPhase.PostFling -> 4
-        NestedScrollPhase.Settled -> 5
-    }
-
-    private fun nestedScrollSourceTag(value: NestedScrollSource): Int = when (value) {
-        NestedScrollSource.Drag -> 1
-        NestedScrollSource.Wheel -> 2
-        NestedScrollSource.Fling -> 3
-    }
-
-    private fun nestedScrollPointerTag(value: NestedScrollPointer): Int = when (value) {
-        NestedScrollPointer.None -> 0
-        NestedScrollPointer.Mouse -> 1
-        NestedScrollPointer.Touch -> 2
-        NestedScrollPointer.Pen -> 3
-        NestedScrollPointer.Trackpad -> 4
-    }
-
-    private fun mediaStateTag(value: MediaState): Int = when (value) {
-        MediaState.Loading -> 1
-        MediaState.Ready -> 2
-        MediaState.Playing -> 3
-        MediaState.Paused -> 4
-        MediaState.Ended -> 5
-        MediaState.Error -> 6
-    }
-
-    private fun mediaErrorCodeTag(value: MediaErrorCode): Int = when (value) {
-        MediaErrorCode.Network -> 1
-        MediaErrorCode.Decode -> 2
-        MediaErrorCode.Unsupported -> 3
-        MediaErrorCode.Unavailable -> 4
-        MediaErrorCode.NotAllowed -> 5
     }
 
     private fun paletteRole(tag: Int): ColorRole? = when (tag) {
@@ -4176,9 +4555,6 @@ object Protocol {
         5 -> AssetKind.Font
         6 -> AssetKind.Brush
         7 -> AssetKind.Bytes
-        8 -> AssetKind.Webp
-        9 -> AssetKind.Gif
-        10 -> AssetKind.Avif
         else -> throw ProtocolException("unknown AssetKind tag $tag", offset)
     }
 
@@ -4675,13 +5051,6 @@ object Protocol {
         else -> throw ProtocolException("unknown ContentScale tag $tag", offset)
     }
 
-    private fun imagePlayback(tag: Int, offset: Int): ImagePlayback = when (tag) {
-        0 -> ImagePlayback.Auto
-        1 -> ImagePlayback.Paused
-        2 -> ImagePlayback.Once
-        else -> throw ProtocolException("unknown ImagePlayback tag $tag", offset)
-    }
-
     private fun backgroundRepeat(tag: Int, offset: Int): BackgroundRepeat = when (tag) {
         1 -> BackgroundRepeat.NoRepeat
         2 -> BackgroundRepeat.Repeat
@@ -4704,56 +5073,11 @@ object Protocol {
         else -> throw ProtocolException("unknown BackSource tag $tag", offset)
     }
 
-    private fun nestedScrollPhase(tag: Int, offset: Int): NestedScrollPhase = when (tag) {
-        1 -> NestedScrollPhase.PreScroll
-        2 -> NestedScrollPhase.PostScroll
-        3 -> NestedScrollPhase.PreFling
-        4 -> NestedScrollPhase.PostFling
-        5 -> NestedScrollPhase.Settled
-        else -> throw ProtocolException("unknown NestedScrollPhase tag $tag", offset)
-    }
-
-    private fun nestedScrollSource(tag: Int, offset: Int): NestedScrollSource = when (tag) {
-        1 -> NestedScrollSource.Drag
-        2 -> NestedScrollSource.Wheel
-        3 -> NestedScrollSource.Fling
-        else -> throw ProtocolException("unknown NestedScrollSource tag $tag", offset)
-    }
-
-    private fun nestedScrollPointer(tag: Int, offset: Int): NestedScrollPointer = when (tag) {
-        0 -> NestedScrollPointer.None
-        1 -> NestedScrollPointer.Mouse
-        2 -> NestedScrollPointer.Touch
-        3 -> NestedScrollPointer.Pen
-        4 -> NestedScrollPointer.Trackpad
-        else -> throw ProtocolException("unknown NestedScrollPointer tag $tag", offset)
-    }
-
-    private fun mediaOp(tag: Int, offset: Int): MediaOp = when (tag) {
-        1 -> MediaOp.Play
-        2 -> MediaOp.Pause
-        3 -> MediaOp.Seek
-        4 -> MediaOp.SeekBy
-        else -> throw ProtocolException("unknown MediaOp tag $tag", offset)
-    }
-
-    private fun mediaState(tag: Int, offset: Int): MediaState = when (tag) {
-        1 -> MediaState.Loading
-        2 -> MediaState.Ready
-        3 -> MediaState.Playing
-        4 -> MediaState.Paused
-        5 -> MediaState.Ended
-        6 -> MediaState.Error
-        else -> throw ProtocolException("unknown MediaState tag $tag", offset)
-    }
-
-    private fun mediaErrorCode(tag: Int, offset: Int): MediaErrorCode = when (tag) {
-        1 -> MediaErrorCode.Network
-        2 -> MediaErrorCode.Decode
-        3 -> MediaErrorCode.Unsupported
-        4 -> MediaErrorCode.Unavailable
-        5 -> MediaErrorCode.NotAllowed
-        else -> throw ProtocolException("unknown MediaErrorCode tag $tag", offset)
+    private fun powerMode(tag: Int, offset: Int): PowerMode = when (tag) {
+        1 -> PowerMode.Normal
+        2 -> PowerMode.Low
+        3 -> PowerMode.Unknown
+        else -> throw ProtocolException("unknown PowerMode tag $tag", offset)
     }
 
     private fun paint(bits: Long, offset: Int): Paint {
@@ -5243,6 +5567,56 @@ object Protocol {
     private fun readU64(batch: ByteBuffer, base: Int, available: Int, offset: Int): Long {
         requireRange(available, offset, 8, offset)
         return batch.getLong(base + offset)
+    }
+
+    /**
+     * Why a web record of [length] bytes, [head] of them before its parts, does not hold
+     * parts of [partLengths], or null where it does: the parts have to end inside it, and
+     * the record has to end at the next four byte boundary after them.
+     */
+    private fun webPartsProblem(length: Int, head: Int, partLengths: LongArray): String? {
+        var end = head.toLong()
+        for (part in partLengths) end += part
+        val expected = (end + 3) and 3L.inv()
+        return if (expected != length.toLong()) "is $length bytes, not $expected" else null
+    }
+
+    /**
+     * Why a `WebPostMessage` or `WebEvaluateJavascript` record does not hold together, or
+     * null where it does: known flags, a zero reserved half, a text that ends the record,
+     * and exactly four bytes where an asset id stands in for the text.
+     */
+    private fun webTextProblem(length: Int, head: Int, flags: Int, reserved: Int, textLength: Long): String? =
+        when {
+            (flags and WebViewWire.CONTENT_ASSET.inv()) != 0 -> "has the unknown flags $flags"
+            reserved != 0 -> "has a reserved half of $reserved, not 0"
+            (flags and WebViewWire.CONTENT_ASSET) != 0 && textLength != 4L ->
+                "names an asset in $textLength bytes, not 4"
+            else -> webPartsProblem(length, head, longArrayOf(textLength))
+        }
+
+    /** UTF-8 text inside a record, or null where it is not UTF-8. */
+    private fun inlineText(batch: ByteBuffer, base: Int, available: Int, at: Int, length: Int): String? {
+        requireRange(available, at, length, at)
+        if (length == 0) {
+            return ""
+        }
+        try {
+            requireUtf8(batch, base + at, length, at)
+        } catch (error: ProtocolException) {
+            return null
+        }
+        val scratch = stringBytes(length)
+        copyOut(batch, base + at, scratch, length)
+        return String(scratch, 0, length, StandardCharsets.UTF_8)
+    }
+
+    /** Bytes inside a record, copied out once. */
+    private fun inlineBytes(batch: ByteBuffer, base: Int, available: Int, at: Int, length: Int): ByteArray {
+        requireRange(available, at, length, at)
+        val copy = ByteArray(length)
+        copyOut(batch, base + at, copy, length)
+        return copy
     }
 
     private fun requireRecordLength(actual: Int, expected: Int, offset: Int) {

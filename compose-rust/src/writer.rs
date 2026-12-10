@@ -1323,6 +1323,25 @@ pub(crate) fn event_property(name: &str) -> Option<PropertyKind> {
         "backrequested" | "onbackrequested" => Some(PropertyKind::OnBackRequested),
         "mediastatechanged" | "onmediastatechanged" => Some(PropertyKind::OnMediaStateChanged),
         "mediaerror" | "onmediaerror" => Some(PropertyKind::OnMediaError),
+        "webnavigationstarting" | "onwebnavigationstarting" => {
+            Some(PropertyKind::OnWebNavigationStarting)
+        }
+        "webnewwindowrequested" | "onwebnewwindowrequested" => {
+            Some(PropertyKind::OnWebNewWindowRequested)
+        }
+        "webloadfinished" | "onwebloadfinished" => Some(PropertyKind::OnWebLoadFinished),
+        "webtitlechanged" | "onwebtitlechanged" => Some(PropertyKind::OnWebTitleChanged),
+        "webmessage" | "onwebmessage" => Some(PropertyKind::OnWebMessage),
+        "webresourcerequested" | "onwebresourcerequested" => {
+            Some(PropertyKind::OnWebResourceRequested)
+        }
+        "webresourcecancelled" | "onwebresourcecancelled" => {
+            Some(PropertyKind::OnWebResourceCancelled)
+        }
+        "webscriptresult" | "onwebscriptresult" => Some(PropertyKind::OnWebScriptResult),
+        "webfocusleaving" | "onwebfocusleaving" => Some(PropertyKind::OnWebFocusLeaving),
+        "webprocessgone" | "onwebprocessgone" => Some(PropertyKind::OnWebProcessGone),
+        "webviewunavailable" | "onwebviewunavailable" => Some(PropertyKind::OnWebViewUnavailable),
         "windowclose" | "onwindowclose" => Some(PropertyKind::OnWindowCloseRequested),
         "windowfocus" | "onwindowfocus" => Some(PropertyKind::OnWindowFocusChanged),
         "windowmoved" | "onwindowmoved" => Some(PropertyKind::OnWindowMoved),

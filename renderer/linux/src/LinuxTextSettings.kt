@@ -255,6 +255,9 @@ internal fun nativeLinuxZoomLevelStore(): ZoomLevelStore {
     return ZoomLevelFile(path, read = ::readTextFile, write = ::writeTextFile)
 }
 
+/** The name the application is kept under, from the program this renderer is linked into. */
+internal fun linuxApplicationIdentity(): String = applicationIdentity(executablePath())
+
 /** The program this renderer is linked into, as the kernel names it. */
 private fun executablePath(): String? = memScoped {
     val buffer = allocArray<ByteVar>(PATH_BYTES)

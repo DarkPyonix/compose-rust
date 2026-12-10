@@ -21,6 +21,8 @@ const EVENTS: &[u8] = include_bytes!("vectors/events.bin");
 /// Where the leave sits in the event vector: after the back request, the last record
 /// before it.
 const LEFT_AT: usize = 2098;
+/// The web view block and the power mode report, which come after the leave.
+const WEB_AND_POWER_LEN: usize = 568 + 20;
 const LEFT_LEN: usize = 16;
 /// The nested scroll and the three media events, the records after the leave.
 const AFTER_LEFT_LEN: usize = 44 + 40 + 40 + 40;
@@ -70,8 +72,8 @@ fn fr27_files_left_round_trips() {
     let vector = HostEvent::new(19, 303, EventPayload::FilesLeft);
     assert_eq!(
         EVENTS.len(),
-        LEFT_AT + LEFT_LEN + AFTER_LEFT_LEN,
-        "only the nested scroll and the media events follow the leave"
+        LEFT_AT + LEFT_LEN + AFTER_LEFT_LEN + WEB_AND_POWER_LEN,
+        "only the nested scroll, the media events, the web view block and the power mode report follow the leave"
     );
     assert_eq!(
         decode_event(&EVENTS[LEFT_AT..LEFT_AT + LEFT_LEN]),
