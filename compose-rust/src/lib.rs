@@ -92,8 +92,8 @@ pub use file_dialog::{FileDialog, FileDialogResult, FileDialogSender};
 pub use font_features::FontFeature;
 pub use fonts::{FontRef, FontRefs, FontStack};
 pub use input::{
-    BackRequested, FileDrop, KeyEvent, MotionFinished, PointerEvent, PointerKinds, RangeRequest,
-    pointer_button,
+    BackRequested, FileDrop, KeyEvent, Modifiers, MotionFinished, PointerEvent, PointerKinds,
+    RangeRequest, pointer_button,
 };
 pub use message::{Message, show_message};
 pub use notification::{
@@ -116,9 +116,9 @@ pub use schema::{
     LoopMode, MaterialRole, MessageDuration, MessageHorizontal, MessagePlacement, MessageVertical,
     Modifier, MotionRole, NotificationImportance, NotificationPermission, NotificationPresentation,
     OverflowWrap, Paint, PopoverAlign, PopoverPlacement, PropertyKind, RevealAlign, SCHEMA_HASH,
-    Selection, SemanticsRole, Severity, ShapeRole, SheetPresentation, Snap, SpaceRole, TextAlign,
-    TextOverflow, Theme, TileMode, TypeRole, WidgetKind, WindowHeightClass, WindowSizeClass,
-    WordBreak,
+    ScrollbarWidth, Selection, SemanticsRole, Severity, ShapeRole, SheetPresentation, Snap,
+    SpaceRole, TextAlign, TextOverflow, Theme, TileMode, TypeRole, WidgetKind, WindowHeightClass,
+    WindowSizeClass, WordBreak,
 };
 pub use schema::{
     AnimatedProperty, Animation, AnimationControl, AnimationEventKind, AnimationEvents,

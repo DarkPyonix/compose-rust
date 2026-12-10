@@ -23,8 +23,8 @@ use crate::runtime::composer::{EventCallback, OwnedAttr};
 use crate::schema::{
     Alignment, Arrangement, ButtonKind, ButtonVariant, ColorRole, CompactNavigation, ContentScale,
     HorizontalAlignment, IconRole, OverflowWrap, Paint, PopoverAlign, PopoverPlacement,
-    SheetDetents, SheetPresentation, SlotRole, Snap, SpaceRole, TextAlign, TextOverflow, TypeRole,
-    VerticalAlignment, WidgetKind, WordBreak,
+    ScrollbarWidth, SheetDetents, SheetPresentation, SlotRole, Snap, SpaceRole, TextAlign,
+    TextOverflow, TypeRole, VerticalAlignment, WidgetKind, WordBreak,
 };
 use crate::spans::TextSpans;
 use crate::{BackRequested, FileDrop, KeyEvent, MotionFinished, PointerEvent, PointerKinds};
@@ -926,6 +926,7 @@ macro_rules! scroll_container {
             modifier: Modifier,
             scroll_state: Option<ScrollState>,
             snap: Snap,
+            scrollbar: ScrollbarWidth,
             pointer: Option<PointerSubscription>,
             on_click: Option<Box<dyn FnMut()>>,
             focus_and_keys: FocusAndKeyHandlers,
@@ -938,6 +939,7 @@ macro_rules! scroll_container {
                 modifier: Modifier::new(),
                 scroll_state: None,
                 snap: Snap::None,
+                scrollbar: ScrollbarWidth::Auto,
                 pointer: None,
                 on_click: None,
                 focus_and_keys: FocusAndKeyHandlers::default(),
@@ -965,9 +967,20 @@ macro_rules! scroll_container {
                 self
             }
 
+            /// How the scrollbar is drawn, like CSS `scrollbar-width`.
+            ///
+            /// `ScrollbarWidth::Auto`, the default, draws it at the design system's
+            /// thickness and colour. `Thin` draws it at half that thickness. `None` draws
+            /// no bar; the content still scrolls.
+            pub(crate) fn scrollbar(mut self, scrollbar: ScrollbarWidth) -> Self {
+                self.scrollbar = scrollbar;
+                self
+            }
+
             fn compose(&mut self, content: impl FnOnce()) {
                 let modifier = std::mem::take(&mut self.modifier);
                 let snap = self.snap;
+                let scrollbar = self.scrollbar;
                 let scroll_state = self.scroll_state.take();
                 let pointer = self.pointer.take();
                 let mut listeners = Vec::new();
@@ -985,6 +998,13 @@ macro_rules! scroll_container {
                         // container that says nothing travels as it did before snapping.
                         if snap != Snap::None {
                             attrs.push(("snap", OwnedAttr::Int(i64::from(u16::from(snap)))));
+                        }
+                        // The design system's bar is the default and is not sent.
+                        if scrollbar != ScrollbarWidth::Auto {
+                            attrs.push((
+                                "scrollbar_width",
+                                OwnedAttr::Int(i64::from(u16::from(scrollbar))),
+                            ));
                         }
                         attrs.append(&mut subscription);
                     },
@@ -1226,6 +1246,7 @@ impl TextScope {
                 // Left out entirely when there are none, as the rsx widget leaves it out.
                 let span_fonts = spans.font_table().to_vec();
                 let span_features = spans.shared_feature_table();
+                let span_metrics = spans.shared_metrics_table();
                 attrs.push((
                     "spans",
                     if spans.is_empty() {
@@ -1248,6 +1269,11 @@ impl TextScope {
                 // cleared because it left the list.
                 if let Some(table) = span_features {
                     attrs.push(("span_font_features", OwnedAttr::Shared(table)));
+                }
+                // The sizes and letter spacing styled runs set travel beside the runs, left
+                // out where no run sets any, for the same reason as the features above.
+                if let Some(table) = span_metrics {
+                    attrs.push(("span_metrics", OwnedAttr::Shared(table)));
                 }
                 // The font list, the break rules and the features are each left out when
                 // unset, for the same reason: their tags are outside the range the writer
@@ -4138,6 +4164,7 @@ pub(crate) struct FileDropTargetScope {
     modifier: Modifier,
     alignment: Option<Alignment>,
     on_files_entered: Option<Box<dyn FnMut()>>,
+    on_files_left: Option<Box<dyn FnMut()>>,
     on_files_dropped: Option<Box<dyn FnMut(FileDrop)>>,
     on_motion_finished: Option<Box<dyn FnMut(MotionFinished)>>,
     done: bool,
@@ -4149,6 +4176,7 @@ pub(crate) fn FileDropTarget() -> FileDropTargetScope {
         modifier: Modifier::new(),
         alignment: None,
         on_files_entered: None,
+        on_files_left: None,
         on_files_dropped: None,
         on_motion_finished: None,
         done: false,
@@ -4163,6 +4191,13 @@ impl FileDropTargetScope {
 
     pub(crate) fn on_files_entered(mut self, handler: impl FnMut() + 'static) -> Self {
         self.on_files_entered = Some(std::boxed::Box::new(handler));
+        self
+    }
+
+    /// Runs once when files that entered this target leave it without being dropped: onto
+    /// another node or empty space, out of the window, or a cancelled drag.
+    pub(crate) fn on_files_left(mut self, handler: impl FnMut() + 'static) -> Self {
+        self.on_files_left = Some(std::boxed::Box::new(handler));
         self
     }
 
@@ -4189,6 +4224,7 @@ impl FileDropTargetScope {
             with_motion(
                 vec![
                     ("onfilesentered", unit(self.on_files_entered.take())),
+                    ("onfilesleft", unit(self.on_files_left.take())),
                     ("onfilesdropped", dropped),
                 ],
                 motion,
