@@ -20,6 +20,7 @@
 
 #![allow(non_snake_case)]
 
+use super::lazy_state::{LazyListState, bind_lazy_list_state};
 use super::widgets::motion_input;
 use super::{Attrs, Modifier, Mods, emit_node, push_modifiers, widget_key};
 use crate::runtime::__private::{RestartGroup, start_restart_group};
@@ -99,6 +100,7 @@ pub(crate) struct LazyList {
     columns: Option<u32>,
     min_column_width: Option<f32>,
     on_motion_finished: Option<Box<dyn FnMut(MotionFinished)>>,
+    state: Option<LazyListState>,
     done: bool,
 }
 
@@ -126,6 +128,7 @@ impl LazyList {
             columns: None,
             min_column_width: None,
             on_motion_finished: None,
+            state: None,
             done: false,
         }
     }
@@ -157,6 +160,12 @@ impl LazyList {
         handler: impl FnMut(MotionFinished) + 'static,
     ) -> Self {
         self.on_motion_finished = Some(Box::new(handler));
+        self
+    }
+
+    /// Binds a [`LazyListState`], to scroll the list to an item and read where it is.
+    pub(crate) fn state(mut self, state: LazyListState) -> Self {
+        self.state = Some(state);
         self
     }
 
@@ -192,6 +201,21 @@ impl LazyList {
         let intervals = Rc::new(scope.intervals);
         let mut listeners = vec![("onrangerequest", listener)];
         motion_input(self.on_motion_finished.take(), &mut listeners);
+        // A grid scrolls down like a column. Without a state the list hears no scroll
+        // report and sends no request.
+        let vertical = kind != Kind::Row;
+        let state = self.state.take();
+        if let Some(state) = state.clone() {
+            listeners.push((
+                "onscrollchanged",
+                EventCallback::Scroll(Rc::new(RefCell::new(
+                    move |report: crate::runtime::composer::ScrollReport| {
+                        state.read(report, vertical);
+                    },
+                ))),
+            ));
+        }
+        bind_lazy_list_state(state.as_ref(), vertical);
         emit_node(
             widget,
             |attrs: &mut Attrs| {
