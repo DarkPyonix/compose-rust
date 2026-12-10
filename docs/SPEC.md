@@ -73,6 +73,23 @@ Host 상태가 변경되면 변경분만 전송하고, Renderer는 해당 노드
 - 읽기 전용(`read_only`, `PropertyKind::ReadOnly = 215`, Bool) `[leader, provisional, 2026-11-20]`: `read_only(true)`인 `TextField`는 포커스, 캐럿 이동, 텍스트 선택과 복사를 유지하되 타이핑·삭제·붙여넣기 등 편집을 적용하지 않으며, 접근성 트리에 읽기 전용으로 노출됩니다. 수용 기준: `read_only(true)`인 필드에서 타이핑해도 값이 바뀌지 않고 `TextChanged`가 발생하지 않으며, 캐럿·선택·복사와 읽기 전용 접근성 상태가 동작합니다(Rust + 데스크톱 렌더러 테스트).
 - 작성 API에서의 `SetText` `[leader, 2026-11-25, 이슈 #1075]`: 조합(composition) 코드는 노드 id를 보지 못하므로 `FocusHandle`과 같은 모양의 `TextFieldHandle`(`use_text_field_handle()`, `TextField`의 `text_handle`)로 필드에 묶고, `set_text`로 값을 바꿉니다. 필드는 여전히 비제어이고(D5), 나중에 바뀐 `text` 인자는 살아 있는 필드를 바꾸지 않습니다. 수용 기준: 화면에 있는 필드에 대해 `set_text`를 부르면 다음 배치에 그 노드의 `SetText`가 1건 실리고 새 노드는 만들어지지 않습니다. 빈 문자열도 값으로 보냅니다. 배치 전에 여러 번 부르면 마지막 값 하나만 보냅니다. 화면에 없는 핸들은 아무것도 보내지 않습니다(Rust 테스트 `fr5_text_field_handle_*`).
 
+
+#### FR-5.2 입력란이 아닌 노드의 IME 조합 (`Draft`, 이슈 #1155) `[leader, 2026-12-11]`
+- 터미널, 직접 그리는 코드 편집기, 캔버스 위 글자 도구처럼 `TextField`가 아닌 노드도 한글, 일본어, 중국어 조합을 받아야 합니다. 키 이벤트(FR-45)만으로는 조합이 되지 않기 때문입니다.
+- 포커스를 받을 수 있는 노드(`Box`, `Column`, `Row`)에 핸들러 속성 `OnTextInput`(`PropertyKind` 274)을 둡니다. 이 속성이 있으면 노드는 포커스 대상이 되고, 포커스를 가진 동안 Renderer가 Compose의 `PlatformTextInputModifierNode`와 `establishTextInputSession`으로 OS 입력기 세션을 엽니다. 포커스를 잃으면 세션을 닫습니다. 스키마는 Rust에 정의하고 Kotlin은 codegen이 만듭니다.
+- **조합 상태는 Renderer가 가집니다(D5).** Host는 알림만 받고 조합 글자를 Renderer로 돌려보내지 않습니다.
+- Host 이벤트 `TextInput { phase, text }`(이벤트 태그 89, `EventPayloadType` 50)로 알립니다. `phase`는 0 조합 시작, 1 조합 갱신(지금 조합 중인 글자), 2 조합 끝(확정된 글자, 취소면 빈 글자), 3 조합 없이 바로 확정된 글자(영문 등)입니다. 3보다 큰 `phase`나 길이가 맞지 않는 레코드는 `ProtocolError`입니다. 지우기, 커서 이동 같은 편집 명령은 지금처럼 키 이벤트(FR-45)로 옵니다.
+- 후보 창의 위치: 노드는 속성 `TextInputCaret`(`PropertyKind` 275, 노드 안 dp 좌표의 `x, y, w, h`)로 캐럿 자리를 알립니다. Renderer는 그것을 루트 좌표로 옮겨 세션의 캐럿 사각형으로 넘기고, 없으면 노드의 사각형을 씁니다.
+- 조합 중에는 키가 Host로 가지 않습니다. 조합에 먹힌 키가 두 번 처리되지 않게 하기 위해서입니다.
+- 수용 기준:
+  1. `OnTextInput`을 가진 노드에 포커스를 주면 입력기 세션이 열리고, 포커스를 잃으면 닫힙니다(`fr5_2_non_field_node_opens_input_session`).
+  2. 가짜 입력기로 "ㅎ", "하", "한"을 조합하고 확정하면 Host가 phase 0, phase 1 셋, phase 2 "한"을 이 순서로 받습니다(`fr5_2_composition_events_in_order`).
+  3. 조합 중에 Host가 트리를 바꾸는 재구성이 와도 조합이 끊기지 않습니다(`fr5_2_composition_survives_recomposition`).
+  4. 조합에 쓰인 키는 `KeyDown`으로 Host에 가지 않습니다(`fr5_2_composed_keys_not_reported`).
+  5. `TextInputCaret`이 세션의 캐럿 사각형으로 넘어갑니다(`fr5_2_caret_rect_reaches_session`).
+  6. macOS, Windows, Linux의 native 빌드에서 한글, 일본어, 중국어 입력기로 조합하고 후보 창이 캐럿 옆에 뜨는 것을 §6의 방식으로 손으로 확인합니다. 캐럿 사각형이 어느 OS의 후보 창에 닿지 않으면 포크가 먼저 고칩니다.
+  7. 속성이 없는 노드는 프로토콜 벡터와 동작이 지금과 같습니다.
+
 ### FR-6 Dioxus 렌더러 (`Done`)
 `dioxus-core` VirtualDom의 `Mutations`를 프로토콜 Mutation으로 변환하는 렌더러를 제공합니다.
 - **2026-10-03부터 이 렌더러는 compose-rust 위에 얹히는 층입니다(INTENT D2).** compose-rust의 작성 API는 FR-39이고, Dioxus 층은 그것과 같은 노드 트리와 같은 와이어로 내려갑니다. 이 요구사항의 수용 기준은 그대로 유효합니다.
