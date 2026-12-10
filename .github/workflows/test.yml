@@ -80,7 +80,7 @@ jobs:
             {"platform":"jvm","runs-on":"macos-latest","test":true},
             {"platform":"iosSimulatorArm64","runs-on":"macos-latest","test":true},
             {"platform":"iosArm64","runs-on":"macos-latest","test":false},
-            {"platform":"wasmJs","runs-on":"ubuntu-latest","test":false},
+            {"platform":"wasmJs","runs-on":"ubuntu-latest","test":true},
             {"platform":"android","runs-on":"ubuntu-latest","test":true}]}'
           if [[ "$MACOS" == "false" ]]; then
             os='["ubuntu-latest"]'
@@ -296,10 +296,13 @@ jobs:
     #                       the protocol codec tests on it.
     #   iosArm64            the device slice, linked and never run: running it needs a signed
     #                       app on real hardware. It proves the arm64 slice still compiles.
-    #   wasmJs              compiled, not run: a browser test loads skiko's wasm module, and on
-    #                       this runner it arrives truncated, which aborts before any test
-    #                       starts. WebBoundaryTest would need that fixed and
-    #                       web/scripts/build-host.sh run first.
+    #   wasmJs              built and tested on Linux, against a Host built by
+    #                       web/scripts/build-host.sh. skiko's wasm module once reached the test
+    #                       page truncated: the app bundle and the test bundle unpacked it into
+    #                       the same directory at the same time. The bundles are now built one
+    #                       at a time, and a step checks every copy of skiko.wasm before testing.
+    #                       The tests run in Google Chrome through web/browser-tests/run.mjs,
+    #                       because the toolchain's runner only launches open-source Chromium.
     #   android             built and tested on Linux.
     name: Build and test the renderer (${{ matrix.platform }})
     runs-on: ${{ matrix.runs-on }}
@@ -337,6 +340,19 @@ jobs:
         if: matrix.platform == 'jvm'
         run: ./renderer/scripts/publish-window.sh
 
+      - name: Install the pinned Rust toolchain and the wasm target
+        # The web tests load the Host beside the test page, and WebBoundaryTest fails when it
+        # is missing. build-host.sh puts it in web/testResources, which the test bundle
+        # copies, so it is built before the bundles are.
+        if: matrix.platform == 'wasmJs'
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
+          rustup default "$RUST_TOOLCHAIN"
+
+      - name: Build the Host for the web tests
+        if: matrix.platform == 'wasmJs'
+        run: ./renderer/web/scripts/build-host.sh
+
       - name: Build the web app bundle on its own first
         # The toolchain (Kotlin CLI 0.13.0-dev-4399) unpacks skiko's wasm runtime into one
         # fixed directory, renderer/build/temp/skiko-js-wasm-runtime, for every wasm bundle
@@ -358,8 +374,37 @@ jobs:
           DXC_RETRY_LOG: ${{ runner.temp }}/retry-resolution.log
         run: ./scripts/retry-resolution.sh ./kotlin build -p ${{ matrix.platform }}
 
+      - name: Check that every bundle carries the same, whole skiko.wasm
+        # The truncated module that used to abort the browser tests before any test started
+        # came from the two bundle tasks rewriting skiko's runtime at once. Should that come
+        # back, this names it here instead of as a page that never loads.
+        if: matrix.platform == 'wasmJs'
+        run: |
+          mapfile -t copies < <(find renderer/build -name skiko.wasm -type f -not -path '*/skiko-js-wasm-runtime/*')
+          if (( ${#copies[@]} < 2 )); then
+            echo "expected skiko.wasm in the app bundle and the test bundle, found: ${copies[*]:-none}" >&2
+            exit 1
+          fi
+          for copy in "${copies[@]}"; do
+            ls -l "$copy"
+            [[ "$(head -c 4 "$copy" | od -An -tx1 | tr -d ' ')" == 0061736d ]] || { echo "$copy is not a wasm module" >&2; exit 1; }
+            cmp "${copies[0]}" "$copy" || { echo "$copy differs from ${copies[0]}" >&2; exit 1; }
+          done
+
+      - name: Run the web tests in Google Chrome
+        # Not `kotlin test -p wasmJs`: the toolchain launches Playwright's open-source Chromium
+        # and has no setting for another browser, and Chromium cannot decode H.264, which the
+        # media tests need. test-in-chrome.sh opens the test bundle the build above made, with
+        # the page the toolchain generated, in the runner's Google Chrome (Playwright channel
+        # chrome), through web/browser-tests/run.mjs. test-boundary.sh runs the same locally.
+        # The harness fails on a failed test, on no tests, on a page error and on a timeout,
+        # and checks that the browser is Google Chrome.
+        if: matrix.platform == 'wasmJs'
+        run: ./renderer/web/scripts/test-in-chrome.sh
+
       - name: Test the renderer
-        if: matrix.test
+        # The wasmJs leg runs its tests in Google Chrome in the step above.
+        if: matrix.test && matrix.platform != 'wasmJs'
         working-directory: renderer
         env:
           DXC_RETRY_LOG: ${{ runner.temp }}/amper-test-retry.log
