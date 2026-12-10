@@ -7,6 +7,8 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.utf16CodePoint
 import dev.darkpyonix.composerust.protocol.HostEvent
@@ -34,9 +36,11 @@ internal const val TEXT_INPUT_COMMIT = 3
  * session and hands its edits over is [platformBoxTextInput], which the platforms that
  * have one install.
  *
- * A key the node's `OnKeyDown` handler consumed is not text: a character the platform
- * still delivers for it is dropped, until the key is released or another key goes down
- * that the handler left alone.
+ * A key the node's `OnKeyDown` handler consumed is not text: what the platform still
+ * delivers for that key (its character, or a composition the input method starts from it)
+ * is dropped, once. Only a key that carries text is held this way, and only until the next
+ * input method call, the key's release, or another key the handler left alone, so a
+ * consumed arrow or shortcut never swallows text that arrives while it is held down.
  */
 internal class BoxTextInput(
     val nodeId: Int,
@@ -59,12 +63,31 @@ internal class BoxTextInput(
     var isComposing: Boolean = false
         private set
 
+    /** A consumed key that carries text was pressed, and nothing has come from it yet. */
     private var keyTaken = false
+
+    /** The caret last seen, to tell when it moved. */
+    private var lastCaret: FloatArray? = null
+
+    /** Told when the Host's caret changes, so a platform that reports it can say so again. */
+    var onCaretChanged: (() -> Unit)? = null
+
+    /**
+     * Takes what is left of a consumed key: true when [keyTaken] was set, which drops the
+     * input method call that asked. Cleared either way, since only one call comes from a key.
+     */
+    private fun takeConsumedKey(): Boolean {
+        val taken = keyTaken
+        keyTaken = false
+        return taken
+    }
 
     /** Text the reader is still composing. Empty ends the composition with nothing. */
     fun compose(text: String) {
         when {
             !isComposing && text.isEmpty() -> Unit
+            // A composition the input method starts from a key the Host consumed.
+            !isComposing && takeConsumedKey() -> Unit
             !isComposing -> {
                 isComposing = true
                 composing = text
@@ -82,7 +105,8 @@ internal class BoxTextInput(
     fun commit(text: String) {
         when {
             isComposing -> end(text)
-            keyTaken || text.isEmpty() -> Unit
+            text.isEmpty() -> Unit
+            takeConsumedKey() -> Unit
             else -> send(TEXT_INPUT_COMMIT, text)
         }
     }
@@ -122,14 +146,27 @@ internal class BoxTextInput(
 
     /**
      * Notes a key press or release that passed the node's key handlers, and whether the
-     * Host consumed the press.
+     * Host consumed the press. Only a consumed press that carries text holds back what the
+     * input method makes of it; an arrow or a shortcut holds back nothing.
      */
-    fun key(type: KeyEventType, consumedByHost: Boolean) {
-        when (type) {
-            KeyEventType.KeyDown -> keyTaken = consumedByHost
+    fun key(event: ComposeKeyEvent, consumedByHost: Boolean) {
+        when (event.type) {
+            KeyEventType.KeyDown -> keyTaken = consumedByHost && carriesText(event)
             KeyEventType.KeyUp -> keyTaken = false
             else -> Unit
         }
+    }
+
+    /**
+     * Notes the Host's caret as the node is composed. When it differs from the last one,
+     * [onCaretChanged] is told.
+     */
+    fun caretSeen(caret: FloatArray?) {
+        val previous = lastCaret
+        val same = if (previous == null || caret == null) previous == caret else previous.contentEquals(caret)
+        if (same) return
+        lastCaret = caret
+        onCaretChanged?.invoke()
     }
 
     /**
@@ -140,10 +177,7 @@ internal class BoxTextInput(
         if (event.type != KeyEventType.Unknown) return false
         // The input method is composing: the key is its own.
         if (isComposing) return false
-        if (keyTaken) {
-            keyTaken = false
-            return true
-        }
+        if (takeConsumedKey()) return true
         // A shortcut is not text. AltGr reaches some platforms as Ctrl and Alt together,
         // and what it types is.
         if (event.isMetaPressed || (event.isCtrlPressed && !event.isAltPressed)) return false
@@ -181,6 +215,23 @@ internal fun textInputCaret(bytes: ByteArray?): FloatArray? {
         )
     }
     return if (values.all { it.isFinite() } && values[2] >= 0f && values[3] >= 0f) values else null
+}
+
+/**
+ * Whether a key press types something: a key whose name is one printable character, with
+ * no shortcut modifier held. AltGr reaches some platforms as Ctrl and Alt together, and
+ * what it types is text.
+ */
+internal fun carriesText(event: ComposeKeyEvent): Boolean {
+    if (event.isMetaPressed || (event.isCtrlPressed && !event.isAltPressed)) return false
+    val name = keyName(event.key, event.isShiftPressed, event.utf16CodePoint).text
+    val codePoint = when {
+        name.length == 1 -> name[0].code
+        name.length == 2 && name[0].isHighSurrogate() && name[1].isLowSurrogate() ->
+            0x10000 + ((name[0].code - 0xD800) shl 10) + (name[1].code - 0xDC00)
+        else -> return false
+    }
+    return typedText(codePoint) != null
 }
 
 /** The text one typed code point makes, or null for a control character or none at all. */

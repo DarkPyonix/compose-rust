@@ -323,7 +323,7 @@ internal fun Modifier.hostKeyEvents(
         // from a first press; it sends nothing for an event that is not a key-down.
         val consumed = keyDownHandler != null &&
             dispatchKeyDown(nodeId, keyDownHandler, event, composing = composing, dispatcher = dispatcher, held = held)
-        textInput?.key(event.type, consumed)
+        textInput?.key(event, consumed)
         when {
             consumed -> true
             keyUpHandler != null && isDispatchableKeyUp(event, composing = composing) ->

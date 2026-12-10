@@ -155,7 +155,11 @@ macro_rules! tear_off {
             /// focus, and hears what it gives: compositions starting, changing and ending,
             /// and text committed without one. For a node that draws its own text, such as
             /// a terminal. A key the node's key-down handler consumes never reaches the
-            /// input method. Only `Box`, `Column` and `Row` take it.
+            /// input method. A Host that consumes keys carrying text therefore keeps the
+            /// input method from composing them: leave text keys unconsumed and take their
+            /// text here. The key that opens a composition reaches the key-down handler
+            /// first; once a composition is open, its keys stay with the input method.
+            /// Only `Box`, `Column` and `Row` take it.
             pub(crate) fn on_text_input(
                 mut self,
                 handler: impl FnMut(TextInput) + 'static,

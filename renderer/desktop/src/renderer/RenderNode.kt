@@ -301,6 +301,9 @@ fun RenderNode(
         }
         // Taking `OnTextInput` away, or the node, ends a composition that is still open.
         DisposableEffect(input) { onDispose { input.removed() } }
+        // A caret the Host moved is reported again by the platforms that report it.
+        val caret = textInputCaret(node.bytes(PropertyKind.TextInputCaret))
+        SideEffect { input.caretSeen(caret) }
         boxTextInputHook?.invoke(input)
         input
     } else {

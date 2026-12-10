@@ -50,6 +50,10 @@ private class AndroidBoxTextInputElement(
     override fun create() = AndroidBoxTextInputNode(input, view, density)
 
     override fun update(node: AndroidBoxTextInputNode) {
+        if (node.input !== input) {
+            node.input.onCaretChanged = null
+            input.onCaretChanged = node::caretChanged
+        }
         node.input = input
         node.view = view
         node.density = density
@@ -77,8 +81,23 @@ private class AndroidBoxTextInputNode(
     var bounds: Rect = Rect.Zero
         private set
 
+    /** The connection the keyboard holds now, told when the caret moves. */
+    private var connection: BoxInputConnection? = null
+
+    override fun onAttach() {
+        input.onCaretChanged = ::caretChanged
+    }
+
     override fun onGloballyPositioned(coordinates: LayoutCoordinates) {
-        bounds = coordinates.boundsInRoot()
+        val moved = coordinates.boundsInRoot()
+        if (moved == bounds) return
+        bounds = moved
+        caretChanged()
+    }
+
+    /** The node moved or changed size, or the Host moved its caret. */
+    fun caretChanged() {
+        connection?.caretChanged()
     }
 
     override fun onFocusEvent(focusState: FocusState) {
@@ -91,6 +110,7 @@ private class AndroidBoxTextInputNode(
                             object : PlatformTextInputMethodRequest {
                                 override fun createInputConnection(outAttributes: EditorInfo): InputConnection =
                                     BoxInputConnection(node.view, { node.input }, node::caretInRoot, outAttributes)
+                                        .also { node.connection = it }
                             },
                         )
                     }
@@ -99,6 +119,7 @@ private class AndroidBoxTextInputNode(
         } else if (session != null) {
             session?.cancel()
             session = null
+            connection = null
             input.focusLost()
         }
     }
@@ -106,6 +127,8 @@ private class AndroidBoxTextInputNode(
     override fun onDetach() {
         session?.cancel()
         session = null
+        connection = null
+        input.onCaretChanged = null
     }
 
     /** Where the caret is in the root view, in pixels. */
@@ -189,6 +212,14 @@ internal class BoxInputConnection(
             reportCaret()
         }
         return true
+    }
+
+    /**
+     * The caret moved, because the Host set another `TextInputCaret` or the node moved or
+     * changed size. Reported again while the input method monitors it.
+     */
+    fun caretChanged() {
+        if (cursorUpdates) reportCaret()
     }
 
     /** Tells the input method where the caret is, for a floating or handwriting keyboard. */

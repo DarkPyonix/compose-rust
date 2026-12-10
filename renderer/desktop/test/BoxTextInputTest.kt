@@ -199,6 +199,54 @@ class BoxTextInputTest {
     }
 
     /**
+     * A key the Host consumed cannot start a composition either: the input method's first
+     * call for it is dropped, and the next key the Host leaves alone composes as usual.
+     */
+    @Test
+    fun fr65_box_text_input_consumed_key_does_not_start_a_composition() = withSession {
+        runComposeUiTest {
+            val connection = FakeHostConnection(screen())
+            connection.respondWith { event ->
+                HostResponse(result = if (event is HostEvent.KeyDown && event.text == "g") 1 else 0)
+            }
+            val input = show(connection)
+            focus(TERMINAL)
+
+            onNodeWithTag(nodeTestTag(TERMINAL)).performKeyInput { keyDown(Key.G) }
+            runOnIdle { input().compose("ㅎ") }
+            onNodeWithTag(nodeTestTag(TERMINAL)).performKeyInput { keyUp(Key.G) }
+            waitForIdle()
+            assertEquals(emptyList(), connection.textInputs)
+
+            onNodeWithTag(nodeTestTag(TERMINAL)).performKeyInput { keyDown(Key.R) }
+            runOnIdle { input().compose("ㄱ") }
+            onNodeWithTag(nodeTestTag(TERMINAL)).performKeyInput { keyUp(Key.R) }
+            waitForIdle()
+            assertEquals(listOf(input(0, "ㄱ")), connection.textInputs)
+        }
+    }
+
+    /**
+     * A consumed key that carries no text (an arrow) holds nothing back: text the input
+     * method commits while it is still held down arrives.
+     */
+    @Test
+    fun fr65_box_text_input_consumed_arrow_keeps_input_method_text() = withSession {
+        runComposeUiTest {
+            val connection = FakeHostConnection(screen())
+            connection.respondWith { event -> HostResponse(result = if (event is HostEvent.KeyDown) 1 else 0) }
+            val input = show(connection)
+            focus(TERMINAL)
+
+            onNodeWithTag(nodeTestTag(TERMINAL)).performKeyInput { keyDown(Key.DirectionLeft) }
+            runOnIdle { input().commit("한") }
+            onNodeWithTag(nodeTestTag(TERMINAL)).performKeyInput { keyUp(Key.DirectionLeft) }
+            waitForIdle()
+            assertEquals(listOf(input(3, "한")), connection.textInputs)
+        }
+    }
+
+    /**
      * Column and Row take the property as Box does. Any other widget refuses it with an
      * error and no input is attached, and a box without it gets none either.
      */

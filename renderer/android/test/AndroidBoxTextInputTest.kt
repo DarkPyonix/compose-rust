@@ -14,6 +14,7 @@ import dev.darkpyonix.composerust.runtime.EventDispatcher
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.test.assertEquals
@@ -25,7 +26,9 @@ private const val HANDLER = 51L
  * Android's input connection for a box that takes text input, driven the way a keyboard
  * drives it, against a fake Host that records what it is sent.
  */
+// SDK 34 runs on Java 17; Robolectric 4.14.1 needs Java 21 for SDK 35.
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class AndroidBoxTextInputTest {
     private val sent = mutableListOf<HostEvent>()
     private val host = EventDispatcher { event ->
@@ -84,7 +87,22 @@ class AndroidBoxTextInputTest {
         connection.finishComposingText()
         assertEquals(emptyList(), keys)
         assertEquals(listOf(input(0, "ㄱ"), input(2, "ㄱ")), textInputs().takeLast(2))
+
+        // A hardware key the Host consumed cannot start a composition: the keyboard's first
+        // call for it is dropped. A consumed arrow holds nothing back.
+        val before = textInputs().size
+        box.key(composeKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_G), consumedByHost = true)
+        connection.setComposingText("ㅎ", 1)
+        box.key(composeKey(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_G), consumedByHost = false)
+        assertEquals(before, textInputs().size)
+        box.key(composeKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT), consumedByHost = true)
+        connection.commitText("한", 1)
+        box.key(composeKey(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_LEFT), consumedByHost = false)
+        assertEquals(listOf(input(3, "한")), textInputs().drop(before))
     }
+
+    private fun composeKey(action: Int, code: Int) =
+        androidx.compose.ui.input.key.KeyEvent(KeyEvent(action, code))
 
     /**
      * The caret the input method is told is the Host's `TextInputCaret` rect placed in the
@@ -100,7 +118,16 @@ class AndroidBoxTextInputTest {
         val bounds = Rect(10f, 20f, 210f, 120f)
         val caret = box.caretRectInRoot(bounds, 2f)
         assertEquals(Rect(34f, 29f, 36f, 65f), caret)
-        val connection = connection(box, caret)
+        var reported = caret
+        val view = View(RuntimeEnvironment.getApplication())
+        val connection = BoxInputConnection(
+            view = view,
+            input = { box },
+            caretInRoot = { reported },
+            outAttributes = EditorInfo(),
+            keySink = { keys += it },
+            cursorSink = { anchors += it },
+        )
 
         connection.requestCursorUpdates(InputConnection.CURSOR_UPDATE_IMMEDIATE)
         assertEquals(1, anchors.size)
@@ -116,6 +143,23 @@ class AndroidBoxTextInputTest {
         assertEquals("하", composing.composingText?.toString())
         assertEquals(1, composing.selectionStart)
         assertEquals(34f, composing.insertionMarkerHorizontal)
+
+        // While the input method monitors the caret, a caret the Host moves, or a node that
+        // moves, is reported again at once, with no keyboard call in between.
+        val count = anchors.size
+        reported = Rect(50f, 60f, 52f, 96f)
+        connection.caretChanged()
+        assertEquals(count + 1, anchors.size)
+        assertEquals(50f, anchors.last().insertionMarkerHorizontal)
+        assertEquals(60f, anchors.last().insertionMarkerTop)
+
+        // The Host's caret changing is what tells the node so.
+        var told = 0
+        box.onCaretChanged = { told++ }
+        box.caretSeen(floatArrayOf(12f, 4.5f, 1f, 18f))
+        box.caretSeen(floatArrayOf(12f, 4.5f, 1f, 18f))
+        box.caretSeen(floatArrayOf(20f, 4.5f, 1f, 18f))
+        assertEquals(2, told)
 
         // Without a caret from the Host the marker is the node's leading edge.
         val plain = BoxTextInput(NODE, { HANDLER }, host)

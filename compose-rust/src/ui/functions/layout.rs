@@ -20,7 +20,11 @@ use compose_rust_macros::Composable;
 /// `on_text_input`, on `Box`, `Column` and `Row`, makes the container take text from the
 /// platform's input method while it has focus, for one that draws its own text such as a
 /// terminal. The handler hears compositions start, change and end, and text committed
-/// without one. A key `on_key_down` consumes never reaches the input method.
+/// without one. A key `on_key_down` consumes never reaches the input method, so a container
+/// whose `on_key_down` consumes keys carrying text keeps the input method from composing
+/// them: leave text keys unconsumed and take their text from `on_text_input`. The key that
+/// opens a composition reaches `on_key_down` first; once a composition is open, its keys
+/// stay with the input method.
 /// `text_input_caret` is where the container draws its caret, `[x, y, width, height]` in dp
 /// from its top left, and the input method's candidate window opens there.
 ///
