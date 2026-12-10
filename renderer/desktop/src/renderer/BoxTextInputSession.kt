@@ -1,0 +1,192 @@
+// Taking text from the platform's input session without a text field in between is not
+// something Compose offers through a settled API: the request type and the session are
+// marked as still moving. They are used here and in the drawn code editor's input, and are
+// pinned to Compose 1.11.1, so a version that changes them fails these files rather than
+// quietly typing nothing into the box.
+@file:OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+
+package dev.darkpyonix.composerust.foundation
+
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusEventModifierNode
+import androidx.compose.ui.focus.FocusState
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.node.GlobalPositionAwareModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.platform.PlatformTextInputMethodRequest
+import androidx.compose.ui.platform.PlatformTextInputModifierNode
+import androidx.compose.ui.platform.establishTextInputSession
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.BackspaceCommand
+import androidx.compose.ui.text.input.CommitTextCommand
+import androidx.compose.ui.text.input.DeleteSurroundingTextCommand
+import androidx.compose.ui.text.input.EditCommand
+import androidx.compose.ui.text.input.FinishComposingTextCommand
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.ImeOptions
+import androidx.compose.ui.text.input.SetComposingTextCommand
+import androidx.compose.ui.text.input.TextEditingScope
+import androidx.compose.ui.text.input.TextEditorState
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.rememberTextMeasurer
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+
+/**
+ * Gives a node that takes text input the desktop's input session. Called once, before the
+ * first frame, by the platforms whose input session takes this request: the desktop
+ * windows on macOS, Windows and Linux.
+ */
+internal fun installBoxTextInputSession() {
+    platformBoxTextInput = { modifier, input ->
+        val measurer = rememberTextMeasurer()
+        modifier then BoxTextInputElement(input, measurer)
+    }
+}
+
+private class BoxTextInputElement(
+    val input: BoxTextInput,
+    val measurer: TextMeasurer,
+) : ModifierNodeElement<BoxTextInputNode>() {
+    override fun create() = BoxTextInputNode(input, measurer)
+
+    override fun update(node: BoxTextInputNode) {
+        node.input = input
+        node.measurer = measurer
+    }
+
+    override fun equals(other: Any?) =
+        other is BoxTextInputElement && other.input === input && other.measurer === measurer
+
+    override fun hashCode() = input.hashCode() * 31 + measurer.hashCode()
+}
+
+/**
+ * Holds the input session open while the focus target after it is focused, and keeps where
+ * the node is so the input method can put its candidate window beside it.
+ */
+private class BoxTextInputNode(
+    var input: BoxTextInput,
+    var measurer: TextMeasurer,
+) : Modifier.Node(),
+    PlatformTextInputModifierNode,
+    FocusEventModifierNode,
+    GlobalPositionAwareModifierNode {
+    private var session: Job? = null
+
+    /** The node's bounds in the root, empty until it has been placed. */
+    var bounds: Rect = Rect.Zero
+        private set
+
+    override fun onGloballyPositioned(coordinates: LayoutCoordinates) {
+        bounds = coordinates.boundsInRoot()
+    }
+
+    override fun onFocusEvent(focusState: FocusState) {
+        if (focusState.isFocused) {
+            if (session == null) {
+                session = coroutineScope.launch {
+                    establishTextInputSession { startInputMethod(BoxTextInputRequest(this@BoxTextInputNode)) }
+                }
+            }
+        } else if (session != null) {
+            session?.cancel()
+            session = null
+            input.focusLost()
+        }
+    }
+
+    override fun onDetach() {
+        session?.cancel()
+        session = null
+    }
+}
+
+/**
+ * What the box offers the platform's input session: the composition and nothing else, since
+ * the text around it is drawn by the application and is not the renderer's to show. The
+ * candidate window is placed against the node's bounds.
+ */
+private class BoxTextInputRequest(private val node: BoxTextInputNode) : PlatformTextInputMethodRequest {
+    private val input: BoxTextInput get() = node.input
+
+    override val value: () -> TextFieldValue = {
+        val text = input.composing
+        TextFieldValue(text, TextRange(text.length), if (input.isComposing) TextRange(0, text.length) else null)
+    }
+
+    override val state: TextEditorState = object : TextEditorState {
+        override val length: Int get() = input.composing.length
+
+        override fun get(index: Int): Char = input.composing[index]
+
+        override fun subSequence(startIndex: Int, endIndex: Int): CharSequence =
+            input.composing.subSequence(startIndex, endIndex)
+
+        override val selection: TextRange get() = TextRange(input.composing.length)
+
+        override val composition: TextRange?
+            get() = if (input.isComposing) TextRange(0, input.composing.length) else null
+
+        override fun toString(): String = input.composing
+    }
+
+    override val imeOptions: ImeOptions = ImeOptions.Default
+
+    override val onEditCommand: (List<EditCommand>) -> Unit = { commands ->
+        for (command in commands) {
+            when (command) {
+                is CommitTextCommand -> input.commit(command.text)
+                is SetComposingTextCommand -> input.compose(command.text)
+                is FinishComposingTextCommand -> input.finishComposing()
+                // There is no text of the renderer's around the caret to delete: what the
+                // node shows is the application's, and the keys that edit it reach the
+                // application as keys.
+                is DeleteSurroundingTextCommand, is BackspaceCommand -> Unit
+                else -> Unit
+            }
+        }
+    }
+
+    override val onImeAction: ((ImeAction) -> Unit)? = null
+
+    override val textLayoutResult: () -> TextLayoutResult = { node.measurer.measure(input.composing) }
+
+    override val focusedRectInRoot: () -> Rect = {
+        // A caret at the node's leading edge, as tall as the node, so the candidate window
+        // opens just below it.
+        val bounds = node.bounds
+        Rect(bounds.left, bounds.top, bounds.left + 1f, bounds.bottom)
+    }
+
+    override val textFieldRectInRoot: () -> Rect = { node.bounds }
+
+    override val textClippingRectInRoot: () -> Rect = { node.bounds }
+
+    override val unclippedTextOffsetInRoot: () -> Offset = { node.bounds.topLeft }
+
+    override val editText: ((TextEditingScope) -> Unit) -> Unit = { block ->
+        block(
+            object : TextEditingScope {
+                override fun deleteSurroundingTextInCodePoints(lengthBeforeCursor: Int, lengthAfterCursor: Int) = Unit
+
+                override fun commitText(text: CharSequence, newCursorPosition: Int) {
+                    input.commit(text.toString())
+                }
+
+                override fun setComposingText(text: CharSequence, newCursorPosition: Int) {
+                    input.compose(text.toString())
+                }
+
+                override fun finishComposingText() {
+                    input.finishComposing()
+                }
+            },
+        )
+    }
+}

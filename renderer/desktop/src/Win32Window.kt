@@ -102,6 +102,9 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
     // like is in its first batch and a window cannot be told afterwards. Started on this
     // thread, which is the one every later call to it is made from: the boundary is a
     // direct call on one thread and the Host keeps its state there.
+    // A box that draws its own text and asked for input method text gets the input session.
+    // Set before the Host starts, because its first batch may already contain one.
+    dev.darkpyonix.composerust.foundation.installBoxTextInputSession()
     val host = dev.darkpyonix.composerust.runtime.ComposeRustHost(NativeHostConnection())
     host.start()
     var exitRequested = false

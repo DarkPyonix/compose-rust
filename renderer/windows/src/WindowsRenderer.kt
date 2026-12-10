@@ -55,6 +55,8 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     dev.darkpyonix.composerust.ui.node.platformFileDrop = { modifier, node, dispatcher ->
         modifier.nativeFileDrop(node, dispatcher)
     }
+    // A box that draws its own text and asked for input method text gets the input session.
+    dev.darkpyonix.composerust.foundation.installBoxTextInputSession()
     // Where the application's zoom level is kept between runs, before the first
     // composition reads it.
     dev.darkpyonix.composerust.runtime.platformZoomLevelStore = ::windowsZoomLevelStore

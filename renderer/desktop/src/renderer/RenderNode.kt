@@ -26,6 +26,9 @@ import androidx.compose.foundation.layout.padding
 import dev.darkpyonix.composerust.foundation.recordsBackdrop
 import dev.darkpyonix.composerust.foundation.rememberBackdropSource
 import dev.darkpyonix.composerust.foundation.hostCursor
+import dev.darkpyonix.composerust.foundation.BoxTextInput
+import dev.darkpyonix.composerust.foundation.boxTextInputHook
+import dev.darkpyonix.composerust.foundation.platformBoxTextInput
 import dev.darkpyonix.composerust.foundation.OffsetScrollSurface
 import dev.darkpyonix.composerust.foundation.axis
 import androidx.compose.foundation.focusable
@@ -281,16 +284,29 @@ fun RenderNode(
     val keyUpHandler = node.handler(PropertyKind.OnKeyUp)
     val listensForKeys = (keyDownHandler != null || keyUpHandler != null) &&
         node.widget != WidgetKind.TextField
-    val keyed = if (listensForKeys) {
-        profiled.hostKeyEvents(nodeId, keyDownHandler, keyUpHandler, dispatcher)
+    // A box, column or row that draws its own text and asked for what the input method
+    // gives it. It hears typed characters with its keys, and the platform's input session
+    // is opened on its focus target below.
+    val textInput = if (node.widget in NodeTable.BOX_TEXT_INPUT_WIDGETS &&
+        node.handler(PropertyKind.OnTextInput) != null
+    ) {
+        remember(nodeId, table, dispatcher) {
+            BoxTextInput(nodeId, { table.node(nodeId)?.handler(PropertyKind.OnTextInput) }, dispatcher)
+        }.also { boxTextInputHook?.invoke(it) }
+    } else {
+        null
+    }
+    val keyed = if (listensForKeys || textInput != null) {
+        profiled.hostKeyEvents(nodeId, keyDownHandler, keyUpHandler, dispatcher, textInput)
     } else {
         profiled
     }
     // Plain containers and text are not focus targets on their own, so a node that
     // listens for keys is made one, ahead of its modifiers like the handlers. Without it
     // Tab never reaches the node and a DOM element with tabindex and onkeydown is dead.
-    // Widgets that are controls bring their own focus handling and are left alone.
-    val keyFocusTarget = listensForKeys && node.widget in KeyFocusTargets
+    // Widgets that are controls bring their own focus handling and are left alone. A node
+    // that takes text input needs focus for the same reason.
+    val keyFocusTarget = (listensForKeys || textInput != null) && node.widget in KeyFocusTargets
     // A node that subscribed to pointer events listens for them. One that did not carries
     // nothing for them at all.
     val pointerEvents = if (node.subscribesToPointer()) {
@@ -344,8 +360,11 @@ fun RenderNode(
     } else {
         keyed
     }
-    val requested = (if (focusRequester == null) menuEntry else menuEntry.focusRequester(focusRequester))
-        .let { if (keyFocusTarget) it.focusable() else it }
+    // The input session goes between the requester and the focus target, so it follows
+    // the focus of the one target the node has.
+    val withTextInput = (if (focusRequester == null) menuEntry else menuEntry.focusRequester(focusRequester))
+        .let { if (textInput != null) platformBoxTextInput(it, textInput) else it }
+    val requested = if (keyFocusTarget) withTextInput.focusable() else withTextInput
     // A popover's material is what its floating box is made of, and the popover draws it
     // in that box's own corner. Left in the chain it would be drawn a second time, square.
     //

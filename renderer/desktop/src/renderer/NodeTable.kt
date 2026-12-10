@@ -1709,6 +1709,10 @@ class NodeTable {
             WidgetKind.Window,
         )
 
+        /** The widgets that can take text from the input method without being a text field. */
+        internal val BOX_TEXT_INPUT_WIDGETS: Set<WidgetKind> =
+            setOf(WidgetKind.Box, WidgetKind.Column, WidgetKind.Row)
+
         internal fun supportsProperty(widget: WidgetKind, property: PropertyKind): Boolean =
             when (property) {
                 // The name assistive technology reads can be given to any node.
@@ -2143,6 +2147,12 @@ class NodeTable {
 
                 PropertyKind.OnCompositionChange ->
                     widget == WidgetKind.CodeEditor || widget == WidgetKind.TextField
+
+                // Text from the input method for a node that draws its own, such as a
+                // terminal. The containers a focusable element is drawn as: the property is
+                // what makes one take platform text input, so a widget that is not one of
+                // them would hold a session nothing can type into.
+                PropertyKind.OnTextInput -> widget in BOX_TEXT_INPUT_WIDGETS
 
                 // Files over a node and files let go on it. Only the widget that exists
                 // to receive them, because a handler is attached whether or not a screen
