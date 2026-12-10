@@ -85,10 +85,15 @@ else
     echo "skipped the accounting: no C compiler"
 fi
 
-# What a message does, between its definition and the closing brace at the margin.
+# What a function or a message does, between its definition and the closing brace at the
+# margin. A message (`- (...)`) is read from the window's view, DxcView, only: other views in
+# the file (the native view slots' root among them) define messages of the same name.
 body() {
     awk -v pattern="$1" '
-        index($0, pattern) { inside = 1 }
+        BEGIN { message = (substr(pattern, 1, 3) == "- (") }
+        /^@implementation DxcView([ \t]|$)/ { view = 1 }
+        /^@end/ { view = 0 }
+        (view || !message) && index($0, pattern) { inside = 1 }
         inside { print }
         inside && /^}/ { exit }
     ' "$source_file"

@@ -301,7 +301,11 @@ fn fr54_export_draws_the_preview_function() {
         let img = read_png_rgba(&png).unwrap();
         assert_eq!((img.width, img.height), (390, 844));
         let bg = color_to_rgba(background_color(job.system, job.scheme));
-        let drawn = img.pixels.chunks_exact(4).filter(|px| *px != bg[..]).count();
+        let drawn = img
+            .pixels
+            .chunks_exact(4)
+            .filter(|px| *px != bg[..])
+            .count();
         assert!(drawn > 0, "the PNG is only the background colour");
     }
     let _ = fs::remove_dir_all(&out);
