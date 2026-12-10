@@ -1685,6 +1685,24 @@ class ProtocolVectorsTest {
         assertEquals(1887 + 171 + 20 + 20 + 16, bytes.size)
     }
 
+    /**
+     * The field's own model reads the vector's `SetRichText` and writes back the same runs
+     * and paragraphs, byte for byte, as the `RichTextChanged` the Host reads: what the Host
+     * saved comes back from the field as it was.
+     */
+    @Test
+    fun fr26_1_the_field_model_writes_back_the_vector_document_byte_for_byte() {
+        val load = decodeVector("mutations.bin").filterIsInstance<Mutation.SetRichText>().single()
+        val document = dev.darkpyonix.composerust.foundation.RichTextModel
+            .decode(load.text, load.characters, load.paragraphs)
+            .getOrThrow()
+        val model = dev.darkpyonix.composerust.foundation.RichTextModel()
+        model.load(document)
+        assertEquals(load.text, model.text)
+        assertEquals(load.characters.toList(), model.encodeCharacters().toList())
+        assertEquals(load.paragraphs.toList(), model.encodeParagraphs().toList())
+    }
+
     private fun decodeVector(name: String): List<Mutation> {
         val bytes = vectorFile(name).readBytes()
         val mutations = mutableListOf<Mutation>()

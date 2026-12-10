@@ -61,15 +61,31 @@ const NO_DIALOG: &str = "There is no file dialog here, so files cannot be opened
 /// field is keyed by `stamp`, which changes only then. A new key is a new field, and the
 /// field takes the contents it was built with. Ordinary typing leaves `stamp` alone, so the
 /// caret and the IME composition are never disturbed and nothing is written back.
+///
+/// The field keeps formatting. A document is kept, saved and restored as markdown, which
+/// is the one form a text file can hold formatting in, so `contents` is markdown and
+/// `on_edit` hears markdown. A plain text file with no markup in it reads and saves as it
+/// is; one that happens to hold markup reads as the formatting it describes.
 #[Composable]
-fn editor(stamp: u64, contents: String, type_role: TypeRole, on_edit: Rc<dyn Fn(String)>) {
+fn editor(stamp: u64, contents: String, rich: RichTextState, on_edit: Rc<dyn Fn(String)>) {
     key(stamp, || {
         // What the field was built with, kept for as long as this key lives. Later writes
         // to the document are the field's own typing coming back, not something to send.
-        let initial = remember(|| contents.clone());
+        // The formatting goes to the field once, with the text, and stays there.
+        let initial = remember(|| {
+            let document = RichDocument::from_markdown(&contents);
+            let text = document.text.clone();
+            if !document.characters.is_empty() || !document.paragraphs.is_empty() {
+                let _ = rich.load(document);
+            }
+            text
+        });
         TextField!(
             initial,
-            move |value| on_edit(value),
+            // The plain text is not what the document keeps; the markdown below is.
+            |_| {},
+            rich = &rich,
+            on_rich_change = Some(move |document: RichDocument| on_edit(document.to_markdown())),
             // A page, not a field on a page. Both memo references write straight onto the
             // sheet of paper, with no box round the words. A field that names its own fill,
             // line and inset is drawn as it asked instead of in the design system's frame,
@@ -82,7 +98,6 @@ fn editor(stamp: u64, contents: String, type_role: TypeRole, on_edit: Rc<dyn Fn(
                 .border(PAGE_LINE, Paint::Role(ColorRole::Background))
                 .padding_role(SpaceRole::None),
             multiline = true,
-            type_role = type_role,
             placeholder = "Type here, or open a file"
         );
     });
@@ -425,42 +440,187 @@ fn document_list(
     );
 }
 
-/// The document styles the format sheet offers, in the order the iOS reference lists them,
-/// each with the type role it sets the document in. Monospaced is not in the reference; it
-/// is what a notepad that edits plain text files also needs.
-const STYLES: [(&str, TypeRole); 5] = [
-    ("Title", TypeRole::Headline),
-    ("Heading", TypeRole::Title),
-    ("Subheading", TypeRole::Subtitle),
-    ("Body", TypeRole::Body),
-    ("Monospaced", TypeRole::Mono),
+/// The paragraph styles the format sheet offers, in the order the iOS reference lists
+/// them, each with the type role its button is set in, which is the one the field sets the
+/// paragraph in. Monospaced is not in the reference; it is what a notepad that edits plain
+/// text files also needs.
+const STYLES: [(&str, ParagraphRole, TypeRole); 5] = [
+    ("Title", ParagraphRole::Title, TypeRole::Headline),
+    ("Heading", ParagraphRole::Heading, TypeRole::Title),
+    ("Subheading", ParagraphRole::Subheading, TypeRole::Subtitle),
+    ("Body", ParagraphRole::Body, TypeRole::Body),
+    ("Monospaced", ParagraphRole::Monostyled, TypeRole::Mono),
 ];
 
-/// One of the document styles in the format sheet.
+/// The character styles, as the reference's row of B, I, U and S. Each flips the style on
+/// the selection, or for the next letter where nothing is selected.
+const CHARACTER_STYLES: [(&str, &str, fn(Toggle) -> Format); 4] = [
+    ("B", "Bold", Format::Bold),
+    ("I", "Italic", Format::Italic),
+    ("U", "Underline", Format::Underline),
+    ("S", "Strikethrough", Format::Strikethrough),
+];
+
+/// The text colours: the field's own, then three the design system names, so every
+/// system draws them in its own palette.
+const COLOURS: [(&str, Option<ColorRole>); 4] = [
+    ("Default colour", None),
+    ("Accent colour", Some(ColorRole::Primary)),
+    ("Second colour", Some(ColorRole::Tertiary)),
+    ("Warning colour", Some(ColorRole::Error)),
+];
+
+/// The three list kinds of the reference.
+const LISTS: [(&str, ListKind); 3] = [
+    ("Bulleted list", ListKind::Bulleted),
+    ("Dashed list", ListKind::Dashed),
+    ("Numbered list", ListKind::Numbered),
+];
+
+/// One of the paragraph styles in the format sheet.
 ///
 /// Each choice is set in the style it stands for, as the reference sets "Title" large and
-/// "Body" plain, so the row is its own preview. The chosen one is the filled one: the
-/// reference marks it with the accent.
+/// "Body" plain, so the row is its own preview. The one the selection is in is the filled
+/// one: the reference marks it with the accent.
 #[Composable]
 fn style_choice(
     label: &'static str,
-    role: TypeRole,
-    chosen: TypeRole,
-    pick: MutableState<TypeRole>,
+    role: ParagraphRole,
+    face: TypeRole,
+    chosen: Option<ParagraphRole>,
+    rich: RichTextState,
 ) {
     Button!(
         "",
-        move || pick.set(role),
+        move || rich.format(Format::Paragraph(role)),
         accessible_name = label,
-        variant = if chosen == role {
+        variant = if chosen == Some(role) {
             ButtonVariant::Filled
         } else {
             ButtonVariant::Text
         },
         {
-            Text!(label, type_role = role, max_lines = 1);
+            Text!(label, type_role = face, max_lines = 1);
         }
     );
+}
+
+/// A button of the format sheet that says whether it is on: filled where all of the
+/// selection has it, tonal where part of it does, plain where none does.
+fn state_variant(state: Tri) -> ButtonVariant {
+    match state {
+        Tri::All => ButtonVariant::Filled,
+        Tri::Mixed => ButtonVariant::Tonal,
+        Tri::None => ButtonVariant::Text,
+    }
+}
+
+/// What the format sheet offers for the selection besides its paragraph style: the
+/// character styles, the colour, the lists, the indent and the quote, each lit by the
+/// formatting the field last reported for the selection.
+#[Composable]
+fn selection_formats(rich: RichTextState) {
+    let at = rich.format_at_selection();
+    ScrollRow!(modifier = Modifier.fill_max_width(), {
+        Row!(
+            space_role = SpaceRole::Sm,
+            alignment = Alignment::CenterStart,
+            {
+                for (mark, name, format) in CHARACTER_STYLES {
+                    let state = match name {
+                        "Bold" => at.bold,
+                        "Italic" => at.italic,
+                        "Underline" => at.underline,
+                        _ => at.strikethrough,
+                    };
+                    let rich = rich.clone();
+                    key(name, || {
+                        Button!(
+                            mark,
+                            move || rich.format(format(Toggle::Flip)),
+                            accessible_name = name,
+                            variant = state_variant(state)
+                        );
+                    });
+                }
+                for (name, role) in COLOURS {
+                    let paint = role.map(Paint::Role);
+                    let chosen = !at.color_mixed && at.color == paint;
+                    let rich = rich.clone();
+                    key(name, || {
+                        Button!(
+                            "",
+                            move || rich.format(Format::Color(paint)),
+                            accessible_name = name,
+                            variant = if chosen {
+                                ButtonVariant::Filled
+                            } else {
+                                ButtonVariant::Text
+                            },
+                            {
+                                Text!(
+                                    "A",
+                                    color = paint.unwrap_or(Paint::Role(ColorRole::OnSurface)),
+                                    max_lines = 1
+                                );
+                            }
+                        );
+                    });
+                }
+            }
+        );
+    });
+    ScrollRow!(modifier = Modifier.fill_max_width(), {
+        Row!(
+            space_role = SpaceRole::Sm,
+            alignment = Alignment::CenterStart,
+            {
+                for (name, kind) in LISTS {
+                    let on = at.list == Some(kind);
+                    let rich = rich.clone();
+                    key(name, || {
+                        // Choosing the list the paragraph is already in takes it out.
+                        Button!(
+                            name,
+                            move || rich.format(Format::List(if on {
+                                ListKind::None
+                            } else {
+                                kind
+                            })),
+                            accessible_name = name,
+                            variant = if on {
+                                ButtonVariant::Filled
+                            } else {
+                                ButtonVariant::Text
+                            }
+                        );
+                    });
+                }
+                let outdent = rich.clone();
+                Button!(
+                    "Outdent",
+                    move || outdent.format(Format::Outdent),
+                    accessible_name = "Outdent",
+                    variant = ButtonVariant::Text,
+                    enabled = at.indent != Some(0)
+                );
+                let indent = rich.clone();
+                Button!(
+                    "Indent",
+                    move || indent.format(Format::Indent),
+                    accessible_name = "Indent",
+                    variant = ButtonVariant::Text
+                );
+                let quote = rich.clone();
+                Button!(
+                    "Quote",
+                    move || quote.format(Format::Quote(Toggle::Flip)),
+                    accessible_name = "Quote",
+                    variant = state_variant(at.quote)
+                );
+            }
+        );
+    });
 }
 
 /// The editor.
@@ -495,7 +655,9 @@ pub fn app() {
     let more_open = remember(|| mutable_state_of(false));
     let list_open = remember(|| mutable_state_of(false));
     let format_open = remember(|| mutable_state_of(false));
-    let document_type = remember(|| mutable_state_of(TypeRole::Body));
+    // The document field's formatting. The field takes commands from the format sheet
+    // through it and reports the formatting at the selection back.
+    let rich = remember_rich_text_state();
     // Whether the last session has been asked for and answered. Until then nothing is
     // written over it.
     let restored = remember(|| mutable_state_of(false));
@@ -663,15 +825,17 @@ pub fn app() {
     entries.sort_by_key(|(id, _)| *id);
 
     let contents = docs.text.get();
+    // The document is kept as markdown, and what is counted is what the reader wrote, not
+    // the markup round it.
     let Counts {
         words,
         characters,
         lines,
-    } = counts(&contents);
+    } = counts(&RichDocument::from_markdown(&contents).text);
     let working = docs.busy.get();
     let edited = docs.on_disk.get().as_deref() != Some(contents.as_str());
     let generation = docs.stamp.get();
-    let style = document_type.get();
+    let chosen_role = rich.format_at_selection().role;
 
     // The frame is named rather than built. Whether this bar is the window's own caption
     // or a bar beneath the system's, and where the page starts under it, are answers this
@@ -765,15 +929,13 @@ pub fn app() {
             });
         }),
         {
-            // The iOS reference keeps document formatting in a sheet rather than adding
-            // another permanent strip around the page: a heading "Format" with a round
-            // close button, then the paragraph styles in a row, each set in its own style.
-            // A choice sets the editor's type role, so every design system supplies its own
-            // face, size and weight for it.
-            //
-            // The reference also formats a selection (bold, italic, underline, strike,
-            // lists, indent). A text field holds plain text, so those wait on rich text in
-            // `TextField` (#638), and the style here is the whole document's.
+            // The iOS reference keeps formatting in a sheet rather than adding another
+            // permanent strip around the page: a heading "Format" with a round close
+            // button, then the paragraph styles in a row, each set in its own style, then
+            // the character styles and colours, then the lists, the indent and the quote.
+            // Every choice formats the selection, as the reference's does. A paragraph
+            // style is a type role, so every design system supplies its own face, size and
+            // weight for it.
             let dismiss = format_open;
             Sheet!(
                 format_open.get(),
@@ -811,14 +973,16 @@ pub fn app() {
                                     space_role = SpaceRole::Sm,
                                     alignment = Alignment::CenterStart,
                                     {
-                                        for (label, role) in STYLES {
+                                        for (label, role, face) in STYLES {
+                                            let rich = rich.clone();
                                             key(label, || {
-                                                style_choice(label, role, style, document_type);
+                                                style_choice(label, role, face, chosen_role, rich);
                                             });
                                         }
                                     }
                                 );
                             });
+                            selection_formats(rich.clone());
                         }
                     );
                 }
@@ -930,7 +1094,7 @@ pub fn app() {
                                     editor(
                                         generation,
                                         contents.clone(),
-                                        style,
+                                        rich.clone(),
                                         Rc::new(move |value| {
                                             docs.text.set(value);
                                             docs.changed();
@@ -1028,7 +1192,7 @@ mod tests {
     use compose_rust::ComposeHost;
     use compose_rust::protocol::{HostEvent, Mutation, PropertyValue, decode_batch};
     use compose_rust::schema::{
-        EventPayload, FileDelivery, FileDialogKind, FileDialogStatus, FileOp, IoStatus,
+        EventPayload, FileDelivery, FileDialogKind, FileDialogStatus, FileOp, FormatOp, IoStatus,
         PropertyKind, StorageOp, WidgetKind,
     };
     use compose_rust::storage::{Backend, testing};
@@ -1078,8 +1242,16 @@ mod tests {
         variant: Option<i64>,
         on_click: Option<u64>,
         on_value_change: Option<u64>,
+        on_rich_change: Option<u64>,
+        on_text_format: Option<u64>,
         modifiers: HashMap<u16, compose_rust::schema::Modifier>,
     }
+
+    /// A formatting command a batch carried: the field, the operation, its value and paint.
+    type FormatCall = (u32, FormatOp, u16, Option<Paint>);
+
+    /// A document a batch loaded into a field: the field, the text and the two record lists.
+    type LoadCall = (u32, String, Vec<u8>, Vec<u8>);
 
     /// A storage operation a batch carried: number, operation, key and value.
     type StorageCall = (u32, StorageOp, String, Vec<u8>);
@@ -1102,6 +1274,9 @@ mod tests {
         storage: Vec<StorageCall>,
         dialogs: Vec<DialogCall>,
         files: Vec<FileCall>,
+        /// What the batches asked of the rich text field, in order.
+        formats: Vec<FormatCall>,
+        loads: Vec<LoadCall>,
         frame: u64,
         _turn: MutexGuard<'static, ()>,
     }
@@ -1131,6 +1306,8 @@ mod tests {
                 storage: Vec::new(),
                 dialogs: Vec::new(),
                 files: Vec::new(),
+                formats: Vec::new(),
+                loads: Vec::new(),
                 frame: 0,
                 _turn: turn,
             };
@@ -1222,6 +1399,30 @@ mod tests {
                     Mutation::SetText { node_id, text, .. } => {
                         self.nodes.entry(node_id).or_default().text = Some(text.to_owned());
                     }
+                    Mutation::FormatText {
+                        node_id,
+                        op,
+                        value,
+                        paint,
+                    } => {
+                        self.formats.push((node_id, op, value, paint));
+                    }
+                    Mutation::SetRichText {
+                        node_id,
+                        text,
+                        characters,
+                        paragraphs,
+                        ..
+                    } => {
+                        // The field shows the document's text, as the Renderer's does.
+                        self.nodes.entry(node_id).or_default().text = Some(text.to_owned());
+                        self.loads.push((
+                            node_id,
+                            text.to_owned(),
+                            characters.to_vec(),
+                            paragraphs.to_vec(),
+                        ));
+                    }
                     Mutation::SetModifier {
                         node_id,
                         index,
@@ -1264,6 +1465,12 @@ mod tests {
                             }
                             (PropertyKind::OnValueChange, PropertyValue::Integer(id)) => {
                                 node.on_value_change = Some(id as u64);
+                            }
+                            (PropertyKind::OnRichTextChanged, PropertyValue::Integer(id)) => {
+                                node.on_rich_change = Some(id as u64);
+                            }
+                            (PropertyKind::OnTextFormat, PropertyValue::Integer(id)) => {
+                                node.on_text_format = Some(id as u64);
                             }
                             _ => {}
                         }
@@ -1432,14 +1639,49 @@ mod tests {
         }
 
         /// Typing into the document. The field keeps what was typed, as a real one does,
-        /// and the Host is only told.
+        /// and the Host is only told: first the text, then the document with its
+        /// formatting, which is what the editor keeps.
         fn type_document(&mut self, text: &str) {
+            self.write_document(&RichDocument::plain(text));
+        }
+
+        /// The field reporting `document`, as it does once the reader pauses after typing
+        /// or formatting.
+        fn write_document(&mut self, document: &RichDocument) {
             let node_id = self.document_field();
-            let handler = self.nodes[&node_id]
+            let node = &self.nodes[&node_id];
+            let changed = node
                 .on_value_change
                 .expect("the field declared no change handler");
-            self.nodes.get_mut(&node_id).unwrap().text = Some(text.to_owned());
-            self.dispatch(node_id, handler, EventPayload::TextChanged(text));
+            let rich = node
+                .on_rich_change
+                .expect("the field does not listen for its document");
+            self.nodes.get_mut(&node_id).unwrap().text = Some(document.text.clone());
+            self.dispatch(node_id, changed, EventPayload::TextChanged(&document.text));
+            let (characters, paragraphs) =
+                (document.encode_characters(), document.encode_paragraphs());
+            self.dispatch(
+                node_id,
+                rich,
+                EventPayload::RichTextChanged {
+                    text: &document.text,
+                    characters: &characters,
+                    paragraphs: &paragraphs,
+                },
+            );
+        }
+
+        /// The field reporting the formatting at its selection.
+        fn report_format(&mut self, format: TextFormat) {
+            let node_id = self.document_field();
+            let handler = self.nodes[&node_id]
+                .on_text_format
+                .expect("the field does not report its formatting");
+            self.dispatch(
+                node_id,
+                handler,
+                EventPayload::TextFormatAtSelection(format),
+            );
         }
 
         /// Tells the screen the window changed size, the way the Renderer does.
@@ -2056,16 +2298,17 @@ mod tests {
         );
     }
 
-    /// Formatting stays off the page until it is requested, and choosing a style changes
-    /// the role sent for the document field rather than painting a look into the sample.
-    /// The styles are the reference's (Title, Heading, Subheading, Body) and Monospaced,
-    /// each set in its own style, with the chosen one filled, and the sheet closes with a
+    /// Formatting stays off the page until it is requested, and choosing a style formats
+    /// the paragraphs the selection reaches rather than the whole document. The styles are
+    /// the reference's (Title, Heading, Subheading, Body) and Monospaced, each set in its
+    /// own style, with the one the selection is in filled, and the sheet closes with a
     /// round glyph rather than a word.
     #[test]
-    fn fr22_the_format_sheet_changes_the_document_type_role() {
+    fn fr26_1_the_format_sheet_sets_the_paragraph_style_of_the_selection() {
         let role = |role: TypeRole| Some(i64::from(u16::from(role)));
         let filled = Some(i64::from(u16::from(ButtonVariant::Filled)));
         let mut editor = Editor::new();
+        let field = editor.document_field();
         let (close, _) = editor.button(CLOSE);
         assert!(editor.in_a_sheet(close), "the format sheet has no close");
         assert!(
@@ -2078,12 +2321,12 @@ mod tests {
             "the format sheet closes with a word"
         );
 
-        for (label, expected) in [
-            ("Title", TypeRole::Headline),
-            ("Heading", TypeRole::Title),
-            ("Subheading", TypeRole::Subtitle),
-            ("Monospaced", TypeRole::Mono),
-            ("Body", TypeRole::Body),
+        for (label, paragraph, expected) in [
+            ("Title", ParagraphRole::Title, TypeRole::Headline),
+            ("Heading", ParagraphRole::Heading, TypeRole::Title),
+            ("Subheading", ParagraphRole::Subheading, TypeRole::Subtitle),
+            ("Monospaced", ParagraphRole::Monostyled, TypeRole::Mono),
+            ("Body", ParagraphRole::Body, TypeRole::Body),
         ] {
             let (choice, _) = editor.button(label);
             assert!(
@@ -2104,16 +2347,180 @@ mod tests {
 
             editor.click(label);
             assert_eq!(
-                editor.nodes[&editor.document_field()].type_role,
-                role(expected),
-                "{label} did not reach the document field"
+                editor.formats.last(),
+                Some(&(field, FormatOp::Paragraph, u16::from(paragraph), None)),
+                "{label} did not reach the selection"
             );
+            // The field answers with the formatting now at the selection, and the sheet
+            // marks the style it is in.
+            editor.report_format(TextFormat {
+                role: Some(paragraph),
+                ..TextFormat::default()
+            });
             let (choice, _) = editor.button(label);
             assert_eq!(
                 editor.nodes[&choice].variant, filled,
                 "the chosen style {label} is not marked"
             );
         }
+        // The document field itself keeps one type role: the styles are per paragraph.
+        assert_ne!(
+            editor.nodes[&field].type_role,
+            role(TypeRole::Headline),
+            "a paragraph style reached the whole document"
+        );
+    }
+
+    /// The rest of the reference's sheet: B, I, U and S, the colours, the three lists,
+    /// indent and outdent and the quote, each a command for the selection, each lit by
+    /// what the field says the selection has.
+    #[test]
+    fn fr26_1_the_format_sheet_formats_the_selection() {
+        let mut editor = Editor::new();
+        let field = editor.document_field();
+        let expect = |editor: &mut Editor, label: &str, op: FormatOp, value: u16, paint| {
+            let (button, _) = editor.button(label);
+            assert!(
+                editor.in_a_sheet(button),
+                "{label} is not in the format sheet"
+            );
+            editor.click(label);
+            assert_eq!(
+                editor.formats.last(),
+                Some(&(field, op, value, paint)),
+                "{label} sent the wrong command"
+            );
+        };
+        expect(&mut editor, "Bold", FormatOp::Bold, 2, None);
+        expect(&mut editor, "Italic", FormatOp::Italic, 2, None);
+        expect(&mut editor, "Underline", FormatOp::Underline, 2, None);
+        expect(
+            &mut editor,
+            "Strikethrough",
+            FormatOp::Strikethrough,
+            2,
+            None,
+        );
+        expect(&mut editor, "Default colour", FormatOp::Color, 0, None);
+        expect(
+            &mut editor,
+            "Accent colour",
+            FormatOp::Color,
+            0,
+            Some(Paint::Role(ColorRole::Primary)),
+        );
+        expect(
+            &mut editor,
+            "Bulleted list",
+            FormatOp::List,
+            u16::from(ListKind::Bulleted),
+            None,
+        );
+        expect(
+            &mut editor,
+            "Dashed list",
+            FormatOp::List,
+            u16::from(ListKind::Dashed),
+            None,
+        );
+        expect(
+            &mut editor,
+            "Numbered list",
+            FormatOp::List,
+            u16::from(ListKind::Numbered),
+            None,
+        );
+        expect(&mut editor, "Indent", FormatOp::Indent, 0, None);
+        expect(&mut editor, "Quote", FormatOp::Quote, 2, None);
+
+        // Bold all through the selection and in a numbered list: Bold is filled, and the
+        // numbered list button takes the paragraph out of the list.
+        editor.report_format(TextFormat {
+            bold: Tri::All,
+            italic: Tri::Mixed,
+            list: Some(ListKind::Numbered),
+            indent: Some(1),
+            ..TextFormat::default()
+        });
+        let variant = |editor: &Editor, label: &str| editor.nodes[&editor.button(label).0].variant;
+        let of = |variant: ButtonVariant| Some(i64::from(u16::from(variant)));
+        assert_eq!(variant(&editor, "Bold"), of(ButtonVariant::Filled));
+        assert_eq!(variant(&editor, "Italic"), of(ButtonVariant::Tonal));
+        assert_eq!(variant(&editor, "Underline"), of(ButtonVariant::Text));
+        assert_eq!(variant(&editor, "Numbered list"), of(ButtonVariant::Filled));
+        expect(
+            &mut editor,
+            "Numbered list",
+            FormatOp::List,
+            u16::from(ListKind::None),
+            None,
+        );
+        expect(&mut editor, "Outdent", FormatOp::Outdent, 0, None);
+    }
+
+    /// A formatted document is saved as markdown and comes back with the same formatting:
+    /// the file is the markup, and opening it again loads the same runs and paragraphs
+    /// into the field.
+    #[test]
+    fn fr26_1_a_formatted_document_saves_and_reopens_with_its_formatting() {
+        use compose_rust::rich_text::{CharacterRun, ParagraphFormat};
+        let path = scratch("notepad-rich-round-trip");
+        let _ = std::fs::remove_file(&path);
+
+        // "제목" a Title; "굵게" bold in the line after it; a bulleted last line.
+        let document = RichDocument {
+            text: "제목\n굵게 보통\n항목".to_owned(),
+            characters: vec![CharacterRun {
+                bold: true,
+                ..CharacterRun::new(7, 6)
+            }],
+            paragraphs: vec![
+                ParagraphFormat {
+                    role: ParagraphRole::Title,
+                    ..ParagraphFormat::body(0)
+                },
+                ParagraphFormat {
+                    list: ListKind::Bulleted,
+                    ..ParagraphFormat::body(21)
+                },
+            ],
+        };
+        let mut editor = Editor::new();
+        editor.write_document(&document);
+        assert_eq!(editor.document_text(), document.text);
+        assert_eq!(
+            editor.counter(" characters"),
+            format!("{} characters", document.text.chars().count()),
+            "the markup is counted as text"
+        );
+
+        editor.click("Save");
+        let (request, _, _) = editor.last_dialog();
+        editor.choose_path(request, &path);
+        editor.settle_until("Saved ");
+        let saved = std::fs::read_to_string(&path).expect("the file was not written");
+        assert_eq!(saved, document.to_markdown());
+
+        editor.click("New");
+        assert_eq!(editor.document_text(), "");
+        editor.click("Open");
+        let (request, _, _) = editor.last_dialog();
+        editor.choose_path(request, &path);
+        editor.settle_until("Opened ");
+
+        assert_eq!(editor.document_text(), document.text);
+        let field = editor.document_field();
+        assert_eq!(
+            editor.loads.last(),
+            Some(&(
+                field,
+                document.text.clone(),
+                document.encode_characters(),
+                document.encode_paragraphs(),
+            )),
+            "the reopened document did not load its formatting into the field"
+        );
+        let _ = std::fs::remove_file(&path);
     }
 
     /// A desktop window has room for the list of documents to stand beside the one being
