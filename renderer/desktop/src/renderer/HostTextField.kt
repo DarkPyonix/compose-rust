@@ -36,6 +36,11 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import dev.darkpyonix.composerust.ui.node.RichRequest
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.TextFieldValue
 import dev.darkpyonix.composerust.ui.node.FontChain
@@ -110,6 +115,12 @@ internal fun HostTextField(
         mutableStateOf(TextFieldValue(node.text(PropertyKind.Text)))
     }
     var appliedHostRevision by remember(nodeId) { mutableStateOf(0L) }
+    // A field with `RichText` on keeps its formatting here, beside its value, and moves it
+    // with every edit. A plain field has none and pays nothing for it.
+    val rich = node.rich
+    val richModel = remember(nodeId, rich) { if (rich) RichTextModel(value.text) else null }
+    var richLayout by remember(nodeId) { mutableStateOf<TextLayoutResult?>(null) }
+    val richMapping = remember(nodeId) { RichMapping() }
     var focused by remember(nodeId) { mutableStateOf(false) }
     var reportedComposing by remember(nodeId) { mutableStateOf(false) }
     val focusRequester = remember(nodeId) { FocusRequester() }
@@ -207,6 +218,7 @@ internal fun HostTextField(
     // mid-composition would destroy the syllable being assembled.
     LaunchedEffect(hostText, composing) {
         if (hostText != null && hostText.revision != appliedHostRevision && !composing) {
+            richModel?.edit(hostText.text)
             value = TextFieldValue(hostText.text, selection = hostText.selection(hostText.text))
             appliedHostRevision = hostText.revision
         }
@@ -218,6 +230,13 @@ internal fun HostTextField(
 
     val applyValueChange: (TextFieldValue) -> Unit = { next ->
         val nowComposing = next.composition != null
+        if (richModel != null) {
+            if (next.text != value.text) {
+                richModel.edit(next.text)
+            } else if (next.selection != value.selection) {
+                richModel.selectionMoved()
+            }
+        }
         value = next
         if (nowComposing != reportedComposing) {
             reportedComposing = nowComposing
@@ -229,6 +248,52 @@ internal fun HostTextField(
         }
     }
     hostTextFieldValueHook?.invoke(applyValueChange)
+
+    // What the Host asked of a rich field, taken in the order it was asked. A command that
+    // arrives during an input method composition waits for the composition to be committed,
+    // as a `SetText` does: formatting the syllable being assembled would end it.
+    if (richModel != null) {
+        val richRequests = node.richRevision
+        LaunchedEffect(richModel, richRequests, composing) {
+            if (composing) return@LaunchedEffect
+            for (request in node.takePendingRich()) {
+                when (request) {
+                    is RichRequest.Format ->
+                        richModel.format(request.op, request.value, request.paint, value.selection)
+                    is RichRequest.Load -> {
+                        // Checked when it arrived, so this read succeeds.
+                        val document = RichTextModel.decode(request.text, request.characters, request.paragraphs)
+                            .getOrNull() ?: continue
+                        richModel.load(document)
+                        val length = document.text.length
+                        val selection = if (request.selectionStart == -1 && request.selectionEnd == -1) {
+                            TextRange(value.selection.start.coerceIn(0, length), value.selection.end.coerceIn(0, length))
+                        } else {
+                            TextRange(request.selectionStart.coerceIn(0, length), request.selectionEnd.coerceIn(0, length))
+                        }
+                        value = TextFieldValue(document.text, selection = selection)
+                    }
+                }
+            }
+        }
+        RichTextEvents(
+            nodeId = nodeId,
+            model = richModel,
+            selection = { value.selection },
+            formatHandler = node.onTextFormat,
+            documentHandler = node.onRichTextChanged,
+            dispatcher = dispatcher,
+        )
+    }
+    val richRevision = richModel?.revision
+    val visualText = if (richModel == null) {
+        fieldText
+    } else {
+        remember(richModel, richRevision, theme, fieldText) {
+            RichFieldTransformation(richStyles(richModel, theme), fieldText, richMapping)
+        }
+    }
+    val markerMeasurer = rememberTextMeasurer(cacheSize = 8)
 
     // Change notification, at most one a frame.
     //
@@ -384,7 +449,8 @@ internal fun HostTextField(
         readOnly = readOnly,
         singleLine = !multiline,
         textStyle = textStyle,
-        visualTransformation = fieldText,
+        visualTransformation = visualText,
+        onTextLayout = { if (richModel != null) richLayout = it },
         cursorBrush = SolidColor(caretColor),
         decorationBox = { inner ->
             Box(
@@ -438,7 +504,23 @@ internal fun HostTextField(
                         overflow = if (multiline) TextOverflow.Clip else TextOverflow.Ellipsis,
                     )
                 }
-                inner()
+                if (richModel == null) {
+                    inner()
+                } else {
+                    // The markers are drawn in the same box as the text, and a field of many
+                    // lines scrolls that box as a whole, so they move with the lines they mark.
+                    val marked = Modifier.richMarkers(
+                        richModel,
+                        { richLayout },
+                        richMapping,
+                        markerMeasurer,
+                        textStyle,
+                        theme,
+                    )
+                    Box(if (multiline) Modifier.verticalScroll(rememberScrollState()) else Modifier) {
+                        Box(marked) { inner() }
+                    }
+                }
             }
         },
     )
@@ -545,6 +627,10 @@ private class FieldTextTransformation(
         val styled = buildAnnotatedString {
             append(broken.text)
             for (span in text.spanStyles) {
+                addStyle(span.item, broken.position(span.start), broken.position(span.end))
+            }
+            // A rich field's paragraph formats come through here too.
+            for (span in text.paragraphStyles) {
                 addStyle(span.item, broken.position(span.start), broken.position(span.end))
             }
             for (span in spans) addStyle(span.item, span.start, span.end)

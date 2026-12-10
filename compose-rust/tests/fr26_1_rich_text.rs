@@ -1198,3 +1198,81 @@ fn fr26_1_the_state_and_the_handlers_hear_the_two_events() {
     assert!(refused.is_err());
     assert_eq!(documents.lock().unwrap().len(), 1);
 }
+
+// ----- what the Renderer's field writes ----------------------------------------------------
+
+/// The records the Renderer's rich text field writes for "제목\n굵게 보통\n항목" with the
+/// first line a Title, "굵게" bold, "보통" italic in a literal colour and the last line a
+/// quoted numbered item. The Renderer's own test checks that its field writes exactly
+/// these bytes, so the two sides agree on them.
+fn field_written_records() -> (Vec<u8>, Vec<u8>) {
+    let mut characters = Vec::new();
+    for (start, flags, paint) in [(7u32, 1u32, 0u64), (14, 2, (2u64 << 32) | 0xFFCC_3300)] {
+        characters.extend_from_slice(&start.to_le_bytes());
+        characters.extend_from_slice(&6u32.to_le_bytes());
+        characters.extend_from_slice(&flags.to_le_bytes());
+        characters.extend_from_slice(&paint.to_le_bytes());
+        characters.extend_from_slice(&0u32.to_le_bytes());
+    }
+    let mut paragraphs = Vec::new();
+    for (start, role, list, quote) in [(0u32, 2u16, 0u16, 0u16), (21, 1, 3, 1)] {
+        paragraphs.extend_from_slice(&start.to_le_bytes());
+        paragraphs.extend_from_slice(&role.to_le_bytes());
+        paragraphs.extend_from_slice(&list.to_le_bytes());
+        paragraphs.extend_from_slice(&0u16.to_le_bytes());
+        paragraphs.extend_from_slice(&quote.to_le_bytes());
+        paragraphs.extend_from_slice(&0u32.to_le_bytes());
+    }
+    (characters, paragraphs)
+}
+
+#[test]
+fn fr26_1_what_the_field_writes_is_read_and_stored_by_the_host() {
+    let text = "제목\n굵게 보통\n항목";
+    let (characters, paragraphs) = field_written_records();
+    let document = RichDocument::from_wire(text, &characters, &paragraphs)
+        .expect("the Host refused what the field wrote");
+    assert_eq!(
+        document.characters,
+        vec![
+            bold(7, 6),
+            CharacterRun {
+                italic: true,
+                color: Some(Paint::Literal(Color(0xFFCC_3300))),
+                ..CharacterRun::new(14, 6)
+            },
+        ]
+    );
+    assert_eq!(
+        document.paragraphs,
+        vec![
+            ParagraphFormat {
+                role: ParagraphRole::Title,
+                ..ParagraphFormat::body(0)
+            },
+            ParagraphFormat {
+                list: ListKind::Numbered,
+                quote: true,
+                ..ParagraphFormat::body(21)
+            },
+        ]
+    );
+    // Stored as markdown and read back, it is the same document, so loading it into the
+    // field sends the same records the field wrote.
+    let stored = RichDocument::from_markdown(&document.to_markdown());
+    assert_eq!(stored, document);
+    assert_eq!(stored.encode_characters(), characters);
+    assert_eq!(stored.encode_paragraphs(), paragraphs);
+}
+
+#[test]
+fn fr26_1_runs_the_field_splits_at_line_breaks_survive_markdown() {
+    // The field never writes a run across a line break: a bold selection over two lines
+    // is two runs, one a line, which is the form markdown gives back.
+    let document = doc("ab\ncd", vec![bold(0, 2), bold(3, 2)], vec![]);
+    document.validate().expect("the field's runs hold together");
+    assert_eq!(
+        RichDocument::from_markdown(&document.to_markdown()),
+        document
+    );
+}

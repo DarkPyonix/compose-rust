@@ -5,8 +5,7 @@ import dev.darkpyonix.composerust.ui.platform.ConfigLayout
 import dev.darkpyonix.composerust.ui.platform.ZoomLevelFile
 import dev.darkpyonix.composerust.ui.platform.applicationIdentity
 import dev.darkpyonix.composerust.ui.platform.macZoomShortcut
-import dev.darkpyonix.composerust.ui.platform.win32ZoomShortcut
-import dev.darkpyonix.composerust.ui.platform.x11ZoomShortcut
+import dev.darkpyonix.composerust.ui.platform.controlZoomShortcut
 import dev.darkpyonix.composerust.ui.platform.zoomLevelPath
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -15,8 +14,7 @@ import kotlin.test.assertNull
 /**
  * The keys that zoom a window on each desktop, and where the level is kept between runs.
  *
- * Each desktop records a key press its own way, so each reading is driven here with the
- * record that desktop's window makes.
+ * Each reading is driven here with the record that desktop's window makes.
  */
 class ZoomKeysTest {
 
@@ -39,28 +37,28 @@ class ZoomKeysTest {
 
     @Test
     fun fr43_control_with_plus_minus_and_zero_zoom_on_linux() {
-        assertEquals(ZoomShortcut.In, x11ZoomShortcut('='.code, CONTROL))
-        assertEquals(ZoomShortcut.In, x11ZoomShortcut('+'.code, CONTROL or SHIFT))
-        assertEquals(ZoomShortcut.Out, x11ZoomShortcut('-'.code, CONTROL))
-        assertEquals(ZoomShortcut.Reset, x11ZoomShortcut('0'.code, CONTROL))
+        assertEquals(ZoomShortcut.In, controlZoomShortcut('='.code, CONTROL))
+        assertEquals(ZoomShortcut.In, controlZoomShortcut('+'.code, CONTROL or SHIFT))
+        assertEquals(ZoomShortcut.Out, controlZoomShortcut('-'.code, CONTROL))
+        assertEquals(ZoomShortcut.Reset, controlZoomShortcut('0'.code, CONTROL))
 
-        assertNull(x11ZoomShortcut('='.code, COMMAND), "the logo key is not the zoom key here")
-        assertNull(x11ZoomShortcut('='.code, CONTROL or OPTION))
-        assertNull(x11ZoomShortcut('='.code, 0L))
+        assertNull(controlZoomShortcut('='.code, COMMAND), "the logo key is not the zoom key here")
+        assertNull(controlZoomShortcut('='.code, CONTROL or OPTION))
+        assertNull(controlZoomShortcut('='.code, 0L))
     }
 
     @Test
     fun fr43_control_with_plus_minus_and_zero_zoom_on_windows() {
-        // The Win32 window records the character the key carries unshifted, and its own
-        // modifier word: 1 Shift, 2 Control, 4 Alt, 8 the Windows key.
-        assertEquals(ZoomShortcut.In, win32ZoomShortcut('='.code, 2))
-        assertEquals(ZoomShortcut.In, win32ZoomShortcut('+'.code, 2), "the keypad's plus")
-        assertEquals(ZoomShortcut.Out, win32ZoomShortcut('-'.code, 2 or 1))
-        assertEquals(ZoomShortcut.Reset, win32ZoomShortcut('0'.code, 2))
+        // The Win32 window records the character the key carries unshifted, and the modifiers
+        // in NSEvent's bits, as the X11 windows do; the Windows key is the Command bit.
+        assertEquals(ZoomShortcut.In, controlZoomShortcut('='.code, CONTROL))
+        assertEquals(ZoomShortcut.In, controlZoomShortcut('+'.code, CONTROL), "the keypad's plus")
+        assertEquals(ZoomShortcut.Out, controlZoomShortcut('-'.code, CONTROL or SHIFT))
+        assertEquals(ZoomShortcut.Reset, controlZoomShortcut('0'.code, CONTROL))
 
-        assertNull(win32ZoomShortcut('='.code, 0))
-        assertNull(win32ZoomShortcut('='.code, 2 or 4), "Control and Alt is something else")
-        assertNull(win32ZoomShortcut('='.code, 8))
+        assertNull(controlZoomShortcut('='.code, 0L))
+        assertNull(controlZoomShortcut('='.code, CONTROL or OPTION), "Control and Alt is something else")
+        assertNull(controlZoomShortcut('='.code, COMMAND))
     }
 
     @Test

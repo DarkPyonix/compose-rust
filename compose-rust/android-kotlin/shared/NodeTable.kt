@@ -14,6 +14,12 @@ import dev.darkpyonix.composerust.foundation.ScrollReports
 import dev.darkpyonix.composerust.foundation.ScrollRequest
 import dev.darkpyonix.composerust.foundation.SHEET_DETENT_MASK
 import dev.darkpyonix.composerust.foundation.backdropIsDrawable
+import dev.darkpyonix.composerust.ui.maskFlagsAreKnown
+import dev.darkpyonix.composerust.foundation.RichTextModel
+import dev.darkpyonix.composerust.foundation.ROLE_BODY
+import dev.darkpyonix.composerust.foundation.ROLE_MONOSTYLED
+import dev.darkpyonix.composerust.foundation.LIST_NONE
+import dev.darkpyonix.composerust.foundation.LIST_NUMBERED
 import dev.darkpyonix.composerust.protocol.ScrollWire
 import dev.darkpyonix.composerust.protocol.ContentScale
 import dev.darkpyonix.composerust.protocol.FormatOp
@@ -22,6 +28,8 @@ import dev.darkpyonix.composerust.protocol.OverlayTokens
 import dev.darkpyonix.composerust.protocol.Paint
 import dev.darkpyonix.composerust.protocol.PropertyKind
 import dev.darkpyonix.composerust.protocol.PropertyValue
+import dev.darkpyonix.composerust.protocol.SpanMetric
+import dev.darkpyonix.composerust.protocol.SpanMetricRecords
 import dev.darkpyonix.composerust.protocol.TextAlign
 import dev.darkpyonix.composerust.protocol.Theme
 import dev.darkpyonix.composerust.protocol.Window
@@ -57,9 +65,8 @@ data class HostText(
 /**
  * The most the requests waiting on one rich text field may hold, in bytes: about 1 MiB.
  *
- * A request waits on its node until the field's rich text model takes it. Nothing takes
- * them yet, and a field that is composing or off screen will not take them at once either,
- * so without a limit a Host that keeps formatting or loading grows the queue for as long as
+ * A request waits on its node until the field's rich text model takes it. A field that is
+ * composing, or off screen, does not take them at once, so without a limit a Host that keeps formatting or loading grows the queue for as long as
  * the node lives. A request that does not fit behind the ones already waiting is dropped and
  * said once, see [NodeTable.log]. A request that finds nothing waiting is always taken, so
  * one document larger than this still loads.
@@ -106,6 +113,21 @@ internal sealed interface RichRequest {
 }
 
 /**
+ * Why a `FormatText` cannot be applied, or null where it can: a value the operation does
+ * not take, or a paint on an operation that is not a colour.
+ */
+internal fun formatTextProblem(op: FormatOp, value: Int, paint: Paint?): String? {
+    if (paint != null && op != FormatOp.Color) return "a paint on $op, which takes none"
+    val fits = when (op) {
+        FormatOp.Bold, FormatOp.Italic, FormatOp.Underline, FormatOp.Strikethrough, FormatOp.Quote -> value in 0..2
+        FormatOp.Color, FormatOp.Indent, FormatOp.Outdent -> value == 0
+        FormatOp.Paragraph -> value in ROLE_BODY..ROLE_MONOSTYLED
+        FormatOp.List -> value in LIST_NONE..LIST_NUMBERED
+    }
+    return if (fits) null else "$op does not take the value $value"
+}
+
+/**
  * One interpreted node. Each field is its own snapshot state, so a `SetProp` on one node
  * invalidates only the composables that read that node.
  */
@@ -139,6 +161,13 @@ class Node internal constructor(val id: Int, val widget: WidgetKind) {
     internal var pendingRichBytes: Long = 0
         private set
 
+    /**
+     * Changes each time a request is added to [pendingRich], so the field that takes them
+     * is told there is something to take.
+     */
+    internal var richRevision by mutableStateOf(0L)
+        private set
+
     /** How many requests found no room since [pendingRich] was last taken. */
     internal var droppedRich: Int = 0
         private set
@@ -155,6 +184,7 @@ class Node internal constructor(val id: Int, val widget: WidgetKind) {
         }
         richQueue += request
         pendingRichBytes += request.bytes
+        richRevision++
         return true
     }
 
@@ -181,6 +211,13 @@ class Node internal constructor(val id: Int, val widget: WidgetKind) {
      * read as it is on every composition, so drawing the text parses nothing.
      */
     internal var spanFontFeatures by mutableStateOf<Map<Int, String>?>(null)
+
+    /**
+     * The size and letter spacing runs of a `Text` set for themselves, by run index, or
+     * null where no run sets any or the table could not be read. Made once when the
+     * `SpanMetrics` property changes, so drawing the text parses nothing.
+     */
+    internal var spanMetrics by mutableStateOf<Map<Int, SpanMetric>?>(null)
 
     /**
      * A code editor's document and everything over it. Created with the node and kept for
@@ -298,6 +335,16 @@ data class TableError(val code: Int, val message: String) {
         const val NATIVE_VIEW_UNSUPPORTED = 23
         /** A font feature list that cannot be read. The text is drawn without features. */
         const val INVALID_FONT_FEATURES = 24
+        /**
+         * A table of the sizes and letter spacing a text's runs set that cannot be read, or
+         * that names a run the text does not have. The text is drawn without it.
+         */
+        const val INVALID_SPAN_METRICS = 25
+        /**
+         * A rich text command whose value the operation does not take, or a document whose
+         * runs or paragraphs do not hold together. The field keeps what it has.
+         */
+        const val INVALID_RICH_TEXT = 29
     }
 }
 
@@ -677,22 +724,39 @@ class NodeTable {
             is Mutation.Move -> insert(mutation.parentId, mutation.nodeId, mutation.index)
             is Mutation.Remove -> remove(mutation.nodeId)
             is Mutation.SetText -> setText(mutation)
-            is Mutation.FormatText -> queueRich(
-                mutation.nodeId,
-                "FormatText",
-                RichRequest.Format(mutation.op, mutation.value, mutation.paint),
-            )
-            is Mutation.SetRichText -> queueRich(
-                mutation.nodeId,
-                "SetRichText",
-                RichRequest.Load(
-                    mutation.text,
-                    mutation.characters,
-                    mutation.paragraphs,
-                    mutation.selectionStart,
-                    mutation.selectionEnd,
-                ),
-            )
+            is Mutation.FormatText -> {
+                val problem = formatTextProblem(mutation.op, mutation.value, mutation.paint)
+                if (problem != null) {
+                    fail(TableError.INVALID_RICH_TEXT, "FormatText for node ${mutation.nodeId}: $problem")
+                } else {
+                    queueRich(
+                        mutation.nodeId,
+                        "FormatText",
+                        RichRequest.Format(mutation.op, mutation.value, mutation.paint),
+                    )
+                }
+            }
+            is Mutation.SetRichText -> {
+                // A document that does not hold together is refused here, so the field
+                // keeps its own text rather than showing half of one.
+                val problem = RichTextModel.decode(mutation.text, mutation.characters, mutation.paragraphs)
+                    .exceptionOrNull()
+                if (problem != null) {
+                    fail(TableError.INVALID_RICH_TEXT, "SetRichText for node ${mutation.nodeId}: ${problem.message}")
+                } else {
+                    queueRich(
+                        mutation.nodeId,
+                        "SetRichText",
+                        RichRequest.Load(
+                            mutation.text,
+                            mutation.characters,
+                            mutation.paragraphs,
+                            mutation.selectionStart,
+                            mutation.selectionEnd,
+                        ),
+                    )
+                }
+            }
             is Mutation.AppendText -> appendText(mutation)
             // One record changes the whole tree's appearance. `ComposeRustContent`
             // resolves it into tokens and rules, and Compose invalidates the readers.
@@ -1425,6 +1489,16 @@ class NodeTable {
                 }
             }
         }
+        if (mutation.property == PropertyKind.SpanMetrics) {
+            node.spanMetrics = (mutation.value as? PropertyValue.Bytes)?.value?.let { bytes ->
+                SpanMetricRecords.decodeBlob(bytes) { why ->
+                    fail(
+                        TableError.INVALID_SPAN_METRICS,
+                        "span metrics on node ${node.id}: $why; the text is drawn without span metrics",
+                    )
+                }
+            }?.takeIf { it.isNotEmpty() }
+        }
         // The revision of a scroll container's own stated move. Where a scroll request is
         // already waiting from this batch, its place among them is kept, so the two are
         // applied in the order the batch wrote them.
@@ -1463,6 +1537,16 @@ class NodeTable {
                 TableError.INVALID_MODIFIER,
                 "Semantics modifier on node ${mutation.nodeId} sets state or action bits this renderer " +
                     "does not know: 0x${unknown.toString(16)}",
+            )
+            return
+        }
+        if (modifier is ProtocolModifier.Mask && !maskFlagsAreKnown(modifier.flags)) {
+            // A repeat or a size this renderer has no meaning for is a newer or a broken
+            // Host. The modifier is refused and the slot keeps what it held.
+            fail(
+                TableError.INVALID_MODIFIER,
+                "Mask modifier on node ${mutation.nodeId} has flags 0x${modifier.flags.toString(16)}; the repeat " +
+                    "must be 0 to 5, the size mode 0 to 3 and the two bytes above them 0",
             )
             return
         }
@@ -2068,6 +2152,7 @@ class NodeTable {
 
                 PropertyKind.SpanFonts,
                 PropertyKind.SpanFontFeatures,
+                PropertyKind.SpanMetrics,
                 PropertyKind.TabSize,
                 PropertyKind.AbsoluteSize,
                 PropertyKind.SoftWrap,
@@ -2144,11 +2229,12 @@ class NodeTable {
                 PropertyKind.OnCompositionChange ->
                     widget == WidgetKind.CodeEditor || widget == WidgetKind.TextField
 
-                // Files over a node and files let go on it. Only the widget that exists
-                // to receive them, because a handler is attached whether or not a screen
-                // supplied one: on any container these would cost every container in the
-                // tree three records for saying nothing.
+                // Files over a node, files that left it and files let go on it. Only the
+                // widget that exists to receive them, because a handler is attached
+                // whether or not a screen supplied one: on any container these would cost
+                // every container in the tree records for saying nothing.
                 PropertyKind.OnFilesEntered,
+                PropertyKind.OnFilesLeft,
                 PropertyKind.OnFilesDropped,
                 -> widget == WidgetKind.FileDropTarget
 
