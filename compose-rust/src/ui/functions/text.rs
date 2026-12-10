@@ -116,10 +116,13 @@ pub fn Text(
 /// a password field without reading its value, and opens the platform keyboard in its
 /// password mode. `on_value_change` and `on_submit` still hear the value as typed.
 /// `input_kind` picks the soft keyboard: [`TextInputKind::Number`] a digit keypad,
-/// [`TextInputKind::Email`] one with `@` at hand, and so on. It is a hint, not a filter: a
-/// hardware keyboard or a paste can still put any character in, and an application that
-/// wants only some drops the rest in `on_value_change`. Either can change on a later run
-/// without the field losing its text or caret.
+/// [`TextInputKind::Email`] one with `@` at hand, and so on. `Number` and `Decimal` also
+/// keep out what is not a number: a field takes the digits, one leading `-` and, for
+/// `Decimal`, one decimal separator in the system language's form, whether typed, pasted,
+/// confirmed by an input method or set by the Host. The value is still a string. The other
+/// kinds pick a keyboard and filter nothing. An obscured field is one line even when it is
+/// `multiline`. Either can change on a later run without the field losing its text or
+/// caret.
 ///
 /// `rich` binds a [`RichTextState`](crate::ui::RichTextState) and turns on editable
 /// formatting: the Renderer keeps the character and paragraph formatting of the text,

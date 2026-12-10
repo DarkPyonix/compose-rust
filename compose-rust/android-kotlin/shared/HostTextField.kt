@@ -123,20 +123,22 @@ internal fun HostTextField(
     val focusRequester = remember(nodeId) { FocusRequester() }
     val overlayFocusStack = LocalOverlayFocusStack.current
 
-    val multiline = node.flag(PropertyKind.Multiline, default = false)
-    // A bare field draws none of the design system's frame. It sits inside a box that
-    // already drew one, and a second frame inside the first reads as a field in a field.
-    val bare = node.flag(PropertyKind.Bare, default = false)
-    val enabled = node.flag(PropertyKind.Enabled, default = true)
     // A masked field draws a mask character for each character, refuses copy and cut, and
     // is a password field to assistive technology. Its value is still the typed one, and
     // that is what the Host is told. Turning it on or off redraws the same field: the value
     // and the caret are this node's state and stay.
     val obscured = node.flag(PropertyKind.TextFieldObscured, default = false)
-    val keyboardType = textFieldKeyboardType(
-        (node.property(PropertyKind.TextFieldInputKind) as? PropertyValue.Integer)?.value,
-        obscured,
-    )
+    // A masked field is one line even when it was asked for many: a password has no line
+    // breaks, and Enter in it submits.
+    val multiline = node.flag(PropertyKind.Multiline, default = false) && !obscured
+    // A bare field draws none of the design system's frame. It sits inside a box that
+    // already drew one, and a second frame inside the first reads as a field in a field.
+    val bare = node.flag(PropertyKind.Bare, default = false)
+    val enabled = node.flag(PropertyKind.Enabled, default = true)
+    val inputKind = (node.property(PropertyKind.TextFieldInputKind) as? PropertyValue.Integer)?.value
+    val keyboardType = textFieldKeyboardType(inputKind, obscured)
+    // The decimal separator a Decimal field takes, the one the system's language writes.
+    val decimalSeparator = decimalSeparatorFor(androidx.compose.ui.text.intl.Locale.current.toLanguageTag())
     val changeHandler = node.handler(PropertyKind.OnValueChange)
     val submitHandler = node.handler(PropertyKind.OnSubmit)
     val keyDownHandler = node.handler(PropertyKind.OnKeyDown)
@@ -225,7 +227,12 @@ internal fun HostTextField(
     // mid-composition would destroy the syllable being assembled.
     LaunchedEffect(hostText, composing) {
         if (hostText != null && hostText.revision != appliedHostRevision && !composing) {
-            value = TextFieldValue(hostText.text, selection = hostText.selection(hostText.text))
+            // A number field keeps only what it takes, from the Host as from the keyboard.
+            value = filterFieldValue(
+                TextFieldValue(hostText.text, selection = hostText.selection(hostText.text)),
+                inputKind,
+                decimalSeparator,
+            )
             appliedHostRevision = hostText.revision
         }
     }
@@ -234,7 +241,12 @@ internal fun HostTextField(
         if (focusRequest > 0L) focusRequester.requestFocus()
     }
 
-    val applyValueChange: (TextFieldValue) -> Unit = { next ->
+    val applyValueChange: (TextFieldValue) -> Unit = { offered ->
+        // What a number field does not take is dropped once it is committed: typed, pasted
+        // or confirmed by an input method. Text still being composed is left alone, because
+        // taking characters out of a composition breaks it. When nothing it takes was added,
+        // the text is what it was and no TextChanged follows.
+        val next = if (offered.composition == null) filterFieldValue(offered, inputKind, decimalSeparator) else offered
         val nowComposing = next.composition != null
         value = next
         if (nowComposing != reportedComposing) {
@@ -511,6 +523,68 @@ internal fun textFieldKeyboardType(tag: Long?, obscured: Boolean): KeyboardType 
     tag == 5L -> KeyboardType.Uri
     else -> KeyboardType.Text
 }
+
+/**
+ * [text] with only what a field of input kind [tag] takes. A Number field (1) takes the
+ * digits 0 to 9 and one `-` at the very start; a Decimal field (2) takes as well the first
+ * [decimalSeparator]. Every other kind takes everything.
+ */
+internal fun acceptedText(text: String, tag: Long?, decimalSeparator: Char): String {
+    if (tag != 1L && tag != 2L) return text
+    val kept = StringBuilder(text.length)
+    var separatorSeen = false
+    for (c in text) {
+        when {
+            c in '0'..'9' -> kept.append(c)
+            c == '-' && kept.isEmpty() -> kept.append(c)
+            tag == 2L && c == decimalSeparator && !separatorSeen -> {
+                separatorSeen = true
+                kept.append(c)
+            }
+        }
+    }
+    return kept.toString()
+}
+
+/**
+ * [value] with only what a field of input kind [tag] takes, the selection moved to the same
+ * characters it was beside. [value] itself when everything in it is taken.
+ */
+internal fun filterFieldValue(value: TextFieldValue, tag: Long?, decimalSeparator: Char): TextFieldValue {
+    val kept = acceptedText(value.text, tag, decimalSeparator)
+    if (kept == value.text) return value
+    // The scan is left to right, so what is kept of a prefix is the start of what is kept.
+    fun map(offset: Int) = acceptedText(value.text.substring(0, offset.coerceIn(0, value.text.length)), tag, decimalSeparator).length
+    return TextFieldValue(kept, TextRange(map(value.selection.start), map(value.selection.end)))
+}
+
+/**
+ * The decimal separator the language [languageTag] (a BCP 47 tag such as `de-DE`) writes
+ * numbers with: a comma for most of continental Europe and much of South America, a full
+ * stop otherwise. The common case of each language, with the regions that differ from it.
+ */
+internal fun decimalSeparatorFor(languageTag: String): Char {
+    val parts = languageTag.replace('_', '-').split('-')
+    val language = parts.firstOrNull()?.lowercase().orEmpty()
+    val region = parts.drop(1).firstOrNull { it.length == 2 || it.length == 3 && it.all(Char::isDigit) }?.uppercase()
+    val stopRegions = STOP_REGIONS[language]
+    if (region != null && stopRegions != null && region in stopRegions) return '.'
+    return if (language in COMMA_LANGUAGES) ',' else '.'
+}
+
+private val COMMA_LANGUAGES = setOf(
+    "af", "az", "be", "bg", "bs", "ca", "cs", "da", "de", "el", "es", "et", "eu", "fi", "fo",
+    "fr", "gl", "hr", "hu", "hy", "id", "is", "it", "ka", "kk", "ky", "lt", "lv", "mk", "mn",
+    "nb", "nl", "nn", "no", "pl", "pt", "ro", "ru", "sk", "sl", "sq", "sr", "sv", "tr", "uk",
+    "uz", "vi",
+)
+
+// Regions where a language from the list above writes a full stop after all.
+private val STOP_REGIONS = mapOf(
+    "de" to setOf("CH", "LI"),
+    "it" to setOf("CH"),
+    "es" to setOf("MX", "US", "PR", "DO", "GT", "HN", "NI", "PA", "SV", "419"),
+)
 
 /**
  * Whether [event] is a key press that copies or cuts: Ctrl or Command with C or X, or a

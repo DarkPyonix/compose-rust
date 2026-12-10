@@ -77,7 +77,7 @@ fn Obscurable(obscured: MutableState<bool>) {
 
 /// Masking travels as property 255, a boolean, written only when true.
 #[test]
-fn fr5_obscured_emits_property_255() {
+fn fr5_1_obscured_emits_property_255() {
     assert_eq!(PropertyKind::TextFieldObscured as u16, 255);
     assert_eq!(
         PropertyKind::try_from(255),
@@ -101,7 +101,7 @@ fn fr5_obscured_emits_property_255() {
 
 /// A field that never asks for either writes neither record.
 #[test]
-fn fr5_obscured_plain_field_writes_no_record() {
+fn fr5_1_default_text_field_unchanged() {
     let off = mutable_state_of(false);
     let mut host = ComposeHost::with_content(move || Obscurable(off));
     let first = host.rebuild().expect("the first frame encodes").to_vec();
@@ -112,7 +112,7 @@ fn fr5_obscured_plain_field_writes_no_record() {
 /// Turning masking off and on again changes only the property on the same node: no node is
 /// created or removed and the text is not sent again, so the Renderer keeps its value.
 #[test]
-fn fr5_obscured_toggle_keeps_the_node() {
+fn fr5_1_obscured_toggle_keeps_the_node() {
     let on = mutable_state_of(true);
     let mut host = ComposeHost::with_content(move || Obscurable(on));
     let first = host.rebuild().expect("the first frame encodes").to_vec();
@@ -157,7 +157,7 @@ fn fr5_obscured_toggle_keeps_the_node() {
 
 /// The checked-in vector carries a masked field.
 #[test]
-fn fr5_obscured_matches_the_protocol_vector() {
+fn fr5_1_obscured_matches_the_protocol_vector() {
     let vector = decode_batch(MUTATIONS).expect("the mutation vector decodes");
     assert!(vector.contains(&Mutation::Create {
         node_id: 28,
@@ -187,7 +187,7 @@ fn input_kind_records(kind: TextInputKind) -> Vec<(u32, PropertyKind, Option<i64
 /// The keyboard kind travels as property 256, its tag, and each tag is the one the
 /// protocol names: 0 Text to 5 Uri.
 #[test]
-fn fr5_input_kind_tags_are_zero_to_five() {
+fn fr5_1_input_kind_tags_are_zero_to_five() {
     assert_eq!(PropertyKind::TextFieldInputKind as u16, 256);
     assert_eq!(
         PropertyKind::try_from(256),
@@ -207,7 +207,7 @@ fn fr5_input_kind_tags_are_zero_to_five() {
 /// Every kind but `Text` is written on the field as its tag; `Text` is the default and is
 /// not written.
 #[test]
-fn fr5_input_kind_emits_property_256() {
+fn fr5_1_input_kind_emits_property_256() {
     assert_eq!(input_kind_records(TextInputKind::Text), vec![]);
     for (kind, tag) in KINDS.into_iter().skip(1) {
         let records = input_kind_records(kind);
@@ -222,7 +222,7 @@ fn fr5_input_kind_emits_property_256() {
 
 /// A tag this side does not know is read as `Text`.
 #[test]
-fn fr5_input_kind_unknown_tag_is_text() {
+fn fr5_1_input_kind_unknown_tag_is_text() {
     for tag in 6..=u8::MAX {
         assert_eq!(TextInputKind::from_wire(tag), TextInputKind::Text, "{tag}");
     }
@@ -230,7 +230,7 @@ fn fr5_input_kind_unknown_tag_is_text() {
 
 /// The checked-in vector pins every tag from 0 to 5 on property 256.
 #[test]
-fn fr5_input_kind_matches_the_protocol_vector() {
+fn fr5_1_input_kind_matches_the_protocol_vector() {
     let vector = decode_batch(MUTATIONS).expect("the mutation vector decodes");
     for (_, tag) in KINDS {
         assert!(

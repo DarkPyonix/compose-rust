@@ -144,7 +144,7 @@ class TextFieldObscuredTest {
 
     /** Three characters typed are three mask characters drawn, and TextChanged carries "abc". */
     @Test
-    fun fr5_obscured_masks_the_text_and_reports_the_value() = runComposeUiTest {
+    fun fr5_1_obscured_field_draws_masked_and_reports_plain() = runComposeUiTest {
         val connection = FakeHostConnection(field(obscured = true))
         show(connection, ObscuredFieldClipboards())
         typeAbc()
@@ -156,7 +156,7 @@ class TextFieldObscuredTest {
 
     /** The copy and cut shortcuts leave the clipboard as it was and the value in the field. */
     @Test
-    fun fr5_obscured_blocks_copy_and_cut() = runComposeUiTest {
+    fun fr5_1_obscured_field_disables_copy_and_cut() = runComposeUiTest {
         val clipboards = ObscuredFieldClipboards()
         val connection = FakeHostConnection(field(obscured = true))
         show(connection, clipboards)
@@ -171,7 +171,7 @@ class TextFieldObscuredTest {
 
     /** The same steps on a plain field do copy, so the test above is not passing by accident. */
     @Test
-    fun fr5_obscured_plain_field_still_copies() = runComposeUiTest {
+    fun fr5_1_plain_field_still_copies() = runComposeUiTest {
         val clipboards = ObscuredFieldClipboards()
         show(FakeHostConnection(field(obscured = false)), clipboards)
         typeAbc()
@@ -183,7 +183,7 @@ class TextFieldObscuredTest {
 
     /** Assistive technology hears a password field and is not given the value. */
     @Test
-    fun fr5_obscured_is_a_password_to_accessibility() = runComposeUiTest {
+    fun fr5_1_obscured_field_is_password_to_accessibility() = runComposeUiTest {
         show(FakeHostConnection(field(obscured = true)), ObscuredFieldClipboards())
         typeAbc()
 
@@ -193,7 +193,7 @@ class TextFieldObscuredTest {
 
     /** Turning masking off shows the same value on the same field, and on again masks it. */
     @Test
-    fun fr5_obscured_toggle_keeps_the_value() = runComposeUiTest {
+    fun fr5_1_obscured_toggle_keeps_the_value() = runComposeUiTest {
         val frames = FrameRequestSource()
         val connection = FakeHostConnection(field(obscured = true))
         show(connection, ObscuredFieldClipboards(), frames)
@@ -211,5 +211,36 @@ class TextFieldObscuredTest {
         waitForIdle()
         assertEquals("$MASK$MASK$MASK", shownText())
         assertTrue(isPassword())
+    }
+
+    /** A masked field asked for many lines is one line, and Enter in it submits. */
+    @Test
+    fun fr5_1_obscured_field_is_one_line() = runComposeUiTest {
+        val connection = FakeHostConnection(
+            field(obscured = true).toMutableList().apply {
+                add(size - 1, Mutation.SetProp(FIELD, PropertyKind.Multiline, PropertyValue.Bool(true)))
+            },
+        )
+        show(connection, ObscuredFieldClipboards())
+        typeAbc()
+        onNodeWithTag(nodeTestTag(FIELD)).performKeyInput { pressKey(Key.Enter) }
+        waitForIdle()
+
+        assertEquals("$MASK$MASK$MASK", shownText(), "Enter put a line break into a masked field")
+        assertTrue(onNodeWithTag(nodeTestTag(FIELD)).fetchSemanticsNode().config.contains(SemanticsProperties.Password))
+    }
+
+    /** The window's own edit menu greys Cut and Copy for a masked field with a selection. */
+    @Test
+    fun fr5_1_obscured_field_greys_cut_and_copy_in_the_windows_menu() {
+        val told = mutableListOf<dev.darkpyonix.composerust.ui.platform.FocusedTextField?>()
+        val gate = dev.darkpyonix.composerust.ui.platform.SystemEditMenuGate(systemMenu = true) { told += it }
+        gate.update(focused = true, hasSelection = true, hasText = true, masked = true)
+        assertEquals(
+            dev.darkpyonix.composerust.ui.platform.FocusedTextField(hasSelection = false, editable = true, hasText = true),
+            told.last(),
+        )
+        gate.update(focused = true, hasSelection = true, hasText = true, masked = false)
+        assertTrue(told.last()!!.hasSelection, "a plain field's selection is offered to Cut and Copy")
     }
 }

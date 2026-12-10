@@ -2090,10 +2090,11 @@ define_wire_enum!(CONTENT_SCALE_SCHEMA, ContentScale {
 /// Which soft keyboard a `TextField` asks the platform for, as Compose's
 /// `KeyboardOptions.keyboardType` and the web's `inputmode`.
 ///
-/// It is a hint and not a filter: a field asking for `Number` still takes letters from a
-/// hardware keyboard or a paste. An application that wants only digits drops the rest in
-/// its `on_value_change`, after the composition has ended, because filtering inside an IME
-/// composition breaks it.
+/// `Number` and `Decimal` also filter: such a field takes only the digits, one leading `-`
+/// and, for `Decimal`, one decimal separator in the system language's form, from the
+/// keyboard, a paste, an input method or a `SetText`. Text still being composed is left
+/// alone and filtered once committed, because filtering inside an IME composition breaks
+/// it. `Phone`, `Email` and `Uri` pick a keyboard and filter nothing.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
 #[repr(u8)]
 pub enum TextInputKind {
@@ -4648,8 +4649,8 @@ crate::extensions::define_property_schema_with_extensions!(define_wire_enum; PRO
     // mode. The value is still the field's and travels in `TextChanged` as typed, because
     // the application has to check it. Absent is a plain field.
     TextFieldObscured = 255,
-    // Which soft keyboard a `TextField` asks for, as a `TextInputKind` tag. A hint only:
-    // the field still takes every character a hardware keyboard or a paste gives it.
+    // Which soft keyboard a `TextField` asks for, as a `TextInputKind` tag. `Number` and
+    // `Decimal` also keep out what is not a number; the other kinds filter nothing.
     // Absent or 0 is `Text`, and a tag this side does not know is read as `Text`.
     TextFieldInputKind = 256,
 });

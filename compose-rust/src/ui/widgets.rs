@@ -1578,7 +1578,8 @@ impl TextFieldScope {
         self
     }
 
-    /// Which soft keyboard the field asks for. A hint, not a filter.
+    /// Which soft keyboard the field asks for. `Number` and `Decimal` also keep out what
+    /// is not a number.
     pub(crate) fn input_kind(mut self, kind: crate::schema::TextInputKind) -> Self {
         self.input_kind = kind;
         self

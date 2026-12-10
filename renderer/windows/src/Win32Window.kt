@@ -417,6 +417,7 @@ internal class Win32Window private constructor(
             focused = value != null,
             hasSelection = value != null && !value.selection.collapsed,
             hasText = value != null && value.text.isNotEmpty(),
+            masked = textInput.isMasked,
         )
     }
 
