@@ -4,7 +4,7 @@
 # Usage: publish-window.sh
 #
 # The window code is the Compose fork's, at the commit build-compose.sh pins. The renderer
-# depends on it as org.thisisthepy.compose.window:<module>:<COMPOSE_AS>, so the modules are built
+# depends on it as org.thisisthepy.compose.window:<module>:1.13.0-rc01-ext.2, so the modules are built
 # from that commit and published under ~/.m2 before the renderer is, the same way the patched
 # Compose is. common is published on every machine. The GraalVM window modules and the scene
 # they name are published wherever the fork's desktop Compose is in the local repository, which
@@ -57,8 +57,10 @@ case "$(uname -s)" in
             # native/macos names ../../scene, so scene is published with it even on a Mac that
             # has only the macosArm64 Compose and not the desktop one.
             [[ " ${modules[*]} " == *" scene "* ]] || modules+=(scene)
+            # native/macos names ../../apple-webview for its tests, and the project model
+            # cannot be read without every module a listed one names.
             modules+=(native/macos)
-            add_webview_module apple-webview
+            if [[ -f "$window/apple-webview/module.yaml" ]]; then modules+=(apple-webview); fi
         fi ;;
     # The Windows window's Kotlin/Native layer, for mingwX64. Its C is compiled by MSVC from
     # the same fetched checkout (windows-shared/c) by the build that links it.
@@ -78,6 +80,11 @@ cp "$window/project.yaml" "$window/project.yaml.all"
 trap 'mv "$window/project.yaml.all" "$window/project.yaml"' EXIT
 
 cd "$window"
+# common is kept on two platforms everywhere, its own host's native one beside the JVM. Its
+# sources use annotations such as kotlin.native.HiddenFromObjC, which are optional
+# expectations, and those compile only in a fragment shared by more than one platform: on the
+# JVM alone the shared sources become JVM sources and the build stops. common names no
+# Compose, so its native half needs only the Kotlin/Native toolchain, not a built Compose.
 # The common window module lists every platform the fork supports. A host cannot build native
 # klibs for other operating systems, and compiling cross-OS native targets triggers native
 # distribution commonization which requires those other toolchains. Tailor common's platforms
@@ -85,18 +92,21 @@ cd "$window"
 # other systems build jvm alone.
 case "$(uname -s)" in
     Darwin)
-        if [[ -d "$HOME/.m2/repository/org/thisisthepy/compose/ui/ui-macosarm64" ]]; then
-            sed -i.orig 's/^  platforms: \[.*\]$/  platforms: [ jvm, macosArm64 ]/' "$window/common/module.yaml"
-        else
-            sed -i.orig 's/^  platforms: \[.*\]$/  platforms: [ jvm ]/' "$window/common/module.yaml"
-        fi
+        sed -i.orig 's/^  platforms: \[.*\]$/  platforms: [ jvm, macosArm64 ]/' "$window/common/module.yaml"
         rm -f "$window/common/module.yaml.orig"
+        # apple-webview also lists the iOS targets, which common is not built for here.
+        if [[ " ${modules[*]} " == *" apple-webview "* ]]; then
+            sed -i.orig 's/^  platforms: \[.*\]$/  platforms: [ macosArm64 ]/' "$window/apple-webview/module.yaml"
+            rm -f "$window/apple-webview/module.yaml.orig"
+        fi
         ;;
     Linux)
         if [[ "$(uname -m)" == "x86_64" && -d "$HOME/.m2/repository/org/thisisthepy/compose/ui/ui-linuxx64" ]]; then
             sed -i.orig 's/^  platforms: \[.*\]$/  platforms: [ jvm, linuxX64, linuxArm64 ]/' "$window/common/module.yaml"
+        elif [[ "$(uname -m)" == "x86_64" ]]; then
+            sed -i.orig 's/^  platforms: \[.*\]$/  platforms: [ jvm, linuxX64 ]/' "$window/common/module.yaml"
         else
-            sed -i.orig 's/^  platforms: \[.*\]$/  platforms: [ jvm ]/' "$window/common/module.yaml"
+            sed -i.orig 's/^  platforms: \[.*\]$/  platforms: [ jvm, linuxArm64 ]/' "$window/common/module.yaml"
         fi
         rm -f "$window/common/module.yaml.orig"
         ;;
@@ -124,13 +134,6 @@ if [[ " ${modules[*]} " == *" scene "* ]]; then
     # argument to -i as one.
     sed -i.orig "s/^  platforms: \\[.*\\]\$/  platforms: [ $scene_platforms_list ]/" "$window/scene/module.yaml"
     rm -f "$window/scene/module.yaml.orig"
-fi
-# apple-webview also lists iOS, and common is published here for the JVM and macosArm64 only, so it
-# is built for macosArm64 alone, as the macOS renderer links it. The iOS renderer's copy is not
-# published by this script.
-if [[ " ${modules[*]} " == *" apple-webview "* ]]; then
-    sed -i.orig 's/^  platforms: \[.*\]$/  platforms: [ macosArm64 ]/' "$window/apple-webview/module.yaml"
-    rm -f "$window/apple-webview/module.yaml.orig"
 fi
 # The PATH kotlin.bat runs with on Windows: System32 first, and none of Git's own directories
 # but Git\cmd (git itself). Started from Git Bash, kotlin.bat would otherwise unpack its toolchain

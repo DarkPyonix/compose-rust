@@ -62,7 +62,8 @@ fork_files() {
 tree="$work/tree"
 mkdir -p "$tree/renderer/desktop/scripts" "$tree/renderer/desktop/c" "$tree/renderer/scripts" \
     "$tree/scripts" "$tree/bin" "$tree/fork/extended/window/graalvm/graalvm-macos/native" \
-    "$tree/fork/extended/window/graalvm/graalvm-linux/c"
+    "$tree/fork/extended/window/graalvm/graalvm-linux/c" \
+    "$tree/fork/extended/window/linux-shared/c"
 cp "$repo"/renderer/desktop/scripts/*.sh "$tree/renderer/desktop/scripts/"
 cp "$repo/renderer/scripts/build-compose.sh" "$tree/renderer/scripts/"
 cp "$repo/renderer/scripts/require-symlinks.sh" "$tree/renderer/scripts/"
@@ -80,7 +81,8 @@ done
 touch "$tree/renderer/desktop/c/renderer_entry.c" "$tree/renderer/desktop/c/macos_main_thread.m" \
     "$tree/renderer/desktop/c/macos_notifications.m" \
     "$tree/fork/extended/window/graalvm/graalvm-macos/native/appkit_window.m" \
-    "$tree/fork/extended/window/graalvm/graalvm-linux/c/x11_window.c"
+    "$tree/fork/extended/window/graalvm/graalvm-linux/c/x11_window.c" \
+    "$tree/fork/extended/window/linux-shared/c/x11_native_views.c"
 
 calls="$work/calls"
 stub() {

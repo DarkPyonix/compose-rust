@@ -250,14 +250,14 @@ internal class LinuxWindow private constructor(
             }
         }
 
-    private val frames = SceneFrames(
+    private val sceneFrames = SceneFrames(
         work = work,
         density = zoom.density(displayScale),
         size = x11.measure().let { IntSize(it.width, it.height) },
         platformContext = platformContext,
     )
 
-    private val scene: ComposeScene = frames.scene
+    private val scene: ComposeScene = sceneFrames.scene
 
     init {
         // How far the start got, in the words the native image's window uses: the window is
@@ -323,9 +323,9 @@ internal class LinuxWindow private constructor(
         val begun = System.nanoTime()
         val drew = x11.draw(width, height) { canvas ->
             if (edgeMark) {
-                EdgeMark.around(canvas, width, height) { frames.render(canvas.asComposeCanvas(), nanos) }
+                EdgeMark.around(canvas, width, height) { sceneFrames.render(canvas.asComposeCanvas(), nanos) }
             } else {
-                frames.render(canvas.asComposeCanvas(), nanos)
+                sceneFrames.render(canvas.asComposeCanvas(), nanos)
             }
             if (keepFrames) lastFrame = readCanvas(canvas, width, height)
         }
@@ -603,7 +603,7 @@ internal class LinuxWindow private constructor(
         // Only when there is something to draw. A window that is being resized has
         // already had its frame drawn by the resize, and a window where nothing is
         // happening should leave the screen alone.
-        val drew = if (!painted || zoomDirty || turnHeard || frames.needsFrame() || frameWaiters.isNotEmpty()) {
+        val drew = if (!painted || zoomDirty || turnHeard || sceneFrames.needsFrame() || frameWaiters.isNotEmpty()) {
             frames.draw().also { if (it) zoomDirty = false }
         } else {
             false
@@ -636,7 +636,7 @@ internal class LinuxWindow private constructor(
         if (closed) return
         closed = true
         scene.forgetPointer()
-        frames.close()
+        sceneFrames.close()
         x11.close()
     }
 

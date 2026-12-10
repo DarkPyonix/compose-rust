@@ -85,20 +85,21 @@ else
     echo "skipped the accounting: no C compiler"
 fi
 
-# What a message does, between its definition and the closing brace at the margin. With a
-# second argument, the definition is looked for only after that line, so a message several
-# classes define is read from the class named there.
+# What a function or a message does, between its definition and the closing brace at the
+# margin. A message (`- (...)`) is read from the window's view, DxcView, only: other views in
+# the file (the native view slots' root among them) define messages of the same name.
 body() {
-    awk -v pattern="$1" -v after="${2:-}" '
-        after == "" || index($0, after) { reached = 1 }
-        reached && index($0, pattern) { inside = 1 }
+    awk -v pattern="$1" '
+        BEGIN { message = (substr(pattern, 1, 3) == "- (") }
+        /^@implementation DxcView([ \t]|$)/ { view = 1 }
+        /^@end/ { view = 0 }
+        (view || !message) && index($0, pattern) { inside = 1 }
         inside { print }
         inside && /^}/ { exit }
     ' "$source_file"
 }
 
-# The slot root that holds the Metal view and platform views has a setFrameSize: of its own.
-resized="$(body '- (void)setFrameSize:(NSSize)size' '@implementation DxcView')"
+resized="$(body '- (void)setFrameSize:(NSSize)size')"
 grep -q 'layer.drawableSize' <<< "$resized" || fail "setFrameSize does not set the layer's drawable size"
 grep -q 'dxc_draw_frame(dxc_draw_thread)' <<< "$resized" ||
     fail "setFrameSize does not draw a frame at the size it just took"
