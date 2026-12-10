@@ -2,6 +2,7 @@ package dev.darkpyonix.composerust.test
 
 import dev.darkpyonix.composerust.protocol.FormatOp
 import dev.darkpyonix.composerust.protocol.Mutation
+import dev.darkpyonix.composerust.protocol.Paint
 import dev.darkpyonix.composerust.protocol.PropertyKind
 import dev.darkpyonix.composerust.protocol.PropertyValue
 import dev.darkpyonix.composerust.protocol.WidgetKind
@@ -9,6 +10,8 @@ import dev.darkpyonix.composerust.ui.node.MAX_PENDING_RICH_BYTES
 import dev.darkpyonix.composerust.ui.node.NodeTable
 import dev.darkpyonix.composerust.ui.node.RichRequest
 import dev.darkpyonix.composerust.ui.node.TableError
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -16,8 +19,9 @@ import kotlin.test.assertTrue
 /**
  * What a rich text field keeps of the Host's `FormatText` and `SetRichText` until its rich
  * text model takes them: every request in the order it came, and no more than
- * [MAX_PENDING_RICH_BYTES] of them, because nothing takes them yet and a queue nobody
- * empties would otherwise grow for as long as the node lives.
+ * [MAX_PENDING_RICH_BYTES] of them, because a field that is composing or off screen does
+ * not take them, and a queue nobody empties would otherwise grow for as long as the node
+ * lives. A request the field could never apply is refused when it arrives.
  */
 class RichTextRequestsTest {
 
@@ -33,6 +37,14 @@ class RichTextRequestsTest {
 
     private fun bold() = Mutation.FormatText(FIELD, FormatOp.Bold, 2, null)
 
+    /** One run: the first of two Hangul letters, three bytes, bold. */
+    private fun boldFirstLetter() = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN)
+        .putInt(0).putInt(3).putInt(1).putLong(0L).putInt(0).array()
+
+    /** One paragraph: the first, a Heading. */
+    private fun headingAtStart() = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
+        .putInt(0).putShort(3).putShort(0).putShort(0).putShort(0).putInt(0).array()
+
     /** A document of [units] letters and no formatting, which weighs 40 bytes and two a letter. */
     private fun document(units: Int) =
         Mutation.SetRichText(FIELD, "a".repeat(units), ByteArray(0), ByteArray(0), -1, -1)
@@ -41,7 +53,7 @@ class RichTextRequestsTest {
     fun fr26_1_requests_wait_on_the_field_in_the_order_they_came() {
         val (table, logged) = richField()
         table.apply(bold())
-        table.apply(Mutation.SetRichText(FIELD, "한글", ByteArray(24), ByteArray(16), 0, 2))
+        table.apply(Mutation.SetRichText(FIELD, "한글", boldFirstLetter(), headingAtStart(), 0, 2))
         table.apply(Mutation.FormatText(FIELD, FormatOp.Indent, 0, null))
 
         val node = table.node(FIELD)!!
@@ -71,6 +83,44 @@ class RichTextRequestsTest {
             listOf(TableError.UNSUPPORTED_PROPERTY, TableError.UNSUPPORTED_PROPERTY),
             table.drainErrors().map { it.code },
         )
+        assertTrue(table.node(FIELD)!!.pendingRich.isEmpty())
+    }
+
+    @Test
+    fun fr26_1_a_command_with_a_value_its_operation_does_not_take_is_refused() {
+        val (table, _) = richField()
+        table.apply(Mutation.FormatText(FIELD, FormatOp.Bold, 3, null))
+        table.apply(Mutation.FormatText(FIELD, FormatOp.Paragraph, 0, null))
+        table.apply(Mutation.FormatText(FIELD, FormatOp.List, 4, null))
+        table.apply(Mutation.FormatText(FIELD, FormatOp.Indent, 1, null))
+        table.apply(Mutation.FormatText(FIELD, FormatOp.Italic, 1, Paint.Literal(-1)))
+        assertEquals(List(5) { TableError.INVALID_RICH_TEXT }, table.drainErrors().map { it.code })
+        assertTrue(table.node(FIELD)!!.pendingRich.isEmpty())
+    }
+
+    @Test
+    fun fr26_1_a_document_whose_records_do_not_hold_together_is_refused_and_the_field_keeps_its_text() {
+        val (table, _) = richField()
+        // A run that starts inside the first letter, one past the end, one that says
+        // nothing, and a paragraph that does not start a line.
+        val inside = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(1).putInt(2).putInt(1).putLong(0L).putInt(0).array()
+        val past = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(3).putInt(9).putInt(1).putLong(0L).putInt(0).array()
+        val nothing = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(0).putInt(3).putInt(0).putLong(0L).putInt(0).array()
+        val midLine = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(3).putShort(3).putShort(0).putShort(0).putShort(0).putInt(0).array()
+        for ((characters, paragraphs) in listOf(
+            inside to ByteArray(0),
+            past to ByteArray(0),
+            nothing to ByteArray(0),
+            ByteArray(0) to midLine,
+            ByteArray(23) to ByteArray(0),
+        )) {
+            table.apply(Mutation.SetRichText(FIELD, "한글", characters, paragraphs, -1, -1))
+        }
+        assertEquals(List(5) { TableError.INVALID_RICH_TEXT }, table.drainErrors().map { it.code })
         assertTrue(table.node(FIELD)!!.pendingRich.isEmpty())
     }
 
