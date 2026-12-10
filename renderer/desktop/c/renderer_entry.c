@@ -851,18 +851,3 @@ void dxc_native_window_destroy(void *window) {
     (void)window;
 }
 #endif
-
-/*
- * The X11 window's pump that also wakes on caller descriptors. The image's Kotlin names it on
- * every desktop, and macOS resolves every name when the library loads, so an undefined one
- * aborts the process. Elsewhere there are no descriptors to add, so it is the plain pump.
- */
-#ifndef __linux__
-void dxc_native_pump(double seconds);
-
-void dxc_native_pump_fds(double seconds, int32_t *fds, int32_t count) {
-    (void)fds;
-    (void)count;
-    dxc_native_pump(seconds);
-}
-#endif
