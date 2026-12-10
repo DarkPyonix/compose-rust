@@ -451,10 +451,8 @@ mod tests {
             "the number of modifiers moved: {on_purpose}"
         );
         assert_eq!(
-            // Placeholder: both sides of a merge changed the tables, so this value is
-            // neither. The builder replaces it with the value this test prints.
             tables_hash,
-            0xe1f8_4b64_8e06_b78e,
+            0xc75c_5479_651e_8733,
             "the names, tags or modifier fields of the widget, property and modifier tables \
              moved, and now hash to {tables_hash:#018x}: {on_purpose}"
         );
