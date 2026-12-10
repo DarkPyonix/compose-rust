@@ -80,6 +80,7 @@ object ComposeRustRuntime {
         }
         installAndroidBack()
         installAndroidOverlayWindow()
+        installAndroidBoxTextInput()
         NativeViewPlatform.available = true
         val created = ComposeRustHost(connection)
         created.start()

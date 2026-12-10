@@ -599,11 +599,16 @@ const EVENT_LIFECYCLE_STOP: u16 = 20;
 const EVENT_DESIGN_SYSTEM_RESOLVED: u16 = 21;
 const EVENT_FILES_ENTERED: u16 = 22;
 const EVENT_FILES_DROPPED: u16 = 23;
+// 72 is files that entered a node leaving it without a drop. The header alone.
+const EVENT_FILES_LEFT: u16 = 72;
 const EVENT_NOTIFICATION_ACTIVATED: u16 = 24;
 const EVENT_NOTIFICATION_PERMISSION_CHANGED: u16 = 25;
 const EVENT_CODE_CHANGED: u16 = 26;
 const EVENT_CODE_EDIT_REJECTED: u16 = 27;
 const EVENT_CODE_HOVERED: u16 = 28;
+/// `CodeHovered` in full: the header, the decoration, the line, the column, the phase, the
+/// modifier bits, the pointer's x and y in the window in dp, and a reserved word.
+const CODE_HOVERED_LEN: usize = 52;
 const EVENT_CODE_SAVE_REQUESTED: u16 = 29;
 const EVENT_DECORATION_ACTIVATED: u16 = 30;
 const EVENT_ANIMATION: u16 = 31;
@@ -692,6 +697,13 @@ const EVENT_ASSET_WANTED: u16 = 71;
 const EVENT_BACK_REQUESTED: u16 = 70;
 /// `BackRequested` in full: the 16 byte header and the source word.
 const BACK_REQUESTED_LEN: usize = 20;
+// 89 is text an input method gave a focused node that is not a text field: the phase word,
+// then the text's reference, the shape of a protocol error.
+const EVENT_TEXT_INPUT: u16 = 89;
+/// `TextInput` in full: the 16 byte header, the phase word and the text's reference.
+const TEXT_INPUT_LEN: usize = 28;
+/// The last phase a `TextInput` has: text committed without a composition.
+const TEXT_INPUT_LAST_PHASE: u32 = 3;
 const CODE_POINTER_LEN: usize = POINTER_RECORD_LEN + 8;
 /// The line and the column of a pointer that is over no character.
 const NO_CODE_POSITION: u32 = u32::MAX;
@@ -847,6 +859,7 @@ pub fn decode_event(bytes: &[u8]) -> Result<HostEvent<'_>, ProtocolError> {
             crate::schema::EventPayload::DesignSystemResolved(system)
         }
         EVENT_FILES_ENTERED if record_len == 16 => crate::schema::EventPayload::FilesEntered,
+        EVENT_FILES_LEFT if record_len == 16 => crate::schema::EventPayload::FilesLeft,
         EVENT_FILES_DROPPED if record_len == 24 => {
             crate::schema::EventPayload::FilesDropped(read_string(bytes, 16, record_len)?)
         }
@@ -941,7 +954,7 @@ pub fn decode_event(bytes: &[u8]) -> Result<HostEvent<'_>, ProtocolError> {
                 end_column: read_u32(bytes, 40)?,
             }
         }
-        EVENT_CODE_HOVERED if record_len == 36 => {
+        EVENT_CODE_HOVERED if record_len == CODE_HOVERED_LEN => {
             let raw_phase = read_u32(bytes, 32)?;
             let phase = u16::try_from(raw_phase)
                 .ok()
@@ -952,6 +965,9 @@ pub fn decode_event(bytes: &[u8]) -> Result<HostEvent<'_>, ProtocolError> {
                 line: read_u32(bytes, 24)?,
                 column: read_u32(bytes, 28)?,
                 phase,
+                modifiers: read_u32(bytes, 36)?,
+                x_dp: f32::from_bits(read_u32(bytes, 40)?),
+                y_dp: f32::from_bits(read_u32(bytes, 44)?),
             }
         }
         EVENT_CODE_SAVE_REQUESTED if record_len == 24 => {
@@ -1350,6 +1366,21 @@ pub fn decode_event(bytes: &[u8]) -> Result<HostEvent<'_>, ProtocolError> {
             crate::schema::EventPayload::BackRequested { source }
         }
         EVENT_BACK_REQUESTED => return Err(ProtocolError::InvalidRecordLength),
+        EVENT_TEXT_INPUT if record_len == TEXT_INPUT_LEN => {
+            let phase = read_u32(bytes, 16)?;
+            // Four phases exist. A fifth would be a newer or a broken Renderer, and taking
+            // it for one of the four would start or end a composition that never did.
+            if phase > TEXT_INPUT_LAST_PHASE {
+                return Err(ProtocolError::InvalidValueKind(
+                    phase.min(u32::from(u16::MAX)) as u16,
+                ));
+            }
+            crate::schema::EventPayload::TextInput {
+                phase,
+                text: read_string(bytes, 20, record_len)?,
+            }
+        }
+        EVENT_TEXT_INPUT => return Err(ProtocolError::InvalidRecordLength),
         EVENT_WINDOW_CLOSE_REQUESTED..=EVENT_APPLICATION_REOPEN => {
             return Err(ProtocolError::InvalidRecordLength);
         }
@@ -1377,6 +1408,7 @@ pub fn decode_event(bytes: &[u8]) -> Result<HostEvent<'_>, ProtocolError> {
         | EVENT_COLOR_SCHEME_CHANGED
         | EVENT_DENSITY_CHANGED
         | EVENT_ASSET_WANTED
+        | EVENT_FILES_LEFT
         | EVENT_ZOOM_CHANGED
         | EVENT_FOCUS_GAINED
         | EVENT_KEY_UP => {
@@ -1706,12 +1738,20 @@ pub fn encode_event(event: &HostEvent<'_>, output: &mut Vec<u8>) -> Result<(), P
             line,
             column,
             phase,
+            modifiers,
+            x_dp,
+            y_dp,
         } => {
-            put_event_header(output, EVENT_CODE_HOVERED, 36, event);
+            put_event_header(output, EVENT_CODE_HOVERED, CODE_HOVERED_LEN as u16, event);
             output.extend_from_slice(&decoration.to_le_bytes());
             output.extend_from_slice(&line.to_le_bytes());
             output.extend_from_slice(&column.to_le_bytes());
             output.extend_from_slice(&u32::from(u16::from(phase)).to_le_bytes());
+            output.extend_from_slice(&modifiers.to_le_bytes());
+            output.extend_from_slice(&x_dp.to_bits().to_le_bytes());
+            output.extend_from_slice(&y_dp.to_bits().to_le_bytes());
+            // The reserved word that keeps the record a multiple of eight.
+            output.extend_from_slice(&0_u32.to_le_bytes());
             return Ok(());
         }
         crate::schema::EventPayload::CodeSaveRequested { version } => {
@@ -2154,6 +2194,7 @@ pub fn encode_event(event: &HostEvent<'_>, output: &mut Vec<u8>) -> Result<(), P
         crate::schema::EventPayload::FocusLost => (EVENT_FOCUS_LOST, 16, None, None),
         crate::schema::EventPayload::FocusGained => (EVENT_FOCUS_GAINED, 16, None, None),
         crate::schema::EventPayload::FilesEntered => (EVENT_FILES_ENTERED, 16, None, None),
+        crate::schema::EventPayload::FilesLeft => (EVENT_FILES_LEFT, 16, None, None),
         crate::schema::EventPayload::FilesDropped(paths) => {
             (EVENT_FILES_DROPPED, 24, Some(*paths), None)
         }
@@ -2184,6 +2225,13 @@ pub fn encode_event(event: &HostEvent<'_>, output: &mut Vec<u8>) -> Result<(), P
         crate::schema::EventPayload::NotificationActivated { action, key } => {
             (EVENT_NOTIFICATION_ACTIVATED, 28, Some(*key), Some(*action))
         }
+        // The same shape again: the phase word, then the text.
+        crate::schema::EventPayload::TextInput { phase, text } => (
+            EVENT_TEXT_INPUT,
+            TEXT_INPUT_LEN as u16,
+            Some(*text),
+            Some(*phase),
+        ),
         crate::schema::EventPayload::KeyDown { .. }
         | crate::schema::EventPayload::KeyUp { .. }
         | crate::schema::EventPayload::RangeRequested { .. }
@@ -3895,6 +3943,11 @@ const fn unpack_high(word: u64) -> f32 {
     f32::from_bits((word >> 32) as u32)
 }
 
+/// The last `repeat` a `Mask` can name: `Round`.
+const MASK_REPEAT_LAST: u8 = 5;
+/// The last `size_mode` a `Mask` can name: `Explicit`.
+const MASK_SIZE_LAST: u8 = 3;
+
 /// The value's words with nothing past the first two, which is every modifier but the few
 /// whose schema entry gives them more.
 const fn two_words(first: u64, second: u64) -> [u64; MAX_MODIFIER_WORDS] {
@@ -4128,6 +4181,34 @@ fn modifier_fields(modifier: &Modifier) -> (u16, [u64; MAX_MODIFIER_WORDS]) {
             )
         }
         Modifier::WeightUnfilled(value) => (48, two_words(float_word(*value), 0)),
+        Modifier::Mask {
+            brush,
+            repeat,
+            size_mode,
+            size_width,
+            size_height,
+            pos_x,
+            pos_y,
+        } => {
+            // The repeat in the low byte of the flags and the size mode in the next; the two
+            // bytes above them are reserved and zero.
+            let flags = u32::from(*repeat) | (u32::from(*size_mode) << 8);
+            (
+                46,
+                [
+                    u64::from(*brush) | (u64::from(flags) << 32),
+                    pack_floats(*size_width, *size_height),
+                    pack_floats(*pos_x, *pos_y),
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                ],
+            )
+        }
         Modifier::Transform {
             a,
             b,
@@ -4480,6 +4561,24 @@ fn decode_modifier(tag: u16, words: &[u64; MAX_MODIFIER_WORDS]) -> Result<Modifi
             },
         }),
         48 => Ok(Modifier::WeightUnfilled(f32::from_bits(first as u32))),
+        46 => {
+            let flags = (first >> 32) as u32;
+            let repeat = (flags & 0xff) as u8;
+            let size_mode = ((flags >> 8) & 0xff) as u8;
+            // Six ways to repeat and four to size are all CSS has; the reserved bytes are 0.
+            if flags >> 16 != 0 || repeat > MASK_REPEAT_LAST || size_mode > MASK_SIZE_LAST {
+                return Err(ProtocolError::InvalidModifier(46));
+            }
+            Ok(Modifier::Mask {
+                brush: first as u32,
+                repeat,
+                size_mode,
+                size_width: unpack_low(second),
+                size_height: unpack_high(second),
+                pos_x: unpack_low(third),
+                pos_y: unpack_high(third),
+            })
+        }
         other => Err(ProtocolError::InvalidModifier(other)),
     }
 }

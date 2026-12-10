@@ -29,6 +29,15 @@ dependencies:
   - $compose.preview
   - $compose.uiTooling
 
+# The Android unit tests run on the JVM. Robolectric stands in for the framework classes
+# they drive (an InputConnection, a View, CursorAnchorInfo), which android.jar only stubs,
+# and gives them a real view tree and a real Compose composition, so `AndroidView` is
+# exercised without a device.
+test-dependencies:
+  - $kotlin.test
+  - junit:junit:4.13.2
+  - org.robolectric:robolectric:4.18.1
+
 settings:
   compose: enabled
   android:

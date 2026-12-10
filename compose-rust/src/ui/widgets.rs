@@ -27,7 +27,9 @@ use crate::schema::{
     VerticalAlignment, WidgetKind, WordBreak,
 };
 use crate::spans::TextSpans;
-use crate::{BackRequested, FileDrop, KeyEvent, MotionFinished, PointerEvent, PointerKinds};
+use crate::{
+    BackRequested, FileDrop, KeyEvent, MotionFinished, PointerEvent, PointerKinds, TextInput,
+};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -148,6 +150,31 @@ macro_rules! tear_off {
                     .drag_over = Some(std::boxed::Box::new(handler));
                 self
             }
+
+            /// Makes this node take text from the platform's input method while it has
+            /// focus, and hears what it gives: compositions starting, changing and ending,
+            /// and text committed without one. For a node that draws its own text, such as
+            /// a terminal. A key the node's key-down handler consumes never reaches the
+            /// input method. A Host that consumes keys carrying text therefore keeps the
+            /// input method from composing them: leave text keys unconsumed and take their
+            /// text here. The key that opens a composition reaches the key-down handler
+            /// first; once a composition is open, its keys stay with the input method.
+            /// Only `Box`, `Column` and `Row` take it.
+            pub(crate) fn on_text_input(
+                mut self,
+                handler: impl FnMut(TextInput) + 'static,
+            ) -> Self {
+                self.focus_and_keys.on_text_input = Some(std::boxed::Box::new(handler));
+                self
+            }
+
+            /// Where this node draws its caret, as `[x, y, width, height]` in dp from its
+            /// top left. The input method opens its candidate window there; without it the
+            /// node's own rectangle is used.
+            pub(crate) fn text_input_caret(mut self, caret: [f32; 4]) -> Self {
+                self.focus_and_keys.text_input_caret = Some(caret);
+                self
+            }
         }
     };
 }
@@ -215,7 +242,35 @@ struct FocusAndKeyHandlers {
     on_key_up: Option<Box<dyn FnMut(KeyEvent)>>,
     on_motion_finished: Option<Box<dyn FnMut(MotionFinished)>>,
     on_back_requested: Option<Box<dyn FnMut(BackRequested)>>,
+    on_text_input: Option<Box<dyn FnMut(TextInput)>>,
+    text_input_caret: Option<[f32; 4]>,
     focus_handle: Option<super::FocusHandle>,
+}
+
+/// Writes where a node that takes text input draws its caret, four `f32` in dp. A node
+/// that was given none writes nothing.
+fn text_input_caret_attr(caret: Option<[f32; 4]>, attrs: &mut Attrs) {
+    if let Some(caret) = caret {
+        let mut bytes = Vec::with_capacity(16);
+        for value in caret {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        attrs.push(("text_input_caret", OwnedAttr::Bytes(bytes)));
+    }
+}
+
+/// Writes a text input handler as the listener the wire needs. A node that was given none
+/// has no `OnTextInput` at all, and the Renderer opens no input session for it.
+fn text_input(
+    handler: Option<Box<dyn FnMut(TextInput)>>,
+    listeners: &mut Vec<(&'static str, EventCallback)>,
+) {
+    if let Some(handler) = handler {
+        listeners.push((
+            "ontextinput",
+            EventCallback::TextInput(Rc::new(RefCell::new(handler))),
+        ));
+    }
 }
 
 /// Writes a back handler as the listener the wire needs. A node that was given none has no
@@ -303,6 +358,7 @@ fn focus_and_key_input(
     }
     motion_input(handlers.on_motion_finished.take(), listeners);
     back_input(handlers.on_back_requested.take(), listeners);
+    text_input(handlers.on_text_input.take(), listeners);
 }
 
 macro_rules! focus_and_key_handlers {
@@ -517,6 +573,7 @@ macro_rules! linear {
                 let mut subscription = Attrs::new();
                 pointer_input(pointer, &mut subscription, &mut listeners);
                 click_input(self.on_click.take(), &mut listeners);
+                text_input_caret_attr(self.focus_and_keys.text_input_caret.take(), &mut subscription);
                 focus_and_key_input(std::mem::take(&mut self.focus_and_keys), &mut listeners);
                 tear_off_input(tear_off, &mut subscription, &mut listeners);
                 emit(
@@ -685,6 +742,10 @@ impl ComposeBox {
         let mut subscription = Attrs::new();
         pointer_input(pointer, &mut subscription, &mut listeners);
         click_input(self.on_click.take(), &mut listeners);
+        text_input_caret_attr(
+            self.focus_and_keys.text_input_caret.take(),
+            &mut subscription,
+        );
         focus_and_key_input(std::mem::take(&mut self.focus_and_keys), &mut listeners);
         tear_off_input(tear_off, &mut subscription, &mut listeners);
         emit(
@@ -1226,6 +1287,7 @@ impl TextScope {
                 // Left out entirely when there are none, as the rsx widget leaves it out.
                 let span_fonts = spans.font_table().to_vec();
                 let span_features = spans.shared_feature_table();
+                let span_metrics = spans.shared_metrics_table();
                 attrs.push((
                     "spans",
                     if spans.is_empty() {
@@ -1248,6 +1310,11 @@ impl TextScope {
                 // cleared because it left the list.
                 if let Some(table) = span_features {
                     attrs.push(("span_font_features", OwnedAttr::Shared(table)));
+                }
+                // The sizes and letter spacing styled runs set travel beside the runs, left
+                // out where no run sets any, for the same reason as the features above.
+                if let Some(table) = span_metrics {
+                    attrs.push(("span_metrics", OwnedAttr::Shared(table)));
                 }
                 // The font list, the break rules and the features are each left out when
                 // unset, for the same reason: their tags are outside the range the writer
@@ -1333,6 +1400,8 @@ pub(crate) struct TextFieldScope {
     text_handle: Option<super::TextFieldHandle>,
     bare: bool,
     read_only: bool,
+    obscured: bool,
+    input_kind: crate::schema::TextInputKind,
     rich: bool,
     rich_state: Option<super::rich::RichTextState>,
     on_text_format: Option<Box<dyn FnMut(crate::rich_text::TextFormat)>>,
@@ -1374,6 +1443,8 @@ pub(crate) fn TextField() -> TextFieldScope {
         text_handle: None,
         bare: false,
         read_only: false,
+        obscured: false,
+        input_kind: crate::schema::TextInputKind::Text,
         rich: false,
         rich_state: None,
         on_text_format: None,
@@ -1566,6 +1637,21 @@ impl TextFieldScope {
         self
     }
 
+    /// Draws the text as mask characters, refuses copy and cut, announces a password field
+    /// and opens the platform keyboard in its password mode. The value still reaches
+    /// `on_value_change` as typed.
+    pub(crate) fn obscured(mut self, obscured: bool) -> Self {
+        self.obscured = obscured;
+        self
+    }
+
+    /// Which soft keyboard the field asks for. `Number` and `Decimal` also keep out what
+    /// is not a number.
+    pub(crate) fn input_kind(mut self, kind: crate::schema::TextInputKind) -> Self {
+        self.input_kind = kind;
+        self
+    }
+
     /// Turns on rich text for the field and binds `state` to it. The Renderer then keeps
     /// character and paragraph formatting for the text, `state.format(..)` formats the
     /// selection, and the state reads back the formatting at the selection and the
@@ -1602,6 +1688,7 @@ impl TextFieldScope {
         let placeholder = std::mem::take(&mut self.placeholder);
         let (enabled, multiline, type_role) = (self.enabled, self.multiline, self.type_role);
         let (bare, read_only, rich) = (self.bare, self.read_only, self.rich);
+        let (obscured, input_kind) = (self.obscured, self.input_kind);
         let (font_size, font_weight, line_height) =
             (self.font_size, self.font_weight, self.line_height);
         let (letter_spacing, color) = (self.letter_spacing, self.color);
@@ -1662,6 +1749,18 @@ impl TextFieldScope {
                 attrs.push(("multiline", OwnedAttr::Bool(multiline)));
                 if read_only {
                     attrs.push(("read_only", OwnedAttr::Bool(true)));
+                }
+                // Each written only when it differs from the default, so a plain field sends
+                // what it always did. Turning one back off drops it, which the Renderer
+                // reads as the default on the same node.
+                if obscured {
+                    attrs.push(("text_field_obscured", OwnedAttr::Bool(true)));
+                }
+                if input_kind != crate::schema::TextInputKind::Text {
+                    attrs.push((
+                        "text_field_input_kind",
+                        OwnedAttr::Int(i64::from(input_kind.wire())),
+                    ));
                 }
                 // Written only for a rich field, so a plain one sends what it always did.
                 if rich {
@@ -4138,6 +4237,7 @@ pub(crate) struct FileDropTargetScope {
     modifier: Modifier,
     alignment: Option<Alignment>,
     on_files_entered: Option<Box<dyn FnMut()>>,
+    on_files_left: Option<Box<dyn FnMut()>>,
     on_files_dropped: Option<Box<dyn FnMut(FileDrop)>>,
     on_motion_finished: Option<Box<dyn FnMut(MotionFinished)>>,
     done: bool,
@@ -4149,6 +4249,7 @@ pub(crate) fn FileDropTarget() -> FileDropTargetScope {
         modifier: Modifier::new(),
         alignment: None,
         on_files_entered: None,
+        on_files_left: None,
         on_files_dropped: None,
         on_motion_finished: None,
         done: false,
@@ -4163,6 +4264,13 @@ impl FileDropTargetScope {
 
     pub(crate) fn on_files_entered(mut self, handler: impl FnMut() + 'static) -> Self {
         self.on_files_entered = Some(std::boxed::Box::new(handler));
+        self
+    }
+
+    /// Runs once when files that entered this target leave it without being dropped: onto
+    /// another node or empty space, out of the window, or a cancelled drag.
+    pub(crate) fn on_files_left(mut self, handler: impl FnMut() + 'static) -> Self {
+        self.on_files_left = Some(std::boxed::Box::new(handler));
         self
     }
 
@@ -4189,6 +4297,7 @@ impl FileDropTargetScope {
             with_motion(
                 vec![
                     ("onfilesentered", unit(self.on_files_entered.take())),
+                    ("onfilesleft", unit(self.on_files_left.take())),
                     ("onfilesdropped", dropped),
                 ],
                 motion,

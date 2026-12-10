@@ -191,6 +191,8 @@ pub(crate) enum EventCallback {
     RichText(Rc<RefCell<dyn FnMut(crate::rich_text::RichDocument)>>),
     /// A request to go back, which the handler consumes or leaves.
     Back(Rc<RefCell<dyn FnMut(crate::BackRequested)>>),
+    /// What an input method gave a focused node that is not a text field.
+    TextInput(Rc<RefCell<dyn FnMut(crate::TextInput)>>),
     /// A window's report, or a dragged window passing over a node.
     Window(Rc<RefCell<dyn FnMut(crate::windows::WindowEvent)>>),
     /// Where a scroll container is, for the `ScrollState` bound to it.
