@@ -89,6 +89,26 @@ impl Recomposer {
             .size_token(node_id)
     }
 
+    /// Every node the composition asked to have measured, with the application's name
+    /// for it, as `(node_id, token)` in `node_id` order: the other direction of
+    /// [`Recomposer::size_token`]. A node that left the tree is not listed after the
+    /// frame that removed it.
+    ///
+    /// A runtime that wraps this one and writes a tree of its own under a composable's
+    /// node finds that node here, by the token the composable gave
+    /// `Modifier.observe_size`. That works under three conditions:
+    ///
+    /// - the composable emits no children under that node in any recomposition, because
+    ///   the composition counts only its own children when it places an `Insert` or a
+    ///   `Move`, and children of another writer there would shift its indices;
+    /// - the other writer uses node ids the composition never allocates;
+    /// - when the composition removes the node, the Renderer drops the other writer's
+    ///   subtree with it and nobody tells that writer, which notices by the node going
+    ///   missing from this list.
+    pub fn observed_nodes(&self) -> Vec<(u32, u32)> {
+        self.composition.composer.borrow().writer.observed_nodes()
+    }
+
     /// Composes the whole tree. Called once, on a fresh runtime.
     pub fn rebuild(&mut self) {
         let _composition = self.composition.enter();
@@ -189,9 +209,14 @@ impl Recomposer {
         effects::apply_effects();
         drain_graveyard();
         effects::poll_woken();
-        // Focus asked for by the handlers, the composition or its effects goes out last,
-        // once every node it may name has been placed.
+        // A text given to a field and focus asked for by the handlers, the composition or
+        // its effects go out last, once every node they may name has been placed.
+        with_composer(Composer::flush_text_requests);
         with_composer(Composer::flush_focus_requests);
+        // Formatting asked of rich text fields goes out with it, for the same reason.
+        with_composer(Composer::flush_rich_requests);
+        // So do requests to scroll a lazy list, which may name a list composed this round.
+        with_composer(Composer::flush_scroll_requests);
         // Whatever was written during this round, by the composition, an effect or a
         // future, is the next frame's.
         let pending = with_composer(|composer| {
@@ -440,9 +465,27 @@ fn deliver(callback: &EventCallback, payload: &EventPayload<'_>) -> Result<i64, 
             width_dp: *width_dp,
             height_dp: *height_dp,
         }),
+        (EventCallback::TextFormat(handler), EventPayload::TextFormatAtSelection(format)) => {
+            (*handler.borrow_mut())(*format)
+        }
+        (
+            EventCallback::RichText(handler),
+            EventPayload::RichTextChanged {
+                text,
+                characters,
+                paragraphs,
+            },
+        ) => {
+            let document = crate::rich_text::RichDocument::from_wire(text, characters, paragraphs)
+                .map_err(ProtocolError::InvalidRichText)?;
+            (*handler.borrow_mut())(document)
+        }
         (
             EventCallback::Scroll(handler),
             EventPayload::ScrollChanged {
+                item,
+                can_scroll_backward,
+                can_scroll_forward,
                 x_px,
                 y_px,
                 max_x_px,
@@ -452,6 +495,9 @@ fn deliver(callback: &EventCallback, payload: &EventPayload<'_>) -> Result<i64, 
                 ..
             },
         ) => (*handler.borrow_mut())(super::composer::ScrollReport {
+            item: *item,
+            can_scroll_backward: *can_scroll_backward,
+            can_scroll_forward: *can_scroll_forward,
             x_px: *x_px,
             y_px: *y_px,
             max_x_px: *max_x_px,
@@ -459,6 +505,11 @@ fn deliver(callback: &EventCallback, payload: &EventPayload<'_>) -> Result<i64, 
             viewport_width_px: *viewport_width_px,
             viewport_height_px: *viewport_height_px,
         }),
+        (EventCallback::Back(handler), EventPayload::BackRequested { source }) => {
+            let event = crate::BackRequested::new(*source);
+            (*handler.borrow_mut())(event.clone());
+            return Ok(i64::from(event.consumed()));
+        }
         (EventCallback::Window(handler), payload) => {
             let Some(event) = crate::windows::WindowEvent::from_payload(payload) else {
                 return Err(ProtocolError::InvalidValueKind(0));

@@ -185,6 +185,12 @@ pub(crate) enum EventCallback {
     Pointer(Rc<RefCell<dyn FnMut(crate::PointerEvent)>>),
     /// The size a node's size motion settled at.
     Motion(Rc<RefCell<dyn FnMut(crate::MotionFinished)>>),
+    /// The formatting at a rich text field's selection.
+    TextFormat(Rc<RefCell<dyn FnMut(crate::rich_text::TextFormat)>>),
+    /// A rich text field's document.
+    RichText(Rc<RefCell<dyn FnMut(crate::rich_text::RichDocument)>>),
+    /// A request to go back, which the handler consumes or leaves.
+    Back(Rc<RefCell<dyn FnMut(crate::BackRequested)>>),
     /// A window's report, or a dragged window passing over a node.
     Window(Rc<RefCell<dyn FnMut(crate::windows::WindowEvent)>>),
     /// Where a scroll container is, for the `ScrollState` bound to it.
@@ -194,6 +200,13 @@ pub(crate) enum EventCallback {
 /// Where a scroll container is, as the Renderer reports it: physical pixels on both axes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ScrollReport {
+    /// In a lazy list, the first item in view, which the main axis offset is measured
+    /// into. 0 everywhere else.
+    pub(crate) item: u32,
+    /// The container can still scroll towards the start of its main axis.
+    pub(crate) can_scroll_backward: bool,
+    /// The container can still scroll towards the end of its main axis.
+    pub(crate) can_scroll_forward: bool,
     pub(crate) x_px: f64,
     pub(crate) y_px: f64,
     pub(crate) max_x_px: f64,
@@ -285,6 +298,20 @@ pub(crate) struct Composer {
     focus_binding: Option<Rc<crate::ui::focus::FocusTarget>>,
     /// The focus handles asked for since the last batch, each once.
     focus_requests: Vec<Rc<crate::ui::focus::FocusTarget>>,
+    /// The rich text state the widget being composed asked to be bound to its node.
+    rich_binding: Option<Rc<crate::ui::rich::RichTarget>>,
+    /// The rich text states with commands waiting, each once. A state whose field is not on
+    /// screen stays here until it is.
+    rich_requests: Vec<Rc<crate::ui::rich::RichTarget>>,
+    /// The text field handle the field being composed asked to be bound to its node.
+    text_binding: Option<Rc<crate::ui::text_handle::TextFieldTarget>>,
+    /// The text field handles given a text since the last batch, each once.
+    text_requests: Vec<Rc<crate::ui::text_handle::TextFieldTarget>>,
+    /// The lazy list state the list being composed asked to be bound to its node.
+    scroll_binding: Option<Rc<crate::ui::lazy_state::LazyListTarget>>,
+    /// The lazy list states with a request waiting, each once. A state whose list is not
+    /// on screen stays here until it is.
+    scroll_requests: Vec<Rc<crate::ui::lazy_state::LazyListTarget>>,
 }
 
 impl Composer {
@@ -325,6 +352,12 @@ impl Composer {
             dirty_scratch: Vec::new(),
             focus_binding: None,
             focus_requests: Vec::new(),
+            rich_binding: None,
+            rich_requests: Vec::new(),
+            text_binding: None,
+            text_requests: Vec::new(),
+            scroll_binding: None,
+            scroll_requests: Vec::new(),
         }
     }
 
@@ -1182,7 +1215,73 @@ impl Composer {
         if let Some(target) = self.focus_binding.take() {
             target.node.set(node);
         }
+        if let Some(target) = self.rich_binding.take() {
+            target.node.set(node);
+            // Commands made before the field was composed go out with this batch.
+            if target.has_pending() {
+                self.request_rich(target);
+            }
+        }
+        if let Some(target) = self.text_binding.take() {
+            target.node.set(node);
+        }
+        if let Some(target) = self.scroll_binding.take() {
+            target.node.set(node);
+            target.window.set(self.enclosing_window());
+            // A request made before the list was composed goes out with this batch.
+            if target.has_pending() {
+                self.request_scroll(target);
+            }
+        }
         node
+    }
+
+    /// Binds a rich text state to the node the next `update_node` creates or updates, which
+    /// is the node of the widget that asked.
+    pub(crate) fn bind_rich_to_next_node(&mut self, target: Rc<crate::ui::rich::RichTarget>) {
+        if self.composing() {
+            self.rich_binding = Some(target);
+        }
+    }
+
+    /// Records that a rich text state has commands waiting, to be written with the next
+    /// batch once its field is on screen. A state is listed once however many it has.
+    pub(crate) fn request_rich(&mut self, target: Rc<crate::ui::rich::RichTarget>) {
+        if !target.queued.replace(true) {
+            self.rich_requests.push(target);
+        }
+    }
+
+    /// Writes the commands waiting for rich text fields that are on screen, in the order
+    /// they were made. A state whose field is not there yet keeps its commands, and a state
+    /// nobody holds any more drops them.
+    pub(crate) fn flush_rich_requests(&mut self) {
+        if self.rich_requests.is_empty() {
+            return;
+        }
+        let mut waiting = Vec::new();
+        for target in std::mem::take(&mut self.rich_requests) {
+            let node = target.node.get();
+            if Rc::strong_count(&target) == 1 {
+                drop(target.take());
+                target.queued.set(false);
+            } else if node != 0 && self.writer.is_placed(node) {
+                target.queued.set(false);
+                for request in target.take() {
+                    match request {
+                        crate::ui::rich::RichRequest::Format(format) => {
+                            self.writer.batch_mut().format_text(node, format);
+                        }
+                        crate::ui::rich::RichRequest::Load(document) => {
+                            self.writer.batch_mut().set_rich_text(node, &document, None);
+                        }
+                    }
+                }
+            } else {
+                waiting.push(target);
+            }
+        }
+        self.rich_requests = waiting;
     }
 
     /// Binds a focus handle to the node the next `update_node` creates or updates, which
@@ -1204,6 +1303,62 @@ impl Composer {
         self.focus_requests.push(target);
     }
 
+    /// Binds a text field handle to the node the next `update_node` creates or updates,
+    /// which is the node of the field that asked.
+    pub(crate) fn bind_text_to_next_node(
+        &mut self,
+        target: Rc<crate::ui::text_handle::TextFieldTarget>,
+    ) {
+        if self.composing() {
+            self.text_binding = Some(target);
+        }
+    }
+
+    /// Keeps `text` for the handle's field, to be written once with the next batch. A later
+    /// call before then replaces it. A handle whose field is not on screen asks for nothing.
+    pub(crate) fn request_set_text(
+        &mut self,
+        target: Rc<crate::ui::text_handle::TextFieldTarget>,
+        text: &str,
+        selection: Option<crate::schema::Selection>,
+    ) {
+        let node = target.node.get();
+        if node == 0 || !self.writer.is_placed(node) {
+            return;
+        }
+        {
+            let mut kept = target.text.borrow_mut();
+            kept.clear();
+            kept.push_str(text);
+        }
+        target.selection.set(selection);
+        if !target.queued.replace(true) {
+            self.text_requests.push(target);
+        }
+    }
+
+    /// Writes the texts given since the last batch, one `SetText` per field, for the
+    /// fields that are still on screen.
+    pub(crate) fn flush_text_requests(&mut self) {
+        if self.text_requests.is_empty() {
+            return;
+        }
+        let mut requests = std::mem::take(&mut self.text_requests);
+        for target in requests.drain(..) {
+            target.queued.set(false);
+            let node = target.node.get();
+            if node != 0 && self.writer.is_placed(node) {
+                let text = target.text.borrow();
+                self.writer
+                    .batch_mut()
+                    .set_text_node(node, &text, target.selection.get());
+            }
+        }
+        if self.text_requests.is_empty() {
+            self.text_requests = requests;
+        }
+    }
+
     /// Writes the focus requests made since the last batch, each once, for the nodes
     /// that are still on screen.
     pub(crate) fn flush_focus_requests(&mut self) {
@@ -1222,6 +1377,70 @@ impl Composer {
         if self.focus_requests.is_empty() {
             self.focus_requests = requests;
         }
+    }
+
+    /// Binds a lazy list state to the node the next `update_node` creates or updates, which
+    /// is the node of the list that asked.
+    pub(crate) fn bind_scroll_to_next_node(
+        &mut self,
+        target: Rc<crate::ui::lazy_state::LazyListTarget>,
+    ) {
+        if self.composing() {
+            self.scroll_binding = Some(target);
+        }
+    }
+
+    /// Records that a lazy list state has a request waiting, to be written with the next
+    /// batch once its list is on screen. A state is listed once however often it asks.
+    pub(crate) fn request_scroll(&mut self, target: Rc<crate::ui::lazy_state::LazyListTarget>) {
+        if !target.queued.replace(true) {
+            self.scroll_requests.push(target);
+        }
+    }
+
+    /// Writes one `ScrollTo` for each lazy list on screen that has a request waiting, on
+    /// the list's main axis and in the pixels of the window it is in. A state whose list is
+    /// not there yet keeps its request, and a state nobody holds any more drops it.
+    pub(crate) fn flush_scroll_requests(&mut self) {
+        if self.scroll_requests.is_empty() {
+            return;
+        }
+        let mut requests = std::mem::take(&mut self.scroll_requests);
+        let mut index = 0;
+        while index < requests.len() {
+            let target = &requests[index];
+            let node = target.node.get();
+            if Rc::strong_count(target) == 1 {
+                target.take();
+                target.queued.set(false);
+                requests.swap_remove(index);
+            } else if node != 0 && self.writer.is_placed(node) {
+                target.queued.set(false);
+                if let Some(request) = target.take() {
+                    let offset_px = f64::from(request.offset_dp)
+                        * crate::ui::widgets::layout_px_per_dp_in(target.window.get());
+                    let (x_px, y_px) = if target.vertical.get() {
+                        (None, Some(offset_px))
+                    } else {
+                        (Some(offset_px), None)
+                    };
+                    self.writer.batch_mut().scroll_to(
+                        node,
+                        crate::schema::ScrollTo {
+                            x_px,
+                            y_px,
+                            item: request.item,
+                            animate: request.animate,
+                        },
+                    );
+                }
+                requests.swap_remove(index);
+            } else {
+                index += 1;
+            }
+        }
+        // What is left waits for its list. The buffer is kept for its capacity.
+        self.scroll_requests = requests;
     }
 
     /// Opens the node context a widget's children are placed in.

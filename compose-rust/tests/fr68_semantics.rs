@@ -417,8 +417,16 @@ fn label_frame_allocations(with_labels: bool) -> usize {
 
 #[test]
 fn fr68_repeated_labels_do_not_allocate_in_steady_state() {
-    let without_labels = label_frame_allocations(false);
-    let with_labels = label_frame_allocations(true);
+    // The allocator under test also sees the test harness and the runtime, which now and
+    // then allocate once on their own during a measured stretch. Interleaving the two
+    // trees and keeping the fewest of several passes for each leaves only what the
+    // frames themselves allocate.
+    let mut without_labels = usize::MAX;
+    let mut with_labels = usize::MAX;
+    for _ in 0..5 {
+        without_labels = without_labels.min(label_frame_allocations(false));
+        with_labels = with_labels.min(label_frame_allocations(true));
+    }
     assert_eq!(
         with_labels, without_labels,
         "repeated labels allocated {with_labels} where without took {without_labels}"
@@ -547,5 +555,124 @@ fn fr68_semantics_state_is_non_exhaustive() {
     assert!(
         marked,
         "`pub struct SemanticsState` has no `#[non_exhaustive]` among the attributes above it"
+    );
+}
+
+#[Composable]
+fn Modal() {
+    Column!({
+        Button!("Behind", || {});
+        Column!(modifier = Modifier.role(Role::Group).modal(true), {
+            Text!("Inside");
+        });
+        Box!(
+            modifier = Modifier.semantics(Role::None, "", SemanticsState::modal(true)),
+            {}
+        );
+    });
+}
+
+/// The modal bit is bit 14 of the state word, from the builder and from the state alike, and
+/// `with_modal` sets it the way the constructor does.
+#[test]
+fn fr71_modal_modifier_sends_bit_14() {
+    let dump = start(Modal).dump();
+    assert!(
+        dump.contains("Semantics { role: Group, state: 16384 }"),
+        "{dump}"
+    );
+    assert!(
+        dump.contains("Semantics { role: None, state: 16384 }"),
+        "{dump}"
+    );
+    let unset = SemanticsState::default();
+    assert!(unset.with_modal(true).modal);
+    assert_eq!(unset.with_modal(true), SemanticsState::modal(true));
+    assert_eq!(unset.with_modal(true).with_modal(false), unset);
+}
+
+#[Composable]
+fn Picker() {
+    // Starts pointing at the first option, before any option has a node.
+    let active = remember(|| mutable_state_of(1_u32));
+    let first = use_focus_handle();
+    let second = use_focus_handle();
+    let combobox = Modifier.role(Role::ComboBox).label("Model");
+    let combobox = match active.get() {
+        1 => combobox.active_descendant(&first),
+        2 => combobox.active_descendant(&second),
+        _ => combobox,
+    };
+    Column!({
+        Box!(modifier = combobox.clone(), {});
+        Column!(modifier = Modifier.role(Role::ListBox), {
+            Button!(
+                "First",
+                || {},
+                modifier = Modifier.role(Role::Option),
+                focus_handle = &first
+            );
+            Button!(
+                "Second",
+                || {},
+                modifier = Modifier.role(Role::Option),
+                focus_handle = &second
+            );
+        });
+        Button!("Down", move || active.set(active.get() % 2 + 1));
+    });
+}
+
+/// The line of the dump for the combobox, the one node that declared the role.
+fn combobox_line(tree: &Tree) -> String {
+    let dump = tree.dump();
+    dump.lines()
+        .find(|line| line.contains("role: ComboBox"))
+        .unwrap_or_else(|| panic!("no combobox in\n{dump}"))
+        .to_owned()
+}
+
+#[test]
+fn fr71_active_descendant_sends_the_option_node_id() {
+    use compose_rust::protocol::HostEvent;
+    use compose_rust::schema::{EventPayload, PropertyKind};
+
+    let mut host = ComposeHost::with_content(Picker);
+    let mut tree = Tree::default();
+    tree.apply(host.rebuild().expect("the first batch encodes"));
+    let dump = tree.dump();
+    assert!(dump.contains("role: ListBox"), "{dump}");
+    assert_eq!(dump.matches("role: Option").count(), 2, "{dump}");
+    // The combobox is built before its options exist, so the handle is bound to nothing yet
+    // and nothing is sent.
+    assert!(
+        !combobox_line(&tree).contains("ActiveDescendant"),
+        "{}",
+        combobox_line(&tree)
+    );
+
+    let (first, _) = tree.find("Button", Some("First"), 0, PropertyKind::OnClick);
+    let (second, _) = tree.find("Button", Some("Second"), 0, PropertyKind::OnClick);
+    let mut press_down = |tree: &mut Tree| {
+        let (down, handler) = tree.find("Button", Some("Down"), 0, PropertyKind::OnClick);
+        let (batch, _) = host
+            .dispatch(HostEvent::new(down, handler, EventPayload::Clicked))
+            .expect("the click is accepted");
+        let batch = batch.to_vec();
+        tree.apply(&batch);
+    };
+
+    press_down(&mut tree);
+    let line = combobox_line(&tree);
+    assert!(
+        line.contains(&format!("ActiveDescendant=Integer({second})")),
+        "{line}"
+    );
+
+    press_down(&mut tree);
+    let line = combobox_line(&tree);
+    assert!(
+        line.contains(&format!("ActiveDescendant=Integer({first})")),
+        "{line}"
     );
 }
