@@ -26,7 +26,7 @@ private const val HANDLER = 51L
  * Android's input connection for a box that takes text input, driven the way a keyboard
  * drives it, against a fake Host that records what it is sent.
  */
-// SDK 34 runs on Java 17; Robolectric 4.14.1 needs Java 21 for SDK 35.
+// SDK 34 runs on Java 17 and later; SDK 35 and 36 need Java 21.
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class AndroidBoxTextInputTest {
