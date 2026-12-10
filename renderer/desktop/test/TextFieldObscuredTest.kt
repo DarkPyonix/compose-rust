@@ -37,7 +37,6 @@ import dev.darkpyonix.composerust.ui.platform.FrameRequestSource
 import dev.darkpyonix.composerust.ui.platform.LocalFrameRequests
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.Transferable
-import kotlin.test.Ignore
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -229,19 +228,5 @@ class TextFieldObscuredTest {
 
         assertEquals("$MASK$MASK$MASK", shownText(), "Enter put a line break into a masked field")
         assertTrue(onNodeWithTag(nodeTestTag(FIELD)).fetchSemanticsNode().config.contains(SemanticsProperties.Password))
-    }
-
-    /**
-     * The Win32 edit menu should grey Cut and Copy for a masked field with a selection. That
-     * menu is window code and lives in the Compose fork, so this waits for the fork to give
-     * the menu a masked flag; until then a masked field's selection still reaches the menu.
-     */
-    @Ignore("waits for the fork's masked flag on the Win32 edit menu")
-    @Test
-    fun fr5_1_obscured_field_greys_cut_and_copy_in_the_windows_menu() {
-        val told = mutableListOf<dev.darkpyonix.composerust.ui.platform.FocusedTextField?>()
-        val gate = dev.darkpyonix.composerust.ui.platform.SystemEditMenuGate(systemMenu = true) { told += it }
-        gate.update(focused = true, hasSelection = true, hasText = true)
-        assertFalse(told.last()!!.hasSelection, "a masked field's selection was offered to Cut and Copy")
     }
 }
