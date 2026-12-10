@@ -59,20 +59,11 @@ class SystemEditMenuGate(
     /**
      * What has focus now: [focused] false for no text field, which turns the menu off. Called
      * every turn of the window; it costs a comparison when nothing changed.
-     *
-     * [masked] is a field that hides what it holds: its selection is never offered to Cut
-     * or Copy, so the window greys them as it does with nothing selected.
      */
-    fun update(
-        focused: Boolean,
-        hasSelection: Boolean = false,
-        editable: Boolean = true,
-        hasText: Boolean = false,
-        masked: Boolean = false,
-    ) {
+    fun update(focused: Boolean, hasSelection: Boolean = false, editable: Boolean = true, hasText: Boolean = false) {
         wanted = if (!focused) 0 else {
             FIELD or
-                (if (hasSelection && !masked) SELECTION else 0) or
+                (if (hasSelection) SELECTION else 0) or
                 (if (editable) EDITABLE else 0) or
                 (if (hasText) TEXT else 0)
         }
