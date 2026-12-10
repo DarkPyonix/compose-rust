@@ -60,7 +60,7 @@ case "$(uname -s)" in
             # native/macos names ../../apple-webview for its tests, and the project model
             # cannot be read without every module a listed one names.
             modules+=(native/macos)
-            if [[ -f "$window/apple-webview/module.yaml" ]]; then modules+=(apple-webview); fi
+            add_webview_module apple-webview
         fi ;;
     # The Windows window's Kotlin/Native layer, for mingwX64. Its C is compiled by MSVC from
     # the same fetched checkout (windows-shared/c) by the build that links it.
