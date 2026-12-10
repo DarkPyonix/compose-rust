@@ -158,7 +158,7 @@ internal fun ComposeScene.receive(event: WindowEvent): Boolean {
                 else -> PointerEventType.PanEnd
             },
             position = lastPointerPositions[this] ?: Offset.Zero,
-            keyboardModifiers = keyboardModifiersOf(event.modifiers, win32),
+            keyboardModifiers = keyboardModifiersOf(event.modifiers),
             panGestureOffset = if (event.kind == WindowEvent.PAN_MOVE) Offset(event.x, event.y) else Offset.Zero,
         )
     }
