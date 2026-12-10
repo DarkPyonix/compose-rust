@@ -16,6 +16,11 @@ require_fork_artifacts
 fork_window="$("$PROJECT_DIR/../scripts/fetch-fork-window.sh")/extended/window"
 x11_source="$fork_window/graalvm/graalvm-linux/c/x11_window.c"
 [[ -f "$x11_source" ]] || die "missing $x11_source"
+# The native view calls the window's Kotlin binds (attach, place, focus, the X error trap) are
+# defined in the fork's linux-shared C, which the Kotlin/Native window compiles too, not in
+# x11_window.c. Without this object the image links and dies at the first native view.
+x11_views_source="$fork_window/linux-shared/c/x11_native_views.c"
+[[ -f "$x11_views_source" ]] || die "missing $x11_views_source"
 
 # The window is the X11 one this renderer makes itself, so the image carries no Java toolkit:
 # no libawt, libawt_xawt or libawt_headless beside it, no input method or accessibility
@@ -64,6 +69,7 @@ mkdir -p "$obj" "$lib"
 
 cc -c -O2 -fPIC -o "$obj/renderer_entry.o" "$NATIVE_DIR/c/renderer_entry.c"
 cc -c -O2 -fPIC -o "$obj/x11_window.o" "$x11_source"
+cc -c -O2 -fPIC -o "$obj/x11_native_views.o" "$x11_views_source"
 cc -c -O2 -fPIC -o "$obj/linux_host_references.o" "$NATIVE_DIR/c/linux_host_references.c"
 
 # Why the C shim is not handed to native-image here, the way build-native.sh does on macOS.
@@ -120,6 +126,7 @@ image_name="${LIBRARY_NAME}_image"
     -H:+PrintAnalysisCallTree \
     -H:PrintAnalysisCallTreeType=TXT \
     "-H:NativeLinkerOption=$obj/x11_window.o" \
+    "-H:NativeLinkerOption=$obj/x11_native_views.o" \
     '-H:NativeLinkerOption=-lX11' \
     '-H:NativeLinkerOption=-lGL' \
     '-H:NativeLinkerOption=-lXext' \
