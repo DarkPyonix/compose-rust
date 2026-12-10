@@ -4783,6 +4783,47 @@ pub fn generate_mutation_vector() -> Result<Vec<u8>, ProtocolError> {
             property: PropertyKind::SpanMetrics,
             value: PropertyValue::Bytes(&span_metrics),
         },
+        // A masked text field, and every soft keyboard kind in turn on it, so each tag
+        // from 0 to 5 is pinned. After every older record, so none of them moves.
+        Mutation::Create {
+            node_id: 28,
+            widget: WidgetKind::TextField,
+        },
+        Mutation::SetProp {
+            node_id: 28,
+            property: PropertyKind::TextFieldObscured,
+            value: PropertyValue::Bool(true),
+        },
+        Mutation::SetProp {
+            node_id: 28,
+            property: PropertyKind::TextFieldInputKind,
+            value: PropertyValue::Integer(0),
+        },
+        Mutation::SetProp {
+            node_id: 28,
+            property: PropertyKind::TextFieldInputKind,
+            value: PropertyValue::Integer(1),
+        },
+        Mutation::SetProp {
+            node_id: 28,
+            property: PropertyKind::TextFieldInputKind,
+            value: PropertyValue::Integer(2),
+        },
+        Mutation::SetProp {
+            node_id: 28,
+            property: PropertyKind::TextFieldInputKind,
+            value: PropertyValue::Integer(3),
+        },
+        Mutation::SetProp {
+            node_id: 28,
+            property: PropertyKind::TextFieldInputKind,
+            value: PropertyValue::Integer(4),
+        },
+        Mutation::SetProp {
+            node_id: 28,
+            property: PropertyKind::TextFieldInputKind,
+            value: PropertyValue::Integer(5),
+        },
     ];
     let mut encoder = BatchEncoder::default();
     for mutation in &mutations {
@@ -5360,7 +5401,7 @@ pub fn generate_vector_description() -> String {
   "mutations": {{
     "file": "mutations.bin",
     "description": "One batch covering every record, property value, modifier layout, drawing command, asset, message, notification command, palette entry, text run, split pane property, the HTML and CSS drawing elements, the animations the Renderer plays and code editor record",
-    "recordCount": 167,
+    "recordCount": 175,
     "palette": [
       {{ "role": "Primary", "scheme": "Light", "argb": "ffe8590c" }},
       {{ "role": "Primary", "scheme": "Dark", "argb": "ffff8a4c" }},
