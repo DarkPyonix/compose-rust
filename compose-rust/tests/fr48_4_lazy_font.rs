@@ -325,8 +325,12 @@ fn fr10_lazy_asset_font_ref_round_trips() {
 
     let events = include_bytes!("vectors/events.bin");
     // After the two rich text events, and before the back request's 20 bytes, the
-    // files-left event's 16, the web view's 568 and the power mode's 20.
-    assert_eq!(events.len(), 2058 + 20 + 20 + 16 + 568 + 20);
+    // files-left event's 16, the nested scroll's 44, the three media events' 40 each, the
+    // web view's 568 and the power mode's 20.
+    assert_eq!(
+        events.len(),
+        2058 + 20 + 20 + 16 + 44 + 40 + 40 + 40 + 568 + 20
+    );
     assert_eq!(decode_event(&events[2058..2078]), Ok(asset_wanted(42)));
 
     let mut long = Vec::new();

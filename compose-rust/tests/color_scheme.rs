@@ -53,7 +53,7 @@ fn fr44_color_scheme_event_round_trips() {
     let events = include_bytes!("vectors/events.bin");
     assert_eq!(
         events.len(),
-        1775 + 20 + 32 + 24 + 36 + 171 + 20 + 20 + 16 + 568 + 20
+        1775 + 20 + 32 + 24 + 36 + 171 + 20 + 20 + 16 + 44 + 40 + 40 + 40 + 568 + 20
     );
     assert_eq!(
         decode_event(&events[1679..1699]),

@@ -1,6 +1,9 @@
 package dev.darkpyonix.composerust.ui.platform
 
 import dev.darkpyonix.composerust.protocol.HostEvent
+import dev.darkpyonix.composerust.protocol.NestedScrollPhase
+import dev.darkpyonix.composerust.protocol.NestedScrollPointer
+import dev.darkpyonix.composerust.protocol.NestedScrollSource
 import dev.darkpyonix.composerust.protocol.Protocol
 import dev.darkpyonix.composerust.protocol.ProtocolException
 import java.nio.ByteBuffer
@@ -62,6 +65,39 @@ class GrowingEventBuffer<T : Any>(
             } catch (tooSmall: ProtocolException) {
                 // The encoder checks the whole length before it writes a byte, so a refusal
                 // leaves nothing half written, and trying again in a larger buffer is safe.
+                if (capacity >= maxBytes) throw tooSmall
+                val grown = if (capacity > maxBytes / 2) maxBytes else capacity * 2
+                backing = allocate(grown)
+                buffer = view(backing)
+                capacity = grown
+            }
+        }
+    }
+
+    /**
+     * Encodes a `NestedScroll` event from its fields, from the start of the buffer. The same
+     * record [encode] writes for one, for a step sent several times a frame: no event object
+     * is built for it. The record is small, so it only grows a buffer made smaller than it.
+     */
+    fun encodeNestedScroll(
+        nodeId: Int,
+        handlerId: Long,
+        phase: NestedScrollPhase,
+        source: NestedScrollSource,
+        pointerType: NestedScrollPointer,
+        availableX: Float,
+        availableY: Float,
+        consumedX: Float,
+        consumedY: Float,
+    ): Int {
+        while (true) {
+            buffer.clear()
+            try {
+                return Protocol.encodeNestedScroll(
+                    nodeId, handlerId, phase, source, pointerType,
+                    availableX, availableY, consumedX, consumedY, buffer,
+                )
+            } catch (tooSmall: ProtocolException) {
                 if (capacity >= maxBytes) throw tooSmall
                 val grown = if (capacity > maxBytes / 2) maxBytes else capacity * 2
                 backing = allocate(grown)

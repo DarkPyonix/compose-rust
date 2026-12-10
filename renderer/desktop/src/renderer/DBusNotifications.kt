@@ -375,6 +375,10 @@ class DBusMessage private constructor(
     val interfaceName: String?,
     val member: String?,
     private val bodyStart: Int,
+    /** The object a call is made on, which a service answering calls reads. */
+    val path: String? = null,
+    /** The unique name of whoever sent it, which a reply is addressed to. */
+    val sender: String? = null,
 ) {
     /** A reader at the start of the body. */
     fun body(): DBusReader = DBusReader(bytes, bodyStart)
@@ -430,6 +434,8 @@ class DBusMessage private constructor(
             var replySerial: Long? = null
             var interfaceName: String? = null
             var member: String? = null
+            var path: String? = null
+            var sender: String? = null
             reader.position = 16
             try {
                 while (reader.position < fieldsEnd) {
@@ -448,6 +454,8 @@ class DBusMessage private constructor(
                         2 -> interfaceName = value as? String
                         3 -> member = value as? String
                         5 -> replySerial = value as? Long
+                        1 -> path = value as? String
+                        7 -> sender = value as? String
                     }
                 }
             } catch (_: IndexOutOfBoundsException) {
@@ -462,6 +470,8 @@ class DBusMessage private constructor(
                 interfaceName,
                 member,
                 bodyStart,
+                path,
+                sender,
             )
         }
     }

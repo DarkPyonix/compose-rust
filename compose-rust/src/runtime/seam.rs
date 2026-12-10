@@ -316,6 +316,19 @@ impl Batch {
         self.write(Mutation::FocusNativeView { node_id, focus });
     }
 
+    /// Writes one command to the media player of the `VideoPlayer` or `AudioPlayer` node
+    /// `node_id`: play, pause, go to `position_ms` from the start (`Seek`), or move by
+    /// `position_ms` from where it is (`SeekBy`, negative going back). `position_ms` is not
+    /// written for `Play` and `Pause`. What the player did is reported to the node's state
+    /// handler.
+    pub fn media_action(&mut self, node_id: u32, op: crate::schema::MediaOp, position_ms: i64) {
+        self.write(Mutation::MediaAction {
+            node_id,
+            op,
+            position_ms,
+        });
+    }
+
     /// Writes one request to the page of the `WebView` node `node_id`: reload, stop, go
     /// back or forward, or zoom to `value` (read only by `WebViewOp::SetZoom`).
     #[cfg(feature = "webview")]

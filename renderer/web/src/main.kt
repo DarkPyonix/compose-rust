@@ -52,6 +52,8 @@ import kotlinx.coroutines.launch
 fun main() {
     // Before the Host: its first batch may already post a notification.
     dev.darkpyonix.composerust.ui.platform.Notifications.platform = dev.darkpyonix.composerust.ui.platform.WebNotifications()
+    // The media players: the browser's own <video> and <audio>, and navigator.mediaSession.
+    dev.darkpyonix.composerust.ui.platform.installWebMedia()
     // The browser reads its clipboard only asynchronously, after asking the user.
     dev.darkpyonix.composerust.ui.platform.ClipboardReads.platform = { clipboard ->
         dev.darkpyonix.composerust.ui.platform.readWebClipboardText(clipboard)
@@ -93,6 +95,8 @@ fun main() {
     dev.darkpyonix.composerust.runtime.platformZoomLevelStore = {
         LocalStorageZoomLevel { webZoomStorageKey(appIdentifier, currentPathname()) }
     }
+    // AVIF through the browser's own decoder.
+    dev.darkpyonix.composerust.ui.platform.installWebAvif()
     NativeViewPlatform.available = true
     val nativeViews = dev.darkpyonix.composerust.ui.platform.WebNativeViewWindow()
     MainScope().launch {

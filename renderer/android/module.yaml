@@ -26,6 +26,9 @@ dependencies:
   - $compose.material3
   - $compose.ui
   - $libs.androidx.activity.compose
+  # AVIF on an Android before 12, which has no decoder for it: libavif with dav1d, from the
+  # libavif project's own Android library.
+  - $libs.avif.android
   - $compose.preview
   - $compose.uiTooling
   # The webview host for `WebView` nodes, which only an application with the Cargo feature
@@ -33,6 +36,11 @@ dependencies:
   # files of webview/ into the sources (scripts/webview-variant.sh does the same here).
   #webview: - org.thisisthepy.compose.window:android-webview:1.13.0-rc01-ext.2
 
+test-dependencies:
+  - $kotlin.test
+
+# Plain JVM unit tests: the playback state machine names nothing of Android, so it is
+# tested with a stand-in player and no device.
 test-dependencies:
   - $kotlin.test
 

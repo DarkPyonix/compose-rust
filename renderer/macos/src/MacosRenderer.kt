@@ -105,10 +105,17 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     declareWindowBackdrop()
     installMacosDeclaredElementRoles()
     installMacosReducedMotion()
+    // AVIF through ImageIO, and through the decoder the renderer carries where this macOS is
+    // older than ImageIO's AVIF support.
+    dev.darkpyonix.composerust.ui.node.installAppleAvif()
+    dev.darkpyonix.composerust.ui.node.installNativeAvif()
     installMacosZoomLevelStore()
     // The notification centre, before the Host exists: the Host's first batch may already
     // post one. A press on the body brings this application to the front and its window
     // back from the Dock, which is what the platform does for an application it launches.
+    // The media players: AVPlayer, the menu bar's Now Playing and the media keys.
+    // Nothing pauses them when the application is hidden: a desktop player goes on playing.
+    dev.darkpyonix.composerust.ui.platform.installAppleMedia(ios = false)
     Notifications.platform = AppleNotifications(
         withdrawAtExit = true,
         bringToFront = {

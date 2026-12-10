@@ -6,7 +6,10 @@ use crate::schema::{
 };
 use crate::ui::{FocusHandle, Modifier, ScrollState};
 use crate::windows::WindowDragOver;
-use crate::{BackRequested, KeyEvent, MotionFinished, PointerEvent, PointerKinds};
+use crate::{
+    BackRequested, KeyEvent, MotionFinished, NestedScroll, NestedScrollKinds, PointerEvent,
+    PointerKinds,
+};
 use compose_rust_macros::Composable;
 
 /// A container that can be a control: the parameters every one of them takes after its
@@ -48,6 +51,8 @@ macro_rules! container {
             #[default(None::<fn()>)] on_click: Option<impl FnMut() + 'static>,
             #[default(None::<(::compose_rust::PointerKinds, fn(::compose_rust::PointerEvent))>)]
             on_pointer: Option<(PointerKinds, impl FnMut(PointerEvent) + 'static)>,
+            #[default(None::<(::compose_rust::NestedScrollKinds, fn(::compose_rust::NestedScroll))>)]
+            on_nested_scroll: Option<(NestedScrollKinds, impl FnMut(NestedScroll) + 'static)>,
             #[default(None::<fn()>)] on_focus_gained: Option<impl FnMut() + 'static>,
             #[default(None::<fn()>)] on_focus_lost: Option<impl FnMut() + 'static>,
             #[default(None::<fn(::compose_rust::KeyEvent)>)]
@@ -69,6 +74,9 @@ macro_rules! container {
             $apply;
             if let Some((kinds, handler)) = on_pointer {
                 $scope = $scope.on_pointer(kinds, handler);
+            }
+            if let Some((kinds, handler)) = on_nested_scroll {
+                $scope = $scope.on_nested_scroll(kinds, handler);
             }
             set!($scope; focus_handle, tear_off_key);
             set_some!(
@@ -100,6 +108,8 @@ macro_rules! container {
             #[default(None::<fn()>)] on_click: Option<impl FnMut() + 'static>,
             #[default(None::<(::compose_rust::PointerKinds, fn(::compose_rust::PointerEvent))>)]
             on_pointer: Option<(PointerKinds, impl FnMut(PointerEvent) + 'static)>,
+            #[default(None::<(::compose_rust::NestedScrollKinds, fn(::compose_rust::NestedScroll))>)]
+            on_nested_scroll: Option<(NestedScrollKinds, impl FnMut(NestedScroll) + 'static)>,
             #[default(None::<fn()>)] on_focus_gained: Option<impl FnMut() + 'static>,
             #[default(None::<fn()>)] on_focus_lost: Option<impl FnMut() + 'static>,
             #[default(None::<fn(::compose_rust::KeyEvent)>)]
@@ -118,6 +128,9 @@ macro_rules! container {
             $apply;
             if let Some((kinds, handler)) = on_pointer {
                 $scope = $scope.on_pointer(kinds, handler);
+            }
+            if let Some((kinds, handler)) = on_nested_scroll {
+                $scope = $scope.on_nested_scroll(kinds, handler);
             }
             set!($scope; focus_handle);
             set_some!(

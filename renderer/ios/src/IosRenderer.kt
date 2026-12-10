@@ -139,6 +139,9 @@ private object IosRendererSession {
         // application was not running is delivered as soon as launching finishes, and the
         // delegate that hears it has to be in place by then.
         Notifications.platform = AppleNotifications(withdrawAtExit = false, bringToFront = {})
+        // The media players: AVPlayer, the now playing display and the lock screen's keys.
+        dev.darkpyonix.composerust.ui.platform.installAppleMedia(ios = true)
+        dev.darkpyonix.composerust.ui.platform.observeAppleMediaLifecycle()
         // The accessibility setting a page's `prefers-reduced-motion` answers to, asked at
         // start and whenever the application comes back into use.
         dev.darkpyonix.composerust.ui.node.platformReducedMotionSetting = {
@@ -148,6 +151,10 @@ private object IosRendererSession {
                 dev.darkpyonix.composerust.protocol.ReducedMotion.Off
             }
         }
+        // AVIF through ImageIO from iOS 16, and through the decoder the renderer carries
+        // before it.
+        dev.darkpyonix.composerust.ui.node.installAppleAvif()
+        dev.darkpyonix.composerust.ui.node.installNativeAvif()
         // Respect OS "Reduce Transparency" at startup and whenever the user toggles it live.
         syncReduceTransparency()
         reduceTransparencyObserver = NSNotificationCenter.defaultCenter.addObserverForName(

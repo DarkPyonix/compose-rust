@@ -20,8 +20,13 @@ import java.lang.InterruptedException
  * a document, and a symbol keeps nothing but the meaning it named.
  */
 sealed interface Asset {
-    /** A decoded PNG or JPEG. */
-    class Raster(val bitmap: ImageBitmap) : Asset
+    /**
+     * A decoded PNG, JPEG, WebP, GIF or AVIF.
+     *
+     * [animation] is there for a GIF or a WebP with more than one frame, and [bitmap] is then
+     * its first frame: what anything that only wants a picture draws.
+     */
+    class Raster(val bitmap: ImageBitmap, val animation: AnimatedPicture? = null) : Asset
 
     /** A parsed vector document, drawn at whatever size the modifier chain gives it. */
     class Vector(val document: VectorDocument) : Asset
@@ -180,12 +185,31 @@ class AssetCache {
      * without stopping the rest of the batch.
      */
     internal fun register(assetId: Int, kindTag: Int, bytes: ByteArray): TableError? {
-        val kind = AssetKind.entries.getOrNull(kindTag - 1)
+        val kind = assetKindForTag(kindTag)
             ?: return TableError(
                 TableError.UNSUPPORTED_ASSET,
                 "asset $assetId has kind tag $kindTag, which this renderer cannot read",
             )
         decodeWarning = null
+        pending.remove(assetId)
+        headerMismatch(assetId, kind, bytes)?.let { return it }
+        if (kind == AssetKind.Avif) {
+            when (val read = decodeAvif(assetId, bytes)) {
+                AvifRead.Later -> {
+                    // Read by a decoder that answers later, the browser's. The id is held
+                    // so that a picture naming it waits rather than being reported missing.
+                    entries.remove(assetId)
+                    pending += assetId
+                    return null
+                }
+                is AvifRead.Now -> if (read.bitmap == null) {
+                    return TableError(
+                        TableError.UNREADABLE_ASSET,
+                        "asset $assetId could not be read as Avif: ${read.reason}",
+                    )
+                }
+            }
+        }
         val asset = try {
             decode(kind, bytes)
         } catch (error: Throwable) {
@@ -238,9 +262,11 @@ class AssetCache {
         lazyStacks.clear()
         holding.clear()
         heldOnce.clear()
+        pending.clear()
     }
 
     internal fun release(assetId: Int): TableError? {
+        if (pending.remove(assetId)) return null
         if (entries.remove(assetId) == null) {
             return TableError(
                 TableError.UNKNOWN_ASSET,
@@ -274,7 +300,21 @@ class AssetCache {
     }
 
     private fun decode(kind: AssetKind, bytes: ByteArray): Asset? = when (kind) {
-        AssetKind.Png, AssetKind.Jpeg -> decodeRasterAsset(bytes)?.let(Asset::Raster)
+        AssetKind.Png, AssetKind.Jpeg -> decodeRasterAsset(bytes)?.let { Asset.Raster(it) }
+
+        // A GIF or a WebP with more than one frame is kept with its frames, to be played
+        // where it is drawn as an image. One with a single frame is a still like a PNG.
+        AssetKind.Webp, AssetKind.Gif -> {
+            val animation = decodeAnimatedAsset(bytes) { why -> decodeWarning = why }
+            if (animation != null) {
+                Asset.Raster(animation.first, animation)
+            } else {
+                decodeRasterAsset(bytes)?.let { Asset.Raster(it) }
+            }
+        }
+
+        // Read before this by [decodeAvif], which is where the decoder is chosen.
+        AssetKind.Avif -> lastAvif?.let { Asset.Raster(it) }.also { lastAvif = null }
 
         AssetKind.Svg -> decodeVectorAsset(bytes)?.let(Asset::Vector)
 
@@ -298,6 +338,112 @@ class AssetCache {
 
         // Nothing to read: the record that names it takes the bytes as they are.
         AssetKind.Bytes -> Asset.Bytes(bytes)
+    }
+
+    /**
+     * The refusal for bytes whose header names another format than the kind they were
+     * registered as, or null where they agree.
+     *
+     * A WebP, a GIF and an AVIF are refused outright, so that no registration draws only
+     * because a decoder recognised the bytes on its own. A PNG or a JPEG that disagrees is
+     * still drawn, as it always was, and the Host is warned: applications exist that send a
+     * JPEG under the PNG kind, and refusing them now would break them.
+     */
+    private fun headerMismatch(assetId: Int, kind: AssetKind, bytes: ByteArray): TableError? {
+        val strict = kind == AssetKind.Webp || kind == AssetKind.Gif || kind == AssetKind.Avif
+        if (!strict && kind != AssetKind.Png && kind != AssetKind.Jpeg) return null
+        val named = rasterHeaderKind(bytes)
+        if (named == kind) return null
+        val what = named?.let { "that of a $it" } ?: "none this renderer knows"
+        if (strict) {
+            return TableError(
+                TableError.UNREADABLE_ASSET,
+                "asset $assetId was registered as $kind but its header is $what, so it is " +
+                    "not registered; register it under the kind its bytes are",
+            )
+        }
+        decodeWarning = "registered as $kind but its header is $what; it is drawn anyway, " +
+            "and a later version may refuse a kind that disagrees with the bytes"
+        return null
+    }
+
+    /** What reading an AVIF came to. */
+    private sealed interface AvifRead {
+        /** Read in the call, or not readable, with the reason. */
+        class Now(val bitmap: ImageBitmap?, val reason: String) : AvifRead
+
+        /** Handed to a decoder that answers later. */
+        data object Later : AvifRead
+    }
+
+    // The picture [decodeAvif] read for the registration under way, for [decode] to keep.
+    private var lastAvif: ImageBitmap? = null
+
+    /**
+     * Reads an AVIF with the system's decoder where there is one, and with the decoder the
+     * renderer carries where there is not, so that the picture draws on every platform.
+     */
+    private fun decodeAvif(assetId: Int, bytes: ByteArray): AvifRead {
+        val tried = mutableListOf<String>()
+        platformAvifDecoder?.let { system ->
+            val bitmap = try {
+                system(bytes)
+            } catch (error: Throwable) {
+                if (error is InterruptedException) throw error
+                null
+            }
+            if (bitmap != null) {
+                lastAvif = bitmap
+                return AvifRead.Now(bitmap, "")
+            }
+            tried += "the system's decoder could not read it"
+        }
+        bundledAvifDecoder?.let { bundled ->
+            val bitmap = try {
+                bundled(bytes)
+            } catch (error: Throwable) {
+                if (error is InterruptedException) throw error
+                null
+            }
+            if (bitmap != null) {
+                lastAvif = bitmap
+                return AvifRead.Now(bitmap, "")
+            }
+            tried += "the bundled decoder could not read it"
+        }
+        laterAvifDecoder?.let { later ->
+            later(bytes) { bitmap -> arrived(assetId, bitmap) }
+            return AvifRead.Later
+        }
+        if (tried.isEmpty()) tried += NO_AVIF_DECODER
+        return AvifRead.Now(null, tried.joinToString("; "))
+    }
+
+    /** Ids whose picture a decoder that answers later is still reading. */
+    private val pending = HashSet<Int>()
+
+    /** Whether the picture under [assetId] is still being read, so drawing it waits rather than reports it missing. */
+    internal fun isPending(assetId: Int): Boolean = assetId in pending
+
+    /**
+     * Where a picture that turns out unreadable after its registration was accepted is
+     * reported. The composition installs the Host's error report here.
+     */
+    var lateError: (TableError) -> Unit = {}
+
+    private fun arrived(assetId: Int, bitmap: ImageBitmap?) {
+        // Released, or registered again, while it was being read: the answer is for nobody.
+        if (!pending.remove(assetId)) return
+        if (bitmap != null) {
+            entries[assetId] = Asset.Raster(bitmap)
+        } else {
+            lateError(
+                TableError(
+                    TableError.UNREADABLE_ASSET,
+                    "asset $assetId could not be read as Avif by the browser",
+                ),
+            )
+        }
     }
 
     private fun iconRole(bytes: ByteArray): IconRole? {

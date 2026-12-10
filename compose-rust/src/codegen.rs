@@ -802,6 +802,12 @@ sealed interface Mutation {
     data class FocusNativeView(val nodeId: Int, val focus: Boolean) : Mutation
 
     /**
+     * Asks the media player of [nodeId] to play, pause, go to [positionMs] from the start
+     * (`Seek`) or move by [positionMs] from where it is (`SeekBy`, negative going back).
+     */
+    data class MediaAction(val nodeId: Int, val op: MediaOp, val positionMs: Long) : Mutation
+
+    /**
      * Asks the page of the `WebView` [nodeId] to reload, stop, go back or forward, or zoom to
      * [value]. [op] is a `WebViewWire.OP_*` word as it came: one this side has no name for
      * is the table's to report, not the decoder's.
@@ -1030,6 +1036,17 @@ object ScrollWire {
             EventPayloadType::Density => output.push_str(", val scale: kotlin.Float"),
             EventPayloadType::AssetWanted => output.push_str(", val assetId: Int"),
             EventPayloadType::Back => output.push_str(", val source: BackSource"),
+            // Physical pixels, pixels a second in the fling phases, with Compose's sign.
+            EventPayloadType::NestedScroll => output.push_str(
+                ", val phase: NestedScrollPhase, val source: NestedScrollSource, val pointerType: NestedScrollPointer, val availableX: kotlin.Float, val availableY: kotlin.Float, val consumedX: kotlin.Float, val consumedY: kotlin.Float",
+            ),
+            // The length is -1, all bits set, while the player does not know it.
+            EventPayloadType::MediaState => output.push_str(
+                ", val state: MediaState, val durationMs: Long, val positionMs: Long",
+            ),
+            EventPayloadType::MediaError => {
+                output.push_str(", val code: MediaErrorCode, val message: String");
+            }
             // `flags` holds the bits the event defines (`WebViewWire.FLAG_*`, or a
             // `WebViewWire.FOCUS_*` word for `WebFocusLeaving`).
             EventPayloadType::WebText => {
@@ -1250,6 +1267,7 @@ object Protocol {
     private const val TAG_WEB_EVALUATE_JAVASCRIPT = 46
     private const val TAG_WEB_ANSWER_RESOURCE = 47
     private const val TAG_WEB_FAIL_RESOURCE = 48
+    private const val TAG_MEDIA_ACTION = 49
     private const val ENVELOPE_LENGTH = 12
     private const val ANIMATION_HEADER_LENGTH = 52
     private const val KEYFRAME_HEAD_LENGTH = 24
@@ -1535,6 +1553,27 @@ object Protocol {
                         Mutation.FocusNativeView(
                             nodeId = readU32(batch, base, available, offset + 4).toInt(),
                             focus = focus == 1L,
+                        )
+                    }
+                    TAG_MEDIA_ACTION -> {
+                        requireRecordLength(length, 24, offset)
+                        val op = mediaOp(readU16(batch, base, available, offset + 8), offset + 8)
+                        if (readU16(batch, base, available, offset + 10) != 0) {
+                            throw ProtocolException("reserved half word is not zero", offset + 10)
+                        }
+                        if (readU32(batch, base, available, offset + 12) != 0L) {
+                            throw ProtocolException("reserved word is not zero", offset + 12)
+                        }
+                        val positionMs = readU64(batch, base, available, offset + 16)
+                        // A play or a pause carrying a position would have it dropped
+                        // without a word, so the record is one the sides disagree on.
+                        if ((op == MediaOp.Play || op == MediaOp.Pause) && positionMs != 0L) {
+                            throw ProtocolException("a $op carries the position $positionMs", offset + 16)
+                        }
+                        Mutation.MediaAction(
+                            nodeId = readU32(batch, base, available, offset + 4).toInt(),
+                            op = op,
+                            positionMs = positionMs,
                         )
                     }
                     TAG_WEB_VIEW_ACTION -> {
@@ -2025,7 +2064,7 @@ object Protocol {
                 )
                 .unwrap();
             }
-            EventPayloadType::ProtocolError => {
+            EventPayloadType::ProtocolError | EventPayloadType::MediaError => {
                 writeln!(
                     output,
                     "                is HostEvent.{} -> event.message.toByteArray(StandardCharsets.UTF_8)",
@@ -2152,6 +2191,8 @@ object Protocol {
             | EventPayloadType::Density
             | EventPayloadType::AssetWanted
             | EventPayloadType::Back
+            | EventPayloadType::NestedScroll
+            | EventPayloadType::MediaState
             | EventPayloadType::PowerMode
             | EventPayloadType::Pointer
             | EventPayloadType::CodeSelection
@@ -2233,6 +2274,12 @@ object Protocol {
             EventPayloadType::AssetWanted => 20,
             // The source word.
             EventPayloadType::Back => 20,
+            // Three words and four floats.
+            EventPayloadType::NestedScroll => 44,
+            // The state, a reserved word, then the length and the position.
+            EventPayloadType::MediaState => 40,
+            // A word and a string reference, the protocol error's shape.
+            EventPayloadType::MediaError => 28,
             EventPayloadType::PowerMode => 20,
             EventPayloadType::Pointer => 72,
             EventPayloadType::CodeSelection => 36,
@@ -2496,6 +2543,38 @@ object Protocol {
                     event.name
                 )
                 .unwrap();
+            }
+            EventPayloadType::NestedScroll => {
+                writeln!(output, "                is HostEvent.{} -> {{", event.name).unwrap();
+                output.push_str(
+                    "                    out.putInt(nestedScrollPhaseTag(event.phase))\n",
+                );
+                output.push_str(
+                    "                    out.putInt(nestedScrollSourceTag(event.source))\n",
+                );
+                output.push_str(
+                    "                    out.putInt(nestedScrollPointerTag(event.pointerType))\n",
+                );
+                for field in ["availableX", "availableY", "consumedX", "consumedY"] {
+                    writeln!(output, "                    out.putFloat(event.{field})").unwrap();
+                }
+                output.push_str("                }\n");
+            }
+            EventPayloadType::MediaState => {
+                writeln!(output, "                is HostEvent.{} -> {{", event.name).unwrap();
+                output.push_str("                    out.putInt(mediaStateTag(event.state))\n");
+                output.push_str("                    out.putInt(0)\n");
+                output.push_str("                    out.putLong(event.durationMs)\n");
+                output.push_str("                    out.putLong(event.positionMs)\n");
+                output.push_str("                }\n");
+            }
+            EventPayloadType::MediaError => {
+                writeln!(output, "                is HostEvent.{} -> {{", event.name).unwrap();
+                output.push_str("                    out.putInt(mediaErrorCodeTag(event.code))\n");
+                output.push_str(
+                    "                    writeStringReference(out, recordLength, text!!)\n",
+                );
+                output.push_str("                }\n");
             }
             EventPayloadType::WebText => {
                 writeln!(output, "                is HostEvent.{} -> {{", event.name).unwrap();
@@ -2832,7 +2911,11 @@ object Protocol {
         }
     }
 
-    /**
+"#,
+    );
+    write_nested_scroll_encoder(&mut output);
+    output.push_str(
+        r#"    /**
      * Handshake payload the Renderer sends to compose_rust_host_init.
      *
      * `loopMode` says who owns the frame loop: the Renderer on desktop, the platform on
@@ -3072,6 +3155,31 @@ object Protocol {
             "wheelDeltaModeTag",
             "WheelDeltaMode",
             crate::schema::WHEEL_DELTA_MODE_SCHEMA,
+        ),
+        (
+            "nestedScrollPhaseTag",
+            "NestedScrollPhase",
+            crate::schema::NESTED_SCROLL_PHASE_SCHEMA,
+        ),
+        (
+            "nestedScrollSourceTag",
+            "NestedScrollSource",
+            crate::schema::NESTED_SCROLL_SOURCE_SCHEMA,
+        ),
+        (
+            "nestedScrollPointerTag",
+            "NestedScrollPointer",
+            crate::schema::NESTED_SCROLL_POINTER_SCHEMA,
+        ),
+        (
+            "mediaStateTag",
+            "MediaState",
+            crate::schema::MEDIA_STATE_SCHEMA,
+        ),
+        (
+            "mediaErrorCodeTag",
+            "MediaErrorCode",
+            crate::schema::MEDIA_ERROR_CODE_SCHEMA,
         ),
     ] {
         writeln!(
@@ -3616,6 +3724,63 @@ object Protocol {
 
 /// The token tables are authored in Rust and executed in the Renderer, so they are
 /// generated into the Renderer binary at build time instead of crossing the boundary.
+/// `Protocol.encodeNestedScroll`: the record `encodeEvent` writes for a `NestedScroll`, from
+/// its fields. A nested scroll step is sent several times on every frame of a scroll, so the
+/// Renderer sends it without building an event object for each one.
+fn write_nested_scroll_encoder(output: &mut String) {
+    let event = EVENT_SCHEMA
+        .iter()
+        .find(|event| event.payload == EventPayloadType::NestedScroll)
+        .expect("the event schema has a NestedScroll event");
+    writeln!(
+        output,
+        r#"    /**
+     * Encodes one `{name}` event from its fields into `out` (little-endian), returns bytes
+     * written: the record [encodeEvent] writes for it, with no event object built first.
+     */
+    fun encodeNestedScroll(
+        nodeId: Int,
+        handlerId: Long,
+        phase: NestedScrollPhase,
+        source: NestedScrollSource,
+        pointerType: NestedScrollPointer,
+        availableX: kotlin.Float,
+        availableY: kotlin.Float,
+        consumedX: kotlin.Float,
+        consumedY: kotlin.Float,
+        out: ByteBuffer,
+    ): Int {{
+        if (out.remaining() < {length}) {{
+            throw ProtocolException("event output buffer is too small", 0)
+        }}
+        val start = out.position()
+        val previousOrder = out.order()
+        out.order(ByteOrder.LITTLE_ENDIAN)
+        try {{
+            out.putShort({tag}.toShort())
+            out.putShort({length}.toShort())
+            out.putInt(nodeId)
+            out.putLong(handlerId)
+            out.putInt(nestedScrollPhaseTag(phase))
+            out.putInt(nestedScrollSourceTag(source))
+            out.putInt(nestedScrollPointerTag(pointerType))
+            out.putFloat(availableX)
+            out.putFloat(availableY)
+            out.putFloat(consumedX)
+            out.putFloat(consumedY)
+            return out.position() - start
+        }} finally {{
+            out.order(previousOrder)
+        }}
+    }}
+"#,
+        name = event.name,
+        tag = event.tag,
+        length = 44,
+    )
+    .unwrap();
+}
+
 fn write_design_tokens(output: &mut String) {
     output.push_str(
         r#"
@@ -5263,6 +5428,130 @@ pub fn generate_mutation_vector() -> Result<Vec<u8>, ProtocolError> {
             property: PropertyKind::SpanMetrics,
             value: PropertyValue::Bytes(&span_metrics),
         },
+        // An animated GIF, played once and held on its last frame.
+        Mutation::RegisterAsset {
+            asset_id: 6,
+            kind: crate::schema::AssetKind::Gif,
+            bytes: b"GIF89a",
+        },
+        Mutation::Create {
+            node_id: 28,
+            widget: WidgetKind::Image,
+        },
+        Mutation::SetProp {
+            node_id: 28,
+            property: PropertyKind::ImagePlayback,
+            value: PropertyValue::Integer(2),
+        },
+        // The root box hears the nested scrolls inside it: before and after the child
+        // scrolls, and when the gesture settles (1 | 2 | 16).
+        Mutation::SetProp {
+            node_id: 1,
+            property: PropertyKind::OnNestedScroll,
+            value: PropertyValue::Integer(116),
+        },
+        Mutation::SetProp {
+            node_id: 1,
+            property: PropertyKind::NestedScrollKinds,
+            value: PropertyValue::Integer(19),
+        },
+        // A video player with every property it takes and both listeners, an audio player
+        // playing an asset, and three commands. After every older record, so none of them
+        // moves. The relative move is negative, so a reader that takes the position as
+        // unsigned cannot pass.
+        Mutation::Create {
+            node_id: 29,
+            widget: WidgetKind::VideoPlayer,
+        },
+        Mutation::SetProp {
+            node_id: 29,
+            property: PropertyKind::MediaUrl,
+            value: PropertyValue::String("file:///clips/한글.mp4"),
+        },
+        Mutation::SetProp {
+            node_id: 29,
+            property: PropertyKind::MediaPlaying,
+            value: PropertyValue::Bool(true),
+        },
+        Mutation::SetProp {
+            node_id: 29,
+            property: PropertyKind::MediaVolume,
+            value: PropertyValue::Float(0.5),
+        },
+        Mutation::SetProp {
+            node_id: 29,
+            property: PropertyKind::MediaRate,
+            value: PropertyValue::Float(1.5),
+        },
+        Mutation::SetProp {
+            node_id: 29,
+            property: PropertyKind::MediaPositionIntervalMs,
+            value: PropertyValue::Integer(250),
+        },
+        Mutation::SetProp {
+            node_id: 29,
+            property: PropertyKind::VideoPoster,
+            value: PropertyValue::Integer(5),
+        },
+        Mutation::SetProp {
+            node_id: 29,
+            property: PropertyKind::MediaBackground,
+            value: PropertyValue::Bool(true),
+        },
+        Mutation::SetProp {
+            node_id: 29,
+            property: PropertyKind::OnMediaStateChanged,
+            value: PropertyValue::Integer(401),
+        },
+        Mutation::SetProp {
+            node_id: 29,
+            property: PropertyKind::OnMediaError,
+            value: PropertyValue::Integer(402),
+        },
+        Mutation::Create {
+            node_id: 30,
+            widget: WidgetKind::AudioPlayer,
+        },
+        Mutation::SetProp {
+            node_id: 30,
+            property: PropertyKind::MediaAsset,
+            value: PropertyValue::Integer(7),
+        },
+        Mutation::SetProp {
+            node_id: 30,
+            property: PropertyKind::MediaDescription,
+            value: PropertyValue::String("에피소드 12"),
+        },
+        Mutation::SetProp {
+            node_id: 30,
+            property: PropertyKind::MediaMuted,
+            value: PropertyValue::Bool(true),
+        },
+        Mutation::SetProp {
+            node_id: 30,
+            property: PropertyKind::MediaLooping,
+            value: PropertyValue::Bool(true),
+        },
+        Mutation::SetProp {
+            node_id: 30,
+            property: PropertyKind::MediaControls,
+            value: PropertyValue::Bool(false),
+        },
+        Mutation::MediaAction {
+            node_id: 29,
+            op: crate::schema::MediaOp::Seek,
+            position_ms: 1500,
+        },
+        Mutation::MediaAction {
+            node_id: 29,
+            op: crate::schema::MediaOp::SeekBy,
+            position_ms: -2500,
+        },
+        Mutation::MediaAction {
+            node_id: 30,
+            op: crate::schema::MediaOp::Play,
+            position_ms: 0,
+        },
     ];
     let mut encoder = BatchEncoder::default();
     for mutation in &mutations {
@@ -5277,11 +5566,15 @@ pub fn generate_mutation_vector() -> Result<Vec<u8>, ProtocolError> {
     Ok(encoder.finish()?.to_vec())
 }
 
+/// The length the event vector's video player reports, with bits in both halves of its
+/// `u64`.
+pub const MEDIA_VECTOR_DURATION_MS: u64 = 0x0000_0001_0000_07d0;
+
 /// The node the web view records of the protocol vectors name.
-pub const WEB_VIEW_VECTOR_NODE: u32 = 28;
+pub const WEB_VIEW_VECTOR_NODE: u32 = 31;
 /// The handler id of the first of the web view's eleven handlers in the vectors, in
 /// property tag order (`OnWebNavigationStarting` first); each next one is one more.
-pub const WEB_VIEW_VECTOR_FIRST_HANDLER: i64 = 401;
+pub const WEB_VIEW_VECTOR_FIRST_HANDLER: i64 = 403;
 pub const WEB_VIEW_VECTOR_URL: &str = "https://example.com/한글";
 pub const WEB_VIEW_VECTOR_HTML: &str = "<p>안녕</p>";
 pub const WEB_VIEW_VECTOR_BASE_URL: &str = "app://local/";
@@ -5404,12 +5697,12 @@ pub fn web_view_vector_mutations(lists: &WebViewVectorLists) -> Vec<Mutation<'_>
         },
         Mutation::WebPostMessage {
             node_id,
-            json: WebTextBody::Asset(6),
+            json: WebTextBody::Asset(8),
         },
         Mutation::WebEvaluateJavascript {
             node_id,
             request_id: 8,
-            script: WebTextBody::Asset(7),
+            script: WebTextBody::Asset(9),
         },
         Mutation::WebAnswerResource {
             node_id,
@@ -6081,11 +6374,56 @@ pub fn generate_event_vector() -> Result<Vec<u8>, ProtocolError> {
             },
         },
         // Files that entered the drop target leaving it without a drop, to its leave
-        // handler. Last, so no older record moves.
+        // handler.
         HostEvent {
             node_id: 19,
             handler_id: 303,
             payload: EventPayload::FilesLeft,
+        },
+        // A pull past the top of a scroll column: what is left after the column took 12.5
+        // pixels of a finger's drag, to the root box's nested scroll handler. Every field
+        // is a different value, so a field read from the wrong word cannot pass.
+        HostEvent {
+            node_id: 1,
+            handler_id: 116,
+            payload: EventPayload::NestedScroll {
+                phase: crate::schema::NestedScrollPhase::PostScroll,
+                source: crate::schema::NestedScrollSource::Drag,
+                pointer_type: crate::schema::NestedScrollPointer::Touch,
+                available_x: -1.25,
+                available_y: 37.5,
+                consumed_x: 0.5,
+                consumed_y: 12.5,
+            },
+        },
+        // The video player of the mutation vector became ready, with its length, then
+        // reported its position while playing, and the audio player failed. The length
+        // fills both halves of its `u64`.
+        HostEvent {
+            node_id: 29,
+            handler_id: 401,
+            payload: EventPayload::MediaStateChanged {
+                state: crate::schema::MediaState::Ready,
+                duration_ms: Some(MEDIA_VECTOR_DURATION_MS),
+                position_ms: 0,
+            },
+        },
+        HostEvent {
+            node_id: 29,
+            handler_id: 401,
+            payload: EventPayload::MediaPosition {
+                state: crate::schema::MediaState::Playing,
+                duration_ms: Some(MEDIA_VECTOR_DURATION_MS),
+                position_ms: 1500,
+            },
+        },
+        HostEvent {
+            node_id: 29,
+            handler_id: 402,
+            payload: EventPayload::MediaError {
+                code: crate::schema::MediaErrorCode::Network,
+                message: "no such file",
+            },
         },
     ];
     // The platform starting to save power, addressed to the Host. It follows the web view
@@ -6117,18 +6455,18 @@ pub fn generate_vector_description() -> String {
   "mutations": {{
     "file": "mutations.bin",
     "description": "One batch covering every record, property value, modifier layout, drawing command, asset, message, notification command, palette entry, text run, split pane property, the HTML and CSS drawing elements, the animations the Renderer plays and code editor record",
-    "recordCount": 198,
+    "recordCount": 203,
     "palette": [
       {{ "role": "Primary", "scheme": "Light", "argb": "ffe8590c" }},
       {{ "role": "Primary", "scheme": "Dark", "argb": "ffff8a4c" }},
       {{ "role": "SyntaxKeyword", "scheme": "Light", "argb": "80112233" }}
     ],
     "spanRecordLength": 36,
-    "strings": ["안녕", "compose", " token", "필터", "New", "삭제했습니다", "Undo", "session/7", "세션이 끝났습니다", "테스트 214개 통과", "세션", "열기", "", "session/7", "fn main() {{\n    let 한 = \"😀\";\n}}\n", "mut ", "문서", "보조 창", "ws/1:2", "tab/3", "파일 고르기", "/home/한글", "보고서.txt", "이미지\u0000png,jpg\u0000문서\u0000pdf,txt", "초대 링크", "dev.darkpyonix.composerust.samples.todo", "tasks.tsv", "", "새 문서.txt", "제목\n굵게 보통\n항목"],
+    "strings": ["안녕", "compose", " token", "필터", "New", "삭제했습니다", "Undo", "session/7", "세션이 끝났습니다", "테스트 214개 통과", "세션", "열기", "", "session/7", "fn main() {{\n    let 한 = \"😀\";\n}}\n", "mut ", "문서", "보조 창", "ws/1:2", "tab/3", "파일 고르기", "/home/한글", "보고서.txt", "이미지\u0000png,jpg\u0000문서\u0000pdf,txt", "초대 링크", "dev.darkpyonix.composerust.samples.todo", "tasks.tsv", "", "새 문서.txt", "제목\n굵게 보통\n항목", "file:///clips/한글.mp4", "에피소드 12"],
     "assets": [{{ "assetId": 5, "kind": "Png", "bytes": "89504e47" }}],
     "webView": {{
-      "description": "The last 31 records: a WebView on node 28 with every property and its eleven handlers (401 to 411 in property tag order), then WebViewAction SetZoom 1.25 and Reload, WebPostMessage, WebEvaluateJavascript, the same two naming assets 6 and 7, a WebAnswerResource with an inline body and one naming asset 5, and WebFailResource",
-      "nodeId": 28,
+      "description": "The last 31 records: a WebView on node 31 with every property and its eleven handlers (403 to 413 in property tag order), then WebViewAction SetZoom 1.25 and Reload, WebPostMessage, WebEvaluateJavascript, the same two naming assets 8 and 9, a WebAnswerResource with an inline body and one naming asset 5, and WebFailResource",
+      "nodeId": 31,
       "url": "https://example.com/한글",
       "html": "<p>안녕</p>",
       "baseUrl": "app://local/",
@@ -6139,7 +6477,7 @@ pub fn generate_vector_description() -> String {
       "schemes": ["app", "ember"],
       "allowedOrigins": ["https://example.com"],
       "fileRoot": "/srv/문서",
-      "firstHandlerId": 401,
+      "firstHandlerId": 403,
       "actions": [{{ "op": 4, "value": 1.25 }}, {{ "op": 0, "value": 0.0 }}],
       "postMessage": "{{\"한\":1}}",
       "evaluateJavascript": {{ "requestId": 7, "script": "document.title = '제목'" }},
@@ -6234,19 +6572,23 @@ pub fn generate_vector_description() -> String {
       {{ "type": "AssetWanted", "offset": 2058, "length": 20, "nodeId": 0, "handlerId": 0, "assetId": 42 }},
       {{ "type": "BackRequested", "offset": 2078, "length": 20, "nodeId": 1, "handlerId": 302, "source": "EdgeSwipe" }},
       {{ "type": "FilesLeft", "offset": 2098, "length": 16, "nodeId": 19, "handlerId": 303 }},
-      {{ "type": "WebViewUnavailable", "offset": 2114, "length": 56, "nodeId": 28, "handlerId": 411, "requestId": 0, "flags": 0, "text": "WebView2 runtime not found" }},
-      {{ "type": "WebNavigationStarting", "offset": 2170, "length": 52, "nodeId": 28, "handlerId": 401, "requestId": 0, "flags": 1, "text": "https://example.com/next" }},
-      {{ "type": "WebNewWindowRequested", "offset": 2222, "length": 48, "nodeId": 28, "handlerId": 402, "requestId": 0, "flags": 0, "text": "https://example.org/" }},
-      {{ "type": "WebLoadFinished", "offset": 2270, "length": 52, "nodeId": 28, "handlerId": 403, "requestId": 0, "flags": 1, "text": "data:text/html,<p>1</p>" }},
-      {{ "type": "WebTitleChanged", "offset": 2322, "length": 36, "nodeId": 28, "handlerId": 404, "requestId": 0, "flags": 0, "text": "제목" }},
-      {{ "type": "WebMessage", "offset": 2358, "length": 40, "nodeId": 28, "handlerId": 405, "requestId": 0, "flags": 0, "text": "{{\"한\":1}}" }},
-      {{ "type": "WebResourceRequested", "offset": 2398, "length": 88, "nodeId": 28, "handlerId": 406, "requestId": 9, "method": "POST", "url": "app://local/index.html", "headers": "accept\u0000text/html\u0000", "body": "00ff7f" }},
-      {{ "type": "WebResourceCancelled", "offset": 2486, "length": 28, "nodeId": 28, "handlerId": 407, "requestId": 10, "flags": 0, "text": "" }},
-      {{ "type": "WebScriptResult", "offset": 2514, "length": 32, "nodeId": 28, "handlerId": 408, "requestId": 7, "flags": 0, "text": "2" }},
-      {{ "type": "WebFocusLeaving", "offset": 2546, "length": 28, "nodeId": 28, "handlerId": 409, "requestId": 0, "flags": 1, "text": "" }},
-      {{ "type": "WebProcessGone", "offset": 2574, "length": 36, "nodeId": 28, "handlerId": 410, "requestId": 0, "flags": 0, "text": "crashed" }},
-      {{ "type": "NativeViewParent", "offset": 2610, "length": 32, "nodeId": 0, "handlerId": 0, "handle": 1, "kind": 6, "scale": 1.5 }},
-      {{ "type": "PowerModeChanged", "offset": 2682, "length": 20, "nodeId": 0, "handlerId": 0, "mode": "Low" }}
+      {{ "type": "NestedScroll", "offset": 2114, "length": 44, "nodeId": 1, "handlerId": 116, "phase": "PostScroll", "source": "Drag", "pointerType": "Touch", "availableX": -1.25, "availableY": 37.5, "consumedX": 0.5, "consumedY": 12.5 }},
+      {{ "type": "MediaStateChanged", "offset": 2158, "length": 40, "nodeId": 29, "handlerId": 401, "state": "Ready", "durationMs": 4294969296, "positionMs": 0 }},
+      {{ "type": "MediaPosition", "offset": 2198, "length": 40, "nodeId": 29, "handlerId": 401, "state": "Playing", "durationMs": 4294969296, "positionMs": 1500 }},
+      {{ "type": "MediaError", "offset": 2238, "length": 40, "nodeId": 29, "handlerId": 402, "code": "Network", "message": "no such file" }},
+      {{ "type": "WebViewUnavailable", "offset": 2278, "length": 56, "nodeId": 31, "handlerId": 413, "requestId": 0, "flags": 0, "text": "WebView2 runtime not found" }},
+      {{ "type": "WebNavigationStarting", "offset": 2334, "length": 52, "nodeId": 31, "handlerId": 403, "requestId": 0, "flags": 1, "text": "https://example.com/next" }},
+      {{ "type": "WebNewWindowRequested", "offset": 2386, "length": 48, "nodeId": 31, "handlerId": 404, "requestId": 0, "flags": 0, "text": "https://example.org/" }},
+      {{ "type": "WebLoadFinished", "offset": 2434, "length": 52, "nodeId": 31, "handlerId": 405, "requestId": 0, "flags": 1, "text": "data:text/html,<p>1</p>" }},
+      {{ "type": "WebTitleChanged", "offset": 2486, "length": 36, "nodeId": 31, "handlerId": 406, "requestId": 0, "flags": 0, "text": "제목" }},
+      {{ "type": "WebMessage", "offset": 2522, "length": 40, "nodeId": 31, "handlerId": 407, "requestId": 0, "flags": 0, "text": "{{\"한\":1}}" }},
+      {{ "type": "WebResourceRequested", "offset": 2562, "length": 88, "nodeId": 31, "handlerId": 408, "requestId": 9, "method": "POST", "url": "app://local/index.html", "headers": "accept\u0000text/html\u0000", "body": "00ff7f" }},
+      {{ "type": "WebResourceCancelled", "offset": 2650, "length": 28, "nodeId": 31, "handlerId": 409, "requestId": 10, "flags": 0, "text": "" }},
+      {{ "type": "WebScriptResult", "offset": 2678, "length": 32, "nodeId": 31, "handlerId": 410, "requestId": 7, "flags": 0, "text": "2" }},
+      {{ "type": "WebFocusLeaving", "offset": 2710, "length": 28, "nodeId": 31, "handlerId": 411, "requestId": 0, "flags": 1, "text": "" }},
+      {{ "type": "WebProcessGone", "offset": 2738, "length": 36, "nodeId": 31, "handlerId": 412, "requestId": 0, "flags": 0, "text": "crashed" }},
+      {{ "type": "NativeViewParent", "offset": 2774, "length": 32, "nodeId": 0, "handlerId": 0, "handle": 1, "kind": 6, "scale": 1.5 }},
+      {{ "type": "PowerModeChanged", "offset": 2846, "length": 20, "nodeId": 0, "handlerId": 0, "mode": "Low" }}
     ]
   }}
 }}

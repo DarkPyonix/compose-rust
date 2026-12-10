@@ -201,6 +201,11 @@ jobs:
           DXC_RETRY_LOG: ${{ runner.temp }}/amper-test-retry.log
         run: ./scripts/retry-resolution.sh ./kotlin test -m macos
 
+      - name: Install what the AVIF decoder is built with
+        if: matrix.module == 'macos'
+        shell: bash
+        run: bash .github/scripts/install-avif-tools.sh
+
       - name: Build the static macOS renderer and an application on it
         if: matrix.module == 'macos'
         run: |
@@ -301,6 +306,11 @@ jobs:
       - name: Install the Rust toolchain for the application
         if: matrix.module == 'linux'
         run: rustup toolchain install stable --profile minimal && rustup default stable
+
+      - name: Install what the AVIF decoder is built with
+        if: matrix.module == 'linux'
+        shell: bash
+        run: bash .github/scripts/install-avif-tools.sh
 
       - name: Build the static Linux renderer and an application on it
         if: matrix.module == 'linux'

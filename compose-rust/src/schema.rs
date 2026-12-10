@@ -255,6 +255,17 @@ pub enum EventPayloadType {
     /// One `u32`: where a request to go back came from, a `BackSource` tag. A fixed
     /// 20-byte record.
     Back,
+    /// One step of a nested scroll: the phase, the source and the input that made it as
+    /// three `u32`, then what is available and what the inner nodes already took as four
+    /// `f32` in physical pixels (pixels a second for a fling). A fixed 44-byte record.
+    NestedScroll,
+    /// Where a media player is: a `MediaState` word, a reserved word, then the length and
+    /// the position in milliseconds as two `u64`, the length `u64::MAX` while it is not
+    /// known. A fixed 40-byte record.
+    MediaState,
+    /// Why a media player failed: a `MediaErrorCode` word and the message as one string
+    /// reference, the protocol error's shape. A fixed 28-byte record and its text.
+    MediaError,
     /// A web view's report that carries one text: the request number, a flags word and the
     /// text's length, then the UTF-8 text inside the record, padded to four bytes. Every
     /// web view event but `WebResourceRequested` has this shape.
@@ -280,14 +291,14 @@ pub struct EventSchema {
 /// Canonical schema text. Variant order is wire-significant and must only be appended to.
 pub const SCHEMA_DESCRIPTOR: &str = concat!(
     "compose-rust/v1;",
-    "widgets=Column,Row,Box,Text,TextField,Button,Spacer,LazyColumn,ScrollColumn,Image,Icon,Checkbox,RadioButton,Switch,Slider,ProgressIndicator,Divider,Card,Surface,Dialog,Menu,Tabs,TopAppBar,LazyRow,Tooltip,Canvas,DatePicker,TimePicker,Dropdown,Navigation,NavigationItem,Sheet,Scaffold,ScaffoldSlot,LazyGrid,FileDropTarget,ScrollRow,Chip,FloatingAction,Badge,SelectionContainer,SplitPane,CodeEditor,AbsoluteBox,Window,FlowRow,Popover,NativeView,WebView;",
-    "properties=text,placeholder,enabled,multiline,on_click,on_value_change,on_submit,on_focus_lost,on_key_down,item_count,item_key,on_range_requested,type_role,font_size,font_weight,line_height,letter_spacing,color,text_align,max_lines,overflow,arrangement,spacing,space_role,alignment,variant,asset,checked,steps,determinate,circular,vertical,open,on_dismiss,selected_index,commands,value,min,max,icon,slot,columns,min_column_width,spans,on_files_entered,on_files_dropped,section,count,collapsible,button_kind,decorations,syntax_spans,tab_width,on_edit_rejected,on_hover,on_save,on_decoration_click,folds,gutter_decorations,on_selection_change,font,word_break,overflow_wrap,tab_size,absolute_size,soft_wrap,span_fonts,on_visible_range_change,on_editor_focus_change,on_fold_change,on_composition_change,on_pointer,pointer_kinds,cursor,user_select,island_zoom,window_title,window_size,window_min_size,window_resizable,window_chrome,window_title_bar,window_icon,window_position,window_restore_key,window_zoom_level,drag_from_pointer,on_window_close_requested,on_window_focus_changed,on_window_moved,on_window_drag,on_window_unavailable,on_window_closed,on_window_drag_over,tear_off_key,on_focus_gained,on_key_up,accessible_name,track_color,thumb_color,active_track_color,container_color,check_color,control_size,report_size,scrim,bare,horizontal_spacing,vertical_spacing,horizontal_alignment,vertical_alignment,max_items_in_each_row,placement,align,offset_dp,line_numbers,gutter_min_width_dp,gutter_padding_dp,text_inset_dp,code_editor_colors,on_code_metrics,on_code_scrolled,compact_navigation,on_scroll_changed,collapse_below,snap,max_height_fraction,font_feature_settings,on_motion_finished,on_edit_group_result,on_caret_rect,on_key_preview,on_code_pointer,radio_group,minimap,view_zones,word_wrap,content_scale,thumb_size,placeholder_color,caret_color,icon_asset,presentation,max_width,separator,span_font_features,content_padding_dp,fixed_gutter_columns,thumb_elevation,track_border,sheet_handle,read_only,native_visible,on_native_view_focus,indeterminate,outline_color,rich_text,on_text_format,on_rich_text_changed,fold_column_width_dp,insert_spaces,on_back_requested,sheet_detents,sheet_drag_to_dismiss,active_descendant,shortcut_label,menu_entry,on_files_left,span_metrics,web_url,web_html,web_base_url,web_dev_tools,web_profile,web_document_start_scripts,web_user_agent_suffix,web_schemes,web_allowed_origins,web_file_root,on_web_navigation_starting,on_web_new_window_requested,on_web_load_finished,on_web_title_changed,on_web_message,on_web_resource_requested,on_web_resource_cancelled,on_web_script_result,on_web_focus_leaving,on_web_process_gone,on_web_view_unavailable;",
+    "widgets=Column,Row,Box,Text,TextField,Button,Spacer,LazyColumn,ScrollColumn,Image,Icon,Checkbox,RadioButton,Switch,Slider,ProgressIndicator,Divider,Card,Surface,Dialog,Menu,Tabs,TopAppBar,LazyRow,Tooltip,Canvas,DatePicker,TimePicker,Dropdown,Navigation,NavigationItem,Sheet,Scaffold,ScaffoldSlot,LazyGrid,FileDropTarget,ScrollRow,Chip,FloatingAction,Badge,SelectionContainer,SplitPane,CodeEditor,AbsoluteBox,Window,FlowRow,Popover,NativeView,WebView,VideoPlayer,AudioPlayer;",
+    "properties=text,placeholder,enabled,multiline,on_click,on_value_change,on_submit,on_focus_lost,on_key_down,item_count,item_key,on_range_requested,type_role,font_size,font_weight,line_height,letter_spacing,color,text_align,max_lines,overflow,arrangement,spacing,space_role,alignment,variant,asset,checked,steps,determinate,circular,vertical,open,on_dismiss,selected_index,commands,value,min,max,icon,slot,columns,min_column_width,spans,on_files_entered,on_files_dropped,section,count,collapsible,button_kind,decorations,syntax_spans,tab_width,on_edit_rejected,on_hover,on_save,on_decoration_click,folds,gutter_decorations,on_selection_change,font,word_break,overflow_wrap,tab_size,absolute_size,soft_wrap,span_fonts,on_visible_range_change,on_editor_focus_change,on_fold_change,on_composition_change,on_pointer,pointer_kinds,cursor,user_select,island_zoom,window_title,window_size,window_min_size,window_resizable,window_chrome,window_title_bar,window_icon,window_position,window_restore_key,window_zoom_level,drag_from_pointer,on_window_close_requested,on_window_focus_changed,on_window_moved,on_window_drag,on_window_unavailable,on_window_closed,on_window_drag_over,tear_off_key,on_focus_gained,on_key_up,accessible_name,track_color,thumb_color,active_track_color,container_color,check_color,control_size,report_size,scrim,bare,horizontal_spacing,vertical_spacing,horizontal_alignment,vertical_alignment,max_items_in_each_row,placement,align,offset_dp,line_numbers,gutter_min_width_dp,gutter_padding_dp,text_inset_dp,code_editor_colors,on_code_metrics,on_code_scrolled,compact_navigation,on_scroll_changed,collapse_below,snap,max_height_fraction,font_feature_settings,on_motion_finished,on_edit_group_result,on_caret_rect,on_key_preview,on_code_pointer,radio_group,minimap,view_zones,word_wrap,content_scale,thumb_size,placeholder_color,caret_color,icon_asset,presentation,max_width,separator,span_font_features,content_padding_dp,fixed_gutter_columns,thumb_elevation,track_border,sheet_handle,read_only,native_visible,on_native_view_focus,indeterminate,outline_color,rich_text,on_text_format,on_rich_text_changed,fold_column_width_dp,insert_spaces,on_back_requested,sheet_detents,sheet_drag_to_dismiss,active_descendant,shortcut_label,menu_entry,on_files_left,span_metrics,on_nested_scroll,nested_scroll_kinds,image_playback,media_url,media_asset,media_playing,media_muted,media_volume,media_looping,media_rate,media_controls,media_position_interval_ms,video_poster,media_description,on_media_state_changed,media_background,on_media_error,web_url,web_html,web_base_url,web_dev_tools,web_profile,web_document_start_scripts,web_user_agent_suffix,web_schemes,web_allowed_origins,web_file_root,on_web_navigation_starting,on_web_new_window_requested,on_web_load_finished,on_web_title_changed,on_web_message,on_web_resource_requested,on_web_resource_cancelled,on_web_script_result,on_web_focus_leaving,on_web_process_gone,on_web_view_unavailable;",
     "modifiers=Empty,Padding,FillMaxWidth,FillMaxHeight,Width,Height,Size,Background,Clickable,PaddingRole,PaddingEach,Weight,Shape,ShapeRole,Border,Elevation,ObserveSize,Motion,Material,Offset,RequiredSize,BorderEach,CornerEach,Shadow,Clip,Alpha,Transform,Transform3D,MatchParentSize,WindowDrag,PressFeedback,Semantics,CornerCurve,BackgroundBrush,SizeIn,AspectRatio,MinTouchTarget,Overlay,Sticky,UnboundedWidth,BorderDash,HoverStyle,FocusRing,PressStyle,WeightUnfilled,Backdrop,Mask;",
     "keys=Enter,Other;",
-    "events=Clicked,TextChanged,TextSubmitted,FocusLost,ProtocolError,KeyDown,RangeRequested,ValueChanged,WindowSizeChanged,DesignSystemResolved,FilesEntered,FilesDropped,NotificationActivated,NotificationPermissionChanged,CodeChanged,CodeEditRejected,CodeHovered,CodeSaveRequested,DecorationActivated,AnimationEvent,ReducedMotionChanged,Pointer,ZoomChanged,SelectionChanged,VisibleRangeChanged,EditorFocusChanged,FoldChanged,CompositionChanged,WindowCloseRequested,WindowFocusChanged,WindowMoved,WindowDrag,WindowDragOver,WindowUnavailable,WindowClosed,WindowRequested,ApplicationReopen,FocusGained,KeyUp,FileDialogResult,CodeEditGroupResult,ClipboardText,CodeMetrics,CodeScrolled,IoAnswer,FileHandles,StorageLocation,ScrollChanged,NativeViewParent,NativeViewFocus,MotionFinished,CaretRect,PositionRect,CodePointer,ColorSchemeChanged,SelectionsChanged,DensityChanged,TextFormatAtSelection,RichTextChanged,AssetWanted,BackRequested,FilesLeft,WebViewUnavailable,WebNavigationStarting,WebNewWindowRequested,WebLoadFinished,WebTitleChanged,WebMessage,WebResourceRequested,WebResourceCancelled,WebScriptResult,WebFocusLeaving,WebProcessGone,PowerModeChanged;",
+    "events=Clicked,TextChanged,TextSubmitted,FocusLost,ProtocolError,KeyDown,RangeRequested,ValueChanged,WindowSizeChanged,DesignSystemResolved,FilesEntered,FilesDropped,NotificationActivated,NotificationPermissionChanged,CodeChanged,CodeEditRejected,CodeHovered,CodeSaveRequested,DecorationActivated,AnimationEvent,ReducedMotionChanged,Pointer,ZoomChanged,SelectionChanged,VisibleRangeChanged,EditorFocusChanged,FoldChanged,CompositionChanged,WindowCloseRequested,WindowFocusChanged,WindowMoved,WindowDrag,WindowDragOver,WindowUnavailable,WindowClosed,WindowRequested,ApplicationReopen,FocusGained,KeyUp,FileDialogResult,CodeEditGroupResult,ClipboardText,CodeMetrics,CodeScrolled,IoAnswer,FileHandles,StorageLocation,ScrollChanged,NativeViewParent,NativeViewFocus,MotionFinished,CaretRect,PositionRect,CodePointer,ColorSchemeChanged,SelectionsChanged,DensityChanged,TextFormatAtSelection,RichTextChanged,AssetWanted,BackRequested,FilesLeft,NestedScroll,MediaStateChanged,MediaPosition,MediaError,WebViewUnavailable,WebNavigationStarting,WebNewWindowRequested,WebLoadFinished,WebTitleChanged,WebMessage,WebResourceRequested,WebResourceCancelled,WebScriptResult,WebFocusLeaving,WebProcessGone,PowerModeChanged;",
     "windowsizeclasses=Compact,Medium,Expanded;",
     "windowheightclasses=Compact,Medium,Expanded;",
-    "commands=Create,SetProp,SetModifier,Insert,Move,Remove,SetText,AppendText,SetTheme,SetWindow,RegisterAsset,ReleaseAsset,ShowMessage,PostNotification,WithdrawNotification,RequestNotificationPermission,EditCode,StartAnimation,ControlAnimation,SetSelection,RevealRange,SetFolded,SetWindowTheme,FocusWindow,RequestFocus,ShowFileDialog,SetOverlayTokens,EditCodeGroup,SetClipboardText,ReadClipboard,SetScrollOffset,StorageCall,FileCall,ReleaseFileHandle,ScrollTo,ScrollIntoView,AttachNativeView,FocusNativeView,QueryPositionRect,InsertSnippet,SetSelections,FormatText,SetRichText,WebViewAction,WebPostMessage,WebEvaluateJavascript,WebAnswerResource,WebFailResource;",
+    "commands=Create,SetProp,SetModifier,Insert,Move,Remove,SetText,AppendText,SetTheme,SetWindow,RegisterAsset,ReleaseAsset,ShowMessage,PostNotification,WithdrawNotification,RequestNotificationPermission,EditCode,StartAnimation,ControlAnimation,SetSelection,RevealRange,SetFolded,SetWindowTheme,FocusWindow,RequestFocus,ShowFileDialog,SetOverlayTokens,EditCodeGroup,SetClipboardText,ReadClipboard,SetScrollOffset,StorageCall,FileCall,ReleaseFileHandle,ScrollTo,ScrollIntoView,AttachNativeView,FocusNativeView,QueryPositionRect,InsertSnippet,SetSelections,FormatText,SetRichText,MediaAction,WebViewAction,WebPostMessage,WebEvaluateJavascript,WebAnswerResource,WebFailResource;",
     // The fields of the overlay tokens record in wire order. A field is only appended, and
     // appending one changes the record's length, so it is part of what the hash covers.
     "overlaytokens=sheet_corner_radius,dialog_corner_radius,popup_corner_radius,sheet_elevation,popup_elevation,dialog_elevation,sheet_padding,dialog_padding,popup_padding,scrim,toast_elevation,toast_corner_radius,toast_container_light,toast_container_dark,toast_content_light,toast_content_dark,toast_border_width,toast_padding_horizontal,toast_padding_vertical,toast_font_size,toast_line_height;",
@@ -479,10 +490,13 @@ const fn schema_hash() -> u64 {
                 EventPayloadType::RichText => 44,
                 EventPayloadType::Back => 45,
                 EventPayloadType::AssetWanted => 46,
-                // 47 and 48 are held by payload types other work has numbered.
+                // 47 is held by a payload type on another branch.
+                EventPayloadType::NestedScroll => 48,
                 EventPayloadType::WebText => 49,
                 EventPayloadType::WebResourceRequest => 50,
                 EventPayloadType::PowerMode => 51,
+                EventPayloadType::MediaState => 52,
+                EventPayloadType::MediaError => 53,
             }],
         );
         index += 1;
@@ -708,6 +722,14 @@ crate::extensions::define_widget_schema_with_extensions!(define_wire_enum; WIDGE
     // `NativeView` it takes children: they are the fallback content, drawn until the view
     // is ready, when no web view can be made, and after its content process has gone.
     WebView = 49,
+    // A video, decoded by the platform's player and drawn into this node like a picture, so
+    // that clipping, corners, alpha and anything laid over it apply as they do to any node.
+    // The design system draws the controls over it. Playback state is the Renderer's: the
+    // Host says what it wants and hears what happened. The children are what is drawn where
+    // no player can be made. 49 is held by a widget on another branch.
+    VideoPlayer = 50,
+    // The same player with nothing to draw but its controls and a line of text.
+    AudioPlayer = 51,
 });
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -1151,6 +1173,12 @@ define_wire_enum!(ASSET_KIND_SCHEMA, AssetKind {
     // that is too long to ride in its record. Registered, named by the answer and released
     // in the same batch, so the Renderer takes its copy while it applies the answer.
     Bytes = 7,
+    // Raster pictures in the formats pictures from the web come in. The bytes are the file.
+    // The kind is a promise: bytes whose header names another format are refused, so a
+    // registration never draws only because a decoder happened to recognise the bytes.
+    Webp = 8,
+    Gif = 9,
+    Avif = 10,
 });
 
 // How a brush carries on past the area it was given.
@@ -1510,6 +1538,45 @@ define_wire_enum!(BACK_SOURCE_SCHEMA, BackSource {
     EdgeSwipe = 4,
 });
 
+// What a `MediaAction` asks a media player to do.
+define_wire_enum!(MEDIA_OP_SCHEMA, MediaOp {
+    Play = 1,
+    Pause = 2,
+    // To the position the record carries, from the start.
+    Seek = 3,
+    // By the amount the record carries, from where the player is now. Negative goes back.
+    SeekBy = 4,
+});
+
+// Where a media player is, as the Renderer reports it.
+define_wire_enum!(MEDIA_STATE_SCHEMA, MediaState {
+    // Opening the source; nothing is known about it yet.
+    Loading = 1,
+    // Opened, with its length known, and not playing.
+    Ready = 2,
+    Playing = 3,
+    Paused = 4,
+    // Reached the end and stopped there. A looping player never says this.
+    Ended = 5,
+    // Failed; the `MediaError` event said why.
+    Error = 6,
+});
+
+// Why a media player failed.
+define_wire_enum!(MEDIA_ERROR_CODE_SCHEMA, MediaErrorCode {
+    // The source could not be fetched: no such file, no network, a refused request.
+    Network = 1,
+    // The bytes were fetched and could not be decoded.
+    Decode = 2,
+    // A format or a scheme this platform's player does not take.
+    Unsupported = 3,
+    // No player can be made here at all, such as Linux without GStreamer.
+    Unavailable = 4,
+    // The platform refused: autoplay with sound outside a user gesture on the web, or
+    // background playback the application did not declare.
+    NotAllowed = 5,
+});
+
 define_wire_enum!(POINTER_KIND_SCHEMA, PointerKind {
     Move = 1,
     Enter = 2,
@@ -1531,6 +1598,42 @@ define_wire_enum!(WHEEL_DELTA_MODE_SCHEMA, WheelDeltaMode {
     Pixel = 0,
     Line = 1,
     Page = 2,
+});
+
+// Where in Compose's nested scroll one `NestedScroll` event is. The first four are
+// `NestedScrollConnection`'s callbacks; `Settled` says the gesture and its fling are over.
+define_wire_enum!(NESTED_SCROLL_PHASE_SCHEMA, NestedScrollPhase {
+    // Before the child scrolls: everything the gesture moved.
+    PreScroll = 1,
+    // After the child scrolled: what it left. Past an edge, this is the overscroll.
+    PostScroll = 2,
+    // The release velocity, before the child flings.
+    PreFling = 3,
+    // The velocity left once the child's fling ended.
+    PostFling = 4,
+    // The gesture that moved this chain, and its fling, ended.
+    Settled = 5,
+});
+
+// What moved a nested scroll.
+define_wire_enum!(NESTED_SCROLL_SOURCE_SCHEMA, NestedScrollSource {
+    // A finger, a pen or a trackpad while it is held on the surface.
+    Drag = 1,
+    // A mouse wheel, and a Linux X11 trackpad, which arrives as one.
+    Wheel = 2,
+    // The fling after a release.
+    Fling = 3,
+});
+
+// The input that made a nested scroll. The first four are `PointerType`'s numbers.
+define_wire_enum!(NESTED_SCROLL_POINTER_SCHEMA, NestedScrollPointer {
+    // Not a pointer: the keyboard, or an action of assistive technology.
+    None = 0,
+    Mouse = 1,
+    Touch = 2,
+    Pen = 3,
+    // A trackpad whose window reports when the fingers are lifted (macOS and Windows).
+    Trackpad = 4,
 });
 
 // CSS `cursor` keywords, by name and in the order CSS lists them. `Auto` is "let the widget
@@ -1912,6 +2015,10 @@ pub const ROLE_ENUM_SCHEMA: &[RoleEnumSchema] = &[
         variants: CONTENT_SCALE_SCHEMA,
     },
     RoleEnumSchema {
+        name: "ImagePlayback",
+        variants: IMAGE_PLAYBACK_SCHEMA,
+    },
+    RoleEnumSchema {
         name: "BackgroundRepeat",
         variants: BACKGROUND_REPEAT_SCHEMA,
     },
@@ -1922,6 +2029,30 @@ pub const ROLE_ENUM_SCHEMA: &[RoleEnumSchema] = &[
     RoleEnumSchema {
         name: "BackSource",
         variants: BACK_SOURCE_SCHEMA,
+    },
+    RoleEnumSchema {
+        name: "NestedScrollPhase",
+        variants: NESTED_SCROLL_PHASE_SCHEMA,
+    },
+    RoleEnumSchema {
+        name: "NestedScrollSource",
+        variants: NESTED_SCROLL_SOURCE_SCHEMA,
+    },
+    RoleEnumSchema {
+        name: "NestedScrollPointer",
+        variants: NESTED_SCROLL_POINTER_SCHEMA,
+    },
+    RoleEnumSchema {
+        name: "MediaOp",
+        variants: MEDIA_OP_SCHEMA,
+    },
+    RoleEnumSchema {
+        name: "MediaState",
+        variants: MEDIA_STATE_SCHEMA,
+    },
+    RoleEnumSchema {
+        name: "MediaErrorCode",
+        variants: MEDIA_ERROR_CODE_SCHEMA,
     },
     RoleEnumSchema {
         name: "PowerMode",
@@ -2134,6 +2265,17 @@ define_wire_enum!(CONTENT_SCALE_SCHEMA, ContentScale {
     Fit = 1,
     Crop = 2,
     FillBounds = 3,
+});
+
+// Whether an `Image` of an animated GIF or WebP plays. `Auto`, the default and never sent,
+// plays it as the file says. `Paused` holds the first frame. `Once` plays it through once
+// and holds the last frame. Where the system asks for reduced motion every one of them
+// holds the first frame. Where it plays is the Renderer's state: nothing crosses for a
+// frame, and only the end of a run is reported, to `on_motion_finished`.
+define_wire_enum!(IMAGE_PLAYBACK_SCHEMA, ImagePlayback {
+    Auto = 0,
+    Paused = 1,
+    Once = 2,
 });
 
 // How a `BackgroundBrush` repeats its rectangle across the node, as CSS
@@ -4716,6 +4858,54 @@ crate::extensions::define_property_schema_with_extensions!(define_wire_enum; PRO
     // reserved u32 that is 0). Read only by text with no role, and a run with a role keeps
     // the role's. Absent is no run with metrics of its own.
     SpanMetrics = 218,
+    // A node's nested scroll subscription, the pair `OnPointer` and `PointerKinds` are: the
+    // handler that hears the scrolls inside the node, and the phases it wants as a bit mask
+    // (`1 << (phase - 1)`, and bit 5 for the fling's own scrolls). 74 was reserved for a
+    // scroll gesture that was never sent, so it is free to carry the handler. 230 to 232
+    // are held by properties on other branches.
+    OnNestedScroll = 74,
+    NestedScrollKinds = 233,
+    // Whether an `Image` of an animated GIF or WebP plays, as an `ImagePlayback` tag:
+    // `Paused` 1, `Once` 2. Absent or 0 is `Auto`, which plays it as the file says. On an
+    // `Image` only. 230 to 256 are held by properties on other branches.
+    ImagePlayback = 257,
+    // A `VideoPlayer`'s and an `AudioPlayer`'s properties. 230 to 232 and 234 to 256 are
+    // held by properties on other branches.
+    //
+    // Where the media comes from: an `https:`, `http:` or `file:` URL. Giving this and
+    // `MediaAsset` both is a protocol error.
+    MediaUrl = 258,
+    // Where the media comes from: an asset registered as `Bytes`, at most 16 MiB.
+    MediaAsset = 259,
+    // Whether the application wants it playing, a boolean. Absent is no. The Renderer
+    // follows a change of this value; the user can still pause and play with the controls,
+    // and the application hears it in `OnMediaStateChanged`.
+    MediaPlaying = 260,
+    // Whether the sound is off, a boolean. Absent is no.
+    MediaMuted = 261,
+    // How loud, an f32 from 0 to 1. Absent is 1.
+    MediaVolume = 262,
+    // Whether it starts again from the beginning at the end, a boolean. Absent is no.
+    MediaLooping = 263,
+    // How fast, an f32 from 0.5 to 2. Absent is 1.
+    MediaRate = 264,
+    // Whether the design system draws the controls, a boolean. Absent is yes.
+    MediaControls = 265,
+    // How often a playing player reports its position, a u32 in milliseconds. Absent is
+    // 1000, 0 is never, and less than 100 is 100.
+    MediaPositionIntervalMs = 266,
+    // A `VideoPlayer`'s picture before its first frame, a raster asset id.
+    VideoPoster = 267,
+    // What the media is, as text: shown beside an `AudioPlayer`'s controls, its accessible
+    // name, and the title the system's now playing display shows for either widget.
+    MediaDescription = 268,
+    // The handler that hears the player's state change and its position reports.
+    OnMediaStateChanged = 269,
+    // Whether it keeps playing while the application is in the background, a boolean.
+    // Absent is no: it pauses when the application goes to the background.
+    MediaBackground = 270,
+    // The handler that hears the player fail.
+    OnMediaError = 271,
     // A `WebView`'s properties. 230 to 233 are held by properties other work has numbered.
     //
     // The page to load, a string. A change loads the new one.
@@ -5236,6 +5426,43 @@ pub enum EventPayload<'a> {
     BackRequested {
         source: BackSource,
     },
+    /// One step of Compose's nested scroll inside a node with an `OnNestedScroll` handler,
+    /// sent before the step is applied. The handler's answer is what it takes, as two `f32`
+    /// in the call's result (x in the low 32 bits, y in the high 32 bits).
+    ///
+    /// Lengths are physical pixels and a fling's are pixels a second, with Compose's sign:
+    /// positive moves the content down and to the right. `consumed` is what the child and
+    /// the subscribers inside this node already took, and is zero except in `PostScroll`
+    /// and `PostFling`. A `Settled` event carries no numbers.
+    NestedScroll {
+        phase: NestedScrollPhase,
+        source: NestedScrollSource,
+        pointer_type: NestedScrollPointer,
+        available_x: f32,
+        available_y: f32,
+        consumed_x: f32,
+        consumed_y: f32,
+    },
+    /// A media player's state changed: it opened, became ready, started, paused, ended or
+    /// failed. Reported to the node's `OnMediaStateChanged` handler with the length (`None`
+    /// while it is not known) and the position, both in milliseconds.
+    MediaStateChanged {
+        state: MediaState,
+        duration_ms: Option<u64>,
+        position_ms: u64,
+    },
+    /// A playing media player's position, reported at the node's position interval to its
+    /// `OnMediaStateChanged` handler. The same fields as `MediaStateChanged`.
+    MediaPosition {
+        state: MediaState,
+        duration_ms: Option<u64>,
+        position_ms: u64,
+    },
+    /// A media player failed, reported to the node's `OnMediaError` handler.
+    MediaError {
+        code: MediaErrorCode,
+        message: &'a str,
+    },
     /// One of a `WebView`'s reports that carries a text, to the handler for `event` on the
     /// node. `request_id` is the number of the script or resource request it answers, 0
     /// for the others; `flags` holds the bits the event defines (see [`web_flags`]); `text`
@@ -5580,7 +5807,7 @@ pub const EVENT_SCHEMA: &[EventSchema] = &[
     },
     EventSchema {
         name: "ValueChanged",
-        // Tag 8 is the pointer event and 9 to 15 are reserved for the gesture events.
+        // Tag 8 is the pointer event, 9 to 14 are reserved and 15 is the nested scroll.
         tag: 16,
         payload: EventPayloadType::Double,
     },
@@ -5673,7 +5900,7 @@ pub const EVENT_SCHEMA: &[EventSchema] = &[
         tag: 32,
         payload: EventPayloadType::ReducedMotion,
     },
-    // Tag 8 is the pointer event and 9 stays reserved. It is listed last because this table
+    // Tag 8 is the pointer event and 9 stays reserved. It is listed here because this table
     // is append only, not because its tag is the highest.
     EventSchema {
         name: "Pointer",
@@ -5910,6 +6137,30 @@ pub const EVENT_SCHEMA: &[EventSchema] = &[
         name: "FilesLeft",
         tag: 72,
         payload: EventPayloadType::None,
+    },
+    // One step of a nested scroll, to the node's `OnNestedScroll` handler. 15 was reserved
+    // for a scroll gesture that was never sent, so it is free to carry this one.
+    EventSchema {
+        name: "NestedScroll",
+        tag: 15,
+        payload: EventPayloadType::NestedScroll,
+    },
+    // A media player's state, its position and its failures. 72 to 85 are held by events on
+    // other branches.
+    EventSchema {
+        name: "MediaStateChanged",
+        tag: 86,
+        payload: EventPayloadType::MediaState,
+    },
+    EventSchema {
+        name: "MediaPosition",
+        tag: 87,
+        payload: EventPayloadType::MediaState,
+    },
+    EventSchema {
+        name: "MediaError",
+        tag: 88,
+        payload: EventPayloadType::MediaError,
     },
     // A `WebView`'s reports, to the handler of each on the node. 72 and 73 are held by
     // events other work has numbered.

@@ -60,7 +60,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
 static GLOBAL: CountingAllocator = CountingAllocator;
 
 /// Where the power mode report sits in the event vector, after every older record.
-const POWER_AT: usize = 2682;
+const POWER_AT: usize = 2846;
 const POWER_LEN: usize = 20;
 
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());

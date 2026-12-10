@@ -81,6 +81,7 @@ object ComposeRustRuntime {
         }
         installAndroidBack()
         installAndroidOverlayWindow()
+        dev.darkpyonix.composerust.ui.node.installAndroidAvif()
         NativeViewPlatform.available = true
         // Web content goes in the same slot, in a renderer built with it.
         installWebViews()
@@ -96,11 +97,14 @@ object ComposeRustRuntime {
 
     /** The UI came back on screen. Timers and animations resume. */
     fun start() {
+        dev.darkpyonix.composerust.foundation.MediaPlatform.enteredForeground()
         host?.reportLifecycle(running = true)
     }
 
     /** The UI left the screen. The Host suppresses timers and animations. */
     fun stop() {
+        // Players that did not ask to play in the background pause with the UI.
+        dev.darkpyonix.composerust.foundation.MediaPlatform.enteredBackground()
         host?.reportLifecycle(running = false)
     }
 

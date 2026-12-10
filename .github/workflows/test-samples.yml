@@ -842,6 +842,10 @@ jobs:
           key: kotlin-ios-${{ hashFiles('renderer/**/module.yaml') }}
           restore-keys: kotlin-ios-
 
+      - name: Install what the AVIF decoder is built with
+        shell: bash
+        run: bash .github/scripts/install-avif-tools.sh
+
       - name: Build the renderer for the simulator
         run: ./renderer/desktop/scripts/build-ios.sh --target simulator
 

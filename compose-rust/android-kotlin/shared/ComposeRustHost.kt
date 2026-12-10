@@ -63,6 +63,9 @@ import dev.darkpyonix.composerust.ui.platform.serveFrameRequests
 import androidx.compose.ui.platform.LocalWindowInfo
 import dev.darkpyonix.composerust.protocol.HostEvent
 import dev.darkpyonix.composerust.protocol.Mutation
+import dev.darkpyonix.composerust.protocol.NestedScrollPhase
+import dev.darkpyonix.composerust.protocol.NestedScrollPointer
+import dev.darkpyonix.composerust.protocol.NestedScrollSource
 import androidx.compose.runtime.SideEffect
 import dev.darkpyonix.composerust.protocol.DesignSystem
 import dev.darkpyonix.composerust.protocol.Paint
@@ -120,6 +123,32 @@ internal val LocalWindowDragExclusion = staticCompositionLocalOf<WindowDragExclu
  */
 fun interface EventDispatcher {
     fun dispatch(event: HostEvent): Boolean
+
+    /**
+     * Sends one event and hands back the whole of the Host's answer, for an event whose answer
+     * is more than consumed or not: a nested scroll step answers with what it took, two
+     * `Float`s in the one `Long`. A dispatcher that only knows consumed answers 1 or 0.
+     */
+    fun dispatchForResult(event: HostEvent): Long = if (dispatch(event)) 1L else 0L
+
+    /**
+     * [dispatchForResult] for a `NestedScroll` event given as its fields. A scroll sends one
+     * to each subscribed node several times a frame, and the input path allocates nothing, so
+     * a dispatcher that can hand the fields on overrides this and builds no event object.
+     */
+    fun dispatchNestedScroll(
+        nodeId: Int,
+        handlerId: Long,
+        phase: NestedScrollPhase,
+        source: NestedScrollSource,
+        pointerType: NestedScrollPointer,
+        availableX: Float,
+        availableY: Float,
+        consumedX: Float,
+        consumedY: Float,
+    ): Long = dispatchForResult(
+        HostEvent.NestedScroll(nodeId, handlerId, phase, source, pointerType, availableX, availableY, consumedX, consumedY),
+    )
 }
 
 /**
@@ -175,7 +204,10 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
     }
 
     /** Dispatches synchronously and returns the Host's consumption result. */
-    override fun dispatch(event: HostEvent): Boolean {
+    override fun dispatch(event: HostEvent): Boolean = dispatchForResult(event) != 0L
+
+    /** Dispatches synchronously and returns the whole of the Host's result. */
+    override fun dispatchForResult(event: HostEvent): Long {
         // A report goes the way the errors found in a batch go, best effort, so a Host that
         // refuses it leaves the report itself to be printed. Sent like any other event, a
         // refused report became a second, empty error: "dispatch_event returned -1", with
@@ -183,11 +215,32 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
         // report, so each picture Android could not decode cost its real message.
         if (event is HostEvent.ProtocolError) {
             report(event)
-            return false
+            return 0L
         }
         var result = 0L
         applyTransaction { apply -> result = connection.dispatchEvent(event, apply) }
-        return result != 0L
+        return result
+    }
+
+    override fun dispatchNestedScroll(
+        nodeId: Int,
+        handlerId: Long,
+        phase: NestedScrollPhase,
+        source: NestedScrollSource,
+        pointerType: NestedScrollPointer,
+        availableX: Float,
+        availableY: Float,
+        consumedX: Float,
+        consumedY: Float,
+    ): Long {
+        var result = 0L
+        applyTransaction { apply ->
+            result = connection.dispatchNestedScroll(
+                nodeId, handlerId, phase, source, pointerType,
+                availableX, availableY, consumedX, consumedY, apply,
+            )
+        }
+        return result
     }
 
     /**
@@ -609,6 +662,20 @@ private fun ComposeRustTree(
     // A font the Host has not sent is asked for at the top of the frame after the one that
     // found a letter for it.
     SideEffect { host.table.assets.wake = frames::request }
+    // A picture a decoder answers for after its registration returned (the browser's AVIF
+    // decoder) and could not read is reported when the answer comes.
+    SideEffect {
+        host.table.assets.lateError = { error ->
+            host.dispatch(
+                HostEvent.ProtocolError(
+                    nodeId = NodeTable.ROOT_ID,
+                    handlerId = 0,
+                    code = error.code,
+                    message = error.message,
+                ),
+            )
+        }
+    }
     // The clipboard the Host's copies go to is the one this composition sees. Every window
     // shares the system's clipboard, so one window serves it: the one that opened last, and
     // when it goes, the one before it. A window of several draws its own node

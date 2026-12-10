@@ -190,6 +190,15 @@ while IFS= read -r line; do library_args+=("-library=$line"); done < "$libraries
 archive="$output.a"
 header="$OUT_DIR/${LIBRARY_NAME}_api.h"
 [[ -f "$archive" ]] || die "konanc produced no $archive" "Full log: $LOG_DIR/$amper_platform-link.log"
+
+# The AVIF decoder the renderer carries for a system that cannot read AVIF itself, put into
+# the archive beside the renderer. The renderer's entry point names it, so every application
+# linking the archive takes it. See scripts/build-avif.sh.
+echo "==> AVIF decoder (libavif, dav1d) for macos-arm64"
+bash "$PROJECT_DIR/scripts/build-avif.sh" --target macos-arm64 --out "$OUT_DIR/avif" >"$LOG_DIR/avif.log" 2>&1 ||
+    { tail -40 "$LOG_DIR/avif.log" >&2; die "the AVIF decoder did not build" "Full log: $LOG_DIR/avif.log"; }
+libtool -static -o "$archive.with-avif" "$archive" "$OUT_DIR/avif/libdxc_avif.a"
+mv "$archive.with-avif" "$archive"
 # Kotlin/Native names the header after the module; keep the name predictable for the Host.
 for generated in "$OUT_DIR"/*.h; do
     [[ -f "$generated" && "$generated" != "$header" ]] && mv "$generated" "$header"

@@ -237,6 +237,8 @@ impl Recomposer {
         with_composer(Composer::flush_rich_requests);
         // So do requests to scroll a lazy list, which may name a list composed this round.
         with_composer(Composer::flush_scroll_requests);
+        // So do commands to a media player, which may name a player composed this round.
+        with_composer(Composer::flush_media_requests);
         // Whatever was written during this round, by the composition, an effect or a
         // future, is the next frame's.
         let pending = with_composer(|composer| {
@@ -379,6 +381,13 @@ pub fn launch(content: fn()) {
 /// The same as [`launch`], under Compose Desktop's name for it.
 pub fn application(content: fn()) {
     launch(content);
+}
+
+/// What a nested scroll handler took, as the one `i64` a `dispatch_event` returns: the bits
+/// of `x` in the low 32 bits and those of `y` in the high 32, the way the schema packs two
+/// `f32` into a `u64` elsewhere. Nothing taken is 0, the answer of a Host that never answers.
+pub(crate) fn nested_scroll_answer((x, y): (f32, f32)) -> i64 {
+    ((u64::from(y.to_bits()) << 32) | u64::from(x.to_bits())) as i64
 }
 
 /// Calls a handler with an event's payload, converted to what the handler takes.
@@ -534,10 +543,61 @@ fn deliver(
             viewport_width_px: *viewport_width_px,
             viewport_height_px: *viewport_height_px,
         }),
+        (
+            EventCallback::Media(handler),
+            EventPayload::MediaStateChanged {
+                state,
+                duration_ms,
+                position_ms,
+            },
+        ) => (*handler.borrow_mut())(crate::ui::MediaEvent::new(
+            *state,
+            *duration_ms,
+            *position_ms,
+            false,
+        )),
+        (
+            EventCallback::Media(handler),
+            EventPayload::MediaPosition {
+                state,
+                duration_ms,
+                position_ms,
+            },
+        ) => (*handler.borrow_mut())(crate::ui::MediaEvent::new(
+            *state,
+            *duration_ms,
+            *position_ms,
+            true,
+        )),
+        (EventCallback::MediaError(handler), EventPayload::MediaError { code, message }) => {
+            (*handler.borrow_mut())(crate::ui::MediaFailure::new(*code, message))
+        }
         (EventCallback::Back(handler), EventPayload::BackRequested { source }) => {
             let event = crate::BackRequested::new(*source);
             (*handler.borrow_mut())(event.clone());
             return Ok(i64::from(event.consumed()));
+        }
+        (
+            EventCallback::NestedScroll(handler),
+            EventPayload::NestedScroll {
+                phase,
+                source,
+                pointer_type,
+                available_x,
+                available_y,
+                consumed_x,
+                consumed_y,
+            },
+        ) => {
+            let event = crate::NestedScroll::new(
+                *phase,
+                *source,
+                *pointer_type,
+                (*available_x, *available_y),
+                (*consumed_x, *consumed_y),
+            );
+            (*handler.borrow_mut())(event.clone());
+            return Ok(nested_scroll_answer(event.consumed()));
         }
         // A web view's report, turned into what its handler takes. Only a navigation
         // about to start reads the answer: a consumed one does not happen.

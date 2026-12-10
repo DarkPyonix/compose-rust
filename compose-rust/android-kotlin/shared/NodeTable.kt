@@ -242,6 +242,27 @@ class Node internal constructor(val id: Int, val widget: WidgetKind) {
     internal var nativeFocusRequest by mutableStateOf<NativeFocusRequest?>(null)
 
     /**
+     * A media player's playback: the platform's player, the state it reported last, and the
+     * frame it drew last. Held by the node rather than by the composition, so that a player
+     * moved to another parent goes on playing where it was; it is let go of when the node
+     * is removed.
+     */
+    internal var media: dev.darkpyonix.composerust.foundation.MediaPlayback? = null
+
+    /** `MediaAction` commands for this player not yet carried out, oldest first. */
+    internal val mediaCommands = ArrayDeque<Mutation.MediaAction>()
+
+    /** Moves each time a command is queued, so the player's composition hears of it. */
+    internal var mediaCommandRevision by androidx.compose.runtime.mutableLongStateOf(0L)
+
+    /**
+     * Set once the Host removes the node. A modifier that outlives the node in composition
+     * reads it before it sends anything, without looking the id up, which on a hot path such
+     * as a scroll step would box the id on every call.
+     */
+    internal var removed = false
+
+    /**
      * A `WebView`'s live view, while the node is composed: what its commands go to. Null
      * before the node is first drawn and after it leaves.
      */
@@ -342,6 +363,13 @@ data class TableError(val code: Int, val message: String) {
          * record is dropped and the rest of the batch applies.
          */
         const val INVALID_WEB_COMMAND = 27
+        /**
+         * A media command for a node that is not a media player, a player given a URL and an
+         * asset both, or an asset a player cannot open: not registered as bytes, or larger
+         * than a player keeps. The command or the source is dropped. 26 and 27 are held
+         * by codes on other branches.
+         */
+        const val INVALID_MEDIA_COMMAND = 28
     }
 }
 
@@ -351,6 +379,9 @@ data class TableError(val code: Int, val message: String) {
  * A whole batch is applied inside one `Snapshot.withMutableSnapshot` transaction by
  * [ComposeRustHost], so no intermediate tree state is ever drawn.
  */
+/** The most bytes a media player keeps from an asset; anything longer is opened by URL. */
+internal const val MEDIA_ASSET_LIMIT_BYTES = 16 * 1024 * 1024
+
 class NodeTable {
     private val nodes = mutableStateMapOf<Int, Node>()
 
@@ -425,6 +456,10 @@ class NodeTable {
      */
     internal val pointers: dev.darkpyonix.composerust.foundation.PointerRouter =
         dev.darkpyonix.composerust.foundation.PointerRouter { id -> nodes.containsKey(id) }
+
+    /** The nodes that carry a nested scroll connection, and the containers that fill in the wheel. */
+    internal val nestedScroll: dev.darkpyonix.composerust.foundation.NestedScrollRegistry =
+        dev.darkpyonix.composerust.foundation.NestedScrollRegistry()
 
     val notifications: dev.darkpyonix.composerust.ui.platform.NotificationCenter =
         dev.darkpyonix.composerust.ui.platform.NotificationCenter()
@@ -910,6 +945,9 @@ class NodeTable {
             is Mutation.AttachNativeView -> attachNativeView(mutation)
             is Mutation.FocusNativeView -> focusNativeView(mutation)
 
+            // A command to a media player. Checked here and queued on the node; the player
+            // carries it out where the node is drawn, in the order the commands came.
+            is Mutation.MediaAction -> mediaAction(mutation)
             // Commands for a page. Each goes to the node's view when it has one and waits for
             // it otherwise. Content sent as an asset is read here, while the asset is still
             // registered: the Host releases it once the batch is applied.
@@ -922,6 +960,22 @@ class NodeTable {
                 node.webView?.fail(id)
             }
         }
+    }
+
+    private fun mediaAction(mutation: Mutation.MediaAction) {
+        val node = nodes[mutation.nodeId] ?: run {
+            fail(TableError.UNKNOWN_NODE, "MediaAction for unknown node ${mutation.nodeId}")
+            return
+        }
+        if (node.widget != WidgetKind.VideoPlayer && node.widget != WidgetKind.AudioPlayer) {
+            fail(
+                TableError.INVALID_MEDIA_COMMAND,
+                "MediaAction ${mutation.op} on ${node.widget} ${node.id}, which plays nothing",
+            )
+            return
+        }
+        node.mediaCommands.addLast(mutation)
+        node.mediaCommandRevision += 1
     }
 
     /** The `WebView` a web command names, or null after reporting that it names none. */
@@ -1582,6 +1636,20 @@ class NodeTable {
                 return
             }
         }
+        if (mutation.property == PropertyKind.ImagePlayback) {
+            val tag = (mutation.value as? PropertyValue.Integer)?.value
+            if (tag != null && tag !in 0L..2L) {
+                // A way of playing this renderer does not know is a newer or a broken Host.
+                // The picture plays as one that never chose does.
+                fail(
+                    TableError.UNSUPPORTED_PROPERTY,
+                    "image ${node.id} was given playback $tag, which is not Auto (0), " +
+                        "Paused (1) or Once (2); it plays as Auto",
+                )
+                node.props.remove(mutation.property)
+                return
+            }
+        }
         if (mutation.property == PropertyKind.SheetDetents) {
             val bits = (mutation.value as? PropertyValue.Integer)?.value
             if (bits != null && bits and SHEET_DETENT_MASK.toLong().inv() != 0L) {
@@ -1625,6 +1693,35 @@ class NodeTable {
             node.props[mutation.property] = mutation.value
         }
         if (node.code != null) feedCode(node, mutation.property, mutation.value)
+        if (mutation.property == PropertyKind.MediaUrl || mutation.property == PropertyKind.MediaAsset) {
+            // One source or the other. Both is a player the Host has not decided about, and
+            // guessing one would play something nobody chose, so neither is kept.
+            if (node.props.containsKey(PropertyKind.MediaUrl) && node.props.containsKey(PropertyKind.MediaAsset)) {
+                fail(
+                    TableError.INVALID_MEDIA_COMMAND,
+                    "${node.widget} ${node.id} was given a URL and an asset both; it plays neither",
+                )
+                node.props.remove(PropertyKind.MediaUrl)
+                node.props.remove(PropertyKind.MediaAsset)
+            }
+        }
+        if (mutation.property == PropertyKind.MediaAsset) {
+            // An asset registered already is checked now; one registered later is checked
+            // when the player opens it, and fails there with Unsupported.
+            val id = (mutation.value as? PropertyValue.Integer)?.value?.toInt()
+            val asset = id?.let { assets.asset(it) }
+            val refusal = when {
+                asset == null -> null
+                asset !is Asset.Bytes -> "asset $id is not registered as bytes"
+                asset.bytes.size > MEDIA_ASSET_LIMIT_BYTES ->
+                    "asset $id is ${asset.bytes.size} bytes; a player keeps at most $MEDIA_ASSET_LIMIT_BYTES"
+                else -> null
+            }
+            if (refusal != null) {
+                fail(TableError.INVALID_MEDIA_COMMAND, "${node.widget} ${node.id}: $refusal; it plays nothing")
+                node.props.remove(PropertyKind.MediaAsset)
+            }
+        }
         if (mutation.property == PropertyKind.OnBackRequested) {
             val changed = if (mutation.value is PropertyValue.Integer) backNodes.add(node.id) else backNodes.remove(node.id)
             if (changed) backRevision++
@@ -1821,6 +1918,7 @@ class NodeTable {
 
     private fun removeSubtree(nodeId: Int) {
         val node = nodes.remove(nodeId) ?: return
+        node.removed = true
         if (codeNodes.remove(nodeId) != null) {
             // A query the editor had not answered yet is answered now, with nothing on
             // screen: it never will be otherwise.
@@ -1831,6 +1929,11 @@ class NodeTable {
         node.scroll?.let(scrolls::forget)
         if (backNodes.remove(nodeId)) backRevision++
         if (node.nativeHandle != 0L) nativeHandles.remove(node.nativeHandle)
+        // The platform's player goes with its node, and only then: a player moved to
+        // another parent keeps playing.
+        node.media?.release()
+        node.media = null
+        node.mediaCommands.clear()
         node.webPending.clear()
         if (node.widget == WidgetKind.Window) {
             windowThemes.remove(nodeId)
@@ -1956,6 +2059,27 @@ class NodeTable {
             WidgetKind.Window,
         )
 
+        /**
+         * The widgets that can hear the nested scroll inside them: the layout containers a
+         * screen is built from, the lazy lists and the code editor. Each of them can hold a
+         * scroll container or be one.
+         */
+        internal val NESTED_SCROLL_LISTENERS: Set<WidgetKind> = setOf(
+            WidgetKind.Column,
+            WidgetKind.Row,
+            WidgetKind.Box,
+            WidgetKind.Card,
+            WidgetKind.Surface,
+            WidgetKind.ScrollColumn,
+            WidgetKind.ScrollRow,
+            WidgetKind.SelectionContainer,
+            WidgetKind.Spacer,
+            WidgetKind.LazyColumn,
+            WidgetKind.LazyRow,
+            WidgetKind.LazyGrid,
+            WidgetKind.CodeEditor,
+        )
+
         internal fun supportsProperty(widget: WidgetKind, property: PropertyKind): Boolean =
             when (property) {
                 // The name assistive technology reads can be given to any node.
@@ -2017,6 +2141,12 @@ class NodeTable {
                 // and by the window they are in.
                 PropertyKind.OnBackRequested -> widget in BACK_LISTENERS
 
+                // A nested scroll subscription, handler and mask, belongs to the widgets that
+                // can hold a scroll or be one.
+                PropertyKind.OnNestedScroll,
+                PropertyKind.NestedScrollKinds,
+                -> widget in NESTED_SCROLL_LISTENERS
+
                 // Whether a platform view shows, and who hears its focus move. A `WebView` is
                 // a platform view slot whose view the renderer makes, so it takes both.
                 PropertyKind.NativeVisible,
@@ -2046,6 +2176,25 @@ class NodeTable {
                 PropertyKind.OnWebProcessGone,
                 PropertyKind.OnWebViewUnavailable,
                 -> widget == WidgetKind.WebView
+
+                // A media player's source, the state the Host wants, its controls and its
+                // listeners. A poster is a video's alone.
+                PropertyKind.MediaUrl,
+                PropertyKind.MediaAsset,
+                PropertyKind.MediaPlaying,
+                PropertyKind.MediaMuted,
+                PropertyKind.MediaVolume,
+                PropertyKind.MediaLooping,
+                PropertyKind.MediaRate,
+                PropertyKind.MediaControls,
+                PropertyKind.MediaPositionIntervalMs,
+                PropertyKind.MediaDescription,
+                PropertyKind.MediaBackground,
+                PropertyKind.OnMediaStateChanged,
+                PropertyKind.OnMediaError,
+                -> widget == WidgetKind.VideoPlayer || widget == WidgetKind.AudioPlayer
+
+                PropertyKind.VideoPoster -> widget == WidgetKind.VideoPlayer
 
                 // Pointer subscription, cursor and selectability belong to the nodes a
                 // pointer can sit over as a region: the containers, text and the HTML
@@ -2488,7 +2637,10 @@ class NodeTable {
 
                 // How a picture is laid into its box. An icon takes its design system's
                 // optical size, so only an image has a box to lay it into.
-                PropertyKind.ContentScale -> widget == WidgetKind.Image
+                PropertyKind.ContentScale -> widget == WidgetKind.Image || widget == WidgetKind.VideoPlayer
+
+                // Whether an animated picture plays. Only an image plays one.
+                PropertyKind.ImagePlayback -> widget == WidgetKind.Image
 
                 // Whether a bar across the top of a screen draws the design system's
                 // hairline separator underneath.

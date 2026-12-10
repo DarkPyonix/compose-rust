@@ -1,5 +1,8 @@
 package dev.darkpyonix.composerust.foundation.code
 
+import dev.darkpyonix.composerust.foundation.ScrollRoom
+import dev.darkpyonix.composerust.foundation.editorEdgeWheel
+import dev.darkpyonix.composerust.foundation.editorWheelGate
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.border
@@ -1296,6 +1299,20 @@ internal class EditorScroll {
         (before - next).toFloat()
     }
 
+    /**
+     * [scrollable] as something that knows its edges, for what asks only whether the view can
+     * move further. The state the gestures drive does not say, so Compose's own wheel and
+     * drag handling over the editor are unchanged by it.
+     */
+    val edges: ScrollableState = object : ScrollableState by scrollable, ScrollRoom {
+        override val canScrollBackward: Boolean get() = offset > 0
+        override val canScrollForward: Boolean get() = offset < max
+
+        override fun roomBackward(): Float = offset.toFloat()
+
+        override fun roomForward(): Float = (max - offset).toFloat()
+    }
+
     fun scrollTo(value: Int) {
         remainder = 0f
         offset = value.coerceIn(0, max)
@@ -1582,7 +1599,9 @@ private fun FieldSurface(
                         start = with(density) { minimapLeft.toDp() },
                         end = with(density) { minimapRight.toDp() },
                     )
+                    .editorEdgeWheel(vertical.edges, vertical = true)
                     .scrollable(vertical.scrollable, Orientation.Vertical)
+                    .editorWheelGate()
                     .drawBehind {
                         val scroll = vertical.offset - padTopPx
                         translate(top = -scroll.toFloat()) {
@@ -1648,7 +1667,9 @@ private fun FieldSurface(
                         // is off by pixels once there is content padding. Along the line it
                         // still scrolls.
                         .then(KeepVerticalScroll)
-                        .horizontalScroll(horizontal),
+                        .editorEdgeWheel(horizontal, vertical = false)
+                        .horizontalScroll(horizontal)
+                        .editorWheelGate(),
                 ) {
                     val minWidthPx = (viewportWidth - gutterWidthPx - textInsetPx - minimapLeft - minimapRight).coerceAtLeast(0)
                     run {
@@ -1767,7 +1788,8 @@ private fun FieldSurface(
                     rowPx,
                     Modifier
                         .align(if (look.minimapSide == MinimapSide.Left) Alignment.TopStart else Alignment.TopEnd)
-                        .scrollable(vertical.scrollable, Orientation.Vertical),
+                        .scrollable(vertical.scrollable, Orientation.Vertical)
+                        .editorWheelGate(),
                     padTopPx,
                     padBottomPx,
                 )

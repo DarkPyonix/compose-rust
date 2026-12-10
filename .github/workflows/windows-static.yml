@@ -272,6 +272,10 @@ jobs:
         # also links what they decide.
         run: cargo test -p compose-rust --no-default-features --test windows_crt
 
+      - name: Install what the AVIF decoder is built with
+        shell: bash
+        run: bash .github/scripts/install-avif-tools.sh
+
       - name: Build the static renderer
         id: renderer
         # --release, as the macOS and Linux kits are built (static-renderer.yml). Without it

@@ -128,6 +128,7 @@ $ForkWindowDir = Join-Path $RepoDir ".scratch\fork-window\$WindowRevision"
 $WindowCDir = Join-Path $ForkWindowDir "extended\window\windows-shared\c"
 $WindowSource = Join-Path $WindowCDir "win32_window.c"
 $NotificationsSource = Join-Path $WindowCDir "win32_notifications.c"
+$MediaControlsSource = Join-Path $WindowCDir "win32_media_controls.c"
 $DcompSource = Join-Path $WindowCDir "win32_dcomp.cpp"
 $KotlinWrapper = Join-Path $ProjectDir "kotlin.bat"
 $ClasspathFile = Join-Path $BuildDir "classpath-windows.txt"
@@ -381,6 +382,40 @@ if ($LASTEXITCODE -ne 0) {
     Fail "MSVC could not compile $NotificationsSource"
 }
 
+# The media keys and the Now Playing flyout, through the Windows Runtime's
+# SystemMediaTransportControls. Plain C by the same means as the toasts, with its press queue
+# in a header beside it.
+$MediaControlsObject = Join-Path $ObjDir "win32_media_controls.obj"
+Invoke-Native { & cl.exe /nologo /c /O2 /std:c11 "/I$WindowCDir" "/Fo$MediaControlsObject" $MediaControlsSource }
+if ($LASTEXITCODE -ne 0) {
+    Fail "MSVC could not compile $MediaControlsSource"
+}
+# AVIF. Windows reads it through WIC when the AV1 video extension is installed
+# (windows\native\dxc_wic_avif.c); without the extension, the libavif and dav1d this image
+# carries read it, so an AVIF is never unreadable. Both register into the slots that
+# desktop\c\dxc_avif_graal.c defines and the image's Kotlin calls. build-avif.sh compiles
+# with clang-cl and llvm-lib in MSVC mode, so its library links into this MSVC image.
+$AvifDir = Join-Path $ObjDir "avif"
+$AvifLog = Join-Path $ObjDir "avif.log"
+Write-Host "==> AVIF decoder (libavif, dav1d) for windows-x64"
+& bash ((Join-Path $ProjectDir "scripts\build-avif.sh") -replace '\\', '/') --target windows-x64 --out ($AvifDir -replace '\\', '/') *> $AvifLog
+if ($LASTEXITCODE -ne 0) {
+    Get-Content $AvifLog -Tail 40 | Write-Host
+    Fail "the AVIF decoder did not build" @("Full log: $AvifLog")
+}
+$AvifLibrary = Join-Path $AvifDir "dxc_avif.lib"
+$AvifSlotsSource = Join-Path $NativeDir "c\dxc_avif_graal.c"
+$AvifSlotsObject = Join-Path $ObjDir "dxc_avif_graal.obj"
+Invoke-Native { & cl.exe /nologo /c /O2 /std:c11 "/Fo$AvifSlotsObject" $AvifSlotsSource }
+if ($LASTEXITCODE -ne 0) {
+    Fail "MSVC could not compile $AvifSlotsSource"
+}
+$WicAvifSource = Join-Path $ProjectDir "windows\native\dxc_wic_avif.c"
+$WicAvifObject = Join-Path $ObjDir "dxc_wic_avif.obj"
+Invoke-Native { & cl.exe /nologo /c /O2 /std:c11 "/Fo$WicAvifObject" $WicAvifSource }
+if ($LASTEXITCODE -ne 0) {
+    Fail "MSVC could not compile $WicAvifSource"
+}
 # The webview C of an image with web content: the fork's WebView2 host against the WebView2 SDK,
 # with the SDK's static loader, so no WebView2Loader.dll ships. The runtime is loaded at the
 # first `WebView` node.
@@ -447,6 +482,11 @@ $NativeImageArgs = @(
     "-H:NativeLinkerOption=$WindowObject",
     "-H:NativeLinkerOption=$DcompObject",
     "-H:NativeLinkerOption=$NotificationsObject",
+    "-H:NativeLinkerOption=$MediaControlsObject",
+    "-H:NativeLinkerOption=$AvifSlotsObject",
+    "-H:NativeLinkerOption=$WicAvifObject",
+    "-H:NativeLinkerOption=$AvifLibrary",
+    "-H:NativeLinkerOption=windowscodecs.lib",
     # Named rather than left to the linker. Direct3D and DXGI resolve nowhere else, and
     # dxguid carries the interface identifiers that C code has to name as values because
     # it cannot ask for them the way C++ does. user32 is where the window, its messages

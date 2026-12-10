@@ -23,6 +23,8 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     // with no ICU data file beside it. A failure stops here, before a window, so the build
     // sees it.
     if (runTextSelfCheckIfAsked() == false) return RendererApi.RUN_FAILED
+    // The media players: Media Foundation's media engine.
+    installWindowsMedia()
     // Web content, in a renderer built with it: WebView2 is loaded at the first `WebView`
     // node, never before.
     installWebViews(applicationIdentity(executablePath()))
@@ -37,6 +39,9 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     // This renderer's windows have a place for the Host's platform views, so a batch
     // that attaches one is not refused.
     dev.darkpyonix.composerust.foundation.NativeViewPlatform.available = true
+    // AVIF through WIC where the AV1 extension is installed, and through the decoder the
+    // renderer carries where it is not.
+    dev.darkpyonix.composerust.ui.node.installNativeAvif()
     Win32EditMenu.install()
     Notifications.platform = Win32Notifications()
     // Windows' "Show animations in Windows" is the reduced-motion setting the Host is told and
