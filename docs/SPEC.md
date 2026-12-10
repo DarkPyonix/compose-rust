@@ -4728,7 +4728,7 @@ Rust 테스트와 Kotlin 인터프리터 테스트는 CI의 "Test"에서, 창을
 
 수용 기준.
 1. 폭 300의 `Row`에 `[Column.weight(1){긴 Text 둘}, 폭을 정하지 않은 Box{Text}]`를 넣으면 Box의 폭이 그 Text의 `maxIntrinsicWidth`에 안쪽 여백을 더한 값과 같고 `Row`의 폭보다 작습니다.
-2. 같은 `Row`에서 Column의 폭은 가장 긴 어절의 폭 이상이고, 어떤 줄도 한 글자만 담지 않습니다. 폭 300의 `Row`에 `[Column.weight(1){Text}, 폭 290의 Box]`를 넣어 남은 폭(10)이 가장 긴 어절보다 좁으면, Column의 폭은 10이고 그 어절은 한 줄에 남아 끊기지 않으며 그림은 Column의 경계에서 잘립니다 `[leader, 2026-12-04, 이슈 #1171]`(fr70_weighted_text_keeps_room_for_the_longest_word).
+2. 같은 `Row`에서 Column의 폭은 가장 긴 어절의 폭 이상이고, 어떤 줄도 한 글자만 담지 않습니다. 폭 300의 `Row`에 `[Column.weight(1){Text}, 폭 290의 Box]`를 넣어 남은 폭(10)이 가장 긴 어절보다 좁으면, Column의 폭은 10이고 그 어절은 한 줄에 남아 끊기지 않으며 그림은 Column의 경계에서 잘립니다 `[leader, 2026-12-04, 이슈 #1171]`(fr70_weighted_text_keeps_room_for_the_longest_word). 측정 호출은 부모의 경계가 아니라 가장 긴 어절을 포함한 전체 폭을 답하고, 그 어절은 경계를 넘칩니다(CSS `overflow-wrap: normal`). 경계에서 잘리는 것은 가중치를 받은 `Row` 안에서 그려지는 `Text`뿐입니다 `[leader, 2026-12-11, 이슈 #1107, #1171]`.
 3. FR-61의 기존 시험은 그대로 통과합니다.
 4. 테두리와 `PaddingEach(20, 16, 20, 16)`을 가진 `Box` 안의 `Row` -> `Column(Weight(1))` -> `Canvas`에서 `x = 0` 위치의 1px 스트로크가 잘리지 않고 `Padding(16) + Spacer(4)` 구성과 픽셀 단위로 일치합니다(`PaddingXyWeightedClipTest`, `fr70_padding_xy_slot_order`).
 
@@ -5525,7 +5525,7 @@ pub mod storage {
 3. 그림자도 오프셋도 없는 노드는 둘 다 보내지 않습니다.
 4. `Text`와 `TextField`는 준 글꼴과 `Text`의 `word_break`를 속성으로 보내고, 주지 않으면 보내지 않습니다.
 
-**긴 토큰의 줄바꿈과 TextField의 단어 나눔**(이슈 #443, #444). `Text::overflow_wrap(OverflowWrap)`이 있습니다. `Normal`(기본)과 `Anywhere`입니다. `Anywhere`이면 한 줄에 들어가지 않는 긴 토큰(경로, URL, 붙여 쓴 영문)은 `word_break`가 `KeepAll`이어도 그 안에서 줄을 바꿉니다. 들어가는 토큰의 줄바꿈 규칙은 바뀌지 않습니다(CSS `overflow-wrap: anywhere`). `TextField`에도 `word_break(WordBreak)`와 `overflow_wrap(OverflowWrap)`이 있고, 입력한 글과 자리표시 글자 모두에 적용됩니다. 각각 속성 하나를 보내고, 부르지 않으면 보내지 않습니다. 수용 기준: 폭 120dp에서 `KeepAll`과 `Anywhere`인 글의 공백 없는 40자 토큰이 잘리지 않고 여러 줄로 그려지고, 한글 문장은 여전히 띄어쓰기에서만 줄을 바꿉니다(fr58_overflow_wrap_anywhere_breaks_long_tokens). `Anywhere` 없이 `KeepAll`인 글이 폭 120dp의 `Row`에서 `weight`를 받으면, 공백 없는 긴 토큰은 한 줄에 남아 그 안에서 줄을 바꾸지 않고, 글의 폭은 부모의 경계가 남긴 120이며 그림은 그 경계에서 잘립니다 `[leader, 2026-12-04, 이슈 #1171]`(fr58_without_overflow_wrap_a_keep_all_token_keeps_the_text_wide). `KeepAll`인 필드의 한글 자리표시 글자가 낱말 가운데에서 줄을 바꾸지 않습니다(fr58_text_field_word_break_applies_to_the_hint).
+**긴 토큰의 줄바꿈과 TextField의 단어 나눔**(이슈 #443, #444). `Text::overflow_wrap(OverflowWrap)`이 있습니다. `Normal`(기본)과 `Anywhere`입니다. `Anywhere`이면 한 줄에 들어가지 않는 긴 토큰(경로, URL, 붙여 쓴 영문)은 `word_break`가 `KeepAll`이어도 그 안에서 줄을 바꿉니다. 들어가는 토큰의 줄바꿈 규칙은 바뀌지 않습니다(CSS `overflow-wrap: anywhere`). `TextField`에도 `word_break(WordBreak)`와 `overflow_wrap(OverflowWrap)`이 있고, 입력한 글과 자리표시 글자 모두에 적용됩니다. 각각 속성 하나를 보내고, 부르지 않으면 보내지 않습니다. 수용 기준: 폭 120dp에서 `KeepAll`과 `Anywhere`인 글의 공백 없는 40자 토큰이 잘리지 않고 여러 줄로 그려지고, 한글 문장은 여전히 띄어쓰기에서만 줄을 바꿉니다(fr58_overflow_wrap_anywhere_breaks_long_tokens). `Anywhere` 없이 `KeepAll`인 글이 폭 120dp의 `Row`에서 `weight`를 받으면, 공백 없는 긴 토큰은 한 줄에 남아 그 안에서 줄을 바꾸지 않고, 그려지는 글의 폭은 부모의 경계가 남긴 120이며 그림은 그 경계에서 잘립니다 `[leader, 2026-12-04, 이슈 #1171]`. 같은 글의 측정 호출은 잘리지 않은 토큰 전체의 폭을 답하고, 그 토큰은 경계를 넘칩니다(CSS `overflow-wrap: normal`). 잘림은 가중치를 받은 `Row` 안에서 그려지는 `Text`에만 적용됩니다 `[leader, 2026-12-11, 이슈 #1107, #1171]`(fr58_without_overflow_wrap_a_keep_all_token_keeps_the_text_wide). `KeepAll`인 필드의 한글 자리표시 글자가 낱말 가운데에서 줄을 바꾸지 않습니다(fr58_text_field_word_break_applies_to_the_hint).
 
 ### FR-59 작은 진행 표시 고리의 획 굵기 (`Agreed`, 이슈 #377)
 
