@@ -2227,6 +2227,10 @@ class NodeTable {
                 // by item through their own state and do not take it.
                 PropertyKind.Snap -> widget == WidgetKind.ScrollRow || widget == WidgetKind.ScrollColumn
 
+                // How a plain scroll container draws its scrollbar. The lazy containers
+                // do not draw this bar.
+                PropertyKind.ScrollbarWidth -> widget == WidgetKind.ScrollRow || widget == WidgetKind.ScrollColumn
+
                 // The tallest a sheet grows. A dialog sizes itself to its content.
                 PropertyKind.MaxHeightFraction -> widget == WidgetKind.Sheet
 
