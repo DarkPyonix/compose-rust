@@ -155,6 +155,68 @@ class CodeEditorViewZoneTest {
     }
 
     /**
+     * Criterion 24.2. A zone two rows high above the first line puts line 0 two rows down.
+     * The lines on screen still start at 0, Up from line 0 does not go into the zone, and a
+     * line put in front of line 0 goes below the zone.
+     */
+    @Test
+    fun fr38_view_zone_above_the_first_line() {
+        installDrawnCodeEditor()
+        for (path in listOf(CodeEditorPath.Windowed, CodeEditorPath.Drawn)) {
+            defaultCodeEditorPath = path
+            runComposeUiTest {
+                val connection = FakeHostConnection(
+                    listOf(
+                        theme(),
+                        Mutation.Create(EDITOR, WidgetKind.CodeEditor),
+                        Mutation.SetModifier(EDITOR, 0, ProtocolModifier.Size(320f, 240f)),
+                        Mutation.SetProp(EDITOR, PropertyKind.Text, PropertyValue.Text("zero\none\ntwo")),
+                        Mutation.SetProp(EDITOR, PropertyKind.OnVisibleRangeChange, PropertyValue.Integer(ON_VISIBLE)),
+                        Mutation.SetProp(EDITOR, PropertyKind.ViewZones, PropertyValue.Bytes(viewZones(-1 to 2f))),
+                    ),
+                )
+                val host = show(connection)
+                assertEquals(emptyList(), connection.events.filterIsInstance<HostEvent.ProtocolError>(), "$path")
+                val model = host().table.node(EDITOR)!!.code!!
+                assertTrue(model.viewZones.single().beforeFirstLine, "$path")
+                val row = top(connection, host, 1, 2) - top(connection, host, 2, 1)
+                assertTrue(row > 10, "$path: a row is $row pixels")
+                val first = top(connection, host, 3, 0)
+                assertEquals(row, top(connection, host, 4, 1) - first, "$path: the zone came between lines 0 and 1")
+                val visible = connection.nodeEvents.filterIsInstance<HostEvent.VisibleRangeChanged>().last()
+                assertEquals(0, visible.firstLine, "$path: the lines on screen start at the zone")
+
+                val target: SemanticsNodeInteraction = if (path == CodeEditorPath.Drawn) {
+                    onNodeWithTag(nodeTestTag(EDITOR)).also { it.performMouseInput { click(Offset(width - 4f, height - 4f)) } }
+                } else {
+                    onNodeWithTag(CODE_EDITOR_FIELD_TAG, useUnmergedTree = true).also { it.requestFocus() }
+                }
+                waitForIdle()
+                connection.scheduleFrame(listOf(Mutation.SetSelection(EDITOR, 0, 0, 2, 0, 2)))
+                host().renderFrame(0L)
+                waitForIdle()
+                target.performKeyInput { pressKey(Key.DirectionUp) }
+                waitForIdle()
+                assertEquals(0, model.selection.caret.line, "$path: Up left line 0")
+                assertTrue(model.selection.collapsed, "$path")
+
+                // A line put in front of line 0 goes below the zone.
+                connection.scheduleFrame(listOf(Mutation.EditCode(EDITOR, 1, 0, 0, 0, 0, 0, "new\n")))
+                host().renderFrame(0L)
+                waitForIdle()
+                assertTrue(model.viewZones.single().beforeFirstLine, "$path: the zone moved off the top")
+                assertEquals(first, top(connection, host, 5, 0), "$path: the new line is not below the zone")
+
+                // Without the zone, line 0 comes up by the zone's two rows.
+                connection.scheduleFrame(listOf(Mutation.SetProp(EDITOR, PropertyKind.ViewZones, PropertyValue.Bytes(ByteArray(0)))))
+                host().renderFrame(0L)
+                waitForIdle()
+                assertEquals(first - 2 * row, top(connection, host, 6, 0), "$path: the zone did not hold line 0 two rows down")
+            }
+        }
+    }
+
+    /**
      * The model's part: a zone follows its line as lines come and go before it and stays put
      * as its own line is typed on; a zone after a line the document does not have, or one
      * that is not a height, is refused with a protocol error and the rest are kept.
@@ -192,5 +254,15 @@ class CodeEditorViewZoneTest {
         assertEquals(listOf(0), table.node(EDITOR)!!.code!!.viewZones.map { it.afterLine })
         assertTrue(NodeTable.supportsProperty(WidgetKind.CodeEditor, PropertyKind.ViewZones))
         assertFalse(NodeTable.supportsProperty(WidgetKind.TextField, PropertyKind.ViewZones))
+
+        // A zone above the first line takes rows before line 0 and stays there through edits.
+        val above = CodeEditorModel("a\nb")
+        above.setViewZones(listOf(ViewZoneRecord(-1, 2f, "")))
+        assertEquals(emptyList(), above.drainOutput())
+        val rows = RowMap.of(above)
+        assertEquals(40, rows.textTopPx(0, 20))
+        assertEquals(0, rows.lineAtPx(5, 20), "a point in the zone above belongs to line 0, never to a line before it")
+        above.edit(CodePosition(0, 0), CodePosition(0, 0), "top\n", EditOrigin.Reader)
+        assertTrue(above.viewZones.single().beforeFirstLine)
     }
 }

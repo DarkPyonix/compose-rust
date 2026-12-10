@@ -1830,6 +1830,20 @@ fn fr38_view_zones_round_trip_on_the_wire() {
     );
 }
 
+/// A zone above the first line travels as the largest line number, the one value no line
+/// of a document can have, and reads back as the same zone.
+#[test]
+fn fr38_view_zone_above_the_first_line_on_the_wire() {
+    use compose_rust::code::{ViewZone, ViewZones};
+    let zone = ViewZone::before_first_line(2.0);
+    assert_eq!(zone.after_line, u32::MAX);
+    assert_eq!(zone.height_lines, 2.0);
+    let zones = ViewZones::new([zone.clone().with_text("removed")]);
+    let bytes = zones.as_bytes();
+    assert_eq!(&bytes[0..4], &u32::MAX.to_le_bytes());
+    assert_eq!(zones.zones(), vec![zone.with_text("removed")]);
+}
+
 /// A snippet travels as one 36-byte record with tag 40: the node, the version its range was
 /// written against, the range and a reference to the snippet's text, every byte of it as it
 /// was sent.

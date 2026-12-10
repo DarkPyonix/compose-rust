@@ -670,7 +670,7 @@ internal class RowMap(
             val lenses = model.lensesByLine().map { it.first }.filter { line -> !model.isHidden(line) }.toIntArray()
             val ghost = model.ghostText?.takeIf { !model.isHidden(it.start.line) }
             // A zone after a line a fold hides is folded away with it.
-            val zones = model.viewZones.filter { !model.isHidden(it.afterLine) }.sortedBy { it.afterLine }
+            val zones = model.viewZones.filter { it.beforeFirstLine || !model.isHidden(it.afterLine) }.sortedBy { it.afterLine }
             return RowMap(
                 model.document.lineCount,
                 lenses,
@@ -1134,6 +1134,21 @@ internal class EditorDisplay(
         // line a fold starts on, they go after the lines the fold hides.
         if (model.viewZones.isNotEmpty()) {
             val zoneStyle = SpanStyle(color = look.lens)
+            // The zones above the first line are rows in front of the text, the way a lens
+            // row is: a caret at the start of the document stays after them, and moving up
+            // from the first line finds no text row to go to.
+            if (start == 0) {
+                val body = StringBuilder()
+                for (zone in model.viewZones) {
+                    if (!zone.beforeFirstLine) continue
+                    val rows = max(1, zone.heightLines.roundToInt())
+                    for (row in 0 until rows) {
+                        body.append(if (row == 0) zone.text.substringBefore('\n').ifEmpty { " " } else " ").append('\n')
+                    }
+                }
+                // First among what goes in front of offset 0, so it is above a lens on the first line.
+                if (body.isNotEmpty()) insertions.add(0, Insertion(0, 0, body.toString(), zoneStyle))
+            }
             val byLine = model.viewZones
                 .filter { it.afterLine in start until end && !model.isHidden(it.afterLine) }
                 .groupBy { it.afterLine }
@@ -2098,9 +2113,13 @@ private fun moveOverRows(window: FieldWindow, layout: TextLayoutResult, down: Bo
     val x = layout.getHorizontalPosition(shown, true)
     var row = layout.getLineForOffset(shown)
     val step = if (down) 1 else -1
+    var passed = false
     while (true) {
         row += step
-        if (row < 0 || row >= layout.lineCount) return false
+        // Past rows that are only shown and off the end: the caret stays where it is rather
+        // than going into them, as it does above a zone over the first line.
+        if (row < 0 || row >= layout.lineCount) return passed
+        passed = true
         val (_, insertion) = window.toFieldOffset(layout.getLineStart(row))
         if (insertion == null) break
     }

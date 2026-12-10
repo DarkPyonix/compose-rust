@@ -91,9 +91,20 @@ fun LiveGutterMark.changeMark(): ChangeMark? {
 /**
  * Room after a line that is not text, the way a diff leaves blank rows to line its two sides
  * up: [heightLines] rows high, with [text] drawn dimmed in it. It follows its line through
- * edits, and the caret, the selection and a copy pass over it.
+ * edits, and the caret, the selection and a copy pass over it. An [afterLine] of
+ * [BEFORE_FIRST_LINE] puts it above the first line, where it stays as lines are put in front.
  */
-class LiveViewZone(var afterLine: Int, val heightLines: Float, val text: String)
+class LiveViewZone(var afterLine: Int, val heightLines: Float, val text: String) {
+    val beforeFirstLine: Boolean get() = afterLine == BEFORE_FIRST_LINE
+
+    companion object {
+        /**
+         * The line a zone above the first line follows. The wire sends the largest unsigned
+         * line number, which no document has, and it reads as -1 here.
+         */
+        const val BEFORE_FIRST_LINE = -1
+    }
+}
 
 /** A range the Host asked to have brought into view. A new request is a new object. */
 class RevealRequest(val start: CodePosition, val end: CodePosition, val align: RevealAlign)
@@ -1067,7 +1078,8 @@ class CodeEditorModel(
     fun setViewZones(records: List<ViewZoneRecord>) {
         zoneList.clear()
         for (record in records) {
-            if (record.afterLine < 0 || record.afterLine >= document.lineCount) {
+            val above = record.afterLine == LiveViewZone.BEFORE_FIRST_LINE
+            if (!above && (record.afterLine < 0 || record.afterLine >= document.lineCount)) {
                 output += EditorOutput.Error(
                     "a view zone follows line ${record.afterLine}, and the document has ${document.lineCount} lines",
                 )
@@ -2135,7 +2147,9 @@ class CodeEditorModel(
             // A zone stays after its line: a line typed in front of it moves it down, typing on
             // its line leaves it, and where its line is deleted it goes to the line the
             // deletion closed up on.
+            // A zone above the first line stays above whatever line is first.
             for (zone in zoneList) {
+                if (zone.beforeFirstLine) continue
                 zone.afterLine = CodeDocument.map(CodePosition(zone.afterLine, 0), change, Bias.After).line
                     .coerceIn(0, document.lineCount - 1)
             }

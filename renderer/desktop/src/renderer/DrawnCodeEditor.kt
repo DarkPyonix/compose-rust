@@ -936,7 +936,8 @@ private fun DrawScope.drawLines(
     // The view zones after the lines on screen: room that is not text, its text dimmed.
     for (index in 0 until rows.zoneCount) {
         val line = rows.zoneLine(index)
-        if (line < first || line > last) continue
+        // A zone above the first line is on screen with the first line.
+        if (max(line, 0) < first || line > last) continue
         val text = rows.zoneText(index).substringBefore('\n')
         if (text.isEmpty()) continue
         val top = rows.zoneTopPx(index, state.rowPx).toFloat()

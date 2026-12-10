@@ -1226,7 +1226,8 @@ impl GutterDecorations {
 /// with the other, or a note between two lines.
 ///
 /// `after_line` is the line it follows in the document as it is when the list arrives, from
-/// zero. The zone then follows that line through the reader's edits. `height_lines` is how
+/// zero, or [`ViewZone::before_first_line`] for a zone above the first line. The zone then
+/// follows that line through the reader's edits. `height_lines` is how
 /// tall it is in rows, and need not be whole. The caret, a selection and a copy pass over it,
 /// and the lines on screen are reported as the document's own lines. `text`, where there is
 /// any, is drawn dimmed on its first row.
@@ -1237,7 +1238,22 @@ pub struct ViewZone {
     pub text: String,
 }
 
+/// The `after_line` that places a zone above the first line. No line of a document can have
+/// this number, so it never collides with a real line.
+const BEFORE_FIRST_LINE: u32 = u32::MAX;
+
 impl ViewZone {
+    /// A zone above the first line. It scrolls with the document, and a line inserted at the
+    /// top of the document goes below it, the way lines removed from the top of a diff sit.
+    pub fn before_first_line(height_lines: f32) -> Self {
+        Self::new(BEFORE_FIRST_LINE, height_lines)
+    }
+
+    /// Whether this zone sits above the first line rather than after one.
+    pub fn is_before_first_line(&self) -> bool {
+        self.after_line == BEFORE_FIRST_LINE
+    }
+
     pub fn new(after_line: u32, height_lines: f32) -> Self {
         Self {
             after_line,
