@@ -30,6 +30,7 @@ import platform.AVFoundation.AVPlayerItemStatusReadyToPlay
 import platform.AVFoundation.AVPlayerItemVideoOutput
 import platform.AVFoundation.AVPlayerTimeControlStatusPlaying
 import platform.AVFoundation.AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate
+import platform.AVFoundation.addOutput
 import platform.AVFoundation.currentItem
 import platform.AVFoundation.currentTime
 import platform.AVFoundation.duration
@@ -37,6 +38,7 @@ import platform.AVFoundation.pause
 import platform.AVFoundation.play
 import platform.AVFoundation.presentationSize
 import platform.AVFoundation.rate
+import platform.AVFoundation.replaceCurrentItemWithPlayerItem
 import platform.AVFoundation.seekToTime
 import platform.AVFoundation.setMuted
 import platform.AVFoundation.setRate
@@ -61,7 +63,6 @@ import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSNumber
 import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSTemporaryDirectory
-import platform.Foundation.NSTimer
 import platform.Foundation.NSURL
 import platform.Foundation.NSUUID
 import platform.Foundation.create
@@ -83,14 +84,14 @@ import kotlin.math.roundToLong
  * AVPlayer behind the renderer's media players, on macOS and iOS.
  *
  * Frames come out through an `AVPlayerItemVideoOutput` asking for BGRA, and each new one is
- * copied into a Skia image: the CPU path. The player's state is read by a short timer rather
- * than by key-value observing, which Kotlin/Native cannot subclass for cheaply; the timer
- * only runs while a player is open.
+ * copied into a Skia image: the CPU path. The player's state is read when the renderer polls
+ * the engine, about ten times a second while the player is open, rather than by key-value
+ * observing, which Kotlin/Native cannot subclass for cheaply.
  */
 class AppleMediaEngine(private val video: Boolean, private val events: MediaEngineEvents) : MediaEngine {
     private val player = AVPlayer()
     private var output: AVPlayerItemVideoOutput? = null
-    private var timer: NSTimer? = null
+    private var reportedFailed = false
     private val observers = ArrayList<NSObjectProtocol>()
     private var reportedReady = false
     private var reportedPlaying = false
@@ -133,7 +134,6 @@ class AppleMediaEngine(private val video: Boolean, private val events: MediaEngi
         observers += center.addObserverForName(AVPlayerItemFailedToPlayToEndTimeNotification, item, NSOperationQueue.mainQueue) { _ ->
             events.failed(MediaErrorCode.Network, "playback stopped before the end")
         }
-        timer = NSTimer.scheduledTimerWithTimeInterval(0.1, repeats = true) { _ -> poll() }
     }
 
     private fun writeTemporary(bytes: ByteArray): NSURL? {
@@ -144,12 +144,13 @@ class AppleMediaEngine(private val video: Boolean, private val events: MediaEngi
         return NSURL.fileURLWithPath(path)
     }
 
-    private fun poll() {
+    override fun poll() {
         val item = player.currentItem ?: return
         when (item.status) {
             AVPlayerItemStatusFailed -> {
-                timer?.invalidate()
-                timer = null
+                // A failed item stays failed, so it is reported once.
+                if (reportedFailed) return
+                reportedFailed = true
                 val message = item.error?.localizedDescription ?: "AVPlayer could not open the media"
                 // Not reaching the media (a URL that does not answer, a file that is not there)
                 // comes from the URL, Cocoa or POSIX error domains; AVFoundation's own domain is
@@ -249,8 +250,6 @@ class AppleMediaEngine(private val video: Boolean, private val events: MediaEngi
     }
 
     override fun release() {
-        timer?.invalidate()
-        timer = null
         observers.forEach { NSNotificationCenter.defaultCenter.removeObserver(it) }
         observers.clear()
         player.pause()

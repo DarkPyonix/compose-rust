@@ -93,10 +93,15 @@ fn fr80_nested_scroll_records_round_trip_through_the_protocol_vectors() {
         .expect("NestedScroll is in the event schema");
     assert_eq!(EVENT_SCHEMA[at].tag, 15);
     assert_eq!(EVENT_SCHEMA[at].payload, EventPayloadType::NestedScroll);
-    assert_eq!(
-        EVENT_SCHEMA[at - 1].name,
-        "BackRequested",
-        "the event table is append only, so the nested scroll stays where it was appended"
+    // `BackRequested` is the last event `develop` carried when this one was appended. Events
+    // landed since then may sit between the two, but none may come after it.
+    let back = EVENT_SCHEMA
+        .iter()
+        .position(|event| event.name == "BackRequested")
+        .expect("BackRequested is in the event schema");
+    assert!(
+        at > back,
+        "the event table is append only, so the nested scroll must stay after BackRequested"
     );
     assert_eq!(
         [

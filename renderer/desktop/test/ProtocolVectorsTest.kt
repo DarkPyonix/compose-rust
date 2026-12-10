@@ -165,6 +165,9 @@ class ProtocolVectorsTest {
                 is Mutation.StartAnimation -> mutation.animation.nodeId !in created
                 // A control for a key nothing plays under is left alone, not reported.
                 is Mutation.ControlAnimation -> false
+                // A media command is for a player, so one naming a node the vector never
+                // created is reported.
+                is Mutation.MediaAction -> mutation.nodeId !in created
             }
         }
         assertEquals(
