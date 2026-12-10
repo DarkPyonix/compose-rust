@@ -40,7 +40,7 @@ cursor="$desktop/src/renderer/ResizeCursor.kt"
 grep -q 'startsWith("Linux")' "$cursor" || fail "$cursor gives Linux the toolkit's resize cursor, which loads the toolkit at startup"
 
 entry="$desktop/src/RendererEntryPoints.kt"
-branch="$(awk '/if \(platform.startsWith\("Linux"\)\) \{/{on=1} on{print} on && /^        \}/{exit}' "$entry")"
+branch="$(awk '/if \(isLinux\) \{/{on=1} on{print} on && /^        \}/{exit}' "$entry")"
 grep -q 'java.awt.headless' <<< "$branch" || fail "the Linux branch does not declare there is no display for the toolkit"
 grep -q 'runX11Window(' <<< "$branch" || fail "the Linux branch does not open the X11 window"
 if grep -v 'java\.awt\.headless' "$entry" | grep -qE 'java\.awt|bringAwtWindowToFront'; then
