@@ -47,7 +47,7 @@ private const val OTHER_KEY_HANDLER = 63L
  * phase 1 and the text "한글", byte for byte.
  */
 private val SHARED_RECORD = byteArrayOf(
-    72, 0, 28, 0,
+    89, 0, 28, 0,
     5, 0, 0, 0,
     40, 0, 0, 0, 0, 0, 0, 0,
     1, 0, 0, 0,

@@ -692,9 +692,9 @@ const EVENT_ASSET_WANTED: u16 = 71;
 const EVENT_BACK_REQUESTED: u16 = 70;
 /// `BackRequested` in full: the 16 byte header and the source word.
 const BACK_REQUESTED_LEN: usize = 20;
-// 72 is text an input method gave a focused node that is not a text field: the phase word,
+// 89 is text an input method gave a focused node that is not a text field: the phase word,
 // then the text's reference, the shape of a protocol error.
-const EVENT_TEXT_INPUT: u16 = 72;
+const EVENT_TEXT_INPUT: u16 = 89;
 /// `TextInput` in full: the 16 byte header, the phase word and the text's reference.
 const TEXT_INPUT_LEN: usize = 28;
 /// The last phase a `TextInput` has: text committed without a composition.

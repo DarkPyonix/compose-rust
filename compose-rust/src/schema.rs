@@ -465,7 +465,7 @@ const fn schema_hash() -> u64 {
                 EventPayloadType::RichText => 44,
                 EventPayloadType::Back => 45,
                 EventPayloadType::AssetWanted => 46,
-                EventPayloadType::TextInput => 47,
+                EventPayloadType::TextInput => 50,
             }],
         );
         index += 1;
@@ -4604,12 +4604,12 @@ crate::extensions::define_property_schema_with_extensions!(define_wire_enum; PRO
     // The handler that hears what an input method gives a focused `Box`, `Column` or `Row`
     // that draws its own text: compositions starting, changing and ending, and text
     // committed without one. Its presence is what makes the node take platform text input.
-    OnTextInput = 230,
+    OnTextInput = 274,
     // Where a node that takes text input draws its caret, so the input method puts its
     // candidate window there: `x`, `y`, `width` and `height` as four `f32` in dp from the
     // node's top left, a 16-byte blob. Absent, the candidate window opens below the node's
     // leading edge.
-    TextInputCaret = 231,
+    TextInputCaret = 275,
 });
 
 /// What happened, for each event the Renderer can send.
@@ -5598,7 +5598,7 @@ pub const EVENT_SCHEMA: &[EventSchema] = &[
     // What an input method gave a focused node that is not a text field.
     EventSchema {
         name: "TextInput",
-        tag: 72,
+        tag: 89,
         payload: EventPayloadType::TextInput,
     },
 ];

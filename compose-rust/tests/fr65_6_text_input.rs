@@ -17,7 +17,7 @@ use support::Tree;
 /// The record the Kotlin side encodes in `fr65_text_input_round_trips` too: node 5, handler
 /// 40, phase 1 and the text "한글", byte for byte.
 const SHARED_RECORD: [u8; 34] = [
-    72, 0, 28, 0, // tag and record length
+    89, 0, 28, 0, // tag and record length
     5, 0, 0, 0, // node
     40, 0, 0, 0, 0, 0, 0, 0, // handler
     1, 0, 0, 0, // phase
@@ -42,7 +42,7 @@ fn start(content: impl Fn() + Send + Sync + 'static) -> (ComposeHost, Tree) {
 /// round-trips; a fifth phase and a record of another length are protocol errors.
 #[test]
 fn fr65_text_input_round_trips() {
-    assert_eq!(PropertyKind::OnTextInput as u16, 230);
+    assert_eq!(PropertyKind::OnTextInput as u16, 274);
     assert_eq!(
         PropertyKind::from_name("on_text_input"),
         Ok(PropertyKind::OnTextInput)
@@ -51,7 +51,7 @@ fn fr65_text_input_round_trips() {
         .iter()
         .find(|event| event.name == "TextInput")
         .expect("TextInput is in the event schema");
-    assert_eq!(schema.tag, 72);
+    assert_eq!(schema.tag, 89);
     assert_eq!(schema.payload, EventPayloadType::TextInput);
     let at = EVENT_SCHEMA
         .iter()
@@ -68,7 +68,7 @@ fn fr65_text_input_round_trips() {
         let mut bytes = Vec::new();
         encode_event(&event, &mut bytes).unwrap();
         assert_eq!(bytes.len(), 28 + text.len());
-        assert_eq!(&bytes[0..2], &72_u16.to_le_bytes());
+        assert_eq!(&bytes[0..2], &89_u16.to_le_bytes());
         assert_eq!(&bytes[2..4], &28_u16.to_le_bytes());
         assert_eq!(&bytes[4..8], &7_u32.to_le_bytes());
         assert_eq!(&bytes[8..16], &9_u64.to_le_bytes());
@@ -183,7 +183,7 @@ fn fr65_text_input_reaches_the_handler() {
 #[test]
 fn fr65_text_input_caret_travels_as_sixteen_bytes() {
     use compose_rust::protocol::{Mutation, PropertyValue, decode_batch};
-    assert_eq!(PropertyKind::TextInputCaret as u16, 231);
+    assert_eq!(PropertyKind::TextInputCaret as u16, 275);
     assert_eq!(
         PropertyKind::from_name("text_input_caret"),
         Ok(PropertyKind::TextInputCaret)
