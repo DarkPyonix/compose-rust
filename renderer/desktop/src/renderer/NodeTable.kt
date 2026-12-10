@@ -1742,6 +1742,9 @@ class NodeTable {
                 // and the track.
                 PropertyKind.Indeterminate,
                 PropertyKind.OutlineColor,
+                PropertyKind.OutlineWidth,
+                PropertyKind.MixedFill,
+                PropertyKind.MixedBar,
                 -> widget == WidgetKind.Checkbox
 
                 // A linear layout gathers the radio buttons inside it into one group.

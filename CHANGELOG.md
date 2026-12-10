@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Checkbox outline width and an unfilled mixed box
+
+`Checkbox!` takes `outline_width` (dp, drawn in every state, on a filled box as well), `mixed_fill` (false leaves a mixed box unfilled and draws its border and bar in `container_color`) and `mixed_bar`, `(thickness, inset, radius)` in dp, which shapes the mixed bar: inset from the inner edge of the border on both sides and centred vertically. They travel as properties 276 `OutlineWidth`, 277 `MixedFill` and 278 `MixedBar`. A checkbox that gives none of them draws exactly as before (FR-67, [#1212](https://github.com/DarkPyonix/compose-rust/issues/1212)).
+
 ### `NativeView` on the Windows Kotlin/Native renderer
 
 The Windows renderer places a Host's platform view in its window. The view is an `HWND` made against the handle that `NativeViewParent` reports, with `kind` `Win32`. The window puts it in a child window of its own, above the frame and above every view attached before it. The view is cut to its ancestors' clip, the surfaces drawn above it are cut out of it, and it moves with the frame it was laid out in. Its focus is reported, and the pointer leaving the scene for it and coming back reaches the scene as an exit and an enter. The view is never destroyed: it is hidden when it is detached or the window closes. See [#932](https://github.com/DarkPyonix/compose-rust/issues/932).
