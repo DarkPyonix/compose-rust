@@ -38,6 +38,7 @@ import dev.darkpyonix.composerust.protocol.PropertyKind
 import dev.darkpyonix.composerust.protocol.PropertyValue
 import dev.darkpyonix.composerust.protocol.SpanFontFeatureRecords
 import dev.darkpyonix.composerust.protocol.SpanFontRecords
+import dev.darkpyonix.composerust.protocol.SpanMetric
 import dev.darkpyonix.composerust.protocol.TYPE_ROLE_NONE
 import dev.darkpyonix.composerust.protocol.TextAlign
 import dev.darkpyonix.composerust.protocol.TypeRole
@@ -81,6 +82,11 @@ internal class TextInput(
      * strings by run index. Taken by a run with or without a role, after the text's own.
      */
     val runFontFeatures: Map<Int, String> = emptyMap(),
+    /**
+     * The sizes and letter spacing runs set for themselves, by run index. Taken only where
+     * the text has no role, and only by a run with no role of its own.
+     */
+    val runMetrics: Map<Int, SpanMetric> = emptyMap(),
     /**
      * True for text with no rung of the ladder at all, which takes its size, weight,
      * line height, letter spacing and font from its own values and nothing from the
@@ -149,6 +155,11 @@ internal class ResolvedText(
      * where nothing was. The runs themselves are still drawn.
      */
     val runFeaturesProblem: String? = null,
+    /**
+     * What was wrong with the sizes and letter spacing the runs set, none of which were
+     * used, or null where nothing was. The runs themselves are still drawn.
+     */
+    val runMetricsProblem: String? = null,
     /** Which fonts the text named and is not set in, or null where it is set in all it named. */
     val ignoredFonts: String? = null,
 )
@@ -251,12 +262,15 @@ internal fun resolveText(
     // of runs, so none of it is trusted. Runs that were left out have said so already.
     val badRunFeatures = if (badRuns == null) runFeaturesProblem(input.runFontFeatures, runs.size) else null
     val runFeatures = if (badRuns == null && badRunFeatures == null) input.runFontFeatures else emptyMap()
+    // The same for the runs' own sizes and letter spacing.
+    val badRunMetrics = if (badRuns == null) runMetricsProblem(input.runMetrics, runs.size) else null
+    val runMetrics = if (badRuns == null && badRunMetrics == null) input.runMetrics else emptyMap()
     val mode = when (intrinsicWordBreak ?: input.wordBreak) {
         WordBreak.KeepAll -> BreakMode.KeepAll
         WordBreak.BreakAll -> BreakMode.BreakAll
         WordBreak.Normal, null -> BreakMode.Normal
     }
-    val text = annotate(input, runs, runFeatures, mode, chain, tracking, theme, assets, density, ::sized, link, problems)
+    val text = annotate(input, runs, runFeatures, runMetrics, mode, chain, tracking, theme, assets, density, ::sized, link, problems)
     val (placeholders, inline) = tabStops(text, style, input.tabSize, density, fontFamilyResolver)
 
     // Breaking anywhere only matters to the narrowest width: laid out at any width, a word
@@ -264,7 +278,7 @@ internal fun resolveText(
     // made only for that question, and only where the answer differs.
     val anywhere = input.overflowWrap == OverflowWrap.Anywhere && mode != BreakMode.BreakAll
     val minContent = if (anywhere) {
-        annotate(input, runs, runFeatures, BreakMode.BreakAll, chain, tracking, theme, assets, density, ::sized, null, mutableListOf())
+        annotate(input, runs, runFeatures, runMetrics, BreakMode.BreakAll, chain, tracking, theme, assets, density, ::sized, null, mutableListOf())
     } else {
         null
     }
@@ -286,6 +300,7 @@ internal fun resolveText(
         problems = problems,
         ignoredFonts = ignoredFontsProblem(input),
         runFeaturesProblem = badRunFeatures,
+        runMetricsProblem = badRunMetrics,
     )
 }
 
@@ -610,6 +625,8 @@ private fun annotate(
     runs: List<TextRun>,
     /** The features of the runs that name any, by index into [runs]. */
     runFeatures: Map<Int, String>,
+    /** The sizes and letter spacing of the runs that set any, by index into [runs]. */
+    runMetrics: Map<Int, SpanMetric>,
     mode: BreakMode,
     chain: FontChain?,
     tracking: TextTracking?,
@@ -650,7 +667,16 @@ private fun annotate(
             val runChain = input.runFonts[index]
                 ?.takeIf { input.noRole && run.role == null }
                 ?.let { resolveFontChain(it, assets, problems) }
-            val spacing = if (input.noRole) runSpacing(input, run, runChain, tracking, theme) else null
+            // A run of text with no role may set its own size and letter spacing too, and
+            // here as well the role wins where the run has one. NaN leaves either to the text.
+            val metric = runMetrics[index]?.takeIf { input.noRole && run.role == null }
+            val metricSize = metric?.fontSize?.takeUnless { it.isNaN() }
+            val metricSpacing = metric?.letterSpacing?.takeUnless { it.isNaN() }
+            val spacing = when {
+                metricSpacing != null -> metricSpacing
+                input.noRole -> runSpacing(input, run, runChain, tracking, theme, metricSize)
+                else -> null
+            }
             // A span's features replace the paragraph's for its letters, they are not added
             // to them. So a run that names features is given the text's as well, with its
             // own after them, where a tag both name takes the run's value. A run that names
@@ -663,6 +689,7 @@ private fun annotate(
                 sized,
                 spacing?.let(sized) ?: TextUnit.Unspecified,
                 features,
+                metricSize?.let(sized),
             )
             addStyle(style, from, to)
             runChain?.spans(broken.text.substring(from, to))?.forEach { span ->
@@ -692,8 +719,10 @@ private fun runSpacing(
     runChain: FontChain?,
     tracking: TextTracking?,
     theme: ResolvedTheme,
+    /** The size the run set for itself, which it is tracked at in place of the text's. */
+    ownSize: Float? = null,
 ): Float? {
-    val size = run.role?.let { theme.type(it).size } ?: input.fontSize ?: TextInput.NO_ROLE_FONT_SIZE
+    val size = ownSize ?: run.role?.let { theme.type(it).size } ?: input.fontSize ?: TextInput.NO_ROLE_FONT_SIZE
     if (runChain != null) {
         val weight = if (run.bold) FontWeight.Bold.weight else input.fontWeight ?: TextInput.NO_ROLE_FONT_WEIGHT
         val face = fontTracking(runChain.primary, weight, input.italic || run.italic)
@@ -701,7 +730,8 @@ private fun runSpacing(
         val letterSpacing = input.letterSpacing ?: 0f
         return letterSpacing + (face?.table?.em(size)?.times(size) ?: 0f)
     }
-    if (tracking == null || run.role == null) return null
+    // A run at the text's own size is tracked as the text is, by the text's style.
+    if (tracking == null || (run.role == null && ownSize == null)) return null
     return tracking.spacing(size)
 }
 
@@ -717,6 +747,8 @@ private fun spanStyle(
     sized: (Float) -> TextUnit,
     letterSpacing: TextUnit = TextUnit.Unspecified,
     fontFeatures: String? = null,
+    /** The size a run of text with no role set for itself, which no role can then give. */
+    fontSize: TextUnit? = null,
 ): SpanStyle {
     return SpanStyle(
         color = run.color?.let(theme::color) ?: androidx.compose.ui.graphics.Color.Unspecified,
@@ -725,7 +757,7 @@ private fun spanStyle(
         background = runBackground(run, theme),
         fontWeight = if (run.bold) FontWeight.Bold else null,
         fontStyle = if (run.italic) FontStyle.Italic else null,
-        fontSize = run.role?.let { sized(theme.type(it).size) } ?: TextUnit.Unspecified,
+        fontSize = run.role?.let { sized(theme.type(it).size) } ?: fontSize ?: TextUnit.Unspecified,
         fontFamily = family,
         letterSpacing = letterSpacing,
         fontFeatureSettings = fontFeatures,
@@ -829,6 +861,7 @@ internal fun Node.textInput(
         // Made when the table arrived and kept on the node. Never read from the bytes here:
         // this runs on every composition, and a table that was refused stays refused.
         runFontFeatures = spanFontFeatures ?: emptyMap(),
+        runMetrics = spanMetrics ?: emptyMap(),
         noRole = noRole,
         role = if (noRole) null else (typeRole() ?: inheritedStyle?.typeRole),
         fontSize = floatProp(PropertyKind.FontSize),
@@ -963,6 +996,19 @@ private fun runFeaturesProblem(features: Map<Int, String>, runs: Int): String? {
     for (run in features.keys) {
         if (run < 0 || run >= runs) {
             return "features are named for run $run where the text has $runs runs"
+        }
+    }
+    return null
+}
+
+/**
+ * What is wrong with the runs a metrics table names, for a text of [runs] runs, or null
+ * where every one of them is a run the text has.
+ */
+internal fun runMetricsProblem(metrics: Map<Int, SpanMetric>, runs: Int): String? {
+    for (run in metrics.keys) {
+        if (run < 0 || run >= runs) {
+            return "sizes or letter spacing are set for run $run where the text has $runs runs"
         }
     }
     return null

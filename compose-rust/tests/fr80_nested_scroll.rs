@@ -22,8 +22,9 @@ use support::Tree;
 const MUTATIONS: &[u8] = include_bytes!("vectors/mutations.bin");
 const EVENTS: &[u8] = include_bytes!("vectors/events.bin");
 
-/// Where the nested scroll sits in the event vector, after the back request.
-const NESTED_AT: usize = 2082;
+/// Where the nested scroll sits in the event vector, after the back request and the
+/// files-left event.
+const NESTED_AT: usize = 2114;
 const NESTED_LEN: usize = 44;
 
 fn nested(

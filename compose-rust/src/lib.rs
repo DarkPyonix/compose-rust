@@ -92,7 +92,7 @@ pub use file_dialog::{FileDialog, FileDialogResult, FileDialogSender};
 pub use font_features::FontFeature;
 pub use fonts::{FontRef, FontRefs, FontStack};
 pub use input::{
-    BackRequested, FileDrop, KeyEvent, MotionFinished, NestedScroll, NestedScrollKinds,
+    BackRequested, FileDrop, KeyEvent, Modifiers, MotionFinished, NestedScroll, NestedScrollKinds,
     PointerEvent, PointerKinds, RangeRequest, pointer_button,
 };
 pub use message::{Message, show_message};

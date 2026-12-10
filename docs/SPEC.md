@@ -178,7 +178,7 @@ Modifier는 값 리스트로 직렬화합니다. 예: `[Padding(16), FillMaxWidt
 
 #### 13.1 색: `Color`와 `ColorRole`, 그리고 `Paint`
 - `Color`는 `u32` ARGB 한 개입니다(`#[repr(transparent)]`). 그라데이션과 이미지 브러시는 넣지 않습니다.
-- `ColorRole`은 의미 슬롯입니다: `Primary`, `OnPrimary`, `Secondary`, `OnSecondary`, `Surface`, `OnSurface`, `SurfaceVariant`, `OnSurfaceVariant`, `Background`, `OnBackground`, `Outline`, `OutlineVariant`, `Error`, `OnError`, `SurfaceContainer`, 그리고 13.1-2의 강조색 계열 8개와 13.1-3의 코드 색 역할 22개.
+- `ColorRole`은 의미 슬롯입니다: `Primary`, `OnPrimary`, `Secondary`, `OnSecondary`, `Surface`, `OnSurface`, `SurfaceVariant`, `OnSurfaceVariant`, `Background`, `OnBackground`, `Outline`, `OutlineVariant`, `Error`, `OnError`, `SurfaceContainer`, 그리고 13.1-2의 강조색 계열 8개와 13.1-3의 코드 색 역할 23개.
 - `Paint`는 둘 중 하나입니다: `Paint::Role(ColorRole)` 또는 `Paint::Literal(Color)`. `u64` 하나로 인코딩합니다(상위 32비트 = 종류, 하위 32비트 = 값).
 - 색을 받는 자리는 전부 `Paint`를 씁니다. 색 표현이 스키마에 두 번 등장하지 않게 하기 위해서입니다.
 - 수용 기준: `Modifier::Background(Paint::Role(ColorRole::Surface))`와 `Modifier::Background(Paint::Literal(Color::rgb(0x1B1B1F)))`가 같은 레코드 길이로 왕복하고, 디코드 결과가 입력과 같습니다.
@@ -224,6 +224,7 @@ Modifier는 값 리스트로 직렬화합니다. 예: `[Padding(16), FillMaxWidt
 | 43 | `DiffRemovedContainer` | 지워진 줄의 배경 | |
 | 44 | `DiffAddedEmphasis` | 더해진 줄 안에서 실제로 바뀐 글자의 배경 | |
 | 45 | `DiffRemovedEmphasis` | 지워진 줄 안에서 실제로 바뀐 글자의 배경 | |
+| 46 | `HoverHighlight` | 포인터가 머무는 범위의 배경, 반투명 | |
 
 - 고른 기준은 tree-sitter 강조 이름, VS Code의 의미 토큰 종류, TextMate 범위가 공통으로 나누는 것입니다. 셋 다 이것보다 잘게 나누지만, 잘게 나눈 이름은 대부분 이 중 하나로 접히고(`keyword.return`은 `SyntaxKeyword`), 일곱 시스템 × 두 명암의 표를 사람이 참조와 대조할 수 있는 크기여야 합니다(INTENT D14). 어디에도 맞지 않는 토큰은 칠하지 않고 본문 잉크(`OnSurface`)로 둡니다.
 - **강조기와 언어 지식은 Host 쪽에 있습니다.** 마크다운(FR-26)과 같은 규칙입니다. 이름에서 역할로 가는 표는 Host 쪽 편의 함수이고, Renderer는 언어를 모릅니다.
@@ -249,6 +250,7 @@ Modifier는 값 리스트로 직렬화합니다. 예: `[Padding(16), FillMaxWidt
   - 컨테이너는 짝이 되는 잉크(`DiffAdded`, `DiffRemoved`)를 `SurfaceContainer` 위에 라이트 12%, 다크 20% 불투명도로 겹친 결과의 불투명한 색이고, `*Emphasis`는 같은 방법으로 라이트 30%, 다크 40%입니다.
   - 이렇게 얻은 값이 위의 대비 기준을 지키지 못하면, 색상과 채도는 그대로 두고 HCT 톤만 기준을 넘는 첫 값까지 옮깁니다. 라이트에서는 어둡게, 다크에서는 밝게입니다. 다른 기반 역할에서 온 두 문법 역할이 같은 색이 되는 것은 허용하고, 같은 기반 역할에서 온 역할끼리는 원래 같습니다.
   - 유도는 빌드 시점에 Rust의 토큰 표를 만들 때 한 번 합니다. 값은 다른 다섯 시스템과 같이 표에 적힌 색이고, Renderer가 실행 중에 계산하지 않습니다.
+- **호버 강조(이슈 #1090).** `HoverHighlight`(46)는 포인터가 머무는 범위를 칠하는 배경입니다. 다른 코드 역할과 달리 **반투명**합니다. 그 위의 글자와 선택이 비쳐 보여야 하기 때문입니다. 각 디자인 시스템이 자기 값을 주고, 참조는 Code-OSS의 `editor.hoverHighlightBackground`입니다. 범위 배경 장식(FR-38 항목 22, 이슈 #542)이 Diff 역할과 함께 이 역할도 받습니다. 테스트: `fr38_hover_highlight_role_is_translucent`(Renderer 쪽, 모든 디자인 시스템에서 풀린 색의 알파가 1보다 작음)와 이 역할을 단 `RangeBackground`의 왕복.
 - **앱이 덮어쓸 수 있습니다.** 14.10의 팔레트가 이 역할들에도 똑같이 적용됩니다. 앱이 자기 코드 배색을 가지려면 이 역할들을 팔레트에 넣으면 됩니다.
 - 비용: `ColorRole`이 23개에서 45개로, 토큰 표가 시스템당 23행에서 45행으로 늡니다. 빌드 시점에 Renderer 바이너리로 들어가는 표이고 런타임에 경계를 넘지 않습니다(14.4). Rust의 `DesignTokenTable.colors`가 `[ColorToken; 45]`가 되며, `tokens.rs`와 `design-systems/`의 Kotlin 표를 비교하는 테스트가 새 행도 비교합니다.
 
@@ -2436,10 +2438,12 @@ FR-26의 스팬은 `Text`만 말합니다. 메모 앱의 서식 시트(iOS 26 �
 
 창에 파일을 떨어뜨리는 것입니다. 포인터 드래그 자체는 FR-18이고 이것과 별개입니다.
 
-- 이벤트 둘입니다. 파일이 노드 위에 들어왔다는 것과, 떨어졌다는 것입니다. 떨어진 이벤트는 경로 목록을 싣습니다.
+- 이벤트 셋입니다. 파일이 노드 위에 들어왔다는 것, 떨어졌다는 것, 떨어지지 않고 떠났다는 것입니다. 떨어진 이벤트는 경로 목록을 싣습니다.
+- **떠남(이슈 #1119).** 이벤트 `FilesLeft`(이벤트 태그 72, 머리 16바이트뿐)와 핸들러 속성 `OnFilesLeft`(속성 태그 230)이고, Rust에서는 `FileDropTarget`의 `on_files_left`입니다. 이 노드에 들어온 파일이 떨어지지 않고 노드를 떠날 때 한 번 갑니다. 다른 노드나 빈 자리로 옮겨 가거나, 창 밖으로 나가거나, 드래그가 취소된 경우입니다. 노드 위에 떨어지면 `FilesDropped`가 가고 `FilesLeft`는 가지 않습니다. 모든 `FilesEntered` 뒤에는 `FilesLeft`나 `FilesDropped` 중 정확히 하나가 따릅니다.
 - 경로는 문자열이므로 PR-4의 문자열 규약을 그대로 씁니다. 새 전달 수단을 만들지 않습니다.
 - 플랫폼: 데스크톱 셋입니다. iOS와 Android에는 창에 파일을 떨어뜨리는 개념이 없으므로 이벤트가 발생하지 않고, Host 코드는 그대로 둡니다(FR-18의 호버와 같은 규칙).
 - 수용 기준: 데스크톱에서 파일 두 개를 떨어뜨리면 경로 두 개가 한 이벤트로 도착합니다. 받을 준비가 없는 노드 위에서는 이벤트가 발생하지 않습니다. 경로에 UTF-8이 아닌 바이트가 있으면 그 파일을 버리고 나머지를 전달하며, 프로세스를 중단하지 않습니다.
+- 떠남의 수용 기준: 들어왔다가 떠나면 `FilesLeft`가 한 번 갑니다(`fr27_files_that_leave_without_a_drop_report_left`). 들어왔다가 떨어지면 `FilesLeft`는 가지 않습니다(`fr27_a_drop_sends_no_left`). 노드 A에서 노드 B로 옮겨 가면 `FilesLeft(A)` 뒤에 `FilesEntered(B)`가 갑니다(`fr27_moving_between_targets_leaves_the_first`).
 
 ### FR-28 노드 크기 관찰 (`Draft`)
 
@@ -2951,9 +2955,12 @@ Notification::new("세션이 끝났습니다")
   - **밑줄**: 심각도(오류, 경고, 정보, 힌트)마다 `ColorRole`. 리터럴 색은 받지 않습니다. 역할을 보내지 않으면 디자인 시스템이 심각도에 맞는 역할을 고릅니다. 밑줄의 모양(물결인지, 굵기)은 디자인 시스템이 정합니다.
   - **줄 위 인레이**: 한 줄 위에 끼우는 짧은 글(CodeLens). 누르면 장식 활성 이벤트(`DecorationActivated`, 핸들러 `OnDecorationClick`)가 앱이 그 장식에 붙인 id를 싣고 갑니다.
   - **호버 앵커**: 그 범위 위에 포인터가 머물면 Host로 호버 이벤트(`CodeHovered`, 앱이 그 장식에 붙인 id)가 갑니다. 앵커가 없는 자리에 머물면 장식 없이 위치만 싣고 갑니다. 포인터가 떠나면 같은 이벤트가 떠남으로 한 번 갑니다. 머무는 시간은 디자인 시스템이 정하고(`Tooltip`의 지연과 같은 부류), 머무는 동안 다시 보내지 않습니다. 팝업 내용은 Host가 기존 `Tooltip`/오버레이 위젯으로 그립니다.
+    - **눌린 수정키(이슈 #1089).** `CodeHovered`는 `modifiers: u32`를 싣습니다. 비트는 `KeyDown`의 수정키와 같습니다(shift, ctrl, alt, meta). 포인터가 머무는 동안 눌린 수정키가 바뀌면 새 비트로 `Rest`를 다시 보냅니다. 그래서 움직임 없이 Alt를 떼는 것도 전달됩니다. Rust에서는 `CodeHover::modifiers: Modifiers`이고, `KeyEvent`가 쓰는 `Modifiers` 타입을 그대로 씁니다. 테스트: `fr38_hover_reports_held_modifiers`, `fr38_hover_resends_rest_when_modifiers_change`.
+    - **포인터 위치(이슈 #1091).** `CodeHovered`는 `x_dp: f32`, `y_dp: f32`를 싣습니다. 창 좌표(dp)로 잰 포인터의 위치이고, `Rest`와 `Leave` 모두 싣습니다. Rust에서는 `CodeHover::pointer: (f32, f32)`입니다. 테스트: `fr38_hover_carries_window_position`.
+    - 두 필드로 레코드는 36바이트에서 52바이트가 됩니다. 머리 16, 장식 8, 줄, 열, 단계, 수정키 각 4, x, y 각 4, 예약 4입니다.
   - **고스트 텍스트**: 커서 위치에 흐리게 보이는 제안(인라인 완성). Tab으로 수락하면 Renderer가 일반 편집으로 넣어 변경 이벤트를 먼저 보내고, 이어서 같은 프레임 안에 그 장식의 id를 실은 `DecorationActivated`를 보냅니다. 순서는 늘 이렇습니다. Esc나 다른 입력이면 사라집니다.
 - **장식은 편집을 따라갑니다.** Host가 버전 n 기준으로 보낸 장식은, 그 뒤 사용자가 고칠 때마다 Renderer가 범위를 옮깁니다. 지워진 범위의 장식은 사라집니다. 새 목록이 올 때까지 Host는 아무것도 하지 않아도 됩니다.
-- 구문 색은 장식이 아니라 색 역할이 붙은 스팬입니다(`SyntaxSpans`). 역할은 코드 색 역할(FR-13.1-3)의 22개이고, 강조기는 FR-13.1-3처럼 Host 쪽에 있습니다. 장식과 같이 편집을 따라갑니다.
+- 구문 색은 장식이 아니라 색 역할이 붙은 스팬입니다(`SyntaxSpans`). 역할은 코드 색 역할(FR-13.1-3)의 23개이고, 강조기는 FR-13.1-3처럼 Host 쪽에 있습니다. 장식과 같이 편집을 따라갑니다.
 
 #### 38.5 기본기
 
@@ -2997,7 +3004,7 @@ Notification::new("세션이 끝났습니다")
 |---|---|---|
 | 26 | `CodeChanged` | 44바이트: `version: u32`(이 변경 뒤의 버전), `start_line`, `start_column`, `end_line`, `end_column`(바뀌기 전 문서 기준), `text: (offset, len)` |
 | 27 | `CodeEditRejected` | 44바이트: `request_id: u32`(거절된 `EditCode`가 실어 보낸 값), `base_version: u32`, `current_version: u32`, 보낸 그대로의 `start_line`, `start_column`, `end_line`, `end_column` |
-| 28 | `CodeHovered` | 36바이트: `decoration: u64`(앱이 장식에 붙인 id, 앵커가 없으면 0), `line: u32`, `column: u32`, `phase: u32`(`Rest=1`, `Leave=2`) |
+| 28 | `CodeHovered` | 52바이트: `decoration: u64`(앱이 장식에 붙인 id, 앵커가 없으면 0), `line: u32`, `column: u32`, `phase: u32`(`Rest=1`, `Leave=2`), `modifiers: u32`(`KeyDown`과 같은 비트), `x_dp: f32`, `y_dp: f32`(창 좌표의 포인터 위치), 예약 `u32` |
 | 29 | `CodeSaveRequested` | 24바이트: `version: u32`, 예약 `u32` |
 | 30 | `DecorationActivated` | 24바이트: `decoration: u64`(앱이 장식에 붙인 id) |
 
@@ -3062,7 +3069,7 @@ Notification::new("세션이 끝났습니다")
     2. IME 조합 중에는 미리보기가 가지 않습니다(fr38_editor_key_preview_skips_composition).
 21. 수정자와 글자 위치를 가진 포인터(이슈 #555). 편집기에 `on_code_pointer`(핸들러 속성 `OnCodePointer`, 속성 태그 197, FR-46과 같은 종류 마스크)가 있고, FR-46의 포인터 레코드에 그 지점의 글자 위치(`line`, `column`, 글자 위가 아니면 "없음")를 덧붙인 이벤트 `CodePointer`(이벤트 태그 66)를 보냅니다. 버튼, 수정자, 클릭 수, 소비 규칙은 FR-46과 같고, 소비한 Down은 캐럿을 옮기지 않습니다. Cmd/Ctrl+클릭으로 정의로 가고 Cmd/Ctrl+호버로 낱말에 밑줄을 긋는 데 씁니다.
     1. Cmd+클릭이 그 글자의 줄과 열, 수정자 `meta`를 싣고 한 번 오고, 핸들러가 소비하면 캐럿이 그대로입니다(fr38_editor_pointer_reports_text_position).
-22. 줄 배경과 범위 배경 장식(이슈 #542). 장식에 `LineBackground { line_start, line_end, color: ColorRole }`와 `RangeBackground { range, color: ColorRole }`가 더해집니다(장식 종류 값은 추가 전용으로 뒤에 붙입니다). 줄 배경은 편집기 폭 전체(줄 끝 너머 포함)를 칠하고, 범위 배경은 그 안의 바뀐 글자들을 더 진하게 칠합니다. 색은 `DiffAdded`, `DiffRemoved`, `DiffModified` 같은 역할만 받습니다. 다른 장식과 같이 편집을 따라 움직입니다(기준 4의 규칙).
+22. 줄 배경과 범위 배경 장식(이슈 #542). 장식에 `LineBackground { line_start, line_end, color: ColorRole }`와 `RangeBackground { range, color: ColorRole }`가 더해집니다(장식 종류 값은 추가 전용으로 뒤에 붙입니다). 줄 배경은 편집기 폭 전체(줄 끝 너머 포함)를 칠하고, 범위 배경은 그 안의 바뀐 글자들을 더 진하게 칠합니다. 색은 `DiffAdded`, `DiffRemoved`, `DiffModified` 같은 역할만 받고, 범위 배경은 호버 강조 역할 `HoverHighlight`(13.1-3, 이슈 #1090)도 받습니다. 다른 장식과 같이 편집을 따라 움직입니다(기준 4의 규칙).
     1. `DiffAdded` 줄 배경이 그 줄의 편집기 폭 전체를 칠하고(줄 끝 너머 픽셀 포함) 앞에 줄을 끼우면 아래로 따라갑니다(fr38_line_background_spans_the_width_and_follows_edits).
     2. 범위 배경이 그 글자들만 칠합니다(fr38_range_background_paints_its_characters).
 23. 스니펫 세션(이슈 #556). 명령 `InsertSnippet { version, range, snippet }`(명령 태그 40). 스니펫은 VS Code 문법의 부분집합입니다: `$1`, `${1:자리 글자}`, `${1|선택,지|}`, `$0`, `\$` 이스케이프. 편집기는 범위를 스니펫의 글자로 바꾸고 세션을 엽니다. Tab과 Shift+Tab이 탭 정지 사이를 오가고, 같은 번호의 자리는 함께 고쳐지며(미러), 선택지 자리는 목록을 엽니다. `$0`에 닿거나 Escape를 누르거나 캐럿이 세션 밖으로 나가면 끝납니다. 삽입은 실행 취소 한 단계이고, 바뀐 글자는 보통의 `CodeChanged`로 갑니다.
@@ -3396,9 +3403,7 @@ TextField!(value, on_change, label = || Text("이름"), single_line = true);    
 
 ### FR-40 HTML 텍스트 속성 (`Agreed`, 진행 중, 이슈 #106)
 
-> **현황(2026-10-25).** develop에 있습니다. PR-2.1과 함께 PR #110(`feat/measure-call`)으로 병합되었습니다. 그 경로에서 나온 후속 문제는 #90, #91입니다. 속성 태그는 FR-40의 텍스트 속성이 110-116(`Font`=110, `WordBreak`=111, `OverflowWrap`=112, `TabSize`=113, `AbsoluteSize`=114, `SoftWrap`=115, `SpanFonts`=116)을 쓰고, 100-109는 `CodeEditor`(FR-38)가 가집니다.
->
-> **1.0 작업(소유자, 2026-11-21).** `SpanMetrics`(속성 태그 187)와 측정 요청의 `span_metrics`는 1.0에 들어갑니다. 아직 코드에 없습니다. 또 PR-2.1이 `span_metrics`에 정한 자리(72와 76)는 지금 `font_features`가 쓰고, 80과 84는 `span_features`가 써서 측정 레코드가 88바이트이므로, 새 자리를 정해야 합니다(이슈 #930).
+> **현황(2026-10-25).** develop에 있습니다. PR-2.1과 함께 PR #110(`feat/measure-call`)으로 병합되었습니다. 그 경로에서 나온 후속 문제는 #90, #91입니다. 속성 태그는 FR-40의 텍스트 속성이 110-116(`Font`=110, `WordBreak`=111, `OverflowWrap`=112, `TabSize`=113, `AbsoluteSize`=114, `SoftWrap`=115, `SpanFonts`=116)을 쓰고, 100-109는 `CodeEditor`(FR-38)가 가집니다. `SpanMetrics`는 속성 태그 218, `MeasureText` 요청 레코드는 96바이트(`span_metrics_offset@88`, `span_metrics_count@92`)를 씁니다(이슈 #930).
 
 CSS가 크기와 글꼴을 정하는 텍스트(HTML 경로)를 그리고 재는 데 필요한 속성입니다. 측정 호출(PR-2.1)의 값이 그려진 값과 같으려면, 그리기도 같은 칸을 같은 뜻으로 받아야 합니다. 노드 단위 글꼴은 역할이 없는 텍스트에만 엽니다(INTENT D20, 2026-10-03 소유자 결정).
 
@@ -3419,7 +3424,7 @@ CSS가 크기와 글꼴을 정하는 텍스트(HTML 경로)를 그리고 재는 
 7. 그릴 때의 `letter_spacing`(소유자 승인 2026-10-25, 이슈 #90). 지정하지 않은 값은 NaN이고, 그러면 역할의 값을 씁니다. 명시한 0은 진짜 0이라 자간을 더하지 않습니다. 측정 요청의 `letter_spacing`(PR-2.1)과 같은 규칙이며, CSS `letter-spacing: 0`과 `normal`이 역할의 자간으로 바뀌지 않게 하려는 것입니다. 와이어의 칸은 그대로이고 값의 뜻만 정합니다.
 8. 그릴 때의 `line_height`(이슈 #91). 지정하지 않은 값과 NaN은 역할의 행간(역할이 없으면 폰트 자체의 행간 normal, Compose의 `TextUnit.Unspecified`)을 씁니다. 측정 요청의 `line_height`(PR-2.1, "NaN이면 normal")와 같은 규칙이며, CSS `line-height: normal`이 역할을 가진 텍스트에는 역할의 행간으로, `TypeRole::None` 텍스트에는 폰트 자체의 행간으로 그려지게 합니다. 와이어의 칸은 그대로이고 값의 뜻만 정합니다.
 9. 구간마다 크기와 자간이 다른 텍스트(소유자 승인 2026-10-25). `<p>본문 <span style="font-size:2em">큰 글자</span></p>`처럼 한 덩이 안에서 구간마다 크기가 다른 경우를 재고 그립니다. 지금은 크기와 자간이 노드 전체에 하나뿐이고, 구간이 크기를 가질 수 있는 길은 `type_role`뿐입니다. 크기가 다른 덩어리를 별도 `Text`로 쪼개면 줄바꿈이 이음매에서 끊겨 FR-26이 막으려던 문제(문단이 한 줄을 공유하지 못함)가 그대로 생기므로 쓰지 않습니다.
-  - 곁 표 속성 `SpanMetrics`, 속성 태그 187입니다(121은 `TrackColor`가 이미 써서 옮겼습니다, [leader, provisional] (darkpyonix leader, 2026-11-13)). `SpanFonts`(116)와 같은 모양이고, 스팬 레코드는 36바이트로 그대로 둡니다. 쓰는 텍스트만 비용을 냅니다.
+  - 곁 표 속성 `SpanMetrics`, 속성 태그 218입니다(이슈 #930). `SpanFonts`(116)와 같은 모양이고, 스팬 레코드는 36바이트로 그대로 둡니다. 쓰는 텍스트만 비용을 냅니다.
   - blob은 `count: u32`와 항목들이고, 항목은 16바이트입니다: `span: u32`(몇 번째 구간), `font_size: f32`(NaN이면 지정 없음, 단위 dp), `letter_spacing: f32`(NaN이면 지정 없음), `reserved: u32`(0). `absolute_size`와 `zoom`은 노드 쪽 규칙을 그대로 따릅니다. 숫자 굵기는 `bold` 플래그로 이미 되므로 이 표에 넣지 않고, 필요해지면 `reserved`를 씁니다.
   - 이 표는 `TypeRole::None`인 텍스트에서만 읽습니다. 구간에 `type_role`이 있으면 역할이 이깁니다(`SpanFonts`와 같은 규칙).
   - 구간 번호가 범위 밖이거나, 한 구간 안에서 항목이 중복되거나, 표가 버퍼 밖을 가리키면 `ProtocolError`(NFR-7)이고, 측정은 그 레코드를 `Malformed`로 돌립니다.
@@ -4221,13 +4226,11 @@ Host는 디스플레이 배율(밀도)을 모르고 바뀐 것도 모릅니다. 
 
 비용: 후보 종류 하나(4), 이벤트 하나(71), 페이로드 하나(46). 스키마 해시가 움직이므로 스키마 잠금 아래에서 합칩니다. 작성 API에 `lazy_asset`과 `FontStack::lazy_family`.
 
-### FR-49 `Mask` 수정자: CSS `mask-image` (`Agreed`, dioxus-compose 소유자 결정 D8, 이슈 #116)
-
-> **1.0 작업(소유자, 2026-11-21).** `Mask`는 1.0에 들어갑니다. 스키마, 수정자 태그 29의 디코더, 렌더러, 시험이 아직 없습니다(이슈 #929).
+### FR-49 `Mask` 수정자: CSS `mask-image` (`Agreed`, dioxus-compose 소유자 결정 D8, 이슈 #116, #929)
 
 요청한 쪽: dioxus-compose FR-34.5. CSS `mask-image`는 이미지나 그라데이션의 알파로 상자와 자식을 가리는 동작입니다. 자식까지 한 묶음으로 합성한 뒤에 적용해야 하므로 `Alpha`(FR-42)와 같은 종류의 수정자입니다.
 
-번호: 수정자 `Mask` 29. 26은 `Transform`(FR-41.1)이고 27은 FR-41.3, 28은 다른 항목이 가졌으므로 그 뒤를 씁니다. 속성도 명령도 이벤트도 늘지 않습니다.
+번호: 수정자 `Mask` 46(이슈 #929). 속성도 명령도 이벤트도 늘지 않습니다.
 
 #### 49.1 값
 
@@ -4266,7 +4269,7 @@ Host는 디스플레이 배율(밀도)을 모르고 바뀐 것도 모릅니다. 
 
 #### 49.4 비용
 
-수정자 태그 하나(29), 값 24바이트. 렌더러에 오프스크린 층 한 겹(마스크가 있을 때만). 디자인 시스템 규칙은 늘지 않습니다(FR-42와 같이 CSS가 모양을 정합니다).
+수정자 태그 하나(46), 값 24바이트. 렌더러에 오프스크린 층 한 겹(마스크가 있을 때만). 디자인 시스템 규칙은 늘지 않습니다(FR-42와 같이 CSS가 모양을 정합니다).
 
 #### 49.5 남은 마스크 속성 (`Draft`, 이슈 #116)
 
@@ -6219,7 +6222,7 @@ compose_rust_host_dispatch_event: click 1
     - `word_break: Normal | KeepAll | BreakAll`, `overflow_wrap: Normal | Anywhere | BreakWord`
     - `absolute_size: u8`. 1이면 시스템 글꼴 배율을 적용하지 않습니다(CSS px). 측정과 그리기에 똑같이 적용됩니다.
     - `zoom: f32`. 이 요청이 속한 HTML 영역의 확대 배율 `k`(FR-43). 0이면 1입니다. Renderer는 `Density(density × k, fontScale = 1)`로 잽니다. 배율을 Renderer의 상태로 두지 않고 요청마다 싣는 것은, Host 하나가 서로 다른 배율의 HTML 영역을 여럿 가질 수 있기 때문입니다.
-  - `span_metrics: (offset, count)`(소유자 승인 2026-10-25). FR-40 기준 8의 `SpanMetrics` 곁 표(16바이트 항목)를 가리킵니다. `spans`와 `span_fonts`처럼 요청 버퍼의 페이로드 영역에 놓이고, 복사할 때 offset을 옮기는 함수는 `SpanFonts`와 같은 것을 씁니다. 이로써 `MeasureText` 요청 레코드는 72바이트에서 **80바이트**가 됩니다: `span_metrics_offset@72 u32`, `span_metrics_count@76 u32`. `MeasureNode`는 그대로입니다. 호출은 아직 릴리스 전이라 공개된 레코드를 깨지 않고, 스키마 해시가 다른 렌더러는 핸드셰이크에서 거절됩니다.
+  - `span_metrics: (offset, count)`(소유자 승인 2026-10-25, 이슈 #930). FR-40 기준 8의 `SpanMetrics` 곁 표(16바이트 항목)를 가리킵니다. `spans`와 `span_fonts`처럼 요청 버퍼의 페이로드 영역에 놓이고, 복사할 때 offset을 옮기는 함수는 `SpanFonts`와 같은 것을 씁니다. `font_features`가 72/76, `span_features`가 80/84를 쓰므로 `MeasureText` 요청 레코드는 88바이트에서 **96바이트**가 됩니다: `span_metrics_offset@88 u32`, `span_metrics_count@92 u32`. `MeasureNode`는 그대로입니다. 스키마 해시가 다른 렌더러는 핸드셰이크에서 거절됩니다.
   - **Renderer는 받은 문자열의 공백을 자르거나 접지 않습니다.** 공백 접기(`normal`, `pre-line`)는 Host의 일입니다. `pre`는 그대로 보낸 문자열과 `wrap = 0`, `pre-wrap`은 그대로 보낸 문자열과 `wrap = 1`입니다.
   - 제약 `constraint: MinContent = 1 | MaxContent = 2 | AtMost = 3`과 `width: f32`(`AtMost`일 때만 씀). 결과는 다음과 같습니다.
     - `MinContent`: 가장 긴 끊을 수 없는 조각의 폭. Compose `ParagraphIntrinsics.minIntrinsicWidth`.
@@ -6289,7 +6292,7 @@ compose_rust_host_dispatch_event: click 1
    - 그 절대 시간을 플랫폼별로 기록합니다.
    - (`benches/measure_sidebar`, 수치는 이 항목 아래에 기록)
 8. 다섯 플랫폼(macOS, Linux, Windows, iOS, Android)과 Web에서 기준 1의 라틴 경우가 통과합니다. CI 스모크로 확인합니다.
-9. `MeasureText` 요청 레코드가 80바이트이고 `span_metrics`의 offset과 길이가 72와 76에 고정됩니다(pr2_measure_record_carries_span_metrics).
+9. `MeasureText` 요청 레코드가 96바이트이고 `span_metrics`의 offset과 길이가 88과 92에 고정됩니다(pr2_measure_record_carries_span_metrics).
 
 ### PR-3 스레드 규칙 (`Done`)
 - VirtualDom, 사용자 컴포넌트, 모든 `compose_rust_host_*` 호출은 Renderer UI 스레드에서만 실행합니다. 그래서 락이 필요 없습니다.

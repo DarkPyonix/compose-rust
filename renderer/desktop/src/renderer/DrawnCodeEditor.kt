@@ -634,6 +634,7 @@ private fun DrawnSurface(
                 .editorWheelGate()
                 .onGloballyPositioned {
                     state.coordinates = it
+                    hover.coordinates = it
                     reportPlaces()
                 }
                 .drawnTextInput(state)
@@ -645,6 +646,9 @@ private fun DrawnSurface(
                 }
                 .focusable()
                 .onKeyEvent { event ->
+                    // A modifier key pressed or let go while the pointer rests is a rest
+                    // again, with the keys now held.
+                    hover.modifiersChanged(event.modifierBits())
                     // A key that moved the caret or changed the text brings the caret's row
                     // into view; one that did neither leaves the view where the reader put it.
                     val selection = model.selection
@@ -738,14 +742,18 @@ private fun DrawnSurface(
                                         state.moved()
                                         if (pastEdge() != 0f) startAutoScroll()
                                     } else {
-                                        hover.moved(model, if (onLens) null else position)
+                                        hover.place(change.position, density.density)
+                                        hover.moved(model, if (onLens) null else position, event.keyboardModifiers.bits())
                                     }
                                 }
                                 PointerEventType.Release -> {
                                     dragging = false
                                     autoScroll?.cancel()
                                 }
-                                PointerEventType.Exit -> hover.left()
+                                PointerEventType.Exit -> {
+                                    hover.place(change.position, density.density)
+                                    hover.left(event.keyboardModifiers.bits())
+                                }
                                 else -> {}
                             }
                         }
