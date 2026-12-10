@@ -225,6 +225,8 @@ Modifier는 값 리스트로 직렬화합니다. 예: `[Padding(16), FillMaxWidt
 | 44 | `DiffAddedEmphasis` | 더해진 줄 안에서 실제로 바뀐 글자의 배경 | |
 | 45 | `DiffRemovedEmphasis` | 지워진 줄 안에서 실제로 바뀐 글자의 배경 | |
 | 46 | `HoverHighlight` | 포인터가 머무는 범위의 배경, 반투명 | |
+| 47 | `StackFrameHighlight` | 디버거가 멈춘 줄의 배경, 반투명(FR-97) | |
+| 48 | `FocusedStackFrameHighlight` | 사용자가 고른 스택 프레임 줄의 배경, 반투명(FR-97) | |
 
 - 고른 기준은 tree-sitter 강조 이름, VS Code의 의미 토큰 종류, TextMate 범위가 공통으로 나누는 것입니다. 셋 다 이것보다 잘게 나누지만, 잘게 나눈 이름은 대부분 이 중 하나로 접히고(`keyword.return`은 `SyntaxKeyword`), 일곱 시스템 × 두 명암의 표를 사람이 참조와 대조할 수 있는 크기여야 합니다(INTENT D14). 어디에도 맞지 않는 토큰은 칠하지 않고 본문 잉크(`OnSurface`)로 둡니다.
 - **강조기와 언어 지식은 Host 쪽에 있습니다.** 마크다운(FR-26)과 같은 규칙입니다. 이름에서 역할로 가는 표는 Host 쪽 편의 함수이고, Renderer는 언어를 모릅니다.
@@ -3003,7 +3005,7 @@ Notification::new("세션이 끝났습니다")
     2. IME 조합 중에는 미리보기가 가지 않습니다(fr38_editor_key_preview_skips_composition).
 21. 수정자와 글자 위치를 가진 포인터(이슈 #555). 편집기에 `on_code_pointer`(핸들러 속성 `OnCodePointer`, 속성 태그 197, FR-46과 같은 종류 마스크)가 있고, FR-46의 포인터 레코드에 그 지점의 글자 위치(`line`, `column`, 글자 위가 아니면 "없음")를 덧붙인 이벤트 `CodePointer`(이벤트 태그 66)를 보냅니다. 버튼, 수정자, 클릭 수, 소비 규칙은 FR-46과 같고, 소비한 Down은 캐럿을 옮기지 않습니다. Cmd/Ctrl+클릭으로 정의로 가고 Cmd/Ctrl+호버로 낱말에 밑줄을 긋는 데 씁니다.
     1. Cmd+클릭이 그 글자의 줄과 열, 수정자 `meta`를 싣고 한 번 오고, 핸들러가 소비하면 캐럿이 그대로입니다(fr38_editor_pointer_reports_text_position).
-22. 줄 배경과 범위 배경 장식(이슈 #542). 장식에 `LineBackground { line_start, line_end, color: ColorRole }`와 `RangeBackground { range, color: ColorRole }`가 더해집니다(장식 종류 값은 추가 전용으로 뒤에 붙입니다). 줄 배경은 편집기 폭 전체(줄 끝 너머 포함)를 칠하고, 범위 배경은 그 안의 바뀐 글자들을 더 진하게 칠합니다. 색은 `DiffAdded`, `DiffRemoved`, `DiffModified` 같은 역할만 받고, 범위 배경은 호버 강조 역할 `HoverHighlight`(13.1-3, 이슈 #1090)도 받습니다. 다른 장식과 같이 편집을 따라 움직입니다(기준 4의 규칙).
+22. 줄 배경과 범위 배경 장식(이슈 #542). 장식에 `LineBackground { line_start, line_end, color: ColorRole }`와 `RangeBackground { range, color: ColorRole }`가 더해집니다(장식 종류 값은 추가 전용으로 뒤에 붙입니다). 줄 배경은 편집기 폭 전체(줄 끝 너머 포함)를 칠하고, 범위 배경은 그 안의 바뀐 글자들을 더 진하게 칠합니다. 색은 `DiffAdded`, `DiffRemoved`, `DiffModified` 같은 역할만 받고, 범위 배경은 호버 강조 역할 `HoverHighlight`(13.1-3, 이슈 #1090)도 받습니다. 줄 배경은 스택 프레임 역할 `StackFrameHighlight`, `FocusedStackFrameHighlight`(FR-97)도 받습니다. 다른 장식과 같이 편집을 따라 움직입니다(기준 4의 규칙).
     1. `DiffAdded` 줄 배경이 그 줄의 편집기 폭 전체를 칠하고(줄 끝 너머 픽셀 포함) 앞에 줄을 끼우면 아래로 따라갑니다(fr38_line_background_spans_the_width_and_follows_edits).
     2. 범위 배경이 그 글자들만 칠합니다(fr38_range_background_paints_its_characters).
 23. 스니펫 세션(이슈 #556). 명령 `InsertSnippet { version, range, snippet }`(명령 태그 40). 스니펫은 VS Code 문법의 부분집합입니다: `$1`, `${1:자리 글자}`, `${1|선택,지|}`, `$0`, `\$` 이스케이프. 편집기는 범위를 스니펫의 글자로 바꾸고 세션을 엽니다. Tab과 Shift+Tab이 탭 정지 사이를 오가고, 같은 번호의 자리는 함께 고쳐지며(미러), 선택지 자리는 목록을 엽니다. `$0`에 닿거나 Escape를 누르거나 캐럿이 세션 밖으로 나가면 끝납니다. 삽입은 실행 취소 한 단계이고, 바뀐 글자는 보통의 `CodeChanged`로 갑니다.
@@ -5749,6 +5751,20 @@ DOM에서 `tabindex`와 `onkeydown`을 가진 요소는 자기가 포커스를 �
 3. 폭이 좁게 제약된 부모 안에서 `UnboundedWidth`와 `ObserveSize`를 가진 노드가 부모의 최대 폭보다 넓은 고유 너비를 `ObserveSize`로 보고합니다 (`fr87_unbounded_width_reports_natural_size`).
 4. 부모 레이아웃 관점에서는 `UnboundedWidth` 노드의 레이아웃 크기가 부모의 제약 폭으로 유지됩니다 (`fr87_unbounded_width_layout_clamped_to_parent`).
 5. 슬롯보다 넓은 내용물은 슬롯에 맞춰 잘려 그려집니다. 슬롯의 오른쪽 가장자리 바로 바깥 픽셀은 내용물의 색이 아니라 뒤의 바탕색입니다 (`fr87_unbounded_width_content_is_clipped_to_the_slot`).
+
+### FR-97 디버거 스택 프레임 줄 색 역할 (`Draft`, 이슈 #1082, [leader, 2026-12-11])
+
+디버거가 멈춘 줄과 사용자가 고른 프레임의 줄을 Code-OSS처럼 글자 밑의 반투명 색으로 칠합니다. 지금은 그 역할이 없어 Ember가 거터 화살표 색(`Tertiary`)을 줄 배경으로 씁니다.
+
+1. `ColorRole`에 `StackFrameHighlight`(47)와 `FocusedStackFrameHighlight`(48)를 덧붙입니다(추가 전용).
+2. 모든 디자인 시스템의 밝은 표와 어두운 표에 값이 있습니다. 시작값은 Code-OSS 기본값입니다: `editor.stackFrameHighlightBackground` 밝음 `#FFFF6633`, 어두움 `#FFFF0033`; `editor.focusedStackFrameHighlightBackground` 밝음 `#CEE7CE73`, 어두움 `#7ABD7A4D` (RGBA, ARGB로 옮겨 넣습니다). 앱의 테마 덮어쓰기(FR-13)로 바꿀 수 있습니다.
+3. FR-38 기준 22의 `LineBackground`가 이 두 역할을 받습니다. 디자인 시스템이 이미 반투명하게 준 색이므로 그대로 칠합니다.
+
+수용 기준.
+1. 두 역할이 와이어에서 왕복하고, Rust 토큰 표와 Kotlin 표가 같은 값을 갖습니다(`fr97_stack_frame_roles_round_trip`, design_system_parity).
+2. 밝은 표와 어두운 표에서 각 역할의 `LineBackground`가 편집기 폭 전체를 그 색으로 칠하고, 글자는 그 위에 그대로 보입니다(`fr97_stack_frame_line_background_draws_the_wash`).
+
+비용: `ColorRole`이 46개에서 48개로, 토큰 표가 시스템당 두 행 늘어납니다. 스키마 해시가 바뀌고 프로토콜 벡터를 다시 만듭니다. 경계 진입점, 위젯·속성·이벤트 태그는 늘지 않습니다. 포크의 디자인 시스템 표에도 두 행이 들어가야 design_system_parity가 통과합니다.
 
 ## 4. 경계 프로토콜
 

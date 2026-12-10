@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Stack frame colours for a debugger
+
+`ColorRole::StackFrameHighlight` (role 47) is the background of the line a debugger stopped on, and `ColorRole::FocusedStackFrameHighlight` (role 48) the background of the line of the stack frame the user picked. A `LineBackground` decoration takes either and draws it as the design system gives it. Both are translucent, so a selection or a diff tint on the line shows through. Every design system starts from Code-OSS's `editor.stackFrameHighlightBackground` and `editor.focusedStackFrameHighlightBackground`, and an application's palette can change them. The schema hash changes. See [#1082](https://github.com/DarkPyonix/compose-rust/issues/1082).
+
 ### A hover highlight colour for code
 
 `ColorRole::HoverHighlight` (role 46) is the background of the range the pointer rests on in a code editor. It is the one translucent role: every design system gives it a colour the text and the selection show through, taken from Code-OSS's `editor.hoverHighlightBackground` for Fluent and from each system's accent at the same strength elsewhere (15% light, 25% dark). A `RangeBackground` decoration takes it as well as the diff roles, and the renderer draws it as it is rather than as a wash. Token tables now have 46 rows, and the schema hash moves (FR-13.1-3, FR-38, [#1090](https://github.com/DarkPyonix/compose-rust/issues/1090)).
