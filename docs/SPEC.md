@@ -4689,6 +4689,23 @@ Rust 테스트와 Kotlin 인터프리터 테스트는 CI의 "Test"에서, 창을
 6. `SemanticsState::mixed()`의 checked 필드는 값 3으로 인코딩되어 왕복하고(fr68_semantics_checked_mixed_round_trips), Renderer에서 `ToggleableState.Indeterminate`로 나갑니다(fr68_semantics_checked_mixed_reaches_the_tree).
 7. `outline_color = ink`인 Checkbox는 `OutlineColor` 속성(태그 217)을 보내고, 주지 않으면 보내지 않으며, 거두면 제거가 갑니다(fr67_checkbox_sends_outline_color_only_when_given). 꺼진 Checkbox의 테두리 픽셀은 일곱 디자인 시스템 모두에서 `ink`입니다(fr67_checkbox_outline_color_draws_the_border).
 
+**Checkbox의 테두리 폭과 혼합 막대의 모양**(이슈 #1212) (`Agreed (leader, 2026-12-11)`). 요청한 쪽: darkpyonix-ember(FR-L19, 목업 `vcs.css:68-72`, 소스 컨트롤의 스테이징 체크). 목업의 체크박스는 18x18 상자, 반지름 5, 테두리 1.5px를 모든 상태에서 그립니다. 혼합 상태는 상자를 채우지 않고 테두리만 잉크색이며, 그 안에 높이 2px, 좌우 3px 안쪽, 세로 가운데, 끝이 2px 둥근 잉크색 막대를 그립니다. 체크된 상태는 지금과 같습니다. 지금의 `Checkbox`는 디자인 시스템의 테두리 폭이 0일 때만 1.5px 테두리를 그리고, 혼합 상자를 체크된 상자처럼 채우며 막대 크기를 스스로 정해서 이 모양을 낼 수 없습니다.
+
+- `Checkbox!`에 선택 매개변수 세 개가 있습니다. 주지 않으면 속성이 나가지 않고 지금과 같은 픽셀로 그려집니다.
+- `outline_width`(dp): 속성 `OutlineWidth`(속성 태그 276, `f32` dp, Checkbox 전용). 상자의 테두리 폭이고 꺼짐, 켜짐, 혼합에 모두 적용됩니다. 앱이 채운 상자(`container_color`)에도 그립니다. 색은 `outline_color`, 없으면 디자인 시스템의 테두리 색입니다. `0`은 테두리 없음입니다. 음수나 유한하지 않은 값은 주지 않은 것과 같습니다.
+- `mixed_fill`(bool): 속성 `MixedFill`(속성 태그 277, bool, Checkbox 전용). 혼합 상자를 채울지 정합니다. 주지 않으면 참이고 지금처럼 채웁니다. 거짓이면 혼합 상자의 안쪽은 꺼진 상자와 같고, 테두리와 막대를 체크된 상자의 채움 색(`container_color`, 없으면 디자인 시스템의 체크된 상자 색)으로 그립니다. 채우지 않은 상자 위에서 `check_color`(채운 상자 위의 색)는 보이지 않을 수 있기 때문입니다. 거짓은 앱이 보낼 때만 나갑니다.
+- `mixed_bar`(`(두께, 안쪽 여백, 반지름)`, dp): 속성 `MixedBar`(속성 태그 278, Checkbox 전용), 값은 12바이트 덩어리입니다. 두께, 안쪽 여백, 반지름의 `f32` 비트를 차례로 잇고 모두 리틀 엔디언입니다(`TrackBorder`(213)와 같은 방식). 막대는 높이가 두께이고, 테두리 안쪽 가장자리에서 좌우로 안쪽 여백만큼 들어가며, 세로로 상자 가운데에 놓이고, 모서리는 그 반지름으로 둥급니다(두께의 절반이 상한). 주지 않으면 지금의 막대입니다. 12바이트보다 짧거나, 어느 값이 음수 또는 유한하지 않으면 주지 않은 것과 같습니다.
+- Material 3에서 세 값 중 하나라도 오면 FR-67의 다른 값처럼 공용 컨트롤 그리기로 그립니다. 일곱 디자인 시스템 모두 같은 규칙입니다.
+- 앱이 이 속성을 더는 주지 않으면 제거가 전달되고, Renderer는 그 칸을 기본으로 되돌립니다.
+- 번호: 230부터 275까지는 develop과 열린 브랜치가 가졌습니다(255, 256은 text-field-input-kind, 257에서 273은 이미지, 미디어, 팝오버, 스크롤바, 274, 275는 #1155). 그래서 276, 277, 278입니다.
+
+수용 기준.
+1. 세 매개변수를 주지 않은 Checkbox는 `OutlineWidth`, `MixedFill`, `MixedBar`를 보내지 않습니다(fr67_checkbox_sends_no_outline_width_or_mixed_shape_unless_given).
+2. `outline_width = 1.5`는 `OutlineWidth`를 `f32` 1.5로, `mixed_fill = false`는 `MixedFill`을 `Bool(false)`로, `mixed_bar = (2.0, 3.0, 1.0)`은 `MixedBar`를 세 `f32` 비트를 이은 12바이트로 보내고, 거두면 각각 제거가 갑니다(fr67_checkbox_outline_width_and_mixed_shape_travel_with_their_bytes).
+3. `outline_width = 1.5`, `outline_color = 빨강`, `container_color = ink`인 18dp 상자는 꺼짐, 켜짐, 혼합 모두에서 가장자리 픽셀이 빨강입니다(fr67_checkbox_outline_width_draws_in_every_state).
+4. `mixed_fill = false`, `mixed_bar = (2.0, 3.0, 1.0)`, `outline_width = 1.5`, `container_color = ink`인 혼합 18dp 상자는 테두리와 막대가 `ink`이고, 막대 밖의 안쪽은 `ink`가 아니며, 막대는 가로로 테두리 안쪽에서 3dp 들어간 곳부터 이어지고 세로 가운데 2dp입니다(fr67_unfilled_mixed_checkbox_draws_an_inset_bar).
+5. 세 값을 받은 뒤 제거된 Checkbox는 처음부터 주지 않은 Checkbox와 같은 픽셀로 그려집니다(fr67_checkbox_outline_width_and_mixed_shape_default_unchanged).
+
 ### FR-68 어느 노드에나 붙는 접근성 수정자 (`Agreed`, 이슈 #429, #426)
 
 요청한 쪽: darkpyonix-ember. 누를 수 있는 `Box`, 컨테이너 `on_click`, Canvas로 그린 스위치 위의 투명 Button은 화면 낭독기에 역할도 이름도 없고, 아이콘만 있는 Button의 이름은 아이콘의 뜻("추가")이 되어 컨트롤의 목적(가져오기, 내려받기)과 다릅니다.
