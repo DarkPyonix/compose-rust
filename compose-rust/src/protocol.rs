@@ -692,6 +692,13 @@ const EVENT_ASSET_WANTED: u16 = 71;
 const EVENT_BACK_REQUESTED: u16 = 70;
 /// `BackRequested` in full: the 16 byte header and the source word.
 const BACK_REQUESTED_LEN: usize = 20;
+// 72 is text an input method gave a focused node that is not a text field: the phase word,
+// then the text's reference, the shape of a protocol error.
+const EVENT_TEXT_INPUT: u16 = 72;
+/// `TextInput` in full: the 16 byte header, the phase word and the text's reference.
+const TEXT_INPUT_LEN: usize = 28;
+/// The last phase a `TextInput` has: text committed without a composition.
+const TEXT_INPUT_LAST_PHASE: u32 = 3;
 const CODE_POINTER_LEN: usize = POINTER_RECORD_LEN + 8;
 /// The line and the column of a pointer that is over no character.
 const NO_CODE_POSITION: u32 = u32::MAX;
@@ -1350,6 +1357,21 @@ pub fn decode_event(bytes: &[u8]) -> Result<HostEvent<'_>, ProtocolError> {
             crate::schema::EventPayload::BackRequested { source }
         }
         EVENT_BACK_REQUESTED => return Err(ProtocolError::InvalidRecordLength),
+        EVENT_TEXT_INPUT if record_len == TEXT_INPUT_LEN => {
+            let phase = read_u32(bytes, 16)?;
+            // Four phases exist. A fifth would be a newer or a broken Renderer, and taking
+            // it for one of the four would start or end a composition that never did.
+            if phase > TEXT_INPUT_LAST_PHASE {
+                return Err(ProtocolError::InvalidValueKind(
+                    phase.min(u32::from(u16::MAX)) as u16,
+                ));
+            }
+            crate::schema::EventPayload::TextInput {
+                phase,
+                text: read_string(bytes, 20, record_len)?,
+            }
+        }
+        EVENT_TEXT_INPUT => return Err(ProtocolError::InvalidRecordLength),
         EVENT_WINDOW_CLOSE_REQUESTED..=EVENT_APPLICATION_REOPEN => {
             return Err(ProtocolError::InvalidRecordLength);
         }
@@ -2184,6 +2206,13 @@ pub fn encode_event(event: &HostEvent<'_>, output: &mut Vec<u8>) -> Result<(), P
         crate::schema::EventPayload::NotificationActivated { action, key } => {
             (EVENT_NOTIFICATION_ACTIVATED, 28, Some(*key), Some(*action))
         }
+        // The same shape again: the phase word, then the text.
+        crate::schema::EventPayload::TextInput { phase, text } => (
+            EVENT_TEXT_INPUT,
+            TEXT_INPUT_LEN as u16,
+            Some(*text),
+            Some(*phase),
+        ),
         crate::schema::EventPayload::KeyDown { .. }
         | crate::schema::EventPayload::KeyUp { .. }
         | crate::schema::EventPayload::RangeRequested { .. }

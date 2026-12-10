@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### A focused box that draws its own text takes input method text
+
+`Box`, `Column` and `Row` take `on_text_input`, the handler property `OnTextInput`. A node with it becomes a focus target, and while it has focus the renderer opens the platform's text input session on it, so an input method has somewhere to compose: a terminal or an editor that draws its own text can take Korean, Japanese or Chinese input. The handler hears the new `TextInput { phase, text }` event: 0 when a composition starts, 1 when it changes, 2 when it ends (committed, or cancelled with empty text) and 3 for text committed without a composition. A key `on_key_down` consumed never reaches the input method, no key reaches the Host while a composition is open, and losing focus ends a composition with phase 2. The composition stays the renderer's: the Host is told and never sends text back. `writer::event_property` maps `textinput` and `ontextinput`, for dioxus-compose's `oncomposition*` events. The schema hash moves (property 230, event 72, payload type 47, numbers provisional) (FR-65.6, [#1155](https://github.com/DarkPyonix/compose-rust/issues/1155)).
+
 ### `NativeView` on the Windows Kotlin/Native renderer
 
 The Windows renderer places a Host's platform view in its window. The view is an `HWND` made against the handle that `NativeViewParent` reports, with `kind` `Win32`. The window puts it in a child window of its own, above the frame and above every view attached before it. The view is cut to its ancestors' clip, the surfaces drawn above it are cut out of it, and it moves with the frame it was laid out in. Its focus is reported, and the pointer leaving the scene for it and coming back reaches the scene as an exit and an enter. The view is never destroyed: it is hidden when it is detached or the window closes. See [#932](https://github.com/DarkPyonix/compose-rust/issues/932).

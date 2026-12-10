@@ -27,7 +27,9 @@ use crate::schema::{
     VerticalAlignment, WidgetKind, WordBreak,
 };
 use crate::spans::TextSpans;
-use crate::{BackRequested, FileDrop, KeyEvent, MotionFinished, PointerEvent, PointerKinds};
+use crate::{
+    BackRequested, FileDrop, KeyEvent, MotionFinished, PointerEvent, PointerKinds, TextInput,
+};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -148,6 +150,19 @@ macro_rules! tear_off {
                     .drag_over = Some(std::boxed::Box::new(handler));
                 self
             }
+
+            /// Makes this node take text from the platform's input method while it has
+            /// focus, and hears what it gives: compositions starting, changing and ending,
+            /// and text committed without one. For a node that draws its own text, such as
+            /// a terminal. A key the node's key-down handler consumes never reaches the
+            /// input method. Only `Box`, `Column` and `Row` take it.
+            pub(crate) fn on_text_input(
+                mut self,
+                handler: impl FnMut(TextInput) + 'static,
+            ) -> Self {
+                self.focus_and_keys.on_text_input = Some(std::boxed::Box::new(handler));
+                self
+            }
         }
     };
 }
@@ -215,7 +230,22 @@ struct FocusAndKeyHandlers {
     on_key_up: Option<Box<dyn FnMut(KeyEvent)>>,
     on_motion_finished: Option<Box<dyn FnMut(MotionFinished)>>,
     on_back_requested: Option<Box<dyn FnMut(BackRequested)>>,
+    on_text_input: Option<Box<dyn FnMut(TextInput)>>,
     focus_handle: Option<super::FocusHandle>,
+}
+
+/// Writes a text input handler as the listener the wire needs. A node that was given none
+/// has no `OnTextInput` at all, and the Renderer opens no input session for it.
+fn text_input(
+    handler: Option<Box<dyn FnMut(TextInput)>>,
+    listeners: &mut Vec<(&'static str, EventCallback)>,
+) {
+    if let Some(handler) = handler {
+        listeners.push((
+            "ontextinput",
+            EventCallback::TextInput(Rc::new(RefCell::new(handler))),
+        ));
+    }
 }
 
 /// Writes a back handler as the listener the wire needs. A node that was given none has no
@@ -303,6 +333,7 @@ fn focus_and_key_input(
     }
     motion_input(handlers.on_motion_finished.take(), listeners);
     back_input(handlers.on_back_requested.take(), listeners);
+    text_input(handlers.on_text_input.take(), listeners);
 }
 
 macro_rules! focus_and_key_handlers {

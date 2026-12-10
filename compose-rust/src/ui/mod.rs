@@ -74,7 +74,9 @@ pub fn theme() -> ThemeHandle {
 pub use crate::asset::AssetId;
 pub use crate::window::{NodeSize, WindowSafeArea, WindowSize};
 pub use crate::windows::{WindowDragEvent, WindowDragOver, WindowFrame};
-pub use crate::{BackRequested, BackSource, MotionFinished, OverflowWrap, WordBreak};
+pub use crate::{
+    BackRequested, BackSource, MotionFinished, OverflowWrap, TextInput, TextInputPhase, WordBreak,
+};
 pub use crate::{
     Cursor, FileDrop, KeyEvent, PointerEvent, PointerKind, PointerKinds, RangeRequest, UserSelect,
     asset, pointer_button,

@@ -505,6 +505,14 @@ fn deliver(callback: &EventCallback, payload: &EventPayload<'_>) -> Result<i64, 
             viewport_width_px: *viewport_width_px,
             viewport_height_px: *viewport_height_px,
         }),
+        (EventCallback::TextInput(handler), EventPayload::TextInput { phase, text }) => {
+            // The decoder refuses a phase no variant has, but an event built in process has
+            // not been through it.
+            let phase = crate::TextInputPhase::from_wire(*phase).ok_or(
+                ProtocolError::InvalidValueKind((*phase).min(u32::from(u16::MAX)) as u16),
+            )?;
+            (*handler.borrow_mut())(crate::TextInput::new(phase, *text))
+        }
         (EventCallback::Back(handler), EventPayload::BackRequested { source }) => {
             let event = crate::BackRequested::new(*source);
             (*handler.borrow_mut())(event.clone());

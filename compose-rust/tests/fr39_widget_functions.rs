@@ -69,7 +69,9 @@ mod macros {
 mod functions {
     use compose_rust::ui::*;
     use compose_rust::windows::WindowDragOver;
-    use compose_rust::{BackRequested, KeyEvent, MotionFinished, PointerEvent, PointerKinds};
+    use compose_rust::{
+        BackRequested, KeyEvent, MotionFinished, PointerEvent, PointerKinds, TextInput,
+    };
 
     /// `macros::layout`, every call in the function form.
     pub fn layout() {
@@ -90,6 +92,7 @@ mod functions {
             None::<&FocusHandle>,
             Some(|_: MotionFinished| {}),
             None::<fn(BackRequested)>,
+            None::<fn(TextInput)>,
             "pane",
             Some(|_: WindowDragOver| {}),
             || {
@@ -110,6 +113,7 @@ mod functions {
                     None::<&FocusHandle>,
                     None::<fn(MotionFinished)>,
                     None::<fn(BackRequested)>,
+                    None::<fn(TextInput)>,
                     None::<&str>,
                     None::<fn(WindowDragOver)>,
                     || {
@@ -125,6 +129,7 @@ mod functions {
                             None::<&FocusHandle>,
                             None::<fn(MotionFinished)>,
                             None::<fn(BackRequested)>,
+                            None::<fn(TextInput)>,
                             None::<&str>,
                             None::<fn(WindowDragOver)>,
                             || {
@@ -249,6 +254,7 @@ mod functions {
             None::<&FocusHandle>,
             None::<fn(MotionFinished)>,
             None::<fn(BackRequested)>,
+            None::<fn(TextInput)>,
             None::<&str>,
             None::<fn(WindowDragOver)>,
             || {
@@ -269,6 +275,7 @@ mod functions {
                     None::<&FocusHandle>,
                     None::<fn(MotionFinished)>,
                     None::<fn(BackRequested)>,
+                    None::<fn(TextInput)>,
                     None::<&str>,
                     None::<fn(WindowDragOver)>,
                     || {},

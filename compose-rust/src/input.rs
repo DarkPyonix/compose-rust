@@ -126,6 +126,74 @@ impl BackRequested {
     }
 }
 
+/// Where an input method is with the text it gives a node that is not a text field.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum TextInputPhase {
+    /// A composition started. The text is what is being composed at that moment.
+    CompositionStart,
+    /// The composition changed. The text is all of it as it stands now.
+    CompositionUpdate,
+    /// The composition ended. The text is what was committed, or empty when it was
+    /// cancelled.
+    CompositionEnd,
+    /// Text was committed without a composition: a typed character, or text an input
+    /// method put in directly.
+    Commit,
+}
+
+impl TextInputPhase {
+    /// The phase a wire word names, or `None` for a word no phase has.
+    pub const fn from_wire(word: u32) -> Option<Self> {
+        match word {
+            0 => Some(Self::CompositionStart),
+            1 => Some(Self::CompositionUpdate),
+            2 => Some(Self::CompositionEnd),
+            3 => Some(Self::Commit),
+            _ => None,
+        }
+    }
+
+    /// The word this phase travels as.
+    pub const fn to_wire(self) -> u32 {
+        match self {
+            Self::CompositionStart => 0,
+            Self::CompositionUpdate => 1,
+            Self::CompositionEnd => 2,
+            Self::Commit => 3,
+        }
+    }
+}
+
+/// Text an input method gave a focused node that draws its own text, such as a terminal.
+///
+/// The composition is the Renderer's: this reports it, and nothing the handler does sends
+/// text back. A key the node's key-down handler consumed never becomes one of these.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TextInput {
+    phase: TextInputPhase,
+    text: String,
+}
+
+impl TextInput {
+    pub fn new(phase: TextInputPhase, text: impl Into<String>) -> Self {
+        Self {
+            phase,
+            text: text.into(),
+        }
+    }
+
+    /// Where the input method is: a composition starting, changing or ending, or text
+    /// committed without one.
+    pub fn phase(&self) -> TextInputPhase {
+        self.phase
+    }
+
+    /// The composed text for the composition phases, the committed text for the others.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+}
+
 /// The paths of the files a reader let go over a node.
 ///
 /// Separated on the wire by a NUL, which is the one byte no path on any of the three

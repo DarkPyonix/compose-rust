@@ -889,6 +889,7 @@ object ScrollWire {
             EventPayloadType::Density => output.push_str(", val scale: kotlin.Float"),
             EventPayloadType::AssetWanted => output.push_str(", val assetId: Int"),
             EventPayloadType::Back => output.push_str(", val source: BackSource"),
+            EventPayloadType::TextInput => output.push_str(", val phase: Int, val text: String"),
             EventPayloadType::Pointer => output.push_str(
                 ", val kind: PointerKind, val pointerId: Int, val pointerType: PointerType, val x: kotlin.Float, val y: kotlin.Float, val buttons: Int, val button: Int, val modifiers: Int, val clickCount: Int, val deltaX: kotlin.Float, val deltaY: kotlin.Float, val deltaMode: WheelDeltaMode, val timestampNanos: Long",
             ),
@@ -1716,7 +1717,7 @@ object Protocol {
     );
     for event in EVENT_SCHEMA {
         match event.payload {
-            EventPayloadType::Text | EventPayloadType::KeyDown => {
+            EventPayloadType::Text | EventPayloadType::KeyDown | EventPayloadType::TextInput => {
                 writeln!(
                     output,
                     "                is HostEvent.{} -> event.text.toByteArray(StandardCharsets.UTF_8)",
@@ -1885,6 +1886,8 @@ object Protocol {
             EventPayloadType::AssetWanted => 20,
             // The source word.
             EventPayloadType::Back => 20,
+            // The phase word and the text's reference, the protocol error's shape.
+            EventPayloadType::TextInput => 28,
             EventPayloadType::Pointer => 72,
             EventPayloadType::CodeSelection => 36,
             EventPayloadType::CodeVisibleRange => 28,
@@ -2027,6 +2030,14 @@ object Protocol {
             EventPayloadType::NotificationActivation => {
                 writeln!(output, "                is HostEvent.{} -> {{", event.name).unwrap();
                 output.push_str("                    out.putInt(event.action)\n");
+                output.push_str(
+                    "                    writeStringReference(out, recordLength, text!!)\n",
+                );
+                output.push_str("                }\n");
+            }
+            EventPayloadType::TextInput => {
+                writeln!(output, "                is HostEvent.{} -> {{", event.name).unwrap();
+                output.push_str("                    out.putInt(event.phase)\n");
                 output.push_str(
                     "                    writeStringReference(out, recordLength, text!!)\n",
                 );

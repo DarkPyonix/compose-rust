@@ -6,7 +6,7 @@ use crate::schema::{
 };
 use crate::ui::{FocusHandle, Modifier, ScrollState};
 use crate::windows::WindowDragOver;
-use crate::{BackRequested, KeyEvent, MotionFinished, PointerEvent, PointerKinds};
+use crate::{BackRequested, KeyEvent, MotionFinished, PointerEvent, PointerKinds, TextInput};
 use compose_rust_macros::Composable;
 
 /// A container that can be a control: the parameters every one of them takes after its
@@ -17,7 +17,13 @@ use compose_rust_macros::Composable;
 /// innermost container with a handler hears it first. Calling `consume` on the event ends
 /// it there; leaving it passes it to the next handler out and then to the platform.
 ///
-/// `tear_off` adds the two parameters of a node the user can pull out into a window.
+/// `on_text_input`, on `Box`, `Column` and `Row`, makes the container take text from the
+/// platform's input method while it has focus, for one that draws its own text such as a
+/// terminal. The handler hears compositions start, change and end, and text committed
+/// without one. A key `on_key_down` consumes never reaches the input method.
+///
+/// `tear_off: true` marks `Box`, `Column` and `Row`. It adds the two parameters of a node
+/// the user can pull out into a window, and `on_text_input`.
 macro_rules! container {
     (
         $(#[$doc:meta])*
@@ -60,6 +66,8 @@ macro_rules! container {
             on_motion_finished: Option<impl FnMut(MotionFinished) + 'static>,
             #[default(None::<fn(::compose_rust::BackRequested)>)]
             on_back_requested: Option<impl FnMut(BackRequested) + 'static>,
+            #[default(None::<fn(::compose_rust::TextInput)>)]
+            on_text_input: Option<impl FnMut(TextInput) + 'static>,
             #[default(None::<&str>)] tear_off_key: impl Into<Option<&'a str>>,
             #[default(None::<fn(::compose_rust::windows::WindowDragOver)>)]
             on_window_drag_over: Option<impl FnMut(WindowDragOver) + 'static>,
@@ -80,6 +88,7 @@ macro_rules! container {
                 on_key_up,
                 on_motion_finished,
                 on_back_requested,
+                on_text_input,
                 on_window_drag_over,
             );
             $scope.content(content);
