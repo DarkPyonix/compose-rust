@@ -60,7 +60,7 @@ class AndroidBoxTextInputTest {
      * composed goes on as the Backspace key, not as text.
      */
     @Test
-    fun fr65_6_android_input_connection_reports_text_input_phases() {
+    fun fr5_2_android_input_connection_reports_text_input_phases() {
         val box = BoxTextInput(NODE, { HANDLER }, host)
         val connection = connection(box)
 
@@ -72,7 +72,7 @@ class AndroidBoxTextInputTest {
         connection.deleteSurroundingText(1, 0)
 
         assertEquals(
-            listOf(input(0, "ㅎ"), input(1, "하"), input(2, "한"), input(3, "a")),
+            listOf(input(0, ""), input(1, "ㅎ"), input(1, "하"), input(2, "한"), input(3, "a")),
             textInputs(),
         )
         assertEquals(
@@ -86,7 +86,7 @@ class AndroidBoxTextInputTest {
         connection.deleteSurroundingText(1, 0)
         connection.finishComposingText()
         assertEquals(emptyList(), keys)
-        assertEquals(listOf(input(0, "ㄱ"), input(2, "ㄱ")), textInputs().takeLast(2))
+        assertEquals(listOf(input(0, ""), input(1, "ㄱ"), input(2, "ㄱ")), textInputs().takeLast(3))
 
         // A hardware key the Host consumed cannot start a composition: the keyboard's first
         // call for it is dropped. A consumed arrow holds nothing back.
@@ -110,7 +110,7 @@ class AndroidBoxTextInputTest {
      * while the input method monitors it.
      */
     @Test
-    fun fr65_6_android_input_connection_reports_the_caret() {
+    fun fr5_2_android_input_connection_reports_the_caret() {
         val blob = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
             .putFloat(12f).putFloat(4.5f).putFloat(1f).putFloat(18f)
             .array()
@@ -161,8 +161,8 @@ class AndroidBoxTextInputTest {
         box.caretSeen(floatArrayOf(20f, 4.5f, 1f, 18f))
         assertEquals(2, told)
 
-        // Without a caret from the Host the marker is the node's leading edge.
+        // Without a caret from the Host the marker is the node's own rectangle.
         val plain = BoxTextInput(NODE, { HANDLER }, host)
-        assertEquals(Rect(10f, 20f, 11f, 120f), plain.caretRectInRoot(bounds, 2f))
+        assertEquals(bounds, plain.caretRectInRoot(bounds, 2f))
     }
 }

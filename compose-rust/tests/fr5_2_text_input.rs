@@ -14,7 +14,7 @@ use compose_rust::ui::*;
 use std::sync::Mutex;
 use support::Tree;
 
-/// The record the Kotlin side encodes in `fr65_text_input_round_trips` too: node 5, handler
+/// The record the Kotlin side encodes in `fr5_2_text_input_round_trips` too: node 5, handler
 /// 40, phase 1 and the text "한글", byte for byte.
 const SHARED_RECORD: [u8; 34] = [
     89, 0, 28, 0, // tag and record length
@@ -41,7 +41,7 @@ fn start(content: impl Fn() + Send + Sync + 'static) -> (ComposeHost, Tree) {
 /// text behind the record, and the handler travels as its own property. Every phase
 /// round-trips; a fifth phase and a record of another length are protocol errors.
 #[test]
-fn fr65_text_input_round_trips() {
+fn fr5_2_text_input_round_trips() {
     assert_eq!(PropertyKind::OnTextInput as u16, 274);
     assert_eq!(
         PropertyKind::from_name("on_text_input"),
@@ -63,7 +63,7 @@ fn fr65_text_input_round_trips() {
         "the event table is append only, so text input stays where it was appended"
     );
 
-    for (phase, text) in [(0, "ㅎ"), (1, "하"), (2, "한"), (2, ""), (3, "a")] {
+    for (phase, text) in [(0, ""), (1, "하"), (2, "한"), (2, ""), (3, "a")] {
         let event = text_input(7, 9, phase, text);
         let mut bytes = Vec::new();
         encode_event(&event, &mut bytes).unwrap();
@@ -107,7 +107,7 @@ fn fr65_text_input_round_trips() {
 /// `Box`, `Column` and `Row` given a handler write it as `OnTextInput`; one given none
 /// writes nothing, so the Renderer opens no input session for it.
 #[test]
-fn fr65_on_text_input_travels_as_a_handler_property() {
+fn fr5_2_on_text_input_travels_as_a_handler_property() {
     let (_host, tree) = start(|| {
         Column!(on_text_input = Some(|_: TextInput| {}), {
             Box!(on_text_input = Some(|_: TextInput| {}));
@@ -131,7 +131,7 @@ fn fr65_on_text_input_travels_as_a_handler_property() {
 /// The handler is given the phase and the text as they came, and a phase no variant has is
 /// refused before the handler runs.
 #[test]
-fn fr65_text_input_reaches_the_handler() {
+fn fr5_2_text_input_reaches_the_handler() {
     static HEARD: Mutex<Vec<(TextInputPhase, String)>> = Mutex::new(Vec::new());
     let (mut host, tree) = start(|| {
         Box!(
@@ -145,14 +145,22 @@ fn fr65_text_input_reaches_the_handler() {
     });
     let (node_id, handler_id) = tree.handled("Box", PropertyKind::OnTextInput)[0];
 
-    for (phase, text) in [(0, "ㅎ"), (1, "하"), (1, "한"), (2, "한"), (3, "a")] {
+    for (phase, text) in [
+        (0, ""),
+        (1, "ㅎ"),
+        (1, "하"),
+        (1, "한"),
+        (2, "한"),
+        (3, "a"),
+    ] {
         host.dispatch(text_input(node_id, handler_id, phase, text))
             .expect("the text input is accepted");
     }
     assert_eq!(
         *HEARD.lock().unwrap(),
         vec![
-            (TextInputPhase::CompositionStart, "ㅎ".to_owned()),
+            (TextInputPhase::CompositionStart, String::new()),
+            (TextInputPhase::CompositionUpdate, "ㅎ".to_owned()),
             (TextInputPhase::CompositionUpdate, "하".to_owned()),
             (TextInputPhase::CompositionUpdate, "한".to_owned()),
             (TextInputPhase::CompositionEnd, "한".to_owned()),
@@ -165,7 +173,7 @@ fn fr65_text_input_reaches_the_handler() {
             .is_err(),
         "a phase no variant has is refused"
     );
-    assert_eq!(HEARD.lock().unwrap().len(), 5);
+    assert_eq!(HEARD.lock().unwrap().len(), 6);
 
     for phase in [
         TextInputPhase::CompositionStart,
@@ -181,7 +189,7 @@ fn fr65_text_input_reaches_the_handler() {
 /// A container given a caret writes it as one 16-byte `TextInputCaret`, four `f32` in dp in
 /// the order x, y, width, height; one given none writes nothing.
 #[test]
-fn fr65_text_input_caret_travels_as_sixteen_bytes() {
+fn fr5_2_text_input_caret_travels_as_sixteen_bytes() {
     use compose_rust::protocol::{Mutation, PropertyValue, decode_batch};
     assert_eq!(PropertyKind::TextInputCaret as u16, 275);
     assert_eq!(

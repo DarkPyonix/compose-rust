@@ -2,6 +2,7 @@ package dev.darkpyonix.composerust.test
 
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.keyDown
@@ -13,6 +14,7 @@ import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.runComposeUiTest
 import dev.darkpyonix.composerust.foundation.BoxTextInput
 import dev.darkpyonix.composerust.foundation.boxTextInputHook
+import dev.darkpyonix.composerust.foundation.boxTextInputSessionObserver
 import dev.darkpyonix.composerust.foundation.installBoxTextInputSession
 import dev.darkpyonix.composerust.foundation.platformBoxTextInput
 import dev.darkpyonix.composerust.protocol.HostEvent
@@ -38,12 +40,13 @@ import kotlin.test.assertTrue
 private const val ROOT = 1
 private const val TERMINAL = 2
 private const val OTHER = 3
+private const val SIBLING = 4
 private const val TEXT_INPUT_HANDLER = 61L
 private const val KEY_HANDLER = 62L
 private const val OTHER_KEY_HANDLER = 63L
 
 /**
- * The record the Rust side decodes in `fr65_text_input_round_trips` too: node 5, handler 40,
+ * The record the Rust side decodes in `fr5_2_text_input_round_trips` too: node 5, handler 40,
  * phase 1 and the text "한글", byte for byte.
  */
 private val SHARED_RECORD = byteArrayOf(
@@ -103,6 +106,7 @@ class BoxTextInputTest {
         } finally {
             platformBoxTextInput = previous
             boxTextInputHook = null
+            boxTextInputSessionObserver = null
         }
     }
 
@@ -113,7 +117,7 @@ class BoxTextInputTest {
 
     /** The Kotlin encoder writes the same bytes the Rust decoder reads. */
     @Test
-    fun fr65_text_input_round_trips() {
+    fun fr5_2_text_input_round_trips() {
         val out = ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN)
         val length = Protocol.encodeEvent(HostEvent.TextInput(5, 40L, 1, "한글"), out)
         assertEquals(SHARED_RECORD.size, length)
@@ -121,12 +125,36 @@ class BoxTextInputTest {
     }
 
     /**
+     * Focus on a node with `OnTextInput` opens an input session for it, and focus moving
+     * away closes that session.
+     */
+    @Test
+    fun fr5_2_non_field_node_opens_input_session() = withSession {
+        runComposeUiTest {
+            val sessions = mutableListOf<PlatformTextInputMethodRequest?>()
+            boxTextInputSessionObserver = { input, request ->
+                if (input.nodeId == TERMINAL) sessions += request
+            }
+            show(FakeHostConnection(screen()))
+            assertEquals(emptyList(), sessions, "a session opened without focus")
+
+            focus(TERMINAL)
+            assertEquals(1, sessions.size, "focus opened no session")
+            assertTrue(sessions.single() != null)
+
+            focus(OTHER)
+            assertEquals(2, sessions.size, "losing focus closed no session")
+            assertEquals(null, sessions.last())
+        }
+    }
+
+    /**
      * A composition reports its start, each change and its end, in that order, to the
-     * node's handler. Text with no composition is phase 3, a cancelled composition ends
+     * node's handler. The start carries no text; the first update carries the first letter. Text with no composition is phase 3, a cancelled composition ends
      * with empty text, and losing focus ends an open composition with what it had.
      */
     @Test
-    fun fr65_box_text_input_reports_composition_phases() = withSession {
+    fun fr5_2_composition_events_in_order() = withSession {
         runComposeUiTest {
             val connection = FakeHostConnection(screen())
             val input = show(connection)
@@ -147,14 +175,17 @@ class BoxTextInputTest {
 
             assertEquals(
                 listOf(
-                    input(0, "ㅎ"),
+                    input(0, ""),
+                    input(1, "ㅎ"),
                     input(1, "하"),
                     input(1, "한"),
                     input(2, "한"),
                     input(3, "a"),
-                    input(0, "ㄱ"),
+                    input(0, ""),
+                    input(1, "ㄱ"),
                     input(2, ""),
-                    input(0, "ㄷ"),
+                    input(0, ""),
+                    input(1, "ㄷ"),
                     input(2, "ㄷ"),
                 ),
                 connection.textInputs,
@@ -168,7 +199,7 @@ class BoxTextInputTest {
      * the Host at all.
      */
     @Test
-    fun fr65_box_text_input_skips_keys_the_host_consumed() = withSession {
+    fun fr5_2_composed_keys_not_reported() = withSession {
         runComposeUiTest {
             val connection = FakeHostConnection(screen())
             connection.respondWith { event ->
@@ -203,7 +234,7 @@ class BoxTextInputTest {
      * call for it is dropped, and the next key the Host leaves alone composes as usual.
      */
     @Test
-    fun fr65_box_text_input_consumed_key_does_not_start_a_composition() = withSession {
+    fun fr5_2_consumed_key_does_not_start_a_composition() = withSession {
         runComposeUiTest {
             val connection = FakeHostConnection(screen())
             connection.respondWith { event ->
@@ -222,7 +253,7 @@ class BoxTextInputTest {
             runOnIdle { input().compose("ㄱ") }
             onNodeWithTag(nodeTestTag(TERMINAL)).performKeyInput { keyUp(Key.R) }
             waitForIdle()
-            assertEquals(listOf(input(0, "ㄱ")), connection.textInputs)
+            assertEquals(listOf(input(0, ""), input(1, "ㄱ")), connection.textInputs)
         }
     }
 
@@ -231,7 +262,7 @@ class BoxTextInputTest {
      * method commits while it is still held down arrives.
      */
     @Test
-    fun fr65_box_text_input_consumed_arrow_keeps_input_method_text() = withSession {
+    fun fr5_2_consumed_arrow_keeps_input_method_text() = withSession {
         runComposeUiTest {
             val connection = FakeHostConnection(screen())
             connection.respondWith { event -> HostResponse(result = if (event is HostEvent.KeyDown) 1 else 0) }
@@ -251,7 +282,7 @@ class BoxTextInputTest {
      * error and no input is attached, and a box without it gets none either.
      */
     @Test
-    fun fr65_on_text_input_is_only_for_box_column_and_row() = withSession {
+    fun fr5_2_on_text_input_is_only_for_box_column_and_row() = withSession {
         for (kind in listOf(WidgetKind.Column, WidgetKind.Row)) {
             runComposeUiTest {
                 val connection = FakeHostConnection(screen(kind))
@@ -288,7 +319,7 @@ class BoxTextInputTest {
      * handler that heard it start.
      */
     @Test
-    fun fr65_removing_on_text_input_ends_the_composition() = withSession {
+    fun fr5_2_removing_on_text_input_ends_the_composition() = withSession {
         runComposeUiTest {
             val connection = FakeHostConnection(screen())
             lateinit var host: ComposeRustHost
@@ -308,17 +339,69 @@ class BoxTextInputTest {
                 host.renderFrame(0L)
             }
             waitForIdle()
-            assertEquals(listOf(input(0, "ㅎ"), input(2, "ㅎ")), connection.textInputs)
+            assertEquals(listOf(input(0, ""), input(1, "ㅎ"), input(2, "ㅎ")), connection.textInputs)
+        }
+    }
+
+    /**
+     * A frame from the Host that changes the composing node's other properties and its
+     * modifiers, and adds a sibling, neither ends nor restarts a composition in progress:
+     * the same input carries on and the next letters are updates to it.
+     */
+    @Test
+    fun fr5_2_composition_survives_recomposition() = withSession {
+        runComposeUiTest {
+            val connection = FakeHostConnection(screen())
+            lateinit var host: ComposeRustHost
+            val seen = mutableListOf<BoxTextInput>()
+            val sessions = mutableListOf<PlatformTextInputMethodRequest?>()
+            boxTextInputHook = { if (seen.lastOrNull() !== it) seen += it }
+            boxTextInputSessionObserver = { input, request ->
+                if (input.nodeId == TERMINAL) sessions += request
+            }
+            setContent {
+                host = rememberComposeRustHost(connection)
+                ComposeRustContent(host)
+            }
+            waitForIdle()
+            focus(TERMINAL)
+            runOnIdle { seen.last().compose("ㅎ") }
+            runOnIdle {
+                connection.scheduleFrame(
+                    listOf(
+                        Mutation.SetModifier(TERMINAL, 0, ProtocolModifier.Size(220f, 110f)),
+                        Mutation.SetProp(TERMINAL, PropertyKind.OnKeyDown, PropertyValue.Integer(OTHER_KEY_HANDLER)),
+                        Mutation.Create(SIBLING, WidgetKind.Box),
+                        Mutation.Insert(ROOT, SIBLING, 2),
+                    ),
+                )
+                host.renderFrame(0L)
+            }
+            waitForIdle()
+            runOnIdle {
+                seen.last().compose("하")
+                seen.last().compose("한")
+                seen.last().commit("한")
+            }
+            waitForIdle()
+
+            assertEquals(1, seen.size, "the recomposition replaced the node's text input")
+            assertEquals(1, sessions.size, "the recomposition closed or reopened the session")
+            assertEquals(
+                listOf(input(0, ""), input(1, "ㅎ"), input(1, "하"), input(1, "한"), input(2, "한")),
+                connection.textInputs,
+            )
         }
     }
 
     /**
      * The caret the Host sets is where the candidate window goes, moved into the root by
-     * the node's place and the density. Without one, or with a blob that is not four
-     * floats, the caret is the node's leading edge.
+     * the node's place and the density, and the open session hands it to the platform.
+     * Without one, or with a blob that is not four floats, the caret is the node's own
+     * rectangle.
      */
     @Test
-    fun fr65_text_input_caret_places_the_candidate_window() = withSession {
+    fun fr5_2_caret_rect_reaches_session() = withSession {
         val bounds = Rect(10f, 20f, 210f, 120f)
         fun caretBlob(vararg values: Float): ByteArray {
             val buffer = ByteBuffer.allocate(values.size * 4).order(ByteOrder.LITTLE_ENDIAN)
@@ -333,13 +416,22 @@ class BoxTextInputTest {
                     PropertyValue.Bytes(caretBlob(12f, 4.5f, 1f, 18f)),
                 ),
             )
+            var request: PlatformTextInputMethodRequest? = null
+            boxTextInputSessionObserver = { _, opened -> if (opened != null) request = opened }
             val input = show(connection)
             assertTrue(connection.events.none { it is HostEvent.ProtocolError }, "events were ${connection.events}")
             assertEquals(Rect(34f, 29f, 36f, 65f), input().caretRectInRoot(bounds, 2f))
+
+            // Through the session: the node sits at the root's top left, so the caret in
+            // root pixels is the Host's dp rect scaled by the test's density.
+            focus(TERMINAL)
+            val scale = density.density
+            val reached = runOnIdle { requireNotNull(request) { "no session opened" }.focusedRectInRoot() }
+            assertEquals(Rect(12f * scale, 4.5f * scale, 13f * scale, 22.5f * scale), reached)
         }
         runComposeUiTest {
             val input = show(FakeHostConnection(screen()))
-            assertEquals(Rect(10f, 20f, 11f, 120f), input().caretRectInRoot(bounds, 2f))
+            assertEquals(bounds, input().caretRectInRoot(bounds, 2f))
         }
         runComposeUiTest {
             val input = show(
@@ -351,7 +443,7 @@ class BoxTextInputTest {
                     ),
                 ),
             )
-            assertEquals(Rect(10f, 20f, 11f, 120f), input().caretRectInRoot(bounds, 2f))
+            assertEquals(bounds, input().caretRectInRoot(bounds, 2f))
         }
     }
 }

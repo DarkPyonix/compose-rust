@@ -170,7 +170,7 @@ macro_rules! tear_off {
 
             /// Where this node draws its caret, as `[x, y, width, height]` in dp from its
             /// top left. The input method opens its candidate window there; without it the
-            /// window opens below the node's leading edge.
+            /// node's own rectangle is used.
             pub(crate) fn text_input_caret(mut self, caret: [f32; 4]) -> Self {
                 self.focus_and_keys.text_input_caret = Some(caret);
                 self

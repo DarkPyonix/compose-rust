@@ -129,7 +129,8 @@ impl BackRequested {
 /// Where an input method is with the text it gives a node that is not a text field.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum TextInputPhase {
-    /// A composition started. The text is what is being composed at that moment.
+    /// A composition started. The text is empty; the update that follows carries the first
+    /// letters.
     CompositionStart,
     /// The composition changed. The text is all of it as it stands now.
     CompositionUpdate,

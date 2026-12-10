@@ -4607,8 +4607,7 @@ crate::extensions::define_property_schema_with_extensions!(define_wire_enum; PRO
     OnTextInput = 274,
     // Where a node that takes text input draws its caret, so the input method puts its
     // candidate window there: `x`, `y`, `width` and `height` as four `f32` in dp from the
-    // node's top left, a 16-byte blob. Absent, the candidate window opens below the node's
-    // leading edge.
+    // node's top left, a 16-byte blob. Absent, the node's own rectangle is used.
     TextInputCaret = 275,
 });
 
@@ -5074,7 +5073,8 @@ pub enum EventPayload<'a> {
         source: BackSource,
     },
     /// An input method gave text to a focused node that takes text input without being a
-    /// text field. `phase` is 0 when a composition starts, 1 when it changes, 2 when it ends
+    /// text field. `phase` is 0 when a composition starts (with empty text, an update with the
+    /// first letters follows), 1 when it changes, 2 when it ends
     /// (committed, or cancelled with empty text) and 3 for text committed with no
     /// composition. What is being composed stays the Renderer's: the Host is told, and
     /// never sends it back.

@@ -52,6 +52,12 @@ internal fun installBoxTextInputSession() {
     }
 }
 
+/**
+ * Told when a node's input session opens, with the request the platform reads, and when it
+ * closes, with null. Tests watch sessions through it; null in production.
+ */
+internal var boxTextInputSessionObserver: ((BoxTextInput, PlatformTextInputMethodRequest?) -> Unit)? = null
+
 private class BoxTextInputElement(
     val input: BoxTextInput,
     val measurer: TextMeasurer,
@@ -98,7 +104,15 @@ private class BoxTextInputNode(
         if (focusState.isFocused) {
             if (session == null) {
                 session = coroutineScope.launch {
-                    establishTextInputSession { startInputMethod(BoxTextInputRequest(this@BoxTextInputNode)) }
+                    establishTextInputSession {
+                        val request = BoxTextInputRequest(this@BoxTextInputNode)
+                        boxTextInputSessionObserver?.invoke(input, request)
+                        try {
+                            startInputMethod(request)
+                        } finally {
+                            boxTextInputSessionObserver?.invoke(input, null)
+                        }
+                    }
                 }
             }
         } else if (session != null) {
@@ -117,7 +131,7 @@ private class BoxTextInputNode(
 /**
  * What the box offers the platform's input session: the composition and nothing else, since
  * the text around it is drawn by the application and is not the renderer's to show. The
- * candidate window is placed at the Host's caret, or below the node's leading edge.
+ * candidate window is placed at the Host's caret, or beside the node where it said nothing.
  */
 private class BoxTextInputRequest(private val node: BoxTextInputNode) : PlatformTextInputMethodRequest {
     private val input: BoxTextInput get() = node.input
@@ -164,7 +178,7 @@ private class BoxTextInputRequest(private val node: BoxTextInputNode) : Platform
 
     override val textLayoutResult: () -> TextLayoutResult = { node.measurer.measure(input.composing) }
 
-    // The Host's caret where it said where, else the node's leading edge.
+    // The Host's caret where it said where, else the node's own rectangle.
     override val focusedRectInRoot: () -> Rect = { input.caretRectInRoot(node.bounds, node.density) }
 
     override val textFieldRectInRoot: () -> Rect = { node.bounds }

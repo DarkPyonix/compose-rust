@@ -15,7 +15,7 @@ import dev.darkpyonix.composerust.protocol.HostEvent
 import dev.darkpyonix.composerust.runtime.EventDispatcher
 import androidx.compose.ui.input.key.KeyEvent as ComposeKeyEvent
 
-/** A composition started; the text is what is being composed at that moment. */
+/** A composition started. Its text is empty: the update that follows carries the first letters. */
 internal const val TEXT_INPUT_COMPOSITION_START = 0
 
 /** The composition changed; the text is all of it as it stands now. */
@@ -91,7 +91,8 @@ internal class BoxTextInput(
             !isComposing -> {
                 isComposing = true
                 composing = text
-                send(TEXT_INPUT_COMPOSITION_START, text)
+                send(TEXT_INPUT_COMPOSITION_START, "")
+                send(TEXT_INPUT_COMPOSITION_UPDATE, text)
             }
             text.isEmpty() -> end("")
             text != composing -> {
@@ -134,11 +135,11 @@ internal class BoxTextInput(
 
     /**
      * Where the caret is in the root, in pixels, given the node's [bounds] in the root and
-     * the [density]: the Host's caret where it said where, and otherwise a caret at the
-     * node's leading edge as tall as the node, so the candidate window opens below it.
+     * the [density]: the Host's caret where it said where, and otherwise the node's own
+     * rectangle, so the candidate window opens beside the node.
      */
     fun caretRectInRoot(bounds: Rect, density: Float): Rect {
-        val caret = caretDp() ?: return Rect(bounds.left, bounds.top, bounds.left + 1f, bounds.bottom)
+        val caret = caretDp() ?: return bounds
         val left = bounds.left + caret[0] * density
         val top = bounds.top + caret[1] * density
         return Rect(left, top, left + caret[2] * density, top + caret[3] * density)
