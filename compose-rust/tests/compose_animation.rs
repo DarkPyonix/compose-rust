@@ -97,6 +97,7 @@ fn fr41_compose_api_emits_the_same_records() {
         boxed,
         started[0].animation_id,
         AnimatedProperty::Alpha,
+        KeyframeValue::Alpha(1.0),
         KeyframeValue::Alpha(0.0),
         AnimationSpec::STANDARD,
     );
@@ -116,6 +117,44 @@ fn fr41_compose_api_emits_the_same_records() {
         )),
         "nothing else goes out: {changed:?}"
     );
+}
+
+/// Every later value of an `animate_*_as_state` starts from the one before it: the first
+/// keyframe holds the previous value and is marked from what is presented, so with nothing
+/// playing the Renderer starts there, and a change mid-way carries on from the screen. The
+/// node's underlying value is already the new target, so it cannot be where it starts.
+#[test]
+fn fr41_4_animate_as_state_starts_from_the_previous_value() {
+    let faded = mutable_state_of(false);
+    let state = faded;
+    let (mut host, _, first) = start(move || Fading(state));
+    let boxed = node_of(&first, WidgetKind::Box);
+    let started = |changed: &[Mutation<'static>]| -> Vec<_> {
+        changed
+            .iter()
+            .filter_map(|mutation| match mutation {
+                Mutation::StartAnimation(animation) if animation.node_id == boxed => {
+                    Some(animation.clone())
+                }
+                _ => None,
+            })
+            .collect()
+    };
+
+    faded.set(true);
+    let changed = owned(host.render_frame(16_666_667).expect("the frame encodes"));
+    let out = started(&changed);
+    assert_eq!(out.len(), 1, "{changed:?}");
+    assert!(out[0].keyframes[0].from_presented);
+    assert_eq!(out[0].keyframes[0].value, KeyframeValue::Alpha(1.0), "from the first value");
+    assert_eq!(out[0].keyframes[1].value, KeyframeValue::Alpha(0.0));
+
+    faded.set(false);
+    let changed = owned(host.render_frame(33_333_333).expect("the frame encodes"));
+    let back = started(&changed);
+    assert_eq!(back.len(), 1, "{changed:?}");
+    assert_eq!(back[0].keyframes[0].value, KeyframeValue::Alpha(0.0), "from the second value");
+    assert_eq!(back[0].keyframes[1].value, KeyframeValue::Alpha(1.0));
 }
 
 /// While the Renderer plays it, nothing is composed again and no frame carries anything:
@@ -271,6 +310,12 @@ fn fr41_compose_api_animates_a_3d_matrix() {
         7,
         3,
         AnimatedProperty::Transform3D,
+        KeyframeValue::Matrix3D([
+            1.0, 0.0, 0.0, 0.0, //
+            0.0, 1.0, 0.0, 0.0, //
+            0.0, 0.0, 1.0, 0.0, //
+            0.0, 0.0, 0.0, 1.0,
+        ]),
         KeyframeValue::Matrix3D(turned),
         spec,
     );

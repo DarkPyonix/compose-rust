@@ -4,7 +4,7 @@
 
 ### A first transition from what is presented no longer jumps to its end
 
-A transition whose first keyframe is marked `from_presented` starts from its own first value when no animation of that property is playing on the node. Before, it started from the node's modifier, which the same batch had already set to the end value, so a CSS transition on opacity, a background colour or a transform played from end to end and appeared to jump. A transition that changes course mid-way still carries on from what the node shows. No wire change ([#1214](https://github.com/DarkPyonix/compose-rust/issues/1214)).
+A transition whose first keyframe is marked `from_presented` starts from its own first value when no animation of that property is playing on the node. Before, it started from the node's modifier, which the same batch had already set to the end value, so a CSS transition on opacity, a background colour or a transform played from end to end and appeared to jump. A transition that changes course mid-way still carries on from what the node shows. `animate_*_as_state` used to rely on the modifier, so its transitions now carry the value before the change in their first keyframe, and `transition()` takes that value as a new `from` argument before `to`. No wire change ([#1214](https://github.com/DarkPyonix/compose-rust/issues/1214)).
 
 ### `NativeView` on the Windows Kotlin/Native renderer
 
