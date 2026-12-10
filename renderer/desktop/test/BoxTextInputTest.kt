@@ -1,13 +1,12 @@
 package dev.darkpyonix.composerust.test
 
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.text.input.DeleteSurroundingTextInCodePointsCommand
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.keyDown
-import androidx.compose.ui.test.keyUp
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
@@ -87,7 +86,7 @@ private val FakeHostConnection.textInputs: List<HostEvent.TextInput>
 private fun input(phase: Int, text: String) = HostEvent.TextInput(TERMINAL, TEXT_INPUT_HANDLER, phase, text)
 
 /** What an input method gives a focused node that is not a text field, and when. */
-@OptIn(ExperimentalTestApi::class)
+@OptIn(ExperimentalTestApi::class, ExperimentalComposeUiApi::class)
 class BoxTextInputTest {
     /**
      * Shows [connection]'s tree with the desktop's input session installed, and returns the
