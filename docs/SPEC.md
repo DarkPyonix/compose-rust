@@ -72,8 +72,36 @@ Host 상태가 변경되면 변경분만 전송하고, Renderer는 해당 노드
 - 수용 기준: §6 IME 체크리스트를 통과합니다. **핵심 5개 항목은 2026-09-21 native-image 빌드에서 확인했습니다.** 나머지 4개(멀티라인 Enter 처리, 한글 혼합 붙여넣기, 일본어/중국어 후보창 위치, TextChanged 중 조합 유지)는 미확인이므로 `Done`이 아닙니다.
 - 읽기 전용(`read_only`, `PropertyKind::ReadOnly = 215`, Bool) `[leader, provisional, 2026-11-20]`: `read_only(true)`인 `TextField`는 포커스, 캐럿 이동, 텍스트 선택과 복사를 유지하되 타이핑·삭제·붙여넣기 등 편집을 적용하지 않으며, 접근성 트리에 읽기 전용으로 노출됩니다. 수용 기준: `read_only(true)`인 필드에서 타이핑해도 값이 바뀌지 않고 `TextChanged`가 발생하지 않으며, 캐럿·선택·복사와 읽기 전용 접근성 상태가 동작합니다(Rust + 데스크톱 렌더러 테스트).
 - 작성 API에서의 `SetText` `[leader, 2026-11-25, 이슈 #1075]`: 조합(composition) 코드는 노드 id를 보지 못하므로 `FocusHandle`과 같은 모양의 `TextFieldHandle`(`use_text_field_handle()`, `TextField`의 `text_handle`)로 필드에 묶고, `set_text`로 값을 바꿉니다. 필드는 여전히 비제어이고(D5), 나중에 바뀐 `text` 인자는 살아 있는 필드를 바꾸지 않습니다. 수용 기준: 화면에 있는 필드에 대해 `set_text`를 부르면 다음 배치에 그 노드의 `SetText`가 1건 실리고 새 노드는 만들어지지 않습니다. 빈 문자열도 값으로 보냅니다. 배치 전에 여러 번 부르면 마지막 값 하나만 보냅니다. 화면에 없는 핸들은 아무것도 보내지 않습니다(Rust 테스트 `fr5_text_field_handle_*`).
-- 가린 입력(`obscured`, `PropertyKind::TextFieldObscured = 255`, Bool) `[leader, 2026-12-04, Ember A2UI FR-L43]`: `obscured(true)`인 `TextField`는 글자마다 가림 문자(플랫폼 기본, Compose `PasswordVisualTransformation`)로 그리고, 복사와 잘라내기를 막으며, 접근성 트리에 비밀번호 필드로 노출되고 값을 읽어 주지 않습니다. 플랫폼 키보드는 비밀번호 모드(자동 완성·학습 끔)로 엽니다. 값은 여전히 Renderer가 소유하고 `TextChanged`·`TextSubmitted`는 실제 값을 실어 보냅니다(애플리케이션이 검증해야 하므로). 실행 중에 바꾸면 노드를 다시 만들지 않고 표시만 바뀌며 값과 캐럿은 유지됩니다. 수용 기준: `obscured(true)` 필드에 "abc"를 치면 화면에 가림 문자 3개가 그려지고 `TextChanged`는 "abc"를 싣습니다. 복사 단축키가 클립보드를 바꾸지 않습니다. 접근성 노드가 비밀번호로 표시되고 값을 노출하지 않습니다. `false`로 바꾸면 같은 값이 그대로 보입니다(Rust `fr5_obscured_*`, 렌더러 `TextFieldObscuredTest`).
-- 입력 종류(`input_kind`, `PropertyKind::TextFieldInputKind = 256`, u8 enum `TextInputKind`: 0 `Text`, 1 `Number`, 2 `Decimal`, 3 `Phone`, 4 `Email`, 5 `Uri`) `[leader, 2026-12-04, Ember A2UI FR-L43]`: Compose `KeyboardOptions.keyboardType`에 그대로 대응하여 소프트 키보드의 종류를 고릅니다(Android·iOS·웹의 `inputmode`). 기본은 `Text`입니다. 이것은 키보드 힌트이고 입력 제한이 아닙니다: 데스크톱 물리 키보드나 붙여넣기로 숫자 아닌 글자가 들어오면 필드는 그대로 받고, 거르는 일은 애플리케이션이 `TextChanged`에서 합니다(Compose와 같은 의미, 조합 중 거르면 IME가 깨지기 때문, D5). 알 수 없는 값은 `Text`로 다룹니다. 수용 기준: 각 값이 대응하는 `KeyboardType`으로 렌더러에 전달되고(렌더러 `TextFieldInputKindTest`), 와이어 값 0-5가 프로토콜 벡터와 일치하며 6 이상은 `Text`가 됩니다(Rust `fr5_input_kind_*`). Android·iOS 실기기에서 숫자 키패드가 뜨는지는 수동 확인 항목입니다.
+
+### FR-5.1 TextField의 입력 모드: 가림과 숫자 (`Draft`, 이슈 #1165, [leader, 2026-12-11])
+비밀번호, 토큰, PIN을 받는 칸은 글자가 화면에 보이고 복사되면 안 됩니다. 숫자만 받는 칸(포트, 개수, 금액)은 다른 글자를 받으면 안 됩니다. Compose의 안정 API(`PasswordVisualTransformation`, `KeyboardOptions(keyboardType = ...)`)로 렌더러에서 합니다.
+- `TextField`에 두 속성을 더합니다. 스키마는 Rust(`schema.rs`)에 정의하고 Kotlin은 codegen이 만듭니다.
+  - `obscured`(`PropertyKind::TextFieldObscured = 255`, Bool, 기본 false): 값을 가린 글자(플랫폼 관례의 점)로 그립니다.
+  - `input_kind`(`PropertyKind::TextFieldInputKind = 256`, u8 열거형 `TextInputKind`: 0 `Text`, 1 `Number`, 2 `Decimal`, 3 `Phone`, 4 `Email`, 5 `Uri`, 기본 `Text`). 알 수 없는 값은 `Text`로 다룹니다. `Phone`, `Email`, `Uri`는 소프트 키보드만 고르고 글자를 거르지 않습니다.
+- 작성 API: `TextField(..).obscured(bool)`, `.input_kind(TextInputKind)`(`TextField!`의 `obscured`, `input_kind`). 부르지 않으면 속성을 보내지 않고 지금과 같습니다.
+- **가림 모드.**
+  - 값은 Renderer가 가집니다(FR-5, D5). 가림은 그리기만 바꾸고 `TextChanged`, `TextSubmitted`로 Host에 가는 값은 원문입니다.
+  - 잘라내기와 복사는 단축키, 우클릭 메뉴(FR-33.1), 텍스트 도구 막대 어디서도 동작하지 않고 메뉴에서 비활성으로 보입니다. 붙여넣기와 전체 선택은 됩니다.
+  - 접근성은 그 칸을 비밀번호 칸으로 알립니다(macOS AX secure text field, Windows UIA IsPassword, AT-SPI password text, Android/iOS의 password 의미). 화면 읽기 프로그램은 값을 읽지 않습니다.
+  - 가림 칸에 포커스가 있는 동안 IME 조합을 쓰지 않습니다(플랫폼이 허용하는 곳에서 ASCII 입력 소스). macOS는 포커스 동안 보안 입력(`EnableSecureEventInput`)을 켜고 포커스를 잃으면 끕니다. 창 쪽 변경은 포크가 합니다(19.8).
+  - Renderer는 가림 칸의 값을 로그에 남기지 않습니다.
+  - `multiline`과 함께 오면 가림이 이기고 한 줄로 그립니다.
+  - 실행 중에 바꾸어도 노드를 다시 만들지 않고, 값과 캐럿은 유지됩니다.
+- **숫자 모드.**
+  - `Number`: 숫자(0-9)와 맨 앞의 `-` 하나만 받습니다. `Decimal`: 그에 더해 소수점 하나를 받습니다. 소수점 글자는 시스템 로캘을 따릅니다.
+  - 받지 않는 글자는 입력, 붙여넣기, IME 확정 어느 길로 와도 값에 들어가지 않고 `TextChanged`도 생기지 않습니다. 붙여넣은 글자 중 받는 글자만 남깁니다. 조합 중인 글자는 거르지 않고, 확정될 때 거릅니다(조합 중에 거르면 IME가 깨지기 때문입니다).
+  - 모바일은 숫자 키보드(`KeyboardType.Number`, `Decimal`)를 띄웁니다.
+  - 값은 여전히 문자열입니다. 숫자로 바꾸는 일은 Host가 합니다.
+- Host의 `SetText`도 같은 규칙을 따릅니다. 숫자 모드에 받지 않는 글자가 든 `SetText`는 받는 글자만 남겨 적용합니다.
+
+수용 기준.
+1. `obscured(true)` 칸에 "abc"를 치면 화면에는 가린 글자 세 개가 그려지고 `TextChanged`는 "abc"를 싣습니다(`fr5_1_obscured_field_draws_masked_and_reports_plain`).
+2. 가림 칸에서 Command/Control C, X와 우클릭 메뉴의 복사, 잘라내기가 클립보드를 바꾸지 않고, 메뉴에서 두 항목이 비활성입니다(`fr5_1_obscured_field_disables_copy_and_cut`).
+3. 가림 칸의 의미 정보에 password가 있습니다(`fr5_1_obscured_field_is_password_to_accessibility`). 실제 VoiceOver, Narrator, Orca가 비밀번호 칸으로 읽고 값을 읽지 않는 것은 §7의 방식으로 손으로 확인합니다.
+4. macOS에서 가림 칸에 포커스가 있는 동안 보안 입력이 켜지고 포커스를 잃으면 꺼집니다(포크의 시험). 한글 IME 조합이 가림 칸에서 시작되지 않는 것은 §6처럼 native 빌드에서 손으로 확인합니다.
+5. `Number` 칸에 "12a3"을 치거나 붙여넣으면 값이 "123"이고, "a"에 대해 `TextChanged`가 없습니다(`fr5_1_number_field_rejects_non_digits`). `Decimal`은 "1.2.3"에서 "1.23"이 됩니다.
+6. `Number` 칸에 `SetText("4x2")`가 오면 값이 "42"입니다(`fr5_1_number_field_filters_set_text`).
+7. 속성을 주지 않은 `TextField`는 프로토콜 벡터와 화면이 지금과 같습니다(`fr5_1_default_text_field_unchanged`).
 
 ### FR-6 Dioxus 렌더러 (`Done`)
 `dioxus-core` VirtualDom의 `Mutations`를 프로토콜 Mutation으로 변환하는 렌더러를 제공합니다.
