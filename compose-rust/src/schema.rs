@@ -919,11 +919,18 @@ define_wire_enum!(COLOR_ROLE_SCHEMA, ColorRole {
     // editor's hover highlight, the role Code-OSS calls `editor.hoverHighlightBackground`.
     // A `RangeBackground` decoration takes it as well as the diff roles.
     HoverHighlight = 46,
+    // The line a debugger has stopped on, and the line of the stack frame the user picked
+    // when it is not the top one. Laid under the text by a `LineBackground` decoration and
+    // translucent like the hover highlight, so a selection or a diff tint on the same line
+    // still shows. Each system starts from Code-OSS's `editor.stackFrameHighlightBackground`
+    // and `editor.focusedStackFrameHighlightBackground`.
+    StackFrameHighlight = 47,
+    FocusedStackFrameHighlight = 48,
 });
 
 /// How many colour roles there are, which is how many rows every token table has and how
 /// many slots a palette carries per scheme.
-pub const COLOR_ROLE_COUNT: usize = 46;
+pub const COLOR_ROLE_COUNT: usize = 48;
 
 // The nine-rung type ladder every supported design system maps onto.
 //

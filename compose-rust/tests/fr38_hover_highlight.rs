@@ -14,7 +14,7 @@ use compose_rust::{DecorationKind, Paint, PropertyKind};
 #[test]
 fn fr38_hover_highlight_role_is_translucent() {
     assert_eq!(ColorRole::HoverHighlight as u16, 46);
-    assert_eq!(COLOR_ROLE_COUNT, 46);
+    assert_eq!(COLOR_ROLE_COUNT, 48);
     assert_eq!(ColorRole::try_from(46), Ok(ColorRole::HoverHighlight));
     assert_eq!(DESIGN_TOKENS.len(), 7);
     for system in [
@@ -36,9 +36,15 @@ fn fr38_hover_highlight_role_is_translucent() {
                 "{system:?} {scheme:?}: the hover highlight has alpha {alpha:#04x}"
             );
         }
-        // Every other role stays opaque: only the highlight is laid over text.
+        // Every other role stays opaque, except the two stack frame highlights, which are
+        // translucent for the same reason and are tested with their own requirement.
         for token in table(system).colors {
-            if token.role == ColorRole::HoverHighlight {
+            if matches!(
+                token.role,
+                ColorRole::HoverHighlight
+                    | ColorRole::StackFrameHighlight
+                    | ColorRole::FocusedStackFrameHighlight
+            ) {
                 continue;
             }
             assert_eq!(
