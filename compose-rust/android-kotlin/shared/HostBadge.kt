@@ -151,7 +151,10 @@ internal fun contentOn(role: ColorRole): ColorRole = when (role) {
     ColorRole.DiffRemovedEmphasis,
     -> ColorRole.OnSurface
     // Translucent over the code panel, so what reads on it is the panel's own ink.
-    ColorRole.HoverHighlight -> ColorRole.OnSurface
+    ColorRole.HoverHighlight,
+    ColorRole.StackFrameHighlight,
+    ColorRole.FocusedStackFrameHighlight,
+    -> ColorRole.OnSurface
 }
 
 /**

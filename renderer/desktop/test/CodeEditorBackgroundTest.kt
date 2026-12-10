@@ -3,6 +3,7 @@ package dev.darkpyonix.composerust.test
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PixelMap
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.ComposeUiTest
@@ -292,5 +293,85 @@ class CodeEditorBackgroundTest {
         val range = table.node(EDITOR)!!.code!!.decorations.single { it.kind == DecorationKind.RangeBackground }
         assertEquals(ColorRole.HoverHighlight, range.color)
         assertEquals(CodePosition(0, 4) to CodePosition(0, 5), range.start to range.end)
+    }
+
+    /**
+     * A line background in each stack frame role, in a light and a dark theme, lays the
+     * design system's translucent colour over the editor across the whole width of its line,
+     * and the line's characters still show through it.
+     */
+    @Test
+    fun fr97_stack_frame_line_background_draws_the_wash() {
+        installDrawnCodeEditor()
+        // Material 3's table, which starts from Code-OSS's values, as ARGB.
+        val roles = listOf(
+            ColorRole.StackFrameHighlight to (0x33ffff66L to 0x33ffff00L),
+            ColorRole.FocusedStackFrameHighlight to (0x73cee7ceL to 0x4d7abd7aL),
+        )
+        for ((role, values) in roles) {
+            for (scheme in listOf(ColorScheme.Light, ColorScheme.Dark)) {
+                val wash = Color(if (scheme == ColorScheme.Light) values.first else values.second)
+                for (path in listOf(CodeEditorPath.Windowed, CodeEditorPath.Drawn)) {
+                    defaultCodeEditorPath = path
+                    runComposeUiTest {
+                        val connection = FakeHostConnection(
+                            listOf(
+                                Mutation.SetTheme(Theme(DesignSystem.Material3, DesignSystem.Material3, scheme, false)),
+                                Mutation.Create(EDITOR, WidgetKind.CodeEditor),
+                                Mutation.SetModifier(EDITOR, 0, ProtocolModifier.Size(320f, 160f)),
+                                Mutation.SetProp(EDITOR, PropertyKind.Text, PropertyValue.Text("a = 1;\nbbbbbbbb = 2;\nc = 3;")),
+                            ),
+                        )
+                        val host = show(connection)
+                        val (textLeft, secondTop) = placeOf(connection, host, 1, 1, 0)
+                        val (_, thirdTop) = placeOf(connection, host, 2, 2, 0)
+                        val row = thirdTop - secondTop
+                        val bare = picture()
+
+                        connection.scheduleFrame(
+                            listOf(
+                                Mutation.SetProp(
+                                    EDITOR,
+                                    PropertyKind.Decorations,
+                                    PropertyValue.Bytes(backgrounds(lineBackground(1, 1, color = role.ordinal + 1))),
+                                ),
+                            ),
+                        )
+                        host().renderFrame(0L)
+                        waitForIdle()
+                        assertEquals(emptyList(), connection.events.filterIsInstance<HostEvent.ProtocolError>(), "$role $scheme $path")
+                        val washed = picture()
+                        val what = "$role $scheme $path"
+                        val right = washed.width - 3
+                        // Past the end of the line and at the right edge: the panel under the wash.
+                        for (x in listOf(right, textLeft + 200)) {
+                            val expected = wash.compositeOver(bare[x, secondTop + 2])
+                            assertClose(expected, washed[x, secondTop + 2], "$what: the second line at $x")
+                        }
+                        // The line above and below keep the panel's own colour.
+                        assertEquals(bare[right, thirdTop + row / 2], washed[right, thirdTop + row / 2], "$what: the third line is washed")
+                        // The characters show through: inside the text of the line some pixels
+                        // differ from the washed panel, as many as differed from the bare one.
+                        val panel = washed[right, secondTop + row / 2]
+                        val bareInk = (textLeft until textLeft + 60).count { x -> bare[x, secondTop + row / 2] != bare[right, secondTop + row / 2] }
+                        val washedInk = (textLeft until textLeft + 60).count { x -> washed[x, secondTop + row / 2] != panel }
+                        assertTrue(bareInk > 0, "$what: the test line drew no characters")
+                        assertTrue(washedInk >= bareInk / 2, "$what: the wash hid the characters ($washedInk of $bareInk ink pixels left)")
+                    }
+                }
+            }
+        }
+    }
+
+    private fun assertClose(expected: Color, actual: Color, message: String) {
+        val channels = listOf(
+            expected.red to actual.red,
+            expected.green to actual.green,
+            expected.blue to actual.blue,
+        )
+        assertTrue(
+            channels.all { (e, a) -> kotlin.math.abs(e - a) <= 2f / 255f },
+            "$message: expected $expected, drew $actual",
+        )
     }
 }
