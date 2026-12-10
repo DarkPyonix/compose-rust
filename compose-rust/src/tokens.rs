@@ -97,12 +97,23 @@ pub fn table(system: DesignSystem) -> &'static DesignTokenTable {
     &DESIGN_TOKENS[system as usize - 1]
 }
 
+/// A token's colour from the literal written in a table: six hex digits are an opaque
+/// `0xRRGGBB`, and eight are a `0xAARRGGBB` whose alpha is not zero. Only `HoverHighlight`
+/// is written with eight, because it is the one role laid over text rather than under it.
+const fn token_color(value: u32) -> Color {
+    if value > 0x00ff_ffff {
+        Color::argb(value)
+    } else {
+        Color::rgb(value)
+    }
+}
+
 macro_rules! colors {
     ($($role:ident: $light:literal / $dark:literal),+ $(,)?) => {
         &[$(ColorToken {
             role: ColorRole::$role,
-            light: Color::rgb($light),
-            dark: Color::rgb($dark),
+            light: token_color($light),
+            dark: token_color($dark),
         }),+]
     };
 }
@@ -195,6 +206,8 @@ const MATERIAL3: DesignTokenTable = DesignTokenTable {
         DiffRemovedContainer: 0xebd5dd / 0x4b3e43,
         DiffAddedEmphasis: 0xaac7b4 / 0x5b655b,
         DiffRemovedEmphasis: 0xe0b1b6 / 0x755c5f,
+        // No published editor scheme, so Primary at the strength Code-OSS lays its own hover highlight: 15% light, 25% dark.
+        HoverHighlight: 0x266750a4 / 0x40d0bcff,
     },
     type_scale: type_scale! {
         Display: 57.0 / 400 / 64.0 / 0.0 / false,
@@ -303,6 +316,8 @@ const APPLE_HIG: DesignTokenTable = DesignTokenTable {
         DiffRemovedContainer: 0xf9e0e3 / 0x492c2c,
         DiffAddedEmphasis: 0xb5d7c1 / 0x246435,
         DiffRemovedEmphasis: 0xf0b3b9 / 0x773d3b,
+        // Xcode has no hover highlight, so the accent at the strength Code-OSS lays its own hover highlight: 15% light, 25% dark.
+        HoverHighlight: 0x26007aff / 0x400a84ff,
     },
     // The large title is bold. Both reference screens set it that way, "Contacts" over a
     // grouped list and "Cupertino" over a search field, and a large title at book weight
@@ -410,6 +425,8 @@ const FLUENT: DesignTokenTable = DesignTokenTable {
         DiffRemovedContainer: 0xffcccc / 0x552222,
         DiffAddedEmphasis: 0xd7e8b1 / 0x536232,
         DiffRemovedEmphasis: 0xff9999 / 0x771b1b,
+        // Code-OSS's own `editor.hoverHighlightBackground`, light and dark.
+        HoverHighlight: 0x26add6ff / 0x40264f78,
     },
     type_scale: type_scale! {
         Display: 40.0 / 600 / 52.0 / 0.0 / false,
@@ -536,6 +553,8 @@ const ADWAITA: DesignTokenTable = DesignTokenTable {
         DiffRemovedContainer: 0xe4d4d3 / 0x594744,
         DiffAddedEmphasis: 0xa5c4c5 / 0x3f6f69,
         DiffRemovedEmphasis: 0xd9b2af / 0x835e58,
+        // GtkSourceView has no hover highlight, so the accent at the strength Code-OSS lays its own hover highlight: 15% light, 25% dark.
+        HoverHighlight: 0x263584e4 / 0x403584e4,
     },
     // libadwaita declares its title classes in points against an 11pt Cantarell body, and
     // they are heavy: the largest title is weight 800, not 700. Those point values are
@@ -664,6 +683,8 @@ const BREEZE: DesignTokenTable = DesignTokenTable {
         DiffRemovedContainer: 0xf5dede / 0x492f30,
         DiffAddedEmphasis: 0xb0cae5 / 0x22595a,
         DiffRemovedEmphasis: 0xeab1b1 / 0x76403f,
+        // KSyntaxHighlighting has no hover highlight, so the accent at the strength Code-OSS lays its own hover highlight: 15% light, 25% dark.
+        HoverHighlight: 0x263daee9 / 0x403daee9,
     },
     // Plasma sets its interface in Noto Sans at 10pt, a step smaller than Adwaita's 11pt
     // Cantarell, and its headings are semi bold rather than the near black weights
@@ -777,6 +798,8 @@ const DEEPIN: DesignTokenTable = DesignTokenTable {
         DiffRemovedContainer: 0xebd9d5 / 0x55403c,
         DiffAddedEmphasis: 0xa9cbb0 / 0x486746,
         DiffRemovedEmphasis: 0xe1b4ab / 0x7f564e,
+        // No published editor scheme, so Primary at the strength Code-OSS lays its own hover highlight: 15% light, 25% dark.
+        HoverHighlight: 0x260081ff / 0x403ba2ff,
     },
     // A middle weight ladder. The body sits between Breeze's 13 and Adwaita's 15, and the
     // headings are semi bold with loose line heights, which suits the rounded shapes and
@@ -898,6 +921,8 @@ const LIQUID_GLASS: DesignTokenTable = DesignTokenTable {
         DiffRemovedContainer: 0xecd5dc / 0x492c2c,
         DiffAddedEmphasis: 0xa9ccb9 / 0x246435,
         DiffRemovedEmphasis: 0xe4a9b2 / 0x773d3b,
+        // Xcode has no hover highlight, so the accent at the strength Code-OSS lays its own hover highlight: 15% light, 25% dark.
+        HoverHighlight: 0x26007aff / 0x400a84ff,
     },
     // Same sizes as the flat language, because Dynamic Type did not move, and heavier at
     // every rung that labels something. A label sitting on a translucent surface competes

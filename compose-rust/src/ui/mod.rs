@@ -131,6 +131,128 @@ impl Shadow {
     }
 }
 
+/// How an alpha mask repeats across its node, as CSS `mask-repeat`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[repr(u8)]
+pub enum MaskRepeat {
+    /// Tiled across the node in both directions.
+    #[default]
+    Repeat = 0,
+    /// Tiled across the node horizontally only.
+    RepeatX = 1,
+    /// Tiled down the node vertically only.
+    RepeatY = 2,
+    /// One copy where the position puts it, and the node clear everywhere else.
+    NoRepeat = 3,
+    /// As many whole copies as fit, the room left spread evenly between them.
+    Space = 4,
+    /// As many copies as fit, stretched until they fill the node exactly.
+    Round = 5,
+}
+
+/// How large an alpha mask is drawn, as CSS `mask-size`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[repr(u8)]
+pub enum MaskSize {
+    /// An image at its own size; a gradient across the whole node.
+    #[default]
+    Auto = 0,
+    /// An image scaled to cover the node, cut where it overhangs.
+    Cover = 1,
+    /// An image scaled to fit inside the node whole.
+    Contain = 2,
+    /// The width and height the mask names, in dp.
+    Explicit = 3,
+}
+
+/// An alpha mask over a node and its children, as CSS `mask-image`: where the brush is
+/// clear, so is the node. The node and its children are composited as one layer first,
+/// so a mask fades a whole card, not each piece of it on its own.
+///
+/// The brush is one the application registered, a gradient or a picture, made with
+/// [`crate::brush`]. A mask changes what is seen and nothing else: the node is still
+/// pressed where it is clear, as CSS has it.
+///
+/// ```ignore
+/// let fade = brush(Brush::horizontal(vec![
+///     Stop::new(0.0, Color::argb(0xff00_0000)),
+///     Stop::new(1.0, Color::argb(0x0000_0000)),
+/// ]));
+/// Box!(modifier = Modifier.mask(Mask::of(fade).expect("a registered brush")), { ... });
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mask {
+    /// The registered brush asset's id.
+    pub brush: u32,
+    pub repeat: MaskRepeat,
+    pub size_mode: MaskSize,
+    /// The width in dp where `size_mode` is [`MaskSize::Explicit`]. Below zero leaves the
+    /// width to the image's own proportions.
+    pub size_width: f32,
+    /// The height in dp where `size_mode` is [`MaskSize::Explicit`]. Below zero leaves the
+    /// height to the image's own proportions.
+    pub size_height: f32,
+    /// How far right of the node's left edge the mask starts, in dp. CSS percentages are
+    /// worked out against the node's size before they are given here.
+    pub pos_x: f32,
+    /// How far below the node's top edge the mask starts, in dp.
+    pub pos_y: f32,
+}
+
+impl Mask {
+    /// A mask of the brush asset `brush`, repeated, at its own size, from the node's top
+    /// left corner: what CSS draws for a bare `mask-image`.
+    pub const fn new(brush: u32) -> Self {
+        Self {
+            brush,
+            repeat: MaskRepeat::Repeat,
+            size_mode: MaskSize::Auto,
+            size_width: -1.0,
+            size_height: -1.0,
+            pos_x: 0.0,
+            pos_y: 0.0,
+        }
+    }
+
+    /// A mask of the brush `paint` names, or `None` where it names a colour rather than a
+    /// registered brush: a colour has no shape to mask with.
+    pub const fn of(paint: Paint) -> Option<Self> {
+        match paint {
+            Paint::Asset(id) => Some(Self::new(id)),
+            _ => None,
+        }
+    }
+
+    /// The same mask, repeated as `repeat` says.
+    pub const fn repeat(mut self, repeat: MaskRepeat) -> Self {
+        self.repeat = repeat;
+        self
+    }
+
+    /// The same mask, sized as `size_mode` says. For [`MaskSize::Explicit`] use
+    /// [`Mask::size`], which names the size as well.
+    pub const fn size_mode(mut self, size_mode: MaskSize) -> Self {
+        self.size_mode = size_mode;
+        self
+    }
+
+    /// The same mask drawn `width` by `height` dp. A value below zero leaves that side to
+    /// the image's own proportions.
+    pub const fn size(mut self, width: f32, height: f32) -> Self {
+        self.size_mode = MaskSize::Explicit;
+        self.size_width = width;
+        self.size_height = height;
+        self
+    }
+
+    /// The same mask moved `x` dp right and `y` dp down from the node's top left corner.
+    pub const fn position(mut self, x: f32, y: f32) -> Self {
+        self.pos_x = x;
+        self.pos_y = y;
+        self
+    }
+}
+
 /// The most background brush layers one node can carry through this API.
 pub const MAX_BACKGROUND_BRUSHES: usize = 4;
 
@@ -632,6 +754,7 @@ pub struct Modifier {
     border_each: Option<[(f32, Paint); 4]>,
     elevation: Option<f32>,
     alpha: Option<f32>,
+    mask: Option<Mask>,
     press_feedback: Option<(f32, f32)>,
     hover_style: Option<HoverStyle>,
     focus_ring: Option<(Paint, f32, f32)>,
@@ -692,6 +815,7 @@ impl Modifier {
             border_each: None,
             elevation: None,
             alpha: None,
+            mask: None,
             press_feedback: None,
             hover_style: None,
             focus_ring: None,
@@ -1160,6 +1284,13 @@ impl Modifier {
     /// An opacity for the node and everything in it, faded as one group.
     pub const fn alpha(mut self, alpha: f32) -> Self {
         self.alpha = Some(alpha);
+        self
+    }
+
+    /// An alpha mask over the node and everything in it, masked as one group: CSS
+    /// `mask-image`. See [`Mask`].
+    pub const fn mask(mut self, mask: Mask) -> Self {
+        self.mask = Some(mask);
         self
     }
 
@@ -1662,6 +1793,24 @@ pub(crate) fn push_modifiers(modifier: &Modifier, mods: Mods, out: &mut Attrs) {
             None
         } else {
             modifier.alpha
+        }),
+    );
+    // The brush, the repeat and the size mode in a byte each, two reserved bytes, then the
+    // size and the position: the 24 bytes of the wire value, in its order.
+    push(
+        false,
+        "mask",
+        modifier.mask.map_or(OwnedAttr::None, |mask| {
+            let mut bytes = Vec::with_capacity(24);
+            bytes.extend_from_slice(&mask.brush.to_le_bytes());
+            bytes.push(mask.repeat as u8);
+            bytes.push(mask.size_mode as u8);
+            bytes.extend_from_slice(&[0, 0]);
+            bytes.extend_from_slice(&mask.size_width.to_le_bytes());
+            bytes.extend_from_slice(&mask.size_height.to_le_bytes());
+            bytes.extend_from_slice(&mask.pos_x.to_le_bytes());
+            bytes.extend_from_slice(&mask.pos_y.to_le_bytes());
+            OwnedAttr::Bytes(bytes)
         }),
     );
     push(

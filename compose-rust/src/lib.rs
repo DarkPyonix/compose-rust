@@ -92,8 +92,8 @@ pub use file_dialog::{FileDialog, FileDialogResult, FileDialogSender};
 pub use font_features::FontFeature;
 pub use fonts::{FontRef, FontRefs, FontStack};
 pub use input::{
-    BackRequested, FileDrop, KeyEvent, MotionFinished, PointerEvent, PointerKinds, RangeRequest,
-    TextInput, TextInputPhase, pointer_button,
+    BackRequested, FileDrop, KeyEvent, Modifiers, MotionFinished, PointerEvent, PointerKinds,
+    RangeRequest, TextInput, TextInputPhase, pointer_button,
 };
 pub use message::{Message, show_message};
 pub use notification::{
