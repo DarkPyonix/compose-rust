@@ -62,7 +62,8 @@ cp "$window/project.yaml" "$window/project.yaml.all"
 trap 'mv "$window/project.yaml.all" "$window/project.yaml"' EXIT
 
 cd "$window"
-# common is kept on two platforms everywhere, its own host's native one beside the JVM. Its
+# common is kept on two platforms wherever the host has a Kotlin/Native compiler, its own
+# host's native one beside the JVM (arm64 Linux has none; see below). Its
 # sources use annotations such as kotlin.native.HiddenFromObjC, which are optional
 # expectations, and those compile only in a fragment shared by more than one platform: on the
 # JVM alone the shared sources become JVM sources and the build stops. common names no
@@ -88,7 +89,19 @@ case "$(uname -s)" in
         elif [[ "$(uname -m)" == "x86_64" ]]; then
             sed -i.orig 's/^  platforms: \[.*\]$/  platforms: [ jvm, linuxX64 ]/' "$window/common/module.yaml"
         else
-            sed -i.orig 's/^  platforms: \[.*\]$/  platforms: [ jvm, linuxArm64 ]/' "$window/common/module.yaml"
+            # Kotlin/Native has no compiler that runs on an arm64 Linux host (JetBrains publishes
+            # no kotlin-native-prebuilt-*-linux-aarch64), so common is the JVM alone here, which
+            # is all the GraalVM image uses. On the JVM alone common's sources are JVM sources,
+            # and the one Objective-C annotation in them, an optional expectation, is refused
+            # there; it means nothing on the JVM, so this build's copy goes without it.
+            sed -i.orig 's/^  platforms: \[.*\]$/  platforms: [ jvm ]/' "$window/common/module.yaml"
+            while IFS= read -r objc_source; do
+                cp "$objc_source" "$objc_source.all"
+                sed -i -e '/^@file:OptIn(kotlin\.experimental\.ExperimentalObjCRefinement::class)$/d' \
+                    -e '/^[[:space:]]*@kotlin\.native\.HiddenFromObjC[[:space:]]*$/d' "$objc_source"
+                objc_restore="${objc_restore:-}mv '$objc_source.all' '$objc_source';"
+            done < <(grep -rl 'kotlin\.native\.HiddenFromObjC' "$window/common/src" || true)
+            trap "${objc_restore:-}"'mv "$window/project.yaml.all" "$window/project.yaml"' EXIT
         fi
         rm -f "$window/common/module.yaml.orig"
         ;;
