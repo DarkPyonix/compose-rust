@@ -33,6 +33,9 @@ The renderer's desktop windows now report the modifier keys held in `LocalWindow
 ### Compose fork moved to 1.13.0-rc01-ext.2
 
 The renderer now builds with the Compose fork's `1.13.0-rc01-ext.2` release (`295ea31`). The fork's upstream base is Compose Multiplatform `1.13.0-rc01` (skiko `0.156.1`), so Compose, skiko-awt and the window modules all publish as `1.13.0-rc01-ext.2`. The Linux and Windows renderers name upstream's new `ui-skiko` and `material3-ripple` modules.
+### `compose-rust-preview export` draws the `#[Preview]` function
+
+`export` and `watch` now build the crate's library tests with `--cfg compose_rust_preview` in `target/compose-rust-preview/`, run the test `#[Preview]` adds for the chosen preview, and draw the batch its function composes through the desktop renderer (`COMPOSE_RUST_PREVIEW_RENDERER_CP`). Before, without `--batch` they wrote the design system's flat background for every preview. `--features` passes features to that build. The preview test exists only in that build, so ordinary builds and test runs do not change ([#1183](https://github.com/DarkPyonix/compose-rust/issues/1183)).
 
 ### `NativeView` on the Windows Kotlin/Native renderer
 

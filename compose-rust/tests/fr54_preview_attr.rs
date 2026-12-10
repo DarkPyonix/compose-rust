@@ -1,6 +1,10 @@
 //! Tests for the `#[Preview]` attribute macro and `compose_rust::preview` runtime types.
 
-use compose_rust::preview::{DEFAULT_PREVIEW_NOW_UNIX_SECS, format_scale, preview_filename};
+mod support;
+
+use compose_rust::preview::{
+    DEFAULT_PREVIEW_NOW_UNIX_SECS, PreviewJob, format_scale, preview_filename, run_preview_jobs,
+};
 use compose_rust::{
     ColorScheme, DesignSystem, Preview, PreviewContext, PreviewSize, WindowHeightClass,
     WindowSizeClass,
@@ -126,4 +130,63 @@ fn fr54_preview_context_is_deterministic_and_formats_filenames() {
         ),
         "ember_app.ui.home.home_preview@1440x900@2x-dark-cupertino.png"
     );
+}
+
+/// Draws a text the export test looks for, in a colour chosen by the scheme, so the batch
+/// shows both that the function ran and that it ran with the job's context.
+#[Preview(sizes = [Phone], schemes = [Light, Dark])]
+fn known_text_preview(ctx: &PreviewContext) {
+    use compose_rust::ui::*;
+    let label = match ctx.scheme() {
+        ColorScheme::Dark => "fr54 known text dark",
+        _ => "fr54 known text light",
+    };
+    Text!(format!("{label} {}x{}", ctx.width_dp(), ctx.height_dp()));
+}
+
+#[test]
+fn fr54_export_draws_the_preview_function() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("fr54-preview-jobs");
+    let _ = std::fs::remove_dir_all(&dir);
+    let jobs = [
+        PreviewJob {
+            size: PreviewSize::Phone,
+            scheme: ColorScheme::Light,
+            system: DesignSystem::Material3,
+            scale: 1.0,
+            out: dir.join("light.batch"),
+        },
+        PreviewJob {
+            size: PreviewSize::Custom(800, 600),
+            scheme: ColorScheme::Dark,
+            system: DesignSystem::Cupertino,
+            scale: 2.0,
+            out: dir.join("dark.batch"),
+        },
+    ];
+    for job in &jobs {
+        assert_eq!(PreviewJob::parse_line(&job.to_line()).as_ref(), Ok(job));
+    }
+    let lines: Vec<String> = jobs.iter().map(PreviewJob::to_line).collect();
+
+    let written = run_preview_jobs(&lines.join("\n"), known_text_preview, None).unwrap();
+    assert_eq!(written, 2);
+
+    let mut light = support::Tree::default();
+    light.apply(&std::fs::read(dir.join("light.batch")).unwrap());
+    assert_eq!(
+        light.texts(),
+        vec!["fr54 known text light 390x844".to_string()]
+    );
+
+    let mut dark = support::Tree::default();
+    dark.apply(&std::fs::read(dir.join("dark.batch")).unwrap());
+    assert_eq!(
+        dark.texts(),
+        vec!["fr54 known text dark 800x600".to_string()]
+    );
+
+    assert_eq!(run_preview_jobs("", known_text_preview, None), Ok(0));
+    assert!(run_preview_jobs("Phone\tlight", known_text_preview, None).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
 }
