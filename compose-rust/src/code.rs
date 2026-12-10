@@ -464,7 +464,9 @@ impl Decoration {
     }
 
     /// A tint over the characters of `range`, stronger than a line background in the same
-    /// role, for the part of a changed line that changed.
+    /// role, for the part of a changed line that changed. In `HoverHighlight` it is the
+    /// range the pointer rests on, drawn in the design system's translucent highlight so
+    /// the text and the selection show through.
     pub fn range_background(version: u32, range: CodeRange, color: ColorRole) -> Self {
         Self {
             version,
@@ -934,14 +936,46 @@ pub struct EditRejected {
 /// A pointer came to rest over a place in the editor, or left it.
 ///
 /// How long it has to rest is the design system's, the same kind of delay a tooltip
-/// waits, and nothing is sent again while it stays. What to show is the application's,
-/// drawn with the overlay widgets it already has.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// waits, and nothing is sent again while it stays still with the same keys held. A
+/// change in the held keys while it rests is a new `Rest` with the new keys, so letting go
+/// of Alt without moving is heard. What to show is the application's, drawn with the
+/// overlay widgets it already has.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CodeHover {
     /// The id of the hover anchor under the pointer, or None where there is none.
     pub decoration: Option<u64>,
     pub position: Position,
     pub phase: HoverPhase,
+    /// The modifier keys held, in the same bits a key event carries.
+    pub modifiers: crate::Modifiers,
+    /// Where the pointer is in the window, in dp, as `(x, y)`, on both phases. A popup
+    /// placed beside the pointer is placed from this.
+    pub pointer: (f32, f32),
+}
+
+impl CodeHover {
+    /// What a `CodeHovered` event says, or None for any other payload.
+    pub fn from_payload(payload: &crate::schema::EventPayload<'_>) -> Option<Self> {
+        let crate::schema::EventPayload::CodeHovered {
+            decoration,
+            line,
+            column,
+            phase,
+            modifiers,
+            x_dp,
+            y_dp,
+        } = *payload
+        else {
+            return None;
+        };
+        Some(Self {
+            decoration: (decoration != 0).then_some(decoration),
+            position: Position::new(line, column),
+            phase,
+            modifiers: crate::Modifiers::from_bits(modifiers),
+            pointer: (x_dp, y_dp),
+        })
+    }
 }
 
 /// The reader pressed the save shortcut: Command S on macOS, Control S elsewhere.

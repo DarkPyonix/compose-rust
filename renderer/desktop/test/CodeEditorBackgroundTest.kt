@@ -268,4 +268,29 @@ class CodeEditorBackgroundTest {
         assertEquals(listOf(TableError.INVALID_CODE_EDIT), table.drainErrors().map { it.code })
         assertEquals(listOf(0, 1), (0..1).filter { table.node(EDITOR)!!.code!!.lineBackgroundAt(it) != null })
     }
+
+    /**
+     * A range background in the hover highlight role, read from the record the Host writes,
+     * is taken with no error and keeps its role, so it is drawn in the design system's
+     * translucent highlight.
+     */
+    @Test
+    fun fr38_a_range_background_takes_the_hover_highlight_role() {
+        assertEquals(46, ColorRole.HoverHighlight.ordinal + 1)
+        val table = NodeTable()
+        table.apply(Mutation.Create(EDITOR, WidgetKind.CodeEditor))
+        table.apply(Mutation.SetProp(EDITOR, PropertyKind.Text, PropertyValue.Text("let a = 1;")))
+        table.drainErrors()
+        table.apply(
+            Mutation.SetProp(
+                EDITOR,
+                PropertyKind.Decorations,
+                PropertyValue.Bytes(backgrounds(rangeBackground(0, 4, 5, color = ColorRole.HoverHighlight.ordinal + 1))),
+            ),
+        )
+        assertEquals(emptyList(), table.drainErrors().map { it.code })
+        val range = table.node(EDITOR)!!.code!!.decorations.single { it.kind == DecorationKind.RangeBackground }
+        assertEquals(ColorRole.HoverHighlight, range.color)
+        assertEquals(CodePosition(0, 4) to CodePosition(0, 5), range.start to range.end)
+    }
 }
