@@ -1,6 +1,7 @@
 package dev.darkpyonix.composerust.foundation
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -111,7 +112,7 @@ internal fun HostCodeEditor(
                     )
                 }
             },
-            onHover = { decoration, position, rest ->
+            onHover = { decoration, position, rest, modifiers, pointer ->
                 val handler = node.handler(PropertyKind.OnHover)
                 if (handler != null) {
                     currentDispatcher.dispatch(
@@ -122,6 +123,9 @@ internal fun HostCodeEditor(
                             position.line,
                             position.column,
                             if (rest) HoverPhase.Rest else HoverPhase.Leave,
+                            modifiers,
+                            pointer.x,
+                            pointer.y,
                         ),
                     )
                 }
@@ -149,21 +153,24 @@ internal fun HostCodeEditor(
         if (hearsMetrics || hearsScroll || hearsCaret) callbacks.onOutput()
     }
     val focusRequest = node.focusRequestRevision
-    CodeEditorSurface(model, look, callbacks, modifier, focusRequest = focusRequest) { scrolling ->
-        // The editor scrolls down its document by an offset it keeps itself and along its
-        // lines by an ordinary scroll state. Both take the Host's scroll requests and
-        // both are in the report.
-        HostScroll(
-            node,
-            table,
-            remember(scrolling) {
-                OffsetScrollSurface(
-                    x = scrolling.horizontal?.axis(),
-                    y = scrolling.vertical.axis(scrolling.viewportHeight),
-                    mainVertical = true,
-                )
-            },
-        )
+    // The surface puts the pieces a node's scroll container gets around its own scrolls.
+    CompositionLocalProvider(LocalScrollHost provides remember(node, table) { ScrollHost(node, table) }) {
+        CodeEditorSurface(model, look, callbacks, modifier, focusRequest = focusRequest) { scrolling ->
+            // The editor scrolls down its document by an offset it keeps itself and along its
+            // lines by an ordinary scroll state. Both take the Host's scroll requests and
+            // both are in the report.
+            HostScroll(
+                node,
+                table,
+                remember(scrolling) {
+                    OffsetScrollSurface(
+                        x = scrolling.horizontal?.axis(),
+                        y = scrolling.vertical.axis(scrolling.viewportHeight),
+                        mainVertical = true,
+                    )
+                },
+            )
+        }
     }
 }
 
@@ -327,8 +334,10 @@ internal fun wordWrapRule(value: Long): WordWrapRule? {
  * What a line background ([strong] false) or a range background ([strong] true) in a role
  * is drawn with. An added or a removed line takes the design system's container tint for
  * it and the changed characters its emphasis tint, the same pair a diff badge uses. A role
- * that is already one of those tints is drawn as it is. Any other role is laid over the
- * text as a wash, light enough that the code stays readable.
+ * that is already one of those tints is drawn as it is, and so is the hover highlight,
+ * which each design system already makes translucent enough for the text and the
+ * selection to show through. Any other role is laid over the text as a wash, light enough
+ * that the code stays readable.
  */
 internal fun diffTint(role: ColorRole, theme: ResolvedTheme, strong: Boolean): Color = when (role) {
     ColorRole.DiffAdded -> theme.color(if (strong) ColorRole.DiffAddedEmphasis else ColorRole.DiffAddedContainer)
@@ -337,6 +346,7 @@ internal fun diffTint(role: ColorRole, theme: ResolvedTheme, strong: Boolean): C
     ColorRole.DiffRemovedContainer,
     ColorRole.DiffAddedEmphasis,
     ColorRole.DiffRemovedEmphasis,
+    ColorRole.HoverHighlight,
     -> theme.color(role)
     else -> theme.color(role).let { ink ->
         // The same strengths the container and the emphasis tints are mixed at.

@@ -29,8 +29,8 @@ import androidx.compose.ui.graphics.asSkiaBitmap
 import dev.darkpyonix.composerust.runtime.asksForWindowMaterial
 import dev.darkpyonix.composerust.protocol.Chrome
 import dev.darkpyonix.composerust.protocol.TitleBar
-import androidx.compose.ui.scene.CanvasLayersComposeScene
 import androidx.compose.ui.scene.ComposeScene
+import dev.darkpyonix.composerust.ui.SceneFrames
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -44,7 +44,6 @@ import org.thisisthepy.compose.window.graalvm.macos.NativeWindow
 import org.thisisthepy.compose.window.graalvm.macos.resizeSoakState
 import org.thisisthepy.compose.window.graalvm.macos.configureNativeWindow
 import org.thisisthepy.compose.window.graalvm.macos.describeTo
-import org.thisisthepy.compose.window.graalvm.macos.drainWindowEvents
 import org.thisisthepy.compose.window.graalvm.macos.forgetFrameCallback
 import org.thisisthepy.compose.window.graalvm.macos.frameTimeNanos
 import org.thisisthepy.compose.window.graalvm.macos.installApplicationMenu
@@ -140,6 +139,10 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
     // like is in its first batch and a window cannot be told afterwards. Started on this
     // thread, which is the one every later call to it is made from: the boundary is a
     // direct call on one thread and the Host keeps its state there.
+    // The window places platform views (a `WebView` node's among them) through the fork's
+    // slots, so a view is not refused as unsupported. Said before the Host starts, because its
+    // first batch can already ask for one.
+    dev.darkpyonix.composerust.foundation.NativeViewPlatform.available = true
     val host = dev.darkpyonix.composerust.runtime.ComposeRustHost(NativeHostConnection())
     host.start()
     var exitRequested = false
@@ -171,6 +174,13 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
     // The window's appearance is the theme's scheme, not the system's: the material behind
     // the scene is drawn in it. Given before the first frame from the theme the first batch
     // set, and again in the scene below whenever the application changes it.
+    // The window's platform view slot: views are made against its slot root NSView and placed
+    // above the scene by the fork's AppKit native views.
+    val nativeViews = GraalNativeViewWindow(
+        slots = { window.nativeViews },
+        parentKind = dev.darkpyonix.composerust.protocol.NativeViewWire.PARENT_APPKIT,
+        measuredScale = { window.measure().scale },
+    )
     val appearance = WindowSchemeFollower { scheme -> window.setAppearanceCode(windowAppearanceCode(scheme)) }
     appearance.follow(host.table.theme)
     val context = org.jetbrains.skia.DirectContext.makeMetal(window.device, window.queue)
@@ -212,16 +222,31 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
     // Host and was told nothing had been initialised.
     val work = FrameDispatcher()
     val windowFocused = androidx.compose.runtime.mutableStateOf(true)
+    // The modifier keys held, which the scene's WindowInfo reports.
+    val modifiers = WindowModifiers()
     // macOS has no system text size of its own, so the font scale stays 1. The display scale
     // is followed: a window moved between a 1x and a 2x screen changes it without resizing.
     val backingScale = WindowBackingScale(measured.scale, WindowTextScale(1f))
-    val scene = CanvasLayersComposeScene(
+    val frames = SceneFrames(
+        work = work,
         density = backingScale.density(),
         size = size,
-        coroutineContext = work,
-        platformContext = NativePlatformContext({ size }, textInput, semantics, ::setPointerShape, { windowFocused.value }),
+        platformContext = NativePlatformContext(
+            { size },
+            textInput,
+            semantics,
+            ::setPointerShape,
+            { windowFocused.value },
+            keyboardModifiers = { modifiers.value },
+        ),
     )
+    val scene = frames.scene
     WindowStartReport.sceneCreated(size.width, size.height, measured.scale)
+    // Entry menus as `NSMenu`, anchored in this window's pixels. The loop below puts a waiting
+    // one up after the frame, because `NSMenu` holds the thread while it tracks.
+    val osMenu = dev.darkpyonix.composerust.foundation.BlockingOsMenuPresenter(
+        AppKitBlockingOsMenu(window) { backingScale.scale },
+    )
     // The application's own tree, drawn by the same interpreter every window uses.
     // Nothing in it knows which window it is in, which is the point.
     scene.setContent {
@@ -243,13 +268,16 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
         }
         androidx.compose.runtime.CompositionLocalProvider(
             androidx.compose.foundation.LocalContextMenuRepresentation provides menu,
+            dev.darkpyonix.composerust.foundation.LocalNativeViewWindow provides nativeViews,
         ) {
-            NativeWindowContent(
-                host,
-                caption.value.copy(fullSize = asked?.chrome == Chrome.FullSize),
-                actions = null,
-                session = singleWindow,
-            )
+            dev.darkpyonix.composerust.foundation.ProvideOsMenu(osMenu) {
+                NativeWindowContent(
+                    host,
+                    caption.value.copy(fullSize = asked?.chrome == Chrome.FullSize),
+                    actions = null,
+                    session = singleWindow,
+                )
+            }
         }
     }
     installApplicationMenu(options.title)
@@ -299,24 +327,31 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
             windowFocused.value = nowFocused
             heard = true
         }
+        // A modifier let go while another window had the keyboard is never heard here.
+        modifiers.follow(nowFocused)
         // The backing scale, read each frame because a move to another screen changes it
         // whether or not anything else about the window does. A cheap read of the window.
         fun followScale(): Boolean {
             val now = window.measure()
             val change = backingScale.follow(now.width, now.height, now.scale) ?: return false
+            if (change.density.density != scene.density.density) nativeViews.onScaleChanged(now.scale)
             scene.density = change.density
             size = change.size
             scene.size = size
             return true
         }
         if (followScale()) heard = true
-        val events = drainWindowEvents()
+        // Through the window rather than the process queue: the window puts where the focus went
+        // among its native views into what it hands back.
+        val events = window.drainEvents()
         for (event in synthetic?.due(System.nanoTime(), size) ?: emptyList()) {
+            modifiers.heard(event)
             scene.receive(event)
             textInput.receive(event, macos = true)
             LatencyTrace.mark("synthetic ${event.kind} sent")
         }
         for (event in events) {
+            nativeViews.onWindowEvent(event)
             // A reader asked a control to do something. It goes to the control, not to the
             // scene as input; a new value arrives apart from the event because it can be
             // longer than an event's text.
@@ -345,6 +380,7 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
             if (LatencyTrace.enabled && event.kind != WindowEvent.POINTER_MOVE) {
                 LatencyTrace.mark("window heard ${event.kind}")
             }
+            modifiers.heard(event)
             scene.receive(event)
             textInput.receive(event, macos = true)
             heard = true
@@ -354,10 +390,10 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
         // AppKit answers everything else: sixty of those a second left the input method
         // unable to reach this process at all, which showed up as every letter being
         // committed on its own instead of composing.
-        if (!painted || heard || scene.hasInvalidations()) {
+        if (!painted || heard || frames.needsFrame()) {
             val begun = System.nanoTime()
-            LatencyTrace.mark("draw begin (heard=$heard invalidated=${scene.hasInvalidations()})")
-            if (drawFrame(window, context, scene, frameClock.frameNanos(), size, backdrop)) {
+            LatencyTrace.mark("draw begin (heard=$heard invalidated=${frames.needsFrame()})")
+            if (drawFrame(window, context, frames, frameClock.frameNanos(), size, backdrop)) {
                 WindowStartReport.frameDrawn(size.width, size.height)
             }
             LatencyTrace.mark("draw end")
@@ -368,6 +404,9 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
         }
     }
     if (!legacyResize) registerAppKitFrameCallback()
+    // Set when the turn before put a menu up or left one waiting: the next turn does not wait
+    // for the window, as for a frame that is due.
+    var menuBusy = false
 
     try {
         // A plain loop rather than a clock: it waits for the window rather than for a
@@ -386,7 +425,7 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
             // one AppKit delivers on, so the events of this frame arrive here or not at
             // all. Waiting the frame's length rather than sleeping afterwards, because a
             // window with nothing happening should rest rather than spin.
-            pumpWindowEvents(TURN_WAIT_SECONDS)
+            pumpWindowEvents(if (menuBusy || osMenu.waiting) 0.0 else TURN_WAIT_SECONDS)
             LatencyTrace.mark("loop turn $frame")
             if (synthetic != null && synthetic.resizeDue(System.nanoTime())) {
                 window.scriptedResize(size.width / backingScale.scale.toInt() to size.height / backingScale.scale.toInt(),
@@ -406,13 +445,17 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
             // Costs a comparison when nothing has changed, which is almost always.
             semantics.pushIfChanged(scene.density.density, afterDrawing = drew)
             reportCaret(textInput)
+            // Last, with the frame on the screen and outside the frame door: `NSMenu` tracks
+            // until the menu closes, and a frame the display link asks for meanwhile is drawn
+            // through the door as during a resize.
+            menuBusy = dev.darkpyonix.composerust.foundation.runOsMenuAfterFrame(osMenu)
         }
         LatencyTrace.summary()
     } finally {
         Win32Frames.paint = null
         forgetAppKitFrameCallback()
         scene.forgetPointer()
-        scene.close()
+        frames.close()
         context.close()
         singleWindow.shutdown()
         host.shutdown()
@@ -554,7 +597,7 @@ private class IdleSoakReport(
 private fun drawFrame(
     window: NativeWindow,
     context: org.jetbrains.skia.DirectContext,
-    scene: ComposeScene,
+    frames: SceneFrames,
     nanos: Long,
     size: androidx.compose.ui.unit.IntSize,
     transparent: Boolean = false,
@@ -580,7 +623,7 @@ private fun drawFrame(
     // A drawable comes back with whatever was last in it, and a window that shows what is
     // behind it must start every frame from nothing rather than from the last one.
     if (transparent) surface.canvas.clear(0)
-    scene.render(surface.canvas.asComposeCanvas(), nanos)
+    frames.render(surface.canvas.asComposeCanvas(), nanos)
     // Submitted, not only recorded. Skia's Metal backend keeps the frame in a command
     // buffer of its own, and a drawable presented before that buffer runs is a drawable
     // with nothing in it: the window came up black with the paint never reaching the GPU.

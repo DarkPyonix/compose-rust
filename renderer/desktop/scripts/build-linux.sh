@@ -115,6 +115,9 @@ mkdir -p "$OUT_DIR" "$LOG_DIR"
 # that had succeeded as one that produced nothing.
 task_platform="${amper_platform^}"  # bash 4; set here, after the Linux check, as macOS ships bash 3
 build_log="$LOG_DIR/$amper_platform-build.log"
+# Web content or not, as COMPOSE_RUST_WEBVIEW asks (scripts/webview-variant.sh).
+source "$PROJECT_DIR/scripts/webview-variant.sh"
+webview_variant_begin "$PROJECT_DIR/linux"
 echo "==> kotlin build -m linux -m staticlib-linux ($amper_platform)"
 # The task's output directory is found rather than spelled out. Its name follows the
 # toolchain's task name, whose capitalisation is the toolchain's to choose, and a name written
@@ -209,6 +212,18 @@ while IFS= read -r line; do library_args+=("-library=$line"); done < "$libraries
 archive="$output.a"
 header="$OUT_DIR/${LIBRARY_NAME}_api.h"
 [[ -f "$archive" ]] || die "konanc produced no $archive" "Full log: $LOG_DIR/$amper_platform-link.log"
+
+# The AVIF decoder the renderer carries, since Linux has none of its own, put into the
+# archive beside the renderer. The renderer's entry point names it, so every application
+# linking the archive takes it. See scripts/build-avif.sh.
+echo "==> AVIF decoder (libavif, dav1d) for linux-$arch"
+bash "$PROJECT_DIR/scripts/build-avif.sh" --target "linux-$arch" --out "$OUT_DIR/avif" >"$LOG_DIR/avif.log" 2>&1 ||
+    { tail -40 "$LOG_DIR/avif.log" >&2; die "the AVIF decoder did not build" "Full log: $LOG_DIR/avif.log"; }
+linux_ar="ar"
+[[ "$arch" == "arm64" && "$(uname -m)" != "aarch64" ]] && linux_ar="aarch64-linux-gnu-ar"
+printf 'create %s\naddlib %s\naddlib %s\nsave\nend\n' \
+    "$archive.with-avif" "$archive" "$OUT_DIR/avif/libdxc_avif.a" | "$linux_ar" -M
+mv "$archive.with-avif" "$archive"
 # Kotlin/Native names the header after the module; keep the name predictable for the Host.
 for generated in "$OUT_DIR"/*.h; do
     [[ -f "$generated" && "$generated" != "$header" ]] && mv "$generated" "$header"
@@ -247,6 +262,7 @@ schema_hash_decimal="$(
 [[ -n "$schema_hash_decimal" ]] || die "could not read SCHEMA_HASH from desktop/src/protocol/Protocol.gen.kt"
 # printf rather than awk: the hash fills all 64 bits and awk works in doubles.
 printf '0x%016x\n' "$schema_hash_decimal" > "$OUT_DIR/schema-hash.txt"
+webview_variant_mark "$OUT_DIR"
 
 echo
 echo "$archive"

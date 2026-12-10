@@ -8,13 +8,18 @@ package dev.darkpyonix.composerust.ui.platform
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
 import androidx.compose.ui.platform.PlatformContext
 import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.platform.WindowInfo
-import androidx.compose.ui.scene.CanvasLayersComposeScene
+import dev.darkpyonix.composerust.ui.SceneFrames
 import androidx.compose.ui.scene.ComposeScene
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
+import dev.darkpyonix.composerust.foundation.BlockingOsMenuPresenter
+import dev.darkpyonix.composerust.foundation.WindowsBlockingOsMenu
+import dev.darkpyonix.composerust.foundation.WindowsMediaSession
+import dev.darkpyonix.composerust.foundation.runOsMenuAfterFrame
 import dev.darkpyonix.composerust.protocol.Chrome
 import dev.darkpyonix.composerust.ui.node.LayoutProfile
 import java.lang.System
@@ -83,6 +88,11 @@ internal class Win32Window private constructor(
 
     private val reportInput = System.getenv("DXC_REPORT_INPUT") != null
 
+    init {
+        // Counted among the windows whose showing lets the media controls attach.
+        WindowsMediaSession.visibility.opened(this)
+    }
+
     /** The size the scene was last told. Changed only where a frame finds the buffer is new. */
     private var size = IntSize(measured.width, measured.height)
 
@@ -130,6 +140,9 @@ internal class Win32Window private constructor(
     }
     val focused = activation.focused
 
+    /** The modifier keys held, which the scene's WindowInfo reports. */
+    private val modifiers = WindowModifiers()
+
     /** Called with the frame's time after each frame that reached the swapchain. Windows of several only. */
     var afterFrame: ((Long) -> Unit)? = null
 
@@ -162,9 +175,20 @@ internal class Win32Window private constructor(
     /** How many pixels a point is on the monitor the window is on. */
     fun pixelsPerPoint(): Float = native.measure().scale
 
+    /**
+     * This window's entry menus as Windows' own popup menus, anchored in its pixels. Its content
+     * is given this as `LocalOsMenuPresenter` ([WindowsPlatformLocals]), and [step] and [turn]
+     * put a waiting menu up after the frame, once the frame has been presented.
+     */
+    val osMenu = BlockingOsMenuPresenter(WindowsBlockingOsMenu({ native.window }, { pixelsPerPoint() }))
+
+    /** Whether an entry menu waits to go up, so the loop must not wait on the message queue. */
+    val osMenuWaiting: Boolean get() = osMenu.waiting
+
     private val windowInfo = object : WindowInfo {
         override val isWindowFocused: Boolean get() = focused.value
         override val containerSize: IntSize get() = size
+        override val keyboardModifiers: PointerKeyboardModifiers get() = modifiers.value
     }
 
     private val platformContext: PlatformContext =
@@ -204,12 +228,14 @@ internal class Win32Window private constructor(
     /** The system's text size, which the scene gets as its font scale and follows when it changes. */
     private val textScale = WindowTextScale(Win32Loop.textScale())
 
-    private val scene: ComposeScene = CanvasLayersComposeScene(
+    private val frames = SceneFrames(
+        work = work,
         density = textScale.density(measured.scale),
         size = size,
-        coroutineContext = work,
         platformContext = platformContext,
     )
+
+    private val scene: ComposeScene = frames.scene
 
     private var nanos = 0L
     /** This window's own clock, for a window on its own; one of several reads [frameNanos]. */
@@ -298,10 +324,13 @@ internal class Win32Window private constructor(
         drew = false
         // The window's own turn, before anything is read from it. This thread is the one
         // Windows delivers to, so the messages of this frame arrive here or not at all.
-        Win32Loop.pump(if (busy) 0.0 else FRAME_SECONDS)
+        Win32Loop.pump(if (busy || osMenu.waiting) 0.0 else FRAME_SECONDS)
         deliverWindowsFileDialogs()
+        // The media keys pressed since the last turn, and the controls attached once the
+        // window they belong to is shown.
+        WindowsMediaSession.poll()
         work.runPending()
-        if (DrawBench.due()) DrawBench.run(scene, context) { nanos }
+        if (DrawBench.due()) DrawBench.run(frames, context) { nanos }
         if (ResizeMetrics.due()) {
             ResizeMetrics.run(
                 phase = { name ->
@@ -319,6 +348,8 @@ internal class Win32Window private constructor(
         // After the pump, which is when WM_ACTIVATE arrives. A change invalidates what
         // reads isWindowFocused, so the frame below draws it.
         activation.poll()
+        // A modifier let go while another window had the keyboard is never heard here.
+        modifiers.follow(focused.value)
         var heard = false
         Win32EditMenu.current = editMenu
         for (event in Win32Loop.drainEvents()) {
@@ -326,22 +357,26 @@ internal class Win32Window private constructor(
                 System.err.println("compose-rust: window heard $event")
             }
             textScale.receive(event)
+            receiveVisibility(this, event)
             // Files let go over the window go to the node under them.
             routeFileDrop(event)
-            // Told which desktop it is, because the key numbers are Windows' own.
-            scene.receive(event, win32 = true)
+            modifiers.heard(event)
+            scene.receive(event)
             nativeViews.receive(event)
             textInput.receive(event)
             noteForEditMenu(event)
             heard = true
         }
-        if (!painted || heard || scene.hasInvalidations()) {
+        if (!painted || heard || frames.needsFrame()) {
             draw()
         }
         updateEditMenu(changed = heard || drew)
         // After the drawing, because that is when what is in the window has been placed.
         semantics.pushIfChanged(scene.density.density, afterDrawing = drew)
-        return heard || drew
+        // Last, with the frame presented and nothing of the scene's on the stack:
+        // `TrackPopupMenuEx` runs the system's menu loop until the menu closes.
+        val menu = runOsMenuAfterFrame(osMenu)
+        return heard || drew || menu
     }
 
     /**
@@ -363,6 +398,9 @@ internal class Win32Window private constructor(
         drew = false
         work.runPending()
         applyPointerCancel()
+        WindowsMediaSession.poll()
+        // The window manager sets [focused] for a window of several.
+        modifiers.follow(focused.value)
         var heard = false
         Win32EditMenu.current = editMenu
         for (event in Win32Loop.drainEvents()) {
@@ -370,8 +408,10 @@ internal class Win32Window private constructor(
                 System.err.println("compose-rust: window heard $event")
             }
             textScale.receive(event)
+            receiveVisibility(this, event)
             routeFileDrop(event)
-            if (!withheld(event)) scene.receive(event, win32 = true)
+            modifiers.heard(event)
+            if (!withheld(event)) scene.receive(event)
             nativeViews.receive(event)
             textInput.receive(event)
             noteForEditMenu(event)
@@ -381,13 +421,17 @@ internal class Win32Window private constructor(
             // A handler of that event may have torn a window off under the pointer.
             applyPointerCancel()
         }
-        if (!painted || heard || scene.hasInvalidations() || frameWanted()) {
+        if (!painted || heard || frames.needsFrame() || frameWanted()) {
             draw()
         }
         if (gone) return true
         updateEditMenu(changed = heard || drew)
         semantics.pushIfChanged(scene.density.density, afterDrawing = drew)
-        return heard || drew
+        // Last, with the frame presented and nothing of the scene's on the stack:
+        // `TrackPopupMenuEx` runs the system's menu loop until the menu closes. The other
+        // windows' messages arrive meanwhile and wait in their records for their turns.
+        val menu = runOsMenuAfterFrame(osMenu)
+        return heard || drew || menu
     }
 
     /**
@@ -496,6 +540,7 @@ internal class Win32Window private constructor(
         if (gone) return
         gone = true
         live.remove(native.window.rawValue.toLong())
+        WindowsMediaSession.visibility.closed(this)
         if (live.isEmpty()) Win32Loop.setDrawCallback(null)
         destroyHandle(native.window)
     }
@@ -503,17 +548,18 @@ internal class Win32Window private constructor(
     /** Takes the scene and everything under it down after [destroy]. */
     fun release() {
         scene.forgetPointer()
-        scene.close()
+        frames.close()
         context.close()
         releaseHandle(native.window)
     }
 
     /** In this order: a message dispatched after the scene has closed would draw into it. */
     fun close() {
+        WindowsMediaSession.visibility.closed(this)
         Win32Loop.setDrawCallback(null)
         resizing = null
         scene.forgetPointer()
-        scene.close()
+        frames.close()
         context.close()
     }
 
@@ -594,7 +640,7 @@ internal class Win32Window private constructor(
             target.close()
             return false
         }
-        scene.render(surface.canvas.asComposeCanvas(), nanos)
+        frames.render(surface.canvas.asComposeCanvas(), nanos)
         // After the layout of this frame, so the views placed again for a new scale are placed
         // where it put them; they reach the screen with this frame (the window places them
         // after the present).
@@ -631,7 +677,7 @@ internal class Win32Window private constructor(
         }
         size = fitted
         RasterDraw.draw(RasterVariant.chosen, target.pixels, target.rowBytes, fitted.width, fitted.height) { canvas ->
-            scene.render(canvas.asComposeCanvas(), nanos)
+            frames.render(canvas.asComposeCanvas(), nanos)
         }
         nativeViews.scaleSeen(measured.scale)
         if (keepFrames) {

@@ -277,6 +277,10 @@ jobs:
             ./renderer/scripts/build-compose.sh --target linux --clean
 
 
+      - name: Install what the AVIF decoder is built with
+        shell: bash
+        run: bash .github/scripts/install-avif-tools.sh
+
       - name: Build the renderer and its static library against it
         run: ./renderer/desktop/scripts/${{ matrix.renderer_script }}
 

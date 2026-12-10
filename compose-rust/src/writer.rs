@@ -39,7 +39,7 @@ const BUTTON_KIND_BIT: u32 = 62;
 
 /// How many Modifier slots a node has. The slot numbers are assigned in `modifier_for`,
 /// and this is one past the last of them.
-const MODIFIER_SLOTS: usize = 43;
+const MODIFIER_SLOTS: usize = 44;
 
 /// The first of the slots a node's shadow layers take, and how many there are.
 const SHADOW_BASE: u16 = 8;
@@ -476,6 +476,9 @@ impl NodeWriter {
         const FOCUS_RING: u16 = 40;
         const PRESS_STYLE: u16 = 41;
         const BACKDROP: u16 = 42;
+        // The Renderer lays a mask over the node's own drawing and its children wherever it
+        // sits in the list, so its slot number says nothing about what it covers.
+        const MASK: u16 = 43;
 
         let float = |value: &AttrValue<'_>| match value {
             AttrValue::Float(number) => Some(*number as f32),
@@ -518,6 +521,7 @@ impl NodeWriter {
             "focus_ring" => Some(FOCUS_RING),
             "press_style" => Some(PRESS_STYLE),
             "backdrop" => Some(BACKDROP),
+            "mask" => Some(MASK),
             "elevation" => Some(ELEVATION),
             "onclickable" => Some(CLICKABLE),
             "padding" | "padding_role" | "padding_each" => Some(PADDING),
@@ -827,6 +831,25 @@ impl NodeWriter {
                     },
                 )))
             }
+            "mask" => {
+                let AttrValue::Bytes(bytes) = value else {
+                    return Some(None);
+                };
+                let word =
+                    |at: usize| -> Option<[u8; 4]> { bytes.get(at..at + 4)?.try_into().ok() };
+                Some(Some((
+                    MASK,
+                    Modifier::Mask {
+                        brush: u32::from_le_bytes(word(0)?),
+                        repeat: *bytes.get(4)?,
+                        size_mode: *bytes.get(5)?,
+                        size_width: f32::from_le_bytes(word(8)?),
+                        size_height: f32::from_le_bytes(word(12)?),
+                        pos_x: f32::from_le_bytes(word(16)?),
+                        pos_y: f32::from_le_bytes(word(20)?),
+                    },
+                )))
+            }
             "focus_ring" => {
                 let AttrValue::Bytes(bytes) = value else {
                     return Some(None);
@@ -977,13 +1000,23 @@ impl NodeWriter {
             }
             // A value that is animated to. The node's underlying value becomes the target at
             // once, and from the second value on a transition from whatever is on screen to
-            // it goes out in the same batch, for the Renderer to play on its own clock.
+            // it goes out in the same batch, for the Renderer to play on its own clock. A
+            // first value with an initial one plays too, from the initial value, held
+            // during any delay, starting on the first frame that draws the node.
             "animated_alpha" | "animated_background" | "animated_offset" => {
                 use crate::schema::{AnimatedProperty, KeyframeValue, TransformFunction};
                 let AttrValue::Bytes(bytes) = value else {
                     return Some(None);
                 };
-                let (target, spec) = crate::animation::read_animated(bytes)?;
+                let crate::animation::ReadAnimated {
+                    target,
+                    initial,
+                    spec,
+                } = crate::animation::read_animated(bytes)?;
+                let initial = match initial {
+                    Some(words) => Some(animated_keyframe(name, &words)?),
+                    None => None,
+                };
                 let (slot, base, property, to, bit) = match (name, target.as_slice()) {
                     ("animated_alpha", [alpha]) => {
                         let alpha = f32::from_bits(*alpha);
@@ -1032,16 +1065,17 @@ impl NodeWriter {
                 let seen = self.animated.entry(node_id).or_insert(0);
                 let first = *seen & bit == 0;
                 *seen |= bit;
-                if !first {
-                    let animation_id = self.next_animation_id;
+                let animation = if first {
+                    initial.map(|from| {
+                        crate::animation::entrance(node_id, 0, property, from, to, spec)
+                    })
+                } else {
+                    Some(crate::animation::transition(node_id, 0, property, to, spec))
+                };
+                if let Some(mut animation) = animation {
+                    animation.animation_id = self.next_animation_id;
                     self.next_animation_id = self.next_animation_id.wrapping_add(1).max(1);
-                    self.write(Mutation::StartAnimation(crate::animation::transition(
-                        node_id,
-                        animation_id,
-                        property,
-                        to,
-                        spec,
-                    )));
+                    self.write(Mutation::StartAnimation(animation));
                 }
                 Some(Some((slot, base)))
             }
@@ -1279,12 +1313,35 @@ pub(crate) fn event_property(name: &str) -> Option<PropertyKind> {
         "rangerequest" | "onrangerequest" => Some(PropertyKind::OnRangeRequested),
         "dismiss" | "ondismiss" => Some(PropertyKind::OnDismiss),
         "filesentered" | "onfilesentered" => Some(PropertyKind::OnFilesEntered),
+        "filesleft" | "onfilesleft" => Some(PropertyKind::OnFilesLeft),
         "filesdropped" | "onfilesdropped" => Some(PropertyKind::OnFilesDropped),
         "pointer" | "onpointer" => Some(PropertyKind::OnPointer),
+        "nestedscroll" | "onnestedscroll" => Some(PropertyKind::OnNestedScroll),
         "scrollchanged" | "onscrollchanged" => Some(PropertyKind::OnScrollChanged),
         "motionfinished" | "onmotionfinished" => Some(PropertyKind::OnMotionFinished),
         "nativeviewfocus" | "onnativeviewfocus" => Some(PropertyKind::OnNativeViewFocus),
         "backrequested" | "onbackrequested" => Some(PropertyKind::OnBackRequested),
+        "mediastatechanged" | "onmediastatechanged" => Some(PropertyKind::OnMediaStateChanged),
+        "mediaerror" | "onmediaerror" => Some(PropertyKind::OnMediaError),
+        "webnavigationstarting" | "onwebnavigationstarting" => {
+            Some(PropertyKind::OnWebNavigationStarting)
+        }
+        "webnewwindowrequested" | "onwebnewwindowrequested" => {
+            Some(PropertyKind::OnWebNewWindowRequested)
+        }
+        "webloadfinished" | "onwebloadfinished" => Some(PropertyKind::OnWebLoadFinished),
+        "webtitlechanged" | "onwebtitlechanged" => Some(PropertyKind::OnWebTitleChanged),
+        "webmessage" | "onwebmessage" => Some(PropertyKind::OnWebMessage),
+        "webresourcerequested" | "onwebresourcerequested" => {
+            Some(PropertyKind::OnWebResourceRequested)
+        }
+        "webresourcecancelled" | "onwebresourcecancelled" => {
+            Some(PropertyKind::OnWebResourceCancelled)
+        }
+        "webscriptresult" | "onwebscriptresult" => Some(PropertyKind::OnWebScriptResult),
+        "webfocusleaving" | "onwebfocusleaving" => Some(PropertyKind::OnWebFocusLeaving),
+        "webprocessgone" | "onwebprocessgone" => Some(PropertyKind::OnWebProcessGone),
+        "webviewunavailable" | "onwebviewunavailable" => Some(PropertyKind::OnWebViewUnavailable),
         "windowclose" | "onwindowclose" => Some(PropertyKind::OnWindowCloseRequested),
         "windowfocus" | "onwindowfocus" => Some(PropertyKind::OnWindowFocusChanged),
         "windowmoved" | "onwindowmoved" => Some(PropertyKind::OnWindowMoved),
@@ -1298,6 +1355,26 @@ pub(crate) fn event_property(name: &str) -> Option<PropertyKind> {
         "change" | "onchange" => Some(PropertyKind::OnValueChange),
         _ => None,
     }
+}
+
+/// The keyframe value an animated attribute's words stand for: what `animated_bytes`
+/// wrote for `animated_alpha`, `animated_background` or `animated_offset`.
+fn animated_keyframe(name: &str, words: &[u32]) -> Option<crate::schema::KeyframeValue> {
+    use crate::schema::{KeyframeValue, TransformFunction};
+    Some(match (name, words) {
+        ("animated_alpha", [alpha]) => KeyframeValue::Alpha(f32::from_bits(*alpha)),
+        ("animated_background", [low, high]) => {
+            let bits = u64::from(*low) | (u64::from(*high) << 32);
+            KeyframeValue::Paint(crate::Paint::from_bits(bits)?)
+        }
+        ("animated_offset", [x, y]) => {
+            let (x, y) = (f32::from_bits(*x), f32::from_bits(*y));
+            KeyframeValue::Transform(std::borrow::Cow::Owned(vec![TransformFunction::translate(
+                x, y,
+            )]))
+        }
+        _ => return None,
+    })
 }
 
 #[cfg(test)]
@@ -1383,5 +1460,38 @@ mod tests {
         assert!(matches!(accepted, Some(Some(_))));
         let refused = writer.modifier_for(1, "semantics", &AttrValue::Int(role | (1 << (16 + 15))));
         assert!(matches!(refused, Some(None)));
+    }
+
+    #[test]
+    fn fr80_writer_maps_on_nested_scroll() {
+        assert_eq!(
+            event_property("nestedscroll"),
+            Some(PropertyKind::OnNestedScroll)
+        );
+        assert_eq!(
+            event_property("onnestedscroll"),
+            Some(PropertyKind::OnNestedScroll)
+        );
+        let mut writer = NodeWriter::new();
+        let column = writer.allocate_node(WidgetKind::ScrollColumn);
+        writer.place_after(PLACEHOLDER_NODE, column, None);
+        writer.set_listener(column, "onnestedscroll", 116);
+        writer.set_attribute(column, "nested_scroll_kinds", &AttrValue::Int(19));
+        let bytes = writer
+            .batch_mut()
+            .finish()
+            .expect("the batch is valid")
+            .to_vec();
+        let mutations = crate::protocol::decode_batch(&bytes).expect("the batch decodes");
+        assert!(mutations.contains(&Mutation::SetProp {
+            node_id: column,
+            property: PropertyKind::OnNestedScroll,
+            value: PropertyValue::Integer(116),
+        }));
+        assert!(mutations.contains(&Mutation::SetProp {
+            node_id: column,
+            property: PropertyKind::NestedScrollKinds,
+            value: PropertyValue::Integer(19),
+        }));
     }
 }

@@ -19,6 +19,13 @@
 #
 # The artifact is uploaded under the release asset's own name,
 # compose-rust-renderer-v<crate version>-<target>, holding the .tar.gz and its .sha256.
+#
+# `webview` builds the renderer with web content (COMPOSE_RUST_WEBVIEW=1), which an
+# application gets under the crate's `webview` feature, and packages it as <target>-webview.
+# The release carries both for every desktop system. The window, input and parity checks
+# run on the build without it; what tells the two apart runs on both: the packaging checks
+# the archive's symbols with nm, and on macOS and Linux x64 an application built on the
+# renderer reports which webview libraries it loaded before and after its first `WebView`.
 
 name: Static renderer
 
@@ -34,6 +41,11 @@ on:
         required: false
         type: string
         default: ''
+      webview:
+        description: Build the renderer with web content, packaged as <target>-webview
+        required: false
+        type: boolean
+        default: false
     outputs:
       artifact:
         description: The artifact's name, which is also the release asset's
@@ -44,7 +56,7 @@ permissions:
 
 jobs:
   build:
-    name: ${{ inputs.target }} static renderer
+    name: ${{ inputs.target }} static renderer${{ inputs.webview && ' with webview' || '' }}
     runs-on: ${{ inputs.target == 'macos-aarch64' && 'macos-latest' || 'ubuntu-24.04' }}
     timeout-minutes: 300
     outputs:
@@ -199,15 +211,21 @@ jobs:
           path: ~/.m2/repository
           key: ${{ steps.compose-cache.outputs.cache-primary-key }}
 
+      - name: Install what the AVIF decoder is built with
+        shell: bash
+        run: bash .github/scripts/install-avif-tools.sh
+
       - name: Build the static renderer
+        env:
+          COMPOSE_RUST_WEBVIEW: ${{ inputs.webview && '1' || '0' }}
         run: ./renderer/desktop/scripts/${{ steps.target.outputs.script }}
 
       - name: Install the Rust toolchain for the input check's application
-        if: inputs.target == 'linux-x64'
+        if: inputs.target == 'linux-x64' && !inputs.webview
         run: rustup toolchain install stable --profile minimal && rustup default stable
 
       - name: Test the Linux renderer
-        if: inputs.target == 'linux-x64'
+        if: inputs.target == 'linux-x64' && !inputs.webview
         # The unit tests of the window's input method and accessibility handling, and the
         # window test that opens a real window on the virtual display. They run against the
         # Compose published into the local repository above, so this is the first place they
@@ -218,20 +236,20 @@ jobs:
         run: ./scripts/retry-resolution.sh xvfb-run -a -s '-screen 0 1280x1024x24' ./kotlin test -m linux
 
       - name: Install an input method, an accessibility registry and input tools
-        if: inputs.target == 'linux-x64'
+        if: inputs.target == 'linux-x64' && !inputs.webview
         run: |
           sudo apt-get install -y xvfb xauth ibus ibus-hangul at-spi2-core python3-gi gir1.2-atspi-2.0 \
             xdotool dbus-x11 libglib2.0-bin x11-utils
 
       - name: Type Korean and read the window, through a real input method and registry
-        if: inputs.target == 'linux-x64'
+        if: inputs.target == 'linux-x64' && !inputs.webview
         # ibus with its XIM server and the hangul engine, and the at-spi2 registry, on a
         # session bus of their own. The application is the consumer fixture with a text
         # field and a button. See the script for what this proves and what it cannot.
         run: xvfb-run -a -s '-screen 0 1280x1024x24' ./.github/scripts/check-linux-input-access.sh renderer/build/linux "$RUNNER_TEMP/input-access"
 
       - name: Keep the input and accessibility check's logs
-        if: always() && inputs.target == 'linux-x64'
+        if: always() && inputs.target == 'linux-x64' && !inputs.webview
         uses: actions/upload-artifact@v4
         with:
           name: linux-input-access-logs
@@ -240,7 +258,7 @@ jobs:
           retention-days: 7
 
       - name: Parity checklist and measurements, Kotlin/Native Linux path
-        if: inputs.target == 'linux-x64'
+        if: inputs.target == 'linux-x64' && !inputs.webview
         timeout-minutes: 12
         # The checklist test-graalvm-renderer.yml runs on the GraalVM X11 window, with the same
         # application: the consumer fixture the input check above built. The table is in the
@@ -254,7 +272,7 @@ jobs:
             "$PWD/target/linux-input-check-static/debug/consumer" --parity
 
       - name: Keep the Linux parity run's logs
-        if: always() && inputs.target == 'linux-x64'
+        if: always() && inputs.target == 'linux-x64' && !inputs.webview
         uses: actions/upload-artifact@v4
         with:
           name: parity-native-linux
@@ -263,7 +281,7 @@ jobs:
           retention-days: 7
 
       - name: Parity measurements, Kotlin/Native macOS path
-        if: inputs.target == 'macos-aarch64'
+        if: inputs.target == 'macos-aarch64' && !inputs.webview
         timeout-minutes: 15
         # The measured half of the checklist test-graalvm-renderer.yml runs on the GraalVM
         # AppKit window, with the same application: the consumer fixture, linked to the
@@ -277,7 +295,7 @@ jobs:
             "$PWD/target/parity/debug/consumer" --parity
 
       - name: Keep the macOS parity run's logs
-        if: always() && inputs.target == 'macos-aarch64'
+        if: always() && inputs.target == 'macos-aarch64' && !inputs.webview
         uses: actions/upload-artifact@v4
         with:
           name: parity-native-macos
@@ -289,7 +307,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ inputs.target }}-static-renderer-logs
+          name: ${{ inputs.target }}${{ inputs.webview && '-webview' || '' }}-static-renderer-logs
           path: renderer/build/${{ steps.target.outputs.out }}-logs/
           retention-days: 7
 
@@ -301,8 +319,44 @@ jobs:
           version="$(sed -n 's/^version = "\(.*\)"$/\1/p' compose-rust/Cargo.toml | head -1)"
           dir="renderer/build/${{ steps.target.outputs.out }}"
           ls -la "$dir"
-          ./.github/scripts/package-static-renderer.sh "$dir" "${{ inputs.target }}" "$version" "$RUNNER_TEMP/artifact"
-          echo "name=compose-rust-renderer-v$version-${{ inputs.target }}" >> "$GITHUB_OUTPUT"
+          asset="${{ inputs.target }}${{ inputs.webview && '-webview' || '' }}"
+          # Checks the archive's symbols against the variant before it packages anything.
+          ./.github/scripts/package-static-renderer.sh "$dir" "$asset" "$version" "$RUNNER_TEMP/artifact"
+          echo "name=compose-rust-renderer-v$version-$asset" >> "$GITHUB_OUTPUT"
+
+      - name: Install the Rust toolchain and the system webview for the library check
+        if: inputs.target == 'macos-aarch64' || inputs.target == 'linux-x64'
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal && rustup default stable
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            sudo apt-get install -y xvfb xauth libwebkit2gtk-4.1-0
+          fi
+
+      - name: Webview libraries load only at the first WebView node
+        if: inputs.target == 'macos-aarch64' || inputs.target == 'linux-x64'
+        timeout-minutes: 20
+        shell: bash
+        # The fixture reads its own loaded libraries. Without web content none may be a
+        # webview library; with it, none may be before the first WebView node and one has to
+        # be after it.
+        run: |
+          set -euo pipefail
+          dir="$PWD/renderer/build/${{ steps.target.outputs.out }}"
+          features=()
+          [[ "${{ inputs.webview }}" == true ]] && features=(--features webview)
+          export DXC_MACOS_NATIVE_LIB="$dir" DXC_LINUX_NATIVE_LIB="$dir"
+          export CARGO_TARGET_DIR="$PWD/target/webview-load"
+          cargo build --manifest-path compose-rust/tests/fixtures/webview-load/Cargo.toml ${features[@]+"${features[@]}"}
+          app="$CARGO_TARGET_DIR/debug/webview-load"
+          # The executable's size with and without web content, for the record of what the
+          # feature costs; the two jobs' summaries side by side give the difference.
+          echo "webview-load on ${{ inputs.target }} (webview ${{ inputs.webview }}): $(wc -c < "$app") bytes" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            xvfb-run -a -s '-screen 0 1280x1024x24' "$app"
+          else
+            "$app"
+          fi
 
       - name: Keep the artifact
         uses: actions/upload-artifact@v4

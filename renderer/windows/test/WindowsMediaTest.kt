@@ -1,0 +1,188 @@
+package dev.darkpyonix.composerust.test
+
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.toPixelMap
+import dev.darkpyonix.composerust.foundation.MediaEngine
+import dev.darkpyonix.composerust.foundation.MediaSourceSpec
+import dev.darkpyonix.composerust.protocol.MediaErrorCode
+import dev.darkpyonix.composerust.ui.platform.MediaFoundation
+import dev.darkpyonix.composerust.ui.platform.WindowsMediaEngine
+import kotlin.math.abs
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import kotlin.time.TimeSource
+
+private fun spin(seconds: Double, step: () -> Boolean) {
+    val start = TimeSource.Monotonic.markNow()
+    while (!step() && start.elapsedNow().inWholeMilliseconds < seconds * 1000) platform.windows.Sleep(20u)
+}
+
+/** Whether [rgb] is within [tolerance] of [expected] in each channel. */
+private fun near(rgb: Int, expected: Int, tolerance: Int = 48): Boolean =
+    (0..2).all { shift -> abs(((rgb shr (8 * shift)) and 0xff) - ((expected shr (8 * shift)) and 0xff)) <= tolerance }
+
+private fun centre(frame: ImageBitmap): Int {
+    val colour = frame.toPixelMap()[frame.width / 2, frame.height / 2]
+    return ((colour.red * 255).toInt() shl 16) or ((colour.green * 255).toInt() shl 8) or (colour.blue * 255).toInt()
+}
+
+/**
+ * The platform player as the renderer drives it, on the fixtures, polled the way the shared
+ * player polls it. Each test is the criterion of the same name without the target suffix;
+ * where the machine has no Media Foundation the player is Unavailable, which
+ * `fr96_no_player_draws_the_fallback_and_reports_unavailable` checks, and these say so and stop.
+ */
+class WindowsMediaTest {
+    private fun available(): Boolean {
+        if (MediaFoundation.load()) return true
+        println("fr96: no Media Foundation on this machine; the player is Unavailable here")
+        return false
+    }
+
+    private fun opened(video: Boolean, source: MediaSourceSpec, events: RecordedEvents): MediaEngine {
+        val engine = WindowsMediaEngine(video = video, events = events)
+        engine.open(source)
+        spin(5.0) { engine.poll(); "ready" in events.said || events.failure != null }
+        return engine
+    }
+
+    private fun opened(video: Boolean, bytes: ByteArray, events: RecordedEvents) =
+        opened(video, MediaSourceSpec.Bytes(bytes), events)
+
+    @Test
+    fun fr96_video_reports_ready_and_duration_windows() {
+        if (!available()) return
+        val events = RecordedEvents()
+        val engine = opened(video = true, bytes = MediaFixtures.clip, events = events)
+        assertEquals(listOf("ready"), events.said.filter { it != "buffering" }, "said ${events.said}")
+        assertTrue(abs(engine.durationMs - MediaFixtures.CLIP_DURATION_MS) <= 50, "length ${engine.durationMs}")
+        assertEquals(MediaFixtures.CLIP_WIDTH, events.width)
+        assertEquals(MediaFixtures.CLIP_HEIGHT, events.height)
+        engine.release()
+    }
+
+    @Test
+    fun fr96_video_draws_decoded_frames_windows() {
+        if (!available()) return
+        val events = RecordedEvents()
+        val engine = opened(video = true, bytes = MediaFixtures.clip, events = events)
+        engine.setMuted(true)
+        engine.play()
+        spin(2.0) { engine.poll(); "playing" in events.said }
+        assertTrue("playing" in events.said, "said ${events.said}")
+        // One second in, the clip has turned from red to green.
+        var frame: ImageBitmap? = null
+        spin(3.0) {
+            engine.poll()
+            engine.frame()?.let { frame = it }
+            engine.positionMs >= 1200 && frame != null
+        }
+        val drawn = assertNotNull(frame, "a frame came out")
+        assertEquals(MediaFixtures.CLIP_WIDTH, drawn.width)
+        assertEquals(MediaFixtures.CLIP_HEIGHT, drawn.height)
+        val colour = centre(drawn)
+        assertTrue(near(colour, MediaFixtures.CLIP_SECOND_COLOUR), "the frame at 1 s is green, got ${colour.toString(16)}")
+        assertFalse(near(colour, MediaFixtures.CLIP_FIRST_COLOUR), "and not the first second's red")
+        engine.release()
+    }
+
+    @Test
+    fun fr96_video_ends_or_loops_windows() {
+        if (!available()) return
+        val ends = RecordedEvents()
+        val once = opened(video = true, bytes = MediaFixtures.clip, events = ends)
+        once.setMuted(true)
+        once.play()
+        spin(4.0) { once.poll(); "ended" in ends.said }
+        assertTrue("ended" in ends.said, "said ${ends.said}")
+        once.release()
+
+        val loops = RecordedEvents()
+        val looping = opened(video = true, bytes = MediaFixtures.clip, events = loops)
+        looping.setMuted(true)
+        looping.setLooping(true)
+        looping.play()
+        var wentBack = false
+        var last = 0L
+        spin(3.5) {
+            looping.poll()
+            val now = looping.positionMs
+            if (now + 500 < last) wentBack = true
+            last = now
+            false
+        }
+        assertFalse("ended" in loops.said, "a looping player does not end: ${loops.said}")
+        assertTrue(wentBack, "the position went back to the start")
+        looping.release()
+    }
+
+    @Test
+    fun fr96_seek_moves_the_position_windows() {
+        if (!available()) return
+        val events = RecordedEvents()
+        val engine = opened(video = true, bytes = MediaFixtures.clip, events = events)
+        engine.seek(1500)
+        spin(2.0) { engine.poll(); abs(engine.positionMs - 1500) <= 100 }
+        assertTrue(abs(engine.positionMs - 1500) <= 100, "position ${engine.positionMs}")
+        engine.release()
+    }
+
+    /**
+     * The sound half of the criterion: a 2 s MP3 reports ready and its length, seeks and
+     * ends like a video. That `description` is the accessible name is
+     * `fr96_audio_player_description_is_its_accessible_name` in the shared tests, which this
+     * target's interpreter shares.
+     */
+    @Test
+    fun fr96_audio_player_plays_and_is_named_windows() {
+        if (!available()) return
+        val events = RecordedEvents()
+        val engine = opened(video = false, bytes = MediaFixtures.sound, events = events)
+        assertTrue("ready" in events.said, "said ${events.said}")
+        assertTrue(abs(engine.durationMs - MediaFixtures.SOUND_DURATION_MS) <= 80, "length ${engine.durationMs}")
+        engine.seek(1500)
+        spin(2.0) { engine.poll(); abs(engine.positionMs - 1500) <= 100 }
+        assertTrue(abs(engine.positionMs - 1500) <= 100, "position ${engine.positionMs}")
+        engine.setMuted(true)
+        engine.play()
+        spin(3.0) { engine.poll(); "ended" in events.said }
+        assertTrue("ended" in events.said, "said ${events.said}")
+        engine.release()
+    }
+
+    @Test
+    fun fr96_errors_are_events_not_aborts_windows() {
+        if (!available()) return
+        val missing = RecordedEvents()
+        val nowhere = opened(video = true, source = MediaSourceSpec.Url("file:///C:/compose-rust-missing/clip.mp4"), events = missing)
+        spin(5.0) { nowhere.poll(); missing.failure != null }
+        assertEquals(MediaErrorCode.Network, missing.failure)
+        nowhere.release()
+
+        val broken = RecordedEvents()
+        val garbage = opened(video = true, bytes = MediaFixtures.garbage, events = broken)
+        spin(5.0) { garbage.poll(); broken.failure != null }
+        assertEquals(MediaErrorCode.Decode, broken.failure)
+        garbage.release()
+
+        // Still here, and a player made afterwards still plays.
+        val after = RecordedEvents()
+        val next = opened(video = false, bytes = MediaFixtures.tone, events = after)
+        assertTrue("ready" in after.said, "said ${after.said}")
+        next.release()
+    }
+
+    /** The 1080p30 frame cost on this target's player; the printed line is the record. */
+    @Test
+    fun fr96_video_frame_cost_is_recorded_windows() {
+        if (!available()) return
+        val engine = WindowsMediaEngine(video = true, events = RecordedEvents())
+        val result = VideoFrameCost.measure("windows", engine) { seconds, until -> spin(seconds, until) }
+        println(result.line)
+        assertTrue(result.overheadMs <= VideoFrameCost.BUDGET_MS, result.line)
+    }
+
+}

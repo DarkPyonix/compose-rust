@@ -23,6 +23,11 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     // with no ICU data file beside it. A failure stops here, before a window, so the build
     // sees it.
     if (runTextSelfCheckIfAsked() == false) return RendererApi.RUN_FAILED
+    // The media players: Media Foundation's media engine.
+    installWindowsMedia()
+    // Web content, in a renderer built with it: WebView2 is loaded at the first `WebView`
+    // node, never before.
+    installWebViews(applicationIdentity(executablePath()))
     // Toasts, before the Host starts: its first batch may already post one. A press on the
     // body of one brings this application's window forward, which the C side does itself
     // because it is the side that knows the window.
@@ -34,6 +39,9 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     // This renderer's windows have a place for the Host's platform views, so a batch
     // that attaches one is not refused.
     dev.darkpyonix.composerust.foundation.NativeViewPlatform.available = true
+    // AVIF through WIC where the AV1 extension is installed, and through the decoder the
+    // renderer carries where it is not.
+    dev.darkpyonix.composerust.ui.node.installNativeAvif()
     Win32EditMenu.install()
     Notifications.platform = Win32Notifications()
     // Windows' "Show animations in Windows" is the reduced-motion setting the Host is told and
@@ -67,6 +75,9 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     val host = ComposeRustHost(connection())
     fileDialogs.nodeWindow = { id -> host.table.fileDialogs.windowResolver(id) }
     host.start()
+    // The energy saver, before the first frame and on every change. A desktop window has no
+    // lifecycle to report: being minimised or covered is the window's state, not a stop.
+    installWindowsPowerMode(host)
 
     // What the application asked for. A window that said nothing is listed under whatever
     // this renderer happens to be called, and a measurement of zero means it did not ask.
@@ -168,9 +179,9 @@ private const val DEFAULT_HEIGHT = 360
 /**
  * What every Windows window gives its content, whatever its chrome: a `WindowDrag(true)` node
  * moves [window] (through [windowsWindowDrag]), the system's dark setting is
- * followed while the window is open, a `NativeView` node is placed in the window's slot for
- * platform views, and the window wears icon asset [icon] once it
- * has arrived (0 for none).
+ * followed while the window is open, entry menus are the window's own popup menus
+ * ([Win32Window.osMenu]), a `NativeView` node is placed in the window's slot for platform
+ * views, and the window wears icon asset [icon] once it has arrived (0 for none).
  */
 @androidx.compose.runtime.Composable
 internal fun WindowsPlatformLocals(
@@ -186,7 +197,8 @@ internal fun WindowsPlatformLocals(
         // The window's place for the Host's platform views, one for the window's life.
         dev.darkpyonix.composerust.foundation.LocalNativeViewWindow provides window.nativeViews,
     ) {
-        content()
+        // The window's own entry menus, put up as Windows' popup menus by its loop.
+        dev.darkpyonix.composerust.foundation.ProvideOsMenu(window.osMenu, content)
     }
 }
 

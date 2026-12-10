@@ -14,6 +14,7 @@ import dev.darkpyonix.composerust.foundation.ScrollReports
 import dev.darkpyonix.composerust.foundation.ScrollRequest
 import dev.darkpyonix.composerust.foundation.SHEET_DETENT_MASK
 import dev.darkpyonix.composerust.foundation.backdropIsDrawable
+import dev.darkpyonix.composerust.ui.maskFlagsAreKnown
 import dev.darkpyonix.composerust.protocol.ScrollWire
 import dev.darkpyonix.composerust.protocol.ContentScale
 import dev.darkpyonix.composerust.protocol.FormatOp
@@ -22,6 +23,8 @@ import dev.darkpyonix.composerust.protocol.OverlayTokens
 import dev.darkpyonix.composerust.protocol.Paint
 import dev.darkpyonix.composerust.protocol.PropertyKind
 import dev.darkpyonix.composerust.protocol.PropertyValue
+import dev.darkpyonix.composerust.protocol.SpanMetric
+import dev.darkpyonix.composerust.protocol.SpanMetricRecords
 import dev.darkpyonix.composerust.protocol.TextAlign
 import dev.darkpyonix.composerust.protocol.Theme
 import dev.darkpyonix.composerust.protocol.Window
@@ -36,6 +39,8 @@ import dev.darkpyonix.composerust.foundation.fontFeatureSettings
 import dev.darkpyonix.composerust.foundation.spanFontFeatureSettings
 import dev.darkpyonix.composerust.protocol.CodeEditorRecords
 import dev.darkpyonix.composerust.protocol.HostEvent
+import dev.darkpyonix.composerust.protocol.WebViewWire
+import dev.darkpyonix.composerust.foundation.WebViewNode
 import dev.darkpyonix.composerust.ui.SEMANTICS_STATE_MASK
 
 /**
@@ -183,6 +188,13 @@ class Node internal constructor(val id: Int, val widget: WidgetKind) {
     internal var spanFontFeatures by mutableStateOf<Map<Int, String>?>(null)
 
     /**
+     * The size and letter spacing runs of a `Text` set for themselves, by run index, or
+     * null where no run sets any or the table could not be read. Made once when the
+     * `SpanMetrics` property changes, so drawing the text parses nothing.
+     */
+    internal var spanMetrics by mutableStateOf<Map<Int, SpanMetric>?>(null)
+
+    /**
      * A code editor's document and everything over it. Created with the node and kept for
      * its life, because the document is the Renderer's from the moment it opens: the Host
      * feeds it through the node's properties and its edit records, and never replaces it.
@@ -228,6 +240,48 @@ class Node internal constructor(val id: Int, val widget: WidgetKind) {
 
     /** The last `FocusNativeView` for this node, or null before one came. */
     internal var nativeFocusRequest by mutableStateOf<NativeFocusRequest?>(null)
+
+    /**
+     * A media player's playback: the platform's player, the state it reported last, and the
+     * frame it drew last. Held by the node rather than by the composition, so that a player
+     * moved to another parent goes on playing where it was; it is let go of when the node
+     * is removed.
+     */
+    internal var media: dev.darkpyonix.composerust.foundation.MediaPlayback? = null
+
+    /** `MediaAction` commands for this player not yet carried out, oldest first. */
+    internal val mediaCommands = ArrayDeque<Mutation.MediaAction>()
+
+    /** Moves each time a command is queued, so the player's composition hears of it. */
+    internal var mediaCommandRevision by androidx.compose.runtime.mutableLongStateOf(0L)
+
+    /**
+     * Set once the Host removes the node. A modifier that outlives the node in composition
+     * reads it before it sends anything, without looking the id up, which on a hot path such
+     * as a scroll step would box the id on every call.
+     */
+    internal var removed = false
+
+    /**
+     * A `WebView`'s live view, while the node is composed: what its commands go to. Null
+     * before the node is first drawn and after it leaves.
+     */
+    internal var webView: WebViewNode? = null
+        set(value) {
+            field = value
+            if (value != null && webPending.isNotEmpty()) {
+                val waiting = webPending.toList()
+                webPending.clear()
+                waiting.forEach { it(value) }
+            }
+        }
+
+    /**
+     * Commands for a `WebView` that came before its view did (in the batch that created the
+     * node, say), in order, run when it arrives. Bounded, so a Host that keeps sending to a
+     * node that is never drawn does not grow it for ever.
+     */
+    internal val webPending = ArrayList<(WebViewNode) -> Unit>()
 
     fun property(kind: PropertyKind): PropertyValue? = props[kind]
 
@@ -298,6 +352,24 @@ data class TableError(val code: Int, val message: String) {
         const val NATIVE_VIEW_UNSUPPORTED = 23
         /** A font feature list that cannot be read. The text is drawn without features. */
         const val INVALID_FONT_FEATURES = 24
+        /**
+         * A table of the sizes and letter spacing a text's runs set that cannot be read, or
+         * that names a run the text does not have. The text is drawn without it.
+         */
+        const val INVALID_SPAN_METRICS = 25
+        /**
+         * A web view command (44 to 48) for a node that is not a `WebView`, an unknown
+         * `WebViewOp`, a length that does not add up, or an asset id nobody registered. The
+         * record is dropped and the rest of the batch applies.
+         */
+        const val INVALID_WEB_COMMAND = 27
+        /**
+         * A media command for a node that is not a media player, a player given a URL and an
+         * asset both, or an asset a player cannot open: not registered as bytes, or larger
+         * than a player keeps. The command or the source is dropped. 26 and 27 are held
+         * by codes on other branches.
+         */
+        const val INVALID_MEDIA_COMMAND = 28
     }
 }
 
@@ -307,6 +379,9 @@ data class TableError(val code: Int, val message: String) {
  * A whole batch is applied inside one `Snapshot.withMutableSnapshot` transaction by
  * [ComposeRustHost], so no intermediate tree state is ever drawn.
  */
+/** The most bytes a media player keeps from an asset; anything longer is opened by URL. */
+internal const val MEDIA_ASSET_LIMIT_BYTES = 16 * 1024 * 1024
+
 class NodeTable {
     private val nodes = mutableStateMapOf<Int, Node>()
 
@@ -381,6 +456,10 @@ class NodeTable {
      */
     internal val pointers: dev.darkpyonix.composerust.foundation.PointerRouter =
         dev.darkpyonix.composerust.foundation.PointerRouter { id -> nodes.containsKey(id) }
+
+    /** The nodes that carry a nested scroll connection, and the containers that fill in the wheel. */
+    internal val nestedScroll: dev.darkpyonix.composerust.foundation.NestedScrollRegistry =
+        dev.darkpyonix.composerust.foundation.NestedScrollRegistry()
 
     val notifications: dev.darkpyonix.composerust.ui.platform.NotificationCenter =
         dev.darkpyonix.composerust.ui.platform.NotificationCenter()
@@ -865,16 +944,209 @@ class NodeTable {
             // the view itself is put into the window where the node is drawn.
             is Mutation.AttachNativeView -> attachNativeView(mutation)
             is Mutation.FocusNativeView -> focusNativeView(mutation)
+
+            // A command to a media player. Checked here and queued on the node; the player
+            // carries it out where the node is drawn, in the order the commands came.
+            is Mutation.MediaAction -> mediaAction(mutation)
+            // Commands for a page. Each goes to the node's view when it has one and waits for
+            // it otherwise. Content sent as an asset is read here, while the asset is still
+            // registered: the Host releases it once the batch is applied.
+            is Mutation.WebViewAction -> webViewAction(mutation)
+            is Mutation.WebPostMessage -> webPostMessage(mutation)
+            is Mutation.WebEvaluateJavascript -> webEvaluateJavascript(mutation)
+            is Mutation.WebAnswerResource -> webAnswerResource(mutation)
+            is Mutation.WebFailResource -> webNode(mutation.nodeId, "WebFailResource")?.let { node ->
+                val id = mutation.requestId.toLong() and 0xFFFF_FFFFL
+                node.webView?.fail(id)
+            }
         }
     }
 
-    /** The `NativeView` a command names, or null after reporting that it names none. */
-    private fun nativeViewNode(nodeId: Int, command: String): Node? {
+    private fun mediaAction(mutation: Mutation.MediaAction) {
+        val node = nodes[mutation.nodeId] ?: run {
+            fail(TableError.UNKNOWN_NODE, "MediaAction for unknown node ${mutation.nodeId}")
+            return
+        }
+        if (node.widget != WidgetKind.VideoPlayer && node.widget != WidgetKind.AudioPlayer) {
+            fail(
+                TableError.INVALID_MEDIA_COMMAND,
+                "MediaAction ${mutation.op} on ${node.widget} ${node.id}, which plays nothing",
+            )
+            return
+        }
+        node.mediaCommands.addLast(mutation)
+        node.mediaCommandRevision += 1
+    }
+
+    /** The `WebView` a web command names, or null after reporting that it names none. */
+    private fun webNode(nodeId: Int, command: String): Node? {
         val node = nodes[nodeId] ?: run {
             fail(TableError.UNKNOWN_NODE, "$command for unknown node $nodeId")
             return null
         }
-        if (node.widget != WidgetKind.NativeView) {
+        if (node.widget != WidgetKind.WebView) {
+            fail(TableError.INVALID_WEB_COMMAND, "$command on ${node.widget} node $nodeId, which is not a WebView")
+            return null
+        }
+        return node
+    }
+
+    /** Runs [command] on the node's view now, or once it has one. */
+    private fun toWebView(node: Node, command: (WebViewNode) -> Unit) {
+        val view = node.webView
+        if (view != null) {
+            command(view)
+            return
+        }
+        if (node.webPending.size >= MAX_PENDING_WEB_COMMANDS) {
+            log("web view ${node.id} is not drawn and holds $MAX_PENDING_WEB_COMMANDS commands already; one is dropped")
+            return
+        }
+        node.webPending += command
+    }
+
+    /**
+     * The bytes of the `Bytes` asset [assetId], or null after reporting why there are none.
+     */
+    private fun webAssetBytes(assetId: Int, command: String, nodeId: Int): ByteArray? {
+        val asset = assets.asset(assetId)
+        if (asset !is Asset.Bytes) {
+            fail(
+                TableError.INVALID_WEB_COMMAND,
+                if (asset == null) {
+                    "$command on node $nodeId names asset $assetId, which is not registered"
+                } else {
+                    "$command on node $nodeId names asset $assetId, which is not a Bytes asset"
+                },
+            )
+            return null
+        }
+        return asset.bytes
+    }
+
+    /** The text of the `Bytes` asset [assetId] as UTF-8, or null after reporting why it is not. */
+    private fun webAssetText(assetId: Int, command: String, nodeId: Int): String? {
+        val bytes = webAssetBytes(assetId, command, nodeId) ?: return null
+        return try {
+            bytes.decodeToString(throwOnInvalidSequence = true)
+        } catch (error: Exception) {
+            fail(TableError.INVALID_WEB_COMMAND, "$command on node $nodeId: asset $assetId is not UTF-8")
+            null
+        }
+    }
+
+    private fun webViewAction(mutation: Mutation.WebViewAction) {
+        val node = webNode(mutation.nodeId, "WebViewAction") ?: return
+        val command: (WebViewNode) -> Unit = when (mutation.op) {
+            WebViewWire.OP_RELOAD -> ({ view -> view.reload() })
+            WebViewWire.OP_STOP -> ({ view -> view.stop() })
+            WebViewWire.OP_GO_BACK -> ({ view -> view.goBack() })
+            WebViewWire.OP_GO_FORWARD -> ({ view -> view.goForward() })
+            WebViewWire.OP_SET_ZOOM -> {
+                val factor = mutation.value
+                if (!factor.isFinite() || factor <= 0f) {
+                    fail(
+                        TableError.INVALID_WEB_COMMAND,
+                        "WebViewAction on node ${node.id}: zoom $factor is not a positive factor",
+                    )
+                    return
+                }
+                val zoom = factor.toDouble()
+                ({ view -> view.setZoom(zoom) })
+            }
+            else -> {
+                fail(
+                    TableError.INVALID_WEB_COMMAND,
+                    "WebViewAction on node ${node.id}: op ${mutation.op.toLong() and 0xFFFF_FFFFL} is not " +
+                        "reload (0), stop (1), go back (2), go forward (3) or set zoom (4)",
+                )
+                return
+            }
+        }
+        toWebView(node, command)
+    }
+
+    private fun webPostMessage(mutation: Mutation.WebPostMessage) {
+        val node = webNode(mutation.nodeId, "WebPostMessage") ?: return
+        mutation.malformed?.let { problem ->
+            fail(TableError.INVALID_WEB_COMMAND, "node ${node.id}: $problem")
+            return
+        }
+        val json = mutation.assetId?.let { webAssetText(it, "WebPostMessage", node.id) ?: return } ?: mutation.json
+        toWebView(node) { view -> view.postMessage(json) }
+    }
+
+    private fun webEvaluateJavascript(mutation: Mutation.WebEvaluateJavascript) {
+        val node = webNode(mutation.nodeId, "WebEvaluateJavascript") ?: return
+        val requestId = mutation.requestId.toLong() and 0xFFFF_FFFFL
+        val problem = mutation.malformed
+        val script = if (problem != null) {
+            fail(TableError.INVALID_WEB_COMMAND, "node ${node.id}: $problem")
+            null
+        } else {
+            mutation.assetId?.let { webAssetText(it, "WebEvaluateJavascript", node.id) } ?: mutation.script.takeIf { mutation.assetId == null }
+        }
+        if (script == null) {
+            // The Host waits for one result per request, so a script that was never run
+            // still ends, as an error.
+            toWebView(node) { view ->
+                view.evaluate(requestId, FAILED_SCRIPT)
+            }
+            return
+        }
+        toWebView(node) { view -> view.evaluate(requestId, script) }
+    }
+
+    private fun webAnswerResource(mutation: Mutation.WebAnswerResource) {
+        val node = webNode(mutation.nodeId, "WebAnswerResource") ?: return
+        val requestId = mutation.requestId.toLong() and 0xFFFF_FFFFL
+        mutation.malformed?.let { problem ->
+            fail(TableError.INVALID_WEB_COMMAND, "node ${node.id}: $problem")
+            // The request still ends, as a network error.
+            node.webView?.fail(requestId)
+            return
+        }
+        val body = if ((mutation.flags and WebViewWire.ANSWER_ASSET) != 0) {
+            webAssetBytes(mutation.assetId, "WebAnswerResource", node.id)?.copyOf() ?: run {
+                node.webView?.fail(requestId)
+                return
+            }
+        } else {
+            mutation.body
+        }
+        var mime = mutation.mime
+        var pairs = mutation.headers
+        if ((mutation.flags and WebViewWire.ANSWER_HEAD_ASSET) != 0) {
+            // The MIME type, a zero byte, then the header pairs, as the record would hold them.
+            val text = webAssetText(mutation.headAssetId, "WebAnswerResource", node.id)
+            val split = text?.indexOf('\u0000') ?: -1
+            val rest = if (split >= 0) text!!.substring(split + 1) else null
+            if (rest == null || (rest.isNotEmpty() && (!rest.endsWith('\u0000') || rest.count { it == '\u0000' } % 2 != 0))) {
+                if (text != null) {
+                    fail(
+                        TableError.INVALID_WEB_COMMAND,
+                        "WebAnswerResource on node ${node.id}: asset ${mutation.headAssetId} is not a MIME type and header pairs",
+                    )
+                }
+                node.webView?.fail(requestId)
+                return
+            }
+            mime = text!!.substring(0, split)
+            pairs = rest
+        }
+        val headers = webHeaders(pairs)
+        // A request only exists while the view does, so an answer with no view is for one
+        // that already ended, and is dropped like any late answer.
+        node.webView?.answer(requestId, mutation.status, mime, headers, body)
+    }
+
+    /** The `NativeView` a command names, or null after reporting that it names none. */
+    private fun nativeViewNode(nodeId: Int, command: String, webViewToo: Boolean = false): Node? {
+        val node = nodes[nodeId] ?: run {
+            fail(TableError.UNKNOWN_NODE, "$command for unknown node $nodeId")
+            return null
+        }
+        if (node.widget != WidgetKind.NativeView && !(webViewToo && node.widget == WidgetKind.WebView)) {
             fail(TableError.NOT_NATIVE_VIEW, "$command on ${node.widget}, which holds no platform view")
             return null
         }
@@ -908,7 +1180,8 @@ class NodeTable {
     }
 
     private fun focusNativeView(mutation: Mutation.FocusNativeView) {
-        val node = nativeViewNode(mutation.nodeId, "FocusNativeView") ?: return
+        // A `WebView` takes focus through the same command: its view is in a platform view slot.
+        val node = nativeViewNode(mutation.nodeId, "FocusNativeView", webViewToo = true) ?: return
         revision += 1
         node.nativeFocusRequest = NativeFocusRequest(mutation.focus, revision)
     }
@@ -1363,6 +1636,20 @@ class NodeTable {
                 return
             }
         }
+        if (mutation.property == PropertyKind.ImagePlayback) {
+            val tag = (mutation.value as? PropertyValue.Integer)?.value
+            if (tag != null && tag !in 0L..2L) {
+                // A way of playing this renderer does not know is a newer or a broken Host.
+                // The picture plays as one that never chose does.
+                fail(
+                    TableError.UNSUPPORTED_PROPERTY,
+                    "image ${node.id} was given playback $tag, which is not Auto (0), " +
+                        "Paused (1) or Once (2); it plays as Auto",
+                )
+                node.props.remove(mutation.property)
+                return
+            }
+        }
         if (mutation.property == PropertyKind.SheetDetents) {
             val bits = (mutation.value as? PropertyValue.Integer)?.value
             if (bits != null && bits and SHEET_DETENT_MASK.toLong().inv() != 0L) {
@@ -1393,12 +1680,48 @@ class NodeTable {
                 return
             }
         }
+        webPropertyProblem(mutation.property, mutation.value)?.let { problem ->
+            // A list that cannot be read or a folder that is not one: the view is made as
+            // if the property had not been sent, which opens nothing it was not asked to.
+            fail(TableError.UNSUPPORTED_PROPERTY, "web view ${node.id} was given $problem; it is ignored")
+            node.props.remove(mutation.property)
+            return
+        }
         if (mutation.value is PropertyValue.None) {
             node.props.remove(mutation.property)
         } else {
             node.props[mutation.property] = mutation.value
         }
         if (node.code != null) feedCode(node, mutation.property, mutation.value)
+        if (mutation.property == PropertyKind.MediaUrl || mutation.property == PropertyKind.MediaAsset) {
+            // One source or the other. Both is a player the Host has not decided about, and
+            // guessing one would play something nobody chose, so neither is kept.
+            if (node.props.containsKey(PropertyKind.MediaUrl) && node.props.containsKey(PropertyKind.MediaAsset)) {
+                fail(
+                    TableError.INVALID_MEDIA_COMMAND,
+                    "${node.widget} ${node.id} was given a URL and an asset both; it plays neither",
+                )
+                node.props.remove(PropertyKind.MediaUrl)
+                node.props.remove(PropertyKind.MediaAsset)
+            }
+        }
+        if (mutation.property == PropertyKind.MediaAsset) {
+            // An asset registered already is checked now; one registered later is checked
+            // when the player opens it, and fails there with Unsupported.
+            val id = (mutation.value as? PropertyValue.Integer)?.value?.toInt()
+            val asset = id?.let { assets.asset(it) }
+            val refusal = when {
+                asset == null -> null
+                asset !is Asset.Bytes -> "asset $id is not registered as bytes"
+                asset.bytes.size > MEDIA_ASSET_LIMIT_BYTES ->
+                    "asset $id is ${asset.bytes.size} bytes; a player keeps at most $MEDIA_ASSET_LIMIT_BYTES"
+                else -> null
+            }
+            if (refusal != null) {
+                fail(TableError.INVALID_MEDIA_COMMAND, "${node.widget} ${node.id}: $refusal; it plays nothing")
+                node.props.remove(PropertyKind.MediaAsset)
+            }
+        }
         if (mutation.property == PropertyKind.OnBackRequested) {
             val changed = if (mutation.value is PropertyValue.Integer) backNodes.add(node.id) else backNodes.remove(node.id)
             if (changed) backRevision++
@@ -1424,6 +1747,16 @@ class NodeTable {
                     )
                 }
             }
+        }
+        if (mutation.property == PropertyKind.SpanMetrics) {
+            node.spanMetrics = (mutation.value as? PropertyValue.Bytes)?.value?.let { bytes ->
+                SpanMetricRecords.decodeBlob(bytes) { why ->
+                    fail(
+                        TableError.INVALID_SPAN_METRICS,
+                        "span metrics on node ${node.id}: $why; the text is drawn without span metrics",
+                    )
+                }
+            }?.takeIf { it.isNotEmpty() }
         }
         // The revision of a scroll container's own stated move. Where a scroll request is
         // already waiting from this batch, its place among them is kept, so the two are
@@ -1463,6 +1796,16 @@ class NodeTable {
                 TableError.INVALID_MODIFIER,
                 "Semantics modifier on node ${mutation.nodeId} sets state or action bits this renderer " +
                     "does not know: 0x${unknown.toString(16)}",
+            )
+            return
+        }
+        if (modifier is ProtocolModifier.Mask && !maskFlagsAreKnown(modifier.flags)) {
+            // A repeat or a size this renderer has no meaning for is a newer or a broken
+            // Host. The modifier is refused and the slot keeps what it held.
+            fail(
+                TableError.INVALID_MODIFIER,
+                "Mask modifier on node ${mutation.nodeId} has flags 0x${modifier.flags.toString(16)}; the repeat " +
+                    "must be 0 to 5, the size mode 0 to 3 and the two bytes above them 0",
             )
             return
         }
@@ -1575,6 +1918,7 @@ class NodeTable {
 
     private fun removeSubtree(nodeId: Int) {
         val node = nodes.remove(nodeId) ?: return
+        node.removed = true
         if (codeNodes.remove(nodeId) != null) {
             // A query the editor had not answered yet is answered now, with nothing on
             // screen: it never will be otherwise.
@@ -1585,6 +1929,12 @@ class NodeTable {
         node.scroll?.let(scrolls::forget)
         if (backNodes.remove(nodeId)) backRevision++
         if (node.nativeHandle != 0L) nativeHandles.remove(node.nativeHandle)
+        // The platform's player goes with its node, and only then: a player moved to
+        // another parent keeps playing.
+        node.media?.release()
+        node.media = null
+        node.mediaCommands.clear()
+        node.webPending.clear()
         if (node.widget == WidgetKind.Window) {
             windowThemes.remove(nodeId)
             fileDialogs.windowRemoved(nodeId)
@@ -1709,6 +2059,27 @@ class NodeTable {
             WidgetKind.Window,
         )
 
+        /**
+         * The widgets that can hear the nested scroll inside them: the layout containers a
+         * screen is built from, the lazy lists and the code editor. Each of them can hold a
+         * scroll container or be one.
+         */
+        internal val NESTED_SCROLL_LISTENERS: Set<WidgetKind> = setOf(
+            WidgetKind.Column,
+            WidgetKind.Row,
+            WidgetKind.Box,
+            WidgetKind.Card,
+            WidgetKind.Surface,
+            WidgetKind.ScrollColumn,
+            WidgetKind.ScrollRow,
+            WidgetKind.SelectionContainer,
+            WidgetKind.Spacer,
+            WidgetKind.LazyColumn,
+            WidgetKind.LazyRow,
+            WidgetKind.LazyGrid,
+            WidgetKind.CodeEditor,
+        )
+
         internal fun supportsProperty(widget: WidgetKind, property: PropertyKind): Boolean =
             when (property) {
                 // The name assistive technology reads can be given to any node.
@@ -1770,10 +2141,60 @@ class NodeTable {
                 // and by the window they are in.
                 PropertyKind.OnBackRequested -> widget in BACK_LISTENERS
 
-                // Whether a platform view shows, and who hears its focus move.
+                // A nested scroll subscription, handler and mask, belongs to the widgets that
+                // can hold a scroll or be one.
+                PropertyKind.OnNestedScroll,
+                PropertyKind.NestedScrollKinds,
+                -> widget in NESTED_SCROLL_LISTENERS
+
+                // Whether a platform view shows, and who hears its focus move. A `WebView` is
+                // a platform view slot whose view the renderer makes, so it takes both.
                 PropertyKind.NativeVisible,
                 PropertyKind.OnNativeViewFocus,
-                -> widget == WidgetKind.NativeView
+                -> widget == WidgetKind.NativeView || widget == WidgetKind.WebView
+
+                // What a web view loads, how its view is made, and who hears what the page does.
+                PropertyKind.WebUrl,
+                PropertyKind.WebHtml,
+                PropertyKind.WebBaseUrl,
+                PropertyKind.WebDevTools,
+                PropertyKind.WebProfile,
+                PropertyKind.WebDocumentStartScripts,
+                PropertyKind.WebUserAgentSuffix,
+                PropertyKind.WebSchemes,
+                PropertyKind.WebAllowedOrigins,
+                PropertyKind.WebFileRoot,
+                PropertyKind.OnWebNavigationStarting,
+                PropertyKind.OnWebNewWindowRequested,
+                PropertyKind.OnWebLoadFinished,
+                PropertyKind.OnWebTitleChanged,
+                PropertyKind.OnWebMessage,
+                PropertyKind.OnWebResourceRequested,
+                PropertyKind.OnWebResourceCancelled,
+                PropertyKind.OnWebScriptResult,
+                PropertyKind.OnWebFocusLeaving,
+                PropertyKind.OnWebProcessGone,
+                PropertyKind.OnWebViewUnavailable,
+                -> widget == WidgetKind.WebView
+
+                // A media player's source, the state the Host wants, its controls and its
+                // listeners. A poster is a video's alone.
+                PropertyKind.MediaUrl,
+                PropertyKind.MediaAsset,
+                PropertyKind.MediaPlaying,
+                PropertyKind.MediaMuted,
+                PropertyKind.MediaVolume,
+                PropertyKind.MediaLooping,
+                PropertyKind.MediaRate,
+                PropertyKind.MediaControls,
+                PropertyKind.MediaPositionIntervalMs,
+                PropertyKind.MediaDescription,
+                PropertyKind.MediaBackground,
+                PropertyKind.OnMediaStateChanged,
+                PropertyKind.OnMediaError,
+                -> widget == WidgetKind.VideoPlayer || widget == WidgetKind.AudioPlayer
+
+                PropertyKind.VideoPoster -> widget == WidgetKind.VideoPlayer
 
                 // Pointer subscription, cursor and selectability belong to the nodes a
                 // pointer can sit over as a region: the containers, text and the HTML
@@ -2068,6 +2489,7 @@ class NodeTable {
 
                 PropertyKind.SpanFonts,
                 PropertyKind.SpanFontFeatures,
+                PropertyKind.SpanMetrics,
                 PropertyKind.TabSize,
                 PropertyKind.AbsoluteSize,
                 PropertyKind.SoftWrap,
@@ -2144,11 +2566,12 @@ class NodeTable {
                 PropertyKind.OnCompositionChange ->
                     widget == WidgetKind.CodeEditor || widget == WidgetKind.TextField
 
-                // Files over a node and files let go on it. Only the widget that exists
-                // to receive them, because a handler is attached whether or not a screen
-                // supplied one: on any container these would cost every container in the
-                // tree three records for saying nothing.
+                // Files over a node, files that left it and files let go on it. Only the
+                // widget that exists to receive them, because a handler is attached
+                // whether or not a screen supplied one: on any container these would cost
+                // every container in the tree records for saying nothing.
                 PropertyKind.OnFilesEntered,
+                PropertyKind.OnFilesLeft,
                 PropertyKind.OnFilesDropped,
                 -> widget == WidgetKind.FileDropTarget
 
@@ -2214,7 +2637,10 @@ class NodeTable {
 
                 // How a picture is laid into its box. An icon takes its design system's
                 // optical size, so only an image has a box to lay it into.
-                PropertyKind.ContentScale -> widget == WidgetKind.Image
+                PropertyKind.ContentScale -> widget == WidgetKind.Image || widget == WidgetKind.VideoPlayer
+
+                // Whether an animated picture plays. Only an image plays one.
+                PropertyKind.ImagePlayback -> widget == WidgetKind.Image
 
                 // Whether a bar across the top of a screen draws the design system's
                 // hairline separator underneath.
@@ -2233,4 +2659,49 @@ class NodeTable {
                 PropertyKind.Progress -> widget == WidgetKind.LinearProgressIndicator
             }
     }
+}
+
+/** How many commands a `WebView` that is not drawn yet holds for its view. */
+internal const val MAX_PENDING_WEB_COMMANDS = 256
+
+/** What runs in place of a script that could not be read: it ends its request with an error. */
+private const val FAILED_SCRIPT = "throw new Error('the script could not be read')"
+
+/** A web view property's value that cannot be used, said as a phrase, or null for a good one. */
+internal fun webPropertyProblem(kind: PropertyKind, value: PropertyValue): String? = when (kind) {
+    PropertyKind.WebDocumentStartScripts,
+    PropertyKind.WebSchemes,
+    PropertyKind.WebAllowedOrigins,
+    -> {
+        val bytes = (value as? PropertyValue.Bytes)?.value
+        if (bytes != null && WebViewWire.decodeStringList(bytes) == null) {
+            "a $kind list whose bytes are not a count and that many strings"
+        } else {
+            null
+        }
+    }
+    PropertyKind.WebFileRoot -> {
+        val root = (value as? PropertyValue.Text)?.value
+        if (root != null && root.isNotEmpty() && !isAbsoluteFolder(root)) "the file root \"$root\", which is not an absolute path" else null
+    }
+    else -> null
+}
+
+/** Whether [path] is absolute: `/...`, a drive (`C:\\` or `C:/`), or a share (`\\\\server`). */
+internal fun isAbsoluteFolder(path: String): Boolean =
+    path.startsWith("/") ||
+        path.startsWith("\\\\") ||
+        (path.length >= 3 && path[0].isLetter() && path[1] == ':' && (path[2] == '\\' || path[2] == '/'))
+
+/** `name\u0000value\u0000` pairs as a map; a later name wins. */
+internal fun webHeaders(pairs: String): Map<String, String> {
+    if (pairs.isEmpty()) return emptyMap()
+    val parts = pairs.split('\u0000')
+    val headers = LinkedHashMap<String, String>()
+    var index = 0
+    while (index + 1 < parts.size) {
+        if (parts[index].isNotEmpty()) headers[parts[index]] = parts[index + 1]
+        index += 2
+    }
+    return headers
 }

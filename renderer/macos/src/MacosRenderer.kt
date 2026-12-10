@@ -1,5 +1,5 @@
 // Asking the platform to draw the text context menu is behind a flag while it is being
-// finished upstream. It is read here and nowhere else, and pinned to Compose 1.11.1: a
+// finished upstream. It is read here and nowhere else, and pinned to Compose 1.13.0-rc01: a
 // version that settles the question removes the flag and fails this file rather than
 // quietly going back to a menu Compose drew.
 @file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
@@ -21,6 +21,8 @@ import androidx.compose.ui.semantics.getOrNull
 import dev.darkpyonix.composerust.protocol.SemanticsRole
 import dev.darkpyonix.composerust.runtime.LocalSystemDarkObserver
 import dev.darkpyonix.composerust.ui.DeclaredRole
+import dev.darkpyonix.composerust.foundation.MacosOsMenuLoop
+import dev.darkpyonix.composerust.foundation.ProvideOsMenu
 import dev.darkpyonix.composerust.ui.node.Asset
 import kotlinx.coroutines.delay
 import org.thisisthepy.compose.window.DockIcon
@@ -75,6 +77,9 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     // This renderer's windows have a place for the Host's platform views, so a batch that
     // attaches one is not refused.
     dev.darkpyonix.composerust.foundation.NativeViewPlatform.available = true
+    // Web content goes in the same slot, in a renderer built with it. Nothing of WebKit is
+    // touched until the first `WebView` node asks for a view.
+    installWebViews()
     val application = NSApplication.sharedApplication()
     // An executable that is not inside a bundle is not, by default, something the system
     // will put in front of anything else: it has no place in the dock and cannot take the
@@ -100,10 +105,17 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     declareWindowBackdrop()
     installMacosDeclaredElementRoles()
     installMacosReducedMotion()
+    // AVIF through ImageIO, and through the decoder the renderer carries where this macOS is
+    // older than ImageIO's AVIF support.
+    dev.darkpyonix.composerust.ui.node.installAppleAvif()
+    dev.darkpyonix.composerust.ui.node.installNativeAvif()
     installMacosZoomLevelStore()
     // The notification centre, before the Host exists: the Host's first batch may already
     // post one. A press on the body brings this application to the front and its window
     // back from the Dock, which is what the platform does for an application it launches.
+    // The media players: AVPlayer, the menu bar's Now Playing and the media keys.
+    // Nothing pauses them when the application is hidden: a desktop player goes on playing.
+    dev.darkpyonix.composerust.ui.platform.installAppleMedia(ios = false)
     Notifications.platform = AppleNotifications(
         withdrawAtExit = true,
         bringToFront = {
@@ -119,6 +131,9 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     val host = ComposeRustHost(connection())
     fileDialogs.nodeWindow = { id -> host.table.fileDialogs.windowResolver(id) }
     host.start()
+    // Low Power Mode, before the first frame and on every change. A desktop window has no
+    // lifecycle to report: being minimised or covered is the window's state, not a stop.
+    ApplePowerModeReporter(host).install()
     // Quitting ends the process from inside the run loop, so `run` below never returns to
     // say so. What this application posted is taken back when the platform says it is
     // about to go: a notification left behind would point at work no process knows about.
@@ -189,6 +204,8 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
         ?: !IdleSoakSetting.requested()
     window.leaveRightClickMenuToCompose()
     val nativeViews = MacosNativeViewWindow(window)
+    // The window's entry menus are `NSMenu`s, put up between its frames.
+    val osMenu = MacosOsMenuLoop({ window.window }, window::requestFrame)
     @Suppress("DEPRECATION")
     window.setContent {
         CompositionLocalProvider(
@@ -213,17 +230,19 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
                 }
             }
             val strip = window.caption.value
-            WindowContent(
-                host,
-                caption = WindowCaption(
-                    height = strip.height,
-                    buttonsWidth = strip.buttonsWidth,
-                    buttonsAtStart = strip.buttonsAtStart,
-                    insetTop = strip.insetTop,
-                    cornerRadius = strip.cornerRadius,
-                    fullSize = asked?.chrome == Chrome.FullSize,
-                ),
-            )
+            ProvideOsMenu(osMenu.presenter) {
+                WindowContent(
+                    host,
+                    caption = WindowCaption(
+                        height = strip.height,
+                        buttonsWidth = strip.buttonsWidth,
+                        buttonsAtStart = strip.buttonsAtStart,
+                        insetTop = strip.insetTop,
+                        cornerRadius = strip.cornerRadius,
+                        fullSize = asked?.chrome == Chrome.FullSize,
+                    ),
+                )
+            }
         }
     }
     configureSingleMacosWindow(window, asked)
@@ -237,9 +256,9 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     WindowStartReport.sceneCreated(opened.width, opened.height, opened.scale)
     window.onFrameDrawn = { width, height ->
         WindowStartReport.frameDrawn(width, height)
-        window.host?.describeForReaders(drew = true)
+        window.host?.describeForReaders()
     }
-    startSingleWindowTurns(window)
+    startSingleWindowTurns(window, osMenu)
     // The made-up input of a parity run, when `DXC_SYNTH` asks for it.
     startParityRun(window)
 
@@ -291,13 +310,17 @@ internal fun installMacosDeclaredElementRoles() {
  * or menu tracking) takes one turn per frame. `listenForReader()` is enabled up front so the window's `NSAccessibility` tree is
  * populated from the first frame for VoiceOver and external `AXUIElement` / `System Events`
  * clients without waiting for an in-process `accessibilityChildren()` call.
+ *
+ * [osMenu] is told after every frame and every turn, so an entry menu the content asked for
+ * goes up right after the frame that asked, never from inside it.
  */
-internal fun startSingleWindowTurns(window: MacosWindow): NSTimer {
+internal fun startSingleWindowTurns(window: MacosWindow, osMenu: MacosOsMenuLoop? = null): NSTimer {
     window.listenForReader()
     val previousOnFrameDrawn = window.onFrameDrawn
     window.onFrameDrawn = { width, height ->
         previousOnFrameDrawn?.invoke(width, height)
         window.host?.describeForReaders(drew = true)
+        osMenu?.afterFrame()
     }
     var turning = false
     val timer = NSTimer.timerWithTimeInterval(interval = SINGLE_WINDOW_TURN_SECONDS, repeats = true) { _: NSTimer? ->
@@ -308,6 +331,8 @@ internal fun startSingleWindowTurns(window: MacosWindow): NSTimer {
             } finally {
                 turning = false
             }
+            // After the turn has returned: the menu goes up from a timer of its own.
+            osMenu?.afterFrame()
         }
     }
     NSRunLoop.mainRunLoop.addTimer(timer, forMode = NSRunLoopCommonModes)

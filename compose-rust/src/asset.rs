@@ -11,6 +11,94 @@
 use crate::schema::AssetKind;
 use std::cell::{Cell, RefCell};
 
+impl AssetKind {
+    /// The picture format the bytes' header names, or `None` where it names none this
+    /// crate knows.
+    ///
+    /// Bytes fetched from the network often arrive with a `Content-Type` that is wrong or
+    /// missing, and the Renderer refuses a WebP, GIF or AVIF registered under a kind its
+    /// header disagrees with. Asking the bytes is how an application picks the kind:
+    ///
+    /// ```ignore
+    /// if let Some(kind) = AssetKind::sniff(&bytes) {
+    ///     let id = register_owned(kind, bytes);
+    /// }
+    /// ```
+    ///
+    /// Recognised: PNG, JPEG, WebP, GIF, AVIF (a still picture or a sequence) and SVG (an
+    /// `<svg` element, after any byte order mark, XML declaration, comments and white
+    /// space). Only the header is read, so a truncated or corrupt file can still be named
+    /// here and be refused by the Renderer.
+    pub fn sniff(bytes: &[u8]) -> Option<AssetKind> {
+        if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            return Some(AssetKind::Png);
+        }
+        if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+            return Some(AssetKind::Jpeg);
+        }
+        if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+            return Some(AssetKind::Webp);
+        }
+        if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+            return Some(AssetKind::Gif);
+        }
+        if is_avif(bytes) {
+            return Some(AssetKind::Avif);
+        }
+        if is_svg(bytes) {
+            return Some(AssetKind::Svg);
+        }
+        None
+    }
+}
+
+/// Whether the bytes open with an ISO base media `ftyp` box whose major or compatible
+/// brands name AVIF: `avif` for a still picture, `avis` for a sequence.
+fn is_avif(bytes: &[u8]) -> bool {
+    if bytes.len() < 16 || &bytes[4..8] != b"ftyp" {
+        return false;
+    }
+    let size = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
+    let end = size.min(bytes.len());
+    if end < 16 {
+        return false;
+    }
+    let brand = |at: usize| &bytes[at..at + 4] == b"avif" || &bytes[at..at + 4] == b"avis";
+    // The major brand, then the compatible brands after the minor version.
+    brand(8) || (16..end.saturating_sub(3)).step_by(4).any(brand)
+}
+
+/// Whether the bytes are an SVG document: its first element is `<svg`, once a byte order
+/// mark, white space, an XML declaration, a doctype and comments are passed over.
+fn is_svg(bytes: &[u8]) -> bool {
+    let mut rest = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    loop {
+        while let [first, tail @ ..] = rest {
+            if first.is_ascii_whitespace() {
+                rest = tail;
+            } else {
+                break;
+            }
+        }
+        if rest.starts_with(b"<svg") {
+            return true;
+        }
+        let close: &[u8] = if rest.starts_with(b"<?") {
+            b"?>"
+        } else if rest.starts_with(b"<!--") {
+            b"-->"
+        } else if rest.starts_with(b"<!") {
+            b">"
+        } else {
+            return false;
+        };
+        match rest.windows(close.len()).position(|window| window == close) {
+            Some(at) => rest = &rest[at + close.len()..],
+            None => return false,
+        }
+    }
+}
+
 /// One registration, waiting for the batch that carries it.
 pub(crate) struct PendingAsset {
     pub(crate) asset_id: u32,
@@ -119,6 +207,17 @@ pub fn lazy_asset(kind: AssetKind, bytes: &'static [u8]) -> u32 {
     let asset_id = LAST_ID.get() + 1;
     LAST_ID.set(asset_id);
     LAZY.with_borrow_mut(|lazy| lazy.push((bytes, asset_id, kind)));
+    asset_id
+}
+
+/// An id for bytes that are registered, used and released inside one batch, such as the
+/// body of a web answer too long for its record. Counted with every other id, so it never
+/// names an asset the application holds, and never kept, so nothing is sent again after a
+/// resync.
+#[cfg(feature = "webview")]
+pub(crate) fn transient_id() -> u32 {
+    let asset_id = LAST_ID.get() + 1;
+    LAST_ID.set(asset_id);
     asset_id
 }
 

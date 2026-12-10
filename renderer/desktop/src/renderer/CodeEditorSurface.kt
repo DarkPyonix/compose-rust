@@ -1,5 +1,8 @@
 package dev.darkpyonix.composerust.foundation.code
 
+import dev.darkpyonix.composerust.foundation.ScrollRoom
+import dev.darkpyonix.composerust.foundation.editorEdgeWheel
+import dev.darkpyonix.composerust.foundation.editorWheelGate
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.border
@@ -78,6 +81,12 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isAltPressed
+import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
+import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.isMetaPressed
+import androidx.compose.ui.input.pointer.isShiftPressed
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
@@ -405,9 +414,11 @@ class CodeEditorCallbacks(
     val onSave: () -> Unit,
     /**
      * A pointer came to rest, or left. `decoration` is the id of the hover anchor under it,
-     * or zero.
+     * or zero. `modifiers` are the keys held, in the bits a key event carries (shift 1,
+     * ctrl 2, alt 4, meta 8), and `pointer` is where the pointer is in the window, in dp. A
+     * change in the held keys while the pointer rests is a rest again.
      */
-    val onHover: (decoration: Long, position: CodePosition, rest: Boolean) -> Unit,
+    val onHover: (decoration: Long, position: CodePosition, rest: Boolean, modifiers: Int, pointer: Offset) -> Unit,
     /**
      * A key event, offered before the editor does anything with it. True means the Host
      * took the key and the editor leaves it alone. [composing] says an input method is
@@ -1288,6 +1299,20 @@ internal class EditorScroll {
         (before - next).toFloat()
     }
 
+    /**
+     * [scrollable] as something that knows its edges, for what asks only whether the view can
+     * move further. The state the gestures drive does not say, so Compose's own wheel and
+     * drag handling over the editor are unchanged by it.
+     */
+    val edges: ScrollableState = object : ScrollableState by scrollable, ScrollRoom {
+        override val canScrollBackward: Boolean get() = offset > 0
+        override val canScrollForward: Boolean get() = offset < max
+
+        override fun roomBackward(): Float = offset.toFloat()
+
+        override fun roomForward(): Float = (max - offset).toFloat()
+    }
+
     fun scrollTo(value: Int) {
         remainder = 0f
         offset = value.coerceIn(0, max)
@@ -1574,7 +1599,9 @@ private fun FieldSurface(
                         start = with(density) { minimapLeft.toDp() },
                         end = with(density) { minimapRight.toDp() },
                     )
+                    .editorEdgeWheel(vertical.edges, vertical = true)
                     .scrollable(vertical.scrollable, Orientation.Vertical)
+                    .editorWheelGate()
                     .drawBehind {
                         val scroll = vertical.offset - padTopPx
                         translate(top = -scroll.toFloat()) {
@@ -1640,7 +1667,9 @@ private fun FieldSurface(
                         // is off by pixels once there is content padding. Along the line it
                         // still scrolls.
                         .then(KeepVerticalScroll)
-                        .horizontalScroll(horizontal),
+                        .editorEdgeWheel(horizontal, vertical = false)
+                        .horizontalScroll(horizontal)
+                        .editorWheelGate(),
                 ) {
                     val minWidthPx = (viewportWidth - gutterWidthPx - textInsetPx - minimapLeft - minimapRight).coerceAtLeast(0)
                     run {
@@ -1662,6 +1691,7 @@ private fun FieldSurface(
                                 }
                                 .onGloballyPositioned { coordinates ->
                                     places.field = coordinates
+                                    hover.coordinates = coordinates
                                     reportPlaces()
                                 }
                                 .onFocusChanged { focusState ->
@@ -1677,6 +1707,9 @@ private fun FieldSurface(
                                 .onPreviewKeyEvent { event ->
                                     // The Host hears the key first, and a key it takes is
                                     // not the editor's.
+                                    // A modifier key pressed or let go while the pointer rests
+                                    // is a rest again, with the keys now held.
+                                    hover.modifiersChanged(event.modifierBits())
                                     if (callbacks.onKeyPreview(event, window.state.composition != null)) return@onPreviewKeyEvent true
                                     if (event.type == KeyEventType.KeyDown) window.keyDown()
                                     handleKey(event, window, look, callbacks, clipboard) { layoutHolder[0]?.invoke() }
@@ -1719,9 +1752,13 @@ private fun FieldSurface(
                                                     val position = result?.let {
                                                         positionAt(window, it, change.position)
                                                     }
-                                                    hover.moved(window.model, position)
+                                                    hover.place(change.position, density.density)
+                                                    hover.moved(window.model, position, event.keyboardModifiers.bits())
                                                 }
-                                                PointerEventType.Exit -> hover.left()
+                                                PointerEventType.Exit -> {
+                                                    hover.place(change.position, density.density)
+                                                    hover.left(event.keyboardModifiers.bits())
+                                                }
                                                 else -> {}
                                             }
                                         }
@@ -1751,7 +1788,8 @@ private fun FieldSurface(
                     rowPx,
                     Modifier
                         .align(if (look.minimapSide == MinimapSide.Left) Alignment.TopStart else Alignment.TopEnd)
-                        .scrollable(vertical.scrollable, Orientation.Vertical),
+                        .scrollable(vertical.scrollable, Orientation.Vertical)
+                        .editorWheelGate(),
                     padTopPx,
                     padBottomPx,
                 )
@@ -2178,26 +2216,89 @@ internal class HoverTracker {
     /** What the Host was last told the pointer rests on, or null where it was told nothing. */
     var reported: HoverTarget? = null
 
-    fun moved(model: CodeEditorModel, position: CodePosition?) {
+    /** Where the layout the pointer's places are measured in sits in the window. */
+    var coordinates: LayoutCoordinates? = null
+
+    /** The pointer's last place in the window, in dp. */
+    var pointer: Offset = Offset.Zero
+        private set
+
+    /** The modifier keys held last, in the bits a key event carries. */
+    var modifiers: Int = 0
+        private set
+
+    /** The keys the Host was told with the rest it was last told of. */
+    var reportedModifiers: Int = 0
+
+    /**
+     * Counts the times the held keys changed while the pointer rested, as a state the
+     * reporter waits on to say the rest again.
+     */
+    var resends by mutableIntStateOf(0)
+        private set
+
+    /** Records where the pointer is, from a place in the editor's own layout in pixels. */
+    fun place(local: Offset, density: Float) {
+        val inWindow = coordinates?.takeIf { it.isAttached }?.localToWindow(local) ?: local
+        pointer = Offset(inWindow.x / density, inWindow.y / density)
+    }
+
+    fun moved(model: CodeEditorModel, position: CodePosition?, modifiers: Int) {
         if (position == null) {
-            left()
+            left(modifiers)
             return
         }
         val anchor = model.hoverAnchorAt(position)
         val next = HoverTarget(anchor?.id ?: 0L, position, anchor)
         val current = reported
-        // Resting on the same anchor is still resting: nothing new to say.
-        if (current != null && current.anchor != null && current.anchor === anchor) return
-        if (target?.position == position) return
+        // Resting on the same anchor is still resting: nothing new to say, unless the keys
+        // held changed on the way.
+        if (current != null && current.anchor != null && current.anchor === anchor) {
+            modifiersChanged(modifiers)
+            return
+        }
+        if (target?.position == position) {
+            modifiersChanged(modifiers)
+            return
+        }
+        this.modifiers = modifiers
         target = next
     }
 
-    fun left() {
+    fun left(modifiers: Int) {
+        this.modifiers = modifiers
         target = HoverTarget(0L, null, null)
+    }
+
+    /**
+     * The keys held are now [modifiers]. Where the pointer rests on what the Host was told
+     * of, with other keys, the rest is said again so a key let go without moving is heard.
+     */
+    fun modifiersChanged(modifiers: Int) {
+        this.modifiers = modifiers
+        val rest = reported ?: return
+        if (rest.position == null || modifiers == reportedModifiers) return
+        val waiting = target
+        if (waiting != null && waiting !== rest && waiting.position != rest.position) return
+        resends += 1
     }
 }
 
 internal data class HoverTarget(val decoration: Long, val position: CodePosition?, val anchor: LiveDecoration?)
+
+/** The keys a pointer event says are held, in the bits a key event carries. */
+internal fun PointerKeyboardModifiers.bits(): Int =
+    (if (isShiftPressed) 1 else 0) or
+        (if (isCtrlPressed) 2 else 0) or
+        (if (isAltPressed) 4 else 0) or
+        (if (isMetaPressed) 8 else 0)
+
+/** The keys a key event says are held, in the same bits. */
+internal fun KeyEvent.modifierBits(): Int =
+    (if (isShiftPressed) 1 else 0) or
+        (if (isCtrlPressed) 2 else 0) or
+        (if (isAltPressed) 4 else 0) or
+        (if (isMetaPressed) 8 else 0)
 
 /** Waits out the rest delay and reports a rest or a departure, from the composition thread. */
 @Composable
@@ -2214,13 +2315,31 @@ internal fun HoverReport(tracker: HoverTracker, delayMillis: Long, callbacks: Co
         if (previous != null && previous.position != null &&
             (target.position == null || previous.anchor == null || previous.anchor !== target.anchor)
         ) {
-            currentCallbacks.onHover(previous.decoration, previous.position, false)
+            currentCallbacks.onHover(previous.decoration, previous.position, false, tracker.modifiers, tracker.pointer)
             tracker.reported = null
         }
         if (target.position != null && tracker.reported == null) {
-            currentCallbacks.onHover(target.decoration, target.position, true)
+            currentCallbacks.onHover(target.decoration, target.position, true, tracker.modifiers, tracker.pointer)
             tracker.reported = target
+            tracker.reportedModifiers = tracker.modifiers
         }
+    }
+    // The keys held changed while the pointer rested: the same rest again, with the keys now
+    // held and no delay, because the pointer has already waited it out.
+    val resends = tracker.resends
+    LaunchedEffect(resends) {
+        if (resends == 0) return@LaunchedEffect
+        val rest = tracker.reported ?: return@LaunchedEffect
+        val position = rest.position ?: return@LaunchedEffect
+        if (tracker.modifiers == tracker.reportedModifiers) return@LaunchedEffect
+        currentCallbacks.onHover(rest.decoration, position, true, tracker.modifiers, tracker.pointer)
+        tracker.reportedModifiers = tracker.modifiers
+    }
+    // The window's own record of the keys held, which changes with a key pressed anywhere in
+    // it, also when the editor does not have focus and so hears no key itself.
+    val windowInfo = LocalWindowInfo.current
+    LaunchedEffect(tracker, windowInfo) {
+        snapshotFlow { windowInfo.keyboardModifiers.bits() }.collect { tracker.modifiersChanged(it) }
     }
 }
 

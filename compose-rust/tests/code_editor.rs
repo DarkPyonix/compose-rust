@@ -270,8 +270,11 @@ fn fr38_the_five_code_events_round_trip_at_their_lengths() {
         line: 7,
         column: 9,
         phase: HoverPhase::Leave,
+        modifiers: 0b1111,
+        x_dp: -4.5,
+        y_dp: 1024.75,
     });
-    assert_eq!(length, 36);
+    assert_eq!(length, 52);
     let (length, _) = round_trip(EventPayload::CodeSaveRequested { version: 12 });
     assert_eq!(length, 24);
     let (length, _) = round_trip(EventPayload::DecorationActivated { decoration: 41 });
@@ -291,6 +294,9 @@ fn fr38_an_unknown_hover_phase_is_a_protocol_error() {
                 line: 0,
                 column: 0,
                 phase: HoverPhase::Rest,
+                modifiers: 0,
+                x_dp: 0.0,
+                y_dp: 0.0,
             },
         ),
         &mut wire,
@@ -298,10 +304,11 @@ fn fr38_an_unknown_hover_phase_is_a_protocol_error() {
     .unwrap();
     wire[32] = 3;
     assert_eq!(decode_event(&wire), Err(ProtocolError::InvalidValueKind(3)));
-    // A record shorter than its kind's length is refused rather than read short.
+    // A record shorter than its kind's length is refused rather than read short, the
+    // 36 byte record from before the modifiers and the position included.
     let mut short = wire.clone();
-    short[2] = 32;
-    short.truncate(32);
+    short[2] = 36;
+    short.truncate(36);
     assert_eq!(
         decode_event(&short),
         Err(ProtocolError::InvalidRecordLength)
@@ -1467,7 +1474,7 @@ fn fr38_editor_pointer_reports_text_position_on_the_wire() {
         &mut expected,
     )
     .unwrap();
-    assert_eq!(&events[1547..1627], expected.as_slice());
+    assert_eq!(&events[1563..1643], expected.as_slice());
 }
 
 /// The two backgrounds are decoration kinds 5 and 6, after the four there were, in the
@@ -1656,8 +1663,11 @@ fn fr38_edit_group_round_trips_on_the_wire() {
         )]
     );
     let events = compose_rust::codegen::generate_event_vector().unwrap();
-    assert_eq!(events.len(), 1759 + 20 + 32 + 24 + 36 + 171 + 20 + 20);
-    assert_eq!(&events[1627..1663], wire.as_slice());
+    assert_eq!(
+        events.len(),
+        1775 + 20 + 32 + 24 + 36 + 171 + 20 + 20 + 16 + 44 + 40 + 40 + 40 + 568 + 20
+    );
+    assert_eq!(&events[1643..1679], wire.as_slice());
 }
 
 /// An empty group is no request at all, so nothing is written for it.
@@ -1942,8 +1952,11 @@ fn fr38_selections_round_trip_on_the_wire() {
 
     // The selections of the mutation vector's editor, the record before the vector's last.
     let events = include_bytes!("vectors/events.bin");
-    assert_eq!(events.len(), 1759 + 20 + 32 + 24 + 36 + 171 + 20 + 20);
-    let last = decode_event(&events[1683..1759]).unwrap();
+    assert_eq!(
+        events.len(),
+        1775 + 20 + 32 + 24 + 36 + 171 + 20 + 20 + 16 + 44 + 40 + 40 + 40 + 568 + 20
+    );
+    let last = decode_event(&events[1699..1775]).unwrap();
     assert_eq!((last.node_id, last.handler_id), (12, 33));
     assert_eq!(
         SelectionsChange::from_payload(&last.payload),

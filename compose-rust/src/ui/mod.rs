@@ -39,8 +39,11 @@ pub(crate) mod focus;
 mod functions;
 mod lazy;
 pub(crate) mod lazy_state;
+pub(crate) mod media;
 pub(crate) mod rich;
 pub(crate) mod text_handle;
+#[cfg(all(feature = "web-dom", target_arch = "wasm32"))]
+pub mod web;
 pub(crate) mod widgets;
 
 pub use crate::boundary::LaunchBuilder;
@@ -56,10 +59,10 @@ pub use crate::runtime::{application, launch};
 pub use crate::schema::SemanticsRole as Role;
 pub use crate::schema::{
     Alignment, Arrangement, BackgroundRepeat, ButtonKind, ButtonVariant, Color, ColorRole,
-    ColorScheme, CompactNavigation, ContentScale, DesignSystem, HorizontalAlignment, IconRole, Key,
-    MaterialRole, MessageDuration, MessageHorizontal, MessagePlacement, MessageVertical,
-    MotionRole, Paint, PopoverAlign, PopoverPlacement, SemanticsRole, ShapeRole, SheetDetents,
-    SheetPresentation, Snap, SpaceRole, TextAlign, TextOverflow, Theme, TypeRole,
+    ColorScheme, CompactNavigation, ContentScale, DesignSystem, HorizontalAlignment, IconRole,
+    ImagePlayback, Key, MaterialRole, MessageDuration, MessageHorizontal, MessagePlacement,
+    MessageVertical, MotionRole, Paint, PopoverAlign, PopoverPlacement, SemanticsRole, ShapeRole,
+    SheetDetents, SheetPresentation, Snap, SpaceRole, TextAlign, TextOverflow, Theme, TypeRole,
     VerticalAlignment, WindowHeightClass, WindowSizeClass,
 };
 pub use crate::schema::{ListKind, ParagraphRole};
@@ -72,6 +75,7 @@ pub fn theme() -> ThemeHandle {
     ThemeHandle::default()
 }
 pub use crate::asset::AssetId;
+pub use crate::schema::{MediaErrorCode, MediaState};
 pub use crate::window::{NodeSize, WindowSafeArea, WindowSize};
 pub use crate::windows::{WindowDragEvent, WindowDragOver, WindowFrame};
 pub use crate::{BackRequested, BackSource, MotionFinished, OverflowWrap, WordBreak};
@@ -79,22 +83,31 @@ pub use crate::{
     Cursor, FileDrop, KeyEvent, PointerEvent, PointerKind, PointerKinds, RangeRequest, UserSelect,
     asset, pointer_button,
 };
+pub use crate::{
+    NestedScroll, NestedScrollKinds, NestedScrollPhase, NestedScrollPointer, NestedScrollSource,
+};
 pub use focus::{FocusHandle, use_focus_handle};
+pub use media::{MediaController, MediaEvent, MediaFailure, MediaSource, use_media_controller};
 pub use rich::{RichTextState, remember_rich_text_state};
 pub use text_handle::{TextFieldHandle, use_text_field_handle};
 // Each name is a function and a call macro. The macro is hidden where it is defined, and
 // rustdoc leaves out a re-export of a hidden item unless the re-export is inlined, so
 // without this `ui` would list the functions and none of the macros.
+#[cfg(feature = "webview")]
+pub use crate::web_view::{WebViewHandle, use_web_view_handle};
 #[doc(inline)]
 pub use functions::{
-    Badge, Box, Button, Canvas, Card, Checkbox, Chip, Column, DatePicker, Dialog, Divider,
-    Dropdown, FileDropTarget, FloatingAction, FlowRow, Icon, IconAsset, Image,
+    AudioPlayer, Badge, Box, Button, Canvas, Card, Checkbox, Chip, Column, DatePicker, Dialog,
+    Divider, Dropdown, FileDropTarget, FloatingAction, FlowRow, Icon, IconAsset, Image,
     IndeterminateProgressIndicator, LazyColumn, LazyGrid, LazyRow, LinearProgressIndicator, Menu,
     MenuItem, NativeView, Navigation, NavigationItem, Popover, ProgressIndicator, RadioButton, Row,
     Scaffold, ScrollColumn, ScrollRow, Select, SelectionContainer, Separator, Sheet, Slider,
     Spacer, SplitPane, Submenu, Surface, Switch, Tabs, Text, TextField, TimePicker, Tooltip,
-    TopAppBar, Window,
+    TopAppBar, VideoPlayer, Window,
 };
+#[cfg(feature = "webview")]
+#[doc(inline)]
+pub use functions::{WebSource, WebView, WebViewConfig};
 pub use lazy::LazyListScope;
 pub use lazy_state::{LazyListState, remember_lazy_list_state};
 pub use widgets::{ScrollState, remember_scroll_state};
@@ -126,6 +139,128 @@ impl Shadow {
             spread,
             paint,
         }
+    }
+}
+
+/// How an alpha mask repeats across its node, as CSS `mask-repeat`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[repr(u8)]
+pub enum MaskRepeat {
+    /// Tiled across the node in both directions.
+    #[default]
+    Repeat = 0,
+    /// Tiled across the node horizontally only.
+    RepeatX = 1,
+    /// Tiled down the node vertically only.
+    RepeatY = 2,
+    /// One copy where the position puts it, and the node clear everywhere else.
+    NoRepeat = 3,
+    /// As many whole copies as fit, the room left spread evenly between them.
+    Space = 4,
+    /// As many copies as fit, stretched until they fill the node exactly.
+    Round = 5,
+}
+
+/// How large an alpha mask is drawn, as CSS `mask-size`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[repr(u8)]
+pub enum MaskSize {
+    /// An image at its own size; a gradient across the whole node.
+    #[default]
+    Auto = 0,
+    /// An image scaled to cover the node, cut where it overhangs.
+    Cover = 1,
+    /// An image scaled to fit inside the node whole.
+    Contain = 2,
+    /// The width and height the mask names, in dp.
+    Explicit = 3,
+}
+
+/// An alpha mask over a node and its children, as CSS `mask-image`: where the brush is
+/// clear, so is the node. The node and its children are composited as one layer first,
+/// so a mask fades a whole card, not each piece of it on its own.
+///
+/// The brush is one the application registered, a gradient or a picture, made with
+/// [`crate::brush`]. A mask changes what is seen and nothing else: the node is still
+/// pressed where it is clear, as CSS has it.
+///
+/// ```ignore
+/// let fade = brush(Brush::horizontal(vec![
+///     Stop::new(0.0, Color::argb(0xff00_0000)),
+///     Stop::new(1.0, Color::argb(0x0000_0000)),
+/// ]));
+/// Box!(modifier = Modifier.mask(Mask::of(fade).expect("a registered brush")), { ... });
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mask {
+    /// The registered brush asset's id.
+    pub brush: u32,
+    pub repeat: MaskRepeat,
+    pub size_mode: MaskSize,
+    /// The width in dp where `size_mode` is [`MaskSize::Explicit`]. Below zero leaves the
+    /// width to the image's own proportions.
+    pub size_width: f32,
+    /// The height in dp where `size_mode` is [`MaskSize::Explicit`]. Below zero leaves the
+    /// height to the image's own proportions.
+    pub size_height: f32,
+    /// How far right of the node's left edge the mask starts, in dp. CSS percentages are
+    /// worked out against the node's size before they are given here.
+    pub pos_x: f32,
+    /// How far below the node's top edge the mask starts, in dp.
+    pub pos_y: f32,
+}
+
+impl Mask {
+    /// A mask of the brush asset `brush`, repeated, at its own size, from the node's top
+    /// left corner: what CSS draws for a bare `mask-image`.
+    pub const fn new(brush: u32) -> Self {
+        Self {
+            brush,
+            repeat: MaskRepeat::Repeat,
+            size_mode: MaskSize::Auto,
+            size_width: -1.0,
+            size_height: -1.0,
+            pos_x: 0.0,
+            pos_y: 0.0,
+        }
+    }
+
+    /// A mask of the brush `paint` names, or `None` where it names a colour rather than a
+    /// registered brush: a colour has no shape to mask with.
+    pub const fn of(paint: Paint) -> Option<Self> {
+        match paint {
+            Paint::Asset(id) => Some(Self::new(id)),
+            _ => None,
+        }
+    }
+
+    /// The same mask, repeated as `repeat` says.
+    pub const fn repeat(mut self, repeat: MaskRepeat) -> Self {
+        self.repeat = repeat;
+        self
+    }
+
+    /// The same mask, sized as `size_mode` says. For [`MaskSize::Explicit`] use
+    /// [`Mask::size`], which names the size as well.
+    pub const fn size_mode(mut self, size_mode: MaskSize) -> Self {
+        self.size_mode = size_mode;
+        self
+    }
+
+    /// The same mask drawn `width` by `height` dp. A value below zero leaves that side to
+    /// the image's own proportions.
+    pub const fn size(mut self, width: f32, height: f32) -> Self {
+        self.size_mode = MaskSize::Explicit;
+        self.size_width = width;
+        self.size_height = height;
+        self
+    }
+
+    /// The same mask moved `x` dp right and `y` dp down from the node's top left corner.
+    pub const fn position(mut self, x: f32, y: f32) -> Self {
+        self.pos_x = x;
+        self.pos_y = y;
+        self
     }
 }
 
@@ -630,6 +765,7 @@ pub struct Modifier {
     border_each: Option<[(f32, Paint); 4]>,
     elevation: Option<f32>,
     alpha: Option<f32>,
+    mask: Option<Mask>,
     press_feedback: Option<(f32, f32)>,
     hover_style: Option<HoverStyle>,
     focus_ring: Option<(Paint, f32, f32)>,
@@ -690,6 +826,7 @@ impl Modifier {
             border_each: None,
             elevation: None,
             alpha: None,
+            mask: None,
             press_feedback: None,
             hover_style: None,
             focus_ring: None,
@@ -1158,6 +1295,13 @@ impl Modifier {
     /// An opacity for the node and everything in it, faded as one group.
     pub const fn alpha(mut self, alpha: f32) -> Self {
         self.alpha = Some(alpha);
+        self
+    }
+
+    /// An alpha mask over the node and everything in it, masked as one group: CSS
+    /// `mask-image`. See [`Mask`].
+    pub const fn mask(mut self, mask: Mask) -> Self {
+        self.mask = Some(mask);
         self
     }
 
@@ -1662,6 +1806,24 @@ pub(crate) fn push_modifiers(modifier: &Modifier, mods: Mods, out: &mut Attrs) {
             modifier.alpha
         }),
     );
+    // The brush, the repeat and the size mode in a byte each, two reserved bytes, then the
+    // size and the position: the 24 bytes of the wire value, in its order.
+    push(
+        false,
+        "mask",
+        modifier.mask.map_or(OwnedAttr::None, |mask| {
+            let mut bytes = Vec::with_capacity(24);
+            bytes.extend_from_slice(&mask.brush.to_le_bytes());
+            bytes.push(mask.repeat as u8);
+            bytes.push(mask.size_mode as u8);
+            bytes.extend_from_slice(&[0, 0]);
+            bytes.extend_from_slice(&mask.size_width.to_le_bytes());
+            bytes.extend_from_slice(&mask.size_height.to_le_bytes());
+            bytes.extend_from_slice(&mask.pos_x.to_le_bytes());
+            bytes.extend_from_slice(&mask.pos_y.to_le_bytes());
+            OwnedAttr::Bytes(bytes)
+        }),
+    );
     push(
         false,
         "transform",
@@ -1747,6 +1909,11 @@ pub(crate) fn push_modifiers(modifier: &Modifier, mods: Mods, out: &mut Attrs) {
         modifier.animated_alpha.map_or(OwnedAttr::None, |value| {
             OwnedAttr::Bytes(crate::animation::animated_bytes(
                 &[value.target.to_bits()],
+                value
+                    .initial
+                    .map(f32::to_bits)
+                    .as_ref()
+                    .map(std::slice::from_ref),
                 &value.spec,
             ))
         }),
@@ -1757,9 +1924,13 @@ pub(crate) fn push_modifiers(modifier: &Modifier, mods: Mods, out: &mut Attrs) {
         modifier
             .animated_background
             .map_or(OwnedAttr::None, |value| {
-                let bits = value.target.to_bits();
+                let words = |paint: Paint| {
+                    let bits = paint.to_bits();
+                    [bits as u32, (bits >> 32) as u32]
+                };
                 OwnedAttr::Bytes(crate::animation::animated_bytes(
-                    &[bits as u32, (bits >> 32) as u32],
+                    &words(value.target),
+                    value.initial.map(words).as_ref().map(|words| &words[..]),
                     &value.spec,
                 ))
             }),
@@ -1768,8 +1939,10 @@ pub(crate) fn push_modifiers(modifier: &Modifier, mods: Mods, out: &mut Attrs) {
         false,
         "animated_offset",
         modifier.animated_offset.map_or(OwnedAttr::None, |value| {
+            let words = |(x, y): (f32, f32)| [x.to_bits(), y.to_bits()];
             OwnedAttr::Bytes(crate::animation::animated_bytes(
-                &[value.target.0.to_bits(), value.target.1.to_bits()],
+                &words(value.target),
+                value.initial.map(words).as_ref().map(|words| &words[..]),
                 &value.spec,
             ))
         }),

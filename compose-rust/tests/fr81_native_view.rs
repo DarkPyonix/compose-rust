@@ -26,9 +26,9 @@ const MUTATIONS: &[u8] = include_bytes!("vectors/mutations.bin");
 const EVENTS: &[u8] = include_bytes!("vectors/events.bin");
 
 /// Where the two events sit in the event vector.
-const PARENT_AT: usize = 1779;
+const PARENT_AT: usize = 1795;
 const PARENT_LEN: usize = 32;
-const FOCUS_AT: usize = 1811;
+const FOCUS_AT: usize = 1827;
 const FOCUS_LEN: usize = 24;
 /// The two rich text events that follow them: the formatting at a selection, then a document.
 const RICH_TEXT_EVENTS_LEN: usize = 36 + 171;
@@ -97,7 +97,8 @@ fn fr81_native_view_tags_are_appended_and_fixed() {
     assert_eq!(NativeParentKind::Android as u16, 4);
     assert_eq!(NativeParentKind::UIKit as u16, 5);
     assert_eq!(NativeParentKind::try_from(0), Err(()));
-    assert_eq!(NativeParentKind::try_from(6), Err(()));
+    assert_eq!(NativeParentKind::try_from(6), Ok(NativeParentKind::Dom));
+    assert_eq!(NativeParentKind::try_from(7), Err(()));
     let events: Vec<(&str, u16)> = compose_rust::schema::EVENT_SCHEMA
         .iter()
         .filter(|event| event.name.starts_with("NativeView"))
@@ -146,10 +147,12 @@ fn fr81_native_view_records_round_trip_through_the_protocol_vectors() {
     assert_eq!(native_records(&written), expected);
 
     // The two events sit at their place in the event vector, byte for byte. The rich text
-    // events, the font request's 20 bytes and the back request's 20 bytes come after them.
+    // events, the font request's 20 bytes, the back request's 20 bytes, the files-left
+    // event's 16 bytes, the nested scroll's 44, the three media events (40 bytes each), the
+    // web view's 568 and the power mode's 20 come after them.
     assert_eq!(
         EVENTS.len(),
-        FOCUS_AT + FOCUS_LEN + RICH_TEXT_EVENTS_LEN + 20 + 20
+        FOCUS_AT + FOCUS_LEN + RICH_TEXT_EVENTS_LEN + 20 + 20 + 16 + 44 + 40 + 40 + 40 + 568 + 20
     );
     for (at, len, event) in [
         (PARENT_AT, PARENT_LEN, vector_parent()),
@@ -220,7 +223,7 @@ fn fr81_tree_without_native_view_is_unchanged() {
     // The events before the two new ones are where they were: they were appended after
     // the last of them, the density report of 20 bytes, which ends at the parent report.
     assert_eq!(
-        decode_event(&EVENTS[1419..1443]).unwrap().payload,
+        decode_event(&EVENTS[1435..1459]).unwrap().payload,
         EventPayload::CodeScrolled { offset_px: 1234.5 }
     );
     assert!(matches!(

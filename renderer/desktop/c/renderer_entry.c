@@ -25,6 +25,8 @@
 #define PATH_MAX (32768 * 4)
 // The fork's toasts, linked from extended/window/windows-shared (win32_window.h).
 void dxc_notify_set_wake(void (*wake)(void));
+// The fork's media transport controls (win32_media_controls.c), which wake the same way.
+void dxc_media_controls_set_wake(void (*wake)(void));
 void compose_rust_renderer_request_frame(void);
 #else
 #include <dlfcn.h>
@@ -252,6 +254,8 @@ static void *renderer_thread(void *arg) {
         // The fork's toasts (win32_notifications.c) name no renderer symbol: they call what
         // is registered here when an answer arrives, so the frame that delivers it is drawn.
         dxc_notify_set_wake(compose_rust_renderer_request_frame);
+        // A media key pressed is queued by the C and drained by the window's next turn.
+        dxc_media_controls_set_wake(compose_rust_renderer_request_frame);
 #else
         atomic_store(&renderer_isolate, isolate);
 #endif
@@ -800,6 +804,43 @@ void dxc_native_set_cursor_id(int32_t idc) {
 
 int32_t dxc_native_window_set_color_scheme(int32_t scheme) {
     (void)scheme;
+    return 0;
+}
+
+/* The Win32 window's activation changes, which Win32Window.kt drains to let go of held modifiers. */
+int32_t dxc_native_take_activation(int32_t *active) {
+    (void)active;
+    return 0;
+}
+#endif
+
+/*
+ * The Windows media transport controls, reached from Win32MediaTransport.kt, which every
+ * desktop image compiles because the platform switch reaches all three loops; only Windows
+ * defines them, in win32_media_controls.c. Elsewhere there are no controls to attach to.
+ */
+#ifndef _WIN32
+void dxc_media_controls_set_wake(void (*wake)(void)) {
+    (void)wake;
+}
+
+int32_t dxc_media_controls_start(void) {
+    return 0;
+}
+
+void dxc_media_controls_update(const char *title, int32_t playing, int64_t position_ms, int64_t duration_ms, double rate) {
+    (void)title;
+    (void)playing;
+    (void)position_ms;
+    (void)duration_ms;
+    (void)rate;
+}
+
+void dxc_media_controls_clear(void) {
+}
+
+int32_t dxc_media_controls_next_event(int64_t *value) {
+    if (value) *value = 0;
     return 0;
 }
 #endif

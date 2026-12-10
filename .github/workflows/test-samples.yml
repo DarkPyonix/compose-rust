@@ -842,6 +842,10 @@ jobs:
           key: kotlin-ios-${{ hashFiles('renderer/**/module.yaml') }}
           restore-keys: kotlin-ios-
 
+      - name: Install what the AVIF decoder is built with
+        shell: bash
+        run: bash .github/scripts/install-avif-tools.sh
+
       - name: Build the renderer for the simulator
         run: ./renderer/desktop/scripts/build-ios.sh --target simulator
 
@@ -897,6 +901,36 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal && rustup default stable
           rustup target add wasm32-unknown-unknown
+
+      - name: Read the wasm-bindgen version Cargo.lock pins
+        id: wasm-bindgen
+        run: echo "version=$(renderer/web/scripts/wasm-bindgen-cli.sh version)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the wasm-bindgen CLI
+        id: cache-wasm-bindgen
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/bin/wasm-bindgen
+            ~/.cargo/bin/wasm-bindgen-test-runner
+            ~/.cargo/bin/wasm2es6js
+          key: wasm-bindgen-cli-${{ runner.os }}-${{ steps.wasm-bindgen.outputs.version }}
+
+      - name: Install the wasm-bindgen CLI
+        # build-host.sh runs it on a Host that makes DOM calls through web-sys, and refuses a
+        # CLI whose version differs from the wasm-bindgen crate in Cargo.lock.
+        if: steps.cache-wasm-bindgen.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version "${{ steps.wasm-bindgen.outputs.version }}" --locked
+
+      - name: Save the wasm-bindgen CLI (not from a pull request)
+        if: github.event_name != 'pull_request' && steps.cache-wasm-bindgen.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/bin/wasm-bindgen
+            ~/.cargo/bin/wasm-bindgen-test-runner
+            ~/.cargo/bin/wasm2es6js
+          key: ${{ steps.cache-wasm-bindgen.outputs.cache-primary-key }}
 
       - uses: actions/setup-java@v4
         with:

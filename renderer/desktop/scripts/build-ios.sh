@@ -39,8 +39,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 case "$target" in
-    simulator) konan_target="ios_simulator_arm64"; amper_platform="iosSimulatorArm64"; sdk="iphonesimulator" ;;
-    device)    konan_target="ios_arm64";           amper_platform="iosArm64";          sdk="iphoneos" ;;
+    simulator) konan_target="ios_simulator_arm64"; amper_platform="iosSimulatorArm64"; sdk="iphonesimulator"; avif_target="ios-simulator-arm64" ;;
+    device)    konan_target="ios_arm64";           amper_platform="iosArm64";          sdk="iphoneos"; avif_target="ios-arm64" ;;
     *) die "unknown target '$target'" "Use --target simulator (arm64 simulator) or --target device (arm64 iPhone)." ;;
 esac
 
@@ -83,6 +83,9 @@ mkdir -p "$OUT_DIR" "$LOG_DIR"
 # its classpath too (build-native.sh reads java.class.path from the JVM run): the linking
 # step must be handed exactly what the compile used, not a list maintained by hand.
 build_log="$LOG_DIR/$amper_platform-build.log"
+# Web content or not, as COMPOSE_RUST_WEBVIEW asks (scripts/webview-variant.sh).
+source "$PROJECT_DIR/scripts/webview-variant.sh"
+webview_variant_begin "$PROJECT_DIR/ios"
 echo "==> kotlin build -m ios -m staticlib ($amper_platform)"
 # The compile has to actually run: an up-to-date task logs no arguments, and its arguments
 # are where the resolved klib list comes from.
@@ -154,6 +157,15 @@ while IFS= read -r line; do library_args+=("-library=$line"); done < "$libraries
 archive="$output.a"
 header="$OUT_DIR/${LIBRARY_NAME}_api.h"
 [[ -f "$archive" ]] || die "konanc produced no $archive" "Full log: $LOG_DIR/$amper_platform-link.log"
+
+# The AVIF decoder the renderer carries for a system that cannot read AVIF itself, put into
+# the archive beside the renderer. The renderer's entry point names it, so every application
+# linking the archive takes it. See scripts/build-avif.sh.
+echo "==> AVIF decoder (libavif, dav1d) for $avif_target"
+bash "$PROJECT_DIR/scripts/build-avif.sh" --target "$avif_target" --out "$OUT_DIR/avif" >"$LOG_DIR/avif.log" 2>&1 ||
+    { tail -40 "$LOG_DIR/avif.log" >&2; die "the AVIF decoder did not build" "Full log: $LOG_DIR/avif.log"; }
+libtool -static -o "$archive.with-avif" "$archive" "$OUT_DIR/avif/libdxc_avif.a"
+mv "$archive.with-avif" "$archive"
 # Kotlin/Native names the header after the module; keep the name predictable for the Host.
 for generated in "$OUT_DIR"/*.h; do
     [[ -f "$generated" && "$generated" != "$header" ]] && mv "$generated" "$header"
@@ -177,3 +189,4 @@ ls -la "$OUT_DIR"
 echo
 echo "exported boundary symbols:"
 grep " T _compose_rust_renderer" "$symbols_file"
+webview_variant_mark "$OUT_DIR"

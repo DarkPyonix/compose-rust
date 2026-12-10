@@ -55,6 +55,8 @@ jobs=(
     package_windows
     packager_macos
     test_compose_from_fork
+    test_android
+    test_mobile_webview
     test_samples
     test_memory_report
     publish_schema_renderer

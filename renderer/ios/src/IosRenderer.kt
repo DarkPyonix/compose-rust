@@ -15,6 +15,8 @@ import dev.darkpyonix.composerust.runtime.ComposeRustHost
 import dev.darkpyonix.composerust.runtime.HostConnection
 import dev.darkpyonix.composerust.runtime.reduceTransparency
 import kotlinx.cinterop.ObjCObjectBase.OverrideInit
+import kotlinx.cinterop.objcPtr
+import kotlinx.cinterop.toLong
 import platform.Foundation.NSClassFromString
 import platform.Foundation.NSItemProvider
 import platform.Foundation.NSNotificationCenter
@@ -137,6 +139,9 @@ private object IosRendererSession {
         // application was not running is delivered as soon as launching finishes, and the
         // delegate that hears it has to be in place by then.
         Notifications.platform = AppleNotifications(withdrawAtExit = false, bringToFront = {})
+        // The media players: AVPlayer, the now playing display and the lock screen's keys.
+        dev.darkpyonix.composerust.ui.platform.installAppleMedia(ios = true)
+        dev.darkpyonix.composerust.ui.platform.observeAppleMediaLifecycle()
         // The accessibility setting a page's `prefers-reduced-motion` answers to, asked at
         // start and whenever the application comes back into use.
         dev.darkpyonix.composerust.ui.node.platformReducedMotionSetting = {
@@ -146,6 +151,10 @@ private object IosRendererSession {
                 dev.darkpyonix.composerust.protocol.ReducedMotion.Off
             }
         }
+        // AVIF through ImageIO from iOS 16, and through the decoder the renderer carries
+        // before it.
+        dev.darkpyonix.composerust.ui.node.installAppleAvif()
+        dev.darkpyonix.composerust.ui.node.installNativeAvif()
         // Respect OS "Reduce Transparency" at startup and whenever the user toggles it live.
         syncReduceTransparency()
         reduceTransparencyObserver = NSNotificationCenter.defaultCenter.addObserverForName(
@@ -165,6 +174,9 @@ private object IosRendererSession {
         // are already the application's own.
         dev.darkpyonix.composerust.runtime.platformZoomLevelStore = { UserDefaultsZoomLevel }
         NativeViewPlatform.available = true
+        // Web content goes in the same slot, in a renderer built with it; WebKit is touched
+        // at the first `WebView` node.
+        installWebViews()
         installIosBack()
     }
 
@@ -173,6 +185,10 @@ private object IosRendererSession {
         ensurePlatformConfigured()
         val created = ComposeRustHost(hostConnectionFactory())
         created.start()
+        // Before the first frame: whether the application starts in the background, and
+        // the power mode, then each change the system announces.
+        IosLifecycleReporter(created).install()
+        ApplePowerModeReporter(created).install()
         host = created
         return created
     }
@@ -381,6 +397,8 @@ private class RendererSceneDelegate : UIResponder, UIWindowSceneDelegateProtocol
 
     override fun sceneDidDisconnect(scene: UIScene) {
         trackedScene?.disconnect()
+        // The window's web views go with it; its native view slot was keyed by the window.
+        sceneWindowHandle?.let { releaseWebViews(it.objcPtr().toLong()) }
         sceneWindowHandle = null
     }
 

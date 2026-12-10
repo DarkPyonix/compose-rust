@@ -112,6 +112,10 @@ jobs:
           path: ~/.m2/repository
           key: ${{ steps.compose-cache.outputs.cache-primary-key }}
 
+      - name: Install what the AVIF decoder is built with
+        shell: bash
+        run: bash .github/scripts/install-avif-tools.sh
+
       - name: Build the static renderer
         # Release, as the linux-x64 release asset is built.
         run: ./renderer/desktop/scripts/build-linux.sh --release

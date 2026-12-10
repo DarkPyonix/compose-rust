@@ -1,0 +1,35 @@
+# The device test of the Android renderer's scrolling: an app that drives the renderer's own
+# tree on an emulator with real touch and mouse wheel events, and writes "scroll probe: ..."
+# lines to logcat (tag DxcScrollProbe), ending in "ok" or "N failed". run-probe.sh installs it,
+# starts it and reads the verdict. A second case set, the picture formats
+# (ImageProbeActivity, "image probe: ..." under DxcImageProbe), runs in the same app so that
+# Android's own decoders read the pictures.
+#
+# These cases ran under Robolectric until Amper turned out to put no R classes for AAR
+# dependencies on an Android unit test's classpath (Compose's ComposeView needs
+# androidx.customview.poolingcontainer.R$id), and to have no instrumented test task. An app on
+# an emulator has both the real resources and the real input path.
+#
+# Its sources are the Android renderer's (src/shared and src/bridge are links to them), so it
+# tests exactly what an application compiles.
+product: android/app
+
+repositories:
+  - https://maven-central.storage-download.googleapis.com/maven2/
+
+dependencies:
+  - $compose.runtime
+  - $compose.foundation
+  - $compose.material3
+  - $compose.ui
+  - androidx.activity:activity-compose:1.13.0
+  # The renderer's AVIF decoder before Android 12 (src/bridge/AssetPlatformAndroid.kt), the
+  # version renderer/libs.versions.toml names.
+  - org.aomedia.avif.android:avif:1.3.0.841110fd
+
+settings:
+  compose: enabled
+  android:
+    namespace: dev.darkpyonix.composerust.scrollprobe
+    applicationId: dev.darkpyonix.composerust.scrollprobe
+    minSdk: 26

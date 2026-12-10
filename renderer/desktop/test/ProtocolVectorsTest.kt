@@ -20,6 +20,7 @@ import dev.darkpyonix.composerust.protocol.HostEvent
 import dev.darkpyonix.composerust.protocol.ProtocolException
 import dev.darkpyonix.composerust.protocol.SyntaxSpanRecord
 import dev.darkpyonix.composerust.protocol.Severity
+import dev.darkpyonix.composerust.protocol.WebViewWire
 import dev.darkpyonix.composerust.protocol.HoverPhase
 import dev.darkpyonix.composerust.protocol.DecorationRecord
 import dev.darkpyonix.composerust.protocol.DecorationKind
@@ -165,6 +166,19 @@ class ProtocolVectorsTest {
                 is Mutation.StartAnimation -> mutation.animation.nodeId !in created
                 // A control for a key nothing plays under is left alone, not reported.
                 is Mutation.ControlAnimation -> false
+                // A media command is for a player, so one naming a node the vector never
+                // created is reported.
+                is Mutation.MediaAction -> mutation.nodeId !in created
+                // The vector's web commands name its WebView node. No page is made under the
+                // test, so an inline one waits for a page rather than being reported. One that
+                // carries its body by asset names an asset the vector never registers, and
+                // that is reported.
+                is Mutation.WebViewAction -> mutation.nodeId !in created
+                is Mutation.WebPostMessage -> mutation.nodeId !in created || mutation.assetId != null
+                is Mutation.WebEvaluateJavascript -> mutation.nodeId !in created || mutation.assetId != null
+                is Mutation.WebAnswerResource -> mutation.nodeId !in created ||
+                    mutation.flags and WebViewWire.ANSWER_ASSET != 0
+                is Mutation.WebFailResource -> mutation.nodeId !in created
             }
         }
         assertEquals(
@@ -293,7 +307,7 @@ class ProtocolVectorsTest {
             out,
         )
         assertEquals(51, length)
-        assertEquals(bytes.copyOfRange(1046, 1046 + 51).toList(), out.array().copyOf(length).toList())
+        assertEquals(bytes.copyOfRange(1062, 1062 + 51).toList(), out.array().copyOf(length).toList())
     }
 
     /** The wrapping row and its five layout properties, decoded from the bytes the Host wrote. */
@@ -373,7 +387,7 @@ class ProtocolVectorsTest {
         )
         val answerLength = Protocol.encodeEvent(answer, out)
         assertEquals(37, answerLength)
-        assertEquals(bytes.copyOfRange(1097, 1097 + 37).toList(), out.array().copyOf(answerLength).toList())
+        assertEquals(bytes.copyOfRange(1113, 1113 + 37).toList(), out.array().copyOf(answerLength).toList())
         assertTrue("length=5" in answer.toString(), "the answer prints its length, not its bytes")
 
         out.clear()
@@ -386,7 +400,7 @@ class ProtocolVectorsTest {
             out,
         )
         assertEquals(82, locationLength)
-        assertEquals(bytes.copyOfRange(1241, 1241 + 82).toList(), out.array().copyOf(locationLength).toList())
+        assertEquals(bytes.copyOfRange(1257, 1257 + 82).toList(), out.array().copyOf(locationLength).toList())
 
         // An operation this side does not know is a record the two sides disagree on, which
         // the decoder refuses instead of guessing.
@@ -459,7 +473,7 @@ class ProtocolVectorsTest {
             out,
         )
         assertEquals(72, length)
-        assertEquals(bytes.copyOfRange(1323, 1323 + 72).toList(), out.array().copyOf(length).toList())
+        assertEquals(bytes.copyOfRange(1339, 1339 + 72).toList(), out.array().copyOf(length).toList())
     }
 
     /**
@@ -484,7 +498,7 @@ class ProtocolVectorsTest {
         assertTrue(Mutation.SetProp(25, PropertyKind.OnNativeViewFocus, PropertyValue.Integer(301L)) in mutations)
 
         val bytes = vectorFile("events.bin").readBytes()
-        assertEquals(1811 + 24 + 36 + 171 + 20 + 20, bytes.size, "the two rich text events, the font request and then the back request follow the two platform view events")
+        assertEquals(1827 + 24 + 36 + 171 + 20 + 20 + 16 + 44 + 40 + 40 + 40 + 568 + 20, bytes.size, "the two rich text events, the font request, the back request, the files-left event, the nested scroll, the three media events, the web view block and the power mode report follow the two platform view events")
         val out = ByteBuffer.allocate(64)
         val parentLength = Protocol.encodeEvent(
             HostEvent.NativeViewParent(
@@ -497,11 +511,11 @@ class ProtocolVectorsTest {
             out,
         )
         assertEquals(32, parentLength)
-        assertEquals(bytes.copyOfRange(1779, 1779 + 32).toList(), out.array().copyOf(parentLength).toList())
+        assertEquals(bytes.copyOfRange(1795, 1795 + 32).toList(), out.array().copyOf(parentLength).toList())
         out.clear()
         val focusLength = Protocol.encodeEvent(HostEvent.NativeViewFocus(nodeId = 25, handlerId = 301L, focused = true), out)
         assertEquals(24, focusLength)
-        assertEquals(bytes.copyOfRange(1811, 1811 + 24).toList(), out.array().copyOf(focusLength).toList())
+        assertEquals(bytes.copyOfRange(1827, 1827 + 24).toList(), out.array().copyOf(focusLength).toList())
     }
 
     /**
@@ -519,7 +533,7 @@ class ProtocolVectorsTest {
             out,
         )
         assertEquals(20, length)
-        assertEquals(bytes.copyOfRange(2062, 2082).toList(), out.array().copyOf(length).toList())
+        assertEquals(bytes.copyOfRange(2078, 2098).toList(), out.array().copyOf(length).toList())
         assertEquals(70, out.getShort(0).toInt())
         // Each source is its own word.
         val words = dev.darkpyonix.composerust.protocol.BackSource.entries.map { source ->
@@ -528,6 +542,146 @@ class ProtocolVectorsTest {
             source.name to one.getInt(16)
         }
         assertEquals(listOf("SystemBack" to 1, "Escape" to 2, "PointerBack" to 3, "EdgeSwipe" to 4), words)
+    }
+
+    /**
+     * Files that left a drop target without a drop, against the bytes the Host wrote: the
+     * header alone, 16 bytes under tag 72, after every older event. The handler property
+     * reads back from its tag.
+     */
+    @Test
+    fun fr27_files_left_round_trips() {
+        val bytes = vectorFile("events.bin").readBytes()
+        val out = ByteBuffer.allocate(32).order(ByteOrder.LITTLE_ENDIAN)
+        val length = Protocol.encodeEvent(HostEvent.FilesLeft(19, 303L), out)
+        assertEquals(16, length)
+        assertEquals(72, out.getShort(0).toInt())
+        // Before the nested scroll, the media events, the web view block and the power mode report.
+        val at = 2098
+        assertEquals(at + 16 + 44 + 40 + 40 + 40 + 568 + 20, bytes.size)
+        assertEquals(bytes.copyOfRange(at, at + 16).toList(), out.array().copyOf(length).toList())
+
+        // A SetProp of the handler, written by hand: the record header, the node, the
+        // property tag 230 and an integer value holding the handler id.
+        val record = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN)
+        record.putShort(2) // SetProp, 24 bytes with its header
+        record.putShort(24)
+        record.putInt(19)
+        record.putShort(230)
+        record.putShort(3) // an integer value
+        record.putLong(303L)
+        record.putInt(0)
+        val envelope = ByteBuffer.allocate(36).order(ByteOrder.LITTLE_ENDIAN)
+        envelope.putShort(0)
+        envelope.putShort(12)
+        envelope.putInt(36) // the records end 36 bytes in, the envelope included
+        envelope.putInt(1)
+        envelope.put(record.array())
+        val decoded = mutableListOf<Mutation>()
+        Protocol.decode(ByteBuffer.wrap(envelope.array()).order(ByteOrder.LITTLE_ENDIAN), decoded::add)
+        assertEquals(
+            listOf<Mutation>(Mutation.SetProp(19, PropertyKind.OnFilesLeft, PropertyValue.Integer(303L))),
+            decoded,
+        )
+    }
+
+    /**
+     * The nested scroll and the two properties of its subscription, against the bytes the
+     * Host wrote: the header, three words and four floats, 44 bytes, after every older event.
+     */
+    @Test
+    fun fr80_nested_scroll_records_round_trip_through_the_protocol_vectors() {
+        val mutations = decodeVector("mutations.bin")
+        assertEquals(
+            listOf(
+                Mutation.SetProp(1, PropertyKind.OnNestedScroll, PropertyValue.Integer(116L)),
+                Mutation.SetProp(1, PropertyKind.NestedScrollKinds, PropertyValue.Integer(19L)),
+            ),
+            // The media players' 19 records come after them (two creations, fourteen
+            // properties and three commands), and the web view's 31 after those.
+            mutations.dropLast(19 + 31).takeLast(2),
+            "the two properties come after every older record, and the media records follow",
+        )
+        val bytes = vectorFile("events.bin").readBytes()
+        assertEquals(2114 + 44 + 40 + 40 + 40 + 568 + 20, bytes.size)
+        val out = ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN)
+        val length = Protocol.encodeEvent(
+            HostEvent.NestedScroll(
+                nodeId = 1,
+                handlerId = 116L,
+                phase = dev.darkpyonix.composerust.protocol.NestedScrollPhase.PostScroll,
+                source = dev.darkpyonix.composerust.protocol.NestedScrollSource.Drag,
+                pointerType = dev.darkpyonix.composerust.protocol.NestedScrollPointer.Touch,
+                availableX = -1.25f,
+                availableY = 37.5f,
+                consumedX = 0.5f,
+                consumedY = 12.5f,
+            ),
+            out,
+        )
+        assertEquals(44, length)
+        assertEquals(bytes.copyOfRange(2114, 2158).toList(), out.array().copyOf(length).toList())
+        assertEquals(15, out.getShort(0).toInt())
+        // Each name is its own word, the numbers the Host reads.
+        val phases = dev.darkpyonix.composerust.protocol.NestedScrollPhase.entries.map { phase ->
+            val one = ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN)
+            Protocol.encodeEvent(
+                HostEvent.NestedScroll(
+                    1, 116L, phase,
+                    dev.darkpyonix.composerust.protocol.NestedScrollSource.Wheel,
+                    dev.darkpyonix.composerust.protocol.NestedScrollPointer.None,
+                    0f, 0f, 0f, 0f,
+                ),
+                one,
+            )
+            phase.name to one.getInt(16)
+        }
+        assertEquals(
+            listOf("PreScroll" to 1, "PostScroll" to 2, "PreFling" to 3, "PostFling" to 4, "Settled" to 5),
+            phases,
+        )
+        val pointers = dev.darkpyonix.composerust.protocol.NestedScrollPointer.entries.map { pointer ->
+            val one = ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN)
+            Protocol.encodeEvent(
+                HostEvent.NestedScroll(
+                    1, 116L,
+                    dev.darkpyonix.composerust.protocol.NestedScrollPhase.Settled,
+                    dev.darkpyonix.composerust.protocol.NestedScrollSource.Fling,
+                    pointer,
+                    0f, 0f, 0f, 0f,
+                ),
+                one,
+            )
+            pointer.name to (one.getInt(20) to one.getInt(24))
+        }
+        assertEquals(
+            listOf("None" to (3 to 0), "Mouse" to (3 to 1), "Touch" to (3 to 2), "Pen" to (3 to 3), "Trackpad" to (3 to 4)),
+            pointers,
+        )
+    }
+
+    /**
+     * The power mode report and the bytes the Host wrote: the header and one mode word, 20
+     * bytes under tag 85, after every older event. Each mode is its own word.
+     */
+    @Test
+    fun fr93_power_mode_event_round_trips() {
+        val bytes = vectorFile("events.bin").readBytes()
+        val out = ByteBuffer.allocate(32).order(ByteOrder.LITTLE_ENDIAN)
+        val length = Protocol.encodeEvent(
+            HostEvent.PowerModeChanged(0, 0, dev.darkpyonix.composerust.protocol.PowerMode.Low),
+            out,
+        )
+        assertEquals(20, length)
+        assertEquals(2846 + 20, bytes.size)
+        assertEquals(bytes.copyOfRange(2846, 2866).toList(), out.array().copyOf(length).toList())
+        assertEquals(85, out.getShort(0).toInt())
+        val words = dev.darkpyonix.composerust.protocol.PowerMode.entries.map { mode ->
+            val one = ByteBuffer.allocate(32).order(ByteOrder.LITTLE_ENDIAN)
+            Protocol.encodeEvent(HostEvent.PowerModeChanged(0, 0, mode), one)
+            mode.name to one.getInt(16)
+        }
+        assertEquals(listOf("Normal" to 1, "Low" to 2, "Unknown" to 3), words)
     }
 
     /** A sheet's resting heights and whether a pull closes it, read from the bytes the Host wrote. */
@@ -615,7 +769,7 @@ class ProtocolVectorsTest {
             out,
         )
         assertEquals(73, length)
-        assertEquals(bytes.copyOfRange(973, 973 + 73).toList(), out.array().copyOf(length).toList())
+        assertEquals(bytes.copyOfRange(989, 989 + 73).toList(), out.array().copyOf(length).toList())
     }
 
     /** A kind the Renderer does not know is a decode error, which the host reports instead of crashing. */
@@ -729,7 +883,7 @@ class ProtocolVectorsTest {
         val props = mutations.filterIsInstance<Mutation.SetProp>().filter { it.nodeId == 24 }
         // The text and its five runs come first, so the runs the table names are runs it has.
         assertEquals(
-            listOf(PropertyKind.Text, PropertyKind.Spans, PropertyKind.SpanFontFeatures),
+            listOf(PropertyKind.Text, PropertyKind.Spans, PropertyKind.SpanFontFeatures, PropertyKind.SpanMetrics),
             props.map { it.property },
         )
         val bytes = (props.single { it.property == PropertyKind.SpanFontFeatures }.value as PropertyValue.Bytes).value
@@ -816,12 +970,12 @@ class ProtocolVectorsTest {
             HostEvent.IoAnswer(0, 0, 0x8000_0011.toInt(), IoStatus.Ok, byteArrayOf(0x00, 0xff.toByte(), 0x7f, 0x80.toByte())),
         )
         assertEquals(36, answer.size)
-        assertEquals(events.copyOfRange(1134, 1134 + 36).toList(), answer.toList())
+        assertEquals(events.copyOfRange(1150, 1150 + 36).toList(), answer.toList())
         val handles = encoded(
             HostEvent.FileHandles(0, 0, 7, FileDialogStatus.Chosen, 1, FileDelivery.Handle, 3, "문서.txt\u0000사진", "fd"),
         )
         assertEquals(71, handles.size)
-        assertEquals(events.copyOfRange(1170, 1170 + 71).toList(), handles.toList())
+        assertEquals(events.copyOfRange(1186, 1186 + 71).toList(), handles.toList())
 
         // An operation outside the four, and a create flag that is neither 0 nor 1.
         for ((at, values) in listOf(8 to listOf(0, 5, 9), 10 to listOf(2, 7))) {
@@ -894,6 +1048,7 @@ class ProtocolVectorsTest {
                 ProtocolModifier.MinTouchTarget(44f),
                 ProtocolModifier.CornerCurve(0.6f),
                 ProtocolModifier.Backdrop(20f, 1.8f, Paint.Literal(0x66FFFFFF)),
+                ProtocolModifier.Mask(brush = 9, flags = 515, sizeWidth = 64f, sizeHeight = 32f, posX = 4f, posY = 2f),
             ),
             modifiers,
         )
@@ -1172,14 +1327,14 @@ class ProtocolVectorsTest {
             out,
         )
         assertEquals(40, length)
-        assertEquals(bytes.copyOfRange(491, 531).toList(), out.array().copyOf(length).toList())
+        assertEquals(bytes.copyOfRange(507, 547).toList(), out.array().copyOf(length).toList())
         val motion = ByteBuffer.allocate(32)
         val motionLength = Protocol.encodeEvent(
             HostEvent.ReducedMotionChanged(0, 0, dev.darkpyonix.composerust.protocol.ReducedMotion.On),
             motion,
         )
         assertEquals(20, motionLength)
-        assertEquals(bytes.copyOfRange(531, 551).toList(), motion.array().copyOf(motionLength).toList())
+        assertEquals(bytes.copyOfRange(547, 567).toList(), motion.array().copyOf(motionLength).toList())
     }
 
     /**
@@ -1195,8 +1350,8 @@ class ProtocolVectorsTest {
             out,
         )
         assertEquals(20, length)
-        assertEquals(bytes.copyOfRange(1663, 1683).toList(), out.array().copyOf(length).toList())
-        assertEquals(1759 + 20 + 32 + 24 + 36 + 171 + 20 + 20, bytes.size)
+        assertEquals(bytes.copyOfRange(1679, 1699).toList(), out.array().copyOf(length).toList())
+        assertEquals(1775 + 20 + 32 + 24 + 36 + 171 + 20 + 20 + 16 + 44 + 40 + 40 + 40 + 568 + 20, bytes.size)
         val light = ByteBuffer.allocate(32).order(ByteOrder.LITTLE_ENDIAN)
         assertEquals(
             20,
@@ -1220,8 +1375,8 @@ class ProtocolVectorsTest {
         val out = ByteBuffer.allocate(32).order(ByteOrder.LITTLE_ENDIAN)
         val length = Protocol.encodeEvent(HostEvent.DensityChanged(0, 0, 2f), out)
         assertEquals(20, length)
-        assertEquals(1759 + 20 + 32 + 24 + 36 + 171 + 20 + 20, bytes.size)
-        assertEquals(bytes.copyOfRange(1759, 1779).toList(), out.array().copyOf(length).toList())
+        assertEquals(1775 + 20 + 32 + 24 + 36 + 171 + 20 + 20 + 16 + 44 + 40 + 40 + 40 + 568 + 20, bytes.size)
+        assertEquals(bytes.copyOfRange(1775, 1795).toList(), out.array().copyOf(length).toList())
         assertEquals(53, out.getShort(0).toInt())
         assertEquals(20, out.getShort(2).toInt())
         assertEquals(0, out.getInt(4))
@@ -1252,9 +1407,9 @@ class ProtocolVectorsTest {
         val out = ByteBuffer.allocate(32).order(ByteOrder.LITTLE_ENDIAN)
         val length = Protocol.encodeEvent(HostEvent.AssetWanted(0, 0L, 42), out)
         assertEquals(20, length)
-        assertEquals(1759 + 20 + 32 + 24 + 36 + 171 + 20 + 20, bytes.size)
+        assertEquals(1775 + 20 + 32 + 24 + 36 + 171 + 20 + 20 + 16 + 44 + 40 + 40 + 40 + 568 + 20, bytes.size)
         // After the two rich text events, and before the back request.
-        assertEquals(bytes.copyOfRange(2042, 2062).toList(), out.array().copyOf(length).toList())
+        assertEquals(bytes.copyOfRange(2058, 2078).toList(), out.array().copyOf(length).toList())
         assertEquals(71, out.getShort(0).toInt())
         assertEquals(20, out.getShort(2).toInt())
         assertEquals(0, out.getInt(4))
@@ -1288,7 +1443,7 @@ class ProtocolVectorsTest {
             out,
         )
         assertEquals(72, length)
-        assertEquals(bytes.copyOfRange(551, 623).toList(), out.array().copyOf(length).toList())
+        assertEquals(bytes.copyOfRange(567, 639).toList(), out.array().copyOf(length).toList())
     }
 
     /** The theme record carries the palette behind it, and both sides read the same entries. */
@@ -1410,33 +1565,33 @@ class ProtocolVectorsTest {
         val expected = listOf(
             315 to HostEvent.CodeChanged(12, 18L, 1, 1, 8, 1, 8, "mut "),
             363 to HostEvent.CodeEditRejected(12, 19L, 7, 0, 2, 1, 8, 1, 9),
-            407 to HostEvent.CodeHovered(12, 20L, 42L, 0, 4, HoverPhase.Rest),
-            443 to HostEvent.CodeSaveRequested(12, 21L, 2),
-            467 to HostEvent.DecorationActivated(12, 22L, 41L),
-            623 to HostEvent.SelectionChanged(12, 23L, 2, 1, 12, 0, 3),
-            659 to HostEvent.VisibleRangeChanged(12, 24L, 2, 0, 3),
-            687 to HostEvent.EditorFocusChanged(12, 25L, true),
-            711 to HostEvent.FoldChanged(12, 26L, 0, true),
-            735 to HostEvent.CompositionChanged(12, 27L, true),
+            407 to HostEvent.CodeHovered(12, 20L, 42L, 0, 4, HoverPhase.Rest, 4, 312.5f, 96.25f),
+            459 to HostEvent.CodeSaveRequested(12, 21L, 2),
+            483 to HostEvent.DecorationActivated(12, 22L, 41L),
+            639 to HostEvent.SelectionChanged(12, 23L, 2, 1, 12, 0, 3),
+            675 to HostEvent.VisibleRangeChanged(12, 24L, 2, 0, 3),
+            703 to HostEvent.EditorFocusChanged(12, 25L, true),
+            727 to HostEvent.FoldChanged(12, 26L, 0, true),
+            751 to HostEvent.CompositionChanged(12, 27L, true),
             // The row height and the scroll offset, after everything that was here before.
-            1395 to HostEvent.CodeMetrics(12, 28L, 40.0),
-            1419 to HostEvent.CodeScrolled(12, 29L, 1234.5),
+            1411 to HostEvent.CodeMetrics(12, 28L, 40.0),
+            1435 to HostEvent.CodeScrolled(12, 29L, 1234.5),
             // Where the caret is drawn and the answer to the position query, after them.
-            1467 to HostEvent.CaretRect(12, 30L, 1, 8, 120.5f, 64.25f, 2f, 20f),
-            1507 to HostEvent.PositionRect(12, 0L, 17, true, 88.75f, 64.25f, 2f, 20f),
+            1483 to HostEvent.CaretRect(12, 30L, 1, 8, 120.5f, 64.25f, 2f, 20f),
+            1523 to HostEvent.PositionRect(12, 0L, 17, true, 88.75f, 64.25f, 2f, 20f),
             // A Cmd-click over the second line, with the place in the text under it.
-            1547 to HostEvent.CodePointer(
+            1563 to HostEvent.CodePointer(
                 12, 31L, dev.darkpyonix.composerust.protocol.PointerKind.Down, 1,
                 dev.darkpyonix.composerust.protocol.PointerType.Mouse, 96.5f, 30.25f, 1, 1, 8, 1, 0f, 0f,
                 dev.darkpyonix.composerust.protocol.WheelDeltaMode.Pixel, 123_456_789_000L, 1, 13,
             ),
             // What became of the grouped edit in the mutation vector: both edits went in.
-            1627 to HostEvent.CodeEditGroupResult(
+            1643 to HostEvent.CodeEditGroupResult(
                 12, 32L, 8, dev.darkpyonix.composerust.protocol.EditGroupStatus.Applied, 1, 3, 2,
             ),
             // Every selection of the editor, a caret last and a selection made backwards in
             // the middle, the four numbers of each behind the record.
-            1683 to HostEvent.SelectionsChanged(12, 33L, 4, intArrayOf(0, 3, 0, 7, 1, 12, 1, 8, 2, 0, 2, 0)),
+            1699 to HostEvent.SelectionsChanged(12, 33L, 4, intArrayOf(0, 3, 0, 7, 1, 12, 1, 8, 2, 0, 2, 0)),
         )
         for ((offset, event) in expected) {
             val wire = encoded(event)
@@ -1446,7 +1601,7 @@ class ProtocolVectorsTest {
             )
         }
         // The platform view events follow the density report, two records of 32 and 24 bytes.
-        assertEquals(1759 + 20 + 32 + 24 + 36 + 171 + 20 + 20, bytes.size)
+        assertEquals(1775 + 20 + 32 + 24 + 36 + 171 + 20 + 20 + 16 + 44 + 40 + 40 + 40 + 568 + 20, bytes.size)
     }
 
     /**
@@ -1460,8 +1615,8 @@ class ProtocolVectorsTest {
         val buffer = ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN)
         val length = Protocol.encodeEvent(HostEvent.MotionFinished(14, 30L, 240.5f, 0f), buffer)
         assertEquals(24, length)
-        assertTrue(buffer.array().copyOf(length).contentEquals(bytes.copyOfRange(1443, 1467)))
-        assertEquals(1759 + 20 + 32 + 24 + 36 + 171 + 20 + 20, bytes.size)
+        assertTrue(buffer.array().copyOf(length).contentEquals(bytes.copyOfRange(1459, 1483)))
+        assertEquals(1775 + 20 + 32 + 24 + 36 + 171 + 20 + 20 + 16 + 44 + 40 + 40 + 40 + 568 + 20, bytes.size)
 
         // A SetProp of the handler, written by hand: the record header, the node, the
         // property tag 193 and an integer value holding the handler id.
@@ -1636,11 +1791,11 @@ class ProtocolVectorsTest {
         // list indented twice and quoted in part; the colour all of it shares.
         val format = encoded(HostEvent.TextFormatAtSelection(26, 34L, 1 or (2 shl 2) or (1 shl 6), 3, 3, 2, 2, literal))
         assertEquals(36, format.size)
-        assertEquals(bytes.copyOfRange(1835, 1871).toList(), format.toList())
+        assertEquals(bytes.copyOfRange(1851, 1887).toList(), format.toList())
         val document = encoded(HostEvent.RichTextChanged(26, 35L, text, characters, paragraphs))
         assertEquals(171, document.size)
-        assertEquals(bytes.copyOfRange(1871, 1871 + 171).toList(), document.toList())
-        assertEquals(1871 + 171 + 20 + 20, bytes.size)
+        assertEquals(bytes.copyOfRange(1887, 1887 + 171).toList(), document.toList())
+        assertEquals(1887 + 171 + 20 + 20 + 16 + 44 + 40 + 40 + 40 + 568 + 20, bytes.size)
     }
 
     private fun decodeVector(name: String): List<Mutation> {

@@ -44,7 +44,40 @@ function Invoke-Native {
     try { & $Command } finally { $ErrorActionPreference = $previous }
 }
 
+# Web content or not, as COMPOSE_RUST_WEBVIEW asks: what scripts/webview-variant.sh does for
+# the bash builds. With it, each `#webview: - <dependency>` line of desktop/module.yaml becomes
+# a dependency and the files in desktop/webview/ go into desktop/src/ (WebViewInstall.kt in
+# place of the no-webview one), until the build ends.
+$WebViewOn = $env:COMPOSE_RUST_WEBVIEW -eq "1"
+$WebViewBackup = $null
+$WebViewCopied = @()
+
+function Enter-WebViewVariant([string]$Module, [string]$Backup) {
+    if (-not $script:WebViewOn) { return }
+    New-Item -ItemType Directory -Force -Path $Backup | Out-Null
+    Copy-Item (Join-Path $Module "module.yaml") (Join-Path $Backup "module.yaml") -Force
+    Copy-Item (Join-Path $Module "src\WebViewInstall.kt") (Join-Path $Backup "WebViewInstall.kt") -Force
+    $script:WebViewBackup = $Backup
+    foreach ($file in Get-ChildItem (Join-Path $Module "webview") -Filter *.kt) {
+        $target = Join-Path $Module "src\$($file.Name)"
+        Copy-Item $file.FullName $target -Force
+        if ($file.Name -ne "WebViewInstall.kt") { $script:WebViewCopied += $target }
+    }
+    $lines = Get-Content (Join-Path $Backup "module.yaml") | ForEach-Object { $_ -replace '^(\s*)#webview: - ', '$1- ' }
+    # Without a byte order mark, which Windows PowerShell's UTF8 encoding would write.
+    [IO.File]::WriteAllLines((Join-Path $Module "module.yaml"), [string[]]$lines)
+}
+
+function Exit-WebViewVariant([string]$Module) {
+    if ($null -eq $script:WebViewBackup) { return }
+    Copy-Item (Join-Path $script:WebViewBackup "module.yaml") (Join-Path $Module "module.yaml") -Force
+    Copy-Item (Join-Path $script:WebViewBackup "WebViewInstall.kt") (Join-Path $Module "src\WebViewInstall.kt") -Force
+    foreach ($file in $script:WebViewCopied) { Remove-Item -Force $file -ErrorAction SilentlyContinue }
+    $script:WebViewBackup = $null
+}
+
 function Fail([string]$Message, [string[]]$Hints = @()) {
+    if ($null -ne $script:DesktopModuleDir) { Exit-WebViewVariant $script:DesktopModuleDir }
     [Console]::Error.WriteLine("error: $Message")
     foreach ($hint in $Hints) {
         [Console]::Error.WriteLine("       $hint")
@@ -95,6 +128,7 @@ $ForkWindowDir = Join-Path $RepoDir ".scratch\fork-window\$WindowRevision"
 $WindowCDir = Join-Path $ForkWindowDir "extended\window\windows-shared\c"
 $WindowSource = Join-Path $WindowCDir "win32_window.c"
 $NotificationsSource = Join-Path $WindowCDir "win32_notifications.c"
+$MediaControlsSource = Join-Path $WindowCDir "win32_media_controls.c"
 $DcompSource = Join-Path $WindowCDir "win32_dcomp.cpp"
 $KotlinWrapper = Join-Path $ProjectDir "kotlin.bat"
 $ClasspathFile = Join-Path $BuildDir "classpath-windows.txt"
@@ -233,6 +267,8 @@ if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
 New-Item -ItemType Directory -Force -Path $BuildDir | Out-Null
 $OldJavaHome = $env:JAVA_HOME
 $OldGraalHome = $env:GRAALVM_HOME
+$DesktopModuleDir = Join-Path $ProjectDir "desktop"
+Enter-WebViewVariant $DesktopModuleDir (Join-Path $ProjectDir "build\webview-variant\desktop")
 $OldAutoExit = $env:COMPOSE_RUST_AUTOEXIT_MS
 try {
     $env:JAVA_HOME = $GraalHome
@@ -346,6 +382,61 @@ if ($LASTEXITCODE -ne 0) {
     Fail "MSVC could not compile $NotificationsSource"
 }
 
+# The media keys and the Now Playing flyout, through the Windows Runtime's
+# SystemMediaTransportControls. Plain C by the same means as the toasts, with its press queue
+# in a header beside it.
+$MediaControlsObject = Join-Path $ObjDir "win32_media_controls.obj"
+Invoke-Native { & cl.exe /nologo /c /O2 /std:c11 "/I$WindowCDir" "/Fo$MediaControlsObject" $MediaControlsSource }
+if ($LASTEXITCODE -ne 0) {
+    Fail "MSVC could not compile $MediaControlsSource"
+}
+# AVIF. Windows reads it through WIC when the AV1 video extension is installed
+# (windows\native\dxc_wic_avif.c); without the extension, the libavif and dav1d this image
+# carries read it, so an AVIF is never unreadable. Both register into the slots that
+# desktop\c\dxc_avif_graal.c defines and the image's Kotlin calls. build-avif.sh compiles
+# with clang-cl and llvm-lib in MSVC mode, so its library links into this MSVC image.
+$AvifDir = Join-Path $ObjDir "avif"
+$AvifLog = Join-Path $ObjDir "avif.log"
+Write-Host "==> AVIF decoder (libavif, dav1d) for windows-x64"
+& bash ((Join-Path $ProjectDir "scripts\build-avif.sh") -replace '\\', '/') --target windows-x64 --out ($AvifDir -replace '\\', '/') *> $AvifLog
+if ($LASTEXITCODE -ne 0) {
+    Get-Content $AvifLog -Tail 40 | Write-Host
+    Fail "the AVIF decoder did not build" @("Full log: $AvifLog")
+}
+$AvifLibrary = Join-Path $AvifDir "dxc_avif.lib"
+$AvifSlotsSource = Join-Path $NativeDir "c\dxc_avif_graal.c"
+$AvifSlotsObject = Join-Path $ObjDir "dxc_avif_graal.obj"
+Invoke-Native { & cl.exe /nologo /c /O2 /std:c11 "/Fo$AvifSlotsObject" $AvifSlotsSource }
+if ($LASTEXITCODE -ne 0) {
+    Fail "MSVC could not compile $AvifSlotsSource"
+}
+$WicAvifSource = Join-Path $ProjectDir "windows\native\dxc_wic_avif.c"
+$WicAvifObject = Join-Path $ObjDir "dxc_wic_avif.obj"
+Invoke-Native { & cl.exe /nologo /c /O2 /std:c11 "/Fo$WicAvifObject" $WicAvifSource }
+if ($LASTEXITCODE -ne 0) {
+    Fail "MSVC could not compile $WicAvifSource"
+}
+# The webview C of an image with web content: the fork's WebView2 host against the WebView2 SDK,
+# with the SDK's static loader, so no WebView2Loader.dll ships. The runtime is loaded at the
+# first `WebView` node.
+$WebViewLink = @()
+if ($WebViewOn) {
+    $WebViewDir = Join-Path $ForkWindowDir "extended\window\windows-webview"
+    $WebView2Sdk = Join-Path $ProjectDir "build\webview2-sdk"
+    Invoke-Native { & bash (Join-Path $WebViewDir "fetch-webview2-sdk.sh") ($WebView2Sdk -replace '\\', '/') }
+    if ($LASTEXITCODE -ne 0) { Fail "could not fetch the WebView2 SDK" }
+    $WebViewObject = Join-Path $ObjDir "win32_webview.obj"
+    $WebViewSource = Join-Path $WebViewDir "c\win32_webview.cpp"
+    Invoke-Native { & cl.exe /nologo /c /O2 /std:c++17 /GR- /EHs-c- "/I$(Join-Path $WebViewDir 'cinterop\include')" "/I$(Join-Path $WebView2Sdk 'include')" "/Fo$WebViewObject" $WebViewSource }
+    if ($LASTEXITCODE -ne 0) { Fail "MSVC could not compile $WebViewSource" }
+    $WebViewLink = @(
+        "-H:NativeLinkerOption=$WebViewObject",
+        "-H:NativeLinkerOption=$(Join-Path $WebView2Sdk 'x64\WebView2LoaderStatic.lib')",
+        "-H:NativeLinkerOption=shlwapi.lib",
+        "-H:NativeLinkerOption=advapi32.lib"
+    )
+}
+
 # PE/COFF requires the Host boundary to resolve at DLL link time. renderer_entry.obj supplies
 # forwarding definitions that use GetProcAddress on the host executable. Only the two public
 # Renderer functions are exported from the DLL.
@@ -391,6 +482,11 @@ $NativeImageArgs = @(
     "-H:NativeLinkerOption=$WindowObject",
     "-H:NativeLinkerOption=$DcompObject",
     "-H:NativeLinkerOption=$NotificationsObject",
+    "-H:NativeLinkerOption=$MediaControlsObject",
+    "-H:NativeLinkerOption=$AvifSlotsObject",
+    "-H:NativeLinkerOption=$WicAvifObject",
+    "-H:NativeLinkerOption=$AvifLibrary",
+    "-H:NativeLinkerOption=windowscodecs.lib",
     # Named rather than left to the linker. Direct3D and DXGI resolve nowhere else, and
     # dxguid carries the interface identifiers that C code has to name as values because
     # it cannot ask for them the way C++ does. user32 is where the window, its messages
@@ -414,7 +510,7 @@ $NativeImageArgs = @(
     "-H:NativeLinkerOption=/EXPORT:compose_rust_renderer_run",
     "-H:NativeLinkerOption=/EXPORT:compose_rust_renderer_request_frame",
     "-H:NativeLinkerOption=/EXPORT:compose_rust_renderer_measure"
-)
+) + $WebViewLink
 # Through an argument file, not the command line. The runtime classpath alone is tens of
 # kilobytes of Maven cache paths and Windows caps a command line at 32767 characters, so
 # passing it directly fails with "The command line is too long." before native-image runs.
@@ -508,6 +604,9 @@ $SchemaHash = [int64]$SchemaHashLine.Matches[0].Groups[1].Value
 # Formatted as unsigned, because the hash fills all 64 bits and the other side writes it
 # the same way.
 "0x{0:x16}" -f $SchemaHash | Set-Content -Path (Join-Path $DistDir "schema-hash.txt") -Encoding ASCII
+# Which build this is, for the Host's build script to compare with its `webview` feature.
+Set-Content -Path (Join-Path $DistDir "renderer.features") -Value $(if ($WebViewOn) { "webview" } else { "" }) -Encoding ASCII
+Exit-WebViewVariant $DesktopModuleDir
 
 # Keep headers and diagnostic reports out of the runtime bin directory.
 $IncludeDir = Join-Path $DistDir "include"

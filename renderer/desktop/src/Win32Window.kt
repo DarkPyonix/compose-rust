@@ -5,13 +5,16 @@ package dev.darkpyonix.composerust.ui.platform
 
 import org.graalvm.nativeimage.c.function.CFunction
 import androidx.compose.ui.graphics.asComposeCanvas
-import androidx.compose.ui.scene.CanvasLayersComposeScene
+import dev.darkpyonix.composerust.ui.SceneFrames
 import androidx.compose.ui.scene.ComposeScene
 import androidx.compose.ui.unit.IntSize
+import org.graalvm.nativeimage.StackValue
 import org.graalvm.nativeimage.c.type.CCharPointer
+import org.graalvm.nativeimage.c.type.CIntPointer
 import org.graalvm.nativeimage.c.type.CTypeConversion
 import org.graalvm.word.Pointer
 import org.graalvm.word.WordFactory
+import dev.darkpyonix.composerust.foundation.WindowsMediaSession
 import org.thisisthepy.compose.window.TextScale
 import org.thisisthepy.compose.window.WindowEvent
 import org.thisisthepy.compose.window.graalvm.windows.SWAPCHAIN_FORMAT
@@ -86,6 +89,27 @@ private external fun isZoomed(window: Pointer?): Int
 @CFunction("dxc_native_text_scale_percent")
 private external fun textScalePercent(): Int
 
+/**
+ * 1 once for each change of the window's activation since the last call, with whether it is
+ * active now in [active]; 0 when nothing changed. The window's C defines it on Windows and
+ * renderer_entry.c answers 0 on the other desktops.
+ */
+@CFunction("dxc_native_take_activation")
+private external fun takeActivation(active: CIntPointer?): Int
+
+/**
+ * Whether the window stopped being the active one since the last call. Every change it reported
+ * is taken, so a deactivation is seen even when the window was active again by this turn.
+ */
+private fun deactivatedSinceLastTurn(): Boolean {
+    val active = StackValue.get(CIntPointer::class.java)
+    var lost = false
+    while (takeActivation(active) != 0) {
+        if (active.read() == 0) lost = true
+    }
+    return lost
+}
+
 
 /**
  * Draws the application into a window of our own, and holds it there until it closes.
@@ -98,10 +122,16 @@ private external fun textScalePercent(): Int
  * it after that long, for the smoke runs.
  */
 internal fun runWin32Window(autoExitMillis: Long? = null) {
+    // The media keys, before the Host starts: its first batch may already play something.
+    installWin32MediaTransport()
     // The Host is started before there is a window, because what the window should look
     // like is in its first batch and a window cannot be told afterwards. Started on this
     // thread, which is the one every later call to it is made from: the boundary is a
     // direct call on one thread and the Host keeps its state there.
+    // The window places platform views (a `WebView` node's among them) through the fork's
+    // slots, so a view is not refused as unsupported. Said before the Host starts, because its
+    // first batch can already ask for one.
+    dev.darkpyonix.composerust.foundation.NativeViewPlatform.available = true
     val host = dev.darkpyonix.composerust.runtime.ComposeRustHost(NativeHostConnection())
     host.start()
     var exitRequested = false
@@ -145,9 +175,21 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
         host.shutdown()
         return
     }
+    // Counted among the windows whose showing lets the media controls attach.
+    WindowsMediaSession.visibility.opened(window)
     // The window's own light or dark, for what the system draws of it: the caption of a window
     // with the system's chrome, and the frame of every window. Given before the first frame
     // from the theme the first batch set, and again in the scene below whenever it changes.
+    // The window's platform view slot: views are made against its HWND and placed above the
+    // scene by the fork's Win32 native views.
+    val nativeViews = GraalNativeViewWindow(
+        slots = { window.nativeViews },
+        parentKind = dev.darkpyonix.composerust.protocol.NativeViewWire.PARENT_WIN32,
+        measuredScale = { window.measure().scale },
+    )
+    // The scale the views were last told of. The window reports no scale change of its own, so
+    // it is read each turn, as the frame reads it.
+    var viewScale = window.measure().scale
     val colorScheme = WindowSchemeFollower { scheme -> setWindowColorScheme(windowAppearanceCode(scheme)) }
     colorScheme.follow(host.table.theme)
     // Resize frames on the CPU, copied into the window before the resize returns, unless
@@ -186,18 +228,22 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
     val work = FrameDispatcher()
     // The system's text size, the scene's font scale, followed while the window is open.
     val textScale = WindowTextScale(TextScale.fromWindowsPercent(textScalePercent()))
-    val scene = CanvasLayersComposeScene(
+    // The modifier keys held, which the scene's WindowInfo reports.
+    val modifiers = WindowModifiers()
+    val frames = SceneFrames(
+        work = work,
         density = textScale.density(measured.scale),
         size = size,
-        coroutineContext = work,
         platformContext = NativePlatformContext(
             { size },
             textInput,
             semantics,
             window::setCursor,
             setCursorShape = { shape -> setCursorId(shape.win32Idc) },
+            keyboardModifiers = { modifiers.value },
         ),
     )
+    val scene = frames.scene
     // The application's own tree, drawn by the same interpreter the toolkit path uses.
     // Nothing in it knows which of the two it is running on, which is the point.
     // The window's own clipboard (dxc_native_clipboard_read and _write), as the AppKit and X11
@@ -227,6 +273,11 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
             CTypeConversion.toCBytes(packed).use { items -> contextMenu(WordFactory.pointer(window.window), items.get()) }
         }
     }
+    // Entry menus as Windows' own popup menus, anchored in this window's pixels. The loop below
+    // puts a waiting one up after the frame, because `TrackPopupMenuEx` holds the thread.
+    val osMenu = dev.darkpyonix.composerust.foundation.BlockingOsMenuPresenter(
+        Win32BlockingOsMenu(window) { window.measure().scale },
+    )
     @Suppress("DEPRECATION")
     scene.setContent {
         // A theme the application sends later moves the window's caption and frame with it.
@@ -241,8 +292,11 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
             androidx.compose.ui.platform.LocalClipboardManager provides WindowClipboardManagerInstance,
             dev.darkpyonix.composerust.runtime.LocalWindowActions provides actions,
             dev.darkpyonix.composerust.runtime.LocalWindowDrag provides { beginNativeWindowDrag(0) },
+            dev.darkpyonix.composerust.foundation.LocalNativeViewWindow provides nativeViews,
         ) {
-            SingleWindowHostContent(singleWindow, caption = caption)
+            dev.darkpyonix.composerust.foundation.ProvideOsMenu(osMenu) {
+                SingleWindowHostContent(singleWindow, caption = caption)
+            }
         }
     }
     WindowStartReport.sceneCreated(size.width, size.height, measured.scale)
@@ -269,8 +323,8 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
         // refresh rate and through a late frame.
         nanos = window.frameTimeNanos()
         val begun = System.nanoTime()
-        LatencyTrace.mark("draw begin (invalidated=${scene.hasInvalidations()})")
-        val at = if (window.rasterFrame()) drawRasterFrame(window, scene, nanos, textScale) else drawFrame(window, context, scene, nanos, textScale)
+        LatencyTrace.mark("draw begin (invalidated=${frames.needsFrame()})")
+        val at = if (window.rasterFrame()) drawRasterFrame(window, frames, nanos, textScale) else drawFrame(window, context, frames, nanos, textScale)
         if (at != null) {
             size = at
             painted = true
@@ -300,19 +354,26 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
             // The window's own turn, before anything is read from it. This thread is the
             // one Windows delivers to, so the messages of this frame arrive here or not
             // at all.
-            window.pump(if (busy) 0.0 else FRAME_SECONDS)
+            window.pump(if (busy || osMenu.waiting) 0.0 else FRAME_SECONDS)
             LatencyTrace.mark("loop turn")
+            // The media keys pressed since the last turn, and the controls attached once the
+            // window is shown.
+            WindowsMediaSession.poll()
             FrameMainDispatcher.runPending()
             work.runPending()
             var heard = false
+            // A modifier let go while another window had the keyboard is never heard here.
+            if (deactivatedSinceLastTurn()) modifiers.clear()
             // DXC_SYNTH's type and click modes, as window events. Its resize and keys modes
             // are not wired here: the probe drives real drags from outside the process.
             for (event in synthetic?.due(System.nanoTime(), size) ?: emptyList()) {
-                scene.receive(event, win32 = true)
+                modifiers.heard(event)
+                scene.receive(event)
                 textInput.receive(event)
                 LatencyTrace.mark("synthetic ${event.kind} sent")
             }
             for (event in window.drainEvents()) {
+                nativeViews.onWindowEvent(event)
                 if (report && event.kind != WindowEvent.POINTER_MOVE) {
                     System.err.println("compose-rust: window heard $event")
                 }
@@ -324,15 +385,21 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
                 if (event.isTextScaleChanged) {
                     textScale.receive(WindowEvent.TextScaleChanged(TextScale.fromWindowsPercent(event.x.toInt())))
                 }
-                // Told which desktop it is, because the key numbers differ: the shared
-                // table is macOS's, and without this Home arrives as Enter.
-                scene.receive(event, win32 = true)
+                receiveWin32Visibility(window, event)
+                modifiers.heard(event)
+                scene.receive(event)
                 textInput.receive(event)
                 heard = true
             }
+            // A move to a screen of another density: the Host hears the new scale with the views.
+            val nowScale = window.measure().scale
+            if (nowScale != viewScale) {
+                viewScale = nowScale
+                nativeViews.onScaleChanged(nowScale)
+            }
             // Only when there is something to draw. A window that is being looked at
             // rather than used should cost a comparison a frame.
-            if (!painted || heard || scene.hasInvalidations()) {
+            if (!painted || heard || frames.needsFrame()) {
                 Win32Frames.draw()
             }
             // Every frame, and after the drawing. After, because that is when what is in
@@ -340,7 +407,10 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
             // tree that changed on the last one is a tree nobody has been told about, and
             // a window that has gone still is exactly where that would be forgotten.
             semantics.pushIfChanged(scene.density.density, afterDrawing = drew)
-            busy = heard || drew
+            // Last, with the frame presented and outside the frame door: `TrackPopupMenuEx`
+            // runs the system's menu loop until the menu closes.
+            val menu = dev.darkpyonix.composerust.foundation.runOsMenuAfterFrame(osMenu)
+            busy = heard || drew || menu
         }
         LatencyTrace.summary()
     } finally {
@@ -348,8 +418,9 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
         // be a frame drawn into it.
         Win32Frames.paint = null
         window.forgetFrameCallback()
+        WindowsMediaSession.visibility.closed(window)
         scene.forgetPointer()
-        scene.close()
+        frames.close()
         context.close()
         singleWindow.shutdown()
         host.shutdown()
@@ -369,10 +440,11 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
 private fun drawFrame(
     window: Win32GraalWindow,
     context: org.jetbrains.skia.DirectContext,
-    scene: ComposeScene,
+    frames: SceneFrames,
     nanos: Long,
     textScale: WindowTextScale,
 ): IntSize? {
+    val scene = frames.scene
     val resource = window.beginFrame()
     if (resource == 0L) return null
     // After the buffer and not before it, because that is where a swapchain waiting to be
@@ -411,7 +483,7 @@ private fun drawFrame(
         window.endFrame()
         return null
     }
-    scene.render(surface.canvas.asComposeCanvas(), nanos)
+    frames.render(surface.canvas.asComposeCanvas(), nanos)
     // Submitted, not only recorded. Skia's Direct3D backend keeps the frame in a command
     // list of its own, and a buffer presented before that list runs is a buffer with
     // nothing in it: on macOS the same mistake made the window come up black with the
@@ -431,7 +503,8 @@ private fun drawFrame(
  * space and pixel geometry so the switch between the two is not visible, then copied into
  * the window before the resize returns. Null where the C side had no pixels to give.
  */
-private fun drawRasterFrame(window: Win32GraalWindow, scene: ComposeScene, nanos: Long, textScale: WindowTextScale): IntSize? {
+private fun drawRasterFrame(window: Win32GraalWindow, frames: SceneFrames, nanos: Long, textScale: WindowTextScale): IntSize? {
+    val scene = frames.scene
     val target = window.rasterBegin() ?: return null
     val measured = window.measure()
     val fitted = IntSize(target.width, target.height)
@@ -452,7 +525,7 @@ private fun drawRasterFrame(window: Win32GraalWindow, scene: ComposeScene, nanos
         target.rowBytes,
         org.jetbrains.skia.SurfaceProps(org.jetbrains.skia.PixelGeometry.RGB_H),
     )
-    scene.render(surface.canvas.asComposeCanvas(), nanos)
+    frames.render(surface.canvas.asComposeCanvas(), nanos)
     surface.close()
     window.rasterEnd()
     return fitted

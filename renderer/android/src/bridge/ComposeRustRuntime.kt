@@ -38,6 +38,7 @@ object ComposeRustRuntime {
     private var windowBackend: AndroidWindowBackend? = null
     private var windowManager: WindowManager? = null
     private var attachedActivities = 0
+    private var powerMode: AndroidPowerModeReporter? = null
 
     /**
      * The application's files directory, set by [installStorageLocation] before the Host is
@@ -80,7 +81,10 @@ object ComposeRustRuntime {
         }
         installAndroidBack()
         installAndroidOverlayWindow()
+        dev.darkpyonix.composerust.ui.node.installAndroidAvif()
         NativeViewPlatform.available = true
+        // Web content goes in the same slot, in a renderer built with it.
+        installWebViews()
         val created = ComposeRustHost(connection)
         created.start()
         // Before the first frame, so an application's first read finds where its values are.
@@ -93,12 +97,15 @@ object ComposeRustRuntime {
 
     /** The UI came back on screen. Timers and animations resume. */
     fun start() {
-        host?.dispatch(HostEvent.LifecycleStart(NO_NODE, NO_HANDLER))
+        dev.darkpyonix.composerust.foundation.MediaPlatform.enteredForeground()
+        host?.reportLifecycle(running = true)
     }
 
     /** The UI left the screen. The Host suppresses timers and animations. */
     fun stop() {
-        host?.dispatch(HostEvent.LifecycleStop(NO_NODE, NO_HANDLER))
+        // Players that did not ask to play in the background pause with the UI.
+        dev.darkpyonix.composerust.foundation.MediaPlatform.enteredBackground()
+        host?.reportLifecycle(running = false)
     }
 
     /**
@@ -130,6 +137,11 @@ object ComposeRustRuntime {
         restoreKey: String,
     ): AndroidActivityWindow? {
         val currentHost = host()
+        // Battery Saver, told to the Host before the first frame the first Activity draws,
+        // and listened for on the application's context for as long as the process lives.
+        if (powerMode == null) {
+            powerMode = AndroidPowerModeReporter(activity.applicationContext, currentHost).also { it.install() }
+        }
         val backend = windowBackend ?: AndroidWindowBackend(rootActivity = activity).also { createdBackend ->
             windowBackend = createdBackend
             val manager = WindowManager(currentHost, createdBackend, onExit = {})
@@ -171,6 +183,18 @@ object ComposeRustRuntime {
     }
 
     /**
+     * The Activity whose native view slot is [nativeViews] is being destroyed: the web views
+     * made in it are destroyed and its webview host is dropped, so nothing keeps the Activity's
+     * context alive. A recreated Activity makes its views again in its own slot. Called before
+     * the slot is closed, while it still has its handle.
+     */
+    fun windowClosing(nativeViews: AndroidNativeViewWindow?) {
+        val handle = nativeViews?.parentHandle ?: return
+        if (handle == 0L) return
+        releaseWebViews(handle)
+    }
+
+    /**
      * One Activity was destroyed. Only when no Activity remains attached does the unattended
      * loop take over so worker notifications still go out while the process is backgrounded.
      */
@@ -192,7 +216,7 @@ object ComposeRustRuntime {
     /** True once the Host exists, so a recreated Activity can tell the two cases apart. */
     val isStarted: Boolean get() = host != null
 
-    /** A lifecycle event addresses the Host itself, so it carries no node and no handler. */
+    /** A report about the process addresses the Host itself, so it carries no node and no handler. */
     private const val NO_NODE = 0
     private const val NO_HANDLER = 0L
 }

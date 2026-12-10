@@ -6,6 +6,7 @@
 extern crate self as compose_rust;
 
 pub mod animation;
+pub mod app_state;
 pub mod asset;
 pub mod boundary;
 /// Generated JNI shims. Compiled only for Android, where the Host is a cdylib that the
@@ -59,6 +60,8 @@ pub mod tokens;
 pub mod ui;
 #[doc(hidden)]
 pub mod web_event_buffer;
+#[cfg(feature = "webview")]
+pub mod web_view;
 pub mod window;
 pub mod windows;
 mod writer;
@@ -66,8 +69,12 @@ pub mod zoom;
 
 pub use animation::{
     Animated, AnimationMoment, AnimationSpec, GraphicsLayer, animate_color_as_state,
-    animate_float_as_state, animate_offset_as_state, control_animation, reduced_motion,
+    animate_float_as_state, animate_offset_as_state, control_animation, entrance, reduced_motion,
     spring_settle_ms, start_animation, transition,
+};
+pub use app_state::{
+    AppLifecycle, AppLifecycleSubscription, PowerModeSubscription, app_lifecycle, power_mode,
+    subscribe_app_lifecycle, subscribe_power_mode,
 };
 pub use asset::{AssetId, asset, lazy_asset, release_asset};
 pub use boundary::{
@@ -92,8 +99,8 @@ pub use file_dialog::{FileDialog, FileDialogResult, FileDialogSender};
 pub use font_features::FontFeature;
 pub use fonts::{FontRef, FontRefs, FontStack};
 pub use input::{
-    BackRequested, FileDrop, KeyEvent, MotionFinished, PointerEvent, PointerKinds, RangeRequest,
-    pointer_button,
+    BackRequested, FileDrop, KeyEvent, Modifiers, MotionFinished, NestedScroll, NestedScrollKinds,
+    PointerEvent, PointerKinds, RangeRequest, pointer_button,
 };
 pub use message::{Message, show_message};
 pub use notification::{
@@ -106,8 +113,12 @@ pub use preview::{PreviewContext, PreviewSize, PreviewSpec, PreviewVariant};
 pub use rich_text::{
     CharacterRun, Format, ParagraphFormat, RichDocument, RichTextError, TextFormat, Toggle, Tri,
 };
-pub use runtime::{Batch, Composable, ComposeHost, Recomposer, Runtime, application, launch};
+pub use runtime::{
+    Batch, Composable, ComposeHost, Recomposer, Runtime, application, launch, use_app_lifecycle,
+    use_power_mode,
+};
 pub use schema::BackSource;
+pub use schema::ImagePlayback;
 pub use schema::SheetDetents;
 pub use schema::{
     Alignment, Arrangement, AssetKind, BackgroundRepeat, ButtonKind, ButtonVariant, Chrome, Color,
@@ -122,7 +133,7 @@ pub use schema::{
 };
 pub use schema::{
     AnimatedProperty, Animation, AnimationControl, AnimationEventKind, AnimationEvents,
-    ColorInterpolation, FillMode, Keyframe, KeyframeValue, PlayState, PlaybackDirection,
+    ColorInterpolation, FillMode, Keyframe, KeyframeValue, PlayState, PlaybackDirection, PowerMode,
     ReducedMotion, StepPosition, SystemColorScheme, Timing, TransformFunction,
     TransformFunctionKind,
 };
@@ -130,6 +141,7 @@ pub use schema::{Cursor, PointerKind, PointerType, UserSelect, WheelDeltaMode};
 pub use schema::{FormatOp, ListKind, ParagraphRole};
 pub use schema::{MinimapSide, WordWrapMode};
 pub use schema::{NativeHandle, NativeParentKind};
+pub use schema::{NestedScrollPhase, NestedScrollPointer, NestedScrollSource};
 pub use theme::{
     ThemeHandle, resolved_color_scheme, subscribe_system_color_scheme, system_color_scheme,
 };

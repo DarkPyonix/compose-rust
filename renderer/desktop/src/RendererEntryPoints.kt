@@ -54,6 +54,12 @@ fun rendererRun(thread: IsolateThread?, libraryDir: CCharPointer?): Int =
         // Linux speaks to the notification daemon over the session bus. A development run on
         // a JVM never comes through here and keeps the default, which shows nothing and says
         // so.
+        // The AVIF decoders this image was linked with: libavif and dav1d on every desktop,
+        // and Windows' WIC first where it has the AV1 extension.
+        installGraalAvif()
+        // Web content, in an image built with it: the system's webview library is opened at
+        // the first `WebView` node.
+        installWebViews(applicationIdentity(ProcessHandle.current().info().command().orElse(null)), platform)
         Notifications.platform = when {
             platform.startsWith("Mac") || platform.startsWith("Windows") ->
                 NativeDesktopNotifications()

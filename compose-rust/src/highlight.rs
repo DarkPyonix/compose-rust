@@ -335,7 +335,7 @@ mod tests {
             WIDGET_SCHEMA,
         };
 
-        assert_eq!(COLOR_ROLE_COUNT, 45);
+        assert_eq!(COLOR_ROLE_COUNT, 46);
         assert_eq!(COLOR_ROLE_SCHEMA.len(), COLOR_ROLE_COUNT);
         assert_eq!(COLOR_ROLE_SCHEMA[22].name, "OnTertiaryContainer");
         assert_eq!(COLOR_ROLE_SCHEMA[22].tag, 23);
@@ -343,6 +343,8 @@ mod tests {
         assert_eq!(COLOR_ROLE_SCHEMA[23].tag, 24);
         assert_eq!(COLOR_ROLE_SCHEMA[44].name, "DiffRemovedEmphasis");
         assert_eq!(COLOR_ROLE_SCHEMA[44].tag, 45);
+        assert_eq!(COLOR_ROLE_SCHEMA[45].name, "HoverHighlight");
+        assert_eq!(COLOR_ROLE_SCHEMA[45].tag, 46);
         for (index, entry) in COLOR_ROLE_SCHEMA.iter().enumerate() {
             assert_eq!(
                 entry.tag as usize,
@@ -435,21 +437,21 @@ mod tests {
                           must leave it as it is";
         assert_eq!(
             WIDGET_SCHEMA.len(),
-            49,
+            52,
             "the number of widgets moved: {on_purpose}"
         );
         assert_eq!(
             PROPERTY_SCHEMA.len(),
-            168,
+            208,
             "the number of properties moved: {on_purpose}"
         );
         assert_eq!(
             MODIFIER_SCHEMA.len(),
-            46,
+            47,
             "the number of modifiers moved: {on_purpose}"
         );
         assert_eq!(
-            tables_hash, 0x8e0c_ecd0_9128_63a9,
+            tables_hash, 0x0e55_77db_1f7c_c76c,
             "the names, tags or modifier fields of the widget, property and modifier tables \
              moved, and now hash to {tables_hash:#018x}: {on_purpose}"
         );

@@ -259,6 +259,7 @@ data class Window(
     write_text_spans(&mut output);
     write_code_editor_records(&mut output);
     write_font_refs(&mut output);
+    write_span_metrics(&mut output);
     write_measure_records(&mut output);
 
     output.push_str("sealed interface Modifier {\n");
@@ -799,6 +800,83 @@ sealed interface Mutation {
 
     /** Gives keyboard focus to the platform view of [nodeId] ([focus] true), or back to the scene. */
     data class FocusNativeView(val nodeId: Int, val focus: Boolean) : Mutation
+
+    /**
+     * Asks the media player of [nodeId] to play, pause, go to [positionMs] from the start
+     * (`Seek`) or move by [positionMs] from where it is (`SeekBy`, negative going back).
+     */
+    data class MediaAction(val nodeId: Int, val op: MediaOp, val positionMs: Long) : Mutation
+
+    /**
+     * Asks the page of the `WebView` [nodeId] to reload, stop, go back or forward, or zoom to
+     * [value]. [op] is a `WebViewWire.OP_*` word as it came: one this side has no name for
+     * is the table's to report, not the decoder's.
+     */
+    data class WebViewAction(val nodeId: Int, val op: Int, val value: kotlin.Float) : Mutation
+
+    /**
+     * Hands [json] to the page's bridge. Where [assetId] is not null the text is the UTF-8
+     * of that `Bytes` asset and [json] is empty. [malformed] is set, and [json] empty, where
+     * the record's head could be read and the rest could not; the table reports it.
+     */
+    data class WebPostMessage(
+        val nodeId: Int,
+        val json: String,
+        val malformed: String? = null,
+        val assetId: Int? = null,
+    ) : Mutation
+
+    /**
+     * Runs [script] in the page, answered once by `WebScriptResult` with [requestId].
+     * [assetId] and [malformed] are as in [WebPostMessage].
+     */
+    data class WebEvaluateJavascript(
+        val nodeId: Int,
+        val requestId: Int,
+        val script: String,
+        val malformed: String? = null,
+        val assetId: Int? = null,
+    ) : Mutation
+
+    /**
+     * Answers the page's request [requestId]. [headers] is `name\u0000value\u0000` pairs.
+     * The body is [body], or, where [flags] has `WebViewWire.ANSWER_ASSET`, the asset
+     * [assetId] and [body] is empty. Where [flags] has `WebViewWire.ANSWER_HEAD_ASSET`,
+     * [mime] and [headers] are empty and the `Bytes` asset [headAssetId] holds them: the
+     * MIME type, a zero byte, then the header pairs. [malformed] is as in
+     * [WebPostMessage]; the request still has to end, as a network error.
+     */
+    class WebAnswerResource(
+        val nodeId: Int,
+        val requestId: Int,
+        val status: Int,
+        val flags: Int,
+        val mime: String,
+        val headers: String,
+        val body: ByteArray,
+        val assetId: Int,
+        val malformed: String? = null,
+        val headAssetId: Int = 0,
+    ) : Mutation {
+        override fun equals(other: Any?): Boolean =
+            this === other ||
+                (other is WebAnswerResource && nodeId == other.nodeId && requestId == other.requestId &&
+                    status == other.status && flags == other.flags && mime == other.mime &&
+                    headers == other.headers && body.contentEquals(other.body) &&
+                    assetId == other.assetId && malformed == other.malformed &&
+                    headAssetId == other.headAssetId)
+
+        override fun hashCode(): Int =
+            ((nodeId * 31 + requestId) * 31 + status) * 31 + body.contentHashCode()
+
+        override fun toString(): String =
+            "WebAnswerResource(nodeId=$nodeId, requestId=$requestId, status=$status, flags=$flags, " +
+                "mime=$mime, bodyLength=${body.size}, assetId=$assetId, headAssetId=$headAssetId, " +
+                "malformed=$malformed)"
+    }
+
+    /** Ends the page's request [requestId] as a network error. */
+    data class WebFailResource(val nodeId: Int, val requestId: Int) : Mutation
 }
 
 /** The words of the platform view records: the kinds of window handle a view is made against. */
@@ -808,6 +886,75 @@ object NativeViewWire {
     const val PARENT_X11 = 3
     const val PARENT_ANDROID = 4
     const val PARENT_UIKIT = 5
+    const val PARENT_DOM = 6
+}
+
+/** The words of a `WebView`'s records and events. */
+object WebViewWire {
+    const val OP_RELOAD = 0
+    const val OP_STOP = 1
+    const val OP_GO_BACK = 2
+    const val OP_GO_FORWARD = 3
+    const val OP_SET_ZOOM = 4
+
+    const val FOCUS_FORWARD = 0
+    const val FOCUS_BACKWARD = 1
+
+    /** `WebNavigationStarting` and `WebNewWindowRequested`: the user started it. */
+    const val FLAG_USER_INITIATED = 1
+    /** `WebLoadFinished`: the load succeeded. */
+    const val FLAG_SUCCESS = 1
+    /** `WebScriptResult`: the text is an error. */
+    const val FLAG_ERROR = 1
+
+    /** `WebAnswerResource`'s flags: the body is an asset id. */
+    const val ANSWER_ASSET = 1
+    /**
+     * `WebAnswerResource`'s flags: the MIME type and the headers are an asset id, the asset
+     * holding the MIME type, a zero byte and the header pairs.
+     */
+    const val ANSWER_HEAD_ASSET = 2
+    /**
+     * The flags of `WebPostMessage` and `WebEvaluateJavascript`, and a `WebText` event's
+     * asset flags: an asset id stands where the text would be.
+     */
+    const val CONTENT_ASSET = 1
+
+    /**
+     * A string list property (`WebDocumentStartScripts`, `WebSchemes`, `WebAllowedOrigins`):
+     * a count, then for each entry its length and its UTF-8, each entry padded to four bytes,
+     * all little-endian. Null where the bytes do not hold exactly such a list.
+     */
+    fun decodeStringList(bytes: ByteArray): List<String>? {
+        fun word(at: Int): Long? =
+            if (at < 0 || at + 4 > bytes.size) {
+                null
+            } else {
+                (bytes[at].toLong() and 0xff) or
+                    ((bytes[at + 1].toLong() and 0xff) shl 8) or
+                    ((bytes[at + 2].toLong() and 0xff) shl 16) or
+                    ((bytes[at + 3].toLong() and 0xff) shl 24)
+            }
+        val count = word(0) ?: return null
+        var at = 4
+        val entries = ArrayList<String>()
+        var index = 0L
+        while (index < count) {
+            val length = word(at) ?: return null
+            val start = at + 4
+            if (length > bytes.size - start) return null
+            val end = start + length.toInt()
+            val entry = try {
+                bytes.decodeToString(start, end, throwOnInvalidSequence = true)
+            } catch (error: Exception) {
+                return null
+            }
+            entries += entry
+            at = (end + 3) and 3.inv()
+            index += 1
+        }
+        return if (at == bytes.size) entries else null
+    }
 }
 
 /** The words of the scroll records: flag bits, target kinds and alignments. */
@@ -877,7 +1024,7 @@ object ScrollWire {
                 ", val requestId: Int, val baseVersion: Int, val currentVersion: Int, val startLine: Int, val startColumn: Int, val endLine: Int, val endColumn: Int",
             ),
             EventPayloadType::CodeHover => output.push_str(
-                ", val decoration: Long, val line: Int, val column: Int, val phase: HoverPhase",
+                ", val decoration: Long, val line: Int, val column: Int, val phase: HoverPhase, val modifiers: Int, val xDp: kotlin.Float, val yDp: kotlin.Float",
             ),
             EventPayloadType::CodeSave => output.push_str(", val version: Int"),
             EventPayloadType::Decoration => output.push_str(", val decoration: Long"),
@@ -889,6 +1036,27 @@ object ScrollWire {
             EventPayloadType::Density => output.push_str(", val scale: kotlin.Float"),
             EventPayloadType::AssetWanted => output.push_str(", val assetId: Int"),
             EventPayloadType::Back => output.push_str(", val source: BackSource"),
+            // Physical pixels, pixels a second in the fling phases, with Compose's sign.
+            EventPayloadType::NestedScroll => output.push_str(
+                ", val phase: NestedScrollPhase, val source: NestedScrollSource, val pointerType: NestedScrollPointer, val availableX: kotlin.Float, val availableY: kotlin.Float, val consumedX: kotlin.Float, val consumedY: kotlin.Float",
+            ),
+            // The length is -1, all bits set, while the player does not know it.
+            EventPayloadType::MediaState => output.push_str(
+                ", val state: MediaState, val durationMs: Long, val positionMs: Long",
+            ),
+            EventPayloadType::MediaError => {
+                output.push_str(", val code: MediaErrorCode, val message: String");
+            }
+            // `flags` holds the bits the event defines (`WebViewWire.FLAG_*`, or a
+            // `WebViewWire.FOCUS_*` word for `WebFocusLeaving`).
+            EventPayloadType::WebText => {
+                output.push_str(", val requestId: Int, val flags: Int, val text: String")
+            }
+            // `headers` is `name\u0000value\u0000` pairs.
+            EventPayloadType::WebResourceRequest => output.push_str(
+                ", val requestId: Int, val method: String, val url: String, val headers: String, val body: ByteArray",
+            ),
+            EventPayloadType::PowerMode => output.push_str(", val mode: PowerMode"),
             EventPayloadType::Pointer => output.push_str(
                 ", val kind: PointerKind, val pointerId: Int, val pointerType: PointerType, val x: kotlin.Float, val y: kotlin.Float, val buttons: Int, val button: Int, val modifiers: Int, val clickCount: Int, val deltaX: kotlin.Float, val deltaY: kotlin.Float, val deltaMode: WheelDeltaMode, val timestampNanos: Long",
             ),
@@ -1009,6 +1177,15 @@ object ScrollWire {
                 name = event.name
             )
             .unwrap();
+        } else if event.payload == EventPayloadType::WebResourceRequest {
+            // A request body is the page's data, so no log line that prints the event
+            // prints it.
+            writeln!(
+                output,
+                ") : HostEvent {{\n        override fun equals(other: Any?): Boolean =\n            this === other ||\n                (other is {name} && nodeId == other.nodeId && handlerId == other.handlerId &&\n                    requestId == other.requestId && method == other.method && url == other.url &&\n                    headers == other.headers && body.contentEquals(other.body))\n\n        override fun hashCode(): Int = ((nodeId * 31 + requestId) * 31 + url.hashCode()) * 31 + body.contentHashCode()\n\n        override fun toString(): String =\n            \"{name}(nodeId=$nodeId, requestId=$requestId, method=$method, url=$url, bodyLength=${{body.size}})\"\n    }}",
+                name = event.name
+            )
+            .unwrap();
         } else if event.payload == EventPayloadType::ClipboardText {
             // What the clipboard held can be anything the user copied, so no log line that
             // prints the event prints the text.
@@ -1085,6 +1262,12 @@ object Protocol {
     private const val TAG_SET_SELECTIONS = 41
     private const val TAG_FORMAT_TEXT = 42
     private const val TAG_SET_RICH_TEXT = 43
+    private const val TAG_WEB_VIEW_ACTION = 44
+    private const val TAG_WEB_POST_MESSAGE = 45
+    private const val TAG_WEB_EVALUATE_JAVASCRIPT = 46
+    private const val TAG_WEB_ANSWER_RESOURCE = 47
+    private const val TAG_WEB_FAIL_RESOURCE = 48
+    private const val TAG_MEDIA_ACTION = 49
     private const val ENVELOPE_LENGTH = 12
     private const val ANIMATION_HEADER_LENGTH = 52
     private const val KEYFRAME_HEAD_LENGTH = 24
@@ -1370,6 +1553,163 @@ object Protocol {
                         Mutation.FocusNativeView(
                             nodeId = readU32(batch, base, available, offset + 4).toInt(),
                             focus = focus == 1L,
+                        )
+                    }
+                    TAG_MEDIA_ACTION -> {
+                        requireRecordLength(length, 24, offset)
+                        val op = mediaOp(readU16(batch, base, available, offset + 8), offset + 8)
+                        if (readU16(batch, base, available, offset + 10) != 0) {
+                            throw ProtocolException("reserved half word is not zero", offset + 10)
+                        }
+                        if (readU32(batch, base, available, offset + 12) != 0L) {
+                            throw ProtocolException("reserved word is not zero", offset + 12)
+                        }
+                        val positionMs = readU64(batch, base, available, offset + 16)
+                        // A play or a pause carrying a position would have it dropped
+                        // without a word, so the record is one the sides disagree on.
+                        if ((op == MediaOp.Play || op == MediaOp.Pause) && positionMs != 0L) {
+                            throw ProtocolException("a $op carries the position $positionMs", offset + 16)
+                        }
+                        Mutation.MediaAction(
+                            nodeId = readU32(batch, base, available, offset + 4).toInt(),
+                            op = op,
+                            positionMs = positionMs,
+                        )
+                    }
+                    TAG_WEB_VIEW_ACTION -> {
+                        requireRecordLength(length, 16, offset)
+                        Mutation.WebViewAction(
+                            nodeId = readU32(batch, base, available, offset + 4).toInt(),
+                            op = readU32(batch, base, available, offset + 8).toInt(),
+                            value = kotlin.Float.fromBits(readU32(batch, base, available, offset + 12).toInt()),
+                        )
+                    }
+                    TAG_WEB_POST_MESSAGE -> {
+                        // A record whose head cannot be read is a framing error; one whose
+                        // text does not add up still names its node, and the table reports
+                        // it as a web command it could not carry out.
+                        if (length < 16) requireRecordLength(length, 16, offset)
+                        val nodeId = readU32(batch, base, available, offset + 4).toInt()
+                        val flags = readU16(batch, base, available, offset + 8)
+                        val reserved = readU16(batch, base, available, offset + 10)
+                        val textLength = readU32(batch, base, available, offset + 12)
+                        val asset = (flags and WebViewWire.CONTENT_ASSET) != 0
+                        val problem = webTextProblem(length, 16, flags, reserved, textLength)
+                        if (problem == null && asset) {
+                            Mutation.WebPostMessage(nodeId, "", assetId = readU32(batch, base, available, offset + 16).toInt())
+                        } else {
+                            val json = if (problem == null) {
+                                inlineText(batch, base, available, offset + 16, textLength.toInt())
+                            } else {
+                                null
+                            }
+                            if (json == null) {
+                                Mutation.WebPostMessage(nodeId, "", "a WebPostMessage record ${problem ?: "carries text that is not UTF-8"}")
+                            } else {
+                                Mutation.WebPostMessage(nodeId, json)
+                            }
+                        }
+                    }
+                    TAG_WEB_EVALUATE_JAVASCRIPT -> {
+                        if (length < 20) requireRecordLength(length, 20, offset)
+                        val nodeId = readU32(batch, base, available, offset + 4).toInt()
+                        val requestId = readU32(batch, base, available, offset + 8).toInt()
+                        val flags = readU16(batch, base, available, offset + 12)
+                        val reserved = readU16(batch, base, available, offset + 14)
+                        val textLength = readU32(batch, base, available, offset + 16)
+                        val asset = (flags and WebViewWire.CONTENT_ASSET) != 0
+                        val problem = webTextProblem(length, 20, flags, reserved, textLength)
+                        val script = if (problem == null && !asset) {
+                            inlineText(batch, base, available, offset + 20, textLength.toInt())
+                        } else {
+                            null
+                        }
+                        if (problem == null && asset) {
+                            Mutation.WebEvaluateJavascript(
+                                nodeId,
+                                requestId,
+                                "",
+                                assetId = readU32(batch, base, available, offset + 20).toInt(),
+                            )
+                        } else if (script == null) {
+                            Mutation.WebEvaluateJavascript(
+                                nodeId,
+                                requestId,
+                                "",
+                                "a WebEvaluateJavascript record ${problem ?: "carries a script that is not UTF-8"}",
+                            )
+                        } else {
+                            Mutation.WebEvaluateJavascript(nodeId, requestId, script)
+                        }
+                    }
+                    TAG_WEB_ANSWER_RESOURCE -> {
+                        if (length < 28) requireRecordLength(length, 28, offset)
+                        val nodeId = readU32(batch, base, available, offset + 4).toInt()
+                        val requestId = readU32(batch, base, available, offset + 8).toInt()
+                        val status = readU16(batch, base, available, offset + 12)
+                        val flags = readU16(batch, base, available, offset + 14)
+                        val mimeLength = readU32(batch, base, available, offset + 16)
+                        val headersLength = readU32(batch, base, available, offset + 20)
+                        val bodyLength = readU32(batch, base, available, offset + 24)
+                        val asset = (flags and WebViewWire.ANSWER_ASSET) != 0
+                        val headAsset = (flags and WebViewWire.ANSWER_HEAD_ASSET) != 0
+                        val problem = webPartsProblem(length, 28, longArrayOf(mimeLength, headersLength, bodyLength))
+                            ?: when {
+                                (flags and (WebViewWire.ANSWER_ASSET or WebViewWire.ANSWER_HEAD_ASSET).inv()) != 0 ->
+                                    "has the unknown flags $flags"
+                                asset && bodyLength != 4L -> "names an asset in $bodyLength bytes, not 4"
+                                headAsset && (mimeLength != 0L || headersLength != 4L) ->
+                                    "names a MIME and headers asset in $mimeLength and $headersLength bytes, not 0 and 4"
+                                else -> null
+                            }
+                        val mimeAt = offset + 28
+                        val headersAt = mimeAt + mimeLength.toInt()
+                        val bodyAt = headersAt + headersLength.toInt()
+                        val headAssetId = if (problem == null && headAsset) readU32(batch, base, available, headersAt).toInt() else 0
+                        val mime = when {
+                            problem != null -> null
+                            headAsset -> ""
+                            else -> inlineText(batch, base, available, mimeAt, mimeLength.toInt())
+                        }
+                        val headers = when {
+                            mime == null -> null
+                            headAsset -> ""
+                            else -> inlineText(batch, base, available, headersAt, headersLength.toInt())
+                        }
+                        val headersProblem = when {
+                            problem != null -> problem
+                            mime == null || headers == null -> "carries a MIME type or headers that are not UTF-8"
+                            headers.isNotEmpty() && (!headers.endsWith('\u0000') || headers.count { it == '\u0000' } % 2 != 0) ->
+                                "carries headers that are not name and value pairs"
+                            else -> null
+                        }
+                        if (headersProblem != null) {
+                            Mutation.WebAnswerResource(
+                                nodeId, requestId, status, flags, "", "", ByteArray(0), 0,
+                                "a WebAnswerResource record $headersProblem",
+                            )
+                        } else if (asset) {
+                            Mutation.WebAnswerResource(
+                                nodeId, requestId, status, flags, mime!!, headers!!, ByteArray(0),
+                                readU32(batch, base, available, bodyAt).toInt(),
+                                headAssetId = headAssetId,
+                            )
+                        } else {
+                            Mutation.WebAnswerResource(
+                                nodeId, requestId, status, flags, mime!!, headers!!,
+                                inlineBytes(batch, base, available, bodyAt, bodyLength.toInt()), 0,
+                                headAssetId = headAssetId,
+                            )
+                        }
+                    }
+                    TAG_WEB_FAIL_RESOURCE -> {
+                        requireRecordLength(length, 16, offset)
+                        if (readU32(batch, base, available, offset + 12) != 0L) {
+                            throw ProtocolException("reserved word is not zero", offset + 12)
+                        }
+                        Mutation.WebFailResource(
+                            nodeId = readU32(batch, base, available, offset + 4).toInt(),
+                            requestId = readU32(batch, base, available, offset + 8).toInt(),
                         )
                     }
                     TAG_EDIT_CODE_GROUP -> {
@@ -1724,7 +2064,7 @@ object Protocol {
                 )
                 .unwrap();
             }
-            EventPayloadType::ProtocolError => {
+            EventPayloadType::ProtocolError | EventPayloadType::MediaError => {
                 writeln!(
                     output,
                     "                is HostEvent.{} -> event.message.toByteArray(StandardCharsets.UTF_8)",
@@ -1782,6 +2122,27 @@ object Protocol {
                 )
                 .unwrap();
             }
+            // A web text too long for its record follows the record in the same buffer,
+            // the way a string arena does. One that fits rides inside, written below.
+            EventPayloadType::WebText => {
+                writeln!(
+                    output,
+                    "                is HostEvent.{} -> event.text.toByteArray(StandardCharsets.UTF_8).takeIf {{ !webTextFits(it.size) }}",
+                    event.name
+                )
+                .unwrap();
+            }
+            // A web request whose four parts are too long for its record has them follow
+            // the record in the same buffer, in order. Parts that fit ride inside, written
+            // below.
+            EventPayloadType::WebResourceRequest => {
+                writeln!(
+                    output,
+                    "                is HostEvent.{} -> webRequestParts(event).takeIf {{ parts -> !webRecordFits(40, parts.sumOf {{ it.size }}) }}?.let {{ parts -> parts.reduce {{ all, part -> all + part }} }}",
+                    event.name
+                )
+                .unwrap();
+            }
             EventPayloadType::None
             | EventPayloadType::TextFormat
             | EventPayloadType::ScrollChanged
@@ -1830,6 +2191,9 @@ object Protocol {
             | EventPayloadType::Density
             | EventPayloadType::AssetWanted
             | EventPayloadType::Back
+            | EventPayloadType::NestedScroll
+            | EventPayloadType::MediaState
+            | EventPayloadType::PowerMode
             | EventPayloadType::Pointer
             | EventPayloadType::CodeSelection
             | EventPayloadType::CodeVisibleRange
@@ -1857,7 +2221,32 @@ object Protocol {
 "#,
     );
     for event in EVENT_SCHEMA {
+        // A web event is as long as its head and what rides inside it, padded to four.
+        match event.payload {
+            EventPayloadType::WebText => {
+                writeln!(
+                    output,
+                    "                is HostEvent.{} -> if (text != null) 32 else webRecordLength(32, event.text.toByteArray(StandardCharsets.UTF_8).size)",
+                    event.name
+                )
+                .unwrap();
+                continue;
+            }
+            EventPayloadType::WebResourceRequest => {
+                writeln!(
+                    output,
+                    "                is HostEvent.{} -> if (text != null) 40 else webRecordLength(40, webRequestParts(event).sumOf {{ it.size }})",
+                    event.name
+                )
+                .unwrap();
+                continue;
+            }
+            _ => {}
+        }
         let length = match event.payload {
+            EventPayloadType::WebText | EventPayloadType::WebResourceRequest => {
+                unreachable!("written above")
+            }
             EventPayloadType::None => 16,
             EventPayloadType::Text => 24,
             EventPayloadType::ProtocolError => 28,
@@ -1872,7 +2261,7 @@ object Protocol {
             EventPayloadType::NotificationPermission => 20,
             EventPayloadType::CodeChange => 44,
             EventPayloadType::CodeEditRejected => 44,
-            EventPayloadType::CodeHover => 36,
+            EventPayloadType::CodeHover => 52,
             // A version and the padding that keeps the record a multiple of four.
             EventPayloadType::CodeSave => 24,
             EventPayloadType::Decoration => 24,
@@ -1885,6 +2274,13 @@ object Protocol {
             EventPayloadType::AssetWanted => 20,
             // The source word.
             EventPayloadType::Back => 20,
+            // Three words and four floats.
+            EventPayloadType::NestedScroll => 44,
+            // The state, a reserved word, then the length and the position.
+            EventPayloadType::MediaState => 40,
+            // A word and a string reference, the protocol error's shape.
+            EventPayloadType::MediaError => 28,
+            EventPayloadType::PowerMode => 20,
             EventPayloadType::Pointer => 72,
             EventPayloadType::CodeSelection => 36,
             EventPayloadType::CodeVisibleRange => 28,
@@ -2069,6 +2465,10 @@ object Protocol {
                 output.push_str("                    out.putInt(event.line)\n");
                 output.push_str("                    out.putInt(event.column)\n");
                 output.push_str("                    out.putInt(hoverPhaseTag(event.phase))\n");
+                output.push_str("                    out.putInt(event.modifiers)\n");
+                output.push_str("                    out.putFloat(event.xDp)\n");
+                output.push_str("                    out.putFloat(event.yDp)\n");
+                output.push_str("                    out.putInt(0)\n");
                 output.push_str("                }\n");
             }
             EventPayloadType::CodeSave => {
@@ -2140,6 +2540,88 @@ object Protocol {
                 writeln!(
                     output,
                     "                is HostEvent.{} -> out.putInt(backSourceTag(event.source))",
+                    event.name
+                )
+                .unwrap();
+            }
+            EventPayloadType::NestedScroll => {
+                writeln!(output, "                is HostEvent.{} -> {{", event.name).unwrap();
+                output.push_str(
+                    "                    out.putInt(nestedScrollPhaseTag(event.phase))\n",
+                );
+                output.push_str(
+                    "                    out.putInt(nestedScrollSourceTag(event.source))\n",
+                );
+                output.push_str(
+                    "                    out.putInt(nestedScrollPointerTag(event.pointerType))\n",
+                );
+                for field in ["availableX", "availableY", "consumedX", "consumedY"] {
+                    writeln!(output, "                    out.putFloat(event.{field})").unwrap();
+                }
+                output.push_str("                }\n");
+            }
+            EventPayloadType::MediaState => {
+                writeln!(output, "                is HostEvent.{} -> {{", event.name).unwrap();
+                output.push_str("                    out.putInt(mediaStateTag(event.state))\n");
+                output.push_str("                    out.putInt(0)\n");
+                output.push_str("                    out.putLong(event.durationMs)\n");
+                output.push_str("                    out.putLong(event.positionMs)\n");
+                output.push_str("                }\n");
+            }
+            EventPayloadType::MediaError => {
+                writeln!(output, "                is HostEvent.{} -> {{", event.name).unwrap();
+                output.push_str("                    out.putInt(mediaErrorCodeTag(event.code))\n");
+                output.push_str(
+                    "                    writeStringReference(out, recordLength, text!!)\n",
+                );
+                output.push_str("                }\n");
+            }
+            EventPayloadType::WebText => {
+                writeln!(output, "                is HostEvent.{} -> {{", event.name).unwrap();
+                output.push_str("                    out.putInt(event.requestId)\n");
+                output.push_str("                    out.putInt(event.flags)\n");
+                output.push_str(
+                    "                    out.putShort((if (text != null) WebViewWire.CONTENT_ASSET else 0).toShort())\n",
+                );
+                output.push_str("                    out.putShort(0)\n");
+                output.push_str("                    if (text != null) {\n");
+                output.push_str("                        // The text follows the record.\n");
+                output.push_str("                        out.putInt(text.size)\n");
+                output.push_str("                    } else {\n");
+                output.push_str(
+                    "                        val bytes = event.text.toByteArray(StandardCharsets.UTF_8)\n",
+                );
+                output.push_str("                        out.putInt(bytes.size)\n");
+                output.push_str("                        out.put(bytes)\n");
+                output.push_str(
+                    "                        repeat(recordLength - 32 - bytes.size) { out.put(0.toByte()) }\n",
+                );
+                output.push_str("                    }\n");
+                output.push_str("                }\n");
+            }
+            EventPayloadType::WebResourceRequest => {
+                writeln!(output, "                is HostEvent.{} -> {{", event.name).unwrap();
+                output.push_str("                    val parts = webRequestParts(event)\n");
+                output.push_str("                    out.putInt(event.requestId)\n");
+                output.push_str("                    for (part in parts) out.putInt(part.size)\n");
+                output.push_str(
+                    "                    out.putShort((if (text != null) WebViewWire.CONTENT_ASSET else 0).toShort())\n",
+                );
+                output.push_str("                    out.putShort(0)\n");
+                output
+                    .push_str("                    // Parts too long for the record follow it.\n");
+                output.push_str("                    if (text == null) {\n");
+                output.push_str("                        for (part in parts) out.put(part)\n");
+                output.push_str(
+                    "                        repeat(recordLength - 40 - parts.sumOf { it.size }) { out.put(0.toByte()) }\n",
+                );
+                output.push_str("                    }\n");
+                output.push_str("                }\n");
+            }
+            EventPayloadType::PowerMode => {
+                writeln!(
+                    output,
+                    "                is HostEvent.{} -> out.putInt(powerModeTag(event.mode))",
                     event.name
                 )
                 .unwrap();
@@ -2429,7 +2911,11 @@ object Protocol {
         }
     }
 
-    /**
+"#,
+    );
+    write_nested_scroll_encoder(&mut output);
+    output.push_str(
+        r#"    /**
      * Handshake payload the Renderer sends to compose_rust_host_init.
      *
      * `loopMode` says who owns the frame loop: the Renderer on desktop, the platform on
@@ -2451,6 +2937,33 @@ object Protocol {
         } finally {
             out.order(previousOrder)
         }
+    }
+
+    /**
+     * The length of a web event whose head is [head] bytes and which carries [parts] bytes
+     * inside it, padded to four. A record's length is two bytes, so a longer one cannot be
+     * sent.
+     */
+    private fun webTextFits(textLength: Int): Boolean = webRecordFits(32, textLength)
+
+    private fun webRecordFits(head: Int, parts: Int): Boolean = head + parts <= 65532
+
+    /** A scheme request's method, URL, headers and body, in their order on the wire. */
+    private fun webRequestParts(event: HostEvent.WebResourceRequested): List<ByteArray> =
+        listOf(
+            event.method.toByteArray(StandardCharsets.UTF_8),
+            event.url.toByteArray(StandardCharsets.UTF_8),
+            event.headers.toByteArray(StandardCharsets.UTF_8),
+            event.body,
+        )
+
+
+    private fun webRecordLength(head: Int, parts: Int): Int {
+        val length = (head + parts + 3) and 3.inv()
+        if (length > 65532) {
+            throw ProtocolException("a web event of $length bytes does not fit in one record", 0)
+        }
+        return length
     }
 
     private fun writeStringReference(out: ByteBuffer, offset: Int, bytes: ByteArray) {
@@ -2624,6 +3137,11 @@ object Protocol {
             crate::schema::BACK_SOURCE_SCHEMA,
         ),
         (
+            "powerModeTag",
+            "PowerMode",
+            crate::schema::POWER_MODE_SCHEMA,
+        ),
+        (
             "pointerKindTag",
             "PointerKind",
             crate::schema::POINTER_KIND_SCHEMA,
@@ -2637,6 +3155,31 @@ object Protocol {
             "wheelDeltaModeTag",
             "WheelDeltaMode",
             crate::schema::WHEEL_DELTA_MODE_SCHEMA,
+        ),
+        (
+            "nestedScrollPhaseTag",
+            "NestedScrollPhase",
+            crate::schema::NESTED_SCROLL_PHASE_SCHEMA,
+        ),
+        (
+            "nestedScrollSourceTag",
+            "NestedScrollSource",
+            crate::schema::NESTED_SCROLL_SOURCE_SCHEMA,
+        ),
+        (
+            "nestedScrollPointerTag",
+            "NestedScrollPointer",
+            crate::schema::NESTED_SCROLL_POINTER_SCHEMA,
+        ),
+        (
+            "mediaStateTag",
+            "MediaState",
+            crate::schema::MEDIA_STATE_SCHEMA,
+        ),
+        (
+            "mediaErrorCodeTag",
+            "MediaErrorCode",
+            crate::schema::MEDIA_ERROR_CODE_SCHEMA,
         ),
     ] {
         writeln!(
@@ -3111,6 +3654,56 @@ object Protocol {
         return batch.getLong(base + offset)
     }
 
+    /**
+     * Why a web record of [length] bytes, [head] of them before its parts, does not hold
+     * parts of [partLengths], or null where it does: the parts have to end inside it, and
+     * the record has to end at the next four byte boundary after them.
+     */
+    private fun webPartsProblem(length: Int, head: Int, partLengths: LongArray): String? {
+        var end = head.toLong()
+        for (part in partLengths) end += part
+        val expected = (end + 3) and 3L.inv()
+        return if (expected != length.toLong()) "is $length bytes, not $expected" else null
+    }
+
+    /**
+     * Why a `WebPostMessage` or `WebEvaluateJavascript` record does not hold together, or
+     * null where it does: known flags, a zero reserved half, a text that ends the record,
+     * and exactly four bytes where an asset id stands in for the text.
+     */
+    private fun webTextProblem(length: Int, head: Int, flags: Int, reserved: Int, textLength: Long): String? =
+        when {
+            (flags and WebViewWire.CONTENT_ASSET.inv()) != 0 -> "has the unknown flags $flags"
+            reserved != 0 -> "has a reserved half of $reserved, not 0"
+            (flags and WebViewWire.CONTENT_ASSET) != 0 && textLength != 4L ->
+                "names an asset in $textLength bytes, not 4"
+            else -> webPartsProblem(length, head, longArrayOf(textLength))
+        }
+
+    /** UTF-8 text inside a record, or null where it is not UTF-8. */
+    private fun inlineText(batch: ByteBuffer, base: Int, available: Int, at: Int, length: Int): String? {
+        requireRange(available, at, length, at)
+        if (length == 0) {
+            return ""
+        }
+        try {
+            requireUtf8(batch, base + at, length, at)
+        } catch (error: ProtocolException) {
+            return null
+        }
+        val scratch = stringBytes(length)
+        copyOut(batch, base + at, scratch, length)
+        return String(scratch, 0, length, StandardCharsets.UTF_8)
+    }
+
+    /** Bytes inside a record, copied out once. */
+    private fun inlineBytes(batch: ByteBuffer, base: Int, available: Int, at: Int, length: Int): ByteArray {
+        requireRange(available, at, length, at)
+        val copy = ByteArray(length)
+        copyOut(batch, base + at, copy, length)
+        return copy
+    }
+
     private fun requireRecordLength(actual: Int, expected: Int, offset: Int) {
         if (actual != expected) {
             throw ProtocolException("invalid record length $actual for tag", offset + 2)
@@ -3131,6 +3724,63 @@ object Protocol {
 
 /// The token tables are authored in Rust and executed in the Renderer, so they are
 /// generated into the Renderer binary at build time instead of crossing the boundary.
+/// `Protocol.encodeNestedScroll`: the record `encodeEvent` writes for a `NestedScroll`, from
+/// its fields. A nested scroll step is sent several times on every frame of a scroll, so the
+/// Renderer sends it without building an event object for each one.
+fn write_nested_scroll_encoder(output: &mut String) {
+    let event = EVENT_SCHEMA
+        .iter()
+        .find(|event| event.payload == EventPayloadType::NestedScroll)
+        .expect("the event schema has a NestedScroll event");
+    writeln!(
+        output,
+        r#"    /**
+     * Encodes one `{name}` event from its fields into `out` (little-endian), returns bytes
+     * written: the record [encodeEvent] writes for it, with no event object built first.
+     */
+    fun encodeNestedScroll(
+        nodeId: Int,
+        handlerId: Long,
+        phase: NestedScrollPhase,
+        source: NestedScrollSource,
+        pointerType: NestedScrollPointer,
+        availableX: kotlin.Float,
+        availableY: kotlin.Float,
+        consumedX: kotlin.Float,
+        consumedY: kotlin.Float,
+        out: ByteBuffer,
+    ): Int {{
+        if (out.remaining() < {length}) {{
+            throw ProtocolException("event output buffer is too small", 0)
+        }}
+        val start = out.position()
+        val previousOrder = out.order()
+        out.order(ByteOrder.LITTLE_ENDIAN)
+        try {{
+            out.putShort({tag}.toShort())
+            out.putShort({length}.toShort())
+            out.putInt(nodeId)
+            out.putLong(handlerId)
+            out.putInt(nestedScrollPhaseTag(phase))
+            out.putInt(nestedScrollSourceTag(source))
+            out.putInt(nestedScrollPointerTag(pointerType))
+            out.putFloat(availableX)
+            out.putFloat(availableY)
+            out.putFloat(consumedX)
+            out.putFloat(consumedY)
+            return out.position() - start
+        }} finally {{
+            out.order(previousOrder)
+        }}
+    }}
+"#,
+        name = event.name,
+        tag = event.tag,
+        length = 44,
+    )
+    .unwrap();
+}
+
 fn write_design_tokens(output: &mut String) {
     output.push_str(
         r#"
@@ -3691,6 +4341,28 @@ pub fn span_font_feature_vector() -> Vec<(u32, Vec<crate::font_features::FontFea
     ]
 }
 
+/// The sizes and letter spacing the mutation vector's text with span font features gives
+/// two of its runs: the second at 28 dp, the fifth spaced by 2 dp.
+pub fn span_metrics_vector() -> Vec<crate::spans::SpanMetric> {
+    use crate::spans::SpanMetric;
+    vec![
+        SpanMetric::font_size(1, 28.0),
+        SpanMetric::letter_spacing(4, 2.0),
+    ]
+}
+
+/// The mask the mutation vector puts on node 4, which it never creates: every field a
+/// different value, so a field read from the wrong half of the wrong word cannot pass.
+pub const MASK_VECTOR: Modifier = Modifier::Mask {
+    brush: 9,
+    repeat: 3,
+    size_mode: 2,
+    size_width: 64.0,
+    size_height: 32.0,
+    pos_x: 4.0,
+    pos_y: 2.0,
+};
+
 /// The five runs the text with span font features is cut into, so the runs the feature
 /// table names (the second and the fifth) are runs the text has.
 pub fn span_font_feature_runs() -> crate::spans::TextSpans {
@@ -3718,6 +4390,8 @@ pub fn generate_mutation_vector() -> Result<Vec<u8>, ProtocolError> {
     let span_font_feature_runs = span_font_feature_runs();
     let span_font_features = crate::spans::encode_feature_table(&span_font_feature_vector())
         .expect("the vector names features");
+    let span_metrics = crate::spans::encode_metrics_table(&span_metrics_vector())
+        .expect("the vector names metrics");
     let edit_group = code_edit_group_vector()?;
     let view_zones = code_view_zone_vector();
     let code_selections = code_selections_vector();
@@ -4740,12 +5414,420 @@ pub fn generate_mutation_vector() -> Result<Vec<u8>, ProtocolError> {
                 tint: Paint::Literal(Color::argb(0x66ff_ffff)),
             },
         },
+        // An alpha mask, three words, on a node the vector never creates, so the brush it
+        // names is never looked for.
+        Mutation::SetModifier {
+            node_id: 4,
+            index: 0,
+            modifier: MASK_VECTOR,
+        },
+        // The text with span font features gives two of its runs a size and a spacing of
+        // their own. It has a role, so they are carried and not drawn.
+        Mutation::SetProp {
+            node_id: 24,
+            property: PropertyKind::SpanMetrics,
+            value: PropertyValue::Bytes(&span_metrics),
+        },
+        // An animated GIF, played once and held on its last frame.
+        Mutation::RegisterAsset {
+            asset_id: 6,
+            kind: crate::schema::AssetKind::Gif,
+            bytes: b"GIF89a",
+        },
+        Mutation::Create {
+            node_id: 28,
+            widget: WidgetKind::Image,
+        },
+        Mutation::SetProp {
+            node_id: 28,
+            property: PropertyKind::ImagePlayback,
+            value: PropertyValue::Integer(2),
+        },
+        // The root box hears the nested scrolls inside it: before and after the child
+        // scrolls, and when the gesture settles (1 | 2 | 16).
+        Mutation::SetProp {
+            node_id: 1,
+            property: PropertyKind::OnNestedScroll,
+            value: PropertyValue::Integer(116),
+        },
+        Mutation::SetProp {
+            node_id: 1,
+            property: PropertyKind::NestedScrollKinds,
+            value: PropertyValue::Integer(19),
+        },
+        // A video player with every property it takes and both listeners, an audio player
+        // playing an asset, and three commands. After every older record, so none of them
+        // moves. The relative move is negative, so a reader that takes the position as
+        // unsigned cannot pass.
+        Mutation::Create {
+            node_id: 29,
+            widget: WidgetKind::VideoPlayer,
+        },
+        Mutation::SetProp {
+            node_id: 29,
+            property: PropertyKind::MediaUrl,
+            value: PropertyValue::String("file:///clips/한글.mp4"),
+        },
+        Mutation::SetProp {
+            node_id: 29,
+            property: PropertyKind::MediaPlaying,
+            value: PropertyValue::Bool(true),
+        },
+        Mutation::SetProp {
+            node_id: 29,
+            property: PropertyKind::MediaVolume,
+            value: PropertyValue::Float(0.5),
+        },
+        Mutation::SetProp {
+            node_id: 29,
+            property: PropertyKind::MediaRate,
+            value: PropertyValue::Float(1.5),
+        },
+        Mutation::SetProp {
+            node_id: 29,
+            property: PropertyKind::MediaPositionIntervalMs,
+            value: PropertyValue::Integer(250),
+        },
+        Mutation::SetProp {
+            node_id: 29,
+            property: PropertyKind::VideoPoster,
+            value: PropertyValue::Integer(5),
+        },
+        Mutation::SetProp {
+            node_id: 29,
+            property: PropertyKind::MediaBackground,
+            value: PropertyValue::Bool(true),
+        },
+        Mutation::SetProp {
+            node_id: 29,
+            property: PropertyKind::OnMediaStateChanged,
+            value: PropertyValue::Integer(401),
+        },
+        Mutation::SetProp {
+            node_id: 29,
+            property: PropertyKind::OnMediaError,
+            value: PropertyValue::Integer(402),
+        },
+        Mutation::Create {
+            node_id: 30,
+            widget: WidgetKind::AudioPlayer,
+        },
+        Mutation::SetProp {
+            node_id: 30,
+            property: PropertyKind::MediaAsset,
+            value: PropertyValue::Integer(7),
+        },
+        Mutation::SetProp {
+            node_id: 30,
+            property: PropertyKind::MediaDescription,
+            value: PropertyValue::String("에피소드 12"),
+        },
+        Mutation::SetProp {
+            node_id: 30,
+            property: PropertyKind::MediaMuted,
+            value: PropertyValue::Bool(true),
+        },
+        Mutation::SetProp {
+            node_id: 30,
+            property: PropertyKind::MediaLooping,
+            value: PropertyValue::Bool(true),
+        },
+        Mutation::SetProp {
+            node_id: 30,
+            property: PropertyKind::MediaControls,
+            value: PropertyValue::Bool(false),
+        },
+        Mutation::MediaAction {
+            node_id: 29,
+            op: crate::schema::MediaOp::Seek,
+            position_ms: 1500,
+        },
+        Mutation::MediaAction {
+            node_id: 29,
+            op: crate::schema::MediaOp::SeekBy,
+            position_ms: -2500,
+        },
+        Mutation::MediaAction {
+            node_id: 30,
+            op: crate::schema::MediaOp::Play,
+            position_ms: 0,
+        },
     ];
     let mut encoder = BatchEncoder::default();
     for mutation in &mutations {
         encoder.encode(mutation)?;
     }
+    // A web view with every property, then each of its commands. Last, after every older
+    // record, so none of them moves.
+    let web_lists = WebViewVectorLists::new();
+    for mutation in web_view_vector_mutations(&web_lists) {
+        encoder.encode(&mutation)?;
+    }
     Ok(encoder.finish()?.to_vec())
+}
+
+/// The length the event vector's video player reports, with bits in both halves of its
+/// `u64`.
+pub const MEDIA_VECTOR_DURATION_MS: u64 = 0x0000_0001_0000_07d0;
+
+/// The node the web view records of the protocol vectors name.
+pub const WEB_VIEW_VECTOR_NODE: u32 = 31;
+/// The handler id of the first of the web view's eleven handlers in the vectors, in
+/// property tag order (`OnWebNavigationStarting` first); each next one is one more.
+pub const WEB_VIEW_VECTOR_FIRST_HANDLER: i64 = 403;
+pub const WEB_VIEW_VECTOR_URL: &str = "https://example.com/한글";
+pub const WEB_VIEW_VECTOR_HTML: &str = "<p>안녕</p>";
+pub const WEB_VIEW_VECTOR_BASE_URL: &str = "app://local/";
+pub const WEB_VIEW_VECTOR_PROFILE: &str = "work";
+pub const WEB_VIEW_VECTOR_SCRIPTS: [&str; 2] = ["window.ready = 1;", "한"];
+pub const WEB_VIEW_VECTOR_USER_AGENT_SUFFIX: &str = "Ember/1";
+pub const WEB_VIEW_VECTOR_SCHEMES: [&str; 2] = ["app", "ember"];
+pub const WEB_VIEW_VECTOR_ORIGINS: [&str; 1] = ["https://example.com"];
+pub const WEB_VIEW_VECTOR_FILE_ROOT: &str = "/srv/문서";
+
+/// The three string list properties of the vector's web view, encoded.
+pub struct WebViewVectorLists {
+    pub scripts: Vec<u8>,
+    pub schemes: Vec<u8>,
+    pub origins: Vec<u8>,
+}
+
+impl WebViewVectorLists {
+    pub fn new() -> Self {
+        let mut lists = Self {
+            scripts: Vec::new(),
+            schemes: Vec::new(),
+            origins: Vec::new(),
+        };
+        crate::protocol::encode_string_list(&WEB_VIEW_VECTOR_SCRIPTS, &mut lists.scripts);
+        crate::protocol::encode_string_list(&WEB_VIEW_VECTOR_SCHEMES, &mut lists.schemes);
+        crate::protocol::encode_string_list(&WEB_VIEW_VECTOR_ORIGINS, &mut lists.origins);
+        lists
+    }
+}
+
+impl Default for WebViewVectorLists {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The web view records at the end of the mutation vector: the node with every property
+/// and handler, then each command. The text and the bytes are chosen so a reader that
+/// takes the wrong length, the wrong padding or the wrong part cannot pass: Korean text,
+/// lengths that are not multiples of four, headers, and an answer of each body kind.
+pub fn web_view_vector_mutations(lists: &WebViewVectorLists) -> Vec<Mutation<'_>> {
+    use crate::protocol::{WebAnswerHead, WebResourceBody, WebTextBody};
+    let node_id = WEB_VIEW_VECTOR_NODE;
+    let mut records = vec![Mutation::Create {
+        node_id,
+        widget: WidgetKind::WebView,
+    }];
+    for (property, value) in [
+        (
+            PropertyKind::WebUrl,
+            PropertyValue::String(WEB_VIEW_VECTOR_URL),
+        ),
+        (
+            PropertyKind::WebHtml,
+            PropertyValue::String(WEB_VIEW_VECTOR_HTML),
+        ),
+        (
+            PropertyKind::WebBaseUrl,
+            PropertyValue::String(WEB_VIEW_VECTOR_BASE_URL),
+        ),
+        (PropertyKind::WebDevTools, PropertyValue::Bool(true)),
+        (
+            PropertyKind::WebProfile,
+            PropertyValue::String(WEB_VIEW_VECTOR_PROFILE),
+        ),
+        (
+            PropertyKind::WebDocumentStartScripts,
+            PropertyValue::Bytes(&lists.scripts),
+        ),
+        (
+            PropertyKind::WebUserAgentSuffix,
+            PropertyValue::String(WEB_VIEW_VECTOR_USER_AGENT_SUFFIX),
+        ),
+        (
+            PropertyKind::WebSchemes,
+            PropertyValue::Bytes(&lists.schemes),
+        ),
+        (
+            PropertyKind::WebAllowedOrigins,
+            PropertyValue::Bytes(&lists.origins),
+        ),
+        (
+            PropertyKind::WebFileRoot,
+            PropertyValue::String(WEB_VIEW_VECTOR_FILE_ROOT),
+        ),
+    ] {
+        records.push(Mutation::SetProp {
+            node_id,
+            property,
+            value,
+        });
+    }
+    for (index, property) in WEB_VIEW_HANDLER_PROPERTIES.iter().enumerate() {
+        records.push(Mutation::SetProp {
+            node_id,
+            property: *property,
+            value: PropertyValue::Integer(WEB_VIEW_VECTOR_FIRST_HANDLER + index as i64),
+        });
+    }
+    records.extend([
+        Mutation::WebViewAction {
+            node_id,
+            op: crate::schema::WebViewOp::SetZoom,
+            value: 1.25,
+        },
+        Mutation::WebViewAction {
+            node_id,
+            op: crate::schema::WebViewOp::Reload,
+            value: 0.0,
+        },
+        Mutation::WebPostMessage {
+            node_id,
+            json: WebTextBody::Inline("{\"한\":1}"),
+        },
+        Mutation::WebEvaluateJavascript {
+            node_id,
+            request_id: 7,
+            script: WebTextBody::Inline("document.title = '제목'"),
+        },
+        Mutation::WebPostMessage {
+            node_id,
+            json: WebTextBody::Asset(8),
+        },
+        Mutation::WebEvaluateJavascript {
+            node_id,
+            request_id: 8,
+            script: WebTextBody::Asset(9),
+        },
+        Mutation::WebAnswerResource {
+            node_id,
+            request_id: 9,
+            status: 200,
+            head: WebAnswerHead::Inline {
+                mime: "text/html",
+                headers: "x-a\0b\0",
+            },
+            body: WebResourceBody::Inline(b"<b>hi</b>"),
+        },
+        Mutation::WebAnswerResource {
+            node_id,
+            request_id: 10,
+            status: 206,
+            head: WebAnswerHead::Inline {
+                mime: "application/wasm",
+                headers: "",
+            },
+            body: WebResourceBody::Asset(5),
+        },
+        Mutation::WebFailResource {
+            node_id,
+            request_id: 11,
+        },
+    ]);
+    records
+}
+
+/// A web view's handler properties in tag order.
+pub const WEB_VIEW_HANDLER_PROPERTIES: [PropertyKind; 11] = [
+    PropertyKind::OnWebNavigationStarting,
+    PropertyKind::OnWebNewWindowRequested,
+    PropertyKind::OnWebLoadFinished,
+    PropertyKind::OnWebTitleChanged,
+    PropertyKind::OnWebMessage,
+    PropertyKind::OnWebResourceRequested,
+    PropertyKind::OnWebResourceCancelled,
+    PropertyKind::OnWebScriptResult,
+    PropertyKind::OnWebFocusLeaving,
+    PropertyKind::OnWebProcessGone,
+    PropertyKind::OnWebViewUnavailable,
+];
+
+/// The handler id the vectors give the web view's handler at `index` of
+/// [`WEB_VIEW_HANDLER_PROPERTIES`].
+const fn web_vector_handler(index: u64) -> u64 {
+    WEB_VIEW_VECTOR_FIRST_HANDLER as u64 + index
+}
+
+/// The web view events at the end of the event vector, one of each in tag order, each to
+/// its handler on the vector's web view node, then the web page's parent report.
+pub fn web_view_vector_events() -> Vec<HostEvent<'static>> {
+    use crate::schema::WebTextEvent;
+    let node = WEB_VIEW_VECTOR_NODE;
+    let text =
+        |event: WebTextEvent, handler: u64, request_id: u32, flags: u32, words: &'static str| {
+            HostEvent {
+                node_id: node,
+                handler_id: web_vector_handler(handler),
+                payload: EventPayload::WebText {
+                    event,
+                    request_id,
+                    flags,
+                    text: words,
+                },
+            }
+        };
+    vec![
+        text(
+            WebTextEvent::Unavailable,
+            10,
+            0,
+            0,
+            "WebView2 runtime not found",
+        ),
+        text(
+            WebTextEvent::NavigationStarting,
+            0,
+            0,
+            1,
+            "https://example.com/next",
+        ),
+        text(
+            WebTextEvent::NewWindowRequested,
+            1,
+            0,
+            0,
+            "https://example.org/",
+        ),
+        text(
+            WebTextEvent::LoadFinished,
+            2,
+            0,
+            1,
+            "data:text/html,<p>1</p>",
+        ),
+        text(WebTextEvent::TitleChanged, 3, 0, 0, "제목"),
+        text(WebTextEvent::Message, 4, 0, 0, "{\"한\":1}"),
+        HostEvent {
+            node_id: node,
+            handler_id: web_vector_handler(5),
+            payload: EventPayload::WebResourceRequest {
+                request_id: 9,
+                method: "POST",
+                url: "app://local/index.html",
+                headers: "accept\0text/html\0",
+                body: &[0x00, 0xff, 0x7f],
+            },
+        },
+        text(WebTextEvent::ResourceCancelled, 6, 10, 0, ""),
+        text(WebTextEvent::ScriptResult, 7, 7, 0, "2"),
+        text(WebTextEvent::FocusLeaving, 8, 0, 1, ""),
+        text(WebTextEvent::ProcessGone, 9, 0, 0, "crashed"),
+        // The web target's overlay element, the first entry of its element registry.
+        HostEvent {
+            node_id: 0,
+            handler_id: 0,
+            payload: EventPayload::NativeViewParent {
+                handle: crate::schema::NativeHandle(1),
+                kind: crate::schema::NativeParentKind::Dom,
+                scale: 1.5,
+            },
+        },
+    ]
 }
 
 /// The platform view handle the mutation vector attaches and the window handle the event
@@ -4920,6 +6002,10 @@ pub fn generate_event_vector() -> Result<Vec<u8>, ProtocolError> {
                 line: 0,
                 column: 4,
                 phase: crate::schema::HoverPhase::Rest,
+                // Alt held, the pointer at (312.5, 96.25) dp in the window.
+                modifiers: 4,
+                x_dp: 312.5,
+                y_dp: 96.25,
             },
         },
         HostEvent {
@@ -5287,10 +6373,73 @@ pub fn generate_event_vector() -> Result<Vec<u8>, ProtocolError> {
                 source: crate::schema::BackSource::EdgeSwipe,
             },
         },
+        // Files that entered the drop target leaving it without a drop, to its leave
+        // handler.
+        HostEvent {
+            node_id: 19,
+            handler_id: 303,
+            payload: EventPayload::FilesLeft,
+        },
+        // A pull past the top of a scroll column: what is left after the column took 12.5
+        // pixels of a finger's drag, to the root box's nested scroll handler. Every field
+        // is a different value, so a field read from the wrong word cannot pass.
+        HostEvent {
+            node_id: 1,
+            handler_id: 116,
+            payload: EventPayload::NestedScroll {
+                phase: crate::schema::NestedScrollPhase::PostScroll,
+                source: crate::schema::NestedScrollSource::Drag,
+                pointer_type: crate::schema::NestedScrollPointer::Touch,
+                available_x: -1.25,
+                available_y: 37.5,
+                consumed_x: 0.5,
+                consumed_y: 12.5,
+            },
+        },
+        // The video player of the mutation vector became ready, with its length, then
+        // reported its position while playing, and the audio player failed. The length
+        // fills both halves of its `u64`.
+        HostEvent {
+            node_id: 29,
+            handler_id: 401,
+            payload: EventPayload::MediaStateChanged {
+                state: crate::schema::MediaState::Ready,
+                duration_ms: Some(MEDIA_VECTOR_DURATION_MS),
+                position_ms: 0,
+            },
+        },
+        HostEvent {
+            node_id: 29,
+            handler_id: 401,
+            payload: EventPayload::MediaPosition {
+                state: crate::schema::MediaState::Playing,
+                duration_ms: Some(MEDIA_VECTOR_DURATION_MS),
+                position_ms: 1500,
+            },
+        },
+        HostEvent {
+            node_id: 29,
+            handler_id: 402,
+            payload: EventPayload::MediaError {
+                code: crate::schema::MediaErrorCode::Network,
+                message: "no such file",
+            },
+        },
     ];
+    // The platform starting to save power, addressed to the Host. It follows the web view
+    // block, so the records before it keep their offsets.
+    let power_mode = HostEvent {
+        node_id: 0,
+        handler_id: 0,
+        payload: EventPayload::PowerModeChanged(crate::schema::PowerMode::Low),
+    };
     let mut output = Vec::new();
     let mut encoded = Vec::new();
-    for event in &events {
+    for event in events
+        .iter()
+        .chain(&web_view_vector_events())
+        .chain(std::iter::once(&power_mode))
+    {
         encode_event(event, &mut encoded)?;
         output.extend_from_slice(&encoded);
     }
@@ -5306,15 +6455,38 @@ pub fn generate_vector_description() -> String {
   "mutations": {{
     "file": "mutations.bin",
     "description": "One batch covering every record, property value, modifier layout, drawing command, asset, message, notification command, palette entry, text run, split pane property, the HTML and CSS drawing elements, the animations the Renderer plays and code editor record",
-    "recordCount": 165,
+    "recordCount": 203,
     "palette": [
       {{ "role": "Primary", "scheme": "Light", "argb": "ffe8590c" }},
       {{ "role": "Primary", "scheme": "Dark", "argb": "ffff8a4c" }},
       {{ "role": "SyntaxKeyword", "scheme": "Light", "argb": "80112233" }}
     ],
     "spanRecordLength": 36,
-    "strings": ["안녕", "compose", " token", "필터", "New", "삭제했습니다", "Undo", "session/7", "세션이 끝났습니다", "테스트 214개 통과", "세션", "열기", "", "session/7", "fn main() {{\n    let 한 = \"😀\";\n}}\n", "mut ", "문서", "보조 창", "ws/1:2", "tab/3", "파일 고르기", "/home/한글", "보고서.txt", "이미지\u0000png,jpg\u0000문서\u0000pdf,txt", "초대 링크", "dev.darkpyonix.composerust.samples.todo", "tasks.tsv", "", "새 문서.txt", "제목\n굵게 보통\n항목"],
-    "assets": [{{ "assetId": 5, "kind": "Png", "bytes": "89504e47" }}]
+    "strings": ["안녕", "compose", " token", "필터", "New", "삭제했습니다", "Undo", "session/7", "세션이 끝났습니다", "테스트 214개 통과", "세션", "열기", "", "session/7", "fn main() {{\n    let 한 = \"😀\";\n}}\n", "mut ", "문서", "보조 창", "ws/1:2", "tab/3", "파일 고르기", "/home/한글", "보고서.txt", "이미지\u0000png,jpg\u0000문서\u0000pdf,txt", "초대 링크", "dev.darkpyonix.composerust.samples.todo", "tasks.tsv", "", "새 문서.txt", "제목\n굵게 보통\n항목", "file:///clips/한글.mp4", "에피소드 12"],
+    "assets": [{{ "assetId": 5, "kind": "Png", "bytes": "89504e47" }}],
+    "webView": {{
+      "description": "The last 31 records: a WebView on node 31 with every property and its eleven handlers (403 to 413 in property tag order), then WebViewAction SetZoom 1.25 and Reload, WebPostMessage, WebEvaluateJavascript, the same two naming assets 8 and 9, a WebAnswerResource with an inline body and one naming asset 5, and WebFailResource",
+      "nodeId": 31,
+      "url": "https://example.com/한글",
+      "html": "<p>안녕</p>",
+      "baseUrl": "app://local/",
+      "devTools": true,
+      "profile": "work",
+      "documentStartScripts": ["window.ready = 1;", "한"],
+      "userAgentSuffix": "Ember/1",
+      "schemes": ["app", "ember"],
+      "allowedOrigins": ["https://example.com"],
+      "fileRoot": "/srv/문서",
+      "firstHandlerId": 403,
+      "actions": [{{ "op": 4, "value": 1.25 }}, {{ "op": 0, "value": 0.0 }}],
+      "postMessage": "{{\"한\":1}}",
+      "evaluateJavascript": {{ "requestId": 7, "script": "document.title = '제목'" }},
+      "answers": [
+        {{ "requestId": 9, "status": 200, "flags": 0, "mime": "text/html", "headers": "x-a\u0000b\u0000", "body": "3c623e68693c2f623e" }},
+        {{ "requestId": 10, "status": 206, "flags": 1, "mime": "application/wasm", "headers": "", "assetId": 5 }}
+      ],
+      "failRequestId": 11
+    }}
   }},
   "transform3d": {{
     "file": "transform3d.bin",
@@ -5341,7 +6513,7 @@ pub fn generate_vector_description() -> String {
   }},
   "events": {{
     "file": "events.bin",
-    "description": "Fifty-six independently decodable event records concatenated in schema order",
+    "description": "Independently decodable event records concatenated in schema order, then the web view reports, the web page parent report and the power mode report last",
     "records": [
       {{ "type": "Clicked", "offset": 0, "length": 16, "nodeId": 7, "handlerId": 11 }},
       {{ "type": "TextChanged", "offset": 16, "length": 30, "nodeId": 8, "handlerId": 12, "text": "한글" }},
@@ -5356,49 +6528,67 @@ pub fn generate_vector_description() -> String {
       {{ "type": "NotificationPermissionChanged", "offset": 295, "length": 20, "nodeId": 0, "handlerId": 0, "state": "Denied" }},
       {{ "type": "CodeChanged", "offset": 315, "length": 48, "nodeId": 12, "handlerId": 18, "version": 1, "startLine": 1, "startColumn": 8, "endLine": 1, "endColumn": 8, "text": "mut " }},
       {{ "type": "CodeEditRejected", "offset": 363, "length": 44, "nodeId": 12, "handlerId": 19, "requestId": 7, "baseVersion": 0, "currentVersion": 2, "startLine": 1, "startColumn": 8, "endLine": 1, "endColumn": 9 }},
-      {{ "type": "CodeHovered", "offset": 407, "length": 36, "nodeId": 12, "handlerId": 20, "decoration": 42, "line": 0, "column": 4, "phase": "Rest" }},
-      {{ "type": "CodeSaveRequested", "offset": 443, "length": 24, "nodeId": 12, "handlerId": 21, "version": 2 }},
-      {{ "type": "DecorationActivated", "offset": 467, "length": 24, "nodeId": 12, "handlerId": 22, "decoration": 41 }},
-      {{ "type": "AnimationEvent", "offset": 491, "length": 40, "nodeId": 8, "handlerId": 0, "animationId": 7, "kind": "End", "property": "Transform", "slot": 2, "iteration": 3, "elapsedMs": 3000.0, "timeNanos": 123456789012 }},
-      {{ "type": "ReducedMotionChanged", "offset": 531, "length": 20, "nodeId": 0, "handlerId": 0, "state": "On" }},
-      {{ "type": "Pointer", "offset": 551, "length": 72, "nodeId": 13, "handlerId": 23, "kind": "Down", "pointerId": 1, "pointerType": "Mouse", "x": 12.5, "y": -3.0, "buttons": 9, "button": 8, "modifiers": 5, "clickCount": 2, "deltaX": 0.0, "deltaY": 0.0, "deltaMode": "Pixel", "timestampNanos": 987654321000 }},
-      {{ "type": "SelectionChanged", "offset": 623, "length": 36, "nodeId": 12, "handlerId": 23, "version": 2, "anchorLine": 1, "anchorColumn": 12, "activeLine": 0, "activeColumn": 3 }},
-      {{ "type": "VisibleRangeChanged", "offset": 659, "length": 28, "nodeId": 12, "handlerId": 24, "version": 2, "firstLine": 0, "lastLine": 3 }},
-      {{ "type": "EditorFocusChanged", "offset": 687, "length": 24, "nodeId": 12, "handlerId": 25, "focused": true }},
-      {{ "type": "FoldChanged", "offset": 711, "length": 24, "nodeId": 12, "handlerId": 26, "startLine": 0, "collapsed": true }},
-      {{ "type": "CompositionChanged", "offset": 735, "length": 24, "nodeId": 12, "handlerId": 27, "composing": true }},
-      {{ "type": "WindowCloseRequested", "offset": 759, "length": 16, "nodeId": 20, "handlerId": 201 }},
-      {{ "type": "WindowFocusChanged", "offset": 775, "length": 20, "nodeId": 20, "handlerId": 202, "focused": true }},
-      {{ "type": "WindowMoved", "offset": 795, "length": 32, "nodeId": 20, "handlerId": 203, "x": 100.5, "y": -20.0, "width": 800.0, "height": 600.0 }},
-      {{ "type": "WindowDrag", "offset": 827, "length": 32, "nodeId": 20, "handlerId": 204, "phase": 2, "screenX": 640.25, "screenY": 360.5, "overWindow": 21 }},
-      {{ "type": "WindowDragOver", "offset": 859, "length": 32, "nodeId": 1, "handlerId": 207, "kind": 4, "window": 20, "x": 12.5, "y": 3.0 }},
-      {{ "type": "WindowUnavailable", "offset": 891, "length": 16, "nodeId": 20, "handlerId": 205 }},
-      {{ "type": "WindowClosed", "offset": 907, "length": 16, "nodeId": 20, "handlerId": 206 }},
-      {{ "type": "WindowRequested", "offset": 923, "length": 34, "nodeId": 0, "handlerId": 0, "request": 3, "key": "ws/1:2" }},
-      {{ "type": "ApplicationReopen", "offset": 957, "length": 16, "nodeId": 0, "handlerId": 0 }},
-      {{ "type": "FileDialogResult", "offset": 973, "length": 73, "nodeId": 0, "handlerId": 0, "request": 7, "status": "Chosen", "filter": 1, "paths": "/Users/한글/문서.txt\u0000/tmp/a b.png" }},
-      {{ "type": "ClipboardText", "offset": 1046, "length": 51, "nodeId": 0, "handlerId": 0, "request": 9, "status": 1, "textLength": 15, "text": "한글\n줄 🙂" }},
-      {{ "type": "IoAnswer", "offset": 1097, "length": 37, "nodeId": 0, "handlerId": 0, "request": 11, "status": "Ok", "data": "eab09200ff" }},
-      {{ "type": "IoAnswer", "offset": 1134, "length": 36, "nodeId": 0, "handlerId": 0, "request": 2147483665, "status": "Ok", "data": "00ff7f80" }},
-      {{ "type": "FileHandles", "offset": 1170, "length": 71, "nodeId": 0, "handlerId": 0, "request": 7, "status": "Chosen", "filter": 1, "delivery": "Handle", "firstHandle": 3, "names": "문서.txt\u0000사진", "kinds": "fd" }},
-      {{ "type": "StorageLocation", "offset": 1241, "length": 82, "nodeId": 0, "handlerId": 0, "text": "/data/user/0/dev.darkpyonix.composerust.samples.todo/files" }},
-      {{ "type": "ScrollChanged", "offset": 1323, "length": 72, "nodeId": 10, "handlerId": 21, "item": 3, "flags": 3, "xPx": 0.0, "yPx": 700.5, "maxXPx": 0.0, "maxYPx": -1.0, "viewportWidthPx": 320.0, "viewportHeightPx": 300.0 }},
-      {{ "type": "CodeMetrics", "offset": 1395, "length": 24, "nodeId": 12, "handlerId": 28, "value": 40.0 }},
-      {{ "type": "CodeScrolled", "offset": 1419, "length": 24, "nodeId": 12, "handlerId": 29, "value": 1234.5 }},
-      {{ "type": "MotionFinished", "offset": 1443, "length": 24, "nodeId": 14, "handlerId": 30, "widthDp": 240.5, "heightDp": 0.0 }},
-      {{ "type": "CaretRect", "offset": 1467, "length": 40, "nodeId": 12, "handlerId": 30, "line": 1, "column": 8, "x": 120.5, "y": 64.25, "width": 2.0, "height": 20.0 }},
-      {{ "type": "PositionRect", "offset": 1507, "length": 40, "nodeId": 12, "handlerId": 0, "request": 17, "found": true, "x": 88.75, "y": 64.25, "width": 2.0, "height": 20.0 }},
-      {{ "type": "CodePointer", "offset": 1547, "length": 80, "nodeId": 12, "handlerId": 31, "kind": "Down", "pointerId": 1, "pointerType": "Mouse", "x": 96.5, "y": 30.25, "buttons": 1, "button": 1, "modifiers": 8, "clickCount": 1, "deltaX": 0.0, "deltaY": 0.0, "deltaMode": "Pixel", "timestampNanos": 123456789000, "line": 1, "column": 13 }},
-      {{ "type": "CodeEditGroupResult", "offset": 1627, "length": 36, "nodeId": 12, "handlerId": 32, "requestId": 8, "status": "Applied", "baseVersion": 1, "currentVersion": 3, "index": 2 }},
-      {{ "type": "ColorSchemeChanged", "offset": 1663, "length": 20, "nodeId": 0, "handlerId": 0, "scheme": "Dark" }},
-      {{ "type": "SelectionsChanged", "offset": 1683, "length": 76, "nodeId": 12, "handlerId": 33, "version": 4, "selections": [[0, 3, 0, 7], [1, 12, 1, 8], [2, 0, 2, 0]] }},
-      {{ "type": "DensityChanged", "offset": 1759, "length": 20, "nodeId": 0, "handlerId": 0, "scale": 2.0 }},
-      {{ "type": "NativeViewParent", "offset": 1779, "length": 32, "nodeId": 20, "handlerId": 0, "handle": 105553296416496, "kind": 1, "scale": 2.0 }},
-      {{ "type": "NativeViewFocus", "offset": 1811, "length": 24, "nodeId": 25, "handlerId": 301, "focused": true }},
-      {{ "type": "TextFormatAtSelection", "offset": 1835, "length": 36, "nodeId": 26, "handlerId": 34, "bold": "All", "italic": "Mixed", "underline": "None", "strikethrough": "All", "colorMixed": false, "color": "ffcc3300", "role": "Heading", "list": "Numbered", "indent": 2, "quote": "Mixed" }},
-      {{ "type": "RichTextChanged", "offset": 1871, "length": 171, "nodeId": 26, "handlerId": 35, "text": "제목\n굵게 보통\n항목", "characters": [[7, 6, "bold"], [14, 6, "italic", "ffcc3300"], [21, 6, "underline strikethrough"]], "paragraphs": [[0, "Title", "None", 0, false], [21, "Subheading", "Numbered", 2, true]] }},
-      {{ "type": "AssetWanted", "offset": 2042, "length": 20, "nodeId": 0, "handlerId": 0, "assetId": 42 }},
-      {{ "type": "BackRequested", "offset": 2062, "length": 20, "nodeId": 1, "handlerId": 302, "source": "EdgeSwipe" }}
+      {{ "type": "CodeHovered", "offset": 407, "length": 52, "nodeId": 12, "handlerId": 20, "decoration": 42, "line": 0, "column": 4, "phase": "Rest", "modifiers": 4, "xDp": 312.5, "yDp": 96.25 }},
+      {{ "type": "CodeSaveRequested", "offset": 459, "length": 24, "nodeId": 12, "handlerId": 21, "version": 2 }},
+      {{ "type": "DecorationActivated", "offset": 483, "length": 24, "nodeId": 12, "handlerId": 22, "decoration": 41 }},
+      {{ "type": "AnimationEvent", "offset": 507, "length": 40, "nodeId": 8, "handlerId": 0, "animationId": 7, "kind": "End", "property": "Transform", "slot": 2, "iteration": 3, "elapsedMs": 3000.0, "timeNanos": 123456789012 }},
+      {{ "type": "ReducedMotionChanged", "offset": 547, "length": 20, "nodeId": 0, "handlerId": 0, "state": "On" }},
+      {{ "type": "Pointer", "offset": 567, "length": 72, "nodeId": 13, "handlerId": 23, "kind": "Down", "pointerId": 1, "pointerType": "Mouse", "x": 12.5, "y": -3.0, "buttons": 9, "button": 8, "modifiers": 5, "clickCount": 2, "deltaX": 0.0, "deltaY": 0.0, "deltaMode": "Pixel", "timestampNanos": 987654321000 }},
+      {{ "type": "SelectionChanged", "offset": 639, "length": 36, "nodeId": 12, "handlerId": 23, "version": 2, "anchorLine": 1, "anchorColumn": 12, "activeLine": 0, "activeColumn": 3 }},
+      {{ "type": "VisibleRangeChanged", "offset": 675, "length": 28, "nodeId": 12, "handlerId": 24, "version": 2, "firstLine": 0, "lastLine": 3 }},
+      {{ "type": "EditorFocusChanged", "offset": 703, "length": 24, "nodeId": 12, "handlerId": 25, "focused": true }},
+      {{ "type": "FoldChanged", "offset": 727, "length": 24, "nodeId": 12, "handlerId": 26, "startLine": 0, "collapsed": true }},
+      {{ "type": "CompositionChanged", "offset": 751, "length": 24, "nodeId": 12, "handlerId": 27, "composing": true }},
+      {{ "type": "WindowCloseRequested", "offset": 775, "length": 16, "nodeId": 20, "handlerId": 201 }},
+      {{ "type": "WindowFocusChanged", "offset": 791, "length": 20, "nodeId": 20, "handlerId": 202, "focused": true }},
+      {{ "type": "WindowMoved", "offset": 811, "length": 32, "nodeId": 20, "handlerId": 203, "x": 100.5, "y": -20.0, "width": 800.0, "height": 600.0 }},
+      {{ "type": "WindowDrag", "offset": 843, "length": 32, "nodeId": 20, "handlerId": 204, "phase": 2, "screenX": 640.25, "screenY": 360.5, "overWindow": 21 }},
+      {{ "type": "WindowDragOver", "offset": 875, "length": 32, "nodeId": 1, "handlerId": 207, "kind": 4, "window": 20, "x": 12.5, "y": 3.0 }},
+      {{ "type": "WindowUnavailable", "offset": 907, "length": 16, "nodeId": 20, "handlerId": 205 }},
+      {{ "type": "WindowClosed", "offset": 923, "length": 16, "nodeId": 20, "handlerId": 206 }},
+      {{ "type": "WindowRequested", "offset": 939, "length": 34, "nodeId": 0, "handlerId": 0, "request": 3, "key": "ws/1:2" }},
+      {{ "type": "ApplicationReopen", "offset": 973, "length": 16, "nodeId": 0, "handlerId": 0 }},
+      {{ "type": "FileDialogResult", "offset": 989, "length": 73, "nodeId": 0, "handlerId": 0, "request": 7, "status": "Chosen", "filter": 1, "paths": "/Users/한글/문서.txt\u0000/tmp/a b.png" }},
+      {{ "type": "ClipboardText", "offset": 1062, "length": 51, "nodeId": 0, "handlerId": 0, "request": 9, "status": 1, "textLength": 15, "text": "한글\n줄 🙂" }},
+      {{ "type": "IoAnswer", "offset": 1113, "length": 37, "nodeId": 0, "handlerId": 0, "request": 11, "status": "Ok", "data": "eab09200ff" }},
+      {{ "type": "IoAnswer", "offset": 1150, "length": 36, "nodeId": 0, "handlerId": 0, "request": 2147483665, "status": "Ok", "data": "00ff7f80" }},
+      {{ "type": "FileHandles", "offset": 1186, "length": 71, "nodeId": 0, "handlerId": 0, "request": 7, "status": "Chosen", "filter": 1, "delivery": "Handle", "firstHandle": 3, "names": "문서.txt\u0000사진", "kinds": "fd" }},
+      {{ "type": "StorageLocation", "offset": 1257, "length": 82, "nodeId": 0, "handlerId": 0, "text": "/data/user/0/dev.darkpyonix.composerust.samples.todo/files" }},
+      {{ "type": "ScrollChanged", "offset": 1339, "length": 72, "nodeId": 10, "handlerId": 21, "item": 3, "flags": 3, "xPx": 0.0, "yPx": 700.5, "maxXPx": 0.0, "maxYPx": -1.0, "viewportWidthPx": 320.0, "viewportHeightPx": 300.0 }},
+      {{ "type": "CodeMetrics", "offset": 1411, "length": 24, "nodeId": 12, "handlerId": 28, "value": 40.0 }},
+      {{ "type": "CodeScrolled", "offset": 1435, "length": 24, "nodeId": 12, "handlerId": 29, "value": 1234.5 }},
+      {{ "type": "MotionFinished", "offset": 1459, "length": 24, "nodeId": 14, "handlerId": 30, "widthDp": 240.5, "heightDp": 0.0 }},
+      {{ "type": "CaretRect", "offset": 1483, "length": 40, "nodeId": 12, "handlerId": 30, "line": 1, "column": 8, "x": 120.5, "y": 64.25, "width": 2.0, "height": 20.0 }},
+      {{ "type": "PositionRect", "offset": 1523, "length": 40, "nodeId": 12, "handlerId": 0, "request": 17, "found": true, "x": 88.75, "y": 64.25, "width": 2.0, "height": 20.0 }},
+      {{ "type": "CodePointer", "offset": 1563, "length": 80, "nodeId": 12, "handlerId": 31, "kind": "Down", "pointerId": 1, "pointerType": "Mouse", "x": 96.5, "y": 30.25, "buttons": 1, "button": 1, "modifiers": 8, "clickCount": 1, "deltaX": 0.0, "deltaY": 0.0, "deltaMode": "Pixel", "timestampNanos": 123456789000, "line": 1, "column": 13 }},
+      {{ "type": "CodeEditGroupResult", "offset": 1643, "length": 36, "nodeId": 12, "handlerId": 32, "requestId": 8, "status": "Applied", "baseVersion": 1, "currentVersion": 3, "index": 2 }},
+      {{ "type": "ColorSchemeChanged", "offset": 1679, "length": 20, "nodeId": 0, "handlerId": 0, "scheme": "Dark" }},
+      {{ "type": "SelectionsChanged", "offset": 1699, "length": 76, "nodeId": 12, "handlerId": 33, "version": 4, "selections": [[0, 3, 0, 7], [1, 12, 1, 8], [2, 0, 2, 0]] }},
+      {{ "type": "DensityChanged", "offset": 1775, "length": 20, "nodeId": 0, "handlerId": 0, "scale": 2.0 }},
+      {{ "type": "NativeViewParent", "offset": 1795, "length": 32, "nodeId": 20, "handlerId": 0, "handle": 105553296416496, "kind": 1, "scale": 2.0 }},
+      {{ "type": "NativeViewFocus", "offset": 1827, "length": 24, "nodeId": 25, "handlerId": 301, "focused": true }},
+      {{ "type": "TextFormatAtSelection", "offset": 1851, "length": 36, "nodeId": 26, "handlerId": 34, "bold": "All", "italic": "Mixed", "underline": "None", "strikethrough": "All", "colorMixed": false, "color": "ffcc3300", "role": "Heading", "list": "Numbered", "indent": 2, "quote": "Mixed" }},
+      {{ "type": "RichTextChanged", "offset": 1887, "length": 171, "nodeId": 26, "handlerId": 35, "text": "제목\n굵게 보통\n항목", "characters": [[7, 6, "bold"], [14, 6, "italic", "ffcc3300"], [21, 6, "underline strikethrough"]], "paragraphs": [[0, "Title", "None", 0, false], [21, "Subheading", "Numbered", 2, true]] }},
+      {{ "type": "AssetWanted", "offset": 2058, "length": 20, "nodeId": 0, "handlerId": 0, "assetId": 42 }},
+      {{ "type": "BackRequested", "offset": 2078, "length": 20, "nodeId": 1, "handlerId": 302, "source": "EdgeSwipe" }},
+      {{ "type": "FilesLeft", "offset": 2098, "length": 16, "nodeId": 19, "handlerId": 303 }},
+      {{ "type": "NestedScroll", "offset": 2114, "length": 44, "nodeId": 1, "handlerId": 116, "phase": "PostScroll", "source": "Drag", "pointerType": "Touch", "availableX": -1.25, "availableY": 37.5, "consumedX": 0.5, "consumedY": 12.5 }},
+      {{ "type": "MediaStateChanged", "offset": 2158, "length": 40, "nodeId": 29, "handlerId": 401, "state": "Ready", "durationMs": 4294969296, "positionMs": 0 }},
+      {{ "type": "MediaPosition", "offset": 2198, "length": 40, "nodeId": 29, "handlerId": 401, "state": "Playing", "durationMs": 4294969296, "positionMs": 1500 }},
+      {{ "type": "MediaError", "offset": 2238, "length": 40, "nodeId": 29, "handlerId": 402, "code": "Network", "message": "no such file" }},
+      {{ "type": "WebViewUnavailable", "offset": 2278, "length": 56, "nodeId": 31, "handlerId": 413, "requestId": 0, "flags": 0, "text": "WebView2 runtime not found" }},
+      {{ "type": "WebNavigationStarting", "offset": 2334, "length": 52, "nodeId": 31, "handlerId": 403, "requestId": 0, "flags": 1, "text": "https://example.com/next" }},
+      {{ "type": "WebNewWindowRequested", "offset": 2386, "length": 48, "nodeId": 31, "handlerId": 404, "requestId": 0, "flags": 0, "text": "https://example.org/" }},
+      {{ "type": "WebLoadFinished", "offset": 2434, "length": 52, "nodeId": 31, "handlerId": 405, "requestId": 0, "flags": 1, "text": "data:text/html,<p>1</p>" }},
+      {{ "type": "WebTitleChanged", "offset": 2486, "length": 36, "nodeId": 31, "handlerId": 406, "requestId": 0, "flags": 0, "text": "제목" }},
+      {{ "type": "WebMessage", "offset": 2522, "length": 40, "nodeId": 31, "handlerId": 407, "requestId": 0, "flags": 0, "text": "{{\"한\":1}}" }},
+      {{ "type": "WebResourceRequested", "offset": 2562, "length": 88, "nodeId": 31, "handlerId": 408, "requestId": 9, "method": "POST", "url": "app://local/index.html", "headers": "accept\u0000text/html\u0000", "body": "00ff7f" }},
+      {{ "type": "WebResourceCancelled", "offset": 2650, "length": 28, "nodeId": 31, "handlerId": 409, "requestId": 10, "flags": 0, "text": "" }},
+      {{ "type": "WebScriptResult", "offset": 2678, "length": 32, "nodeId": 31, "handlerId": 410, "requestId": 7, "flags": 0, "text": "2" }},
+      {{ "type": "WebFocusLeaving", "offset": 2710, "length": 28, "nodeId": 31, "handlerId": 411, "requestId": 0, "flags": 1, "text": "" }},
+      {{ "type": "WebProcessGone", "offset": 2738, "length": 36, "nodeId": 31, "handlerId": 412, "requestId": 0, "flags": 0, "text": "crashed" }},
+      {{ "type": "NativeViewParent", "offset": 2774, "length": 32, "nodeId": 0, "handlerId": 0, "handle": 1, "kind": 6, "scale": 1.5 }},
+      {{ "type": "PowerModeChanged", "offset": 2846, "length": 20, "nodeId": 0, "handlerId": 0, "mode": "Low" }}
     ]
   }}
 }}
@@ -6402,6 +7592,121 @@ object SpanFontFeatureRecords {
     );
 }
 
+/// The size and letter spacing runs of a Text set for themselves: the `SpanMetrics`
+/// property, and the same entries inside a measure request.
+fn write_span_metrics(output: &mut String) {
+    use crate::spans::{
+        SPAN_METRIC_FONT_SIZE_AT, SPAN_METRIC_LETTER_SPACING_AT, SPAN_METRIC_RESERVED_AT,
+        SPAN_METRIC_SPAN_AT, SPAN_METRICS_ENTRY_LEN,
+    };
+    output.push_str(
+        r#"/**
+ * A run's own size and letter spacing, in dp. Each is NaN where the run leaves it to the
+ * text. Read only for text with no role, and only for a run with no role of its own.
+ */
+data class SpanMetric(val fontSize: Float, val letterSpacing: Float)
+
+/**
+ * Which runs of a Text set their own size or letter spacing, and to what: the
+ * `SpanMetrics` property, or the same entries inside a measure request. Keyed by the run's
+ * index in its run list.
+ *
+ * The property's blob opens with the number of entries; a measure request carries the
+ * entries alone and the count in its record. Each entry is a run index, a size, a letter
+ * spacing and a reserved word that is zero.
+ */
+object SpanMetricRecords {
+"#,
+    );
+    writeln!(
+        output,
+        "    const val ENTRY_LENGTH = {SPAN_METRICS_ENTRY_LEN}"
+    )
+    .unwrap();
+    for (name, value) in [
+        ("SPAN_AT", SPAN_METRIC_SPAN_AT),
+        ("FONT_SIZE_AT", SPAN_METRIC_FONT_SIZE_AT),
+        ("LETTER_SPACING_AT", SPAN_METRIC_LETTER_SPACING_AT),
+        ("RESERVED_AT", SPAN_METRIC_RESERVED_AT),
+    ] {
+        writeln!(output, "    private const val {name} = {value}").unwrap();
+    }
+    output.push_str(
+        r#"
+    /**
+     * The [count] entries starting at [at] in [buffer], by run index, or null where they
+     * break the layout: [onError] is then told what broke, once.
+     *
+     * Refused are entries that reach past [limit], a run index above the largest an `Int`
+     * holds, a reserved word that is not zero and a run named twice. Whether a run index is
+     * one of the text's runs is for the caller, which knows how many there are.
+     */
+    fun decode(
+        buffer: ByteBuffer,
+        limit: Int,
+        at: Int,
+        count: Int,
+        onError: (String) -> Unit,
+    ): Map<Int, SpanMetric>? {
+        if (count == 0) return emptyMap()
+        if (count < 0 || at < 0 || at.toLong() + count.toLong() * ENTRY_LENGTH > limit.toLong()) {
+            onError("${count.toUInt()} entries at ${at.toUInt()} do not fit in $limit bytes")
+            return null
+        }
+        val previous = buffer.order()
+        buffer.order(ByteOrder.LITTLE_ENDIAN)
+        try {
+            val metrics = LinkedHashMap<Int, SpanMetric>(count)
+            for (index in 0 until count) {
+                val entry = at + index * ENTRY_LENGTH
+                val span = buffer.getInt(entry + SPAN_AT)
+                if (span < 0) {
+                    onError("entry $index names run ${span.toUInt()}, which no text has")
+                    return null
+                }
+                if (buffer.getInt(entry + RESERVED_AT) != 0) {
+                    onError("entry $index has a reserved word that is not zero")
+                    return null
+                }
+                if (metrics.containsKey(span)) {
+                    onError("run $span is named twice")
+                    return null
+                }
+                metrics[span] = SpanMetric(
+                    Float.fromBits(buffer.getInt(entry + FONT_SIZE_AT)),
+                    Float.fromBits(buffer.getInt(entry + LETTER_SPACING_AT)),
+                )
+            }
+            return metrics
+        } finally {
+            buffer.order(previous)
+        }
+    }
+
+    /**
+     * The table a `SpanMetrics` property carries: a count, then exactly that many entries.
+     * An empty blob is a table with no entries.
+     */
+    fun decodeBlob(bytes: ByteArray, onError: (String) -> Unit): Map<Int, SpanMetric>? {
+        if (bytes.isEmpty()) return emptyMap()
+        if (bytes.size < 4) {
+            onError("${bytes.size} bytes cannot hold the table's entry count")
+            return null
+        }
+        val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        val count = buffer.getInt(0)
+        if (count < 0 || 4L + count.toLong() * ENTRY_LENGTH != bytes.size.toLong()) {
+            onError("${count.toUInt()} entries are not what ${bytes.size} bytes hold")
+            return null
+        }
+        return decode(buffer, bytes.size, 4, count, onError)
+    }
+}
+
+"#,
+    );
+}
+
 /// The record layout of a measure call, as constants both sides read the same bytes by.
 fn write_measure_records(output: &mut String) {
     use crate::measure as m;
@@ -6464,6 +7769,14 @@ object MeasureRecords {
         (
             "TEXT_SPAN_FEATURES_LENGTH_AT",
             m::TEXT_SPAN_FEATURES_LENGTH_AT as i64,
+        ),
+        (
+            "TEXT_SPAN_METRICS_OFFSET_AT",
+            m::TEXT_SPAN_METRICS_OFFSET_AT as i64,
+        ),
+        (
+            "TEXT_SPAN_METRICS_COUNT_AT",
+            m::TEXT_SPAN_METRICS_COUNT_AT as i64,
         ),
         ("NODE_ID_AT", m::NODE_ID_AT as i64),
         ("NODE_MIN_WIDTH_AT", m::NODE_MIN_WIDTH_AT as i64),
@@ -7152,6 +8465,14 @@ pub const WEB_TEST_LOADER_RELATIVE_PATH: &str =
 /// file next to that one, which is where the loader is copied.
 pub const WEB_LOADER_FILE_NAME: &str = "compose-rust-host.gen.mjs";
 
+/// The global the loader leaves the Host's wasm-bindgen glue on (`{ namespace, module }`),
+/// or `null` when the Host makes no DOM calls.
+pub const WEB_GLUE_GLOBAL: &str = "__composeRustHostGlue";
+
+/// The import namespace `wasm-bindgen --target bundler` gives the glue it writes: the
+/// relative path of a `_bg.js` file beside the module. A JavaScript regular expression.
+pub const WEB_GLUE_PATTERN: &str = r"/^\.\/[A-Za-z0-9_-]+_bg\.js$/";
+
 const WEB_KOTLIN_PACKAGE: &str = "dev.darkpyonix.composerust.ui.platform";
 
 /// The file name the loader fetches the Host from, next to itself.
@@ -7455,6 +8776,7 @@ const INSTALL_HOST_KOTLIN: &str = r##"/**
       'creates it, and this module imports the loader, so a page without it was not ' +
       'built from the generated files.');
   }
+  const glue = globalThis.GLUE_GLOBAL;
   const memory = wasmExports.memory;
   const pages = memory.buffer.byteLength / 65536;
   // This module's memory starts at zero pages and the Host's import declares a minimum,
@@ -7494,8 +8816,16 @@ const INSTALL_HOST_KOTLIN: &str = r##"/**
     },
     __wbindgen_placeholder__: unbound('__wbindgen_placeholder__'),
     __wbindgen_externref_xform__: unbound('__wbindgen_externref_xform__'),
+    // The glue wasm-bindgen wrote for the Host's DOM calls, when it has any (see the loader).
+    ...(glue ? { [glue.namespace]: glue.module } : {}),
   }).then((instance) => {
     const host = instance.exports;
+    if (glue) {
+      // The glue calls back into the Host's exports, so it has to hold them before the
+      // Host starts, and wasm-bindgen's start sets up the table its references live in.
+      glue.module.__wbg_set_wasm(host);
+      if (host.__wbindgen_start) host.__wbindgen_start();
+    }
     const block = host.START_SYMBOL();
     if (block < REGION_BASE) {
       // Either the Host could not start, or its data landed in the half of the memory this
@@ -7678,6 +9008,7 @@ pub fn generate_web_bridge_kotlin() -> String {
         INSTALL_HOST_KOTLIN
             .replace("MODULE_GLOBAL", WEB_MODULE_GLOBAL)
             .replace("TABLE_GLOBAL", WEB_TABLE_GLOBAL)
+            .replace("GLUE_GLOBAL", WEB_GLUE_GLOBAL)
             .replace("TABLE_SLOTS", &web_table_slots())
             .replace("RENDERER_IMPORT_MODULE", WEB_RENDERER_IMPORT_MODULE)
             .replace("START_SYMBOL", WEB_START_SYMBOL)
@@ -7793,7 +9124,36 @@ pub fn generate_web_loader_js() -> String {
       'The renderer will draw its development host instead.',
   );
 }
-"#,
+
+// The Host's DOM bindings. A Host that calls web-sys is run through `wasm-bindgen
+// --target bundler`, which turns its placeholder imports into one namespace named after
+// the JavaScript file it writes beside the module (`./<name>_bg.js`). That file is the glue
+// for the Host's own DOM calls, and only those: no boundary call goes near it, because the
+// boundary is the trampoline's table and the Renderer's exports, bound wasm to wasm. A Host
+// with no DOM calls has no such namespace and nothing is loaded.
+globalThis.GLUE_GLOBAL = null;
+if (globalThis.MODULE_GLOBAL) {
+  // A loop rather than callbacks: the loader defines no JavaScript function of its own.
+  let glue = null;
+  for (const entry of WebAssembly.Module.imports(globalThis.MODULE_GLOBAL)) {
+    const namespace = entry.module;
+    if (GLUE_PATTERN.test(namespace)) {
+      glue = namespace;
+      break;
+    }
+  }
+  if (glue) {
+    globalThis.GLUE_GLOBAL = {
+      namespace: glue,
+      module: await import(new URL(glue, import.meta.url).href),
+    };
+  }
+}
+"#
+        .replace("MODULE_GLOBAL", WEB_MODULE_GLOBAL)
+        .replace("GLUE_GLOBAL", WEB_GLUE_GLOBAL)
+        .replace("GLUE_PATTERN", WEB_GLUE_PATTERN)
+        .as_str(),
     );
     output
 }
