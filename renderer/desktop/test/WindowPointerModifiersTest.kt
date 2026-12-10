@@ -13,7 +13,7 @@ import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isMetaPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.scene.CanvasLayersComposeScene
+import dev.darkpyonix.composerust.ui.SceneFrames
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import dev.darkpyonix.composerust.ui.platform.receive
@@ -25,9 +25,9 @@ import org.thisisthepy.compose.window.WindowEvent
 
 /**
  * A pointer event from a window of our own carries the keyboard modifiers held with
- * it, Shift, Ctrl, Alt and Meta, so the Host's `Pointer.modifiers` says them. The windows record
- * them (Win32: 1 Shift, 2 Ctrl, 4 Alt, 8 Win; X11 and AppKit: the AppKit flag bits 17 to 20) and
- * the scene was never told, so every pointer reached the Host with modifiers 0.
+ * it, Shift, Ctrl, Alt and Meta, so the Host's `Pointer.modifiers` says them. Every window
+ * records them as NSEvent's flag bits 17 to 20 (the window module translates the X11 and Win32
+ * ones), and the scene was once never told, so every pointer reached the Host with modifiers 0.
  */
 class WindowPointerModifiersTest {
 
@@ -37,9 +37,10 @@ class WindowPointerModifiersTest {
         Held(modifiers.isShiftPressed, modifiers.isCtrlPressed, modifiers.isAltPressed, modifiers.isMetaPressed)
 
     /** What the scene heard as held with each press, move and release, after [events]. */
-    private fun heard(win32: Boolean, events: List<WindowEvent>): List<Pair<PointerEventType, Held>> {
+    private fun heard(events: List<WindowEvent>): List<Pair<PointerEventType, Held>> {
         val seen = mutableListOf<Pair<PointerEventType, Held>>()
-        val scene = CanvasLayersComposeScene(density = Density(1f), size = IntSize(100, 100), coroutineContext = Dispatchers.Unconfined)
+        val sceneFrames = SceneFrames(density = Density(1f), size = IntSize(100, 100), work = Dispatchers.Unconfined)
+        val scene = sceneFrames.scene
         try {
             scene.setContent {
                 Box(
@@ -57,10 +58,10 @@ class WindowPointerModifiersTest {
                     },
                 )
             }
-            scene.render(Surface.makeRasterN32Premul(100, 100).canvas.asComposeCanvas(), 0L)
-            for (event in events) scene.receive(event, win32 = win32)
+            sceneFrames.render(Surface.makeRasterN32Premul(100, 100).canvas.asComposeCanvas(), 0L)
+            for (event in events) scene.receive(event)
         } finally {
-            scene.close()
+            sceneFrames.close()
         }
         return seen
     }
@@ -69,14 +70,18 @@ class WindowPointerModifiersTest {
         WindowEvent(kind, x, 10f, buttons, modifiers, 0, 0, "")
 
     @Test
-    fun fr46_2_win32_pointer_events_carry_the_held_modifiers() {
-        val ctrlShift = 1 or 2
+    fun fr46_2_pointer_events_carry_the_held_modifiers() {
+        val shift = 1 shl 17
+        val ctrl = 1 shl 18
+        val alt = 1 shl 19
+        val meta = 1 shl 20
         val heard = heard(
-            win32 = true,
             listOf(
-                event(WindowEvent.POINTER_DOWN, 1, ctrlShift),
-                event(WindowEvent.POINTER_MOVE, 1, ctrlShift or 4, x = 20f),
-                event(WindowEvent.POINTER_UP, 0, 8),
+                event(WindowEvent.POINTER_DOWN, 1, ctrl or shift),
+                event(WindowEvent.POINTER_MOVE, 1, ctrl or shift or alt, x = 20f),
+                event(WindowEvent.POINTER_UP, 0, meta),
+                event(WindowEvent.POINTER_DOWN, 1, alt or meta),
+                event(WindowEvent.POINTER_UP, 0, shift or ctrl),
             ),
         )
         assertEquals(
@@ -84,26 +89,6 @@ class WindowPointerModifiersTest {
                 PointerEventType.Press to Held(shift = true, ctrl = true, alt = false, meta = false),
                 PointerEventType.Move to Held(shift = true, ctrl = true, alt = true, meta = false),
                 PointerEventType.Release to Held(shift = false, ctrl = false, alt = false, meta = true),
-            ),
-            heard,
-        )
-    }
-
-    @Test
-    fun fr46_2_x11_and_appkit_pointer_events_carry_the_held_modifiers() {
-        val shift = 1 shl 17
-        val ctrl = 1 shl 18
-        val alt = 1 shl 19
-        val meta = 1 shl 20
-        val heard = heard(
-            win32 = false,
-            listOf(
-                event(WindowEvent.POINTER_DOWN, 1, alt or meta),
-                event(WindowEvent.POINTER_UP, 0, shift or ctrl),
-            ),
-        )
-        assertEquals(
-            listOf(
                 PointerEventType.Press to Held(shift = false, ctrl = false, alt = true, meta = true),
                 PointerEventType.Release to Held(shift = true, ctrl = true, alt = false, meta = false),
             ),

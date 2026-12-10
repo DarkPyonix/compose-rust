@@ -10,7 +10,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ProgressIndicatorDefaults
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
-import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.TriStateCheckbox
@@ -125,8 +124,9 @@ internal object Material3ControlWidgets : ControlWidgets {
         }
     }
 
-    // The slider with a thumb slot is experimental in the Material 3 that Android builds
-    // against, though not in the desktop one; the opt-in is needed there to draw a sized thumb.
+    // The slider with a thumb slot differs between the Material 3 that Android builds against
+    // and the desktop one, so it is reached through SliderWithThumb, which each has a copy of.
+    // The thumb's size is experimental in the Android one, which the opt-in is for.
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     override fun Slider(
@@ -152,7 +152,7 @@ internal object Material3ControlWidgets : ControlWidgets {
         // slider out around its thumb: the slider keeps its height and the area that takes a
         // press, and the track keeps its gap, whatever size the thumb is drawn at.
         val thumbSize = look.thumbSize
-        Slider(
+        SliderWithThumb(
             value = value,
             onValueChange = onChange,
             modifier = modifier,
