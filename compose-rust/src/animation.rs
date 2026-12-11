@@ -441,13 +441,17 @@ impl Default for AnimationSpec {
     }
 }
 
-/// A transition to `to`: from whatever the node shows the frame it starts, to `to`, once,
-/// along `spec`, in slot 0, with no events. What a CSS transition and an
-/// `animate_*_as_state` both are.
+/// A transition from `from` to `to`, once, along `spec`, in slot 0, with no events. What a
+/// CSS transition and an `animate_*_as_state` both are.
+///
+/// `from` is the value before the change. Its keyframe is marked from what is presented,
+/// so a transition that changes course while another is still playing carries on from
+/// what the node shows instead; with nothing playing, it starts from `from`.
 pub fn transition(
     node_id: u32,
     animation_id: u32,
     property: AnimatedProperty,
+    from: crate::schema::KeyframeValue,
     to: crate::schema::KeyframeValue,
     spec: AnimationSpec,
 ) -> Animation<'static> {
@@ -481,7 +485,7 @@ pub fn transition(
                 offset: 0.0,
                 timing: spec.timing,
                 from_presented: true,
-                value: to.clone(),
+                value: from,
             },
             Keyframe {
                 offset: 1.0,

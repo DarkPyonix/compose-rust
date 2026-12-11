@@ -110,10 +110,10 @@ pub struct NodeWriter {
     modifier_slots: HashMap<u32, [&'static str; MODIFIER_SLOTS]>,
     /// Which application token each observed node was given, for reading a report back.
     size_tokens: HashMap<u32, u32>,
-    /// Which animated values each node has been given, one bit for each of
+    /// The last animated value each node was given, one place for each of
     /// `animated_alpha`, `animated_background` and `animated_offset`. The first value is
-    /// where the node starts; every later one is a change to animate.
-    animated: HashMap<u32, u8>,
+    /// where the node starts; every later one is a change to animate from the one before.
+    animated: HashMap<u32, [Option<crate::schema::KeyframeValue>; 3]>,
     /// The name the next animation this writer starts is given. Never 0.
     next_animation_id: u32,
     /// The `Window` nodes. Empty in a single-window application.
@@ -554,14 +554,14 @@ impl NodeWriter {
             }
             owners[slot as usize] = "";
             // An animated value taken away starts again from wherever it is next set.
-            let bit = match name {
-                "animated_alpha" => 1,
-                "animated_background" => 2,
-                "animated_offset" => 4,
-                _ => 0,
+            let place = match name {
+                "animated_alpha" => Some(0),
+                "animated_background" => Some(1),
+                "animated_offset" => Some(2),
+                _ => None,
             };
-            if let Some(seen) = self.animated.get_mut(&node_id) {
-                *seen &= !bit;
+            if let (Some(place), Some(seen)) = (place, self.animated.get_mut(&node_id)) {
+                seen[place] = None;
             }
             return Some(Some((slot, crate::Modifier::Empty)));
         }
@@ -976,15 +976,16 @@ impl NodeWriter {
                 )))
             }
             // A value that is animated to. The node's underlying value becomes the target at
-            // once, and from the second value on a transition from whatever is on screen to
-            // it goes out in the same batch, for the Renderer to play on its own clock.
+            // once, and from the second value on a transition from the value before to it
+            // goes out in the same batch, for the Renderer to play on its own clock. Its first
+            // keyframe is marked from what is presented, so a change mid-way carries on.
             "animated_alpha" | "animated_background" | "animated_offset" => {
                 use crate::schema::{AnimatedProperty, KeyframeValue, TransformFunction};
                 let AttrValue::Bytes(bytes) = value else {
                     return Some(None);
                 };
                 let (target, spec) = crate::animation::read_animated(bytes)?;
-                let (slot, base, property, to, bit) = match (name, target.as_slice()) {
+                let (slot, base, property, to, place) = match (name, target.as_slice()) {
                     ("animated_alpha", [alpha]) => {
                         let alpha = f32::from_bits(*alpha);
                         (
@@ -992,7 +993,7 @@ impl NodeWriter {
                             Modifier::Alpha(alpha),
                             AnimatedProperty::Alpha,
                             KeyframeValue::Alpha(alpha),
-                            1_u8,
+                            0_usize,
                         )
                     }
                     ("animated_background", [low, high]) => {
@@ -1003,7 +1004,7 @@ impl NodeWriter {
                             Modifier::Background(paint),
                             AnimatedProperty::Background,
                             KeyframeValue::Paint(paint),
-                            2,
+                            1,
                         )
                     }
                     ("animated_offset", [x, y]) => {
@@ -1024,21 +1025,20 @@ impl NodeWriter {
                             KeyframeValue::Transform(std::borrow::Cow::Owned(vec![
                                 TransformFunction::translate(x, y),
                             ])),
-                            4,
+                            2,
                         )
                     }
                     _ => return None,
                 };
-                let seen = self.animated.entry(node_id).or_insert(0);
-                let first = *seen & bit == 0;
-                *seen |= bit;
-                if !first {
+                let seen = self.animated.entry(node_id).or_default();
+                if let Some(from) = seen[place].replace(to.clone()) {
                     let animation_id = self.next_animation_id;
                     self.next_animation_id = self.next_animation_id.wrapping_add(1).max(1);
                     self.write(Mutation::StartAnimation(crate::animation::transition(
                         node_id,
                         animation_id,
                         property,
+                        from,
                         to,
                         spec,
                     )));

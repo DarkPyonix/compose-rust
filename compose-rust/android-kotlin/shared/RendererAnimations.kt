@@ -634,7 +634,7 @@ class AnimationTable internal constructor(private val table: NodeTable) {
                 entry.started = true
                 if (entry.startNanos == 0L) entry.startNanos = frameNanos
                 if (entry.pausedAtNanos == PAUSED_AT_START) entry.pausedAtNanos = entry.startNanos
-                entry.fromPresented = if (animation.keyframes.first().fromPresented) presented(animation, theme) else null
+                entry.fromPresented = if (animation.keyframes.first().fromPresented) presented(animation) else null
                 if (animation.startTimeNanos == 0L && animation.events and EVENT_READY != 0 && !entry.readySent) {
                     entry.readySent = true
                     pendingEvents += event(animation, AnimationEventKind.Ready, 0, 0f, entry.startNanos)
@@ -844,76 +844,26 @@ class AnimationTable internal constructor(private val table: NodeTable) {
         )
 
     /**
-     * What the node shows on this property right now: the value an animation wrote last
-     * frame, or the underlying value where none did.
+     * What an animation showed on this property last frame, or null where none did.
+     *
+     * Only what an animation wrote counts. The node's modifier is not the value before the
+     * change: the batch that starts a transition has usually set it to the end value
+     * already, so a transition starting from it would play from end to end. Where nothing
+     * shows, the first keyframe's own value, which is the value before the change, is used.
      */
-    private fun presented(animation: Animation, theme: ResolvedTheme): Any? {
-        val node = table.node(animation.nodeId) ?: return null
-        val shown = nodes[animation.nodeId]
+    private fun presented(animation: Animation): Any? {
+        val shown = nodes[animation.nodeId] ?: return null
         return when (animation.property) {
-            AnimatedProperty.Alpha -> shown?.alpha?.floatValue?.takeUnless { it.isNaN() }
-                ?: (node.modifiers.firstOrNull { it is ProtocolModifier.Alpha } as ProtocolModifier.Alpha?)?.value
-                ?: 1f
-            AnimatedProperty.Background -> shown?.backgroundOverride()
-                ?: (node.modifiers.firstOrNull { it is ProtocolModifier.Background } as ProtocolModifier.Background?)
-                    ?.let { theme.color(it.paint) }
-                ?: Color.Transparent
-            // A container with no colour of its own shows the one its text inherits.
-            AnimatedProperty.Color -> presentedColor(animation.nodeId, theme)
-                ?: theme.color(dev.darkpyonix.composerust.protocol.ColorRole.OnSurface)
-            AnimatedProperty.BorderColor -> shown?.borderOverride()
-                ?: node.modifiers.firstNotNullOfOrNull { modifier ->
-                    when (modifier) {
-                        is ProtocolModifier.Border -> modifier.paint
-                        is ProtocolModifier.BorderEach -> modifier.topPaint
-                        else -> null
-                    }
-                }?.let { theme.color(it) }
-                ?: Color.Transparent
-            AnimatedProperty.Transform -> FloatArray(6).also { matrix ->
-                if (shown != null && shown.transformShown) {
-                    shown.matrix.copyInto(matrix)
-                } else {
-                    val base = node.modifiers.firstOrNull { it is ProtocolModifier.Transform } as ProtocolModifier.Transform?
-                    if (base == null) {
-                        identity(matrix)
-                    } else {
-                        matrix[0] = base.a; matrix[1] = base.b; matrix[2] = base.c
-                        matrix[3] = base.d; matrix[4] = base.e; matrix[5] = base.f
-                    }
-                }
-            }
-            AnimatedProperty.Transform3D -> FloatArray(16).also { matrix ->
-                if (shown != null && shown.transform3DShown) {
-                    shown.matrix3D.copyInto(matrix)
-                } else {
-                    val base = node.modifiers.firstOrNull { it is ProtocolModifier.Transform3D } as ProtocolModifier.Transform3D?
-                    if (base == null) {
-                        Matrix3DInterpolation.identity(matrix)
-                    } else {
-                        Matrix3DInterpolation.matrixOf(base, matrix)
-                    }
-                }
-            }
+            AnimatedProperty.Alpha -> shown.alpha.floatValue.takeUnless { it.isNaN() }
+            AnimatedProperty.Background -> shown.backgroundOverride()
+            AnimatedProperty.Color -> shown.textColor.longValue.takeUnless { it == AnimatedNode.NO_COLOR }
+                ?.let { Color(it.toULong()) }
+            AnimatedProperty.BorderColor -> shown.borderOverride()
+            AnimatedProperty.Transform ->
+                if (shown.transformShown) shown.matrix.copyOf() else null
+            AnimatedProperty.Transform3D ->
+                if (shown.transform3DShown) shown.matrix3D.copyOf() else null
         }
-    }
-
-    /**
-     * The text colour [nodeId] shows: what an animation wrote last frame, its own `color`,
-     * or else the nearest enclosing node's, the way the text inside it inherits one.
-     */
-    private fun presentedColor(nodeId: Int, theme: ResolvedTheme): Color? {
-        var id = nodeId
-        while (id != NodeTable.ROOT_ID) {
-            val node = table.node(id) ?: return null
-            nodes[id]?.textColor?.longValue?.takeUnless { it == AnimatedNode.NO_COLOR }
-                ?.let { return Color(it.toULong()) }
-            ((node.property(PropertyKind.Color) as? PropertyValue.Integer)?.value)
-                ?.let { bits -> paintOf(bits)?.let(theme::color) }
-                ?.let { return it }
-            id = node.parentId
-        }
-        return null
     }
 
     private fun colorOf(value: Any, theme: ResolvedTheme): Color = when (value) {
