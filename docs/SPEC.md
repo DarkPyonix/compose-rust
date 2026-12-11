@@ -1291,12 +1291,13 @@ Renderer가 AOT 컴파일된 바이너리이므로 Host가 그리기 코드를 �
 | 3 | `RoundRect` | x, y, w, h, radius, stroke_width |
 | 4 | `Circle` | cx, cy, radius, stroke_width |
 | 5 | `Arc` | cx, cy, radius, start_deg, sweep_deg, stroke_width |
-| 6 | `PolylineRef` | points 에셋 id(FR-16), stroke_width |
-| 7 | `TextAt` | 문자열 (offset, length), x, y, `TypeRole` |
+| 6 | 예약(물러난 `PolylineRef`) | 쓰지 않습니다. 점 에셋 종류가 없어 그린 적이 없고, 같은 선은 `Path`(태그 8)가 그립니다. 받으면 `ProtocolError`입니다(17.7) |
+| 7 | `TextAt` | 문자열 (offset, length), x, y, `TypeRole`, `alignment`(17.5) |
+| 8 | `Path` | 17.4의 레코드. 낱말 대신 경로 데이터의 오프셋과 개수, `stroke_width`, `style` |
 
 - `paint`는 FR-13.1의 `Paint`를 그대로 씁니다. 따라서 **`ColorRole`을 보낼 수 있고, 그러면 디자인 시스템이 색을 정합니다.** Canvas라고 해서 FR-14 바깥으로 나가지 않습니다.
-- 점이 많은 경로는 레코드에 넣지 않고 FR-16 에셋으로 등록한 뒤 id로 참조합니다(`PolylineRef`). 그래서 명령 레코드가 고정 길이를 유지합니다.
-- 그라데이션, 셰이더, 이미지 브러시, 임의 베지어 경로는 넣지 않습니다. 13.7의 제외 사유가 그대로 적용됩니다.
+- 점이 많은 경로는 레코드에 넣지 않고 목록의 데이터 영역에 두고 오프셋으로 가리킵니다(17.4). 그래서 명령 레코드가 고정 길이를 유지합니다. 에셋으로 등록하지 않는 것은 등록된 바이트가 프로세스가 끝날 때까지 남아, 매 틱 바뀌는 데이터가 메모리를 계속 키우기 때문입니다.
+- 셰이더와 이미지 브러시는 넣지 않습니다. 13.7의 제외 사유가 그대로 적용됩니다. 그라데이션은 FR-23.1의 등록된 브러시(`Paint::Asset`)로 그리고, 직선, 2차, 3차 곡선의 경로는 17.4입니다(D28, 소유자 U1 결정 2026-12-04).
 - 명령 목록이 바뀌지 않은 프레임은 명령을 다시 보내지 않습니다. 목록은 노드 속성이고, 변경 없으면 Mutation이 없습니다.
 
 #### 17.2.1 명령 목록을 나르는 속성
@@ -1305,13 +1306,115 @@ Renderer가 AOT 컴파일된 바이너리이므로 Host가 그리기 코드를 �
 - 명령 레코드는 36바이트 고정입니다(`tag`와 `length`가 각 2바이트, `paint`가 8바이트, `a`-`f`가 각 4바이트). `length`는 항상 36이고, 길이를 읽는 쪽이 모르는 태그를 건너뛸 수 있게 자리를 지킵니다.
 - `a`-`f`는 32비트 낱말 6개입니다. 기하 값은 `f32`로, 에셋 id와 문자열 오프셋과 역할 태그는 `u32`로 읽습니다.
 - 속성 값 종류에 `Bytes`를 더합니다. 레이아웃은 문자열과 같은 `(offset: u32, length: u32)`이고, 바이트도 같은 방식으로 레코드 영역 뒤에 놓입니다(PR-4 그대로). UTF-8 검사만 하지 않습니다.
-- 값은 명령 배열 다음에 `TextAt`의 문자열들이 이어붙은 덩어리 하나입니다. `TextAt`의 `(offset, length)`는 **그 덩어리의 시작 기준** 바이트 오프셋이라, 명령 목록은 배치 안에서 자기 자신만으로 해석됩니다.
+- 값은 명령 배열 다음에 `Path`의 경로 데이터(17.4)와 `TextAt`의 문자열들이 이어붙은 덩어리 하나입니다. `TextAt`의 `(offset, length)`는 **그 덩어리의 시작 기준** 바이트 오프셋이라, 명령 목록은 배치 안에서 자기 자신만으로 해석됩니다.
 
 #### 17.3 수용 기준
 
 - 꺾은선 차트 하나를 Rust `rsx!`만으로 그립니다. Kotlin 변경이 없습니다.
 - `ColorRole`로 그린 선이 세 디자인 시스템에서 각 시스템의 색으로 나옵니다.
 - 명령 목록이 그대로인 프레임에서 Host 힙 할당이 0입니다(NFR-9).
+
+#### 17.4 경로: `Path` (`Agreed`, 이슈 #308, U1 소유자 결정, [leader, 2026-12-04])
+
+요청한 쪽: Ember. 모니터와 에이전트 화면의 차트는 매끈한 곡선, 선 아래 채운 면적, 축 이름표가 필요하고, VCS 화면의 커밋 그래프(darkpyonix-ember#249)는 가지를 잇는 곡선이 필요합니다. 지금 명령으로는 곡선을 `Line` 조각으로 쪼개야 하고, 채운 면적은 그릴 수 없습니다. `PolylineRef`는 점 에셋 종류가 없어 아무것도 그리지 않습니다. 그래서 VCS 화면은 그래프 없는 목록으로 나가 있습니다.
+
+**레코드(태그 `Path = 8`, 36바이트, 17.2의 공통 머리 그대로)**
+
+| 바이트 | 필드 | 뜻과 이유 |
+|---|---|---|
+| 0 | `tag: u16` = 8 | |
+| 2 | `length: u16` = 36 | 17.2.1 그대로 |
+| 4 | `paint: u64` | FR-13.1의 `Paint`. 역할, 리터럴, FR-23.1 브러시(`Asset`) 모두 됩니다. 새 색 표현은 없습니다 |
+| 12 | `data_offset: u32` | 경로 데이터의 시작. **목록 시작 기준** 바이트 오프셋으로, `TextAt`의 문자열과 같은 규칙입니다 |
+| 16 | `verb_count: u32` | 동사 수 |
+| 20 | `point_count: u32` | 점 수. 동사가 쓰는 점의 합과 같아야 합니다 |
+| 24 | `stroke_width: f32` | 0이면 채움, 양수면 그 dp 굵기로 선. `Rect`, `Circle`, `Arc`와 같은 규칙입니다 |
+| 28 | `style: u32` | 바이트 0 `PathFillType`(`NonZero=1`, `EvenOdd=2`), 바이트 1 `StrokeCap`(`Butt=1`, `Round=2`, `Square=3`), 바이트 2 `StrokeJoin`(`Miter=1`, `Round=2`, `Bevel=3`), 바이트 3은 0. 0은 보내지 않음이고 Compose 기본값(`NonZero`, `Butt`, `Miter`)입니다 |
+| 32 | 예약 `u32` | 0이어야 합니다 |
+
+**경로 데이터(목록의 데이터 영역, 레코드 영역 뒤)**: 점 `point_count`개(`x: f32`, `y: f32`, 8바이트씩), 그 뒤에 동사 `verb_count`개(`u8`). 동사는 `MoveTo=1`(점 1), `LineTo=2`(점 1), `QuadraticTo=3`(점 2), `CubicTo=4`(점 3), `Close=5`(점 0)입니다. 이름은 Compose `Path`의 `moveTo`, `lineTo`, `quadraticTo`, `cubicTo`, `close`를 따릅니다(PR-7).
+
+- **점은 목록 안에 있고 에셋이 아닙니다.** 목록은 노드 속성이므로 바뀌지 않은 프레임에는 Mutation이 없고 복사도 없습니다(17.2 마지막 줄). 바뀐 프레임의 비용은 바뀐 문자열과 같은 한 번의 복사입니다. 에셋으로 등록하면 데이터가 바뀔 때마다 새 id와 붙들린 바이트가 남아, 매 틱 바뀌는 차트가 메모리를 계속 키웁니다.
+- **채움과 선을 같이 그리려면 레코드 둘이 같은 `data_offset`을 가리킵니다.** 데이터는 한 번만 실리고, 레코드는 고정 길이를 지킵니다. 그리는 순서는 레코드 순서입니다(보통 채움 다음 선).
+- 채움은 닫히지 않은 하위 경로를 닫은 것으로 칠합니다(Skia, Compose와 같음).
+- 좌표는 다른 명령과 같습니다. `view_box`(FR-63)가 있으면 점은 가로 `scaleX`, 세로 `scaleY`로 늘고 `stroke_width`는 dp 그대로입니다.
+- 브러시(`Paint::Asset`)의 비율 좌표는 Canvas 크기 기준입니다. 다른 Canvas 명령과 같고, 면적 차트의 세로 그라데이션은 `Brush::vertical`로 됩니다.
+- **레코드 영역의 끝**: 어떤 레코드라도 데이터 영역을 가리키면, 레코드 영역은 그런 오프셋 중 가장 작은 값에서 끝납니다. 그 안의 모르는 태그는 `length`만큼 건너뛰고 `ProtocolError`로 알립니다. 아무 레코드도 데이터를 가리키지 않는 목록은 지금 규칙 그대로입니다. 이유: 이진 점 데이터는 우연히 레코드 머리처럼 읽힐 수 있어서, "읽히지 않는 첫 자리" 규칙으로는 결과가 데이터 값에 따라 달라집니다.
+
+#### 17.5 Canvas 글자: 기준점과 역할 글꼴 (`Agreed`, 이슈 #308, U1 소유자 결정, [leader, 2026-12-04])
+
+`TextAt`(태그 7)을 그대로 쓰고 비어 있는 여섯 번째 낱말을 채웁니다. 새 태그는 없습니다.
+
+| 낱말 | 필드 | 뜻 |
+|---|---|---|
+| 0, 1 | `text_offset`, `text_length` | 지금 그대로(목록 시작 기준 UTF-8) |
+| 2, 3 | `x`, `y` | 기준점(dp, `view_box`면 비율로 늘어남) |
+| 4 | `type_role` | `TypeRole`. 크기, 굵기, 줄 높이, **글꼴**을 테마가 정합니다 |
+| 5 | `alignment: u32` (새) | 기존 `Alignment`(`TopStart=1` ... `BottomEnd=9`). (`x`, `y`)에 글자 상자의 어느 점이 놓이는지입니다. 0은 `TopStart`, 즉 지금 동작이라 기존 목록의 픽셀은 바뀌지 않습니다 |
+
+- 축 이름표가 쓰는 모양: Y축은 `CenterEnd`(눈금 왼쪽에 오른쪽 맞춤, 세로 가운데), X축은 `TopCenter`.
+- **Canvas 안의 `Start`와 `End`는 항상 왼쪽과 오른쪽입니다.** Canvas 좌표는 레이아웃 방향을 따라 뒤집히지 않으므로, 기준점만 뒤집히면 RTL에서 이름표가 축 반대편으로 갑니다.
+- 글꼴은 역할이 정합니다. FR-23.2와 FR-52의 테마 역할 글꼴(`with_font`, `with_default_font`, 글꼴 스택의 글자 단위 대체)을 `Text`와 똑같이 씁니다. 명령마다 글꼴을 고르는 길은 두지 않습니다(23.2가 역할 있는 글자에 노드별 글꼴을 막는 것과 같은 이유).
+- 한 줄로 그리고 줄을 바꾸지 않습니다. 이름표 자리를 미리 비우려면 PR-2.1의 측정 호출에 같은 역할을 주어 폭을 얻습니다. 같은 역할이므로 측정과 그림이 같은 값입니다.
+- 색은 `paint`입니다(브러시도 됩니다).
+
+#### 17.6 Renderer 동작과 할당
+
+- 목록 바이트, 테마, 밀도, 글꼴 해석기가 같으면 준비된 목록을 다시 씁니다. 명령마다 Compose `Path`(동사를 `moveTo`/`lineTo`/`quadraticTo`/`cubicTo`/`close`로 한 번 재생), 해석된 `Brush`, `Fill` 또는 `Stroke(width, cap, join)`, `TextLayoutResult`(`TextMeasurer`로 한 번 측정)를 미리 만들어 둡니다. 그리는 단계는 `drawPath`와 `drawText(layoutResult, topLeft)`만 부르고 객체를 만들지 않습니다.
+- `view_box`의 크기가 바뀌면 늘린 `Path`를 한 번 다시 만들어 캐시합니다. 크기가 그대로인 프레임에서는 다시 만들지 않습니다.
+- 이 규칙은 기존 명령(`Line`, `Rect`, `TextAt` 등)에도 같이 적용됩니다. 지금의 프레임마다 `SolidColor`, `TextStyle`, `String` 생성은 없어집니다.
+
+#### 17.7 오류 (NFR-7)
+
+잘못된 명령은 그 명령만 그리지 않고, 목록의 나머지는 그립니다. 오류는 **목록을 처음 준비할 때 한 번** `ProtocolError`로 알립니다. 다시 그릴 때마다 알리지 않습니다. 경우:
+
+1. 모르는 동사(0 또는 5 초과).
+2. 동사가 쓰는 점의 합이 `point_count`와 다름(모자람과 남음 모두).
+3. 첫 동사가 `MoveTo`가 아님. Compose는 (0, 0)에서 시작한다고 보고 받아 주지만, 그 결과는 의도가 아닐 가능성이 높고 SVG와도 다릅니다.
+4. `data_offset + point_count*8 + verb_count`가 목록 밖이거나 넘침(`LengthOverflow`).
+5. 유한하지 않은 좌표, 음수나 유한하지 않은 `stroke_width`.
+6. `style`의 모르는 값, 0이 아닌 예약 낱말.
+7. `TextAt`의 모르는 `alignment`. 그 글자는 `TopStart`로 그리고 알립니다(글자가 사라지는 것보다 낫습니다).
+8. 레코드 영역 안의 모르는 태그(17.4의 끝 규칙).
+9. 태그 6(물러난 `PolylineRef`). 그리지 않고 알립니다.
+
+Rust 쪽 디코드는 `ProtocolError::InvalidDrawCommand` 하나로 묶고, Renderer는 `TableError`의 새 코드 하나(`INVALID_DRAW_COMMAND`)로 보냅니다. 메시지는 어느 명령의 몇 번째 동사인지 말합니다.
+
+#### 17.8 Rust API
+
+```rust
+use compose_rust::drawing::{DrawList, Path, Stroke};
+let line = Path::monotone_cubic_through(&points);           // 넘치지 않는 곡선(Host 계산, 와이어 없음)
+let area = line.clone().line_to(w, h).line_to(0.0, h).close();
+DrawList::builder()
+    .fractional()
+    .fill_path(&area, Paint::Asset(fade_brush))              // 채움
+    .stroke_path(&line, Paint::Role(ColorRole::Primary), Stroke::new(1.5).round())
+    .text(Paint::Role(ColorRole::OnSurfaceVariant), "100", 0.0, 0.0, TypeRole::Caption, Alignment::CenterEnd)
+    .build();
+```
+
+- `Path`(Compose 이름, `compose_rust::drawing`에 두고 prelude에는 넣지 않음. `std::path::Path`와 겹치지 않게): `new`, `move_to`, `line_to`, `quadratic_to`, `cubic_to`, `close`, `fill_type(PathFillType)`, 그리고 `polyline(points)`와 `monotone_cubic_through(points)` 도우미.
+- `DrawListBuilder::fill_path`, `stroke_path`, `path(&Path, fill: Option<Paint>, stroke: Option<(Paint, Stroke)>)`. `path`는 데이터를 한 번 쓰고 레코드 둘을 냅니다. 빌더는 경로 데이터를 레코드 바로 뒤, 문자열보다 앞에 놓습니다.
+- `text(paint, text, x, y, role, alignment)`. 기존 `text_at`은 `alignment = TopStart`인 같은 함수로 남습니다.
+- `Canvas!`와 `CanvasScope`는 바뀌지 않습니다. `DrawList`가 늘 뿐입니다.
+- dioxus-compose: `canvas` 요소는 그대로 `DrawList`를 받습니다. 그쪽 일은 `Path`, `Stroke`, `PathFillType` 다시 내보내기와 `canvas_drawing.rs` 테스트 한 건입니다.
+
+#### 17.9 수용 기준
+
+1. 경로 명령이 고정 길이로 왕복하고, 디코드 결과와 경로 데이터가 입력과 같습니다(`fr17_path_round_trips_in_a_fixed_length_record`).
+2. 새 체크인 벡터(경로 채움, 경로 선, `alignment` 있는 `TextAt`)를 Rust와 Kotlin이 같은 명령으로 읽습니다. 기존 Canvas 벡터의 바이트는 그대로입니다(`fr17_path_vector_decodes_the_same_on_both_sides`, 기존 `fr17_every_drawing_command_in_the_vector_round_trips` 유지).
+3. `path(&p, Some(fill), Some(stroke))`는 데이터를 한 번 싣고 두 레코드가 같은 오프셋을 가리킵니다(`fr17_fill_and_stroke_share_one_path_data`).
+4. 레코드 머리처럼 보이는 점 값을 담은 목록이 데이터 오프셋에서 정확히 끝납니다(`fr17_records_end_at_the_first_data_offset`).
+5. (0,100)-(0,0)-(100,0)-(100,100) 3차 곡선의 선이 (50,25) 픽셀을 칠하고 (50,100)은 칠하지 않습니다. 곡선이지 직선이 아닙니다(`fr17_cubic_path_draws_a_curve`). 같은 곡선을 2차로 올린 경로가 픽셀이 같습니다(`fr17_quadratic_path_matches_its_cubic_elevation`).
+6. 선 아래를 닫은 경로를 채우면 선 아래 픽셀은 채워지고 위는 비어 있습니다(`fr17_filled_area_under_a_line`). `EvenOdd` 두 고리의 안쪽은 비고 `NonZero`는 찹니다(`fr17_even_odd_leaves_the_inner_ring_empty`).
+7. `Brush::vertical` 채움의 위와 아래 픽셀이 두 정지점 색입니다(`fr17_path_fill_takes_a_registered_brush`).
+8. `fractional()` 경로가 80dp와 160dp Canvas에서 같은 비율로 늘고 선 굵기는 둘 다 같은 dp입니다(`fr17_path_points_scale_with_the_view_box_but_stroke_stays_dp`).
+9. `CenterEnd` 글자의 잉크 오른쪽 끝이 `x`에서 1dp 안이고 세로 가운데가 `y`에서 1dp 안입니다(`fr17_text_alignment_center_end_sits_left_of_the_point`). `alignment = 0`인 기존 목록의 픽셀은 이전과 같습니다(`fr17_text_without_alignment_keeps_top_start`).
+10. 테마가 글꼴 스택을 준 역할의 Canvas 한글이 번들한 한글 얼굴로 그려집니다(`fr17_canvas_text_uses_the_role_font`).
+11. 17.7의 경우 1-9가 각각 `ProtocolError`를 한 번 내고, 같은 목록의 다른 명령은 그려지며, 다시 그려도 오류가 늘지 않습니다(`fr17_bad_path_is_reported_once_and_skipped`, Rust `fr17_bad_path_decodes_to_invalid_draw_command`).
+12. **NFR-9**: 시리즈 셋(각 240점, `monotone_cubic_through`, 채움과 선)과 이름표 12개인 차트를 목록 변경 없이 120번 다시 그리는 동안 Renderer의 프레임당 힙 할당이 0바이트입니다(`BoundaryCostTest` 방식, `fr17_redrawn_chart_allocates_nothing_in_the_renderer`). 같은 프레임들에서 Host 할당도 0입니다(`fr17_unchanged_chart_list_allocates_nothing_on_the_host`). 데이터가 바뀌는 프레임에서 그 목록을 다시 만드는 Host 처리가 스트리밍 프레임 예산(1ms) 안입니다(벤치 `fr17_chart_list_rebuild`, 수치 기록).
+13. 손 확인: Ember 모니터 차트와 VCS 그래프가 Rust만으로 그려지고 Kotlin 변경이 없습니다(17.3 첫 줄과 같은 기준). 데스크톱 렌더러 셋은 같은 인터프리터 파일이므로 2-11이 셋을 덮습니다.
 
 ### FR-18 포인터 제스처 (`Agreed`, 1.1 범위)
 

@@ -532,7 +532,7 @@ fun RenderNode(
             WidgetKind.LazyGrid -> HostLazyGrid(node, modifier, table, dispatcher)
             // Drawing commands rather than children: the size comes from the modifier chain
             // and the commands are read from the node's one property.
-            WidgetKind.Canvas -> HostCanvas(node, modifier, theme)
+            WidgetKind.Canvas -> HostCanvas(node, modifier, theme, dispatcher)
             // ScrollColumn is a column that scrolls without the Host windowing it, so every
             // child is materialised. Use LazyColumn when the list is long.
             //

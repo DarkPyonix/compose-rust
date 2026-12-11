@@ -1,6 +1,6 @@
 {
   "format": "compose-rust protocol vectors v1",
-  "schemaHashUnsigned": "8851295966197714158",
+  "schemaHashUnsigned": "2834056723018376604",
   "byteOrder": "little-endian",
   "mutations": {
     "file": "mutations.bin",
@@ -37,6 +37,18 @@
     "repeat": "RepeatX",
     "tileWidth": 56.0,
     "tileHeight": 30.0
+  },
+  "canvasPath": {
+    "file": "canvas_path.bin",
+    "description": "One Canvas command list, not a batch: a filled and a stroked Path sharing one copy of their data, then a TextAt with an alignment. Records, then path data (points, then verbs), then text, all offsets from the start of the list",
+    "length": 146,
+    "commands": [
+      { "tag": 8, "name": "Path", "paint": "Asset(9)", "dataOffset": 108, "verbCount": 3, "pointCount": 4, "strokeWidth": 0.0, "fillType": "EvenOdd", "cap": "Butt", "join": "Miter" },
+      { "tag": 8, "name": "Path", "paint": "Role(Primary)", "dataOffset": 108, "verbCount": 3, "pointCount": 4, "strokeWidth": 2.0, "fillType": "EvenOdd", "cap": "Round", "join": "Round" },
+      { "tag": 7, "name": "TextAt", "paint": "Role(OnSurfaceVariant)", "textOffset": 143, "textLength": 3, "x": 50.0, "y": 25.0, "typeRole": "Caption", "alignment": "CenterEnd", "text": "축" }
+    ],
+    "points": [[0.0, 100.0], [0.0, 0.0], [100.0, 0.0], [100.0, 100.0]],
+    "verbs": ["MoveTo", "CubicTo", "Close"]
   },
   "events": {
     "file": "events.bin",

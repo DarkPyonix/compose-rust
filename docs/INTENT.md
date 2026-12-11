@@ -594,6 +594,10 @@ skiko는 `mingwX64`를 발행하지 않고 Compose도 Windows용 Kotlin/Native �
 
 **결정**: 소유자가 (b)안을 골랐다. `compose_rust::storage`가 앱 식별자마다 이름 붙은 값을 주고, 네이티브는 Host 워커가 데이터 폴더의 파일에, Web은 Renderer가 IndexedDB에 쓴다. 사용자의 파일은 새 API가 아니라 FR-72를 Web에서 File System Access API로 구현하고, 그 API가 없는 브라우저는 `<input type=file>`과 내려받기로 대신한다. 경계 진입점은 늘지 않는다(SPEC FR-79, FR-72.9, 이슈 #529, #483). [leader, provisional, 2026-11-13]
 
+### D28. Canvas는 직선, 2차, 3차 곡선의 경로를 채우고 긋는다. 셰이더와 이미지 브러시는 여전히 넣지 않는다 (2026-12-04)
+
+**결정**: 소유자가 U1(darkpyonix#141)에 답했다. FR-17.2가 막아 두던 임의 베지어 경로를 푼다. Canvas 명령은 `MoveTo`, `LineTo`, `QuadraticTo`, `CubicTo`, `Close`로 된 경로를 채우고 긋고, 색은 기존 `Paint`와 FR-23.1의 등록된 그라데이션 브러시로 정한다. 셰이더와 이미지 브러시는 넣지 않는다. Renderer가 AOT 바이너리라 Host가 그리기 코드를 보낼 수 없다는 D7의 이유는 그대로이고, 경로는 닫힌 명령 집합 안의 명령 하나로 들어온다. 차트의 곡선, 선 아래 면적, 커밋 그래프의 가지처럼 앱이 필요로 하는 모양을 `Line` 조각으로 근사하지 않게 하려는 것이다. FR-17.2의 "그라데이션 ... 넣지 않습니다" 문장은 이미 FR-23.1과 모순이었으므로 같이 고친다(SPEC FR-17.2, 17.4-17.9, 이슈 #308). [owner U1, leader, 2026-12-04]
+
 ### D15. iOS의 Liquid Glass는 시스템에게 받아 온다. UIKit을 Kotlin이 직접 몬다
 
 FR-14.1-2가 이미 기록했듯 Liquid Glass는 Compose가 그릴 수 있는 효과가 아닙니다. 시스템이 네이티브 탭 바, 네이티브 내비게이션 바, 네이티브 툴바에만 입히고, Compose 표면 안에서 부르는 API는 없습니다. 그러므로 iOS에서 진짜 유리를 얻는 방법은 하나뿐입니다. **그 크롬을 우리가 그리지 말고, 시스템의 것을 가져다 쓰는 것입니다.**
