@@ -34,36 +34,68 @@ log="$out/linux-live-resize.log"
 : > "$log"
 
 [[ -n "${DISPLAY:-}" ]] || { echo "FAIL no X display; run this under xvfb-run" >&2; exit 1; }
-for tool in openbox xdotool xwininfo import convert identify od; do
+for tool in openbox xdotool xwininfo xprop import convert identify od; do
     command -v "$tool" > /dev/null || { echo "FAIL $tool is not installed" >&2; exit 1; }
 done
 
 openbox --sm-disable > "$out/openbox.log" 2>&1 &
 wm=$!
-DXC_EDGE_MARK=1 "$@" > "$out/application.log" 2>&1 &
-app=$!
 cleanup() {
     xdotool keyup alt mouseup 3 2> /dev/null || true
-    kill "$app" "$wm" 2> /dev/null || true
+    kill "${app:-}" "$wm" 2> /dev/null || true
     sleep 1
-    kill -9 "$app" "$wm" 2> /dev/null || true
+    kill -9 "${app:-}" "$wm" 2> /dev/null || true
 }
 trap cleanup EXIT
 
-# The application's window. The window sets no _NET_WM_PID, so the search by process finds it
-# only if that changes; until then it is the first visible named window with a size, which
-# under a bare openbox is the only one there is.
+# The application starts only once the manager runs. Started together, the two race: a window
+# mapped before openbox has taken the screen is adopted by its startup scan rather than
+# managed from a map request, and whether that happens changes from one run to the next. A
+# manager that runs sets _NET_SUPPORTING_WM_CHECK on the root window, so that is the signal.
+manager=""
+for _ in $(seq 60); do
+    xprop -root _NET_SUPPORTING_WM_CHECK 2> /dev/null | grep -q 'window id' && { manager=yes; break; }
+    kill -0 "$wm" 2> /dev/null || break
+    sleep 0.5
+done
+[[ -n "$manager" ]] || { echo "FAIL openbox did not take the screen (see $out/openbox.log)" >&2; exit 1; }
+
+DXC_EDGE_MARK=1 "$@" > "$out/application.log" 2>&1 &
+app=$!
+
+# The application's window, found by the process that owns it: the renderer sets _NET_WM_PID
+# before it maps the window. It is not looked up by name, because a window opened without a
+# title has none, and a search by name then finds only some other window, or nothing.
+# A window counts once it is viewable and has a size.
+viewable() {
+    xwininfo -id "$1" 2> /dev/null | awk '
+        /Map State:/ { state = $NF }
+        /^ *Width:/ { w = $NF }
+        END { exit !(state == "IsViewable" && w > 0) }'
+}
 window=""
 for _ in $(seq 60); do
-    window="$(xdotool search --onlyvisible --pid "$app" 2> /dev/null | head -1)"
-    [[ -n "$window" ]] || window="$(xdotool search --onlyvisible --name '.' 2> /dev/null | while read -r id; do
-        xwininfo -id "$id" 2> /dev/null | grep -q 'Width: [1-9][0-9]' && { echo "$id"; break; }
-    done)"
+    for id in $(xdotool search --pid "$app" 2> /dev/null); do
+        viewable "$id" && { window="$id"; break; }
+    done
     [[ -n "$window" ]] && break
     kill -0 "$app" 2> /dev/null || break
     sleep 0.5
 done
-[[ -n "$window" ]] || { echo "FAIL the application's window did not appear (see $out/application.log)" >&2; exit 1; }
+if [[ -z "$window" ]]; then
+    # What the display held, so a failure says why rather than only that it happened.
+    {
+        echo "windows of process $app:"
+        for id in $(xdotool search --pid "$app" 2> /dev/null); do
+            xwininfo -id "$id" 2> /dev/null
+            xprop -id "$id" WM_NAME _NET_WM_PID WM_STATE _NET_WM_STATE 2> /dev/null
+        done
+        echo "window tree:"
+        xwininfo -root -tree 2> /dev/null
+    } >> "$log"
+    echo "FAIL the application's window did not appear (see $out/application.log and $log)" >&2
+    exit 1
+fi
 sleep 2
 
 # Prints "x y width height" of the window's client area in root coordinates.
