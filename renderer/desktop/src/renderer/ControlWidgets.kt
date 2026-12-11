@@ -177,17 +177,21 @@ internal object DrawnControlWidgets : ControlWidgets {
     ) {
         val style = theme.rules.controls(theme).toggle(role)
         val motion = theme.rules.motion
-        // Only a Checkbox has a third state. A mixed box is drawn filled, the way a checked
-        // one is, so from here on it counts as on for the fill and the transition.
+        // Only a Checkbox has a third state. A mixed box shows its mark the way a checked one
+        // does, so from here on it counts as on for the mark and the transition. It is
+        // filled as well, unless the application asked for an unfilled mixed box: then only
+        // its border and its bar take the colour a checked box is filled with.
         val mixed = indeterminate && role == ToggleRole.Checkbox
-        val filled = checked || mixed
+        val marked = checked || mixed
+        val hollowMix = mixed && look.mixedFill == false
+        val filled = marked && !hollowMix
         val spec = tween<Float>(
-            durationMillis = if (filled) motion.pressMillis else motion.releaseMillis,
+            durationMillis = if (marked) motion.pressMillis else motion.releaseMillis,
             easing = motion.easing,
         )
         // The transition between the two states belongs to the Renderer, so a toggle
         // animates without a frame of it crossing the boundary.
-        val progress by animateFloatAsState(if (filled) 1f else 0f, spec)
+        val progress by animateFloatAsState(if (marked) 1f else 0f, spec)
         // A radio button's ring colour fills it only where the design system fills a
         // selected one: there the fill is what reads as the ring. Elsewhere the ring is the
         // outline and the inside stays the design system's.
@@ -261,19 +265,35 @@ internal object DrawnControlWidgets : ControlWidgets {
                 // A box the application filled has no outline of its own to show, unless the
                 // application named one: that one is drawn in every state, and is drawn even
                 // where the design system draws no line at all.
+                // A width the application named is drawn in every state. Otherwise a box the
+                // application filled has no outline of its own to show, unless the
+                // application named a colour: that one is drawn in every state, and is drawn
+                // even where the design system draws no line at all. An unfilled mixed box
+                // always shows its border, since the border is what marks it.
                 val outline = when {
-                    look.outline != null -> if (style.borderWidth.value > 0f) style.borderWidth else NAMED_OUTLINE_WIDTH
+                    look.outlineWidth != null -> look.outlineWidth
+                    look.outline != null || hollowMix ->
+                        if (style.borderWidth.value > 0f) style.borderWidth else NAMED_OUTLINE_WIDTH
                     filled && look.container != null -> 0.dp
                     else -> style.borderWidth
                 }
-                val mark = (look.check ?: style.mark).copy(alpha = alpha)
+                val ink = look.container ?: style.containerChecked
+                val outlineColour = if (hollowMix) ink else look.outline ?: style.border
+                val mark = (if (hollowMix) ink else look.check ?: style.mark).copy(alpha = alpha)
+                val bar = look.mixedBar
                 Box(
                     clickable
                         .size(look.width ?: style.size)
                         .clip(shape)
                         .background(container.copy(alpha = container.alpha * alpha), shape)
-                        .controlBorder(outline, (look.outline ?: style.border).copy(alpha = alpha), shape)
-                        .drawBehind { if (mixed) drawDash(mark, progress) else drawTick(mark, progress) },
+                        .controlBorder(outline, outlineColour.copy(alpha = outlineColour.alpha * alpha), shape)
+                        .drawBehind {
+                            when {
+                                !mixed -> drawTick(mark, progress)
+                                bar != null -> drawMixedBar(mark, progress, bar, outline.toPx())
+                                else -> drawDash(mark, progress)
+                            }
+                        },
                 )
             }
 
@@ -655,6 +675,26 @@ private fun DrawScope.drawDash(color: Color, progress: Float) {
         end = Offset(width * (1f - DASH_START), middle),
         strokeWidth = width * 0.14f,
         cap = StrokeCap.Round,
+    )
+}
+
+/**
+ * The bar of a mixed checkbox the application shaped: [bar]'s thickness tall, inset by its
+ * inset from the inner edge of a border [border] pixels wide on the left and the right,
+ * centred vertically, with its corner radius, which half the thickness bounds.
+ */
+private fun DrawScope.drawMixedBar(color: Color, progress: Float, bar: MixedBar, border: Float) {
+    if (progress <= 0f) return
+    val thickness = bar.thickness.toPx()
+    val left = border + bar.inset.toPx()
+    val length = size.width - left * 2f
+    if (thickness <= 0f || length <= 0f) return
+    val radius = bar.radius.toPx().coerceAtMost(thickness / 2f)
+    drawRoundRect(
+        color = color.copy(alpha = color.alpha * progress.coerceIn(0f, 1f)),
+        topLeft = Offset(left, (size.height - thickness) / 2f),
+        size = Size(length, thickness),
+        cornerRadius = CornerRadius(radius, radius),
     )
 }
 

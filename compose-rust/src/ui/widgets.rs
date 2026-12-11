@@ -1792,6 +1792,12 @@ struct ControlLook {
     thumb_elevation: Option<f32>,
     /// The width in dp and the paint of the line around a Switch's track.
     track_border: Option<(f32, Paint)>,
+    /// The width in dp of a Checkbox's border, in every state.
+    outline_width: Option<f32>,
+    /// Whether a mixed Checkbox is filled.
+    mixed_fill: Option<bool>,
+    /// A mixed Checkbox's bar: thickness, inset and corner radius, in dp.
+    mixed_bar: Option<(f32, f32, f32)>,
 }
 
 impl ControlLook {
@@ -1824,6 +1830,19 @@ impl ControlLook {
             bytes.extend_from_slice(&width.to_bits().to_le_bytes());
             bytes.extend_from_slice(&paint.to_bits().to_le_bytes());
             attrs.push(("track_border", OwnedAttr::Bytes(bytes)));
+        }
+        if let Some(dp) = self.outline_width {
+            attrs.push(("outline_width", OwnedAttr::Float(f64::from(dp))));
+        }
+        if let Some(filled) = self.mixed_fill {
+            attrs.push(("mixed_fill", OwnedAttr::Bool(filled)));
+        }
+        if let Some((thickness, inset, radius)) = self.mixed_bar {
+            let mut bytes = Vec::with_capacity(12);
+            for value in [thickness, inset, radius] {
+                bytes.extend_from_slice(&value.to_bits().to_le_bytes());
+            }
+            attrs.push(("mixed_bar", OwnedAttr::Bytes(bytes)));
         }
     }
 }
@@ -2224,6 +2243,28 @@ impl CheckboxScope {
     /// `checked` says.
     pub(crate) fn indeterminate(mut self, indeterminate: bool) -> Self {
         self.indeterminate = indeterminate;
+        self
+    }
+
+    /// The width of the box's border in dp, in every state, on a filled box as well. Zero
+    /// is no border; not calling this leaves the design system's.
+    pub(crate) fn outline_width(mut self, dp: f32) -> Self {
+        self.look.outline_width = Some(dp);
+        self
+    }
+
+    /// Whether a mixed box is filled. False leaves its inside unfilled and draws its border
+    /// and bar in the colour a checked box is filled with; not calling this fills it.
+    pub(crate) fn mixed_fill(mut self, filled: bool) -> Self {
+        self.look.mixed_fill = Some(filled);
+        self
+    }
+
+    /// The bar a mixed box draws, `(thickness, inset, radius)` in dp: as tall as the
+    /// thickness, inset that far from the inner edge of the border on both sides, centred
+    /// vertically, with corners of that radius. Not calling this leaves the design system's.
+    pub(crate) fn mixed_bar(mut self, (thickness, inset, radius): (f32, f32, f32)) -> Self {
+        self.look.mixed_bar = Some((thickness, inset, radius));
         self
     }
 }
