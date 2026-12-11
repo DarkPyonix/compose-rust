@@ -4,14 +4,14 @@
 
 mod support;
 
-use compose_rust::protocol::{Mutation, decode_batch};
+use compose_rust::protocol::{decode_batch, Mutation};
 use compose_rust::runtime::*;
 use compose_rust::schema::Modifier as Wire;
 use compose_rust::schema::WidgetKind;
 use compose_rust::ui::*;
 use compose_rust::{
-    AnimatedProperty, AnimationSpec, ComposeHost, GraphicsLayer, KeyframeValue,
     animate_color_as_state, animate_float_as_state, animate_offset_as_state, transition,
+    AnimatedProperty, AnimationSpec, ComposeHost, GraphicsLayer, KeyframeValue,
 };
 use std::cell::Cell;
 use support::Tree;
@@ -146,14 +146,22 @@ fn fr41_4_animate_as_state_starts_from_the_previous_value() {
     let out = started(&changed);
     assert_eq!(out.len(), 1, "{changed:?}");
     assert!(out[0].keyframes[0].from_presented);
-    assert_eq!(out[0].keyframes[0].value, KeyframeValue::Alpha(1.0), "from the first value");
+    assert_eq!(
+        out[0].keyframes[0].value,
+        KeyframeValue::Alpha(1.0),
+        "from the first value"
+    );
     assert_eq!(out[0].keyframes[1].value, KeyframeValue::Alpha(0.0));
 
     faded.set(false);
     let changed = owned(host.render_frame(33_333_333).expect("the frame encodes"));
     let back = started(&changed);
     assert_eq!(back.len(), 1, "{changed:?}");
-    assert_eq!(back[0].keyframes[0].value, KeyframeValue::Alpha(0.0), "from the second value");
+    assert_eq!(
+        back[0].keyframes[0].value,
+        KeyframeValue::Alpha(0.0),
+        "from the second value"
+    );
     assert_eq!(back[0].keyframes[1].value, KeyframeValue::Alpha(1.0));
 }
 
@@ -296,7 +304,7 @@ fn fr41_compose_api_offset_and_colour_are_one_transition_each() {
 #[test]
 fn fr41_compose_api_animates_a_3d_matrix() {
     use compose_rust::protocol::BatchEncoder;
-    use compose_rust::{Timing, spring_settle_ms};
+    use compose_rust::{spring_settle_ms, Timing};
     let (sin, cos) = 45.0_f32.to_radians().sin_cos();
     // `rotateY(45deg)`, column-major.
     let turned = [
