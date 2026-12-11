@@ -288,7 +288,8 @@ internal class Win32Window private constructor(
     }
 
     fun setContent(content: @Composable () -> Unit) {
-        scene.setContent(content)
+        // No parent composition: the scene composes under its own frame recomposer.
+        scene.setContent(content = content)
         if (!multi) WindowStartReport.sceneCreated(size.width, size.height, scene.density.density)
     }
 
