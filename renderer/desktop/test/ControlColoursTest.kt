@@ -308,8 +308,9 @@ class ControlColoursTest {
                         val pixel = image.getRGB(x, y)
                         check(isRed(pixel)) { "$system ($state): the border at ($x, $y) is ${Integer.toHexString(pixel)}, not red" }
                     }
+                    // Below the tick, whose round cap at (6.6, 15.6) reaches (5, 15).
                     if (state == "checked") {
-                        assertEquals(ink, image.getRGB(5, 15), "$system ($state): the box is filled inside the border")
+                        assertEquals(ink, image.getRGB(5, 24), "$system ($state): the box is filled inside the border")
                     }
                 }
             }
@@ -348,8 +349,9 @@ class ControlColoursTest {
                     assertEquals(ink, image.getRGB(0, y), "$system: the left border at y=$y")
                     assertEquals(ink, image.getRGB(17, y), "$system: the right border at y=$y")
                 }
-                // The bar: rows 8 and 9, from x = 1.5 + 3 = 4.5 to 18 - 4.5 = 13.5.
-                for (y in 8..9) for (x in 5..12) {
+                // The bar: rows 8 and 9, from x = 1.5 + 3 = 4.5 to 18 - 4.5 = 13.5. Its 1 dp
+                // corners antialias the end columns 4, 5, 12 and 13, so only 6 to 11 are solid.
+                for (y in 8..9) for (x in 6..11) {
                     assertEquals(ink, image.getRGB(x, y), "$system: the bar at ($x, $y)")
                 }
                 // Between the border and the bar, and above and below the bar, the box is not filled.
