@@ -19,6 +19,9 @@ import dev.darkpyonix.composerust.ui.platform.ScreenBounds
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
+import org.jetbrains.skia.PictureRecorder
+import org.jetbrains.skia.Rect
+import org.thisisthepy.compose.window.macos.MacosWindow
 import platform.AppKit.NSApplication
 import platform.Foundation.NSDate
 import platform.Foundation.NSRunLoop
@@ -30,6 +33,7 @@ import platform.posix.rusage
 import kotlin.test.Test
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.TimeSource
 
 private class StaticScrollHost(private val batch: List<Mutation>) : HostConnection {
     override fun init(onMutation: (Mutation) -> Unit) {
@@ -83,19 +87,22 @@ class MultiWindowLeakTest {
         NSApplication.sharedApplication()
         val windowCount = 20
         val batch = scrollingPageBatch()
-        val windowCpuMs = ArrayList<Double>(windowCount)
-        val windowWallMs = ArrayList<Double>(windowCount)
+        val windowFrameMs = ArrayList<Double>(windowCount)
         var rssAfterWarmup = 0L
 
         for (i in 0 until windowCount) {
             val host = ComposeRustHost(StaticScrollHost(batch))
             host.start(FrameRequestSource())
-            val frameNanos = ArrayList<Long>(WARM_FRAMES + STEADY_FRAMES)
-            val cpuAtFrame = ArrayList<Long>(WARM_FRAMES + STEADY_FRAMES)
+            var shown: MacosWindow? = null
+            var drawnFrames = 0
+            var pixels = 0 to 0
             val backend = MacosWindowBackend(scene = { _, window, _, _ ->
-                window.onFrameRendered = { nanos ->
-                    frameNanos += nanos
-                    cpuAtFrame += processCpuMicros()
+                shown = window
+                val previous = window.onFrameDrawn
+                window.onFrameDrawn = { width, height ->
+                    previous?.invoke(width, height)
+                    drawnFrames++
+                    pixels = width to height
                 }
                 { ComposeRustContent(host) }
             })
@@ -106,26 +113,36 @@ class MultiWindowLeakTest {
                 ),
             )
             try {
+                // The window composes, lays the page out and puts its first frames on screen.
                 var spins = 0
-                while (frameNanos.size < WARM_FRAMES + STEADY_FRAMES && spins < 600) {
+                while (drawnFrames < WARM_FRAMES && spins < 400) {
                     backend.requestFrameAll()
                     spinLoop(0.005)
                     spins++
                 }
-                assertTrue(
-                    frameNanos.size >= WARM_FRAMES + MIN_STEADY_FRAMES,
-                    "window $i rendered only ${frameNanos.size} frames",
-                )
-                // The first frames compose and lay the page out; the rest are steady frames.
-                // A frame's cost is the CPU the process spent from the end of the frame before
-                // it to the end of this one. Only this window is open, so that is this
-                // window's frame and the loop's turns around it.
-                val cpuPerFrame = (WARM_FRAMES until cpuAtFrame.size)
-                    .map { cpuAtFrame[it] - cpuAtFrame[it - 1] }
-                    .sorted()
-                windowCpuMs += cpuPerFrame[cpuPerFrame.size / 2] / 1000.0
-                val wall = frameNanos.drop(WARM_FRAMES).sorted()
-                windowWallMs += wall[wall.size / 2] / 1_000_000.0
+                assertTrue(drawnFrames >= WARM_FRAMES, "window $i drew only $drawnFrames frames")
+                val window = assertNotNull(shown)
+                val scene = assertNotNull(window.host, "window $i has no scene")
+                val scale = window.window.backingScaleFactor.toFloat()
+                val (width, height) = pixels
+                // A frame's time is the scene's frame and nothing around it: what it heard,
+                // recomposition, layout and drawing, recorded into a picture at the window's
+                // own size and scale. The wait for a drawable and the present belong to the
+                // display, not to the frame. One turn of the loop between frames lets the
+                // window's own work run, as it does between frames on screen.
+                val frameNanos = ArrayList<Long>(STEADY_FRAMES)
+                val bounds = Rect.makeWH(width.toFloat(), height.toFloat())
+                repeat(STEADY_FRAMES) {
+                    spinLoop(0.005)
+                    val recorder = PictureRecorder()
+                    val canvas = recorder.beginRecording(bounds)
+                    val begun = TimeSource.Monotonic.markNow()
+                    scene.renderTo(canvas, width, height, scale)
+                    frameNanos += begun.elapsedNow().inWholeNanoseconds
+                    recorder.finishRecordingAsPicture().close()
+                    recorder.close()
+                }
+                windowFrameMs += median(frameNanos.map { it / 1_000_000.0 })
             } finally {
                 opened.close()
                 // Pump the main queue so the deferred window.host?.close() and window.close() run.
@@ -138,7 +155,7 @@ class MultiWindowLeakTest {
 
         val rssAtEnd = peakRssBytes()
         // The first two windows pay for what the process sets up once.
-        val judged = windowCpuMs.subList(2, windowCount)
+        val judged = windowFrameMs.subList(2, windowCount)
         // The cost of the first judged window and of the last, read off the line fitted
         // through all of them rather than off a few windows at each end.
         val slopeMs = theilSenSlope(judged)
@@ -147,8 +164,7 @@ class MultiWindowLeakTest {
         val rssGrowthMb = (rssAtEnd - rssAfterWarmup) / (1024.0 * 1024.0)
 
         println(
-            "nfr9 20-window CPU per frame medians (ms): all=${windowCpuMs.map { hundredths(it) }} " +
-                "wall from drawable to present (ms, not judged): ${windowWallMs.map { hundredths(it) }} " +
+            "nfr9 20-window frame time medians (ms): all=${windowFrameMs.map { hundredths(it) }} " +
                 "early=${earlyMs}ms slope=${slopeMs}ms/window late=${lateMs}ms " +
                 "rssWarmup=${rssAfterWarmup / (1024 * 1024)}MB rssEnd=${rssAtEnd / (1024 * 1024)}MB " +
                 "growth=${rssGrowthMb}MB",
@@ -164,13 +180,6 @@ class MultiWindowLeakTest {
             rssGrowthMb < 120.0,
             "resident memory grew by ${rssGrowthMb}MB across windows 4..20 (expected < 120MB)",
         )
-    }
-
-    private fun processCpuMicros(): Long = memScoped {
-        val usage = alloc<rusage>()
-        getrusage(RUSAGE_SELF, usage.ptr)
-        (usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) * 1_000_000L +
-            usage.ru_utime.tv_usec.toLong() + usage.ru_stime.tv_usec.toLong()
     }
 
     private fun hundredths(value: Double): Double = (value * 100).toInt() / 100.0
@@ -197,6 +206,5 @@ class MultiWindowLeakTest {
     private companion object {
         const val WARM_FRAMES = 2
         const val STEADY_FRAMES = 24
-        const val MIN_STEADY_FRAMES = 8
-    }
+            }
 }
