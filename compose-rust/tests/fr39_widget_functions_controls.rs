@@ -426,6 +426,9 @@ mod functions {
             20.0,
             true,
             ERROR,
+            2.0,
+            false,
+            (2.0, 3.0, 1.0),
             Some(|_: MotionFinished| {}),
         );
         RadioButton(
