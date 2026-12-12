@@ -7,7 +7,7 @@
 #
 # A project of its own (this folder has its own project.yaml; run renderer/kotlin from here), not a module of renderer/project.yaml: it needs
 # the toolkit's android-webview, which only a renderer with web content links. Its sources are
-# the Android renderer's (src/shared and src/bridge are links to them) and the files of
+# the Android renderer's (renderer/scripts/probe-sources.sh links them into src/shared and src/bridge before a build) and the files of
 # renderer/android/webview, so it tests exactly what an application with the `webview` feature
 # compiles.
 product: android/app

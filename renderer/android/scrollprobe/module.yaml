@@ -10,7 +10,7 @@
 # androidx.customview.poolingcontainer.R$id), and to have no instrumented test task. An app on
 # an emulator has both the real resources and the real input path.
 #
-# Its sources are the Android renderer's (src/shared and src/bridge are links to them), so it
+# Its sources are the Android renderer's (renderer/scripts/probe-sources.sh links them into src/shared and src/bridge before a build), so it
 # tests exactly what an application compiles.
 product: android/app
 

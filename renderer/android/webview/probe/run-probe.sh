@@ -16,7 +16,8 @@
 # PowerModeChanged(Low) and PowerModeChanged(Normal), in that order and once each. Battery
 # Saver is turned off and the battery state reset afterwards, whatever happens.
 #
-# Build the app first, from this folder:
+# Build the app first, from this folder, with the renderer's sources linked in:
+#   ../../../scripts/probe-sources.sh android-webview
 #   ../../../kotlin build
 # with the fork's window modules in mavenLocal (renderer/scripts/publish-window-mobile.sh).
 set -euo pipefail

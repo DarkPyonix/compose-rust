@@ -8,7 +8,8 @@
 # failed", or no verdict in 180 s, fails it. Every probe line is printed, and the script
 # fails if any set failed. PROBE_SETS="image" runs only the named sets.
 #
-# Build the app first, from this folder:
+# Build the app first, from this folder, with the renderer's sources linked in:
+#   ../../scripts/probe-sources.sh android-scroll
 #   ../../kotlin build
 set -euo pipefail
 
