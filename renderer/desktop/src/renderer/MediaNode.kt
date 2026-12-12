@@ -285,7 +285,8 @@ class MediaPlayback internal constructor(
     private var engine: MediaEngine? = null
     private var openedSource: String? = null
     private var wantPlaying = false
-    private var appliedPlayingProp: Boolean? = null
+    // A player starts out not playing, so a first `playing = false` changes nothing.
+    private var appliedPlayingProp = false
     internal var rate = 1f
         private set
     internal var title = ""

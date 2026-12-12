@@ -192,6 +192,9 @@ private val url = PropertyKind.MediaUrl to PropertyValue.Text("file:///clip.mp4"
 
 @OptIn(ExperimentalTestApi::class)
 private fun ComposeUiTest.screen(batch: List<Mutation>): MediaScreen {
+    // A player that plays asks for every frame, so an advancing clock never comes to rest
+    // under it. The clock stands still and each step below draws the frames it needs.
+    mainClock.autoAdvance = false
     val connection = FakeHostConnection(batch)
     lateinit var host: ComposeRustHost
     setContent {
@@ -200,8 +203,18 @@ private fun ComposeUiTest.screen(batch: List<Mutation>): MediaScreen {
             ComposeRustContent(host, Modifier.fillMaxSize())
         }
     }
-    waitForIdle()
+    frames()
     return MediaScreen(connection, host)
+}
+
+/**
+ * Draws enough frames for a change to be composed, for the effects it starts to run and for
+ * what they change to be composed in turn.
+ */
+@OptIn(ExperimentalTestApi::class)
+private fun ComposeUiTest.frames() {
+    repeat(4) { mainClock.advanceTimeByFrame() }
+    waitForIdle()
 }
 
 @OptIn(ExperimentalTestApi::class)
@@ -210,7 +223,7 @@ private fun ComposeUiTest.send(screen: MediaScreen, vararg mutations: Mutation) 
         screen.connection.scheduleFrame(mutations.toList())
         screen.host.renderFrame(0L)
     }
-    waitForIdle()
+    frames()
 }
 
 /**
@@ -262,7 +275,6 @@ class MediaPlayerTest {
 
     @Test
     fun fr96_playback_crosses_the_boundary_only_at_the_interval() = runComposeUiTest {
-        mainClock.autoAdvance = false
         val screen = screen(page(player(AUDIO, WidgetKind.AudioPlayer, 0, url,
             PropertyKind.MediaPositionIntervalMs to PropertyValue.Integer(500),
             PropertyKind.MediaPlaying to PropertyValue.Bool(true))))
@@ -281,7 +293,6 @@ class MediaPlayerTest {
 
     @Test
     fun fr96_interval_zero_never_reports() = runComposeUiTest {
-        mainClock.autoAdvance = false
         val screen = screen(page(player(AUDIO, WidgetKind.AudioPlayer, 0, url,
             PropertyKind.MediaPositionIntervalMs to PropertyValue.Integer(0),
             PropertyKind.MediaPlaying to PropertyValue.Bool(true))))
@@ -372,7 +383,7 @@ class MediaPlayerTest {
         assertEquals("Episode", system.title)
         // A media key reaches the owner only.
         runOnIdle { system.owner!!.pause() }
-        waitForIdle()
+        frames()
         assertTrue(!engines[1].playing)
         assertTrue(engines[0].playing)
     }
@@ -394,7 +405,7 @@ class MediaPlayerTest {
                 PropertyKind.MediaBackground to PropertyValue.Bool(true)),
         ))
         runOnIdle { MediaPlatform.enteredBackground() }
-        waitForIdle()
+        frames()
         assertTrue(!engines[0].playing, "a player that did not ask pauses")
         assertTrue(engines[1].playing, "a player that asked goes on")
 
@@ -405,7 +416,7 @@ class MediaPlayerTest {
             system.allowBackground = false
             MediaPlatform.enteredBackground()
         }
-        waitForIdle()
+        frames()
         assertTrue(!engines[1].playing)
         assertEquals(MediaErrorCode.NotAllowed, screen.failures.last().code)
     }
@@ -433,7 +444,7 @@ class MediaPlayerTest {
             calls.presses += MediaTransportControls.PRESS_PAUSE to 0L
             controls.poll()
         }
-        waitForIdle()
+        frames()
         assertTrue(!engines[0].playing)
         assertEquals(MediaState.Paused, screen.states.last().state)
         assertTrue(!calls.playing, "the flyout shows it paused")
@@ -457,7 +468,7 @@ class MediaPlayerTest {
             WindowsMediaSession.visibility.opened(window)
             WindowsMediaSession.visibility.hidden(window)
         }
-        waitForIdle()
+        frames()
         assertTrue(engines[0].playing, "a player that did not ask goes on while the window is hidden")
         assertTrue(engines[1].playing, "a player that asked goes on")
         assertTrue(!MediaPlatform.inBackground, "a hidden window is not the background")
@@ -470,7 +481,7 @@ class MediaPlayerTest {
             WindowsMediaSession.visibility.shown(window)
             WindowsMediaSession.visibility.closed(window)
         }
-        waitForIdle()
+        frames()
         assertTrue(WindowsMediaSession.controls?.attached == true)
         assertTrue(calls.playing)
         assertTrue(engines[0].playing && engines[1].playing)
@@ -520,7 +531,6 @@ class MediaPlayerTest {
 
     @Test
     fun fr96_controls_and_clip_draw_over_the_video() = runComposeUiTest {
-        mainClock.autoAdvance = false
         val screen = screen(page(player(VIDEO, WidgetKind.VideoPlayer, 0, url, PropertyKind.MediaPlaying to PropertyValue.Bool(true))))
         send(screen,
             Mutation.SetModifier(VIDEO, 1, ProtocolModifier.Shape(24f, 24f, 24f, 24f)),
@@ -544,7 +554,7 @@ class MediaPlayerTest {
         val screen = screen(page(player(VIDEO, WidgetKind.VideoPlayer, 0, url)))
         val engine = engines.single()
         onNodeWithContentDescription("Play").assertExists().performClick()
-        waitForIdle()
+        frames()
         assertTrue(engine.playing)
         assertEquals(MediaState.Playing, screen.states.last().state)
         onNodeWithContentDescription("Pause").assertExists()
@@ -578,7 +588,7 @@ class MediaPlayerTest {
         assertTrue(system.playing)
         // The play/pause key.
         runOnIdle { system.owner!!.toggle() }
-        waitForIdle()
+        frames()
         assertTrue(!engines.single().playing)
         assertEquals(MediaState.Paused, screen.states.last().state)
         assertTrue(!system.playing)
