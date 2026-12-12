@@ -3796,6 +3796,24 @@ FR-39의 compose-rust API가 같은 레코드를 씁니다. Compose의 이름을
   1. compose-rust API로 쓴 `animate_float_as_state` 투명도 전환이, 같은 값을 직접 보낸 `StartAnimation`과 같은 레코드를 냅니다(`fr41_compose_api_emits_the_same_records`).
   2. 재생하는 동안 Host의 recomposition이 0번입니다(`fr41_compose_api_animation_does_not_recompose`).
 
+#### 반복하는 키프레임 애니메이션 (리더 승인 2026-11-30)
+
+`animated_alpha`, `animated_background`, `animated_offset`은 목표값이 바뀔 때 전환 하나를 재생합니다. 숨쉬기, 깜박임, 손 흔들기처럼 계속 되풀이하는 움직임은 FR-41.2의 `StartAnimation`이 이미 재생할 수 있지만(`iterations`의 +inf, `direction`, 키프레임마다의 곡선), Rust에는 노드 번호가 필요한 `start_animation(Animation)`뿐이고 `ui` 코드는 노드 번호를 보지 못합니다. 그래서 `ui`에 작성 API를 둡니다. 와이어는 그대로입니다.
+
+- `Modifier.keyframes(KeyframeAnimation)`를 모든 `ui` 노드에 붙입니다. Compose의 대응은 `rememberInfiniteTransition`과 `infiniteRepeatable`이고, CSS의 대응은 `@keyframes`와 `animation: name 2.4s infinite alternate`입니다. 키프레임은 FR-41.2의 다른 애니메이션처럼 Renderer가 재생하고, 재생하는 동안 Host는 recomposition하지 않습니다.
+- 값은 `KeyframeAnimation::alpha([(offset, value), ..])`, `::scale(..)`, `::rotation(..)`(도), `::translation(..)`(dp), `::transform(..)`(키프레임마다 `GraphicsLayer` 하나), `::background(..)`(`Paint`)로 만듭니다. 그 뒤 `.duration_ms(f32)`, `.delay_ms(f32)`, `.repeat(Repeat::Forever | Repeat::Times(f32))`(기본 `Forever`), `.direction(PlaybackDirection)`(기본 `Normal`), `.timing(Timing)`(모든 구간에 적용합니다. 키프레임마다의 곡선은 키프레임에 둡니다), `.origin(x, y)`(`Transform`만, 기본 0.5, 0.5)를 붙입니다. offset은 0에서 시작해 1에서 끝나고 줄어들지 않습니다.
+- 한 노드가 여러 개를 가질 수 있습니다(예: 크기로 숨쉬기, 투명도로 깜박임). 각각 자기 속성의 slot을 하나씩 가집니다.
+- 수명: 그 수정자를 가진 노드가 처음 구성되는 batch에서 `StartAnimation` 하나가 나가고, `KeyframeAnimation` 값이 바뀔 때만 다시 나가 처음부터 재생합니다. 수정자를 떼거나 노드가 트리를 떠나면 `ControlAnimation(Cancel)`이 나갑니다. 재생하는 동안 경계를 건너는 것은 없습니다.
+- 모션 감소: FR-41.2의 렌더러는 `StartAnimation`을 기록된 대로 재생하고 감소는 Host에 맡깁니다. 여기서는 Host가 정합니다. `use_reduced_motion()`이 켜져 있는 동안 이 수정자는 아무것도 시작하지 않고, 노드는 첫 키프레임(offset 0, 목록의 첫 항목)의 값을 보입니다. `direction`이 무엇이든 같고, 노드에 같은 종류의 값(`alpha`, `background`, `graphics_layer`)이 있어도 그 위에 이 값을 그립니다. 그래서 멈춘 모습은 작성자가 고릅니다: 움직임이 없을 때 보일 자세를 offset 0의 키프레임으로 둡니다(예: 레이더 스윕은 0도, 맥박 고리는 크기 1과 투명도 1). 같은 종류의 애니메이션이 여럿이면 나중에 붙인 것의 첫 키프레임입니다. 꺼지면 애니메이션이 시작합니다.
+- 와이어 변경도 스키마 변경도 없습니다. Host가 `StartAnimation`과 `ControlAnimation`으로 옮기는 일입니다.
+- 포크: 해당 없음.
+- 수용 기준:
+  1. 숨쉬기 애니메이션(크기 1 → 1.05 → 1, 2400 ms, `Forever`)이 `StartAnimation`을 정확히 하나 내고, 그 바이트가 손으로 만든 레코드와 같습니다(`fr41_4_keyframes_emit_one_start_record`).
+  2. 그 뒤 10초 동안의 프레임에서 Host는 batch를 보내지 않고 recomposition이 0번입니다(`fr41_4_keyframes_play_without_batches`).
+  3. 수정자를 떼면 Cancel 하나가 나갑니다(`fr41_4_removing_keyframes_cancels`).
+  4. 모션 감소가 켜져 있으면 아무것도 시작하지 않고 첫 키프레임의 값이 그려집니다. 끄면 시작합니다(`fr41_4_keyframes_respect_reduced_motion`).
+  5. 렌더러: 무한 반복하는 `Alternate` 투명도 애니메이션이 100번 반복한 뒤에도 재생 중입니다(`fr41_4_keyframes_repeat_forever`).
+
 #### 비용
 
 - **와이어.** 수정자 태그 하나(26)와 넓은 `SetModifier` 규칙(Transform 44바이트, 기존 수정자는 28바이트 그대로). Mutation 태그 둘(18, 19), 이벤트 태그 둘(31, 32). 스키마 해시가 바뀝니다. 경계 진입점(PR-2)은 늘지 않습니다.
