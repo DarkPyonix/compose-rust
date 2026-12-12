@@ -1185,8 +1185,4 @@ private fun drawnKey(event: KeyEvent, state: DrawnState): Boolean {
     return true
 }
 
-/** Whether a key press with this code point puts a character in. */
-internal fun typesCharacter(codePoint: Int): Boolean =
-    codePoint > 0 && Character.isValidCodePoint(codePoint) && !Character.isISOControl(codePoint)
-
 private const val PAGE_LINES = 30

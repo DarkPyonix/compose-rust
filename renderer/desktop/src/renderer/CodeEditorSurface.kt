@@ -2197,6 +2197,13 @@ internal fun caretMove(key: Key): CodeEditorModel.CaretMove? = when (key) {
     else -> null
 }
 
+/**
+ * Whether a key press with this code point puts a character in: a code point there is,
+ * and not one of the control characters (C0, delete and C1).
+ */
+internal fun typesCharacter(codePoint: Int): Boolean =
+    codePoint in 0x20..0x10FFFF && codePoint !in 0x7F..0x9F
+
 /** Whether a key press puts text in rather than moving or commanding. */
 private fun isTyping(event: KeyEvent): Boolean = when (event.key) {
     Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight,
