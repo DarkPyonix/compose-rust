@@ -60,6 +60,11 @@ test-dependencies:
   - junit:junit:4.13.2
   - org.robolectric:robolectric:4.18.1
 
+# Local unit tests of the shared interpreter code, on the JVM the Android toolchain tests
+# with. They check the shared pure code compiles and behaves the same in the Android build.
+test-dependencies:
+  - $kotlin.test
+
 settings:
   compose: enabled
   android:

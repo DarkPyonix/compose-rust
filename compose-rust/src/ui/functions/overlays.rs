@@ -4,7 +4,7 @@ use super::{set, set_some};
 use crate::schema::{
     Alignment, NativeHandle, Paint, PopoverAlign, PopoverPlacement, SheetDetents, SheetPresentation,
 };
-use crate::ui::Modifier;
+use crate::ui::{FocusHandle, Modifier};
 use crate::{FileDrop, MotionFinished};
 use compose_rust_macros::Composable;
 
@@ -144,6 +144,27 @@ pub fn Menu<'a>(
 /// `offset` is the gap between the anchor and the box in dp, the design system's when it
 /// is unset.
 ///
+/// `side_box` is the box the content opens beside, instead of the anchor. Along the side
+/// `placement` names (above or below for `Top` and `Bottom`, before or after for `Start`
+/// and `End`) the content stands `offset` away from this box and flips to its opposite
+/// side when there is no room. Across that side it still lines up with the anchor's edge
+/// that `align` names. Give the box widget `focus_handle = &handle` and the popover
+/// `side_box = &handle`. A handle bound to no node yet sends nothing, and the popover
+/// places by its anchor until it is bound. Binding the handle does not make the box
+/// focusable.
+///
+/// ```ignore
+/// let card = use_focus_handle();
+/// rsx! {
+///     Column { focus_handle: &card,
+///         Popover { open, on_dismiss, placement: PopoverPlacement::Bottom, offset: 8.0,
+///             side_box: &card,
+///             anchor: move || rsx! { Chip { label: "Model" } },
+///             content: move || rsx! { Text { "..." } } }
+///     }
+/// }
+/// ```
+///
 /// `scrim` dims the window behind the box while it is open; it is off unless asked.
 /// `scrim_color` dims it with this colour instead of the design system's. `anchor` is the
 /// widget the box is attached to; it is the first child on the wire.
@@ -163,6 +184,7 @@ pub fn Popover<'a>(
     >,
     #[default(None::<::compose_rust::ui::PopoverAlign>)] align: impl Into<Option<PopoverAlign>>,
     #[default(None::<f32>)] offset: impl Into<Option<f32>>,
+    #[default(None::<&::compose_rust::ui::FocusHandle>)] side_box: impl Into<Option<&'a FocusHandle>>,
     #[default(false)] scrim: bool,
     #[default(None::<::compose_rust::ui::Paint>)] scrim_color: impl Into<Option<Paint>>,
     #[default(None::<fn()>)] anchor: Option<impl FnOnce() + 'a>,
@@ -174,7 +196,7 @@ pub fn Popover<'a>(
     let mut scope = crate::ui::widgets::Popover(open)
         .modifier(modifier)
         .on_dismiss(on_dismiss);
-    set!(scope; placement, align, offset);
+    set!(scope; placement, align, offset, side_box);
     scope = scope.scrim(scrim);
     set!(scope; scrim_color);
     set_some!(scope; anchor, on_motion_finished);

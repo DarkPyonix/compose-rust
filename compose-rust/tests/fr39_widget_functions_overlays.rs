@@ -325,6 +325,7 @@ mod functions {
             PopoverPlacement::Top,
             PopoverAlign::End,
             6.0,
+            None::<&FocusHandle>,
             true,
             Paint::Role(ColorRole::Secondary),
             Some(|| child("anchor")),
