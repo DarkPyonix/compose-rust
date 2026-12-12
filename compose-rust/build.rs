@@ -498,6 +498,14 @@ fn link_windows_native(dir: &Path) {
         "skresources",
         "skparagraph",
         "skia",
+        // Ganesh, the GPU backend skiko's DirectContext and render targets are made with, is
+        // its own library beside skia.lib in the m156 Skia.
+        "skia_ganesh_ext",
+        // Since m151 Skia's shader compiler holds raw_ptr<T>, which on Windows is Chromium's
+        // BackupRefPtr: skia.lib calls into these three for it.
+        "raw_ptr",
+        "allocator_core",
+        "allocator_base",
         "icu",
         "jsonreader",
         "skottie",
@@ -580,6 +588,8 @@ fn link_windows_native(dir: &Path) {
         "shell32",
         "bcrypt",
         "runtimeobject",
+        // timeGetTime, which partition_alloc's clock (allocator_base) reads.
+        "winmm",
     ] {
         println!("cargo:rustc-link-lib=dylib={library}");
     }
