@@ -76,7 +76,7 @@ class WebWebViewHostsTest {
             log += "navigation $url"
             return verdict
         }
-        override fun newWindowRequested(url: String) { log += "newWindow $url" }
+        override fun newWindowRequested(url: String, userInitiated: Boolean) { log += "newWindow $url" }
         override fun loadFinished(url: String, success: Boolean) { log += "load $success $url" }
         override fun titleChanged(title: String) { log += "title $title" }
         override fun message(json: String) { log += "message $json" }

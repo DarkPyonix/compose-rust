@@ -1903,7 +1903,11 @@ internal class WebViewEventSink(
         }
     }
 
-    override fun newWindowRequested(url: String) = text(PropertyKind.OnWebNewWindowRequested, 0, url)
+    override fun newWindowRequested(url: String, userInitiated: Boolean) = text(
+        PropertyKind.OnWebNewWindowRequested,
+        if (userInitiated) dev.darkpyonix.composerust.protocol.WebViewWire.FLAG_USER_INITIATED else 0,
+        url,
+    )
 
     override fun loadFinished(url: String, success: Boolean) =
         text(PropertyKind.OnWebLoadFinished, if (success) dev.darkpyonix.composerust.protocol.WebViewWire.FLAG_SUCCESS else 0, url)

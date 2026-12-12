@@ -51,7 +51,7 @@ class WebViewSharedCases(
             navigations += url
             return verdict(url)
         }
-        override fun newWindowRequested(url: String) { newWindows += url }
+        override fun newWindowRequested(url: String, userInitiated: Boolean) { newWindows += url }
         override fun loadFinished(url: String, success: Boolean) { loads += url to success }
         override fun titleChanged(title: String) { heard += "title $title" }
         override fun message(json: String) { messages += json }

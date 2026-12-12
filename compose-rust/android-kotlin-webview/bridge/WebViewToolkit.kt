@@ -398,7 +398,8 @@ class WebViewNodeController internal constructor(
         }
 
         override fun onNewWindowRequested(url: String) {
-            if (current) events.newWindowRequested(url)
+            // The toolkit's hosts do not say who asked for the window.
+            if (current) events.newWindowRequested(url, userInitiated = false)
         }
 
         override fun onLoadFinished(url: String, success: Boolean) {
