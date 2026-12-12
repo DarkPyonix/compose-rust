@@ -368,6 +368,7 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
         table.fileCalls.shutdown()
         table.storage.shutdown()
         connection.shutdown()
+        globalWrites.dispose()
     }
 
     /**
@@ -391,6 +392,19 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
 
     /** How many batches are open on this thread's stack, the innermost being `transactions[depth - 1]`. */
     private var depth = 0
+
+    /**
+     * Whether a state was written outside any snapshot while a batch was open. Such a write
+     * is the batch's own, and a batch that opens no snapshot announces it as it ends.
+     *
+     * A write that was pending before the batch began is not: it belongs to whoever made it,
+     * and Compose announces it with the frame. A scroll container writes its position
+     * between the two phases of every nested scroll step, so announcing those from here
+     * advanced the global snapshot once per input, which built about a kilobyte each time.
+     */
+    private var wroteDuringBatch = false
+
+    private val globalWrites = Snapshot.registerGlobalWriteObserver { if (depth > 0) wroteDuringBatch = true }
 
     /**
      * What a batch's mutations are handed to. One object for the Host's lifetime: a lambda
@@ -478,15 +492,18 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
         val snapshot = transaction.snapshot
         if (snapshot == null) {
             drain(transaction)
-            // Applying a snapshot also told Compose about whatever had been written to the
-            // global state since the last time anyone did, so a state written outside a
-            // snapshot reached the UI with the next batch. A batch that opens none does the
-            // same here, so nothing waits for some other caller to say it. It builds nothing
-            // when no write is pending, which is every call in steady state.
-            Snapshot.sendApplyNotifications()
+            // A state written outside a snapshot while the batch was open is announced
+            // here, as applying the batch's snapshot would have announced it. A batch that
+            // wrote nothing builds nothing, which is every call in steady state.
+            if (wroteDuringBatch) {
+                wroteDuringBatch = false
+                Snapshot.sendApplyNotifications()
+            }
             return
         }
         snapshot.enter { drain(transaction) }
+        // Applying the snapshot announces the global writes too.
+        wroteDuringBatch = false
         snapshot.apply().check()
     }
 

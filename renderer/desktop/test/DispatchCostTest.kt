@@ -310,25 +310,35 @@ class DispatchCostTest {
     }
 
     /**
-     * What tells Compose about pending global writes when a batch opens no snapshot costs
-     * nothing when none is pending, and delivers the one that is.
+     * A batch that opens no snapshot announces a global write made while it was open, and
+     * costs nothing otherwise: not when nothing was written, and not when a write someone
+     * else made is still pending, which is how a scroll container leaves its position
+     * between the two phases of a nested scroll step.
      */
     @Test
-    fun nfr9_a_dispatch_with_a_pending_global_write_delivers_it_and_allocates_nothing_without_one() {
-        val host = started(QuietHost())
+    fun nfr9_a_dispatch_announces_a_global_write_made_inside_it_and_allocates_nothing_without_one() {
+        val connection = QuietHost()
+        val host = started(connection)
         val state = mutableStateOf(0)
         // Read inside the callback: the set Compose hands an observer is only valid there.
         var announced = false
         val handle = Snapshot.registerApplyObserver { changed, _ -> if (state in changed) announced = true }
         try {
-            state.value = 1
+            connection.during = { state.value = 1 }
             host.dispatchForResult(event)
+            connection.during = null
             assertTrue(announced, "the write was announced by the time the dispatch returned")
+
+            announced = false
+            state.value = 2
+            host.dispatchForResult(event)
+            assertTrue(!announced, "a write pending before the dispatch is left to the frame")
         } finally {
             handle.dispose()
         }
+        Snapshot.sendApplyNotifications()
         val bytes = bytesPerCall { host.dispatchForResult(event) }
-        assertEquals(0L, bytes, "with no write pending, a dispatch cost $bytes bytes per call")
+        assertEquals(0L, bytes, "with no write of its own, a dispatch cost $bytes bytes per call")
     }
 
     private companion object {
