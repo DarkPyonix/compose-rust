@@ -75,6 +75,34 @@ for tool in curl tar meson ninja cmake; do
         "CI installs them with .github/scripts/install-avif-tools.sh."
 done
 
+sha256_of() {
+    if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi
+}
+
+# Fetches a tarball once, refuses it unless its sha256 is the pinned one, and unpacks it
+# into <dir>, whose name the tarball's own top folder has.
+fetch_pinned() {
+    local url="$1" sha="$2" tarball="$3" dir="$4"
+    [[ -d "$dir" ]] && return 0
+    [[ -f "$tarball" ]] || curl -fsSL --retry 3 -o "$tarball" "$url" || die "could not download $url"
+    local actual
+    actual="$(sha256_of "$tarball")"
+    if [[ "$actual" != "$sha" ]]; then
+        rm -f "$tarball"
+        die "$url does not have the pinned sha256" "expected $sha" "got      $actual"
+    fi
+    tar -xf "$tarball" -C "$(dirname "$dir")"
+    [[ -d "$dir" ]] || die "$tarball did not unpack into $dir"
+}
+
+# Sources, at the pinned versions, fetched once. This comes before anything that needs a
+# target: --fetch-only names none, because the sources are the same for all of them.
+src="$WORK_DIR/src"
+mkdir -p "$src"
+fetch_pinned "$DAV1D_URL" "$DAV1D_SHA256" "$src/dav1d-$DAV1D_VERSION.tar.xz" "$src/dav1d-$DAV1D_VERSION"
+fetch_pinned "$LIBAVIF_URL" "$LIBAVIF_SHA256" "$src/libavif-$LIBAVIF_VERSION.tar.gz" "$src/libavif-${LIBAVIF_VERSION#v}"
+[[ $fetch_only -eq 1 ]] && exit 0
+
 # What each target is compiled with. A cross file tells meson, a toolchain file tells cmake.
 cc="cc"
 ar="ar"
@@ -111,33 +139,6 @@ if [[ "$cpu" == "x86_64" ]]; then
     command -v nasm >/dev/null || die "nasm is not installed" \
         "dav1d's x86-64 assembly needs it; without it the decoder is several times slower."
 fi
-
-sha256_of() {
-    if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi
-}
-
-# Fetches a tarball once, refuses it unless its sha256 is the pinned one, and unpacks it
-# into <dir>, whose name the tarball's own top folder has.
-fetch_pinned() {
-    local url="$1" sha="$2" tarball="$3" dir="$4"
-    [[ -d "$dir" ]] && return 0
-    [[ -f "$tarball" ]] || curl -fsSL --retry 3 -o "$tarball" "$url" || die "could not download $url"
-    local actual
-    actual="$(sha256_of "$tarball")"
-    if [[ "$actual" != "$sha" ]]; then
-        rm -f "$tarball"
-        die "$url does not have the pinned sha256" "expected $sha" "got      $actual"
-    fi
-    tar -xf "$tarball" -C "$(dirname "$dir")"
-    [[ -d "$dir" ]] || die "$tarball did not unpack into $dir"
-}
-
-# Sources, at the pinned versions, fetched once.
-src="$WORK_DIR/src"
-mkdir -p "$src"
-fetch_pinned "$DAV1D_URL" "$DAV1D_SHA256" "$src/dav1d-$DAV1D_VERSION.tar.xz" "$src/dav1d-$DAV1D_VERSION"
-fetch_pinned "$LIBAVIF_URL" "$LIBAVIF_SHA256" "$src/libavif-$LIBAVIF_VERSION.tar.gz" "$src/libavif-${LIBAVIF_VERSION#v}"
-[[ $fetch_only -eq 1 ]] && exit 0
 
 build="$WORK_DIR/build/$target"
 prefix="$build/prefix"

@@ -61,4 +61,29 @@ else
 fi
 rm -rf "$work"
 
+# --fetch-only names no target, so it has to finish before the script asks which target it is
+# building for. CI's install step runs it that way on every runner. Stub tools stand in for
+# meson, ninja and cmake, and the two source folders are already there, so nothing downloads.
+dav1d="$(sed -n 's/^DAV1D_VERSION="\(.*\)"$/\1/p' "$build")"
+libavif="$(sed -n 's/^LIBAVIF_VERSION="v\(.*\)"$/\1/p' "$build")"
+work="$repo/.scratch/avif-fetch-only-test"
+rm -rf "$work"; mkdir -p "$work/renderer/scripts" "$work/stubs" \
+    "$work/.scratch/avif/src/dav1d-$dav1d" "$work/.scratch/avif/src/libavif-$libavif"
+cp "$build" "$work/renderer/scripts/build-avif.sh"
+for tool in meson ninja cmake; do
+    printf '#!/bin/sh\nexit 0\n' >"$work/stubs/$tool"
+    chmod +x "$work/stubs/$tool"
+done
+if out="$(PATH="$work/stubs:$PATH" bash "$work/renderer/scripts/build-avif.sh" --fetch-only 2>&1)"; then
+    pass "--fetch-only needs no target"
+else
+    fail "--fetch-only needs no target (it said: $out)"
+fi
+if PATH="$work/stubs:$PATH" bash "$work/renderer/scripts/build-avif.sh" --target nowhere --out "$work/out" >/dev/null 2>&1; then
+    fail "a target nobody knows is refused"
+else
+    pass "a target nobody knows is refused"
+fi
+rm -rf "$work"
+
 [[ $failures -eq 0 ]] || { echo "$failures failed"; exit 1; }
