@@ -118,6 +118,7 @@ import dev.darkpyonix.composerust.ui.activeOptionName
 import dev.darkpyonix.composerust.ui.declaredSemanticsRole
 import dev.darkpyonix.composerust.foundation.behindModal
 import dev.darkpyonix.composerust.ui.offersFocusAction
+import dev.darkpyonix.composerust.ui.PressScale
 import dev.darkpyonix.composerust.ui.pressable
 import dev.darkpyonix.composerust.ui.resolvedShape
 import dev.darkpyonix.composerust.design.ToggleRole
@@ -411,6 +412,13 @@ fun RenderNode(
             motionFinishedListener(nodeId, motionFinishedHandler, motionDensity, dispatcher)
         }
     }
+    // A node that can be pressed shrinks whole, so its press scale is kept here, outside
+    // the chain that draws it.
+    val pressable = node.widget != WidgetKind.TextField && (
+        clickHandler != null || node.widget == WidgetKind.Button ||
+            ownModifiers.any { it is dev.darkpyonix.composerust.protocol.Modifier.Clickable }
+        )
+    val pressScale = if (pressable) remember(nodeId) { PressScale() } else null
     val chain = requested
         .then(
             ownModifiers.toComposeModifier(
@@ -427,6 +435,7 @@ fun RenderNode(
                 pointerEvents = pointerEvents,
                 motionFinished = motionFinished,
                 roundWidthUp = node.widget == WidgetKind.Text,
+                pressScale = pressScale,
             ),
         )
         .testTag(nodeTestTag(nodeId))
@@ -581,7 +590,7 @@ fun RenderNode(
             // The controls are drawn through `Unselectable`, which leaves them out of a
             // selectable region around them: a label is pressed, not copied. Outside a region
             // it adds nothing.
-            WidgetKind.Button -> Unselectable { HostButton(node, modifier, table, dispatcher, theme) }
+            WidgetKind.Button -> Unselectable { HostButton(node, modifier, table, dispatcher, theme, pressScale) }
             WidgetKind.TextField -> Unselectable { HostTextField(node, modifier, dispatcher, table.assets) }
             WidgetKind.LazyColumn -> HostLazyColumn(node, modifier, table, dispatcher)
 

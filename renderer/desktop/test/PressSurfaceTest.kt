@@ -103,8 +103,12 @@ class PressSurfaceTest {
         return connection
     }
 
+    /**
+     * Read off the ground the surface lies on, which it fills until it is pressed. The
+     * surface's own picture is cut to its bounds, and those shrink with it.
+     */
     private fun ComposeUiTest.pixel(x: Int, y: Int = (HEIGHT / 2).toInt()): Int =
-        onNodeWithTag(nodeTestTag(SURFACE)).captureToImage().toPixelMap()[x, y].toArgb()
+        onNodeWithTag(nodeTestTag(ROOT)).captureToImage().toPixelMap()[x, y].toArgb()
 
     /** Hovers the left end, so that what a press adds is not mixed with what hover adds. */
     private fun ComposeUiTest.hoverLeftEnd() {

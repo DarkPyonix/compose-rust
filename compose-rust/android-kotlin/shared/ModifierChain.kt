@@ -32,6 +32,9 @@ import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -138,6 +141,12 @@ internal fun List<ProtocolModifier>.toComposeModifier(
     pointerEvents: Modifier? = null,
     motionFinished: ((initialValue: IntSize, targetValue: IntSize) -> Unit)? = null,
     /**
+     * Where a press on this node puts its scale, for a node that can be pressed. The scale
+     * is applied here, outside everything the node draws, so its fill, border and shadow
+     * shrink with its content and the tint laid over them still covers them exactly.
+     */
+    pressScale: PressScale? = null,
+    /**
      * Whether a width is rounded up to whole device pixels rather than to the nearest: a
      * text's. A Host gives a text the unrounded width it measured, and that width rounded
      * down would wrap its last word onto a line of its own.
@@ -207,6 +216,7 @@ internal fun List<ProtocolModifier>.toComposeModifier(
             hoverStyle,
             focusRing,
             pressStyle,
+            pressScale,
         )
     }
     // A paint laid over the node, in the same outline its background fills. It goes in
@@ -301,7 +311,17 @@ internal fun List<ProtocolModifier>.toComposeModifier(
             finished = motionFinished,
         )
     }
-    val outermost = hoverFade.then(if (mask != null && maskAfter < 0) maskLayer else Modifier).then(
+    val pressLayer = if (pressScale == null) {
+        Modifier
+    } else {
+        // Read in the draw pass, so a press redraws the node and does not recompose it.
+        Modifier.graphicsLayer {
+            val scale = pressScale.running?.value ?: 1f
+            scaleX = scale
+            scaleY = scale
+        }
+    }
+    val outermost = pressLayer.then(hoverFade).then(if (mask != null && maskAfter < 0) maskLayer else Modifier).then(
         if (pointerEvents != null && pointerAfter < 0) pointerEvents.then(surface) else surface,
     ).then(sizeMotionLayer)
     val folded = foldIndexed(outermost) { index, chain, value ->
@@ -395,7 +415,7 @@ internal fun List<ProtocolModifier>.toComposeModifier(
                 if (allowPress) {
                     chain.pressable(
                         nodeId, value.handlerId, containerEnabled, dispatcher, theme, shape, feedback, pressColor,
-                        hoverStyle, focusRing, pressStyle,
+                        hoverStyle, focusRing, pressStyle, pressScale,
                     )
                 } else {
                     chain
@@ -1187,6 +1207,7 @@ internal fun Modifier.pressable(
     hoverStyle: ProtocolModifier.HoverStyle? = null,
     focusRing: ProtocolModifier.FocusRing? = null,
     pressStyle: ProtocolModifier.PressStyle? = null,
+    pressScale: PressScale? = null,
 ): Modifier = composed {
     val source = remember(nodeId, handlerId) { MutableInteractionSource() }
     val overlayFocusStack = LocalOverlayFocusStack.current
@@ -1194,7 +1215,7 @@ internal fun Modifier.pressable(
     this
         .focusRequester(focusRequester)
         .onFocusChanged { state -> overlayFocusStack.noteFocused(focusRequester, state.isFocused) }
-        .pressFeedback(source, enabled, theme, shape, pressColor, feedback, pressStyle)
+        .pressFeedback(source, enabled, theme, shape, pressColor, feedback, pressStyle, pressScale)
         .hoverable(source, enabled)
         .clickable(
             interactionSource = source,
@@ -1423,6 +1444,17 @@ private const val RIPPLE_OUT_MILLIS = 150
 private val RIPPLE_EASING = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
 
 /**
+ * The scale a press gives a node, handed from where the press is heard to where the node is
+ * drawn. The press is heard inside the node's padding, and what shrinks is the whole node:
+ * its fill, its border and its shadow with its content.
+ */
+@Stable
+internal class PressScale {
+    /** The running scale, or null while the node has no press layer that shrinks it. */
+    var running: State<Float>? by mutableStateOf(null)
+}
+
+/**
  * Draws the press of a pressable surface over its content, cut to [shape], from the presses
  * [source] reports. Every surface the renderer lets a user press draws through here.
  *
@@ -1437,6 +1469,7 @@ internal fun Modifier.pressFeedback(
     ink: Color,
     feedback: ProtocolModifier.PressFeedback?,
     pressStyle: ProtocolModifier.PressStyle? = null,
+    outer: PressScale? = null,
 ): Modifier = composed {
     var visible by remember(source) { mutableStateOf(false) }
     // Where the press landed, for a ripple to start from. Unspecified is the centre, which
@@ -1504,18 +1537,34 @@ internal fun Modifier.pressFeedback(
     val state = pressFeedbackTarget(visible, enabled, reducedMotion, theme.dark, feedback)
     val target = state.scale.takeIf { it.isFinite() }?.coerceIn(0.5f, 1.5f) ?: 1f
     val pressIn = remember(pressStyle) { pressInEasing(pressStyle) }
-    val scale by animateFloatAsState(
+    val scale = animateFloatAsState(
         targetValue = target,
         animationSpec = tween(
             durationMillis = if (target == 1f) PRESS_OUT_MILLIS else PRESS_IN_MILLIS,
             easing = if (target == 1f) PRESS_OUT_EASING else pressIn,
         ),
     )
+    if (outer != null) {
+        DisposableEffect(outer, scale) {
+            outer.running = scale
+            onDispose { if (outer.running === scale) outer.running = null }
+        }
+    }
     val tint = state.tint
     // A press style's tint takes the place of the content colour; its alpha is still the
     // press feedback's.
     val tintColor = pressStyle?.tint?.let { theme.color(it) } ?: ink
-    this.graphicsLayer { scaleX = scale; scaleY = scale }
+    // A node's own layer is further out, round its fill and its border. A surface with no
+    // such layer shrinks here, with what is inside it.
+    val scaled = if (outer != null) {
+        this
+    } else {
+        this.graphicsLayer {
+            scaleX = scale.value
+            scaleY = scale.value
+        }
+    }
+    scaled
         .drawWithContent {
             drawContent()
             if (enabled && visible && tint > 0f) {
