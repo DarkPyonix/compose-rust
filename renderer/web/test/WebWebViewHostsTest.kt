@@ -59,11 +59,12 @@ class WebWebViewHostsTest {
 
     /** Everything one node reported, in order, as short lines a test can compare. */
     private class Recorder(private val mirror: ArrayList<String>? = null) : WebViewNodeEvents {
-        val log = object : ArrayList<String>() {
-            override fun add(element: String): Boolean {
-                mirror?.add(element)
-                return super.add(element)
-            }
+        val log = ArrayList<String>()
+
+        // ArrayList is final in Kotlin/Wasm, so the mirror is fed here and not by a subclass.
+        private fun note(line: String) {
+            mirror?.add(line)
+            log.add(line)
         }
         var verdict = WebNavigationVerdict.NoHandler
         val requests = ArrayList<Long>()
@@ -71,15 +72,15 @@ class WebWebViewHostsTest {
         fun count(prefix: String) = log.count { it.startsWith(prefix) }
         fun first(prefix: String) = log.firstOrNull { it.startsWith(prefix) }
 
-        override fun unavailable(reason: String) { log += "unavailable $reason" }
+        override fun unavailable(reason: String) { note("unavailable $reason") }
         override fun navigationStarting(url: String, userInitiated: Boolean): WebNavigationVerdict {
-            log += "navigation $url"
+            note("navigation $url")
             return verdict
         }
-        override fun newWindowRequested(url: String, userInitiated: Boolean) { log += "newWindow $url" }
-        override fun loadFinished(url: String, success: Boolean) { log += "load $success $url" }
-        override fun titleChanged(title: String) { log += "title $title" }
-        override fun message(json: String) { log += "message $json" }
+        override fun newWindowRequested(url: String, userInitiated: Boolean) { note("newWindow $url") }
+        override fun loadFinished(url: String, success: Boolean) { note("load $success $url") }
+        override fun titleChanged(title: String) { note("title $title") }
+        override fun message(json: String) { note("message $json") }
         override fun resourceRequested(
             requestId: Long,
             url: String,
@@ -88,14 +89,14 @@ class WebWebViewHostsTest {
             body: ByteArray?,
         ) {
             requests += requestId
-            log += "request $method $url"
+            note("request $method $url")
         }
-        override fun resourceCancelled(requestId: Long) { log += "cancelled $requestId" }
+        override fun resourceCancelled(requestId: Long) { note("cancelled $requestId") }
         override fun scriptResult(requestId: Long, result: Result<String>) {
-            log += result.fold({ "result $requestId $it" }, { "error $requestId ${it.message}" })
+            note(result.fold({ "result $requestId $it" }, { "error $requestId ${it.message}" }))
         }
-        override fun focusLeaving(forward: Boolean) { log += "leaving ${if (forward) "forward" else "backward"}" }
-        override fun processGone(reason: String) { log += "gone $reason" }
+        override fun focusLeaving(forward: Boolean) { note("leaving ${if (forward) "forward" else "backward"}") }
+        override fun processGone(reason: String) { note("gone $reason") }
     }
 
     private class Harness(
