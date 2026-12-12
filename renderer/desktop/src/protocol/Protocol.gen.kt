@@ -50,7 +50,7 @@ enum class ColorScheme { Light, Dark, FollowSystem }
 
 enum class AssetKind { Png, Jpeg, Svg, VectorIcon, Font, Brush }
 
-enum class IconRole { Back, Forward, Close, Search, Add, Check, Settings, More, Home, List, Inbox, Menu, History, Send, Mic, Image, Video, Library, Sidebar, Compose, Collapse, Lock, Favorite, Book, Play, Shuffle, ExpandMore, Person, Clock, Tune, Chat, Star, Bag, Bell, Share, Language, CompactOverlay, Calculator, Refresh, Delete }
+enum class IconRole { Back, Forward, Close, Search, Add, Check, Settings, More, Home, List, Inbox, Menu, History, Send, Mic, Image, Video, Library, Sidebar, Compose, Collapse, Lock, Favorite, Book, Play, Shuffle, ExpandMore, Person, Clock, Tune, Chat, Star, Bag, Bell, Share, Language, CompactOverlay, Calculator, Refresh, Delete, AttachFile, CalendarToday, Call, Camera, Download, Edit, Event, Error, FastForward, FavoriteOff, Folder, Help, Info, LocationOn, LockOpen, Mail, NotificationsOff, Pause, Payment, Phone, Print, Rewind, SkipNext, SkipPrevious, StarHalf, StarOff, Stop, Upload, Visibility, VisibilityOff, VolumeDown, VolumeMute, VolumeOff, VolumeUp, Warning, MoreVert, AccountCircle }
 
 enum class MessageDuration { Short, Long }
 
@@ -3927,6 +3927,43 @@ object Protocol {
         38 -> IconRole.Calculator
         39 -> IconRole.Refresh
         40 -> IconRole.Delete
+        41 -> IconRole.AttachFile
+        42 -> IconRole.CalendarToday
+        43 -> IconRole.Call
+        44 -> IconRole.Camera
+        45 -> IconRole.Download
+        46 -> IconRole.Edit
+        47 -> IconRole.Event
+        48 -> IconRole.Error
+        49 -> IconRole.FastForward
+        50 -> IconRole.FavoriteOff
+        51 -> IconRole.Folder
+        52 -> IconRole.Help
+        53 -> IconRole.Info
+        54 -> IconRole.LocationOn
+        55 -> IconRole.LockOpen
+        56 -> IconRole.Mail
+        57 -> IconRole.NotificationsOff
+        58 -> IconRole.Pause
+        59 -> IconRole.Payment
+        60 -> IconRole.Phone
+        61 -> IconRole.Print
+        62 -> IconRole.Rewind
+        63 -> IconRole.SkipNext
+        64 -> IconRole.SkipPrevious
+        65 -> IconRole.StarHalf
+        66 -> IconRole.StarOff
+        67 -> IconRole.Stop
+        68 -> IconRole.Upload
+        69 -> IconRole.Visibility
+        70 -> IconRole.VisibilityOff
+        71 -> IconRole.VolumeDown
+        72 -> IconRole.VolumeMute
+        73 -> IconRole.VolumeOff
+        74 -> IconRole.VolumeUp
+        75 -> IconRole.Warning
+        76 -> IconRole.MoreVert
+        77 -> IconRole.AccountCircle
         else -> throw ProtocolException("unknown IconRole tag $tag", offset)
     }
 
