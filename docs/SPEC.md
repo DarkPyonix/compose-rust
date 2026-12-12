@@ -3804,7 +3804,7 @@ FR-39의 compose-rust API가 같은 레코드를 씁니다. Compose의 이름을
 - 값은 `KeyframeAnimation::alpha([(offset, value), ..])`, `::scale(..)`, `::rotation(..)`(도), `::translation(..)`(dp), `::transform(..)`(키프레임마다 `GraphicsLayer` 하나), `::background(..)`(`Paint`)로 만듭니다. 그 뒤 `.duration_ms(f32)`, `.delay_ms(f32)`, `.repeat(Repeat::Forever | Repeat::Times(f32))`(기본 `Forever`), `.direction(PlaybackDirection)`(기본 `Normal`), `.timing(Timing)`(모든 구간에 적용합니다. 키프레임마다의 곡선은 키프레임에 둡니다), `.origin(x, y)`(`Transform`만, 기본 0.5, 0.5)를 붙입니다. offset은 0에서 시작해 1에서 끝나고 줄어들지 않습니다.
 - 한 노드가 여러 개를 가질 수 있습니다(예: 크기로 숨쉬기, 투명도로 깜박임). 각각 자기 속성의 slot을 하나씩 가집니다.
 - 수명: 그 수정자를 가진 노드가 처음 구성되는 batch에서 `StartAnimation` 하나가 나가고, `KeyframeAnimation` 값이 바뀔 때만 다시 나가 처음부터 재생합니다. 수정자를 떼거나 노드가 트리를 떠나면 `ControlAnimation(Cancel)`이 나갑니다. 재생하는 동안 경계를 건너는 것은 없습니다.
-- 모션 감소: FR-41.2의 렌더러는 `StartAnimation`을 기록된 대로 재생하고 감소는 Host에 맡깁니다. 여기서는 Host가 정합니다. `use_reduced_motion()`이 켜져 있는 동안 이 수정자는 아무것도 시작하지 않고, 노드는 첫 키프레임의 값을 보입니다. 꺼지면 애니메이션이 시작합니다.
+- 모션 감소: FR-41.2의 렌더러는 `StartAnimation`을 기록된 대로 재생하고 감소는 Host에 맡깁니다. 여기서는 Host가 정합니다. `use_reduced_motion()`이 켜져 있는 동안 이 수정자는 아무것도 시작하지 않고, 노드는 첫 키프레임(offset 0, 목록의 첫 항목)의 값을 보입니다. `direction`이 무엇이든 같고, 노드에 같은 종류의 값(`alpha`, `background`, `graphics_layer`)이 있어도 그 위에 이 값을 그립니다. 그래서 멈춘 모습은 작성자가 고릅니다: 움직임이 없을 때 보일 자세를 offset 0의 키프레임으로 둡니다(예: 레이더 스윕은 0도, 맥박 고리는 크기 1과 투명도 1). 같은 종류의 애니메이션이 여럿이면 나중에 붙인 것의 첫 키프레임입니다. 꺼지면 애니메이션이 시작합니다.
 - 와이어 변경도 스키마 변경도 없습니다. Host가 `StartAnimation`과 `ControlAnimation`으로 옮기는 일입니다.
 - 포크: 해당 없음.
 - 수용 기준:
