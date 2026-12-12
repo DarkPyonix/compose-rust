@@ -203,12 +203,20 @@ mod macros {
             playback = ImagePlayback::Once,
             on_motion_finished = Some(|_: MotionFinished| {}),
         );
+        RoleIcon!(
+            IconRole::Warning,
+            modifier = Modifier.padding(4.0),
+            color = ERROR,
+            content_scale = ContentScale::FillBounds,
+            on_motion_finished = Some(|_: MotionFinished| {}),
+        );
     }
 
     pub fn plain_pictures() {
         Image!(1);
         Icon!(2);
         IconAsset!(3);
+        RoleIcon!(IconRole::Warning);
     }
 
     pub fn canvas() {
@@ -519,6 +527,13 @@ mod functions {
             ERROR,
             ContentScale::FillBounds,
             ImagePlayback::Once,
+            Some(|_: MotionFinished| {}),
+        );
+        RoleIcon(
+            IconRole::Warning,
+            Modifier.padding(4.0),
+            ERROR,
+            ContentScale::FillBounds,
             Some(|_: MotionFinished| {}),
         );
     }

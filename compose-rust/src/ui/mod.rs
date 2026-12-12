@@ -101,10 +101,10 @@ pub use functions::{
     AudioPlayer, Badge, Box, Button, Canvas, Card, Checkbox, Chip, Column, DatePicker, Dialog,
     Divider, Dropdown, FileDropTarget, FloatingAction, FlowRow, Icon, IconAsset, Image,
     IndeterminateProgressIndicator, LazyColumn, LazyGrid, LazyRow, LinearProgressIndicator, Menu,
-    MenuItem, NativeView, Navigation, NavigationItem, Popover, ProgressIndicator, RadioButton, Row,
-    Scaffold, ScrollColumn, ScrollRow, Select, SelectionContainer, Separator, Sheet, Slider,
-    Spacer, SplitPane, Submenu, Surface, Switch, Tabs, Text, TextField, TimePicker, Tooltip,
-    TopAppBar, VideoPlayer, Window,
+    MenuItem, NativeView, Navigation, NavigationItem, Popover, ProgressIndicator, RadioButton,
+    RoleIcon, Row, Scaffold, ScrollColumn, ScrollRow, Select, SelectionContainer, Separator, Sheet,
+    Slider, Spacer, SplitPane, Submenu, Surface, Switch, Tabs, Text, TextField, TimePicker,
+    Tooltip, TopAppBar, VideoPlayer, Window,
 };
 #[cfg(feature = "webview")]
 #[doc(inline)]

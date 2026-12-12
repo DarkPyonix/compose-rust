@@ -418,4 +418,69 @@ class AssetDeliveryTest {
         waitForIdle()
         check(BRAND_DARK, "dark")
     }
+
+    /**
+     * FR-16 (#1166): an `Icon` that carries a role and no asset draws the design system's
+     * artwork for the role, at the size this system gives that role's icon, and in the
+     * icon's colour, light and then dark. `Add` is a cross through the middle of its box,
+     * so the middle pixel is the stroke.
+     */
+    @Test
+    fun fr16_role_icon_draws_its_role_at_icon_size_in_its_tint() = runComposeUiTest {
+        val page = 1
+        val icon = 2
+        val white = 0xFFFFFFFF.toInt()
+        val palette = listOf(
+            PaletteEntry(ColorRole.Primary, dark = false, argb = BRAND_LIGHT),
+            PaletteEntry(ColorRole.Primary, dark = true, argb = BRAND_DARK),
+        )
+        fun theme(scheme: ColorScheme) =
+            Theme(DesignSystem.Material3, DesignSystem.Material3, scheme, false, palette = palette)
+        val primary = (1L shl 32) or (ColorRole.Primary.ordinal + 1).toLong()
+        val connection = FakeHostConnection(
+            listOf(
+                Mutation.SetTheme(theme(ColorScheme.Light)),
+                Mutation.Create(page, WidgetKind.Box),
+                Mutation.SetModifier(page, 0, ProtocolModifier.Size(80f, 80f)),
+                Mutation.SetModifier(page, 1, ProtocolModifier.Background(Paint.Literal(white))),
+                Mutation.Create(icon, WidgetKind.Icon),
+                Mutation.SetProp(icon, PropertyKind.Icon, PropertyValue.Integer(IconRole.Add.ordinal + 1L)),
+                Mutation.SetProp(icon, PropertyKind.Color, PropertyValue.Integer(primary)),
+                Mutation.Insert(page, icon, 0),
+            ),
+        )
+        lateinit var host: ComposeRustHost
+        setContent {
+            CompositionLocalProvider(LocalDensity provides Density(2f)) {
+                host = rememberComposeRustHost(connection)
+                ComposeRustContent(host)
+            }
+        }
+        waitForIdle()
+        assertTrue(connection.events.filterIsInstance<HostEvent.ProtocolError>().isEmpty())
+
+        val resolved = resolveTheme(theme(ColorScheme.Light), HostPlatform.MacOs, false)
+        val expectedSide = resolved.rules.icon(IconRole.Add, resolved).size.value * 2f
+
+        fun check(expected: Int, scheme: String) {
+            val side = onNodeWithTag(nodeTestTag(icon)).fetchSemanticsNode().size.width
+            assertTrue(
+                kotlin.math.abs(side - expectedSide) <= 1f,
+                "$scheme: the icon is this system's size for the role, $expectedSide px, got $side px",
+            )
+            val picture = onNodeWithTag(nodeTestTag(page)).captureToImage().toAwtImage()
+            assertEquals(
+                Integer.toHexString(expected),
+                Integer.toHexString(picture.getRGB(side / 2, side / 2)),
+                "$scheme: the cross is drawn in the icon's colour",
+            )
+            assertEquals(white, picture.getRGB(side + 4, side / 2), "$scheme: nothing is drawn past the icon")
+        }
+        check(BRAND_LIGHT, "light")
+
+        connection.scheduleFrame(listOf(Mutation.SetTheme(theme(ColorScheme.Dark))))
+        host.renderFrame(0L)
+        waitForIdle()
+        check(BRAND_DARK, "dark")
+    }
 }

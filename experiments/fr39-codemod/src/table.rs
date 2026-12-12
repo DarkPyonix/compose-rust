@@ -49,6 +49,7 @@ pub const WIDGETS: &[&str] = &[
     "Popover",
     "ProgressIndicator",
     "RadioButton",
+    "RoleIcon",
     "Row",
     "Scaffold",
     "ScrollColumn",
