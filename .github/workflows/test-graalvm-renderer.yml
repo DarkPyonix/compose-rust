@@ -292,7 +292,7 @@ jobs:
 
       - name: Install Linux AWT, Skia, font, and virtual-display dependencies
         run: |
-          sudo apt-get update
+          bash .github/scripts/apt-update.sh
           sudo apt-get install -y build-essential zlib1g-dev unzip pkg-config fontconfig \
             libx11-dev libxext-dev libxi-dev libxrender-dev libxtst-dev libxrandr-dev \
             libfontconfig1-dev libfreetype6-dev libgl1 libgl1-mesa-dri libegl1 \
@@ -418,7 +418,7 @@ jobs:
 
       - name: Install Linux AWT, Skia, font, and virtual-display dependencies
         run: |
-          sudo apt-get update
+          bash .github/scripts/apt-update.sh
           sudo apt-get install -y build-essential zlib1g-dev unzip pkg-config fontconfig \
             libx11-dev libxext-dev libxi-dev libxrender-dev libxtst-dev libxrandr-dev \
             libfontconfig1-dev libfreetype6-dev libgl1 libgl1-mesa-dri libegl1 \

@@ -117,7 +117,7 @@ jobs:
         # vpk uses (AppImageKit's) mounts itself through libfuse2, which Ubuntu 24.04 ships
         # as libfuse2t64. libfuse2 mounts by running fusermount, which fuse3 provides.
         run: |
-          sudo apt-get update
+          bash .github/scripts/apt-update.sh
           sudo apt-get install -y squashfs-tools libfuse2t64 fuse3
 
       - name: Install vpk

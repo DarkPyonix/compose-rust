@@ -104,7 +104,7 @@ jobs:
       - name: Install the X11, GL and font headers the window and Skia compile against
         if: inputs.target == 'linux-x64'
         run: |
-          sudo apt-get update
+          bash .github/scripts/apt-update.sh
           sudo apt-get install -y build-essential pkg-config unzip \
             libx11-dev libxext-dev libxrandr-dev libgl1-mesa-dev libglu1-mesa-dev \
             libfontconfig1-dev libfreetype-dev
@@ -124,7 +124,7 @@ jobs:
           printf '%s\n' 'Types: deb' 'URIs: http://ports.ubuntu.com/ubuntu-ports' \
             'Suites: noble noble-updates noble-security' 'Components: main universe' \
             'Architectures: arm64' | sudo tee /etc/apt/sources.list.d/arm64-ports.sources
-          sudo apt-get update
+          bash .github/scripts/apt-update.sh
           sudo apt-get install -y build-essential pkg-config unzip binutils-aarch64-linux-gnu \
             libx11-dev libxext-dev libxrandr-dev libgl1-mesa-dev libglu1-mesa-dev \
             libfontconfig1-dev libfreetype-dev \
