@@ -160,7 +160,8 @@ while IFS= read -r header; do
         [[ -f "$source_file" ]] || continue
         grep -Eq "^compile \"\\\$c_dir/$stem\.$ext\"" "$build_script" ||
             fail "win32_window.c includes $header and build-windows.sh does not compile $stem.$ext"
-        grep -q "$stem.obj" <(grep -E 'llvm_ar" rcs dxc-windows-native.lib' -A2 "$build_script") ||
+        # The archive is written by an llvm-ar script: from its "create" line to the "-M" that runs it.
+        grep -q "$stem.obj" <(sed -n '/echo "create dxc-windows-native.lib"/,/"\$llvm_ar" -M/p' "$build_script") ||
             fail "build-windows.sh compiles $stem.$ext and leaves it out of dxc-windows-native.lib"
         grep -q "\"$stem.$ext\"" "$native_image_script" ||
             fail "win32_window.c includes $header and build-native-windows.ps1 does not compile $stem.$ext"
