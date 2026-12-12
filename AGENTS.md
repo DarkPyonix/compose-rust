@@ -112,6 +112,11 @@ something under `experiments/`; a comment may name it only as being on `develop`
     example DioxusLabs/blitz) without the owner's explicit approval, asked through the leader
     first. An upstream bug stays as our own issue, patch and SPEC note until the owner approves
     posting (owner, 2026-12-12).
+12. **Keep external libraries on their latest release, and drop patches they make unneeded.**
+    An upstream fix stays as our own local patch. Every external library moves to its latest
+    release, and each upgrade re-tests every patch against it and deletes, in the same pull
+    request, each one the new release makes unneeded. A patch outliving its reason hides what
+    upstream already fixed and makes the next upgrade harder (owner, 2026-12-12).
 
 ### Releasing
 
