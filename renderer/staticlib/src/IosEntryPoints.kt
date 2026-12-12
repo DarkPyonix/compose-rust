@@ -56,7 +56,6 @@ fun rendererRun(): Int {
  * and nothing else names it, so a linker taking members from the archive by name would leave
  * it out. Naming it here is what keeps it in every application the renderer is linked into.
  */
-@OptIn(kotlin.native.SymbolNameIsInternal::class)
 @SymbolName("dxc_avif_anchor")
 private external fun keepBundledAvif(): Int
 
