@@ -186,6 +186,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: ./.github/actions/maven-mirror
+
       - name: Work out Amper's cache
         id: amper
         uses: ./.github/actions/amper-cache
