@@ -8,7 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.onPointerEvent
-import androidx.compose.ui.scene.CanvasLayersComposeScene
+import dev.darkpyonix.composerust.ui.SceneFrames
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import dev.darkpyonix.composerust.ui.platform.forgetPointer
@@ -26,8 +26,10 @@ class WindowEventsPointerIsolationTest {
     @Test
     fun scroll_in_second_scene_does_not_reuse_first_scenes_pointer_position() {
         var scrollPosInSecond: Offset? = null
-        val sceneA = CanvasLayersComposeScene(density = Density(1f), size = IntSize(300, 300))
-        val sceneB = CanvasLayersComposeScene(density = Density(1f), size = IntSize(300, 300))
+        val sceneAFrames = SceneFrames(density = Density(1f), size = IntSize(300, 300))
+        val sceneA = sceneAFrames.scene
+        val sceneBFrames = SceneFrames(density = Density(1f), size = IntSize(300, 300))
+        val sceneB = sceneBFrames.scene
         try {
             sceneA.setContent { Box(Modifier.fillMaxSize()) }
             sceneB.setContent {
@@ -67,15 +69,16 @@ class WindowEventsPointerIsolationTest {
             )
             assertEquals(Offset.Zero, scrollPosInSecond)
         } finally {
-            sceneA.close()
-            sceneB.close()
+            sceneAFrames.close()
+            sceneBFrames.close()
         }
     }
 
     @Test
     fun a_forgotten_scene_scrolls_from_the_top_left_again() {
         var scrollPos: Offset? = null
-        val scene = CanvasLayersComposeScene(density = Density(1f), size = IntSize(300, 300))
+        val sceneFrames = SceneFrames(density = Density(1f), size = IntSize(300, 300))
+        val scene = sceneFrames.scene
         try {
             scene.setContent {
                 Box(
@@ -97,7 +100,7 @@ class WindowEventsPointerIsolationTest {
             assertEquals(Offset.Zero, scrollPos)
         } finally {
             scene.forgetPointer()
-            scene.close()
+            sceneFrames.close()
         }
     }
 

@@ -11,8 +11,6 @@ import org.thisisthepy.compose.window.TextPasteboard
 import org.thisisthepy.compose.window.copyText
 import org.thisisthepy.compose.window.hasText
 import org.thisisthepy.compose.window.pasteText
-import org.thisisthepy.compose.window.graalvm.macos.readClipboard
-import org.thisisthepy.compose.window.graalvm.macos.writeClipboard
 
 // The clipboard of a window whose image carries no Java toolkit (see ToolkitWindow.awtClipboard).
 // NativeClipboard.kt has the one that answers the toolkit's clipboard type, which macOS still
@@ -46,7 +44,7 @@ internal class PlainPasteboard(
 
 @Suppress("DEPRECATION")
 internal class PlainClipboardManager(
-    private val pasteboard: PlainPasteboard = PlainPasteboard(::readClipboard, ::writeClipboard),
+    private val pasteboard: PlainPasteboard = PlainPasteboard(::readNativeClipboard, ::writeNativeClipboard),
 ) : ClipboardManager {
     override fun getText(): AnnotatedString? = pasteboard.text()?.let { AnnotatedString(it) }
 
@@ -56,7 +54,7 @@ internal class PlainClipboardManager(
 }
 
 internal class PlainWindowClipboard(
-    private val pasteboard: PlainPasteboard = PlainPasteboard(::readClipboard, ::writeClipboard),
+    private val pasteboard: PlainPasteboard = PlainPasteboard(::readNativeClipboard, ::writeNativeClipboard),
 ) : Clipboard {
     override suspend fun getClipEntry(): ClipEntry? = pasteboard.text()?.let { ClipEntry(it) }
 

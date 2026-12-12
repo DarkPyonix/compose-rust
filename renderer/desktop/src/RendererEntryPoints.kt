@@ -3,6 +3,7 @@
 package dev.darkpyonix.composerust.ui.platform
 
 import org.graalvm.nativeimage.IsolateThread
+import org.graalvm.nativeimage.Platform
 import org.graalvm.nativeimage.c.function.CEntryPoint
 import org.graalvm.nativeimage.c.type.CCharPointer
 import org.graalvm.nativeimage.c.type.CTypeConversion
@@ -42,10 +43,16 @@ fun rendererRun(thread: IsolateThread?, libraryDir: CCharPointer?): Int =
         configureRuntimeLayout(CTypeConversion.toJavaString(libraryDir))
         // Which window this platform opens. Each desktop opens one of its own, made from the
         // platform's windowing and graphics APIs with no toolkit between: AppKit and Metal,
-        // Win32 and Direct3D 12, X11 and GLX. The C files behind each answer for the same
-        // symbols, so the one compiled into an image is the one that can be reached: which
-        // platform this is decides, and nothing is read from the environment.
+        // Win32 and Direct3D 12, X11 and GLX. The choice is Platform.includedIn, which
+        // native-image folds while it builds the image, so the other platforms' windows are
+        // never parsed and none of their C functions is named by this platform's image. A
+        // check on os.name is made when the library runs, and kept every window reachable,
+        // so each image named the C of all three and a new AppKit or Win32 function broke the
+        // Linux link and the macOS load.
         val platform = System.getProperty("os.name", "")
+        val isMac = Platform.includedIn(Platform.MACOS::class.java)
+        val isWindows = Platform.includedIn(Platform.WINDOWS::class.java)
+        val isLinux = Platform.includedIn(Platform.LINUX::class.java)
         val autoExitMillis =
             (System.getenv("COMPOSE_RUST_AUTOEXIT_MS") ?: System.getenv("DIOXUS_COMPOSE_AUTOEXIT_MS"))
                 ?.toLongOrNull()
@@ -55,16 +62,15 @@ fun rendererRun(thread: IsolateThread?, libraryDir: CCharPointer?): Int =
         // a JVM never comes through here and keeps the default, which shows nothing and says
         // so.
         Notifications.platform = when {
-            platform.startsWith("Mac") || platform.startsWith("Windows") ->
-                NativeDesktopNotifications()
-            platform.startsWith("Linux") -> DBusNotifications(
+            isMac || isWindows -> NativeDesktopNotifications()
+            isLinux -> DBusNotifications(
                 open = { JvmBusConnection.open(wake = FrameRequests::request) },
                 bringToFront = ::bringNativeWindowToFront,
                 applicationName = JvmBusConnection.applicationName(),
             )
             else -> UnsupportedNotifications
         }
-        if (platform.startsWith("Mac")) {
+        if (isMac) {
             // Before anything else on this path. The toolkit, if it is ever woken, asks
             // the main thread to run the application, and this thread is the one drawing
             // the frames: that request is delivered on the first frame and never comes
@@ -76,7 +82,7 @@ fun rendererRun(thread: IsolateThread?, libraryDir: CCharPointer?): Int =
             runAppKitWindow(autoExitMillis)
             return@rendererRun 0
         }
-        if (platform.startsWith("Windows")) {
+        if (isWindows) {
             // As on macOS and Linux, there is no display for the toolkit to open, and saying so
             // keeps it from being woken.
             System.setProperty("java.awt.headless", "true")
@@ -85,7 +91,7 @@ fun rendererRun(thread: IsolateThread?, libraryDir: CCharPointer?): Int =
             runWin32Window(autoExitMillis)
             return@rendererRun 0
         }
-        if (platform.startsWith("Linux")) {
+        if (isLinux) {
             // As on macOS, there is no display for the toolkit to open, and saying so keeps
             // it from being woken.
             System.setProperty("java.awt.headless", "true")
