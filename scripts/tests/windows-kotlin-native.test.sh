@@ -143,6 +143,29 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# Every source of the window's own that win32_window.c calls into is compiled and linked.
+# ---------------------------------------------------------------------------
+
+# win32_window.c reaches the window's other C and C++ files through their headers. One that
+# no build compiles links nothing until the very end: run 48726437673 stopped at the MSVC link
+# on six unresolved dxc_dm_* functions, because win32_direct_manipulation.cpp, new in the
+# pinned fork, was compiled by neither the static kit nor the native image.
+native_image_script="$renderer/desktop/scripts/build-native-windows.ps1"
+while IFS= read -r header; do
+    stem="${header%.h}"
+    for ext in c cpp; do
+        source_file="$window_c_dir/$stem.$ext"
+        [[ -f "$source_file" ]] || continue
+        grep -Eq "^compile \"\\\$c_dir/$stem\.$ext\"" "$build_script" ||
+            fail "win32_window.c includes $header and build-windows.sh does not compile $stem.$ext"
+        grep -q "$stem.obj" <(grep -E 'llvm_ar" rcs dxc-windows-native.lib' -A2 "$build_script") ||
+            fail "build-windows.sh compiles $stem.$ext and leaves it out of dxc-windows-native.lib"
+        grep -q "\"$stem.$ext\"" "$native_image_script" ||
+            fail "win32_window.c includes $header and build-native-windows.ps1 does not compile $stem.$ext"
+    done
+done < <(grep -oE '^#include "win32_[a-z_]+\.h"' "$window_c_dir/win32_window.c" | sed -E 's/^#include "(.*)"$/\1/' | sort -u)
+
+# ---------------------------------------------------------------------------
 # The Host links what the script leaves, by the names the script gives it.
 # ---------------------------------------------------------------------------
 
