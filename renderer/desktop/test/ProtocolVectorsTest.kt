@@ -37,6 +37,7 @@ import dev.darkpyonix.composerust.protocol.NotificationImportance
 import dev.darkpyonix.composerust.protocol.NotificationPermission
 import dev.darkpyonix.composerust.protocol.NotificationPresentation
 import dev.darkpyonix.composerust.protocol.Modifier as ProtocolModifier
+import dev.darkpyonix.composerust.protocol.MotionRole
 import dev.darkpyonix.composerust.protocol.Mutation
 import dev.darkpyonix.composerust.protocol.OverlayTokens
 import dev.darkpyonix.composerust.protocol.ScrollWire
@@ -1104,6 +1105,16 @@ class ProtocolVectorsTest {
                 ProtocolModifier.CornerCurve(0.6f),
                 ProtocolModifier.Backdrop(20f, 1.8f, Paint.Literal(0x66FFFFFF)),
                 ProtocolModifier.Mask(brush = 9, flags = 515, sizeWidth = 64f, sizeHeight = 32f, posX = 4f, posY = 2f),
+                ProtocolModifier.SizeMotion(
+                    role = MotionRole.Emphasized,
+                    durationMs = 240f,
+                    timing = 2,
+                    flags = 1,
+                    curveA = 0.2f,
+                    curveB = 0.1f,
+                    curveC = 0.4f,
+                    curveD = 1.5f,
+                ),
             ),
             modifiers,
         )
