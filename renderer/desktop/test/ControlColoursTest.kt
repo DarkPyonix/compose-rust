@@ -573,4 +573,55 @@ class ControlColoursTest {
             }
         }
     }
+    /**
+     * A hit area larger than the control keeps the control at its own size. A 14 dp checkbox
+     * in a 26x21 dp target draws a 14x14 box in the middle of it, leaves the rest to the
+     * page, and still toggles from the target's corners.
+     */
+    @Test
+    fun fr67_checkbox_in_a_larger_hit_area_draws_its_own_size_centred() {
+        val handler = 7L
+        DesignSystem.entries.forEach { system ->
+            val mutations = listOf(
+                Mutation.SetTheme(Theme(system, system, ColorScheme.Light, false)),
+                Mutation.Create(root, WidgetKind.Box),
+                Mutation.SetModifier(root, 0, ProtocolModifier.Size(240f, 80f)),
+                Mutation.SetModifier(root, 1, ProtocolModifier.Background(Paint.Literal(white))),
+                Mutation.Create(control, WidgetKind.Checkbox),
+                Mutation.SetProp(control, PropertyKind.Checked, PropertyValue.Bool(true)),
+                Mutation.SetProp(control, PropertyKind.ControlSize, size(14f, 14f)),
+                Mutation.SetProp(control, PropertyKind.ContainerColor, literal(ink)),
+                Mutation.SetProp(control, PropertyKind.CheckColor, literal(white)),
+                Mutation.SetProp(control, PropertyKind.OnValueChange, PropertyValue.Integer(handler)),
+                Mutation.SetModifier(control, 0, ProtocolModifier.ShapeRole(ShapeRole.None)),
+                Mutation.SetModifier(control, 1, ProtocolModifier.Size(26f, 21f)),
+                Mutation.Insert(root, control, 0),
+            )
+            runComposeUiTest {
+                val connection = FakeHostConnection(mutations)
+                setContent { ComposeRustContent(rememberComposeRustHost(connection)) }
+                waitForIdle()
+                onNodeWithTag(nodeTestTag(control)).assertWidthIsEqualTo(26.dp)
+                onNodeWithTag(nodeTestTag(control)).assertHeightIsEqualTo(21.dp)
+
+                // The box spans x 6 to 20 and y 3.5 to 17.5; outside it the page shows.
+                val image = onNodeWithTag(nodeTestTag(root)).captureToImage().toAwtImage()
+                assertEquals(ink, image.getRGB(7, 5), "$system: the box's top left")
+                assertEquals(ink, image.getRGB(19, 16), "$system: the box's bottom right")
+                assertEquals(white, image.getRGB(1, 1), "$system: the hit area's corner is not drawn")
+                assertEquals(white, image.getRGB(3, 10), "$system: left of the box")
+                assertEquals(white, image.getRGB(23, 10), "$system: right of the box")
+                assertEquals(white, image.getRGB(13, 1), "$system: above the box")
+                assertEquals(white, image.getRGB(13, 19), "$system: below the box")
+
+                // Both corners of the target, outside the drawn box, still toggle it.
+                onNodeWithTag(nodeTestTag(control)).performTouchInput { click(Offset(1f, 1f)) }
+                waitForIdle()
+                onNodeWithTag(nodeTestTag(control)).performTouchInput { click(Offset(25f, 20f)) }
+                waitForIdle()
+                val toggles = connection.nodeEvents.filterIsInstance<HostEvent.ValueChanged>()
+                assertEquals(2, toggles.size, "$system: presses in the hit area: $toggles")
+            }
+        }
+    }
 }
