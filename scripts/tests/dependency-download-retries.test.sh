@@ -206,6 +206,13 @@ check $? "build-compose.sh runs the Windows skiko Gradle build through the retry
 ! grep -Eq '^[[:space:]]*("\$publish"|bash[[:space:]]+"\$skiko_script")' "$build_compose"
 check $? "build-compose.sh has no unwrapped Gradle invocation left"
 
+# The window modules' Amper publish resolves the Kotlin build tools from Central itself, where no
+# mirror reaches, so it is the wrapper that rides out a 429 there.
+publish_window="$repo/renderer/scripts/publish-window.sh"
+grep -Eq '"\$retry" (env PATH="\$\(windows_tool_path\)" cmd //c kotlin\.bat|\./kotlin) publish mavenLocal' "$publish_window" &&
+    ! grep -Eq '^[[:space:]]*(\*\) |MINGW[^)]*\) )?(PATH="\$\(windows_tool_path\)" cmd //c kotlin\.bat|\./kotlin) publish' "$publish_window"
+check $? "publish-window.sh runs every Amper publish through the retry wrapper"
+
 test_yml="$repo/.github/workflows/test.yml"
 grep -Eq 'run: \./scripts/retry-resolution\.sh \./kotlin task :web:buildWasmJsAppWasmJsDebug' "$test_yml"
 check $? "test.yml builds the wasmJs app bundle through the retry wrapper"

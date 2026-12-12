@@ -151,9 +151,18 @@ windows_tool_path() {
     echo "$kept"
 }
 "$script_dir/prefetch-github-assets.sh" || true
+# Through the retry wrapper: this is the first Amper build of a renderer build, and it resolves
+# the Kotlin build tools (org.jetbrains.kotlin:kotlin-build-tools-impl) itself, from Maven Central
+# and JetBrains' bootstrap repository only. Neither the Gradle mirror init script nor a module's
+# repositories reach that resolution, and Central answers a shared runner 429 for minutes: run
+# 48726437673 lost both linux-arm64 static renderer jobs to it. The wrapper waits the rate limit
+# out and runs the publish again; any other failure fails at once.
+retry="$script_dir/retry-resolution.sh"
+export DXC_RETRY_LOG="${DXC_RETRY_LOG:-$repo/renderer/build/publish-window-retry.log}"
 case "$(uname -s)" in
-    MINGW*|MSYS*|CYGWIN*) PATH="$(windows_tool_path)" cmd //c kotlin.bat publish mavenLocal ;;
-    *) ./kotlin publish mavenLocal ;;
+    # PATH is set for the wrapper alone: the retry script needs Git's tee, grep and sleep.
+    MINGW*|MSYS*|CYGWIN*) "$retry" env PATH="$(windows_tool_path)" cmd //c kotlin.bat publish mavenLocal ;;
+    *) "$retry" ./kotlin publish mavenLocal ;;
 esac
 
 # native/linux is published once for each architecture, under a coordinate of its own
@@ -178,7 +187,7 @@ if [[ "$(uname -s)" == "Linux" && "$(uname -m)" == "x86_64" && -d "$window/nativ
             skipping && NF == 0 { skipping = 0 }
             !skipping { print }
         ' "$linux_module.all" > "$linux_module"
-        ./kotlin publish mavenLocal
+        "$retry" ./kotlin publish mavenLocal
     done
 fi
 echo "published the window modules from $fork_dir"
