@@ -57,8 +57,6 @@ jobs:
       - name: Work out Amper's cache
         id: amper
         uses: ./.github/actions/amper-cache
-        with:
-          name: static-${{ inputs.target }}
 
       - name: Restore Amper's toolchain and downloads
         # Before the first Amper call, so a warm run fetches nothing from Maven Central.

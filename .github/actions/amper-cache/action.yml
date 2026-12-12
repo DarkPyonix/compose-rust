@@ -16,18 +16,13 @@
 #   macOS    ~/Library/Caches/JetBrains/Kotlin
 #   Windows  %LOCALAPPDATA%\JetBrains\Kotlin
 #
-# The key starts with the Amper version the wrapper pins, the runner's OS and architecture, and
-# the job (two jobs on one runner download different things, and a saved entry is never
-# overwritten). The renderer's dependency files are hashed in last, so a change to them saves a
-# new entry, and `prefix` lets the restore fall back to the newest entry of the same Amper
-# version for the same job.
+# The key is the Amper version the wrapper pins and the runner's OS and architecture, so the
+# jobs on one kind of runner share one entry. The directory is one to two gigabytes, and an
+# entry per job would not fit the repository's 10 GB of caches. The renderer's dependency
+# files are hashed in last, so a change to them saves a new entry, and `prefix` lets the
+# restore fall back to the newest entry of the same Amper version on the same runner.
 name: Amper cache key
 description: The Amper download directory of this runner and the cache key for it.
-inputs:
-  name:
-    description: What tells this job's downloads apart from another job on the same runner.
-    required: false
-    default: ${{ github.job }}
 outputs:
   dir:
     description: The directory Amper keeps its toolchain and downloads in.
@@ -62,7 +57,7 @@ runs:
         # shellcheck disable=SC2086
         hash="$(cat renderer/kotlin renderer/libs.versions.toml renderer/project.yaml $modules |
           { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-16)"
-        prefix="amper-$version-$RUNNER_OS-$RUNNER_ARCH-${{ inputs.name }}-"
+        prefix="amper-$version-$RUNNER_OS-$RUNNER_ARCH-"
         {
           echo "dir=$dir"
           echo "key=$prefix$hash"
