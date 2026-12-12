@@ -240,16 +240,20 @@ class EdgeEffectTest {
                 // A trackpad's two fingers are fingers: the same list answers them.
                 val at = onNodeWithTag(nodeTestTag(LIST)).fetchSemanticsNode().boundsInRoot.center
                 val scene = (this as SkikoComposeUiTest).scene
+                // The toolkit waits on every frame for the next move until the fingers lift, so
+                // a held pan is never idle with a clock that runs by itself.
+                mainClock.autoAdvance = false
                 runOnIdle {
                     scene.sendPointerEvent(PointerEventType.PanStart, at)
                     repeat(6) { scene.sendPointerEvent(PointerEventType.PanMove, at, panGestureOffset = Offset(0f, PAN_TOWARDS_START)) }
                 }
-                waitForIdle()
+                repeat(3) { mainClock.advanceTimeByFrame() }
                 assertTrue(
                     if (system == DesignSystem.Cupertino) drawnAt() > 1f else drawnAt(100f) > 101f,
                     "$system: a trackpad pan past the start shows the effect, start ${drawnAt()}, 100 px in ${drawnAt(100f)}",
                 )
                 runOnIdle { scene.sendPointerEvent(PointerEventType.PanEnd, at) }
+                mainClock.autoAdvance = true
                 waitForIdle()
                 assertNear(0f, drawnAt(), "$system: the fingers lifted", within = 0.01f)
                 assertNear(100f, drawnAt(100f), "$system: the fingers lifted", within = 0.01f)
