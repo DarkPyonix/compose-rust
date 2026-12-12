@@ -155,6 +155,8 @@ private class BoxTextInputRequest(private val node: BoxTextInputNode) : Platform
         override val composition: TextRange?
             get() = if (input.isComposing) TextRange(0, input.composing.length) else null
 
+        override val text: String get() = input.composing
+
         override fun toString(): String = input.composing
     }
 
@@ -197,6 +199,12 @@ private class BoxTextInputRequest(private val node: BoxTextInputNode) : Platform
                 override fun deleteSurroundingTextInCodePoints(lengthBeforeCursor: Int, lengthAfterCursor: Int) {
                     input.deleteSurrounding(lengthBeforeCursor, lengthAfterCursor)
                 }
+
+                // The selection and the text around it are the application's: the only text
+                // held here is the composition, so there is nothing to select or to mark.
+                override fun setSelection(start: Int, end: Int) = Unit
+
+                override fun setComposingRegion(start: Int, end: Int) = Unit
 
                 override fun commitText(text: CharSequence, newCursorPosition: Int) {
                     input.commit(text.toString())

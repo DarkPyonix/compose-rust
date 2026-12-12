@@ -6,10 +6,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -27,6 +29,7 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.platform.LocalGraphicsContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
@@ -296,6 +299,7 @@ internal fun Modifier.overlayMotion(
     val leaving = LocalLeavingOverlays.current
     val motion = theme.rules.overlayMotion(kind, theme)
     val reducedMotion = platformReducedMotion()
+    val layoutDirection = LocalLayoutDirection.current
     val progress = remember(key) { Animatable(leaving?.takeBack(key) ?: 0f) }
     val layer = remember(key, leaving) { leaving?.newLayer() }
     val place = remember(key) { arrayOf(Offset.Zero) }

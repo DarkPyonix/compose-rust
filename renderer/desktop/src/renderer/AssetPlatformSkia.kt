@@ -463,7 +463,7 @@ private class OpticalFace private constructor(
             val none = OpticalFace(font, null, 0f, 0f, 0f)
             if (font.variationSettings.settings.any { it.axisName == OPSZ }) return none
             val style = org.jetbrains.skia.FontStyle(
-                font.weight.weight.coerceIn(1, 1000),
+                org.jetbrains.skia.FontWeight(font.weight.weight.coerceIn(1, 1000)),
                 FontWidth.NORMAL,
                 if (font.style == FontStyle.Italic) FontSlant.ITALIC else FontSlant.UPRIGHT,
             )
