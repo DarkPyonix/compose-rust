@@ -2,7 +2,6 @@ package dev.darkpyonix.composerust.foundation
 
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.OverscrollEffect
@@ -38,6 +37,7 @@ import dev.darkpyonix.composerust.protocol.PropertyKind
 import dev.darkpyonix.composerust.ui.node.Node
 import dev.darkpyonix.composerust.ui.role
 import dev.darkpyonix.composerust.ui.node.platformReducedMotion
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.sign
@@ -58,6 +58,9 @@ internal fun rubberBandOffset(pull: Float, viewport: Float): Float {
 internal fun stretchScale(pull: Float, viewport: Float): Float =
     if (viewport <= 0f) 1f else 1f + min(abs(pull) / viewport, 1f) * 0.1f
 
+/** How stiff the spring is that carries a fling past the end and back. */
+private const val OVERSHOOT_STIFFNESS = 200f
+
 /**
  * What a scroll container shows while it is pulled past its end, and until it has gone back.
  *
@@ -73,15 +76,16 @@ internal class HostEdgeEffect(
     private val kind: EdgeEffectKind,
     private val vertical: Boolean,
     private val canScroll: () -> Boolean,
-    private val returnSpec: () -> AnimationSpec<Float>,
+    /** How the content goes back, or null when it goes back in no time at all. */
+    private val returnSpec: () -> AnimationSpec<Float>?,
 ) : OverscrollEffect {
     /** How far past the end the container is pulled, in px. Positive is past its start. */
     private var pull by mutableFloatStateOf(0f)
     private var viewport = 0f
     private var wheel = false
 
-    /** The pull as it stands, for a test to read. */
-    internal val pulledBy: Float get() = pull
+    /** Counts the gestures, so a return that a new gesture overtook stops moving the pull. */
+    private var gesture = 0
 
     private fun along(offset: Offset): Float = if (vertical) offset.y else offset.x
     private fun along(velocity: Velocity): Float = if (vertical) velocity.y else velocity.x
@@ -111,18 +115,30 @@ internal class HostEdgeEffect(
             // Let go while pulled. The container has nowhere to fling to, but it is still
             // told the gesture ended, and then the content goes back.
             performFling(Velocity.Zero)
-            animate(pull, 0f, animationSpec = returnSpec()) { value, _ -> pull = value }
+            val spec = returnSpec()
+            if (spec == null) pull = 0f else move(pull, 0f, spec)
             return
         }
         val consumed = performFling(velocity)
         val left = along(velocity - consumed)
-        if (abs(left) < 1f || wheel || !canScroll()) return
+        if (abs(left) < 1f || wheel || !canScroll() || returnSpec() == null) return
         // A fling that reached the end goes past it with the speed it had left and comes
         // back. Critically damped, so it comes back once and does not swing.
-        val spec = returnSpec()
-        if (spec is androidx.compose.animation.core.SnapSpec) return
-        animate(0f, 0f, initialVelocity = left, animationSpec = spring(dampingRatio = 1f, stiffness = 200f)) { value, _ ->
-            pull = value
+        move(0f, 0f, spring(dampingRatio = 1f, stiffness = OVERSHOOT_STIFFNESS), velocity = left)
+    }
+
+    /** Moves the pull, until it arrives or the next gesture takes it over. */
+    private suspend fun move(from: Float, to: Float, spec: AnimationSpec<Float>, velocity: Float = 0f) {
+        val mine = gesture
+        try {
+            animate(from, to, initialVelocity = velocity, animationSpec = spec) { value, _ ->
+                if (gesture != mine) throw CancellationException("a new gesture holds the content")
+                pull = value
+            }
+        } catch (overtaken: CancellationException) {
+            // Only the next gesture ends it here. Anything else that cancels the fling has
+            // to keep cancelling it.
+            if (gesture == mine) throw overtaken
         }
     }
 
@@ -166,7 +182,11 @@ internal class HostEdgeEffect(
             if (pass != PointerEventPass.Initial) return
             when (pointerEvent.type) {
                 PointerEventType.Scroll -> wheel = true
-                PointerEventType.Press, PointerEventType.PanStart, PointerEventType.PanMove -> wheel = false
+                PointerEventType.Press, PointerEventType.PanStart -> {
+                    wheel = false
+                    gesture++
+                }
+                PointerEventType.PanMove -> wheel = false
                 else -> Unit
             }
         }
@@ -195,16 +215,21 @@ internal fun rememberHostEdgeEffect(
     val platforms = (kind == EdgeEffectKind.Stretch && theme.platform == HostPlatform.Android) ||
         (kind == EdgeEffectKind.RubberBand && theme.platform == HostPlatform.Ios)
     val platformEffect = rememberOverscrollEffect()
-    val reducedMotion = platformReducedMotion()
     val scrolls by rememberUpdatedState(canScroll)
-    val spec by rememberUpdatedState<AnimationSpec<Float>>(
-        if (reducedMotion) snap() else tween(
-            theme.rules.motion.millis(MotionRole.Standard).coerceAtLeast(0),
-            easing = theme.rules.motion.easing(MotionRole.Standard),
-        ),
-    )
+    val motion by rememberUpdatedState(theme.rules.motion)
     val own = remember(kind, vertical) {
-        if (kind == EdgeEffectKind.None) null else HostEdgeEffect(kind, vertical, { scrolls() }, { spec })
+        if (kind == EdgeEffectKind.None) {
+            null
+        } else {
+            HostEdgeEffect(kind, vertical, { scrolls() }) {
+                // Asked when the content is let go, so the setting that holds then decides.
+                if (platformReducedMotion()) {
+                    null
+                } else {
+                    tween(motion.millis(MotionRole.Standard), easing = motion.easing(MotionRole.Standard))
+                }
+            }
+        }
     }
     return when {
         kind == EdgeEffectKind.None -> null

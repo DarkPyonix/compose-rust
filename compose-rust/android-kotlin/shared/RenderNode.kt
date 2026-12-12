@@ -625,7 +625,13 @@ fun RenderNode(
                     modifier = modifier.hostScroll(node, table, scrollState, vertical = true)
                         .hostScrollbar(node, theme, scrollState, vertical = true)
                         .edgeWheel(node, table, scrollState, vertical = true)
-                        .verticalScroll(scrollState, flingBehavior = snap?.fling)
+                        .verticalScroll(
+                            scrollState,
+                            flingBehavior = snap?.fling,
+                            overscrollEffect = dev.darkpyonix.composerust.foundation.rememberHostEdgeEffect(node, vertical = true) {
+                                scrollState.maxValue > 0
+                            },
+                        )
                         .wheelGate(node, table)
                         .then(if (barReserve > 0.dp) Modifier.padding(bottom = barReserve) else Modifier),
                     verticalArrangement = node.verticalArrangement(theme),
@@ -652,7 +658,13 @@ fun RenderNode(
                     modifier = modifier.hostScroll(node, table, scrollState, vertical = false)
                         .hostScrollbar(node, theme, scrollState, vertical = false)
                         .edgeWheel(node, table, scrollState, vertical = false)
-                        .horizontalScroll(scrollState, flingBehavior = snap?.fling)
+                        .horizontalScroll(
+                            scrollState,
+                            flingBehavior = snap?.fling,
+                            overscrollEffect = dev.darkpyonix.composerust.foundation.rememberHostEdgeEffect(node, vertical = false) {
+                                scrollState.maxValue > 0
+                            },
+                        )
                         .wheelGate(node, table),
                     horizontalArrangement = node.horizontalArrangement(theme),
                     verticalAlignment = node.verticalAlignment(),

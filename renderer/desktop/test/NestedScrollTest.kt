@@ -1,16 +1,10 @@
 package dev.darkpyonix.composerust.test
 
-import androidx.compose.foundation.LocalOverscrollFactory
-import androidx.compose.foundation.OverscrollEffect
-import androidx.compose.foundation.OverscrollFactory
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.InternalComposeUiApi
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource as ComposeSource
 import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.test.ComposeUiTest
@@ -21,11 +15,12 @@ import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.Velocity
 import dev.darkpyonix.composerust.foundation.clampNestedScrollAnswer
 import dev.darkpyonix.composerust.foundation.nestedScrollAnswerX
 import dev.darkpyonix.composerust.foundation.nestedScrollAnswerY
 import dev.darkpyonix.composerust.foundation.nestedScrollPhaseBit
+import dev.darkpyonix.composerust.protocol.ColorScheme
+import dev.darkpyonix.composerust.protocol.DesignSystem
 import dev.darkpyonix.composerust.protocol.HostEvent
 import dev.darkpyonix.composerust.protocol.Mutation
 import dev.darkpyonix.composerust.protocol.NestedScrollPhase
@@ -33,6 +28,7 @@ import dev.darkpyonix.composerust.protocol.NestedScrollPointer
 import dev.darkpyonix.composerust.protocol.NestedScrollSource
 import dev.darkpyonix.composerust.protocol.PropertyKind
 import dev.darkpyonix.composerust.protocol.PropertyValue
+import dev.darkpyonix.composerust.protocol.Theme
 import dev.darkpyonix.composerust.protocol.WidgetKind
 import dev.darkpyonix.composerust.runtime.ComposeRustContent
 import dev.darkpyonix.composerust.runtime.ComposeRustHost
@@ -122,30 +118,6 @@ private fun assertNear(expected: Float, actual: Float, what: String, within: Flo
     assertTrue(abs(expected - actual) <= within, "$what: expected about $expected, got $actual")
 }
 
-/** An overscroll effect that keeps what reached it, which is what is left after the chain. */
-private class RecordingOverscroll : OverscrollEffect {
-    val reached = mutableListOf<Offset>()
-
-    override fun applyToScroll(delta: Offset, source: ComposeSource, performScroll: (Offset) -> Offset): Offset {
-        val consumed = performScroll(delta)
-        val left = delta - consumed
-        if (left != Offset.Zero) reached += left
-        return consumed
-    }
-
-    override suspend fun applyToFling(velocity: Velocity, performFling: suspend (Velocity) -> Velocity) {
-        performFling(velocity)
-    }
-
-    override val isInProgress: Boolean get() = false
-
-    override val node: DelegatableNode = object : Modifier.Node() {}
-}
-
-private data class RecordingOverscrollFactory(val effect: RecordingOverscroll) : OverscrollFactory {
-    override fun createOverscrollEffect(): OverscrollEffect = effect
-}
-
 /** Nested scroll, from Compose's scrolling to the records the Host is sent and its answers. */
 @OptIn(ExperimentalTestApi::class)
 class NestedScrollTest {
@@ -154,7 +126,6 @@ class NestedScrollTest {
 
     private fun ComposeUiTest.show(
         connection: FakeHostConnection,
-        overscroll: RecordingOverscroll? = null,
     ): ComposeRustHost {
         lateinit var shown: ComposeRustHost
         setContent {
@@ -165,13 +136,7 @@ class NestedScrollTest {
                 slop = LocalViewConfiguration.current.touchSlop
                 val host = rememberComposeRustHost(connection)
                 shown = host
-                if (overscroll != null) {
-                    CompositionLocalProvider(LocalOverscrollFactory provides RecordingOverscrollFactory(overscroll)) {
-                        ComposeRustContent(host)
-                    }
-                } else {
-                    ComposeRustContent(host)
-                }
+                ComposeRustContent(host)
             }
         }
         waitForIdle()
@@ -476,10 +441,13 @@ class NestedScrollTest {
 
     @Test
     fun fr80_consumed_post_scroll_leaves_nothing_for_the_overscroll_effect() {
-        fun reached(take: Boolean): List<Offset> {
-            val effect = RecordingOverscroll()
+        // Under a design system whose lists follow a pull, so what reaches the effect shows.
+        fun pulled(take: Boolean): Float {
+            var at = 0f
             runComposeUiTest {
-                val connection = FakeHostConnection(scrollingColumn(nestedKinds(NestedScrollPhase.PostScroll)))
+                val tree = listOf(Mutation.SetTheme(Theme(DesignSystem.Cupertino, DesignSystem.Cupertino, ColorScheme.Light, false))) +
+                    scrollingColumn(nestedKinds(NestedScrollPhase.PostScroll))
+                val connection = FakeHostConnection(tree)
                 connection.respondWith { event ->
                     if (take && event is HostEvent.NestedScroll && event.phase == NestedScrollPhase.PostScroll) {
                         HostResponse(result = took(event.availableX, event.availableY))
@@ -487,13 +455,14 @@ class NestedScrollTest {
                         HostResponse()
                     }
                 }
-                show(connection, overscroll = effect)
+                show(connection)
                 drag(SCROLL, Offset(0f, 10f), 12, lift = false)
+                at = top(CONTENT) - top(SCROLL)
             }
-            return effect.reached
+            return at
         }
-        assertEquals(emptyList(), reached(take = true), "what the Host took never reaches the effect")
-        assertTrue(reached(take = false).any { it.y > 0f }, "what it left does")
+        assertEquals(0f, pulled(take = true), "what the Host took never reaches the effect")
+        assertTrue(pulled(take = false) > 1f, "what it left does")
     }
 
     @Test
