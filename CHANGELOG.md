@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Windows draws through one route
+
+The Windows window has one drawing path, DirectComposition, with resize frames drawn on the CPU and frames at rest through the swapchain. `DXC_RASTER_RESIZE` is no longer read, and neither is `DXC_D3D12_WARP`: with no graphics card that can make a device, the window takes Windows' software adapter (WARP) by itself.
+
 ### A hover highlight colour for code
 
 `ColorRole::HoverHighlight` (role 46) is the background of the range the pointer rests on in a code editor. It is the one translucent role: every design system gives it a colour the text and the selection show through, taken from Code-OSS's `editor.hoverHighlightBackground` for Fluent and from each system's accent at the same strength elsewhere (15% light, 25% dark). A `RangeBackground` decoration takes it as well as the diff roles, and the renderer draws it as it is rather than as a wash. Token tables now have 46 rows, and the schema hash moves (FR-13.1-3, FR-38, [#1090](https://github.com/DarkPyonix/compose-rust/issues/1090)).
