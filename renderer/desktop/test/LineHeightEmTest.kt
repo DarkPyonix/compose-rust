@@ -56,8 +56,12 @@ class LineHeightEmTest {
         return (getLineBaseline(1) - getLineBaseline(0)) / pinned.density
     }
 
+    /**
+     * Within one device pixel: Skia sets every line on whole pixels, and at this density
+     * 25 dp is 37.5 of them.
+     */
     private fun assertNear(expected: Float, actual: Float, case: String) =
-        assertTrue(abs(expected - actual) < 0.01f, "$case: $actual dp, not $expected dp")
+        assertTrue(abs(expected - actual) <= 1f / pinned.density, "$case: $actual dp, not $expected dp")
 
     /** The node's drawn text, after `batch` is applied at the pinned density. */
     private fun drawn(batch: List<Mutation>): TextLayoutResult {

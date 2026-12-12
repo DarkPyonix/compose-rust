@@ -800,7 +800,10 @@ internal fun keepWordsWhole(
         return if (end == from) 0f else kotlin.math.abs(x(end) - x(from))
     }
     val breaks = ArrayList<Int>()
-    var widest = intrinsics.minIntrinsicWidth
+    // Taken from the words themselves, without the space after them. The paragraph's own
+    // narrowest width counts that space in, and the text would be laid out that much wider
+    // than its widest word.
+    var widest = 0f
     var start = 0
     // The farthest opportunity the line from [start] reaches within [maxWidth], or -1.
     var fits = -1
