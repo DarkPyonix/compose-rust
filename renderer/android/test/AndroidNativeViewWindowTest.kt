@@ -3,7 +3,6 @@ package dev.darkpyonix.composerust.ui.platform
 import android.widget.EditText
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
-import androidx.compose.ui.platform.ComposeView
 import dev.darkpyonix.composerust.foundation.NativeViewWindowEvents
 import org.junit.Test
 import org.junit.runner.RunWith
