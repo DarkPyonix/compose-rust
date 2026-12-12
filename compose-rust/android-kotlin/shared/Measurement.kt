@@ -233,7 +233,10 @@ internal class MeasureContext(
                 val kept = keepWordsWhole(resolved, maxWidth, density, fontFamilyResolver)
                 if (kept != null) {
                     val laid = layout(kept.resolved, kept.layoutWidth, density)
-                    return described(laid, width = laid.multiParagraph.intrinsics.maxIntrinsicWidth / density.density, density)
+                    // Cut to the width it is laid out at: the paragraph's own widest line
+                    // counts the space a kept word ends with, which hangs past the line's end.
+                    val widest = minOf(laid.multiParagraph.intrinsics.maxIntrinsicWidth, kept.layoutWidth.toFloat())
+                    return described(laid, width = widest / density.density, density)
                 }
                 val laid = layout(resolved, maxWidth, density)
                 // The width before Compose rounds it up to whole pixels: an HTML layout adds

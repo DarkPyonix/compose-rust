@@ -2638,7 +2638,9 @@ class NodeTable {
                         // A glyph before a chip's label, and what the one action a screen
                         // is about means.
                         widget == WidgetKind.Chip ||
-                        widget == WidgetKind.FloatingAction
+                        widget == WidgetKind.FloatingAction ||
+                        // An icon that is a role by itself, with no asset behind it.
+                        widget == WidgetKind.Icon
 
                 // Which part of a screen's frame a subtree fills. Only the wrapper a
                 // Scaffold puts around a slot carries it.

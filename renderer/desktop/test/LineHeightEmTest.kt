@@ -60,8 +60,8 @@ class LineHeightEmTest {
      * Within one device pixel: Skia sets every line on whole pixels, and at this density
      * 25 dp is 37.5 of them.
      */
-    private fun assertNear(expected: Float, actual: Float, case: String) =
-        assertTrue(abs(expected - actual) <= 1f / pinned.density, "$case: $actual dp, not $expected dp")
+    private fun assertNear(expected: Float, actual: Float, case: String, lines: Int = 1) =
+        assertTrue(abs(expected - actual) <= lines / pinned.density, "$case: $actual dp, not $expected dp")
 
     /** The node's drawn text, after `batch` is applied at the pinned density. */
     private fun drawn(batch: List<Mutation>): TextLayoutResult {
@@ -86,7 +86,8 @@ class LineHeightEmTest {
                 assertEquals(MeasureRecords.CALL_OK, status, name)
                 val layout = drawnLayout(NODE)
                 assertSameAsDrawn(results.single(), layout, pinned.density, "no role, $name")
-                assertNear(25f * layout.lineCount, layout.size.height / pinned.density, "no role, $name")
+                // Every line is set on whole pixels, so the height is within a pixel a line.
+                assertNear(25f * layout.lineCount, layout.size.height / pinned.density, "no role, $name", layout.lineCount)
                 if (layout.lineCount > 1) assertNear(25f, layout.lineStep(), "no role, $name")
             }
         }
@@ -150,7 +151,12 @@ class LineHeightEmTest {
         val inSp = drawn(
             inColumn(widget, 60f, text, *size, *extra, PropertyKind.LineHeight to PropertyValue.Float(1.25f * fontSize)),
         )
-        assertEquals(inSp.size.height, relative.size.height, "$widget label at 1.25 is its height at ${1.25f * fontSize} sp")
+        // Within a pixel a line: a line height that lands on half a pixel is rounded either
+        // way, and the two are worked out along different sums.
+        assertTrue(
+            abs(inSp.size.height - relative.size.height) <= relative.lineCount,
+            "$widget label at 1.25 is ${relative.size.height}px high, and ${inSp.size.height}px at ${1.25f * fontSize} sp",
+        )
     }
 
     @Test
