@@ -21,6 +21,7 @@ import dev.darkpyonix.composerust.protocol.PointerKind
 import dev.darkpyonix.composerust.protocol.PropertyKind
 import dev.darkpyonix.composerust.protocol.PropertyValue
 import dev.darkpyonix.composerust.protocol.ScrollWire
+import dev.darkpyonix.composerust.protocol.ScrollbarWidth
 import dev.darkpyonix.composerust.protocol.Theme
 import dev.darkpyonix.composerust.protocol.WidgetKind
 import dev.darkpyonix.composerust.runtime.ComposeRustContent
@@ -778,7 +779,11 @@ private fun ms(value: Double) = (value * 1000).toLong() / 1000.0
  */
 private fun scrollingFrameTimes(first: Long, extra: List<Long>, scrollCost: FrameCost? = null): List<Long> {
     var result = emptyList<Long>()
+    // Without the column's scrollbar: it lingers and fades for most of a second after every
+    // scroll, and those frames move nothing and carry no scroll report. With it, three frames
+    // in four were the bar's, and the median was a frame the scroll had no part in.
     val initial = page(first, extraHandles = extra) +
+        Mutation.SetProp(LIST, PropertyKind.ScrollbarWidth, PropertyValue.Integer((ScrollbarWidth.None.ordinal + 1).toLong())) +
         listOfNotNull(scrollCost?.let { Mutation.SetProp(LIST, PropertyKind.OnScrollChanged, PropertyValue.Integer(SCROLL_HANDLER)) })
     withWindow(initial, scrollCost) { f ->
         val times = ArrayList<Long>()
