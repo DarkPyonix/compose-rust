@@ -623,6 +623,53 @@
 }</code></pre>
     </figure>
 
+    <p>
+      첫 키프레임은 아무것도 재생하지 않을 때 노드가 머무는 자세이기도 하므로, 멈춘 모습을
+      offset 0에 둡니다. 레이더 스윕은 <code>Timing::Linear</code> 로 같은 속도로 돌고, 0도에서
+      위를 가리킨 채 멈춥니다. 맥박 고리는 크기와 투명도 두 애니메이션을 함께 달고, 크기 1과
+      불투명한 평범한 고리로 멈춥니다. 모션 감소 아래에서는 둘 다 바로 그 멈춘 모습을 보입니다.
+      <code>radar</code> 와 <code>ring</code> 은 등록해 둔 아이콘 에셋입니다.
+    </p>
+
+    <figure class="codeblock" data-copy="복사" data-copied="복사됨">
+      <figcaption>rust, 도는 아이콘: 레이더 스윕</figcaption>
+<pre><code><span class="k">use</span> compose_rust::runtime::*;
+<span class="k">use</span> compose_rust::ui::*;
+<span class="k">use</span> compose_rust::{<span class="ty">KeyframeAnimation</span>, <span class="ty">Repeat</span>, <span class="ty">Timing</span>};
+
+<span class="at">#[Composable]</span>
+<span class="k">fn</span> <span class="f">radar_sweep</span>(radar: <span class="ty">u32</span>) {
+    <span class="c">// offset 0이 멈춘 모습입니다: 위를 가리킵니다.</span>
+    <span class="k">let</span> sweep = <span class="ty">KeyframeAnimation</span>::<span class="f">rotation</span>([(<span class="n">0.0</span>, <span class="n">0.0</span>), (<span class="n">1.0</span>, <span class="n">360.0</span>)])
+        .<span class="f">expect</span>(<span class="s">"the offsets start at 0, end at 1 and never go back"</span>)
+        .<span class="f">duration_ms</span>(<span class="n">1600.0</span>)
+        .<span class="f">timing</span>(<span class="ty">Timing</span>::<span class="ty">Linear</span>)
+        .<span class="f">repeat</span>(<span class="ty">Repeat</span>::<span class="ty">Forever</span>);
+    <span class="f">Icon!</span>(radar, modifier = <span class="ty">Modifier</span>.<span class="f">size</span>(<span class="n">24.0</span>, <span class="n">24.0</span>).<span class="f">keyframes</span>(sweep));
+}</code></pre>
+    </figure>
+
+    <figure class="codeblock" data-copy="복사" data-copied="복사됨">
+      <figcaption>rust, 맥박 치는 아이콘: 맥박 고리</figcaption>
+<pre><code><span class="k">use</span> compose_rust::runtime::*;
+<span class="k">use</span> compose_rust::ui::*;
+<span class="k">use</span> compose_rust::{<span class="ty">KeyframeAnimation</span>, <span class="ty">Repeat</span>};
+
+<span class="at">#[Composable]</span>
+<span class="k">fn</span> <span class="f">pulse_ring</span>(ring: <span class="ty">u32</span>) {
+    <span class="c">// offset 0이 멈춘 모습입니다: 평범한 고리입니다.</span>
+    <span class="k">let</span> grow = <span class="ty">KeyframeAnimation</span>::<span class="f">scale</span>([(<span class="n">0.0</span>, <span class="n">1.0</span>), (<span class="n">1.0</span>, <span class="n">1.6</span>)])
+        .<span class="f">expect</span>(<span class="s">"the offsets start at 0, end at 1 and never go back"</span>)
+        .<span class="f">duration_ms</span>(<span class="n">1200.0</span>)
+        .<span class="f">repeat</span>(<span class="ty">Repeat</span>::<span class="ty">Forever</span>);
+    <span class="k">let</span> fade = <span class="ty">KeyframeAnimation</span>::<span class="f">alpha</span>([(<span class="n">0.0</span>, <span class="n">1.0</span>), (<span class="n">1.0</span>, <span class="n">0.0</span>)])
+        .<span class="f">expect</span>(<span class="s">"the offsets start at 0, end at 1 and never go back"</span>)
+        .<span class="f">duration_ms</span>(<span class="n">1200.0</span>)
+        .<span class="f">repeat</span>(<span class="ty">Repeat</span>::<span class="ty">Forever</span>);
+    <span class="f">Icon!</span>(ring, modifier = <span class="ty">Modifier</span>.<span class="f">size</span>(<span class="n">24.0</span>, <span class="n">24.0</span>).<span class="f">keyframes</span>(grow).<span class="f">keyframes</span>(fade));
+}</code></pre>
+    </figure>
+
     <h2 id="owners">상태가 사는 곳</h2>
     <p>
       애플리케이션 상태는 Rust에 있는 사용자의 것입니다. UI 로컬 상태는 Kotlin에 있는 렌더러의

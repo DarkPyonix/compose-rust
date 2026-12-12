@@ -638,6 +638,53 @@
 }</code></pre>
     </figure>
 
+    <p>
+      The first keyframe is also the pose a node holds while nothing plays, so put the still pose
+      at offset 0. A radar sweep turns at an even speed with <code>Timing::Linear</code> and rests
+      pointing up at 0 degrees. A pulse ring carries two animations, a scale and an opacity, and
+      rests as a plain ring at scale 1 and full opacity. Under reduced motion both show exactly
+      that still pose. <code>radar</code> and <code>ring</code> are icon assets you registered.
+    </p>
+
+    <figure class="codeblock" data-copy="Copy" data-copied="Copied">
+      <figcaption>rust, a rotating icon: a radar sweep</figcaption>
+<pre><code><span class="k">use</span> compose_rust::runtime::*;
+<span class="k">use</span> compose_rust::ui::*;
+<span class="k">use</span> compose_rust::{<span class="ty">KeyframeAnimation</span>, <span class="ty">Repeat</span>, <span class="ty">Timing</span>};
+
+<span class="at">#[Composable]</span>
+<span class="k">fn</span> <span class="f">radar_sweep</span>(radar: <span class="ty">u32</span>) {
+    <span class="c">// Offset 0 is the still pose: pointing up.</span>
+    <span class="k">let</span> sweep = <span class="ty">KeyframeAnimation</span>::<span class="f">rotation</span>([(<span class="n">0.0</span>, <span class="n">0.0</span>), (<span class="n">1.0</span>, <span class="n">360.0</span>)])
+        .<span class="f">expect</span>(<span class="s">"the offsets start at 0, end at 1 and never go back"</span>)
+        .<span class="f">duration_ms</span>(<span class="n">1600.0</span>)
+        .<span class="f">timing</span>(<span class="ty">Timing</span>::<span class="ty">Linear</span>)
+        .<span class="f">repeat</span>(<span class="ty">Repeat</span>::<span class="ty">Forever</span>);
+    <span class="f">Icon!</span>(radar, modifier = <span class="ty">Modifier</span>.<span class="f">size</span>(<span class="n">24.0</span>, <span class="n">24.0</span>).<span class="f">keyframes</span>(sweep));
+}</code></pre>
+    </figure>
+
+    <figure class="codeblock" data-copy="Copy" data-copied="Copied">
+      <figcaption>rust, a pulsing icon: a pulse ring</figcaption>
+<pre><code><span class="k">use</span> compose_rust::runtime::*;
+<span class="k">use</span> compose_rust::ui::*;
+<span class="k">use</span> compose_rust::{<span class="ty">KeyframeAnimation</span>, <span class="ty">Repeat</span>};
+
+<span class="at">#[Composable]</span>
+<span class="k">fn</span> <span class="f">pulse_ring</span>(ring: <span class="ty">u32</span>) {
+    <span class="c">// Offset 0 is the still pose: a plain ring.</span>
+    <span class="k">let</span> grow = <span class="ty">KeyframeAnimation</span>::<span class="f">scale</span>([(<span class="n">0.0</span>, <span class="n">1.0</span>), (<span class="n">1.0</span>, <span class="n">1.6</span>)])
+        .<span class="f">expect</span>(<span class="s">"the offsets start at 0, end at 1 and never go back"</span>)
+        .<span class="f">duration_ms</span>(<span class="n">1200.0</span>)
+        .<span class="f">repeat</span>(<span class="ty">Repeat</span>::<span class="ty">Forever</span>);
+    <span class="k">let</span> fade = <span class="ty">KeyframeAnimation</span>::<span class="f">alpha</span>([(<span class="n">0.0</span>, <span class="n">1.0</span>), (<span class="n">1.0</span>, <span class="n">0.0</span>)])
+        .<span class="f">expect</span>(<span class="s">"the offsets start at 0, end at 1 and never go back"</span>)
+        .<span class="f">duration_ms</span>(<span class="n">1200.0</span>)
+        .<span class="f">repeat</span>(<span class="ty">Repeat</span>::<span class="ty">Forever</span>);
+    <span class="f">Icon!</span>(ring, modifier = <span class="ty">Modifier</span>.<span class="f">size</span>(<span class="n">24.0</span>, <span class="n">24.0</span>).<span class="f">keyframes</span>(grow).<span class="f">keyframes</span>(fade));
+}</code></pre>
+    </figure>
+
     <h2 id="owners">Where state lives</h2>
     <p>
       Application state is yours, in Rust. UI-local state is the renderer's, in Kotlin, and the
