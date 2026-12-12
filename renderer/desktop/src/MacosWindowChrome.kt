@@ -67,7 +67,9 @@ data class MacosWindowChrome(
  * between releases, so a constant would be right for one style on one release only. AppKit
  * reports no corner radius through a public API, so the fork's window looks it up in a
  * table keyed by title bar style and macOS release, which its CI checks against the corner
- * drawn on screen.
+ * drawn on screen. [plainHeight] is the height of a titled window's bar with no toolbar, as
+ * the system frames it on this release, or null where it was not measured: what a page laid
+ * out like a browser's starts below, where the caption under a unified toolbar is taller.
  *
  * Null while the window is changing size: the frame and the layout rect are updated at
  * different moments and the difference can be negative for an instant. The last reading
@@ -81,6 +83,7 @@ fun macosWindowCaption(
     closeMinX: Double?,
     zoomMaxX: Double?,
     cornerRadius: Double? = null,
+    plainHeight: Double? = null,
 ): WindowCaption? {
     if (!chrome.fullSizeContentView) return WindowCaption.None
     val height = windowHeight - contentLayoutHeight
@@ -93,5 +96,6 @@ fun macosWindowCaption(
         // The platform's own, and this platform puts them at the leading edge.
         buttonsAtStart = true,
         cornerRadius = (cornerRadius?.takeIf { it > 0.0 } ?: 0.0).toFloat().dp,
+        plainHeight = plainHeight?.takeIf { it > 0.0 }?.toFloat()?.dp,
     )
 }

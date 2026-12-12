@@ -108,6 +108,7 @@ internal fun NativeWindow.captionStrip(chrome: MacosWindowChrome): dev.darkpyoni
         closeMinX = bar.closeMinX?.toDouble(),
         zoomMaxX = bar.zoomMaxX?.toDouble(),
         cornerRadius = bar.cornerRadius?.toDouble(),
+        plainHeight = bar.plainHeight?.toDouble(),
     )
 }
 

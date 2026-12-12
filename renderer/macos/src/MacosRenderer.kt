@@ -245,6 +245,7 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
                         buttonsAtStart = strip.buttonsAtStart,
                         insetTop = strip.insetTop,
                         cornerRadius = strip.cornerRadius,
+                        plainHeight = strip.plainHeight,
                         fullSize = asked?.chrome == Chrome.FullSize,
                     ),
                 )

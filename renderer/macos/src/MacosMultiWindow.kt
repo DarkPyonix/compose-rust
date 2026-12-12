@@ -303,6 +303,7 @@ private fun MacosWindowScene(
                         buttonsAtStart = strip.buttonsAtStart,
                         insetTop = strip.insetTop,
                         cornerRadius = strip.cornerRadius,
+                        plainHeight = strip.plainHeight,
                         fullSize = fullSize,
                     ),
                 )
