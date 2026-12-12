@@ -836,7 +836,14 @@ private fun ComposeRustTree(
     val navigationTakesTheBottom = bars.bottom > 0.dp &&
         navigation.presentation == NavigationPresentation.Bar &&
         openingNavigation != null
-    val (pageTop, pageBottom) = pageInsets(caption, bars, barIsCaption, navigationTakesTheBottom, keyboard)
+    val (pageTop, pageBottom) = pageInsets(
+        caption,
+        bars,
+        barIsCaption,
+        navigationTakesTheBottom,
+        keyboard,
+        islandOpensThePage = !barIsCaption && host.table.opensWithAnIsland(pageRoots),
+    )
     // The clock and the gesture bar are drawn by the system over what this window drew, so
     // they follow the theme that was resolved rather than the device's setting. A light
     // application on a device in dark mode otherwise gets white icons on its own white
@@ -1143,6 +1150,17 @@ data class WindowCaption(
      */
     val cornerRadius: Dp = 0.dp,
     val fullSize: Boolean = false,
+    /**
+     * How tall a plain title bar, one without a toolbar, would be in this window, or null
+     * when [height] already is that.
+     *
+     * A page whose content is an HTML island starts here, the way a browser starts a page
+     * under its title bar. A unified toolbar's caption is taller, and an island below it
+     * starts well under where the same HTML starts in a browser, with a blank band above.
+     * Only the window knows this number, so a window that does not report it leaves it
+     * null and the island takes [height] like any other page.
+     */
+    val plainHeight: Dp? = null,
 ) {
     companion object {
         /** No strip to avoid: a system title bar, or a platform without one. */
@@ -1217,6 +1235,28 @@ internal fun NodeTable.openingBarTitle(roots: List<Int>): String? {
     val barId = openingTopBar(roots) ?: return null
     val title = node(barId)?.text(PropertyKind.Text).orEmpty()
     return title.ifEmpty { null }
+}
+
+/**
+ * True when the first thing the tree draws is an HTML island, followed through the same
+ * wrappers [opensWithABar] follows.
+ *
+ * Such a page is a web page, and it starts under a plain title bar the way a browser
+ * starts one, rather than under a taller toolbar caption.
+ */
+internal fun NodeTable.opensWithAnIsland(roots: List<Int>): Boolean {
+    var id = roots.firstOrNull() ?: return false
+    repeat(BAR_SEARCH_DEPTH) {
+        val node = node(id) ?: return false
+        when (node.widget) {
+            WidgetKind.AbsoluteBox -> return true
+            WidgetKind.Column, WidgetKind.Box -> id = node.children.firstOrNull() ?: return false
+            WidgetKind.Scaffold -> id = slotChild(node, SlotRole.Content) ?: return false
+            WidgetKind.ScaffoldSlot -> id = node.children.firstOrNull() ?: return false
+            else -> return false
+        }
+    }
+    return false
 }
 
 /**
@@ -1494,11 +1534,14 @@ internal fun pageInsets(
     barTakesTheTop: Boolean,
     navigationTakesTheBottom: Boolean,
     keyboard: Dp = 0.dp,
+    islandOpensThePage: Boolean = false,
 ): Pair<Dp, Dp> {
     // Never below nothing, whatever a platform measured. This is a padding, and a negative
     // one does not draw oddly: it throws, from inside composition, and takes the window
     // with it.
-    val top = if (caption.fullSize || barTakesTheTop) 0.dp else (caption.height + bars.top).coerceAtLeast(0.dp)
+    // An HTML island starts under a plain title bar, as the same page does in a browser.
+    val strip = if (islandOpensThePage) caption.plainHeight ?: caption.height else caption.height
+    val top = if (caption.fullSize || barTakesTheTop) 0.dp else (strip + bars.top).coerceAtLeast(0.dp)
     val bottom = when {
         keyboard > 0.dp -> maxOf(keyboard, bars.bottom)
         navigationTakesTheBottom -> 0.dp
