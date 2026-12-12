@@ -24,7 +24,7 @@ import kotlin.test.assertTrue
  * counts as in use before the next collection, and an application that opened eight screens
  * four times held 69 to 87 MB of heap pages for 20 MB of objects.
  */
-@OptIn(NativeRuntimeApi::class)
+@OptIn(NativeRuntimeApi::class, ExperimentalStdlibApi::class)
 class RendererHeapTest {
     private var before = 0.0
 
