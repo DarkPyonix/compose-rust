@@ -99,7 +99,7 @@ make_logs() {
     for scale in 1x 2x; do
         want="dpi 96 (1.00x)"; [[ $scale = 2x ]] && want="dpi 192 (2.00x)"
         mkdir -p "$root/$scale"
-        for app in "$renderer-new" "$renderer-old" control-late; do
+        for app in "$renderer-new" control-late; do
             for edge in right bottom corner left states; do
                 for rate in 16 8 1; do
                     label="$app-$edge-$rate"; [[ $edge = states ]] && label="$app-states"
@@ -128,7 +128,7 @@ make_logs() {
                         [[ -z "$marker_line" ]] || echo "$marker_line (DXC_RESIZE_MARKER)"
                         case "$app" in
                             "$renderer-new")
-                                echo "resize-mode: resize frames on the CPU (Skia raster, GDI blit)"
+                                echo "compose-rust: dcomp: one path: every size change, drag steps included, painted into the window's redirection surface in WM_SIZE"
                                 if [[ $edge != states && $label != "$stepless" ]]; then
                                     echo "resize-proof step n=1 presents=0 child_visible=0 blit=1 validated=1 at 2.5 ms"
                                     if [[ $label = "$unvalidated" ]]; then
@@ -138,7 +138,6 @@ make_logs() {
                                     fi
                                 fi
                                 ;;
-                            "$renderer-old") echo "resize-mode: resize frames on the GPU" ;;
                             control-late) echo "resize-control: step n=1 late_ms=50.2"; echo "resize-control: step n=2 late_ms=51.0" ;;
                         esac
                     } > "$root/$scale/$label.all.log"
@@ -238,10 +237,10 @@ gate_flag="--report-only"
 renderer=graalvm
 marker_line="smoke host: marker scene"
 make_logs "$work/case" "" "" "" ""
-expect "fr19_8_4_report_only_a_clean_run_passes" pass strict windows-2025 "REPORT ONLY: 0 of 48 drags"
+expect "fr19_8_4_report_only_a_clean_run_passes" pass strict windows-2025 "REPORT ONLY: 0 of 24 drags"
 
 make_logs "$work/case" "graalvm-new-right-16 graalvm-new-corner-1" "" "" ""
-expect "fr19_8_4_report_only_faulty_drags_do_not_fail_the_run" pass strict windows-2025 "REPORT ONLY: 2 of 48 drags"
+expect "fr19_8_4_report_only_faulty_drags_do_not_fail_the_run" pass strict windows-2025 "REPORT ONLY: 2 of 24 drags"
 grep -qF "FAULT: the CPU resize path shows a fault" "$work/out" ||
     fail "fr19_8_4_report_only_prints_every_finding" "the faulty drag's finding is not printed"
 grep -qF "This renderer is reported and does not fail the run" "$work/out" ||
@@ -249,8 +248,8 @@ grep -qF "This renderer is reported and does not fail the run" "$work/out" ||
 
 # The GraalVM window today: it prints no CPU resize path lines at all.
 make_logs "$work/case" "" "" "" ""
-for f in "$work"/case/probe-logs/*/graalvm-new-*.all.log; do grep -vE "^resize-(mode|proof)" "$f" > "$f.tmp"; mv "$f.tmp" "$f"; done
-expect "fr19_8_4_report_only_a_window_with_no_cpu_resize_path_does_not_fail_the_run" pass strict windows-2025 "did not take the CPU resize path"
+for f in "$work"/case/probe-logs/*/graalvm-new-*.all.log; do grep -vE "^(compose-rust: dcomp: one path:|resize-proof)" "$f" > "$f.tmp"; mv "$f.tmp" "$f"; done
+expect "fr19_8_4_report_only_a_window_with_no_cpu_resize_path_does_not_fail_the_run" pass strict windows-2025 "did not take the window's one drawing path"
 grep -qF "FAULT: the drag drew no CPU step" "$work/out" || fail "fr19_8_4_report_only_a_window_with_no_cpu_resize_path_does_not_fail_the_run" "the missing CPU steps are not printed"
 
 states_faulty=1
@@ -262,7 +261,7 @@ states_faulty=0
 make_logs "$work/case" "graalvm-new-left-8" "" "" ""
 summary="$work/summary.md"; : > "$summary"
 GITHUB_STEP_SUMMARY="$summary" run_gate strict windows-2022
-grep -qF "REPORT ONLY: 1 of 48 drags" "$summary" || fail "fr19_8_4_report_only_writes_the_step_summary" "GITHUB_STEP_SUMMARY has no REPORT ONLY line"
+grep -qF "REPORT ONLY: 1 of 24 drags" "$summary" || fail "fr19_8_4_report_only_writes_the_step_summary" "GITHUB_STEP_SUMMARY has no REPORT ONLY line"
 
 # What is not a window fault stays a failure: a report of nothing must not pass.
 make_logs "$work/case" "" "" "" ""

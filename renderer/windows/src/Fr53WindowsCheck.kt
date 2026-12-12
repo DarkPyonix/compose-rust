@@ -1123,7 +1123,7 @@ private class Fr53Harness(initial: List<Mutation>, scriptPointer: Boolean = fals
         host.start(requests)
         loop.attach()
         check(backend.openCount > 0) {
-            "no window opened; a machine without a graphics card needs DXC_D3D12_WARP=1"
+            "no window opened; neither a graphics card nor Windows' software adapter made a Direct3D 12 device"
         }
     }
 

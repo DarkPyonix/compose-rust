@@ -61,18 +61,29 @@ jobs:
             runner: macos-latest
             compose: macosArm64
             compose_key: macosarm64
-            toolchain: ~/Library/Caches/JetBrains/Kotlin
             heap: 5g
             workers: 2
           - module: linux
             runner: ubuntu-24.04
             compose: linux
             compose_key: linux
-            toolchain: ~/.cache/JetBrains/Kotlin
             heap: 11g
             workers: 4
     steps:
       - uses: actions/checkout@v4
+
+      - name: Work out Amper's cache
+        id: amper
+        uses: ./.github/actions/amper-cache
+
+      - name: Restore Amper's toolchain and downloads
+        # Before the first Amper call, so a warm run fetches nothing from Maven Central.
+        id: amper-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.amper.outputs.dir }}
+          key: ${{ steps.amper.outputs.key }}
+          restore-keys: ${{ steps.amper.outputs.prefix }}
 
       - name: The display modes the macOS runner offers, and whether one is HiDPI
         # The HiDPI check can run on macOS only if the runner's display can be switched to two
@@ -117,13 +128,11 @@ jobs:
           path: ~/.m2/repository
           key: compose-${{ matrix.compose_key }}-${{ hashFiles('renderer/scripts/build-compose.sh', 'renderer/scripts/compose-fork.changes') }}
 
-      - name: Cache the Kotlin toolchain
+      - name: Cache konan
         id: cache-1
         uses: actions/cache/restore@v4
         with:
-          path: |
-            ${{ matrix.toolchain }}
-            ~/.konan
+          path: ~/.konan
           key: kotlin-native-${{ matrix.module == 'macos' && 'macos-aarch64' || 'linux-x64' }}-${{ hashFiles('renderer/kotlin', 'renderer/libs.versions.toml', 'renderer/**/module.yaml') }}
           restore-keys: |
             kotlin-native-${{ matrix.module == 'macos' && 'macos-aarch64' || 'linux-x64' }}-
@@ -374,11 +383,17 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-      - name: Save the Kotlin toolchain (not from a pull request)
+      - name: Save konan (not from a pull request)
         if: github.event_name != 'pull_request' && steps.cache-1.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: |
-            ${{ matrix.toolchain }}
-            ~/.konan
+          path: ~/.konan
           key: ${{ steps.cache-1.outputs.cache-primary-key }}
+
+      - name: Keep Amper's toolchain and downloads for the next run
+        # Saved even when a step above failed: what Amper fetched before it is still good.
+        if: always() && github.event_name != 'pull_request' && steps.amper-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.amper.outputs.dir }}
+          key: ${{ steps.amper-cache.outputs.cache-primary-key }}

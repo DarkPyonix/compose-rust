@@ -37,8 +37,8 @@ internal fun runMultiWindow(host: ComposeRustHost): Int {
         // Windows were asked for and none opened. Told to the application as WindowUnavailable
         // where it listens, and to the person here, as a window on its own says it.
         java.lang.System.err.println(
-            "compose-rust: this machine has no Direct3D 12 adapter. Where there is no graphics " +
-                "card at all, set DXC_D3D12_WARP=1 to draw with the software one.",
+            "compose-rust: this machine has no Direct3D 12 adapter: no graphics card made a " +
+                "device, and neither did Windows' software adapter (WARP).",
         )
         loop.stop()
         return RendererApi.RUN_FAILED
@@ -122,7 +122,8 @@ internal class MultiWindowLoop(
             platform.windows.Sleep(IDLE_MILLIS)
             return false
         }
-        Win32Loop.pump(if (rest) FRAME_SECONDS else 0.0)
+        // A menu waiting to go up is a turn that is due, like a frame.
+        Win32Loop.pump(if (rest && !backend.osMenuWaiting) FRAME_SECONDS else 0.0)
         deliverWindowsFileDialogs()
         return backend.turn()
     }

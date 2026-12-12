@@ -21,12 +21,12 @@ if grep -rn "DXC_APPKIT_WINDOW" "$repo_root/renderer" --include='*.kt' --include
     fail "something still reads DXC_APPKIT_WINDOW, so the window depends on the environment"
 fi
 
-if ! grep -Eq 'startsWith\("Mac"\)\) \{' "$kotlin" || ! grep -q 'runAppKitWindow(' "$kotlin"; then
+if ! grep -Eq 'if \(isMac\) \{' "$kotlin" || ! grep -q 'runAppKitWindow(' "$kotlin"; then
     fail "RendererEntryPoints.kt does not open the window of our own for every macOS run"
 fi
 
 # Between the macOS branch and its closing brace there must be no environment read.
-branch="$(awk '/if \(platform.startsWith\("Mac"\)\) \{/{on=1} on{print} on && /^        \}/{exit}' "$kotlin")"
+branch="$(awk '/if \(isMac\) \{/{on=1} on{print} on && /^        \}/{exit}' "$kotlin")"
 if grep -q 'getenv' <<< "$branch"; then
     fail "the macOS branch reads the environment to decide on its window"
 fi

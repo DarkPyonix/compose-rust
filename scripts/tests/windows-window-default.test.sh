@@ -21,12 +21,12 @@ if git grep -n "DXC_WIN32_WINDOW" -- renderer compose-rust .github scripts ':!sc
     fail "something still reads DXC_WIN32_WINDOW, so the Windows window depends on the environment"
 fi
 
-if ! grep -qE '^        if \(platform\.startsWith\("Windows"\)\) \{$' "$kotlin"; then
+if ! grep -qE '^        if \(isWindows\) \{$' "$kotlin"; then
     fail "RendererEntryPoints.kt does not open the window of our own for every Windows run"
 fi
 
 # From that choice to the window being run, only the auto-exit time is read.
-choice="$(awk '/if \(platform\.startsWith\("Windows"\)\) \{/{on=1} on{print} on && /return@rendererRun 0/{exit}' "$kotlin")"
+choice="$(awk '/if \(isWindows\) \{/{on=1} on{print} on && /return@rendererRun 0/{exit}' "$kotlin")"
 grep -q 'runWin32Window(' <<< "$choice" || fail "the Windows branch does not run the Win32 window"
 if grep -v 'AUTOEXIT_MS' <<< "$choice" | grep -q 'getenv'; then
     fail "the Windows choice of window reads the environment"

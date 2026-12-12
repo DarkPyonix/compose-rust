@@ -17,7 +17,7 @@
 # dumpbin then says which DLLs the executable asks the loader for, and each has to be part of
 # Windows; and the executable is copied into an empty directory and started until the
 # renderer has drawn frames. A hosted runner has no graphics card, so it draws with Windows'
-# software adapter (DXC_D3D12_WARP).
+# software adapter, which the window takes by itself.
 name: Windows static renderer
 
 on:
@@ -385,8 +385,6 @@ jobs:
           fi
 
       - name: Memory stays under 2x start after thousands of synthetic-input frames
-        env:
-          DXC_D3D12_WARP: '1'
         run: |
           set -euo pipefail
           out="$(cygpath -u "$RUNNER_TEMP")/frame-soak"

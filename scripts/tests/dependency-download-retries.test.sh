@@ -111,6 +111,12 @@ check $? "a curl download answered 404 is not retried (status $status, runs $run
 mirror_init="$repo/renderer/scripts/maven-central-mirror.gradle"
 grep -q "@MIRROR@" "$mirror_init" && grep -q "repo.maven.apache.org" "$mirror_init"
 check $? "maven-central-mirror.gradle points Maven Central at @MIRROR@ and keeps Central behind it"
+# Adding the fallback runs every hook on the list, this script's own included, before
+# repos.maven returns. Unguarded, a hook that answered the add with a Central repository sent
+# the script back to add another fallback, until StackOverflowError (skiko for mingwX64).
+awk '/creating = true/{c=1} c && /fallback = repos.maven/{m=1} m && /creating = false/{ok=1} END{exit !ok}' "$mirror_init" &&
+    grep -q 'if (creating ||' "$mirror_init" && grep -q 'moving || creating ||' "$mirror_init"
+check $? "maven-central-mirror.gradle adds no second fallback while the first is being added"
 # Where Central goes: Gradle gives up on a 429 rather than asking the next repository, so
 # Central behind the mirror has to come after every other repository. Run 45488752618 lost
 # the fork build to it: the plugin portal's develocity-gradle-plugin and Google's
@@ -199,6 +205,13 @@ grep -Eq '^[[:space:]]*"\$RETRY"[[:space:]]+bash[[:space:]]+"\$skiko_script"' "$
 check $? "build-compose.sh runs the Windows skiko Gradle build through the retry wrapper"
 ! grep -Eq '^[[:space:]]*("\$publish"|bash[[:space:]]+"\$skiko_script")' "$build_compose"
 check $? "build-compose.sh has no unwrapped Gradle invocation left"
+
+# The window modules' Amper publish resolves the Kotlin build tools from Central itself, where no
+# mirror reaches, so it is the wrapper that rides out a 429 there.
+publish_window="$repo/renderer/scripts/publish-window.sh"
+grep -Eq '"\$retry" (env PATH="\$\(windows_tool_path\)" cmd //c kotlin\.bat|\./kotlin) publish mavenLocal' "$publish_window" &&
+    ! grep -Eq '^[[:space:]]*(\*\) |MINGW[^)]*\) )?(PATH="\$\(windows_tool_path\)" cmd //c kotlin\.bat|\./kotlin) publish' "$publish_window"
+check $? "publish-window.sh runs every Amper publish through the retry wrapper"
 
 test_yml="$repo/.github/workflows/test.yml"
 grep -Eq 'run: \./scripts/retry-resolution\.sh \./kotlin task :web:buildWasmJsAppWasmJsDebug' "$test_yml"

@@ -1,0 +1,65 @@
+# Works out where Amper keeps what it downloads for itself on this runner, and the cache key
+# for it. The job restores that directory with actions/cache/restore before its first
+# `./kotlin`, `kotlin.bat` or renderer build script, and saves it with actions/cache/save
+# (never on a pull request), as every other cache here is kept.
+#
+# The directory holds the Kotlin CLI distribution and the JRE that runs it (the `./kotlin`
+# wrapper's bootstrap cache, `cli/`), and the Kotlin build tools and dependencies Amper
+# resolves (`.m2.cache/`, where org.jetbrains.kotlin:kotlin-build-tools-impl lives). Amper
+# fetches those from Maven Central and JetBrains' repository only, so no Gradle mirror
+# reaches them, and Central answers a busy runner 429. With the directory restored, a warm
+# run asks Central for nothing.
+#
+# It is one directory per OS: the wrapper's default bootstrap directory (`renderer/kotlin`,
+# `renderer/kotlin.bat`) is `<it>/cli`, and Amper keeps `.m2.cache` beside it.
+#   Linux    ~/.cache/JetBrains/Kotlin
+#   macOS    ~/Library/Caches/JetBrains/Kotlin
+#   Windows  %LOCALAPPDATA%\JetBrains\Kotlin
+#
+# The key is the Amper version the wrapper pins and the runner's OS and architecture, so the
+# jobs on one kind of runner share one entry. The directory is one to two gigabytes, and an
+# entry per job would not fit the repository's 10 GB of caches. The renderer's dependency
+# files are hashed in last, so a change to them saves a new entry, and `prefix` lets the
+# restore fall back to the newest entry of the same Amper version on the same runner.
+name: Amper cache key
+description: The Amper download directory of this runner and the cache key for it.
+outputs:
+  dir:
+    description: The directory Amper keeps its toolchain and downloads in.
+    value: ${{ steps.amper.outputs.dir }}
+  key:
+    description: The cache key to restore and save the directory under.
+    value: ${{ steps.amper.outputs.key }}
+  prefix:
+    description: The key without the dependency hash, to restore an older entry from.
+    value: ${{ steps.amper.outputs.prefix }}
+runs:
+  using: composite
+  steps:
+    - name: Work out the Amper cache directory and key
+      id: amper
+      shell: bash
+      run: |
+        set -euo pipefail
+        version="$(sed -n 's/^kotlin_cli_version=\(.*\)$/\1/p' "$GITHUB_WORKSPACE/renderer/kotlin")"
+        if [ -z "$version" ]; then
+          echo "renderer/kotlin does not say which Amper version it runs" >&2
+          exit 1
+        fi
+        case "$RUNNER_OS" in
+          Linux) dir="$HOME/.cache/JetBrains/Kotlin" ;;
+          macOS) dir="$HOME/Library/Caches/JetBrains/Kotlin" ;;
+          Windows) dir="$(cygpath -m "$LOCALAPPDATA")/JetBrains/Kotlin" ;;
+          *) echo "no Amper cache directory known for $RUNNER_OS" >&2; exit 1 ;;
+        esac
+        cd "$GITHUB_WORKSPACE"
+        modules="$(find renderer -name module.yaml -not -path '*/build/*' | LC_ALL=C sort)"
+        # shellcheck disable=SC2086
+        hash="$(cat renderer/kotlin renderer/libs.versions.toml renderer/project.yaml $modules |
+          { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-16)"
+        prefix="amper-$version-$RUNNER_OS-$RUNNER_ARCH-"
+        {
+          echo "dir=$dir"
+          echo "key=$prefix$hash"
+          echo "prefix=$prefix"
+        } >> "$GITHUB_OUTPUT"

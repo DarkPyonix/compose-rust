@@ -103,14 +103,16 @@ grep -q 'extended/skiko/build-skiko-mingw.sh' "$compose_script" ||
 # A machine with no graphics card draws only when asked to.
 # ---------------------------------------------------------------------------
 
-# A hosted runner has no card, only Windows' software adapter, which the window skips so a
-# machine with nothing to draw with is not hidden behind a slow window. The CI job asks for
-# it by name; without the opt-in the job could not show the renderer drawing at all.
+# A hosted runner has no card, only Windows' software adapter. The window takes a hardware
+# adapter where one makes a device and the software one otherwise, without being asked, so
+# nothing has to opt in and no variable chooses.
 window_c="$window_c_dir/win32_window.c"
-grep -q 'getenv("DXC_D3D12_WARP")' "$window_c" ||
-    fail "win32_window.c has no way to be asked for the software adapter"
+grep -q 'dxc_adapter_choice(hardware_devices) == DXC_ADAPTER_WARP' "$window_c" ||
+    fail "win32_window.c does not fall back to the software adapter when no hardware one makes a device"
 grep -q 'EnumWarpAdapter' "$window_c" ||
-    fail "win32_window.c reads DXC_D3D12_WARP and never takes the software adapter"
+    fail "win32_window.c never takes the software adapter"
+! grep -q 'DXC_D3D12_WARP' "$window_c" ||
+    fail "win32_window.c still reads DXC_D3D12_WARP, the switch the one adapter choice replaced"
 
 # ---------------------------------------------------------------------------
 # Every C name the Kotlin calls is defined by a C file the build links.
@@ -143,6 +145,29 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# Every source of the window's own that win32_window.c calls into is compiled and linked.
+# ---------------------------------------------------------------------------
+
+# win32_window.c reaches the window's other C and C++ files through their headers. One that
+# no build compiles links nothing until the very end: run 48726437673 stopped at the MSVC link
+# on six unresolved dxc_dm_* functions, because win32_direct_manipulation.cpp, new in the
+# pinned fork, was compiled by neither the static kit nor the native image.
+native_image_script="$renderer/desktop/scripts/build-native-windows.ps1"
+while IFS= read -r header; do
+    stem="${header%.h}"
+    for ext in c cpp; do
+        source_file="$window_c_dir/$stem.$ext"
+        [[ -f "$source_file" ]] || continue
+        grep -Eq "^compile \"\\\$c_dir/$stem\.$ext\"" "$build_script" ||
+            fail "win32_window.c includes $header and build-windows.sh does not compile $stem.$ext"
+        grep -q "$stem.obj" <(grep -E 'llvm_ar" rcs dxc-windows-native.lib' -A2 "$build_script") ||
+            fail "build-windows.sh compiles $stem.$ext and leaves it out of dxc-windows-native.lib"
+        grep -q "\"$stem.$ext\"" "$native_image_script" ||
+            fail "win32_window.c includes $header and build-native-windows.ps1 does not compile $stem.$ext"
+    done
+done < <(grep -oE '^#include "win32_[a-z_]+\.h"' "$window_c_dir/win32_window.c" | sed -E 's/^#include "(.*)"$/\1/' | sort -u)
+
+# ---------------------------------------------------------------------------
 # The Host links what the script leaves, by the names the script gives it.
 # ---------------------------------------------------------------------------
 
@@ -157,6 +182,17 @@ grep -q 'static:+whole-archive,+verbatim=dxc-windows-native.lib' "$host_build" |
     fail "the Host does not link dxc-windows-native.lib whole"
 grep -q 'dxc-windows-native.lib' "$build_script" ||
     fail "build-windows.sh does not write the dxc-windows-native.lib the Host links"
+# The Skia the fork's skiko build takes for Windows (extended/skiko/build-skiko-mingw.sh) keeps
+# Ganesh, which skiko's bridges make every GPU context and render target with, in a library of
+# its own, and its skia.lib calls Chromium's partition_alloc for raw_ptr. Each is copied into
+# the kit with the rest and is an unresolved external in every application the Host does not
+# name it for (run 48726437673: 21 of them). partition_alloc's clock reads timeGetTime.
+for library in skia_ganesh_ext raw_ptr allocator_core allocator_base; do
+    grep -Eq "^ +\"$library\",$" "$host_build" ||
+        fail "the Host does not link $library.lib, which the pinned fork's Skia keeps out of skia.lib"
+done
+grep -Eq '^ +"winmm",$' "$host_build" ||
+    fail "the Host does not link winmm, whose timeGetTime partition_alloc calls"
 # The application is not asked for any build setting: the Host decides the C runtime, from
 # its build script and from directives in its own object, and an application that set
 # +crt-static itself still links (with the bridge's import pointers).
@@ -171,11 +207,9 @@ grep -q '^unset RUSTFLAGS' "$repo_root/scripts/check-windows-consumer.sh" ||
 grep -Eq '^build "\$fixture/Cargo.toml" shared$' "$repo_root/scripts/check-windows-consumer.sh" ||
     fail "check-windows-consumer.sh does not build the consumer with nothing set first"
 
-# The CI job is the only place this renderer runs on Windows, and a hosted runner has no
-# graphics card: the check has to ask for the software adapter, and the gate has to run it.
+# The CI job is the only place this renderer runs on Windows; a hosted runner has no graphics
+# card, and the window takes the software adapter there by itself. The gate has to run it.
 consumer_check="$repo_root/scripts/check-windows-consumer.sh"
-grep -q 'DXC_D3D12_WARP' "$consumer_check" ||
-    fail "check-windows-consumer.sh does not ask for the software adapter, so on a runner the window never opens"
 grep -q 'dumpbin' "$consumer_check" ||
     fail "check-windows-consumer.sh does not read which DLLs the executable needs"
 grep -q 'windows-static.yml' "$repo_root/.github/workflows/test-native-renderer.yml" ||

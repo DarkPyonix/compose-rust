@@ -4,7 +4,7 @@
 # Usage: publish-window.sh
 #
 # The window code is the Compose fork's, at the commit build-compose.sh pins. The renderer
-# depends on it as org.thisisthepy.compose.window:<module>:1.11.1-ext.6, so the modules are built
+# depends on it as org.thisisthepy.compose.window:<module>:1.13.0-rc01-ext.2, so the modules are built
 # from that commit and published under ~/.m2 before the renderer is, the same way the patched
 # Compose is. common is published on every machine. The GraalVM window modules and the scene
 # they name are published wherever the fork's desktop Compose is in the local repository, which
@@ -42,7 +42,10 @@ case "$(uname -s)" in
             # native/macos names ../../scene, so scene is published with it even on a Mac that
             # has only the macosArm64 Compose and not the desktop one.
             [[ " ${modules[*]} " == *" scene "* ]] || modules+=(scene)
+            # native/macos names ../../apple-webview for its tests, and the project model
+            # cannot be read without every module a listed one names.
             modules+=(native/macos)
+            if [[ -f "$window/apple-webview/module.yaml" ]]; then modules+=(apple-webview); fi
         fi ;;
     # The Windows window's Kotlin/Native layer, for mingwX64. Its C is compiled by MSVC from
     # the same fetched checkout (windows-shared/c) by the build that links it.
@@ -59,6 +62,12 @@ cp "$window/project.yaml" "$window/project.yaml.all"
 trap 'mv "$window/project.yaml.all" "$window/project.yaml"' EXIT
 
 cd "$window"
+# common is kept on two platforms wherever the host has a Kotlin/Native compiler, its own
+# host's native one beside the JVM (arm64 Linux has none; see below). Its
+# sources use annotations such as kotlin.native.HiddenFromObjC, which are optional
+# expectations, and those compile only in a fragment shared by more than one platform: on the
+# JVM alone the shared sources become JVM sources and the build stops. common names no
+# Compose, so its native half needs only the Kotlin/Native toolchain, not a built Compose.
 # The common window module lists every platform the fork supports. A host cannot build native
 # klibs for other operating systems, and compiling cross-OS native targets triggers native
 # distribution commonization which requires those other toolchains. Tailor common's platforms
@@ -66,18 +75,33 @@ cd "$window"
 # other systems build jvm alone.
 case "$(uname -s)" in
     Darwin)
-        if [[ -d "$HOME/.m2/repository/org/thisisthepy/compose/ui/ui-macosarm64" ]]; then
-            sed -i.orig 's/^  platforms: \[.*\]$/  platforms: [ jvm, macosArm64 ]/' "$window/common/module.yaml"
-        else
-            sed -i.orig 's/^  platforms: \[.*\]$/  platforms: [ jvm ]/' "$window/common/module.yaml"
-        fi
+        sed -i.orig 's/^  platforms: \[.*\]$/  platforms: [ jvm, macosArm64 ]/' "$window/common/module.yaml"
         rm -f "$window/common/module.yaml.orig"
+        # apple-webview also lists the iOS targets, which common is not built for here.
+        if [[ " ${modules[*]} " == *" apple-webview "* ]]; then
+            sed -i.orig 's/^  platforms: \[.*\]$/  platforms: [ macosArm64 ]/' "$window/apple-webview/module.yaml"
+            rm -f "$window/apple-webview/module.yaml.orig"
+        fi
         ;;
     Linux)
         if [[ "$(uname -m)" == "x86_64" && -d "$HOME/.m2/repository/org/thisisthepy/compose/ui/ui-linuxx64" ]]; then
             sed -i.orig 's/^  platforms: \[.*\]$/  platforms: [ jvm, linuxX64, linuxArm64 ]/' "$window/common/module.yaml"
+        elif [[ "$(uname -m)" == "x86_64" ]]; then
+            sed -i.orig 's/^  platforms: \[.*\]$/  platforms: [ jvm, linuxX64 ]/' "$window/common/module.yaml"
         else
+            # Kotlin/Native has no compiler that runs on an arm64 Linux host (JetBrains publishes
+            # no kotlin-native-prebuilt-*-linux-aarch64), so common is the JVM alone here, which
+            # is all the GraalVM image uses. On the JVM alone common's sources are JVM sources,
+            # and the one Objective-C annotation in them, an optional expectation, is refused
+            # there; it means nothing on the JVM, so this build's copy goes without it.
             sed -i.orig 's/^  platforms: \[.*\]$/  platforms: [ jvm ]/' "$window/common/module.yaml"
+            while IFS= read -r objc_source; do
+                cp "$objc_source" "$objc_source.all"
+                sed -i -e '/^@file:OptIn(kotlin\.experimental\.ExperimentalObjCRefinement::class)$/d' \
+                    -e '/^[[:space:]]*@kotlin\.native\.HiddenFromObjC[[:space:]]*$/d' "$objc_source"
+                objc_restore="${objc_restore:-}mv '$objc_source.all' '$objc_source';"
+            done < <(grep -rl 'kotlin\.native\.HiddenFromObjC' "$window/common/src" || true)
+            trap "${objc_restore:-}"'mv "$window/project.yaml.all" "$window/project.yaml"' EXIT
         fi
         rm -f "$window/common/module.yaml.orig"
         ;;
@@ -127,9 +151,18 @@ windows_tool_path() {
     echo "$kept"
 }
 "$script_dir/prefetch-github-assets.sh" || true
+# Through the retry wrapper: this is the first Amper build of a renderer build, and it resolves
+# the Kotlin build tools (org.jetbrains.kotlin:kotlin-build-tools-impl) itself, from Maven Central
+# and JetBrains' bootstrap repository only. Neither the Gradle mirror init script nor a module's
+# repositories reach that resolution, and Central answers a shared runner 429 for minutes: run
+# 48726437673 lost both linux-arm64 static renderer jobs to it. The wrapper waits the rate limit
+# out and runs the publish again; any other failure fails at once.
+retry="$script_dir/retry-resolution.sh"
+export DXC_RETRY_LOG="${DXC_RETRY_LOG:-$repo/renderer/build/publish-window-retry.log}"
 case "$(uname -s)" in
-    MINGW*|MSYS*|CYGWIN*) PATH="$(windows_tool_path)" cmd //c kotlin.bat publish mavenLocal ;;
-    *) ./kotlin publish mavenLocal ;;
+    # PATH is set for the wrapper alone: the retry script needs Git's tee, grep and sleep.
+    MINGW*|MSYS*|CYGWIN*) "$retry" env PATH="$(windows_tool_path)" cmd //c kotlin.bat publish mavenLocal ;;
+    *) "$retry" ./kotlin publish mavenLocal ;;
 esac
 
 # native/linux is published once for each architecture, under a coordinate of its own
@@ -154,7 +187,7 @@ if [[ "$(uname -s)" == "Linux" && "$(uname -m)" == "x86_64" && -d "$window/nativ
             skipping && NF == 0 { skipping = 0 }
             !skipping { print }
         ' "$linux_module.all" > "$linux_module"
-        ./kotlin publish mavenLocal
+        "$retry" ./kotlin publish mavenLocal
     done
 fi
 echo "published the window modules from $fork_dir"
