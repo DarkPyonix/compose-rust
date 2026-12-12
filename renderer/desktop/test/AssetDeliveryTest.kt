@@ -457,7 +457,7 @@ class AssetDeliveryTest {
             }
         }
         waitForIdle()
-        assertTrue(connection.events.filterIsInstance<HostEvent.ProtocolError>().isEmpty())
+        assertEquals(emptyList(), connection.events.filterIsInstance<HostEvent.ProtocolError>())
 
         val resolved = resolveTheme(theme(ColorScheme.Light), HostPlatform.MacOs, false)
         val expectedSide = resolved.rules.icon(IconRole.Add, resolved).size.value * 2f

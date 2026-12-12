@@ -92,7 +92,9 @@ private class ComposingNativeViewWindow : NativeViewWindow {
     @Composable
     override fun ViewContent(id: Int, modifier: Modifier) {
         composed += id
-        Box(modifier.testTag("interop-$id"))
+        // Ahead of the node's own modifiers: they carry the node's test tag, and of two tags
+        // on one element the first is the one it is found by.
+        Box(Modifier.testTag("interop-$id").then(modifier))
     }
 }
 
