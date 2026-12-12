@@ -8,7 +8,11 @@
 # same file draws the same tree on both platforms, the C ABI really is the same.
 #
 # Usage: ios-smoke-test.sh [--device-name "iPhone 16"] [--screenshot <path>]
-#                          [--await-click [seconds]] [--navigation]
+#                          [--await-click [seconds]] [--navigation] [--lifecycle]
+#
+# --lifecycle puts another application in front and comes back, and fails unless the host
+# heard the application go to the background once and return to the foreground once, in
+# that order.
 #
 # --navigation wraps the smoke host's screen in a navigation with two destinations. On
 # iOS 26 that is what the renderer turns into the system's own tab bar and title bar, and
@@ -39,16 +43,18 @@ screenshot=""
 await_click=0
 await_seconds=120
 navigation=0
+lifecycle=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --device-name) device_name="${2:-}"; shift 2 ;;
         --screenshot) screenshot="${2:-}"; shift 2 ;;
         --navigation) navigation=1; shift ;;
+        --lifecycle) lifecycle=1; shift ;;
         --await-click)
             await_click=1
             if [[ "${2:-}" =~ ^[0-9]+$ ]]; then await_seconds="$2"; shift 2; else shift; fi
             ;;
-        -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
         *) die "unknown argument '$1'" ;;
     esac
 done
@@ -181,7 +187,23 @@ if (( await_click )); then
     echo
     echo "==> tap 'click me' in the simulator (waiting up to ${await_seconds}s)"
     for _ in $(seq 1 "$await_seconds"); do
-        grep -q "dispatch_event" "$log" 2>/dev/null && break
+        grep -q "dispatch_event: click" "$log" 2>/dev/null && break
+        sleep 1
+    done
+fi
+
+if (( lifecycle )); then
+    # Another application in front sends this one to the background, and launching it again
+    # while it runs brings it back. The host prints what it hears of each.
+    echo "==> putting Safari in front, then coming back"
+    xcrun simctl launch "$device" com.apple.mobilesafari >/dev/null
+    for _ in $(seq 1 30); do
+        grep -q "lifecycle Background" "$log" 2>/dev/null && break
+        sleep 1
+    done
+    xcrun simctl launch "$device" "$BUNDLE_ID" >/dev/null
+    for _ in $(seq 1 30); do
+        grep -q "lifecycle Foreground" "$log" 2>/dev/null && break
         sleep 1
     done
 fi
@@ -213,12 +235,22 @@ grep -q "compose_rust_renderer_measure: agree" "$log" || die \
     "the measure round trip did not agree, or never ran" \
     "Console log: $log"
 if (( await_click )); then
-    grep -q "dispatch_event" "$log" || die \
+    grep -q "dispatch_event: click" "$log" || die \
         "no tap reached the host within ${await_seconds}s" \
         "Either nobody tapped the button, or hit testing does not reach compose_rust_host_dispatch_event on iOS." \
         "Console log: $log"
     echo
     echo "ok: a tap reached the host handler on iOS"
+fi
+
+if (( lifecycle )); then
+    heard="$(grep -o "lifecycle [A-Za-z]*" "$log" | tr '\n' ' ')"
+    [[ "$heard" == "lifecycle Background lifecycle Foreground " ]] || die \
+        "the host did not hear the application go to the background once and come back once" \
+        "It heard: ${heard:-nothing}" \
+        "Console log: $log"
+    echo
+    echo "ok: the host heard the application go to the background and come back"
 fi
 
 echo
