@@ -88,21 +88,20 @@ run 0 ""
 [ "$status" -eq 0 ] && [ "$runs" -eq 1 ] && grep -q "BUILD SUCCESSFUL" "$work/out"
 check $? "a passing build runs once and its output still reaches the log (status $status, runs $runs)"
 
-# The Maven Central mirror: on a GitHub runner build-compose.sh installs the init script into
-# the Gradle user home before it builds anything, and installs nothing elsewhere. The bogus
-# target stops it right after that, so nothing is fetched or built.
+# The Maven Central mirror: on a GitHub runner install-maven-mirror.sh puts the init script into
+# the Gradle user home, and elsewhere it installs nothing. build-compose.sh runs it before the
+# fork's Gradle build.
 mirror_init="$repo/renderer/scripts/maven-central-mirror.gradle"
 grep -q "@MIRROR@" "$mirror_init" && grep -q "repo.maven.apache.org" "$mirror_init"
 check $? "maven-central-mirror.gradle points Maven Central at @MIRROR@ and keeps Central behind it"
-compose_at() { # env... -> runs build-compose.sh up to its argument check
+compose_at() { # env... -> runs install-maven-mirror.sh
     env -u GITHUB_ACTIONS -u DXC_MAVEN_CENTRAL_MIRROR "$@" GRADLE_USER_HOME="$work/gh" \
-        DXC_COMPOSE_BUILD="$work/compose-build" \
-        "$repo/renderer/scripts/build-compose.sh" --bogus >/dev/null 2>&1
+        "$repo/renderer/scripts/install-maven-mirror.sh" >/dev/null 2>&1
 }
 rm -rf "$work/gh"; compose_at GITHUB_ACTIONS=true
 installed="$work/gh/init.d/dxc-maven-central-mirror.gradle"
 grep -q "def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'" "$installed" 2>/dev/null
-check $? "on a GitHub runner build-compose.sh installs the Google Maven Central mirror into init.d"
+check $? "on a GitHub runner install-maven-mirror.sh installs the Google Maven Central mirror into init.d"
 rm -rf "$work/gh"; compose_at GITHUB_ACTIONS=true DXC_MAVEN_CENTRAL_MIRROR=https://mirror.example/m2/
 grep -q "def mirror = 'https://mirror.example/m2/'" "$installed" 2>/dev/null
 check $? "DXC_MAVEN_CENTRAL_MIRROR names another mirror"
@@ -111,7 +110,12 @@ rm -rf "$work/gh"; compose_at GITHUB_ACTIONS=true DXC_MAVEN_CENTRAL_MIRROR=off
 check $? "DXC_MAVEN_CENTRAL_MIRROR=off installs no mirror"
 rm -rf "$work/gh"; compose_at
 [ ! -e "$installed" ]
-check $? "off CI build-compose.sh leaves the Gradle user home alone"
+check $? "off CI nothing is installed into the Gradle user home"
+build_compose="$repo/renderer/scripts/build-compose.sh"
+mirror_line=$(grep -n 'install-maven-mirror.sh"$' "$build_compose" | head -1 | cut -d: -f1)
+gradle_line=$(grep -nE '^[[:space:]]*"\$RETRY"' "$build_compose" | head -1 | cut -d: -f1)
+[ -n "$mirror_line" ] && [ -n "$gradle_line" ] && [ "$mirror_line" -lt "$gradle_line" ]
+check $? "build-compose.sh installs the mirror before its first Gradle build"
 
 # The Gradle downloads of the fork build are kept between runs in every job that builds the
 # fork's Compose without setup-gradle (which keeps the Gradle home itself), restored from an

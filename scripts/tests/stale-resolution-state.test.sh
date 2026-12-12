@@ -31,7 +31,7 @@ material3_as="$(sed -n 's/^MATERIAL3_AS="\([^"]*\)"$/\1/p' "$compose_script")"
 
 tree="$work/tree"
 mkdir -p "$tree/renderer/scripts" "$tree/renderer/macos"
-cp "$repo"/renderer/scripts/*.sh "$tree/renderer/scripts/"
+cp "$repo"/renderer/scripts/*.sh "$repo"/renderer/scripts/*.gradle "$tree/renderer/scripts/"
 cp "$repo/renderer/macos/module.yaml" "$tree/renderer/macos/"
 
 # What the toolchain writes for a resolution that failed: its serialized output, holding the
