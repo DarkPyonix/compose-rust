@@ -3,8 +3,11 @@
 package dev.darkpyonix.composerust.test
 
 import androidx.compose.ui.graphics.asComposeCanvas
+import androidx.compose.ui.platform.FrameRecomposer
 import androidx.compose.ui.platform.PlatformContext
+import androidx.compose.ui.platform.registerSkikoComposeImplementation
 import androidx.compose.ui.scene.CanvasLayersComposeScene
+import androidx.compose.ui.scene.hasInvalidations
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsOwner
@@ -48,10 +51,19 @@ internal class TextScene(
     private val width = (widthDp * density.density).toInt()
     private val height = (heightDp * density.density).toInt()
     private val surface = Surface.makeRasterN32Premul(width, height)
+
+    init {
+        // Graphics and text reach Skia through a registry the host fills. Idempotent.
+        registerSkikoComposeImplementation()
+    }
+
+    // Since Compose 1.13 the scene no longer owns its recomposer: this runs the frame clock and
+    // recomposition, and the scene only lays out and draws.
+    private val recomposer = FrameRecomposer(Dispatchers.Unconfined)
     private val scene = CanvasLayersComposeScene(
+        frameRecomposer = recomposer,
         density = density,
         size = IntSize(width, height),
-        coroutineContext = Dispatchers.Unconfined,
         platformContext = object : PlatformContext.Empty() {
             override val semanticsOwnerListener: PlatformContext.SemanticsOwnerListener = object : PlatformContext.SemanticsOwnerListener {
                 override fun onSemanticsOwnerAppended(semanticsOwner: SemanticsOwner) {
@@ -70,8 +82,11 @@ internal class TextScene(
     )
     private var frameTime = 0L
 
+    // A property, not a local of the initializer: the Compose compiler cannot generate the
+    // content lambda below when what it captures is declared in an init block.
+    private val host = ComposeRustHost(connection)
+
     init {
-        val host = ComposeRustHost(connection)
         host.start()
         scene.setContent { ComposeRustContent(rememberStartedComposeRustHost(host)) }
         settle()
@@ -81,9 +96,11 @@ internal class TextScene(
     fun settle() {
         repeat(MAX_FRAMES) {
             surface.canvas.clear(WHITE)
-            scene.render(surface.canvas.asComposeCanvas(), frameTime)
+            recomposer.performFrame(frameTime)
+            scene.measureAndLayout()
+            scene.draw(surface.canvas.asComposeCanvas())
             frameTime += FRAME_NANOS
-            if (!scene.hasInvalidations()) return
+            if (!scene.hasInvalidations() && !recomposer.hasPendingWork()) return
         }
     }
 
@@ -119,6 +136,7 @@ internal class TextScene(
     /** Closes the scene, which ends the Host with its composition. */
     fun close() {
         scene.close()
+        recomposer.close()
         surface.close()
     }
 

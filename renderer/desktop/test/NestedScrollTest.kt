@@ -221,10 +221,10 @@ class NestedScrollTest {
             .let { if (win32) win32SharedEvent(it) else it }
         runOnIdle {
             val scene = (this as SkikoComposeUiTest).scene
-            scene.receive(record(WindowEvent.POINTER_MOVE, at.x, at.y)
-            scene.receive(record(WindowEvent.PAN_START, 0f, 0f)
-            repeat(steps) { scene.receive(record(WindowEvent.PAN_MOVE, step.x, step.y) }
-            scene.receive(record(WindowEvent.PAN_END, 0f, 0f)
+            scene.receive(record(WindowEvent.POINTER_MOVE, at.x, at.y))
+            scene.receive(record(WindowEvent.PAN_START, 0f, 0f))
+            repeat(steps) { scene.receive(record(WindowEvent.PAN_MOVE, step.x, step.y)) }
+            scene.receive(record(WindowEvent.PAN_END, 0f, 0f))
         }
         waitForIdle()
     }

@@ -75,10 +75,15 @@ private const val BYTES_KIND = 7
 private class FakeEngine(val video: Boolean, val events: MediaEngineEvents) : MediaEngine {
     var opened: MediaSourceSpec? = null
     var playing = false
+    // Private setters: a public one has the JVM signature of the MediaEngine method that sets it.
     var muted = false
+        private set
     var volume = 1f
+        private set
     var looping = false
+        private set
     var rate = 1f
+        private set
     var released = false
     val seeks = ArrayList<Long>()
     override var positionMs = 0L
