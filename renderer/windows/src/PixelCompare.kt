@@ -4,6 +4,7 @@ import java.lang.System
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.Canvas
 import org.jetbrains.skia.Color
+import org.jetbrains.skia.Color4f
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorSpace
 import org.jetbrains.skia.ColorType
@@ -12,6 +13,8 @@ import org.jetbrains.skia.Font
 import org.jetbrains.skia.FontEdging
 import org.jetbrains.skia.FontMgr
 import org.jetbrains.skia.FontStyle
+import org.jetbrains.skia.FilterTileMode
+import org.jetbrains.skia.Gradient
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageInfo
 import org.jetbrains.skia.Paint
@@ -166,7 +169,12 @@ internal object PixelCompare {
             canvas.drawString("\uD55C\uAE00", 8.5f + font.measureTextWidth(latin), y, koreanFont, text)
         }
         val gradient = Paint().apply {
-            shader = Shader.makeLinearGradient(Point(0f, 0f), Point(480f, 0f), intArrayOf(Color.RED, Color.BLUE))
+            // Clamped and in sRGB, which is what the colour-array form this replaced drew.
+            val colors = Gradient.Colors(
+                colors = arrayOf(Color4f(Color.RED), Color4f(Color.BLUE)),
+                tileMode = FilterTileMode.CLAMP,
+            )
+            shader = Shader.makeLinearGradient(Point(0f, 0f), Point(480f, 0f), Gradient(colors))
         }
         canvas.drawRect(Rect.makeXYWH(0f, 80f, 480f, 60f), gradient)
         val line = Paint().apply { color = Color.BLACK; isAntiAlias = true; mode = PaintMode.STROKE }

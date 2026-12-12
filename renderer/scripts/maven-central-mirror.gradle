@@ -21,23 +21,48 @@ def fallbackName = 'MavenCentralBehindMirror'
 def centralUrls = ['https://repo.maven.apache.org/maven2', 'https://repo1.maven.org/maven2']
 
 def mirrorCentral = { RepositoryHandler repos ->
-    def fallback = null
+    // A list this script has already reached (the same handler handed over twice) keeps the
+    // fallback it has, so there is never a second one to trade places with.
+    def fallback = repos.findByName(fallbackName)
+    def seen = Collections.newSetFromMap(new IdentityHashMap())
+    def moving = false
+    // Adding the fallback runs every hook a build has on this list, this one included, before
+    // repos.maven returns and fallback is set. A hook that answers the add by adding or renaming
+    // a Central repository brought this closure back here with fallback still null, and each
+    // pass added another fallback until the stack ran out (StackOverflowError at the maven { }
+    // below, building skiko for mingwX64 on Compose 1.13). While it is being added, nothing
+    // here adds another.
+    def creating = false
     repos.withType(MavenArtifactRepository).all { repo ->
-        if (repo.name == fallbackName) return
+        if (creating || repo.name == fallbackName || (fallback != null && repo.is(fallback))) return
         if (!centralUrls.contains(repo.url.toString().replaceAll('/+$', ''))) return
         repo.url = mirror
         if (fallback == null) {
-            fallback = repos.maven {
-                name = fallbackName
-                url = 'https://repo.maven.apache.org/maven2/'
+            creating = true
+            try {
+                fallback = repos.maven {
+                    name = fallbackName
+                    url = 'https://repo.maven.apache.org/maven2/'
+                }
+            } finally {
+                creating = false
             }
         }
     }
-    // Whatever a build adds after the fallback goes ahead of it.
+    // Whatever a build adds after the fallback goes ahead of it, once. A repository that is
+    // added again was moved by another hook that keeps its own repository last; following it
+    // each time is how the two hooks traded places until the stack ran out (StackOverflowError
+    // at the maven { } above, building skiko 0.156.1 for mingwX64).
     repos.whenObjectAdded { added ->
-        if (fallback == null || added.is(fallback) || repos.last().is(fallback)) return
-        repos.remove(fallback)
-        repos.addLast(fallback)
+        if (moving || creating || fallback == null || added.is(fallback) || added.name == fallbackName) return
+        if (!seen.add(added) || repos.last().is(fallback)) return
+        moving = true
+        try {
+            repos.remove(fallback)
+            repos.addLast(fallback)
+        } finally {
+            moving = false
+        }
     }
 }
 

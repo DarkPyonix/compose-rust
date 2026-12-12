@@ -592,7 +592,7 @@ class HtmlTextTest {
                 val manager = FontMgr.default
                 val bold = manager.matchFamilyStyle(name, org.jetbrains.skia.FontStyle.BOLD)
                 val italic = manager.matchFamilyStyle(name, org.jetbrains.skia.FontStyle.ITALIC)
-                bold?.familyName.equals(name, true) && bold!!.fontStyle.weight >= 600 &&
+                bold?.familyName.equals(name, true) && bold!!.fontStyle.weight.value >= 600 &&
                     italic?.familyName.equals(name, true) && italic!!.fontStyle.slant != org.jetbrains.skia.FontSlant.UPRIGHT
             }
 

@@ -96,6 +96,7 @@ $WindowCDir = Join-Path $ForkWindowDir "extended\window\windows-shared\c"
 $WindowSource = Join-Path $WindowCDir "win32_window.c"
 $NotificationsSource = Join-Path $WindowCDir "win32_notifications.c"
 $DcompSource = Join-Path $WindowCDir "win32_dcomp.cpp"
+$DirectManipulationSource = Join-Path $WindowCDir "win32_direct_manipulation.cpp"
 $KotlinWrapper = Join-Path $ProjectDir "kotlin.bat"
 $ClasspathFile = Join-Path $BuildDir "classpath-windows.txt"
 $JvmLog = Join-Path $BuildDir "jvm-run-windows.log"
@@ -337,6 +338,15 @@ if ($LASTEXITCODE -ne 0) {
     Fail "MSVC could not compile $DcompSource"
 }
 
+# The window's DirectManipulation half, which turns a trackpad's two-finger scroll into a pan.
+# win32_window.c calls its dxc_dm_* functions, so the image does not link without it. C++
+# built as the DirectComposition file is: COM, no exceptions, no RTTI.
+$DirectManipulationObject = Join-Path $ObjDir "win32_direct_manipulation.obj"
+Invoke-Native { & cl.exe /nologo /c /O2 /std:c++17 /GR- /EHs-c- "/Fo$DirectManipulationObject" $DirectManipulationSource }
+if ($LASTEXITCODE -ne 0) {
+    Fail "MSVC could not compile $DirectManipulationSource"
+}
+
 # Toasts, through the Windows Runtime's notification manager. C11 like the two above: the
 # runtime interfaces it calls are declared in the file itself, so it needs no C++ compiler
 # and brings no C++ runtime with it.
@@ -390,6 +400,7 @@ $NativeImageArgs = @(
     "-H:NativeLinkerOption=$RendererObject",
     "-H:NativeLinkerOption=$WindowObject",
     "-H:NativeLinkerOption=$DcompObject",
+    "-H:NativeLinkerOption=$DirectManipulationObject",
     "-H:NativeLinkerOption=$NotificationsObject",
     # Named rather than left to the linker. Direct3D and DXGI resolve nowhere else, and
     # dxguid carries the interface identifiers that C code has to name as values because

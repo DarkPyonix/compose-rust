@@ -8,6 +8,56 @@ use crate::Key;
 use std::cell::Cell;
 use std::rc::Rc;
 
+/// The modifier keys held when an event happened.
+///
+/// The bits are the ones a key event carries on the wire, and a pointer event and a code
+/// editor's hover carry the same: shift 1, ctrl 2, alt 4, meta 8. Meta is Command on macOS
+/// and the Windows key elsewhere.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub struct Modifiers(u32);
+
+impl Modifiers {
+    pub const SHIFT: u32 = 1;
+    pub const CTRL: u32 = 2;
+    pub const ALT: u32 = 4;
+    pub const META: u32 = 8;
+
+    /// The keys as the wire carries them. A bit no key above names is kept, so a value
+    /// read from the wire writes back unchanged, and none of the accessors reports it.
+    pub const fn from_bits(bits: u32) -> Self {
+        Self(bits)
+    }
+
+    pub const fn new(shift: bool, ctrl: bool, alt: bool, meta: bool) -> Self {
+        Self(
+            ((shift as u32) * Self::SHIFT)
+                | ((ctrl as u32) * Self::CTRL)
+                | ((alt as u32) * Self::ALT)
+                | ((meta as u32) * Self::META),
+        )
+    }
+
+    pub const fn bits(self) -> u32 {
+        self.0
+    }
+
+    pub const fn shift(self) -> bool {
+        self.0 & Self::SHIFT != 0
+    }
+
+    pub const fn ctrl(self) -> bool {
+        self.0 & Self::CTRL != 0
+    }
+
+    pub const fn alt(self) -> bool {
+        self.0 & Self::ALT != 0
+    }
+
+    pub const fn meta(self) -> bool {
+        self.0 & Self::META != 0
+    }
+}
+
 /// A key-down event whose consumption state is shared with the Host boundary.
 #[derive(Clone, Debug)]
 pub struct KeyEvent {
@@ -79,6 +129,11 @@ impl KeyEvent {
 
     pub fn meta_key(&self) -> bool {
         self.meta_key
+    }
+
+    /// The four modifier keys together, in the bits a code editor's hover also carries.
+    pub fn modifiers(&self) -> Modifiers {
+        Modifiers::new(self.shift_key, self.ctrl_key, self.alt_key, self.meta_key)
     }
 
     pub fn consume(&self) {
@@ -356,6 +411,11 @@ impl PointerEvent {
 
     pub fn meta_key(&self) -> bool {
         self.modifiers & 8 != 0
+    }
+
+    /// The modifier keys held, in the bits a key event carries.
+    pub fn modifiers(&self) -> Modifiers {
+        Modifiers::from_bits(self.modifiers)
     }
 
     /// Consecutive presses in the same place on a `Down` or `Up`: 1, 2, and so on.
