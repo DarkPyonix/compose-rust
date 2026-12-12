@@ -65,6 +65,11 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     // Web content, in a renderer built with it: WebKitGTK is opened at the first `WebView`
     // node, never before.
     installWebViews(linuxApplicationIdentity())
+    // The interface face, before the Host starts: every piece of text drawn after this reads
+    // it. The desktop's own face where it has one (Adwaita Sans or Cantarell on GNOME, Noto
+    // Sans on KDE), rather than the toolkit's generic family, which is Noto Sans or DejaVu Sans
+    // whatever the desktop is.
+    dev.darkpyonix.composerust.design.installPlatformUiFamily()
     Notifications.platform = DBusNotifications(
         open = { PosixBusConnection.open() },
         bringToFront = { opened?.raise() ?: openedMany?.raiseAny() },

@@ -26,6 +26,10 @@ import kotlinx.cinterop.set
  * Both byte orders are honoured even though the protocol is little-endian: the codec
  * reads the buffer's previous order, sets its own, and restores the old one when it is done,
  * and a JDK buffer starts out big-endian.
+ *
+ * The absolute writes, `allocate`, `array` and `duplicate` are what the renderer's tests write
+ * measure requests with, the way the Host writes them. They are the JDK's calls with the
+ * JDK's meaning, so the same test source compiles on the desktop and here.
  */
 class ByteOrder private constructor(private val label: String) {
     override fun toString(): String = label
@@ -48,6 +52,9 @@ class ByteBuffer private constructor(
 
     companion object {
         fun wrap(array: ByteArray): ByteBuffer = ByteBuffer(array, null, 0, array.size)
+
+        /** A buffer of [capacity] zero bytes, backed by an array of its own. */
+        fun allocate(capacity: Int): ByteBuffer = wrap(ByteArray(capacity))
 
         /** Wraps `length` bytes of foreign memory. The caller keeps ownership. */
         fun wrapPointer(pointer: CPointer<ByteVar>, length: Int): ByteBuffer =
@@ -79,6 +86,26 @@ class ByteBuffer private constructor(
     }
 
     fun remaining(): Int = limit - position
+
+    /**
+     * The array behind the buffer. Only a buffer made by [wrap] or [allocate] has one; foreign
+     * memory has none, which the JDK says the same way.
+     */
+    fun array(): ByteArray {
+        if (array == null || offset != 0) throw UnsupportedOperationException("this buffer has no array of its own")
+        return array
+    }
+
+    /**
+     * A second view of the same bytes, with its own position, limit and order. The position
+     * and limit start as this buffer's, and the order starts big-endian, as the JDK's does.
+     */
+    fun duplicate(): ByteBuffer {
+        val copy = ByteBuffer(array, pointer, offset, capacity)
+        copy.limit = limit
+        copy.position = position
+        return copy
+    }
 
     fun clear(): ByteBuffer {
         position = 0
@@ -144,11 +171,16 @@ class ByteBuffer private constructor(
 
     private fun writeBits(value: Long, width: Int) {
         requireSpace(width)
+        writeBitsAt(position, value, width)
+        position += width
+    }
+
+    private fun writeBitsAt(index: Int, value: Long, width: Int) {
+        require(index >= 0 && index + width <= limit) { "writing $width bytes at $index passes the limit $limit" }
         for (step in 0 until width) {
             val byte = if (order === ByteOrder.LITTLE_ENDIAN) step else width - 1 - step
-            setByteAt(position + byte, ((value ushr (8 * step)) and 0xff).toByte())
+            setByteAt(index + byte, ((value ushr (8 * step)) and 0xff).toByte())
         }
-        position += width
     }
 
     fun getShort(index: Int): Short = readBits(index, 2).toShort()
@@ -156,6 +188,29 @@ class ByteBuffer private constructor(
     fun getInt(index: Int): Int = readBits(index, 4).toInt()
 
     fun getLong(index: Int): Long = readBits(index, 8)
+
+    fun getFloat(index: Int): Float = Float.fromBits(getInt(index))
+
+    /** Writes at [index], leaving the position alone. */
+    fun put(index: Int, value: Byte): ByteBuffer {
+        writeBitsAt(index, value.toLong() and 0xffL, 1)
+        return this
+    }
+
+    fun putShort(index: Int, value: Short): ByteBuffer {
+        writeBitsAt(index, value.toLong() and 0xffffL, 2)
+        return this
+    }
+
+    fun putInt(index: Int, value: Int): ByteBuffer {
+        writeBitsAt(index, value.toLong() and 0xffff_ffffL, 4)
+        return this
+    }
+
+    fun putFloat(index: Int, value: Float): ByteBuffer {
+        writeBitsAt(index, value.toRawBits().toLong() and 0xffff_ffffL, 4)
+        return this
+    }
 
     fun put(value: Byte): ByteBuffer {
         requireSpace(1)

@@ -103,6 +103,10 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     ComposeFoundationFlags.isNewContextMenuEnabled = true
 
     declareWindowBackdrop()
+    // The interface face, before the Host starts: every piece of text drawn after this reads
+    // it. SF taken by name, so its tracking and its optical size are applied as CoreText
+    // applies them, rather than the toolkit's generic family, which is SF untracked.
+    dev.darkpyonix.composerust.design.installPlatformUiFamily()
     installMacosDeclaredElementRoles()
     installMacosReducedMotion()
     // AVIF through ImageIO, and through the decoder the renderer carries where this macOS is

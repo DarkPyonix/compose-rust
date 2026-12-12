@@ -142,6 +142,11 @@ private object IosRendererSession {
         // The media players: AVPlayer, the now playing display and the lock screen's keys.
         dev.darkpyonix.composerust.ui.platform.installAppleMedia(ios = true)
         dev.darkpyonix.composerust.ui.platform.observeAppleMediaLifecycle()
+        // The interface face, before the Host exists: every piece of text drawn after this
+        // reads it. SF taken by name, so its tracking and its optical size are applied as
+        // CoreText applies them, rather than the toolkit's generic family, which is SF
+        // untracked.
+        dev.darkpyonix.composerust.design.installPlatformUiFamily()
         // The accessibility setting a page's `prefers-reduced-motion` answers to, asked at
         // start and whenever the application comes back into use.
         dev.darkpyonix.composerust.ui.node.platformReducedMotionSetting = {

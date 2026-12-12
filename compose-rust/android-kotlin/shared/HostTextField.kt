@@ -220,6 +220,10 @@ internal fun HostTextField(
         fontStyle.copy(fontFeatureSettings = appendFontFeatures(fontStyle.fontFeatureSettings, features))
     }
     val chain = ownChain ?: theme.chainFor(textStyle.fontFamily)
+    // The typed text set at its face's optical size, as a `Text` of the same size is, so a
+    // value is as wide in the field as beside it. After the chain is found: the chain is
+    // known by the family the style asked for, not by the face at one size.
+    val typedStyle = remember(textStyle) { opticalStyle(textStyle) }
     // Where the typed text and the placeholder may break, as a `Text` breaks: the same
     // invisible characters, put in by the visual transformation so the value the field holds
     // and reports is only what was typed.
@@ -503,7 +507,7 @@ internal fun HostTextField(
             enabled = enabled,
             readOnly = readOnly,
             singleLine = !multiline,
-            textStyle = textStyle,
+            textStyle = typedStyle,
             // Masking replaces the rich-text transformation, so a masked field shows no spans.
             visualTransformation = if (obscured) masked else visualText,
             keyboardOptions = KeyboardOptions(keyboardType = keyboardType),

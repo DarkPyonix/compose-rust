@@ -91,26 +91,6 @@ internal fun ComposeUiTest.drawnLayout(nodeId: Int): TextLayoutResult {
     return assertNotNull(find(node), "node $nodeId has no text layout to compare with")
 }
 
-/** The measured answer is the drawn layout, field by field and bit for bit. */
-internal fun assertSameAsDrawn(measured: MeasuredResult, drawn: TextLayoutResult, density: Float, case: String) {
-    assertEquals(MeasureRecords.STATUS_OK, measured.status, "$case: status")
-    // The answer is the width before Compose rounds it up to whole pixels; the drawn box is
-    // that width rounded up.
-    val bound = drawn.layoutInput.constraints.let { if (it.hasBoundedWidth) it.maxWidth.toFloat() else Float.POSITIVE_INFINITY }
-    assertEquals(minOf(drawn.multiParagraph.intrinsics.maxIntrinsicWidth, bound) / density, measured.width, "$case: width")
-    assertEquals(drawn.size.width, kotlin.math.ceil(measured.width * density - 1e-3f).toInt(), "$case: drawn width rounded up")
-    assertEquals(drawn.size.height / density, measured.height, "$case: height")
-    assertEquals(drawn.firstBaseline / density, measured.firstBaseline, "$case: first baseline")
-    assertEquals(drawn.lineCount, measured.lineCount, "$case: line count")
-    val last = drawn.lineCount - 1
-    assertEquals(
-        (drawn.getLineRight(last) - drawn.getLineLeft(last)) / density,
-        measured.lastLineWidth,
-        "$case: last line width",
-    )
-    assertEquals(drawn.multiParagraph.didExceedMaxLines, measured.truncated, "$case: truncated")
-}
-
 /**
  * The measure call, answered by the Renderer.
  *
