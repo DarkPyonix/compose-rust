@@ -211,7 +211,11 @@ class CodeEditorViewZoneTest {
                 connection.scheduleFrame(listOf(Mutation.SetProp(EDITOR, PropertyKind.ViewZones, PropertyValue.Bytes(ByteArray(0)))))
                 host().renderFrame(0L)
                 waitForIdle()
-                assertEquals(first - 2 * row, top(connection, host, 6, 0), "$path: the zone did not hold line 0 two rows down")
+                assertEquals(
+                    first - 2 * row,
+                    top(connection, host, 6, 0),
+                    "$path: the zone did not hold line 0 two rows down (a row is $row pixels, line 0 was at $first under the zone)",
+                )
             }
         }
     }

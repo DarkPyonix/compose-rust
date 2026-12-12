@@ -1,6 +1,7 @@
 package dev.darkpyonix.composerust.test
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource as ComposeSource
@@ -269,6 +270,9 @@ class ScrollInputCostTest {
         assertTrue(machinery < 8, "the nested scroll connection allocated $machinery bytes per call")
 
         val bytes = LongArray(2)
+        // How often the global snapshot was advanced while the bytes were counted: each
+        // advance builds a snapshot and tells its observers, so it says where bytes went.
+        val advances = IntArray(2)
         var calls = 0
         for (subscribed in listOf(false, true)) {
             runComposeUiTest {
@@ -280,6 +284,8 @@ class ScrollInputCostTest {
                 val first = host.nested
                 var before = first
                 var worst = 0
+                var advanced = 0
+                val observer = Snapshot.registerApplyObserver { _, _ -> advanced++ }
                 val start = threads.currentThreadAllocatedBytes
                 repeat(FRAMES) {
                     dragFrame()
@@ -288,6 +294,8 @@ class ScrollInputCostTest {
                     before = host.nested
                 }
                 bytes[if (subscribed) 1 else 0] = threads.currentThreadAllocatedBytes - start
+                observer.dispose()
+                advances[if (subscribed) 1 else 0] = advanced
                 onNodeWithTag(nodeTestTag(SCROLL)).performTouchInput { up() }
                 if (worst > INPUTS_PER_FRAME * 2 * 2) fail("a frame made $worst nested scroll calls, more than 16")
                 if (subscribed) {
@@ -315,13 +323,15 @@ class ScrollInputCostTest {
         }
         println(
             "nested scroll: the Renderer allocated $perCall bytes per call on the whole path, " +
-                "${bytes[1]} bytes against ${bytes[0]} sending nothing; one event record is ${record}B",
+                "${bytes[1]} bytes against ${bytes[0]} sending nothing; one event record is ${record}B; " +
+                "the global snapshot advanced ${advances[1]} times against ${advances[0]}",
         )
         assertTrue(
             perCall <= record + SLACK,
             "a nested scroll call allocated $perCall bytes on the Renderer's whole path, and the " +
                 "event record it sends is ${record}B. The rest of the path, the dispatch " +
-                "transaction included, is meant to allocate nothing in steady state.",
+                "transaction included, is meant to allocate nothing in steady state. The global " +
+                "snapshot advanced ${advances[1]} times in $calls calls, against ${advances[0]} sending nothing.",
         )
     }
 
