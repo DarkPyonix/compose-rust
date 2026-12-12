@@ -175,8 +175,8 @@ internal class RichTextModel(initialText: String = "") {
             if (newText[index] != '\n') continue
             val start = index + 1
             formats += when {
-                index < prefix -> paragraphFormats[oldStarts.binarySearch(start)]
-                index >= prefix + inserted -> paragraphFormats[oldStarts.binarySearch(start - inserted + removed)]
+                index < prefix -> paragraphFormats[oldStarts.searchSorted(start)]
+                index >= prefix + inserted -> paragraphFormats[oldStarts.searchSorted(start - inserted + removed)]
                 // A new line put in: the line after a heading is a body line, as a memo
                 // application's is, and a list, an indent and a quote go on.
                 split.role == ROLE_TITLE || split.role == ROLE_HEADING || split.role == ROLE_SUBHEADING ->
@@ -472,7 +472,7 @@ internal class RichTextModel(initialText: String = "") {
                 }
                 val format = RichParagraph(role, list, indent, quote == 1)
                 if (format.isDefault) return refuse("paragraph $index says nothing")
-                formats[starts.binarySearch(unit)] = format
+                formats[starts.searchSorted(unit)] = format
                 last = start
             }
             return Result.success(RichDocumentRead(text, styles, formats))
@@ -509,9 +509,29 @@ internal fun paragraphStarts(text: String): IntArray {
     return starts
 }
 
+/**
+ * Where [value] is in this ascending array, or `-(insertion point) - 1` when it is not there.
+ * The standard library's `IntArray.binarySearch` exists on the JVM only, and this file is
+ * compiled for Kotlin/Native too.
+ */
+private fun IntArray.searchSorted(value: Int): Int {
+    var low = 0
+    var high = size - 1
+    while (low <= high) {
+        val middle = (low + high) ushr 1
+        val at = this[middle]
+        when {
+            at < value -> low = middle + 1
+            at > value -> high = middle - 1
+            else -> return middle
+        }
+    }
+    return -(low + 1)
+}
+
 /** The paragraph [offset] is in. */
 private fun paragraphIndexAt(starts: IntArray, offset: Int): Int {
-    val found = starts.binarySearch(offset)
+    val found = starts.searchSorted(offset)
     return if (found >= 0) found else -found - 2
 }
 
