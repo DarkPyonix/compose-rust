@@ -132,7 +132,7 @@ jobs:
         # development packages. The runner image does not carry them.
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
+          bash .github/scripts/apt-update.sh
           sudo apt-get install -y libx11-dev libxext-dev libgl-dev libfontconfig1-dev libfreetype-dev
 
       - name: Use a renderer generated from this tree's schema
@@ -405,7 +405,7 @@ jobs:
         # development packages. The runner image does not carry them.
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
+          bash .github/scripts/apt-update.sh
           sudo apt-get install -y libx11-dev libxext-dev libgl-dev libfontconfig1-dev libfreetype-dev
 
       - name: Install the wasm target
@@ -419,7 +419,7 @@ jobs:
         # rewriting the executable's DT_NEEDED entry. Without patchelf it says so and skips
         # that half rather than passing quietly.
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y patchelf
+        run: bash .github/scripts/apt-update.sh && sudo apt-get install -y patchelf
 
       - name: Run scripts/tests
         # the release sync script and scripts/install-nik.sh carry their own
@@ -496,7 +496,7 @@ jobs:
         # development packages. The runner image does not carry them.
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
+          bash .github/scripts/apt-update.sh
           sudo apt-get install -y libx11-dev libxext-dev libgl-dev libfontconfig1-dev libfreetype-dev
 
       - name: Use a renderer generated from this tree's schema

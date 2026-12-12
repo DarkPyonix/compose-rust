@@ -152,7 +152,7 @@ jobs:
       - name: Install the X11, Xext, GL, fontconfig and FreeType development libraries
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
+          bash .github/scripts/apt-update.sh
           # The module's test executable links against skiko, which needs fontconfig and
           # FreeType as well as the libraries the window itself uses.
           sudo apt-get install -y pkg-config libx11-dev libxext-dev libgl1-mesa-dev \
