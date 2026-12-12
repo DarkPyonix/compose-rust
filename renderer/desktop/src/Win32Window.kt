@@ -132,6 +132,9 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
     // slots, so a view is not refused as unsupported. Said before the Host starts, because its
     // first batch can already ask for one.
     dev.darkpyonix.composerust.foundation.NativeViewPlatform.available = true
+    // A box that draws its own text and asked for input method text gets the input session.
+    // Set before the Host starts, because its first batch may already contain one.
+    dev.darkpyonix.composerust.foundation.installBoxTextInputSession()
     val host = dev.darkpyonix.composerust.runtime.ComposeRustHost(NativeHostConnection())
     host.start()
     var exitRequested = false

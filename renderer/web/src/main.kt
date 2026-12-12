@@ -98,6 +98,8 @@ fun main() {
     // AVIF through the browser's own decoder.
     dev.darkpyonix.composerust.ui.platform.installWebAvif()
     NativeViewPlatform.available = true
+    // A box that draws its own text and asked for input method text gets the input session.
+    dev.darkpyonix.composerust.foundation.installBoxTextInputSession()
     val nativeViews = dev.darkpyonix.composerust.ui.platform.WebNativeViewWindow()
     MainScope().launch {
         // The default family's real faces, fetched while the Host is instantiated, so the

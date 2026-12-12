@@ -82,6 +82,7 @@ object ComposeRustRuntime {
         installAndroidBack()
         installAndroidOverlayWindow()
         dev.darkpyonix.composerust.ui.node.installAndroidAvif()
+        installAndroidBoxTextInput()
         NativeViewPlatform.available = true
         // Web content goes in the same slot, in a renderer built with it.
         installWebViews()

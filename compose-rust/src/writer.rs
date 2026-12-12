@@ -1551,6 +1551,7 @@ pub(crate) fn event_property(name: &str) -> Option<PropertyKind> {
         "webfocusleaving" | "onwebfocusleaving" => Some(PropertyKind::OnWebFocusLeaving),
         "webprocessgone" | "onwebprocessgone" => Some(PropertyKind::OnWebProcessGone),
         "webviewunavailable" | "onwebviewunavailable" => Some(PropertyKind::OnWebViewUnavailable),
+        "textinput" | "ontextinput" => Some(PropertyKind::OnTextInput),
         "windowclose" | "onwindowclose" => Some(PropertyKind::OnWindowCloseRequested),
         "windowfocus" | "onwindowfocus" => Some(PropertyKind::OnWindowFocusChanged),
         "windowmoved" | "onwindowmoved" => Some(PropertyKind::OnWindowMoved),

@@ -71,7 +71,7 @@ mod functions {
     use compose_rust::windows::WindowDragOver;
     use compose_rust::{
         BackRequested, KeyEvent, MotionFinished, NestedScroll, NestedScrollKinds, PointerEvent,
-        PointerKinds,
+        PointerKinds, TextInput,
     };
 
     /// `macros::layout`, every call in the function form.
@@ -94,6 +94,8 @@ mod functions {
             None::<&FocusHandle>,
             Some(|_: MotionFinished| {}),
             None::<fn(BackRequested)>,
+            None::<fn(TextInput)>,
+            None::<[f32; 4]>,
             "pane",
             Some(|_: WindowDragOver| {}),
             || {
@@ -115,6 +117,8 @@ mod functions {
                     None::<&FocusHandle>,
                     None::<fn(MotionFinished)>,
                     None::<fn(BackRequested)>,
+                    None::<fn(TextInput)>,
+                    None::<[f32; 4]>,
                     None::<&str>,
                     None::<fn(WindowDragOver)>,
                     || {
@@ -131,6 +135,8 @@ mod functions {
                             None::<&FocusHandle>,
                             None::<fn(MotionFinished)>,
                             None::<fn(BackRequested)>,
+                            None::<fn(TextInput)>,
+                            None::<[f32; 4]>,
                             None::<&str>,
                             None::<fn(WindowDragOver)>,
                             || {
@@ -262,6 +268,8 @@ mod functions {
             None::<&FocusHandle>,
             None::<fn(MotionFinished)>,
             None::<fn(BackRequested)>,
+            None::<fn(TextInput)>,
+            None::<[f32; 4]>,
             None::<&str>,
             None::<fn(WindowDragOver)>,
             || {
@@ -283,6 +291,8 @@ mod functions {
                     None::<&FocusHandle>,
                     None::<fn(MotionFinished)>,
                     None::<fn(BackRequested)>,
+                    None::<fn(TextInput)>,
+                    None::<[f32; 4]>,
                     None::<&str>,
                     None::<fn(WindowDragOver)>,
                     || {},

@@ -76,6 +76,7 @@ fn handle(payload: &EventPayload<'_>) {
         EventPayload::WebText { .. } => {}
         EventPayload::WebResourceRequest { .. } => {}
         EventPayload::PowerModeChanged(_) => {}
+        EventPayload::TextInput { .. } => {}
     }
 }
 

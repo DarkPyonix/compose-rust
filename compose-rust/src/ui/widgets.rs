@@ -30,7 +30,7 @@ use crate::schema::{
 use crate::spans::TextSpans;
 use crate::{
     BackRequested, FileDrop, KeyEvent, MotionFinished, NestedScroll, NestedScrollKinds,
-    PointerEvent, PointerKinds,
+    PointerEvent, PointerKinds, TextInput,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -150,6 +150,31 @@ macro_rules! tear_off {
                         drag_over: None,
                     })
                     .drag_over = Some(std::boxed::Box::new(handler));
+                self
+            }
+
+            /// Makes this node take text from the platform's input method while it has
+            /// focus, and hears what it gives: compositions starting, changing and ending,
+            /// and text committed without one. For a node that draws its own text, such as
+            /// a terminal. A key the node's key-down handler consumes never reaches the
+            /// input method. A Host that consumes keys carrying text therefore keeps the
+            /// input method from composing them: leave text keys unconsumed and take their
+            /// text here. The key that opens a composition reaches the key-down handler
+            /// first; once a composition is open, its keys stay with the input method.
+            /// Only `Box`, `Column` and `Row` take it.
+            pub(crate) fn on_text_input(
+                mut self,
+                handler: impl FnMut(TextInput) + 'static,
+            ) -> Self {
+                self.focus_and_keys.on_text_input = Some(std::boxed::Box::new(handler));
+                self
+            }
+
+            /// Where this node draws its caret, as `[x, y, width, height]` in dp from its
+            /// top left. The input method opens its candidate window there; without it the
+            /// node's own rectangle is used.
+            pub(crate) fn text_input_caret(mut self, caret: [f32; 4]) -> Self {
+                self.focus_and_keys.text_input_caret = Some(caret);
                 self
             }
         }
@@ -282,7 +307,35 @@ struct FocusAndKeyHandlers {
     on_key_up: Option<Box<dyn FnMut(KeyEvent)>>,
     on_motion_finished: Option<Box<dyn FnMut(MotionFinished)>>,
     on_back_requested: Option<Box<dyn FnMut(BackRequested)>>,
+    on_text_input: Option<Box<dyn FnMut(TextInput)>>,
+    text_input_caret: Option<[f32; 4]>,
     focus_handle: Option<super::FocusHandle>,
+}
+
+/// Writes where a node that takes text input draws its caret, four `f32` in dp. A node
+/// that was given none writes nothing.
+fn text_input_caret_attr(caret: Option<[f32; 4]>, attrs: &mut Attrs) {
+    if let Some(caret) = caret {
+        let mut bytes = Vec::with_capacity(16);
+        for value in caret {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        attrs.push(("text_input_caret", OwnedAttr::Bytes(bytes)));
+    }
+}
+
+/// Writes a text input handler as the listener the wire needs. A node that was given none
+/// has no `OnTextInput` at all, and the Renderer opens no input session for it.
+fn text_input(
+    handler: Option<Box<dyn FnMut(TextInput)>>,
+    listeners: &mut Vec<(&'static str, EventCallback)>,
+) {
+    if let Some(handler) = handler {
+        listeners.push((
+            "ontextinput",
+            EventCallback::TextInput(Rc::new(RefCell::new(handler))),
+        ));
+    }
 }
 
 /// Writes a back handler as the listener the wire needs. A node that was given none has no
@@ -370,6 +423,7 @@ fn focus_and_key_input(
     }
     motion_input(handlers.on_motion_finished.take(), listeners);
     back_input(handlers.on_back_requested.take(), listeners);
+    text_input(handlers.on_text_input.take(), listeners);
 }
 
 macro_rules! focus_and_key_handlers {
@@ -587,6 +641,7 @@ macro_rules! linear {
                 pointer_input(pointer, &mut subscription, &mut listeners);
                 nested_scroll_input(self.nested_scroll.take(), &mut subscription, &mut listeners);
                 click_input(self.on_click.take(), &mut listeners);
+                text_input_caret_attr(self.focus_and_keys.text_input_caret.take(), &mut subscription);
                 focus_and_key_input(std::mem::take(&mut self.focus_and_keys), &mut listeners);
                 tear_off_input(tear_off, &mut subscription, &mut listeners);
                 emit(
@@ -759,6 +814,10 @@ impl ComposeBox {
         pointer_input(pointer, &mut subscription, &mut listeners);
         nested_scroll_input(self.nested_scroll.take(), &mut subscription, &mut listeners);
         click_input(self.on_click.take(), &mut listeners);
+        text_input_caret_attr(
+            self.focus_and_keys.text_input_caret.take(),
+            &mut subscription,
+        );
         focus_and_key_input(std::mem::take(&mut self.focus_and_keys), &mut listeners);
         tear_off_input(tear_off, &mut subscription, &mut listeners);
         emit(

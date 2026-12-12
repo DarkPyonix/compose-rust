@@ -836,6 +836,13 @@ const WEB_TEXT_HEAD: usize = 32;
 /// A `WebResourceRequest` event before its four parts: the event head, the request, the
 /// four lengths, the asset flags and the reserved half.
 const WEB_RESOURCE_REQUEST_HEAD: usize = 40;
+// 89 is text an input method gave a focused node that is not a text field: the phase word,
+// then the text's reference, the shape of a protocol error.
+const EVENT_TEXT_INPUT: u16 = 89;
+/// `TextInput` in full: the 16 byte header, the phase word and the text's reference.
+const TEXT_INPUT_LEN: usize = 28;
+/// The last phase a `TextInput` has: text committed without a composition.
+const TEXT_INPUT_LAST_PHASE: u32 = 3;
 /// The pointer record, the line and the column, then the gutter line.
 const CODE_POINTER_LEN: usize = POINTER_RECORD_LEN + 12;
 /// The line and the column of a pointer that is over no character.
@@ -1567,6 +1574,21 @@ pub fn decode_event(bytes: &[u8]) -> Result<HostEvent<'_>, ProtocolError> {
         EVENT_MEDIA_ERROR => return Err(ProtocolError::InvalidRecordLength),
         EVENT_WEB_RESOURCE_REQUESTED => decode_web_resource_request(bytes, record_len)?,
         EVENT_WEB_FIRST..=EVENT_WEB_LAST => decode_web_text(tag, bytes, record_len)?,
+        EVENT_TEXT_INPUT if record_len == TEXT_INPUT_LEN => {
+            let phase = read_u32(bytes, 16)?;
+            // Four phases exist. A fifth would be a newer or a broken Renderer, and taking
+            // it for one of the four would start or end a composition that never did.
+            if phase > TEXT_INPUT_LAST_PHASE {
+                return Err(ProtocolError::InvalidValueKind(
+                    phase.min(u32::from(u16::MAX)) as u16,
+                ));
+            }
+            crate::schema::EventPayload::TextInput {
+                phase,
+                text: read_string(bytes, 20, record_len)?,
+            }
+        }
+        EVENT_TEXT_INPUT => return Err(ProtocolError::InvalidRecordLength),
         EVENT_WINDOW_CLOSE_REQUESTED..=EVENT_APPLICATION_REOPEN => {
             return Err(ProtocolError::InvalidRecordLength);
         }
@@ -2569,6 +2591,13 @@ pub fn encode_event(event: &HostEvent<'_>, output: &mut Vec<u8>) -> Result<(), P
             28,
             Some(*message),
             Some(u32::from(u16::from(*code))),
+        ),
+        // The same shape again: the phase word, then the text.
+        crate::schema::EventPayload::TextInput { phase, text } => (
+            EVENT_TEXT_INPUT,
+            TEXT_INPUT_LEN as u16,
+            Some(*text),
+            Some(*phase),
         ),
         crate::schema::EventPayload::KeyDown { .. }
         | crate::schema::EventPayload::KeyUp { .. }
