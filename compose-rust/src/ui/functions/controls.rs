@@ -169,7 +169,13 @@ toggle! {
     /// `indeterminate` makes the box mixed, whatever `checked` says: it is filled like a
     /// checked box with a dash instead of the check, assistive technology hears it as
     /// mixed, and a press asks for `true`. `outline_color` is the box's border in every
-    /// state. `on_motion_finished` runs once when the node's size motion comes to rest.
+    /// state. `outline_width` is the border's width in dp in every state, on a filled box
+    /// as well, `0.0` for none. `mixed_fill = false` leaves a mixed box unfilled and draws
+    /// its border and bar in `container_color`. `mixed_bar` is `(thickness, inset, radius)`
+    /// in dp: the mixed bar's height, its inset from the inner edge of the border on both
+    /// sides, and its corner radius; it is centred vertically. Leaving any of the three out
+    /// keeps today's look. `on_motion_finished` runs once when the node's size motion comes
+    /// to rest.
     Checkbox(checked),
     params: {
         #[default(None::<::compose_rust::ui::Paint>)]
@@ -179,10 +185,15 @@ toggle! {
         #[default(false)] indeterminate: bool,
         #[default(None::<::compose_rust::ui::Paint>)]
         outline_color: impl Into<Option<Paint>>,
+        #[default(None::<f32>)] outline_width: impl Into<Option<f32>>,
+        #[default(None::<bool>)] mixed_fill: impl Into<Option<bool>>,
+        #[default(None::<(f32, f32, f32)>)]
+        mixed_bar: impl Into<Option<(f32, f32, f32)>>,
     },
     apply: |scope| {
         scope = scope.indeterminate(indeterminate);
         set!(scope; container_color, check_color, size, outline_color);
+        set!(scope; outline_width, mixed_fill, mixed_bar);
     }
 }
 
