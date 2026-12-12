@@ -2829,6 +2829,11 @@ class NodeTable {
                 // do not draw this bar.
                 PropertyKind.ScrollbarWidth -> widget == WidgetKind.ScrollRow || widget == WidgetKind.ScrollColumn
 
+                // Whether a scroll container shows the design system's edge effect. Every
+                // container that scrolls takes it.
+                PropertyKind.EdgeEffect -> widget == WidgetKind.ScrollRow || widget == WidgetKind.ScrollColumn ||
+                    widget == WidgetKind.LazyColumn || widget == WidgetKind.LazyRow || widget == WidgetKind.LazyGrid
+
                 // The tallest a sheet grows. A dialog sizes itself to its content.
                 PropertyKind.MaxHeightFraction -> widget == WidgetKind.Sheet
 

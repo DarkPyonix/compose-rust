@@ -2,7 +2,8 @@
 
 use super::{set, set_some};
 use crate::schema::{
-    Alignment, Arrangement, HorizontalAlignment, ScrollbarWidth, Snap, SpaceRole, VerticalAlignment,
+    Alignment, Arrangement, EdgeEffect, HorizontalAlignment, ScrollbarWidth, Snap, SpaceRole,
+    VerticalAlignment,
 };
 use crate::ui::{FocusHandle, Modifier, ScrollState};
 use crate::windows::WindowDragOver;
@@ -237,11 +238,13 @@ macro_rules! scroll {
                 scroll_state: impl Into<Option<&'a ScrollState>>,
                 #[default(::compose_rust::ui::Snap::None)] snap: Snap,
                 #[default(::compose_rust::ui::ScrollbarWidth::Auto)] scrollbar: ScrollbarWidth,
+                #[default(::compose_rust::ui::EdgeEffect::Auto)] edge_effect: EdgeEffect,
             },
             apply: |scope| {
                 set!(scope; scroll_state);
                 scope = scope.snap(snap);
                 scope = scope.scrollbar(scrollbar);
+                scope = scope.edge_effect(edge_effect);
             }
         }
     };
@@ -253,7 +256,8 @@ scroll! {
     /// `scroll_state` binds a [`ScrollState`] to read the offset, the furthest offset and
     /// the size of the viewport, and to move it. `snap` is
     /// where the content comes to rest once a drag or a fling ends. `scrollbar` is how
-    /// the scrollbar is drawn.
+    /// the scrollbar is drawn. `edge_effect` is whether pulling past the end shows the
+    /// design system's effect; `EdgeEffect::None` turns it off.
     ScrollColumn
 }
 

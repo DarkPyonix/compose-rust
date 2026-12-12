@@ -61,7 +61,7 @@ pub use crate::schema::{
     Alignment, Arrangement, BackgroundRepeat, ButtonKind, ButtonVariant, Color, ColorRole,
     ColorScheme, CompactNavigation, ContentScale, DesignSystem, HorizontalAlignment, IconRole,
     ImagePlayback, Key, MaterialRole, MessageDuration, MessageHorizontal, MessagePlacement,
-    MessageVertical, MotionRole, Paint, PopoverAlign, PopoverPlacement, ScrollbarWidth,
+    MessageVertical, MotionRole, Paint, PopoverAlign, PopoverPlacement, ScrollbarWidth, EdgeEffect,
     SemanticsRole, ShapeRole, SheetDetents, SheetPresentation, Snap, SpaceRole, StepPosition,
     TextAlign, TextInputKind, TextOverflow, Theme, Timing, TypeRole, VerticalAlignment,
     WindowHeightClass, WindowSizeClass,

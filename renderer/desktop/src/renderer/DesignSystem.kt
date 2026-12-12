@@ -383,6 +383,16 @@ internal fun platformChainFor(family: FontFamily): FontChain? {
     return FontChain(listOf(FontChain.Member(family, default.members.first()::has)))
 }
 
+/** What a scroll container draws while it is pulled past its end. */
+enum class EdgeEffectKind {
+    /** Nothing: the content stops at its end. */
+    None,
+    /** The content follows the pull, less the further it goes, and goes back when let go. */
+    RubberBand,
+    /** The content stays at the pulled edge and stretches along the scroll, then goes back. */
+    Stretch,
+}
+
 /** The kinds of surface the toolkit draws floating over other content. */
 enum class OverlayKind {
     /** Opens against an anchor: a menu, a list of choices, a popover, a picker's popup. */
@@ -517,6 +527,12 @@ interface ComponentRules {
         OverlayKind.Sheet -> OverlayMotion(MotionRole.Emphasized, MotionRole.Standard, slides = true)
         OverlayKind.Tooltip -> OverlayMotion(MotionRole.Quick, MotionRole.Quick)
     }
+
+    /**
+     * What a scroll container draws while it is pulled past its end. Nothing, unless the
+     * system's own lists answer a pull: a system that does overrides this.
+     */
+    fun edgeEffect(theme: ResolvedTheme): EdgeEffectKind = EdgeEffectKind.None
 
     /** How a tab strip and its selection indicator look. */
     fun tabs(theme: ResolvedTheme): TabsStyle
