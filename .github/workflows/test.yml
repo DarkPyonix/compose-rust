@@ -106,6 +106,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: ./.github/actions/maven-mirror
+
       - name: Install the pinned Rust toolchain
         run: |
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt,clippy
@@ -308,6 +310,8 @@ jobs:
       matrix: ${{ fromJSON(needs.changed.outputs.kotlin) }}
     steps:
       - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/maven-mirror
 
       - name: Cache the Kotlin toolchain, konan and Maven dependencies
         id: cache-2

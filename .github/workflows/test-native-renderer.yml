@@ -413,6 +413,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: ./.github/actions/maven-mirror
+
       - name: Cache the Kotlin toolchain, konan and Maven dependencies
         id: cache-1
         uses: actions/cache/restore@v4

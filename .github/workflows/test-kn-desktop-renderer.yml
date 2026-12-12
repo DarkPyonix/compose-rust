@@ -74,6 +74,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: ./.github/actions/maven-mirror
+
       - name: The display modes the macOS runner offers, and whether one is HiDPI
         # The HiDPI check can run on macOS only if the runner's display can be switched to two
         # pixels to a point. This asks first, before anything is built, and changes nothing.

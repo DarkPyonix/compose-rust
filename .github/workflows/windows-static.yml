@@ -50,6 +50,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: ./.github/actions/maven-mirror
+
       - name: Restore Compose and skiko for mingwX64
         id: kit-cache
         # Restored and saved as two steps, so a run that fails after they are built still
@@ -189,6 +191,8 @@ jobs:
           git config --global core.longpaths true
 
       - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/maven-mirror
 
       - name: Confirm the links are links
         run: |

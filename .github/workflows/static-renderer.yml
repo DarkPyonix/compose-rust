@@ -54,6 +54,8 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
 
+      - uses: ./.github/actions/maven-mirror
+
       - name: Work out what this target needs
         id: target
         shell: bash
