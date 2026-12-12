@@ -201,7 +201,12 @@ class SystemUiTextTest {
                 val reference = kerned + PANGRAM.length * OPTICAL_TRAK[index] / 2048f * size
                 val measured = results[index].width
                 println("system-ui pangram at ${size}px (opsz $opsz): $measured px, reference $reference px, Chromium ${OPTICAL_CHROMIUM[index]} px")
-                assertEquals(reference, measured, 0.5f, "at ${size}px against SF's own widths at opsz $opsz")
+                // Skia answers a line's width in whole pixels, rounded up, so the measured
+                // width is the font's own or up to a pixel over it.
+                assertTrue(
+                    measured >= reference - 0.5f && measured <= reference + 1f,
+                    "at ${size}px against SF's own widths at opsz $opsz: $measured px, the font says $reference px",
+                )
                 assertEquals(OPTICAL_CHROMIUM[index], measured, 1f, "at ${size}px against CoreText and Chromium")
             }
             assertSameAsDrawn(results[3], scene.drawnLayout(TEXT), 1f, "system-ui pangram at 20px")

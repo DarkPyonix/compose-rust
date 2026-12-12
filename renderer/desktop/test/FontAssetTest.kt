@@ -447,6 +447,9 @@ class FontAssetTest {
         Mutation.SetProp(id, noRole.first, noRole.second),
         Mutation.SetProp(id, PropertyKind.FontSize, PropertyValue.Float(SIZE)),
         Mutation.SetProp(id, PropertyKind.Font, PropertyValue.Bytes(fontBlob(fonts))),
+        // A field that names no letter spacing takes the design system's, and the widths
+        // read here are the glyphs' own.
+        Mutation.SetProp(id, PropertyKind.LetterSpacing, PropertyValue.Float(0f)),
         Mutation.Insert(COLUMN, id, at),
     )
 

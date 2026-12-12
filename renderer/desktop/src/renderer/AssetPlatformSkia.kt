@@ -177,7 +177,10 @@ internal fun decodeFontAsset(bytes: ByteArray): Asset.Font? {
     val typeface = FontMgr.default.makeFromData(Data.makeFromBytes(bytes)) ?: return null
     val declared = typeface.fontStyle
     val weight = declared.weight.value.coerceIn(1, 1000)
-    val italic = declared.slant != FontSlant.UPRIGHT
+    // The slant is read from the file where the file says: one loader takes it from the
+    // `OS/2` table and another from the platform's own traits, which miss a face that
+    // declares itself italic there and nowhere else.
+    val italic = declaredFaceStyle(bytes)?.italic ?: (declared.slant != FontSlant.UPRIGHT)
     val wghtBounds = typeface.variationAxes
         ?.firstOrNull { it.tag == "wght" && it.maxValue > it.minValue }
         ?.let { it.minValue.toInt().coerceIn(1, 1000) to it.maxValue.toInt().coerceIn(1, 1000) }
