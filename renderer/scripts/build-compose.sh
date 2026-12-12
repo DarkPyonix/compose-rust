@@ -166,12 +166,14 @@ REVISION="295ea312b14d8f64d71742b6772c4281c7794864"
 # Win32Notifications.kt), UI Automation patterns (fork #261), Windows and Linux native views
 # (fork #262, #268), the GDI route as the Windows default with a composition wait per drag step
 # (fork #259, #277) and the GraalVM vertical resize sync (fork #273).
-# It is the Compose pin's commit again, 295ea31, with the webview hosts and the GLib pump above.
+# It was the Compose pin's commit, 295ea31, with the webview hosts and the GLib pump above.
 # It also holds the HoverHighlight colour role (fork #336), a modifier key pressed alone reaching
 # the scene (fork #338), the X11 dxc_native_popup_menu (fork #339) and the Win32 keys in the
 # shared AppKit numbering (fork #340), with fork #334.
+# It is extended at 154b374e, which adds the native view frame before attach (fork #425) and a
+# macOS window drawing its first frame when it opens (fork #426).
 # The window modules publish on the same line, 1.13.0-rc01-ext.2 (publish-window.sh).
-WINDOW_REVISION="295ea312b14d8f64d71742b6772c4281c7794864"
+WINDOW_REVISION="154b374e1d51feda086b7d9d0d83cc60c5678830"
 # The commit the Windows build takes. It was its own pin while the Windows Compose lived on a
 # branch apart from the Compose pin; the fork's `extended` now holds mingwX64 for every Compose UI
 # module, the skiko build for mingwX64 (extended/skiko/build-skiko-mingw.sh, which also compiles
