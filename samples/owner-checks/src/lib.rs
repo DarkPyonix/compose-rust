@@ -17,6 +17,7 @@
 
 #[cfg(target_os = "macos")]
 mod appkit;
+mod font_page;
 mod native_page;
 
 use compose_rust::runtime::*;
@@ -81,16 +82,18 @@ enum Page {
     Caption,
     ScreenReader,
     InputMethod,
+    Fonts,
     About,
 }
 
 impl Page {
-    const ALL: [Page; 6] = [
+    const ALL: [Page; 7] = [
         Page::Notifications,
         Page::NativeView,
         Page::Caption,
         Page::ScreenReader,
         Page::InputMethod,
+        Page::Fonts,
         Page::About,
     ];
 
@@ -102,6 +105,7 @@ impl Page {
             Page::Caption => "Caption strip",
             Page::ScreenReader => "Screen reader",
             Page::InputMethod => "Input method",
+            Page::Fonts => "Registered fonts",
             Page::About => "About this build",
         }
     }
@@ -271,6 +275,7 @@ fn page(chosen: Page, checks: Checks) {
         Page::Caption => caption_page(),
         Page::ScreenReader => screen_reader_page(checks),
         Page::InputMethod => input_method_page(checks),
+        Page::Fonts => font_page::fonts_page(),
         Page::About => about_page(),
     }
 }
@@ -1130,6 +1135,54 @@ mod tests {
             !holds,
             "a NativeView was placed where there is no slot for one"
         );
+        compose_rust::window::reset_window_size();
+    }
+
+    /// The fonts screen hands the Renderer two faces built in the sample and two
+    /// registrations it has to refuse, and draws the icon glyph and the variable face at two
+    /// weights. The device check reads the rest off the phone.
+    #[test]
+    fn fr48_the_fonts_screen_registers_its_faces_and_the_bytes_to_refuse() {
+        let screen = Screen::on(Page::Fonts);
+        let fonts: Vec<Vec<u8>> = screen
+            .mutations()
+            .into_iter()
+            .filter_map(|mutation| match mutation {
+                Mutation::RegisterAsset {
+                    kind: compose_rust::schema::AssetKind::Font,
+                    bytes,
+                    ..
+                } => Some(bytes.to_vec()),
+                _ => None,
+            })
+            .collect();
+        let sfnt = fonts
+            .iter()
+            .filter(|bytes| bytes.starts_with(&[0, 1, 0, 0]))
+            .count();
+        assert_eq!(sfnt, 2, "the icon face and the variable face");
+        assert!(fonts.iter().any(|bytes| bytes.starts_with(b"wOFF")));
+        assert!(
+            fonts
+                .iter()
+                .any(|bytes| bytes.starts_with(b"owner checks: not a font"))
+        );
+        assert!(screen.shows(font_page::ICON_GLYPH));
+        // The faces are whole: every table the directory names lies inside the file.
+        for face in fonts
+            .iter()
+            .filter(|bytes| bytes.starts_with(&[0, 1, 0, 0]))
+        {
+            let tables = u16::from_be_bytes([face[4], face[5]]) as usize;
+            for at in 0..tables {
+                let record = 12 + 16 * at;
+                let word = |from: usize| {
+                    u32::from_be_bytes([face[from], face[from + 1], face[from + 2], face[from + 3]])
+                        as usize
+                };
+                assert!(word(record + 8) + word(record + 12) <= face.len());
+            }
+        }
         compose_rust::window::reset_window_size();
     }
 

@@ -327,7 +327,7 @@ class WebDefaultFamilyTest {
     private fun resolved(family: FontFamily, weight: Int, style: FontStyle = FontStyle.Normal): Face {
         val result = resolver.resolve(family, FontWeight(weight), style).value as FontLoadResult
         val declared = result.typeface!!.fontStyle
-        return Face(declared.weight, declared.slant != FontSlant.UPRIGHT)
+        return Face(declared.weight.value, declared.slant != FontSlant.UPRIGHT)
     }
 
     private fun faces(): List<Pair<BundledFace, ByteArray>> {

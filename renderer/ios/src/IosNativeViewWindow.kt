@@ -1,50 +1,98 @@
 package dev.darkpyonix.composerust.ui.platform
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.viewinterop.UIKitInteropProperties
+import androidx.compose.ui.viewinterop.UIKitView
 import dev.darkpyonix.composerust.foundation.NativeHole
 import dev.darkpyonix.composerust.foundation.NativeRect
 import dev.darkpyonix.composerust.foundation.NativeViewWindow
 import dev.darkpyonix.composerust.foundation.NativeViewWindowEvents
 import dev.darkpyonix.composerust.protocol.NativeViewWire
-import kotlinx.cinterop.CValue
+import kotlinx.cinterop.ObjCAction
 import kotlinx.cinterop.interpretObjCPointerOrNull
 import kotlinx.cinterop.objcPtr
 import kotlinx.cinterop.toCPointer
 import kotlinx.cinterop.toLong
-import kotlinx.cinterop.useContents
-import platform.CoreGraphics.CGPoint
-import platform.CoreGraphics.CGRectMake
-import platform.CoreGraphics.CGPathAddPath
-import platform.CoreGraphics.CGPathAddRect
-import platform.CoreGraphics.CGPathCreateMutable
-import platform.CoreGraphics.CGPathRelease
-import platform.QuartzCore.CAShapeLayer
-import platform.QuartzCore.kCAFillRuleEvenOdd
-import platform.UIKit.UIBezierPath
-import platform.UIKit.UIEvent
+import platform.Foundation.NSNotification
+import platform.Foundation.NSNotificationCenter
+import platform.Foundation.NSOperationQueue
+import platform.Foundation.NSSelectorFromString
+import platform.UIKit.UIGestureRecognizer
+import platform.UIKit.UIGestureRecognizerDelegateProtocol
+import platform.UIKit.UISceneDidActivateNotification
+import platform.UIKit.UISceneWillDeactivateNotification
+import platform.UIKit.UITapGestureRecognizer
+import platform.UIKit.UITextFieldTextDidBeginEditingNotification
+import platform.UIKit.UITextFieldTextDidEndEditingNotification
+import platform.UIKit.UITextViewTextDidBeginEditingNotification
+import platform.UIKit.UITextViewTextDidEndEditingNotification
 import platform.UIKit.UIView
 import platform.UIKit.UIWindow
+import platform.darwin.NSObject
+import platform.darwin.NSObjectProtocol
 
 /**
- * The platform view slot of one iOS [UIWindow]: places Host-owned `UIView` instances in
- * clipped container views above the Compose view, cuts rounded holes for Compose overlays,
- * and forwards touch hit-testing inside holes back to Compose.
+ * The platform view slot of one iOS [UIWindow].
+ *
+ * Each attached `UIView` is composed into the scene with Compose's `UIKitView`, in the place of
+ * its `NativeView` node. Compose lays it out, clips it with the node's ancestors, draws the
+ * surfaces opened after it (a popover, a menu, a dialog) on top of it and routes touches to
+ * it, so nothing here places, clips or cuts holes. A tap anywhere in a view gives it focus. VoiceOver reaches the view's own
+ * accessibility elements through the interop.
+ *
+ * The Host owns every view. Taking one out removes it from the scene and leaves it alive.
  */
 internal class IosNativeViewWindow(private val window: UIWindow) : NativeViewWindow {
-    private class Slot(
-        val id: Int,
-        val handle: Long,
-        val view: UIView,
-        val container: NativeViewSlotContainer,
-    ) {
-        var frame: NativeRect = NativeRect.EMPTY
-        var clip: NativeRect? = null
-        var holes: List<NativeHole> = emptyList()
-        var requestedVisible: Boolean = false
-        var regionEmpty: Boolean = true
+    private class Slot(val handle: Long, val view: UIView, val tap: UITapGestureRecognizer) {
+        var visible by mutableStateOf(false)
     }
 
-    private val slots = LinkedHashMap<Int, Slot>()
+    // Hears every tap inside a hosted view, whatever kind of view it is, without taking the
+    // touch from it: the view and its own recognizers still get the tap.
+    private val tapTarget = TapTarget { view -> pressed(view) }
+    private val tapDelegate = SimultaneousTaps()
+
+    private val slots = mutableStateMapOf<Int, Slot>()
     private var focusedSlotId: Int? = null
+
+    // The slot that had focus when the window went inactive, to take it back on return.
+    private var suspendedSlotId: Int? = null
+
+    // A tap in a text field or text view inside a slot makes it first responder without
+    // anything here asking; its editing notifications are how the scene hears of it.
+    private val observers: List<NSObjectProtocol> = listOf(
+        UITextFieldTextDidBeginEditingNotification to true,
+        UITextViewTextDidBeginEditingNotification to true,
+        UITextFieldTextDidEndEditingNotification to false,
+        UITextViewTextDidEndEditingNotification to false,
+    ).map { (name, began) ->
+        NSNotificationCenter.defaultCenter.addObserverForName(
+            name = name,
+            `object` = null,
+            queue = NSOperationQueue.mainQueue,
+        ) { note: NSNotification? -> editingChanged(note?.`object` as? UIView, began) }
+    } + listOf(
+        UISceneWillDeactivateNotification to false,
+        UISceneDidActivateNotification to true,
+    ).map { (name, active) ->
+        // The window's scene going inactive (the app switcher, a call, another app in front)
+        // takes the keyboard from a focused view; coming back gives it back.
+        NSNotificationCenter.defaultCenter.addObserverForName(
+            name = name,
+            `object` = null,
+            queue = NSOperationQueue.mainQueue,
+        ) { note: NSNotification? ->
+            val scene = window.windowScene
+            if (scene == null || note?.`object` == scene) windowFocusChanged(active)
+        }
+    }
 
     override var events: NativeViewWindowEvents? = null
 
@@ -57,169 +105,168 @@ internal class IosNativeViewWindow(private val window: UIWindow) : NativeViewWin
     override val scale: Float
         get() = window.screen.scale.toFloat().takeIf { it > 0f } ?: 1f
 
+    override val composesViews: Boolean
+        get() = true
+
     override fun attach(id: Int, handle: Long): Boolean {
         if (handle == 0L) return false
-        if (slots.values.any { it.handle == handle && it.id != id }) return false
+        if (slots.entries.any { it.value.handle == handle && it.key != id }) return false
         val rawPtr = handle.toCPointer<kotlinx.cinterop.CPointed>() ?: return false
-        val obj = interpretObjCPointerOrNull<Any>(rawPtr.rawValue) ?: return false
-        val view = obj as? UIView ?: return false
-
+        val view = interpretObjCPointerOrNull<Any>(rawPtr.rawValue) as? UIView ?: return false
         detach(id)
-
-        val container = NativeViewSlotContainer()
-        container.clipsToBounds = true
-        container.hidden = true
-        container.userInteractionEnabled = true
-        container.addSubview(view)
-        window.addSubview(container)
-
-        slots[id] = Slot(id = id, handle = handle, view = view, container = container)
+        val tap = UITapGestureRecognizer(target = tapTarget, action = NSSelectorFromString("tapped:"))
+        tap.cancelsTouchesInView = false
+        tap.delaysTouchesBegan = false
+        tap.delaysTouchesEnded = false
+        tap.delegate = tapDelegate
+        view.addGestureRecognizer(tap)
+        slots[id] = Slot(handle, view, tap)
         return true
     }
 
-    override fun setFrame(id: Int, x: Int, y: Int, width: Int, height: Int) {
-        val slot = slots[id] ?: return
-        slot.frame = NativeRect(x, y, width, height)
-        applyLayout(slot)
-    }
+    // Compose places and clips the view: there is nothing to do with a frame or a region.
+    override fun setFrame(id: Int, x: Int, y: Int, width: Int, height: Int) {}
 
-    override fun setVisibleRegion(id: Int, clip: NativeRect?, holes: List<NativeHole>) {
-        val slot = slots[id] ?: return
-        slot.clip = clip
-        slot.holes = holes
-        applyLayout(slot)
-    }
+    override fun setVisibleRegion(id: Int, clip: NativeRect?, holes: List<NativeHole>) {}
 
-    override fun setFrameAndVisibleRegion(
-        id: Int,
-        frame: NativeRect,
-        clip: NativeRect?,
-        holes: List<NativeHole>,
-    ) {
-        val slot = slots[id] ?: return
-        slot.frame = frame
-        slot.clip = clip
-        slot.holes = holes
-        applyLayout(slot)
-    }
+    override fun setFrameAndVisibleRegion(id: Int, frame: NativeRect, clip: NativeRect?, holes: List<NativeHole>) {}
 
     override fun setVisible(id: Int, visible: Boolean) {
         val slot = slots[id] ?: return
-        slot.requestedVisible = visible
-        slot.container.hidden = !slot.requestedVisible || slot.regionEmpty
         if (!visible && focusedSlotId == id) {
+            slot.view.endEditing(true)
             slot.view.resignFirstResponder()
-            focusedSlotId = null
-            events?.focusChanged(id, false)
+            loseFocus(id)
         }
+        if (!visible && suspendedSlotId == id) suspendedSlotId = null
+        slot.visible = visible
+        // Hidden, not removed: the view keeps its state for when it shows again.
+        slot.view.hidden = !visible
     }
 
     override fun focus(id: Int) {
         val slot = slots[id] ?: return
-        val previous = focusedSlotId
-        if (previous != null && previous != id) {
-            slots[previous]?.view?.resignFirstResponder()
-            focusedSlotId = null
-            events?.focusChanged(previous, false)
-        }
         slot.view.becomeFirstResponder()
-        focusedSlotId = id
-        events?.focusChanged(id, true)
+        takeFocus(id)
     }
 
     override fun focusScene() {
+        suspendedSlotId = null
         val previous = focusedSlotId ?: return
-        slots[previous]?.view?.resignFirstResponder()
-        focusedSlotId = null
-        events?.focusChanged(previous, false)
+        slots[previous]?.view?.let {
+            it.endEditing(true)
+            it.resignFirstResponder()
+        }
+        loseFocus(previous)
     }
 
     override fun detach(id: Int) {
         val slot = slots.remove(id) ?: return
+        if (suspendedSlotId == id) suspendedSlotId = null
         if (focusedSlotId == id) {
+            slot.view.endEditing(true)
             slot.view.resignFirstResponder()
-            focusedSlotId = null
-            events?.focusChanged(id, false)
+            loseFocus(id)
         }
+        slot.view.removeGestureRecognizer(slot.tap)
         slot.view.removeFromSuperview()
-        slot.container.removeFromSuperview()
     }
 
-    private fun applyLayout(slot: Slot) {
-        val s = scale.toDouble()
-        val effective = slot.clip?.intersect(slot.frame) ?: slot.frame
-        slot.regionEmpty = effective.isEmpty
-        if (effective.isEmpty) {
-            slot.container.hidden = true
-            slot.container.holeRects = emptyList()
-            slot.container.layer.mask = null
+    /** A tap landed on [view], inside one of the hosted views: that view has the keyboard now. */
+    internal fun pressed(view: UIView) {
+        val owner = slotHolding(view) ?: return
+        if (slots[owner]?.visible != true) return
+        takeFocus(owner)
+    }
+
+    @Composable
+    override fun ViewContent(id: Int, modifier: Modifier) {
+        val slot = slots[id]
+        if (slot == null) {
+            Box(modifier)
             return
         }
-
-        val cx = effective.x.toDouble() / s
-        val cy = effective.y.toDouble() / s
-        val cw = effective.width.toDouble() / s
-        val ch = effective.height.toDouble() / s
-        slot.container.setFrame(CGRectMake(cx, cy, cw, ch))
-
-        val vx = (slot.frame.x - effective.x).toDouble() / s
-        val vy = (slot.frame.y - effective.y).toDouble() / s
-        val vw = slot.frame.width.toDouble() / s
-        val vh = slot.frame.height.toDouble() / s
-        slot.view.setFrame(CGRectMake(vx, vy, vw, vh))
-
-        val localHoles = slot.holes.mapNotNull { hole ->
-            val clipped = hole.rect.intersect(effective)
-            if (clipped.isEmpty) null
-            else LocalHole(
-                x = (clipped.x - effective.x).toDouble() / s,
-                y = (clipped.y - effective.y).toDouble() / s,
-                w = clipped.width.toDouble() / s,
-                h = clipped.height.toDouble() / s,
-                radius = hole.cornerRadius.toDouble() / s,
+        // A new handle for the node is a new view: the old one's UIKitView goes with it.
+        key(slot.handle) {
+            UIKitView(
+                factory = {
+                    // A view has one superview; one taken from another node lets go of it first.
+                    slot.view.removeFromSuperview()
+                    slot.view
+                },
+                modifier = modifier,
+                update = { view -> view.hidden = !slot.visible },
+                // The Host owns the view and releases it; leaving the scene only lets go of it.
+                onRelease = { view -> view.removeFromSuperview() },
+                properties = UIKitInteropProperties(isNativeAccessibilityEnabled = true),
             )
         }
-        slot.container.holeRects = localHoles
+    }
 
-        if (localHoles.isEmpty()) {
-            slot.container.layer.mask = null
-        } else {
-            val path = CGPathCreateMutable()
-            CGPathAddRect(path, null, CGRectMake(0.0, 0.0, cw, ch))
-            for (h in localHoles) {
-                val bezier = UIBezierPath.bezierPathWithRoundedRect(
-                    CGRectMake(h.x, h.y, h.w, h.h),
-                    cornerRadius = h.radius,
-                )
-                CGPathAddPath(path, null, bezier.CGPath)
-            }
-            val mask = CAShapeLayer()
-            mask.fillRule = kCAFillRuleEvenOdd
-            mask.path = path
-            CGPathRelease(path)
-            slot.container.layer.mask = mask
+    /** Takes every view out and stops listening, for a window that closed. */
+    fun close() {
+        for (id in slots.keys.toList()) detach(id)
+        for (observer in observers) NSNotificationCenter.defaultCenter.removeObserver(observer)
+    }
+
+    private fun editingChanged(view: UIView?, began: Boolean) {
+        val owner = view?.let { slotHolding(it) } ?: return
+        if (began) takeFocus(owner) else loseFocus(owner)
+    }
+
+    /** The slot whose view is [view] or holds it. */
+    private fun slotHolding(view: UIView): Int? {
+        var at: UIView? = view
+        while (at != null) {
+            for ((id, slot) in slots) if (slot.view == at) return id
+            at = at.superview
         }
+        return null
+    }
 
-        slot.container.hidden = !slot.requestedVisible
+    /**
+     * The window stopped being the active one ([active] false) or became it again. A view
+     * with focus reports losing it, and reports taking it back when the window returns.
+     */
+    fun windowFocusChanged(active: Boolean) {
+        if (!active) {
+            val id = focusedSlotId ?: return
+            suspendedSlotId = id
+            loseFocus(id)
+        } else {
+            val id = suspendedSlotId ?: return
+            suspendedSlotId = null
+            if (id in slots) takeFocus(id)
+        }
+    }
+
+    private fun takeFocus(id: Int) {
+        val previous = focusedSlotId
+        if (previous == id) return
+        if (previous != null) loseFocus(previous)
+        focusedSlotId = id
+        events?.focusChanged(id, true)
+    }
+
+    private fun loseFocus(id: Int) {
+        if (focusedSlotId != id) return
+        focusedSlotId = null
+        events?.focusChanged(id, false)
     }
 }
 
-private data class LocalHole(
-    val x: Double,
-    val y: Double,
-    val w: Double,
-    val h: Double,
-    val radius: Double,
-)
-
-private class NativeViewSlotContainer : UIView(frame = CGRectMake(0.0, 0.0, 0.0, 0.0)) {
-    var holeRects: List<LocalHole> = emptyList()
-
-    override fun hitTest(point: CValue<CGPoint>, withEvent: UIEvent?): UIView? {
-        val inHole = point.useContents {
-            holeRects.any { h -> x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h }
-        }
-        if (inHole) return null
-        return super.hitTest(point, withEvent)
+/** The action of the slots' tap recognizers. */
+private class TapTarget(private val onTap: (UIView) -> Unit) : NSObject() {
+    @ObjCAction
+    fun tapped(sender: UITapGestureRecognizer) {
+        sender.view?.let(onTap)
     }
+}
+
+/** Lets a slot's tap recognizer run beside the view's own, so the view loses nothing. */
+private class SimultaneousTaps : NSObject(), UIGestureRecognizerDelegateProtocol {
+    override fun gestureRecognizer(
+        gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWithGestureRecognizer: UIGestureRecognizer,
+    ): Boolean = true
 }

@@ -58,6 +58,18 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     var opened: LinuxWindow? = null
     var openedMany: LinuxWindowBackend? = null
     installLinuxReducedMotion()
+    // The media players: GStreamer when the machine has it, and MPRIS for the media keys.
+    installLinuxMedia()
+    // Linux has no system AVIF decoder, so the one the renderer carries reads AVIF.
+    dev.darkpyonix.composerust.ui.node.installNativeAvif()
+    // Web content, in a renderer built with it: WebKitGTK is opened at the first `WebView`
+    // node, never before.
+    installWebViews(linuxApplicationIdentity())
+    // The interface face, before the Host starts: every piece of text drawn after this reads
+    // it. The desktop's own face where it has one (Adwaita Sans or Cantarell on GNOME, Noto
+    // Sans on KDE), rather than the toolkit's generic family, which is Noto Sans or DejaVu Sans
+    // whatever the desktop is.
+    dev.darkpyonix.composerust.design.installPlatformUiFamily()
     Notifications.platform = DBusNotifications(
         open = { PosixBusConnection.open() },
         bringToFront = { opened?.raise() ?: openedMany?.raiseAny() },
@@ -72,9 +84,14 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     dev.darkpyonix.composerust.ui.node.platformFileDrop = { modifier, node, dispatcher ->
         modifier.nativeFileDrop(node, dispatcher)
     }
+    // A box that draws its own text and asked for input method text gets the input session.
+    dev.darkpyonix.composerust.foundation.installBoxTextInputSession()
     NativeViewPlatform.available = true
     val host = ComposeRustHost(connection())
     host.start()
+    // Linux has no power saving setting every desktop shares to read, so the Host is told it
+    // is unknown, once, before the first frame. A desktop window has no lifecycle to report.
+    installLinuxPowerMode(host)
 
     // What the application asked for. A window that said nothing is listed under whatever this
     // renderer happens to be called, which is the library's name and not any application's, and a
@@ -314,4 +331,13 @@ private fun runQuery(command: String): String? {
     } finally {
         platform.posix.pclose(pipe)
     }
+}
+
+/**
+ * Tells the Host the power mode, which on Linux is always `Unknown`: no setting is shared by
+ * every desktop and distribution, so there is nothing that could be read the same way
+ * everywhere.
+ */
+internal fun installLinuxPowerMode(host: ComposeRustHost) {
+    host.reportPowerMode(dev.darkpyonix.composerust.protocol.PowerMode.Unknown)
 }

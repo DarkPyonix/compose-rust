@@ -26,11 +26,20 @@
 #
 #   <renderer build directory>  what build-macos.sh or build-linux.sh wrote
 #                               (renderer/build/macos, build/linux, ...)
-#   <target>                    macos-aarch64, linux-x64, linux-arm64 or windows-x64
+#   <target>                    macos-aarch64, linux-x64, linux-arm64 or windows-x64, and
+#                               each of them with -webview for the renderer built with web
+#                               content (COMPOSE_RUST_WEBVIEW=1), which is what the Host's
+#                               build script asks for under its `webview` feature
 #   <version>                   the crate version, without a leading v
 #
 # The name, the checksum file and the version file are the ones build/renderer_dir.rs reads,
 # so this is the one place they are written for a static renderer.
+#
+# Every asset is checked against the variant its name says before it is packaged. The build
+# directory's renderer.features has to agree with the name, and the archive's symbols, read
+# with nm, have to agree too: one without web content names no webview code and refers to no
+# webview library, and one with web content carries the toolkit's webview host. A renderer
+# that fails either is not released.
 set -euo pipefail
 
 if [[ $# -ne 4 ]]; then
@@ -51,9 +60,13 @@ version="${3#v}"
 out="$4"
 
 case "$target" in
-    macos-aarch64|linux-x64|linux-arm64|windows-x64) ;;
-    *) fail "no static renderer is packaged for '$target'" "known: macos-aarch64, linux-x64, linux-arm64, windows-x64" ;;
+    macos-aarch64|linux-x64|linux-arm64|windows-x64) webview=off ;;
+    macos-aarch64-webview|linux-x64-webview|linux-arm64-webview|windows-x64-webview) webview=on ;;
+    *) fail "no static renderer is packaged for '$target'" \
+        "known: macos-aarch64, linux-x64, linux-arm64, windows-x64, each also with -webview" ;;
 esac
+# The system the asset is for, without the variant.
+platform="${target%-webview}"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+].*)?$ ]] || fail "'$3' is not a crate version"
 
 archive="$build_dir/libcompose_rust_renderer.a"
@@ -71,19 +84,49 @@ windows_kit=(
     native/dxc-windows-native.lib native/dxc-windows-static-ucrt.lib
     skiko/skiko-bridges.lib skiko/skia.lib
 )
-if [[ "$target" == windows-x64 ]]; then
+if [[ "$platform" == windows-x64 ]]; then
     for file in "${windows_kit[@]}"; do
         [[ -f "$build_dir/$file" ]] || fail "no $file in $build_dir" \
             "Build the renderer first: renderer/desktop/scripts/build-windows.sh writes the whole kit."
     done
 fi
 
+# Which variant the build directory holds, as the renderer build wrote it.
+features="$build_dir/renderer.features"
+[[ -f "$features" ]] || fail "no renderer.features in $build_dir" \
+    "Every renderer build script writes it; rebuild with this checkout's scripts."
+if grep -qx webview "$features"; then built=on; else built=off; fi
+if [[ "$built" != "$webview" ]]; then
+    if [[ "$webview" == on ]]; then
+        fail "$target asks for the renderer with web content, but $build_dir was built without it" \
+            "Build it again with COMPOSE_RUST_WEBVIEW=1."
+    else
+        fail "$target asks for the renderer without web content, but $build_dir was built with it" \
+            "Build it again without COMPOSE_RUST_WEBVIEW."
+    fi
+fi
+# The WebView2 loader is part of a Windows kit with web content and of no other.
+if [[ "$platform" == windows-x64 ]]; then
+    loader="$build_dir/native/WebView2LoaderStatic.lib"
+    if [[ "$webview" == on && ! -f "$loader" ]]; then
+        fail "no native/WebView2LoaderStatic.lib in $build_dir" \
+            "A Windows renderer with web content links WebView2 through it."
+    fi
+    if [[ "$webview" == off && -f "$loader" ]]; then
+        fail "$build_dir is a Windows kit without web content but holds native/WebView2LoaderStatic.lib" \
+            "An application linking it would carry the WebView2 loader it never asked for."
+    fi
+fi
+# shellcheck source=../../renderer/scripts/webview-variant.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/renderer/scripts/webview-variant.sh"
+webview_variant_check_archive "$archive" "$webview" || fail "$target does not hold the renderer its name says"
+
 name="compose-rust-renderer-v$version-$target"
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 staging="$out/$name.staging"
 rm -rf "$staging"
-if [[ "$target" == windows-x64 ]]; then
+if [[ "$platform" == windows-x64 ]]; then
     mkdir -p "$staging"
     cp "$archive" "$header" "$staging/"
 else
@@ -92,8 +135,16 @@ else
     cp "$header" "$staging/include/"
 fi
 cp "$hash" "$staging/schema-hash.txt"
+# What the renderer was built with (a line `webview` for web content), which the Host's build
+# script compares with its own `webview` feature.
+cp "$features" "$staging/renderer.features"
+# The WebView2 SDK's static loader, which only a renderer with web content carries.
+if [[ "$platform" == windows-x64 && "$webview" == on ]]; then
+    mkdir -p "$staging/native"
+    cp "$build_dir/native/WebView2LoaderStatic.lib" "$staging/native/"
+fi
 echo "$version" > "$staging/renderer.version"
-if [[ "$target" == windows-x64 ]]; then
+if [[ "$platform" == windows-x64 ]]; then
     for file in "${windows_kit[@]}"; do
         mkdir -p "$staging/$(dirname "$file")"
         cp "$build_dir/$file" "$staging/$file"

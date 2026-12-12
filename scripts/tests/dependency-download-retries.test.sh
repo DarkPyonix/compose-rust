@@ -111,6 +111,12 @@ check $? "a curl download answered 404 is not retried (status $status, runs $run
 mirror_init="$repo/renderer/scripts/maven-central-mirror.gradle"
 grep -q "@MIRROR@" "$mirror_init" && grep -q "repo.maven.apache.org" "$mirror_init"
 check $? "maven-central-mirror.gradle points Maven Central at @MIRROR@ and keeps Central behind it"
+# Adding the fallback runs every hook on the list, this script's own included, before
+# repos.maven returns. Unguarded, a hook that answered the add with a Central repository sent
+# the script back to add another fallback, until StackOverflowError (skiko for mingwX64).
+awk '/creating = true/{c=1} c && /fallback = repos.maven/{m=1} m && /creating = false/{ok=1} END{exit !ok}' "$mirror_init" &&
+    grep -q 'if (creating ||' "$mirror_init" && grep -q 'moving || creating ||' "$mirror_init"
+check $? "maven-central-mirror.gradle adds no second fallback while the first is being added"
 # Where Central goes: Gradle gives up on a 429 rather than asking the next repository, so
 # Central behind the mirror has to come after every other repository. Run 45488752618 lost
 # the fork build to it: the plugin portal's develocity-gradle-plugin and Google's
@@ -156,7 +162,7 @@ else
 fi
 
 compose_at() { # env... -> runs build-compose.sh up to its argument check
-    env -u GITHUB_ACTIONS -u DXC_MAVEN_CENTRAL_MIRROR "$@" GRADLE_USER_HOME="$work/gh" \
+    env -u GITHUB_ACTIONS -u GITHUB_ENV -u DXC_MAVEN_CENTRAL_MIRROR "$@" GRADLE_USER_HOME="$work/gh" \
         DXC_COMPOSE_BUILD="$work/compose-build" \
         "$repo/renderer/scripts/build-compose.sh" --bogus >/dev/null 2>&1
 }
@@ -164,7 +170,9 @@ rm -rf "$work/gh"; compose_at GITHUB_ACTIONS=true
 installed="$work/gh/init.d/dxc-maven-central-mirror.gradle"
 grep -q "def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'" "$installed" 2>/dev/null
 check $? "on a GitHub runner build-compose.sh installs the Google Maven Central mirror into init.d"
-awk '/MAVEN_CENTRAL_MIRROR" != off/{on=1} on && /export COMPOSE_MAVEN_MIRROR="\$MAVEN_CENTRAL_MIRROR"/{found=1} on && /^fi/{on=0} END{exit !found}' "$repo/renderer/scripts/build-compose.sh"
+env -u GITHUB_ACTIONS -u GITHUB_ENV GRADLE_USER_HOME="$work/gh-off" DXC_MAVEN_CENTRAL_MIRROR=off \
+    "$repo/renderer/scripts/install-maven-mirror.sh" 2>/dev/null | grep -q COMPOSE_MAVEN_MIRROR
+[ $? -ne 0 ] && grep -q 'eval "\$mirror_exports"' "$repo/renderer/scripts/build-compose.sh"
 check $? "build-compose.sh names the mirror to the fork's own repository lists (COMPOSE_MAVEN_MIRROR) only when it installs it"
 rm -rf "$work/gh"; compose_at GITHUB_ACTIONS=true DXC_MAVEN_CENTRAL_MIRROR=https://mirror.example/m2/
 grep -q "def mirror = 'https://mirror.example/m2/'" "$installed" 2>/dev/null
@@ -199,6 +207,13 @@ grep -Eq '^[[:space:]]*"\$RETRY"[[:space:]]+bash[[:space:]]+"\$skiko_script"' "$
 check $? "build-compose.sh runs the Windows skiko Gradle build through the retry wrapper"
 ! grep -Eq '^[[:space:]]*("\$publish"|bash[[:space:]]+"\$skiko_script")' "$build_compose"
 check $? "build-compose.sh has no unwrapped Gradle invocation left"
+
+# The window modules' Amper publish resolves the Kotlin build tools from Central itself, where no
+# mirror reaches, so it is the wrapper that rides out a 429 there.
+publish_window="$repo/renderer/scripts/publish-window.sh"
+grep -Eq '"\$retry" (env PATH="\$\(windows_tool_path\)" cmd //c kotlin\.bat|\./kotlin) publish mavenLocal' "$publish_window" &&
+    ! grep -Eq '^[[:space:]]*(\*\) |MINGW[^)]*\) )?(PATH="\$\(windows_tool_path\)" cmd //c kotlin\.bat|\./kotlin) publish' "$publish_window"
+check $? "publish-window.sh runs every Amper publish through the retry wrapper"
 
 test_yml="$repo/.github/workflows/test.yml"
 grep -Eq 'run: \./scripts/retry-resolution\.sh \./kotlin task :web:buildWasmJsAppWasmJsDebug' "$test_yml"

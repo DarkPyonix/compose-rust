@@ -6,7 +6,7 @@
 #
 # The fork's extended/skiko/build-skiko-awt.sh, at the pinned commit, builds skiko-awt with the
 # AWT switch and publishes it as org.thisisthepy.compose.skiko:skiko-awt on the fork's version, with its natives still
-# named at JetBrains' 0.144.6. Under JetBrains' own 0.144.6, a resolver that already holds
+# named at JetBrains' 0.156.1. Under JetBrains' own 0.156.1, a resolver that already holds
 # JetBrains' jar (Amper's cache does) would never look at the local repository, and the image
 # would carry an unpatched skiko-awt and keep the Java toolkit. This checks that what the fork
 # published is the version the renderer's desktop module names.

@@ -68,6 +68,7 @@ import dev.darkpyonix.composerust.ui.node.LocalInheritedTextStyle
 import dev.darkpyonix.composerust.ui.node.Node
 import dev.darkpyonix.composerust.ui.node.NodeTable
 import dev.darkpyonix.composerust.ui.hoverAndFocusRing
+import dev.darkpyonix.composerust.ui.PressScale
 import dev.darkpyonix.composerust.ui.pressFeedback
 import dev.darkpyonix.composerust.ui.floatProp
 import dev.darkpyonix.composerust.ui.groupAlpha
@@ -93,6 +94,8 @@ internal fun HostButton(
     table: NodeTable,
     dispatcher: EventDispatcher,
     theme: ResolvedTheme,
+    /** Where the press puts its scale when [modifier] is a node's chain, which draws it. */
+    pressScale: PressScale? = null,
 ) {
     val enabled = node.flag(PropertyKind.Enabled, default = true)
     val handlerId = node.handler(PropertyKind.OnClick)
@@ -213,6 +216,7 @@ internal fun HostButton(
                 node.paintProp(PropertyKind.Color)?.let { theme.color(it) } ?: style.content,
                 node.modifiers.lastOrNull { it is dev.darkpyonix.composerust.protocol.Modifier.PressFeedback } as? dev.darkpyonix.composerust.protocol.Modifier.PressFeedback,
                 pressStyle,
+                pressScale,
             )
             .hoverable(interactions, enabled)
             .clickable(

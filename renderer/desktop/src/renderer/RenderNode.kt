@@ -1,6 +1,8 @@
 package dev.darkpyonix.composerust.ui.node
 
+import dev.darkpyonix.composerust.foundation.wheelGate
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.unit.roundToIntRect
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -22,10 +24,15 @@ import androidx.compose.runtime.rememberUpdatedState
 import dev.darkpyonix.composerust.foundation.HostScroll
 import dev.darkpyonix.composerust.foundation.LocalAppBackdrop
 import dev.darkpyonix.composerust.foundation.LocalFloatingBarReserve
+import dev.darkpyonix.composerust.foundation.LocalInWeightedRow
 import androidx.compose.foundation.layout.padding
 import dev.darkpyonix.composerust.foundation.recordsBackdrop
 import dev.darkpyonix.composerust.foundation.rememberBackdropSource
 import dev.darkpyonix.composerust.foundation.hostCursor
+import dev.darkpyonix.composerust.foundation.BoxTextInput
+import dev.darkpyonix.composerust.foundation.boxTextInputHook
+import dev.darkpyonix.composerust.foundation.platformBoxTextInput
+import dev.darkpyonix.composerust.foundation.textInputCaret
 import dev.darkpyonix.composerust.foundation.OffsetScrollSurface
 import dev.darkpyonix.composerust.foundation.axis
 import androidx.compose.foundation.focusable
@@ -111,6 +118,7 @@ import dev.darkpyonix.composerust.ui.activeOptionName
 import dev.darkpyonix.composerust.ui.declaredSemanticsRole
 import dev.darkpyonix.composerust.foundation.behindModal
 import dev.darkpyonix.composerust.ui.offersFocusAction
+import dev.darkpyonix.composerust.ui.PressScale
 import dev.darkpyonix.composerust.ui.pressable
 import dev.darkpyonix.composerust.ui.resolvedShape
 import dev.darkpyonix.composerust.design.ToggleRole
@@ -134,6 +142,7 @@ import dev.darkpyonix.composerust.foundation.HostDialog
 import dev.darkpyonix.composerust.foundation.HostDivider
 import dev.darkpyonix.composerust.foundation.HostProgressIndicator
 import dev.darkpyonix.composerust.foundation.HostSlider
+import dev.darkpyonix.composerust.foundation.HostMediaPlayer
 import dev.darkpyonix.composerust.foundation.HostSplitPane
 import dev.darkpyonix.composerust.foundation.HostToggle
 import dev.darkpyonix.composerust.foundation.HostCanvas
@@ -159,7 +168,10 @@ import dev.darkpyonix.composerust.foundation.SelectableRegion
 import dev.darkpyonix.composerust.foundation.Unselectable
 import dev.darkpyonix.composerust.foundation.UserSelectArea
 import dev.darkpyonix.composerust.foundation.hostKeyEvents
+import dev.darkpyonix.composerust.foundation.edgeWheel
+import dev.darkpyonix.composerust.foundation.hostNestedScroll
 import dev.darkpyonix.composerust.foundation.hostPointerEvents
+import dev.darkpyonix.composerust.foundation.subscribesToNestedScroll
 import dev.darkpyonix.composerust.foundation.subscribesToPointer
 import dev.darkpyonix.composerust.runtime.EventDispatcher
 import dev.darkpyonix.composerust.ui.floatProp
@@ -281,16 +293,43 @@ fun RenderNode(
     val keyUpHandler = node.handler(PropertyKind.OnKeyUp)
     val listensForKeys = (keyDownHandler != null || keyUpHandler != null) &&
         node.widget != WidgetKind.TextField
-    val keyed = if (listensForKeys) {
-        profiled.hostKeyEvents(nodeId, keyDownHandler, keyUpHandler, dispatcher)
+    // A box, column or row that draws its own text and asked for what the input method
+    // gives it. It hears typed characters with its keys, and the platform's input session
+    // is opened on its focus target below.
+    val textInput = if (node.widget in NodeTable.BOX_TEXT_INPUT_WIDGETS &&
+        node.handler(PropertyKind.OnTextInput) != null
+    ) {
+        val input = remember(nodeId, table, dispatcher) {
+            BoxTextInput(
+                nodeId,
+                { table.node(nodeId)?.handler(PropertyKind.OnTextInput) },
+                dispatcher,
+                { textInputCaret(table.node(nodeId)?.bytes(PropertyKind.TextInputCaret)) },
+                { table.node(nodeId)?.handler(PropertyKind.OnKeyDown) },
+                { table.node(nodeId)?.handler(PropertyKind.OnKeyUp) },
+            )
+        }
+        // Taking `OnTextInput` away, or the node, ends a composition that is still open.
+        DisposableEffect(input) { onDispose { input.removed() } }
+        // A caret the Host moved is reported again by the platforms that report it.
+        val caret = textInputCaret(node.bytes(PropertyKind.TextInputCaret))
+        SideEffect { input.caretSeen(caret) }
+        boxTextInputHook?.invoke(input)
+        input
+    } else {
+        null
+    }
+    val keyed = if (listensForKeys || textInput != null) {
+        profiled.hostKeyEvents(nodeId, keyDownHandler, keyUpHandler, dispatcher, textInput)
     } else {
         profiled
     }
     // Plain containers and text are not focus targets on their own, so a node that
     // listens for keys is made one, ahead of its modifiers like the handlers. Without it
     // Tab never reaches the node and a DOM element with tabindex and onkeydown is dead.
-    // Widgets that are controls bring their own focus handling and are left alone.
-    val keyFocusTarget = listensForKeys && node.widget in KeyFocusTargets
+    // Widgets that are controls bring their own focus handling and are left alone. A node
+    // that takes text input needs focus for the same reason.
+    val keyFocusTarget = (listensForKeys || textInput != null) && node.widget in KeyFocusTargets
     // A node that subscribed to pointer events listens for them. One that did not carries
     // nothing for them at all.
     val pointerEvents = if (node.subscribesToPointer()) {
@@ -344,8 +383,11 @@ fun RenderNode(
     } else {
         keyed
     }
-    val requested = (if (focusRequester == null) menuEntry else menuEntry.focusRequester(focusRequester))
-        .let { if (keyFocusTarget) it.focusable() else it }
+    // The input session goes between the requester and the focus target, so it follows
+    // the focus of the one target the node has.
+    val withTextInput = (if (focusRequester == null) menuEntry else menuEntry.focusRequester(focusRequester))
+        .let { if (textInput != null) platformBoxTextInput(it, textInput) else it }
+    val requested = if (keyFocusTarget) withTextInput.focusable() else withTextInput
     // A popover's material is what its floating box is made of, and the popover draws it
     // in that box's own corner. Left in the chain it would be drawn a second time, square.
     //
@@ -370,6 +412,13 @@ fun RenderNode(
             motionFinishedListener(nodeId, motionFinishedHandler, motionDensity, dispatcher)
         }
     }
+    // A node that can be pressed shrinks whole, so its press scale is kept here, outside
+    // the chain that draws it.
+    val pressable = node.widget != WidgetKind.TextField && (
+        clickHandler != null || node.widget == WidgetKind.Button ||
+            ownModifiers.any { it is dev.darkpyonix.composerust.protocol.Modifier.Clickable }
+        )
+    val pressScale = if (pressable) remember(nodeId) { PressScale() } else null
     val chain = requested
         .then(
             ownModifiers.toComposeModifier(
@@ -385,6 +434,8 @@ fun RenderNode(
                 allowPadding = node.widget != WidgetKind.TextField,
                 pointerEvents = pointerEvents,
                 motionFinished = motionFinished,
+                roundWidthUp = node.widget == WidgetKind.Text,
+                pressScale = pressScale,
             ),
         )
         .testTag(nodeTestTag(nodeId))
@@ -456,9 +507,18 @@ fun RenderNode(
         WindowDropTargets.update(windowId, nodeId, bounds.left, bounds.top, bounds.right, bounds.bottom, density, depth)
     } else focusableModifier
     val dropTarget = platformFileDrop(dropModifier, node, dispatcher)
-    // Where the node is drawn, recorded only while a scroll request needs to know.
+    // Where the node is drawn, recorded only while something needs to know: a scroll
+    // request, or an open popover placed beside this node. The bounds are a snapshot value
+    // so the popover is placed again when only this node moved.
     val nodeModifier = if (node.placementWanted) {
-        dropTarget.onPlaced { coordinates -> node.placement = coordinates }
+        DisposableEffect(node) {
+            // A node that leaves the screen is no longer anywhere to be placed beside.
+            onDispose { node.placedBounds = null }
+        }
+        dropTarget.onPlaced { coordinates ->
+            node.placement = coordinates
+            node.placedBounds = coordinates.boundsInWindow().roundToIntRect()
+        }
     } else {
         dropTarget
     }
@@ -468,7 +528,15 @@ fun RenderNode(
     val glass = node.isMadeOfGlass(theme)
     // What the node's `UserSelect` asks of the text below it. Where that opens a selection
     // region, the region takes the node's modifier and the node is drawn inside it with none.
-    UserSelectArea(node, table, nodeModifier) { modifier ->
+    // A node that subscribed to nested scroll hears every scroll inside it, its own included:
+    // the connection goes on the node's own chain, which is outside the scroll modifier a
+    // scroll container adds. A node that did not subscribe carries nothing for it.
+    val nestedScroll = if (node.subscribesToNestedScroll()) {
+        nodeModifier.then(hostNestedScroll(node, table, dispatcher))
+    } else {
+        nodeModifier
+    }
+    UserSelectArea(node, table, nestedScroll) { modifier ->
     ProvideInheritedColor(nodeId, node, table, theme) {
         when (node.widget) {
             WidgetKind.Column, WidgetKind.Row -> RadioGroupOrLayout(node, table, dispatcher, modifier) { laidOut ->
@@ -522,7 +590,7 @@ fun RenderNode(
             // The controls are drawn through `Unselectable`, which leaves them out of a
             // selectable region around them: a label is pressed, not copied. Outside a region
             // it adds nothing.
-            WidgetKind.Button -> Unselectable { HostButton(node, modifier, table, dispatcher, theme) }
+            WidgetKind.Button -> Unselectable { HostButton(node, modifier, table, dispatcher, theme, pressScale) }
             WidgetKind.TextField -> Unselectable { HostTextField(node, modifier, dispatcher, table.assets) }
             WidgetKind.LazyColumn -> HostLazyColumn(node, modifier, table, dispatcher)
 
@@ -532,7 +600,7 @@ fun RenderNode(
             WidgetKind.LazyGrid -> HostLazyGrid(node, modifier, table, dispatcher)
             // Drawing commands rather than children: the size comes from the modifier chain
             // and the commands are read from the node's one property.
-            WidgetKind.Canvas -> HostCanvas(node, modifier, theme)
+            WidgetKind.Canvas -> HostCanvas(node, modifier, theme, dispatcher)
             // ScrollColumn is a column that scrolls without the Host windowing it, so every
             // child is materialised. Use LazyColumn when the list is long.
             //
@@ -555,7 +623,10 @@ fun RenderNode(
                 val barReserve = LocalFloatingBarReserve.current
                 Column(
                     modifier = modifier.hostScroll(node, table, scrollState, vertical = true)
+                        .hostScrollbar(node, theme, scrollState, vertical = true)
+                        .edgeWheel(node, table, scrollState, vertical = true)
                         .verticalScroll(scrollState, flingBehavior = snap?.fling)
+                        .wheelGate(node, table)
                         .then(if (barReserve > 0.dp) Modifier.padding(bottom = barReserve) else Modifier),
                     verticalArrangement = node.verticalArrangement(theme),
                     horizontalAlignment = node.horizontalAlignment(),
@@ -579,7 +650,10 @@ fun RenderNode(
                 val snap = rememberItemStartSnap(node, scrollState, vertical = false)
                 Row(
                     modifier = modifier.hostScroll(node, table, scrollState, vertical = false)
-                        .horizontalScroll(scrollState, flingBehavior = snap?.fling),
+                        .hostScrollbar(node, theme, scrollState, vertical = false)
+                        .edgeWheel(node, table, scrollState, vertical = false)
+                        .horizontalScroll(scrollState, flingBehavior = snap?.fling)
+                        .wheelGate(node, table),
                     horizontalArrangement = node.horizontalArrangement(theme),
                     verticalAlignment = node.verticalAlignment(),
                 ) {
@@ -611,6 +685,20 @@ fun RenderNode(
             // A place for a platform view the Host made. The window puts the view over the
             // node; the node itself is only the box it is placed by.
             WidgetKind.NativeView -> HostNativeView(node, modifier)
+
+            // The media players. The platform decodes and this draws; the children are what
+            // is drawn instead where no player can be made.
+            WidgetKind.VideoPlayer, WidgetKind.AudioPlayer -> HostMediaPlayer(
+                node,
+                modifier,
+                table,
+                dispatcher,
+                theme,
+                video = node.widget == WidgetKind.VideoPlayer,
+            ) { node.children.forEach { childId -> key(childId) { RenderNode(childId, table, dispatcher) } } }
+            // A place for a web page whose view the renderer makes. Its children are drawn in
+            // its place until the page shows, and whenever it cannot.
+            WidgetKind.WebView -> WebViewContent(node, modifier, table, dispatcher)
             WidgetKind.Tabs -> Unselectable { HostTabs(node, modifier, table, dispatcher, theme) }
             WidgetKind.Tooltip -> HostTooltip(node, modifier, table, dispatcher, theme)
             WidgetKind.LazyRow -> HostLazyRow(node, modifier, table, dispatcher)
@@ -1238,7 +1326,7 @@ internal fun OnGlass(glass: Boolean, content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalGlassDepth provides LocalGlassDepth.current + 1, content = content)
 }
 
-/** Measures weighted children at least as large as their main-axis minimum intrinsic size. */
+/** Splits the main axis between weighted children without letting any of them run past the parent. */
 @Composable
 private fun WeightedStack(
     node: Node,
@@ -1260,7 +1348,9 @@ private fun WeightedStack(
     Layout(
         content = {
             OnGlass(glass) {
-                node.children.forEach { childId -> key(childId) { RenderNode(childId, table, dispatcher) } }
+                CompositionLocalProvider(LocalInWeightedRow provides (horizontal || LocalInWeightedRow.current)) {
+                    node.children.forEach { childId -> key(childId) { RenderNode(childId, table, dispatcher) } }
+                }
             }
         },
         modifier = modifier,
@@ -1304,17 +1394,12 @@ private class WeightedStackPolicy(
         }
         val target = if (mainMax == Constraints.Infinity) mainMin else mainMax
         val remaining = (target - fixed - gaps).coerceAtLeast(0)
-        val totalWeight = weights.mapNotNull { it?.value }.sum()
-        var distributed = 0
-        var remainingWeight = totalWeight
+        val shares = weightedShares(measurables, weights, remaining, crossMax, bounded = mainMax != Constraints.Infinity)
         measurables.forEachIndexed { index, measurable ->
             val weight = weights[index] ?: return@forEachIndexed
-            val share = if (remainingWeight == weight.value) remaining - distributed else (remaining * weight.value / totalWeight).roundToInt().coerceAtMost((remaining - distributed).coerceAtLeast(0))
-            distributed += share
-            remainingWeight -= weight.value
+            val share = shares[index]
             places[index] = if (weight.fill) {
-                val intrinsic = intrinsic(index) { if (horizontal) measurable.minIntrinsicWidth(crossMax) else measurable.minIntrinsicHeight(crossMax) }
-                val size = maxOf(share, intrinsic).coerceAtMost(Constraints.Infinity - 1)
+                val size = share.coerceAtMost(Constraints.Infinity - 1)
                 measurable.measure(childConstraints(size, size))
             } else {
                 val max = if (mainMax == Constraints.Infinity && mainMin == 0) Constraints.Infinity else share.coerceAtMost(Constraints.Infinity - 1)
@@ -1395,6 +1480,72 @@ private class WeightedStackPolicy(
         if (horizontal) crossIntrinsic(measurables, width, true) else mainIntrinsic(measurables, width, true)
     override fun IntrinsicMeasureScope.maxIntrinsicHeight(measurables: List<IntrinsicMeasurable>, width: Int): Int =
         if (horizontal) crossIntrinsic(measurables, width, false) else mainIntrinsic(measurables, width, false)
+
+    /**
+     * Splits [remaining] between the weighted children. A filled child is never given less than
+     * its main-axis minimum intrinsic size (so text keeps its longest word), and the room that
+     * floor takes comes out of the other weighted children rather than past the parent's edge.
+     * When the parent is bounded and the floors alone do not fit, the parent's bound wins and the
+     * floors shrink in proportion, so no child runs past the parent.
+     */
+    private fun weightedShares(
+        measurables: List<Measurable>,
+        weights: List<ChildWeight?>,
+        remaining: Int,
+        crossMax: Int,
+        bounded: Boolean,
+    ): IntArray {
+        val shares = IntArray(measurables.size)
+        val floors = IntArray(measurables.size)
+        measurables.forEachIndexed { index, measurable ->
+            val weight = weights[index] ?: return@forEachIndexed
+            if (weight.fill) {
+                floors[index] = intrinsic(index) {
+                    if (horizontal) measurable.minIntrinsicWidth(crossMax) else measurable.minIntrinsicHeight(crossMax)
+                }.coerceAtLeast(0)
+            }
+        }
+        val open = weights.indices.filter { weights[it] != null }.toMutableList()
+        var room = remaining
+        if (bounded) {
+            val floorSum = open.fold(0L) { sum, index -> sum + floors[index] }
+            if (floorSum > room) {
+                var given = 0
+                open.forEachIndexed { position, index ->
+                    val share = if (position == open.lastIndex) room - given else (floors[index].toLong() * room / floorSum).toInt()
+                    shares[index] = share
+                    given += share
+                }
+                return shares
+            }
+        }
+        while (true) {
+            val totalWeight = open.sumOf { weights[it]!!.value.toDouble() }
+            val pinned = open.filter { index ->
+                totalWeight > 0.0 && floors[index] > room * weights[index]!!.value / totalWeight
+            }
+            if (pinned.isEmpty()) break
+            pinned.forEach { index ->
+                shares[index] = floors[index]
+                room -= floors[index]
+            }
+            open.removeAll(pinned)
+            if (open.isEmpty()) return shares
+        }
+        room = room.coerceAtLeast(0)
+        val totalWeight = open.sumOf { weights[it]!!.value.toDouble() }
+        var distributed = 0
+        open.forEachIndexed { position, index ->
+            val share = if (position == open.lastIndex) {
+                room - distributed
+            } else {
+                (room * weights[index]!!.value / totalWeight).roundToInt().coerceAtMost((room - distributed).coerceAtLeast(0))
+            }
+            shares[index] = share
+            distributed += share
+        }
+        return shares
+    }
 
     private inline fun intrinsic(index: Int, query: () -> Int): Int {
         if (!intrinsicSafe[index]) return 0
@@ -1630,3 +1781,229 @@ private fun Modifier.minTouchTarget(node: Node, dispatcher: EventDispatcher): Mo
     return minimumHitArea(size.dp, area, margin)
 }
 
+/** A `WebView` node's settings, as its properties say now. */
+internal fun Node.webViewSettings(): dev.darkpyonix.composerust.foundation.WebViewSettings {
+    fun textOrNull(kind: PropertyKind): String? = (props[kind] as? PropertyValue.Text)?.value?.takeIf { it.isNotEmpty() }
+    fun list(kind: PropertyKind): List<String> =
+        bytes(kind)?.let { dev.darkpyonix.composerust.protocol.WebViewWire.decodeStringList(it) }.orEmpty()
+    return dev.darkpyonix.composerust.foundation.WebViewSettings(
+        url = textOrNull(PropertyKind.WebUrl),
+        html = textOrNull(PropertyKind.WebHtml),
+        baseUrl = textOrNull(PropertyKind.WebBaseUrl),
+        devTools = flag(PropertyKind.WebDevTools, default = false),
+        profile = textOrNull(PropertyKind.WebProfile),
+        documentStartScripts = list(PropertyKind.WebDocumentStartScripts),
+        userAgentSuffix = textOrNull(PropertyKind.WebUserAgentSuffix),
+        schemes = list(PropertyKind.WebSchemes),
+        allowedOrigins = list(PropertyKind.WebAllowedOrigins),
+        fileRoot = textOrNull(PropertyKind.WebFileRoot),
+    )
+}
+
+/** A `WebText` event before its text, and a `WebResourceRequest` event before its parts. */
+private const val WEB_TEXT_HEAD = 32
+private const val WEB_REQUEST_HEAD = 40
+
+/**
+ * What a `WebView` node's page does, as events for the Host, each to the handler the node
+ * has for it now. A navigation is asked synchronously, because the Host's answer decides it.
+ * The rest wait for the next frame: the page reports from inside a batch (a script that cannot
+ * run fails at once) and from inside composition (a view that cannot be made), and neither
+ * may enter the Host.
+ */
+internal class WebViewEventSink(
+    private val node: Node,
+    var dispatcher: EventDispatcher,
+) : dev.darkpyonix.composerust.foundation.WebViewNodeEvents {
+    private val outbox = ArrayList<HostEvent>()
+    val generation = mutableIntStateOf(0)
+
+    /**
+     * The largest event the connection's dispatch buffer will build, record and the content
+     * that follows it together. A page report larger than this is never sent: a request
+     * ends as a network error, and any other report is dropped with one `ProtocolError`
+     * that names its size. A test lowers it rather than building an event that large.
+     */
+    internal var maxEventBytes: Int = dev.darkpyonix.composerust.ui.platform.GrowingEventBuffer.MAX_BYTES
+
+    /** Whether an event of [length] bytes fits the dispatch buffer. */
+    private fun fits(length: Long): Boolean = length <= maxEventBytes
+
+    /** Whether an event of [length] bytes fits, after reporting once that it does not. */
+    private fun fitsOrReport(length: Long, what: String): Boolean {
+        if (fits(length)) return true
+        // Posted for the frame like the reports themselves: a page can report from inside
+        // a batch, and nothing may enter the Host from there.
+        outbox.add(
+            HostEvent.ProtocolError(
+                nodeId = node.id,
+                handlerId = 0,
+                code = TableError.INVALID_WEB_COMMAND,
+                message = "web view ${node.id}: $what of $length bytes is larger than the " +
+                    "$maxEventBytes bytes one event can carry to the Host, and was dropped",
+            ),
+        )
+        generation.intValue++
+        return false
+    }
+
+    val hasPending: Boolean get() = outbox.isNotEmpty()
+
+    fun flush() {
+        if (outbox.isEmpty()) return
+        val drained = outbox.toList()
+        outbox.clear()
+        drained.forEach { dispatcher.dispatch(it) }
+    }
+
+    private fun post(kind: PropertyKind, make: (handler: Long) -> HostEvent) {
+        val handler = node.handler(kind) ?: return
+        outbox += make(handler)
+        generation.intValue++
+    }
+
+    private fun text(kind: PropertyKind, flags: Int, text: String, requestId: Long = 0L) {
+        if (node.handler(kind) == null) return
+        if (!fitsOrReport(WEB_TEXT_HEAD.toLong() + text.encodeToByteArray().size, "a ${kind.name} report")) return
+        val id = requestId.toInt()
+        val nodeId = node.id
+        post(kind) { handler ->
+            when (kind) {
+                PropertyKind.OnWebViewUnavailable -> HostEvent.WebViewUnavailable(nodeId, handler, id, flags, text)
+                PropertyKind.OnWebNewWindowRequested -> HostEvent.WebNewWindowRequested(nodeId, handler, id, flags, text)
+                PropertyKind.OnWebLoadFinished -> HostEvent.WebLoadFinished(nodeId, handler, id, flags, text)
+                PropertyKind.OnWebTitleChanged -> HostEvent.WebTitleChanged(nodeId, handler, id, flags, text)
+                PropertyKind.OnWebMessage -> HostEvent.WebMessage(nodeId, handler, id, flags, text)
+                PropertyKind.OnWebResourceCancelled -> HostEvent.WebResourceCancelled(nodeId, handler, id, flags, text)
+                PropertyKind.OnWebScriptResult -> HostEvent.WebScriptResult(nodeId, handler, id, flags, text)
+                PropertyKind.OnWebFocusLeaving -> HostEvent.WebFocusLeaving(nodeId, handler, id, flags, text)
+                PropertyKind.OnWebProcessGone -> HostEvent.WebProcessGone(nodeId, handler, id, flags, text)
+                else -> error("$kind carries no page text")
+            }
+        }
+    }
+
+    override fun unavailable(reason: String) = text(PropertyKind.OnWebViewUnavailable, 0, reason)
+
+    override fun navigationStarting(url: String, userInitiated: Boolean): dev.darkpyonix.composerust.foundation.WebNavigationVerdict {
+        val handler = node.handler(PropertyKind.OnWebNavigationStarting)
+            ?: return dev.darkpyonix.composerust.foundation.WebNavigationVerdict.NoHandler
+        // What the page said before goes first, so the Host hears it in order.
+        flush()
+        // A URL too long to send is decided by the renderer's own policy, as with no handler.
+        if (!fitsOrReport(WEB_TEXT_HEAD.toLong() + url.encodeToByteArray().size, "a navigation's URL")) {
+            return dev.darkpyonix.composerust.foundation.WebNavigationVerdict.NoHandler
+        }
+        val flags = if (userInitiated) dev.darkpyonix.composerust.protocol.WebViewWire.FLAG_USER_INITIATED else 0
+        val consumed = dispatcher.dispatch(HostEvent.WebNavigationStarting(node.id, handler, 0, flags, url))
+        return if (consumed) {
+            dev.darkpyonix.composerust.foundation.WebNavigationVerdict.Consumed
+        } else {
+            dev.darkpyonix.composerust.foundation.WebNavigationVerdict.Allowed
+        }
+    }
+
+    override fun newWindowRequested(url: String) = text(PropertyKind.OnWebNewWindowRequested, 0, url)
+
+    override fun loadFinished(url: String, success: Boolean) =
+        text(PropertyKind.OnWebLoadFinished, if (success) dev.darkpyonix.composerust.protocol.WebViewWire.FLAG_SUCCESS else 0, url)
+
+    override fun titleChanged(title: String) = text(PropertyKind.OnWebTitleChanged, 0, title)
+
+    override fun message(json: String) = text(PropertyKind.OnWebMessage, 0, json)
+
+    override fun resourceRequested(requestId: Long, url: String, method: String, headers: Map<String, String>, body: ByteArray?) {
+        val handler = node.handler(PropertyKind.OnWebResourceRequested)
+        val pairs = buildString {
+            for ((name, value) in headers) {
+                append(name).append('\u0000').append(value).append('\u0000')
+            }
+        }
+        val bytes = body ?: ByteArray(0)
+        if (handler == null) {
+            // Nobody would answer it: the page sees a network error now rather than after
+            // the wait.
+            node.webView?.fail(requestId)
+            return
+        }
+        // Parts too long for the record follow it in the same buffer, so the only limit is
+        // the buffer's own. A request past it ends as a network error, and the Host's
+        // handler never sees a part of it.
+        val length = WEB_REQUEST_HEAD.toLong() + method.encodeToByteArray().size +
+            url.encodeToByteArray().size + pairs.encodeToByteArray().size + bytes.size
+        if (!fits(length)) {
+            node.webView?.fail(requestId)
+            return
+        }
+        outbox += HostEvent.WebResourceRequested(node.id, handler, requestId.toInt(), method, url, pairs, bytes)
+        generation.intValue++
+    }
+
+    override fun resourceCancelled(requestId: Long) = text(PropertyKind.OnWebResourceCancelled, 0, "", requestId)
+
+    override fun scriptResult(requestId: Long, result: Result<String>) {
+        val error = result.exceptionOrNull()
+        if (error == null) {
+            text(PropertyKind.OnWebScriptResult, 0, result.getOrThrow(), requestId)
+        } else {
+            text(
+                PropertyKind.OnWebScriptResult,
+                dev.darkpyonix.composerust.protocol.WebViewWire.FLAG_ERROR,
+                error.message ?: error.toString(),
+                requestId,
+            )
+        }
+    }
+
+    override fun focusLeaving(forward: Boolean) = text(
+        PropertyKind.OnWebFocusLeaving,
+        if (forward) dev.darkpyonix.composerust.protocol.WebViewWire.FOCUS_FORWARD else dev.darkpyonix.composerust.protocol.WebViewWire.FOCUS_BACKWARD,
+        "",
+    )
+
+    override fun processGone(reason: String) = text(PropertyKind.OnWebProcessGone, 0, reason)
+}
+
+/** A `WebView` node: its view in the node's platform view slot, its children in its place until the page shows. */
+@Composable
+private fun WebViewContent(node: Node, modifier: Modifier, table: NodeTable, dispatcher: EventDispatcher) {
+    val sink = remember(node) { WebViewEventSink(node, dispatcher) }
+    sink.dispatcher = dispatcher
+    LaunchedEffect(sink) {
+        snapshotFlow { sink.generation.intValue }.collect {
+            while (sink.hasPending) androidx.compose.runtime.withFrameNanos { sink.flush() }
+        }
+    }
+    // Read here so a change to any of them recomposes this node, and only then is the
+    // settings value made again.
+    val keys = WEB_SETTING_PROPERTIES.map { node.props[it] }
+    val settings = remember(keys) { node.webViewSettings() }
+    val visible = node.flag(PropertyKind.NativeVisible, default = true)
+    val focus = node.nativeFocusRequest
+    dev.darkpyonix.composerust.foundation.HostWebView(
+        nodeId = node.id,
+        modifier = modifier,
+        settings = settings,
+        visible = visible,
+        events = sink,
+        onNode = { view -> node.webView = view },
+        focus = focus?.focus,
+        focusRevision = focus?.revision ?: 0L,
+    ) {
+        Children(node, table, dispatcher)
+    }
+}
+
+/** The properties a `WebView`'s settings are made from. */
+private val WEB_SETTING_PROPERTIES = listOf(
+    PropertyKind.WebUrl,
+    PropertyKind.WebHtml,
+    PropertyKind.WebBaseUrl,
+    PropertyKind.WebDevTools,
+    PropertyKind.WebProfile,
+    PropertyKind.WebDocumentStartScripts,
+    PropertyKind.WebUserAgentSuffix,
+    PropertyKind.WebSchemes,
+    PropertyKind.WebAllowedOrigins,
+    PropertyKind.WebFileRoot,
+)

@@ -57,7 +57,7 @@ The quick way: every app, every path, every edge, all three rates
   Double-click run-probe-v2.cmd (or run run-probe-v2.ps1 in PowerShell) and do not touch the
   mouse until it says "Done". It drags hand-check.exe (the Kotlin/Native renderer), then
   graalvm\bin\hand-check.exe (the GraalVM native image renderer) when it is there, each with
-  resize frames on the CPU (new) and on the GPU (old, DXC_RASTER_RESIZE=0), and then the
+  resize frames on the CPU (new), the window's one drawing path, and then the
   control window (late): the right, bottom and left edges and the bottom right corner at 16, 8
   and 1 ms per mouse move, and the window states once. Every drag has the markers on. It
   prints a table of the results, writes it to probe-logs\summary.md, makes the contact sheets,

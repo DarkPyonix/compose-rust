@@ -7,7 +7,8 @@
 # crate's build script looks next:
 #
 #   compose-rust-renderer-schema-<hash>-<target>.tar.gz and .sha256, for macos-aarch64,
-#   linux-x64, linux-arm64, windows-x64 and ios, and compose-rust-renderer-schema-<hash>.source
+#   linux-x64, linux-arm64, windows-x64 and ios, each desktop one also as <target>-webview
+#   (built with web content, for the crate's `webview` feature), and compose-rust-renderer-schema-<hash>.source
 #   naming the commit and renderer/ tree they were built from.
 #
 # <hash> is compose-rust/schema-hash.txt without 0x. A version tag whose schema and renderer/
@@ -36,7 +37,7 @@
 #   2. Right away, dispatch CI on develop with suites=publish_schema_renderer
 #      (gh workflow run ci.yml --ref develop -f suites=publish_schema_renderer). Until it has
 #      run, a git dependency on that revision finds no renderer for its schema.
-#   3. Check that its plan job reported publish=true and its publish job uploaded five
+#   3. Check that its plan job reported publish=true and its publish job uploaded nine
 #      renderers and the .source file to renderer-dev.
 
 name: Publish schema renderer
@@ -54,6 +55,14 @@ concurrency:
 
 permissions:
   contents: read
+
+env:
+  # Maven Central answers a runner's shared address "429 Too Many Requests" for minutes.
+  # The Kotlin toolchain (Amper) takes its Maven Central URL from this variable, for what it
+  # fetches for itself (the compiler, build tools, compiler plugins, the Kotlin/Native
+  # distribution) and for the Central it adds to every module, so all of it comes from
+  # Google's mirror of Central instead (scripts/tests/amper-central-mirror.test.sh).
+  KOTLIN_DEFAULT_MAVEN_CENTRAL_URL: https://maven-central.storage-download.googleapis.com/maven2
 
 jobs:
   # Heavy: every job below needs this one. A dispatch is always a request, and so is a call
@@ -133,6 +142,39 @@ jobs:
     with:
       part: kit
 
+  # The desktop renderers with web content, as the release carries them.
+  macos-static-webview:
+    needs: plan
+    if: needs.plan.outputs.publish == 'true'
+    uses: ./.github/workflows/static-renderer.yml
+    with:
+      target: macos-aarch64
+      webview: true
+
+  linux-static-webview:
+    needs: plan
+    if: needs.plan.outputs.publish == 'true'
+    uses: ./.github/workflows/static-renderer.yml
+    with:
+      target: linux-x64
+      webview: true
+
+  linux-arm64-static-webview:
+    needs: plan
+    if: needs.plan.outputs.publish == 'true'
+    uses: ./.github/workflows/static-renderer.yml
+    with:
+      target: linux-arm64
+      webview: true
+
+  windows-static-webview:
+    needs: plan
+    if: needs.plan.outputs.publish == 'true'
+    uses: ./.github/workflows/windows-static.yml
+    with:
+      part: kit
+      webview: true
+
   ios:
     needs: plan
     if: needs.plan.outputs.publish == 'true'
@@ -144,17 +186,35 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Restore the Kotlin toolchain, konan and Maven dependencies
+      - uses: ./.github/actions/maven-mirror
+
+      - name: Work out Amper's cache
+        id: amper
+        uses: ./.github/actions/amper-cache
+
+      - name: Restore Amper's toolchain and downloads
+        # Before the first Amper call, so a warm run fetches nothing from Maven Central.
+        id: amper-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.amper.outputs.dir }}
+          key: ${{ steps.amper.outputs.key }}
+          restore-keys: ${{ steps.amper.outputs.prefix }}
+
+      - name: Restore konan and the Maven dependencies
         id: cache-1
         uses: actions/cache/restore@v4
         with:
           path: |
-            ~/Library/Caches/JetBrains/Kotlin
             ~/.konan
             ~/.m2/repository
           key: kotlin-ios-${{ hashFiles('renderer/kotlin', 'renderer/libs.versions.toml', 'renderer/**/module.yaml') }}
           restore-keys: |
             kotlin-ios-
+
+      - name: Install what the AVIF decoder is built with
+        shell: bash
+        run: bash .github/scripts/install-avif-tools.sh
 
       - name: Build the simulator archive
         run: ./renderer/desktop/scripts/build-ios.sh
@@ -180,18 +240,25 @@ jobs:
             ${{ runner.temp }}/artifact/${{ steps.package.outputs.name }}.tar.gz.sha256
           retention-days: 7
 
-      - name: Save the Kotlin toolchain, konan and Maven dependencies (not from a pull request)
+      - name: Save konan and the Maven dependencies (not from a pull request)
         if: github.event_name != 'pull_request' && steps.cache-1.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: |
-            ~/Library/Caches/JetBrains/Kotlin
             ~/.konan
             ~/.m2/repository
           key: ${{ steps.cache-1.outputs.cache-primary-key }}
 
+      - name: Keep Amper's toolchain and downloads for the next run
+        # Saved even when a step above failed: what Amper fetched before it is still good.
+        if: always() && github.event_name != 'pull_request' && steps.amper-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.amper.outputs.dir }}
+          key: ${{ steps.amper-cache.outputs.cache-primary-key }}
+
   publish:
-    needs: [plan, macos-static, linux-static, linux-arm64-static, windows-static, ios]
+    needs: [plan, macos-static, linux-static, linux-arm64-static, windows-static, ios, macos-static-webview, linux-static-webview, linux-arm64-static-webview, windows-static-webview]
     if: needs.plan.outputs.publish == 'true'
     name: Upload the renderers to renderer-dev
     runs-on: ubuntu-latest

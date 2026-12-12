@@ -108,7 +108,7 @@
           <tr><td rowspan="2">Overlays</td><td><code>Dialog</code>, <code>Menu</code>, <code>Sheet</code></td><td>Content over the page. The renderer picks the edge a sheet enters from, and owns the enter and exit.</td></tr>
           <tr><td>messages</td><td>Transient messages are not part of the tree. <code>show_message</code> and <code>Message</code> send them, and they exist in 0.0.2.</td></tr>
           <tr><td rowspan="2">Pictures</td><td><code>Image</code>, <code>Icon</code></td><td>An image from a registered asset; an icon by role.</td></tr>
-          <tr><td><code>Canvas</code></td><td>Custom drawing from a <code>DrawList</code> value. Two equal lists send nothing.</td></tr>
+          <tr><td><code>Canvas</code></td><td>Custom drawing from a <code>DrawList</code> value: shapes, filled and stroked paths, and text anchored by any point of its box. Two equal lists send nothing.</td></tr>
         </tbody>
       </table>
     </div>
@@ -129,7 +129,7 @@
           <tr><td><code>Box!(..)</code></td><td><code>alignment</code>, <code>content</code></td></tr>
           <tr><td><code>ScrollColumn!(..)</code>, <code>ScrollRow!(..)</code>, <code>Card!(..)</code>, <code>Surface!(..)</code>, <code>SelectionContainer!(..)</code>, <code>Spacer!(..)</code></td><td><code>modifier</code>, <code>content</code>. The two scroll containers also take <code>scroll_state</code>, from <code>remember_scroll_state()</code>: its <code>offset()</code>, <code>max_offset()</code> and <code>viewport_size()</code> are in dp along the axis they scroll on, and <code>scroll_to</code> moves them.</td></tr>
           <tr><td><code>Text!(text)</code></td><td><code>type_role</code>, <code>color</code>, <code>text_align</code>, <code>max_lines</code>, <code>overflow</code>, <code>spans</code>, and one parameter per type axis</td></tr>
-          <tr><td><code>TextField!(text, on_value_change)</code></td><td><code>placeholder</code>, <code>multiline</code>, <code>enabled</code>, <code>on_submit</code>, <code>on_focus_lost</code>, <code>on_key_down</code>. <code>text</code> is only the starting text.</td></tr>
+          <tr><td><code>TextField!(text, on_value_change)</code></td><td><code>placeholder</code>, <code>multiline</code>, <code>enabled</code>, <code>on_submit</code>, <code>on_focus_lost</code>, <code>on_key_down</code>, <code>on_paste</code> (asked before a paste; <code>consume</code> refuses it). <code>text</code> is only the starting text.</td></tr>
           <tr><td><code>Button!(label, on_click)</code></td><td><code>variant</code>, <code>kind</code>, <code>icon</code>, <code>enabled</code>, <code>color</code>. An empty label with an icon is an icon button.</td></tr>
           <tr><td><code>Checkbox!(checked, on_change)</code>, <code>RadioButton!(selected, on_change)</code>, <code>Switch!(checked, on_change)</code></td><td><code>enabled</code>. <code>Checkbox!</code> also takes <code>indeterminate</code> (a mixed box, drawn filled with a dash; a press asks for <code>true</code>) and <code>outline_color</code> (the box's border); its corners follow the modifier's <code>corner_radius</code>. A switch also takes <code>track_color</code>, <code>thumb_color</code>, <code>size</code>, <code>thumb_elevation</code> (a soft shadow under the thumb, in dp) and <code>track_border</code> (<code>(width, paint)</code>, a line around the track). Each one left out keeps the design system's look.</td></tr>
           <tr><td><code>Slider!(value, on_change)</code></td><td><code>range</code>, <code>steps</code>, <code>enabled</code></td></tr>
@@ -144,11 +144,11 @@
           <tr><td><code>Tabs!(selected_index)</code></td><td><code>content</code>; each child is one tab</td></tr>
           <tr><td><code>Dialog!(open, on_dismiss)</code>, <code>Sheet!(open, on_dismiss)</code></td><td><code>content</code></td></tr>
           <tr><td><code>Menu!(expanded, on_dismiss)</code></td><td><code>anchor</code>, <code>content</code></td></tr>
-          <tr><td><code>Popover!(open, on_dismiss)</code></td><td><code>anchor</code>, <code>placement</code>, <code>align</code>, <code>offset</code>, <code>scrim</code>, <code>content</code>. Any content in a floating box on its anchor. The renderer keeps the box inside the window. The application owns <code>open</code>: a press outside or Escape only calls <code>on_dismiss</code>.</td></tr>
+          <tr><td><code>Popover!(open, on_dismiss)</code></td><td><code>anchor</code>, <code>placement</code>, <code>align</code>, <code>offset</code>, <code>side_box</code>, <code>scrim</code>, <code>content</code>. Any content in a floating box on its anchor. The renderer keeps the box inside the window. The application owns <code>open</code>: a press outside or Escape only calls <code>on_dismiss</code>. <code>side_box: &amp;handle</code> opens the box beside another widget (one given <code>focus_handle: &amp;handle</code>), such as the card around a chip: it goes below or above that widget and still lines up with the anchor.</td></tr>
           <tr><td><code>Tooltip!(text)</code>, <code>Badge!(..)</code></td><td><code>content</code>; a badge takes <code>value</code>, <code>text</code>, <code>color</code></td></tr>
           <tr><td><code>FloatingAction!(label, on_click)</code></td><td><code>icon</code></td></tr>
           <tr><td><code>SplitPane!(on_change)</code></td><td><code>value</code>, <code>min</code>, <code>max</code>, <code>collapsible</code>, <code>content</code> with exactly two children</td></tr>
-          <tr><td><code>FileDropTarget!(on_files_dropped)</code></td><td><code>on_files_entered</code>, <code>content</code></td></tr>
+          <tr><td><code>FileDropTarget!(on_files_dropped)</code></td><td><code>on_files_entered</code>, <code>on_files_left</code>, <code>content</code></td></tr>
           <tr><td><code>LazyColumn!(..)</code>, <code>LazyRow!(..)</code>, <code>LazyGrid!(..)</code></td><td><code>columns</code> or <code>min_column_width</code> for a grid, <code>state</code> from <code>remember_lazy_list_state()</code> to scroll to an item and read the first item in view, and <code>content = |list| ...</code>. See <a href="lists-and-streaming.html#windowing">Lists &amp; streaming</a>.</td></tr>
           <tr><td><code>Image!(asset_id)</code>, <code>Icon!(asset_id)</code></td><td><code>color</code></td></tr>
           <tr><td><code>Canvas!(draw_list)</code></td><td><code>modifier</code></td></tr>
@@ -178,8 +178,8 @@
       <code>border</code>, <code>elevation</code>, <code>material</code>, <code>motion</code>,
       <code>observe_size</code>, <code>alpha</code> and <code>graphics_layer</code>, plus
       <code>animated_alpha</code>, <code>animated_background</code> and <code>animated_offset</code>,
-      which take a value the renderer animates to (see
-      <a href="writing-ui.html#animation">Animation</a>). The ones ending in <code>_if</code> take an <code>Option</code> or a
+      which take a value the renderer animates to, and <code>keyframes</code>, which takes a
+      repeating keyframe animation (see <a href="writing-ui.html#animation">Animation</a>). The ones ending in <code>_if</code> take an <code>Option</code> or a
       <code>bool</code>, for a modifier that depends on the window. The order of the calls does not
       matter, because each kind has a fixed place in the chain.
     </p>
@@ -245,7 +245,7 @@
       <a href="design-systems.html#palette">Application colours</a>.
     </p>
 
-    <h3 id="colorrole">ColorRole: 45 roles</h3>
+    <h3 id="colorrole">ColorRole: 46 roles</h3>
     <p>
       Every role that names ink is paired with the surface it reads on. <code>OnPrimary</code> is
       the ink for something filled with <code>Primary</code>, and so on.
@@ -261,7 +261,7 @@
           <tr><td>Container</td><td><code>PrimaryContainer</code>, <code>OnPrimaryContainer</code>, <code>SecondaryContainer</code>, <code>OnSecondaryContainer</code>, <code>TertiaryContainer</code>, <code>OnTertiaryContainer</code></td><td>Quiet fills that read as relatives of their accent, each with its own ink.</td></tr>
           <tr><td>Line</td><td><code>Outline</code>, <code>OutlineVariant</code></td><td>Borders and hairlines, strong and quiet.</td></tr>
           <tr><td>Error</td><td><code>Error</code>, <code>OnError</code></td><td>What went wrong, and a destructive action's label.</td></tr>
-          <tr><td>Code</td><td><code>SyntaxKeyword</code>, <code>SyntaxString</code>, <code>SyntaxComment</code> and the other syntax roles, plus <code>DiffAdded</code>, <code>DiffRemoved</code>, <code>DiffModified</code> and their containers and emphasis</td><td>Twenty-two roles that paint code. Each system answers them from its platform's own code editor, and every syntax ink reads at 4.5:1 on <code>SurfaceContainer</code>.</td></tr>
+          <tr><td>Code</td><td><code>SyntaxKeyword</code>, <code>SyntaxString</code>, <code>SyntaxComment</code> and the other syntax roles, plus <code>DiffAdded</code>, <code>DiffRemoved</code>, <code>DiffModified</code> and their containers and emphasis, <code>HoverHighlight</code>, and the debugger's <code>StackFrameHighlight</code> and <code>FocusedStackFrameHighlight</code></td><td>Twenty-three roles that paint code. Each system answers them from its platform's own code editor, and every syntax ink reads at 4.5:1 on <code>SurfaceContainer</code>. <code>HoverHighlight</code> is the one translucent role: the background of the range the pointer rests on, laid over the text so the text and the selection show through. A <code>RangeBackground</code> decoration takes it.</td></tr>
         </tbody>
       </table>
     </div>
@@ -292,6 +292,15 @@
         </tbody>
       </table>
     </div>
+    <p>
+      A rung sets the line height too. To set it yourself, <code>line_height</code> is in sp,
+      and <code>line_height_em</code> is a multiple of the font size, like CSS's unitless
+      <code>line-height</code>: <code>Text!("Total", font_size = 20.0, line_height_em = 1.25)</code>
+      has 25 sp lines, and keeps that proportion when the size changes. <code>Text</code>,
+      <code>TextField</code> and the labels of <code>Button</code> and <code>Chip</code> take it.
+      Where both are given, <code>line_height_em</code> wins, and a multiple that is NaN, zero or
+      negative is the same as none. Text measured for a layout is measured at the same height.
+    </p>
 
     <h3 id="shaperole">ShapeRole, SpaceRole and MotionRole</h3>
     <p>

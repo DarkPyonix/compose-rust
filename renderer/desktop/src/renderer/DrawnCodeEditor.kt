@@ -1,5 +1,7 @@
 package dev.darkpyonix.composerust.foundation.code
 
+import dev.darkpyonix.composerust.foundation.editorEdgeWheel
+import dev.darkpyonix.composerust.foundation.editorWheelGate
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
@@ -338,6 +340,37 @@ private class DrawnState(
         callbacks.onOutput()
     }
 
+    override fun select(start: Int, end: Int) {
+        // What is still being composed is kept first, so the offsets name the line as it is.
+        finishComposing()
+        val caret = model.selection.caret
+        val length = model.document.line(caret.line).length
+        model.selection = CodeSelection(
+            CodePosition(caret.line, start.coerceIn(0, length)),
+            CodePosition(caret.line, end.coerceIn(0, length)),
+        )
+        moved()
+        followCaretMove()
+    }
+
+    override fun composeRegion(start: Int, end: Int) {
+        finishComposing()
+        val caret = model.selection.caret
+        val line = model.document.line(caret.line)
+        val from = min(start, end).coerceIn(0, line.length)
+        val to = max(start, end).coerceIn(0, line.length)
+        if (from == to) return
+        // The text leaves the document and comes back as the composition at the same place,
+        // so the line reads the same and the input method can go on composing it.
+        val text = line.substring(from, to)
+        val at = CodePosition(caret.line, from)
+        model.edit(at, CodePosition(caret.line, to), "")
+        model.selection = CodeSelection.at(at)
+        composing = text
+        moved()
+        composingChanged()
+    }
+
     override fun layout(): TextLayoutResult? = view(model.selection.caret.line).layout
 
     override fun caretRectInRoot(): Rect {
@@ -425,6 +458,13 @@ private class DrawnState(
         val answered = model.hasWaitingQueries
         if (answered) model.answerWaitingQueries()
         return answered || model.caretUntold
+    }
+
+    override fun gutterLineAt(x: Float, y: Float): Int? {
+        // The gutter is the editor's first columns, after a minimap on the left.
+        val inside = x - originX
+        if (inside < 0f || inside >= gutterWidth) return null
+        return gutterLineAtPx(rows, y + docOffset, rowPx)
     }
 
     override fun positionAt(x: Float, y: Float): CodePosition? {
@@ -596,9 +636,12 @@ private fun DrawnSurface(
                     start = with(density) { minimapLeft.toDp() },
                     end = with(density) { minimapRight.toDp() },
                 )
+                .editorEdgeWheel(vertical.edges, vertical = true)
                 .scrollable(vertical.scrollable, Orientation.Vertical)
+                .editorWheelGate()
                 .onGloballyPositioned {
                     state.coordinates = it
+                    hover.coordinates = it
                     reportPlaces()
                 }
                 .drawnTextInput(state)
@@ -610,6 +653,9 @@ private fun DrawnSurface(
                 }
                 .focusable()
                 .onKeyEvent { event ->
+                    // A modifier key pressed or let go while the pointer rests is a rest
+                    // again, with the keys now held.
+                    hover.modifiersChanged(event.modifierBits())
                     // A key that moved the caret or changed the text brings the caret's row
                     // into view; one that did neither leaves the view where the reader put it.
                     val selection = model.selection
@@ -703,14 +749,18 @@ private fun DrawnSurface(
                                         state.moved()
                                         if (pastEdge() != 0f) startAutoScroll()
                                     } else {
-                                        hover.moved(model, if (onLens) null else position)
+                                        hover.place(change.position, density.density)
+                                        hover.moved(model, if (onLens) null else position, event.keyboardModifiers.bits())
                                     }
                                 }
                                 PointerEventType.Release -> {
                                     dragging = false
                                     autoScroll?.cancel()
                                 }
-                                PointerEventType.Exit -> hover.left()
+                                PointerEventType.Exit -> {
+                                    hover.place(change.position, density.density)
+                                    hover.left(event.keyboardModifiers.bits())
+                                }
                                 else -> {}
                             }
                         }
@@ -738,7 +788,8 @@ private fun DrawnSurface(
                 rowPx,
                 Modifier
                     .align(if (look.minimapSide == MinimapSide.Left) Alignment.TopStart else Alignment.TopEnd)
-                    .scrollable(vertical.scrollable, Orientation.Vertical),
+                    .scrollable(vertical.scrollable, Orientation.Vertical)
+                    .editorWheelGate(),
                 padTopPx,
                 padBottomPx,
             )
@@ -897,7 +948,8 @@ private fun DrawScope.drawLines(
     // The view zones after the lines on screen: room that is not text, its text dimmed.
     for (index in 0 until rows.zoneCount) {
         val line = rows.zoneLine(index)
-        if (line < first || line > last) continue
+        // A zone above the first line is on screen with the first line.
+        if (max(line, 0) < first || line > last) continue
         val text = rows.zoneText(index).substringBefore('\n')
         if (text.isEmpty()) continue
         val top = rows.zoneTopPx(index, state.rowPx).toFloat()
@@ -1124,7 +1176,11 @@ private fun drawnKey(event: KeyEvent, state: DrawnState): Boolean {
             if (model.ghostText == null) return false
             model.dismissGhostText()
         }
-        else -> return false
+        // The press of a key that types a character is the editor's too, though the
+        // character itself arrives as an event of its own. Left unconsumed, the press would
+        // bubble to a key handler around the editor, which would hear a letter the editor
+        // typed. Any other key the editor has no use for goes on to that handler.
+        else -> return !command && typesCharacter(event.utf16CodePoint)
     }
     return true
 }
