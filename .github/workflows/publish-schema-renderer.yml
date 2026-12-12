@@ -144,12 +144,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Restore the Kotlin toolchain, konan and Maven dependencies
+      - name: Work out Amper's cache
+        id: amper
+        uses: ./.github/actions/amper-cache
+
+      - name: Restore Amper's toolchain and downloads
+        # Before the first Amper call, so a warm run fetches nothing from Maven Central.
+        id: amper-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.amper.outputs.dir }}
+          key: ${{ steps.amper.outputs.key }}
+          restore-keys: ${{ steps.amper.outputs.prefix }}
+
+      - name: Restore konan and the Maven dependencies
         id: cache-1
         uses: actions/cache/restore@v4
         with:
           path: |
-            ~/Library/Caches/JetBrains/Kotlin
             ~/.konan
             ~/.m2/repository
           key: kotlin-ios-${{ hashFiles('renderer/kotlin', 'renderer/libs.versions.toml', 'renderer/**/module.yaml') }}
@@ -180,15 +192,22 @@ jobs:
             ${{ runner.temp }}/artifact/${{ steps.package.outputs.name }}.tar.gz.sha256
           retention-days: 7
 
-      - name: Save the Kotlin toolchain, konan and Maven dependencies (not from a pull request)
+      - name: Save konan and the Maven dependencies (not from a pull request)
         if: github.event_name != 'pull_request' && steps.cache-1.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: |
-            ~/Library/Caches/JetBrains/Kotlin
             ~/.konan
             ~/.m2/repository
           key: ${{ steps.cache-1.outputs.cache-primary-key }}
+
+      - name: Keep Amper's toolchain and downloads for the next run
+        # Saved even when a step above failed: what Amper fetched before it is still good.
+        if: always() && github.event_name != 'pull_request' && steps.amper-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.amper.outputs.dir }}
+          key: ${{ steps.amper-cache.outputs.cache-primary-key }}
 
   publish:
     needs: [plan, macos-static, linux-static, linux-arm64-static, windows-static, ios]

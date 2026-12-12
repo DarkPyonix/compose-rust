@@ -248,26 +248,11 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     startSingleWindowTurns(window, osMenu)
     // The made-up input of a parity run, when `DXC_SYNTH` asks for it.
     startParityRun(window)
-    drawFirstFrame(window)
 
     application.activateIgnoringOtherApps(true)
     application.run()
     return 0
 }
-
-/**
- * Draws the window's first frame now, rather than on the first tick of its display clock.
- *
- * The window draws on its display's clock, and a turn only asks it for a frame. A window that
- * has just opened can wait a long time for that first tick: on a CI runner it did not come in
- * the half second a run took to end. The Host's frame requests do not wait for it. When the
- * clock does not answer within [STOPPED_CLOCK_MILLIS] the Host is served directly, so the
- * Host had rendered two frames and the process had ended before anything reached the window,
- * and the run never said that a frame was drawn. Drawn here, the first frame reaches the
- * window before the run loop starts, as it did when a turn drew. Every frame after it is the
- * clock's. Returns whether a frame reached the window.
- */
-internal fun drawFirstFrame(window: MacosWindow): Boolean = window.host?.drawFrame() == true
 
 /** How often the single-window scene takes a turn on the main run loop. */
 private const val SINGLE_WINDOW_TURN_SECONDS = 1.0 / 60.0

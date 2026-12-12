@@ -69,7 +69,6 @@ jobs:
             target: linuxX64
             renderer_script: build-linux.sh
             renderer_out: linux
-            toolchain_cache: ~/.cache/JetBrains/Kotlin
             gradle_heap: 11g
             gradle_workers: 4
           - name: macOS, arm64
@@ -77,7 +76,6 @@ jobs:
             target: macosArm64
             renderer_script: build-macos.sh
             renderer_out: macos
-            toolchain_cache: ~/Library/Caches/JetBrains/Kotlin
             gradle_heap: 5g
             gradle_workers: 2
     env:
@@ -85,6 +83,19 @@ jobs:
       FORK_REPO: ${{ github.workspace }}/../repo-fork
     steps:
       - uses: actions/checkout@v4
+
+      - name: Work out Amper's cache
+        id: amper
+        uses: ./.github/actions/amper-cache
+
+      - name: Restore Amper's toolchain and downloads
+        # Before the first Amper call, so a warm run fetches nothing from Maven Central.
+        id: amper-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.amper.outputs.dir }}
+          key: ${{ steps.amper.outputs.key }}
+          restore-keys: ${{ steps.amper.outputs.prefix }}
 
       - name: Free disk space
         if: runner.os == 'Linux'
@@ -139,15 +150,6 @@ jobs:
           key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('renderer/scripts/build-compose.sh') }}
           restore-keys: |
             konan-${{ runner.os }}-${{ runner.arch }}-
-
-      - name: Cache the Kotlin toolchain the renderer builds with
-        id: cache-2
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ matrix.toolchain_cache }}
-          key: kotlin-native-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('renderer/kotlin', 'renderer/libs.versions.toml', 'renderer/**/module.yaml') }}
-          restore-keys: |
-            kotlin-native-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Install the X11, Xext, GL, fontconfig and FreeType development libraries
         if: runner.os == 'Linux'
@@ -323,9 +325,10 @@ jobs:
           path: ~/.konan
           key: ${{ steps.cache-1.outputs.cache-primary-key }}
 
-      - name: Save the Kotlin toolchain the renderer builds with (not from a pull request)
-        if: github.event_name != 'pull_request' && steps.cache-2.outputs.cache-hit != 'true'
+      - name: Keep Amper's toolchain and downloads for the next run
+        # Saved even when a step above failed: what Amper fetched before it is still good.
+        if: always() && github.event_name != 'pull_request' && steps.amper-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: ${{ matrix.toolchain_cache }}
-          key: ${{ steps.cache-2.outputs.cache-primary-key }}
+          path: ${{ steps.amper.outputs.dir }}
+          key: ${{ steps.amper-cache.outputs.cache-primary-key }}
