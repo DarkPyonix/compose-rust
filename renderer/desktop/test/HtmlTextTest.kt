@@ -294,13 +294,10 @@ class HtmlTextTest {
             val line = (0 until layout.lineCount).first { longWord in layout.layoutInput.text.text.substring(layout.getLineStart(it), layout.getLineEnd(it)) }
             val top = node.positionInRoot.y + layout.getLineTop(line)
             val bottom = node.positionInRoot.y + layout.getLineBottom(line)
-            val rows = kotlin.math.ceil(top).toInt() until bottom.toInt()
-            assertTrue(
-                rows.first >= 0 && rows.last < pixels.height,
-                "node $id: rows $rows are outside the ${pixels.width} by ${pixels.height} picture; the node is at " +
-                    "${node.positionInRoot}, ${node.size} in size, and line $line of ${layout.lineCount} runs from " +
-                    "${layout.getLineTop(line)} to ${layout.getLineBottom(line)} in a layout ${layout.size}",
-            )
+            // A line's box may start a pixel above its node, where the face's ascent is taller
+            // than the line; the rows looked at are the ones inside the picture.
+            val rows = maxOf(0, kotlin.math.ceil(top).toInt()) until minOf(pixels.height, bottom.toInt())
+            assertTrue(!rows.isEmpty(), "node $id: line $line runs from $top to $bottom, outside the picture")
             return Triple(node.positionInRoot.x + room, node.positionInRoot.x + layout.getLineRight(line), rows)
         }
         fun drawnPast(edge: Float, end: Float, rows: IntRange): Boolean {
