@@ -100,7 +100,8 @@ pub use font_features::FontFeature;
 pub use fonts::{FontRef, FontRefs, FontStack};
 pub use input::{
     BackRequested, FileDrop, KeyEvent, Modifiers, MotionFinished, NestedScroll, NestedScrollKinds,
-    PointerEvent, PointerKinds, RangeRequest, TextInput, TextInputPhase, pointer_button,
+    PasteRequest, PointerEvent, PointerKinds, RangeRequest, TextInput, TextInputPhase,
+    pointer_button,
 };
 pub use message::{Message, show_message};
 pub use notification::{

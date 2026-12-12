@@ -451,7 +451,7 @@ mod tests {
         );
         assert_eq!(
             MODIFIER_SCHEMA.len(),
-            47,
+            48,
             "the number of modifiers moved: {on_purpose}"
         );
         assert_eq!(

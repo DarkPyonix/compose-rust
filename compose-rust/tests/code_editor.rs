@@ -1713,7 +1713,7 @@ fn fr38_edit_group_round_trips_on_the_wire() {
     let events = compose_rust::codegen::generate_event_vector().unwrap();
     assert_eq!(
         events.len(),
-        1779 + 20 + 32 + 24 + 36 + 171 + 20 + 20 + 16 + 44 + 40 + 40 + 40 + 568 + 20
+        1779 + 20 + 32 + 24 + 36 + 171 + 20 + 20 + 16 + 44 + 40 + 40 + 40 + 568 + 20 + 47
     );
     assert_eq!(&events[1647..1683], wire.as_slice());
 }
@@ -2016,7 +2016,7 @@ fn fr38_selections_round_trip_on_the_wire() {
     let events = include_bytes!("vectors/events.bin");
     assert_eq!(
         events.len(),
-        1779 + 20 + 32 + 24 + 36 + 171 + 20 + 20 + 16 + 44 + 40 + 40 + 40 + 568 + 20
+        1779 + 20 + 32 + 24 + 36 + 171 + 20 + 20 + 16 + 44 + 40 + 40 + 40 + 568 + 20 + 47
     );
     let last = decode_event(&events[1703..1779]).unwrap();
     assert_eq!((last.node_id, last.handler_id), (12, 33));

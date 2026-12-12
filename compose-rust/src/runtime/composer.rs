@@ -199,6 +199,8 @@ pub(crate) enum EventCallback {
     MediaError(Rc<RefCell<dyn FnMut(crate::ui::MediaFailure)>>),
     /// What an input method gave a focused node that is not a text field.
     TextInput(Rc<RefCell<dyn FnMut(crate::TextInput)>>),
+    /// A paste a text field asks about, which the handler consumes to drop it.
+    Paste(Rc<RefCell<dyn FnMut(crate::PasteRequest)>>),
     /// A window's report, or a dragged window passing over a node.
     Window(Rc<RefCell<dyn FnMut(crate::windows::WindowEvent)>>),
     /// Where a scroll container is, for the `ScrollState` bound to it.

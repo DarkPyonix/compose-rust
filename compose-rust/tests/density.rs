@@ -72,7 +72,7 @@ fn fr43_density_event_round_trips() {
     let events = include_bytes!("vectors/events.bin");
     assert_eq!(
         events.len(),
-        1779 + 20 + 32 + 24 + 36 + 171 + 20 + 20 + 16 + 44 + 40 + 40 + 40 + 568 + 20
+        1779 + 20 + 32 + 24 + 36 + 171 + 20 + 20 + 16 + 44 + 40 + 40 + 40 + 568 + 20 + 47
     );
     assert_eq!(decode_event(&events[1779..1799]), Ok(density_changed(2.0)));
     let mut encoded = Vec::new();

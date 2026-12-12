@@ -77,6 +77,7 @@ fn handle(payload: &EventPayload<'_>) {
         EventPayload::WebResourceRequest { .. } => {}
         EventPayload::PowerModeChanged(_) => {}
         EventPayload::TextInput { .. } => {}
+        EventPayload::PasteRequested { .. } => {}
     }
 }
 

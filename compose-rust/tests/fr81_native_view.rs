@@ -152,7 +152,7 @@ fn fr81_native_view_records_round_trip_through_the_protocol_vectors() {
     // web view's 568 and the power mode's 20 come after them.
     assert_eq!(
         EVENTS.len(),
-        FOCUS_AT + FOCUS_LEN + RICH_TEXT_EVENTS_LEN + 20 + 20 + 16 + 44 + 40 + 40 + 40 + 568 + 20
+        FOCUS_AT + FOCUS_LEN + RICH_TEXT_EVENTS_LEN + 20 + 20 + 16 + 44 + 40 + 40 + 40 + 568 + 20 + 47
     );
     for (at, len, event) in [
         (PARENT_AT, PARENT_LEN, vector_parent()),

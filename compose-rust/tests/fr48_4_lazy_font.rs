@@ -329,7 +329,7 @@ fn fr10_lazy_asset_font_ref_round_trips() {
     // web view's 568 and the power mode's 20.
     assert_eq!(
         events.len(),
-        2062 + 20 + 20 + 16 + 44 + 40 + 40 + 40 + 568 + 20
+        2062 + 20 + 20 + 16 + 44 + 40 + 40 + 40 + 568 + 20 + 47
     );
     assert_eq!(decode_event(&events[2062..2082]), Ok(asset_wanted(42)));
 

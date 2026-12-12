@@ -445,6 +445,9 @@ sealed interface Mutation {
      *
      * `vertical` and `horizontal` are where the application asked for it to be drawn and
      * `offsetDp` how far from that edge; null leaves each to the design system.
+     *
+     * `windowId` is the `Window` node it is shown in, and 0 the main window. A window that
+     * no longer exists is answered by the main window.
      */
     data class ShowMessage(
         val handlerId: Long,
@@ -454,6 +457,7 @@ sealed interface Mutation {
         val vertical: MessageVertical? = null,
         val horizontal: MessageHorizontal? = null,
         val offsetDp: Float? = null,
+        val windowId: Int = 0,
     ) : Mutation
 
     /**
@@ -1099,6 +1103,11 @@ object ScrollWire {
             EventPayloadType::ClipboardText => output.push_str(
                 ", val request: Int, val status: Int, val length: Int, val text: String",
             ),
+            // A paste a field asks about: the status word as a clipboard read's, the text's
+            // size in UTF-8 bytes, and the text. Never in `toString` either.
+            EventPayloadType::Paste => {
+                output.push_str(", val status: Int, val length: Int, val text: String")
+            }
             // What an input or output request handed back: a value or a file read, keys joined
             // by NUL, or nothing. Never in `toString`, because it is the application's data.
             EventPayloadType::IoAnswer => {
@@ -1196,6 +1205,14 @@ object ScrollWire {
             output.push_str(
                 ") : HostEvent {\n        override fun toString(): String =\n            \"ClipboardText(request=$request, status=$status, length=$length)\"\n    }\n",
             );
+        } else if event.payload == EventPayloadType::Paste {
+            // What is pasted is what the user copied, so it is kept out of every log line too.
+            writeln!(
+                output,
+                ") : HostEvent {{\n        override fun toString(): String =\n            \"{name}(nodeId=$nodeId, handlerId=$handlerId, status=$status, length=$length)\"\n    }}",
+                name = event.name
+            )
+            .unwrap();
         } else {
             output.push_str(") : HostEvent\n");
         }
@@ -1857,7 +1874,7 @@ object Protocol {
                         Mutation.ReleaseAsset(readU32(batch, base, available, offset + 4).toInt())
                     }
                     TAG_SHOW_MESSAGE -> {
-                        requireRecordLength(length, 40, offset)
+                        requireRecordLength(length, 44, offset)
                         // Tag 0 in either placement word is "the design system's place",
                         // and a placement is both halves or neither.
                         val rawVertical = readU16(batch, base, available, offset + 30)
@@ -1874,6 +1891,7 @@ object Protocol {
                             if (rawVertical == 0) null else messageVertical(rawVertical, offset + 30),
                             if (rawHorizontal == 0) null else messageHorizontal(rawHorizontal, offset + 32),
                             if (rawOffset.isNaN()) null else rawOffset,
+                            readU32(batch, base, available, offset + 40).toInt(),
                         )
                     }
                     TAG_POST_NOTIFICATION -> {
@@ -2092,7 +2110,7 @@ object Protocol {
                 )
                 .unwrap();
             }
-            EventPayloadType::ClipboardText => {
+            EventPayloadType::ClipboardText | EventPayloadType::Paste => {
                 writeln!(
                     output,
                     "                is HostEvent.{} -> event.text.toByteArray(StandardCharsets.UTF_8)",
@@ -2307,6 +2325,8 @@ object Protocol {
             EventPayloadType::FileDialogResult => 36,
             // The request, the status and the length, then the text's reference.
             EventPayloadType::ClipboardText => 36,
+            // The status and the length, then the text's reference.
+            EventPayloadType::Paste => 32,
             // The request and the status, then the data's reference.
             EventPayloadType::IoAnswer => 32,
             // Five words, then the names' and the kinds' references.
@@ -2808,6 +2828,15 @@ object Protocol {
             EventPayloadType::ClipboardText => {
                 writeln!(output, "                is HostEvent.{} -> {{", event.name).unwrap();
                 output.push_str("                    out.putInt(event.request)\n");
+                output.push_str("                    out.putInt(event.status)\n");
+                output.push_str("                    out.putInt(event.length)\n");
+                output.push_str(
+                    "                    writeStringReference(out, recordLength, text!!)\n",
+                );
+                output.push_str("                }\n");
+            }
+            EventPayloadType::Paste => {
+                writeln!(output, "                is HostEvent.{} -> {{", event.name).unwrap();
                 output.push_str("                    out.putInt(event.status)\n");
                 output.push_str("                    out.putInt(event.length)\n");
                 output.push_str(
@@ -4434,6 +4463,22 @@ pub const MASK_VECTOR: Modifier = Modifier::Mask {
     pos_y: 2.0,
 };
 
+/// The size motion the mutation vector puts on node 4 beside its mask: a role, a length, a
+/// cubic-bezier and one axis, every number different, so a field read from the wrong half
+/// of the wrong word cannot pass.
+pub const SIZE_MOTION_VECTOR: Modifier = Modifier::SizeMotion {
+    role: crate::schema::MotionRole::Emphasized,
+    duration_ms: 240.0,
+    curve: Some(crate::schema::Timing::CubicBezier {
+        x1: 0.2,
+        y1: 0.1,
+        x2: 0.4,
+        y2: 1.5,
+    }),
+    width: true,
+    height: false,
+};
+
 /// The five runs the text with span font features is cut into, so the runs the feature
 /// table names (the second and the fifth) are runs the text has.
 pub fn span_font_feature_runs() -> crate::spans::TextSpans {
@@ -4711,9 +4756,10 @@ pub fn generate_mutation_vector() -> Result<Vec<u8>, ProtocolError> {
             duration: crate::schema::MessageDuration::Long,
             placement: None,
             offset_dp: None,
+            window_id: 0,
         },
         // And one that names where it goes: two placement tags and an offset after the
-        // fields every message has.
+        // fields every message has, and the window it is shown in at the end.
         Mutation::ShowMessage {
             handler_id: 0,
             text: "복사했습니다",
@@ -4724,6 +4770,7 @@ pub fn generate_mutation_vector() -> Result<Vec<u8>, ProtocolError> {
                 horizontal: crate::schema::MessageHorizontal::Center,
             }),
             offset_dp: Some(96.0),
+            window_id: 7,
         },
         // The three notification commands: six string references and two closed enums, one
         // string reference, and a bare header that is the shortest record on the wire.
@@ -5491,6 +5538,12 @@ pub fn generate_mutation_vector() -> Result<Vec<u8>, ProtocolError> {
             node_id: 4,
             index: 0,
             modifier: MASK_VECTOR,
+        },
+        // A size motion, four words, on the same node.
+        Mutation::SetModifier {
+            node_id: 4,
+            index: 1,
+            modifier: SIZE_MOTION_VECTOR,
         },
         // The text with span font features gives two of its runs a size and a spacing of
         // their own. It has a role, so they are carried and not drawn.
@@ -6546,12 +6599,24 @@ pub fn generate_event_vector() -> Result<Vec<u8>, ProtocolError> {
         handler_id: 0,
         payload: EventPayload::PowerModeChanged(crate::schema::PowerMode::Low),
     };
+    // A paste a text field asks its handler about before it inserts. Last, so no older
+    // record moves.
+    let paste = HostEvent {
+        node_id: 8,
+        handler_id: 304,
+        payload: EventPayload::PasteRequested {
+            status: crate::clipboard::read_status::TEXT,
+            len: "한글\n줄 🙂".len() as u32,
+            text: "한글\n줄 🙂",
+        },
+    };
     let mut output = Vec::new();
     let mut encoded = Vec::new();
     for event in events
         .iter()
         .chain(&web_view_vector_events())
         .chain(std::iter::once(&power_mode))
+        .chain(std::iter::once(&paste))
     {
         encode_event(event, &mut encoded)?;
         output.extend_from_slice(&encoded);
@@ -6713,7 +6778,8 @@ pub fn generate_vector_description() -> String {
       {{ "type": "WebFocusLeaving", "offset": 2746, "length": 32, "nodeId": 31, "handlerId": 411, "requestId": 0, "flags": 1, "text": "" }},
       {{ "type": "WebProcessGone", "offset": 2778, "length": 40, "nodeId": 31, "handlerId": 412, "requestId": 0, "flags": 0, "text": "crashed" }},
       {{ "type": "NativeViewParent", "offset": 2818, "length": 32, "nodeId": 0, "handlerId": 0, "handle": 1, "kind": 6, "scale": 1.5 }},
-      {{ "type": "PowerModeChanged", "offset": 2850, "length": 20, "nodeId": 0, "handlerId": 0, "mode": "Low" }}
+      {{ "type": "PowerModeChanged", "offset": 2850, "length": 20, "nodeId": 0, "handlerId": 0, "mode": "Low" }},
+      {{ "type": "PasteRequested", "offset": 2870, "length": 47, "nodeId": 8, "handlerId": 304, "status": 1, "textLength": 15, "text": "한글\n줄 🙂" }}
     ]
   }}
 }}
@@ -8040,6 +8106,7 @@ object MeasureRecords {
             "TEXT_SPAN_METRICS_COUNT_AT",
             m::TEXT_SPAN_METRICS_COUNT_AT as i64,
         ),
+        ("TEXT_LINE_HEIGHT_EM_AT", m::TEXT_LINE_HEIGHT_EM_AT as i64),
         ("NODE_ID_AT", m::NODE_ID_AT as i64),
         ("NODE_MIN_WIDTH_AT", m::NODE_MIN_WIDTH_AT as i64),
         ("NODE_MAX_WIDTH_AT", m::NODE_MAX_WIDTH_AT as i64),

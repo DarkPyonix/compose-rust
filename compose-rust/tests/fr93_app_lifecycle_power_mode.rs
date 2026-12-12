@@ -128,7 +128,8 @@ fn fr93_power_mode_event_round_trips() {
     }
 
     let events = include_bytes!("vectors/events.bin");
-    assert_eq!(events.len(), POWER_AT + POWER_LEN);
+    // Only the paste request's 47 bytes follow it.
+    assert_eq!(events.len(), POWER_AT + POWER_LEN + 47);
     assert_eq!(
         decode_event(&events[POWER_AT..POWER_AT + POWER_LEN]),
         Ok(power(PowerMode::Low))

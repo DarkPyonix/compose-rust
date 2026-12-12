@@ -283,6 +283,11 @@ pub enum EventPayloadType {
     /// (0 composition start, 1 update, 2 end, 3 text committed without a composition), then
     /// the text as a string reference. A fixed 28-byte record and its text.
     TextInput,
+    /// A paste a text field asks about before it inserts: a status word (1 text, 2 too long
+    /// to carry, the clipboard read's words), the text's length in UTF-8 bytes, and the text
+    /// as one string reference, empty when it is too long. A fixed 32-byte record and the
+    /// text.
+    Paste,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -296,10 +301,10 @@ pub struct EventSchema {
 pub const SCHEMA_DESCRIPTOR: &str = concat!(
     "compose-rust/v1;",
     "widgets=Column,Row,Box,Text,TextField,Button,Spacer,LazyColumn,ScrollColumn,Image,Icon,Checkbox,RadioButton,Switch,Slider,ProgressIndicator,Divider,Card,Surface,Dialog,Menu,Tabs,TopAppBar,LazyRow,Tooltip,Canvas,DatePicker,TimePicker,Dropdown,Navigation,NavigationItem,Sheet,Scaffold,ScaffoldSlot,LazyGrid,FileDropTarget,ScrollRow,Chip,FloatingAction,Badge,SelectionContainer,SplitPane,CodeEditor,AbsoluteBox,Window,FlowRow,Popover,NativeView,WebView,VideoPlayer,AudioPlayer;",
-    "properties=text,placeholder,enabled,multiline,on_click,on_value_change,on_submit,on_focus_lost,on_key_down,item_count,item_key,on_range_requested,type_role,font_size,font_weight,line_height,letter_spacing,color,text_align,max_lines,overflow,arrangement,spacing,space_role,alignment,variant,asset,checked,steps,determinate,circular,vertical,open,on_dismiss,selected_index,commands,value,min,max,icon,slot,columns,min_column_width,spans,on_files_entered,on_files_dropped,section,count,collapsible,button_kind,decorations,syntax_spans,tab_width,on_edit_rejected,on_hover,on_save,on_decoration_click,folds,gutter_decorations,on_selection_change,font,word_break,overflow_wrap,tab_size,absolute_size,soft_wrap,span_fonts,on_visible_range_change,on_editor_focus_change,on_fold_change,on_composition_change,on_pointer,pointer_kinds,cursor,user_select,island_zoom,window_title,window_size,window_min_size,window_resizable,window_chrome,window_title_bar,window_icon,window_position,window_restore_key,window_zoom_level,drag_from_pointer,on_window_close_requested,on_window_focus_changed,on_window_moved,on_window_drag,on_window_unavailable,on_window_closed,on_window_drag_over,tear_off_key,on_focus_gained,on_key_up,accessible_name,track_color,thumb_color,active_track_color,container_color,check_color,control_size,report_size,scrim,bare,horizontal_spacing,vertical_spacing,horizontal_alignment,vertical_alignment,max_items_in_each_row,placement,align,offset_dp,line_numbers,gutter_min_width_dp,gutter_padding_dp,text_inset_dp,code_editor_colors,on_code_metrics,on_code_scrolled,compact_navigation,on_scroll_changed,collapse_below,snap,max_height_fraction,font_feature_settings,on_motion_finished,on_edit_group_result,on_caret_rect,on_key_preview,on_code_pointer,radio_group,minimap,view_zones,word_wrap,content_scale,thumb_size,placeholder_color,caret_color,icon_asset,presentation,max_width,separator,span_font_features,content_padding_dp,fixed_gutter_columns,thumb_elevation,track_border,sheet_handle,read_only,native_visible,on_native_view_focus,indeterminate,outline_color,rich_text,on_text_format,on_rich_text_changed,fold_column_width_dp,insert_spaces,on_back_requested,sheet_detents,sheet_drag_to_dismiss,active_descendant,shortcut_label,menu_entry,on_files_left,span_metrics,text_field_obscured,text_field_input_kind,scrollbar_width,on_nested_scroll,nested_scroll_kinds,image_playback,media_url,media_asset,media_playing,media_muted,media_volume,media_looping,media_rate,media_controls,media_position_interval_ms,video_poster,media_description,on_media_state_changed,media_background,on_media_error,web_url,web_html,web_base_url,web_dev_tools,web_profile,web_document_start_scripts,web_user_agent_suffix,web_schemes,web_allowed_origins,web_file_root,on_web_navigation_starting,on_web_new_window_requested,on_web_load_finished,on_web_title_changed,on_web_message,on_web_resource_requested,on_web_resource_cancelled,on_web_script_result,on_web_focus_leaving,on_web_process_gone,on_web_view_unavailable,outline_width,mixed_fill,mixed_bar,on_text_input,text_input_caret,popover_side_box;",
-    "modifiers=Empty,Padding,FillMaxWidth,FillMaxHeight,Width,Height,Size,Background,Clickable,PaddingRole,PaddingEach,Weight,Shape,ShapeRole,Border,Elevation,ObserveSize,Motion,Material,Offset,RequiredSize,BorderEach,CornerEach,Shadow,Clip,Alpha,Transform,Transform3D,MatchParentSize,WindowDrag,PressFeedback,Semantics,CornerCurve,BackgroundBrush,SizeIn,AspectRatio,MinTouchTarget,Overlay,Sticky,UnboundedWidth,BorderDash,HoverStyle,FocusRing,PressStyle,WeightUnfilled,Backdrop,Mask;",
+    "properties=text,placeholder,enabled,multiline,on_click,on_value_change,on_submit,on_focus_lost,on_key_down,item_count,item_key,on_range_requested,type_role,font_size,font_weight,line_height,letter_spacing,color,text_align,max_lines,overflow,arrangement,spacing,space_role,alignment,variant,asset,checked,steps,determinate,circular,vertical,open,on_dismiss,selected_index,commands,value,min,max,icon,slot,columns,min_column_width,spans,on_files_entered,on_files_dropped,section,count,collapsible,button_kind,decorations,syntax_spans,tab_width,on_edit_rejected,on_hover,on_save,on_decoration_click,folds,gutter_decorations,on_selection_change,font,word_break,overflow_wrap,tab_size,absolute_size,soft_wrap,span_fonts,on_visible_range_change,on_editor_focus_change,on_fold_change,on_composition_change,on_pointer,pointer_kinds,cursor,user_select,island_zoom,window_title,window_size,window_min_size,window_resizable,window_chrome,window_title_bar,window_icon,window_position,window_restore_key,window_zoom_level,drag_from_pointer,on_window_close_requested,on_window_focus_changed,on_window_moved,on_window_drag,on_window_unavailable,on_window_closed,on_window_drag_over,tear_off_key,on_focus_gained,on_key_up,accessible_name,track_color,thumb_color,active_track_color,container_color,check_color,control_size,report_size,scrim,bare,horizontal_spacing,vertical_spacing,horizontal_alignment,vertical_alignment,max_items_in_each_row,placement,align,offset_dp,line_numbers,gutter_min_width_dp,gutter_padding_dp,text_inset_dp,code_editor_colors,on_code_metrics,on_code_scrolled,compact_navigation,on_scroll_changed,collapse_below,snap,max_height_fraction,font_feature_settings,on_motion_finished,on_edit_group_result,on_caret_rect,on_key_preview,on_code_pointer,radio_group,minimap,view_zones,word_wrap,content_scale,thumb_size,placeholder_color,caret_color,icon_asset,presentation,max_width,separator,span_font_features,content_padding_dp,fixed_gutter_columns,thumb_elevation,track_border,sheet_handle,read_only,native_visible,on_native_view_focus,indeterminate,outline_color,rich_text,on_text_format,on_rich_text_changed,fold_column_width_dp,insert_spaces,on_back_requested,sheet_detents,sheet_drag_to_dismiss,active_descendant,shortcut_label,menu_entry,on_files_left,span_metrics,text_field_obscured,text_field_input_kind,scrollbar_width,on_nested_scroll,nested_scroll_kinds,image_playback,media_url,media_asset,media_playing,media_muted,media_volume,media_looping,media_rate,media_controls,media_position_interval_ms,video_poster,media_description,on_media_state_changed,media_background,on_media_error,web_url,web_html,web_base_url,web_dev_tools,web_profile,web_document_start_scripts,web_user_agent_suffix,web_schemes,web_allowed_origins,web_file_root,on_web_navigation_starting,on_web_new_window_requested,on_web_load_finished,on_web_title_changed,on_web_message,on_web_resource_requested,on_web_resource_cancelled,on_web_script_result,on_web_focus_leaving,on_web_process_gone,on_web_view_unavailable,outline_width,mixed_fill,mixed_bar,on_text_input,text_input_caret,popover_side_box,line_height_em,on_paste;",
+    "modifiers=Empty,Padding,FillMaxWidth,FillMaxHeight,Width,Height,Size,Background,Clickable,PaddingRole,PaddingEach,Weight,Shape,ShapeRole,Border,Elevation,ObserveSize,Motion,Material,Offset,RequiredSize,BorderEach,CornerEach,Shadow,Clip,Alpha,Transform,Transform3D,MatchParentSize,WindowDrag,PressFeedback,Semantics,CornerCurve,BackgroundBrush,SizeIn,AspectRatio,MinTouchTarget,Overlay,Sticky,UnboundedWidth,BorderDash,HoverStyle,FocusRing,PressStyle,WeightUnfilled,Backdrop,Mask,SizeMotion;",
     "keys=Enter,Other;",
-    "events=Clicked,TextChanged,TextSubmitted,FocusLost,ProtocolError,KeyDown,RangeRequested,ValueChanged,WindowSizeChanged,DesignSystemResolved,FilesEntered,FilesDropped,NotificationActivated,NotificationPermissionChanged,CodeChanged,CodeEditRejected,CodeHovered,CodeSaveRequested,DecorationActivated,AnimationEvent,ReducedMotionChanged,Pointer,ZoomChanged,SelectionChanged,VisibleRangeChanged,EditorFocusChanged,FoldChanged,CompositionChanged,WindowCloseRequested,WindowFocusChanged,WindowMoved,WindowDrag,WindowDragOver,WindowUnavailable,WindowClosed,WindowRequested,ApplicationReopen,FocusGained,KeyUp,FileDialogResult,CodeEditGroupResult,ClipboardText,CodeMetrics,CodeScrolled,IoAnswer,FileHandles,StorageLocation,ScrollChanged,NativeViewParent,NativeViewFocus,MotionFinished,CaretRect,PositionRect,CodePointer,ColorSchemeChanged,SelectionsChanged,DensityChanged,TextFormatAtSelection,RichTextChanged,AssetWanted,BackRequested,FilesLeft,NestedScroll,MediaStateChanged,MediaPosition,MediaError,WebViewUnavailable,WebNavigationStarting,WebNewWindowRequested,WebLoadFinished,WebTitleChanged,WebMessage,WebResourceRequested,WebResourceCancelled,WebScriptResult,WebFocusLeaving,WebProcessGone,PowerModeChanged,TextInput;",
+    "events=Clicked,TextChanged,TextSubmitted,FocusLost,ProtocolError,KeyDown,RangeRequested,ValueChanged,WindowSizeChanged,DesignSystemResolved,FilesEntered,FilesDropped,NotificationActivated,NotificationPermissionChanged,CodeChanged,CodeEditRejected,CodeHovered,CodeSaveRequested,DecorationActivated,AnimationEvent,ReducedMotionChanged,Pointer,ZoomChanged,SelectionChanged,VisibleRangeChanged,EditorFocusChanged,FoldChanged,CompositionChanged,WindowCloseRequested,WindowFocusChanged,WindowMoved,WindowDrag,WindowDragOver,WindowUnavailable,WindowClosed,WindowRequested,ApplicationReopen,FocusGained,KeyUp,FileDialogResult,CodeEditGroupResult,ClipboardText,CodeMetrics,CodeScrolled,IoAnswer,FileHandles,StorageLocation,ScrollChanged,NativeViewParent,NativeViewFocus,MotionFinished,CaretRect,PositionRect,CodePointer,ColorSchemeChanged,SelectionsChanged,DensityChanged,TextFormatAtSelection,RichTextChanged,AssetWanted,BackRequested,FilesLeft,NestedScroll,MediaStateChanged,MediaPosition,MediaError,WebViewUnavailable,WebNavigationStarting,WebNewWindowRequested,WebLoadFinished,WebTitleChanged,WebMessage,WebResourceRequested,WebResourceCancelled,WebScriptResult,WebFocusLeaving,WebProcessGone,PowerModeChanged,TextInput,PasteRequested;",
     "windowsizeclasses=Compact,Medium,Expanded;",
     "windowheightclasses=Compact,Medium,Expanded;",
     "commands=Create,SetProp,SetModifier,Insert,Move,Remove,SetText,AppendText,SetTheme,SetWindow,RegisterAsset,ReleaseAsset,ShowMessage,PostNotification,WithdrawNotification,RequestNotificationPermission,EditCode,StartAnimation,ControlAnimation,SetSelection,RevealRange,SetFolded,SetWindowTheme,FocusWindow,RequestFocus,ShowFileDialog,SetOverlayTokens,EditCodeGroup,SetClipboardText,ReadClipboard,SetScrollOffset,StorageCall,FileCall,ReleaseFileHandle,ScrollTo,ScrollIntoView,AttachNativeView,FocusNativeView,QueryPositionRect,InsertSnippet,SetSelections,FormatText,SetRichText,MediaAction,WebViewAction,WebPostMessage,WebEvaluateJavascript,WebAnswerResource,WebFailResource;",
@@ -307,7 +312,7 @@ pub const SCHEMA_DESCRIPTOR: &str = concat!(
     // appending one changes the record's length, so it is part of what the hash covers.
     "overlaytokens=sheet_corner_radius,dialog_corner_radius,popup_corner_radius,sheet_elevation,popup_elevation,dialog_elevation,sheet_padding,dialog_padding,popup_padding,scrim,toast_elevation,toast_corner_radius,toast_container_light,toast_container_dark,toast_content_light,toast_content_dark,toast_border_width,toast_padding_horizontal,toast_padding_vertical,toast_font_size,toast_line_height;",
     // The fields of the message record in wire order, appended to in the same way.
-    "showmessage=handler_id,text,action,duration,vertical,horizontal,offset_dp;",
+    "showmessage=handler_id,text,action,duration,vertical,horizontal,offset_dp,window_id;",
     // The fields of a code editor's hover event in wire order, after the header. Appended to
     // in the same way: a Renderer still writing the shorter record would otherwise be read
     // as broken records rather than refused at the handshake.
@@ -495,7 +500,6 @@ const fn schema_hash() -> u64 {
                 EventPayloadType::RichText => 44,
                 EventPayloadType::Back => 45,
                 EventPayloadType::AssetWanted => 46,
-                // 47 is held by a payload type on another branch.
                 EventPayloadType::NestedScroll => 48,
                 EventPayloadType::WebText => 49,
                 EventPayloadType::WebResourceRequest => 50,
@@ -503,6 +507,7 @@ const fn schema_hash() -> u64 {
                 EventPayloadType::MediaState => 52,
                 EventPayloadType::MediaError => 53,
                 EventPayloadType::TextInput => 54,
+                EventPayloadType::Paste => 47,
             }],
         );
         index += 1;
@@ -3355,7 +3360,32 @@ pub enum Modifier {
         pos_x: f32,
         pos_y: f32,
     },
+    /// Moves this node's size towards the size it is laid out at, on the Renderer's own
+    /// clock, while its children keep the size they measure at. The children sit at the
+    /// start of the node and the node's moving bounds cut them, so a child neither moves
+    /// nor squeezes while the node grows or shrinks around it: what changes is how much of
+    /// it shows.
+    ///
+    /// `role` says how important the change is, as [`Modifier::Motion`] does. A
+    /// `duration_ms` that is not a number, and a `curve` of `None`, leave the length and the
+    /// curve to the role; a number or a curve is the application's own, the same on every
+    /// design system. `width` and `height` say which axes move; at least one does. When the
+    /// reader asked for reduced motion the change takes no time at all, whatever length was
+    /// given. A node with an `OnMotionFinished` handler is told when a run settles, as it is
+    /// for `Motion`.
+    SizeMotion {
+        role: MotionRole,
+        duration_ms: f32,
+        curve: Option<Timing>,
+        width: bool,
+        height: bool,
+    },
 }
+
+/// In a `SizeMotion` value's flags word, the bit that moves the width.
+pub const SIZE_MOTION_WIDTH_BIT: u32 = 1;
+/// In a `SizeMotion` value's flags word, the bit that moves the height.
+pub const SIZE_MOTION_HEIGHT_BIT: u32 = 2;
 
 /// The smoothing a `CornerCurve` value draws with: clamped to 0..=1, NaN as 0.
 pub fn corner_smoothing(smoothing: f32) -> f32 {
@@ -4228,6 +4258,51 @@ const PRESS_STYLE_FIELDS: &[FieldSchema] = &[
     },
 ];
 
+// The role and the length share the first word, the curve's kind and the axes the
+// second, and the curve's four numbers the third and the fourth.
+const SIZE_MOTION_FIELDS: &[FieldSchema] = &[
+    FieldSchema {
+        name: "role",
+        ty: FieldType::Role("MotionRole"),
+        slot: FieldSlot::FirstLow,
+    },
+    FieldSchema {
+        name: "durationMs",
+        ty: FieldType::Float,
+        slot: FieldSlot::FirstHigh,
+    },
+    FieldSchema {
+        name: "timing",
+        ty: FieldType::U32,
+        slot: FieldSlot::SecondLow,
+    },
+    FieldSchema {
+        name: "flags",
+        ty: FieldType::U32,
+        slot: FieldSlot::SecondHigh,
+    },
+    FieldSchema {
+        name: "curveA",
+        ty: FieldType::Float,
+        slot: FieldSlot::ThirdLow,
+    },
+    FieldSchema {
+        name: "curveB",
+        ty: FieldType::Float,
+        slot: FieldSlot::ThirdHigh,
+    },
+    FieldSchema {
+        name: "curveC",
+        ty: FieldType::Float,
+        slot: FieldSlot::FourthLow,
+    },
+    FieldSchema {
+        name: "curveD",
+        ty: FieldType::Float,
+        slot: FieldSlot::FourthHigh,
+    },
+];
+
 pub const MODIFIER_SCHEMA: &[VariantSchema] = &[
     VariantSchema {
         name: "Empty",
@@ -4526,6 +4601,13 @@ pub const MODIFIER_SCHEMA: &[VariantSchema] = &[
         tag: 46,
         extra_words: 1,
         fields: MASK_FIELDS,
+    },
+    // Four words, two past the two every modifier has.
+    VariantSchema {
+        name: "SizeMotion",
+        tag: 49,
+        extra_words: 2,
+        fields: SIZE_MOTION_FIELDS,
     },
 ];
 
@@ -5153,6 +5235,17 @@ crate::extensions::define_property_schema_with_extensions!(define_wire_enum; PRO
     // node not drawn in the same window, is read as none, because a screen being redrawn
     // can name a node that has just gone.
     PopoverSideBox = 272,
+    // The line height as a multiple of the node's font size, like CSS's unitless
+    // `line-height: 1.25`: a 20 sp text at 1.25 has 25 sp lines. Taken by `Text` and by the
+    // labels of `Button`, `Chip` and `TextField`. Where both this and `LineHeight` arrive,
+    // this one is used, because the wire does not say which was set later and a multiple
+    // stays right when the font size changes. NaN, zero, a negative value or an infinity
+    // is no multiple at all, and the line height falls back to `LineHeight` or the role's.
+    LineHeightEm = 231,
+    // The handler a `TextField` asks before it pastes, from the shortcut, the context menu or
+    // any other way the platform pastes. Its synchronous result decides: consumed drops the
+    // paste, anything else inserts it. Absent, the field pastes on its own and asks nobody.
+    OnPaste = 232,
 });
 
 /// What happened, for each event the Renderer can send.
@@ -5698,6 +5791,15 @@ pub enum EventPayload<'a> {
     /// never sends it back.
     TextInput {
         phase: u32,
+        text: &'a str,
+    },
+    /// A text field with an `OnPaste` handler is about to paste, and has not yet. `status`
+    /// is a word from `clipboard::read_status`: text, or text too long to carry. `len` is
+    /// the text's length in UTF-8 bytes and `text` the text the field would insert, empty
+    /// when it is too long. The handler's consume drops the paste.
+    PasteRequested {
+        status: u32,
+        len: u32,
         text: &'a str,
     },
 }
@@ -6448,6 +6550,12 @@ pub const EVENT_SCHEMA: &[EventSchema] = &[
         name: "TextInput",
         tag: 89,
         payload: EventPayloadType::TextInput,
+    },
+    // A text field about to paste, asking its `OnPaste` handler first.
+    EventSchema {
+        name: "PasteRequested",
+        tag: 73,
+        payload: EventPayloadType::Paste,
     },
 ];
 

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -20,6 +21,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.isEditable
 import androidx.compose.ui.semantics.password
 import androidx.compose.foundation.text.KeyboardOptions
@@ -104,6 +107,9 @@ import dev.darkpyonix.composerust.protocol.Modifier as ProtocolModifier
  *
  * Key events are never dispatched while composing: Enter during a Korean composition means
  * "commit the composition", not "submit".
+ *
+ * A field with an `on_paste` handler asks it before every paste, however the paste was
+ * asked for, and inserts nothing when the handler consumes the request ([PasteGuard]).
  */
 /**
  * Added to every text field's modifiers by a platform whose window puts up the text menu
@@ -157,6 +163,8 @@ internal fun HostTextField(
     val focusGainedHandler = node.handler(PropertyKind.OnFocusGained)
     val focusLostHandler = node.handler(PropertyKind.OnFocusLost)
     val compositionHandler = node.handler(PropertyKind.OnCompositionChange)
+    val pasteHandler = node.handler(PropertyKind.OnPaste)
+    val pasteGuard = remember(nodeId) { PasteGuard() }
     val placeholder = node.text(PropertyKind.Placeholder)
     val hostText = node.hostText
     val focusRequest = node.focusRequestRevision
@@ -393,6 +401,10 @@ internal fun HostTextField(
         // the state is the one that exists at the moment the key arrives: that read is the
         // guard that keeps Enter away from Rust during a Korean composition.
         .onPreviewKeyEvent { event ->
+            // A clipboard read the field made to learn whether to offer Paste is followed by
+            // no paste, and a key is the next thing that changes the text. A paste shortcut
+            // reads the clipboard again after this, as the paste itself.
+            pasteGuard.disarm()
             val composingNow = value.composition != null
             if (composingNow && event.type == KeyEventType.KeyDown &&
                 (event.key == Key.Escape || event.key == Key.Back)
@@ -485,6 +497,33 @@ internal fun HostTextField(
 
     val readOnly = node.flag(PropertyKind.ReadOnly, default = false)
 
+    // The clipboard the field reads its pastes from. Wrapped only for a field with a paste
+    // handler, so a field without one reads the clipboard it always did.
+    val outerClipboard = LocalClipboard.current
+    @Suppress("DEPRECATION")
+    val clipboardManager = LocalClipboardManager.current
+    val fieldClipboard = if (pasteHandler == null) {
+        outerClipboard
+    } else {
+        remember(pasteGuard, outerClipboard, clipboardManager) {
+            pasteGuard.clipboard(outerClipboard) {
+                // A platform whose clipboard can only be read by waiting (the browser) has
+                // a manager that answers nothing; the paste is then known by its shape.
+                if (dev.darkpyonix.composerust.ui.platform.ClipboardReads.platform != null) {
+                    null
+                } else {
+                    @Suppress("DEPRECATION")
+                    clipboardManager.getText()?.text
+                }
+            }
+        }
+    }
+    val onValueChange: (TextFieldValue) -> Unit = if (pasteHandler == null) {
+        applyValueChange
+    } else {
+        { next -> if (pasteGuard.allows(value, next, nodeId, pasteHandler, dispatcher)) applyValueChange(next) }
+    }
+
     // The text field's semantics node takes its password flag from the transformation it is
     // created with and never updates it: it compares each new flag against a stored one that
     // is never written. A field that stopped masking would go on telling assistive technology
@@ -495,9 +534,10 @@ internal fun HostTextField(
         if (focusedWhenBuilt) focusRequester.requestFocus()
     }
     key(obscured) {
+        CompositionLocalProvider(LocalClipboard provides fieldClipboard) {
         BasicTextField(
             value = value,
-            onValueChange = applyValueChange,
+            onValueChange = onValueChange,
             modifier = (if (readOnly) inputModifier.semantics { isEditable = false } else inputModifier)
                 // A field of many lines is a text area to a reader.
                 .then(if (multiline) Modifier.semantics { this[MultiLineText] = true } else Modifier)
@@ -585,6 +625,7 @@ internal fun HostTextField(
                 }
             },
         )
+        }
     }
 }
 
