@@ -15,8 +15,7 @@ mod macros {
     use compose_rust::ui::*;
     use compose_rust::windows::{WindowDragEvent, WindowFrame};
     use compose_rust::{
-        FontRefs, KeyEvent, MotionFinished, NestedScroll, NestedScrollKinds, OverflowWrap,
-        PointerEvent, PointerKinds, WordBreak,
+        FontRefs, KeyEvent, MotionFinished, OverflowWrap, PointerEvent, PointerKinds, WordBreak,
     };
 
     pub fn text() {

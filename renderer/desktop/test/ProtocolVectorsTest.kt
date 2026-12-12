@@ -568,7 +568,7 @@ class ProtocolVectorsTest {
         assertEquals(16, length)
         assertEquals(72, out.getShort(0).toInt())
         // Before the nested scroll, the media events, the web view block and the power mode report.
-        val at = 2098
+        val at = 2102
         assertEquals(at + 16 + 44 + 40 + 40 + 40 + 568 + 20, bytes.size)
         assertEquals(bytes.copyOfRange(at, at + 16).toList(), out.array().copyOf(length).toList())
 
@@ -614,7 +614,7 @@ class ProtocolVectorsTest {
             "the two properties come after every older record, and the media records follow",
         )
         val bytes = vectorFile("events.bin").readBytes()
-        assertEquals(2114 + 44 + 40 + 40 + 40 + 568 + 20, bytes.size)
+        assertEquals(2118 + 44 + 40 + 40 + 40 + 568 + 20, bytes.size)
         val out = ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN)
         val length = Protocol.encodeEvent(
             HostEvent.NestedScroll(
@@ -631,7 +631,7 @@ class ProtocolVectorsTest {
             out,
         )
         assertEquals(44, length)
-        assertEquals(bytes.copyOfRange(2114, 2158).toList(), out.array().copyOf(length).toList())
+        assertEquals(bytes.copyOfRange(2118, 2162).toList(), out.array().copyOf(length).toList())
         assertEquals(15, out.getShort(0).toInt())
         // Each name is its own word, the numbers the Host reads.
         val phases = dev.darkpyonix.composerust.protocol.NestedScrollPhase.entries.map { phase ->
@@ -684,8 +684,8 @@ class ProtocolVectorsTest {
             out,
         )
         assertEquals(20, length)
-        assertEquals(2846 + 20, bytes.size)
-        assertEquals(bytes.copyOfRange(2846, 2866).toList(), out.array().copyOf(length).toList())
+        assertEquals(2850 + 20, bytes.size)
+        assertEquals(bytes.copyOfRange(2850, 2870).toList(), out.array().copyOf(length).toList())
         assertEquals(85, out.getShort(0).toInt())
         val words = dev.darkpyonix.composerust.protocol.PowerMode.entries.map { mode ->
             val one = ByteBuffer.allocate(32).order(ByteOrder.LITTLE_ENDIAN)

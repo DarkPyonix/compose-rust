@@ -56,7 +56,7 @@ fn fr44_color_scheme_event_round_trips() {
         1779 + 20 + 32 + 24 + 36 + 171 + 20 + 20 + 16 + 44 + 40 + 40 + 40 + 568 + 20
     );
     assert_eq!(
-        decode_event(&events[1679..1699]),
+        decode_event(&events[1683..1703]),
         Ok(scheme_changed(SystemColorScheme::Dark))
     );
 

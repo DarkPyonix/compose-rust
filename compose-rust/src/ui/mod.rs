@@ -63,8 +63,8 @@ pub use crate::schema::{
     ImagePlayback, Key, MaterialRole, MessageDuration, MessageHorizontal, MessagePlacement,
     MessageVertical, MotionRole, Paint, PopoverAlign, PopoverPlacement, ScrollbarWidth,
     SemanticsRole, ShapeRole, SheetDetents, SheetPresentation, Snap, SpaceRole, TextAlign,
-    TextInputKind, TextOverflow, Theme, TypeRole,
-    VerticalAlignment, WindowHeightClass, WindowSizeClass,
+    TextInputKind, TextOverflow, Theme, TypeRole, VerticalAlignment, WindowHeightClass,
+    WindowSizeClass,
 };
 pub use crate::schema::{ListKind, ParagraphRole};
 pub use crate::spans::TextSpans;
