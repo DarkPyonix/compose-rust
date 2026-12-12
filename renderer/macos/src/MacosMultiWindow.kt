@@ -97,6 +97,11 @@ internal fun runWindows(application: NSApplication, host: ComposeRustHost, asked
         val duties = starts.next()
         if (duties.startReport) reportWindowStart(window)
         if (duties.parityRun) startParityRun(window)
+        // The window the start report is for draws its first frame now, not on its display
+        // clock's first tick (see drawFirstFrame). It opens as the run starts, outside any
+        // frame; a later window can open from inside another window's frame, and is left to
+        // its clock.
+        if (duties.startReport) drawFirstFrame(window)
     }
     // A dialog on node 0 has no `Window` node of its own here, so it goes to the window in
     // use, or the first one open.
