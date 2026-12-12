@@ -1270,6 +1270,21 @@ iOS 메모의 뒤로·실행 취소·공유·더 보기·완료, Gemini의 새 �
 
 **SVG 에셋 아이콘**(이슈 #303). `Icon::asset(AssetId)`(속성 `IconAsset`, 속성 태그 205): FR-16의 SVG 에셋을 아이콘 자리에 그리고, 아이콘의 색(역할 또는 `color`)으로 칠합니다. 채움과 선의 색을 그 색으로 바꾸고 알파는 유지합니다. 아이콘 크기 규칙은 `IconRole` 아이콘과 같습니다. 수용 기준: 검은 선의 SVG를 `ColorRole::Primary` 아이콘으로 그리면 선 픽셀이 Primary 색이고, 밝음과 어두움에서 각각 그 색입니다(fr16_icon_asset_takes_the_icon_tint).
 
+**역할 아이콘 단독 위젯과 A2UI 아이콘 역할** (이슈 #1166). 지금까지 `IconRole`은 `Button`, `Chip`, `MenuItem`, `NavigationItem`의 속성으로만 트리에 닿았고, 단독 `Icon`은 에셋 id만 받았습니다. 그래서 막대나 버튼이 아닌 자리에 아이콘 하나를 놓으려면 애플리케이션이 SVG를 직접 실어야 했습니다. Ember의 A2UI `Icon` 컴포넌트(FR-L43, DarkPyonix/darkpyonix-ember#1245)가 이름으로 고르는 59개 아이콘 중 `IconRole`에 없는 것이 이 이슈의 목록입니다.
+
+1. **`RoleIcon(role: IconRole)`**: 역할 하나를 단독 아이콘으로 그리는 위젯 함수와 같은 이름의 호출 매크로입니다. 매개변수는 `Icon`·`IconAsset`과 같습니다(`modifier`, `color`, `content_scale`, `on_motion_finished`; `content_scale`은 아이콘이 무시합니다). 새 위젯 종류도 새 속성도 없습니다. `WidgetKind::Icon` 노드에 16.5의 `PropertyKind::Icon`(태그 60)으로 역할 태그를 싣고, `color`는 `Icon`과 같이 `Color`로 싣습니다. 경계는 그대로입니다.
+2. Renderer는 `PropertyKind::Icon`이 있는 `Icon` 노드를 버튼과 탐색 항목이 역할을 그리는 것과 같은 경로(`RoleIcon`, `IconArtwork.kt`의 `iconGeometry`)로 그립니다. 크기·선 두께·끝 모양은 그 디자인 시스템의 `rules.icon(role)`이고, 색은 `color`가 있으면 그 색, 없으면 `Icon`과 같이 `OnSurface`입니다. 역할 색은 밝음과 어두움을 따릅니다.
+3. **새 역할**은 `IconRole` 끝에 추가합니다. 기존 태그 1–40(`Delete=40`까지)은 그대로입니다: `AttachFile=41`, `CalendarToday=42`, `Call=43`, `Camera=44`, `Download=45`, `Edit=46`, `Event=47`, `Error=48`, `FastForward=49`, `FavoriteOff=50`, `Folder=51`, `Help=52`, `Info=53`, `LocationOn=54`, `LockOpen=55`, `Mail=56`, `NotificationsOff=57`, `Pause=58`, `Payment=59`, `Phone=60`, `Print=61`, `Rewind=62`, `SkipNext=63`, `SkipPrevious=64`, `StarHalf=65`, `StarOff=66`, `Stop=67`, `Upload=68`, `Visibility=69`, `VisibilityOff=70`, `VolumeDown=71`, `VolumeMute=72`, `VolumeOff=73`, `VolumeUp=74`, `Warning=75`, `MoreVert=76`, `AccountCircle=77`. 기존 `More`는 가로 점 세 개(A2UI `moreHoriz`)이고 `MoreVert`는 세로 점 세 개입니다. 기존 `Person`은 사람 윤곽이고 `AccountCircle`은 원 안의 사람입니다. `Call`은 수화기, `Phone`은 휴대 기기입니다. `VolumeMute`는 음파 없는 스피커, `VolumeOff`는 X가 붙은 스피커입니다. `CalendarToday`는 오늘 칸이 찍힌 달력, `Event`는 체크가 있는 달력입니다.
+4. **그림의 출처**는 기존 역할과 같습니다. 데스크톱·웹·iOS 화면 안의 아이콘과 Android는 `IconArtwork.kt`의 `iconGeometry`(단위 상자 안의 선과 점, 데스크톱 원본과 Android 사본이 같은 파일)에 그린 그림이고, 디자인 시스템이 선 두께와 끝 모양으로 다르게 그립니다. `…Off`와 `VisibilityOff`는 해당 역할의 그림에 대각선을 더한 것입니다. iOS 시스템 탭 막대는 `IosNavigationShell.kt`의 SF Symbol 이름입니다: `paperclip`, `calendar`, `phone`, `camera`, `arrow.down.to.line`, `pencil`, `calendar.badge.clock`, `exclamationmark.circle`, `forward`, `heart.slash`, `folder`, `questionmark.circle`, `info.circle`, `mappin.and.ellipse`, `lock.open`, `envelope`, `bell.slash`, `pause`, `creditcard`, `iphone`, `printer`, `backward`, `forward.end`, `backward.end`, `star.leadinghalf.filled`, `star.slash`, `stop`, `arrow.up.to.line`, `eye`, `eye.slash`, `speaker.wave.1`, `speaker`, `speaker.slash`, `speaker.wave.3`, `exclamationmark.triangle`, `ellipsis.vertical`, `person.crop.circle`(태그 순서).
+
+수용 기준:
+1. `RoleIcon!(role, color = …)`은 `WidgetKind::Icon` 노드에 `Icon=Integer(태그)`와 `Color`를 싣고 `Asset`·`IconAsset`은 싣지 않으며, 함수 형식과 매크로 형식이 같은 배치를 냅니다(fr16_role_icon_sends_its_role_on_the_icon_property, fr39_call_macro_pictures_is_the_function_call).
+2. 새 역할 37개가 태그 41–77로 인코딩·디코딩되고 아이콘 버튼에 닿으며, 기존 태그와 미지의 태그 동작이 변하지 않습니다(fr16_a2ui_icon_roles_have_stable_tags_and_reach_buttons).
+3. Renderer가 역할을 단 `Icon`을 그 시스템의 아이콘 크기로, `color`의 색으로 그리고, 밝음과 어두움에서 각각 그 색이며 프로토콜 오류가 없습니다(fr16_role_icon_draws_its_role_at_icon_size_in_its_tint).
+4. 새 역할마다 그림이 있고 일곱 디자인 시스템과 두 색 구성에서 크기와 선 두께가 있으며, 글자가 빈 아이콘 버튼이 빈 글리프로 남지 않고 역할 이름을 접근성 이름으로 갖습니다(fr16_sample_roles_have_artwork_in_every_system_and_scheme, fr16_sample_icon_buttons_draw_and_have_accessible_names).
+5. 새 역할의 그림은 다른 모든 역할의 그림과 다릅니다. 특히 `MoreVert`≠`More`, `AccountCircle`≠`Person`입니다(fr16_a2ui_roles_have_their_own_artwork).
+6. iOS 시스템 탭 막대는 새 역할마다 위 목록의 심볼을 쓰고, 새 역할의 심볼은 서로 다릅니다(fr16_a2ui_roles_have_their_own_ios_symbols).
+
 ### FR-17 커스텀 드로잉 (`Agreed`)
 
 FR-15의 위젯 25개는 사각형, 모서리, 테두리, 그림자까지입니다. 기존 위젯을 아무리 조합해도 **새 픽셀은 나오지 않습니다.** 차트, 스파크라인, 서명 패드, 커스텀 로딩 표시, 아바타 링이 전부 여기 걸립니다.

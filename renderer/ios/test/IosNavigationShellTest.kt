@@ -5,6 +5,7 @@ import dev.darkpyonix.composerust.foundation.platformNavigationShell
 import dev.darkpyonix.composerust.protocol.IconRole
 import platform.UIKit.UINavigationController
 import platform.UIKit.UITabBarController
+import platform.UIKit.UIImage
 import platform.UIKit.UIViewController
 import platform.UIKit.tabBarItem
 import kotlin.test.AfterTest
@@ -218,5 +219,20 @@ class IosNavigationShellTest {
         assertNotEquals(content, root)
         assertEquals(content.parentViewController, root)
         assertNotNull(platformNavigationShell, "the interpreter has to be able to find it")
+    }
+
+    /**
+     * #1166: every role added for agent-built screens names a symbol of its own, and the
+     * system has an image under that name, so its tab is not drawn without a picture.
+     */
+    @Test
+    fun fr16_a2ui_roles_have_their_own_ios_symbols() {
+        val added = IconRole.entries.filter { it.ordinal + 1 >= 41 }
+        assertEquals(37, added.size)
+        val symbols = added.map { role -> assertNotNull(symbolName(role), "$role has no symbol") }
+        assertEquals(symbols.size, symbols.distinct().size, "two added roles share a symbol: $symbols")
+        for ((role, symbol) in added.zip(symbols)) {
+            assertNotNull(UIImage.systemImageNamed(symbol), "$role names $symbol, which this system does not have")
+        }
     }
 }

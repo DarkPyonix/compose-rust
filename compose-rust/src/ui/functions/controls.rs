@@ -371,11 +371,11 @@ pub fn Separator(
 
 // ----- pictures ---------------------------------------------------------------------------
 
-/// The parameters `Image`, `Icon` and `IconAsset` share.
+/// The parameters `Image`, `Icon`, `IconAsset` and `RoleIcon` share.
 macro_rules! picture {
     (
         $(#[$doc:meta])*
-        $name:ident(asset_id: $asset_ty:ty) = $build:path
+        $name:ident($source:ident: $source_ty:ty) = $build:path
     ) => {
         $(#[$doc])*
         ///
@@ -387,7 +387,7 @@ macro_rules! picture {
         /// motion comes to rest.
         #[Composable(widget)]
         pub fn $name(
-            asset_id: $asset_ty,
+            $source: $source_ty,
             modifier: Modifier,
             #[default(None::<::compose_rust::ui::Paint>)] color: impl Into<Option<Paint>>,
             #[default(None::<::compose_rust::ui::ContentScale>)]
@@ -395,7 +395,7 @@ macro_rules! picture {
             #[default(None::<fn(::compose_rust::MotionFinished)>)]
             on_motion_finished: Option<impl FnMut(MotionFinished) + 'static>,
         ) {
-            let mut scope = $build(asset_id).modifier(modifier);
+            let mut scope = $build($source).modifier(modifier);
             set!(scope; color, content_scale);
             set_some!(scope; on_motion_finished);
             drop(scope);
@@ -429,6 +429,18 @@ picture! {
     /// IconAsset!(asset(AssetKind::Svg, BELL), color = Paint::Role(ColorRole::Primary));
     /// ```
     IconAsset(asset_id: AssetId) = crate::ui::widgets::Icon::asset
+}
+
+picture! {
+    /// One [`IconRole`] drawn on its own, with no asset: the design system's artwork for
+    /// the meaning, at the size an icon has in a button or a navigation destination, and
+    /// in the icon's colour. `color` is that colour, and a colour given as a role follows
+    /// the light and the dark scheme; without it the icon is drawn as an `Icon` is.
+    ///
+    /// ```ignore
+    /// RoleIcon!(IconRole::Warning, color = Paint::Role(ColorRole::Error));
+    /// ```
+    RoleIcon(role: IconRole) = crate::ui::widgets::Icon::role
 }
 
 /// Pixels the widget vocabulary cannot produce. Compose's `Canvas`, with the drawing as a

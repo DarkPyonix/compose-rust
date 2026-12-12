@@ -90,10 +90,10 @@ pub use functions::{
     Badge, Box, Button, Canvas, Card, Checkbox, Chip, Column, DatePicker, Dialog, Divider,
     Dropdown, FileDropTarget, FloatingAction, FlowRow, Icon, IconAsset, Image,
     IndeterminateProgressIndicator, LazyColumn, LazyGrid, LazyRow, LinearProgressIndicator, Menu,
-    MenuItem, NativeView, Navigation, NavigationItem, Popover, ProgressIndicator, RadioButton, Row,
-    Scaffold, ScrollColumn, ScrollRow, Select, SelectionContainer, Separator, Sheet, Slider,
-    Spacer, SplitPane, Submenu, Surface, Switch, Tabs, Text, TextField, TimePicker, Tooltip,
-    TopAppBar, Window,
+    MenuItem, NativeView, Navigation, NavigationItem, Popover, ProgressIndicator, RadioButton,
+    RoleIcon, Row, Scaffold, ScrollColumn, ScrollRow, Select, SelectionContainer, Separator, Sheet,
+    Slider, Spacer, SplitPane, Submenu, Surface, Switch, Tabs, Text, TextField, TimePicker,
+    Tooltip, TopAppBar, Window,
 };
 pub use lazy::LazyListScope;
 pub use lazy_state::{LazyListState, remember_lazy_list_state};
