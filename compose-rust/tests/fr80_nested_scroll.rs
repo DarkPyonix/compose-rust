@@ -164,7 +164,10 @@ fn fr80_nested_scroll_records_round_trip_through_the_protocol_vectors() {
     // The vector's record, byte for byte, with the back request still where it was before
     // and the three media events (40 bytes each) after it.
     // The three media events, the web view block and the power mode report follow it.
-    assert_eq!(EVENTS.len(), NESTED_AT + NESTED_LEN + 3 * 40 + 568 + 20 + 47);
+    assert_eq!(
+        EVENTS.len(),
+        NESTED_AT + NESTED_LEN + 3 * 40 + 568 + 20 + 47
+    );
     assert_eq!(
         u16::from_le_bytes([EVENTS[2082], EVENTS[2083]]),
         70,

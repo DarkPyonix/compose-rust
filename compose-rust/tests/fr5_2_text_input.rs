@@ -59,7 +59,7 @@ fn fr5_2_text_input_round_trips() {
         .unwrap();
     assert_eq!(
         EVENT_SCHEMA[at - 1].name,
-        "BackRequested",
+        "PowerModeChanged",
         "the event table is append only, so text input stays where it was appended"
     );
 

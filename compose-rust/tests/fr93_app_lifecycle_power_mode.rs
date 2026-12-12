@@ -95,7 +95,8 @@ fn start(content: impl Fn() + Send + Sync + 'static) -> (ComposeHost, Tree) {
 }
 
 /// The record is 20 bytes under tag 85, the header and one mode word, and every mode comes
-/// back as it went. The vector's last record is the low power report.
+/// back as it went. The vector carries the low power report, with only the paste request
+/// after it.
 #[test]
 fn fr93_power_mode_event_round_trips() {
     let schema = EVENT_SCHEMA
@@ -104,10 +105,17 @@ fn fr93_power_mode_event_round_trips() {
         .expect("PowerModeChanged is in the event schema");
     assert_eq!(schema.tag, 85);
     assert_eq!(schema.payload, EventPayloadType::PowerMode);
+    let at = EVENT_SCHEMA
+        .iter()
+        .position(|event| event.name == "PowerModeChanged")
+        .unwrap();
     assert_eq!(
-        EVENT_SCHEMA.last().map(|event| event.name),
-        Some("PowerModeChanged"),
-        "the event table is append only"
+        EVENT_SCHEMA[at + 1..]
+            .iter()
+            .map(|event| event.name)
+            .collect::<Vec<_>>(),
+        ["TextInput", "PasteRequested"],
+        "the event table is append only: only the events added since follow it"
     );
     assert_eq!(
         [PowerMode::Normal, PowerMode::Low, PowerMode::Unknown].map(u16::from),

@@ -19,9 +19,9 @@ use compose_rust::schema::{
 const MUTATIONS: &[u8] = include_bytes!("vectors/mutations.bin");
 const EVENTS: &[u8] = include_bytes!("vectors/events.bin");
 /// The web view's eleven events and the `Dom` parent report take 568 bytes of the event
-/// vector, followed only by the 20-byte lifecycle event.
+/// vector, followed only by the 20-byte power mode report and the 47-byte paste request.
 const WEB_EVENTS_LEN: usize = 568;
-const AFTER_WEB_EVENTS_LEN: usize = 20;
+const AFTER_WEB_EVENTS_LEN: usize = 20 + 47;
 
 /// Where the records of a one record batch end, which is where its only record ends.
 fn records_end(batch: &[u8]) -> usize {

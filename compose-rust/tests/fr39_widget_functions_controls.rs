@@ -84,6 +84,9 @@ mod macros {
             size = 20.0,
             indeterminate = true,
             outline_color = ERROR,
+            outline_width = 2.0,
+            mixed_fill = false,
+            mixed_bar = (2.0, 3.0, 1.0),
             on_motion_finished = Some(|_: MotionFinished| {}),
         );
         RadioButton!(
@@ -535,6 +538,7 @@ mod functions {
             Modifier.padding(4.0),
             ERROR,
             ContentScale::FillBounds,
+            None::<ImagePlayback>,
             Some(|_: MotionFinished| {}),
         );
     }

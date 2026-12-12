@@ -685,7 +685,8 @@ class ProtocolVectorsTest {
             out,
         )
         assertEquals(20, length)
-        assertEquals(2850 + 20, bytes.size)
+        // Only the paste request's 47 bytes follow it.
+        assertEquals(2850 + 20 + 47, bytes.size)
         assertEquals(bytes.copyOfRange(2850, 2870).toList(), out.array().copyOf(length).toList())
         assertEquals(85, out.getShort(0).toInt())
         val words = dev.darkpyonix.composerust.protocol.PowerMode.entries.map { mode ->

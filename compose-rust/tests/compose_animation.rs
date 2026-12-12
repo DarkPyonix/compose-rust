@@ -304,7 +304,7 @@ fn fr41_compose_api_offset_and_colour_are_one_transition_each() {
 #[test]
 fn fr41_compose_api_animates_a_3d_matrix() {
     use compose_rust::protocol::BatchEncoder;
-    use compose_rust::{spring_settle_ms, Timing};
+    use compose_rust::{Timing, spring_settle_ms};
     let (sin, cos) = 45.0_f32.to_radians().sin_cos();
     // `rotateY(45deg)`, column-major.
     let turned = [
@@ -450,6 +450,7 @@ fn fr41_initial_value_applies_only_when_the_node_is_created() {
         boxed,
         transitions[0].animation_id,
         AnimatedProperty::Alpha,
+        KeyframeValue::Alpha(1.0),
         KeyframeValue::Alpha(0.5),
         AnimationSpec::STANDARD,
     );

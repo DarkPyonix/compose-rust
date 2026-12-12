@@ -420,7 +420,7 @@ class AssetDeliveryTest {
     }
 
     /**
-     * FR-16 (#1166): an `Icon` that carries a role and no asset draws the design system's
+     * An `Icon` that carries a role and no asset draws the design system's
      * artwork for the role, at the size this system gives that role's icon, and in the
      * icon's colour, light and then dark. `Add` is a cross through the middle of its box,
      * so the middle pixel is the stroke.
