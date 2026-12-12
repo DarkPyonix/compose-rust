@@ -204,7 +204,9 @@ mv "$archive.with-avif" "$archive"
 # private to the library is an undefined symbol in every application's link, so it is
 # caught here, where the archive is made.
 for slot in dxc_avif_bundled_decode dxc_avif_bundled_free; do
-    nm -g "$archive" 2>/dev/null | grep -Eq " [A-Z] _$slot\$" ||
+    # grep reads to the end (no -q): stopping at the first match kills nm with SIGPIPE, and
+    # under pipefail that reads as the slot being absent.
+    nm -g "$archive" 2>/dev/null | grep -E " [A-Z] _$slot\$" >/dev/null ||
         die "the renderer archive does not export the AVIF slot $slot" \
             "c/avif.def defines it; the link has to keep its name."
 done
