@@ -175,25 +175,15 @@ SKIKO_WORK="${DXC_SKIKO_BUILD:-$(dirname "$RENDERER_DIR")/.scratch/skiko-build}"
 RETRY="$SCRIPT_DIR/retry-resolution.sh"
 export DXC_RETRY_LOG="${DXC_RETRY_LOG:-$WORK/build/retry-resolution.log}"
 # On a CI runner Maven Central answers shared addresses "429 Too Many Requests" for minutes,
-# so every Gradle build there reads a mirror of it first (maven-central-mirror.gradle, installed
-# into the Gradle user home's init.d). DXC_MAVEN_CENTRAL_MIRROR names another mirror, or "off".
-MAVEN_CENTRAL_MIRROR="${DXC_MAVEN_CENTRAL_MIRROR:-}"
-if [[ -z "$MAVEN_CENTRAL_MIRROR" && "${GITHUB_ACTIONS:-}" == true ]]; then
-    MAVEN_CENTRAL_MIRROR="https://maven-central.storage-download.googleapis.com/maven2/"
-fi
-if [[ -n "$MAVEN_CENTRAL_MIRROR" && "$MAVEN_CENTRAL_MIRROR" != off ]]; then
-    init_d="${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
-    mkdir -p "$init_d"
-    sed "s#@MIRROR@#$MAVEN_CENTRAL_MIRROR#" "$SCRIPT_DIR/maven-central-mirror.gradle" \
-        > "$init_d/dxc-maven-central-mirror.gradle"
-    echo "==> Gradle reads Maven Central through $MAVEN_CENTRAL_MIRROR first"
-    # The init script cannot reach a buildscript block of a script the fork applies with
-    # `apply from:` (buildSrc/shared.gradle takes the Kotlin Gradle plugin that way), and
-    # Central's 429 there ended the build (run 45546405467). The fork's repos.gradle asks the
-    # mirror this names before Central in every list it builds, that one included; a fork
-    # commit from before it ignores the variable.
-    export COMPOSE_MAVEN_MIRROR="$MAVEN_CENTRAL_MIRROR"
-fi
+# so every Gradle build there reads a mirror of it first (install-maven-mirror.sh puts
+# maven-central-mirror.gradle into the Gradle user home's init.d). DXC_MAVEN_CENTRAL_MIRROR
+# names another mirror, or "off". The init script cannot reach a buildscript block of a script
+# the fork applies with `apply from:` (buildSrc/shared.gradle takes the Kotlin Gradle plugin
+# that way), and Central's 429 there ended the build (run 45546405467), so the script also
+# exports COMPOSE_MAVEN_MIRROR, which the fork's repos.gradle asks before Central in every
+# list it builds; a fork commit from before it ignores the variable.
+mirror_exports="$("$SCRIPT_DIR/install-maven-mirror.sh")"
+eval "$mirror_exports"
 
 die() {
     echo "error: $1" >&2

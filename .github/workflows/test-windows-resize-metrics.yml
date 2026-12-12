@@ -661,6 +661,8 @@ jobs:
 
       - uses: actions/checkout@v4
 
+      - uses: ./.github/actions/maven-mirror
+
       - name: Install upstream GraalVM 25
         # As test-native-renderer.yml's Windows job does.
         uses: graalvm/setup-graalvm@v1
@@ -937,6 +939,8 @@ jobs:
     timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/maven-mirror
 
       - name: Restore Compose for macosArm64
         id: kit-cache

@@ -26,6 +26,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: ./.github/actions/maven-mirror
+
       - name: Cache Liberica NIK
         id: cache-1
         uses: actions/cache/restore@v4
@@ -199,6 +201,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: ./.github/actions/maven-mirror
+
       - name: Free disk space
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost \
@@ -282,6 +286,8 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/maven-mirror
 
       - name: Install upstream GraalVM Community for JDK 25
         uses: graalvm/setup-graalvm@v1
@@ -408,6 +414,8 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/maven-mirror
 
       - name: Install upstream GraalVM Community for JDK 25
         uses: graalvm/setup-graalvm@v1

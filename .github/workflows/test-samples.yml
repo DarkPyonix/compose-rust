@@ -754,6 +754,8 @@ jobs:
         with:
           ref: ${{ inputs.tag || github.sha }}
 
+      - uses: ./.github/actions/maven-mirror
+
       - name: Install the pinned Rust toolchain
         run: |
           rustup toolchain install stable --profile minimal && rustup default stable
@@ -827,6 +829,8 @@ jobs:
         with:
           ref: ${{ inputs.tag || github.sha }}
 
+      - uses: ./.github/actions/maven-mirror
+
       - name: Install the pinned Rust toolchain
         run: |
           rustup toolchain install stable --profile minimal && rustup default stable
@@ -892,6 +896,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.tag || github.sha }}
+
+      - uses: ./.github/actions/maven-mirror
 
       - name: Install the pinned Rust toolchain
         run: |
