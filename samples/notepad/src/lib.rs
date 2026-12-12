@@ -452,9 +452,12 @@ const STYLES: [(&str, ParagraphRole, TypeRole); 5] = [
     ("Monospaced", ParagraphRole::Monostyled, TypeRole::Mono),
 ];
 
+/// One character style: its letter on the bar, its name, and the format it asks for.
+type CharacterStyle = (&'static str, &'static str, fn(Toggle) -> Format);
+
 /// The character styles, as the reference's row of B, I, U and S. Each flips the style on
 /// the selection, or for the next letter where nothing is selected.
-const CHARACTER_STYLES: [(&str, &str, fn(Toggle) -> Format); 4] = [
+const CHARACTER_STYLES: [CharacterStyle; 4] = [
     ("B", "Bold", Format::Bold),
     ("I", "Italic", Format::Italic),
     ("U", "Underline", Format::Underline),
