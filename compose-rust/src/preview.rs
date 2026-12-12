@@ -467,3 +467,111 @@ where
     crate::design::reset_design_system();
     Ok(bytes)
 }
+
+/// Environment variable through which `compose-rust-preview` tells a preview build which
+/// variants of a preview to compose and where to write each batch.
+///
+/// The preview tool builds the crate's library tests with `--cfg compose_rust_preview`. In
+/// that build `#[Preview]` adds one test per preview function that reads this variable and
+/// hands it to [`run_preview_jobs`]. Ordinary builds and ordinary test runs have neither the
+/// test nor anything that reads the variable.
+pub const PREVIEW_JOBS_ENV: &str = "COMPOSE_RUST_PREVIEW_JOBS";
+
+/// One variant of a preview to compose, and the file its mutation batch is written to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PreviewJob {
+    pub size: PreviewSize,
+    pub scheme: ColorScheme,
+    pub system: DesignSystem,
+    pub scale: f32,
+    pub out: std::path::PathBuf,
+}
+
+impl PreviewJob {
+    /// Encode as one tab-separated line: `size`, `scheme`, `system`, `scale`, `out`.
+    pub fn to_line(&self) -> String {
+        let size = match self.size {
+            PreviewSize::Desktop => "Desktop".to_string(),
+            PreviewSize::Laptop => "Laptop".to_string(),
+            PreviewSize::Tablet => "Tablet".to_string(),
+            PreviewSize::Phone => "Phone".to_string(),
+            PreviewSize::Custom(w, h) => format!("{w}x{h}"),
+        };
+        format!(
+            "{size}\t{}\t{}\t{}\t{}",
+            scheme_slug(self.scheme),
+            system_slug(self.system),
+            self.scale,
+            self.out.display()
+        )
+    }
+
+    /// Decode a line written by [`PreviewJob::to_line`].
+    pub fn parse_line(line: &str) -> Result<Self, String> {
+        let fields: Vec<&str> = line.splitn(5, '\t').collect();
+        let [size, scheme, system, scale, out] = fields[..] else {
+            return Err(format!(
+                "a preview job has five tab-separated fields (size, scheme, system, scale, \
+                 output path); got `{line}`"
+            ));
+        };
+        let scheme = match scheme {
+            "light" => ColorScheme::Light,
+            "dark" => ColorScheme::Dark,
+            other => return Err(format!("unknown colour scheme `{other}` in a preview job")),
+        };
+        let system = ALL_DESIGN_SYSTEMS
+            .iter()
+            .copied()
+            .find(|s| system_slug(*s) == system)
+            .ok_or_else(|| format!("unknown design system `{system}` in a preview job"))?;
+        let scale: f32 = scale
+            .parse()
+            .map_err(|_| format!("invalid scale `{scale}` in a preview job"))?;
+        if out.is_empty() {
+            return Err("a preview job has an empty output path".to_string());
+        }
+        Ok(Self {
+            size: PreviewSize::parse(size)?,
+            scheme,
+            system,
+            scale,
+            out: std::path::PathBuf::from(out),
+        })
+    }
+}
+
+const ALL_DESIGN_SYSTEMS: [DesignSystem; 7] = [
+    DesignSystem::Material3,
+    DesignSystem::Cupertino,
+    DesignSystem::Fluent,
+    DesignSystem::Gnome,
+    DesignSystem::Breeze,
+    DesignSystem::Deepin,
+    DesignSystem::LiquidGlass,
+];
+
+/// Compose `render` once per job line in `jobs` and write each mutation batch to its file.
+///
+/// Returns how many batches were written. Blank lines are skipped, so an empty `jobs`
+/// writes nothing. This is what the test `#[Preview]` adds in a preview build calls.
+pub fn run_preview_jobs(
+    jobs: &str,
+    render: fn(&PreviewContext),
+    fixture: Option<&'static str>,
+) -> Result<usize, String> {
+    let mut written = 0;
+    for line in jobs.lines().filter(|l| !l.trim().is_empty()) {
+        let job = PreviewJob::parse_line(line)?;
+        let ctx = PreviewContext::new(job.size, job.scheme, job.system, job.scale, fixture);
+        let batch = render_to_batch(ctx, render)?;
+        if let Some(dir) = job.out.parent() {
+            std::fs::create_dir_all(dir)
+                .map_err(|e| format!("failed to create {}: {e}", dir.display()))?;
+        }
+        std::fs::write(&job.out, &batch)
+            .map_err(|e| format!("failed to write {}: {e}", job.out.display()))?;
+        written += 1;
+    }
+    Ok(written)
+}

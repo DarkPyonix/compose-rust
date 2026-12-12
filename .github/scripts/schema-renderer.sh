@@ -52,7 +52,10 @@ set -euo pipefail
 RELEASE=renderer-dev
 REQUESTED_RELEASE="${SCHEMA_RENDERER_RELEASE-$RELEASE}"
 KEEP_RECENT=20
-TARGETS=(macos-aarch64 linux-x64 linux-arm64 windows-x64 ios)
+# Each desktop system twice: without web content and with it (-webview), which the crate's
+# build script asks for under its `webview` feature. iOS is one package for both.
+TARGETS=(macos-aarch64 linux-x64 linux-arm64 windows-x64 ios
+    macos-aarch64-webview linux-x64-webview linux-arm64-webview windows-x64-webview)
 GH="${GH:-gh}"
 
 fail() {

@@ -6,16 +6,28 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.LayoutModifier
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.LayoutModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.invalidateDraw
+import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.IntrinsicMeasurable
 import androidx.compose.ui.layout.IntrinsicMeasureScope
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.text.LinkAnnotation
@@ -37,6 +49,7 @@ import dev.darkpyonix.composerust.runtime.EventDispatcher
 import dev.darkpyonix.composerust.ui.node.AssetCache
 import dev.darkpyonix.composerust.ui.node.Node
 import dev.darkpyonix.composerust.ui.node.TableError
+import dev.darkpyonix.composerust.ui.widthPxRoundedUp
 
 /**
  * One run of different treatment inside a string.
@@ -138,38 +151,81 @@ internal fun HostRichText(
     /** The colour an animation shows in the draw phase, or the style's own where none does. */
     color: androidx.compose.ui.graphics.ColorProducer? = null,
 ) {
+    HostRichTextWork.composed++
     val input = node.textInput(dev.darkpyonix.composerust.ui.node.LocalInheritedTextStyle.current)
     val density = textDensity(input, LocalDensity.current)
     val fontResolver = LocalFontFamilyResolver.current
-    val resolved = resolveText(
-        input,
-        theme,
-        assets,
-        density,
-        fontResolver,
-        link = { run ->
-            // A link is a press on a range, and a press is the event the boundary already
-            // has. No new event tag for a thing that is already a click.
-            LinkAnnotation.Clickable(
-                tag = "compose-link-${run.start}",
-                linkInteractionListener = {
-                    dispatcher.dispatch(HostEvent.Clicked(node.id, run.handlerId))
+    // Resolving a text and measuring its longest word are the dearest things done here, and a
+    // text is composed again for much that leaves them as they were: a parent recomposing, a
+    // modifier, an animated colour. So they are worked out once and kept. The keys are every
+    // plain value the work reads:
+    // - input: the node's text and everything it is set with. The node hands back the same
+    //   instance until one of its properties or the inherited style changes.
+    // - theme: the roles' type, families, stacks and colours.
+    // - assets: the cache the text's own fonts and brushes are looked up in.
+    // - density: the sizes, tab stops and widths, with the font scale already taken out
+    //   for text in CSS pixels.
+    // - fontResolver: the faces the widths are measured in.
+    // - node and dispatcher: what a link run reports its press to.
+    // What the work reads from snapshot state rather than from these values (a font or brush
+    // that the Host registers or lets go of, a face still loading, the window's size class a
+    // colour can depend on) changes without any key changing. Reading it inside
+    // derivedStateOf is what keeps that right: the kept answer is worked out again when any
+    // of it changes, and the text is composed again with it, exactly as when it was read here
+    // directly on every composition.
+    val shape by remember(input, theme, assets, density, fontResolver, node, dispatcher) {
+        derivedStateOf {
+            HostRichTextWork.resolved++
+            val resolved = resolveText(
+                input,
+                theme,
+                assets,
+                density,
+                fontResolver,
+                link = { run ->
+                    // A link is a press on a range, and a press is the event the boundary
+                    // already has. No new event tag for a thing that is already a click.
+                    LinkAnnotation.Clickable(
+                        tag = "compose-link-${run.start}",
+                        linkInteractionListener = {
+                            dispatcher.dispatch(HostEvent.Clicked(node.id, run.handlerId))
+                        },
+                    )
                 },
             )
-        },
-    )
-    val wordFloor = if (input.softWrap && (input.wordBreak == null || input.wordBreak == WordBreak.Normal) && input.overflowWrap != OverflowWrap.Anywhere) {
-        val words = resolveText(input, theme, assets, density, fontResolver, intrinsicWordBreak = WordBreak.KeepAll)
-        kotlin.math.ceil(MultiParagraphIntrinsics(words.text, words.style, words.placeholders, density, fontResolver).minIntrinsicWidth).toInt()
-    } else 0
-    // A text that may break a token too long for its line anywhere is as narrow as its
-    // widest letter, whatever its tokens are, so a parent that sizes it by the narrowest
-    // width it can take gives it a width it then wraps in. Asked at its own breaks, a
-    // `KeepAll` text would say the width of its longest token, and a 40 letter path in a
-    // narrow column would be laid out wider than the column and cut off.
-    val minContent = resolved.minContentText?.takeIf { input.softWrap }?.let { text ->
-        kotlin.math.ceil(MultiParagraphIntrinsics(text, resolved.style, resolved.minContentPlaceholders, density, fontResolver).minIntrinsicWidth).toInt()
+            // A text that may break a token too long for its line anywhere is as narrow as its
+            // widest letter, whatever its tokens are, so a parent that sizes it by the narrowest
+            // width it can take gives it a width it then wraps in. Asked at its own breaks, a
+            // `KeepAll` text would say the width of its longest token, and a 40 letter path in a
+            // narrow column would be laid out wider than the column and cut off.
+            val minContent = resolved.minContentText?.takeIf { input.softWrap }?.let { text ->
+                kotlin.math.ceil(MultiParagraphIntrinsics(text, resolved.style, resolved.minContentPlaceholders, density, fontResolver).minIntrinsicWidth).toInt()
+            }
+            TextShape(resolved, longestWordWidth(input, theme, assets, density, fontResolver), minContent)
+        }
     }
+    val resolved = shape.resolved
+    val wordFloor = shape.wordFloor
+    val minContent = shape.minContent
+    // A word wider than its line stays whole where CSS keeps it whole. The lines are fitted
+    // at the width the node is given, which is the width the Host measured them at, and the
+    // text is laid out wide enough for the word, which overflows the node's end.
+    val givenWidth = node.modifiers.lastOrNull {
+        it is dev.darkpyonix.composerust.protocol.Modifier.Width || it is dev.darkpyonix.composerust.protocol.Modifier.Size
+    }?.let {
+        when (it) {
+            is dev.darkpyonix.composerust.protocol.Modifier.Width -> it.value
+            is dev.darkpyonix.composerust.protocol.Modifier.Size -> it.width
+            else -> null
+        }
+    }
+    val kept = if (resolved.keepWords && givenWidth != null && !LocalOneLineLabel.current) {
+        val pixels = density.widthPxRoundedUp(givenWidth)
+        remember(resolved.text, resolved.style, pixels, density) { keepWordsWhole(resolved, pixels, density, fontResolver) }
+    } else {
+        null
+    }
+    val laidOut = kept?.resolved ?: resolved
     val runs = node.runsDecodeProblem() ?: resolved.runsProblem
     val fonts = node.fontListProblem() ?: resolved.problems.firstOrNull()
     val problem = when {
@@ -190,17 +246,27 @@ internal fun HostRichText(
             TableError.INVALID_FONT_FEATURES,
         )
     }
+    // And the sizes and letter spacing the runs set, which are left out the same way.
+    val runMetrics = resolved.runMetricsProblem
+    if (runs == null && runMetrics != null) {
+        ReportRuns(
+            node.id,
+            "span metrics on node ${node.id}: $runMetrics; the text is drawn without span metrics",
+            dispatcher,
+            TableError.INVALID_SPAN_METRICS,
+        )
+    }
     // A node selected whole shows it the way a selection does: every letter on the
     // selection colour.
     val text = if (LocalSelectedWhole.current) {
         val background = LocalTextSelectionColors.current.backgroundColor
-        remember(resolved.text, background) {
-            AnnotatedString.Builder(resolved.text).apply {
-                addStyle(SpanStyle(background = background), 0, resolved.text.length)
+        remember(laidOut.text, background) {
+            AnnotatedString.Builder(laidOut.text).apply {
+                addStyle(SpanStyle(background = background), 0, laidOut.text.length)
             }.toAnnotatedString()
         }
     } else {
-        resolved.text
+        laidOut.text
     }
     // Text in CSS pixels is laid out in a density whose font scale is one, so the system's
     // text size does not reach it. Everything else is laid out where it stands.
@@ -211,29 +277,207 @@ internal fun HostRichText(
     CompositionLocalProvider(LocalDensity provides density) {
         // The joiners and spaces that keep or break words steer the layout only: a reader and
         // a lookup by name get the string the Host sent (#1094).
-        val spoken = remember(resolved.text, input.text) { spokenText(resolved.text, input.text) }
-        val named = if (spoken === resolved.text) modifier else modifier.semantics { this.text = spoken }
+        val spoken = remember(laidOut.text, input.text) { spokenText(laidOut.text, input.text) }
+        val named = if (spoken === laidOut.text) modifier else modifier.semantics { this.text = spoken }
         BasicText(
             text = text,
-            modifier = named.then(if (minContent != null) MinContentWidth(minContent) else WordFloor(wordFloor)),
+            modifier = named
+                .then(
+                    if (minContent != null) {
+                        MinContentWidth(minContent)
+                    } else {
+                        wordFloorModifier(wordFloor, keepWords = !oneLine && LocalInWeightedRow.current && keepsWords(input, resolved))
+                    },
+                )
+                .then(if (kept != null) LaidOutAt(kept.layoutWidth) else Modifier),
             style = resolved.style,
             overflow = if (cutShort) TextOverflow.Ellipsis else resolved.overflow,
             softWrap = if (oneLine) false else resolved.softWrap,
             maxLines = if (oneLine) 1 else resolved.maxLines,
-            inlineContent = resolved.inlineContent,
+            inlineContent = laidOut.inlineContent,
             color = color,
         )
     }
 }
 
-private class WordFloor(private val width: Int) : LayoutModifier {
-    override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints) =
-        measurable.measure(constraints).let { placeable ->
-            layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
-        }
+/** What [HostRichText] works out from a text's input, kept while nothing it read changes. */
+private class TextShape(val resolved: ResolvedText, val wordFloor: Int, val minContent: Int?)
+
+/**
+ * Counts what [HostRichText] does, so a test can tell a text that was only composed again
+ * from one that was resolved and measured again.
+ */
+internal object HostRichTextWork {
+    /** Compositions of a text, whether or not anything was worked out again. */
+    var composed = 0
+
+    /** Times a text's input was resolved and its widths measured. */
+    var resolved = 0
+}
+
+/**
+ * Whether a text is drawn inside a `Row` that splits its width by weight. Only there can a
+ * parent leave a text less room than its longest word, and only there is the word laid out
+ * whole and clipped at the edge of that room. Elsewhere the word stays whole and overflows,
+ * as CSS draws it, and the measure call answers its full width.
+ */
+internal val LocalInWeightedRow = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+/**
+ * The width of the longest keep-all word in a text that wraps at CSS `normal` breaks, in
+ * pixels, or 0 where the text has no such floor of its own.
+ */
+internal fun longestWordWidth(
+    input: TextInput,
+    theme: ResolvedTheme,
+    assets: AssetCache,
+    density: androidx.compose.ui.unit.Density,
+    fontResolver: androidx.compose.ui.text.font.FontFamily.Resolver,
+): Int = if (input.softWrap && (input.wordBreak == null || input.wordBreak == WordBreak.Normal) && input.overflowWrap != OverflowWrap.Anywhere) {
+    val words = resolveText(input, theme, assets, density, fontResolver, intrinsicWordBreak = WordBreak.KeepAll)
+    kotlin.math.ceil(MultiParagraphIntrinsics(words.text, words.style, words.placeholders, density, fontResolver).minIntrinsicWidth).toInt()
+} else 0
+
+/**
+ * Whether a text is laid out no narrower than its longest word, even where its parent leaves
+ * less room. Only a text drawn inside a weighted `Row` is asked: the measure call answers a
+ * word's full width instead, and the word overflows.
+ */
+internal fun keepsWords(input: TextInput, resolved: ResolvedText): Boolean =
+    resolved.minContentText == null && resolved.softWrap && resolved.maxLines == Int.MAX_VALUE && input.wordBreak != WordBreak.Normal
+
+/**
+ * Keeps a wrapping text from breaking inside its longest word. Its narrowest width is [width]
+ * (the longest word, where the text's own answer would be narrower). When the parent leaves
+ * less room than that, the text is still laid out at the width of its longest word, so no
+ * word is broken, and it takes only the room it was given: what does not fit is clipped at
+ * that edge rather than drawn over its neighbours. Only a text drawn inside a weighted `Row`
+ * is clipped: that is the one parent that hands a text less room than its longest word.
+ *
+ * A text that asked for `WordBreak.Normal` may break between any two syllables, the way CSS
+ * breaks CJK text, so it is never widened: it wraps at the width it is given, which is also
+ * the width the measure call answers with. Such a text can never be wider than its
+ * constraints, so it gets a node that only measures and no draw node at all.
+ *
+ * The elements compare by value, so a recomposition that hands the same width and the same
+ * choice keeps the node it already has instead of building a new one. A node rebuilt on
+ * every recomposition, and drawn through on every frame, left the graphics memory of a
+ * window being resized settling higher than without it.
+ */
+internal fun wordFloorModifier(width: Int, keepWords: Boolean): Modifier =
+    if (keepWords) KeptWordsElement(width) else WordFloorElement(width)
+
+/** Counts the nodes [wordFloorModifier] builds, so a test can tell a kept node from a rebuilt one. */
+internal object WordFloorNodes {
+    /** Nodes attached, clipping or not. */
+    var attached = 0
+
+    /** Of those, the ones that can clip and so draw. */
+    var clipping = 0
+
+    /** Nodes handed a different width by a recomposition, and changed in place. */
+    var updated = 0
+}
+
+/** A text that is never widened: it measures, and has nothing to clip. */
+private data class WordFloorElement(val width: Int) : ModifierNodeElement<WordFloorNode>() {
+    override fun create() = WordFloorNode(width)
+
+    override fun update(node: WordFloorNode) {
+        WordFloorNodes.updated++
+        node.width = width
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "wordFloor"
+        properties["width"] = width
+        properties["keepWords"] = false
+    }
+}
+
+/** A text laid out no narrower than its longest word, clipped where that is wider than its room. */
+private data class KeptWordsElement(val width: Int) : ModifierNodeElement<KeptWordsNode>() {
+    override fun create() = KeptWordsNode(width)
+
+    override fun update(node: KeptWordsNode) {
+        WordFloorNodes.updated++
+        node.width = width
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "wordFloor"
+        properties["width"] = width
+        properties["keepWords"] = true
+    }
+}
+
+/** The floor's measure, without a floor: the text is measured as it is given. */
+private open class WordFloorNode(var width: Int) : Modifier.Node(), LayoutModifierNode {
+    override fun onAttach() {
+        WordFloorNodes.attached++
+    }
+
+    override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
+        val placeable = measurable.measure(constraints)
+        return layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
+    }
 
     override fun IntrinsicMeasureScope.minIntrinsicWidth(measurable: IntrinsicMeasurable, height: Int): Int =
         maxOf(width, measurable.minIntrinsicWidth(height))
+}
+
+/**
+ * The floor's measure and its clip.
+ *
+ * The clip is taken at the width this layout reports, not at the draw scope's size: the draw
+ * may run with the size of the wider text inside it, and clipping to that would clip nothing.
+ * A text that fits draws straight through, with no clip.
+ */
+private class KeptWordsNode(width: Int) : WordFloorNode(width), DrawModifierNode {
+    private var clipped = false
+    private var shownWidth = 0
+
+    override fun onAttach() {
+        super.onAttach()
+        WordFloorNodes.clipping++
+    }
+
+    override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
+        val floor = if (constraints.hasBoundedWidth) {
+            maxOf(width, measurable.minIntrinsicWidth(constraints.maxHeight))
+        } else {
+            0
+        }
+        val wide = floor > constraints.maxWidth
+        val placeable = measurable.measure(if (wide) constraints.copy(maxWidth = floor) else constraints)
+        val shown = constraints.constrainWidth(placeable.width)
+        val nowClipped = placeable.width > shown
+        // The reported size changing redraws the node, but whether it clips can change at
+        // the same size: a wider word under the same room.
+        if (nowClipped != clipped || (nowClipped && shown != shownWidth)) invalidateDraw()
+        clipped = nowClipped
+        shownWidth = shown
+        return layout(shown, placeable.height) { placeable.placeRelative(0, 0) }
+    }
+
+    override fun ContentDrawScope.draw() {
+        if (clipped) clipRect(right = shownWidth.toFloat()) { this@draw.drawContent() } else drawContent()
+    }
+}
+
+/**
+ * Lays the text out [width] pixels wide inside the width it is given, from its start, so the
+ * word [keepWordsWhole] kept whole is drawn past the end of that width, as CSS draws it.
+ */
+private class LaidOutAt(private val width: Int) : LayoutModifier {
+    override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): androidx.compose.ui.layout.MeasureResult {
+        val placeable = measurable.measure(
+            constraints.copy(minWidth = minOf(constraints.minWidth, width), maxWidth = maxOf(width, constraints.minWidth)),
+        )
+        return layout(constraints.constrainWidth(placeable.width), constraints.constrainHeight(placeable.height)) {
+            placeable.placeRelative(0, 0)
+        }
+    }
 }
 
 /** The narrowest width of a text that may break anywhere: [width], not its longest token. */
@@ -298,11 +542,14 @@ internal fun ThemedText(
 ) {
     val chain = LocalDesignTheme.current.chainFor(style.fontFamily)
     val spans = remember(text, chain) { chain?.spans(text).orEmpty() }
+    // The label set at its face's optical size, after the chain is found by the family the
+    // style asked for.
+    val labelStyle = remember(style) { opticalStyle(style) }
     if (spans.isEmpty()) {
         BasicText(
             text = text,
             modifier = modifier,
-            style = style,
+            style = labelStyle,
             onTextLayout = onTextLayout,
             overflow = overflow,
             softWrap = softWrap,
@@ -313,7 +560,7 @@ internal fun ThemedText(
         BasicText(
             text = AnnotatedString(text, spans),
             modifier = modifier,
-            style = style,
+            style = labelStyle,
             onTextLayout = onTextLayout,
             overflow = overflow,
             softWrap = softWrap,

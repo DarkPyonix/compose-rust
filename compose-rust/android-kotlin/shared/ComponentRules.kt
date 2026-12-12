@@ -46,6 +46,9 @@ internal object Material3Rules : ComponentRules {
      */
     override fun actionKeyShape(theme: ResolvedTheme): Shape = theme.shape(ShapeRole.Full)
 
+    /** Material's pressed state layer: a ripple at a tenth of the content colour. */
+    override fun press(theme: ResolvedTheme): PressLook = PressLook.Ripple(alpha = 0.10f)
+
     override fun elevation(modifier: Modifier, elevation: Dp, shape: Shape, theme: ResolvedTheme): Modifier {
         if (elevation.value <= 0f) return modifier
         // Material 3 raises the surface tone with height as well as casting a shadow. The

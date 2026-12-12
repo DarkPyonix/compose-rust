@@ -104,7 +104,7 @@ class CodeEditorSyntaxFontStyleTest {
             typeStyle.fontWeight ?: FontWeight.Normal,
             typeStyle.fontStyle ?: FontStyle.Normal,
         ).value as FontLoadResult).typeface!!
-        assertEquals(500, typeFace.fontStyle.weight, "type span must resolve to the weight-500 face")
+        assertEquals(500, typeFace.fontStyle.weight.value, "type span must resolve to the weight-500 face")
         assertEquals(FontSlant.UPRIGHT, typeFace.fontStyle.slant, "type span stays upright")
 
         val keywordFace = (resolver.resolve(
@@ -112,7 +112,7 @@ class CodeEditorSyntaxFontStyleTest {
             keywordStyle.fontWeight ?: FontWeight.Normal,
             keywordStyle.fontStyle ?: FontStyle.Normal,
         ).value as FontLoadResult).typeface!!
-        assertEquals(400, keywordFace.fontStyle.weight)
+        assertEquals(400, keywordFace.fontStyle.weight.value)
         assertEquals(FontSlant.UPRIGHT, keywordFace.fontStyle.slant)
     }
 

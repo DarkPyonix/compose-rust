@@ -3,7 +3,7 @@
 package dev.darkpyonix.composerust.ui.platform
 
 import androidx.compose.ui.InternalComposeUiApi
-import androidx.compose.ui.scene.CanvasLayersComposeScene
+import dev.darkpyonix.composerust.ui.SceneFrames
 import dev.darkpyonix.composerust.runtime.LocalWindowActions
 import dev.darkpyonix.composerust.runtime.LocalWindowDrag
 import dev.darkpyonix.composerust.runtime.WindowActions
@@ -110,8 +110,8 @@ class LinuxWindowTest {
     fun fr19_9_content_in_a_linux_window_can_move_it() {
         if (getenv("DISPLAY")?.toKString().isNullOrEmpty()) return
         var unprovided: (() -> Unit)? = null
-        val bare = CanvasLayersComposeScene()
-        bare.setContent { unprovided = LocalWindowDrag.current }
+        val bare = SceneFrames()
+        bare.scene.setContent { unprovided = LocalWindowDrag.current }
         bare.close()
         val window = assertNotNull(LinuxWindow.open(title = "drag", width = 320, height = 240))
         try {

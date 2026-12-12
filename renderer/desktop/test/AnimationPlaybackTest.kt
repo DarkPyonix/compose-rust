@@ -286,6 +286,56 @@ class AnimationPlaybackTest {
     }
 
     /**
+     * A transition whose first keyframe is marked from what is presented, started with
+     * nothing playing on the property, starts from its own first value. The batch that
+     * starts it has already set the node's modifier to the end value, so starting from the
+     * modifier would play from end to end.
+     */
+    @Test
+    fun fr41_2_from_presented_with_nothing_running_starts_from_its_own_value() {
+        node(WidgetKind.Box)
+        table.apply(Mutation.SetModifier(NODE, 0, ProtocolModifier.Alpha(1f)))
+        table.apply(Mutation.SetModifier(NODE, 1, ProtocolModifier.Background(Paint.Literal(0xFFFFFFFF.toInt()))))
+        table.apply(Mutation.SetModifier(NODE, 2, ProtocolModifier.Transform(0f, 1f, -1f, 0f, 0f, 0f, 0.5f, 0.5f)))
+        table.apply(Mutation.StartAnimation(animation(AnimatedProperty.Alpha, alpha(0f), alpha(1f), fromPresented = true)))
+        table.apply(
+            Mutation.StartAnimation(
+                animation(AnimatedProperty.Background, paint(0xFF000000), paint(0xFFFFFFFF), id = 2, fromPresented = true),
+            ),
+        )
+        table.apply(
+            Mutation.StartAnimation(
+                animation(AnimatedProperty.Transform, rotate(0f), rotate(90f), id = 3, fromPresented = true),
+            ),
+        )
+        assertEquals(emptyList(), table.drainErrors())
+
+        frame(0.0)
+        assertClose(0f, shown.alpha.floatValue, "alpha starts from its first keyframe")
+        val background = shown.backgroundOverride()!!
+        assertClose(0f, background.red, "background starts black, red")
+        assertClose(0f, background.blue, "background starts black, blue")
+        assertClose(1f, shown.matrix[0], "transform starts unrotated, a")
+        assertClose(0f, shown.matrix[1], "transform starts unrotated, b")
+
+        frame(500.0)
+        assertClose(0.5f, shown.alpha.floatValue, "alpha half way")
+    }
+
+    /**
+     * Mid-transition, a transition marked from what is presented still carries on from
+     * what the node shows, not from its own first value.
+     */
+    @Test
+    fun fr41_2_from_presented_mid_transition_carries_on_from_what_is_presented() {
+        node(WidgetKind.Box, ProtocolModifier.Alpha(1f))
+        start(animation(AnimatedProperty.Alpha, alpha(0f), alpha(1f)))
+        assertClose(0.5f, alphaAt(500.0), "the first transition half way")
+        start(animation(AnimatedProperty.Alpha, alpha(1f), alpha(0f), id = 2, start = 0L, fromPresented = true))
+        assertClose(0.5f, alphaAt(500.0), "the second starts where the first was, not at 1")
+    }
+
+    /**
      * A higher slot covers a lower one while it is in effect, and the lower one shows from
      * the frame after the higher one ends.
      */
@@ -326,6 +376,43 @@ class AnimationPlaybackTest {
         frame(1600.0)
         assertEquals(0, events.size, "a removed node's animation reports nothing")
         assertTrue(!table.animations.needsFrames(), "and is no longer played")
+    }
+
+    /**
+     * A repeating keyframe animation as `Modifier.keyframes` sends it: an infinite Alternate
+     * opacity in slot 1, three keyframes, no events. Played frame by frame on the frame clock
+     * for 100 iterations and more, it is still running, still asks for frames, still runs
+     * forwards on even iterations and backwards on odd ones, and has reported nothing.
+     */
+    @Test
+    fun fr41_4_keyframes_repeat_forever() {
+        node(WidgetKind.Box, ProtocolModifier.Alpha(1f))
+        val blink = animation(
+            AnimatedProperty.Alpha, alpha(1f), alpha(1f),
+            slot = 1, durationMs = 100f, iterations = Float.POSITIVE_INFINITY,
+            direction = PlaybackDirection.Alternate,
+        ).copy(
+            keyframes = listOf(
+                Keyframe(0f, Timing.Linear, false, alpha(1f)),
+                Keyframe(0.5f, Timing.Linear, false, alpha(0.2f)),
+                Keyframe(1f, Timing.Linear, false, alpha(0.6f)),
+            ),
+        )
+        assertEquals(emptyList(), start(blink))
+
+        // 16 ms frames for a little over 100 iterations of 100 ms.
+        var time = 0.0
+        while (time < 10_100.0) {
+            frame(time)
+            time += 16.0
+        }
+        assertTrue(table.animations.needsFrames(), "still running after 100 iterations")
+        // Iteration 102 runs forwards: a quarter of the way is half way to the middle keyframe.
+        assertClose(0.6f, alphaAt(10_225.0), "iteration 102, forwards")
+        // Iteration 103 runs backwards: a quarter of its time is three quarters of the way.
+        assertClose(0.4f, alphaAt(10_325.0), "iteration 103, backwards")
+        assertTrue(table.animations.needsFrames(), "and is running still")
+        assertEquals(emptyList(), events, "it asked for no events and reported none")
     }
 
     /**

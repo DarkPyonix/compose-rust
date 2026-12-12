@@ -40,7 +40,7 @@
 #    default, so what each costs is a number and not a guess.
 #
 # A hosted runner has no graphics card. Windows' software adapter draws instead, which the
-# window takes only when DXC_D3D12_WARP asks it to; this sets it unless the caller already has.
+# window takes by itself where no hardware adapter makes a device.
 set -euo pipefail
 
 if [[ $# -ne 2 ]]; then
@@ -246,7 +246,6 @@ ls -la "$scratch/alone"
 # The renderer cannot close its own window here, so the self-check ends the process once the
 # frames are in.
 unset COMPOSE_RUST_AUTOEXIT_MS
-export DXC_D3D12_WARP="${DXC_D3D12_WARP:-1}"
 # Started first without the window, which is everything before main returns: the loader,
 # every static constructor of the renderer, Skia and the C++ runtimes. Then with it.
 run_alone "$scratch/alone" "$binary"

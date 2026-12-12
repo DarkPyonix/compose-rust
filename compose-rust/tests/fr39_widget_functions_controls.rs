@@ -84,6 +84,9 @@ mod macros {
             size = 20.0,
             indeterminate = true,
             outline_color = ERROR,
+            outline_width = 2.0,
+            mixed_fill = false,
+            mixed_bar = (2.0, 3.0, 1.0),
             on_motion_finished = Some(|_: MotionFinished| {}),
         );
         RadioButton!(
@@ -184,6 +187,7 @@ mod macros {
             modifier = Modifier.padding(1.0),
             color = PRIMARY,
             content_scale = ContentScale::FillBounds,
+            playback = ImagePlayback::Once,
             on_motion_finished = Some(|_: MotionFinished| {}),
         );
         Icon!(
@@ -191,11 +195,20 @@ mod macros {
             modifier = Modifier.padding(2.0),
             color = OUTLINE,
             content_scale = ContentScale::FillBounds,
+            playback = ImagePlayback::Once,
             on_motion_finished = Some(|_: MotionFinished| {}),
         );
         IconAsset!(
             3,
             modifier = Modifier.padding(3.0),
+            color = ERROR,
+            content_scale = ContentScale::FillBounds,
+            playback = ImagePlayback::Once,
+            on_motion_finished = Some(|_: MotionFinished| {}),
+        );
+        RoleIcon!(
+            IconRole::Warning,
+            modifier = Modifier.padding(4.0),
             color = ERROR,
             content_scale = ContentScale::FillBounds,
             on_motion_finished = Some(|_: MotionFinished| {}),
@@ -206,6 +219,7 @@ mod macros {
         Image!(1);
         Icon!(2);
         IconAsset!(3);
+        RoleIcon!(IconRole::Warning);
     }
 
     pub fn canvas() {
@@ -385,6 +399,7 @@ mod functions {
             15.0,
             600,
             TypeRole::Title,
+            None::<f32>,
             (12.0, 6.0),
             IconRole::Add,
             false,
@@ -426,6 +441,9 @@ mod functions {
             20.0,
             true,
             ERROR,
+            2.0,
+            false,
+            (2.0, 3.0, 1.0),
             Some(|_: MotionFinished| {}),
         );
         RadioButton(
@@ -496,6 +514,7 @@ mod functions {
             Modifier.padding(1.0),
             PRIMARY,
             ContentScale::FillBounds,
+            ImagePlayback::Once,
             Some(|_: MotionFinished| {}),
         );
         Icon(
@@ -503,6 +522,7 @@ mod functions {
             Modifier.padding(2.0),
             OUTLINE,
             ContentScale::FillBounds,
+            ImagePlayback::Once,
             Some(|_: MotionFinished| {}),
         );
         IconAsset(
@@ -510,6 +530,15 @@ mod functions {
             Modifier.padding(3.0),
             ERROR,
             ContentScale::FillBounds,
+            ImagePlayback::Once,
+            Some(|_: MotionFinished| {}),
+        );
+        RoleIcon(
+            IconRole::Warning,
+            Modifier.padding(4.0),
+            ERROR,
+            ContentScale::FillBounds,
+            None::<ImagePlayback>,
             Some(|_: MotionFinished| {}),
         );
     }
@@ -617,6 +646,7 @@ mod functions {
             false,
             2,
             TextOverflow::Ellipsis,
+            None::<f32>,
             Some(|_: MotionFinished| {}),
         );
     }

@@ -1,6 +1,6 @@
 package dev.darkpyonix.composerust.foundation
 
-import androidx.compose.foundation.background
+import dev.darkpyonix.composerust.design.OverlayKind
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -425,7 +425,7 @@ internal fun HostDialog(
                     .fillMaxSize()
                     // A scrim that dims the window dims a platform view too: it is covered.
                     .nativeViewOverlay(coversWindow = scrim.alpha > 0f)
-                    .background(scrim)
+                    .overlayScrim(node.id, scrim, OverlayKind.Dialog, theme)
                     .testTag(dialogTestTag(node.id)),
                 contentAlignment = Alignment.Center,
             ) {
@@ -434,6 +434,7 @@ internal fun HostDialog(
                         modifier
                             .let { if (menuKeys != null) it.menuKeys(menuKeys) else it }
                             .modalOverlaySurface(node.id, surfaceRequester)
+                            .overlayMotion(node.id, OverlayKind.Dialog, theme)
                             .containerDecoration(node, style, theme, overlay = true, role = ContainerRole.Dialog),
                     ) {
                         node.children.forEach { childId ->
@@ -522,8 +523,9 @@ internal fun HostMenu(
             key(anchorId) { RenderNode(anchorId, table, anchorDispatcher, Modifier.focusRequester(anchorRequester)) }
         }
         if (open.value) {
+            val origin = remember(node.id) { OverlayOrigin() }
             Popup(
-                popupPositionProvider = BelowAnchorPositionProvider,
+                popupPositionProvider = rememberOriginReporting(BelowAnchorPositionProvider, origin),
                 properties = PopupProperties(focusable = true),
                 onDismissRequest = {
                     open.set(false)
@@ -545,6 +547,7 @@ internal fun HostMenu(
                 Column(
                     Modifier
                         .testTag(menuPopupTestTag(node.id))
+                        .overlayMotion(node.id, OverlayKind.Anchored, theme, origin)
                         .menuKeys(keys)
                         .containerDecoration(node, style, theme, overlay = true, role = ContainerRole.Menu)
                         .menuWidth(),
@@ -854,6 +857,7 @@ internal fun HostTooltip(
                 Box(
                     Modifier
                         .testTag(tooltipPopupTestTag(node.id))
+                        .overlayMotion(node.id, OverlayKind.Tooltip, theme)
                         .containerDecoration(node, style, theme, overlay = true),
                 ) {
                     ThemedText(

@@ -20,7 +20,15 @@ make_unix_kit() {
     echo a > "$1/libcompose_rust_renderer.a"
     echo h > "$1/libcompose_rust_renderer_api.h"
     echo 0x0000000000000001 > "$1/schema-hash.txt"
+    # Built without web content, as the renderer build scripts record it.
+    : > "$1/renderer.features"
 }
+
+# The packager reads the archive's symbols to check its variant; this nm lists a renderer
+# without web content. webview-variant.test.sh tests that check itself.
+printf '#!/usr/bin/env bash\necho "0000 T _compose_rust_renderer_run"\n' > "$work/nm"
+chmod +x "$work/nm"
+export NM="$work/nm"
 make_windows_kit() {
     make_unix_kit "$1"
     mkdir -p "$1/gcc" "$1/native" "$1/skiko"

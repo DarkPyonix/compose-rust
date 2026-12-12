@@ -1,0 +1,14 @@
+name: Maven Central mirror
+description: >
+  Points every later Gradle build of the job at a Maven Central mirror before Maven Central.
+  GitHub's runners share addresses, and Maven Central answers them "429 Too Many Requests"
+  for minutes at a time. This installs renderer/scripts/maven-central-mirror.gradle into the
+  Gradle user home's init.d and exports COMPOSE_MAVEN_MIRROR and DXC_MAVEN_CENTRAL_MIRROR to
+  the job's environment. Use it right after checkout, before the first step that runs Gradle.
+  DXC_MAVEN_CENTRAL_MIRROR set on the job names another mirror, or "off" for none.
+runs:
+  using: composite
+  steps:
+    - name: Install the Maven Central mirror for Gradle
+      shell: bash
+      run: '"${{ github.action_path }}/../../../renderer/scripts/install-maven-mirror.sh" --github-env'

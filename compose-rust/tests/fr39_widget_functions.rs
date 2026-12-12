@@ -69,7 +69,10 @@ mod macros {
 mod functions {
     use compose_rust::ui::*;
     use compose_rust::windows::WindowDragOver;
-    use compose_rust::{BackRequested, KeyEvent, MotionFinished, PointerEvent, PointerKinds};
+    use compose_rust::{
+        BackRequested, KeyEvent, MotionFinished, NestedScroll, NestedScrollKinds, PointerEvent,
+        PointerKinds, TextInput,
+    };
 
     /// `macros::layout`, every call in the function form.
     pub fn layout() {
@@ -83,6 +86,7 @@ mod functions {
             true,
             Some(|| {}),
             Some((PointerKinds::DOWN, |_: PointerEvent| {})),
+            None::<(NestedScrollKinds, fn(NestedScroll))>,
             Some(|| {}),
             Some(|| {}),
             Some(|_: KeyEvent| {}),
@@ -90,6 +94,8 @@ mod functions {
             None::<&FocusHandle>,
             Some(|_: MotionFinished| {}),
             None::<fn(BackRequested)>,
+            None::<fn(TextInput)>,
+            None::<[f32; 4]>,
             "pane",
             Some(|_: WindowDragOver| {}),
             || {
@@ -103,6 +109,7 @@ mod functions {
                     false,
                     None::<fn()>,
                     None::<(PointerKinds, fn(PointerEvent))>,
+                    None::<(NestedScrollKinds, fn(NestedScroll))>,
                     None::<fn()>,
                     None::<fn()>,
                     None::<fn(KeyEvent)>,
@@ -110,6 +117,8 @@ mod functions {
                     None::<&FocusHandle>,
                     None::<fn(MotionFinished)>,
                     None::<fn(BackRequested)>,
+                    None::<fn(TextInput)>,
+                    None::<[f32; 4]>,
                     None::<&str>,
                     None::<fn(WindowDragOver)>,
                     || {
@@ -118,6 +127,7 @@ mod functions {
                             Alignment::BottomEnd,
                             None::<fn()>,
                             None::<(PointerKinds, fn(PointerEvent))>,
+                            None::<(NestedScrollKinds, fn(NestedScroll))>,
                             None::<fn()>,
                             None::<fn()>,
                             None::<fn(KeyEvent)>,
@@ -125,6 +135,8 @@ mod functions {
                             None::<&FocusHandle>,
                             None::<fn(MotionFinished)>,
                             None::<fn(BackRequested)>,
+                            None::<fn(TextInput)>,
+                            None::<[f32; 4]>,
                             None::<&str>,
                             None::<fn(WindowDragOver)>,
                             || {
@@ -132,6 +144,7 @@ mod functions {
                                     Modifier.width(4.0),
                                     None::<fn()>,
                                     None::<(PointerKinds, fn(PointerEvent))>,
+                                    None::<(NestedScrollKinds, fn(NestedScroll))>,
                                     None::<fn()>,
                                     None::<fn()>,
                                     None::<fn(KeyEvent)>,
@@ -149,8 +162,10 @@ mod functions {
                     Modifier::new(),
                     None::<&ScrollState>,
                     Snap::ItemStart,
+                    ScrollbarWidth::Auto,
                     None::<fn()>,
                     None::<(PointerKinds, fn(PointerEvent))>,
+                    None::<(NestedScrollKinds, fn(NestedScroll))>,
                     None::<fn()>,
                     None::<fn()>,
                     None::<fn(KeyEvent)>,
@@ -163,6 +178,7 @@ mod functions {
                             Modifier::new(),
                             Some(|| {}),
                             None::<(PointerKinds, fn(PointerEvent))>,
+                            None::<(NestedScrollKinds, fn(NestedScroll))>,
                             None::<fn()>,
                             None::<fn()>,
                             None::<fn(KeyEvent)>,
@@ -175,6 +191,7 @@ mod functions {
                                     Modifier::new(),
                                     None::<fn()>,
                                     None::<(PointerKinds, fn(PointerEvent))>,
+                                    None::<(NestedScrollKinds, fn(NestedScroll))>,
                                     None::<fn()>,
                                     None::<fn()>,
                                     None::<fn(KeyEvent)>,
@@ -187,6 +204,7 @@ mod functions {
                                             Modifier::new(),
                                             None::<fn()>,
                                             None::<(PointerKinds, fn(PointerEvent))>,
+                                            None::<(NestedScrollKinds, fn(NestedScroll))>,
                                             None::<fn()>,
                                             None::<fn()>,
                                             None::<fn(KeyEvent)>,
@@ -206,8 +224,10 @@ mod functions {
                     Modifier::new(),
                     None::<&ScrollState>,
                     Snap::None,
+                    ScrollbarWidth::Auto,
                     None::<fn()>,
                     None::<(PointerKinds, fn(PointerEvent))>,
+                    None::<(NestedScrollKinds, fn(NestedScroll))>,
                     None::<fn()>,
                     None::<fn()>,
                     None::<fn(KeyEvent)>,
@@ -242,6 +262,7 @@ mod functions {
             false,
             None::<fn()>,
             None::<(PointerKinds, fn(PointerEvent))>,
+            None::<(NestedScrollKinds, fn(NestedScroll))>,
             None::<fn()>,
             None::<fn()>,
             None::<fn(KeyEvent)>,
@@ -249,6 +270,8 @@ mod functions {
             None::<&FocusHandle>,
             None::<fn(MotionFinished)>,
             None::<fn(BackRequested)>,
+            None::<fn(TextInput)>,
+            None::<[f32; 4]>,
             None::<&str>,
             None::<fn(WindowDragOver)>,
             || {
@@ -262,6 +285,7 @@ mod functions {
                     false,
                     None::<fn()>,
                     None::<(PointerKinds, fn(PointerEvent))>,
+                    None::<(NestedScrollKinds, fn(NestedScroll))>,
                     None::<fn()>,
                     None::<fn()>,
                     None::<fn(KeyEvent)>,
@@ -269,6 +293,8 @@ mod functions {
                     None::<&FocusHandle>,
                     None::<fn(MotionFinished)>,
                     None::<fn(BackRequested)>,
+                    None::<fn(TextInput)>,
+                    None::<[f32; 4]>,
                     None::<&str>,
                     None::<fn(WindowDragOver)>,
                     || {},
