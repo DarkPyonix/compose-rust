@@ -107,6 +107,16 @@ something under `experiments/`; a comment may name it only as being on `develop`
     `develop` is deleted; its commits are in `develop`, so nothing is kept for it, no
     `archive/` tag either. In the forks, `extended` and the upstream branch (`jb-main`) stay, and a branch merged
     into `extended` is deleted the same way.
+11. **Outside repositories need the owner's approval.** No issue, comment, pull request or
+    fork on a repository outside the DarkPyonix, thisisthepy and LogitAI organizations (for
+    example DioxusLabs/blitz) without the owner's explicit approval, asked through the leader
+    first. An upstream bug stays as our own issue, patch and SPEC note until the owner approves
+    posting (owner, 2026-12-12).
+12. **Keep external libraries on their latest release, and drop patches they make unneeded.**
+    An upstream fix stays as our own local patch. Every external library moves to its latest
+    release, and each upgrade re-tests every patch against it and deletes, in the same pull
+    request, each one the new release makes unneeded. A patch outliving its reason hides what
+    upstream already fixed and makes the next upgrade harder (owner, 2026-12-12).
 
 ### Releasing
 
