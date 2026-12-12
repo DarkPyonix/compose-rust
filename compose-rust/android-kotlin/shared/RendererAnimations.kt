@@ -575,6 +575,8 @@ class AnimationTable internal constructor(private val table: NodeTable) {
      * it away and knows.
      */
     internal fun afterBatch(fail: (Int, String) -> Unit) {
+        // Every batch asks, and most have no animation playing: the iterator is an object.
+        if (entries.isEmpty()) return
         val iterator = entries.iterator()
         while (iterator.hasNext()) {
             val entry = iterator.next()
