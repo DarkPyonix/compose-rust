@@ -420,7 +420,10 @@ class CodeEditorInputHooksTest {
                 waitForIdle()
 
                 val keys = connection.nodeEvents.filterIsInstance<HostEvent.KeyDown>()
-                val atBox = keys.filter { it.nodeId == box }
+                // Control by itself, going down before the Z, is a key nobody has a use for,
+                // and bubbles as F5 does. What is asked here is where the letter and the
+                // command went.
+                val atBox = keys.filter { it.nodeId == box && it.text != "Control" }
                 assertEquals(listOf(ProtocolKey.F5), atBox.map { it.key }, "$path: the box heard $atBox")
                 assertEquals(boxKeys, atBox.single().handlerId)
                 assertTrue(keys.any { it.nodeId == EDITOR && it.key == ProtocolKey.F5 }, "$path: F5 was not offered to the preview first")

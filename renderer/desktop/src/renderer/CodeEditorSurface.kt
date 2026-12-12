@@ -76,8 +76,10 @@ import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.utf16CodePoint
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isAltPressed
@@ -1738,6 +1740,16 @@ private fun FieldSurface(
                                     if (callbacks.onKeyPreview(event, window.state.composition != null)) return@onPreviewKeyEvent true
                                     if (event.type == KeyEventType.KeyDown) window.keyDown()
                                     handleKey(event, window, look, callbacks, clipboard) { layoutHolder[0]?.invoke() }
+                                }
+                                // The press of a key that types a character is the editor's,
+                                // though the field takes the character from an event of its
+                                // own and leaves the press. Heard here on its way back up, the
+                                // press stops, so a key handler around the editor does not
+                                // hear a letter the editor typed.
+                                .onKeyEvent { event ->
+                                    val command = if (look.commandIsMeta) event.isMetaPressed else event.isCtrlPressed
+                                    event.type == KeyEventType.KeyDown && window.state.composition == null &&
+                                        !command && typesCharacter(event.utf16CodePoint)
                                 }
                                 .pointerInput(window, look) {
                                     awaitPointerEventScope {
