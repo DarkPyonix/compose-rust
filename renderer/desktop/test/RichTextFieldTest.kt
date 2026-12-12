@@ -43,6 +43,15 @@ private fun richField(text: String) = listOf(
     Mutation.SetProp(FIELD, PropertyKind.OnCompositionChange, PropertyValue.Integer(COMPOSITION_HANDLER)),
 )
 
+/**
+ * Answers the click a test sends with [command], and nothing else: the field's own reports
+ * of its formatting and its document are events too, and answering those with the command
+ * would send it again for every report it causes.
+ */
+private fun FakeHostConnection.answerClick(command: Mutation) {
+    respondWith { event -> if (event is HostEvent.Clicked) HostResponse(listOf(command)) else HostResponse() }
+}
+
 /** The bold UTF-16 units of the last document the field sent. */
 private fun FakeHostConnection.lastBold(): List<Int> {
     val document = events.filterIsInstance<HostEvent.RichTextChanged>().last()
@@ -73,7 +82,7 @@ class RichTextFieldTest {
         var editor: ((TextFieldValue) -> Unit)? = null
         hostTextFieldValueHook = { update -> editor = update }
         val connection = FakeHostConnection(richField("hello world"))
-        connection.respondWith { HostResponse(listOf(Mutation.FormatText(FIELD, FormatOp.Bold, 2, null))) }
+        connection.answerClick(Mutation.FormatText(FIELD, FormatOp.Bold, 2, null))
         lateinit var host: ComposeRustHost
         setContent { host = rememberComposeRustHost(connection); ComposeRustContent(host) }
         waitForIdle()
@@ -99,7 +108,7 @@ class RichTextFieldTest {
         var editor: ((TextFieldValue) -> Unit)? = null
         hostTextFieldValueHook = { update -> editor = update }
         val connection = FakeHostConnection(richField("hello "))
-        connection.respondWith { HostResponse(listOf(Mutation.FormatText(FIELD, FormatOp.Bold, 1, null))) }
+        connection.answerClick(Mutation.FormatText(FIELD, FormatOp.Bold, 1, null))
         lateinit var host: ComposeRustHost
         setContent { host = rememberComposeRustHost(connection); ComposeRustContent(host) }
         waitForIdle()
@@ -161,9 +170,7 @@ class RichTextFieldTest {
         val paragraphs = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
             .putInt(0).putShort(3).putShort(0).putShort(0).putShort(0).putInt(0).array()
         val connection = FakeHostConnection(richField(""))
-        connection.respondWith {
-            HostResponse(listOf(Mutation.SetRichText(FIELD, text, characters, paragraphs, -1, -1)))
-        }
+        connection.answerClick(Mutation.SetRichText(FIELD, text, characters, paragraphs, -1, -1))
         lateinit var host: ComposeRustHost
         setContent { host = rememberComposeRustHost(connection); ComposeRustContent(host) }
         waitForIdle()

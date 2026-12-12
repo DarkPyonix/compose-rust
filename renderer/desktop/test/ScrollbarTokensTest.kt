@@ -133,17 +133,21 @@ private fun Color.isClose(other: Color): Boolean =
     abs(red - other.red) < 0.02f && abs(green - other.green) < 0.02f &&
         abs(blue - other.blue) < 0.02f && alpha > 0.95f
 
-/** Whether any pixel on that line is drawn at all. */
+/**
+ * Whether anything is drawn on that line over the window's own fill. The window paints the
+ * theme's background behind the container, and the children here paint nothing.
+ */
 private fun PixelMap.anyBar(vertical: Boolean): Boolean {
     val along = (VIEWPORT / 4).toInt()
     return (0 until CROSS.toInt()).any { offset ->
         val pixel = if (vertical) this[width - 1 - offset, along] else this[along, height - 1 - offset]
-        pixel.alpha > 0.05f
+        !pixel.isClose(windowFill)
     }
 }
 
-private val outlineVariant: Color = resolveTheme(THEME, HostPlatform.Unknown, systemDark = false, highContrast = { false })
-    .color(ColorRole.OutlineVariant)
+private val resolved = resolveTheme(THEME, HostPlatform.Unknown, systemDark = false, highContrast = { false })
+private val windowFill: Color = resolved.color(ColorRole.Background)
+private val outlineVariant: Color = resolved.color(ColorRole.OutlineVariant)
 
 /** A scroll container draws its scrollbar from the design system's scroll tokens. */
 @OptIn(ExperimentalTestApi::class)

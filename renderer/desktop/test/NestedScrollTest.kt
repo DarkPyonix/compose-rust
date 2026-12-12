@@ -666,8 +666,10 @@ class NestedScrollTest {
         // A positive y asks for what is below, as WindowEvent.SCROLL's does: the content moves up.
         windowPan(SCROLL, Offset(0f, 12f), 6)
         val steps = connection.nested(SCROLL).filter { it.phase == NestedScrollPhase.PreScroll && it.source == NestedScrollSource.Drag }
-        assertTrue(steps.isNotEmpty(), "the window's pan scrolls through the chain")
-        assertTrue(steps.all { it.availableY < 0f && it.pointerType == NestedScrollPointer.Trackpad }, "$steps")
+        assertTrue(steps.any { it.availableY < 0f }, "the window's pan scrolls through the chain: $steps")
+        // The pan's end comes through as a step of nothing, which Compose sends and the chain
+        // passes on as it is. No step asks for what is above.
+        assertTrue(steps.all { it.availableY <= 0f && it.pointerType == NestedScrollPointer.Trackpad }, "$steps")
         assertTrue(top(CONTENT) < before, "the content moved up")
     }
 

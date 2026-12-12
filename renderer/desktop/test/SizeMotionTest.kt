@@ -127,6 +127,8 @@ private fun ComposeUiTest.screen(batch: List<Mutation>): Sidebar {
             ComposeRustContent(host)
         }
     }
+    // The clock stands still, so the frames that compose the Host's first batch are drawn here.
+    frames(2)
     waitForIdle()
     return Sidebar(connection, host)
 }
@@ -242,15 +244,16 @@ class SizeMotionTest {
                     mainClock.advanceTimeByFrame()
                     frame++
                     val drawn = drawnWidth()
-                    // The run starts on the first frame that lays the change out.
-                    if ((frame - 1) * FRAME_MILLIS == 200L) halfway = drawn
+                    // The run starts on the first frame that lays the change out. Frames are
+                    // 16 ms apart, so the one kept is the last at or before 200 ms, at 192 ms.
+                    if ((frame - 1) * FRAME_MILLIS <= 200L) halfway = drawn
                     if (drawn == 72) break
                 }
                 val elapsed = frame * FRAME_MILLIS
                 assertTrue(elapsed in 400L - FRAME_MILLIS..400L + 3 * FRAME_MILLIS, "$system: settled after $elapsed ms")
-                val middle = assertNotNull(halfway, "$system: no frame landed at 200 ms")
-                // 168 dp over 400 ms is about 7 dp a frame; two frames of slack.
-                assertTrue(abs(middle - 156) <= 14, "$system: $middle dp at 200 ms, not about 156")
+                val middle = assertNotNull(halfway, "$system: no frame was drawn by 200 ms")
+                // 168 dp over 400 ms is about 7 dp a frame: 159 dp at 192 ms; two frames of slack.
+                assertTrue(abs(middle - 159) <= 14, "$system: $middle dp at 192 ms, not about 159")
                 settled[system] = elapsed
             }
         }
