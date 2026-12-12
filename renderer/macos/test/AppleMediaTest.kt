@@ -46,11 +46,14 @@ private fun centre(frame: ImageBitmap): Int {
 private fun opened(video: Boolean, bytes: ByteArray, events: RecordedEvents): MediaEngine {
     val engine = AppleMediaEngine(video = video, events = events)
     engine.open(MediaSourceSpec.Bytes(bytes))
-    spin(5.0) { "ready" in events.said || events.failure != null }
+    spin(5.0) { engine.poll(); "ready" in events.said || events.failure != null }
     return engine
 }
 
-/** AVPlayer as the renderer drives it, on the fixtures. */
+/**
+ * AVPlayer as the renderer drives it, on the fixtures: polled, the way the shared player polls
+ * it, because the engine reads the player's state only when it is asked.
+ */
 class AppleMediaTest {
     @Test
     fun fr96_video_reports_ready_and_duration() {
@@ -67,11 +70,12 @@ class AppleMediaTest {
         val engine = opened(video = true, bytes = MediaFixtures.clip, events = events)
         engine.setMuted(true)
         engine.play()
-        spin(2.0) { "playing" in events.said }
+        spin(2.0) { engine.poll(); "playing" in events.said }
         assertTrue("playing" in events.said, "said ${events.said}")
         // One second in, the clip has turned from red to green.
         var frame: ImageBitmap? = null
         spin(3.0) {
+            engine.poll()
             engine.frame()?.let { frame = it }
             engine.positionMs >= 1200 && frame != null
         }
@@ -90,7 +94,7 @@ class AppleMediaTest {
         val once = opened(video = true, bytes = MediaFixtures.clip, events = ends)
         once.setMuted(true)
         once.play()
-        spin(4.0) { "ended" in ends.said }
+        spin(4.0) { once.poll(); "ended" in ends.said }
         assertTrue("ended" in ends.said, "said ${ends.said}")
         once.release()
 
@@ -102,6 +106,7 @@ class AppleMediaTest {
         var wentBack = false
         var last = 0L
         spin(3.5) {
+            looping.poll()
             val now = looping.positionMs
             if (now + 500 < last) wentBack = true
             last = now
@@ -117,7 +122,7 @@ class AppleMediaTest {
         val events = RecordedEvents()
         val engine = opened(video = true, bytes = MediaFixtures.clip, events = events)
         engine.seek(1500)
-        spin(2.0) { abs(engine.positionMs - 1500) <= 100 }
+        spin(2.0) { engine.poll(); abs(engine.positionMs - 1500) <= 100 }
         assertTrue(abs(engine.positionMs - 1500) <= 100, "position ${engine.positionMs}")
         engine.release()
     }
@@ -134,11 +139,11 @@ class AppleMediaTest {
         assertTrue("ready" in events.said, "said ${events.said}")
         assertTrue(abs(engine.durationMs - MediaFixtures.SOUND_DURATION_MS) <= 80, "length ${engine.durationMs}")
         engine.seek(1500)
-        spin(2.0) { abs(engine.positionMs - 1500) <= 100 }
+        spin(2.0) { engine.poll(); abs(engine.positionMs - 1500) <= 100 }
         assertTrue(abs(engine.positionMs - 1500) <= 100, "position ${engine.positionMs}")
         engine.setMuted(true)
         engine.play()
-        spin(3.0) { "ended" in events.said }
+        spin(3.0) { engine.poll(); "ended" in events.said }
         assertTrue("ended" in events.said, "said ${events.said}")
         engine.release()
     }
@@ -148,14 +153,14 @@ class AppleMediaTest {
         val missing = RecordedEvents()
         val nowhere = AppleMediaEngine(video = true, events = missing)
         nowhere.open(MediaSourceSpec.Url("file:///nonexistent/compose-rust-missing.mp4"))
-        spin(5.0) { missing.failure != null }
+        spin(5.0) { nowhere.poll(); missing.failure != null }
         assertEquals(MediaErrorCode.Network, missing.failure)
         nowhere.release()
 
         val broken = RecordedEvents()
         val garbage = AppleMediaEngine(video = true, events = broken)
         garbage.open(MediaSourceSpec.Bytes(MediaFixtures.garbage))
-        spin(5.0) { broken.failure != null }
+        spin(5.0) { garbage.poll(); broken.failure != null }
         assertEquals(MediaErrorCode.Decode, broken.failure)
         garbage.release()
 
