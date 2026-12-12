@@ -1185,10 +1185,7 @@ private fun ComposeRustTree(
     val dragExclusion = remember { WindowDragExclusion() }
     // The platform views of this window, and the surfaces drawn above them.
     val nativeViews = dev.darkpyonix.composerust.foundation.rememberNativeViews(host.table, windowNodeId, host)
-    // The strip the window buttons sit in moves the window from wherever nothing took the
-    // press, whether the page runs under it or a bar fills it. The window is never left to
-    // move itself from a press there: it cannot tell a button in the bar from the bar.
-    val dragStrip = if ((caption.fullSize || barIsCaption) && caption.height > 0.dp) Modifier.pointerInput(caption.height, dragWindow) {
+    val dragStrip = if (caption.fullSize && caption.height > 0.dp) Modifier.pointerInput(caption.height, dragWindow) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
             if (!down.isConsumed && !dragExclusion.isMarked(down.id.value, down.uptimeMillis) && down.position.y < caption.height.toPx()) {

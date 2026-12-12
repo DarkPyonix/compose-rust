@@ -372,54 +372,6 @@ class WindowSizeTest {
         assertEquals(1, drags)
     }
 
-    /** A window that opens with a bar: the bar's title and a button in it, inside the caption strip. */
-    private fun barWithAButton() = FakeHostConnection(listOf(
-        Mutation.Create(LABEL, WidgetKind.TopAppBar),
-        Mutation.Create(2, WidgetKind.Text),
-        Mutation.SetProp(2, PropertyKind.Text, PropertyValue.Text("title")),
-        Mutation.Insert(LABEL, 2, 0),
-        Mutation.Create(3, WidgetKind.Box),
-        Mutation.SetProp(3, PropertyKind.OnClick, PropertyValue.Integer(1L)),
-        Mutation.Create(4, WidgetKind.Text),
-        Mutation.SetProp(4, PropertyKind.Text, PropertyValue.Text("button")),
-        Mutation.Insert(3, 4, 0),
-        Mutation.Insert(LABEL, 3, 1),
-    ))
-
-    /** A drag on the empty part of a bar that is the window's caption moves the window, once. */
-    @Test
-    fun fr19_2_a_drag_on_the_empty_part_of_a_caption_bar_moves_the_window() = runComposeUiTest {
-        var drags = 0
-        val connection = barWithAButton()
-        setContent {
-            CompositionLocalProvider(LocalFrameRequests provides frames, LocalWindowDrag provides { drags++ }) {
-                ComposeRustContent(rememberComposeRustHost(connection), Modifier.requiredSize(400.dp, 300.dp),
-                    caption = WindowCaption(height = 96.dp))
-            }
-        }
-        onNodeWithText("title", useUnmergedTree = true).performMouseInput {
-            moveTo(center); press(); moveBy(Offset(30f, 0f)); moveBy(Offset(30f, 0f)); release()
-        }
-        assertEquals(1, drags, "a drag on the bar's title did not start one window drag")
-    }
-
-    /** A drag that starts on a button in that bar is the button's, and the window stays. */
-    @Test
-    fun fr19_2_a_drag_from_a_button_in_a_caption_bar_leaves_the_window() = runComposeUiTest {
-        var drags = 0
-        val connection = barWithAButton()
-        setContent {
-            CompositionLocalProvider(LocalFrameRequests provides frames, LocalWindowDrag provides { drags++ }) {
-                ComposeRustContent(rememberComposeRustHost(connection), Modifier.requiredSize(400.dp, 300.dp),
-                    caption = WindowCaption(height = 96.dp))
-            }
-        }
-        onNodeWithText("button", useUnmergedTree = true).performMouseInput {
-            moveTo(center); press(); moveBy(Offset(30f, 0f)); moveBy(Offset(30f, 0f)); release()
-        }
-        assertEquals(0, drags, "a drag begun on a button in the bar moved the window")
-    }
-
     /** The safe area the Host is told about for a window whose buttons sit as [caption] says. */
     private fun reportedSafeArea(
         density: Float,
