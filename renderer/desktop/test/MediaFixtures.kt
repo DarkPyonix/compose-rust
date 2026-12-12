@@ -681,7 +681,11 @@ object VideoFrameCost {
      * Plays [hdClip][MediaFixtures.hdClip] on [engine] and measures. [wait] runs the target's
      * own loop until its condition holds or the seconds pass; [poll] is the engine's poll.
      */
+    @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
     fun measure(target: String, engine: MediaEngine, wait: (Double, () -> Boolean) -> Unit): Result {
+        // No window is open here, and a window is what fills the registry graphics reach Skia
+        // through; a bitmap made before that has nothing to be made by. Idempotent.
+        androidx.compose.ui.platform.registerSkikoComposeImplementation()
         val target1080 = ImageBitmap(1920, 1080)
         val canvas = Canvas(target1080)
         val scope = CanvasDrawScope()
