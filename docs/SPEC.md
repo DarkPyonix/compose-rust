@@ -4793,7 +4793,8 @@ Figma 모서리 매끄러움의 경로입니다. 모서리 하나는 **세제곱
 
 - **Renderer 안에서 눌리는 면은 전부 51.1의 눌림 층 하나로 그립니다.** 위에 적은 면이 모두 대상이고, 앞으로 더해지는 toolkit 위젯의 눌림 면도 같습니다. 51.2대로 텍스트 입력과 끌기 핸들은 대상이 아닙니다.
 - **눌림 표시는 그 면의 모양에 잘립니다.** 모양은 면이 그려지는 모양 그대로입니다(FR-55의 모양 규칙, 디자인 시스템이 정한 항목의 모서리). 둥근 항목 위의 표시가 네모로 나오지 않습니다.
-- **Compose의 기본 표시는 어디에도 그려지지 않습니다.** Renderer의 `clickable`, `selectable`, `toggleable`, `combinedClickable` 호출은 표시를 스스로 끄고 눌림 층을 붙이는 한 함수를 거칩니다.
+- **Compose의 기본 표시는 어디에도 그려지지 않습니다.** Renderer의 `clickable`, `selectable`, `toggleable`, `triStateToggleable`, `combinedClickable` 호출은 전부 표시를 스스로 끕니다. toolkit이 그리는 눌림 면은 표시를 끄고 눌림 층을 붙이는 한 함수(`pressSurface`)를 거칩니다.
+- 자기 눌림 모습을 디자인 시스템이 따로 정하는 컨트롤(체크박스, 라디오 단추, 스위치, 칩, 떠 있는 동작 단추, 창 단추)은 지금처럼 `ComponentRules`의 답대로 그립니다(15.2.4의 `controls()`). 이들도 기본 표시는 끕니다.
 - 눌려도 Host로 가는 것이 달라지지 않습니다. 와이어와 스키마 해시는 움직이지 않습니다.
 
 #### 51.4 눌림의 모습은 디자인 시스템이 정합니다 (`Agreed`, [leader, 2026-12-12])
@@ -4813,7 +4814,7 @@ FR-14.2는 Material 3 버튼이 리플을 낸다고 적고 51.1은 모든 시스
 
 51.3과 51.4의 수용 기준:
 
-6. Renderer 소스에 표시를 끄지 않은 `clickable`, `selectable`, `toggleable`, `combinedClickable` 호출이 없고, 눌림 층을 붙이는 함수 바깥에서 그 넷을 부르는 곳이 없습니다(`fr51_every_press_surface_goes_through_the_press_layer`).
+6. Renderer 소스에 표시를 끄지 않은 `clickable`, `selectable`, `toggleable`, `triStateToggleable`, `combinedClickable` 호출이 없습니다(`scripts/tests/fr51-press-surfaces.test.sh`).
 7. 모서리가 둥근 탭, 드롭다운 항목, 메뉴 항목, 날짜 칸, 내비게이션 항목을 누른 채로 그린 그림에서 모서리 바깥의 픽셀이 누르기 전과 같습니다. 일곱 시스템 모두에서 성립합니다(`fr51_press_feedback_stays_inside_the_shape`).
 8. Material 3에서 면의 왼쪽 끝을 누르고 40ms 뒤에 그린 그림은 누른 자리 쪽이 덮이고 반대쪽 끝은 누르기 전과 같습니다. 225ms 뒤에는 면 전체가 덮이고 크기는 1배 그대로입니다(`fr51_material_press_is_a_ripple_from_the_touch_point`).
 9. 나머지 여섯 시스템에서 같은 면은 기준 1과 2대로 작아지고 덮입니다(`fr51_other_systems_keep_scale_and_tint`).
