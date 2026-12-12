@@ -4,6 +4,13 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import dev.darkpyonix.composerust.ui.node.nodeTestTag
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import dev.darkpyonix.composerust.design.installPlatformUiFamily
@@ -157,9 +164,154 @@ class HtmlTextTest {
                 startHost(FakeHostConnection(htmlText(case.width, case.text, *case.props.toTypedArray())), pinned)
                 val (status, results) = measure(case.request(MeasureRequests(), case.text, case.width))
                 assertEquals(MeasureRecords.CALL_OK, status, case.name)
-                assertSameAsDrawn(results.single(), drawnLayout(TEXT), pinned.density, case.name, shown = shownWidth(TEXT))
+                assertSameAsDrawn(results.single(), drawnLayout(TEXT), pinned.density, case.name)
             }
         }
+    }
+
+    /** A word longer than a 140 pixel line, then words that fit, as dioxus-compose#43 found it. */
+    private val longWord = "aVeryLongIdentifierWithoutAnySpacesInsideItAtAll"
+    private val longWordText = "$longWord then words"
+    private val sans = listOf(FontRef.Generic(GenericFamily.SansSerif))
+    private val normalWrap = PropertyKind.OverflowWrap to PropertyValue.Integer(OverflowWrap.Normal.ordinal + 1L)
+    private val normalBreak = PropertyKind.WordBreak to PropertyValue.Integer(WordBreak.Normal.ordinal + 1L)
+
+    /**
+     * CSS `overflow-wrap: normal` keeps a word wider than its line whole: it has a line of its
+     * own and overflows it, and the text is as wide as that word. Compose by itself breaks the
+     * word where the line ends, which is still what a text that names no `overflow_wrap` gets.
+     */
+    @Test
+    fun fr40_a_word_wider_than_its_line_overflows_it_whole() = runComposeUiTest {
+        startHost(FakeHostConnection(emptyList()), Density(1f))
+        val (status, results) = measure(
+            MeasureRequests()
+                .text(longWordText, role = 0, width = 140f, fonts = sans, wordBreak = 1, overflowWrap = OverflowWrap.Normal.ordinal + 1)
+                .text(longWord, role = 0, fonts = sans, constraint = MeasureRecords.CONSTRAINT_MAX_CONTENT)
+                .text(longWordText, role = 0, width = 140f, fonts = sans),
+        )
+        assertEquals(MeasureRecords.CALL_OK, status)
+        val (kept, word, broken) = results
+        assertTrue(word.width > 140f, "the word fits in 140, so this case proves nothing: ${word.width}")
+        assertEquals(2, kept.lineCount, "the word on a line of its own, then the words that fit")
+        assertTrue(abs(kept.width - word.width) < 0.01f, "as wide as the word: ${kept.width} against ${word.width}")
+        assertTrue(kept.lastLineWidth <= 140f, "the last line fits: ${kept.lastLineWidth}")
+        assertTrue(broken.lineCount > 2 && broken.width <= 140f, "no overflow_wrap: broken inside, ${broken.lineCount} lines ${broken.width} wide")
+    }
+
+    /**
+     * The Host gives the drawn text the width it measured at. The drawn lines are the measured
+     * ones, the word overflows the node's end, and a reader is told the string the Host sent,
+     * without the line ends that steer the layout.
+     */
+    @Test
+    fun fr40_a_word_kept_whole_is_drawn_as_measured() = runComposeUiTest {
+        val pinned = Density(1.5f, 1f)
+        startHost(
+            FakeHostConnection(
+                listOf(
+                    Mutation.Create(COLUMN, WidgetKind.Column),
+                    Mutation.Create(TEXT, WidgetKind.Text),
+                    Mutation.SetProp(TEXT, PropertyKind.Text, PropertyValue.Text(longWordText)),
+                    Mutation.SetProp(TEXT, noRole.first, noRole.second),
+                    Mutation.SetProp(TEXT, PropertyKind.Font, PropertyValue.Bytes(fontBlob(sans))),
+                    Mutation.SetProp(TEXT, normalWrap.first, normalWrap.second),
+                    Mutation.SetProp(TEXT, normalBreak.first, normalBreak.second),
+                    Mutation.SetModifier(TEXT, 0, ProtocolModifier.Width(140f)),
+                    Mutation.Insert(COLUMN, TEXT, 0),
+                ),
+            ),
+            pinned,
+        )
+        val (status, results) = measure(
+            MeasureRequests().text(longWordText, role = 0, width = 140f, fonts = sans, wordBreak = 1, overflowWrap = OverflowWrap.Normal.ordinal + 1),
+        )
+        assertEquals(MeasureRecords.CALL_OK, status)
+        val drawn = drawnLayout(TEXT)
+        assertSameAsDrawn(results.single(), drawn, pinned.density, "kept whole")
+        assertEquals(2, drawn.lineCount)
+        assertEquals(longWord, drawn.layoutInput.text.text.substring(0, drawn.getLineEnd(0)).trimEnd())
+        assertTrue('\u2028' in drawn.layoutInput.text.text, "the layout has no line end after the word")
+        val config = onNodeWithTag(nodeTestTag(TEXT)).fetchSemanticsNode().config
+        assertEquals(longWordText, config.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text })
+    }
+
+    /**
+     * A word wider than its parent overflows whole and is drawn past the parent's edge, as
+     * CSS draws it, and the measure call answers the full width. Only the same text drawn in
+     * a `Row` that splits its width by weight is clipped at the edge of its room.
+     */
+    @Test
+    fun fr70_text_outside_a_weighted_row_overflows_unclipped() = runComposeUiTest {
+        val room = 140f
+        val outer = 10
+        val row = 11
+        val weighted = 12
+        fun textProps(id: Int) = listOf(
+            Mutation.Create(id, WidgetKind.Text),
+            Mutation.SetProp(id, PropertyKind.Text, PropertyValue.Text(longWordText)),
+            Mutation.SetProp(id, noRole.first, noRole.second),
+            Mutation.SetProp(id, PropertyKind.Font, PropertyValue.Bytes(fontBlob(sans))),
+            Mutation.SetProp(id, normalWrap.first, normalWrap.second),
+        )
+        startHost(
+            FakeHostConnection(
+                listOf(
+                    Mutation.Create(outer, WidgetKind.Column),
+                    Mutation.SetModifier(outer, 0, ProtocolModifier.Width(room * 4)),
+                    // Outside a weighted Row: the Host gives the text the width it measured at.
+                    Mutation.Create(COLUMN, WidgetKind.Column),
+                    Mutation.SetModifier(COLUMN, 0, ProtocolModifier.Width(room)),
+                ) + textProps(TEXT) + listOf(
+                    Mutation.SetModifier(TEXT, 0, ProtocolModifier.Width(room)),
+                    Mutation.Insert(COLUMN, TEXT, 0),
+                    // Inside a weighted Row of the same width.
+                    Mutation.Create(row, WidgetKind.Row),
+                    Mutation.SetModifier(row, 0, ProtocolModifier.Width(room)),
+                ) + textProps(weighted) + listOf(
+                    Mutation.SetModifier(weighted, 0, ProtocolModifier.Weight(1f)),
+                    Mutation.Insert(row, weighted, 0),
+                    Mutation.Insert(outer, COLUMN, 0),
+                    Mutation.Insert(outer, row, 1),
+                ),
+            ),
+            Density(1f),
+        )
+        val (status, results) = measure(
+            MeasureRequests()
+                .text(longWordText, role = 0, width = room, fonts = sans, overflowWrap = OverflowWrap.Normal.ordinal + 1)
+                .text(longWord, role = 0, fonts = sans, constraint = MeasureRecords.CONSTRAINT_MAX_CONTENT),
+        )
+        assertEquals(MeasureRecords.CALL_OK, status)
+        val (measured, word) = results
+        assertTrue(word.width > room + 2f, "the word fits in $room, so this case proves nothing: ${word.width}")
+        assertTrue(abs(measured.width - word.width) < 0.01f, "the measure call answers the full width: ${measured.width} against ${word.width}")
+
+        val pixels = onRoot().captureToImage().toPixelMap()
+        fun strip(id: Int): Triple<Float, Float, IntRange> {
+            val node = onNodeWithTag(nodeTestTag(id), useUnmergedTree = true).fetchSemanticsNode()
+            val layout = drawnLayout(id)
+            val line = (0 until layout.lineCount).first { longWord in layout.layoutInput.text.text.substring(layout.getLineStart(it), layout.getLineEnd(it)) }
+            val top = node.positionInRoot.y + layout.getLineTop(line)
+            val bottom = node.positionInRoot.y + layout.getLineBottom(line)
+            return Triple(node.positionInRoot.x + room, node.positionInRoot.x + layout.getLineRight(line), kotlin.math.ceil(top).toInt() until bottom.toInt())
+        }
+        fun drawnPast(edge: Float, end: Float, rows: IntRange): Boolean {
+            val from = kotlin.math.ceil(edge).toInt() + 1
+            val to = minOf(end.toInt(), pixels.width - 2)
+            assertTrue(to > from, "there is a strip past the edge to look at, $from to $to")
+            return rows.any { y -> (from..to).any { x -> pixels[x, y] != pixels[pixels.width - 1, y] } }
+        }
+
+        val (edge, end, rows) = strip(TEXT)
+        assertTrue(end >= edge + 2f, "outside a weighted Row the word is laid out past the edge, to $end")
+        assertTrue(drawnPast(edge, end, rows), "outside a weighted Row the word is drawn past the edge at $edge, unclipped")
+
+        val text = onNodeWithTag(nodeTestTag(weighted), useUnmergedTree = true).fetchSemanticsNode()
+        assertEquals(room.toInt(), text.size.width, "in a weighted Row the text takes the room it was given")
+        val (weightedEdge, weightedEnd, weightedRows) = strip(weighted)
+        assertTrue(weightedEnd >= weightedEdge + 2f, "in a weighted Row the word is laid out whole, to $weightedEnd")
+        assertTrue(!drawnPast(weightedEdge, weightedEnd, weightedRows), "in a weighted Row the word is clipped at $weightedEdge")
     }
 
     @Test
