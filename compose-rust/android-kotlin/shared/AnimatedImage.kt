@@ -25,9 +25,9 @@ import kotlinx.coroutines.withContext
 /**
  * The kind a registration's tag names.
  *
- * Looked up by tag and not by the enum's position: the generated enum lists the kinds in
- * order with no room for a tag that is held but not yet defined, so from `Webp` (8) on the
- * position and the tag part company.
+ * Looked up by tag and not by the enum's position: the tag is what the Host wrote, and the
+ * generated enum only lists the kinds in order, with no room for a tag that is held but not
+ * yet defined.
  */
 internal fun assetKindForTag(tag: Int): AssetKind? = when (tag) {
     1 -> AssetKind.Png
@@ -36,6 +36,7 @@ internal fun assetKindForTag(tag: Int): AssetKind? = when (tag) {
     4 -> AssetKind.VectorIcon
     5 -> AssetKind.Font
     6 -> AssetKind.Brush
+    7 -> AssetKind.Bytes
     8 -> AssetKind.Webp
     9 -> AssetKind.Gif
     10 -> AssetKind.Avif
