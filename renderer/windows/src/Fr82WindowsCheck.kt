@@ -62,7 +62,7 @@ internal fun runFr82WindowsChecksIfAsked(): Boolean? {
     val window = Win32Window.open(HIDPI_TITLE, HiDpiScene.WIDTH_DP, HiDpiScene.HEIGHT_DP, systemChrome = true)
     if (window == null) {
         System.err.println(
-            "compose-rust: fr82 checks: FAILED no window opened; a machine without a graphics card needs DXC_D3D12_WARP=1",
+            "compose-rust: fr82 checks: FAILED no window opened; neither a graphics card nor Windows' software adapter made a Direct3D 12 device",
         )
         return false
     }

@@ -99,8 +99,8 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     )
     if (window == null) {
         java.lang.System.err.println(
-            "compose-rust: this machine has no Direct3D 12 adapter. Where there is no graphics " +
-                "card at all, set DXC_D3D12_WARP=1 to draw with the software one.",
+            "compose-rust: this machine has no Direct3D 12 adapter: no graphics card made a " +
+                "device, and neither did Windows' software adapter (WARP).",
         )
         host.shutdown()
         return RendererApi.RUN_FAILED

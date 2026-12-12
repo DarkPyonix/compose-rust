@@ -47,19 +47,27 @@ grep -qE '^c_dir=.*fetch-fork-window\.sh.*/extended/window/windows-shared/c"' "$
 
 # The resize decisions live in the C, and both renderers reach the same entry points: the native
 # image by @CFunction, Kotlin/Native through the fork's Win32Loop.
-for symbol in dxc_native_set_raster_resize dxc_native_frame_mode dxc_native_raster_begin dxc_native_raster_end; do
+for symbol in dxc_native_frame_mode dxc_native_raster_begin dxc_native_raster_end; do
     grep -qE "^(int32_t|void) $symbol\(" "$window_c" || fail "$window_c no longer defines $symbol"
     grep -q "@CFunction(\"$symbol\")" "$graal_window" || fail "the native image renderer does not call $symbol"
 done
-for call in 'Win32Loop.setRasterResize(' 'Win32Loop.rasterFrameWanted' 'Win32Loop.beginRasterFrame()' 'Win32Loop.endRasterFrame()'; do
+for call in 'Win32Loop.rasterFrameWanted' 'Win32Loop.beginRasterFrame()' 'Win32Loop.endRasterFrame()'; do
     grep -qF "$call" "$kn_kotlin" || fail "the Kotlin/Native renderer does not call $call"
 done
 
-# Both opt in the same way: CPU resize frames unless DXC_RASTER_RESIZE=0.
-grep -qF 'window.setRasterResize(System.getenv("DXC_RASTER_RESIZE") != "0")' "$graal_kotlin" ||
-    fail "the native image renderer does not opt into CPU resize frames the same way"
-grep -qF 'Win32Loop.setRasterResize(System.getenv("DXC_RASTER_RESIZE") != "0")' "$kn_kotlin" ||
-    fail "the Kotlin/Native renderer does not opt into CPU resize frames the same way"
+# The window has one drawing route: resize frames are always on the CPU and nothing chooses
+# otherwise. The switch the fork deleted is named nowhere, in its C or in either renderer.
+for name in dxc_native_set_raster_resize setRasterResize DXC_RASTER_RESIZE; do
+    for file in "$window_c" "$graal_window" "$graal_kotlin" "$kn_kotlin" renderer/desktop/c/renderer_entry.c; do
+        ! grep -qw "$name" "$file" || fail "$file still names $name, the deleted switch between resize routes"
+    done
+done
+
+# Both draw a frame at rest through the swapchain, the one GPU path.
+grep -qE 'else drawFrame\(window, context' "$graal_kotlin" ||
+    fail "the native image renderer does not draw frames at rest through drawFrame"
+grep -qE 'else drawFrame\(\)' "$kn_kotlin" ||
+    fail "the Kotlin/Native renderer does not draw frames at rest through drawFrame"
 
 # Both draw a CPU frame when the window asks for one.
 grep -qE 'if \(window\.rasterFrame\(\)\) drawRasterFrame' "$graal_kotlin" ||
@@ -73,5 +81,5 @@ if [ ! -L "$link" ] || [ "$(readlink "$link")" != "../../../desktop/src/WindowEv
     fail "$link is not a link to the native image's WindowEvents.kt, so the two key tables can drift"
 fi
 
-[ $status -eq 0 ] && echo "ok: both Windows renderers compile the fork's one win32_window.c and opt into its resize frames the same way"
+[ $status -eq 0 ] && echo "ok: both Windows renderers compile the fork's one win32_window.c and draw through its one route the same way"
 exit $status

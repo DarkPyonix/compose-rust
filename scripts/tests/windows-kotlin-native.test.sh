@@ -103,14 +103,16 @@ grep -q 'extended/skiko/build-skiko-mingw.sh' "$compose_script" ||
 # A machine with no graphics card draws only when asked to.
 # ---------------------------------------------------------------------------
 
-# A hosted runner has no card, only Windows' software adapter, which the window skips so a
-# machine with nothing to draw with is not hidden behind a slow window. The CI job asks for
-# it by name; without the opt-in the job could not show the renderer drawing at all.
+# A hosted runner has no card, only Windows' software adapter. The window takes a hardware
+# adapter where one makes a device and the software one otherwise, without being asked, so
+# nothing has to opt in and no variable chooses.
 window_c="$window_c_dir/win32_window.c"
-grep -q 'getenv("DXC_D3D12_WARP")' "$window_c" ||
-    fail "win32_window.c has no way to be asked for the software adapter"
+grep -q 'dxc_adapter_choice(hardware_devices) == DXC_ADAPTER_WARP' "$window_c" ||
+    fail "win32_window.c does not fall back to the software adapter when no hardware one makes a device"
 grep -q 'EnumWarpAdapter' "$window_c" ||
-    fail "win32_window.c reads DXC_D3D12_WARP and never takes the software adapter"
+    fail "win32_window.c never takes the software adapter"
+! grep -q 'DXC_D3D12_WARP' "$window_c" ||
+    fail "win32_window.c still reads DXC_D3D12_WARP, the switch the one adapter choice replaced"
 
 # ---------------------------------------------------------------------------
 # Every C name the Kotlin calls is defined by a C file the build links.
@@ -205,11 +207,9 @@ grep -q '^unset RUSTFLAGS' "$repo_root/scripts/check-windows-consumer.sh" ||
 grep -Eq '^build "\$fixture/Cargo.toml" shared$' "$repo_root/scripts/check-windows-consumer.sh" ||
     fail "check-windows-consumer.sh does not build the consumer with nothing set first"
 
-# The CI job is the only place this renderer runs on Windows, and a hosted runner has no
-# graphics card: the check has to ask for the software adapter, and the gate has to run it.
+# The CI job is the only place this renderer runs on Windows; a hosted runner has no graphics
+# card, and the window takes the software adapter there by itself. The gate has to run it.
 consumer_check="$repo_root/scripts/check-windows-consumer.sh"
-grep -q 'DXC_D3D12_WARP' "$consumer_check" ||
-    fail "check-windows-consumer.sh does not ask for the software adapter, so on a runner the window never opens"
 grep -q 'dumpbin' "$consumer_check" ||
     fail "check-windows-consumer.sh does not read which DLLs the executable needs"
 grep -q 'windows-static.yml' "$repo_root/.github/workflows/test-native-renderer.yml" ||

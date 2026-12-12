@@ -161,8 +161,8 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
     )
     if (window == null) {
         System.err.println(
-            "compose-rust: this machine has no Direct3D 12 adapter. Where there is no graphics " +
-                "card at all, set DXC_D3D12_WARP=1 to draw with the software one.",
+            "compose-rust: this machine has no Direct3D 12 adapter: no graphics card made a " +
+                "device, and neither did Windows' software adapter (WARP).",
         )
         singleWindow.shutdown()
         host.shutdown()
@@ -173,10 +173,6 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
     // from the theme the first batch set, and again in the scene below whenever it changes.
     val colorScheme = WindowSchemeFollower { scheme -> setWindowColorScheme(windowAppearanceCode(scheme)) }
     colorScheme.follow(host.table.theme)
-    // Resize frames on the CPU, copied into the window before the resize returns, unless
-    // asked not to (DXC_RASTER_RESIZE=0). The same choice, in the same C, as the
-    // Kotlin/Native renderer makes.
-    window.setRasterResize(System.getenv("DXC_RASTER_RESIZE") != "0")
     val context = org.jetbrains.skia.DirectContext.makeDirect3D(
         window.adapter,
         window.device,

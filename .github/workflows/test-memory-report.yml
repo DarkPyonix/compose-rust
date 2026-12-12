@@ -250,9 +250,7 @@ jobs:
 
       - name: Measure the blank window
         shell: pwsh
-        env:
-          # The runner has no graphics card; the renderer draws with Windows' software adapter.
-          DXC_D3D12_WARP: '1'
+        # The runner has no graphics card; the window takes Windows' software adapter by itself.
         run: |
           ./.github/scripts/blank-window-memory.ps1 `
             -Exe compose-rust/tests/fixtures/blank-window/target/release/blank-window.exe `

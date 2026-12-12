@@ -24,7 +24,7 @@ cargo build --release
 ```
 
 A Windows machine with no graphics card, such as a virtual machine or a CI runner, draws with
-the software adapter: set `DXC_D3D12_WARP=1` before starting it.
+the software adapter, which the window takes by itself.
 
 ## The memory report
 

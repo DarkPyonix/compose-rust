@@ -656,10 +656,6 @@ int32_t compose_rust_renderer_measure(
  * images have to answer them too. Their windows draw resize frames their own way, so here the
  * answer is that there are no CPU frames: the mode is never on and there are no pixels.
  */
-void dxc_native_set_raster_resize(int32_t enabled) {
-    (void)enabled;
-}
-
 int32_t dxc_native_frame_mode(void) {
     return 0;
 }

@@ -31,8 +31,8 @@
 # probe: drags the hand-check this run built, on Windows
 # Server 2022 and 2025, at 100% and at 200%: its right, bottom and left edges and its bottom
 # right corner at three mouse rates, and the window states (maximise, restore, the left half
-# of the screen, back), with resize frames on the CPU (the default) and on the GPU
-# (DXC_RASTER_RESIZE=0), and the same for resize-control, a window 50 ms late on purpose.
+# of the screen, back), with resize frames on the CPU (the window's one drawing path),
+# and the same for resize-control, a window 50 ms late on purpose.
 # hand-check draws its marker scene (DXC_RESIZE_MARKER=1), so the probe judges every frame
 # against the window's own border: a marker that does not reach it is an area not drawn, a
 # marker of another width or a ruler line off its grid a stretched picture. The job fails
@@ -228,8 +228,7 @@ jobs:
             3. Maximise, restore, and snap to half the screen (Win+Left).
             4. Move the window to the other monitor, back again, then repeat 1 to 3.
           A pass is no black, no transparent area and no stretched picture at any edge, in
-          any frame. Send hand-check.log with the verdict. To compare with GPU-only resize
-          frames, run again with $env:DXC_RASTER_RESIZE = "0".
+          any frame. Send hand-check.log with the verdict.
           TEXT
           sed -i 's/^          //' "$package/README.txt"
 
@@ -271,7 +270,6 @@ jobs:
 
       - name: Scripted resize, measured
         env:
-          DXC_D3D12_WARP: '1'
           DXC_PIXEL_COMPARE: '1'
           DXC_CAPTURE_CHECK: '1'
           DXC_HITTEST_CHECK: '1'
@@ -300,10 +298,7 @@ jobs:
           # Everything below reports and judges nothing; the gate reads windows-kn and the
           # real drags only.
           [ "$METRICS" = true ] || exit 0
-          # The same drag with resize frames on the GPU, for comparison.
-          DXC_RASTER_RESIZE=0 ./.github/scripts/resize-metrics-run.sh \
-            compose-rust/tests/fixtures/hand-check/target/release/hand-check.exe "$out" windows-kn-gpu
-          for label in windows-kn windows-kn-paced windows-kn-gpu; do
+          for label in windows-kn windows-kn-paced; do
             echo "### $label: on-screen capture and hit tests" >> "$GITHUB_STEP_SUMMARY"
             echo '```' >> "$GITHUB_STEP_SUMMARY"
             grep -E "capture step|capture-check|hit-test" "$out/$label.log" >> "$GITHUB_STEP_SUMMARY" || true
@@ -493,7 +488,8 @@ jobs:
 
       - name: Real drags at 100%
         # The kit's own script, as a person runs it. The runner has no graphics card, so
-        # hand-check and the control draw with WARP.
+        # hand-check and the control draw with WARP: hand-check's window takes it by itself,
+        # and the control takes it when DXC_D3D12_WARP asks.
         env:
           DXC_D3D12_WARP: '1'
         run: |
@@ -580,7 +576,7 @@ jobs:
             echo "| scale | app | path | rate | start | peak during the drag | settled |"
             echo "|---|---|---|---|---|---|---|"
             for scale in 1x 2x; do
-              for path in new old; do
+              for path in new; do
                 for rate in 16 8 1; do
                   f="$out/$scale/kn-$path-right-$rate-probe.log"
                   [ -f "$f" ] || continue
@@ -715,7 +711,7 @@ jobs:
           set -euo pipefail
           dll=renderer/build/native-image/dist/bin/libcompose_rust_renderer.dll
           ls -la "$dll"
-          for text in "on the CPU (Skia raster, GDI blit)" "resize-proof step"; do
+          for text in "dcomp: one path:" "resize-proof step"; do
             echo "\"$text\" in the renderer: $(grep -a -c -F "$text" "$dll" || true)"
             grep -a -q -F "$text" "$dll"
           done
@@ -853,7 +849,8 @@ jobs:
           sha256sum "$kit"/*.exe "$kit/graalvm/bin/hand-check.exe"
 
       - name: Real drags at 100%
-        # The runner has no graphics card, so the renderer and the control draw with WARP.
+        # The runner has no graphics card, so the renderer and the control draw with WARP: the
+        # renderer's window takes it by itself, and the control when DXC_D3D12_WARP asks.
         env:
           DXC_D3D12_WARP: '1'
         run: |
