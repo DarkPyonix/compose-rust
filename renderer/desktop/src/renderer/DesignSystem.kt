@@ -749,6 +749,17 @@ interface ComponentRules {
     )
 
     /**
+     * What a scroll container's scrollbar looks like, from the design system's scroll
+     * tokens: a 4 dp bar in the outline variant colour that shows while the content
+     * scrolls and fades once it stops. A system that answers differently overrides this.
+     */
+    fun scroll(theme: ResolvedTheme): ScrollStyle = ScrollStyle(
+        persistentScrollbar = false,
+        scrollbarThickness = 4.dp,
+        scrollbarColor = theme.color(ColorRole.OutlineVariant),
+    )
+
+    /**
      * How a split pane is shown at a size class, and what its divider looks like.
      *
      * The size class is the split pane's own width, not the window's, because a split pane
@@ -1609,6 +1620,14 @@ data class ProgressStyle(
     val rounded: Boolean,
     /** One full sweep of the indeterminate animation. */
     val periodMillis: Int,
+)
+
+/** How a scroll container draws its scrollbar. */
+data class ScrollStyle(
+    /** A bar that is always there, rather than one that shows only while scrolling. */
+    val persistentScrollbar: Boolean,
+    val scrollbarThickness: Dp,
+    val scrollbarColor: Color,
 )
 
 /** A rule between two things: thin and full width in some systems, inset in others. */

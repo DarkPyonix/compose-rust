@@ -943,7 +943,8 @@ private fun DrawScope.drawLines(
     // The view zones after the lines on screen: room that is not text, its text dimmed.
     for (index in 0 until rows.zoneCount) {
         val line = rows.zoneLine(index)
-        if (line < first || line > last) continue
+        // A zone above the first line is on screen with the first line.
+        if (max(line, 0) < first || line > last) continue
         val text = rows.zoneText(index).substringBefore('\n')
         if (text.isEmpty()) continue
         val top = rows.zoneTopPx(index, state.rowPx).toFloat()
@@ -1170,9 +1171,16 @@ private fun drawnKey(event: KeyEvent, state: DrawnState): Boolean {
             if (model.ghostText == null) return false
             model.dismissGhostText()
         }
-        else -> return false
+        // The press of a key that types a character is the editor's too, though the
+        // character itself arrives as an event of its own. Left unconsumed, the press would
+        // bubble to a key handler around the editor, which would hear a letter the editor
+        // typed. Any other key the editor has no use for goes on to that handler.
+        else -> return !command && typesCharacter(event.utf16CodePoint)
     }
     return true
 }
+
+private fun typesCharacter(codePoint: Int): Boolean =
+    codePoint > 0 && Character.isValidCodePoint(codePoint) && !Character.isISOControl(codePoint)
 
 private const val PAGE_LINES = 30

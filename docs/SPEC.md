@@ -1891,7 +1891,7 @@ Fluent의 `NavigationView`가 결정적입니다. 한 컴포넌트가 폭에 따
 - 열린 Sheet 위에 Dialog가 있을 때 Back 한 번은 Dialog에만 `OnDismiss`를 보내고, 두 번째 Back은 Sheet에 보냅니다(fr21_android_back_dismisses_the_topmost_overlay_once).
 - 열린 오버레이가 없으면 Back이 소비되지 않습니다(fr21_android_back_without_overlay_passes_through).
 
-#### 21.3.4 시트의 멈춤 높이와 끌어서 닫기 (`Agreed`, 이슈 #309, [leader, 2026-11-22])
+#### 21.3.4 시트의 멈춤 높이와 끌어서 닫기 (`Done`, 이슈 #309, [leader, 2026-11-22])
 
 휴대폰 폭의 동작 시트와 거르기 시트는 화면 절반에서 멈췄다가 끌어 올리면 거의 전체로 펴집니다(iOS의 medium·large detent, Material의 partially expanded·expanded). 지금의 가장자리 시트는 한 높이뿐이고, 끌어서 닫기는 늘 켜져 있습니다.
 
@@ -1990,7 +1990,7 @@ tag 12, 40바이트: handler_id: u64, text: (offset, len), action: (offset, len)
   - `CompactNavigation::Default`(와이어 0): 디자인 시스템의 답입니다(21.2, 21.2.1). 고르지 않은 것과 같고 속성을 보내지 않습니다.
   - `CompactNavigation::Sidebar`(1): 토글 뒤로 치워진 사이드바입니다(21.2.1의 치워둠). 일곱 디자인 시스템 전부에서 같은 뜻이고, 나와 있을 때의 모양(폭, 색, 선택 표시)은 그 디자인 시스템의 서랍과 같습니다.
   - `CompactNavigation::None`(2): Compact에서 목적지가 화면에 없고 부르는 버튼도 없습니다. 목적지로 가는 길은 애플리케이션이 직접 그립니다(FR-22.3의 6번). 이름은 Compose의 `NavigationSuiteType.None`을 따릅니다.
-  - `CompactNavigation::Floating`(3, 이슈 #311, `Agreed`, [leader, 2026-11-22]): Compact에서 목적지들이 창 아래쪽에 떠 있는 알약 모양의 막대가 됩니다. 페이지는 막대 밑까지 이어지고 막대 뒤로 비칩니다. 막대는 아래쪽 안전 영역과 디자인 시스템의 여백만큼 창 가장자리에서 떨어지고, 바탕은 23.3.1의 `Backdrop`과 같은 길로 그 디자인 시스템이 정한 흐림과 색입니다(Liquid Glass와 Cupertino는 유리, 나머지는 그 시스템의 떠 있는 표면). 페이지의 스크롤 컨테이너는 마지막 내용이 막대에 가리지 않도록 막대 높이만큼 아래 여백을 받습니다. 앱이 안전 영역을 직접 읽어야 하는 경우는 `window_size().safe_area`가 위·아래·양옆을 모두 줍니다. 모바일의 위쪽 값도 Compose의 `safeDrawing`에서 오므로 따로 읽을 길을 더하지 않습니다.
+  - `CompactNavigation::Floating`(3, 이슈 #311, `Done`, [leader, 2026-11-22]): Compact에서 목적지들이 창 아래쪽에 떠 있는 알약 모양의 막대가 됩니다. 페이지는 막대 밑까지 이어지고 막대 뒤로 비칩니다. 막대는 아래쪽 안전 영역과 디자인 시스템의 여백만큼 창 가장자리에서 떨어지고, 바탕은 23.3.1의 `Backdrop`과 같은 길로 그 디자인 시스템이 정한 흐림과 색입니다(Liquid Glass와 Cupertino는 유리, 나머지는 그 시스템의 떠 있는 표면). 페이지의 스크롤 컨테이너는 마지막 내용이 막대에 가리지 않도록 막대 높이만큼 아래 여백을 받습니다. 앱이 안전 영역을 직접 읽어야 하는 경우는 `window_size().safe_area`가 위·아래·양옆을 모두 줍니다. 모바일의 위쪽 값도 Compose의 `safeDrawing`에서 오므로 따로 읽을 길을 더하지 않습니다.
 - **고르는 것은 Compact 하나입니다.** Medium과 Expanded의 레일과 서랍은 21.2 그대로 디자인 시스템이 답합니다. 앱은 크기 클래스를 읽지 않고(FR-22) 값을 한 번 보내며, 그 값이 어느 폭에서 쓰이는지는 Renderer가 정합니다.
 - **와이어**: 새 속성 `CompactNavigation`(추가 전용 태그 **185**, u32)을 `Navigation`에만 싣습니다. 값은 새 역할 열거형 `CompactNavigation`(`Sidebar = 1`, `None = 2`)의 태그이고, 0은 보내지 않은 것과 같습니다. 스키마 해시가 움직입니다. 21.2.1의 "와이어에 새로 실리는 것이 없습니다"는 기본에 대해 여전히 참입니다.
 - **사이드바가 나와 있는지는 여전히 Renderer의 상태입니다(D5).** 21.2.1과 같이, 사용자가 토글을 여닫는 동안 경계를 넘는 것은 없습니다.
@@ -3065,8 +3065,9 @@ Notification::new("세션이 끝났습니다")
 23. 스니펫 세션(이슈 #556). 명령 `InsertSnippet { version, range, snippet }`(명령 태그 40). 스니펫은 VS Code 문법의 부분집합입니다: `$1`, `${1:자리 글자}`, `${1|선택,지|}`, `$0`, `\$` 이스케이프. 편집기는 범위를 스니펫의 글자로 바꾸고 세션을 엽니다. Tab과 Shift+Tab이 탭 정지 사이를 오가고, 같은 번호의 자리는 함께 고쳐지며(미러), 선택지 자리는 목록을 엽니다. `$0`에 닿거나 Escape를 누르거나 캐럿이 세션 밖으로 나가면 끝납니다. 삽입은 실행 취소 한 단계이고, 바뀐 글자는 보통의 `CodeChanged`로 갑니다.
     1. `fn ${1:name}(${2:args}) {$0}` 삽입 뒤 캐럿이 `name`을 고른 상태이고, Tab이 `args`로, 다시 Tab이 `$0`로 가며 세션이 끝납니다(fr38_snippet_tab_stops).
     2. 같은 번호 두 자리 중 하나를 고치면 다른 하나도 같은 글자가 됩니다(fr38_snippet_mirrors_edit_together).
-24. 보기 영역(이슈 #543). 속성 `ViewZones`(속성 태그 199): 레코드 열 `{ after_line, height_lines: f32, text }`. 영역은 그 줄 뒤에 글자가 아닌 행을 끼웁니다(diff의 빈 맞춤 줄). 캐럿, 선택, 복사가 건너뛰고, 편집을 따라 움직이며(앞에 줄을 끼우면 아래로), 보이는 범위 이벤트는 모델 줄로 보고합니다. `text`가 있으면 흐린 글자로 그립니다.
+24. 보기 영역(이슈 #543). 속성 `ViewZones`(속성 태그 199): 레코드 열 `{ after_line, height_lines: f32, text }`. 영역은 그 줄 뒤에 글자가 아닌 행을 끼웁니다(diff의 빈 맞춤 줄). 캐럿, 선택, 복사가 건너뛰고, 편집을 따라 움직이며(앞에 줄을 끼우면 아래로), 보이는 범위 이벤트는 모델 줄로 보고합니다. `text`가 있으면 흐린 글자로 그립니다. `after_line`이 `u32::MAX`(Rust `ViewZone::before_first_line`)이면 영역은 첫 줄 위에 들어갑니다. 이 영역도 문서와 함께 스크롤되고, 캐럿, 선택, 복사가 건너뛰며, 보이는 범위 이벤트는 모델 줄로 보고합니다. 첫 줄 앞에 줄을 끼우면 영역은 끼운 줄 위에 남습니다(diff의 위쪽에서 지운 줄). 문서 줄 수를 넘는 다른 값은 지금처럼 다룹니다.
     1. 3번째 줄 뒤 2줄 높이 영역이 그 높이만큼 4번째 줄을 아래로 밀고, 아래 화살표가 영역을 건너뛰고, 앞에 줄을 끼우면 영역이 따라갑니다(fr38_view_zones_push_lines_and_are_skipped).
+    2. 첫 줄 위 2줄 높이 영역이 있으면 0번 줄이 2줄 아래에 그려지고, 보이는 범위의 첫 줄은 여전히 0이며, 위 화살표가 0번 줄에서 영역으로 가지 않습니다(fr38_view_zone_above_the_first_line).
 25. 줄 감싸기(이슈 #548). 속성 `WordWrap`(속성 태그 200): `Off`(기본), `Viewport`, `Column(n)`, `Bounded(n)`(둘 중 좁은 쪽). 긴 줄은 보이는 줄 여러 개로 나뉘고, 위아래 화살표와 Home/End는 보이는 줄을 따르며, 적중 판정, 선택, 장식은 보이는 줄 위에 그려지고, 줄 번호는 첫 보이는 줄에만, 보이는 범위 이벤트는 모델 줄로 보고합니다.
     1. 폭 200dp에서 `Viewport`이면 500자 한 줄이 여러 보이는 줄로 그려지고, 아래 화살표가 같은 모델 줄의 다음 보이는 줄로 갑니다(fr38_word_wrap_viewport_breaks_long_lines).
     2. `Column(40)`이면 40열에서 나뉩니다(fr38_word_wrap_column).
@@ -4585,6 +4586,14 @@ Rust 테스트와 Kotlin 인터프리터 테스트는 CI의 "Test"에서, 창을
 3. `scroll_state`를 붙인 컨테이너는 `OnScrollChanged`를 보내고 `OnRangeRequested`는 보내지 않습니다(`fr62_scroll_state_subscribes_scroll_changed_and_not_range_requested`). `viewport_size()`는 첫 보고 전에 `0.0`이고(`fr62_viewport_size_is_zero_before_the_first_report`), 보고 뒤에는 `ScrollColumn`의 높이(`fr62_viewport_size_reads_the_height_of_a_scroll_column`)와 `ScrollRow`의 폭(`fr62_viewport_size_reads_the_width_of_a_scroll_row`)입니다. 밀도 2와 확대 수준 1에서 720px는 300dp입니다(`fr62_scroll_state_converts_pixels_with_the_density_and_the_app_zoom`). 뷰포트가 0인 보고 뒤에는 `0.0`입니다(`fr62_a_report_with_no_viewport_reads_as_zero`). 운영체제 글자 크기가 1이 아니어도 세 값은 레이아웃 dp 그대로입니다. 표시 배율 1.5, 확대 수준 2에서 글자 크기가 1.0에서 1.3으로 바뀌어 `k`가 움직여도, 같은 보고는 같은 `offset()`, `max_offset()`, `viewport_size()`가 됩니다(`fr62_scroll_state_values_do_not_move_with_the_system_text_size`).
 
 **스크롤 맞춤**(이슈 #547). `ScrollRow`과 `ScrollColumn`에 `snap(Snap)`이 있습니다. `Snap::None`(기본)과 `Snap::ItemStart`입니다. `ItemStart`이면 끌기나 튕기기가 끝난 뒤 가장 가까운 직접 자식의 시작 가장자리가 보이는 영역의 시작에 맞춰 멈춥니다(CSS `scroll-snap-type: x mandatory`와 `scroll-snap-align: start`). Compose의 snap fling 동작으로 그립니다. 속성 `Snap` 하나를 보내고, 부르지 않으면 보내지 않습니다. 수용 기준: 폭 390dp인 `ScrollRow` 안의 390dp 자식 셋에서 첫 자식의 절반을 넘게 끌고 놓으면 둘째 자식의 시작에 멈추고, 절반이 안 되게 끌면 첫 자식으로 돌아옵니다(fr62_scroll_row_snaps_to_item_start). `Snap::None`은 지금과 같습니다.
+
+**스크롤바 모양**(이슈 #1059, [leader] (darkpyonix leader, 2026-12-11; 목업 토큰을 따르기로 결정)). `ScrollRow`과 `ScrollColumn`에 `scrollbar(ScrollbarWidth)`가 있습니다. `ScrollbarWidth::Auto`(기본), `ScrollbarWidth::Thin`, `ScrollbarWidth::None`이고, CSS `scrollbar-width`의 `auto`, `thin`, `none`에 대응합니다(`::-webkit-scrollbar { display: none }`과 폭 0도 `None`입니다). 모양은 디자인 시스템의 스크롤 토큰(`ScrollStyle`)을 따릅니다. 막대는 스크롤 축 끝 가장자리에 내용 위로 겹쳐 그리고, 굵기는 `Auto`에서 `scrollbarThickness`(기본 4dp), `Thin`에서 그 절반, 색은 `scrollbarColor`(기본 `OutlineVariant` 역할)입니다. `persistentScrollbar`가 false인 시스템에서는 스크롤하는 동안 나타나고 멈추면 사라지며, true이면 늘 보입니다. 내용이 영역보다 짧으면 어느 값에서도 막대를 그리지 않습니다. `None`이면 막대를 그리지 않고 스크롤은 그대로 됩니다. 막대 색을 앱이 정하는 길은 두지 않습니다. 목업이 쓰는 것은 `none`과 `thin`뿐이고, 색은 디자인 시스템이 정합니다. 속성 `ScrollbarWidth` 273 하나를 보내고(`Thin`은 1, `None`은 2), `Auto`이면 보내지 않습니다. 다른 위젯에 오면 `ProtocolError`를 보내고 무시합니다.
+
+수용 기준.
+1. `scrollbar`를 부르지 않은 컨테이너와 `ScrollbarWidth::Auto`는 속성을 보내지 않고, `Thin`은 1, `None`은 2를 보냅니다(fr62_scrollbar_width_round_trips).
+2. 내용이 넘치는 `ScrollColumn`을 스크롤하는 동안 끝 가장자리에 굵기 4dp, `OutlineVariant` 색의 막대가 보이고, 스크롤이 멈추면 사라집니다(fr62_scrollbar_auto_follows_design_system_tokens). `Thin`이면 굵기가 2dp입니다(fr62_scrollbar_thin_is_half_the_token_thickness).
+3. `None`인 `ScrollRow`는 스크롤하는 동안에도 막대를 그리지 않고, 끌면 스크롤됩니다(fr62_scrollbar_none_hides_the_bar_and_keeps_scrolling).
+4. 내용이 영역에 다 들어가면 막대를 그리지 않습니다(fr62_scrollbar_not_drawn_without_overflow).
 
 ### FR-54 화면 미리보기와 PNG 내보내기 (`Draft`, 이슈 #357)
 

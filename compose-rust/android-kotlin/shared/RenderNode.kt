@@ -555,6 +555,7 @@ fun RenderNode(
                 val barReserve = LocalFloatingBarReserve.current
                 Column(
                     modifier = modifier.hostScroll(node, table, scrollState, vertical = true)
+                        .hostScrollbar(node, theme, scrollState, vertical = true)
                         .verticalScroll(scrollState, flingBehavior = snap?.fling)
                         .then(if (barReserve > 0.dp) Modifier.padding(bottom = barReserve) else Modifier),
                     verticalArrangement = node.verticalArrangement(theme),
@@ -579,6 +580,7 @@ fun RenderNode(
                 val snap = rememberItemStartSnap(node, scrollState, vertical = false)
                 Row(
                     modifier = modifier.hostScroll(node, table, scrollState, vertical = false)
+                        .hostScrollbar(node, theme, scrollState, vertical = false)
                         .horizontalScroll(scrollState, flingBehavior = snap?.fling),
                     horizontalArrangement = node.horizontalArrangement(theme),
                     verticalAlignment = node.verticalAlignment(),

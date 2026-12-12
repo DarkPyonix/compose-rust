@@ -2,7 +2,7 @@
 
 use super::{set, set_some};
 use crate::schema::{
-    Alignment, Arrangement, HorizontalAlignment, Snap, SpaceRole, VerticalAlignment,
+    Alignment, Arrangement, HorizontalAlignment, ScrollbarWidth, Snap, SpaceRole, VerticalAlignment,
 };
 use crate::ui::{FocusHandle, Modifier, ScrollState};
 use crate::windows::WindowDragOver;
@@ -206,10 +206,12 @@ macro_rules! scroll {
                 #[default(None::<&::compose_rust::ui::ScrollState>)]
                 scroll_state: impl Into<Option<&'a ScrollState>>,
                 #[default(::compose_rust::ui::Snap::None)] snap: Snap,
+                #[default(::compose_rust::ui::ScrollbarWidth::Auto)] scrollbar: ScrollbarWidth,
             },
             apply: |scope| {
                 set!(scope; scroll_state);
                 scope = scope.snap(snap);
+                scope = scope.scrollbar(scrollbar);
             }
         }
     };
@@ -220,7 +222,8 @@ scroll! {
     ///
     /// `scroll_state` binds a [`ScrollState`] to read the offset, the furthest offset and
     /// the size of the viewport, and to move it. `snap` is
-    /// where the content comes to rest once a drag or a fling ends.
+    /// where the content comes to rest once a drag or a fling ends. `scrollbar` is how
+    /// the scrollbar is drawn.
     ScrollColumn
 }
 
