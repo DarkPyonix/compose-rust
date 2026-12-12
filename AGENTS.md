@@ -106,7 +106,8 @@ something under `experiments/`; a comment may name it only as being on `develop`
 10. **Only `main`, `develop` and `release` stay on the remote.** A branch merged into
     `develop` is deleted; its commits are in `develop`, so nothing is kept for it, no
     `archive/` tag either. In the forks, `extended` and the upstream branch (`jb-main`) stay, and a branch merged
-. **Outside repositories need the owner's approval.** No issue, comment, pull request or
+    into `extended` is deleted the same way.
+11. **Outside repositories need the owner's approval.** No issue, comment, pull request or
     fork on a repository outside the DarkPyonix, thisisthepy and LogitAI organizations (for
     example DioxusLabs/blitz) without the owner's explicit approval, asked through the leader
     first. An upstream bug stays as our own issue, patch and SPEC note until the owner approves
