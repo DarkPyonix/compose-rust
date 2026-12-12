@@ -24,8 +24,7 @@ use crate::schema::{
     Alignment, Arrangement, ButtonKind, ButtonVariant, ColorRole, CompactNavigation, ContentScale,
     HorizontalAlignment, IconRole, ImagePlayback, OverflowWrap, Paint, PopoverAlign,
     PopoverPlacement, ScrollbarWidth, SheetDetents, SheetPresentation, SlotRole, Snap, SpaceRole,
-    TextAlign,
-    TextOverflow, TypeRole, VerticalAlignment, WidgetKind, WordBreak,
+    TextAlign, TextOverflow, TypeRole, VerticalAlignment, WidgetKind, WordBreak,
 };
 use crate::spans::TextSpans;
 use crate::{
