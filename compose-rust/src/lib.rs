@@ -68,9 +68,9 @@ mod writer;
 pub mod zoom;
 
 pub use animation::{
-    Animated, AnimationMoment, AnimationSpec, GraphicsLayer, animate_color_as_state,
-    animate_float_as_state, animate_offset_as_state, control_animation, entrance, reduced_motion,
-    spring_settle_ms, start_animation, transition,
+    Animated, AnimationMoment, AnimationSpec, GraphicsLayer, KeyframeAnimation, KeyframeAt,
+    KeyframeError, Repeat, animate_color_as_state, animate_float_as_state, animate_offset_as_state,
+    control_animation, entrance, reduced_motion, spring_settle_ms, start_animation, transition,
 };
 pub use app_state::{
     AppLifecycle, AppLifecycleSubscription, PowerModeSubscription, app_lifecycle, power_mode,
