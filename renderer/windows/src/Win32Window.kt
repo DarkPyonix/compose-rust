@@ -712,7 +712,6 @@ internal class Win32Window private constructor(
                 ?: return null
             selectWindow(native.window)
             setCloseDeferred(1)
-            Win32Loop.setRasterResize(System.getenv("DXC_RASTER_RESIZE") != "0")
             val context = DirectContext.makeDirect3D(native.adapter.rawValue, native.device.rawValue, native.queue.rawValue)
             val window = Win32Window(native, context, native.measure(), multi = true, frameNanos = frameNanos)
             live[native.window.rawValue.toLong()] = window
@@ -741,8 +740,6 @@ internal class Win32Window private constructor(
             configureAppCaption(appCaption)
             configureCaptionHeight(captionHeight)
             val native = Win32NativeWindow.open(title, width, height) ?: return null
-            // Resize frames on the CPU unless asked not to (DXC_RASTER_RESIZE=0).
-            Win32Loop.setRasterResize(System.getenv("DXC_RASTER_RESIZE") != "0")
             val context = DirectContext.makeDirect3D(native.adapter.rawValue, native.device.rawValue, native.queue.rawValue)
             if (System.getenv("DXC_PIXEL_COMPARE") == "1") PixelCompare.run(context)
             val measured = native.measure()

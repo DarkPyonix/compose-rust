@@ -2,7 +2,7 @@
  * resize-control: a window that is late on purpose, to show whether resize-probe can see
  * lateness at all on the machine it runs on.
  *
- * It is built the way the renderer's window draws a resize on the GPU (DXC_RASTER_RESIZE=0):
+ * It is built the way the renderer's window once drew a resize on the GPU, a route since deleted:
  * a top-level window with its redirection surface and no background brush, a child window
  * over its client area, and on the child a copy-model swapchain (DXGI_SWAP_EFFECT_SEQUENTIAL,
  * one buffer, DXGI_SCALING_STRETCH). On WM_SIZE it refits the swapchain to the new client
