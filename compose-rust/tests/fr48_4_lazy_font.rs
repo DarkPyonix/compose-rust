@@ -331,7 +331,7 @@ fn fr10_lazy_asset_font_ref_round_trips() {
         events.len(),
         2062 + 20 + 20 + 16 + 44 + 40 + 40 + 40 + 568 + 20
     );
-    assert_eq!(decode_event(&events[2058..2078]), Ok(asset_wanted(42)));
+    assert_eq!(decode_event(&events[2062..2082]), Ok(asset_wanted(42)));
 
     let mut long = Vec::new();
     encode_event(&asset_wanted(42), &mut long).unwrap();

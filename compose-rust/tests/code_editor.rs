@@ -1715,7 +1715,7 @@ fn fr38_edit_group_round_trips_on_the_wire() {
         events.len(),
         1779 + 20 + 32 + 24 + 36 + 171 + 20 + 20 + 16 + 44 + 40 + 40 + 40 + 568 + 20
     );
-    assert_eq!(&events[1643..1679], wire.as_slice());
+    assert_eq!(&events[1647..1683], wire.as_slice());
 }
 
 /// An empty group is no request at all, so nothing is written for it.
@@ -2018,7 +2018,7 @@ fn fr38_selections_round_trip_on_the_wire() {
         events.len(),
         1779 + 20 + 32 + 24 + 36 + 171 + 20 + 20 + 16 + 44 + 40 + 40 + 40 + 568 + 20
     );
-    let last = decode_event(&events[1699..1775]).unwrap();
+    let last = decode_event(&events[1703..1779]).unwrap();
     assert_eq!((last.node_id, last.handler_id), (12, 33));
     assert_eq!(
         SelectionsChange::from_payload(&last.payload),

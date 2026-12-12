@@ -160,11 +160,11 @@ fn fr5_1_obscured_toggle_keeps_the_node() {
 fn fr5_1_obscured_matches_the_protocol_vector() {
     let vector = decode_batch(MUTATIONS).expect("the mutation vector decodes");
     assert!(vector.contains(&Mutation::Create {
-        node_id: 28,
+        node_id: 32,
         widget: WidgetKind::TextField,
     }));
     assert!(vector.contains(&Mutation::SetProp {
-        node_id: 28,
+        node_id: 32,
         property: PropertyKind::TextFieldObscured,
         value: PropertyValue::Bool(true),
     }));
@@ -235,7 +235,7 @@ fn fr5_1_input_kind_matches_the_protocol_vector() {
     for (_, tag) in KINDS {
         assert!(
             vector.contains(&Mutation::SetProp {
-                node_id: 28,
+                node_id: 32,
                 property: PropertyKind::TextFieldInputKind,
                 value: PropertyValue::Integer(i64::from(tag)),
             }),

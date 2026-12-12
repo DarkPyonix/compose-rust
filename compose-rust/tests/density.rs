@@ -74,10 +74,10 @@ fn fr43_density_event_round_trips() {
         events.len(),
         1779 + 20 + 32 + 24 + 36 + 171 + 20 + 20 + 16 + 44 + 40 + 40 + 40 + 568 + 20
     );
-    assert_eq!(decode_event(&events[1775..1795]), Ok(density_changed(2.0)));
+    assert_eq!(decode_event(&events[1779..1799]), Ok(density_changed(2.0)));
     let mut encoded = Vec::new();
     encode_event(&density_changed(2.0), &mut encoded).unwrap();
-    assert_eq!(encoded.as_slice(), &events[1775..1795]);
+    assert_eq!(encoded.as_slice(), &events[1779..1799]);
 
     for bad in [0.0_f32, -0.0, -1.0, f32::NEG_INFINITY, f32::NAN] {
         let mut patched = encoded.clone();
