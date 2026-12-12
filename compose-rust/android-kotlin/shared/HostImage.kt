@@ -102,6 +102,13 @@ internal fun HostIcon(
 ) {
     val paint = node.paintProp(PropertyKind.Color)
     val tint = if (paint != null) theme.color(paint) else theme.color(ColorRole.OnSurface)
+    // A role on its own, with no asset: the same artwork a button or a destination draws
+    // for it, at this design system's size for that role and in the icon's colour.
+    val role = node.role(PropertyKind.Icon, IconRole.entries.toTypedArray())
+    if (role != null) {
+        RoleIcon(role, tint, theme, modifier)
+        return
+    }
     val pictureId = node.intProp(PropertyKind.IconAsset)?.toInt()
     if (pictureId != null) {
         val picture = assets.asset(pictureId)

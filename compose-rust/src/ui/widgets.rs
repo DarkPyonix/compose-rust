@@ -2548,10 +2548,7 @@ motion_handler!(DividerScope);
 pub(crate) struct AssetScope {
     modifier: Modifier,
     widget: WidgetKind,
-    asset_id: u32,
-    // Whether the asset is a picture drawn as an icon: in the icon slot, at an icon's size,
-    // and in the icon's colour rather than its own.
-    tinted: bool,
+    source: PictureSource,
     color: Option<Paint>,
     content_scale: Option<ContentScale>,
     on_motion_finished: Option<Box<dyn FnMut(MotionFinished)>>,
@@ -2563,8 +2560,7 @@ pub(crate) fn Image(asset_id: u32) -> AssetScope {
     AssetScope {
         modifier: Modifier::new(),
         widget: WidgetKind::Image,
-        asset_id,
-        tinted: false,
+        source: PictureSource::Asset(asset_id),
         color: None,
         content_scale: None,
         on_motion_finished: None,
@@ -2577,8 +2573,7 @@ pub(crate) fn Icon(asset_id: u32) -> AssetScope {
     AssetScope {
         modifier: Modifier::new(),
         widget: WidgetKind::Icon,
-        asset_id,
-        tinted: false,
+        source: PictureSource::Asset(asset_id),
         color: None,
         content_scale: None,
         on_motion_finished: None,
@@ -2607,14 +2602,44 @@ impl Icon {
         AssetScope {
             modifier: Modifier::new(),
             widget: WidgetKind::Icon,
-            asset_id,
-            tinted: true,
+            source: PictureSource::Tinted(asset_id),
             color: None,
             content_scale: None,
             on_motion_finished: None,
             done: false,
         }
     }
+
+    /// One meaning out of the closed set, drawn on its own: the design system's artwork for
+    /// `role`, at the size and in the colour an icon has in a button or a destination.
+    ///
+    /// ```ignore
+    /// RoleIcon!(IconRole::Warning, color = Paint::Role(ColorRole::Error));
+    /// ```
+    pub(crate) fn role(role: IconRole) -> AssetScope {
+        AssetScope {
+            modifier: Modifier::new(),
+            widget: WidgetKind::Icon,
+            source: PictureSource::Role(role),
+            color: None,
+            content_scale: None,
+            on_motion_finished: None,
+            done: false,
+        }
+    }
+}
+
+/// What a picture node draws.
+#[derive(Clone, Copy)]
+enum PictureSource {
+    /// A registered asset, in its own colours. An `Icon` given a `VectorIcon` asset draws
+    /// the role it was registered with.
+    Asset(u32),
+    /// A picture drawn as an icon: in the icon slot, at an icon's size, and in the icon's
+    /// colour rather than its own.
+    Tinted(u32),
+    /// A role, with no asset at all: the artwork is the design system's.
+    Role(IconRole),
 }
 
 impl AssetScope {
@@ -2636,8 +2661,7 @@ impl AssetScope {
 
     fn compose(&mut self, content: impl FnOnce()) {
         let modifier = std::mem::take(&mut self.modifier);
-        let (widget, asset_id, tinted, color) =
-            (self.widget, self.asset_id, self.tinted, self.color);
+        let (widget, source, color) = (self.widget, self.source, self.color);
         let content_scale = self.content_scale;
         let key = if widget == WidgetKind::Icon {
             widget_key("compose_rust::ui::Icon")
@@ -2650,8 +2674,15 @@ impl AssetScope {
             widget,
             |attrs| {
                 push_modifiers(&modifier, Mods::Standard, attrs);
-                let property = if tinted { "icon_asset" } else { "asset" };
-                attrs.push((property, OwnedAttr::Int(i64::from(asset_id))));
+                match source {
+                    PictureSource::Asset(asset_id) => {
+                        attrs.push(("asset", OwnedAttr::Int(i64::from(asset_id))));
+                    }
+                    PictureSource::Tinted(asset_id) => {
+                        attrs.push(("icon_asset", OwnedAttr::Int(i64::from(asset_id))));
+                    }
+                    PictureSource::Role(role) => attrs.push(("icon", super::role(Some(role)))),
+                }
                 if widget == WidgetKind::Icon {
                     attrs.push(("color", paint_or_zero(color)));
                 }
