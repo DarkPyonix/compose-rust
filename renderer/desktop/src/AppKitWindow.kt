@@ -137,8 +137,9 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
     // can let that show through.
     installNativeWindowHooks(backdropSupported = true)
     // Whether a Host's platform view can be placed is settled before the Host starts: its
-    // first batch, which the window is made from, may already attach one.
-    dev.darkpyonix.composerust.foundation.NativeViewPlatform.available = APPKIT_WINDOW_HAS_SLOTS
+    // first batch, which the window is made from, may already attach one. The window has a
+    // slot, so the answer is yes; once it opens, its own answer replaces this one.
+    dev.darkpyonix.composerust.foundation.NativeViewPlatform.available = true
     // The Host is started before there is a window, because what the window should look
     // like is in its first batch and a window cannot be told afterwards. Started on this
     // thread, which is the one every later call to it is made from: the boundary is a
