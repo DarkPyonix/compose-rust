@@ -273,7 +273,7 @@ private fun MacosWindowScene(
         LocalCursorBlinkEnabled provides cursorBlink,
         LocalSystemDarkObserver provides { dark.value },
         dev.darkpyonix.composerust.runtime.LocalWindowDrag provides {
-            beginMacosWindowDrag(window.window)
+            window.startMove()
         },
     ) {
         // The window's frame clock, awake only while something waits on it: an idle window asks

@@ -55,22 +55,9 @@ fun windowHeightClassOf(heightDp: Float): WindowHeightClass = when {
 }
 
 /**
- * Tells the Host which size class the window is in, and only when that changes.
- *
- * Dragging a window edge produces a layout pass many times a second. Sending the size on
- * each of them would run the Host's VirtualDom just as often, for a value almost every
- * layout would report as unchanged. So the last class sent is remembered and compared, and
- * nothing crosses the boundary until it differs.
- *
- * The remembered class starts at [WindowSizeClass.Compact] because that is what a Host
- * assumes before it hears anything. A window that opens phone-sized is therefore silent:
- * telling the Host what it already believes would cost a boundary call and a VirtualDom
- * pass and change nothing. A window that opens wider reports once, on its first
- * measurement.
- *
- * The dp measurements ride along with the class rather than being reported on their own,
- * because a Host that needs pixel-by-pixel sizes is asking for work that belongs in
- * Compose's own layout.
+ * Gives the press that is held now to the window, as a press on its title bar. Called once
+ * for a press, on the press. The window moves with it when the pointer goes, keeping the
+ * point that was pressed under the pointer, and answers a double click as its title bars do.
  */
 val LocalWindowDrag = staticCompositionLocalOf<() -> Unit> { {} }
 
@@ -101,6 +88,24 @@ internal class WindowReportInputs {
     var everyDp: Boolean = false
 }
 
+/**
+ * Tells the Host which size class the window is in, and only when that changes.
+ *
+ * Dragging a window edge produces a layout pass many times a second. Sending the size on
+ * each of them would run the Host's VirtualDom just as often, for a value almost every
+ * layout would report as unchanged. So the last class sent is remembered and compared, and
+ * nothing crosses the boundary until it differs.
+ *
+ * The remembered class starts at [WindowSizeClass.Compact] because that is what a Host
+ * assumes before it hears anything. A window that opens phone-sized is therefore silent:
+ * telling the Host what it already believes would cost a boundary call and a VirtualDom
+ * pass and change nothing. A window that opens wider reports once, on its first
+ * measurement.
+ *
+ * The dp measurements ride along with the class rather than being reported on their own,
+ * because a Host that needs pixel-by-pixel sizes is asking for work that belongs in
+ * Compose's own layout.
+ */
 class WindowSizeReporter(private val nodeId: Int = 0) {
     private var lastClass: WindowSizeClass = WindowSizeClass.Compact
     private var lastSafeArea = WindowSafeArea()
