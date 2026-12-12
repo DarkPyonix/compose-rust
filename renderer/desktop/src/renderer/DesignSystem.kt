@@ -383,6 +383,37 @@ internal fun platformChainFor(family: FontFamily): FontChain? {
     return FontChain(listOf(FontChain.Member(family, default.members.first()::has)))
 }
 
+/** The kinds of surface the toolkit draws floating over other content. */
+enum class OverlayKind {
+    /** Opens against an anchor: a menu, a list of choices, a popover, a picker's popup. */
+    Anchored,
+
+    /** Stands in the middle of the window over a scrim. */
+    Dialog,
+
+    /** Attached to an edge of the window. */
+    Sheet,
+
+    /** A hint beside what it describes. */
+    Tooltip,
+}
+
+/**
+ * How an overlay comes in and goes out. The lengths and curves are the design system's
+ * motion roles, so the same kind runs for a different time under each system.
+ *
+ * It fades in from nothing while growing from [enterScale] to its own size, and fades out
+ * while shrinking to [exitScale]. One that [slides] keeps its opacity and its size and
+ * moves in from outside the edge it is attached to by its own length.
+ */
+data class OverlayMotion(
+    val enterRole: MotionRole,
+    val exitRole: MotionRole,
+    val enterScale: Float = 1f,
+    val exitScale: Float = 1f,
+    val slides: Boolean = false,
+)
+
 /** How a design system draws a press on a surface that carries no press modifier. */
 sealed interface PressLook {
     /** The surface shrinks a little and a tint of its content colour covers it. */
@@ -475,6 +506,17 @@ interface ComponentRules {
      * system that answers differently overrides this, and no widget code changes.
      */
     fun press(theme: ResolvedTheme): PressLook = PressLook.ScaleAndTint
+
+    /**
+     * How an overlay of this kind comes in and goes out. A system that moves its overlays
+     * differently overrides this, and no widget code changes.
+     */
+    fun overlayMotion(kind: OverlayKind, theme: ResolvedTheme): OverlayMotion = when (kind) {
+        OverlayKind.Anchored -> OverlayMotion(MotionRole.Quick, MotionRole.Quick, enterScale = 0.92f, exitScale = 0.96f)
+        OverlayKind.Dialog -> OverlayMotion(MotionRole.Standard, MotionRole.Quick, enterScale = 0.92f, exitScale = 0.92f)
+        OverlayKind.Sheet -> OverlayMotion(MotionRole.Emphasized, MotionRole.Standard, slides = true)
+        OverlayKind.Tooltip -> OverlayMotion(MotionRole.Quick, MotionRole.Quick)
+    }
 
     /** How a tab strip and its selection indicator look. */
     fun tabs(theme: ResolvedTheme): TabsStyle

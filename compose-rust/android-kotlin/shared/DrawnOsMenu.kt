@@ -1,5 +1,6 @@
 package dev.darkpyonix.composerust.foundation
 
+import dev.darkpyonix.composerust.design.OverlayKind
 import androidx.compose.ui.graphics.RectangleShape
 import dev.darkpyonix.composerust.ui.pressSurface
 import androidx.compose.foundation.background
@@ -248,8 +249,10 @@ private fun DrawnOsMenuLevel(
     var focusedIndex by remember(entries) { mutableIntStateOf(initialFocused) }
     val popupRequester = remember(prefix) { FocusRequester() }
 
+    val motionKey = remember(prefix) { DrawnMenuLevel(prefix) }
+    val origin = remember(motionKey) { OverlayOrigin() }
     Popup(
-        popupPositionProvider = positionProvider,
+        popupPositionProvider = rememberOriginReporting(positionProvider, origin),
         properties = PopupProperties(focusable = true),
         onDismissRequest = onDismiss,
     ) {
@@ -264,6 +267,7 @@ private fun DrawnOsMenuLevel(
             Column(
                 Modifier
                     .testTag(drawnOsMenuPopupTestTag(prefix))
+                    .overlayMotion(motionKey, OverlayKind.Anchored, theme, origin)
                     .focusRequester(popupRequester)
                     .focusable()
                     .onPreviewKeyEvent { event ->
@@ -527,3 +531,6 @@ private fun isPrefix(prefix: List<Int>, path: List<Int>): Boolean {
     }
     return true
 }
+
+/** One open level of a drawn menu, named by the path of the entry that opened it. */
+private data class DrawnMenuLevel(val path: List<Int>)

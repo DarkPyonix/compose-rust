@@ -1,5 +1,6 @@
 package dev.darkpyonix.composerust.runtime
 
+import dev.darkpyonix.composerust.foundation.leavingOverlays
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -1183,8 +1184,11 @@ private fun ComposeRustTree(
             }
         }
     } else Modifier
+    // The overlays of this window that have closed and are fading out over its content.
+    val leavingOverlays = dev.darkpyonix.composerust.foundation.rememberLeavingOverlays()
     CompositionLocalProvider(
         dev.darkpyonix.composerust.foundation.LocalSidebarShortcuts provides sidebarShortcuts,
+        dev.darkpyonix.composerust.foundation.LocalLeavingOverlays provides leavingOverlays,
         dev.darkpyonix.composerust.foundation.LocalOverlayFocusStack provides overlayFocusStack,
         dev.darkpyonix.composerust.foundation.LocalNativeViews provides nativeViews,
         dev.darkpyonix.composerust.foundation.LocalWindowBackdrop provides pageBackdrop,
@@ -1224,6 +1228,7 @@ private fun ComposeRustTree(
             Box(
                 modifier
                     .holdForFonts(host.table.assets)
+                    .leavingOverlays(leavingOverlays)
                     .then(measured)
                     .then(dragStrip)
                     .onKeyEvent { event ->

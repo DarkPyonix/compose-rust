@@ -1,5 +1,6 @@
 package dev.darkpyonix.composerust.foundation
 
+import dev.darkpyonix.composerust.design.OverlayKind
 import dev.darkpyonix.composerust.ui.pressSurface
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -304,6 +305,8 @@ private fun CalendarFlyout(
             trailing = "▾",
         ) { open = true }
         if (open) {
+            // The popup opens over the field from its top corner at the start.
+            val origin = remember(nodeId) { OverlayOrigin() }
             Popup(
                 onDismissRequest = { open = false },
                 properties = PopupProperties(focusable = true),
@@ -311,6 +314,7 @@ private fun CalendarFlyout(
                 Box(
                     Modifier
                         .testTag(datePopupTestTag(nodeId))
+                        .overlayMotion(nodeId, OverlayKind.Anchored, theme, origin)
                         .nativeViewOverlay(style.shape)
                         .clip(style.shape)
                         .background(style.container, style.shape)

@@ -1,6 +1,6 @@
 package dev.darkpyonix.composerust.foundation
 
-import androidx.compose.foundation.background
+import dev.darkpyonix.composerust.design.OverlayKind
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -351,7 +351,7 @@ private fun PopoverScrim(node: Node, theme: ResolvedTheme) {
                 .fillMaxSize()
                 // A scrim that dims the window dims a platform view too: it is covered.
                 .nativeViewOverlay(coversWindow = color.alpha > 0f)
-                .background(color)
+                .overlayScrim(node.id, color, OverlayKind.Anchored, theme)
                 .testTag(popoverScrimTestTag(node.id)),
         )
     }
@@ -402,8 +402,9 @@ private fun PopoverContent(
     val surfaceRequester = remember(node.id) { FocusRequester() }
     val onDismiss = { dismiss(node, dispatcher) }
     val menuEntries = menuEntriesIn(node, content, table)
+    val origin = remember(node.id) { OverlayOrigin() }
     Popup(
-        popupPositionProvider = provider,
+        popupPositionProvider = rememberOriginReporting(provider, origin),
         // Escape is not the popup's to act on: the overlay stack gives it to the topmost
         // overlay only, after whatever holds focus inside has declined it.
         // The position rule already keeps the box inside the window. The popup's own
@@ -452,6 +453,7 @@ private fun PopoverContent(
                 Modifier
                     // A modal opened after this popover hides it, as it hides the page.
                     .behindModal(!exposed)
+                    .overlayMotion(node.id, OverlayKind.Anchored, theme, origin)
                     .popoverSizeLimit(margin, provider)
                     .then(modifier)
                     .let { if (menuKeys != null) it.menuKeys(menuKeys) else it }

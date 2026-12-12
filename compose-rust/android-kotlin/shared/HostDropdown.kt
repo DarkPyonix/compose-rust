@@ -1,5 +1,6 @@
 package dev.darkpyonix.composerust.foundation
 
+import dev.darkpyonix.composerust.design.OverlayKind
 import androidx.compose.ui.graphics.RectangleShape
 import dev.darkpyonix.composerust.ui.pressSurface
 import androidx.compose.foundation.background
@@ -292,8 +293,9 @@ private fun OpeningList(
             } else {
                 Modifier.padding(vertical = theme.space(SpaceRole.Xs))
             }
+            val origin = remember(node.id) { OverlayOrigin() }
             Popup(
-                popupPositionProvider = BelowAnchorPositionProvider,
+                popupPositionProvider = rememberOriginReporting(BelowAnchorPositionProvider, origin),
                 onDismissRequest = { open = false },
                 properties = PopupProperties(focusable = true),
             ) {
@@ -307,6 +309,7 @@ private fun OpeningList(
                     Column(
                         Modifier
                             .testTag(dropdownPopupTestTag(node.id))
+                            .overlayMotion(node.id, OverlayKind.Anchored, theme, origin)
                             .nativeViewOverlay(popupShape, shadowReach(popupElevation))
                             .menuKeys(keys)
                             .then(popupRaised)
