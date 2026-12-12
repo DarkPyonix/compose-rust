@@ -6,6 +6,10 @@
 
 The Windows window has one drawing path, DirectComposition, with resize frames drawn on the CPU and frames at rest through the swapchain. `DXC_RASTER_RESIZE` is no longer read, and neither is `DXC_D3D12_WARP`: with no graphics card that can make a device, the window takes Windows' software adapter (WARP) by itself.
 
+### Stack frame colours for a debugger
+
+`ColorRole::StackFrameHighlight` (role 47) is the background of the line a debugger stopped on, and `ColorRole::FocusedStackFrameHighlight` (role 48) the background of the line of the stack frame the user picked. A `LineBackground` decoration takes either and draws it as the design system gives it. Both are translucent, so a selection or a diff tint on the line shows through. Every design system starts from Code-OSS's `editor.stackFrameHighlightBackground` and `editor.focusedStackFrameHighlightBackground`, and an application's palette can change them. The schema hash changes. See [#1082](https://github.com/DarkPyonix/compose-rust/issues/1082).
+
 ### A hover highlight colour for code
 
 `ColorRole::HoverHighlight` (role 46) is the background of the range the pointer rests on in a code editor. It is the one translucent role: every design system gives it a colour the text and the selection show through, taken from Code-OSS's `editor.hoverHighlightBackground` for Fluent and from each system's accent at the same strength elsewhere (15% light, 25% dark). A `RangeBackground` decoration takes it as well as the diff roles, and the renderer draws it as it is rather than as a wash. Token tables now have 46 rows, and the schema hash moves (FR-13.1-3, FR-38, [#1090](https://github.com/DarkPyonix/compose-rust/issues/1090)).
@@ -41,6 +45,10 @@ The renderer now builds with the Compose fork's `1.13.0-rc01-ext.2` release (`29
 ### Which line a `CodeEditor` gutter pointer is on
 
 A `CodePointer` over the gutter (line numbers, gutter decorations, fold markers and the change bar) now carries `gutter_line: Option<u32>`, the line of the row under the pointer from 0, whether or not that row is decorated. It is `None` over the text and below the last line. An application can open a menu at the pointer for a secondary press in the gutter, such as a breakpoint editor. On the wire a `u32` is appended to the payload, with `u32::MAX` for none, so the record is 84 bytes ([#1169](https://github.com/DarkPyonix/compose-rust/issues/1169)).
+
+### A text field can mask its text and pick a soft keyboard
+
+`TextField!` takes `obscured` and `input_kind`. `obscured = true` draws a mask character for each character, refuses copy and cut, is a password field to assistive technology without its value, and opens the platform keyboard in its password mode. `on_value_change` and `on_submit` still hear the typed value. `input_kind = TextInputKind::Number` (or `Decimal`, `Phone`, `Email`, `Uri`) picks the soft keyboard on Android, iOS and the web. A `Number` field takes only digits and one leading `-`, and a `Decimal` field also one decimal separator in the system language's form, whether typed, pasted, committed by an input method or set by the Host; `Phone`, `Email` and `Uri` filter nothing. A masked field is one line, greys Cut and Copy in the Windows edit menu, and keeps its keys out of the `DXC_KEY_LOG` log. Either can change while the field is on screen, and the field keeps its text and caret. They travel as the properties `TextFieldObscured` (tag 255, a boolean) and `TextFieldInputKind` (tag 256, the kind's tag from 0 to 5; a tag the renderer does not know is `Text`), each sent only when it differs from the default. The schema hash changes.
 
 ### `NativeView` on the Windows Kotlin/Native renderer
 

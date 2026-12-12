@@ -4,7 +4,9 @@ use super::{set, set_some};
 use crate::font_features::FontFeature;
 use crate::fonts::FontRefs;
 use crate::rich_text::{RichDocument, TextFormat};
-use crate::schema::{OverflowWrap, Paint, TextAlign, TextOverflow, TypeRole, WordBreak};
+use crate::schema::{
+    OverflowWrap, Paint, TextAlign, TextInputKind, TextOverflow, TypeRole, WordBreak,
+};
 use crate::spans::TextSpans;
 use crate::ui::{FocusHandle, Modifier, RichTextState, TextFieldHandle};
 use crate::{KeyEvent, MotionFinished, PointerEvent, PointerKinds};
@@ -110,6 +112,18 @@ pub fn Text(
 /// box that already draws its own frame. `read_only` keeps the field focusable and
 /// selectable, copying included, while rejecting edits and announcing it as read-only.
 ///
+/// `obscured` draws each character as a mask character, refuses copy and cut, announces
+/// a password field without reading its value, and opens the platform keyboard in its
+/// password mode. `on_value_change` and `on_submit` still hear the value as typed.
+/// `input_kind` picks the soft keyboard: [`TextInputKind::Number`] a digit keypad,
+/// [`TextInputKind::Email`] one with `@` at hand, and so on. `Number` and `Decimal` also
+/// keep out what is not a number: a field takes the digits, one leading `-` and, for
+/// `Decimal`, one decimal separator in the system language's form, whether typed, pasted,
+/// confirmed by an input method or set by the Host. The value is still a string. The other
+/// kinds pick a keyboard and filter nothing. An obscured field is one line even when it is
+/// `multiline`. Either can change on a later run without the field losing its text or
+/// caret.
+///
 /// `rich` binds a [`RichTextState`](crate::ui::RichTextState) and turns on editable
 /// formatting: the Renderer keeps the character and paragraph formatting of the text,
 /// `state.format(..)` formats the selection, and `on_format` and `on_rich_change` hear the
@@ -158,6 +172,8 @@ pub fn TextField<'a>(
     >,
     #[default(false)] bare: bool,
     #[default(false)] read_only: bool,
+    #[default(false)] obscured: bool,
+    #[default(::compose_rust::schema::TextInputKind::Text)] input_kind: TextInputKind,
     #[default(None::<&::compose_rust::ui::RichTextState>)] rich: impl Into<Option<&'a RichTextState>>,
     #[default(None::<fn(::compose_rust::TextFormat)>)] on_format: Option<
         impl FnMut(TextFormat) + 'static,
@@ -175,7 +191,9 @@ pub fn TextField<'a>(
         .font(font)
         .font_feature_settings(font_feature_settings)
         .on_value_change(on_value_change)
-        .read_only(read_only);
+        .read_only(read_only)
+        .obscured(obscured)
+        .input_kind(input_kind);
     set!(
         scope;
         type_role,

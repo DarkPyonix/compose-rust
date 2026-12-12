@@ -450,7 +450,10 @@ impl Decoration {
     /// A tint across lines `line_start` to `line_end`, both included, the whole width of the
     /// editor and past the end of each line. `color` is a role such as `DiffAdded`,
     /// `DiffRemoved` or `DiffModified`, and the design system decides how strong the tint
-    /// of each is. The lines follow the reader's edits like every other decoration.
+    /// of each is. `StackFrameHighlight` and `FocusedStackFrameHighlight` mark the line a
+    /// debugger stopped on and the line of the frame the user picked, drawn in the design
+    /// system's translucent colour as it is. The lines follow the reader's edits like every
+    /// other decoration.
     pub fn line_background(version: u32, line_start: u32, line_end: u32, color: ColorRole) -> Self {
         Self {
             version,

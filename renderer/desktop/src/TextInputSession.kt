@@ -30,12 +30,22 @@ class NativeTextInput {
     /** True where some field is waiting to be typed into. */
     val isActive: Boolean get() = session != null
 
+    /**
+     * True where the field waiting to be typed into hides what it holds: it asked for the
+     * password keyboard. Its selection is not offered to Cut and Copy, and the key log does
+     * not write what is typed into it.
+     */
+    val isMasked: Boolean
+        get() = session?.imeOptions?.keyboardType == androidx.compose.ui.text.input.KeyboardType.Password
+
     suspend fun run(request: PlatformTextInputMethodRequest): Nothing {
         session = request
+        KeyLog.masked = isMasked
         try {
             awaitCancellation()
         } finally {
             session = null
+            KeyLog.masked = false
         }
     }
 

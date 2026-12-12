@@ -206,6 +206,10 @@ private object IosRendererSession {
                 onFocusBehavior = androidx.compose.ui.uikit.OnFocusBehavior.DoNothing
             },
         ) {
+            // The window's content is gone with its window: its views leave and it stops listening.
+            androidx.compose.runtime.DisposableEffect(nativeViews) {
+                onDispose { nativeViews.close() }
+            }
             CompositionLocalProvider(
                 LocalNativeViewWindow provides nativeViews,
                 LocalOsMenuPresenter provides osMenus,

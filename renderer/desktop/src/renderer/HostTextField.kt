@@ -13,6 +13,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -20,6 +21,11 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.isEditable
+import androidx.compose.ui.semantics.password
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -31,6 +37,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -115,11 +123,22 @@ internal fun HostTextField(
     val focusRequester = remember(nodeId) { FocusRequester() }
     val overlayFocusStack = LocalOverlayFocusStack.current
 
-    val multiline = node.flag(PropertyKind.Multiline, default = false)
+    // A masked field draws a mask character for each character, refuses copy and cut, and
+    // is a password field to assistive technology. Its value is still the typed one, and
+    // that is what the Host is told. Turning it on or off redraws the same field: the value
+    // and the caret are this node's state and stay.
+    val obscured = node.flag(PropertyKind.TextFieldObscured, default = false)
+    // A masked field is one line even when it was asked for many: a password has no line
+    // breaks, and Enter in it submits.
+    val multiline = node.flag(PropertyKind.Multiline, default = false) && !obscured
     // A bare field draws none of the design system's frame. It sits inside a box that
     // already drew one, and a second frame inside the first reads as a field in a field.
     val bare = node.flag(PropertyKind.Bare, default = false)
     val enabled = node.flag(PropertyKind.Enabled, default = true)
+    val inputKind = (node.property(PropertyKind.TextFieldInputKind) as? PropertyValue.Integer)?.value
+    val keyboardType = textFieldKeyboardType(inputKind, obscured)
+    // The decimal separator a Decimal field takes, the one the system's language writes.
+    val decimalSeparator = decimalSeparatorFor(androidx.compose.ui.text.intl.Locale.current.toLanguageTag())
     val changeHandler = node.handler(PropertyKind.OnValueChange)
     val submitHandler = node.handler(PropertyKind.OnSubmit)
     val keyDownHandler = node.handler(PropertyKind.OnKeyDown)
@@ -194,6 +213,7 @@ internal fun HostTextField(
     // parent to size it by. The tokens that fit keep the mode's breaks, which is all
     // `Anywhere` asks of them.
     val breakMode = fieldBreakMode(node.role(PropertyKind.WordBreak, WordBreak.entries.toTypedArray()))
+    val masked = remember { PasswordVisualTransformation() }
     val fieldText = remember(chain, breakMode) {
         if (chain == null && breakMode == BreakMode.Normal) {
             VisualTransformation.None
@@ -207,7 +227,12 @@ internal fun HostTextField(
     // mid-composition would destroy the syllable being assembled.
     LaunchedEffect(hostText, composing) {
         if (hostText != null && hostText.revision != appliedHostRevision && !composing) {
-            value = TextFieldValue(hostText.text, selection = hostText.selection(hostText.text))
+            // A number field keeps only what it takes, from the Host as from the keyboard.
+            value = filterFieldValue(
+                TextFieldValue(hostText.text, selection = hostText.selection(hostText.text)),
+                inputKind,
+                decimalSeparator,
+            )
             appliedHostRevision = hostText.revision
         }
     }
@@ -216,7 +241,12 @@ internal fun HostTextField(
         if (focusRequest > 0L) focusRequester.requestFocus()
     }
 
-    val applyValueChange: (TextFieldValue) -> Unit = { next ->
+    val applyValueChange: (TextFieldValue) -> Unit = { offered ->
+        // What a number field does not take is dropped once it is committed: typed, pasted
+        // or confirmed by an input method. Text still being composed is left alone, because
+        // taking characters out of a composition breaks it. When nothing it takes was added,
+        // the text is what it was and no TextChanged follows.
+        val next = if (offered.composition == null) filterFieldValue(offered, inputKind, decimalSeparator) else offered
         val nowComposing = next.composition != null
         value = next
         if (nowComposing != reportedComposing) {
@@ -300,6 +330,11 @@ internal fun HostTextField(
                     dispatchKeyDown(nodeId, keyDownHandler, event, composingNow, dispatcher, heldKeys)
                 if (consumedByHandler) {
                     true
+                } else if (obscured && isCopyOrCutShortcut(event)) {
+                    // Taken after the Host's key handler has seen it, so the app still gets
+                    // the press and its held keys stay paired, but before the text field
+                    // does: what a masked field holds does not leave it through the clipboard.
+                    true
                 } else if (keyUpHandler != null && isDispatchableKeyUp(event, composingNow)) {
                     dispatchKeyUp(nodeId, keyUpHandler, event, composingNow, dispatcher)
                 } else if (!isEnterKeyDown(event, composingNow)) {
@@ -374,74 +409,90 @@ internal fun HostTextField(
 
     val readOnly = node.flag(PropertyKind.ReadOnly, default = false)
 
-    BasicTextField(
-        value = value,
-        onValueChange = applyValueChange,
-        modifier = (if (readOnly) inputModifier.semantics { isEditable = false } else inputModifier)
-            // A field of many lines is a text area to a reader.
-            .then(if (multiline) Modifier.semantics { this[MultiLineText] = true } else Modifier),
-        enabled = enabled,
-        readOnly = readOnly,
-        singleLine = !multiline,
-        textStyle = textStyle,
-        visualTransformation = fieldText,
-        cursorBrush = SolidColor(caretColor),
-        decorationBox = { inner ->
-            Box(
-                Modifier
-                    // The whole of the room it was given, not the width of what is typed
-                    // in it. A field that wraps its own text leaves the rest of the space
-                    // it was laid out in belonging to nothing: the composer was a bar you
-                    // could only put the caret in by hitting the words.
-                    .fillMaxWidth()
-                    .let { if (fillsHeight) it.fillMaxHeight() else it }
-                    .let {
-                        if (setsOwnHeight || bare) it else it.defaultMinSize(minHeight = frame.minHeight)
-                    }
-                    // A bare field clips only to a corner the node named itself. Its scrolled
-                    // text needs no clip of its own: the text field already draws only inside
-                    // its bounds, scrolled or not.
-                    .let { if (bare && !ownShape) it else it.clip(frameShape) }
-                    .let {
-                        if (ownFill || bare) {
-                            it
-                        } else {
-                            it.background(if (focused) frame.containerFocused else frame.container)
+    // The text field's semantics node takes its password flag from the transformation it is
+    // created with and never updates it: it compares each new flag against a stored one that
+    // is never written. A field that stopped masking would go on telling assistive technology
+    // it is a password field. So turning masking on or off builds the field afresh. The value
+    // and the caret are held above, in `value`, and stay; focus is given back if it had it.
+    val focusedWhenBuilt = focused
+    LaunchedEffect(obscured) {
+        if (focusedWhenBuilt) focusRequester.requestFocus()
+    }
+    key(obscured) {
+        BasicTextField(
+            value = value,
+            onValueChange = applyValueChange,
+            modifier = (if (readOnly) inputModifier.semantics { isEditable = false } else inputModifier)
+                // A field of many lines is a text area to a reader.
+                .then(if (multiline) Modifier.semantics { this[MultiLineText] = true } else Modifier)
+                // Said here as well as by the masking itself, so a reader hears a password
+                // field whatever the text field infers.
+                .then(if (obscured) Modifier.semantics { password() } else Modifier),
+            enabled = enabled,
+            readOnly = readOnly,
+            singleLine = !multiline,
+            textStyle = textStyle,
+            // Masking replaces the rich-text transformation, so a masked field shows no spans.
+            visualTransformation = if (obscured) masked else fieldText,
+            keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+            cursorBrush = SolidColor(caretColor),
+            decorationBox = { inner ->
+                Box(
+                    Modifier
+                        // The whole of the room it was given, not the width of what is typed
+                        // in it. A field that wraps its own text leaves the rest of the space
+                        // it was laid out in belonging to nothing: the composer was a bar you
+                        // could only put the caret in by hitting the words.
+                        .fillMaxWidth()
+                        .let { if (fillsHeight) it.fillMaxHeight() else it }
+                        .let {
+                            if (setsOwnHeight || bare) it else it.defaultMinSize(minHeight = frame.minHeight)
                         }
-                    }
-                    .let { if (ownLine || bare) it else it.fieldBorder(frame.copy(shape = frameShape), focused) }
-                    .let { if (ownLine || ownFill || bare) it else it.fieldUnderline(frame.underline, focused) }
-                    .padding(
-                        if (bare) {
-                            node.contentPadding(theme, 0.dp, 0.dp)
-                        } else {
-                            node.contentPadding(theme, frame.horizontalPadding, frame.verticalPadding)
-                        },
-                    ),
-                // Single-line fields centre their text vertically in whatever height they are
-                // given (including bare fields inside a taller search pill or composer); multiline
-                // fields start at the top.
-                contentAlignment = if (multiline) Alignment.TopStart else Alignment.CenterStart,
-            ) {
-                if (value.text.isEmpty() && placeholder.isNotEmpty()) {
-                    val placeholderColor = node.paintProp(PropertyKind.PlaceholderColor)?.let { theme.color(it) }
-                        ?: theme.color(ColorRole.OnSurfaceVariant).copy(alpha = PLACEHOLDER_ALPHA)
-                    // A single-line field has one line to show a placeholder on, so a longer
-                    // one ends in an ellipsis there rather than wrapping onto lines the field
-                    // clips away. A multiline field has room for it to wrap.
-                    ThemedText(
-                        brokenPlaceholder,
-                        style = textStyle.copy(
-                            color = placeholderColor,
+                        // A bare field clips only to a corner the node named itself. Its scrolled
+                        // text needs no clip of its own: the text field already draws only inside
+                        // its bounds, scrolled or not.
+                        .let { if (bare && !ownShape) it else it.clip(frameShape) }
+                        .let {
+                            if (ownFill || bare) {
+                                it
+                            } else {
+                                it.background(if (focused) frame.containerFocused else frame.container)
+                            }
+                        }
+                        .let { if (ownLine || bare) it else it.fieldBorder(frame.copy(shape = frameShape), focused) }
+                        .let { if (ownLine || ownFill || bare) it else it.fieldUnderline(frame.underline, focused) }
+                        .padding(
+                            if (bare) {
+                                node.contentPadding(theme, 0.dp, 0.dp)
+                            } else {
+                                node.contentPadding(theme, frame.horizontalPadding, frame.verticalPadding)
+                            },
                         ),
-                        maxLines = if (multiline) Int.MAX_VALUE else 1,
-                        overflow = if (multiline) TextOverflow.Clip else TextOverflow.Ellipsis,
-                    )
+                    // Single-line fields centre their text vertically in whatever height they are
+                    // given (including bare fields inside a taller search pill or composer); multiline
+                    // fields start at the top.
+                    contentAlignment = if (multiline) Alignment.TopStart else Alignment.CenterStart,
+                ) {
+                    if (value.text.isEmpty() && placeholder.isNotEmpty()) {
+                        val placeholderColor = node.paintProp(PropertyKind.PlaceholderColor)?.let { theme.color(it) }
+                            ?: theme.color(ColorRole.OnSurfaceVariant).copy(alpha = PLACEHOLDER_ALPHA)
+                        // A single-line field has one line to show a placeholder on, so a longer
+                        // one ends in an ellipsis there rather than wrapping onto lines the field
+                        // clips away. A multiline field has room for it to wrap.
+                        ThemedText(
+                            brokenPlaceholder,
+                            style = textStyle.copy(
+                                color = placeholderColor,
+                            ),
+                            maxLines = if (multiline) Int.MAX_VALUE else 1,
+                            overflow = if (multiline) TextOverflow.Clip else TextOverflow.Ellipsis,
+                        )
+                    }
+                    inner()
                 }
-                inner()
-            }
-        },
-    )
+            },
+        )
+    }
 }
 
 /**
@@ -453,6 +504,103 @@ internal fun HostTextField(
  * was going to be replaced the moment you started typing.
  */
 private const val PLACEHOLDER_ALPHA = 0.55f
+
+/**
+ * The soft keyboard a field asks for, from its input kind tag: 0 Text, 1 Number, 2 Decimal,
+ * 3 Phone, 4 Email, 5 Uri. Absent, or a tag this renderer does not know, is Text. A masked
+ * field asks for the password keyboard whatever its kind, which turns off suggestions and
+ * learning on the platforms that have them.
+ *
+ * It is a hint and not a filter: the field takes whatever a hardware keyboard or a paste
+ * gives it, because filtering inside an input method composition breaks the composition.
+ */
+internal fun textFieldKeyboardType(tag: Long?, obscured: Boolean): KeyboardType = when {
+    obscured -> KeyboardType.Password
+    tag == 1L -> KeyboardType.Number
+    tag == 2L -> KeyboardType.Decimal
+    tag == 3L -> KeyboardType.Phone
+    tag == 4L -> KeyboardType.Email
+    tag == 5L -> KeyboardType.Uri
+    else -> KeyboardType.Text
+}
+
+/**
+ * [text] with only what a field of input kind [tag] takes. A Number field (1) takes the
+ * digits 0 to 9 and one `-` at the very start; a Decimal field (2) takes as well the first
+ * [decimalSeparator]. Every other kind takes everything.
+ */
+internal fun acceptedText(text: String, tag: Long?, decimalSeparator: Char): String {
+    if (tag != 1L && tag != 2L) return text
+    val kept = StringBuilder(text.length)
+    var separatorSeen = false
+    for (c in text) {
+        when {
+            c in '0'..'9' -> kept.append(c)
+            c == '-' && kept.isEmpty() -> kept.append(c)
+            tag == 2L && c == decimalSeparator && !separatorSeen -> {
+                separatorSeen = true
+                kept.append(c)
+            }
+        }
+    }
+    return kept.toString()
+}
+
+/**
+ * [value] with only what a field of input kind [tag] takes, the selection moved to the same
+ * characters it was beside. [value] itself when everything in it is taken.
+ */
+internal fun filterFieldValue(value: TextFieldValue, tag: Long?, decimalSeparator: Char): TextFieldValue {
+    val kept = acceptedText(value.text, tag, decimalSeparator)
+    if (kept == value.text) return value
+    // The scan is left to right, so what is kept of a prefix is the start of what is kept.
+    fun map(offset: Int) = acceptedText(value.text.substring(0, offset.coerceIn(0, value.text.length)), tag, decimalSeparator).length
+    return TextFieldValue(kept, TextRange(map(value.selection.start), map(value.selection.end)))
+}
+
+/**
+ * The decimal separator the language [languageTag] (a BCP 47 tag such as `de-DE`) writes
+ * numbers with: a comma for most of continental Europe and much of South America, a full
+ * stop otherwise. The common case of each language, with the regions that differ from it.
+ */
+internal fun decimalSeparatorFor(languageTag: String): Char {
+    val parts = languageTag.replace('_', '-').split('-')
+    val language = parts.firstOrNull()?.lowercase().orEmpty()
+    val region = parts.drop(1).firstOrNull { it.length == 2 || it.length == 3 && it.all(Char::isDigit) }?.uppercase()
+    val stopRegions = STOP_REGIONS[language]
+    if (region != null && stopRegions != null && region in stopRegions) return '.'
+    return if (language in COMMA_LANGUAGES) ',' else '.'
+}
+
+private val COMMA_LANGUAGES = setOf(
+    "af", "az", "be", "bg", "bs", "ca", "cs", "da", "de", "el", "es", "et", "eu", "fi", "fo",
+    "fr", "gl", "hr", "hu", "hy", "id", "is", "it", "ka", "kk", "ky", "lt", "lv", "mk", "mn",
+    "nb", "nl", "nn", "no", "pl", "pt", "ro", "ru", "sk", "sl", "sq", "sr", "sv", "tr", "uk",
+    "uz", "vi",
+)
+
+// Regions where a language from the list above writes a full stop after all.
+private val STOP_REGIONS = mapOf(
+    "de" to setOf("CH", "LI"),
+    "it" to setOf("CH"),
+    "es" to setOf("MX", "US", "PR", "DO", "GT", "HN", "NI", "PA", "SV", "419"),
+)
+
+/**
+ * Whether [event] is a key press that copies or cuts: Ctrl or Command with C or X, or a
+ * keyboard's own Copy and Cut keys. Ctrl+Insert and Shift+Delete are left alone: Shift+Delete
+ * deletes forward when nothing is selected; with a selection, Compose itself refuses to copy
+ * or cut through a password transformation.
+ */
+internal fun isCopyOrCutShortcut(event: KeyEvent): Boolean {
+    if (event.type != KeyEventType.KeyDown) return false
+    val command = event.isCtrlPressed || event.isMetaPressed
+    return when (event.key) {
+        Key.C, Key.X -> command
+        Key.Copy, Key.Cut -> true
+        else -> false
+    }
+}
 
 /**
  * Test hook that receives the value-change callback of the mounted [HostTextField] so a test

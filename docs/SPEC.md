@@ -73,6 +73,58 @@ Host 상태가 변경되면 변경분만 전송하고, Renderer는 해당 노드
 - 읽기 전용(`read_only`, `PropertyKind::ReadOnly = 215`, Bool) `[leader, provisional, 2026-11-20]`: `read_only(true)`인 `TextField`는 포커스, 캐럿 이동, 텍스트 선택과 복사를 유지하되 타이핑·삭제·붙여넣기 등 편집을 적용하지 않으며, 접근성 트리에 읽기 전용으로 노출됩니다. 수용 기준: `read_only(true)`인 필드에서 타이핑해도 값이 바뀌지 않고 `TextChanged`가 발생하지 않으며, 캐럿·선택·복사와 읽기 전용 접근성 상태가 동작합니다(Rust + 데스크톱 렌더러 테스트).
 - 작성 API에서의 `SetText` `[leader, 2026-11-25, 이슈 #1075]`: 조합(composition) 코드는 노드 id를 보지 못하므로 `FocusHandle`과 같은 모양의 `TextFieldHandle`(`use_text_field_handle()`, `TextField`의 `text_handle`)로 필드에 묶고, `set_text`로 값을 바꿉니다. 필드는 여전히 비제어이고(D5), 나중에 바뀐 `text` 인자는 살아 있는 필드를 바꾸지 않습니다. 수용 기준: 화면에 있는 필드에 대해 `set_text`를 부르면 다음 배치에 그 노드의 `SetText`가 1건 실리고 새 노드는 만들어지지 않습니다. 빈 문자열도 값으로 보냅니다. 배치 전에 여러 번 부르면 마지막 값 하나만 보냅니다. 화면에 없는 핸들은 아무것도 보내지 않습니다(Rust 테스트 `fr5_text_field_handle_*`).
 
+### FR-5.1 TextField의 입력 모드: 가림과 숫자 (`Draft`, 이슈 #1165, [leader, 2026-12-11])
+비밀번호, 토큰, PIN을 받는 칸은 글자가 화면에 보이고 복사되면 안 됩니다. 숫자만 받는 칸(포트, 개수, 금액)은 다른 글자를 받으면 안 됩니다. Compose의 안정 API(`PasswordVisualTransformation`, `KeyboardOptions(keyboardType = ...)`)로 렌더러에서 합니다.
+- `TextField`에 두 속성을 더합니다. 스키마는 Rust(`schema.rs`)에 정의하고 Kotlin은 codegen이 만듭니다.
+  - `obscured`(`PropertyKind::TextFieldObscured = 255`, Bool, 기본 false): 값을 가린 글자(플랫폼 관례의 점)로 그립니다.
+  - `input_kind`(`PropertyKind::TextFieldInputKind = 256`, u8 열거형 `TextInputKind`: 0 `Text`, 1 `Number`, 2 `Decimal`, 3 `Phone`, 4 `Email`, 5 `Uri`, 기본 `Text`). 알 수 없는 값은 `Text`로 다룹니다. `Phone`, `Email`, `Uri`는 소프트 키보드만 고르고 글자를 거르지 않습니다.
+- 작성 API: `TextField(..).obscured(bool)`, `.input_kind(TextInputKind)`(`TextField!`의 `obscured`, `input_kind`). 부르지 않으면 속성을 보내지 않고 지금과 같습니다.
+- **가림 모드.**
+  - 값은 Renderer가 가집니다(FR-5, D5). 가림은 그리기만 바꾸고 `TextChanged`, `TextSubmitted`로 Host에 가는 값은 원문입니다.
+  - 잘라내기와 복사는 단축키, 우클릭 메뉴(FR-33.1), 텍스트 도구 막대 어디서도 동작하지 않고 메뉴에서 비활성으로 보입니다. 붙여넣기와 전체 선택은 됩니다.
+  - 접근성은 그 칸을 비밀번호 칸으로 알립니다(macOS AX secure text field, Windows UIA IsPassword, AT-SPI password text, Android/iOS의 password 의미). 화면 읽기 프로그램은 값을 읽지 않습니다.
+  - 가림 칸에 포커스가 있는 동안 IME 조합을 쓰지 않습니다(플랫폼이 허용하는 곳에서 ASCII 입력 소스). macOS는 포커스 동안 보안 입력(`EnableSecureEventInput`)을 켜고 포커스를 잃으면 끕니다. 창 쪽 변경은 포크가 합니다(19.8).
+  - Renderer는 가림 칸의 값을 로그에 남기지 않습니다.
+  - `multiline`과 함께 오면 가림이 이기고 한 줄로 그립니다.
+  - 실행 중에 바꾸어도 노드를 다시 만들지 않고, 값과 캐럿은 유지됩니다.
+- **숫자 모드.**
+  - `Number`: 숫자(0-9)와 맨 앞의 `-` 하나만 받습니다. `Decimal`: 그에 더해 소수점 하나를 받습니다. 소수점 글자는 시스템 로캘을 따릅니다.
+  - 받지 않는 글자는 입력, 붙여넣기, IME 확정 어느 길로 와도 값에 들어가지 않고 `TextChanged`도 생기지 않습니다. 붙여넣은 글자 중 받는 글자만 남깁니다. 조합 중인 글자는 거르지 않고, 확정될 때 거릅니다(조합 중에 거르면 IME가 깨지기 때문입니다).
+  - 모바일은 숫자 키보드(`KeyboardType.Number`, `Decimal`)를 띄웁니다.
+  - 값은 여전히 문자열입니다. 숫자로 바꾸는 일은 Host가 합니다.
+- Host의 `SetText`도 같은 규칙을 따릅니다. 숫자 모드에 받지 않는 글자가 든 `SetText`는 받는 글자만 남겨 적용합니다.
+
+수용 기준.
+1. `obscured(true)` 칸에 "abc"를 치면 화면에는 가린 글자 세 개가 그려지고 `TextChanged`는 "abc"를 싣습니다(`fr5_1_obscured_field_draws_masked_and_reports_plain`).
+2. 가림 칸에서 Command/Control C, X와 우클릭 메뉴의 복사, 잘라내기가 클립보드를 바꾸지 않고, 메뉴에서 두 항목이 비활성입니다(`fr5_1_obscured_field_disables_copy_and_cut`).
+3. 가림 칸의 의미 정보에 password가 있습니다(`fr5_1_obscured_field_is_password_to_accessibility`). 실제 VoiceOver, Narrator, Orca가 비밀번호 칸으로 읽고 값을 읽지 않는 것은 §7의 방식으로 손으로 확인합니다.
+4. macOS에서 가림 칸에 포커스가 있는 동안 보안 입력이 켜지고 포커스를 잃으면 꺼집니다(포크의 시험). 한글 IME 조합이 가림 칸에서 시작되지 않는 것은 §6처럼 native 빌드에서 손으로 확인합니다.
+5. `Number` 칸에 "12a3"을 치거나 붙여넣으면 값이 "123"이고, "a"에 대해 `TextChanged`가 없습니다(`fr5_1_number_field_rejects_non_digits`). `Decimal`은 "1.2.3"에서 "1.23"이 됩니다.
+6. `Number` 칸에 `SetText("4x2")`가 오면 값이 "42"입니다(`fr5_1_number_field_filters_set_text`).
+7. 속성을 주지 않은 `TextField`는 프로토콜 벡터와 화면이 지금과 같습니다(`fr5_1_default_text_field_unchanged`).
+
+#### FR-5.2 입력란이 아닌 노드의 IME 조합 (`Draft`, 이슈 #1155) `[leader, 2026-12-11]`
+- 터미널, 직접 그리는 코드 편집기, 캔버스 위 글자 도구처럼 `TextField`가 아닌 노드도 한글, 일본어, 중국어 조합을 받아야 합니다. 키 이벤트(FR-45)만으로는 조합이 되지 않기 때문입니다.
+- 포커스를 받을 수 있는 노드(`Box`, `Column`, `Row`)에 핸들러 속성 `OnTextInput`(`PropertyKind` 274)을 둡니다. 이 속성이 있으면 노드는 포커스 대상이 되고, 포커스를 가진 동안 Renderer가 Compose의 `PlatformTextInputModifierNode`와 `establishTextInputSession`으로 OS 입력기 세션을 엽니다. 포커스를 잃으면 세션을 닫습니다. macOS, Windows, Linux, Android, iOS, 웹 모두에서 엽니다. Ember의 화면은 모든 OS에서 같고, 휴대폰에서도 터미널을 쓰기 때문입니다. `Box`, `Column`, `Row`가 아닌 위젯에 `OnTextInput`이나 `TextInputCaret`을 쓰면 Renderer는 `UNSUPPORTED_PROPERTY`로 알리고 무시합니다. 스키마는 Rust에 정의하고 Kotlin은 codegen이 만듭니다.
+- **조합 상태는 Renderer가 가집니다(D5).** Host는 알림만 받고 조합 글자를 Renderer로 돌려보내지 않습니다.
+- Host 이벤트 `TextInput { phase, text }`(이벤트 태그 89, `EventPayloadType` 50)로 알립니다. `phase`는 0 조합 시작, 1 조합 갱신(지금 조합 중인 글자), 2 조합 끝(확정된 글자, 취소면 빈 글자), 3 조합 없이 바로 확정된 글자(영문 등)입니다. 3보다 큰 `phase`나 길이가 맞지 않는 레코드는 `ProtocolError`입니다. 지우기, 커서 이동 같은 편집 명령은 지금처럼 키 이벤트(FR-45)로 옵니다.
+- 후보 창의 위치: 노드는 속성 `TextInputCaret`(`PropertyKind` 275, 노드 안 dp 좌표의 `x, y, w, h`)로 캐럿 자리를 알립니다. Renderer는 그것을 루트 좌표로 옮겨 세션의 캐럿 사각형으로 넘기고, 없으면 노드의 사각형을 씁니다.
+- 조합 중에는 키가 Host로 가지 않습니다. 조합에 먹힌 키가 두 번 처리되지 않게 하기 위해서입니다. 조합을 시작하는 첫 키는 조합 전이므로 `KeyDown`으로 먼저 Host에 갑니다.
+- Host가 `OnKeyDown`으로 소비한 키는 입력기의 다음 호출(조합 시작, 확정, 바로 확정된 글자)을 막습니다. 글자를 만들지 않는 키(화살표, 수정키와 함께 누른 단축키)는 막지 않습니다. 그래서 터미널처럼 글자를 `OnTextInput`으로 받는 노드는 글자를 내는 키를 소비하지 않아야 합니다. 소비하면 그 키로는 조합이 시작되지 않습니다.
+- 조합이 열린 채 포커스를 잃거나, `OnTextInput`이 지워지거나, 노드가 지워지면 Renderer는 그때까지의 글자로 phase 2를 한 번 보내고 조합을 닫습니다. Host가 끝나지 않은 조합을 들고 있지 않게 하기 위해서입니다.
+- 수용 기준:
+  1. `OnTextInput`을 가진 노드에 포커스를 주면 입력기 세션이 열리고, 포커스를 잃으면 닫힙니다(`fr5_2_non_field_node_opens_input_session`).
+  2. 가짜 입력기로 "ㅎ", "하", "한"을 조합하고 확정하면 Host가 phase 0, phase 1 셋, phase 2 "한"을 이 순서로 받습니다(`fr5_2_composition_events_in_order`).
+  3. 조합 중에 Host가 트리를 바꾸는 재구성이 와도 조합이 끊기지 않습니다(`fr5_2_composition_survives_recomposition`).
+  4. 조합에 쓰인 키는 `KeyDown`으로 Host에 가지 않습니다(`fr5_2_composed_keys_not_reported`).
+  5. `TextInputCaret`이 세션의 캐럿 사각형으로 넘어갑니다(`fr5_2_caret_rect_reaches_session`).
+  6. macOS, Windows, Linux의 native 빌드, Android 기기, iOS 시뮬레이터, 웹 브라우저에서 한글, 일본어, 중국어 입력기로 조합하고 후보 창이 캐럿 옆에 뜨는 것을 §6의 방식으로 손으로 확인합니다. 캐럿 사각형이 어느 OS의 후보 창에 닿지 않으면 포크가 먼저 고칩니다.
+  7. 속성이 없는 노드는 동작이 지금과 같고, 기존 프로토콜 벡터의 바이트도 같습니다. 새 속성과 이벤트 종류가 스키마에 들어가므로 `schema-hash.txt`는 바뀝니다.
+  8. 포커스를 잃거나 `OnTextInput`이나 노드가 지워질 때 열린 조합이 phase 2로 한 번 끝납니다(`fr5_2_removing_on_text_input_ends_the_composition`).
+  9. Host가 소비한 글자 키는 조합을 시작하지 않고, 소비한 화살표 키는 입력기의 확정 글자를 막지 않습니다(`fr5_2_consumed_key_does_not_start_a_composition`, `fr5_2_consumed_arrow_keeps_input_method_text`).
+  10. `Box`, `Column`, `Row`가 아닌 위젯의 `OnTextInput`은 `UNSUPPORTED_PROPERTY`입니다(`fr5_2_on_text_input_is_only_for_box_column_and_row`).
+  11. 조합이 없을 때 입력기가 보내는 지우기(예: iOS 화면 키보드의 지우기)는 `Backspace`나 `Delete` 키 이벤트로 Host에 갑니다(`fr5_2_input_method_deletion_comes_as_a_key`).
+
 ### FR-6 Dioxus 렌더러 (`Done`)
 `dioxus-core` VirtualDom의 `Mutations`를 프로토콜 Mutation으로 변환하는 렌더러를 제공합니다.
 - **2026-10-03부터 이 렌더러는 compose-rust 위에 얹히는 층입니다(INTENT D2).** compose-rust의 작성 API는 FR-39이고, Dioxus 층은 그것과 같은 노드 트리와 같은 와이어로 내려갑니다. 이 요구사항의 수용 기준은 그대로 유효합니다.
@@ -225,6 +277,8 @@ Modifier는 값 리스트로 직렬화합니다. 예: `[Padding(16), FillMaxWidt
 | 44 | `DiffAddedEmphasis` | 더해진 줄 안에서 실제로 바뀐 글자의 배경 | |
 | 45 | `DiffRemovedEmphasis` | 지워진 줄 안에서 실제로 바뀐 글자의 배경 | |
 | 46 | `HoverHighlight` | 포인터가 머무는 범위의 배경, 반투명 | |
+| 47 | `StackFrameHighlight` | 디버거가 멈춘 줄의 배경, 반투명(FR-97) | |
+| 48 | `FocusedStackFrameHighlight` | 사용자가 고른 스택 프레임 줄의 배경, 반투명(FR-97) | |
 
 - 고른 기준은 tree-sitter 강조 이름, VS Code의 의미 토큰 종류, TextMate 범위가 공통으로 나누는 것입니다. 셋 다 이것보다 잘게 나누지만, 잘게 나눈 이름은 대부분 이 중 하나로 접히고(`keyword.return`은 `SyntaxKeyword`), 일곱 시스템 × 두 명암의 표를 사람이 참조와 대조할 수 있는 크기여야 합니다(INTENT D14). 어디에도 맞지 않는 토큰은 칠하지 않고 본문 잉크(`OnSurface`)로 둡니다.
 - **강조기와 언어 지식은 Host 쪽에 있습니다.** 마크다운(FR-26)과 같은 규칙입니다. 이름에서 역할로 가는 표는 Host 쪽 편의 함수이고, Renderer는 언어를 모릅니다.
@@ -3005,7 +3059,7 @@ Notification::new("세션이 끝났습니다")
 21. 수정자와 글자 위치를 가진 포인터(이슈 #555). 편집기에 `on_code_pointer`(핸들러 속성 `OnCodePointer`, 속성 태그 197, FR-46과 같은 종류 마스크)가 있고, FR-46의 포인터 레코드에 그 지점의 글자 위치(`line`, `column`, 글자 위가 아니면 "없음")를 덧붙인 이벤트 `CodePointer`(이벤트 태그 66)를 보냅니다. 버튼, 수정자, 클릭 수, 소비 규칙은 FR-46과 같고, 소비한 Down은 캐럿을 옮기지 않습니다. Cmd/Ctrl+클릭으로 정의로 가고 Cmd/Ctrl+호버로 낱말에 밑줄을 긋는 데 씁니다.
     - **거터 위의 포인터** `[leader, 2026-12-04, 이슈 #1169]`: 포인터가 거터(줄 번호 열, 거터 장식, 접기 표시, 변경 표시 막대의 열) 위에 있으면 `CodePointer`는 `position` 없음에 더해 그 지점의 줄(0부터)을 `gutter_line`으로 싣습니다. 줄에 장식이 없어도 같습니다. 거터 밖이거나 문서의 마지막 줄 아래이면 `gutter_line`은 없음입니다. 와이어는 페이로드 끝에 `gutter_line: u32`를 덧붙이고 `u32::MAX`가 없음입니다(추가 전용, 앞의 필드는 그대로). Rust 페이로드는 `gutter_line: Option<u32>`입니다. 앱은 이것으로 거터의 보조 버튼 누름에 포인터 위치에서 메뉴(중단점 편집 등)를 엽니다. 소비 규칙은 FR-46과 같고, 소비한 거터 Down은 줄 선택을 시작하지 않습니다. 수용 기준: 거터의 3번째 줄 위에서 보조 버튼을 누르면 FR-46대로 `ContextMenu` 종류의 `CodePointer`가 `position` 없음, `gutter_line` 2를 싣고, 그 뗌(Up)은 `button` 2와 `gutter_line` 2를 싣습니다. 장식이 없는 줄에서도 같습니다. 거터에서 소비한 주 버튼 Down은 캐럿을 옮기지 않고, 본문 위에서는 `gutter_line`이 없음입니다(렌더러 `fr38_gutter_pointer_carries_the_line`). 와이어 왕복은 Rust `fr38_gutter_pointer_round_trips`입니다.
     1. Cmd+클릭이 그 글자의 줄과 열, 수정자 `meta`를 싣고 한 번 오고, 핸들러가 소비하면 캐럿이 그대로입니다(fr38_editor_pointer_reports_text_position).
-22. 줄 배경과 범위 배경 장식(이슈 #542). 장식에 `LineBackground { line_start, line_end, color: ColorRole }`와 `RangeBackground { range, color: ColorRole }`가 더해집니다(장식 종류 값은 추가 전용으로 뒤에 붙입니다). 줄 배경은 편집기 폭 전체(줄 끝 너머 포함)를 칠하고, 범위 배경은 그 안의 바뀐 글자들을 더 진하게 칠합니다. 색은 `DiffAdded`, `DiffRemoved`, `DiffModified` 같은 역할만 받고, 범위 배경은 호버 강조 역할 `HoverHighlight`(13.1-3, 이슈 #1090)도 받습니다. 다른 장식과 같이 편집을 따라 움직입니다(기준 4의 규칙).
+22. 줄 배경과 범위 배경 장식(이슈 #542). 장식에 `LineBackground { line_start, line_end, color: ColorRole }`와 `RangeBackground { range, color: ColorRole }`가 더해집니다(장식 종류 값은 추가 전용으로 뒤에 붙입니다). 줄 배경은 편집기 폭 전체(줄 끝 너머 포함)를 칠하고, 범위 배경은 그 안의 바뀐 글자들을 더 진하게 칠합니다. 색은 `DiffAdded`, `DiffRemoved`, `DiffModified` 같은 역할만 받고, 범위 배경은 호버 강조 역할 `HoverHighlight`(13.1-3, 이슈 #1090)도 받습니다. 줄 배경은 스택 프레임 역할 `StackFrameHighlight`, `FocusedStackFrameHighlight`(FR-97)도 받습니다. 다른 장식과 같이 편집을 따라 움직입니다(기준 4의 규칙).
     1. `DiffAdded` 줄 배경이 그 줄의 편집기 폭 전체를 칠하고(줄 끝 너머 픽셀 포함) 앞에 줄을 끼우면 아래로 따라갑니다(fr38_line_background_spans_the_width_and_follows_edits).
     2. 범위 배경이 그 글자들만 칠합니다(fr38_range_background_paints_its_characters).
 23. 스니펫 세션(이슈 #556). 명령 `InsertSnippet { version, range, snippet }`(명령 태그 40). 스니펫은 VS Code 문법의 부분집합입니다: `$1`, `${1:자리 글자}`, `${1|선택,지|}`, `$0`, `\$` 이스케이프. 편집기는 범위를 스니펫의 글자로 바꾸고 세션을 엽니다. Tab과 Shift+Tab이 탭 정지 사이를 오가고, 같은 번호의 자리는 함께 고쳐지며(미러), 선택지 자리는 목록을 엽니다. `$0`에 닿거나 Escape를 누르거나 캐럿이 세션 밖으로 나가면 끝납니다. 삽입은 실행 취소 한 단계이고, 바뀐 글자는 보통의 `CodeChanged`로 갑니다.
@@ -5751,6 +5805,20 @@ DOM에서 `tabindex`와 `onkeydown`을 가진 요소는 자기가 포커스를 �
 3. 폭이 좁게 제약된 부모 안에서 `UnboundedWidth`와 `ObserveSize`를 가진 노드가 부모의 최대 폭보다 넓은 고유 너비를 `ObserveSize`로 보고합니다 (`fr87_unbounded_width_reports_natural_size`).
 4. 부모 레이아웃 관점에서는 `UnboundedWidth` 노드의 레이아웃 크기가 부모의 제약 폭으로 유지됩니다 (`fr87_unbounded_width_layout_clamped_to_parent`).
 5. 슬롯보다 넓은 내용물은 슬롯에 맞춰 잘려 그려집니다. 슬롯의 오른쪽 가장자리 바로 바깥 픽셀은 내용물의 색이 아니라 뒤의 바탕색입니다 (`fr87_unbounded_width_content_is_clipped_to_the_slot`).
+
+### FR-97 디버거 스택 프레임 줄 색 역할 (`Draft`, 이슈 #1082, [leader, 2026-12-11])
+
+디버거가 멈춘 줄과 사용자가 고른 프레임의 줄을 Code-OSS처럼 글자 밑의 반투명 색으로 칠합니다. 지금은 그 역할이 없어 Ember가 거터 화살표 색(`Tertiary`)을 줄 배경으로 씁니다.
+
+1. `ColorRole`에 `StackFrameHighlight`(47)와 `FocusedStackFrameHighlight`(48)를 덧붙입니다(추가 전용).
+2. 모든 디자인 시스템의 밝은 표와 어두운 표에 값이 있습니다. 시작값은 Code-OSS 기본값입니다: `editor.stackFrameHighlightBackground` 밝음 `#FFFF6633`, 어두움 `#FFFF0033`; `editor.focusedStackFrameHighlightBackground` 밝음 `#CEE7CE73`, 어두움 `#7ABD7A4D` (RGBA, ARGB로 옮겨 넣습니다). 앱의 테마 덮어쓰기(FR-13)로 바꿀 수 있습니다.
+3. FR-38 기준 22의 `LineBackground`가 이 두 역할을 받습니다. 디자인 시스템이 이미 반투명하게 준 색이므로 그대로 칠합니다.
+
+수용 기준.
+1. 두 역할이 와이어에서 왕복하고, Rust 토큰 표와 Kotlin 표가 같은 값을 갖습니다(`fr97_stack_frame_roles_round_trip`, design_system_parity).
+2. 밝은 표와 어두운 표에서 각 역할의 `LineBackground`가 편집기 폭 전체를 그 색으로 칠하고, 글자는 그 위에 그대로 보입니다(`fr97_stack_frame_line_background_draws_the_wash`).
+
+비용: `ColorRole`이 46개에서 48개로, 토큰 표가 시스템당 두 행 늘어납니다. 스키마 해시가 바뀌고 프로토콜 벡터를 다시 만듭니다. 경계 진입점, 위젯·속성·이벤트 태그는 늘지 않습니다. 포크의 디자인 시스템 표에도 두 행이 들어가야 design_system_parity가 통과합니다.
 
 ## 4. 경계 프로토콜
 

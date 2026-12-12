@@ -203,6 +203,30 @@ class DesignTokenWiringTest {
         }
     }
 
+    /**
+     * The two stack frame highlights resolve in every design system and both schemes to a
+     * translucent colour, and a line background in either is drawn with it as it is.
+     */
+    @Test
+    fun fr97_stack_frame_roles_are_translucent_in_every_system() {
+        assertEquals(47, ColorRole.StackFrameHighlight.ordinal + 1)
+        assertEquals(48, ColorRole.FocusedStackFrameHighlight.ordinal + 1)
+        DesignSystem.entries.forEach { system ->
+            listOf(false, true).forEach { dark ->
+                val theme = resolved(system, dark)
+                listOf(ColorRole.StackFrameHighlight, ColorRole.FocusedStackFrameHighlight).forEach { role ->
+                    val colour = theme.color(role)
+                    assertTrue(colour.alpha < 1f && colour.alpha > 0f, "$system dark=$dark: $role has alpha ${colour.alpha}")
+                    assertEquals(
+                        colour,
+                        dev.darkpyonix.composerust.foundation.diffTint(role, theme, strong = false),
+                        "$system dark=$dark: $role",
+                    )
+                }
+            }
+        }
+    }
+
     @Test
     fun fr14_1_every_system_resolves_all_four_generated_tables() {
         DesignSystem.entries.forEach { system ->
