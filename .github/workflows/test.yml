@@ -171,7 +171,15 @@ jobs:
       - name: Test the Host with the web view API
         # The `webview` feature is off by default, so the gate above never builds the
         # `WebView` widget, its handle or its answers. This runs the crate's tests with it on.
-        run: cargo test -p compose-rust --features webview
+        #
+        # A build with the feature asks for the renderer built with web content, so the
+        # stand-in above, when there is one, is the wrong kind and the build script refuses
+        # it. The question is asked again for this kind, without the stand-in in the way,
+        # and a stand-in of this kind is linked on the same terms.
+        run: |
+          stand_in="$(env -u COMPOSE_RUST_RENDERER_DIR ./scripts/stand-in-renderer.sh --webview --if-refused target/stand-in-renderer-webview)"
+          [[ -z "$stand_in" ]] || export "$stand_in"
+          cargo test -p compose-rust --features webview
 
       - name: Install the wasm target
         run: rustup target add wasm32-unknown-unknown
