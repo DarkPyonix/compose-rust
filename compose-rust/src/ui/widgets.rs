@@ -2930,6 +2930,7 @@ impl Icon {
             source: PictureSource::Role(role),
             color: None,
             content_scale: None,
+            playback: ImagePlayback::Auto,
             on_motion_finished: None,
             done: false,
         }

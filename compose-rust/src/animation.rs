@@ -509,11 +509,10 @@ pub fn entrance(
     to: crate::schema::KeyframeValue,
     spec: AnimationSpec,
 ) -> Animation<'static> {
-    let mut animation = transition(node_id, animation_id, property, to, spec);
+    let mut animation = transition(node_id, animation_id, property, from, to, spec);
     animation.fill = crate::schema::FillMode::Backwards;
     if let Some(first) = animation.keyframes.to_mut().first_mut() {
         first.from_presented = false;
-        first.value = from;
     }
     animation
 }
