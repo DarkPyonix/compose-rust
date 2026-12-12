@@ -35,6 +35,8 @@ has "build-native-windows.ps1 (GraalVM) compiles the slots" 'dxc_avif_graal' "$p
 has "build-native-windows.ps1 (GraalVM) carries WIC's decoder" 'dxc_wic_avif' "$ps1"
 has "build-native-windows.ps1 (GraalVM) links libavif and dav1d" '\$AvifLibrary' "$ps1"
 
+has "the slots keep their names through the Kotlin/Native link" 'DXC_AVIF_SLOT dxc_image_decode_fn dxc_avif_bundled_decode' "$repo/renderer/desktop/c/avif.def"
+has "build-macos.sh checks the archive exports the slots" 'does not export the AVIF slot' "$scripts/build-macos.sh"
 has "the GraalVM image installs its decoders" 'installGraalAvif\(\)' "$repo/renderer/desktop/src/RendererEntryPoints.kt"
 has "the static renderers name the anchor, so the decoder is kept" 'dxc_avif_anchor' "$repo/renderer/staticlib/src/IosEntryPoints.kt"
 has "the anchor is called from the entry point" 'keepBundledAvif\(\)' "$repo/renderer/staticlib/src/IosEntryPoints.kt"

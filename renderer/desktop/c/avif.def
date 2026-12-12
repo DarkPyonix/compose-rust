@@ -22,10 +22,20 @@ typedef int (*dxc_image_decode_fn)(const uint8_t *data, size_t size, uint32_t *w
                                    uint32_t *height, uint8_t **rgba);
 typedef void (*dxc_image_free_fn)(uint8_t *rgba);
 
-dxc_image_decode_fn dxc_avif_bundled_decode = 0;
-dxc_image_free_fn dxc_avif_bundled_free = 0;
-dxc_image_decode_fn dxc_avif_system_decode = 0;
-dxc_image_free_fn dxc_avif_system_free = 0;
+/* The slots keep their names in the linked renderer. A decoder object is linked beside the
+   renderer's own code and stores into them by name, and the Kotlin/Native link makes every
+   symbol it was not told to keep private to the library, which left the decoder's
+   references undefined in the application's link. */
+#if defined(__ELF__)
+#define DXC_AVIF_SLOT __attribute__((used, retain, visibility("default")))
+#else
+#define DXC_AVIF_SLOT __attribute__((used, visibility("default")))
+#endif
+
+DXC_AVIF_SLOT dxc_image_decode_fn dxc_avif_bundled_decode = 0;
+DXC_AVIF_SLOT dxc_image_free_fn dxc_avif_bundled_free = 0;
+DXC_AVIF_SLOT dxc_image_decode_fn dxc_avif_system_decode = 0;
+DXC_AVIF_SLOT dxc_image_free_fn dxc_avif_system_free = 0;
 
 static inline int dxc_avif_has_bundled(void) { return dxc_avif_bundled_decode != 0; }
 static inline int dxc_avif_has_system(void) { return dxc_avif_system_decode != 0; }

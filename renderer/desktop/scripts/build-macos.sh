@@ -200,6 +200,14 @@ bash "$PROJECT_DIR/scripts/build-avif.sh" --target macos-arm64 --out "$OUT_DIR/a
     { tail -40 "$LOG_DIR/avif.log" >&2; die "the AVIF decoder did not build" "Full log: $LOG_DIR/avif.log"; }
 libtool -static -o "$archive.with-avif" "$archive" "$OUT_DIR/avif/libdxc_avif.a"
 mv "$archive.with-avif" "$archive"
+# The decoder stores into the renderer's slots by name. A slot the Kotlin/Native link made
+# private to the library is an undefined symbol in every application's link, so it is
+# caught here, where the archive is made.
+for slot in dxc_avif_bundled_decode dxc_avif_bundled_free; do
+    nm -g "$archive" 2>/dev/null | grep -Eq " [A-Z] _$slot\$" ||
+        die "the renderer archive does not export the AVIF slot $slot" \
+            "c/avif.def defines it; the link has to keep its name."
+done
 # Kotlin/Native names the header after the module; keep the name predictable for the Host.
 for generated in "$OUT_DIR"/*.h; do
     [[ -f "$generated" && "$generated" != "$header" ]] && mv "$generated" "$header"
