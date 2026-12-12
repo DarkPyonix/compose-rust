@@ -1713,7 +1713,11 @@ private fun FieldSurface(
                                     )
                                     val height = if (constraints.hasBoundedHeight) constraints.maxHeight else placeable.height
                                     layout(placeable.width + textInsetPx, height) {
-                                        placeable.place(textInsetPx, rows.lineTopPx(window.start, rowPx) - vertical.offset + padTopPx)
+                                        // The zones above the first line are rows of the field's
+                                        // own, in front of its text, so a field that starts at
+                                        // line 0 starts at the top and not below them.
+                                        val above = if (window.start == 0) rows.zonesBeforePx(0, rowPx) else 0
+                                        placeable.place(textInsetPx, rows.lineTopPx(window.start, rowPx) - above - vertical.offset + padTopPx)
                                     }
                                 }
                                 .onGloballyPositioned { coordinates ->

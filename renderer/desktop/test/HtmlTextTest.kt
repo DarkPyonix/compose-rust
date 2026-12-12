@@ -294,7 +294,14 @@ class HtmlTextTest {
             val line = (0 until layout.lineCount).first { longWord in layout.layoutInput.text.text.substring(layout.getLineStart(it), layout.getLineEnd(it)) }
             val top = node.positionInRoot.y + layout.getLineTop(line)
             val bottom = node.positionInRoot.y + layout.getLineBottom(line)
-            return Triple(node.positionInRoot.x + room, node.positionInRoot.x + layout.getLineRight(line), kotlin.math.ceil(top).toInt() until bottom.toInt())
+            val rows = kotlin.math.ceil(top).toInt() until bottom.toInt()
+            assertTrue(
+                rows.first >= 0 && rows.last < pixels.height,
+                "node $id: rows $rows are outside the ${pixels.width} by ${pixels.height} picture; the node is at " +
+                    "${node.positionInRoot}, ${node.size} in size, and line $line of ${layout.lineCount} runs from " +
+                    "${layout.getLineTop(line)} to ${layout.getLineBottom(line)} in a layout ${layout.size}",
+            )
+            return Triple(node.positionInRoot.x + room, node.positionInRoot.x + layout.getLineRight(line), rows)
         }
         fun drawnPast(edge: Float, end: Float, rows: IntRange): Boolean {
             val from = kotlin.math.ceil(edge).toInt() + 1
