@@ -48,7 +48,7 @@ work="$(mktemp -d "$repo/.scratch/maven-mirror-early-test.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 installed="$work/gh/init.d/dxc-maven-central-mirror.gradle"
 run_install() { # env... -> runs the install script with a clean CI environment
-    env -u GITHUB_ACTIONS -u GITHUB_ENV -u DXC_MAVEN_CENTRAL_MIRROR -u COMPOSE_MAVEN_MIRROR \
+    env -u GITHUB_ACTIONS -u GITHUB_ENV -u DXC_MAVEN_CENTRAL_MIRROR -u COMPOSE_MAVEN_MIRROR -u KOTLIN_DEFAULT_MAVEN_CENTRAL_URL \
         GRADLE_USER_HOME="$work/gh" "$@" "$install" ${INSTALL_ARGS:-} 2>/dev/null
 }
 
@@ -60,6 +60,8 @@ check $? "on a GitHub runner it installs Google's Maven Central mirror into init
 check $? "the installed script has no placeholder left"
 (eval "$out"; [ "${COMPOSE_MAVEN_MIRROR:-}" = "https://maven-central.storage-download.googleapis.com/maven2/" ])
 check $? "it prints the export of COMPOSE_MAVEN_MIRROR for eval"
+(eval "$out"; [ "${KOTLIN_DEFAULT_MAVEN_CENTRAL_URL:-}" = "https://maven-central.storage-download.googleapis.com/maven2" ])
+check $? "it points Amper at the same mirror (KOTLIN_DEFAULT_MAVEN_CENTRAL_URL)"
 
 rm -rf "$work/gh"; run_install GITHUB_ACTIONS=true DXC_MAVEN_CENTRAL_MIRROR=https://mirror.example/m2/ >/dev/null
 grep -q "def mirror = 'https://mirror.example/m2/'" "$installed" 2>/dev/null
@@ -76,12 +78,13 @@ check $? "off a GitHub runner, with nothing named, it installs no mirror"
 rm -rf "$work/gh"; : > "$work/github-env"
 INSTALL_ARGS=--github-env run_install GITHUB_ACTIONS=true GITHUB_ENV="$work/github-env" >/dev/null
 grep -qx 'COMPOSE_MAVEN_MIRROR=https://maven-central.storage-download.googleapis.com/maven2/' "$work/github-env" &&
-    grep -qx 'DXC_MAVEN_CENTRAL_MIRROR=https://maven-central.storage-download.googleapis.com/maven2/' "$work/github-env"
+    grep -qx 'DXC_MAVEN_CENTRAL_MIRROR=https://maven-central.storage-download.googleapis.com/maven2/' "$work/github-env" &&
+    grep -qx 'KOTLIN_DEFAULT_MAVEN_CENTRAL_URL=https://maven-central.storage-download.googleapis.com/maven2' "$work/github-env"
 check $? "--github-env exports COMPOSE_MAVEN_MIRROR and DXC_MAVEN_CENTRAL_MIRROR to later steps"
 
 rm -rf "$work/gh"; : > "$work/github-env"
 INSTALL_ARGS=--github-env run_install GITHUB_ACTIONS=true GITHUB_ENV="$work/github-env" DXC_MAVEN_CENTRAL_MIRROR=off >/dev/null
-[ ! -e "$installed" ] && grep -qx 'DXC_MAVEN_CENTRAL_MIRROR=off' "$work/github-env" && ! grep -q COMPOSE_MAVEN_MIRROR "$work/github-env"
+[ ! -e "$installed" ] && grep -qx 'DXC_MAVEN_CENTRAL_MIRROR=off' "$work/github-env" && ! grep -q "COMPOSE_MAVEN_MIRROR\|KOTLIN_DEFAULT_MAVEN_CENTRAL_URL" "$work/github-env"
 check $? "--github-env with off keeps later steps off too"
 
 grep -q 'install-maven-mirror\.sh' "$repo/renderer/scripts/build-compose.sh" &&

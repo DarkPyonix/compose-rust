@@ -17,7 +17,10 @@
 # Prints the shell lines that export what later builds read, for `eval`:
 # COMPOSE_MAVEN_MIRROR names the mirror to the fork's own repository lists, which an init
 # script cannot reach (a buildscript block of a script applied with `apply from:`).
-# With --github-env it also appends COMPOSE_MAVEN_MIRROR and DXC_MAVEN_CENTRAL_MIRROR to
+# KOTLIN_DEFAULT_MAVEN_CENTRAL_URL is where Amper (`./kotlin`) takes Maven Central from, for
+# its own Kotlin build tools as well as the project's dependencies. Amper reads no Maven
+# settings.xml mirror, and without this it asks repo1.maven.org directly.
+# With --github-env it also appends those and DXC_MAVEN_CENTRAL_MIRROR to
 # $GITHUB_ENV, so every later step of the job sees them. Progress goes to stderr.
 set -euo pipefail
 
@@ -52,9 +55,11 @@ sed "s#@MIRROR@#$mirror#" "$script_dir/maven-central-mirror.gradle" \
 echo "==> Gradle reads Maven Central through $mirror first" >&2
 
 printf 'export COMPOSE_MAVEN_MIRROR=%q\n' "$mirror"
+printf 'export KOTLIN_DEFAULT_MAVEN_CENTRAL_URL=%q\n' "${mirror%/}"
 if [[ $github_env -eq 1 ]]; then
     {
         echo "COMPOSE_MAVEN_MIRROR=$mirror"
         echo "DXC_MAVEN_CENTRAL_MIRROR=$mirror"
+        echo "KOTLIN_DEFAULT_MAVEN_CENTRAL_URL=${mirror%/}"
     } >> "$GITHUB_ENV"
 fi
