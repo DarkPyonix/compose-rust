@@ -3,7 +3,9 @@
 # lines to logcat (tag DxcScrollProbe), ending in "ok" or "N failed". run-probe.sh installs it,
 # starts it and reads the verdict. A second case set, the picture formats
 # (ImageProbeActivity, "image probe: ..." under DxcImageProbe), runs in the same app so that
-# Android's own decoders read the pictures.
+# Android's own decoders read the pictures, and a third, the platform view slot
+# (NativeViewProbeActivity, "nativeview probe: ..." under DxcNativeViewProbe), because it
+# composes a ComposeView.
 #
 # These cases ran under Robolectric until Amper turned out to put no R classes for AAR
 # dependencies on an Android unit test's classpath (Compose's ComposeView needs

@@ -4,7 +4,8 @@
 # Runs the Android renderer's device cases on the device or emulator adb sees: installs the
 # probe app, then for each case set starts its activity and waits for its verdict in logcat.
 # The sets are the scrolling cases ("scroll probe:", DxcScrollProbe) and the picture format
-# cases ("image probe:", DxcImageProbe). "<set> probe: ok" passes a set; "<set> probe: N
+# cases ("image probe:", DxcImageProbe) and the platform view slot ("nativeview probe:",
+# DxcNativeViewProbe). "<set> probe: ok" passes a set; "<set> probe: N
 # failed", or no verdict in 180 s, fails it. Every probe line is printed, and the script
 # fails if any set failed. PROBE_SETS="image" runs only the named sets.
 #
@@ -42,10 +43,11 @@ run_set() {
 }
 
 failed=0
-for set in ${PROBE_SETS:-scroll image}; do
+for set in ${PROBE_SETS:-scroll image nativeview}; do
     case "$set" in
         scroll) run_set scroll ScrollProbeActivity DxcScrollProbe || failed=1 ;;
         image) run_set image ImageProbeActivity DxcImageProbe || failed=1 ;;
+        nativeview) run_set nativeview NativeViewProbeActivity DxcNativeViewProbe || failed=1 ;;
         *) echo "run-probe.sh: no case set '$set'" >&2; failed=1 ;;
     esac
 done
