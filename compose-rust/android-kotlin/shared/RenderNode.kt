@@ -1238,7 +1238,7 @@ internal fun OnGlass(glass: Boolean, content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalGlassDepth provides LocalGlassDepth.current + 1, content = content)
 }
 
-/** Measures weighted children at least as large as their main-axis minimum intrinsic size. */
+/** Splits the main axis between weighted children without letting any of them run past the parent. */
 @Composable
 private fun WeightedStack(
     node: Node,
@@ -1304,17 +1304,12 @@ private class WeightedStackPolicy(
         }
         val target = if (mainMax == Constraints.Infinity) mainMin else mainMax
         val remaining = (target - fixed - gaps).coerceAtLeast(0)
-        val totalWeight = weights.mapNotNull { it?.value }.sum()
-        var distributed = 0
-        var remainingWeight = totalWeight
+        val shares = weightedShares(measurables, weights, remaining, crossMax, bounded = mainMax != Constraints.Infinity)
         measurables.forEachIndexed { index, measurable ->
             val weight = weights[index] ?: return@forEachIndexed
-            val share = if (remainingWeight == weight.value) remaining - distributed else (remaining * weight.value / totalWeight).roundToInt().coerceAtMost((remaining - distributed).coerceAtLeast(0))
-            distributed += share
-            remainingWeight -= weight.value
+            val share = shares[index]
             places[index] = if (weight.fill) {
-                val intrinsic = intrinsic(index) { if (horizontal) measurable.minIntrinsicWidth(crossMax) else measurable.minIntrinsicHeight(crossMax) }
-                val size = maxOf(share, intrinsic).coerceAtMost(Constraints.Infinity - 1)
+                val size = share.coerceAtMost(Constraints.Infinity - 1)
                 measurable.measure(childConstraints(size, size))
             } else {
                 val max = if (mainMax == Constraints.Infinity && mainMin == 0) Constraints.Infinity else share.coerceAtMost(Constraints.Infinity - 1)
@@ -1395,6 +1390,72 @@ private class WeightedStackPolicy(
         if (horizontal) crossIntrinsic(measurables, width, true) else mainIntrinsic(measurables, width, true)
     override fun IntrinsicMeasureScope.maxIntrinsicHeight(measurables: List<IntrinsicMeasurable>, width: Int): Int =
         if (horizontal) crossIntrinsic(measurables, width, false) else mainIntrinsic(measurables, width, false)
+
+    /**
+     * Splits [remaining] between the weighted children. A filled child is never given less than
+     * its main-axis minimum intrinsic size (so text keeps its longest word), and the room that
+     * floor takes comes out of the other weighted children rather than past the parent's edge.
+     * When the parent is bounded and the floors alone do not fit, the parent's bound wins and the
+     * floors shrink in proportion, so no child runs past the parent.
+     */
+    private fun weightedShares(
+        measurables: List<Measurable>,
+        weights: List<ChildWeight?>,
+        remaining: Int,
+        crossMax: Int,
+        bounded: Boolean,
+    ): IntArray {
+        val shares = IntArray(measurables.size)
+        val floors = IntArray(measurables.size)
+        measurables.forEachIndexed { index, measurable ->
+            val weight = weights[index] ?: return@forEachIndexed
+            if (weight.fill) {
+                floors[index] = intrinsic(index) {
+                    if (horizontal) measurable.minIntrinsicWidth(crossMax) else measurable.minIntrinsicHeight(crossMax)
+                }.coerceAtLeast(0)
+            }
+        }
+        val open = weights.indices.filter { weights[it] != null }.toMutableList()
+        var room = remaining
+        if (bounded) {
+            val floorSum = open.fold(0L) { sum, index -> sum + floors[index] }
+            if (floorSum > room) {
+                var given = 0
+                open.forEachIndexed { position, index ->
+                    val share = if (position == open.lastIndex) room - given else (floors[index].toLong() * room / floorSum).toInt()
+                    shares[index] = share
+                    given += share
+                }
+                return shares
+            }
+        }
+        while (true) {
+            val totalWeight = open.sumOf { weights[it]!!.value.toDouble() }
+            val pinned = open.filter { index ->
+                totalWeight > 0.0 && floors[index] > room * weights[index]!!.value / totalWeight
+            }
+            if (pinned.isEmpty()) break
+            pinned.forEach { index ->
+                shares[index] = floors[index]
+                room -= floors[index]
+            }
+            open.removeAll(pinned)
+            if (open.isEmpty()) return shares
+        }
+        room = room.coerceAtLeast(0)
+        val totalWeight = open.sumOf { weights[it]!!.value.toDouble() }
+        var distributed = 0
+        open.forEachIndexed { position, index ->
+            val share = if (position == open.lastIndex) {
+                room - distributed
+            } else {
+                (room * weights[index]!!.value / totalWeight).roundToInt().coerceAtMost((room - distributed).coerceAtLeast(0))
+            }
+            shares[index] = share
+            distributed += share
+        }
+        return shares
+    }
 
     private inline fun intrinsic(index: Int, query: () -> Int): Int {
         if (!intrinsicSafe[index]) return 0

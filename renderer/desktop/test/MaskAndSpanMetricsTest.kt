@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.Density
+import dev.darkpyonix.composerust.foundation.textInput
 import dev.darkpyonix.composerust.protocol.HostEvent
 import dev.darkpyonix.composerust.protocol.MeasureRecords
 import dev.darkpyonix.composerust.protocol.Modifier as ProtocolModifier
@@ -461,6 +462,36 @@ class MaskAndSpanMetricsTest {
         val plainH = onNodeWithTag(nodeTestTag(2)).getBoundsInRoot().let { it.bottom - it.top }
         val bigH = onNodeWithTag(nodeTestTag(3)).getBoundsInRoot().let { it.bottom - it.top }
         assertTrue(bigH > plainH, "a run at 28 ($bigH) must be taller than the text at 14 ($plainH)")
+    }
+
+    /**
+     * A text keeps what it was last read as until something it is set from changes, and the
+     * run metrics are one of those things: a table that arrives, changes or is taken away
+     * after the text was first read is a new input.
+     */
+    @Test
+    fun fr40_span_metrics_changed_after_the_first_read_are_read_again() {
+        val nodes = dev.darkpyonix.composerust.ui.node.NodeTable()
+        nodes.apply(Mutation.Create(2, WidgetKind.Text))
+        nodes.apply(Mutation.SetProp(2, PropertyKind.TypeRole, PropertyValue.Integer(0L)))
+        nodes.apply(Mutation.SetProp(2, PropertyKind.Text, PropertyValue.Text("Hello")))
+        nodes.apply(Mutation.SetProp(2, PropertyKind.Spans, PropertyValue.Bytes(spanBytes(0 to 5))))
+        val node = nodes.node(2)!!
+        val plain = node.textInput()
+        assertEquals(emptyMap(), plain.runMetrics)
+        assertTrue(plain === node.textInput(), "a text nothing changed on was read as a new input")
+
+        nodes.apply(Mutation.SetProp(2, PropertyKind.SpanMetrics, PropertyValue.Bytes(spanMetricsBlob(Triple(0, 28f, Float.NaN)))))
+        val sized = node.textInput()
+        assertEquals(28f, sized.runMetrics[0]?.fontSize, "the text kept its old input after a run metrics table arrived")
+        assertTrue(sized === node.textInput(), "a text nothing changed on was read as a new input")
+
+        nodes.apply(Mutation.SetProp(2, PropertyKind.SpanMetrics, PropertyValue.Bytes(spanMetricsBlob(Triple(0, 20f, Float.NaN)))))
+        assertEquals(20f, node.textInput().runMetrics[0]?.fontSize, "the text kept its old input after its run metrics changed")
+
+        nodes.apply(Mutation.SetProp(2, PropertyKind.SpanMetrics, PropertyValue.None))
+        assertEquals(emptyMap(), node.textInput().runMetrics, "the text kept its run metrics after the table was taken away")
+        assertEquals(emptyList(), nodes.drainErrors())
     }
 
     @Test

@@ -157,7 +157,7 @@ class HtmlTextTest {
                 startHost(FakeHostConnection(htmlText(case.width, case.text, *case.props.toTypedArray())), pinned)
                 val (status, results) = measure(case.request(MeasureRequests(), case.text, case.width))
                 assertEquals(MeasureRecords.CALL_OK, status, case.name)
-                assertSameAsDrawn(results.single(), drawnLayout(TEXT), pinned.density, case.name)
+                assertSameAsDrawn(results.single(), drawnLayout(TEXT), pinned.density, case.name, shown = shownWidth(TEXT))
             }
         }
     }

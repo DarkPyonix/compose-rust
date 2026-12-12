@@ -10,6 +10,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.MouseButton
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
@@ -281,5 +282,97 @@ class CodeEditorInputHooksTest {
         assertTrue(NodeTable.supportsProperty(WidgetKind.CodeEditor, PropertyKind.PointerKinds))
         assertFalse(NodeTable.supportsProperty(WidgetKind.CodeEditor, PropertyKind.OnPointer))
         assertFalse(NodeTable.supportsProperty(WidgetKind.TextField, PropertyKind.OnCodePointer))
+    }
+
+    /**
+     * A pointer over the gutter carries the line of the row it is on, from 0, with no place
+     * in the text. The third line has no decoration and still reports 2. The secondary
+     * button there is the platform's menu request, so it arrives as `ContextMenu` and its
+     * release as an `Up` of button 2, both on line 2. A primary press there the Host
+     * consumed does not move the caret or select the line, and over the text there is no
+     * gutter line.
+     */
+    @Test
+    fun fr38_gutter_pointer_carries_the_line() {
+        installDrawnCodeEditor()
+        for (path in listOf(CodeEditorPath.Windowed, CodeEditorPath.Drawn)) {
+            defaultCodeEditorPath = path
+            hostPlatformOverride = HostPlatform.MacOs
+            runComposeUiTest {
+                val connection = FakeHostConnection(
+                    page(
+                        "let alpha = 1;\nlet beta = alpha + 1;\nlet gamma = 2;\n",
+                        Mutation.SetProp(EDITOR, PropertyKind.OnCodePointer, PropertyValue.Integer(ON_CODE_POINTER)),
+                        Mutation.SetProp(
+                            EDITOR,
+                            PropertyKind.PointerKinds,
+                            PropertyValue.Integer(
+                                (
+                                    pointerKindBit(PointerKind.Down) or pointerKindBit(PointerKind.Up) or
+                                        pointerKindBit(PointerKind.ContextMenu)
+                                    ).toLong(),
+                            ),
+                        ),
+                        // Where the third line starts, whose row the test presses in the gutter.
+                        Mutation.QueryPositionRect(EDITOR, 1, 2, 0),
+                    ),
+                )
+                connection.respondWith { event ->
+                    if (event is HostEvent.CodePointer) HostResponse(result = 1) else HostResponse()
+                }
+                val host = show(connection)
+                assertEquals(emptyList(), connection.events.filterIsInstance<HostEvent.ProtocolError>(), "$path")
+                fun caret() = host().table.node(EDITOR)!!.code!!.selection
+                fun pointers() = connection.nodeEvents.filterIsInstance<HostEvent.CodePointer>()
+                val third = connection.nodeEvents.filterIsInstance<HostEvent.PositionRect>().single()
+                assertTrue(third.found, "$path")
+                val editor = onNodeWithTag(nodeTestTag(EDITOR))
+                val origin = editor.fetchSemanticsNode().positionInRoot
+                val rowY = third.y + third.height / 2f - origin.y
+                val gutter = Offset(2f, rowY)
+
+                editor.performMouseInput {
+                    moveTo(gutter)
+                    press(MouseButton.Secondary)
+                    release(MouseButton.Secondary)
+                }
+                waitForIdle()
+                val menu = pointers().first { it.kind == PointerKind.ContextMenu }
+                assertEquals(-1 to -1, menu.line to menu.column, "$path: the gutter is over no character")
+                assertEquals(2, menu.gutterLine, "$path: the menu request is on the third line")
+                val up = pointers().last { it.kind == PointerKind.Up }
+                assertEquals(2, up.button, "$path")
+                assertEquals(2, up.gutterLine, "$path")
+                assertEquals(-1 to -1, up.line to up.column, "$path")
+
+                // A primary press on the same row, consumed, leaves the caret and selects nothing.
+                mainClock.advanceTimeBy(2_000)
+                val before = pointers().size
+                editor.performMouseInput {
+                    moveTo(gutter)
+                    press()
+                    release()
+                }
+                waitForIdle()
+                val down = pointers().drop(before).first { it.kind == PointerKind.Down }
+                assertEquals(1, down.button, "$path")
+                assertEquals(2, down.gutterLine, "$path")
+                assertEquals(-1 to -1, down.line to down.column, "$path")
+                assertTrue(caret().collapsed && caret().caret == CodePosition(0, 0), "$path: a consumed gutter press moved the caret to ${caret()}")
+
+                // Over the text there is no gutter line.
+                mainClock.advanceTimeBy(2_000)
+                val text = Offset(third.x + 2f - origin.x, rowY)
+                editor.performMouseInput {
+                    moveTo(text)
+                    press()
+                    release()
+                }
+                waitForIdle()
+                val overText = pointers().last { it.kind == PointerKind.Down }
+                assertEquals(-1, overText.gutterLine, "$path")
+                assertEquals(2 to 0, overText.line to overText.column, "$path")
+            }
+        }
     }
 }
