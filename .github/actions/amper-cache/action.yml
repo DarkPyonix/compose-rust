@@ -21,6 +21,7 @@
 # entry per job would not fit the repository's 10 GB of caches. The renderer's dependency
 # files are hashed in last, so a change to them saves a new entry, and `prefix` lets the
 # restore fall back to the newest entry of the same Amper version on the same runner.
+# cache-warm.yml fills the entry on main, where every branch can read it.
 name: Amper cache key
 description: The Amper download directory of this runner and the cache key for it.
 outputs:

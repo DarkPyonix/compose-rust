@@ -1,0 +1,272 @@
+# Cache warm: fills, on main, the caches the CI jobs restore.
+#
+# Why it exists: GitHub lets a run read only the caches saved on its own branch and on the
+# default branch, main. Development CI runs by dispatch on work branches, so a cache one
+# branch saved is invisible to every other branch, and each new branch started cold: Amper
+# went to Maven Central for its toolchain and Central answered 429. An entry saved here, on
+# main, is visible to every branch.
+#
+# It saves under exactly the keys the jobs restore, or nothing would ever hit:
+#   Amper    the key .github/actions/amper-cache works out (Amper version, runner OS and
+#            architecture, hash of the renderer's dependency files), for each kind of runner
+#            the jobs use: Linux x64, Linux arm64 and macOS arm64.
+#   Compose  compose-<linux|macosarm64>-<hash of build-compose.sh and compose-fork.changes>,
+#            the fork's Compose published into ~/.m2/repository, as static-renderer.yml,
+#            test-kn-desktop-renderer.yml, test-memory-report.yml and
+#            test-windows-resize-metrics.yml restore it.
+#   Gradle   gradle-downloads-<linux|macosarm64>-<hash of build-compose.sh>, what the fork's
+#            Gradle build downloaded.
+# scripts/tests/cache-warm.test.sh checks the keys against the jobs.
+#
+# A key that is already saved is left alone, so a warm run with nothing new does nothing but
+# restore checks. Windows is not warmed: its toolchain cache never hit on a dispatched run.
+name: Cache warm
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cache-warm
+  cancel-in-progress: false
+
+jobs:
+  compose:
+    name: Compose and its Gradle downloads (${{ matrix.compose }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - compose: macosArm64
+            compose_key: macosarm64
+            runner: macos-latest
+            heap: 5g
+            workers: 2
+          - compose: linux
+            compose_key: linux
+            runner: ubuntu-24.04
+            heap: 11g
+            workers: 4
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Look for the patched Compose
+        id: compose-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.m2/repository
+          key: compose-${{ matrix.compose_key }}-${{ hashFiles('renderer/scripts/build-compose.sh', 'renderer/scripts/compose-fork.changes') }}
+          lookup-only: true
+
+      - name: Look for the fork build's Gradle downloads
+        id: gradle-downloads
+        if: steps.compose-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: gradle-downloads-${{ matrix.compose_key }}-${{ hashFiles('renderer/scripts/build-compose.sh') }}
+          restore-keys: |
+            gradle-downloads-${{ matrix.compose_key }}-
+
+      - name: Make room for the Compose build
+        if: runner.os == 'Linux' && steps.compose-cache.outputs.cache-hit != 'true'
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Install JDK 21 for the Compose build
+        if: steps.compose-cache.outputs.cache-hit != 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: corretto
+          java-version: '21'
+
+      - name: Point the Compose build at the JDK and size Gradle for this runner
+        if: steps.compose-cache.outputs.cache-hit != 'true'
+        run: |
+          echo "ANDROIDX_JDK21=$JAVA_HOME" >> "$GITHUB_ENV"
+          mkdir -p ~/.gradle
+          cat > ~/.gradle/gradle.properties <<EOF
+          org.gradle.workers.max=${{ matrix.workers }}
+          org.gradle.jvmargs=-Xmx${{ matrix.heap }} -XX:MaxMetaspaceSize=2g -XX:+UseParallelGC -Dfile.encoding=UTF-8
+          kotlin.compiler.execution.strategy=in-process
+          EOF
+
+      - name: Install the X11, GL and font headers the window and Skia compile against
+        if: runner.os == 'Linux' && steps.compose-cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config unzip \
+            libx11-dev libxext-dev libxrandr-dev libgl1-mesa-dev libglu1-mesa-dev \
+            libfontconfig1-dev libfreetype-dev
+
+      - name: Build and publish the patched Compose
+        # The whole fork build: the entry is the published Compose itself, so nothing short of
+        # building it can fill it. The Gradle downloads come from the same run.
+        if: steps.compose-cache.outputs.cache-hit != 'true'
+        env:
+          DXC_COMPOSE_BUILD: ${{ runner.temp }}/compose-build
+        run: ./renderer/scripts/build-compose.sh --target ${{ matrix.compose }}
+
+      - name: Keep the fork build's Gradle downloads
+        if: github.event_name != 'pull_request' && steps.gradle-downloads.outputs.cache-hit != 'true' && steps.compose-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: ${{ steps.gradle-downloads.outputs.cache-primary-key }}
+
+      - name: Keep the patched Compose
+        if: github.event_name != 'pull_request' && steps.compose-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.m2/repository
+          key: ${{ steps.compose-cache.outputs.cache-primary-key }}
+
+  amper:
+    name: Amper toolchain and downloads (${{ matrix.label }})
+    needs: compose
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The modules each kind of runner resolves in CI, and the platforms the probe
+          # compiles for, which bring the compiler and Kotlin/Native for that host. The desktop
+          # module is left out: it resolves against the fork's desktop Compose, which only a
+          # fork build (fork-desktop-modules.yml) produces, and that is not cached. Linux arm64
+          # runs only the GraalVM job, whose renderer is the desktop module, so it warms the
+          # toolchain and the JVM compiler alone.
+          - label: macOS arm64
+            runner: macos-latest
+            compose_key: macosarm64
+            modules: macos staticlib staticlib-macos ios web
+            platforms: '[ jvm, macosArm64, iosSimulatorArm64, iosArm64, wasmJs ]'
+          - label: Linux x64
+            runner: ubuntu-24.04
+            compose_key: linux
+            modules: linux staticlib-linux web
+            platforms: '[ jvm, linuxX64, linuxArm64, wasmJs ]'
+          - label: Linux arm64
+            runner: ubuntu-24.04-arm
+            compose_key: linux
+            modules: ''
+            platforms: '[ jvm ]'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Work out Amper's cache
+        id: amper
+        uses: ./.github/actions/amper-cache
+
+      - name: Look for Amper's toolchain and downloads
+        id: amper-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.amper.outputs.dir }}
+          key: ${{ steps.amper.outputs.key }}
+          restore-keys: ${{ steps.amper.outputs.prefix }}
+
+      - name: Restore the patched Compose the modules resolve against
+        # The compose job above has just made sure the entry exists, so a miss is a failure.
+        if: steps.amper-cache.outputs.cache-hit != 'true'
+        id: compose-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.m2/repository
+          key: compose-${{ matrix.compose_key }}-${{ hashFiles('renderer/scripts/build-compose.sh', 'renderer/scripts/compose-fork.changes') }}
+          fail-on-cache-miss: true
+
+      - name: Install the X11, GL and font headers the fork's Linux window compiles against
+        if: runner.os == 'Linux' && matrix.modules != '' && steps.amper-cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config \
+            libx11-dev libxext-dev libxrandr-dev libgl1-mesa-dev libglu1-mesa-dev \
+            libfontconfig1-dev libfreetype-dev
+
+      - name: Publish the fork's window modules
+        # The macos and linux modules depend on them, and the CI jobs publish them with this same
+        # script before they build. It compiles the window modules (common and this system's
+        # native one), not the renderer.
+        id: window
+        if: matrix.modules != '' && steps.amper-cache.outputs.cache-hit != 'true'
+        env:
+          DXC_RETRY_LOG: ${{ runner.temp }}/cache-warm-retry.log
+        run: ./renderer/scripts/publish-window.sh
+
+      - name: Resolve every module's dependencies
+        # A resolve, not a build: `show dependencies` downloads each module's libraries for
+        # every platform it declares. A module that does not resolve here (one whose Compose
+        # comes from a job's own build) is reported, and the entry is then not saved, so a CI
+        # job that resolves it saves a complete one instead of finding this one.
+        id: resolve
+        if: steps.amper-cache.outputs.cache-hit != 'true'
+        working-directory: renderer
+        env:
+          DXC_RETRY_LOG: ${{ runner.temp }}/cache-warm-retry.log
+        run: |
+          set -uo pipefail
+          complete=true
+          for module in ${{ matrix.modules }}; do
+            if ! ./scripts/retry-resolution.sh ./kotlin show dependencies -m "$module" --include-tests >/dev/null; then
+              echo "::warning::$module did not resolve; the Amper cache is not saved"
+              complete=false
+            fi
+          done
+          echo "complete=$complete" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch the compiler and Kotlin/Native with an empty module
+        # Amper fetches the Kotlin build tools, the compiler, the Compose compiler plugin and
+        # Kotlin/Native only when it compiles. A module with one empty file, compiled for the
+        # same platforms with the same plugin, fetches them in seconds instead of the
+        # renderer's minutes.
+        id: probe
+        if: steps.amper-cache.outputs.cache-hit != 'true'
+        env:
+          DXC_RETRY_LOG: ${{ runner.temp }}/cache-warm-retry.log
+        run: |
+          set -euo pipefail
+          probe="$RUNNER_TEMP/amper-probe"
+          mkdir -p "$probe/src"
+          cp renderer/kotlin "$probe/kotlin"
+          plugin="$(sed -n 's/^ *dependency: \(org.jetbrains.kotlin:kotlin-compose-compiler-plugin-embeddable:.*\)$/\1/p' renderer/compose.module-template.yaml)"
+          cat > "$probe/module.yaml" <<EOF
+          product:
+            type: lib
+            platforms: ${{ matrix.platforms }}
+          settings:
+            kotlin:
+              compilerPlugins:
+                - id: androidx.compose.compiler.plugins.kotlin
+                  dependency: $plugin
+          EOF
+          echo 'package probe' > "$probe/src/Probe.kt"
+          echo 'fun probe() = Unit' >> "$probe/src/Probe.kt"
+          cd "$probe" && "$GITHUB_WORKSPACE/renderer/scripts/retry-resolution.sh" ./kotlin build
+
+      - name: Keep the patched Compose
+        # Never reached: a miss above fails the job. It is here because every restored cache
+        # has its save, which is what keeps a pull request from saving one.
+        if: github.event_name != 'pull_request' && steps.compose-cache.outputs.cache-hit != 'true' && steps.compose-cache.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.m2/repository
+          key: ${{ steps.compose-cache.outputs.cache-primary-key }}
+
+      - name: Keep Amper's toolchain and downloads
+        if: github.event_name != 'pull_request' && steps.amper-cache.outputs.cache-hit != 'true' && (matrix.modules == '' || steps.resolve.outputs.complete == 'true') && steps.probe.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.amper.outputs.dir }}
+          key: ${{ steps.amper-cache.outputs.cache-primary-key }}
