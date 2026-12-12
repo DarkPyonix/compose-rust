@@ -1409,6 +1409,16 @@ Renderer가 AOT 컴파일된 바이너리이므로 Host가 그리기 코드를 �
   - 수용 기준(수동 검사): Android 휴대폰에서 chat, notepad, todo의 텍스트 필드를 눌러 키보드를 연 화면을 캡처해, 위쪽 바가 제자리에 있고 페이지가 키보드 위에서 끝나며 시트의 스크림이 창 전체를 덮는지 **손으로 확인합니다.** 실제 기기의 IME 창 동작은 JVM 테스트가 재현하지 못합니다.
     - 확인(2026-11-20, Galaxy Z Flip 4 SM-F721N, develop의 샘플 APK, 삼성 키보드): chat과 notepad는 위쪽 바가 그대로이고 입력 줄과 상태 줄이 키보드 바로 위에서 끝납니다. todo의 작업 추가 시트에서 필드를 누르면 시트가 키보드 위로 올라가고 스크림이 상태 표시줄까지 창 전체를 덮습니다. 캡처는 `.scratch/pr-captures/android-2026-11-20/`에 있습니다.
 
+#### 19.10 섬 페이지의 위쪽 여백 (`Agreed`)
+
+루트의 콘텐츠가 섬(`AbsoluteBox`, HTML 페이지)인 페이지는 브라우저의 콘텐츠 영역처럼 띄웁니다. 기본 크롬에서는 일반 타이틀바 높이만큼, `Chrome::FullSize`에서는 0만큼 내려서 시작합니다. 위쪽 바나 그림은 지금처럼 캡션을 받습니다. 기본 창의 캡션은 통합 툴바 높이(macOS 26에서 52 이상)라서, 그만큼 내리면 같은 HTML을 Chromium으로 연 창(콘텐츠가 28에서 시작)보다 페이지가 한참 아래에서 시작하고 그 사이에 빈 띠가 남습니다(#1223). 리더의 결정입니다(darkpyonix leader, 2026-12-12, 소유자 위임).
+
+수용 기준:
+
+1. 기본 크롬(`Chrome::Modern`, `TitleBar::Normal`)에서 루트 콘텐츠가 섬인 페이지의 위쪽 가장자리가 일반 타이틀바 높이에 있고, 캡션 높이에 있지 않습니다. `fr19_10_an_island_page_is_inset_by_the_plain_title_bar`.
+2. `Chrome::FullSize`에서 섬 페이지는 y=0에서 시작합니다. `fr19_10_an_island_page_under_full_size_starts_at_the_top`.
+3. 위쪽 바나 그림으로 여는 페이지는 지금과 같이 캡션을 받습니다. `fr19_10_a_bar_or_an_image_still_takes_the_caption`.
+
 #### 19.3 Host가 정할 수 있는 것
 
 창 자체는 Renderer 소유이지만, 몇 가지는 애플리케이션이 정해야 합니다.
