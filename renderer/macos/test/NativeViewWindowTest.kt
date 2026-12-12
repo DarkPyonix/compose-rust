@@ -818,6 +818,7 @@ private fun measureFramePairs(count: Int, cost: (withoutMs: Double) -> FrameCost
         val added = cost(without)
         val withTimes = scrollingFrameTimes(first.objcPtr().toLong(), views.map { it.objcPtr().toLong() }, added)
         if (added != null) {
+            println("fr81 method check: ${withTimes.size} frames measured, the cost spent in ${added.spent}")
             // The cost is inside the measured frames, not beside them: the median frame took at
             // least as long as the cost alone. Not every frame carries it: the first frame of a
             // scroll has no report yet, and a frame of the slow end of an animation that moved
