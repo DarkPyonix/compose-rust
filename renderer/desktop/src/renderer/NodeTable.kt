@@ -405,10 +405,16 @@ data class TableError(val code: Int, val message: String) {
         /**
          * A media command for a node that is not a media player, a player given a URL and an
          * asset both, or an asset a player cannot open: not registered as bytes, or larger
-         * than a player keeps. The command or the source is dropped. 26 and 27 are held
-         * by codes on other branches.
+         * than a player keeps. The command or the source is dropped.
          */
         const val INVALID_MEDIA_COMMAND = 28
+        /**
+         * A Canvas command that cannot be drawn: an unknown or retired tag, a path whose verbs
+         * and points do not agree, data outside the list, a value that is not a finite number,
+         * or a style or alignment nobody defined. That command is skipped, the rest of the list
+         * is drawn, and the problem is reported once per list rather than once per frame.
+         */
+        const val INVALID_DRAW_COMMAND = 26
     }
 }
 

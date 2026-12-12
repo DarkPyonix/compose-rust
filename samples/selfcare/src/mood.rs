@@ -183,9 +183,7 @@ pub const WEEK: [(&str, f32, Option<Mood>); 7] = [
 /// paint to one colour and there is no filled path, so neither can be drawn yet
 /// (compose-rust issues #584 and #308). The line is drawn in the colour it mostly is.
 ///
-/// A polyline would be one record, and a polyline's points live in a registered asset that
-/// application code has no way to register, so the line is drawn as segments. Seven
-/// readings is six of them.
+/// The line is drawn as segments, one per pair of readings. Seven readings is six of them.
 pub fn week_line(width: f32, height: f32) -> DrawList {
     let label_band = height * 0.22;
     let plot = height - label_band;

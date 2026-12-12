@@ -16,6 +16,10 @@ const VALUE_TYPES: &[&str] = &[
     "Modifier",
     "TextSpans",
     "DrawListBuilder",
+    // A canvas path, built point by point and passed to a draw list as a value.
+    "Path",
+    // The width, cap and join a canvas path is stroked with.
+    "Stroke",
     "HoverStyle",
     "PressStyle",
     "Shadow",

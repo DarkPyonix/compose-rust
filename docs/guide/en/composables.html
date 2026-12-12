@@ -108,7 +108,7 @@
           <tr><td rowspan="2">Overlays</td><td><code>Dialog</code>, <code>Menu</code>, <code>Sheet</code></td><td>Content over the page. The renderer picks the edge a sheet enters from, and owns the enter and exit.</td></tr>
           <tr><td>messages</td><td>Transient messages are not part of the tree. <code>show_message</code> and <code>Message</code> send them, and they exist in 0.0.2.</td></tr>
           <tr><td rowspan="2">Pictures</td><td><code>Image</code>, <code>Icon</code></td><td>An image from a registered asset; an icon by role.</td></tr>
-          <tr><td><code>Canvas</code></td><td>Custom drawing from a <code>DrawList</code> value. Two equal lists send nothing.</td></tr>
+          <tr><td><code>Canvas</code></td><td>Custom drawing from a <code>DrawList</code> value: shapes, filled and stroked paths, and text anchored by any point of its box. Two equal lists send nothing.</td></tr>
         </tbody>
       </table>
     </div>
