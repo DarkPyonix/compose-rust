@@ -8,7 +8,7 @@ import java.nio.charset.StandardCharsets
 
 enum class WidgetKind { Column, Row, Box, Text, TextField, Button, Spacer, LazyColumn, ScrollColumn, Image, Icon, Checkbox, RadioButton, Switch, Slider, ProgressIndicator, Divider, Card, Surface, Dialog, Menu, Tabs, TopAppBar, LazyRow, Tooltip, Canvas, DatePicker, TimePicker, Dropdown, Navigation, NavigationItem, Sheet, Scaffold, ScaffoldSlot, LazyGrid, FileDropTarget, ScrollRow, Chip, FloatingAction, Badge, SelectionContainer, SplitPane, CodeEditor, AbsoluteBox, Window, FlowRow, Popover, NativeView, WebView, VideoPlayer, AudioPlayer, LinearProgressIndicator }
 
-enum class PropertyKind { Text, Placeholder, Enabled, Multiline, OnClick, OnValueChange, OnSubmit, OnFocusLost, OnKeyDown, ItemCount, ItemKey, OnRangeRequested, TypeRole, FontSize, FontWeight, LineHeight, LetterSpacing, Color, TextAlign, MaxLines, Overflow, Arrangement, Spacing, SpaceRole, Alignment, Variant, Asset, Checked, Steps, Determinate, Circular, Vertical, Open, OnDismiss, SelectedIndex, Commands, Value, Min, Max, Icon, Slot, Columns, MinColumnWidth, Spans, OnFilesEntered, OnFilesDropped, Section, Count, Collapsible, ButtonKind, Decorations, SyntaxSpans, TabWidth, OnEditRejected, OnHover, OnSave, OnDecorationClick, Folds, GutterDecorations, OnSelectionChange, Font, WordBreak, OverflowWrap, TabSize, AbsoluteSize, SoftWrap, SpanFonts, OnVisibleRangeChange, OnEditorFocusChange, OnFoldChange, OnCompositionChange, OnPointer, PointerKinds, Cursor, UserSelect, IslandZoom, WindowTitle, WindowSize, WindowMinSize, WindowResizable, WindowChrome, WindowTitleBar, WindowIcon, WindowPosition, WindowRestoreKey, WindowZoomLevel, DragFromPointer, OnWindowCloseRequested, OnWindowFocusChanged, OnWindowMoved, OnWindowDrag, OnWindowUnavailable, OnWindowClosed, OnWindowDragOver, TearOffKey, OnFocusGained, OnKeyUp, AccessibleName, TrackColor, ThumbColor, ActiveTrackColor, ContainerColor, CheckColor, ControlSize, ReportSize, Scrim, Bare, HorizontalSpacing, VerticalSpacing, HorizontalAlignment, VerticalAlignment, MaxItemsInEachRow, Placement, Align, OffsetDp, LineNumbers, GutterMinWidthDp, GutterPaddingDp, TextInsetDp, CodeEditorColors, OnCodeMetrics, OnCodeScrolled, CompactNavigation, OnScrollChanged, CollapseBelow, Snap, MaxHeightFraction, FontFeatureSettings, OnMotionFinished, OnEditGroupResult, OnCaretRect, OnKeyPreview, OnCodePointer, RadioGroup, Minimap, ViewZones, WordWrap, ContentScale, ThumbSize, PlaceholderColor, CaretColor, IconAsset, Presentation, MaxWidth, Separator, SpanFontFeatures, ContentPaddingDp, FixedGutterColumns, ThumbElevation, TrackBorder, SheetHandle, ReadOnly, NativeVisible, OnNativeViewFocus, Indeterminate, OutlineColor, RichText, OnTextFormat, OnRichTextChanged, FoldColumnWidthDp, InsertSpaces, OnBackRequested, SheetDetents, SheetDragToDismiss, ActiveDescendant, ShortcutLabel, MenuEntry, OnFilesLeft, SpanMetrics, TextFieldObscured, TextFieldInputKind, ScrollbarWidth, OnNestedScroll, NestedScrollKinds, ImagePlayback, MediaUrl, MediaAsset, MediaPlaying, MediaMuted, MediaVolume, MediaLooping, MediaRate, MediaControls, MediaPositionIntervalMs, VideoPoster, MediaDescription, OnMediaStateChanged, MediaBackground, OnMediaError, WebUrl, WebHtml, WebBaseUrl, WebDevTools, WebProfile, WebDocumentStartScripts, WebUserAgentSuffix, WebSchemes, WebAllowedOrigins, WebFileRoot, OnWebNavigationStarting, OnWebNewWindowRequested, OnWebLoadFinished, OnWebTitleChanged, OnWebMessage, OnWebResourceRequested, OnWebResourceCancelled, OnWebScriptResult, OnWebFocusLeaving, OnWebProcessGone, OnWebViewUnavailable, Progress }
+enum class PropertyKind { Text, Placeholder, Enabled, Multiline, OnClick, OnValueChange, OnSubmit, OnFocusLost, OnKeyDown, ItemCount, ItemKey, OnRangeRequested, TypeRole, FontSize, FontWeight, LineHeight, LetterSpacing, Color, TextAlign, MaxLines, Overflow, Arrangement, Spacing, SpaceRole, Alignment, Variant, Asset, Checked, Steps, Determinate, Circular, Vertical, Open, OnDismiss, SelectedIndex, Commands, Value, Min, Max, Icon, Slot, Columns, MinColumnWidth, Spans, OnFilesEntered, OnFilesDropped, Section, Count, Collapsible, ButtonKind, Decorations, SyntaxSpans, TabWidth, OnEditRejected, OnHover, OnSave, OnDecorationClick, Folds, GutterDecorations, OnSelectionChange, Font, WordBreak, OverflowWrap, TabSize, AbsoluteSize, SoftWrap, SpanFonts, OnVisibleRangeChange, OnEditorFocusChange, OnFoldChange, OnCompositionChange, OnPointer, PointerKinds, Cursor, UserSelect, IslandZoom, WindowTitle, WindowSize, WindowMinSize, WindowResizable, WindowChrome, WindowTitleBar, WindowIcon, WindowPosition, WindowRestoreKey, WindowZoomLevel, DragFromPointer, OnWindowCloseRequested, OnWindowFocusChanged, OnWindowMoved, OnWindowDrag, OnWindowUnavailable, OnWindowClosed, OnWindowDragOver, TearOffKey, OnFocusGained, OnKeyUp, AccessibleName, TrackColor, ThumbColor, ActiveTrackColor, ContainerColor, CheckColor, ControlSize, ReportSize, Scrim, Bare, HorizontalSpacing, VerticalSpacing, HorizontalAlignment, VerticalAlignment, MaxItemsInEachRow, Placement, Align, OffsetDp, LineNumbers, GutterMinWidthDp, GutterPaddingDp, TextInsetDp, CodeEditorColors, OnCodeMetrics, OnCodeScrolled, CompactNavigation, OnScrollChanged, CollapseBelow, Snap, MaxHeightFraction, FontFeatureSettings, OnMotionFinished, OnEditGroupResult, OnCaretRect, OnKeyPreview, OnCodePointer, RadioGroup, Minimap, ViewZones, WordWrap, ContentScale, ThumbSize, PlaceholderColor, CaretColor, IconAsset, Presentation, MaxWidth, Separator, SpanFontFeatures, ContentPaddingDp, FixedGutterColumns, ThumbElevation, TrackBorder, SheetHandle, ReadOnly, NativeVisible, OnNativeViewFocus, Indeterminate, OutlineColor, RichText, OnTextFormat, OnRichTextChanged, FoldColumnWidthDp, InsertSpaces, OnBackRequested, SheetDetents, SheetDragToDismiss, ActiveDescendant, ShortcutLabel, MenuEntry, OnFilesLeft, SpanMetrics, TextFieldObscured, TextFieldInputKind, ScrollbarWidth, OnNestedScroll, NestedScrollKinds, ImagePlayback, MediaUrl, MediaAsset, MediaPlaying, MediaMuted, MediaVolume, MediaLooping, MediaRate, MediaControls, MediaPositionIntervalMs, VideoPoster, MediaDescription, OnMediaStateChanged, MediaBackground, OnMediaError, WebUrl, WebHtml, WebBaseUrl, WebDevTools, WebProfile, WebDocumentStartScripts, WebUserAgentSuffix, WebSchemes, WebAllowedOrigins, WebFileRoot, OnWebNavigationStarting, OnWebNewWindowRequested, OnWebLoadFinished, OnWebTitleChanged, OnWebMessage, OnWebResourceRequested, OnWebResourceCancelled, OnWebScriptResult, OnWebFocusLeaving, OnWebProcessGone, OnWebViewUnavailable, OutlineWidth, MixedFill, MixedBar, OnTextInput, TextInputCaret, PopoverSideBox, LineHeightEm, OnPaste, Progress }
 
 enum class Key { Enter, Other, Escape, Tab, Backspace, Delete, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Home, End, PageUp, PageDown, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, ContextMenu }
 
@@ -50,7 +50,7 @@ enum class ColorScheme { Light, Dark, FollowSystem }
 
 enum class AssetKind { Png, Jpeg, Svg, VectorIcon, Font, Brush, Bytes, Webp, Gif, Avif }
 
-enum class IconRole { Back, Forward, Close, Search, Add, Check, Settings, More, Home, List, Inbox, Menu, History, Send, Mic, Image, Video, Library, Sidebar, Compose, Collapse, Lock, Favorite, Book, Play, Shuffle, ExpandMore, Person, Clock, Tune, Chat, Star, Bag, Bell, Share, Language, CompactOverlay, Calculator, Refresh, Delete }
+enum class IconRole { Back, Forward, Close, Search, Add, Check, Settings, More, Home, List, Inbox, Menu, History, Send, Mic, Image, Video, Library, Sidebar, Compose, Collapse, Lock, Favorite, Book, Play, Shuffle, ExpandMore, Person, Clock, Tune, Chat, Star, Bag, Bell, Share, Language, CompactOverlay, Calculator, Refresh, Delete, AttachFile, CalendarToday, Call, Camera, Download, Edit, Event, Error, FastForward, FavoriteOff, Folder, Help, Info, LocationOn, LockOpen, Mail, NotificationsOff, Pause, Payment, Phone, Print, Rewind, SkipNext, SkipPrevious, StarHalf, StarOff, Stop, Upload, Visibility, VisibilityOff, VolumeDown, VolumeMute, VolumeOff, VolumeUp, Warning, MoreVert, AccountCircle }
 
 enum class MessageDuration { Short, Long }
 
@@ -185,6 +185,14 @@ enum class MediaState { Loading, Ready, Playing, Paused, Ended, Error }
 enum class MediaErrorCode { Network, Decode, Unsupported, Unavailable, NotAllowed }
 
 enum class PowerMode { Normal, Low, Unknown }
+
+enum class PathVerb { MoveTo, LineTo, QuadraticTo, CubicTo, Close }
+
+enum class PathFillType { NonZero, EvenOdd }
+
+enum class StrokeCap { Butt, Round, Square }
+
+enum class StrokeJoin { Miter, Round, Bevel }
 
 /**
  * The `TypeRole` property of text with no rung of the ladder at all: CSS text, whose
@@ -372,48 +380,117 @@ sealed interface DrawCommand {
     data class RoundRect(override val paint: Paint, val x: kotlin.Float, val y: kotlin.Float, val width: kotlin.Float, val height: kotlin.Float, val radius: kotlin.Float, val strokeWidth: kotlin.Float) : DrawCommand
     data class Circle(override val paint: Paint, val centerX: kotlin.Float, val centerY: kotlin.Float, val radius: kotlin.Float, val strokeWidth: kotlin.Float) : DrawCommand
     data class Arc(override val paint: Paint, val centerX: kotlin.Float, val centerY: kotlin.Float, val radius: kotlin.Float, val startDegrees: kotlin.Float, val sweepDegrees: kotlin.Float, val strokeWidth: kotlin.Float) : DrawCommand
-    data class PolylineRef(override val paint: Paint, val assetId: Int, val strokeWidth: kotlin.Float) : DrawCommand
-    data class TextAt(override val paint: Paint, val textOffset: Int, val textLength: Int, val x: kotlin.Float, val y: kotlin.Float, val typeRole: TypeRole) : DrawCommand
+    data class TextAt(override val paint: Paint, val textOffset: Int, val textLength: Int, val x: kotlin.Float, val y: kotlin.Float, val typeRole: TypeRole, val alignment: Int) : DrawCommand
+    data class Path(override val paint: Paint, val dataOffset: Int, val verbCount: Int, val pointCount: Int, val strokeWidth: kotlin.Float, val style: Int, val reserved: Int) : DrawCommand
 }
 
-/** Decodes a Canvas command list: fixed-size records, then the TextAt strings. */
+/**
+ * Decodes a Canvas command list: fixed-size records, then the data area they point into,
+ * which holds path points and verbs and then the TextAt strings.
+ */
 object DrawCommands {
     const val COMMAND_LENGTH = 36
+    const val POINT_LENGTH = 8
 
-    fun decode(bytes: ByteArray): List<DrawCommand> {
+    fun decode(bytes: ByteArray): List<DrawCommand> = decode(bytes, null)
+
+    /**
+     * The commands in [bytes], in order. A record that is not a command this decoder can
+     * draw is left out and, when [problems] is given, described there; the rest of the
+     * list still decodes. [indices], when given, receives each returned command's record
+     * number, so a later problem with it can name the record.
+     *
+     * The records end at the smallest data offset any record carries. Point data can look
+     * like a record by chance, so the end cannot be guessed from the bytes themselves; a
+     * list with no data offsets is records all the way to its end.
+     */
+    fun decode(
+        bytes: ByteArray,
+        problems: MutableList<String>?,
+        indices: MutableList<Int>? = null,
+    ): List<DrawCommand> {
         val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         val commands = ArrayList<DrawCommand>(bytes.size / COMMAND_LENGTH)
+        var end = bytes.size
         var offset = 0
-        while (offset + COMMAND_LENGTH <= bytes.size) {
-            val tag = buffer.getShort(offset).toInt() and 0xffff
-            val length = buffer.getShort(offset + 2).toInt() and 0xffff
-            // The text region starts where the records stop decoding, so an unreadable
-            // record ends the list rather than failing the whole batch.
-            if (length != COMMAND_LENGTH) break
-            val paintBits = buffer.getLong(offset + 4)
-            val kind = (paintBits ushr 32).toInt()
-            val paint = when (kind) {
-                1 -> Paint.Role(colorRoleOrNull(paintBits.toInt()) ?: break)
+        var index = 0
+        while (offset + COMMAND_LENGTH <= end) {
+            val at = offset
+            val tag = buffer.getShort(at).toInt() and 0xffff
+            val length = buffer.getShort(at + 2).toInt() and 0xffff
+            if (length != COMMAND_LENGTH) {
+                problems?.add("draw command $index is $length bytes long; every command is $COMMAND_LENGTH, so nothing after it can be found")
+                break
+            }
+            fun word(field: Int): Int = buffer.getInt(at + 12 + field * 4)
+            fun real(field: Int): kotlin.Float = kotlin.Float.fromBits(word(field))
+            val dataOffset = when (tag) {
+                7 -> word(0).toLong() and 0xffffffffL
+                8 -> word(0).toLong() and 0xffffffffL
+                else -> -1L
+            }
+            if (dataOffset >= at + COMMAND_LENGTH && dataOffset < end) end = dataOffset.toInt()
+            val paintBits = buffer.getLong(at + 4)
+            val paint = when ((paintBits ushr 32).toInt()) {
+                1 -> colorRoleOrNull(paintBits.toInt())?.let { Paint.Role(it) }
                 2 -> Paint.Literal(paintBits.toInt())
                 3 -> Paint.Asset(paintBits.toInt())
-                else -> break
+                else -> null
             }
-            fun word(index: Int): Int = buffer.getInt(offset + 12 + index * 4)
-            fun real(index: Int): kotlin.Float = kotlin.Float.fromBits(word(index))
-            val command = when (tag) {
-                1 -> DrawCommand.Line(paint, real(0), real(1), real(2), real(3), real(4))
-                2 -> DrawCommand.Rect(paint, real(0), real(1), real(2), real(3), real(4))
-                3 -> DrawCommand.RoundRect(paint, real(0), real(1), real(2), real(3), real(4), real(5))
-                4 -> DrawCommand.Circle(paint, real(0), real(1), real(2), real(3))
-                5 -> DrawCommand.Arc(paint, real(0), real(1), real(2), real(3), real(4), real(5))
-                6 -> DrawCommand.PolylineRef(paint, word(0), real(1))
-                7 -> DrawCommand.TextAt(paint, word(0), word(1), real(2), real(3), typeRoleOrNull(word(4)) ?: break)
-                else -> break
+            val command: DrawCommand? = if (paint == null) {
+                problems?.add("draw command $index (tag $tag) has a paint that is not a role, a colour or a brush")
+                null
+            } else {
+                when (tag) {
+                    1 -> DrawCommand.Line(paint, real(0), real(1), real(2), real(3), real(4))
+                    2 -> DrawCommand.Rect(paint, real(0), real(1), real(2), real(3), real(4))
+                    3 -> DrawCommand.RoundRect(paint, real(0), real(1), real(2), real(3), real(4), real(5))
+                    4 -> DrawCommand.Circle(paint, real(0), real(1), real(2), real(3))
+                    5 -> DrawCommand.Arc(paint, real(0), real(1), real(2), real(3), real(4), real(5))
+                    7 -> {
+                        val role4 = typeRoleOrNull(word(4))
+                        if (role4 != null) DrawCommand.TextAt(paint, word(0), word(1), real(2), real(3), role4, word(5)) else {
+                            problems?.add("draw command $index (TextAt) names a role this renderer does not know")
+                            null
+                        }
+                    }
+                    8 -> DrawCommand.Path(paint, word(0), word(1), word(2), real(3), word(4), word(5))
+                    6 -> {
+                        problems?.add("draw command $index uses tag 6, the retired PolylineRef, which is not drawn")
+                        null
+                    }
+                    else -> {
+                        problems?.add("draw command $index has tag $tag, which names no command")
+                        null
+                    }
+                }
             }
-            commands.add(command)
+            if (command != null) {
+                commands.add(command)
+                indices?.add(index)
+            }
             offset += COMMAND_LENGTH
+            index += 1
         }
         return commands
+    }
+
+    /** Where [decode] found the records to end: the start of the data area. */
+    fun recordsEnd(bytes: ByteArray): Int {
+        val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        var end = bytes.size
+        var offset = 0
+        while (offset + COMMAND_LENGTH <= end) {
+            if ((buffer.getShort(offset + 2).toInt() and 0xffff) != COMMAND_LENGTH) return offset
+            val dataOffset = when (buffer.getShort(offset).toInt() and 0xffff) {
+                7 -> buffer.getInt(offset + 12).toLong() and 0xffffffffL
+                8 -> buffer.getInt(offset + 12).toLong() and 0xffffffffL
+                else -> -1L
+            }
+            if (dataOffset >= offset + COMMAND_LENGTH && dataOffset < end) end = dataOffset.toInt()
+            offset += COMMAND_LENGTH
+        }
+        return offset
     }
 
     /** The string a TextAt points at, measured from the start of the list. */
@@ -1373,7 +1450,7 @@ object SpanMetricRecords {
  * the Host's, generated from its schema, so nobody counts bytes by hand on this side.
  */
 object MeasureRecords {
-    const val RECORD_LENGTH = 96
+    const val RECORD_LENGTH = 100
     const val RESULT_LENGTH = 32
     const val KIND_TEXT = 1
     const val KIND_NODE = 2
@@ -1407,6 +1484,7 @@ object MeasureRecords {
     const val TEXT_SPAN_FEATURES_LENGTH_AT = 84
     const val TEXT_SPAN_METRICS_OFFSET_AT = 88
     const val TEXT_SPAN_METRICS_COUNT_AT = 92
+    const val TEXT_LINE_HEIGHT_EM_AT = 96
     const val NODE_ID_AT = 4
     const val NODE_MIN_WIDTH_AT = 8
     const val NODE_MAX_WIDTH_AT = 12
@@ -1482,6 +1560,7 @@ sealed interface Modifier {
     data class WeightUnfilled(val value: kotlin.Float) : Modifier
     data class Backdrop(val blurDp: kotlin.Float, val saturation: kotlin.Float, val tint: Paint) : Modifier
     data class Mask(val brush: Int, val flags: Int, val sizeWidth: kotlin.Float, val sizeHeight: kotlin.Float, val posX: kotlin.Float, val posY: kotlin.Float) : Modifier
+    data class SizeMotion(val role: dev.darkpyonix.composerust.protocol.MotionRole, val durationMs: kotlin.Float, val timing: Int, val flags: Int, val curveA: kotlin.Float, val curveB: kotlin.Float, val curveC: kotlin.Float, val curveD: kotlin.Float) : Modifier
 }
 
 /** How the segment from one keyframe to the next is timed. */
@@ -1646,6 +1725,9 @@ sealed interface Mutation {
      *
      * `vertical` and `horizontal` are where the application asked for it to be drawn and
      * `offsetDp` how far from that edge; null leaves each to the design system.
+     *
+     * `windowId` is the `Window` node it is shown in, and 0 the main window. A window that
+     * no longer exists is answered by the main window.
      */
     data class ShowMessage(
         val handlerId: Long,
@@ -1655,6 +1737,7 @@ sealed interface Mutation {
         val vertical: MessageVertical? = null,
         val horizontal: MessageHorizontal? = null,
         val offsetDp: Float? = null,
+        val windowId: Int = 0,
     ) : Mutation
 
     /**
@@ -2316,13 +2399,18 @@ sealed interface HostEvent {
     data class WebFocusLeaving(override val nodeId: Int, override val handlerId: Long, val requestId: Int, val flags: Int, val text: String) : HostEvent
     data class WebProcessGone(override val nodeId: Int, override val handlerId: Long, val requestId: Int, val flags: Int, val text: String) : HostEvent
     data class PowerModeChanged(override val nodeId: Int, override val handlerId: Long, val mode: PowerMode) : HostEvent
+    data class TextInput(override val nodeId: Int, override val handlerId: Long, val phase: Int, val text: String) : HostEvent
+    data class PasteRequested(override val nodeId: Int, override val handlerId: Long, val status: Int, val length: Int, val text: String) : HostEvent {
+        override fun toString(): String =
+            "PasteRequested(nodeId=$nodeId, handlerId=$handlerId, status=$status, length=$length)"
+    }
 }
 
 class ProtocolException(message: String, val offset: Int) :
     IllegalArgumentException("$message at byte offset $offset")
 
 object Protocol {
-    const val SCHEMA_HASH: Long = 5838969308263738972L
+    const val SCHEMA_HASH: Long = -6666304245881015418L
     const val PROTOCOL_VERSION: Int = 1
 
     private const val TAG_ENVELOPE = 0
@@ -2960,7 +3048,7 @@ object Protocol {
                         Mutation.ReleaseAsset(readU32(batch, base, available, offset + 4).toInt())
                     }
                     TAG_SHOW_MESSAGE -> {
-                        requireRecordLength(length, 40, offset)
+                        requireRecordLength(length, 44, offset)
                         // Tag 0 in either placement word is "the design system's place",
                         // and a placement is both halves or neither.
                         val rawVertical = readU16(batch, base, available, offset + 30)
@@ -2977,6 +3065,7 @@ object Protocol {
                             if (rawVertical == 0) null else messageVertical(rawVertical, offset + 30),
                             if (rawHorizontal == 0) null else messageHorizontal(rawHorizontal, offset + 32),
                             if (rawOffset.isNaN()) null else rawOffset,
+                            readU32(batch, base, available, offset + 40).toInt(),
                         )
                     }
                     TAG_POST_NOTIFICATION -> {
@@ -3240,6 +3329,8 @@ object Protocol {
                 is HostEvent.WebFocusLeaving -> event.text.toByteArray(StandardCharsets.UTF_8).takeIf { !webTextFits(it.size) }
                 is HostEvent.WebProcessGone -> event.text.toByteArray(StandardCharsets.UTF_8).takeIf { !webTextFits(it.size) }
                 is HostEvent.PowerModeChanged -> null
+                is HostEvent.TextInput -> event.text.toByteArray(StandardCharsets.UTF_8)
+                is HostEvent.PasteRequested -> event.text.toByteArray(StandardCharsets.UTF_8)
             }
             val recordLength = when (event) {
                 is HostEvent.Clicked -> 16
@@ -3323,6 +3414,8 @@ object Protocol {
                 is HostEvent.WebFocusLeaving -> if (text != null) 32 else webRecordLength(32, event.text.toByteArray(StandardCharsets.UTF_8).size)
                 is HostEvent.WebProcessGone -> if (text != null) 32 else webRecordLength(32, event.text.toByteArray(StandardCharsets.UTF_8).size)
                 is HostEvent.PowerModeChanged -> 20
+                is HostEvent.TextInput -> 28
+                is HostEvent.PasteRequested -> 32
             }
             val totalLength = recordLength.toLong() + (text?.size ?: 0)
             if (totalLength > Int.MAX_VALUE || totalLength > out.remaining().toLong()) {
@@ -3410,6 +3503,8 @@ object Protocol {
                 is HostEvent.WebFocusLeaving -> 83
                 is HostEvent.WebProcessGone -> 84
                 is HostEvent.PowerModeChanged -> 85
+                is HostEvent.TextInput -> 89
+                is HostEvent.PasteRequested -> 73
             }
             out.putShort(tag.toShort())
             out.putShort(recordLength.toShort())
@@ -3910,6 +4005,15 @@ object Protocol {
                     }
                 }
                 is HostEvent.PowerModeChanged -> out.putInt(powerModeTag(event.mode))
+                is HostEvent.TextInput -> {
+                    out.putInt(event.phase)
+                    writeStringReference(out, recordLength, text!!)
+                }
+                is HostEvent.PasteRequested -> {
+                    out.putInt(event.status)
+                    out.putInt(event.length)
+                    writeStringReference(out, recordLength, text!!)
+                }
             }
             if (text != null) out.put(text)
             return out.position() - start
@@ -4281,6 +4385,14 @@ object Protocol {
         252 -> PropertyKind.OnWebFocusLeaving
         253 -> PropertyKind.OnWebProcessGone
         254 -> PropertyKind.OnWebViewUnavailable
+        276 -> PropertyKind.OutlineWidth
+        277 -> PropertyKind.MixedFill
+        278 -> PropertyKind.MixedBar
+        274 -> PropertyKind.OnTextInput
+        275 -> PropertyKind.TextInputCaret
+        272 -> PropertyKind.PopoverSideBox
+        231 -> PropertyKind.LineHeightEm
+        232 -> PropertyKind.OnPaste
         27 -> PropertyKind.Progress
         else -> throw ProtocolException("unknown property tag $tag", offset)
     }
@@ -4799,6 +4911,43 @@ object Protocol {
         38 -> IconRole.Calculator
         39 -> IconRole.Refresh
         40 -> IconRole.Delete
+        41 -> IconRole.AttachFile
+        42 -> IconRole.CalendarToday
+        43 -> IconRole.Call
+        44 -> IconRole.Camera
+        45 -> IconRole.Download
+        46 -> IconRole.Edit
+        47 -> IconRole.Event
+        48 -> IconRole.Error
+        49 -> IconRole.FastForward
+        50 -> IconRole.FavoriteOff
+        51 -> IconRole.Folder
+        52 -> IconRole.Help
+        53 -> IconRole.Info
+        54 -> IconRole.LocationOn
+        55 -> IconRole.LockOpen
+        56 -> IconRole.Mail
+        57 -> IconRole.NotificationsOff
+        58 -> IconRole.Pause
+        59 -> IconRole.Payment
+        60 -> IconRole.Phone
+        61 -> IconRole.Print
+        62 -> IconRole.Rewind
+        63 -> IconRole.SkipNext
+        64 -> IconRole.SkipPrevious
+        65 -> IconRole.StarHalf
+        66 -> IconRole.StarOff
+        67 -> IconRole.Stop
+        68 -> IconRole.Upload
+        69 -> IconRole.Visibility
+        70 -> IconRole.VisibilityOff
+        71 -> IconRole.VolumeDown
+        72 -> IconRole.VolumeMute
+        73 -> IconRole.VolumeOff
+        74 -> IconRole.VolumeUp
+        75 -> IconRole.Warning
+        76 -> IconRole.MoreVert
+        77 -> IconRole.AccountCircle
         else -> throw ProtocolException("unknown IconRole tag $tag", offset)
     }
 
@@ -5345,6 +5494,35 @@ object Protocol {
         else -> throw ProtocolException("unknown PowerMode tag $tag", offset)
     }
 
+    private fun pathVerb(tag: Int, offset: Int): PathVerb = when (tag) {
+        1 -> PathVerb.MoveTo
+        2 -> PathVerb.LineTo
+        3 -> PathVerb.QuadraticTo
+        4 -> PathVerb.CubicTo
+        5 -> PathVerb.Close
+        else -> throw ProtocolException("unknown PathVerb tag $tag", offset)
+    }
+
+    private fun pathFillType(tag: Int, offset: Int): PathFillType = when (tag) {
+        1 -> PathFillType.NonZero
+        2 -> PathFillType.EvenOdd
+        else -> throw ProtocolException("unknown PathFillType tag $tag", offset)
+    }
+
+    private fun strokeCap(tag: Int, offset: Int): StrokeCap = when (tag) {
+        1 -> StrokeCap.Butt
+        2 -> StrokeCap.Round
+        3 -> StrokeCap.Square
+        else -> throw ProtocolException("unknown StrokeCap tag $tag", offset)
+    }
+
+    private fun strokeJoin(tag: Int, offset: Int): StrokeJoin = when (tag) {
+        1 -> StrokeJoin.Miter
+        2 -> StrokeJoin.Round
+        3 -> StrokeJoin.Bevel
+        else -> throw ProtocolException("unknown StrokeJoin tag $tag", offset)
+    }
+
     private fun paint(bits: Long, offset: Int): Paint {
         val value = bits.toInt()
         return when (val kind = (bits ushr 32).toInt()) {
@@ -5421,6 +5599,7 @@ object Protocol {
         48 -> 0
         47 -> 0
         46 -> 1
+        49 -> 2
         else -> throw ProtocolException("unknown modifier tag $tag", offset)
     }
 
@@ -5475,6 +5654,7 @@ object Protocol {
             48 -> Modifier.WeightUnfilled(kotlin.Float.fromBits(first.toInt()))
             47 -> Modifier.Backdrop(kotlin.Float.fromBits(first.toInt()), kotlin.Float.fromBits((first ushr 32).toInt()), paint(second, offset))
             46 -> Modifier.Mask(first.toInt(), (first ushr 32).toInt(), kotlin.Float.fromBits(second.toInt()), kotlin.Float.fromBits((second ushr 32).toInt()), kotlin.Float.fromBits(readU64(batch, base, available, at + 16).toInt()), kotlin.Float.fromBits((readU64(batch, base, available, at + 16) ushr 32).toInt()))
+            49 -> Modifier.SizeMotion(motionRole(first.toInt(), offset), kotlin.Float.fromBits((first ushr 32).toInt()), second.toInt(), (second ushr 32).toInt(), kotlin.Float.fromBits(readU64(batch, base, available, at + 16).toInt()), kotlin.Float.fromBits((readU64(batch, base, available, at + 16) ushr 32).toInt()), kotlin.Float.fromBits(readU64(batch, base, available, at + 24).toInt()), kotlin.Float.fromBits((readU64(batch, base, available, at + 24) ushr 32).toInt()))
             else -> throw ProtocolException("unknown modifier tag $tag", offset)
         }
     }

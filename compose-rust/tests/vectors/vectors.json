@@ -1,11 +1,11 @@
 {
   "format": "compose-rust protocol vectors v1",
-  "schemaHashUnsigned": "5838969308263738972",
+  "schemaHashUnsigned": "11780439827828536198",
   "byteOrder": "little-endian",
   "mutations": {
     "file": "mutations.bin",
     "description": "One batch covering every record, property value, modifier layout, drawing command, asset, message, notification command, palette entry, text run, split pane property, the HTML and CSS drawing elements, the animations the Renderer plays and code editor record",
-    "recordCount": 230,
+    "recordCount": 231,
     "palette": [
       { "role": "Primary", "scheme": "Light", "argb": "ffe8590c" },
       { "role": "Primary", "scheme": "Dark", "argb": "ffff8a4c" },
@@ -61,9 +61,21 @@
     "tileWidth": 56.0,
     "tileHeight": 30.0
   },
+  "canvasPath": {
+    "file": "canvas_path.bin",
+    "description": "One Canvas command list, not a batch: a filled and a stroked Path sharing one copy of their data, then a TextAt with an alignment. Records, then path data (points, then verbs), then text, all offsets from the start of the list",
+    "length": 146,
+    "commands": [
+      { "tag": 8, "name": "Path", "paint": "Asset(9)", "dataOffset": 108, "verbCount": 3, "pointCount": 4, "strokeWidth": 0.0, "fillType": "EvenOdd", "cap": "Butt", "join": "Miter" },
+      { "tag": 8, "name": "Path", "paint": "Role(Primary)", "dataOffset": 108, "verbCount": 3, "pointCount": 4, "strokeWidth": 2.0, "fillType": "EvenOdd", "cap": "Round", "join": "Round" },
+      { "tag": 7, "name": "TextAt", "paint": "Role(OnSurfaceVariant)", "textOffset": 143, "textLength": 3, "x": 50.0, "y": 25.0, "typeRole": "Caption", "alignment": "CenterEnd", "text": "축" }
+    ],
+    "points": [[0.0, 100.0], [0.0, 0.0], [100.0, 0.0], [100.0, 100.0]],
+    "verbs": ["MoveTo", "CubicTo", "Close"]
+  },
   "events": {
     "file": "events.bin",
-    "description": "Independently decodable event records concatenated in schema order, then the web view reports, the web page parent report and the power mode report last",
+    "description": "Independently decodable event records concatenated in schema order, then the web view reports, the web page parent report, the power mode report and the paste request last",
     "records": [
       { "type": "Clicked", "offset": 0, "length": 16, "nodeId": 7, "handlerId": 11 },
       { "type": "TextChanged", "offset": 16, "length": 30, "nodeId": 8, "handlerId": 12, "text": "한글" },
@@ -138,7 +150,8 @@
       { "type": "WebFocusLeaving", "offset": 2746, "length": 32, "nodeId": 31, "handlerId": 411, "requestId": 0, "flags": 1, "text": "" },
       { "type": "WebProcessGone", "offset": 2778, "length": 40, "nodeId": 31, "handlerId": 412, "requestId": 0, "flags": 0, "text": "crashed" },
       { "type": "NativeViewParent", "offset": 2818, "length": 32, "nodeId": 0, "handlerId": 0, "handle": 1, "kind": 6, "scale": 1.5 },
-      { "type": "PowerModeChanged", "offset": 2850, "length": 20, "nodeId": 0, "handlerId": 0, "mode": "Low" }
+      { "type": "PowerModeChanged", "offset": 2850, "length": 20, "nodeId": 0, "handlerId": 0, "mode": "Low" },
+      { "type": "PasteRequested", "offset": 2870, "length": 47, "nodeId": 8, "handlerId": 304, "status": 1, "textLength": 15, "text": "한글\n줄 🙂" }
     ]
   }
 }
