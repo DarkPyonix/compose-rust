@@ -9,6 +9,8 @@ import androidx.compose.foundation.LocalContextMenuRepresentation
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalLocalization
 import androidx.compose.ui.test.ComposeUiTest
@@ -152,7 +154,13 @@ class PasteRequestedTest {
 
         pasteShortcut()
 
-        assertEquals(1, connection.nodeEvents.count { it is HostEvent.PasteRequested })
+        assertEquals(
+            1,
+            connection.nodeEvents.count { it is HostEvent.PasteRequested },
+            "the handler was not asked once; the field holds " +
+                "${onNodeWithTag(nodeTestTag(FIELD)).fetchSemanticsNode().config.getOrNull(SemanticsProperties.EditableText)?.text} " +
+                "and the Host heard ${connection.nodeEvents}",
+        )
         onNodeWithTag(nodeTestTag(FIELD)).assertTextEquals("kept")
         assertTrue(
             connection.nodeEvents.none { it is HostEvent.TextChanged },
