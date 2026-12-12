@@ -270,7 +270,6 @@ jobs:
 
       - name: Scripted resize, measured
         env:
-          DXC_D3D12_WARP: '1'
           DXC_PIXEL_COMPARE: '1'
           DXC_CAPTURE_CHECK: '1'
           DXC_HITTEST_CHECK: '1'
@@ -489,7 +488,8 @@ jobs:
 
       - name: Real drags at 100%
         # The kit's own script, as a person runs it. The runner has no graphics card, so
-        # hand-check and the control draw with WARP.
+        # hand-check and the control draw with WARP: hand-check's window takes it by itself,
+        # and the control takes it when DXC_D3D12_WARP asks.
         env:
           DXC_D3D12_WARP: '1'
         run: |
@@ -849,7 +849,8 @@ jobs:
           sha256sum "$kit"/*.exe "$kit/graalvm/bin/hand-check.exe"
 
       - name: Real drags at 100%
-        # The runner has no graphics card, so the renderer and the control draw with WARP.
+        # The runner has no graphics card, so the renderer and the control draw with WARP: the
+        # renderer's window takes it by itself, and the control when DXC_D3D12_WARP asks.
         env:
           DXC_D3D12_WARP: '1'
         run: |

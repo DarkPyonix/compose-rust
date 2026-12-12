@@ -52,7 +52,6 @@ scale_tool="$2"
 app="$3"
 bare="$4"
 mkdir -p "$out"
-export DXC_D3D12_WARP="${DXC_D3D12_WARP:-1}"
 failures=()
 
 every=(

@@ -376,8 +376,6 @@ jobs:
           ls -la "$fixture/target/release/hidpi.exe" "$fixture/target/no-manifest/release/hidpi.exe" "$tools/set-display-scale.exe"
 
       - name: The window draws in device pixels at every scale and follows a change of scale
-        env:
-          DXC_D3D12_WARP: '1'
         run: |
           set -o pipefail
           fixture=compose-rust/tests/fixtures/hidpi
