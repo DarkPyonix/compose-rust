@@ -259,7 +259,10 @@ impl LazyList {
                 }
                 // The design system's effect is the default and is not sent.
                 if edge_effect != crate::schema::EdgeEffect::Auto {
-                    attrs.push(("edge_effect", OwnedAttr::Int(i64::from(u16::from(edge_effect)))));
+                    attrs.push((
+                        "edge_effect",
+                        OwnedAttr::Int(i64::from(u16::from(edge_effect))),
+                    ));
                 }
                 attrs.append(&mut subscription);
             },

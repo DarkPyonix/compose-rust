@@ -22,8 +22,8 @@ use crate::fonts::FontRefs;
 use crate::runtime::composer::{EventCallback, OwnedAttr};
 use crate::schema::{
     Alignment, Arrangement, ButtonKind, ButtonVariant, ColorRole, CompactNavigation, ContentScale,
-    HorizontalAlignment, IconRole, ImagePlayback, OverflowWrap, Paint, PopoverAlign,
-    EdgeEffect, PopoverPlacement, ScrollbarWidth, SheetDetents, SheetPresentation, SlotRole, Snap, SpaceRole,
+    EdgeEffect, HorizontalAlignment, IconRole, ImagePlayback, OverflowWrap, Paint, PopoverAlign,
+    PopoverPlacement, ScrollbarWidth, SheetDetents, SheetPresentation, SlotRole, Snap, SpaceRole,
     TextAlign, TextOverflow, TypeRole, VerticalAlignment, WidgetKind, WordBreak,
 };
 use crate::spans::TextSpans;

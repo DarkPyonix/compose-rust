@@ -125,13 +125,13 @@ pub use schema::TextInputKind;
 pub use schema::{
     Alignment, Arrangement, AssetKind, BackgroundRepeat, ButtonKind, ButtonVariant, Chrome, Color,
     ColorRole, ColorScheme, CompactNavigation, ContentScale, DecorationKind, DesignSystem,
-    EditGroupStatus, EventPayload, GenericFamily, GutterDecorationKind, HoverPhase, IconRole, Key,
-    LoopMode, MaterialRole, MessageDuration, MessageHorizontal, MessagePlacement, MessageVertical,
-    Modifier, MotionRole, NotificationImportance, NotificationPermission, NotificationPresentation,
-    OverflowWrap, Paint, PopoverAlign, PopoverPlacement, PropertyKind, RevealAlign, SCHEMA_HASH,
-    EdgeEffect, ScrollbarWidth, Selection, SemanticsRole, Severity, ShapeRole, SheetPresentation, Snap,
-    SpaceRole, TextAlign, TextOverflow, Theme, TileMode, TypeRole, WidgetKind, WindowHeightClass,
-    WindowSizeClass, WordBreak,
+    EdgeEffect, EditGroupStatus, EventPayload, GenericFamily, GutterDecorationKind, HoverPhase,
+    IconRole, Key, LoopMode, MaterialRole, MessageDuration, MessageHorizontal, MessagePlacement,
+    MessageVertical, Modifier, MotionRole, NotificationImportance, NotificationPermission,
+    NotificationPresentation, OverflowWrap, Paint, PopoverAlign, PopoverPlacement, PropertyKind,
+    RevealAlign, SCHEMA_HASH, ScrollbarWidth, Selection, SemanticsRole, Severity, ShapeRole,
+    SheetPresentation, Snap, SpaceRole, TextAlign, TextOverflow, Theme, TileMode, TypeRole,
+    WidgetKind, WindowHeightClass, WindowSizeClass, WordBreak,
 };
 pub use schema::{
     AnimatedProperty, Animation, AnimationControl, AnimationEventKind, AnimationEvents,
