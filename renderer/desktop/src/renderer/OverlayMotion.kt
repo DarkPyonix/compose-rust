@@ -41,6 +41,7 @@ import dev.darkpyonix.composerust.design.OverlayMotion
 import dev.darkpyonix.composerust.design.ResolvedTheme
 import dev.darkpyonix.composerust.protocol.MotionRole
 import dev.darkpyonix.composerust.ui.node.platformReducedMotion
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -304,7 +305,12 @@ internal fun Modifier.overlayMotion(
     val layer = remember(key, leaving) { leaving?.newLayer() }
     val place = remember(key) { arrayOf(Offset.Zero) }
     val size = remember(key) { arrayOf(Size.Zero) }
+    val drawn = remember(key) { CompletableDeferred<Unit>() }
     LaunchedEffect(key, motion, reducedMotion) {
+        // From the first picture, not from the composition: a surface in a window of its
+        // own is composed some frames before that window is on screen, and a motion timed
+        // from the composition was over by then, so the surface came up whole.
+        drawn.await()
         val millis = overlayMillis(theme, motion.enterRole, reducedMotion)
         val left = ((1f - progress.value) * millis).toInt()
         if (left <= 0) progress.snapTo(1f) else progress.animateTo(1f, tween(left, easing = theme.rules.motion.easing(motion.enterRole)))
@@ -335,6 +341,11 @@ internal fun Modifier.overlayMotion(
         .onGloballyPositioned {
             place[0] = it.positionOnScreen()
             size[0] = it.size.toSize()
+        }
+        // Outside the layer, which is not drawn at all while it is fully transparent.
+        .drawWithContent {
+            drawn.complete(Unit)
+            drawContent()
         }
         .graphicsLayer {
             val frame = overlayEnterFrame(motion, progress.value, reducedMotion)
@@ -369,7 +380,10 @@ internal fun Modifier.overlayScrim(key: Any, scrim: Color, kind: OverlayKind, th
     val reducedMotion = platformReducedMotion()
     val scrimKey = remember(key) { ScrimKey(key) }
     val progress = remember(key) { Animatable(leaving?.takeBack(scrimKey) ?: 0f) }
+    val drawn = remember(key) { CompletableDeferred<Unit>() }
     LaunchedEffect(key, motion, reducedMotion) {
+        // From the first picture, as the surface in front of it starts.
+        drawn.await()
         val millis = overlayMillis(theme, motion.enterRole, reducedMotion)
         val left = ((1f - progress.value) * millis).toInt()
         if (left <= 0) progress.snapTo(1f) else progress.animateTo(1f, tween(left, easing = theme.rules.motion.easing(motion.enterRole)))
@@ -398,6 +412,7 @@ internal fun Modifier.overlayScrim(key: Any, scrim: Color, kind: OverlayKind, th
         }
     }
     drawWithContent {
+        drawn.complete(Unit)
         drawRect(scrim.copy(alpha = scrim.alpha * progress.value))
         drawContent()
     }
