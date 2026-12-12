@@ -14,6 +14,7 @@ import org.graalvm.nativeimage.c.type.CIntPointer
 import org.graalvm.nativeimage.c.type.CTypeConversion
 import org.graalvm.word.Pointer
 import org.graalvm.word.WordFactory
+import dev.darkpyonix.composerust.foundation.WindowsMediaSession
 import org.thisisthepy.compose.window.TextScale
 import org.thisisthepy.compose.window.WindowEvent
 import org.thisisthepy.compose.window.graalvm.windows.SWAPCHAIN_FORMAT
@@ -121,10 +122,16 @@ private fun deactivatedSinceLastTurn(): Boolean {
  * it after that long, for the smoke runs.
  */
 internal fun runWin32Window(autoExitMillis: Long? = null) {
+    // The media keys, before the Host starts: its first batch may already play something.
+    installWin32MediaTransport()
     // The Host is started before there is a window, because what the window should look
     // like is in its first batch and a window cannot be told afterwards. Started on this
     // thread, which is the one every later call to it is made from: the boundary is a
     // direct call on one thread and the Host keeps its state there.
+    // The window places platform views (a `WebView` node's among them) through the fork's
+    // slots, so a view is not refused as unsupported. Said before the Host starts, because its
+    // first batch can already ask for one.
+    dev.darkpyonix.composerust.foundation.NativeViewPlatform.available = true
     val host = dev.darkpyonix.composerust.runtime.ComposeRustHost(NativeHostConnection())
     host.start()
     var exitRequested = false
@@ -168,9 +175,21 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
         host.shutdown()
         return
     }
+    // Counted among the windows whose showing lets the media controls attach.
+    WindowsMediaSession.visibility.opened(window)
     // The window's own light or dark, for what the system draws of it: the caption of a window
     // with the system's chrome, and the frame of every window. Given before the first frame
     // from the theme the first batch set, and again in the scene below whenever it changes.
+    // The window's platform view slot: views are made against its HWND and placed above the
+    // scene by the fork's Win32 native views.
+    val nativeViews = GraalNativeViewWindow(
+        slots = { window.nativeViews },
+        parentKind = dev.darkpyonix.composerust.protocol.NativeViewWire.PARENT_WIN32,
+        measuredScale = { window.measure().scale },
+    )
+    // The scale the views were last told of. The window reports no scale change of its own, so
+    // it is read each turn, as the frame reads it.
+    var viewScale = window.measure().scale
     val colorScheme = WindowSchemeFollower { scheme -> setWindowColorScheme(windowAppearanceCode(scheme)) }
     colorScheme.follow(host.table.theme)
     val context = org.jetbrains.skia.DirectContext.makeDirect3D(
@@ -269,6 +288,7 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
             androidx.compose.ui.platform.LocalClipboardManager provides WindowClipboardManagerInstance,
             dev.darkpyonix.composerust.runtime.LocalWindowActions provides actions,
             dev.darkpyonix.composerust.runtime.LocalWindowDrag provides { beginNativeWindowDrag(0) },
+            dev.darkpyonix.composerust.foundation.LocalNativeViewWindow provides nativeViews,
         ) {
             dev.darkpyonix.composerust.foundation.ProvideOsMenu(osMenu) {
                 SingleWindowHostContent(singleWindow, caption = caption)
@@ -332,6 +352,9 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
             // at all.
             window.pump(if (busy || osMenu.waiting) 0.0 else FRAME_SECONDS)
             LatencyTrace.mark("loop turn")
+            // The media keys pressed since the last turn, and the controls attached once the
+            // window is shown.
+            WindowsMediaSession.poll()
             FrameMainDispatcher.runPending()
             work.runPending()
             var heard = false
@@ -346,6 +369,7 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
                 LatencyTrace.mark("synthetic ${event.kind} sent")
             }
             for (event in window.drainEvents()) {
+                nativeViews.onWindowEvent(event)
                 if (report && event.kind != WindowEvent.POINTER_MOVE) {
                     System.err.println("compose-rust: window heard $event")
                 }
@@ -357,10 +381,17 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
                 if (event.isTextScaleChanged) {
                     textScale.receive(WindowEvent.TextScaleChanged(TextScale.fromWindowsPercent(event.x.toInt())))
                 }
+                receiveWin32Visibility(window, event)
                 modifiers.heard(event)
                 scene.receive(event)
                 textInput.receive(event)
                 heard = true
+            }
+            // A move to a screen of another density: the Host hears the new scale with the views.
+            val nowScale = window.measure().scale
+            if (nowScale != viewScale) {
+                viewScale = nowScale
+                nativeViews.onScaleChanged(nowScale)
             }
             // Only when there is something to draw. A window that is being looked at
             // rather than used should cost a comparison a frame.
@@ -383,6 +414,7 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
         // be a frame drawn into it.
         Win32Frames.paint = null
         window.forgetFrameCallback()
+        WindowsMediaSession.visibility.closed(window)
         scene.forgetPointer()
         frames.close()
         context.close()

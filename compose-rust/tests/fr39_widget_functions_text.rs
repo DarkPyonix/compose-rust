@@ -15,7 +15,8 @@ mod macros {
     use compose_rust::ui::*;
     use compose_rust::windows::{WindowDragEvent, WindowFrame};
     use compose_rust::{
-        FontRefs, KeyEvent, MotionFinished, OverflowWrap, PointerEvent, PointerKinds, WordBreak,
+        FontRefs, KeyEvent, MotionFinished, NestedScroll, NestedScrollKinds, OverflowWrap,
+        PointerEvent, PointerKinds, WordBreak,
     };
 
     pub fn text() {
@@ -257,6 +258,7 @@ mod functions {
             Modifier.fill_max_width(),
             Some(|_: MotionFinished| {}),
             remember_lazy_list_state(),
+            None::<(NestedScrollKinds, fn(NestedScroll))>,
             |list| {
                 list.item(|| {
                     Text!("header");
@@ -270,6 +272,7 @@ mod functions {
             Modifier::new(),
             None::<fn(MotionFinished)>,
             None::<LazyListState>,
+            None::<(NestedScrollKinds, fn(NestedScroll))>,
             |list| list.items(2, |_| {}),
         );
         LazyGrid(
@@ -278,6 +281,7 @@ mod functions {
             120.0,
             None::<fn(MotionFinished)>,
             Some(LazyListState::new()),
+            None::<(NestedScrollKinds, fn(NestedScroll))>,
             |list| list.items(2, |_| {}),
         );
     }

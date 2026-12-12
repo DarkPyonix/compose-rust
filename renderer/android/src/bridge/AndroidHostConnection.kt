@@ -4,6 +4,9 @@ import android.util.Log
 import dev.darkpyonix.composerust.protocol.HostEvent
 import dev.darkpyonix.composerust.protocol.LoopMode
 import dev.darkpyonix.composerust.protocol.Mutation
+import dev.darkpyonix.composerust.protocol.NestedScrollPhase
+import dev.darkpyonix.composerust.protocol.NestedScrollPointer
+import dev.darkpyonix.composerust.protocol.NestedScrollSource
 import dev.darkpyonix.composerust.protocol.Protocol
 import dev.darkpyonix.composerust.runtime.HostConnection
 import java.nio.ByteBuffer
@@ -46,6 +49,27 @@ class AndroidHostConnection : HostConnection {
     override fun dispatchEvent(event: HostEvent, onMutation: (Mutation) -> Unit): Long {
         val length = events.encode(event)
         checkStatus(nativeDispatchEvent(events.buffer, length, out), "dispatch_event", event)
+        readBatch(onMutation)
+        return out[OUT_RESULT]
+    }
+
+    /** [dispatchEvent] for a nested scroll step, encoded from its fields with no event object. */
+    override fun dispatchNestedScroll(
+        nodeId: Int,
+        handlerId: Long,
+        phase: NestedScrollPhase,
+        source: NestedScrollSource,
+        pointerType: NestedScrollPointer,
+        availableX: Float,
+        availableY: Float,
+        consumedX: Float,
+        consumedY: Float,
+        onMutation: (Mutation) -> Unit,
+    ): Long {
+        val length = events.encodeNestedScroll(
+            nodeId, handlerId, phase, source, pointerType, availableX, availableY, consumedX, consumedY,
+        )
+        checkStatus(nativeDispatchEvent(events.buffer, length, out), "dispatch_event")
         readBatch(onMutation)
         return out[OUT_RESULT]
     }

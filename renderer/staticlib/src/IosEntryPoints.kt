@@ -45,7 +45,20 @@ import kotlinx.cinterop.CPointer
 
 @OptIn(ExperimentalNativeApi::class)
 @CName("compose_rust_renderer_run")
-fun rendererRun(): Int = RendererApi.run()
+fun rendererRun(): Int {
+    keepBundledAvif()
+    return RendererApi.run()
+}
+
+/**
+ * The AVIF decoder the renderer's build links into this archive (libavif with dav1d, from
+ * `desktop/c/dxc_avif.c`). It puts itself into the renderer's slot when the program starts
+ * and nothing else names it, so a linker taking members from the archive by name would leave
+ * it out. Naming it here is what keeps it in every application the renderer is linked into.
+ */
+@OptIn(kotlin.native.SymbolNameIsInternal::class)
+@SymbolName("dxc_avif_anchor")
+private external fun keepBundledAvif(): Int
 
 @OptIn(ExperimentalNativeApi::class)
 @CName("compose_rust_renderer_request_frame")

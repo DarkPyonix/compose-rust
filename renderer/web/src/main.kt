@@ -52,6 +52,8 @@ import kotlinx.coroutines.launch
 fun main() {
     // Before the Host: its first batch may already post a notification.
     dev.darkpyonix.composerust.ui.platform.Notifications.platform = dev.darkpyonix.composerust.ui.platform.WebNotifications()
+    // The media players: the browser's own <video> and <audio>, and navigator.mediaSession.
+    dev.darkpyonix.composerust.ui.platform.installWebMedia()
     // The browser reads its clipboard only asynchronously, after asking the user.
     dev.darkpyonix.composerust.ui.platform.ClipboardReads.platform = { clipboard ->
         dev.darkpyonix.composerust.ui.platform.readWebClipboardText(clipboard)
@@ -93,6 +95,8 @@ fun main() {
     dev.darkpyonix.composerust.runtime.platformZoomLevelStore = {
         LocalStorageZoomLevel { webZoomStorageKey(appIdentifier, currentPathname()) }
     }
+    // AVIF through the browser's own decoder.
+    dev.darkpyonix.composerust.ui.platform.installWebAvif()
     NativeViewPlatform.available = true
     val nativeViews = dev.darkpyonix.composerust.ui.platform.WebNativeViewWindow()
     MainScope().launch {
@@ -104,6 +108,13 @@ fun main() {
         ComposeViewport {
             CompositionLocalProvider(LocalNativeViewWindow provides nativeViews) {
                 val host = rememberComposeRustHost(remember { connection })
+                // The page being hidden and shown, as the lifecycle, and the power mode, which
+                // a browser does not say. Before the Host's first frame is served.
+                DisposableEffect(host) {
+                    val appState = dev.darkpyonix.composerust.ui.platform.WebAppStateReporter(host)
+                    appState.install()
+                    onDispose { appState.dispose() }
+                }
                 val windowBackend = remember(host) { WebWindowBackend() }
                 val windowManager = remember(host, windowBackend) {
                     WindowManager(host, windowBackend, onExit = {})

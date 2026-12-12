@@ -53,6 +53,8 @@ compose-rust/tests/fixtures/multi-window/Cargo.lock
 # checked in; the module it fetches is a build output.
 renderer/web/resources/compose_rust_host.wasm
 renderer/web/testResources/compose_rust_host.wasm
+renderer/web/resources/compose_rust_host_bg.js
+renderer/web/testResources/compose_rust_host_bg.js
 
 # The Compose fork checkout scripts/build-compose.sh fetches and builds.
 compose-build/

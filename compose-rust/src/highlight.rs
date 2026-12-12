@@ -441,12 +441,12 @@ mod tests {
                           must leave it as it is";
         assert_eq!(
             WIDGET_SCHEMA.len(),
-            49,
+            52,
             "the number of widgets moved: {on_purpose}"
         );
         assert_eq!(
             PROPERTY_SCHEMA.len(),
-            170,
+            208,
             "the number of properties moved: {on_purpose}"
         );
         assert_eq!(

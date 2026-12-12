@@ -4,7 +4,7 @@ use super::{set, set_some};
 use crate::MotionFinished;
 use crate::ui::{
     AssetId, ButtonKind, ButtonVariant, ColorRole, ContentScale, DrawList, FocusHandle, IconRole,
-    Modifier, Paint, TextAlign, TextOverflow, TypeRole,
+    ImagePlayback, Modifier, Paint, TextAlign, TextOverflow, TypeRole,
 };
 use compose_rust_macros::Composable;
 
@@ -383,8 +383,11 @@ macro_rules! picture {
         /// picture is laid into its box: an image only, an icon takes its design system's
         /// optical size instead. Without it the picture is drawn `ContentScale::Fit`, whole
         /// and in its own proportions; `ContentScale::FillBounds` stretches it to the box, as
-        /// CSS `object-fit: fill` does. `on_motion_finished` runs once when the node's size
-        /// motion comes to rest.
+        /// CSS `object-fit: fill` does. `playback` is whether an animated GIF or WebP plays:
+        /// an image only. Without it the picture plays as the file says; `Paused` holds the
+        /// first frame and `Once` the last one after a single run. `on_motion_finished` runs
+        /// once when the node's size motion comes to rest, and once when a `Once` or a
+        /// finite animation reaches its last frame.
         #[Composable(widget)]
         pub fn $name(
             asset_id: $asset_ty,
@@ -392,11 +395,13 @@ macro_rules! picture {
             #[default(None::<::compose_rust::ui::Paint>)] color: impl Into<Option<Paint>>,
             #[default(None::<::compose_rust::ui::ContentScale>)]
             content_scale: impl Into<Option<ContentScale>>,
+            #[default(None::<::compose_rust::ui::ImagePlayback>)]
+            playback: impl Into<Option<ImagePlayback>>,
             #[default(None::<fn(::compose_rust::MotionFinished)>)]
             on_motion_finished: Option<impl FnMut(MotionFinished) + 'static>,
         ) {
             let mut scope = $build(asset_id).modifier(modifier);
-            set!(scope; color, content_scale);
+            set!(scope; color, content_scale, playback);
             set_some!(scope; on_motion_finished);
             drop(scope);
         }

@@ -1,5 +1,7 @@
 package dev.darkpyonix.composerust.foundation.code
 
+import dev.darkpyonix.composerust.foundation.editorEdgeWheel
+import dev.darkpyonix.composerust.foundation.editorWheelGate
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
@@ -634,7 +636,9 @@ private fun DrawnSurface(
                     start = with(density) { minimapLeft.toDp() },
                     end = with(density) { minimapRight.toDp() },
                 )
+                .editorEdgeWheel(vertical.edges, vertical = true)
                 .scrollable(vertical.scrollable, Orientation.Vertical)
+                .editorWheelGate()
                 .onGloballyPositioned {
                     state.coordinates = it
                     hover.coordinates = it
@@ -784,7 +788,8 @@ private fun DrawnSurface(
                 rowPx,
                 Modifier
                     .align(if (look.minimapSide == MinimapSide.Left) Alignment.TopStart else Alignment.TopEnd)
-                    .scrollable(vertical.scrollable, Orientation.Vertical),
+                    .scrollable(vertical.scrollable, Orientation.Vertical)
+                    .editorWheelGate(),
                 padTopPx,
                 padBottomPx,
             )

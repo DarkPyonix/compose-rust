@@ -95,6 +95,9 @@ mkdir -p "$OUT_DIR" "$LOG_DIR"
 # its classpath too (build-native.sh reads java.class.path from the JVM run): the linking
 # step must be handed exactly what the compile used, not a list maintained by hand.
 build_log="$LOG_DIR/$amper_platform-build.log"
+# Web content or not, as COMPOSE_RUST_WEBVIEW asks (scripts/webview-variant.sh).
+source "$PROJECT_DIR/scripts/webview-variant.sh"
+webview_variant_begin "$PROJECT_DIR/macos"
 echo "==> kotlin build -m macos -m staticlib-macos ($amper_platform)"
 # The task's output directory is found rather than spelled out. Its name follows the
 # toolchain's task name, whose capitalisation is the toolchain's to choose, and a name written
@@ -187,6 +190,15 @@ while IFS= read -r line; do library_args+=("-library=$line"); done < "$libraries
 archive="$output.a"
 header="$OUT_DIR/${LIBRARY_NAME}_api.h"
 [[ -f "$archive" ]] || die "konanc produced no $archive" "Full log: $LOG_DIR/$amper_platform-link.log"
+
+# The AVIF decoder the renderer carries for a system that cannot read AVIF itself, put into
+# the archive beside the renderer. The renderer's entry point names it, so every application
+# linking the archive takes it. See scripts/build-avif.sh.
+echo "==> AVIF decoder (libavif, dav1d) for macos-arm64"
+bash "$PROJECT_DIR/scripts/build-avif.sh" --target macos-arm64 --out "$OUT_DIR/avif" >"$LOG_DIR/avif.log" 2>&1 ||
+    { tail -40 "$LOG_DIR/avif.log" >&2; die "the AVIF decoder did not build" "Full log: $LOG_DIR/avif.log"; }
+libtool -static -o "$archive.with-avif" "$archive" "$OUT_DIR/avif/libdxc_avif.a"
+mv "$archive.with-avif" "$archive"
 # Kotlin/Native names the header after the module; keep the name predictable for the Host.
 for generated in "$OUT_DIR"/*.h; do
     [[ -f "$generated" && "$generated" != "$header" ]] && mv "$generated" "$header"
@@ -214,6 +226,7 @@ schema_hash_decimal="$(
 [[ -n "$schema_hash_decimal" ]] || die "could not read SCHEMA_HASH from desktop/src/protocol/Protocol.gen.kt"
 # printf rather than awk: the hash fills all 64 bits and awk works in doubles.
 printf '0x%016x\n' "$schema_hash_decimal" > "$OUT_DIR/schema-hash.txt"
+webview_variant_mark "$OUT_DIR"
 
 echo
 echo "$archive"

@@ -23,6 +23,11 @@ dependencies:
   # 1.13.0-rc01 with Material 3 1.13.0-rc01.
   - org.jetbrains.compose.material3:material3:1.13.0-rc01
   - $compose.ui
+  # The webview host for `WebView` nodes (WKWebView), and the toolkit types it is written against.
+  # Linked only into a renderer built with web content (COMPOSE_RUST_WEBVIEW=1):
+  # scripts/webview-variant.sh turns each `#webview:` line into a dependency for that build.
+  #webview: - org.thisisthepy.compose.window:common:1.13.0-rc01-ext.2
+  #webview: - org.thisisthepy.compose.window:apple-webview:1.13.0-rc01-ext.2
 
 test-dependencies:
   - $kotlin.test

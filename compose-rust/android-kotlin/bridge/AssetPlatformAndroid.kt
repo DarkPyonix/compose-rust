@@ -28,6 +28,27 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import java.io.File
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
+import android.graphics.drawable.Animatable2
+import android.graphics.drawable.AnimatedImageDrawable
+import android.graphics.drawable.Drawable
+import android.os.Build
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import dev.darkpyonix.composerust.protocol.ContentScale
+import dev.darkpyonix.composerust.protocol.ImagePlayback
+import java.nio.ByteBuffer
+import org.aomedia.avif.android.AvifDecoder
 
 /**
  * Reading pictures on Android, which draws through its own graphics stack rather than
@@ -41,6 +62,146 @@ typealias VectorDocument = SvgDocument
 
 internal fun decodeRasterAsset(bytes: ByteArray): ImageBitmap? =
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+
+/**
+ * A GIF or a WebP with more than one frame, as a picture the renderer plays; null for one
+ * with a single frame, which is read as a still.
+ *
+ * Android plays it with its own `AnimatedImageDrawable`, which decodes the next frame on the
+ * render thread rather than on this one. That arrived in API 28. Before it there is no
+ * animated decoder this renderer is willing to use (`android.graphics.Movie` is deprecated
+ * and reads GIF alone), so the first frame is drawn and the Host is told why.
+ */
+internal fun decodeAnimatedAsset(bytes: ByteArray, warn: (String) -> Unit): AnimatedPicture? {
+    if (Build.VERSION.SDK_INT < 28) {
+        if (saysItIsAnimated(bytes)) {
+            warn(
+                "this Android (API ${Build.VERSION.SDK_INT}) has no animated image decoder " +
+                    "before API 28, so only the first frame is drawn",
+            )
+        }
+        return null
+    }
+    val drawable = ImageDecoder.decodeDrawable(ImageDecoder.createSource(ByteBuffer.wrap(bytes)))
+    if (drawable !is AnimatedImageDrawable) return null
+    val first = decodeRasterAsset(bytes) ?: return null
+    return DrawablePicture(first, drawable)
+}
+
+/**
+ * An animated picture Android plays itself.
+ *
+ * The drawable keeps its own clock and cannot be moved to a frame, so holding the first
+ * frame (for `Paused` and reduced motion) draws the first frame as a still instead, and a
+ * picture off screen is stopped where it is. `Once` sets the drawable to a single run.
+ */
+private class DrawablePicture(
+    override val first: ImageBitmap,
+    private val drawable: AnimatedImageDrawable,
+) : AnimatedPicture {
+    private val fileRepeats = drawable.repeatCount
+
+    @Composable
+    override fun rememberPlayer(run: AnimationRun, onFinished: () -> Unit): AnimationPlayer {
+        val ticks = remember(this) { mutableLongStateOf(0L) }
+        val playing = remember(this) { mutableStateOf(false) }
+        val finished by rememberUpdatedState(onFinished)
+        DisposableEffect(this) {
+            val callback = object : Animatable2.AnimationCallback() {
+                override fun onAnimationEnd(ended: Drawable?) {
+                    playing.value = false
+                    finished()
+                }
+            }
+            drawable.registerAnimationCallback(callback)
+            onDispose {
+                drawable.unregisterAnimationCallback(callback)
+                drawable.stop()
+            }
+        }
+        LaunchedEffect(this, run.playback, run.holdsFirstFrame, run.advances) {
+            drawable.repeatCount = if (run.playback == ImagePlayback.Once) 0 else fileRepeats
+            if (!run.advances) {
+                drawable.stop()
+                playing.value = false
+                return@LaunchedEffect
+            }
+            drawable.start()
+            playing.value = true
+            // The drawable draws whichever frame its clock is at, so the node is drawn again
+            // on every frame while it runs.
+            while (drawable.isRunning) {
+                withFrameNanos { now -> ticks.longValue = now }
+            }
+        }
+        return remember(this, run.holdsFirstFrame) {
+            object : AnimationPlayer {
+                override fun DrawScope.drawFrame(scale: ContentScale) {
+                    if (run.holdsFirstFrame) {
+                        drawBitmapScaled(first, scale)
+                        return
+                    }
+                    ticks.longValue
+                    val bounds = scaledBounds(
+                        drawable.intrinsicWidth,
+                        drawable.intrinsicHeight,
+                        size.width,
+                        size.height,
+                        scale,
+                    )
+                    drawable.setBounds(
+                        bounds[0].toInt(),
+                        bounds[1].toInt(),
+                        bounds[2].toInt(),
+                        bounds[3].toInt(),
+                    )
+                    drawIntoCanvas { canvas ->
+                        val native = canvas.nativeCanvas
+                        val saved = native.save()
+                        native.clipRect(0f, 0f, size.width, size.height)
+                        drawable.draw(native)
+                        native.restoreToCount(saved)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Installs Android's AVIF decoders: the system's from API 31, which reads AVIF through
+ * `ImageDecoder`, and before that the decoder libavif's own Android library carries (libavif
+ * with dav1d, from `org.aomedia.avif.android:avif`), which reads it on every API this
+ * renderer runs on.
+ */
+internal fun installAndroidAvif() {
+    platformAvifDecoder = if (Build.VERSION.SDK_INT >= 31) {
+        { bytes ->
+            try {
+                ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, _, _ ->
+                    // Software, so the pixels can be read and drawn anywhere, like a PNG's.
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                }.asImageBitmap()
+            } catch (unreadable: java.io.IOException) {
+                null
+            }
+        }
+    } else {
+        null
+    }
+    bundledAvifDecoder = { bytes ->
+        // libavif reads the address of the bytes, so they go in a buffer outside the heap.
+        val encoded = ByteBuffer.allocateDirect(bytes.size).put(bytes)
+        encoded.rewind()
+        val info = AvifDecoder.Info()
+        if (AvifDecoder.getInfo(encoded, bytes.size, info)) {
+            val bitmap = Bitmap.createBitmap(info.width, info.height, Bitmap.Config.ARGB_8888)
+            if (AvifDecoder.decode(encoded, bytes.size, bitmap)) bitmap.asImageBitmap() else null
+        } else {
+            null
+        }
+    }
+}
 
 internal fun decodeVectorAsset(bytes: ByteArray): VectorDocument? = SvgDocument.parse(bytes)
 

@@ -87,6 +87,9 @@ internal val FR53_WINDOWS_CHECK_NAMES = listOf(
     "fr72_windows_file_dialog_opens_on_its_window_and_ends_with_it",
     // The icon a window names, on that window.
     "fr19_3_windows_window_wears_the_icon_it_names",
+    // The energy saver, told to a Host the way the renderer tells its own at start. The
+    // Kotlin/Native test cannot build a Host, whose skiko is linked only here.
+    "fr93_windows_first_power_mode_report_reaches_the_host",
     // Last: a quit that was posted stays posted for the process.
     "fr53_windows_last_window_removed_exits_the_loop",
 )
@@ -120,6 +123,7 @@ internal fun runFr53WindowsChecksIfAsked(): Boolean? {
         ::zoomLevelIsKeptInAppdata,
         ::fileDialogOpensOnItsWindowAndEndsWithIt,
         ::windowWearsTheIconItNames,
+        ::firstPowerModeReportReachesTheHost,
         ::lastWindowRemovedExitsTheLoop,
     )
     check(bodies.size == FR53_WINDOWS_CHECK_NAMES.size) {
@@ -145,6 +149,28 @@ internal fun runFr53WindowsChecksIfAsked(): Boolean? {
 }
 
 // ---- the checks ------------------------------------------------------------------------
+
+/**
+ * Installing the Windows power mode on a started Host tells it the energy saver's state once,
+ * before any frame, and with the value the system reads. A change that arrives later is the
+ * frame's to tell, so nothing more is sent here.
+ */
+private fun firstPowerModeReportReachesTheHost() {
+    val connection = Fr53Connection(emptyList())
+    val host = ComposeRustHost(connection)
+    host.start(FrameRequestSource())
+    val expected = win32PowerMode()
+    installWindowsPowerMode(host)
+    val reports = connection.events.filterIsInstance<HostEvent.PowerModeChanged>()
+    check(reports.size == 1) { "the Host was told the power mode ${reports.size} times, not once: $reports" }
+    check(reports.single().mode == expected) {
+        "the Host was told ${reports.single().mode}, and the system reads $expected"
+    }
+    check(connection.renderFrames == 0) {
+        "the report came after ${connection.renderFrames} frames, not before the first"
+    }
+    host.powerModeChanges = null
+}
 
 /**
  * A window wears the icon asset it names. Window 1 names a PNG through `WindowIcon`

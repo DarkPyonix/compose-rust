@@ -1,0 +1,38 @@
+# The simulator test of the iOS renderer's webview: `WebView` nodes made through the renderer's
+# own iOS hosts and the toolkit's WKWebView, in a UIWindow's native view slot.
+#
+# A project of its own (this folder has its own project.yaml), not part of renderer/project.yaml: it needs the
+# toolkit's apple-webview, which only a renderer with web content links. Its sources are the
+# iOS renderer's (src/renderer is a link to renderer/ios/src) and the files of
+# renderer/ios/webview, so it tests exactly what a renderer built with COMPOSE_RUST_WEBVIEW=1
+# compiles. Run from this folder:
+#   ../../../kotlin test -p iosSimulatorArm64
+# with the fork's window modules in mavenLocal (renderer/scripts/publish-window-mobile.sh).
+product:
+  type: lib
+  platforms: [ iosSimulatorArm64 ]
+
+repositories:
+  - https://maven-central.storage-download.googleapis.com/maven2/
+  - id: mavenLocal
+    url: mavenLocal
+
+dependencies:
+  - $compose.runtime
+  - $compose.foundation
+  - $compose.material3
+  - $compose.ui
+  # The same coordinates as the `#webview:` lines of renderer/ios/module.yaml; they move
+  # together with the fork pin.
+  - org.thisisthepy.compose.window:common:1.13.0-rc01-ext.2
+  - org.thisisthepy.compose.window:apple-webview:1.13.0-rc01-ext.2
+
+test-dependencies:
+  - $kotlin.test
+
+settings:
+  compose: enabled
+  kotlin:
+    optIns:
+      - kotlinx.cinterop.ExperimentalForeignApi
+      - kotlinx.cinterop.BetaInteropApi
