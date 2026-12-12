@@ -1,8 +1,5 @@
 package dev.darkpyonix.composerust.test
 
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-
 /**
  * A TrueType font with one glyph, a filled block one and a half em wide, at one private use
  * code point the way an icon font such as codicon puts its glyphs, and at `A` as well.
@@ -11,6 +8,9 @@ import java.nio.ByteOrder
  * licence with it, and so what the glyph is, and how wide, is written down where the test
  * can read it. One and a half em is a width no other face gives either character, so text
  * that comes out exactly that wide was set in this font and in no fallback.
+ *
+ * Common Kotlin with no `java.nio`, because the Kotlin/Native, iOS and web renderers run the
+ * same font tests from this file as the desktop renderer.
  */
 internal object TinyIconFont {
     const val UNITS_PER_EM = 1000
@@ -41,7 +41,7 @@ internal object TinyIconFont {
         italic: Boolean = false,
     ): ByteArray {
         return assemble(
-            sortedMapOf(
+            mapOf(
                 "OS/2" to os2(codePoint, weight, advance, italic),
                 "cmap" to cmap(codePoint),
                 "glyf" to glyf(advance),
@@ -76,7 +76,7 @@ internal object TinyIconFont {
     ): ByteArray {
         val maxAdvance = maxOf(defaultAdvance, defaultAdvance + deltaAtMin, defaultAdvance + deltaAtMax)
         return assemble(
-            sortedMapOf(
+            mapOf(
                 "HVAR" to hvar(deltaAtMin, deltaAtMax),
                 "OS/2" to os2(codePoint, defaultWeight, defaultAdvance, italic = false),
                 "cmap" to cmap(codePoint),
@@ -94,7 +94,11 @@ internal object TinyIconFont {
         )
     }
 
-    private fun assemble(tables: Map<String, ByteArray>): ByteArray {
+    /**
+     * The tables behind a directory, in the order of their tags as a font file lists them.
+     */
+    private fun assemble(unsorted: Map<String, ByteArray>): ByteArray {
+        val tables = unsorted.entries.sortedBy { it.key }.map { it.key to it.value }
         val count = tables.size
         var power = 1
         var selector = 0
@@ -103,8 +107,8 @@ internal object TinyIconFont {
             selector++
         }
         val directory = 12 + 16 * count
-        val total = directory + tables.values.sumOf { padded(it.size) }
-        val out = ByteBuffer.allocate(total).order(ByteOrder.BIG_ENDIAN)
+        val total = directory + tables.sumOf { padded(it.second.size) }
+        val out = TableWriter(total)
         out.putInt(0x00010000)
         out.putShort(count.toShort())
         out.putShort((power * 16).toShort())
@@ -118,31 +122,78 @@ internal object TinyIconFont {
             out.putInt(data.size)
             offset += padded(data.size)
         }
-        for (data in tables.values) {
+        for ((_, data) in tables) {
             out.put(data)
             repeat(padded(data.size) - data.size) { out.put(0) }
         }
-        return out.array()
+        return out.finish()
     }
 
     private fun padded(size: Int) = (size + 3) / 4 * 4
 
     private fun checksum(data: ByteArray): Int {
-        val buffer = ByteBuffer.wrap(data.copyOf(padded(data.size))).order(ByteOrder.BIG_ENDIAN)
+        val padded = data.copyOf(padded(data.size))
         var sum = 0
-        while (buffer.hasRemaining()) sum += buffer.getInt()
+        for (at in padded.indices step 4) {
+            sum += ((padded[at].toInt() and 0xFF) shl 24) or
+                ((padded[at + 1].toInt() and 0xFF) shl 16) or
+                ((padded[at + 2].toInt() and 0xFF) shl 8) or
+                (padded[at + 3].toInt() and 0xFF)
+        }
         return sum
     }
 
-    private fun table(size: Int, write: ByteBuffer.() -> Unit): ByteArray {
-        val buffer = ByteBuffer.allocate(size).order(ByteOrder.BIG_ENDIAN)
-        buffer.write()
-        check(!buffer.hasRemaining()) { "a table was declared at $size bytes and written shorter" }
-        return buffer.array()
+    private fun table(size: Int, write: TableWriter.() -> Unit): ByteArray {
+        val writer = TableWriter(size)
+        writer.write()
+        return writer.finish()
     }
 
-    private fun ByteBuffer.short(value: Int) {
-        putShort(value.toShort())
+    /** UTF-16, high byte first, which is how a Windows `name` record spells a string. */
+    private fun utf16be(text: String): ByteArray {
+        val out = ByteArray(text.length * 2)
+        for ((index, char) in text.withIndex()) {
+            out[2 * index] = (char.code shr 8).toByte()
+            out[2 * index + 1] = char.code.toByte()
+        }
+        return out
+    }
+
+    /** Big-endian writes into a table of a size declared up front. */
+    private class TableWriter(private val size: Int) {
+        private val bytes = ByteArray(size)
+        private var at = 0
+
+        fun put(value: Byte) {
+            bytes[at++] = value
+        }
+
+        fun put(values: ByteArray) {
+            values.copyInto(bytes, at)
+            at += values.size
+        }
+
+        fun short(value: Int) {
+            put((value shr 8).toByte())
+            put(value.toByte())
+        }
+
+        fun putShort(value: Short) = short(value.toInt())
+
+        fun putInt(value: Int) {
+            short(value ushr 16)
+            short(value)
+        }
+
+        fun putLong(value: Long) {
+            putInt((value ushr 32).toInt())
+            putInt(value.toInt())
+        }
+
+        fun finish(): ByteArray {
+            check(at == size) { "a table was declared at $size bytes and written $at" }
+            return bytes
+        }
     }
 
     private fun head(advance: Int) = table(54) {
@@ -259,13 +310,13 @@ internal object TinyIconFont {
     }
 
     private fun name(familyName: String, includeWeightAxis: Boolean = false): ByteArray {
-        val family = familyName.toByteArray(Charsets.UTF_16BE)
-        val style = "Regular".toByteArray(Charsets.UTF_16BE)
+        val family = utf16be(familyName)
+        val style = utf16be("Regular")
         val records = buildList {
             add(Triple(1, family, 0))
             add(Triple(2, style, family.size))
             if (includeWeightAxis) {
-                add(Triple(256, "Weight".toByteArray(Charsets.UTF_16BE), family.size + style.size))
+                add(Triple(256, utf16be("Weight"), family.size + style.size))
             }
         }
         val stringsSize = records.sumOf { it.second.size }
