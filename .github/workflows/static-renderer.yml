@@ -77,13 +77,13 @@ jobs:
           case "${{ inputs.target }}" in
             macos-aarch64)
               compose=macosArm64; script="build-macos.sh --release"; out=macos
-              toolchain="$HOME/Library/Caches/JetBrains/Kotlin"; heap=5g; workers=2 ;;
+              heap=5g; workers=2 ;;
             linux-x64)
               compose=linux; script="build-linux.sh --release"; out=linux
-              toolchain="$HOME/.cache/JetBrains/Kotlin"; heap=11g; workers=4 ;;
+              heap=11g; workers=4 ;;
             linux-arm64)
               compose=linux; script="build-linux.sh --release --arch arm64"; out=linux-arm64
-              toolchain="$HOME/.cache/JetBrains/Kotlin"; heap=11g; workers=4 ;;
+              heap=11g; workers=4 ;;
             *)
               echo "no static renderer for '${{ inputs.target }}'" >&2
               exit 1 ;;
@@ -93,7 +93,6 @@ jobs:
             echo "compose_key=$(tr '[:upper:]' '[:lower:]' <<< "$compose")"
             echo "script=$script"
             echo "out=$out"
-            echo "toolchain=$toolchain"
             echo "heap=$heap"
             echo "workers=$workers"
           } >> "$GITHUB_OUTPUT"
@@ -155,13 +154,11 @@ jobs:
           path: ~/.m2/repository
           key: compose-${{ steps.target.outputs.compose_key }}-${{ hashFiles('renderer/scripts/build-compose.sh', 'renderer/scripts/compose-fork.changes') }}
 
-      - name: Cache the Kotlin toolchain
+      - name: Cache konan
         id: cache-1
         uses: actions/cache/restore@v4
         with:
-          path: |
-            ${{ steps.target.outputs.toolchain }}
-            ~/.konan
+          path: ~/.konan
           key: kotlin-native-${{ inputs.target }}-${{ hashFiles('renderer/kotlin', 'renderer/libs.versions.toml', 'renderer/**/module.yaml') }}
           restore-keys: |
             kotlin-native-${{ inputs.target }}-
@@ -328,13 +325,11 @@ jobs:
             ${{ runner.temp }}/artifact/${{ steps.package.outputs.name }}.tar.gz.sha256
           retention-days: 7
 
-      - name: Save the Kotlin toolchain (not from a pull request)
+      - name: Save konan (not from a pull request)
         if: github.event_name != 'pull_request' && steps.cache-1.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: |
-            ${{ steps.target.outputs.toolchain }}
-            ~/.konan
+          path: ~/.konan
           key: ${{ steps.cache-1.outputs.cache-primary-key }}
 
       - name: Keep Amper's toolchain and downloads for the next run

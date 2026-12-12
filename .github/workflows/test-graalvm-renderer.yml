@@ -49,13 +49,11 @@ jobs:
       - name: Install Liberica NIK 25 Full
         run: ./scripts/install-nik.sh --github-env
 
-      - name: Cache the Kotlin toolchain and Maven dependencies
+      - name: Cache the Maven dependencies
         id: cache-2
         uses: actions/cache/restore@v4
         with:
-          path: |
-            ~/Library/Caches/JetBrains/Kotlin
-            ~/.m2/repository
+          path: ~/.m2/repository
           key: kotlin-${{ runner.os }}-${{ hashFiles('renderer/kotlin', 'renderer/libs.versions.toml', 'renderer/**/module.yaml') }}
           restore-keys: |
             kotlin-${{ runner.os }}-
@@ -191,13 +189,11 @@ jobs:
           path: ~/.cache/compose-rust/nik
           key: ${{ steps.cache-1.outputs.cache-primary-key }}
 
-      - name: Save the Kotlin toolchain and Maven dependencies (not from a pull request)
+      - name: Save the Maven dependencies (not from a pull request)
         if: github.event_name != 'pull_request' && steps.cache-2.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: |
-            ~/Library/Caches/JetBrains/Kotlin
-            ~/.m2/repository
+          path: ~/.m2/repository
           key: ${{ steps.cache-2.outputs.cache-primary-key }}
 
       - name: Keep Amper's toolchain and downloads for the next run
@@ -332,13 +328,11 @@ jobs:
             libfontconfig1-dev libfreetype6-dev libgl1 libgl1-mesa-dri libegl1 \
             libgl1-mesa-dev fonts-noto-cjk xvfb xauth dbus-x11
 
-      - name: Cache the Kotlin toolchain and Maven dependencies
+      - name: Cache the Maven dependencies
         id: cache-3
         uses: actions/cache/restore@v4
         with:
-          path: |
-            ~/.cache/JetBrains/Kotlin
-            ~/.m2/repository
+          path: ~/.m2/repository
           key: kotlin-linux-${{ hashFiles('renderer/kotlin', 'renderer/libs.versions.toml', 'renderer/**/module.yaml') }}
           restore-keys: |
             kotlin-linux-
@@ -426,13 +420,11 @@ jobs:
           path: renderer/build/native-image-linux/dist/
           retention-days: 7
 
-      - name: Save the Kotlin toolchain and Maven dependencies (not from a pull request)
+      - name: Save the Maven dependencies (not from a pull request)
         if: github.event_name != 'pull_request' && steps.cache-3.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: |
-            ~/.cache/JetBrains/Kotlin
-            ~/.m2/repository
+          path: ~/.m2/repository
           key: ${{ steps.cache-3.outputs.cache-primary-key }}
 
       - name: Keep Amper's toolchain and downloads for the next run
@@ -479,13 +471,11 @@ jobs:
             libfontconfig1-dev libfreetype6-dev libgl1 libgl1-mesa-dri libegl1 \
             libgl1-mesa-dev fonts-noto-cjk xvfb xauth dbus-x11
 
-      - name: Cache the Kotlin toolchain and Maven dependencies
+      - name: Cache the Maven dependencies
         id: cache-4
         uses: actions/cache/restore@v4
         with:
-          path: |
-            ~/.cache/JetBrains/Kotlin
-            ~/.m2/repository
+          path: ~/.m2/repository
           key: kotlin-linux-${{ hashFiles('renderer/kotlin', 'renderer/libs.versions.toml', 'renderer/**/module.yaml') }}
           restore-keys: |
             kotlin-linux-
@@ -522,13 +512,11 @@ jobs:
           path: renderer/build/native-image-linux/dist/
           retention-days: 7
 
-      - name: Save the Kotlin toolchain and Maven dependencies (not from a pull request)
+      - name: Save the Maven dependencies (not from a pull request)
         if: github.event_name != 'pull_request' && steps.cache-4.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: |
-            ~/.cache/JetBrains/Kotlin
-            ~/.m2/repository
+          path: ~/.m2/repository
           key: ${{ steps.cache-4.outputs.cache-primary-key }}
 
       - name: Keep Amper's toolchain and downloads for the next run

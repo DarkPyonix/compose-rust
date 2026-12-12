@@ -324,15 +324,13 @@ jobs:
           key: ${{ steps.amper.outputs.key }}
           restore-keys: ${{ steps.amper.outputs.prefix }}
 
-      - name: Cache the Kotlin toolchain, konan and Maven dependencies
+      - name: Cache konan and the Maven dependencies
         id: cache-2
         # Keyed on the platform as well as the inputs, so each job carries only what it
         # actually downloads instead of every job restoring every toolchain.
         uses: actions/cache/restore@v4
         with:
           path: |
-            ~/Library/Caches/JetBrains/Kotlin
-            ~/.cache/JetBrains/Kotlin
             ~/.konan
             ~/.m2/repository
           key: kotlin-${{ matrix.platform }}-${{ runner.os }}-${{ hashFiles('renderer/**/module.yaml', 'renderer/libs.versions.toml', 'renderer/kotlin') }}
@@ -380,13 +378,11 @@ jobs:
           DXC_RETRY_LOG: ${{ runner.temp }}/amper-test-retry.log
         run: ./scripts/retry-resolution.sh ./kotlin test -p ${{ matrix.platform }}
 
-      - name: Save the Kotlin toolchain, konan and Maven dependencies (not from a pull request)
+      - name: Save konan and the Maven dependencies (not from a pull request)
         if: github.event_name != 'pull_request' && steps.cache-2.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: |
-            ~/Library/Caches/JetBrains/Kotlin
-            ~/.cache/JetBrains/Kotlin
             ~/.konan
             ~/.m2/repository
           key: ${{ steps.cache-2.outputs.cache-primary-key }}

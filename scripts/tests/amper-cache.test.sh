@@ -4,7 +4,9 @@
 # answered both linux-arm64 static renderer jobs of run 48726437673 with 429 until they failed.
 # Every job that runs Amper (`./kotlin`, `kotlin.bat`, publish-window.sh, or a renderer build
 # script, which runs both) therefore restores Amper's download directory before its first such
-# step, and saves it afterwards, so a warm run asks Central for nothing.
+# step, and saves it afterwards, so a warm run asks Central for nothing. That cache is the only
+# one that holds the directory: a second cache over it stored the same files twice, and the
+# restore that came last decided which copy a job got.
 #
 # windows-static.yml is the one exception: a toolchain cache there never hit on a dispatched
 # run, and windows-static-toolchain-cache.test.sh keeps it out.
@@ -36,7 +38,7 @@ check('"$HOME/.cache/JetBrains/Kotlin/cli"' in wrapper and
       '"$HOME/Library/Caches/JetBrains/Kotlin/cli"' in wrapper,
       "the wrapper still bootstraps into <cache directory>/cli")
 
-amper_call = re.compile(r"\./kotlin\b|kotlin\.bat|publish-window\.sh|renderer/desktop/scripts/")
+amper_call = re.compile(r"\./kotlin\b|kotlin\.bat|publish-window\.sh|renderer/desktop/scripts/|build-sample-pages\.sh")
 exempt = {("windows-static.yml", "renderer")}
 
 def steps_of(lines):
@@ -82,6 +84,13 @@ for path in sorted(glob.glob(root + "/.github/workflows/*.yml")):
         check(key is not None and restore is not None and key < restore < first,
               f"{where} restores Amper's downloads before its first Amper call")
         check(save is not None and save > first, f"{where} saves Amper's downloads after it")
+kotlin_dir = re.compile(r"JetBrains/Kotlin|outputs\.toolchain\b|matrix\.toolchain")
+for path in sorted(glob.glob(root + "/.github/workflows/*.yml")):
+    name = path.split("/")[-1]
+    for job, step in steps_of(open(path).read().split("\n")):
+        text = "\n".join(step)
+        if re.search(r"uses: actions/cache(/restore|/save)?@", text) and kotlin_dir.search(text):
+            check(False, f"{name}:{job} caches Amper's directory outside the amper-cache steps")
 check(jobs_checked >= 10, f"{jobs_checked} jobs that run Amper were found")
 sys.exit(1 if failures else 0)
 PY

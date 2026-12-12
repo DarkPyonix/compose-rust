@@ -845,13 +845,11 @@ jobs:
           rustup toolchain install stable --profile minimal && rustup default stable
           rustup target add aarch64-apple-ios-sim
 
-      - name: Cache the Kotlin toolchain and Maven dependencies
+      - name: Cache the Maven dependencies
         id: cache-3
         uses: actions/cache/restore@v4
         with:
-          path: |
-            ~/Library/Caches/JetBrains/Kotlin
-            ~/.m2/repository
+          path: ~/.m2/repository
           key: kotlin-ios-${{ hashFiles('renderer/**/module.yaml') }}
           restore-keys: kotlin-ios-
 
@@ -886,13 +884,11 @@ jobs:
           name: samples-ios-simulator
           path: artifacts/
 
-      - name: Save the Kotlin toolchain and Maven dependencies (not from a pull request)
+      - name: Save the Maven dependencies (not from a pull request)
         if: github.event_name != 'pull_request' && steps.cache-3.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: |
-            ~/Library/Caches/JetBrains/Kotlin
-            ~/.m2/repository
+          path: ~/.m2/repository
           key: ${{ steps.cache-3.outputs.cache-primary-key }}
 
       - name: Keep Amper's toolchain and downloads for the next run
@@ -914,6 +910,19 @@ jobs:
         with:
           ref: ${{ inputs.tag || github.sha }}
 
+      - name: Work out Amper's cache
+        id: amper
+        uses: ./.github/actions/amper-cache
+
+      - name: Restore Amper's toolchain and downloads
+        # Before the first Amper call, so a warm run fetches nothing from Maven Central.
+        id: amper-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.amper.outputs.dir }}
+          key: ${{ steps.amper.outputs.key }}
+          restore-keys: ${{ steps.amper.outputs.prefix }}
+
       - name: Install the pinned Rust toolchain
         run: |
           rustup toolchain install stable --profile minimal && rustup default stable
@@ -924,13 +933,11 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Cache the Kotlin toolchain and Maven dependencies
+      - name: Cache the Maven dependencies
         id: cache-4
         uses: actions/cache/restore@v4
         with:
-          path: |
-            ~/.cache/JetBrains/Kotlin
-            ~/.m2/repository
+          path: ~/.m2/repository
           key: kotlin-web-${{ hashFiles('renderer/**/module.yaml') }}
           restore-keys: kotlin-web-
 
@@ -949,14 +956,20 @@ jobs:
           name: samples-web
           path: artifacts/
 
-      - name: Save the Kotlin toolchain and Maven dependencies (not from a pull request)
+      - name: Save the Maven dependencies (not from a pull request)
         if: github.event_name != 'pull_request' && steps.cache-4.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: |
-            ~/.cache/JetBrains/Kotlin
-            ~/.m2/repository
+          path: ~/.m2/repository
           key: ${{ steps.cache-4.outputs.cache-primary-key }}
+
+      - name: Keep Amper's toolchain and downloads for the next run
+        # Saved even when a step above failed: what Amper fetched before it is still good.
+        if: always() && github.event_name != 'pull_request' && steps.amper-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.amper.outputs.dir }}
+          key: ${{ steps.amper-cache.outputs.cache-primary-key }}
 
   # A page that builds is not a page that draws. A sample that panics at startup in the
   # browser builds, packs and uploads like any other, and its page keeps the loading
