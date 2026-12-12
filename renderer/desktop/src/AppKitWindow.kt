@@ -684,7 +684,7 @@ internal fun SpikeContent() {
                     // drawn and a window that is running.
                     .background(if (hovered) Color(0xFF66BB6A) else Color(0xFF2E7D32))
                     .hoverable(hover)
-                    .clickable { clicks++ },
+                    .clickable(interactionSource = hover, indication = null) { clicks++ },
             ) {
                 BasicText(
                     if (clicks == 0) "click me" else "clicked $clicks",

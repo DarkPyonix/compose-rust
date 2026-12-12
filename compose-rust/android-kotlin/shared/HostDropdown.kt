@@ -1,5 +1,7 @@
 package dev.darkpyonix.composerust.foundation
 
+import androidx.compose.ui.graphics.RectangleShape
+import dev.darkpyonix.composerust.ui.pressSurface
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -219,7 +221,7 @@ private fun OpeningList(
                             enabled = enabled,
                         ) { if (canOpen) open = true }
                     } else {
-                        it.clickable(enabled = enabled) { if (canOpen) open = true }
+                        it.pressSurface(theme, fieldShape, enabled = enabled) { if (canOpen) open = true }
                     }
                 }
                 .let {
@@ -326,7 +328,7 @@ private fun OpeningList(
                                                 Color.Transparent
                                             },
                                         )
-                                        .clickable(enabled = enabled) {
+                                        .pressSurface(theme, RectangleShape, enabled = enabled) {
                                             onChoose(index)
                                             open = false
                                         }
@@ -417,7 +419,7 @@ private fun ChildWheel(
                         Modifier
                             .fillMaxWidth()
                             .height(theme.wheelRowHeight)
-                            .clickable(enabled = enabled) { onChoose(index) },
+                            .pressSurface(theme, RectangleShape, enabled = enabled) { onChoose(index) },
                         contentAlignment = Alignment.Center,
                     ) {
                         RenderNode(childId, table, dispatcher)

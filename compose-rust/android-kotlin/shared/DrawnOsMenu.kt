@@ -1,8 +1,9 @@
 package dev.darkpyonix.composerust.foundation
 
+import androidx.compose.ui.graphics.RectangleShape
+import dev.darkpyonix.composerust.ui.pressSurface
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -366,7 +367,7 @@ private fun DrawnOsMenuLevel(
                                     .testTag(drawnOsMenuEntryTestTag(path))
                                     .fillMaxWidth()
                                     .background(if (isFocused || entry.checked) highlightColor else Color.Transparent)
-                                    .clickable(enabled = entry.enabled) { presenter.choose(path) }
+                                    .pressSurface(theme, RectangleShape, enabled = entry.enabled) { presenter.choose(path) }
                                     .semantics {
                                         if (entry.checked) selected = true
                                         if (!entry.enabled) disabled()
@@ -409,7 +410,7 @@ private fun DrawnOsMenuLevel(
                                         .testTag(drawnOsMenuEntryTestTag(path))
                                         .fillMaxWidth()
                                         .background(if (isFocused || submenuOpen) highlightColor else Color.Transparent)
-                                        .clickable(enabled = entry.enabled) { presenter.toggleSubmenu(path) }
+                                        .pressSurface(theme, RectangleShape, enabled = entry.enabled) { presenter.toggleSubmenu(path) }
                                         .semantics {
                                             if (!entry.enabled) disabled()
                                         }

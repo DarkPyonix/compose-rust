@@ -383,6 +383,18 @@ internal fun platformChainFor(family: FontFamily): FontChain? {
     return FontChain(listOf(FontChain.Member(family, default.members.first()::has)))
 }
 
+/** How a design system draws a press on a surface that carries no press modifier. */
+sealed interface PressLook {
+    /** The surface shrinks a little and a tint of its content colour covers it. */
+    data object ScaleAndTint : PressLook
+
+    /**
+     * A circle of the content colour at [alpha] spreads from where the surface was pressed
+     * until it covers the surface, cut to the surface's shape. The surface keeps its size.
+     */
+    data class Ripple(val alpha: Float) : PressLook
+}
+
 /**
  * The hand-written half of a design system: elevation rendering, `ButtonVariant` styling
  * and motion.
@@ -456,6 +468,13 @@ interface ComponentRules {
      * modal and the hairline under a bar are all decided here.
      */
     fun container(role: ContainerRole, theme: ResolvedTheme): ContainerStyle
+
+    /**
+     * How a pressed surface shows that it is pressed, when the Host said nothing about it.
+     * The default is the surface growing smaller under a tint of its content colour. A
+     * system that answers differently overrides this, and no widget code changes.
+     */
+    fun press(theme: ResolvedTheme): PressLook = PressLook.ScaleAndTint
 
     /** How a tab strip and its selection indicator look. */
     fun tabs(theme: ResolvedTheme): TabsStyle

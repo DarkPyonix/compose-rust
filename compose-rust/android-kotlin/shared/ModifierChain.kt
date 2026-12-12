@@ -9,6 +9,8 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import dev.darkpyonix.composerust.runtime.LocalWindowDragExclusion
 import dev.darkpyonix.composerust.runtime.LocalWindowDrag
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.ui.graphics.graphicsLayer
@@ -19,6 +21,7 @@ import kotlinx.coroutines.Job
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.FocusInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -66,6 +69,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import dev.darkpyonix.composerust.foundation.LocalOverlayFocusStack
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
@@ -96,6 +101,7 @@ import kotlin.math.max
 import androidx.compose.ui.unit.dp
 import dev.darkpyonix.composerust.protocol.HostEvent
 import dev.darkpyonix.composerust.protocol.Modifier as ProtocolModifier
+import dev.darkpyonix.composerust.design.PressLook
 import dev.darkpyonix.composerust.design.ResolvedTheme
 import dev.darkpyonix.composerust.design.glassLift
 import dev.darkpyonix.composerust.design.glassSurface
@@ -1362,6 +1368,35 @@ internal fun pressInEasing(pressStyle: ProtocolModifier.PressStyle?): androidx.c
 
 internal fun pressReleaseDelay(elapsedMillis: Long): Long = (PRESS_MIN_MILLIS - elapsedMillis).coerceAtLeast(0)
 
+/**
+ * Where a ripple is at [progress] of its spread over a surface of [size]: the centre of its
+ * circle and the circle's radius, in px. It starts at [origin], three tenths of the longer
+ * side across, and ends centred on the surface and reaching its corners.
+ */
+internal fun rippleAt(size: Size, origin: Offset, progress: Float): Pair<Offset, Float> {
+    val t = progress.coerceIn(0f, 1f)
+    val centre = Offset(size.width / 2f, size.height / 2f)
+    val start = max(size.width, size.height) * RIPPLE_START_FRACTION
+    val end = kotlin.math.hypot(size.width, size.height) / 2f
+    return Offset(
+        origin.x + (centre.x - origin.x) * t,
+        origin.y + (centre.y - origin.y) * t,
+    ) to start + (end - start) * t
+}
+
+private const val RIPPLE_START_FRACTION = 0.3f
+private const val RIPPLE_SPREAD_MILLIS = 225
+private const val RIPPLE_IN_MILLIS = 75
+private const val RIPPLE_OUT_MILLIS = 150
+private val RIPPLE_EASING = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
+
+/**
+ * Draws the press of a pressable surface over its content, cut to [shape], from the presses
+ * [source] reports. Every surface the renderer lets a user press draws through here.
+ *
+ * What is drawn is the Host's when the surface carries a press modifier, and otherwise the
+ * design system's: a ripple from the pressed point, or the surface shrinking under a tint.
+ */
 internal fun Modifier.pressFeedback(
     source: MutableInteractionSource,
     enabled: Boolean,
@@ -1372,6 +1407,10 @@ internal fun Modifier.pressFeedback(
     pressStyle: ProtocolModifier.PressStyle? = null,
 ): Modifier = composed {
     var visible by remember(source) { mutableStateOf(false) }
+    // Where the press landed, for a ripple to start from. Unspecified is the centre, which
+    // is what a key press gives.
+    var origin by remember(source) { mutableStateOf(Offset.Unspecified) }
+    var presses by remember(source) { mutableStateOf(0) }
     LaunchedEffect(source, enabled) {
         if (!enabled) {
             visible = false
@@ -1383,6 +1422,8 @@ internal fun Modifier.pressFeedback(
                     is PressInteraction.Press -> {
                         release?.cancel()
                         started = kotlin.time.TimeSource.Monotonic.markNow()
+                        origin = interaction.pressPosition
+                        presses += 1
                         visible = true
                     }
                     is PressInteraction.Release, is PressInteraction.Cancel -> {
@@ -1397,7 +1438,38 @@ internal fun Modifier.pressFeedback(
             }
         }
     }
-    val state = pressFeedbackTarget(visible, enabled, dev.darkpyonix.composerust.ui.node.platformReducedMotion(), theme.dark, feedback)
+    val reducedMotion = dev.darkpyonix.composerust.ui.node.platformReducedMotion()
+    val look = if (feedback == null && pressStyle == null) theme.rules.press(theme) else PressLook.ScaleAndTint
+    if (look is PressLook.Ripple) {
+        val spread = remember(source) { Animatable(0f) }
+        LaunchedEffect(source, presses, reducedMotion) {
+            if (presses == 0) return@LaunchedEffect
+            if (reducedMotion) {
+                spread.snapTo(1f)
+            } else {
+                spread.snapTo(0f)
+                spread.animateTo(1f, tween(RIPPLE_SPREAD_MILLIS, easing = RIPPLE_EASING))
+            }
+        }
+        val shown = enabled && visible
+        val alpha by animateFloatAsState(
+            targetValue = if (shown) look.alpha.coerceIn(0f, 1f) else 0f,
+            animationSpec = tween(if (shown) RIPPLE_IN_MILLIS else RIPPLE_OUT_MILLIS, easing = LinearEasing),
+        )
+        val clip = remember { Path() }
+        return@composed this.drawWithContent {
+            drawContent()
+            if (alpha > 0f && size.width > 0f && size.height > 0f) {
+                val from = if (origin.isSpecified) origin else Offset(size.width / 2f, size.height / 2f)
+                // Read in the draw pass, so a spreading ripple redraws and does not recompose.
+                val at = rippleAt(size, from, if (reducedMotion) 1f else spread.value)
+                clip.rewind()
+                clip.addOutline(shape.createOutline(size, layoutDirection, this))
+                clipPath(clip) { drawCircle(ink.copy(alpha = alpha), at.second, at.first) }
+            }
+        }
+    }
+    val state = pressFeedbackTarget(visible, enabled, reducedMotion, theme.dark, feedback)
     val target = state.scale.takeIf { it.isFinite() }?.coerceIn(0.5f, 1.5f) ?: 1f
     val pressIn = remember(pressStyle) { pressInEasing(pressStyle) }
     val scale by animateFloatAsState(
@@ -1418,6 +1490,50 @@ internal fun Modifier.pressFeedback(
                 drawOutline(shape.createOutline(size, layoutDirection, this), tintColor.copy(alpha = tint.coerceIn(0f, 1f)))
             }
         }
+}
+
+/**
+ * Makes a surface the toolkit draws for itself pressable: a tab, a row of a menu or a list
+ * of choices, a cell of a picker. It takes a click and Enter or Space, and its hover, press
+ * and keyboard focus are drawn over it in [shape], the way a node the Host made clickable
+ * draws them. With [selected] set it is one of a group of which one is chosen.
+ *
+ * Compose would otherwise draw its own stand-in for a press here, a black rectangle that
+ * knows nothing of the surface's shape. Every press surface outside this file's two
+ * functions is a mistake for that reason, and a test looks for them.
+ */
+internal fun Modifier.pressSurface(
+    theme: ResolvedTheme,
+    shape: Shape,
+    enabled: Boolean = true,
+    role: Role? = null,
+    selected: Boolean? = null,
+    ink: Color = theme.color(ColorRole.OnSurface),
+    onClickLabel: String? = null,
+    onClick: () -> Unit,
+): Modifier = composed {
+    val source = remember { MutableInteractionSource() }
+    val pressed = this.pressFeedback(source, enabled, theme, shape, ink, feedback = null)
+    val taking = if (selected != null) {
+        pressed.selectable(
+            selected = selected,
+            interactionSource = source,
+            indication = null,
+            enabled = enabled,
+            role = role,
+            onClick = onClick,
+        )
+    } else {
+        pressed.clickable(
+            interactionSource = source,
+            indication = null,
+            enabled = enabled,
+            onClickLabel = onClickLabel,
+            role = role,
+            onClick = onClick,
+        )
+    }
+    taking.hoverAndFocusRing(source, enabled, theme, shape)
 }
 
 /**
