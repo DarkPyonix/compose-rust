@@ -31,7 +31,8 @@ lacks "no source is cloned, which would follow a moved tag" 'git clone' "$build"
 # clang-cl calls itself Clang, so libavif's install merges its archive with `ar -M`, which the
 # MSVC-style archiver does not have: the Windows renderer stopped there.
 has "Windows builds libavif's library and not its install" 'ninja -C "\$build/libavif" avif >' "$build"
-has "a Windows path behind a switch is given in the tools' form" '"/I\$\(cygpath -m "\$prefix/include"\)"' "$build"
+has "the Windows compile keeps Git Bash from rewriting MSVC options" 'MSYS_NO_PATHCONV=1 clang-cl .*"/I\$\(w "\$prefix/include"\)"' "$build"
+has "the Windows archive step does too" 'MSYS_NO_PATHCONV=1 llvm-lib ' "$build"
 has "CI fetches and checks the sources up front" 'build-avif\.sh" --fetch-only' "$install"
 
 # The build tools are pinned the same way, for every OS CI runs on.

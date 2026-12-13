@@ -222,12 +222,14 @@ fi
 
 # 3. The renderer's half, and one library of all three.
 if [[ "$system" == "windows" ]]; then
-    # A path behind a switch (/I, /Fo, /out:) is not one the shell rewrites for a Windows
-    # program, so each is given in the form the tools read.
-    clang-cl /nologo /c /O2 /MD /Zl "/I$(cygpath -m "$prefix/include")" \
-        "$RENDERER_DIR/desktop/c/dxc_avif.c" "/Fo$(cygpath -m "$build/dxc_avif.obj")"
-    llvm-lib /nologo "/out:$(cygpath -m "$out/dxc_avif.lib")" "$build/dxc_avif.obj" \
-        "$prefix/lib/avif.lib" "$prefix/lib/libdav1d.a"
+    # MSYS_NO_PATHCONV, because Git Bash otherwise takes every MSVC option for a path (as in
+    # build-windows.sh), "/I<dir>" among them, and the headers are not found. With it off
+    # nothing is rewritten, so every path is given in the form the tools read.
+    w() { cygpath -m "$1"; }
+    MSYS_NO_PATHCONV=1 clang-cl /nologo /c /O2 /MD /Zl "/I$(w "$prefix/include")" \
+        "$(w "$RENDERER_DIR/desktop/c/dxc_avif.c")" "/Fo$(w "$build/dxc_avif.obj")"
+    MSYS_NO_PATHCONV=1 llvm-lib /nologo "/out:$(w "$out/dxc_avif.lib")" "$(w "$build/dxc_avif.obj")" \
+        "$(w "$prefix/lib/avif.lib")" "$(w "$prefix/lib/libdav1d.a")"
     library="$out/dxc_avif.lib"
 else
     # shellcheck disable=SC2086
