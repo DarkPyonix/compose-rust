@@ -501,8 +501,12 @@ class MediaPlayerTest {
      * asserted tightly, because the machine decides most of it; the ceiling is a tenth of a
      * 30 fps frame, which is the budget the path is held to.
      */
+    @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
     @Test
     fun fr96_video_frame_cost_is_recorded() {
+        // No window is open here, and a window is what fills the registry graphics reach Skia
+        // through: run alone, this test had no bitmap to make. Idempotent.
+        androidx.compose.ui.platform.registerSkikoComposeImplementation()
         val frame = ImageBitmap(1920, 1080)
         val target = ImageBitmap(1920, 1080)
         val canvas = Canvas(target)
