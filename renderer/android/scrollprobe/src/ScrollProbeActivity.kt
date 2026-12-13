@@ -506,14 +506,8 @@ class ScrollProbeActivity : ComponentActivity() {
         }
         val actual = frames.indexOf(host.inFrame[settled.single()])
         check(actual >= expected, "no Settled before the frame the stop rule's wait ends in: frame $actual, $expected expected")
-        // The wait is counted from the end of the animation, and the animation's last frame
-        // sends a step only when half a pixel or more is left for it. When the frame before
-        // came a moment short of the animation's length, the last frame has less than that to
-        // move, sends nothing and ends the run: Settled is then one frame after the last step.
-        // With no wait that is the latest it can be; with a wait, the frame the wait ends in.
-        val latest = if (wait == 0L) expected + 1 else expected
         check(
-            actual <= latest,
+            actual == expected,
             "Settled came in frame $actual, the stop rule's $wait ms after the last step ends in frame $expected " +
                 "(the last animation took $animation ms; Settled was sent " +
                 "${(host.times[settled.single()] - host.times[last]) / 1_000_000.0} ms after the last step, and the " +
