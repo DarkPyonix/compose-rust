@@ -114,7 +114,9 @@ internal fun symbolName(role: IconRole?): String? = when (role) {
     IconRole.VolumeOff -> "speaker.slash"
     IconRole.VolumeUp -> "speaker.wave.3"
     IconRole.Warning -> "exclamationmark.triangle"
-    IconRole.MoreVert -> "ellipsis.vertical"
+    // There is no upright ellipsis among the system's symbols; the circled one is what iOS
+    // itself puts on a button that opens more actions.
+    IconRole.MoreVert -> "ellipsis.circle"
     IconRole.AccountCircle -> "person.crop.circle"
     null -> null
 }
