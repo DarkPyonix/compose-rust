@@ -208,7 +208,17 @@ grep -q '^unset RUSTFLAGS' "$repo_root/scripts/check-windows-consumer.sh" ||
 grep -Eq '^build "\$fixture/Cargo.toml" shared$' "$repo_root/scripts/check-windows-consumer.sh" ||
     fail "check-windows-consumer.sh does not build the consumer with nothing set first"
 
-# The CI job is the only place this renderer runs on Windows; a hosted runner has no graphics
+# build-windows.sh compiles the entry points with konanc itself, outside Amper, so the opt-ins
+# the module declares for them reach that call only if the script repeats each one. One left
+# out is a compile error in the entry points, and the kit job publishes nothing.
+entry_module="$repo_root/renderer/staticlib-windows/module.yaml"
+while IFS= read -r marker; do
+    grep -q -- "-opt-in $marker" "$build_script" ||
+        fail "build-windows.sh's konanc call lacks -opt-in $marker, which staticlib-windows/module.yaml declares"
+done < <(sed -n '/^    optIns:/,/^[^ #]/p' "$entry_module" | sed -n 's/^      - \([A-Za-z0-9_.]*\)$/\1/p')
+[[ -n "$(sed -n '/^    optIns:/,/^[^ #]/p' "$entry_module" | sed -n 's/^      - \([A-Za-z0-9_.]*\)$/\1/p')" ]] ||
+    fail "no opt-in was read from staticlib-windows/module.yaml, so the check above checks nothing"
+
 # card, and the window takes the software adapter there by itself. The gate has to run it.
 consumer_check="$repo_root/scripts/check-windows-consumer.sh"
 grep -q 'dumpbin' "$consumer_check" ||

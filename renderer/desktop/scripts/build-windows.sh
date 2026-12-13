@@ -201,7 +201,8 @@ entry_source="$PROJECT_DIR/staticlib-windows/src/WindowsEntryPoints.kt"
 arguments="$LOG_DIR/$amper_platform-konanc.args"
 {
     printf '%s\n' -produce static -target "$konan_target" "$optimization" \
-        -module-name compose_rust_renderer -opt-in kotlin.experimental.ExperimentalNativeApi
+        -module-name compose_rust_renderer -opt-in kotlin.experimental.ExperimentalNativeApi \
+        -opt-in kotlin.native.SymbolNameIsInternal
     echo "\"-library=$(tool_path "$klib")\""
     while IFS= read -r line; do
         [[ "$host" == windows ]] && line="$(cygpath -m "$line")"
