@@ -19,6 +19,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
+import { parseArguments } from './arguments.mjs';
 import { TestRun } from './teamcity.mjs';
 import { VENDORS_PREFIX, serve } from './serve.mjs';
 
