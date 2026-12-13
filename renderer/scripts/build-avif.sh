@@ -222,9 +222,11 @@ fi
 
 # 3. The renderer's half, and one library of all three.
 if [[ "$system" == "windows" ]]; then
-    clang-cl /nologo /c /O2 /MD /Zl "/I$prefix/include" \
-        "$RENDERER_DIR/desktop/c/dxc_avif.c" "/Fo$build/dxc_avif.obj"
-    llvm-lib /nologo "/out:$out/dxc_avif.lib" "$build/dxc_avif.obj" \
+    # A path behind a switch (/I, /Fo, /out:) is not one the shell rewrites for a Windows
+    # program, so each is given in the form the tools read.
+    clang-cl /nologo /c /O2 /MD /Zl "/I$(cygpath -m "$prefix/include")" \
+        "$RENDERER_DIR/desktop/c/dxc_avif.c" "/Fo$(cygpath -m "$build/dxc_avif.obj")"
+    llvm-lib /nologo "/out:$(cygpath -m "$out/dxc_avif.lib")" "$build/dxc_avif.obj" \
         "$prefix/lib/avif.lib" "$prefix/lib/libdav1d.a"
     library="$out/dxc_avif.lib"
 else
