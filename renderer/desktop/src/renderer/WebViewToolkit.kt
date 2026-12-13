@@ -165,7 +165,12 @@ class WebViewNodeController internal constructor(
         }
     }
 
+    /** The origins the content now set may go to with no handler; the view's listener reads them. */
+    private var origins = WebViewOrigins(emptySet())
+
     private fun load(view: WebView, settings: WebViewSettings) {
+        // The content changed: what is the application's own is read from the new content.
+        origins = ownOrigins(settings)
         when {
             settings.url != null -> view.loadUrl(settings.url)
             settings.html != null -> view.loadHtml(settings.html, settings.baseUrl)
@@ -199,9 +204,9 @@ class WebViewNodeController internal constructor(
             unavailable(error.message ?: error.toString())
             return
         }
-        val origins = ownOrigins(settings)
+        origins = ownOrigins(settings)
         view = try {
-            host.create(config, Listener(made, origins, settings.fileRoot))
+            host.create(config, Listener(made, settings.fileRoot))
         } catch (error: Throwable) {
             unavailable(error.message ?: error.toString())
             return
@@ -357,7 +362,6 @@ class WebViewNodeController internal constructor(
 
     private inner class Listener(
         private val made: Int,
-        private val origins: WebViewOrigins,
         private val fileRoot: String?,
     ) : WebViewListener {
         private val current: Boolean get() = made == generation
@@ -393,7 +397,7 @@ class WebViewNodeController internal constructor(
                 WebNavigationVerdict.Consumed -> NavigationDecision.Deny
                 WebNavigationVerdict.Allowed -> NavigationDecision.Allow
                 WebNavigationVerdict.NoHandler ->
-                    if (file || isOwnNavigation(url, origins)) NavigationDecision.Allow else NavigationDecision.Deny
+                    if (file || isOwnNavigation(url, origins, settings?.url)) NavigationDecision.Allow else NavigationDecision.Deny
             }
         }
 
@@ -434,16 +438,25 @@ class WebViewNodeController internal constructor(
 }
 
 /**
- * Whether a page may go to [url] with no handler to ask: the application's own origins, and
- * the pages a view starts on before anything loads. A `file:` URL is not decided here: it
- * opens only under the node's file root ([isUnderFileRoot]).
+ * Whether a page may go to [url] with no handler to ask: the application's own origins, the
+ * address the application set as the node's content ([configured]), and the pages a view
+ * starts on before anything loads. A `file:` URL is not decided here: it opens only under the
+ * node's file root ([isUnderFileRoot]).
+ *
+ * The configured address is named apart from the origins because not every address has an
+ * origin: a `data:` page has none, and WebKit asks about the load the application itself
+ * started as it asks about any other. The system may have escaped characters the application
+ * wrote plainly, so the two are compared with their escapes decoded.
  */
-internal fun isOwnNavigation(url: String, origins: WebViewOrigins): Boolean {
+internal fun isOwnNavigation(url: String, origins: WebViewOrigins, configured: String? = null): Boolean {
     val lower = url.lowercase()
     if (lower.startsWith("file:")) return false
     if (lower == "about:blank" || lower.startsWith("about:blank#") || lower.startsWith("about:srcdoc")) return true
+    if (configured != null && !isFileUrl(configured) && sameAddress(url, configured)) return true
     return origins.isOwn(url)
 }
+
+private fun sameAddress(a: String, b: String): Boolean = (percentDecode(a) ?: a) == (percentDecode(b) ?: b)
 
 private val clockStart = TimeSource.Monotonic.markNow()
 
