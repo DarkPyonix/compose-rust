@@ -517,7 +517,14 @@ class ScrollProbeActivity : ComponentActivity() {
             "Settled came in frame $actual, the stop rule's $wait ms after the last step ends in frame $expected " +
                 "(the last animation took $animation ms; Settled was sent " +
                 "${(host.times[settled.single()] - host.times[last]) / 1_000_000.0} ms after the last step, and the " +
-                "frames from the last step's on began ${frames.drop(expected).take(3).map { (it - frames[expected]) / 1_000_000.0 }} ms apart)",
+                "frames from the last step's on began ${frames.drop(expected).take(3).map { (it - frames[expected]) / 1_000_000.0 }} ms apart; " +
+                "each step as frame, frame time and when it was sent, in ms from the first: " +
+                (steps + settled).map { index ->
+                    val frame = frames.indexOf(host.inFrame[index])
+                    val event = events[index] as HostEvent.NestedScroll
+                    "${event.phase} ${event.consumedY} in $frame at ${(host.inFrame[index] - host.inFrame[steps[0]]) / 1_000_000.0}" +
+                        " sent ${(host.times[index] - host.times[steps[0]]) / 1_000_000.0}"
+                } + ")",
         )
     }
 

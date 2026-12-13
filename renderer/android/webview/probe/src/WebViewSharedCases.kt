@@ -85,7 +85,7 @@ class WebViewSharedCases(
     }
 
     suspend fun dataPageReportsLoadFinished() = withNode(WebViewSettings(url = "data:text/html,<title>dx</title><p>hi")) { node, events ->
-        check(waitUntil(TIMEOUT) { events.loads.isNotEmpty() }, "a data: page reports WebLoadFinished")
+        check(waitUntil(TIMEOUT) { events.loads.isNotEmpty() }, "a data: page reports WebLoadFinished (asked about ${events.navigations}, unavailable: ${events.unavailable})")
         waitUntil(QUIET) { false }
         check(events.loads.size == 1 && events.loads[0].second, "the data: page loads once, successfully (${events.loads})")
         check(node.showing, "the loaded page shows")
@@ -127,7 +127,7 @@ class WebViewSharedCases(
         ))
         withNode(WebViewSettings(url = "app://main/index.html", schemes = listOf("app")), events) { node, _ ->
             current = node
-            check(waitUntil(TIMEOUT) { events.messages.any { "hello" in it } }, "the page's postMessage arrives as WebMessage")
+            check(waitUntil(TIMEOUT) { events.messages.any { "hello" in it } }, "the page's postMessage arrives as WebMessage (messages ${events.messages}, loads ${events.loads}, requests ${events.requests.map { it.second }}, asked about ${events.navigations})")
             check(events.messages.any { pageOrigin in it }, "the page runs at $pageOrigin (${events.messages})")
             node.postMessage("{\"ping\":1}")
             check(waitUntil(TIMEOUT) { events.messages.any { "echo" in it && "ping" in it } }, "post_message reaches the page's message event")
@@ -183,9 +183,9 @@ class WebViewSharedCases(
             go("file:///etc/hosts")
             check(events.loads.none { it.first.startsWith("file:") }, "a file:// navigation is refused")
             go("app://main/next.html")
-            check(waitUntil(TIMEOUT) { events.loads.any { it.first.endsWith("/next.html") } }, "with no handler, the application's own origin is allowed")
+            check(waitUntil(TIMEOUT) { events.loads.any { it.first.endsWith("/next.html") } }, "with no handler, the application's own origin is allowed (loads ${events.loads}, asked about ${events.navigations}, requests ${events.requests.map { it.second }})")
             node.evaluate(101, "window.open('https://example.com/new'); 0")
-            check(waitUntil(TIMEOUT) { events.newWindows.isNotEmpty() }, "window.open becomes one WebNewWindowRequested and opens nothing")
+            check(waitUntil(TIMEOUT) { events.newWindows.isNotEmpty() }, "window.open becomes one WebNewWindowRequested and opens nothing (new windows ${events.newWindows}, asked about ${events.navigations}, scripts ${events.scripts})")
         }
     }
 
