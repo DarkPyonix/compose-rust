@@ -145,6 +145,18 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# The native image's objects are compiled for the C runtime the image links.
+# ---------------------------------------------------------------------------
+
+# native-image links the DLL runtime, and the JDK's static libraries say so. Run 49114498739
+# stopped at LNK2038: win32_direct_manipulation.obj, compiled with cl.exe's default, recorded
+# the static one.
+compiles="$(grep -c -- '& cl\.exe /nologo /c ' "$renderer/desktop/scripts/build-native-windows.ps1" || true)"
+with_md="$(grep -c -- '& cl\.exe /nologo /c /O2 /MD ' "$renderer/desktop/scripts/build-native-windows.ps1" || true)"
+[[ "$compiles" -gt 0 && "$compiles" == "$with_md" ]] ||
+    fail "build-native-windows.ps1 compiles $compiles objects and $with_md of them for the DLL runtime (/MD)"
+
+# ---------------------------------------------------------------------------
 # Every source of the window's own that win32_window.c calls into is compiled and linked.
 # ---------------------------------------------------------------------------
 

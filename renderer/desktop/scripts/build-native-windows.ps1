@@ -351,8 +351,13 @@ Set-Content -LiteralPath $ClasspathFile -Value $Classpath -NoNewline
 
 Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $DistDir, $ObjDir
 New-Item -ItemType Directory -Force -Path $BinDir, $LibDir, $ObjDir | Out-Null
+# Every object here is compiled for the DLL C runtime (/MD), which is what native-image links
+# the image with: the JDK's own static libraries are built for it. cl.exe's default is the
+# static runtime, and a C++ object that includes the standard library records which one it was
+# built for, so the link refuses the two together (LNK2038, the JDK's sunmscapi.lib against
+# win32_direct_manipulation.obj).
 $RendererObject = Join-Path $ObjDir "renderer_entry.obj"
-Invoke-Native { & cl.exe /nologo /c /O2 /std:c11 "/Fo$RendererObject" $RendererSource }
+Invoke-Native { & cl.exe /nologo /c /O2 /MD /std:c11 "/Fo$RendererObject" $RendererSource }
 if ($LASTEXITCODE -ne 0) {
     Fail "MSVC could not compile $RendererSource"
 }
@@ -361,7 +366,7 @@ if ($LASTEXITCODE -ne 0) {
 # C11 like the shim beside it; the Direct3D and DXGI interfaces are reached through the
 # macros the Windows SDK provides for C.
 $WindowObject = Join-Path $ObjDir "win32_window.obj"
-Invoke-Native { & cl.exe /nologo /c /O2 /std:c11 "/Fo$WindowObject" $WindowSource }
+Invoke-Native { & cl.exe /nologo /c /O2 /MD /std:c11 "/Fo$WindowObject" $WindowSource }
 if ($LASTEXITCODE -ne 0) {
     Fail "MSVC could not compile $WindowSource"
 }
@@ -369,7 +374,7 @@ if ($LASTEXITCODE -ne 0) {
 # The window's DirectComposition calls, the one C++ file of the window, which win32_window.c
 # calls through a plain C surface. No exceptions and no RTTI, so it brings no C++ runtime.
 $DcompObject = Join-Path $ObjDir "win32_dcomp.obj"
-Invoke-Native { & cl.exe /nologo /c /O2 /std:c++17 /GR- /EHs-c- "/Fo$DcompObject" $DcompSource }
+Invoke-Native { & cl.exe /nologo /c /O2 /MD /std:c++17 /GR- /EHs-c- "/Fo$DcompObject" $DcompSource }
 if ($LASTEXITCODE -ne 0) {
     Fail "MSVC could not compile $DcompSource"
 }
@@ -378,7 +383,7 @@ if ($LASTEXITCODE -ne 0) {
 # win32_window.c calls its dxc_dm_* functions, so the image does not link without it. C++
 # built as the DirectComposition file is: COM, no exceptions, no RTTI.
 $DirectManipulationObject = Join-Path $ObjDir "win32_direct_manipulation.obj"
-Invoke-Native { & cl.exe /nologo /c /O2 /std:c++17 /GR- /EHs-c- "/Fo$DirectManipulationObject" $DirectManipulationSource }
+Invoke-Native { & cl.exe /nologo /c /O2 /MD /std:c++17 /GR- /EHs-c- "/Fo$DirectManipulationObject" $DirectManipulationSource }
 if ($LASTEXITCODE -ne 0) {
     Fail "MSVC could not compile $DirectManipulationSource"
 }
@@ -387,7 +392,7 @@ if ($LASTEXITCODE -ne 0) {
 # runtime interfaces it calls are declared in the file itself, so it needs no C++ compiler
 # and brings no C++ runtime with it.
 $NotificationsObject = Join-Path $ObjDir "win32_notifications.obj"
-Invoke-Native { & cl.exe /nologo /c /O2 /std:c11 "/Fo$NotificationsObject" $NotificationsSource }
+Invoke-Native { & cl.exe /nologo /c /O2 /MD /std:c11 "/Fo$NotificationsObject" $NotificationsSource }
 if ($LASTEXITCODE -ne 0) {
     Fail "MSVC could not compile $NotificationsSource"
 }
@@ -396,7 +401,7 @@ if ($LASTEXITCODE -ne 0) {
 # SystemMediaTransportControls. Plain C by the same means as the toasts, with its press queue
 # in a header beside it.
 $MediaControlsObject = Join-Path $ObjDir "win32_media_controls.obj"
-Invoke-Native { & cl.exe /nologo /c /O2 /std:c11 "/I$WindowCDir" "/Fo$MediaControlsObject" $MediaControlsSource }
+Invoke-Native { & cl.exe /nologo /c /O2 /MD /std:c11 "/I$WindowCDir" "/Fo$MediaControlsObject" $MediaControlsSource }
 if ($LASTEXITCODE -ne 0) {
     Fail "MSVC could not compile $MediaControlsSource"
 }
@@ -416,13 +421,13 @@ if ($LASTEXITCODE -ne 0) {
 $AvifLibrary = Join-Path $AvifDir "dxc_avif.lib"
 $AvifSlotsSource = Join-Path $NativeDir "c\dxc_avif_graal.c"
 $AvifSlotsObject = Join-Path $ObjDir "dxc_avif_graal.obj"
-Invoke-Native { & cl.exe /nologo /c /O2 /std:c11 "/Fo$AvifSlotsObject" $AvifSlotsSource }
+Invoke-Native { & cl.exe /nologo /c /O2 /MD /std:c11 "/Fo$AvifSlotsObject" $AvifSlotsSource }
 if ($LASTEXITCODE -ne 0) {
     Fail "MSVC could not compile $AvifSlotsSource"
 }
 $WicAvifSource = Join-Path $ProjectDir "windows\native\dxc_wic_avif.c"
 $WicAvifObject = Join-Path $ObjDir "dxc_wic_avif.obj"
-Invoke-Native { & cl.exe /nologo /c /O2 /std:c11 "/Fo$WicAvifObject" $WicAvifSource }
+Invoke-Native { & cl.exe /nologo /c /O2 /MD /std:c11 "/Fo$WicAvifObject" $WicAvifSource }
 if ($LASTEXITCODE -ne 0) {
     Fail "MSVC could not compile $WicAvifSource"
 }
@@ -437,7 +442,7 @@ if ($WebViewOn) {
     if ($LASTEXITCODE -ne 0) { Fail "could not fetch the WebView2 SDK" }
     $WebViewObject = Join-Path $ObjDir "win32_webview.obj"
     $WebViewSource = Join-Path $WebViewDir "c\win32_webview.cpp"
-    Invoke-Native { & cl.exe /nologo /c /O2 /std:c++17 /GR- /EHs-c- "/I$(Join-Path $WebViewDir 'cinterop\include')" "/I$(Join-Path $WebView2Sdk 'include')" "/Fo$WebViewObject" $WebViewSource }
+    Invoke-Native { & cl.exe /nologo /c /O2 /MD /std:c++17 /GR- /EHs-c- "/I$(Join-Path $WebViewDir 'cinterop\include')" "/I$(Join-Path $WebView2Sdk 'include')" "/Fo$WebViewObject" $WebViewSource }
     if ($LASTEXITCODE -ne 0) { Fail "MSVC could not compile $WebViewSource" }
     $WebViewLink = @(
         "-H:NativeLinkerOption=$WebViewObject",
