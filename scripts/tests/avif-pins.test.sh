@@ -28,6 +28,9 @@ has "dav1d is fetched through the checksum" 'fetch_pinned "\$DAV1D_URL" "\$DAV1D
 has "libavif is fetched through the checksum" 'fetch_pinned "\$LIBAVIF_URL" "\$LIBAVIF_SHA256"' "$build"
 has "a checksum mismatch stops the build" 'does not have the pinned sha256' "$build"
 lacks "no source is cloned, which would follow a moved tag" 'git clone' "$build"
+# clang-cl calls itself Clang, so libavif's install merges its archive with `ar -M`, which the
+# MSVC-style archiver does not have: the Windows renderer stopped there.
+has "Windows builds libavif's library and not its install" 'ninja -C "\$build/libavif" avif >' "$build"
 has "CI fetches and checks the sources up front" 'build-avif\.sh" --fetch-only' "$install"
 
 # The build tools are pinned the same way, for every OS CI runs on.

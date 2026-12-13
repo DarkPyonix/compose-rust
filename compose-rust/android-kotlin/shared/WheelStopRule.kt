@@ -156,9 +156,11 @@ internal class StopRuleWheelRun(
                     var last = from
                     // Counting on from the last animation's frame, that frame is this one's
                     // first, at no time passed, and is not waited for again.
-                    val start = if (lastFrame == NO_FRAME) withFrameNanos { it } else lastFrame
-                    var now = start
-                    while (true) {
+                    var start = lastFrame
+
+                    // One frame of the animation; true when the animation ends in it.
+                    fun frame(now: Long): Boolean {
+                        if (start == NO_FRAME) start = now
                         lastFrame = now
                         val fraction =
                             if (millis == 0) 1f else ((now - start) / (millis * NANOS_PER_MILLI)).toFloat().coerceAtMost(1f)
@@ -167,18 +169,24 @@ internal class StopRuleWheelRun(
                         if (!delta.isLowWheelDelta()) {
                             val consumed = dispatch(delta)
                             // Not consumed in full: the container is at its edge, the animation ends.
-                            if (!(delta - consumed).isLowWheelDelta()) break
+                            if (!(delta - consumed).isLowWheelDelta()) return true
                             last += delta
                         }
                         val more = sumPending()
                         if (more != null) {
                             target += more
                             required = !(target - last).isLowWheelDelta()
-                            break
+                            return true
                         }
-                        if (fraction >= 1f) break
-                        now = withFrameNanos { it }
+                        return fraction >= 1f
                     }
+
+                    // Each frame's work runs inside the frame callback, as the fork's does. A
+                    // wheel that arrives later in the same frame is then seen a frame later by
+                    // both; read after the callback returned, it joined this run a frame
+                    // before it joined Compose's.
+                    var ended = start != NO_FRAME && frame(start)
+                    while (!ended) ended = withFrameNanos { frame(it) }
                     if (!required) required = waitNext(millis)
                 }
             }

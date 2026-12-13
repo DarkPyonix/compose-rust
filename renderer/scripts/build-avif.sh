@@ -207,7 +207,18 @@ PKG_CONFIG_PATH="$prefix/lib/pkgconfig" cmake -S "$src/libavif-${LIBAVIF_VERSION
     -DAVIF_LIBXML2=OFF \
     -DAVIF_BUILD_APPS=OFF \
     -DAVIF_BUILD_TESTS=OFF >"$build/libavif-setup.log" 2>&1 || step_failed "libavif did not configure" "$build/libavif-setup.log"
-ninja -C "$build/libavif" install >"$build/libavif-build.log" 2>&1 || step_failed "libavif did not build" "$build/libavif-build.log"
+if [[ "$system" == "windows" ]]; then
+    # Only the library, put in place by hand. libavif's install also builds one archive of
+    # itself and its codecs, with `ar -M` whenever the compiler calls itself Clang; clang-cl
+    # does, and its archiver is llvm-lib, which has no -M and writes nothing. Step 3 makes the
+    # one archive the renderer links anyway, from this library and dav1d's.
+    ninja -C "$build/libavif" avif >"$build/libavif-build.log" 2>&1 || step_failed "libavif did not build" "$build/libavif-build.log"
+    mkdir -p "$prefix/lib" "$prefix/include"
+    cp "$build/libavif/avif_internal.lib" "$prefix/lib/avif.lib"
+    cp -R "$src/libavif-${LIBAVIF_VERSION#v}/include/avif" "$prefix/include/"
+else
+    ninja -C "$build/libavif" install >"$build/libavif-build.log" 2>&1 || step_failed "libavif did not build" "$build/libavif-build.log"
+fi
 
 # 3. The renderer's half, and one library of all three.
 if [[ "$system" == "windows" ]]; then
