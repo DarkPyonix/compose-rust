@@ -21,7 +21,7 @@ import path from 'node:path';
 import { chromium } from 'playwright-core';
 import { parseArguments } from './arguments.mjs';
 import { TestRun } from './teamcity.mjs';
-import { VENDORS_PREFIX, serve } from './serve.mjs';
+import { BROWSER_CHECK_PATH, VENDORS_PREFIX, serve } from './serve.mjs';
 
 async function main() {
     const options = parseArguments(process.argv.slice(2));
@@ -51,9 +51,9 @@ async function main() {
     const version = browser.version();
     const page = await browser.newPage();
     // Asked on the server's own address: a browser names its brands only to a secure context,
-    // which the loopback address is and the empty first page is not. The path is one the
-    // server has nothing for; its "not found" page is enough to ask on.
-    await page.goto(new URL('/which-browser', url).href);
+    // which the loopback address is and the empty first page is not. The server keeps an
+    // empty page for this.
+    await page.goto(new URL(BROWSER_CHECK_PATH, url).href);
     const { userAgent, brands } = await page.evaluate(() => ({
         userAgent: navigator.userAgent,
         brands: navigator.userAgentData?.brands?.map((brand) => brand.brand) ?? [],

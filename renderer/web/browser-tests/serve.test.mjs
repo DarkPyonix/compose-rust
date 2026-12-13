@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { resolveRequest, serve } from './serve.mjs';
+import { BROWSER_CHECK_PATH, resolveRequest, serve } from './serve.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const bundle = path.join(here, 'fixtures', 'bundle');
@@ -31,6 +31,18 @@ test('the server answers both routes with the right content types', async () => 
         assert.match(dependency.headers.get('content-type'), /^text\/javascript/);
         assert.equal(await dependency.text(), 'export default (s) => s;\n');
         assert.equal((await fetch(`${base}/vendors/missing.mjs`)).status, 404);
+    } finally {
+        server.close();
+    }
+});
+
+test('the page the browser is asked on loads, so a navigation to it succeeds', async () => {
+    const server = await serve({ bundle, vendors });
+    try {
+        const page = await fetch(`http://127.0.0.1:${server.address().port}${BROWSER_CHECK_PATH}`);
+        assert.equal(page.status, 200);
+        assert.match(page.headers.get('content-type'), /^text\/html/);
+        assert.notEqual(await page.text(), '');
     } finally {
         server.close();
     }
