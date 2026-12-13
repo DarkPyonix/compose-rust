@@ -34,6 +34,10 @@ has "Windows builds libavif's library and not its install" 'ninja -C "\$build/li
 has "the Windows compile keeps Git Bash from rewriting MSVC options" 'MSYS_NO_PATHCONV=1 clang-cl .*"/I\$\(w "\$prefix/include"\)"' "$build"
 # An application that links the C runtime statically has no import pointers for it, so nothing
 # of the decoder may be compiled for the DLL runtime.
+# cmake looks for libraries only inside the SDK when it builds for iOS, so libavif's own search
+# for dav1d fails there; the script names the one it just built.
+has "libavif is given dav1d's library by path" '-DDAV1D_LIBRARY="\$prefix/lib/libdav1d\.a"' "$build"
+has "libavif is given dav1d's headers by path" '-DDAV1D_INCLUDE_DIR="\$prefix/include"' "$build"
 has "dav1d is built for the static C runtime on Windows" 'runtime_dav1d=\(-Db_vscrt=mt\)' "$build"
 has "libavif is built for the static C runtime on Windows" 'CMAKE_POLICY_DEFAULT_CMP0091=NEW -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded' "$build"
 has "the renderer's half is built for the static C runtime on Windows" 'clang-cl /nologo /c /O2 /MT /Zl' "$build"
