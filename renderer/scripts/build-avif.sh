@@ -54,6 +54,13 @@ die() {
     exit 1
 }
 
+# A step writes to a log of its own; when it fails, the end of that log is the reason, and
+# it is shown here because nothing else says it.
+step_failed() {
+    tail -40 "$2" >&2 || true
+    die "$1" "Full log: $2"
+}
+
 target=""
 out=""
 fetch_only=0
@@ -135,6 +142,9 @@ case "$target" in
     *) die "unknown target '$target'" \
         "known: macos-arm64, macos-x64, ios-arm64, ios-simulator-arm64, linux-x64, linux-arm64, windows-x64" ;;
 esac
+command -v "${cc%% *}" >/dev/null || die "${cc%% *} is not installed" \
+    "It is the C compiler the AVIF decoder is built with for $target." \
+    "Debian and Ubuntu, for linux-arm64 on another machine: apt-get install gcc-aarch64-linux-gnu"
 if [[ "$cpu" == "x86_64" ]]; then
     command -v nasm >/dev/null || die "nasm is not installed" \
         "dav1d's x86-64 assembly needs it; without it the decoder is several times slower."
@@ -167,8 +177,8 @@ meson setup "$build/dav1d" "$src/dav1d-$DAV1D_VERSION" \
     --prefix "$prefix" --libdir lib \
     --buildtype release --default-library static \
     -Denable_tools=false -Denable_tests=false -Denable_examples=false \
-    -Dlogging=false >"$build/dav1d-setup.log"
-ninja -C "$build/dav1d" install >"$build/dav1d-build.log"
+    -Dlogging=false >"$build/dav1d-setup.log" 2>&1 || step_failed "dav1d did not configure" "$build/dav1d-setup.log"
+ninja -C "$build/dav1d" install >"$build/dav1d-build.log" 2>&1 || step_failed "dav1d did not build" "$build/dav1d-build.log"
 
 # 2. libavif, static, reading only (no encoder), with dav1d as its decoder.
 toolchain="$build/toolchain.cmake"
@@ -196,8 +206,8 @@ PKG_CONFIG_PATH="$prefix/lib/pkgconfig" cmake -S "$src/libavif-${LIBAVIF_VERSION
     -DAVIF_LIBSHARPYUV=OFF \
     -DAVIF_LIBXML2=OFF \
     -DAVIF_BUILD_APPS=OFF \
-    -DAVIF_BUILD_TESTS=OFF >"$build/libavif-setup.log"
-ninja -C "$build/libavif" install >"$build/libavif-build.log"
+    -DAVIF_BUILD_TESTS=OFF >"$build/libavif-setup.log" 2>&1 || step_failed "libavif did not configure" "$build/libavif-setup.log"
+ninja -C "$build/libavif" install >"$build/libavif-build.log" 2>&1 || step_failed "libavif did not build" "$build/libavif-build.log"
 
 # 3. The renderer's half, and one library of all three.
 if [[ "$system" == "windows" ]]; then
