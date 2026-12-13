@@ -574,7 +574,7 @@ pub fn use_web_view_handle() -> WebViewHandle {
 /// only this Host's answers; another Host's stay for that Host's own batch.
 pub(crate) fn drain(batch: &mut Batch) {
     DRAINING_COMMANDS.with_borrow_mut(|draining| {
-        COMMANDS.with_borrow_mut(|commands| draining.extend(commands.drain(..)));
+        COMMANDS.with_borrow_mut(|commands| draining.append(commands));
         for (node, command) in draining.drain(..) {
             match command {
                 Command::Action(op, value) => batch.web_view_action(node, op, value),

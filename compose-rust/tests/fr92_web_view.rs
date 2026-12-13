@@ -601,7 +601,7 @@ mod runtime {
             }
         ));
         // Nothing is kept for the frame after.
-        assert!(web_records(&host.render_frame(1).unwrap().to_vec()).is_empty());
+        assert!(web_records(host.render_frame(1).unwrap()).is_empty());
     }
 
     #[test]
@@ -687,7 +687,7 @@ mod runtime {
         second
             .responder
             .answer(200, "text/plain", &[], b"late".to_vec());
-        assert!(web_records(&host.render_frame(1).unwrap().to_vec()).is_empty());
+        assert!(web_records(host.render_frame(1).unwrap()).is_empty());
     }
 
     /// The batch's records with the asset each `Bytes` asset id names, checked to be
@@ -1155,11 +1155,17 @@ mod runtime {
 
         let handle = WebViewHandle::new();
         assert!(!handle.is_bound());
-        assert!(!handle.post_message("{}"), "an unbound handle sends nothing");
+        assert!(
+            !handle.post_message("{}"),
+            "an unbound handle sends nothing"
+        );
         handle.bind(7);
         assert!(handle.is_bound());
         handle.unbind();
         assert!(!handle.is_bound());
-        assert!(!handle.post_message("{}"), "a handle let go of sends nothing");
+        assert!(
+            !handle.post_message("{}"),
+            "a handle let go of sends nothing"
+        );
     }
 }
