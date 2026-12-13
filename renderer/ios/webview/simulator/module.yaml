@@ -20,7 +20,7 @@ repositories:
 dependencies:
   - $compose.runtime
   - $compose.foundation
-  - $compose.material3
+  - org.jetbrains.compose.material3:material3:1.13.0-rc01
   - $compose.ui
   # The same coordinates as the `#webview:` lines of renderer/ios/module.yaml; they move
   # together with the fork pin.
@@ -31,7 +31,11 @@ test-dependencies:
   - $kotlin.test
 
 settings:
-  compose: enabled
+  # The Compose the iOS renderer is built with (renderer/ios/module.yaml): its sources are
+  # compiled here and do not compile against another.
+  compose:
+    enabled: true
+    version: 1.13.0-rc01
   kotlin:
     optIns:
       - kotlinx.cinterop.ExperimentalForeignApi

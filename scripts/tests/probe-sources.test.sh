@@ -22,7 +22,7 @@ sources_of() {
     case "$1" in
         android-scroll) echo "android/scrollprobe/src/shared android/scrollprobe/src/bridge" ;;
         android-webview) echo "android/webview/probe/src/shared android/webview/probe/src/bridge" ;;
-        ios-webview) echo "ios/webview/simulator/src/renderer" ;;
+        ios-webview) echo "ios/webview/simulator/src/renderer ios/webview/simulator/cinterop" ;;
     esac
 }
 origin_of() {
@@ -30,6 +30,7 @@ origin_of() {
         */src/shared) echo "android/src/shared" ;;
         */src/bridge) echo "android/src/bridge" ;;
         */src/renderer) echo "ios/src" ;;
+        */cinterop) echo "ios/cinterop" ;;
     esac
 }
 

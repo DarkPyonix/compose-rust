@@ -11,7 +11,7 @@
 #
 #   android-scroll    renderer/android/scrollprobe       src/shared, src/bridge
 #   android-webview   renderer/android/webview/probe     src/shared, src/bridge
-#   ios-webview       renderer/ios/webview/simulator     src/renderer
+#   ios-webview       renderer/ios/webview/simulator     src/renderer, cinterop
 #
 # Run it before building the probe.
 set -euo pipefail
@@ -40,7 +40,9 @@ case "${1:-}" in
         mirror "$renderer/android/src/shared" "$renderer/android/webview/probe/src/shared"
         mirror "$renderer/android/src/bridge" "$renderer/android/webview/probe/src/bridge" ;;
     ios-webview)
-        mirror "$renderer/ios/src" "$renderer/ios/webview/simulator/src/renderer" ;;
+        mirror "$renderer/ios/src" "$renderer/ios/webview/simulator/src/renderer"
+        # The C declarations the renderer's sources call, which a module keeps in cinterop/.
+        mirror "$renderer/ios/cinterop" "$renderer/ios/webview/simulator/cinterop" ;;
     *)
         echo "usage: probe-sources.sh android-scroll|android-webview|ios-webview" >&2
         exit 2 ;;

@@ -69,3 +69,4 @@ renderer/android/scrollprobe/src/bridge/
 renderer/android/webview/probe/src/shared/
 renderer/android/webview/probe/src/bridge/
 renderer/ios/webview/simulator/src/renderer/
+renderer/ios/webview/simulator/cinterop/
