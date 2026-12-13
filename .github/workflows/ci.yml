@@ -38,6 +38,7 @@ jobs:
       windows_static_consumer: ${{ steps.choose.outputs.windows_static_consumer }}
       test_windows_resize: ${{ steps.choose.outputs.test_windows_resize }}
       test_native_renderer: ${{ steps.choose.outputs.test_native_renderer }}
+      test_windows_renderer: ${{ steps.choose.outputs.test_windows_renderer }}
       test_windows_c: ${{ steps.choose.outputs.test_windows_c }}
       package_windows_host: ${{ steps.choose.outputs.package_windows_host }}
       packager_linux: ${{ steps.choose.outputs.packager_linux }}
@@ -101,6 +102,13 @@ jobs:
     uses: ./.github/workflows/test-native-renderer.yml
     with:
       windows_kit_built: true
+    secrets: inherit
+  # The renderer's own tests on Windows, beside the kit and never inside its build: a red test
+  # must not keep the kit from the jobs and the release that take it.
+  test_windows_renderer:
+    if: needs.plan.outputs.test_windows_renderer == 'true'
+    needs: [plan, windows_static_kit]
+    uses: ./.github/workflows/test-windows-renderer.yml
     secrets: inherit
   test_windows_c:
     if: needs.plan.outputs.test_windows_c == 'true'
