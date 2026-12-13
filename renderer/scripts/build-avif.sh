@@ -172,8 +172,21 @@ cross="$build/meson-cross.txt"
     echo "cpu = '$cpu'"
     echo "endian = 'little'"
 } >"$cross"
+# On Windows every C object of the renderer is compiled for the static C runtime (/MT, as in
+# build-windows.sh), and so are these two libraries and the renderer's half below. Code compiled
+# for the DLL runtime (/MD, both build systems' default) calls the C library through import
+# pointers, which an application that links the runtime statically does not have: its link
+# stopped on libavif's lround and _time64. Code compiled for the static runtime links with
+# either, so the application's build decides, as it does for the rest.
+runtime_dav1d=()
+runtime_avif=()
+if [[ "$system" == "windows" ]]; then
+    runtime_dav1d=(-Db_vscrt=mt)
+    runtime_avif=(-DCMAKE_POLICY_DEFAULT_CMP0091=NEW -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded)
+fi
 meson setup "$build/dav1d" "$src/dav1d-$DAV1D_VERSION" \
     --cross-file "$cross" \
+    ${runtime_dav1d[@]+"${runtime_dav1d[@]}"} \
     --prefix "$prefix" --libdir lib \
     --buildtype release --default-library static \
     -Denable_tools=false -Denable_tests=false -Denable_examples=false \
@@ -200,6 +213,7 @@ PKG_CONFIG_PATH="$prefix/lib/pkgconfig" cmake -S "$src/libavif-${LIBAVIF_VERSION
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX="$prefix" \
     -DCMAKE_PREFIX_PATH="$prefix" \
+    ${runtime_avif[@]+"${runtime_avif[@]}"} \
     -DBUILD_SHARED_LIBS=OFF \
     -DAVIF_CODEC_DAV1D=SYSTEM \
     -DAVIF_LIBYUV=OFF \
@@ -226,7 +240,7 @@ if [[ "$system" == "windows" ]]; then
     # build-windows.sh), "/I<dir>" among them, and the headers are not found. With it off
     # nothing is rewritten, so every path is given in the form the tools read.
     w() { cygpath -m "$1"; }
-    MSYS_NO_PATHCONV=1 clang-cl /nologo /c /O2 /MD /Zl "/I$(w "$prefix/include")" \
+    MSYS_NO_PATHCONV=1 clang-cl /nologo /c /O2 /MT /Zl "/I$(w "$prefix/include")" \
         "$(w "$RENDERER_DIR/desktop/c/dxc_avif.c")" "/Fo$(w "$build/dxc_avif.obj")"
     MSYS_NO_PATHCONV=1 llvm-lib /nologo "/out:$(w "$out/dxc_avif.lib")" "$(w "$build/dxc_avif.obj")" \
         "$(w "$prefix/lib/avif.lib")" "$(w "$prefix/lib/libdav1d.a")"

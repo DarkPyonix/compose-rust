@@ -32,6 +32,13 @@ lacks "no source is cloned, which would follow a moved tag" 'git clone' "$build"
 # MSVC-style archiver does not have: the Windows renderer stopped there.
 has "Windows builds libavif's library and not its install" 'ninja -C "\$build/libavif" avif >' "$build"
 has "the Windows compile keeps Git Bash from rewriting MSVC options" 'MSYS_NO_PATHCONV=1 clang-cl .*"/I\$\(w "\$prefix/include"\)"' "$build"
+# An application that links the C runtime statically has no import pointers for it, so nothing
+# of the decoder may be compiled for the DLL runtime.
+has "dav1d is built for the static C runtime on Windows" 'runtime_dav1d=\(-Db_vscrt=mt\)' "$build"
+has "libavif is built for the static C runtime on Windows" 'CMAKE_POLICY_DEFAULT_CMP0091=NEW -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded' "$build"
+has "the renderer's half is built for the static C runtime on Windows" 'clang-cl /nologo /c /O2 /MT /Zl' "$build"
+if grep -q -- ' /MD ' "$build"; then fail "nothing in the script compiles for the DLL runtime"
+else pass "nothing in the script compiles for the DLL runtime"; fi
 has "the Windows archive step does too" 'MSYS_NO_PATHCONV=1 llvm-lib ' "$build"
 has "CI fetches and checks the sources up front" 'build-avif\.sh" --fetch-only' "$install"
 
