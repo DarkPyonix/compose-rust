@@ -393,7 +393,7 @@ internal object TinyIconFont {
     }
 
     /** Glyph Variations table: widens glyph 1's right edge and right phantom point along `wght`. */
-    private fun gvar(deltaAtMin: Int, deltaAtMax: Int) = table(78) {
+    private fun gvar(deltaAtMin: Int, deltaAtMax: Int) = table(80) {
         // Header (20 bytes)
         short(1)
         short(0)
@@ -403,23 +403,28 @@ internal object TinyIconFont {
         short(2)
         short(0)
         putInt(30)
-        // glyphVariationDataOffsets (6 bytes, uint16 in half-bytes): glyph 0 empty, glyph 1 = 48 bytes
+        // glyphVariationDataOffsets (6 bytes, uint16 in half-bytes): glyph 0 empty, glyph 1 = 50 bytes
         short(0)
         short(0)
-        short(24)
+        short(25)
         // sharedTuples (4 bytes): peak -1.0, peak +1.0 in F2DOT14
         short(-0x4000)
         short(0x4000)
-        // GlyphVariationData for glyph 1 (48 bytes): 2 tuples, data at +12
+        // GlyphVariationData for glyph 1 (50 bytes): 2 tuples, data at +12
         short(2)
         short(12)
-        // TupleVariationHeader 0 (18 bytes of serialized deltas, shared tuple 0, all points)
-        short(18)
-        short(0)
-        // TupleVariationHeader 1 (18 bytes of serialized deltas, shared tuple 1, all points)
-        short(18)
-        short(1)
+        // Each tuple says which points it moves, in point numbers of its own (0x2000). A tuple
+        // with no point numbers at all is read as "every point" by CoreText and skipped by
+        // FreeType, which then varies the advance from HVAR and leaves the outline as it is.
+        // TupleVariationHeader 0 (19 bytes of serialized data, shared tuple 0)
+        short(19)
+        short(0x2000)
+        // TupleVariationHeader 1 (19 bytes of serialized data, shared tuple 1)
+        short(19)
+        short(0x2001)
         for (delta in listOf(deltaAtMin, deltaAtMax)) {
+            // Packed point numbers: a count of 0 is every point of the glyph.
+            put(0)
             // 8 points (4 contour + 4 phantom): X deltas as 16-bit run, Y deltas all zero.
             put(0x47.toByte())
             short(0)
