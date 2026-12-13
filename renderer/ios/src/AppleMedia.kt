@@ -13,7 +13,7 @@ import dev.darkpyonix.composerust.foundation.MediaSystemCommands
 import dev.darkpyonix.composerust.foundation.MediaSystemControls
 import dev.darkpyonix.composerust.protocol.MediaErrorCode
 import kotlinx.cinterop.addressOf
-import kotlinx.cinterop.readBytes
+import kotlinx.cinterop.convert
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.useContents
 import kotlinx.cinterop.usePinned
@@ -72,6 +72,7 @@ import platform.Foundation.NSURL
 import platform.Foundation.NSUUID
 import platform.Foundation.create
 import platform.Foundation.writeToFile
+import platform.posix.memcpy
 import platform.MediaPlayer.MPChangePlaybackPositionCommandEvent
 import platform.MediaPlayer.MPMediaItemPropertyPlaybackDuration
 import platform.MediaPlayer.MPMediaItemPropertyTitle
@@ -262,7 +263,11 @@ class AppleMediaEngine(private val video: Boolean, private val events: MediaEngi
             val height = CVPixelBufferGetHeight(buffer).toInt()
             val rowBytes = CVPixelBufferGetBytesPerRow(buffer).toInt()
             val base = CVPixelBufferGetBaseAddress(buffer) ?: return null
-            val bytes = base.reinterpret<kotlinx.cinterop.ByteVar>().readBytes(rowBytes * height)
+            // One memcpy: `readBytes` copies a byte at a time, and a 1080p picture is eight
+            // million of them.
+            val bytes = ByteArray(rowBytes * height)
+            if (bytes.isEmpty()) return null
+            bytes.usePinned { memcpy(it.addressOf(0), base, bytes.size.convert()) }
             CVPixelBufferUnlockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly)
             val info = ImageInfo(width, height, ColorType.BGRA_8888, ColorAlphaType.OPAQUE)
             return Image.makeRaster(info, bytes, rowBytes).toComposeImageBitmap()
