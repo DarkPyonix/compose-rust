@@ -126,7 +126,7 @@ interface MediaEngine {
     val durationMs: Long
 
     /** The newest decoded picture, or null when there is none newer. Audio answers null. */
-    fun frame(): ImageBitmap?
+    fun frame(): MediaFrame?
 
     fun release()
 
@@ -266,7 +266,7 @@ class MediaPlayback internal constructor(
         private set
     var positionMs by mutableLongStateOf(0L)
         private set
-    var frame by mutableStateOf<ImageBitmap?>(null)
+    var frame by mutableStateOf<MediaFrame?>(null)
         private set
     var videoWidth by mutableIntStateOf(0)
         private set
@@ -649,7 +649,8 @@ private fun VideoSurface(
                 stateDescription = playback.state.name
             },
     ) {
-        val picture = playback.frame ?: poster
+        val posterFrame = remember(poster) { poster?.let(::BitmapMediaFrame) }
+        val picture = playback.frame ?: posterFrame
         Canvas(Modifier.fillMaxSize()) {
             if (picture == null) {
                 drawRect(surface)
@@ -794,8 +795,45 @@ private fun DrawScope.drawSpeakerGlyph(ink: Color, muted: Boolean) {
     }
 }
 
+/**
+ * A decoded picture, which the node draws.
+ *
+ * Not an `ImageBitmap`: making one copies the picture into a bitmap, and a 1080p picture is
+ * eight megabytes thirty times a second. An engine whose platform hands the picture over as
+ * memory it can lend gives a frame that draws from that memory; the others wrap the bitmap
+ * they already have in a [BitmapMediaFrame].
+ */
+interface MediaFrame {
+    val width: Int
+    val height: Int
+
+    /** Draws the whole picture into the rectangle at [dstOffset] of [dstSize]. */
+    fun DrawScope.draw(dstOffset: IntOffset, dstSize: IntSize)
+
+    /** The picture as a bitmap of its own. A copy: for a reader that needs the pixels. */
+    fun toImageBitmap(): ImageBitmap
+}
+
+/** A frame that is a bitmap already. */
+class BitmapMediaFrame(private val bitmap: ImageBitmap) : MediaFrame {
+    override val width: Int get() = bitmap.width
+    override val height: Int get() = bitmap.height
+
+    override fun DrawScope.draw(dstOffset: IntOffset, dstSize: IntSize) {
+        drawImage(
+            bitmap,
+            srcOffset = IntOffset.Zero,
+            srcSize = IntSize(bitmap.width, bitmap.height),
+            dstOffset = dstOffset,
+            dstSize = dstSize,
+        )
+    }
+
+    override fun toImageBitmap(): ImageBitmap = bitmap
+}
+
 /** Draws a frame placed the way an `Image` places its picture. */
-internal fun DrawScope.drawVideoFrame(picture: ImageBitmap, fit: ContentScale) {
+internal fun DrawScope.drawVideoFrame(picture: MediaFrame, fit: ContentScale) {
     val box = size
     val pw = picture.width.toFloat()
     val ph = picture.height.toFloat()
@@ -809,13 +847,12 @@ internal fun DrawScope.drawVideoFrame(picture: ImageBitmap, fit: ContentScale) {
     }
     val dw = (pw * sx).roundToInt()
     val dh = (ph * sy).roundToInt()
-    drawImage(
-        picture,
-        srcOffset = IntOffset.Zero,
-        srcSize = IntSize(picture.width, picture.height),
-        dstOffset = IntOffset(((box.width - dw) / 2f).roundToInt(), ((box.height - dh) / 2f).roundToInt()),
-        dstSize = IntSize(dw, dh),
-    )
+    with(picture) {
+        draw(
+            dstOffset = IntOffset(((box.width - dw) / 2f).roundToInt(), ((box.height - dh) / 2f).roundToInt()),
+            dstSize = IntSize(dw, dh),
+        )
+    }
 }
 
 /** `m:ss`, or `h:mm:ss` from an hour on. */

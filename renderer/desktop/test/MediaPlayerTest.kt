@@ -33,6 +33,8 @@ import dev.darkpyonix.composerust.foundation.MediaSystemControls
 import dev.darkpyonix.composerust.foundation.MediaTransportCalls
 import dev.darkpyonix.composerust.foundation.MediaTransportControls
 import dev.darkpyonix.composerust.foundation.WindowsMediaSession
+import dev.darkpyonix.composerust.foundation.BitmapMediaFrame
+import dev.darkpyonix.composerust.foundation.MediaFrame
 import dev.darkpyonix.composerust.foundation.drawVideoFrame
 import dev.darkpyonix.composerust.foundation.formatMediaTime
 import dev.darkpyonix.composerust.protocol.ColorScheme
@@ -115,7 +117,7 @@ private class FakeEngine(val video: Boolean, val events: MediaEngineEvents) : Me
     override fun setVolume(volume: Float) { this.volume = volume }
     override fun setLooping(looping: Boolean) { this.looping = looping }
     override fun setRate(rate: Float) { this.rate = rate }
-    override fun frame(): ImageBitmap? = nextFrame.also { nextFrame = null }
+    override fun frame(): MediaFrame? = nextFrame?.let(::BitmapMediaFrame).also { nextFrame = null }
     override fun release() { released = true }
 }
 
@@ -507,7 +509,7 @@ class MediaPlayerTest {
         val scope = CanvasDrawScope()
         val draw = {
             scope.draw(Density(1f), LayoutDirection.Ltr, canvas, Size(1920f, 1080f)) {
-                drawVideoFrame(frame, ContentScale.Fit)
+                drawVideoFrame(BitmapMediaFrame(frame), ContentScale.Fit)
             }
         }
         repeat(30) { draw() }
