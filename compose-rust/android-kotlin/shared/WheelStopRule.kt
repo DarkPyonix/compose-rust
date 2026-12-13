@@ -68,6 +68,8 @@ internal class StopRuleWheelRun(
     override var isRunning: Boolean by mutableStateOf(false)
         private set
 
+    override var onStopped: (() -> Unit)? = null
+
     override fun onWheel(event: PointerEvent, delta: Offset) {
         if (event.type != PointerEventType.Scroll) return
         val modifierNode = node.node
@@ -169,6 +171,7 @@ internal class StopRuleWheelRun(
             }
         } finally {
             isRunning = false
+            onStopped?.invoke()
         }
     }
 }

@@ -8,7 +8,11 @@ import androidx.compose.foundation.gestures.mouseWheelScrollDelta
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.unit.IntSize
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 // Compose's own mouse wheel rules, on the Compose fork this renderer is built with. The fork
 // opens them as `mouseWheelScrollDelta` (how far one wheel event scrolls a container of a given
@@ -26,8 +30,23 @@ internal val wheelScrollRule: WheelScrollRule? = object : WheelScrollRule {
     override fun follow(node: CompositionLocalConsumerModifierNode, dispatch: (Offset) -> Offset): WheelRun = object : WheelRun {
         private val run = MouseWheelScrollRun(node, dispatch)
 
-        override fun onWheel(event: PointerEvent, delta: Offset) = run.onWheel(event, delta)
+        // The fork's run says only whether it is running, as snapshot state, so its end is
+        // watched for: once it has started, and then stopped.
+        private var watching: Job? = null
+
+        override fun onWheel(event: PointerEvent, delta: Offset) {
+            run.onWheel(event, delta)
+            if (watching?.isActive == true || !node.node.isAttached) return
+            watching = node.node.coroutineScope.launch {
+                snapshotFlow { run.isRunning }.first { it }
+                snapshotFlow { run.isRunning }.first { !it }
+                watching = null
+                onStopped?.invoke()
+            }
+        }
 
         override val isRunning: Boolean get() = run.isRunning
+
+        override var onStopped: (() -> Unit)? = null
     }
 }
