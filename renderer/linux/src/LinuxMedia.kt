@@ -235,17 +235,18 @@ internal object GStreamer {
         valueUnset(gvalue)
     }
 
-    // Fundamental GTypes, which are their number shifted left by two.
-    private const val TYPE_BOOLEAN = 5uL shl 2
-    private const val TYPE_INT = 6uL shl 2
-    private const val TYPE_UINT = 7uL shl 2
-    private const val TYPE_INT64 = 10uL shl 2
-    private const val TYPE_UINT64 = 11uL shl 2
-    private const val TYPE_ENUM = 12uL shl 2
-    private const val TYPE_DOUBLE = 15uL shl 2
-    private const val TYPE_STRING = 16uL shl 2
-    private const val TYPE_BOXED = 18uL shl 2
-    private const val TYPE_OBJECT = 20uL shl 2
+    // Fundamental GTypes, which are their number shifted left by two (G_TYPE_BOOLEAN is 5,
+    // so 20). Written out, because a shift of an unsigned number is not a constant to Kotlin.
+    private const val TYPE_BOOLEAN = 20uL
+    private const val TYPE_INT = 24uL
+    private const val TYPE_UINT = 28uL
+    private const val TYPE_INT64 = 40uL
+    private const val TYPE_UINT64 = 44uL
+    private const val TYPE_ENUM = 48uL
+    private const val TYPE_DOUBLE = 60uL
+    private const val TYPE_STRING = 64uL
+    private const val TYPE_BOXED = 72uL
+    private const val TYPE_OBJECT = 80uL
 
     // GstState
     const val STATE_NULL = 1

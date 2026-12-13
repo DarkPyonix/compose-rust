@@ -28,6 +28,18 @@ has "dav1d is fetched through the checksum" 'fetch_pinned "\$DAV1D_URL" "\$DAV1D
 has "libavif is fetched through the checksum" 'fetch_pinned "\$LIBAVIF_URL" "\$LIBAVIF_SHA256"' "$build"
 has "a checksum mismatch stops the build" 'does not have the pinned sha256' "$build"
 lacks "no source is cloned, which would follow a moved tag" 'git clone' "$build"
+# clang-cl calls itself Clang, so libavif's install merges its archive with `ar -M`, which the
+# MSVC-style archiver does not have: the Windows renderer stopped there.
+has "Windows builds libavif's library and not its install" 'ninja -C "\$build/libavif" avif >' "$build"
+has "the Windows compile keeps Git Bash from rewriting MSVC options" 'MSYS_NO_PATHCONV=1 clang-cl .*"/I\$\(w "\$prefix/include"\)"' "$build"
+# An application that links the C runtime statically has no import pointers for it, so nothing
+# of the decoder may be compiled for the DLL runtime.
+has "dav1d is built for the static C runtime on Windows" 'runtime_dav1d=\(-Db_vscrt=mt\)' "$build"
+has "libavif is built for the static C runtime on Windows" 'CMAKE_POLICY_DEFAULT_CMP0091=NEW -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded' "$build"
+has "the renderer's half is built for the static C runtime on Windows" 'clang-cl /nologo /c /O2 /MT /Zl' "$build"
+if grep -q -- ' /MD ' "$build"; then fail "nothing in the script compiles for the DLL runtime"
+else pass "nothing in the script compiles for the DLL runtime"; fi
+has "the Windows archive step does too" 'MSYS_NO_PATHCONV=1 llvm-lib ' "$build"
 has "CI fetches and checks the sources up front" 'build-avif\.sh" --fetch-only' "$install"
 
 # The build tools are pinned the same way, for every OS CI runs on.
@@ -58,6 +70,31 @@ else
     else
         fail "a refused tarball is left behind"
     fi
+fi
+rm -rf "$work"
+
+# --fetch-only names no target, so it has to finish before the script asks which target it is
+# building for. CI's install step runs it that way on every runner. Stub tools stand in for
+# meson, ninja and cmake, and the two source folders are already there, so nothing downloads.
+dav1d="$(sed -n 's/^DAV1D_VERSION="\(.*\)"$/\1/p' "$build")"
+libavif="$(sed -n 's/^LIBAVIF_VERSION="v\(.*\)"$/\1/p' "$build")"
+work="$repo/.scratch/avif-fetch-only-test"
+rm -rf "$work"; mkdir -p "$work/renderer/scripts" "$work/stubs" \
+    "$work/.scratch/avif/src/dav1d-$dav1d" "$work/.scratch/avif/src/libavif-$libavif"
+cp "$build" "$work/renderer/scripts/build-avif.sh"
+for tool in meson ninja cmake; do
+    printf '#!/bin/sh\nexit 0\n' >"$work/stubs/$tool"
+    chmod +x "$work/stubs/$tool"
+done
+if out="$(PATH="$work/stubs:$PATH" bash "$work/renderer/scripts/build-avif.sh" --fetch-only 2>&1)"; then
+    pass "--fetch-only needs no target"
+else
+    fail "--fetch-only needs no target (it said: $out)"
+fi
+if PATH="$work/stubs:$PATH" bash "$work/renderer/scripts/build-avif.sh" --target nowhere --out "$work/out" >/dev/null 2>&1; then
+    fail "a target nobody knows is refused"
+else
+    pass "a target nobody knows is refused"
 fi
 rm -rf "$work"
 

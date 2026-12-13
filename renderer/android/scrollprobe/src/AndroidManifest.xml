@@ -12,5 +12,8 @@
         <activity
             android:name="dev.darkpyonix.composerust.android.ImageProbeActivity"
             android:exported="true" />
+        <activity
+            android:name="dev.darkpyonix.composerust.android.NativeViewProbeActivity"
+            android:exported="true" />
     </application>
 </manifest>

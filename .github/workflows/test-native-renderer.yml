@@ -554,6 +554,13 @@ jobs:
           ./renderer/desktop/scripts/ios-smoke-test.sh \
             --navigation --screenshot "${RUNNER_TEMP}/ios-navigation.png"
 
+      - name: Simulator run to the background and back (FR-93)
+        # Another application comes to the front and this one returns, and the host has to
+        # hear each once, in order.
+        env:
+          DXC_REQUIRE_IOS_SIMULATOR: '1'
+        run: bash scripts/tests/ios-lifecycle-simulator.test.sh
+
       - name: Package the iOS renderer as an XCFramework
         # Both slices in one bundle, which is the only form Xcode links directly. A bare
         # .a would make every consumer pick the right slice by hand and would break the

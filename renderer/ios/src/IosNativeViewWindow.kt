@@ -35,6 +35,7 @@ import platform.UIKit.UITextViewTextDidBeginEditingNotification
 import platform.UIKit.UITextViewTextDidEndEditingNotification
 import platform.UIKit.UIView
 import platform.UIKit.UIWindow
+import platform.UIKit.endEditing
 import platform.darwin.NSObject
 import platform.darwin.NSObjectProtocol
 

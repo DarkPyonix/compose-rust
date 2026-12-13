@@ -81,7 +81,11 @@ interface WebViewNodeEvents {
     /** A main-frame navigation is about to start. Answered synchronously by the Host's handler. */
     fun navigationStarting(url: String, userInitiated: Boolean): WebNavigationVerdict
 
-    fun newWindowRequested(url: String)
+    /**
+     * The page asked for a new window. None opens. [userInitiated] is true where the platform
+     * says the reader asked (the web's frames do); a platform that does not say reports false.
+     */
+    fun newWindowRequested(url: String, userInitiated: Boolean)
     fun loadFinished(url: String, success: Boolean)
     fun titleChanged(title: String)
 

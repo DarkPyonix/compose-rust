@@ -120,7 +120,7 @@ private class NodeEvents : WebViewNodeEvents {
     val unavailable = ArrayList<String>()
     override fun unavailable(reason: String) { unavailable += reason }
     override fun navigationStarting(url: String, userInitiated: Boolean) = WebNavigationVerdict.NoHandler
-    override fun newWindowRequested(url: String) {}
+    override fun newWindowRequested(url: String, userInitiated: Boolean) {}
     override fun loadFinished(url: String, success: Boolean) {}
     override fun titleChanged(title: String) {}
     override fun message(json: String) {}

@@ -6823,6 +6823,8 @@ Button!("Skip 30s", move || skip.seek_by(Duration::from_secs(30)));
 11. Linux에서 GStreamer를 찾을 수 없게 한 환경은 `MediaError(Unavailable)`와 대체 내용이다(`fr96_linux_without_gstreamer_draws_the_fallback`).
 12. `url`과 `asset`을 함께 준 노드, 모르는 `MediaOp`, 미디어 노드가 아닌 노드의 `MediaAction`은 `ProtocolError`다(`fr96_bad_media_records_are_protocol_errors`).
 13. 1080p30 영상 재생 중 프레임 시간을 영상 없는 같은 화면과 비교해 기록한다. 예산은 NFR-9의 10% 이내다. 대상마다 숫자를 이 항목에 적는다. 예산을 넘는 대상이 있으면 그 대상의 GPU 텍스처 경로를 별도 항목으로 연다(`fr96_video_frame_cost_is_recorded`).
+    - macOS(Apple silicon, 디버그 Kotlin/Native 시험 바이너리, 2026-12-13): 영상이 있을 때 프레임당 10.136 ms, 없을 때 0.378 ms다. 차이는 9.758 ms로 30 fps 프레임의 29.3%이고, 예산(3.33 ms)을 넘는다. 74프레임을 쟀다. `fr96_video_frame_cost_is_recorded_macos`는 예산을 넘는 동안 실패한다.
+    - Apple 대상(macOS, iOS)의 GPU 텍스처 경로(`Agreed`, 이슈 #1230, 구현 전, [leader, 2026-12-13]): 영상 출력에서 IOSurface 기반 Metal 호환 버퍼를 받아, 프레임마다 Skia가 그리는 Metal 장치의 텍스처로 감싸 그린다. 픽셀을 CPU로 복사하지 않는다. CPU 경로는 그릴 Metal 컨텍스트가 없는 곳(화면 밖 시험)에만 남는다. 수용 기준은 단언을 바꾸지 않은 `fr96_video_frame_cost_is_recorded_macos`와 `fr96_video_frame_cost_is_recorded_ios`가 통과하고 그 숫자가 이 항목에 적히는 것, `fr96_video_draws_decoded_frames`가 두 대상에서 그대로 통과하는 것이다. 1080p 영상은 macOS와 iOS의 실제 화면에서 손으로도 확인한다.
 14. 와이어의 위젯, 속성, 이벤트, 명령이 Rust와 Kotlin에서 같은 바이트로 인코딩되고 디코딩된다. 체크인된 프로토콜 벡터에 덧붙고 기존 레코드는 그대로다(`fr96_media_records_round_trip`).
 15. 재생 중인 노드가 미디어 키의 재생/멈춤으로 멈추고 `MediaStateChanged(Paused)`가 오며, OS의 지금 재생 중 정보에 제목과 길이가 있다(`fr96_media_keys_and_now_playing`). OS 쪽 표시는 대상마다 손으로도 확인한다.
 16. `background=false`인 노드는 앱이 백그라운드로 가면 `Paused`가 오고, `background=true`인 노드는 계속 `Playing`이다(`fr96_background_playback_is_opt_in`, iOS와 Android).

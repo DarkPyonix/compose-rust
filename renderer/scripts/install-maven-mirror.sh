@@ -16,7 +16,9 @@
 #
 # Prints the shell lines that export what later builds read, for `eval`:
 # COMPOSE_MAVEN_MIRROR names the mirror to the fork's own repository lists, which an init
-# script cannot reach (a buildscript block of a script applied with `apply from:`).
+# script cannot reach (a buildscript block of a script applied with `apply from:`). It is
+# written without a trailing slash, as the fork's own workflows write it: the fork's skiko
+# scripts append "/org/..." to it, and Google's mirror answers a "//" in the path with 404.
 # KOTLIN_DEFAULT_MAVEN_CENTRAL_URL is where Amper (`./kotlin`) takes Maven Central from, for
 # its own Kotlin build tools as well as the project's dependencies. Amper reads no Maven
 # settings.xml mirror, and without this it asks repo1.maven.org directly.
@@ -54,11 +56,11 @@ sed "s#@MIRROR@#$mirror#" "$script_dir/maven-central-mirror.gradle" \
     > "$init_d/dxc-maven-central-mirror.gradle"
 echo "==> Gradle reads Maven Central through $mirror first" >&2
 
-printf 'export COMPOSE_MAVEN_MIRROR=%q\n' "$mirror"
+printf 'export COMPOSE_MAVEN_MIRROR=%q\n' "${mirror%/}"
 printf 'export KOTLIN_DEFAULT_MAVEN_CENTRAL_URL=%q\n' "${mirror%/}"
 if [[ $github_env -eq 1 ]]; then
     {
-        echo "COMPOSE_MAVEN_MIRROR=$mirror"
+        echo "COMPOSE_MAVEN_MIRROR=${mirror%/}"
         echo "DXC_MAVEN_CENTRAL_MIRROR=$mirror"
         echo "KOTLIN_DEFAULT_MAVEN_CENTRAL_URL=${mirror%/}"
     } >> "$GITHUB_ENV"

@@ -3,7 +3,7 @@
 #
 # A project of its own (this folder has its own project.yaml), not part of renderer/project.yaml: it needs the
 # toolkit's apple-webview, which only a renderer with web content links. Its sources are the
-# iOS renderer's (src/renderer is a link to renderer/ios/src) and the files of
+# iOS renderer's (renderer/scripts/probe-sources.sh links them into src/renderer before a build) and the files of
 # renderer/ios/webview, so it tests exactly what a renderer built with COMPOSE_RUST_WEBVIEW=1
 # compiles. Run from this folder:
 #   ../../../kotlin test -p iosSimulatorArm64
@@ -20,7 +20,7 @@ repositories:
 dependencies:
   - $compose.runtime
   - $compose.foundation
-  - $compose.material3
+  - org.jetbrains.compose.material3:material3:1.13.0-rc01
   - $compose.ui
   # The same coordinates as the `#webview:` lines of renderer/ios/module.yaml; they move
   # together with the fork pin.
@@ -31,7 +31,11 @@ test-dependencies:
   - $kotlin.test
 
 settings:
-  compose: enabled
+  # The Compose the iOS renderer is built with (renderer/ios/module.yaml): its sources are
+  # compiled here and do not compile against another.
+  compose:
+    enabled: true
+    version: 1.13.0-rc01
   kotlin:
     optIns:
       - kotlinx.cinterop.ExperimentalForeignApi

@@ -145,6 +145,18 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# The native image's objects are compiled for the C runtime the image links.
+# ---------------------------------------------------------------------------
+
+# native-image links the DLL runtime, and the JDK's static libraries say so. Run 49114498739
+# stopped at LNK2038: win32_direct_manipulation.obj, compiled with cl.exe's default, recorded
+# the static one.
+compiles="$(grep -c -- '& cl\.exe /nologo /c ' "$renderer/desktop/scripts/build-native-windows.ps1" || true)"
+with_md="$(grep -c -- '& cl\.exe /nologo /c /O2 /MD ' "$renderer/desktop/scripts/build-native-windows.ps1" || true)"
+[[ "$compiles" -gt 0 && "$compiles" == "$with_md" ]] ||
+    fail "build-native-windows.ps1 compiles $compiles objects and $with_md of them for the DLL runtime (/MD)"
+
+# ---------------------------------------------------------------------------
 # Every source of the window's own that win32_window.c calls into is compiled and linked.
 # ---------------------------------------------------------------------------
 
@@ -207,6 +219,27 @@ grep -q '^unset RUSTFLAGS' "$repo_root/scripts/check-windows-consumer.sh" ||
     fail "check-windows-consumer.sh does not clear RUSTFLAGS, so it cannot show an application needs none"
 grep -Eq '^build "\$fixture/Cargo.toml" shared$' "$repo_root/scripts/check-windows-consumer.sh" ||
     fail "check-windows-consumer.sh does not build the consumer with nothing set first"
+
+# build-windows.sh compiles the entry points with konanc itself, outside Amper, so the opt-ins
+# the module declares for them reach that call only if the script repeats each one. One left
+# out is a compile error in the entry points, and the kit job publishes nothing.
+entry_module="$repo_root/renderer/staticlib-windows/module.yaml"
+while IFS= read -r marker; do
+    grep -q -- "-opt-in $marker" "$build_script" ||
+        fail "build-windows.sh's konanc call lacks -opt-in $marker, which staticlib-windows/module.yaml declares"
+done < <(sed -n '/^    optIns:/,/^[^ #]/p' "$entry_module" | sed -n 's/^      - \([A-Za-z0-9_.]*\)$/\1/p')
+[[ -n "$(sed -n '/^    optIns:/,/^[^ #]/p' "$entry_module" | sed -n 's/^      - \([A-Za-z0-9_.]*\)$/\1/p')" ]] ||
+    fail "no opt-in was read from staticlib-windows/module.yaml, so the check above checks nothing"
+
+# The job that runs build-windows.sh names its image. windows-latest moves to a newer Visual
+# Studio by itself, and that one's C++ library refused the clang Kotlin/Native brings, so the
+# kit stopped building with no change here.
+static_workflow="$repo_root/.github/workflows/windows-static.yml"
+renderer_job="$(sed -n '/^  renderer:$/,/^  consumer:$/p' "$static_workflow")"
+grep -q 'build-windows.sh' <<< "$renderer_job" ||
+    fail "the renderer job of windows-static.yml no longer runs build-windows.sh, so the image check reads the wrong job"
+grep -Eq '^    runs-on: windows-20[0-9]{2}$' <<< "$renderer_job" ||
+    fail "the job that runs build-windows.sh does not name a Windows image by its year"
 
 # The CI job is the only place this renderer runs on Windows; a hosted runner has no graphics
 # card, and the window takes the software adapter there by itself. The gate has to run it.

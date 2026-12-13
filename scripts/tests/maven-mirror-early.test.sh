@@ -58,7 +58,7 @@ grep -q "def mirror = 'https://maven-central.storage-download.googleapis.com/mav
 check $? "on a GitHub runner it installs Google's Maven Central mirror into init.d"
 ! grep -q '@MIRROR@' "$installed" 2>/dev/null && [ -s "$installed" ]
 check $? "the installed script has no placeholder left"
-(eval "$out"; [ "${COMPOSE_MAVEN_MIRROR:-}" = "https://maven-central.storage-download.googleapis.com/maven2/" ])
+(eval "$out"; [ "${COMPOSE_MAVEN_MIRROR:-}" = "https://maven-central.storage-download.googleapis.com/maven2" ])
 check $? "it prints the export of COMPOSE_MAVEN_MIRROR for eval"
 (eval "$out"; [ "${KOTLIN_DEFAULT_MAVEN_CENTRAL_URL:-}" = "https://maven-central.storage-download.googleapis.com/maven2" ])
 check $? "it points Amper at the same mirror (KOTLIN_DEFAULT_MAVEN_CENTRAL_URL)"
@@ -77,7 +77,7 @@ check $? "off a GitHub runner, with nothing named, it installs no mirror"
 
 rm -rf "$work/gh"; : > "$work/github-env"
 INSTALL_ARGS=--github-env run_install GITHUB_ACTIONS=true GITHUB_ENV="$work/github-env" >/dev/null
-grep -qx 'COMPOSE_MAVEN_MIRROR=https://maven-central.storage-download.googleapis.com/maven2/' "$work/github-env" &&
+grep -qx 'COMPOSE_MAVEN_MIRROR=https://maven-central.storage-download.googleapis.com/maven2' "$work/github-env" &&
     grep -qx 'DXC_MAVEN_CENTRAL_MIRROR=https://maven-central.storage-download.googleapis.com/maven2/' "$work/github-env" &&
     grep -qx 'KOTLIN_DEFAULT_MAVEN_CENTRAL_URL=https://maven-central.storage-download.googleapis.com/maven2' "$work/github-env"
 check $? "--github-env exports COMPOSE_MAVEN_MIRROR and DXC_MAVEN_CENTRAL_MIRROR to later steps"

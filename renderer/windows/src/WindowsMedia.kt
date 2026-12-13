@@ -37,6 +37,7 @@ import kotlinx.cinterop.ptr
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.set
 import kotlinx.cinterop.staticCFunction
+import kotlinx.cinterop.toKString
 import kotlinx.cinterop.toLong
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
@@ -250,7 +251,7 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
     }
 
     private fun writeTemporary(bytes: ByteArray): String {
-        val directory = platform.posix.getenv("TEMP")?.let { kotlinx.cinterop.toKStringFromUtf8(it) } ?: "."
+        val directory = platform.posix.getenv("TEMP")?.toKString() ?: "."
         val path = "$directory\\compose-rust-media-$slot-${hashCode()}"
         val file = platform.posix.fopen(path, "wb")
         if (file != null) {

@@ -13,8 +13,14 @@ class IosWheelScrollTest {
         // UiKitScrollConfig: scrollDelta times 64 dp, negated. At three pixels to the dp a
         // scrollDelta of -1 is 192 pixels, and one of 0.5 across is -96.
         val unit = with(Density(3f)) { 64.dp.toPx() }
-        assertEquals(Offset(0f, 192f), iosWheelPixels(unit, Offset(0f, -1f)))
-        assertEquals(Offset(-96f, 0f), iosWheelPixels(unit, Offset(0.5f, 0f)))
-        assertEquals(Offset.Zero, iosWheelPixels(unit, Offset.Zero))
+        // By component: a step of nothing comes out as -0.0, which is the same distance as 0.0
+        // and not the same `Offset`.
+        fun assertStep(x: Float, y: Float, actual: Offset) {
+            assertEquals(x, actual.x, 0.001f, "across, of $actual")
+            assertEquals(y, actual.y, 0.001f, "along, of $actual")
+        }
+        assertStep(0f, 192f, iosWheelPixels(unit, Offset(0f, -1f)))
+        assertStep(-96f, 0f, iosWheelPixels(unit, Offset(0.5f, 0f)))
+        assertStep(0f, 0f, iosWheelPixels(unit, Offset.Zero))
     }
 }

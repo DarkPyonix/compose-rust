@@ -137,8 +137,12 @@ while IFS= read -r stale; do rm -rf "$stale"; done < <(compile_task_dirs)
 # Web content or not, as COMPOSE_RUST_WEBVIEW asks (scripts/webview-variant.sh).
 source "$PROJECT_DIR/scripts/webview-variant.sh"
 webview_variant_begin "$PROJECT_DIR/windows"
-echo "==> kotlin build -m windows -m staticlib-windows ($amper_platform)"
-(cd "$PROJECT_DIR" && "$KOTLIN_WRAPPER" --log-level=debug build -m windows -m staticlib-windows) \
+# The two compile tasks and not `build`: `build` also links the module's test executable,
+# and a MinGW link has no Skia to give it (Skia and skiko's C++ half are MSVC, linked by the
+# Host). The names are the ones the toolchain gives the tasks, with the platform capitalised.
+compile_tasks=(":windows:compile${amper_platform^}Debug" ":staticlib-windows:compile${amper_platform^}Debug")
+echo "==> kotlin task ${compile_tasks[*]}"
+(cd "$PROJECT_DIR" && "$KOTLIN_WRAPPER" --log-level=debug task "${compile_tasks[@]}") \
     >"$build_log" 2>&1 || { tail -80 "$build_log" >&2; die "the windows module did not compile" "Full log: $build_log"; }
 
 klibs="$(while IFS= read -r dir; do
@@ -197,7 +201,8 @@ entry_source="$PROJECT_DIR/staticlib-windows/src/WindowsEntryPoints.kt"
 arguments="$LOG_DIR/$amper_platform-konanc.args"
 {
     printf '%s\n' -produce static -target "$konan_target" "$optimization" \
-        -module-name compose_rust_renderer -opt-in kotlin.experimental.ExperimentalNativeApi
+        -module-name compose_rust_renderer -opt-in kotlin.experimental.ExperimentalNativeApi \
+        -opt-in kotlin.native.SymbolNameIsInternal
     echo "\"-library=$(tool_path "$klib")\""
     while IFS= read -r line; do
         [[ "$host" == windows ]] && line="$(cygpath -m "$line")"

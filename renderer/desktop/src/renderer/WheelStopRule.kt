@@ -3,7 +3,7 @@ package dev.darkpyonix.composerust.foundation
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameMillis
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -35,6 +35,9 @@ import kotlin.math.roundToInt
 //   moved; a frame that is not consumed in full ends the animation. Each frame also adds every
 //   delta queued since to the target, and ends the animation; the step then runs again at once
 //   when the target is not within half a pixel of where the animation is.
+// - An animation counts its time from its first frame. One that runs again at once counts from
+//   the frame the one before it ended in (the fork animates one state with
+//   `sequentialAnimation`), so the frame after a delta joined already moves.
 // - When the animation ended any other way, the run waits 50 ms less the animation's length,
 //   and not at all when that is 0 or less.
 // - A delta that arrives in a wait replaces the target and starts the animation over from
@@ -44,6 +47,8 @@ import kotlin.math.roundToInt
 
 private const val SCROLL_PROGRESS_TIMEOUT = 50L
 private const val MAX_ANIMATION_DURATION = 100
+private const val NANOS_PER_MILLI = 1_000_000.0
+private const val NO_FRAME = Long.MIN_VALUE
 private val ANIMATION_THRESHOLD = 6.dp
 private val ANIMATION_SPEED = 1.dp
 
@@ -67,6 +72,8 @@ internal class StopRuleWheelRun(
 
     override var isRunning: Boolean by mutableStateOf(false)
         private set
+
+    override var onStopped: (() -> Unit)? = null
 
     override fun onWheel(event: PointerEvent, delta: Offset) {
         if (event.type != PointerEventType.Scroll) return
@@ -118,11 +125,15 @@ internal class StopRuleWheelRun(
         if (target.isLowWheelDelta()) return
         // Where the animation has reached, from the start of the current target.
         var animated = Offset.Zero
+        // The frame the last animation ended in, for the one that runs again at once to count
+        // from; none before the first animation and after a wait.
+        var lastFrame = NO_FRAME
 
         suspend fun waitNext(animationMillis: Int): Boolean {
             val next = awaitNext(animationMillis) ?: return false
             target = next
             animated = Offset.Zero
+            lastFrame = NO_FRAME
             return !next.isLowWheelDelta()
         }
 
@@ -143,32 +154,45 @@ internal class StopRuleWheelRun(
                     val goal = target
                     val millis = ((goal - from).getDistance() / speed).roundToInt().coerceAtMost(MAX_ANIMATION_DURATION)
                     var last = from
-                    var start = -1L
-                    while (true) {
-                        val now = withFrameMillis { it }
-                        if (start < 0) start = now
-                        val fraction = if (millis == 0) 1f else ((now - start).toFloat() / millis).coerceAtMost(1f)
+                    // Counting on from the last animation's frame, that frame is this one's
+                    // first, at no time passed, and is not waited for again.
+                    var start = lastFrame
+
+                    // One frame of the animation; true when the animation ends in it.
+                    fun frame(now: Long): Boolean {
+                        if (start == NO_FRAME) start = now
+                        lastFrame = now
+                        val fraction =
+                            if (millis == 0) 1f else ((now - start) / (millis * NANOS_PER_MILLI)).toFloat().coerceAtMost(1f)
                         animated = from + (goal - from) * fraction
                         val delta = animated - last
                         if (!delta.isLowWheelDelta()) {
                             val consumed = dispatch(delta)
                             // Not consumed in full: the container is at its edge, the animation ends.
-                            if (!(delta - consumed).isLowWheelDelta()) break
+                            if (!(delta - consumed).isLowWheelDelta()) return true
                             last += delta
                         }
                         val more = sumPending()
                         if (more != null) {
                             target += more
                             required = !(target - last).isLowWheelDelta()
-                            break
+                            return true
                         }
-                        if (fraction >= 1f) break
+                        return fraction >= 1f
                     }
+
+                    // Each frame's work runs inside the frame callback, as the fork's does. A
+                    // wheel that arrives later in the same frame is then seen a frame later by
+                    // both; read after the callback returned, it joined this run a frame
+                    // before it joined Compose's.
+                    var ended = start != NO_FRAME && frame(start)
+                    while (!ended) ended = withFrameNanos { frame(it) }
                     if (!required) required = waitNext(millis)
                 }
             }
         } finally {
             isRunning = false
+            onStopped?.invoke()
         }
     }
 }

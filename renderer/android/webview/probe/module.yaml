@@ -7,7 +7,7 @@
 #
 # A project of its own (this folder has its own project.yaml; run renderer/kotlin from here), not a module of renderer/project.yaml: it needs
 # the toolkit's android-webview, which only a renderer with web content links. Its sources are
-# the Android renderer's (src/shared and src/bridge are links to them) and the files of
+# the Android renderer's (renderer/scripts/probe-sources.sh links them into src/shared and src/bridge before a build) and the files of
 # renderer/android/webview, so it tests exactly what an application with the `webview` feature
 # compiles.
 product: android/app
@@ -23,6 +23,8 @@ dependencies:
   - $compose.material3
   - $compose.ui
   - androidx.activity:activity-compose:1.13.0
+  # The renderer's sources read AVIF with libavif's Android library where the system cannot.
+  - org.aomedia.avif.android:avif:1.3.0.841110fd
   # The same coordinates as the `#webview:` line of renderer/android/module.yaml; they move
   # together with the fork pin.
   - org.thisisthepy.compose.window:android-webview:1.13.0-rc01-ext.2

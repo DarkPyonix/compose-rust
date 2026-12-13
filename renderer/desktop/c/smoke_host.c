@@ -671,6 +671,9 @@ HOST_EXPORT int32_t compose_rust_host_init(
     return STATUS_OK;
 }
 
+/* The two event kinds the host tells apart from a press. */
+enum { EVENT_LIFECYCLE_START = 19, EVENT_LIFECYCLE_STOP = 20 };
+
 HOST_EXPORT int32_t compose_rust_host_dispatch_event(
     const uint8_t *event, uint32_t len, MutationBatch *out
 ) {
@@ -682,6 +685,18 @@ HOST_EXPORT int32_t compose_rust_host_dispatch_event(
     /* The marker scene has nothing to change: whatever the renderer reports, it stays as it
        is, as hand-check's does. */
     if (marker_scene) {
+        out->ptr = NULL;
+        out->len = 0;
+        out->result = 0;
+        return STATUS_OK;
+    }
+    /* The application going to the background and coming back. An event's kind is its first
+       two bytes, little endian. Nothing on the screen changes for either. */
+    uint16_t kind = (uint16_t)(event[0] | (event[1] << 8));
+    if (kind == EVENT_LIFECYCLE_STOP || kind == EVENT_LIFECYCLE_START) {
+        printf("compose_rust_host_dispatch_event: lifecycle %s\n",
+               kind == EVENT_LIFECYCLE_STOP ? "Background" : "Foreground");
+        fflush(stdout);
         out->ptr = NULL;
         out->len = 0;
         out->result = 0;
