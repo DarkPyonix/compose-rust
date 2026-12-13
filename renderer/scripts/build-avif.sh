@@ -207,12 +207,17 @@ toolchain="$build/toolchain.cmake"
     echo "set(CMAKE_C_COMPILER ${cc##* })"
     echo "set(CMAKE_C_FLAGS \"$cflags\")"
 } >"$toolchain"
+# dav1d is named by path, not searched for. For iOS cmake looks for libraries only inside the
+# SDK, so libavif's search finds the pkg-config entry and then no library, and fails with
+# "Cannot find dav1d". The one step 1 just installed is the only one this may link anyway.
 PKG_CONFIG_PATH="$prefix/lib/pkgconfig" cmake -S "$src/libavif-${LIBAVIF_VERSION#v}" -B "$build/libavif" \
     -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE="$toolchain" \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX="$prefix" \
     -DCMAKE_PREFIX_PATH="$prefix" \
+    -DDAV1D_LIBRARY="$prefix/lib/libdav1d.a" \
+    -DDAV1D_INCLUDE_DIR="$prefix/include" \
     ${runtime_avif[@]+"${runtime_avif[@]}"} \
     -DBUILD_SHARED_LIBS=OFF \
     -DAVIF_CODEC_DAV1D=SYSTEM \

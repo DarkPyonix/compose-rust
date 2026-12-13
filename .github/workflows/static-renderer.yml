@@ -374,7 +374,9 @@ jobs:
         shell: bash
         # The fixture reads its own loaded libraries. Without web content none may be a
         # webview library; with it, none may be before the first WebView node and one has to
-        # be after it.
+        # be after it. On macOS the system loads WebKit into every AppKit process, so the
+        # fixture starts itself again as a control with a bare window and no renderer, and
+        # holds the application to what the control did not load.
         run: |
           set -euo pipefail
           dir="$PWD/renderer/build/${{ steps.target.outputs.out }}"
