@@ -219,6 +219,17 @@ done < <(sed -n '/^    optIns:/,/^[^ #]/p' "$entry_module" | sed -n 's/^      - 
 [[ -n "$(sed -n '/^    optIns:/,/^[^ #]/p' "$entry_module" | sed -n 's/^      - \([A-Za-z0-9_.]*\)$/\1/p')" ]] ||
     fail "no opt-in was read from staticlib-windows/module.yaml, so the check above checks nothing"
 
+# The job that runs build-windows.sh names its image. windows-latest moves to a newer Visual
+# Studio by itself, and that one's C++ library refused the clang Kotlin/Native brings, so the
+# kit stopped building with no change here.
+static_workflow="$repo_root/.github/workflows/windows-static.yml"
+renderer_job="$(sed -n '/^  renderer:$/,/^  consumer:$/p' "$static_workflow")"
+grep -q 'build-windows.sh' <<< "$renderer_job" ||
+    fail "the renderer job of windows-static.yml no longer runs build-windows.sh, so the image check reads the wrong job"
+grep -Eq '^    runs-on: windows-20[0-9]{2}$' <<< "$renderer_job" ||
+    fail "the job that runs build-windows.sh does not name a Windows image by its year"
+
+# The CI job is the only place this renderer runs on Windows; a hosted runner has no graphics
 # card, and the window takes the software adapter there by itself. The gate has to run it.
 consumer_check="$repo_root/scripts/check-windows-consumer.sh"
 grep -q 'dumpbin' "$consumer_check" ||
