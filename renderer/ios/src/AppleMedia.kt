@@ -44,11 +44,13 @@ import platform.AVFoundation.setMuted
 import platform.AVFoundation.setRate
 import platform.AVFoundation.setVolume
 import platform.AVFoundation.timeControlStatus
+import platform.CoreFoundation.CFRetain
 import platform.CoreMedia.CMTimeGetSeconds
 import platform.CoreMedia.CMTimeMakeWithSeconds
 import platform.CoreVideo.CVPixelBufferGetBaseAddress
 import platform.CoreVideo.CVPixelBufferGetBytesPerRow
 import platform.CoreVideo.CVPixelBufferGetHeight
+import platform.CoreVideo.CVPixelBufferGetPixelFormatType
 import platform.CoreVideo.CVPixelBufferGetWidth
 import platform.CoreVideo.CVPixelBufferLockBaseAddress
 import platform.CoreVideo.CVPixelBufferRelease
@@ -56,6 +58,7 @@ import platform.CoreVideo.CVPixelBufferUnlockBaseAddress
 import platform.CoreVideo.kCVPixelBufferLock_ReadOnly
 import platform.CoreVideo.kCVPixelBufferPixelFormatTypeKey
 import platform.CoreVideo.kCVPixelFormatType_32BGRA
+import platform.Foundation.CFBridgingRelease
 import platform.Foundation.NSBundle
 import platform.Foundation.NSData
 import platform.Foundation.NSFileManager
@@ -117,7 +120,11 @@ class AppleMediaEngine(private val video: Boolean, private val events: MediaEngi
         opened = url
         val item = AVPlayerItem(uRL = url)
         if (video) {
-            val attributes = mapOf<Any?, Any?>(kCVPixelBufferPixelFormatTypeKey to NSNumber(unsignedInt = kCVPixelFormatType_32BGRA))
+            // The key is a CFString, which Kotlin sees as a pointer: put into a dictionary as it
+            // is, it is no string the output knows, the format is not asked for, and the
+            // pictures come in the decoder's own two-plane YUV. Bridged, it is the NSString.
+            val formatKey = CFBridgingRelease(CFRetain(kCVPixelBufferPixelFormatTypeKey))
+            val attributes = mapOf<Any?, Any?>(formatKey to NSNumber(unsignedInt = kCVPixelFormatType_32BGRA))
             val made = AVPlayerItemVideoOutput(pixelBufferAttributes = attributes)
             item.addOutput(made)
             output = made
@@ -248,6 +255,8 @@ class AppleMediaEngine(private val video: Boolean, private val events: MediaEngi
         if (!output.hasNewPixelBufferForItemTime(time)) return null
         val buffer = output.copyPixelBufferForItemTime(time, itemTimeForDisplay = null) ?: return null
         try {
+            // Only the format asked for is read as BGRA rows; anything else is no picture.
+            if (CVPixelBufferGetPixelFormatType(buffer) != kCVPixelFormatType_32BGRA) return null
             CVPixelBufferLockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly)
             val width = CVPixelBufferGetWidth(buffer).toInt()
             val height = CVPixelBufferGetHeight(buffer).toInt()
