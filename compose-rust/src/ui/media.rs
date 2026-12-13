@@ -66,18 +66,29 @@ pub struct MediaEvent {
 }
 
 impl MediaEvent {
-    pub(crate) fn new(
-        state: MediaState,
-        duration_ms: Option<u64>,
-        position_ms: u64,
-        position_report: bool,
-    ) -> Self {
-        Self {
+    /// What a `MediaStateChanged` or a `MediaPosition` event says, or None for any other
+    /// payload. A renderer of another declarative layer hands its own handlers the same
+    /// value this crate's hear.
+    pub fn from_payload(payload: &crate::schema::EventPayload<'_>) -> Option<Self> {
+        let (state, duration_ms, position_ms, position_report) = match *payload {
+            crate::schema::EventPayload::MediaStateChanged {
+                state,
+                duration_ms,
+                position_ms,
+            } => (state, duration_ms, position_ms, false),
+            crate::schema::EventPayload::MediaPosition {
+                state,
+                duration_ms,
+                position_ms,
+            } => (state, duration_ms, position_ms, true),
+            _ => return None,
+        };
+        Some(Self {
             state,
             duration: duration_ms.map(Duration::from_millis),
             position: Duration::from_millis(position_ms),
             position_report,
-        }
+        })
     }
 
     /// Where the player is: loading, ready, playing, paused, ended or failed.
@@ -111,11 +122,15 @@ pub struct MediaFailure {
 }
 
 impl MediaFailure {
-    pub(crate) fn new(code: MediaErrorCode, message: &str) -> Self {
-        Self {
+    /// What a `MediaError` event says, or None for any other payload.
+    pub fn from_payload(payload: &crate::schema::EventPayload<'_>) -> Option<Self> {
+        let crate::schema::EventPayload::MediaError { code, message } = *payload else {
+            return None;
+        };
+        Some(Self {
             code,
             message: message.to_owned(),
-        }
+        })
     }
 
     /// The reason: the network, decoding, an unsupported format, no player on this
