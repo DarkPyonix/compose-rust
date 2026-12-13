@@ -549,32 +549,16 @@ fn deliver(
         }),
         (
             EventCallback::Media(handler),
-            EventPayload::MediaStateChanged {
-                state,
-                duration_ms,
-                position_ms,
-            },
-        ) => (*handler.borrow_mut())(crate::ui::MediaEvent::new(
-            *state,
-            *duration_ms,
-            *position_ms,
-            false,
-        )),
-        (
-            EventCallback::Media(handler),
-            EventPayload::MediaPosition {
-                state,
-                duration_ms,
-                position_ms,
-            },
-        ) => (*handler.borrow_mut())(crate::ui::MediaEvent::new(
-            *state,
-            *duration_ms,
-            *position_ms,
-            true,
-        )),
-        (EventCallback::MediaError(handler), EventPayload::MediaError { code, message }) => {
-            (*handler.borrow_mut())(crate::ui::MediaFailure::new(*code, message))
+            payload @ (EventPayload::MediaStateChanged { .. } | EventPayload::MediaPosition { .. }),
+        ) => {
+            if let Some(event) = crate::ui::MediaEvent::from_payload(payload) {
+                (*handler.borrow_mut())(event);
+            }
+        }
+        (EventCallback::MediaError(handler), payload @ EventPayload::MediaError { .. }) => {
+            if let Some(failure) = crate::ui::MediaFailure::from_payload(payload) {
+                (*handler.borrow_mut())(failure);
+            }
         }
         (EventCallback::TextInput(handler), EventPayload::TextInput { phase, text }) => {
             // The decoder refuses a phase no variant has, but an event built in process has

@@ -114,6 +114,44 @@ fn state_event(node: u32, handler: u64, state: MediaState, position_ms: u64) -> 
     )
 }
 
+/// A renderer of another declarative layer reads a media event from its payload into the
+/// same values this crate's handlers hear: the state and the position report are told apart,
+/// a failure keeps its code and message, and any other payload is neither.
+#[test]
+fn fr96_media_events_are_read_from_their_payloads() {
+    let changed = EventPayload::MediaStateChanged {
+        state: MediaState::Playing,
+        duration_ms: Some(2000),
+        position_ms: 500,
+    };
+    let event = compose_rust::ui::MediaEvent::from_payload(&changed).expect("a state change");
+    assert_eq!(event.state(), MediaState::Playing);
+    assert_eq!(event.duration(), Some(Duration::from_millis(2000)));
+    assert_eq!(event.position(), Duration::from_millis(500));
+    assert!(!event.is_position_report());
+
+    let position = EventPayload::MediaPosition {
+        state: MediaState::Playing,
+        duration_ms: None,
+        position_ms: 1500,
+    };
+    let report = compose_rust::ui::MediaEvent::from_payload(&position).expect("a position report");
+    assert_eq!(report.duration(), None);
+    assert_eq!(report.position(), Duration::from_millis(1500));
+    assert!(report.is_position_report());
+
+    let failed = EventPayload::MediaError {
+        code: MediaErrorCode::Decode,
+        message: "bad frame",
+    };
+    let failure = compose_rust::ui::MediaFailure::from_payload(&failed).expect("a failure");
+    assert_eq!(failure.code(), MediaErrorCode::Decode);
+    assert_eq!(failure.message(), "bad frame");
+
+    assert!(compose_rust::ui::MediaEvent::from_payload(&failed).is_none());
+    assert!(compose_rust::ui::MediaFailure::from_payload(&changed).is_none());
+}
+
 /// Every tag the item reserved, and every record in the checked-in vectors, byte for byte:
 /// the two widgets, the fourteen properties, the three events and the command, after
 /// every older record.

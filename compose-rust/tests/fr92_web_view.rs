@@ -601,7 +601,7 @@ mod runtime {
             }
         ));
         // Nothing is kept for the frame after.
-        assert!(web_records(&host.render_frame(1).unwrap().to_vec()).is_empty());
+        assert!(web_records(host.render_frame(1).unwrap()).is_empty());
     }
 
     #[test]
@@ -687,7 +687,7 @@ mod runtime {
         second
             .responder
             .answer(200, "text/plain", &[], b"late".to_vec());
-        assert!(web_records(&host.render_frame(1).unwrap().to_vec()).is_empty());
+        assert!(web_records(host.render_frame(1).unwrap()).is_empty());
     }
 
     /// The batch's records with the asset each `Bytes` asset id names, checked to be
@@ -1119,6 +1119,53 @@ mod runtime {
         assert_eq!(
             compose_rust::web_view::create_only_warnings().len(),
             before + 1
+        );
+    }
+
+    /// What a renderer of another declarative layer needs to host a `WebView` it writes
+    /// itself: the events read from their payloads into the values `WebView!`'s handlers
+    /// hear, and a handle bound to the node it wrote and let go of when the node leaves.
+    #[test]
+    fn fr92_another_layer_reads_web_events_and_binds_a_handle() {
+        use compose_rust::schema::WebTextEvent;
+        use compose_rust::web_view::WebEvent;
+
+        let title = EventPayload::WebText {
+            event: WebTextEvent::TitleChanged,
+            request_id: 0,
+            flags: 0,
+            text: "Home",
+        };
+        assert!(matches!(
+            WebEvent::from_payload(7, &title),
+            Some(WebEvent::Title(text)) if text == "Home"
+        ));
+        let going = EventPayload::WebText {
+            event: WebTextEvent::NavigationStarting,
+            request_id: 0,
+            flags: 0,
+            text: "https://example.com/next",
+        };
+        let Some(WebEvent::Navigation(navigation)) = WebEvent::from_payload(7, &going) else {
+            panic!("a navigation is read as one");
+        };
+        assert_eq!(navigation.url(), "https://example.com/next");
+        assert!(!navigation.consumed());
+        assert!(WebEvent::from_payload(7, &EventPayload::Clicked).is_none());
+
+        let handle = WebViewHandle::new();
+        assert!(!handle.is_bound());
+        assert!(
+            !handle.post_message("{}"),
+            "an unbound handle sends nothing"
+        );
+        handle.bind(7);
+        assert!(handle.is_bound());
+        handle.unbind();
+        assert!(!handle.is_bound());
+        assert!(
+            !handle.post_message("{}"),
+            "a handle let go of sends nothing"
         );
     }
 }
