@@ -293,8 +293,22 @@ class ScrollProbeActivity : ComponentActivity() {
     private var eventTime = 0L
 
     private fun touch(action: Int, at: Offset) {
-        val event = MotionEvent.obtain(downTime, eventTime, action, at.x, at.y, 0)
-        event.source = InputDevice.SOURCE_TOUCHSCREEN
+        // A finger: an event made without pointer properties has no tool type, and Compose
+        // reads that as an unknown pointer, not as touch.
+        val finger = MotionEvent.PointerProperties().apply {
+            id = 0
+            toolType = MotionEvent.TOOL_TYPE_FINGER
+        }
+        val where = MotionEvent.PointerCoords().apply {
+            x = at.x
+            y = at.y
+            pressure = 1f
+            size = 1f
+        }
+        val event = MotionEvent.obtain(
+            downTime, eventTime, action, 1, arrayOf(finger), arrayOf(where),
+            0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0,
+        )
         window.decorView.dispatchTouchEvent(event)
         event.recycle()
     }

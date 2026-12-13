@@ -48,7 +48,9 @@ run_mode() {
     echo "== $mode"
     echo "$lines"
     echo "run-probe.sh: no verdict from the $mode cases in 180 s" >&2
-    adb logcat -d | tail -200 >&2
+    # What the app and the system said of it. The last lines of the whole log are three
+    # minutes after the start and say nothing of it.
+    adb logcat -d | grep -E "$package|AndroidRuntime|WebViewFactory|WebViewUpdate|ANR in|ActivityManager: (Start proc|Process|Killing)" | tail -200 >&2 || true
     return 1
 }
 
