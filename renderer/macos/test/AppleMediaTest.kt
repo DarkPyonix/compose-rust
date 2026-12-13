@@ -9,6 +9,7 @@ import dev.darkpyonix.composerust.foundation.MediaPlatform
 import dev.darkpyonix.composerust.foundation.MediaSystemCommands
 import dev.darkpyonix.composerust.ui.platform.AppleMediaEngine
 import dev.darkpyonix.composerust.ui.platform.AppleMediaSystem
+import dev.darkpyonix.composerust.ui.platform.mediaFileExtension
 import platform.MediaPlayer.MPMediaItemPropertyPlaybackDuration
 import platform.MediaPlayer.MPMediaItemPropertyTitle
 import platform.MediaPlayer.MPNowPlayingInfoCenter
@@ -59,9 +60,19 @@ class AppleMediaTest {
     fun fr96_video_reports_ready_and_duration() {
         val events = RecordedEvents()
         val engine = opened(video = true, bytes = MediaFixtures.clip, events = events)
-        assertEquals(listOf("ready"), events.said.filter { it != "buffering" }, "said ${events.said}")
+        assertEquals(listOf("ready"), events.said.filter { it != "buffering" }, "said ${events.said} ${events.failureMessage.orEmpty()}")
         assertTrue(abs(engine.durationMs - MediaFixtures.CLIP_DURATION_MS) <= 50, "length ${engine.durationMs}")
         engine.release()
+    }
+
+    /** AVFoundation reads a file by its name, so bytes are written under their container's. */
+    @Test
+    fun fr96_bytes_are_named_for_the_container_they_are() {
+        assertEquals("mp4", mediaFileExtension(MediaFixtures.clip))
+        assertEquals("mp4", mediaFileExtension(MediaFixtures.hdClip))
+        assertEquals("mp3", mediaFileExtension(MediaFixtures.sound))
+        assertEquals(null, mediaFileExtension(MediaFixtures.garbage))
+        assertEquals(null, mediaFileExtension(ByteArray(0)))
     }
 
     @Test

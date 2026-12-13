@@ -648,12 +648,13 @@ internal class RecordedEvents : MediaEngineEvents {
     var width = 0
     var height = 0
     var failure: MediaErrorCode? = null
+    var failureMessage: String? = null
     override fun ready() { said += "ready" }
     override fun playing() { said += "playing" }
     override fun paused() { said += "paused" }
     override fun ended() { said += "ended" }
     override fun buffering() { said += "buffering" }
-    override fun failed(code: MediaErrorCode, message: String) { said += "failed"; failure = code }
+    override fun failed(code: MediaErrorCode, message: String) { said += "failed"; failure = code; failureMessage = message }
     override fun videoSize(width: Int, height: Int) { this.width = width; this.height = height }
 }
 

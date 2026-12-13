@@ -59,6 +59,8 @@ import platform.CoreVideo.kCVPixelFormatType_32BGRA
 import platform.Foundation.NSBundle
 import platform.Foundation.NSData
 import platform.Foundation.NSFileManager
+import platform.Foundation.NSUnderlyingErrorKey
+import platform.Foundation.NSError
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSNumber
 import platform.Foundation.NSOperationQueue
@@ -99,6 +101,7 @@ class AppleMediaEngine(private val video: Boolean, private val events: MediaEngi
     private var rate = 1f
     private var wantPlaying = false
     private var temporaryFile: String? = null
+    private var opened: NSURL? = null
     private var lastWidth = 0
     private var lastHeight = 0
 
@@ -111,6 +114,7 @@ class AppleMediaEngine(private val video: Boolean, private val events: MediaEngi
             events.failed(MediaErrorCode.Unsupported, "not a URL AVPlayer can open")
             return
         }
+        opened = url
         val item = AVPlayerItem(uRL = url)
         if (video) {
             val attributes = mapOf<Any?, Any?>(kCVPixelBufferPixelFormatTypeKey to NSNumber(unsignedInt = kCVPixelFormatType_32BGRA))
@@ -137,7 +141,10 @@ class AppleMediaEngine(private val video: Boolean, private val events: MediaEngi
     }
 
     private fun writeTemporary(bytes: ByteArray): NSURL? {
-        val path = NSTemporaryDirectory() + "compose-rust-media-" + NSUUID().UUIDString
+        // AVFoundation chooses how to read a file by its name and does not look inside: the
+        // same bytes open as "clip.mp4" and are refused ("Cannot Open") with no extension.
+        val path = NSTemporaryDirectory() + "compose-rust-media-" + NSUUID().UUIDString +
+            (mediaFileExtension(bytes)?.let { ".$it" } ?: "")
         val data = bytes.usePinned { NSData.create(bytes = it.addressOf(0), length = bytes.size.toULong()) }
         if (!data.writeToFile(path, atomically = true)) return null
         temporaryFile = path
@@ -153,10 +160,16 @@ class AppleMediaEngine(private val video: Boolean, private val events: MediaEngi
                 reportedFailed = true
                 val message = item.error?.localizedDescription ?: "AVPlayer could not open the media"
                 // Not reaching the media (a URL that does not answer, a file that is not there)
-                // comes from the URL, Cocoa or POSIX error domains; AVFoundation's own domain is
-                // media it reached and could not decode.
-                val domain = item.error?.domain
-                val code = if (domain == "NSURLErrorDomain" || domain == "NSCocoaErrorDomain" || domain == "NSPOSIXErrorDomain") {
+                // comes from the URL, Cocoa or POSIX error domains, on the error or on the one
+                // under it; AVFoundation's own domain is media it reached and could not decode.
+                // A file that is not there is the exception: AVFoundation reports it in its own
+                // domain with a status code under it, so the file is looked for.
+                val unreached = setOf("NSURLErrorDomain", "NSCocoaErrorDomain", "NSPOSIXErrorDomain")
+                val under = item.error?.userInfo?.get(NSUnderlyingErrorKey) as? NSError
+                val missingFile = opened?.let { url ->
+                    url.scheme == "file" && url.path?.let { NSFileManager.defaultManager.fileExistsAtPath(it) } == false
+                } == true
+                val code = if (item.error?.domain in unreached || under?.domain in unreached || missingFile) {
                     MediaErrorCode.Network
                 } else {
                     MediaErrorCode.Decode
@@ -250,6 +263,7 @@ class AppleMediaEngine(private val video: Boolean, private val events: MediaEngi
     }
 
     override fun release() {
+        opened = null
         observers.forEach { NSNotificationCenter.defaultCenter.removeObserver(it) }
         observers.clear()
         player.pause()
@@ -333,4 +347,26 @@ class AppleMediaSystem(private val ios: Boolean) : MediaSystemControls {
 fun installAppleMedia(ios: Boolean) {
     MediaPlatform.engines = MediaEngineFactory { video, events -> AppleMediaEngine(video, events) }
     MediaPlatform.system = AppleMediaSystem(ios)
+}
+
+/**
+ * The file extension of the container [bytes] begin with, or null when they begin like none
+ * AVFoundation reads. It is what a temporary file is named with, because AVFoundation reads a
+ * file by its name.
+ */
+internal fun mediaFileExtension(bytes: ByteArray): String? {
+    fun at(offset: Int, text: String): Boolean =
+        bytes.size >= offset + text.length && text.indices.all { bytes[offset + it] == text[it].code.toByte() }
+    return when {
+        // ISO base media: MP4, M4A, M4V and QuickTime all open under this name.
+        at(4, "ftyp") -> "mp4"
+        at(0, "ID3") -> "mp3"
+        // An MPEG audio frame with no tag before it: eleven set bits.
+        bytes.size >= 2 && bytes[0] == 0xFF.toByte() && (bytes[1].toInt() and 0xE0) == 0xE0 -> "mp3"
+        at(0, "RIFF") && at(8, "WAVE") -> "wav"
+        at(0, "FORM") && (at(8, "AIFF") || at(8, "AIFC")) -> "aiff"
+        at(0, "caff") -> "caf"
+        at(0, "fLaC") -> "flac"
+        else -> null
+    }
 }
