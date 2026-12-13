@@ -66,7 +66,16 @@ fetch() {
 
 unpack() {
     case "$1" in
-        *.zip) unzip -q -o "$1" -d "$2" ;;
+        *.zip)
+            if command -v unzip >/dev/null 2>&1; then
+                unzip -q -o "$1" -d "$2"
+            else
+                # A Windows runner's shell has no unzip; the tar Windows ships reads zip.
+                local system_tar="${SYSTEMROOT:-C:\\Windows}\\System32\\tar.exe"
+                "$system_tar" -xf "$(cygpath -w "$1")" -C "$(cygpath -w "$2")" ||
+                    die "could not unpack $1: no unzip, and $system_tar did not read it"
+            fi
+            ;;
         *) tar -xf "$1" -C "$2" ;;
     esac
 }
