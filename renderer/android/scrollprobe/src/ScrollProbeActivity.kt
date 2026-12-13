@@ -287,7 +287,20 @@ class ScrollProbeActivity : ComponentActivity() {
         return null
     }
 
-    private fun top(id: Int): Float = bounds(id)?.top ?: Float.NaN
+    /**
+     * Where node `id`'s own top edge is in the window, whether or not it shows. Not the top of
+     * [bounds]: those are the part that shows, and the top of a column's content stays at the
+     * column's top however far the content has scrolled under it.
+     */
+    private fun top(id: Int): Float {
+        val tag = nodeTestTag(id)
+        for (root in roots()) {
+            val node = root.semanticsOwner.getAllSemanticsNodes(mergingEnabled = false)
+                .firstOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
+            if (node != null) return node.positionInWindow.y
+        }
+        return Float.NaN
+    }
 
     private var downTime = 0L
     private var eventTime = 0L
@@ -493,10 +506,18 @@ class ScrollProbeActivity : ComponentActivity() {
         }
         val actual = frames.indexOf(host.inFrame[settled.single()])
         check(actual >= expected, "no Settled before the frame the stop rule's wait ends in: frame $actual, $expected expected")
+        // The wait is counted from the end of the animation, and the animation's last frame
+        // sends a step only when half a pixel or more is left for it. When the frame before
+        // came a moment short of the animation's length, the last frame has less than that to
+        // move, sends nothing and ends the run: Settled is then one frame after the last step.
+        // With no wait that is the latest it can be; with a wait, the frame the wait ends in.
+        val latest = if (wait == 0L) expected + 1 else expected
         check(
-            actual == expected,
+            actual <= latest,
             "Settled came in frame $actual, the stop rule's $wait ms after the last step ends in frame $expected " +
-                "(the last animation took $animation ms)",
+                "(the last animation took $animation ms; Settled was sent " +
+                "${(host.times[settled.single()] - host.times[last]) / 1_000_000.0} ms after the last step, and the " +
+                "frames from the last step's on began ${frames.drop(expected).take(3).map { (it - frames[expected]) / 1_000_000.0 }} ms apart)",
         )
     }
 
