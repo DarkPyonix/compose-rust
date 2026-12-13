@@ -42,11 +42,20 @@ if [[ ! -f "$bundle/compose_rust_host.wasm" ]]; then
 fi
 
 # The module's npm dependencies, which the toolchain installs into its npm task's output and
-# serves at /vendors. The web module has none today; when it gains one, they are served too.
+# serves at /vendors. There is one install for the application and one for its tests; the
+# page under test is the tests', whose install holds the application's dependencies too, so
+# that one is served when both are there.
 vendors=()
 while IFS= read -r directory; do vendors+=("$directory"); done < <(
     find "$build_dir" -type d -name node_modules -path '*web*' -ipath '*npm*' -prune 2>/dev/null
 )
+if ((${#vendors[@]} > 1)); then
+    of_tests=()
+    for directory in "${vendors[@]}"; do
+        [[ "$directory" == *npmInstallWasmJsTest/node_modules ]] && of_tests+=("$directory")
+    done
+    ((${#of_tests[@]} == 1)) && vendors=("${of_tests[0]}")
+fi
 if ((${#vendors[@]} > 1)); then
     echo "more than one npm install for the web module: ${vendors[*]}" >&2
     exit 1

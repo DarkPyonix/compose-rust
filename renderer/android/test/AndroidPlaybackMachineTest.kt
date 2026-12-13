@@ -23,14 +23,22 @@ import kotlin.test.assertTrue
 
 /** A MediaPlayer stand-in: records what it was asked and lets the test answer for it. */
 private class FakePlayer : AndroidPlayer {
+    // What the machine set, kept under the names the player's own setters have. The setters
+    // are private so that the JVM sees one `setVolume`, the interface's, and not a second
+    // one generated for the property.
     lateinit var listener: AndroidPlayerListener
+        private set
     var source: MediaSourceSpec? = null
+        private set
     var refuseSource = false
     var preparing = false
     override var isPlaying = false
     override var isLooping = false
+        private set
     var volume = 1f
+        private set
     var speed = 1f
+        private set
     val seeks = ArrayList<Long>()
     override var currentPositionMs = 0
     override var durationMs = 4000

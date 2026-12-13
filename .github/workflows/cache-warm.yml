@@ -55,6 +55,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: ./.github/actions/maven-mirror
+
       - name: Look for the patched Compose
         id: compose-cache
         uses: actions/cache/restore@v4

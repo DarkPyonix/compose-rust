@@ -48,6 +48,7 @@ jobs=(
     windows_static_consumer
     test_windows_resize
     test_native_renderer
+    test_windows_renderer
     test_windows_c
     package_windows_host
     packager_linux
@@ -71,7 +72,7 @@ memory_report=(test_memory_report)
 # The jobs `measure` selects: the workflow that holds the timings.
 measure=(test_windows_resize)
 # The jobs that download the Windows renderer kit windows_static_kit builds for the run.
-needs_windows_kit=(windows_static_consumer test_windows_resize test_native_renderer package_windows_host test_samples test_memory_report)
+needs_windows_kit=(windows_static_consumer test_windows_resize test_native_renderer test_windows_renderer package_windows_host test_samples test_memory_report)
 
 asked="${1:-all}"
 asked="${asked// /}"

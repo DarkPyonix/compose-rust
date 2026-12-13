@@ -41,11 +41,23 @@ export function resolveRequest(pathname, { bundle, vendors }) {
     return file.startsWith(root + path.sep) ? file : null;
 }
 
+/**
+ * An empty page of the server's own, for asking the browser what it is before any test runs.
+ * It has to be a page that loads: Chrome fails a navigation whose answer is an error status
+ * with no body.
+ */
+export const BROWSER_CHECK_PATH = '/which-browser';
+
 /** Serves the bundle and the vendors on the loopback address, on a free port. */
 export async function serve({ bundle, vendors }) {
     const roots = { bundle: path.resolve(bundle), vendors: vendors ? path.resolve(vendors) : null };
     const server = createServer(async (request, response) => {
         const pathname = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
+        if (pathname === BROWSER_CHECK_PATH) {
+            response.writeHead(200, { 'Content-Type': types['.html'], 'Cache-Control': 'no-store' });
+            response.end('<!doctype html><title>which browser</title>');
+            return;
+        }
         const file = resolveRequest(pathname, roots);
         try {
             if (!file) throw new Error('outside the served roots');

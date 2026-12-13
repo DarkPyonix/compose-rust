@@ -189,7 +189,11 @@ jobs:
     name: Windows x64 Kotlin/Native static renderer${{ inputs.webview && ' with webview' || '' }}
     needs: compose
     if: inputs.part != 'consumer'
-    runs-on: windows-latest
+    # Not windows-latest or windows-2025: build-windows.sh compiles the window's C++ with the
+    # clang Kotlin/Native brings (LLVM 21), and the C++ library of Visual Studio 2026, which
+    # both of those images now carry, refuses any clang older than 22 (STL1000). This image has
+    # Visual Studio 2022, whose library accepts it.
+    runs-on: windows-2022
     # The renderer build and the application checks together took 170-185 minutes on
     # 2026-11-13, and the release run for v0.0.10 was ended at 180 with no log at all.
     timeout-minutes: 300
@@ -296,16 +300,6 @@ jobs:
         env:
           COMPOSE_RUST_WEBVIEW: ${{ inputs.webview && '1' || '0' }}
         run: ./renderer/desktop/scripts/build-windows.sh --release
-
-      - name: Test the Windows renderer
-        # The module's own tests, and the ones it shares with the other renderers through
-        # links in renderer/windows/test (the fonts the Host registers, read here by
-        # DirectWrite through Skia). After the build, which published the fork's window
-        # modules the test compile resolves.
-        working-directory: renderer
-        env:
-          DXC_RETRY_LOG: ${{ runner.temp }}/amper-test-retry.log
-        run: ./scripts/retry-resolution.sh ./kotlin test -m windows
 
       - name: Show what the renderer build left behind
         if: failure()

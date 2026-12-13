@@ -13,7 +13,7 @@ import dev.darkpyonix.composerust.foundation.MediaSystemCommands
 import dev.darkpyonix.composerust.foundation.MediaSystemControls
 import dev.darkpyonix.composerust.protocol.MediaErrorCode
 import kotlinx.cinterop.addressOf
-import kotlinx.cinterop.readBytes
+import kotlinx.cinterop.convert
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.useContents
 import kotlinx.cinterop.usePinned
@@ -44,11 +44,13 @@ import platform.AVFoundation.setMuted
 import platform.AVFoundation.setRate
 import platform.AVFoundation.setVolume
 import platform.AVFoundation.timeControlStatus
+import platform.CoreFoundation.CFRetain
 import platform.CoreMedia.CMTimeGetSeconds
 import platform.CoreMedia.CMTimeMakeWithSeconds
 import platform.CoreVideo.CVPixelBufferGetBaseAddress
 import platform.CoreVideo.CVPixelBufferGetBytesPerRow
 import platform.CoreVideo.CVPixelBufferGetHeight
+import platform.CoreVideo.CVPixelBufferGetPixelFormatType
 import platform.CoreVideo.CVPixelBufferGetWidth
 import platform.CoreVideo.CVPixelBufferLockBaseAddress
 import platform.CoreVideo.CVPixelBufferRelease
@@ -56,9 +58,12 @@ import platform.CoreVideo.CVPixelBufferUnlockBaseAddress
 import platform.CoreVideo.kCVPixelBufferLock_ReadOnly
 import platform.CoreVideo.kCVPixelBufferPixelFormatTypeKey
 import platform.CoreVideo.kCVPixelFormatType_32BGRA
+import platform.Foundation.CFBridgingRelease
 import platform.Foundation.NSBundle
 import platform.Foundation.NSData
 import platform.Foundation.NSFileManager
+import platform.Foundation.NSUnderlyingErrorKey
+import platform.Foundation.NSError
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSNumber
 import platform.Foundation.NSOperationQueue
@@ -67,6 +72,7 @@ import platform.Foundation.NSURL
 import platform.Foundation.NSUUID
 import platform.Foundation.create
 import platform.Foundation.writeToFile
+import platform.posix.memcpy
 import platform.MediaPlayer.MPChangePlaybackPositionCommandEvent
 import platform.MediaPlayer.MPMediaItemPropertyPlaybackDuration
 import platform.MediaPlayer.MPMediaItemPropertyTitle
@@ -99,6 +105,7 @@ class AppleMediaEngine(private val video: Boolean, private val events: MediaEngi
     private var rate = 1f
     private var wantPlaying = false
     private var temporaryFile: String? = null
+    private var opened: NSURL? = null
     private var lastWidth = 0
     private var lastHeight = 0
 
@@ -111,9 +118,14 @@ class AppleMediaEngine(private val video: Boolean, private val events: MediaEngi
             events.failed(MediaErrorCode.Unsupported, "not a URL AVPlayer can open")
             return
         }
+        opened = url
         val item = AVPlayerItem(uRL = url)
         if (video) {
-            val attributes = mapOf<Any?, Any?>(kCVPixelBufferPixelFormatTypeKey to NSNumber(unsignedInt = kCVPixelFormatType_32BGRA))
+            // The key is a CFString, which Kotlin sees as a pointer: put into a dictionary as it
+            // is, it is no string the output knows, the format is not asked for, and the
+            // pictures come in the decoder's own two-plane YUV. Bridged, it is the NSString.
+            val formatKey = CFBridgingRelease(CFRetain(kCVPixelBufferPixelFormatTypeKey))
+            val attributes = mapOf<Any?, Any?>(formatKey to NSNumber(unsignedInt = kCVPixelFormatType_32BGRA))
             val made = AVPlayerItemVideoOutput(pixelBufferAttributes = attributes)
             item.addOutput(made)
             output = made
@@ -137,7 +149,10 @@ class AppleMediaEngine(private val video: Boolean, private val events: MediaEngi
     }
 
     private fun writeTemporary(bytes: ByteArray): NSURL? {
-        val path = NSTemporaryDirectory() + "compose-rust-media-" + NSUUID().UUIDString
+        // AVFoundation chooses how to read a file by its name and does not look inside: the
+        // same bytes open as "clip.mp4" and are refused ("Cannot Open") with no extension.
+        val path = NSTemporaryDirectory() + "compose-rust-media-" + NSUUID().UUIDString +
+            (mediaFileExtension(bytes)?.let { ".$it" } ?: "")
         val data = bytes.usePinned { NSData.create(bytes = it.addressOf(0), length = bytes.size.toULong()) }
         if (!data.writeToFile(path, atomically = true)) return null
         temporaryFile = path
@@ -153,10 +168,16 @@ class AppleMediaEngine(private val video: Boolean, private val events: MediaEngi
                 reportedFailed = true
                 val message = item.error?.localizedDescription ?: "AVPlayer could not open the media"
                 // Not reaching the media (a URL that does not answer, a file that is not there)
-                // comes from the URL, Cocoa or POSIX error domains; AVFoundation's own domain is
-                // media it reached and could not decode.
-                val domain = item.error?.domain
-                val code = if (domain == "NSURLErrorDomain" || domain == "NSCocoaErrorDomain" || domain == "NSPOSIXErrorDomain") {
+                // comes from the URL, Cocoa or POSIX error domains, on the error or on the one
+                // under it; AVFoundation's own domain is media it reached and could not decode.
+                // A file that is not there is the exception: AVFoundation reports it in its own
+                // domain with a status code under it, so the file is looked for.
+                val unreached = setOf("NSURLErrorDomain", "NSCocoaErrorDomain", "NSPOSIXErrorDomain")
+                val under = item.error?.userInfo?.get(NSUnderlyingErrorKey) as? NSError
+                val missingFile = opened?.let { url ->
+                    url.scheme == "file" && url.path?.let { NSFileManager.defaultManager.fileExistsAtPath(it) } == false
+                } == true
+                val code = if (item.error?.domain in unreached || under?.domain in unreached || missingFile) {
                     MediaErrorCode.Network
                 } else {
                     MediaErrorCode.Decode
@@ -235,12 +256,18 @@ class AppleMediaEngine(private val video: Boolean, private val events: MediaEngi
         if (!output.hasNewPixelBufferForItemTime(time)) return null
         val buffer = output.copyPixelBufferForItemTime(time, itemTimeForDisplay = null) ?: return null
         try {
+            // Only the format asked for is read as BGRA rows; anything else is no picture.
+            if (CVPixelBufferGetPixelFormatType(buffer) != kCVPixelFormatType_32BGRA) return null
             CVPixelBufferLockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly)
             val width = CVPixelBufferGetWidth(buffer).toInt()
             val height = CVPixelBufferGetHeight(buffer).toInt()
             val rowBytes = CVPixelBufferGetBytesPerRow(buffer).toInt()
             val base = CVPixelBufferGetBaseAddress(buffer) ?: return null
-            val bytes = base.reinterpret<kotlinx.cinterop.ByteVar>().readBytes(rowBytes * height)
+            // One memcpy: `readBytes` copies a byte at a time, and a 1080p picture is eight
+            // million of them.
+            val bytes = ByteArray(rowBytes * height)
+            if (bytes.isEmpty()) return null
+            bytes.usePinned { memcpy(it.addressOf(0), base, bytes.size.convert()) }
             CVPixelBufferUnlockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly)
             val info = ImageInfo(width, height, ColorType.BGRA_8888, ColorAlphaType.OPAQUE)
             return Image.makeRaster(info, bytes, rowBytes).toComposeImageBitmap()
@@ -250,6 +277,7 @@ class AppleMediaEngine(private val video: Boolean, private val events: MediaEngi
     }
 
     override fun release() {
+        opened = null
         observers.forEach { NSNotificationCenter.defaultCenter.removeObserver(it) }
         observers.clear()
         player.pause()
@@ -333,4 +361,26 @@ class AppleMediaSystem(private val ios: Boolean) : MediaSystemControls {
 fun installAppleMedia(ios: Boolean) {
     MediaPlatform.engines = MediaEngineFactory { video, events -> AppleMediaEngine(video, events) }
     MediaPlatform.system = AppleMediaSystem(ios)
+}
+
+/**
+ * The file extension of the container [bytes] begin with, or null when they begin like none
+ * AVFoundation reads. It is what a temporary file is named with, because AVFoundation reads a
+ * file by its name.
+ */
+internal fun mediaFileExtension(bytes: ByteArray): String? {
+    fun at(offset: Int, text: String): Boolean =
+        bytes.size >= offset + text.length && text.indices.all { bytes[offset + it] == text[it].code.toByte() }
+    return when {
+        // ISO base media: MP4, M4A, M4V and QuickTime all open under this name.
+        at(4, "ftyp") -> "mp4"
+        at(0, "ID3") -> "mp3"
+        // An MPEG audio frame with no tag before it: eleven set bits.
+        bytes.size >= 2 && bytes[0] == 0xFF.toByte() && (bytes[1].toInt() and 0xE0) == 0xE0 -> "mp3"
+        at(0, "RIFF") && at(8, "WAVE") -> "wav"
+        at(0, "FORM") && (at(8, "AIFF") || at(8, "AIFC")) -> "aiff"
+        at(0, "caff") -> "caf"
+        at(0, "fLaC") -> "flac"
+        else -> null
+    }
 }

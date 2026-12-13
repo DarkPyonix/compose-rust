@@ -6,7 +6,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -31,9 +30,6 @@ import dev.darkpyonix.composerust.protocol.PropertyKind
 import dev.darkpyonix.composerust.protocol.PropertyValue
 import dev.darkpyonix.composerust.runtime.EventDispatcher
 import dev.darkpyonix.composerust.ui.node.NodeTable
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource as ComposeSource
 import androidx.compose.ui.input.pointer.PointerType as ComposePointerType
 import dev.darkpyonix.composerust.ui.node.Node as HostNode
@@ -306,7 +302,6 @@ internal class NestedScrollInputNode(
         }
         return if (container.vertical) Offset(step.x, taken) else Offset(taken, step.y)
     }
-    private var wheelRun: Job? = null
 
     override fun onPointerEvent(pointerEvent: PointerEvent, pass: PointerEventPass, bounds: IntSize) {
         if (pass != PointerEventPass.Initial) return
@@ -343,25 +338,20 @@ internal class NestedScrollInputNode(
     private fun followWheel(event: PointerEvent, bounds: IntSize) {
         val rule = wheelScrollRule ?: return
         if (!isAttached) return
-        val follower = wheelFollower ?: rule.follow(this, ::dispatchWheel).also { wheelFollower = it }
+        val follower = wheelFollower ?: rule.follow(this, ::dispatchWheel).also {
+            it.onStopped = { if (isAttached && connection.wheel) connection.settle() }
+            wheelFollower = it
+        }
         // A wheel outside a run starts a new one, which reads the container's room afresh.
         if (!follower.isRunning) runRoomRead = false
         follower.onWheel(event, rule.pixels(this, event, bounds))
-        if (wheelRun?.isActive == true) return
-        wheelRun = coroutineScope.launch {
-            snapshotFlow { follower.isRunning }.first { it }
-            snapshotFlow { follower.isRunning }.first { !it }
-            wheelRun = null
-            if (connection.wheel) connection.settle()
-        }
     }
 
     override fun onCancelPointerInput() = Unit
 
     override fun onDetach() {
         registry.connections--
-        wheelRun?.cancel()
-        wheelRun = null
+        wheelFollower?.onStopped = null
         wheelFollower = null
     }
 }
@@ -396,8 +386,15 @@ internal interface WheelRun {
     /** Feeds one wheel event and the step it makes. */
     fun onWheel(event: PointerEvent, delta: Offset)
 
-    /** True while a run is in progress; snapshot state, so its change can be waited for. */
+    /** True while a run is in progress. */
     val isRunning: Boolean
+
+    /**
+     * Called each time a run that started has stopped, at the moment it stops. A call and not
+     * a state to watch: a watcher hears of a state's change only once the snapshot system has
+     * passed it on, which on Android is a frame after the run's last step.
+     */
+    var onStopped: (() -> Unit)?
 }
 
 /**

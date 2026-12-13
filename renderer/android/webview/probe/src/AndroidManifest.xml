@@ -1,6 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <application android:label="Webview probe">
+        <!-- No emoji font from Google Play services. Asking for it ties this process to their
+             font provider, and Android kills a process tied to a provider whose process dies.
+             On a freshly started emulator Play services restart themselves, which ended the
+             shared cases part way with no verdict in two CI runs of three. -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data
+                android:name="androidx.emoji2.text.EmojiCompatInitializer"
+                tools:node="remove" />
+        </provider>
         <activity
             android:name="dev.darkpyonix.composerust.ui.platform.WebViewProbeActivity"
             android:exported="true">
@@ -10,10 +24,13 @@
             </intent-filter>
         </activity>
         <!-- run-probe.sh's lifecycle and Battery Saver check. singleTask, so starting it again
-             brings the same Activity back and its verdict intent arrives in onNewIntent. -->
+             brings the same Activity back and its verdict intent arrives in onNewIntent.
+             Battery Saver turns the dark theme on, and an Activity that does not take that
+             change itself is made again, which would lose the events it has recorded. -->
         <activity
             android:name="dev.darkpyonix.composerust.ui.platform.LifecycleProbeActivity"
             android:exported="true"
+            android:configChanges="uiMode"
             android:launchMode="singleTask" />
     </application>
 </manifest>

@@ -28,6 +28,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource as ComposeSourc
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getAllSemanticsNodes
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Velocity
@@ -286,14 +287,41 @@ class ScrollProbeActivity : ComponentActivity() {
         return null
     }
 
-    private fun top(id: Int): Float = bounds(id)?.top ?: Float.NaN
+    /**
+     * Where node `id`'s own top edge is in the window, whether or not it shows. Not the top of
+     * [bounds]: those are the part that shows, and the top of a column's content stays at the
+     * column's top however far the content has scrolled under it.
+     */
+    private fun top(id: Int): Float {
+        val tag = nodeTestTag(id)
+        for (root in roots()) {
+            val node = root.semanticsOwner.getAllSemanticsNodes(mergingEnabled = false)
+                .firstOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
+            if (node != null) return node.positionInWindow.y
+        }
+        return Float.NaN
+    }
 
     private var downTime = 0L
     private var eventTime = 0L
 
     private fun touch(action: Int, at: Offset) {
-        val event = MotionEvent.obtain(downTime, eventTime, action, at.x, at.y, 0)
-        event.source = InputDevice.SOURCE_TOUCHSCREEN
+        // A finger: an event made without pointer properties has no tool type, and Compose
+        // reads that as an unknown pointer, not as touch.
+        val finger = MotionEvent.PointerProperties().apply {
+            id = 0
+            toolType = MotionEvent.TOOL_TYPE_FINGER
+        }
+        val where = MotionEvent.PointerCoords().apply {
+            x = at.x
+            y = at.y
+            pressure = 1f
+            size = 1f
+        }
+        val event = MotionEvent.obtain(
+            downTime, eventTime, action, 1, arrayOf(finger), arrayOf(where),
+            0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0,
+        )
         window.decorView.dispatchTouchEvent(event)
         event.recycle()
     }
@@ -481,7 +509,16 @@ class ScrollProbeActivity : ComponentActivity() {
         check(
             actual == expected,
             "Settled came in frame $actual, the stop rule's $wait ms after the last step ends in frame $expected " +
-                "(the last animation took $animation ms)",
+                "(the last animation took $animation ms; Settled was sent " +
+                "${(host.times[settled.single()] - host.times[last]) / 1_000_000.0} ms after the last step, and the " +
+                "frames from the last step's on began ${frames.drop(expected).take(3).map { (it - frames[expected]) / 1_000_000.0 }} ms apart; " +
+                "each step as frame, frame time and when it was sent, in ms from the first: " +
+                (steps + settled).map { index ->
+                    val frame = frames.indexOf(host.inFrame[index])
+                    val event = events[index] as HostEvent.NestedScroll
+                    "${event.phase} ${event.consumedY} in $frame at ${(host.inFrame[index] - host.inFrame[steps[0]]) / 1_000_000.0}" +
+                        " sent ${(host.times[index] - host.times[steps[0]]) / 1_000_000.0}"
+                } + ")",
         )
     }
 

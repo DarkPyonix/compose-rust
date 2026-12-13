@@ -54,6 +54,9 @@ internal class PasteGuard {
 
         override suspend fun setClipEntry(clipEntry: ClipEntry?) = delegate.setClipEntry(clipEntry)
 
+        // Handed through untouched. On the web the type behind it is one Compose still marks
+        // experimental, and a Clipboard has to offer it.
+        @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
         override val nativeClipboard: NativeClipboard get() = delegate.nativeClipboard
     }
 

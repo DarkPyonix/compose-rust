@@ -85,7 +85,7 @@ private class RecordedEvents(var verdict: WebNavigationVerdict = WebNavigationVe
         log += "navigation $url $userInitiated"
         return verdict
     }
-    override fun newWindowRequested(url: String) { log += "newWindow $url" }
+    override fun newWindowRequested(url: String, userInitiated: Boolean) { log += "newWindow $url" }
     override fun loadFinished(url: String, success: Boolean) { log += "loaded $url $success" }
     override fun titleChanged(title: String) { log += "title $title" }
     override fun message(json: String) { log += "message $json" }
@@ -289,6 +289,29 @@ class WebViewNodeTest {
         // The first view's late report is the old view's, and changes nothing.
         node.host.listeners.first().onReady(node.host.views.first())
         assertEquals(listOf(0x1000L, 0L), node.attached)
+    }
+
+    @Test
+    fun fr92_the_address_the_application_set_loads_with_no_handler() {
+        // WebKit asks about the load the application itself started. A data: page has no
+        // origin to be the application's, so the address itself is what is allowed, and the
+        // system may hand it back with its characters escaped.
+        val node = Node()
+        node.controller.update(WebViewSettings(url = "data:text/html,<title>dx</title><p>hi"))
+        val listener = node.host.listeners.single()
+        fun decide(url: String) = listener.onNavigationStarting(url, isMainFrame = true, userInitiated = false)
+        assertEquals(NavigationDecision.Allow, decide("data:text/html,<title>dx</title><p>hi"))
+        assertEquals(NavigationDecision.Allow, decide("data:text/html,%3Ctitle%3Edx%3C/title%3E%3Cp%3Ehi"))
+        assertEquals(NavigationDecision.Deny, decide("data:text/html,<p>another page"))
+        assertEquals(NavigationDecision.Deny, decide("https://elsewhere.net/"))
+
+        // A new address on the same view: its origin is the application's now, and the old one is not.
+        val moved = Node()
+        moved.controller.update(WebViewSettings(url = "https://example.com/"))
+        moved.controller.update(WebViewSettings(url = "https://example.org/start"))
+        val same = moved.host.listeners.single()
+        assertEquals(NavigationDecision.Allow, same.onNavigationStarting("https://example.org/next", true, true))
+        assertEquals(NavigationDecision.Deny, same.onNavigationStarting("https://example.com/", true, true))
     }
 
     @Test

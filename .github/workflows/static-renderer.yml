@@ -166,6 +166,7 @@ jobs:
           [[ "$pair" == 0 || "$pair" == 3 ]] || exit "$pair"
           echo "icu_pin=$([[ "$pair" == 3 ]] && echo unneeded || echo active)" >> "$GITHUB_OUTPUT"
           sudo apt-get install -y build-essential pkg-config unzip binutils-aarch64-linux-gnu \
+            gcc-aarch64-linux-gnu \
             libx11-dev libxext-dev libxrandr-dev libgl1-mesa-dev libglu1-mesa-dev \
             libfontconfig1-dev libfreetype-dev \
             libx11-dev:arm64 libxext-dev:arm64 libgl-dev:arm64 \
