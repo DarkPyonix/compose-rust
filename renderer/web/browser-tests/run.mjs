@@ -50,6 +50,10 @@ async function main() {
     const browser = await chromium.launch({ channel: 'chrome', headless: true });
     const version = browser.version();
     const page = await browser.newPage();
+    // Asked on the server's own address: a browser names its brands only to a secure context,
+    // which the loopback address is and the empty first page is not. The path is one the
+    // server has nothing for; its "not found" page is enough to ask on.
+    await page.goto(new URL('/which-browser', url).href);
     const { userAgent, brands } = await page.evaluate(() => ({
         userAgent: navigator.userAgent,
         brands: navigator.userAgentData?.brands?.map((brand) => brand.brand) ?? [],
