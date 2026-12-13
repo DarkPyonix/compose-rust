@@ -189,7 +189,10 @@ jobs:
     name: Windows x64 Kotlin/Native static renderer${{ inputs.webview && ' with webview' || '' }}
     needs: compose
     if: inputs.part != 'consumer'
-    runs-on: windows-latest
+    # Not windows-latest: build-windows.sh compiles the window's C++ with the clang Kotlin/Native
+    # brings (LLVM 21), and the C++ library of the Visual Studio on windows-latest refuses any
+    # clang older than 22 (STL1000). This image's accepts it.
+    runs-on: windows-2025
     # The renderer build and the application checks together took 170-185 minutes on
     # 2026-11-13, and the release run for v0.0.10 was ended at 180 with no log at all.
     timeout-minutes: 300
