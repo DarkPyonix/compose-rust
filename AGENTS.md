@@ -107,6 +107,7 @@ something under `experiments/`; a comment may name it only as being on `develop`
     `develop` is deleted; its commits are in `develop`, so nothing is kept for it, no
     `archive/` tag either. In the forks, `extended` and the upstream branch (`jb-main`) stay, and a branch merged
     into `extended` is deleted the same way.
+    A branch is deleted the moment it is done (owner, 2026-12-14, after finding 148 branches in the Ember repository: "합쳐지면 바로 바로 지우라고 했지?"). A closed (unmerged) PR's branch, a CI, train or probe branch whose run has ended, and a branch pushed to a fork only to run CI are deleted the same day. Nothing waits for a periodic cleanup; the leader's hourly check counts the remote branches.
 11. **Outside repositories need the owner's approval.** No issue, comment, pull request or
     fork on a repository outside the DarkPyonix, thisisthepy and LogitAI organizations (for
     example DioxusLabs/blitz) without the owner's explicit approval, asked through the leader
