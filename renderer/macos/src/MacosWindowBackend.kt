@@ -143,7 +143,7 @@ class MacosWindowBackend(
      * Told of every window this opens, once its scene is set and before the loop draws it:
      * where the multi-window run prints the start report and starts a parity run.
      */
-    var onOpened: ((MacosWindow, OpeningFrame) -> Unit)? = null
+    internal var onOpened: ((MacosWindow, OpeningFrame) -> Unit)? = null
 
     /**
      * Where the pointer is on the screen and whether its primary button is held. The system's
