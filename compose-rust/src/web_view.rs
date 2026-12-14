@@ -116,17 +116,42 @@ pub struct WebResourceRequest {
 }
 
 /// What a `WebView`'s handlers hear. One variant per event, in event tag order.
-pub(crate) enum WebEvent {
+///
+/// `WebView!` reads these itself and calls the handler each is for. It is public for a
+/// renderer of another declarative layer, which dispatches the events to handlers of its
+/// own and reads them with [`WebEvent::from_payload`].
+pub enum WebEvent {
+    /// No web view can be made here, and why.
     Unavailable(WebViewUnavailable),
+    /// The page is about to go somewhere; consuming it keeps the page where it is.
     Navigation(WebNavigation),
-    NewWindow { url: String, user_initiated: bool },
-    LoadFinished { url: String, success: bool },
+    /// The page asked for a new window at `url`.
+    NewWindow {
+        /// Where the new window would go.
+        url: String,
+        /// Whether a person's click or key asked for it, rather than a script alone.
+        user_initiated: bool,
+    },
+    /// A load ended at `url`.
+    LoadFinished {
+        /// The page that was loading.
+        url: String,
+        /// Whether it loaded.
+        success: bool,
+    },
+    /// The page's title changed to this.
     Title(String),
+    /// A JSON message the page posted to its bridge.
     Message(String),
+    /// A request for a resource under one of the application's schemes, with its answer owed.
     Resource(WebResourceRequest),
+    /// The page let go of the resource request with this id before it was answered.
     Cancelled(u32),
+    /// What the script evaluated with this request id gave: its result as JSON, or its error.
     ScriptResult(u32, Result<String, String>),
+    /// Keyboard focus is leaving the page in this direction.
     FocusLeaving(WebFocusDirection),
+    /// The page's process ended, and why.
     ProcessGone(String),
 }
 
@@ -134,7 +159,7 @@ impl WebEvent {
     /// The report `payload` makes about `node`, or `None` for a payload that is not a web
     /// view's. A request opens here and a cancellation closes it, whatever handler hears
     /// them, so an answer to a request the page let go of is dropped.
-    pub(crate) fn from_payload(node: u32, payload: &EventPayload<'_>) -> Option<Self> {
+    pub fn from_payload(node: u32, payload: &EventPayload<'_>) -> Option<Self> {
         match *payload {
             EventPayload::WebText {
                 event,
@@ -437,6 +462,21 @@ impl WebViewHandle {
         Rc::clone(&self.target)
     }
 
+    /// Binds the handle to the `WebView` node `node`, which is on screen. `WebView!` does
+    /// this for the handle it is given; a renderer of another declarative layer, which
+    /// writes the node itself, calls it when it does.
+    pub fn bind(&self, node: u32) {
+        self.target.node.set(node);
+        self.target.placed.set(true);
+    }
+
+    /// Lets go of the node: the web view left, or was given another handle. Calls made
+    /// after it do nothing until the handle is bound again.
+    pub fn unbind(&self) {
+        self.target.node.set(0);
+        self.target.placed.set(false);
+    }
+
     /// Hands the JSON text `json` to the page, as a `message` event of the page's
     /// `window.darkpyonix`. Returns whether it was sent: not while the widget is off
     /// screen. A text longer than one record holds goes as a `Bytes` asset for the batch
@@ -534,7 +574,7 @@ pub fn use_web_view_handle() -> WebViewHandle {
 /// only this Host's answers; another Host's stay for that Host's own batch.
 pub(crate) fn drain(batch: &mut Batch) {
     DRAINING_COMMANDS.with_borrow_mut(|draining| {
-        COMMANDS.with_borrow_mut(|commands| draining.extend(commands.drain(..)));
+        COMMANDS.with_borrow_mut(|commands| draining.append(commands));
         for (node, command) in draining.drain(..) {
             match command {
                 Command::Action(op, value) => batch.web_view_action(node, op, value),
@@ -688,8 +728,9 @@ pub(crate) fn reset() {
 // ----- create-only properties -----------------------------------------------------------
 
 /// Says once per node that a property read only when the view is made changed, so the
-/// Renderer makes the view again and the page loses its state.
-pub(crate) fn note_create_only_change(node: u32) {
+/// Renderer makes the view again and the page loses its state. `WebView!` calls it for its
+/// own node; a renderer of another declarative layer calls it for the nodes it writes.
+pub fn note_create_only_change(node: u32) {
     let first = WARNED.with_borrow_mut(|warned| {
         if warned.contains(&node) {
             false

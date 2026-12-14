@@ -5,10 +5,19 @@
 //! into the process:
 //!
 //! - the window comes up, and after a few seconds of frames the loaded libraries are read.
-//!   None may be a webview library, with the feature or without it;
+//!   None may be a webview library the system did not load by itself, with the feature or
+//!   without it;
 //! - with the feature, a `WebView` node then enters the composition. Once its page has
 //!   loaded (or after a timeout, which the next step then reports) the libraries are read
 //!   again, and the webview library has to be among them.
+//!
+//! What the system loads by itself is nothing on Linux and Windows. On macOS it is read from
+//! a control: this executable started again with `--control`, which opens a bare AppKit
+//! window, never starts the renderer, and prints its webview libraries. macOS 26 loads WebKit
+//! into every AppKit process when the application finishes launching, so "no WebKit in the
+//! list" holds for no application there; "none the control did not load" does. When the
+//! control already has the library, its presence after the first node proves nothing, and
+//! the page having loaded is the proof instead.
 //!
 //! Every line it prints starts with `webview-load:`, and the last one is `pass` or `fail`.
 //! The exit status is 0 for a pass and 1 for a fail. The libraries looked for are WebKit on
@@ -28,10 +37,17 @@ const SETTLE: Duration = Duration::from_secs(4);
 const PAGE_TIMEOUT: Duration = Duration::from_secs(20);
 
 fn main() {
+    #[cfg(target_os = "macos")]
+    if std::env::args().any(|argument| argument == "--control") {
+        control::run();
+    }
     println!(
         "webview-load: feature {}",
         if cfg!(feature = "webview") { "on" } else { "off" }
     );
+    // Read before the window exists: the control is a second process, and waiting for it
+    // from inside the composition would hold the first frames back.
+    report("loaded by the system in a process with no renderer", system_loaded());
     compose_rust::launch(app);
 }
 
@@ -41,9 +57,12 @@ fn app() {
     let flip = shown.clone();
     launched_effect((), move || async move {
         delay(SETTLE).await;
+        let system = system_loaded();
         let loaded = webview_libraries();
         report("before any WebView node", &loaded);
-        if !loaded.is_empty() {
+        let ours: Vec<String> = loaded.into_iter().filter(|library| !system.contains(library)).collect();
+        if !ours.is_empty() {
+            report("of those, not loaded by the system", &ours);
             finish(false, "a webview library was loaded with no WebView node");
         }
         if cfg!(feature = "webview") {
@@ -76,12 +95,12 @@ fn page(_shown: bool) {}
 fn web_view() {
     launched_effect((), || async {
         delay(PAGE_TIMEOUT).await;
-        after_first_node("the page did not finish loading in time");
+        after_first_node(false);
     });
     WebView!(
         WebSource::html("<!DOCTYPE html><title>webview-load</title><p>webview-load</p>"),
         modifier = Modifier.fill_max_size(),
-        on_load_finished = Some(|_url: String, _ok: bool| after_first_node("the page loaded")),
+        on_load_finished = Some(|_url: String, ok: bool| after_first_node(ok)),
         on_unavailable = Some(|reason: compose_rust::web_view::WebViewUnavailable| {
             finish(false, &format!("no web view could be made: {reason:?}"))
         }),
@@ -89,13 +108,22 @@ fn web_view() {
 }
 
 #[cfg(feature = "webview")]
-fn after_first_node(why: &str) {
+fn after_first_node(page_loaded: bool) {
+    let why = if page_loaded { "the page loaded" } else { "the page did not load" };
     let loaded = webview_libraries();
     report(&format!("after the first WebView node ({why})"), &loaded);
     if loaded.is_empty() {
         finish(false, "no webview library was loaded after a WebView node was made");
     }
-    finish(true, "the webview library was loaded by the first WebView node and not before");
+    if system_loaded().is_empty() {
+        finish(true, "the webview library was loaded by the first WebView node and not before");
+    }
+    // The system had the library in the process already, so its being there says nothing
+    // about the node. A page that loaded does: only a web view the node made can load one.
+    if !page_loaded {
+        finish(false, "the first WebView node did not load its page");
+    }
+    finish(true, "the first WebView node loaded its page, and nothing but the system loaded a webview library before it");
 }
 
 fn report(when: &str, loaded: &[String]) {
@@ -108,6 +136,115 @@ fn report(when: &str, loaded: &[String]) {
 fn finish(pass: bool, why: &str) -> ! {
     println!("webview-load: {} ({why})", if pass { "pass" } else { "fail" });
     std::process::exit(if pass { 0 } else { 1 })
+}
+
+/// The webview libraries the system loads by itself into a process that draws a window, with
+/// no renderer in it. Read once, from the control process on macOS; nothing elsewhere.
+fn system_loaded() -> &'static [String] {
+    static SYSTEM: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    SYSTEM.get_or_init(read_system_loaded)
+}
+
+#[cfg(target_os = "macos")]
+fn read_system_loaded() -> Vec<String> {
+    control::read()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn read_system_loaded() -> Vec<String> {
+    Vec::new()
+}
+
+/// The control process: this executable with a bare AppKit window and no renderer.
+#[cfg(target_os = "macos")]
+mod control {
+    use std::ffi::{c_char, c_void};
+
+    const PREFIX: &str = "webview-load-control: ";
+    const DONE: &str = "webview-load-control-done";
+
+    /// Starts the control and returns the webview libraries it printed.
+    pub fn read() -> Vec<String> {
+        let executable = std::env::current_exe().unwrap_or_else(|error| {
+            super::finish(false, &format!("this executable's own path is not known: {error}"))
+        });
+        let output = std::process::Command::new(executable)
+            .arg("--control")
+            .output()
+            .unwrap_or_else(|error| super::finish(false, &format!("the control process did not start: {error}")));
+        let text = String::from_utf8_lossy(&output.stdout);
+        if !output.status.success() || !text.lines().any(|line| line == DONE) {
+            super::finish(false, &format!("the control process did not finish ({})", output.status));
+        }
+        text.lines().filter_map(|line| line.strip_prefix(PREFIX)).map(str::to_owned).collect()
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Rect {
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+    }
+
+    type Id = *mut c_void;
+
+    #[link(name = "objc")]
+    unsafe extern "C" {
+        fn objc_getClass(name: *const c_char) -> Id;
+        fn sel_registerName(name: *const c_char) -> Id;
+        fn objc_msgSend();
+    }
+
+    fn class(name: &std::ffi::CStr) -> Id {
+        // SAFETY: a NUL-terminated name; AppKit and Foundation are linked, so the class exists.
+        unsafe { objc_getClass(name.as_ptr()) }
+    }
+
+    fn selector(name: &std::ffi::CStr) -> Id {
+        // SAFETY: a NUL-terminated name.
+        unsafe { sel_registerName(name.as_ptr()) }
+    }
+
+    /// Opens a window the way any AppKit application does, lets the application finish
+    /// launching and handle events for two seconds, then prints its webview libraries.
+    pub fn run() -> ! {
+        // SAFETY: each call casts objc_msgSend to the signature of the method it sends, as
+        // the Objective-C runtime requires; the receivers are the objects the calls before
+        // returned, on the main thread.
+        unsafe {
+            let send: unsafe extern "C" fn(Id, Id) -> Id = std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+            let send_long: unsafe extern "C" fn(Id, Id, isize) -> Id = std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+            let send_id: unsafe extern "C" fn(Id, Id, Id) -> Id = std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+            let send_double: unsafe extern "C" fn(Id, Id, f64) -> Id = std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+            let init_window: unsafe extern "C" fn(Id, Id, Rect, usize, usize, bool) -> Id =
+                std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+
+            let application = send(class(c"NSApplication"), selector(c"sharedApplication"));
+            // NSApplicationActivationPolicyRegular: an ordinary application with a window.
+            send_long(application, selector(c"setActivationPolicy:"), 0);
+            let window = init_window(
+                send(class(c"NSWindow"), selector(c"alloc")),
+                selector(c"initWithContentRect:styleMask:backing:defer:"),
+                Rect { x: 100.0, y: 100.0, width: 520.0, height: 360.0 },
+                // Titled, closable, miniaturizable, resizable; a buffered backing store.
+                15,
+                2,
+                false,
+            );
+            send_id(window, selector(c"makeKeyAndOrderFront:"), std::ptr::null_mut());
+            send(application, selector(c"finishLaunching"));
+            let run_loop = send(class(c"NSRunLoop"), selector(c"mainRunLoop"));
+            let until = send_double(class(c"NSDate"), selector(c"dateWithTimeIntervalSinceNow:"), 2.0);
+            send_id(run_loop, selector(c"runUntilDate:"), until);
+        }
+        for library in super::webview_libraries() {
+            println!("{PREFIX}{library}");
+        }
+        println!("{DONE}");
+        std::process::exit(0)
+    }
 }
 
 /// The loaded libraries that belong to the system's webview.

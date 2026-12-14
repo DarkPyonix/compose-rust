@@ -3696,7 +3696,7 @@ TextField!(value, on_change, label = || Text("이름"), single_line = true);    
 시험 이름은 아래와 같다. 플랫폼 시험은 그 OS의 CI 러너(iOS는 시뮬레이터, Android는 에뮬레이터, 웹은 헤드리스 Chromium)에서 돈다.
 
 1. 새 위젯과 속성, 이벤트, 명령이 Rust와 Kotlin에서 같은 바이트로 인코딩되고 디코딩되며, 체크인된 프로토콜 벡터에 덧붙고 기존 레코드는 그대로다(fr92_web_view_records_round_trip_through_the_protocol_vectors).
-2. `webview` 기능을 켜지 않은 앱의 실행 파일에는 웹뷰 기호와 라이브러리 참조가 없고, 기능을 켰지만 `WebView`를 띄우지 않은 앱은 웹뷰 라이브러리를 불러오지 않는다. 각 데스크톱 OS에서 두 앱을 띄워, 불러온 라이브러리 목록에 WebKit/WebView2/WebKitGTK가 없는 것을 확인한다(NFR-2, fr92_web_view_feature_off_links_no_web_view, fr92_web_view_library_loads_on_first_node).
+2. `webview` 기능을 켜지 않은 앱의 실행 파일에는 웹뷰 기호와 라이브러리 참조가 없고, 기능을 켰지만 `WebView`를 띄우지 않은 앱은 웹뷰 라이브러리를 불러오지 않는다. 각 데스크톱 OS에서 두 앱을 띄워, 불러온 라이브러리 목록에 WebKit/WebView2/WebKitGTK가 없는 것을 확인한다(NFR-2, fr92_web_view_feature_off_links_no_web_view, fr92_web_view_library_loads_on_first_node). macOS에서는 목록을 대조 프로세스와 비교한다([leader, 2026-12-14]). macOS 26에서는 `[NSApplication finishLaunching]`이 모든 AppKit 프로세스에 WebKit을 불러온다. 렌더러도 미디어 프레임워크도 없는 빈 AppKit 창으로 macOS 26.5.1에서 확인했고(2026-12-14), CI의 macos-26 이미지에서도 기능을 끈 앱에 WebKit이 올라와 있었다. 그래서 목록에 WebKit이 없다는 확인은 macOS에서 어떤 앱에도 성립하지 않는다. 대조 프로세스는 같은 실행 파일을 렌더러를 띄우지 않고 빈 AppKit 창만 열어 실행한 것이다. 앱은 첫 `WebView` 노드 전에, 대조 프로세스가 불러오지 않은 웹뷰 라이브러리를 불러오지 않아야 한다. 대조 프로세스가 이미 웹뷰 라이브러리를 불러온 경우, 첫 노드 뒤의 증거는 페이지 로드 완료 이벤트다. Linux와 Windows는 목록에 없는 것을 그대로 확인한다.
 3. `data:` 페이지를 불러오면 `WebLoadFinished`가 성공으로 한 번 온다(fr92_data_page_reports_load_finished).
 4. `evaluate_javascript("1+1")`의 결과가 `WebScriptResult`로 `2`다(fr92_evaluate_javascript_returns_the_result).
 5. 다리 왕복: 페이지의 `window.darkpyonix.postMessage`가 `WebMessage`로 오고, `post_message`가 페이지의 `message` 사건으로 간다. 다른 출처의 iframe이 보낸 메시지는 오지 않는다(fr92_bridge_round_trips_and_drops_foreign_origins).
