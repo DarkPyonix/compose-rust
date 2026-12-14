@@ -1,6 +1,8 @@
 package dev.darkpyonix.composerust.test
 
 import kotlin.time.TimeSource
+import dev.darkpyonix.composerust.ui.platform.OpeningFrame
+import dev.darkpyonix.composerust.ui.platform.reportWindowStart
 import org.thisisthepy.compose.window.macos.MacosWindow
 import platform.AppKit.NSApplication
 import kotlin.test.Test
@@ -46,6 +48,31 @@ class FirstFrameTest {
         } finally {
             // Taken off the screen rather than closed: a closed window releases itself, and the
             // reference held here would then be released a second time.
+            window.window.orderOut(null)
+        }
+    }
+
+    /**
+     * The frame the start report names is the one the window drew as it opened.
+     *
+     * A listener set after `setContent` heard of the second frame first, and a run that ends
+     * after two rendered frames could end before the line was printed. No turn of the run
+     * loop happens here, so the only frame there is to report is the opening one.
+     */
+    @Test
+    fun nfr14_the_start_report_names_the_frame_the_window_drew_as_it_opened() {
+        NSApplication.sharedApplication()
+        val window = MacosWindow(name = "first frame report", width = 320, height = 200)
+        val reported = ArrayList<Pair<Int, Int>>()
+        try {
+            val opening = OpeningFrame(window)
+            @Suppress("DEPRECATION")
+            window.setContent {}
+            window.window.makeKeyAndOrderFront(null)
+            reportWindowStart(window, opening) { width, height -> reported += width to height }
+            val measured = window.measure()
+            assertEquals(listOf(measured.width to measured.height), reported)
+        } finally {
             window.window.orderOut(null)
         }
     }
