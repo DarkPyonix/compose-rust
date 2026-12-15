@@ -555,6 +555,27 @@ class MediaPlayerTest {
         assertTrue(underControls.red < 0.8f, "the controls draw over the video's pixels, got $underControls")
     }
 
+    /**
+     * A video in a box of another shape fills the box with Crop and is letterboxed with Fit,
+     * as an `Image` is: the box the screen gives the player is the box the picture is placed
+     * in, not one of the video's own shape.
+     */
+    @Test
+    fun fr96_content_scale_places_the_video_in_the_node_box() = runComposeUiTest {
+        val screen = screen(page(player(VIDEO, WidgetKind.VideoPlayer, 0, url,
+            PropertyKind.MediaPlaying to PropertyValue.Bool(true),
+            PropertyKind.MediaControls to PropertyValue.Bool(false),
+            PropertyKind.ContentScale to PropertyValue.Integer((ContentScale.Crop.ordinal + 1).toLong()))))
+        send(screen, Mutation.SetModifier(VIDEO, 0, ProtocolModifier.Size(200f, 200f)))
+        engines.single().nextFrame = solidFrame(Color.Red)
+        mainClock.advanceTimeByFrame()
+        mainClock.advanceTimeByFrame()
+        val image = onNodeWithTag(nodeTestTag(VIDEO)).captureToImage().toPixelMap()
+        assertEquals(200, image.height, "the node keeps the size the screen gave it")
+        val top = image[image.width / 2, 4]
+        assertTrue(top.red > 0.9f && top.green < 0.1f, "Crop covers the whole box, got $top at its top")
+    }
+
     @Test
     fun fr96_controls_play_and_are_accessible() = runComposeUiTest {
         val screen = screen(page(player(VIDEO, WidgetKind.VideoPlayer, 0, url)))
