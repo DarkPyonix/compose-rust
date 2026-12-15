@@ -86,7 +86,7 @@ xcrun clang \
     -framework UIKit -framework Foundation -framework CoreGraphics -framework CoreText \
     -framework CoreFoundation -framework QuartzCore -framework Metal -framework MetalKit \
     -framework CoreServices -framework ImageIO -framework UniformTypeIdentifiers \
-    -framework AudioToolbox -framework AVFoundation -framework CoreMedia -framework Security
+    -framework AudioToolbox -framework AVFoundation -framework CoreMedia -framework MediaPlayer -framework Security
 
 cat > "$app/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
