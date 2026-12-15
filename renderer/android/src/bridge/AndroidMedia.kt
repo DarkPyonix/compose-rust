@@ -25,6 +25,8 @@ import android.os.IBinder
 import android.os.Looper
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import dev.darkpyonix.composerust.foundation.BitmapMediaFrame
+import dev.darkpyonix.composerust.foundation.MediaFrame
 import dev.darkpyonix.composerust.foundation.MediaEngine
 import dev.darkpyonix.composerust.foundation.MediaEngineEvents
 import dev.darkpyonix.composerust.foundation.MediaEngineFactory
@@ -172,7 +174,7 @@ class AndroidPlaybackMachine(
     override val durationMs: Long
         get() = if (prepared) player.durationMs.toLong().takeIf { it > 0 } ?: -1L else -1L
 
-    override fun frame(): ImageBitmap? = player.frame()
+    override fun frame(): MediaFrame? = player.frame()?.let(::BitmapMediaFrame)
 
     override fun release() = player.release()
 
