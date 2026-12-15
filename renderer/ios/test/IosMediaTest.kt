@@ -97,7 +97,7 @@ class IosMediaTest {
         var frame: ImageBitmap? = null
         spin(3.0) {
             engine.poll()
-            engine.frame()?.let { frame = it }
+            engine.frame()?.let { frame = it.toImageBitmap() }
             engine.positionMs >= 1200 && frame != null
         }
         val drawn = assertNotNull(frame, "a frame came out")
@@ -291,7 +291,7 @@ private class StandInEngine(val events: MediaEngineEvents) : MediaEngine {
     override fun setVolume(volume: Float) {}
     override fun setLooping(looping: Boolean) {}
     override fun setRate(rate: Float) {}
-    override fun frame(): ImageBitmap? = null
+    override fun frame(): dev.darkpyonix.composerust.foundation.MediaFrame? = null
     override fun release() {}
 }
 

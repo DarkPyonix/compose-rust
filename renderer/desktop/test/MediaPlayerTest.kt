@@ -33,6 +33,8 @@ import dev.darkpyonix.composerust.foundation.MediaSystemControls
 import dev.darkpyonix.composerust.foundation.MediaTransportCalls
 import dev.darkpyonix.composerust.foundation.MediaTransportControls
 import dev.darkpyonix.composerust.foundation.WindowsMediaSession
+import dev.darkpyonix.composerust.foundation.BitmapMediaFrame
+import dev.darkpyonix.composerust.foundation.MediaFrame
 import dev.darkpyonix.composerust.foundation.drawVideoFrame
 import dev.darkpyonix.composerust.foundation.formatMediaTime
 import dev.darkpyonix.composerust.protocol.ColorScheme
@@ -115,7 +117,7 @@ private class FakeEngine(val video: Boolean, val events: MediaEngineEvents) : Me
     override fun setVolume(volume: Float) { this.volume = volume }
     override fun setLooping(looping: Boolean) { this.looping = looping }
     override fun setRate(rate: Float) { this.rate = rate }
-    override fun frame(): ImageBitmap? = nextFrame.also { nextFrame = null }
+    override fun frame(): MediaFrame? = nextFrame?.let(::BitmapMediaFrame).also { nextFrame = null }
     override fun release() { released = true }
 }
 
@@ -499,15 +501,19 @@ class MediaPlayerTest {
      * asserted tightly, because the machine decides most of it; the ceiling is a tenth of a
      * 30 fps frame, which is the budget the path is held to.
      */
+    @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
     @Test
     fun fr96_video_frame_cost_is_recorded() {
+        // No window is open here, and a window is what fills the registry graphics reach Skia
+        // through: run alone, this test had no bitmap to make. Idempotent.
+        androidx.compose.ui.platform.registerSkikoComposeImplementation()
         val frame = ImageBitmap(1920, 1080)
         val target = ImageBitmap(1920, 1080)
         val canvas = Canvas(target)
         val scope = CanvasDrawScope()
         val draw = {
             scope.draw(Density(1f), LayoutDirection.Ltr, canvas, Size(1920f, 1080f)) {
-                drawVideoFrame(frame, ContentScale.Fit)
+                drawVideoFrame(BitmapMediaFrame(frame), ContentScale.Fit)
             }
         }
         repeat(30) { draw() }
@@ -547,6 +553,27 @@ class MediaPlayerTest {
         // The controls row sits over the bottom of the video, darkening it where it is.
         val underControls = image[image.width / 2, image.height - 4]
         assertTrue(underControls.red < 0.8f, "the controls draw over the video's pixels, got $underControls")
+    }
+
+    /**
+     * A video in a box of another shape fills the box with Crop and is letterboxed with Fit,
+     * as an `Image` is: the box the screen gives the player is the box the picture is placed
+     * in, not one of the video's own shape.
+     */
+    @Test
+    fun fr96_content_scale_places_the_video_in_the_node_box() = runComposeUiTest {
+        val screen = screen(page(player(VIDEO, WidgetKind.VideoPlayer, 0, url,
+            PropertyKind.MediaPlaying to PropertyValue.Bool(true),
+            PropertyKind.MediaControls to PropertyValue.Bool(false),
+            PropertyKind.ContentScale to PropertyValue.Integer((ContentScale.Crop.ordinal + 1).toLong()))))
+        send(screen, Mutation.SetModifier(VIDEO, 0, ProtocolModifier.Size(200f, 200f)))
+        engines.single().nextFrame = solidFrame(Color.Red)
+        mainClock.advanceTimeByFrame()
+        mainClock.advanceTimeByFrame()
+        val image = onNodeWithTag(nodeTestTag(VIDEO)).captureToImage().toPixelMap()
+        assertEquals(200, image.height, "the node keeps the size the screen gave it")
+        val top = image[image.width / 2, 4]
+        assertTrue(top.red > 0.9f && top.green < 0.1f, "Crop covers the whole box, got $top at its top")
     }
 
     @Test
