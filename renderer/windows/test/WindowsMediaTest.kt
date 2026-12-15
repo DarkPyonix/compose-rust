@@ -77,7 +77,7 @@ class WindowsMediaTest {
         var frame: ImageBitmap? = null
         spin(3.0) {
             engine.poll()
-            engine.frame()?.let { frame = it }
+            engine.frame()?.let { frame = it.toImageBitmap() }
             engine.positionMs >= 1200 && frame != null
         }
         val drawn = assertNotNull(frame, "a frame came out")
