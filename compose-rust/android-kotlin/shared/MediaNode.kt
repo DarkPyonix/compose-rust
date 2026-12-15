@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -43,8 +42,12 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import dev.darkpyonix.composerust.design.ResolvedTheme
 import dev.darkpyonix.composerust.design.fontSize
@@ -632,7 +635,7 @@ private fun VideoSurface(
     }
     Box(
         modifier
-            .aspectRatio(ratio)
+            .videoAspectRatio(ratio)
             .background(Color.Black)
             .pointerInput(Unit) {
                 awaitPointerEventScope {
@@ -830,6 +833,27 @@ class BitmapMediaFrame(private val bitmap: ImageBitmap) : MediaFrame {
     }
 
     override fun toImageBitmap(): ImageBitmap = bitmap
+}
+
+/**
+ * The video's own shape for a player the screen leaves free to choose its size, the box the
+ * screen gave it when that box is fixed on both sides. `aspectRatio` alone would shrink a
+ * fixed box to the video's shape, so `Crop` and `Fit` would place the picture the same way.
+ */
+private fun Modifier.videoAspectRatio(ratio: Float): Modifier = layout { measurable, constraints ->
+    val inner = if (constraints.hasFixedWidth && constraints.hasFixedHeight) {
+        constraints
+    } else {
+        val width = when {
+            constraints.hasFixedWidth || constraints.hasBoundedWidth -> constraints.maxWidth
+            constraints.hasBoundedHeight -> (constraints.maxHeight * ratio).roundToInt()
+            else -> constraints.minWidth
+        }
+        val height = constraints.constrainHeight((width / ratio).roundToInt())
+        Constraints.fixed(constraints.constrainWidth((height * ratio).roundToInt()), height)
+    }
+    val placeable = measurable.measure(inner)
+    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
 }
 
 /** Draws a frame placed the way an `Image` places its picture. */
