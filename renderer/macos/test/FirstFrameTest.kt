@@ -26,11 +26,13 @@ class FirstFrameTest {
         NSApplication.sharedApplication()
         val started = TimeSource.Monotonic.markNow()
         val window = MacosWindow(name = "first frame", width = 320, height = 200)
+        val constructed = started.elapsedNow()
         var drawn: Pair<Int, Int>? = null
         window.onFrameDrawn = { width, height -> if (drawn == null) drawn = width to height }
         try {
             @Suppress("DEPRECATION")
             window.setContent {}
+            val composed = started.elapsedNow()
             window.window.makeKeyAndOrderFront(null)
             val elapsed = started.elapsedNow()
             // No turn of the run loop since the window opened: nothing the display clock does
@@ -39,7 +41,10 @@ class FirstFrameTest {
             assertTrue(
                 elapsed.inWholeMilliseconds < FIRST_FRAME_BOUND_MILLIS,
                 "the first frame took ${elapsed.inWholeMilliseconds} ms, " +
-                    "more than $FIRST_FRAME_BOUND_MILLIS ms",
+                    "more than $FIRST_FRAME_BOUND_MILLIS ms (window " +
+                    "${constructed.inWholeMilliseconds} ms, content " +
+                    "${(composed - constructed).inWholeMilliseconds} ms, shown " +
+                    "${(elapsed - composed).inWholeMilliseconds} ms)",
             )
             val measured = window.measure()
             assertEquals(measured.width to measured.height, frame)
