@@ -10,6 +10,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import dev.darkpyonix.composerust.foundation.MediaEngine
 import dev.darkpyonix.composerust.foundation.MediaEngineEvents
 import dev.darkpyonix.composerust.foundation.MediaSourceSpec
+import dev.darkpyonix.composerust.foundation.MediaFrame
 import dev.darkpyonix.composerust.foundation.drawVideoFrame
 import dev.darkpyonix.composerust.protocol.ContentScale
 import kotlin.time.TimeSource
@@ -668,12 +669,20 @@ internal class RecordedEvents : MediaEngineEvents {
 object VideoFrameCost {
     const val BUDGET_MS = 33.3 * 0.10
 
-    class Result(val target: String, val withVideoMs: Double, val withoutVideoMs: Double, val frames: Int) {
+    class Result(
+        val target: String,
+        val withVideoMs: Double,
+        val withoutVideoMs: Double,
+        val frames: Int,
+        /** The part of [withVideoMs] spent taking the picture from the player, before drawing it. */
+        val takingMs: Double,
+    ) {
         val overheadMs: Double get() = withVideoMs - withoutVideoMs
         val line: String
             get() = "fr96 frame cost $target: ${ms(withVideoMs)} ms a frame with 1080p30 video, " +
                 "${ms(withoutVideoMs)} ms without, ${ms(overheadMs)} ms more " +
-                "(${ms(overheadMs / 33.3 * 100)}% of a 30 fps frame) over $frames frames"
+                "(${ms(overheadMs / 33.3 * 100)}% of a 30 fps frame) over $frames frames; " +
+                "${ms(takingMs)} ms of a frame is taking the picture from the player"
 
         private fun ms(value: Double): String = ((value * 1000).toLong() / 1000.0).toString()
     }
@@ -690,7 +699,7 @@ object VideoFrameCost {
         val target1080 = ImageBitmap(1920, 1080)
         val canvas = Canvas(target1080)
         val scope = CanvasDrawScope()
-        var picture: ImageBitmap? = null
+        var picture: MediaFrame? = null
         fun drawScreen(video: Boolean) {
             scope.draw(Density(1f), LayoutDirection.Ltr, canvas, Size(1920f, 1080f)) {
                 drawRect(Color.Black)
@@ -707,6 +716,7 @@ object VideoFrameCost {
         check(picture != null) { "$target: the player gave no 1080p picture" }
 
         var withVideo = 0L
+        var taking = 0L
         var frames = 0
         val end = TimeSource.Monotonic.markNow()
         wait(3.0) {
@@ -714,6 +724,7 @@ object VideoFrameCost {
             val start = TimeSource.Monotonic.markNow()
             val fresh = engine.frame()
             if (fresh != null) {
+                taking += start.elapsedNow().inWholeNanoseconds
                 picture = fresh
                 drawScreen(video = true)
                 withVideo += start.elapsedNow().inWholeNanoseconds
@@ -728,6 +739,6 @@ object VideoFrameCost {
         repeat(frames) { drawScreen(video = false) }
         val without = plainStart.elapsedNow().inWholeNanoseconds
         engine.release()
-        return Result(target, withVideo / 1e6 / frames, without / 1e6 / frames, frames)
+        return Result(target, withVideo / 1e6 / frames, without / 1e6 / frames, frames, taking / 1e6 / frames)
     }
 }

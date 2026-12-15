@@ -9,6 +9,8 @@ import dev.darkpyonix.composerust.foundation.MediaPlatform
 import dev.darkpyonix.composerust.foundation.MediaSystemCommands
 import dev.darkpyonix.composerust.ui.platform.AppleMediaEngine
 import dev.darkpyonix.composerust.ui.platform.AppleMediaSystem
+import dev.darkpyonix.composerust.ui.platform.PixelBufferFrame
+import dev.darkpyonix.composerust.foundation.drawVideoFrame
 import dev.darkpyonix.composerust.ui.platform.mediaFileExtension
 import platform.MediaPlayer.MPMediaItemPropertyPlaybackDuration
 import platform.MediaPlayer.MPMediaItemPropertyTitle
@@ -87,7 +89,7 @@ class AppleMediaTest {
         var frame: ImageBitmap? = null
         spin(3.0) {
             engine.poll()
-            engine.frame()?.let { frame = it }
+            engine.frame()?.let { frame = it.toImageBitmap() }
             engine.positionMs >= 1200 && frame != null
         }
         val drawn = assertNotNull(frame, "a frame came out")
@@ -96,6 +98,46 @@ class AppleMediaTest {
         val colour = centre(drawn)
         assertTrue(near(colour, MediaFixtures.CLIP_SECOND_COLOUR), "the frame at 1 s is green, got ${colour.toString(16)}")
         assertFalse(near(colour, MediaFixtures.CLIP_FIRST_COLOUR), "and not the first second's red")
+        engine.release()
+    }
+
+    /**
+     * A frame is drawn from the player's own pixel buffer, straight to the canvas, and the
+     * buffer goes back to the player once nothing draws the frame: none pile up while the
+     * clip plays.
+     */
+    @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+    @Test
+    fun fr96_video_frames_are_drawn_from_their_buffers_and_give_them_back() {
+        androidx.compose.ui.platform.registerSkikoComposeImplementation()
+        val events = RecordedEvents()
+        val engine = opened(video = true, bytes = MediaFixtures.clip, events = events)
+        engine.setMuted(true)
+        engine.play()
+        val target = ImageBitmap(MediaFixtures.CLIP_WIDTH, MediaFixtures.CLIP_HEIGHT)
+        val canvas = androidx.compose.ui.graphics.Canvas(target)
+        val scope = androidx.compose.ui.graphics.drawscope.CanvasDrawScope()
+        val size = androidx.compose.ui.geometry.Size(MediaFixtures.CLIP_WIDTH.toFloat(), MediaFixtures.CLIP_HEIGHT.toFloat())
+        var frames = 0
+        var mostWaiting = 0
+        var colour = 0
+        spin(4.0) {
+            engine.poll()
+            engine.frame()?.let { fresh ->
+                scope.draw(androidx.compose.ui.unit.Density(1f), androidx.compose.ui.unit.LayoutDirection.Ltr, canvas, size) {
+                    drawVideoFrame(fresh, dev.darkpyonix.composerust.protocol.ContentScale.Fit)
+                }
+                frames++
+                mostWaiting = maxOf(mostWaiting, PixelBufferFrame.waiting)
+                colour = centre(target)
+            }
+            frames >= 10 && near(colour, MediaFixtures.CLIP_SECOND_COLOUR)
+        }
+        assertTrue(frames >= 10, "ten frames were drawn, got $frames")
+        // One second in, the clip has turned from red to green.
+        assertTrue(near(colour, MediaFixtures.CLIP_SECOND_COLOUR), "the drawn frame after 1 s is green, got ${colour.toString(16)}")
+        // The frame before the newest waits one call to be seen unused and one more to be freed.
+        assertTrue(mostWaiting <= 3, "frames give their buffers back as newer ones come, $mostWaiting waited")
         engine.release()
     }
 

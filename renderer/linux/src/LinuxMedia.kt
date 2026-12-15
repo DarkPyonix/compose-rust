@@ -2,10 +2,11 @@
 
 package dev.darkpyonix.composerust.ui.platform
 
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import dev.darkpyonix.composerust.foundation.BitmapMediaFrame
 import dev.darkpyonix.composerust.foundation.MediaEngine
 import dev.darkpyonix.composerust.foundation.MediaEngineEvents
+import dev.darkpyonix.composerust.foundation.MediaFrame
 import dev.darkpyonix.composerust.foundation.MediaEngineFactory
 import dev.darkpyonix.composerust.foundation.MediaPlatform
 import dev.darkpyonix.composerust.foundation.MediaSourceSpec
@@ -475,7 +476,7 @@ class GStreamerMediaEngine(private val video: Boolean, private val events: Media
             }
         }
 
-    override fun frame(): ImageBitmap? {
+    override fun frame(): MediaFrame? {
         val sink = sink ?: return null
         val sample = g.appSinkTryPull(sink, 0L) ?: return null
         try {
@@ -497,8 +498,10 @@ class GStreamerMediaEngine(private val video: Boolean, private val events: Media
                 val bytes = pointer.reinterpret<ByteVar>().readBytes(size.value.toInt())
                 g.gFree(pointer)
                 val rowBytes = if (height > 0) bytes.size / height else width * 4
-                Image.makeRaster(ImageInfo(width, height, ColorType.RGBA_8888, ColorAlphaType.OPAQUE), bytes, rowBytes)
-                    .toComposeImageBitmap()
+                BitmapMediaFrame(
+                    Image.makeRaster(ImageInfo(width, height, ColorType.RGBA_8888, ColorAlphaType.OPAQUE), bytes, rowBytes)
+                        .toComposeImageBitmap(),
+                )
             }
         } finally {
             g.sampleUnref(sample)
