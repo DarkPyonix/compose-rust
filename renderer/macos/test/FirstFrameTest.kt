@@ -1,6 +1,5 @@
 package dev.darkpyonix.composerust.test
 
-import kotlin.time.Duration
 import kotlin.time.TimeSource
 import org.thisisthepy.compose.window.macos.MacosWindow
 import platform.AppKit.NSApplication
@@ -19,38 +18,14 @@ import kotlin.test.assertTrue
  *
  * The window is opened the way the renderer opens one, and the run loop never turns, so no
  * display clock tick can be what drew the frame. The window itself has to draw it.
- *
- * The first window of a process also pays for what every later window shares: the Metal
- * device, Skia's context and the first shader compiles. On CI runners that first window has
- * taken 613 ms and 2519 ms while passing locally. So one window is opened
- * and drawn first, and the bound applies to the next one, whose time is what a window's
- * first frame costs.
  */
 class FirstFrameTest {
 
     @Test
     fun nfr14_a_new_window_draws_its_first_frame_without_waiting_for_its_display_clock() {
         NSApplication.sharedApplication()
-        val first = openAndDraw("first window")
-        val next = openAndDraw("first frame")
-        assertTrue(
-            next.elapsed.inWholeMilliseconds < FIRST_FRAME_BOUND_MILLIS,
-            "the first frame took ${next.elapsed.inWholeMilliseconds} ms, " +
-                "more than $FIRST_FRAME_BOUND_MILLIS ms (${next.phases}; " +
-                "the process's first window took ${first.elapsed.inWholeMilliseconds} ms: " +
-                "${first.phases})",
-        )
-    }
-
-    private class Opened(val elapsed: Duration, val phases: String)
-
-    /**
-     * Opens a window, checks that it drew a frame of its own size before the run loop
-     * turned, and takes it off the screen again.
-     */
-    private fun openAndDraw(name: String): Opened {
         val started = TimeSource.Monotonic.markNow()
-        val window = MacosWindow(name = name, width = 320, height = 200)
+        val window = MacosWindow(name = "first frame", width = 320, height = 200)
         val constructed = started.elapsedNow()
         var drawn: Pair<Int, Int>? = null
         window.onFrameDrawn = { width, height -> if (drawn == null) drawn = width to height }
@@ -62,13 +37,17 @@ class FirstFrameTest {
             val elapsed = started.elapsedNow()
             // No turn of the run loop since the window opened: nothing the display clock does
             // can have drawn this frame.
-            val frame = assertNotNull(drawn, "$name opened without drawing its first frame")
+            val frame = assertNotNull(drawn, "the window opened without drawing its first frame")
+            assertTrue(
+                elapsed.inWholeMilliseconds < FIRST_FRAME_BOUND_MILLIS,
+                "the first frame took ${elapsed.inWholeMilliseconds} ms, " +
+                    "more than $FIRST_FRAME_BOUND_MILLIS ms (window " +
+                    "${constructed.inWholeMilliseconds} ms, content " +
+                    "${(composed - constructed).inWholeMilliseconds} ms, shown " +
+                    "${(elapsed - composed).inWholeMilliseconds} ms)",
+            )
             val measured = window.measure()
             assertEquals(measured.width to measured.height, frame)
-            val phases = "window ${constructed.inWholeMilliseconds} ms, " +
-                "content ${(composed - constructed).inWholeMilliseconds} ms, " +
-                "shown ${(elapsed - composed).inWholeMilliseconds} ms"
-            return Opened(elapsed, phases)
         } finally {
             // Taken off the screen rather than closed: a closed window releases itself, and the
             // reference held here would then be released a second time.
