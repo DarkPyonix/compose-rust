@@ -1,9 +1,10 @@
 package dev.darkpyonix.composerust.ui.platform
 
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import dev.darkpyonix.composerust.foundation.BitmapMediaFrame
 import dev.darkpyonix.composerust.foundation.MediaEngine
 import dev.darkpyonix.composerust.foundation.MediaEngineEvents
+import dev.darkpyonix.composerust.foundation.MediaFrame
 import dev.darkpyonix.composerust.foundation.MediaEngineFactory
 import dev.darkpyonix.composerust.foundation.MediaPlatform
 import dev.darkpyonix.composerust.foundation.MediaSourceSpec
@@ -70,7 +71,7 @@ class WebMediaEngine(private val video: Boolean, private val events: MediaEngine
             return if (seconds.isNaN() || seconds.isInfinite() || seconds < 0) -1L else (seconds * 1000.0).toLong()
         }
 
-    override fun frame(): ImageBitmap? {
+    override fun frame(): MediaFrame? {
         if (!video || !mediaCaptureFrame(id)) return null
         val width = mediaFrameWidth(id)
         val height = mediaFrameHeight(id)
@@ -85,7 +86,7 @@ class WebMediaEngine(private val video: Boolean, private val events: MediaEngine
             for (index in 0 until size) bytes[index] = (at + index).loadByte()
         }
         val info = ImageInfo(width, height, ColorType.RGBA_8888, ColorAlphaType.UNPREMUL)
-        return Image.makeRaster(info, bytes, width * 4).toComposeImageBitmap()
+        return BitmapMediaFrame(Image.makeRaster(info, bytes, width * 4).toComposeImageBitmap())
     }
 
     override fun release() = mediaRelease(id)

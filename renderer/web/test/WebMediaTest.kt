@@ -310,7 +310,7 @@ class WebMediaDecodingTest {
             engine.play()
         }.then { _ ->
             pollUntil(4.0, {
-                engine.frame()?.let { frame = it }
+                engine.frame()?.let { frame = it.toImageBitmap() }
                 engine.positionMs >= 1200 && frame != null
             }) {
                 assertTrue("playing" in events.said, "said ${events.said}")
@@ -335,7 +335,7 @@ class WebMediaDecodingTest {
         val target = androidx.compose.ui.graphics.ImageBitmap(1920, 1080)
         val canvas = androidx.compose.ui.graphics.Canvas(target)
         val scope = androidx.compose.ui.graphics.drawscope.CanvasDrawScope()
-        var picture: androidx.compose.ui.graphics.ImageBitmap? = null
+        var picture: dev.darkpyonix.composerust.foundation.MediaFrame? = null
         fun drawScreen(video: Boolean) {
             scope.draw(androidx.compose.ui.unit.Density(1f), androidx.compose.ui.unit.LayoutDirection.Ltr, canvas,
                 androidx.compose.ui.geometry.Size(1920f, 1080f)) {
@@ -344,6 +344,7 @@ class WebMediaDecodingTest {
             }
         }
         var withVideo = 0L
+        var taking = 0L
         var frames = 0
         val began = kotlin.time.TimeSource.Monotonic.markNow()
         return pollUntil(5.0, { "ready" in events.said || events.failure != null }) {
@@ -354,6 +355,7 @@ class WebMediaDecodingTest {
                 val start = kotlin.time.TimeSource.Monotonic.markNow()
                 val fresh = engine.frame()
                 if (fresh != null) {
+                    taking += start.elapsedNow().inWholeNanoseconds
                     picture = fresh
                     drawScreen(video = true)
                     withVideo += start.elapsedNow().inWholeNanoseconds
@@ -365,7 +367,7 @@ class WebMediaDecodingTest {
                 val plainStart = kotlin.time.TimeSource.Monotonic.markNow()
                 repeat(frames) { drawScreen(video = false) }
                 val result = VideoFrameCost.Result("web", withVideo / 1e6 / frames,
-                    plainStart.elapsedNow().inWholeNanoseconds / 1e6 / frames, frames)
+                    plainStart.elapsedNow().inWholeNanoseconds / 1e6 / frames, frames, taking / 1e6 / frames)
                 println(result.line)
                 engine.release()
                 assertTrue(result.overheadMs <= VideoFrameCost.BUDGET_MS, result.line)
