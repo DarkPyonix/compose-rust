@@ -15,6 +15,7 @@ import dev.darkpyonix.composerust.ui.node.TableError
 import dev.darkpyonix.composerust.ui.node.bundledAvifDecoder
 import dev.darkpyonix.composerust.ui.node.installAndroidAvif
 import dev.darkpyonix.composerust.ui.node.platformAvifDecoder
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -73,6 +74,11 @@ class ImageProbeActivity : ComponentActivity() {
                 log("start: $name")
                 try {
                     run()
+                } catch (error: CancellationException) {
+                    // The activity was destroyed, as a configuration change does, and the
+                    // one that replaces it runs every case again. This one says nothing, so
+                    // the run script reads that one's verdict, not cases that never ran.
+                    throw error
                 } catch (error: Throwable) {
                     check(false, "ran to the end ($error)")
                 } finally {
