@@ -1647,6 +1647,40 @@ fn pr5_a_build_outside_an_android_project_unpacks_nothing() {
 
 /// Compose reaches the generated build file, both halves of it.
 ///
+/// The staged Android Kotlin reads a trackpad's pan as `PointerEventType.PanStart` and
+/// `PanMove`, which androidx Compose UI has only from 1.11. Pinned any lower, every
+/// Android application fails to compile in the renderer's own files.
+#[test]
+fn fr46_android_compose_has_the_pan_events_the_renderer_reads() {
+    let shared = Path::new(env!("CARGO_MANIFEST_DIR")).join("android-kotlin/shared");
+    let reads_pan = std::fs::read_dir(&shared)
+        .expect("the staged Android Kotlin is checked in")
+        .filter_map(|entry| std::fs::read_to_string(entry.ok()?.path()).ok())
+        .any(|text| text.contains("PointerEventType.PanMove"));
+    assert!(
+        reads_pan,
+        "nothing in {} reads PanMove any more",
+        shared.display()
+    );
+    for library in [
+        "androidx.compose.ui:ui:",
+        "androidx.compose.foundation:foundation:",
+    ] {
+        let coordinate = renderer_dir::ANDROID_COMPOSE_DEPENDENCIES
+            .iter()
+            .find(|c| c.starts_with(library))
+            .unwrap_or_else(|| panic!("{library} is not pinned"));
+        let mut parts = coordinate[library.len()..]
+            .split('.')
+            .map(|p| p.parse::<u32>());
+        let (major, minor) = (parts.next(), parts.next());
+        assert!(
+            matches!((major, minor), (Some(Ok(m)), Some(Ok(n))) if (m, n) >= (1, 11)),
+            "{coordinate} has no PointerEventType.PanMove; the renderer needs 1.11 or later"
+        );
+    }
+}
+
 /// The compiler plugin and the libraries are two separate edits to two different blocks,
 /// and an application with only one of them fails to compile with an error that names
 /// neither.
@@ -1673,7 +1707,7 @@ fn pr5_compose_is_added_to_a_generated_gradle_project() {
     }
     assert!(
         module_text.contains("compileSdk = 35"),
-        "Compose 1.9 refuses a module compiled against SDK 34:\n{module_text}"
+        "Compose 1.11 refuses a module compiled against SDK 34:\n{module_text}"
     );
     let root_text = root_text.expect("the plugin's jar has to reach the build's classpath");
     assert!(

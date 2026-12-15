@@ -1705,15 +1705,15 @@ pub fn android_gradle_kotlin(
 /// that had to name them would be guessing at what its dependency needs.
 pub const ANDROID_COMPOSE_DEPENDENCIES: [&str; 5] = [
     "androidx.activity:activity-compose:1.10.1",
-    "androidx.compose.ui:ui:1.9.0",
-    "androidx.compose.foundation:foundation:1.9.0",
+    "androidx.compose.ui:ui:1.11.2",
+    "androidx.compose.foundation:foundation:1.11.2",
     "androidx.compose.material3:material3:1.4.0",
     // The AVIF decoder an Android before 12 has none of: libavif with dav1d, published by
     // the libavif project with its own JNI.
     "org.aomedia.avif.android:avif:1.3.0.841110fd",
 ];
 
-/// The lowest `compileSdk` the Compose libraries above accept. Compose 1.9 carries AAR
+/// The lowest `compileSdk` the Compose libraries above accept. Compose 1.11 carries AAR
 /// metadata that refuses a module compiled against anything older, and the dx template
 /// pins 34.
 const ANDROID_COMPOSE_MIN_COMPILE_SDK: u32 = 35;
