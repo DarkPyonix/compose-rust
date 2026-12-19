@@ -223,6 +223,16 @@ fn main() {
         "cargo:rerun-if-changed={}",
         manifest_dir.join("schema-hash.txt").display()
     );
+    // The renderer/ tree this crate was published with. One schema can carry several
+    // renderers (a fix to the renderer leaves the schema as it was), so a renderer is looked
+    // up and cached by this as well, and a revision gets the renderer built from its own code.
+    let crate_renderer_tree = read_hash(&manifest_dir.join(renderer_dir::RENDERER_TREE_FILE));
+    println!(
+        "cargo:rerun-if-changed={}",
+        manifest_dir
+            .join(renderer_dir::RENDERER_TREE_FILE)
+            .display()
+    );
     let renderer_url = std::env::var(RENDERER_URL_ENV).ok();
 
     let renderer = match acquire_renderer(&Request {
@@ -235,6 +245,7 @@ fn main() {
         target: &renderer_target,
         target_os: &target_os,
         crate_schema_hash: crate_schema_hash.as_deref(),
+        crate_renderer_tree: crate_renderer_tree.as_deref(),
         release_base_url: renderer_url.as_deref(),
         fetch: Some(&fetch),
     }) {

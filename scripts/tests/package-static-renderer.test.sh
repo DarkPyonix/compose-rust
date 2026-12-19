@@ -47,7 +47,7 @@ if out="$("$packager" "$work/win" windows-x64 1.2.3 "$work/out" 2>&1)"; then
     list="$(tar -tzf "$tarball")"
     [[ -f "$tarball.sha256" ]] && pass "windows-x64 writes the checksum" || fail "no checksum"
     for entry in libcompose_rust_renderer.a libcompose_rust_renderer_api.h \
-                 schema-hash.txt renderer.version gcc/libstdc++.a gcc/libwinpthread.a \
+                 schema-hash.txt renderer-tree.txt renderer.version gcc/libstdc++.a gcc/libwinpthread.a \
                  native/dxc-windows-native.lib native/dxc-windows-static-ucrt.lib \
                  skiko/skiko-bridges.lib skiko/skia.lib skiko/skparagraph.lib; do
         grep -qxF -e "$entry" -e "./$entry" <<< "$list" && pass "windows-x64 carries $entry" || fail "windows-x64 lacks $entry"
@@ -72,6 +72,15 @@ if "$packager" "$work/linux" linux-x64 1.2.3 "$work/out3" >/dev/null 2>&1; then
     pass "linux-x64 still packages the archive alone"
 else
     fail "linux-x64 packaging broke"
+fi
+
+# every artifact says the renderer/ tree it was built from, as the crate's file says it
+tree_in_tarball="$(tar -xzOf "$work/out3/compose-rust-renderer-v1.2.3-linux-x64.tar.gz" ./renderer-tree.txt 2>/dev/null ||
+    tar -xzOf "$work/out3/compose-rust-renderer-v1.2.3-linux-x64.tar.gz" renderer-tree.txt)"
+if [[ -n "$tree_in_tarball" && "$tree_in_tarball" == "$(cat "$repo_root/compose-rust/renderer-tree.txt")" ]]; then
+    pass "linux-x64 carries the renderer tree the crate says"
+else
+    fail "linux-x64 carries no renderer-tree.txt, or another tree: '$tree_in_tarball'"
 fi
 
 # an unknown target is still refused

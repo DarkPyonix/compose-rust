@@ -201,12 +201,32 @@ fn file_name_digits(hash: &str) -> String {
     schema_hash_in_file_names(hash).unwrap_or_else(|| hash.trim().to_ascii_lowercase())
 }
 
-/// The renderer published for a schema rather than for a crate version. Its contents and
-/// its `.sha256` are laid out exactly like the version artifact's.
-pub fn schema_artifact_file_name(hash: &str, target: &str) -> String {
+/// The file beside the crate's manifest, and in the root of every renderer artifact packaged
+/// since it existed, that holds the git tree id of `renderer/` the renderer was built from.
+pub const RENDERER_TREE_FILE: &str = "renderer-tree.txt";
+
+/// A `renderer/` tree as file names spell it: its first twelve lowercase hex digits.
+///
+/// The schema hash alone does not name a renderer. A fix to the renderer that leaves the
+/// schema as it was is a different renderer under the same hash, and a revision pinned to the
+/// fix that took the renderer from before it would draw the bug with nothing to say so.
+pub fn renderer_tree_in_file_names(tree: &str) -> Option<String> {
+    let tree = tree.trim().to_ascii_lowercase();
+    let well_formed = (12..=40).contains(&tree.len()) && tree.bytes().all(|byte| byte.is_ascii_hexdigit());
+    well_formed.then(|| tree[..12].to_owned())
+}
+
+fn tree_digits(tree: &str) -> String {
+    renderer_tree_in_file_names(tree).unwrap_or_else(|| tree.trim().to_ascii_lowercase())
+}
+
+/// The renderer published for a schema and a `renderer/` tree rather than for a crate
+/// version. Its contents and its `.sha256` are laid out exactly like the version artifact's.
+pub fn schema_artifact_file_name(hash: &str, tree: &str, target: &str) -> String {
     format!(
-        "compose-rust-renderer-schema-{}-{target}.tar.gz",
-        file_name_digits(hash)
+        "compose-rust-renderer-schema-{}-{}-{target}.tar.gz",
+        file_name_digits(hash),
+        tree_digits(tree)
     )
 }
 
@@ -229,7 +249,7 @@ pub fn schema_release_page(base: &str) -> String {
 /// fetched, so which file comes from where is a rule that can be checked on its own.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LookupPlan {
-    /// Where a renderer of this schema and target is unpacked.
+    /// Where a renderer of this schema, `renderer/` tree and target is unpacked.
     pub cache_dir: PathBuf,
     pub version_artifact: String,
     pub version_url: String,
@@ -242,12 +262,13 @@ pub fn lookup_plan(
     cache_root: &Path,
     crate_version: &str,
     crate_hash: &str,
+    crate_tree: &str,
     target: &str,
 ) -> LookupPlan {
     let version_artifact = artifact_file_name(crate_version, target);
-    let schema_artifact = schema_artifact_file_name(crate_hash, target);
+    let schema_artifact = schema_artifact_file_name(crate_hash, crate_tree, target);
     LookupPlan {
-        cache_dir: schema_cached_renderer_dir(cache_root, crate_hash, target),
+        cache_dir: schema_cached_renderer_dir(cache_root, crate_hash, crate_tree, target),
         version_url: version_artifact_url(base, crate_version, &version_artifact),
         schema_url: schema_artifact_url(base, &schema_artifact),
         version_artifact,
@@ -258,20 +279,36 @@ pub fn lookup_plan(
 /// What to do once the release for the crate version has been unpacked and its schema read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AfterVersionRenderer {
-    /// It was built from this crate's schema, or it is from before renderers said which
-    /// schema they were built from and is used as it always was. The schema release is not
-    /// asked for anything.
+    /// It was built from this crate's schema and its `renderer/` tree. The schema release is
+    /// not asked for anything.
     Use,
-    /// It was built from another schema. The renderer published for this crate's schema is
-    /// the one to fetch.
+    /// It was built from another schema or another `renderer/` tree, or does not say which.
+    /// The renderer published for this crate's schema and tree is the one to fetch. A
+    /// release says its tree only since renderers were published by tree, and a revision
+    /// after a release with the same schema but a changed renderer is exactly the case a
+    /// renderer that does not say must not be trusted for.
     TrySchemaRenderer,
 }
 
-pub fn after_version_renderer(version_renderer_hash: Option<&str>, crate_hash: &str) -> AfterVersionRenderer {
-    match schema_agreement(version_renderer_hash, Some(crate_hash)) {
-        SchemaAgreement::Different { .. } => AfterVersionRenderer::TrySchemaRenderer,
-        SchemaAgreement::Same | SchemaAgreement::Unknown => AfterVersionRenderer::Use,
+pub fn after_version_renderer(
+    version_renderer_hash: Option<&str>,
+    version_renderer_tree: Option<&str>,
+    crate_hash: &str,
+    crate_tree: &str,
+) -> AfterVersionRenderer {
+    let same_schema = schema_agreement(version_renderer_hash, Some(crate_hash)) == SchemaAgreement::Same;
+    if same_schema && same_tree(version_renderer_tree, crate_tree) {
+        AfterVersionRenderer::Use
+    } else {
+        AfterVersionRenderer::TrySchemaRenderer
     }
+}
+
+/// Whether a renderer that says it was built from `found` was built from `crate_tree`. One
+/// that does not say was not.
+fn same_tree(found: Option<&str>, crate_tree: &str) -> bool {
+    let ours = renderer_tree_in_file_names(crate_tree);
+    ours.is_some() && found.and_then(renderer_tree_in_file_names) == ours
 }
 
 /// What one of the two releases turned out to hold, for the failure that names both.
@@ -279,8 +316,9 @@ pub fn after_version_renderer(version_renderer_hash: Option<&str>, crate_hash: &
 pub enum Tried {
     /// The server answered that there is no such file.
     NotPublished,
-    /// It was there, and it was built from this schema (`None`: it does not say).
-    Carries(Option<String>),
+    /// It was there, and it was built from this schema and this `renderer/` tree (`None`: it
+    /// does not say).
+    Carries(Option<String>, Option<String>),
 }
 
 /// The platform target used in artifact names, built from Cargo's target triple parts.
@@ -334,15 +372,18 @@ pub fn cached_renderer_dir(cache_root: &Path, crate_version: &str, target: &str)
         .join(target)
 }
 
-/// One unpacked renderer, keyed by the schema it was built from and its target.
+/// One unpacked renderer, keyed by the schema and the `renderer/` tree it was built from and
+/// its target.
 ///
 /// Not by crate version: two revisions of one version can carry different schemas, and the
-/// renderer that works for one of them is refused by the other. Keyed by schema, one entry
-/// also serves every crate version that shares it.
-pub fn schema_cached_renderer_dir(cache_root: &Path, hash: &str, target: &str) -> PathBuf {
+/// renderer that works for one of them is refused by the other. Not by schema alone either:
+/// two revisions with one schema can carry different renderers, and the one before a fix
+/// would be a cache hit for the one after it. Keyed by both, one entry serves every crate
+/// version that shares them.
+pub fn schema_cached_renderer_dir(cache_root: &Path, hash: &str, tree: &str, target: &str) -> PathBuf {
     cache_root
         .join("renderer")
-        .join(format!("schema-{}", file_name_digits(hash)))
+        .join(format!("schema-{}-{}", file_name_digits(hash), tree_digits(tree)))
         .join(target)
 }
 
@@ -418,11 +459,14 @@ pub struct Request<'a> {
     pub target: &'a str,
     pub target_os: &'a str,
     /// This crate's schema hash, as the `schema-hash.txt` beside its manifest says it.
-    /// With it the cache is keyed by schema, and a release whose renderer was built from
-    /// another schema is followed by the renderer published for this one. Without it (a
-    /// checkout that has not run codegen) everything is keyed by crate version, as it was
-    /// before renderers were published by schema.
+    /// With it and [`Request::crate_renderer_tree`] the cache is keyed by both, and a release
+    /// whose renderer was built from another schema or tree is followed by the renderer
+    /// published for this one. Without either, everything is keyed by crate version, as it
+    /// was before renderers were published by schema.
     pub crate_schema_hash: Option<&'a str>,
+    /// The git tree of `renderer/` this crate was published with, as the
+    /// `renderer-tree.txt` beside its manifest says it.
+    pub crate_renderer_tree: Option<&'a str>,
     /// The value of [`RENDERER_URL_ENV`], if it is set.
     pub release_base_url: Option<&'a str>,
     /// `None` means this build may not use the network, which is how the tests run the
@@ -439,13 +483,13 @@ pub struct Request<'a> {
 ///    rather than falling through, because a build that was pointed at a renderer on
 ///    purpose must not quietly turn into a download of a different one.
 /// 2. The workspace build outputs, which only a checkout of this repository has.
-/// 3. The cache, keyed by schema hash and target, which costs no network. A crate that does
-///    not know its schema hash keys by crate version instead.
+/// 3. The cache, keyed by schema hash, `renderer/` tree and target, which costs no network.
+///    A crate that does not know both keys by crate version instead.
 /// 4. The release for this crate version: the tarball in the download directory if it is
 ///    there, downloaded if not, verified and unpacked. When the renderer in it was built
-///    from another schema than this crate's, the renderer published for this crate's schema
-///    ([`SCHEMA_RELEASE_TAG`]) is fetched the same way. When neither matches, the build
-///    stops and says what each one was built from.
+///    from another schema or `renderer/` tree than this crate's, the renderer published for
+///    this crate's schema and tree ([`SCHEMA_RELEASE_TAG`]) is fetched the same way. When
+///    neither matches, the build stops and says what each one was built from.
 ///
 /// Each place may hold either kind of renderer (see [`RendererKind`]); what is found there
 /// is what is linked.
@@ -467,14 +511,17 @@ pub fn acquire_renderer(request: &Request) -> Result<Renderer, String> {
         return Err(no_cache_root_message(request.crate_version, request.target));
     };
 
-    match request.crate_schema_hash.and_then(schema_hash_in_file_names) {
-        Some(crate_hash) => acquire_by_schema(request, cache_root, &crate_hash),
-        None => acquire_by_version(request, cache_root),
+    let crate_hash = request.crate_schema_hash.and_then(schema_hash_in_file_names);
+    let crate_tree = request.crate_renderer_tree.filter(|tree| renderer_tree_in_file_names(tree).is_some());
+    match (crate_hash, crate_tree) {
+        (Some(crate_hash), Some(crate_tree)) => acquire_by_schema(request, cache_root, &crate_hash, crate_tree),
+        _ => acquire_by_version(request, cache_root),
     }
 }
 
-/// Steps 3 and 4 for a crate that does not know its schema hash: the cache and the release
-/// for its version, and nothing else, because there is no hash to look anything else up by.
+/// Steps 3 and 4 for a crate that does not know its schema hash and `renderer/` tree: the
+/// cache and the release for its version, and nothing else, because there is no key to look
+/// anything else up by.
 fn acquire_by_version(request: &Request, cache_root: &Path) -> Result<Renderer, String> {
     let cached = cached_renderer_dir(cache_root, request.crate_version, request.target);
     if let Some((lib_dir, kind)) = find_renderer_in(&cached, request.target_os) {
@@ -524,29 +571,31 @@ fn acquire_by_version(request: &Request, cache_root: &Path) -> Result<Renderer, 
     finish(lib_dir, kind, request, source)
 }
 
-/// Steps 3 and 4 for a crate that knows its schema hash, which is every published crate.
-fn acquire_by_schema(request: &Request, cache_root: &Path, crate_hash: &str) -> Result<Renderer, String> {
+/// Steps 3 and 4 for a crate that knows its schema hash and `renderer/` tree, which is every
+/// published crate and every git revision.
+fn acquire_by_schema(
+    request: &Request,
+    cache_root: &Path,
+    crate_hash: &str,
+    crate_tree: &str,
+) -> Result<Renderer, String> {
     let base = release_base_url(request.release_base_url);
     let plan = lookup_plan(
         &base,
         cache_root,
         request.crate_version,
         crate_hash,
+        crate_tree,
         request.target,
     );
 
-    // An entry counts only when the renderer in it says it was built from this schema. The
-    // key already says so, and the file says it again because a directory can be left there
-    // by anything: an interrupted run of an older build, or a hand.
-    if let Some((lib_dir, kind)) = cached_for_schema(&plan.cache_dir, request.target_os, crate_hash, false) {
-        return finish(lib_dir, kind, request, RendererSource::Cache);
-    }
-    // What builds left before the cache was keyed by schema. Used when the renderer in it
-    // was built from this schema, or predates renderers saying so (which is how the entry
-    // was used before). One built from another schema is passed over, not trusted and not
-    // left to fail the build.
-    let by_version = cached_renderer_dir(cache_root, request.crate_version, request.target);
-    if let Some((lib_dir, kind)) = cached_for_schema(&by_version, request.target_os, crate_hash, true) {
+    // An entry counts only when the renderer in it says it was built from this schema and
+    // this tree. The key already says so, and the files say it again because a directory can
+    // be left there by anything: an interrupted run of an older build, or a hand. Entries
+    // keyed by schema alone, from before the tree was in the key, say no tree and can serve
+    // no crate that knows its own, so they are removed.
+    remove_schema_only_entries(cache_root);
+    if let Some((lib_dir, kind)) = cached_for_schema(&plan.cache_dir, request.target_os, crate_hash, crate_tree) {
         return finish(lib_dir, kind, request, RendererSource::Cache);
     }
 
@@ -573,26 +622,26 @@ fn acquire_by_schema(request: &Request, cache_root: &Path, crate_hash: &str) -> 
             verify_checksum(&tarball, cache_root)?;
             let scratch = extract(&tarball, &cache_root.join("renderer"), &plan.version_artifact)?;
             let hash = read_schema_hash_in(&scratch);
-            match after_version_renderer(hash.as_deref(), crate_hash) {
+            let tree = read_renderer_tree_in(&scratch);
+            match after_version_renderer(hash.as_deref(), tree.as_deref(), crate_hash, crate_tree) {
                 AfterVersionRenderer::Use => {
-                    // A renderer that does not say which schema it is from cannot be filed
-                    // under one, so it goes where the version key put it before.
-                    let destination = if hash.is_some() { &plan.cache_dir } else { &by_version };
-                    return install_and_finish(&tarball, &scratch, destination, request, source, false);
+                    return install_and_finish(&tarball, &scratch, &plan.cache_dir, request, source, false);
                 }
                 AfterVersionRenderer::TrySchemaRenderer => {
-                    // Still the right renderer for the schema it was built from, so it is
-                    // kept under that one. Failing to keep it costs a later build an unpack,
-                    // and this build nothing.
-                    let other = schema_cached_renderer_dir(
-                        cache_root,
-                        hash.as_deref().unwrap_or_default(),
-                        request.target,
-                    );
-                    if install(&scratch, &other, request.target_os, request.crate_version, request.target).is_err() {
+                    // Still the right renderer for the schema and tree it was built from, so
+                    // it is kept under those when it says both. Failing to keep it costs a
+                    // later build an unpack, and this build nothing.
+                    let kept = match (hash.as_deref(), tree.as_deref()) {
+                        (Some(hash), Some(tree)) if renderer_tree_in_file_names(tree).is_some() => {
+                            let other = schema_cached_renderer_dir(cache_root, hash, tree, request.target);
+                            install(&scratch, &other, request.target_os, request.crate_version, request.target).is_ok()
+                        }
+                        _ => false,
+                    };
+                    if !kept {
                         let _ = std::fs::remove_dir_all(&scratch);
                     }
-                    Tried::Carries(hash)
+                    Tried::Carries(hash, tree)
                 }
             }
         }
@@ -615,6 +664,7 @@ fn acquire_by_schema(request: &Request, cache_root: &Path, crate_hash: &str) -> 
         Err(Unobtained::NotFound { .. }) => {
             return Err(no_matching_renderer_message(
                 crate_hash,
+                crate_tree,
                 &plan,
                 &version_tried,
                 &Tried::NotPublished,
@@ -628,13 +678,17 @@ fn acquire_by_schema(request: &Request, cache_root: &Path, crate_hash: &str) -> 
     verify_checksum(&tarball, cache_root)?;
     let scratch = extract(&tarball, &cache_root.join("renderer"), &plan.schema_artifact)?;
     let hash = read_schema_hash_in(&scratch);
-    if schema_agreement(hash.as_deref(), Some(crate_hash)) != SchemaAgreement::Same {
+    let tree = read_renderer_tree_in(&scratch);
+    if schema_agreement(hash.as_deref(), Some(crate_hash)) != SchemaAgreement::Same
+        || !same_tree(tree.as_deref(), crate_tree)
+    {
         let _ = std::fs::remove_dir_all(&scratch);
         return Err(no_matching_renderer_message(
             crate_hash,
+            crate_tree,
             &plan,
             &version_tried,
-            &Tried::Carries(hash),
+            &Tried::Carries(hash, tree),
             request.crate_version,
             request.target,
         ));
@@ -642,19 +696,43 @@ fn acquire_by_schema(request: &Request, cache_root: &Path, crate_hash: &str) -> 
     install_and_finish(&tarball, &scratch, &plan.cache_dir, request, source, true)
 }
 
-/// The renderer in a cache entry, when the entry is one this crate's schema may use.
+/// The renderer in a cache entry, when the entry says it was built from this crate's schema
+/// and `renderer/` tree.
 fn cached_for_schema(
     dir: &Path,
     target_os: &str,
     crate_hash: &str,
-    accept_unknown: bool,
+    crate_tree: &str,
 ) -> Option<(PathBuf, RendererKind)> {
     let found = find_renderer_in(dir, target_os)?;
-    match schema_agreement(read_schema_hash_in(dir).as_deref(), Some(crate_hash)) {
-        SchemaAgreement::Same => Some(found),
-        SchemaAgreement::Unknown if accept_unknown => Some(found),
-        _ => None,
+    let same_schema = schema_agreement(read_schema_hash_in(dir).as_deref(), Some(crate_hash)) == SchemaAgreement::Same;
+    (same_schema && same_tree(read_renderer_tree_in(dir).as_deref(), crate_tree)).then_some(found)
+}
+
+/// Removes the cache entries keyed by schema hash alone (`renderer/schema-<hash>`), which
+/// builds made before renderers were keyed by their `renderer/` tree as well. A directory
+/// that cannot be removed is left for the next build to try; it is never read.
+pub fn remove_schema_only_entries(cache_root: &Path) {
+    let Ok(entries) = std::fs::read_dir(cache_root.join("renderer")) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(digits) = name.to_str().and_then(|name| name.strip_prefix("schema-")) else {
+            continue;
+        };
+        if digits.len() == 16 && digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
     }
+}
+
+/// The `renderer/` tree in an artifact's root, where every renderer packaged since renderers
+/// were published by tree carries it.
+pub fn read_renderer_tree_in(dir: &Path) -> Option<String> {
+    let contents = std::fs::read_to_string(dir.join(RENDERER_TREE_FILE)).ok()?;
+    let trimmed = contents.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
 /// The schema hash in an artifact's root, where every renderer artifact carries it.
@@ -1309,6 +1387,7 @@ fn not_in_release_message(
 /// because which of them is wrong decides what to do about it.
 fn no_matching_renderer_message(
     crate_hash: &str,
+    crate_tree: &str,
     plan: &LookupPlan,
     version: &Tried,
     schema: &Tried,
@@ -1317,27 +1396,36 @@ fn no_matching_renderer_message(
 ) -> String {
     let describe = |tried: &Tried| match tried {
         Tried::NotPublished => "not published".to_owned(),
-        Tried::Carries(Some(hash)) => format!("built from {}", schema_hash_in_messages(hash)),
-        Tried::Carries(None) => "does not say which schema it was built from".to_owned(),
+        Tried::Carries(hash, tree) => format!(
+            "built from {}, {}",
+            hash.as_deref()
+                .map(schema_hash_in_messages)
+                .unwrap_or_else(|| "a schema it does not name".to_owned()),
+            tree.as_deref()
+                .map(|tree| format!("renderer tree {}", tree_digits(tree)))
+                .unwrap_or_else(|| "a renderer tree it does not name".to_owned()),
+        ),
     };
     format!(
-        "compose-rust: no published renderer was built from this crate's schema.\n\
+        "compose-rust: no published renderer was built from this crate's schema and renderer tree.\n\
          \n\
-         \x20   crate              {crate_hash}\n\
+         \x20   crate              {crate_hash}, renderer tree {crate_tree}\n\
          \x20   version release    {version}\n\
          \x20                      {version_url}\n\
          \x20   schema renderer    {schema}\n\
          \x20                      {schema_url}\n\
          \n\
          The release for v{crate_version} is the renderer for every build of that version,\n\
-         and `develop` publishes a renderer under each schema hash it reaches. This crate is a\n\
-         revision whose schema has neither: most likely one that has not been through\n\
-         `develop`, or one published so recently that its renderer is still being built.\n\
-         Linking a renderer of another schema would build a program that opens a window and\n\
-         draws nothing, so the build stops here.\n\
+         and `develop` publishes a renderer under each schema hash and renderer/ tree it\n\
+         reaches. This crate is a revision that has neither: most likely one that has not been\n\
+         through `develop`, one published so recently that its renderer is still being built,\n\
+         or one so old that its renderer has been pruned. Linking a renderer of another schema\n\
+         would build a program that opens a window and draws nothing, and one of another\n\
+         renderer tree would draw what that renderer draws, so the build stops here.\n\
          \n\
          {build_it_yourself}",
         crate_hash = schema_hash_in_messages(crate_hash),
+        crate_tree = tree_digits(crate_tree),
         version = describe(version),
         version_url = plan.version_url,
         schema = describe(schema),
@@ -1552,6 +1640,7 @@ pub fn every_failure_message(sample_dir: &Path) -> Vec<String> {
         sample_dir,
         version,
         "0x62b9a55ed371acad",
+        "0123456789abcdef0123456789abcdef01234567",
         target,
     );
     vec![
@@ -1573,14 +1662,19 @@ pub fn every_failure_message(sample_dir: &Path) -> Vec<String> {
         ),
         no_matching_renderer_message(
             "0x62b9a55ed371acad",
+            "0123456789abcdef0123456789abcdef01234567",
             &plan,
-            &Tried::Carries(Some("0x284215b3caced78f".to_owned())),
-            &Tried::Carries(None),
+            &Tried::Carries(
+                Some("0x284215b3caced78f".to_owned()),
+                Some("fedcba9876543210fedcba9876543210fedcba98".to_owned()),
+            ),
+            &Tried::Carries(Some("0x62b9a55ed371acad".to_owned()), None),
             version,
             target,
         ),
         no_matching_renderer_message(
             "0x62b9a55ed371acad",
+            "0123456789abcdef0123456789abcdef01234567",
             &plan,
             &Tried::NotPublished,
             &Tried::NotPublished,
