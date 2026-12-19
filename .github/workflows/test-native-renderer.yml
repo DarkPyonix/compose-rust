@@ -158,7 +158,7 @@ jobs:
 
       # A tag whose renderers develop has already built is released with those, not built
       # again: publish-schema-renderer.yml put them on renderer-dev under the tag's schema
-      # hash. They are taken only when all nine are there, each matches its .sha256, and
+      # hash and renderer tree. They are taken only when all nine are there, each matches its .sha256, and
       # they were built from the same renderer/ tree as the tag, so what ships is what this
       # commit would have built. Anything else and every build below runs as it always has.
       # The single-executable check still runs on the promoted tarballs.
@@ -170,7 +170,7 @@ jobs:
         run: |
           set -euo pipefail
           ./.github/scripts/schema-renderer.sh promote "$(cat compose-rust/schema-hash.txt)" \
-            "$GITHUB_REF_NAME" "$(git rev-parse HEAD:renderer)" "$RUNNER_TEMP/promoted" | tee -a "$GITHUB_OUTPUT"
+            "$(git rev-parse HEAD:renderer)" "$GITHUB_REF_NAME" "$RUNNER_TEMP/promoted" | tee -a "$GITHUB_OUTPUT"
 
       # One artifact per target under the name its build job gives it, so the
       # single-executable check and the release take them exactly as they take a build's.

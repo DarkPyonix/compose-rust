@@ -12,13 +12,14 @@
 #   lib/libcompose_rust_renderer.a        what an application links
 #   include/libcompose_rust_renderer_api.h
 #   schema-hash.txt                         the schema the renderer was generated from
+#   renderer-tree.txt                       the git tree of renderer/ it was built from
 #   renderer.version         the crate version it is for
 #
 # windows-x64 is the kit root as build-windows.sh writes renderer/build/windows, which the
 # Host's build script reads (compose-rust/build.rs), so nothing is under lib/ or include/:
 #
 #   libcompose_rust_renderer.a, libcompose_rust_renderer_api.h, schema-hash.txt,
-#   renderer.version, and
+#   renderer-tree.txt, renderer.version, and
 #   gcc/*.a                                 the GCC runtime the renderer object carries
 #   native/*.lib                            the Win32 window, the MinGW bridge, the embedded
 #                                           ICU loader, and the bridge for a static UCRT
@@ -54,6 +55,7 @@ fail() {
     exit 1
 }
 
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 build_dir="$1"
 target="$2"
 version="${3#v}"
@@ -135,6 +137,10 @@ else
     cp "$header" "$staging/include/"
 fi
 cp "$hash" "$staging/schema-hash.txt"
+# The renderer/ tree, from the checkout the renderer was built in. One schema can carry several
+# renderers, and the crate's build script takes a renderer only when it says the tree the crate
+# was published with. CI's generated-files check keeps the file equal to renderer/'s tree.
+cp "$repo_root/compose-rust/renderer-tree.txt" "$staging/renderer-tree.txt"
 # What the renderer was built with (a line `webview` for web content), which the Host's build
 # script compares with its own `webview` feature.
 cp "$features" "$staging/renderer.features"
