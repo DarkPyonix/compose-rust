@@ -12,6 +12,7 @@ check() { # expected description files...
 }
 check false "Windows renderer only" renderer/windows/src/Main.kt renderer/desktop/scripts/build-windows.sh .github/workflows/windows-static.yml
 check false "the Windows consumer check and the multi-window fixture it builds" scripts/check-windows-consumer.sh compose-rust/tests/fixtures/multi-window/src/app.rs
+check false "the HiDPI check on Windows, its scale tool and its fixture" .github/scripts/hidpi-windows-check.sh .github/scripts/set-display-scale.c compose-rust/tests/fixtures/hidpi/src/main.rs
 check true "the consumer fixture (the macOS single executable builds it)" compose-rust/tests/fixtures/consumer/src/main.rs
 check false "Linux renderer only" renderer/linux/src/shared/Window.kt .github/scripts/check-linux-input-access.sh
 check true "the packager and the single-executable check (macOS legs run them)" .github/scripts/package-static-renderer.sh renderer/desktop/scripts/build-windows.sh
@@ -35,7 +36,7 @@ check_wf() { # description pattern expected(yes|no)
 check_wf "no job-level if reads the matrix" '^    if:.*matrix\.' no
 check_wf "macos-static follows the macOS decision" "needs.changed.outputs.renderer == 'true' && needs.changed.outputs.macos != 'false'" yes
 check_wf "single-executable takes its matrix from changed" 'fromJSON\(needs.changed.outputs.executables\)' yes
-[[ "$(grep -c "needs.changed.outputs.macos != 'false'" "$wf")" -eq 2 ]] && echo "ok   - exactly macos-static and ios follow it" || { echo "FAIL - the macOS decision is used by other jobs than macos-static and ios"; failures=$((failures + 1)); }
+[[ "$(grep -c "needs.changed.outputs.macos != 'false'" "$wf")" -eq 3 ]] && echo "ok   - exactly macos-static, macos-static-webview and ios follow it" || { echo "FAIL - the macOS decision is used by other jobs than macos-static, macos-static-webview and ios"; failures=$((failures + 1)); }
 
 # The macOS Kotlin/Native renderer test is not started by the Windows build's own files.
 # It used to leave them out of its pull_request path filter. It now runs only when the

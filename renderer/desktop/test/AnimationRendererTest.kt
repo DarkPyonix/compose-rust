@@ -7,6 +7,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.runComposeUiTest
@@ -39,6 +40,7 @@ import dev.darkpyonix.composerust.runtime.HostConnection
 import dev.darkpyonix.composerust.runtime.rememberComposeRustHost
 import dev.darkpyonix.composerust.tooling.FakeHostConnection
 import dev.darkpyonix.composerust.ui.node.RenderNodeObserver
+import dev.darkpyonix.composerust.ui.node.SpringTiming
 import dev.darkpyonix.composerust.ui.node.nodeTestTag
 import dev.darkpyonix.composerust.ui.node.platformReducedMotionSetting
 import kotlin.math.abs
@@ -76,6 +78,7 @@ private fun played(
     durationMs: Float = 1000f,
     playState: PlayState = PlayState.Running,
     iterations: Float = 1f,
+    fill: FillMode = FillMode.None,
 ) = Mutation.StartAnimation(
     Animation(
         nodeId = node,
@@ -83,7 +86,7 @@ private fun played(
         property = property,
         slot = 0,
         direction = PlaybackDirection.Normal,
-        fill = FillMode.None,
+        fill = fill,
         playState = playState,
         interpolation = if (property == AnimatedProperty.Color || property == AnimatedProperty.Background ||
             property == AnimatedProperty.BorderColor
@@ -205,6 +208,62 @@ class AnimationRendererTest {
         frames(3)
         val pixel = onNodeWithTag(nodeTestTag(ROOT)).captureToImage().toPixelMap()[20, 20]
         assertTrue(abs(pixel.green - 0.5f) < 0.02f, "red at half opacity over white, found $pixel")
+    }
+
+    /**
+     * An entrance as the Host writes it for a value with an initial one: the node is created
+     * with its target, opacity 1, and in the same batch an animation from 0 that starts on
+     * the first frame that draws it and is held backwards. The first frame shows 0, half way
+     * shows the curve's value, the end shows 1, and no frame shows 1 before its time. A
+     * second node with a delay shows 0 for the whole delay.
+     */
+    @Test
+    fun fr41_initial_value_plays_from_the_first_frame() = runComposeUiTest {
+        mainClock.autoAdvance = false
+        show(
+            FakeHostConnection(
+                page {
+                    node(2, ProtocolModifier.Offset(0f, 0f), ProtocolModifier.RequiredSize(40f, 40f),
+                        ProtocolModifier.Alpha(1f), ProtocolModifier.Background(Paint.Literal(RED)))
+                    node(3, ProtocolModifier.Offset(100f, 0f), ProtocolModifier.RequiredSize(40f, 40f),
+                        ProtocolModifier.Alpha(1f), ProtocolModifier.Background(Paint.Literal(RED)))
+                    add(played(2, 1, AnimatedProperty.Alpha, KeyframeValue.Alpha(0f), KeyframeValue.Alpha(1f),
+                        fill = FillMode.Backwards))
+                    add(played(3, 2, AnimatedProperty.Alpha, KeyframeValue.Alpha(0f), KeyframeValue.Alpha(1f),
+                        delayMs = 300f, fill = FillMode.Backwards))
+                },
+            ),
+        )
+        // The tree arrives once the Host starts and is composed on the next frame, which a
+        // frozen test clock only runs when asked: this is the first frame that draws it.
+        mainClock.advanceTimeByFrame()
+        // Red at opacity a over white has green 1 - a, so green reads the opacity back.
+        fun opacities(): Pair<Float, Float> {
+            val pixels = onNodeWithTag(nodeTestTag(ROOT)).captureToImage().toPixelMap()
+            return (1f - pixels[20, 20].green) to (1f - pixels[120, 20].green)
+        }
+        val (first, delayedFirst) = opacities()
+        assertTrue(first < 0.02f, "the first frame shows the initial value, found $first")
+        assertTrue(delayedFirst < 0.02f, "a delayed entrance shows the initial value, found $delayedFirst")
+        val seen = mutableListOf(first)
+        val delayed = mutableListOf(delayedFirst)
+        repeat(80) {
+            mainClock.advanceTimeByFrame()
+            val (now, delayedNow) = opacities()
+            seen += now
+            delayed += delayedNow
+        }
+        for (index in 1 until seen.size) {
+            assertTrue(seen[index] >= seen[index - 1] - 0.02f, "opacity went back at frame $index: $seen")
+        }
+        val frameMs = 1000f / 60f
+        val half = (500f / frameMs).toInt()
+        assertTrue(abs(seen[half] - 0.5f) < 0.06f, "half way is the curve's value, found ${seen[half]} in $seen")
+        assertTrue(seen.take(half).all { it < 0.6f }, "1 showed before its time: $seen")
+        assertTrue(seen.last() > 0.98f, "the end shows the target, found ${seen.last()}")
+        val inDelay = (250f / frameMs).toInt()
+        assertTrue(delayed.take(inDelay).all { it < 0.02f }, "the delay holds the initial value: $delayed")
+        assertTrue(delayed.last() > 0.98f, "the delayed entrance ends at the target: $delayed")
     }
 
     /**
@@ -469,5 +528,112 @@ class AnimationRendererTest {
             val inside = pixels[x + 30, 40]
             assertTrue(near(1f, inside.green), "$name: the inside is not painted, found $inside")
         }
+    }
+
+    /**
+     * An opacity carried past 1 by a spring is clamped: red at an opacity of 1 over white is
+     * pure red, at the moment the spring overshoots and after it has ended.
+     */
+    @Test
+    fun fr41_spring_alpha_is_clamped_while_it_overshoots() = runComposeUiTest {
+        mainClock.autoAdvance = false
+        // A quarter of the way, a spring of stiffness 1500 and damping ratio 0.5 is past 1.
+        assertTrue(SpringTiming.ease(1500f, 0.5f, 0.25f, SpringTiming.settleMs(1500f, 0.5f)) > 1.1f)
+        fun sprung(node: Int, id: Int, playState: PlayState, delayMs: Float, fill: FillMode) =
+            Mutation.StartAnimation(
+                (played(node, id, AnimatedProperty.Alpha, KeyframeValue.Alpha(0f), KeyframeValue.Alpha(1f),
+                    delayMs = delayMs, playState = playState).animation).let { animation ->
+                    animation.copy(
+                        fill = fill,
+                        originX = 0f,
+                        originY = 0f,
+                        keyframes = listOf(
+                            Keyframe(0f, Timing.Spring(1500f, 0.5f), false, KeyframeValue.Alpha(0f)),
+                            Keyframe(1f, Timing.Linear, false, KeyframeValue.Alpha(1f)),
+                        ),
+                    )
+                },
+            )
+        show(
+            FakeHostConnection(
+                page {
+                    node(2, ProtocolModifier.Offset(0f, 0f), ProtocolModifier.RequiredSize(40f, 40f),
+                        ProtocolModifier.Alpha(0.2f), ProtocolModifier.Background(Paint.Literal(RED)))
+                    node(3, ProtocolModifier.Offset(100f, 0f), ProtocolModifier.RequiredSize(40f, 40f),
+                        ProtocolModifier.Alpha(0.2f), ProtocolModifier.Background(Paint.Literal(RED)))
+                    // Held a quarter of the way, where the spring overshoots.
+                    add(sprung(2, 1, PlayState.Paused, -250f, FillMode.None))
+                    // Played to its end and held there.
+                    add(sprung(3, 2, PlayState.Running, 0f, FillMode.Forwards))
+                },
+            ),
+        )
+        frames(90)
+        val pixels = onNodeWithTag(nodeTestTag(ROOT)).captureToImage().toPixelMap()
+        val overshooting = pixels[20, 20]
+        assertTrue(
+            overshooting.red > 0.98f && overshooting.green < 0.02f,
+            "an opacity past 1 is drawn as 1, found $overshooting",
+        )
+        val ended = pixels[120, 20]
+        assertTrue(ended.red > 0.98f && ended.green < 0.02f, "the end value is exactly 1, found $ended")
+    }
+
+    /**
+     * A 3D matrix animation is drawn through the node's layers without composing or measuring
+     * it again: a box held half way from rotateY(0) to rotateY(60deg) is drawn, and bounded,
+     * as rotateY(30deg) about its centre, and a box playing the same turn is neither
+     * recomposed nor measured while it plays.
+     */
+    @Test
+    fun fr41_2_1_transform3d_animation_draws_without_recomposition() = runComposeUiTest {
+        mainClock.autoAdvance = false
+        val compositions = mutableMapOf<Int, Int>()
+        val measures = mutableMapOf<Int, Int>()
+        RenderNodeObserver.onCompose = { id -> compositions[id] = (compositions[id] ?: 0) + 1 }
+        RenderNodeObserver.onMeasure = { id -> measures[id] = (measures[id] ?: 0) + 1 }
+        val identity = floatArrayOf(1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
+        fun rotateY(degrees: Double): FloatArray {
+            val radians = degrees * Math.PI / 180.0
+            val c = kotlin.math.cos(radians).toFloat()
+            val s = kotlin.math.sin(radians).toFloat()
+            return floatArrayOf(c, 0f, -s, 0f, 0f, 1f, 0f, 0f, s, 0f, c, 0f, 0f, 0f, 0f, 1f)
+        }
+        val base = ProtocolModifier.Transform3D(
+            1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0.5f, 0.5f, false,
+        )
+        fun turning(node: Int, id: Int, playState: PlayState, delayMs: Float) = Mutation.StartAnimation(
+            played(node, id, AnimatedProperty.Transform3D, KeyframeValue.Matrix3D(identity),
+                KeyframeValue.Matrix3D(rotateY(60.0)), delayMs = delayMs, playState = playState)
+                .animation.copy(originX = 0f, originY = 0f),
+        )
+        show(
+            FakeHostConnection(
+                page {
+                    node(2, ProtocolModifier.Offset(50f, 50f), ProtocolModifier.RequiredSize(100f, 40f), base,
+                        ProtocolModifier.Background(Paint.Literal(RED)))
+                    node(3, ProtocolModifier.Offset(50f, 120f), ProtocolModifier.RequiredSize(100f, 40f), base,
+                        ProtocolModifier.Background(Paint.Literal(RED)))
+                    add(turning(2, 1, PlayState.Paused, -500f))
+                    add(turning(3, 2, PlayState.Running, 0f))
+                },
+            ),
+        )
+        frames(2)
+        val composed = compositions.toMap()
+        val measured = measures.toMap()
+        frames(30)
+        assertEquals(composed[3], compositions[3], "the turning box was recomposed while it played")
+        assertEquals(measured[3], measures[3], "the turning box was measured while it played")
+
+        // rotateY(30deg) about the centre narrows the 100 dp box to 100 cos 30 = 86.6 dp.
+        val half = 50f * kotlin.math.cos(Math.PI / 6).toFloat()
+        val bounds = onNodeWithTag(nodeTestTag(2)).getBoundsInRoot()
+        assertTrue(abs(bounds.left.value - (100f - half)) < 0.5f, "left edge at ${100f - half}, found $bounds")
+        assertTrue(abs(bounds.right.value - (100f + half)) < 0.5f, "right edge at ${100f + half}, found $bounds")
+        assertTrue(abs(bounds.top.value - 50f) < 0.5f && abs(bounds.bottom.value - 90f) < 0.5f, "height unchanged, found $bounds")
+        val pixels = onNodeWithTag(nodeTestTag(ROOT)).captureToImage().toPixelMap()
+        assertTrue(pixels[100, 70].green < 0.02f, "the centre is drawn, found ${pixels[100, 70]}")
+        assertTrue(pixels[53, 70].green > 0.98f, "the edge the turned box has left is not, found ${pixels[53, 70]}")
     }
 }

@@ -40,7 +40,7 @@
 #    default, so what each costs is a number and not a guess.
 #
 # A hosted runner has no graphics card. Windows' software adapter draws instead, which the
-# window takes only when DXC_D3D12_WARP asks it to; this sets it unless the caller already has.
+# window takes by itself where no hardware adapter makes a device.
 set -euo pipefail
 
 if [[ $# -ne 2 ]]; then
@@ -246,7 +246,6 @@ ls -la "$scratch/alone"
 # The renderer cannot close its own window here, so the self-check ends the process once the
 # frames are in.
 unset COMPOSE_RUST_AUTOEXIT_MS
-export DXC_D3D12_WARP="${DXC_D3D12_WARP:-1}"
 # Started first without the window, which is everything before main returns: the loader,
 # every static constructor of the renderer, Skia and the C++ runtimes. Then with it.
 run_alone "$scratch/alone" "$binary"
@@ -468,6 +467,14 @@ echo "consumer.exe, debug build, by C runtime:"
 echo "  vcruntime and C++ library linked in, UCRT from Windows (the default): $default_size bytes ($(megabytes "$default_size"))"
 echo "  vcruntime from its DLL (DXC_WINDOWS_CRT=dynamic):                     $dynamic_size bytes ($(megabytes "$dynamic_size"))"
 echo "  everything static, UCRT too (+crt-static):                           $static_size bytes ($(megabytes "$static_size"))"
+{
+    printf '### Windows consumer executable size (debug)\n\n'
+    printf '| C runtime | Bytes |\n| --- | ---: |\n'
+    printf '| Static vcruntime and C++ library, system UCRT (default) | %s |\n' "$default_size"
+    printf '| Dynamic vcruntime | %s |\n' "$dynamic_size"
+    printf '| Static vcruntime and UCRT (`+crt-static`) | %s |\n' "$static_size"
+    printf '\nDefault minus dynamic: %d bytes.\n' "$((default_size - dynamic_size))"
+} > "$scratch/crt-sizes.md"
 if [[ "${#failed[@]}" -ne 0 ]]; then
     fail "these did not succeed from an empty directory: ${failed[*]}" \
         "Each one's output and, where it crashed, its stack are above."

@@ -14,6 +14,8 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
@@ -39,6 +41,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow as ComposeOverflow
 import dev.darkpyonix.composerust.protocol.ButtonKind
 import dev.darkpyonix.composerust.protocol.ButtonVariant
@@ -48,6 +51,7 @@ import dev.darkpyonix.composerust.protocol.IconRole
 import dev.darkpyonix.composerust.protocol.PropertyKind
 import dev.darkpyonix.composerust.protocol.SpaceRole
 import dev.darkpyonix.composerust.protocol.TextAlign
+import dev.darkpyonix.composerust.protocol.TypeRole
 import dev.darkpyonix.composerust.design.compositeOver
 import dev.darkpyonix.composerust.design.ensureContrast
 import dev.darkpyonix.composerust.protocol.Modifier as ProtocolModifier
@@ -64,13 +68,16 @@ import dev.darkpyonix.composerust.ui.node.LocalInheritedTextStyle
 import dev.darkpyonix.composerust.ui.node.Node
 import dev.darkpyonix.composerust.ui.node.NodeTable
 import dev.darkpyonix.composerust.ui.hoverAndFocusRing
+import dev.darkpyonix.composerust.ui.PressScale
 import dev.darkpyonix.composerust.ui.pressFeedback
+import dev.darkpyonix.composerust.ui.floatProp
 import dev.darkpyonix.composerust.ui.groupAlpha
 import dev.darkpyonix.composerust.ui.intProp
 import dev.darkpyonix.composerust.ui.overflow
 import dev.darkpyonix.composerust.ui.paintProp
 import dev.darkpyonix.composerust.ui.role
 import dev.darkpyonix.composerust.ui.textStyle
+import dev.darkpyonix.composerust.ui.typeRole
 import dev.darkpyonix.composerust.ui.buttonKind
 import dev.darkpyonix.composerust.ui.variant
 
@@ -87,6 +94,8 @@ internal fun HostButton(
     table: NodeTable,
     dispatcher: EventDispatcher,
     theme: ResolvedTheme,
+    /** Where the press puts its scale when [modifier] is a node's chain, which draws it. */
+    pressScale: PressScale? = null,
 ) {
     val enabled = node.flag(PropertyKind.Enabled, default = true)
     val handlerId = node.handler(PropertyKind.OnClick)
@@ -94,7 +103,8 @@ internal fun HostButton(
     val checked = node.flag(PropertyKind.Checked, default = false)
     val alignStart = inMenu ||
         node.role(PropertyKind.TextAlign, TextAlign.entries.toTypedArray()) == TextAlign.Start
-    val style = buttonStyle(node.variant(), node.buttonKind(), theme).let { base ->
+    val kind = node.buttonKind()
+    val style = buttonStyle(node.variant(), kind, theme).let { base ->
         val entry = if (inMenu) theme.rules.menuEntry(base, theme) else base
         if (inMenu && node.variant() == ButtonVariant.Text) {
             entry.copy(
@@ -206,6 +216,7 @@ internal fun HostButton(
                 node.paintProp(PropertyKind.Color)?.let { theme.color(it) } ?: style.content,
                 node.modifiers.lastOrNull { it is dev.darkpyonix.composerust.protocol.Modifier.PressFeedback } as? dev.darkpyonix.composerust.protocol.Modifier.PressFeedback,
                 pressStyle,
+                pressScale,
             )
             .hoverable(interactions, enabled)
             .clickable(
@@ -273,8 +284,23 @@ internal fun HostButton(
         repeat(2) { for (f in faded) result = ensureContrast(result, f, MIN_DISABLED_LABEL_CONTRAST) }
         result
     }
-    val label = node.textStyle(theme, style.typeRole).copy(color = tint)
+    val defaultTypeRole = if (
+        kind == ButtonKind.ActionKey &&
+        node.typeRole() == null &&
+        node.floatProp(PropertyKind.FontSize) == null
+    ) {
+        TypeRole.Headline
+    } else {
+        style.typeRole
+    }
+    val baseLabel = node.textStyle(theme, defaultTypeRole).copy(color = tint)
+    val label = if (kind == ButtonKind.ActionKey && node.intProp(PropertyKind.FontWeight) == null) {
+        baseLabel.copy(fontWeight = FontWeight.Normal)
+    } else {
+        baseLabel
+    }
     val text = node.text(PropertyKind.Text)
+    val shortcut = node.text(PropertyKind.ShortcutLabel)
     val icon = node.role(PropertyKind.Icon, IconRole.entries.toTypedArray())
     val ellipsis = node.overflow(ComposeOverflow.Ellipsis)
     // A button with a glyph and no word is still a button with a name. The role is what
@@ -297,23 +323,8 @@ internal fun HostButton(
     // The row gap between the glyph and the word is the design system's smallest step, so a
     // dense language sets them closer than a roomy one does.
     @Composable
-    fun ButtonLabelContent() {
-        if (node.children.isNotEmpty()) {
-            // Children replace the label. They are laid out as a Row centred vertically, so
-            // a weighted Spacer pushes whatever follows it to the button's inner edge.
-            val inheritedStyle = InheritedTextStyle(
-                typeRole = node.role(PropertyKind.TypeRole, dev.darkpyonix.composerust.protocol.TypeRole.entries.toTypedArray()),
-                fontWeight = node.intProp(PropertyKind.FontWeight)?.toInt(),
-            )
-            CompositionLocalProvider(
-                LocalInheritedTextColor provides ColorProducer { tint },
-                LocalInheritedTextStyle provides inheritedStyle,
-            ) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Children(node, table, dispatcher)
-                }
-            }
-        } else if (icon == null) {
+    fun PlainLabel() {
+        if (icon == null) {
             ThemedText(text = text, style = label, maxLines = lines, softWrap = lines > 1, overflow = ellipsis)
         } else {
             Row(
@@ -327,6 +338,45 @@ internal fun HostButton(
     }
 
     @Composable
+    fun ButtonLabelContent() {
+        if (node.children.isNotEmpty()) {
+            // Children replace the label. They are laid out as a Row centred vertically. The
+            // Row is as wide as its children, so a button in a row takes only the room they
+            // need and leaves the rest to its weighted siblings. A weighted Spacer among the
+            // children still pushes whatever follows it to the button's inner edge, because
+            // a Row with a weighted child fills the width it is given.
+            val inheritedStyle = InheritedTextStyle(
+                typeRole = node.role(PropertyKind.TypeRole, dev.darkpyonix.composerust.protocol.TypeRole.entries.toTypedArray()),
+                fontWeight = node.intProp(PropertyKind.FontWeight)?.toInt(),
+            )
+            CompositionLocalProvider(
+                LocalInheritedTextColor provides ColorProducer { tint },
+                LocalInheritedTextStyle provides inheritedStyle,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Children(node, table, dispatcher)
+                }
+            }
+        } else if (shortcut.isNotEmpty()) {
+            // A menu entry's shortcut sits at the row's trailing edge, quieter than the
+            // label, as every platform's menu sets it. It is only text: the key is the
+            // application's to handle.
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f, fill = false)) { PlainLabel() }
+                Spacer(Modifier.width(theme.space(SpaceRole.Lg)))
+                ThemedText(
+                    text = shortcut,
+                    style = label.copy(color = tint.copy(alpha = tint.alpha * SHORTCUT_ALPHA)),
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        } else {
+            PlainLabel()
+        }
+    }
+
+    @Composable
     fun ButtonLabel() {
         if (ownName) {
             Box(Modifier.clearAndSetSemantics { }) { ButtonLabelContent() }
@@ -335,7 +385,9 @@ internal fun HostButton(
         }
     }
 
-    val alignment = if (alignStart) Alignment.CenterStart else Alignment.Center
+    // Children start at the inner edge of a button wider than they are, where they sat
+    // when their Row filled the button.
+    val alignment = if (alignStart || node.children.isNotEmpty()) Alignment.CenterStart else Alignment.Center
     // A button with children is faded as one group, children included: its content is the
     // Host's to colour, so there is no label tint to keep readable, and composing the
     // children twice would draw and expose each of them twice.
@@ -370,6 +422,9 @@ private fun contentInset(first: Float, second: Float): Dp {
 
 // Slightly above 3:1 so anti-aliased glyph edges still measure 3:1.
 private const val MIN_DISABLED_LABEL_CONTRAST = 3.3f
+
+/** How much of the label's colour a menu entry's shortcut text keeps: quieter, still legible. */
+private const val SHORTCUT_ALPHA = 0.6f
 
 /**
  * How a button of this variant and kind looks under this design system.

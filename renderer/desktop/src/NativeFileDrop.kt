@@ -34,6 +34,7 @@ internal object NativeFileDrops {
         val nodeId: Int,
         var bounds: Rect,
         val entered: Long?,
+        val left: Long?,
         val dropped: Long?,
         val dispatcher: EventDispatcher,
     )
@@ -47,16 +48,21 @@ internal object NativeFileDrops {
         nodeId: Int,
         bounds: Rect,
         entered: Long?,
+        left: Long?,
         dropped: Long?,
         dispatcher: EventDispatcher,
     ) {
         val known = targets[nodeId]
-        if (known != null && known.entered == entered && known.dropped == dropped) {
+        if (known != null &&
+            known.entered == entered &&
+            known.left == left &&
+            known.dropped == dropped
+        ) {
             known.bounds = bounds
             return
         }
         targets.remove(nodeId)
-        targets[nodeId] = Target(nodeId, bounds, entered, dropped, dispatcher)
+        targets[nodeId] = Target(nodeId, bounds, entered, left, dropped, dispatcher)
     }
 
     fun unregister(nodeId: Int) {
@@ -67,30 +73,50 @@ internal object NativeFileDrops {
     private fun at(position: Offset): Target? =
         targets.values.lastOrNull { it.bounds.contains(position) }
 
-    /** Files are over [position]. Said once when they come over a node, not on every move. */
+    /**
+     * Files are over [position]. Said once when they come over a node, not on every move.
+     * Coming over another node, or over no node, first tells the node they were over that
+     * they left it, so the leave always arrives before the next entry.
+     */
     fun enter(position: Offset) {
         val target = at(position)
         if (target?.nodeId == over) return
+        leaveOver()
         over = target?.nodeId
         val handler = target?.entered ?: return
         target.dispatcher.dispatch(HostEvent.FilesEntered(target.nodeId, handler))
     }
 
-    /** The files left the window without being let go. */
+    /** The files left the window without being let go, or the drag was cancelled. */
     fun leave() {
-        over = null
+        leaveOver()
     }
 
-    /** Whether the files were taken by a node. */
+    /**
+     * Whether the files were taken by a node. A node that takes them hears the drop and
+     * never a leave; the node they were over hears a leave when it is not the one that
+     * took them, so every entry ends in exactly one of the two.
+     */
     fun drop(position: Offset, paths: List<String>): Boolean {
-        over = null
-        val target = at(position) ?: return false
-        val handler = target.dropped ?: return false
-        if (paths.isEmpty()) return false
+        val target = at(position)
+        val handler = target?.dropped
+        if (target == null || handler == null || paths.isEmpty()) {
+            leaveOver()
+            return false
+        }
+        if (target.nodeId == over) over = null else leaveOver()
         target.dispatcher.dispatch(
             HostEvent.FilesDropped(target.nodeId, handler, paths.joinToString("\u0000")),
         )
         return true
+    }
+
+    /** Tells the node the files are over, if any, that they left it, and forgets it. */
+    private fun leaveOver() {
+        val target = over?.let { targets[it] }
+        over = null
+        val handler = target?.left ?: return
+        target.dispatcher.dispatch(HostEvent.FilesLeft(target.nodeId, handler))
     }
 }
 
@@ -99,12 +125,20 @@ internal object NativeFileDrops {
 internal fun Modifier.nativeFileDrop(node: Node, dispatcher: EventDispatcher): Modifier {
     if (node.widget != WidgetKind.FileDropTarget) return this
     val entered = node.handler(PropertyKind.OnFilesEntered)
+    val left = node.handler(PropertyKind.OnFilesLeft)
     val dropped = node.handler(PropertyKind.OnFilesDropped)
     DisposableEffect(node.id) {
         onDispose { NativeFileDrops.unregister(node.id) }
     }
     return onGloballyPositioned { coordinates ->
-        NativeFileDrops.register(node.id, coordinates.boundsInWindow(), entered, dropped, dispatcher)
+        NativeFileDrops.register(
+            node.id,
+            coordinates.boundsInWindow(),
+            entered,
+            left,
+            dropped,
+            dispatcher,
+        )
     }
 }
 

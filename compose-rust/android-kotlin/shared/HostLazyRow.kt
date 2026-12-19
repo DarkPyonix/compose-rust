@@ -61,16 +61,18 @@ internal fun HostLazyRow(
 
     HostScroll(node, table, remember(state) { state.scrollSurface(vertical = false) })
 
-    LazyRow(modifier = modifier, state = state) {
+    // Each item carries the wheel gate, the one place inside the list's own scroll.
+    val gate = Modifier.wheelGate(node, table)
+    LazyRow(modifier = modifier.edgeWheel(node, table, state, vertical = false), state = state) {
         items(
             count = itemCount,
             key = { index -> lazyItemKey(table, children, index - windowStart, index) },
         ) { index ->
             val childId = children.getOrNull(index - windowStart)
             if (childId == null) {
-                Spacer(Modifier.fillMaxHeight().width(gapWidth))
+                Spacer(gate.fillMaxHeight().width(gapWidth))
             } else {
-                RenderNode(childId, table, dispatcher)
+                RenderNode(childId, table, dispatcher, gate)
             }
         }
     }

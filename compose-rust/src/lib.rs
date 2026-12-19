@@ -6,6 +6,7 @@
 extern crate self as compose_rust;
 
 pub mod animation;
+pub mod app_state;
 pub mod asset;
 pub mod boundary;
 /// Generated JNI shims. Compiled only for Android, where the Host is a cdylib that the
@@ -46,7 +47,9 @@ pub mod native_view;
 pub mod notification;
 pub mod palette;
 pub mod picked_file;
+pub mod preview;
 pub mod protocol;
+pub mod rich_text;
 pub mod runtime;
 pub mod schema;
 pub mod spans;
@@ -57,17 +60,23 @@ pub mod tokens;
 pub mod ui;
 #[doc(hidden)]
 pub mod web_event_buffer;
+#[cfg(feature = "webview")]
+pub mod web_view;
 pub mod window;
 pub mod windows;
 mod writer;
 pub mod zoom;
 
 pub use animation::{
-    Animated, AnimationMoment, AnimationSpec, GraphicsLayer, animate_color_as_state,
-    animate_float_as_state, animate_offset_as_state, control_animation, reduced_motion,
-    start_animation, transition,
+    Animated, AnimationMoment, AnimationSpec, GraphicsLayer, KeyframeAnimation, KeyframeAt,
+    KeyframeError, Repeat, animate_color_as_state, animate_float_as_state, animate_offset_as_state,
+    control_animation, entrance, reduced_motion, spring_settle_ms, start_animation, transition,
 };
-pub use asset::{AssetId, asset};
+pub use app_state::{
+    AppLifecycle, AppLifecycleSubscription, PowerModeSubscription, app_lifecycle, power_mode,
+    subscribe_app_lifecycle, subscribe_power_mode,
+};
+pub use asset::{AssetId, asset, lazy_asset, release_asset};
 pub use boundary::{
     Host, LaunchBuilder, MutationBatch, RendererApi, RuntimeFactory, demo_theme, demo_theme_for,
     install_renderer_api, launch_runtime, request_frame_from_worker,
@@ -82,6 +91,7 @@ pub use code::{
 };
 #[doc(hidden)]
 pub use compose_rust_macros::__compose_call_check;
+pub use compose_rust_macros::Preview;
 pub use density::density;
 pub use design::design_system;
 pub use drawing::{DrawCommand, DrawList, DrawListBuilder};
@@ -89,7 +99,9 @@ pub use file_dialog::{FileDialog, FileDialogResult, FileDialogSender};
 pub use font_features::FontFeature;
 pub use fonts::{FontRef, FontRefs, FontStack};
 pub use input::{
-    FileDrop, KeyEvent, MotionFinished, PointerEvent, PointerKinds, RangeRequest, pointer_button,
+    BackRequested, FileDrop, KeyEvent, Modifiers, MotionFinished, NestedScroll, NestedScrollKinds,
+    PasteRequest, PointerEvent, PointerKinds, RangeRequest, TextInput, TextInputPhase,
+    pointer_button,
 };
 pub use message::{Message, show_message};
 pub use notification::{
@@ -98,7 +110,18 @@ pub use notification::{
 };
 pub use palette::{Palette, PaletteViolation};
 pub use picked_file::{Delivery, FileError, PickedFile};
-pub use runtime::{Batch, Composable, ComposeHost, Recomposer, Runtime, application, launch};
+pub use preview::{PreviewContext, PreviewSize, PreviewSpec, PreviewVariant};
+pub use rich_text::{
+    CharacterRun, Format, ParagraphFormat, RichDocument, RichTextError, TextFormat, Toggle, Tri,
+};
+pub use runtime::{
+    Batch, CallbackContext, Composable, ComposeHost, Recomposer, Runtime, application,
+    clear_callback_context, launch, set_callback_context, use_app_lifecycle, use_power_mode,
+};
+pub use schema::BackSource;
+pub use schema::ImagePlayback;
+pub use schema::SheetDetents;
+pub use schema::TextInputKind;
 pub use schema::{
     Alignment, Arrangement, AssetKind, BackgroundRepeat, ButtonKind, ButtonVariant, Chrome, Color,
     ColorRole, ColorScheme, CompactNavigation, ContentScale, DecorationKind, DesignSystem,
@@ -106,22 +129,25 @@ pub use schema::{
     LoopMode, MaterialRole, MessageDuration, MessageHorizontal, MessagePlacement, MessageVertical,
     Modifier, MotionRole, NotificationImportance, NotificationPermission, NotificationPresentation,
     OverflowWrap, Paint, PopoverAlign, PopoverPlacement, PropertyKind, RevealAlign, SCHEMA_HASH,
-    Selection, SemanticsRole, Severity, ShapeRole, SheetPresentation, Snap, SpaceRole, TextAlign,
-    TextOverflow, Theme, TileMode, TypeRole, WidgetKind, WindowHeightClass, WindowSizeClass,
-    WordBreak,
+    ScrollbarWidth, Selection, SemanticsRole, Severity, ShapeRole, SheetPresentation, Snap,
+    SpaceRole, TextAlign, TextOverflow, Theme, TileMode, TypeRole, WidgetKind, WindowHeightClass,
+    WindowSizeClass, WordBreak,
 };
 pub use schema::{
     AnimatedProperty, Animation, AnimationControl, AnimationEventKind, AnimationEvents,
-    ColorInterpolation, FillMode, Keyframe, KeyframeValue, PlayState, PlaybackDirection,
+    ColorInterpolation, FillMode, Keyframe, KeyframeValue, PlayState, PlaybackDirection, PowerMode,
     ReducedMotion, StepPosition, SystemColorScheme, Timing, TransformFunction,
     TransformFunctionKind,
 };
 pub use schema::{Cursor, PointerKind, PointerType, UserSelect, WheelDeltaMode};
+pub use schema::{FormatOp, ListKind, ParagraphRole};
 pub use schema::{MinimapSide, WordWrapMode};
 pub use schema::{NativeHandle, NativeParentKind};
+pub use schema::{NestedScrollPhase, NestedScrollPointer, NestedScrollSource};
 pub use theme::{
     ThemeHandle, resolved_color_scheme, subscribe_system_color_scheme, system_color_scheme,
 };
+pub use ui::{RichTextState, remember_rich_text_state};
 pub use ui::{ScrollState, remember_scroll_state};
 pub use window::{NodeSize, WindowSafeArea, WindowSize, node_size, window_size};
 pub use windows::{

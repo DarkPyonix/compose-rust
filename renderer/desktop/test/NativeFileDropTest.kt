@@ -34,7 +34,7 @@ class NativeFileDropTest {
 
     @Test
     fun fr27_files_let_go_over_a_target_reach_that_target() {
-        NativeFileDrops.register(1, Rect(0f, 0f, 100f, 100f), entered = 7L, dropped = 8L, dispatcher)
+        NativeFileDrops.register(1, Rect(0f, 0f, 100f, 100f), entered = 7L, left = null, dropped = 8L, dispatcher)
         val taken = NativeFileDrops.drop(Offset(50f, 50f), listOf("/a.txt", "/b.txt"))
         assertTrue(taken)
         assertEquals(listOf<HostEvent>(HostEvent.FilesDropped(1, 8L, "/a.txt\u0000/b.txt")), heard)
@@ -42,22 +42,22 @@ class NativeFileDropTest {
 
     @Test
     fun fr27_files_let_go_where_no_target_is_reach_nothing() {
-        NativeFileDrops.register(1, Rect(0f, 0f, 100f, 100f), entered = null, dropped = 8L, dispatcher)
+        NativeFileDrops.register(1, Rect(0f, 0f, 100f, 100f), entered = null, left = null, dropped = 8L, dispatcher)
         assertFalse(NativeFileDrops.drop(Offset(500f, 500f), listOf("/a.txt")))
         assertTrue(heard.isEmpty())
     }
 
     @Test
     fun fr27_the_target_drawn_on_top_gets_the_files() {
-        NativeFileDrops.register(1, Rect(0f, 0f, 200f, 200f), entered = null, dropped = 1L, dispatcher)
-        NativeFileDrops.register(2, Rect(50f, 50f, 100f, 100f), entered = null, dropped = 2L, dispatcher)
+        NativeFileDrops.register(1, Rect(0f, 0f, 200f, 200f), entered = null, left = null, dropped = 1L, dispatcher)
+        NativeFileDrops.register(2, Rect(50f, 50f, 100f, 100f), entered = null, left = null, dropped = 2L, dispatcher)
         NativeFileDrops.drop(Offset(60f, 60f), listOf("/a.txt"))
         assertEquals(listOf<HostEvent>(HostEvent.FilesDropped(2, 2L, "/a.txt")), heard)
     }
 
     @Test
     fun fr27_entering_is_said_once_per_target_not_on_every_move() {
-        NativeFileDrops.register(1, Rect(0f, 0f, 100f, 100f), entered = 7L, dropped = 8L, dispatcher)
+        NativeFileDrops.register(1, Rect(0f, 0f, 100f, 100f), entered = 7L, left = null, dropped = 8L, dispatcher)
         NativeFileDrops.enter(Offset(10f, 10f))
         NativeFileDrops.enter(Offset(20f, 20f))
         assertEquals(listOf<HostEvent>(HostEvent.FilesEntered(1, 7L)), heard)
@@ -68,7 +68,7 @@ class NativeFileDropTest {
 
     @Test
     fun fr27_the_window_routes_its_file_events_to_the_target() {
-        NativeFileDrops.register(1, Rect(0f, 0f, 100f, 100f), entered = 7L, dropped = 8L, dispatcher)
+        NativeFileDrops.register(1, Rect(0f, 0f, 100f, 100f), entered = 7L, left = null, dropped = 8L, dispatcher)
         routeFileDrop(WindowEvent.FILES_ENTERED, Offset(5f, 5f)) { "" }
         routeFileDrop(WindowEvent.FILES_DROPPED, Offset(5f, 5f)) { "/x\u0000/y" }
         assertEquals(
@@ -76,6 +76,86 @@ class NativeFileDropTest {
                 HostEvent.FilesEntered(1, 7L),
                 HostEvent.FilesDropped(1, 8L, "/x\u0000/y"),
             ),
+            heard,
+        )
+    }
+
+    @Test
+    fun fr27_files_that_leave_without_a_drop_report_left() {
+        NativeFileDrops.register(1, Rect(0f, 0f, 100f, 100f), entered = 7L, left = 9L, dropped = 8L, dispatcher)
+        NativeFileDrops.enter(Offset(10f, 10f))
+        NativeFileDrops.enter(Offset(20f, 20f))
+        NativeFileDrops.leave()
+        NativeFileDrops.leave()
+        assertEquals(
+            listOf<HostEvent>(HostEvent.FilesEntered(1, 7L), HostEvent.FilesLeft(1, 9L)),
+            heard,
+            "one leave for one entry, however often the window says the files left",
+        )
+    }
+
+    @Test
+    fun fr27_files_moved_onto_empty_space_report_left() {
+        NativeFileDrops.register(1, Rect(0f, 0f, 100f, 100f), entered = 7L, left = 9L, dropped = 8L, dispatcher)
+        NativeFileDrops.enter(Offset(10f, 10f))
+        NativeFileDrops.enter(Offset(500f, 500f))
+        NativeFileDrops.leave()
+        assertEquals(
+            listOf<HostEvent>(HostEvent.FilesEntered(1, 7L), HostEvent.FilesLeft(1, 9L)),
+            heard,
+        )
+    }
+
+    @Test
+    fun fr27_a_drop_sends_no_left() {
+        NativeFileDrops.register(1, Rect(0f, 0f, 100f, 100f), entered = 7L, left = 9L, dropped = 8L, dispatcher)
+        NativeFileDrops.enter(Offset(10f, 10f))
+        assertTrue(NativeFileDrops.drop(Offset(10f, 10f), listOf("/a.txt")))
+        // The window may still say the files left after a drop; the target has heard all
+        // it will about them.
+        NativeFileDrops.leave()
+        assertEquals(
+            listOf<HostEvent>(HostEvent.FilesEntered(1, 7L), HostEvent.FilesDropped(1, 8L, "/a.txt")),
+            heard,
+        )
+    }
+
+    @Test
+    fun fr27_a_drop_the_target_did_not_take_is_a_leave() {
+        NativeFileDrops.register(1, Rect(0f, 0f, 100f, 100f), entered = 7L, left = 9L, dropped = 8L, dispatcher)
+        NativeFileDrops.enter(Offset(10f, 10f))
+        assertFalse(NativeFileDrops.drop(Offset(10f, 10f), emptyList()))
+        assertEquals(
+            listOf<HostEvent>(HostEvent.FilesEntered(1, 7L), HostEvent.FilesLeft(1, 9L)),
+            heard,
+        )
+    }
+
+    @Test
+    fun fr27_moving_between_targets_leaves_the_first() {
+        NativeFileDrops.register(1, Rect(0f, 0f, 100f, 100f), entered = 7L, left = 9L, dropped = 8L, dispatcher)
+        NativeFileDrops.register(2, Rect(100f, 0f, 200f, 100f), entered = 17L, left = 19L, dropped = 18L, dispatcher)
+        NativeFileDrops.enter(Offset(50f, 50f))
+        NativeFileDrops.enter(Offset(150f, 50f))
+        NativeFileDrops.drop(Offset(150f, 50f), listOf("/a.txt"))
+        assertEquals(
+            listOf<HostEvent>(
+                HostEvent.FilesEntered(1, 7L),
+                HostEvent.FilesLeft(1, 9L),
+                HostEvent.FilesEntered(2, 17L),
+                HostEvent.FilesDropped(2, 18L, "/a.txt"),
+            ),
+            heard,
+        )
+    }
+
+    @Test
+    fun fr27_the_window_routes_files_leaving_it_to_the_target() {
+        NativeFileDrops.register(1, Rect(0f, 0f, 100f, 100f), entered = 7L, left = 9L, dropped = 8L, dispatcher)
+        routeFileDrop(WindowEvent.FILES_ENTERED, Offset(5f, 5f)) { "" }
+        routeFileDrop(WindowEvent.FILES_EXITED, Offset(-1f, 5f)) { "" }
+        assertEquals(
+            listOf<HostEvent>(HostEvent.FilesEntered(1, 7L), HostEvent.FilesLeft(1, 9L)),
             heard,
         )
     }
@@ -92,7 +172,7 @@ class NativeFileDropTest {
      */
     @Test
     fun fr27_windows_window_file_events_reach_the_target_under_them() {
-        NativeFileDrops.register(1, Rect(0f, 0f, 100f, 100f), entered = 7L, dropped = 8L, dispatcher)
+        NativeFileDrops.register(1, Rect(0f, 0f, 100f, 100f), entered = 7L, left = null, dropped = 8L, dispatcher)
         fun event(kind: Int, text: String = "") = WindowEvent(
             kind = kind, x = 5f, y = 5f, buttons = 0, modifiers = 0,
             keyCode = 0, codePoint = 0, text = text,

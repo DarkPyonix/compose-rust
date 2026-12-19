@@ -165,11 +165,7 @@ fn records(batch: &[u8]) -> Vec<Record> {
 }
 
 fn round_trip(payload: EventPayload<'_>) -> (usize, HostEvent<'static>) {
-    let event = HostEvent {
-        node_id: 3,
-        handler_id: 9,
-        payload,
-    };
+    let event = HostEvent::new(3, 9, payload);
     let mut wire = Vec::new();
     encode_event(&event, &mut wire).unwrap();
     let length = wire.len();
@@ -274,8 +270,11 @@ fn fr38_the_five_code_events_round_trip_at_their_lengths() {
         line: 7,
         column: 9,
         phase: HoverPhase::Leave,
+        modifiers: 0b1111,
+        x_dp: -4.5,
+        y_dp: 1024.75,
     });
-    assert_eq!(length, 36);
+    assert_eq!(length, 52);
     let (length, _) = round_trip(EventPayload::CodeSaveRequested { version: 12 });
     assert_eq!(length, 24);
     let (length, _) = round_trip(EventPayload::DecorationActivated { decoration: 41 });
@@ -287,25 +286,29 @@ fn fr38_the_five_code_events_round_trip_at_their_lengths() {
 fn fr38_an_unknown_hover_phase_is_a_protocol_error() {
     let mut wire = Vec::new();
     encode_event(
-        &HostEvent {
-            node_id: 1,
-            handler_id: 2,
-            payload: EventPayload::CodeHovered {
+        &HostEvent::new(
+            1,
+            2,
+            EventPayload::CodeHovered {
                 decoration: 0,
                 line: 0,
                 column: 0,
                 phase: HoverPhase::Rest,
+                modifiers: 0,
+                x_dp: 0.0,
+                y_dp: 0.0,
             },
-        },
+        ),
         &mut wire,
     )
     .unwrap();
     wire[32] = 3;
     assert_eq!(decode_event(&wire), Err(ProtocolError::InvalidValueKind(3)));
-    // A record shorter than its kind's length is refused rather than read short.
+    // A record shorter than its kind's length is refused rather than read short, the
+    // 36 byte record from before the modifiers and the position included.
     let mut short = wire.clone();
-    short[2] = 32;
-    short.truncate(32);
+    short[2] = 36;
+    short.truncate(36);
     assert_eq!(
         decode_event(&short),
         Err(ProtocolError::InvalidRecordLength)
@@ -653,11 +656,7 @@ fn fr38_selection_change_reaches_the_host_at_its_lengths() {
 fn fr38_composition_signal_carries_no_text() {
     let mut wire = Vec::new();
     encode_event(
-        &HostEvent {
-            node_id: 1,
-            handler_id: 2,
-            payload: EventPayload::CompositionChanged { composing: true },
-        },
+        &HostEvent::new(1, 2, EventPayload::CompositionChanged { composing: true }),
         &mut wire,
     )
     .unwrap();
@@ -689,15 +688,7 @@ fn fr38_an_unknown_focus_composition_or_fold_flag_is_a_protocol_error() {
     ];
     for (payload, at) in cases {
         let mut wire = Vec::new();
-        encode_event(
-            &HostEvent {
-                node_id: 1,
-                handler_id: 2,
-                payload,
-            },
-            &mut wire,
-        )
-        .unwrap();
+        encode_event(&HostEvent::new(1, 2, payload), &mut wire).unwrap();
         wire[at] = 2;
         assert_eq!(decode_event(&wire), Err(ProtocolError::InvalidValueKind(2)));
         wire.truncate(20);
@@ -863,6 +854,7 @@ fn fr38_editor_look_and_scroll_keep_their_assigned_tags() {
     assert_eq!(PropertyKind::GutterMinWidthDp as u16, 179);
     assert_eq!(PropertyKind::GutterPaddingDp as u16, 180);
     assert_eq!(PropertyKind::TextInsetDp as u16, 181);
+    assert_eq!(PropertyKind::FoldColumnWidthDp as u16, 226);
     assert_eq!(PropertyKind::CodeEditorColors as u16, 182);
     assert_eq!(PropertyKind::OnCodeMetrics as u16, 183);
     assert_eq!(PropertyKind::OnCodeScrolled as u16, 184);
@@ -872,6 +864,10 @@ fn fr38_editor_look_and_scroll_keep_their_assigned_tags() {
     assert_eq!(
         PropertyKind::from_name("gutter_min_width_dp"),
         Ok(PropertyKind::GutterMinWidthDp)
+    );
+    assert_eq!(
+        PropertyKind::from_name("fold_column_width_dp"),
+        Ok(PropertyKind::FoldColumnWidthDp)
     );
     assert_eq!(
         PropertyKind::from_name("code_editor_colors"),
@@ -1100,13 +1096,13 @@ fn fr38_editor_reports_line_height_on_the_wire() {
     // A record of another length under the same tag is refused, not read short.
     let mut wire = Vec::new();
     encode_event(
-        &HostEvent {
-            node_id: 3,
-            handler_id: 9,
-            payload: EventPayload::CodeMetrics {
+        &HostEvent::new(
+            3,
+            9,
+            EventPayload::CodeMetrics {
                 line_height_px: 20.0,
             },
-        },
+        ),
         &mut wire,
     )
     .unwrap();
@@ -1199,15 +1195,15 @@ fn fr38_editor_reports_the_caret_rect_on_the_wire() {
 
     let mut wire = Vec::new();
     encode_event(
-        &HostEvent {
-            node_id: 3,
-            handler_id: 9,
-            payload: EventPayload::CaretRect {
+        &HostEvent::new(
+            3,
+            9,
+            EventPayload::CaretRect {
                 line: 0,
                 column: 0,
                 rect,
             },
-        },
+        ),
         &mut wire,
     )
     .unwrap();
@@ -1226,7 +1222,7 @@ thread_local! {
 
 #[compose_rust::runtime::Composable]
 fn Nothing() {
-    use compose_rust::ui::next::Text;
+    use compose_rust::ui::Text;
     Text!("editor");
 }
 
@@ -1279,14 +1275,14 @@ fn fr38_editor_answers_position_rects_on_the_wire() {
     // The word is 0 or 1, and anything else is a record the two sides disagree on.
     let mut wire = Vec::new();
     encode_event(
-        &HostEvent {
-            node_id: 4,
-            handler_id: 0,
-            payload: EventPayload::PositionRect {
+        &HostEvent::new(
+            4,
+            0,
+            EventPayload::PositionRect {
                 request: far,
                 rect: Some(rect),
             },
-        },
+        ),
         &mut wire,
     )
     .unwrap();
@@ -1303,10 +1299,8 @@ fn fr38_editor_answers_position_rects_on_the_wire() {
     // Made after the Host, which forgets every query a Host before it left waiting.
     let near = position_query(|answer| ANSWERS.with_borrow_mut(|all| all.push(("near", answer))));
     let far = position_query(|answer| ANSWERS.with_borrow_mut(|all| all.push(("far", answer))));
-    let answer = |request: u32, rect: Option<CodeRect>| HostEvent {
-        node_id: 4,
-        handler_id: 0,
-        payload: EventPayload::PositionRect { request, rect },
+    let answer = |request: u32, rect: Option<CodeRect>| {
+        HostEvent::new(4, 0, EventPayload::PositionRect { request, rect })
     };
     host.dispatch(answer(far, None))
         .expect("the answer dispatches");
@@ -1320,14 +1314,14 @@ fn fr38_editor_answers_position_rects_on_the_wire() {
     );
     // An answer is addressed to no handler.
     assert!(
-        host.dispatch(HostEvent {
-            node_id: 4,
-            handler_id: 7,
-            payload: EventPayload::PositionRect {
+        host.dispatch(HostEvent::new(
+            4,
+            7,
+            EventPayload::PositionRect {
                 request: far,
                 rect: None
-            },
-        })
+            }
+        ))
         .is_err()
     );
 }
@@ -1384,11 +1378,12 @@ fn code_pointer(
         delta_mode: compose_rust::WheelDeltaMode::Pixel,
         timestamp_nanos: 123_456_789_000,
         position,
+        gutter_line: None,
     }
 }
 
-/// A pointer over the editor is the 72 byte pointer record and the line and the column
-/// under it, 80 bytes under its own tag, and both halves of the place are `u32::MAX` where
+/// A pointer over the editor is the 72 byte pointer record, the line and the column under
+/// it and the gutter line, 84 bytes under its own tag, and both halves of the place are `u32::MAX` where
 /// it is over no character. Read back, it is a pointer event with the place beside it.
 #[test]
 fn fr38_editor_pointer_reports_text_position_on_the_wire() {
@@ -1401,7 +1396,7 @@ fn fr38_editor_pointer_reports_text_position_on_the_wire() {
 
     let over = code_pointer(compose_rust::PointerKind::Down, Some(Position::new(1, 13)));
     let (length, decoded) = round_trip(over.clone());
-    assert_eq!(length, 80);
+    assert_eq!(length, 84);
     let read = CodePointer::from_payload(&decoded.payload).expect("a code pointer");
     assert_eq!(read.position, Some(Position::new(1, 13)));
     assert_eq!(read.event.kind(), compose_rust::PointerKind::Down);
@@ -1413,21 +1408,13 @@ fn fr38_editor_pointer_reports_text_position_on_the_wire() {
 
     // The first 72 bytes are what a pointer event of the same fields writes.
     let mut wire = Vec::new();
-    encode_event(
-        &HostEvent {
-            node_id: 3,
-            handler_id: 9,
-            payload: over,
-        },
-        &mut wire,
-    )
-    .unwrap();
+    encode_event(&HostEvent::new(3, 9, over), &mut wire).unwrap();
     let mut pointer = Vec::new();
     encode_event(
-        &HostEvent {
-            node_id: 3,
-            handler_id: 9,
-            payload: EventPayload::Pointer {
+        &HostEvent::new(
+            3,
+            9,
+            EventPayload::Pointer {
                 kind: compose_rust::PointerKind::Down,
                 pointer_id: 1,
                 pointer_type: compose_rust::PointerType::Mouse,
@@ -1442,17 +1429,18 @@ fn fr38_editor_pointer_reports_text_position_on_the_wire() {
                 delta_mode: compose_rust::WheelDeltaMode::Pixel,
                 timestamp_nanos: 123_456_789_000,
             },
-        },
+        ),
         &mut pointer,
     )
     .unwrap();
-    assert_eq!(&wire[0..4], &[66, 0, 80, 0]);
+    assert_eq!(&wire[0..4], &[66, 0, 84, 0]);
     assert_eq!(&wire[4..72], &pointer[4..72]);
     assert_eq!(&wire[72..80], &[1, 0, 0, 0, 13, 0, 0, 0]);
+    assert_eq!(&wire[80..84], &[0xff; 4]);
 
     // Over no character.
     let (length, decoded) = round_trip(code_pointer(compose_rust::PointerKind::Move, None));
-    assert_eq!(length, 80);
+    assert_eq!(length, 84);
     assert_eq!(
         CodePointer::from_payload(&decoded.payload)
             .unwrap()
@@ -1461,15 +1449,11 @@ fn fr38_editor_pointer_reports_text_position_on_the_wire() {
     );
     let mut nowhere = Vec::new();
     encode_event(
-        &HostEvent {
-            node_id: 3,
-            handler_id: 9,
-            payload: code_pointer(compose_rust::PointerKind::Move, None),
-        },
+        &HostEvent::new(3, 9, code_pointer(compose_rust::PointerKind::Move, None)),
         &mut nowhere,
     )
     .unwrap();
-    assert_eq!(&nowhere[72..80], &[0xff; 8]);
+    assert_eq!(&nowhere[72..84], &[0xff; 12]);
     // Half of nowhere is a record the two sides disagree on, and a short one is refused.
     nowhere[72..76].copy_from_slice(&0_u32.to_le_bytes());
     assert!(decode_event(&nowhere).is_err());
@@ -1484,15 +1468,61 @@ fn fr38_editor_pointer_reports_text_position_on_the_wire() {
     let events = std::fs::read(format!("{vectors}/events.bin")).unwrap();
     let mut expected = Vec::new();
     encode_event(
-        &HostEvent {
-            node_id: 12,
-            handler_id: 31,
-            payload: code_pointer(compose_rust::PointerKind::Down, Some(Position::new(1, 13))),
-        },
+        &HostEvent::new(
+            12,
+            31,
+            code_pointer(compose_rust::PointerKind::Down, Some(Position::new(1, 13))),
+        ),
         &mut expected,
     )
     .unwrap();
-    assert_eq!(&events[1547..1627], expected.as_slice());
+    assert_eq!(&events[1563..1647], expected.as_slice());
+}
+
+/// A pointer over the gutter carries the line of the row it is on after the place in the
+/// text, `u32::MAX` where it is over no gutter row, and reads back as the same line.
+#[test]
+fn fr38_gutter_pointer_round_trips() {
+    let gutter = EventPayload::CodePointer {
+        kind: compose_rust::PointerKind::Down,
+        pointer_id: 1,
+        pointer_type: compose_rust::PointerType::Mouse,
+        x: 12.0,
+        y: 50.0,
+        buttons: 2,
+        button: 2,
+        modifiers: 0,
+        click_count: 1,
+        delta_x: 0.0,
+        delta_y: 0.0,
+        delta_mode: compose_rust::WheelDeltaMode::Pixel,
+        timestamp_nanos: 7,
+        position: None,
+        gutter_line: Some(2),
+    };
+    let (length, decoded) = round_trip(gutter.clone());
+    assert_eq!(length, 84);
+    let read = CodePointer::from_payload(&decoded.payload).expect("a code pointer");
+    assert_eq!(read.gutter_line, Some(2));
+    assert_eq!(read.position, None);
+    assert_eq!(read.event.button(), 2);
+
+    let mut wire = Vec::new();
+    encode_event(&HostEvent::new(3, 9, gutter), &mut wire).unwrap();
+    assert_eq!(&wire[72..80], &[0xff; 8]);
+    assert_eq!(&wire[80..84], &[2, 0, 0, 0]);
+
+    // Over the text there is no gutter line.
+    let (_, decoded) = round_trip(code_pointer(
+        compose_rust::PointerKind::Down,
+        Some(Position::new(1, 13)),
+    ));
+    assert_eq!(
+        CodePointer::from_payload(&decoded.payload)
+            .unwrap()
+            .gutter_line,
+        None
+    );
 }
 
 /// The two backgrounds are decoration kinds 5 and 6, after the four there were, in the
@@ -1622,17 +1652,17 @@ fn fr38_edit_group_round_trips_on_the_wire() {
     // A status this side does not know is a protocol error, not a guess.
     let mut wire = Vec::new();
     encode_event(
-        &HostEvent {
-            node_id: 12,
-            handler_id: 32,
-            payload: EventPayload::CodeEditGroupResult {
+        &HostEvent::new(
+            12,
+            32,
+            EventPayload::CodeEditGroupResult {
                 request_id: 8,
                 status: EditGroupStatus::Applied,
                 base_version: 1,
                 current_version: 3,
                 index: 2,
             },
-        },
+        ),
         &mut wire,
     )
     .unwrap();
@@ -1681,8 +1711,11 @@ fn fr38_edit_group_round_trips_on_the_wire() {
         )]
     );
     let events = compose_rust::codegen::generate_event_vector().unwrap();
-    assert_eq!(events.len(), 1759 + 20 + 32 + 24);
-    assert_eq!(&events[1627..1663], wire.as_slice());
+    assert_eq!(
+        events.len(),
+        1779 + 20 + 32 + 24 + 36 + 171 + 20 + 20 + 16 + 44 + 40 + 40 + 40 + 568 + 20 + 47
+    );
+    assert_eq!(&events[1647..1683], wire.as_slice());
 }
 
 /// An empty group is no request at all, so nothing is written for it.
@@ -1848,6 +1881,20 @@ fn fr38_view_zones_round_trip_on_the_wire() {
     );
 }
 
+/// A zone above the first line travels as the largest line number, the one value no line
+/// of a document can have, and reads back as the same zone.
+#[test]
+fn fr38_view_zone_above_the_first_line_on_the_wire() {
+    use compose_rust::code::{ViewZone, ViewZones};
+    let zone = ViewZone::before_first_line(2.0);
+    assert_eq!(zone.after_line, u32::MAX);
+    assert_eq!(zone.height_lines, 2.0);
+    let zones = ViewZones::new([zone.clone().with_text("removed")]);
+    let bytes = zones.as_bytes();
+    assert_eq!(&bytes[0..4], &u32::MAX.to_le_bytes());
+    assert_eq!(zones.zones(), vec![zone.with_text("removed")]);
+}
+
 /// A snippet travels as one 36-byte record with tag 40: the node, the version its range was
 /// written against, the range and a reference to the snippet's text, every byte of it as it
 /// was sent.
@@ -1952,14 +1999,14 @@ fn fr38_selections_round_trip_on_the_wire() {
     assert_eq!(decode_selections(&blob[..20]), None);
     let mut wire = Vec::new();
     encode_event(
-        &HostEvent {
-            node_id: 3,
-            handler_id: 9,
-            payload: EventPayload::SelectionsChanged {
+        &HostEvent::new(
+            3,
+            9,
+            EventPayload::SelectionsChanged {
                 version: 9,
                 selections: &blob[..20],
             },
-        },
+        ),
         &mut wire,
     )
     .unwrap();
@@ -1967,8 +2014,11 @@ fn fr38_selections_round_trip_on_the_wire() {
 
     // The selections of the mutation vector's editor, the record before the vector's last.
     let events = include_bytes!("vectors/events.bin");
-    assert_eq!(events.len(), 1759 + 20 + 32 + 24);
-    let last = decode_event(&events[1683..1759]).unwrap();
+    assert_eq!(
+        events.len(),
+        1779 + 20 + 32 + 24 + 36 + 171 + 20 + 20 + 16 + 44 + 40 + 40 + 40 + 568 + 20 + 47
+    );
+    let last = decode_event(&events[1703..1779]).unwrap();
     assert_eq!((last.node_id, last.handler_id), (12, 33));
     assert_eq!(
         SelectionsChange::from_payload(&last.payload),
@@ -2067,5 +2117,39 @@ fn fr38_after_line_decoration_round_trips_on_the_wire() {
             PropertyKind::Decorations,
             Value::Bytes(list.as_bytes().to_vec())
         )]
+    );
+}
+
+/// Whether Tab inserts spaces or a literal tab travels as a boolean on property 227.
+#[test]
+fn fr38_insert_spaces_keeps_its_tag_and_round_trips() {
+    assert_eq!(PropertyKind::InsertSpaces as u16, 227);
+    assert_eq!(
+        PropertyKind::from_name("insert_spaces"),
+        Ok(PropertyKind::InsertSpaces)
+    );
+
+    let mut encoder = BatchEncoder::default();
+    encoder
+        .encode(&Mutation::SetProp {
+            node_id: 2,
+            property: PropertyKind::InsertSpaces,
+            value: PropertyValue::Bool(false),
+        })
+        .unwrap();
+    encoder
+        .encode(&Mutation::SetProp {
+            node_id: 2,
+            property: PropertyKind::InsertSpaces,
+            value: PropertyValue::Bool(true),
+        })
+        .unwrap();
+    let batch = encoder.finish().unwrap().to_vec();
+    assert_eq!(
+        records(&batch),
+        vec![
+            Record::Prop(2, PropertyKind::InsertSpaces, Value::Bool(false)),
+            Record::Prop(2, PropertyKind::InsertSpaces, Value::Bool(true)),
+        ]
     );
 }

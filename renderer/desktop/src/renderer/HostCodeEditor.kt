@@ -1,6 +1,7 @@
 package dev.darkpyonix.composerust.foundation
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -68,13 +69,17 @@ internal fun HostCodeEditor(
         ?.takeIf { it > 0 }
     // The application's own font list, where it gave one: the editor is set in its first
     // family and a letter that family lacks comes from the next one that has it.
+    // It is resolved again when what the list's ids name changes, and a font it names that
+    // is not there is reported, as a `Text` reports it.
     val fontBlob = node.bytes(PropertyKind.Font)
-    val fontChain = remember(fontBlob, assets?.size) {
-        if (fontBlob == null || assets == null) {
-            null
-        } else {
-            FontRefRecords.decodeBlob(fontBlob)?.let { resolveFontChain(it, assets, mutableListOf()) }
-        }
+    val fontRefs = remember(fontBlob) { fontBlob?.let(FontRefRecords::decodeBlob) }
+    val fontAssets = if (fontRefs != null && assets != null) fontListAssets(fontRefs, assets) else null
+    val ownFonts = remember(fontRefs, fontAssets) {
+        if (fontRefs == null || assets == null) null else resolveFontList(fontRefs, assets)
+    }
+    val fontChain = ownFonts?.chain
+    ownFonts?.problem?.let { problem ->
+        ReportRuns(node.id, "code editor fonts on node ${node.id}: $problem", dispatcher)
     }
     // Every property the look is made of is read here, so that changing one of them makes
     // a new look and leaving them alone keeps the one there is.
@@ -94,12 +99,15 @@ internal fun HostCodeEditor(
         node.property(PropertyKind.WordWrap),
         node.bytes(PropertyKind.ContentPaddingDp),
         node.property(PropertyKind.FixedGutterColumns),
+        node.property(PropertyKind.FoldColumnWidthDp),
+        node.property(PropertyKind.InsertSpaces),
+        node.fontFeatures,
     ) { codeEditorLook(node, theme, tabWidth, fontChain) }
     val currentDispatcher by rememberUpdatedState(dispatcher)
     val keyPreview = remember(node) { codeEditorKeyPreview(node, { currentDispatcher }) }
     val callbacks = remember(node, model) {
         CodeEditorCallbacks(
-            onOutput = { node.sendCodeOutput(model.drainOutput(includeReports = true), currentDispatcher) },
+            onOutput = { node.sendCodeOutput(model.drainOutput(includeReports = true), currentDispatcher, table.scrolls) },
             onSave = {
                 val handler = node.handler(PropertyKind.OnSave)
                 if (handler != null) {
@@ -108,7 +116,7 @@ internal fun HostCodeEditor(
                     )
                 }
             },
-            onHover = { decoration, position, rest ->
+            onHover = { decoration, position, rest, modifiers, pointer ->
                 val handler = node.handler(PropertyKind.OnHover)
                 if (handler != null) {
                     currentDispatcher.dispatch(
@@ -119,6 +127,9 @@ internal fun HostCodeEditor(
                             position.line,
                             position.column,
                             if (rest) HoverPhase.Rest else HoverPhase.Leave,
+                            modifiers,
+                            pointer.x,
+                            pointer.y,
                         ),
                     )
                 }
@@ -146,27 +157,31 @@ internal fun HostCodeEditor(
         if (hearsMetrics || hearsScroll || hearsCaret) callbacks.onOutput()
     }
     val focusRequest = node.focusRequestRevision
-    CodeEditorSurface(model, look, callbacks, modifier, focusRequest = focusRequest) { scrolling ->
-        // The editor scrolls down its document by an offset it keeps itself and along its
-        // lines by an ordinary scroll state. Both take the Host's scroll requests and
-        // both are in the report.
-        HostScroll(
-            node,
-            table,
-            remember(scrolling) {
-                OffsetScrollSurface(
-                    x = scrolling.horizontal?.axis(),
-                    y = scrolling.vertical.axis(scrolling.viewportHeight),
-                    mainVertical = true,
-                )
-            },
-        )
+    // The surface puts the pieces a node's scroll container gets around its own scrolls.
+    CompositionLocalProvider(LocalScrollHost provides remember(node, table) { ScrollHost(node, table) }) {
+        CodeEditorSurface(model, look, callbacks, modifier, focusRequest = focusRequest) { scrolling ->
+            // The editor scrolls down its document by an offset it keeps itself and along its
+            // lines by an ordinary scroll state. Both take the Host's scroll requests and
+            // both are in the report.
+            HostScroll(
+                node,
+                table,
+                remember(scrolling) {
+                    OffsetScrollSurface(
+                        x = scrolling.horizontal?.axis(),
+                        y = scrolling.vertical.axis(scrolling.viewportHeight),
+                        mainVertical = true,
+                    )
+                },
+            )
+        }
     }
 }
 
 /** The editor's own offset down its document, as an axis a scroll request can move. */
 private fun EditorScroll.axis(viewport: () -> Int): ScrollAxis = ScrollAxis(
     state = scrollable,
+    reversed = true,
     value = { offset },
     max = { max },
     viewport = viewport,
@@ -247,7 +262,14 @@ internal fun codeEditorLook(
     // monospace rung of the type ladder where it does not.
     val type = node.textStyle(theme, TypeRole.Mono)
     return CodeEditorLook(
-        textStyle = type.copy(color = style.text, fontFamily = fontChain?.primary ?: type.fontFamily),
+        // The node's OpenType features follow the style's own, so a tag both name takes the
+        // node's value, as in a `Text`. The string was made when the property arrived.
+        textStyle = type.copy(
+            color = style.text,
+            fontFamily = fontChain?.primary ?: type.fontFamily,
+            fontFeatureSettings = appendFontFeatures(type.fontFeatureSettings, node.fontFeatures),
+        ),
+        lineNumberFeatures = type.fontFeatureSettings,
         container = colors?.container?.let { theme.color(it) } ?: style.container,
         gutter = colors?.gutter?.let { theme.color(it) } ?: style.gutter,
         lineNumber = colors?.lineNumber?.let { theme.color(it) } ?: style.lineNumber,
@@ -287,7 +309,9 @@ internal fun codeEditorLook(
         contentPaddingTop = padding?.first?.dp ?: 0.dp,
         contentPaddingBottom = padding?.second?.dp ?: 0.dp,
         fixedGutterColumns = node.flag(PropertyKind.FixedGutterColumns, default = false),
+        foldColumnWidth = node.lengthOrNull(PropertyKind.FoldColumnWidthDp),
         currentLineGutter = colors?.currentLineGutter?.let { theme.color(it) } ?: Color.Unspecified,
+        insertSpaces = node.flag(PropertyKind.InsertSpaces, default = true),
     )
 }
 
@@ -314,8 +338,10 @@ internal fun wordWrapRule(value: Long): WordWrapRule? {
  * What a line background ([strong] false) or a range background ([strong] true) in a role
  * is drawn with. An added or a removed line takes the design system's container tint for
  * it and the changed characters its emphasis tint, the same pair a diff badge uses. A role
- * that is already one of those tints is drawn as it is. Any other role is laid over the
- * text as a wash, light enough that the code stays readable.
+ * that is already one of those tints is drawn as it is, and so are the hover highlight
+ * and the two stack frame highlights, which each design system already makes translucent
+ * enough for the text and the selection to show through. Any other role is laid over the text as a wash, light enough
+ * that the code stays readable.
  */
 internal fun diffTint(role: ColorRole, theme: ResolvedTheme, strong: Boolean): Color = when (role) {
     ColorRole.DiffAdded -> theme.color(if (strong) ColorRole.DiffAddedEmphasis else ColorRole.DiffAddedContainer)
@@ -324,6 +350,9 @@ internal fun diffTint(role: ColorRole, theme: ResolvedTheme, strong: Boolean): C
     ColorRole.DiffRemovedContainer,
     ColorRole.DiffAddedEmphasis,
     ColorRole.DiffRemovedEmphasis,
+    ColorRole.HoverHighlight,
+    ColorRole.StackFrameHighlight,
+    ColorRole.FocusedStackFrameHighlight,
     -> theme.color(role)
     else -> theme.color(role).let { ink ->
         // The same strengths the container and the emphasis tints are mixed at.
@@ -481,7 +510,7 @@ internal fun Node.codeEvents(outputs: List<EditorOutput>, onError: (String) -> U
 }
 
 /** Sends what the surface made the model queue, straight away, on the UI thread. */
-private fun Node.sendCodeOutput(outputs: List<EditorOutput>, dispatcher: EventDispatcher) {
+private fun Node.sendCodeOutput(outputs: List<EditorOutput>, dispatcher: EventDispatcher, scrolls: ScrollReports) {
     val events = codeEvents(outputs) { message ->
         dispatcher.dispatch(
             HostEvent.ProtocolError(
@@ -492,7 +521,8 @@ private fun Node.sendCodeOutput(outputs: List<EditorOutput>, dispatcher: EventDi
             ),
         )
     }
-    for (event in events) dispatcher.dispatch(event)
+    // The scroll report for a move the editor has just told goes out right behind it.
+    for (event in scrolls.paired(scroll, events)) dispatcher.dispatch(event)
 }
 
 /** The protocol error code a code editor reports a record it could not honour with. */

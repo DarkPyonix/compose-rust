@@ -1,5 +1,8 @@
 package dev.darkpyonix.composerust.foundation.code
 
+import dev.darkpyonix.composerust.foundation.ScrollRoom
+import dev.darkpyonix.composerust.foundation.editorEdgeWheel
+import dev.darkpyonix.composerust.foundation.editorWheelGate
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.border
@@ -73,11 +76,19 @@ import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.utf16CodePoint
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isAltPressed
+import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
+import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.isMetaPressed
+import androidx.compose.ui.input.pointer.isShiftPressed
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
@@ -111,6 +122,7 @@ import dev.darkpyonix.composerust.protocol.MinimapSide
 import dev.darkpyonix.composerust.protocol.WordWrapMode
 import dev.darkpyonix.composerust.protocol.Paint
 import dev.darkpyonix.composerust.protocol.RevealAlign
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.max
@@ -240,17 +252,31 @@ class CodeEditorLook(
      * be folded and no line is changed, so the text starts at the same place in every file.
      */
     val fixedGutterColumns: Boolean = false,
+    /** Width of the fold column when shown, or null to default to one row height (`rowPx`). */
+    val foldColumnWidth: Dp? = null,
     /** The gutter on the caret's row, or Unspecified where the gutter keeps its own colour there. */
     val currentLineGutter: Color = Color.Unspecified,
+    /** Whether pressing Tab inserts spaces to the next tab stop (true) or a literal tab (false). */
+    val insertSpaces: Boolean = true,
+    /**
+     * The OpenType features line numbers are set with. The node's features are for the text
+     * (an editor turning a coding font's ligatures off), and the numbers keep the design
+     * system's, so a list meant for code does not change how the gutter's digits are drawn.
+     */
+    val lineNumberFeatures: String? = textStyle.fontFeatureSettings,
 )
 
 /** The room above the first line and below the last, in whole pixels. */
 internal fun Density.contentPaddingPx(look: CodeEditorLook): Pair<Int, Int> =
     look.contentPaddingTop.roundToPx() to look.contentPaddingBottom.roundToPx()
 
-/** The width of the fold column: a row's height where anything can be folded or the look keeps it, and none otherwise. */
-internal fun foldColumnWidthPx(model: CodeEditorModel, look: CodeEditorLook, rowPx: Int): Int =
-    if (model.folds.isNotEmpty() || look.fixedGutterColumns) rowPx else 0
+/** The width of the fold column: [CodeEditorLook.foldColumnWidth] or a row's height where anything can be folded or the look keeps it, and none otherwise. */
+internal fun Density.foldColumnWidthPx(model: CodeEditorModel, look: CodeEditorLook, rowPx: Int): Int =
+    if (model.folds.isNotEmpty() || look.fixedGutterColumns) {
+        look.foldColumnWidth?.roundToPx() ?: rowPx
+    } else {
+        0
+    }
 
 /** Where long lines break: at the view's edge, at [columns], or at whichever comes first. */
 data class WordWrapRule(val mode: WordWrapMode, val columns: Int)
@@ -357,6 +383,31 @@ internal fun Modifier.changeSemantics(model: CodeEditorModel, look: CodeEditorLo
     return semantics { stateDescription = text }
 }
 
+/**
+ * Sends what the model has queued: the first time from a coroutine, and from then on
+ * straight away.
+ *
+ * The first time is the editor being put on screen, and that can happen inside a measure
+ * pass: a split pane and a lazy list compose what they hold while they are measured, and
+ * the effects and the first focus state of what they composed are delivered there. A Host
+ * that answers an event by laying its page out asks this side to measure nodes before the
+ * call returns, and Compose refuses to measure one while a measure pass is running. The
+ * coroutine runs once that pass is over. Everything after it comes from recomposition or
+ * from input, outside any pass, and is sent at once, so a key's echo waits for nothing.
+ *
+ * Whatever is sent is drained from the model in the order it was queued, so sending the
+ * first lot later never puts it behind what was queued after it.
+ */
+internal class FirstOutputLater(private val scope: CoroutineScope) {
+    private var first = true
+
+    fun send(callbacks: CodeEditorCallbacks) {
+        if (!first) return callbacks.onOutput()
+        first = false
+        scope.launch { callbacks.onOutput() }
+    }
+}
+
 /** What a surface tells the editor that holds it. All of them are called on the UI thread. */
 class CodeEditorCallbacks(
     /** The model has something queued for the Host. */
@@ -365,9 +416,11 @@ class CodeEditorCallbacks(
     val onSave: () -> Unit,
     /**
      * A pointer came to rest, or left. `decoration` is the id of the hover anchor under it,
-     * or zero.
+     * or zero. `modifiers` are the keys held, in the bits a key event carries (shift 1,
+     * ctrl 2, alt 4, meta 8), and `pointer` is where the pointer is in the window, in dp. A
+     * change in the held keys while the pointer rests is a rest again.
      */
-    val onHover: (decoration: Long, position: CodePosition, rest: Boolean) -> Unit,
+    val onHover: (decoration: Long, position: CodePosition, rest: Boolean, modifiers: Int, pointer: Offset) -> Unit,
     /**
      * A key event, offered before the editor does anything with it. True means the Host
      * took the key and the editor leaves it alone. [composing] says an input method is
@@ -622,7 +675,7 @@ internal class RowMap(
             val lenses = model.lensesByLine().map { it.first }.filter { line -> !model.isHidden(line) }.toIntArray()
             val ghost = model.ghostText?.takeIf { !model.isHidden(it.start.line) }
             // A zone after a line a fold hides is folded away with it.
-            val zones = model.viewZones.filter { !model.isHidden(it.afterLine) }.sortedBy { it.afterLine }
+            val zones = model.viewZones.filter { it.beforeFirstLine || !model.isHidden(it.afterLine) }.sortedBy { it.afterLine }
             return RowMap(
                 model.document.lineCount,
                 lenses,
@@ -1086,6 +1139,21 @@ internal class EditorDisplay(
         // line a fold starts on, they go after the lines the fold hides.
         if (model.viewZones.isNotEmpty()) {
             val zoneStyle = SpanStyle(color = look.lens)
+            // The zones above the first line are rows in front of the text, the way a lens
+            // row is: a caret at the start of the document stays after them, and moving up
+            // from the first line finds no text row to go to.
+            if (start == 0) {
+                val body = StringBuilder()
+                for (zone in model.viewZones) {
+                    if (!zone.beforeFirstLine) continue
+                    val rows = max(1, zone.heightLines.roundToInt())
+                    for (row in 0 until rows) {
+                        body.append(if (row == 0) zone.text.substringBefore('\n').ifEmpty { " " } else " ").append('\n')
+                    }
+                }
+                // First among what goes in front of offset 0, so it is above a lens on the first line.
+                if (body.isNotEmpty()) insertions.add(0, Insertion(0, 0, body.toString(), zoneStyle))
+            }
             val byLine = model.viewZones
                 .filter { it.afterLine in start until end && !model.isHidden(it.afterLine) }
                 .groupBy { it.afterLine }
@@ -1248,6 +1316,20 @@ internal class EditorScroll {
         (before - next).toFloat()
     }
 
+    /**
+     * [scrollable] as something that knows its edges, for what asks only whether the view can
+     * move further. The state the gestures drive does not say, so Compose's own wheel and
+     * drag handling over the editor are unchanged by it.
+     */
+    val edges: ScrollableState = object : ScrollableState by scrollable, ScrollRoom {
+        override val canScrollBackward: Boolean get() = offset > 0
+        override val canScrollForward: Boolean get() = offset < max
+
+        override fun roomBackward(): Float = offset.toFloat()
+
+        override fun roomForward(): Float = (max - offset).toFloat()
+    }
+
     fun scrollTo(value: Int) {
         remainder = 0f
         offset = value.coerceIn(0, max)
@@ -1295,8 +1377,13 @@ internal class FieldPlaces(private val window: FieldWindow) : CodePointerTarget 
     /** The editor's view: everything the reader can see of it. */
     var viewport: LayoutCoordinates? = null
     var layout: (() -> TextLayoutResult?)? = null
+    /** Where the gutter starts and ends, after a minimap on the left. */
+    var gutterLeftPx = 0f
     var gutterWidthPx = 0f
     var textLeftPx = 0f
+
+    /** The line of the gutter row a point this many pixels down the view is on, set where the rows and the scroll are known. */
+    var gutterRowAt: (Float) -> Int? = { null }
 
     /** What a minimap on the right takes off the text's width. */
     var rightInsetPx = 0f
@@ -1334,6 +1421,9 @@ internal class FieldPlaces(private val window: FieldWindow) : CodePointerTarget 
         val rect = caretInRoot(window.model.selection.caret)?.takeIf { caretOnScreen(it, viewport, textLeftPx, rightInsetPx) } ?: return null
         return rect.translate(-view.localToRoot(Offset.Zero))
     }
+
+    override fun gutterLineAt(x: Float, y: Float): Int? =
+        if (x >= gutterLeftPx && x < gutterWidthPx) gutterRowAt(y) else null
 
     override fun positionAt(x: Float, y: Float): CodePosition? {
         if (x < gutterWidthPx) return null
@@ -1423,7 +1513,7 @@ private fun FieldSurface(
     val digits = lineCount.toString().length
     val hasMarks = model.hasOrdinaryMarks
     val markColumnPx = if (hasMarks) rowPx else 0
-    val foldColumnPx = foldColumnWidthPx(model, look, rowPx)
+    val foldColumnPx = density.foldColumnWidthPx(model, look, rowPx)
     // The room above the first line and below the last. The document is drawn this much
     // lower than the scroll offset says, so the room scrolls away with the first line.
     val (padTopPx, padBottomPx) = density.contentPaddingPx(look)
@@ -1488,7 +1578,9 @@ private fun FieldSurface(
     // Where the caret is drawn and where a position is, read after layout. What they find
     // is sent from a coroutine rather than from inside the pass that found it.
     val places = remember(window) { FieldPlaces(window).also { it.layout = { layoutHolder[0]?.invoke() } } }
+    places.gutterLeftPx = minimapLeft.toFloat()
     places.gutterWidthPx = (minimapLeft + gutterWidthPx).toFloat()
+    places.gutterRowAt = { y -> gutterLineAtPx(rows, y + (vertical.offset - padTopPx), rowPx) }
     places.textLeftPx = (minimapLeft + gutterWidthPx + textInsetPx).toFloat()
     places.rightInsetPx = minimapRight.toFloat()
     places.density = density.density
@@ -1498,6 +1590,7 @@ private fun FieldSurface(
     val reportPlaces: () -> Unit = remember(places, scope) {
         { if (places.report()) scope.launch { currentCallbacks.onOutput() } }
     }
+    val focusOutput = remember(scope) { FirstOutputLater(scope) }
     DisposableEffect(model, places) {
         onDispose { if (model.locator === places.locate) model.locator = null }
     }
@@ -1533,7 +1626,9 @@ private fun FieldSurface(
                         start = with(density) { minimapLeft.toDp() },
                         end = with(density) { minimapRight.toDp() },
                     )
+                    .editorEdgeWheel(vertical.edges, vertical = true)
                     .scrollable(vertical.scrollable, Orientation.Vertical)
+                    .editorWheelGate()
                     .drawBehind {
                         val scroll = vertical.offset - padTopPx
                         translate(top = -scroll.toFloat()) {
@@ -1599,7 +1694,9 @@ private fun FieldSurface(
                         // is off by pixels once there is content padding. Along the line it
                         // still scrolls.
                         .then(KeepVerticalScroll)
-                        .horizontalScroll(horizontal),
+                        .editorEdgeWheel(horizontal, vertical = false)
+                        .horizontalScroll(horizontal)
+                        .editorWheelGate(),
                 ) {
                     val minWidthPx = (viewportWidth - gutterWidthPx - textInsetPx - minimapLeft - minimapRight).coerceAtLeast(0)
                     run {
@@ -1616,26 +1713,47 @@ private fun FieldSurface(
                                     )
                                     val height = if (constraints.hasBoundedHeight) constraints.maxHeight else placeable.height
                                     layout(placeable.width + textInsetPx, height) {
-                                        placeable.place(textInsetPx, rows.lineTopPx(window.start, rowPx) - vertical.offset + padTopPx)
+                                        // The zones above the first line are rows of the field's
+                                        // own, in front of its text, so a field that starts at
+                                        // line 0 starts at the top and not below them.
+                                        val above = if (window.start == 0) rows.zonesBeforePx(0, rowPx) else 0
+                                        placeable.place(textInsetPx, rows.lineTopPx(window.start, rowPx) - above - vertical.offset + padTopPx)
                                     }
                                 }
                                 .onGloballyPositioned { coordinates ->
                                     places.field = coordinates
+                                    hover.coordinates = coordinates
                                     reportPlaces()
                                 }
                                 .onFocusChanged { focusState ->
                                     overlayFocusStack.noteFocused(focus, focusState.hasFocus)
                                     model.focusChanged(focusState.hasFocus)
-                                    callbacks.onOutput()
+                                    // The first state is told as the field is attached.
+                                    focusOutput.send(callbacks)
                                 }
                                 .focusRequester(focus)
                                 .testTag(CODE_EDITOR_FIELD_TAG)
+                                // A document of lines: a reader is told a text area.
+                                .semantics { this[dev.darkpyonix.composerust.ui.MultiLineText] = true }
                                 .onPreviewKeyEvent { event ->
                                     // The Host hears the key first, and a key it takes is
                                     // not the editor's.
+                                    // A modifier key pressed or let go while the pointer rests
+                                    // is a rest again, with the keys now held.
+                                    hover.modifiersChanged(event.modifierBits())
                                     if (callbacks.onKeyPreview(event, window.state.composition != null)) return@onPreviewKeyEvent true
                                     if (event.type == KeyEventType.KeyDown) window.keyDown()
                                     handleKey(event, window, look, callbacks, clipboard) { layoutHolder[0]?.invoke() }
+                                }
+                                // The press of a key that types a character is the editor's,
+                                // though the field takes the character from an event of its
+                                // own and leaves the press. Heard here on its way back up, the
+                                // press stops, so a key handler around the editor does not
+                                // hear a letter the editor typed.
+                                .onKeyEvent { event ->
+                                    val command = if (look.commandIsMeta) event.isMetaPressed else event.isCtrlPressed
+                                    event.type == KeyEventType.KeyDown && window.state.composition == null &&
+                                        !command && typesCharacter(event.utf16CodePoint)
                                 }
                                 .pointerInput(window, look) {
                                     awaitPointerEventScope {
@@ -1675,9 +1793,13 @@ private fun FieldSurface(
                                                     val position = result?.let {
                                                         positionAt(window, it, change.position)
                                                     }
-                                                    hover.moved(window.model, position)
+                                                    hover.place(change.position, density.density)
+                                                    hover.moved(window.model, position, event.keyboardModifiers.bits())
                                                 }
-                                                PointerEventType.Exit -> hover.left()
+                                                PointerEventType.Exit -> {
+                                                    hover.place(change.position, density.density)
+                                                    hover.left(event.keyboardModifiers.bits())
+                                                }
                                                 else -> {}
                                             }
                                         }
@@ -1707,7 +1829,8 @@ private fun FieldSurface(
                     rowPx,
                     Modifier
                         .align(if (look.minimapSide == MinimapSide.Left) Alignment.TopStart else Alignment.TopEnd)
-                        .scrollable(vertical.scrollable, Orientation.Vertical),
+                        .scrollable(vertical.scrollable, Orientation.Vertical)
+                        .editorWheelGate(),
                     padTopPx,
                     padBottomPx,
                 )
@@ -1746,6 +1869,8 @@ private fun Sync(
     val firstVisible = rows.lineAtPx(docTop, rowPx)
     val lastVisible = rows.lineAtPx(scroll - padTopPx + max(viewportHeight, rowPx), rowPx)
     val composing = window.state.composition != null
+    val scope = rememberCoroutineScope()
+    val output = remember(scope) { FirstOutputLater(scope) }
     SideEffect {
         // The start of a composition is said before anything else this pass does; its end
         // after the text it committed, so the Host reads the change and then the signal.
@@ -1769,7 +1894,7 @@ private fun Sync(
             // it draws with. The offset is read in this pass, so a frame says it once.
             window.model.reportGeometry(rowPx, scroll)
         }
-        callbacks.onOutput()
+        output.send(callbacks)
     }
 }
 
@@ -1853,6 +1978,17 @@ internal fun scrollToReveal(
         RevealAlign.Center -> vertical.scrollTo((top + bottom) / 2 - viewportHeight / 2)
         RevealAlign.Top -> vertical.scrollTo(top)
     }
+}
+
+/**
+ * The line of the gutter row [at] pixels down the document, or null above the first line
+ * and below the last. Any row of a line is that line's, decorated or not.
+ */
+internal fun gutterLineAtPx(rows: RowMap, at: Float, rowPx: Int): Int? {
+    if (at < 0f) return null
+    val y = at.toInt()
+    if (y >= rows.totalPx(rowPx)) return null
+    return rows.lineAtPx(y, rowPx).takeIf { it in 0 until rows.lineCount }
 }
 
 /**
@@ -2016,7 +2152,7 @@ private fun handleKey(
                 callbacks.onOutput()
                 return true
             }
-            insertIndentation(window, look.tabWidth)
+            insertIndentation(window, look.tabWidth, look.insertSpaces)
             return true
         }
     }
@@ -2036,9 +2172,13 @@ private fun moveOverRows(window: FieldWindow, layout: TextLayoutResult, down: Bo
     val x = layout.getHorizontalPosition(shown, true)
     var row = layout.getLineForOffset(shown)
     val step = if (down) 1 else -1
+    var passed = false
     while (true) {
         row += step
-        if (row < 0 || row >= layout.lineCount) return false
+        // Past rows that are only shown and off the end: the caret stays where it is rather
+        // than going into them, as it does above a zone over the first line.
+        if (row < 0 || row >= layout.lineCount) return passed
+        passed = true
         val (_, insertion) = window.toFieldOffset(layout.getLineStart(row))
         if (insertion == null) break
     }
@@ -2061,6 +2201,13 @@ internal fun caretMove(key: Key): CodeEditorModel.CaretMove? = when (key) {
     else -> null
 }
 
+/**
+ * Whether a key press with this code point puts a character in: a code point there is,
+ * and not one of the control characters (C0, delete and C1).
+ */
+internal fun typesCharacter(codePoint: Int): Boolean =
+    codePoint in 0x20..0x10FFFF && codePoint !in 0x7F..0x9F
+
 /** Whether a key press puts text in rather than moving or commanding. */
 private fun isTyping(event: KeyEvent): Boolean = when (event.key) {
     Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight,
@@ -2072,19 +2219,20 @@ private fun isTyping(event: KeyEvent): Boolean = when (event.key) {
 }
 
 /**
- * Indents at the caret: a tab where the line is already indented with tabs, and spaces to
- * the next stop otherwise, so a file keeps the indentation it was written with.
+ * Indents at the caret: spaces to the next tab stop when [insertSpaces] is true, or a
+ * literal tab character when [insertSpaces] is false.
  */
-private fun insertIndentation(window: FieldWindow, tabWidth: Int) {
+private fun insertIndentation(window: FieldWindow, tabWidth: Int, insertSpaces: Boolean) {
     val selection = window.state.selection
-    val text = window.state.text
-    var lineStart = selection.min
-    while (lineStart > 0 && text[lineStart - 1] != '\n') lineStart -= 1
-    var indentEnd = lineStart
-    while (indentEnd < text.length && (text[indentEnd] == ' ' || text[indentEnd] == '\t')) indentEnd += 1
-    val usesTabs = (lineStart until indentEnd).any { text[it] == '\t' }
-    val column = selection.min - lineStart
-    val indent = if (usesTabs) "\t" else " ".repeat(tabWidth - column % tabWidth)
+    val indent = if (!insertSpaces) {
+        "\t"
+    } else {
+        val text = window.state.text
+        var lineStart = selection.min
+        while (lineStart > 0 && text[lineStart - 1] != '\n') lineStart -= 1
+        val column = selection.min - lineStart
+        " ".repeat(tabWidth - column % tabWidth)
+    }
     window.state.edit {
         replace(selection.min, selection.max, indent)
         this.selection = TextRange(selection.min + indent.length)
@@ -2131,26 +2279,89 @@ internal class HoverTracker {
     /** What the Host was last told the pointer rests on, or null where it was told nothing. */
     var reported: HoverTarget? = null
 
-    fun moved(model: CodeEditorModel, position: CodePosition?) {
+    /** Where the layout the pointer's places are measured in sits in the window. */
+    var coordinates: LayoutCoordinates? = null
+
+    /** The pointer's last place in the window, in dp. */
+    var pointer: Offset = Offset.Zero
+        private set
+
+    /** The modifier keys held last, in the bits a key event carries. */
+    var modifiers: Int = 0
+        private set
+
+    /** The keys the Host was told with the rest it was last told of. */
+    var reportedModifiers: Int = 0
+
+    /**
+     * Counts the times the held keys changed while the pointer rested, as a state the
+     * reporter waits on to say the rest again.
+     */
+    var resends by mutableIntStateOf(0)
+        private set
+
+    /** Records where the pointer is, from a place in the editor's own layout in pixels. */
+    fun place(local: Offset, density: Float) {
+        val inWindow = coordinates?.takeIf { it.isAttached }?.localToWindow(local) ?: local
+        pointer = Offset(inWindow.x / density, inWindow.y / density)
+    }
+
+    fun moved(model: CodeEditorModel, position: CodePosition?, modifiers: Int) {
         if (position == null) {
-            left()
+            left(modifiers)
             return
         }
         val anchor = model.hoverAnchorAt(position)
         val next = HoverTarget(anchor?.id ?: 0L, position, anchor)
         val current = reported
-        // Resting on the same anchor is still resting: nothing new to say.
-        if (current != null && current.anchor != null && current.anchor === anchor) return
-        if (target?.position == position) return
+        // Resting on the same anchor is still resting: nothing new to say, unless the keys
+        // held changed on the way.
+        if (current != null && current.anchor != null && current.anchor === anchor) {
+            modifiersChanged(modifiers)
+            return
+        }
+        if (target?.position == position) {
+            modifiersChanged(modifiers)
+            return
+        }
+        this.modifiers = modifiers
         target = next
     }
 
-    fun left() {
+    fun left(modifiers: Int) {
+        this.modifiers = modifiers
         target = HoverTarget(0L, null, null)
+    }
+
+    /**
+     * The keys held are now [modifiers]. Where the pointer rests on what the Host was told
+     * of, with other keys, the rest is said again so a key let go without moving is heard.
+     */
+    fun modifiersChanged(modifiers: Int) {
+        this.modifiers = modifiers
+        val rest = reported ?: return
+        if (rest.position == null || modifiers == reportedModifiers) return
+        val waiting = target
+        if (waiting != null && waiting !== rest && waiting.position != rest.position) return
+        resends += 1
     }
 }
 
 internal data class HoverTarget(val decoration: Long, val position: CodePosition?, val anchor: LiveDecoration?)
+
+/** The keys a pointer event says are held, in the bits a key event carries. */
+internal fun PointerKeyboardModifiers.bits(): Int =
+    (if (isShiftPressed) 1 else 0) or
+        (if (isCtrlPressed) 2 else 0) or
+        (if (isAltPressed) 4 else 0) or
+        (if (isMetaPressed) 8 else 0)
+
+/** The keys a key event says are held, in the same bits. */
+internal fun KeyEvent.modifierBits(): Int =
+    (if (isShiftPressed) 1 else 0) or
+        (if (isCtrlPressed) 2 else 0) or
+        (if (isAltPressed) 4 else 0) or
+        (if (isMetaPressed) 8 else 0)
 
 /** Waits out the rest delay and reports a rest or a departure, from the composition thread. */
 @Composable
@@ -2167,13 +2378,31 @@ internal fun HoverReport(tracker: HoverTracker, delayMillis: Long, callbacks: Co
         if (previous != null && previous.position != null &&
             (target.position == null || previous.anchor == null || previous.anchor !== target.anchor)
         ) {
-            currentCallbacks.onHover(previous.decoration, previous.position, false)
+            currentCallbacks.onHover(previous.decoration, previous.position, false, tracker.modifiers, tracker.pointer)
             tracker.reported = null
         }
         if (target.position != null && tracker.reported == null) {
-            currentCallbacks.onHover(target.decoration, target.position, true)
+            currentCallbacks.onHover(target.decoration, target.position, true, tracker.modifiers, tracker.pointer)
             tracker.reported = target
+            tracker.reportedModifiers = tracker.modifiers
         }
+    }
+    // The keys held changed while the pointer rested: the same rest again, with the keys now
+    // held and no delay, because the pointer has already waited it out.
+    val resends = tracker.resends
+    LaunchedEffect(resends) {
+        if (resends == 0) return@LaunchedEffect
+        val rest = tracker.reported ?: return@LaunchedEffect
+        val position = rest.position ?: return@LaunchedEffect
+        if (tracker.modifiers == tracker.reportedModifiers) return@LaunchedEffect
+        currentCallbacks.onHover(rest.decoration, position, true, tracker.modifiers, tracker.pointer)
+        tracker.reportedModifiers = tracker.modifiers
+    }
+    // The window's own record of the keys held, which changes with a key pressed anywhere in
+    // it, also when the editor does not have focus and so hears no key itself.
+    val windowInfo = LocalWindowInfo.current
+    LaunchedEffect(tracker, windowInfo) {
+        snapshotFlow { windowInfo.keyboardModifiers.bits() }.collect { tracker.modifiersChanged(it) }
     }
 }
 

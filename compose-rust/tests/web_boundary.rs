@@ -662,30 +662,26 @@ fn pr6_an_event_larger_than_the_lent_buffer_arrives_whole() {
     let edit = "line of a pasted document\n".repeat(32 * 1024 / 26 + 1)[..32 * 1024].to_owned();
     let value: Vec<u8> = (0..1024 * 1024).map(|index| (index % 251) as u8).collect();
     let events = [
-        HostEvent {
-            node_id: 3,
-            handler_id: 9,
-            payload: EventPayload::ClipboardText {
+        HostEvent::new(
+            3,
+            9,
+            EventPayload::ClipboardText {
                 request: 1,
                 status: 0,
                 len: clipboard.chars().count() as u32,
                 text: &clipboard,
             },
-        },
-        HostEvent {
-            node_id: 5,
-            handler_id: 2,
-            payload: EventPayload::TextChanged(&edit),
-        },
-        HostEvent {
-            node_id: 0,
-            handler_id: 0,
-            payload: EventPayload::IoAnswer {
+        ),
+        HostEvent::new(5, 2, EventPayload::TextChanged(&edit)),
+        HostEvent::new(
+            0,
+            0,
+            EventPayload::IoAnswer {
                 request: 7,
                 status: IoStatus::Ok,
                 data: &value,
             },
-        },
+        ),
     ];
 
     let mut lender = LentEventBuffer::new();
@@ -952,4 +948,49 @@ impl Reader<'_> {
     fn name(&mut self) -> String {
         String::from_utf8(self.vector()).expect("a UTF-8 name")
     }
+}
+
+/// A Host that makes its own DOM calls (`ui::web`) is run through wasm-bindgen, whose glue
+/// replaces the placeholders above. The loader finds that glue by its namespace and imports
+/// it, and the instantiation hands it over and lets it hold the Host's exports, so the DOM
+/// calls reach the page instead of throwing. The boundary still goes through the table.
+#[test]
+fn fr81_web_slot_loader_supplies_the_hosts_dom_glue() {
+    let loader = compose_rust::codegen::generate_web_loader_js();
+    assert!(
+        loader.contains("WebAssembly.Module.imports(globalThis.__composeRustHostModule)"),
+        "the loader reads the Host's imports to find the glue namespace"
+    );
+    assert!(
+        loader.contains(r"/^\.\/[A-Za-z0-9_-]+_bg\.js$/.test(namespace)"),
+        "the glue namespace is the `_bg.js` file wasm-bindgen writes"
+    );
+    assert!(
+        loader.contains("module: await import(new URL(glue, import.meta.url).href)"),
+        "the glue is imported from beside the loader"
+    );
+    assert!(loader.contains("globalThis.__composeRustHostGlue = null;"));
+
+    let kotlin = generate_web_bridge_kotlin();
+    assert!(kotlin.contains("const glue = globalThis.__composeRustHostGlue;"));
+    assert!(
+        kotlin.contains("...(glue ? { [glue.namespace]: glue.module } : {}),"),
+        "the instantiation answers the glue namespace with the glue, not a throwing proxy"
+    );
+    assert!(
+        kotlin.contains("glue.module.__wbg_set_wasm(host);"),
+        "the glue holds the Host's exports before the Host starts"
+    );
+    let set_wasm = kotlin.find("__wbg_set_wasm(host)").unwrap();
+    let start = kotlin
+        .find(&format!(
+            "host.{}()",
+            compose_rust::schema::WEB_START_SYMBOL
+        ))
+        .expect("the Host is started");
+    assert!(set_wasm < start, "the glue is wired before the Host starts");
+    assert!(
+        kotlin.contains("table.set(0, host."),
+        "the boundary is still the Host's exports in the trampoline's table"
+    );
 }

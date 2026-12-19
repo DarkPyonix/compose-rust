@@ -17,7 +17,7 @@
 # dumpbin then says which DLLs the executable asks the loader for, and each has to be part of
 # Windows; and the executable is copied into an empty directory and started until the
 # renderer has drawn frames. A hosted runner has no graphics card, so it draws with Windows'
-# software adapter (DXC_D3D12_WARP).
+# software adapter, which the window takes by itself.
 name: Windows static renderer
 
 on:
@@ -32,23 +32,40 @@ on:
         description: kit, consumer or all
         type: string
         default: all
+      webview:
+        # The kit with web content (COMPOSE_RUST_WEBVIEW=1), released as windows-x64-webview,
+        # which an application gets under the crate's `webview` feature. Its artifacts carry a
+        # -webview suffix so a run can build both kits. The consumer checks are for the kit
+        # without it and do not run for this one.
+        description: Build the kit with web content
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 env:
+  # Maven Central answers a runner's shared address "429 Too Many Requests" for minutes.
+  # The Kotlin toolchain (Amper) takes its Maven Central URL from this variable, for what it
+  # fetches for itself (the compiler, build tools, compiler plugins, the Kotlin/Native
+  # distribution) and for the Central it adds to every module, so all of it comes from
+  # Google's mirror of Central instead (scripts/tests/amper-central-mirror.test.sh).
+  KOTLIN_DEFAULT_MAVEN_CENTRAL_URL: https://maven-central.storage-download.googleapis.com/maven2
+
   # Pinned, so a new stable release does not change the build between two runs of the same
   # commit (1.99.1 became 1.100.0 between two days and moved every timing with it).
   RUST_TOOLCHAIN: 1.100.0
 
 jobs:
   compose:
-    name: Compose and skiko for mingwX64 (built on Linux)
+    name: Compose and skiko for mingwX64 (built on Linux${{ inputs.webview && ', for the webview kit' || '' }})
     if: inputs.part != 'consumer'
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/maven-mirror
 
       - name: Restore Compose and skiko for mingwX64
         id: kit-cache
@@ -107,9 +124,33 @@ jobs:
           ls ~/.konan/dependencies
           ls ~/.konan/dependencies/llvm-*-essentials*/bin | head -50
 
+      - name: Restore the fork build's Gradle downloads
+        id: gradle-downloads
+        # What the fork's Gradle build fetched, so a miss on the published Compose does not
+        # fetch it all again from Maven Central, which rate-limits runners (429). An older key
+        # is taken when build-compose.sh changed: Gradle then fetches only what moved.
+        if: steps.kit-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: gradle-downloads-mingwx64-${{ hashFiles('renderer/scripts/build-compose.sh') }}
+          restore-keys: |
+            gradle-downloads-mingwx64-
+
       - name: Build skiko and Compose for mingwX64 from the fork
         if: steps.kit-cache.outputs.cache-hit != 'true'
         run: ./renderer/scripts/build-compose.sh --target mingwX64
+
+      - name: Keep the fork build's Gradle downloads for the next run
+        if: github.event_name != 'pull_request' && steps.gradle-downloads.outputs.cache-hit != 'true' && steps.kit-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: ${{ steps.gradle-downloads.outputs.cache-primary-key }}
 
       - name: Keep them for the next run
         if: github.event_name != 'pull_request' && (steps.kit-cache.outputs.cache-hit != 'true')
@@ -131,7 +172,7 @@ jobs:
       - name: Hand them to the Windows job
         uses: actions/upload-artifact@v4
         with:
-          name: compose-mingwx64
+          name: compose-mingwx64${{ inputs.webview && '-webview' || '' }}
           # The local Maven repository holds only what these builds published: Gradle keeps
           # what it downloads in its own cache, not here. Both directories are hidden ones,
           # which the upload leaves out unless told.
@@ -145,10 +186,14 @@ jobs:
           retention-days: 3
 
   renderer:
-    name: Windows x64 Kotlin/Native static renderer
+    name: Windows x64 Kotlin/Native static renderer${{ inputs.webview && ' with webview' || '' }}
     needs: compose
     if: inputs.part != 'consumer'
-    runs-on: windows-latest
+    # Not windows-latest or windows-2025: build-windows.sh compiles the window's C++ with the
+    # clang Kotlin/Native brings (LLVM 21), and the C++ library of Visual Studio 2026, which
+    # both of those images now carry, refuses any clang older than 22 (STL1000). This image has
+    # Visual Studio 2022, whose library accepts it.
+    runs-on: windows-2022
     # The renderer build and the application checks together took 170-185 minutes on
     # 2026-11-13, and the release run for v0.0.10 was ended at 180 with no log at all.
     timeout-minutes: 300
@@ -165,6 +210,8 @@ jobs:
           git config --global core.longpaths true
 
       - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/maven-mirror
 
       - name: Confirm the links are links
         run: |
@@ -185,7 +232,7 @@ jobs:
       - name: Receive Compose and skiko for mingwX64
         uses: actions/download-artifact@v4
         with:
-          name: compose-mingwx64
+          name: compose-mingwx64${{ inputs.webview && '-webview' || '' }}
           path: ${{ runner.temp }}/compose-mingwx64
 
       - name: Put them where the builds look
@@ -240,12 +287,18 @@ jobs:
         # also links what they decide.
         run: cargo test -p compose-rust --no-default-features --test windows_crt
 
+      - name: Install what the AVIF decoder is built with
+        shell: bash
+        run: bash .github/scripts/install-avif-tools.sh
+
       - name: Build the static renderer
         id: renderer
         # --release, as the macOS and Linux kits are built (static-renderer.yml). Without it
         # konanc compiles with -g and without -opt, and that debug renderer was what the
         # windows-x64 release asset carried: larger frames on the UI thread's stack, and slower
         # code than the other platforms ship.
+        env:
+          COMPOSE_RUST_WEBVIEW: ${{ inputs.webview && '1' || '0' }}
         run: ./renderer/desktop/scripts/build-windows.sh --release
 
       - name: Show what the renderer build left behind
@@ -259,7 +312,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: windows-static-renderer-logs
+          name: windows-static-renderer${{ inputs.webview && '-webview' || '' }}-logs
           path: renderer/build/windows-logs/
           retention-days: 7
 
@@ -271,7 +324,7 @@ jobs:
       - name: Hand the renderer kit to workflows that call this one
         uses: actions/upload-artifact@v4
         with:
-          name: windows-static-renderer-kit
+          name: windows-static-renderer-kit${{ inputs.webview && '-webview' || '' }}
           path: renderer/build/windows
           retention-days: 3
 
@@ -288,8 +341,31 @@ jobs:
         run: |
           set -euo pipefail
           version="$(sed -n 's/^version = "\(.*\)"$/\1/p' compose-rust/Cargo.toml | head -1)"
-          ./.github/scripts/package-static-renderer.sh renderer/build/windows windows-x64 "$version" "$RUNNER_TEMP/artifact"
-          echo "name=compose-rust-renderer-v$version-windows-x64" >> "$GITHUB_OUTPUT"
+          asset="windows-x64${{ inputs.webview && '-webview' || '' }}"
+          # Checks the archive's symbols against the variant before it packages anything.
+          ./.github/scripts/package-static-renderer.sh renderer/build/windows "$asset" "$version" "$RUNNER_TEMP/artifact"
+          echo "name=compose-rust-renderer-v$version-$asset" >> "$GITHUB_OUTPUT"
+
+      - name: Webview libraries load only at the first WebView node
+        # The fixture reads its own loaded modules. Without web content none may be the
+        # WebView2 runtime's; with it, none may be before the first WebView node and one has
+        # to be after it. A hosted runner has the WebView2 runtime installed.
+        if: steps.renderer.outcome == 'success'
+        timeout-minutes: 30
+        env:
+          DXC_D3D12_WARP: '1'
+        run: |
+          set -euo pipefail
+          features=()
+          [[ "${{ inputs.webview }}" == true ]] && features=(--features webview)
+          export DXC_WINDOWS_NATIVE_LIB="$(cygpath -w "$PWD/renderer/build/windows")"
+          export CARGO_TARGET_DIR="$PWD/target/webview-load"
+          cargo build --manifest-path compose-rust/tests/fixtures/webview-load/Cargo.toml ${features[@]+"${features[@]}"}
+          app="$CARGO_TARGET_DIR/debug/webview-load.exe"
+          # The executable's size with and without web content, for the record of what the
+          # feature costs; the two jobs' summaries side by side give the difference.
+          echo "webview-load (webview ${{ inputs.webview }}): $(wc -c < "$app") bytes" | tee -a "$GITHUB_STEP_SUMMARY"
+          "$app"
 
       - name: Keep the artifact
         if: steps.package.outcome == 'success'
@@ -306,7 +382,7 @@ jobs:
     # against the renderer build and a run can see which of the two took the time.
     name: An application that depends on the crate, against the Windows renderer
     needs: renderer
-    if: ${{ !cancelled() && inputs.part != 'kit' && (needs.renderer.result == 'success' || needs.renderer.result == 'skipped') }}
+    if: ${{ !cancelled() && inputs.part != 'kit' && !inputs.webview && (needs.renderer.result == 'success' || needs.renderer.result == 'skipped') }}
     runs-on: windows-latest
     timeout-minutes: 150
     defaults:
@@ -351,6 +427,22 @@ jobs:
 
       - name: Build, check, move and run an application
         run: ./scripts/check-windows-consumer.sh renderer/build/windows "$(cygpath -u "$RUNNER_TEMP")/consumer-windows"
+
+      - name: Report Windows C runtime executable sizes
+        if: always()
+        run: |
+          report="$(cygpath -u "$RUNNER_TEMP")/consumer-windows/crt-sizes.md"
+          if [[ -f "$report" ]]; then
+            cat "$report" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Memory stays under 2x start after thousands of synthetic-input frames
+        run: |
+          set -euo pipefail
+          out="$(cygpath -u "$RUNNER_TEMP")/frame-soak"
+          ./.github/scripts/frame-soak-run.sh \
+            target/windows-consumer-check/release/release/consumer.exe "$out" frame-soak-windows-kn
+          { echo "### Windows Kotlin/Native frame soak"; ./.github/scripts/frame-soak-check.sh "$out/frame-soak-windows-kn.log" 2.0 2000; } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the application
         if: always()

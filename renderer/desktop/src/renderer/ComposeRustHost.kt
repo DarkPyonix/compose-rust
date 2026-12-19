@@ -1,21 +1,28 @@
 package dev.darkpyonix.composerust.runtime
 
+import dev.darkpyonix.composerust.foundation.leavingOverlays
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import dev.darkpyonix.composerust.foundation.behindModal
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.snapshots.MutableSnapshot
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.rememberUpdatedState
 import kotlinx.coroutines.launch
+import dev.darkpyonix.composerust.protocol.PowerMode
 import dev.darkpyonix.composerust.protocol.ReducedMotion
 import dev.darkpyonix.composerust.protocol.SystemColorScheme
 import dev.darkpyonix.composerust.ui.node.platformReducedMotionSetting
@@ -32,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -41,8 +49,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.darkpyonix.composerust.foundation.HostMessages
 import dev.darkpyonix.composerust.foundation.navigationFor
+import dev.darkpyonix.composerust.foundation.pointerBackButton
+import dev.darkpyonix.composerust.foundation.recordsBackdrop
 import dev.darkpyonix.composerust.foundation.systemChrome
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.draw.drawWithContent
 import dev.darkpyonix.composerust.protocol.ColorRole
 import dev.darkpyonix.composerust.protocol.Modifier as ProtocolModifier
 import dev.darkpyonix.composerust.protocol.WindowSizeClass
@@ -53,6 +65,9 @@ import dev.darkpyonix.composerust.ui.platform.serveFrameRequests
 import androidx.compose.ui.platform.LocalWindowInfo
 import dev.darkpyonix.composerust.protocol.HostEvent
 import dev.darkpyonix.composerust.protocol.Mutation
+import dev.darkpyonix.composerust.protocol.NestedScrollPhase
+import dev.darkpyonix.composerust.protocol.NestedScrollPointer
+import dev.darkpyonix.composerust.protocol.NestedScrollSource
 import androidx.compose.runtime.SideEffect
 import dev.darkpyonix.composerust.protocol.DesignSystem
 import dev.darkpyonix.composerust.protocol.Paint
@@ -110,6 +125,32 @@ internal val LocalWindowDragExclusion = staticCompositionLocalOf<WindowDragExclu
  */
 fun interface EventDispatcher {
     fun dispatch(event: HostEvent): Boolean
+
+    /**
+     * Sends one event and hands back the whole of the Host's answer, for an event whose answer
+     * is more than consumed or not: a nested scroll step answers with what it took, two
+     * `Float`s in the one `Long`. A dispatcher that only knows consumed answers 1 or 0.
+     */
+    fun dispatchForResult(event: HostEvent): Long = if (dispatch(event)) 1L else 0L
+
+    /**
+     * [dispatchForResult] for a `NestedScroll` event given as its fields. A scroll sends one
+     * to each subscribed node several times a frame, and the input path allocates nothing, so
+     * a dispatcher that can hand the fields on overrides this and builds no event object.
+     */
+    fun dispatchNestedScroll(
+        nodeId: Int,
+        handlerId: Long,
+        phase: NestedScrollPhase,
+        source: NestedScrollSource,
+        pointerType: NestedScrollPointer,
+        availableX: Float,
+        availableY: Float,
+        consumedX: Float,
+        consumedY: Float,
+    ): Long = dispatchForResult(
+        HostEvent.NestedScroll(nodeId, handlerId, phase, source, pointerType, availableX, availableY, consumedX, consumedY),
+    )
 }
 
 /**
@@ -118,10 +159,17 @@ fun interface EventDispatcher {
  * The calls are synchronous and on this thread: there is no queue between the two sides, and
  * a batch is consumed inside the call that produced it.
  *
- * Every batch is applied inside a single `Snapshot.withMutableSnapshot` transaction, so the
- * intermediate states of a batch are never drawn.
+ * Every batch is applied inside a single mutable snapshot, applied once the batch is in, so the
+ * intermediate states of a batch are never drawn. The snapshot is taken when the batch's first
+ * mutation arrives, so a call the Host answers with nothing opens none.
  */
 class ComposeRustHost(private val connection: HostConnection) : EventDispatcher {
+    /**
+     * The windows that can serve the clipboard and file operations, oldest first. The last one
+     * serves (ComposeRustTree); every window of a multi-window application is one.
+     */
+    internal val clipboardServers = ArrayList<ClipboardServer>()
+
     val table: NodeTable = NodeTable()
 
     val roots: List<Int> get() = table.roots
@@ -159,7 +207,10 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
     }
 
     /** Dispatches synchronously and returns the Host's consumption result. */
-    override fun dispatch(event: HostEvent): Boolean {
+    override fun dispatch(event: HostEvent): Boolean = dispatchForResult(event) != 0L
+
+    /** Dispatches synchronously and returns the whole of the Host's result. */
+    override fun dispatchForResult(event: HostEvent): Long {
         // A report goes the way the errors found in a batch go, best effort, so a Host that
         // refuses it leaves the report itself to be printed. Sent like any other event, a
         // refused report became a second, empty error: "dispatch_event returned -1", with
@@ -167,11 +218,34 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
         // report, so each picture Android could not decode cost its real message.
         if (event is HostEvent.ProtocolError) {
             report(event)
-            return false
+            return 0L
         }
+        // A plain local: `applyTransaction` is inlined, so the call below writes it directly
+        // rather than through a captured, heap-allocated reference.
         var result = 0L
         applyTransaction { apply -> result = connection.dispatchEvent(event, apply) }
-        return result != 0L
+        return result
+    }
+
+    override fun dispatchNestedScroll(
+        nodeId: Int,
+        handlerId: Long,
+        phase: NestedScrollPhase,
+        source: NestedScrollSource,
+        pointerType: NestedScrollPointer,
+        availableX: Float,
+        availableY: Float,
+        consumedX: Float,
+        consumedY: Float,
+    ): Long {
+        var result = 0L
+        applyTransaction { apply ->
+            result = connection.dispatchNestedScroll(
+                nodeId, handlerId, phase, source, pointerType,
+                availableX, availableY, consumedX, consumedY, apply,
+            )
+        }
+        return result
     }
 
     /**
@@ -202,6 +276,14 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
         table.clipboardReads.drain()
         table.fileCalls.drain()
         table.storage.drain()
+        // A power mode a platform heard about on another thread, which asked for this frame
+        // so it is told on the Host's thread.
+        powerModeChanges?.invoke()?.let(::reportPowerMode)
+        // Fonts the last frame found letters for and has no bytes of. Asked here and not
+        // where the letter was found, inside a composition or a measure call, because the
+        // Host answers each with a batch that registers the font. The text set in it is
+        // composed again when it arrives.
+        table.assets.drainWanted(askForAsset)
         applyTransaction { apply -> connection.renderFrame(frameTimeNanos, apply) }
     }
 
@@ -210,7 +292,7 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
      * they asked for. Called inside a frame, on the thread the Host was started on.
      */
     internal fun tickAnimations(frameTimeNanos: Long, theme: dev.darkpyonix.composerust.design.ResolvedTheme) {
-        table.animations.tick(frameTimeNanos, theme) { event -> dispatch(event) }
+        table.animations.tick(frameTimeNanos, theme, dispatchEach)
     }
 
     /** The last system appearance told to the Host, or null before the first report. */
@@ -232,6 +314,53 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
         dispatch(HostEvent.ColorSchemeChanged(nodeId = 0, handlerId = 0, scheme = scheme))
     }
 
+    /**
+     * Where a platform that hears of a power mode change on another thread leaves it: read
+     * at the start of each frame, on the Host's thread, and null when nothing is waiting.
+     * The platform asks for a frame when it leaves one. Platforms that hear on the Host's
+     * thread call [reportPowerMode] directly and leave this unset.
+     */
+    var powerModeChanges: (() -> PowerMode?)? = null
+
+    /** The last power mode told to the Host, or null before the first report. */
+    private var reportedPowerMode: PowerMode? = null
+
+    /**
+     * Tells the Host whether the platform is saving power, the first time and then only when
+     * it changes. Each platform calls it once before the first frame, with `Unknown` where it
+     * has no such setting to read, and again from the platform's own change notification.
+     *
+     * The renderer slows nothing down on its own account: what to defer is the
+     * application's choice, made on the Host.
+     */
+    fun reportPowerMode(mode: PowerMode) {
+        if (reportedPowerMode == mode) return
+        reportedPowerMode = mode
+        dispatch(HostEvent.PowerModeChanged(nodeId = 0, handlerId = 0, mode = mode))
+    }
+
+    /** Whether the Host was last told the UI is running. It starts running. */
+    private var lifecycleRunning = true
+
+    /**
+     * Tells the Host the UI stopped (`running = false`) or came back, only when that changes.
+     *
+     * Stopped means drawing really stops: Android's `onStop`, iOS entering the background, a
+     * web page being hidden. Being inactive while still visible is not a stop. The Host
+     * starts out running, so a platform that starts in the foreground says nothing.
+     */
+    fun reportLifecycle(running: Boolean) {
+        if (lifecycleRunning == running) return
+        lifecycleRunning = running
+        dispatch(
+            if (running) {
+                HostEvent.LifecycleStart(nodeId = 0, handlerId = 0)
+            } else {
+                HostEvent.LifecycleStop(nodeId = 0, handlerId = 0)
+            },
+        )
+    }
+
     fun shutdown() {
         table.notifications.shutdown()
         table.fileDialogs.shutdown()
@@ -239,23 +368,151 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
         table.fileCalls.shutdown()
         table.storage.shutdown()
         connection.shutdown()
+        globalWrites.dispose()
     }
 
-    private fun applyTransaction(call: ((Mutation) -> Unit) -> Unit) {
-        val protocolErrors = mutableListOf<TableError>()
-        var editorEvents: List<HostEvent> = emptyList()
-        Snapshot.withMutableSnapshot {
+    /**
+     * What one batch collects until it is over: the snapshot its mutations go into, once the
+     * first arrives, and the errors and editor events to hand the Host after it.
+     *
+     * Kept and reused rather than made per call, because every event and every frame is a
+     * batch and steady state allocates nothing. One per depth: the Host is handed the errors
+     * and editor events after the batch, and each of those calls can be a batch of its own
+     * (an editor event always is; a report may be answered with another dispatch). The
+     * nested batch takes the next slot, so it never clears or adds to the list the outer one
+     * is still walking.
+     */
+    private class Transaction {
+        var snapshot: MutableSnapshot? = null
+        val errors = ArrayList<TableError>()
+        val events = ArrayList<HostEvent>()
+    }
+
+    private val transactions = ArrayList<Transaction>()
+
+    /** How many batches are open on this thread's stack, the innermost being `transactions[depth - 1]`. */
+    private var depth = 0
+
+    /**
+     * Whether a state was written outside any snapshot while a batch was open. Such a write
+     * is the batch's own, and a batch that opens no snapshot announces it as it ends.
+     *
+     * A write that was pending before the batch began is not: it belongs to whoever made it,
+     * and Compose announces it with the frame. A scroll container writes its position
+     * between the two phases of every nested scroll step, so announcing those from here
+     * advanced the global snapshot once per input, which built about a kilobyte each time.
+     */
+    private var wroteDuringBatch = false
+
+    private val globalWrites = Snapshot.registerGlobalWriteObserver { if (depth > 0) wroteDuringBatch = true }
+
+    /**
+     * What a batch's mutations are handed to. One object for the Host's lifetime: a lambda
+     * written at each call site would be a new one per call, since it captures this Host.
+     */
+    private val applyMutation: (Mutation) -> Unit = { mutation -> applyInTransaction(mutation) }
+
+    /** What a report's answer is handed to. Each mutation is its own transaction, as before. */
+    private val applyReported: (Mutation) -> Unit = { mutation ->
+        Snapshot.withMutableSnapshot { table.apply(mutation) }
+    }
+
+    private val askForAsset: (Int) -> Unit = { assetId ->
+        dispatch(HostEvent.AssetWanted(nodeId = 0, handlerId = 0, assetId = assetId))
+    }
+
+    private val dispatchEach: (HostEvent) -> Unit = { event -> dispatch(event) }
+
+    /**
+     * Runs one boundary call as a batch.
+     *
+     * Inline so that the call written at each site, and whatever it captures (the event, the
+     * frame time, the local the result goes into), is compiled into the caller instead of
+     * becoming an object per call.
+     */
+    private inline fun applyTransaction(call: ((Mutation) -> Unit) -> Unit) {
+        val transaction = beginTransaction()
+        try {
             try {
-                call { mutation -> table.apply(mutation) }
-            } catch (error: Throwable) {
-                // A malformed batch must not take the process down: it becomes a reported
-                // protocol error instead.
-                if (error is InterruptedException) throw error
-                protocolErrors += TableError(PROTOCOL_DECODE_ERROR, error.describe())
+                try {
+                    call(applyMutation)
+                } catch (error: Throwable) {
+                    // A malformed batch must not take the process down: it becomes a
+                    // reported protocol error instead.
+                    if (error is InterruptedException) throw error
+                    transaction.errors += TableError(PROTOCOL_DECODE_ERROR, error.describe())
+                }
+                commit(transaction)
+            } finally {
+                transaction.snapshot?.dispose()
+                transaction.snapshot = null
             }
-            protocolErrors += table.drainErrors()
-            editorEvents = table.drainEvents()
+            finish(transaction)
+        } finally {
+            transaction.errors.clear()
+            transaction.events.clear()
+            depth--
         }
+    }
+
+    private fun beginTransaction(): Transaction {
+        if (depth == transactions.size) transactions.add(Transaction())
+        return transactions[depth++]
+    }
+
+    /**
+     * One mutation of the innermost open batch, applied inside its snapshot.
+     *
+     * The snapshot is taken here, on the first mutation, and not before the call: most events
+     * are answered with no mutation at all (a pointer move nobody consumed, a nested scroll
+     * step), and taking and applying a snapshot for them costs several objects each time.
+     *
+     * Each mutation enters the snapshot on its own, with `enter`, because a snapshot opened
+     * here has to stay current until the Host's call returns, and the only stable way to
+     * hold one open across that call is to enter it around each piece of work done in it.
+     * `enter` is inline and allocates nothing; between two mutations the Host is decoding,
+     * which reads no snapshot state.
+     */
+    private fun applyInTransaction(mutation: Mutation) {
+        val transaction = transactions[depth - 1]
+        val snapshot = transaction.snapshot
+            ?: Snapshot.takeMutableSnapshot().also { transaction.snapshot = it }
+        snapshot.enter { table.apply(mutation) }
+    }
+
+    /**
+     * Collects what the batch left behind and applies its snapshot, if it opened one.
+     *
+     * The drains run inside the snapshot when there is one, as they did when every batch had
+     * one: a batch may start an animation before the record it plays on, and what the drain
+     * decides about it belongs to the same transaction. With no mutation there is nothing new
+     * for them to find, and they run against the global state.
+     */
+    private fun commit(transaction: Transaction) {
+        val snapshot = transaction.snapshot
+        if (snapshot == null) {
+            drain(transaction)
+            // A state written outside a snapshot while the batch was open is announced
+            // here, as applying the batch's snapshot would have announced it. A batch that
+            // wrote nothing builds nothing, which is every call in steady state.
+            if (wroteDuringBatch) {
+                wroteDuringBatch = false
+                Snapshot.sendApplyNotifications()
+            }
+            return
+        }
+        snapshot.enter { drain(transaction) }
+        // Applying the snapshot announces the global writes too.
+        wroteDuringBatch = false
+        snapshot.apply().check()
+    }
+
+    private fun drain(transaction: Transaction) {
+        table.drainErrors(transaction.errors)
+        table.drainEvents(transaction.events)
+    }
+
+    private fun finish(transaction: Transaction) {
         // Reported after the transaction so the Host is never re-entered mid-batch.
         //
         // A Host is free to reject the report itself: nothing promises that reporting an
@@ -264,7 +521,12 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
         // would turn a reported error into a crashed composition, which is the outcome the
         // report exists to prevent, so the report is best effort and the original error is
         // what gets printed.
-        protocolErrors.forEach { error ->
+        //
+        // By index, not with an iterator, which would be an object per batch.
+        val errors = transaction.errors
+        var index = 0
+        while (index < errors.size) {
+            val error = errors[index++]
             report(
                 HostEvent.ProtocolError(
                     nodeId = NodeTable.ROOT_ID,
@@ -277,7 +539,9 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
         // What a code editor did with an edit the batch asked of it: the change it made, or
         // the refusal. After the batch for the same reason as the errors above, and each in
         // its own call, because the Host answers each one with a batch of its own.
-        editorEvents.forEach { event -> dispatch(event) }
+        val events = transaction.events
+        index = 0
+        while (index < events.size) dispatch(events[index++])
         afterBatch?.invoke()
     }
 
@@ -288,7 +552,7 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
      */
     private fun report(event: HostEvent.ProtocolError) {
         try {
-            connection.dispatchEvent(event) { mutation -> Snapshot.withMutableSnapshot { table.apply(mutation) } }
+            connection.dispatchEvent(event, applyReported)
         } catch (refused: Throwable) {
             if (refused is InterruptedException) throw refused
             onProtocolError(TableError(event.code, event.message))
@@ -403,10 +667,15 @@ fun ComposeRustContent(
      * for all of them (the window manager's `awaitFrame`), not once per window.
      */
     windowNodeId: Int = 0,
+    /**
+     * Called when the opening `TopAppBar` carries a non-empty title so the platform window can
+     * mirror it into the system caption.
+     */
+    onCaptionTitle: (String) -> Unit = {},
 ) {
     if (windowNodeId != 0) {
         CompositionLocalProvider(LocalWindowNodeId provides windowNodeId) {
-            ComposeRustContent(host, modifier, caption, 0)
+            ComposeRustContent(host, modifier, caption, 0, onCaptionTitle)
         }
         return
     }
@@ -432,6 +701,12 @@ fun ComposeRustContent(
     ) {
         ZoomReporter(host, zoom)
         DensityReporter(host)
+        val captionTitle = host.table.openingBarTitle(host.table.roots)
+        LaunchedEffect(captionTitle) {
+            if (captionTitle != null) {
+                onCaptionTitle(captionTitle)
+            }
+        }
         // `onKeyEvent` rather than the preview: it runs after everything inside has had the
         // key, so a key the application consumed never reaches it.
         ComposeRustTree(
@@ -522,42 +797,74 @@ private fun ComposeRustTree(
     SideEffect { host.table.fileCalls.wake = frames::request }
     // A storage answer from the browser is delivered at the top of the frame it asks for.
     SideEffect { host.table.storage.wake = frames::request }
+    // A font the Host has not sent is asked for at the top of the frame after the one that
+    // found a letter for it.
+    SideEffect { host.table.assets.wake = frames::request }
+    // A picture a decoder answers for after its registration returned (the browser's AVIF
+    // decoder) and could not read is reported when the answer comes.
+    SideEffect {
+        host.table.assets.lateError = { error ->
+            host.dispatch(
+                HostEvent.ProtocolError(
+                    nodeId = NodeTable.ROOT_ID,
+                    handlerId = 0,
+                    code = error.code,
+                    message = error.message,
+                ),
+            )
+        }
+    }
     // The clipboard the Host's copies go to is the one this composition sees. Every window
-    // shares it, so the root window's is enough.
+    // shares the system's clipboard, so one window serves it: the one that opened last, and
+    // when it goes, the one before it. A window of several draws its own node
+    // (windowNodeId != 0) and serves like the one window of a single window application.
     @Suppress("DEPRECATION")
     val clipboardManager = androidx.compose.ui.platform.LocalClipboardManager.current
     // The suspending clipboard, which is the only one a browser can read, and the scope its
     // reads run in: the composition's own, so they run on the UI thread.
     val composeClipboard = androidx.compose.ui.platform.LocalClipboard.current
     val clipboardScope = androidx.compose.runtime.rememberCoroutineScope()
-    if (windowNodeId == 0) {
-        DisposableEffect(host) { onDispose { host.table.clipboardReads.detach() } }
-        DisposableEffect(host) { onDispose { host.table.fileCalls.detach() } }
-        SideEffect {
-            host.table.clipboard.sink = dev.darkpyonix.composerust.ui.platform.ClipboardSink { text ->
+    val clipboardServer = remember(host) { ClipboardServer() }
+    clipboardServer.install = {
+        host.table.clipboard.sink = dev.darkpyonix.composerust.ui.platform.ClipboardSink { text ->
+            @Suppress("DEPRECATION")
+            clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(text))
+        }
+        host.table.clipboardReads.launcher = { read ->
+            clipboardScope.launch(block = { read() })
+        }
+        // File operations suspend on the same scope, on the UI thread.
+        host.table.fileCalls.launcher = { operation ->
+            clipboardScope.launch(block = { operation() })
+        }
+        host.table.clipboardReads.source = dev.darkpyonix.composerust.ui.platform.ClipboardSource {
+            // A platform with a suspending read uses it. Elsewhere the clipboard manager
+            // answers at once, which every other target supports.
+            val platformRead = dev.darkpyonix.composerust.ui.platform.ClipboardReads.platform
+            if (platformRead != null) {
+                platformRead(composeClipboard)
+            } else {
                 @Suppress("DEPRECATION")
-                clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(text))
-            }
-            host.table.clipboardReads.launcher = { read ->
-                clipboardScope.launch(block = { read() })
-            }
-            // File operations suspend on the same scope, on the UI thread.
-            host.table.fileCalls.launcher = { operation ->
-                clipboardScope.launch(block = { operation() })
-            }
-            host.table.clipboardReads.source = dev.darkpyonix.composerust.ui.platform.ClipboardSource {
-                // A platform with a suspending read uses it. Elsewhere the clipboard manager
-                // answers at once, which every other target supports.
-                val platformRead = dev.darkpyonix.composerust.ui.platform.ClipboardReads.platform
-                if (platformRead != null) {
-                    platformRead(composeClipboard)
-                } else {
-                    @Suppress("DEPRECATION")
-                    clipboardManager.getText()?.text
-                }
+                clipboardManager.getText()?.text
             }
         }
     }
+    DisposableEffect(host, clipboardServer) {
+        host.clipboardServers += clipboardServer
+        clipboardServer.install()
+        onDispose {
+            val serving = host.clipboardServers.lastOrNull() === clipboardServer
+            host.clipboardServers -= clipboardServer
+            if (serving) {
+                // What this window's scope was running never finishes: answered now, once.
+                host.table.clipboardReads.detach()
+                host.table.fileCalls.detach()
+                host.clipboardServers.lastOrNull()?.install?.invoke()
+            }
+        }
+    }
+    // A recomposition hands the serving window's newest clipboard and scope over.
+    SideEffect { if (host.clipboardServers.lastOrNull() === clipboardServer) clipboardServer.install() }
     // Whether the window is the one in use decides whether a notification that asked to be
     // shown only when it is not is shown at all, and coming back to the window is when a
     // permission changed in the system's settings is looked for.
@@ -602,17 +909,27 @@ private fun ComposeRustTree(
     // the layout callback below, which runs after that composition's effects.
     val reportInputs = remember(host, windowNodeId) { WindowReportInputs() }
     val measured = Modifier.onSizeChanged { size ->
+        with(density) { sizeClass = windowSizeClassOf(size.width.toDp().value) }
+        measuredSize = size
+    }.onGloballyPositioned { coordinates ->
+        // The Host is told in the frame that measured the window, as it is told an
+        // observed node's size. Waiting for the recomposition the write above schedules
+        // means waiting for a second frame, and a window that draws only when asked
+        // (macOS) can go a long time without one while the Host lays its page out for
+        // a 0x0, compact window. The reporter drops a repeat, so the effect below,
+        // which still reports a change of the safe area, sends nothing twice, and a
+        // window that only moved says nothing.
+        //
+        // From here and not from onSizeChanged, which runs inside the measure pass. The
+        // Host answers a size by laying its page out again before the call returns, and
+        // asks this side to measure the nodes on that page. Measuring a node is a layout
+        // of its own, and Compose refuses to start one while another is running
+        // ("performMeasureAndLayout called during measure layout"), so every such node
+        // came back unmeasured on every resize. This callback runs once the pass that
+        // measured the window is over, before the frame is drawn.
+        val size = coordinates.size
         with(density) {
-            val widthDp = size.width.toDp().value
-            sizeClass = windowSizeClassOf(widthDp)
-            measuredSize = size
-            // The Host is told from the layout that measured the window, as it is told an
-            // observed node's size. Waiting for the recomposition the write above schedules
-            // means waiting for a second frame, and a window that draws only when asked
-            // (macOS) can go a long time without one while the Host lays its page out for
-            // a 0x0, compact window. The reporter drops a repeat, so the effect below,
-            // which still reports a change of the safe area, sends nothing twice.
-            reporter.report(widthDp, size.height.toDp().value, host, reportInputs.safeArea, reportInputs.everyDp)
+            reporter.report(size.width.toDp().value, size.height.toDp().value, host, reportInputs.safeArea, reportInputs.everyDp)
         }
     }
     // Whether anything in the tree asked to be made of a material when the window opened.
@@ -739,10 +1056,11 @@ private fun ComposeRustTree(
     // The strips a phone's system draws in. Zero on a desktop, where a title bar is the
     // caption above instead. The keyboard is not one of them: it is reported on its own
     // below, because the page stops above it but nothing grows into it.
-    val safeBars = with(LocalDensity.current) {
+    val measuredBars = with(LocalDensity.current) {
         val safe = WindowInsets.safeDrawing.exclude(WindowInsets.ime)
         SystemBars(top = safe.getTop(this).toDp(), bottom = safe.getBottom(this).toDp())
     }
+    val safeBars = systemBarsOverride ?: measuredBars
     // How much of the window's bottom the on-screen keyboard covers. The window is not
     // panned for it (the platform layer asks for that), so this is where the page is
     // told: it ends above the keyboard, the bar at the top stays where it is, and the
@@ -774,7 +1092,14 @@ private fun ComposeRustTree(
     val navigationTakesTheBottom = bars.bottom > 0.dp &&
         navigation.presentation == NavigationPresentation.Bar &&
         openingNavigation != null
-    val (pageTop, pageBottom) = pageInsets(caption, bars, barIsCaption, navigationTakesTheBottom, keyboard)
+    val (pageTop, pageBottom) = pageInsets(
+        caption,
+        bars,
+        barIsCaption,
+        navigationTakesTheBottom,
+        keyboard,
+        islandOpensThePage = !barIsCaption && host.table.opensWithAnIsland(pageRoots),
+    )
     // The clock and the gesture bar are drawn by the system over what this window drew, so
     // they follow the theme that was resolved rather than the device's setting. A light
     // application on a device in dark mode otherwise gets white icons on its own white
@@ -788,12 +1113,15 @@ private fun ComposeRustTree(
     // and with the keyboard left out, so it is the navigation bar or the home indicator
     // whether or not a keyboard is up. A desktop window has no such strip and sends 0.
     val safeBottom = safeBars.bottom.value
-    val safeArea = if (caption.height <= 0.dp) WindowSafeArea(bottom = safeBottom) else {
+    // The top is the system's strip at the top edge, a status bar or a notch, and where the
+    // window has a caption of its own, that as well.
+    val safeTop = safeBars.top.value
+    val safeArea = if (caption.height <= 0.dp) WindowSafeArea(top = safeTop, bottom = safeBottom) else {
         val width = if (LocalWindowActions.current == null) caption.buttonsWidth else
             captionStyle.buttonWidth * 3 + captionStyle.spacing * 2 + captionStyle.edgePadding * 2
         val atStart = if (LocalWindowActions.current == null) caption.buttonsAtStart else
             captionStyle.side == CaptionSide.Start
-        WindowSafeArea(caption.height.value, if (atStart) width.value else 0f, if (atStart) 0f else width.value, safeBottom)
+        WindowSafeArea(caption.height.value + safeTop, if (atStart) width.value else 0f, if (atStart) 0f else width.value, safeBottom)
     }
     // Read through a derived state so a recomposition does not repeat the map lookup (which
     // boxes the node id) and the read only runs again when the property itself changes.
@@ -847,6 +1175,12 @@ private fun ComposeRustTree(
     // that wants the key keeps it.
     val sidebarShortcuts = remember(host) { dev.darkpyonix.composerust.foundation.SidebarShortcuts() }
     val overlayFocusStack = remember(host, windowNodeId) { dev.darkpyonix.composerust.foundation.OverlayFocusStack() }
+    // Who in this window hears a request to go back, and what becomes of one nobody consumed.
+    // The page as the overlays over it see it, recorded only while one of them blurs it.
+    val pageBackdrop = dev.darkpyonix.composerust.foundation.rememberBackdropSource()
+    val backRequests = remember(host, windowNodeId) {
+        dev.darkpyonix.composerust.foundation.BackRequests(host.table, windowNodeId, host)
+    }
     val dragWindow = LocalWindowDrag.current
     val dragExclusion = remember { WindowDragExclusion() }
     // The platform views of this window, and the surfaces drawn above them.
@@ -867,10 +1201,14 @@ private fun ComposeRustTree(
             }
         }
     } else Modifier
+    // The overlays of this window that have closed and are fading out over its content.
+    val leavingOverlays = dev.darkpyonix.composerust.foundation.rememberLeavingOverlays()
     CompositionLocalProvider(
         dev.darkpyonix.composerust.foundation.LocalSidebarShortcuts provides sidebarShortcuts,
+        dev.darkpyonix.composerust.foundation.LocalLeavingOverlays provides leavingOverlays,
         dev.darkpyonix.composerust.foundation.LocalOverlayFocusStack provides overlayFocusStack,
         dev.darkpyonix.composerust.foundation.LocalNativeViews provides nativeViews,
+        dev.darkpyonix.composerust.foundation.LocalWindowBackdrop provides pageBackdrop,
         LocalWindowDragExclusion provides dragExclusion,
         LocalDesignTheme provides theme,
         LocalReduceTransparency provides reduceTransparency,
@@ -885,23 +1223,51 @@ private fun ComposeRustTree(
         // than as content extending underneath one.
         // Told once, and again only when the answer changes. A window that never asks is
         // never told, and comes up on exactly the path it did before any of this existed.
-        SideEffect { platformWindowMaterial(asked) }
-        // Android's back closes the topmost overlay, as Escape does, and is left to the app
-        // when none is open. Where no platform installs a back hook this does nothing.
-        dev.darkpyonix.composerust.foundation.platformBackHandler(overlayFocusStack.hasOpen) {
-            overlayFocusStack.handleBack()
+        val drawnMenuPresenter =
+            dev.darkpyonix.composerust.foundation.LocalOsMenuPresenter.current as?
+                dev.darkpyonix.composerust.foundation.DrawnOsMenuPresenter
+        SideEffect {
+            platformWindowMaterial(asked)
+            drawnMenuPresenter?.theme = theme
         }
+        // The platform's back closes the topmost overlay, as Escape does. With none open it
+        // goes to the nodes that asked to hear it, and where none of them consumed it, on to
+        // the platform. A window with no overlay open and no such node does not claim back
+        // at all, so the system can show what it will do before the gesture ends. Where no
+        // platform installs a back hook this does nothing.
+        dev.darkpyonix.composerust.foundation.platformBackHandler(
+            overlayFocusStack.hasOpen || (backRequests.hasListener && !backRequests.passing),
+        ) {
+            if (!overlayFocusStack.handleBack()) backRequests.platformBack()
+        }
+        dev.darkpyonix.composerust.foundation.PassUnhandledBack(backRequests)
         CompositionLocalProvider(LocalWindowSizeClass provides sizeClass) {
             Box(
                 modifier
+                    .holdForFonts(host.table.assets)
+                    .leavingOverlays(leavingOverlays)
                     .then(measured)
                     .then(dragStrip)
                     .onKeyEvent { event ->
-                        overlayFocusStack.handleEscape(event) || sidebarShortcuts.handle(event, platform)
+                        // Escape is heard here on the way back up from the focused node, so a
+                        // control that used it, and a key handler that consumed it, kept it.
+                        overlayFocusStack.handleEscape(event) ||
+                            backRequests.handleEscape(event) ||
+                            sidebarShortcuts.handle(event, platform)
                     }
+                    .pointerBackButton(backRequests)
                     .background(host.table.windowFill(pageRoots, theme, hasWindowBackdrop = windowBackdrop)),
             ) {
-                Box(Modifier.padding(top = pageTop, bottom = pageBottom)) {
+                // While a modal overlay is up, the page behind it leaves the accessibility
+                // tree, app bars and navigation included: the overlay is its own root, so it
+                // is not under this box. A node of the page with the modal bit hides only
+                // what is outside it, node by node, so the page stays.
+                Box(
+                    Modifier
+                        .padding(top = pageTop, bottom = pageBottom)
+                        .recordsBackdrop(pageBackdrop, 0)
+                        .behindModal(overlayFocusStack.hidesPage),
+                ) {
                     // Beside the roots, under the same locals, so a node measured here is
                     // measured as the page lays it out. It takes no room.
                     MeasuringStationLayout(station)
@@ -934,8 +1300,10 @@ private fun ComposeRustTree(
                 // A message the application placed stays out of the strips nothing should
                 // be drawn under: the caption and a status bar along the top, a gesture
                 // bar or the keyboard along the bottom.
+                // Each window draws its own line, so a message is said in the window the Host
+                // named and nowhere else.
                 HostMessages(
-                    host.table.messages,
+                    host.table.messageLine(windowNodeId),
                     host.table.insets,
                     host,
                     theme,
@@ -957,6 +1325,13 @@ private fun ComposeRustTree(
  * `ColorScheme.FollowSystem` reads the platform; nothing else consults this.
  */
 var systemDarkOverride: Boolean? = null
+
+/**
+ * Overrides the strips the system draws in at the top and the bottom of the window, for
+ * tests: a desktop test window has none, and what a phone's status bar and gesture bar do
+ * to the page has to be checked somewhere.
+ */
+var systemBarsOverride: SystemBars? = null
 
 /**
  * Overrides which platform this is, for tests and for the dev harness.
@@ -1037,6 +1412,17 @@ data class WindowCaption(
      */
     val cornerRadius: Dp = 0.dp,
     val fullSize: Boolean = false,
+    /**
+     * How tall a plain title bar, one without a toolbar, would be in this window, or null
+     * when [height] already is that.
+     *
+     * A page whose content is an HTML island starts here, the way a browser starts a page
+     * under its title bar. A unified toolbar's caption is taller, and an island below it
+     * starts well under where the same HTML starts in a browser, with a blank band above.
+     * Only the window knows this number, so a window that does not report it leaves it
+     * null and the island takes [height] like any other page.
+     */
+    val plainHeight: Dp? = null,
 ) {
     companion object {
         /** No strip to avoid: a system title bar, or a platform without one. */
@@ -1101,6 +1487,38 @@ internal fun NodeTable.openingTopBar(roots: List<Int>): Int? {
         }
     }
     return null
+}
+
+/**
+ * The non-empty title declared on the page's opening `TopAppBar`, or null when there is no
+ * opening bar or its title is blank.
+ */
+internal fun NodeTable.openingBarTitle(roots: List<Int>): String? {
+    val barId = openingTopBar(roots) ?: return null
+    val title = node(barId)?.text(PropertyKind.Text).orEmpty()
+    return title.ifEmpty { null }
+}
+
+/**
+ * True when the first thing the tree draws is an HTML island, followed through the same
+ * wrappers [opensWithABar] follows.
+ *
+ * Such a page is a web page, and it starts under a plain title bar the way a browser
+ * starts one, rather than under a taller toolbar caption.
+ */
+internal fun NodeTable.opensWithAnIsland(roots: List<Int>): Boolean {
+    var id = roots.firstOrNull() ?: return false
+    repeat(BAR_SEARCH_DEPTH) {
+        val node = node(id) ?: return false
+        when (node.widget) {
+            WidgetKind.AbsoluteBox -> return true
+            WidgetKind.Column, WidgetKind.Box -> id = node.children.firstOrNull() ?: return false
+            WidgetKind.Scaffold -> id = slotChild(node, SlotRole.Content) ?: return false
+            WidgetKind.ScaffoldSlot -> id = node.children.firstOrNull() ?: return false
+            else -> return false
+        }
+    }
+    return false
 }
 
 /**
@@ -1326,12 +1744,14 @@ private const val BAR_SEARCH_DEPTH = 4
  * setting directly assigns to this at startup instead; a platform that cannot leaves the
  * reader with a way to say so, which is better than no way at all.
  */
-var reduceTransparency: Boolean = run {
-    val raw = System.getenv("DXC_REDUCE_TRANSPARENCY")
-        ?: System.getProperty("dev.darkpyonix.composerust.reduceTransparency")
-        ?: return@run false
-    !raw.equals("0", ignoreCase = true) && !raw.equals("false", ignoreCase = true)
-}
+var reduceTransparency: Boolean by mutableStateOf(
+    run {
+        val raw = System.getenv("DXC_REDUCE_TRANSPARENCY")
+            ?: System.getProperty("dev.darkpyonix.composerust.reduceTransparency")
+            ?: return@run false
+        !raw.equals("0", ignoreCase = true) && !raw.equals("false", ignoreCase = true)
+    },
+)
 
 /**
  * The strips of the window the system draws its own things in.
@@ -1376,11 +1796,14 @@ internal fun pageInsets(
     barTakesTheTop: Boolean,
     navigationTakesTheBottom: Boolean,
     keyboard: Dp = 0.dp,
+    islandOpensThePage: Boolean = false,
 ): Pair<Dp, Dp> {
     // Never below nothing, whatever a platform measured. This is a padding, and a negative
     // one does not draw oddly: it throws, from inside composition, and takes the window
     // with it.
-    val top = if (caption.fullSize || barTakesTheTop) 0.dp else (caption.height + bars.top).coerceAtLeast(0.dp)
+    // An HTML island starts under a plain title bar, as the same page does in a browser.
+    val strip = if (islandOpensThePage) caption.plainHeight ?: caption.height else caption.height
+    val top = if (caption.fullSize || barTakesTheTop) 0.dp else (strip + bars.top).coerceAtLeast(0.dp)
     val bottom = when {
         keyboard > 0.dp -> maxOf(keyboard, bars.bottom)
         navigationTakesTheBottom -> 0.dp
@@ -1400,4 +1823,44 @@ internal fun pageInsets(
  */
 var platformKeyboardInset: @Composable () -> Dp = {
     with(LocalDensity.current) { WindowInsets.ime.getBottom(this).toDp() }
+}
+
+/** One window's way of serving the clipboard and file operations: [install] wires them to it. */
+internal class ClipboardServer {
+    var install: () -> Unit = {}
+}
+
+/** The longest a window keeps its picture for a font none of whose faces has arrived: long enough for the Host's next batch, short enough that a font that never comes cannot freeze the window. */
+internal const val FONT_HOLD_MILLIS = 300L
+
+/**
+ * Keeps the picture drawn last while a text waits for a font it has no face of, at most
+ * [FONT_HOLD_MILLIS] counted in frames from the first one that waited.
+ *
+ * A theme can name a font whose bytes the Host sends only when a text first needs them. The
+ * frame that finds the text has nothing to draw its letters in, and drawing it would show
+ * boxes for the frames until the batch with the bytes comes back. So the window shows what
+ * it showed before (nothing, for its first picture) and draws again when they arrive. Laying
+ * out, events and the Host's frames go on meanwhile; only the picture waits. A font that
+ * never comes ends the wait, and its letters are drawn as missing glyphs.
+ */
+@Composable
+private fun Modifier.holdForFonts(assets: dev.darkpyonix.composerust.ui.node.AssetCache): Modifier {
+    val waiting = assets.holdingFrame
+    LaunchedEffect(assets, waiting) {
+        if (!waiting) return@LaunchedEffect
+        val start = withFrameNanos { it }
+        var now = start
+        while (now - start < FONT_HOLD_MILLIS * 1_000_000L) now = withFrameNanos { it }
+        assets.endHold()
+    }
+    val picture = androidx.compose.ui.graphics.rememberGraphicsLayer()
+    val drawn = remember { BooleanArray(1) }
+    return this.drawWithContent {
+        if (!assets.holdingFrame) {
+            picture.record { this@drawWithContent.drawContent() }
+            drawn[0] = true
+        }
+        if (drawn[0]) drawLayer(picture)
+    }
 }
