@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Video frames are copied once less on Linux, Windows and the web
+
+A decoded video frame is drawn from the picture the player gave. Before, these three copied each frame into a second bitmap and drew that, eight megabytes for a 1080p frame.
+
+### `on_paste` is asked even when the clipboard is slow
+
+A `TextField` with `on_paste` could take a paste without asking it when the clipboard's text came after the shortcut's keys were up, so a handler that would have refused the paste never heard of it. The field now waits for the text and then asks, however long the text takes.
+
 ### A dialog's own surface moves with it, and keeps its colour
 
 A `Dialog` with its own `background`, `border` or `shadow` now fades and grows in as one piece. Before, that surface was drawn at full size on the first frame, empty, and only its content came in. A raised container with its own `background` is also drawn in that colour under Material 3 and Deepin, which covered it with the tone they give raised surfaces. The shadow stays.

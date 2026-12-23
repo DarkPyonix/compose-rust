@@ -508,9 +508,10 @@ internal fun HostTextField(
         remember(pasteGuard, outerClipboard, clipboardManager) {
             pasteGuard.clipboard(outerClipboard) {
                 // A platform whose clipboard can only be read by waiting (the browser) has
-                // a manager that answers nothing; the paste is then known by its shape.
-                if (dev.darkpyonix.composerust.ui.platform.ClipboardReads.platform != null) {
-                    null
+                // a manager that answers nothing, and a read of its own.
+                val read = dev.darkpyonix.composerust.ui.platform.ClipboardReads.platform
+                if (read != null) {
+                    read(outerClipboard)
                 } else {
                     @Suppress("DEPRECATION")
                     clipboardManager.getText()?.text

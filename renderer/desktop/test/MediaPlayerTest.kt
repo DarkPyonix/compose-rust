@@ -35,8 +35,13 @@ import dev.darkpyonix.composerust.foundation.MediaTransportControls
 import dev.darkpyonix.composerust.foundation.WindowsMediaSession
 import dev.darkpyonix.composerust.foundation.BitmapMediaFrame
 import dev.darkpyonix.composerust.foundation.MediaFrame
+import dev.darkpyonix.composerust.foundation.SkiaMediaFrame
 import dev.darkpyonix.composerust.foundation.drawVideoFrame
 import dev.darkpyonix.composerust.foundation.formatMediaTime
+import org.jetbrains.skia.ColorAlphaType
+import org.jetbrains.skia.ColorType
+import org.jetbrains.skia.Image
+import org.jetbrains.skia.ImageInfo
 import dev.darkpyonix.composerust.protocol.ColorScheme
 import dev.darkpyonix.composerust.protocol.ContentScale
 import dev.darkpyonix.composerust.protocol.DesignSystem
@@ -500,6 +505,10 @@ class MediaPlayerTest {
      * The CPU path's own cost: drawing one 1080p frame into a 1080p node. Recorded rather than
      * asserted tightly, because the machine decides most of it; the ceiling is a tenth of a
      * 30 fps frame, which is the budget the path is held to.
+     *
+     * The frame is the kind the engines hand over: an opaque Skia image. An `ImageBitmap`
+     * made here would be a transparent one that can still change, which Compose copies and
+     * blends on every draw, and no player gives one.
      */
     @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
     @Test
@@ -507,13 +516,14 @@ class MediaPlayerTest {
         // No window is open here, and a window is what fills the registry graphics reach Skia
         // through: run alone, this test had no bitmap to make. Idempotent.
         androidx.compose.ui.platform.registerSkikoComposeImplementation()
-        val frame = ImageBitmap(1920, 1080)
+        val info = ImageInfo(1920, 1080, ColorType.BGRA_8888, ColorAlphaType.OPAQUE)
+        val frame = SkiaMediaFrame(Image.makeRaster(info, ByteArray(1920 * 1080 * 4), 1920 * 4))
         val target = ImageBitmap(1920, 1080)
         val canvas = Canvas(target)
         val scope = CanvasDrawScope()
         val draw = {
             scope.draw(Density(1f), LayoutDirection.Ltr, canvas, Size(1920f, 1080f)) {
-                drawVideoFrame(BitmapMediaFrame(frame), ContentScale.Fit)
+                drawVideoFrame(frame, ContentScale.Fit)
             }
         }
         repeat(30) { draw() }
