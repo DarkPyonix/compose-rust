@@ -27,6 +27,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
 import kotlin.random.Random
+import platform.Foundation.NSBundle
 import platform.Foundation.NSClassFromString
 import platform.Foundation.NSItemProvider
 import platform.Foundation.NSItemProviderRepresentationVisibilityAll
@@ -474,9 +475,11 @@ private class RendererAppDelegate : UIResponder, UIApplicationDelegateProtocol {
         didFinishLaunchingWithOptions: Map<Any?, *>?,
     ): Boolean {
         IosRendererSession.ensurePlatformConfigured()
-        // When the Info.plist declares a scene manifest (multi-window iPadOS/iOS), UIKit
-        // connects the initial window through RendererSceneDelegate instead of here.
-        if (application.supportsMultipleScenes) {
+        // When the Info.plist declares a scene manifest, UIKit connects the initial window
+        // through RendererSceneDelegate instead of here. The manifest is asked for itself:
+        // `supportsMultipleScenes` is false on an iPhone, which connects a scene all the same,
+        // and a second window made here would draw the tree and serve its frames beside it.
+        if (NSBundle.mainBundle.objectForInfoDictionaryKey("UIApplicationSceneManifest") != null) {
             IosRendererSession.ensureHost()
             return true
         }
@@ -578,10 +581,9 @@ private class RendererSceneDelegate : UIResponder, UIWindowSceneDelegateProtocol
             val connected = if (nodeId != null || (restoreKey.isNotEmpty() && !firstScene)) {
                 backend.sceneConnected(nodeId, restoreKey, willConnectToSession, uiWindow)
             } else {
-                val firstId = host.table.roots.firstOrNull {
-                    host.table.node(it)?.widget == dev.darkpyonix.composerust.protocol.WidgetKind.Window
-                }
-                firstId?.let { backend.windowFor(it) }
+                // The first scene claimed the first window. A scene the user made later (the
+                // system's own "new window") has none, and the application is asked for one.
+                backend.windowDrawing(uiWindow)
                     ?: backend.sceneConnected(null, "", willConnectToSession, uiWindow)
             }
             trackedScene = connected
@@ -597,6 +599,9 @@ private class RendererSceneDelegate : UIResponder, UIWindowSceneDelegateProtocol
         } else {
             0
         }
+        // The application answered with no window, so the scene is being closed. Drawing the
+        // tree's root in it until then would show every window's node in one scene.
+        if (isMultiWindow && resolvedNodeId == 0) return
 
         uiWindow.rootViewController = IosRendererSession.buildRootViewController(uiWindow, host, resolvedNodeId)
         uiWindow.makeKeyAndVisible()

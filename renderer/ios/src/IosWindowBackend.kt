@@ -292,6 +292,13 @@ internal class IosWindowBackend(
         return result
     }
 
+    /**
+     * The scene window [window] already draws, or null. The scene the application was started
+     * with claimed the first `Window` node; any other scene draws nothing yet, and drawing the
+     * first node in it as well would put one node on two scenes.
+     */
+    fun windowDrawing(window: UIWindow): IosSceneWindow? = windows.values.firstOrNull { it.window == window }
+
     /** Looks up the tracked scene window for a `Window` node id. */
     fun windowFor(nodeId: Int): IosSceneWindow? = windows[nodeId]
 

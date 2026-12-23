@@ -77,6 +77,39 @@ class IosWindowBackendTest {
         assertEquals(1, listener2.closedBySystemCount)
     }
 
+    // The system's "new window" makes a scene that carries no node id and no key while the
+    // first window is on screen. It is not the first window's: the application is asked.
+    @Test
+    fun fr53_ios_a_scene_with_no_key_asks_for_a_window_of_its_own() {
+        val primaryUiWindow = UIWindow(frame = CGRectMake(0.0, 0.0, 390.0, 844.0))
+        val backend = IosWindowBackend(
+            initialWindow = primaryUiWindow,
+            multipleScenesSupported = { true },
+            activateScene = { _, _, _ -> true },
+            destroyScene = {},
+        )
+        val requested = mutableListOf<String>()
+        backend.setApplicationListener(
+            object : ApplicationListener {
+                override fun onReopen() {}
+
+                override fun onWindowRequested(key: String, window: PlatformWindow) {
+                    requested += key
+                    window.adoptedBy(2)
+                }
+            },
+        )
+        val first = backend.open(PlatformWindowConfig(nodeId = 1), RecordingListener())
+        assertEquals<Any?>(first, backend.windowDrawing(primaryUiWindow))
+
+        val added = UIWindow(frame = CGRectMake(0.0, 0.0, 390.0, 844.0))
+        assertNull(backend.windowDrawing(added), "the new scene draws none of the open windows")
+        assertEquals(2, backend.sceneConnected(null, "", null, added)?.nodeId)
+        assertEquals(listOf(""), requested)
+        assertEquals(2, backend.windowDrawing(added)?.nodeId)
+        assertEquals<Any?>(first, backend.windowFor(1), "the first window keeps its scene")
+    }
+
     @Test
     fun fr53_ios_multi_window_backend_returns_null_when_multiple_scenes_unsupported() {
         val primaryUiWindow = UIWindow(frame = CGRectMake(0.0, 0.0, 390.0, 844.0))
