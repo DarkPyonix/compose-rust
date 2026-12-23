@@ -198,6 +198,31 @@ class OverlayMotionTest {
     )
 
     @Test
+    fun fr98_a_dialogs_own_surface_comes_in_with_its_motion() = runComposeUiTest {
+        mainClock.autoAdvance = false
+        show(FakeHostConnection(ownSurface()))
+        mainClock.advanceTimeByFrame()
+        mainClock.advanceTimeByFrame()
+        val first = centre()
+        assertTrue(redOf(first) > 0x40, "the application's surface is still mostly clear on the first frames: #%08x".format(first))
+        mainClock.advanceTimeBy(2_000)
+        assertEquals(BLOCK, centre(), "and it is whole once the motion has run")
+    }
+
+    @Test
+    fun fr98_a_dialogs_own_surface_is_drawn_until_its_exit_ends() = runComposeUiTest {
+        val connection = show(FakeHostConnection(ownSurface()))
+        waitForIdle()
+        assertEquals(BLOCK, centre())
+        mainClock.autoAdvance = false
+        send(connection, Mutation.Remove(OVERLAY))
+        val leaving = centre()
+        assertTrue(blueOf(leaving) == 0xff && redOf(leaving) < 0xff, "the surface is still drawn on its way out: #%08x".format(leaving))
+        mainClock.advanceTimeBy(2_000)
+        assertEquals(WHITE, centre(), "and it is gone once its exit has run")
+    }
+
+    @Test
     fun fr13_a_raised_containers_own_background_is_the_colour_seen_in_every_system() {
         // Dialogs rest above the page, and some systems paint a raised surface in a lifted
         // tone. That tone is theirs, so it must not cover a colour the application named.
