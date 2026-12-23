@@ -1,0 +1,259 @@
+package dev.darkpyonix.composerust.windowstest
+
+import android.graphics.Point
+import android.graphics.Rect
+import android.os.Build
+import android.os.SystemClock
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.BySelector
+import androidx.test.uiautomator.Configurator
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.UiObject2
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+private const val APP = "dev.darkpyonix.composerust.samples.ownerchecks"
+private const val ACTIVITY = "$APP/dev.dioxus.main.MainActivity"
+private const val WAIT_MILLIS = 15_000L
+
+// What the windows check says (samples/owner-checks/src/windows_check.rs).
+private const val OPEN_SECOND = "Open a second window"
+private const val SECOND_WINDOW = "Second window"
+private const val PRESS = "Count a press in every window"
+private const val NO_EVENT = "Last window event: none yet"
+private const val TAB_A = "Tab A"
+
+private fun presses(count: Int) = "Presses in every window: $count"
+
+/**
+ * The owner-checks sample's windows check, driven from outside its process.
+ *
+ * run-windows-test.sh installs both applications and says on which emulator each case runs. A case
+ * whose emulator is the wrong one fails and says so; none is skipped.
+ */
+@RunWith(AndroidJUnit4::class)
+class WindowsDeviceTest {
+    private val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+
+    @Before
+    fun startTheApplication() {
+        // Every window counts seconds, so the screen is never idle for long. Each step waits
+        // for what it needs instead.
+        Configurator.getInstance().setWaitForIdleTimeout(0)
+        device.wakeUp()
+        device.executeShellCommand("wm dismiss-keyguard")
+        device.executeShellCommand("am force-stop $APP")
+        start()
+        named(OPEN_SECOND)
+        assertEquals("one window at the start", 1, windowTasks().size)
+        shown(NO_EVENT)
+    }
+
+    @After
+    fun leaveTheDeviceAsItWas() {
+        device.executeShellCommand("am force-stop $APP")
+        device.executeShellCommand("cmd uimode night no")
+        device.setOrientationNatural()
+        device.unfreezeRotation()
+    }
+
+    @Test
+    fun fr53_android_second_window_is_a_second_activity() {
+        val first = windowTasks().single()
+        openSecond()
+        val tasks = windowTasks()
+        assertEquals("two Activities, each in a task of its own: $tasks", 2, tasks.toSet().size)
+        assertTrue("the first window keeps its task", first in tasks)
+        assertEquals("one process", 1, processes().size)
+
+        // Pressed in the second Activity, shown by the first one.
+        pressInSecond()
+        shown(presses(1))
+        if (device.findObject(By.text(OPEN_SECOND)) == null && device.findObject(By.desc(OPEN_SECOND)) == null) {
+            device.pressBack()
+        }
+        val open = named(OPEN_SECOND)
+        assertNotNull("the first Activity shows the press made in the second", besides(open, By.text(presses(1))))
+    }
+
+    @Test
+    fun fr53_android_recreation_keeps_the_window() {
+        openSecond()
+        pressInSecond()
+        shown(presses(1))
+        val tasks = windowTasks().toSet()
+        val process = processes()
+        val before = activityInstances()
+        assertEquals("both Activities are described: $before", 2, before.size)
+
+        // The generated Activity handles a rotation itself, so the rotation is followed by a
+        // change of configuration that it does not handle and is recreated for.
+        device.setOrientationLeft()
+        shown(SECOND_WINDOW)
+        device.executeShellCommand("cmd uimode night yes")
+        eventually({ "no Activity was recreated: $before" }) { (activityInstances() - before).isNotEmpty() }
+
+        shown(SECOND_WINDOW)
+        shown(presses(1))
+        shown(NO_EVENT)
+        assertEquals("the same process", process, processes())
+        assertEquals("the same two tasks", tasks, windowTasks().toSet())
+        // The recreated Activity is still the window: its own Back closes it.
+        focusSecond()
+        device.pressBack()
+        shown("Last window event: WindowCloseRequested second")
+    }
+
+    @Test
+    fun fr53_android_back_and_remove_close_the_activity() {
+        val first = windowTasks().single()
+        openSecond()
+        val second = windowTasks().single { it != first }
+        focusSecond()
+        device.pressBack()
+        // The application hears the request, and removes the node in answer.
+        shown("Last window event: WindowCloseRequested second")
+        eventually({ "the second Activity did not end: ${windowTasks()}" }) { windowTasks() == listOf(first) }
+        eventually({ "task $second is still in the recent tasks" }) { second !in recentTasks() }
+        assertTrue("the first task stays", first in recentTasks())
+        assertEquals(null, device.findObject(By.text(SECOND_WINDOW)))
+    }
+
+    @Test
+    fun fr53_android_drag_to_split_requests_a_window() {
+        assertTrue(
+            "a tear-off drag needs Android 15 (API 35); this is API ${Build.VERSION.SDK_INT}",
+            Build.VERSION.SDK_INT >= 35,
+        )
+        val tab = named(TAB_A)
+        // UiObject2 holds for the long press before it moves.
+        tab.drag(Point(device.displayWidth - 4, device.displayHeight / 2), 1200)
+        shown("Last window event: WindowRequested \"tab:a\"")
+        eventually({ "the tab has no window of its own: ${windowTasks()}" }) { windowTasks().toSet().size == 2 }
+        // The window the application answered with, under the tab's key.
+        assertNotNull(device.findObject(By.textStartsWith("This tab was pulled out of the first window.")))
+    }
+
+    @Test
+    fun fr53_android_launch_bounds_follow_position_and_size() {
+        assertEquals(
+            "free-form windows are off on this emulator",
+            "1",
+            device.executeShellCommand("settings get global enable_freeform_support").trim(),
+        )
+        openSecond()
+        val density = InstrumentationRegistry.getInstrumentation().context.resources.displayMetrics.density
+        fun px(dp: Int) = (dp * density).roundToInt()
+        // The position and the size the windows check gives its second window, in dp.
+        val wanted = Rect(px(120), px(90), px(120 + 520), px(90 + 440))
+        var got: Rect? = null
+        eventually({ "the second window opened at $got, not at $wanted" }) {
+            got = taskBounds().values.firstOrNull { near(it, wanted) } ?: taskBounds().values.lastOrNull()
+            got?.let { near(it, wanted) } == true
+        }
+    }
+
+    // ---- the application on the screen -----------------------------------------------------
+
+    private fun start() {
+        device.executeShellCommand(
+            "am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n $ACTIVITY",
+        )
+    }
+
+    private fun openSecond() {
+        named(OPEN_SECOND).click()
+        shown(SECOND_WINDOW)
+        eventually({ "no second Activity: ${windowTasks()}" }) { windowTasks().size == 2 }
+    }
+
+    private fun focusSecond() = shown(SECOND_WINDOW).click()
+
+    /** Presses the shared button of the second window, whichever window lies beside it. */
+    private fun pressInSecond() {
+        val title = shown(SECOND_WINDOW)
+        val button = besides(title, By.desc(PRESS)) ?: besides(title, By.text(PRESS))
+        assertNotNull("the second window has no \"$PRESS\"", button)
+        button!!.click()
+    }
+
+    /** The match of [selector] in the same window as [node]: under its nearest common parent. */
+    private fun besides(node: UiObject2, selector: BySelector): UiObject2? {
+        var parent: UiObject2? = node
+        while (parent != null) {
+            parent.findObject(selector)?.let { return it }
+            parent = parent.parent
+        }
+        return null
+    }
+
+    /** The node with [text] on it, waited for. */
+    private fun shown(text: String): UiObject2 {
+        var found: UiObject2? = null
+        eventually({ "\"$text\" is not on the screen" }) {
+            found = device.findObject(By.text(text))
+            found != null
+        }
+        return found!!
+    }
+
+    /** The control named [name], by its accessible name or by its text, waited for. */
+    private fun named(name: String): UiObject2 {
+        var found: UiObject2? = null
+        eventually({ "no control named \"$name\"" }) {
+            found = device.findObject(By.desc(name)) ?: device.findObject(By.text(name))
+            found != null
+        }
+        return found!!
+    }
+
+    private fun eventually(message: () -> String, condition: () -> Boolean) {
+        val end = SystemClock.uptimeMillis() + WAIT_MILLIS
+        while (SystemClock.uptimeMillis() < end) {
+            if (condition()) return
+            SystemClock.sleep(200)
+        }
+        throw AssertionError(message())
+    }
+
+    // ---- what the system says of it --------------------------------------------------------
+
+    private fun all(command: String, pattern: String): List<String> =
+        Regex(pattern).findAll(device.executeShellCommand(command)).map { it.groupValues[1] }.toList()
+
+    private fun processes(): List<String> =
+        device.executeShellCommand("pidof $APP").trim().split(' ').filter { it.isNotEmpty() }
+
+    /** The task of each of the application's Activities. */
+    private fun windowTasks(): List<Int> =
+        all("dumpsys activity activities", """Hist +#\d+: ActivityRecord\{\S+ u\d+ ${Regex.escape(ACTIVITY)} t(\d+)""")
+            .map { it.toInt() }
+
+    /** The tasks the user finds in the recent tasks. */
+    private fun recentTasks(): List<Int> =
+        all("dumpsys activity recents", """Recent #\d+: Task\{\S+ #(\d+) """).map { it.toInt() }
+
+    /** The Activity objects of the application, by identity: a recreated Activity is another one. */
+    private fun activityInstances(): Set<String> = all("dumpsys activity $APP", """Local Activity (\w+) State""").toSet()
+
+    /** Where each root task is, in pixels of the screen. */
+    private fun taskBounds(): Map<Int, Rect> =
+        Regex("""taskId=(\d+): ${Regex.escape(APP)}\S* bounds=\[(-?\d+),(-?\d+)]\[(-?\d+),(-?\d+)]""")
+            .findAll(device.executeShellCommand("am stack list"))
+            .associate { match ->
+                val (id, left, top, right, bottom) = match.destructured
+                id.toInt() to Rect(left.toInt(), top.toInt(), right.toInt(), bottom.toInt())
+            }
+
+    private fun near(a: Rect, b: Rect): Boolean =
+        abs(a.left - b.left) <= 2 && abs(a.top - b.top) <= 2 && abs(a.right - b.right) <= 2 && abs(a.bottom - b.bottom) <= 2
+}
