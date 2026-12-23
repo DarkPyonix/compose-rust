@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Video frames are copied once less on Linux, Windows and the web
+
+A decoded video frame is drawn from the picture the player gave. Before, these three copied each frame into a second bitmap and drew that, eight megabytes for a 1080p frame.
+
 ### A git revision gets the renderer built from its own code
 
 A fix to the renderer that leaves the schema as it was now reaches a git dependency on the fix. Before, the prebuilt renderer was named and cached by schema hash alone, so a revision with the fix found the renderer from before it, under the same name, and drew the bug with no error. Renderers on `renderer-dev`, and the build script's cache, are now keyed by the schema hash and the git tree of `renderer/`, which `compose-rust/renderer-tree.txt` holds. The release for a version is used only when its renderer says the same tree. A revision whose renderer is no longer published fails with a message that names its schema and tree. See [#1263](https://github.com/DarkPyonix/compose-rust/issues/1263).
