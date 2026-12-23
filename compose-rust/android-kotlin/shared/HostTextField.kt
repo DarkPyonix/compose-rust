@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -516,6 +517,12 @@ internal fun HostTextField(
                     clipboardManager.getText()?.text
                 }
             }
+        }
+    }
+    if (pasteHandler != null && focused) {
+        DisposableEffect(pasteGuard) {
+            ArrivingPaste.focus(pasteGuard)
+            onDispose { ArrivingPaste.leave(pasteGuard) }
         }
     }
     val onValueChange: (TextFieldValue) -> Unit = if (pasteHandler == null) {

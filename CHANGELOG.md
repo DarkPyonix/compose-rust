@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### On the web, `on_paste` is asked about the browser's own paste
+
+A field with `on_paste` took a paste from the keyboard shortcut or the browser's menu without asking the handler. The browser hands that text over in an event, and only reads of the clipboard were noticed. The handler is now asked first there too, and can refuse. See [#1271](https://github.com/DarkPyonix/compose-rust/issues/1271).
+
 ### The macOS start report names the first frame a window drew
 
 A macOS window draws its first frame before it is on the screen, and `compose-rust: first frame drawn` was printed only for the one after it. A run that ended early could end without the line. It is now printed for the first frame.

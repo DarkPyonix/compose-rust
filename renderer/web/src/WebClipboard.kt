@@ -31,3 +31,19 @@ private fun readText(): Promise<JsAny?> = js(
         ? navigator.clipboard.readText().catch(function () { return null; })
         : Promise.resolve(null)""",
 )
+
+/**
+ * Tells the focused field's paste handler about a paste the browser makes itself, by its
+ * shortcut or its own menu. Compose listens for the page's `paste` event on the element that
+ * has the focus and puts the event's text into the field without reading the clipboard, so
+ * the text is announced on the event's way down, before it gets there.
+ */
+fun installWebPasteEvents() {
+    onPasteEvent { text -> dev.darkpyonix.composerust.foundation.ArrivingPaste.announce(text) }
+}
+
+private fun onPasteEvent(announce: (String) -> Unit): Unit = js(
+    """document.addEventListener('paste', function (event) {
+        announce(event.clipboardData ? event.clipboardData.getData('text/plain') : '');
+    }, true)""",
+)
