@@ -85,6 +85,20 @@ webview_package() {
     adb shell dumpsys webviewupdate | sed -n 's/^ *Current WebView package (name, version): (\([^,]*\),.*/\1/p' | head -1
 }
 
+# Waits up to 120 s until the system has noticed that no package provides WebView, which it says
+# in the log. `pm disable-user` returns before that, and an app started in between is given the
+# package that was just turned off and crashes in it. Clear the log before turning it off.
+wait_no_webview() {
+    for _ in $(seq 1 120); do
+        if adb logcat -d -s WebViewUpdateServiceImpl:E | grep -q 'Could not find valid WebView package'; then
+            return 0
+        fi
+        sleep 1
+    done
+    echo "run-probe.sh: the system still had a WebView 120 s after $provider was disabled" >&2
+    return 1
+}
+
 lifecycle_activity=dev.darkpyonix.composerust.ui.platform.LifecycleProbeActivity
 
 lifecycle_lines() {
@@ -160,8 +174,9 @@ if [[ -z "$provider" ]]; then
     status=1
 else
     trap 'adb shell pm enable "$provider" >/dev/null 2>&1 || true; restore_power' EXIT
+    adb logcat -c
     adb shell pm disable-user --user 0 "$provider" >/dev/null
-    run_mode unavailable || status=1
+    { wait_no_webview && run_mode unavailable; } || status=1
     adb shell pm enable "$provider" >/dev/null
 fi
 exit "$status"
