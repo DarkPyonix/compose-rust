@@ -6,7 +6,7 @@ import platform.AppKit.NSApplication
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
-import kotlin.test.assertTrue
+import kotlin.test.fail
 
 /**
  * A window that has just opened draws its first frame without waiting for its display clock.
@@ -24,30 +24,55 @@ class FirstFrameTest {
     @Test
     fun nfr14_a_new_window_draws_its_first_frame_without_waiting_for_its_display_clock() {
         NSApplication.sharedApplication()
+        openWindow { opened ->
+            // No turn of the run loop since the window opened: nothing the display clock does
+            // can have drawn this frame.
+            val frame = assertNotNull(opened.drawn, "the window opened without drawing its first frame")
+            if (opened.totalMillis >= FIRST_FRAME_BOUND_MILLIS) {
+                // A second window tells what every window costs from what the process pays once.
+                openWindow { second ->
+                    fail(
+                        "the first frame took ${opened.totalMillis} ms, more than " +
+                            "$FIRST_FRAME_BOUND_MILLIS ms: ${opened.phases}; " +
+                            "a second window: ${second.phases}",
+                    )
+                }
+            }
+            val measured = opened.window.measure()
+            assertEquals(measured.width to measured.height, frame)
+        }
+    }
+
+    /** Opens a window the way the renderer does, hands [check] what it took, and takes it away. */
+    private fun openWindow(check: (OpenedWindow) -> Unit) {
         val started = TimeSource.Monotonic.markNow()
         val window = MacosWindow(name = "first frame", width = 320, height = 200)
+        val made = started.elapsedNow().inWholeMilliseconds
         var drawn: Pair<Int, Int>? = null
         window.onFrameDrawn = { width, height -> if (drawn == null) drawn = width to height }
         try {
             @Suppress("DEPRECATION")
             window.setContent {}
+            val filled = started.elapsedNow().inWholeMilliseconds
             window.window.makeKeyAndOrderFront(null)
-            val elapsed = started.elapsedNow()
-            // No turn of the run loop since the window opened: nothing the display clock does
-            // can have drawn this frame.
-            val frame = assertNotNull(drawn, "the window opened without drawing its first frame")
-            assertTrue(
-                elapsed.inWholeMilliseconds < FIRST_FRAME_BOUND_MILLIS,
-                "the first frame took ${elapsed.inWholeMilliseconds} ms, " +
-                    "more than $FIRST_FRAME_BOUND_MILLIS ms",
-            )
-            val measured = window.measure()
-            assertEquals(measured.width to measured.height, frame)
+            val shown = started.elapsedNow().inWholeMilliseconds
+            check(OpenedWindow(window, drawn, made, filled - made, shown - filled))
         } finally {
             // Taken off the screen rather than closed: a closed window releases itself, and the
             // reference held here would then be released a second time.
             window.window.orderOut(null)
         }
+    }
+
+    private class OpenedWindow(
+        val window: MacosWindow,
+        val drawn: Pair<Int, Int>?,
+        private val madeMillis: Long,
+        private val contentMillis: Long,
+        private val shownMillis: Long,
+    ) {
+        val totalMillis = madeMillis + contentMillis + shownMillis
+        val phases = "window $madeMillis ms, content $contentMillis ms, shown $shownMillis ms"
     }
 }
 
