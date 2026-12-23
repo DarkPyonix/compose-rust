@@ -72,6 +72,13 @@ webview = ["web-dom"]
 # so a `NativeView` can place them, and the `web-sys` bindings that takes. Only a browser
 # build links anything for it; on other targets it adds nothing.
 web-dom = ["dep:web-sys", "dep:js-sys", "dep:wasm-bindgen"]
+# For an application that runs several windows (`LaunchBuilder::windows()`) on Android.
+# Declares in the generated manifest that the system UI may start the application's
+# Activity as another instance, which is how a window torn off the application opens in
+# split screen or a desktop window; without it Android 16 refuses that launch. Off by
+# default because the build cannot see whether the application asks for windows, and a
+# one-window application should not be started twice. Does nothing on other platforms.
+android-multi-instance = []
 
 # Nothing from Dioxus, on purpose. This crate is the boundary, the protocol and the records,
 # and its dependency graph has no Dioxus crate in it. The Dioxus authoring layer lives in

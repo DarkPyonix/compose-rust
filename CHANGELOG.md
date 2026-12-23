@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Every Android window draws, and a tab tears off into an Activity on Android 15
+
+A second Android window draws now: each Activity of an application with several windows answers the process's one frame driver from its own frames, where before only the event that changed it redrew it. On Android 15 (API 35) and later a long press and a drag on a node with a `tear_off_key` starts the system's drag, and a drop where no window of the application takes it may open the window as an Activity, which the system decides; the application hears `WindowRequested` with the key. Below Android 15 the public API has no such drag and the tab is an ordinary node, so an application offers "open in new window" itself. A tab dragged over another window of the application reaches that window's `on_window_drag_over` nodes, whose event names the window the tab is over, and a tab dropped back inside a window opens nothing. A window revived after its process died is matched by its restore key and no longer by the old process' node id ([#931](https://github.com/DarkPyonix/compose-rust/issues/931), FR-53).
+
+### A tab with a `tear_off_key` tears off into a window of its own on the desktop
+
+A node with a `tear_off_key` can now be pulled out into a window of its own in an application that runs several windows; before, nothing started the drag on any platform. On a desktop window (macOS, Windows, Linux) a press on the node that leaves the window sends `WindowRequested` with the key, and the `Window` node the application puts in for it follows the pointer until the button is released. A drag that stays inside the window is not a tear-off, and a tap is still a click. The renderer now also has what Android's Activities and iOS' scenes need to draw several windows and to hear a tab dragged over them, which those renderers use in the changes that follow ([#355](https://github.com/DarkPyonix/compose-rust/issues/355), [#931](https://github.com/DarkPyonix/compose-rust/issues/931), FR-53).
+
 ### A git revision gets the renderer built from its own code
 
 A fix to the renderer that leaves the schema as it was now reaches a git dependency on the fix. Before, the prebuilt renderer was named and cached by schema hash alone, so a revision with the fix found the renderer from before it, under the same name, and drew the bug with no error. Renderers on `renderer-dev`, and the build script's cache, are now keyed by the schema hash and the git tree of `renderer/`, which `compose-rust/renderer-tree.txt` holds. The release for a version is used only when its renderer says the same tree. A revision whose renderer is no longer published fails with a message that names its schema and tree. See [#1263](https://github.com/DarkPyonix/compose-rust/issues/1263).
