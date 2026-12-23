@@ -431,10 +431,16 @@ internal fun HostDialog(
             ) {
                 Box(Modifier.fillMaxSize().padding(bottom = keyboard), contentAlignment = Alignment.Center) {
                     Column(
-                        modifier
+                        // The motion is outside the node's own modifiers: an application
+                        // that draws its dialog's surface (a background, a border, a
+                        // shadow) has it come in and go out with what is on it. Inside
+                        // them, that surface stood there whole and empty from the first
+                        // frame while its content came in.
+                        Modifier
+                            .overlayMotion(node.id, OverlayKind.Dialog, theme)
+                            .then(modifier)
                             .let { if (menuKeys != null) it.menuKeys(menuKeys) else it }
                             .modalOverlaySurface(node.id, surfaceRequester)
-                            .overlayMotion(node.id, OverlayKind.Dialog, theme)
                             .containerDecoration(node, style, theme, overlay = true, role = ContainerRole.Dialog),
                     ) {
                         node.children.forEach { childId ->
