@@ -70,3 +70,7 @@ renderer/android/webview/probe/src/shared/
 renderer/android/webview/probe/src/bridge/
 renderer/ios/webview/simulator/src/renderer/
 renderer/ios/webview/simulator/cinterop/
+
+# The Xcode project Amper writes for the iOS webview probe, which changes nothing in it
+renderer/ios/webview/simulator/module.xcodeproj/
+renderer/ios/webview/simulator/Info.plist

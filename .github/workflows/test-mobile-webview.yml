@@ -100,9 +100,12 @@ jobs:
       - name: Link the renderer's sources into the probe
         run: ./renderer/scripts/probe-sources.sh ios-webview
 
-      - name: Webview tests on the simulator
+      - name: Build the webview probe app
         working-directory: renderer/ios/webview/simulator
-        run: ../../../kotlin test -p iosSimulatorArm64
+        run: ../../../kotlin build -p iosSimulatorArm64
+
+      - name: Run the webview cases on the simulator
+        run: ./renderer/ios/webview/simulator/run-probe.sh
 
       - name: Keep Amper's toolchain and downloads for the next run
         # Saved even when a step above failed: what Amper fetched before it is still good.
