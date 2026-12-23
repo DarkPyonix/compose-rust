@@ -1064,6 +1064,22 @@ mod tests {
         compose_rust::window::reset_window_size();
     }
 
+    /// A press in one window is counted in every window, in the batch the press returns.
+    #[test]
+    fn fr53_a_press_in_one_window_counts_in_every_window() {
+        let mut screen = Screen::windows_check();
+        assert!(screen.press(windows_check::OPEN_SECOND));
+        assert!(screen.press(windows_check::PRESS));
+        let counted = windows_check::presses(1);
+        let shown = screen
+            .texts()
+            .iter()
+            .filter(|text| **text == counted)
+            .count();
+        assert_eq!(shown, 2, "both windows show the press");
+        compose_rust::window::reset_window_size();
+    }
+
     /// A torn-off window the system closed puts its tab back in the first window.
     #[test]
     fn fr53_a_closed_tab_window_puts_the_tab_back() {

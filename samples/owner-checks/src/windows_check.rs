@@ -30,6 +30,9 @@ pub const SECOND_KEY: &str = "second";
 /// What the button that opens the second window says.
 pub const OPEN_SECOND: &str = "Open a second window";
 
+/// What the button that every window has says. A press in one window counts in all of them.
+pub const PRESS: &str = "Count a press in every window";
+
 /// The line every window shows before any window event has arrived.
 pub const NO_EVENT: &str = "Last window event: none yet";
 
@@ -47,6 +50,8 @@ struct Windows {
     second_open: MutableState<bool>,
     /// Which tabs are in a window of their own rather than in the first window.
     torn: MutableState<[bool; 2]>,
+    /// How often [`PRESS`] was pressed, in any window.
+    presses: MutableState<u32>,
     /// The last window event the application heard, as it is shown.
     last_event: MutableState<String>,
 }
@@ -65,6 +70,7 @@ pub fn windows_check_app() {
         main_key: mutable_state_of(MAIN_KEY),
         second_open: mutable_state_of(false),
         torn: mutable_state_of([false; 2]),
+        presses: mutable_state_of(0),
         last_event: mutable_state_of(String::from(NO_EVENT)),
     });
     // A tab dragged out of its window, a window revived after the process was killed, or a
@@ -142,6 +148,8 @@ fn main_window(windows: Windows) {
                                 "What to do and what must be seen",
                                 &[
                                     "Press \"Open a second window\". Its seconds climb too.",
+                                    "Press \"Count a press in every window\" in either window. \
+                                     The count is the same in both.",
                                     "Desktop: drag Tab A out. A window follows the pointer.",
                                     "Android 15 or later: hold Tab A, drag it to a screen edge \
                                      or onto the desktop. It opens as a window of its own.",
@@ -181,6 +189,9 @@ fn second_window(windows: Windows) {
         },
         title = "Owner checks: second window",
         size = (520.0, 440.0),
+        // On a desktop, and on Android where windows are free-form. Elsewhere the system
+        // places the window.
+        position = (120.0, 90.0),
         restore_key = SECOND_KEY,
         on_closed = Some(move || {
             windows.heard(String::from("WindowClosed second"));
@@ -285,12 +296,23 @@ fn tab(index: usize) {
     );
 }
 
-/// What every window shows: its own count of seconds, the strip that hears a drag pass over
-/// it, and the last window event.
+/// What every window shows: its own count of seconds, the button whose count all windows
+/// share, the strip that hears a drag pass over it, and the last window event.
 fn shared(windows: Windows) {
     seconds();
+    Button!(
+        PRESS,
+        move || windows.presses.update(|presses| *presses += 1),
+        accessible_name = PRESS
+    );
+    crate::reading(presses(windows.presses.get()));
     drop_strip(windows);
     crate::reading(windows.last_event.get());
+}
+
+/// The line that says how often [`PRESS`] was pressed.
+pub fn presses(count: u32) -> String {
+    format!("Presses in every window: {count}")
 }
 
 /// A count of seconds that only climbs while this window is drawn.
