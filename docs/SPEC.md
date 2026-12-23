@@ -6733,7 +6733,15 @@ pub fn power_mode() -> PowerMode;
 | Android | `android.media.MediaPlayer`(의존성 0) | `AndroidView(TextureView)`. ExoPlayer(media3)는 HLS/DASH가 필요해질 때 PR-5의 Maven 좌표로 더하고 그때 크기를 잰다 |
 | Windows | Media Foundation `IMFMediaEngine`(Windows 8 이상) | `TransferVideoFrame`으로 BGRA 텍스처에 받고 CPU로 한 번 복사한다 |
 | Linux | GStreamer를 실행 중에 연다(`dlopen`), `playbin` + `appsink` | `appsink`의 RGBA 프레임을 복사한다. 열 수 없으면 `MediaError(Unavailable)`이고 대체 내용을 그린다 |
-| 웹 | 문서의 숨긴 `<video>`, `<audio>` 요소 | `<video>`를 2D 캔버스에 그리고 픽셀을 한 번 복사한다 |
+| 웹 | 문서의 숨긴 `<video>`, `<audio>` 요소 | `<video>`의 현재 그림을 `VideoFrame`으로 워커에 넘기고, 워커가 BGRA 픽셀로 바꿔 돌려주면 Skia 메모리로 한 번 복사한다. `VideoFrame`이 없는 브라우저는 `MediaError(Unavailable)`이고 대체 내용을 그린다 |
+
+웹의 영상 경로(`Agreed`, 이슈 #1249, [leader, 2026-12-23]):
+
+- **이유.** 메인 스레드에서 그림을 꺼내면 어느 방법이든 1080p에서 프레임당 8~9.5 ms가 들어 예산(3.33 ms)을 넘는다. 또 Skia는 BGRA로 그리므로 RGBA 그림은 그릴 때마다 형식을 바꾼다. 그래서 꺼내기와 BGRA 변환을 모두 워커에서 한다.
+- **지연.** 워커에 있는 그림은 한 번에 하나이고, 그동안 나온 그림은 가장 새 것만 이어서 보낸다. 그림은 약 10 ms 늦게 오므로 한 화면 프레임 늦게 보일 수 있다. 소리는 늦지 않는다.
+- **지원하지 않는 브라우저.** `VideoFrame`은 Chrome과 Edge 94, Firefox 130, Safari 16.4부터 있다. 그보다 오래된 브라우저의 `VideoPlayer`는 `MediaError(Unavailable)`이고 대체 내용을 그린다. BGRA로 바로 꺼내지 못하는 브라우저(Safari, Chrome과 Edge 94~126)에서는 워커가 `OffscreenCanvas`로 읽어 빨강과 파랑을 바꾼다.
+- **워커를 막는 보안 정책.** 워커는 `blob:` 주소로 만든다. 페이지의 콘텐츠 보안 정책(`worker-src`)이 이를 막으면 역시 `MediaError(Unavailable)`이고 대체 내용을 그린다. 영상을 쓰는 페이지는 `worker-src blob:`을 허용해야 한다.
+- `AudioPlayer`는 워커를 쓰지 않으므로 위의 제한을 받지 않는다.
 
 웹뷰는 쓰지 않는다. 웹 대상의 `<video>`와 `<audio>`는 Renderer가 이미 도는 문서의 요소다. 데스크톱이나 모바일에서 웹뷰(FR-92의 `WebView` 포함)로 미디어를 트는 길은 금지다.
 
