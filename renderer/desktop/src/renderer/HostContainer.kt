@@ -187,7 +187,7 @@ internal fun Modifier.containerDecoration(
     val raised = if (node.setsOwnElevation() || effectiveElevation.value <= 0f) {
         above
     } else {
-        theme.rules.elevation(above, effectiveElevation, shape, theme)
+        theme.rules.elevation(above, effectiveElevation, shape, theme, tinted = !node.setsOwnBackground())
     }
     val material = style.material
     // A Host that named its own Background has already had it applied, so painting the

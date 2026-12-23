@@ -454,12 +454,19 @@ interface ComponentRules {
      */
     fun color(role: ColorRole, dark: Boolean, sizeClass: () -> WindowSizeClass): Color? = null
 
-    /** How `Modifier::Elevation(dp)` is drawn. The Host sends a dp value and nothing else. */
+    /**
+     * How `Modifier::Elevation(dp)` is drawn. The Host sends a dp value and nothing else.
+     *
+     * Some systems also paint a raised surface in a lifted tone. That paint is opaque, so a
+     * surface that already has the application's own background passes [tinted] as false
+     * and is given the depth without the tone.
+     */
     fun elevation(
         modifier: androidx.compose.ui.Modifier,
         elevation: Dp,
         shape: Shape,
         theme: ResolvedTheme,
+        tinted: Boolean = true,
     ): androidx.compose.ui.Modifier
 
     /**
