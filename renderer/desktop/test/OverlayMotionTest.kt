@@ -123,8 +123,9 @@ class OverlayMotionTest {
         platformReducedMotion = { false }
     }
 
-    private fun ComposeUiTest.show(open: Boolean): FakeHostConnection {
-        val connection = FakeHostConnection(tree(open))
+    private fun ComposeUiTest.show(open: Boolean): FakeHostConnection = show(FakeHostConnection(tree(open)))
+
+    private fun ComposeUiTest.show(connection: FakeHostConnection): FakeHostConnection {
         setContent {
             CompositionLocalProvider(
                 LocalFrameRequests provides frames,
@@ -181,6 +182,34 @@ class OverlayMotionTest {
         assertTrue(redOf(first) > 0x40, "the block is still mostly clear on the first frames: #%08x".format(first))
         mainClock.advanceTimeBy(2_000)
         assertEquals(BLOCK, centre(), "the block is whole once the motion has run")
+    }
+
+    /**
+     * A dialog whose surface is the application's: the colour and the size are on the
+     * dialog's own node, and there is nothing inside it.
+     */
+    private fun ownSurface() = tree(open = true).filterNot {
+        (it is Mutation.Create && it.nodeId == FILL) ||
+            (it is Mutation.SetModifier && it.nodeId == FILL) ||
+            (it is Mutation.Insert && it.nodeId == FILL)
+    } + listOf(
+        Mutation.SetModifier(OVERLAY, 0, ProtocolModifier.Size(BLOCK_SIDE, BLOCK_SIDE)),
+        Mutation.SetModifier(OVERLAY, 1, ProtocolModifier.Background(Paint.Literal(BLOCK))),
+    )
+
+    @Test
+    fun fr13_a_raised_containers_own_background_is_the_colour_seen_in_every_system() {
+        // Dialogs rest above the page, and some systems paint a raised surface in a lifted
+        // tone. That tone is theirs, so it must not cover a colour the application named.
+        DesignSystem.entries.forEach { system ->
+            runComposeUiTest {
+                val records = ownSurface().filterNot { it is Mutation.SetTheme }
+                val theme = Mutation.SetTheme(Theme(system, system, ColorScheme.Light, false))
+                show(FakeHostConnection(listOf(theme) + records))
+                waitForIdle()
+                assertEquals(BLOCK, centre(), "$system")
+            }
+        }
     }
 
     @Test
