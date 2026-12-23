@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Web video costs the page's thread far less
+
+The web renderer reads a video's pictures in a worker, in the pixel order Skia draws in. Before, the page's own thread read each picture and Skia converted it again as it drew. A picture is shown about 10 ms later than before; sound is not delayed.
+
+- `VideoPlayer!` needs a browser with `VideoFrame`: Chrome or Edge 94, Firefox 130, Safari 16.4, or later. An older one gives `MediaError(Unavailable)` and draws the player's children.
+- A page with a content security policy has to allow `worker-src blob:`. One that does not gives the same error and the same children.
+- `AudioPlayer!` needs neither.
+
+On every platform, a player that reports `Unavailable` after it opened now draws its children too, and a picture that comes after a pause or a seek is drawn. See [#1249](https://github.com/DarkPyonix/compose-rust/issues/1249).
+
 ### Video frames are copied once less on Linux, Windows and the web
 
 A decoded video frame is drawn from the picture the player gave. Before, these three copied each frame into a second bitmap and drew that, eight megabytes for a 1080p frame.
