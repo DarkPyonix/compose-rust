@@ -81,8 +81,9 @@ class WindowsDeviceTest {
         if (device.findObject(By.text(OPEN_SECOND)) == null && device.findObject(By.desc(OPEN_SECOND)) == null) {
             device.pressBack()
         }
-        val open = named(OPEN_SECOND)
-        assertNotNull("the first Activity shows the press made in the second", besides(open, By.text(presses(1))))
+        eventually({ "the first Activity does not show the press made in the second" }) {
+            besides(named(OPEN_SECOND), By.text(presses(1))) != null
+        }
     }
 
     @Test
@@ -140,7 +141,9 @@ class WindowsDeviceTest {
         shown("Last window event: WindowRequested \"tab:a\"")
         eventually({ "the tab has no window of its own: ${windowTasks()}" }) { windowTasks().toSet().size == 2 }
         // The window the application answered with, under the tab's key.
-        assertNotNull(device.findObject(By.textStartsWith("This tab was pulled out of the first window.")))
+        eventually({ "the tab's window does not draw" }) {
+            device.findObject(By.textStartsWith("This tab was pulled out of the first window.")) != null
+        }
     }
 
     @Test
