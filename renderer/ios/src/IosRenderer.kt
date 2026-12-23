@@ -268,8 +268,24 @@ private object IosRendererSession {
      */
     val processToken: Long = Random.nextLong().let { if (it == 0L) 1L else it }
 
-    /** Whether a scene has connected in this process yet; the first one draws the first window. */
-    var anySceneConnected = false
+    /** The scene that draws an application of one window. */
+    private val onlyScene = IosOnlyScene<UISceneSession>(
+        bringToFront = { session ->
+            UIApplication.sharedApplication.requestSceneSessionActivation(
+                sceneSession = session,
+                userActivity = null,
+                options = null,
+                errorHandler = null,
+            )
+        },
+        close = { session ->
+            UIApplication.sharedApplication.requestSceneSessionDestruction(
+                sceneSession = session,
+                options = null,
+                errorHandler = null,
+            )
+        },
+    )
 
     fun ensurePlatformConfigured() {
         if (platformConfigured) return
@@ -339,24 +355,58 @@ private object IosRendererSession {
         return created
     }
 
-    fun ensureWindowManager(initialWindow: UIWindow? = null, initialSession: UISceneSession? = null): IosWindowBackend {
+    /**
+     * [window] is on screen, in the scene of [session] or, with no scene manifest, on its own.
+     * Puts up what it draws. False when it draws nothing and is being closed.
+     *
+     * [nodeId] and [restoreKey] are what its scene carries, as [IosWindowBackend.connect] takes
+     * them.
+     */
+    fun connect(window: UIWindow, session: UISceneSession?, nodeId: Int, restoreKey: String?): Boolean {
         val currentHost = ensureHost()
-        val existing = windowBackend
-        if (existing != null) {
-            if (initialWindow != null) existing.attachInitialWindow(initialWindow, initialSession)
-            windowManager?.let { startWindowFrames(currentHost, it) }
-            return existing
+        if (currentHost.table.window?.mode != WindowMode.Windows) {
+            // One window has one content and one frame loop, however many scenes the
+            // application's Info.plist lets the user open.
+            if (!onlyScene.connect(window, session)) return false
+            fallbackWindow = window
+            show(window, buildRootViewController(window, currentHost, 0))
+            return true
         }
+        val backend = windowBackend
+            ?: createWindowBackend(currentHost, window, session, startedAsWindow = restoreKey != null)
+        val drawn = backend.connect(nodeId, restoreKey, session, window)
+        startWindowFrames(currentHost)
+        if (drawn != null) {
+            draw(drawn, openedAsWindow = restoreKey != null)
+            return true
+        }
+        if (!backend.isHeld(window)) return false
+        show(window, UIViewController())
+        return true
+    }
+
+    private fun createWindowBackend(
+        host: ComposeRustHost,
+        window: UIWindow,
+        session: UISceneSession?,
+        startedAsWindow: Boolean,
+    ): IosWindowBackend {
         val backend = IosWindowBackend(
-            initialWindow = initialWindow,
-            initialSession = initialSession,
+            initialWindow = window,
+            initialSession = session,
             processToken = processToken,
+            startedAsWindow = startedAsWindow,
         )
+        backend.onDrawn = { drawn -> draw(drawn, openedAsWindow = false) }
+        backend.onEmptied = { emptied ->
+            takeDown(emptied)
+            show(emptied, UIViewController())
+        }
         // A tab dragged over a scene finds the node under it from where the scene's content
         // laid its registered nodes out, in pixels: a point of the touch is the screen's
         // scale in pixels.
         val manager = WindowManager(
-            currentHost,
+            host,
             backend,
             onExit = {},
             dropTargets = DropTargets.registered { _ -> UIScreen.mainScreen.scale.toFloat() },
@@ -365,19 +415,65 @@ private object IosRendererSession {
         windowBackend = backend
         windowManager = manager
         manager.attach()
-        startWindowFrames(currentHost, manager)
+        backend.started()
         return backend
     }
 
     /**
-     * Starts the one frame driver of an application of several windows, once. Each scene of
-     * such an application draws one `Window` node and serves no frames of its own; the driver
-     * asks the Host once per frame, when the first of the scenes' clocks ticks, on the main
-     * thread.
+     * Puts the content of [drawn]'s node up in its `UIWindow`, and saves in its session what
+     * brings the same node back: the node id with this process' token, and, for a scene that was
+     * opened as a further window, the restore key it is asked for by in a later process. A
+     * scene of the application itself saves no key, so in a later process it draws the first
+     * window again, as the launcher's Activity does on Android.
      */
-    private fun startWindowFrames(host: ComposeRustHost, manager: WindowManager) {
+    private fun draw(drawn: IosSceneWindow, openedAsWindow: Boolean) {
+        val window = drawn.window ?: return
+        val saved = mutableMapOf<Any?, Any?>(
+            IosWindowBackend.KEY_NODE_ID to drawn.nodeId,
+            IosWindowBackend.KEY_PROCESS to processToken,
+        )
+        if (openedAsWindow) saved[IosWindowBackend.KEY_RESTORE_KEY] = drawn.restoreKey
+        drawn.session?.userInfo = saved
+        show(window, buildRootViewController(window, ensureHost(), drawn.nodeId))
+    }
+
+    private fun show(window: UIWindow, content: UIViewController) {
+        window.rootViewController = content
+        window.makeKeyAndVisible()
+    }
+
+    /** The content of [window] goes: its web views, its drag delegates and its composition. */
+    private fun takeDown(window: UIWindow) {
+        // The web views' native view slot is keyed by the window, so they go first.
+        releaseWebViews(window.objcPtr().toLong())
+        tearOffDelegates.remove(window)
+        tabDropDelegates.remove(window)
+        window.rootViewController = null
+    }
+
+    /** The scene of [window] disconnected. Its `Window` node and the node's state stay. */
+    fun disconnected(window: UIWindow) {
+        windowBackend?.disconnected(window)
+        onlyScene.disconnected(window)
+        if (fallbackWindow == window) fallbackWindow = null
+        takeDown(window)
+    }
+
+    fun focusChanged(window: UIWindow, focused: Boolean) {
+        windowBackend?.windowDrawing(window)?.focusChanged(focused)
+    }
+
+    /**
+     * Starts the one frame driver of an application of several windows, once, when its first
+     * scene connects. Each scene of such an application draws one `Window` node and serves no
+     * frames of its own; the driver asks the Host once per frame, when the first of the scenes'
+     * clocks ticks, on the main thread. With no `Window` node yet there is no clock, and the
+     * driver answers the Host's requests directly, which is how the batch that puts the first
+     * node in is asked for at all.
+     */
+    private fun startWindowFrames(host: ComposeRustHost) {
         if (windowFrames != null) return
-        if (!windowFrameDriverWanted(host.table.window?.mode, manager.openWindows.size, attachedWindows = 1)) return
+        val manager = windowManager ?: return
         val requests = FrameRequests.global
         windowFrames = MainScope().launch {
             serveWindowFrames(
@@ -389,7 +485,7 @@ private object IosRendererSession {
         }
     }
 
-    fun buildRootViewController(window: UIWindow, host: ComposeRustHost, windowNodeId: Int): UIViewController {
+    private fun buildRootViewController(window: UIWindow, host: ComposeRustHost, windowNodeId: Int): UIViewController {
         val nativeViews = IosNativeViewWindow(window)
         val osMenus = IosOsMenuPresenter(window)
         // One scene of several draws its `Window` node and answers the driver from its frames.
@@ -433,16 +529,6 @@ private object IosRendererSession {
         return rendererRootViewController(content)
     }
 
-    fun registerFallbackWindow(window: UIWindow) {
-        fallbackWindow = window
-    }
-
-    /** A scene's window went away with its scene: its drag delegate goes too. */
-    fun forgetWindow(window: UIWindow) {
-        tearOffDelegates.remove(window)
-        tabDropDelegates.remove(window)
-    }
-
     fun discardSessions(sessions: Set<*>) {
         val backend = windowBackend ?: return
         for (item in sessions) {
@@ -484,20 +570,8 @@ private class RendererAppDelegate : UIResponder, UIApplicationDelegateProtocol {
             return true
         }
         val window = UIWindow(frame = UIScreen.mainScreen.bounds)
-        IosRendererSession.registerFallbackWindow(window)
-        val host = IosRendererSession.ensureHost()
-        val backend = IosRendererSession.ensureWindowManager(initialWindow = window)
-        val windowNodeId = if (host.table.window?.mode == WindowMode.Windows) {
-            host.table.roots.firstOrNull { host.table.node(it)?.widget == dev.darkpyonix.composerust.protocol.WidgetKind.Window }
-                ?: 0
-        } else {
-            0
-        }
-        window.rootViewController = IosRendererSession.buildRootViewController(window, host, windowNodeId)
-        window.makeKeyAndVisible()
+        IosRendererSession.connect(window, session = null, nodeId = 0, restoreKey = null)
         mainWindow = window
-        // Ensure the backend tracks the initial window if the first batch opened Window nodes.
-        backend.attachInitialWindow(window)
         return true
     }
 
@@ -535,7 +609,6 @@ private class RendererSceneDelegate : UIResponder, UIWindowSceneDelegateProtocol
     companion object : UIResponderMeta(), UIWindowSceneDelegateProtocolMeta
 
     private var sceneWindowHandle: UIWindow? = null
-    private var trackedScene: IosSceneWindow? = null
 
     override fun window(): UIWindow? = sceneWindowHandle
 
@@ -550,12 +623,10 @@ private class RendererSceneDelegate : UIResponder, UIWindowSceneDelegateProtocol
     ) {
         val windowScene = scene as? UIWindowScene ?: return
         val uiWindow = UIWindow(windowScene = windowScene)
-        val host = IosRendererSession.ensureHost()
-
-        val activity = options.userActivities
+        val activityInfo = options.userActivities
             .filterIsInstance<NSUserActivity>()
             .firstOrNull { it.activityType == IosWindowBackend.WINDOW_ACTIVITY_TYPE }
-        val activityInfo = activity?.userInfo
+            ?.userInfo
         val sessionInfo = willConnectToSession.userInfo
         // A node id is taken with the token saved beside it, from the same place. A session
         // reconnected after the process died carries the dead process' id, which is not trusted:
@@ -563,67 +634,30 @@ private class RendererSceneDelegate : UIResponder, UIWindowSceneDelegateProtocol
         val carriedFrom = if (activityInfo?.get(IosWindowBackend.KEY_NODE_ID) != null) activityInfo else sessionInfo
         val carriedId = (carriedFrom?.get(IosWindowBackend.KEY_NODE_ID) as? Number)?.toInt() ?: 0
         val carriedProcess = (carriedFrom?.get(IosWindowBackend.KEY_PROCESS) as? Number)?.toLong() ?: 0L
-        val nodeId = carriedWindowNodeId(carriedId, carriedProcess, IosRendererSession.processToken).takeIf { it != 0 }
-        // The first scene of a process draws the first window, as it did before the process
-        // died, rather than asking the application for a window it already has.
-        val firstScene = !IosRendererSession.anySceneConnected
-        IosRendererSession.anySceneConnected = true
+        // Only a scene opened as a further window carries a key, which may be empty. One of the
+        // application itself carries none.
         val restoreKey = (activityInfo?.get(IosWindowBackend.KEY_RESTORE_KEY) as? String)
             ?: (sessionInfo?.get(IosWindowBackend.KEY_RESTORE_KEY) as? String)
-            ?: ""
-
-        val backend = IosRendererSession.ensureWindowManager(
-            initialWindow = uiWindow,
-            initialSession = willConnectToSession,
+        val drawn = IosRendererSession.connect(
+            uiWindow,
+            willConnectToSession,
+            carriedWindowNodeId(carriedId, carriedProcess, IosRendererSession.processToken),
+            restoreKey,
         )
-        val isMultiWindow = host.table.window?.mode == WindowMode.Windows
-        val resolvedNodeId = if (isMultiWindow) {
-            val connected = if (nodeId != null || (restoreKey.isNotEmpty() && !firstScene)) {
-                backend.sceneConnected(nodeId, restoreKey, willConnectToSession, uiWindow)
-            } else {
-                // The first scene claimed the first window. A scene the user made later (the
-                // system's own "new window") has none, and the application is asked for one.
-                backend.windowDrawing(uiWindow)
-                    ?: backend.sceneConnected(null, "", willConnectToSession, uiWindow)
-            }
-            trackedScene = connected
-            val assignedId = connected?.nodeId ?: 0
-            if (assignedId != 0) {
-                willConnectToSession.userInfo = mapOf(
-                    IosWindowBackend.KEY_NODE_ID to assignedId,
-                    IosWindowBackend.KEY_PROCESS to IosRendererSession.processToken,
-                    IosWindowBackend.KEY_RESTORE_KEY to (connected?.restoreKey ?: restoreKey),
-                )
-            }
-            assignedId
-        } else {
-            0
-        }
-        // The application answered with no window, so the scene is being closed. Drawing the
-        // tree's root in it until then would show every window's node in one scene.
-        if (isMultiWindow && resolvedNodeId == 0) return
-
-        uiWindow.rootViewController = IosRendererSession.buildRootViewController(uiWindow, host, resolvedNodeId)
-        uiWindow.makeKeyAndVisible()
-        sceneWindowHandle = uiWindow
+        if (drawn) sceneWindowHandle = uiWindow
     }
 
     override fun sceneDidDisconnect(scene: UIScene) {
-        trackedScene?.disconnect()
-        sceneWindowHandle?.let { window ->
-            // The window's web views go with it; its native view slot was keyed by the window.
-            releaseWebViews(window.objcPtr().toLong())
-            IosRendererSession.forgetWindow(window)
-        }
+        sceneWindowHandle?.let { IosRendererSession.disconnected(it) }
         sceneWindowHandle = null
     }
 
     override fun sceneDidBecomeActive(scene: UIScene) {
-        trackedScene?.focusChanged(true)
+        sceneWindowHandle?.let { IosRendererSession.focusChanged(it, true) }
     }
 
     override fun sceneWillResignActive(scene: UIScene) {
-        trackedScene?.focusChanged(false)
+        sceneWindowHandle?.let { IosRendererSession.focusChanged(it, false) }
     }
 }
 
