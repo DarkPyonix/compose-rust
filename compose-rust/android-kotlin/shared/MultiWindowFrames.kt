@@ -44,14 +44,15 @@ internal suspend fun serveWindowFrames(
 }
 
 /**
- * Whether a platform whose windows each draw in a composition of their own (Android's
- * Activities, iOS' scenes) runs the process's one driver, [serveWindowFrames]: an application
- * of several windows ([mode]), with a platform window open for a `Window` node
- * ([openWindows]) and a window on screen to draw it ([attachedWindows]).
+ * Whether Android, whose windows each draw in the composition of their own Activity, runs the
+ * process's one driver, [serveWindowFrames]: an application of several windows ([mode]), with a
+ * platform window open for a `Window` node ([openWindows]) and an Activity attached to draw it
+ * ([attachedWindows]).
  *
- * Otherwise the one window's content serves the Host's frame requests itself, or, with no
- * window attached, the platform's loop for a process with no window does. Two of them
- * serving the same requests would call the Host twice for one request.
+ * Otherwise the one Activity's content serves the Host's frame requests itself, or, with no
+ * Activity attached, the loop of a process with no window does. Two of them serving the same
+ * requests would call the Host twice for one request. iOS does not ask this: a scene with no
+ * node draws nothing there, so its driver runs from the first scene on.
  */
 fun windowFrameDriverWanted(mode: WindowMode?, openWindows: Int, attachedWindows: Int): Boolean =
     mode == WindowMode.Windows && openWindows > 0 && attachedWindows > 0
@@ -72,16 +73,103 @@ sealed interface StartedActivity<out W> {
     object FinishOnlyThis : StartedActivity<Nothing>
 }
 
+/** Where the platform window of a newly put in `Window` node comes from, on a phone or a tablet. */
+enum class MobileWindowStart {
+    /** The Activity or the scene the application was started with draws it. */
+    DrawnByStarter,
+
+    /** Nothing draws it yet. It is free, and the next start of the application draws it. */
+    LeftFree,
+
+    /** The platform is asked for an Activity or a scene of its own. */
+    OwnWindow,
+}
+
+/**
+ * Tells what each new `Window` node gets, from how the process was started.
+ *
+ * The first `Window` node belongs to the Activity or the scene that opens the application.
+ * That is the one the process was started with, unless the system started the process to revive
+ * a window ([startedAsWindow]): a torn-off window brought back from the recent tasks, a scene
+ * session of a second window. Such a window asks the application for its node by its restore
+ * key and draws only the node it gets, so the first node waits for the user to start the
+ * application itself. Drawing it in the revived window instead showed the first window where the
+ * user had picked another, and left the picked one nowhere.
+ *
+ * Only a node that is there when the process starts can be the first one. After [started] every
+ * node gets a window of its own.
+ */
+class MobileWindowStarts(private val startedAsWindow: Boolean) {
+    private var starting = true
+
+    /** What the next new node gets. */
+    fun next(): MobileWindowStart {
+        if (!starting) return MobileWindowStart.OwnWindow
+        starting = false
+        return if (startedAsWindow) MobileWindowStart.LeftFree else MobileWindowStart.DrawnByStarter
+    }
+
+    /** The nodes the application started with have been handed out. */
+    fun started() {
+        starting = false
+    }
+}
+
+/**
+ * Which Activity draws a window, and who else may.
+ *
+ * A window has no Activity in two cases that must not be mixed up. One was [requested] and is
+ * on its way: the window is that Activity's. Or nothing was ever asked for
+ * ([MobileWindowStart.LeftFree]): the window is free.
+ */
+class WindowHolder<A : Any>(
+    holder: A?,
+    private var requested: Boolean,
+    /** Whether an Activity still exists: not finishing and not destroyed. */
+    private val isLive: (A) -> Boolean,
+) {
+    /** The Activity that draws the window, or null. */
+    var current: A? = holder
+        private set
+
+    /** Whether an Activity the launcher started, [other], may draw the window: no live Activity does. */
+    fun isFreeFor(other: A): Boolean {
+        val holder = current ?: return !requested
+        return holder === other || !isLive(holder)
+    }
+
+    /**
+     * Whether [other], which carries the window's own id, may draw it: the Activity that was
+     * asked for, or a recreated one. Not while another live Activity draws it.
+     */
+    fun admits(other: A): Boolean {
+        val holder = current ?: return true
+        return holder === other || !isLive(holder)
+    }
+
+    /** [activity] draws the window from now on. */
+    fun hold(activity: A) {
+        current = activity
+        requested = false
+    }
+
+    /** The window closed: nothing draws it. */
+    fun release() {
+        current = null
+    }
+}
+
 /**
  * What the Activity an Android application was started with draws, in an application of
  * several windows. An Activity the renderer launched as a window is bound by the node id or the
  * key it carries; this is the one the launcher started.
  *
- * It draws the application's first `Window` node when it may: when [mayDraw] says the platform
- * window [windowFor] has for it is this Activity's (the one it claimed when the process started)
- * or has no live Activity left. A window that another live Activity draws is never taken from
- * it: the user closed the first window, another stayed open, and the launcher started the
- * application again, or a second instance was started on top of the first.
+ * It draws the first of the application's `Window` nodes it may: one whose platform window
+ * [windowFor] gives and [mayDraw] says is this Activity's (the one it claimed when the process
+ * started) or is drawn by no live Activity (the first window, when the process was started to
+ * revive another one). A window that another live Activity draws is never taken from it: the
+ * user closed the first window, another stayed open, and the launcher started the application
+ * again, or a second instance was started on top of the first.
  *
  * Otherwise the start is the user asking for a window, as when the user closed every window and
  * the process stayed. The application is asked for one through [requestWindow], as for any
@@ -97,11 +185,12 @@ fun <W : PlatformWindow> startedActivityWindow(
     mayDraw: (window: W) -> Boolean,
     requestWindow: () -> W?,
 ): StartedActivity<W> {
-    val first = table.roots.firstOrNull { table.node(it)?.widget == WidgetKind.Window }
-    if (first != null) {
-        val window = windowFor(first) ?: return StartedActivity.DrawRoot
+    val nodes = table.roots.filter { table.node(it)?.widget == WidgetKind.Window }
+    for (id in nodes) {
+        val window = windowFor(id) ?: continue
         if (mayDraw(window)) return StartedActivity.Draw(window)
     }
+    if (nodes.isNotEmpty() && windowFor(nodes.first()) == null) return StartedActivity.DrawRoot
     val answered = requestWindow() ?: return StartedActivity.FinishOnlyThis
     return StartedActivity.Draw(answered)
 }

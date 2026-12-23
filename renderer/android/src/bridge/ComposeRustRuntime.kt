@@ -148,12 +148,13 @@ object ComposeRustRuntime {
      *
      * For single-window applications this returns null and the Activity renders the implicit
      * root (`windowNodeId = 0`). For multi-window applications (`WindowMode.Windows`), the
-     * first Activity claims the first `Window` node, recreated Activities rebind by [nodeId],
-     * and system-revived tasks notify the Host with `WindowRequested(restoreKey)`. An Activity
-     * started from the launcher with no window it may draw (every window closed, or the first
-     * one closed while another is shown by its own Activity) asks the same way, with an empty
-     * key, and is finished alone when the application answers with none
-     * ([startedActivityWindow]).
+     * Activity the launcher started claims the first `Window` node, recreated Activities rebind
+     * by [nodeId], and system-revived tasks notify the Host with `WindowRequested(restoreKey)`
+     * and draw only the node it answers with. When such a task started the process, the first
+     * node is drawn by nobody until the launcher starts the application. An Activity started
+     * from the launcher with no window it may draw (every window closed, or the first one
+     * closed while another is shown by its own Activity) asks the same way, with an empty key,
+     * and is finished alone when the application answers with none ([startedActivityWindow]).
      *
      * [nodeId] is trusted only when [carriedProcess], the token it was saved or sent with, is
      * this process' [processToken]. After the process died, the saved state and the intent
@@ -172,9 +173,18 @@ object ComposeRustRuntime {
         if (powerMode == null) {
             powerMode = AndroidPowerModeReporter(activity.applicationContext, currentHost).also { it.install() }
         }
+        val trustedId = carriedWindowNodeId(nodeId, carriedProcess, processToken)
+        // Only the renderer's own launches (a window it opened, a tab torn off) carry these
+        // extras, and the intent survives recreation and process death, so they tell a window
+        // Activity from the one the application was started with.
+        val launchedAsWindow = activity.intent?.let {
+            it.hasExtra(AndroidWindowBackend.EXTRA_WINDOW_NODE_ID) ||
+                it.hasExtra(AndroidWindowBackend.EXTRA_WINDOW_RESTORE_KEY)
+        } == true
         val backend = windowBackend ?: AndroidWindowBackend(
             rootActivity = activity,
             processToken = processToken,
+            startedAsWindow = launchedAsWindow,
         ).also { createdBackend ->
             windowBackend = createdBackend
             // A tab dragged over a window finds the node under it from where the window's
@@ -187,27 +197,23 @@ object ComposeRustRuntime {
             if (androidTearOffSupported(Build.VERSION.SDK_INT)) manager.tearOffDrag = AndroidTearOffDrag(createdBackend)
             windowManager = manager
             manager.attach()
+            createdBackend.started()
         }
         if (currentHost.table.window?.mode != WindowMode.Windows) {
             backend.attachRootActivity(activity)
             return null
         }
         activity.window?.decorView?.let { backend.acceptTearOffDrops(it) }
-        val trustedId = carriedWindowNodeId(nodeId, carriedProcess, processToken)
-        // Only the renderer's own launches (a window it opened, a tab torn off) carry these
-        // extras, and the intent survives recreation and process death, so they tell a window
-        // Activity from the one the application was started with.
-        val launchedAsWindow = activity.intent?.let {
-            it.hasExtra(AndroidWindowBackend.EXTRA_WINDOW_NODE_ID) ||
-                it.hasExtra(AndroidWindowBackend.EXTRA_WINDOW_RESTORE_KEY)
-        } == true
         // The Activity that launched the others until now, kept for a start that ends at once.
         val previousRoot = backend.rootActivity()
         // The Activity the application was started with launches the others, recreated or not.
-        if (!launchedAsWindow) backend.attachRootActivity(activity)
+        // A window Activity does it only while no other live one can: after the process was
+        // started to revive a window, or after the first window closed.
+        val rootGone = previousRoot == null || previousRoot.isFinishing || previousRoot.isDestroyed
+        if (!launchedAsWindow || rootGone) backend.attachRootActivity(activity)
         if (trustedId == 0 && !launchedAsWindow) {
-            // The first window when this Activity may draw it; otherwise the window the
-            // application answers the start with, or nothing, and then this Activity alone ends.
+            // The first window that no live Activity draws; otherwise the window the application
+            // answers the start with, or nothing, and then this Activity alone ends.
             val started = startedActivityWindow(
                 currentHost.table,
                 windowFor = backend::windowFor,

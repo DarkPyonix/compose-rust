@@ -35,10 +35,16 @@ import kotlin.math.roundToInt
 class AndroidActivityWindow(
     var nodeId: Int,
     val restoreKey: String,
-    private var activity: Activity?,
+    activity: Activity?,
     private var listener: PlatformWindowListener,
     private var releaseIfUnanswered: Boolean = false,
+    /** Whether an Activity was launched for this window and has not attached yet. */
+    activityRequested: Boolean = false,
+    /** What the window is called in the recent tasks, until the application says otherwise. */
+    private var title: String = "",
 ) : PlatformWindow {
+    private val holder = WindowHolder(activity, activityRequested) { !it.isFinishing && !it.isDestroyed }
+    private val activity: Activity? get() = holder.current
     private var closed = false
     private var focused = activity?.hasWindowFocus() == true
 
@@ -53,6 +59,7 @@ class AndroidActivityWindow(
     }
 
     override fun setTitle(title: String) {
+        this.title = title
         val current = activity ?: return
         current.title = title
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -111,14 +118,13 @@ class AndroidActivityWindow(
 
     /**
      * Whether [other], an Activity the launcher started, may draw this window: it is
-     * [other]'s already, or no live Activity draws it. A closed window may not, and neither
-     * may one that another live Activity shows.
+     * [other]'s already, or no live Activity draws it and none is on its way. A closed window
+     * may not.
      */
-    fun mayBeDrawnBy(other: Activity): Boolean {
-        if (closed) return false
-        val current = activity ?: return true
-        return current === other || current.isFinishing || current.isDestroyed
-    }
+    fun mayBeDrawnBy(other: Activity): Boolean = !closed && holder.isFreeFor(other)
+
+    /** Whether [other], which carries this window's id, may draw it ([WindowHolder.admits]). */
+    fun admits(other: Activity): Boolean = !closed && holder.admits(other)
 
     override suspend fun awaitFrame(onFrame: (Long) -> Unit) {
         frames.awaitFrame(onFrame)
@@ -132,7 +138,7 @@ class AndroidActivityWindow(
         closed = true
         frames.close()
         val current = activity
-        activity = null
+        holder.release()
         if (releaseIfUnanswered || current == null) return
         // A window of its own is the root of its own document task, and the task goes with
         // it. An Activity started on top of another window's task (a second launcher start)
@@ -140,10 +146,15 @@ class AndroidActivityWindow(
         if (current.isTaskRoot) current.finishAndRemoveTask() else current.finish()
     }
 
-    /** Replaces the Activity reference after a configuration change without closing the window. */
+    /**
+     * [newActivity] draws the window from now on: the one launched for it, one recreated for a
+     * configuration change, or the launcher's for a window nothing drew. The window is not
+     * closed in between.
+     */
     fun rebind(newActivity: Activity) {
         if (closed || activity === newActivity) return
-        activity = newActivity
+        holder.hold(newActivity)
+        if (title.isNotEmpty()) setTitle(title)
         bounds()?.let { listener.onMoved(it) }
     }
 
@@ -165,7 +176,7 @@ class AndroidActivityWindow(
         if (closed) return
         closed = true
         frames.close()
-        activity = null
+        holder.release()
         listener.onClosedBySystem()
     }
 }
@@ -173,7 +184,9 @@ class AndroidActivityWindow(
 /**
  * Multi-window [WindowBackend] for Android backed by document-launch Activities.
  *
- * The first `Window` node binds to the initial Activity. Each subsequent `Window` node
+ * The first `Window` node binds to the Activity the application was started with. When the
+ * system started the process to revive a window ([startedAsWindow]) it binds to none, and the
+ * next start from the launcher draws it ([MobileWindowStarts]). Each subsequent `Window` node
  * launches a new document Activity with `FLAG_ACTIVITY_NEW_DOCUMENT | FLAG_ACTIVITY_MULTIPLE_TASK`
  * (and `FLAG_ACTIVITY_LAUNCH_ADJACENT` on API 24+ when in multi-window mode), carrying the
  * `Window` node id and `RestoreKey` in its Intent extras.
@@ -187,9 +200,11 @@ class AndroidWindowBackend(
      * so a window revived in a later process is not bound by an id that process never issued.
      */
     private val processToken: Long = 0L,
+    /** Whether [rootActivity] is a window the system revived rather than the application's start. */
+    startedAsWindow: Boolean = false,
 ) : WindowBackend {
     private var appListener: ApplicationListener? = null
-    private var initialClaimed = false
+    private val starts = MobileWindowStarts(startedAsWindow)
     private val windows = LinkedHashMap<Int, AndroidActivityWindow>()
 
     /**
@@ -213,19 +228,24 @@ class AndroidWindowBackend(
         rootActivity = activity
     }
 
+    /** The nodes the application started with have windows; every later one gets its own Activity. */
+    fun started() = starts.started()
+
     override fun open(
         config: PlatformWindowConfig,
         listener: PlatformWindowListener,
     ): PlatformWindow? {
         val currentRoot = rootActivity
-        if (!initialClaimed && currentRoot != null) {
-            initialClaimed = true
+        val start = starts.next()
+        if (start != MobileWindowStart.OwnWindow) {
             val window = AndroidActivityWindow(
                 nodeId = config.nodeId,
                 restoreKey = config.restoreKey,
-                activity = currentRoot,
+                activity = if (start == MobileWindowStart.DrawnByStarter) currentRoot else null,
                 listener = listener,
+                title = config.title,
             )
+            if (config.title.isNotEmpty()) window.setTitle(config.title)
             windows[config.nodeId] = window
             return window
         }
@@ -253,6 +273,8 @@ class AndroidWindowBackend(
                 restoreKey = config.restoreKey,
                 activity = null,
                 listener = listener,
+                activityRequested = true,
+                title = config.title,
             )
             windows[config.nodeId] = window
             window
@@ -345,7 +367,9 @@ class AndroidWindowBackend(
      * Binds a newly created or recreated Activity to its [AndroidActivityWindow] by [nodeId],
      * or notifies [ApplicationListener.onWindowRequested] if the system revived a task after
      * process death, made a window for a dropped tab, or the launcher started an Activity
-     * that has no window it may draw ([releaseIfUnanswered] for that one).
+     * that has no window it may draw ([releaseIfUnanswered] for that one). An id whose window
+     * closed meanwhile, or is drawn by another live Activity, is not followed: the application
+     * is asked by the key.
      */
     fun activityCreated(
         activity: Activity,
@@ -355,7 +379,7 @@ class AndroidWindowBackend(
     ): AndroidActivityWindow? {
         if (nodeId != 0) {
             val existing = windows[nodeId]
-            if (existing != null) {
+            if (existing != null && existing.admits(activity)) {
                 existing.rebind(activity)
                 return existing
             }
@@ -367,7 +391,7 @@ class AndroidWindowBackend(
             override fun onFollowEnded(cancelled: Boolean) {}
         }
         val window = AndroidActivityWindow(
-            nodeId = nodeId,
+            nodeId = 0,
             restoreKey = restoreKey,
             activity = activity,
             listener = placeholderListener,

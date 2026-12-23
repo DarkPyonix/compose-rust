@@ -16,6 +16,8 @@ import dev.darkpyonix.composerust.runtime.HostConnection
 import dev.darkpyonix.composerust.ui.platform.ANDROID_TEAR_OFF_MIN_SDK
 import dev.darkpyonix.composerust.ui.platform.ApplicationListener
 import dev.darkpyonix.composerust.ui.platform.FrameRequestSource
+import dev.darkpyonix.composerust.ui.platform.MobileWindowStart
+import dev.darkpyonix.composerust.ui.platform.MobileWindowStarts
 import dev.darkpyonix.composerust.ui.platform.PlatformWindow
 import dev.darkpyonix.composerust.ui.platform.PlatformWindowConfig
 import dev.darkpyonix.composerust.ui.platform.PlatformWindowListener
@@ -24,6 +26,7 @@ import dev.darkpyonix.composerust.ui.platform.ScreenPointer
 import dev.darkpyonix.composerust.ui.platform.StartedActivity
 import dev.darkpyonix.composerust.ui.platform.WindowBackend
 import dev.darkpyonix.composerust.ui.platform.WindowFrameClock
+import dev.darkpyonix.composerust.ui.platform.WindowHolder
 import dev.darkpyonix.composerust.ui.platform.WindowManager
 import dev.darkpyonix.composerust.ui.platform.WindowsOnScreen
 import dev.darkpyonix.composerust.ui.platform.androidTearOffSupported
@@ -36,9 +39,11 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 
 // The windows of a phone or a tablet each draw in a composition of their own (an Android
@@ -501,6 +506,220 @@ class MobileWindowFramesTest {
         assertEquals(listOf(1), stacked.manager.openWindows)
     }
 
+    /** An Android Activity as far as the claim of a window sees it. */
+    private class FakeActivity(val name: String) {
+        var alive = true
+    }
+
+    /**
+     * A process started by [starter], in an application whose first batch has the `Window` nodes
+     * [windowIds]. The windows are handed out by the rules the Android backend uses
+     * ([MobileWindowStarts], [WindowHolder]), with fake Activities.
+     */
+    private class StartedProcess(
+        starter: FakeActivity,
+        startedAsWindow: Boolean,
+        windowIds: List<Int>,
+        initial: Mutation.SetWindow,
+        answers: (key: String) -> Int?,
+    ) {
+        val requested = mutableListOf<String>()
+        val holders = HashMap<Int, WindowHolder<FakeActivity>>()
+
+        /** The nodes an Activity of their own was launched for. */
+        val launched = mutableListOf<Int>()
+        private val windows = HashMap<Int, ClockWindow>()
+        private val starts = MobileWindowStarts(startedAsWindow)
+        private var application: ApplicationListener? = null
+
+        private val backend = object : WindowBackend {
+            override val supportsMultipleWindows: Boolean get() = true
+
+            override fun open(config: PlatformWindowConfig, listener: PlatformWindowListener): PlatformWindow {
+                val start = starts.next()
+                val own = start == MobileWindowStart.OwnWindow
+                if (own) launched += config.nodeId
+                holders[config.nodeId] = WindowHolder(
+                    starter.takeIf { start == MobileWindowStart.DrawnByStarter },
+                    requested = own,
+                    isLive = { it.alive },
+                )
+                return ClockWindow(config).also { windows[config.nodeId] = it }
+            }
+
+            override fun setApplicationListener(listener: ApplicationListener?) {
+                application = listener
+            }
+        }
+
+        private val connection = SecondWindowConnection(
+            buildList<Mutation> {
+                add(initial)
+                for (id in windowIds) {
+                    add(Mutation.Create(id, WidgetKind.Window))
+                    add(Mutation.Insert(0, id, -1))
+                }
+            },
+        ).also { connection ->
+            connection.answer = { event ->
+                val key = (event as? HostEvent.WindowRequested)?.key
+                val id = if (key == null) null else {
+                    requested += key
+                    answers(key)
+                }
+                if (id == null) emptyList() else windowUnder(id, key.orEmpty())
+            }
+        }
+        val host = ComposeRustHost(connection)
+        val manager = WindowManager(host, backend, onExit = {})
+
+        init {
+            host.start(FrameRequestSource())
+            manager.attach()
+            starts.started()
+        }
+
+        private fun windowUnder(id: Int, key: String): List<Mutation> = listOf(
+            Mutation.Create(id, WidgetKind.Window),
+            Mutation.SetProp(id, PropertyKind.WindowRestoreKey, PropertyValue.Text(key)),
+            Mutation.Insert(0, id, -1),
+        )
+
+        /** The application puts in `Window` node [id] on its own. */
+        fun putIn(id: Int) {
+            connection.frameBatches.addLast(windowUnder(id, "own"))
+            host.renderFrame(16_000_000L)
+        }
+
+        /** The system made [activity] for a window under [key]; the node it draws, or null. */
+        fun ask(activity: FakeActivity, key: String): Int? {
+            val made = ClockWindow(PlatformWindowConfig(nodeId = 0, title = "", width = 0f, height = 0f))
+            application?.onWindowRequested(key, made)
+            if (made.adoptedAs == 0) {
+                assertTrue(made.closed, "a window the application does not answer for is closed")
+                return null
+            }
+            windows[made.adoptedAs] = made
+            holders[made.adoptedAs] = WindowHolder(activity, requested = false, isLive = { it.alive })
+            return made.adoptedAs
+        }
+
+        /** The launcher started [activity]; the node it draws, or null when it is finished. */
+        fun launcher(activity: FakeActivity): Int? {
+            var answered: Int? = null
+            val started = startedActivityWindow(
+                host.table,
+                windowFor = { id -> windows[id] },
+                mayDraw = { window ->
+                    val holder = holders.getValue(windows.entries.first { it.value === window }.key)
+                    !window.closed && holder.isFreeFor(activity)
+                },
+                requestWindow = { ask(activity, "")?.let { answered = it; windows[it] } },
+            )
+            val window = (started as? StartedActivity.Draw)?.window ?: return null
+            val id = answered ?: windows.entries.first { it.value === window }.key
+            holders.getValue(id).hold(activity)
+            return id
+        }
+    }
+
+    // A torn-off window picked in Recents after the process died starts the process. It used to
+    // take the application's first `Window` node, so the user saw the first window where they
+    // had picked the tab, and the tab's window was nowhere.
+    @Test
+    fun fr53_a_revived_window_leaves_the_first_node_to_the_launcher() {
+        val revived = FakeActivity("revived")
+        val app = StartedProcess(revived, startedAsWindow = true, listOf(1), windows()) { key -> if (key == "tab:a") 5 else null }
+        assertTrue(app.holders.getValue(1).current == null, "the first node is drawn by nobody")
+        assertEquals(emptyList<Int>(), app.launched, "and no Activity is launched for it")
+
+        assertEquals(5, app.ask(revived, "tab:a"), "the revived window draws the node its key brought")
+        assertEquals(listOf("tab:a"), app.requested)
+
+        val launcher = FakeActivity("launcher")
+        assertEquals(1, app.launcher(launcher), "the start from the launcher draws the first node")
+        assertEquals(listOf("tab:a"), app.requested, "the application is not asked for a window it has")
+        assertTrue(app.holders.getValue(5).current === revived, "the revived window keeps its node")
+        assertEquals(listOf(1, 5), app.manager.openWindows)
+    }
+
+    // With every node drawn by a live Activity, or on its way to one, a launcher start asks.
+    @Test
+    fun fr53_a_launcher_start_asks_only_when_no_node_is_free() {
+        val revived = FakeActivity("revived")
+        val app = StartedProcess(revived, startedAsWindow = true, listOf(1), windows()) { key ->
+            when (key) {
+                "tab:a" -> 5
+                "" -> 7
+                else -> null
+            }
+        }
+        app.ask(revived, "tab:a")
+        val first = FakeActivity("first")
+        assertEquals(1, app.launcher(first))
+        app.putIn(6)
+        assertEquals(listOf(6), app.launched, "a node put in later gets an Activity of its own")
+
+        val second = FakeActivity("second")
+        assertEquals(7, app.launcher(second), "the window whose Activity is on its way is not taken")
+        assertEquals(listOf("tab:a", ""), app.requested)
+
+        // The first window's Activity is gone and its node stayed: the next start draws it.
+        first.alive = false
+        assertEquals(1, app.launcher(FakeActivity("third")))
+        assertEquals(listOf("tab:a", ""), app.requested)
+    }
+
+    // The application has no node for the revived window's key: that window closes, and the first
+    // node still waits for the launcher.
+    @Test
+    fun fr53_an_unanswered_revived_window_takes_no_node() {
+        val revived = FakeActivity("revived")
+        val app = StartedProcess(revived, startedAsWindow = true, listOf(1), windows()) { null }
+        assertEquals(null, app.ask(revived, "tab:a"))
+        assertTrue(app.holders.getValue(1).current == null)
+        revived.alive = false
+        assertEquals(1, app.launcher(FakeActivity("launcher")))
+        assertEquals(listOf("tab:a"), app.requested)
+    }
+
+    // The ordinary start is as it was: the Activity the launcher started draws the first node,
+    // and each further node of the first batch gets an Activity of its own.
+    @Test
+    fun fr53_the_launcher_activity_of_a_new_process_draws_the_first_node() {
+        val launcher = FakeActivity("launcher")
+        val app = StartedProcess(launcher, startedAsWindow = false, listOf(1, 2), windows()) { null }
+        assertEquals(1, app.launcher(launcher))
+        assertEquals(listOf(2), app.launched)
+        assertEquals(emptyList<String>(), app.requested)
+    }
+
+    // An application that starts with no node answers the start with one. The node it puts in
+    // after that is not the first one, and gets an Activity of its own.
+    @Test
+    fun fr53_a_node_put_in_after_the_start_never_takes_the_starter() {
+        val launcher = FakeActivity("launcher")
+        val app = StartedProcess(launcher, startedAsWindow = false, emptyList(), windows()) { 7 }
+        assertEquals(7, app.launcher(launcher))
+        app.putIn(8)
+        assertEquals(listOf(8), app.launched)
+        assertTrue(app.holders.getValue(7).current === launcher)
+    }
+
+    // A window's own id lets a recreated Activity back in, and not a second one beside it.
+    @Test
+    fun fr53_a_window_id_admits_one_live_activity() {
+        val old = FakeActivity("old")
+        val holder = WindowHolder<FakeActivity>(null, requested = true, isLive = { it.alive })
+        assertFalse(holder.isFreeFor(old), "its Activity is on its way")
+        assertTrue(holder.admits(old))
+        holder.hold(old)
+        val recreated = FakeActivity("recreated")
+        assertFalse(holder.admits(recreated))
+        old.alive = false
+        assertTrue(holder.admits(recreated))
+    }
+
     @Test
     fun fr53_a_recreated_window_keeps_its_waiters_for_its_next_content() = runBlocking {
         val clock = WindowFrameClock()
@@ -541,6 +760,26 @@ class MobileWindowFramesTest {
         settle()
         assertEquals(0, display.asked)
         content.cancel()
+    }
+
+    // An application with no `Window` node yet: no clock answers, so the driver calls the Host
+    // directly, and the batch it gets opens the first window.
+    @Test
+    fun fr53_the_driver_draws_a_first_window_added_after_the_start() = runBlocking {
+        val connection = SecondWindowConnection(listOf(windows()))
+        val host = ComposeRustHost(connection)
+        host.start(FrameRequestSource())
+        val backend = ClockBackend()
+        val manager = WindowManager(host, backend, onExit = {})
+        manager.attach()
+        val requests = FrameRequestSource()
+        val driver = launch { serveWindowFrames(host, manager, requests, stoppedAfterMillis = 1, alreadyServed = 0) }
+        connection.frameBatches.addLast(listOf(Mutation.Create(1, WidgetKind.Window), Mutation.Insert(0, 1, -1)))
+        requests.request()
+        withTimeout(5_000) { while (manager.openWindows.isEmpty()) delay(5) }
+        assertEquals(listOf(1), manager.openWindows)
+        assertEquals(1, connection.renderFrames)
+        driver.cancel()
     }
 
     @Test
