@@ -21,7 +21,9 @@
 #              built from the fork and published to the local Maven repository first
 #              (scripts/build-compose.sh --target mingwX64, an hour and the MSVC headers).
 #              Without that publication there is nothing for the module to compile against.
-#              Its tests are compiled for Windows and run only there.
+#              Never tested here, on Windows either: the toolchain links a MinGW test
+#              executable, and Skia for Windows is MSVC. desktop/scripts/test-windows.sh links
+#              them beside the renderer kit and runs them.
 #   android    the tests are instrumented, so they need a device or an emulator. Building
 #              needs neither, so it is only left out of the test run.
 #   iosArm64   a device target has no test task at all, and naming one that has none is an
@@ -72,13 +74,6 @@ has_mingw_compose() {
     [[ -d "$HOME/.m2/repository/org/thisisthepy/compose/ui/ui-mingwx64" ]]
 }
 
-is_windows() {
-    case "$(uname -s)" in
-        MINGW*|MSYS*|CYGWIN*) return 0 ;;
-        *) return 1 ;;
-    esac
-}
-
 has_arm64_x11() {
     has_x11 && [[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]] &&
         [[ -e /usr/lib/aarch64-linux-gnu/libX11.so ]]
@@ -101,10 +96,7 @@ has_android_device() {
 all_platforms | while read -r platform; do
     case "$platform" in
         linuxX64) has_x11 || continue ;;
-        mingwX64)
-            has_mingw_compose || continue
-            [[ "$phase" == "build" ]] || is_windows || continue
-            ;;
+        mingwX64) [[ "$phase" == "build" ]] && has_mingw_compose || continue ;;
         linuxArm64) [[ "$phase" == "build" ]] && has_arm64_x11 || continue ;;
         android) [[ "$phase" == "build" ]] || has_android_device || continue ;;
         iosArm64) [[ "$phase" == "build" ]] || continue ;;

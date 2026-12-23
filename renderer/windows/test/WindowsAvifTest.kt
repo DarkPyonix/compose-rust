@@ -6,7 +6,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import dev.darkpyonix.composerust.ui.node.Asset
 import dev.darkpyonix.composerust.ui.node.AssetCache
-import dev.darkpyonix.composerust.ui.node.NO_AVIF_DECODER
 import dev.darkpyonix.composerust.ui.node.bundledAvifDecoder
 import dev.darkpyonix.composerust.ui.node.installNativeAvif
 import dev.darkpyonix.composerust.ui.node.platformAvifDecoder
@@ -44,9 +43,8 @@ private fun assertClose(expected: List<Color>, actual: List<Color>) {
 
 /**
  * AVIF on Windows: WIC where the AV1 extension is installed, the renderer's own libavif and
- * dav1d where it is not. Both are linked by the renderer's build (`build-windows.sh`), not by
- * this module's test executable; where neither is linked the registration says the renderer
- * has no decoder, which is what a renderer built without them would say.
+ * dav1d where it is not. Both are C in the renderer kit (`build-windows.sh`), which
+ * `test-windows.sh` links this module's tests beside, so the bundled one is always there.
  */
 class WindowsAvifTest {
     @AfterTest
@@ -59,12 +57,10 @@ class WindowsAvifTest {
     fun fr16_8_avif_draws_on_every_target() {
         installNativeAvif()
         val (drawn, error) = read(AVIF, ImageFixtures.AVIF)
-        if (dxc_avif_has_system() == 0 && dxc_avif_has_bundled() == 0) {
-            println("WindowsAvifTest: neither WIC's decoder nor libavif is linked into this test executable")
-            assertNull(drawn)
-            assertTrue(error!!.contains(NO_AVIF_DECODER), error)
-            return
-        }
+        assertTrue(
+            dxc_avif_has_system() != 0 || dxc_avif_has_bundled() != 0,
+            "neither WIC's decoder nor libavif is linked into this test executable",
+        )
         assertNull(error, "no decoder read the AVIF: $error")
         val (expected, _) = read(PNG, ImageFixtures.PNG)
         assertClose(expected!!.quadrants(), drawn!!.quadrants())
@@ -73,14 +69,10 @@ class WindowsAvifTest {
     /** With the system's decoder taken away, the bundled one still reads the picture. */
     @Test
     fun fr16_8_avif_falls_back_to_the_bundled_decoder() {
+        assertTrue(dxc_avif_has_bundled() != 0, "libavif is not linked into this test executable")
         installNativeAvif()
         platformAvifDecoder = { null }
         val (drawn, error) = read(AVIF, ImageFixtures.AVIF)
-        if (dxc_avif_has_bundled() == 0) {
-            println("WindowsAvifTest: libavif is not linked into this test executable")
-            assertNull(drawn)
-            return
-        }
         assertNull(error, "the bundled decoder did not read the AVIF: $error")
         val (expected, _) = read(PNG, ImageFixtures.PNG)
         assertClose(expected!!.quadrants(), drawn!!.quadrants())
