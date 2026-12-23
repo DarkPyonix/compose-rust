@@ -5077,7 +5077,7 @@ Electron 앱(VS Code)과 브라우저가 하는 일입니다. 탭을 잡고 창 
 
 **iOS와 iPadOS.**
 
-- 앱은 `UIApplicationSupportsMultipleScenes`를 켭니다(앱 빌드가 `Info.plist`에 넣습니다). 창 하나가 `UIWindowScene` 하나이고, 장면마다 `ComposeUIViewController`가 그 `Window` 노드의 하위를 그립니다. 모든 장면이 Host 하나와 메인 스레드 하나를 씁니다.
+- 여러 창을 쓰는 앱은 `Dioxus.toml`의 `[ios.plist]`에 `UIApplicationSceneManifest`의 `UIApplicationSupportsMultipleScenes`와 `NSUserActivityTypes`의 `dev.darkpyonix.composerust.window`를 적습니다. dx는 빌드 스크립트가 끝난 뒤 `Info.plist`를 쓰므로 crate가 대신 넣을 수 없습니다. `[leader, 2026-12-23]` 창 하나가 `UIWindowScene` 하나이고, 장면마다 `ComposeUIViewController`가 그 `Window` 노드의 하위를 그립니다. 모든 장면이 Host 하나와 메인 스레드 하나를 씁니다.
 - 첫 `Window` 노드는 앱을 연 장면이 그립니다. 그 뒤의 `Window` 노드마다 Renderer는 `requestSceneSessionActivation`으로 새 장면을 요청하고, 요청에 노드 id와 `RestoreKey`를 실은 `NSUserActivity`를 붙입니다.
 - **iPadOS**는 Split View, Slide Over, Stage Manager에서 장면들을 나란히 보여 줍니다.
 - **iPhone**도 장면 여럿을 가질 수 있지만 한 번에 하나만 보입니다. 거기서 "새 창 열기"는 **새 장면으로 넘어가는 것**입니다. 새 장면이 앞에 오고 전에 보이던 장면은 배경으로 갑니다. 그 창은 `WindowFocusChanged(0)`을 받고 닫히지 않으며, 앱 전환기에서 다시 고를 수 있습니다. 끌어서 떼어 내기는 없습니다(53.7.1).
@@ -5129,7 +5129,7 @@ Electron 앱(VS Code)과 브라우저가 하는 일입니다. 탭을 잡고 창 
 | 속성 | `TearOffKey` | 168 | 문자열. 창이 아닌 노드에 붙음 |
 
 - `SetWindow`의 방식과 마지막 창 정책은 기존 레코드의 `resizable` 낱말(`u16`)의 남는 비트에 싣습니다. 0비트가 `resizable`, 8에서 11비트가 방식(`Single=0`, `Windows=1`), 12에서 15비트가 `LastWindowClosed`(`Exit=0`, `KeepRunning=1`)입니다. 그 밖의 비트가 서 있으면 `ProtocolError`입니다.
-- `WindowRequested`와 `ApplicationReopen`은 루트의 이벤트라 `node_id`와 `handler_id`가 모두 0입니다. 나머지 창 이벤트는 `Window` 노드의 id를 `node_id`로, 그 노드에 등록된 핸들러 id를 `handler_id`로 싣습니다. `WindowDragOver`는 구독한 노드의 id를 싣고 끌리는 창의 id는 페이로드에 있습니다.
+- `WindowRequested`와 `ApplicationReopen`은 루트의 이벤트라 `node_id`와 `handler_id`가 모두 0입니다. 나머지 창 이벤트는 `Window` 노드의 id를 `node_id`로, 그 노드에 등록된 핸들러 id를 `handler_id`로 싣습니다. `WindowDragOver`는 구독한 노드의 id를 `node_id`로 싣습니다. 페이로드의 `window`는 창이 끌릴 때는 끌리는 창의 id이고, 시스템의 끌어 놓기에 실린 탭이 지날 때(Android, iPadOS)는 그 탭을 받는 창의 id입니다(53.7.1). `[leader, 2026-12-23]`
 - 속성 번호는 150에서 시작하는 새 블록입니다. 140에서 142가 마지막 블록의 끝이고, 143에서 149는 그 블록의 몫으로 남깁니다.
 
 #### 53.11 수용 기준
