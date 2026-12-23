@@ -122,7 +122,7 @@ private fun createViewport(): Unit = js("""{
 private fun hasInput(): Boolean = js("""(() => {
     const shadow = document.getElementById('web-paste-test')?.firstElementChild?.firstElementChild?.shadowRoot;
     const active = shadow && shadow.activeElement;
-    return !!active && (active.tagName === 'TEXTAREA' || active.tagName === 'INPUT');
+    return !!active && active.isContentEditable;
 })()""")
 
 /** A trusted paste cannot be made by a script; this one has the same shape and path. */
