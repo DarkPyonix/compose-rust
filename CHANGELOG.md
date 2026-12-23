@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### iOS opens a system menu without a call that could crash
+
+Opening a system menu on iOS called a method that returns nothing as if it returned an object, which could end the application. It now makes the call directly. See [#1273](https://github.com/DarkPyonix/compose-rust/issues/1273).
+
 ### A git revision gets the renderer built from its own code
 
 A fix to the renderer that leaves the schema as it was now reaches a git dependency on the fix. Before, the prebuilt renderer was named and cached by schema hash alone, so a revision with the fix found the renderer from before it, under the same name, and drew the bug with no error. Renderers on `renderer-dev`, and the build script's cache, are now keyed by the schema hash and the git tree of `renderer/`, which `compose-rust/renderer-tree.txt` holds. The release for a version is used only when its renderer says the same tree. A revision whose renderer is no longer published fails with a message that names its schema and tree. See [#1263](https://github.com/DarkPyonix/compose-rust/issues/1263).
