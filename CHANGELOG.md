@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### The macOS start report names the first frame a window drew
+
+A macOS window draws its first frame before it is on the screen, and `compose-rust: first frame drawn` was printed only for the one after it. A run that ended early could end without the line. It is now printed for the first frame.
+
 ### A mouse wheel is no longer reported as a drag
 
 A node with `on_nested_scroll` could hear a mouse wheel's steps as `Drag` with no pointer type. It happened when the wheel turned again at the moment the scroll before it ended. Those steps now say `Wheel` and `Mouse`, as the others do.

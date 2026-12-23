@@ -143,7 +143,7 @@ class MacosWindowBackend(
      * Told of every window this opens, once its scene is set and before the loop draws it:
      * where the multi-window run prints the start report and starts a parity run.
      */
-    var onOpened: ((MacosWindow) -> Unit)? = null
+    internal var onOpened: ((MacosWindow, OpeningFrame) -> Unit)? = null
 
     /**
      * Where the pointer is on the screen and whether its primary button is held. The system's
@@ -177,6 +177,8 @@ class MacosWindowBackend(
             ),
             topLeft = if (x != null && y != null) wholePoints(x) to wholePoints(y) else null,
         )
+        // Before the content is set, which is when the first frame is drawn.
+        val opening = OpeningFrame(created)
         val frames = MacosSceneFrames()
         // Its own menus, anchored in its own pixels, put up between its frames.
         val osMenu = if (scene != null) MacosOsMenuLoop({ created.window }, created::requestFrame) else null
@@ -209,7 +211,7 @@ class MacosWindowBackend(
         if (!config.resizable) window.setResizable(false)
         if (config.colorScheme != ColorScheme.FollowSystem) window.setColorScheme(config.colorScheme)
         startTurns()
-        onOpened?.invoke(created)
+        onOpened?.invoke(created, opening)
         return window
     }
 
