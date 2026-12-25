@@ -37,9 +37,26 @@
 //! `--parity` is that window with a title and a smallest size of its own, for
 //! `scripts/parity/linux.sh`, which reads both back from the display server.
 //!
+//! `--frame-clock` is a screen that changes on every frame and asks for the next one from
+//! inside each, which is an animation that never ends. `--frame-clock-windows` is the same in
+//! two windows. With `DXC_REPORT_FRAMES` set the renderer says how often the Host was called
+//! against how often each window's display refreshed, and `.github/scripts/frame-clock-check.sh`
+//! reads that: a window may give the Host no more frames than its display shows.
+//!
+//! `--accessibility-still` is a box whose width changes on every frame while what it says
+//! never does, and `--accessibility-one-label` is a thousand lines of which the first changes
+//! its text on every frame. Both ask for the next frame from inside each. With
+//! `DXC_REPORT_ACCESSIBILITY` set the renderer says what its accessibility described and
+//! sent, and `.github/scripts/accessibility-update-check.sh` reads that.
+//!
+//! `--parity-scene=<name>` is one of the scenes `scripts/parity/scenes.sh` measures against
+//! the same screen written in Compose; `parity_scene.rs` says what each one is.
+//!
 //! The call to launch stays in the binary because the branch is decided at run time.
 //! That is what makes the renderer a load-time dependency of this executable rather than
 //! a library the linker drops for being unused.
+
+mod parity_scene;
 
 use compose_rust::boundary::STATUS_OK;
 use compose_rust::protocol::{HostEvent, Mutation, PropertyValue, ProtocolError};
@@ -623,6 +640,121 @@ fn end_soak_when_drawn(target: u32) {
     });
 }
 
+/// Titles of the two `--frame-clock-windows` windows.
+const CLOCK_TITLES: [&str; 2] = ["frame clock one", "frame clock two"];
+
+/// One line of text that changes on every frame.
+#[Composable]
+fn ClockScreen(tick: MutableState<u32>) {
+    let current = tick.get();
+    Column!({
+        Text!(format!("frame {current}"));
+    });
+}
+
+/// A box that grows and shrinks on every frame and says the same thing throughout: only its
+/// layout changes.
+#[Composable]
+fn StillScreen(tick: MutableState<u32>) {
+    let width = 200.0 + (tick.get() % 200) as f32;
+    Box!(modifier = Modifier.width(width), {
+        Text!("still");
+    });
+}
+
+/// A thousand lines, the first of which changes its text on every frame.
+#[Composable]
+fn OneLabelScreen(tick: MutableState<u32>) {
+    let current = tick.get();
+    Column!({
+        Text!(format!("changing {current}"));
+        for row in 1..1000u32 {
+            Text!(format!("line {row}"));
+        }
+    });
+}
+
+/// The same line in each of two windows, side by side.
+#[Composable]
+fn ClockWindows(tick: MutableState<u32>) {
+    let current = tick.get();
+    clock_window(0, current);
+    clock_window(1, current);
+}
+
+fn clock_window(index: usize, current: u32) {
+    Window!(
+        move || {},
+        title = CLOCK_TITLES[index],
+        position = (40.0 + 440.0 * index as f32, 80.0),
+        size = (400.0, 240.0),
+        content = move || {
+            Text!(format!("window {} frame {current}", index + 1));
+        },
+    );
+}
+
+/// An animation that never ends: every frame changes the screen and asks for the next.
+struct FrameClock {
+    inner: Recomposer,
+    tick: MutableState<u32>,
+}
+
+/// What a [`FrameClock`] shows.
+enum ClockKind {
+    Line,
+    Windows,
+    Still,
+    OneLabel,
+}
+
+impl FrameClock {
+    fn new(windows: bool) -> Self {
+        Self::of(if windows { ClockKind::Windows } else { ClockKind::Line })
+    }
+
+    fn of(kind: ClockKind) -> Self {
+        let tick = mutable_state_of(0u32);
+        let inner = match kind {
+            ClockKind::Line => Recomposer::new(move || ClockScreen(tick)),
+            ClockKind::Windows => Recomposer::new(move || ClockWindows(tick)),
+            ClockKind::Still => Recomposer::new(move || StillScreen(tick)),
+            ClockKind::OneLabel => Recomposer::new(move || OneLabelScreen(tick)),
+        };
+        Self { inner, tick }
+    }
+}
+
+impl Runtime for FrameClock {
+    fn batch(&self) -> &Batch {
+        self.inner.batch()
+    }
+
+    fn batch_mut(&mut self) -> &mut Batch {
+        self.inner.batch_mut()
+    }
+
+    fn rebuild(&mut self) {
+        self.inner.rebuild();
+    }
+
+    fn render(&mut self, frame_time_nanos: Option<u64>) {
+        if frame_time_nanos.is_some() {
+            self.tick.update(|tick| *tick = tick.wrapping_add(1));
+        }
+        self.inner.render(frame_time_nanos);
+    }
+
+    fn handle_event(&mut self, event: &HostEvent<'_>) -> Result<i64, ProtocolError> {
+        self.inner.handle_event(event)
+    }
+
+    /// Always ready, so the Host asks for another frame after every one it renders.
+    fn poll_work(&mut self, _context: &mut Context<'_>) -> Poll<()> {
+        Poll::Ready(())
+    }
+}
+
 /// Parses `--frame-soak` or `--frame-soak=<frames>`, returning `None` when not requested.
 fn frame_soak_argument() -> Option<u32> {
     for argument in std::env::args() {
@@ -661,6 +793,31 @@ fn main() {
             eprintln!("frame-soak: the renderer loop ended with status {status}");
             std::process::exit(1);
         }
+        return;
+    }
+    if let Some(scene) = parity_scene::argument() {
+        LaunchBuilder::new().launch_runtime(move || {
+            parity_scene::runtime(scene)
+        });
+        return;
+    }
+    if std::env::args().any(|argument| argument == "--frame-clock") {
+        LaunchBuilder::new().launch_runtime(|| Box::new(FrameClock::new(false)) as Box<dyn Runtime>);
+        return;
+    }
+    if std::env::args().any(|argument| argument == "--accessibility-still") {
+        LaunchBuilder::new().launch_runtime(|| Box::new(FrameClock::of(ClockKind::Still)) as Box<dyn Runtime>);
+        return;
+    }
+    if std::env::args().any(|argument| argument == "--accessibility-one-label") {
+        LaunchBuilder::new()
+            .launch_runtime(|| Box::new(FrameClock::of(ClockKind::OneLabel)) as Box<dyn Runtime>);
+        return;
+    }
+    if std::env::args().any(|argument| argument == "--frame-clock-windows") {
+        LaunchBuilder::new()
+            .windows()
+            .launch_runtime(|| Box::new(FrameClock::new(true)) as Box<dyn Runtime>);
         return;
     }
     if std::env::args().any(|argument| argument == "--self-check") {

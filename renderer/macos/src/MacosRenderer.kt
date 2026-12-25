@@ -235,20 +235,27 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
                     while (!dockIcon.tryApply(iconAsset)) delay(100)
                 }
             }
-            val strip = window.caption.value
-            ProvideOsMenu(osMenu.presenter) {
-                WindowContent(
-                    host,
-                    caption = WindowCaption(
-                        height = strip.height,
-                        buttonsWidth = strip.buttonsWidth,
-                        buttonsAtStart = strip.buttonsAtStart,
-                        insetTop = strip.insetTop,
-                        cornerRadius = strip.cornerRadius,
-                        plainHeight = strip.plainHeight,
-                        fullSize = asked?.chrome == Chrome.FullSize,
-                    ),
-                )
+            // A parity scene's Compose twin, drawn in place of the Host's tree so the two are
+            // measured in the same window with the same harness.
+            val twin = parityTwinContent()
+            if (twin != null) {
+                twin()
+            } else {
+                val strip = window.caption.value
+                ProvideOsMenu(osMenu.presenter) {
+                    WindowContent(
+                        host,
+                        caption = WindowCaption(
+                            height = strip.height,
+                            buttonsWidth = strip.buttonsWidth,
+                            buttonsAtStart = strip.buttonsAtStart,
+                            insetTop = strip.insetTop,
+                            cornerRadius = strip.cornerRadius,
+                            plainHeight = strip.plainHeight,
+                            fullSize = asked?.chrome == Chrome.FullSize,
+                        ),
+                    )
+                }
             }
         }
     }
@@ -263,12 +270,16 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     WindowStartReport.sceneCreated(opened.width, opened.height, opened.scale)
     window.onFrameDrawn = { width, height ->
         WindowStartReport.frameDrawn(width, height)
-        window.host?.describeForReaders()
         rendererIdleTrimmer.noteActivity()
     }
     startSingleWindowTurns(window, osMenu)
+    // How often the display refreshed against how often the Host was called, when asked.
+    MacosFrameClockReport.startFor(window.window)
     // The made-up input of a parity run, when `DXC_SYNTH` asks for it.
     startParityRun(window)
+    // The allocation, recomposition and phase measurement of a parity scene, when
+    // `DXC_PARITY_SCENE` asks for one.
+    startSceneMeasurement(window)
 
     application.activateIgnoringOtherApps(true)
     application.run()
@@ -307,27 +318,31 @@ internal fun installMacosDeclaredElementRoles() {
 }
 
 /**
- * Starts the run-loop turns and accessibility updates for the single-window Kotlin/Native
- * macOS path.
+ * Starts the run-loop turns for the single-window Kotlin/Native macOS path.
  *
  * The window hands its scene the input it hears from its own event handlers, so input needs
  * no turn. The scene's own work does: the coroutines its dispatcher holds and the frames an
  * animation or a state change asks for run only in a turn or a draw, and nothing asks AppKit
  * to draw when such work is waiting. `NSApplication.run()` never calls `pumpHost` on its own,
  * so a timer on the main run loop (in the common modes, so it also runs during a live resize
- * or menu tracking) takes one turn per frame. `listenForReader()` is enabled up front so the window's `NSAccessibility` tree is
- * populated from the first frame for VoiceOver and external `AXUIElement` / `System Events`
- * clients without waiting for an in-process `accessibilityChildren()` call.
+ * or menu tracking) takes one turn per frame.
+ *
+ * Accessibility is the window's own business. A frame its display's clock draws describes
+ * what changed once, and only while a reader listens: VoiceOver is on, or a client (VoiceOver, `System Events`, an
+ * `AXUIElement`) has asked the window for its children, which turns listening on and
+ * describes the tree before answering. Nothing here turns listening on, so a window nobody
+ * reads describes nothing, and nothing describes again after a draw, so a frame is
+ * described at most once. The one exception is a check that asks for a reader from the start
+ * ([readerFromTheStart]), on a machine where no outside reader is allowed to ask.
  *
  * [osMenu] is told after every frame and every turn, so an entry menu the content asked for
  * goes up right after the frame that asked, never from inside it.
  */
 internal fun startSingleWindowTurns(window: MacosWindow, osMenu: MacosOsMenuLoop? = null): NSTimer {
-    window.listenForReader()
+    if (readerFromTheStart) window.listenForReader()
     val previousOnFrameDrawn = window.onFrameDrawn
     window.onFrameDrawn = { width, height ->
         previousOnFrameDrawn?.invoke(width, height)
-        window.host?.describeForReaders()
         osMenu?.afterFrame()
     }
     var turning = false
@@ -424,3 +439,11 @@ internal fun configureSingleMacosWindow(window: MacosWindow, asked: Window?) {
         native.styleMask and NSWindowStyleMaskResizable.inv()
     }
 }
+
+/**
+ * Whether a window counts as having a reader from its first frame, the way it does once a
+ * reader has asked it something. For the accessibility checks on a CI runner, where no outside
+ * reader is trusted to ask: `DXC_ACCESSIBILITY_READER`, read once when the renderer starts.
+ * Without it nothing turns listening on but a reader's own question or VoiceOver.
+ */
+internal val readerFromTheStart: Boolean = System.getenv("DXC_ACCESSIBILITY_READER") != null

@@ -293,8 +293,10 @@ private fun SemanticsConfiguration.perform(action: Int, argument: String?, heigh
  * Pushed on change rather than asked for. What changes a tree is the screen changing, not
  * a frame being drawn, so this runs rarely even while something is animating.
  */
-internal class NativeSemantics(private val push: (List<AccessibleElement>) -> Unit) :
-    PlatformContext.SemanticsOwnerListener {
+internal class NativeSemantics(
+    private val report: AccessibilityReport? = null,
+    private val push: (List<AccessibleElement>) -> Unit,
+) : PlatformContext.SemanticsOwnerListener {
 
     private var owner: SemanticsOwner? = null
     private var changed = false
@@ -342,12 +344,15 @@ internal class NativeSemantics(private val push: (List<AccessibleElement>) -> Un
         // the listener reports is that a tree changed, and a tree that was placed
         // differently without changing says nothing: a control that moved is at a new
         // place and a reader pointed at the old one finds nothing there.
+        if (afterDrawing) report?.frame()
         if (!changed && !afterDrawing) return
         changed = false
         val owner = owner ?: return
         val described = owner.describe(density)
+        report?.described(described.size)
         if (described == last) return
         last = described
+        report?.sent(described.size)
         push(described)
     }
 
@@ -357,6 +362,7 @@ internal class NativeSemantics(private val push: (List<AccessibleElement>) -> Un
      * control offered it. Called from the window's listener, on the thread that pumps.
      */
     fun perform(id: Int, action: Int, argument: String?): Boolean {
+        report?.query()
         val node = owner?.getAllSemanticsNodes(mergingEnabled = true)?.firstOrNull { it.id == id } ?: return false
         return node.config.perform(action, argument, node.size.height.toFloat(), node.size.width.toFloat())
     }
@@ -365,4 +371,74 @@ internal class NativeSemantics(private val push: (List<AccessibleElement>) -> Un
     // crossing. A screen that is animating is placed anew on every frame and says the
     // same thing about itself throughout.
     private var last: List<AccessibleElement> = emptyList()
+}
+
+/**
+ * Counts what one window's accessibility does and says it on standard error once a second, so
+ * a check can tell an animation that sends a reader nothing from one that sends everything.
+ *
+ * Each line reads `compose-rust: accessibility window=<n> millis=<t> frames=<F>
+ * described=<D> sent=<S> reader_queries=<Q> off_thread=<O>`, every count from when the window
+ * opened: F frames drawn, D semantics nodes described, S elements handed to the platform,
+ * Q requests a reader made, and O of those that arrived on a thread other than the scene's.
+ * Only counting happens here: nothing is described or sent because of it, and a frame costs
+ * a few increments and a clock read, with the line built once a second.
+ *
+ * Off unless `DXC_REPORT_ACCESSIBILITY` is set; [forWindow] answers null then.
+ */
+internal class AccessibilityReport(
+    private val window: Int,
+    private val onSceneThread: () -> Boolean,
+    private val emit: (String) -> Unit = { java.lang.System.err.println(it) },
+) {
+    private val started = kotlin.time.TimeSource.Monotonic.markNow()
+    private var lastLine = 0L
+    private var frames = 0L
+    private var described = 0L
+    private var sent = 0L
+    private var queries = 0L
+    private var offThread = 0L
+
+    /** A frame was drawn; says the counts when a second has passed since they were last said. */
+    fun frame() {
+        frames++
+        val millis = started.elapsedNow().inWholeMilliseconds
+        if (millis - lastLine < 1000L) return
+        lastLine = millis
+        emit(
+            "compose-rust: accessibility window=$window millis=$millis frames=$frames" +
+                " described=$described sent=$sent reader_queries=$queries off_thread=$offThread",
+        )
+    }
+
+    fun described(nodes: Int) {
+        described += nodes
+    }
+
+    fun sent(elements: Int) {
+        sent += elements
+    }
+
+    /** A reader asked the window something; counted against the thread it arrived on. */
+    fun query() {
+        queries++
+        if (!onSceneThread()) offThread++
+    }
+
+    companion object {
+        private val enabled: Boolean = java.lang.System.getenv("DXC_REPORT_ACCESSIBILITY") != null
+
+        private var opened = 0
+
+        /**
+         * A report for the next window to open, when accessibility is being reported; null
+         * otherwise. [onSceneThread] answers whether the calling thread is that window's
+         * scene thread.
+         */
+        fun forWindow(onSceneThread: () -> Boolean): AccessibilityReport? {
+            if (!enabled) return null
+            opened += 1
+            return AccessibilityReport(opened, onSceneThread)
+        }
+    }
 }

@@ -34,6 +34,8 @@
 #       Copy each compose-rust-renderer-v<version>-<target>.tar.gz in <in-dir>, after checking
 #       it against its .sha256, to <out-dir> under its schema name with a .sha256 to match.
 #   schema-renderer.sh source <hash> <tree> <commit> <out-dir>
+#       SCHEMA_RENDERER_FEATURES, when set, adds a `features <list>` line: the renderer build
+#       features they were built with. A promote refuses renderers built with framePhases.
 #   schema-renderer.sh plan <hash> <tree> <assets-file>
 #       Prints publish=false when every asset for <hash> and <tree> is already in
 #       <assets-file> (one asset name per line, as the release lists them), publish=true
@@ -171,6 +173,10 @@ cmd_source() { # hash tree commit out
     name="$(source_name "$1" "$2")" || exit 1
     mkdir -p "$4"
     printf 'commit %s\nrenderer-tree %s\n' "$3" "${2//[[:space:]]/}" > "$4/$name"
+    # The renderer build features they carry, framePhases for the development renderers.
+    if [[ -n "${SCHEMA_RENDERER_FEATURES:-}" ]]; then
+        printf 'features %s\n' "$SCHEMA_RENDERER_FEATURES" >> "$4/$name"
+    fi
 }
 
 cmd_plan() { # hash tree assets-file
@@ -305,6 +311,11 @@ promote_into() { # hash tree work
             return 1
         fi
     done < <(all_assets "$hash" "$tree")
+    # A release renderer records no frame phases, and these were built to.
+    if grep -qE '^features .*\bframePhases\b' "$work/$(source_name "$hash" "$tree")"; then
+        echo "::notice::the renderers on $RELEASE for schema 0x$(digits "$hash") and renderer tree $(tree_digits "$tree") were built with framePhases, which a release renderer is built without, so the release builds its own" >&2
+        return 1
+    fi
     if ! grep -qxF "renderer-tree $tree" "$work/$(source_name "$hash" "$tree")"; then
         echo "::notice::the .source on $RELEASE for schema 0x$(digits "$hash") and renderer tree $(tree_digits "$tree") names another renderer/ tree than this commit's ($tree), so the release builds its own" >&2
         return 1

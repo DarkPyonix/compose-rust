@@ -68,6 +68,18 @@ import dev.darkpyonix.composerust.protocol.WindowSizeClass
 import dev.darkpyonix.composerust.runtime.windowHeightClassOf
 import dev.darkpyonix.composerust.runtime.windowSizeClassOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.layout.IntrinsicMeasurable
+import androidx.compose.ui.layout.IntrinsicMeasureScope
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.node.LayoutModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.invalidateMeasurement
+import androidx.compose.ui.unit.IntOffset
+import dev.darkpyonix.composerust.ui.node.NodeModifiers
+import dev.darkpyonix.composerust.ui.node.RenderNodeObserver
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
@@ -131,7 +143,7 @@ internal fun List<ProtocolModifier>.toComposeModifier(
     nodeId: Int,
     dispatcher: EventDispatcher,
     theme: ResolvedTheme,
-    animated: (() -> dev.darkpyonix.composerust.ui.node.AnimatedNode)? = null,
+    animated: (() -> dev.darkpyonix.composerust.ui.node.AnimatedNode?)? = null,
     containerClickHandler: Long? = null,
     containerEnabled: Boolean = true,
     containerShape: Shape? = null,
@@ -140,6 +152,7 @@ internal fun List<ProtocolModifier>.toComposeModifier(
     allowPadding: Boolean = true,
     pointerEvents: Modifier? = null,
     motionFinished: ((initialValue: IntSize, targetValue: IntSize) -> Unit)? = null,
+    slots: NodeModifiers? = null,
     /**
      * Where a press on this node puts its scale, for a node that can be pressed. The scale
      * is applied here, outside everything the node draws, so its fill, border and shadow
@@ -153,6 +166,10 @@ internal fun List<ProtocolModifier>.toComposeModifier(
      */
     roundWidthUp: Boolean = false,
 ): Modifier {
+    // Where this list is a node's own slots, a value that is only drawn, placed or measured
+    // is read from its slot there, when it is needed, rather than taken into the chain now.
+    // A new value then reaches the screen without the chain being built again: the slot
+    // writes nothing a composition reads unless what the chain is built with changes.
     // The last Shape or ShapeRole in the list is what clips, what the border
     // follows and what the background fills, whatever their order in the chain.
     val shape = resolvedShape(theme)
@@ -382,13 +399,18 @@ internal fun List<ProtocolModifier>.toComposeModifier(
             is ProtocolModifier.FillMaxWidth -> chain.fillMaxWidth()
             is ProtocolModifier.FillMaxHeight -> chain.fillMaxHeight()
             is ProtocolModifier.Width ->
-                if (roundWidthUp) chain.widthRoundedUp(value.value.dp) else chain.width(value.value.dp)
-            is ProtocolModifier.Height -> chain.height(value.value.dp)
+                when {
+                    slots != null -> chain.then(SlotSizeElement(slots, index, roundWidthUp))
+                    roundWidthUp -> chain.widthRoundedUp(value.value.dp)
+                    else -> chain.width(value.value.dp)
+                }
+            is ProtocolModifier.Height ->
+                if (slots != null) chain.then(SlotSizeElement(slots, index, roundWidthUp)) else chain.height(value.value.dp)
             is ProtocolModifier.Size ->
-                if (roundWidthUp) {
-                    chain.widthRoundedUp(value.width.dp).height(value.height.dp)
-                } else {
-                    chain.size(value.width.dp, value.height.dp)
+                when {
+                    slots != null -> chain.then(SlotSizeElement(slots, index, roundWidthUp))
+                    roundWidthUp -> chain.widthRoundedUp(value.width.dp).height(value.height.dp)
+                    else -> chain.size(value.width.dp, value.height.dp)
                 }
             is ProtocolModifier.SizeIn -> chain.sizeIn(
                 minWidth = if (value.minWidth.isNaN()) Dp.Unspecified else value.minWidth.dp,
@@ -408,7 +430,12 @@ internal fun List<ProtocolModifier>.toComposeModifier(
             is ProtocolModifier.Background -> theme.brush(value.paint)?.let { brush ->
                 val holder = if (!backgroundSeen) animated?.invoke() else null
                 backgroundSeen = true
-                if (holder == null) chain.background(brush, shape) else chain.animatedBackground(brush, shape, holder)
+                when {
+                    slots != null && value.paint is dev.darkpyonix.composerust.protocol.Paint.Literal ->
+                        chain.slotBackground(slots, index, shape, holder, nodeId)
+                    holder == null -> chain.background(brush, shape)
+                    else -> chain.animatedBackground(brush, shape, holder, nodeId)
+                }
             } ?: chain.composed { reportUnknownBrush(nodeId, value.paint, dispatcher) }
             is ProtocolModifier.Clickable -> {
                 pressableAttached = true
@@ -446,6 +473,14 @@ internal fun List<ProtocolModifier>.toComposeModifier(
                 theme.brush(value.paint)?.let { brush ->
                 val holder = if (!borderSeen) animated?.invoke() else null
                 borderSeen = true
+                // A literal colour in the node's own slot is read while drawing, so a new one
+                // only draws the border again.
+                val literal = slots != null && value.paint is dev.darkpyonix.composerust.protocol.Paint.Literal
+                val slotColour: (() -> Color)? = if (literal) {
+                    { (slots!!.live(index) as? ProtocolModifier.Border)?.paint.literalColour() }
+                } else {
+                    null
+                }
                 fun drawn(base: Modifier, paint: Brush): Modifier = when {
                     borderDash != null -> base.dashedBorder(
                         value.width.dp,
@@ -454,11 +489,17 @@ internal fun List<ProtocolModifier>.toComposeModifier(
                         borderDash.dashDp.dp,
                         borderDash.gapDp.dp,
                         holder,
+                        if (paint === brush) slotColour else null,
+                        nodeId,
                     )
+                    // The paint given is the hover's while the mouse is over the node, which
+                    // the slot's colour must not cover.
+                    slotColour != null && paint === brush ->
+                        base.animatedBorder(value.width.dp, paint, shape, holder, nodeId, slotColour)
                     // Compose's own border until an animation first plays on this one, then the
                     // layer that can repaint it in the draw phase.
                     holder != null && holder.borderAnimated.value ->
-                        base.animatedBorder(value.width.dp, paint, shape, holder)
+                        base.animatedBorder(value.width.dp, paint, shape, holder, nodeId)
                     else -> base.border(value.width.dp, paint, shape)
                 }
                 // A hover style that names a border colour swaps this border's paint while
@@ -526,7 +567,15 @@ internal fun List<ProtocolModifier>.toComposeModifier(
             //
             // Absolute, not relative to the reading direction: the Host's coordinates are
             // the screen's, and a right-to-left page has already been laid out as one.
-            is ProtocolModifier.Offset -> chain.absoluteOffset(value.x.dp, value.y.dp)
+            is ProtocolModifier.Offset -> if (slots == null) {
+                chain.absoluteOffset(value.x.dp, value.y.dp)
+            } else {
+                // Read while placing, so a new offset moves the node and measures nothing.
+                chain.absoluteOffset {
+                    val shown = slots.live(index) as? ProtocolModifier.Offset ?: value
+                    IntOffset(shown.x.dp.roundToPx(), shown.y.dp.roundToPx())
+                }
+            }
             is ProtocolModifier.RequiredSize -> chain.requiredSize(value.width.dp, value.height.dp)
             is ProtocolModifier.BorderEach -> {
                 val paints = listOf(value.topPaint, value.rightPaint, value.bottomPaint, value.leftPaint)
@@ -577,12 +626,14 @@ internal fun List<ProtocolModifier>.toComposeModifier(
                     if (shown) {
                         holder!!.matrix.copyInto(matrix)
                     } else {
-                        matrix[0] = value.a
-                        matrix[1] = value.b
-                        matrix[2] = value.c
-                        matrix[3] = value.d
-                        matrix[4] = value.e
-                        matrix[5] = value.f
+                        // The slot's current matrix, read in the layer phase.
+                        val current = slots?.live(index) as? ProtocolModifier.Transform ?: value
+                        matrix[0] = current.a
+                        matrix[1] = current.b
+                        matrix[2] = current.c
+                        matrix[3] = current.d
+                        matrix[4] = current.e
+                        matrix[5] = current.f
                     }
                 }
             }
@@ -593,6 +644,12 @@ internal fun List<ProtocolModifier>.toComposeModifier(
             is ProtocolModifier.Transform3D -> {
                 val holder = if (!transform3DSeen) animated?.invoke() else null
                 transform3DSeen = true
+                // A matrix the Host can change is read from its slot in the layer phase, the
+                // same way an animation's is, and solved again once per new value. The layers
+                // are the changing kind from the start: switching to them on the first change
+                // would build the chain again and measure the node again. A chain built
+                // without slots has a fixed matrix and keeps the fewest layers.
+                val changing = slots != null
                 val base = floatArrayOf(value.m0, value.m1, value.m2, value.m3, value.m4, value.m5, value.m6, value.m7, value.m8, value.m9, value.m10, value.m11, value.m12, value.m13, value.m14, value.m15)
                 if (holder != null && holder.transform3DAnimated.value) {
                     // An animation plays on this matrix: the layers read what it shows in
@@ -601,11 +658,33 @@ internal fun List<ProtocolModifier>.toComposeModifier(
                     // origin and backface-visibility stay the modifier's.
                     val plan = Transform3DPlan()
                     var solvedVersion = Int.MIN_VALUE
+                    var solvedFor: ProtocolModifier? = null
                     chain.changingPerspectiveTransform(value.originX, value.originY) {
                         val version = holder.transform3DVersion.intValue
-                        if (version != solvedVersion) {
+                        val current = if (changing) slots!!.live(index) else value
+                        if (version != solvedVersion || current !== solvedFor) {
                             solvedVersion = version
-                            plan.solve(if (holder.transform3DShown) holder.matrix3D else base, value.backfaceHidden)
+                            solvedFor = current
+                            val matrix = if (holder.transform3DShown) {
+                                holder.matrix3D
+                            } else {
+                                (current as? ProtocolModifier.Transform3D)?.let { matrixOf(it, base) } ?: base
+                            }
+                            plan.solve(matrix, value.backfaceHidden)
+                        }
+                        plan
+                    }
+                } else if (changing) {
+                    val plan = Transform3DPlan()
+                    var solvedFor: ProtocolModifier? = null
+                    chain.changingPerspectiveTransform(value.originX, value.originY) {
+                        val current = slots!!.live(index)
+                        if (current !== solvedFor) {
+                            solvedFor = current
+                            plan.solve(
+                                (current as? ProtocolModifier.Transform3D)?.let { matrixOf(it, base) } ?: base,
+                                value.backfaceHidden,
+                            )
                         }
                         plan
                     }
@@ -622,12 +701,14 @@ internal fun List<ProtocolModifier>.toComposeModifier(
             is ProtocolModifier.Alpha -> {
                 val holder = if (!alphaSeen) animated?.invoke() else null
                 alphaSeen = true
+                // The slot's current opacity is read while drawing.
+                fun current(): Float = (slots?.live(index) as? ProtocolModifier.Alpha)?.value ?: value.value
                 if (holder == null) {
-                    chain.groupAlpha { value.value }
+                    chain.groupAlpha { current() }
                 } else {
                     chain.groupAlpha {
                         val shown = holder.alpha.floatValue
-                        if (shown.isNaN()) value.value else shown
+                        if (shown.isNaN()) current() else shown
                     }
                 }
             }
@@ -636,6 +717,15 @@ internal fun List<ProtocolModifier>.toComposeModifier(
         if (index == pointerAfter && pointerEvents != null) masked.then(pointerEvents) else masked
     }
     return beforePadding(attachUnboundedWidthIfNeeded(folded))
+}
+
+/** The sixteen values of [value], written into [into]. */
+private fun matrixOf(value: ProtocolModifier.Transform3D, into: FloatArray): FloatArray {
+    into[0] = value.m0; into[1] = value.m1; into[2] = value.m2; into[3] = value.m3
+    into[4] = value.m4; into[5] = value.m5; into[6] = value.m6; into[7] = value.m7
+    into[8] = value.m8; into[9] = value.m9; into[10] = value.m10; into[11] = value.m11
+    into[12] = value.m12; into[13] = value.m13; into[14] = value.m14; into[15] = value.m15
+    return into
 }
 
 /**
@@ -722,7 +812,9 @@ private fun Modifier.animatedBackground(
     brush: Brush,
     shape: Shape,
     holder: dev.darkpyonix.composerust.ui.node.AnimatedNode,
+    nodeId: Int,
 ): Modifier = drawWithCache {
+    RenderNodeObserver.onBuildDrawCache?.invoke(nodeId)
     val outline = if (shape === RectangleShape) null else shape.createOutline(size, layoutDirection, this)
     onDrawBehind {
         val shown = holder.backgroundOverride()
@@ -744,8 +836,11 @@ private fun Modifier.animatedBorder(
     width: Dp,
     brush: Brush,
     shape: Shape,
-    holder: dev.darkpyonix.composerust.ui.node.AnimatedNode,
+    holder: dev.darkpyonix.composerust.ui.node.AnimatedNode?,
+    nodeId: Int,
+    colour: (() -> Color)? = null,
 ): Modifier = drawWithCache {
+    RenderNodeObserver.onBuildDrawCache?.invoke(nodeId)
     val stroke = width.toPx().coerceIn(0f, minOf(size.width, size.height) / 2f)
     val half = stroke / 2f
     val inner = Size((size.width - stroke).coerceAtLeast(0f), (size.height - stroke).coerceAtLeast(0f))
@@ -754,10 +849,13 @@ private fun Modifier.animatedBorder(
     onDrawWithContent {
         drawContent()
         if (stroke > 0f) {
-            val shown = holder.borderOverride()
+            val shown = holder?.borderOverride()
+            val own = colour?.invoke() ?: Color.Unspecified
             translate(half, half) {
                 if (shown != null) {
                     drawOutline(outline, color = shown, style = style)
+                } else if (own.isSpecified) {
+                    drawOutline(outline, color = own, style = style)
                 } else {
                     drawOutline(outline, brush, style = style)
                 }
@@ -777,7 +875,10 @@ private fun Modifier.dashedBorder(
     dash: Dp,
     gap: Dp,
     holder: dev.darkpyonix.composerust.ui.node.AnimatedNode? = null,
+    colour: (() -> Color)? = null,
+    nodeId: Int = 0,
 ): Modifier = drawWithCache {
+    RenderNodeObserver.onBuildDrawCache?.invoke(nodeId)
     val stroke = width.toPx().coerceIn(0f, minOf(size.width, size.height) / 2f)
     val half = stroke / 2f
     val inner = Size((size.width - stroke).coerceAtLeast(0f), (size.height - stroke).coerceAtLeast(0f))
@@ -794,15 +895,134 @@ private fun Modifier.dashedBorder(
         drawContent()
         if (stroke > 0f) {
             val shown = holder?.borderOverride()
+            val own = colour?.invoke() ?: Color.Unspecified
             translate(half, half) {
                 if (shown != null) {
                     drawOutline(outline, color = shown, style = style)
+                } else if (own.isSpecified) {
+                    drawOutline(outline, color = own, style = style)
                 } else {
                     drawOutline(outline, brush, style = style)
                 }
             }
         }
     }
+}
+
+/**
+ * A background filled with the literal colour in slot [index] of [slots], read while
+ * drawing, so a new colour draws the node again and builds nothing. An animation playing
+ * on the background shows its own colour instead, as [animatedBackground] does.
+ */
+private fun Modifier.slotBackground(
+    slots: NodeModifiers,
+    index: Int,
+    shape: Shape,
+    holder: dev.darkpyonix.composerust.ui.node.AnimatedNode?,
+    nodeId: Int,
+): Modifier = drawWithCache {
+    RenderNodeObserver.onBuildDrawCache?.invoke(nodeId)
+    val outline = if (shape === RectangleShape) null else shape.createOutline(size, layoutDirection, this)
+    onDrawBehind {
+        val shown = holder?.backgroundOverride()
+        val colour = shown ?: (slots.live(index) as? ProtocolModifier.Background)?.paint.literalColour()
+        if (outline == null) drawRect(color = colour) else drawOutline(outline, color = colour)
+    }
+}
+
+/** The colour a literal paint names, or unspecified for any other paint. */
+private fun dev.darkpyonix.composerust.protocol.Paint?.literalColour(): Color =
+    if (this is dev.darkpyonix.composerust.protocol.Paint.Literal) Color(argb) else Color.Unspecified
+
+/**
+ * A width, a height or both, read from slot [index] of [slots] while measuring, so a new
+ * size measures the node again and composes nothing. It sizes the way `Modifier.width`,
+ * `height` and `size` do: the size asked for, within what the parent allows, and a size
+ * that is not a number leaves that axis to the parent.
+ */
+private class SlotSizeElement(
+    val slots: NodeModifiers,
+    val index: Int,
+    /** A text's width, whose device pixels are rounded up; see [widthRoundedUp]. */
+    val roundWidthUp: Boolean,
+) : ModifierNodeElement<SlotSizeNode>() {
+    override fun create() = SlotSizeNode(slots, index, roundWidthUp)
+
+    override fun update(node: SlotSizeNode) {
+        node.slots = slots
+        node.index = index
+        node.roundWidthUp = roundWidthUp
+        node.invalidateMeasurement()
+    }
+
+    override fun equals(other: Any?): Boolean =
+        other is SlotSizeElement && other.slots === slots && other.index == index && other.roundWidthUp == roundWidthUp
+
+    override fun hashCode(): Int = index
+}
+
+private class SlotSizeNode(
+    var slots: NodeModifiers,
+    var index: Int,
+    var roundWidthUp: Boolean,
+) : Modifier.Node(), LayoutModifierNode {
+    private fun Density.widthPx(dp: Float): Int = if (roundWidthUp) widthPxRoundedUp(dp) else dp.dp.roundToPx()
+
+    private fun widthDp(): Float = when (val value = slots.live(index)) {
+        is ProtocolModifier.Width -> value.value
+        is ProtocolModifier.Size -> value.width
+        else -> Float.NaN
+    }
+
+    private fun heightDp(): Float = when (val value = slots.live(index)) {
+        is ProtocolModifier.Height -> value.value
+        is ProtocolModifier.Size -> value.height
+        else -> Float.NaN
+    }
+
+    /** [dp], which is [px] pixels, within [min] and [max], or -1 where it leaves the axis to the parent. */
+    private inline fun fixed(dp: Float, min: Int, max: Int, px: () -> Int): Int = when {
+        dp.isNaN() -> -1
+        dp.isInfinite() -> if (max == Constraints.Infinity) -1 else max
+        else -> px().coerceAtLeast(0).coerceIn(min, max)
+    }
+
+    override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
+        val widthDp = widthDp()
+        val heightDp = heightDp()
+        val width = fixed(widthDp, constraints.minWidth, constraints.maxWidth) { widthPx(widthDp) }
+        val height = fixed(heightDp, constraints.minHeight, constraints.maxHeight) { heightDp.dp.roundToPx() }
+        val child = Constraints(
+            minWidth = if (width < 0) constraints.minWidth else width,
+            maxWidth = if (width < 0) constraints.maxWidth else width,
+            minHeight = if (height < 0) constraints.minHeight else height,
+            maxHeight = if (height < 0) constraints.maxHeight else height,
+        )
+        val placeable = measurable.measure(child)
+        return layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
+    }
+
+    private fun IntrinsicMeasureScope.ownWidth(): Int {
+        val dp = widthDp()
+        return if (dp.isNaN() || dp.isInfinite()) -1 else widthPx(dp).coerceAtLeast(0)
+    }
+
+    private fun IntrinsicMeasureScope.ownHeight(): Int {
+        val dp = heightDp()
+        return if (dp.isNaN() || dp.isInfinite()) -1 else dp.dp.roundToPx().coerceAtLeast(0)
+    }
+
+    override fun IntrinsicMeasureScope.minIntrinsicWidth(measurable: IntrinsicMeasurable, height: Int): Int =
+        ownWidth().takeIf { it >= 0 } ?: measurable.minIntrinsicWidth(ownHeight().takeIf { it >= 0 } ?: height)
+
+    override fun IntrinsicMeasureScope.maxIntrinsicWidth(measurable: IntrinsicMeasurable, height: Int): Int =
+        ownWidth().takeIf { it >= 0 } ?: measurable.maxIntrinsicWidth(ownHeight().takeIf { it >= 0 } ?: height)
+
+    override fun IntrinsicMeasureScope.minIntrinsicHeight(measurable: IntrinsicMeasurable, width: Int): Int =
+        ownHeight().takeIf { it >= 0 } ?: measurable.minIntrinsicHeight(ownWidth().takeIf { it >= 0 } ?: width)
+
+    override fun IntrinsicMeasureScope.maxIntrinsicHeight(measurable: IntrinsicMeasurable, width: Int): Int =
+        ownHeight().takeIf { it >= 0 } ?: measurable.maxIntrinsicHeight(ownWidth().takeIf { it >= 0 } ?: width)
 }
 
 /**

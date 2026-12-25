@@ -5,6 +5,12 @@
 
 package dev.darkpyonix.composerust.ui.platform
 
+import dev.darkpyonix.composerust.runtime.framePhaseFrameDone
+import dev.darkpyonix.composerust.runtime.FramePhase
+import dev.darkpyonix.composerust.runtime.framePhase
+import dev.darkpyonix.composerust.runtime.framePhasePresent
+import dev.darkpyonix.composerust.runtime.framePhaseResizeDraw
+import dev.darkpyonix.composerust.runtime.framePhaseWindowTick
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -125,7 +131,12 @@ internal class Win32Window private constructor(
     private var editMenuFocused = false
 
     /** Handed to UI Automation, which the C side answers for. */
-    private val semantics = NativeSemantics { elements -> native.setAccessibility(elements) }
+    /** The thread this window was made on, which is the one its scene runs on. */
+    private val sceneThread = platform.windows.GetCurrentThreadId()
+
+    private val semantics = NativeSemantics(
+        AccessibilityReport.forWindow { platform.windows.GetCurrentThreadId() == sceneThread },
+    ) { elements -> native.setAccessibility(elements) }
 
     /** Where the scene's own work runs: here, on the thread that draws, once a frame. */
     private val work = FrameDispatcher()
@@ -307,7 +318,12 @@ internal class Win32Window private constructor(
         // anything that animates.
         var busy = true
         if (System.getenv("DXC_HITTEST_CHECK") == "1") native.debugHitTest()
-        while (!Win32Loop.closed) busy = step(busy)
+        while (!Win32Loop.closed) {
+            busy = step(busy)
+            // Between turns, where no frame is in flight: the frame report reads the Host
+            // frames and the display's refreshes together here, when frames are reported.
+            WindowsFrameClockReport.poll()
+        }
     }
 
     /** What [run] does before its loop: from here on a resize draws this window. */
@@ -576,10 +592,12 @@ internal class Win32Window private constructor(
             val shared = frameNanos
             nanos = if (shared != null) shared() else ownTime.next()
             ResizeMetrics.frameBegin()
+            framePhaseWindowTick(0)
             // While the window is changing size the C side asks for the frame in CPU
             // pixels, which it copies into the window before the resize returns.
             val drawn = if (Win32Loop.rasterFrameWanted) drawRasterFrame() else drawFrame()
             ResizeMetrics.frameEnd(size.width, size.height)
+            framePhaseFrameDone()
             if (drawn) {
                 painted = true
                 drew = true
@@ -648,13 +666,13 @@ internal class Win32Window private constructor(
         nativeViews.scaleSeen(measured.scale)
         // Submitted, not only recorded: a buffer presented before Skia's command list runs is
         // a buffer with nothing in it.
-        surface.flushAndSubmit(true)
+        framePhase(FramePhase.Draw) { surface.flushAndSubmit(true) }
         // Before the buffer is given to the screen, which takes it away.
         if (keepFrames) lastFrame = readSurface(surface, measured.width, measured.height)
         surface.close()
         target.close()
         // Waits for the screen, so there is no sleep after this.
-        native.endFrame()
+        framePhasePresent { native.endFrame() }
         return true
     }
 
@@ -667,6 +685,7 @@ internal class Win32Window private constructor(
      * between the two is not visible.
      */
     private fun drawRasterFrame(): Boolean {
+        framePhaseResizeDraw()
         val target = Win32Loop.beginRasterFrame() ?: return false
         val measured = native.measure()
         val fitted = IntSize(target.width, target.height)

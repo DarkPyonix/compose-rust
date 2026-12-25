@@ -1,5 +1,7 @@
 package dev.darkpyonix.composerust.ui.platform
 
+import dev.darkpyonix.composerust.runtime.AndroidFramePhases
+import dev.darkpyonix.composerust.runtime.FRAME_PHASES
 import android.app.Activity
 import dev.darkpyonix.composerust.foundation.NativeViewPlatform
 import dev.darkpyonix.composerust.protocol.HostEvent
@@ -138,6 +140,9 @@ object ComposeRustRuntime {
         restoreKey: String,
     ): AndroidActivityWindow? {
         val currentHost = host()
+        // The display's vsync ticks against the Host's frames, when the launch asked for them.
+        AndroidFrameClockReport.startIfAsked(activity)
+        if (FRAME_PHASES) AndroidFramePhases.attach(activity)
         // Battery Saver, told to the Host before the first frame the first Activity draws,
         // and listened for on the application's context for as long as the process lives.
         if (powerMode == null) {

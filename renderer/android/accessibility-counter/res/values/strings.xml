@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="name">compose-rust accessibility counter</string>
+    <string name="description">Counts the accessibility events of the application under test.</string>
+</resources>

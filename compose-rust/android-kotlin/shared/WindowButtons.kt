@@ -29,10 +29,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import dev.darkpyonix.composerust.design.CaptionSide
 import dev.darkpyonix.composerust.design.CaptionStyle
+import dev.darkpyonix.composerust.ui.node.hostTestTag
 
 /**
  * What the three window buttons do, supplied by whoever owns the window.
@@ -160,7 +160,7 @@ private fun WindowButtonCell(
     }
     Row(
         modifier = Modifier
-            .testTag(windowButtonTestTag(button))
+            .hostTestTag(windowButtonTestTag(button))
             .semantics { contentDescription = mark.label }
             .size(width = style.buttonWidth, height = style.buttonHeight)
             .clip(style.shape)

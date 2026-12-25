@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: ./build-sample-ios.sh <sample> [--release]
+# Usage: ./build-sample-ios.sh <sample> [--release] [--features=<list>]
 #
 # Wraps one sample in an iOS application bundle for the simulator.
 #
@@ -33,9 +33,12 @@ die() {
 sample=""
 profile=debug
 cargo_profile=dev
+features=""
 for argument in "$@"; do
     case "$argument" in
         --release) profile=release; cargo_profile=release ;;
+        # Cargo features for the sample, frame-phases for the frame-phase check.
+        --features=*) features="${argument#--features=}" ;;
         -*) die "unknown option $argument" ;;
         *) sample="$argument" ;;
     esac
@@ -52,7 +55,8 @@ sdk_path="$(xcrun --sdk iphonesimulator --show-sdk-path)" ||
 
 target=aarch64-apple-ios-sim
 echo "==> building sample-$sample for $target"
-(cd "$repo_root" && cargo build --profile "$cargo_profile" --package "sample-$sample" --lib --target "$target")
+(cd "$repo_root" && cargo build --profile "$cargo_profile" --package "sample-$sample" --lib --target "$target" \
+    ${features:+--features "$features"})
 
 host="$repo_root/target/$target/$profile/libsample_${sample//-/_}.a"
 [[ -f "$host" ]] || die "no static library at $host" \

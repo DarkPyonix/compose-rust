@@ -77,6 +77,10 @@ OUT_DIR="$BUILD_DIR/ios/$target"
 LOG_DIR="$BUILD_DIR/ios-logs"
 rm -rf "$OUT_DIR"
 mkdir -p "$OUT_DIR" "$LOG_DIR"
+# The frame-phase build, when COMPOSE_RUST_FRAME_PHASES=1 asks for it: the build constant is
+# on for this build and back off when it ends.
+source "$PROJECT_DIR/scripts/frame-phases-variant.sh"
+frame_phases_variant_begin
 
 # Compiling the module gives us the klib and, in the debug log, the exact set of dependency
 # klibs the compiler resolved. Scraping the build's own log is how the desktop script gets
@@ -191,3 +195,4 @@ echo
 echo "exported boundary symbols:"
 grep " T _compose_rust_renderer" "$symbols_file"
 webview_variant_mark "$OUT_DIR"
+frame_phases_variant_mark "$OUT_DIR"

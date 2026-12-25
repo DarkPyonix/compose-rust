@@ -432,6 +432,12 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
      */
     private inline fun applyTransaction(call: ((Mutation) -> Unit) -> Unit) {
         val transaction = beginTransaction()
+        // Host time runs from here until the batch it returns starts to be decoded, which a
+        // connection says with hostReturned, and apply from there until the batch's snapshot
+        // is applied. A connection that does not say so is taken to have returned at its first
+        // mutation, or at the end of the call when it sent none.
+        val phases = if (FRAME_PHASES) activeFramePhases else null
+        if (FRAME_PHASES) phases?.begin(FramePhase.Host)
         try {
             try {
                 try {
@@ -442,8 +448,10 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
                     if (error is InterruptedException) throw error
                     transaction.errors += TableError(PROTOCOL_DECODE_ERROR, error.describe())
                 }
+                if (FRAME_PHASES) phases?.hostReturned()
                 commit(transaction)
             } finally {
+                if (FRAME_PHASES) phases?.end(FramePhase.Apply)
                 transaction.snapshot?.dispose()
                 transaction.snapshot = null
             }
@@ -474,6 +482,7 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
      * which reads no snapshot state.
      */
     private fun applyInTransaction(mutation: Mutation) {
+        if (FRAME_PHASES) activeFramePhases?.let { it.hostReturned(); it.countMutations(1) }
         val transaction = transactions[depth - 1]
         val snapshot = transaction.snapshot
             ?: Snapshot.takeMutableSnapshot().also { transaction.snapshot = it }
@@ -772,6 +781,10 @@ private fun ComposeRustTree(
     LaunchedEffect(clearFocusRevision) {
         if (clearFocusRevision > 0L) focusManager.clearFocus()
     }
+    // The recorder this composition's frames go to, and that the Host connection, the measure
+    // entry point and the window report to while it is composed.
+    val phaseRecorder = if (FRAME_PHASES) LocalFramePhaseRecorder.current else null
+    if (FRAME_PHASES) SideEffect { activeFramePhases = phaseRecorder }
     LaunchedEffect(host, frames, windowNodeId, servesFrames) {
         if (windowNodeId != 0 || !servesFrames) return@LaunchedEffect
         // Counted from the Host's start, not from the moment this loop began listening. The
@@ -781,7 +794,18 @@ private fun ComposeRustTree(
         // unrelated event to be drawn; in a window where none came, it waited for ever.
         serveFrameRequests(
             frames.counter,
-            awaitFrame = { onFrame -> withFrameNanos(onFrame) },
+            awaitFrame = { onFrame ->
+                val recorder = if (FRAME_PHASES) phaseRecorder else null
+                if (FRAME_PHASES && recorder != null) {
+                    // The tick is where a frame starts for a window that does not mark its own.
+                    withFrameNanos { nanos ->
+                        recorder.tick(windowNodeId)
+                        onFrame(nanos)
+                    }
+                } else {
+                    withFrameNanos { onFrame(it) }
+                }
+            },
             serve = host::renderFrame,
             alreadyServed = if (host.startedWith === frames) host.requestsBeforeStart else frames.counter.value,
         )
@@ -1629,8 +1653,9 @@ private fun NodeTable.paintAtTheTopOfTheWindow(roots: List<Int>): Paint? {
     var atTheRoot = true
     repeat(BAR_SEARCH_DEPTH) {
         val node = node(id) ?: return null
-        val painted = node.modifiers.firstNotNullOfOrNull {
-            (it as? ProtocolModifier.Background)?.paint
+        // Read live: a new background colour is written without composing the node again.
+        val painted = node.modifiers.indices.firstNotNullOfOrNull { index ->
+            (node.modifiers.live(index) as? ProtocolModifier.Background)?.paint
         }
         when (node.widget) {
             // Chrome, not the window. A bar or a picture takes the caption and paints that
