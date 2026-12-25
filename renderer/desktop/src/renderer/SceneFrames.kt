@@ -11,6 +11,8 @@ import androidx.compose.ui.scene.ComposeScene
 import androidx.compose.ui.scene.hasInvalidations
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
+import dev.darkpyonix.composerust.runtime.FramePhase
+import dev.darkpyonix.composerust.runtime.framePhase
 import kotlin.coroutines.CoroutineContext
 
 // A window's scene and the recomposer that drives it, made and drawn the way upstream's own
@@ -44,9 +46,12 @@ class SceneFrames(
 
     /** One frame: the recomposer's frame at [nanos], then layout, then drawing into [canvas]. */
     fun render(canvas: Canvas, nanos: Long) {
-        recomposer.performFrame(nanos)
-        scene.measureAndLayout()
-        scene.draw(canvas)
+        // Drawing settles the layout once more before it starts. Nothing runs between the two
+        // calls here, so there is nothing left for it to lay out, and the layout's time is all
+        // in the layout. The window adds handing the drawing to the GPU to the last phase.
+        framePhase(FramePhase.Compose) { recomposer.performFrame(nanos) }
+        framePhase(FramePhase.Layout) { scene.measureAndLayout() }
+        framePhase(FramePhase.Draw) { scene.draw(canvas) }
     }
 
     private var closed = false
