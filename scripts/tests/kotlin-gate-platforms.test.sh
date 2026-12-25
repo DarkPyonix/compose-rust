@@ -43,7 +43,8 @@ fi
 
 # mingwX64 needs Compose and skiko built for it and published locally first, which is an
 # hour of someone else's build. Where that has not been done the gate leaves it out, and
-# where it has the gate builds it; its tests run only on Windows.
+# where it has the gate builds it. Its tests are never the toolchain's to run: it links them
+# with MinGW, which cannot take MSVC's Skia, so desktop/scripts/test-windows.sh runs them.
 echo "$declared" | grep -qx mingwX64 || fail "no module declares mingwX64 any more"
 if [[ -d "$HOME/.m2/repository/org/thisisthepy/compose/ui/ui-mingwx64" ]]; then
     echo "$listed" | grep -qx mingwX64 ||
@@ -52,11 +53,8 @@ else
     echo "$listed" | grep -qx mingwX64 &&
         fail "Compose for mingwX64 is not published here and the gate still names mingwX64"
 fi
-case "$(uname -s)" in
-    MINGW*|MSYS*|CYGWIN*) ;;
-    *) echo "$testable" | grep -qx mingwX64 &&
-        fail "this is not Windows and the gate still runs the mingwX64 tests" ;;
-esac
+echo "$testable" | grep -qx mingwX64 &&
+    fail "the gate runs the mingwX64 tests through the toolchain, whose link has no Skia"
 # linuxArm64 is cross compiled and linked against arm64 libraries, so it is built only on
 # an x86-64 Linux machine that has them, and never tested.
 if echo "$declared" | grep -qx linuxArm64; then

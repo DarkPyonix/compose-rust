@@ -184,7 +184,9 @@ internal class IosOsMenuPresenter(private val window: UIWindow) : OsMenuPresente
     private fun triggerMenuPresentation(button: UIButton) {
         val primary = NSSelectorFromString("performPrimaryAction")
         if (button.respondsToSelector(primary)) {
-            button.performSelector(primary)
+            // Not through performSelector, which is declared to return an object: this returns
+            // nothing, and Kotlin would retain whatever was left in the return register.
+            button.performPrimaryAction()
         } else {
             button.sendActionsForControlEvents(UIControlEventTouchDown)
         }
