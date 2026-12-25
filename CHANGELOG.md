@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### An application crate gets its iOS bundle from one command
+
+`compose-rust-ios` builds an application crate for iOS, links the renderer of the same schema and writes a signed `.app` or `.ipa` for the simulator or a device. `compose-rust-ios run` installs a bundle on a simulator, launches it and waits for its first frame, for the marks the application prints and for a crash, with an exit code for each result. The iOS renderer bundle now carries `schema-hash.txt`, and the tool refuses a renderer of another schema.
+
 ### Video frames are copied once less on Linux, Windows and the web
 
 A decoded video frame is drawn from the picture the player gave. Before, these three copied each frame into a second bitmap and drew that, eight megabytes for a 1080p frame.
