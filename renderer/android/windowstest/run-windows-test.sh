@@ -59,6 +59,7 @@ status=0
 run fr53_android_second_window_is_a_second_activity \
     fr53_android_recreation_keeps_the_window \
     fr53_android_back_and_remove_close_the_activity \
+    fr53_restored_window_is_matched_by_restore_key \
     fr53_android_drag_to_split_requests_a_window || status=1
 
 trap 'adb shell settings delete global enable_freeform_support >/dev/null 2>&1 || true' EXIT

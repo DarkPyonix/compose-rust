@@ -28,6 +28,7 @@ private const val WAIT_MILLIS = 15_000L
 // What the windows check says (samples/owner-checks/src/windows_check.rs).
 private const val OPEN_SECOND = "Open a second window"
 private const val SECOND_WINDOW = "Second window"
+private const val SECOND_TITLE = "Owner checks: second window"
 private const val PRESS = "Count a press in every window"
 private const val NO_EVENT = "Last window event: none yet"
 private const val TAB_A = "Tab A"
@@ -130,6 +131,37 @@ class WindowsDeviceTest {
     }
 
     @Test
+    fun fr53_restored_window_is_matched_by_restore_key() {
+        val first = windowTasks().single()
+        openSecond()
+        val second = windowTasks().single { it != first }
+        pressInSecond()
+        shown(presses(1))
+        val process = processes().single()
+
+        // The system takes the process of an application in the background and keeps its tasks.
+        // `am kill` does the same, and does nothing until the application is in the background.
+        device.pressHome()
+        eventually({ "the process is still running" }) {
+            device.executeShellCommand("am kill $APP")
+            processes().isEmpty()
+        }
+        assertTrue("task $second is not in the recent tasks", second in recentTasks())
+
+        openFromRecents(SECOND_TITLE)
+        shown(SECOND_WINDOW)
+        // The new process knows nothing of the window but its key, and is asked by that.
+        shown("Last window event: WindowRequested \"second\"")
+        shown(presses(0))
+        assertTrue("a new process draws it", processes().single() != process)
+        assertTrue("the window is in the task it had: ${windowTasks()}", second in windowTasks())
+        // The revived Activity is the window: its own Back closes it.
+        focusSecond()
+        device.pressBack()
+        eventually({ "the revived Activity did not end: ${windowTasks()}" }) { second !in windowTasks() }
+    }
+
+    @Test
     fun fr53_android_drag_to_split_requests_a_window() {
         assertTrue(
             "a tear-off drag needs Android 15 (API 35); this is API ${Build.VERSION.SDK_INT}",
@@ -177,6 +209,17 @@ class WindowsDeviceTest {
         named(OPEN_SECOND).click()
         shown(SECOND_WINDOW)
         eventually({ "no second Activity: ${windowTasks()}" }) { windowTasks().size == 2 }
+    }
+
+    /** Opens the recent tasks and picks the one titled [title], as a user does. */
+    private fun openFromRecents(title: String) {
+        device.pressRecentApps()
+        var card: UiObject2? = null
+        eventually({ "no recent task is titled \"$title\"" }) {
+            card = device.findObject(By.descContains(title)) ?: device.findObject(By.text(title))
+            card != null
+        }
+        card!!.click()
     }
 
     private fun focusSecond() = shown(SECOND_WINDOW).click()
