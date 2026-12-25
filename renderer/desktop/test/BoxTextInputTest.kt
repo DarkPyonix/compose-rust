@@ -83,6 +83,10 @@ private fun screen(terminal: WidgetKind = WidgetKind.Box) = listOf(
 private val FakeHostConnection.textInputs: List<HostEvent.TextInput>
     get() = events.filterIsInstance<HostEvent.TextInput>()
 
+/** The handlers the key presses went to, in order. */
+private val FakeHostConnection.keyDowns: List<Long>
+    get() = events.filterIsInstance<HostEvent.KeyDown>().map { it.handlerId }
+
 private fun input(phase: Int, text: String) = HostEvent.TextInput(TERMINAL, TEXT_INPUT_HANDLER, phase, text)
 
 /** What an input method gives a focused node that is not a text field, and when. */
@@ -280,12 +284,12 @@ class BoxTextInputTest {
     }
 
     /**
-     * Column and Row take the property as Box does. Any other widget refuses it with an
+     * Column, Row and AbsoluteBox take the property as Box does. Any other widget refuses it with an
      * error and no input is attached, and a box without it gets none either.
      */
     @Test
-    fun fr5_2_on_text_input_is_only_for_box_column_and_row() = withSession {
-        for (kind in listOf(WidgetKind.Column, WidgetKind.Row)) {
+    fun fr5_2_on_text_input_is_only_for_containers_that_take_focus() = withSession {
+        for (kind in listOf(WidgetKind.Column, WidgetKind.Row, WidgetKind.AbsoluteBox)) {
             runComposeUiTest {
                 val connection = FakeHostConnection(screen(kind))
                 val input = show(connection)
@@ -313,6 +317,68 @@ class BoxTextInputTest {
             val errors = connection.events.filterIsInstance<HostEvent.ProtocolError>()
             assertEquals(listOf(TableError.UNSUPPORTED_PROPERTY), errors.map { it.code })
             assertTrue(!attached, "a node took text input without being able to")
+        }
+    }
+
+    /** Shows [connection]'s tree and has the Host ask for the focus of [nodeId], as a press does. */
+    private fun ComposeUiTest.requestFocusFromHost(connection: FakeHostConnection, nodeId: Int) {
+        lateinit var host: ComposeRustHost
+        setContent {
+            host = rememberComposeRustHost(connection)
+            ComposeRustContent(host)
+        }
+        waitForIdle()
+        runOnIdle {
+            connection.scheduleFrame(listOf(Mutation.RequestFocus(nodeId)))
+            host.renderFrame(0L)
+        }
+        waitForIdle()
+    }
+
+    /**
+     * An `AbsoluteBox`, which an element of an HTML page is drawn as, takes the focus the Host
+     * asks for, opens an input session and hears its keys and what is composed in it.
+     */
+    @Test
+    fun fr5_2_absolute_box_takes_the_focus_and_text_input() = withSession {
+        runComposeUiTest {
+            val sessions = mutableListOf<PlatformTextInputMethodRequest?>()
+            boxTextInputSessionObserver = { input, request ->
+                if (input.nodeId == TERMINAL) sessions += request
+            }
+            var captured: BoxTextInput? = null
+            boxTextInputHook = { captured = it }
+            val connection = FakeHostConnection(screen(WidgetKind.AbsoluteBox))
+            requestFocusFromHost(connection, TERMINAL)
+            assertEquals(1, sessions.size, "focus opened no session")
+            assertTrue(sessions.single() != null)
+
+            onNodeWithTag(nodeTestTag(TERMINAL)).performKeyInput { pressKey(Key.G) }
+            runOnIdle {
+                requireNotNull(captured).compose("한")
+                requireNotNull(captured).commit("한")
+            }
+            waitForIdle()
+            assertEquals(listOf(KEY_HANDLER), connection.keyDowns)
+            assertEquals(listOf(input(0, ""), input(1, "한"), input(2, "한")), connection.textInputs)
+        }
+    }
+
+    /** With a key handler alone it takes the focus and its keys too, and no input session. */
+    @Test
+    fun fr5_2_absolute_box_with_a_key_handler_takes_a_focus_request() = withSession {
+        runComposeUiTest {
+            var sessions = 0
+            boxTextInputSessionObserver = { _, _ -> sessions += 1 }
+            val tree = screen(WidgetKind.AbsoluteBox).filterNot {
+                it is Mutation.SetProp && it.property == PropertyKind.OnTextInput
+            }
+            val connection = FakeHostConnection(tree)
+            requestFocusFromHost(connection, TERMINAL)
+            onNodeWithTag(nodeTestTag(TERMINAL)).performKeyInput { pressKey(Key.G) }
+            waitForIdle()
+            assertEquals(listOf(KEY_HANDLER), connection.keyDowns)
+            assertEquals(0, sessions)
         }
     }
 

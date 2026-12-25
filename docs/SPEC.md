@@ -105,7 +105,7 @@ Host 상태가 변경되면 변경분만 전송하고, Renderer는 해당 노드
 
 #### FR-5.2 입력란이 아닌 노드의 IME 조합 (`Draft`, 이슈 #1155) `[leader, 2026-12-11]`
 - 터미널, 직접 그리는 코드 편집기, 캔버스 위 글자 도구처럼 `TextField`가 아닌 노드도 한글, 일본어, 중국어 조합을 받아야 합니다. 키 이벤트(FR-45)만으로는 조합이 되지 않기 때문입니다.
-- 포커스를 받을 수 있는 노드(`Box`, `Column`, `Row`)에 핸들러 속성 `OnTextInput`(`PropertyKind` 274)을 둡니다. 이 속성이 있으면 노드는 포커스 대상이 되고, 포커스를 가진 동안 Renderer가 Compose의 `PlatformTextInputModifierNode`와 `establishTextInputSession`으로 OS 입력기 세션을 엽니다. 포커스를 잃으면 세션을 닫습니다. macOS, Windows, Linux, Android, iOS, 웹 모두에서 엽니다. Ember의 화면은 모든 OS에서 같고, 휴대폰에서도 터미널을 쓰기 때문입니다. `Box`, `Column`, `Row`가 아닌 위젯에 `OnTextInput`이나 `TextInputCaret`을 쓰면 Renderer는 `UNSUPPORTED_PROPERTY`로 알리고 무시합니다. 스키마는 Rust에 정의하고 Kotlin은 codegen이 만듭니다.
+- 포커스를 받을 수 있는 노드(`Box`, `Column`, `Row`, `AbsoluteBox`)에 핸들러 속성 `OnTextInput`(`PropertyKind` 274)을 둡니다. 이 속성이 있으면 노드는 포커스 대상이 되고, 포커스를 가진 동안 Renderer가 Compose의 `PlatformTextInputModifierNode`와 `establishTextInputSession`으로 OS 입력기 세션을 엽니다. 포커스를 잃으면 세션을 닫습니다. macOS, Windows, Linux, Android, iOS, 웹 모두에서 엽니다. Ember의 화면은 모든 OS에서 같고, 휴대폰에서도 터미널을 쓰기 때문입니다. HTML 페이지의 상자는 `AbsoluteBox`(FR-42)로 그려지므로 함께 넣습니다. 이 네 위젯이 아닌 위젯에 `OnTextInput`이나 `TextInputCaret`을 쓰면 Renderer는 `UNSUPPORTED_PROPERTY`로 알리고 무시합니다. 스키마는 Rust에 정의하고 Kotlin은 codegen이 만듭니다.
 - **조합 상태는 Renderer가 가집니다(D5).** Host는 알림만 받고 조합 글자를 Renderer로 돌려보내지 않습니다.
 - Host 이벤트 `TextInput { phase, text }`(이벤트 태그 89, `EventPayloadType` 50)로 알립니다. `phase`는 0 조합 시작, 1 조합 갱신(지금 조합 중인 글자), 2 조합 끝(확정된 글자, 취소면 빈 글자), 3 조합 없이 바로 확정된 글자(영문 등)입니다. 3보다 큰 `phase`나 길이가 맞지 않는 레코드는 `ProtocolError`입니다. 지우기, 커서 이동 같은 편집 명령은 지금처럼 키 이벤트(FR-45)로 옵니다.
 - 후보 창의 위치: 노드는 속성 `TextInputCaret`(`PropertyKind` 275, 노드 안 dp 좌표의 `x, y, w, h`)로 캐럿 자리를 알립니다. Renderer는 그것을 루트 좌표로 옮겨 세션의 캐럿 사각형으로 넘기고, 없으면 노드의 사각형을 씁니다.
@@ -122,8 +122,9 @@ Host 상태가 변경되면 변경분만 전송하고, Renderer는 해당 노드
   7. 속성이 없는 노드는 동작이 지금과 같고, 기존 프로토콜 벡터의 바이트도 같습니다. 새 속성과 이벤트 종류가 스키마에 들어가므로 `schema-hash.txt`는 바뀝니다.
   8. 포커스를 잃거나 `OnTextInput`이나 노드가 지워질 때 열린 조합이 phase 2로 한 번 끝납니다(`fr5_2_removing_on_text_input_ends_the_composition`).
   9. Host가 소비한 글자 키는 조합을 시작하지 않고, 소비한 화살표 키는 입력기의 확정 글자를 막지 않습니다(`fr5_2_consumed_key_does_not_start_a_composition`, `fr5_2_consumed_arrow_keeps_input_method_text`).
-  10. `Box`, `Column`, `Row`가 아닌 위젯의 `OnTextInput`은 `UNSUPPORTED_PROPERTY`입니다(`fr5_2_on_text_input_is_only_for_box_column_and_row`).
+  10. `Box`, `Column`, `Row`, `AbsoluteBox`가 아닌 위젯의 `OnTextInput`은 `UNSUPPORTED_PROPERTY`입니다(`fr5_2_on_text_input_is_only_for_containers_that_take_focus`).
   11. 조합이 없을 때 입력기가 보내는 지우기(예: iOS 화면 키보드의 지우기)는 `Backspace`나 `Delete` 키 이벤트로 Host에 갑니다(`fr5_2_input_method_deletion_comes_as_a_key`).
+  12. 포커스 요청을 받은 `AbsoluteBox`가 입력기 세션을 열고 키를 받습니다. `OnTextInput` 없이 키 핸들러만 있어도 포커스와 키를 받습니다(`fr5_2_absolute_box_takes_the_focus_and_text_input`, `fr5_2_absolute_box_with_a_key_handler_takes_a_focus_request`).
 
 ### FR-6 Dioxus 렌더러 (`Done`)
 `dioxus-core` VirtualDom의 `Mutations`를 프로토콜 Mutation으로 변환하는 렌더러를 제공합니다.

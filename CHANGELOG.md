@@ -22,6 +22,10 @@ A macOS window draws its first frame before it is on the screen, and `compose-ru
 
 A node with `on_nested_scroll` could hear a mouse wheel's steps as `Drag` with no pointer type. It happened when the wheel turned again at the moment the scroll before it ended. Those steps now say `Wheel` and `Mouse`, as the others do.
 
+### An HTML element takes the focus, its keys and the input method
+
+An `AbsoluteBox` with a key handler, which is what an element of an HTML page is drawn as, takes the focus the Host asks for and hears its keys. It also takes `OnTextInput`, so Korean, Japanese and Chinese can be composed in it. Before, the focus request found nothing to focus and `OnTextInput` was refused with `UNSUPPORTED_PROPERTY`.
+
 ### Video frames are copied once less on Linux, Windows and the web
 
 A decoded video frame is drawn from the picture the player gave. Before, these three copied each frame into a second bitmap and drew that, eight megabytes for a 1080p frame.
