@@ -58,6 +58,8 @@ fun main() {
     dev.darkpyonix.composerust.ui.platform.ClipboardReads.platform = { clipboard ->
         dev.darkpyonix.composerust.ui.platform.readWebClipboardText(clipboard)
     }
+    // A paste the browser itself makes carries its text and reads no clipboard.
+    dev.darkpyonix.composerust.ui.platform.installWebPasteEvents()
     // The user's files: the browser's pickers, and the handles they give, behind the same
     // dialog and file requests every platform answers. The event buffer grows as far as the
     // largest one the Host lends, so an answer longer than that is refused whole instead of
