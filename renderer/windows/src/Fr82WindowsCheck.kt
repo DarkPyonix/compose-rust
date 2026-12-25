@@ -228,7 +228,7 @@ private val contextsEqual: CPointer<CFunction<(COpaquePointer?, COpaquePointer?)
     user32("AreDpiAwarenessContextsEqual")?.reinterpret()
 }
 
-private val dwmFlush: CPointer<CFunction<() -> Int>>? by lazy {
+internal val dwmFlush: CPointer<CFunction<() -> Int>>? by lazy {
     val module = LoadLibraryW("dwmapi.dll") ?: return@lazy null
     GetProcAddress(module, "DwmFlush")?.reinterpret()
 }

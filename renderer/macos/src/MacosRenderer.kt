@@ -267,6 +267,8 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
         rendererIdleTrimmer.noteActivity()
     }
     startSingleWindowTurns(window, osMenu)
+    // How often the display refreshed against how often the Host was called, when asked.
+    MacosFrameClockReport.startFor(window.window)
     // The made-up input of a parity run, when `DXC_SYNTH` asks for it.
     startParityRun(window)
 

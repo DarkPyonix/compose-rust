@@ -138,6 +138,8 @@ object ComposeRustRuntime {
         restoreKey: String,
     ): AndroidActivityWindow? {
         val currentHost = host()
+        // The display's vsync ticks against the Host's frames, when the launch asked for them.
+        AndroidFrameClockReport.startIfAsked(activity)
         // Battery Saver, told to the Host before the first frame the first Activity draws,
         // and listened for on the application's context for as long as the process lives.
         if (powerMode == null) {

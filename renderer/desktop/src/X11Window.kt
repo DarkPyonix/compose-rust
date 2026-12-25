@@ -227,6 +227,10 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
         // a coroutine resumed on the main dispatcher reaches that one.
         work.loopWake.attach(window::wake)
         FrameMainDispatcher.loopWake.attach(window::wake)
+        // How often the Host was called against the clock this window should have, when asked.
+        // The image cannot count the display's refreshes from here, so the window is held to a
+        // timer at the fallback rate.
+        val clockReport = fallbackFrameClockReport()
         while (!closed) {
             if (autoExitMillis != null &&
                 (System.nanoTime() - autoStarted) / NANOS_PER_MILLI >= autoExitMillis
@@ -243,6 +247,7 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
             // A webview's own loop (WebKitGTK) runs once a turn while one lives, after the wait,
             // which its descriptors end as soon as one is readable.
             WebViewLoop.pump()
+            clockReport?.poll()
             // Before the events and before the drawing. What is waiting here is the
             // scene's own work, and a list that asked for rows on the last frame wants
             // them in hand before this one is measured.
