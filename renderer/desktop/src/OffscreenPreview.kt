@@ -1,8 +1,6 @@
 package dev.darkpyonix.composerust.ui.platform
 
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.ImageComposeScene
-import androidx.compose.ui.unit.Density
 import dev.darkpyonix.composerust.protocol.Mutation
 import dev.darkpyonix.composerust.protocol.Protocol
 import dev.darkpyonix.composerust.runtime.WindowContent
@@ -14,24 +12,12 @@ import java.io.InputStreamReader
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.roundToInt
-import org.jetbrains.skia.Bitmap
-import org.jetbrains.skia.ColorAlphaType
-import org.jetbrains.skia.ColorType
-import org.jetbrains.skia.EncodedImageFormat
-import org.jetbrains.skia.ImageInfo
-
-/** Decoded RGBA 8888 frame rasterized offscreen on the CPU via Skia. */
-data class RgbaFrame(
-    val width: Int,
-    val height: Int,
-    val pixels: ByteArray,
-)
 
 /**
- * Renders a binary wire-format mutation batch through the real Compose Multiplatform
- * widget interpreter onto a headless Skia CPU raster surface (no window, GPU, or display).
+ * Draws a binary mutation batch through the widget interpreter without a window, a graphics
+ * device or a display.
  */
-object OffscreenPreview {
+internal object OffscreenPreview {
     fun decodeMutations(batchBytes: ByteArray): List<Mutation> {
         val out = mutableListOf<Mutation>()
         if (batchBytes.isNotEmpty()) {
@@ -41,104 +27,36 @@ object OffscreenPreview {
         return out
     }
 
-    fun renderMutationsToRgba(
+    /** The picture at [atMs], or once nothing moves any more where that is null. */
+    fun render(
         mutations: List<Mutation>,
         widthDp: Int,
         heightDp: Int,
         scale: Float = 1f,
-        atMs: Long = 0L,
-    ): RgbaFrame {
+        atMs: Long? = null,
+    ): OffscreenFrame {
         System.setProperty("java.awt.headless", "true")
-        val safeScale = if (scale.isFinite() && scale > 0f) scale else 1f
-        val wPx = (widthDp * safeScale).roundToInt().coerceAtLeast(1)
-        val hPx = (heightDp * safeScale).roundToInt().coerceAtLeast(1)
         val frames = FrameRequestSource()
-        val scene = ImageComposeScene(
-            width = wPx,
-            height = hPx,
-            density = Density(safeScale),
-            content = {
-                CompositionLocalProvider(LocalFrameRequests provides frames) {
-                    WindowContent(rememberComposeRustHost(FakeHostConnection(mutations)))
-                }
-            },
-        )
-        return try {
-            // Compose initial frame, then render at the requested virtual clock time.
-            val image = if (atMs > 0L) {
-                scene.render(0L)
-                scene.render(atMs * 1_000_000L)
-            } else {
-                scene.render(0L)
+        return drawOffscreen(
+            width = (widthDp * scale).roundToInt(),
+            height = (heightDp * scale).roundToInt(),
+            scale = scale,
+            atMillis = atMs,
+        ) {
+            CompositionLocalProvider(LocalFrameRequests provides frames) {
+                WindowContent(rememberComposeRustHost(FakeHostConnection(mutations)))
             }
-            val bitmap = Bitmap()
-            bitmap.allocPixels(ImageInfo(wPx, hPx, ColorType.RGBA_8888, ColorAlphaType.UNPREMUL))
-            check(image.readPixels(bitmap, 0, 0)) { "Skia readPixels failed" }
-            val pixels = requireNotNull(bitmap.readPixels()) { "Skia bitmap pixels unavailable" }
-            RgbaFrame(width = wPx, height = hPx, pixels = pixels)
-        } finally {
-            scene.close()
-        }
-    }
-
-    fun renderBatchToRgba(
-        batchBytes: ByteArray,
-        widthDp: Int,
-        heightDp: Int,
-        scale: Float = 1f,
-        atMs: Long = 0L,
-    ): RgbaFrame = renderMutationsToRgba(decodeMutations(batchBytes), widthDp, heightDp, scale, atMs)
-
-    fun renderBatchToPng(
-        batchBytes: ByteArray,
-        widthDp: Int,
-        heightDp: Int,
-        scale: Float = 1f,
-        atMs: Long = 0L,
-    ): ByteArray {
-        System.setProperty("java.awt.headless", "true")
-        val safeScale = if (scale.isFinite() && scale > 0f) scale else 1f
-        val wPx = (widthDp * safeScale).roundToInt().coerceAtLeast(1)
-        val hPx = (heightDp * safeScale).roundToInt().coerceAtLeast(1)
-        val mutations = decodeMutations(batchBytes)
-        val frames = FrameRequestSource()
-        val scene = ImageComposeScene(
-            width = wPx,
-            height = hPx,
-            density = Density(safeScale),
-            content = {
-                CompositionLocalProvider(LocalFrameRequests provides frames) {
-                    WindowContent(rememberComposeRustHost(FakeHostConnection(mutations)))
-                }
-            },
-        )
-        return try {
-            val image = if (atMs > 0L) {
-                scene.render(0L)
-                scene.render(atMs * 1_000_000L)
-            } else {
-                scene.render(0L)
-            }
-            val data = requireNotNull(image.encodeToData(EncodedImageFormat.PNG)) {
-                "Skia PNG encoding failed"
-            }
-            data.bytes
-        } finally {
-            scene.close()
         }
     }
 }
 
-private fun renderOne(batchPath: String, widthDp: Int, heightDp: Int, scale: Float, atMs: Long, outPath: String) {
-    val batchBytes = File(batchPath).readBytes()
+private fun renderOne(batchPath: String, widthDp: Int, heightDp: Int, scale: Float, atMs: Long?, outPath: String) {
+    val mutations = OffscreenPreview.decodeMutations(File(batchPath).readBytes())
     val outFile = File(outPath)
     outFile.parentFile?.mkdirs()
-    if (outPath.endsWith(".png", ignoreCase = true)) {
-        outFile.writeBytes(OffscreenPreview.renderBatchToPng(batchBytes, widthDp, heightDp, scale, atMs))
-    } else {
-        val frame = OffscreenPreview.renderBatchToRgba(batchBytes, widthDp, heightDp, scale, atMs)
-        outFile.writeBytes(frame.pixels)
-    }
+    val frame = OffscreenPreview.render(mutations, widthDp, heightDp, scale, atMs)
+    if (!frame.settled) System.err.println("still moving after ${frame.atMillis} ms; drawn as it was then")
+    outFile.writeBytes(frame.pixels)
 }
 
 fun main(args: Array<String>) {
@@ -160,7 +78,7 @@ fun main(args: Array<String>) {
                     widthDp = parts[1].toInt(),
                     heightDp = parts[2].toInt(),
                     scale = parts[3].toFloat(),
-                    atMs = parts[4].toLong(),
+                    atMs = parts[4].toLongOrNull(),
                     outPath = parts[5],
                 )
                 val ms = (System.nanoTime() - t0) / 1_000_000L
@@ -177,7 +95,7 @@ fun main(args: Array<String>) {
     var width = 1440
     var height = 900
     var scale = 1f
-    var atMs = 0L
+    var atMs: Long? = null
     var out: String? = null
     var i = 0
     while (i < args.size) {

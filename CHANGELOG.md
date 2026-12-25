@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### A preview PNG shows the screen after its animations
+
+`compose-rust-preview export` drew the first frame, so an animation that runs when a screen opens was caught at its start. The clock now runs until nothing moves, to 10 seconds at most. `--at-ms` still draws the moment it names. (#969)
+
 ### Video frames are copied once less on Linux, Windows and the web
 
 A decoded video frame is drawn from the picture the player gave. Before, these three copied each frame into a second bitmap and drew that, eight megabytes for a 1080p frame.

@@ -192,8 +192,8 @@ pub fn export_batch_via_renderer(
     std::fs::create_dir_all(out_dir)
         .map_err(|e| format!("failed to create {}: {e}", out_dir.display()))?;
 
-    let status = Command::new(&java)
-        .arg("-Djava.awt.headless=true")
+    let mut draw = Command::new(&java);
+    draw.arg("-Djava.awt.headless=true")
         .arg("-cp")
         .arg(&cp)
         .arg("dev.darkpyonix.composerust.ui.platform.OffscreenPreviewKt")
@@ -205,17 +205,18 @@ pub fn export_batch_via_renderer(
         .arg(h_dp.to_string())
         .arg("--scale")
         .arg(req.scale.to_string())
-        .arg("--at-ms")
-        .arg(clock.settled_ms.to_string())
         .arg("--out")
-        .arg(&rgba_tmp)
-        .status()
-        .map_err(|e| {
-            format!(
-                "failed to spawn OffscreenPreviewKt via {}: {e}",
-                java.display()
-            )
-        })?;
+        .arg(&rgba_tmp);
+    // Without a moment to draw, the renderer runs its clock until nothing moves any more.
+    if let Some(at_ms) = req.at_ms {
+        draw.arg("--at-ms").arg(at_ms.to_string());
+    }
+    let status = draw.status().map_err(|e| {
+        format!(
+            "failed to spawn OffscreenPreviewKt via {}: {e}",
+            java.display()
+        )
+    })?;
     if !status.success() {
         let _ = std::fs::remove_file(&rgba_tmp);
         return Err(format!("OffscreenPreviewKt exited with {status}"));
