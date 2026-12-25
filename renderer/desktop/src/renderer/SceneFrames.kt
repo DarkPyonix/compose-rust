@@ -46,6 +46,9 @@ class SceneFrames(
 
     /** One frame: the recomposer's frame at [nanos], then layout, then drawing into [canvas]. */
     fun render(canvas: Canvas, nanos: Long) {
+        // Drawing settles the layout once more before it starts. Nothing runs between the two
+        // calls here, so there is nothing left for it to lay out, and the layout's time is all
+        // in the layout. The window adds handing the drawing to the GPU to the last phase.
         framePhase(FramePhase.Compose) { recomposer.performFrame(nanos) }
         framePhase(FramePhase.Layout) { scene.measureAndLayout() }
         framePhase(FramePhase.Draw) { scene.draw(canvas) }

@@ -4,6 +4,8 @@
 package dev.darkpyonix.composerust.ui.platform
 
 import dev.darkpyonix.composerust.runtime.framePhaseFrameDone
+import dev.darkpyonix.composerust.runtime.FramePhase
+import dev.darkpyonix.composerust.runtime.framePhase
 import dev.darkpyonix.composerust.runtime.framePhasePresent
 import dev.darkpyonix.composerust.runtime.framePhaseWindowTick
 import androidx.compose.foundation.background
@@ -654,7 +656,7 @@ private fun drawSceneFrame(
     // Submitted, not only recorded. Skia's Metal backend keeps the frame in a command
     // buffer of its own, and a drawable presented before that buffer runs is a drawable
     // with nothing in it: the window came up black with the paint never reaching the GPU.
-    surface.flushAndSubmit(true)
+    framePhase(FramePhase.Draw) { surface.flushAndSubmit(true) }
     surface.close()
     target.close()
     framePhasePresent { window.endFrame() }
