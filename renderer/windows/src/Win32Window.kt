@@ -6,6 +6,8 @@
 package dev.darkpyonix.composerust.ui.platform
 
 import dev.darkpyonix.composerust.runtime.framePhaseFrameDone
+import dev.darkpyonix.composerust.runtime.FramePhase
+import dev.darkpyonix.composerust.runtime.framePhase
 import dev.darkpyonix.composerust.runtime.framePhasePresent
 import dev.darkpyonix.composerust.runtime.framePhaseResizeDraw
 import dev.darkpyonix.composerust.runtime.framePhaseWindowTick
@@ -659,7 +661,7 @@ internal class Win32Window private constructor(
         nativeViews.scaleSeen(measured.scale)
         // Submitted, not only recorded: a buffer presented before Skia's command list runs is
         // a buffer with nothing in it.
-        surface.flushAndSubmit(true)
+        framePhase(FramePhase.Draw) { surface.flushAndSubmit(true) }
         // Before the buffer is given to the screen, which takes it away.
         if (keepFrames) lastFrame = readSurface(surface, measured.width, measured.height)
         surface.close()
