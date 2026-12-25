@@ -46,6 +46,7 @@ import dev.darkpyonix.composerust.runtime.ComposeRustContent
 import dev.darkpyonix.composerust.runtime.HostConnection
 import dev.darkpyonix.composerust.runtime.rememberComposeRustHost
 import dev.darkpyonix.composerust.ui.node.nodeTestTag
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -226,6 +227,11 @@ class ScrollProbeActivity : ComponentActivity() {
                 log("start: $name")
                 try {
                     run()
+                } catch (error: CancellationException) {
+                    // The activity was destroyed, as a configuration change does, and the
+                    // one that replaces it runs every case again. This one says nothing, so
+                    // the run script reads that one's verdict, not cases that never ran.
+                    throw error
                 } catch (error: Throwable) {
                     check(false, "ran to the end ($error)")
                 }

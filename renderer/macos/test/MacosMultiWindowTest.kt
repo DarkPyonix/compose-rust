@@ -550,7 +550,7 @@ class MacosMultiWindowTest {
         NSApplication.sharedApplication()
         val backend = MacosWindowBackend()
         val opened = mutableListOf<platform.AppKit.NSWindow>()
-        backend.onOpened = { opened += it.window }
+        backend.onOpened = { window, _ -> opened += window.window }
         val a = assertNotNull(backend.open(config(1, "fr53 a"), Recorder()))
         val b = assertNotNull(backend.open(config(2, "fr53 b"), Recorder()))
         try {

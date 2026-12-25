@@ -73,5 +73,7 @@ static void dxc_wic_install(void) {
     dxc_avif_system_free = dxc_wic_free;
 }
 
+// Not static: nothing refers to it, and clang leaves out a static nobody refers to, section
+// and all, which left this never run.
 #pragma section(".CRT$XCU", read)
-__declspec(allocate(".CRT$XCU")) static void (*const dxc_wic_install_entry)(void) = dxc_wic_install;
+__declspec(allocate(".CRT$XCU")) void (*const dxc_wic_install_entry)(void) = dxc_wic_install;

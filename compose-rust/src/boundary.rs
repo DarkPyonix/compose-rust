@@ -312,6 +312,11 @@ struct FrameTimingGuard {
 #[cfg(all(debug_assertions, not(target_family = "wasm")))]
 impl FrameTimingGuard {
     fn enter(operation: &'static str) -> Self {
+        // Standard error's lock boxes its mutex the first time it is taken. Taking it here,
+        // on the first Host call, keeps that allocation out of the frame whose warning would
+        // otherwise be the first thing to write there.
+        static STDERR_READY: std::sync::Once = std::sync::Once::new();
+        STDERR_READY.call_once(|| drop(std::io::stderr().lock()));
         let already_active = FRAME_TIMING_ACTIVE.with(|flag| flag.replace(true));
         if already_active {
             Self { active: None }
