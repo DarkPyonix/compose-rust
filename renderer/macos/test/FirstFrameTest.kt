@@ -1,5 +1,8 @@
 package dev.darkpyonix.composerust.test
 
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.layout.Layout
 import kotlin.time.TimeSource
 import dev.darkpyonix.composerust.ui.platform.OpeningFrame
 import dev.darkpyonix.composerust.ui.platform.reportWindowStart
@@ -51,14 +54,30 @@ class FirstFrameTest {
         val window = MacosWindow(name = "first frame", width = 320, height = 200)
         val made = started.elapsedNow().inWholeMilliseconds
         var drawn: Pair<Int, Int>? = null
-        window.onFrameDrawn = { width, height -> if (drawn == null) drawn = width to height }
+        // When each part of filling the window was first reached, so a slow first frame says
+        // which part was slow.
+        val reached = LinkedHashMap<String, Long>()
+        fun reach(part: String) {
+            if (part !in reached) reached[part] = started.elapsedNow().inWholeMilliseconds
+        }
+        window.onFrameRendered = { reach("submitted") }
+        window.onFrameDrawn = { width, height ->
+            reach("presented")
+            if (drawn == null) drawn = width to height
+        }
         try {
             @Suppress("DEPRECATION")
-            window.setContent {}
+            window.setContent {
+                reach("composing")
+                Layout(modifier = Modifier.drawBehind { reach("drawing") }) { _, constraints ->
+                    reach("measuring")
+                    layout(constraints.maxWidth, constraints.maxHeight) {}
+                }
+            }
             val filled = started.elapsedNow().inWholeMilliseconds
             window.window.makeKeyAndOrderFront(null)
             val shown = started.elapsedNow().inWholeMilliseconds
-            check(OpenedWindow(window, drawn, made, filled - made, shown - filled))
+            check(OpenedWindow(window, drawn, made, filled - made, shown - filled, reached))
         } finally {
             // Taken off the screen rather than closed: a closed window releases itself, and the
             // reference held here would then be released a second time.
@@ -97,9 +116,13 @@ class FirstFrameTest {
         private val madeMillis: Long,
         private val contentMillis: Long,
         private val shownMillis: Long,
+        private val reachedMillis: Map<String, Long>,
     ) {
         val totalMillis = madeMillis + contentMillis + shownMillis
-        val phases = "window $madeMillis ms, content $contentMillis ms, shown $shownMillis ms"
+        val phases = "window $madeMillis ms, content $contentMillis ms, shown $shownMillis ms " +
+            reachedMillis.entries.joinToString(prefix = "(from the start: ", postfix = ")") { (part, at) ->
+                "$part at $at ms"
+            }
     }
 }
 
