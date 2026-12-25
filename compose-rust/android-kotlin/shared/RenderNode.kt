@@ -1439,31 +1439,22 @@ private class WeightedStackPolicy(
     }
 
     private fun IntrinsicMeasureScope.crossIntrinsic(children: List<IntrinsicMeasurable>, main: Int, min: Boolean): Int {
-        val total = weights.mapNotNull { it?.value }.sum()
-        val remaining = if (main == Constraints.Infinity || total <= 0f) {
-            Constraints.Infinity
+        // The sizes measuring will give the weighted children, so the cross size is the one
+        // their content has at the size it is drawn at.
+        val shares = if (main == Constraints.Infinity || weights.all { it == null }) {
+            null
         } else {
             val gap = spacing(this) * (children.size - 1).coerceAtLeast(0)
             val fixed = children.indices.filter { weights[it] == null }.map { index ->
                 val child = children[index]
                 intrinsic(index) { if (horizontal) child.maxIntrinsicWidth(Constraints.Infinity) else child.maxIntrinsicHeight(Constraints.Infinity) }
             }.fold(0L) { sum, value -> sum + value }
-            (main.toLong() - fixed - gap).coerceAtLeast(0).toInt()
+            val remaining = (main.toLong() - fixed - gap).coerceAtLeast(0).toInt()
+            weightedShares(children, weights, remaining, Constraints.Infinity, bounded = true)
         }
         return children.indices.maxOfOrNull { index ->
             val child = children[index]
-            val weight = weights[index]
-            val size = if (weight == null || remaining == Constraints.Infinity) {
-                Constraints.Infinity
-            } else {
-                val available = (remaining * weight.value / total).roundToInt()
-                if (weight.fill) {
-                    val minimum = intrinsic(index) { if (horizontal) child.minIntrinsicWidth(Constraints.Infinity) else child.minIntrinsicHeight(Constraints.Infinity) }
-                    maxOf(available, minimum)
-                } else {
-                    available
-                }
-            }
+            val size = if (shares == null || weights[index] == null) Constraints.Infinity else shares[index]
             intrinsic(index) { if (horizontal) {
                 if (min) child.minIntrinsicHeight(size) else child.maxIntrinsicHeight(size)
             } else {
@@ -1489,7 +1480,7 @@ private class WeightedStackPolicy(
      * floors shrink in proportion, so no child runs past the parent.
      */
     private fun weightedShares(
-        measurables: List<Measurable>,
+        measurables: List<IntrinsicMeasurable>,
         weights: List<ChildWeight?>,
         remaining: Int,
         crossMax: Int,
