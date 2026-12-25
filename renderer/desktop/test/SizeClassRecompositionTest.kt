@@ -5,14 +5,16 @@ package dev.darkpyonix.composerust.test
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toAwtImage
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.DesktopComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.getBoundsInRoot
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.Density
@@ -20,7 +22,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import dev.darkpyonix.composerust.design.HostPlatform
-import dev.darkpyonix.composerust.foundation.navigationStripTestTag
 import dev.darkpyonix.composerust.protocol.ColorScheme
 import dev.darkpyonix.composerust.protocol.DesignSystem
 import dev.darkpyonix.composerust.protocol.HostEvent
@@ -39,11 +40,11 @@ import dev.darkpyonix.composerust.runtime.hostPlatformOverride
 import dev.darkpyonix.composerust.runtime.rememberComposeRustHost
 import dev.darkpyonix.composerust.tooling.FakeHostConnection
 import dev.darkpyonix.composerust.ui.node.RenderNodeObserver
-import dev.darkpyonix.composerust.ui.node.nodeTestTag
 import dev.darkpyonix.composerust.ui.platform.FrameRequestSource
 import dev.darkpyonix.composerust.ui.platform.LocalFrameRequests
 import kotlin.math.abs
 import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
@@ -126,14 +127,29 @@ class SizeClassRecompositionTest {
     private val frames = FrameRequestSource()
     private val compositions = mutableMapOf<Int, Int>()
 
+    /** Each node's coordinates, kept from when it was last placed, to find it without a tag. */
+    private val placed = mutableMapOf<Int, LayoutCoordinates>()
+
+    @BeforeTest
+    fun shipped() = ShippedTags.off()
+
     @AfterTest
     fun clear() {
         RenderNodeObserver.onCompose = null
+        RenderNodeObserver.onPlaced = null
         hostPlatformOverride = null
+        ShippedTags.restore()
     }
 
     private fun count() {
         RenderNodeObserver.onCompose = { id -> compositions[id] = (compositions[id] ?: 0) + 1 }
+        RenderNodeObserver.onPlaced = { id, coordinates -> placed[id] = coordinates }
+    }
+
+    /** Where node [id] is drawn now, in the root's pixels (the scene's density is 1). */
+    private fun boundsOf(id: Int): Rect {
+        val coordinates = placed[id] ?: error("node $id was never placed")
+        return Rect(coordinates.positionInRoot(), Size(coordinates.size.width.toFloat(), coordinates.size.height.toFloat()))
     }
 
     /** The nodes composed since [before] was taken, with how many times each. */
@@ -222,14 +238,16 @@ class SizeClassRecompositionTest {
             }
         }
         waitForIdle()
-        val rail = onNodeWithTag(navigationStripTestTag(NAVIGATION)).getBoundsInRoot()
-        assertNear(80.dp, rail.right - rail.left, "the rail's width")
+        // The strip is not a Host node, so it is measured by the screen beside it: the page
+        // starts where the strip and the rule after it (one dp, where the design has one) end.
+        val rail = boundsOf(PAGE).left
+        assertTrue(rail in 79.5f..81.5f, "the rail's width: the page starts at $rail, not after 80 dp")
         val before = compositions.toMap()
 
         resize(IntSize(860, 700))
 
-        val drawer = onNodeWithTag(navigationStripTestTag(NAVIGATION)).getBoundsInRoot()
-        assertNear(280.dp, drawer.right - drawer.left, "the drawer's width")
+        val drawer = boundsOf(PAGE).left
+        assertNear(200.dp, (drawer - rail).dp, "how much wider the drawer is than the rail")
         val composed = since(before)
         val bystanders = composed.keys intersect (rowNodes + PAGE)
         assertEquals(
@@ -262,10 +280,10 @@ class SizeClassRecompositionTest {
             val image = onRoot().captureToImage().toAwtImage()
             return Color(image.getRGB(image.width / 2, image.height - 4))
         }
-        val firstCard = nodeTestTag(FIRST_ROW + 1)
         fun cardColour(): Color {
-            val image = onNodeWithTag(firstCard).captureToImage().toAwtImage()
-            return Color(image.getRGB(image.width - 3, image.height / 2))
+            val card = boundsOf(FIRST_ROW + 1)
+            val image = onRoot().captureToImage().toAwtImage()
+            return Color(image.getRGB(card.right.toInt() - 3, (card.top + card.height / 2).toInt()))
         }
         val phonePage = pageColour()
         val phoneCard = cardColour()

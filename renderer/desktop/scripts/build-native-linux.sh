@@ -7,6 +7,10 @@ source "$(dirname "$0")/env-linux.sh"
 # Web content or not, as COMPOSE_RUST_WEBVIEW asks (scripts/webview-variant.sh).
 source "$PROJECT_DIR/scripts/webview-variant.sh"
 webview_variant_begin "$PROJECT_DIR/desktop"
+# The frame-phase build, when COMPOSE_RUST_FRAME_PHASES=1 asks for it: the build constant is
+# on for this build and back off when it ends.
+source "$PROJECT_DIR/scripts/frame-phases-variant.sh"
+frame_phases_variant_begin
 bash "$(dirname "$0")/../../scripts/require-symlinks.sh"
 
 [[ -f "$NATIVE_DIR/c/renderer_entry.c" ]] || die "missing $NATIVE_DIR/c/renderer_entry.c"
@@ -273,3 +277,4 @@ schema_hash_decimal="$(
 # rounded one off by 118 and produced a file that disagreed with itself.
 printf '0x%016x\n' "$schema_hash_decimal" > "$DIST_DIR/schema-hash.txt"
 webview_variant_mark "$DIST_DIR"
+frame_phases_variant_mark "$DIST_DIR"

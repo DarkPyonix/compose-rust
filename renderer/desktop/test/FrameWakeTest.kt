@@ -5,6 +5,7 @@ import dev.darkpyonix.composerust.ui.platform.FrameRequestSource
 import dev.darkpyonix.composerust.ui.platform.serveFrameRequests
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -48,7 +49,37 @@ class FrameWakeTest {
             frameCallbacks.removeAt(0)(16_000_000L)
             assertEquals(listOf(16_000_000L), served, "the frame was not served by the turn that drew it")
             job.cancel()
+            runUntilCompleted(work, job, "the frame loop after it was cancelled")
+        }
+    }
+
+    @Test
+    fun pr3_cancelling_the_frame_loop_completes_within_a_few_turns() {
+        val work = FrameDispatcher()
+        val requests = FrameRequestSource()
+        val frameCallbacks = mutableListOf<(Long) -> Unit>()
+        runBlocking {
+            val job = launch(work, start = CoroutineStart.UNDISPATCHED) {
+                serveFrameRequests(
+                    requests.counter,
+                    awaitFrame = { onFrame ->
+                        kotlinx.coroutines.suspendCancellableCoroutine<Unit> { continuation ->
+                            frameCallbacks.add { nanos ->
+                                onFrame(nanos)
+                                continuation.resume(Unit) {}
+                            }
+                        }
+                    },
+                    serve = { },
+                    alreadyServed = 0,
+                )
+            }
+            requests.request()
             work.runPending()
+            frameCallbacks.removeAt(0)(16_000_000L)
+            job.cancel()
+            runUntilCompleted(work, job, "the frame loop after it was cancelled")
+            assertTrue(job.isCancelled, "the loop ended without being cancelled")
         }
     }
 }

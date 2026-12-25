@@ -41,6 +41,14 @@ on:
         required: false
         type: string
         default: ''
+      frame_phases:
+        # Builds the renderer with its framePhases feature, which records how long each frame
+        # spends in each phase. On for the development renderers on renderer-dev, off for
+        # everything a release carries.
+        description: Build the renderer with framePhases
+        required: false
+        type: boolean
+        default: false
       webview:
         description: Build the renderer with web content, packaged as <target>-webview
         required: false
@@ -252,6 +260,7 @@ jobs:
 
       - name: Build the static renderer
         env:
+          COMPOSE_RUST_FRAME_PHASES: ${{ inputs.frame_phases && '1' || '0' }}
           COMPOSE_RUST_WEBVIEW: ${{ inputs.webview && '1' || '0' }}
         run: ./renderer/desktop/scripts/${{ steps.target.outputs.script }}
 

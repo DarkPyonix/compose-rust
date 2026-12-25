@@ -34,7 +34,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
@@ -52,6 +51,7 @@ import dev.darkpyonix.composerust.runtime.EventDispatcher
 import dev.darkpyonix.composerust.ui.node.Node
 import dev.darkpyonix.composerust.ui.node.NodeTable
 import dev.darkpyonix.composerust.ui.node.RenderNode
+import dev.darkpyonix.composerust.ui.node.hostTestTag
 import dev.darkpyonix.composerust.ui.node.nodeTestTag
 import dev.darkpyonix.composerust.ui.resolvedShape
 import dev.darkpyonix.composerust.ui.cornerCurve
@@ -308,7 +308,7 @@ private fun OpeningList(
                 CompositionLocalProvider(LocalGlassBackdrop provides null, LocalInAMenu provides true) {
                     Column(
                         Modifier
-                            .testTag(dropdownPopupTestTag(node.id))
+                            .hostTestTag(dropdownPopupTestTag(node.id))
                             .overlayMotion(node.id, OverlayKind.Anchored, theme, origin)
                             .nativeViewOverlay(popupShape, shadowReach(popupElevation))
                             .menuKeys(keys)

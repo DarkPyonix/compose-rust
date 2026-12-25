@@ -7,6 +7,12 @@
 package dev.darkpyonix.composerust.ui.platform
 
 import dev.darkpyonix.composerust.foundation.WebViewLoop
+import dev.darkpyonix.composerust.runtime.framePhaseFrameDone
+import dev.darkpyonix.composerust.runtime.FramePhase
+import dev.darkpyonix.composerust.runtime.framePhaseBegin
+import dev.darkpyonix.composerust.runtime.framePhaseEnd
+import dev.darkpyonix.composerust.runtime.framePhasePresent
+import dev.darkpyonix.composerust.runtime.framePhaseWindowTick
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -308,6 +314,8 @@ internal class LinuxWindow private constructor(
      * moment ago and nothing has told the loop.
      */
     private val frames = WindowFrames({ x11.measure() }) { width, height, scale ->
+        framePhaseWindowTick(0)
+        val frameBegun = System.nanoTime()
         val size = IntSize(width, height)
         val density = zoom.density(scale)
         if (scale > 0f && displayScale != scale) displayScale = scale
@@ -321,6 +329,7 @@ internal class LinuxWindow private constructor(
         }
         val nanos = frameClock.frameNanos()
         val begun = System.nanoTime()
+        var submitting = false
         val drew = x11.draw(width, height) { canvas ->
             if (edgeMark) {
                 EdgeMark.around(canvas, width, height) { sceneFrames.render(canvas.asComposeCanvas(), nanos) }
@@ -328,7 +337,12 @@ internal class LinuxWindow private constructor(
                 sceneFrames.render(canvas.asComposeCanvas(), nanos)
             }
             if (keepFrames) lastFrame = readCanvas(canvas, width, height)
+            // The window submits the drawing to the GPU once this returns, which is part of
+            // drawing it.
+            framePhaseBegin(FramePhase.Draw)
+            submitting = true
         }
+        if (submitting) framePhaseEnd(FramePhase.Draw)
         if (drew) {
             painted = true
             framesDrawn++
@@ -336,7 +350,7 @@ internal class LinuxWindow private constructor(
             LatencyTrace.frameDrawn(System.nanoTime() - begun)
             // The drawing goes to the server and then the manager is told, in that order. This
             // is the whole of what keeps a dragged edge attached to what is inside it.
-            x11.present(width, height)
+            framePhasePresent { x11.present(width, height) }
             WindowStartReport.frameDrawn(width, height)
             if (frameWaiters.isNotEmpty()) {
                 val waiting = frameWaiters.toList()
@@ -346,6 +360,8 @@ internal class LinuxWindow private constructor(
         } else {
             x11.noFrame()
         }
+        if (drew) FrameTimeReport.record(System.nanoTime() - frameBegun)
+        framePhaseFrameDone()
     }
 
     internal val nativeViewWindow: LinuxNativeViewWindow = LinuxNativeViewWindow(this)

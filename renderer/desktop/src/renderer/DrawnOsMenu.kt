@@ -35,7 +35,6 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -55,6 +54,7 @@ import dev.darkpyonix.composerust.protocol.ColorRole
 import dev.darkpyonix.composerust.protocol.IconRole
 import dev.darkpyonix.composerust.protocol.SpaceRole
 import dev.darkpyonix.composerust.protocol.TypeRole
+import dev.darkpyonix.composerust.ui.node.hostTestTag
 
 /** Test tag of the root popup drawn by [DrawnOsMenuPresenter]. */
 const val DRAWN_OS_MENU_POPUP_TAG = "dxc-drawn-os-menu"
@@ -266,7 +266,7 @@ private fun DrawnOsMenuLevel(
         CompositionLocalProvider(LocalGlassBackdrop provides null, LocalInAMenu provides true) {
             Column(
                 Modifier
-                    .testTag(drawnOsMenuPopupTestTag(prefix))
+                    .hostTestTag(drawnOsMenuPopupTestTag(prefix))
                     .overlayMotion(motionKey, OverlayKind.Anchored, theme, origin)
                     .focusRequester(popupRequester)
                     .focusable()
@@ -359,7 +359,7 @@ private fun DrawnOsMenuLevel(
                             theme.rules.controlWidgets.Divider(
                                 vertical = false,
                                 modifier = Modifier
-                                    .testTag(drawnOsMenuEntryTestTag(path))
+                                    .hostTestTag(drawnOsMenuEntryTestTag(path))
                                     .padding(vertical = theme.space(SpaceRole.Xs)),
                                 theme = theme,
                             )
@@ -368,7 +368,7 @@ private fun DrawnOsMenuLevel(
                             val rowAlpha = if (entry.enabled) 1f else DISABLED_ENTRY_ALPHA
                             Row(
                                 modifier = Modifier
-                                    .testTag(drawnOsMenuEntryTestTag(path))
+                                    .hostTestTag(drawnOsMenuEntryTestTag(path))
                                     .fillMaxWidth()
                                     .background(if (isFocused || entry.checked) highlightColor else Color.Transparent)
                                     .pressSurface(theme, RectangleShape, enabled = entry.enabled) { presenter.choose(path) }
@@ -411,7 +411,7 @@ private fun DrawnOsMenuLevel(
                             Box(Modifier.fillMaxWidth()) {
                                 Row(
                                     modifier = Modifier
-                                        .testTag(drawnOsMenuEntryTestTag(path))
+                                        .hostTestTag(drawnOsMenuEntryTestTag(path))
                                         .fillMaxWidth()
                                         .background(if (isFocused || submenuOpen) highlightColor else Color.Transparent)
                                         .pressSurface(theme, RectangleShape, enabled = entry.enabled) { presenter.toggleSubmenu(path) }

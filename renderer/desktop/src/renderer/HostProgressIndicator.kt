@@ -42,8 +42,9 @@ internal fun HostProgressIndicator(node: Node, modifier: Modifier, theme: Resolv
  * The width of the ring this node was told to be, or null when it named no size. The
  * smaller side wins when it named both.
  */
-private fun Node.namedDiameter(): Dp? = modifiers.fold(null as Dp?) { named, value ->
-    when (value) {
+private fun Node.namedDiameter(): Dp? = modifiers.indices.fold(null as Dp?) { named, index ->
+    // Read live: a new size is written without composing the node again.
+    when (val value = modifiers.live(index)) {
         is ProtocolModifier.Size -> minOf(value.width, value.height).dp
         is ProtocolModifier.Width -> value.value.dp
         is ProtocolModifier.Height -> value.value.dp
