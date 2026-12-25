@@ -6644,6 +6644,66 @@ pub const BOUNDARY_SCHEMA: &[BoundaryOp] = &[
 /// name, so the two sides cannot drift.
 pub const ANDROID_BRIDGE_CLASS: &str = "dev/darkpyonix/composerust/ui/platform/HostBridge";
 
+/// The JVM class the web screen's shims bind to, apart from the boundary's because only an
+/// application with web content has it.
+pub const ANDROID_WEB_SCREEN_CLASS: &str = "dev/darkpyonix/composerust/ui/platform/WebScreenBridge";
+
+// What the web screen's shims answer with and report. The generator writes the same numbers
+// into the Kotlin half.
+/// The screen is open, now or since before.
+pub const WEB_SCREEN_OPENED: i32 = 0;
+/// The application has no Activity to open it from.
+pub const WEB_SCREEN_NO_ACTIVITY: i32 = 1;
+/// The call came on a thread other than the UI thread.
+pub const WEB_SCREEN_OFF_UI_THREAD: i32 = 2;
+/// The system did not start the screen.
+pub const WEB_SCREEN_REFUSED: i32 = 3;
+/// The user went back past the page's first entry.
+pub const WEB_SCREEN_CLOSED_BACK: i32 = 1;
+/// The application closed it, or the Activity it was opened from ended.
+pub const WEB_SCREEN_CLOSED_BY_APPLICATION: i32 = 2;
+/// The process that held the page ended.
+pub const WEB_SCREEN_CLOSED_PROCESS_GONE: i32 = 3;
+
+/// The numbers above with their names and meanings, for the generator.
+pub const ANDROID_WEB_SCREEN_CODES: &[(&str, i32, &str)] = &[
+    (
+        "WEB_SCREEN_OPENED",
+        WEB_SCREEN_OPENED,
+        "The screen is open, now or since before.",
+    ),
+    (
+        "WEB_SCREEN_NO_ACTIVITY",
+        WEB_SCREEN_NO_ACTIVITY,
+        "The application has no Activity to open it from.",
+    ),
+    (
+        "WEB_SCREEN_OFF_UI_THREAD",
+        WEB_SCREEN_OFF_UI_THREAD,
+        "The call came on a thread other than the UI thread.",
+    ),
+    (
+        "WEB_SCREEN_REFUSED",
+        WEB_SCREEN_REFUSED,
+        "The system did not start the screen.",
+    ),
+    (
+        "WEB_SCREEN_CLOSED_BACK",
+        WEB_SCREEN_CLOSED_BACK,
+        "The user went back past the page's first entry.",
+    ),
+    (
+        "WEB_SCREEN_CLOSED_BY_APPLICATION",
+        WEB_SCREEN_CLOSED_BY_APPLICATION,
+        "The application closed it, or the Activity it was opened from ended.",
+    ),
+    (
+        "WEB_SCREEN_CLOSED_PROCESS_GONE",
+        WEB_SCREEN_CLOSED_PROCESS_GONE,
+        "The process that held the page ended.",
+    ),
+];
+
 // ---------------------------------------------------------------------------------------
 // The browser's shared linear memory.
 //

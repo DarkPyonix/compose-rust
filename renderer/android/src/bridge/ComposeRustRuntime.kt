@@ -71,6 +71,15 @@ object ComposeRustRuntime {
         library = name
     }
 
+    /**
+     * An Activity of the application was created. The generated Activity calls this before it
+     * asks for the Host, whose first tree may already want something of an Activity, such as a
+     * web screen opened from it.
+     */
+    fun created(activity: Activity) {
+        attachWebScreens(activity)
+    }
+
     /** The Host, started on first use and kept until the process ends. */
     fun host(): ComposeRustHost {
         host?.let { return it }
@@ -137,6 +146,7 @@ object ComposeRustRuntime {
         nodeId: Int,
         restoreKey: String,
     ): AndroidActivityWindow? {
+        created(activity)
         val currentHost = host()
         // Battery Saver, told to the Host before the first frame the first Activity draws,
         // and listened for on the application's context for as long as the process lives.
