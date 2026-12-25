@@ -1,0 +1,95 @@
+# Windows renderer test -- the Kotlin/Native tests under renderer/windows/test, and the ones
+# the module shares with the other renderers through links there (the fonts the Host
+# registers, read by DirectWrite through Skia; media; AVIF; native views; power mode).
+#
+# A job of its own and not a step of the kit build (windows-static.yml): a workflow that
+# builds what a release carries must not stop on a test, and this one does not pass yet. The
+# toolchain links a MinGW test executable, and the renderer's Skia and skiko's C++ half are
+# MSVC libraries, so the link has nothing to resolve them with (issue #1231). The tests need a
+# link like the one the Host gives the kit. Until then this job fails at the link, and it
+# stays so that the gap is seen on every run.
+#
+# The caller has to have run windows-static.yml in the same run: Compose and skiko for
+# mingwX64 come from its `compose-mingwx64` artifact.
+
+name: Windows renderer test
+
+on:
+  workflow_call: {}
+
+permissions:
+  contents: read
+
+env:
+  KOTLIN_DEFAULT_MAVEN_CENTRAL_URL: https://maven-central.storage-download.googleapis.com/maven2
+
+jobs:
+  test:
+    name: Test the Windows renderer
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check symbolic links out as links
+        run: |
+          git config --global core.symlinks true
+          git config --global core.longpaths true
+
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/maven-mirror
+
+      - name: Install a JDK 17 for the Kotlin/Native compiler
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Receive Compose and skiko for mingwX64
+        uses: actions/download-artifact@v4
+        with:
+          name: compose-mingwx64
+          path: ${{ runner.temp }}/compose-mingwx64
+
+      - name: Put them where the builds look
+        run: |
+          set -euo pipefail
+          kit="$(cygpath -u "$RUNNER_TEMP")/compose-mingwx64"
+          m2="$(find "$kit" -type d -path '*/.m2/repository' | head -1)"
+          [[ -n "$m2" ]] || { echo "the artifact holds no Maven repository" >&2; exit 1; }
+          mkdir -p ~/.m2
+          rm -rf ~/.m2/repository
+          mv "$m2" ~/.m2/repository
+          ls ~/.m2/repository/org/thisisthepy/compose/ui | head
+
+      - name: Work out Amper's cache
+        id: amper
+        uses: ./.github/actions/amper-cache
+
+      - name: Restore Amper's toolchain and downloads
+        # Before the first Amper call, so a warm run fetches nothing from Maven Central.
+        id: amper-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.amper.outputs.dir }}
+          key: ${{ steps.amper.outputs.key }}
+          restore-keys: ${{ steps.amper.outputs.prefix }}
+
+      - name: Publish the fork's window modules
+        run: ./renderer/scripts/publish-window.sh
+
+      - name: Test the Windows renderer
+        working-directory: renderer
+        env:
+          DXC_RETRY_LOG: ${{ runner.temp }}/amper-test-retry.log
+        run: ./scripts/retry-resolution.sh ./kotlin test -m windows
+
+      - name: Keep Amper's toolchain and downloads for the next run
+        # Saved even when a step above failed: what Amper fetched before it is still good.
+        if: always() && github.event_name != 'pull_request' && steps.amper-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.amper.outputs.dir }}
+          key: ${{ steps.amper-cache.outputs.cache-primary-key }}

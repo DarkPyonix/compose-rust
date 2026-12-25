@@ -281,7 +281,9 @@ internal fun Modifier.accessibility(
     val focusAction = onFocusAction.takeIf { state and FOCUS_ACTION_BIT != 0 }
     // Only a combobox points at an option; the property on any other node says nothing.
     val pointedAt = activeOption.takeIf { declaredRole == SemanticsRole.ComboBox }
-    val declaredDescription = declaredStateDescription(declaredRole, expanded, hasPopup, pointedAt)
+    // A platform that names a popup trigger itself says so; the description would repeat it.
+    val describePopup = hasPopup && !PLATFORM_NAMES_HAS_POPUP
+    val declaredDescription = declaredStateDescription(declaredRole, expanded, describePopup, pointedAt)
     val description = if (describeMixed) {
         declaredDescription?.let { "$it, mixed" } ?: "mixed"
     } else {
@@ -300,7 +302,10 @@ internal fun Modifier.accessibility(
         if (description != null) stateDescription = description
         if (declaredRole != null && declaredRole != SemanticsRole.None) this[DeclaredRole] = declaredRole
         if (expanded != null) this[DeclaredExpanded] = expanded
-        if (hasPopup) this[DeclaredHasPopup] = true
+        if (hasPopup) {
+            this[DeclaredHasPopup] = true
+            platformHasPopup()
+        }
         if (pointedAt != null) this[DeclaredActiveOption] = pointedAt
         if (checked != null) toggleableState = checked
         if (selected != null) this.selected = selected

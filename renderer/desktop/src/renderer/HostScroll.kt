@@ -214,34 +214,52 @@ internal class ScrollPort(val nodeId: Int) {
  * A container that moved says so here and is read at the start of the next frame, once,
  * for the place it has reached by then. So a container that moves three times between
  * two frames costs one report, and one that nobody listens to costs nothing.
+ *
+ * [handlerOf] answers which handler the node table holds for a port's node now, or null
+ * once the node is gone or carries no `OnScrollChanged`. A port's own [ScrollPort.handlerId]
+ * is what its composition attached, and a composition runs a frame after the batch that
+ * removed the node or replaced its handler. In between, the container is still composed and
+ * can still say it moved (its first layout does), and a report sent then names a handler the
+ * Host has already forgotten, which it refuses. So nothing is queued or sent unless the
+ * handler the composition attached is still the node's.
  */
-internal class ScrollReports {
+internal class ScrollReports(private val handlerOf: (ScrollPort) -> Long?) {
     /** Counts up when something starts waiting for a frame, which is what the frame loop watches. */
     val pendingGeneration = mutableIntStateOf(0)
 
     private val pending = LinkedHashSet<ScrollPort>()
-
-    /**
-     * The containers the running [flush] has still to report. A report's answer can remove a
-     * container that comes later in the same flush, and one that is gone must not be
-     * reported: its handler is already forgotten by the Host, which refuses the event.
-     */
-    private val flushing = LinkedHashSet<ScrollPort>()
 
     /** Where the last [flush] sent its reports, for the ones a composition sends after it. */
     private var dispatch: ((HostEvent) -> Unit)? = null
 
     val hasPending: Boolean get() = pending.isNotEmpty()
 
+    /**
+     * The handler a report for [port] goes to: the one its composition attached, while the
+     * node table still gives the node that handler. Null when the node was removed, its
+     * handler was taken off, or a new one replaced it and the composition has not attached
+     * it yet, which it does in its next pass and reports then.
+     */
+    private fun liveHandler(port: ScrollPort): Long? {
+        val attached = port.handlerId ?: return null
+        return attached.takeIf { handlerOf(port) == it }
+    }
+
     fun changed(port: ScrollPort) {
-        if (port.handlerId == null) return
+        if (liveHandler(port) == null) return
         val first = pending.isEmpty()
         if (pending.add(port) && first) pendingGeneration.intValue++
     }
 
+    /**
+     * The port's node is gone, or its composition let go of it. Nothing more is reported
+     * for it: the handler is dropped with the waiting report, so a move the container
+     * still makes before its composition is disposed queues nothing.
+     */
     fun forget(port: ScrollPort) {
         pending.remove(port)
-        flushing.remove(port)
+        port.handlerId = null
+        port.sampler = null
     }
 
     fun clear() {
@@ -254,19 +272,11 @@ internal class ScrollReports {
         if (pending.isEmpty()) return
         val ports = pending.toList()
         pending.clear()
-        flushing.addAll(ports)
-        try {
-            flushEach(ports, dispatch)
-        } finally {
-            flushing.clear()
-        }
-    }
-
-    private fun flushEach(ports: List<ScrollPort>, dispatch: (HostEvent) -> Unit) {
         for (port in ports) {
-            // Removed by the answer to a report sent earlier in this flush.
-            if (!flushing.remove(port)) continue
-            val handler = port.handlerId ?: continue
+            // Asked at the moment of sending, not when the flush began: the answer to a
+            // report sent earlier in this flush can remove a later container or replace
+            // its handler.
+            val handler = liveHandler(port) ?: continue
             // A request still on its way in: the report waits for what it does, and the
             // container says so again once it has acted.
             if (port.busy) continue
@@ -289,7 +299,7 @@ internal class ScrollReports {
      * frame in which the event never came ends the wait, so no place goes unreported.
      */
     fun late(port: ScrollPort) {
-        val handler = port.handlerId ?: return
+        val handler = liveHandler(port) ?: return
         if (port.busy) return
         val sample = port.sampler?.invoke() ?: return
         if (port.companionOwes?.invoke(sample.y) == true && !port.waited) {
@@ -313,7 +323,8 @@ internal class ScrollReports {
      * been said by the event beside it.
      */
     fun paired(port: ScrollPort?, events: List<HostEvent>): List<HostEvent> {
-        val handler = port?.handlerId ?: return events
+        if (port == null) return events
+        val handler = liveHandler(port) ?: return events
         if (events.none { it is HostEvent.CodeScrolled }) return events
         val paired = ArrayList<HostEvent>(events.size + 1)
         for (event in events) {
@@ -789,11 +800,7 @@ internal fun HostScroll(node: Node, table: NodeTable, surface: ScrollSurface) {
             port.sent = null
             port.sentSettled = true
             reports.changed(port)
-            onDispose {
-                port.handlerId = null
-                port.sampler = null
-                reports.forget(port)
-            }
+            onDispose { reports.forget(port) }
         }
         LaunchedEffect(port, handlerId, surface) {
             snapshotFlow { surface.sample() }.collect { reports.changed(port) }

@@ -1,0 +1,26 @@
+# An application that says which libraries it has loaded, before and after its first `WebView`.
+#
+# Built two ways, against the two renderers the release carries for a desktop system:
+#
+#   without features   against the renderer with no web content. The system's webview library
+#                      must never be loaded.
+#   --features webview against the renderer with web content. The library must not be loaded
+#                      while no `WebView` node exists, and must be loaded once one does.
+#
+# `.github/scripts/package-static-renderer.sh` checks the archive's symbols; this checks what
+# the loader actually brought in, which is the part a symbol list cannot show.
+#
+# `[workspace]` makes this its own workspace root, as for the consumer fixture beside it.
+[workspace]
+
+[package]
+name = "webview-load"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[features]
+webview = ["compose-rust/webview"]
+
+[dependencies]
+compose-rust = { path = "../../.." }

@@ -26,8 +26,25 @@ dependencies:
   - $compose.material3
   - $compose.ui
   - $libs.androidx.activity.compose
+  # AVIF on an Android before 12, which has no decoder for it: libavif with dav1d, from the
+  # libavif project's own Android library.
+  - $libs.avif.android
   - $compose.preview
   - $compose.uiTooling
+  # The webview host for `WebView` nodes, which only an application with the Cargo feature
+  # `webview` gets: its build script adds it to the application's Gradle build, and puts the
+  # files of webview/ into the sources (scripts/webview-variant.sh does the same here).
+  #webview: - org.thisisthepy.compose.window:android-webview:1.13.0-rc01-ext.2
+
+# The Android unit tests run on the JVM. Some are plain: the playback state machine and the
+# shared interpreter code name nothing of Android. The rest drive framework classes (an
+# InputConnection, a View, CursorAnchorInfo), which android.jar only stubs, so Robolectric
+# stands in for them and gives the tests a real view tree and a real Compose composition:
+# `AndroidView` is exercised without a device.
+test-dependencies:
+  - $kotlin.test
+  - junit:junit:4.13.2
+  - org.robolectric:robolectric:4.18.1
 
 settings:
   compose: enabled

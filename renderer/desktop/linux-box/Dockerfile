@@ -35,6 +35,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libfontconfig1-dev libfreetype-dev \
         xvfb x11-apps xdotool imagemagick mesa-utils libgl1-mesa-dri \
         openbox x11vnc \
+        meson ninja-build nasm cmake \
     && rm -rf /var/lib/apt/lists/*
 
 # Rust, so that a sample can be linked against the archive the renderer builds into and

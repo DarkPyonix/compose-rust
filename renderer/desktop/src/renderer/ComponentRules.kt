@@ -46,16 +46,20 @@ internal object Material3Rules : ComponentRules {
      */
     override fun actionKeyShape(theme: ResolvedTheme): Shape = theme.shape(ShapeRole.Full)
 
-    override fun elevation(modifier: Modifier, elevation: Dp, shape: Shape, theme: ResolvedTheme): Modifier {
+    /** Material's pressed state layer: a ripple at a tenth of the content colour. */
+    override fun press(theme: ResolvedTheme): PressLook = PressLook.Ripple(alpha = 0.10f)
+
+    override fun elevation(modifier: Modifier, elevation: Dp, shape: Shape, theme: ResolvedTheme, tinted: Boolean): Modifier {
         if (elevation.value <= 0f) return modifier
-        // Material 3 raises the surface tone with height as well as casting a shadow. The
-        // tint is drawn first so a node that also sets its own Background still wins.
+        val raised = modifier.shadow(elevation, shape)
+        if (!tinted) return raised
+        // Material 3 raises the surface tone with height as well as casting a shadow.
         val tint = lerp(
             theme.color(ColorRole.Surface),
             theme.color(ColorRole.Primary),
             (elevation.value / TONE_FULL_DP).coerceIn(0f, MAX_TONE),
         )
-        return modifier.shadow(elevation, shape).background(tint, shape)
+        return raised.background(tint, shape)
     }
 
     override fun button(variant: ButtonVariant, theme: ResolvedTheme): ButtonStyle {
@@ -648,7 +652,7 @@ internal object CupertinoRules : ComponentRules {
      */
     override fun actionKeyShape(theme: ResolvedTheme): Shape = theme.shape(ShapeRole.Full)
 
-    override fun elevation(modifier: Modifier, elevation: Dp, shape: Shape, theme: ResolvedTheme): Modifier {
+    override fun elevation(modifier: Modifier, elevation: Dp, shape: Shape, theme: ResolvedTheme, tinted: Boolean): Modifier {
         if (elevation.value <= 0f) return modifier
         // One soft shadow spread over roughly twice the requested height, at a low alpha.
         return modifier.shadow(
@@ -1262,7 +1266,7 @@ internal object FluentRules : ComponentRules {
      */
     override fun actionKeyShape(theme: ResolvedTheme): Shape = theme.shape(ShapeRole.Medium)
 
-    override fun elevation(modifier: Modifier, elevation: Dp, shape: Shape, theme: ResolvedTheme): Modifier {
+    override fun elevation(modifier: Modifier, elevation: Dp, shape: Shape, theme: ResolvedTheme, tinted: Boolean): Modifier {
         if (elevation.value <= 0f) return modifier
         // Fluent pairs every layer shadow with a thin stroke so the layer edge stays crisp.
         return modifier
@@ -1942,7 +1946,7 @@ internal object GnomeRules : ComponentRules {
         )
     }
 
-    override fun elevation(modifier: Modifier, elevation: Dp, shape: Shape, theme: ResolvedTheme): Modifier {
+    override fun elevation(modifier: Modifier, elevation: Dp, shape: Shape, theme: ResolvedTheme, tinted: Boolean): Modifier {
         if (elevation.value <= 0f) return modifier
         // Half the requested height, because a Material shadow at the same number reads as
         // a floating card rather than a GTK popover. The surface colour is left alone: a
@@ -2523,7 +2527,7 @@ internal object BreezeRules : ComponentRules {
         )
     }
 
-    override fun elevation(modifier: Modifier, elevation: Dp, shape: Shape, theme: ResolvedTheme): Modifier {
+    override fun elevation(modifier: Modifier, elevation: Dp, shape: Shape, theme: ResolvedTheme, tinted: Boolean): Modifier {
         if (elevation.value <= 0f) return modifier
         return modifier
             .shadow(elevation * SHADOW_SCALE, shape, clip = false)
@@ -3111,24 +3115,24 @@ internal object DeepinRules : ComponentRules {
         )
     }
 
-    override fun elevation(modifier: Modifier, elevation: Dp, shape: Shape, theme: ResolvedTheme): Modifier {
+    override fun elevation(modifier: Modifier, elevation: Dp, shape: Shape, theme: ResolvedTheme, tinted: Boolean): Modifier {
         if (elevation.value <= 0f) return modifier
         // Spread further than the dp asked for, and lightened, so a card at 8 dp sits
         // visibly above one at 2 dp even where the shadow itself is hard to see.
+        val raised = modifier.shadow(
+            elevation = elevation * SPREAD,
+            shape = shape,
+            clip = false,
+            ambientColor = Color.Black.copy(alpha = AMBIENT_ALPHA),
+            spotColor = Color.Black.copy(alpha = SPOT_ALPHA),
+        )
+        if (!tinted) return raised
         val lifted = lerp(
             theme.color(ColorRole.Surface),
             if (theme.dark) LIFT_DARK else Color.White,
             (elevation.value / LIFT_FULL_DP).coerceIn(0f, 1f) * MAX_LIFT,
         )
-        return modifier
-            .shadow(
-                elevation = elevation * SPREAD,
-                shape = shape,
-                clip = false,
-                ambientColor = Color.Black.copy(alpha = AMBIENT_ALPHA),
-                spotColor = Color.Black.copy(alpha = SPOT_ALPHA),
-            )
-            .background(lifted, shape)
+        return raised.background(lifted, shape)
     }
 
     override fun button(variant: ButtonVariant, theme: ResolvedTheme): ButtonStyle {
@@ -3636,7 +3640,7 @@ internal object LiquidGlassRules : ComponentRules {
         else -> DESKTOP_PAGE_DARK
     }
 
-    override fun elevation(modifier: Modifier, elevation: Dp, shape: Shape, theme: ResolvedTheme): Modifier {
+    override fun elevation(modifier: Modifier, elevation: Dp, shape: Shape, theme: ResolvedTheme, tinted: Boolean): Modifier {
         if (elevation.value <= 0f) return modifier
         // Glass gets its depth from layers tinting each other rather than from a stack of
         // shadows, so what remains is one wide, faint shadow whose job is to lift the

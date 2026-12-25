@@ -1,6 +1,9 @@
 package dev.darkpyonix.composerust.design
 
 import androidx.compose.ui.geometry.Offset
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 import dev.darkpyonix.composerust.protocol.IconRole
 
 /**
@@ -504,4 +507,356 @@ fun iconGeometry(role: IconRole): IconGeometry = when (role) {
         ),
         dots = emptyList(),
     )
+
+    // A paperclip: two nested loops, the inner one open at the top.
+    IconRole.AttachFile -> IconGeometry(
+        strokes = listOf(
+            listOf(Offset(0.64f, 0.30f)) + arc(0.50f, 0.70f, 0.14f, 0f, 180f) + arc(0.46f, 0.26f, 0.10f, 180f, 360f) + listOf(Offset(0.56f, 0.64f)),
+        ),
+        dots = emptyList(),
+    )
+
+    // A calendar page with today's day marked.
+    IconRole.CalendarToday -> IconGeometry(
+        strokes = listOf(
+            listOf(Offset(0.14f, 0.22f), Offset(0.86f, 0.22f), Offset(0.86f, 0.86f), Offset(0.14f, 0.86f), Offset(0.14f, 0.22f)),
+            listOf(Offset(0.14f, 0.40f), Offset(0.86f, 0.40f)),
+            listOf(Offset(0.34f, 0.12f), Offset(0.34f, 0.30f)),
+            listOf(Offset(0.66f, 0.12f), Offset(0.66f, 0.30f)),
+        ),
+        dots = listOf(
+            IconDot(Offset(0.36f, 0.62f), 0.07f, filled = true),
+        ),
+    )
+
+    // A telephone handset, earpiece at the top left and mouthpiece at the bottom right.
+    IconRole.Call -> IconGeometry(
+        strokes = listOf(
+            listOf(Offset(0.20f, 0.22f), Offset(0.34f, 0.14f), Offset(0.44f, 0.30f), Offset(0.36f, 0.40f), Offset(0.48f, 0.56f), Offset(0.60f, 0.64f), Offset(0.70f, 0.56f), Offset(0.86f, 0.66f), Offset(0.78f, 0.80f), Offset(0.60f, 0.84f), Offset(0.40f, 0.74f), Offset(0.26f, 0.60f), Offset(0.16f, 0.40f), Offset(0.20f, 0.22f)),
+        ),
+        dots = emptyList(),
+    )
+
+    // A camera body with its viewfinder bump and a round lens.
+    IconRole.Camera -> IconGeometry(
+        strokes = listOf(
+            listOf(Offset(0.10f, 0.30f), Offset(0.34f, 0.30f), Offset(0.40f, 0.18f), Offset(0.60f, 0.18f), Offset(0.66f, 0.30f), Offset(0.90f, 0.30f), Offset(0.90f, 0.84f), Offset(0.10f, 0.84f), Offset(0.10f, 0.30f)),
+        ),
+        dots = listOf(
+            IconDot(Offset(0.50f, 0.56f), 0.16f, filled = false),
+        ),
+    )
+
+    // An arrow down onto a line.
+    IconRole.Download -> IconGeometry(
+        strokes = listOf(
+            listOf(Offset(0.50f, 0.14f), Offset(0.50f, 0.64f)),
+            listOf(Offset(0.30f, 0.46f), Offset(0.50f, 0.66f), Offset(0.70f, 0.46f)),
+            listOf(Offset(0.18f, 0.84f), Offset(0.82f, 0.84f)),
+        ),
+        dots = emptyList(),
+    )
+
+    // A pencil, point at the bottom left.
+    IconRole.Edit -> IconGeometry(
+        strokes = listOf(
+            listOf(Offset(0.18f, 0.82f), Offset(0.22f, 0.66f), Offset(0.66f, 0.22f), Offset(0.78f, 0.34f), Offset(0.34f, 0.78f), Offset(0.18f, 0.82f)),
+            listOf(Offset(0.58f, 0.30f), Offset(0.70f, 0.42f)),
+            listOf(Offset(0.22f, 0.66f), Offset(0.34f, 0.78f)),
+        ),
+        dots = emptyList(),
+    )
+
+    // A calendar page with a tick on it: a day that has something in it.
+    IconRole.Event -> IconGeometry(
+        strokes = listOf(
+            listOf(Offset(0.14f, 0.22f), Offset(0.86f, 0.22f), Offset(0.86f, 0.86f), Offset(0.14f, 0.86f), Offset(0.14f, 0.22f)),
+            listOf(Offset(0.14f, 0.40f), Offset(0.86f, 0.40f)),
+            listOf(Offset(0.34f, 0.12f), Offset(0.34f, 0.30f)),
+            listOf(Offset(0.66f, 0.12f), Offset(0.66f, 0.30f)),
+            listOf(Offset(0.36f, 0.62f), Offset(0.46f, 0.72f), Offset(0.66f, 0.52f)),
+        ),
+        dots = emptyList(),
+    )
+
+    // An exclamation mark in a circle.
+    IconRole.Error -> IconGeometry(
+        strokes = listOf(
+            listOf(Offset(0.50f, 0.28f), Offset(0.50f, 0.56f)),
+        ),
+        dots = listOf(
+            IconDot(Offset(0.50f, 0.50f), 0.40f, filled = false),
+            IconDot(Offset(0.50f, 0.70f), 0.04f, filled = true),
+        ),
+    )
+
+    // Two triangles pointing forward.
+    IconRole.FastForward -> IconGeometry(
+        strokes = listOf(
+            listOf(Offset(0.12f, 0.26f), Offset(0.48f, 0.50f), Offset(0.12f, 0.74f), Offset(0.12f, 0.26f)),
+            listOf(Offset(0.50f, 0.26f), Offset(0.86f, 0.50f), Offset(0.50f, 0.74f), Offset(0.50f, 0.26f)),
+        ),
+        dots = emptyList(),
+    )
+
+    // The heart, struck through.
+    IconRole.FavoriteOff -> iconGeometry(IconRole.Favorite).struckThrough()
+
+    // A folder with its tab at the top left.
+    IconRole.Folder -> IconGeometry(
+        strokes = listOf(
+            listOf(Offset(0.10f, 0.24f), Offset(0.38f, 0.24f), Offset(0.46f, 0.34f), Offset(0.90f, 0.34f), Offset(0.90f, 0.80f), Offset(0.10f, 0.80f), Offset(0.10f, 0.24f)),
+        ),
+        dots = emptyList(),
+    )
+
+    // A question mark in a circle.
+    IconRole.Help -> IconGeometry(
+        strokes = listOf(
+            arc(0.50f, 0.38f, 0.12f, 180f, 405f) + listOf(Offset(0.50f, 0.52f), Offset(0.50f, 0.60f)),
+        ),
+        dots = listOf(
+            IconDot(Offset(0.50f, 0.50f), 0.40f, filled = false),
+            IconDot(Offset(0.50f, 0.72f), 0.04f, filled = true),
+        ),
+    )
+
+    // A letter i in a circle.
+    IconRole.Info -> IconGeometry(
+        strokes = listOf(
+            listOf(Offset(0.50f, 0.44f), Offset(0.50f, 0.72f)),
+        ),
+        dots = listOf(
+            IconDot(Offset(0.50f, 0.50f), 0.40f, filled = false),
+            IconDot(Offset(0.50f, 0.30f), 0.04f, filled = true),
+        ),
+    )
+
+    // A map pin: a round head narrowing to a point, with a hole.
+    IconRole.LocationOn -> IconGeometry(
+        strokes = listOf(
+            arc(0.50f, 0.40f, 0.26f, 150f, 390f) + listOf(Offset(0.50f, 0.88f), Offset(0.27f, 0.53f)),
+        ),
+        dots = listOf(
+            IconDot(Offset(0.50f, 0.40f), 0.09f, filled = false),
+        ),
+    )
+
+    // The padlock with its shackle lifted clear of the body on the right.
+    IconRole.LockOpen -> IconGeometry(
+        strokes = listOf(
+            listOf(Offset(0.25f, 0.45f), Offset(0.75f, 0.45f), Offset(0.75f, 0.85f), Offset(0.25f, 0.85f), Offset(0.25f, 0.45f)),
+            listOf(Offset(0.34f, 0.45f), Offset(0.34f, 0.29f), Offset(0.39f, 0.18f), Offset(0.50f, 0.14f), Offset(0.61f, 0.18f), Offset(0.66f, 0.29f), Offset(0.66f, 0.36f)),
+        ),
+        dots = emptyList(),
+    )
+
+    // An envelope with its flap.
+    IconRole.Mail -> IconGeometry(
+        strokes = listOf(
+            listOf(Offset(0.10f, 0.22f), Offset(0.90f, 0.22f), Offset(0.90f, 0.78f), Offset(0.10f, 0.78f), Offset(0.10f, 0.22f)),
+            listOf(Offset(0.10f, 0.24f), Offset(0.50f, 0.54f), Offset(0.90f, 0.24f)),
+        ),
+        dots = emptyList(),
+    )
+
+    // The bell, struck through.
+    IconRole.NotificationsOff -> iconGeometry(IconRole.Bell).struckThrough()
+
+    // Two upright bars.
+    IconRole.Pause -> IconGeometry(
+        strokes = listOf(
+            listOf(Offset(0.36f, 0.22f), Offset(0.36f, 0.78f)),
+            listOf(Offset(0.64f, 0.22f), Offset(0.64f, 0.78f)),
+        ),
+        dots = emptyList(),
+    )
+
+    // A payment card with its stripe.
+    IconRole.Payment -> IconGeometry(
+        strokes = listOf(
+            listOf(Offset(0.08f, 0.22f), Offset(0.92f, 0.22f), Offset(0.92f, 0.78f), Offset(0.08f, 0.78f), Offset(0.08f, 0.22f)),
+            listOf(Offset(0.08f, 0.38f), Offset(0.92f, 0.38f)),
+            listOf(Offset(0.20f, 0.64f), Offset(0.40f, 0.64f)),
+        ),
+        dots = emptyList(),
+    )
+
+    // A handheld phone: an upright slab with a speaker slot and a button.
+    IconRole.Phone -> IconGeometry(
+        strokes = listOf(
+            listOf(Offset(0.28f, 0.10f), Offset(0.72f, 0.10f), Offset(0.72f, 0.90f), Offset(0.28f, 0.90f), Offset(0.28f, 0.10f)),
+            listOf(Offset(0.44f, 0.18f), Offset(0.56f, 0.18f)),
+        ),
+        dots = listOf(
+            IconDot(Offset(0.50f, 0.80f), 0.04f, filled = true),
+        ),
+    )
+
+    // A printer: paper going in at the top and coming out at the bottom.
+    IconRole.Print -> IconGeometry(
+        strokes = listOf(
+            listOf(Offset(0.28f, 0.36f), Offset(0.28f, 0.14f), Offset(0.72f, 0.14f), Offset(0.72f, 0.36f)),
+            listOf(Offset(0.28f, 0.70f), Offset(0.12f, 0.70f), Offset(0.12f, 0.36f), Offset(0.88f, 0.36f), Offset(0.88f, 0.70f), Offset(0.72f, 0.70f)),
+            listOf(Offset(0.28f, 0.56f), Offset(0.72f, 0.56f), Offset(0.72f, 0.88f), Offset(0.28f, 0.88f), Offset(0.28f, 0.56f)),
+        ),
+        dots = emptyList(),
+    )
+
+    // Two triangles pointing back.
+    IconRole.Rewind -> IconGeometry(
+        strokes = listOf(
+            listOf(Offset(0.88f, 0.26f), Offset(0.52f, 0.50f), Offset(0.88f, 0.74f), Offset(0.88f, 0.26f)),
+            listOf(Offset(0.50f, 0.26f), Offset(0.14f, 0.50f), Offset(0.50f, 0.74f), Offset(0.50f, 0.26f)),
+        ),
+        dots = emptyList(),
+    )
+
+    // A triangle forward against a bar.
+    IconRole.SkipNext -> IconGeometry(
+        strokes = listOf(
+            listOf(Offset(0.20f, 0.22f), Offset(0.62f, 0.50f), Offset(0.20f, 0.78f), Offset(0.20f, 0.22f)),
+            listOf(Offset(0.76f, 0.22f), Offset(0.76f, 0.78f)),
+        ),
+        dots = emptyList(),
+    )
+
+    // A bar, then a triangle back against it.
+    IconRole.SkipPrevious -> IconGeometry(
+        strokes = listOf(
+            listOf(Offset(0.80f, 0.22f), Offset(0.38f, 0.50f), Offset(0.80f, 0.78f), Offset(0.80f, 0.22f)),
+            listOf(Offset(0.24f, 0.22f), Offset(0.24f, 0.78f)),
+        ),
+        dots = emptyList(),
+    )
+
+    // The star with its left half hatched in.
+    IconRole.StarHalf -> iconGeometry(IconRole.Star).let { star ->
+        star.copy(
+            strokes = star.strokes + listOf(
+                // The hatching stops at the star's left edges and the middle line.
+                listOf(Offset(0.50f, 0.10f), Offset(0.50f, 0.70f)),
+                listOf(Offset(0.20f, 0.45f), Offset(0.50f, 0.45f)),
+                listOf(Offset(0.32f, 0.56f), Offset(0.50f, 0.56f)),
+                listOf(Offset(0.31f, 0.67f), Offset(0.50f, 0.67f)),
+            ),
+        )
+    }
+
+    // The star, struck through.
+    IconRole.StarOff -> iconGeometry(IconRole.Star).struckThrough()
+
+    // A square.
+    IconRole.Stop -> IconGeometry(
+        strokes = listOf(
+            listOf(Offset(0.24f, 0.24f), Offset(0.76f, 0.24f), Offset(0.76f, 0.76f), Offset(0.24f, 0.76f), Offset(0.24f, 0.24f)),
+        ),
+        dots = emptyList(),
+    )
+
+    // An arrow up from a line.
+    IconRole.Upload -> IconGeometry(
+        strokes = listOf(
+            listOf(Offset(0.50f, 0.66f), Offset(0.50f, 0.16f)),
+            listOf(Offset(0.30f, 0.34f), Offset(0.50f, 0.14f), Offset(0.70f, 0.34f)),
+            listOf(Offset(0.18f, 0.84f), Offset(0.82f, 0.84f)),
+        ),
+        dots = emptyList(),
+    )
+
+    // An open eye.
+    IconRole.Visibility -> IconGeometry(
+        strokes = listOf(
+            listOf(Offset(0.08f, 0.50f), Offset(0.30f, 0.28f), Offset(0.50f, 0.22f), Offset(0.70f, 0.28f), Offset(0.92f, 0.50f), Offset(0.70f, 0.72f), Offset(0.50f, 0.78f), Offset(0.30f, 0.72f), Offset(0.08f, 0.50f)),
+        ),
+        dots = listOf(
+            IconDot(Offset(0.50f, 0.50f), 0.13f, filled = false),
+        ),
+    )
+
+    // The eye, struck through.
+    IconRole.VisibilityOff -> iconGeometry(IconRole.Visibility).struckThrough()
+
+    // A speaker with one wave.
+    IconRole.VolumeDown -> IconGeometry(
+        strokes = listOf(
+            listOf(Offset(0.10f, 0.38f), Offset(0.26f, 0.38f), Offset(0.46f, 0.20f), Offset(0.46f, 0.80f), Offset(0.26f, 0.62f), Offset(0.10f, 0.62f), Offset(0.10f, 0.38f)),
+            arc(0.46f, 0.50f, 0.16f, -40f, 40f),
+        ),
+        dots = emptyList(),
+    )
+
+    // A speaker with no waves.
+    IconRole.VolumeMute -> IconGeometry(
+        strokes = listOf(
+            listOf(Offset(0.10f, 0.38f), Offset(0.26f, 0.38f), Offset(0.46f, 0.20f), Offset(0.46f, 0.80f), Offset(0.26f, 0.62f), Offset(0.10f, 0.62f), Offset(0.10f, 0.38f)),
+        ),
+        dots = emptyList(),
+    )
+
+    // A speaker with a cross where the waves were.
+    IconRole.VolumeOff -> IconGeometry(
+        strokes = listOf(
+            listOf(Offset(0.10f, 0.38f), Offset(0.26f, 0.38f), Offset(0.46f, 0.20f), Offset(0.46f, 0.80f), Offset(0.26f, 0.62f), Offset(0.10f, 0.62f), Offset(0.10f, 0.38f)),
+            listOf(Offset(0.62f, 0.38f), Offset(0.86f, 0.62f)),
+            listOf(Offset(0.86f, 0.38f), Offset(0.62f, 0.62f)),
+        ),
+        dots = emptyList(),
+    )
+
+    // A speaker with two waves.
+    IconRole.VolumeUp -> IconGeometry(
+        strokes = listOf(
+            listOf(Offset(0.10f, 0.38f), Offset(0.26f, 0.38f), Offset(0.46f, 0.20f), Offset(0.46f, 0.80f), Offset(0.26f, 0.62f), Offset(0.10f, 0.62f), Offset(0.10f, 0.38f)),
+            arc(0.46f, 0.50f, 0.16f, -40f, 40f),
+            arc(0.46f, 0.50f, 0.32f, -45f, 45f),
+        ),
+        dots = emptyList(),
+    )
+
+    // An exclamation mark in a triangle.
+    IconRole.Warning -> IconGeometry(
+        strokes = listOf(
+            listOf(Offset(0.50f, 0.12f), Offset(0.90f, 0.84f), Offset(0.10f, 0.84f), Offset(0.50f, 0.12f)),
+            listOf(Offset(0.50f, 0.38f), Offset(0.50f, 0.60f)),
+        ),
+        dots = listOf(
+            IconDot(Offset(0.50f, 0.72f), 0.04f, filled = true),
+        ),
+    )
+
+    // `More` stood on end: three dots in a column.
+    IconRole.MoreVert -> IconGeometry(
+        strokes = emptyList(),
+        dots = listOf(
+            IconDot(Offset(0.50f, 0.20f), 0.08f, filled = true),
+            IconDot(Offset(0.50f, 0.50f), 0.08f, filled = true),
+            IconDot(Offset(0.50f, 0.80f), 0.08f, filled = true),
+        ),
+    )
+
+    // A person in a circle, the framed twin of `Person`.
+    IconRole.AccountCircle -> IconGeometry(
+        strokes = listOf(
+            listOf(Offset(0.24f, 0.80f), Offset(0.32f, 0.66f), Offset(0.50f, 0.60f), Offset(0.68f, 0.66f), Offset(0.76f, 0.80f)),
+        ),
+        dots = listOf(
+            IconDot(Offset(0.50f, 0.50f), 0.42f, filled = false),
+            IconDot(Offset(0.50f, 0.38f), 0.13f, filled = false),
+        ),
+    )
 }
+
+/** The same artwork with a stroke across it from top left to bottom right: the meaning, off. */
+private fun IconGeometry.struckThrough(): IconGeometry =
+    copy(strokes = strokes + listOf(listOf(Offset(0.14f, 0.14f), Offset(0.86f, 0.86f))))
+
+/**
+ * Points along a circle around ([cx], [cy]) of radius [r], from [from] to [to] degrees.
+ * Angles run clockwise from three o'clock, as y runs down the unit box.
+ */
+private fun arc(cx: Float, cy: Float, r: Float, from: Float, to: Float, steps: Int = 8): List<Offset> =
+    (0..steps).map { step ->
+        val radians = (from + (to - from) * step / steps) * PI.toFloat() / 180f
+        Offset(cx + r * cos(radians), cy + r * sin(radians))
+    }

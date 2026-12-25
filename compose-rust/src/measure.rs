@@ -22,11 +22,13 @@ use crate::font_features::FontFeature;
 use crate::fonts::{FONT_REF_LEN, FONT_REF_SYSTEM, FontRefs};
 use crate::protocol::ProtocolError;
 use crate::schema::{OverflowWrap, TypeRole, WordBreak};
-use crate::spans::{SPAN_FONT_ENTRY_LEN, SPAN_FONT_OFFSET_AT, SPAN_LEN, TextSpans};
+use crate::spans::{
+    SPAN_FONT_ENTRY_LEN, SPAN_FONT_OFFSET_AT, SPAN_LEN, SPAN_METRICS_ENTRY_LEN, TextSpans,
+};
 use std::marker::PhantomData;
 
 /// Bytes of one request record, whichever kind it is.
-pub const MEASURE_RECORD_LEN: usize = 88;
+pub const MEASURE_RECORD_LEN: usize = 100;
 /// Bytes of one result record.
 pub const MEASURE_RESULT_LEN: usize = 32;
 
@@ -68,6 +70,17 @@ pub const TEXT_FONT_FEATURES_COUNT_AT: usize = 76;
 pub const TEXT_SPAN_FEATURES_OFFSET_AT: usize = 80;
 /// How many bytes that table takes. Zero where no run names a feature.
 pub const TEXT_SPAN_FEATURES_LENGTH_AT: usize = 84;
+/// Where the runs' own sizes and letter spacing start: the 16-byte entries of the
+/// `SpanMetrics` blob (`span`, `font_size`, `letter_spacing`, `reserved`), without the
+/// count in front of them.
+pub const TEXT_SPAN_METRICS_OFFSET_AT: usize = 88;
+/// How many 16-byte entries follow `TEXT_SPAN_METRICS_OFFSET_AT`. Zero where no run sets
+/// its own size or letter spacing.
+pub const TEXT_SPAN_METRICS_COUNT_AT: usize = 92;
+/// The line height as a multiple of the font size. NaN, zero or less is none, and then
+/// `TEXT_LINE_HEIGHT_AT` or the role's line height is used. Where it is a multiple, it wins
+/// over `TEXT_LINE_HEIGHT_AT`.
+pub const TEXT_LINE_HEIGHT_EM_AT: usize = 96;
 
 pub const NODE_ID_AT: usize = 4;
 pub const NODE_MIN_WIDTH_AT: usize = 8;
@@ -116,15 +129,16 @@ pub const MEASURE_UNAVAILABLE: i32 = -5;
 /// Hash input for the record layouts above, so a Renderer generated from another layout
 /// is refused at the handshake rather than reading the wrong bytes.
 pub(crate) const SCHEMA_DESCRIPTOR: &str = concat!(
-    "measure=v1;record=88;result=32;",
+    "measure=v1;record=100;result=32;",
     "text=kind@0,type_role@2,text@4,spans@12,span_fonts@20,font@28,font_size@36,",
     "font_weight@40,italic@42,wrap@43,letter_spacing@44,line_height@48,max_lines@52,",
     "tab_size@56,word_break@57,overflow_wrap@58,absolute_size@59,constraint@60,width@64,",
-    "zoom@68,font_features@72,span_features@80;",
+    "zoom@68,font_features@72,span_features@80,span_metrics@88,line_height_em@96;",
     "node=kind@0,node@4,min_width@8,max_width@12,min_height@16,max_height@20,zoom@24;",
     "result=width@0,height@4,first_baseline@8,last_baseline@12,last_line_width@16,",
     "line_count@20,flags@24,status@28;",
     "fontref=12,kind@0,value@4,length@8;spanfont=12,span@0,offset@4,count@8;",
+    "spanmetric=16,span@0,font_size@4,letter_spacing@8,reserved@12;",
 );
 
 /// The Renderer's answer to one request, in dp.
@@ -218,6 +232,10 @@ pub struct TextStyle {
     pub letter_spacing: Option<f32>,
     /// `None` is the font's own line height.
     pub line_height: Option<f32>,
+    /// The line height as a multiple of the font size, like CSS's unitless `line-height`:
+    /// 1.25 at 20 sp is 25 sp lines. Where it is set it wins over `line_height`. `None`,
+    /// NaN, zero, a negative value or an infinity is no multiple.
+    pub line_height_em: Option<f32>,
     /// `None` is no limit.
     pub max_lines: Option<u32>,
     /// Whether lines break at the width given. `false` is CSS `nowrap` and `pre`.
@@ -241,6 +259,7 @@ impl Default for TextStyle {
             italic: false,
             letter_spacing: None,
             line_height: None,
+            line_height_em: None,
             max_lines: None,
             wrap: true,
             tab_size: 8,
@@ -450,6 +469,22 @@ impl MeasureRequests {
             TEXT_SPAN_FEATURES_LENGTH_AT,
             table.len() as u32,
         );
+        // The runs' own sizes and letter spacing: the entries of the `SpanMetrics` blob,
+        // copied as they are without the count in front, which the record carries instead.
+        let metrics = spans.metrics_entries();
+        let span_metrics_at = self.payload.len() as u32;
+        self.payload.extend_from_slice(metrics);
+        put_u32(&mut record, TEXT_SPAN_METRICS_OFFSET_AT, span_metrics_at);
+        put_u32(
+            &mut record,
+            TEXT_SPAN_METRICS_COUNT_AT,
+            (metrics.len() / SPAN_METRICS_ENTRY_LEN) as u32,
+        );
+        put_f32(
+            &mut record,
+            TEXT_LINE_HEIGHT_EM_AT,
+            line_height_em(style.line_height_em).unwrap_or(f32::NAN),
+        );
         self.records.push(PendingRecord { bytes: record });
         self.records.len() - 1
     }
@@ -566,6 +601,7 @@ impl MeasureRequests {
                     TEXT_FONT_OFFSET_AT,
                     TEXT_FONT_FEATURES_OFFSET_AT,
                     TEXT_SPAN_FEATURES_OFFSET_AT,
+                    TEXT_SPAN_METRICS_OFFSET_AT,
                 ] {
                     let value = read_u32(&bytes, field) + base;
                     put_u32(&mut bytes, field, value);
@@ -778,7 +814,10 @@ fn fake_one(buffer: &[u8], record: &[u8]) -> MeasureResult {
             let size = f32::from_bits(read_u32(record, TEXT_FONT_SIZE_AT));
             let size = if size > 0.0 { size } else { FAKE_FONT_SIZE };
             let line_height = f32::from_bits(read_u32(record, TEXT_LINE_HEIGHT_AT));
-            let line_height = if line_height.is_nan() || line_height <= 0.0 {
+            let em = f32::from_bits(read_u32(record, TEXT_LINE_HEIGHT_EM_AT));
+            let line_height = if let Some(em) = line_height_em(Some(em)) {
+                size * em
+            } else if line_height.is_nan() || line_height <= 0.0 {
                 size * 1.25
             } else {
                 line_height
@@ -820,6 +859,12 @@ fn fake_one(buffer: &[u8], record: &[u8]) -> MeasureResult {
         }
         _ => malformed,
     }
+}
+
+/// A line height multiple that is one: finite and above zero. Anything else is no multiple,
+/// on the wire and here alike.
+pub(crate) fn line_height_em(value: Option<f32>) -> Option<f32> {
+    value.filter(|em| em.is_finite() && *em > 0.0)
 }
 
 /// The widths of the lines `text` breaks into at `width`, breaking at spaces and at

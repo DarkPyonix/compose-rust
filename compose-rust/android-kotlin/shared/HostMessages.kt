@@ -1,8 +1,9 @@
 package dev.darkpyonix.composerust.foundation
 
+import dev.darkpyonix.composerust.protocol.ShapeRole
+import dev.darkpyonix.composerust.ui.pressSurface
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -318,7 +319,7 @@ internal fun HostMessages(
                     text = message.action,
                     modifier = Modifier
                         .hostTestTag(MESSAGE_ACTION_TEST_TAG)
-                        .clickable {
+                        .pressSurface(theme, theme.shape(ShapeRole.Small), ink = content) {
                             // The message owns no node, so the press reports the "no node"
                             // id with the handler the Host sent.
                             dispatcher.dispatch(HostEvent.Clicked(0, message.handlerId))

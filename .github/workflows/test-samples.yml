@@ -132,6 +132,14 @@ on:
 permissions:
   contents: read
 
+env:
+  # Maven Central answers a runner's shared address "429 Too Many Requests" for minutes.
+  # The Kotlin toolchain (Amper) takes its Maven Central URL from this variable, for what it
+  # fetches for itself (the compiler, build tools, compiler plugins, the Kotlin/Native
+  # distribution) and for the Central it adds to every module, so all of it comes from
+  # Google's mirror of Central instead (scripts/tests/amper-central-mirror.test.sh).
+  KOTLIN_DEFAULT_MAVEN_CENTRAL_URL: https://maven-central.storage-download.googleapis.com/maven2
+
 jobs:
   requested:
     name: Heavy checks requested
@@ -321,7 +329,7 @@ jobs:
         # executable needs only their runtime halves, which a desktop already has.
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
+          bash .github/scripts/apt-update.sh
           sudo apt-get install -y build-essential pkg-config \
             libx11-dev libxext-dev libgl1-mesa-dev libegl-dev libfontconfig1-dev libfreetype-dev \
             desktop-file-utils appstream gnupg squashfs-tools
@@ -754,6 +762,8 @@ jobs:
         with:
           ref: ${{ inputs.tag || github.sha }}
 
+      - uses: ./.github/actions/maven-mirror
+
       - name: Install the pinned Rust toolchain
         run: |
           rustup toolchain install stable --profile minimal && rustup default stable
@@ -786,6 +796,20 @@ jobs:
             ~/.m2/repository
           key: gradle-android-${{ hashFiles('compose-rust/android-kotlin/**') }}
           restore-keys: gradle-android-
+
+      - name: Send Gradle to the Maven Central mirror
+        # dx generates each sample's Android project and runs its Gradle, which resolves its
+        # buildscript classpath and plugins from Maven Central. On a shared runner address
+        # Central answers 429 for minutes (run 48628686873 lost kotlin-gradle-plugin, asm and
+        # slf4j that way), so the init script points every Central repository, buildscript
+        # and pluginManagement included, at Google's mirror, and keeps Central last for
+        # anything the mirror does not hold.
+        run: |
+          set -euo pipefail
+          init_d="${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          mkdir -p "$init_d"
+          sed "s#@MIRROR@#https://maven-central.storage-download.googleapis.com/maven2/#" \
+            renderer/scripts/maven-central-mirror.gradle > "$init_d/dxc-maven-central-mirror.gradle"
 
       - name: Install the Dioxus CLI
         # The samples are built the way anyone else would build them. Pinned, so that an
@@ -827,20 +851,37 @@ jobs:
         with:
           ref: ${{ inputs.tag || github.sha }}
 
+      - uses: ./.github/actions/maven-mirror
+
+      - name: Work out Amper's cache
+        id: amper
+        uses: ./.github/actions/amper-cache
+
+      - name: Restore Amper's toolchain and downloads
+        # Before the first Amper call, so a warm run fetches nothing from Maven Central.
+        id: amper-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.amper.outputs.dir }}
+          key: ${{ steps.amper.outputs.key }}
+          restore-keys: ${{ steps.amper.outputs.prefix }}
+
       - name: Install the pinned Rust toolchain
         run: |
           rustup toolchain install stable --profile minimal && rustup default stable
           rustup target add aarch64-apple-ios-sim
 
-      - name: Cache the Kotlin toolchain and Maven dependencies
+      - name: Cache the Maven dependencies
         id: cache-3
         uses: actions/cache/restore@v4
         with:
-          path: |
-            ~/Library/Caches/JetBrains/Kotlin
-            ~/.m2/repository
+          path: ~/.m2/repository
           key: kotlin-ios-${{ hashFiles('renderer/**/module.yaml') }}
           restore-keys: kotlin-ios-
+
+      - name: Install what the AVIF decoder is built with
+        shell: bash
+        run: bash .github/scripts/install-avif-tools.sh
 
       - name: Build the renderer for the simulator
         run: ./renderer/desktop/scripts/build-ios.sh --target simulator
@@ -873,13 +914,11 @@ jobs:
           name: samples-ios-simulator
           path: artifacts/
 
-      - name: Save the Kotlin toolchain and Maven dependencies (not from a pull request)
+      - name: Save the Maven dependencies (not from a pull request)
         if: github.event_name != 'pull_request' && steps.cache-3.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: |
-            ~/Library/Caches/JetBrains/Kotlin
-            ~/.m2/repository
+          path: ~/.m2/repository
           key: ${{ steps.cache-3.outputs.cache-primary-key }}
 
       - name: Every frame records its seven phases on the iOS simulator
@@ -906,6 +945,14 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      - name: Keep Amper's toolchain and downloads for the next run
+        # Saved even when a step above failed: what Amper fetched before it is still good.
+        if: always() && github.event_name != 'pull_request' && steps.amper-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.amper.outputs.dir }}
+          key: ${{ steps.amper-cache.outputs.cache-primary-key }}
+
   web:
     needs: requested
     if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.desktop_only) }}
@@ -917,23 +964,66 @@ jobs:
         with:
           ref: ${{ inputs.tag || github.sha }}
 
+      - uses: ./.github/actions/maven-mirror
+
+      - name: Work out Amper's cache
+        id: amper
+        uses: ./.github/actions/amper-cache
+
+      - name: Restore Amper's toolchain and downloads
+        # Before the first Amper call, so a warm run fetches nothing from Maven Central.
+        id: amper-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.amper.outputs.dir }}
+          key: ${{ steps.amper.outputs.key }}
+          restore-keys: ${{ steps.amper.outputs.prefix }}
+
       - name: Install the pinned Rust toolchain
         run: |
           rustup toolchain install stable --profile minimal && rustup default stable
           rustup target add wasm32-unknown-unknown
+
+      - name: Read the wasm-bindgen version Cargo.lock pins
+        id: wasm-bindgen
+        run: echo "version=$(renderer/web/scripts/wasm-bindgen-cli.sh version)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the wasm-bindgen CLI
+        id: cache-wasm-bindgen
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/bin/wasm-bindgen
+            ~/.cargo/bin/wasm-bindgen-test-runner
+            ~/.cargo/bin/wasm2es6js
+          key: wasm-bindgen-cli-${{ runner.os }}-${{ steps.wasm-bindgen.outputs.version }}
+
+      - name: Install the wasm-bindgen CLI
+        # build-host.sh runs it on a Host that makes DOM calls through web-sys, and refuses a
+        # CLI whose version differs from the wasm-bindgen crate in Cargo.lock.
+        if: steps.cache-wasm-bindgen.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version "${{ steps.wasm-bindgen.outputs.version }}" --locked
+
+      - name: Save the wasm-bindgen CLI (not from a pull request)
+        if: github.event_name != 'pull_request' && steps.cache-wasm-bindgen.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/bin/wasm-bindgen
+            ~/.cargo/bin/wasm-bindgen-test-runner
+            ~/.cargo/bin/wasm2es6js
+          key: ${{ steps.cache-wasm-bindgen.outputs.cache-primary-key }}
 
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
 
-      - name: Cache the Kotlin toolchain and Maven dependencies
+      - name: Cache the Maven dependencies
         id: cache-4
         uses: actions/cache/restore@v4
         with:
-          path: |
-            ~/.cache/JetBrains/Kotlin
-            ~/.m2/repository
+          path: ~/.m2/repository
           key: kotlin-web-${{ hashFiles('renderer/**/module.yaml') }}
           restore-keys: kotlin-web-
 
@@ -952,14 +1042,20 @@ jobs:
           name: samples-web
           path: artifacts/
 
-      - name: Save the Kotlin toolchain and Maven dependencies (not from a pull request)
+      - name: Save the Maven dependencies (not from a pull request)
         if: github.event_name != 'pull_request' && steps.cache-4.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: |
-            ~/.cache/JetBrains/Kotlin
-            ~/.m2/repository
+          path: ~/.m2/repository
           key: ${{ steps.cache-4.outputs.cache-primary-key }}
+
+      - name: Keep Amper's toolchain and downloads for the next run
+        # Saved even when a step above failed: what Amper fetched before it is still good.
+        if: always() && github.event_name != 'pull_request' && steps.amper-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.amper.outputs.dir }}
+          key: ${{ steps.amper-cache.outputs.cache-primary-key }}
 
   # A page that builds is not a page that draws. A sample that panics at startup in the
   # browser builds, packs and uploads like any other, and its page keeps the loading

@@ -6,23 +6,30 @@
 mod controls;
 mod layout;
 mod lazy;
+mod media;
 mod navigation;
 mod overlays;
 mod text;
+#[cfg(feature = "webview")]
+mod web;
 mod window;
 
 pub use controls::{
     Badge, Button, Canvas, Checkbox, Chip, DatePicker, Divider, Dropdown, FloatingAction, Icon,
     IconAsset, Image, IndeterminateProgressIndicator, LinearProgressIndicator, MenuItem,
-    ProgressIndicator, RadioButton, Select, Separator, Slider, Submenu, Switch, TimePicker,
+    ProgressIndicator, RadioButton, RoleIcon, Select, Separator, Slider, Submenu, Switch,
+    TimePicker,
 };
 pub use layout::{
     Box, Card, Column, FlowRow, Row, ScrollColumn, ScrollRow, SelectionContainer, Spacer, Surface,
 };
 pub use lazy::{LazyColumn, LazyGrid, LazyRow};
+pub use media::{AudioPlayer, VideoPlayer};
 pub use navigation::{Navigation, NavigationItem, Scaffold, SplitPane, Tabs, TopAppBar};
 pub use overlays::{Dialog, FileDropTarget, Menu, NativeView, Popover, Sheet, Tooltip};
 pub use text::{Text, TextField};
+#[cfg(feature = "webview")]
+pub use web::{WebSource, WebView, WebViewConfig};
 pub use window::Window;
 
 /// Applies each named `impl Into<Option<T>>` parameter to the builder when it is set.

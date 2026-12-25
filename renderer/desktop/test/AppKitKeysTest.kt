@@ -31,6 +31,23 @@ class AppKitKeysTest {
         assertEquals(Key.DirectionLeft, composeKey(0x7B))
         assertEquals(Key.Insert, composeKey(0x72), "Insert is half of copy and paste on X11 and it did not arrive")
         assertEquals(Key.Delete, composeKey(0x75), "Delete is half of cut on X11 and it did not arrive")
+        assertEquals(Key.Escape, composeKey(0x35))
+        assertEquals(Key.DirectionRight, composeKey(0x7C))
         assertEquals(Key.Unknown, composeKey(0x7FF), "a key nobody maps is not a key")
+    }
+
+    /**
+     * The Windows window hands its keys over in these numbers too, so a shortcut held with
+     * Control on Windows is matched by the same letter and digit as one held with Command on macOS.
+     */
+    @Test
+    fun nfr14_the_clipboard_shortcuts_reach_compose_as_their_letters() {
+        assertEquals(Key.A, composeKey(0x00))
+        assertEquals(Key.C, composeKey(0x08))
+        assertEquals(Key.V, composeKey(0x09))
+        assertEquals(Key.X, composeKey(0x07))
+        assertEquals(Key.Z, composeKey(0x06))
+        assertEquals(Key.Zero, composeKey(0x1D))
+        assertEquals(Key.Nine, composeKey(0x19))
     }
 }

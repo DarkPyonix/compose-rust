@@ -1,8 +1,10 @@
 package dev.darkpyonix.composerust.foundation
 
+import dev.darkpyonix.composerust.design.OverlayKind
+import androidx.compose.ui.graphics.RectangleShape
+import dev.darkpyonix.composerust.ui.pressSurface
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -247,8 +249,10 @@ private fun DrawnOsMenuLevel(
     var focusedIndex by remember(entries) { mutableIntStateOf(initialFocused) }
     val popupRequester = remember(prefix) { FocusRequester() }
 
+    val motionKey = remember(prefix) { DrawnMenuLevel(prefix) }
+    val origin = remember(motionKey) { OverlayOrigin() }
     Popup(
-        popupPositionProvider = positionProvider,
+        popupPositionProvider = rememberOriginReporting(positionProvider, origin),
         properties = PopupProperties(focusable = true),
         onDismissRequest = onDismiss,
     ) {
@@ -263,6 +267,7 @@ private fun DrawnOsMenuLevel(
             Column(
                 Modifier
                     .hostTestTag(drawnOsMenuPopupTestTag(prefix))
+                    .overlayMotion(motionKey, OverlayKind.Anchored, theme, origin)
                     .focusRequester(popupRequester)
                     .focusable()
                     .onPreviewKeyEvent { event ->
@@ -366,7 +371,7 @@ private fun DrawnOsMenuLevel(
                                     .hostTestTag(drawnOsMenuEntryTestTag(path))
                                     .fillMaxWidth()
                                     .background(if (isFocused || entry.checked) highlightColor else Color.Transparent)
-                                    .clickable(enabled = entry.enabled) { presenter.choose(path) }
+                                    .pressSurface(theme, RectangleShape, enabled = entry.enabled) { presenter.choose(path) }
                                     .semantics {
                                         if (entry.checked) selected = true
                                         if (!entry.enabled) disabled()
@@ -409,7 +414,7 @@ private fun DrawnOsMenuLevel(
                                         .hostTestTag(drawnOsMenuEntryTestTag(path))
                                         .fillMaxWidth()
                                         .background(if (isFocused || submenuOpen) highlightColor else Color.Transparent)
-                                        .clickable(enabled = entry.enabled) { presenter.toggleSubmenu(path) }
+                                        .pressSurface(theme, RectangleShape, enabled = entry.enabled) { presenter.toggleSubmenu(path) }
                                         .semantics {
                                             if (!entry.enabled) disabled()
                                         }
@@ -526,3 +531,6 @@ private fun isPrefix(prefix: List<Int>, path: List<Int>): Boolean {
     }
     return true
 }
+
+/** One open level of a drawn menu, named by the path of the entry that opened it. */
+private data class DrawnMenuLevel(val path: List<Int>)
