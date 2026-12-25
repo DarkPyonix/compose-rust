@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### No empty band across a macOS window in full screen
+
+A window with the full-size chrome kept an empty toolbar band, about 66 points tall, over its content in full screen. The band is gone there and `WindowSafeArea.top` is 0; both come back when the window leaves full screen. (#1170)
+
 ### A Windows window wears its icon at the sizes Windows asks for
 
 An app's icon, often 1024 pixels wide, was handed to Windows as it was, for the task bar and the caption alike. The window now makes both sizes for its display and makes them again when it moves to a display with another scale. (#1270)
