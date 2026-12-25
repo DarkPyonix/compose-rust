@@ -8,7 +8,11 @@
 # same file draws the same tree on both platforms, the C ABI really is the same.
 #
 # Usage: ios-smoke-test.sh [--device-name "<simulator>"] [--screenshot <path>]
-#                          [--await-click [seconds]] [--navigation]
+#                          [--await-click [seconds]] [--navigation] [--lifecycle]
+#
+# --lifecycle puts another application in front and comes back, and fails unless the host
+# heard the application go to the background once and return to the foreground once, in
+# that order.
 #
 # --navigation wraps the smoke host's screen in a navigation with two destinations. On
 # iOS 26 that is what the renderer turns into the system's own tab bar and title bar, and
@@ -39,16 +43,18 @@ screenshot=""
 await_click=0
 await_seconds=120
 navigation=0
+lifecycle=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --device-name) device_name="${2:-}"; shift 2 ;;
         --screenshot) screenshot="${2:-}"; shift 2 ;;
         --navigation) navigation=1; shift ;;
+        --lifecycle) lifecycle=1; shift ;;
         --await-click)
             await_click=1
             if [[ "${2:-}" =~ ^[0-9]+$ ]]; then await_seconds="$2"; shift 2; else shift; fi
             ;;
-        -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
         *) die "unknown argument '$1'" ;;
     esac
 done
@@ -110,7 +116,8 @@ PLIST
 # it picks or makes the device, boots it, installs and launches the bundle with the
 # renderer's test markers on, and waits for the renderer to say it drew its first frame.
 # What is left here is what only the smoke host can say: that the measure round trip
-# agreed, and, with --await-click, that a tap reached it.
+# agreed, with --await-click that a tap reached it, and with --lifecycle that it heard the
+# application leave the screen and come back.
 out="$PROJECT_DIR/build/ios/smoke-run"
 rm -rf "$out"
 run_args=(run "$app" --out "$out" --expect-mark measure)
@@ -125,16 +132,51 @@ if (( await_click )); then
     echo "==> tap 'click me' in the simulator (waiting up to ${await_seconds}s after start)"
 fi
 
+if (( lifecycle )); then
+    run_args+=(--expect-mark background --expect-mark foreground)
+fi
+
 repo_root="$(cd "$PROJECT_DIR/.." && pwd)"
-set +e
-(cd "$repo_root" && cargo run --quiet --release --package compose-rust-ios -- "${run_args[@]}")
-code=$?
-set -e
 log="$out/console.log"
+said="$PROJECT_DIR/build/ios/smoke-run.log"
+# Built first, so that the run in the background below starts at once and what cargo says
+# is not mixed with what the run says.
+(cd "$repo_root" && cargo build --quiet --release --package compose-rust-ios)
+"$repo_root/target/release/compose-rust-ios" "${run_args[@]}" 2>"$said" &
+run_pid=$!
+
+# Waits up to $1 seconds for the mark $2, and gives up as soon as the run has ended.
+await_mark() {
+    local waited
+    for (( waited = 0; waited < $1; waited++ )); do
+        grep -q "compose-rust: mark $2" "$log" 2>/dev/null && return 0
+        kill -0 "$run_pid" 2>/dev/null || return 1
+        sleep 1
+    done
+    return 1
+}
+
+# When either wait fails there is nothing to do here: the run is still watching for the
+# marks and says which one never came.
+if (( lifecycle )) && await_mark 180 measure; then
+    # Another application in front sends this one to the background, and launching it again
+    # while it runs brings it back. The host marks each as it hears it.
+    device="$(sed -nE 's/^==> launching .* \(([-0-9A-Fa-f]{36})\)$/\1/p' "$said" | head -1)"
+    [[ -n "$device" ]] || { kill "$run_pid" 2>/dev/null || true; die "the run did not name its simulator" "Output: $said"; }
+    echo "==> putting Safari in front, then coming back"
+    xcrun simctl launch "$device" com.apple.mobilesafari >/dev/null
+    if await_mark 30 background; then
+        xcrun simctl launch "$device" "$BUNDLE_ID" >/dev/null
+    fi
+fi
+
+code=0
+wait "$run_pid" || code=$?
+cat "$said" >&2
 if [[ $code -ne 0 ]]; then
     [[ -f "$log" ]] && cat "$log"
     case $code in
-        1) die "the measure round trip did not agree, or a protocol error was reported" "Result: $out/result.json" ;;
+        1) die "a mark the run waits for never came, or a protocol error was reported" "Result: $out/result.json" ;;
         2) die "the renderer drew no first frame in time" "Result: $out/result.json" ;;
         3) die "the smoke host ended before it was done" \
             "Crash reports and the simulator log are in $out" ;;
@@ -150,12 +192,22 @@ grep -q "compose_rust_renderer_measure: agree" "$log" || die \
 grep -q "compose_rust_host_init" "$log" || die \
     "the renderer never called compose_rust_host_init" "Console log: $log"
 if (( await_click )); then
-    grep -q "dispatch_event" "$log" || die \
-        "no tap reached the host" \
+    grep -q "dispatch_event: click" "$log" || die \
+        "no tap reached the host within ${await_seconds}s" \
         "Either nobody tapped the button, or hit testing does not reach compose_rust_host_dispatch_event on iOS." \
         "Console log: $log"
     echo
     echo "ok: a tap reached the host handler on iOS"
+fi
+
+if (( lifecycle )); then
+    heard="$(grep -o "lifecycle [A-Za-z]*" "$log" | tr '\n' ' ')"
+    [[ "$heard" == "lifecycle Background lifecycle Foreground " ]] || die \
+        "the host did not hear the application go to the background once and come back once" \
+        "It heard: ${heard:-nothing}" \
+        "Console log: $log"
+    echo
+    echo "ok: the host heard the application go to the background and come back"
 fi
 
 echo

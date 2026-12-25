@@ -494,7 +494,7 @@ fn execute(args: &RunArgs, out: &Path, report: &mut Report, watch: &mut Watch) -
     for (key, value) in simctl::child_env(&args.env) {
         launch.env(key, value);
     }
-    eprintln!("==> launching {bundle_id} on {}", device.name);
+    eprintln!("==> launching {bundle_id} on {} ({udid})", device.name);
     let mut child: Child = match launch.spawn() {
         Ok(child) => child,
         Err(e) => {

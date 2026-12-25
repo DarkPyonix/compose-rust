@@ -12,7 +12,7 @@
 
 use super::composer::Observer;
 use super::{with_composer, with_composer_if_idle};
-use crate::schema::{DesignSystem, NotificationPermission};
+use crate::schema::{DesignSystem, NotificationPermission, ReducedMotion};
 use crate::window::WindowSize;
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -634,6 +634,7 @@ pub(crate) struct Ambient {
     pub(crate) permission: MutableState<NotificationPermission>,
     pub(crate) lifecycle: MutableState<crate::app_state::AppLifecycle>,
     pub(crate) power: MutableState<crate::schema::PowerMode>,
+    pub(crate) reduced_motion: MutableState<ReducedMotion>,
     /// What each window of a multi-window application last measured, as a state per
     /// window, made when a composable in that window first reads it.
     pub(crate) windows: HashMap<u32, WindowAmbient>,
@@ -660,6 +661,7 @@ impl Drop for Ambient {
             release_state(self.permission.key),
             release_state(self.lifecycle.key),
             release_state(self.power.key),
+            release_state(self.reduced_motion.key),
         ];
         drop(values);
     }
@@ -673,6 +675,7 @@ impl Ambient {
             permission: mutable_state_of(crate::notification::notification_permission()),
             lifecycle: mutable_state_of(crate::app_state::app_lifecycle()),
             power: mutable_state_of(crate::app_state::power_mode()),
+            reduced_motion: mutable_state_of(crate::animation::reduced_motion()),
             windows: HashMap::new(),
             deriveds: HashMap::new(),
         }
@@ -882,6 +885,18 @@ pub fn current_design_system() -> DesignSystem {
     match with_composer_if_idle(|composer| composer.ambient.design) {
         Some(state) => state.get(),
         None => crate::design::design_system(),
+    }
+}
+
+/// Whether the platform asks for reduced motion, recorded as read: the composable runs again
+/// when the Renderer reports a change.
+///
+/// What to do about it is the screen's decision, as a CSS `prefers-reduced-motion` query is
+/// the page's. `Modifier.keyframes` reads it for you and plays nothing while it is `On`.
+pub fn use_reduced_motion() -> ReducedMotion {
+    match with_composer_if_idle(|composer| composer.ambient.reduced_motion) {
+        Some(state) => state.get(),
+        None => crate::animation::reduced_motion(),
     }
 }
 

@@ -24,6 +24,13 @@ permissions:
   contents: read
 
 env:
+  # Maven Central answers a runner's shared address "429 Too Many Requests" for minutes.
+  # The Kotlin toolchain (Amper) takes its Maven Central URL from this variable, for what it
+  # fetches for itself (the compiler, build tools, compiler plugins, the Kotlin/Native
+  # distribution) and for the Central it adds to every module, so all of it comes from
+  # Google's mirror of Central instead (scripts/tests/amper-central-mirror.test.sh).
+  KOTLIN_DEFAULT_MAVEN_CENTRAL_URL: https://maven-central.storage-download.googleapis.com/maven2
+
   CARGO_TERM_COLOR: always
   # Keep the cache small and the link step quick; CI never needs a debugger.
   CARGO_PROFILE_DEV_DEBUG: "0"
@@ -80,7 +87,7 @@ jobs:
             {"platform":"jvm","runs-on":"macos-latest","test":true},
             {"platform":"iosSimulatorArm64","runs-on":"macos-latest","test":true},
             {"platform":"iosArm64","runs-on":"macos-latest","test":false},
-            {"platform":"wasmJs","runs-on":"ubuntu-latest","test":false},
+            {"platform":"wasmJs","runs-on":"ubuntu-latest","test":true},
             {"platform":"android","runs-on":"ubuntu-latest","test":true}]}'
           if [[ "$MACOS" == "false" ]]; then
             os='["ubuntu-latest"]'
@@ -105,6 +112,8 @@ jobs:
         os: ${{ fromJSON(needs.changed.outputs.os) }}
     steps:
       - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/maven-mirror
 
       - name: Install the pinned Rust toolchain
         run: |
@@ -132,7 +141,7 @@ jobs:
         # development packages. The runner image does not carry them.
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
+          bash .github/scripts/apt-update.sh
           sudo apt-get install -y libx11-dev libxext-dev libgl-dev libfontconfig1-dev libfreetype-dev
 
       - name: Use a renderer generated from this tree's schema
@@ -158,6 +167,27 @@ jobs:
         env:
           DXC_SKIP_KOTLIN: '1'
         run: ./scripts/check.sh
+
+      - name: Test the Host with the web view API
+        # The `webview` feature is off by default, so the gate above never builds the
+        # `WebView` widget, its handle or its answers. This runs the crate's tests with it on.
+        #
+        # A build with the feature asks for the renderer built with web content, so the
+        # stand-in above, when there is one, is the wrong kind and the build script refuses
+        # it. The question is asked again for this kind, without the stand-in in the way,
+        # and a stand-in of this kind is linked on the same terms.
+        run: |
+          stand_in="$(env -u COMPOSE_RUST_RENDERER_DIR ./scripts/stand-in-renderer.sh --webview --if-refused target/stand-in-renderer-webview)"
+          [[ -z "$stand_in" ]] || export "$stand_in"
+          cargo test -p compose-rust --features webview
+
+      - name: Install the wasm target
+        run: rustup target add wasm32-unknown-unknown
+
+      - name: Check the Host for the browser with DOM calls
+        # `web-dom` compiles only for wasm32: its web-sys calls are behind the target, so a
+        # native build never sees them break.
+        run: cargo check -p compose-rust --target wasm32-unknown-unknown --features web-dom
 
       - name: Save cargo registry and build artifacts (not from a pull request)
         if: github.event_name != 'pull_request' && steps.cache-1.outputs.cache-hit != 'true'
@@ -238,6 +268,7 @@ jobs:
         run: |
           cargo run -p compose-rust --no-default-features --bin codegen
           ./scripts/stage-android-kotlin.sh
+          ./scripts/renderer-tree.sh
 
       - name: Keep what changed
         id: changed
@@ -296,10 +327,13 @@ jobs:
     #                       the protocol codec tests on it.
     #   iosArm64            the device slice, linked and never run: running it needs a signed
     #                       app on real hardware. It proves the arm64 slice still compiles.
-    #   wasmJs              compiled, not run: a browser test loads skiko's wasm module, and on
-    #                       this runner it arrives truncated, which aborts before any test
-    #                       starts. WebBoundaryTest would need that fixed and
-    #                       web/scripts/build-host.sh run first.
+    #   wasmJs              built and tested on Linux, against a Host built by
+    #                       web/scripts/build-host.sh. skiko's wasm module once reached the test
+    #                       page truncated: the app bundle and the test bundle unpacked it into
+    #                       the same directory at the same time. The bundles are now built one
+    #                       at a time, and a step checks every copy of skiko.wasm before testing.
+    #                       The tests run in Google Chrome through web/browser-tests/run.mjs,
+    #                       because the toolchain's runner only launches open-source Chromium.
     #   android             built and tested on Linux.
     name: Build and test the renderer (${{ matrix.platform }})
     runs-on: ${{ matrix.runs-on }}
@@ -309,15 +343,28 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Cache the Kotlin toolchain, konan and Maven dependencies
+      - uses: ./.github/actions/maven-mirror
+
+      - name: Work out Amper's cache
+        id: amper
+        uses: ./.github/actions/amper-cache
+
+      - name: Restore Amper's toolchain and downloads
+        # Before the first Amper call, so a warm run fetches nothing from Maven Central.
+        id: amper-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.amper.outputs.dir }}
+          key: ${{ steps.amper.outputs.key }}
+          restore-keys: ${{ steps.amper.outputs.prefix }}
+
+      - name: Cache konan and the Maven dependencies
         id: cache-2
         # Keyed on the platform as well as the inputs, so each job carries only what it
         # actually downloads instead of every job restoring every toolchain.
         uses: actions/cache/restore@v4
         with:
           path: |
-            ~/Library/Caches/JetBrains/Kotlin
-            ~/.cache/JetBrains/Kotlin
             ~/.konan
             ~/.m2/repository
           key: kotlin-${{ matrix.platform }}-${{ runner.os }}-${{ hashFiles('renderer/**/module.yaml', 'renderer/libs.versions.toml', 'renderer/kotlin') }}
@@ -336,6 +383,19 @@ jobs:
         # build-compose.sh pins.
         if: matrix.platform == 'jvm'
         run: ./renderer/scripts/publish-window.sh
+
+      - name: Install the pinned Rust toolchain and the wasm target
+        # The web tests load the Host beside the test page, and WebBoundaryTest fails when it
+        # is missing. build-host.sh puts it in web/testResources, which the test bundle
+        # copies, so it is built before the bundles are.
+        if: matrix.platform == 'wasmJs'
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
+          rustup default "$RUST_TOOLCHAIN"
+
+      - name: Build the Host for the web tests
+        if: matrix.platform == 'wasmJs'
+        run: ./renderer/web/scripts/build-host.sh
 
       - name: Build the web app bundle on its own first
         # The toolchain (Kotlin CLI 0.13.0-dev-4399) unpacks skiko's wasm runtime into one
@@ -358,23 +418,58 @@ jobs:
           DXC_RETRY_LOG: ${{ runner.temp }}/retry-resolution.log
         run: ./scripts/retry-resolution.sh ./kotlin build -p ${{ matrix.platform }}
 
+      - name: Check that every bundle carries the same, whole skiko.wasm
+        # The truncated module that used to abort the browser tests before any test started
+        # came from the two bundle tasks rewriting skiko's runtime at once. Should that come
+        # back, this names it here instead of as a page that never loads.
+        if: matrix.platform == 'wasmJs'
+        run: |
+          mapfile -t copies < <(find renderer/build -name skiko.wasm -type f -not -path '*/skiko-js-wasm-runtime/*')
+          if (( ${#copies[@]} < 2 )); then
+            echo "expected skiko.wasm in the app bundle and the test bundle, found: ${copies[*]:-none}" >&2
+            exit 1
+          fi
+          for copy in "${copies[@]}"; do
+            ls -l "$copy"
+            [[ "$(head -c 4 "$copy" | od -An -tx1 | tr -d ' ')" == 0061736d ]] || { echo "$copy is not a wasm module" >&2; exit 1; }
+            cmp "${copies[0]}" "$copy" || { echo "$copy differs from ${copies[0]}" >&2; exit 1; }
+          done
+
+      - name: Run the web tests in Google Chrome
+        # Not `kotlin test -p wasmJs`: the toolchain launches Playwright's open-source Chromium
+        # and has no setting for another browser, and Chromium cannot decode H.264, which the
+        # media tests need. test-in-chrome.sh opens the test bundle the build above made, with
+        # the page the toolchain generated, in the runner's Google Chrome (Playwright channel
+        # chrome), through web/browser-tests/run.mjs. test-boundary.sh runs the same locally.
+        # The harness fails on a failed test, on no tests, on a page error and on a timeout,
+        # and checks that the browser is Google Chrome.
+        if: matrix.platform == 'wasmJs'
+        run: ./renderer/web/scripts/test-in-chrome.sh
+
       - name: Test the renderer
-        if: matrix.test
+        # The wasmJs leg runs its tests in Google Chrome in the step above.
+        if: matrix.test && matrix.platform != 'wasmJs'
         working-directory: renderer
         env:
           DXC_RETRY_LOG: ${{ runner.temp }}/amper-test-retry.log
         run: ./scripts/retry-resolution.sh ./kotlin test -p ${{ matrix.platform }}
 
-      - name: Save the Kotlin toolchain, konan and Maven dependencies (not from a pull request)
+      - name: Save konan and the Maven dependencies (not from a pull request)
         if: github.event_name != 'pull_request' && steps.cache-2.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: |
-            ~/Library/Caches/JetBrains/Kotlin
-            ~/.cache/JetBrains/Kotlin
             ~/.konan
             ~/.m2/repository
           key: ${{ steps.cache-2.outputs.cache-primary-key }}
+
+      - name: Keep Amper's toolchain and downloads for the next run
+        # Saved even when a step above failed: what Amper fetched before it is still good.
+        if: always() && github.event_name != 'pull_request' && steps.amper-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.amper.outputs.dir }}
+          key: ${{ steps.amper-cache.outputs.cache-primary-key }}
 
   shell:
     needs: changed
@@ -405,7 +500,7 @@ jobs:
         # development packages. The runner image does not carry them.
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
+          bash .github/scripts/apt-update.sh
           sudo apt-get install -y libx11-dev libxext-dev libgl-dev libfontconfig1-dev libfreetype-dev
 
       - name: Install the wasm target
@@ -414,12 +509,42 @@ jobs:
         # dependency that added an import would reach a browser before anyone noticed.
         run: rustup target add wasm32-unknown-unknown
 
+      - name: Read the wasm-bindgen version Cargo.lock pins
+        id: wasm-bindgen
+        run: echo "version=$(renderer/web/scripts/wasm-bindgen-cli.sh version)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the wasm-bindgen CLI
+        id: cache-wasm-bindgen
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/bin/wasm-bindgen
+            ~/.cargo/bin/wasm-bindgen-test-runner
+            ~/.cargo/bin/wasm2es6js
+          key: wasm-bindgen-cli-${{ runner.os }}-${{ steps.wasm-bindgen.outputs.version }}
+
+      - name: Install the wasm-bindgen CLI
+        # build-host.sh runs it on a Host that makes DOM calls through web-sys, and refuses a
+        # CLI whose version differs from the wasm-bindgen crate in Cargo.lock.
+        if: steps.cache-wasm-bindgen.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version "${{ steps.wasm-bindgen.outputs.version }}" --locked
+
+      - name: Save the wasm-bindgen CLI (not from a pull request)
+        if: github.event_name != 'pull_request' && steps.cache-wasm-bindgen.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/bin/wasm-bindgen
+            ~/.cargo/bin/wasm-bindgen-test-runner
+            ~/.cargo/bin/wasm2es6js
+          key: ${{ steps.cache-wasm-bindgen.outputs.cache-primary-key }}
+
       - name: Install patchelf
         # The same test bundles that application the way one that ships would, which means
         # rewriting the executable's DT_NEEDED entry. Without patchelf it says so and skips
         # that half rather than passing quietly.
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y patchelf
+        run: bash .github/scripts/apt-update.sh && sudo apt-get install -y patchelf
 
       - name: Run scripts/tests
         # the release sync script and scripts/install-nik.sh carry their own
@@ -496,7 +621,7 @@ jobs:
         # development packages. The runner image does not carry them.
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
+          bash .github/scripts/apt-update.sh
           sudo apt-get install -y libx11-dev libxext-dev libgl-dev libfontconfig1-dev libfreetype-dev
 
       - name: Use a renderer generated from this tree's schema

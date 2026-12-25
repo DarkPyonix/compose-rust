@@ -476,6 +476,9 @@ impl Host {
         // and never sent is that Host's business.
         crate::zoom::reset_zoom();
         crate::native_view::reset_native_parents();
+        // A web view's open requests, answers and commands were the old Renderer's.
+        #[cfg(feature = "webview")]
+        crate::web_view::reset();
         // The density is reported again at start as well, before the first frame.
         crate::density::reset_density();
         // The windows' commands and registrations belong to the Host that queued them.
@@ -1183,12 +1186,18 @@ impl Host {
             EventPayload::Clicked => crate::message::take_action(event.handler_id),
             _ => None,
         };
-        if let Some(mut action) = message_action {
+        if let Some((mut action, context)) = message_action {
             if event.node_id != 0 {
                 return Err(ProtocolError::InvalidValueKind(0));
             }
             let _dispatch_guard = EventDispatchGuard::enter();
-            self.runtime.run_in_context(&mut *action);
+            let mut ran = false;
+            self.runtime
+                .run_in_context(&mut || ran = context.run(&mut *action));
+            // A context that is gone dropped the action, so nothing changed.
+            if !ran {
+                return self.empty_batch();
+            }
             return self.render_and_finish(0);
         }
         // Everything else names a handler on a node, and handlers belong to the runtime.
@@ -1292,17 +1301,18 @@ impl Host {
         // whole batch before drawing any of it, but because a batch read by a person
         // debugging one reads in the order the screen was built.
         crate::asset::drain(|pending| {
-            batch.register_asset(pending.asset_id, pending.kind, pending.bytes);
+            batch.register_asset(pending.asset_id, pending.kind, &pending.bytes);
         });
         crate::asset::drain_releases(|asset_id| batch.release_asset(asset_id));
         crate::message::drain(|message| {
-            batch.show_placed_message(
+            batch.show_window_message(
                 message.handler_id,
                 &message.text,
                 &message.action,
                 message.duration,
                 message.placement,
                 message.offset_dp,
+                message.window_id,
             );
         });
         self.flush_notifications();
@@ -1328,6 +1338,10 @@ impl Host {
         // Animations an application started from a handler, a component or a worker.
         let batch = self.runtime.batch_mut();
         crate::animation::drain(|mutation| batch.write(mutation));
+        // What web view handles asked of their pages, and the answers to the pages'
+        // requests, workers' answers among them.
+        #[cfg(feature = "webview")]
+        crate::web_view::drain(self.runtime.batch_mut());
     }
 
     /// Writes the notification commands waiting in the Host into this batch.

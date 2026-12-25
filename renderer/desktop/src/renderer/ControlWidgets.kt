@@ -27,6 +27,7 @@ import androidx.compose.foundation.selection.triStateToggleable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -177,17 +178,21 @@ internal object DrawnControlWidgets : ControlWidgets {
     ) {
         val style = theme.rules.controls(theme).toggle(role)
         val motion = theme.rules.motion
-        // Only a Checkbox has a third state. A mixed box is drawn filled, the way a checked
-        // one is, so from here on it counts as on for the fill and the transition.
+        // Only a Checkbox has a third state. A mixed box shows its mark the way a checked one
+        // does, so from here on it counts as on for the mark and the transition. It is
+        // filled as well, unless the application asked for an unfilled mixed box: then only
+        // its border and its bar take the colour a checked box is filled with.
         val mixed = indeterminate && role == ToggleRole.Checkbox
-        val filled = checked || mixed
+        val marked = checked || mixed
+        val hollowMix = mixed && look.mixedFill == false
+        val filled = marked && !hollowMix
         val spec = tween<Float>(
-            durationMillis = if (filled) motion.pressMillis else motion.releaseMillis,
+            durationMillis = if (marked) motion.pressMillis else motion.releaseMillis,
             easing = motion.easing,
         )
         // The transition between the two states belongs to the Renderer, so a toggle
         // animates without a frame of it crossing the boundary.
-        val progress by animateFloatAsState(if (filled) 1f else 0f, spec)
+        val progress by animateFloatAsState(if (marked) 1f else 0f, spec)
         // A radio button's ring colour fills it only where the design system fills a
         // selected one: there the fill is what reads as the ring. Elsewhere the ring is the
         // outline and the inside stays the design system's.
@@ -255,91 +260,112 @@ internal object DrawnControlWidgets : ControlWidgets {
             )
         }
 
-        when (role) {
-            ToggleRole.Checkbox -> {
-                val shape = look.shape ?: style.shape
-                // A box the application filled has no outline of its own to show, unless the
-                // application named one: that one is drawn in every state, and is drawn even
-                // where the design system draws no line at all.
-                val outline = when {
-                    look.outline != null -> if (style.borderWidth.value > 0f) style.borderWidth else NAMED_OUTLINE_WIDTH
-                    filled && look.container != null -> 0.dp
-                    else -> style.borderWidth
+        // The node's modifier is the hit area, which the application may make larger than
+        // the control. The control is drawn at its own size in the middle of it, so a larger
+        // target never stretches the box, the ring or the track.
+        Box(clickable, contentAlignment = Alignment.Center) {
+            when (role) {
+                ToggleRole.Checkbox -> {
+                    val shape = look.shape ?: style.shape
+                    // A box the application filled has no outline of its own to show, unless the
+                    // application named one: that one is drawn in every state, and is drawn even
+                    // where the design system draws no line at all.
+                    // A width the application named is drawn in every state. Otherwise a box the
+                    // application filled has no outline of its own to show, unless the
+                    // application named a colour: that one is drawn in every state, and is drawn
+                    // even where the design system draws no line at all. An unfilled mixed box
+                    // always shows its border, since the border is what marks it.
+                    val outline = when {
+                        look.outlineWidth != null -> look.outlineWidth
+                        look.outline != null || hollowMix ->
+                            if (style.borderWidth.value > 0f) style.borderWidth else NAMED_OUTLINE_WIDTH
+                        filled && look.container != null -> 0.dp
+                        else -> style.borderWidth
+                    }
+                    val ink = look.container ?: style.containerChecked
+                    val outlineColour = if (hollowMix) ink else look.outline ?: style.border
+                    val mark = (if (hollowMix) ink else look.check ?: style.mark).copy(alpha = alpha)
+                    val bar = look.mixedBar
+                    Box(
+                        Modifier
+                            .size(look.width ?: style.size)
+                            .clip(shape)
+                            .background(container.copy(alpha = container.alpha * alpha), shape)
+                            .controlBorder(outline, outlineColour.copy(alpha = outlineColour.alpha * alpha), shape)
+                            .drawBehind {
+                                when {
+                                    !mixed -> drawTick(mark, progress)
+                                    bar != null -> drawMixedBar(mark, progress, bar, outline.toPx())
+                                    else -> drawDash(mark, progress)
+                                }
+                            },
+                    )
                 }
-                val mark = (look.check ?: style.mark).copy(alpha = alpha)
-                Box(
-                    clickable
-                        .size(look.width ?: style.size)
-                        .clip(shape)
-                        .background(container.copy(alpha = container.alpha * alpha), shape)
-                        .controlBorder(outline, (look.outline ?: style.border).copy(alpha = alpha), shape)
-                        .drawBehind { if (mixed) drawDash(mark, progress) else drawTick(mark, progress) },
-                )
-            }
 
-            ToggleRole.RadioButton -> {
-                // A diameter the application named scales the dot with it, in the design
-                // system's own proportion.
-                val side = look.width ?: style.size
-                val dot = style.thumbSize * (side / style.size)
-                Box(
-                    clickable
-                        .size(side)
-                        .clip(style.shape)
-                        .background(container.copy(alpha = container.alpha * alpha), style.shape)
-                        .controlBorder(style.borderWidth, (look.container ?: style.border).copy(alpha = alpha), style.shape)
-                        .drawBehind {
-                            val radius = dot.toPx() / 2f * progress
-                            if (radius > 0f) {
-                                drawCircle((look.check ?: style.mark).copy(alpha = alpha), radius = radius)
-                            }
-                        },
-                )
-            }
+                ToggleRole.RadioButton -> {
+                    // A diameter the application named scales the dot with it, in the design
+                    // system's own proportion.
+                    val side = look.width ?: style.size
+                    val dot = style.thumbSize * (side / style.size)
+                    Box(
+                        Modifier
+                            .size(side)
+                            .clip(style.shape)
+                            .background(container.copy(alpha = container.alpha * alpha), style.shape)
+                            .controlBorder(style.borderWidth, (look.container ?: style.border).copy(alpha = alpha), style.shape)
+                            .drawBehind {
+                                val radius = dot.toPx() / 2f * progress
+                                if (radius > 0f) {
+                                    drawCircle((look.check ?: style.mark).copy(alpha = alpha), radius = radius)
+                                }
+                            },
+                    )
+                }
 
-            ToggleRole.Switch -> {
-                val shape = look.shape ?: style.shape
-                // A border the application named wins in both states. Without one, a track
-                // the application coloured has no outline of its own to show, and otherwise
-                // the design system's outline is drawn.
-                val outline = look.trackBorderWidth ?: if (look.track != null) 0.dp else style.borderWidth
-                val outlineColour = look.trackBorder ?: style.border
-                // No system draws a shadow under the thumb today, so a switch that did not
-                // ask for one has none.
-                val elevation = look.thumbElevation ?: 0.dp
-                Box(
-                    clickable
-                        .size(
-                            width = look.width ?: style.trackWidth,
-                            height = look.height ?: style.trackHeight,
-                        )
-                        .clip(shape)
-                        .background(container.copy(alpha = container.alpha * alpha), shape)
-                        .controlBorder(outline, outlineColour.copy(alpha = outlineColour.alpha * alpha), shape)
-                        .drawBehind {
-                            // A track of the application's own height has a thumb that
-                            // scales with it, the same 4 to 5 proportion as a 16 dp thumb on
-                            // a 20 dp track.
-                            val diameter = if (look.height != null) {
-                                size.height * SWITCH_THUMB_RATIO
-                            } else {
-                                style.thumbSize.toPx()
-                            }
-                            val margin = (size.height - diameter) / 2f
-                            val travel = size.width - diameter - margin * 2f
-                            val thumb = look.thumb ?: if (checked) style.mark else style.markUnchecked
-                            val center = Offset(
-                                x = margin + diameter / 2f + travel * progress,
-                                y = size.height / 2f,
+                ToggleRole.Switch -> {
+                    val shape = look.shape ?: style.shape
+                    // A border the application named wins in both states. Without one, a track
+                    // the application coloured has no outline of its own to show, and otherwise
+                    // the design system's outline is drawn.
+                    val outline = look.trackBorderWidth ?: if (look.track != null) 0.dp else style.borderWidth
+                    val outlineColour = look.trackBorder ?: style.border
+                    // No system draws a shadow under the thumb today, so a switch that did not
+                    // ask for one has none.
+                    val elevation = look.thumbElevation ?: 0.dp
+                    Box(
+                        Modifier
+                            .size(
+                                width = look.width ?: style.trackWidth,
+                                height = look.height ?: style.trackHeight,
                             )
-                            drawThumbShadow(center, diameter / 2f, elevation.toPx(), alpha)
-                            drawCircle(
-                                color = thumb.copy(alpha = alpha),
-                                radius = diameter / 2f,
-                                center = center,
-                            )
-                        },
-                )
+                            .clip(shape)
+                            .background(container.copy(alpha = container.alpha * alpha), shape)
+                            .controlBorder(outline, outlineColour.copy(alpha = outlineColour.alpha * alpha), shape)
+                            .drawBehind {
+                                // A track of the application's own height has a thumb that
+                                // scales with it, the same 4 to 5 proportion as a 16 dp thumb on
+                                // a 20 dp track.
+                                val diameter = if (look.height != null) {
+                                    size.height * SWITCH_THUMB_RATIO
+                                } else {
+                                    style.thumbSize.toPx()
+                                }
+                                val margin = (size.height - diameter) / 2f
+                                val travel = size.width - diameter - margin * 2f
+                                val thumb = look.thumb ?: if (checked) style.mark else style.markUnchecked
+                                val center = Offset(
+                                    x = margin + diameter / 2f + travel * progress,
+                                    y = size.height / 2f,
+                                )
+                                drawThumbShadow(center, diameter / 2f, elevation.toPx(), alpha)
+                                drawCircle(
+                                    color = thumb.copy(alpha = alpha),
+                                    radius = diameter / 2f,
+                                    center = center,
+                                )
+                            },
+                    )
+                }
             }
         }
     }
@@ -655,6 +681,26 @@ private fun DrawScope.drawDash(color: Color, progress: Float) {
         end = Offset(width * (1f - DASH_START), middle),
         strokeWidth = width * 0.14f,
         cap = StrokeCap.Round,
+    )
+}
+
+/**
+ * The bar of a mixed checkbox the application shaped: [bar]'s thickness tall, inset by its
+ * inset from the inner edge of a border [border] pixels wide on the left and the right,
+ * centred vertically, with its corner radius, which half the thickness bounds.
+ */
+private fun DrawScope.drawMixedBar(color: Color, progress: Float, bar: MixedBar, border: Float) {
+    if (progress <= 0f) return
+    val thickness = bar.thickness.toPx()
+    val left = border + bar.inset.toPx()
+    val length = size.width - left * 2f
+    if (thickness <= 0f || length <= 0f) return
+    val radius = bar.radius.toPx().coerceAtMost(thickness / 2f)
+    drawRoundRect(
+        color = color.copy(alpha = color.alpha * progress.coerceIn(0f, 1f)),
+        topLeft = Offset(left, (size.height - thickness) / 2f),
+        size = Size(length, thickness),
+        cornerRadius = CornerRadius(radius, radius),
     )
 }
 

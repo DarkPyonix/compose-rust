@@ -50,7 +50,7 @@ internal fun win32PowerMode(): PowerMode = memScoped {
 private var waitingPowerMode: Int = 0
 
 /** Takes what [onPowerSettingChange] left, on the Host's thread. */
-private fun takeWaitingPowerMode(): PowerMode? {
+internal fun takeWaitingPowerMode(): PowerMode? {
     val tag = waitingPowerMode
     if (tag == 0) return null
     waitingPowerMode = 0

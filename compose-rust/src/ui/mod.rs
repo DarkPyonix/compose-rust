@@ -39,8 +39,11 @@ pub(crate) mod focus;
 mod functions;
 mod lazy;
 pub(crate) mod lazy_state;
+pub(crate) mod media;
 pub(crate) mod rich;
 pub(crate) mod text_handle;
+#[cfg(all(feature = "web-dom", target_arch = "wasm32"))]
+pub mod web;
 pub(crate) mod widgets;
 
 pub use crate::boundary::LaunchBuilder;
@@ -56,11 +59,12 @@ pub use crate::runtime::{application, launch};
 pub use crate::schema::SemanticsRole as Role;
 pub use crate::schema::{
     Alignment, Arrangement, BackgroundRepeat, ButtonKind, ButtonVariant, Color, ColorRole,
-    ColorScheme, CompactNavigation, ContentScale, DesignSystem, HorizontalAlignment, IconRole, Key,
-    MaterialRole, MessageDuration, MessageHorizontal, MessagePlacement, MessageVertical,
-    MotionRole, Paint, PopoverAlign, PopoverPlacement, SemanticsRole, ShapeRole, SheetDetents,
-    SheetPresentation, Snap, SpaceRole, TextAlign, TextOverflow, Theme, TypeRole,
-    VerticalAlignment, WindowHeightClass, WindowSizeClass,
+    ColorScheme, CompactNavigation, ContentScale, DesignSystem, HorizontalAlignment, IconRole,
+    ImagePlayback, Key, MaterialRole, MessageDuration, MessageHorizontal, MessagePlacement,
+    MessageVertical, MotionRole, Paint, PopoverAlign, PopoverPlacement, ScrollbarWidth,
+    SemanticsRole, ShapeRole, SheetDetents, SheetPresentation, Snap, SpaceRole, StepPosition,
+    TextAlign, TextInputKind, TextOverflow, Theme, Timing, TypeRole, VerticalAlignment,
+    WindowHeightClass, WindowSizeClass,
 };
 pub use crate::schema::{ListKind, ParagraphRole};
 pub use crate::spans::TextSpans;
@@ -72,29 +76,41 @@ pub fn theme() -> ThemeHandle {
     ThemeHandle::default()
 }
 pub use crate::asset::AssetId;
+pub use crate::schema::{MediaErrorCode, MediaState};
 pub use crate::window::{NodeSize, WindowSafeArea, WindowSize};
 pub use crate::windows::{WindowDragEvent, WindowDragOver, WindowFrame};
-pub use crate::{BackRequested, BackSource, MotionFinished, OverflowWrap, WordBreak};
+pub use crate::{
+    BackRequested, BackSource, MotionFinished, OverflowWrap, TextInput, TextInputPhase, WordBreak,
+};
 pub use crate::{
     Cursor, FileDrop, KeyEvent, PointerEvent, PointerKind, PointerKinds, RangeRequest, UserSelect,
     asset, pointer_button,
 };
+pub use crate::{
+    NestedScroll, NestedScrollKinds, NestedScrollPhase, NestedScrollPointer, NestedScrollSource,
+};
 pub use focus::{FocusHandle, use_focus_handle};
+pub use media::{MediaController, MediaEvent, MediaFailure, MediaSource, use_media_controller};
 pub use rich::{RichTextState, remember_rich_text_state};
 pub use text_handle::{TextFieldHandle, use_text_field_handle};
 // Each name is a function and a call macro. The macro is hidden where it is defined, and
 // rustdoc leaves out a re-export of a hidden item unless the re-export is inlined, so
 // without this `ui` would list the functions and none of the macros.
+#[cfg(feature = "webview")]
+pub use crate::web_view::{WebViewHandle, use_web_view_handle};
 #[doc(inline)]
 pub use functions::{
-    Badge, Box, Button, Canvas, Card, Checkbox, Chip, Column, DatePicker, Dialog, Divider,
-    Dropdown, FileDropTarget, FloatingAction, FlowRow, Icon, IconAsset, Image,
+    AudioPlayer, Badge, Box, Button, Canvas, Card, Checkbox, Chip, Column, DatePicker, Dialog,
+    Divider, Dropdown, FileDropTarget, FloatingAction, FlowRow, Icon, IconAsset, Image,
     IndeterminateProgressIndicator, LazyColumn, LazyGrid, LazyRow, LinearProgressIndicator, Menu,
-    MenuItem, NativeView, Navigation, NavigationItem, Popover, ProgressIndicator, RadioButton, Row,
-    Scaffold, ScrollColumn, ScrollRow, Select, SelectionContainer, Separator, Sheet, Slider,
-    Spacer, SplitPane, Submenu, Surface, Switch, Tabs, Text, TextField, TimePicker, Tooltip,
-    TopAppBar, Window,
+    MenuItem, NativeView, Navigation, NavigationItem, Popover, ProgressIndicator, RadioButton,
+    RoleIcon, Row, Scaffold, ScrollColumn, ScrollRow, Select, SelectionContainer, Separator, Sheet,
+    Slider, Spacer, SplitPane, Submenu, Surface, Switch, Tabs, Text, TextField, TimePicker,
+    Tooltip, TopAppBar, VideoPlayer, Window,
 };
+#[cfg(feature = "webview")]
+#[doc(inline)]
+pub use functions::{WebSource, WebView, WebViewConfig};
 pub use lazy::LazyListScope;
 pub use lazy_state::{LazyListState, remember_lazy_list_state};
 pub use widgets::{ScrollState, remember_scroll_state};
@@ -126,6 +142,128 @@ impl Shadow {
             spread,
             paint,
         }
+    }
+}
+
+/// How an alpha mask repeats across its node, as CSS `mask-repeat`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[repr(u8)]
+pub enum MaskRepeat {
+    /// Tiled across the node in both directions.
+    #[default]
+    Repeat = 0,
+    /// Tiled across the node horizontally only.
+    RepeatX = 1,
+    /// Tiled down the node vertically only.
+    RepeatY = 2,
+    /// One copy where the position puts it, and the node clear everywhere else.
+    NoRepeat = 3,
+    /// As many whole copies as fit, the room left spread evenly between them.
+    Space = 4,
+    /// As many copies as fit, stretched until they fill the node exactly.
+    Round = 5,
+}
+
+/// How large an alpha mask is drawn, as CSS `mask-size`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[repr(u8)]
+pub enum MaskSize {
+    /// An image at its own size; a gradient across the whole node.
+    #[default]
+    Auto = 0,
+    /// An image scaled to cover the node, cut where it overhangs.
+    Cover = 1,
+    /// An image scaled to fit inside the node whole.
+    Contain = 2,
+    /// The width and height the mask names, in dp.
+    Explicit = 3,
+}
+
+/// An alpha mask over a node and its children, as CSS `mask-image`: where the brush is
+/// clear, so is the node. The node and its children are composited as one layer first,
+/// so a mask fades a whole card, not each piece of it on its own.
+///
+/// The brush is one the application registered, a gradient or a picture, made with
+/// [`crate::brush`]. A mask changes what is seen and nothing else: the node is still
+/// pressed where it is clear, as CSS has it.
+///
+/// ```ignore
+/// let fade = brush(Brush::horizontal(vec![
+///     Stop::new(0.0, Color::argb(0xff00_0000)),
+///     Stop::new(1.0, Color::argb(0x0000_0000)),
+/// ]));
+/// Box!(modifier = Modifier.mask(Mask::of(fade).expect("a registered brush")), { ... });
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mask {
+    /// The registered brush asset's id.
+    pub brush: u32,
+    pub repeat: MaskRepeat,
+    pub size_mode: MaskSize,
+    /// The width in dp where `size_mode` is [`MaskSize::Explicit`]. Below zero leaves the
+    /// width to the image's own proportions.
+    pub size_width: f32,
+    /// The height in dp where `size_mode` is [`MaskSize::Explicit`]. Below zero leaves the
+    /// height to the image's own proportions.
+    pub size_height: f32,
+    /// How far right of the node's left edge the mask starts, in dp. CSS percentages are
+    /// worked out against the node's size before they are given here.
+    pub pos_x: f32,
+    /// How far below the node's top edge the mask starts, in dp.
+    pub pos_y: f32,
+}
+
+impl Mask {
+    /// A mask of the brush asset `brush`, repeated, at its own size, from the node's top
+    /// left corner: what CSS draws for a bare `mask-image`.
+    pub const fn new(brush: u32) -> Self {
+        Self {
+            brush,
+            repeat: MaskRepeat::Repeat,
+            size_mode: MaskSize::Auto,
+            size_width: -1.0,
+            size_height: -1.0,
+            pos_x: 0.0,
+            pos_y: 0.0,
+        }
+    }
+
+    /// A mask of the brush `paint` names, or `None` where it names a colour rather than a
+    /// registered brush: a colour has no shape to mask with.
+    pub const fn of(paint: Paint) -> Option<Self> {
+        match paint {
+            Paint::Asset(id) => Some(Self::new(id)),
+            _ => None,
+        }
+    }
+
+    /// The same mask, repeated as `repeat` says.
+    pub const fn repeat(mut self, repeat: MaskRepeat) -> Self {
+        self.repeat = repeat;
+        self
+    }
+
+    /// The same mask, sized as `size_mode` says. For [`MaskSize::Explicit`] use
+    /// [`Mask::size`], which names the size as well.
+    pub const fn size_mode(mut self, size_mode: MaskSize) -> Self {
+        self.size_mode = size_mode;
+        self
+    }
+
+    /// The same mask drawn `width` by `height` dp. A value below zero leaves that side to
+    /// the image's own proportions.
+    pub const fn size(mut self, width: f32, height: f32) -> Self {
+        self.size_mode = MaskSize::Explicit;
+        self.size_width = width;
+        self.size_height = height;
+        self
+    }
+
+    /// The same mask moved `x` dp right and `y` dp down from the node's top left corner.
+    pub const fn position(mut self, x: f32, y: f32) -> Self {
+        self.pos_x = x;
+        self.pos_y = y;
+        self
     }
 }
 
@@ -588,6 +726,79 @@ impl PressStyle {
     }
 }
 
+/// A size motion, for [`Modifier::size_motion`]: the node's bounds move to a new size while
+/// its children keep the size they measure at, placed at the start and cut by the moving
+/// bounds.
+///
+/// `SizeMotion::new(role)` takes its length and its curve from the design system's answer
+/// for the role, and moves both the width and the height. A length or a curve given here
+/// is the application's own and is the same on every design system; whichever is not
+/// given is still the role's. When the reader asked for reduced motion the change takes no
+/// time at all, whatever length was given.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SizeMotion {
+    role: MotionRole,
+    duration_ms: Option<f32>,
+    curve: Option<Timing>,
+    width: bool,
+    height: bool,
+}
+
+impl SizeMotion {
+    /// A size motion of `role`'s length and curve, on both axes.
+    pub const fn new(role: MotionRole) -> Self {
+        Self {
+            role,
+            duration_ms: None,
+            curve: None,
+            width: true,
+            height: true,
+        }
+    }
+
+    /// How long a run takes, in milliseconds, zero or more. A length that is negative or
+    /// not finite, like a curve the Renderer could not play, is never sent, and the node
+    /// keeps the size motion it had.
+    pub const fn duration_ms(mut self, duration_ms: f32) -> Self {
+        self.duration_ms = Some(duration_ms);
+        self
+    }
+
+    /// The curve a run follows, with the same meaning it has in a keyframe.
+    pub const fn curve(mut self, curve: Timing) -> Self {
+        self.curve = Some(curve);
+        self
+    }
+
+    /// Moves only the width; the height follows the content at once.
+    pub const fn width_only(mut self) -> Self {
+        self.width = true;
+        self.height = false;
+        self
+    }
+
+    /// Moves only the height; the width follows the content at once.
+    pub const fn height_only(mut self) -> Self {
+        self.width = false;
+        self.height = true;
+        self
+    }
+
+    /// The wire value this describes.
+    pub const fn to_modifier(self) -> crate::Modifier {
+        crate::Modifier::SizeMotion {
+            role: self.role,
+            duration_ms: match self.duration_ms {
+                Some(duration_ms) => duration_ms,
+                None => f32::NAN,
+            },
+            curve: self.curve,
+            width: self.width,
+            height: self.height,
+        }
+    }
+}
+
 /// What sits around a widget: its size, its surface, its outline, how far its content
 /// is inset, and what the Renderer reports about it. Compose's `Modifier`.
 ///
@@ -610,6 +821,7 @@ pub struct Modifier {
     observe_size: Option<i64>,
     observe_size_every_dp: bool,
     motion: Option<MotionRole>,
+    size_motion: Option<SizeMotion>,
     material: Option<MaterialRole>,
     weight: Option<(f32, bool)>,
     width: Option<f32>,
@@ -630,6 +842,7 @@ pub struct Modifier {
     border_each: Option<[(f32, Paint); 4]>,
     elevation: Option<f32>,
     alpha: Option<f32>,
+    mask: Option<Mask>,
     press_feedback: Option<(f32, f32)>,
     hover_style: Option<HoverStyle>,
     focus_ring: Option<(Paint, f32, f32)>,
@@ -642,6 +855,7 @@ pub struct Modifier {
     animated_alpha: Option<crate::Animated<f32>>,
     animated_background: Option<crate::Animated<Paint>>,
     animated_offset: Option<crate::Animated<(f32, f32)>>,
+    keyframes: Vec<crate::KeyframeAnimation>,
     cursor: Option<crate::Cursor>,
     user_select: Option<crate::UserSelect>,
     clip: bool,
@@ -670,6 +884,7 @@ impl Modifier {
             observe_size: None,
             observe_size_every_dp: false,
             motion: None,
+            size_motion: None,
             material: None,
             weight: None,
             width: None,
@@ -690,6 +905,7 @@ impl Modifier {
             border_each: None,
             elevation: None,
             alpha: None,
+            mask: None,
             press_feedback: None,
             hover_style: None,
             focus_ring: None,
@@ -702,6 +918,7 @@ impl Modifier {
             animated_alpha: None,
             animated_background: None,
             animated_offset: None,
+            keyframes: Vec::new(),
             cursor: None,
             user_select: None,
             clip: false,
@@ -1081,6 +1298,17 @@ impl Modifier {
         self
     }
 
+    /// Moves this node's bounds to each new size it is given while its children stay
+    /// where they were laid out: they keep the size they measure at, sit at the node's
+    /// start, and are cut or revealed by the moving bounds. The run plays in the Renderer
+    /// and sends nothing while it goes. A sidebar that narrows to its icons uses this, so
+    /// the icons stay put and only the width changes. On a node that also has a
+    /// [`Modifier::motion`], this is what moves its size. See [`SizeMotion`].
+    pub const fn size_motion(mut self, motion: SizeMotion) -> Self {
+        self.size_motion = Some(motion);
+        self
+    }
+
     /// What this node's surface is made of. The effect is the design system's.
     pub const fn material(mut self, role: MaterialRole) -> Self {
         self.material = Some(role);
@@ -1158,6 +1386,13 @@ impl Modifier {
     /// An opacity for the node and everything in it, faded as one group.
     pub const fn alpha(mut self, alpha: f32) -> Self {
         self.alpha = Some(alpha);
+        self
+    }
+
+    /// An alpha mask over the node and everything in it, masked as one group: CSS
+    /// `mask-image`. See [`Mask`].
+    pub const fn mask(mut self, mask: Mask) -> Self {
+        self.mask = Some(mask);
         self
     }
 
@@ -1352,6 +1587,31 @@ impl Modifier {
         self
     }
 
+    /// Plays `animation` on the node, repeating, on the Renderer's own clock, from
+    /// [`crate::KeyframeAnimation`]. Compose's `rememberInfiniteTransition`, and CSS's
+    /// `animation` with `@keyframes`.
+    ///
+    /// One record goes out when the node is first composed with it and again only when the
+    /// value changes, which plays it from the start; nothing is composed again while it
+    /// plays. Taking it away, or the node leaving the tree, cancels it.
+    ///
+    /// A node can carry several, such as a breath as a scale and a blink as an opacity. Each
+    /// takes a slot of its own for what it animates, and of two on the same kind (a scale and
+    /// a rotation are both a transform) the one added later is what shows while both play.
+    ///
+    /// It plays over the node's own value of the same kind, which shows before a delay and
+    /// after a count of repeats has run out: the `alpha`, the `background` or the transform of
+    /// a `graphics_layer`, or the first keyframe's value where the node has none. While the
+    /// platform asks for reduced motion ([`crate::runtime::use_reduced_motion`]) nothing
+    /// plays and the node shows the first keyframe's value; once it no longer asks, the
+    /// animation starts.
+    pub fn keyframes(mut self, animation: crate::KeyframeAnimation) -> Self {
+        // Read here, so that the scope composing the node runs again when the setting changes.
+        crate::runtime::use_reduced_motion();
+        self.keyframes.push(animation);
+        self
+    }
+
     /// The cursor the platform shows over the node. CSS `cursor`: the deepest node under
     /// the pointer that names one other than `Cursor::Auto` wins, and while a node holds a
     /// pointer capture its cursor stays.
@@ -1440,6 +1700,40 @@ pub(crate) fn push_modifiers(modifier: &Modifier, mods: Mods, out: &mut Attrs) {
     let standard = container || mods == Mods::Standard;
     let chip = standard || mods == Mods::Chip;
     let scaffold = mods == Mods::Scaffold;
+    // A keyframe animation plays over an underlying value of its own kind, so a node that has
+    // none of its own is given the first keyframe's. While reduced motion is on, nothing
+    // plays and that value is what shows, over the node's own. Of several animations of one
+    // kind, the last is the one that shows, so its first keyframe is the one taken.
+    let reduced = !modifier.keyframes.is_empty()
+        && crate::animation::reduced_motion() == crate::ReducedMotion::On;
+    let (mut keyframe_alpha, mut keyframe_background, mut keyframe_transform) = (None, None, None);
+    for animation in &modifier.keyframes {
+        match animation.first_value() {
+            crate::schema::Modifier::Alpha(alpha) => keyframe_alpha = Some(alpha),
+            crate::schema::Modifier::Background(paint) => keyframe_background = Some(paint),
+            crate::schema::Modifier::Transform {
+                a,
+                b,
+                c,
+                d,
+                e,
+                f,
+                origin_x,
+                origin_y,
+            } => keyframe_transform = Some([a, b, c, d, e, f, origin_x, origin_y]),
+            _ => {}
+        }
+    }
+    fn underlying<T>(reduced: bool, own: Option<T>, keyframe: Option<T>) -> Option<T> {
+        if reduced {
+            keyframe.or(own)
+        } else {
+            own.or(keyframe)
+        }
+    }
+    let base_alpha = underlying(reduced, modifier.alpha, keyframe_alpha);
+    let base_background = underlying(reduced, modifier.background, keyframe_background);
+    let base_transform = underlying(reduced, modifier.transform, keyframe_transform);
     let mut push = |always: bool, name: &'static str, value: OwnedAttr| {
         let set = !matches!(value, OwnedAttr::None | OwnedAttr::Bool(false));
         if always || set {
@@ -1456,6 +1750,15 @@ pub(crate) fn push_modifiers(modifier: &Modifier, mods: Mods, out: &mut Attrs) {
     push(container, "observe_size", plain);
     push(container, "observe_size_every_dp", every_dp);
     push(container, "motion", role(modifier.motion));
+    // The role, the length (NaN for the role's), the curve's kind and step position, the
+    // axes, and the curve's four numbers: the 32 bytes of the wire value, in its order.
+    push(
+        container,
+        "size_motion",
+        modifier.size_motion.map_or(OwnedAttr::None, |motion| {
+            OwnedAttr::Bytes(crate::protocol::size_motion_bytes(&motion.to_modifier()))
+        }),
+    );
     push(container || scaffold, "material", role(modifier.material));
     // One slot, two names: whichever is not in use goes out unset, which clears nothing
     // because only the name that wrote a slot may clear it.
@@ -1489,7 +1792,7 @@ pub(crate) fn push_modifiers(modifier: &Modifier, mods: Mods, out: &mut Attrs) {
         paint(if modifier.animated_background.is_some() {
             None
         } else {
-            modifier.background
+            base_background
         }),
     );
     push(standard, "shape_role", role(modifier.shape_role));
@@ -1659,13 +1962,31 @@ pub(crate) fn push_modifiers(modifier: &Modifier, mods: Mods, out: &mut Attrs) {
         float(if modifier.animated_alpha.is_some() {
             None
         } else {
-            modifier.alpha
+            base_alpha
+        }),
+    );
+    // The brush, the repeat and the size mode in a byte each, two reserved bytes, then the
+    // size and the position: the 24 bytes of the wire value, in its order.
+    push(
+        false,
+        "mask",
+        modifier.mask.map_or(OwnedAttr::None, |mask| {
+            let mut bytes = Vec::with_capacity(24);
+            bytes.extend_from_slice(&mask.brush.to_le_bytes());
+            bytes.push(mask.repeat as u8);
+            bytes.push(mask.size_mode as u8);
+            bytes.extend_from_slice(&[0, 0]);
+            bytes.extend_from_slice(&mask.size_width.to_le_bytes());
+            bytes.extend_from_slice(&mask.size_height.to_le_bytes());
+            bytes.extend_from_slice(&mask.pos_x.to_le_bytes());
+            bytes.extend_from_slice(&mask.pos_y.to_le_bytes());
+            OwnedAttr::Bytes(bytes)
         }),
     );
     push(
         false,
         "transform",
-        match (modifier.animated_offset, modifier.transform) {
+        match (modifier.animated_offset, base_transform) {
             (None, Some(values)) => OwnedAttr::Bytes(
                 values
                     .iter()
@@ -1747,6 +2068,11 @@ pub(crate) fn push_modifiers(modifier: &Modifier, mods: Mods, out: &mut Attrs) {
         modifier.animated_alpha.map_or(OwnedAttr::None, |value| {
             OwnedAttr::Bytes(crate::animation::animated_bytes(
                 &[value.target.to_bits()],
+                value
+                    .initial
+                    .map(f32::to_bits)
+                    .as_ref()
+                    .map(std::slice::from_ref),
                 &value.spec,
             ))
         }),
@@ -1757,9 +2083,13 @@ pub(crate) fn push_modifiers(modifier: &Modifier, mods: Mods, out: &mut Attrs) {
         modifier
             .animated_background
             .map_or(OwnedAttr::None, |value| {
-                let bits = value.target.to_bits();
+                let words = |paint: Paint| {
+                    let bits = paint.to_bits();
+                    [bits as u32, (bits >> 32) as u32]
+                };
                 OwnedAttr::Bytes(crate::animation::animated_bytes(
-                    &[bits as u32, (bits >> 32) as u32],
+                    &words(value.target),
+                    value.initial.map(words).as_ref().map(|words| &words[..]),
                     &value.spec,
                 ))
             }),
@@ -1768,11 +2098,24 @@ pub(crate) fn push_modifiers(modifier: &Modifier, mods: Mods, out: &mut Attrs) {
         false,
         "animated_offset",
         modifier.animated_offset.map_or(OwnedAttr::None, |value| {
+            let words = |(x, y): (f32, f32)| [x.to_bits(), y.to_bits()];
             OwnedAttr::Bytes(crate::animation::animated_bytes(
-                &[value.target.0.to_bits(), value.target.1.to_bits()],
+                &words(value.target),
+                value.initial.map(words).as_ref().map(|words| &words[..]),
                 &value.spec,
             ))
         }),
+    );
+    // Each keyframe animation's record, for the writer to start under the node once it knows
+    // the node's id. Taken away while reduced motion is on, which cancels whatever played.
+    push(
+        false,
+        "keyframes",
+        if modifier.keyframes.is_empty() || reduced {
+            OwnedAttr::None
+        } else {
+            OwnedAttr::Bytes(crate::animation::keyframes_bytes(&modifier.keyframes))
+        },
     );
     push(
         false,

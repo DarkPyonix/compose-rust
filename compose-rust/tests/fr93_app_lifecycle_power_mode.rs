@@ -60,7 +60,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
 static GLOBAL: CountingAllocator = CountingAllocator;
 
 /// Where the power mode report sits in the event vector, after every older record.
-const POWER_AT: usize = 2082;
+const POWER_AT: usize = 2850;
 const POWER_LEN: usize = 20;
 
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
@@ -85,7 +85,7 @@ fn lifecycle(running: bool) -> HostEvent<'static> {
 }
 
 /// Starts a Host for `content` with the power mode forgotten and the UI running.
-fn start(content: impl Fn() + 'static) -> (ComposeHost, Tree) {
+fn start(content: impl Fn() + Send + Sync + 'static) -> (ComposeHost, Tree) {
     compose_rust::app_state::reset_power_mode();
     let mut host = ComposeHost::with_content(content);
     let mut tree = Tree::default();
@@ -95,7 +95,8 @@ fn start(content: impl Fn() + 'static) -> (ComposeHost, Tree) {
 }
 
 /// The record is 20 bytes under tag 85, the header and one mode word, and every mode comes
-/// back as it went. The vector's last record is the low power report.
+/// back as it went. The vector carries the low power report, with only the paste request
+/// after it.
 #[test]
 fn fr93_power_mode_event_round_trips() {
     let schema = EVENT_SCHEMA
@@ -104,10 +105,17 @@ fn fr93_power_mode_event_round_trips() {
         .expect("PowerModeChanged is in the event schema");
     assert_eq!(schema.tag, 85);
     assert_eq!(schema.payload, EventPayloadType::PowerMode);
+    let at = EVENT_SCHEMA
+        .iter()
+        .position(|event| event.name == "PowerModeChanged")
+        .unwrap();
     assert_eq!(
-        EVENT_SCHEMA.last().map(|event| event.name),
-        Some("PowerModeChanged"),
-        "the event table is append only"
+        EVENT_SCHEMA[at + 1..]
+            .iter()
+            .map(|event| event.name)
+            .collect::<Vec<_>>(),
+        ["TextInput", "PasteRequested"],
+        "the event table is append only: only the events added since follow it"
     );
     assert_eq!(
         [PowerMode::Normal, PowerMode::Low, PowerMode::Unknown].map(u16::from),
@@ -128,7 +136,8 @@ fn fr93_power_mode_event_round_trips() {
     }
 
     let events = include_bytes!("vectors/events.bin");
-    assert_eq!(events.len(), POWER_AT + POWER_LEN);
+    // Only the paste request's 47 bytes follow it.
+    assert_eq!(events.len(), POWER_AT + POWER_LEN + 47);
     assert_eq!(
         decode_event(&events[POWER_AT..POWER_AT + POWER_LEN]),
         Ok(power(PowerMode::Low))

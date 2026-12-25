@@ -9,6 +9,7 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performMultiModalInput
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
@@ -363,6 +364,101 @@ class CodeEditorTest {
         val hovers = connection.nodeEvents.filterIsInstance<HostEvent.CodeHovered>()
         assertEquals(listOf(HoverPhase.Rest, HoverPhase.Leave), hovers.map { it.phase })
         assertEquals(listOf(42L, 42L), hovers.map { it.decoration })
+    }
+
+    /** An editor with one hover anchor over the first twelve columns of the first line. */
+    private fun hoverEditor(): FakeHostConnection {
+        val lists = decorations(DecorationSpec(DecorationKind.HoverAnchor, 0, 0, 0, 12, id = 42))
+        return FakeHostConnection(
+            editor(
+                DesignSystem.Material3,
+                "fn main() {}\n",
+                Mutation.SetProp(EDITOR, PropertyKind.Decorations, PropertyValue.Bytes(lists)),
+            ),
+        )
+    }
+
+    /** A rest with Alt held carries Alt, in the bits a key event uses. */
+    @Test
+    fun fr38_hover_reports_held_modifiers() = runComposeUiTest {
+        val connection = hoverEditor()
+        setContent { ComposeRustContent(rememberComposeRustHost(connection)) }
+        waitForIdle()
+        val field = onNodeWithTag(CODE_EDITOR_FIELD_TAG, useUnmergedTree = true)
+        field.requestFocus()
+        // The key and the move as one input, so the move carries the key held, the way the
+        // platform's pointer events do.
+        field.performMultiModalInput {
+            key { keyDown(Key.AltLeft) }
+            mouse { moveTo(Offset(12f, 6f)) }
+        }
+        mainClock.advanceTimeBy(2_000)
+        mainClock.advanceTimeByFrame()
+        waitForIdle()
+        field.performKeyInput { keyUp(Key.AltLeft) }
+        waitForIdle()
+        val hovers = connection.nodeEvents.filterIsInstance<HostEvent.CodeHovered>()
+        val first = hovers.first()
+        assertEquals(HoverPhase.Rest, first.phase)
+        assertEquals(42L, first.decoration)
+        assertEquals(4, first.modifiers, "Alt is bit 4, as in a key event")
+    }
+
+    /**
+     * Pressing and letting go of Alt while the pointer rests, without moving it, sends the
+     * rest again each time with the keys now held, and nothing else.
+     */
+    @Test
+    fun fr38_hover_resends_rest_when_modifiers_change() = runComposeUiTest {
+        val connection = hoverEditor()
+        setContent { ComposeRustContent(rememberComposeRustHost(connection)) }
+        waitForIdle()
+        val field = onNodeWithTag(CODE_EDITOR_FIELD_TAG, useUnmergedTree = true)
+        field.requestFocus()
+        field.performMouseInput { moveTo(Offset(12f, 6f)) }
+        mainClock.advanceTimeBy(2_000)
+        mainClock.advanceTimeByFrame()
+        waitForIdle()
+        field.performKeyInput { keyDown(Key.AltLeft) }
+        mainClock.advanceTimeByFrame()
+        waitForIdle()
+        field.performKeyInput { keyUp(Key.AltLeft) }
+        mainClock.advanceTimeByFrame()
+        waitForIdle()
+        val hovers = connection.nodeEvents.filterIsInstance<HostEvent.CodeHovered>()
+        assertEquals(listOf(HoverPhase.Rest, HoverPhase.Rest, HoverPhase.Rest), hovers.map { it.phase })
+        assertEquals(listOf(0, 4, 0), hovers.map { it.modifiers })
+        assertEquals(listOf(42L, 42L, 42L), hovers.map { it.decoration })
+        assertEquals(1, hovers.map { it.xDp to it.yDp }.distinct().size, "the pointer did not move")
+    }
+
+    /**
+     * A rest carries where the pointer is in the window in dp: the field's place in the
+     * window plus the place inside it, over the density. A departure carries a place too.
+     */
+    @Test
+    fun fr38_hover_carries_window_position() = runComposeUiTest {
+        val connection = hoverEditor()
+        setContent { ComposeRustContent(rememberComposeRustHost(connection)) }
+        waitForIdle()
+        val field = onNodeWithTag(CODE_EDITOR_FIELD_TAG, useUnmergedTree = true)
+        val origin = field.fetchSemanticsNode().positionInWindow
+        val inField = Offset(12f, 6f)
+        field.performMouseInput { moveTo(inField) }
+        mainClock.advanceTimeBy(2_000)
+        mainClock.advanceTimeByFrame()
+        waitForIdle()
+        field.performMouseInput { exit() }
+        mainClock.advanceTimeBy(100)
+        mainClock.advanceTimeByFrame()
+        waitForIdle()
+        val hovers = connection.nodeEvents.filterIsInstance<HostEvent.CodeHovered>()
+        assertEquals(listOf(HoverPhase.Rest, HoverPhase.Leave), hovers.map { it.phase })
+        val rest = hovers[0]
+        assertEquals((origin.x + inField.x) / density.density, rest.xDp, 0.01f)
+        assertEquals((origin.y + inField.y) / density.density, rest.yDp, 0.01f)
+        val leave = hovers[1]
+        assertTrue(leave.xDp.isFinite() && leave.yDp.isFinite(), "a departure carries where the pointer went")
     }
 
     /**

@@ -1,9 +1,12 @@
 package dev.darkpyonix.composerust.test
 
+import androidx.compose.ui.text.TextLayoutResult
 import dev.darkpyonix.composerust.protocol.FontRef
 import dev.darkpyonix.composerust.protocol.MeasureRecords
+import dev.darkpyonix.composerust.protocol.SpanMetricRecords
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.test.assertEquals
 
 /**
  * Measure requests written the way the Host writes them, for tests that stand in for it.
@@ -37,6 +40,8 @@ internal class MeasureRequests {
         val zoom: Float,
         val fontFeatures: ByteArray,
         val spanFeatures: ByteArray,
+        val spanMetrics: ByteArray,
+        val lineHeightEm: Float,
     ) : Request
 
     private class Node(
@@ -75,11 +80,15 @@ internal class MeasureRequests {
         zoom: Float = 0f,
         fontFeatures: ByteArray = ByteArray(0),
         spanFeatures: ByteArray = ByteArray(0),
+        /** The 16-byte `SpanMetrics` entries, without the count the property's blob opens with. */
+        spanMetrics: ByteArray = ByteArray(0),
+        /** The line height as a multiple of the font size. NaN, zero or less is none. */
+        lineHeightEm: Float = Float.NaN,
     ): MeasureRequests {
         requests += Text(
             text, role, fontSize, fontWeight, italic, wrap, letterSpacing, lineHeight, maxLines,
             tabSize, wordBreak, overflowWrap, absoluteSize, constraint, width, spans, spanFonts, fonts,
-            zoom, fontFeatures, spanFeatures,
+            zoom, fontFeatures, spanFeatures, spanMetrics, lineHeightEm,
         )
         return this
     }
@@ -152,6 +161,12 @@ internal class MeasureRequests {
                     records.putInt(at + MeasureRecords.TEXT_FONT_FEATURES_COUNT_AT, request.fontFeatures.size / 8)
                     records.putInt(at + MeasureRecords.TEXT_SPAN_FEATURES_OFFSET_AT, payload.add(request.spanFeatures))
                     records.putInt(at + MeasureRecords.TEXT_SPAN_FEATURES_LENGTH_AT, request.spanFeatures.size)
+                    records.putInt(at + MeasureRecords.TEXT_SPAN_METRICS_OFFSET_AT, payload.add(request.spanMetrics))
+                    records.putInt(
+                        at + MeasureRecords.TEXT_SPAN_METRICS_COUNT_AT,
+                        request.spanMetrics.size / SpanMetricRecords.ENTRY_LENGTH,
+                    )
+                    records.putFloat(at + MeasureRecords.TEXT_LINE_HEIGHT_EM_AT, request.lineHeightEm)
                 }
             }
         }
@@ -290,3 +305,23 @@ internal fun spanRecord(start: Int, length: Int, role: Int = 0, flags: Int = 0):
         .putLong(0)
         .putLong(0)
         .array()
+
+/** The measured answer is the drawn layout, field by field and bit for bit. */
+internal fun assertSameAsDrawn(measured: MeasuredResult, drawn: TextLayoutResult, density: Float, case: String) {
+    assertEquals(MeasureRecords.STATUS_OK, measured.status, "$case: status")
+    // The answer is the width before Compose rounds it up to whole pixels; the drawn box is
+    // that width rounded up.
+    val bound = drawn.layoutInput.constraints.let { if (it.hasBoundedWidth) it.maxWidth.toFloat() else Float.POSITIVE_INFINITY }
+    assertEquals(minOf(drawn.multiParagraph.intrinsics.maxIntrinsicWidth, bound) / density, measured.width, "$case: width")
+    assertEquals(drawn.size.width, kotlin.math.ceil(measured.width * density - 1e-3f).toInt(), "$case: drawn width rounded up")
+    assertEquals(drawn.size.height / density, measured.height, "$case: height")
+    assertEquals(drawn.firstBaseline / density, measured.firstBaseline, "$case: first baseline")
+    assertEquals(drawn.lineCount, measured.lineCount, "$case: line count")
+    val last = drawn.lineCount - 1
+    assertEquals(
+        (drawn.getLineRight(last) - drawn.getLineLeft(last)) / density,
+        measured.lastLineWidth,
+        "$case: last line width",
+    )
+    assertEquals(drawn.multiParagraph.didExceedMaxLines, measured.truncated, "$case: truncated")
+}

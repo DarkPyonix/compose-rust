@@ -81,7 +81,11 @@ object ComposeRustRuntime {
         }
         installAndroidBack()
         installAndroidOverlayWindow()
+        dev.darkpyonix.composerust.ui.node.installAndroidAvif()
+        installAndroidBoxTextInput()
         NativeViewPlatform.available = true
+        // Web content goes in the same slot, in a renderer built with it.
+        installWebViews()
         val created = ComposeRustHost(connection)
         created.start()
         // Before the first frame, so an application's first read finds where its values are.
@@ -94,11 +98,14 @@ object ComposeRustRuntime {
 
     /** The UI came back on screen. Timers and animations resume. */
     fun start() {
+        dev.darkpyonix.composerust.foundation.MediaPlatform.enteredForeground()
         host?.reportLifecycle(running = true)
     }
 
     /** The UI left the screen. The Host suppresses timers and animations. */
     fun stop() {
+        // Players that did not ask to play in the background pause with the UI.
+        dev.darkpyonix.composerust.foundation.MediaPlatform.enteredBackground()
         host?.reportLifecycle(running = false)
     }
 
@@ -174,6 +181,18 @@ object ComposeRustRuntime {
         attachedActivities += 1
         unattended?.cancel()
         unattended = null
+    }
+
+    /**
+     * The Activity whose native view slot is [nativeViews] is being destroyed: the web views
+     * made in it are destroyed and its webview host is dropped, so nothing keeps the Activity's
+     * context alive. A recreated Activity makes its views again in its own slot. Called before
+     * the slot is closed, while it still has its handle.
+     */
+    fun windowClosing(nativeViews: AndroidNativeViewWindow?) {
+        val handle = nativeViews?.parentHandle ?: return
+        if (handle == 0L) return
+        releaseWebViews(handle)
     }
 
     /**

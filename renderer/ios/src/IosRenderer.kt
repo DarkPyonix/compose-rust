@@ -16,6 +16,8 @@ import dev.darkpyonix.composerust.runtime.HostConnection
 import dev.darkpyonix.composerust.runtime.reduceTransparency
 import kotlinx.cinterop.ObjCObjectBase.OverrideInit
 import kotlinx.cinterop.useContents
+import kotlinx.cinterop.objcPtr
+import kotlinx.cinterop.toLong
 import platform.Foundation.NSClassFromString
 import platform.Foundation.NSItemProvider
 import platform.Foundation.NSNotificationCenter
@@ -138,6 +140,14 @@ private object IosRendererSession {
         // application was not running is delivered as soon as launching finishes, and the
         // delegate that hears it has to be in place by then.
         Notifications.platform = AppleNotifications(withdrawAtExit = false, bringToFront = {})
+        // The media players: AVPlayer, the now playing display and the lock screen's keys.
+        dev.darkpyonix.composerust.ui.platform.installAppleMedia(ios = true)
+        dev.darkpyonix.composerust.ui.platform.observeAppleMediaLifecycle()
+        // The interface face, before the Host exists: every piece of text drawn after this
+        // reads it. SF taken by name, so its tracking and its optical size are applied as
+        // CoreText applies them, rather than the toolkit's generic family, which is SF
+        // untracked.
+        dev.darkpyonix.composerust.design.installPlatformUiFamily()
         // The accessibility setting a page's `prefers-reduced-motion` answers to, asked at
         // start and whenever the application comes back into use.
         dev.darkpyonix.composerust.ui.node.platformReducedMotionSetting = {
@@ -147,6 +157,10 @@ private object IosRendererSession {
                 dev.darkpyonix.composerust.protocol.ReducedMotion.Off
             }
         }
+        // AVIF through ImageIO from iOS 16, and through the decoder the renderer carries
+        // before it.
+        dev.darkpyonix.composerust.ui.node.installAppleAvif()
+        dev.darkpyonix.composerust.ui.node.installNativeAvif()
         // Respect OS "Reduce Transparency" at startup and whenever the user toggles it live.
         syncReduceTransparency()
         reduceTransparencyObserver = NSNotificationCenter.defaultCenter.addObserverForName(
@@ -166,7 +180,12 @@ private object IosRendererSession {
         // are already the application's own.
         dev.darkpyonix.composerust.runtime.platformZoomLevelStore = { UserDefaultsZoomLevel }
         NativeViewPlatform.available = true
+        // Web content goes in the same slot, in a renderer built with it; WebKit is touched
+        // at the first `WebView` node.
+        installWebViews()
         installIosBack()
+        // A box that draws its own text and asked for input method text gets the input session.
+        dev.darkpyonix.composerust.foundation.installBoxTextInputSession()
     }
 
     fun ensureHost(): ComposeRustHost {
@@ -215,6 +234,10 @@ private object IosRendererSession {
                 onFocusBehavior = androidx.compose.ui.uikit.OnFocusBehavior.DoNothing
             },
         ) {
+            // The window's content is gone with its window: its views leave and it stops listening.
+            androidx.compose.runtime.DisposableEffect(nativeViews) {
+                onDispose { nativeViews.close() }
+            }
             CompositionLocalProvider(
                 LocalNativeViewWindow provides nativeViews,
                 LocalOsMenuPresenter provides osMenus,
@@ -393,6 +416,8 @@ private class RendererSceneDelegate : UIResponder, UIWindowSceneDelegateProtocol
 
     override fun sceneDidDisconnect(scene: UIScene) {
         trackedScene?.disconnect()
+        // The window's web views go with it; its native view slot was keyed by the window.
+        sceneWindowHandle?.let { releaseWebViews(it.objcPtr().toLong()) }
         sceneWindowHandle = null
     }
 

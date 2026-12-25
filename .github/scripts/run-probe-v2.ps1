@@ -1,7 +1,7 @@
 # Real drags of a window's edges driven by resize-probe, for both Windows renderers in turn:
 # the Kotlin/Native one (hand-check.exe) and the GraalVM native image one
 # (graalvm\bin\hand-check.exe), and for the control window (resize-control.exe). Each renderer
-# is dragged with resize frames on the CPU (new) and on the GPU (old, DXC_RASTER_RESIZE=0); the
+# is dragged on the window's one drawing path, resize frames on the CPU (new); the
 # control presents every size 50 ms late on purpose (late). Each is dragged by its right,
 # bottom and left edges and its bottom right corner, at three mouse rates, and taken through
 # the window states once: maximised, restored, set to the left half of the screen and back.
@@ -50,8 +50,8 @@ $rates = @(@(16, 8), @(8, 4), @(1, 1))
 # The GraalVM renderer has no hook that puts its window in place for the drag, so the probe
 # places it (--place). The control places itself.
 $all = @(
-    @{ Name = 'kn'; Exe = (Join-Path $here 'hand-check.exe'); Place = $false; Class = 'ComposeRustWindow'; Paths = @('new', 'old') },
-    @{ Name = 'graalvm'; Exe = (Join-Path $here 'graalvm\bin\hand-check.exe'); Place = $true; Class = 'ComposeRustWindow'; Paths = @('new', 'old') },
+    @{ Name = 'kn'; Exe = (Join-Path $here 'hand-check.exe'); Place = $false; Class = 'ComposeRustWindow'; Paths = @('new') },
+    @{ Name = 'graalvm'; Exe = (Join-Path $here 'graalvm\bin\hand-check.exe'); Place = $true; Class = 'ComposeRustWindow'; Paths = @('new') },
     @{ Name = 'control'; Exe = (Join-Path $here 'resize-control.exe'); Place = $false; Class = 'ResizeControlWindow'; Paths = @('late') }
 )
 $runs = @()
@@ -93,7 +93,6 @@ foreach ($app in $all) {
                 }
                 $env:DXC_METRICS = '1'; $env:DXC_REAL_DRAG = 'external'; $env:DXC_RESIZE_TRACE = '1'
                 $env:DXC_RESIZE_MARKER = '1'
-                if ($path -eq 'old') { $env:DXC_RASTER_RESIZE = '0' } else { Remove-Item Env:DXC_RASTER_RESIZE -ErrorAction SilentlyContinue }
                 # The CPU path prints each step's window rect and client size, so a frame that
                 # faults can be matched to the size the window had when it was drawn.
                 if ($path -eq 'new') { $env:DXC_REPORT_LATENCY = '1' } else { Remove-Item Env:DXC_REPORT_LATENCY -ErrorAction SilentlyContinue }
@@ -121,7 +120,7 @@ foreach ($app in $all) {
         }
     }
 }
-Remove-Item Env:DXC_RASTER_RESIZE, Env:DXC_METRICS, Env:DXC_REAL_DRAG, Env:DXC_RESIZE_TRACE, Env:DXC_RESIZE_PRESENT_DELAY_MS, Env:DXC_RESIZE_MARKER, Env:DXC_REPORT_LATENCY -ErrorAction SilentlyContinue
+Remove-Item Env:DXC_METRICS, Env:DXC_REAL_DRAG, Env:DXC_RESIZE_TRACE, Env:DXC_RESIZE_PRESENT_DELAY_MS, Env:DXC_RESIZE_MARKER, Env:DXC_REPORT_LATENCY -ErrorAction SilentlyContinue
 
 # The table: every drag's verdict, what it saw, how far the window lagged the cursor, and what
 # the verdict means here given the control's in the same drag at the same rate.

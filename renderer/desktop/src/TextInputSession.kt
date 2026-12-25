@@ -1,6 +1,6 @@
 // Putting text into a field that an input method is composing into is not something
 // Compose offers a settled way to do: the commands that do it are marked as still moving.
-// They are used here and nowhere else, and pinned to Compose 1.11.1, so a version that
+// They are used here and nowhere else, and pinned to Compose 1.13.0-rc01, so a version that
 // changes them fails this file rather than quietly typing nothing.
 @file:OptIn(
     androidx.compose.ui.InternalComposeUiApi::class,
@@ -30,12 +30,22 @@ class NativeTextInput {
     /** True where some field is waiting to be typed into. */
     val isActive: Boolean get() = session != null
 
+    /**
+     * True where the field waiting to be typed into hides what it holds: it asked for the
+     * password keyboard. Its selection is not offered to Cut and Copy, and the key log does
+     * not write what is typed into it.
+     */
+    val isMasked: Boolean
+        get() = session?.imeOptions?.keyboardType == androidx.compose.ui.text.input.KeyboardType.Password
+
     suspend fun run(request: PlatformTextInputMethodRequest): Nothing {
         session = request
+        KeyLog.masked = isMasked
         try {
             awaitCancellation()
         } finally {
             session = null
+            KeyLog.masked = false
         }
     }
 

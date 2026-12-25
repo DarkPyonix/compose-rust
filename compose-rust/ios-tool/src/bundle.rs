@@ -42,6 +42,7 @@ pub const FRAMEWORKS: &[&str] = &[
     "AudioToolbox",
     "AVFoundation",
     "CoreMedia",
+    "MediaPlayer",
     "Security",
 ];
 pub const LIBRARIES: &[&str] = &["c++", "sqlite3", "z"];

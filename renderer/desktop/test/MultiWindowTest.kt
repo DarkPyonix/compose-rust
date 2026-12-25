@@ -96,6 +96,13 @@ private class MwWindow(
         sink.onMoved(frame)
     }
 
+    var minimumSize: Pair<Float, Float>? = null
+
+    override fun setMinimumSize(width: Float, height: Float) {
+        calls += "setMinimumSize"
+        minimumSize = width to height
+    }
+
     override fun setContentSize(width: Float, height: Float) {
         calls += "setContentSize"
         frame = frame.copy(width = width, height = height)
@@ -603,6 +610,29 @@ class MultiWindowTest {
         assertEquals(1, fake.calls.count { it == "setContentSize" })
         h.batch(Mutation.SetProp(1, PropertyKind.WindowTitle, text("New")))
         assertEquals("New", fake.shownTitle)
+    }
+
+    @Test
+    fun fr19_window_min_size_reaches_the_platform_setter() {
+        val h = MwHarness(
+            listOf(setWindow()) +
+                window(1, PropertyKind.WindowMinSize to PropertyValue.Bytes(floats(240f, 150f))),
+        )
+        val fake = h.backend.windowFor(1)
+        // The first value is part of how the window is opened.
+        assertEquals(240f, fake.config.minWidth)
+        assertEquals(150f, fake.config.minHeight)
+        assertFalse(fake.calls.contains("setMinimumSize"))
+
+        // The same value again is no change.
+        h.batch(Mutation.SetProp(1, PropertyKind.WindowMinSize, PropertyValue.Bytes(floats(240f, 150f))))
+        assertFalse(fake.calls.contains("setMinimumSize"))
+
+        // A new value reaches the window's setter once.
+        h.batch(Mutation.SetProp(1, PropertyKind.WindowMinSize, PropertyValue.Bytes(floats(300f, 180f))))
+        assertEquals(1, fake.calls.count { it == "setMinimumSize" })
+        assertEquals(300f to 180f, fake.minimumSize)
+        assertTrue(h.errors().isEmpty())
     }
 
     @Test

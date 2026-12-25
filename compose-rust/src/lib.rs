@@ -61,15 +61,17 @@ pub mod tokens;
 pub mod ui;
 #[doc(hidden)]
 pub mod web_event_buffer;
+#[cfg(feature = "webview")]
+pub mod web_view;
 pub mod window;
 pub mod windows;
 mod writer;
 pub mod zoom;
 
 pub use animation::{
-    Animated, AnimationMoment, AnimationSpec, GraphicsLayer, animate_color_as_state,
-    animate_float_as_state, animate_offset_as_state, control_animation, reduced_motion,
-    spring_settle_ms, start_animation, transition,
+    Animated, AnimationMoment, AnimationSpec, GraphicsLayer, KeyframeAnimation, KeyframeAt,
+    KeyframeError, Repeat, animate_color_as_state, animate_float_as_state, animate_offset_as_state,
+    control_animation, entrance, reduced_motion, spring_settle_ms, start_animation, transition,
 };
 pub use app_state::{
     AppLifecycle, AppLifecycleSubscription, PowerModeSubscription, app_lifecycle, power_mode,
@@ -98,7 +100,8 @@ pub use file_dialog::{FileDialog, FileDialogResult, FileDialogSender};
 pub use font_features::FontFeature;
 pub use fonts::{FontRef, FontRefs, FontStack};
 pub use input::{
-    BackRequested, FileDrop, KeyEvent, MotionFinished, PointerEvent, PointerKinds, RangeRequest,
+    BackRequested, FileDrop, KeyEvent, Modifiers, MotionFinished, NestedScroll, NestedScrollKinds,
+    PasteRequest, PointerEvent, PointerKinds, RangeRequest, TextInput, TextInputPhase,
     pointer_button,
 };
 pub use message::{Message, show_message};
@@ -113,11 +116,13 @@ pub use rich_text::{
     CharacterRun, Format, ParagraphFormat, RichDocument, RichTextError, TextFormat, Toggle, Tri,
 };
 pub use runtime::{
-    Batch, Composable, ComposeHost, Recomposer, Runtime, application, launch, use_app_lifecycle,
-    use_power_mode,
+    Batch, CallbackContext, Composable, ComposeHost, Recomposer, Runtime, application,
+    clear_callback_context, launch, set_callback_context, use_app_lifecycle, use_power_mode,
 };
 pub use schema::BackSource;
+pub use schema::ImagePlayback;
 pub use schema::SheetDetents;
+pub use schema::TextInputKind;
 pub use schema::{
     Alignment, Arrangement, AssetKind, BackgroundRepeat, ButtonKind, ButtonVariant, Chrome, Color,
     ColorRole, ColorScheme, CompactNavigation, ContentScale, DecorationKind, DesignSystem,
@@ -125,9 +130,9 @@ pub use schema::{
     LoopMode, MaterialRole, MessageDuration, MessageHorizontal, MessagePlacement, MessageVertical,
     Modifier, MotionRole, NotificationImportance, NotificationPermission, NotificationPresentation,
     OverflowWrap, Paint, PopoverAlign, PopoverPlacement, PropertyKind, RevealAlign, SCHEMA_HASH,
-    Selection, SemanticsRole, Severity, ShapeRole, SheetPresentation, Snap, SpaceRole, TextAlign,
-    TextOverflow, Theme, TileMode, TypeRole, WidgetKind, WindowHeightClass, WindowSizeClass,
-    WordBreak,
+    ScrollbarWidth, Selection, SemanticsRole, Severity, ShapeRole, SheetPresentation, Snap,
+    SpaceRole, TextAlign, TextOverflow, Theme, TileMode, TypeRole, WidgetKind, WindowHeightClass,
+    WindowSizeClass, WordBreak,
 };
 pub use schema::{
     AnimatedProperty, Animation, AnimationControl, AnimationEventKind, AnimationEvents,
@@ -140,6 +145,7 @@ pub use schema::{FormatOp, ListKind, ParagraphRole};
 pub use schema::{MinimapSide, WordWrapMode};
 pub use schema::{NativeHandle, NativeParentKind};
 pub use test_marker::{TEST_MARKERS_ENV, test_marker};
+pub use schema::{NestedScrollPhase, NestedScrollPointer, NestedScrollSource};
 pub use theme::{
     ThemeHandle, resolved_color_scheme, subscribe_system_color_scheme, system_color_scheme,
 };

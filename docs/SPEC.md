@@ -73,6 +73,58 @@ Host 상태가 변경되면 변경분만 전송하고, Renderer는 해당 노드
 - 읽기 전용(`read_only`, `PropertyKind::ReadOnly = 215`, Bool) `[leader, provisional, 2026-11-20]`: `read_only(true)`인 `TextField`는 포커스, 캐럿 이동, 텍스트 선택과 복사를 유지하되 타이핑·삭제·붙여넣기 등 편집을 적용하지 않으며, 접근성 트리에 읽기 전용으로 노출됩니다. 수용 기준: `read_only(true)`인 필드에서 타이핑해도 값이 바뀌지 않고 `TextChanged`가 발생하지 않으며, 캐럿·선택·복사와 읽기 전용 접근성 상태가 동작합니다(Rust + 데스크톱 렌더러 테스트).
 - 작성 API에서의 `SetText` `[leader, 2026-11-25, 이슈 #1075]`: 조합(composition) 코드는 노드 id를 보지 못하므로 `FocusHandle`과 같은 모양의 `TextFieldHandle`(`use_text_field_handle()`, `TextField`의 `text_handle`)로 필드에 묶고, `set_text`로 값을 바꿉니다. 필드는 여전히 비제어이고(D5), 나중에 바뀐 `text` 인자는 살아 있는 필드를 바꾸지 않습니다. 수용 기준: 화면에 있는 필드에 대해 `set_text`를 부르면 다음 배치에 그 노드의 `SetText`가 1건 실리고 새 노드는 만들어지지 않습니다. 빈 문자열도 값으로 보냅니다. 배치 전에 여러 번 부르면 마지막 값 하나만 보냅니다. 화면에 없는 핸들은 아무것도 보내지 않습니다(Rust 테스트 `fr5_text_field_handle_*`).
 
+### FR-5.1 TextField의 입력 모드: 가림과 숫자 (`Draft`, 이슈 #1165, [leader, 2026-12-11])
+비밀번호, 토큰, PIN을 받는 칸은 글자가 화면에 보이고 복사되면 안 됩니다. 숫자만 받는 칸(포트, 개수, 금액)은 다른 글자를 받으면 안 됩니다. Compose의 안정 API(`PasswordVisualTransformation`, `KeyboardOptions(keyboardType = ...)`)로 렌더러에서 합니다.
+- `TextField`에 두 속성을 더합니다. 스키마는 Rust(`schema.rs`)에 정의하고 Kotlin은 codegen이 만듭니다.
+  - `obscured`(`PropertyKind::TextFieldObscured = 255`, Bool, 기본 false): 값을 가린 글자(플랫폼 관례의 점)로 그립니다.
+  - `input_kind`(`PropertyKind::TextFieldInputKind = 256`, u8 열거형 `TextInputKind`: 0 `Text`, 1 `Number`, 2 `Decimal`, 3 `Phone`, 4 `Email`, 5 `Uri`, 기본 `Text`). 알 수 없는 값은 `Text`로 다룹니다. `Phone`, `Email`, `Uri`는 소프트 키보드만 고르고 글자를 거르지 않습니다.
+- 작성 API: `TextField(..).obscured(bool)`, `.input_kind(TextInputKind)`(`TextField!`의 `obscured`, `input_kind`). 부르지 않으면 속성을 보내지 않고 지금과 같습니다.
+- **가림 모드.**
+  - 값은 Renderer가 가집니다(FR-5, D5). 가림은 그리기만 바꾸고 `TextChanged`, `TextSubmitted`로 Host에 가는 값은 원문입니다.
+  - 잘라내기와 복사는 단축키, 우클릭 메뉴(FR-33.1), 텍스트 도구 막대 어디서도 동작하지 않고 메뉴에서 비활성으로 보입니다. 붙여넣기와 전체 선택은 됩니다.
+  - 접근성은 그 칸을 비밀번호 칸으로 알립니다(macOS AX secure text field, Windows UIA IsPassword, AT-SPI password text, Android/iOS의 password 의미). 화면 읽기 프로그램은 값을 읽지 않습니다.
+  - 가림 칸에 포커스가 있는 동안 IME 조합을 쓰지 않습니다(플랫폼이 허용하는 곳에서 ASCII 입력 소스). macOS는 포커스 동안 보안 입력(`EnableSecureEventInput`)을 켜고 포커스를 잃으면 끕니다. 창 쪽 변경은 포크가 합니다(19.8).
+  - Renderer는 가림 칸의 값을 로그에 남기지 않습니다.
+  - `multiline`과 함께 오면 가림이 이기고 한 줄로 그립니다.
+  - 실행 중에 바꾸어도 노드를 다시 만들지 않고, 값과 캐럿은 유지됩니다.
+- **숫자 모드.**
+  - `Number`: 숫자(0-9)와 맨 앞의 `-` 하나만 받습니다. `Decimal`: 그에 더해 소수점 하나를 받습니다. 소수점 글자는 시스템 로캘을 따릅니다.
+  - 받지 않는 글자는 입력, 붙여넣기, IME 확정 어느 길로 와도 값에 들어가지 않고 `TextChanged`도 생기지 않습니다. 붙여넣은 글자 중 받는 글자만 남깁니다. 조합 중인 글자는 거르지 않고, 확정될 때 거릅니다(조합 중에 거르면 IME가 깨지기 때문입니다).
+  - 모바일은 숫자 키보드(`KeyboardType.Number`, `Decimal`)를 띄웁니다.
+  - 값은 여전히 문자열입니다. 숫자로 바꾸는 일은 Host가 합니다.
+- Host의 `SetText`도 같은 규칙을 따릅니다. 숫자 모드에 받지 않는 글자가 든 `SetText`는 받는 글자만 남겨 적용합니다.
+
+수용 기준.
+1. `obscured(true)` 칸에 "abc"를 치면 화면에는 가린 글자 세 개가 그려지고 `TextChanged`는 "abc"를 싣습니다(`fr5_1_obscured_field_draws_masked_and_reports_plain`).
+2. 가림 칸에서 Command/Control C, X와 우클릭 메뉴의 복사, 잘라내기가 클립보드를 바꾸지 않고, 메뉴에서 두 항목이 비활성입니다(`fr5_1_obscured_field_disables_copy_and_cut`).
+3. 가림 칸의 의미 정보에 password가 있습니다(`fr5_1_obscured_field_is_password_to_accessibility`). 실제 VoiceOver, Narrator, Orca가 비밀번호 칸으로 읽고 값을 읽지 않는 것은 §7의 방식으로 손으로 확인합니다.
+4. macOS에서 가림 칸에 포커스가 있는 동안 보안 입력이 켜지고 포커스를 잃으면 꺼집니다(포크의 시험). 한글 IME 조합이 가림 칸에서 시작되지 않는 것은 §6처럼 native 빌드에서 손으로 확인합니다.
+5. `Number` 칸에 "12a3"을 치거나 붙여넣으면 값이 "123"이고, "a"에 대해 `TextChanged`가 없습니다(`fr5_1_number_field_rejects_non_digits`). `Decimal`은 "1.2.3"에서 "1.23"이 됩니다.
+6. `Number` 칸에 `SetText("4x2")`가 오면 값이 "42"입니다(`fr5_1_number_field_filters_set_text`).
+7. 속성을 주지 않은 `TextField`는 프로토콜 벡터와 화면이 지금과 같습니다(`fr5_1_default_text_field_unchanged`).
+
+#### FR-5.2 입력란이 아닌 노드의 IME 조합 (`Draft`, 이슈 #1155) `[leader, 2026-12-11]`
+- 터미널, 직접 그리는 코드 편집기, 캔버스 위 글자 도구처럼 `TextField`가 아닌 노드도 한글, 일본어, 중국어 조합을 받아야 합니다. 키 이벤트(FR-45)만으로는 조합이 되지 않기 때문입니다.
+- 포커스를 받을 수 있는 노드(`Box`, `Column`, `Row`)에 핸들러 속성 `OnTextInput`(`PropertyKind` 274)을 둡니다. 이 속성이 있으면 노드는 포커스 대상이 되고, 포커스를 가진 동안 Renderer가 Compose의 `PlatformTextInputModifierNode`와 `establishTextInputSession`으로 OS 입력기 세션을 엽니다. 포커스를 잃으면 세션을 닫습니다. macOS, Windows, Linux, Android, iOS, 웹 모두에서 엽니다. Ember의 화면은 모든 OS에서 같고, 휴대폰에서도 터미널을 쓰기 때문입니다. `Box`, `Column`, `Row`가 아닌 위젯에 `OnTextInput`이나 `TextInputCaret`을 쓰면 Renderer는 `UNSUPPORTED_PROPERTY`로 알리고 무시합니다. 스키마는 Rust에 정의하고 Kotlin은 codegen이 만듭니다.
+- **조합 상태는 Renderer가 가집니다(D5).** Host는 알림만 받고 조합 글자를 Renderer로 돌려보내지 않습니다.
+- Host 이벤트 `TextInput { phase, text }`(이벤트 태그 89, `EventPayloadType` 50)로 알립니다. `phase`는 0 조합 시작, 1 조합 갱신(지금 조합 중인 글자), 2 조합 끝(확정된 글자, 취소면 빈 글자), 3 조합 없이 바로 확정된 글자(영문 등)입니다. 3보다 큰 `phase`나 길이가 맞지 않는 레코드는 `ProtocolError`입니다. 지우기, 커서 이동 같은 편집 명령은 지금처럼 키 이벤트(FR-45)로 옵니다.
+- 후보 창의 위치: 노드는 속성 `TextInputCaret`(`PropertyKind` 275, 노드 안 dp 좌표의 `x, y, w, h`)로 캐럿 자리를 알립니다. Renderer는 그것을 루트 좌표로 옮겨 세션의 캐럿 사각형으로 넘기고, 없으면 노드의 사각형을 씁니다.
+- 조합 중에는 키가 Host로 가지 않습니다. 조합에 먹힌 키가 두 번 처리되지 않게 하기 위해서입니다. 조합을 시작하는 첫 키는 조합 전이므로 `KeyDown`으로 먼저 Host에 갑니다.
+- Host가 `OnKeyDown`으로 소비한 키는 입력기의 다음 호출(조합 시작, 확정, 바로 확정된 글자)을 막습니다. 글자를 만들지 않는 키(화살표, 수정키와 함께 누른 단축키)는 막지 않습니다. 그래서 터미널처럼 글자를 `OnTextInput`으로 받는 노드는 글자를 내는 키를 소비하지 않아야 합니다. 소비하면 그 키로는 조합이 시작되지 않습니다.
+- 조합이 열린 채 포커스를 잃거나, `OnTextInput`이 지워지거나, 노드가 지워지면 Renderer는 그때까지의 글자로 phase 2를 한 번 보내고 조합을 닫습니다. Host가 끝나지 않은 조합을 들고 있지 않게 하기 위해서입니다.
+- 수용 기준:
+  1. `OnTextInput`을 가진 노드에 포커스를 주면 입력기 세션이 열리고, 포커스를 잃으면 닫힙니다(`fr5_2_non_field_node_opens_input_session`).
+  2. 가짜 입력기로 "ㅎ", "하", "한"을 조합하고 확정하면 Host가 phase 0, phase 1 셋, phase 2 "한"을 이 순서로 받습니다(`fr5_2_composition_events_in_order`).
+  3. 조합 중에 Host가 트리를 바꾸는 재구성이 와도 조합이 끊기지 않습니다(`fr5_2_composition_survives_recomposition`).
+  4. 조합에 쓰인 키는 `KeyDown`으로 Host에 가지 않습니다(`fr5_2_composed_keys_not_reported`).
+  5. `TextInputCaret`이 세션의 캐럿 사각형으로 넘어갑니다(`fr5_2_caret_rect_reaches_session`).
+  6. macOS, Windows, Linux의 native 빌드, Android 기기, iOS 시뮬레이터, 웹 브라우저에서 한글, 일본어, 중국어 입력기로 조합하고 후보 창이 캐럿 옆에 뜨는 것을 §6의 방식으로 손으로 확인합니다. 캐럿 사각형이 어느 OS의 후보 창에 닿지 않으면 포크가 먼저 고칩니다.
+  7. 속성이 없는 노드는 동작이 지금과 같고, 기존 프로토콜 벡터의 바이트도 같습니다. 새 속성과 이벤트 종류가 스키마에 들어가므로 `schema-hash.txt`는 바뀝니다.
+  8. 포커스를 잃거나 `OnTextInput`이나 노드가 지워질 때 열린 조합이 phase 2로 한 번 끝납니다(`fr5_2_removing_on_text_input_ends_the_composition`).
+  9. Host가 소비한 글자 키는 조합을 시작하지 않고, 소비한 화살표 키는 입력기의 확정 글자를 막지 않습니다(`fr5_2_consumed_key_does_not_start_a_composition`, `fr5_2_consumed_arrow_keeps_input_method_text`).
+  10. `Box`, `Column`, `Row`가 아닌 위젯의 `OnTextInput`은 `UNSUPPORTED_PROPERTY`입니다(`fr5_2_on_text_input_is_only_for_box_column_and_row`).
+  11. 조합이 없을 때 입력기가 보내는 지우기(예: iOS 화면 키보드의 지우기)는 `Backspace`나 `Delete` 키 이벤트로 Host에 갑니다(`fr5_2_input_method_deletion_comes_as_a_key`).
+
 ### FR-6 Dioxus 렌더러 (`Done`)
 `dioxus-core` VirtualDom의 `Mutations`를 프로토콜 Mutation으로 변환하는 렌더러를 제공합니다.
 - **2026-10-03부터 이 렌더러는 compose-rust 위에 얹히는 층입니다(INTENT D2).** compose-rust의 작성 API는 FR-39이고, Dioxus 층은 그것과 같은 노드 트리와 같은 와이어로 내려갑니다. 이 요구사항의 수용 기준은 그대로 유효합니다.
@@ -178,7 +230,7 @@ Modifier는 값 리스트로 직렬화합니다. 예: `[Padding(16), FillMaxWidt
 
 #### 13.1 색: `Color`와 `ColorRole`, 그리고 `Paint`
 - `Color`는 `u32` ARGB 한 개입니다(`#[repr(transparent)]`). 그라데이션과 이미지 브러시는 넣지 않습니다.
-- `ColorRole`은 의미 슬롯입니다: `Primary`, `OnPrimary`, `Secondary`, `OnSecondary`, `Surface`, `OnSurface`, `SurfaceVariant`, `OnSurfaceVariant`, `Background`, `OnBackground`, `Outline`, `OutlineVariant`, `Error`, `OnError`, `SurfaceContainer`, 그리고 13.1-2의 강조색 계열 8개와 13.1-3의 코드 색 역할 22개.
+- `ColorRole`은 의미 슬롯입니다: `Primary`, `OnPrimary`, `Secondary`, `OnSecondary`, `Surface`, `OnSurface`, `SurfaceVariant`, `OnSurfaceVariant`, `Background`, `OnBackground`, `Outline`, `OutlineVariant`, `Error`, `OnError`, `SurfaceContainer`, 그리고 13.1-2의 강조색 계열 8개와 13.1-3의 코드 색 역할 23개.
 - `Paint`는 둘 중 하나입니다: `Paint::Role(ColorRole)` 또는 `Paint::Literal(Color)`. `u64` 하나로 인코딩합니다(상위 32비트 = 종류, 하위 32비트 = 값).
 - 색을 받는 자리는 전부 `Paint`를 씁니다. 색 표현이 스키마에 두 번 등장하지 않게 하기 위해서입니다.
 - 수용 기준: `Modifier::Background(Paint::Role(ColorRole::Surface))`와 `Modifier::Background(Paint::Literal(Color::rgb(0x1B1B1F)))`가 같은 레코드 길이로 왕복하고, 디코드 결과가 입력과 같습니다.
@@ -224,6 +276,9 @@ Modifier는 값 리스트로 직렬화합니다. 예: `[Padding(16), FillMaxWidt
 | 43 | `DiffRemovedContainer` | 지워진 줄의 배경 | |
 | 44 | `DiffAddedEmphasis` | 더해진 줄 안에서 실제로 바뀐 글자의 배경 | |
 | 45 | `DiffRemovedEmphasis` | 지워진 줄 안에서 실제로 바뀐 글자의 배경 | |
+| 46 | `HoverHighlight` | 포인터가 머무는 범위의 배경, 반투명 | |
+| 47 | `StackFrameHighlight` | 디버거가 멈춘 줄의 배경, 반투명(FR-97) | |
+| 48 | `FocusedStackFrameHighlight` | 사용자가 고른 스택 프레임 줄의 배경, 반투명(FR-97) | |
 
 - 고른 기준은 tree-sitter 강조 이름, VS Code의 의미 토큰 종류, TextMate 범위가 공통으로 나누는 것입니다. 셋 다 이것보다 잘게 나누지만, 잘게 나눈 이름은 대부분 이 중 하나로 접히고(`keyword.return`은 `SyntaxKeyword`), 일곱 시스템 × 두 명암의 표를 사람이 참조와 대조할 수 있는 크기여야 합니다(INTENT D14). 어디에도 맞지 않는 토큰은 칠하지 않고 본문 잉크(`OnSurface`)로 둡니다.
 - **강조기와 언어 지식은 Host 쪽에 있습니다.** 마크다운(FR-26)과 같은 규칙입니다. 이름에서 역할로 가는 표는 Host 쪽 편의 함수이고, Renderer는 언어를 모릅니다.
@@ -249,6 +304,7 @@ Modifier는 값 리스트로 직렬화합니다. 예: `[Padding(16), FillMaxWidt
   - 컨테이너는 짝이 되는 잉크(`DiffAdded`, `DiffRemoved`)를 `SurfaceContainer` 위에 라이트 12%, 다크 20% 불투명도로 겹친 결과의 불투명한 색이고, `*Emphasis`는 같은 방법으로 라이트 30%, 다크 40%입니다.
   - 이렇게 얻은 값이 위의 대비 기준을 지키지 못하면, 색상과 채도는 그대로 두고 HCT 톤만 기준을 넘는 첫 값까지 옮깁니다. 라이트에서는 어둡게, 다크에서는 밝게입니다. 다른 기반 역할에서 온 두 문법 역할이 같은 색이 되는 것은 허용하고, 같은 기반 역할에서 온 역할끼리는 원래 같습니다.
   - 유도는 빌드 시점에 Rust의 토큰 표를 만들 때 한 번 합니다. 값은 다른 다섯 시스템과 같이 표에 적힌 색이고, Renderer가 실행 중에 계산하지 않습니다.
+- **호버 강조(이슈 #1090).** `HoverHighlight`(46)는 포인터가 머무는 범위를 칠하는 배경입니다. 다른 코드 역할과 달리 **반투명**합니다. 그 위의 글자와 선택이 비쳐 보여야 하기 때문입니다. 각 디자인 시스템이 자기 값을 주고, 참조는 Code-OSS의 `editor.hoverHighlightBackground`입니다. 범위 배경 장식(FR-38 항목 22, 이슈 #542)이 Diff 역할과 함께 이 역할도 받습니다. 테스트: `fr38_hover_highlight_role_is_translucent`(Renderer 쪽, 모든 디자인 시스템에서 풀린 색의 알파가 1보다 작음)와 이 역할을 단 `RangeBackground`의 왕복.
 - **앱이 덮어쓸 수 있습니다.** 14.10의 팔레트가 이 역할들에도 똑같이 적용됩니다. 앱이 자기 코드 배색을 가지려면 이 역할들을 팔레트에 넣으면 됩니다.
 - 비용: `ColorRole`이 23개에서 45개로, 토큰 표가 시스템당 23행에서 45행으로 늡니다. 빌드 시점에 Renderer 바이너리로 들어가는 표이고 런타임에 경계를 넘지 않습니다(14.4). Rust의 `DesignTokenTable.colors`가 `[ColorToken; 45]`가 되며, `tokens.rs`와 `design-systems/`의 Kotlin 표를 비교하는 테스트가 새 행도 비교합니다.
 
@@ -290,6 +346,7 @@ Modifier는 값 리스트로 직렬화합니다. 예: `[Padding(16), FillMaxWidt
 - `Modifier::PaddingRole(SpaceRole)`, 기존 `Modifier::Padding(f32)`는 유지합니다.
 - `Modifier::PaddingEach { start, top, end, bottom }`, f32 4개.
 - `Modifier::Weight(f32)`, `RowScope`/`ColumnScope`의 weight입니다. 부모 데이터이므로 자식을 쌓는 레이아웃만 적용할 수 있고, 자식을 세로로 쌓는 컨테이너(`Card`, `Surface`, `ScrollColumn`)도 `Column`과 같게 적용합니다. 몫이 되는 축은 부모가 쌓는 축입니다: `Column` 아래에서는 높이, `Row` 아래에서는 너비이며, `Box`처럼 쌓지 않는 부모 아래에서는 어느 축도 정하지 않습니다.
+  - 채우는 `weight` 자식은 부모의 경계를 넘지 않습니다 `[leader, 2026-12-04, 이슈 #1171]`. 최소 내재 크기(FR-70)는 다른 가중치 형제의 몫에서 먼저 가져오고, 그래도 부족하면 부모의 경계가 이기며 최소 크기는 비례해서 줄어듭니다. 아주 좁은 창에서는 낱말이 잘릴 수 있지만, Compose의 정확한 몫을 따르면 한 글자씩 줄바꿈되는 문제(#427)가 돌아오기 때문입니다(fr70_weighted_child_keeps_its_min_width_inside_the_parent, fr70_weighted_child_wider_than_the_parent_stops_at_the_parent_edge).
 - `Modifier::WeightUnfilled(f32)`(빌더 `Modifier::weight_unfilled(f32)`, 와이어 태그 `48`, `[provisional, #981]`): Compose `Modifier.weight(w, fill = false)`에 대응합니다. `Weight`와 같은 가중치 슬롯을 공유하며, 부모가 배분한 몫을 최대 제약으로만 넘기고 최소 제약은 0으로 둡니다. 짧은 자식은 내재 크기만 차지해 형제가 바로 옆에 놓이고, 긴 자식은 남은 공간(몫) 이하로 줄어들거나 말줄임됩니다. `Row`, `Column`과 세로 쌓기 컨테이너(`Card`, `Surface`, `ScrollColumn`)에 모두 적용됩니다.
 - 수용 기준: 높이가 정해진 `Surface` 안에서 `weight` 1과 3을 받은 자식 둘이 높이를 1:3으로 나눕니다. **(2026-09-21 통과)**
 - 수용 기준(#981): 폭 300px `Row`의 `[짧은 Text(weight_unfilled=1.0), 40px Box]`에서 짧은 Text는 내재 너비(100px 미만)만 차지하고 40px Box가 바로 옆에 붙으며, 폭 200px `Row`의 `[긴 Text(weight_unfilled=1.0), 60px Box]`에서 긴 Text는 남은 140px 이하로 제한되고 60px Box가 200px 안에 온전히 들어갑니다(`WeightUnfilledTest`, `fr13_weight_unfilled_round_trips`).
@@ -1270,6 +1327,87 @@ iOS 메모의 뒤로·실행 취소·공유·더 보기·완료, Gemini의 새 �
 
 **SVG 에셋 아이콘**(이슈 #303). `Icon::asset(AssetId)`(속성 `IconAsset`, 속성 태그 205): FR-16의 SVG 에셋을 아이콘 자리에 그리고, 아이콘의 색(역할 또는 `color`)으로 칠합니다. 채움과 선의 색을 그 색으로 바꾸고 알파는 유지합니다. 아이콘 크기 규칙은 `IconRole` 아이콘과 같습니다. 수용 기준: 검은 선의 SVG를 `ColorRole::Primary` 아이콘으로 그리면 선 픽셀이 Primary 색이고, 밝음과 어두움에서 각각 그 색입니다(fr16_icon_asset_takes_the_icon_tint).
 
+#### 16.8 WebP, GIF, AVIF 그림 (`Agreed`, `[leader, 2026-12-04, 이슈 #1167]`)
+
+웹에서 받는 그림의 대부분은 PNG와 JPEG가 아니라 WebP, GIF, AVIF다. 새 위젯은 없다. 16.2의 `RegisterAsset`과 `Image`, 16.4의 `asset`과 `register_owned`를 그대로 쓰고 `AssetKind`에 값을 더한다. **한 선언이 모든 대상에서 같은 그림을 그린다.** 어느 형식도 어느 대상에서 "읽을 수 없음"으로 끝나지 않는다.
+
+1. **새 종류.** `Webp=8`, `Gif=9`, `Avif=10`(7은 `Bytes`에 예약되어 있다). Renderer는 셋을 `Png`, `Jpeg`와 같은 래스터 그림으로 읽는다. `Image`와 이미지 브러시(`Brush`)에 쓸 수 있다. `Icon::asset`은 지금처럼 SVG만 받는다.
+2. **종류는 약속이다.** 바이트의 머리(`RIFF....WEBP`, `GIF87a`/`GIF89a`, `ftyp` 상자의 `avif`/`avis`)가 종류와 다르면 `TableError.UNREADABLE_ASSET`이고 그 id는 등록되지 않는다. 해독기가 바이트로 형식을 알아보더라도 받아들이지 않는다. 기존 `Png`, `Jpeg`는 지금 앱을 깨뜨리지 않도록 머리가 달라도 그리고 경고(`UNREADABLE_ASSET` 이유 문구)만 보낸다. 1.0 전에 엄격하게 바꿀지는 따로 정한다.
+3. **형식 알아보기 도우미.** `AssetKind::sniff(&[u8]) -> Option<AssetKind>`는 PNG, JPEG, WebP, GIF, AVIF, SVG 머리를 알아보고 나머지는 `None`이다. URL에서 받은 바이트의 `Content-Type`은 자주 틀리므로 앱이 머리로 종류를 고를 수 있게 한다. 순수 Rust이고 의존성이 없다. 런타임 바이트는 이미 있는 `register_owned(kind, Vec<u8>)`로 등록한다.
+4. **Renderer가 읽을 수 있는 형식을 Host가 미리 묻는 길은 두지 않는다.** 모든 대상이 세 형식을 다 읽으므로 물을 것이 없고, 손상된 파일은 등록 실패(`ProtocolError`)와 이유 문구로 온다.
+
+**해독 위치.**
+
+| 형식 | 데스크톱(macOS, Windows, Linux) | iOS | 웹 | Android(minSdk 26) |
+|---|---|---|---|---|
+| WebP, GIF 정지 | Skia(libwebp, wuffs) | Skia | Skia | `BitmapFactory` |
+| 움직이는 GIF, WebP | skiko `Codec` | skiko `Codec` | skiko `Codec` | API 28 이상 `ImageDecoder` + `AnimatedImageDrawable`, 26-27은 첫 프레임과 경고 |
+| AVIF, OS 해독기 | macOS 13 이상 ImageIO, Windows WIC(AV1 확장이 있을 때) | iOS 16 이상 ImageIO | 브라우저 `ImageDecoder` | API 31 이상 `ImageDecoder` |
+| AVIF, 동봉 해독기 | libavif + dav1d(Linux 전부, AV1 확장이 없는 Windows, macOS 12 이하) | libavif + dav1d(iOS 15 이하) | 필요 없다(아래) | libavif의 Android 배포물(API 26-30) |
+
+- **AVIF는 OS 해독기를 먼저 쓰고, 없거나 실패하면 동봉 해독기를 쓴다.** OS 해독기는 바이너리에 비용이 없고 하드웨어 해독을 쓸 수 있다. 동봉 해독기는 OS가 읽지 못하는 곳에서도 같은 그림을 보장한다.
+- **동봉 해독기는 렌더러 자신의 네이티브 링크에 산다. Compose와 skiko 포크는 바꾸지 않는다.** Skia에 libavif를 켜는 길(skia-pack을 포크에서 빌드)은 Android에 닿지 않고(Android는 skiko를 쓰지 않는다) Skia 전체의 빌드를 포크가 떠안게 한다. 대신 Kotlin/Native 렌더러(macOS, Linux, Windows, iOS)는 고정한 버전의 libavif와 dav1d를 정적 라이브러리로 빌드해 `libcompose_rust_renderer.a`(Windows는 `dxc-windows-native.lib`)에 함께 넣고, 렌더러의 C 조각 `c/dxc_avif.c`를 함께 넣는다. 렌더러는 이 해독기를 이름으로 부르지 않는다. 렌더러는 해독기 자리(slot)를 정의하고, `dxc_avif.c`는 프로그램이 시작될 때 생성자(Windows는 `.CRT$XCU`)로 자기 함수를 그 자리에 넣는다. 아카이브의 멤버는 누가 이름을 불러야 링크되므로, 렌더러의 진입점이 앵커 심볼 `dxc_avif_anchor`를 불러 렌더러를 링크하는 모든 앱에 해독기가 들어가게 한다. Windows의 WIC 해독기(`dxc_wic_avif.c`)도 같은 방식으로 OS 해독기 자리에 들어간다. libavif와 dav1d의 소스는 태그와 tarball의 sha256으로 고정하고, 값이 다르면 빌드가 멈춘다. GraalVM native-image 렌더러(macOS, Linux, Windows)도 같은 해독기를 링크한다. 거기서는 `c/dxc_avif_graal.c`가 자리를 정의하고 `@CFunction`으로 부를 수 있는 함수로 감싼다. 창 코드가 아니므로 D19에 걸리지 않고, 경계 shim이 아니므로 FR-7에 걸리지 않는다. Android는 libavif 프로젝트가 내는 Android 배포물을 Maven 좌표로 받는다(PR-5와 같은 방식). 손으로 쓴 JNI는 없다.
+- **JVM 개발 셸에는 AVIF 해독기가 없다.** C를 링크하지 않기 때문이다. 거기서 AVIF 자산은 빈 그림으로 그려지지 않고, 등록 실패(`ProtocolError`, 읽을 수 없는 자산)와 "JVM 개발 셸에는 해독기가 없고 네이티브 렌더러 빌드만 libavif와 dav1d를 싣는다"는 이유 문구로 온다. 개발 셸은 배포 대상이 아니므로 "모든 대상에서 읽는다"는 규칙의 예외가 아니다.
+- **웹에는 동봉하지 않는다.** Kotlin/Wasm 렌더러가 도는 브라우저(WasmGC 필요: Chrome 119, Firefox 120, Safari 18.2 이상)는 Edge 119-120을 빼면 모두 AVIF를 읽고, 그 두 판은 이미 지원이 끝났다.
+- **비용(배포된 아티팩트에서 잰 값, 2026-12-04).** dav1d 1.5: Homebrew arm64 공유 라이브러리 830,176바이트, Debian trixie amd64 `libdav1d7` 1.5.1 패키지 545.5kB(압축). libavif: Debian trixie amd64 `libavif16` 1.2.1 패키지 130.0kB(압축). 렌더러 하나는 대략 1MB 늘어날 것으로 본다. 정적 링크와 8비트 전용 dav1d 구성에서 실제로 늘어나는 크기와 Android 배포물의 ABI별 크기는 **아직 재지 않았고**, 구현 PR에서 대상마다 재어 여기에 적는다.
+- **웹의 브라우저 해독은 비동기다.** 등록은 그 호출 안에서 끝나야 하므로(16.2) 등록은 바로 성공하고, 해독이 끝날 때까지 `Image`는 빈 자리로 그려진다. 해독에 실패하면 그때 `ProtocolError`를 낸다. 경계 호출에 JS가 끼는 것이 아니다. PR-6은 경계 호출에 대한 규칙이고 이것은 Renderer 안의 해독이다.
+
+#### 16.8.1 움직이는 그림 (`Agreed`)
+
+1. 프레임이 둘 이상인 GIF와 WebP는 기본으로 재생된다(브라우저와 같다). 반복 횟수는 파일이 정한 대로이고 없으면 한 번이다(GIF의 반복 확장이 없는 파일은 한 번 돈다). 프레임 길이는 파일의 값이고 10ms 미만은 100ms로 읽는다(브라우저들의 관례).
+2. 재생 상태는 Renderer가 갖는다(D5, 16.6과 같은 규칙). 프레임마다 경계를 넘는 것은 없다.
+3. 속성 `ImagePlayback`(태그 257, u32 enum `ImagePlayback`: `Auto=0`, `Paused=1`, `Once=2`, `Image`에만): `Auto`(기본, 재생), `Paused`(첫 프레임에 멈춤), `Once`(한 번 돌고 마지막 프레임에 멈춤). 모르는 값은 `ProtocolError`이고 `Auto`로 그린다.
+4. 시스템의 "동작 줄이기"(macOS/iOS Reduce Motion, Windows 애니메이션 끄기, Linux 설정, Android 애니메이션 배율 0, 웹 `prefers-reduced-motion`)가 켜져 있으면 `Auto`와 `Once`도 첫 프레임에 멈춘다. FR-41의 동작 줄이기 규칙과 같다.
+5. 끝났다는 것만 이벤트로 온다. 기존 `on_motion_finished`(속성 193 `OnMotionFinished`, 이벤트 페이로드 34 `MotionFinished`, 그림의 크기를 dp로 싣는다)를 그대로 쓰고, 새 이벤트 태그는 없다. 반복이 끝나 마지막 프레임에 멈출 때 한 번 온다. 무한 반복과 멈춘 그림은 보내지 않는다.
+6. 화면 밖(보이는 영역이 빈 노드)에서는 프레임을 넘기지 않는다. 다시 보이면 멈춘 자리에서 이어서 돈다.
+7. 프레임 해독은 UI 스레드에서 하지 않는다. 다음 프레임을 미리 해독하는 일은 Renderer의 작업 스레드가 하고, UI 스레드는 준비된 그림만 그린다(NFR-9). 메모리는 그림마다 프레임 두 장(지금 것과 다음 것)이고 전체 프레임을 쌓지 않는다.
+8. Android 26-27에서는 `ImageDecoder`가 없으므로 첫 프레임만 그리고 경고(`UNREADABLE_ASSET` 이유 문구)를 보낸다. 폐기 예정인 `android.graphics.Movie`는 쓰지 않는다.
+
+**와이어.** `AssetKind 8 Webp, 9 Gif, 10 Avif`, 속성 257 `ImagePlayback`, enum `ImagePlayback`. 새 이벤트, 새 명령, 새 경계 진입점은 없다. 스키마 해시는 바뀐다.
+
+```rust
+static BANNER: &[u8] = include_bytes!("../assets/banner.webp");
+static SPINNER: &[u8] = include_bytes!("../assets/loading.gif");
+rsx! {
+    Image { asset_id: asset(AssetKind::Webp, BANNER) }
+    Image { asset_id: asset(AssetKind::Gif, SPINNER), playback: ImagePlayback::Once,
+            on_motion_finished: move |_| done.set(true) }
+}
+```
+
+수용 기준:
+1. 손실 없는 WebP 한 장을 `AssetKind::Webp`로 등록해 `Image`로 그리면 기준 PNG와 픽셀이 같다. 데스크톱, iOS, 웹, Android에서 같다(fr16_8_webp_draws_like_the_png).
+2. GIF 정지 그림이 같은 방식으로 그려진다(fr16_8_gif_draws_like_the_png).
+3. 종류와 머리가 다른 바이트(`Webp`로 보낸 PNG)는 `UNREADABLE_ASSET`이고 id가 등록되지 않는다(fr16_8_kind_and_header_must_agree).
+4. 프레임 셋, 각 100ms인 GIF가 `Auto`에서 시각 0, 100, 200ms에 각 프레임을 그리고(시험 시계 주입), `Once`는 마지막 프레임에 멈추며 끝남 이벤트가 한 번 온다(fr16_8_1_animated_gif_plays_by_frame_duration, fr16_8_1_once_stops_and_reports_finished).
+5. `Paused`와 동작 줄이기는 첫 프레임에 멈춘다(fr16_8_1_paused_and_reduced_motion_hold_the_first_frame).
+6. 움직이는 GIF가 있는 화면의 스틸 프레임에서 Host의 할당은 0이고 배치가 비어 있다(fr16_8_1_animation_crosses_no_boundary).
+7. 화면 밖의 움직이는 그림은 프레임을 넘기지 않는다(fr16_8_1_offscreen_animation_does_not_advance).
+8. 움직이는 WebP가 GIF와 같은 결과다(fr16_8_1_animated_webp_plays).
+9. AVIF가 모든 대상에서 기준 PNG와 허용 오차 안에서 같다. OS 해독기가 있는 대상은 그것으로, 없는 대상(Linux, 해독기를 뺀 시험 구성)은 동봉 해독기로 그린다(fr16_8_avif_draws_on_every_target, fr16_8_avif_falls_back_to_the_bundled_decoder).
+10. `AssetKind::sniff`가 PNG, JPEG, WebP, GIF, AVIF, SVG 머리를 알아보고 나머지는 `None`이다(fr16_8_sniff_recognises_headers).
+11. `ImagePlayback`이 태그 257로 인코딩·디코딩되고, 보내지 않은 `Image`는 이전과 같은 배치를 쓴다(fr16_8_1_image_playback_round_trips).
+
+손으로 확인하는 것:
+- 움직이는 그림이 실제 창에서 매끄러운지(프레임 시간 측정은 자동, 체감은 손).
+- Windows에서 AV1 확장이 있을 때(WIC)와 없을 때(동봉 해독기). CI 이미지에는 확장을 깔 수 없다.
+- 큰 GIF(500프레임, 1080p)의 메모리와 프레임 시간을 재서 여기에 숫자를 적는다(NFR-3, NFR-9).
+
+**역할 아이콘 단독 위젯과 A2UI 아이콘 역할** (이슈 #1166). 지금까지 `IconRole`은 `Button`, `Chip`, `MenuItem`, `NavigationItem`의 속성으로만 트리에 닿았고, 단독 `Icon`은 에셋 id만 받았습니다. 그래서 막대나 버튼이 아닌 자리에 아이콘 하나를 놓으려면 애플리케이션이 SVG를 직접 실어야 했습니다. Ember의 A2UI `Icon` 컴포넌트(FR-L43, DarkPyonix/darkpyonix-ember#1245)가 이름으로 고르는 59개 아이콘 중 `IconRole`에 없는 것이 이 이슈의 목록입니다.
+
+1. **`RoleIcon(role: IconRole)`**: 역할 하나를 단독 아이콘으로 그리는 위젯 함수와 같은 이름의 호출 매크로입니다. 매개변수는 `Icon`·`IconAsset`과 같습니다(`modifier`, `color`, `content_scale`, `on_motion_finished`; `content_scale`은 아이콘이 무시합니다). 새 위젯 종류도 새 속성도 없습니다. `WidgetKind::Icon` 노드에 16.5의 `PropertyKind::Icon`(태그 60)으로 역할 태그를 싣고, `color`는 `Icon`과 같이 `Color`로 싣습니다. 경계는 그대로입니다.
+2. Renderer는 `PropertyKind::Icon`이 있는 `Icon` 노드를 버튼과 탐색 항목이 역할을 그리는 것과 같은 경로(`RoleIcon`, `IconArtwork.kt`의 `iconGeometry`)로 그립니다. 크기·선 두께·끝 모양은 그 디자인 시스템의 `rules.icon(role)`이고, 색은 `color`가 있으면 그 색, 없으면 `Icon`과 같이 `OnSurface`입니다. 역할 색은 밝음과 어두움을 따릅니다.
+3. **새 역할**은 `IconRole` 끝에 추가합니다. 기존 태그 1–40(`Delete=40`까지)은 그대로입니다: `AttachFile=41`, `CalendarToday=42`, `Call=43`, `Camera=44`, `Download=45`, `Edit=46`, `Event=47`, `Error=48`, `FastForward=49`, `FavoriteOff=50`, `Folder=51`, `Help=52`, `Info=53`, `LocationOn=54`, `LockOpen=55`, `Mail=56`, `NotificationsOff=57`, `Pause=58`, `Payment=59`, `Phone=60`, `Print=61`, `Rewind=62`, `SkipNext=63`, `SkipPrevious=64`, `StarHalf=65`, `StarOff=66`, `Stop=67`, `Upload=68`, `Visibility=69`, `VisibilityOff=70`, `VolumeDown=71`, `VolumeMute=72`, `VolumeOff=73`, `VolumeUp=74`, `Warning=75`, `MoreVert=76`, `AccountCircle=77`. 기존 `More`는 가로 점 세 개(A2UI `moreHoriz`)이고 `MoreVert`는 세로 점 세 개입니다. 기존 `Person`은 사람 윤곽이고 `AccountCircle`은 원 안의 사람입니다. `Call`은 수화기, `Phone`은 휴대 기기입니다. `VolumeMute`는 음파 없는 스피커, `VolumeOff`는 X가 붙은 스피커입니다. `CalendarToday`는 오늘 칸이 찍힌 달력, `Event`는 체크가 있는 달력입니다.
+4. **그림의 출처**는 기존 역할과 같습니다. 데스크톱·웹·iOS 화면 안의 아이콘과 Android는 `IconArtwork.kt`의 `iconGeometry`(단위 상자 안의 선과 점, 데스크톱 원본과 Android 사본이 같은 파일)에 그린 그림이고, 디자인 시스템이 선 두께와 끝 모양으로 다르게 그립니다. `…Off`와 `VisibilityOff`는 해당 역할의 그림에 대각선을 더한 것입니다. iOS 시스템 탭 막대는 `IosNavigationShell.kt`의 SF Symbol 이름입니다: `paperclip`, `calendar`, `phone`, `camera`, `arrow.down.to.line`, `pencil`, `calendar.badge.clock`, `exclamationmark.circle`, `forward`, `heart.slash`, `folder`, `questionmark.circle`, `info.circle`, `mappin.and.ellipse`, `lock.open`, `envelope`, `bell.slash`, `pause`, `creditcard`, `iphone`, `printer`, `backward`, `forward.end`, `backward.end`, `star.leadinghalf.filled`, `star.slash`, `stop`, `arrow.up.to.line`, `eye`, `eye.slash`, `speaker.wave.1`, `speaker`, `speaker.slash`, `speaker.wave.3`, `exclamationmark.triangle`, `ellipsis.vertical`, `person.crop.circle`(태그 순서).
+
+수용 기준:
+1. `RoleIcon!(role, color = …)`은 `WidgetKind::Icon` 노드에 `Icon=Integer(태그)`와 `Color`를 싣고 `Asset`·`IconAsset`은 싣지 않으며, 함수 형식과 매크로 형식이 같은 배치를 냅니다(fr16_role_icon_sends_its_role_on_the_icon_property, fr39_call_macro_pictures_is_the_function_call).
+2. 새 역할 37개가 태그 41–77로 인코딩·디코딩되고 아이콘 버튼에 닿으며, 기존 태그와 미지의 태그 동작이 변하지 않습니다(fr16_a2ui_icon_roles_have_stable_tags_and_reach_buttons).
+3. Renderer가 역할을 단 `Icon`을 그 시스템의 아이콘 크기로, `color`의 색으로 그리고, 밝음과 어두움에서 각각 그 색이며 프로토콜 오류가 없습니다(fr16_role_icon_draws_its_role_at_icon_size_in_its_tint).
+4. 새 역할마다 그림이 있고 일곱 디자인 시스템과 두 색 구성에서 크기와 선 두께가 있으며, 글자가 빈 아이콘 버튼이 빈 글리프로 남지 않고 역할 이름을 접근성 이름으로 갖습니다(fr16_sample_roles_have_artwork_in_every_system_and_scheme, fr16_sample_icon_buttons_draw_and_have_accessible_names).
+5. 새 역할의 그림은 다른 모든 역할의 그림과 다릅니다. 특히 `MoreVert`≠`More`, `AccountCircle`≠`Person`입니다(fr16_a2ui_roles_have_their_own_artwork).
+6. iOS 시스템 탭 막대는 새 역할마다 위 목록의 심볼을 쓰고, 새 역할의 심볼은 서로 다릅니다(fr16_a2ui_roles_have_their_own_ios_symbols).
+
 ### FR-17 커스텀 드로잉 (`Agreed`)
 
 FR-15의 위젯 25개는 사각형, 모서리, 테두리, 그림자까지입니다. 기존 위젯을 아무리 조합해도 **새 픽셀은 나오지 않습니다.** 차트, 스파크라인, 서명 패드, 커스텀 로딩 표시, 아바타 링이 전부 여기 걸립니다.
@@ -1291,12 +1429,13 @@ Renderer가 AOT 컴파일된 바이너리이므로 Host가 그리기 코드를 �
 | 3 | `RoundRect` | x, y, w, h, radius, stroke_width |
 | 4 | `Circle` | cx, cy, radius, stroke_width |
 | 5 | `Arc` | cx, cy, radius, start_deg, sweep_deg, stroke_width |
-| 6 | `PolylineRef` | points 에셋 id(FR-16), stroke_width |
-| 7 | `TextAt` | 문자열 (offset, length), x, y, `TypeRole` |
+| 6 | 예약(물러난 `PolylineRef`) | 쓰지 않습니다. 점 에셋 종류가 없어 그린 적이 없고, 같은 선은 `Path`(태그 8)가 그립니다. 받으면 `ProtocolError`입니다(17.7) |
+| 7 | `TextAt` | 문자열 (offset, length), x, y, `TypeRole`, `alignment`(17.5) |
+| 8 | `Path` | 17.4의 레코드. 낱말 대신 경로 데이터의 오프셋과 개수, `stroke_width`, `style` |
 
 - `paint`는 FR-13.1의 `Paint`를 그대로 씁니다. 따라서 **`ColorRole`을 보낼 수 있고, 그러면 디자인 시스템이 색을 정합니다.** Canvas라고 해서 FR-14 바깥으로 나가지 않습니다.
-- 점이 많은 경로는 레코드에 넣지 않고 FR-16 에셋으로 등록한 뒤 id로 참조합니다(`PolylineRef`). 그래서 명령 레코드가 고정 길이를 유지합니다.
-- 그라데이션, 셰이더, 이미지 브러시, 임의 베지어 경로는 넣지 않습니다. 13.7의 제외 사유가 그대로 적용됩니다.
+- 점이 많은 경로는 레코드에 넣지 않고 목록의 데이터 영역에 두고 오프셋으로 가리킵니다(17.4). 그래서 명령 레코드가 고정 길이를 유지합니다. 에셋으로 등록하지 않는 것은 등록된 바이트가 프로세스가 끝날 때까지 남아, 매 틱 바뀌는 데이터가 메모리를 계속 키우기 때문입니다.
+- 셰이더와 이미지 브러시는 넣지 않습니다. 13.7의 제외 사유가 그대로 적용됩니다. 그라데이션은 FR-23.1의 등록된 브러시(`Paint::Asset`)로 그리고, 직선, 2차, 3차 곡선의 경로는 17.4입니다(D28, 소유자 U1 결정 2026-12-04).
 - 명령 목록이 바뀌지 않은 프레임은 명령을 다시 보내지 않습니다. 목록은 노드 속성이고, 변경 없으면 Mutation이 없습니다.
 
 #### 17.2.1 명령 목록을 나르는 속성
@@ -1305,13 +1444,115 @@ Renderer가 AOT 컴파일된 바이너리이므로 Host가 그리기 코드를 �
 - 명령 레코드는 36바이트 고정입니다(`tag`와 `length`가 각 2바이트, `paint`가 8바이트, `a`-`f`가 각 4바이트). `length`는 항상 36이고, 길이를 읽는 쪽이 모르는 태그를 건너뛸 수 있게 자리를 지킵니다.
 - `a`-`f`는 32비트 낱말 6개입니다. 기하 값은 `f32`로, 에셋 id와 문자열 오프셋과 역할 태그는 `u32`로 읽습니다.
 - 속성 값 종류에 `Bytes`를 더합니다. 레이아웃은 문자열과 같은 `(offset: u32, length: u32)`이고, 바이트도 같은 방식으로 레코드 영역 뒤에 놓입니다(PR-4 그대로). UTF-8 검사만 하지 않습니다.
-- 값은 명령 배열 다음에 `TextAt`의 문자열들이 이어붙은 덩어리 하나입니다. `TextAt`의 `(offset, length)`는 **그 덩어리의 시작 기준** 바이트 오프셋이라, 명령 목록은 배치 안에서 자기 자신만으로 해석됩니다.
+- 값은 명령 배열 다음에 `Path`의 경로 데이터(17.4)와 `TextAt`의 문자열들이 이어붙은 덩어리 하나입니다. `TextAt`의 `(offset, length)`는 **그 덩어리의 시작 기준** 바이트 오프셋이라, 명령 목록은 배치 안에서 자기 자신만으로 해석됩니다.
 
 #### 17.3 수용 기준
 
 - 꺾은선 차트 하나를 Rust `rsx!`만으로 그립니다. Kotlin 변경이 없습니다.
 - `ColorRole`로 그린 선이 세 디자인 시스템에서 각 시스템의 색으로 나옵니다.
 - 명령 목록이 그대로인 프레임에서 Host 힙 할당이 0입니다(NFR-9).
+
+#### 17.4 경로: `Path` (`Agreed`, 이슈 #308, U1 소유자 결정, [leader, 2026-12-04])
+
+요청한 쪽: Ember. 모니터와 에이전트 화면의 차트는 매끈한 곡선, 선 아래 채운 면적, 축 이름표가 필요하고, VCS 화면의 커밋 그래프(darkpyonix-ember#249)는 가지를 잇는 곡선이 필요합니다. 지금 명령으로는 곡선을 `Line` 조각으로 쪼개야 하고, 채운 면적은 그릴 수 없습니다. `PolylineRef`는 점 에셋 종류가 없어 아무것도 그리지 않습니다. 그래서 VCS 화면은 그래프 없는 목록으로 나가 있습니다.
+
+**레코드(태그 `Path = 8`, 36바이트, 17.2의 공통 머리 그대로)**
+
+| 바이트 | 필드 | 뜻과 이유 |
+|---|---|---|
+| 0 | `tag: u16` = 8 | |
+| 2 | `length: u16` = 36 | 17.2.1 그대로 |
+| 4 | `paint: u64` | FR-13.1의 `Paint`. 역할, 리터럴, FR-23.1 브러시(`Asset`) 모두 됩니다. 새 색 표현은 없습니다 |
+| 12 | `data_offset: u32` | 경로 데이터의 시작. **목록 시작 기준** 바이트 오프셋으로, `TextAt`의 문자열과 같은 규칙입니다 |
+| 16 | `verb_count: u32` | 동사 수 |
+| 20 | `point_count: u32` | 점 수. 동사가 쓰는 점의 합과 같아야 합니다 |
+| 24 | `stroke_width: f32` | 0이면 채움, 양수면 그 dp 굵기로 선. `Rect`, `Circle`, `Arc`와 같은 규칙입니다 |
+| 28 | `style: u32` | 바이트 0 `PathFillType`(`NonZero=1`, `EvenOdd=2`), 바이트 1 `StrokeCap`(`Butt=1`, `Round=2`, `Square=3`), 바이트 2 `StrokeJoin`(`Miter=1`, `Round=2`, `Bevel=3`), 바이트 3은 0. 0은 보내지 않음이고 Compose 기본값(`NonZero`, `Butt`, `Miter`)입니다 |
+| 32 | 예약 `u32` | 0이어야 합니다 |
+
+**경로 데이터(목록의 데이터 영역, 레코드 영역 뒤)**: 점 `point_count`개(`x: f32`, `y: f32`, 8바이트씩), 그 뒤에 동사 `verb_count`개(`u8`). 동사는 `MoveTo=1`(점 1), `LineTo=2`(점 1), `QuadraticTo=3`(점 2), `CubicTo=4`(점 3), `Close=5`(점 0)입니다. 이름은 Compose `Path`의 `moveTo`, `lineTo`, `quadraticTo`, `cubicTo`, `close`를 따릅니다(PR-7).
+
+- **점은 목록 안에 있고 에셋이 아닙니다.** 목록은 노드 속성이므로 바뀌지 않은 프레임에는 Mutation이 없고 복사도 없습니다(17.2 마지막 줄). 바뀐 프레임의 비용은 바뀐 문자열과 같은 한 번의 복사입니다. 에셋으로 등록하면 데이터가 바뀔 때마다 새 id와 붙들린 바이트가 남아, 매 틱 바뀌는 차트가 메모리를 계속 키웁니다.
+- **채움과 선을 같이 그리려면 레코드 둘이 같은 `data_offset`을 가리킵니다.** 데이터는 한 번만 실리고, 레코드는 고정 길이를 지킵니다. 그리는 순서는 레코드 순서입니다(보통 채움 다음 선).
+- 채움은 닫히지 않은 하위 경로를 닫은 것으로 칠합니다(Skia, Compose와 같음).
+- 좌표는 다른 명령과 같습니다. `view_box`(FR-63)가 있으면 점은 가로 `scaleX`, 세로 `scaleY`로 늘고 `stroke_width`는 dp 그대로입니다.
+- 브러시(`Paint::Asset`)의 비율 좌표는 Canvas 크기 기준입니다. 다른 Canvas 명령과 같고, 면적 차트의 세로 그라데이션은 `Brush::vertical`로 됩니다.
+- **레코드 영역의 끝**: 어떤 레코드라도 데이터 영역을 가리키면, 레코드 영역은 그런 오프셋 중 가장 작은 값에서 끝납니다. 그 안의 모르는 태그는 `length`만큼 건너뛰고 `ProtocolError`로 알립니다. 아무 레코드도 데이터를 가리키지 않는 목록은 지금 규칙 그대로입니다. 이유: 이진 점 데이터는 우연히 레코드 머리처럼 읽힐 수 있어서, "읽히지 않는 첫 자리" 규칙으로는 결과가 데이터 값에 따라 달라집니다.
+
+#### 17.5 Canvas 글자: 기준점과 역할 글꼴 (`Agreed`, 이슈 #308, U1 소유자 결정, [leader, 2026-12-04])
+
+`TextAt`(태그 7)을 그대로 쓰고 비어 있는 여섯 번째 낱말을 채웁니다. 새 태그는 없습니다.
+
+| 낱말 | 필드 | 뜻 |
+|---|---|---|
+| 0, 1 | `text_offset`, `text_length` | 지금 그대로(목록 시작 기준 UTF-8) |
+| 2, 3 | `x`, `y` | 기준점(dp, `view_box`면 비율로 늘어남) |
+| 4 | `type_role` | `TypeRole`. 크기, 굵기, 줄 높이, **글꼴**을 테마가 정합니다 |
+| 5 | `alignment: u32` (새) | 기존 `Alignment`(`TopStart=1` ... `BottomEnd=9`). (`x`, `y`)에 글자 상자의 어느 점이 놓이는지입니다. 0은 `TopStart`, 즉 지금 동작이라 기존 목록의 픽셀은 바뀌지 않습니다 |
+
+- 축 이름표가 쓰는 모양: Y축은 `CenterEnd`(눈금 왼쪽에 오른쪽 맞춤, 세로 가운데), X축은 `TopCenter`.
+- **Canvas 안의 `Start`와 `End`는 항상 왼쪽과 오른쪽입니다.** Canvas 좌표는 레이아웃 방향을 따라 뒤집히지 않으므로, 기준점만 뒤집히면 RTL에서 이름표가 축 반대편으로 갑니다.
+- 글꼴은 역할이 정합니다. FR-23.2와 FR-52의 테마 역할 글꼴(`with_font`, `with_default_font`, 글꼴 스택의 글자 단위 대체)을 `Text`와 똑같이 씁니다. 명령마다 글꼴을 고르는 길은 두지 않습니다(23.2가 역할 있는 글자에 노드별 글꼴을 막는 것과 같은 이유).
+- 한 줄로 그리고 줄을 바꾸지 않습니다. 이름표 자리를 미리 비우려면 PR-2.1의 측정 호출에 같은 역할을 주어 폭을 얻습니다. 같은 역할이므로 측정과 그림이 같은 값입니다.
+- 색은 `paint`입니다(브러시도 됩니다).
+
+#### 17.6 Renderer 동작과 할당
+
+- 목록 바이트, 테마, 밀도, 글꼴 해석기가 같으면 준비된 목록을 다시 씁니다. 명령마다 Compose `Path`(동사를 `moveTo`/`lineTo`/`quadraticTo`/`cubicTo`/`close`로 한 번 재생), 해석된 `Brush`, `Fill` 또는 `Stroke(width, cap, join)`, `TextLayoutResult`(`TextMeasurer`로 한 번 측정)를 미리 만들어 둡니다. 그리는 단계는 `drawPath`와 `drawText(layoutResult, topLeft)`만 부르고 객체를 만들지 않습니다.
+- `view_box`의 크기가 바뀌면 늘린 `Path`를 한 번 다시 만들어 캐시합니다. 크기가 그대로인 프레임에서는 다시 만들지 않습니다.
+- 이 규칙은 기존 명령(`Line`, `Rect`, `TextAt` 등)에도 같이 적용됩니다. 지금의 프레임마다 `SolidColor`, `TextStyle`, `String` 생성은 없어집니다.
+
+#### 17.7 오류 (NFR-7)
+
+잘못된 명령은 그 명령만 그리지 않고, 목록의 나머지는 그립니다. 오류는 **목록을 처음 준비할 때 한 번** `ProtocolError`로 알립니다. 다시 그릴 때마다 알리지 않습니다. 경우:
+
+1. 모르는 동사(0 또는 5 초과).
+2. 동사가 쓰는 점의 합이 `point_count`와 다름(모자람과 남음 모두).
+3. 첫 동사가 `MoveTo`가 아님. Compose는 (0, 0)에서 시작한다고 보고 받아 주지만, 그 결과는 의도가 아닐 가능성이 높고 SVG와도 다릅니다.
+4. `data_offset + point_count*8 + verb_count`가 목록 밖이거나 넘침(`LengthOverflow`).
+5. 유한하지 않은 좌표, 음수나 유한하지 않은 `stroke_width`.
+6. `style`의 모르는 값, 0이 아닌 예약 낱말.
+7. `TextAt`의 모르는 `alignment`. 그 글자는 `TopStart`로 그리고 알립니다(글자가 사라지는 것보다 낫습니다).
+8. 레코드 영역 안의 모르는 태그(17.4의 끝 규칙).
+9. 태그 6(물러난 `PolylineRef`). 그리지 않고 알립니다.
+
+Rust 쪽 디코드는 `ProtocolError::InvalidDrawCommand` 하나로 묶고, Renderer는 `TableError`의 새 코드 하나(`INVALID_DRAW_COMMAND`)로 보냅니다. 메시지는 어느 명령의 몇 번째 동사인지 말합니다.
+
+#### 17.8 Rust API
+
+```rust
+use compose_rust::drawing::{DrawList, Path, Stroke};
+let line = Path::monotone_cubic_through(&points);           // 넘치지 않는 곡선(Host 계산, 와이어 없음)
+let area = line.clone().line_to(w, h).line_to(0.0, h).close();
+DrawList::builder()
+    .fractional()
+    .fill_path(&area, Paint::Asset(fade_brush))              // 채움
+    .stroke_path(&line, Paint::Role(ColorRole::Primary), Stroke::new(1.5).round())
+    .text(Paint::Role(ColorRole::OnSurfaceVariant), "100", 0.0, 0.0, TypeRole::Caption, Alignment::CenterEnd)
+    .build();
+```
+
+- `Path`(Compose 이름, `compose_rust::drawing`에 두고 prelude에는 넣지 않음. `std::path::Path`와 겹치지 않게): `new`, `move_to`, `line_to`, `quadratic_to`, `cubic_to`, `close`, `fill_type(PathFillType)`, 그리고 `polyline(points)`와 `monotone_cubic_through(points)` 도우미.
+- `DrawListBuilder::fill_path`, `stroke_path`, `path(&Path, fill: Option<Paint>, stroke: Option<(Paint, Stroke)>)`. `path`는 데이터를 한 번 쓰고 레코드 둘을 냅니다. 빌더는 경로 데이터를 레코드 바로 뒤, 문자열보다 앞에 놓습니다.
+- `text(paint, text, x, y, role, alignment)`. 기존 `text_at`은 `alignment = TopStart`인 같은 함수로 남습니다.
+- `Canvas!`와 `CanvasScope`는 바뀌지 않습니다. `DrawList`가 늘 뿐입니다.
+- dioxus-compose: `canvas` 요소는 그대로 `DrawList`를 받습니다. 그쪽 일은 `Path`, `Stroke`, `PathFillType` 다시 내보내기와 `canvas_drawing.rs` 테스트 한 건입니다.
+
+#### 17.9 수용 기준
+
+1. 경로 명령이 고정 길이로 왕복하고, 디코드 결과와 경로 데이터가 입력과 같습니다(`fr17_path_round_trips_in_a_fixed_length_record`).
+2. 새 체크인 벡터(경로 채움, 경로 선, `alignment` 있는 `TextAt`)를 Rust와 Kotlin이 같은 명령으로 읽습니다. 기존 Canvas 벡터의 바이트는 그대로입니다(`fr17_path_vector_decodes_the_same_on_both_sides`, 기존 `fr17_every_drawing_command_in_the_vector_round_trips` 유지).
+3. `path(&p, Some(fill), Some(stroke))`는 데이터를 한 번 싣고 두 레코드가 같은 오프셋을 가리킵니다(`fr17_fill_and_stroke_share_one_path_data`).
+4. 레코드 머리처럼 보이는 점 값을 담은 목록이 데이터 오프셋에서 정확히 끝납니다(`fr17_records_end_at_the_first_data_offset`).
+5. (0,100)-(0,0)-(100,0)-(100,100) 3차 곡선의 선이 (50,25) 픽셀을 칠하고 (50,100)은 칠하지 않습니다. 곡선이지 직선이 아닙니다(`fr17_cubic_path_draws_a_curve`). 같은 곡선을 2차로 올린 경로가 픽셀이 같습니다(`fr17_quadratic_path_matches_its_cubic_elevation`).
+6. 선 아래를 닫은 경로를 채우면 선 아래 픽셀은 채워지고 위는 비어 있습니다(`fr17_filled_area_under_a_line`). `EvenOdd` 두 고리의 안쪽은 비고 `NonZero`는 찹니다(`fr17_even_odd_leaves_the_inner_ring_empty`).
+7. `Brush::vertical` 채움의 위와 아래 픽셀이 두 정지점 색입니다(`fr17_path_fill_takes_a_registered_brush`).
+8. `fractional()` 경로가 80dp와 160dp Canvas에서 같은 비율로 늘고 선 굵기는 둘 다 같은 dp입니다(`fr17_path_points_scale_with_the_view_box_but_stroke_stays_dp`).
+9. `CenterEnd` 글자의 잉크 오른쪽 끝이 `x`에서 1dp 안이고 세로 가운데가 `y`에서 1dp 안입니다(`fr17_text_alignment_center_end_sits_left_of_the_point`). `alignment = 0`인 기존 목록의 픽셀은 이전과 같습니다(`fr17_text_without_alignment_keeps_top_start`).
+10. 테마가 글꼴 스택을 준 역할의 Canvas 한글이 번들한 한글 얼굴로 그려집니다(`fr17_canvas_text_uses_the_role_font`).
+11. 17.7의 경우 1-9가 각각 `ProtocolError`를 한 번 내고, 같은 목록의 다른 명령은 그려지며, 다시 그려도 오류가 늘지 않습니다(`fr17_bad_path_is_reported_once_and_skipped`, Rust `fr17_bad_path_decodes_to_invalid_draw_command`).
+12. **NFR-9**: 시리즈 셋(각 240점, `monotone_cubic_through`, 채움과 선)과 이름표 12개인 차트를 목록 변경 없이 120번 다시 그리는 동안 Renderer의 프레임당 힙 할당이 0바이트입니다(`BoundaryCostTest` 방식, `fr17_redrawn_chart_allocates_nothing_in_the_renderer`). 같은 프레임들에서 Host 할당도 0입니다(`fr17_unchanged_chart_list_allocates_nothing_on_the_host`). 데이터가 바뀌는 프레임에서 그 목록을 다시 만드는 Host 처리가 스트리밍 프레임 예산(1ms) 안입니다(벤치 `fr17_chart_list_rebuild`, 수치 기록).
+13. 손 확인: Ember 모니터 차트와 VCS 그래프가 Rust만으로 그려지고 Kotlin 변경이 없습니다(17.3 첫 줄과 같은 기준). 데스크톱 렌더러 셋은 같은 인터프리터 파일이므로 2-11이 셋을 덮습니다.
 
 ### FR-18 포인터 제스처 (`Agreed`, 1.1 범위)
 
@@ -1408,6 +1649,16 @@ Renderer가 AOT 컴파일된 바이너리이므로 Host가 그리기 코드를 �
   - 수용 기준: `fr19_the_page_ends_above_the_keyboard`, `fr19_the_keyboard_leaves_the_top_of_the_page_alone`, `fr19_a_navigation_along_the_bottom_still_stops_above_the_keyboard`, `fr19_with_no_keyboard_nothing_changes`, `fr19_the_page_shrinks_by_the_keyboard_and_the_bar_keeps_its_place`, `fr19_a_sheet_rises_above_the_keyboard_and_its_scrim_still_covers_the_window`, `fr19_a_dialog_is_centred_above_the_keyboard` (`KeyboardInsetTest`).
   - 수용 기준(수동 검사): Android 휴대폰에서 chat, notepad, todo의 텍스트 필드를 눌러 키보드를 연 화면을 캡처해, 위쪽 바가 제자리에 있고 페이지가 키보드 위에서 끝나며 시트의 스크림이 창 전체를 덮는지 **손으로 확인합니다.** 실제 기기의 IME 창 동작은 JVM 테스트가 재현하지 못합니다.
     - 확인(2026-11-20, Galaxy Z Flip 4 SM-F721N, develop의 샘플 APK, 삼성 키보드): chat과 notepad는 위쪽 바가 그대로이고 입력 줄과 상태 줄이 키보드 바로 위에서 끝납니다. todo의 작업 추가 시트에서 필드를 누르면 시트가 키보드 위로 올라가고 스크림이 상태 표시줄까지 창 전체를 덮습니다. 캡처는 `.scratch/pr-captures/android-2026-11-20/`에 있습니다.
+
+#### 19.10 섬 페이지의 위쪽 여백 (`Agreed`)
+
+루트의 콘텐츠가 섬(`AbsoluteBox`, HTML 페이지)인 페이지는 브라우저의 콘텐츠 영역처럼 띄웁니다. 기본 크롬에서는 일반 타이틀바 높이만큼, `Chrome::FullSize`에서는 0만큼 내려서 시작합니다. 위쪽 바나 그림은 지금처럼 캡션을 받습니다. 기본 창의 캡션은 통합 툴바 높이(macOS 26에서 52 이상)라서, 그만큼 내리면 같은 HTML을 Chromium으로 연 창(콘텐츠가 28에서 시작)보다 페이지가 한참 아래에서 시작하고 그 사이에 빈 띠가 남습니다(#1223). 리더의 결정입니다(darkpyonix leader, 2026-12-12, 소유자 위임).
+
+수용 기준:
+
+1. 기본 크롬(`Chrome::Modern`, `TitleBar::Normal`)에서 루트 콘텐츠가 섬인 페이지의 위쪽 가장자리가 일반 타이틀바 높이에 있고, 캡션 높이에 있지 않습니다. `fr19_10_an_island_page_is_inset_by_the_plain_title_bar`.
+2. `Chrome::FullSize`에서 섬 페이지는 y=0에서 시작합니다. `fr19_10_an_island_page_under_full_size_starts_at_the_top`.
+3. 위쪽 바나 그림으로 여는 페이지는 지금과 같이 캡션을 받습니다. `fr19_10_a_bar_or_an_image_still_takes_the_caption`.
 
 #### 19.3 Host가 정할 수 있는 것
 
@@ -1834,7 +2085,7 @@ Fluent의 `NavigationView`가 결정적입니다. 한 컴포넌트가 폭에 따
 - 열린 Sheet 위에 Dialog가 있을 때 Back 한 번은 Dialog에만 `OnDismiss`를 보내고, 두 번째 Back은 Sheet에 보냅니다(fr21_android_back_dismisses_the_topmost_overlay_once).
 - 열린 오버레이가 없으면 Back이 소비되지 않습니다(fr21_android_back_without_overlay_passes_through).
 
-#### 21.3.4 시트의 멈춤 높이와 끌어서 닫기 (`Agreed`, 이슈 #309, [leader, 2026-11-22])
+#### 21.3.4 시트의 멈춤 높이와 끌어서 닫기 (`Done`, 이슈 #309, [leader, 2026-11-22])
 
 휴대폰 폭의 동작 시트와 거르기 시트는 화면 절반에서 멈췄다가 끌어 올리면 거의 전체로 펴집니다(iOS의 medium·large detent, Material의 partially expanded·expanded). 지금의 가장자리 시트는 한 높이뿐이고, 끌어서 닫기는 늘 켜져 있습니다.
 
@@ -1859,10 +2110,10 @@ Snackbar를 위젯 태그로 만들면 Host가 **자기 소멸 타이머를 모�
 메시지는 **수명을 가진 사건**이지 트리의 일부가 아닙니다. 그래서 새 **Mutation 태그 12 `ShowMessage`** 하나를 더합니다. Host는 "이 말을 전하라"고 한 번 말하고 잊습니다.
 
 ```
-tag 12, 40바이트: handler_id: u64, text: (offset, len), action: (offset, len), duration: u16, vertical: u16, horizontal: u16, reserved: u16, offset_dp: f32
+tag 12, 44바이트: handler_id: u64, text: (offset, len), action: (offset, len), duration: u16, vertical: u16, horizontal: u16, reserved: u16, offset_dp: f32, window_id: u32
 ```
 
-처음 정한 레코드는 32바이트였습니다. 일시 메시지의 자리와 거리(이슈 #577, 아래)가 PR #721(`5802be7e`)로 `vertical`, `horizontal`, `offset_dp`를 더해 40바이트가 되었습니다([leader, 2026-11-21]). `vertical`과 `horizontal`이 0이면 디자인 시스템이 정한 자리이고, 둘은 함께 0이거나 함께 0이 아닙니다. `offset_dp`가 NaN이면 거리를 정하지 않은 것입니다.
+처음 정한 레코드는 32바이트였습니다. 일시 메시지의 자리와 거리(이슈 #577, 아래)가 PR #721(`5802be7e`)로 `vertical`, `horizontal`, `offset_dp`를 더해 40바이트가 되었습니다([leader, 2026-11-21]). 메시지가 뜨는 창(FR-53.4.1, 이슈 #1129)이 끝에 `window_id`를 더해 44바이트가 되었습니다([leader, 2026-11-30]). `vertical`과 `horizontal`이 0이면 디자인 시스템이 정한 자리이고, 둘은 함께 0이거나 함께 0이 아닙니다. `offset_dp`가 NaN이면 거리를 정하지 않은 것입니다.
 
 - `handler_id`는 동작 라벨을 눌렀을 때 보낼 핸들러 id입니다. 동작이 없으면 0이고, 그때 `action`은 빈 문자열입니다. 누르면 기존 `Clicked`(이벤트 태그 1)를 `node_id = 0`으로 보냅니다. 메시지에는 노드가 없기 때문입니다.
 - `duration`은 `Short=1`, `Long=2`인 닫힌 열거형입니다. 실제 밀리초는 디자인 시스템이 정합니다. 반드시 확인을 받아야 하는 메시지는 일시 메시지가 아니라 `Dialog`이므로 "무기한"은 두지 않습니다.
@@ -1933,7 +2184,7 @@ tag 12, 40바이트: handler_id: u64, text: (offset, len), action: (offset, len)
   - `CompactNavigation::Default`(와이어 0): 디자인 시스템의 답입니다(21.2, 21.2.1). 고르지 않은 것과 같고 속성을 보내지 않습니다.
   - `CompactNavigation::Sidebar`(1): 토글 뒤로 치워진 사이드바입니다(21.2.1의 치워둠). 일곱 디자인 시스템 전부에서 같은 뜻이고, 나와 있을 때의 모양(폭, 색, 선택 표시)은 그 디자인 시스템의 서랍과 같습니다.
   - `CompactNavigation::None`(2): Compact에서 목적지가 화면에 없고 부르는 버튼도 없습니다. 목적지로 가는 길은 애플리케이션이 직접 그립니다(FR-22.3의 6번). 이름은 Compose의 `NavigationSuiteType.None`을 따릅니다.
-  - `CompactNavigation::Floating`(3, 이슈 #311, `Agreed`, [leader, 2026-11-22]): Compact에서 목적지들이 창 아래쪽에 떠 있는 알약 모양의 막대가 됩니다. 페이지는 막대 밑까지 이어지고 막대 뒤로 비칩니다. 막대는 아래쪽 안전 영역과 디자인 시스템의 여백만큼 창 가장자리에서 떨어지고, 바탕은 23.3.1의 `Backdrop`과 같은 길로 그 디자인 시스템이 정한 흐림과 색입니다(Liquid Glass와 Cupertino는 유리, 나머지는 그 시스템의 떠 있는 표면). 페이지의 스크롤 컨테이너는 마지막 내용이 막대에 가리지 않도록 막대 높이만큼 아래 여백을 받습니다. 앱이 안전 영역을 직접 읽어야 하는 경우는 `window_size().safe_area`가 위·아래·양옆을 모두 줍니다. 모바일의 위쪽 값도 Compose의 `safeDrawing`에서 오므로 따로 읽을 길을 더하지 않습니다.
+  - `CompactNavigation::Floating`(3, 이슈 #311, `Done`, [leader, 2026-11-22]): Compact에서 목적지들이 창 아래쪽에 떠 있는 알약 모양의 막대가 됩니다. 페이지는 막대 밑까지 이어지고 막대 뒤로 비칩니다. 막대는 아래쪽 안전 영역과 디자인 시스템의 여백만큼 창 가장자리에서 떨어지고, 바탕은 23.3.1의 `Backdrop`과 같은 길로 그 디자인 시스템이 정한 흐림과 색입니다(Liquid Glass와 Cupertino는 유리, 나머지는 그 시스템의 떠 있는 표면). 페이지의 스크롤 컨테이너는 마지막 내용이 막대에 가리지 않도록 막대 높이만큼 아래 여백을 받습니다. 앱이 안전 영역을 직접 읽어야 하는 경우는 `window_size().safe_area`가 위·아래·양옆을 모두 줍니다. 모바일의 위쪽 값도 Compose의 `safeDrawing`에서 오므로 따로 읽을 길을 더하지 않습니다.
 - **고르는 것은 Compact 하나입니다.** Medium과 Expanded의 레일과 서랍은 21.2 그대로 디자인 시스템이 답합니다. 앱은 크기 클래스를 읽지 않고(FR-22) 값을 한 번 보내며, 그 값이 어느 폭에서 쓰이는지는 Renderer가 정합니다.
 - **와이어**: 새 속성 `CompactNavigation`(추가 전용 태그 **185**, u32)을 `Navigation`에만 싣습니다. 값은 새 역할 열거형 `CompactNavigation`(`Sidebar = 1`, `None = 2`)의 태그이고, 0은 보내지 않은 것과 같습니다. 스키마 해시가 움직입니다. 21.2.1의 "와이어에 새로 실리는 것이 없습니다"는 기본에 대해 여전히 참입니다.
 - **사이드바가 나와 있는지는 여전히 Renderer의 상태입니다(D5).** 21.2.1과 같이, 사용자가 토글을 여닫는 동안 경계를 넘는 것은 없습니다.
@@ -1984,7 +2235,7 @@ tag 12, 40바이트: handler_id: u64, text: (offset, len), action: (offset, len)
 4. `Sheet`를 끌어 닫으면 `OnDismiss`가 한 번 가고, 끄는 동안에는 아무 이벤트도 가지 않습니다.
 5. `ShowMessage` 두 개가 한 배치에 오면 첫 번째만 보이고, 그 수명이 끝난 뒤에 두 번째가 보입니다.
 6. 메시지의 동작 라벨을 누르면 `node_id = 0`으로 `Clicked`가 갑니다.
-7. 40바이트 `ShowMessage` 레코드(#577의 자리와 거리 칸을 포함, [leader, provisional] (darkpyonix leader, 2026-11-13))가 Rust와 Kotlin 양쪽에서 같은 바이트로 인코딩되고 디코딩됩니다(PR-4 벡터).
+7. 44바이트 `ShowMessage` 레코드(#577의 자리와 거리 칸, FR-53.4.1의 `window_id`를 포함, [leader, provisional] (darkpyonix leader, 2026-11-13))가 Rust와 Kotlin 양쪽에서 같은 바이트로 인코딩되고 디코딩됩니다(PR-4 벡터).
 8. 세 위젯이 여섯 디자인 시스템 전부에서 렌더링되고, 새 디자인 시스템은 `ComponentRules` 구현 하나로 끝납니다.
 
 #### 21.8 지금까지 확인된 것
@@ -2308,6 +2559,32 @@ FR-41의 `AnimationEvent`(이벤트 31)는 쓰지 않습니다. 그 이벤트는
 7. `MotionFinished`와 `OnMotionFinished`가 PR-4 프로토콜 벡터에서 Rust와 Kotlin 양쪽으로 같은 바이트로 왕복합니다(`fr24_motion_finished_round_trips`).
 8. 일곱 디자인 시스템에서 기준 1이 성립합니다. 끝나는 시각은 시스템마다 다르고(FR-24의 기존 기준), 이벤트 수는 모두 하나입니다.
 
+#### 24.2 자식은 제자리에 두고 컨테이너 크기만 움직이는 모션 (이슈 #1138)
+
+요청한 쪽: Ember D59(사이드바 접힘에 대한 소유자 검토). 사이드바가 접힐 때 안의 아이콘은 움직이지 않고 폭만 바뀌어야 하며, 자식은 움직이는 경계에 잘리거나 드러나야 합니다. 지금의 `Modifier::Motion(role)`은 `animateContentSize`로 돌므로 자식을 목표 크기로 배치한 뒤 자릅니다. 그래서 폭이 줄어드는 동안 가운데 정렬된 자식이 처음부터 새 자리로 가 있습니다. 또 디자인 시스템 역할만 받고, 길이와 곡선을 직접 줄 수 없습니다. 사이드바 접힘처럼 화면의 저자가 길이와 곡선을 이미 정한 경우에는 FR-41.2와 같은 이유로 탈출구가 필요합니다. 역할이 기본이고 길이와 곡선은 탈출구라는 관계는 그대로입니다.
+
+- **Rust API.** `Modifier::size_motion(SizeMotion)`. `SizeMotion::new(role)`이 기본값이고, `duration_ms(f32)`와 `curve(Timing)`로 길이와 곡선을 정하며, `width_only()`와 `height_only()`로 움직일 축을 고릅니다. 기본은 두 축 모두입니다. 곡선은 `StartAnimation`의 `Timing`(Linear, CubicBezier, Steps, Spring)을 그대로 씁니다. 길이만 주면 곡선은 역할의 것이고, 곡선만 주면 길이는 역할의 것입니다. 한 노드에 `motion`과 함께 달 수 있으며, 그 경우 크기는 이 수정자가 움직입니다.
+- **와이어.** 수정자 `SizeMotion`, 수정자 태그 49. 값은 네 워드(`extra_words = 2`, 레코드 44바이트)입니다.
+  - 첫 워드: `role: MotionRole`(아래 32비트), `duration_ms: f32`(위 32비트). NaN이면 역할의 길이입니다.
+  - 둘째 워드: `timing: u32`(아래), `flags: u32`(위). `timing`의 첫 바이트는 곡선 종류로, 0이면 역할의 곡선이고 1~4는 `TimingKind`입니다. 둘째 바이트는 `Steps`의 `StepPosition`이며 다른 종류에서는 0입니다. 위 두 바이트는 0입니다. `flags`의 비트 0은 폭, 비트 1은 높이를 움직입니다. 나머지 비트는 0입니다.
+  - 셋째, 넷째 워드: 곡선의 수 네 개 `curve_a..curve_d`(f32). `CubicBezier`는 `x1, y1, x2, y2`, `Spring`은 `stiffness, damping_ratio, 0, 0`, `Steps`는 `count`(정수인 f32)와 0 셋, 그 밖에는 모두 0입니다.
+  - 다음은 `ProtocolError`입니다. 축이 하나도 없음, 음수나 무한대인 길이, 알 수 없는 곡선 종류, 0이 아닌 예약 비트, `StartAnimation`의 키프레임과 같은 규칙을 어긴 곡선 값(베지어의 x가 0..1 밖, 스프링 값이 양의 유한수가 아님, 정수가 아니거나 너무 작은 계단 수).
+  - 스키마 해시가 움직입니다. 이 수정자가 없는 트리의 와이어는 한 바이트도 다르지 않습니다.
+- **Renderer.** 공유 인터프리터의 `ModifierChain.kt` 한 곳입니다(데스크톱 세 OS, iOS, Android, Web 공통).
+  - 자식은 자기 크기로 측정합니다. 움직이는 축에서는 들어오는 최대 제약 안의 목표 크기까지 자식이 원하는 만큼 받고, 애니메이션 중인 경계로 줄이지 않습니다. 컨테이너는 목표 크기를 향해 지정된 스펙으로 크기를 움직이고, 그 경계로 내용을 자릅니다.
+  - 자식은 시작 쪽(왼쪽에서 오른쪽으로 읽는 화면에서는 왼쪽, 위)에 정렬합니다. 그래서 폭이 줄고 늘어나는 동안 자식의 x는 바뀌지 않습니다. 오른쪽에서 왼쪽으로 읽는 화면에서는 오른쪽 끝이 시작입니다.
+  - 매 프레임 배치를 보내지 않습니다. 재생은 Renderer의 프레임 시계 위에서 끝까지 갑니다(D5).
+  - 모션 감소: FR-24대로 역할이 `Instant`로 해석되고, 길이를 직접 준 경우에도 길이 0으로 끝납니다. 크기는 한 프레임 안에 바뀝니다.
+  - 끝남 알림: `on_motion_finished`가 붙은 노드에는 24.1과 같은 규칙으로 `MotionFinished`를 보냅니다. 멈춘 것 하나만, 끝난 크기를 dp로 싣고, 처음 배치와 크기가 그대로인 배치에는 보내지 않으며, 모션 감소에서도 보냅니다.
+- **비용.** 크기 변화 한 번에 이벤트가 많아야 한 건입니다. 정상 상태 할당이 없습니다.
+
+수용 기준.
+1. `size_motion(SizeMotion::new(Standard).width_only())`를 단 240dp 폭의 컨테이너 안, 시작에서 16dp 떨어진 24dp 아이콘이 폭을 72dp로 줄이는 애니메이션 내내 x = 16dp에 있고, 컨테이너의 폭은 그 사이 값을 지나며, 경계 밖 픽셀은 그려지지 않습니다. 늘릴 때도 같습니다(`fr24_2_size_motion_keeps_children_in_place`).
+2. `duration_ms(400)`과 `curve(Linear)`를 준 노드는 디자인 시스템과 관계없이 400ms 안팎(한 프레임 이내)에 멈추고, 절반 시점의 폭이 시작과 끝의 중간에서 한 프레임 오차 안에 있습니다(`fr24_2_size_motion_takes_an_explicit_duration`).
+3. `SizeMotion`이 PR-4 프로토콜 벡터에서 Rust와 Kotlin 양쪽으로 같은 바이트로 왕복하고, 위의 잘못된 값은 각각 `ProtocolError`입니다(`fr24_2_size_motion_round_trips`).
+4. 모션 감소가 켜지면 길이를 준 경우를 포함해 크기가 한 프레임 안에 바뀝니다(`fr24_2_reduced_motion_makes_it_instant`).
+5. `on_motion_finished`를 단 노드에서 크기 변화 한 번에 `MotionFinished`가 정확히 한 번, 끝난 크기로 옵니다. 처음 배치에는 오지 않습니다(`fr24_2_size_motion_reports_finished`).
+
 ### FR-25 Grid (`Draft`)
 
 > **검증 기록(#58).** `fr25_a_window_grows_to_the_rows_it_touches`, `fr25_the_last_row_may_be_short`, `fr25_an_empty_window_stays_empty`는 행 범위를 확인합니다. 1,000개 그리드의 실제 스크롤, 창 크기 변경 뒤의 열과 순서, 그리고 크기 0 아이템의 경계 호출 수는 확인하지 않았습니다.
@@ -2370,10 +2647,12 @@ FR-26의 스팬은 `Text`만 말합니다. 메모 앱의 서식 시트(iOS 26 �
 
 창에 파일을 떨어뜨리는 것입니다. 포인터 드래그 자체는 FR-18이고 이것과 별개입니다.
 
-- 이벤트 둘입니다. 파일이 노드 위에 들어왔다는 것과, 떨어졌다는 것입니다. 떨어진 이벤트는 경로 목록을 싣습니다.
+- 이벤트 셋입니다. 파일이 노드 위에 들어왔다는 것, 떨어졌다는 것, 떨어지지 않고 떠났다는 것입니다. 떨어진 이벤트는 경로 목록을 싣습니다.
+- **떠남(이슈 #1119).** 이벤트 `FilesLeft`(이벤트 태그 72, 머리 16바이트뿐)와 핸들러 속성 `OnFilesLeft`(속성 태그 230)이고, Rust에서는 `FileDropTarget`의 `on_files_left`입니다. 이 노드에 들어온 파일이 떨어지지 않고 노드를 떠날 때 한 번 갑니다. 다른 노드나 빈 자리로 옮겨 가거나, 창 밖으로 나가거나, 드래그가 취소된 경우입니다. 노드 위에 떨어지면 `FilesDropped`가 가고 `FilesLeft`는 가지 않습니다. 모든 `FilesEntered` 뒤에는 `FilesLeft`나 `FilesDropped` 중 정확히 하나가 따릅니다.
 - 경로는 문자열이므로 PR-4의 문자열 규약을 그대로 씁니다. 새 전달 수단을 만들지 않습니다.
 - 플랫폼: 데스크톱 셋입니다. iOS와 Android에는 창에 파일을 떨어뜨리는 개념이 없으므로 이벤트가 발생하지 않고, Host 코드는 그대로 둡니다(FR-18의 호버와 같은 규칙).
 - 수용 기준: 데스크톱에서 파일 두 개를 떨어뜨리면 경로 두 개가 한 이벤트로 도착합니다. 받을 준비가 없는 노드 위에서는 이벤트가 발생하지 않습니다. 경로에 UTF-8이 아닌 바이트가 있으면 그 파일을 버리고 나머지를 전달하며, 프로세스를 중단하지 않습니다.
+- 떠남의 수용 기준: 들어왔다가 떠나면 `FilesLeft`가 한 번 갑니다(`fr27_files_that_leave_without_a_drop_report_left`). 들어왔다가 떨어지면 `FilesLeft`는 가지 않습니다(`fr27_a_drop_sends_no_left`). 노드 A에서 노드 B로 옮겨 가면 `FilesLeft(A)` 뒤에 `FilesEntered(B)`가 갑니다(`fr27_moving_between_targets_leaves_the_first`).
 
 ### FR-28 노드 크기 관찰 (`Draft`)
 
@@ -2885,9 +3164,12 @@ Notification::new("세션이 끝났습니다")
   - **밑줄**: 심각도(오류, 경고, 정보, 힌트)마다 `ColorRole`. 리터럴 색은 받지 않습니다. 역할을 보내지 않으면 디자인 시스템이 심각도에 맞는 역할을 고릅니다. 밑줄의 모양(물결인지, 굵기)은 디자인 시스템이 정합니다.
   - **줄 위 인레이**: 한 줄 위에 끼우는 짧은 글(CodeLens). 누르면 장식 활성 이벤트(`DecorationActivated`, 핸들러 `OnDecorationClick`)가 앱이 그 장식에 붙인 id를 싣고 갑니다.
   - **호버 앵커**: 그 범위 위에 포인터가 머물면 Host로 호버 이벤트(`CodeHovered`, 앱이 그 장식에 붙인 id)가 갑니다. 앵커가 없는 자리에 머물면 장식 없이 위치만 싣고 갑니다. 포인터가 떠나면 같은 이벤트가 떠남으로 한 번 갑니다. 머무는 시간은 디자인 시스템이 정하고(`Tooltip`의 지연과 같은 부류), 머무는 동안 다시 보내지 않습니다. 팝업 내용은 Host가 기존 `Tooltip`/오버레이 위젯으로 그립니다.
+    - **눌린 수정키(이슈 #1089).** `CodeHovered`는 `modifiers: u32`를 싣습니다. 비트는 `KeyDown`의 수정키와 같습니다(shift, ctrl, alt, meta). 포인터가 머무는 동안 눌린 수정키가 바뀌면 새 비트로 `Rest`를 다시 보냅니다. 그래서 움직임 없이 Alt를 떼는 것도 전달됩니다. Rust에서는 `CodeHover::modifiers: Modifiers`이고, `KeyEvent`가 쓰는 `Modifiers` 타입을 그대로 씁니다. 테스트: `fr38_hover_reports_held_modifiers`, `fr38_hover_resends_rest_when_modifiers_change`.
+    - **포인터 위치(이슈 #1091).** `CodeHovered`는 `x_dp: f32`, `y_dp: f32`를 싣습니다. 창 좌표(dp)로 잰 포인터의 위치이고, `Rest`와 `Leave` 모두 싣습니다. Rust에서는 `CodeHover::pointer: (f32, f32)`입니다. 테스트: `fr38_hover_carries_window_position`.
+    - 두 필드로 레코드는 36바이트에서 52바이트가 됩니다. 머리 16, 장식 8, 줄, 열, 단계, 수정키 각 4, x, y 각 4, 예약 4입니다.
   - **고스트 텍스트**: 커서 위치에 흐리게 보이는 제안(인라인 완성). Tab으로 수락하면 Renderer가 일반 편집으로 넣어 변경 이벤트를 먼저 보내고, 이어서 같은 프레임 안에 그 장식의 id를 실은 `DecorationActivated`를 보냅니다. 순서는 늘 이렇습니다. Esc나 다른 입력이면 사라집니다.
 - **장식은 편집을 따라갑니다.** Host가 버전 n 기준으로 보낸 장식은, 그 뒤 사용자가 고칠 때마다 Renderer가 범위를 옮깁니다. 지워진 범위의 장식은 사라집니다. 새 목록이 올 때까지 Host는 아무것도 하지 않아도 됩니다.
-- 구문 색은 장식이 아니라 색 역할이 붙은 스팬입니다(`SyntaxSpans`). 역할은 코드 색 역할(FR-13.1-3)의 22개이고, 강조기는 FR-13.1-3처럼 Host 쪽에 있습니다. 장식과 같이 편집을 따라갑니다.
+- 구문 색은 장식이 아니라 색 역할이 붙은 스팬입니다(`SyntaxSpans`). 역할은 코드 색 역할(FR-13.1-3)의 23개이고, 강조기는 FR-13.1-3처럼 Host 쪽에 있습니다. 장식과 같이 편집을 따라갑니다.
 
 #### 38.5 기본기
 
@@ -2931,7 +3213,7 @@ Notification::new("세션이 끝났습니다")
 |---|---|---|
 | 26 | `CodeChanged` | 44바이트: `version: u32`(이 변경 뒤의 버전), `start_line`, `start_column`, `end_line`, `end_column`(바뀌기 전 문서 기준), `text: (offset, len)` |
 | 27 | `CodeEditRejected` | 44바이트: `request_id: u32`(거절된 `EditCode`가 실어 보낸 값), `base_version: u32`, `current_version: u32`, 보낸 그대로의 `start_line`, `start_column`, `end_line`, `end_column` |
-| 28 | `CodeHovered` | 36바이트: `decoration: u64`(앱이 장식에 붙인 id, 앵커가 없으면 0), `line: u32`, `column: u32`, `phase: u32`(`Rest=1`, `Leave=2`) |
+| 28 | `CodeHovered` | 52바이트: `decoration: u64`(앱이 장식에 붙인 id, 앵커가 없으면 0), `line: u32`, `column: u32`, `phase: u32`(`Rest=1`, `Leave=2`), `modifiers: u32`(`KeyDown`과 같은 비트), `x_dp: f32`, `y_dp: f32`(창 좌표의 포인터 위치), 예약 `u32` |
 | 29 | `CodeSaveRequested` | 24바이트: `version: u32`, 예약 `u32` |
 | 30 | `DecorationActivated` | 24바이트: `decoration: u64`(앱이 장식에 붙인 id) |
 
@@ -2995,15 +3277,17 @@ Notification::new("세션이 끝났습니다")
     1. 미리보기 핸들러가 Down을 소비하면 캐럿이 움직이지 않고, 소비하지 않으면 지금처럼 움직입니다(fr38_editor_key_preview_consumes_keys).
     2. IME 조합 중에는 미리보기가 가지 않습니다(fr38_editor_key_preview_skips_composition).
 21. 수정자와 글자 위치를 가진 포인터(이슈 #555). 편집기에 `on_code_pointer`(핸들러 속성 `OnCodePointer`, 속성 태그 197, FR-46과 같은 종류 마스크)가 있고, FR-46의 포인터 레코드에 그 지점의 글자 위치(`line`, `column`, 글자 위가 아니면 "없음")를 덧붙인 이벤트 `CodePointer`(이벤트 태그 66)를 보냅니다. 버튼, 수정자, 클릭 수, 소비 규칙은 FR-46과 같고, 소비한 Down은 캐럿을 옮기지 않습니다. Cmd/Ctrl+클릭으로 정의로 가고 Cmd/Ctrl+호버로 낱말에 밑줄을 긋는 데 씁니다.
+    - **거터 위의 포인터** `[leader, 2026-12-04, 이슈 #1169]`: 포인터가 거터(줄 번호 열, 거터 장식, 접기 표시, 변경 표시 막대의 열) 위에 있으면 `CodePointer`는 `position` 없음에 더해 그 지점의 줄(0부터)을 `gutter_line`으로 싣습니다. 줄에 장식이 없어도 같습니다. 거터 밖이거나 문서의 마지막 줄 아래이면 `gutter_line`은 없음입니다. 와이어는 페이로드 끝에 `gutter_line: u32`를 덧붙이고 `u32::MAX`가 없음입니다(추가 전용, 앞의 필드는 그대로). Rust 페이로드는 `gutter_line: Option<u32>`입니다. 앱은 이것으로 거터의 보조 버튼 누름에 포인터 위치에서 메뉴(중단점 편집 등)를 엽니다. 소비 규칙은 FR-46과 같고, 소비한 거터 Down은 줄 선택을 시작하지 않습니다. 수용 기준: 거터의 3번째 줄 위에서 보조 버튼을 누르면 FR-46대로 `ContextMenu` 종류의 `CodePointer`가 `position` 없음, `gutter_line` 2를 싣고, 그 뗌(Up)은 `button` 2와 `gutter_line` 2를 싣습니다. 장식이 없는 줄에서도 같습니다. 거터에서 소비한 주 버튼 Down은 캐럿을 옮기지 않고, 본문 위에서는 `gutter_line`이 없음입니다(렌더러 `fr38_gutter_pointer_carries_the_line`). 와이어 왕복은 Rust `fr38_gutter_pointer_round_trips`입니다.
     1. Cmd+클릭이 그 글자의 줄과 열, 수정자 `meta`를 싣고 한 번 오고, 핸들러가 소비하면 캐럿이 그대로입니다(fr38_editor_pointer_reports_text_position).
-22. 줄 배경과 범위 배경 장식(이슈 #542). 장식에 `LineBackground { line_start, line_end, color: ColorRole }`와 `RangeBackground { range, color: ColorRole }`가 더해집니다(장식 종류 값은 추가 전용으로 뒤에 붙입니다). 줄 배경은 편집기 폭 전체(줄 끝 너머 포함)를 칠하고, 범위 배경은 그 안의 바뀐 글자들을 더 진하게 칠합니다. 색은 `DiffAdded`, `DiffRemoved`, `DiffModified` 같은 역할만 받습니다. 다른 장식과 같이 편집을 따라 움직입니다(기준 4의 규칙).
+22. 줄 배경과 범위 배경 장식(이슈 #542). 장식에 `LineBackground { line_start, line_end, color: ColorRole }`와 `RangeBackground { range, color: ColorRole }`가 더해집니다(장식 종류 값은 추가 전용으로 뒤에 붙입니다). 줄 배경은 편집기 폭 전체(줄 끝 너머 포함)를 칠하고, 범위 배경은 그 안의 바뀐 글자들을 더 진하게 칠합니다. 색은 `DiffAdded`, `DiffRemoved`, `DiffModified` 같은 역할만 받고, 범위 배경은 호버 강조 역할 `HoverHighlight`(13.1-3, 이슈 #1090)도 받습니다. 줄 배경은 스택 프레임 역할 `StackFrameHighlight`, `FocusedStackFrameHighlight`(FR-97)도 받습니다. 다른 장식과 같이 편집을 따라 움직입니다(기준 4의 규칙).
     1. `DiffAdded` 줄 배경이 그 줄의 편집기 폭 전체를 칠하고(줄 끝 너머 픽셀 포함) 앞에 줄을 끼우면 아래로 따라갑니다(fr38_line_background_spans_the_width_and_follows_edits).
     2. 범위 배경이 그 글자들만 칠합니다(fr38_range_background_paints_its_characters).
 23. 스니펫 세션(이슈 #556). 명령 `InsertSnippet { version, range, snippet }`(명령 태그 40). 스니펫은 VS Code 문법의 부분집합입니다: `$1`, `${1:자리 글자}`, `${1|선택,지|}`, `$0`, `\$` 이스케이프. 편집기는 범위를 스니펫의 글자로 바꾸고 세션을 엽니다. Tab과 Shift+Tab이 탭 정지 사이를 오가고, 같은 번호의 자리는 함께 고쳐지며(미러), 선택지 자리는 목록을 엽니다. `$0`에 닿거나 Escape를 누르거나 캐럿이 세션 밖으로 나가면 끝납니다. 삽입은 실행 취소 한 단계이고, 바뀐 글자는 보통의 `CodeChanged`로 갑니다.
     1. `fn ${1:name}(${2:args}) {$0}` 삽입 뒤 캐럿이 `name`을 고른 상태이고, Tab이 `args`로, 다시 Tab이 `$0`로 가며 세션이 끝납니다(fr38_snippet_tab_stops).
     2. 같은 번호 두 자리 중 하나를 고치면 다른 하나도 같은 글자가 됩니다(fr38_snippet_mirrors_edit_together).
-24. 보기 영역(이슈 #543). 속성 `ViewZones`(속성 태그 199): 레코드 열 `{ after_line, height_lines: f32, text }`. 영역은 그 줄 뒤에 글자가 아닌 행을 끼웁니다(diff의 빈 맞춤 줄). 캐럿, 선택, 복사가 건너뛰고, 편집을 따라 움직이며(앞에 줄을 끼우면 아래로), 보이는 범위 이벤트는 모델 줄로 보고합니다. `text`가 있으면 흐린 글자로 그립니다.
+24. 보기 영역(이슈 #543). 속성 `ViewZones`(속성 태그 199): 레코드 열 `{ after_line, height_lines: f32, text }`. 영역은 그 줄 뒤에 글자가 아닌 행을 끼웁니다(diff의 빈 맞춤 줄). 캐럿, 선택, 복사가 건너뛰고, 편집을 따라 움직이며(앞에 줄을 끼우면 아래로), 보이는 범위 이벤트는 모델 줄로 보고합니다. `text`가 있으면 흐린 글자로 그립니다. `after_line`이 `u32::MAX`(Rust `ViewZone::before_first_line`)이면 영역은 첫 줄 위에 들어갑니다. 이 영역도 문서와 함께 스크롤되고, 캐럿, 선택, 복사가 건너뛰며, 보이는 범위 이벤트는 모델 줄로 보고합니다. 첫 줄 앞에 줄을 끼우면 영역은 끼운 줄 위에 남습니다(diff의 위쪽에서 지운 줄). 문서 줄 수를 넘는 다른 값은 지금처럼 다룹니다.
     1. 3번째 줄 뒤 2줄 높이 영역이 그 높이만큼 4번째 줄을 아래로 밀고, 아래 화살표가 영역을 건너뛰고, 앞에 줄을 끼우면 영역이 따라갑니다(fr38_view_zones_push_lines_and_are_skipped).
+    2. 첫 줄 위 2줄 높이 영역이 있으면 0번 줄이 2줄 아래에 그려지고, 보이는 범위의 첫 줄은 여전히 0이며, 위 화살표가 0번 줄에서 영역으로 가지 않습니다(fr38_view_zone_above_the_first_line).
 25. 줄 감싸기(이슈 #548). 속성 `WordWrap`(속성 태그 200): `Off`(기본), `Viewport`, `Column(n)`, `Bounded(n)`(둘 중 좁은 쪽). 긴 줄은 보이는 줄 여러 개로 나뉘고, 위아래 화살표와 Home/End는 보이는 줄을 따르며, 적중 판정, 선택, 장식은 보이는 줄 위에 그려지고, 줄 번호는 첫 보이는 줄에만, 보이는 범위 이벤트는 모델 줄로 보고합니다.
     1. 폭 200dp에서 `Viewport`이면 500자 한 줄이 여러 보이는 줄로 그려지고, 아래 화살표가 같은 모델 줄의 다음 보이는 줄로 갑니다(fr38_word_wrap_viewport_breaks_long_lines).
     2. `Column(40)`이면 40열에서 나뉩니다(fr38_word_wrap_column).
@@ -3293,6 +3577,208 @@ TextField!(value, on_change, label = || Text("이름"), single_line = true);    
 
 이 변경은 공개 API를 바꾸므로 compose-rust 1.0.0(2026-11-28, 소유자 2026-11-21) 전에, 한 릴리스 안에서 함께 끝냅니다(이슈 #278). 샘플 12개, 크레이트의 테스트, 가이드(`docs/guide/`의 영어와 한국어)와 README 예시가 같은 릴리스에서 새 모양으로 옮겨 갑니다. 속성 이름이 `#[composable]`에서 `#[Composable]`로 바뀌는 것도 같은 이행에 들어갑니다. 1.0.0 전이므로 옛 호출 모양(빌더 체인)과 옛 속성 이름의 별칭을 두지 않습니다. dioxus-compose 어댑터는 `#[Composable]`과 이 호출 모양을 쓰지 않으므로 영향이 없을 것으로 봅니다. 이것은 확인이 필요한 항목이고, 상태 핸들 구현(`Copy` 핸들)의 PR에서 확인합니다.
 
+### FR-92 `WebView`: 창 안의 웹 콘텐츠 위젯 (`Agreed`, 포크 #332, PR #1127, [owner, 2026-12-04], [leader, 2026-12-04])
+
+> **출처.** 소유자 2026-11-27(INTENT C1): "UI 구현을 웹뷰로 하면 안된다는거지 웹뷰가 없어도 된다는 말이 아니잖아", 그리고 웹뷰 호스트는 "extended에 있어야지. 그리고 그걸 compose-rust랑 dioxus-compose에 넣어야지". 포크의 설계는 `extended/window/docs/webview-host.md`(포크 이슈 #332)이고, API는 포크 PR #333(`org.thisisthepy.compose.window`의 `WebViewHost`, macOS 백엔드), #335(Windows 백엔드), #341(Linux 백엔드와 데스크톱 백엔드가 함께 쓰는 `NativeWebViewHost`), #344, #345(iOS와 GraalVM 경로), #347(Android 백엔드)에 있다. 여섯 PR은 #333부터 차례로 쌓인 한 줄이고 서로를 대신하지 않는다. 허용할 출처 목록은 포크 이슈 #357, `file://` 폴더는 포크 이슈 #359가 맡는다. Kotlin/Native에서는 `AppleWebViewHost`(macOS, iOS), `WindowsWebViewHost`, `LinuxWebViewHost`가 모두 `NativeWebViewHost`이고, GraalVM에서는 `GraalWebViewHost` 하나가 모든 OS를 맡는다. 각 OS 이미지의 링크 줄은 포크의 `extended/window/graalvm/graalvm-webview/README.md`에 있다. 이 항목은 compose-rust 쪽 위젯의 규칙만 정하고, dioxus-compose의 `<webview>` 요소(dioxus-compose FR-92, 초안 PR #318)는 이 와이어를 쓴다. 코드는 아직 없다.
+>
+> **합의(2026-12-04).** 소유자: `WebView`는 모든 대상에 있다. 웹, iOS, Android도 1.0의 수용 범위다. 휴대폰에도 PWA가 설치되기 때문이다. 웹은 대체 내용만 그리지 않고 진짜 `<iframe>`을 FR-81의 Web 자리에 놓는다(INTENT C1). 리더가 2026-11-29에 정한 것: Cargo 기능 `webview`(기본 꺼짐), Linux는 X11과 XEmbed. 리더가 2026-12-04에 정한 것: 초안의 열린 질문들의 답이고, 아래 각 줄에 들어 있다.
+
+창 안의 한 사각형에 OS 웹뷰를 놓는 위젯이다. VS Code Web 세션(Ember의 `ember/ide-webview`, Ember INTENT D58), 플러그인의 웹 페이지, 문서 미리보기, 로그인 페이지처럼 **앱이 만들지 않은 웹 콘텐츠**를 보이는 자리다. 앱의 UI를 HTML로 짜는 자리가 아니다(C1). 탭, 방문 기록 화면, 다운로드 같은 브라우저 기능도 없다. 필요한 앱이 Compose로 만든다.
+
+- **FR-81 위에 선다.** 배치, 조상의 클립, 위에 뜬 오버레이(메뉴, 팝오버, 다이얼로그, 시트)의 구멍, 겹침 순서, 숨김, 포커스 사건은 FR-81의 `NativeView` 자리가 이미 한다. FR-81에서는 Host가 만든 뷰를 받았지만, `WebView`에서는 **Renderer가 뷰를 만들고** 그 핸들을 같은 자리에 붙인다. 핸들은 경계를 건너지 않는다. 그래서 FR-81의 배치, 입력, 포커스 규칙(같은 프레임에 따라 움직임, 구멍 안의 입력은 장면의 것, 키와 IME는 포커스를 가진 쪽의 것)이 그대로 적용된다.
+- **플랫폼별 웹뷰.** 아래 표와 같다. 뷰를 만드는 코드는 포크의 창 모듈에 백엔드마다 하나씩 있다: `extended/window/apple-webview`(`AppleWebViewHost`, macOS와 iOS, 포크 PR #333, #344), `extended/window/windows-webview`(`WindowsWebViewHost`, #335), `extended/window/linux-webview`(`LinuxWebViewHost`, #341), `extended/window/graalvm/graalvm-webview`(`GraalWebViewHost`, #345), `extended/window/android-webview`(`AndroidWebViewHost`, `android.webkit.WebView`, #347). 공통 API(`WebViewHost`, `NativeWebViewHost`, `WebViewBridge`, `WebViewOrigins`)는 `extended/window/common`에 있다. 웹 대상의 `<iframe>`은 Renderer의 Kotlin/Wasm이 DOM에 직접 만든다. 이 저장소에는 Renderer의 연결 코드만 둔다(AGENTS.md의 포크 규칙).
+- **Cargo 기능 `webview`, 기본 꺼짐(NFR-2).** 와이어(위젯, 속성, 이벤트, 명령, 열거형)는 기능과 상관없이 모든 빌드에 늘 있다. 스키마 해시가 하나여야 Host와 Renderer가 기능 조합마다 어긋나지 않기 때문이다. 기능 `webview` 뒤에 있는 것은 Rust의 작성 API뿐이다. `WebView` 위젯의 Rust API, Renderer의 연결 코드, 포크의 웹뷰 모듈(`apple-webview`, `windows-webview`, `linux-webview`, `graalvm-webview`, `android-webview`)은 앱이 이 기능을 켤 때만 빌드되고 링크된다. 그래서 렌더러 릴리스 자산은 데스크톱 OS마다 두 벌(웹뷰 있음, 없음)이고, Host의 빌드 스크립트가 기능 `webview`에 따라 하나를 고른다. 웹뷰 모듈을 늘 링크하고 늦게 불러오기만 하는 한 벌로는 기준 2(기호도 참조도 없음)를 지킬 수 없기 때문이다. 기능을 켜지 않은 앱의 실행 파일에는 웹뷰 코드도 웹뷰 라이브러리 참조도 없다. 기능을 켠 앱도 웹뷰 라이브러리와 런타임(WebView2 로더, WebKitGTK, macOS의 WebKit 프레임워크)은 첫 `WebView` 노드가 만들어질 때 불러온다(Linux는 `dlopen`). 기능을 켰을 때 실행 파일이 늘어나는 크기는 측정해 이 항목에 적는다. iOS와 Android는 앱 패키지 하나에 들어가므로 자산을 나누지 않고, 기능이 꺼지면 연결 코드를 컴파일하지 않는다. 웹은 `<iframe>`이 브라우저의 것이라 불러올 라이브러리가 없다.
+- **만들기는 비동기다.** WebView2는 만드는 데 몇십 ms가 걸리고 결과를 콜백으로 준다. 뷰가 준비되기 전과, 웹뷰를 쓸 수 없을 때, 그리고 웹 콘텐츠 프로세스가 죽은 뒤에는 노드의 **대체 내용 슬롯**(자식들)을 Compose로 그린다. 앱이 대체 내용을 주지 않으면 빈 사각형이다. 포크의 `WebViewHost.availability`가 `Unavailable(reason)`이거나 만들기가 실패하면(`onFailed`) `WebViewUnavailable` 이벤트가 노드마다 한 번 온다. 페이로드는 이유 문자열 하나다(FR-53의 `WindowUnavailable`과 같은 모양). 이유는 없는 라이브러리나 런타임의 이름, 또는 실패 내용이다. XWayland 없는 Wayland 세션의 이유는 `"Wayland session without XWayland"`다(FR-81과 같은 처지). 뷰가 준비되면(`onReady`, 언제나 만들기 호출이 돌아온 뒤) 대체 내용 대신 뷰가 보인다.
+- **속성.** 내용은 `url` 하나, 또는 `html`과 선택적 `base_url`이다. `url`이나 `html`이 바뀌면 다시 불러온다. 다음 속성은 **만들 때 읽고, 바뀌면 뷰를 다시 만든다**: 개발자 도구 `dev_tools`, 쿠키와 저장소를 둘 `profile`(이름 하나, 경로는 Renderer가 앱의 데이터 폴더 아래에 정한다; 비면 임시), 문서 시작 스크립트 `document_start_scripts`, 사용자 에이전트 접미사 `user_agent_suffix`, 앱이 답하는 스킴 이름 `schemes`(`app`, `ember` 등), 앱의 출처로 칠 출처 목록 `allowed_origins`(설정한 `url`의 출처와 앱 스킴은 늘 들어간다), `file://`을 허용할 폴더 하나 `file_root`(절대 경로; 비면 `file://`은 막힌다). 다시 만들면 페이지 상태가 사라지므로, Host는 그런 변경이 처음 일어난 노드마다 한 번 디버그 경고를 로그에 남긴다. 투명한 바탕은 없다. macOS에 공개 API가 없어 포크가 넣지 않았다.
+- **개발자 도구.** Host가 정한다. Rust 프로필이 `debug_assertions`를 끈 빌드(릴리스)에서 Host는 `dev_tools`에 늘 거짓을 보내고, Renderer는 받은 값을 그대로 따른다. Renderer는 Rust 프로필을 볼 수 없으므로 판단하지 않는다.
+- **이벤트(페이지에서 Host로).** `WebNavigationStarting`(주 프레임 이동, URL과 사용자가 시작했는지; 핸들러가 소비하면 막는다, FR-12의 동기 반환값), `WebNewWindowRequested`(URL; 어느 백엔드도 새 창을 열지 않으므로 알림이다. 앱이 시스템 브라우저로 열 수 있다), `WebLoadFinished`(URL, 성공 여부), `WebTitleChanged`, `WebMessage`(페이지가 보낸 JSON 문자열), `WebResourceRequested`(앱 스킴 요청: 요청 번호, URL, 메서드, 헤더, 본문), `WebResourceCancelled`(요청 번호), `WebScriptResult`(요청 번호, 결과 JSON 또는 오류), `WebFocusLeaving`(Tab이나 Shift+Tab으로 페이지의 끝을 지남, 방향), `WebProcessGone`(이유), `WebViewUnavailable`(이유). 포커스가 들고 나는 것은 FR-81의 `NativeViewFocus`(이벤트 62, 핸들러 속성 191)다.
+- **명령(Host에서 페이지로).** 손잡이 `WebViewHandle`(`use_web_view_handle()`, FR-5의 `TextFieldHandle`과 같은 모양)이 `post_message(json)`, `evaluate_javascript(script) -> 요청 번호`, `reload`, `stop`, `go_back`, `go_forward`, `set_zoom`, `focus`를 준다. 각각 명령 레코드 하나로 같은 노드에 간다. `focus`는 FR-81의 `FocusNativeView`(명령 38)다.
+- **자원 요청의 답.** 앱 스킴 요청의 답은 `answer_resource(요청 번호, 상태, MIME, 헤더, 바이트)`, 실패는 `fail_resource(요청 번호)`다. 실패는 페이지에 네트워크 오류로 보인다(포크의 `WebResourceReply.fail()`).
+  - **워커 스레드.** 응답자(`WebResourceResponder`)는 `Send`이고 워커 스레드에서 답할 수 있다(PR-3: 파일 읽기 같은 I/O는 워커의 일이다). 경계 호출은 UI 스레드에서만 일어난다(PR-1). 그래서 워커의 답은 Host가 쥐고 있다가 다음 프레임의 배치에 명령 레코드로 쓰고, 답을 쥐는 순간 프레임을 요청한다. 워커가 경계 함수를 부르는 일은 없다.
+  - **본문 크기.** 레코드 안에 바로 담는 내용은 프로토콜 레코드의 한도까지다. 레코드 길이가 `u16`이므로 한 레코드에는 65,532바이트까지 들어간다. 그보다 큰 것은 방향과 상관없이 자산 경로로 간다: 자원 답의 본문, `post_message`의 메시지, 실행할 JavaScript, 페이지에서 오는 메시지 모두 그렇다. 큰 바이트는 `AssetKind` 7 `Bytes`(가공하지 않은 바이트)로 등록되고, 레코드는 내용 대신 자산 id를 싣는다. 명령 45 `WebPostMessage`, 46 `WebEvaluateJavascript`, 47 `WebAnswerResource`의 `flags`는 비트 0이 켜지면 내용 대신 자산 id다. 명령에서는 Host가 자산을 등록하고(`RegisterAsset`) 명령이 적용된 뒤 해제한다. 이벤트에는 자산 id가 없다. 자산은 Host에서 Renderer로만 가고, Host가 Renderer의 바이트를 읽는 경계 함수는 없기 때문이다. 대신 `WebText`의 `asset_flags` 비트 0은 "글자가 레코드 뒤에 온다"는 뜻이다: 레코드에는 글자 자리가 비고 `text_len`이 뒤따르는 바이트 수이며, 그 바이트는 같은 `compose_rust_host_dispatch_event` 버퍼에서 레코드 바로 뒤에 놓인다. 버퍼 길이는 `u32` 인자이므로 레코드 한도에 묶이지 않는다. Host는 그 호출 안에서 둘을 함께 읽어 `EventPayload::WebText`의 글자로 넘기므로, 핸들러가 보는 값은 크기와 상관없이 같은 모양이다. 새 경계 함수는 없다(PR-2). 레코드 길이를 늘리지 않고 큰 바이트를 자산 경로의 방식대로 옮기기 위해서다(PR-4). 레코드 한도를 넘는 내용을 레코드에 바로 담을 수는 없다.
+  - **이벤트 버퍼의 상한.** Renderer의 디스패치 버퍼는 64MiB까지 자란다. 레코드와 뒤따르는 내용을 합쳐 그보다 큰 이벤트는 보내지 않는다: 자원 요청이면 그 요청을 네트워크 오류로 끝내고, 페이지 메시지나 스크립트 결과이면 버리고 크기를 적은 `ProtocolError`를 한 번 보낸다. Host 쪽 핸들러는 잘린 값을 보지 않는다(fr92_an_event_over_the_buffer_ceiling_is_refused_cleanly).
+  - **답이 없을 때.** `fail_resource`, 답 없이 버려진 응답자(Rust의 `Drop`이 같은 실패를 보낸다), 시간 초과는 모두 같은 결과, 네트워크 오류다. 시간 초과는 30초이고 Renderer가 잰다. 요청이 시작된 곳이 Renderer이고, Host는 그 시계를 볼 수 없기 때문이다. 시간 초과로 닫힌 요청에는 `WebResourceCancelled`가 온다.
+  - 페이지가 버린 요청(이동, 닫힘)에는 `WebResourceCancelled`(요청 번호)가 오고, 그 뒤의 답은 오류 없이 버린다. 포크의 `WebResourceReply`가 어느 스레드에서든 한 번, 나중에 답하는 모양이라 이 흐름이 그대로 맞는다.
+- **페이지 쪽 다리.** Renderer가 문서 시작 스크립트 하나로 `window.darkpyonix.postMessage(json)`(페이지에서 Host로, `WebMessage`)와 `window.darkpyonix.addEventListener('message', ...)`(Host에서 페이지로)를 정의한다. 이 다리는 앱의 출처(설정한 `url`의 출처, 앱 스킴, `allowed_origins`; 포크의 `WebViewOrigins`)에만 설치되고, 다른 출처나 프레임의 메시지는 버린다. `WebFocusLeaving`과 `WebTitleChanged`는 출처와 상관없이 어느 페이지에서나 온다. 웹 대상의 차이는 아래 "웹 대상"에 있다.
+- **보안 기본값.** 주 프레임 이동은 모두 `WebNavigationStarting`을 거친다. 핸들러가 없으면 앱의 출처(위와 같음)만 허용한다. 새 창은 열리지 않고 `WebNewWindowRequested`로 알려질 뿐이다. `file://`은 `file_root`가 비어 있으면 막고, 있으면 그 폴더 아래만 허용한다. 개발자 도구는 꺼져 있다.
+- **포커스, 키, IME.** 페이지 안의 글자 입력과 IME 조합은 웹뷰의 것이고, 장면의 IME 세션은 웹뷰가 포커스를 가진 동안 끝나 있다(C5는 Compose가 그리는 글자에 대한 조건이고, 웹 페이지의 글자는 그 페이지의 것이다). 페이지를 누르면 Compose 포커스가 이 노드로 오고 `NativeViewFocus(1)`이 온다. Tab으로 노드에 들어오면 페이지의 첫 요소(Shift+Tab이면 마지막)에 포커스가 가고, 페이지 끝에서 Tab이 나가면 `WebFocusLeaving`(방향) 뒤에 `NativeViewFocus(0)`이 오고 Compose 포커스가 다음(또는 앞) 노드로 간다. 앱의 단축키(Cmd/Ctrl+W, Q, 앱의 키맵)는 페이지보다 먼저 앱에 오며, FR-12의 `KeyDown`으로 와서 소비되지 않으면 페이지로 간다. iOS와 Android의 화면 키보드는 페이지의 입력 칸이 띄우고, Compose의 IME 세션과 섞이지 않는다.
+- **Linux 창 루프.** WebKitGTK는 창의 스레드에서 GTK 메인 컨텍스트를 돌려야 한다. `WebView`가 하나라도 살아 있는 동안 Renderer의 X11 창 루프(Kotlin/Native와 GraalVM 둘 다)는 창의 X 연결과 함께 포크의 `pollDescriptors()`(GLib의 `g_main_context_query`가 준 서술자들)를 기다리고, 돌 때마다 `pump()`를 부른다. 만든 뒤의 `onReady`는 그 첫 `pump()`에서 온다. 살아 있는 `WebView`가 없으면 루프는 지금과 같고 GTK를 건드리지 않는다. Windows와 macOS에서는 두 호출이 아무 일도 하지 않으므로, 루프는 OS와 상관없이 같은 모양으로 부를 수 있다. 이 둘은 Renderer 안의 호출이고 경계 진입점이 아니다.
+- **뷰의 핸들.** Windows의 자식 HWND, Apple의 `NSView`/`UIView`, Linux의 GtkPlug X 창은 포크의 `NativeViews.attach`로, Android의 `View`는 `AndroidView`로, 웹의 `<iframe>`은 FR-81의 Web 자리로 붙는다.
+- **iOS.** `WKWebView`를 FR-81의 iOS 자리(`UIKitView`)에 붙인다. 앱 스킴은 `WKURLSchemeHandler`가 받는다. 웹 콘텐츠 프로세스가 끝나면(`webViewWebContentProcessDidTerminate`) `WebProcessGone`이다. `dev_tools`는 iOS 16.4 이상의 `isInspectable`이다. 앱 단축키는 하드웨어 키보드가 있을 때 `UIKeyCommand`로 먼저 앱에 온다.
+- **Android.** `android.webkit.WebView`를 FR-81의 Android 자리(`AndroidView`)에 붙인다. Android의 WebView는 임의의 스킴으로 문서를 열 수 없다. 그래서 앱 스킴 `s`의 URL `s://host/path`는 페이지에서 `https://host.s.localhost/path`로 보이고(스킴마다 따로인 출처. `.localhost`는 네트워크로 해석되지 않는다. 스킴마다 출처가 달라서 허용 출처와 저장소가 스킴끼리 섞이지 않는다. fork #347의 `SchemeHosts`), `shouldInterceptRequest`가 받는다. 이벤트의 URL은 언제나 `s://host/path`의 모양이므로 Host 코드는 OS마다 같다. `shouldInterceptRequest`는 WebView의 스레드에서 불리므로, Renderer는 요청을 UI 스레드로 넘겨 이벤트로 보내고 그 스레드는 답을 기다린다(30초 규칙은 같다). 시스템 WebView 패키지가 없거나 꺼져 있으면 `WebViewUnavailable`, 렌더러 프로세스가 끝나면(`onRenderProcessGone`) `WebProcessGone`이다. `dev_tools`는 `setWebContentsDebuggingEnabled`이다. 시스템의 뒤로 가기는 FR-91의 규칙을 따르고, 페이지의 기록을 거슬러 가는 일은 앱이 `go_back`으로 한다.
+- **웹 대상.** Renderer(Kotlin/Wasm)가 `<iframe>`을 만들어 FR-81의 Web 자리에 붙인다. 브라우저의 동일 출처 규칙 때문에 다른 출처의 문서에는 스크립트를 넣을 수도, 그 안의 일을 볼 수도 없다. 그래서 규칙은 문서의 출처에 따라 둘로 나뉜다.
+  - **페이지와 같은 출처의 문서**(`html`은 `srcdoc`로, 앱 스킴, 같은 출처의 `url`): Renderer가 다리와 `document_start_scripts`를 문서의 첫 스크립트로 넣는다(`srcdoc`에는 앞에 붙이고, 앱 스킴 응답에는 서비스 워커가 앞에 붙인다). 이 문서에서는 데스크톱과 같이 `WebNavigationStarting`(Navigation API의 `navigate` 사건), `WebNewWindowRequested`(`window.open`과 `target=_blank`), `WebTitleChanged`, `evaluate_javascript`, 앱 단축키를 먼저 앱에 주는 일이 모두 된다.
+  - **다른 출처의 문서.** `<iframe>`은 `sandbox="allow-scripts allow-same-origin allow-forms"`이므로 최상위 페이지를 옮기거나 새 창을 열 수 없다. 그 안의 이동은 미리 볼 수 없어 `WebNavigationStarting`이 오지 않고, `WebLoadFinished`만 `load` 사건에서 온다. 브라우저가 실패를 알리지 않으므로 성공 비트는 늘 1이다. `evaluate_javascript`는 `WebScriptResult`의 오류 `"cross-origin document"`로 끝난다. `allowed_origins`에 든 출처의 문서는 다리 없이 `window.parent.postMessage({ darkpyonix: json }, '*')`로 보내고 같은 모양의 `message` 사건으로 받는다. Renderer는 `event.source`가 그 `<iframe>`이고 `event.origin`이 앱의 출처일 때만 `WebMessage`로 넘긴다. 키는 포커스를 가진 문서의 것이므로, 이 문서가 포커스를 가진 동안 앱 단축키는 앱에 오지 않는다.
+  - **앱 스킴.** 앱 스킴 `s`의 URL `s://host/path`는 페이지의 출처 아래 `/__compose_rust/s/<node-key>/host/path`로 보이고, Renderer가 등록한 서비스 워커가 받는다. `<node-key>`는 노드마다 Renderer가 정하는 무작위 열쇠다: 같은 스킴을 쓰는 `WebView`가 여럿이어도 요청이 그것을 만든 노드에만 가고, 페이지의 상대 요청도 열쇠를 지닌다. 같은 출처의 `url`도 `/__compose_rust/-/<node-key>/path`로 이 워커를 지나, 문서 시작 스크립트가 페이지 자신의 스크립트보다 먼저 돈다. 서비스 워커는 요청을 `MessageChannel`로 Renderer에 넘기고, Renderer는 그것을 `WebResourceRequested`로 보낸다. 이벤트의 URL은 `s://host/path` 모양이다. 이 길의 JS(서비스 워커와 그 메시지)는 페이지와 Renderer 사이의 일이고, Host와 Renderer 사이의 경계 호출 길에는 JS가 없다(PR-6). 서비스 워커를 쓸 수 없으면(HTTPS도 `localhost`도 아닌 페이지, 또는 브라우저가 막음) `schemes`가 비어 있지 않은 노드는 `WebViewUnavailable("service worker unavailable")`을 받고 대체 내용을 그린다.
+  - **포커스.** Renderer는 `<iframe>` 앞뒤에 `tabindex=0`인 보이지 않는 경계 요소를 둔다. `<iframe>`이 포커스를 잃고 뒤 경계가 포커스를 받으면 `WebFocusLeaving(Forward)`, 앞 경계면 `Backward`이고, 그 뒤 포커스를 Compose 캔버스로 돌린다. 다른 출처의 문서에서도 같다.
+  - **쓰지 않는 것.** `dev_tools`, `profile`, `user_agent_suffix`는 웹에서 아무 일도 하지 않는다. 브라우저의 개발자 도구와 저장소는 브라우저의 것이고, 사용자 에이전트는 페이지가 바꿀 수 없다. `file://`은 늘 막힌다. `WebProcessGone`은 오지 않는다(브라우저가 알리지 않는다). 서비스 워커 경우 밖의 `WebViewUnavailable`도 오지 않는다.
+  - **웹의 한계.** 아래는 웹 대상에서만 생기는 한계이고, 각각 정해진 결과로 끝난다. 앱 코드는 이 결과를 보고 웹에서 다르게 할 수 있다.
+    1. 다른 출처의 문서 안의 이동은 가로챌 수 없다. `WebNavigationStarting`이 오지 않고, 핸들러가 이동을 막을 수 없다.
+    2. 다른 출처의 문서의 `WebLoadFinished`는 성공 비트가 늘 1이다. 브라우저가 실패를 알리지 않는다.
+    3. 다른 출처의 문서에서 `evaluate_javascript`는 `WebScriptResult`의 오류 `"cross-origin document"`로 끝난다.
+    4. 다른 출처의 문서에는 다리와 `document_start_scripts`가 들어가지 않는다. `allowed_origins`의 출처가 보낸 `{ darkpyonix: json }`만 `WebMessage`가 되고, 다른 출처의 메시지는 버린다. `post_message`는 그 문서에 닿지 않는다.
+    5. 다른 출처의 문서는 `WebTitleChanged`를 보내지 않는다. 제목을 읽을 수 없다.
+    6. 다른 출처의 문서는 새 창을 열 수 없고(`sandbox`), `WebNewWindowRequested`도 오지 않는다.
+    7. 다른 출처의 문서가 포커스를 가진 동안 앱 단축키는 앱에 오지 않는다. 키는 그 문서의 것이다.
+    8. `WebProcessGone`은 어느 문서에서도 오지 않는다.
+    9. `dev_tools`, `profile`, `user_agent_suffix`는 아무 일도 하지 않는다. 바꿔도 뷰를 다시 만들지 않고 디버그 경고도 없다.
+    10. `file://`은 `file_root`와 상관없이 늘 막힌다.
+    11. 앱 스킴은 서비스 워커가 있어야 한다. 없으면 `WebViewUnavailable("service worker unavailable")`이고, 이것이 웹의 유일한 `WebViewUnavailable`이다.
+- **수명.** 노드가 처음 구성될 때 만들고, 숨겨지면(FR-81의 숨김, 예를 들어 선택되지 않은 탭) 페이지와 상태를 그대로 둔다. 노드가 트리에서 빠지면 떼고 없앤다. 같은 `profile`을 쓰는 여러 `WebView`는 쿠키와 저장소를 나눈다.
+- **dioxus-compose**는 이것을 `<webview>` 요소로 드러낸다. 그 행은 dioxus-compose의 SPEC이 정한다.
+
+| 플랫폼 | 웹뷰 | 사용할 수 없을 때 |
+|---|---|---|
+| macOS | `WKWebView`(시스템 WebKit, 배포할 것 없음) | 없음(macOS에는 늘 있음) |
+| Windows | WebView2 Evergreen 런타임 | 런타임이 없음: `WebViewUnavailable`과 대체 내용 |
+| Linux(X11) | WebKitGTK 4.1, XEmbed | 라이브러리가 없음, 또는 XWayland 없는 Wayland: 같음 |
+| Android | `android.webkit.WebView` | 시스템 WebView 패키지가 없거나 꺼짐: 같음 |
+| iOS | `WKWebView` | 없음 |
+| 웹 | `<iframe>`, FR-81의 Web 자리 | 서비스 워커가 없는데 `schemes`를 씀: 같음 |
+
+#### 92.1 와이어
+
+새 번호는 스키마 차례 6에 원장에 예약하고 추가 전용으로 붙인다. 스키마 해시가 바뀐다. 경계 진입점은 늘지 않는다(PR-2).
+
+- **위젯 49 `WebView`.** `NativeView`와 달리 자식을 받는다. 자식은 대체 내용 슬롯이다.
+- **속성.** 문자열 목록(239, 241, 242)은 `count: u32` 뒤에 항목마다 `len: u32`와 UTF-8이 오는 `Bytes`다. 리틀 엔디언, 4바이트 정렬이고, 새 필드 형식은 없다. 숨김은 FR-81의 190 `NativeVisible`, 포커스 핸들러는 191 `OnNativeViewFocus`를 그대로 쓴다.
+
+| 태그 | 이름 | 형식 | 읽는 때 |
+|---|---|---|---|
+| 234 | `WebUrl` | String | 바뀌면 다시 불러옴 |
+| 235 | `WebHtml` | String | 바뀌면 다시 불러옴 |
+| 236 | `WebBaseUrl` | String | `WebHtml`과 함께 |
+| 237 | `WebDevTools` | Bool | 만들 때(바뀌면 다시 만듦) |
+| 238 | `WebProfile` | String(빈 값은 임시) | 만들 때 |
+| 239 | `WebDocumentStartScripts` | Bytes(문자열 목록) | 만들 때 |
+| 240 | `WebUserAgentSuffix` | String | 만들 때 |
+| 241 | `WebSchemes` | Bytes(문자열 목록) | 만들 때 |
+| 242 | `WebAllowedOrigins` | Bytes(문자열 목록) | 만들 때 |
+| 243 | `WebFileRoot` | String(절대 폴더, 빈 값은 막음) | 만들 때 |
+| 244~254 | `OnWebNavigationStarting`, `OnWebNewWindowRequested`, `OnWebLoadFinished`, `OnWebTitleChanged`, `OnWebMessage`, `OnWebResourceRequested`, `OnWebResourceCancelled`, `OnWebScriptResult`, `OnWebFocusLeaving`, `OnWebProcessGone`, `OnWebViewUnavailable` | 핸들러 | |
+
+- **이벤트 페이로드 형식 둘.**
+  - 49 `WebText`: 머리 16바이트, `request_id: u32@16`, `flags: u32@20`, `asset_flags: u16@24`, 예약 `u16@26`(0), `text_len: u32@28`, 32부터 UTF-8. 길이는 32 + 글자이고 4로 채운다. `asset_flags` 비트 0이 켜지면 레코드는 32바이트에서 끝나고, `text_len`바이트의 UTF-8 글자가 같은 디스패치 버퍼에서 레코드 바로 뒤에 온다(위 "본문 크기"). `flags`는 아래 표의 이벤트별 뜻을 그대로 갖는다. 큰 글자가 올 수 있는 것은 `WebMessage`와 `WebScriptResult`이지만 규칙은 모든 49 이벤트에 같다.
+  - 50 `WebResourceRequest`: 머리 16바이트, `request_id: u32@16`, `method_len: u32@20`, `url_len: u32@24`, `headers_len: u32@28`, `body_len: u32@32`, `asset_flags: u16@36`, 예약 `u16@38`(0), 그 뒤 40부터 메서드, URL, 헤더(`name\0value\0` 쌍), 본문. 길이는 40 + 각 부분이고 4로 채운다. 네 부분을 합쳐 레코드 한도를 넘으면 `asset_flags` 비트 0을 켜고 레코드는 40바이트에서 끝나며, 네 부분이 같은 순서로 같은 디스패치 버퍼에서 레코드 바로 뒤에 온다(`WebText`와 같은 규칙). 큰 POST 본문을 앱 스킴으로 올리는 경우다.
+
+| 이벤트 | 이름 | 페이로드 | `request_id` | `flags` | 글자 |
+|---|---|---|---|---|---|
+| 74 | `WebViewUnavailable` | 49 | 0 | 0 | 이유 |
+| 75 | `WebNavigationStarting` | 49 | 0 | 비트 0 사용자가 시작 | URL |
+| 76 | `WebNewWindowRequested` | 49 | 0 | 비트 0 사용자가 시작 | URL |
+| 77 | `WebLoadFinished` | 49 | 0 | 비트 0 성공 | URL |
+| 78 | `WebTitleChanged` | 49 | 0 | 0 | 제목 |
+| 79 | `WebMessage` | 49 | 0 | 0 | JSON |
+| 80 | `WebResourceRequested` | 50 | 번호 | | |
+| 81 | `WebResourceCancelled` | 49 | 번호 | 0 | 빈 값 |
+| 82 | `WebScriptResult` | 49 | 번호 | 비트 0 오류 | 결과 JSON 또는 오류 |
+| 83 | `WebFocusLeaving` | 49 | 0 | `WebFocusDirection` | 빈 값 |
+| 84 | `WebProcessGone` | 49 | 0 | 0 | 이유 |
+
+`WebNavigationStarting`의 소비는 FR-12의 동기 반환값이고 새 칸이 없다.
+
+- **명령.**
+
+| 태그 | 이름 | 모양 |
+|---|---|---|
+| 44 | `WebViewAction` | 머리 4, `node_id: u32@4`, `op: u32@8`(`WebViewOp`), `value: f32@12`(확대 배율). 16바이트 고정 |
+| 45 | `WebPostMessage` | 머리 4, `node_id: u32@4`, `flags: u16@8`, 예약 `u16@10`(0), `len: u32@12`, 16부터 UTF-8 JSON, 4로 채움. `flags` 비트 0이 켜지면 JSON 자리에 자산 id `u32` 하나가 오고 `len`은 4다 |
+| 46 | `WebEvaluateJavascript` | 머리 4, `node_id: u32@4`, `request_id: u32@8`, `flags: u16@12`, 예약 `u16@14`(0), `len: u32@16`, 20부터 UTF-8 스크립트, 4로 채움. `flags` 비트 0이 켜지면 스크립트 자리에 자산 id `u32` 하나가 오고 `len`은 4다 |
+| 47 | `WebAnswerResource` | 머리 4, `node_id: u32@4`, `request_id: u32@8`, `status: u16@12`, `flags: u16@14`, `mime_len: u32@16`, `headers_len: u32@20`, `body_len: u32@24`, 28부터 MIME, 헤더(`name\0value\0` 쌍), 본문, 4로 채움. `flags` 비트 0이 켜지면 본문 자리에 자산 id `u32` 하나가 오고 `body_len`은 4다. `flags` 비트 1이 켜지면 MIME과 헤더 자리에 자산 id `u32` 하나가 오고 `mime_len`은 0, `headers_len`은 4이며, 그 `Bytes` 자산은 `mime\0` 뒤에 헤더 쌍이 오는 같은 모양이다. 두 비트는 함께 켤 수 있다. `body_len`은 레코드 한도(65,532바이트) 안이다 |
+| 48 | `WebFailResource` | 머리 4, `node_id: u32@4`, `request_id: u32@8`, `reserved: u32@12`(0). 16바이트 고정 |
+
+- **열거형.** `WebViewOp`(u32): 0 `Reload`, 1 `Stop`, 2 `GoBack`, 3 `GoForward`, 4 `SetZoom`. `WebFocusDirection`(u32): 0 `Forward`(Tab), 1 `Backward`(Shift+Tab).
+- **오류(NFR-7).** 새 코드 `TableError.INVALID_WEB_COMMAND`(27): 명령 44~48이 `WebView`가 아닌 노드를 향함, 모르는 `WebViewOp`, 맞지 않는 길이, 없는 자산 id. 그 레코드만 버리고 `ProtocolError`로 보고하며 프로세스는 죽지 않는다. 페이지가 이미 버린 요청 번호에 온 답은 오류가 아니고 조용히 버린다. `WebView`가 아닌 노드의 `Web*` 속성은 기존 `UNSUPPORTED_PROPERTY`다.
+- **Host API.** `ui::WebView`(위 속성과 `on_*` 핸들러, 자식은 대체 내용), `WebViewHandle`(`use_web_view_handle()`), `WebResourceResponder`(`Send`; `answer`, `fail`, `Drop`은 `fail`), 이벤트 `EventPayload::WebText`와 `EventPayload::WebResourceRequest`, 열거형 `WebViewOp`, `WebFocusDirection`. 이 Rust 작성 API는 모두 기능 `webview` 뒤에 있다. 와이어의 열거형과 레코드는 기능과 상관없이 늘 있다.
+
+#### 92.2 수용 기준
+
+시험 이름은 아래와 같다. 플랫폼 시험은 그 OS의 CI 러너(iOS는 시뮬레이터, Android는 에뮬레이터, 웹은 헤드리스 Chromium)에서 돈다.
+
+1. 새 위젯과 속성, 이벤트, 명령이 Rust와 Kotlin에서 같은 바이트로 인코딩되고 디코딩되며, 체크인된 프로토콜 벡터에 덧붙고 기존 레코드는 그대로다(fr92_web_view_records_round_trip_through_the_protocol_vectors).
+2. `webview` 기능을 켜지 않은 앱의 실행 파일에는 웹뷰 기호와 라이브러리 참조가 없고, 기능을 켰지만 `WebView`를 띄우지 않은 앱은 웹뷰 라이브러리를 불러오지 않는다. 각 데스크톱 OS에서 두 앱을 띄워, 불러온 라이브러리 목록에 WebKit/WebView2/WebKitGTK가 없는 것을 확인한다(NFR-2, fr92_web_view_feature_off_links_no_web_view, fr92_web_view_library_loads_on_first_node). macOS에서는 목록을 대조 프로세스와 비교한다([leader, 2026-12-14]). macOS 26에서는 `[NSApplication finishLaunching]`이 모든 AppKit 프로세스에 WebKit을 불러온다. 렌더러도 미디어 프레임워크도 없는 빈 AppKit 창으로 macOS 26.5.1에서 확인했고(2026-12-14), CI의 macos-26 이미지에서도 기능을 끈 앱에 WebKit이 올라와 있었다. 그래서 목록에 WebKit이 없다는 확인은 macOS에서 어떤 앱에도 성립하지 않는다. 대조 프로세스는 같은 실행 파일을 렌더러를 띄우지 않고 빈 AppKit 창만 열어 실행한 것이다. 앱은 첫 `WebView` 노드 전에, 대조 프로세스가 불러오지 않은 웹뷰 라이브러리를 불러오지 않아야 한다. 대조 프로세스가 이미 웹뷰 라이브러리를 불러온 경우, 첫 노드 뒤의 증거는 페이지 로드 완료 이벤트다. Linux와 Windows는 목록에 없는 것을 그대로 확인한다.
+3. `data:` 페이지를 불러오면 `WebLoadFinished`가 성공으로 한 번 온다(fr92_data_page_reports_load_finished).
+4. `evaluate_javascript("1+1")`의 결과가 `WebScriptResult`로 `2`다(fr92_evaluate_javascript_returns_the_result).
+5. 다리 왕복: 페이지의 `window.darkpyonix.postMessage`가 `WebMessage`로 오고, `post_message`가 페이지의 `message` 사건으로 간다. 다른 출처의 iframe이 보낸 메시지는 오지 않는다(fr92_bridge_round_trips_and_drops_foreign_origins).
+6. `app://` 요청이 `WebResourceRequested`로 오고, 워커 스레드에서 보낸 `answer_resource`의 바이트가 다음 프레임의 배치로 가서 페이지에 보인다. `fail_resource`, 답 없이 버려진 응답자, 30초 시간 초과는 모두 페이지의 `fetch`를 네트워크 오류로 끝내고, 시간 초과에는 `WebResourceCancelled`가 온다(fr92_app_scheme_answer_from_a_worker_reaches_the_page, fr92_unanswered_requests_end_as_network_errors). 시간 초과 시험은 Renderer의 시계를 바꿔 끼워 30초를 기다리지 않는다.
+7. 레코드 한도(65,532바이트)를 넘는 본문의 답은 `AssetKind` 7 `Bytes` 자산으로 가고 페이지가 같은 바이트를 그대로 받는다. 한도를 넘는 `post_message` 메시지, 실행할 스크립트, 페이지에서 오는 메시지와 앱 스킴으로 가는 큰 요청 본문도 같은 길로 가서 그대로 닿는다(fr92_large_answer_headers_go_by_asset, fr92_a_large_scheme_request_body_reaches_the_host, fr92_a_body_over_the_record_limit_goes_by_asset, fr92_a_post_message_over_the_record_limit_goes_by_asset, fr92_a_script_over_the_record_limit_goes_by_asset, fr92_a_page_message_over_the_record_limit_arrives_whole). 한도 안의 내용은 비트 0이 꺼진 채 레코드에 바로 담긴다.
+8. 핸들러가 소비한 `WebNavigationStarting`은 이동을 막고, 핸들러가 없으면 앱의 출처 밖으로의 이동이 막힌다. 새 창 요청은 창을 열지 않고 `WebNewWindowRequested` 하나가 된다. `file_root`가 비면 `file://`이 막히고, 폴더를 주면 그 아래만 열린다(fr92_navigation_policy_and_file_root).
+9. 만들 때 읽는 속성을 바꾸면 뷰가 다시 만들어지고, Host의 디버그 경고가 그 노드에 한 번만 나온다(fr92_create_only_change_recreates_and_warns_once).
+10. 릴리스 프로필의 Host는 `dev_tools=true`를 받아도 거짓을 보낸다(fr92_release_profile_sends_dev_tools_off).
+11. 배치: 스크롤 컨테이너에 잘리고 메뉴 구멍이 난 `WebView`의 화면 캡처가 FR-81의 기준과 같은 결과다. Windows에서는 DPI가 바뀐 뒤에도 같다(fr92_web_view_is_clipped_and_holed_like_a_native_view).
+12. 포커스: 누름과 Tab으로 들어가 `NativeViewFocus(1)`이 오고, Tab으로 나오면 `WebFocusLeaving(Forward)` 뒤에 `NativeViewFocus(0)`이 온다. 페이지가 포커스를 가진 동안 앱 단축키가 `KeyDown`으로 앱에 먼저 온다(fr92_focus_enters_and_leaves_the_page, fr92_app_shortcuts_reach_the_app_first).
+13. 사용할 수 없음: Windows에서 런타임 경로를 숨기고, Linux에서 라이브러리 없이 띄우고, XWayland 없는 Wayland에서 띄우면 `WebViewUnavailable`이 이유 문자열과 함께 노드마다 한 번 오고 대체 내용이 그려지며, 아무것도 죽지 않는다(NFR-7, fr92_unavailable_web_view_draws_the_fallback).
+14. 웹 콘텐츠 프로세스를 죽이면 `WebProcessGone`이 오고 대체 내용이 그려진다(fr92_process_gone_draws_the_fallback).
+15. Linux: `WebView`가 살아 있는 동안 창이 아무 입력 없이도 페이지의 타이머(`setInterval`)를 제때 돌리고, 마지막 `WebView`가 없어진 뒤에는 루프가 GTK 서술자를 기다리지 않는다(fr92_linux_loop_pumps_gtk_only_while_a_web_view_lives).
+16. `WebView`가 아닌 노드를 향한 명령 44~48과 모르는 `WebViewOp`는 `INVALID_WEB_COMMAND`로 보고되고, 같은 배치의 나머지는 적용된다(fr92_web_command_errors_are_protocol_errors).
+17. iOS(시뮬레이터): 기준 3, 4, 5, 6, 8이 `WKWebView`에서 같은 결과이고, `WKURLSchemeHandler`가 앱 스킴을 받으며, 웹 콘텐츠 프로세스를 끝내면 `WebProcessGone`이 온다(fr92_ios_web_view_runs_the_shared_cases, fr92_ios_process_gone_draws_the_fallback).
+18. Android(에뮬레이터): 기준 3, 4, 5, 6, 8이 `android.webkit.WebView`에서 같은 결과다. 페이지는 `https://<host>.app.localhost/...`에서 오지만 `WebResourceRequested`의 URL은 `app://...`이다. `onRenderProcessGone`은 `WebProcessGone`이 되고, 시스템 WebView를 끈 에뮬레이터에서는 `WebViewUnavailable`이다(fr92_android_web_view_runs_the_shared_cases, fr92_android_scheme_url_is_reported_canonically, fr92_android_unavailable_and_process_gone).
+19. 웹(헤드리스 Chromium): `<iframe>`이 FR-81의 Web 자리에서 노드의 사각형을 따라 같은 프레임에 움직이고, 조상의 자르기와 구멍(`clip-path`)을 따른다. 같은 출처의 `srcdoc` 문서에서 기준 3, 4, 5가 같은 결과다. 다른 출처의 문서에서는 `evaluate_javascript`가 `"cross-origin document"` 오류이고, `allowed_origins`의 출처가 보낸 `{ darkpyonix: json }`만 `WebMessage`가 된다. 서비스 워커가 답한 `app://` 요청의 바이트가 페이지에 보인다. 앞뒤 경계 요소로 Tab이 나가면 `WebFocusLeaving`이 방향과 함께 온다(fr92_web_iframe_follows_the_web_slot, fr92_web_same_origin_document_runs_the_shared_cases, fr92_web_cross_origin_document_rules, fr92_web_app_scheme_through_the_service_worker, fr92_web_focus_leaves_through_the_sentinels).
+20. 웹: 서비스 워커를 쓸 수 없는 페이지에서 `schemes`를 준 노드는 `WebViewUnavailable("service worker unavailable")`을 받고 대체 내용을 그린다(fr92_web_without_service_worker_is_unavailable).
+21. 웹의 한계(헤드리스 Chromium): 위 "웹의 한계"의 각 줄이 적힌 결과로 끝나고, 아무것도 죽지 않는다.
+   1. 다른 출처의 문서 안에서 링크를 누르면 이동은 일어나고 `WebNavigationStarting`은 오지 않으며, 소비하는 핸들러가 있어도 막히지 않는다(fr92_web_cross_origin_navigation_is_not_intercepted).
+   2. 없는 경로를 가리키는 다른 출처의 문서도 `WebLoadFinished`의 성공 비트가 1이다(fr92_web_cross_origin_load_always_reports_success).
+   3. 다른 출처의 문서에 `evaluate_javascript`를 보내면 `WebScriptResult`가 오류 `"cross-origin document"`로 온다(fr92_web_cross_origin_evaluate_javascript_fails).
+   4. 다른 출처의 문서에는 `window.darkpyonix`와 `document_start_scripts`가 없고, `allowed_origins` 밖의 출처가 보낸 `{ darkpyonix: json }`은 `WebMessage`가 되지 않으며, `post_message`는 그 문서의 `message` 사건이 되지 않는다(fr92_web_cross_origin_gets_no_bridge_or_scripts).
+   5. 다른 출처의 문서가 `document.title`을 바꿔도 `WebTitleChanged`가 오지 않는다(fr92_web_cross_origin_title_is_not_reported).
+   6. 다른 출처의 문서의 `window.open`은 창을 열지 않고 `WebNewWindowRequested`도 오지 않는다(fr92_web_cross_origin_new_window_is_blocked_silently).
+   7. 다른 출처의 문서가 포커스를 가진 동안 앱 단축키를 누르면 `KeyDown`이 앱에 오지 않는다(fr92_web_cross_origin_focus_keeps_app_shortcuts).
+   8. `<iframe>`의 문서가 무한 루프로 멈추거나 브라우저가 프레임을 버려도 `WebProcessGone`이 오지 않는다(fr92_web_never_reports_process_gone).
+   9. `dev_tools`, `profile`, `user_agent_suffix`를 바꿔도 `<iframe>`이 다시 만들어지지 않고(페이지 상태가 남음) 디버그 경고가 없다(fr92_web_ignores_dev_tools_profile_and_user_agent).
+   10. `file_root`를 준 노드에서도 `file://` 이동과 `fetch`가 막힌다(fr92_web_blocks_file_urls_regardless_of_file_root).
+   11. 서비스 워커가 있는 페이지에서는 어떤 설정으로도 `WebViewUnavailable`이 오지 않는다(fr92_web_reports_unavailable_only_without_service_worker). 서비스 워커가 없는 경우는 기준 20이다.
+22. 기능을 켰을 때 늘어나는 실행 파일 크기를 데스크톱 OS마다 재어 이 항목에 적는다(fr92_web_view_feature_size_is_recorded).
+23. 손 확인(§6, §7과 같이 자동화할 수 없음): 페이지 안의 한국어 IME 입력(macOS, Windows, iOS와 Android의 화면 키보드, 웹의 Chromium과 Safari), 그리고 VoiceOver(macOS, iOS), Narrator, TalkBack이 페이지 내용을 읽는 것. 소유자 확인 항목이다(darkpyonix#141).
+
+#### 92.3 Android: 별도 Activity와 프로세스의 웹뷰 화면 (`Agreed`, 이슈 #1180, 요청: Ember #80, Ember FR-W5i, [leader, 2026-12-11])
+
+요청한 쪽: Ember #80(휴대폰 IDE 창, Ember FR-W5i). 휴대폰의 IDE 창은 툴킷의 `WebView` 위젯이지만, 런처
+프로세스는 웹뷰를 한 번도 만들지 않아야 한다. 웹뷰 프로세스의 메모리와 충돌이 런처를 끌고 가지 않게 하기
+위해서다. 툴킷 자신의 UI는 그대로 Compose이고(INTENT §2), 이 화면은 앱이 고른 웹 콘텐츠다.
+
+- **API(기능 `webview`, Android만).** `compose_rust::android::open_web_screen(WebScreen) -> Result<WebScreenHandle, WebScreenError>`.
+  `WebScreen`은 `url`(필수), `allowed_origins`(기본: `url`의 출처 하나), `loopback_only: bool`(기본 true),
+  `title`(최근 앱 목록에 보이는 이름)을 갖는다. 핸들은 `close()`와 `on_closed(FnMut(WebScreenClosed))`를 갖고,
+  `WebScreenClosed`는 `Back`(사용자가 뒤로 가기로 닫음), `Closed`(앱이 `close()`), `ProcessGone`(웹뷰 프로세스가
+  죽음)이다. 한 번에 하나의 화면만 열린다. 이미 열려 있으면 그 화면을 앞으로 가져오고 같은 핸들을 돌려준다.
+- **Activity와 프로세스.** 크레이트가 싣는 Android Kotlin이 `WebScreenActivity`를 두고, 앱 매니페스트에
+  `android:process=":web"`으로 선언된다(dx 템플릿의 매니페스트 병합). Activity는 그 프로세스에서
+  `android.webkit.WebView`를 만들고, `WebView.setDataDirectorySuffix("web")`를 첫 웹뷰 전에 부른다.
+  런처 프로세스에서는 `WebView` 클래스, `WebViewFactory`, 웹뷰 패키지가 한 번도 불러지지 않는다.
+- **출처 제한.** `loopback_only`가 true이면 `url`과 모든 이동은 `http(s)://127.0.0.1`, `[::1]`,
+  `localhost`의 출처만 허용한다. 허용 밖으로의 이동과 새 창 요청은 막고, 막은 것은 `WebScreenError`가 아니라
+  로그 한 줄로 남긴다. `loopback_only`가 true인데 `url`이 루프백이 아니면 열지 않고
+  `WebScreenError::OriginNotAllowed`를 돌려준다.
+- **경계.** 런처와 `:web` 프로세스 사이는 Android의 바인더 하나(`Messenger`)로 열기, 닫기, 닫힘 신호만 오간다.
+  페이지와 앱의 데이터는 이 길로 오가지 않는다. 데이터는 앱이 루프백에 연 서버로 간다(Ember의 설계).
+  새 `compose_rust_host_*`/`compose_rust_renderer_*` 함수는 없다. 여는 요청은 Host의 Android 연결층이
+  JNI 없이 크레이트의 Kotlin을 부르는 기존 길(FR-7 생성 심)로 간다. 생성 심에 항목을 더해야 하면 그 항목이
+  이 요구의 일부다.
+- **뒤로 가기.** 웹뷰가 뒤로 갈 기록이 있으면 페이지 안에서 뒤로 가고, 없으면 Activity를 끝내고 `Back`을 보낸다.
+- **수명.** 런처 Activity가 끝나면 웹 화면도 끝나고 `Closed`가 온다. `:web` 프로세스가 죽으면(`onRenderProcessGone`
+  이나 프로세스 종료) 런처는 `ProcessGone`을 받고, 런처는 영향을 받지 않는다.
+- **iOS.** 같은 API의 iOS 쪽은 별도 이슈로 뒤따른다(iOS는 별도 프로세스를 앱이 만들 수 없으므로 같은 프로세스의
+  모달 화면이 된다). 이 절은 Android만 정한다.
+
+
+수용 기준(Android 에뮬레이터):
+
+1. `open_web_screen`으로 `http://127.0.0.1:<port>/`를 열면 `:web` 프로세스의 Activity에 페이지가 그려지고,
+   `adb shell ps`에 `<package>:web` 프로세스가 보인다(fr92_android_web_screen_opens_in_its_own_process).
+2. 런처 프로세스의 `/proc/self/maps`에 웹뷰 패키지의 라이브러리(`libwebviewchromium.so`)가 열기 전에도, 연 뒤에도,
+   닫은 뒤에도 없다(fr92_android_launcher_process_never_loads_the_webview).
+3. 루프백이 아닌 `url`은 `OriginNotAllowed`로 거절되고 Activity가 뜨지 않는다. 열린 페이지가 루프백 밖으로
+   이동하려 하면 막히고 페이지가 그대로다(fr92_android_web_screen_is_loopback_only).
+4. 기록이 없을 때 뒤로 가기는 화면을 닫고 `on_closed(Back)`이 한 번 온다. `close()`는 `Closed`를 한 번 보낸다
+   (fr92_android_web_screen_reports_back_and_close).
+5. `:web` 프로세스를 `kill`하면 `ProcessGone`이 오고 런처 화면은 계속 입력을 받는다
+   (fr92_android_web_process_death_leaves_the_launcher_running).
+6. 이미 열린 상태에서 다시 열면 새 Activity를 만들지 않고 같은 핸들을 돌려준다
+   (fr92_android_second_open_reuses_the_screen).
+7. 기능 `webview`를 끈 빌드에는 `open_web_screen`이 없고, 매니페스트에 `WebScreenActivity`가 병합되지 않는다
+   (fr92_android_web_screen_absent_without_the_feature).
+
+
 ### FR-91 앱 수준의 뒤로 가기: `BackRequested` (`Agreed`, 이슈 #302, [leader, 2026-11-22])
 
 휴대폰 폭에서 목록과 상세를 오가는 화면은 앱이 자기 탐색 스택을 갖고, 시스템의 뒤로 가기가 그 스택을 꺼내야 합니다. 지금은 열린 오버레이만 Esc와 Android Back으로 닫히고(21.3.2), 열린 오버레이가 없을 때의 뒤로 가기는 앱에 닿지 않습니다. 앱이 그것을 들을 방법이 없습니다.
@@ -3330,9 +3816,7 @@ TextField!(value, on_change, label = || Text("이름"), single_line = true);    
 
 ### FR-40 HTML 텍스트 속성 (`Agreed`, 진행 중, 이슈 #106)
 
-> **현황(2026-10-25).** develop에 있습니다. PR-2.1과 함께 PR #110(`feat/measure-call`)으로 병합되었습니다. 그 경로에서 나온 후속 문제는 #90, #91입니다. 속성 태그는 FR-40의 텍스트 속성이 110-116(`Font`=110, `WordBreak`=111, `OverflowWrap`=112, `TabSize`=113, `AbsoluteSize`=114, `SoftWrap`=115, `SpanFonts`=116)을 쓰고, 100-109는 `CodeEditor`(FR-38)가 가집니다.
->
-> **1.0 작업(소유자, 2026-11-21).** `SpanMetrics`(속성 태그 187)와 측정 요청의 `span_metrics`는 1.0에 들어갑니다. 아직 코드에 없습니다. 또 PR-2.1이 `span_metrics`에 정한 자리(72와 76)는 지금 `font_features`가 쓰고, 80과 84는 `span_features`가 써서 측정 레코드가 88바이트이므로, 새 자리를 정해야 합니다(이슈 #930).
+> **현황(2026-10-25).** develop에 있습니다. PR-2.1과 함께 PR #110(`feat/measure-call`)으로 병합되었습니다. 그 경로에서 나온 후속 문제는 #90, #91입니다. 속성 태그는 FR-40의 텍스트 속성이 110-116(`Font`=110, `WordBreak`=111, `OverflowWrap`=112, `TabSize`=113, `AbsoluteSize`=114, `SoftWrap`=115, `SpanFonts`=116)을 쓰고, 100-109는 `CodeEditor`(FR-38)가 가집니다. `SpanMetrics`는 속성 태그 218, `MeasureText` 요청 레코드는 96바이트(`span_metrics_offset@88`, `span_metrics_count@92`)를 씁니다(이슈 #930). `LineHeightEm`은 속성 태그 231이고, 그 칸을 더해 `MeasureText` 요청 레코드는 100바이트(`line_height_em@96`)입니다(이슈 #1139).
 
 CSS가 크기와 글꼴을 정하는 텍스트(HTML 경로)를 그리고 재는 데 필요한 속성입니다. 측정 호출(PR-2.1)의 값이 그려진 값과 같으려면, 그리기도 같은 칸을 같은 뜻으로 받아야 합니다. 노드 단위 글꼴은 역할이 없는 텍스트에만 엽니다(INTENT D20, 2026-10-03 소유자 결정).
 
@@ -3353,12 +3837,21 @@ CSS가 크기와 글꼴을 정하는 텍스트(HTML 경로)를 그리고 재는 
 7. 그릴 때의 `letter_spacing`(소유자 승인 2026-10-25, 이슈 #90). 지정하지 않은 값은 NaN이고, 그러면 역할의 값을 씁니다. 명시한 0은 진짜 0이라 자간을 더하지 않습니다. 측정 요청의 `letter_spacing`(PR-2.1)과 같은 규칙이며, CSS `letter-spacing: 0`과 `normal`이 역할의 자간으로 바뀌지 않게 하려는 것입니다. 와이어의 칸은 그대로이고 값의 뜻만 정합니다.
 8. 그릴 때의 `line_height`(이슈 #91). 지정하지 않은 값과 NaN은 역할의 행간(역할이 없으면 폰트 자체의 행간 normal, Compose의 `TextUnit.Unspecified`)을 씁니다. 측정 요청의 `line_height`(PR-2.1, "NaN이면 normal")와 같은 규칙이며, CSS `line-height: normal`이 역할을 가진 텍스트에는 역할의 행간으로, `TypeRole::None` 텍스트에는 폰트 자체의 행간으로 그려지게 합니다. 와이어의 칸은 그대로이고 값의 뜻만 정합니다.
 9. 구간마다 크기와 자간이 다른 텍스트(소유자 승인 2026-10-25). `<p>본문 <span style="font-size:2em">큰 글자</span></p>`처럼 한 덩이 안에서 구간마다 크기가 다른 경우를 재고 그립니다. 지금은 크기와 자간이 노드 전체에 하나뿐이고, 구간이 크기를 가질 수 있는 길은 `type_role`뿐입니다. 크기가 다른 덩어리를 별도 `Text`로 쪼개면 줄바꿈이 이음매에서 끊겨 FR-26이 막으려던 문제(문단이 한 줄을 공유하지 못함)가 그대로 생기므로 쓰지 않습니다.
-  - 곁 표 속성 `SpanMetrics`, 속성 태그 187입니다(121은 `TrackColor`가 이미 써서 옮겼습니다, [leader, provisional] (darkpyonix leader, 2026-11-13)). `SpanFonts`(116)와 같은 모양이고, 스팬 레코드는 36바이트로 그대로 둡니다. 쓰는 텍스트만 비용을 냅니다.
+  - 곁 표 속성 `SpanMetrics`, 속성 태그 218입니다(이슈 #930). `SpanFonts`(116)와 같은 모양이고, 스팬 레코드는 36바이트로 그대로 둡니다. 쓰는 텍스트만 비용을 냅니다.
   - blob은 `count: u32`와 항목들이고, 항목은 16바이트입니다: `span: u32`(몇 번째 구간), `font_size: f32`(NaN이면 지정 없음, 단위 dp), `letter_spacing: f32`(NaN이면 지정 없음), `reserved: u32`(0). `absolute_size`와 `zoom`은 노드 쪽 규칙을 그대로 따릅니다. 숫자 굵기는 `bold` 플래그로 이미 되므로 이 표에 넣지 않고, 필요해지면 `reserved`를 씁니다.
   - 이 표는 `TypeRole::None`인 텍스트에서만 읽습니다. 구간에 `type_role`이 있으면 역할이 이깁니다(`SpanFonts`와 같은 규칙).
   - 구간 번호가 범위 밖이거나, 한 구간 안에서 항목이 중복되거나, 표가 버퍼 밖을 가리키면 `ProtocolError`(NFR-7)이고, 측정은 그 레코드를 `Malformed`로 돌립니다.
   - 측정과 그리기는 구간 스타일을 만드는 같은 함수(`fontSize = metrics?.fontSize ?: role...`, `letterSpacing = metrics?.letterSpacing`)를 씁니다. 그러므로 `absolute_size`, `zoom`, 글꼴 배율 규칙이 노드 크기와 똑같이 구간에도 적용됩니다.
   - 덧붙이기만 합니다. 새 속성 종류이고 스키마 해시가 바뀝니다.
+10. 글자 크기의 배수로 쓰는 행간(이슈 #1139, [leader, provisional] (darkpyonix leader, 2026-11-30), Ember D59). CSS의 단위 없는 `line-height: 1.25`처럼, 행간을 sp가 아니라 그 텍스트 글자 크기의 몇 배로 정합니다. 레이블을 글자 크기의 1.2배, 1.25배로 짜는 화면은 지금 글자 크기를 바꿀 때마다 sp 행간을 다시 계산해 보내야 하고, `Button`, `Chip`, `TextField`의 레이블에는 그 sp 행간조차 없습니다.
+  - 속성 `LineHeightEm`, 속성 태그 231, 값은 `f32`(배수, 단위 없음)입니다. `Text`, `Button`(레이블), `Chip`(레이블), `TextField`(입력한 글자와 placeholder)가 받습니다. 오늘 텍스트 모양 속성을 받지 않는 위젯(`NavigationItem`, `Tabs`, 메뉴 항목)은 받지 않습니다. 메뉴 항목은 `Button`이지만 Rust API가 글자 모양 인자를 열지 않습니다.
+  - 줄 하나의 높이는 배수 × 그 노드의 글자 크기입니다. 글자 크기는 그리기와 같은 규칙으로 정해진 값입니다: `font_size` 재정의, 없으면 역할의 크기, 역할이 없으면 14. Renderer는 Compose의 `TextStyle.lineHeight = x.em`으로 그립니다. 구간마다 크기가 다른 텍스트(9번)에서도 기준은 노드의 글자 크기이고, Compose 문단 스타일의 `em`과 같은 뜻입니다. 줄 상자(첫 줄과 마지막 줄을 자르는지)는 같은 노드에 sp 행간을 준 경우와 같습니다.
+  - **`LineHeightEm`이 `LineHeight`(sp)보다 이깁니다.** 둘 다 오면 `LineHeightEm`을 쓰고 `LineHeight`는 무시합니다. 와이어는 둘 중 어느 것이 나중에 정해졌는지 알려 주지 않으므로 순서 대신 고정된 우선순위를 둡니다. 배수가 이기는 쪽인 것은, 배수는 글자 크기가 바뀌어도 맞는 값으로 남고 sp는 그렇지 않기 때문입니다. `LineHeightEm`이 지워지면 `LineHeight`, 그것도 없으면 역할의 행간으로 돌아갑니다.
+  - 유한하고 0보다 큰 값만 배수입니다. NaN, 0, 음수, 무한대는 지정하지 않은 것과 같고 `ProtocolError`가 아닙니다. `LineHeight`가 0과 NaN을 "지정 없음"으로 읽는 것과 같은 규칙입니다. Rust API는 그런 값을 받으면 속성을 보내지 않습니다.
+  - 측정(PR-2.1)의 `MeasureText` 요청 레코드가 같은 칸 `line_height_em: f32`를 96에 싣고, 레코드는 96바이트에서 **100바이트**가 됩니다. 뜻과 우선순위는 그리기와 같고(NaN 또는 0 이하이면 지정 없음), 측정과 그리기는 같은 해석 함수로 줄 높이를 정합니다. 그래서 측정한 높이와 그린 높이가 같습니다. 기존 칸의 위치는 바뀌지 않습니다.
+  - `absolute_size`와 `zoom`은 글자 크기에 적용되고, 행간은 그 글자 크기의 배수이므로 따로 적용하지 않습니다.
+  - Rust API: `Text`, `Button`, `Chip`, `TextField`의 함수형에 `line_height_em: impl Into<Option<f32>>`(기본 `None`)를 두고, 빌더에 `line_height_em(f32)`를 둡니다. 지정하지 않은 위젯은 지금과 같은 레코드를 보냅니다.
+  - 덧붙이기만 합니다. 새 속성 종류이고 요청 레코드가 커지므로 스키마 해시가 바뀝니다.
 
 수용 기준:
 1. 같은 HTML 텍스트를 측정한 값과 그린 값이 비트 단위로 같습니다(PR-2.1 기준 1). 아래 각 경우를 모두 확인합니다.
@@ -3374,6 +3867,13 @@ CSS가 크기와 글꼴을 정하는 텍스트(HTML 경로)를 그리고 재는 
 7. `SpanMetrics`가 오고 가고(곁 표 인코딩과 디코딩, 프로토콜 벡터), 범위 밖 구간 번호는 `ProtocolError`입니다(fr40_span_metrics_round_trip, fr40_span_metrics_out_of_range_is_protocol_error).
 8. 본문 14와 구간 28, 구간 자간 2dp가 섞인 문단, 한국어 줄바꿈, `absolute_size`, `zoom` 1.5에서 측정한 너비, 높이, 첫 기준선, 줄 수, 마지막 줄 폭이 그린 값과 비트 단위로 같습니다(pr2_measured_text_matches_the_drawn_text의 확장). 구간의 크기는 더 크게 그려지고 구간의 자간은 구간을 넓히며, 역할을 가진 텍스트에서는 무시됩니다(fr40_span_font_size_draws_larger, fr40_span_letter_spacing_widens_the_run, fr40_span_metrics_ignored_when_text_has_a_role).
 9. 그릴 때 `line_height = NaN`은 역할이 없는 텍스트에서 폰트 자체의 행간(normal)으로 그려지고, 측정한 값과 그린 값이 비트 단위로 같습니다(`fr40_normal_line_height_matches_the_drawn_text`). Rust 호스트에서 `line_height(f32::NAN)`은 NaN으로 전달되며 매 프레임 재전송되지 않습니다(`fr40_normal_line_height_does_not_reemit_every_frame`).
+10. CSS 글꼴 목록의 `-apple-system`과 `BlinkMacSystemFont`는 `Generic(SystemUi)`와 같게 해석합니다([leader, 2026-12-03], 이슈 #1109). 두 이름은 Chromium이 시스템 글꼴(macOS의 SF)로 읽는 별칭이고, 지금은 `System(name)`으로 와서 같은 이름의 설치 글꼴이 없어 해석되지 않고 건너뜁니다. 그러면 목록은 `sans-serif`로 떨어져 SF의 `trak` 자간이 빠진 채로 그려집니다. 해석은 `System(name)`을 시스템 글꼴 이름으로 찾기 전에 하는 렌더러의 CSS 패밀리 해석(`cssUiFontFamily`, `systemFontFamily`)에서 하므로 모든 Host가 같은 결과를 얻습니다. 측정과 그리기는 같은 해석 함수를 쓰므로 둘 다 같습니다. `fr40_apple_system_is_set_as_system_ui`: 13px 판그램("The quick brown fox jumps over the lazy dog", 43자)을 `[System("-apple-system"), System("BlinkMacSystemFont"), Generic(SansSerif)]`로 잰 너비가 `[Generic(SystemUi)]`로 잰 너비와 같고(0.01px 이내), 자간 없이 잰 너비보다 43 x 12/2048 x 13 = 3.28px 좁습니다(허용 0.5px). macOS에서만 검사하고, `trak` 표가 없는 플랫폼에서는 두 너비가 같음만 봅니다.
+11. 시스템 글꼴(SF)은 글꼴 크기에 맞춰 광학 크기 축 `opsz`를 정해 그리고 잽니다([leader, 2026-12-03], 이슈 #1109). SF는 `opsz` 17에서 96까지의 가변 글꼴이고, CoreText와 Chromium은 `opsz`를 글꼴 크기(pt)로 둡니다. 지금 렌더러는 글꼴이 불러진 상태인 `opsz` 17에 고정해 두어, 20px 이상에서 SF의 좁은 Display 설계가 아니라 Text 설계의 간격으로 그립니다. 값은 축 범위(17 이상 96 이하)로 자릅니다. 측정과 그리기는 같은 값을 쓰고, 굵기(`wght`)는 요청한 값을 그대로 둡니다. `fr40_system_ui_sets_sf_at_its_optical_size`: `system-ui` 판그램(위와 같음)의 너비를 11px, 13px, 20px에서 잰 값이, 각각 `opsz`를 그 크기로 복제한 `.AppleSystemUIFont`의 커닝된 너비에 `trak` 자간(`trak` 표의 보통 트랙, 글리프당 값/2048 x 크기)을 더한 기준값과 0.5px 이내이고, 기록해 둔 CoreText와 Chromium 너비 234.11(11px), 270.12(13px), 388.66(20px)과 1px 이내입니다. 11px의 `opsz`는 17로 자릅니다. 기준값 계산에 쓰는 `trak` 값은 11px +12, 13px -12, 20px -46 글꼴 단위(unitsPerEm 2048)입니다. macOS에서만 검사합니다. 20px 판그램은 이 변경 없이는 약 420.6px로 32px 넓습니다.
+12. `LineHeightEm`이 속성 태그 231의 `Float`로 인코딩되고 왕복하며, 이름 `line_height_em`으로 찾아지고 스키마 서술의 속성 목록 끝에 있습니다(`fr15_line_height_em_round_trips`).
+13. `Text`, `Button`, `Chip`, `TextField`의 `line_height_em = 1.25`가 그 노드에 `LineHeightEm=Float(1.25)` 하나를 보내고, NaN, 0, 음수는 아무것도 보내지 않으며, 지정하지 않은 위젯의 레코드는 그대로입니다(`fr15_text_takes_line_height_em`, `fr15_button_label_takes_line_height_em`, `fr15_chip_label_takes_line_height_em`, `fr15_text_field_takes_line_height_em`, `fr15_line_height_em_unset_values_send_nothing`).
+14. 20sp 텍스트에 `LineHeightEm` 1.25를 주면 줄 간격(한 줄의 기준선에서 다음 줄의 기준선까지)이 25dp로 그려지고, 같은 모양을 측정한 너비, 높이, 첫 기준선, 줄 수가 그린 값과 비트 단위로 같습니다. 역할이 있는 텍스트와 역할이 없는 텍스트 둘 다 확인하고, 줄 상자를 자르지 않는 역할 없는 텍스트는 한 줄이 25dp, 두 줄이 50dp입니다(`fr40_line_height_em_measures_as_drawn`). Rust의 측정 요청이 그 배수를 96에 싣고, 테스트용 측정기가 그 줄 높이로 답합니다(`fr40_line_height_em_travels_in_the_measure_request`).
+15. `LineHeight` 40sp와 `LineHeightEm` 1.25를 함께 준 20sp 텍스트는 줄 간격이 25dp이고, `LineHeightEm`이 NaN, 0, 음수이면 40dp입니다. 측정도 같습니다(`fr40_line_height_em_wins_over_line_height`).
+16. 20sp 레이블에 `LineHeightEm` 1.25를 준 `Button`, `Chip`, `TextField`의 레이블이 줄 간격 25dp로 그려지고, 같은 레이블에 `LineHeight` 25sp를 준 것과 같은 높이입니다(`fr15_button_label_line_height_em_draws_25dp`, `fr15_chip_label_line_height_em_draws_25dp`, `fr15_text_field_line_height_em_draws_25dp`).
 
 - HTML 화면의 접근성 배율(시스템 글꼴 배율을 `absolute_size` 텍스트에 어떻게 반영할지)은 아직 정하지 않았습니다. 검토 문서를 만들어 소유자가 정합니다. `absolute_size` 칸 자체는 어느 결정에서도 필요합니다.
 ### FR-41 Transform과 렌더러가 재생하는 애니메이션 (`Agreed`, 진행 중, 이슈 #105, PR #83)
@@ -3581,7 +4081,7 @@ offset 24  값                        property에 따라
 - `slot`은 한 속성에 여러 애니메이션이 동시에 걸리는 CSS의 경우를 위한 것입니다. 효력이 있는(활성이거나 fill로 값을 붙들고 있는) 것 중 `slot`이 가장 큰 것의 값이 보이고, 효력이 있는 것이 없으면 바탕값이 보입니다. CSS에서 animation이 transition을 덮고(transition은 slot 0, animation은 1부터), `animation-name` 목록의 뒤쪽이 앞쪽을 덮는 것(`animation-composition: replace`)이 이것으로 그대로 됩니다. Host가 끝나는 시점마다 다시 보낼 필요가 없습니다.
 - 열쇠를 노드와 속성 둘로만 두면 이 경우마다 Host가 끝 이벤트를 받아 다음 것을 다시 보내야 하고, 그 사이 한 프레임 동안 바탕값이 비칩니다. 그래서 1바이트를 더했습니다.
 
-**FromPresented.** 첫 키프레임의 `flags` 비트 0이 켜져 있으면 그 키프레임의 값은 무시하고, 새 애니메이션이 시작하는 프레임에 그 노드·속성에서 **보이고 있던 값**(다른 slot의 애니메이션 값이든 바탕값이든)을 씁니다. CSS transition이 진행 중에 목표가 바뀌면 지금 보이는 값에서 새 transition이 시작하는데, 지금 보이는 값을 아는 것은 렌더러뿐이기 때문입니다. 이것으로 되돌림에 튐이 없습니다.
+**FromPresented.** 첫 키프레임의 `flags` 비트 0이 켜져 있으면 그 키프레임의 값은 무시하고, 새 애니메이션이 시작하는 프레임에 그 노드·속성에서 **애니메이션이 보이고 있던 값**(어느 slot이든)을 씁니다. 그 노드·속성에서 재생 중인 애니메이션이 없으면 플래그를 무시하고 첫 키프레임의 값을 씁니다. 같은 배치의 `SetModifier`가 바탕값을 이미 끝 값으로 바꿔 두었으므로, 바탕값에서 시작하면 transition이 끝에서 끝으로 재생되기 때문입니다. CSS transition이 진행 중에 목표가 바뀌면 지금 보이는 값에서 새 transition이 시작하는데, 지금 보이는 값을 아는 것은 렌더러뿐이기 때문입니다. 이것으로 되돌림에 튐이 없습니다.
 - CSS의 "되돌림 단축"(진행 중인 transition을 출발값으로 되돌릴 때 길이를 진행한 만큼 줄이는 규칙)은 Host가 길이를 줄여 보냅니다. Host는 자기가 보낸 레코드와 시작 시각(아래 `Ready` 이벤트, 또는 자기가 정한 시각)을 알고, 되돌리는 시각을 마지막 `render_frame`의 `frame_time_nanos`에서 자기 단조 시계로 경과한 만큼 더해 추정합니다. 추정 오차는 한 프레임 이하이고, 튐은 FromPresented가 막으므로 오차는 길이에만 나타납니다.
 
 **시작 시각.**
@@ -3792,9 +4292,36 @@ FR-39의 compose-rust API가 같은 레코드를 씁니다. Compose의 이름을
 - `Modifier.graphics_layer { ... }`: 회전, 크기, 이동, 원점, 투명도를 받아 FR-41.1의 `Transform`과 `Alpha`로 내려갑니다.
 - `animate_float_as_state`, `animate_color_as_state`, `animate_offset_as_state` 같은 `animate_*_as_state`: 목표값이 바뀌면 `StartAnimation` 하나를 내고, 재생은 렌더러가 합니다. 반환값은 목표값입니다. 재생 중의 값은 Host가 보지 않습니다(D5).
 - 모션 역할(FR-24)이 기본이고, 길이와 곡선을 직접 주는 것은 탈출구라는 관계는 같습니다. `animate_*_as_state`는 길이와 곡선을 주지 않으면 `MotionRole::Standard`로 해석합니다.
+- **처음 값에서 시작하는 등장 애니메이션(이슈 #1116, [leader, 2026-12-03]).** `Animated<T>`에 `initial(value: T) -> Self`를 둡니다(`animate_float_as_state(1.0, spec).initial(0.0)`). 처음 값이 없으면 노드가 처음 받은 값이 출발점이고 그 뒤의 변경만 재생되므로, 처음 나타나는 노드를 움직여 들이려면 시작 값으로 한 번 그린 뒤 깃발을 바꿔야 했고 그 사이 시작 값이 멈춰 보였습니다. 와이어는 이미 됩니다: FR-41.2의 `start_time_nanos = 0`은 "이 배치가 처음 그려지는 프레임"이고, 바탕 수정자 확인은 배치를 다 적용한 뒤입니다.
+  - 처음 값이 있는 `Animated`가 노드에 **처음** 주어지면, 노드를 만드는 배치에 바탕값으로 목표값을, 그리고 `StartAnimation` 하나를 싣습니다: 키프레임 둘(처음 값, `from_presented` 끔. 목표값), `fill = Backwards`, `start_time_nanos = 0`, 그 `spec`의 길이와 곡선, slot 0. `Backwards`는 지연이 있을 때 지연 동안 처음 값이 보이게 합니다. 끝나면 바탕값인 목표값이 이어서 보이므로 경계에서 튐이 없습니다.
+  - 그 뒤의 변경은 지금과 같습니다. 같은 노드가 다시 구성되어도 등장 애니메이션은 다시 나가지 않습니다. 노드가 지워졌다 다시 만들어지면 새 노드이므로 다시 나갑니다.
+  - 모션 감소: FR-41.2대로 렌더러는 `StartAnimation`에 모션 감소를 적용하지 않습니다. `MotionRole`로 쓴 `spec`은 지금의 `animate_*_as_state`와 같이 Host가 해석합니다.
+  - 대상은 `animated_alpha`, `animated_background`, `animated_offset`입니다. 와이어 변경은 없습니다.
 - 수용 기준:
   1. compose-rust API로 쓴 `animate_float_as_state` 투명도 전환이, 같은 값을 직접 보낸 `StartAnimation`과 같은 레코드를 냅니다(`fr41_compose_api_emits_the_same_records`).
   2. 재생하는 동안 Host의 recomposition이 0번입니다(`fr41_compose_api_animation_does_not_recompose`).
+  3. 처음 값 0, 목표 1인 `animated_alpha`로 노드를 만들면, 만드는 배치에 바탕 `Alpha(1)`과 `StartAnimation` 하나가 들고, 키프레임이 0과 1, `fill = Backwards`, `start_time_nanos = 0`입니다(`fr41_compose_api_initial_value_starts_in_the_creating_batch`).
+  4. 렌더러 테스트(테스트 시계): 그 노드가 처음 그려지는 프레임의 알파가 0이고, 길이의 절반에서 곡선의 값, 끝난 뒤 1입니다. 1이 먼저 보이는 프레임이 없습니다(`fr41_initial_value_plays_from_the_first_frame`).
+  5. 같은 노드를 다시 구성해도 레코드가 더 나가지 않고, 목표를 바꾸면 지금처럼 `from_presented` 전환 하나가 나갑니다(`fr41_initial_value_applies_only_when_the_node_is_created`).
+  6. 처음 값이 없는 `Animated`는 지금과 같은 바이트를 냅니다(`fr41_without_an_initial_value_nothing_changes`).
+
+#### 반복하는 키프레임 애니메이션 (리더 승인 2026-11-30)
+
+`animated_alpha`, `animated_background`, `animated_offset`은 목표값이 바뀔 때 전환 하나를 재생합니다. 숨쉬기, 깜박임, 손 흔들기처럼 계속 되풀이하는 움직임은 FR-41.2의 `StartAnimation`이 이미 재생할 수 있지만(`iterations`의 +inf, `direction`, 키프레임마다의 곡선), Rust에는 노드 번호가 필요한 `start_animation(Animation)`뿐이고 `ui` 코드는 노드 번호를 보지 못합니다. 그래서 `ui`에 작성 API를 둡니다. 와이어는 그대로입니다.
+
+- `Modifier.keyframes(KeyframeAnimation)`를 모든 `ui` 노드에 붙입니다. Compose의 대응은 `rememberInfiniteTransition`과 `infiniteRepeatable`이고, CSS의 대응은 `@keyframes`와 `animation: name 2.4s infinite alternate`입니다. 키프레임은 FR-41.2의 다른 애니메이션처럼 Renderer가 재생하고, 재생하는 동안 Host는 recomposition하지 않습니다.
+- 값은 `KeyframeAnimation::alpha([(offset, value), ..])`, `::scale(..)`, `::rotation(..)`(도), `::translation(..)`(dp), `::transform(..)`(키프레임마다 `GraphicsLayer` 하나), `::background(..)`(`Paint`)로 만듭니다. 그 뒤 `.duration_ms(f32)`, `.delay_ms(f32)`, `.repeat(Repeat::Forever | Repeat::Times(f32))`(기본 `Forever`), `.direction(PlaybackDirection)`(기본 `Normal`), `.timing(Timing)`(모든 구간에 적용합니다. 키프레임마다의 곡선은 키프레임에 둡니다), `.origin(x, y)`(`Transform`만, 기본 0.5, 0.5)를 붙입니다. offset은 0에서 시작해 1에서 끝나고 줄어들지 않습니다.
+- 한 노드가 여러 개를 가질 수 있습니다(예: 크기로 숨쉬기, 투명도로 깜박임). 각각 자기 속성의 slot을 하나씩 가집니다.
+- 수명: 그 수정자를 가진 노드가 처음 구성되는 batch에서 `StartAnimation` 하나가 나가고, `KeyframeAnimation` 값이 바뀔 때만 다시 나가 처음부터 재생합니다. 수정자를 떼거나 노드가 트리를 떠나면 `ControlAnimation(Cancel)`이 나갑니다. 재생하는 동안 경계를 건너는 것은 없습니다.
+- 모션 감소: FR-41.2의 렌더러는 `StartAnimation`을 기록된 대로 재생하고 감소는 Host에 맡깁니다. 여기서는 Host가 정합니다. `use_reduced_motion()`이 켜져 있는 동안 이 수정자는 아무것도 시작하지 않고, 노드는 첫 키프레임(offset 0, 목록의 첫 항목)의 값을 보입니다. `direction`이 무엇이든 같고, 노드에 같은 종류의 값(`alpha`, `background`, `graphics_layer`)이 있어도 그 위에 이 값을 그립니다. 그래서 멈춘 모습은 작성자가 고릅니다: 움직임이 없을 때 보일 자세를 offset 0의 키프레임으로 둡니다(예: 레이더 스윕은 0도, 맥박 고리는 크기 1과 투명도 1). 같은 종류의 애니메이션이 여럿이면 나중에 붙인 것의 첫 키프레임입니다. 꺼지면 애니메이션이 시작합니다.
+- 와이어 변경도 스키마 변경도 없습니다. Host가 `StartAnimation`과 `ControlAnimation`으로 옮기는 일입니다.
+- 포크: 해당 없음.
+- 수용 기준:
+  1. 숨쉬기 애니메이션(크기 1 → 1.05 → 1, 2400 ms, `Forever`)이 `StartAnimation`을 정확히 하나 내고, 그 바이트가 손으로 만든 레코드와 같습니다(`fr41_4_keyframes_emit_one_start_record`).
+  2. 그 뒤 10초 동안의 프레임에서 Host는 batch를 보내지 않고 recomposition이 0번입니다(`fr41_4_keyframes_play_without_batches`).
+  3. 수정자를 떼면 Cancel 하나가 나갑니다(`fr41_4_removing_keyframes_cancels`).
+  4. 모션 감소가 켜져 있으면 아무것도 시작하지 않고 첫 키프레임의 값이 그려집니다. 끄면 시작합니다(`fr41_4_keyframes_respect_reduced_motion`).
+  5. 렌더러: 무한 반복하는 `Alternate` 투명도 애니메이션이 100번 반복한 뒤에도 재생 중입니다(`fr41_4_keyframes_repeat_forever`).
 
 #### 비용
 
@@ -3956,7 +4483,7 @@ Host는 디스플레이 배율(밀도)을 모르고 바뀐 것도 모릅니다. 
 2. 키 하나를 눌렀다 떼면 `OnKeyDown` 다음에 같은 `code`의 `OnKeyUp`이 옵니다(fr45_key_up_follows_key_down).
 3. 핸들러가 없는 노드에는 두 이벤트 모두 경계를 건너지 않습니다(fr45_unregistered_nodes_get_no_events).
 
-### FR-46 노드 단위 포인터 이벤트 (`Agreed`, dioxus-compose 소유자 결정 D8, 이슈 #116)
+### FR-46 노드 단위 포인터 이벤트 (`Agreed`, dioxus-compose 소유자 결정 D8, 이슈 #116, 개정 이슈 #1116 [leader, 2026-12-03])
 
 요청한 쪽: dioxus-compose FR-34.5 수용 기준 1(포인터 이동, hover, `:hover`/`:active`)과 2(`mousedown`/`mouseup`, `dblclick`, `contextmenu`, `wheel`, 드래그, 포인터 캡처). dioxus-compose의 고정 rev에는 포인터 이벤트가 없고, FR-18.1이 8-15를 제스처용으로 예약만 해 두었습니다. HTML 경로는 `blitz-dom`이 만든 표시 목록을 Host가 직접 적중 판정하므로(FR-42), Renderer에 필요한 것은 "어느 HTML 상자인가"가 아니라 "구독한 노드 안에서 포인터가 어떻게 움직였는가"입니다. 그래서 위젯마다 제스처를 나누는 대신 **이벤트 하나에 종류 칸을 둡니다.**
 
@@ -4005,14 +4532,16 @@ Host는 디스플레이 배율(밀도)을 모르고 바뀐 것도 모릅니다. 
 
 - **캡처는 암묵적입니다.** `Down`을 받은 노드(`Down`을 구독한 노드)는 그 포인터의 `Up`이나 `Cancel`까지 모든 `Move`와 `Up`을 받습니다. 포인터가 노드 밖으로 나가도 마찬가지이고 좌표는 노드 밖(음수 포함)일 수 있습니다. 경계선 끌기처럼 빠르게 벗어나는 동작이 이것으로 됩니다. 캡처 중에는 다른 노드가 `Enter`, `Leave`, `Move`를 받지 않습니다. 캡처한 노드가 지워지면 이벤트는 조용히 버려지고 `Cancel`은 가지 않습니다. 받을 노드가 없기 때문입니다.
 - 명시적 해제 명령은 두지 않습니다. 끝은 `Up`과 `Cancel`뿐이고, 경계 진입점도 명령도 늘지 않습니다(PR-2).
-- **`Move`는 프레임당 노드마다 최대 한 건입니다.** 포인터 이벤트는 프레임보다 자주 오므로 합치지 않으면 한 프레임에 VirtualDom이 여러 번 돕니다(18.1의 `DragMove`와 같은 이유). Renderer가 가장 최근 위치, `buttons`, `modifiers`를 쥐고 있다가 프레임 시작에 한 건으로 보냅니다. `Wheel`은 델타를 더해 프레임당 한 건으로 합칩니다(`delta_mode`가 다르면 합치지 않고 따로). `Enter`, `Leave`, `Down`, `Up`, `Cancel`, `ContextMenu`는 합치지 않으며, 보내기 전에 쥐고 있던 `Move`를 먼저 내보내 순서가 바뀌지 않게 합니다. 합치는 상태는 노드마다 고정 크기라 정상 상태에서 할당하지 않습니다(NFR-9).
+- **`Move`는 프레임당 노드마다 최대 한 건입니다.** 포인터 이벤트는 프레임보다 자주 오므로 합치지 않으면 한 프레임에 VirtualDom이 여러 번 돕니다(18.1의 `DragMove`와 같은 이유). Renderer가 가장 최근 위치, `buttons`, `modifiers`를 쥐고 있다가 프레임 시작에 한 건으로 보냅니다. `Wheel`은 합치지 않습니다. 휠 하나가 레코드 하나이고, 그 휠을 Compose가 처리하기 전에 같은 호출 안에서 보냅니다. 핸들러의 답이 그 휠에 대한 것이어야 하기 때문입니다(46.5, 이슈 #1116, [leader, 2026-12-03]). 트랙패드의 팬(Compose의 `PanStart`, `PanMove`, `PanEnd`, FR-80.1.5)도 `Wheel`로 보냅니다. `PanMove`의 이동량을 `delta_mode = Pixel`, 휠과 같은 부호(양수가 아래로 스크롤)로 싣고, `PanStart`와 `PanEnd`는 이동량이 없으므로 보내지 않습니다. 그래서 휠을 구독한 노드는 창이 트랙패드를 팬으로 보내도 지금처럼 트랙패드를 듣습니다. Linux X11의 트랙패드는 처음부터 휠로 오므로 이미 `Wheel`입니다. `Enter`, `Leave`, `Down`, `Up`, `Cancel`, `ContextMenu`는 합치지 않으며, 보내기 전에 쥐고 있던 `Move`를 먼저 내보내 순서가 바뀌지 않게 합니다. 합치는 상태는 노드마다 고정 크기라 정상 상태에서 할당하지 않습니다(NFR-9).
 - 호출은 PR-1대로 같은 스레드의 `dispatch_event` 직접 호출이고, 큐나 스레드가 늘지 않습니다.
 
 #### 46.5 소비
 
 핸들러의 동기 반환값을 `Clicked`와 같이 읽습니다(FR-12). 0이 아니면 소비로 보아 그 이벤트는 위로 올라가지 않고, Compose의 클릭, 스크롤, 선택 같은 기본 동작도 하지 않습니다. 0이면 가장 가까운 구독한 조상으로, 그다음에는 평소 처리로 넘어갑니다. `Wheel`을 소비하지 않으면 감싸는 `ScrollColumn`이 스크롤합니다. IME 조합 중에도 포인터 이벤트는 막지 않습니다(키 이벤트와 다릅니다). 조합 자체를 바꾸지 않기 때문입니다.
 
-`Wheel`과 `Move`는 프레임 시작에 합쳐 보내므로(46.4) 핸들러의 답이 Compose가 그 입력을 처리한 뒤에 옵니다. 그래서 Renderer는 그 노드의 직전 `Wheel` 답을 다음 휠에 적용합니다. 소비하는 핸들러가 있어도 제스처의 첫 프레임 휠은 감싸는 스크롤로 넘어갈 수 있습니다. `Move`의 소비는 조상 구독 노드로 올라가는 것만 막고 Compose의 기본 동작은 막지 않습니다. 이동을 소비하면 주변의 클릭이 취소되기 때문입니다().
+`Wheel`의 소비는 그 휠에 적용됩니다. Renderer는 휠(그리고 트랙패드의 `PanMove`)을 받은 그 호출 안에서, 포인터와 구독 노드 사이의 어느 스크롤 컨테이너보다 먼저 구독 사슬(가장 깊은 구독 노드부터)에 보냅니다. 소비되면 그 휠로는 아무 컨테이너도 스크롤하지 않고, 소비되지 않으면 가장 안쪽 컨테이너가 스크롤합니다. 첫 휠도 마지막 휠도 같은 규칙입니다. 보내는 자리는 둘입니다. 가장 깊은 구독 노드가 스크롤 컨테이너 안에 있으면 그 노드의 차례에 보냅니다(Compose의 `Main` 단계는 안쪽부터이므로 컨테이너보다 먼저입니다). 구독 노드가 스크롤 컨테이너 바깥에 있으면, Renderer가 그 컨테이너의 스크롤 수정자 바로 안쪽에 둔 휠 관문의 차례에 보냅니다. 그 관문은 휠 구독 노드가 위에 있는 컨테이너에만 붙고, 휠 하나는 어느 길로든 한 번만 보냅니다. **Compose와 같은 예외가 하나 있습니다.** 앞의 휠로 시작한 부드러운 스크롤 애니메이션이 아직 도는 컨테이너는 다음 휠을 바로 자기 것으로 가져갑니다(Compose의 휠 스크롤 규칙). 그 휠도 구독 노드에 가지만, 소비해도 그 컨테이너의 스크롤을 막지 못합니다. 그 이동량을 막으려면 FR-80.1의 `PreScroll`로 가져갑니다. `PreScroll`은 애니메이션이 내는 이동량마다 오기 때문입니다. `Move`의 소비는 조상 구독 노드로 올라가는 것만 막고 Compose의 기본 동작은 막지 않습니다. 이동을 소비하면 주변의 클릭이 취소되기 때문입니다().
+
+**자식이 스크롤하는 동안의 터치.** 안쪽 스크롤 컨테이너가 끌기를 가져간 뒤에도, 그 포인터를 받던 조상 구독 노드는 `Up`까지 `Move`를 받습니다(프레임당 한 건, 자기 좌표). 컨테이너가 끌기를 가져간 것은 `Cancel`이 아닙니다. Renderer는 Compose가 그 변화를 소비했는지로 포인터 레코드를 거르지 않기 때문입니다. `Cancel`은 46.2대로 OS나 플랫폼이 입력을 가져갈 때만 옵니다(Android의 부모 뷰가 가로챌 때, iOS의 시스템 제스처, 창이 비활성이 될 때). 그래서 조상이 받는 `Move`의 위치는 손가락의 위치이지 내용의 위치가 아니며, 내용도 같이 움직입니다. 당겨서 열기처럼 스크롤과 나눠 가져야 하는 동작은 `Move`가 아니라 FR-80.1로 만듭니다(이슈 #1116, [leader, 2026-12-03]).
 
 #### 46.6 수용 기준
 
@@ -4023,7 +4552,7 @@ Host는 디스플레이 배율(밀도)을 모르고 바뀐 것도 모릅니다. 
 5. `Primary`, `Secondary`, `Tertiary`, `Back`, `Forward`를 각각 누르면 `button`과 `buttons`가 위 비트대로 옵니다. `Back`이 `Secondary`나 `Tertiary`로 합쳐지지 않습니다(fr46_button_bits_match_compose_pointer_buttons).
 6. 같은 자리를 빠르게 두 번 누르면 두 번째 `Down`과 `Up`의 `click_count`가 2입니다(fr46_double_press_reports_click_count_two).
 7. Control 누르고 클릭(macOS)과 오른쪽 버튼 누름이 각각 `ContextMenu` 한 건이고 `Down`은 나가지 않습니다. 핸들러가 소비하면 기본 메뉴가 뜨지 않습니다(fr46_context_menu_kind_and_consume).
-8. `Wheel`은 `delta_x`, `delta_y`, `delta_mode`를 싣고, 한 프레임의 여러 휠이 더해져 한 건으로 옵니다. 소비하지 않으면 감싸는 `ScrollColumn`이 스크롤합니다(fr46_wheel_deltas_sum_per_frame_and_pass_through).
+8. `Wheel`은 `delta_x`, `delta_y`, `delta_mode`를 싣고 휠 하나에 한 건으로 옵니다. 소비하지 않으면 감싸는 `ScrollColumn`이 스크롤합니다(fr46_wheel_is_sent_once_per_wheel_event_and_passes_through).
 9. `Down`을 받은 노드는 포인터가 밖으로 나가도 `Up`까지 `Move`를 받고, 그동안 다른 노드는 `Enter`, `Move`를 받지 않습니다(fr46_capture_keeps_moves_after_leaving_bounds).
 10. `Cancel`이 오면 눌림과 캡처가 끝납니다. 캡처한 노드가 지워지면 에러 없이 버려집니다(fr46_cancel_ends_capture, fr46_removed_capture_node_drops_silently).
 11. `rotate(30deg)`한 노드에서 좌표가 변환 전 공간으로 옵니다. 역행렬이 없는 변환에서는 이벤트가 가지 않습니다(fr46_coordinates_are_mapped_back_through_transform).
@@ -4032,10 +4561,17 @@ Host는 디스플레이 배율(밀도)을 모르고 바뀐 것도 모릅니다. 
 14. 모르는 `kind`는 `ProtocolError`이고 프로세스는 계속 돕니다(nfr7_unknown_pointer_kind_is_a_protocol_error).
 15. 터치에서 `Enter`는 `Down` 앞, `Leave`는 `Up` 뒤에 옵니다. 실제 마우스, 펜, 터치의 입력 확인과 `Back`/`Forward` 버튼은 기기에서 손으로 확인하고 §6과 같은 방식으로 기록합니다.
 16. 구독한 노드 천 개가 있는 장면에서 포인터를 움직이는 프레임의 시간이 NFR-9 예산 안이고, 정상 상태 할당이 0입니다. 수치를 이 항목에 기록합니다.
+17. `ScrollColumn`을 감싼 `Box`가 휠을 구독하고 소비하면, 첫 휠부터 `ScrollColumn`이 움직이지 않습니다. 소비를 멈춘 다음 휠부터는 바로 그 휠이 `ScrollColumn`을 움직이고, 먹히는 휠이 없습니다(fr46_wheel_consumption_applies_to_the_same_wheel).
+18. `ScrollColumn` 안의 구독 노드와 바깥 구독 노드가 둘 다 휠을 구독하면 안쪽이 먼저 받고, 안쪽이 소비하면 바깥은 받지 않으며 컨테이너도 움직이지 않습니다(fr46_inner_wheel_subscriber_is_asked_first).
+19. 앞의 휠로 부드러운 스크롤 애니메이션이 도는 `ScrollColumn` 위에서 다음 휠은 구독 노드가 소비해도 그 컨테이너를 움직이고, 같은 구독 노드가 FR-80.1의 `PreScroll`을 다 가져가면 움직이지 않습니다(fr46_wheel_during_a_scroll_animation_follows_compose).
+20. 휠 구독 노드가 없는 화면의 스크롤 컨테이너에는 휠 관문이 붙지 않습니다(fr46_no_wheel_gate_without_a_wheel_subscriber).
+21. 장면에 보낸 트랙패드의 `PanMove`가 휠 구독 노드에 `Wheel`, `delta_mode = Pixel`로 오고, `PanStart`와 `PanEnd`는 오지 않습니다(fr46_trackpad_pan_is_sent_as_wheel).
+22. 터치로 안쪽 `ScrollColumn`을 끄는 동안 바깥 구독 노드가 `Up`까지 `Move`를 프레임당 한 건씩 받고 `Cancel`을 받지 않습니다(데스크톱 렌더러 테스트의 터치 입력, fr46_ancestor_keeps_moves_while_a_child_scroll_drags). Android(계측 또는 Robolectric, fr46_android_ancestor_keeps_moves_while_a_child_scroll_drags)에서도 같고, iOS는 시뮬레이터에서 손으로 확인해 이 항목에 적습니다.
+23. **NFR-9 측정: 합치지 않는 휠의 비용.** 휠을 구독한 노드가 바깥과 안쪽에 하나씩 있는 화면에서, 트랙패드가 240Hz로 보내는 휠을 60Hz 프레임으로 2초 이어 가면: 프레임당 Host 호출 수가 그 프레임에 창이 전한 휠 수 × 구독 사슬에서 그 휠을 받은 노드 수(이 배치에서 4 × 2 = 8) 이하이고, 휠 하나가 사슬에서 두 번 보내지는 일이 없으며, 정상 상태 할당이 Host와 Renderer 모두 0이고, 그 호출들에 쓴 Host 시간의 합이 프레임 시간 예산의 10%(NFR-9) 안입니다. 프레임당 호출 수, 호출당 p50과 p99, 프레임당 합계를 이 항목에 적습니다(fr46_nfr9_trackpad_wheel_calls_per_frame_are_bounded).
 
 #### 46.7 비용
 
-이벤트 태그 하나(8), 속성 둘(67 재사용, 140), 이벤트 페이로드 모양 하나. 구독하지 않은 화면에는 비용이 없습니다. `pointer_id`는 터치와 펜에서 플랫폼이 준 포인터 번호이고, 접촉이 끝나면 다른 접촉이 다시 쓸 수 있습니다. 다중 터치에서는 접촉마다 따로 `Enter`, `Down`, `Up`, `Leave`가 옵니다.
+이벤트 태그 하나(8), 속성 둘(67 재사용, 140), 이벤트 페이로드 모양 하나. 구독하지 않은 화면에는 비용이 없습니다. `pointer_id`는 터치와 펜에서 플랫폼이 준 포인터 번호이고, 접촉이 끝나면 다른 접촉이 다시 쓸 수 있습니다. 다중 터치에서는 접촉마다 따로 `Enter`, `Down`, `Up`, `Leave`가 옵니다. 휠을 합치지 않으므로 트랙패드에서는 프레임당 휠 레코드가 한 건보다 많습니다. 답이 그 휠에 대한 것이려면 피할 수 없는 비용이고, 그 상한과 실제 값은 46.6 기준 23이 잽니다. 휠을 구독하지 않은 노드에는 여전히 아무것도 가지 않습니다.
 
 ### FR-47 커서 모양과 글자 선택 가능 여부 (`Agreed`, dioxus-compose 소유자 결정 D8, 이슈 #116)
 
@@ -4087,28 +4623,37 @@ Host는 디스플레이 배율(밀도)을 모르고 바뀐 것도 모릅니다. 
 
 #### 48.1 규칙
 
-1. **등록은 `asset(AssetKind::Font, bytes)`입니다.** 돌려받는 id는 FR-40의 `font` 목록의 `Asset(id)`에 그대로 넣습니다. 같은 바이트는 같은 id입니다(FR-16.4 3). 글꼴 파일이 TrueType, OpenType(`.ttf`, `.otf`), 그리고 그 모음(`.ttc`)인지는 Renderer가 바이트로 알아보며, 그 종류를 `kind`에 따로 싣지 않습니다. WOFF와 WOFF2는 Host가 풀어서 보냅니다(풀기는 CSS 쪽 도구가 하는 일이고 Renderer는 압축을 모릅니다). 알아볼 수 없는 바이트는 `ProtocolError`이고 그 id는 등록되지 않습니다.
-2. **굵기와 기울임은 파일에서 읽습니다.** 한 글꼴 패밀리의 굵기마다 파일이 따로이면 Host가 `@font-face`마다 등록하고, FR-40의 목록에 CSS가 고른 face의 id를 넣습니다. 레코드에 굵기와 기울임 칸을 새로 만들지 않습니다. 가변 글꼴은 `wght` 축을 `font_weight`가 정하는 값으로 씁니다.
+1. **등록은 `asset(AssetKind::Font, bytes)`입니다.** 돌려받는 id는 FR-40의 `font` 목록의 `Asset(id)`에 그대로 넣습니다. 같은 바이트는 같은 id입니다(FR-16.4 3). 글꼴 파일이 TrueType, OpenType(`.ttf`, `.otf`), 그리고 그 모음(`.ttc`)인지는 Renderer가 바이트로 알아보며, 그 종류를 `kind`에 따로 싣지 않습니다. WOFF와 WOFF2는 Host가 풀어서 보냅니다(풀기는 CSS 쪽 도구가 하는 일이고 Renderer는 압축을 모릅니다). 풀지 않은 WOFF와 WOFF2 바이트는 모든 플랫폼에서 `ProtocolError`이고 등록되지 않습니다. Skia가 WOFF를 읽을 수 있는 플랫폼도 같습니다. 같은 바이트가 어떤 OS에서는 그려지고 다른 OS에서는 거절되지 않게 동작을 하나로 둡니다(리더 결정 2026-12-03). 알아볼 수 없는 바이트도 `ProtocolError`이고 그 id는 등록되지 않습니다. Android도 같습니다. 플랫폼의 글꼴 읽기가 읽지 못한 파일 대신 시스템 글꼴을 돌려주더라도, Renderer가 바이트를 글꼴로 알아보지 못하면 등록하지 않습니다.
+2. **굵기와 기울임은 파일에서 읽습니다.** 한 글꼴 패밀리의 굵기마다 파일이 따로이면 Host가 `@font-face`마다 등록하고, FR-40의 목록에 CSS가 고른 face의 id를 넣습니다. 레코드에 굵기와 기울임 칸을 새로 만들지 않습니다. 가변 글꼴은 `wght` 축을 `font_weight`가 정하는 값으로 씁니다. Android도 같습니다. Android의 글꼴 읽기는 축을 따로 지정해야 하므로, Renderer가 굵기마다 그 값의 `wght`로 face를 만듭니다(리더 결정 2026-12-03).
 3. **목록의 해석은 FR-40 그대로입니다.** 앞에서부터 처음 해석되는 것을 쓰고, 없는 id는 `ProtocolError`와 함께 다음 항목으로 넘어갑니다. 글꼴에 없는 글자(글리프)는 목록의 다음 글꼴로 넘어가는 것이 CSS의 규칙입니다. 아이콘 글꼴은 사설 영역 글자만 갖고 있어서 이 규칙이 그대로 필요합니다.
 4. **사설 영역(U+E000 이후)도 그 글꼴로 그립니다.** 기본 글꼴 쪽이 먼저 글리프를 낚아채지 않도록, 목록 앞의 글꼴이 글자를 가지고 있으면 그것을 씁니다.
-5. **수명.** 등록한 글꼴은 `ReleaseAsset(id)`까지 살고 Host가 소유합니다(FR-16.2 4). `'static` 바이트를 쓰는 `asset()`(FR-16.4)은 Host가 끝날 때까지 두는 것이 기본이고, 쓰다가 내리고 싶은 경우를 위해 `release_asset(id)`를 작성 API에 둡니다. 새 경계 진입점이 아니라 배치에 `ReleaseAsset`을 싣는 길입니다. 내린 글꼴의 id를 목록에 둔 텍스트는 다음 갱신에서 규칙 3대로 다음 글꼴로 넘어가고 `ProtocolError`가 한 번 옵니다. 글꼴을 내려도 이미 지난 프레임의 그림이 깨지지 않고, 다음 프레임부터 바뀝니다.
-6. **측정과 그리기가 같은 글꼴을 풉니다**(FR-40). 등록한 글꼴이 아직 디코딩 전이어도 측정 호출(PR-2.1)이 그리기와 같은 값을 돌려줍니다. Renderer는 등록 호출 안에서 바이트를 복사하고 글꼴 얼굴을 한 번 만듭니다(FR-16.2 2).
+5. **수명.** 등록한 글꼴은 `ReleaseAsset(id)`까지 살고 Host가 소유합니다(FR-16.2 4). `'static` 바이트를 쓰는 `asset()`(FR-16.4)은 Host가 끝날 때까지 두는 것이 기본이고, 쓰다가 내리고 싶은 경우를 위해 `release_asset(id)`를 작성 API에 둡니다. 새 경계 진입점이 아니라 배치에 `ReleaseAsset`을 싣는 길입니다. 내린 글꼴의 id를 목록에 둔 텍스트는 다음 갱신에서 규칙 3대로 다음 글꼴로 넘어가고 `ProtocolError`가 한 번 옵니다. 글꼴을 내려도 이미 지난 프레임의 그림이 깨지지 않고, 다음 프레임부터 바뀝니다. **글꼴을 내리면 바이트도 놓습니다**(리더 결정 2026-12-03). `register_owned`로 넘긴 바이트(`@font-face`에서 읽은 글꼴)는 Host가 내리는 순간 해제하고, Renderer는 `ReleaseAsset`을 받으면 그 글꼴의 바이트와 face를 어디에도 붙잡아 두지 않습니다. 내린 뒤에도 프로세스가 끝날 때까지 남는 바이트는 결함입니다. `'static` 바이트는 Host 쪽에 해제할 것이 없고, Renderer 쪽 복사본은 같이 놓습니다.
+6. **측정과 그리기가 같은 글꼴을 풉니다**(FR-40). 등록한 글꼴이 아직 디코딩 전이어도 측정 호출(PR-2.1)이 그리기와 같은 값을 돌려줍니다. Renderer는 등록 호출 안에서 바이트를 복사하고 글꼴 얼굴을 한 번 만듭니다(FR-16.2 2). 글꼴 목록을 푸는 규칙과 그 문제 보고는 글자를 그리는 모든 위젯에 같습니다. `Text`, 버튼 라벨, `TextField`, 코드 편집기, 측정 호출이 한 해석을 쓰고, 어느 것도 문제를 버리지 않습니다. 위젯이 풀어 둔 글꼴 목록은 그 목록이 가리키는 에셋이 무엇인지(등록, 해제, 같은 id의 재등록)에 따라 다시 풀립니다. 등록된 에셋의 개수로 판단하지 않습니다. 개수는 한 배치에서 하나를 내리고 하나를 등록하면 그대로이기 때문입니다(리더 결정 2026-12-03).
 7. 글꼴 패밀리 이름으로 찾는 길을 만들지 않습니다. 이름 해석은 Host의 `@font-face` 표(CSS)가 하고 Renderer에는 id만 옵니다. `System(name)`은 시스템에 설치된 패밀리용이고 등록한 글꼴과 섞이지 않습니다.
 
 #### 48.2 수용 기준
 
-1. codicon 같은 아이콘 글꼴 바이트를 `asset(AssetKind::Font, ...)`로 등록하고 `font`의 목록 `[Asset(id), Generic(SansSerif)]`을 쓴 텍스트의 사설 영역 한 글자가 그 글꼴로 그려지고 크기가 0이 아닙니다(fr48_registered_icon_font_draws_private_use_glyph, FR-40 기준 2와 같은 확인).
+1. codicon 같은 아이콘 글꼴 바이트를 `asset(AssetKind::Font, ...)`로 등록하고 `font`의 목록 `[Asset(id), Generic(SansSerif)]`을 쓴 텍스트의 사설 영역 한 글자가 그 글꼴로 그려지고 크기가 0이 아닙니다. 너비가 그 글꼴의 advance와 같고, 화면을 찍은 그림에서 그 글리프의 모양이 그 자리에 있습니다(fr48_registered_icon_font_draws_private_use_glyph, FR-40 기준 2와 같은 확인).
 2. 같은 바이트를 두 번 등록하면 같은 id가 나오고 두 번째 등록은 큐에 들어가지 않습니다(fr48_same_font_bytes_register_once).
-3. 굵기가 다른 두 파일을 등록하고 두 텍스트가 각자의 id를 쓰면 다른 굵기로 그려집니다. 가변 글꼴에 `font_weight` 300과 700을 주면 다른 굵기로 그려집니다(fr48_weight_comes_from_the_font_file).
+3. 굵기가 다른 두 파일을 등록하고 두 텍스트가 각자의 id를 쓰면 다른 굵기로 그려집니다. 가변 글꼴에 `font_weight` 300과 700을 주면 다른 굵기로 그려지고, Android에서도 같습니다(fr48_weight_comes_from_the_font_file). 같은 패밀리의 보통 파일과 기울임 파일을 스택에 두면 `italic` 텍스트는 기울임 파일로 그려집니다(fr48_slant_comes_from_the_font_file).
 4. 글리프가 없는 글자는 목록의 다음 글꼴로 넘어갑니다(fr48_missing_glyph_falls_to_next_font).
-5. `ReleaseAsset` 뒤 그 id를 쓰는 텍스트는 `ProtocolError`와 함께 다음 글꼴로 그려지고 프로세스는 계속 돕니다(fr48_released_font_falls_back_with_protocol_error).
-6. 알아볼 수 없는 바이트는 `ProtocolError`이고 등록되지 않습니다(nfr7_garbage_font_bytes_are_a_protocol_error).
-7. 등록된 글꼴을 쓰는 텍스트의 측정값과 그린 값이 같습니다(FR-40 기준 1을 글꼴 에셋으로 반복, fr48_measure_and_draw_agree_for_registered_font).
-8. 정상 프레임(등록도 해제도 없는)에서 Host 쪽 할당이 0입니다(NFR-9).
+5. `ReleaseAsset` 뒤 그 id를 쓰는 텍스트는 `ProtocolError`와 함께 다음 글꼴로 그려지고 프로세스는 계속 돕니다. `Text`, 버튼 라벨, `TextField`, 코드 편집기가 모두 그렇고, 측정 호출도 다음 글꼴의 값을 돌려줍니다. 오류는 노드마다 한 번이고, 측정 호출에서는 요청이 몇 번이든 한 번입니다(fr48_released_font_falls_back_with_protocol_error).
+6. 알아볼 수 없는 바이트는 Android를 포함한 모든 플랫폼에서 `ProtocolError`이고 등록되지 않습니다(nfr7_garbage_font_bytes_are_a_protocol_error). 풀지 않은 WOFF와 WOFF2 바이트도 모든 플랫폼에서 `ProtocolError`이고 등록되지 않습니다(nfr7_woff_font_bytes_are_a_protocol_error).
+7. 등록된 글꼴을 쓰는 텍스트의 측정값과 그린 값이 같습니다(FR-40 기준 1을 글꼴 에셋으로 반복). 글꼴을 등록한 배치 바로 뒤, 그 글꼴로 아직 아무 텍스트도 그려지지 않았을 때의 측정값도 나중에 그린 값과 같습니다(fr48_measure_and_draw_agree_for_registered_font).
+8. 정상 프레임(등록도 해제도 없는)에서 Host 쪽 할당이 0입니다(NFR-9, fr48_a_frame_naming_a_registered_font_allocates_nothing).
+9. `register_owned`로 등록한 글꼴을 `release_asset`으로 내리면 다음 배치 뒤 Host가 그 바이트를 해제하고, Renderer도 `ReleaseAsset` 뒤 그 바이트를 붙잡아 두지 않습니다(fr48_released_owned_font_bytes_are_freed, fr48_a_released_font_lets_go_of_its_bytes).
+10. 한 배치에서 글꼴 하나를 내리고 다른 에셋을 등록해 등록 개수가 그대로여도, 내린 글꼴을 쓰던 `TextField`와 코드 편집기가 다음 글꼴로 넘어가고 `ProtocolError`를 냅니다(fr48_font_cache_follows_asset_identity).
+11. **플랫폼 범위**(리더 결정 2026-12-03). SPEC이 정한 모든 Renderer에서 확인해야 `Done`입니다.
+    - 데스크톱 JVM(개발 셸, GraalVM 이미지와 같은 소스): 기준 1부터 7, 9, 10의 시험이 `./kotlin test -p jvm`에서 통과합니다(`FontAssetTest`, `FontStackTest`).
+    - Kotlin/Native macOS(Skia, CoreText), Linux(Skia, FreeType), Windows(Skia, DirectWrite): 기준 1, 3, 4, 6, 7의 같은 이름 시험이 공유 시험 파일로 각 모듈의 `./kotlin test -m macos`, `-m linux`, `-m windows`에서 통과합니다.
+    - iOS: 같은 공유 시험이 시뮬레이터의 `./kotlin test -m ios`에서 통과합니다.
+    - Web(Kotlin/Wasm, 같은 Skia 파일): 같은 공유 시험이 브라우저에서 통과합니다.
+    - Android: Galaxy Z Flip 4(SM-F721N)에서 adb로 확인합니다(fr48_android_device_check). 시험 화면을 띄워 `screencap`으로 기준 1의 글리프와 기준 3의 가변 글꼴 300, 700의 다른 굵기를 확인하고, 깨진 바이트와 WOFF를 등록했을 때 logcat에 `ProtocolError`가 하나씩 나오고 `FATAL EXCEPTION`이 없음을 확인합니다(기준 6). 사람 손으로 확인하는 항목이며, 결과는 날짜와 기기, 빌드를 이 줄 아래에 적습니다.
+    - Rust 쪽 기준 2, 8, 9는 `cargo test`에서 통과합니다.
 
 #### 48.3 비용
 
-새 레코드도 태그도 없습니다. 스키마 해시가 움직이지 않습니다. 작성 API에 `release_asset(id)` 하나. Renderer는 글꼴 바이트의 형식 판별과 가변 글꼴 축 지정이 필요합니다.
+새 레코드도 태그도 없습니다. 스키마 해시가 움직이지 않습니다. 작성 API에 `release_asset(id)` 하나. Renderer는 글꼴 바이트의 형식 판별(WOFF와 WOFF2 거절 포함, 모든 플랫폼에서 같은 판별)과 가변 글꼴 축 지정(Android 포함)이 필요합니다. Host는 `register_owned`의 바이트를 해제할 수 있게 소유해야 합니다. Kotlin/Native와 iOS, Web에서 돌 공유 글꼴 시험 파일 하나와 Android 기기 확인 하나가 늘어납니다.
 
 #### 48.4 늦게 싣는 글꼴 (`Draft`, 이슈 #1057)
 
@@ -4137,13 +4682,11 @@ Host는 디스플레이 배율(밀도)을 모르고 바뀐 것도 모릅니다. 
 
 비용: 후보 종류 하나(4), 이벤트 하나(71), 페이로드 하나(46). 스키마 해시가 움직이므로 스키마 잠금 아래에서 합칩니다. 작성 API에 `lazy_asset`과 `FontStack::lazy_family`.
 
-### FR-49 `Mask` 수정자: CSS `mask-image` (`Agreed`, dioxus-compose 소유자 결정 D8, 이슈 #116)
-
-> **1.0 작업(소유자, 2026-11-21).** `Mask`는 1.0에 들어갑니다. 스키마, 수정자 태그 29의 디코더, 렌더러, 시험이 아직 없습니다(이슈 #929).
+### FR-49 `Mask` 수정자: CSS `mask-image` (`Agreed`, dioxus-compose 소유자 결정 D8, 이슈 #116, #929)
 
 요청한 쪽: dioxus-compose FR-34.5. CSS `mask-image`는 이미지나 그라데이션의 알파로 상자와 자식을 가리는 동작입니다. 자식까지 한 묶음으로 합성한 뒤에 적용해야 하므로 `Alpha`(FR-42)와 같은 종류의 수정자입니다.
 
-번호: 수정자 `Mask` 29. 26은 `Transform`(FR-41.1)이고 27은 FR-41.3, 28은 다른 항목이 가졌으므로 그 뒤를 씁니다. 속성도 명령도 이벤트도 늘지 않습니다.
+번호: 수정자 `Mask` 46(이슈 #929). 속성도 명령도 이벤트도 늘지 않습니다.
 
 #### 49.1 값
 
@@ -4182,7 +4725,7 @@ Host는 디스플레이 배율(밀도)을 모르고 바뀐 것도 모릅니다. 
 
 #### 49.4 비용
 
-수정자 태그 하나(29), 값 24바이트. 렌더러에 오프스크린 층 한 겹(마스크가 있을 때만). 디자인 시스템 규칙은 늘지 않습니다(FR-42와 같이 CSS가 모양을 정합니다).
+수정자 태그 하나(46), 값 24바이트. 렌더러에 오프스크린 층 한 겹(마스크가 있을 때만). 디자인 시스템 규칙은 늘지 않습니다(FR-42와 같이 CSS가 모양을 정합니다).
 
 #### 49.5 남은 마스크 속성 (`Draft`, 이슈 #116)
 
@@ -4282,6 +4825,93 @@ Figma 모서리 매끄러움의 경로입니다. 모서리 하나는 **세제곱
 4. `PressFeedback`으로 값을 바꾸거나 끌 수 있고, 눌러도 Host로 가는 이벤트가 `Clicked` 하나뿐입니다.
 5. `Enabled`가 거짓인 면과 `TextField`는 반응하지 않습니다.
 
+#### 51.3 toolkit의 모든 눌림 면이 같은 층을 씁니다 (`Agreed`, [owner, 2026-12-12], [leader, 2026-12-12])
+
+소유자 보고(2026-12-12, 원문):
+
+> "버튼 꾹 눌렀을 때 나오는 리플 이펙트라던지 그런게 실제 목업처럼 UI 컴포넌트에 딱 들어 맞지 않고 이상하게 네모나게 잡힌다"
+
+원인은 한 가지입니다. 51.1의 눌림 층은 `OnClick` 컨테이너, `Clickable` 노드, `Button`에만 붙어 있고, toolkit이 스스로 그리는 나머지 눌림 면(탭, 드롭다운과 메뉴의 항목, 날짜와 시간 고르개의 칸, 내비게이션 항목, 그려지는 OS 메뉴의 항목, 미디어 조작 단추, 겹쳐 나온 옆 칸의 닫는 면)은 Compose의 `clickable`을 표시 지정 없이 부릅니다. 그러면 Compose foundation의 기본 표시가 그려지는데, 그것은 노드의 모양을 모르는 네모난 검은 막입니다.
+
+- **Renderer 안에서 눌리는 면은 전부 51.1의 눌림 층 하나로 그립니다.** 위에 적은 면이 모두 대상이고, 앞으로 더해지는 toolkit 위젯의 눌림 면도 같습니다. 51.2대로 텍스트 입력과 끌기 핸들은 대상이 아닙니다.
+- **눌림 표시는 그 면의 모양에 잘립니다.** 모양은 면이 그려지는 모양 그대로입니다(FR-55의 모양 규칙, 디자인 시스템이 정한 항목의 모서리). 둥근 항목 위의 표시가 네모로 나오지 않습니다.
+- **Compose의 기본 표시는 어디에도 그려지지 않습니다.** Renderer의 `clickable`, `selectable`, `toggleable`, `triStateToggleable`, `combinedClickable` 호출은 전부 표시를 스스로 끕니다. toolkit이 그리는 눌림 면은 표시를 끄고 눌림 층을 붙이는 한 함수(`pressSurface`)를 거칩니다.
+- 자기 눌림 모습을 디자인 시스템이 따로 정하는 컨트롤(체크박스, 라디오 단추, 스위치, 칩, 떠 있는 동작 단추, 창 단추)은 지금처럼 `ComponentRules`의 답대로 그립니다(15.2.4의 `controls()`). 이들도 기본 표시는 끕니다.
+- 눌려도 Host로 가는 것이 달라지지 않습니다. 와이어와 스키마 해시는 움직이지 않습니다.
+
+#### 51.4 눌림의 모습은 디자인 시스템이 정합니다 (`Agreed`, [leader, 2026-12-12])
+
+FR-14.2는 Material 3 버튼이 리플을 낸다고 적고 51.1은 모든 시스템에 같은 값을 적었습니다. 둘을 하나로 맞춥니다. `ComponentRules`에 `press()` 하나를 더하고, 눌림 층은 그 답대로 그립니다.
+
+- **Material 3는 리플입니다.** 누른 자리에서 시작해 면의 모양에 잘린 채 퍼집니다.
+  - 색은 51.1과 같은 노드의 글자 색이고 알파는 0.10입니다.
+  - 원의 반지름은 면의 긴 변의 0.3배에서 시작해 면을 다 덮는 크기(면의 대각선의 절반)까지 225ms에 걸쳐 커지고, 그동안 원의 중심은 누른 자리에서 면의 가운데로 옮겨 갑니다. 나타나는 데 75ms, 놓은 뒤 사라지는 데 150ms입니다.
+  - 51.1의 최소 120ms는 그대로입니다. 짧게 눌렀다 놓아도 리플은 120ms가 지난 뒤에 사라지기 시작합니다.
+  - 크기는 줄어들지 않습니다.
+  - 키보드로 활성화하면 면의 가운데에서 시작합니다.
+  - 모션 줄이기에서는 퍼지지 않고 같은 알파의 막이 면 전체에 나타났다 사라집니다.
+- **나머지 여섯 시스템은 51.1입니다.** Cupertino와 Liquid Glass의 하이라이트, Fluent, GNOME, Breeze, Deepin의 눌림이 지금 그 값으로 그려지고, 이 항목이 그것을 바꾸지 않습니다. 시스템이 달리 답하고 싶으면 `press()`의 답을 바꾸면 되고 위젯 코드는 그대로입니다.
+- **Host가 말한 값이 이깁니다.** `PressFeedback`이나 `PressStyle`이 붙은 면은 어느 시스템에서나 그 수정자가 말한 크기와 덮는 색으로 그려지고 리플은 나오지 않습니다(51.2). 목업의 눌림을 그대로 내는 애플리케이션이 Material 3 위에서도 같은 모습을 얻습니다.
+- 값은 `ComponentRules` 한 곳에 있습니다. Host가 리플을 켜고 끄는 속성은 두지 않습니다(FR-14.1).
+
+51.3과 51.4의 수용 기준:
+
+6. Renderer 소스에 표시를 끄지 않은 `clickable`, `selectable`, `toggleable`, `triStateToggleable`, `combinedClickable` 호출이 없습니다(`scripts/tests/fr51-press-surfaces.test.sh`).
+7. 모서리가 둥근 탭, 드롭다운 항목, 메뉴 항목, 날짜 칸, 내비게이션 항목을 누른 채로 그린 그림에서 모서리 바깥의 픽셀이 누르기 전과 같습니다. 일곱 시스템 모두에서 성립합니다(`fr51_press_feedback_stays_inside_the_shape`).
+8. Material 3에서 면의 왼쪽 끝을 누르고 40ms 뒤에 그린 그림은 누른 자리 쪽이 덮이고 반대쪽 끝은 누르기 전과 같습니다. 225ms 뒤에는 면 전체가 덮이고 크기는 1배 그대로입니다(`fr51_material_press_is_a_ripple_from_the_touch_point`).
+9. 나머지 여섯 시스템에서 같은 면은 기준 1과 2대로 작아지고 덮입니다(`fr51_other_systems_keep_scale_and_tint`).
+10. Material 3에서 `PressFeedback { scale: 0.9, tint_alpha: 0.0 }`을 단 면은 0.9배로 줄어들고 리플이 없습니다(`fr51_press_feedback_overrides_the_ripple`).
+11. 모션 줄이기에서 Material 3의 면은 누른 뒤 첫 그림부터 면 전체가 같은 알파로 덮입니다(`fr51_ripple_does_not_spread_under_reduced_motion`).
+12. 화면 확인(수동): Ember의 화면에서 버튼, 탭, 메뉴 항목, 목록 행을 길게 눌러 눌림 표시가 모양 안에 머무는지 봅니다. 앞뒤 캡처를 PR에 붙입니다.
+
+### FR-98 떠서 그려지는 면은 움직이며 나타나고 사라집니다 (`Agreed`, [owner, 2026-12-12], [leader, 2026-12-12])
+
+소유자 보고(2026-12-12, 원문):
+
+> "팝업같은거 뜰 때 네이티브 앱들처럼 자연스러운 애니메이션으로 뜨지를 않고 그냥 갑자기 등장해."
+
+toolkit이 다른 내용 위에 띄워 그리는 면은 전부 Compose의 `Popup`에 내용을 그대로 넣고, 열릴 때와 닫힐 때 아무것도 재생하지 않습니다. 15.3은 여는 애니메이션이 Renderer의 일이라고만 적었고(D5) 무엇을 재생하는지는 적지 않았습니다. 이 항목이 그것입니다.
+
+대상은 `Dialog`, `Menu`의 팝업, 드롭다운의 목록, `Popover`, `Sheet`, 날짜와 시간 고르개의 팝업, `Tooltip`, 그려지는 OS 메뉴입니다. 앞으로 더해지는 떠 있는 면도 같습니다.
+
+#### 98.1 값
+
+값은 디자인 시스템의 것입니다. `ComponentRules`에 `overlayMotion(kind)` 하나를 더하고, 길이와 곡선은 FR-24의 모션 역할로 답합니다. 그래서 일곱 시스템이 같은 종류에 서로 다른 길이로 답합니다. 재정의하지 않은 시스템은 아래 기본값을 씁니다.
+
+| 종류 | 나타날 때 | 사라질 때 |
+| --- | --- | --- |
+| 붙어 열리는 면(`Menu`, 드롭다운, `Popover`, 고르개, 그려지는 OS 메뉴) | 불투명도 0에서 1, 크기 0.92배에서 1배. 크기의 기준점은 면이 앵커에 닿는 쪽의 모서리입니다. 역할 `Quick` | 불투명도 1에서 0, 크기 1배에서 0.96배. 역할 `Quick` |
+| `Dialog` | 스크림 불투명도 0에서 디자인 시스템의 값, 내용은 불투명도 0에서 1과 크기 0.92배에서 1배(기준점은 가운데). 역할 `Standard` | 같은 값을 거꾸로. 역할 `Quick` |
+| `Sheet` | 붙어 있는 가장자리 바깥에서 자기 크기만큼 미끄러져 들어오고 스크림이 함께 나타납니다. 역할 `Emphasized` | 같은 길을 거꾸로. 역할 `Standard` |
+| `Tooltip` | 불투명도만. 역할 `Quick` | 불투명도만. 역할 `Quick` |
+
+- 열리는 첫 프레임에 면은 시작 값으로 그려집니다. 다 그려진 모습이 한 프레임 먼저 보이지 않습니다.
+- 면의 자리와 크기는 처음부터 끝난 모습의 것입니다. 움직임은 그리기에만 적용되고 레이아웃과 `Popover`의 자리 계산(FR-77)은 달라지지 않습니다.
+- **모션 줄이기에서는 불투명도만 바뀝니다.** 크기와 자리는 움직이지 않습니다. 길이는 `Quick`입니다. FR-24는 모션 감소에서 역할을 `Instant`로 읽지만, 떠 있는 면이 한 프레임에 나타나는 것이 바로 이 항목이 고치는 문제이므로 여기서는 불투명도의 전환을 남깁니다.
+
+#### 98.2 사라지는 동안
+
+닫는 것은 둘 중 하나입니다. Renderer가 스스로 닫거나(바깥을 누름, Esc, 항목 선택), Host가 닫습니다(열림 속성을 내리거나 노드를 지움).
+
+- **지워진 면은 사라지는 움직임이 끝날 때까지 그려집니다.** Host가 노드를 지운 배치가 적용되면 노드와 그 자식은 그 자리에서 노드 표를 떠납니다. Renderer는 그 면을 마지막으로 그린 그림을 쥐고 있다가 98.1의 값으로 사라지게 한 뒤 놓습니다. 그림은 그동안 바뀌지 않습니다.
+- Host는 기다리지 않습니다. 사라지는 면은 Host의 것이 아니고, 같은 노드 id를 바로 다시 써도 됩니다. Host로 가는 이벤트의 때와 수는 이 항목 전과 같습니다(해제를 알리는 `Clicked`는 닫히는 순간 한 번).
+- **사라지는 면은 입력을 받지 않습니다.** 포인터와 키가 그 아래의 내용으로 바로 가고, 포커스는 닫히는 순간에 돌아가며, 접근성 트리에서는 닫히는 순간에 빠집니다. 스크림이 사라지는 동안에도 그 아래를 누를 수 있습니다.
+- 사라지는 도중에 같은 노드가 다시 열리면 지금 값에서 열린 모습으로 돌아갑니다. 처음부터 다시 시작하지 않습니다.
+- 창이 닫히면 사라지는 면도 그 자리에서 끝납니다.
+- 와이어와 스키마 해시는 움직이지 않습니다. 열리고 닫히는 동안 프레임마다 Host를 부르지 않습니다(D5). 정상 상태 할당이 없고, 사라지는 면 하나가 그리는 층 하나를 그 움직임 동안만 씁니다.
+
+수용 기준:
+
+1. 대상 면 각각이 열린 뒤 첫 그림에서 98.1의 시작 값이고(불투명도 0, 붙어 열리는 면과 `Dialog`는 0.92배), 역할의 길이가 지나면 끝난 모습입니다(`fr98_overlay_enters_from_its_start_values`).
+2. `Sheet`는 첫 그림에서 붙은 가장자리 바깥에 있고 끝나면 제자리입니다(`fr98_sheet_slides_in_from_its_edge`).
+3. Host가 열려 있는 면의 노드를 지우면, 다음 그림에 그 면이 아직 보이고 역할의 길이가 지나면 보이지 않습니다. 그 사이에 `ProtocolError`가 없습니다(`fr98_removed_overlay_is_drawn_until_its_exit_ends`).
+4. 사라지는 동안 그 면의 자리를 누르면 아래에 있는 노드의 `Clicked`가 오고, 포커스는 닫힌 순간에 이미 돌아가 있습니다(`fr98_leaving_overlay_takes_no_input`).
+5. 모션 줄이기에서 대상 면 각각의 크기와 자리는 첫 그림부터 끝난 모습이고 불투명도만 `Quick`의 길이에 걸쳐 바뀝니다(`fr98_reduced_motion_changes_opacity_only`).
+6. 사라지는 도중에 다시 열면 불투명도가 그 값에서 올라가고 0으로 떨어지지 않습니다(`fr98_reopened_overlay_turns_back`).
+7. 일곱 시스템에서 기준 1과 3이 성립하고, 붙어 열리는 면이 다 나타나는 시각은 시스템의 `Quick` 길이와 같습니다(`fr98_each_design_system_answers_overlay_motion`).
+8. 닫히는 면이 Host로 보내는 이벤트가 이 항목 전과 같은 때에 같은 수로 갑니다(`fr98_dismissal_events_do_not_wait_for_the_exit`).
+9. 화면 확인(수동): Ember의 화면에서 메뉴, 드롭다운, `Popover`, `Dialog`, `Sheet`를 열고 닫아 같은 OS의 네이티브 앱과 나란히 봅니다. 화면 녹화를 PR에 붙입니다.
+
 ### FR-53 한 프로세스의 여러 창 (`Agreed`, 소유자 승인 2026-10-26, 이슈 #355, #931)
 
 > **1.0 작업(소유자, 2026-11-21).** Android, iOS, iPadOS의 여러 창(53.9)은 1.0에 들어갑니다. iOS/iPadOS(`IosWindowBackend`)와 Android(`AndroidWindowBackend`) 백엔드가 구현되었습니다(이슈 #931).
@@ -4342,12 +4972,43 @@ Figma 모서리 매끄러움의 경로입니다. 모서리 하나는 **세제곱
 - **Host API는 자기가 있는 창을 읽습니다.** `use_window_size()`(FR-20.6)와 확대 배율을 읽는 훅은 그것을 부른 composable이 들어 있는 창의 값을 돌려줍니다. 한 창 방식에서는 지금과 같습니다. 그 composable이 어느 창에 있는지는 `current_window()`가 `Window` 노드의 핸들로 돌려줍니다.
 - **포커스 요청은 명령입니다.** 창을 앞으로 가져오고 키 창으로 만드는 일은 상태가 아니라 한 번 일어나는 일이므로 속성이 아니라 레코드(53.10의 `FocusWindow`)입니다. 플랫폼이 포커스 가로채기를 막으면(Windows의 전경 잠금, 일부 X11 창 관리자) 창은 작업 표시줄에서 깜박이는 것으로 그치고, 그때 `WindowFocusChanged`는 오지 않습니다.
 
+#### 53.4.1 메시지가 뜨는 창 (`Agreed`, 이슈 #1129, [leader, 2026-11-30])
+
+일시 메시지(FR-21.4)는 창을 말하지 않았습니다. 여러 창 방식에서 둘째 창의 핸들러가 띄운 메시지가 첫째 창에 뜨거나, 모든 창이 하나의 줄을 나눠 그렸습니다. 사용자가 보고 있는 창이 아니라 엉뚱한 창이 대답합니다.
+
+- **`ShowMessage`가 창을 싣습니다.** 레코드 끝에 `window_id: u32`를 더합니다(FR-21.4의 44바이트 레코드). 새 태그는 없습니다. 값은 메시지를 띄울 `Window` 노드의 id이고, 0은 주 창입니다.
+- **칸은 늘 있습니다.** 한 창 방식의 앱도 그 칸에 0을 씁니다. 그래서 한 창 앱의 `ShowMessage`는 앞의 40바이트가 이 변경 전과 같고, 레코드 길이와 끝의 0 네 바이트만 다릅니다. 이 항목에서 "그대로"는 바이트가 아니라 뜻이 같다는 말입니다(같은 창, 같은 줄, 같은 자리). 칸을 선택으로 두면 길이가 둘인 레코드를 양쪽이 모두 읽어야 하고, `WindowSizeChanged`가 `safe_area_bottom`을 더할 때처럼 늘 있는 칸이 더 단순합니다. 레코드가 바뀌므로 스키마 해시가 움직이고 `mutations.bin` 벡터를 다시 만듭니다.
+- **Rust API.** `Message::show()`는 `windows::current_window()`의 창을 씁니다. 구성 중이면 그 composable이 있는 창, 핸들러 안이면 그 핸들러의 노드가 있는 창, 어느 창 밖이면(한 창 방식은 늘) 0입니다. 그 밖에서 띄우는 코드(워커의 결과를 받아 나중에 띄우는 코드)는 미리 잡아 둔 창으로 `Message::show_in(window: WindowHandle)`을 부릅니다. `show_message(text)`는 `Message::new(text).show()`와 같습니다.
+- **주 창.** 0은 한 창 방식에서는 그 창 하나이고, 여러 창 방식에서는 루트의 첫 `Window` 노드입니다.
+- **줄은 창마다 있습니다.** FR-21.4의 "한 번에 하나, 차례대로, 8개까지"는 창 하나에 대한 규칙입니다. 둘째 창의 메시지가 첫째 창의 메시지 뒤에서 기다리지 않고, 한 창의 메시지가 다른 창에 그려지지 않습니다.
+- **없는 창.** `window_id`가 지금 있는 `Window` 노드가 아니면(이미 닫힌 창, 창이 아닌 노드) Renderer는 그 메시지를 주 창의 줄에 넣습니다. 오류로 보고하지 않습니다. 워커가 결과를 들고 돌아왔을 때 창이 먼저 닫혔다면, 그 결과를 아무 데도 말하지 않는 것보다 남은 창에서 말하는 쪽이 낫기 때문입니다. 주 창도 없으면(여러 창 방식에서 창이 하나도 없음) 그 메시지는 버립니다. 창이 닫히면 그 창의 줄에서 기다리던 메시지도 함께 버립니다. 그 창의 화면에 대한 대답이기 때문입니다.
+
+수용 기준:
+
+1. 여러 창 방식에서 둘째 창의 핸들러가 `Message::show()`를 부르면 나가는 `ShowMessage`의 `window_id`가 둘째 창의 `Window` 노드 id입니다(fr53_message_goes_to_the_window_that_showed_it). Renderer에서 그 메시지는 둘째 창에만 그려지고 첫째 창의 줄은 비어 있습니다.
+2. 창 밖에서 `Message::show_in(window)`로 띄운 메시지가 그 창의 id를 싣습니다(fr53_message_from_a_worker_names_its_window).
+3. 한 창 방식의 앱이 띄운 `ShowMessage`의 앞 40바이트가 이 변경 전과 같고 `window_id`는 0이며, Renderer에서 이 변경 전과 같은 창, 같은 자리에 그려집니다(fr53_message_in_a_single_window_app_is_unchanged).
+4. 닫힌 창의 id를 실은 메시지는 주 창에 그려지고 오류가 보고되지 않습니다(fr53_message_for_a_closed_window_falls_back_to_the_main_window).
+5. 44바이트 레코드가 Rust와 Kotlin에서 같은 바이트로 인코딩되고 디코딩됩니다(PR-4 벡터, FR-21.7의 7번).
+
 #### 53.5 상태와 스레드
 
 - 창이 몇 개든 UI 스레드는 하나이고 Host도 하나입니다(PR-1, PR-3). 창마다 스레드나 Host를 두지 않습니다.
 - `request_frame`은 창 수와 무관하게 다음 프레임에 `render_frame` 한 번으로 합쳐집니다(PR-3). Renderer는 창마다 그리기 시점이 달라도(모니터마다 주사율이 다른 경우) Host에게는 프레임당 한 번만 묻고, 돌아온 배치를 모든 창에 한 스냅샷으로 적용합니다(PR-2). 한 창에만 반영되고 다른 창에는 아직 반영되지 않은 중간 상태가 그려지지 않습니다.
 - 가려지거나 최소화된 창이 있어도 다른 창의 프레임 클록이 돌면 그 클록이 요청을 처리합니다. 모든 창의 클록이 멈춰 있을 때만 PR-3의 직접 호출 규칙이 적용됩니다.
 - 창을 닫아도 그 창에서 쓰던 상태는 앱의 것이라 남습니다. 탭 하나를 다른 창으로 옮기는 일은 앱이 탭 모델을 옮기고 노드를 다시 만드는 일이며, 편집기의 커서와 스크롤처럼 Renderer에 있는 UI 로컬 상태(D5)는 앱이 옮길 값으로 다시 넣어야 합니다. 노드를 창 사이로 옮기는 `Move`는 `ProtocolError`입니다. Compose의 composition은 창(장면)마다 따로 있고, 한 장면의 노드를 다른 장면으로 옮기는 공개 API가 없기 때문입니다.
+
+#### 53.5.1 Host가 답하는 콜백의 맥락
+
+- Renderer가 나중에 답하는 콜백(`clipboard::read_text`, 파일 대화상자, 저장소와 파일의 `IoAnswer` 답, 창 요청, 애니메이션 순간, 메시지 동작)은 등록된 맥락을 기억합니다. 답이 오면 그 맥락에서 실행하고, 그때 우연히 현재인 트리에서 실행하지 않습니다. UI 트리를 여럿 가진 런타임(창마다 트리가 하나인 편집기)에서 둘째 창의 클립보드 답이 첫째 창의 트리에서 돌면, 그 안의 `current_window()`가 다른 창을 가리키기 때문입니다.
+- 이음매는 `pub trait CallbackContext { fn enter(&self, f: &mut dyn FnMut()); }`와 `pub fn set_callback_context(capture: fn() -> Option<Box<dyn CallbackContext>>)`입니다. UI 트리를 여럿 가진 런타임이 UI 스레드에서 `capture`를 한 번 설치합니다. compose-rust는 콜백을 저장할 때 그것을 부르고, 결과를 콜백과 함께 둡니다. 답이 오면 `run_in_context` 다음에 콜백을 `context.enter(...)` 안에서 실행합니다. 맥락이 사라진 `enter`는 `f`를 부르지 않습니다. 그 콜백은 버려지고 다른 트리에서 실행되지 않습니다.
+- 설치된 훅이 없거나 `capture`가 `None`을 돌려주면 전달은 지금과 정확히 같습니다. 같은 바이트, 같은 순서입니다.
+- 비용은 등록마다 호출 한 번과 할당 많아야 한 번입니다. 등록은 프레임 경로에 있지 않고, 전달에는 간접 호출 하나가 더해집니다. 와이어 변경도 스키마 변경도 없습니다.
+- 수용 기준:
+  1. 가짜 맥락 A에서 등록하고 B가 현재일 때 답한 `read_text`가 A 안에서 실행됩니다(fr53_callback_runs_in_the_context_that_registered_it).
+  2. 훅이 없으면 전달이 바뀌지 않습니다(fr53_callbacks_without_a_context_hook_run_as_before).
+  3. 맥락이 사라진 콜백은 실행되지 않습니다(fr53_callback_whose_context_is_gone_is_dropped).
+  4. 종류마다 하나씩, 파일 대화상자 답, `IoAnswer`, 창 요청, 애니메이션 순간, 메시지 동작에서도 같습니다(fr53_every_host_answered_callback_keeps_its_context).
 
 #### 53.6 마지막 창이 닫힐 때
 
@@ -4527,6 +5188,14 @@ Rust 테스트와 Kotlin 인터프리터 테스트는 CI의 "Test"에서, 창을
 
 **스크롤 맞춤**(이슈 #547). `ScrollRow`과 `ScrollColumn`에 `snap(Snap)`이 있습니다. `Snap::None`(기본)과 `Snap::ItemStart`입니다. `ItemStart`이면 끌기나 튕기기가 끝난 뒤 가장 가까운 직접 자식의 시작 가장자리가 보이는 영역의 시작에 맞춰 멈춥니다(CSS `scroll-snap-type: x mandatory`와 `scroll-snap-align: start`). Compose의 snap fling 동작으로 그립니다. 속성 `Snap` 하나를 보내고, 부르지 않으면 보내지 않습니다. 수용 기준: 폭 390dp인 `ScrollRow` 안의 390dp 자식 셋에서 첫 자식의 절반을 넘게 끌고 놓으면 둘째 자식의 시작에 멈추고, 절반이 안 되게 끌면 첫 자식으로 돌아옵니다(fr62_scroll_row_snaps_to_item_start). `Snap::None`은 지금과 같습니다.
 
+**스크롤바 모양**(이슈 #1059, [leader] (darkpyonix leader, 2026-12-11; 목업 토큰을 따르기로 결정)). `ScrollRow`과 `ScrollColumn`에 `scrollbar(ScrollbarWidth)`가 있습니다. `ScrollbarWidth::Auto`(기본), `ScrollbarWidth::Thin`, `ScrollbarWidth::None`이고, CSS `scrollbar-width`의 `auto`, `thin`, `none`에 대응합니다(`::-webkit-scrollbar { display: none }`과 폭 0도 `None`입니다). 모양은 디자인 시스템의 스크롤 토큰(`ScrollStyle`)을 따릅니다. 막대는 스크롤 축 끝 가장자리에 내용 위로 겹쳐 그리고, 굵기는 `Auto`에서 `scrollbarThickness`(기본 4dp), `Thin`에서 그 절반, 색은 `scrollbarColor`(기본 `OutlineVariant` 역할)입니다. `persistentScrollbar`가 false인 시스템에서는 스크롤하는 동안 나타나고 멈추면 사라지며, true이면 늘 보입니다. 내용이 영역보다 짧으면 어느 값에서도 막대를 그리지 않습니다. `None`이면 막대를 그리지 않고 스크롤은 그대로 됩니다. 막대 색을 앱이 정하는 길은 두지 않습니다. 목업이 쓰는 것은 `none`과 `thin`뿐이고, 색은 디자인 시스템이 정합니다. 속성 `ScrollbarWidth` 273 하나를 보내고(`Thin`은 1, `None`은 2), `Auto`이면 보내지 않습니다. 다른 위젯에 오면 `ProtocolError`를 보내고 무시합니다.
+
+수용 기준.
+1. `scrollbar`를 부르지 않은 컨테이너와 `ScrollbarWidth::Auto`는 속성을 보내지 않고, `Thin`은 1, `None`은 2를 보냅니다(fr62_scrollbar_width_round_trips).
+2. 내용이 넘치는 `ScrollColumn`을 스크롤하는 동안 끝 가장자리에 굵기 4dp, `OutlineVariant` 색의 막대가 보이고, 스크롤이 멈추면 사라집니다(fr62_scrollbar_auto_follows_design_system_tokens). `Thin`이면 굵기가 2dp입니다(fr62_scrollbar_thin_is_half_the_token_thickness).
+3. `None`인 `ScrollRow`는 스크롤하는 동안에도 막대를 그리지 않고, 끌면 스크롤됩니다(fr62_scrollbar_none_hides_the_bar_and_keeps_scrolling).
+4. 내용이 영역에 다 들어가면 막대를 그리지 않습니다(fr62_scrollbar_not_drawn_without_overflow).
+
 ### FR-54 화면 미리보기와 PNG 내보내기 (`Draft`, 이슈 #357)
 
 요청한 쪽: 소유자(2026-10-26, "미리보기 도구는 필요할거 같아. 구현할 방향 찾아서 스펙에 추가하도록 해."). 결정과 폐기한 대안은 INTENT D24입니다. 화면 하나, 또는 상태를 정한 컴포넌트 하나를 1440, 1024, 768, 390 폭과 라이트, 다크에서 저장 후 몇 초 안에 보고, 같은 그림을 창 없이 PNG로 뽑아 목업과 나란히 놓거나 CI 이미지 시험에 씁니다. dioxus-compose의 rsx 화면에 대한 빠른 길(컴파일 없는 템플릿 반영)은 dioxus-compose SPEC FR-54입니다.
@@ -4689,6 +5358,23 @@ Rust 테스트와 Kotlin 인터프리터 테스트는 CI의 "Test"에서, 창을
 6. `SemanticsState::mixed()`의 checked 필드는 값 3으로 인코딩되어 왕복하고(fr68_semantics_checked_mixed_round_trips), Renderer에서 `ToggleableState.Indeterminate`로 나갑니다(fr68_semantics_checked_mixed_reaches_the_tree).
 7. `outline_color = ink`인 Checkbox는 `OutlineColor` 속성(태그 217)을 보내고, 주지 않으면 보내지 않으며, 거두면 제거가 갑니다(fr67_checkbox_sends_outline_color_only_when_given). 꺼진 Checkbox의 테두리 픽셀은 일곱 디자인 시스템 모두에서 `ink`입니다(fr67_checkbox_outline_color_draws_the_border).
 
+**Checkbox의 테두리 폭과 혼합 막대의 모양**(이슈 #1212) (`Agreed (leader, 2026-12-11)`). 요청한 쪽: darkpyonix-ember(FR-L19, 목업 `vcs.css:68-72`, 소스 컨트롤의 스테이징 체크). 목업의 체크박스는 18x18 상자, 반지름 5, 테두리 1.5px를 모든 상태에서 그립니다. 혼합 상태는 상자를 채우지 않고 테두리만 잉크색이며, 그 안에 높이 2px, 좌우 3px 안쪽, 세로 가운데, 끝이 2px 둥근 잉크색 막대를 그립니다. 체크된 상태는 지금과 같습니다. 지금의 `Checkbox`는 디자인 시스템의 테두리 폭이 0일 때만 1.5px 테두리를 그리고, 혼합 상자를 체크된 상자처럼 채우며 막대 크기를 스스로 정해서 이 모양을 낼 수 없습니다.
+
+- `Checkbox!`에 선택 매개변수 세 개가 있습니다. 주지 않으면 속성이 나가지 않고 지금과 같은 픽셀로 그려집니다.
+- `outline_width`(dp): 속성 `OutlineWidth`(속성 태그 276, `f32` dp, Checkbox 전용). 상자의 테두리 폭이고 꺼짐, 켜짐, 혼합에 모두 적용됩니다. 앱이 채운 상자(`container_color`)에도 그립니다. 색은 `outline_color`, 없으면 디자인 시스템의 테두리 색입니다. `0`은 테두리 없음입니다. 음수나 유한하지 않은 값은 주지 않은 것과 같습니다.
+- `mixed_fill`(bool): 속성 `MixedFill`(속성 태그 277, bool, Checkbox 전용). 혼합 상자를 채울지 정합니다. 주지 않으면 참이고 지금처럼 채웁니다. 거짓이면 혼합 상자의 안쪽은 꺼진 상자와 같고, 테두리와 막대를 체크된 상자의 채움 색(`container_color`, 없으면 디자인 시스템의 체크된 상자 색)으로 그립니다. 채우지 않은 상자 위에서 `check_color`(채운 상자 위의 색)는 보이지 않을 수 있기 때문입니다. 거짓은 앱이 보낼 때만 나갑니다.
+- `mixed_bar`(`(두께, 안쪽 여백, 반지름)`, dp): 속성 `MixedBar`(속성 태그 278, Checkbox 전용), 값은 12바이트 덩어리입니다. 두께, 안쪽 여백, 반지름의 `f32` 비트를 차례로 잇고 모두 리틀 엔디언입니다(`TrackBorder`(213)와 같은 방식). 막대는 높이가 두께이고, 테두리 안쪽 가장자리에서 좌우로 안쪽 여백만큼 들어가며, 세로로 상자 가운데에 놓이고, 모서리는 그 반지름으로 둥급니다(두께의 절반이 상한). 주지 않으면 지금의 막대입니다. 12바이트보다 짧거나, 어느 값이 음수 또는 유한하지 않으면 주지 않은 것과 같습니다.
+- Material 3에서 세 값 중 하나라도 오면 FR-67의 다른 값처럼 공용 컨트롤 그리기로 그립니다. 일곱 디자인 시스템 모두 같은 규칙입니다.
+- 앱이 이 속성을 더는 주지 않으면 제거가 전달되고, Renderer는 그 칸을 기본으로 되돌립니다.
+- 번호: 230부터 275까지는 develop과 열린 브랜치가 가졌습니다(255, 256은 text-field-input-kind, 257에서 273은 이미지, 미디어, 팝오버, 스크롤바, 274, 275는 #1155). 그래서 276, 277, 278입니다.
+
+수용 기준.
+1. 세 매개변수를 주지 않은 Checkbox는 `OutlineWidth`, `MixedFill`, `MixedBar`를 보내지 않습니다(fr67_checkbox_sends_no_outline_width_or_mixed_shape_unless_given).
+2. `outline_width = 1.5`는 `OutlineWidth`를 `f32` 1.5로, `mixed_fill = false`는 `MixedFill`을 `Bool(false)`로, `mixed_bar = (2.0, 3.0, 1.0)`은 `MixedBar`를 세 `f32` 비트를 이은 12바이트로 보내고, 거두면 각각 제거가 갑니다(fr67_checkbox_outline_width_and_mixed_shape_travel_with_their_bytes).
+3. `outline_width = 1.5`, `outline_color = 빨강`, `container_color = ink`인 18dp 상자는 꺼짐, 켜짐, 혼합 모두에서 가장자리 픽셀이 빨강입니다(fr67_checkbox_outline_width_draws_in_every_state).
+4. `mixed_fill = false`, `mixed_bar = (2.0, 3.0, 1.0)`, `outline_width = 1.5`, `container_color = ink`인 혼합 18dp 상자는 테두리와 막대가 `ink`이고, 막대 밖의 안쪽은 `ink`가 아니며, 막대는 가로로 테두리 안쪽에서 3dp 들어간 곳부터 이어지고 세로 가운데 2dp입니다(fr67_unfilled_mixed_checkbox_draws_an_inset_bar).
+5. 세 값을 받은 뒤 제거된 Checkbox는 처음부터 주지 않은 Checkbox와 같은 픽셀로 그려집니다(fr67_checkbox_outline_width_and_mixed_shape_default_unchanged).
+
 ### FR-68 어느 노드에나 붙는 접근성 수정자 (`Agreed`, 이슈 #429, #426)
 
 요청한 쪽: darkpyonix-ember. 누를 수 있는 `Box`, 컨테이너 `on_click`, Canvas로 그린 스위치 위의 투명 Button은 화면 낭독기에 역할도 이름도 없고, 아이콘만 있는 Button의 이름은 아이콘의 뜻("추가")이 되어 컨트롤의 목적(가져오기, 내려받기)과 다릅니다.
@@ -4722,12 +5408,12 @@ Rust 테스트와 Kotlin 인터프리터 테스트는 CI의 "Test"에서, 창을
 요청한 쪽: darkpyonix-ember(목업 `style.css`의 설정 행: 제목과 힌트를 담은 `Column.weight(1)` 옆에 36x20px 스위치). 승인: 감독자 B(위임 권한). `Row` 안에서 폭을 정하지 않은 `Box`가 남은 폭을 가져가면 힌트 열의 폭이 0에 가까워지고, 한글 문장이 한 글자씩 줄바꿈됩니다.
 
 - `Row` 안에서 `weight`나 채움 수정자가 없는 `Box`, `Row`, `Column`은 내용 크기(wrap_content)로 측정되고 남은 폭을 가져가지 않습니다.
-- 글자는 가장 긴 단어(한글은 어절)의 폭보다 좁게 줄바꿈되지 않습니다(min-content). 형제가 남은 폭을 얼마나 요구해도 같습니다.
+- 글자는 가장 긴 단어(한글은 어절)의 폭보다 좁게 줄바꿈되지 않습니다(min-content). 가중치 형제가 남은 폭을 얼마나 요구해도 같습니다. 다만 부모의 경계가 남긴 폭이 가장 긴 단어보다 좁으면 경계가 이깁니다. 그 단어는 한 줄로 남아 끊기지 않고, 경계에서 잘립니다 `[leader, 2026-12-04, 이슈 #1171]`.
 - `weight`를 가진 `Row`/`Column`(`WeightedStack`)은 `Modifier::clip()`이 지정되지 않은 한 자식을 경계로 암묵적으로 잘라내지 않습니다(이슈 #982, `[leader, provisional]`). 가중치가 없는 `Row`/`Column` 및 Compose 기본값과 일치시켜, 안쪽 여백이 있는 컨테이너의 안쪽 가장자리에 맞닿은 1px 스트로크나 장식이 잘리지 않게 합니다.
 
 수용 기준.
 1. 폭 300의 `Row`에 `[Column.weight(1){긴 Text 둘}, 폭을 정하지 않은 Box{Text}]`를 넣으면 Box의 폭이 그 Text의 `maxIntrinsicWidth`에 안쪽 여백을 더한 값과 같고 `Row`의 폭보다 작습니다.
-2. 같은 `Row`에서 Column의 폭은 가장 긴 어절의 폭 이상이고, 어떤 줄도 한 글자만 담지 않습니다.
+2. 같은 `Row`에서 Column의 폭은 가장 긴 어절의 폭 이상이고, 어떤 줄도 한 글자만 담지 않습니다. 폭 300의 `Row`에 `[Column.weight(1){Text}, 폭 290의 Box]`를 넣어 남은 폭(10)이 가장 긴 어절보다 좁으면, Column의 폭은 10이고 그 어절은 한 줄에 남아 끊기지 않으며 그림은 Column의 경계에서 잘립니다 `[leader, 2026-12-04, 이슈 #1171]`(fr70_weighted_text_keeps_room_for_the_longest_word). 측정 호출은 부모의 경계가 아니라 가장 긴 어절을 포함한 전체 폭을 답하고, 그 어절은 경계를 넘칩니다(CSS `overflow-wrap: normal`). 경계에서 잘리는 것은 가중치를 받은 `Row` 안에서 그려지는 `Text`뿐입니다 `[leader, 2026-12-11, 이슈 #1107, #1171]`.
 3. FR-61의 기존 시험은 그대로 통과합니다.
 4. 테두리와 `PaddingEach(20, 16, 20, 16)`을 가진 `Box` 안의 `Row` -> `Column(Weight(1))` -> `Canvas`에서 `x = 0` 위치의 1px 스트로크가 잘리지 않고 `Padding(16) + Spacer(4)` 구성과 픽셀 단위로 일치합니다(`PaddingXyWeightedClipTest`, `fr70_padding_xy_slot_order`).
 
@@ -5108,6 +5794,24 @@ pub enum FileError { NotFound, PermissionDenied, ReadOnly, NotAFolder, IsAFolder
 - 표면은 `ContainerRole.Menu`와 오버레이 토큰의 `popup_*` 값을 씁니다. 새 컨테이너 역할은 없습니다.
 - **메뉴를 담은 `Popover`의 키보드**(이슈 #810, [leader, provisional] (darkpyonix leader, 2026-11-15)). `Popover` 자신이나 내용 안의 노드가 `Role::Menu`를 선언했거나 내용 안에 `Role::MenuItem` 노드가 있으면(중첩된 `Popover`, `Menu`, `Dialog`, `Sheet` 안은 내려가지 않습니다) 메뉴로 봅니다. `Role::MenuItem` 노드가 있으면 그 노드들이 트리 순서대로 항목이고, 없으면 `Role::Menu`를 선언한 노드의 직접 자식들이 항목입니다. 열릴 때 선택된 항목(`MenuItem::selected` 또는 `SemanticsState::selected(true)`)으로, 없으면 첫 포커스 가능한 항목으로 포커스가 가고, 위·아래 화살표(양 끝에서 순환하며 구분선과 비활성 항목을 건너뜀), Home·End, Enter·Space가 FR-64의 메뉴 키보드 규칙과 똑같이 동작합니다. Escape는 `OnDismiss`를 한 번 보내고 포커스를 연 노드로 돌려주며, 이 키들은 Host로 새지 않습니다.
 
+#### 77.1 옆 상자: 기준점과 다른 상자 옆에 열기 [leader, 2026-12-04, 이슈 #1178]
+
+요청한 쪽: darkpyonix-ember(FR-L10.4, 홈 작성창의 칩에서 여는 메뉴). 메뉴의 x는 칩의 시작 가장자리에서 오지만, y는 칩이 아니라 칩을 감싼 작성창 카드의 아래 8 dp입니다. 아래에 자리가 없으면 카드 위 8 dp로 갑니다. 지금 `Popover`는 기준점 하나로 뒤집고 밀어 넣으므로 "카드 위"를 말할 수 없고, 앱은 좌표를 스스로 정하지 않습니다.
+
+- 속성 `PopoverSideBox`(정수, 노드 id). 0이거나 없으면 없음이고, 어느 노드에도 없는 id나 아직 그려지지 않은 노드도 없음으로 읽습니다. 다시 그리는 중인 화면이 막 사라진 노드를 가리킬 수 있기 때문입니다(`ActiveDescendant`와 같은 규칙).
+- Rust API는 `Popover`의 `side_box: &FocusHandle`입니다. 상자 위젯에 `focus_handle = &handle`을 주고 `Popover`에 `side_box = &handle`을 줍니다. 묶이지 않은 핸들은 아무것도 보내지 않습니다. 핸들을 묶어도 상자가 포커스를 받을 수 있게 되지는 않습니다.
+- 상자가 있으면, `Placement`가 말하는 쪽(`Top`과 `Bottom`이면 위와 아래, `Start`와 `End`이면 앞과 뒤)의 위치와 뒤집기는 기준점 대신 상자로 정합니다. 내용은 상자에서 `OffsetDp`만큼 떨어지고, 그쪽에 자리가 없으면 상자의 반대쪽에서 `OffsetDp`만큼 떨어집니다. 그 쪽을 가로지르는 위치(`Align`)는 여전히 기준점으로 정합니다. 창 가장자리 안으로 밀어 넣는 규칙(shift)과 여백은 FR-77 그대로입니다.
+- 상자는 조상이 아니어도 됩니다. 같은 창에 그려진 노드면 됩니다. 다른 창에 있거나 화면 밖이면 없는 것으로 봅니다.
+- 상자가 움직이거나 크기가 바뀌면, 기준점이 그대로여도 같은 프레임에 다시 배치합니다.
+- 배치는 모든 Renderer(macOS, Windows, Linux, Android, iOS, Web)가 같은 공유 코드(`HostPopover`)로 합니다. 경계 함수는 늘지 않고(PR-2) 스키마 해시가 움직입니다.
+
+수용 기준(77.1).
+7. 작성창 카드를 상자로, 그 안의 칩을 기준점으로 하고 `OffsetDp` 8로 열면, 내용의 위쪽 가장자리가 카드 아래 가장자리에서 8 dp 아래에 있고 왼쪽 가장자리가 칩의 시작 가장자리에 있습니다(fr77_1_popover_opens_below_the_side_box_at_the_anchors_edge).
+8. 카드 아래에 자리가 없으면 내용의 아래쪽 가장자리가 카드 위쪽 가장자리에서 8 dp 위에 있고, x는 7과 같습니다(fr77_1_popover_flips_above_the_side_box).
+9. 상자가 없거나, 0이거나, 없는 노드를 가리키면 배치가 FR-77의 수용 기준 1과 2와 같습니다(fr77_1_popover_without_a_side_box_places_by_its_anchor). 7부터 9는 배치 함수의 단위 시험으로 확인합니다.
+10. Rust에서 묶인 핸들은 그 노드 id를 `PopoverSideBox`로 보내고, 묶이지 않은 핸들과 `side_box`가 없는 `Popover`는 이 속성을 보내지 않습니다(fr77_1_popover_side_box_sends_the_bound_node).
+11. 같은 세 경우를 Android, iOS, Web Renderer의 시험 세트에서도 돌려 같은 위치를 얻고(fr77_1_popover_side_box_placement_on_android, fr77_1_popover_side_box_placement_on_ios, fr77_1_popover_side_box_placement_on_web), 데스크톱에서는 열린 상태에서 카드의 높이가 바뀌면 다음 프레임에 내용이 따라 움직입니다(fr77_1_popover_follows_the_side_box).
+
 수용 기준.
 1. 기준점 바로 아래 `OffsetDp`만큼 떨어져 내용이 열리고, 기준점의 시작 가장자리에 맞춥니다(fr77_popover_opens_below_anchor).
 2. 창 아래쪽 끝의 기준점에서 열면 위로 뒤집힙니다. 오른쪽 끝에서 열면 창 안으로 밀려 들어옵니다(fr77_popover_flips_and_shifts).
@@ -5129,6 +5833,26 @@ pub enum FileError { NotFound, PermissionDenied, ReadOnly, NotAFolder, IsAFolder
 1. 가짜 클립보드에 "한글\n줄 🙂"을 넣고 읽으면 같은 글자가 같은 request 번호로 옵니다(fr78_read_clipboard_round_trips).
 2. 클립보드가 비었거나 글자가 아니면 "없음"이 옵니다(fr78_empty_clipboard_reads_none).
 3. 클립보드가 없는 환경에서도 이벤트가 한 번 오고("없음") 프로세스가 계속 돕니다(fr78_unavailable_clipboard_reads_none).
+
+#### 78.1 TextField의 붙여넣기를 넣기 전에 묻기 (이슈 #1128)
+
+요청한 쪽: dioxus-compose(#205, PR #323). 네이티브 `TextField`는 Command V, Control V와 문맥 메뉴의 붙여넣기를 Renderer 안에서 스스로, 동기로 처리합니다. Host는 그 뒤에 `TextChanged`로만 알게 됩니다. 위의 `read_text`로 읽은 답은 필드가 이미 붙여넣은 뒤에 오므로, `onpaste` 핸들러의 `prevent_default`가 네이티브 필드의 붙여넣기를 막지 못합니다. 브라우저는 막게 해 주고, 앱은 그것에 기댑니다(이진 데이터나 너무 큰 붙여넣기 거절, 글자를 다른 곳으로 보내는 터미널, 글자를 다듬는 필드).
+
+FR-5의 TextField 아래가 아니라 여기에 둡니다. 다루는 것이 클립보드에서 읽은 글자이고, 크기 한도와 넘을 때의 규칙이 이 항목의 것이기 때문입니다. 필드는 그대로 비제어이고(FR-5, D5), 이 항목이 더하는 것은 붙여넣기 한 번에 대한 물음 하나입니다.
+
+- **켜는 법.** 필드가 핸들러 속성 `OnPaste`(속성 232)를 가질 때만 Renderer가 붙여넣기를 가로챕니다. 없으면 아무것도 바뀌지 않고 이벤트도 가지 않습니다.
+- **가로채는 길.** 단축키(macOS의 Command V, 그 밖의 Control V), 문맥 메뉴와 텍스트 도구 막대의 붙여넣기, 그리고 플랫폼의 다른 붙여넣기 길 가운데 Compose의 텍스트 필드가 같은 붙여넣기로 처리하는 것(Linux와 Windows의 Shift Insert, 접근성의 붙여넣기 동작)입니다. 모두 같은 하나의 물음으로 옵니다.
+- **물음.** 필드는 넣기 전에 `PasteRequested`(이벤트 73, 페이로드 47 `Paste`) 하나를 그 핸들러에 보냅니다. 페이로드는 상태 단어(위 `read_status`의 1 글자, 2 너무 김), 글자의 UTF-8 바이트 길이, 글자(문자열 참조)입니다. 글자는 필드가 넣을 바로 그 일반 글자입니다.
+- **크기.** 64 KiB를 넘으면 글자를 잘라서 보내지 않고 상태 2와 길이만 보냅니다(위의 규칙과 같음). Host가 거절하지 않으면 필드는 글자 전체를 넣습니다.
+- **답.** 핸들러의 동기 결과가 정합니다(PR-1, FR-12의 `KeyDown`과 같은 모양). 핸들러가 `consume`하면 붙여넣기를 버리고 필드의 글자와 선택은 그대로입니다. 그러지 않으면 평소처럼 넣습니다. Rust에서는 `on_paste(impl FnMut(PasteRequest))`이고, `PasteRequest`는 `text()`(`Result<&str, ClipboardError>`), `len()`, `consume()`을 줍니다.
+- IME 조합 중인 글자는 이 길로 Rust에 가지 않습니다(D5). 조합은 붙여넣기가 아닙니다.
+- Renderer는 붙여넣는 글자를 로그에 남기지 않습니다(길이만).
+
+수용 기준.
+1. `OnPaste`가 있는 필드에서 붙여넣기 단축키를 누르면, 글자가 필드에 들어가기 전에 `PasteRequested`가 클립보드의 글자를 싣고 한 번 갑니다(fr78_paste_requested_before_insert).
+2. 핸들러가 거절하면(동기 결과 1) 필드의 글자와 선택이 바뀌지 않고 `TextChanged`도 가지 않습니다(fr78_refused_paste_leaves_field_unchanged).
+3. 문맥 메뉴의 붙여넣기도 같은 `PasteRequested`를 한 번 보내고 같은 답을 따릅니다(fr78_context_menu_paste_asks_too).
+4. `OnPaste`가 없는 필드는 지금처럼 붙여넣고 `PasteRequested`를 보내지 않습니다(fr78_field_without_on_paste_pastes_as_before).
 
 ### FR-79 앱 저장소: 앱만 쓰는 이름 붙은 값 (`Agreed`, 이슈 #529,)
 
@@ -5328,18 +6052,176 @@ pub mod storage {
 16. 상태를 붙인 항목 10 000개의 `LazyColumn`에서 `scroll_to_item(9999)` 뒤에 `can_scroll_forward()`가 거짓이고 처음 보이는 항목이 9990보다 크며, Host는 FR-8의 창만 구성합니다(시험 이름 fr80_lazy_list_state_scrolls_to_the_end_and_composes_only_the_window).
 17. 같은 항목으로 `scroll_to_item`을 두 번 하면 레코드가 두 개 갑니다(시험 이름 fr80_lazy_list_state_repeats_a_scroll_to_the_same_item).
 
+### FR-80.1 겹친 스크롤과 가장자리 너머의 당김 (`Agreed`, 이슈 #1116, [leader, 2026-12-03])
+
+요청한 쪽: Ember FR-L39(darkpyonix-ember#1179). 홈 화면을 맨 위에서 더 끌어내리면 대시보드가 쏟아져 나오고, 짧게 당기면 되돌아갑니다. 지금은 스크롤 컨테이너가 "시작 가장자리 너머로 끌렸다"를 조상에게 알릴 방법이 없고, 조상이 자식보다 먼저 또는 나중에 스크롤 이동량을 가져갈 방법도 없습니다. Compose는 이것을 `NestedScrollConnection`(`onPreScroll`, `onPostScroll`, `onPreFling`, `onPostFling`)으로 풀고, 가장자리 너머의 남은 이동량이 오버스크롤입니다. 이 항목은 그 모델을 와이어에 그대로 옮깁니다.
+
+**FR-80과의 관계.** FR-80은 위치의 명령과 보고이고 같은 프레임 안의 왕복이 없습니다. 이 항목은 다릅니다. 이동량 하나를 누가 가져가는지는 그 이동량을 적용하기 **전에** 정해져야 하므로, Host의 답이 같은 호출 안에서 돌아와야 합니다. PR-1대로 동기 직접 호출이고, FR-12와 FR-46.5의 소비처럼 핸들러의 반환값이 답입니다. 큐, 스레드 이동, 다음 프레임으로 미루는 답이 없습니다. FR-80의 `ScrollChanged`는 그대로이고, 이 항목의 이벤트는 그것을 대신하지 않습니다.
+
+#### 80.1.1 듣는 쪽
+
+- 핸들러 속성 `OnNestedScroll`을 가진 노드가 듣습니다. **받는 위젯은 이 목록 하나입니다**: `ui`의 컨테이너(`container!`가 만드는 `Column`, `Row`, `Box`, `Card`, `Surface`, `ScrollColumn`, `ScrollRow`, `SelectionContainer`, `Spacer`. `OnPointer`를 받는 컨테이너와 같습니다)와 `LazyColumn`, `LazyRow`, `LazyGrid`, `CodeEditor`. 이 항목의 다른 곳은 이 목록을 "80.1.1의 위젯"이라고 부릅니다. 그 밖의 위젯에 붙이면 기존 `TableError.UNSUPPORTED_PROPERTY`입니다.
+- 받을 단계는 비트마스크 속성 `NestedScrollKinds`(`u32`)로 고릅니다. `OnPointer`와 `PointerKinds`(FR-46.1)와 같은 짝입니다. 둘 중 하나라도 없거나 마스크가 0이면 구독이 아닙니다.
+- **듣는 범위는 그 노드 안에서 일어나는 스크롤입니다.** 노드 자신이 스크롤 컨테이너면 자기 스크롤도 듣습니다. Renderer는 그 노드의 `Modifier.nestedScroll`을 노드의 스크롤 수정자보다 바깥에 놓기 때문입니다. 그래서 Ember는 홈의 `ScrollColumn` 자체에 핸들러를 붙여 자기 위 가장자리 너머의 당김을 들을 수 있습니다.
+- **구독하지 않은 노드에는 수정자가 하나도 붙지 않습니다.** 구독한 노드가 하나도 없는 트리는 수정자 사슬도 와이어도 이 항목 전과 같습니다(NFR-9).
+- 이동량을 내는 쪽은 `ScrollColumn`, `ScrollRow`, `LazyColumn`, `LazyRow`, `LazyGrid`, `CodeEditor`(세로 스크롤과, 줄바꿈을 끈 경우의 가로 스크롤), 그리고 Renderer가 그리는 내부 스크롤(시트의 내용, 내비게이션 서랍)입니다. 모두 Compose의 스크롤 가능한 것이므로 Compose가 내는 것을 그대로 전합니다. `CodeEditor`도 자기 스크롤을 Compose의 `scrollable`로 움직이므로 같은 사슬에 들어갑니다.
+
+#### 80.1.2 단계와 순서
+
+Compose의 순서를 그대로 따릅니다.
+
+| 단계 | Compose | 뜻 | 답 |
+|---|---|---|---|
+| `PreScroll = 1` | `onPreScroll(available, source)` | 자식이 스크롤하기 전, 이동량 전부 | 가져간 이동량 |
+| `PostScroll = 2` | `onPostScroll(consumed, available, source)` | 자식이 가져가고 남은 이동량. **가장자리 너머의 당김(오버스크롤)이 이것입니다** | 가져간 이동량 |
+| `PreFling = 3` | `onPreFling(available)` | 손을 뗀 순간의 속도, 자식이 플링하기 전 | 가져간 속도 |
+| `PostFling = 4` | `onPostFling(consumed, available)` | 자식의 플링이 끝나고 남은 속도 | 가져간 속도 |
+| `Settled = 5` | (없음) | 이 사슬로 이동량을 내던 제스처와 그 플링이 끝났습니다 | 읽지 않음 |
+
+- `PreScroll`과 `PreFling`은 가장 바깥 구독 노드부터 안쪽으로, `PostScroll`과 `PostFling`은 가장 안쪽부터 바깥으로 갑니다(Compose의 `NestedScrollDispatcher`와 같습니다). 각 노드는 앞 노드가 가져가고 남은 것을 받습니다.
+- `PostScroll`은 플랫폼의 오버스크롤 효과(Android의 늘어남, iOS의 튕김)보다 먼저 옵니다. Compose가 효과에 남은 이동량을 넘기기 전에 사슬을 먼저 부르기 때문입니다. Host가 다 가져가면 효과는 아무것도 받지 않으므로, 당기는 동안 늘어남이나 튕김이 보이지 않습니다. 가져가지 않으면 지금처럼 효과가 보입니다.
+- **`Settled`가 오는 때.** 출처마다 입력이 끝났다고 말하는 신호에서 옵니다. 시간 제한으로 만들지 않습니다.
+  - 터치, 펜: 손을 떼면 Compose가 `PreFling`과 `PostFling`을 부르고, `PostFling` 바로 뒤에 한 번.
+  - 트랙패드(macOS, Windows): 창이 손가락을 뗐다고 알리면(80.1.5) Compose가 같은 흐름으로 플링하고, `PostFling` 바로 뒤에 한 번. Linux X11의 트랙패드는 휠이므로 마우스 휠의 규칙을 따릅니다.
+  - 마우스 휠: 휠에는 손을 떼는 순간이 없습니다. Compose의 휠 스크롤이 그 휠 이어짐을 멈췄다고 판정하는 때(Compose 자신의 판정, 80.1.5)에 한 번.
+- 쥐고 있던 포인터 레코드(FR-46.4의 `Move`)가 있으면 그것을 먼저 내보내고 보냅니다. 46.4와 같은 규칙으로 순서가 바뀌지 않게 합니다. 이 이벤트 자신은 합치지 않습니다. 답이 그 이동량에 대한 것이어야 하기 때문입니다.
+
+#### 80.1.3 이벤트 레코드 `NestedScroll` (이벤트 태그와 페이로드 형식 번호는 스키마 차례에 정합니다)
+
+공통 머리 16바이트(`node_id`, `handler_id`) 뒤에 페이로드가 옵니다. 44바이트 고정이고 가변 부분이 없습니다(PR-4).
+
+| 오프셋 | 칸 | 뜻 |
+|---|---|---|
+| 16 | `phase: u32` | 위 표. 모르는 값은 Host에서 `ProtocolError` |
+| 20 | `source: u32` | `Drag = 1`(손가락, 펜, 트랙패드가 끄는 동안), `Wheel = 2`(마우스 휠), `Fling = 3`(손을 뗀 뒤의 플링이 내는 이동량). 모르는 값은 `ProtocolError` |
+| 24 | `pointer_type: u32` | 그 이동량을 만든 입력. `None = 0`(포인터가 아닌 입력: 키보드, 접근성 동작), `Mouse = 1`, `Touch = 2`, `Pen = 3`, `Trackpad = 4`. 앞의 넷은 FR-46 `Pointer.pointer_type`과 같은 숫자입니다. 플링 단계와 `Settled`는 그 제스처를 시작한 입력의 값입니다. 모르는 값은 `ProtocolError` |
+| 28 | `available_x: f32` | 스크롤 단계에서는 이 노드에 남은 이동량(물리 픽셀), 플링 단계에서는 속도(물리 픽셀/초) |
+| 32 | `available_y: f32` | 위와 같음 |
+| 36 | `consumed_x: f32` | `PostScroll`, `PostFling`만: 안쪽(자식과 더 안쪽 구독 노드)이 이미 가져간 양. 그 밖의 단계는 0 |
+| 40 | `consumed_y: f32` | 위와 같음 |
+
+- **단위는 물리 픽셀입니다.** FR-80과 같은 단위이고, Compose가 넘기는 그대로라 Renderer가 나누고 Host가 다시 곱하면서 어긋나는 일이 없습니다. Host API가 dp로 바꾸는 도우미를 줍니다(80.1.6). 칸이 `f64`가 아니라 `f32`인 것은 Compose의 `Offset`과 `Velocity`가 `f32`이고, 답을 `i64` 하나에 두 칸으로 싣기 때문입니다(80.1.4).
+- **부호는 Compose의 것입니다.** 내용이 아래(오른쪽)로 움직이는 쪽이 양수입니다. 손가락을 아래로 끌면 `available_y`가 양수이고, 맨 위에서 더 끌어내리면 `PostScroll`의 `available_y`가 양수로 남습니다. 휠도 같은 규약으로 바꿔 보냅니다. FR-46의 `Pointer.delta_y`는 양수가 아래로 스크롤(내용은 위로)이므로 부호가 반대이며, 그것은 바뀌지 않습니다.
+- **`pointer_type`을 정하는 곳.** Compose의 nested scroll 콜백은 입력의 종류를 넘기지 않습니다. Renderer는 이동량을 낸 컨테이너가 그 직전에 받은 포인터 사건으로 정합니다: 누름의 포인터 종류(터치, 펜, 마우스), 휠(`Mouse`), 트랙패드의 팬(`Trackpad`, macOS와 Windows, 80.1.5). Linux X11의 트랙패드는 휠이므로 `Mouse`입니다. 포인터 사건 없이 움직인 스크롤은 `None`입니다.
+- `Settled`의 네 수치 칸은 0입니다. `source`와 `pointer_type`은 그 제스처의 것입니다.
+
+#### 80.1.4 답: 동기 반환값 하나
+
+- 핸들러는 가져간 양을 소비 표시로 남기고, 경계가 그 값을 `dispatch_event`의 `i64` 결과(`MutationBatch.result`)로 돌려줍니다. FR-12와 같은 길이고 경계 진입점은 늘지 않습니다(PR-2).
+- **인코딩: `f32` 둘이 `i64` 하나를 나눕니다.** 낮은 32비트가 x, 높은 32비트가 y의 IEEE 754 비트입니다. 스키마가 이미 `f32` 둘을 `u64` 하나에 싣는 방식(낮은 32비트가 첫 값)과 같습니다. 0은 아무것도 가져가지 않은 것이므로, 언제나 0을 돌려주는 Host는 지금처럼 아무것도 가져가지 않습니다.
+- Renderer는 답을 축마다 `available`과 같은 방향의 `[0, |available|]`로 자릅니다. NaN은 0입니다. 더 많이, 또는 반대 방향으로 가져간다는 답은 오류가 아니라 잘립니다(FR-80의 `ScrollTo`가 범위 밖 값을 자르는 것과 같습니다). `Settled`의 답은 읽지 않습니다.
+- Renderer의 `EventDispatcher`는 지금 결과를 `result != 0L`로만 읽습니다. 이 이벤트에는 결과 전체를 돌려주는 길을 둡니다(Kotlin 안의 일이고 경계는 그대로입니다).
+- 같은 호출의 배치는 지금처럼 그 자리에서 적용됩니다. 그래서 Host가 당김 거리를 상태로 들고 그 상태로 덮개의 오프셋을 바꾸면, 그 변경이 같은 프레임에 그려집니다.
+- FR-12의 Host 규칙이 그대로입니다. 핸들러 안에서 Renderer를 동기로 부르지 않습니다.
+
+#### 80.1.5 휠과 트랙패드
+
+**마우스 휠.**
+- Compose는 가장자리에서 더 갈 수 없는 휠을 스크롤 가능한 것이 소비하지 않고, 그 휠은 nested scroll로도 가지 않습니다. 그래서 마우스 휠로는 가장자리 너머의 당김이 지금 아무 데도 닿지 않습니다.
+- Renderer가 그 자리를 채웁니다. 위에 `OnNestedScroll` 구독 노드가 있는 스크롤 컨테이너에서(그런 구독이 없으면 아무것도 붙지 않습니다) 컨테이너가 소비하지 않은 휠이 그 축의 가장자리에 막힌 것이면, 그 휠을 물리 픽셀 이동량으로 바꿔 `source = Wheel`, `pointer_type = Mouse`의 `PreScroll`과 `PostScroll`로 사슬에 보냅니다. 자식이 가져간 양은 0입니다. 어느 구독 노드든 일부라도 가져가면 그 휠은 Compose에도 소비된 것으로 표시되어 더 바깥의 스크롤 컨테이너가 움직이지 않습니다.
+- **환산은 Compose의 것만 씁니다.** 휠 한 칸이 몇 픽셀인지는 같은 휠이 그 컨테이너 안을 움직이는 거리와 같아야 하고, 그 값은 Compose의 플랫폼 스크롤 설정이 플랫폼마다(Windows는 컨테이너 크기에 따라) 정합니다. 그 설정은 지금 Compose 안에 닫혀 있으므로 포크가 공개합니다(포크 이슈 "wheel step to pixels"). **가장자리 휠의 `PostScroll`은 그 공개를 담은 포크 커밋으로 `renderer/scripts/build-compose.sh`의 고정 커밋을 옮기는 변경과 함께 들어옵니다.** 그 전에 Renderer가 자기 환산으로 대신 보내지 않습니다.
+- 마우스 휠의 `Settled`도 같은 포크 공개분에서 옵니다. Compose의 휠 스크롤이 한 이어짐을 멈췄다고 보는 판정을 Renderer가 그대로 읽고, 따로 시간을 재지 않습니다.
+
+**트랙패드.**
+- 트랙패드의 두 손가락 스크롤은 휠이 아니라 팬 제스처입니다. 포크의 창은 OS가 손가락의 상태를 알려 주는 곳에서 손가락이 닿아 있는 동안을 Compose의 `PanStart`, `PanMove`, `PanEnd`로 보내고, 손가락을 뗀 순간이 `PanEnd`입니다(포크 이슈 "trackpad scroll phases"). OS가 알려 주는 곳은 macOS(`NSEvent`의 `phase`와 `momentumPhase`)와 Windows(DirectManipulation)입니다. 손가락을 뗀 뒤 OS가 보내는 관성 이동은 Compose에 넘기지 않고 버립니다. 관성은 Compose가 `PanEnd`의 속도로 시작하는 플링이 맡습니다. 그래야 관성 이동이 "더 당김"으로 읽히지 않고, 터치와 같은 `PreFling`, `PostFling`, `Settled` 흐름이 됩니다.
+- **Linux X11의 한계.** X11에는 트랙패드의 손가락 뗌을 알리는 표지가 없습니다. XI2의 부드러운 스크롤에는 끝 표지가 없고, libinput의 스크롤 멈춤은 xf86-input-libinput이 넘기지 않으며, XI 2.4의 제스처는 핀치와 스와이프만 다룹니다. 그래서 X11에서는 트랙패드가 계속 휠입니다. 창은 그것을 `PanStart`, `PanEnd` 없이 휠 이동량으로 보내고, 이 항목은 그것을 마우스 휠과 같게 다룹니다(`source = Wheel`, `pointer_type = Mouse`, 마우스 휠의 `Settled` 규칙). 손가락 뗌을 침묵으로 짐작하는 시간 제한은 두지 않습니다. [leader, 2026-12-03]
+- Wayland 창은 포크의 별도 이슈이고 이 항목에 들어 있지 않습니다. 그 창이 생기면 같은 `PanStart`, `PanMove`, `PanEnd`를 쓰므로 이 항목의 Renderer는 바뀌지 않습니다.
+- Compose의 트랙패드 스크롤은 가장자리에서도 이동량을 nested scroll로 보내므로, 트랙패드의 가장자리 너머 당김은 Renderer가 따로 채우지 않아도 `PostScroll`(`source = Drag`, `pointer_type = Trackpad`)로 옵니다. macOS와 Windows에서 그렇습니다.
+- **이 동작도 그 포크 커밋으로 고정 커밋을 옮기는 변경과 함께 들어옵니다.** 그 전의 창은 트랙패드를 휠로 보내며, Renderer는 그것을 트랙패드로 추측하지 않습니다.
+- Android의 트랙패드는 Compose가 이미 팬으로 받으므로 같은 흐름입니다. iOS는 이 항목에서 바뀌는 것이 없습니다.
+
+#### 80.1.6 Host API
+
+- 80.1.1의 위젯이 `on_nested_scroll: Option<(NestedScrollKinds, impl FnMut(NestedScroll) + 'static)>`를 받습니다(기본값 `None`). `on_pointer`와 같은 모양입니다. `CodeEditor`는 `ui` 함수가 없으므로 `rsx!`의 `onnestedscroll`과 `nested_scroll_kinds`로 받습니다.
+- `NestedScrollKinds`는 `PointerKinds`와 같은 비트 묶음입니다: `PRE_SCROLL`, `POST_SCROLL`, `PRE_FLING`, `POST_FLING`, `SETTLED`, 그리고 `FLING_SCROLL`(이것이 없으면 `source = Fling`인 `PreScroll`, `PostScroll`은 보내지 않습니다. 플링 동안 프레임마다 가는 이벤트를 원하지 않는 Host의 비용을 없앱니다).
+- 핸들러가 받는 `NestedScroll`:
+  - `phase() -> NestedScrollPhase`, `source() -> NestedScrollSource`, `pointer_type() -> NestedScrollPointer`
+  - `available() -> (f32, f32)`, `consumed_by_children() -> (f32, f32)`(물리 픽셀, 플링 단계는 픽셀/초)
+  - `available_dp() -> (f32, f32)`: FR-80의 `scroll_px_to_layout_dp`와 같은 밀도와 확대로 나누되 부호를 지킵니다
+  - `consume(x: f32, y: f32)`, `consume_dp(x: f32, y: f32)`, `consume_all()`
+- `rsx!` 경로: `writer::event_property`에 `"nestedscroll" | "onnestedscroll"`를 `OnNestedScroll`로, 속성 `nested_scroll_kinds`를 `NestedScrollKinds`로 매핑합니다.
+- 스키마: `EventPayload::NestedScroll { phase, source, pointer_type, available_x, available_y, consumed_x, consumed_y }`, `PropertyKind::OnNestedScroll`, `PropertyKind::NestedScrollKinds`, 열거형 `NestedScrollPhase`, `NestedScrollSource`, `NestedScrollPointer`. 경계 함수는 늘지 않습니다.
+
+Ember의 당겨서 열기는 이렇게 씁니다(설명용).
+
+```rust
+ScrollColumn(
+    modifier = Modifier::new().fill_max_size(),
+    on_nested_scroll = Some((
+        NestedScrollKinds::PRE_SCROLL | NestedScrollKinds::POST_SCROLL | NestedScrollKinds::SETTLED,
+        move |event: NestedScroll| match event.phase() {
+            // 열리던 중이면 위로 미는 손가락이 내용보다 먼저 덮개를 닫습니다.
+            NestedScrollPhase::PreScroll if pull.get() > 0.0 => {
+                let (_, dy) = event.available_dp();
+                let taken = dy.max(-pull.get());
+                pull.set(pull.get() + taken);
+                event.consume_dp(0.0, taken);
+            }
+            // 맨 위 너머로 끌어내린 만큼이 당김입니다.
+            NestedScrollPhase::PostScroll => {
+                let (_, dy) = event.available_dp();
+                if dy > 0.0 {
+                    pull.set(pull.get() + dy);
+                    event.consume_dp(0.0, dy);
+                }
+            }
+            NestedScrollPhase::Settled => settle(pull.get()), // 열거나 되돌리고, 덮개는 렌더러가 재생합니다
+            _ => {}
+        },
+    )),
+) { /* ... */ }
+```
+
+#### 80.1.7 오류(NFR-7)
+
+모두 `ProtocolError`이고 그 레코드만 버리며 프로세스는 계속 돕니다. Host 디코더: 모르는 `phase`, `source`, `pointer_type`, 44바이트가 아닌 길이. Renderer: 지원하지 않는 위젯의 `OnNestedScroll`과 `NestedScrollKinds`는 `UNSUPPORTED_PROPERTY`. 답이 범위 밖인 것은 오류가 아닙니다(80.1.4).
+
+#### 80.1.8 번호
+
+이벤트 하나(`NestedScroll`), 페이로드 형식 하나, 핸들러 속성 하나(`OnNestedScroll`), 값 속성 하나(`NestedScrollKinds`), 열거형 셋. 번호는 스키마 차례가 다음 빈 번호로 정하고, 서술 문자열 끝에 더하므로 스키마 해시가 바뀝니다. FR-18.1이 예약해 두고 아무도 쓰지 않은 이벤트 15(`Scroll`)와 속성 74(`OnScroll`)는 전송된 적이 없으므로, 스키마 차례가 FR-46이 67과 8을 다시 쓴 것과 같이 이 둘을 쓸 수 있습니다.
+
+#### 80.1.9 비용
+
+- 구독하지 않은 트리: 0. 수정자도, 레코드도 늘지 않습니다.
+- 구독한 노드 하나: 끌기나 휠 이동량 하나에 `PreScroll`, `PostScroll` 가운데 마스크가 고른 것만큼 동기 호출이 갑니다. 손가락과 트랙패드 입력은 프레임보다 자주 오므로 프레임당 여러 번일 수 있습니다. 합칠 수 없는 것은 답이 그 이동량에 대한 것이어야 하기 때문입니다. 필요한 단계만 고르게 한 것이 이 비용의 손잡이이고, 그 상한과 실제 값은 수용 기준 16이 잽니다.
+
+#### 80.1.10 구현 범위
+
+스키마와 codegen, Rust 인코더와 디코더, `ui` API와 `writer`, 공유 Kotlin 인터프리터(데스크톱 세 OS, iOS가 같은 파일, Android는 `android-kotlin/shared`의 사본), `CodeEditor`의 두 편집기 표면, 프로토콜 벡터, Android 계측 또는 Robolectric 테스트. 휠 한 칸의 픽셀 값과 그 멈춤 판정, 그리고 macOS와 Windows 트랙패드의 팬과 손가락 뗌은 포크에서 오고(80.1.5), 고정 커밋을 옮기는 변경과 함께 들어옵니다. Web은 같은 인터프리터이고, 브라우저의 휠과 터치가 같은 Compose 경로를 탑니다.
+
+#### 80.1.11 수용 기준
+
+1. `NestedScroll`, `OnNestedScroll`, `NestedScrollKinds`가 Rust와 Kotlin에서 같은 바이트로 왕복하고, 기존 벡터의 바이트는 바뀌지 않습니다. 모르는 `phase`, `source`, `pointer_type`, 44바이트가 아닌 길이는 `ProtocolError`입니다(`fr80_nested_scroll_records_round_trip_through_the_protocol_vectors`, `fr80_nested_scroll_decoder_rejects_unknown_values`).
+2. 답의 인코딩: 핸들러가 `consume(3.5, -12.0)`을 남기면 `dispatch_event`의 결과가 낮은 32비트에 3.5, 높은 32비트에 -12.0의 비트를 싣고, 아무것도 남기지 않으면 0입니다(`fr80_nested_scroll_answer_is_two_f32_in_the_result`).
+3. 오프셋 0인 `ScrollColumn`에 핸들러를 달고 터치로 120px 끌어내리면 `PostScroll`이 `source = Drag`, `pointer_type = Touch`로 오고, 그 `available_y`의 합이 터치 슬롭을 뺀 끌기 거리와 같으며 양수입니다. 내용은 움직이지 않습니다(`fr80_post_scroll_reports_the_pull_past_the_start_edge`).
+4. 맨 끝까지 스크롤한 `ScrollColumn`을 위로 더 밀면 `PostScroll`의 `available_y`가 음수로 옵니다. `ScrollRow`에서는 같은 일이 x로 일어납니다(`fr80_post_scroll_reports_the_push_past_the_end_edge`, `fr80_post_scroll_reports_on_the_cross_axis_container`).
+5. 바깥 `Box`가 `PreScroll`을 다 가져가면 안쪽 `ScrollColumn`은 움직이지 않고 `ScrollChanged`도 오지 않습니다. 절반만 가져가면 안쪽은 나머지 절반만큼 움직입니다(`fr80_pre_scroll_consumed_by_an_ancestor_does_not_scroll_the_child`, `fr80_partial_consumption_passes_the_rest_on`).
+6. 바깥과 안쪽에 구독 노드가 둘 있으면 `PreScroll`은 바깥이, `PostScroll`은 안쪽이 먼저 받고, 각자 앞의 것이 남긴 것을 받습니다(`fr80_pre_goes_outermost_first_post_goes_innermost_first`).
+7. 핸들러를 단 스크롤 컨테이너는 자기 스크롤의 `PreScroll`과 `PostScroll`을 받습니다. 바깥 `Box`의 구독 노드가 그 안의 `CodeEditor`를 맨 위 너머로 끈 것을 `PostScroll`로 받습니다(`fr80_handler_on_the_container_hears_its_own_scroll`, `fr80_code_editor_scroll_feeds_the_chain`).
+8. 답이 `available`보다 크거나, 방향이 반대이거나, NaN이면 잘리고 오류가 없습니다(`fr80_answer_is_clamped_to_what_was_available`).
+9. 손을 떼면 `PreFling`, `PostFling`, `Settled`가 이 순서로 한 번씩 옵니다. `PreFling`에서 속도를 다 가져가면 자식은 플링하지 않습니다. 마스크에 `FLING_SCROLL`이 없으면 플링 중의 `PreScroll`, `PostScroll`은 오지 않습니다(`fr80_release_sends_pre_fling_post_fling_then_settled`, `fr80_kinds_mask_limits_what_is_sent`).
+10. `PostScroll`을 다 가져가면 플랫폼 오버스크롤 효과가 아무 이동량도 받지 않고, 가져가지 않으면 받습니다(테스트용 `OverscrollEffect`로 확인, `fr80_consumed_post_scroll_leaves_nothing_for_the_overscroll_effect`).
+11. 데스크톱 마우스 휠(포크 공개분이 든 고정 커밋에서): 오프셋 0인 `ScrollColumn` 위에서 휠을 위로 굴리면 `PostScroll`이 `source = Wheel`, `pointer_type = Mouse`, 양수 `available_y`로 오고, 그 값이 같은 휠 한 칸이 그 컨테이너 안을 움직이는 픽셀과 같습니다. 핸들러가 가져가면 더 바깥의 `ScrollColumn`이 움직이지 않습니다. Compose가 그 휠 이어짐을 멈췄다고 판정하면 `Settled`가 한 번 옵니다(`fr80_wheel_past_the_edge_is_reported_as_post_scroll`, `fr80_wheel_step_matches_the_containers_own_scroll`, `fr80_wheel_settles_when_compose_ends_the_wheel_scroll`).
+12. 트랙패드(macOS와 Windows용. 포크의 팬이 든 고정 커밋에서, 렌더러 테스트는 장면에 `PanStart`, `PanMove`, `PanEnd`를 보냅니다): 맨 위에서 두 손가락으로 끌어내리면 `PostScroll`이 `source = Drag`, `pointer_type = Trackpad`로 오고, `PanEnd` 뒤에 `PreFling`, `PostFling`, `Settled`가 한 번씩 옵니다. `PanEnd` 뒤에는 `source = Fling`이 아닌 이동량이 오지 않습니다. Linux X11는 트랙패드가 휠이라는 것만 확인합니다: 창이 보낸 휠 이동량(`PanStart`, `PanEnd` 없음)이 마우스 휠과 같이 `source = Wheel`, `pointer_type = Mouse`로 오고 `Settled`는 마우스 휠의 규칙으로 한 번 옵니다(`fr80_linux_x11_trackpad_behaves_as_a_wheel`, `fr80_trackpad_pull_past_the_edge_is_post_scroll`, `fr80_trackpad_release_flings_and_settles`).
+    - **Android의 마우스 휠도 11과 같게 동작합니다.** Android의 Compose는 포크가 아니므로 휠 환산과 멈춤 판정을 포크에서 읽을 수 없습니다. 그래서 Renderer가 같은 규칙을 직접 씁니다. 휠 한 칸의 픽셀은 플랫폼 값인 `ViewConfiguration.getScaledVerticalScrollFactor()`와 `getScaledHorizontalScrollFactor()`(Android API 26, `android.view.ViewConfiguration`)이고, Android의 Compose가 같은 휠로 컨테이너를 움직이는 거리도 이 값입니다(`AndroidScrollable.android.kt`의 `AndroidConfig`). 휠 이어짐의 끝은 포크의 Compose 규칙과 같습니다: 마지막 이동량을 적용한 뒤 50 ms 동안 다음 휠이 오지 않으면 멈춥니다. 부드러운 스크롤의 애니메이션이 `d` ms이면 그 끝에서 `50 − d` ms를 기다리고, 0.5 px보다 작은 이동량은 이어짐을 시작하지 않거나 끝냅니다(포크 `MouseWheelScrollingLogic.kt`의 `dispatchMouseWheelScroll`과 `ScrollProgressTimeout = 50L`, `extended/compose/docs/mouse-wheel-scroll.md`의 "The stop rule, exactly", 포크 #377 `e713ab8e5d9`). 애니메이션 중에는 프레임마다 새로 온 휠을 목표에 더하고, 한 프레임의 이동량을 컨테이너가 다 가져가지 못하면(가장자리에 닿으면) 애니메이션을 끝냅니다. 이 규칙은 포크와 한 단계씩 같으며 Android와 iOS가 한 벌을 함께 씁니다. 가장자리 너머 휠의 `PostScroll`과 휠의 `Settled`는 데스크톱과 같습니다(`fr80_android_wheel_step_is_the_platform_scroll_factor`, `fr80_android_wheel_settles_after_the_stop_rule`, `fr80_android_wheel_reaching_the_edge_mid_animation_settles_by_the_stop_rule`). [leader, 2026-12-04, 이슈 #1116]
+    - **iOS와 iPadOS의 마우스 휠도 같습니다.** iPadOS의 마우스와 트랙패드 휠은 UIKit을 거쳐 Compose에 `Scroll`로 옵니다. iOS의 Compose는 JetBrains의 것이라 포크의 공개분이 없으므로, 휠 한 칸의 픽셀은 JetBrains iOS Compose가 같은 휠로 컨테이너를 움직이는 값인 `scrollDelta × −64 dp`입니다(JetBrains compose-multiplatform-core `v1.13.0-rc01`, `f39822e6`의 `compose/foundation/foundation/src/iosMain/.../gestures/UikitScrollable.ios.kt`, `UiKitScrollConfig`). 휠 이어짐의 끝은 위 Android와 같은 포크 규칙입니다(`fr80_ios_wheel_step_is_the_uikit_scroll_config_unit`). [leader, 2026-12-04, 이슈 #1116]
+13. **겹친 당겨서 열기(이슈의 끝 조건).** 렌더러 테스트(가짜 Host, 테스트 시계): 핸들러를 단 `ScrollColumn`을 맨 위에서 터치로 끌어내리는 동안 가짜 Host가 `PostScroll`을 가져가 덮개 노드의 오프셋을 같은 배치로 바꾸면, 그 프레임의 덮개 위치가 당긴 거리와 같고 `ScrollColumn`의 오프셋은 0입니다. 위로 되밀면 `PreScroll`이 덮개를 먼저 닫고 덮개가 닫힌 뒤에야 내용이 움직입니다. 아래로 스크롤하는 끌기는 덮개를 열지 않습니다. 같은 흐름을 트랙패드 팬과 마우스 휠로 한 번씩 더 합니다. Host 쪽 테스트는 같은 사건열을 `dispatch_event`로 넣어 같은 상태와 배치를 확인합니다(`fr80_nested_pull_to_reveal_opens_on_a_pull_past_the_top`, `fr80_nested_pull_to_reveal_closes_before_the_content_scrolls`, `fr80_scrolling_down_never_reveals`).
+14. Android: 같은 당겨서 열기가 실제 터치 입력 경로(계측 또는 Robolectric)에서 `PostScroll`로 오고, 가져간 동안 늘어남 효과가 보이지 않습니다(`fr80_android_touch_pull_reaches_post_scroll`). iOS는 시뮬레이터와 기기에서 손으로 확인하고 이 항목에 적습니다. macOS와 Windows의 실제 트랙패드, 세 데스크톱 OS의 터치와 Linux X11 트랙패드의 손맛은 사람이 확인하고 이 항목에 적습니다.
+15. 구독하지 않은 노드에는 `nestedScroll` 수정자도 휠 가장자리 처리도 붙지 않고, 아무도 구독하지 않은 트리의 배치 바이트는 이 항목 전과 같습니다. `writer`가 `onnestedscroll`과 `nested_scroll_kinds`를 매핑하고, 80.1.1의 위젯이 `ui`의 `on_nested_scroll`이나 `rsx!`로 두 속성을 씁니다(`fr80_only_subscribed_nodes_get_a_nested_scroll_modifier`, `fr80_writer_maps_on_nested_scroll`, `fr80_ui_containers_take_on_nested_scroll`).
+16. **NFR-9 측정.** 구독한 노드가 바깥과 안쪽에 하나씩 있는 화면에서 240Hz 입력의 끌기를 60Hz 프레임으로 이어 가면: 프레임당 `NestedScroll` 호출 수가 그 프레임에 들어온 입력 수 × 마스크가 고른 스크롤 단계 수 × 구독 노드 수(이 배치에서 4 × 2 × 2 = 16) 이하이고, 정상 상태 할당이 Host와 Renderer 모두 0이며, 그 호출들에 쓴 Host 시간의 합이 프레임 시간 예산의 10%(NFR-9) 안입니다. 호출 수, 호출당 p50과 p99, 프레임당 합계를 이 항목에 적습니다(`fr80_nfr9_nested_scroll_calls_per_frame_are_bounded`).
+
 ### FR-81 `NativeView`: 플랫폼 뷰를 노드의 사각형에 놓는 자리 (`Agreed`, [leader, provisional] (darkpyonix leader, 2026-11-13), 이슈 #680, #932)
 
 > **1.0 작업(소유자, 2026-11-21).** macOS 밖의 플랫폼(Windows, Linux, Android, iOS, Web)의 `NativeView`는 1.0에 들어갑니다. iOS와 Android 렌더러 구현이 더해졌으며, Windows/Linux/Web이 뒤따릅니다(이슈 #932).
 
 요청한 쪽은 darkpyonix-ember의 에디터 창입니다(ember INTENT D44, `docs/design/EDITOR-WEBVIEWS.md`, ember #823). 확장의 웹뷰 패널, 커스텀 편집기, 노트북 출력은 창 안의 자기 패널에서 플랫폼 웹뷰로 돕니다. 그러려면 Compose가 그린 창의 한 사각형에 플랫폼 뷰를 놓고, 배치를 따라 옮기고, 자르고, 겹침 순서를 맞추고, 포커스를 주고받는 자리가 필요합니다.
 
-**이 항목은 웹뷰가 아닙니다.** compose-rust는 여기서 뷰를 만들지 않고 새로 링크하는 것도 없습니다. Host나 Host가 쓰는 크레이트가 만든 뷰(NSView, HWND, X11 창, Android `View`)를 받아 놓기만 합니다. 그래서 INTENT C1과 NFR-2는 이 항목으로 바뀌지 않습니다. 웹뷰를 만드는 opt-in 크레이트는 별도 항목이고, C1 개정에 대한 소유자의 결정을 기다립니다.
+**이 항목은 웹뷰가 아닙니다.** compose-rust는 여기서 뷰를 만들지 않고 새로 링크하는 것도 없습니다. Host나 Host가 쓰는 크레이트가 만든 뷰(NSView, HWND, X11 창, Android `View`)를 받아 놓기만 합니다. 그래서 INTENT C1과 NFR-2는 이 항목으로 바뀌지 않습니다. 웹뷰를 만들어 이 자리에 붙이는 것은 FR-92의 `WebView` 위젯이며, 그 뷰는 Host가 아니라 Renderer가 포크의 웹뷰 호스트로 만듭니다(INTENT C1, 소유자 2026-11-27).
 
 창 쪽의 일은 포크의 `WindowPlatform.nativeViews`가 합니다(포크 PR #207, INTENT D19). 그 인터페이스는 `parentHandle`, `attach(id, handle)`, `setFrame`(픽셀), `setVisibleRegion(clip, holes)`(구멍은 둥근 사각형), `setVisible`, `focus(id)`, `focusScene()`, `detach`, 그리고 창 이벤트 `NATIVE_VIEW_FOCUS_IN`/`OUT`, `POINTER_ENTER`/`EXIT`, `onScaleChanged`입니다. 이 저장소는 그 호출을 부르는 Renderer 쪽 연결과 와이어만 둡니다.
 
 - **새 위젯 `NativeView`(`WidgetKind` 48).** 자식을 받지 않습니다. 자식을 넣으면 `ProtocolError`입니다. 내재 크기는 0이고, 크기는 수정자(`Size`, `FillMax*`, `Weight`)와 부모의 제약으로 정합니다. 배경, 테두리, 모양 수정자는 뷰 밑의 Compose 면에 그려지며, 뷰가 덮지 않은 곳(뷰가 아직 붙지 않았거나 숨었을 때)에서만 보입니다.
-- **부모 핸들의 보고: 이벤트 `NativeViewParent`(이벤트 태그 61).** Host는 뷰를 그 창의 부모 핸들에 대고 만듭니다. Renderer는 `NativeView` 노드가 처음 들어온 창에 대해 이 이벤트를 한 번 보냅니다. 핸들이 바뀌거나 창이 닫히면 다시 보내고, 닫힐 때의 핸들은 0입니다. 레코드는 머리 16바이트(노드 id는 그 `Window` 노드, 루트 창이면 루트) 뒤에 `handle: u64@16`, `kind: u16@24`, `reserved: u16@26`, `scale: f32@28`가 오는 32바이트입니다. `kind`는 `AppKit=1`, `Win32=2`, `X11=3`, `Android=4`, `UIKit=5`이고, `scale`은 그 창의 backing scale입니다. scale이 바뀌면 같은 이벤트가 새 값으로 다시 옵니다. `NativeView`가 하나도 없는 트리에서는 이 이벤트가 나오지 않습니다.
+- **부모 핸들의 보고: 이벤트 `NativeViewParent`(이벤트 태그 61).** Host는 뷰를 그 창의 부모 핸들에 대고 만듭니다. Renderer는 `NativeView` 노드가 처음 들어온 창에 대해 이 이벤트를 한 번 보냅니다. 핸들이 바뀌거나 창이 닫히면 다시 보내고, 닫힐 때의 핸들은 0입니다. 레코드는 머리 16바이트(노드 id는 그 `Window` 노드, 루트 창이면 루트) 뒤에 `handle: u64@16`, `kind: u16@24`, `reserved: u16@26`, `scale: f32@28`가 오는 32바이트입니다. `kind`는 `AppKit=1`, `Win32=2`, `X11=3`, `Android=4`, `UIKit=5`, `Dom=6`(Web 자리)이고, `scale`은 그 창의 backing scale입니다. scale이 바뀌면 같은 이벤트가 새 값으로 다시 옵니다. `NativeView`가 하나도 없는 트리에서는 이 이벤트가 나오지 않습니다.
 - **뷰 붙이기: 명령 `AttachNativeView`(명령 태그 37).** 24바이트 고정 레코드(`tag=37, len=24`)이며 머리 4바이트 뒤에 `node_id: u32@4`, `reserved: u32@8`, `reserved: u32@12`, `handle: u64@16`이 옵니다(`handle`을 8바이트 경계에 맞춥니다). 예약 칸은 0이어야 합니다. Renderer는 그 노드의 창에 `attach(node_id, handle)`를 부르고, 처음에는 숨긴 채 다음 배치 뒤에 자리와 보이는 영역을 정한 다음 보입니다. `handle = 0`은 떼기입니다. 노드를 지워도 떼어집니다. 뷰의 주인은 언제나 Host입니다. Renderer는 뷰를 놓고 뗄 뿐 파괴하지 않습니다. Host는 떼기가 적용된 배치 뒤에 뷰를 파괴합니다. 한 노드에 이미 뷰가 붙어 있으면 새 핸들이 옛 핸들을 대신합니다(옛 것은 떼어짐).
 - **자리(Renderer의 것, D5).** Renderer는 노드의 `boundsInWindow`를 물리 픽셀로 `setFrame`에 넘깁니다. 배치, 스크롤, 창 크기, 확대 배율(FR-43)이 바뀔 때마다 보내되, Host와의 왕복은 없습니다. 뷰의 새 자리는 그 자리를 만든 프레임과 같은 프레임에 보여야 합니다. 스크롤하는 동안 뷰가 Compose 내용보다 한 프레임 늦게 따라오지 않아야 합니다(NFR-9의 "입력 지연 프레임 없음"). Host는 노드의 위치를 받지 않습니다.
 - **보이는 영역.** `clip`은 조상들의 자르기(스크롤 컨테이너, `Clip` 수정자, 창 가장자리)를 합친 사각형입니다. 노드가 완전히 밖으로 나가면 뷰를 숨깁니다(영역이 비면 `setVisible(false)`와 같습니다). `holes`는 그 노드보다 위에 그려지는 Compose 층이 뷰와 겹치는 곳입니다. 그런 층은 `Popover`(FR-77), 메뉴, 닫힌 선택 필드의 목록(FR-64), 대화상자와 시트, 서랍(FR-21), 툴팁, 일시 메시지입니다. 구멍은 그 층의 모양을 따른 둥근 사각형이고 그림자 범위를 포함합니다. 구멍에서는 뷰가 가려지고 그 밑의 Compose 면이 그린 층이 보이므로, 겹친 층이 뷰 위에 있는 것처럼 보입니다. 층이 열리거나 닫히거나 움직이면 같은 프레임에 영역을 다시 보냅니다. 대화상자의 어두운 막처럼 창 전체를 덮는 막은 구멍 대신 뷰 전체를 가립니다.
@@ -5347,7 +6229,15 @@ pub mod storage {
 - **포커스: 이벤트 `NativeViewFocus`(이벤트 태그 62)와 명령 `FocusNativeView`(명령 태그 38).** 이벤트는 머리 16바이트 뒤에 `focused: u32@16`가 오는 24바이트입니다(나머지는 0). 핸들러 속성 `OnNativeViewFocus`(속성 태그 191)가 붙은 노드만 보냅니다. 뷰 안을 누르면 플랫폼이 그 뷰에 키보드 포커스를 줍니다. 그러면 Renderer는 Compose의 포커스를 거두어(어느 필드에도 캐럿이 남지 않게) `focused=1`을 보냅니다. 명령 `FocusNativeView`는 16바이트 고정 레코드(`tag=38, len=16`)이며 머리 4바이트 뒤에 `node_id: u32@4`, `focus: u32@8`, `reserved: u32@12`(0)가 오고, `focus=1`이면 `focus(id)`, `0`이면 `focusScene()`입니다. 포커스를 가진 뷰가 숨거나 떼어지거나 노드가 지워지면 포커스는 Compose로 돌아가고 `focused=0`이 옵니다. 창이 비활성화되면 `focused=0`, 다시 활성화되어 그 뷰가 다시 포커스를 받으면 `focused=1`입니다. FR-65의 `RequestFocus`가 Compose 노드에 포커스를 주면 뷰는 포커스를 잃고 `focused=0`이 옵니다.
 - **입력.** 보이는 영역 안의 포인터, 스크롤, 끌어 놓기, 커서 모양은 뷰의 것입니다. Compose 장면은 거기서 아무것도 받지 않고, FR-27의 파일 놓기도 영역 밖에서만 받습니다. 포인터가 장면에서 뷰로 들어가면 장면이 hover하던 노드는 포인터가 나간 것으로 처리됩니다(FR-46의 `Exit`). 돌아오면 다시 들어온 것으로 처리됩니다. 구멍 안의 입력은 장면의 것입니다. 키와 IME는 키보드 포커스를 가진 쪽이 받습니다. macOS 메뉴 막대의 키(`performKeyEquivalent`)는 뷰가 포커스를 가져도 지금처럼 앱 메뉴에 갑니다. 그 밖에 앱 단축키를 뷰에서 앱으로 넘기는 일은 뷰를 만든 쪽이 합니다(웹뷰 크레이트는 페이지가 처리하지 않은 keydown을 넘깁니다). 이 위젯은 키를 가로채지 않습니다.
 - **여러 개.** 한 창에 `NativeView`를 몇 개든 둘 수 있습니다. 서로 겹치면 나중에 붙인 뷰가 위입니다. 나중에 순서를 바꾸는 명령은 없습니다. 플랫폼 뷰를 다시 넣으면 키 포커스를 잃기 때문입니다.
-- **플랫폼.** macOS Kotlin/Native가 먼저입니다(포크 #207). GraalVM macOS 경로에도 슬롯이 있습니다. 소유자가 2026-12-01에 2026-11-13의 결정(슬롯 없음, `nativeViews == null`, 포크 #208)을 다시 열어 바꿨습니다: "다시 열어 만듦". 그래서 `WebView`(FR-92)가 모든 경로에서 동작합니다. 포크가 그 창에 슬롯을 내기 전까지 이 경로의 `AttachNativeView`는 `TableError.NATIVE_VIEW_UNSUPPORTED`입니다(#932). Windows(최상위 HWND의 자식, `dxc_surface`의 형제), Linux X11(최상위 창의 자식 X 창), Android(Compose `AndroidView`), iOS(`UIKitView`)는 같은 와이어로 뒤따르고, 플랫폼마다 이슈를 둡니다. Web에서는 핸들이 DOM 요소여야 하므로, 와이어 모양을 따로 정해야 하고, 이것도 이슈를 따로 둡니다.
+- **플랫폼.** macOS Kotlin/Native가 먼저입니다(포크 #207). GraalVM macOS 경로에도 슬롯이 있습니다. 소유자가 2026-12-01에 2026-11-13의 결정(슬롯 없음, `nativeViews == null`, 포크 #208)을 다시 열어 바꿨습니다: "다시 열어 만듦". 그래서 `WebView`(FR-92)가 모든 경로에서 동작합니다. 포크가 그 창에 슬롯을 내기 전까지 이 경로의 `AttachNativeView`는 `TableError.NATIVE_VIEW_UNSUPPORTED`입니다(#932). Windows(최상위 HWND의 자식, `dxc_surface`의 형제), Linux X11(최상위 창의 자식 X 창), Android(Compose `AndroidView`), iOS(`UIKitView`)는 같은 와이어로 뒤따르고, 플랫폼마다 이슈를 둡니다. Web의 자리는 아래 "Web 자리"가 정합니다.
+- **Web 자리(`Agreed`, [owner, 2026-12-04], [leader, 2026-12-04]).** 웹 대상에서는 Renderer(Kotlin/Wasm)가 Compose 캔버스 위에 덮개 요소 하나(`position: fixed`, 페이지 전체, `pointer-events: none`)를 두고, 그 안에 뷰마다 담는 요소 하나를 둔다. 와이어는 데스크톱과 같다. 새 태그는 없고 `NativeParentKind`에 값 하나가 더해진다.
+  - **부모 핸들.** `NativeViewParent`의 `kind`는 새 값 `Dom = 6`이고, `handle`은 덮개 요소의 번호 1이다. `scale`은 `window.devicePixelRatio`다.
+  - **핸들은 요소 등록부의 번호다.** 페이지 전역의 등록부 `globalThis.__composeRustNativeViews`(번호에서 `HTMLElement`로 가는 `Map`)에 Host가 자기 요소를 넣고 받은 번호(2 이상)를 `AttachNativeView`의 `handle`로 보낸다. 번호 1은 덮개 요소의 것이다. Host는 Rust API `ui::web::register_element(&HtmlElement) -> NativeHandle`과 `ui::web::unregister_element(NativeHandle)`로 등록한다. 이것은 Host가 자기 DOM 바인딩으로 하는 일이고 경계 호출이 아니다. 이 두 함수는 `web-sys`를 쓰고, `web-sys`는 기능 `web-dom` 아래의 선택 의존성이며 wasm32에서만 들어간다. `webview`는 `web-dom`을 켜므로, `WebView` 없이 `NativeView`에 자기 DOM 요소를 넣는 앱은 `web-dom`만 켜면 된다. 경계 호출 길에는 JS가 없다(PR-6). 등록부에 없는 번호는 `NATIVE_VIEW_REJECTED`다.
+  - **자리와 보이는 영역.** Renderer는 `setFrame`의 물리 픽셀을 `devicePixelRatio`로 나눈 CSS 픽셀로 요소를 놓는다. 조상의 자르기와 구멍은 담는 요소의 `clip-path`(`evenodd` 규칙의 `path()`, 구멍은 둥근 사각형)로 만든다. 브라우저는 `clip-path` 밖에서 포인터를 받지 않으므로, 구멍 안의 입력은 캔버스의 것이 된다. 같은 프레임 규칙은 데스크톱과 같다.
+  - **포커스.** 요소 안의 `focusin`은 `NativeViewFocus(1)`, `focusout`으로 포커스가 요소 밖으로 나가면 `NativeViewFocus(0)`이다. `FocusNativeView`는 요소의 `focus()`와 캔버스의 `focus()`다.
+  - **떼기.** 요소를 덮개에서 빼되 등록부에서는 지우지 않는다. 요소의 주인은 Host다.
+  - Renderer가 스스로 만든 요소(FR-92의 `<iframe>`)는 등록부를 거치지 않고 Renderer 안에서 같은 자리에 붙는다.
+  - 수용 기준은 아래 16, 17이다.
 - **macOS 창의 배경 재질.** macOS에서 네이티브 뷰가 하나라도 보이는 동안, 창은 배경 재질을 키 창이 아닌 창처럼 그립니다. 창 뒤의 내용을 실시간으로 흐리게 하지 않습니다. 실시간 흐림이 켜져 있으면 창 서버가 뷰의 새 자리와 같은 차례의 프레임을 언제나 함께 합성하지는 않기 때문입니다. 이 방식은 잠정적이며 포크가 추적합니다(포크 #233, #239).
 - **오류(NFR-7).** 모두 `ProtocolError`로 보고하고 그 레코드만 버리며, 배치의 나머지는 적용되고 프로세스는 죽지 않습니다.
   - 없는 `node_id`는 `TableError.UNKNOWN_NODE`입니다.
@@ -5391,6 +6281,8 @@ pub mod storage {
     - #855의 비교(2026-11-19, macOS arm64, 디버그 빌드, 같은 기기와 같은 세션, 부하가 큰 상태): 고치기 전(창 핀 146d920b)의 뷰 넷 비용은 프레임당 0.132ms(표준오차 0.025ms), 뷰 없는 프레임 시간 1.757ms, 허용치 0.225ms입니다. 고친 뒤(창 핀 07ab59eb, 위치만 바뀐 뷰는 `setFrameOrigin:`으로 옮기고 위에 가린 것이 없으면 구멍 목록을 만들지 않음)는 0.138ms(표준오차 0.025ms), 1.732ms, 허용치 0.223ms입니다. 차이는 잡음 안에 있어 줄었다고 볼 수 없습니다. 포크의 측정에서 줄어든 몫은 뷰 넷에 프레임당 10~15µs로, 이 방법의 표준오차보다 작습니다. 뷰마다 드는 비용의 대부분은 뷰의 frame이 바뀔 때 AppKit이 창의 드래그 여백을 다시 계산하는 일(`_resetDragMarginsIfNeeded`)과 그에 따른 Core Animation 반영입니다. 레이어 위치만 옮기면 프레임당 29~33µs로 더 싸지만, NSView의 frame이 그려진 자리와 달라져 히트 테스트와 접근성 frame이 어긋나므로 쓰지 않습니다([leader, provisional] (darkpyonix leader, 2026-11-19)).
     - 재는 방법: 뷰가 없는 화면을 재고 바로 이어서 뷰 넷인 화면을 재는 한 쌍을 열두 번 되풀이합니다. 비용은 쌍마다 잰 차이(뷰 넷 빼기 뷰 없음)의 평균이고, 허용치는 뷰 없는 값 평균의 10% + 0.05ms입니다. 비용에서 그 평균의 표준오차 두 배를 뺀 값이 허용치보다 크면 실패합니다. 이 방법은 기준을 프레임당 약 0.3ms의 분해능으로 확인합니다. 허용치를 그보다 적게 넘는 비용은 감당할 수 있는 표본에서 잡음과 구별되지 않습니다. 구별하려면 약 65쌍, 10분 가량의 측정이 필요합니다. 방법이 실제 비용에서 실패한다는 것은 따로 시험합니다: 뷰 넷인 화면의 스크롤 프레임마다 뷰 없는 화면만큼(0.5ms 이상)의 시간을 일부러 더하면 판정이 예산 초과로 나와야 하고, 이 시험은 CI에서도 판정합니다(시험 이름 fr81_the_frame_budget_method_catches_an_added_cost). 판정 규칙 자체는 창 없이 시험합니다(fr81_frame_budget_does_not_tell_an_overrun_inside_the_noise_from_noise_by_design 등). 어느 측정이든 프레임이 서른 장에 못 미치면 실패합니다([leader, provisional] (darkpyonix leader, 2026-11-16)).
     - CI 러너에서는 두 값을 "budget not judged on CI"라는 말과 함께 찍고 판정하지 않습니다(환경 변수 `CI`가 `true`일 때). 공유 러너의 프레임 시간은 예산의 10%보다 크게 흔들립니다. 프레임이 모자라면 CI에서도 실패합니다. 예산은 개발자 기기와 병합 게이트에서 판정합니다([leader, provisional] (darkpyonix leader, 2026-11-16)).
+16. Web(헤드리스 Chromium): 등록부에 넣은 `<div>`를 붙이면 `NativeViewParent`가 `kind=Dom`, `handle=1`로 한 번 오고, 요소가 노드의 사각형을 따라 같은 프레임에 움직이며, 스크롤 밖으로 나간 절반과 위에 연 `Popover`의 둥근 구멍이 `clip-path`로 가려지고 구멍 안의 누름은 캔버스로 간다(시험 이름 fr81_web_slot_places_clips_and_holes_a_dom_element).
+17. Web: 요소 안의 `focusin`과 밖으로의 `focusout`이 `NativeViewFocus(1)`과 `(0)`을 보내고, 떼기는 요소를 덮개에서 빼되 등록부에 남기며, 등록부에 없는 번호는 `NATIVE_VIEW_REJECTED`다(시험 이름 fr81_web_slot_focus_detach_and_rejection).
 
 ### FR-82 HiDPI 선명도: 장치 픽셀로 그리고, 배율이 바뀌면 새 배율로 다시 그립니다 (`Agreed`, [leader, provisional] (darkpyonix leader, 2026-11-13), 이슈 #18)
 
@@ -5417,7 +6309,7 @@ pub mod storage {
 - macOS GraalVM 창은 drawable의 배율을 크기가 바뀔 때만 고치고(포크), 장면의 밀도를 창을 만들 때 한 번만 정합니다(이 저장소 `AppKitWindow.kt`).
 - Linux Kotlin/Native 창은 배율이 언제나 1.0이고, Linux GraalVM 창은 `Xft.dpi`를 시작할 때 한 번만 읽습니다(포크).
 
-수용 기준. 시험 이름 뒤에 그 기준을 어디서 확인하는지 적습니다. CI의 Windows는 `windows-latest`에서 WARP(`DXC_D3D12_WARP=1`)로 그리고, 배율은 `.github/scripts/set-display-scale.c`로 바꿉니다. CI의 Linux는 Xvfb에 `xrdb`로 `Xft.dpi`를 정합니다.
+수용 기준. 시험 이름 뒤에 그 기준을 어디서 확인하는지 적습니다. CI의 Windows는 `windows-latest`에서 WARP로 그립니다. 장치를 만들 수 있는 그래픽 카드가 없으면 창이 스스로 WARP를 고릅니다. 그리고 배율은 `.github/scripts/set-display-scale.c`로 바꿉니다. CI의 Linux는 Xvfb에 `xrdb`로 `Xft.dpi`를 정합니다.
 
 1. **표면 크기와 밀도.** 각 창 경로에서 첫 프레임과 배율이 바뀐 뒤의 첫 프레임의 표면 픽셀 크기가 클라이언트 영역의 장치 픽셀 크기와 같고, 장면의 밀도가 `s`(`k = 1`)와 같습니다. 창 시작 보고에 실린 값으로 확인합니다(fr82_surface_is_device_pixels_at_every_scale). CI: Windows 100/125/150/200%, Linux `Xft.dpi` 96/120/144/192, macOS는 기준 8.
 2. **화면이 그린 것과 같습니다(늘림 없음).** 시험 장면이 자리 잡은 뒤의 화면 캡처(Windows는 DWM이 합성한 데스크톱에서 `DwmFlush` 뒤에 클라이언트 영역을 복사, macOS는 `kCGWindowImageBestResolution`의 `CGWindowListCreateImage`, Linux는 `XGetImage`)가 클라이언트 영역의 장치 픽셀 크기이고, 그 프레임에 그린 픽셀과 채널당 평균 차이 1 이하, 8을 넘게 다른 픽셀 0.1% 이하로 같습니다(fr82_screen_matches_the_drawn_frame). CI: 기준 1과 같은 배율.
@@ -5524,7 +6416,7 @@ pub mod storage {
 3. 그림자도 오프셋도 없는 노드는 둘 다 보내지 않습니다.
 4. `Text`와 `TextField`는 준 글꼴과 `Text`의 `word_break`를 속성으로 보내고, 주지 않으면 보내지 않습니다.
 
-**긴 토큰의 줄바꿈과 TextField의 단어 나눔**(이슈 #443, #444). `Text::overflow_wrap(OverflowWrap)`이 있습니다. `Normal`(기본)과 `Anywhere`입니다. `Anywhere`이면 한 줄에 들어가지 않는 긴 토큰(경로, URL, 붙여 쓴 영문)은 `word_break`가 `KeepAll`이어도 그 안에서 줄을 바꿉니다. 들어가는 토큰의 줄바꿈 규칙은 바뀌지 않습니다(CSS `overflow-wrap: anywhere`). `TextField`에도 `word_break(WordBreak)`와 `overflow_wrap(OverflowWrap)`이 있고, 입력한 글과 자리표시 글자 모두에 적용됩니다. 각각 속성 하나를 보내고, 부르지 않으면 보내지 않습니다. 수용 기준: 폭 120dp에서 `KeepAll`과 `Anywhere`인 글의 공백 없는 40자 토큰이 잘리지 않고 여러 줄로 그려지고, 한글 문장은 여전히 띄어쓰기에서만 줄을 바꿉니다(fr58_overflow_wrap_anywhere_breaks_long_tokens). `KeepAll`인 필드의 한글 자리표시 글자가 낱말 가운데에서 줄을 바꾸지 않습니다(fr58_text_field_word_break_applies_to_the_hint).
+**긴 토큰의 줄바꿈과 TextField의 단어 나눔**(이슈 #443, #444). `Text::overflow_wrap(OverflowWrap)`이 있습니다. `Normal`(기본)과 `Anywhere`입니다. `Anywhere`이면 한 줄에 들어가지 않는 긴 토큰(경로, URL, 붙여 쓴 영문)은 `word_break`가 `KeepAll`이어도 그 안에서 줄을 바꿉니다. 들어가는 토큰의 줄바꿈 규칙은 바뀌지 않습니다(CSS `overflow-wrap: anywhere`). `TextField`에도 `word_break(WordBreak)`와 `overflow_wrap(OverflowWrap)`이 있고, 입력한 글과 자리표시 글자 모두에 적용됩니다. 각각 속성 하나를 보내고, 부르지 않으면 보내지 않습니다. 수용 기준: 폭 120dp에서 `KeepAll`과 `Anywhere`인 글의 공백 없는 40자 토큰이 잘리지 않고 여러 줄로 그려지고, 한글 문장은 여전히 띄어쓰기에서만 줄을 바꿉니다(fr58_overflow_wrap_anywhere_breaks_long_tokens). `Anywhere` 없이 `KeepAll`인 글이 폭 120dp의 `Row`에서 `weight`를 받으면, 공백 없는 긴 토큰은 한 줄에 남아 그 안에서 줄을 바꾸지 않고, 그려지는 글의 폭은 부모의 경계가 남긴 120이며 그림은 그 경계에서 잘립니다 `[leader, 2026-12-04, 이슈 #1171]`. 같은 글의 측정 호출은 잘리지 않은 토큰 전체의 폭을 답하고, 그 토큰은 경계를 넘칩니다(CSS `overflow-wrap: normal`). 잘림은 가중치를 받은 `Row` 안에서 그려지는 `Text`에만 적용됩니다 `[leader, 2026-12-11, 이슈 #1107, #1171]`(fr58_without_overflow_wrap_a_keep_all_token_keeps_the_text_wide). `KeepAll`인 필드의 한글 자리표시 글자가 낱말 가운데에서 줄을 바꾸지 않습니다(fr58_text_field_word_break_applies_to_the_hint).
 
 ### FR-59 작은 진행 표시 고리의 획 굵기 (`Agreed`, 이슈 #377)
 
@@ -5837,6 +6729,20 @@ DOM에서 `tabindex`와 `onkeydown`을 가진 요소는 자기가 포커스를 �
 - 탭과 입력은 자동화하지 않는다(95.1.2). `--keep-running`으로 띄워 둔 앱을 사람이 만진다.
 - Ember 쪽 macos-26 러너에서 Ember 앱이 같은 명령으로 도는 것은 Ember CI가 확인하고, 그 첫 성공 실행의 링크를 이 항목에 적는다.
 
+### FR-97 디버거 스택 프레임 줄 색 역할 (`Draft`, 이슈 #1082, [leader, 2026-12-11])
+
+디버거가 멈춘 줄과 사용자가 고른 프레임의 줄을 Code-OSS처럼 글자 밑의 반투명 색으로 칠합니다. 지금은 그 역할이 없어 Ember가 거터 화살표 색(`Tertiary`)을 줄 배경으로 씁니다.
+
+1. `ColorRole`에 `StackFrameHighlight`(47)와 `FocusedStackFrameHighlight`(48)를 덧붙입니다(추가 전용).
+2. 모든 디자인 시스템의 밝은 표와 어두운 표에 값이 있습니다. 시작값은 Code-OSS 기본값입니다: `editor.stackFrameHighlightBackground` 밝음 `#FFFF6633`, 어두움 `#FFFF0033`; `editor.focusedStackFrameHighlightBackground` 밝음 `#CEE7CE73`, 어두움 `#7ABD7A4D` (RGBA, ARGB로 옮겨 넣습니다). 앱의 테마 덮어쓰기(FR-13)로 바꿀 수 있습니다.
+3. FR-38 기준 22의 `LineBackground`가 이 두 역할을 받습니다. 디자인 시스템이 이미 반투명하게 준 색이므로 그대로 칠합니다.
+
+수용 기준.
+1. 두 역할이 와이어에서 왕복하고, Rust 토큰 표와 Kotlin 표가 같은 값을 갖습니다(`fr97_stack_frame_roles_round_trip`, design_system_parity).
+2. 밝은 표와 어두운 표에서 각 역할의 `LineBackground`가 편집기 폭 전체를 그 색으로 칠하고, 글자는 그 위에 그대로 보입니다(`fr97_stack_frame_line_background_draws_the_wash`).
+
+비용: `ColorRole`이 46개에서 48개로, 토큰 표가 시스템당 두 행 늘어납니다. 스키마 해시가 바뀌고 프로토콜 벡터를 다시 만듭니다. 경계 진입점, 위젯·속성·이벤트 태그는 늘지 않습니다. 포크의 디자인 시스템 표에도 두 행이 들어가야 design_system_parity가 통과합니다.
+
 ### FR-93 앱 생명주기와 저전력 모드를 Host가 압니다 (`Agreed`, `[leader, 2026-12-04, 이슈 #1173]`)
 
 요청한 쪽: darkpyonix-ember의 iOS 클라이언트(darkpyonix-ember#1333). Ember는 플랫폼 접착 코드를 직접 쓸 수 없습니다. 지금 Host는 `LifecycleStop`을 받으면 타이머와 애니메이션을 억제하지만, 앱 코드가 그 상태를 읽을 Rust API가 없습니다. 그래서 Ember Android는 자기 접착 코드를 따로 두고 있습니다. iOS 렌더러는 `LifecycleStart`/`LifecycleStop`을 보내지 않아서, iOS 앱은 백그라운드에서도 Host 타이머가 돕니다. 저전력 모드는 와이어에도 Rust에도 Kotlin에도 없습니다.
@@ -5895,6 +6801,133 @@ pub fn power_mode() -> PowerMode;
 9. 시뮬레이터 실행(#1174): 앱을 띄우고 `xcrun simctl launch`로 다른 앱을 앞에 세웠다가 돌아오면 로그에 `Background` 뒤 `Foreground`가 찍힙니다(`fr93_ios_app_goes_to_background_and_back_on_the_simulator`).
 
 손으로 확인하는 것: 실제 iOS 기기와 macOS, Windows에서 저전력 모드(절전 모드)를 켜고 끄면 재시작 없이 `PowerModeChanged`가 옵니다. 시뮬레이터에는 저전력 모드 스위치가 없어 기준 5는 알림 게시로만 자동화됩니다. 기기 확인은 손으로 하고 이 항목에 날짜와 기기를 적습니다.
+
+### FR-96 `VideoPlayer`와 `AudioPlayer`: 미디어 재생 위젯 (`Agreed`, 이슈 #1168, [leader, 2026-12-04, 이슈 #1168])
+
+플랫폼 재생기가 해독하고, 재생 상태는 Renderer가 갖고, 조작부는 디자인 시스템이 그리는 위젯 두 개다. Compose Multiplatform에는 영상이나 소리를 재생하는 API가 없으므로 Renderer가 대상마다 시스템 재생기를 감싼다.
+
+#### 96.1 결정
+
+1. **영상은 Compose에 그린다.** 플랫폼 재생기가 해독한 프레임을 Renderer가 CPU 메모리로 받아 Compose `ImageBitmap`으로 노드에 그린다. 그래서 영상은 보통 노드이고 자르기, 둥근 모서리, `Alpha`, 변환, 겹침이 다른 노드와 같은 규칙으로 먹으며, 디자인 시스템의 조작부를 영상 위에 겹쳐 그릴 수 있다. 플랫폼 뷰(FR-81)에 영상을 놓는 길은 조작부를 영상 위에 그릴 수 없으므로 쓰지 않는다. Android는 `AndroidView(TextureView)`로 같은 결과를 얻는다. `TextureView`는 Compose의 그리기 순서 안에 있어서 그 위에 조작부를 그릴 수 있고 자르기와 `Alpha`가 먹는다.
+2. **GPU 텍스처 가져오기는 지금 하지 않는다.** Compose 공개 API에 외부 GPU 텍스처를 Skia 그림으로 감싸는 길이 없다. CPU 복사 길은 공개 API(`ImageBitmap`, `Canvas`)만으로 된다. 1080p30 영상의 프레임 시간을 측정해 기록하고(기준 13), NFR-9의 10% 예산을 넘는 대상이 있을 때만 그 대상의 GPU 경로를 별도 항목으로 연다.
+3. **Renderer와 OS 사이의 cinterop은 허용한다.** "손으로 쓴 JNI, cinterop glue 없음"은 Host와 Renderer 사이 경계 shim에 대한 규칙이다. Windows Media Foundation, Linux GStreamer, Apple AVFoundation을 Renderer가 부르는 것은 OS 라이브러리 바인딩이며 경계(`compose_rust_*`)에 닿지 않는다.
+4. **하나의 항목이다.** 재생기, 상태, 이벤트, 명령이 같고 `VideoPlayer`는 그 위에 그릴 면 하나를 더한 것이다. `AudioPlayer`는 영상 없이 증명되는 기준(9)을 따로 갖는다.
+5. **재생기 코드는 코어 Renderer에 둔다.** 확장(FR-11)도 같은 Renderer 바이너리에 들어가므로 크기 차이가 없다. 대상마다 Renderer 크기 증가를 재어 이 항목에 적는다.
+6. **미디어 키와 Now Playing을 넣는다.** 키보드의 재생 키가 안 먹는 재생기는 데스크톱에서 망가진 것으로 보인다. 백그라운드 재생(앱이 가려져도 계속)은 옵트인 속성이다. iOS의 `UIBackgroundModes audio`와 Android의 포그라운드 서비스는 앱 매니페스트를 바꿔야 하기 때문이다.
+
+#### 96.2 대상별 재생기
+
+| 대상 | 재생기 | 프레임을 Compose로 |
+|---|---|---|
+| macOS, iOS | AVFoundation `AVPlayer` | `AVPlayerItemVideoOutput`의 `CVPixelBuffer`(BGRA)를 프레임마다 한 번 복사한다 |
+| Android | `android.media.MediaPlayer`(의존성 0) | `AndroidView(TextureView)`. ExoPlayer(media3)는 HLS/DASH가 필요해질 때 PR-5의 Maven 좌표로 더하고 그때 크기를 잰다 |
+| Windows | Media Foundation `IMFMediaEngine`(Windows 8 이상) | `TransferVideoFrame`으로 BGRA 텍스처에 받고 CPU로 한 번 복사한다 |
+| Linux | GStreamer를 실행 중에 연다(`dlopen`), `playbin` + `appsink` | `appsink`의 RGBA 프레임을 복사한다. 열 수 없으면 `MediaError(Unavailable)`이고 대체 내용을 그린다 |
+| 웹 | 문서의 숨긴 `<video>`, `<audio>` 요소 | `<video>`를 2D 캔버스에 그리고 픽셀을 한 번 복사한다 |
+
+웹뷰는 쓰지 않는다. 웹 대상의 `<video>`와 `<audio>`는 Renderer가 이미 도는 문서의 요소다. 데스크톱이나 모바일에서 웹뷰(FR-92의 `WebView` 포함)로 미디어를 트는 길은 금지다.
+
+#### 96.3 동작
+
+1. **원천.** `url`(문자열: `https:`, `http:`, `file:`) 또는 `asset`(`AssetKind::Bytes`로 등록한 자산 id) 가운데 하나다. 앱 바이트는 짧은 소리와 번들 클립용이고 16MiB를 넘으면 `ProtocolError`이며 그 노드는 원천 없이 그려진다. 긴 미디어는 `file:` URL로 연다. 둘 다 주면 `ProtocolError`이고 둘 다 버린다. SPEC이 약속하는 형식은 MP4(H.264 + AAC)와 MP3뿐이다. 그 밖의 형식(HLS 등)은 플랫폼이 읽으면 읽는다. Linux는 GStreamer의 해당 플러그인이 있을 때 읽는다.
+2. **상태는 Renderer가 갖는다(D5).** Host가 말하는 것은 원하는 상태다: `playing`, `muted`, `volume`(0~1, 밖의 값은 끝으로 자른다), `looping`, `rate`(0.5~2.0, 밖의 값은 끝으로 자른다). 재생 위치는 Renderer가 갖는다. 사용자가 조작부나 미디어 키로 멈추면 Renderer는 멈추고 `MediaStateChanged`를 보낸다. Host는 그 값을 자기 상태에 반영한다. `playing`은 TextField의 글처럼 비제어 값이다. 같은 값이 다시 와도 Renderer의 상태를 덮지 않고, 값이 바뀌었을 때만 따른다.
+3. **명령.** 재생, 멈춤, 찾기(절대 위치), 상대 찾기는 명령 `MediaAction`이다. 명령은 다음 배치에 실린다(FR-80의 스크롤 명령과 같은 모양). 노드가 아직 화면에 없으면 노드가 생긴 배치에 실린다.
+4. **이벤트(Renderer에서 Host로).** `MediaStateChanged`(상태, 길이, 위치)는 상태가 바뀔 때마다 한 번 온다. `MediaPosition`(같은 모양)은 재생 중에 `position_interval_ms`마다 온다. 기본은 1000ms, 0이면 보내지 않고, 100보다 작은 값은 100으로 올린다. 프레임마다 보내지 않는 것은 NFR-9 때문이다. `MediaError`(이유 코드와 문구)는 재생기가 실패할 때 온다. 실패는 이벤트이고 프로세스를 멈추지 않는다(NFR-7).
+5. **조작부.** `controls`(기본 true)이면 디자인 시스템이 조작부를 그린다: 재생/멈춤 단추, 끌어서 찾는 진행 막대, 현재 시간과 길이, 음소거 단추. 진행 막대는 그 시스템의 `Slider` 규칙을 따른다. `controls=false`이면 아무것도 그리지 않고 앱이 자기 조작부를 만든다. 전체 화면 단추는 그리지 않는다(7).
+6. **접근성.** 각 단추는 이름(재생, 멈춤, 음소거, 음소거 해제)과 단추 역할을 갖고, 진행 막대는 FR-71의 조절 가능 값이다(`setProgress`로 찾는다).
+7. **전체 화면.** 이 항목은 전체 화면을 만들지 않는다. 앱이 `VideoPlayer`를 창 전체 크기의 노드로 옮기면 된다. 영상이 보통 노드이므로 노드가 움직여도 재생이 끊기지 않는다(기준 8). 창을 전체 화면으로 만드는 것은 기존 창 API다.
+8. **노드의 수명.** 노드를 지우면 재생기를 해제한다. 같은 `key`로 다른 부모에 옮기면(Host가 같은 노드로 옮기면) 재생이 이어진다.
+9. **쓸 수 없는 곳.** 재생기를 만들 수 없으면(Linux에서 GStreamer를 열 수 없음 등) `MediaError(Unavailable)`이고 위젯은 자식(대체 내용)을 그린다. 자식이 없으면 빈 면을 그린다.
+10. **소리 세션.** iOS는 `AVAudioSession` 범주를 `playback`으로 둔다(무음 스위치를 무시하는 것이 미디어 앱의 관례다). 다른 대상은 시스템 기본이다.
+11. **미디어 키와 Now Playing.** 재생을 가장 최근에 시작한 미디어 노드가 그 창의 "지금 재생 중"이다. 그 노드가 OS의 재생 키(재생/멈춤, 재생, 멈춤, 다음 찾기, 이전 찾기)를 받고, OS의 지금 재생 중 표시에 제목(`description`, 없으면 URL의 마지막 경로 조각), 길이, 위치, 재생 속도를 알린다. 재생 키로 바뀐 상태는 조작부로 바뀐 상태와 같이 `MediaStateChanged`로 온다. 대상마다: macOS와 iOS는 `MPRemoteCommandCenter`와 `MPNowPlayingInfoCenter`, Android는 `MediaSession`, Windows는 `SystemMediaTransportControls`, Linux는 D-Bus의 MPRIS, 웹은 `navigator.mediaSession`이다. 노드가 지워지거나 끝나면 알림을 거둔다.
+12. **백그라운드 재생(옵트인).** `background=true`인 노드는 앱이 가려지거나 백그라운드로 가도 계속 재생한다. 기본(false)은 앱이 백그라운드로 가면 멈추고 `MediaStateChanged(Paused)`를 보낸다. iOS는 앱의 `Info.plist`에 `UIBackgroundModes audio`가 있어야 하고, Android는 Renderer가 내는 포그라운드 서비스(`mediaPlayback` 종류)를 앱 매니페스트에 선언해야 한다. 선언이 없으면 `MediaError(NotAllowed)`이고 기본 동작으로 돌아간다. 데스크톱과 웹은 창이 가려져도 재생이 이어지므로 이 값이 동작을 바꾸지 않는다.
+
+`VideoPlayer`만:
+
+- `poster`(래스터 자산 id): 첫 프레임이 준비되기 전과 재생 전에 그린다. 없으면 `ColorRole::SurfaceContainer`(그 시스템의 어두운 면)다.
+- `content_scale`: `Image`의 16.3-2 값(`Fit`, `Crop`, `FillBounds`)을 그대로 쓴다. 기본 `Fit`.
+- 내재 크기는 영상의 가로세로 비다. 준비되기 전에는 16:9다. 수정자가 크기를 주면 그것을 따른다.
+- 조작부는 영상 아래쪽에 겹친다. 재생 중 3초 동안 포인터나 터치가 없으면 사라지고, 멈췄을 때는 남는다.
+
+`AudioPlayer`만:
+
+- `description`(문자열): 조작부 옆에 보이는 글이고(A2UI `AudioPlayer.description`) 접근성 이름이기도 하다.
+- 내재 크기는 조작부 한 줄이다(디자인 시스템의 `ListItem` 높이 규칙).
+
+#### 96.4 와이어
+
+경계 진입점은 늘지 않는다. 스키마 해시가 움직인다.
+
+- **위젯**: 50 `VideoPlayer`, 51 `AudioPlayer`. 자식은 대체 내용이다(9).
+- **속성**:
+  - 258 `MediaUrl`(문자열), 259 `MediaAsset`(`u32` 자산 id), 260 `MediaPlaying`(bool, 없으면 false), 261 `MediaMuted`(bool), 262 `MediaVolume`(f32, 없으면 1), 263 `MediaLooping`(bool), 264 `MediaRate`(f32, 없으면 1), 265 `MediaControls`(bool, 없으면 true), 266 `MediaPositionIntervalMs`(`u32`, 없으면 1000), 267 `VideoPoster`(`u32` 자산 id), 268 `MediaDescription`(문자열), 270 `MediaBackground`(bool, 없으면 false).
+  - 핸들러: 269 `OnMediaStateChanged`는 `MediaStateChanged`와 `MediaPosition`을 함께 듣고, 271 `OnMediaError`는 `MediaError`를 듣는다. 위치 보고에 핸들러를 따로 두지 않는 것은 둘이 같은 레코드이고 받는 쪽이 같은 상태를 고치기 때문이다.
+  - `content_scale`은 기존 속성 37을 쓴다.
+  - 미디어 노드가 아닌 노드에 온 이 속성들은 기존 `TableError.UNSUPPORTED_PROPERTY`다.
+- **이벤트**: 86 `MediaStateChanged`와 87 `MediaPosition`은 페이로드 형식 52 `MediaState`다. 40바이트: 머리 16, `state: u32@16`(`MediaState`), 예약 `u32@20`(0), `duration_ms: u64@24`(모르면 `u64::MAX`), `position_ms: u64@32`. 88 `MediaError`는 페이로드 형식 53 `MediaError`다. 28바이트: 머리 16, `code: u32@16`(`MediaErrorCode`), 문구 참조 `(offset: u32@20, len: u32@24)`(`ProtocolError`와 같은 모양). 모르는 상태나 코드는 `ProtocolError`다.
+- **명령**: 49 `MediaAction`. 24바이트: 머리 4, `node_id: u32@4`, `op: u16@8`(`MediaOp`), 예약 `u16@10`, 예약 `u32@12`, `position_ms: i64@16`(8바이트 경계). `Play`와 `Pause`에서 `position_ms`는 0이어야 한다. `Seek`은 절대 위치(음수는 0), `SeekBy`는 지금 위치에서 더하는 양이다. 길이 밖은 끝으로 자른다.
+- **열거형**: `MediaOp`(`Play=1`, `Pause=2`, `Seek=3`, `SeekBy=4`), `MediaState`(`Loading=1`, `Ready=2`, `Playing=3`, `Paused=4`, `Ended=5`, `Error=6`), `MediaErrorCode`(`Network=1`, `Decode=2`, `Unsupported=3`, `Unavailable=4`, `NotAllowed=5`).
+- **자산 종류**: `AssetKind` 7 `Bytes`(FR-92가 예약한 것과 같은 뜻: 형식을 묻지 않는 앱 바이트).
+- **오류(NFR-7)**: 모두 `ProtocolError`이고 그 레코드만 버리며 프로세스는 죽지 않는다.
+  - 모르는 `MediaOp`, 예약 칸이 0이 아닌 레코드, `Play`/`Pause`의 0이 아닌 위치는 디코딩 오류다.
+  - 미디어 노드가 아닌 노드에 온 `MediaAction`, `url`과 `asset`을 함께 준 노드, 16MiB를 넘거나 `Bytes`가 아닌 자산은 새 코드 `TableError.INVALID_MEDIA_COMMAND`(28)다.
+  - 없는 `node_id`는 `TableError.UNKNOWN_NODE`다.
+
+#### 96.5 Rust API
+
+```rust
+let playing = mutable_state_of(false);
+let player = use_media_controller(); // VideoPlayer나 AudioPlayer 하나에 붙는 명령 손잡이
+
+VideoPlayer!(
+    MediaSource::url("https://example.com/clip.mp4"),
+    poster = POSTER,
+    playing = playing.get(),
+    controller = &player,
+    on_state_changed = move |e: MediaEvent| playing.set(e.state() == MediaState::Playing),
+    { Text!("Video is not available here"); } // 대체 내용
+);
+AudioPlayer!(MediaSource::url("https://example.com/episode.mp3"), description = "Episode 12");
+let skip = player.clone();
+Button!("Skip 30s", move || skip.seek_by(Duration::from_secs(30)));
+```
+
+- `use_media_controller()`는 `play()`, `pause()`, `seek(Duration)`, `seek_by(Duration)`, `seek_back(Duration)`를 갖고, 마지막 보고에서 `state()`, `position()`, `duration()`을 읽는다. 읽는 값은 관찰 상태라서 읽은 composable이 다시 구성된다.
+- 매개변수: `muted`, `volume`, `looping`, `rate`, `controls`, `position_interval`, `description`, `background`, `content_scale`(영상만), `poster`(영상만), `on_state_changed`, `on_error`.
+- dioxus-compose의 `rsx!` 이름은 그쪽 일이다.
+
+#### 96.6 수용 기준
+
+자동 시험은 데스크톱 macOS Kotlin/Native에서 먼저 돌고, 나머지 대상은 대상마다 같은 이름에 `_<target>` 접미사를 붙인다. 시험 자산은 저장소의 작은 파일이다(2초 MP4 H.264 + AAC, 2초 MP3, 2초 1080p30 MP4).
+
+1. 2초 MP4를 `VideoPlayer`로 열면 `MediaStateChanged`가 `Loading`, `Ready` 순으로 오고 길이가 2000ms ±50이다(`fr96_video_reports_ready_and_duration`).
+2. `playing=true`이면 `Playing`이 오고, 1초 뒤 그려진 픽셀이 포스터와 다르며 시험 영상의 1초 프레임 색과 허용 오차 안에서 같다(`fr96_video_draws_decoded_frames`).
+3. 끝에 닿으면 `Ended`가 오고, `looping=true`이면 `Ended` 없이 위치가 0으로 돌아간다(`fr96_video_ends_or_loops`).
+4. `MediaAction(Seek, 1500)` 뒤 다음 `MediaPosition`이 1500 ±100이다(`fr96_seek_moves_the_position`).
+5. 재생 중 정지 프레임에서 Host 할당이 0이고, 경계 호출은 `position_interval_ms`의 주기에만 있다(`fr96_playback_crosses_the_boundary_only_at_the_interval`).
+6. `VideoPlayer` 위에 겹친 조작부가 영상 픽셀 위에 그려지고, 둥근 모서리 수정자가 영상 모서리를 자른다(`fr96_controls_and_clip_draw_over_the_video`).
+7. 조작부의 재생 단추를 누르면 `Playing`과 `MediaStateChanged`가 오고, 접근성 트리에 이름 있는 재생 단추와 조절 가능한 진행 막대가 있다(`fr96_controls_play_and_are_accessible`).
+8. 같은 `key`의 `VideoPlayer`를 다른 부모로 옮겨도 위치가 이어진다(`fr96_moving_the_node_keeps_playback`).
+9. `AudioPlayer`로 2초 MP3를 재생하면 1, 3, 4와 같은 결과이고 `description`이 접근성 이름이다(`fr96_audio_player_plays_and_is_named`).
+10. 없는 URL은 `MediaError(Network)`, 해독할 수 없는 바이트는 `MediaError(Decode)`이고 프로세스가 멈추지 않는다(`fr96_errors_are_events_not_aborts`).
+11. Linux에서 GStreamer를 찾을 수 없게 한 환경은 `MediaError(Unavailable)`와 대체 내용이다(`fr96_linux_without_gstreamer_draws_the_fallback`).
+12. `url`과 `asset`을 함께 준 노드, 모르는 `MediaOp`, 미디어 노드가 아닌 노드의 `MediaAction`은 `ProtocolError`다(`fr96_bad_media_records_are_protocol_errors`).
+13. 1080p30 영상 재생 중 프레임 시간을 영상 없는 같은 화면과 비교해 기록한다. 예산은 NFR-9의 10% 이내다. 대상마다 숫자를 이 항목에 적는다. 예산을 넘는 대상이 있으면 그 대상의 GPU 텍스처 경로를 별도 항목으로 연다(`fr96_video_frame_cost_is_recorded`).
+    - macOS(Apple silicon, 디버그 Kotlin/Native 시험 바이너리, 2026-12-14, 복사 없는 경로): 영상이 있을 때 프레임당 0.811 ms, 없을 때 0.148 ms다. 차이는 0.662 ms로 30 fps 프레임의 1.99%이고, 예산(3.33 ms) 안이다. 그중 플레이어에서 그림을 받는 데 0.11 ms가 든다. 74프레임을 쟀다(`fr96_video_frame_cost_is_recorded_macos`). 복사 경로였던 2026-12-13에는 차이가 9.758 ms(29.3%)였다.
+    - iOS(시뮬레이터 iPhone 16, iOS 26.5, Apple silicon Mac, 디버그 시험 바이너리, 2026-12-14, 복사 없는 경로): 영상이 있을 때 프레임당 1.837 ms, 없을 때 0.193 ms다. 차이는 1.644 ms로 4.94%이고, 예산 안이다. 그중 그림을 받는 데 0.632 ms가 든다. 74프레임을 쟀다(`fr96_video_frame_cost_is_recorded_ios`). 시뮬레이터는 영상을 CPU로 디코딩하므로 기계가 바쁘면 숫자가 크게 오른다. 시뮬레이터가 부팅 중이던 같은 날의 다른 실행에서는 차이가 9.175 ms였고 그중 4.151 ms가 그림을 받는 시간이었다.
+    - Apple 대상(macOS, iOS)의 복사 없는 경로(`Agreed`, 이슈 #1230, 구현됨, 실제 화면 확인 전, [leader, 2026-12-14]): 영상 출력에서 IOSurface 기반 BGRA 버퍼를 받아, 그 메모리를 복사하지 않고 Skia 그림으로 넘기고, `ImageBitmap`을 거치지 않고 Skia 캔버스에 바로 그린다. Renderer는 픽셀을 CPU로 복사하지 않는다. GPU로 올리는 일은 Skia가 한다. 2026-12-13에 정했던 Metal 텍스처로 감싸는 경로를 이 경로가 대신한다. 이유는 측정이다(macOS, Apple silicon, 디버그 Kotlin/Native 시험 바이너리, 1080p30, 2026-12-14). 영상 없는 같은 화면보다 프레임당 더 드는 시간이, Metal 표면에 그릴 때 지금 경로는 2.74 ms이고 이 경로는 1.51 ms다(GPU를 기다리는 flush로는 3.78 ms와 1.65 ms). 지금 경로에는 복사가 셋 있었다: `memcpy` 0.90 ms, `Image.makeRaster` 0.74 ms, `toComposeImageBitmap()` 안의 비트맵 복사 약 0.9 ms. `ImageBitmap`은 그림을 비트맵으로 다시 복사하므로 GPU 그림을 `ImageBitmap`으로 넘기면 CPU로 되읽힌다. 감싼 텍스처는 Skia의 올리기(많아야 약 1.4 ms)만 더 줄이는데, skiko가 드러내지 않는 promise image가 있어야 한다. GPU 그림은 자기 컨텍스트의 스레드에서 만들고 해제해야 하는데, iOS의 그리기는 별도 큐에서 돌고 Kotlin/Native는 Skia 객체를 정리 스레드에서 해제하기 때문이다. 그러려면 포크에서 skiko의 C++ 절반을 Apple 대상 셋에 대해 빌드해야 한다. 감싼 Metal 텍스처 경로는 이 경로로도 예산을 넘는 대상이 있을 때만 별도 항목으로 연다. 수용 기준은 단언을 바꾸지 않은 `fr96_video_frame_cost_is_recorded_macos`와 `fr96_video_frame_cost_is_recorded_ios`가 통과하고 그 숫자가 이 항목에 적히는 것, `fr96_video_draws_decoded_frames`가 두 대상에서 그대로 통과하는 것이다. 1080p 영상은 macOS와 iOS의 실제 화면에서 손으로도 확인한다.
+14. 와이어의 위젯, 속성, 이벤트, 명령이 Rust와 Kotlin에서 같은 바이트로 인코딩되고 디코딩된다. 체크인된 프로토콜 벡터에 덧붙고 기존 레코드는 그대로다(`fr96_media_records_round_trip`).
+15. 재생 중인 노드가 미디어 키의 재생/멈춤으로 멈추고 `MediaStateChanged(Paused)`가 오며, OS의 지금 재생 중 정보에 제목과 길이가 있다(`fr96_media_keys_and_now_playing`). OS 쪽 표시는 대상마다 손으로도 확인한다.
+16. `background=false`인 노드는 앱이 백그라운드로 가면 `Paused`가 오고, `background=true`인 노드는 계속 `Playing`이다(`fr96_background_playback_is_opt_in`, iOS와 Android).
+
+손으로 확인하는 것:
+
+- 소리가 실제로 들리는지, 영상과 소리가 맞는지(립싱크). 자동 시험은 상태와 픽셀까지다.
+- iOS 무음 스위치, Android 오디오 포커스(전화가 오면 멈추는지).
+- 웹의 자동 재생 정책이 브라우저마다(Safari, Chrome, Firefox) 같은 결과인지. 소리 있는 재생이 사용자 동작 밖에서 막히면 `MediaError(NotAllowed)`다.
+- 화면 낭독기로 조작부를 쓰는 것(§7 체크리스트에 항목을 더한다).
+- Windows의 HDR과 색 공간, 높은 배율 화면에서 영상이 흐리지 않은지(FR-82).
+- 대상마다 OS의 지금 재생 중 표시와 재생 키.
 
 ## 4. 경계 프로토콜
 
@@ -5996,13 +7029,14 @@ compose_rust_host_dispatch_event: click 1
     - `italic: u8`
     - `letter_spacing: f32` (NaN이면 역할의 값)
     - `line_height: f32` (NaN이면 normal)
+    - `line_height_em: f32` (NaN 또는 0 이하이면 지정 없음). 글자 크기의 배수인 행간이고, 있으면 `line_height`보다 이깁니다(FR-40 10번, 이슈 #1139). 레코드 끝 96에 놓여 레코드가 **100바이트**가 됩니다.
     - `max_lines: u32` (0이면 제한 없음)
     - `wrap: u8` (0은 줄을 바꾸지 않음. CSS `nowrap`, `pre`)
     - `tab_size: u8` (CSS `tab-size`, 기본 8). 탭은 다음 탭 위치까지 차지합니다.
     - `word_break: Normal | KeepAll | BreakAll`, `overflow_wrap: Normal | Anywhere | BreakWord`
     - `absolute_size: u8`. 1이면 시스템 글꼴 배율을 적용하지 않습니다(CSS px). 측정과 그리기에 똑같이 적용됩니다.
     - `zoom: f32`. 이 요청이 속한 HTML 영역의 확대 배율 `k`(FR-43). 0이면 1입니다. Renderer는 `Density(density × k, fontScale = 1)`로 잽니다. 배율을 Renderer의 상태로 두지 않고 요청마다 싣는 것은, Host 하나가 서로 다른 배율의 HTML 영역을 여럿 가질 수 있기 때문입니다.
-  - `span_metrics: (offset, count)`(소유자 승인 2026-10-25). FR-40 기준 8의 `SpanMetrics` 곁 표(16바이트 항목)를 가리킵니다. `spans`와 `span_fonts`처럼 요청 버퍼의 페이로드 영역에 놓이고, 복사할 때 offset을 옮기는 함수는 `SpanFonts`와 같은 것을 씁니다. 이로써 `MeasureText` 요청 레코드는 72바이트에서 **80바이트**가 됩니다: `span_metrics_offset@72 u32`, `span_metrics_count@76 u32`. `MeasureNode`는 그대로입니다. 호출은 아직 릴리스 전이라 공개된 레코드를 깨지 않고, 스키마 해시가 다른 렌더러는 핸드셰이크에서 거절됩니다.
+  - `span_metrics: (offset, count)`(소유자 승인 2026-10-25, 이슈 #930). FR-40 기준 8의 `SpanMetrics` 곁 표(16바이트 항목)를 가리킵니다. `spans`와 `span_fonts`처럼 요청 버퍼의 페이로드 영역에 놓이고, 복사할 때 offset을 옮기는 함수는 `SpanFonts`와 같은 것을 씁니다. `font_features`가 72/76, `span_features`가 80/84를 쓰므로 `MeasureText` 요청 레코드는 88바이트에서 **96바이트**가 됩니다: `span_metrics_offset@88 u32`, `span_metrics_count@92 u32`. `MeasureNode`는 그대로입니다. 스키마 해시가 다른 렌더러는 핸드셰이크에서 거절됩니다.
   - **Renderer는 받은 문자열의 공백을 자르거나 접지 않습니다.** 공백 접기(`normal`, `pre-line`)는 Host의 일입니다. `pre`는 그대로 보낸 문자열과 `wrap = 0`, `pre-wrap`은 그대로 보낸 문자열과 `wrap = 1`입니다.
   - 제약 `constraint: MinContent = 1 | MaxContent = 2 | AtMost = 3`과 `width: f32`(`AtMost`일 때만 씀). 결과는 다음과 같습니다.
     - `MinContent`: 가장 긴 끊을 수 없는 조각의 폭. Compose `ParagraphIntrinsics.minIntrinsicWidth`.
@@ -6050,7 +7084,7 @@ compose_rust_host_dispatch_event: click 1
 
 ### 수용 기준
 
-1. **측정값과 그려진 크기가 같습니다.** 같은 텍스트와 모양을 `AtMost(w)`로 잰 결과와, Renderer가 폭 `w`의 `Text` 노드로 그린 결과의 너비, 높이, 첫 기준선, 줄 수가 비트 단위로 같습니다. 대상은 다음 네 가지입니다.
+1. **측정값과 그려진 크기가 같습니다.** 같은 텍스트와 모양을 `AtMost(w)`로 잰 결과와, Renderer가 폭 `w`의 `Text` 노드로 그린 결과의 높이, 첫 기준선, 줄 수가 비트 단위로 같습니다. **너비는 반올림하지 않은 값입니다**(#1107, 리더 승인 2026-11-27): 줄을 바꾼 글의 가장 넓은 폭(`min(maxIntrinsicWidth, w)`)을 소수로 돌려주고, 그려진 상자는 그 값을 장치 픽셀 단위로 올린 크기입니다. HTML 레이아웃은 글자 폭을 소수로 더해 나가므로, 정수로 올린 값을 돌려주면 한 덩이마다 1~2 px씩 넓어지고 한 줄에 놓인 덩이들의 오차가 쌓입니다(탭 줄 하나에서 4.97 px). 그 대신 **텍스트 노드에 준 폭 제약은 장치 픽셀로 바꿀 때 올리고 내리지 않습니다.** Host가 잰 소수 폭(예: 88.44 dp)을 그대로 노드 폭으로 주면 반올림한 88 px 제약에서 마지막 낱말이 다음 줄로 넘어가기 때문입니다. 대상은 다음 네 가지입니다.
    - 라틴
    - 한국어(단어 경계 줄바꿈)
    - 이모지
@@ -6058,7 +7092,7 @@ compose_rust_host_dispatch_event: click 1
 
    마지막 줄 폭과 `truncated`도 같아야 합니다. 같은 기준을 FR-40의 칸에도 적용합니다. 한국어 `word_break`의 `Normal`과 `KeepAll`, 탭이 든 `pre` 문자열, `absolute_size` 문자열입니다.
 
-   (pr2_measured_text_matches_the_drawn_text, Kotlin 측 테스트)
+   (pr2_measured_text_matches_the_drawn_text, Kotlin 측 테스트. 소수 너비는 pr2_measured_width_is_not_rounded_to_whole_pixels, 그 폭을 받은 노드가 줄을 더 바꾸지 않는 것은 pr2_a_text_given_its_measured_width_keeps_its_lines)
 2. `MinContent`와 `MaxContent`가 Compose `ParagraphIntrinsics`의 `minIntrinsicWidth`, `maxIntrinsicWidth`와 같습니다(pr2_intrinsic_widths_match_compose).
 3. 이미 적용된 노드를 잰 크기가, 같은 제약에서 Compose 레이아웃이 그 노드에 준 크기와 같습니다. 대상은 `Button`, `TextField`, `Column` 안의 `Text` 둘입니다(pr2_measured_node_matches_its_layout).
 4. 아직 적용되지 않은 노드는 `UnknownNode`를 받고, 같은 호출의 나머지 요청은 정상으로 잽니다(pr2_unknown_node_is_reported_per_record).
@@ -6072,7 +7106,8 @@ compose_rust_host_dispatch_event: click 1
    - 그 절대 시간을 플랫폼별로 기록합니다.
    - (`benches/measure_sidebar`, 수치는 이 항목 아래에 기록)
 8. 다섯 플랫폼(macOS, Linux, Windows, iOS, Android)과 Web에서 기준 1의 라틴 경우가 통과합니다. CI 스모크로 확인합니다.
-9. `MeasureText` 요청 레코드가 80바이트이고 `span_metrics`의 offset과 길이가 72와 76에 고정됩니다(pr2_measure_record_carries_span_metrics).
+9. `MeasureText` 요청 레코드에서 `span_metrics`의 offset과 길이가 88과 92에 고정됩니다(pr2_measure_record_carries_span_metrics). 레코드가 96바이트였던 것은 이슈 #1139 전까지입니다.
+10. `MeasureText` 요청 레코드가 100바이트이고 `line_height_em`이 96에 고정됩니다(pr2_measure_record_carries_line_height_em).
 
 ### PR-3 스레드 규칙 (`Done`)
 - VirtualDom, 사용자 컴포넌트, 모든 `compose_rust_host_*` 호출은 Renderer UI 스레드에서만 실행합니다. 그래서 락이 필요 없습니다.
@@ -6326,7 +7361,7 @@ pr6 forwarder cost: 12.15 ns/call across the boundary, 0.44 ns/call in this modu
 | ID | 요구사항 | 수용 기준 | 상태 |
 |---|---|---|---|
 | NFR-1 | JVM 불필요 | 배포물에 JRE가 없고, `java`가 없는 머신에서 실행됨 | Agreed |
-| NFR-2 | 코어 웹뷰 불필요 | 코어 크레이트는 WKWebView, WebView2, WebKitGTK에 링크하지 않음(웹뷰는 opt-in 별도 크레이트로만 제공) | Agreed |
+| NFR-2 | 웹뷰는 쓸 때만 | `WebView`(FR-92)와 웹뷰 연결 코드는 Cargo 기능 `webview`(기본 꺼짐)를 켠 앱에만 빌드되고 링크되며, 켠 앱도 웹뷰 라이브러리(WKWebView, WebView2, WebKitGTK)는 첫 `WebView` 노드가 만들어질 때 불러옴(INTENT C1, 소유자 2026-11-27, [leader, 2026-11-29]). 2026-12-04에 옛 NFR-2("코어 웹뷰 불필요")를 이 문장이 한 번에 대신했다([leader, 2026-12-04]). 데스크톱 렌더러 자산은 웹뷰 있음과 없음 두 벌이다(FR-92) | Agreed |
 | NFR-3 | 데스크톱 무게 | 빈 창 < 56MB(OS별 지표는 아래), 배포 용량 < 100MB. 측정 기준과 근거는 §5.2. 한도는 56MB 그대로이고, 지표와 상태는 OS별이다 ([leader, 2026-11-22]). **macOS**: 지표 physical footprint. 충족. Kotlin/Native 렌더러의 값은 35.1~39MB이고 `docs/platforms.md`의 "빈 창 하나가 쓰는 메모리"가 적고 있다. **Windows**: 지표 private working set. 충족. +60초 18.8MiB, +10초 19.9MiB. CI 러너의 WARP(소프트웨어 D3D12) 어댑터에서 잰 값이고 실행 45010220308이 근거다. **Linux**: 지표 PSS. CI에서는 판정하지 않음. Xvfb 위의 Mesa 소프트웨어 GL(llvmpipe)에서 +60초 81.1MiB, +10초 82.3MiB이고 실행 45010220308이 근거다. 소프트웨어 GL이 약 40MiB이고 나머지는 중앙값에서 약 41MiB다. 하드웨어 GPU를 쓰는 Linux의 판독은 소유자 항목이다(DarkPyonix/darkpyonix#141) | Agreed |
 | NFR-4 | 플랫폼 | macOS, Windows, Linux 데스크톱, iOS, Android, Web(wasm). Android와 Web의 경계는 PR-5, PR-6 참조. **2026-09-22 충족으로 적었던 기록**: 같은 샘플을 macOS와 iOS 시뮬레이터와 Android 에뮬레이터와 Chromium에서 띄워 같은 화면이 나오는 것을 확인했고, Linux와 Windows는 CI가 빌드하고 스모크 테스트를 돌립니다. **2026-11-21에 `Done`에서 `Agreed`로 되돌렸습니다([leader, 2026-11-21]).** 이 기록이 스스로 적듯 Linux와 Windows는 빌드와 스모크 테스트까지이고, 같은 화면을 확인한 기록이 없습니다. 또 macOS의 확인은 데스크톱 렌더러가 Kotlin/Native 정적 렌더러로 바뀌기(NFR-14, 2026-10-04) 전의 렌더러로 한 것입니다 | Agreed |
 | NFR-5 | 개발 경험 | Renderer는 JVM 개발 셸에서 hot reload와 `@Preview`로 작업 가능. native-image 빌드는 개발 루프에 필요 없음. 새 머신의 준비 상태를 `scripts/setup-check.sh` 한 번으로 확인 가능 | Agreed |
@@ -6610,15 +7645,15 @@ Windows와 Linux는 이 저장소에 실행할 기계가 없어 자동 테스트
 **정한 것 (Agreed, 소유자 결정 2026-10-26).**
 
 1. **해시 표기.** `{hash}`는 `compose-rust/schema-hash.txt`의 값에서 `0x`를 떼고 소문자 16진수 16자리로 씁니다(예: `62b9a55ed371acad`). 접두사 없는 쪽이 파일 이름에 안전하기 때문입니다(소유자 결정). 로그와 오류 메시지에는 `0x`를 붙여 `schema-hash.txt`와 같은 모양으로 찍습니다.
-2. **스키마 아티팩트.** 파일 이름은 `compose-rust-renderer-schema-{hash}-{target}.tar.gz`와 `.sha256`입니다. 내용과 체크섬 형식은 5.3.1의 버전 아티팩트와 같고, `schema-hash.txt`가 들어 있습니다. 모든 렌더러 아티팩트가 `schema-hash.txt`를 싣는 것은 이미 사실입니다.
-3. **게시 위치: 고정 이름 릴리스 하나(소유자 결정).** GitHub 릴리스 `renderer-dev` 하나에 자산을 스키마 해시 이름으로 쌓습니다. 주소는 `https://github.com/DarkPyonix/compose-rust/releases/download/renderer-dev/compose-rust-renderer-schema-{hash}-{target}.tar.gz`입니다. 해시마다 태그나 릴리스를 만들지 않습니다. 이 릴리스는 프리릴리스로 표시하며 **crates.io에 올리지 않고 `main`에 닿지 않습니다.** 버전 태그 `v*`와 이름이 겹치지 않아 릴리스 절차(AGENTS.md의 Releasing)를 건드리지 않습니다.
-4. **게시 자동화와 릴리스의 존재.** GitHub 릴리스는 태그가 있어야 하므로 `renderer-dev` 태그 하나가 있습니다. 이 태그는 소유자가 한 번 만들었고(2026-10-25) 옮기거나 지우지 않습니다. 워크플로는 태그도 릴리스도 만들지 않습니다. 소유자가 이 릴리스를 만들기 전에는 올리기 단계가 알림을 남기고 건너뛰며 실패하지 않습니다. `schema-hash.txt`를 바꾸는 변경을 `develop`에 합치면 리더가 곧바로 이 워크플로를 실행합니다 [leader, 2026-11-21]. 개발 CI는 리더의 실행으로만 돈다는 AGENTS.md의 규칙 때문에 push 트리거는 두지 않으며, 이 단계는 워크플로 머리 주석의 병합 체크리스트에 적혀 있습니다(`nfr16_publish_runs_only_when_dispatched`). 실행되면 렌더러를 빌드해 `gh release upload renderer-dev --clobber`로 자산을 올리거나 바꿉니다. 올릴 때 정리도 합니다. 가장 최근 해시 20개와 릴리스된 버전 태그(`v*`) 각각의 해시는 남기고 나머지 자산을 지웁니다. 자산을 지우는 것은 `renderer-dev` 릴리스에서만 허용되며, 스크립트는 다른 릴리스 이름을 받으면 GitHub를 부르기 전에 거절합니다 [leader, 2026-11-21](`nfr16_prune_only_on_renderer_dev`). 태그와 다른 릴리스는 만들지도 고치지도 지우지도 않습니다(`nfr16_no_tag_or_release_is_ever_changed`). 파일은 `.github/workflows/publish-schema-renderer.yml`, 이름은 "Publish schema renderer"이며 무거운 워크플로이므로 `KNOWN_HEAVY`에 넣습니다. 같은 해시의 자산이 이미 있으면 다시 만들지 않습니다. 이 태그는 "태그는 `main`의 병합 커밋에만 붙인다"는 규칙의 유일한 예외이며, AGENTS.md의 Releasing에 그 예외가 적혀 있습니다.
-5. **빌드 스크립트의 탐색.** 5.3.2의 순서를 따릅니다. 1(`COMPOSE_RUST_RENDERER_DIR`)과 2(워크스페이스 결과물)는 그대로입니다. 3의 캐시는 `.../renderer/schema-{hash}/{target}`입니다. 4의 다운로드는 먼저 버전 릴리스를 받고, 받은 아티팩트의 `schema-hash.txt`가 크레이트의 해시와 같으면 그것을 씁니다. 다르면 스키마 렌더러를 시도합니다. 둘 다 맞지 않으면 5.3.6의 불일치 실패입니다. 버전 릴리스가 맞는 흔한 경우에는 요청이 늘지 않습니다.
+2. **스키마 아티팩트.** 파일 이름은 `compose-rust-renderer-schema-{hash}-{tree}-{target}.tar.gz`와 `.sha256`입니다. `{tree}`는 그 렌더러를 빌드한 `renderer/` 트리의 git 트리 해시 앞 12자리(소문자 16진수)이며, 크레이트 옆 `compose-rust/renderer-tree.txt`에 전체 40자리가 적혀 있습니다 [leader, 2026-12-19, #1263]. 이 파일은 `scripts/renderer-tree.sh`가 쓰고, CI의 "Generated files are current"가 최신인지 검사합니다. 해시만으로 이름을 지으면 스키마를 바꾸지 않는 렌더러 수정(#1261)이 같은 이름 아래에서 사라지기 때문입니다. 고정한 리비전은 자기 `renderer/` 트리로 빌드한 렌더러를 정확히 받아야 하고(재현성), 다른 트리의 렌더러를 조용히 받아서는 안 됩니다. 내용과 체크섬 형식은 5.3.1의 버전 아티팩트와 같고, `schema-hash.txt`가 들어 있습니다. 모든 렌더러 아티팩트가 `schema-hash.txt`를 싣는 것은 이미 사실입니다.
+3. **게시 위치: 고정 이름 릴리스 하나(소유자 결정).** GitHub 릴리스 `renderer-dev` 하나에 자산을 (스키마 해시, 렌더러 트리) 이름으로 쌓습니다. 주소는 `https://github.com/DarkPyonix/compose-rust/releases/download/renderer-dev/compose-rust-renderer-schema-{hash}-{tree}-{target}.tar.gz`입니다. 해시마다 태그나 릴리스를 만들지 않습니다. 이 릴리스는 프리릴리스로 표시하며 **crates.io에 올리지 않고 `main`에 닿지 않습니다.** 버전 태그 `v*`와 이름이 겹치지 않아 릴리스 절차(AGENTS.md의 Releasing)를 건드리지 않습니다.
+4. **게시 자동화와 릴리스의 존재.** GitHub 릴리스는 태그가 있어야 하므로 `renderer-dev` 태그 하나가 있습니다. 이 태그는 소유자가 한 번 만들었고(2026-10-25) 옮기거나 지우지 않습니다. 워크플로는 태그도 릴리스도 만들지 않습니다. 소유자가 이 릴리스를 만들기 전에는 올리기 단계가 알림을 남기고 건너뛰며 실패하지 않습니다. `schema-hash.txt`나 `renderer-tree.txt`를 바꾸는 변경을 `develop`에 합치면 리더가 곧바로 이 워크플로를 실행합니다 [leader, 2026-11-21; 트리는 2026-12-19]. 개발 CI는 리더의 실행으로만 돈다는 AGENTS.md의 규칙 때문에 push 트리거는 두지 않으며, 이 단계는 워크플로 머리 주석의 병합 체크리스트에 적혀 있습니다(`nfr16_publish_runs_only_when_dispatched`). 실행되면 렌더러를 빌드해 `gh release upload renderer-dev --clobber`로 자산을 올리거나 바꿉니다. 올릴 때 정리도 합니다. 가장 최근 (해시, 트리) 20개, 릴리스된 버전 태그(`v*`) 각각의 (해시, 트리), 그리고 지금 `develop`의 (해시, 트리)는 남기고 나머지 자산을 지웁니다. 해시만으로 이름을 짓던 때의 자산(`compose-rust-renderer-schema-{hash}-{target}.tar.gz`와 `{hash}.source`)은 트리를 아는 리비전이 찾지 않으므로 모두 지웁니다. 릴리스 태그의 자산은 건드리지 않습니다 [leader, 2026-12-19]. 렌더러를 바꿀 때마다 새 이름이 생기므로, 오래된 리비전을 고정한 소비자의 자산은 해시만으로 이름을 짓던 때보다 빨리 20개 밖으로 밀립니다. 이것은 재현성의 대가로 받아들인 비용이며 [leader, 2026-12-19], 그런 소비자는 고정을 올리거나 `COMPOSE_RUST_RENDERER_DIR`로 직접 빌드한 렌더러를 씁니다. 릴리스된 버전과 `develop`이 고정한 최신 렌더러는 지워지지 않습니다. 자산을 지우는 것은 `renderer-dev` 릴리스에서만 허용되며, 스크립트는 다른 릴리스 이름을 받으면 GitHub를 부르기 전에 거절합니다 [leader, 2026-11-21](`nfr16_prune_only_on_renderer_dev`). 태그와 다른 릴리스는 만들지도 고치지도 지우지도 않습니다(`nfr16_no_tag_or_release_is_ever_changed`). 파일은 `.github/workflows/publish-schema-renderer.yml`, 이름은 "Publish schema renderer"이며 무거운 워크플로이므로 `KNOWN_HEAVY`에 넣습니다. 같은 (해시, 트리)의 자산이 이미 다 있으면 다시 만들지 않습니다. 해시가 같아도 트리가 다르면 새 이름으로 올립니다. 이 태그는 "태그는 `main`의 병합 커밋에만 붙인다"는 규칙의 유일한 예외이며, AGENTS.md의 Releasing에 그 예외가 적혀 있습니다.
+5. **빌드 스크립트의 탐색.** 5.3.2의 순서를 따릅니다. 1(`COMPOSE_RUST_RENDERER_DIR`)과 2(워크스페이스 결과물)는 그대로입니다. 3의 캐시는 `.../renderer/schema-{hash}-{tree}/{target}`입니다. 트리가 다른 리비전은 같은 스키마의 캐시를 쓰지 않습니다. 4의 다운로드는 먼저 버전 릴리스를 받고, 받은 아티팩트의 `schema-hash.txt`가 크레이트의 해시와 같고 `renderer-tree.txt`가 크레이트의 트리와 같으면 그것을 씁니다. 트리를 말하지 않는 아티팩트(트리를 싣기 전의 릴리스)는 같은 트리로 보지 않습니다. 릴리스 뒤 렌더러만 바뀐 git 리비전이 바로 그런 아티팩트를 받으면 안 되는 경우이기 때문입니다 [leader, 2026-12-19]. 캐시도 두 파일이 모두 맞는 항목만 씁니다. 해시만으로 키를 짓던 캐시 항목(`schema-{hash}/{target}`)은 build script가 만나면 지웁니다 [leader, 2026-12-19]. 다르면 스키마 렌더러(`{hash}-{tree}` 이름)를 시도합니다. 둘 다 맞지 않으면 5.3.6의 불일치 실패입니다. 버전 릴리스가 맞는 흔한 경우에는 요청이 늘지 않습니다.
 6. **`COMPOSE_RUST_RENDERER_URL`(선택).** 설정하면 `https://github.com/DarkPyonix/compose-rust/releases`를 대신하는 기준 주소로 쓰며, 그 아래에서 `download/v{version}/...`과 스키마 렌더러를 같은 규칙으로 찾습니다. 미러와 오프라인 CI를 위한 것이고 설치에 필요하지 않습니다. NFR-10은 그대로이며 설정하지 않은 빌드가 기본입니다.
-7. **승격: develop CI가 빌드하고 릴리스는 승격합니다.** [user] "그래 그렇게 해" (2026-10-26), "develop CI가 렌더러를 빌드하고 릴리스가 그것을 승격한다"는 안에 대한 승인입니다. develop CI는 스키마 해시마다 렌더러 자산 다섯 개를 `renderer-dev` 프리릴리스에 `--clobber`로 올립니다. 가장 최근 해시 20개와 `v*` 태그가 쓰는 해시는 남깁니다. 릴리스가 없으면 건너뜁니다. 파일 이름의 해시는 `0x` 없는 소문자 16진수입니다. `v*` 태그 릴리스 워크플로는 태그 커밋의 렌더러를 `renderer-dev`에서 찾아 sha256을 검증하고, 빌드하지 않고 `v0.0.x` 릴리스로 승격합니다. 없으면 지금처럼 빌드합니다. 목적은 릴리스를 약 1.5시간에서 몇 분으로 줄이는 것입니다(v0.0.3의 Windows 정적 빌드 하나가 51분이었습니다).
+7. **승격: develop CI가 빌드하고 릴리스는 승격합니다.** [user] "그래 그렇게 해" (2026-10-26), "develop CI가 렌더러를 빌드하고 릴리스가 그것을 승격한다"는 안에 대한 승인입니다. develop CI는 (스키마 해시, 렌더러 트리)마다 렌더러 자산을 `renderer-dev` 프리릴리스에 `--clobber`로 올립니다. 정리 규칙은 4와 같습니다. 릴리스가 없으면 건너뜁니다. 파일 이름의 해시는 `0x` 없는 소문자 16진수입니다. `v*` 태그 릴리스 워크플로는 태그 커밋의 렌더러를 `renderer-dev`에서 찾아 sha256을 검증하고, 빌드하지 않고 `v0.0.x` 릴리스로 승격합니다. 없으면 지금처럼 빌드합니다. 목적은 릴리스를 약 1.5시간에서 몇 분으로 줄이는 것입니다(v0.0.3의 Windows 정적 빌드 하나가 51분이었습니다).
 8. **버전 파일보다 스키마 해시.** [leader, 2026-11-21] 렌더러의 `schema-hash.txt`가 크레이트의 해시와 같으면 `renderer.version`이 크레이트 버전과 달라도 받아들입니다. 맞아야 하는 것은 스키마이고, 캐시는 같은 스키마의 모든 버전이 함께 쓰며, 스키마 이름으로 게시된 렌더러는 다른 버전으로 승격될 수 있기 때문입니다. 크레이트가 자기 해시를 모르면 버전 검사는 그대로입니다. 테스트는 `nfr16_a_renderer_of_this_schema_is_not_refused_for_its_version`입니다.
 9. **버전 릴리스의 404.** [leader, 2026-11-21] 버전 릴리스에 아티팩트가 없다는 404는 실패가 아니라 스키마 렌더러로 넘어가는 이유입니다. 버전을 올린 뒤 아직 릴리스되지 않은 리비전을 git으로 의존하는 경우가 이것입니다. 스키마 렌더러도 없으면 5.3.6의 불일치 실패이고, 메시지는 두 주소와 각각 게시되지 않았음을 말합니다. 테스트는 `nfr16_a_version_release_that_is_not_published_falls_through_to_the_schema_renderer`입니다.
-10. **출처 파일과 승격 조건.** [leader, 2026-11-21] 게시된 묶음마다 `compose-rust-renderer-schema-{hash}.source`가 함께 올라가며, 빌드한 커밋과 그 커밋의 `renderer/` 트리를 적습니다. 승격은 이 트리가 태그의 `renderer/` 트리와 같을 때만 합니다. 같은 해시의 자산은 다시 만들지 않으므로, 해시 아래의 렌더러가 태그보다 오래된 렌더러 코드일 수 있기 때문입니다. 트리가 다르면 릴리스는 빌드합니다(`nfr16_promote_without_build`).
+10. **출처 파일과 승격 조건.** [leader, 2026-11-21] 게시된 묶음마다 `compose-rust-renderer-schema-{hash}-{tree}.source`가 함께 올라가며, 빌드한 커밋과 그 커밋의 `renderer/` 트리를 적습니다. 승격은 이 트리가 태그의 `renderer/` 트리와 같을 때만 합니다. 이름에 트리가 들어가므로 태그의 (해시, 트리) 이름을 찾는 것이 곧 이 조건이며, `.source`의 트리는 이름과 내용이 같은지 다시 확인하는 데 씁니다 [leader, 2026-12-19]. 해시만으로 이름을 짓던 때는 같은 해시의 자산을 다시 만들지 않아, 해시 아래의 렌더러가 태그보다 오래된 렌더러 코드일 수 있었습니다. 트리가 다르면 릴리스는 빌드합니다(`nfr16_promote_without_build`).
 11. **iOS도 게시합니다.** [leader, 2026-11-21] 7의 자산 다섯 개 중 다섯 번째는 iOS XCFramework입니다. 데스크톱 네 타깃과 함께 `compose-rust-renderer-schema-{hash}-ios.tar.gz`로 올리며, 릴리스와 같은 스크립트로 묶습니다(`nfr16_ios_package_names_the_release_asset`).
 
 **검토한 대안.**
@@ -6633,18 +7668,20 @@ Windows와 Linux는 이 저장소에 실행할 기계가 없어 자동 테스트
 
 **수용 기준 (테스트 이름).**
 
-1. nfr16_schema_artifact_name_from_hash: 해시 `0x62b9a55ed371acad`와 타깃에서 `compose-rust-renderer-schema-62b9a55ed371acad-macos-aarch64.tar.gz`가 나옵니다. 접두사 유무와 대소문자가 다른 입력도 같은 이름이 됩니다.
+1. nfr16_schema_artifact_name_from_hash: 해시 `0x62b9a55ed371acad`, 트리 `0123456789ab…`와 타깃에서 `compose-rust-renderer-schema-62b9a55ed371acad-0123456789ab-macos-aarch64.tar.gz`가 나옵니다. 접두사 유무와 대소문자가 다른 입력도 같은 이름이 됩니다.
 2. nfr16_fallback_order: 버전 릴리스의 해시가 맞으면 스키마 렌더러를 요청하지 않습니다. 다르면 요청합니다. `COMPOSE_RUST_RENDERER_DIR`이 설정돼 있으면 어느 쪽도 요청하지 않습니다.
-3. nfr16_cache_key_is_schema_hash: 같은 버전에 해시가 다른 두 빌드가 서로 다른 캐시 디렉터리를 쓰고, 하나가 다른 하나를 캐시 적중으로 읽지 않습니다.
+3. nfr16_cache_key_is_schema_hash_and_renderer_tree: 같은 버전에 해시가 다른 두 빌드, 그리고 해시는 같고 렌더러 트리가 다른 두 빌드가 각각 서로 다른 캐시 디렉터리를 쓰고, 하나가 다른 하나를 캐시 적중으로 읽지 않습니다.
 4. nfr16_mismatch_message_names_both_hashes_and_urls: 어느 아티팩트도 맞지 않을 때 메시지에 크레이트의 해시, 각 렌더러의 해시, 시도한 두 주소가 모두 나옵니다.
 5. nfr16_renderer_url_override: `COMPOSE_RUST_RENDERER_URL`이 두 주소의 기준을 바꿉니다. 설정하지 않으면 기본 기준 주소를 씁니다.
-6. nfr16_prune_keeps_recent_and_released: 해시 25개와 릴리스 태그 둘이 있을 때 정리는 가장 최근 20개와 두 태그의 해시를 남기고 나머지를 지웁니다. 겹치면 한 번만 셉니다.
+6. nfr16_prune_keeps_recent_and_released: (해시, 트리) 25개와 릴리스 태그 둘이 있을 때 정리는 가장 최근 20개, 두 태그의 (해시, 트리), 지금 `develop`의 (해시, 트리)를 남기고 나머지를 지웁니다. 겹치면 한 번만 셉니다.
 7. nfr16_publish_skips_without_release: `renderer-dev` 릴리스가 없으면 올리기 단계는 알림을 내고 0으로 끝나며 아무것도 만들지 않습니다.
 8. nfr16_hash_spelling: 파일 이름에는 `0x` 없는 소문자 16진수가, 로그와 오류 메시지에는 `0x` 붙은 해시가 나옵니다.
 9. nfr16_no_env_var_needed: 위 변수가 하나도 없는 환경에서 NFR-10의 수용 기준 1에서 6이 그대로 통과합니다.
-10. nfr16_promote_without_build: `renderer-dev`에 태그 커밋의 해시 자산 다섯 개가 있고 sha256이 맞으면 릴리스 워크플로가 빌드 없이 `v0.0.x` 릴리스로 올립니다. sha256이 다르거나 자산이 없으면 빌드로 돌아갑니다.
+10. nfr16_promote_without_build: `renderer-dev`에 태그 커밋의 (해시, 트리) 자산이 있고 sha256이 맞으면 릴리스 워크플로가 빌드 없이 `v0.0.x` 릴리스로 올립니다. sha256이 다르거나 자산이 없으면 빌드로 돌아갑니다.
+11. nfr16_a_renderer_change_publishes_a_new_name: 스키마 해시는 같고 `renderer/` 트리만 다른 커밋에서 게시 계획은 publish=true를 내고, 같은 (해시, 트리)의 자산이 다 있으면 publish=false를 냅니다.
+12. nfr16_renderer_tree_file_is_current: `compose-rust/renderer-tree.txt`가 `renderer/`의 git 트리 해시와 다르면 "Generated files are current"가 실패합니다.
 
-**상태: Agreed (2026-10-26).** 승격(7)과 기준 10의 코드는 아직 없습니다.
+**상태: Agreed (2026-10-26; 트리 키는 2026-12-19, #1263).** 승격(7)과 기준 10의 코드는 아직 없습니다.
 
 ### 5.4 워크트리 빌드 격리 (NFR-12)
 

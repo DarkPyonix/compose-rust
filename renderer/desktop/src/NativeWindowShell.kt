@@ -81,6 +81,8 @@ internal fun installNativeWindowHooks(backdropSupported: Boolean) {
         modifier.nativeFileDrop(node, dispatcher)
     }
     dev.darkpyonix.composerust.runtime.platformBacksWindowWithMaterial = { backdropSupported }
+    // A box that draws its own text and asked for input method text gets the input session.
+    dev.darkpyonix.composerust.foundation.installBoxTextInputSession()
 }
 
 /**
