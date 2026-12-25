@@ -68,6 +68,7 @@ import dev.darkpyonix.composerust.ui.node.LocalInheritedTextStyle
 import dev.darkpyonix.composerust.ui.node.Node
 import dev.darkpyonix.composerust.ui.node.NodeTable
 import dev.darkpyonix.composerust.ui.hoverAndFocusRing
+import dev.darkpyonix.composerust.ui.PressScale
 import dev.darkpyonix.composerust.ui.pressFeedback
 import dev.darkpyonix.composerust.ui.floatProp
 import dev.darkpyonix.composerust.ui.groupAlpha
@@ -93,6 +94,8 @@ internal fun HostButton(
     table: NodeTable,
     dispatcher: EventDispatcher,
     theme: ResolvedTheme,
+    /** Where the press puts its scale when [modifier] is a node's chain, which draws it. */
+    pressScale: PressScale? = null,
 ) {
     val enabled = node.flag(PropertyKind.Enabled, default = true)
     val handlerId = node.handler(PropertyKind.OnClick)
@@ -213,6 +216,7 @@ internal fun HostButton(
                 node.paintProp(PropertyKind.Color)?.let { theme.color(it) } ?: style.content,
                 node.modifiers.lastOrNull { it is dev.darkpyonix.composerust.protocol.Modifier.PressFeedback } as? dev.darkpyonix.composerust.protocol.Modifier.PressFeedback,
                 pressStyle,
+                pressScale,
             )
             .hoverable(interactions, enabled)
             .clickable(
@@ -337,8 +341,11 @@ internal fun HostButton(
     @Composable
     fun ButtonLabelContent() {
         if (node.children.isNotEmpty()) {
-            // Children replace the label. They are laid out as a Row centred vertically, so
-            // a weighted Spacer pushes whatever follows it to the button's inner edge.
+            // Children replace the label. They are laid out as a Row centred vertically. The
+            // Row is as wide as its children, so a button in a row takes only the room they
+            // need and leaves the rest to its weighted siblings. A weighted Spacer among the
+            // children still pushes whatever follows it to the button's inner edge, because
+            // a Row with a weighted child fills the width it is given.
             val inheritedStyle = InheritedTextStyle(
                 typeRole = node.role(PropertyKind.TypeRole, dev.darkpyonix.composerust.protocol.TypeRole.entries.toTypedArray()),
                 fontWeight = node.intProp(PropertyKind.FontWeight)?.toInt(),
@@ -347,7 +354,7 @@ internal fun HostButton(
                 LocalInheritedTextColor provides ColorProducer { tint },
                 LocalInheritedTextStyle provides inheritedStyle,
             ) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Children(node, table, dispatcher)
                 }
             }
@@ -379,7 +386,9 @@ internal fun HostButton(
         }
     }
 
-    val alignment = if (alignStart) Alignment.CenterStart else Alignment.Center
+    // Children start at the inner edge of a button wider than they are, where they sat
+    // when their Row filled the button.
+    val alignment = if (alignStart || node.children.isNotEmpty()) Alignment.CenterStart else Alignment.Center
     // A button with children is faded as one group, children included: its content is the
     // Host's to colour, so there is no label tint to keep readable, and composing the
     // children twice would draw and expose each of them twice.

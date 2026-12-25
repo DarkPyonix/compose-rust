@@ -13,7 +13,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.areAnyPressed
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.scene.CanvasLayersComposeScene
+import dev.darkpyonix.composerust.ui.SceneFrames
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import dev.darkpyonix.composerust.ui.platform.HeldButtons
@@ -60,11 +60,12 @@ class HeldButtonsTest {
     fun fr33_1_the_scene_has_no_pressed_button_after_the_menu_returns() {
         var clicks = 0
         var anyPressedAfterLastEvent = true
-        val scene = CanvasLayersComposeScene(
+        val sceneFrames = SceneFrames(
             density = Density(1f),
             size = IntSize(100, 100),
-            coroutineContext = Dispatchers.Unconfined,
+            work = Dispatchers.Unconfined,
         )
+        val scene = sceneFrames.scene
         try {
             scene.setContent {
                 Box(
@@ -80,7 +81,7 @@ class HeldButtonsTest {
                         .clickable { clicks++ },
                 )
             }
-            scene.render(Surface.makeRasterN32Premul(100, 100).canvas.asComposeCanvas(), 0L)
+            sceneFrames.render(Surface.makeRasterN32Premul(100, 100).canvas.asComposeCanvas(), 0L)
             val held = HeldButtons<PointerButton>()
             val at = Offset(50f, 50f)
 
@@ -100,7 +101,7 @@ class HeldButtonsTest {
             scene.sendPointerEvent(PointerEventType.Release, at, button = PointerButton.Primary)
             assertEquals(1, clicks, "the next click after the menu is a click")
         } finally {
-            scene.close()
+            sceneFrames.close()
         }
     }
 }

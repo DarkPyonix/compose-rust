@@ -1,5 +1,6 @@
 package dev.darkpyonix.composerust.foundation
 
+import dev.darkpyonix.composerust.design.OverlayKind
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.Color
 import dev.darkpyonix.composerust.design.CaptionTitleAlignment
@@ -186,7 +187,7 @@ internal fun Modifier.containerDecoration(
     val raised = if (node.setsOwnElevation() || effectiveElevation.value <= 0f) {
         above
     } else {
-        theme.rules.elevation(above, effectiveElevation, shape, theme)
+        theme.rules.elevation(above, effectiveElevation, shape, theme, tinted = !node.setsOwnBackground())
     }
     val material = style.material
     // A Host that named its own Background has already had it applied, so painting the
@@ -931,8 +932,9 @@ private fun OverflowMenu(
     val surface = remember(bar.id) { Node(overflowButtonId(bar.id), WidgetKind.Menu) }
     val scope = rememberCoroutineScope()
     val close = remember(state) { { state.open = false } }
+    val origin = remember(surface.id) { OverlayOrigin() }
     Popup(
-        popupPositionProvider = BelowAnchorPositionProvider,
+        popupPositionProvider = rememberOriginReporting(BelowAnchorPositionProvider, origin),
         properties = PopupProperties(focusable = true),
         onDismissRequest = close,
     ) {
@@ -945,6 +947,7 @@ private fun OverflowMenu(
             Column(
                 Modifier
                     .hostTestTag(barOverflowMenuTestTag(bar.id))
+                    .overlayMotion(surface.id, OverlayKind.Anchored, theme, origin)
                     .menuKeys(keys)
                     .containerDecoration(surface, style, theme, overlay = true, role = ContainerRole.Menu)
                     .menuWidth(),

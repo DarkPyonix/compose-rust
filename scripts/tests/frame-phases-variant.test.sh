@@ -62,6 +62,35 @@ seen="$(COMPOSE_RUST_FRAME_PHASES=1 bash "$work/renderer/scripts/with-frame-phas
 seen="$(bash "$work/renderer/scripts/with-frame-phases.sh" grep -c 'FRAME_PHASES = true' "$constant" || true)"
 [[ "$seen" == 0 ]] || fail "with-frame-phases.sh turned the constant on without being asked"
 
+# Both variants in one build, whichever begins first: each puts its own files back, and the
+# output directory names both.
+cp "$repo_root/renderer/scripts/webview-variant.sh" "$work/renderer/scripts/"
+mkdir -p "$work/renderer/both/src" "$work/renderer/both/webview"
+echo '#webview: - x' > "$work/renderer/both/module.yaml"
+echo plain > "$work/renderer/both/src/WebViewInstall.kt"
+echo web > "$work/renderer/both/webview/WebViewInstall.kt"
+for order in "webview frame_phases" "frame_phases webview"; do
+    out="$work/both-${order%% *}"
+    mkdir -p "$out"
+    (
+        export COMPOSE_RUST_FRAME_PHASES=1 COMPOSE_RUST_WEBVIEW=1
+        source "$work/renderer/scripts/webview-variant.sh"
+        source "$work/renderer/scripts/frame-phases-variant.sh"
+        for variant in $order; do
+            if [[ $variant == webview ]]; then
+                webview_variant_begin "$work/renderer/both"
+            else
+                frame_phases_variant_begin
+            fi
+        done
+        webview_variant_mark "$out"
+        frame_phases_variant_mark "$out"
+    )
+    [[ "$(cat "$out/renderer.features")" == $'webview\nframePhases' ]] || fail "$order: renderer.features does not name both"
+    [[ "$(cat "$constant")" == "$checked_in" ]] || fail "$order: the constant was left on"
+    [[ "$(cat "$work/renderer/both/src/WebViewInstall.kt")" == plain ]] || fail "$order: the web content was left in"
+done
+
 if [[ $failures -ne 0 ]]; then
     echo "frame-phases-variant: $failures failure(s)" >&2
     exit 1

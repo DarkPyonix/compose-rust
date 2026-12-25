@@ -1,10 +1,15 @@
 package dev.darkpyonix.composerust.test
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asComposeCanvas
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.unit.IntSize
 import dev.darkpyonix.composerust.protocol.FRAME_PHASE_RECORD_SIZE
 import dev.darkpyonix.composerust.protocol.FramePhaseRecord
 import dev.darkpyonix.composerust.protocol.HostEvent
@@ -13,6 +18,7 @@ import dev.darkpyonix.composerust.protocol.PropertyKind
 import dev.darkpyonix.composerust.protocol.PropertyValue
 import dev.darkpyonix.composerust.protocol.WidgetKind
 import dev.darkpyonix.composerust.runtime.ComposeRustContent
+import dev.darkpyonix.composerust.runtime.FRAME_PHASES
 import dev.darkpyonix.composerust.runtime.FrameMetricsValues
 import dev.darkpyonix.composerust.runtime.FramePhase
 import dev.darkpyonix.composerust.runtime.FramePhaseFlags
@@ -21,8 +27,10 @@ import dev.darkpyonix.composerust.runtime.HostConnection
 import dev.darkpyonix.composerust.runtime.LocalFramePhaseRecorder
 import dev.darkpyonix.composerust.runtime.ScenePhaseObserver
 import dev.darkpyonix.composerust.runtime.ScenePhaseSource
+import dev.darkpyonix.composerust.runtime.activeFramePhases
 import dev.darkpyonix.composerust.runtime.attachScenePhases
 import dev.darkpyonix.composerust.runtime.rememberComposeRustHost
+import dev.darkpyonix.composerust.ui.SceneFrames
 import dev.darkpyonix.composerust.ui.platform.FrameRequestSource
 import dev.darkpyonix.composerust.ui.platform.LocalFrameRequests
 import kotlin.test.AfterTest
@@ -30,6 +38,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import org.jetbrains.skia.Surface
 
 /**
  * The renderer's frame-phase recorder, shared by every renderer that uses the interpreter.
@@ -295,6 +304,45 @@ class FramePhasesTest {
 
         detach()
         assertEquals(null, scene.observer, "detaching left the observer on the scene")
+    }
+
+    /** A window the renderer draws itself records the scene's three phases on its own. */
+    @Test
+    fun nfr9_frame_phases_own_window_records_the_scene() {
+        // Compiled out of a renderer built without frame phases.
+        if (!FRAME_PHASES) return
+        val clocks = Clocks()
+        val recorder = recorder(clocks)
+        val before = activeFramePhases
+        activeFramePhases = recorder
+        val frames = SceneFrames(size = IntSize(20, 20))
+        val surface = Surface.makeRasterN32Premul(20, 20)
+        try {
+            var animated = false
+            frames.scene.setContent {
+                LaunchedEffect(Unit) { withFrameNanos { clocks.advance(100); animated = true } }
+                Canvas(
+                    Modifier.layout { measurable, constraints ->
+                        clocks.advance(200)
+                        val placeable = measurable.measure(constraints)
+                        layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+                    },
+                ) { clocks.advance(300) }
+            }
+            recorder.beginFrame(windowId = 0)
+            frames.render(surface.canvas.asComposeCanvas(), 0L)
+            recorder.endFrame()
+
+            assertTrue(animated, "the frame clock ran")
+            val record = recorder.last()
+            assertEquals(100, record.composeNanos.toLong(), "compose")
+            assertEquals(200, record.layoutNanos.toLong(), "layout")
+            assertEquals(300, record.drawNanos.toLong(), "draw")
+        } finally {
+            frames.close()
+            surface.close()
+            activeFramePhases = before
+        }
     }
 }
 

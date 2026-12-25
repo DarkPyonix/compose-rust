@@ -383,6 +383,49 @@ internal fun platformChainFor(family: FontFamily): FontChain? {
     return FontChain(listOf(FontChain.Member(family, default.members.first()::has)))
 }
 
+/** The kinds of surface the toolkit draws floating over other content. */
+enum class OverlayKind {
+    /** Opens against an anchor: a menu, a list of choices, a popover, a picker's popup. */
+    Anchored,
+
+    /** Stands in the middle of the window over a scrim. */
+    Dialog,
+
+    /** Attached to an edge of the window. */
+    Sheet,
+
+    /** A hint beside what it describes. */
+    Tooltip,
+}
+
+/**
+ * How an overlay comes in and goes out. The lengths and curves are the design system's
+ * motion roles, so the same kind runs for a different time under each system.
+ *
+ * It fades in from nothing while growing from [enterScale] to its own size, and fades out
+ * while shrinking to [exitScale]. One that [slides] keeps its opacity and its size and
+ * moves in from outside the edge it is attached to by its own length.
+ */
+data class OverlayMotion(
+    val enterRole: MotionRole,
+    val exitRole: MotionRole,
+    val enterScale: Float = 1f,
+    val exitScale: Float = 1f,
+    val slides: Boolean = false,
+)
+
+/** How a design system draws a press on a surface that carries no press modifier. */
+sealed interface PressLook {
+    /** The surface shrinks a little and a tint of its content colour covers it. */
+    data object ScaleAndTint : PressLook
+
+    /**
+     * A circle of the content colour at [alpha] spreads from where the surface was pressed
+     * until it covers the surface, cut to the surface's shape. The surface keeps its size.
+     */
+    data class Ripple(val alpha: Float) : PressLook
+}
+
 /**
  * The hand-written half of a design system: elevation rendering, `ButtonVariant` styling
  * and motion.
@@ -411,12 +454,19 @@ interface ComponentRules {
      */
     fun color(role: ColorRole, dark: Boolean, sizeClass: () -> WindowSizeClass): Color? = null
 
-    /** How `Modifier::Elevation(dp)` is drawn. The Host sends a dp value and nothing else. */
+    /**
+     * How `Modifier::Elevation(dp)` is drawn. The Host sends a dp value and nothing else.
+     *
+     * Some systems also paint a raised surface in a lifted tone. That paint is opaque, so a
+     * surface that already has the application's own background passes [tinted] as false
+     * and is given the depth without the tone.
+     */
     fun elevation(
         modifier: androidx.compose.ui.Modifier,
         elevation: Dp,
         shape: Shape,
         theme: ResolvedTheme,
+        tinted: Boolean = true,
     ): androidx.compose.ui.Modifier
 
     /**
@@ -456,6 +506,24 @@ interface ComponentRules {
      * modal and the hairline under a bar are all decided here.
      */
     fun container(role: ContainerRole, theme: ResolvedTheme): ContainerStyle
+
+    /**
+     * How a pressed surface shows that it is pressed, when the Host said nothing about it.
+     * The default is the surface growing smaller under a tint of its content colour. A
+     * system that answers differently overrides this, and no widget code changes.
+     */
+    fun press(theme: ResolvedTheme): PressLook = PressLook.ScaleAndTint
+
+    /**
+     * How an overlay of this kind comes in and goes out. A system that moves its overlays
+     * differently overrides this, and no widget code changes.
+     */
+    fun overlayMotion(kind: OverlayKind, theme: ResolvedTheme): OverlayMotion = when (kind) {
+        OverlayKind.Anchored -> OverlayMotion(MotionRole.Quick, MotionRole.Quick, enterScale = 0.92f, exitScale = 0.96f)
+        OverlayKind.Dialog -> OverlayMotion(MotionRole.Standard, MotionRole.Quick, enterScale = 0.92f, exitScale = 0.92f)
+        OverlayKind.Sheet -> OverlayMotion(MotionRole.Emphasized, MotionRole.Standard, slides = true)
+        OverlayKind.Tooltip -> OverlayMotion(MotionRole.Quick, MotionRole.Quick)
+    }
 
     /** How a tab strip and its selection indicator look. */
     fun tabs(theme: ResolvedTheme): TabsStyle
@@ -746,6 +814,17 @@ interface ComponentRules {
         ringWidth = 0.dp,
         ring = Color.Transparent,
         gap = theme.space(SpaceRole.Sm),
+    )
+
+    /**
+     * What a scroll container's scrollbar looks like, from the design system's scroll
+     * tokens: a 4 dp bar in the outline variant colour that shows while the content
+     * scrolls and fades once it stops. A system that answers differently overrides this.
+     */
+    fun scroll(theme: ResolvedTheme): ScrollStyle = ScrollStyle(
+        persistentScrollbar = false,
+        scrollbarThickness = 4.dp,
+        scrollbarColor = theme.color(ColorRole.OutlineVariant),
     )
 
     /**
@@ -1609,6 +1688,14 @@ data class ProgressStyle(
     val rounded: Boolean,
     /** One full sweep of the indeterminate animation. */
     val periodMillis: Int,
+)
+
+/** How a scroll container draws its scrollbar. */
+data class ScrollStyle(
+    /** A bar that is always there, rather than one that shows only while scrolling. */
+    val persistentScrollbar: Boolean,
+    val scrollbarThickness: Dp,
+    val scrollbarColor: Color,
 )
 
 /** A rule between two things: thin and full width in some systems, inset in others. */

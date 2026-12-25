@@ -1,5 +1,6 @@
 package dev.darkpyonix.composerust.foundation
 
+import dev.darkpyonix.composerust.design.OverlayKind
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.Orientation
@@ -430,7 +431,7 @@ internal fun HostSheet(
                 .fillMaxSize()
                 // A scrim that dims the window dims a platform view too: it is covered.
                 .nativeViewOverlay(coversWindow = scrim.alpha > 0f)
-                .background(scrim)
+                .overlayScrim(node.id, scrim, if (isCentered) OverlayKind.Dialog else OverlayKind.Sheet, theme)
                 // Pressing what the sheet covers is the other way of asking to close it,
                 // and it gets the same answer: one dismissal. A raw tap detector rather
                 // than `clickable`, because a scrim is not a button and saying it is one
@@ -603,6 +604,18 @@ internal fun HostSheet(
                     .modalOverlaySurface(node.id, surfaceRequester)
                     .then(sized)
                     .then(dragModifier)
+                    .then(
+                        if (isCentered) {
+                            Modifier.overlayMotion(node.id, OverlayKind.Dialog, theme)
+                        } else {
+                            Modifier.overlayMotion(
+                                node.id,
+                                OverlayKind.Sheet,
+                                theme,
+                                edge = if (bottom) OverlayEdge.Bottom else OverlayEdge.End,
+                            )
+                        },
+                    )
                     // The hole a native view under the sheet leaves for it follows the
                     // drag, so it is placed after the offset and before the shadow.
                     .nativeViewOverlay(shape, shadowReach(sheetElevation))

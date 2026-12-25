@@ -1,8 +1,9 @@
 package dev.darkpyonix.composerust.foundation
 
+import dev.darkpyonix.composerust.design.OverlayKind
+import dev.darkpyonix.composerust.ui.pressSurface
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -199,9 +200,9 @@ private fun DayCell(
         Modifier
             .width(36.dp)
             .aspectRatio(1f)
+            .pressSurface(theme, CircleShape, enabled = enabled, ink = content) { onPick(value) }
             .clip(CircleShape)
-            .background(if (selected) theme.color(ColorRole.Primary) else Color.Transparent, CircleShape)
-            .clickable(enabled = enabled) { onPick(value) },
+            .background(if (selected) theme.color(ColorRole.Primary) else Color.Transparent, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         ThemedText(
@@ -304,6 +305,8 @@ private fun CalendarFlyout(
             trailing = "▾",
         ) { open = true }
         if (open) {
+            // The popup opens over the field from its top corner at the start.
+            val origin = remember(nodeId) { OverlayOrigin() }
             Popup(
                 onDismissRequest = { open = false },
                 properties = PopupProperties(focusable = true),
@@ -311,6 +314,7 @@ private fun CalendarFlyout(
                 Box(
                     Modifier
                         .hostTestTag(datePopupTestTag(nodeId))
+                        .overlayMotion(nodeId, OverlayKind.Anchored, theme, origin)
                         .nativeViewOverlay(style.shape)
                         .clip(style.shape)
                         .background(style.container, style.shape)

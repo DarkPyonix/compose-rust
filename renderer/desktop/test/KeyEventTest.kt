@@ -34,7 +34,6 @@ import dev.darkpyonix.composerust.tooling.FakeHostConnection
 import dev.darkpyonix.composerust.tooling.HostResponse
 import dev.darkpyonix.composerust.ui.node.nodeTestTag
 import dev.darkpyonix.composerust.ui.platform.composeKey
-import dev.darkpyonix.composerust.ui.platform.win32ComposeKey
 
 private const val FIELD = 1
 private const val KEY_HANDLER = 41L
@@ -493,7 +492,7 @@ class KeyEventTest {
     /**
      * F1 to F12 and the context-menu key have their own name, and Shift+F10, the other way
      * to open a context menu, is F10 with Shift held. Each arrives with its HID usage and
-     * DOM key string, and the platform key numbers of the AppKit and Win32 windows reach
+     * DOM key string, and the platform key numbers every window hands over (AppKit's) reach
      * the same Compose keys.
      */
     @Test
@@ -517,8 +516,6 @@ class KeyEventTest {
         val appKit = listOf(0x7A, 0x78, 0x63, 0x76, 0x60, 0x61, 0x62, 0x64, 0x65, 0x6D, 0x67, 0x6F)
         assertEquals(functions, appKit.map { composeKey(it) })
         assertEquals(Key.Menu, composeKey(0x6E))
-        assertEquals(functions, (0x70..0x7B).map { win32ComposeKey(it) })
-        assertEquals(Key.Menu, win32ComposeKey(0x5D))
 
         val connection = FakeHostConnection(keyField())
         connection.respondWith { HostResponse(result = 1) }
