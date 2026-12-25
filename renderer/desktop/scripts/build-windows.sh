@@ -289,6 +289,14 @@ for symbol in compose_rust_renderer_run compose_rust_renderer_request_frame; do
         die "$archive does not export $symbol" \
             "Check the @CName annotations in staticlib/src/IosEntryPoints.kt."
 done
+# The same for what runs before main. Nothing calls these, so one the compiler left out is
+# missed by no link: the AVIF decoders were never registered that way.
+initialisers="$("$nm_tool" "$(tool_path "$OUT_DIR/native/dxc-windows-native.lib")" 2>/dev/null | tr -d '\r' || true)"
+for symbol in dxc_avif_install_entry dxc_wic_install_entry init_cpu_model_entry; do
+    grep -qE " [RD] $symbol\$" <<<"$initialisers" ||
+        die "dxc-windows-native.lib has no $symbol" \
+            "The compiler left out an initialiser that has to run before main."
+done
 
 # The schema this renderer was generated from, written beside it, so the Host's build script
 # can see the two disagree, and so the release can package the kit as it does the others.
