@@ -5230,7 +5230,8 @@ Rust 테스트와 Kotlin 인터프리터 테스트는 CI의 "Test"에서, 창을
 
 #### 54.4 화면 밖 그리기와 PNG (`export`)
 
-- 렌더러에 **화면 밖 그리기 진입점 하나**를 더합니다. 창을 그리는 것과 같은 Compose 장면을 창 없이 만들고, Skia의 CPU 래스터 표면(RGBA 8888, premul, sRGB)에 Host가 준 프레임 시각으로 그려 PNG로 인코딩합니다. 창, GPU, 디스플레이 연결을 쓰지 않습니다. 진입점의 C 서명은 PR-2의 경계 함수 목록에 먼저 적고 나서 구현합니다.
+- 렌더러에 **화면 밖 그리기 진입점 하나**(`compose_rust_renderer_draw_offscreen`, PR-2)를 더합니다. 창을 그리는 것과 같은 Compose 장면을 창 없이 만들고, Skia의 CPU 래스터 표면(RGBA 8888, premul, sRGB)에 가상 시각으로 그려 픽셀을 호출한 쪽의 버퍼에 씁니다. 창, GPU, 디스플레이 연결을 쓰지 않습니다. 데스크톱 렌더러 모두(Kotlin/Native macOS, Linux, Windows와 GraalVM)가 내보냅니다.
+- PNG는 도구가 씁니다. 렌더러는 픽셀만 돌려주고, 인코딩과 텍스트 덩어리는 `compose-rust-preview`가 맡습니다. 그리는 길은 이 진입점 하나이고, JVM으로 그리는 길은 두지 않습니다.
 - 그림의 픽셀 크기는 논리 크기 곱하기 배율입니다(1440x900, 배율 2면 2880x1800).
 - **시계는 가상입니다.** 기본은 프레임 시각을 16ms씩 진행해 실행 중인 애니메이션(FR-41.2)이 없어질 때까지 간 뒤 그립니다. 10초를 넘으면 10초 시점을 그리고 경고합니다. `--at-ms <n>`이면 그 시각을 그립니다. 커서 깜빡임은 그리지 않습니다.
 - **결정적입니다.** 같은 플랫폼과 아키텍처, 같은 렌더러 버전, 같은 미리보기와 인자에서 바이트 단위로 같은 PNG가 나옵니다. PNG의 텍스트 덩어리에 식별자, 크기, 명암, 디자인 시스템, 배율, 렌더러 버전, 플랫폼을 적고 시각은 적지 않습니다.
@@ -6892,6 +6893,11 @@ void    compose_rust_renderer_request_frame(void);  // 스레드 안전. 다음 
 // 측정: 요청 레코드 count개를 읽고 결과 레코드 count개를 채웁니다. UI 스레드에서만, 동기(PR-2.1)
 int32_t compose_rust_renderer_measure(const uint8_t* requests, uint32_t len,
                                       uint32_t count, MeasureResult* results);
+// 화면 밖 그리기(FR-54.4): 초기 트리 배치 하나를 창 없이 그려 rgba에 width_px * height_px * 4바이트를 채웁니다.
+// at_ms가 -1이면 애니메이션이 끝날 때까지(최대 10초) 갑니다. 그린 가상 시각(ms, 0 이상)이나 음수 오류를 돌려줍니다
+int32_t compose_rust_renderer_draw_offscreen(const uint8_t* batch, uint32_t batch_len,
+                                             int32_t width_px, int32_t height_px, float scale,
+                                             int64_t at_ms, uint8_t* rgba, uint32_t rgba_len);
 ```
 
 - `LoopMode`
