@@ -32,6 +32,9 @@ import kotlin.coroutines.cancellation.CancellationException
  * asks the user first. A mark made before it came was cleared by the paste shortcut's own
  * keys going up, and the text then went in without the Host being asked.
  *
+ * A browser's own paste reads no clipboard: the page's event carries the text, and the field
+ * takes it from there. There the platform says what is coming through [ArrivingPaste].
+ *
  * Nothing is read or sent for a field without the handler: the field is given its own
  * clipboard unwrapped. A composition from an input method never comes through here, because
  * a composing value is never taken for a paste.
@@ -72,6 +75,12 @@ internal class PasteGuard {
         override val nativeClipboard: NativeClipboard get() = delegate.nativeClipboard
     }
 
+    /** Notes that the platform is about to paste [text] into the field, with no read before it. */
+    fun arriving(text: String) {
+        armed = text.isNotEmpty()
+        armedText = text.takeIf { armed }
+    }
+
     /** Forgets a read that no paste followed. Called for every key the field hears. */
     fun disarm() {
         armed = false
@@ -104,6 +113,28 @@ internal class PasteGuard {
             HostEvent.PasteRequested(nodeId, handler, ClipboardReadStatus.TEXT, bytes, pasted)
         }
         return !dispatcher.dispatch(event)
+    }
+}
+
+/**
+ * Where a platform that pastes text without the field reading a clipboard says so, before the
+ * field has the text. It goes to the focused field that has a paste handler, and to nobody
+ * when there is none.
+ */
+internal object ArrivingPaste {
+    private var focused: PasteGuard? = null
+
+    fun focus(guard: PasteGuard) {
+        focused = guard
+    }
+
+    /** [guard]'s field is no longer the focused one. Another that has taken its place stays. */
+    fun leave(guard: PasteGuard) {
+        if (focused === guard) focused = null
+    }
+
+    fun announce(text: String) {
+        focused?.arriving(text)
     }
 }
 

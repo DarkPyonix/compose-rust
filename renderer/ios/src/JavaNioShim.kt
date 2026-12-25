@@ -1,4 +1,5 @@
 @file:Suppress("PackageDirectoryMismatch")
+@file:OptIn(kotlin.experimental.ExperimentalObjCRefinement::class)
 
 package java.nio
 
@@ -34,8 +35,13 @@ import kotlinx.cinterop.set
 class ByteOrder private constructor(private val label: String) {
     override fun toString(): String = label
 
+    // Both names are macros in the system's sys/__endian.h, so an Objective-C header that
+    // declared them would not compile: they stay out of an Apple framework's header.
     companion object {
+        @kotlin.native.HiddenFromObjC
         val LITTLE_ENDIAN = ByteOrder("LITTLE_ENDIAN")
+
+        @kotlin.native.HiddenFromObjC
         val BIG_ENDIAN = ByteOrder("BIG_ENDIAN")
     }
 }

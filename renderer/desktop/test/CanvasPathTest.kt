@@ -316,12 +316,17 @@ class CanvasPathTest {
 
         repeat(40) { frame() }
         val threads = ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
-        val before = threads.currentThreadAllocatedBytes
-        repeat(120) { frame() }
-        val perFrame = (threads.currentThreadAllocatedBytes - before) / 120
+        // Bytes for each run of 120 frames, not an average of them all: what a frame allocates
+        // is in every run, and what the JVM allocates once on this thread is in one of them.
+        val runs = LongArray(5)
+        for (run in runs.indices) {
+            val before = threads.currentThreadAllocatedBytes
+            repeat(120) { frame() }
+            runs[run] = threads.currentThreadAllocatedBytes - before
+        }
 
-        println("fr17 redrawn chart: ${perFrame}B per frame in the renderer")
-        assertEquals(0L, perFrame, "redrawing an unchanged chart allocated $perFrame bytes a frame")
+        println("fr17 redrawn chart: ${runs.joinToString()} bytes in 120 frames each, in the renderer")
+        assertEquals(0L, runs.min(), "redrawing an unchanged chart allocated in every run of 120 frames: ${runs.joinToString()} bytes")
     }
 
     private fun level(series: Int, index: Int) = 0.1f + 0.8f * (sin(index * 0.07f + series) + 1f) / 2f

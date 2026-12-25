@@ -208,6 +208,17 @@ internal class HostNestedScrollConnection(
         wheel = false
         gestureSource = WireSource.Drag
     }
+
+    /**
+     * Settles a run of wheel events. With [hasNext] a wheel that came too late for the run has
+     * already passed this node, so the steps it is about to make are still a mouse wheel's.
+     */
+    fun settleWheel(hasNext: Boolean) {
+        settle()
+        if (!hasNext) return
+        wheel = true
+        pointerType = NestedScrollPointer.Mouse
+    }
 }
 
 /**
@@ -339,7 +350,7 @@ internal class NestedScrollInputNode(
         val rule = wheelScrollRule ?: return
         if (!isAttached) return
         val follower = wheelFollower ?: rule.follow(this, ::dispatchWheel).also {
-            it.onStopped = { if (isAttached && connection.wheel) connection.settle() }
+            it.onStopped = { if (isAttached && connection.wheel) connection.settleWheel(it.hasNext) }
             wheelFollower = it
         }
         // A wheel outside a run starts a new one, which reads the container's room afresh.
@@ -388,6 +399,12 @@ internal interface WheelRun {
 
     /** True while a run is in progress. */
     val isRunning: Boolean
+
+    /**
+     * Read when a run has stopped: whether a wheel has come that the stopped run did not take.
+     * That wheel starts a run of its own, and no further event will say what input it is.
+     */
+    val hasNext: Boolean
 
     /**
      * Called each time a run that started has stopped, at the moment it stops. A call and not
