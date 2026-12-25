@@ -4,8 +4,6 @@ package dev.darkpyonix.composerust.ui.platform
 
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -17,6 +15,7 @@ import dev.darkpyonix.composerust.foundation.MediaPlatform
 import dev.darkpyonix.composerust.foundation.MediaSourceSpec
 import dev.darkpyonix.composerust.foundation.MediaSystemCommands
 import dev.darkpyonix.composerust.foundation.MediaSystemControls
+import dev.darkpyonix.composerust.foundation.drawPicture
 import dev.darkpyonix.composerust.protocol.MediaErrorCode
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.useContents
@@ -26,8 +25,6 @@ import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.Data
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageInfo
-import org.jetbrains.skia.Rect
-import org.jetbrains.skia.SamplingMode
 import platform.AVFoundation.AVPlayer
 import platform.AVFoundation.AVPlayerItem
 import platform.AVFoundation.AVPlayerItemDidPlayToEndTimeNotification
@@ -323,18 +320,7 @@ internal class PixelBufferFrame private constructor(
         retired += this
     }
 
-    override fun DrawScope.draw(dstOffset: IntOffset, dstSize: IntSize) {
-        drawIntoCanvas { canvas ->
-            canvas.nativeCanvas.drawImageRect(
-                image,
-                Rect.makeWH(width.toFloat(), height.toFloat()),
-                Rect.makeXYWH(dstOffset.x.toFloat(), dstOffset.y.toFloat(), dstSize.width.toFloat(), dstSize.height.toFloat()),
-                SamplingMode.LINEAR,
-                null,
-                true,
-            )
-        }
-    }
+    override fun DrawScope.draw(dstOffset: IntOffset, dstSize: IntSize) = drawPicture(image, dstOffset, dstSize)
 
     override fun toImageBitmap(): ImageBitmap = image.toComposeImageBitmap()
 

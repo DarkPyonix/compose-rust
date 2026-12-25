@@ -2,8 +2,7 @@
 
 package dev.darkpyonix.composerust.ui.platform
 
-import androidx.compose.ui.graphics.toComposeImageBitmap
-import dev.darkpyonix.composerust.foundation.BitmapMediaFrame
+import dev.darkpyonix.composerust.foundation.SkiaMediaFrame
 import dev.darkpyonix.composerust.foundation.MediaEngine
 import dev.darkpyonix.composerust.foundation.MediaEngineEvents
 import dev.darkpyonix.composerust.foundation.MediaFrame
@@ -358,9 +357,8 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
                 )
             }
             if (copied < 0) return@memScoped null
-            BitmapMediaFrame(
-                Image.makeRaster(ImageInfo(width, height, ColorType.BGRA_8888, ColorAlphaType.OPAQUE), bytes, stride)
-                    .toComposeImageBitmap(),
+            SkiaMediaFrame(
+                Image.makeRaster(ImageInfo(width, height, ColorType.BGRA_8888, ColorAlphaType.OPAQUE), bytes, stride),
             )
         }
     }
