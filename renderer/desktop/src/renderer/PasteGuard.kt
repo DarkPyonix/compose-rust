@@ -7,6 +7,8 @@ import androidx.compose.ui.text.input.TextFieldValue
 import dev.darkpyonix.composerust.protocol.HostEvent
 import dev.darkpyonix.composerust.runtime.EventDispatcher
 import dev.darkpyonix.composerust.ui.platform.ClipboardReadStatus
+import dev.darkpyonix.composerust.ui.platform.readyClipEntry
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * Asks a text field's `OnPaste` handler about a paste before the field inserts it.
@@ -25,6 +27,11 @@ import dev.darkpyonix.composerust.ui.platform.ClipboardReadStatus
  * a paste is that the mark it leaves is cleared by every key, by every change of value,
  * and by any value whose new text is not the clipboard's.
  *
+ * So the mark is made only once the text is in hand, and the field is given that text ready
+ * to use. Text can take a while to come: another application hands it over, or a browser
+ * asks the user first. A mark made before it came was cleared by the paste shortcut's own
+ * keys going up, and the text then went in without the Host being asked.
+ *
  * A browser's own paste reads no clipboard: the page's event carries the text, and the field
  * takes it from there. There the platform says what is coming through [ArrivingPaste].
  *
@@ -35,23 +42,28 @@ import dev.darkpyonix.composerust.ui.platform.ClipboardReadStatus
 internal class PasteGuard {
     private var armed = false
 
-    /** The clipboard's plain text when it was read, or null where it could not be read again. */
+    /** The clipboard's plain text as it was read, or null where only the entry holds it. */
     private var armedText: String? = null
 
     /**
-     * [delegate], with each read noted. [readText] gives the clipboard's plain text at
-     * once, or null where the platform cannot answer without waiting; the paste is then
-     * recognised by its shape alone.
+     * [delegate], with each read noted. [readText] gives the clipboard's plain text, and
+     * takes as long as the platform does. Where it gives none, the field is handed the
+     * clipboard's own entry, and a paste of that is recognised by its shape alone.
      */
-    fun clipboard(delegate: Clipboard, readText: () -> String?): Clipboard = object : Clipboard {
+    fun clipboard(delegate: Clipboard, readText: suspend () -> String?): Clipboard = object : Clipboard {
         override suspend fun getClipEntry(): ClipEntry? {
-            val entry = delegate.getClipEntry()
-            if (entry == null) {
-                disarm()
-            } else {
-                armed = true
-                armedText = runCatching(readText).getOrNull()
+            val text = try {
+                readText()?.takeIf { it.isNotEmpty() }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
             }
+            val entry = if (text != null) readyClipEntry(text) else delegate.getClipEntry()
+            // Nothing below waits, and the field takes a ready entry's text without waiting,
+            // so the value that follows this is the paste.
+            armed = entry != null
+            armedText = text
             return entry
         }
 

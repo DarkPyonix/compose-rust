@@ -8,6 +8,8 @@ package dev.darkpyonix.composerust.test
 import androidx.compose.foundation.LocalContextMenuRepresentation
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -21,7 +23,7 @@ import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.rightClick
-import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
@@ -37,19 +39,39 @@ import dev.darkpyonix.composerust.tooling.FakeHostConnection
 import dev.darkpyonix.composerust.tooling.HostResponse
 import dev.darkpyonix.composerust.ui.node.nodeTestTag
 import dev.darkpyonix.composerust.ui.platform.ClipboardReadStatus
+import dev.darkpyonix.composerust.ui.platform.ClipboardReads
 import dev.darkpyonix.composerust.ui.platform.NativeContextMenuRepresentation
 import dev.darkpyonix.composerust.ui.platform.PasteboardClipboard
 import dev.darkpyonix.composerust.ui.platform.WindowClipboardImpl
 import dev.darkpyonix.composerust.ui.platform.WindowClipboardManager
+import java.awt.datatransfer.DataFlavor
+import java.awt.datatransfer.StringSelection
+import java.awt.datatransfer.Transferable
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private const val FIELD = 1
 private const val PASTE_HANDLER = 61L
 private const val CHANGE_HANDLER = 62L
 private const val COPIED = "붙여 넣기\n🙂"
+
+/**
+ * Text that takes a while to arrive, as another application's can. Compose reads it on a
+ * background thread, so a paste always ends well after the key that asked for it.
+ */
+private class SlowText(text: String) : Transferable {
+    private val held = StringSelection(text)
+    override fun getTransferDataFlavors(): Array<DataFlavor> = held.transferDataFlavors
+    override fun isDataFlavorSupported(flavor: DataFlavor): Boolean = held.isDataFlavorSupported(flavor)
+    override fun getTransferData(flavor: DataFlavor): Any {
+        Thread.sleep(100)
+        return held.getTransferData(flavor)
+    }
+}
 
 private val onMac = System.getProperty("os.name").orEmpty().startsWith("Mac")
 
@@ -59,7 +81,10 @@ private val onMac = System.getProperty("os.name").orEmpty().startsWith("Mac")
  * as it always did.
  *
  * The clipboard is a pasteboard held in the test, given to the window as the native one is,
- * so nothing here touches the machine's clipboard.
+ * so nothing here touches the machine's clipboard. Its text arrives late, and going idle
+ * does not wait for that, so each test waits for what the paste does. The composition runs
+ * on the test's own dispatcher, which brings the paste back to the test's thread as a window
+ * brings it back to its UI thread.
  */
 class PasteRequestedTest {
 
@@ -84,7 +109,10 @@ class PasteRequestedTest {
     ) {
         var backing: String? = copied
         val pasteboard = PasteboardClipboard(readText = { backing }, writeText = { backing = it })
-        val clipboard = WindowClipboardImpl(pasteboard)
+        val window = WindowClipboardImpl(pasteboard)
+        val clipboard = object : Clipboard by window {
+            override suspend fun getClipEntry(): ClipEntry? = backing?.let { ClipEntry(SlowText(it)) }
+        }
         val clipboardManager = WindowClipboardManager(pasteboard)
         setContent {
             pasteLabel(LocalLocalization.current.paste)
@@ -105,12 +133,22 @@ class PasteRequestedTest {
         waitForIdle()
     }
 
-    private fun ComposeUiTest.pasteShortcut() {
+    private fun ComposeUiTest.pasteShortcut(done: () -> Boolean) {
         onNodeWithTag(nodeTestTag(FIELD)).performKeyInput {
             withKeyDown(if (onMac) Key.MetaLeft else Key.CtrlLeft) { pressKey(Key.V) }
         }
+        waitForPaste(done)
+    }
+
+    /** Waits until the paste has done what [done] looks for, then for what follows from it. */
+    private fun ComposeUiTest.waitForPaste(done: () -> Boolean) {
+        waitUntil("the paste to end", timeoutMillis = 10_000, condition = done)
         waitForIdle()
     }
+
+    private fun FakeHostConnection.asked() = nodeEvents.any { it is HostEvent.PasteRequested }
+
+    private fun FakeHostConnection.changed() = nodeEvents.any { it is HostEvent.TextChanged }
 
     /**
      * The shortcut reads the clipboard and sends one `PasteRequested` with its text before
@@ -131,7 +169,7 @@ class PasteRequestedTest {
         }
         show(connection)
 
-        pasteShortcut()
+        pasteShortcut { connection.changed() }
 
         val bytes = COPIED.encodeToByteArray().size
         assertEquals(
@@ -152,7 +190,7 @@ class PasteRequestedTest {
         connection.respondWith { event -> HostResponse(result = if (event is HostEvent.PasteRequested) 1 else 0) }
         show(connection)
 
-        pasteShortcut()
+        pasteShortcut { connection.asked() }
 
         assertEquals(
             1,
@@ -183,7 +221,7 @@ class PasteRequestedTest {
         show(connection, menu = menu, pasteLabel = { label = it })
 
         onNodeWithTag(nodeTestTag(FIELD)).performMouseInput { rightClick(center) }
-        waitForIdle()
+        waitForPaste { connection.asked() }
 
         val bytes = COPIED.encodeToByteArray().size
         assertEquals(
@@ -199,7 +237,7 @@ class PasteRequestedTest {
         val connection = FakeHostConnection(field(withPasteHandler = false))
         show(connection)
 
-        pasteShortcut()
+        pasteShortcut { connection.changed() }
 
         onNodeWithTag(nodeTestTag(FIELD)).assertTextEquals(COPIED)
         assertTrue(connection.events.none { it is HostEvent.PasteRequested })
@@ -213,13 +251,34 @@ class PasteRequestedTest {
         connection.respondWith { event -> HostResponse(result = if (event is HostEvent.PasteRequested) 1 else 0) }
         show(connection, copied = long)
 
-        pasteShortcut()
+        pasteShortcut { connection.asked() }
 
         assertEquals(
             listOf(HostEvent.PasteRequested(FIELD, PASTE_HANDLER, ClipboardReadStatus.TOO_LONG, long.length, "")),
             connection.nodeEvents.filterIsInstance<HostEvent.PasteRequested>(),
         )
         onNodeWithTag(nodeTestTag(FIELD)).assertTextEquals("")
+    }
+
+    /**
+     * Where the clipboard can only be read by waiting, as in a browser that asks the user,
+     * the shortcut's keys are up again before the text comes. The Host is asked all the same.
+     */
+    @Test
+    fun fr78_text_that_comes_after_the_keys_are_up_is_still_asked_about() = runComposeUiTest {
+        val connection = FakeHostConnection(field(withPasteHandler = true, start = "kept"))
+        connection.respondWith { event -> HostResponse(result = if (event is HostEvent.PasteRequested) 1 else 0) }
+        ClipboardReads.platform = { withContext(Dispatchers.IO) { Thread.sleep(100); COPIED } }
+        try {
+            show(connection)
+            pasteShortcut { connection.asked() }
+        } finally {
+            ClipboardReads.platform = null
+        }
+
+        assertEquals(1, connection.nodeEvents.count { it is HostEvent.PasteRequested })
+        onNodeWithTag(nodeTestTag(FIELD)).assertTextEquals("kept")
+        assertTrue(connection.nodeEvents.none { it is HostEvent.TextChanged }, "${connection.nodeEvents}")
     }
 
     /** Only the text put in place of the selection with the caret after it is a paste. */

@@ -1,7 +1,6 @@
 package dev.darkpyonix.composerust.ui.platform
 
-import androidx.compose.ui.graphics.toComposeImageBitmap
-import dev.darkpyonix.composerust.foundation.BitmapMediaFrame
+import dev.darkpyonix.composerust.foundation.SkiaMediaFrame
 import dev.darkpyonix.composerust.foundation.MediaEngine
 import dev.darkpyonix.composerust.foundation.MediaEngineEvents
 import dev.darkpyonix.composerust.foundation.MediaFrame
@@ -85,8 +84,9 @@ class WebMediaEngine(private val video: Boolean, private val events: MediaEngine
             mediaCopyFrame(id, at.address.toInt())
             for (index in 0 until size) bytes[index] = (at + index).loadByte()
         }
-        val info = ImageInfo(width, height, ColorType.RGBA_8888, ColorAlphaType.UNPREMUL)
-        return BitmapMediaFrame(Image.makeRaster(info, bytes, width * 4).toComposeImageBitmap())
+        // A video has no transparency, and saying so lets Skia copy its pixels rather than blend them.
+        val info = ImageInfo(width, height, ColorType.RGBA_8888, ColorAlphaType.OPAQUE)
+        return SkiaMediaFrame(Image.makeRaster(info, bytes, width * 4))
     }
 
     override fun release() = mediaRelease(id)
