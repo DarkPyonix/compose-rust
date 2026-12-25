@@ -52,6 +52,12 @@ class ControlLook(
     val trackBorderWidth: Dp? = null,
     /** The colour of that line. Set whenever [trackBorderWidth] is. */
     val trackBorder: Color? = null,
+    /** The width of a Checkbox's border in every state, zero for none, or null for the design system's. */
+    val outlineWidth: Dp? = null,
+    /** Whether a mixed Checkbox is filled, or null for filled, which is the default. */
+    val mixedFill: Boolean? = null,
+    /** The bar a mixed Checkbox draws, or null for the design system's. */
+    val mixedBar: MixedBar? = null,
 ) {
     /**
      * Whether a toggle has to be drawn from this look rather than by default.
@@ -62,7 +68,8 @@ class ControlLook(
     fun appliesTo(role: ToggleRole): Boolean = when (role) {
         ToggleRole.Switch -> track != null || thumb != null || width != null || height != null ||
             thumbElevation != null || trackBorderWidth != null
-        ToggleRole.Checkbox -> container != null || check != null || width != null || outline != null || shape != null
+        ToggleRole.Checkbox -> container != null || check != null || width != null || outline != null || shape != null ||
+            outlineWidth != null || mixedFill != null || mixedBar != null
         ToggleRole.RadioButton -> container != null || check != null || width != null
     }
 
@@ -99,6 +106,9 @@ private class ControlLookCache {
     private var thumbSize: PropertyValue? = null
     private var thumbElevation: PropertyValue? = null
     private var trackBorder: PropertyValue? = null
+    private var outlineWidth: PropertyValue? = null
+    private var mixedFill: PropertyValue? = null
+    private var mixedBar: PropertyValue? = null
     private var corner: dev.darkpyonix.composerust.protocol.Modifier? = null
     private var named = false
     private var curve: Float? = null
@@ -116,6 +126,9 @@ private class ControlLookCache {
         val newThumbSize = props[PropertyKind.ThumbSize]
         val newElevation = props[PropertyKind.ThumbElevation]
         val newBorder = props[PropertyKind.TrackBorder]
+        val newOutlineWidth = props[PropertyKind.OutlineWidth]
+        val newMixedFill = props[PropertyKind.MixedFill]
+        val newMixedBar = props[PropertyKind.MixedBar]
         var newNamed = false
         var newCorner: dev.darkpyonix.composerust.protocol.Modifier? = null
         val modifiers = node.modifiers
@@ -131,6 +144,7 @@ private class ControlLookCache {
             activeTrack == newActive && container == newContainer && check == newCheck &&
             outline == newOutline && size == newSize && thumbSize == newThumbSize &&
             thumbElevation == newElevation && trackBorder == newBorder &&
+            outlineWidth == newOutlineWidth && mixedFill == newMixedFill && mixedBar == newMixedBar &&
             named == newNamed && corner == newCorner && curve == newCurve
         ) {
             return look
@@ -141,10 +155,12 @@ private class ControlLookCache {
         container = newContainer; check = newCheck; outline = newOutline; size = newSize
         thumbSize = newThumbSize
         thumbElevation = newElevation; trackBorder = newBorder
+        outlineWidth = newOutlineWidth; mixedFill = newMixedFill; mixedBar = newMixedBar
         named = newNamed; corner = newCorner; curve = newCurve
         val empty = newTrack == null && newThumb == null && newActive == null &&
             newContainer == null && newCheck == null && newOutline == null && newSize == null &&
-            newThumbSize == null && newElevation == null && newBorder == null && !newNamed
+            newThumbSize == null && newElevation == null && newBorder == null &&
+            newOutlineWidth == null && newMixedFill == null && newMixedBar == null && !newNamed
         look = if (empty) ControlLook.None else node.controlLook(current)
         return look
     }
@@ -176,7 +192,36 @@ internal fun Node.controlLook(theme: ResolvedTheme): ControlLook {
         thumbElevation = number(PropertyKind.ThumbElevation)?.takeIf { it.isFinite() && it >= 0f }?.dp,
         trackBorderWidth = border?.first?.dp,
         trackBorder = border?.second?.let { theme.color(it) },
+        // A width that is not a number, or is below zero, is read as not given.
+        outlineWidth = number(PropertyKind.OutlineWidth)?.takeIf { it.isFinite() && it >= 0f }?.dp,
+        mixedFill = (props[PropertyKind.MixedFill] as? PropertyValue.Bool)?.value,
+        mixedBar = mixedBarOf(bytes(PropertyKind.MixedBar)),
     )
+}
+
+/**
+ * The bar a mixed Checkbox draws: [thickness] tall, [inset] in from the inner edge of the
+ * border on the left and the right, centred vertically, with corners of [radius].
+ */
+class MixedBar(val thickness: Dp, val inset: Dp, val radius: Dp) {
+    override fun equals(other: Any?): Boolean =
+        other is MixedBar && other.thickness == thickness && other.inset == inset && other.radius == radius
+
+    override fun hashCode(): Int = (thickness.hashCode() * 31 + inset.hashCode()) * 31 + radius.hashCode()
+}
+
+/**
+ * A mixed bar from the 12 bytes it travels as: the thickness, the inset and the radius, each
+ * the bits of an f32 in dp, little-endian.
+ *
+ * Null for a value that is too short, or one with a number that is not finite or is below
+ * zero, each of which is read as not given.
+ */
+internal fun mixedBarOf(bytes: ByteArray?): MixedBar? {
+    if (bytes == null || bytes.size < 12) return null
+    val values = FloatArray(3) { littleEndianFloat(bytes, it * 4) }
+    if (values.any { !it.isFinite() || it < 0f }) return null
+    return MixedBar(values[0].dp, values[1].dp, values[2].dp)
 }
 
 /**

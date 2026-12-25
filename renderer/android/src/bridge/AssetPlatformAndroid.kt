@@ -28,6 +28,27 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import java.io.File
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
+import android.graphics.drawable.Animatable2
+import android.graphics.drawable.AnimatedImageDrawable
+import android.graphics.drawable.Drawable
+import android.os.Build
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import dev.darkpyonix.composerust.protocol.ContentScale
+import dev.darkpyonix.composerust.protocol.ImagePlayback
+import java.nio.ByteBuffer
+import org.aomedia.avif.android.AvifDecoder
 
 /**
  * Reading pictures on Android, which draws through its own graphics stack rather than
@@ -42,6 +63,146 @@ typealias VectorDocument = SvgDocument
 internal fun decodeRasterAsset(bytes: ByteArray): ImageBitmap? =
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
 
+/**
+ * A GIF or a WebP with more than one frame, as a picture the renderer plays; null for one
+ * with a single frame, which is read as a still.
+ *
+ * Android plays it with its own `AnimatedImageDrawable`, which decodes the next frame on the
+ * render thread rather than on this one. That arrived in API 28. Before it there is no
+ * animated decoder this renderer is willing to use (`android.graphics.Movie` is deprecated
+ * and reads GIF alone), so the first frame is drawn and the Host is told why.
+ */
+internal fun decodeAnimatedAsset(bytes: ByteArray, warn: (String) -> Unit): AnimatedPicture? {
+    if (Build.VERSION.SDK_INT < 28) {
+        if (saysItIsAnimated(bytes)) {
+            warn(
+                "this Android (API ${Build.VERSION.SDK_INT}) has no animated image decoder " +
+                    "before API 28, so only the first frame is drawn",
+            )
+        }
+        return null
+    }
+    val drawable = ImageDecoder.decodeDrawable(ImageDecoder.createSource(ByteBuffer.wrap(bytes)))
+    if (drawable !is AnimatedImageDrawable) return null
+    val first = decodeRasterAsset(bytes) ?: return null
+    return DrawablePicture(first, drawable)
+}
+
+/**
+ * An animated picture Android plays itself.
+ *
+ * The drawable keeps its own clock and cannot be moved to a frame, so holding the first
+ * frame (for `Paused` and reduced motion) draws the first frame as a still instead, and a
+ * picture off screen is stopped where it is. `Once` sets the drawable to a single run.
+ */
+private class DrawablePicture(
+    override val first: ImageBitmap,
+    private val drawable: AnimatedImageDrawable,
+) : AnimatedPicture {
+    private val fileRepeats = drawable.repeatCount
+
+    @Composable
+    override fun rememberPlayer(run: AnimationRun, onFinished: () -> Unit): AnimationPlayer {
+        val ticks = remember(this) { mutableLongStateOf(0L) }
+        val playing = remember(this) { mutableStateOf(false) }
+        val finished by rememberUpdatedState(onFinished)
+        DisposableEffect(this) {
+            val callback = object : Animatable2.AnimationCallback() {
+                override fun onAnimationEnd(ended: Drawable?) {
+                    playing.value = false
+                    finished()
+                }
+            }
+            drawable.registerAnimationCallback(callback)
+            onDispose {
+                drawable.unregisterAnimationCallback(callback)
+                drawable.stop()
+            }
+        }
+        LaunchedEffect(this, run.playback, run.holdsFirstFrame, run.advances) {
+            drawable.repeatCount = if (run.playback == ImagePlayback.Once) 0 else fileRepeats
+            if (!run.advances) {
+                drawable.stop()
+                playing.value = false
+                return@LaunchedEffect
+            }
+            drawable.start()
+            playing.value = true
+            // The drawable draws whichever frame its clock is at, so the node is drawn again
+            // on every frame while it runs.
+            while (drawable.isRunning) {
+                withFrameNanos { now -> ticks.longValue = now }
+            }
+        }
+        return remember(this, run.holdsFirstFrame) {
+            object : AnimationPlayer {
+                override fun DrawScope.drawFrame(scale: ContentScale) {
+                    if (run.holdsFirstFrame) {
+                        drawBitmapScaled(first, scale)
+                        return
+                    }
+                    ticks.longValue
+                    val bounds = scaledBounds(
+                        drawable.intrinsicWidth,
+                        drawable.intrinsicHeight,
+                        size.width,
+                        size.height,
+                        scale,
+                    )
+                    drawable.setBounds(
+                        bounds[0].toInt(),
+                        bounds[1].toInt(),
+                        bounds[2].toInt(),
+                        bounds[3].toInt(),
+                    )
+                    drawIntoCanvas { canvas ->
+                        val native = canvas.nativeCanvas
+                        val saved = native.save()
+                        native.clipRect(0f, 0f, size.width, size.height)
+                        drawable.draw(native)
+                        native.restoreToCount(saved)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Installs Android's AVIF decoders: the system's from API 31, which reads AVIF through
+ * `ImageDecoder`, and before that the decoder libavif's own Android library carries (libavif
+ * with dav1d, from `org.aomedia.avif.android:avif`), which reads it on every API this
+ * renderer runs on.
+ */
+internal fun installAndroidAvif() {
+    platformAvifDecoder = if (Build.VERSION.SDK_INT >= 31) {
+        { bytes ->
+            try {
+                ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, _, _ ->
+                    // Software, so the pixels can be read and drawn anywhere, like a PNG's.
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                }.asImageBitmap()
+            } catch (unreadable: java.io.IOException) {
+                null
+            }
+        }
+    } else {
+        null
+    }
+    bundledAvifDecoder = { bytes ->
+        // libavif reads the address of the bytes, so they go in a buffer outside the heap.
+        val encoded = ByteBuffer.allocateDirect(bytes.size).put(bytes)
+        encoded.rewind()
+        val info = AvifDecoder.Info()
+        if (AvifDecoder.getInfo(encoded, bytes.size, info)) {
+            val bitmap = Bitmap.createBitmap(info.width, info.height, Bitmap.Config.ARGB_8888)
+            if (AvifDecoder.decode(encoded, bytes.size, bitmap)) bitmap.asImageBitmap() else null
+        } else {
+            null
+        }
+    }
+}
+
 internal fun decodeVectorAsset(bytes: ByteArray): VectorDocument? = SvgDocument.parse(bytes)
 
 /**
@@ -50,16 +211,27 @@ internal fun decodeVectorAsset(bytes: ByteArray): VectorDocument? = SvgDocument.
  *
  * `Typeface.createFromFile` reads every Android this renderer runs on, while the byte
  * buffer loaders arrive only in API 29, so the bytes go to the cache directory once, at
- * registration. The file is deleted as soon as the face is built: the typeface holds the
+ * registration. The file is deleted as soon as the faces are built: a typeface holds the
  * parsed font, not the path.
+ *
+ * The bytes are checked first ([fontFileProblem]). Android answers a file it cannot read
+ * with the system face rather than with nothing, so without the check garbage was taken for
+ * a font and drawn in the wrong typeface with no report. Which letters the face has is read
+ * from its `cmap` table, the way the Skia renderers read it, and asked of the typeface only
+ * where the table has no Unicode subtable this renderer reads.
  *
  * The face goes to Compose as a font of its own, at the weight and slant the file
  * declares, and not as a ready typeface. A family made from a typeface is that typeface
  * at every weight, which is how bold and semibold text came out regular here: a stack's
  * semibold file was never asked for. As fonts, a stack's files group into one family and
  * Compose sets each weight in the nearest face, drawing a bold where the family has none.
+ *
+ * A variable font with a `wght` axis is one face per standard weight within the axis, each
+ * built with its `wght` set (`Typeface.Builder.setFontVariationSettings`, API 26). Android's
+ * loader reads the axis's default otherwise, so text at 300 and at 700 came out the same.
  */
 internal fun decodeFontAsset(bytes: ByteArray): Asset.Font? {
+    if (fontFileProblem(bytes) != null) return null
     val file = File.createTempFile("dxc-font", ".ttf")
     return try {
         file.writeBytes(bytes)
@@ -70,20 +242,35 @@ internal fun decodeFontAsset(bytes: ByteArray): Asset.Font? {
             weight = if (android.os.Build.VERSION.SDK_INT >= 28) typeface.weight else if (typeface.isBold) 700 else 400,
             italic = typeface.isItalic,
         )
-        val font = LoadedFaceFont(
-            typeface,
-            FontWeight(declared.weight),
-            if (declared.italic) FontStyle.Italic else FontStyle.Normal,
-        )
-        val paint = android.graphics.Paint().apply { this.typeface = typeface }
+        val style = if (declared.italic) FontStyle.Italic else FontStyle.Normal
+        val glyphs = parseCmapRanges(bytes)
+        val hasGlyph: (Int) -> Boolean = glyphs?.let { it::contains } ?: typefaceGlyphs(typeface)
+        val axis = if (android.os.Build.VERSION.SDK_INT >= 26) variableWeightAxis(bytes) else null
+        if (axis != null) {
+            val weights = buildSet {
+                add(axis.first)
+                add(axis.last)
+                add(declared.weight.coerceIn(axis))
+                for (standard in 100..900 step 100) {
+                    if (standard in axis) add(standard)
+                }
+            }.sorted()
+            val fonts = weights.map { weight ->
+                val face = android.graphics.Typeface.Builder(file)
+                    .setFontVariationSettings("'wght' $weight")
+                    .build()
+                LoadedFaceFont(face, FontWeight(weight), style)
+            }
+            val primary = fonts.minBy { kotlin.math.abs(it.weight.weight - declared.weight) }
+            return Asset.Font(
+                family = FontFamily(fonts),
+                face = Asset.Font.Face(primary, declared.weight, declared.italic, hasGlyph, fonts),
+            )
+        }
+        val font = LoadedFaceFont(typeface, FontWeight(declared.weight), style)
         Asset.Font(
             family = FontFamily(font),
-            face = Asset.Font.Face(
-                font,
-                declared.weight,
-                declared.italic,
-                hasGlyph = { codePoint -> paint.hasGlyph(String(Character.toChars(codePoint))) },
-            ),
+            face = Asset.Font.Face(font, declared.weight, declared.italic, hasGlyph),
         )
     } catch (error: RuntimeException) {
         // An unreadable font is the application's mistake and is reported as one.
@@ -91,6 +278,12 @@ internal fun decodeFontAsset(bytes: ByteArray): Asset.Font? {
     } finally {
         file.delete()
     }
+}
+
+/** Which letters [typeface] has, asked of Android a letter at a time. */
+private fun typefaceGlyphs(typeface: android.graphics.Typeface): (Int) -> Boolean {
+    val paint = android.graphics.Paint().apply { this.typeface = typeface }
+    return { codePoint -> paint.hasGlyph(String(Character.toChars(codePoint))) }
 }
 
 /**
@@ -165,6 +358,14 @@ private fun buildSystemFontFamily(name: String): FontFamily? {
 @Suppress("UNUSED_PARAMETER")
 internal fun fontTracking(family: FontFamily?, weight: Int, italic: Boolean): FontTracking? = null
 
+/**
+ * [family] itself: no face here is given an optical size. Android sets text through its own
+ * text stack rather than Skia's paragraph, which loads a face once and keeps it at one
+ * optical size, and Android's own faces (Roboto, Noto) have no optical size axis to set.
+ */
+@Suppress("UNUSED_PARAMETER")
+internal fun opticalSizeFamily(family: FontFamily?, size: Float, weight: Int, italic: Boolean): FontFamily? = family
+
 /** Draws the document into the whole of the current drawing area. */
 internal fun DrawScope.drawVectorDocument(document: VectorDocument) = drawSvgDocument(document)
 
@@ -233,3 +434,20 @@ internal fun CacheDrawScope.blurredShadow(
  * is nothing to blur.
  */
 private fun composeBlurRadius(sigma: Float): Float = kotlin.math.max(0f, (sigma - 0.5f) / 0.57735f)
+
+/**
+ * Where a line of [text] may end, as offsets after 0 in increasing order, the end of the
+ * text last: ICU's opportunities, which are the ones Android's line breaker breaks at.
+ */
+internal fun lineBreakOpportunities(text: String): IntArray {
+    if (text.isEmpty()) return IntArray(0)
+    val breaks = android.icu.text.BreakIterator.getLineInstance()
+    breaks.setText(text)
+    val out = ArrayList<Int>()
+    var at = breaks.next()
+    while (at != android.icu.text.BreakIterator.DONE) {
+        if (at > 0) out += at
+        at = breaks.next()
+    }
+    return out.toIntArray()
+}

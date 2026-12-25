@@ -24,3 +24,6 @@ settings:
   kotlin:
     optIns:
       - kotlin.experimental.ExperimentalNativeApi
+      # The entry points reach the bundled AVIF decoder's anchor by symbol name. The marker is
+      # internal to the standard library, so it can be opted into here and not with @OptIn.
+      - kotlin.native.SymbolNameIsInternal

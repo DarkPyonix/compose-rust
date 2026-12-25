@@ -78,6 +78,7 @@ private fun played(
     durationMs: Float = 1000f,
     playState: PlayState = PlayState.Running,
     iterations: Float = 1f,
+    fill: FillMode = FillMode.None,
 ) = Mutation.StartAnimation(
     Animation(
         nodeId = node,
@@ -85,7 +86,7 @@ private fun played(
         property = property,
         slot = 0,
         direction = PlaybackDirection.Normal,
-        fill = FillMode.None,
+        fill = fill,
         playState = playState,
         interpolation = if (property == AnimatedProperty.Color || property == AnimatedProperty.Background ||
             property == AnimatedProperty.BorderColor
@@ -207,6 +208,62 @@ class AnimationRendererTest {
         frames(3)
         val pixel = onNodeWithTag(nodeTestTag(ROOT)).captureToImage().toPixelMap()[20, 20]
         assertTrue(abs(pixel.green - 0.5f) < 0.02f, "red at half opacity over white, found $pixel")
+    }
+
+    /**
+     * An entrance as the Host writes it for a value with an initial one: the node is created
+     * with its target, opacity 1, and in the same batch an animation from 0 that starts on
+     * the first frame that draws it and is held backwards. The first frame shows 0, half way
+     * shows the curve's value, the end shows 1, and no frame shows 1 before its time. A
+     * second node with a delay shows 0 for the whole delay.
+     */
+    @Test
+    fun fr41_initial_value_plays_from_the_first_frame() = runComposeUiTest {
+        mainClock.autoAdvance = false
+        show(
+            FakeHostConnection(
+                page {
+                    node(2, ProtocolModifier.Offset(0f, 0f), ProtocolModifier.RequiredSize(40f, 40f),
+                        ProtocolModifier.Alpha(1f), ProtocolModifier.Background(Paint.Literal(RED)))
+                    node(3, ProtocolModifier.Offset(100f, 0f), ProtocolModifier.RequiredSize(40f, 40f),
+                        ProtocolModifier.Alpha(1f), ProtocolModifier.Background(Paint.Literal(RED)))
+                    add(played(2, 1, AnimatedProperty.Alpha, KeyframeValue.Alpha(0f), KeyframeValue.Alpha(1f),
+                        fill = FillMode.Backwards))
+                    add(played(3, 2, AnimatedProperty.Alpha, KeyframeValue.Alpha(0f), KeyframeValue.Alpha(1f),
+                        delayMs = 300f, fill = FillMode.Backwards))
+                },
+            ),
+        )
+        // The tree arrives once the Host starts and is composed on the next frame, which a
+        // frozen test clock only runs when asked: this is the first frame that draws it.
+        mainClock.advanceTimeByFrame()
+        // Red at opacity a over white has green 1 - a, so green reads the opacity back.
+        fun opacities(): Pair<Float, Float> {
+            val pixels = onNodeWithTag(nodeTestTag(ROOT)).captureToImage().toPixelMap()
+            return (1f - pixels[20, 20].green) to (1f - pixels[120, 20].green)
+        }
+        val (first, delayedFirst) = opacities()
+        assertTrue(first < 0.02f, "the first frame shows the initial value, found $first")
+        assertTrue(delayedFirst < 0.02f, "a delayed entrance shows the initial value, found $delayedFirst")
+        val seen = mutableListOf(first)
+        val delayed = mutableListOf(delayedFirst)
+        repeat(80) {
+            mainClock.advanceTimeByFrame()
+            val (now, delayedNow) = opacities()
+            seen += now
+            delayed += delayedNow
+        }
+        for (index in 1 until seen.size) {
+            assertTrue(seen[index] >= seen[index - 1] - 0.02f, "opacity went back at frame $index: $seen")
+        }
+        val frameMs = 1000f / 60f
+        val half = (500f / frameMs).toInt()
+        assertTrue(abs(seen[half] - 0.5f) < 0.06f, "half way is the curve's value, found ${seen[half]} in $seen")
+        assertTrue(seen.take(half).all { it < 0.6f }, "1 showed before its time: $seen")
+        assertTrue(seen.last() > 0.98f, "the end shows the target, found ${seen.last()}")
+        val inDelay = (250f / frameMs).toInt()
+        assertTrue(delayed.take(inDelay).all { it < 0.02f }, "the delay holds the initial value: $delayed")
+        assertTrue(delayed.last() > 0.98f, "the delayed entrance ends at the target: $delayed")
     }
 
     /**

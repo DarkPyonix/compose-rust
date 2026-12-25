@@ -22,6 +22,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: ./.github/actions/maven-mirror
+
       - name: Install the pinned Rust toolchain
         run: |
           rustup toolchain install stable --profile minimal && rustup default stable
@@ -52,8 +54,18 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-android-emulator-${{ hashFiles('compose-rust/android-kotlin/**', 'scripts/android/**') }}
+          key: gradle-android-emulator-${{ hashFiles('compose-rust/android-kotlin/**') }}
           restore-keys: gradle-android-emulator-
+
+      - name: Send Gradle to the Maven Central mirror
+        # dx generates the Android project, whose buildscript classpath and plugins come from
+        # Maven Central, and Central answers a shared runner address 429 for minutes.
+        run: |
+          set -euo pipefail
+          init_d="${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          mkdir -p "$init_d"
+          sed "s#@MIRROR@#https://maven-central.storage-download.googleapis.com/maven2/#" \
+            renderer/scripts/maven-central-mirror.gradle > "$init_d/dxc-maven-central-mirror.gradle"
 
       - name: Build the owner-checks APK for x86_64
         run: ./scripts/build-sample-apks.sh --abi x86_64 --sample owner-checks "$RUNNER_TEMP/apk"

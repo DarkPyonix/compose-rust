@@ -51,8 +51,7 @@
 # too few size changes counted, no drag judged, the smoke host not drawing the marker scene, and
 # a control that passes (the probe cannot tell late from prompt). What it reports instead is
 # "the window faulted": a drag with a faulty frame, window states over the limit, no CPU resize
-# path (mode line, CPU steps, steps blitted and validated) and no GPU resize path for the old
-# path. Those lines are the ones that call window_fault below.
+# path (mode line, CPU steps, steps blitted and validated). Those lines are the ones that call window_fault below.
 set -o pipefail
 
 app="${1:-}"
@@ -95,7 +94,7 @@ window_fault() {
 [ "${SCALE_STATUS:-}" = 0 ] || { echo "the display did not go to 200%"; status=1; }
 grep -q "effective dpi 192" "$out/set-display-scale.log" || { echo "the display is not at 192 dpi"; status=1; }
 labels=""
-for app_path in "$app-new" "$app-old" control-late; do
+for app_path in "$app-new" control-late; do
     for edge in right bottom corner left; do
         for rate in 16 8 1; do labels="$labels $app_path-$edge-$rate"; done
     done
@@ -166,8 +165,8 @@ for scale in 1x 2x; do
                 esac
                 case "$label" in "$app-new-states") ;; *) drags=$((drags + 1)) ;; esac
                 grep -qF "$marker_line" "$log" || { echo "  $who did not draw the marker scene"; status=1; }
-                grep -qF "resize-mode: resize frames on the CPU (Skia raster, GDI blit)" "$log" ||
-                    { echo "  $who did not take the CPU resize path"; window_fault; }
+                grep -qF "dcomp: one path:" "$log" ||
+                    { echo "  $who did not take the window's one drawing path"; window_fault; }
                 steps="$(grep -c "resize-proof step" "$log" || true)"
                 bad="$(grep "resize-proof step" "$log" | grep -vcE "presents=0 child_visible=0 blit=1 validated=1( at [0-9.]+ ms)?$" || true)"
                 echo "  resize-proof steps: $steps, not blitted and validated: $bad"
@@ -180,11 +179,6 @@ for scale in 1x 2x; do
                         [ "$bad" = 0 ] || { echo "  FAULT: a CPU step was not blitted and validated"; window_fault; }
                         ;;
                 esac
-                ;;
-            "$app"-old-*)
-                grep -qF "resize-mode: resize frames on the GPU" "$log" ||
-                    { echo "  $who did not take the GPU resize path"; window_fault; }
-                ! grep -q "resize-proof step" "$log" || { echo "  $who drew CPU steps with DXC_RASTER_RESIZE=0"; window_fault; }
                 ;;
             control-late-*)
                 case "$verdict" in
@@ -206,7 +200,7 @@ done
 echo "$RUNNER_OS_LABEL: $faulty_drags of $drags drags of the CPU resize path showed a fault ($app)"
 [ "$drags" -gt 0 ] || { echo "  FAULT: no drag of the CPU resize path was judged"; status=1; }
 if [ "$report_only" = 1 ]; then
-    report="REPORT ONLY: $faulty_labels of $((drags * 2)) drags (new and old resize path) of the $app window showed a fault, $faulty_drags of $drags drags of the CPU resize path had a faulty frame, $window_faults faults in all. This renderer is reported and does not fail the run (compose-rust#687)."
+    report="REPORT ONLY: $faulty_labels of $drags drags of the $app window showed a fault, $faulty_drags of $drags drags of the CPU resize path had a faulty frame, $window_faults faults in all. This renderer is reported and does not fail the run (compose-rust#687)."
     [ "$status" = 0 ] || report="$report The run still fails: the probe did not run as it should have, see the lines above."
     echo "$report"
     [ -z "${GITHUB_STEP_SUMMARY:-}" ] || { echo; echo "$RUNNER_OS_LABEL ($app): $report"; } >> "$GITHUB_STEP_SUMMARY"

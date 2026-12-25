@@ -103,14 +103,16 @@ grep -q 'extended/skiko/build-skiko-mingw.sh' "$compose_script" ||
 # A machine with no graphics card draws only when asked to.
 # ---------------------------------------------------------------------------
 
-# A hosted runner has no card, only Windows' software adapter, which the window skips so a
-# machine with nothing to draw with is not hidden behind a slow window. The CI job asks for
-# it by name; without the opt-in the job could not show the renderer drawing at all.
+# A hosted runner has no card, only Windows' software adapter. The window takes a hardware
+# adapter where one makes a device and the software one otherwise, without being asked, so
+# nothing has to opt in and no variable chooses.
 window_c="$window_c_dir/win32_window.c"
-grep -q 'getenv("DXC_D3D12_WARP")' "$window_c" ||
-    fail "win32_window.c has no way to be asked for the software adapter"
+grep -q 'dxc_adapter_choice(hardware_devices) == DXC_ADAPTER_WARP' "$window_c" ||
+    fail "win32_window.c does not fall back to the software adapter when no hardware one makes a device"
 grep -q 'EnumWarpAdapter' "$window_c" ||
-    fail "win32_window.c reads DXC_D3D12_WARP and never takes the software adapter"
+    fail "win32_window.c never takes the software adapter"
+! grep -q 'DXC_D3D12_WARP' "$window_c" ||
+    fail "win32_window.c still reads DXC_D3D12_WARP, the switch the one adapter choice replaced"
 
 # ---------------------------------------------------------------------------
 # Every C name the Kotlin calls is defined by a C file the build links.
@@ -143,6 +145,42 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# The native image's objects are compiled for the C runtime the image links.
+# ---------------------------------------------------------------------------
+
+# native-image links the DLL runtime, and the JDK's static libraries say so. Run 49114498739
+# stopped at LNK2038: win32_direct_manipulation.obj, compiled with cl.exe's default, recorded
+# the static one.
+compiles="$(grep -c -- '& cl\.exe /nologo /c ' "$renderer/desktop/scripts/build-native-windows.ps1" || true)"
+with_md="$(grep -c -- '& cl\.exe /nologo /c /O2 /MD ' "$renderer/desktop/scripts/build-native-windows.ps1" || true)"
+[[ "$compiles" -gt 0 && "$compiles" == "$with_md" ]] ||
+    fail "build-native-windows.ps1 compiles $compiles objects and $with_md of them for the DLL runtime (/MD)"
+
+# ---------------------------------------------------------------------------
+# Every source of the window's own that win32_window.c calls into is compiled and linked.
+# ---------------------------------------------------------------------------
+
+# win32_window.c reaches the window's other C and C++ files through their headers. One that
+# no build compiles links nothing until the very end: run 48726437673 stopped at the MSVC link
+# on six unresolved dxc_dm_* functions, because win32_direct_manipulation.cpp, new in the
+# pinned fork, was compiled by neither the static kit nor the native image.
+native_image_script="$renderer/desktop/scripts/build-native-windows.ps1"
+while IFS= read -r header; do
+    stem="${header%.h}"
+    for ext in c cpp; do
+        source_file="$window_c_dir/$stem.$ext"
+        [[ -f "$source_file" ]] || continue
+        grep -Eq "^compile \"\\\$c_dir/$stem\.$ext\"" "$build_script" ||
+            fail "win32_window.c includes $header and build-windows.sh does not compile $stem.$ext"
+        # The archive is written by an llvm-ar script: from its "create" line to the "-M" that runs it.
+        grep -q "$stem.obj" <(sed -n '/echo "create dxc-windows-native.lib"/,/"\$llvm_ar" -M/p' "$build_script") ||
+            fail "build-windows.sh compiles $stem.$ext and leaves it out of dxc-windows-native.lib"
+        grep -q "\"$stem.$ext\"" "$native_image_script" ||
+            fail "win32_window.c includes $header and build-native-windows.ps1 does not compile $stem.$ext"
+    done
+done < <(grep -oE '^#include "win32_[a-z_]+\.h"' "$window_c_dir/win32_window.c" | sed -E 's/^#include "(.*)"$/\1/' | sort -u)
+
+# ---------------------------------------------------------------------------
 # The Host links what the script leaves, by the names the script gives it.
 # ---------------------------------------------------------------------------
 
@@ -157,6 +195,17 @@ grep -q 'static:+whole-archive,+verbatim=dxc-windows-native.lib' "$host_build" |
     fail "the Host does not link dxc-windows-native.lib whole"
 grep -q 'dxc-windows-native.lib' "$build_script" ||
     fail "build-windows.sh does not write the dxc-windows-native.lib the Host links"
+# The Skia the fork's skiko build takes for Windows (extended/skiko/build-skiko-mingw.sh) keeps
+# Ganesh, which skiko's bridges make every GPU context and render target with, in a library of
+# its own, and its skia.lib calls Chromium's partition_alloc for raw_ptr. Each is copied into
+# the kit with the rest and is an unresolved external in every application the Host does not
+# name it for (run 48726437673: 21 of them). partition_alloc's clock reads timeGetTime.
+for library in skia_ganesh_ext raw_ptr allocator_core allocator_base; do
+    grep -Eq "^ +\"$library\",$" "$host_build" ||
+        fail "the Host does not link $library.lib, which the pinned fork's Skia keeps out of skia.lib"
+done
+grep -Eq '^ +"winmm",$' "$host_build" ||
+    fail "the Host does not link winmm, whose timeGetTime partition_alloc calls"
 # The application is not asked for any build setting: the Host decides the C runtime, from
 # its build script and from directives in its own object, and an application that set
 # +crt-static itself still links (with the bridge's import pointers).
@@ -171,11 +220,30 @@ grep -q '^unset RUSTFLAGS' "$repo_root/scripts/check-windows-consumer.sh" ||
 grep -Eq '^build "\$fixture/Cargo.toml" shared$' "$repo_root/scripts/check-windows-consumer.sh" ||
     fail "check-windows-consumer.sh does not build the consumer with nothing set first"
 
-# The CI job is the only place this renderer runs on Windows, and a hosted runner has no
-# graphics card: the check has to ask for the software adapter, and the gate has to run it.
+# build-windows.sh compiles the entry points with konanc itself, outside Amper, so the opt-ins
+# the module declares for them reach that call only if the script repeats each one. One left
+# out is a compile error in the entry points, and the kit job publishes nothing.
+entry_module="$repo_root/renderer/staticlib-windows/module.yaml"
+while IFS= read -r marker; do
+    grep -q -- "-opt-in $marker" "$build_script" ||
+        fail "build-windows.sh's konanc call lacks -opt-in $marker, which staticlib-windows/module.yaml declares"
+done < <(sed -n '/^    optIns:/,/^[^ #]/p' "$entry_module" | sed -n 's/^      - \([A-Za-z0-9_.]*\)$/\1/p')
+[[ -n "$(sed -n '/^    optIns:/,/^[^ #]/p' "$entry_module" | sed -n 's/^      - \([A-Za-z0-9_.]*\)$/\1/p')" ]] ||
+    fail "no opt-in was read from staticlib-windows/module.yaml, so the check above checks nothing"
+
+# The job that runs build-windows.sh names its image. windows-latest moves to a newer Visual
+# Studio by itself, and that one's C++ library refused the clang Kotlin/Native brings, so the
+# kit stopped building with no change here.
+static_workflow="$repo_root/.github/workflows/windows-static.yml"
+renderer_job="$(sed -n '/^  renderer:$/,/^  consumer:$/p' "$static_workflow")"
+grep -q 'build-windows.sh' <<< "$renderer_job" ||
+    fail "the renderer job of windows-static.yml no longer runs build-windows.sh, so the image check reads the wrong job"
+grep -Eq '^    runs-on: windows-20[0-9]{2}$' <<< "$renderer_job" ||
+    fail "the job that runs build-windows.sh does not name a Windows image by its year"
+
+# The CI job is the only place this renderer runs on Windows; a hosted runner has no graphics
+# card, and the window takes the software adapter there by itself. The gate has to run it.
 consumer_check="$repo_root/scripts/check-windows-consumer.sh"
-grep -q 'DXC_D3D12_WARP' "$consumer_check" ||
-    fail "check-windows-consumer.sh does not ask for the software adapter, so on a runner the window never opens"
 grep -q 'dumpbin' "$consumer_check" ||
     fail "check-windows-consumer.sh does not read which DLLs the executable needs"
 grep -q 'windows-static.yml' "$repo_root/.github/workflows/test-native-renderer.yml" ||

@@ -4,6 +4,7 @@ mod support;
 
 use compose_rust::ComposeHost;
 use compose_rust::protocol::HostEvent;
+use compose_rust::runtime::Composable;
 use compose_rust::schema::{
     EventPayload, POPOVER_ALIGN_SCHEMA, POPOVER_PLACEMENT_SCHEMA, PropertyKind, WidgetKind,
 };
@@ -155,4 +156,117 @@ fn fr77_popover_dismiss_calls_the_handler_and_leaves_open_alone() {
     tree.apply(&batch);
     assert_eq!(DISMISSED.load(Ordering::SeqCst), 1);
     assert!(tree.dump().contains("Open=Bool(true)"), "{}", tree.dump());
+}
+
+/// The side box's tag is appended after every tag held on other branches, and its name
+/// reaches it.
+#[test]
+fn fr77_1_popover_side_box_tag_is_appended_and_fixed() {
+    assert_eq!(PropertyKind::PopoverSideBox as u16, 272);
+    assert_eq!(
+        PropertyKind::from_name("popover_side_box"),
+        Ok(PropertyKind::PopoverSideBox)
+    );
+}
+
+/// The node a `Popover`'s `side_box` points at: the card around it, named by a handle.
+#[Composable]
+fn ComposerCard() {
+    let card = use_focus_handle();
+    Column!(focus_handle = &card, {
+        Popover!(
+            true,
+            || {},
+            placement = PopoverPlacement::Bottom,
+            offset = 8.0,
+            side_box = &card,
+            anchor = Some(|| {
+                Button!("Model", || {});
+            }),
+            {
+                Text!("Opus");
+            }
+        );
+    });
+}
+
+/// A handle that is never bound to a node.
+#[Composable]
+fn UnboundSideBox() {
+    let unbound = use_focus_handle();
+    Popover!(
+        true,
+        || {},
+        side_box = &unbound,
+        anchor = Some(|| {
+            Text!("Model");
+        }),
+        {
+            Text!("Opus");
+        }
+    );
+}
+
+/// Every `PopoverSideBox` value the batches set, with the node ids of the widgets of each
+/// kind they created.
+fn side_boxes(batches: &[Vec<u8>]) -> (Vec<i64>, Vec<(u32, String)>) {
+    use compose_rust::protocol::{Mutation, PropertyValue, decode_batch};
+    let mut sent = Vec::new();
+    let mut created = Vec::new();
+    for batch in batches {
+        for mutation in decode_batch(batch).expect("the batch decodes") {
+            match mutation {
+                Mutation::Create { node_id, widget } => {
+                    created.push((node_id, format!("{widget:?}")));
+                }
+                Mutation::SetProp {
+                    property: PropertyKind::PopoverSideBox,
+                    value,
+                    ..
+                } => match value {
+                    PropertyValue::Integer(node) => sent.push(node),
+                    other => panic!("PopoverSideBox carried {other:?}, not a node id"),
+                },
+                _ => {}
+            }
+        }
+    }
+    (sent, created)
+}
+
+/// A bound handle sends the node it is bound to; an unbound handle and a popover without a
+/// side box send nothing.
+#[test]
+fn fr77_1_popover_side_box_sends_the_bound_node() {
+    let mut host = ComposeHost::with_content(ComposerCard);
+    let first = host.rebuild().expect("the first batch encodes").to_vec();
+    let (sent, created) = side_boxes(&[first]);
+    let column = created
+        .iter()
+        .find(|(_, widget)| widget == "Column")
+        .map(|(node, _)| i64::from(*node))
+        .expect("the card is created");
+    assert_eq!(sent, [column], "the side box names the card");
+
+    let mut host = ComposeHost::with_content(UnboundSideBox);
+    let first = host.rebuild().expect("the first batch encodes").to_vec();
+    assert!(
+        side_boxes(&[first]).0.is_empty(),
+        "an unbound handle sent a node"
+    );
+
+    let (_host, tree) = start(|| {
+        Popover!(
+            true,
+            || {},
+            anchor = Some(|| {
+                Text!("Model");
+            }),
+            {
+                Text!("Opus");
+            }
+        );
+    });
+    let dump = tree.dump();
+    assert!(!dump.contains("PopoverSideBox="), "{dump}");
 }

@@ -4,7 +4,7 @@ use super::{set, set_some};
 use crate::MotionFinished;
 use crate::ui::{
     AssetId, ButtonKind, ButtonVariant, ColorRole, ContentScale, DrawList, FocusHandle, IconRole,
-    Modifier, Paint, TextAlign, TextOverflow, TypeRole,
+    ImagePlayback, Modifier, Paint, TextAlign, TextOverflow, TypeRole,
 };
 use compose_rust_macros::Composable;
 
@@ -22,6 +22,8 @@ use compose_rust_macros::Composable;
 /// centred when it is not given. `font_size` (sp) and `font_weight` (400, 500, 600, 700)
 /// win over the values of `type_role`, the rung of the type ladder the label is set in;
 /// each one not given keeps the design system's label style for the variant.
+/// `line_height_em` is the label's line height as a multiple of its font size, like CSS's
+/// unitless `line-height`; NaN, zero or a negative value leaves the design system's.
 /// `content_padding` is `(horizontal, vertical)` dp between the button's edge and its label:
 /// it replaces the design system's padding for this button only and still gives way when
 /// the button is too small for the label and the padding together, while
@@ -45,6 +47,7 @@ pub fn Button<'a>(
     #[default(None::<f32>)] font_size: impl Into<Option<f32>>,
     #[default(None::<u16>)] font_weight: impl Into<Option<u16>>,
     #[default(None::<::compose_rust::ui::TypeRole>)] type_role: impl Into<Option<TypeRole>>,
+    #[default(None::<f32>)] line_height_em: impl Into<Option<f32>>,
     #[default(None::<(f32, f32)>)] content_padding: impl Into<Option<(f32, f32)>>,
     #[default(None::<::compose_rust::ui::IconRole>)] icon: impl Into<Option<IconRole>>,
     #[default(true)] enabled: bool,
@@ -72,6 +75,7 @@ pub fn Button<'a>(
         font_size,
         font_weight,
         type_role,
+        line_height_em,
     );
     if let Some((horizontal, vertical)) = content_padding.into() {
         scope = scope.content_padding(horizontal, vertical);
@@ -169,7 +173,13 @@ toggle! {
     /// `indeterminate` makes the box mixed, whatever `checked` says: it is filled like a
     /// checked box with a dash instead of the check, assistive technology hears it as
     /// mixed, and a press asks for `true`. `outline_color` is the box's border in every
-    /// state. `on_motion_finished` runs once when the node's size motion comes to rest.
+    /// state. `outline_width` is the border's width in dp in every state, on a filled box
+    /// as well, `0.0` for none. `mixed_fill = false` leaves a mixed box unfilled and draws
+    /// its border and bar in `container_color`. `mixed_bar` is `(thickness, inset, radius)`
+    /// in dp: the mixed bar's height, its inset from the inner edge of the border on both
+    /// sides, and its corner radius; it is centred vertically. Leaving any of the three out
+    /// keeps today's look. `on_motion_finished` runs once when the node's size motion comes
+    /// to rest.
     Checkbox(checked),
     params: {
         #[default(None::<::compose_rust::ui::Paint>)]
@@ -179,10 +189,15 @@ toggle! {
         #[default(false)] indeterminate: bool,
         #[default(None::<::compose_rust::ui::Paint>)]
         outline_color: impl Into<Option<Paint>>,
+        #[default(None::<f32>)] outline_width: impl Into<Option<f32>>,
+        #[default(None::<bool>)] mixed_fill: impl Into<Option<bool>>,
+        #[default(None::<(f32, f32, f32)>)]
+        mixed_bar: impl Into<Option<(f32, f32, f32)>>,
     },
     apply: |scope| {
         scope = scope.indeterminate(indeterminate);
         set!(scope; container_color, check_color, size, outline_color);
+        set!(scope; outline_width, mixed_fill, mixed_bar);
     }
 }
 
@@ -371,11 +386,11 @@ pub fn Separator(
 
 // ----- pictures ---------------------------------------------------------------------------
 
-/// The parameters `Image`, `Icon` and `IconAsset` share.
+/// The parameters `Image`, `Icon`, `IconAsset` and `RoleIcon` share.
 macro_rules! picture {
     (
         $(#[$doc:meta])*
-        $name:ident(asset_id: $asset_ty:ty) = $build:path
+        $name:ident($source:ident: $source_ty:ty) = $build:path
     ) => {
         $(#[$doc])*
         ///
@@ -383,20 +398,25 @@ macro_rules! picture {
         /// picture is laid into its box: an image only, an icon takes its design system's
         /// optical size instead. Without it the picture is drawn `ContentScale::Fit`, whole
         /// and in its own proportions; `ContentScale::FillBounds` stretches it to the box, as
-        /// CSS `object-fit: fill` does. `on_motion_finished` runs once when the node's size
-        /// motion comes to rest.
+        /// CSS `object-fit: fill` does. `playback` is whether an animated GIF or WebP plays:
+        /// an image only. Without it the picture plays as the file says; `Paused` holds the
+        /// first frame and `Once` the last one after a single run. `on_motion_finished` runs
+        /// once when the node's size motion comes to rest, and once when a `Once` or a
+        /// finite animation reaches its last frame.
         #[Composable(widget)]
         pub fn $name(
-            asset_id: $asset_ty,
+            $source: $source_ty,
             modifier: Modifier,
             #[default(None::<::compose_rust::ui::Paint>)] color: impl Into<Option<Paint>>,
             #[default(None::<::compose_rust::ui::ContentScale>)]
             content_scale: impl Into<Option<ContentScale>>,
+            #[default(None::<::compose_rust::ui::ImagePlayback>)]
+            playback: impl Into<Option<ImagePlayback>>,
             #[default(None::<fn(::compose_rust::MotionFinished)>)]
             on_motion_finished: Option<impl FnMut(MotionFinished) + 'static>,
         ) {
-            let mut scope = $build(asset_id).modifier(modifier);
-            set!(scope; color, content_scale);
+            let mut scope = $build($source).modifier(modifier);
+            set!(scope; color, content_scale, playback);
             set_some!(scope; on_motion_finished);
             drop(scope);
         }
@@ -429,6 +449,18 @@ picture! {
     /// IconAsset!(asset(AssetKind::Svg, BELL), color = Paint::Role(ColorRole::Primary));
     /// ```
     IconAsset(asset_id: AssetId) = crate::ui::widgets::Icon::asset
+}
+
+picture! {
+    /// One [`IconRole`] drawn on its own, with no asset: the design system's artwork for
+    /// the meaning, at the size an icon has in a button or a navigation destination, and
+    /// in the icon's colour. `color` is that colour, and a colour given as a role follows
+    /// the light and the dark scheme; without it the icon is drawn as an `Icon` is.
+    ///
+    /// ```ignore
+    /// RoleIcon!(IconRole::Warning, color = Paint::Role(ColorRole::Error));
+    /// ```
+    RoleIcon(role: IconRole) = crate::ui::widgets::Icon::role
 }
 
 /// Pixels the widget vocabulary cannot produce. Compose's `Canvas`, with the drawing as a
@@ -643,6 +675,8 @@ pub fn Submenu(
 /// `on_click` runs when the chip is pressed. `icon` is the meaning of the glyph on it.
 /// `max_lines` is how many lines the label may take: a chip label is one line unless this
 /// says more. `overflow` is what happens to a label longer than its lines.
+/// `line_height_em` is the label's line height as a multiple of its font size, like CSS's
+/// unitless `line-height`; NaN, zero or a negative value leaves the design system's.
 /// `on_motion_finished` runs once when the node's size motion comes to rest.
 #[Composable(widget)]
 pub fn Chip(
@@ -654,6 +688,7 @@ pub fn Chip(
     #[default(true)] enabled: bool,
     #[default(None::<u32>)] max_lines: impl Into<Option<u32>>,
     #[default(None::<::compose_rust::ui::TextOverflow>)] overflow: impl Into<Option<TextOverflow>>,
+    #[default(None::<f32>)] line_height_em: impl Into<Option<f32>>,
     #[default(None::<fn(::compose_rust::MotionFinished)>)] on_motion_finished: Option<
         impl FnMut(MotionFinished) + 'static,
     >,
@@ -663,7 +698,7 @@ pub fn Chip(
         .modifier(modifier)
         .selected(selected)
         .enabled(enabled);
-    set!(scope; icon, max_lines, overflow);
+    set!(scope; icon, max_lines, overflow, line_height_em);
     set_some!(scope; on_motion_finished);
     drop(scope);
 }

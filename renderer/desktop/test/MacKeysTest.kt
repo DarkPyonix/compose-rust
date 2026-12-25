@@ -139,6 +139,7 @@ class MacKeysTest {
                 override fun subSequence(startIndex: Int, endIndex: Int): CharSequence = ""
                 override val selection: TextRange get() = TextRange.Zero
                 override val composition: TextRange? get() = null
+                override val text: String get() = ""
             }
             override val imeOptions: ImeOptions = ImeOptions.Default
             override val onEditCommand: (List<EditCommand>) -> Unit = { commands ->

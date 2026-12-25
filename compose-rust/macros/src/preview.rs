@@ -277,6 +277,7 @@ pub fn expand(attribute: TokenStream, item: TokenStream) -> syn::Result<TokenStr
     };
 
     let spec_ident = format_ident!("__COMPOSE_PREVIEW_{}", fn_name_str.to_uppercase());
+    let harness_mod = format_ident!("__compose_rust_preview_{}", fn_name_str);
 
     Ok(quote! {
         #function
@@ -297,5 +298,25 @@ pub fn expand(attribute: TokenStream, item: TokenStream) -> syn::Result<TokenStr
                     render: #fn_ident,
                 };
         };
+
+        // The entry the preview tool runs. It exists only in the crate's own library tests
+        // built with `--cfg compose_rust_preview`, where the tool selects it by name and
+        // passes the variants to draw through the environment. Outside that build the module
+        // is empty.
+        #[doc(hidden)]
+        #[allow(unexpected_cfgs, non_snake_case)]
+        mod #harness_mod {
+            #[cfg(all(test, compose_rust_preview))]
+            #[test]
+            fn run() {
+                let jobs = ::std::env::var(::compose_rust::preview::PREVIEW_JOBS_ENV)
+                    .unwrap_or_default();
+                if let ::core::result::Result::Err(message) =
+                    ::compose_rust::preview::run_preview_jobs(&jobs, super::#fn_ident, #fixture)
+                {
+                    ::core::panic!("{}", message);
+                }
+            }
+        }
     })
 }

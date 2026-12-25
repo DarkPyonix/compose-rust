@@ -1,5 +1,8 @@
 package dev.darkpyonix.composerust.foundation
 
+import dev.darkpyonix.composerust.design.OverlayKind
+import androidx.compose.ui.graphics.RectangleShape
+import dev.darkpyonix.composerust.ui.pressSurface
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -219,7 +222,7 @@ private fun OpeningList(
                             enabled = enabled,
                         ) { if (canOpen) open = true }
                     } else {
-                        it.clickable(enabled = enabled) { if (canOpen) open = true }
+                        it.pressSurface(theme, fieldShape, enabled = enabled) { if (canOpen) open = true }
                     }
                 }
                 .let {
@@ -290,8 +293,9 @@ private fun OpeningList(
             } else {
                 Modifier.padding(vertical = theme.space(SpaceRole.Xs))
             }
+            val origin = remember(node.id) { OverlayOrigin() }
             Popup(
-                popupPositionProvider = BelowAnchorPositionProvider,
+                popupPositionProvider = rememberOriginReporting(BelowAnchorPositionProvider, origin),
                 onDismissRequest = { open = false },
                 properties = PopupProperties(focusable = true),
             ) {
@@ -305,6 +309,7 @@ private fun OpeningList(
                     Column(
                         Modifier
                             .testTag(dropdownPopupTestTag(node.id))
+                            .overlayMotion(node.id, OverlayKind.Anchored, theme, origin)
                             .nativeViewOverlay(popupShape, shadowReach(popupElevation))
                             .menuKeys(keys)
                             .then(popupRaised)
@@ -326,7 +331,7 @@ private fun OpeningList(
                                                 Color.Transparent
                                             },
                                         )
-                                        .clickable(enabled = enabled) {
+                                        .pressSurface(theme, RectangleShape, enabled = enabled) {
                                             onChoose(index)
                                             open = false
                                         }
@@ -417,7 +422,7 @@ private fun ChildWheel(
                         Modifier
                             .fillMaxWidth()
                             .height(theme.wheelRowHeight)
-                            .clickable(enabled = enabled) { onChoose(index) },
+                            .pressSurface(theme, RectangleShape, enabled = enabled) { onChoose(index) },
                         contentAlignment = Alignment.Center,
                     ) {
                         RenderNode(childId, table, dispatcher)

@@ -1,7 +1,7 @@
 // Taking text from the platform's input session without a text field in between is not
 // something Compose offers through a settled API: the request type and the session are
 // marked as still moving. They are used in this file and nowhere else, and are pinned to
-// Compose 1.11.1, so a version that changes them fails this file rather than quietly
+// Compose 1.13.0-rc01, so a version that changes them fails this file rather than quietly
 // typing nothing into the drawn editor.
 @file:OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 
@@ -59,6 +59,12 @@ internal interface DrawnInputTarget {
 
     /** Deletes around the caret, in UTF-16 units. */
     fun deleteAround(before: Int, after: Int)
+
+    /** Selects from [start] to [end] in [text], the caret at [end]. */
+    fun select(start: Int, end: Int)
+
+    /** Takes the text from [start] to [end] in [text] back into the composition. */
+    fun composeRegion(start: Int, end: Int)
 
     fun layout(): TextLayoutResult?
 
@@ -124,6 +130,8 @@ private class DrawnRequest(private val target: DrawnInputTarget) : PlatformTextI
 
         override val composition: TextRange? get() = target.composition()
 
+        override val text: String get() = target.text()
+
         override fun toString(): String = target.text()
     }
 
@@ -174,6 +182,14 @@ private class DrawnRequest(private val target: DrawnInputTarget) : PlatformTextI
 
                 override fun finishComposingText() {
                     target.finishComposing()
+                }
+
+                override fun setSelection(start: Int, end: Int) {
+                    target.select(start, end)
+                }
+
+                override fun setComposingRegion(start: Int, end: Int) {
+                    target.composeRegion(start, end)
                 }
             },
         )

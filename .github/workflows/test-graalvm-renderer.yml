@@ -17,6 +17,14 @@ on:
 permissions:
   contents: read
 
+env:
+  # Maven Central answers a runner's shared address "429 Too Many Requests" for minutes.
+  # The Kotlin toolchain (Amper) takes its Maven Central URL from this variable, for what it
+  # fetches for itself (the compiler, build tools, compiler plugins, the Kotlin/Native
+  # distribution) and for the Central it adds to every module, so all of it comes from
+  # Google's mirror of Central instead (scripts/tests/amper-central-mirror.test.sh).
+  KOTLIN_DEFAULT_MAVEN_CENTRAL_URL: https://maven-central.storage-download.googleapis.com/maven2
+
 jobs:
   macos:
     needs: compose-desktop
@@ -25,6 +33,21 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/maven-mirror
+
+      - name: Work out Amper's cache
+        id: amper
+        uses: ./.github/actions/amper-cache
+
+      - name: Restore Amper's toolchain and downloads
+        # Before the first Amper call, so a warm run fetches nothing from Maven Central.
+        id: amper-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.amper.outputs.dir }}
+          key: ${{ steps.amper.outputs.key }}
+          restore-keys: ${{ steps.amper.outputs.prefix }}
 
       - name: Cache Liberica NIK
         id: cache-1
@@ -36,13 +59,11 @@ jobs:
       - name: Install Liberica NIK 25 Full
         run: ./scripts/install-nik.sh --github-env
 
-      - name: Cache the Kotlin toolchain and Maven dependencies
+      - name: Cache the Maven dependencies
         id: cache-2
         uses: actions/cache/restore@v4
         with:
-          path: |
-            ~/Library/Caches/JetBrains/Kotlin
-            ~/.m2/repository
+          path: ~/.m2/repository
           key: kotlin-${{ runner.os }}-${{ hashFiles('renderer/kotlin', 'renderer/libs.versions.toml', 'renderer/**/module.yaml') }}
           restore-keys: |
             kotlin-${{ runner.os }}-
@@ -61,6 +82,10 @@ jobs:
         with:
           name: compose-fork-desktop
           path: ~/.m2/repository/org
+
+      - name: Install what the AVIF decoder is built with
+        shell: bash
+        run: bash .github/scripts/install-avif-tools.sh
 
       - name: Build the renderer shared library
         # With the fork's skiko built without JAWT and linked in, so the image carries no AWT.
@@ -178,13 +203,11 @@ jobs:
           path: ~/.cache/compose-rust/nik
           key: ${{ steps.cache-1.outputs.cache-primary-key }}
 
-      - name: Save the Kotlin toolchain and Maven dependencies (not from a pull request)
+      - name: Save the Maven dependencies (not from a pull request)
         if: github.event_name != 'pull_request' && steps.cache-2.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: |
-            ~/Library/Caches/JetBrains/Kotlin
-            ~/.m2/repository
+          path: ~/.m2/repository
           key: ${{ steps.cache-2.outputs.cache-primary-key }}
 
       - name: A window gives the Host no more frames than its clock ticks
@@ -209,6 +232,14 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      - name: Keep Amper's toolchain and downloads for the next run
+        # Saved even when a step above failed: what Amper fetched before it is still good.
+        if: always() && github.event_name != 'pull_request' && steps.amper-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.amper.outputs.dir }}
+          key: ${{ steps.amper-cache.outputs.cache-primary-key }}
+
   compose-desktop:
     name: Build the Compose fork's desktop modules
     # The Linux image carries no Java toolkit, which takes changes Compose's desktop modules
@@ -220,6 +251,8 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/maven-mirror
 
       - name: Free disk space
         run: |
@@ -305,6 +338,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: ./.github/actions/maven-mirror
+
+      - name: Work out Amper's cache
+        id: amper
+        uses: ./.github/actions/amper-cache
+
+      - name: Restore Amper's toolchain and downloads
+        # Before the first Amper call, so a warm run fetches nothing from Maven Central.
+        id: amper-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.amper.outputs.dir }}
+          key: ${{ steps.amper.outputs.key }}
+          restore-keys: ${{ steps.amper.outputs.prefix }}
+
       - name: Install upstream GraalVM Community for JDK 25
         uses: graalvm/setup-graalvm@v1
         with:
@@ -314,19 +362,17 @@ jobs:
 
       - name: Install Linux AWT, Skia, font, and virtual-display dependencies
         run: |
-          sudo apt-get update
+          bash .github/scripts/apt-update.sh
           sudo apt-get install -y build-essential zlib1g-dev unzip pkg-config fontconfig \
             libx11-dev libxext-dev libxi-dev libxrender-dev libxtst-dev libxrandr-dev \
             libfontconfig1-dev libfreetype6-dev libgl1 libgl1-mesa-dri libegl1 \
             libgl1-mesa-dev fonts-noto-cjk xvfb xauth dbus-x11
 
-      - name: Cache the Kotlin toolchain and Maven dependencies
+      - name: Cache the Maven dependencies
         id: cache-3
         uses: actions/cache/restore@v4
         with:
-          path: |
-            ~/.cache/JetBrains/Kotlin
-            ~/.m2/repository
+          path: ~/.m2/repository
           key: kotlin-linux-${{ hashFiles('renderer/kotlin', 'renderer/libs.versions.toml', 'renderer/**/module.yaml') }}
           restore-keys: |
             kotlin-linux-
@@ -342,6 +388,10 @@ jobs:
 
       - name: Run the Linux metadata contract test
         run: bash scripts/tests/renderer/linux-metadata.test.sh
+
+      - name: Install what the AVIF decoder is built with
+        shell: bash
+        run: bash .github/scripts/install-avif-tools.sh
 
       - name: Build the Linux renderer under Xvfb
         run: xvfb-run -a ./renderer/desktop/scripts/build-native-linux.sh
@@ -414,13 +464,11 @@ jobs:
           path: renderer/build/native-image-linux/dist/
           retention-days: 7
 
-      - name: Save the Kotlin toolchain and Maven dependencies (not from a pull request)
+      - name: Save the Maven dependencies (not from a pull request)
         if: github.event_name != 'pull_request' && steps.cache-3.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: |
-            ~/.cache/JetBrains/Kotlin
-            ~/.m2/repository
+          path: ~/.m2/repository
           key: ${{ steps.cache-3.outputs.cache-primary-key }}
 
       - name: A window gives the Host no more frames than its clock ticks
@@ -446,6 +494,14 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      - name: Keep Amper's toolchain and downloads for the next run
+        # Saved even when a step above failed: what Amper fetched before it is still good.
+        if: always() && github.event_name != 'pull_request' && steps.amper-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.amper.outputs.dir }}
+          key: ${{ steps.amper-cache.outputs.cache-primary-key }}
+
   linux-arm64:
     needs: compose-desktop
     name: Build and smoke test the GraalVM renderer (Linux, arm64)
@@ -453,6 +509,21 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/maven-mirror
+
+      - name: Work out Amper's cache
+        id: amper
+        uses: ./.github/actions/amper-cache
+
+      - name: Restore Amper's toolchain and downloads
+        # Before the first Amper call, so a warm run fetches nothing from Maven Central.
+        id: amper-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.amper.outputs.dir }}
+          key: ${{ steps.amper.outputs.key }}
+          restore-keys: ${{ steps.amper.outputs.prefix }}
 
       - name: Install upstream GraalVM Community for JDK 25
         uses: graalvm/setup-graalvm@v1
@@ -463,19 +534,17 @@ jobs:
 
       - name: Install Linux AWT, Skia, font, and virtual-display dependencies
         run: |
-          sudo apt-get update
+          bash .github/scripts/apt-update.sh
           sudo apt-get install -y build-essential zlib1g-dev unzip pkg-config fontconfig \
             libx11-dev libxext-dev libxi-dev libxrender-dev libxtst-dev libxrandr-dev \
             libfontconfig1-dev libfreetype6-dev libgl1 libgl1-mesa-dri libegl1 \
             libgl1-mesa-dev fonts-noto-cjk xvfb xauth dbus-x11
 
-      - name: Cache the Kotlin toolchain and Maven dependencies
+      - name: Cache the Maven dependencies
         id: cache-4
         uses: actions/cache/restore@v4
         with:
-          path: |
-            ~/.cache/JetBrains/Kotlin
-            ~/.m2/repository
+          path: ~/.m2/repository
           key: kotlin-linux-${{ hashFiles('renderer/kotlin', 'renderer/libs.versions.toml', 'renderer/**/module.yaml') }}
           restore-keys: |
             kotlin-linux-
@@ -485,6 +554,10 @@ jobs:
         with:
           name: compose-fork-desktop
           path: ~/.m2/repository/org
+
+      - name: Install what the AVIF decoder is built with
+        shell: bash
+        run: bash .github/scripts/install-avif-tools.sh
 
       - name: Build the Linux renderer under Xvfb
         run: xvfb-run -a ./renderer/desktop/scripts/build-native-linux.sh
@@ -512,11 +585,17 @@ jobs:
           path: renderer/build/native-image-linux/dist/
           retention-days: 7
 
-      - name: Save the Kotlin toolchain and Maven dependencies (not from a pull request)
+      - name: Save the Maven dependencies (not from a pull request)
         if: github.event_name != 'pull_request' && steps.cache-4.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: |
-            ~/.cache/JetBrains/Kotlin
-            ~/.m2/repository
+          path: ~/.m2/repository
           key: ${{ steps.cache-4.outputs.cache-primary-key }}
+
+      - name: Keep Amper's toolchain and downloads for the next run
+        # Saved even when a step above failed: what Amper fetched before it is still good.
+        if: always() && github.event_name != 'pull_request' && steps.amper-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.amper.outputs.dir }}
+          key: ${{ steps.amper-cache.outputs.cache-primary-key }}

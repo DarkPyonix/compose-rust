@@ -271,6 +271,131 @@ class ControlColoursTest {
         }
     }
 
+    private fun bar(thickness: Float, inset: Float, radius: Float) = PropertyValue.Bytes(
+        ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
+            .putFloat(thickness).putFloat(inset).putFloat(radius).array(),
+    )
+
+    private fun isRed(pixel: Int) = ((pixel shr 16) and 0xff) > 0xa0 && ((pixel shr 8) and 0xff) < 0x60
+
+    /**
+     * A Checkbox's outline width is drawn in every state and every design system, on a box
+     * the application filled as well: a 3 dp red border reaches the third column of pixels,
+     * which the 1.5 dp line a named colour gets by default does not.
+     */
+    @Test
+    fun fr67_checkbox_outline_width_draws_in_every_state() {
+        val square = Mutation.SetModifier(control, 0, ProtocolModifier.ShapeRole(ShapeRole.None))
+        val look = listOf(
+            PropertyKind.ControlSize to size(30f, 30f),
+            PropertyKind.ContainerColor to literal(ink),
+            PropertyKind.OutlineColor to literal(red),
+        )
+        DesignSystem.entries.forEach { system ->
+            val states = listOf(
+                "unchecked" to listOf(PropertyKind.Checked to PropertyValue.Bool(false)),
+                "checked" to listOf(PropertyKind.Checked to PropertyValue.Bool(true)),
+                "mixed" to listOf(PropertyKind.Indeterminate to PropertyValue.Bool(true)),
+            )
+            states.forEach { (state, properties) ->
+                render(
+                    system,
+                    WidgetKind.Checkbox,
+                    properties + look + (PropertyKind.OutlineWidth to PropertyValue.Float(3f)),
+                    extra = listOf(square),
+                ) { image ->
+                    for (y in 6..24) for (x in 0..2) {
+                        val pixel = image.getRGB(x, y)
+                        check(isRed(pixel)) { "$system ($state): the border at ($x, $y) is ${Integer.toHexString(pixel)}, not red" }
+                    }
+                    // Below the tick, whose round cap at (6.6, 15.6) reaches (5, 15).
+                    if (state == "checked") {
+                        assertEquals(ink, image.getRGB(5, 24), "$system ($state): the box is filled inside the border")
+                    }
+                }
+            }
+            // Without a width, the named colour keeps today's thinner line.
+            render(system, WidgetKind.Checkbox, states[0].second + look, extra = listOf(square)) { image ->
+                check(!isRed(image.getRGB(2, 15))) { "$system: a box with no outline width draws a thinner border" }
+            }
+        }
+    }
+
+    /**
+     * An unfilled mixed 18 dp box with a 1.5 dp outline and a bar 2 dp thick, inset 3 dp,
+     * radius 1: the border and the bar take the checked fill colour, the inside around the
+     * bar is not filled, and the bar spans from 3 dp inside the border on each side across
+     * the middle two rows, in every design system.
+     */
+    @Test
+    fun fr67_unfilled_mixed_checkbox_draws_an_inset_bar() {
+        DesignSystem.entries.forEach { system ->
+            render(
+                system,
+                WidgetKind.Checkbox,
+                listOf(
+                    PropertyKind.Indeterminate to PropertyValue.Bool(true),
+                    PropertyKind.ControlSize to size(18f, 18f),
+                    PropertyKind.ContainerColor to literal(ink),
+                    PropertyKind.CheckColor to literal(white),
+                    PropertyKind.OutlineWidth to PropertyValue.Float(1.5f),
+                    PropertyKind.MixedFill to PropertyValue.Bool(false),
+                    PropertyKind.MixedBar to bar(2f, 3f, 1f),
+                ),
+                extra = listOf(Mutation.SetModifier(control, 0, ProtocolModifier.ShapeRole(ShapeRole.None))),
+            ) { image ->
+                // The border's outer column is ink, down the left and the right.
+                for (y in 4..13) {
+                    assertEquals(ink, image.getRGB(0, y), "$system: the left border at y=$y")
+                    assertEquals(ink, image.getRGB(17, y), "$system: the right border at y=$y")
+                }
+                // The bar: rows 8 and 9, from x = 1.5 + 3 = 4.5 to 18 - 4.5 = 13.5. Its 1 dp
+                // corners antialias the end columns 4, 5, 12 and 13, so only 6 to 11 are solid.
+                for (y in 8..9) for (x in 6..11) {
+                    assertEquals(ink, image.getRGB(x, y), "$system: the bar at ($x, $y)")
+                }
+                // Between the border and the bar, and above and below the bar, the box is not filled.
+                for (x in listOf(2, 3, 14, 15)) {
+                    assertNotEquals(ink, image.getRGB(x, 9), "$system: the gap beside the bar at x=$x")
+                }
+                for (y in listOf(3, 6, 11, 14)) {
+                    assertNotEquals(ink, image.getRGB(9, y), "$system: the inside at y=$y is not filled")
+                }
+            }
+        }
+    }
+
+    /**
+     * A Checkbox that received the outline width, the mixed fill and the mixed bar and then
+     * had them removed draws the same pixels as one that never had them, mixed and checked.
+     */
+    @Test
+    fun fr67_checkbox_outline_width_and_mixed_shape_default_unchanged() {
+        val square = Mutation.SetModifier(control, 0, ProtocolModifier.ShapeRole(ShapeRole.None))
+        DesignSystem.entries.forEach { system ->
+            listOf(
+                PropertyKind.Indeterminate to PropertyValue.Bool(true),
+                PropertyKind.Checked to PropertyValue.Bool(true),
+            ).forEach { state ->
+                val base = listOf(state, PropertyKind.ControlSize to size(18f, 18f))
+                var plain: java.awt.image.BufferedImage? = null
+                render(system, WidgetKind.Checkbox, base, extra = listOf(square)) { plain = it }
+                val given = listOf(
+                    PropertyKind.OutlineWidth to PropertyValue.Float(3f),
+                    PropertyKind.MixedFill to PropertyValue.Bool(false),
+                    PropertyKind.MixedBar to bar(2f, 3f, 1f),
+                )
+                val removed = given.map { (kind, _) -> Mutation.SetProp(control, kind, PropertyValue.None) }
+                render(system, WidgetKind.Checkbox, base + given, extra = listOf(square) + removed) { image ->
+                    val before = plain!!
+                    for (y in 0 until 18) for (x in 0 until 18) {
+                        assertEquals(before.getRGB(x, y), image.getRGB(x, y), "$system ($state): pixel ($x, $y)")
+                    }
+                }
+            }
+        }
+    }
+
     /** How many pixels of the 30 by 30 corner of `image` are within a small distance of `argb`. */
     private fun near(image: java.awt.image.BufferedImage, argb: Int): Int {
         var count = 0
@@ -570,6 +695,57 @@ class ControlColoursTest {
                 }
                 check(indicatorFound) { "$system: indicator ink not found at x=30" }
                 check(trackFound) { "$system: track green not found at x=170" }
+            }
+        }
+    }
+    /**
+     * A hit area larger than the control keeps the control at its own size. A 14 dp checkbox
+     * in a 26x21 dp target draws a 14x14 box in the middle of it, leaves the rest to the
+     * page, and still toggles from the target's corners.
+     */
+    @Test
+    fun fr67_checkbox_in_a_larger_hit_area_draws_its_own_size_centred() {
+        val handler = 7L
+        DesignSystem.entries.forEach { system ->
+            val mutations = listOf(
+                Mutation.SetTheme(Theme(system, system, ColorScheme.Light, false)),
+                Mutation.Create(root, WidgetKind.Box),
+                Mutation.SetModifier(root, 0, ProtocolModifier.Size(240f, 80f)),
+                Mutation.SetModifier(root, 1, ProtocolModifier.Background(Paint.Literal(white))),
+                Mutation.Create(control, WidgetKind.Checkbox),
+                Mutation.SetProp(control, PropertyKind.Checked, PropertyValue.Bool(true)),
+                Mutation.SetProp(control, PropertyKind.ControlSize, size(14f, 14f)),
+                Mutation.SetProp(control, PropertyKind.ContainerColor, literal(ink)),
+                Mutation.SetProp(control, PropertyKind.CheckColor, literal(white)),
+                Mutation.SetProp(control, PropertyKind.OnValueChange, PropertyValue.Integer(handler)),
+                Mutation.SetModifier(control, 0, ProtocolModifier.ShapeRole(ShapeRole.None)),
+                Mutation.SetModifier(control, 1, ProtocolModifier.Size(26f, 21f)),
+                Mutation.Insert(root, control, 0),
+            )
+            runComposeUiTest {
+                val connection = FakeHostConnection(mutations)
+                setContent { ComposeRustContent(rememberComposeRustHost(connection)) }
+                waitForIdle()
+                onNodeWithTag(nodeTestTag(control)).assertWidthIsEqualTo(26.dp)
+                onNodeWithTag(nodeTestTag(control)).assertHeightIsEqualTo(21.dp)
+
+                // The box spans x 6 to 20 and y 3.5 to 17.5; outside it the page shows.
+                val image = onNodeWithTag(nodeTestTag(root)).captureToImage().toAwtImage()
+                assertEquals(ink, image.getRGB(7, 5), "$system: the box's top left")
+                assertEquals(ink, image.getRGB(19, 16), "$system: the box's bottom right")
+                assertEquals(white, image.getRGB(1, 1), "$system: the hit area's corner is not drawn")
+                assertEquals(white, image.getRGB(3, 10), "$system: left of the box")
+                assertEquals(white, image.getRGB(23, 10), "$system: right of the box")
+                assertEquals(white, image.getRGB(13, 1), "$system: above the box")
+                assertEquals(white, image.getRGB(13, 19), "$system: below the box")
+
+                // Both corners of the target, outside the drawn box, still toggle it.
+                onNodeWithTag(nodeTestTag(control)).performTouchInput { click(Offset(1f, 1f)) }
+                waitForIdle()
+                onNodeWithTag(nodeTestTag(control)).performTouchInput { click(Offset(25f, 20f)) }
+                waitForIdle()
+                val toggles = connection.nodeEvents.filterIsInstance<HostEvent.ValueChanged>()
+                assertEquals(2, toggles.size, "$system: presses in the hit area: $toggles")
             }
         }
     }
