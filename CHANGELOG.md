@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### AVIF pictures are drawn on Windows
+
+No AVIF was read in a Windows app: the renderer's decoders were linked in, but the code that registers them was left out by the compiler. It is now kept, and the renderer's build fails if it goes missing.
+
+### A video on Windows ends, and says why it failed
+
+A video whose pictures nobody took, as in a hidden window, could stand still and never report `Ended`. The player now keeps it moving. A file that is not there is reported as `Network` and one with an unknown format as `Decode`; before, every failure said `Decode`. Each picture is also copied once less.
+
 ### On the web, `on_paste` is asked about the browser's own paste
 
 A field with `on_paste` took a paste from the keyboard shortcut or the browser's menu without asking the handler. The browser hands that text over in an event, and only reads of the clipboard were noticed. The handler is now asked first there too, and can refuse. See [#1271](https://github.com/DarkPyonix/compose-rust/issues/1271).
