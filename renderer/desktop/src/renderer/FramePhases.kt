@@ -388,21 +388,19 @@ internal inline fun framePhaseResizeDraw() {
     if (FRAME_PHASES) activeFramePhases?.let { phases -> if (phases.inFrame) phases.markResizeDraw() }
 }
 
-/** Runs the call that hands the drawn buffer to the display, as the present phase. */
-internal inline fun <T> framePhasePresent(present: () -> T): T {
-    if (FRAME_PHASES) {
-        val phases = activeFramePhases
-        if (phases != null) {
-            phases.begin(FramePhase.Present)
-            try {
-                return present()
-            } finally {
-                phases.end(FramePhase.Present)
-            }
-        }
+/** Runs [work] as one phase of the frame. */
+internal inline fun <T> framePhase(phase: FramePhase, work: () -> T): T {
+    val phases = if (FRAME_PHASES) activeFramePhases else null
+    if (FRAME_PHASES) phases?.begin(phase)
+    try {
+        return work()
+    } finally {
+        if (FRAME_PHASES) phases?.end(phase)
     }
-    return present()
 }
+
+/** Runs the call that hands the drawn buffer to the display, as the present phase. */
+internal inline fun <T> framePhasePresent(present: () -> T): T = framePhase(FramePhase.Present, present)
 
 /** The frame is presented, or there was nothing to draw: its record is written. */
 @Suppress("NOTHING_TO_INLINE")

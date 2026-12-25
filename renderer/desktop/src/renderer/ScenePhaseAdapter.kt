@@ -1,8 +1,9 @@
 package dev.darkpyonix.composerust.runtime
 
-// The one place the renderer meets the scene's phase callback. The scene's render runs
-// recomposition, layout and drawing in one call, so only the scene can say where each one
-// starts and ends. The Compose fork gives its scene a small observer for that; it is not part
+// The one place the renderer meets the scene's phase callback. A window the renderer draws
+// itself runs recomposition, layout and drawing one after the other and records each there
+// (SceneFrames). Where the toolkit's own window draws the scene, all three are inside one call
+// of the toolkit's, so only it can say where each one starts and ends. The Compose fork gives its scene a small observer for that; it is not part
 // of Compose's stable API, so everything that touches it stays in this file, and moving the
 // fork's pin is the only change it ever needs.
 //
