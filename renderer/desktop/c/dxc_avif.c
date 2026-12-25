@@ -73,8 +73,10 @@ static void dxc_avif_install(void) {
 // Run before main, in the C runtime's own initialiser table on Windows, where the MSVC
 // runtime is the one that starts the program.
 #if defined(_MSC_VER)
+// Not static: nothing refers to it, and clang leaves out a static nobody refers to, section
+// and all, which left this never run.
 #pragma section(".CRT$XCU", read)
-__declspec(allocate(".CRT$XCU")) static void (*const dxc_avif_install_entry)(void) = dxc_avif_install;
+__declspec(allocate(".CRT$XCU")) void (*const dxc_avif_install_entry)(void) = dxc_avif_install;
 #else
 __attribute__((constructor)) static void dxc_avif_install_at_start(void) { dxc_avif_install(); }
 #endif

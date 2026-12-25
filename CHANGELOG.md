@@ -6,6 +6,38 @@
 
 On every platform but Android, a registered font file is copied into Skia once and every typeface made for the face shares that copy. Before, the renderer also kept the file's bytes for as long as the face was registered: 7.1 MB in a macOS process that bundles that much.
 
+### A Windows window wears its icon at the sizes Windows asks for
+
+An app's icon, often 1024 pixels wide, was handed to Windows as it was, for the task bar and the caption alike. The window now makes both sizes for its display and makes them again when it moves to a display with another scale. (#1270)
+
+### In macOS full screen, the GraalVM window has no toolbar band
+
+`WindowSafeArea.top` stayed at the height of the title bar in full screen, where there is none. It is now 0 there and comes back in a window. (#1170)
+
+### `DXC_LEGACY_RESIZE` is gone
+
+It brought back the stretched picture of an old resize on the GraalVM macOS window. There is one way to resize now.
+
+### AVIF pictures are drawn on Windows
+
+No AVIF was read in a Windows app: the renderer's decoders were linked in, but the code that registers them was left out by the compiler. It is now kept, and the renderer's build fails if it goes missing.
+
+### A video on Windows ends, and says why it failed
+
+A video whose pictures nobody took, as in a hidden window, could stand still and never report `Ended`. The player now keeps it moving. A file that is not there is reported as `Network` and one with an unknown format as `Decode`; before, every failure said `Decode`. Each picture is also copied once less.
+
+### On the web, `on_paste` is asked about the browser's own paste
+
+A field with `on_paste` took a paste from the keyboard shortcut or the browser's menu without asking the handler. The browser hands that text over in an event, and only reads of the clipboard were noticed. The handler is now asked first there too, and can refuse. See [#1271](https://github.com/DarkPyonix/compose-rust/issues/1271).
+
+### The macOS start report names the first frame a window drew
+
+A macOS window draws its first frame before it is on the screen, and `compose-rust: first frame drawn` was printed only for the one after it. A run that ended early could end without the line. It is now printed for the first frame.
+
+### A mouse wheel is no longer reported as a drag
+
+A node with `on_nested_scroll` could hear a mouse wheel's steps as `Drag` with no pointer type. It happened when the wheel turned again at the moment the scroll before it ended. Those steps now say `Wheel` and `Mouse`, as the others do.
+
 ### Video frames are copied once less on Linux, Windows and the web
 
 A decoded video frame is drawn from the picture the player gave. Before, these three copied each frame into a second bitmap and drew that, eight megabytes for a 1080p frame.
@@ -17,6 +49,10 @@ A `TextField` with `on_paste` could take a paste without asking it when the clip
 ### A dialog's own surface moves with it, and keeps its colour
 
 A `Dialog` with its own `background`, `border` or `shadow` now fades and grows in as one piece. Before, that surface was drawn at full size on the first frame, empty, and only its content came in. A raised container with its own `background` is also drawn in that colour under Material 3 and Deepin, which covered it with the tone they give raised surfaces. The shadow stays.
+
+### iOS opens a system menu without a call that could crash
+
+Opening a system menu on iOS called a method that returns nothing as if it returned an object, which could end the application. It now makes the call directly. See [#1273](https://github.com/DarkPyonix/compose-rust/issues/1273).
 
 ### A git revision gets the renderer built from its own code
 

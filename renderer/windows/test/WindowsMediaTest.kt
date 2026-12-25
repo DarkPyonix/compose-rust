@@ -7,6 +7,7 @@ import dev.darkpyonix.composerust.foundation.MediaSourceSpec
 import dev.darkpyonix.composerust.protocol.MediaErrorCode
 import dev.darkpyonix.composerust.ui.platform.MediaFoundation
 import dev.darkpyonix.composerust.ui.platform.WindowsMediaEngine
+import dev.darkpyonix.composerust.ui.platform.mediaErrorCode
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -41,6 +42,10 @@ class WindowsMediaTest {
         println("fr96: no Media Foundation on this machine; the player is Unavailable here")
         return false
     }
+
+    /** What the player said, why it failed, and whether the machine has anything to play sound on. */
+    private fun said(events: RecordedEvents) =
+        "said ${events.said}, ${events.failureMessage}; ${platform.windows.waveOutGetNumDevs()} sound outputs"
 
     private fun opened(video: Boolean, source: MediaSourceSpec, events: RecordedEvents): MediaEngine {
         val engine = WindowsMediaEngine(video = video, events = events)
@@ -97,7 +102,7 @@ class WindowsMediaTest {
         once.setMuted(true)
         once.play()
         spin(4.0) { once.poll(); "ended" in ends.said }
-        assertTrue("ended" in ends.said, "said ${ends.said}")
+        assertTrue("ended" in ends.said, said(ends))
         once.release()
 
         val loops = RecordedEvents()
@@ -141,7 +146,7 @@ class WindowsMediaTest {
         if (!available()) return
         val events = RecordedEvents()
         val engine = opened(video = false, bytes = MediaFixtures.sound, events = events)
-        assertTrue("ready" in events.said, "said ${events.said}")
+        assertTrue("ready" in events.said, said(events))
         assertTrue(abs(engine.durationMs - MediaFixtures.SOUND_DURATION_MS) <= 80, "length ${engine.durationMs}")
         engine.seek(1500)
         spin(2.0) { engine.poll(); abs(engine.positionMs - 1500) <= 100 }
@@ -149,8 +154,20 @@ class WindowsMediaTest {
         engine.setMuted(true)
         engine.play()
         spin(3.0) { engine.poll(); "ended" in events.said }
-        assertTrue("ended" in events.said, "said ${events.said}")
+        assertTrue("ended" in events.said, said(events))
         engine.release()
+    }
+
+    /** The engine calls a missing file and unknown bytes the same; the HRESULT beside it does not. */
+    @Test
+    fun fr96_errors_are_told_apart_by_their_result_windows() {
+        assertEquals(MediaErrorCode.Network, mediaErrorCode(4, 0x80070003u.toInt()))
+        assertEquals(MediaErrorCode.Network, mediaErrorCode(4, 0x80072EE7u.toInt()))
+        assertEquals(MediaErrorCode.Network, mediaErrorCode(2, 0))
+        assertEquals(MediaErrorCode.Decode, mediaErrorCode(4, 0xC00D36C4u.toInt()))
+        assertEquals(MediaErrorCode.Decode, mediaErrorCode(3, 0))
+        assertEquals(MediaErrorCode.Unsupported, mediaErrorCode(4, 0xC00D5212u.toInt()))
+        assertEquals(MediaErrorCode.NotAllowed, mediaErrorCode(5, 0))
     }
 
     @Test
@@ -159,19 +176,19 @@ class WindowsMediaTest {
         val missing = RecordedEvents()
         val nowhere = opened(video = true, source = MediaSourceSpec.Url("file:///C:/compose-rust-missing/clip.mp4"), events = missing)
         spin(5.0) { nowhere.poll(); missing.failure != null }
-        assertEquals(MediaErrorCode.Network, missing.failure)
+        assertEquals(MediaErrorCode.Network, missing.failure, said(missing))
         nowhere.release()
 
         val broken = RecordedEvents()
         val garbage = opened(video = true, bytes = MediaFixtures.garbage, events = broken)
         spin(5.0) { garbage.poll(); broken.failure != null }
-        assertEquals(MediaErrorCode.Decode, broken.failure)
+        assertEquals(MediaErrorCode.Decode, broken.failure, said(broken))
         garbage.release()
 
         // Still here, and a player made afterwards still plays.
         val after = RecordedEvents()
         val next = opened(video = false, bytes = MediaFixtures.tone, events = after)
-        assertTrue("ready" in after.said, "said ${after.said}")
+        assertTrue("ready" in after.said, said(after))
         next.release()
     }
 
