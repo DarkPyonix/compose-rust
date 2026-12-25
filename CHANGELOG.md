@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Variables with the project's old name are no longer read
+
+`DIOXUS_COMPOSE_RENDERER_DIR`, `DIOXUS_COMPOSE_CACHE_DIR` and `DIOXUS_COMPOSE_AUTOEXIT_MS` do nothing now. Use `COMPOSE_RUST_RENDERER_DIR`, `COMPOSE_RUST_CACHE_DIR` and `COMPOSE_RUST_AUTOEXIT_MS`. The build warned about the first two since the rename.
+
 ### Video frames are copied once less on Linux, Windows and the web
 
 A decoded video frame is drawn from the picture the player gave. Before, these three copied each frame into a second bitmap and drew that, eight megabytes for a 1080p frame.
