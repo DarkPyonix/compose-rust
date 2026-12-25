@@ -3,8 +3,13 @@
 #
 # Runs the Android webview cases on the device or emulator adb sees: installs the probe app,
 # starts it once per mode and waits for each verdict in logcat. "webview probe: ok" passes;
-# "webview probe: N failed", or no verdict in 180 s, fails. Every "webview probe:" line is
-# printed.
+# "webview probe: N failed", an app that is gone, or no verdict in 180 s, fails. Every
+# "webview probe:" line is printed.
+#
+# Android ends an app together with a system process whose content provider it uses. On a new
+# emulator Google Play services restarts while the cases run, and it is the provider of
+# WebView's fonts. That says nothing of the renderer, so a mode the system ended for that
+# reason, by its own log, is run again, once.
 #
 # The modes: `shared` (the cases every system passes the same way, and the application scheme
 # reported as app://), `process-gone` (the render process is killed), and `unavailable`, run with
@@ -30,8 +35,14 @@ activity=dev.darkpyonix.composerust.ui.platform.WebViewProbeActivity
 
 adb install -r "$apk" >/dev/null
 
+# The system's log line for ending the app because a provider it used died, if there is one.
+ended_with_provider() {
+    adb logcat -d -s ActivityManager:I |
+        grep -E "Killing [0-9]+:$package/[^ ]+ \(adj [0-9-]+\): depends on provider" | head -1 || true
+}
+
 run_mode() {
-    local mode="$1" lines=""
+    local mode="$1" again="${2:-}" lines="" seen="" ended=""
     adb shell am force-stop "$package"
     adb logcat -c
     adb shell am start -n "$package/$activity" --es mode "$mode" >/dev/null
@@ -43,11 +54,26 @@ run_mode() {
             grep -qE 'webview probe: ok$' <<<"$lines"
             return
         fi
+        if adb shell pidof "$package" >/dev/null; then
+            seen=1
+        elif [[ -n "$seen" ]]; then
+            ended="$(ended_with_provider)"
+            if [[ -n "$ended" && -z "$again" ]]; then
+                echo "run-probe.sh: the system ended the app in the $mode cases, running them again: $ended" >&2
+                run_mode "$mode" again
+                return
+            fi
+            break
+        fi
         sleep 1
     done
     echo "== $mode"
     echo "$lines"
-    echo "run-probe.sh: no verdict from the $mode cases in 180 s" >&2
+    if [[ -n "$seen" ]] && ! adb shell pidof "$package" >/dev/null; then
+        echo "run-probe.sh: the app ended before a verdict from the $mode cases ${ended:+($ended)}" >&2
+    else
+        echo "run-probe.sh: no verdict from the $mode cases in 180 s" >&2
+    fi
     # What the app and the system said of it. The last lines of the whole log are three
     # minutes after the start and say nothing of it.
     adb logcat -d | grep -E "$package|AndroidRuntime|WebViewFactory|WebViewUpdate|ANR in|ActivityManager: (Start proc|Process|Killing)" | tail -200 >&2 || true
@@ -57,6 +83,20 @@ run_mode() {
 # The package the system draws WebViews from now, e.g. com.google.android.webview.
 webview_package() {
     adb shell dumpsys webviewupdate | sed -n 's/^ *Current WebView package (name, version): (\([^,]*\),.*/\1/p' | head -1
+}
+
+# Waits up to 120 s until the system has noticed that no package provides WebView, which it says
+# in the log. `pm disable-user` returns before that, and an app started in between is given the
+# package that was just turned off and crashes in it. Clear the log before turning it off.
+wait_no_webview() {
+    for _ in $(seq 1 120); do
+        if adb logcat -d -s WebViewUpdateServiceImpl:E | grep -q 'Could not find valid WebView package'; then
+            return 0
+        fi
+        sleep 1
+    done
+    echo "run-probe.sh: the system still had a WebView 120 s after $provider was disabled" >&2
+    return 1
 }
 
 lifecycle_activity=dev.darkpyonix.composerust.ui.platform.LifecycleProbeActivity
@@ -134,8 +174,9 @@ if [[ -z "$provider" ]]; then
     status=1
 else
     trap 'adb shell pm enable "$provider" >/dev/null 2>&1 || true; restore_power' EXIT
+    adb logcat -c
     adb shell pm disable-user --user 0 "$provider" >/dev/null
-    run_mode unavailable || status=1
+    { wait_no_webview && run_mode unavailable; } || status=1
     adb shell pm enable "$provider" >/dev/null
 fi
 exit "$status"

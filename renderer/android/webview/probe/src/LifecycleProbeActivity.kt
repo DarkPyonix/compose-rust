@@ -105,6 +105,9 @@ class LifecycleProbeActivity : Activity() {
     }
 
     override fun onDestroy() {
+        // Said because the next Activity starts with nothing recorded: the bits are
+        // ActivityInfo.CONFIG_*, and 0 is an end that no configuration change asked for.
+        log("ended, configuration changes 0x${changingConfigurations.toUInt().toString(16)}")
         powerMode?.dispose()
         powerMode = null
         super.onDestroy()
