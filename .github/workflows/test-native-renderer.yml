@@ -17,6 +17,13 @@
 #                              executable as well.
 #   ios                        the Kotlin/Native archive as an XCFramework.
 #
+# Every desktop row ships twice: as above, with no webview linked at all, and as
+# <target>-webview, built with web content for applications that turn on the crate's
+# `webview` feature, whose build script then downloads that one. iOS is one package, as the
+# application's own build compiles the webview wiring in or leaves it out. A promotion from
+# renderer-dev carries both variants of every desktop row, as publish-schema-renderer.yml
+# puts both there.
+#
 # The crate stays an ordinary crate that builds with no renderer present, and each
 # renderer ships as a checksummed tarball on the release for its tag. The build script
 # links whichever kind the tarball holds.
@@ -59,6 +66,14 @@ on:
 
 permissions:
   contents: read
+
+env:
+  # Maven Central answers a runner's shared address "429 Too Many Requests" for minutes.
+  # The Kotlin toolchain (Amper) takes its Maven Central URL from this variable, for what it
+  # fetches for itself (the compiler, build tools, compiler plugins, the Kotlin/Native
+  # distribution) and for the Central it adds to every module, so all of it comes from
+  # Google's mirror of Central instead (scripts/tests/amper-central-mirror.test.sh).
+  KOTLIN_DEFAULT_MAVEN_CENTRAL_URL: https://maven-central.storage-download.googleapis.com/maven2
 
 jobs:
   # Heavy: runs only when asked for (the run-heavy-ci label on a pull request, or any other
@@ -143,7 +158,7 @@ jobs:
 
       # A tag whose renderers develop has already built is released with those, not built
       # again: publish-schema-renderer.yml put them on renderer-dev under the tag's schema
-      # hash. They are taken only when all five are there, each matches its .sha256, and
+      # hash and renderer tree. They are taken only when all nine are there, each matches its .sha256, and
       # they were built from the same renderer/ tree as the tag, so what ships is what this
       # commit would have built. Anything else and every build below runs as it always has.
       # The single-executable check still runs on the promoted tarballs.
@@ -155,7 +170,7 @@ jobs:
         run: |
           set -euo pipefail
           ./.github/scripts/schema-renderer.sh promote "$(cat compose-rust/schema-hash.txt)" \
-            "$GITHUB_REF_NAME" "$(git rev-parse HEAD:renderer)" "$RUNNER_TEMP/promoted" | tee -a "$GITHUB_OUTPUT"
+            "$(git rev-parse HEAD:renderer)" "$GITHUB_REF_NAME" "$RUNNER_TEMP/promoted" | tee -a "$GITHUB_OUTPUT"
 
       # One artifact per target under the name its build job gives it, so the
       # single-executable check and the release take them exactly as they take a build's.
@@ -195,6 +210,42 @@ jobs:
             ${{ runner.temp }}/promoted/compose-rust-renderer-${{ github.ref_name }}-windows-x64.tar.gz
             ${{ runner.temp }}/promoted/compose-rust-renderer-${{ github.ref_name }}-windows-x64.tar.gz.sha256
           retention-days: 7
+      - name: Hand on the promoted macOS renderer with webview
+        if: steps.promote.outputs.promoted == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: compose-rust-renderer-${{ github.ref_name }}-macos-aarch64-webview
+          path: |
+            ${{ runner.temp }}/promoted/compose-rust-renderer-${{ github.ref_name }}-macos-aarch64-webview.tar.gz
+            ${{ runner.temp }}/promoted/compose-rust-renderer-${{ github.ref_name }}-macos-aarch64-webview.tar.gz.sha256
+          retention-days: 7
+      - name: Hand on the promoted Linux x64 renderer with webview
+        if: steps.promote.outputs.promoted == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: compose-rust-renderer-${{ github.ref_name }}-linux-x64-webview
+          path: |
+            ${{ runner.temp }}/promoted/compose-rust-renderer-${{ github.ref_name }}-linux-x64-webview.tar.gz
+            ${{ runner.temp }}/promoted/compose-rust-renderer-${{ github.ref_name }}-linux-x64-webview.tar.gz.sha256
+          retention-days: 7
+      - name: Hand on the promoted Linux arm64 renderer with webview
+        if: steps.promote.outputs.promoted == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: compose-rust-renderer-${{ github.ref_name }}-linux-arm64-webview
+          path: |
+            ${{ runner.temp }}/promoted/compose-rust-renderer-${{ github.ref_name }}-linux-arm64-webview.tar.gz
+            ${{ runner.temp }}/promoted/compose-rust-renderer-${{ github.ref_name }}-linux-arm64-webview.tar.gz.sha256
+          retention-days: 7
+      - name: Hand on the promoted Windows renderer with webview
+        if: steps.promote.outputs.promoted == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: compose-rust-renderer-${{ github.ref_name }}-windows-x64-webview
+          path: |
+            ${{ runner.temp }}/promoted/compose-rust-renderer-${{ github.ref_name }}-windows-x64-webview.tar.gz
+            ${{ runner.temp }}/promoted/compose-rust-renderer-${{ github.ref_name }}-windows-x64-webview.tar.gz.sha256
+          retention-days: 7
       - name: Hand on the promoted iOS renderer
         if: steps.promote.outputs.promoted == 'true'
         uses: actions/upload-artifact@v4
@@ -228,6 +279,33 @@ jobs:
     uses: ./.github/workflows/static-renderer.yml
     with:
       target: linux-arm64
+
+  # The same three with web content, packaged as <target>-webview. Packaging checks each
+  # archive's symbols against its variant, and an application on each reports which webview
+  # libraries it loaded before and after its first WebView node.
+  macos-static-webview:
+    needs: changed
+    if: needs.changed.outputs.renderer == 'true' && needs.changed.outputs.macos != 'false' && needs.changed.outputs.promoted != 'true'
+    uses: ./.github/workflows/static-renderer.yml
+    with:
+      target: macos-aarch64
+      webview: true
+
+  linux-static-webview:
+    needs: changed
+    if: needs.changed.outputs.renderer == 'true' && needs.changed.outputs.promoted != 'true'
+    uses: ./.github/workflows/static-renderer.yml
+    with:
+      target: linux-x64
+      webview: true
+
+  linux-arm64-static-webview:
+    needs: changed
+    if: needs.changed.outputs.renderer == 'true' && needs.changed.outputs.promoted != 'true'
+    uses: ./.github/workflows/static-renderer.yml
+    with:
+      target: linux-arm64
+      webview: true
 
   # Every compose-rust desktop application is one executable. This builds one the way a
   # consumer does, with no build script of its own and no variable pointing anywhere, from
@@ -263,7 +341,7 @@ jobs:
         # halves are what a desktop already has.
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
+          bash .github/scripts/apt-update.sh
           sudo apt-get install -y build-essential pkg-config \
             libx11-dev libxext-dev libgl1-mesa-dev libegl-dev libfontconfig1-dev libfreetype-dev \
             fonts-noto-cjk libgl1-mesa-dri xvfb xauth
@@ -315,6 +393,16 @@ jobs:
     needs: changed
     if: needs.changed.outputs.renderer == 'true' && !inputs.windows_kit_built && needs.changed.outputs.promoted != 'true'
     uses: ./.github/workflows/windows-static.yml
+
+  # The Windows kit with web content, released as windows-x64-webview. Its own Compose build
+  # job comes from the cache the one above fills.
+  windows-static-webview:
+    needs: changed
+    if: needs.changed.outputs.renderer == 'true' && needs.changed.outputs.promoted != 'true'
+    uses: ./.github/workflows/windows-static.yml
+    with:
+      part: kit
+      webview: true
 
   # Whether that renderer's window is sharp at every display scale: the renderer checks its own
   # marker scene against the screen at 100%, 125%, 150% and 200%, built with and without the
@@ -376,8 +464,6 @@ jobs:
           ls -la "$fixture/target/release/hidpi.exe" "$fixture/target/no-manifest/release/hidpi.exe" "$tools/set-display-scale.exe"
 
       - name: The window draws in device pixels at every scale and follows a change of scale
-        env:
-          DXC_D3D12_WARP: '1'
         run: |
           set -o pipefail
           fixture=compose-rust/tests/fixtures/hidpi
@@ -413,12 +499,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Cache the Kotlin toolchain, konan and Maven dependencies
+      - uses: ./.github/actions/maven-mirror
+
+      - name: Work out Amper's cache
+        id: amper
+        uses: ./.github/actions/amper-cache
+
+      - name: Restore Amper's toolchain and downloads
+        # Before the first Amper call, so a warm run fetches nothing from Maven Central.
+        id: amper-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.amper.outputs.dir }}
+          key: ${{ steps.amper.outputs.key }}
+          restore-keys: ${{ steps.amper.outputs.prefix }}
+
+      - name: Cache konan and the Maven dependencies
         id: cache-1
         uses: actions/cache/restore@v4
         with:
           path: |
-            ~/Library/Caches/JetBrains/Kotlin
             ~/.konan
             ~/.m2/repository
           key: kotlin-ios-${{ hashFiles('renderer/kotlin', 'renderer/libs.versions.toml', 'renderer/**/module.yaml') }}
@@ -430,6 +530,10 @@ jobs:
         env:
           DXC_RETRY_LOG: ${{ runner.temp }}/amper-test-retry.log
         run: ./scripts/retry-resolution.sh ./kotlin test -m ios
+
+      - name: Install what the AVIF decoder is built with
+        shell: bash
+        run: bash .github/scripts/install-avif-tools.sh
 
       - name: Build the simulator archive
         run: ./renderer/desktop/scripts/build-ios.sh
@@ -449,6 +553,13 @@ jobs:
         run: |
           ./renderer/desktop/scripts/ios-smoke-test.sh \
             --navigation --screenshot "${RUNNER_TEMP}/ios-navigation.png"
+
+      - name: Simulator run to the background and back (FR-93)
+        # Another application comes to the front and this one returns, and the host has to
+        # hear each once, in order.
+        env:
+          DXC_REQUIRE_IOS_SIMULATOR: '1'
+        run: bash scripts/tests/ios-lifecycle-simulator.test.sh
 
       - name: Package the iOS renderer as an XCFramework
         # Both slices in one bundle, which is the only form Xcode links directly. A bare
@@ -485,15 +596,22 @@ jobs:
             ${{ runner.temp }}/ios-navigation.png
           retention-days: 7
 
-      - name: Save the Kotlin toolchain, konan and Maven dependencies (not from a pull request)
+      - name: Save konan and the Maven dependencies (not from a pull request)
         if: github.event_name != 'pull_request' && steps.cache-1.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: |
-            ~/Library/Caches/JetBrains/Kotlin
             ~/.konan
             ~/.m2/repository
           key: ${{ steps.cache-1.outputs.cache-primary-key }}
+
+      - name: Keep Amper's toolchain and downloads for the next run
+        # Saved even when a step above failed: what Amper fetched before it is still good.
+        if: always() && github.event_name != 'pull_request' && steps.amper-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.amper.outputs.dir }}
+          key: ${{ steps.amper-cache.outputs.cache-primary-key }}
 
   # Everything below runs only for a version tag, and only after every platform above has
   # built and smoke tested. A crates.io version can be yanked but never replaced, and the
@@ -502,7 +620,7 @@ jobs:
   # never be made to work.
   release:
     name: Attach the renderer to the GitHub release
-    needs: [changed, windows-static, macos-static, linux-static, linux-arm64-static, single-executable, ios]
+    needs: [changed, windows-static, macos-static, linux-static, linux-arm64-static, single-executable, ios, windows-static-webview, macos-static-webview, linux-static-webview, linux-arm64-static-webview]
     # Every job above has to have succeeded, as before. The one exception is a release
     # whose renderers were promoted from renderer-dev: then the build jobs did not run, and
     # what has to have succeeded is the promotion and the single-executable check of the

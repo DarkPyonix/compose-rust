@@ -32,7 +32,7 @@ import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.platform.LocalLocalization
 import androidx.compose.ui.platform.PlatformLocalization
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.scene.CanvasLayersComposeScene
+import dev.darkpyonix.composerust.ui.SceneFrames
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.rightClick
@@ -204,11 +204,12 @@ class NativeContextMenuTest {
     @Test
     fun fr33_1_a_right_click_from_the_window_reaches_the_scene_as_secondary() {
         val pressed = mutableListOf<PointerButton?>()
-        val scene = CanvasLayersComposeScene(
+        val sceneFrames = SceneFrames(
             density = Density(1f),
             size = IntSize(100, 100),
-            coroutineContext = Dispatchers.Unconfined,
+            work = Dispatchers.Unconfined,
         )
+        val scene = sceneFrames.scene
         try {
             scene.setContent {
                 Box(
@@ -223,14 +224,14 @@ class NativeContextMenuTest {
                 )
             }
             val surface = Surface.makeRasterN32Premul(100, 100)
-            scene.render(surface.canvas.asComposeCanvas(), 0L)
+            sceneFrames.render(surface.canvas.asComposeCanvas(), 0L)
             scene.receive(event(WindowEvent.POINTER_DOWN, 2 or WindowEvent.SECONDARY_BUTTON))
             scene.receive(event(WindowEvent.POINTER_UP, WindowEvent.SECONDARY_BUTTON))
             scene.receive(event(WindowEvent.POINTER_DOWN, 1))
             scene.receive(event(WindowEvent.POINTER_UP, 0))
             assertEquals<List<PointerButton?>>(listOf(PointerButton.Secondary, PointerButton.Primary), pressed)
         } finally {
-            scene.close()
+            sceneFrames.close()
         }
     }
 

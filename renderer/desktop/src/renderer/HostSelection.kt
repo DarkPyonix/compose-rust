@@ -164,9 +164,14 @@ private fun SelectedWhole(
             awaitEachGesture {
                 // Seen on the way down, before a button inside takes the press, and left
                 // unconsumed so that button still answers it.
-                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                 selected = true
                 focus.requestFocus()
+                // Taken on the way back up, once whatever is inside has answered it. The region
+                // around would otherwise start a selection of its own from this press, in the
+                // space between its texts, and take the focus from this node.
+                val main = awaitPointerEvent(PointerEventPass.Main)
+                main.changes.firstOrNull { it.id == down.id && it.pressed }?.consume()
             }
         }
         .onKeyEvent { event ->

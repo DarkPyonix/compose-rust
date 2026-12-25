@@ -1,8 +1,8 @@
 package dev.darkpyonix.composerust.foundation
 
+import dev.darkpyonix.composerust.ui.pressSurface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -176,9 +176,9 @@ private fun TimeDial(
                 val selected = mark == minute - minute % 5
                 Box(
                     Modifier
+                        .pressSurface(theme, theme.shape(ShapeRole.Full), enabled = enabled) { onPick(hour * 60L + mark) }
                         .clip(theme.shape(ShapeRole.Full))
                         .background(if (selected) theme.color(ColorRole.Primary) else face)
-                        .clickable(enabled = enabled) { onPick(hour * 60L + mark) }
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 ) {
                     ThemedText(

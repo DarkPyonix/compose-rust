@@ -494,6 +494,85 @@ class SpanFontFeaturesTest {
             withFeatures <= without + 8,
             "reading a text with a feature table allocated $withFeatures bytes where one without took $without",
         )
+
+        // Neither costs anything at all once nothing changes: the read gives back what it
+        // gave the last time, rather than leaving the JIT to find that the copy was not needed.
+        for ((name, node) in listOf("with a feature table" to featured, "without one" to plain)) {
+            assertSame(node.textInput(), node.textInput(), "a text $name was read as a new input though nothing changed")
+            val (bytes, overhead) = steadyRead(node)
+            assertEquals(
+                0L,
+                (bytes - overhead) / READS,
+                "reading a text $name that did not change allocated $bytes bytes over $READS reads, " +
+                    "where a loop that reads nothing allocated $overhead",
+            )
+        }
+    }
+
+    @Test
+    fun fr88_text_input_is_read_again_when_what_it_is_set_from_changes() {
+        val nodes = NodeTable()
+        nodes.apply(Mutation.Create(FIRST, WidgetKind.Text))
+        nodes.apply(Mutation.SetProp(FIRST, PropertyKind.Text, PropertyValue.Text("0000 0000")))
+        val node = nodes.node(FIRST)!!
+        var last = node.textInput()
+        assertSame(last, node.textInput())
+
+        fun changed(why: String): dev.darkpyonix.composerust.foundation.TextInput {
+            val next = node.textInput()
+            assertTrue(next !== last, "the text kept its old input after $why")
+            assertSame(next, node.textInput(), "the text was read as a new input twice after $why")
+            last = next
+            return next
+        }
+
+        nodes.apply(Mutation.SetProp(FIRST, PropertyKind.Text, PropertyValue.Text("1111 1111")))
+        assertEquals("1111 1111", changed("its string changed").text)
+
+        val spans = runs(spanRecord(0, 4), spanRecord(5, 4))
+        nodes.apply(Mutation.SetProp(FIRST, spans.first, spans.second))
+        assertEquals(2, changed("runs arrived").runs.size)
+
+        val blob = features(table(1 to record("tnum", 1)))
+        nodes.apply(Mutation.SetProp(FIRST, blob.first, blob.second))
+        assertEquals(mapOf(1 to "tnum 1"), changed("a run feature table arrived").runFontFeatures)
+
+        nodes.apply(Mutation.SetProp(FIRST, PropertyKind.FontSize, PropertyValue.Float(SIZE)))
+        assertEquals(SIZE, changed("its size was set").fontSize)
+
+        nodes.apply(Mutation.SetProp(FIRST, PropertyKind.FontSize, PropertyValue.None))
+        assertNull(changed("its size was taken away").fontSize)
+
+        nodes.apply(Mutation.SetProp(FIRST, blob.first, PropertyValue.None))
+        assertEquals(emptyMap(), changed("its run feature table was taken away").runFontFeatures)
+
+        // A style inherited from a parent is part of what the text is set from as well. An
+        // equal style is the same style, whoever made it.
+        val bold = dev.darkpyonix.composerust.ui.node.InheritedTextStyle(fontWeight = 700)
+        val inherited = node.textInput(bold)
+        assertTrue(inherited !== last, "the text kept its old input when it came to inherit another style")
+        assertEquals(700, inherited.fontWeight)
+        assertSame(inherited, node.textInput(dev.darkpyonix.composerust.ui.node.InheritedTextStyle(fontWeight = 700)))
+        assertNull(changed("it stopped inheriting a style").fontWeight)
+        assertEquals(emptyList(), nodes.drainErrors())
+    }
+
+    /**
+     * What [READS] reads of [node]'s input allocate once it is warm, and what a loop of as
+     * many turns that reads nothing allocates on the same thread, so the counter's own cost
+     * can be taken off.
+     */
+    private fun steadyRead(node: dev.darkpyonix.composerust.ui.node.Node): Pair<Long, Long> {
+        var sink = 0
+        repeat(READS.toInt()) { sink += node.textInput().runFontFeatures.size }
+        val idleBefore = threads.currentThreadAllocatedBytes
+        repeat(READS.toInt()) { sink += it and 1 }
+        val overhead = threads.currentThreadAllocatedBytes - idleBefore
+        val before = threads.currentThreadAllocatedBytes
+        repeat(READS.toInt()) { sink += node.textInput().runFontFeatures.size }
+        val bytes = threads.currentThreadAllocatedBytes - before
+        check(sink >= 0)
+        return bytes to overhead
     }
 
     @Test
@@ -555,5 +634,6 @@ class SpanFontFeaturesTest {
         const val FIRST = 2
         const val DIGITS = 51
         const val SIZE = 20f
+        const val READS = 50_000L
     }
 }

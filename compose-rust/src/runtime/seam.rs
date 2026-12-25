@@ -153,6 +153,22 @@ impl Batch {
         placement: Option<MessagePlacement>,
         offset_dp: Option<f32>,
     ) {
+        self.show_window_message(handler_id, text, action, duration, placement, offset_dp, 0);
+    }
+
+    /// Writes one transient message for the `Window` node `window_id`, or for the main
+    /// window when it is 0, which is what [`Batch::show_placed_message`] writes.
+    #[allow(clippy::too_many_arguments)]
+    pub fn show_window_message(
+        &mut self,
+        handler_id: u64,
+        text: &str,
+        action: &str,
+        duration: MessageDuration,
+        placement: Option<MessagePlacement>,
+        offset_dp: Option<f32>,
+        window_id: u32,
+    ) {
         self.write(Mutation::ShowMessage {
             handler_id,
             text,
@@ -160,6 +176,7 @@ impl Batch {
             duration,
             placement,
             offset_dp,
+            window_id,
         });
     }
 
@@ -314,6 +331,82 @@ impl Batch {
     /// focus did is reported to the node's focus handler.
     pub fn focus_native_view(&mut self, node_id: u32, focus: bool) {
         self.write(Mutation::FocusNativeView { node_id, focus });
+    }
+
+    /// Writes one command to the media player of the `VideoPlayer` or `AudioPlayer` node
+    /// `node_id`: play, pause, go to `position_ms` from the start (`Seek`), or move by
+    /// `position_ms` from where it is (`SeekBy`, negative going back). `position_ms` is not
+    /// written for `Play` and `Pause`. What the player did is reported to the node's state
+    /// handler.
+    pub fn media_action(&mut self, node_id: u32, op: crate::schema::MediaOp, position_ms: i64) {
+        self.write(Mutation::MediaAction {
+            node_id,
+            op,
+            position_ms,
+        });
+    }
+
+    /// Writes one request to the page of the `WebView` node `node_id`: reload, stop, go
+    /// back or forward, or zoom to `value` (read only by `WebViewOp::SetZoom`).
+    #[cfg(feature = "webview")]
+    pub fn web_view_action(&mut self, node_id: u32, op: crate::schema::WebViewOp, value: f32) {
+        self.write(Mutation::WebViewAction { node_id, op, value });
+    }
+
+    /// Writes one JSON text for the page's bridge of the `WebView` node `node_id`. An inline
+    /// text too long for one record fails the batch with `LengthOverflow`; check it first
+    /// with [`crate::protocol::web_text_command_len`] and register a longer one as a `Bytes`
+    /// asset, which [`crate::web_view`] does for an application.
+    #[cfg(feature = "webview")]
+    pub fn web_post_message(&mut self, node_id: u32, json: crate::protocol::WebTextBody<'_>) {
+        self.write(Mutation::WebPostMessage { node_id, json });
+    }
+
+    /// Writes one script to run in the page of the `WebView` node `node_id`, answered once
+    /// by a `WebScriptResult` carrying `request_id`. A longer script than one record holds
+    /// goes as a `Bytes` asset, as for [`web_post_message`](Self::web_post_message).
+    #[cfg(feature = "webview")]
+    pub fn web_evaluate_javascript(
+        &mut self,
+        node_id: u32,
+        request_id: u32,
+        script: crate::protocol::WebTextBody<'_>,
+    ) {
+        self.write(Mutation::WebEvaluateJavascript {
+            node_id,
+            request_id,
+            script,
+        });
+    }
+
+    /// Writes the answer to the page's request `request_id`. `headers` is
+    /// `name\0value\0` pairs. A body longer than fits in one record has to be registered
+    /// as an asset and named instead; [`crate::web_view`] does that for an application.
+    #[cfg(feature = "webview")]
+    pub fn web_answer_resource(
+        &mut self,
+        node_id: u32,
+        request_id: u32,
+        status: u16,
+        head: crate::protocol::WebAnswerHead<'_>,
+        body: crate::protocol::WebResourceBody<'_>,
+    ) {
+        self.write(Mutation::WebAnswerResource {
+            node_id,
+            request_id,
+            status,
+            head,
+            body,
+        });
+    }
+
+    /// Writes that the page's request `request_id` ends as a network error.
+    #[cfg(feature = "webview")]
+    pub fn web_fail_resource(&mut self, node_id: u32, request_id: u32) {
+        self.write(Mutation::WebFailResource {
+            node_id,
+            request_id,
+        });
     }
 
     /// Writes one file dialog request. Like a notification it names no node: the dialog is

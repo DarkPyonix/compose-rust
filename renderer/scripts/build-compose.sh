@@ -10,7 +10,7 @@
 # edits by hand, and runs the fork's own extended/compose/publish-local.sh, which publishes
 # every module the renderer draws with to the local Maven repository.
 #
-# The fork publishes under its own group and version, org.thisisthepy.compose.*:1.11.1-ext.6
+# The fork publishes under its own group and version, org.thisisthepy.compose.*:1.13.0-rc01-ext.2
 # (its extended/COORDINATES.md), and the renderer modules ask for exactly those. Nothing
 # JetBrains publishes sits at those coordinates, so a resolver that already holds JetBrains'
 # Compose (Amper's cache does) cannot take JetBrains' jars in their place, and nothing here
@@ -63,8 +63,34 @@ set -euo pipefail
 # mingwX64 targets of animation-graphics and material-navigation, which are dropped because no
 # one used them (fork #286; the renderer uses neither). compose-fork.changes lists what this commit
 # must hold at every path it changes, and scripts/tests/compose-fork.test.sh checks it.
+# It was 93fac31, the merge of fork #355 on `extended` and the v1.13.0-rc01-ext.1 tag. Fork #355
+# moved the upstream base to the v1.13.0-rc01 tag (f39822e6; Jetpack Compose sources
+# 1.12.0-beta01, skiko 0.156.1), so every line publishes as 1.13.0-rc01-ext.1, and upstream's new
+# ui-skiko and material3-ripple join the per-target lists of the Linux and Windows modules.
+# Lifecycle, SavedState and NavigationEvent are no longer published by the fork; Google's androidx
+# artifacts stand in for them.
+# It is now 295ea31, the merge of fork #404 on `extended` and the v1.13.0-rc01-ext.2 tag. On top of
+# ext.1 it holds the OS webview host (fork #333 to #347): extended/window/{common,apple-webview,
+# windows-webview,linux-webview,graalvm/graalvm-webview,android-webview}, which the renderer links
+# only in a build with web content, and apple-webview opening WebKit with dlopen at the first host
+# (fork #385), so a macOS application that makes no web view never loads WebKit. It also holds the
+# X11 windows pumping GLib's default main context (fork #381) and waiting on descriptors a caller
+# adds (`pump(timeoutMillis, extraDescriptors)`, fork #383, both the Kotlin/Native and GraalVM
+# paths), which the Linux webview host's WebKitGTK needs to be woken by its own sockets; the
+# wheel's scroll delta and the end of a wheel run (fork #377); a trackpad edge pull reaching
+# nested scroll and overscroll (fork #378); native view slots on the GraalVM Linux and macOS
+# windows (fork #379, #380); the Windows window reporting minimise, restore and session lock
+# (fork #388) and the system media transport controls (fork #390); `java.awt.Desktop` kept behind
+# compose.awt for opening links (fork #403); and a trackpad scroll sent as `WindowEvent.PAN_START`,
+# `PAN_MOVE` and `PAN_END` on macOS and Windows (fork #402).
+# It is now e43318fb, the merge of fork #417 on `extended`, still on the 1.13.0-rc01-ext.2 line.
+# Past 295ea31 the Compose sources change in a text field's Password semantics following its
+# visual transformation, and the design systems carry the stack frame colour roles (fork #415,
+# #417), which the token test reads at this commit.
+# The fork releases all of it as 1.13.0-rc01-ext.2, the version every line publishes as
+# (COMPOSE_AS below).
 FORK="https://github.com/thisisthepy/compose-multiplatform-core-extended.git"
-REVISION="c7fc0146067460cb641c8d07a1c64d7906802f54"
+REVISION="e43318fb54003c7fb9a97d767a608ad9a5a9271b"
 # The window modules and skiko's builds are not Compose sources: the renderer builds them from
 # this commit (scripts/fetch-fork-window.sh and fetch-fork-skiko.sh) into artifacts of its own,
 # so they can move without moving the Compose build above. This is the tip of the fork's
@@ -144,26 +170,36 @@ REVISION="c7fc0146067460cb641c8d07a1c64d7906802f54"
 # Win32Notifications.kt), UI Automation patterns (fork #261), Windows and Linux native views
 # (fork #262, #268), the GDI route as the Windows default with a composition wait per drag step
 # (fork #259, #277) and the GraalVM vertical resize sync (fork #273).
-WINDOW_REVISION="c7fc0146067460cb641c8d07a1c64d7906802f54"
+# It was the Compose pin's commit, 295ea31, with the webview hosts and the GLib pump above.
+# It also holds the HoverHighlight colour role (fork #336), a modifier key pressed alone reaching
+# the scene (fork #338), the X11 dxc_native_popup_menu (fork #339) and the Win32 keys in the
+# shared AppKit numbering (fork #340), with fork #334.
+# It is extended at 154b374e, which adds the native view frame before attach (fork #425) and a
+# macOS window drawing its first frame when it opens (fork #426).
+# It is the Compose pin's commit again, e43318fb. Past 154b374e the macOS window reports the
+# height of its plain title bar with its caption (fork #427), and the fork's scripts download
+# from Maven Central through the build's mirror (fork #428).
+# The window modules publish on the same line, 1.13.0-rc01-ext.2 (publish-window.sh).
+WINDOW_REVISION="e43318fb54003c7fb9a97d767a608ad9a5a9271b"
 # The commit the Windows build takes. It was its own pin while the Windows Compose lived on a
 # branch apart from the Compose pin; the fork's `extended` now holds mingwX64 for every Compose UI
 # module, the skiko build for mingwX64 (extended/skiko/build-skiko-mingw.sh, which also compiles
 # Skia's ICU data in as embedded_icu.obj) and publish-local.sh mingwX64, so it is the Compose
-# pin's commit, as the window pin is: the merge of fork #314, after the v1.11.1-ext.6 tag.
+# pin's commit, as the window pin is: e43318fb, the merge of fork #417.
 # The name stays so the Windows pin can move apart again. compose-fork-mingw.changes lists
 # what this commit must hold, and scripts/tests/compose-fork.test.sh checks both pins.
-MINGW_REVISION="c7fc0146067460cb641c8d07a1c64d7906802f54"
+MINGW_REVISION="e43318fb54003c7fb9a97d767a608ad9a5a9271b"
 # What the pinned commit publishes as: its gradle.properties gives every library line a version
 # of the form <upstream version>-ext.<N>. The renderer modules ask for these by name, and
 # scripts/tests/fork-versions.test.sh checks that they do; this script checks the pinned
 # commit's gradle.properties says the same before it builds anything.
-COMPOSE_AS="1.11.1-ext.6"
-MATERIAL3_AS="1.11.1-ext.6"
+COMPOSE_AS="1.13.0-rc01-ext.2"
+MATERIAL3_AS="1.13.0-rc01-ext.2"
 # The fork's patched skiko-awt, published by its extended/skiko/build-skiko-awt.sh (through
 # scripts/publish-skiko-awt.sh). It goes out as org.thisisthepy.compose.skiko:skiko-awt on the
 # fork's version line. Since 1.11.1-ext.4 its module metadata declares its own capability only
 # (fork #167); ext.3's also declared JetBrains' skiko-awt, which publish-skiko-awt.sh drops.
-SKIKO_AWT_AS="1.11.1-ext.6"
+SKIKO_AWT_AS="1.13.0-rc01-ext.2"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RENDERER_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -175,25 +211,15 @@ SKIKO_WORK="${DXC_SKIKO_BUILD:-$(dirname "$RENDERER_DIR")/.scratch/skiko-build}"
 RETRY="$SCRIPT_DIR/retry-resolution.sh"
 export DXC_RETRY_LOG="${DXC_RETRY_LOG:-$WORK/build/retry-resolution.log}"
 # On a CI runner Maven Central answers shared addresses "429 Too Many Requests" for minutes,
-# so every Gradle build there reads a mirror of it first (maven-central-mirror.gradle, installed
-# into the Gradle user home's init.d). DXC_MAVEN_CENTRAL_MIRROR names another mirror, or "off".
-MAVEN_CENTRAL_MIRROR="${DXC_MAVEN_CENTRAL_MIRROR:-}"
-if [[ -z "$MAVEN_CENTRAL_MIRROR" && "${GITHUB_ACTIONS:-}" == true ]]; then
-    MAVEN_CENTRAL_MIRROR="https://maven-central.storage-download.googleapis.com/maven2/"
-fi
-if [[ -n "$MAVEN_CENTRAL_MIRROR" && "$MAVEN_CENTRAL_MIRROR" != off ]]; then
-    init_d="${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
-    mkdir -p "$init_d"
-    sed "s#@MIRROR@#$MAVEN_CENTRAL_MIRROR#" "$SCRIPT_DIR/maven-central-mirror.gradle" \
-        > "$init_d/dxc-maven-central-mirror.gradle"
-    echo "==> Gradle reads Maven Central through $MAVEN_CENTRAL_MIRROR first"
-    # The init script cannot reach a buildscript block of a script the fork applies with
-    # `apply from:` (buildSrc/shared.gradle takes the Kotlin Gradle plugin that way), and
-    # Central's 429 there ended the build (run 45546405467). The fork's repos.gradle asks the
-    # mirror this names before Central in every list it builds, that one included; a fork
-    # commit from before it ignores the variable.
-    export COMPOSE_MAVEN_MIRROR="$MAVEN_CENTRAL_MIRROR"
-fi
+# so every Gradle build there reads a mirror of it first (install-maven-mirror.sh puts
+# maven-central-mirror.gradle into the Gradle user home's init.d). DXC_MAVEN_CENTRAL_MIRROR
+# names another mirror, or "off". The init script cannot reach a buildscript block of a script
+# the fork applies with `apply from:` (buildSrc/shared.gradle takes the Kotlin Gradle plugin
+# that way), and Central's 429 there ended the build (run 45546405467), so the script also
+# exports COMPOSE_MAVEN_MIRROR, which the fork's repos.gradle asks before Central in every
+# list it builds; a fork commit from before it ignores the variable.
+mirror_exports="$("$SCRIPT_DIR/install-maven-mirror.sh")"
+eval "$mirror_exports"
 
 die() {
     echo "error: $1" >&2

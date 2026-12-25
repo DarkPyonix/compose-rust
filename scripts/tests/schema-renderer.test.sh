@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# .github/scripts/schema-renderer.sh: the names of the renderers published by schema hash,
+# .github/scripts/schema-renderer.sh: the names of the renderers published by schema hash
+# and renderer tree,
 # when there is nothing to publish, which ones the release keeps, what happens when the
 # renderer-dev release does not exist, and when a release reuses them instead of building.
 #
@@ -52,20 +53,30 @@ sha() {
 
 hash_n() { printf '%016x' "$((0x100 + $1))"; }
 
-targets=(macos-aarch64 linux-x64 linux-arm64 windows-x64 ios)
+# Two renderer/ trees, as git spells a tree id, and the twelve digits names use.
+tree1=0123456789abcdef0123456789abcdef01234567
+tree2=fedcba9876543210fedcba9876543210fedcba98
+t1=0123456789ab
+
+targets=(macos-aarch64 linux-x64 linux-arm64 windows-x64 ios
+    macos-aarch64-webview linux-x64-webview linux-arm64-webview windows-x64-webview)
 
 nfr16_publish_asset_names() {
     local got
-    got="$("$script" asset-name 0x62b9a55ed371acad macos-aarch64)"
-    expect "asset name from a 0x hash" \
-        test "$got" = compose-rust-renderer-schema-62b9a55ed371acad-macos-aarch64.tar.gz
-    got="$("$script" asset-name 62B9A55ED371ACAD macos-aarch64)"
-    expect "any spelling of the hash names the same asset" \
-        test "$got" = compose-rust-renderer-schema-62b9a55ed371acad-macos-aarch64.tar.gz
-    expect "the five targets a release carries" \
-        test "$("$script" targets | tr '\n' ' ')" = "macos-aarch64 linux-x64 linux-arm64 windows-x64 ios "
+    got="$("$script" asset-name 0x62b9a55ed371acad "$tree1" macos-aarch64)"
+    expect "asset name from a 0x hash and a renderer tree" \
+        test "$got" = "compose-rust-renderer-schema-62b9a55ed371acad-$t1-macos-aarch64.tar.gz"
+    got="$("$script" asset-name 62B9A55ED371ACAD "$(tr a-f A-F <<< "$tree1")" macos-aarch64)"
+    expect "any spelling of the hash and the tree names the same asset" \
+        test "$got" = "compose-rust-renderer-schema-62b9a55ed371acad-$t1-macos-aarch64.tar.gz"
+    expect "two trees of one schema name two assets" \
+        test "$("$script" asset-name 0x62b9a55ed371acad "$tree2" macos-aarch64)" != "$got"
+    expect "the nine targets a release carries, each desktop one with and without webview" \
+        test "$("$script" targets | tr '\n' ' ')" = "macos-aarch64 linux-x64 linux-arm64 windows-x64 ios macos-aarch64-webview linux-x64-webview linux-arm64-webview windows-x64-webview "
     expect "something that is not a hash is refused" \
-        bash -c "! '$script' asset-name not-a-hash linux-x64 2>/dev/null"
+        bash -c "! '$script' asset-name not-a-hash '$tree1' linux-x64 2>/dev/null"
+    expect "something that is not a tree is refused" \
+        bash -c "! '$script' asset-name 0x62b9a55ed371acad not-a-tree linux-x64 2>/dev/null"
 }
 
 # The iOS bundle the release carries and the one develop publishes come from the same
@@ -102,17 +113,27 @@ nfr16_publish_nothing_when_already_published() {
     local assets="$work/plan-assets" hash=62b9a55ed371acad target
     : > "$assets"
     for target in "${targets[@]}"; do
-        echo "compose-rust-renderer-schema-$hash-$target.tar.gz" >> "$assets"
-        echo "compose-rust-renderer-schema-$hash-$target.tar.gz.sha256" >> "$assets"
+        echo "compose-rust-renderer-schema-$hash-$t1-$target.tar.gz" >> "$assets"
+        echo "compose-rust-renderer-schema-$hash-$t1-$target.tar.gz.sha256" >> "$assets"
     done
-    echo "compose-rust-renderer-schema-$hash.source" >> "$assets"
+    echo "compose-rust-renderer-schema-$hash-$t1.source" >> "$assets"
     expect "every asset there: nothing to publish" \
-        test "$("$script" plan "0x$hash" "$assets" 2>/dev/null)" = publish=false
+        test "$("$script" plan "0x$hash" "$tree1" "$assets" 2>/dev/null)" = publish=false
     grep -v -- "-ios.tar.gz.sha256" "$assets" > "$assets.partial"
     expect "one asset missing: publish" \
-        test "$("$script" plan "0x$hash" "$assets.partial" 2>/dev/null)" = publish=true
+        test "$("$script" plan "0x$hash" "$tree1" "$assets.partial" 2>/dev/null)" = publish=true
     expect "another schema's assets do not count" \
-        test "$("$script" plan 0x2106ffd038ad189b "$assets" 2>/dev/null)" = publish=true
+        test "$("$script" plan 0x2106ffd038ad189b "$tree1" "$assets" 2>/dev/null)" = publish=true
+}
+
+# A renderer fix that leaves the schema alone is a new renderer/ tree, and so a new set of
+# names: the plan publishes it, where naming by schema hash alone found every asset there.
+nfr16_a_renderer_change_publishes_a_new_name() {
+    local assets="$work/plan-assets"
+    expect "same schema, another renderer tree: publish" \
+        test "$("$script" plan 0x62b9a55ed371acad "$tree2" "$assets" 2>/dev/null)" = publish=true
+    expect "same schema, same tree: nothing to publish" \
+        test "$("$script" plan 0x62b9a55ed371acad "$tree1" "$assets" 2>/dev/null)" = publish=false
 }
 
 nfr16_publish_renames_only_what_matches_its_checksum() {
@@ -121,52 +142,72 @@ nfr16_publish_renames_only_what_matches_its_checksum() {
     echo "renderer" > "$in/compose-rust-renderer-v0.0.13-linux-x64.tar.gz"
     (cd "$in" && printf '%s  %s\n' "$(sha compose-rust-renderer-v0.0.13-linux-x64.tar.gz)" \
         compose-rust-renderer-v0.0.13-linux-x64.tar.gz > compose-rust-renderer-v0.0.13-linux-x64.tar.gz.sha256)
-    "$script" rename 0x62b9a55ed371acad "$in" "$out" >/dev/null
-    local renamed="$out/compose-rust-renderer-schema-62b9a55ed371acad-linux-x64.tar.gz"
+    "$script" rename 0x62b9a55ed371acad "$tree1" "$in" "$out" >/dev/null
+    local renamed="$out/compose-rust-renderer-schema-62b9a55ed371acad-$t1-linux-x64.tar.gz"
     expect "the version artifact is published under its schema name" test -f "$renamed"
     expect "its .sha256 names it and matches it" \
         test "$(cat "$renamed.sha256")" = "$(sha "$renamed")  $(basename "$renamed")"
     echo "changed" >> "$in/compose-rust-renderer-v0.0.13-linux-x64.tar.gz"
     expect "an artifact that does not match its checksum is not published" \
-        bash -c "! '$script' rename 0x62b9a55ed371acad '$in' '$work/rename-refused' 2>/dev/null"
+        bash -c "! '$script' rename 0x62b9a55ed371acad '$tree1' '$in' '$work/rename-refused' 2>/dev/null"
     expect "and nothing of it is written" \
         bash -c "! ls '$work/rename-refused'/*.tar.gz >/dev/null 2>&1"
 }
 
 nfr16_prune_keeps_recent_and_released() {
-    local assets="$work/prune-assets" released="$work/prune-released" n hash
+    local assets="$work/prune-assets" kept="$work/prune-kept" n hash
     : > "$assets"
-    # 25 hashes, published one a day: hash 1 is the oldest, hash 25 the newest.
+    # 25 sets, published one a day: set 1 is the oldest, set 25 the newest. Sets 1 to 20 are
+    # one schema each; 21 to 25 share set 20's schema with a renderer tree of their own,
+    # which is what a renderer fix that leaves the schema alone publishes.
     for n in $(seq 1 25); do
-        hash="$(hash_n "$n")"
-        printf 'compose-rust-renderer-schema-%s-linux-x64.tar.gz\t2026-10-%02dT10:00:00Z\n' "$hash" "$n" >> "$assets"
-        printf 'compose-rust-renderer-schema-%s-linux-x64.tar.gz.sha256\t2026-10-%02dT10:00:01Z\n' "$hash" "$n" >> "$assets"
-        printf 'compose-rust-renderer-schema-%s.source\t2026-10-%02dT10:00:02Z\n' "$hash" "$n" >> "$assets"
+        if [[ "$n" -le 20 ]]; then hash="$(hash_n "$n")"; else hash="$(hash_n 20)"; fi
+        local tree
+        tree="$(printf '%012x' "$n")"
+        printf 'compose-rust-renderer-schema-%s-%s-linux-x64.tar.gz\t2026-10-%02dT10:00:00Z\n' "$hash" "$tree" "$n" >> "$assets"
+        printf 'compose-rust-renderer-schema-%s-%s-linux-x64.tar.gz.sha256\t2026-10-%02dT10:00:01Z\n' "$hash" "$tree" "$n" >> "$assets"
+        printf 'compose-rust-renderer-schema-%s-%s.source\t2026-10-%02dT10:00:02Z\n' "$hash" "$tree" "$n" >> "$assets"
     done
     printf 'notes.txt\t2026-09-01T00:00:00Z\n' >> "$assets"
-    # Two released versions: one of an old hash, one of a hash that is among the newest 20,
-    # which is kept once and does not push another out. Spelled as schema-hash.txt has them.
-    printf '0x%s\n0x%s\n' "$(hash_n 2)" "$(hash_n 24)" > "$released"
+    # A set named by schema hash alone, from before the tree was in the name: no revision
+    # that knows its tree looks for it, so it goes, even for a released or develop's schema.
+    printf 'compose-rust-renderer-schema-%s-linux-x64.tar.gz\t2026-09-02T00:00:00Z\n' "$(hash_n 1)" >> "$assets"
+    printf 'compose-rust-renderer-schema-%s-linux-x64.tar.gz.sha256\t2026-09-02T00:00:01Z\n' "$(hash_n 1)" >> "$assets"
+    printf 'compose-rust-renderer-schema-%s.source\t2026-09-02T00:00:02Z\n' "$(hash_n 2)" >> "$assets"
+    printf 'compose-rust-renderer-schema-%s-macos-aarch64-webview.tar.gz\t2026-09-02T00:00:03Z\n' "$(hash_n 24)" >> "$assets"
+    # Two released versions (an old set, and one among the newest 20 that is kept once and
+    # does not push another out), and develop's own set, the oldest of all. Spelled as
+    # schema-hash.txt and renderer-tree.txt have them.
+    # The trees as twelve digits, which is all a name keeps of them.
+    printf '0x%s %012x\n0x%s %012x\n0x%s %012x\n' \
+        "$(hash_n 2)" 2 "$(hash_n 20)" 24 "$(hash_n 1)" 1 > "$kept"
 
     local deleted
-    deleted="$("$script" prune 20 "$assets" "$released")"
+    deleted="$("$script" prune 20 "$assets" "$kept")"
     local expected=""
-    for n in 1 3 4 5; do
+    for n in 3 4 5; do
         hash="$(hash_n "$n")"
-        expected+="compose-rust-renderer-schema-$hash-linux-x64.tar.gz"$'\n'
-        expected+="compose-rust-renderer-schema-$hash-linux-x64.tar.gz.sha256"$'\n'
-        expected+="compose-rust-renderer-schema-$hash.source"$'\n'
+        tree="$(printf '%012x' "$n")"
+        expected+="compose-rust-renderer-schema-$hash-$tree-linux-x64.tar.gz"$'\n'
+        expected+="compose-rust-renderer-schema-$hash-$tree-linux-x64.tar.gz.sha256"$'\n'
+        expected+="compose-rust-renderer-schema-$hash-$tree.source"$'\n'
     done
-    expect "the newest 20 hashes and both released hashes stay, the rest go" \
+    expected+="compose-rust-renderer-schema-$(hash_n 1)-linux-x64.tar.gz"$'\n'
+    expected+="compose-rust-renderer-schema-$(hash_n 1)-linux-x64.tar.gz.sha256"$'\n'
+    expected+="compose-rust-renderer-schema-$(hash_n 2).source"$'\n'
+    expected+="compose-rust-renderer-schema-$(hash_n 24)-macos-aarch64-webview.tar.gz"$'\n'
+    expect "the newest 20 sets, both released sets and develop's set stay; older sets and every set named by hash alone go" \
         test "$(sort <<< "$deleted")" = "$(sort <<< "${expected%$'\n'}")"
     expect "an asset that is not a schema renderer is never pruned" \
         bash -c "! grep -q notes.txt <<< '$deleted'"
+    expect "a set named by schema hash alone is pruned" \
+        grep -q "schema-$(hash_n 1)-linux-x64.tar.gz$" <<< "$deleted"
 }
 
 nfr16_publish_skips_without_release() {
     local dir="$work/upload-none" out
     mkdir -p "$dir"
-    echo x > "$dir/compose-rust-renderer-schema-62b9a55ed371acad-linux-x64.tar.gz"
+    echo x > "$dir/compose-rust-renderer-schema-62b9a55ed371acad-$t1-linux-x64.tar.gz"
     : > "$work/released"
     : > "$FAKE_LOG"
     out="$(FAKE_NO_RELEASE=1 "$script" upload "$dir" "$work/released" 2>&1)"
@@ -179,18 +220,18 @@ nfr16_publish_skips_without_release() {
 nfr16_publish_uploads_with_clobber_and_prunes() {
     local dir="$work/upload-some" n hash
     mkdir -p "$dir"
-    echo x > "$dir/compose-rust-renderer-schema-$(hash_n 30)-linux-x64.tar.gz"
+    echo x > "$dir/compose-rust-renderer-schema-$(hash_n 30)-$t1-linux-x64.tar.gz"
     export FAKE_ASSETS="$work/upload-assets"
     : > "$FAKE_ASSETS"
     for n in $(seq 1 22); do
         hash="$(hash_n "$n")"
-        printf 'compose-rust-renderer-schema-%s-linux-x64.tar.gz\t2026-10-%02dT10:00:00Z\n' "$hash" "$n" >> "$FAKE_ASSETS"
+        printf 'compose-rust-renderer-schema-%s-%s-linux-x64.tar.gz\t2026-10-%02dT10:00:00Z\n' "$hash" "$t1" "$n" >> "$FAKE_ASSETS"
     done
     : > "$work/released"
     : > "$FAKE_LOG"
     "$script" upload "$dir" "$work/released" >/dev/null 2>&1
     expect "the upload replaces what is there" grep -q "^release upload renderer-dev .* --clobber$" "$FAKE_LOG"
-    expect "the two oldest of 22 hashes are deleted" \
+    expect "the two oldest of 22 sets are deleted" \
         test "$(grep -c "^release delete-asset renderer-dev" "$FAKE_LOG")" -eq 2
     expect "no tag or release is created, moved or deleted" \
         bash -c "! grep -qE '^(release (create|delete|edit) |tag|api)' '$FAKE_LOG'"
@@ -201,7 +242,7 @@ nfr16_publish_uploads_with_clobber_and_prunes() {
 nfr16_prune_only_on_renderer_dev() {
     local dir="$work/upload-elsewhere" out status
     mkdir -p "$dir"
-    echo x > "$dir/compose-rust-renderer-schema-62b9a55ed371acad-linux-x64.tar.gz"
+    echo x > "$dir/compose-rust-renderer-schema-62b9a55ed371acad-$t1-linux-x64.tar.gz"
     : > "$work/released"
     local release
     for release in v0.0.13 renderer-dev2 ""; do
@@ -211,7 +252,7 @@ nfr16_prune_only_on_renderer_dev() {
         expect "upload refuses the release '$release'" test "$status" -ne 0
         expect "and says which release it works on" grep -q "renderer-dev" <<< "$out"
         expect "and calls GitHub for nothing" test ! -s "$FAKE_LOG"
-        out="$(SCHEMA_RENDERER_RELEASE="$release" "$script" promote 0x62b9a55ed371acad v0.0.13 tree "$work/promoted-elsewhere" 2>&1)"
+        out="$(SCHEMA_RENDERER_RELEASE="$release" "$script" promote 0x62b9a55ed371acad "$tree1" v0.0.13 "$work/promoted-elsewhere" 2>&1)"
         expect "promote refuses the release '$release' too" test $? -ne 0
     done
 }
@@ -245,14 +286,14 @@ nfr16_promote_without_build() {
     export FAKE_SERVED="$work/served"
     mkdir -p "$FAKE_SERVED"
     for target in "${targets[@]}"; do
-        local name="compose-rust-renderer-schema-$hash-$target.tar.gz"
+        local name="compose-rust-renderer-schema-$hash-$t1-$target.tar.gz"
         echo "renderer for $target" > "$FAKE_SERVED/$name"
         (cd "$FAKE_SERVED" && printf '%s  %s\n' "$(sha "$name")" "$name" > "$name.sha256")
     done
-    printf 'commit abc\nrenderer-tree tree-1\n' > "$FAKE_SERVED/compose-rust-renderer-schema-$hash.source"
+    printf 'commit abc\nrenderer-tree %s\n' "$tree1" > "$FAKE_SERVED/compose-rust-renderer-schema-$hash-$t1.source"
 
     local out="$work/promoted" result
-    result="$("$script" promote "0x$hash" v0.0.13 tree-1 "$out" 2>/dev/null)"
+    result="$("$script" promote "0x$hash" "$tree1" v0.0.13 "$out" 2>/dev/null)"
     expect "every renderer there and right: promoted" test "$result" = promoted=true
     for target in "${targets[@]}"; do
         local file="$out/compose-rust-renderer-v0.0.13-$target.tar.gz"
@@ -261,17 +302,24 @@ nfr16_promote_without_build() {
             test "$(cat "$file.sha256")" = "$(sha "$file")  $(basename "$file")"
     done
 
-    result="$("$script" promote "0x$hash" v0.0.13 tree-2 "$work/promoted-other-tree" 2>/dev/null)"
-    expect "built from another renderer tree: the release builds" test "$result" = promoted=false
+    result="$("$script" promote "0x$hash" "$tree2" v0.0.13 "$work/promoted-other-tree" 2>/dev/null)"
+    expect "no set for this renderer tree: the release builds" test "$result" = promoted=false
     expect "and nothing is written" test ! -e "$work/promoted-other-tree"
 
-    echo "changed" >> "$FAKE_SERVED/compose-rust-renderer-schema-$hash-windows-x64.tar.gz"
-    result="$("$script" promote "0x$hash" v0.0.13 tree-1 "$work/promoted-bad-sha" 2>/dev/null)"
+    # The name says tree 1 and the .source names another whole tree with the same first
+    # twelve digits: the release does not take it on the name alone.
+    printf 'commit abc\nrenderer-tree %s\n' "${t1}ffffffffffffffffffffffffffff" > "$FAKE_SERVED/compose-rust-renderer-schema-$hash-$t1.source"
+    result="$("$script" promote "0x$hash" "$tree1" v0.0.13 "$work/promoted-source-differs" 2>/dev/null)"
+    expect "a .source naming another whole tree: the release builds" test "$result" = promoted=false
+    printf 'commit abc\nrenderer-tree %s\n' "$tree1" > "$FAKE_SERVED/compose-rust-renderer-schema-$hash-$t1.source"
+
+    echo "changed" >> "$FAKE_SERVED/compose-rust-renderer-schema-$hash-$t1-windows-x64.tar.gz"
+    result="$("$script" promote "0x$hash" "$tree1" v0.0.13 "$work/promoted-bad-sha" 2>/dev/null)"
     expect "a checksum that does not match: the release builds" test "$result" = promoted=false
     expect "and nothing is written" test ! -e "$work/promoted-bad-sha"
 
-    rm "$FAKE_SERVED/compose-rust-renderer-schema-$hash-ios.tar.gz"
-    result="$("$script" promote "0x$hash" v0.0.13 tree-1 "$work/promoted-missing" 2>/dev/null)"
+    rm "$FAKE_SERVED/compose-rust-renderer-schema-$hash-$t1-ios.tar.gz"
+    result="$("$script" promote "0x$hash" "$tree1" v0.0.13 "$work/promoted-missing" 2>/dev/null)"
     expect "a renderer missing: the release builds" test "$result" = promoted=false
     expect "and nothing is written" test ! -e "$work/promoted-missing"
 }
@@ -279,6 +327,7 @@ nfr16_promote_without_build() {
 nfr16_publish_asset_names
 nfr16_ios_package_names_the_release_asset
 nfr16_publish_nothing_when_already_published
+nfr16_a_renderer_change_publishes_a_new_name
 nfr16_publish_renames_only_what_matches_its_checksum
 nfr16_prune_keeps_recent_and_released
 nfr16_publish_skips_without_release

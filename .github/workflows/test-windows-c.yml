@@ -40,7 +40,10 @@ jobs:
             (Join-Path "renderer/desktop/c" "renderer_entry.c"),
             (Join-Path $env:WINDOW_C "win32_window.c"),
             (Join-Path $env:WINDOW_C "win32_notifications.c"),
-            (Join-Path $env:WINDOW_C "win32_file_dialog.c")
+            (Join-Path $env:WINDOW_C "win32_media_controls.c"),
+            (Join-Path $env:WINDOW_C "win32_file_dialog.c"),
+            (Join-Path "renderer/desktop/c" "dxc_avif_graal.c"),
+            (Join-Path "renderer/windows/native" "dxc_wic_avif.c")
           )
           New-Item -ItemType Directory -Force -Path obj | Out-Null
           $failed = @()
@@ -52,6 +55,9 @@ jobs:
           $dcomp = Join-Path $env:WINDOW_C "win32_dcomp.cpp"
           & cl.exe /nologo /c /O2 /std:c++17 /GR- /EHs-c- "/Fo:obj\win32_dcomp.obj" $dcomp
           if ($LASTEXITCODE -ne 0) { $failed += $dcomp }
+          $dm = Join-Path $env:WINDOW_C "win32_direct_manipulation.cpp"
+          & cl.exe /nologo /c /O2 /std:c++17 /GR- /EHs-c- "/Fo:obj\win32_direct_manipulation.obj" $dm
+          if ($LASTEXITCODE -ne 0) { $failed += $dm }
           if ($failed.Count -gt 0) {
             Write-Error "MSVC could not compile: $($failed -join ', ')"
             exit 1

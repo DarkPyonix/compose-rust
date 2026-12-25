@@ -131,6 +131,19 @@ for namespace in sorted(namespaces):
 PY
 )"
 
+# The glue namespace wasm-bindgen gives a Host with DOM calls is answered too: the loader
+# finds it by name and imports the file it names, which has to be beside the module.
+if grep -q "__composeRustHostGlue" "$loader"; then
+    while IFS= read -r namespace; do
+        if [[ "$namespace" =~ ^\./[A-Za-z0-9_-]+_bg\.js$ ]]; then
+            if [[ ! -f "$(dirname "$module")/${namespace#./}" ]]; then
+                echo "error: the Host imports $namespace and no such file is beside it" >&2
+                exit 1
+            fi
+            supplied="$(printf '%s\n%s' "$supplied" "$namespace" | sort -u)"
+        fi
+    done <<<"$declared"
+fi
 missing="$(comm -23 <(echo "$declared") <(echo "$supplied") || true)"
 if [[ -n "$missing" ]]; then
     echo "error: the Host's module imports namespaces the page does not supply:" >&2

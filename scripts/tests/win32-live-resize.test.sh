@@ -76,9 +76,11 @@ expect_in dxc_draw_one_frame "the resize step" "$resize_step" "draw the frame"
 expect_in dxc_dwm_flush "the resize step" "$resize_step" \
     "wait for DWM to take the frame before the next step"
 
-# The refit itself is not free to move. A swapchain refuses while anything holds one of its
-# buffers, so the wait and the release come first; the size the frame is drawn at is
-# recorded only once the refit has been accepted.
+# The window has one route, DirectComposition, and nothing in it is refitted: a frame is
+# written into the composition surface at its own size. What is left of the step is still not
+# free to move. The size is taken first, the texture the frame is drawn into is made at that
+# size, and the size is recorded as fitted only once that texture exists: recorded before it,
+# a failed step would leave the next frame believing it already has a texture of the new size.
 frame_begin="$(awk '
     /^int32_t dxc_native_frame_begin/ { inside = 1 }
     inside { print NR ": " $0 }
@@ -88,16 +90,17 @@ line_of() {
     awk -v what="$1" '$0 ~ what { split($0, parts, ":"); print parts[1]; exit }' <<< "$frame_begin"
 }
 took="$(line_of dxc_resize_take)"
-waited="$(line_of dxc_wait_for_gpu)"
-released="$(line_of dxc_release_buffers)"
-refitted="$(line_of ResizeBuffers)"
+drew_into="$(line_of 'dxc_acquire_buffers\\(wanted_width, wanted_height\\)')"
 recorded="$(line_of dxc_resize_fitted)"
-if [[ -z "$took" || -z "$waited" || -z "$released" || -z "$refitted" || -z "$recorded" ]]; then
-    echo "fail: the frame no longer takes the size, waits, releases, refits and records"
+if [[ -z "$took" || -z "$drew_into" || -z "$recorded" ]]; then
+    echo "fail: the frame no longer takes the size, makes its texture at it and records it"
     red=1
-elif (( took > waited || waited > released || released > refitted || refitted > recorded )); then
-    echo "fail: a swapchain cannot be refitted while a buffer is held, and the size it was"
-    echo "      refitted to is not known before the refit is accepted"
+elif (( took > drew_into || drew_into > recorded )); then
+    echo "fail: the size a frame is drawn at is recorded before the texture of that size exists"
+    red=1
+fi
+if grep -q 'ResizeBuffers(' <<< "$frame_begin"; then
+    echo "fail: the frame refits a swapchain again; the window has one route and it has none"
     red=1
 fi
 

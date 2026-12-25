@@ -114,4 +114,18 @@ class MacosWindowChromeTest {
         assertEquals(WindowCaption(52.dp, 108.dp, true, cornerRadius = 26.dp), toolbar)
         assertEquals(WindowCaption(28.dp, 82.dp, true, cornerRadius = 16.dp), plain)
     }
+
+    /**
+     * The plain bar's height rides on the caption as the window measured it, so a page laid
+     * out like a browser's starts below the bar and not below the taller toolbar caption. A
+     * window that measured none (or a nonsense value) carries none.
+     */
+    @Test
+    fun fr19_10_the_caption_carries_the_plain_title_bar_height_the_window_measured() {
+        val chrome = MacosWindowChrome.of(Chrome.Modern, TitleBar.Normal)
+        val measured = macosWindowCaption(chrome, 700.0, 648.0, 20.0, 88.0, 26.0, plainHeight = 28.0)
+        assertEquals(WindowCaption(52.dp, 108.dp, true, cornerRadius = 26.dp, plainHeight = 28.dp), measured)
+        assertNull(macosWindowCaption(chrome, 700.0, 648.0, 20.0, 88.0, 26.0)?.plainHeight)
+        assertNull(macosWindowCaption(chrome, 700.0, 648.0, 20.0, 88.0, 26.0, plainHeight = 0.0)?.plainHeight)
+    }
 }

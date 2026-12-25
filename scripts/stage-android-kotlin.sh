@@ -28,7 +28,15 @@ mkdir -p "$destination"
 # -L to follow the symlinks rather than copy them.
 cp -RL "$source_dir/." "$destination/"
 
+# The files a renderer with web content adds, kept apart: the Host's build script puts them into
+# an application's sources only when it turns on the `webview` feature. Under bridge/, so the
+# webview's WebViewInstall.kt lands on the no-webview one when they are copied in.
+webview_destination="${destination}-webview"
+rm -rf "$webview_destination"
+mkdir -p "$webview_destination/bridge"
+cp -L renderer/android/webview/*.kt "$webview_destination/bridge/"
+
 count="$(find "$destination" -name '*.kt' | wc -l | tr -d ' ')"
-links="$(find "$destination" -type l | wc -l | tr -d ' ')"
+links="$(find "$destination" "$webview_destination" -type l | wc -l | tr -d ' ')"
 [[ "$links" -eq 0 ]] || { echo "$links symlinks survived the copy" >&2; exit 1; }
 echo "staged $count Kotlin files into $destination"

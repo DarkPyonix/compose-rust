@@ -1,12 +1,12 @@
 package dev.darkpyonix.composerust.foundation
 
+import dev.darkpyonix.composerust.ui.pressSurface
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -818,7 +818,7 @@ internal fun Destination(
             // `selectable` rather than `clickable`: one of a set is chosen, and saying so
             // is what puts "selected" in the accessibility tree instead of leaving a
             // screen reader to announce every destination identically.
-            .selectable(selected = selected, enabled = enabled, role = Role.Tab, onClick = onSelect)
+            .pressSurface(theme, style.indicatorShape, enabled = enabled, role = Role.Tab, selected = selected, ink = tint, onClick = onSelect)
             .alpha(if (enabled) 1f else DISABLED_ALPHA),
         contentAlignment = Alignment.Center,
     ) {
@@ -1309,8 +1309,8 @@ private fun PutAwayButton(
             )
             .size(PUT_AWAY_BUTTON)
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
-            .clip(theme.shape(ShapeRole.Small))
-            .clickable(onClick = onClick),
+            .pressSurface(theme, theme.shape(ShapeRole.Small), onClick = onClick)
+            .clip(theme.shape(ShapeRole.Small)),
         contentAlignment = Alignment.Center,
     ) {
         // The sidebar's own glyph rather than the three lines. Three lines mean "a menu

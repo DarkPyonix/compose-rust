@@ -14,6 +14,7 @@
 //! Everything is keyed by the id of the `Window` node, the number the Renderer reports a
 //! window's events under, so one window's size, zoom and theme never reach another's.
 
+use crate::runtime::callback_context::{Subscribed, deliver_each, subscribe, unsubscribe};
 use crate::schema::{EventPayload, Theme};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -221,9 +222,9 @@ thread_local! {
     static COMMANDS: RefCell<Vec<Command>> = const { RefCell::new(Vec::new()) };
     /// The theme each window was last given, so a theme composed every frame is sent once.
     static APPLIED_THEMES: RefCell<Vec<(u32, Theme)>> = const { RefCell::new(Vec::new()) };
-    static REQUEST_HANDLERS: RefCell<Vec<(u64, RequestHandler)>> =
+    static REQUEST_HANDLERS: RefCell<Vec<Subscribed<RequestHandler>>> =
         const { RefCell::new(Vec::new()) };
-    static REOPEN_HANDLERS: RefCell<Vec<(u64, ReopenHandler)>> =
+    static REOPEN_HANDLERS: RefCell<Vec<Subscribed<ReopenHandler>>> =
         const { RefCell::new(Vec::new()) };
     static NEXT_ID: Cell<u64> = const { Cell::new(1) };
 }
@@ -421,7 +422,7 @@ pub struct WindowRequestSubscription {
 
 impl Drop for WindowRequestSubscription {
     fn drop(&mut self) {
-        REQUEST_HANDLERS.with_borrow_mut(|handlers| handlers.retain(|(id, _)| *id != self.id));
+        unsubscribe(&REQUEST_HANDLERS, self.id);
     }
 }
 
@@ -429,25 +430,19 @@ impl Drop for WindowRequestSubscription {
 /// node for, for as long as the returned registration is kept. The handler puts a `Window`
 /// node with that `RestoreKey` into the tree in the same call, or the Renderer closes the
 /// window.
+///
+/// A runtime that installed a capture with
+/// [`set_callback_context`](crate::runtime::set_callback_context) gets `handler` run in the
+/// context it was registered from, and not at all once that context is gone.
 pub fn on_window_request(handler: Rc<dyn Fn(WindowRequest)>) -> WindowRequestSubscription {
     let id = next_id();
-    REQUEST_HANDLERS.with_borrow_mut(|handlers| handlers.push((id, handler)));
+    subscribe(&REQUEST_HANDLERS, id, handler);
     WindowRequestSubscription { id }
 }
 
 /// Hands a request to the handlers. Returns whether anyone was listening.
 pub(crate) fn deliver_request(request: &WindowRequest) -> bool {
-    // Copied out first: a handler may mount or unmount a component that listens.
-    let handlers: Vec<Rc<dyn Fn(WindowRequest)>> = REQUEST_HANDLERS.with_borrow(|handlers| {
-        handlers
-            .iter()
-            .map(|(_, handler)| handler.clone())
-            .collect()
-    });
-    for handler in &handlers {
-        handler(request.clone());
-    }
-    !handlers.is_empty()
+    deliver_each(&REQUEST_HANDLERS, |handler| handler(request.clone()))
 }
 
 /// A registration for the application being opened again while it has no window. Dropping
@@ -458,28 +453,20 @@ pub struct ApplicationReopenSubscription {
 
 impl Drop for ApplicationReopenSubscription {
     fn drop(&mut self) {
-        REOPEN_HANDLERS.with_borrow_mut(|handlers| handlers.retain(|(id, _)| *id != self.id));
+        unsubscribe(&REOPEN_HANDLERS, self.id);
     }
 }
 
 /// Runs `handler` when the user opens the application again while it has no window, which
-/// is the Dock icon on macOS.
+/// is the Dock icon on macOS. Like [`on_window_request`], it runs in the context it was
+/// registered from when the runtime captured one.
 pub fn on_application_reopen_handler(handler: Rc<dyn Fn()>) -> ApplicationReopenSubscription {
     let id = next_id();
-    REOPEN_HANDLERS.with_borrow_mut(|handlers| handlers.push((id, handler)));
+    subscribe(&REOPEN_HANDLERS, id, handler);
     ApplicationReopenSubscription { id }
 }
 
 /// Tells the handlers. Returns whether anyone was listening.
 pub(crate) fn deliver_reopen() -> bool {
-    let handlers: Vec<Rc<dyn Fn()>> = REOPEN_HANDLERS.with_borrow(|handlers| {
-        handlers
-            .iter()
-            .map(|(_, handler)| handler.clone())
-            .collect()
-    });
-    for handler in &handlers {
-        handler();
-    }
-    !handlers.is_empty()
+    deliver_each(&REOPEN_HANDLERS, |handler| handler())
 }
