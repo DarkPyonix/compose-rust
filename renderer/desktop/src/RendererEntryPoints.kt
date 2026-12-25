@@ -168,3 +168,56 @@ fun rendererMeasure(
         // call, which the Host carries on past.
         MeasureRecords.CALL_UNREADABLE
     }
+
+/**
+ * Draws one tree without a window, for a preview. The C shim has already refused null buffers.
+ * What it was given is read and written where it lies, inside this call only.
+ */
+@CEntryPoint(name = "compose_rust_renderer_draw_offscreen_impl")
+fun rendererDrawOffscreen(
+    thread: IsolateThread?,
+    libraryDir: CCharPointer?,
+    batch: CCharPointer?,
+    batchLength: Int,
+    width: Int,
+    height: Int,
+    scale: Float,
+    atMillis: Long,
+    rgba: CCharPointer?,
+    rgbaLength: Int,
+): Int =
+    try {
+        if (!offscreenArgumentsFit(batchLength, width, height, scale, atMillis, rgbaLength)) {
+            OFFSCREEN_BAD_ARGUMENT
+        } else {
+            prepareOffscreen(CTypeConversion.toJavaString(libraryDir))
+            val frame = drawOffscreenBatch(
+                CTypeConversion.asByteBuffer(batch, batchLength),
+                width,
+                height,
+                scale,
+                atMillis,
+                runMainWork = FrameMainDispatcher::runPending,
+            )
+            CTypeConversion.asByteBuffer(rgba, rgbaLength).put(frame.pixels)
+            frame.atMillis.toInt()
+        }
+    } catch (t: Throwable) {
+        // Nothing may unwind into C.
+        t.printStackTrace()
+        OFFSCREEN_FAILED
+    }
+
+private var offscreenPrepared = false
+
+/** What a window sets up before its first frame, as far as a picture without one needs it. */
+private fun prepareOffscreen(libraryDir: String) {
+    if (offscreenPrepared) return
+    offscreenPrepared = true
+    configureRuntimeLayout(libraryDir)
+    // No toolkit is woken for a picture, and Compose's main-thread work waits for this renderer.
+    System.setProperty("java.awt.headless", "true")
+    FrameMainDispatcher.install()
+    installGraalAvif()
+    dev.darkpyonix.composerust.design.installPlatformUiFamily()
+}

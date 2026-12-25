@@ -212,3 +212,9 @@ internal fun WindowsPlatformLocals(
  * the press. A check replaces it to see which window a press reached without moving one.
  */
 internal var windowsWindowDrag: (Win32Window) -> Unit = { it.beginDrag() }
+
+/** What a window sets up before its first frame, as far as a picture without one needs it. */
+internal fun prepareOffscreen() {
+    dev.darkpyonix.composerust.ui.node.installNativeAvif()
+    dev.darkpyonix.composerust.design.installPlatformUiFamily()
+}

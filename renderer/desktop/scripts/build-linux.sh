@@ -247,7 +247,8 @@ if [[ "$arch" == arm64 ]]; then
         "Debian and Ubuntu: apt-get install binutils-aarch64-linux-gnu"
 fi
 "$nm_tool" -g "$archive" >"$symbols_file" 2>/dev/null || true
-for symbol in compose_rust_renderer_run compose_rust_renderer_request_frame compose_rust_renderer_measure; do
+for symbol in compose_rust_renderer_run compose_rust_renderer_request_frame compose_rust_renderer_measure \
+              compose_rust_renderer_draw_offscreen; do
     grep -q " T $symbol\$" "$symbols_file" ||
         die "$archive does not export $symbol" \
             "Check the @CName annotations in staticlib-linux/src/LinuxEntryPoints.kt."

@@ -341,3 +341,9 @@ private fun runQuery(command: String): String? {
 internal fun installLinuxPowerMode(host: ComposeRustHost) {
     host.reportPowerMode(dev.darkpyonix.composerust.protocol.PowerMode.Unknown)
 }
+
+/** What a window sets up before its first frame, as far as a picture without one needs it. */
+internal fun prepareOffscreen() {
+    dev.darkpyonix.composerust.ui.node.installNativeAvif()
+    dev.darkpyonix.composerust.design.installPlatformUiFamily()
+}

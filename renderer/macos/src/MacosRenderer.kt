@@ -424,3 +424,10 @@ internal fun configureSingleMacosWindow(window: MacosWindow, asked: Window?) {
         native.styleMask and NSWindowStyleMaskResizable.inv()
     }
 }
+
+/** What a window sets up before its first frame, as far as a picture without one needs it. */
+internal fun prepareOffscreen() {
+    dev.darkpyonix.composerust.ui.node.installAppleAvif()
+    dev.darkpyonix.composerust.ui.node.installNativeAvif()
+    dev.darkpyonix.composerust.design.installPlatformUiFamily()
+}

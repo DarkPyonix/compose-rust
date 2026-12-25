@@ -366,7 +366,8 @@ nm_tool="$(command -v "${llvm_bin:+$llvm_bin/}llvm-nm" || command -v llvm-nm || 
 [[ -n "$nm_tool" ]] || die "no llvm-nm or nm to read the archive's symbols with"
 symbols_file="$LOG_DIR/$amper_platform-symbols.txt"
 "$nm_tool" -g "$(tool_path "$archive")" 2>/dev/null | tr -d '\r' >"$symbols_file" || true
-for symbol in compose_rust_renderer_run compose_rust_renderer_request_frame; do
+for symbol in compose_rust_renderer_run compose_rust_renderer_request_frame compose_rust_renderer_measure \
+              compose_rust_renderer_draw_offscreen; do
     grep -q " T $symbol\$" "$symbols_file" ||
         die "$archive does not export $symbol" \
             "Check the @CName annotations in staticlib/src/IosEntryPoints.kt."

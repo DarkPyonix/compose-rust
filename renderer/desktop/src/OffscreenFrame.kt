@@ -40,13 +40,18 @@ internal class OffscreenFrame(
 /**
  * Draws [content] in [width] by [height] pixels at [scale] pixels a dp. With [atMillis] it draws
  * that moment. Without, the clock runs until nothing in the scene moves any more, and to
- * [OFFSCREEN_LIMIT_MILLIS] at most.
+ * [OFFSCREEN_LIMIT_MILLIS] at most. A wait for a time (`delay`) runs on the same clock, but does
+ * not keep it going: a blinking light that waits half a second between two looks is at rest.
+ *
+ * [runMainWork] runs what was sent to the platform's main dispatcher, before each frame, where a
+ * window's loop would have run it.
  */
 internal fun drawOffscreen(
     width: Int,
     height: Int,
     scale: Float,
     atMillis: Long? = null,
+    runMainWork: () -> Unit = {},
     content: @Composable () -> Unit,
 ): OffscreenFrame {
     require(width > 0 && height > 0) { "a picture of $width by $height pixels" }
@@ -54,11 +59,14 @@ internal fun drawOffscreen(
     require(atMillis == null || atMillis >= 0) { "a picture at $atMillis ms" }
     val info = ImageInfo(width, height, ColorType.RGBA_8888, ColorAlphaType.PREMUL, ColorSpace.sRGB)
     val surface = Surface.makeRaster(info)
-    val frames = SceneFrames(density = Density(scale), size = IntSize(width, height))
+    val clock = OffscreenClock()
+    val frames = SceneFrames(work = clock, density = Density(scale), size = IntSize(width, height))
     try {
         frames.scene.setContent(content)
         val canvas = surface.canvas.asComposeCanvas()
         fun draw(millis: Long) {
+            clock.advanceTo(millis)
+            runMainWork()
             surface.canvas.clear(0)
             frames.render(canvas, millis * 1_000_000L)
         }
