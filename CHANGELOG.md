@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### No refused events for an element that was just removed
+
+An element the application removes stays on screen until the next frame. When it lost the focus or saw a key or pointer go up in that time, the renderer sent the event to a handler that was gone, and printed `protocol error 100: compose_rust_host_dispatch_event returned -1`. Such an event is no longer sent. (#1193, #1077)
+
 ### Video frames are copied once less on Linux, Windows and the web
 
 A decoded video frame is drawn from the picture the player gave. Before, these three copied each frame into a second bitmap and drew that, eight megabytes for a 1080p frame.
