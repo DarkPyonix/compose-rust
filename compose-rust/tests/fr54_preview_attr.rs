@@ -4,7 +4,7 @@ mod support;
 
 use compose_rust::preview::{
     DEFAULT_PREVIEW_NOW_UNIX_SECS, PreviewJob, PreviewPicture, format_scale, preview_filename,
-    run_preview_jobs,
+    render_to_batch, run_preview_jobs,
 };
 use compose_rust::{
     ColorScheme, DesignSystem, Preview, PreviewContext, PreviewSize, WindowHeightClass,
