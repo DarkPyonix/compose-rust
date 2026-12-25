@@ -5,6 +5,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle as ComposeFontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.platform.SystemFont
+import java.lang.System
 import org.jetbrains.skia.FontMgr
 import org.jetbrains.skia.FontStyle
 
@@ -30,8 +31,17 @@ import org.jetbrains.skia.FontStyle
 /**
  * Finds the face and hands it to the shared table. Called once, before the first frame.
  *
- * Desktop only, and that is the point of the file: it asks a font manager and reads
- * system properties, neither of which a browser or a Kotlin/Native target has.
+ * Every renderer that draws with the machine's own fonts calls it: the desktop image and
+ * the Kotlin/Native renderers for macOS, iOS, Linux and Windows. It asks Skia's font
+ * manager, which on each of them is the platform's (CoreText, fontconfig, DirectWrite), and
+ * reads which system it is on through `java.lang.System`, which the Kotlin/Native modules
+ * answer in their own shims. A browser has neither, and the web renderer sets the family
+ * itself.
+ *
+ * Without it the interface text is the toolkit's default family. On Apple's systems that
+ * resolves to SF as well, but as a generic family rather than as faces this side knows by
+ * name, so SF's `trak` tracking and its optical size were never applied: every line was set
+ * a little wider than the same line in any other application on the machine.
  */
 internal fun installPlatformUiFamily() {
     platformUiFamily = resolvePlatformUiFamily()
@@ -43,6 +53,10 @@ internal var platformUiFamilyName: String? = null
 
 /**
  * The names to try, most specific first.
+ *
+ * [osName] is what `os.name` says: `Mac OS X` and `Windows 11` on the JVM, and `ios`,
+ * `windows` and `linux` in the Kotlin/Native shims, so the names are compared whatever their
+ * case. iOS has the same system face as macOS under the same hidden name.
  *
  * Each list is the platform's own UI face followed by what stands in for it on machines
  * that do not have it: an older release, or the face a distribution ships instead.
@@ -56,8 +70,9 @@ internal var platformUiFamilyName: String? = null
  * resolves to there.
  */
 internal fun platformUiFamilyNames(osName: String, desktop: String = ""): List<String> = when {
-    osName.startsWith("Mac") -> listOf(".AppleSystemUIFont", "SF Pro Text", "SF Pro", "Helvetica Neue")
-    osName.startsWith("Windows") -> listOf("Segoe UI")
+    osName.startsWith("Mac", ignoreCase = true) || osName.equals("ios", ignoreCase = true) ->
+        listOf(".AppleSystemUIFont", "SF Pro Text", "SF Pro", "Helvetica Neue")
+    osName.startsWith("Windows", ignoreCase = true) -> listOf("Segoe UI")
     desktop.contains("KDE", ignoreCase = true) -> listOf("Noto Sans", "DejaVu Sans")
     else -> listOf("Adwaita Sans", "Cantarell", "Noto Sans", "DejaVu Sans")
 }

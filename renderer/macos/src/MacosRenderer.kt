@@ -1,5 +1,5 @@
 // Asking the platform to draw the text context menu is behind a flag while it is being
-// finished upstream. It is read here and nowhere else, and pinned to Compose 1.11.1: a
+// finished upstream. It is read here and nowhere else, and pinned to Compose 1.13.0-rc01: a
 // version that settles the question removes the flag and fails this file rather than
 // quietly going back to a menu Compose drew.
 @file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
@@ -21,6 +21,8 @@ import androidx.compose.ui.semantics.getOrNull
 import dev.darkpyonix.composerust.protocol.SemanticsRole
 import dev.darkpyonix.composerust.runtime.LocalSystemDarkObserver
 import dev.darkpyonix.composerust.ui.DeclaredRole
+import dev.darkpyonix.composerust.foundation.MacosOsMenuLoop
+import dev.darkpyonix.composerust.foundation.ProvideOsMenu
 import dev.darkpyonix.composerust.ui.node.Asset
 import kotlinx.coroutines.delay
 import org.thisisthepy.compose.window.DockIcon
@@ -39,6 +41,7 @@ import platform.AppKit.NSApplication
 import platform.AppKit.NSApplicationActivationPolicy
 import platform.AppKit.NSApplicationWillTerminateNotification
 import platform.AppKit.NSWindow
+import platform.AppKit.NSWindowStyleMaskResizable
 import platform.AppKit.NSWorkspace
 import platform.AppKit.accessibilityDisplayShouldReduceMotion
 import platform.Foundation.NSNotificationCenter
@@ -46,9 +49,13 @@ import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSRunLoop
 import platform.Foundation.NSRunLoopCommonModes
 import platform.Foundation.NSTimer
+import platform.Foundation.NSUserDefaults
 import dev.darkpyonix.composerust.protocol.Chrome
 import dev.darkpyonix.composerust.protocol.TitleBar
+import dev.darkpyonix.composerust.protocol.Window
 import dev.darkpyonix.composerust.protocol.WindowMode
+import dev.darkpyonix.composerust.runtime.ZoomLevelStore
+import dev.darkpyonix.composerust.runtime.clampZoomLevel
 
 /**
  * Runs the renderer's Compose application. This is what `compose_rust_renderer_run`
@@ -64,9 +71,15 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     // Asked for by a build that proves the executable shapes and wraps Korean with no ICU data
     // file beside it. A failure stops here, before a window, so the build sees it.
     if (runTextSelfCheckIfAsked() == false) return RendererApi.RUN_FAILED
+    // Before anything that lasts is allocated, so the heap never reaches the room the
+    // default would have given it.
+    configureRendererHeap()
     // This renderer's windows have a place for the Host's platform views, so a batch that
     // attaches one is not refused.
     dev.darkpyonix.composerust.foundation.NativeViewPlatform.available = true
+    // Web content goes in the same slot, in a renderer built with it. Nothing of WebKit is
+    // touched until the first `WebView` node asks for a view.
+    installWebViews()
     val application = NSApplication.sharedApplication()
     // An executable that is not inside a bundle is not, by default, something the system
     // will put in front of anything else: it has no place in the dock and cannot take the
@@ -90,21 +103,25 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     ComposeFoundationFlags.isNewContextMenuEnabled = true
 
     declareWindowBackdrop()
+    // The interface face, before the Host starts: every piece of text drawn after this reads
+    // it. SF taken by name, so its tracking and its optical size are applied as CoreText
+    // applies them, rather than the toolkit's generic family, which is SF untracked.
+    dev.darkpyonix.composerust.design.installPlatformUiFamily()
     installMacosDeclaredElementRoles()
-    // The accessibility setting a page's `prefers-reduced-motion` answers to, asked at start
-    // and whenever the window comes back into use.
-    dev.darkpyonix.composerust.ui.node.platformReducedMotionSetting = {
-        // A property of an AppKit category, so Kotlin/Native binds it as an extension that
-        // has to be imported by name.
-        if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
-            dev.darkpyonix.composerust.protocol.ReducedMotion.On
-        } else {
-            dev.darkpyonix.composerust.protocol.ReducedMotion.Off
-        }
-    }
+    installMacosReducedMotion()
+    // AVIF through ImageIO, and through the decoder the renderer carries where this macOS is
+    // older than ImageIO's AVIF support.
+    dev.darkpyonix.composerust.ui.node.installAppleAvif()
+    dev.darkpyonix.composerust.ui.node.installNativeAvif()
+    installMacosZoomLevelStore()
+    // A box that draws its own text and asked for input method text gets the input session.
+    dev.darkpyonix.composerust.foundation.installBoxTextInputSession()
     // The notification centre, before the Host exists: the Host's first batch may already
     // post one. A press on the body brings this application to the front and its window
     // back from the Dock, which is what the platform does for an application it launches.
+    // The media players: AVPlayer, the menu bar's Now Playing and the media keys.
+    // Nothing pauses them when the application is hidden: a desktop player goes on playing.
+    dev.darkpyonix.composerust.ui.platform.installAppleMedia(ios = false)
     Notifications.platform = AppleNotifications(
         withdrawAtExit = true,
         bringToFront = {
@@ -120,6 +137,9 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     val host = ComposeRustHost(connection())
     fileDialogs.nodeWindow = { id -> host.table.fileDialogs.windowResolver(id) }
     host.start()
+    // Low Power Mode, before the first frame and on every change. A desktop window has no
+    // lifecycle to report: being minimised or covered is the window's state, not a stop.
+    ApplePowerModeReporter(host).install()
     // Quitting ends the process from inside the run loop, so `run` below never returns to
     // say so. What this application posted is taken back when the platform says it is
     // about to go: a notification left behind would point at work no process knows about.
@@ -190,6 +210,8 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
         ?: !IdleSoakSetting.requested()
     window.leaveRightClickMenuToCompose()
     val nativeViews = MacosNativeViewWindow(window)
+    // The window's entry menus are `NSMenu`s, put up between its frames.
+    val osMenu = MacosOsMenuLoop({ window.window }, window::requestFrame)
     @Suppress("DEPRECATION")
     window.setContent {
         CompositionLocalProvider(
@@ -214,19 +236,23 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
                 }
             }
             val strip = window.caption.value
-            WindowContent(
-                host,
-                caption = WindowCaption(
-                    height = strip.height,
-                    buttonsWidth = strip.buttonsWidth,
-                    buttonsAtStart = strip.buttonsAtStart,
-                    insetTop = strip.insetTop,
-                    cornerRadius = strip.cornerRadius,
-                    fullSize = asked?.chrome == Chrome.FullSize,
-                ),
-            )
+            ProvideOsMenu(osMenu.presenter) {
+                WindowContent(
+                    host,
+                    caption = WindowCaption(
+                        height = strip.height,
+                        buttonsWidth = strip.buttonsWidth,
+                        buttonsAtStart = strip.buttonsAtStart,
+                        insetTop = strip.insetTop,
+                        cornerRadius = strip.cornerRadius,
+                        plainHeight = strip.plainHeight,
+                        fullSize = asked?.chrome == Chrome.FullSize,
+                    ),
+                )
+            }
         }
     }
+    configureSingleMacosWindow(window, asked)
 
     // How far the start got, in the words the native image's window uses. The scene was
     // made with the window, but its size and density are the screen's, which are known only
@@ -237,9 +263,10 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     WindowStartReport.sceneCreated(opened.width, opened.height, opened.scale)
     window.onFrameDrawn = { width, height ->
         WindowStartReport.frameDrawn(width, height)
-        window.host?.describeForReaders(drew = true)
+        window.host?.describeForReaders()
+        rendererIdleTrimmer.noteActivity()
     }
-    startSingleWindowTurns(window)
+    startSingleWindowTurns(window, osMenu)
     // The made-up input of a parity run, when `DXC_SYNTH` asks for it.
     startParityRun(window)
 
@@ -271,6 +298,9 @@ internal fun installMacosDeclaredElementRoles() {
             SemanticsRole.List -> ElementRole.LIST
             SemanticsRole.ListItem -> ElementRole.LIST_ITEM
             SemanticsRole.Group -> ElementRole.GROUP
+            SemanticsRole.ComboBox -> ElementRole.COMBO_BOX
+            SemanticsRole.ListBox -> ElementRole.LIST
+            SemanticsRole.Option -> ElementRole.LIST_ITEM
             else -> null
         }
     }
@@ -288,13 +318,17 @@ internal fun installMacosDeclaredElementRoles() {
  * or menu tracking) takes one turn per frame. `listenForReader()` is enabled up front so the window's `NSAccessibility` tree is
  * populated from the first frame for VoiceOver and external `AXUIElement` / `System Events`
  * clients without waiting for an in-process `accessibilityChildren()` call.
+ *
+ * [osMenu] is told after every frame and every turn, so an entry menu the content asked for
+ * goes up right after the frame that asked, never from inside it.
  */
-internal fun startSingleWindowTurns(window: MacosWindow): NSTimer {
+internal fun startSingleWindowTurns(window: MacosWindow, osMenu: MacosOsMenuLoop? = null): NSTimer {
     window.listenForReader()
     val previousOnFrameDrawn = window.onFrameDrawn
     window.onFrameDrawn = { width, height ->
         previousOnFrameDrawn?.invoke(width, height)
-        window.host?.describeForReaders(drew = true)
+        window.host?.describeForReaders()
+        osMenu?.afterFrame()
     }
     var turning = false
     val timer = NSTimer.timerWithTimeInterval(interval = SINGLE_WINDOW_TURN_SECONDS, repeats = true) { _: NSTimer? ->
@@ -305,6 +339,8 @@ internal fun startSingleWindowTurns(window: MacosWindow): NSTimer {
             } finally {
                 turning = false
             }
+            // After the turn has returned: the menu goes up from a timer of its own.
+            osMenu?.afterFrame()
         }
     }
     NSRunLoop.mainRunLoop.addTimer(timer, forMode = NSRunLoopCommonModes)
@@ -327,4 +363,64 @@ internal fun startSingleWindowTurns(window: MacosWindow): NSTimer {
  */
 internal fun declareWindowBackdrop() {
     dev.darkpyonix.composerust.runtime.platformBacksWindowWithMaterial = { true }
+}
+
+/**
+ * Wires both reduced-motion hooks to macOS's accessibility setting.
+ *
+ * Reading `accessibilityDisplayShouldReduceMotion` is an in-process AppKit property lookup,
+ * so both the setting reported to the Host and the boolean read during press feedback and
+ * motion resolution follow the live system preference.
+ */
+internal fun installMacosReducedMotion(
+    read: () -> Boolean = { NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion },
+) {
+    dev.darkpyonix.composerust.ui.node.platformReducedMotionSetting = {
+        if (read()) {
+            dev.darkpyonix.composerust.protocol.ReducedMotion.On
+        } else {
+            dev.darkpyonix.composerust.protocol.ReducedMotion.Off
+        }
+    }
+    dev.darkpyonix.composerust.ui.node.platformReducedMotion = {
+        dev.darkpyonix.composerust.ui.node.platformReducedMotionSetting() ==
+            dev.darkpyonix.composerust.protocol.ReducedMotion.On
+    }
+}
+
+/** Installs the `NSUserDefaults`-backed zoom level store for both single-window and multi-window runs. */
+internal fun installMacosZoomLevelStore(
+    store: () -> ZoomLevelStore = { UserDefaultsZoomLevel() },
+) {
+    dev.darkpyonix.composerust.runtime.platformZoomLevelStore = store
+}
+
+/** The application's zoom level in the user defaults. */
+internal class UserDefaultsZoomLevel(
+    private val defaults: NSUserDefaults = NSUserDefaults.standardUserDefaults,
+    private val key: String = KEY,
+) : ZoomLevelStore {
+    override fun load(): Int? {
+        if (defaults.objectForKey(key) == null) return null
+        return clampZoomLevel(defaults.integerForKey(key).toInt())
+    }
+
+    override fun save(level: Int) {
+        defaults.setInteger(clampZoomLevel(level).toLong(), key)
+    }
+
+    companion object {
+        internal const val KEY = "ComposeRustZoomLevel"
+    }
+}
+
+/** Applies single-window configuration that `MacosWindow` does not take as a constructor parameter. */
+internal fun configureSingleMacosWindow(window: MacosWindow, asked: Window?) {
+    val resizable = asked?.resizable ?: true
+    val native = window.window
+    native.styleMask = if (resizable) {
+        native.styleMask or NSWindowStyleMaskResizable
+    } else {
+        native.styleMask and NSWindowStyleMaskResizable.inv()
+    }
 }

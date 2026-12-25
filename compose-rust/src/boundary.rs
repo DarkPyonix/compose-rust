@@ -68,6 +68,11 @@ static DEFERRED_FRAME_REQUEST: AtomicBool = AtomicBool::new(false);
 /// asked to draw.
 static LIFECYCLE_SUPPRESSED: AtomicBool = AtomicBool::new(false);
 
+/// Whether the Renderer stopped the UI and has not started it again.
+pub(crate) fn lifecycle_suppressed() -> bool {
+    LIFECYCLE_SUPPRESSED.load(Ordering::Acquire)
+}
+
 pub fn install_renderer_api(api: RendererApi) -> Result<(), RendererApi> {
     RENDERER_API.set(api)
 }
@@ -233,6 +238,118 @@ pub(crate) fn in_host_call() -> bool {
     HOST_CALL_DEPTH.with(std::cell::Cell::get) > 0
 }
 
+/// Host processing time above which a debug build writes a warning to standard error.
+///
+/// A 120 Hz display gives 8.33 ms for the whole frame, so a Host call that spends more
+/// than 1 ms on handler work, diffing and batch encoding leaves too little room for the
+/// Renderer to decode, lay out and draw.
+#[cfg(any(test, all(debug_assertions, not(target_family = "wasm"))))]
+const HOST_FRAME_BUDGET: std::time::Duration = std::time::Duration::from_millis(1);
+
+/// Reports a warning when a Host frame call exceeded [`HOST_FRAME_BUDGET`].
+///
+/// The warning is handed over as format arguments, not a `String`: a slow frame is still a
+/// frame, and building the text on the heap would make it allocate where a fast one does not.
+#[cfg(any(test, all(debug_assertions, not(target_family = "wasm"))))]
+fn warn_if_slow_host_frame(
+    operation: &str,
+    elapsed: std::time::Duration,
+    mut report: impl FnMut(std::fmt::Arguments<'_>),
+) {
+    if elapsed <= HOST_FRAME_BUDGET {
+        return;
+    }
+    let elapsed_ms = elapsed.as_secs_f64() * 1_000.0;
+    report(format_args!(
+        "compose-rust: Host {operation} took {elapsed_ms:.2} ms (budget is 1.00 ms)"
+    ));
+}
+
+#[cfg(all(debug_assertions, not(target_family = "wasm")))]
+thread_local! {
+    /// Prevents nested Host entry points (`dispatch_event` calling `dispatch`) from
+    /// timing and warning twice for the same frame call.
+    static FRAME_TIMING_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+thread_local! {
+    static FRAME_WARNING_SINK: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+    static FRAME_ELAPSED_OVERRIDE: std::cell::Cell<Option<std::time::Duration>> =
+        const { std::cell::Cell::new(None) };
+}
+
+#[cfg(all(debug_assertions, not(target_family = "wasm")))]
+fn emit_slow_frame_warning(message: std::fmt::Arguments<'_>) {
+    #[cfg(test)]
+    {
+        let captured = FRAME_WARNING_SINK.with(|sink| {
+            if let Some(messages) = sink.borrow_mut().as_mut() {
+                messages.push(message.to_string());
+                true
+            } else {
+                false
+            }
+        });
+        if captured {
+            return;
+        }
+    }
+    // Write directly to standard error rather than through `eprintln!` so the test
+    // harness's heap-backed output capture does not retain warnings across thousands of
+    // frames in memory-stability tests.
+    let _ = std::io::Write::write_fmt(&mut std::io::stderr().lock(), format_args!("{message}\n"));
+}
+
+/// Times one Host frame entry point in debug builds on platforms with a monotonic clock,
+/// warning when it exceeds [`HOST_FRAME_BUDGET`]. Compiles to nothing in release builds
+/// and on wasm targets where `std::time::Instant::now` is unavailable.
+#[cfg(all(debug_assertions, not(target_family = "wasm")))]
+struct FrameTimingGuard {
+    active: Option<(&'static str, std::time::Instant)>,
+}
+
+#[cfg(all(debug_assertions, not(target_family = "wasm")))]
+impl FrameTimingGuard {
+    fn enter(operation: &'static str) -> Self {
+        let already_active = FRAME_TIMING_ACTIVE.with(|flag| flag.replace(true));
+        if already_active {
+            Self { active: None }
+        } else {
+            Self {
+                active: Some((operation, std::time::Instant::now())),
+            }
+        }
+    }
+}
+
+#[cfg(all(debug_assertions, not(target_family = "wasm")))]
+impl Drop for FrameTimingGuard {
+    fn drop(&mut self) {
+        let Some((operation, started)) = self.active.take() else {
+            return;
+        };
+        FRAME_TIMING_ACTIVE.with(|flag| flag.set(false));
+        #[cfg(test)]
+        let elapsed = FRAME_ELAPSED_OVERRIDE
+            .with(std::cell::Cell::get)
+            .unwrap_or_else(|| started.elapsed());
+        #[cfg(not(test))]
+        let elapsed = started.elapsed();
+        warn_if_slow_host_frame(operation, elapsed, emit_slow_frame_warning);
+    }
+}
+
+#[cfg(not(all(debug_assertions, not(target_family = "wasm"))))]
+struct FrameTimingGuard;
+
+#[cfg(not(all(debug_assertions, not(target_family = "wasm"))))]
+impl FrameTimingGuard {
+    fn enter(_operation: &'static str) -> Self {
+        Self
+    }
+}
+
 /// Marks the span of one Host call on this thread.
 struct HostCallGuard;
 
@@ -359,6 +476,9 @@ impl Host {
         // and never sent is that Host's business.
         crate::zoom::reset_zoom();
         crate::native_view::reset_native_parents();
+        // A web view's open requests, answers and commands were the old Renderer's.
+        #[cfg(feature = "webview")]
+        crate::web_view::reset();
         // The density is reported again at start as well, before the first frame.
         crate::density::reset_density();
         // The windows' commands and registrations belong to the Host that queued them.
@@ -416,6 +536,7 @@ impl Host {
     }
 
     pub fn dispatch_event(&mut self, bytes: &[u8]) -> Result<(&[u8], i64), ProtocolError> {
+        let _timing = FrameTimingGuard::enter("dispatch_event");
         let event = decode_event(bytes)?;
         self.dispatch(event)
     }
@@ -438,17 +559,26 @@ impl Host {
 
     /// Suppresses timers and animations while the UI is off screen, and releases the
     /// request that arrived while it was, so nothing is lost by stopping.
+    ///
+    /// A change also reaches the application: a component reading the lifecycle runs
+    /// again, and a worker that subscribed is woken. A repeat of the same report reaches
+    /// nobody.
     fn set_lifecycle_running(&mut self, running: bool) -> Result<(&[u8], i64), ProtocolError> {
-        LIFECYCLE_SUPPRESSED.store(!running, Ordering::Release);
+        let changed = LIFECYCLE_SUPPRESSED.swap(!running, Ordering::AcqRel) == running;
         if running {
             if DEFERRED_FRAME_REQUEST.swap(false, Ordering::AcqRel) {
                 (renderer_api().request_frame)();
             }
             FRAME_REQUESTED.store(false, Ordering::Release);
         }
-        // An empty batch, not a frame: starting again is the Renderer's cue to draw, and
-        // it asks for that frame itself.
+        // An empty batch, not a frame, when nothing reads the lifecycle: starting again
+        // is the Renderer's cue to draw, and it asks for that frame itself.
         self.batch().begin();
+        if changed && crate::app_state::lifecycle_changed() {
+            self.runtime.render(None);
+            self.flush_messages();
+            self.arm_scheduler_wake();
+        }
         Ok((self.runtime.batch_mut().finish()?, 0))
     }
 
@@ -743,6 +873,7 @@ impl Host {
     }
 
     pub fn dispatch(&mut self, event: HostEvent<'_>) -> Result<(&[u8], i64), ProtocolError> {
+        let _timing = FrameTimingGuard::enter("dispatch");
         let _call = HostCallGuard::enter();
         // These address the Host itself: no node, no handler, and an answer before
         // anything is looked up.
@@ -773,6 +904,20 @@ impl Host {
                 }
                 self.batch().begin();
                 if crate::animation::publish_reduced_motion(state) {
+                    self.runtime.render(None);
+                }
+                self.flush_messages();
+                self.arm_scheduler_wake();
+                return Ok((self.runtime.batch_mut().finish()?, 0));
+            }
+            // Whether the platform is saving power, the same kind of report: no node, no
+            // handler, and only a change wakes anyone.
+            EventPayload::PowerModeChanged(mode) => {
+                if event.node_id != 0 || event.handler_id != 0 {
+                    return Err(ProtocolError::InvalidValueKind(0));
+                }
+                self.batch().begin();
+                if crate::app_state::publish_power_mode(mode) {
                     self.runtime.render(None);
                 }
                 self.flush_messages();
@@ -857,6 +1002,21 @@ impl Host {
                     return self.publish_window_density(event.node_id, scale);
                 }
                 return self.publish_density(scale);
+            }
+            // A font the Renderer needs the bytes of: no node and no handler. The answer is the
+            // registration the application set aside, on the batch this call returns. An id
+            // nothing was set aside under changes nothing and is refused, once, for this event.
+            EventPayload::AssetWanted { asset_id } => {
+                if event.node_id != 0 || event.handler_id != 0 {
+                    return Err(ProtocolError::InvalidValueKind(0));
+                }
+                if !crate::asset::want(asset_id) {
+                    return Err(ProtocolError::UnknownAsset(asset_id));
+                }
+                self.batch().begin();
+                self.flush_messages();
+                self.arm_scheduler_wake();
+                return Ok((self.runtime.batch_mut().finish()?, 0));
             }
             // The two events that belong to the application and to no window: no node and
             // no handler, and an answer before anything is looked up.
@@ -1026,12 +1186,18 @@ impl Host {
             EventPayload::Clicked => crate::message::take_action(event.handler_id),
             _ => None,
         };
-        if let Some(mut action) = message_action {
+        if let Some((mut action, context)) = message_action {
             if event.node_id != 0 {
                 return Err(ProtocolError::InvalidValueKind(0));
             }
             let _dispatch_guard = EventDispatchGuard::enter();
-            self.runtime.run_in_context(&mut *action);
+            let mut ran = false;
+            self.runtime
+                .run_in_context(&mut || ran = context.run(&mut *action));
+            // A context that is gone dropped the action, so nothing changed.
+            if !ran {
+                return self.empty_batch();
+            }
             return self.render_and_finish(0);
         }
         // Everything else names a handler on a node, and handlers belong to the runtime.
@@ -1044,6 +1210,7 @@ impl Host {
     }
 
     pub fn render_frame(&mut self, frame_time_nanos: u64) -> Result<&[u8], ProtocolError> {
+        let _timing = FrameTimingGuard::enter("render_frame");
         let _call = HostCallGuard::enter();
         if LIFECYCLE_SUPPRESSED.load(Ordering::Acquire) {
             // The platform has the UI off screen and the Renderer called anyway, which it
@@ -1134,17 +1301,18 @@ impl Host {
         // whole batch before drawing any of it, but because a batch read by a person
         // debugging one reads in the order the screen was built.
         crate::asset::drain(|pending| {
-            batch.register_asset(pending.asset_id, pending.kind, pending.bytes);
+            batch.register_asset(pending.asset_id, pending.kind, &pending.bytes);
         });
         crate::asset::drain_releases(|asset_id| batch.release_asset(asset_id));
         crate::message::drain(|message| {
-            batch.show_placed_message(
+            batch.show_window_message(
                 message.handler_id,
                 &message.text,
                 &message.action,
                 message.duration,
                 message.placement,
                 message.offset_dp,
+                message.window_id,
             );
         });
         self.flush_notifications();
@@ -1170,6 +1338,10 @@ impl Host {
         // Animations an application started from a handler, a component or a worker.
         let batch = self.runtime.batch_mut();
         crate::animation::drain(|mutation| batch.write(mutation));
+        // What web view handles asked of their pages, and the answers to the pages'
+        // requests, workers' answers among them.
+        #[cfg(feature = "webview")]
+        crate::web_view::drain(self.runtime.batch_mut());
     }
 
     /// Writes the notification commands waiting in the Host into this batch.
@@ -1265,11 +1437,20 @@ impl Host {
 /// So the slot empties itself and leaks the `Host` when the thread is tearing down. An
 /// orderly `shutdown` still drops it properly; only the unorderly path leaks, and that
 /// path is a thread ending anyway.
-struct HostSlot(RefCell<Option<Host>>);
+///
+/// The slot can still be borrowed at that moment: an application that calls
+/// `std::process::exit` from inside a render callback ends the process with the `Host`
+/// borrowed further up the stack, and the thread's locals are destroyed from there. Asking
+/// for the borrow again would panic, and a panic there aborts. So the cell is never dropped
+/// itself (`ManuallyDrop`), and a borrowed slot is left as it is: the frame holding the
+/// borrow never resumes, and the `Host` inside is leaked with the rest of the process.
+struct HostSlot(std::mem::ManuallyDrop<RefCell<Option<Host>>>);
 
 impl Drop for HostSlot {
     fn drop(&mut self) {
-        std::mem::forget(self.0.borrow_mut().take());
+        if let Ok(mut slot) = self.0.try_borrow_mut() {
+            std::mem::forget(slot.take());
+        }
     }
 }
 
@@ -1303,7 +1484,7 @@ static THEME: Mutex<Theme> = Mutex::new(Theme::unified(crate::schema::DesignSyst
 static WINDOW: Mutex<crate::schema::Window> = Mutex::new(crate::schema::Window::new());
 
 thread_local! {
-    static HOST: HostSlot = const { HostSlot(RefCell::new(None)) };
+    static HOST: HostSlot = const { HostSlot(std::mem::ManuallyDrop::new(RefCell::new(None))) };
 }
 
 fn launched_app() -> Option<RuntimeFactory> {
@@ -1938,6 +2119,21 @@ mod tests {
         );
     }
 
+    #[test]
+    fn nfr7_a_host_slot_still_borrowed_at_teardown_does_not_panic() {
+        // An application that exits from inside a render callback tears the thread's locals
+        // down while the slot is still borrowed up the stack. A panic there aborts the
+        // process, so dropping such a slot must not ask for the borrow again.
+        let slot = HostSlot(std::mem::ManuallyDrop::new(RefCell::new(None)));
+        std::mem::forget(slot.borrow_mut());
+        let dropped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || drop(slot)));
+        assert!(dropped.is_ok(), "dropping a borrowed host slot panicked");
+
+        // An unborrowed slot is still emptied as before.
+        let slot = HostSlot(std::mem::ManuallyDrop::new(RefCell::new(None)));
+        drop(slot);
+    }
+
     /// Where the Host makes no thread the loop runs on the caller, which on macOS has to be
     /// the process main thread and so must never be moved.
     #[test]
@@ -2227,6 +2423,109 @@ mod tests {
                 .all(|line| line.contains("COMPOSE_RUST_UI_STACK_BYTES")),
             "{said:?}"
         );
+    }
+
+    #[test]
+    fn nfr9_dev_build_warns_when_host_frame_exceeds_one_ms() {
+        let mut warnings = Vec::new();
+        for within_budget in [
+            std::time::Duration::ZERO,
+            std::time::Duration::from_micros(999),
+            HOST_FRAME_BUDGET,
+        ] {
+            warn_if_slow_host_frame("render_frame", within_budget, |line| {
+                warnings.push(line.to_string())
+            });
+        }
+        assert!(
+            warnings.is_empty(),
+            "frames within the 1 ms budget should stay silent, got {warnings:?}"
+        );
+
+        warn_if_slow_host_frame(
+            "render_frame",
+            std::time::Duration::from_nanos(1_000_001),
+            |line| warnings.push(line.to_string()),
+        );
+        warn_if_slow_host_frame(
+            "dispatch_event",
+            std::time::Duration::from_micros(2_500),
+            |line| warnings.push(line.to_string()),
+        );
+        assert_eq!(
+            warnings.len(),
+            2,
+            "expected two slow-frame warnings: {warnings:?}"
+        );
+        assert!(
+            warnings[0].contains("render_frame") && warnings[0].contains("1.00 ms"),
+            "unexpected render_frame warning: {}",
+            warnings[0]
+        );
+        assert!(
+            warnings[1].contains("dispatch_event") && warnings[1].contains("2.50 ms"),
+            "unexpected dispatch_event warning: {}",
+            warnings[1]
+        );
+
+        // Verify the real Host::dispatch_event and Host::render_frame paths wire up the
+        // debug-build frame timer and stay silent at or below 1 ms.
+        let mut host = Host::new(crate::runtime::recomposer_for(draws_nothing));
+        host.rebuild().expect("initial rebuild");
+        let mut encoded = Vec::new();
+        crate::protocol::encode_event(
+            &HostEvent {
+                node_id: 0,
+                handler_id: 0,
+                payload: EventPayload::LifecycleStart,
+            },
+            &mut encoded,
+        )
+        .expect("encode event");
+
+        struct SinkReset;
+        impl Drop for SinkReset {
+            fn drop(&mut self) {
+                FRAME_WARNING_SINK.with(|sink| *sink.borrow_mut() = None);
+                FRAME_ELAPSED_OVERRIDE.with(|elapsed| elapsed.set(None));
+            }
+        }
+        let _reset = SinkReset;
+
+        FRAME_WARNING_SINK.with(|sink| *sink.borrow_mut() = Some(Vec::new()));
+        FRAME_ELAPSED_OVERRIDE.with(|elapsed| elapsed.set(Some(HOST_FRAME_BUDGET)));
+        host.dispatch_event(&encoded)
+            .expect("dispatch within budget");
+        host.render_frame(16_000_000).expect("render within budget");
+        let captured = FRAME_WARNING_SINK.with(|sink| sink.borrow_mut().take().unwrap());
+        assert!(
+            captured.is_empty(),
+            "Host calls at or below 1 ms should not warn, got {captured:?}"
+        );
+
+        FRAME_WARNING_SINK.with(|sink| *sink.borrow_mut() = Some(Vec::new()));
+        FRAME_ELAPSED_OVERRIDE
+            .with(|elapsed| elapsed.set(Some(std::time::Duration::from_micros(1_500))));
+        host.dispatch_event(&encoded).expect("slow dispatch");
+        host.render_frame(32_000_000).expect("slow render");
+        let captured = FRAME_WARNING_SINK.with(|sink| sink.borrow_mut().take().unwrap());
+        if cfg!(all(debug_assertions, not(target_family = "wasm"))) {
+            assert_eq!(
+                captured.len(),
+                2,
+                "expected warnings from both dispatch_event and render_frame, got {captured:?}"
+            );
+            assert!(
+                captured[0].contains("dispatch_event") && captured[0].contains("1.50 ms"),
+                "unexpected dispatch_event warning: {}",
+                captured[0]
+            );
+            assert!(
+                captured[1].contains("render_frame") && captured[1].contains("1.50 ms"),
+                "unexpected render_frame warning: {}",
+                captured[1]
+            );
+        }
     }
 
     #[test]

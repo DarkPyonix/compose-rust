@@ -2,9 +2,9 @@
 
 use super::{set, set_some};
 use crate::schema::{
-    Alignment, NativeHandle, Paint, PopoverAlign, PopoverPlacement, SheetPresentation,
+    Alignment, NativeHandle, Paint, PopoverAlign, PopoverPlacement, SheetDetents, SheetPresentation,
 };
-use crate::ui::Modifier;
+use crate::ui::{FocusHandle, Modifier};
 use crate::{FileDrop, MotionFinished};
 use compose_rust_macros::Composable;
 
@@ -54,6 +54,13 @@ pub fn Dialog(
 /// says whether a bottom sheet draws its drag handle; without it the sheet still drags
 /// down and closes the same way.
 ///
+/// `detents` is the set of heights a bottom sheet rests at: `SheetDetents::MEDIUM |
+/// SheetDetents::LARGE` opens at half the window and is pulled up to nearly all of it and
+/// back. Which one it is at is the Renderer's state. `drag_to_dismiss = false` stops a pull
+/// at the lowest resting height and sends no dismissal for it; Escape, the platform's back
+/// and a press outside still call `on_dismiss`. A centered sheet and one that comes from
+/// the side take neither.
+///
 /// `on_motion_finished` runs once when the node's size motion comes to rest, with the size
 /// it settled at in dp; the node needs `Modifier::motion` for its size to move.
 #[Composable(widget)]
@@ -66,6 +73,8 @@ pub fn Sheet(
     #[default(::compose_rust::ui::SheetPresentation::Edge)] presentation: SheetPresentation,
     #[default(None::<u32>)] max_width: impl Into<Option<u32>>,
     #[default(true)] handle: bool,
+    #[default(::compose_rust::ui::SheetDetents::NONE)] detents: SheetDetents,
+    #[default(true)] drag_to_dismiss: bool,
     #[default(None::<fn(::compose_rust::MotionFinished)>)] on_motion_finished: Option<
         impl FnMut(MotionFinished) + 'static,
     >,
@@ -78,6 +87,7 @@ pub fn Sheet(
     scope = scope.presentation(presentation);
     set!(scope; max_width);
     scope = scope.handle(handle);
+    scope = scope.detents(detents).drag_to_dismiss(drag_to_dismiss);
     set_some!(scope; on_motion_finished);
     scope.content(content);
 }
@@ -86,9 +96,18 @@ pub fn Sheet(
 /// than positioned: the Renderer places the popup.
 ///
 /// `expanded` says whether the popup is open, and `on_dismiss` runs when the user asks to
-/// close it. `scrim` is the colour of the scrim behind the popup, instead of the design
-/// system's. `anchor` is the widget the menu hangs off; it is the first child on the wire,
-/// and the content is the menu's entries.
+/// close it without choosing an entry. `scrim` is the colour of the scrim behind the popup,
+/// instead of the design system's. `anchor` is the widget the menu hangs off; it is the
+/// first child on the wire, and the content is the menu's entries.
+///
+/// The content holds entries and nothing else: `MenuItem`, `Submenu`, and `Separator`
+/// between them. That is what every platform's own menu can show, and where the window
+/// puts menus up as the operating system's own (Android's `PopupMenu`, iOS's `UIMenu`) the
+/// menu is one, with the platform's keyboard, its reading by assistive technology and its
+/// place at the screen's edge.
+/// Choosing an entry runs that entry's `on_click`. Any other node in the content is a
+/// protocol error, reported to the Host, and the menu does not open as a drawn one in its
+/// place; a popup of arbitrary content is a `Popover`.
 ///
 /// `on_motion_finished` runs once when the node's size motion comes to rest, with the size
 /// it settled at in dp; the node needs `Modifier::motion` for its size to move.
@@ -125,6 +144,27 @@ pub fn Menu<'a>(
 /// `offset` is the gap between the anchor and the box in dp, the design system's when it
 /// is unset.
 ///
+/// `side_box` is the box the content opens beside, instead of the anchor. Along the side
+/// `placement` names (above or below for `Top` and `Bottom`, before or after for `Start`
+/// and `End`) the content stands `offset` away from this box and flips to its opposite
+/// side when there is no room. Across that side it still lines up with the anchor's edge
+/// that `align` names. Give the box widget `focus_handle = &handle` and the popover
+/// `side_box = &handle`. A handle bound to no node yet sends nothing, and the popover
+/// places by its anchor until it is bound. Binding the handle does not make the box
+/// focusable.
+///
+/// ```ignore
+/// let card = use_focus_handle();
+/// rsx! {
+///     Column { focus_handle: &card,
+///         Popover { open, on_dismiss, placement: PopoverPlacement::Bottom, offset: 8.0,
+///             side_box: &card,
+///             anchor: move || rsx! { Chip { label: "Model" } },
+///             content: move || rsx! { Text { "..." } } }
+///     }
+/// }
+/// ```
+///
 /// `scrim` dims the window behind the box while it is open; it is off unless asked.
 /// `scrim_color` dims it with this colour instead of the design system's. `anchor` is the
 /// widget the box is attached to; it is the first child on the wire.
@@ -144,6 +184,7 @@ pub fn Popover<'a>(
     >,
     #[default(None::<::compose_rust::ui::PopoverAlign>)] align: impl Into<Option<PopoverAlign>>,
     #[default(None::<f32>)] offset: impl Into<Option<f32>>,
+    #[default(None::<&::compose_rust::ui::FocusHandle>)] side_box: impl Into<Option<&'a FocusHandle>>,
     #[default(false)] scrim: bool,
     #[default(None::<::compose_rust::ui::Paint>)] scrim_color: impl Into<Option<Paint>>,
     #[default(None::<fn()>)] anchor: Option<impl FnOnce() + 'a>,
@@ -155,7 +196,7 @@ pub fn Popover<'a>(
     let mut scope = crate::ui::widgets::Popover(open)
         .modifier(modifier)
         .on_dismiss(on_dismiss);
-    set!(scope; placement, align, offset);
+    set!(scope; placement, align, offset, side_box);
     scope = scope.scrim(scrim);
     set!(scope; scrim_color);
     set_some!(scope; anchor, on_motion_finished);
@@ -217,7 +258,10 @@ pub fn NativeView(
 /// A place files may be dropped. Desktop only in effect.
 ///
 /// `on_files_dropped` receives the files dropped on it. `alignment` is where the content
-/// sits inside it. `on_files_entered` runs when a drag carrying files enters it.
+/// sits inside it. `on_files_entered` runs when a drag carrying files enters it, and
+/// `on_files_left` runs once when those files leave it without being dropped: onto another
+/// node or empty space, out of the window, or a cancelled drag. Every entry is followed by
+/// exactly one of `on_files_left` and `on_files_dropped`.
 ///
 /// `on_motion_finished` runs once when the node's size motion comes to rest, with the size
 /// it settled at in dp; the node needs `Modifier::motion` for its size to move.
@@ -227,6 +271,7 @@ pub fn FileDropTarget(
     modifier: Modifier,
     #[default(None::<::compose_rust::ui::Alignment>)] alignment: impl Into<Option<Alignment>>,
     #[default(None::<fn()>)] on_files_entered: Option<impl FnMut() + 'static>,
+    #[default(None::<fn()>)] on_files_left: Option<impl FnMut() + 'static>,
     #[default(None::<fn(::compose_rust::MotionFinished)>)] on_motion_finished: Option<
         impl FnMut(MotionFinished) + 'static,
     >,
@@ -236,6 +281,6 @@ pub fn FileDropTarget(
         .modifier(modifier)
         .on_files_dropped(on_files_dropped);
     set!(scope; alignment);
-    set_some!(scope; on_files_entered, on_motion_finished);
+    set_some!(scope; on_files_entered, on_files_left, on_motion_finished);
     scope.content(content);
 }

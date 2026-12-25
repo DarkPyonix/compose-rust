@@ -69,7 +69,187 @@ mod macros {
 mod functions {
     use compose_rust::ui::*;
     use compose_rust::windows::WindowDragOver;
-    use compose_rust::{KeyEvent, MotionFinished, PointerEvent, PointerKinds};
+    use compose_rust::{
+        BackRequested, KeyEvent, MotionFinished, NestedScroll, NestedScrollKinds, PointerEvent,
+        PointerKinds, TextInput,
+    };
+
+    /// `macros::layout`, every call in the function form.
+    pub fn layout() {
+        Column(
+            Modifier.padding(8.0),
+            Arrangement::SpaceBetween,
+            4.0,
+            SpaceRole::Md,
+            Alignment::Center,
+            true,
+            true,
+            Some(|| {}),
+            Some((PointerKinds::DOWN, |_: PointerEvent| {})),
+            None::<(NestedScrollKinds, fn(NestedScroll))>,
+            Some(|| {}),
+            Some(|| {}),
+            Some(|_: KeyEvent| {}),
+            Some(|_: KeyEvent| {}),
+            None::<&FocusHandle>,
+            Some(|_: MotionFinished| {}),
+            None::<fn(BackRequested)>,
+            None::<fn(TextInput)>,
+            None::<[f32; 4]>,
+            "pane",
+            Some(|_: WindowDragOver| {}),
+            || {
+                Row(
+                    Modifier::new(),
+                    None::<Arrangement>,
+                    2.0,
+                    None::<SpaceRole>,
+                    None::<Alignment>,
+                    None::<bool>,
+                    false,
+                    None::<fn()>,
+                    None::<(PointerKinds, fn(PointerEvent))>,
+                    None::<(NestedScrollKinds, fn(NestedScroll))>,
+                    None::<fn()>,
+                    None::<fn()>,
+                    None::<fn(KeyEvent)>,
+                    None::<fn(KeyEvent)>,
+                    None::<&FocusHandle>,
+                    None::<fn(MotionFinished)>,
+                    None::<fn(BackRequested)>,
+                    None::<fn(TextInput)>,
+                    None::<[f32; 4]>,
+                    None::<&str>,
+                    None::<fn(WindowDragOver)>,
+                    || {
+                        Box(
+                            Modifier::new(),
+                            Alignment::BottomEnd,
+                            None::<fn()>,
+                            None::<(PointerKinds, fn(PointerEvent))>,
+                            None::<(NestedScrollKinds, fn(NestedScroll))>,
+                            None::<fn()>,
+                            None::<fn()>,
+                            None::<fn(KeyEvent)>,
+                            None::<fn(KeyEvent)>,
+                            None::<&FocusHandle>,
+                            None::<fn(MotionFinished)>,
+                            None::<fn(BackRequested)>,
+                            None::<fn(TextInput)>,
+                            None::<[f32; 4]>,
+                            None::<&str>,
+                            None::<fn(WindowDragOver)>,
+                            || {
+                                Spacer(
+                                    Modifier.width(4.0),
+                                    None::<fn()>,
+                                    None::<(PointerKinds, fn(PointerEvent))>,
+                                    None::<(NestedScrollKinds, fn(NestedScroll))>,
+                                    None::<fn()>,
+                                    None::<fn()>,
+                                    None::<fn(KeyEvent)>,
+                                    None::<fn(KeyEvent)>,
+                                    None::<&FocusHandle>,
+                                    None::<fn(MotionFinished)>,
+                                    None::<fn(BackRequested)>,
+                                    || {},
+                                );
+                            },
+                        );
+                    },
+                );
+                ScrollColumn(
+                    Modifier::new(),
+                    None::<&ScrollState>,
+                    Snap::ItemStart,
+                    ScrollbarWidth::Auto,
+                    None::<fn()>,
+                    None::<(PointerKinds, fn(PointerEvent))>,
+                    None::<(NestedScrollKinds, fn(NestedScroll))>,
+                    None::<fn()>,
+                    None::<fn()>,
+                    None::<fn(KeyEvent)>,
+                    None::<fn(KeyEvent)>,
+                    None::<&FocusHandle>,
+                    None::<fn(MotionFinished)>,
+                    None::<fn(BackRequested)>,
+                    || {
+                        Card(
+                            Modifier::new(),
+                            Some(|| {}),
+                            None::<(PointerKinds, fn(PointerEvent))>,
+                            None::<(NestedScrollKinds, fn(NestedScroll))>,
+                            None::<fn()>,
+                            None::<fn()>,
+                            None::<fn(KeyEvent)>,
+                            None::<fn(KeyEvent)>,
+                            None::<&FocusHandle>,
+                            None::<fn(MotionFinished)>,
+                            None::<fn(BackRequested)>,
+                            || {
+                                Surface(
+                                    Modifier::new(),
+                                    None::<fn()>,
+                                    None::<(PointerKinds, fn(PointerEvent))>,
+                                    None::<(NestedScrollKinds, fn(NestedScroll))>,
+                                    None::<fn()>,
+                                    None::<fn()>,
+                                    None::<fn(KeyEvent)>,
+                                    None::<fn(KeyEvent)>,
+                                    None::<&FocusHandle>,
+                                    None::<fn(MotionFinished)>,
+                                    None::<fn(BackRequested)>,
+                                    || {
+                                        SelectionContainer(
+                                            Modifier::new(),
+                                            None::<fn()>,
+                                            None::<(PointerKinds, fn(PointerEvent))>,
+                                            None::<(NestedScrollKinds, fn(NestedScroll))>,
+                                            None::<fn()>,
+                                            None::<fn()>,
+                                            None::<fn(KeyEvent)>,
+                                            None::<fn(KeyEvent)>,
+                                            None::<&FocusHandle>,
+                                            None::<fn(MotionFinished)>,
+                                            None::<fn(BackRequested)>,
+                                            || {},
+                                        );
+                                    },
+                                );
+                            },
+                        );
+                    },
+                );
+                ScrollRow(
+                    Modifier::new(),
+                    None::<&ScrollState>,
+                    Snap::None,
+                    ScrollbarWidth::Auto,
+                    None::<fn()>,
+                    None::<(PointerKinds, fn(PointerEvent))>,
+                    None::<(NestedScrollKinds, fn(NestedScroll))>,
+                    None::<fn()>,
+                    None::<fn()>,
+                    None::<fn(KeyEvent)>,
+                    None::<fn(KeyEvent)>,
+                    None::<&FocusHandle>,
+                    None::<fn(MotionFinished)>,
+                    None::<fn(BackRequested)>,
+                    || {},
+                );
+                FlowRow(
+                    Modifier::new(),
+                    3.0,
+                    5.0,
+                    HorizontalAlignment::End,
+                    VerticalAlignment::Bottom,
+                    4,
+                    None::<fn(MotionFinished)>,
+                    || {},
+                );
+            },
+        );
+    }
 
     pub fn plain_layout() {
         Column(
@@ -82,12 +262,16 @@ mod functions {
             false,
             None::<fn()>,
             None::<(PointerKinds, fn(PointerEvent))>,
+            None::<(NestedScrollKinds, fn(NestedScroll))>,
             None::<fn()>,
             None::<fn()>,
             None::<fn(KeyEvent)>,
             None::<fn(KeyEvent)>,
             None::<&FocusHandle>,
             None::<fn(MotionFinished)>,
+            None::<fn(BackRequested)>,
+            None::<fn(TextInput)>,
+            None::<[f32; 4]>,
             None::<&str>,
             None::<fn(WindowDragOver)>,
             || {
@@ -101,12 +285,16 @@ mod functions {
                     false,
                     None::<fn()>,
                     None::<(PointerKinds, fn(PointerEvent))>,
+                    None::<(NestedScrollKinds, fn(NestedScroll))>,
                     None::<fn()>,
                     None::<fn()>,
                     None::<fn(KeyEvent)>,
                     None::<fn(KeyEvent)>,
                     None::<&FocusHandle>,
                     None::<fn(MotionFinished)>,
+                    None::<fn(BackRequested)>,
+                    None::<fn(TextInput)>,
+                    None::<[f32; 4]>,
                     None::<&str>,
                     None::<fn(WindowDragOver)>,
                     || {},
@@ -125,6 +313,11 @@ fn fr39_function_form_layout_composes_with_every_parameter() {
 #[test]
 fn fr39_call_macro_layout_is_the_function_call() {
     assert_eq!(batch(functions::plain_layout), batch(macros::plain_layout));
+}
+
+#[test]
+fn fr39_call_macro_layout_with_every_parameter_is_the_function_call() {
+    assert_eq!(batch(functions::layout), batch(macros::layout));
 }
 
 #[test]

@@ -22,12 +22,15 @@ use crate::fonts::FontRefs;
 use crate::runtime::composer::{EventCallback, OwnedAttr};
 use crate::schema::{
     Alignment, Arrangement, ButtonKind, ButtonVariant, ColorRole, CompactNavigation, ContentScale,
-    HorizontalAlignment, IconRole, OverflowWrap, Paint, PopoverAlign, PopoverPlacement,
-    SheetPresentation, SlotRole, Snap, SpaceRole, TextAlign, TextOverflow, TypeRole,
-    VerticalAlignment, WidgetKind, WordBreak,
+    HorizontalAlignment, IconRole, ImagePlayback, OverflowWrap, Paint, PopoverAlign,
+    PopoverPlacement, ScrollbarWidth, SheetDetents, SheetPresentation, SlotRole, Snap, SpaceRole,
+    TextAlign, TextOverflow, TypeRole, VerticalAlignment, WidgetKind, WordBreak,
 };
 use crate::spans::TextSpans;
-use crate::{FileDrop, KeyEvent, MotionFinished, PointerEvent, PointerKinds};
+use crate::{
+    BackRequested, FileDrop, KeyEvent, MotionFinished, NestedScroll, NestedScrollKinds,
+    PointerEvent, PointerKinds, TextInput,
+};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -148,6 +151,31 @@ macro_rules! tear_off {
                     .drag_over = Some(std::boxed::Box::new(handler));
                 self
             }
+
+            /// Makes this node take text from the platform's input method while it has
+            /// focus, and hears what it gives: compositions starting, changing and ending,
+            /// and text committed without one. For a node that draws its own text, such as
+            /// a terminal. A key the node's key-down handler consumes never reaches the
+            /// input method. A Host that consumes keys carrying text therefore keeps the
+            /// input method from composing them: leave text keys unconsumed and take their
+            /// text here. The key that opens a composition reaches the key-down handler
+            /// first; once a composition is open, its keys stay with the input method.
+            /// Only `Box`, `Column` and `Row` take it.
+            pub(crate) fn on_text_input(
+                mut self,
+                handler: impl FnMut(TextInput) + 'static,
+            ) -> Self {
+                self.focus_and_keys.on_text_input = Some(std::boxed::Box::new(handler));
+                self
+            }
+
+            /// Where this node draws its caret, as `[x, y, width, height]` in dp from its
+            /// top left. The input method opens its candidate window there; without it the
+            /// node's own rectangle is used.
+            pub(crate) fn text_input_caret(mut self, caret: [f32; 4]) -> Self {
+                self.focus_and_keys.text_input_caret = Some(caret);
+                self
+            }
         }
     };
 }
@@ -170,6 +198,69 @@ macro_rules! pointer_subscription {
                     kinds,
                     handler: std::boxed::Box::new(handler),
                 });
+                self
+            }
+        }
+    };
+}
+
+/// A node's subscription to the nested scroll inside it: the phases it wants and the handler
+/// that answers them. A node without one gets no nested scroll modifier at all.
+pub(crate) struct NestedScrollSubscription {
+    kinds: NestedScrollKinds,
+    handler: Box<dyn FnMut(NestedScroll)>,
+}
+
+impl NestedScrollSubscription {
+    pub(crate) fn new(
+        kinds: NestedScrollKinds,
+        handler: impl FnMut(NestedScroll) + 'static,
+    ) -> Self {
+        Self {
+            kinds,
+            handler: std::boxed::Box::new(handler),
+        }
+    }
+}
+
+/// Writes a nested scroll subscription as the handler and the mask the wire needs. A
+/// subscription of no phases writes neither, so it is not a subscription.
+pub(crate) fn nested_scroll_input(
+    subscription: Option<NestedScrollSubscription>,
+    attrs: &mut Attrs,
+    listeners: &mut Vec<(&'static str, EventCallback)>,
+) {
+    let Some(subscription) = subscription else {
+        return;
+    };
+    if subscription.kinds == NestedScrollKinds::NONE {
+        return;
+    }
+    attrs.push((
+        "nested_scroll_kinds",
+        OwnedAttr::Int(i64::from(subscription.kinds.bits())),
+    ));
+    listeners.push((
+        "onnestedscroll",
+        EventCallback::NestedScroll(Rc::new(RefCell::new(subscription.handler))),
+    ));
+}
+
+/// Adds `on_nested_scroll` to a builder that has a `nested_scroll` field.
+macro_rules! nested_scroll_subscription {
+    ($name:ident) => {
+        impl $name {
+            /// Subscribes the node to the phases in `kinds` of every scroll inside it, its
+            /// own included when it scrolls. The handler runs on the same call as the step
+            /// and answers with `consume`: what it takes is gone before the step is applied.
+            ///
+            /// A node that never calls this gets no nested scroll modifier, and costs nothing.
+            pub(crate) fn on_nested_scroll(
+                mut self,
+                kinds: NestedScrollKinds,
+                handler: impl FnMut(NestedScroll) + 'static,
+            ) -> Self {
+                self.nested_scroll = Some(NestedScrollSubscription::new(kinds, handler));
                 self
             }
         }
@@ -214,7 +305,50 @@ struct FocusAndKeyHandlers {
     on_key_down: Option<Box<dyn FnMut(KeyEvent)>>,
     on_key_up: Option<Box<dyn FnMut(KeyEvent)>>,
     on_motion_finished: Option<Box<dyn FnMut(MotionFinished)>>,
+    on_back_requested: Option<Box<dyn FnMut(BackRequested)>>,
+    on_text_input: Option<Box<dyn FnMut(TextInput)>>,
+    text_input_caret: Option<[f32; 4]>,
     focus_handle: Option<super::FocusHandle>,
+}
+
+/// Writes where a node that takes text input draws its caret, four `f32` in dp. A node
+/// that was given none writes nothing.
+fn text_input_caret_attr(caret: Option<[f32; 4]>, attrs: &mut Attrs) {
+    if let Some(caret) = caret {
+        let mut bytes = Vec::with_capacity(16);
+        for value in caret {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        attrs.push(("text_input_caret", OwnedAttr::Bytes(bytes)));
+    }
+}
+
+/// Writes a text input handler as the listener the wire needs. A node that was given none
+/// has no `OnTextInput` at all, and the Renderer opens no input session for it.
+fn text_input(
+    handler: Option<Box<dyn FnMut(TextInput)>>,
+    listeners: &mut Vec<(&'static str, EventCallback)>,
+) {
+    if let Some(handler) = handler {
+        listeners.push((
+            "ontextinput",
+            EventCallback::TextInput(Rc::new(RefCell::new(handler))),
+        ));
+    }
+}
+
+/// Writes a back handler as the listener the wire needs. A node that was given none has no
+/// `OnBackRequested` at all, and a window with no such node leaves back to the platform.
+fn back_input(
+    handler: Option<Box<dyn FnMut(BackRequested)>>,
+    listeners: &mut Vec<(&'static str, EventCallback)>,
+) {
+    if let Some(handler) = handler {
+        listeners.push((
+            "onbackrequested",
+            EventCallback::Back(Rc::new(RefCell::new(handler))),
+        ));
+    }
 }
 
 /// Writes a motion handler as the listener the wire needs. A node that was given none has
@@ -287,6 +421,8 @@ fn focus_and_key_input(
         ));
     }
     motion_input(handlers.on_motion_finished.take(), listeners);
+    back_input(handlers.on_back_requested.take(), listeners);
+    text_input(handlers.on_text_input.take(), listeners);
 }
 
 macro_rules! focus_and_key_handlers {
@@ -333,6 +469,19 @@ macro_rules! focus_and_key_handlers {
                 handler: impl FnMut(MotionFinished) + 'static,
             ) -> Self {
                 self.focus_and_keys.on_motion_finished = Some(std::boxed::Box::new(handler));
+                self
+            }
+
+            /// Hears a request to go back that no open overlay and no focused control took:
+            /// Android's back, Escape, a mouse's back button or an iOS edge swipe. The
+            /// innermost node with a handler hears it first; calling `consume` on the event
+            /// ends it there, and leaving it passes it to the next handler out and then to
+            /// the platform.
+            pub(crate) fn on_back_requested(
+                mut self,
+                handler: impl FnMut(BackRequested) + 'static,
+            ) -> Self {
+                self.focus_and_keys.on_back_requested = Some(std::boxed::Box::new(handler));
                 self
             }
         }
@@ -414,6 +563,7 @@ macro_rules! linear {
             modifier: Modifier,
             linear: Linear,
             pointer: Option<PointerSubscription>,
+            nested_scroll: Option<NestedScrollSubscription>,
             on_click: Option<Box<dyn FnMut()>>,
             focus_and_keys: FocusAndKeyHandlers,
             tear_off: Option<TearOff>,
@@ -426,6 +576,7 @@ macro_rules! linear {
                 modifier: Modifier::new(),
                 linear: Linear::default(),
                 pointer: None,
+                nested_scroll: None,
                 on_click: None,
                 focus_and_keys: FocusAndKeyHandlers::default(),
                 tear_off: None,
@@ -487,7 +638,9 @@ macro_rules! linear {
                 let mut listeners = Vec::new();
                 let mut subscription = Attrs::new();
                 pointer_input(pointer, &mut subscription, &mut listeners);
+                nested_scroll_input(self.nested_scroll.take(), &mut subscription, &mut listeners);
                 click_input(self.on_click.take(), &mut listeners);
+                text_input_caret_attr(self.focus_and_keys.text_input_caret.take(), &mut subscription);
                 focus_and_key_input(std::mem::take(&mut self.focus_and_keys), &mut listeners);
                 tear_off_input(tear_off, &mut subscription, &mut listeners);
                 emit(
@@ -506,6 +659,7 @@ macro_rules! linear {
 
         container!($name);
         pointer_subscription!($name);
+        nested_scroll_subscription!($name);
         click_handler!($name);
         focus_and_key_handlers!($name);
         tear_off!($name);
@@ -622,6 +776,7 @@ pub(crate) struct ComposeBox {
     modifier: Modifier,
     alignment: Option<Alignment>,
     pointer: Option<PointerSubscription>,
+    nested_scroll: Option<NestedScrollSubscription>,
     on_click: Option<Box<dyn FnMut()>>,
     focus_and_keys: FocusAndKeyHandlers,
     tear_off: Option<TearOff>,
@@ -634,6 +789,7 @@ pub(crate) fn Box() -> ComposeBox {
         modifier: Modifier::new(),
         alignment: None,
         pointer: None,
+        nested_scroll: None,
         on_click: None,
         focus_and_keys: FocusAndKeyHandlers::default(),
         tear_off: None,
@@ -655,7 +811,12 @@ impl ComposeBox {
         let mut listeners = Vec::new();
         let mut subscription = Attrs::new();
         pointer_input(pointer, &mut subscription, &mut listeners);
+        nested_scroll_input(self.nested_scroll.take(), &mut subscription, &mut listeners);
         click_input(self.on_click.take(), &mut listeners);
+        text_input_caret_attr(
+            self.focus_and_keys.text_input_caret.take(),
+            &mut subscription,
+        );
         focus_and_key_input(std::mem::take(&mut self.focus_and_keys), &mut listeners);
         tear_off_input(tear_off, &mut subscription, &mut listeners);
         emit(
@@ -674,6 +835,7 @@ impl ComposeBox {
 
 container!(ComposeBox);
 pointer_subscription!(ComposeBox);
+nested_scroll_subscription!(ComposeBox);
 click_handler!(ComposeBox);
 focus_and_key_handlers!(ComposeBox);
 tear_off!(ComposeBox);
@@ -685,6 +847,7 @@ macro_rules! plain_container {
         pub(crate) struct $name {
             modifier: Modifier,
             pointer: Option<PointerSubscription>,
+            nested_scroll: Option<NestedScrollSubscription>,
             on_click: Option<Box<dyn FnMut()>>,
             focus_and_keys: FocusAndKeyHandlers,
             done: bool,
@@ -695,6 +858,7 @@ macro_rules! plain_container {
             $name {
                 modifier: Modifier::new(),
                 pointer: None,
+                nested_scroll: None,
                 on_click: None,
                 focus_and_keys: FocusAndKeyHandlers::default(),
                 done: false,
@@ -708,6 +872,7 @@ macro_rules! plain_container {
                 let mut listeners = Vec::new();
                 let mut subscription = Attrs::new();
                 pointer_input(pointer, &mut subscription, &mut listeners);
+                nested_scroll_input(self.nested_scroll.take(), &mut subscription, &mut listeners);
                 click_input(self.on_click.take(), &mut listeners);
                 focus_and_key_input(std::mem::take(&mut self.focus_and_keys), &mut listeners);
                 emit(
@@ -725,6 +890,7 @@ macro_rules! plain_container {
 
         container!($name);
         pointer_subscription!($name);
+        nested_scroll_subscription!($name);
         click_handler!($name);
         focus_and_key_handlers!($name);
     };
@@ -734,11 +900,19 @@ macro_rules! plain_container {
 /// [`ScrollRow`](fn@crate::ui::ScrollRow), and a handle to move it.
 ///
 /// The Renderer owns the scroll physics and the scrollbar; this handle reads the current
-/// offset and maximum offset in dp as observable states and sends target scroll requests.
+/// offset, the maximum offset and the size of the viewport in dp as observable states, and
+/// sends target scroll requests.
+///
+/// The three values come from the position the Renderer reports for the container, along
+/// the axis it scrolls on: the height of a `ScrollColumn`, the width of a `ScrollRow`. The
+/// report is in physical pixels and is turned into dp with the density and the application's
+/// zoom level of the window the container is in, so a value read here is the same dp that
+/// `scroll_to` takes. Before the first report all three are `0.0`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScrollState {
     offset: crate::runtime::MutableState<f32>,
     max_offset: crate::runtime::MutableState<f32>,
+    viewport: crate::runtime::MutableState<f32>,
     command: crate::runtime::MutableState<(i64, f32, bool)>,
 }
 
@@ -754,6 +928,7 @@ impl ScrollState {
         Self {
             offset: crate::runtime::mutable_state_of(0.0),
             max_offset: crate::runtime::mutable_state_of(0.0),
+            viewport: crate::runtime::mutable_state_of(0.0),
             command: crate::runtime::mutable_state_of((0, 0.0, false)),
         }
     }
@@ -769,6 +944,21 @@ impl ScrollState {
     /// viewport size changes the scrollable distance.
     pub fn max_offset(&self) -> f32 {
         self.max_offset.get()
+    }
+
+    /// The size in dp of the visible part of the container along the axis it scrolls on:
+    /// the height of a `ScrollColumn`, the width of a `ScrollRow`. `0.0` until the Renderer
+    /// has reported where the container is. A composable that reads this runs again when
+    /// the viewport is resized.
+    ///
+    /// It is what one page is, so a "scroll one page" control moves by it:
+    ///
+    /// ```ignore
+    /// let page = state.clone();
+    /// Button!("Next", move || page.animate_scroll_to(page.offset() + page.viewport_size()));
+    /// ```
+    pub fn viewport_size(&self) -> f32 {
+        self.viewport.get()
     }
 
     /// Jumps to `dp` (clamped by the Renderer to `0.0..=max_offset`).
@@ -791,8 +981,42 @@ pub fn remember_scroll_state() -> ScrollState {
     crate::runtime::remember(ScrollState::new)
 }
 
+/// A length from a `ScrollChanged` report, in physical pixels, as layout dp: the dp widgets
+/// are laid out and scrolled in, which `ScrollState::scroll_to` takes.
+///
+/// One layout dp is the display scale times the application's zoom step (`1.2^level`), which
+/// is the density the Renderer draws native widgets with. It is not the zoom's whole factor
+/// `k`: `k` also carries the system text size, and the Renderer applies that to text alone
+/// (as the font scale), so a dp of layout does not grow with it. Dividing by `k` would make
+/// every offset shrink when the reader enlarges their text.
+///
+/// Read inside a handler, the density and zoom are those of the window the handler's node is
+/// in. `None` for a value that is not a number; a value below zero is zero.
+pub(crate) fn scroll_px_to_layout_dp(px: f64) -> Option<f32> {
+    let px_per_dp = f64::from(crate::density::density()) * f64::from(crate::zoom::zoom().app());
+    let dp = px / px_per_dp;
+    dp.is_finite().then(|| dp.max(0.0) as f32)
+}
+
+/// How many physical pixels one layout dp covers in the window `window` (the id of its
+/// `Window` node), the inverse of [`scroll_px_to_layout_dp`]: the display scale times the
+/// application's zoom step. 0 is the application's only window, or whichever window the
+/// caller is in.
+pub(crate) fn layout_px_per_dp_in(window: u32) -> f64 {
+    let (scale, zoom) = if window == 0 {
+        (crate::density::density(), crate::zoom::zoom())
+    } else {
+        (
+            crate::density::density_of(window),
+            crate::zoom::zoom_of(window),
+        )
+    };
+    f64::from(scale) * f64::from(zoom.app())
+}
+
 fn scroll_state_input(
     state: Option<ScrollState>,
+    vertical: bool,
     attrs: &mut Attrs,
     listeners: &mut Vec<(&'static str, EventCallback)>,
 ) {
@@ -807,29 +1031,41 @@ fn scroll_state_input(
     }
     let offset = state.offset;
     let max_offset = state.max_offset;
+    let viewport = state.viewport;
     listeners.push((
-        "onrangerequest",
-        EventCallback::Range(Rc::new(RefCell::new(move |range: crate::RangeRequest| {
-            let next_offset = f32::from_bits(range.start() as u32);
-            let next_max = f32::from_bits(range.count() as u32);
-            if next_offset.is_finite() {
-                offset.set(next_offset);
-            }
-            if next_max.is_finite() {
-                max_offset.set(next_max);
-            }
-        }))),
+        "onscrollchanged",
+        EventCallback::Scroll(Rc::new(RefCell::new(
+            move |report: crate::runtime::composer::ScrollReport| {
+                let (along, furthest, visible) = if vertical {
+                    (report.y_px, report.max_y_px, report.viewport_height_px)
+                } else {
+                    (report.x_px, report.max_x_px, report.viewport_width_px)
+                };
+                // A value that is not a number leaves what was there.
+                if let Some(value) = scroll_px_to_layout_dp(along) {
+                    offset.set(value);
+                }
+                if let Some(value) = scroll_px_to_layout_dp(furthest) {
+                    max_offset.set(value);
+                }
+                if let Some(value) = scroll_px_to_layout_dp(visible) {
+                    viewport.set(value);
+                }
+            },
+        ))),
     ));
 }
 
 macro_rules! scroll_container {
-    ($name:ident, $widget:ident, $key:literal, $doc:literal) => {
+    ($name:ident, $widget:ident, $vertical:literal, $key:literal, $doc:literal) => {
         #[doc = concat!("A `", stringify!($widget), "` and its builder.")]
         pub(crate) struct $name {
             modifier: Modifier,
             scroll_state: Option<ScrollState>,
             snap: Snap,
+            scrollbar: ScrollbarWidth,
             pointer: Option<PointerSubscription>,
+            nested_scroll: Option<NestedScrollSubscription>,
             on_click: Option<Box<dyn FnMut()>>,
             focus_and_keys: FocusAndKeyHandlers,
             done: bool,
@@ -841,7 +1077,9 @@ macro_rules! scroll_container {
                 modifier: Modifier::new(),
                 scroll_state: None,
                 snap: Snap::None,
+                scrollbar: ScrollbarWidth::Auto,
                 pointer: None,
+                nested_scroll: None,
                 on_click: None,
                 focus_and_keys: FocusAndKeyHandlers::default(),
                 done: false,
@@ -849,8 +1087,9 @@ macro_rules! scroll_container {
         }
 
         impl $name {
-            /// Binds a [`ScrollState`] so the application can read `offset()` and
-            /// `max_offset()` or call `scroll_to` and `animate_scroll_to`.
+            /// Binds a [`ScrollState`] so the application can read `offset()`,
+            /// `max_offset()` and `viewport_size()` or call `scroll_to` and
+            /// `animate_scroll_to`.
             pub(crate) fn scroll_state(mut self, state: &ScrollState) -> Self {
                 self.scroll_state = Some(state.clone());
                 self
@@ -867,15 +1106,27 @@ macro_rules! scroll_container {
                 self
             }
 
+            /// How the scrollbar is drawn, like CSS `scrollbar-width`.
+            ///
+            /// `ScrollbarWidth::Auto`, the default, draws it at the design system's
+            /// thickness and colour. `Thin` draws it at half that thickness. `None` draws
+            /// no bar; the content still scrolls.
+            pub(crate) fn scrollbar(mut self, scrollbar: ScrollbarWidth) -> Self {
+                self.scrollbar = scrollbar;
+                self
+            }
+
             fn compose(&mut self, content: impl FnOnce()) {
                 let modifier = std::mem::take(&mut self.modifier);
                 let snap = self.snap;
+                let scrollbar = self.scrollbar;
                 let scroll_state = self.scroll_state.take();
                 let pointer = self.pointer.take();
                 let mut listeners = Vec::new();
                 let mut subscription = Attrs::new();
-                scroll_state_input(scroll_state, &mut subscription, &mut listeners);
+                scroll_state_input(scroll_state, $vertical, &mut subscription, &mut listeners);
                 pointer_input(pointer, &mut subscription, &mut listeners);
+                nested_scroll_input(self.nested_scroll.take(), &mut subscription, &mut listeners);
                 click_input(self.on_click.take(), &mut listeners);
                 focus_and_key_input(std::mem::take(&mut self.focus_and_keys), &mut listeners);
                 emit(
@@ -888,6 +1139,13 @@ macro_rules! scroll_container {
                         if snap != Snap::None {
                             attrs.push(("snap", OwnedAttr::Int(i64::from(u16::from(snap)))));
                         }
+                        // The design system's bar is the default and is not sent.
+                        if scrollbar != ScrollbarWidth::Auto {
+                            attrs.push((
+                                "scrollbar_width",
+                                OwnedAttr::Int(i64::from(u16::from(scrollbar))),
+                            ));
+                        }
                         attrs.append(&mut subscription);
                     },
                     listeners,
@@ -898,6 +1156,7 @@ macro_rules! scroll_container {
 
         container!($name);
         pointer_subscription!($name);
+        nested_scroll_subscription!($name);
         click_handler!($name);
         focus_and_key_handlers!($name);
     };
@@ -906,12 +1165,14 @@ macro_rules! scroll_container {
 scroll_container!(
     ScrollColumnScope,
     ScrollColumn,
+    true,
     "compose_rust::ui::ScrollColumn",
     "All of its content, with a vertical scroll the Renderer owns."
 );
 scroll_container!(
     ScrollRowScope,
     ScrollRow,
+    false,
     "compose_rust::ui::ScrollRow",
     "All of its content, with a horizontal scroll the Renderer owns."
 );
@@ -964,6 +1225,7 @@ pub(crate) struct TextScope {
     font_size: Option<f32>,
     font_weight: Option<u16>,
     line_height: Option<f32>,
+    line_height_em: Option<f32>,
     letter_spacing: Option<f32>,
     color: Option<Paint>,
     text_align: Option<TextAlign>,
@@ -991,6 +1253,7 @@ pub(crate) fn Text(text: impl Into<String>) -> TextScope {
         font_size: None,
         font_weight: None,
         line_height: None,
+        line_height_em: None,
         letter_spacing: None,
         color: None,
         text_align: None,
@@ -1033,6 +1296,14 @@ impl TextScope {
     /// line height.
     pub(crate) fn line_height(mut self, sp: f32) -> Self {
         self.line_height = Some(sp);
+        self
+    }
+
+    /// The line height as a multiple of the font size, like CSS's unitless `line-height`:
+    /// 1.25 on 20 sp text is 25 sp lines. It wins over `line_height` where both are set.
+    /// NaN, zero, a negative value or an infinity sends nothing.
+    pub(crate) fn line_height_em(mut self, em: f32) -> Self {
+        self.line_height_em = Some(em);
         self
     }
 
@@ -1111,6 +1382,7 @@ impl TextScope {
             self.line_height,
             self.letter_spacing,
         );
+        let line_height_em = self.line_height_em;
         let (color, text_align, max_lines, overflow) =
             (self.color, self.text_align, self.max_lines, self.overflow);
         let pointer = self.pointer.take();
@@ -1126,6 +1398,7 @@ impl TextScope {
                 // Left out entirely when there are none, as the rsx widget leaves it out.
                 let span_fonts = spans.font_table().to_vec();
                 let span_features = spans.shared_feature_table();
+                let span_metrics = spans.shared_metrics_table();
                 attrs.push((
                     "spans",
                     if spans.is_empty() {
@@ -1148,6 +1421,11 @@ impl TextScope {
                 // cleared because it left the list.
                 if let Some(table) = span_features {
                     attrs.push(("span_font_features", OwnedAttr::Shared(table)));
+                }
+                // The sizes and letter spacing styled runs set travel beside the runs, left
+                // out where no run sets any, for the same reason as the features above.
+                if let Some(table) = span_metrics {
+                    attrs.push(("span_metrics", OwnedAttr::Shared(table)));
                 }
                 // The font list, the break rules and the features are each left out when
                 // unset, for the same reason: their tags are outside the range the writer
@@ -1178,6 +1456,7 @@ impl TextScope {
                     OwnedAttr::Int(i64::from(font_weight.unwrap_or(0))),
                 ));
                 attrs.push(("line_height", dp_or_zero(line_height)));
+                push_line_height_em(line_height_em, attrs);
                 // Unset is NaN, so an explicit 0 stays a 0 and draws no extra spacing.
                 attrs.push((
                     "letter_spacing",
@@ -1213,6 +1492,7 @@ pub(crate) struct TextFieldScope {
     font_size: Option<f32>,
     font_weight: Option<u16>,
     line_height: Option<f32>,
+    line_height_em: Option<f32>,
     letter_spacing: Option<f32>,
     color: Option<Paint>,
     placeholder_color: Option<Paint>,
@@ -1227,11 +1507,19 @@ pub(crate) struct TextFieldScope {
     on_focus_lost: Option<Box<dyn FnMut()>>,
     on_key_down: Option<Box<dyn FnMut(KeyEvent)>>,
     on_key_up: Option<Box<dyn FnMut(KeyEvent)>>,
+    on_paste: Option<Box<dyn FnMut(crate::PasteRequest)>>,
     on_composition_change: Option<Box<dyn FnMut(bool)>>,
     on_motion_finished: Option<Box<dyn FnMut(MotionFinished)>>,
     focus_handle: Option<super::FocusHandle>,
+    text_handle: Option<super::TextFieldHandle>,
     bare: bool,
     read_only: bool,
+    obscured: bool,
+    input_kind: crate::schema::TextInputKind,
+    rich: bool,
+    rich_state: Option<super::rich::RichTextState>,
+    on_text_format: Option<Box<dyn FnMut(crate::rich_text::TextFormat)>>,
+    on_rich_change: Option<Box<dyn FnMut(crate::rich_text::RichDocument)>>,
     done: bool,
 }
 
@@ -1249,6 +1537,7 @@ pub(crate) fn TextField() -> TextFieldScope {
         font_size: None,
         font_weight: None,
         line_height: None,
+        line_height_em: None,
         letter_spacing: None,
         color: None,
         placeholder_color: None,
@@ -1263,11 +1552,19 @@ pub(crate) fn TextField() -> TextFieldScope {
         on_focus_lost: None,
         on_key_down: None,
         on_key_up: None,
+        on_paste: None,
         on_composition_change: None,
         on_motion_finished: None,
         focus_handle: None,
+        text_handle: None,
         bare: false,
         read_only: false,
+        obscured: false,
+        input_kind: crate::schema::TextInputKind::Text,
+        rich: false,
+        rich_state: None,
+        on_text_format: None,
+        on_rich_change: None,
         done: false,
     }
 }
@@ -1320,6 +1617,14 @@ impl TextFieldScope {
     /// line height.
     pub(crate) fn line_height(mut self, sp: f32) -> Self {
         self.line_height = Some(sp);
+        self
+    }
+
+    /// The line height as a multiple of the font size, like CSS's unitless `line-height`:
+    /// 1.25 on 20 sp text is 25 sp lines. It wins over `line_height` where both are set.
+    /// NaN, zero, a negative value or an infinity sends nothing.
+    pub(crate) fn line_height_em(mut self, em: f32) -> Self {
+        self.line_height_em = Some(em);
         self
     }
 
@@ -1409,6 +1714,14 @@ impl TextFieldScope {
         self
     }
 
+    /// Asks before the field pastes, from the shortcut, the context menu or any other way
+    /// the platform pastes. Calling `consume` on the request drops the paste; otherwise the
+    /// field inserts the text as it would have. Without it the field pastes on its own.
+    pub(crate) fn on_paste(mut self, handler: impl FnMut(crate::PasteRequest) + 'static) -> Self {
+        self.on_paste = Some(std::boxed::Box::new(handler));
+        self
+    }
+
     /// Reports when an input method begins or ends an active composition in the field.
     pub(crate) fn on_composition_change(mut self, handler: impl FnMut(bool) + 'static) -> Self {
         self.on_composition_change = Some(std::boxed::Box::new(handler));
@@ -1418,6 +1731,12 @@ impl TextFieldScope {
     /// Binds `handle` to this field, so `handle.request()` puts keyboard focus here.
     pub(crate) fn focus_handle(mut self, handle: &super::FocusHandle) -> Self {
         self.focus_handle = Some(handle.clone());
+        self
+    }
+
+    /// Binds `handle` to this field, so `handle.set_text(..)` gives it a new text.
+    pub(crate) fn text_handle(mut self, handle: &super::TextFieldHandle) -> Self {
+        self.text_handle = Some(handle.clone());
         self
     }
 
@@ -1450,14 +1769,61 @@ impl TextFieldScope {
         self
     }
 
+    /// Draws the text as mask characters, refuses copy and cut, announces a password field
+    /// and opens the platform keyboard in its password mode. The value still reaches
+    /// `on_value_change` as typed.
+    pub(crate) fn obscured(mut self, obscured: bool) -> Self {
+        self.obscured = obscured;
+        self
+    }
+
+    /// Which soft keyboard the field asks for. `Number` and `Decimal` also keep out what
+    /// is not a number.
+    pub(crate) fn input_kind(mut self, kind: crate::schema::TextInputKind) -> Self {
+        self.input_kind = kind;
+        self
+    }
+
+    /// Turns on rich text for the field and binds `state` to it. The Renderer then keeps
+    /// character and paragraph formatting for the text, `state.format(..)` formats the
+    /// selection, and the state reads back the formatting at the selection and the
+    /// document.
+    pub(crate) fn rich(mut self, state: &super::rich::RichTextState) -> Self {
+        self.rich = true;
+        self.rich_state = Some(state.clone());
+        self
+    }
+
+    /// Hears the formatting at the selection each time it changes. Turns on rich text.
+    pub(crate) fn on_format(
+        mut self,
+        handler: impl FnMut(crate::rich_text::TextFormat) + 'static,
+    ) -> Self {
+        self.rich = true;
+        self.on_text_format = Some(std::boxed::Box::new(handler));
+        self
+    }
+
+    /// Hears the document after the user pauses editing. Turns on rich text.
+    pub(crate) fn on_rich_change(
+        mut self,
+        handler: impl FnMut(crate::rich_text::RichDocument) + 'static,
+    ) -> Self {
+        self.rich = true;
+        self.on_rich_change = Some(std::boxed::Box::new(handler));
+        self
+    }
+
     fn compose(&mut self, content: impl FnOnce()) {
         let modifier = std::mem::take(&mut self.modifier);
         let text = std::mem::take(&mut self.text);
         let placeholder = std::mem::take(&mut self.placeholder);
         let (enabled, multiline, type_role) = (self.enabled, self.multiline, self.type_role);
-        let (bare, read_only) = (self.bare, self.read_only);
+        let (bare, read_only, rich) = (self.bare, self.read_only, self.rich);
+        let (obscured, input_kind) = (self.obscured, self.input_kind);
         let (font_size, font_weight, line_height) =
             (self.font_size, self.font_weight, self.line_height);
+        let line_height_em = self.line_height_em;
         let (letter_spacing, color) = (self.letter_spacing, self.color);
         let (placeholder_color, caret_color) = (self.placeholder_color, self.caret_color);
         let font = std::mem::take(&mut self.font);
@@ -1482,6 +1848,13 @@ impl TextFieldScope {
                 EventCallback::Key(Rc::new(RefCell::new(handler))),
             ));
         }
+        // Only a field with the handler asks, so one without it pastes as it always did.
+        if let Some(handler) = self.on_paste.take() {
+            listeners.push((
+                "onpaste",
+                EventCallback::Paste(Rc::new(RefCell::new(handler))),
+            ));
+        }
         if let Some(mut handler) = self.on_composition_change.take() {
             listeners.push((
                 "oncompositionchange",
@@ -1491,7 +1864,16 @@ impl TextFieldScope {
             ));
         }
         motion_input(self.on_motion_finished.take(), &mut listeners);
+        let rich_state = self.rich_state.take();
+        rich_input(
+            self.on_text_format.take(),
+            self.on_rich_change.take(),
+            rich_state.as_ref(),
+            &mut listeners,
+        );
+        super::rich::bind_rich_state(rich_state.as_ref());
         super::focus::bind_focus_handle(self.focus_handle.take());
+        super::text_handle::bind_text_field_handle(self.text_handle.take());
         emit(
             widget_key("compose_rust::ui::TextField"),
             WidgetKind::TextField,
@@ -1508,6 +1890,22 @@ impl TextFieldScope {
                 if read_only {
                     attrs.push(("read_only", OwnedAttr::Bool(true)));
                 }
+                // Each written only when it differs from the default, so a plain field sends
+                // what it always did. Turning one back off drops it, which the Renderer
+                // reads as the default on the same node.
+                if obscured {
+                    attrs.push(("text_field_obscured", OwnedAttr::Bool(true)));
+                }
+                if input_kind != crate::schema::TextInputKind::Text {
+                    attrs.push((
+                        "text_field_input_kind",
+                        OwnedAttr::Int(i64::from(input_kind.wire())),
+                    ));
+                }
+                // Written only for a rich field, so a plain one sends what it always did.
+                if rich {
+                    attrs.push(("rich_text", OwnedAttr::Bool(true)));
+                }
                 // An explicit `TypeRole::None` is a 0 on the wire, an unset role nothing,
                 // as for `Text`.
                 attrs.push(("type_role", super::role(type_role)));
@@ -1520,6 +1918,7 @@ impl TextFieldScope {
                 if let Some(line_height) = line_height {
                     attrs.push(("line_height", OwnedAttr::Float(line_height as f64)));
                 }
+                push_line_height_em(line_height_em, attrs);
                 if let Some(letter_spacing) = letter_spacing {
                     attrs.push(("letter_spacing", OwnedAttr::Float(letter_spacing as f64)));
                 }
@@ -1559,7 +1958,62 @@ impl TextFieldScope {
 
 composed_on_drop!(TextFieldScope);
 
+/// Listens for a rich field's formatting and document. A listener is registered only where
+/// someone hears it, the bound state or the handler the caller gave, so a field nobody
+/// asks anything of is not sent events nobody reads.
+fn rich_input(
+    on_format: Option<Box<dyn FnMut(crate::rich_text::TextFormat)>>,
+    on_document: Option<Box<dyn FnMut(crate::rich_text::RichDocument)>>,
+    state: Option<&super::rich::RichTextState>,
+    listeners: &mut Vec<(&'static str, EventCallback)>,
+) {
+    let format_state = state.map(super::rich::RichTextState::format_state);
+    if format_state.is_some() || on_format.is_some() {
+        let mut handler = on_format;
+        listeners.push((
+            "ontextformat",
+            EventCallback::TextFormat(Rc::new(RefCell::new(
+                move |format: crate::rich_text::TextFormat| {
+                    if let Some(state) = &format_state {
+                        state.set(format);
+                    }
+                    if let Some(handler) = handler.as_mut() {
+                        handler(format);
+                    }
+                },
+            ))),
+        ));
+    }
+    let document_state = state.map(super::rich::RichTextState::document_state);
+    if document_state.is_some() || on_document.is_some() {
+        let mut handler = on_document;
+        listeners.push((
+            "onrichtextchanged",
+            EventCallback::RichText(Rc::new(RefCell::new(
+                move |document: crate::rich_text::RichDocument| {
+                    if let Some(handler) = handler.as_mut() {
+                        handler(document.clone());
+                    }
+                    if let Some(state) = &document_state {
+                        state.set(document);
+                    }
+                },
+            ))),
+        ));
+    }
+}
+
 // ----- buttons and controls ---------------------------------------------------------------
+
+/// A line height that is a multiple of the font size, written only when it is one (finite
+/// and above zero). Its tag is outside the range the writer drops at a neutral value, so a
+/// widget that never sets it sends what it always sent, and one that stops setting it
+/// clears it because it left the list.
+fn push_line_height_em(line_height_em: Option<f32>, attrs: &mut Attrs) {
+    if let Some(em) = crate::measure::line_height_em(line_height_em) {
+        attrs.push(("line_height_em", OwnedAttr::Float(f64::from(em))));
+    }
+}
 
 /// The label's line limit and overflow, written only when they were set, so a widget that
 /// never asks for them sends what it always sent.
@@ -1582,7 +2036,18 @@ struct ControlLook {
     active_track: Option<Paint>,
     container: Option<Paint>,
     check: Option<Paint>,
+    outline: Option<Paint>,
     size: Option<(f32, f32)>,
+    /// How high a Switch lifts its thumb, in dp.
+    thumb_elevation: Option<f32>,
+    /// The width in dp and the paint of the line around a Switch's track.
+    track_border: Option<(f32, Paint)>,
+    /// The width in dp of a Checkbox's border, in every state.
+    outline_width: Option<f32>,
+    /// Whether a mixed Checkbox is filled.
+    mixed_fill: Option<bool>,
+    /// A mixed Checkbox's bar: thickness, inset and corner radius, in dp.
+    mixed_bar: Option<(f32, f32, f32)>,
 }
 
 impl ControlLook {
@@ -1593,6 +2058,7 @@ impl ControlLook {
             ("active_track_color", self.active_track),
             ("container_color", self.container),
             ("check_color", self.check),
+            ("outline_color", self.outline),
         ];
         for (name, paint) in paints {
             if let Some(paint) = paint {
@@ -1604,6 +2070,29 @@ impl ControlLook {
             bytes.extend_from_slice(&width.to_bits().to_le_bytes());
             bytes.extend_from_slice(&height.to_bits().to_le_bytes());
             attrs.push(("control_size", OwnedAttr::Bytes(bytes)));
+        }
+        if let Some(dp) = self.thumb_elevation {
+            attrs.push(("thumb_elevation", OwnedAttr::Float(f64::from(dp))));
+        }
+        if let Some((width, paint)) = self.track_border {
+            // The `Border` modifier's two fields, in its order: the width, then the paint.
+            let mut bytes = Vec::with_capacity(12);
+            bytes.extend_from_slice(&width.to_bits().to_le_bytes());
+            bytes.extend_from_slice(&paint.to_bits().to_le_bytes());
+            attrs.push(("track_border", OwnedAttr::Bytes(bytes)));
+        }
+        if let Some(dp) = self.outline_width {
+            attrs.push(("outline_width", OwnedAttr::Float(f64::from(dp))));
+        }
+        if let Some(filled) = self.mixed_fill {
+            attrs.push(("mixed_fill", OwnedAttr::Bool(filled)));
+        }
+        if let Some((thickness, inset, radius)) = self.mixed_bar {
+            let mut bytes = Vec::with_capacity(12);
+            for value in [thickness, inset, radius] {
+                bytes.extend_from_slice(&value.to_bits().to_le_bytes());
+            }
+            attrs.push(("mixed_bar", OwnedAttr::Bytes(bytes)));
         }
     }
 }
@@ -1661,6 +2150,7 @@ pub(crate) struct ButtonScope {
     font_size: Option<f32>,
     font_weight: Option<u16>,
     type_role: Option<TypeRole>,
+    line_height_em: Option<f32>,
     content_padding: Option<(f32, f32)>,
     on_click: Option<Box<dyn FnMut()>>,
     focus_handle: Option<super::FocusHandle>,
@@ -1689,6 +2179,7 @@ pub(crate) fn Button(text: impl Into<String>) -> ButtonScope {
         font_size: None,
         font_weight: None,
         type_role: None,
+        line_height_em: None,
         content_padding: None,
         on_click: None,
         focus_handle: None,
@@ -1726,6 +2217,14 @@ impl ButtonScope {
     /// this sends nothing and keeps the design system's label style for its variant.
     pub(crate) fn type_role(mut self, role: TypeRole) -> Self {
         self.type_role = Some(role);
+        self
+    }
+
+    /// The label's line height as a multiple of its font size, like CSS's unitless
+    /// `line-height`: 1.25 on a 20 sp label is 25 sp lines. NaN, zero, a negative value or
+    /// an infinity sends nothing, and the label keeps the design system's line height.
+    pub(crate) fn line_height_em(mut self, em: f32) -> Self {
+        self.line_height_em = Some(em);
         self
     }
 
@@ -1802,6 +2301,7 @@ impl ButtonScope {
         let accessible_name = self.accessible_name.take();
         let (text_align, font_size) = (self.text_align, self.font_size);
         let (font_weight, type_role) = (self.font_weight, self.type_role);
+        let line_height_em = self.line_height_em;
         let content_padding = self.content_padding;
         let mut listeners = vec![("onclick", unit(self.on_click.take()))];
         super::focus::bind_focus_handle(self.focus_handle.take());
@@ -1831,6 +2331,7 @@ impl ButtonScope {
                 if type_role.is_some() {
                     attrs.push(("type_role", super::role(type_role)));
                 }
+                push_line_height_em(line_height_em, attrs);
                 // Written only when it was set, so a button that never asks sends what it
                 // always sent.
                 if let Some((horizontal, vertical)) = content_padding {
@@ -1857,6 +2358,8 @@ macro_rules! toggle {
         pub(crate) struct $name {
             modifier: Modifier,
             checked: bool,
+            // Only a Checkbox has a third state; the other two never set it.
+            indeterminate: bool,
             enabled: bool,
             accessible_name: Option<String>,
             look: ControlLook,
@@ -1870,6 +2373,7 @@ macro_rules! toggle {
             $name {
                 modifier: Modifier::new(),
                 checked: $setter,
+                indeterminate: false,
                 enabled: true,
                 accessible_name: None,
                 look: ControlLook::default(),
@@ -1897,6 +2401,7 @@ macro_rules! toggle {
             fn compose(&mut self, content: impl FnOnce()) {
                 let modifier = std::mem::take(&mut self.modifier);
                 let (checked, enabled) = (self.checked, self.enabled);
+                let indeterminate = self.indeterminate;
                 let accessible_name = self.accessible_name.take();
                 let look = self.look;
                 let handler: EventCallback = match self.on_change.take() {
@@ -1917,6 +2422,11 @@ macro_rules! toggle {
                         attrs.push(("enabled", OwnedAttr::Bool(enabled)));
                         push_accessible_name(accessible_name, attrs);
                         look.push(attrs);
+                        // Sent only while it is mixed, so a box that never is writes no
+                        // record, and one that stops being mixed sends a removal.
+                        if indeterminate {
+                            attrs.push(("indeterminate", OwnedAttr::Bool(true)));
+                        }
                     },
                     with_motion(vec![("onchange", handler)], motion),
                     content,
@@ -1949,20 +2459,74 @@ impl SwitchScope {
         self.look.size = Some((width, height));
         self
     }
+
+    /// How high the thumb is lifted, in dp: a soft shadow under it that travels with it.
+    /// Zero is no shadow; not calling this leaves the design system's.
+    pub(crate) fn thumb_elevation(mut self, dp: f32) -> Self {
+        self.look.thumb_elevation = Some(dp);
+        self
+    }
+
+    /// A line of `width` dp in `paint` around the track, in both states. A width of zero is
+    /// no line; not calling this leaves the design system's.
+    pub(crate) fn track_border(mut self, (width, paint): (f32, Paint)) -> Self {
+        self.look.track_border = Some((width, paint));
+        self
+    }
 }
 
 control_colour!(
     CheckboxScope,
     container,
     container_color,
-    "The box when it is checked."
+    "The box when it is checked or mixed."
 );
-control_colour!(CheckboxScope, check, check_color, "The check mark.");
+control_colour!(
+    CheckboxScope,
+    check,
+    check_color,
+    "The check mark, or the dash of a mixed box."
+);
+control_colour!(
+    CheckboxScope,
+    outline,
+    outline_color,
+    "The box's border, in every state alike."
+);
 
 impl CheckboxScope {
     /// The length of the box's side in dp.
     pub(crate) fn size(mut self, side: f32) -> Self {
         self.look.size = Some((side, side));
+        self
+    }
+
+    /// Whether the box is mixed: filled, with a dash instead of a check, whatever
+    /// `checked` says.
+    pub(crate) fn indeterminate(mut self, indeterminate: bool) -> Self {
+        self.indeterminate = indeterminate;
+        self
+    }
+
+    /// The width of the box's border in dp, in every state, on a filled box as well. Zero
+    /// is no border; not calling this leaves the design system's.
+    pub(crate) fn outline_width(mut self, dp: f32) -> Self {
+        self.look.outline_width = Some(dp);
+        self
+    }
+
+    /// Whether a mixed box is filled. False leaves its inside unfilled and draws its border
+    /// and bar in the colour a checked box is filled with; not calling this fills it.
+    pub(crate) fn mixed_fill(mut self, filled: bool) -> Self {
+        self.look.mixed_fill = Some(filled);
+        self
+    }
+
+    /// The bar a mixed box draws, `(thickness, inset, radius)` in dp: as tall as the
+    /// thickness, inset that far from the inner edge of the border on both sides, centred
+    /// vertically, with corners of that radius. Not calling this leaves the design system's.
+    pub(crate) fn mixed_bar(mut self, (thickness, inset, radius): (f32, f32, f32)) -> Self {
+        self.look.mixed_bar = Some((thickness, inset, radius));
         self
     }
 }
@@ -2250,7 +2814,7 @@ pub(crate) fn Divider() -> DividerScope {
 }
 
 /// A hairline between two rows of a grouped list, in the design system's quiet edge or
-/// the given colour. The same node as `Divider().modifier(Modifier.background(color))`.
+/// the given colour. The same node as a `Divider` whose `modifier` has `background(color)`.
 pub(crate) fn Separator(color: Option<Paint>) -> DividerScope {
     Divider().modifier(Modifier::new().background_if(color))
 }
@@ -2287,12 +2851,10 @@ motion_handler!(DividerScope);
 pub(crate) struct AssetScope {
     modifier: Modifier,
     widget: WidgetKind,
-    asset_id: u32,
-    // Whether the asset is a picture drawn as an icon: in the icon slot, at an icon's size,
-    // and in the icon's colour rather than its own.
-    tinted: bool,
+    source: PictureSource,
     color: Option<Paint>,
     content_scale: Option<ContentScale>,
+    playback: ImagePlayback,
     on_motion_finished: Option<Box<dyn FnMut(MotionFinished)>>,
     done: bool,
 }
@@ -2302,10 +2864,10 @@ pub(crate) fn Image(asset_id: u32) -> AssetScope {
     AssetScope {
         modifier: Modifier::new(),
         widget: WidgetKind::Image,
-        asset_id,
-        tinted: false,
+        source: PictureSource::Asset(asset_id),
         color: None,
         content_scale: None,
+        playback: ImagePlayback::Auto,
         on_motion_finished: None,
         done: false,
     }
@@ -2316,10 +2878,10 @@ pub(crate) fn Icon(asset_id: u32) -> AssetScope {
     AssetScope {
         modifier: Modifier::new(),
         widget: WidgetKind::Icon,
-        asset_id,
-        tinted: false,
+        source: PictureSource::Asset(asset_id),
         color: None,
         content_scale: None,
+        playback: ImagePlayback::Auto,
         on_motion_finished: None,
         done: false,
     }
@@ -2340,26 +2902,69 @@ impl Icon {
     /// ```ignore
     /// static BELL: &[u8] = include_bytes!("../icons/bell.svg");
     ///
-    /// Icon::asset(asset(AssetKind::Svg, BELL)).color(Paint::Role(ColorRole::Primary));
+    /// IconAsset!(asset(AssetKind::Svg, BELL), color = Paint::Role(ColorRole::Primary));
     /// ```
     pub(crate) fn asset(asset_id: AssetId) -> AssetScope {
         AssetScope {
             modifier: Modifier::new(),
             widget: WidgetKind::Icon,
-            asset_id,
-            tinted: true,
+            source: PictureSource::Tinted(asset_id),
             color: None,
             content_scale: None,
+            playback: ImagePlayback::Auto,
+            on_motion_finished: None,
+            done: false,
+        }
+    }
+
+    /// One meaning out of the closed set, drawn on its own: the design system's artwork for
+    /// `role`, at the size and in the colour an icon has in a button or a destination.
+    ///
+    /// ```ignore
+    /// RoleIcon!(IconRole::Warning, color = Paint::Role(ColorRole::Error));
+    /// ```
+    pub(crate) fn role(role: IconRole) -> AssetScope {
+        AssetScope {
+            modifier: Modifier::new(),
+            widget: WidgetKind::Icon,
+            source: PictureSource::Role(role),
+            color: None,
+            content_scale: None,
+            playback: ImagePlayback::Auto,
             on_motion_finished: None,
             done: false,
         }
     }
 }
 
+/// What a picture node draws.
+#[derive(Clone, Copy)]
+enum PictureSource {
+    /// A registered asset, in its own colours. An `Icon` given a `VectorIcon` asset draws
+    /// the role it was registered with.
+    Asset(u32),
+    /// A picture drawn as an icon: in the icon slot, at an icon's size, and in the icon's
+    /// colour rather than its own.
+    Tinted(u32),
+    /// A role, with no asset at all: the artwork is the design system's.
+    Role(IconRole),
+}
+
 impl AssetScope {
     /// The tint. An icon only; an image ignores it, as the rsx widget has no such property.
     pub(crate) fn color(mut self, paint: Paint) -> Self {
         self.color = Some(paint);
+        self
+    }
+
+    /// Whether an animated GIF or WebP plays. An image only.
+    ///
+    /// Not calling it is `ImagePlayback::Auto`, which plays the picture as the file says.
+    /// `Paused` holds the first frame and `Once` holds the last one after a single run,
+    /// which `on_motion_finished` hears. Where the system asks for reduced motion every
+    /// picture holds its first frame. A still picture ignores it.
+    pub(crate) fn playback(mut self, playback: ImagePlayback) -> Self {
+        self.playback = playback;
         self
     }
 
@@ -2375,9 +2980,9 @@ impl AssetScope {
 
     fn compose(&mut self, content: impl FnOnce()) {
         let modifier = std::mem::take(&mut self.modifier);
-        let (widget, asset_id, tinted, color) =
-            (self.widget, self.asset_id, self.tinted, self.color);
+        let (widget, source, color) = (self.widget, self.source, self.color);
         let content_scale = self.content_scale;
+        let playback = self.playback;
         let key = if widget == WidgetKind::Icon {
             widget_key("compose_rust::ui::Icon")
         } else {
@@ -2389,8 +2994,15 @@ impl AssetScope {
             widget,
             |attrs| {
                 push_modifiers(&modifier, Mods::Standard, attrs);
-                let property = if tinted { "icon_asset" } else { "asset" };
-                attrs.push((property, OwnedAttr::Int(i64::from(asset_id))));
+                match source {
+                    PictureSource::Asset(asset_id) => {
+                        attrs.push(("asset", OwnedAttr::Int(i64::from(asset_id))));
+                    }
+                    PictureSource::Tinted(asset_id) => {
+                        attrs.push(("icon_asset", OwnedAttr::Int(i64::from(asset_id))));
+                    }
+                    PictureSource::Role(role) => attrs.push(("icon", super::role(Some(role)))),
+                }
                 if widget == WidgetKind::Icon {
                     attrs.push(("color", paint_or_zero(color)));
                 }
@@ -2398,6 +3010,13 @@ impl AssetScope {
                 // Renderer exactly as it did before there was one.
                 if let (WidgetKind::Image, Some(scale)) = (widget, content_scale) {
                     attrs.push(("content_scale", OwnedAttr::Int(i64::from(u16::from(scale)))));
+                }
+                // `Auto` is what a picture does without being told, so it is not sent.
+                if widget == WidgetKind::Image && playback != ImagePlayback::Auto {
+                    attrs.push((
+                        "image_playback",
+                        OwnedAttr::Int(i64::from(u16::from(playback))),
+                    ));
                 }
             },
             with_motion(Vec::new(), motion),
@@ -2731,6 +3350,7 @@ pub(crate) struct MenuItemScope {
     selected: bool,
     enabled: bool,
     color: Option<Paint>,
+    shortcut_label: Option<String>,
     on_click: Option<Box<dyn FnMut()>>,
     on_motion_finished: Option<Box<dyn FnMut(MotionFinished)>>,
     done: bool,
@@ -2738,6 +3358,9 @@ pub(crate) struct MenuItemScope {
 
 /// A single row in a `Menu` or action list: left-aligned label, optional leading icon,
 /// and optional selected state.
+///
+/// On the wire it is a `Button` marked as a menu entry, so a Renderer that puts menus up
+/// as the operating system's own can tell it from any other button.
 pub(crate) fn MenuItem(text: impl Into<String>) -> MenuItemScope {
     MenuItemScope {
         modifier: Modifier::new(),
@@ -2746,6 +3369,7 @@ pub(crate) fn MenuItem(text: impl Into<String>) -> MenuItemScope {
         selected: false,
         enabled: true,
         color: None,
+        shortcut_label: None,
         on_click: None,
         on_motion_finished: None,
         done: false,
@@ -2776,6 +3400,13 @@ impl MenuItemScope {
         self
     }
 
+    /// The text shown at the row's trailing edge for the key that does the same thing,
+    /// such as "Ctrl+S". Text only: the key itself stays the application's to handle.
+    pub(crate) fn shortcut_label(mut self, label: impl Into<String>) -> Self {
+        self.shortcut_label = Some(label.into());
+        self
+    }
+
     pub(crate) fn on_click(mut self, handler: impl FnMut() + 'static) -> Self {
         self.on_click = Some(std::boxed::Box::new(handler));
         self
@@ -2785,6 +3416,7 @@ impl MenuItemScope {
         let modifier = std::mem::take(&mut self.modifier);
         let text = std::mem::take(&mut self.text);
         let (icon, selected, enabled, color) = (self.icon, self.selected, self.enabled, self.color);
+        let shortcut_label = self.shortcut_label.take();
         let mut listeners = vec![("onclick", unit(self.on_click.take()))];
         motion_input(self.on_motion_finished.take(), &mut listeners);
         emit(
@@ -2799,6 +3431,11 @@ impl MenuItemScope {
                 attrs.push(("text_align", role_or_zero(Some(TextAlign::Start))));
                 attrs.push(("checked", OwnedAttr::Bool(selected)));
                 attrs.push(("color", super::paint(color)));
+                attrs.push((
+                    "shortcut_label",
+                    shortcut_label.map_or(OwnedAttr::None, OwnedAttr::Text),
+                ));
+                attrs.push(("menu_entry", OwnedAttr::Bool(true)));
             },
             listeners,
             content,
@@ -2808,6 +3445,81 @@ impl MenuItemScope {
 
 composed_on_drop!(MenuItemScope);
 motion_handler!(MenuItemScope);
+
+/// A `Submenu` and its builder.
+pub(crate) struct SubmenuScope {
+    modifier: Modifier,
+    text: String,
+    icon: Option<IconRole>,
+    enabled: bool,
+    on_motion_finished: Option<Box<dyn FnMut(MotionFinished)>>,
+    done: bool,
+}
+
+/// An entry of a `Menu` that opens a menu of its own: a row named `text` whose content is
+/// the entries it opens. Compose Desktop's nested `Menu` in a menu bar.
+///
+/// On the wire it is a `Menu` marked as a menu entry, whose first child is the `MenuItem`
+/// that names it. Whether it is open is the Renderer's, as it is in every platform's menu,
+/// so opening and closing it sends nothing to the Host.
+pub(crate) fn Submenu(text: impl Into<String>) -> SubmenuScope {
+    SubmenuScope {
+        modifier: Modifier::new(),
+        text: text.into(),
+        icon: None,
+        enabled: true,
+        on_motion_finished: None,
+        done: false,
+    }
+}
+
+impl SubmenuScope {
+    /// Leading semantic icon for the submenu's row.
+    pub(crate) fn icon(mut self, icon: IconRole) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    /// A disabled submenu shows its row greyed and does not open.
+    pub(crate) fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    fn compose(&mut self, content: impl FnOnce()) {
+        let modifier = std::mem::take(&mut self.modifier);
+        let text = std::mem::take(&mut self.text);
+        let (icon, enabled) = (self.icon, self.enabled);
+        let motion = self.on_motion_finished.take();
+        emit(
+            widget_key("compose_rust::ui::Submenu"),
+            WidgetKind::Menu,
+            |attrs| {
+                push_modifiers(&modifier, Mods::Standard, attrs);
+                attrs.push(("menu_entry", OwnedAttr::Bool(true)));
+            },
+            with_motion(Vec::new(), motion),
+            || {
+                {
+                    let _anchor = crate::runtime::group_guard(widget_key(
+                        "compose_rust::ui::Submenu::anchor",
+                    ));
+                    let mut row = MenuItem(text).enabled(enabled);
+                    if let Some(icon) = icon {
+                        row = row.icon(icon);
+                    }
+                    drop(row);
+                }
+                let _entries =
+                    crate::runtime::group_guard(widget_key("compose_rust::ui::Submenu::entries"));
+                content();
+            },
+        );
+    }
+}
+
+container!(SubmenuScope);
+motion_handler!(SubmenuScope);
 
 // ----- surfaces that come and go ----------------------------------------------------------
 
@@ -2822,6 +3534,8 @@ pub(crate) struct ModalScope {
     presentation: SheetPresentation,
     max_width: Option<u32>,
     handle: bool,
+    detents: SheetDetents,
+    drag_to_dismiss: bool,
     on_dismiss: Option<Box<dyn FnMut()>>,
     on_motion_finished: Option<Box<dyn FnMut(MotionFinished)>>,
     done: bool,
@@ -2839,6 +3553,8 @@ pub(crate) fn Dialog(open: bool) -> ModalScope {
         presentation: SheetPresentation::Edge,
         max_width: None,
         handle: true,
+        detents: SheetDetents::NONE,
+        drag_to_dismiss: true,
         on_dismiss: None,
         on_motion_finished: None,
         done: false,
@@ -2857,6 +3573,8 @@ pub(crate) fn Sheet(open: bool) -> ModalScope {
         presentation: SheetPresentation::Edge,
         max_width: None,
         handle: true,
+        detents: SheetDetents::NONE,
+        drag_to_dismiss: true,
         on_dismiss: None,
         on_motion_finished: None,
         done: false,
@@ -2915,9 +3633,36 @@ impl ModalScope {
         self
     }
 
+    /// The heights a bottom sheet rests at. `MEDIUM | LARGE` opens at half the window and
+    /// is pulled up to nearly all of it and back; one of them is that one height; `NONE`
+    /// leaves the height to the design system. A centered sheet and one that comes from
+    /// the side have no resting heights and ignore it. Only a `Sheet` sends it.
+    pub(crate) fn detents(mut self, detents: SheetDetents) -> Self {
+        self.detents = detents;
+        self
+    }
+
+    /// Whether pulling a bottom sheet down closes it. On by default.
+    ///
+    /// Turned off, the pull stops at the lowest resting height and no dismissal is sent,
+    /// so a sheet holding unsaved input is not closed by a stray drag. Escape, the
+    /// platform's back and a press outside still ask to close it.
+    pub(crate) fn drag_to_dismiss(mut self, enabled: bool) -> Self {
+        self.drag_to_dismiss = enabled;
+        self
+    }
+
     fn compose(&mut self, content: impl FnOnce()) {
         let modifier = std::mem::take(&mut self.modifier);
         let (widget, open) = (self.widget, self.open);
+        // Each is sent only when it says something other than the default, so a sheet
+        // that sets neither writes what it always did.
+        let detents = if widget == WidgetKind::Sheet {
+            self.detents.bits()
+        } else {
+            0
+        };
+        let keep_on_drag = widget == WidgetKind::Sheet && !self.drag_to_dismiss;
         let max_height_fraction = self
             .max_height_fraction
             .filter(|_| widget == WidgetKind::Sheet);
@@ -2955,6 +3700,12 @@ impl ModalScope {
                 }
                 if hide_handle {
                     attrs.push(("sheet_handle", OwnedAttr::Bool(false)));
+                }
+                if detents != 0 {
+                    attrs.push(("sheet_detents", OwnedAttr::Int(i64::from(detents))));
+                }
+                if keep_on_drag {
+                    attrs.push(("sheet_drag_to_dismiss", OwnedAttr::Bool(false)));
                 }
             },
             with_motion(vec![("ondismiss", unit(self.on_dismiss.take()))], motion),
@@ -3050,6 +3801,7 @@ pub(crate) struct PopoverScope<'a> {
     placement: Option<PopoverPlacement>,
     align: Option<PopoverAlign>,
     offset: Option<f32>,
+    side_box: u32,
     scrim: bool,
     scrim_color: Option<Paint>,
     on_dismiss: Option<Box<dyn FnMut()>>,
@@ -3078,6 +3830,7 @@ pub(crate) fn Popover<'a>(open: bool) -> PopoverScope<'a> {
         placement: None,
         align: None,
         offset: None,
+        side_box: 0,
         scrim: false,
         scrim_color: None,
         on_dismiss: None,
@@ -3113,6 +3866,15 @@ impl<'a> PopoverScope<'a> {
         self
     }
 
+    /// The box the content opens beside, instead of the anchor: the node `handle` is
+    /// bound to when this is called. Along the side `placement` names the content stands
+    /// `offset` away from this box; across it, the content still lines up with the anchor.
+    /// A handle bound to no node yet sends nothing.
+    pub(crate) fn side_box(mut self, handle: &crate::ui::FocusHandle) -> Self {
+        self.side_box = handle.bound_node();
+        self
+    }
+
     /// Whether the window behind the box is dimmed while it is open. It is not, unless
     /// asked.
     pub(crate) fn scrim(mut self, scrim: bool) -> Self {
@@ -3136,6 +3898,7 @@ impl<'a> PopoverScope<'a> {
         let modifier = std::mem::take(&mut self.modifier);
         let open = self.open;
         let (placement, align, offset) = (self.placement, self.align, self.offset);
+        let side_box = self.side_box;
         let (scrim, scrim_color) = (self.scrim, self.scrim_color);
         let anchor = self.anchor.take();
         let motion = self.on_motion_finished.take();
@@ -3153,6 +3916,9 @@ impl<'a> PopoverScope<'a> {
                 }
                 if let Some(offset) = offset {
                     attrs.push(("offset_dp", OwnedAttr::Float(f64::from(offset))));
+                }
+                if side_box != 0 {
+                    attrs.push(("popover_side_box", OwnedAttr::Int(i64::from(side_box))));
                 }
                 if let Some(color) = scrim_color {
                     attrs.push(("scrim", super::paint(Some(color))));
@@ -3281,6 +4047,279 @@ impl NativeViewScope {
 }
 
 composed_on_drop!(NativeViewScope);
+
+// ----- media players --------------------------------------------------------------------
+
+/// A `VideoPlayer` or an `AudioPlayer` and its builder.
+pub(crate) struct MediaPlayerScope {
+    modifier: Modifier,
+    widget: WidgetKind,
+    source: crate::ui::MediaSource,
+    playing: bool,
+    muted: bool,
+    volume: Option<f32>,
+    looping: bool,
+    rate: Option<f32>,
+    controls: bool,
+    position_interval: Option<std::time::Duration>,
+    description: Option<String>,
+    background: bool,
+    poster: Option<u32>,
+    content_scale: Option<ContentScale>,
+    controller: Option<crate::ui::MediaController>,
+    on_state_changed: Option<Box<dyn FnMut(crate::ui::MediaEvent)>>,
+    on_error: Option<Box<dyn FnMut(crate::ui::MediaFailure)>>,
+    done: bool,
+}
+
+fn media_player(widget: WidgetKind, source: crate::ui::MediaSource) -> MediaPlayerScope {
+    MediaPlayerScope {
+        modifier: Modifier::new(),
+        widget,
+        source,
+        playing: false,
+        muted: false,
+        volume: None,
+        looping: false,
+        rate: None,
+        controls: true,
+        position_interval: None,
+        description: None,
+        background: false,
+        poster: None,
+        content_scale: None,
+        controller: None,
+        on_state_changed: None,
+        on_error: None,
+        done: false,
+    }
+}
+
+/// A video, played by the platform's player and drawn into the node like a picture.
+pub(crate) fn VideoPlayer(source: crate::ui::MediaSource) -> MediaPlayerScope {
+    media_player(WidgetKind::VideoPlayer, source)
+}
+
+/// A sound, played by the platform's player, with the design system's controls.
+pub(crate) fn AudioPlayer(source: crate::ui::MediaSource) -> MediaPlayerScope {
+    media_player(WidgetKind::AudioPlayer, source)
+}
+
+impl MediaPlayerScope {
+    /// Whether the application wants it playing. The Renderer follows a change of this
+    /// value; the user can still pause with the controls or a media key, which the state
+    /// handler hears.
+    pub(crate) fn playing(mut self, playing: bool) -> Self {
+        self.playing = playing;
+        self
+    }
+
+    /// Whether the sound is off.
+    pub(crate) fn muted(mut self, muted: bool) -> Self {
+        self.muted = muted;
+        self
+    }
+
+    /// How loud, from 0 to 1. A value outside is taken to the nearer end.
+    pub(crate) fn volume(mut self, volume: f32) -> Self {
+        self.volume = Some(volume);
+        self
+    }
+
+    /// Whether it starts again from the beginning at the end.
+    pub(crate) fn looping(mut self, looping: bool) -> Self {
+        self.looping = looping;
+        self
+    }
+
+    /// How fast, from 0.5 to 2. A value outside is taken to the nearer end.
+    pub(crate) fn rate(mut self, rate: f32) -> Self {
+        self.rate = Some(rate);
+        self
+    }
+
+    /// Whether the design system draws the controls. Without them the application draws
+    /// its own and drives the player through a controller.
+    pub(crate) fn controls(mut self, controls: bool) -> Self {
+        self.controls = controls;
+        self
+    }
+
+    /// How often a playing player reports its position. Zero is never; less than 100 ms
+    /// is 100 ms. Once a second when it is not said.
+    pub(crate) fn position_interval(mut self, interval: std::time::Duration) -> Self {
+        self.position_interval = Some(interval);
+        self
+    }
+
+    /// What the media is: shown beside an audio player's controls, its accessible name,
+    /// and the title the system's now playing display shows.
+    pub(crate) fn description(mut self, description: impl Into<String>) -> Self {
+        self.description = Some(description.into());
+        self
+    }
+
+    /// Whether it keeps playing while the application is in the background. It pauses
+    /// there unless asked; on iOS and Android the application has to declare background
+    /// audio for this to be allowed.
+    pub(crate) fn background(mut self, background: bool) -> Self {
+        self.background = background;
+        self
+    }
+
+    /// A raster asset drawn before the first frame of a video.
+    pub(crate) fn poster(mut self, asset_id: u32) -> Self {
+        self.poster = Some(asset_id);
+        self
+    }
+
+    /// How a video sits in the node, as an `Image` does. `Fit` when it is not said.
+    pub(crate) fn content_scale(mut self, scale: ContentScale) -> Self {
+        self.content_scale = Some(scale);
+        self
+    }
+
+    /// Binds a controller to this player.
+    pub(crate) fn controller(mut self, controller: &crate::ui::MediaController) -> Self {
+        self.controller = Some(controller.clone());
+        self
+    }
+
+    /// Hears the player's state change and, while it plays, its position reports.
+    pub(crate) fn on_state_changed(
+        mut self,
+        handler: impl FnMut(crate::ui::MediaEvent) + 'static,
+    ) -> Self {
+        self.on_state_changed = Some(std::boxed::Box::new(handler));
+        self
+    }
+
+    /// Hears the player fail.
+    pub(crate) fn on_error(
+        mut self,
+        handler: impl FnMut(crate::ui::MediaFailure) + 'static,
+    ) -> Self {
+        self.on_error = Some(std::boxed::Box::new(handler));
+        self
+    }
+
+    fn compose(&mut self, content: impl FnOnce()) {
+        let modifier = std::mem::take(&mut self.modifier);
+        let widget = self.widget;
+        let source = std::mem::replace(&mut self.source, crate::ui::MediaSource::Asset(0));
+        let (playing, muted, looping, controls, background) = (
+            self.playing,
+            self.muted,
+            self.looping,
+            self.controls,
+            self.background,
+        );
+        let (volume, rate, interval) = (self.volume, self.rate, self.position_interval);
+        let description = self.description.take();
+        let (poster, content_scale) = (self.poster, self.content_scale);
+        let controller = self.controller.take();
+        let mut listeners = Vec::new();
+        let state_handler = self.on_state_changed.take();
+        if controller.is_some() || state_handler.is_some() {
+            let reader = controller.clone();
+            let mut handler = state_handler;
+            listeners.push((
+                "onmediastatechanged",
+                EventCallback::Media(Rc::new(RefCell::new(
+                    move |event: crate::ui::MediaEvent| {
+                        if let Some(reader) = &reader {
+                            reader.read(&event);
+                        }
+                        if let Some(handler) = handler.as_mut() {
+                            handler(event);
+                        }
+                    },
+                ))),
+            ));
+        }
+        let error_handler = self.on_error.take();
+        if controller.is_some() || error_handler.is_some() {
+            let reader = controller.clone();
+            let mut handler = error_handler;
+            listeners.push((
+                "onmediaerror",
+                EventCallback::MediaError(Rc::new(RefCell::new(
+                    move |failure: crate::ui::MediaFailure| {
+                        if let Some(reader) = &reader {
+                            reader.failed();
+                        }
+                        if let Some(handler) = handler.as_mut() {
+                            handler(failure);
+                        }
+                    },
+                ))),
+            ));
+        }
+        crate::ui::media::bind_media_controller(controller.as_ref());
+        let key = if widget == WidgetKind::VideoPlayer {
+            widget_key("compose_rust::ui::VideoPlayer")
+        } else {
+            widget_key("compose_rust::ui::AudioPlayer")
+        };
+        emit(
+            key,
+            widget,
+            |attrs| {
+                push_modifiers(&modifier, Mods::Standard, attrs);
+                match source {
+                    crate::ui::MediaSource::Url(url) => {
+                        attrs.push(("media_url", OwnedAttr::Text(url)));
+                    }
+                    crate::ui::MediaSource::Asset(id) => {
+                        attrs.push(("media_asset", OwnedAttr::Int(i64::from(id))));
+                    }
+                }
+                // The booleans are written every time, so turning one off is a change the
+                // Renderer sees rather than a property that went quiet.
+                attrs.push(("media_playing", OwnedAttr::Bool(playing)));
+                attrs.push(("media_muted", OwnedAttr::Bool(muted)));
+                if let Some(volume) = volume {
+                    let volume = if volume.is_finite() {
+                        volume.clamp(0.0, 1.0)
+                    } else {
+                        1.0
+                    };
+                    attrs.push(("media_volume", OwnedAttr::Float(f64::from(volume))));
+                }
+                attrs.push(("media_looping", OwnedAttr::Bool(looping)));
+                if let Some(rate) = rate {
+                    let rate = if rate.is_finite() {
+                        rate.clamp(0.5, 2.0)
+                    } else {
+                        1.0
+                    };
+                    attrs.push(("media_rate", OwnedAttr::Float(f64::from(rate))));
+                }
+                attrs.push(("media_controls", OwnedAttr::Bool(controls)));
+                if let Some(interval) = interval {
+                    let ms = u32::try_from(interval.as_millis()).unwrap_or(u32::MAX);
+                    attrs.push(("media_position_interval_ms", OwnedAttr::Int(i64::from(ms))));
+                }
+                if let Some(poster) = poster {
+                    attrs.push(("video_poster", OwnedAttr::Int(i64::from(poster))));
+                }
+                if let Some(scale) = content_scale {
+                    attrs.push(("content_scale", role_or_zero(Some(scale))));
+                }
+                if let Some(description) = description {
+                    attrs.push(("media_description", OwnedAttr::Text(description)));
+                }
+                if background {
+                    attrs.push(("media_background", OwnedAttr::Bool(true)));
+                }
+            },
+            listeners,
+            content,
+        );
+    }
+}
+
+container!(MediaPlayerScope);
 
 /// A `Tabs` and its builder.
 pub(crate) struct TabsScope {
@@ -3573,9 +4612,10 @@ impl<'a> NavigationScope<'a> {
     ///
     /// Without it the design system answers, which is a bottom bar on most of them. An
     /// application whose own reference draws a compact window differently says so here:
-    /// `Sidebar` puts the sidebar away behind a toggle on every design system, and `None`
+    /// `Sidebar` puts the sidebar away behind a toggle on every design system, `None`
     /// leaves the destinations off a compact window so the screen can reach them its own
-    /// way. Medium and Expanded windows keep the design system's rail and drawer whatever
+    /// way, and `Floating` draws them as a pill-shaped bar floating over the bottom of the
+    /// page. Medium and Expanded windows keep the design system's rail and drawer whatever
     /// this says, and the screen still never asks how wide the window is.
     pub(crate) fn compact(mut self, compact: CompactNavigation) -> Self {
         self.compact = compact;
@@ -3651,6 +4691,7 @@ pub(crate) struct NavigationItemScope {
     color: Option<Paint>,
     enabled: bool,
     section: Option<String>,
+    count: Option<u32>,
     on_click: Option<Box<dyn FnMut()>>,
     on_motion_finished: Option<Box<dyn FnMut(MotionFinished)>>,
     done: bool,
@@ -3665,6 +4706,7 @@ pub(crate) fn NavigationItem(text: impl Into<String>) -> NavigationItemScope {
         color: None,
         enabled: true,
         section: None,
+        count: None,
         on_click: None,
         on_motion_finished: None,
         done: false,
@@ -3693,6 +4735,12 @@ impl NavigationItemScope {
         self
     }
 
+    /// How many things the destination holds.
+    pub(crate) fn count(mut self, count: u32) -> Self {
+        self.count = Some(count);
+        self
+    }
+
     pub(crate) fn on_click(mut self, handler: impl FnMut() + 'static) -> Self {
         self.on_click = Some(std::boxed::Box::new(handler));
         self
@@ -3702,7 +4750,7 @@ impl NavigationItemScope {
         let modifier = std::mem::take(&mut self.modifier);
         let text = std::mem::take(&mut self.text);
         let section = self.section.take();
-        let (icon, color, enabled) = (self.icon, self.color, self.enabled);
+        let (icon, color, enabled, count) = (self.icon, self.color, self.enabled, self.count);
         let motion = self.on_motion_finished.take();
         emit(
             widget_key("compose_rust::ui::NavigationItem"),
@@ -3714,6 +4762,11 @@ impl NavigationItemScope {
                 attrs.push(("color", super::paint(color)));
                 attrs.push(("enabled", OwnedAttr::Bool(enabled)));
                 attrs.push(("section", optional_text(section)));
+                // The badge's own property: absent is no count, which is not a count of 0.
+                attrs.push((
+                    "count",
+                    count.map_or(OwnedAttr::None, |count| OwnedAttr::Int(i64::from(count))),
+                ));
             },
             with_motion(vec![("onclick", unit(self.on_click.take()))], motion),
             content,
@@ -3731,6 +4784,7 @@ pub(crate) struct FileDropTargetScope {
     modifier: Modifier,
     alignment: Option<Alignment>,
     on_files_entered: Option<Box<dyn FnMut()>>,
+    on_files_left: Option<Box<dyn FnMut()>>,
     on_files_dropped: Option<Box<dyn FnMut(FileDrop)>>,
     on_motion_finished: Option<Box<dyn FnMut(MotionFinished)>>,
     done: bool,
@@ -3742,6 +4796,7 @@ pub(crate) fn FileDropTarget() -> FileDropTargetScope {
         modifier: Modifier::new(),
         alignment: None,
         on_files_entered: None,
+        on_files_left: None,
         on_files_dropped: None,
         on_motion_finished: None,
         done: false,
@@ -3756,6 +4811,13 @@ impl FileDropTargetScope {
 
     pub(crate) fn on_files_entered(mut self, handler: impl FnMut() + 'static) -> Self {
         self.on_files_entered = Some(std::boxed::Box::new(handler));
+        self
+    }
+
+    /// Runs once when files that entered this target leave it without being dropped: onto
+    /// another node or empty space, out of the window, or a cancelled drag.
+    pub(crate) fn on_files_left(mut self, handler: impl FnMut() + 'static) -> Self {
+        self.on_files_left = Some(std::boxed::Box::new(handler));
         self
     }
 
@@ -3782,6 +4844,7 @@ impl FileDropTargetScope {
             with_motion(
                 vec![
                     ("onfilesentered", unit(self.on_files_entered.take())),
+                    ("onfilesleft", unit(self.on_files_left.take())),
                     ("onfilesdropped", dropped),
                 ],
                 motion,
@@ -3803,6 +4866,7 @@ pub(crate) struct ChipScope {
     enabled: bool,
     max_lines: Option<u32>,
     overflow: Option<TextOverflow>,
+    line_height_em: Option<f32>,
     on_click: Option<Box<dyn FnMut()>>,
     on_motion_finished: Option<Box<dyn FnMut(MotionFinished)>>,
     done: bool,
@@ -3818,6 +4882,7 @@ pub(crate) fn Chip(text: impl Into<String>) -> ChipScope {
         enabled: true,
         max_lines: None,
         overflow: None,
+        line_height_em: None,
         on_click: None,
         on_motion_finished: None,
         done: false,
@@ -3853,6 +4918,14 @@ impl ChipScope {
         self
     }
 
+    /// The label's line height as a multiple of its font size, like CSS's unitless
+    /// `line-height`. NaN, zero, a negative value or an infinity sends nothing, and the
+    /// label keeps the design system's line height.
+    pub(crate) fn line_height_em(mut self, em: f32) -> Self {
+        self.line_height_em = Some(em);
+        self
+    }
+
     pub(crate) fn on_click(mut self, handler: impl FnMut() + 'static) -> Self {
         self.on_click = Some(std::boxed::Box::new(handler));
         self
@@ -3862,6 +4935,7 @@ impl ChipScope {
         let modifier = std::mem::take(&mut self.modifier);
         let text = std::mem::take(&mut self.text);
         let (max_lines, overflow) = (self.max_lines, self.overflow);
+        let line_height_em = self.line_height_em;
         let (icon, selected, enabled) = (self.icon, self.selected, self.enabled);
         let motion = self.on_motion_finished.take();
         emit(
@@ -3874,6 +4948,7 @@ impl ChipScope {
                 attrs.push(("checked", OwnedAttr::Bool(selected)));
                 attrs.push(("enabled", OwnedAttr::Bool(enabled)));
                 lines_and_overflow(max_lines, overflow, attrs);
+                push_line_height_em(line_height_em, attrs);
             },
             with_motion(vec![("onclick", unit(self.on_click.take()))], motion),
             content,
@@ -4210,6 +5285,7 @@ pub(crate) struct WindowScope {
     on_drag: Option<Box<dyn FnMut(crate::windows::WindowDragEvent)>>,
     on_unavailable: Option<Box<dyn FnMut()>>,
     on_closed: Option<Box<dyn FnMut()>>,
+    on_back_requested: Option<Box<dyn FnMut(BackRequested)>>,
     done: bool,
 }
 
@@ -4222,8 +5298,8 @@ pub(crate) struct WindowScope {
 /// where a dialog that asks about unsaved work goes.
 ///
 /// ```ignore
-/// Window(move || open.set(false)).title("Notes").size(900.0, 600.0).content(|| {
-///     Text("Hello");
+/// Window!(move || open.set(false), title = "Notes", size = (900.0, 600.0), {
+///     Text!("Hello");
 /// });
 /// ```
 pub(crate) fn Window(on_close_request: impl FnMut() + 'static) -> WindowScope {
@@ -4247,6 +5323,7 @@ pub(crate) fn Window(on_close_request: impl FnMut() + 'static) -> WindowScope {
         on_drag: None,
         on_unavailable: None,
         on_closed: None,
+        on_back_requested: None,
         done: false,
     }
 }
@@ -4389,6 +5466,15 @@ impl WindowScope {
         self
     }
 
+    /// Hears a request to go back in this window that no node inside it consumed.
+    pub(crate) fn on_back_requested(
+        mut self,
+        handler: impl FnMut(BackRequested) + 'static,
+    ) -> Self {
+        self.on_back_requested = Some(std::boxed::Box::new(handler));
+        self
+    }
+
     /// Composes this window with `content` as its children.
     pub(crate) fn content(mut self, content: impl FnOnce()) {
         self.done = true;
@@ -4528,6 +5614,7 @@ impl WindowScope {
                 }),
             ));
         }
+        back_input(self.on_back_requested.take(), &mut listeners);
 
         let theme = self.theme.take();
         emit(

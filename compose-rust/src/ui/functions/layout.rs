@@ -2,17 +2,37 @@
 
 use super::{set, set_some};
 use crate::schema::{
-    Alignment, Arrangement, HorizontalAlignment, Snap, SpaceRole, VerticalAlignment,
+    Alignment, Arrangement, HorizontalAlignment, ScrollbarWidth, Snap, SpaceRole, VerticalAlignment,
 };
 use crate::ui::{FocusHandle, Modifier, ScrollState};
 use crate::windows::WindowDragOver;
-use crate::{KeyEvent, MotionFinished, PointerEvent, PointerKinds};
+use crate::{
+    BackRequested, KeyEvent, MotionFinished, NestedScroll, NestedScrollKinds, PointerEvent,
+    PointerKinds, TextInput,
+};
 use compose_rust_macros::Composable;
 
 /// A container that can be a control: the parameters every one of them takes after its
 /// own, and the content.
 ///
-/// `tear_off` adds the two parameters of a node the user can pull out into a window.
+/// `on_back_requested` hears a request to go back that no open overlay and no focused
+/// control took: Android's back, Escape, a mouse's back button or an iOS edge swipe. The
+/// innermost container with a handler hears it first. Calling `consume` on the event ends
+/// it there; leaving it passes it to the next handler out and then to the platform.
+///
+/// `on_text_input`, on `Box`, `Column` and `Row`, makes the container take text from the
+/// platform's input method while it has focus, for one that draws its own text such as a
+/// terminal. The handler hears compositions start, change and end, and text committed
+/// without one. A key `on_key_down` consumes never reaches the input method, so a container
+/// whose `on_key_down` consumes keys carrying text keeps the input method from composing
+/// them: leave text keys unconsumed and take their text from `on_text_input`. The key that
+/// opens a composition reaches `on_key_down` first; once a composition is open, its keys
+/// stay with the input method.
+/// `text_input_caret` is where the container draws its caret, `[x, y, width, height]` in dp
+/// from its top left, and the input method's candidate window opens there.
+///
+/// `tear_off: true` marks `Box`, `Column` and `Row`. It adds the two parameters of a node
+/// the user can pull out into a window, `on_text_input` and `text_input_caret`.
 macro_rules! container {
     (
         $(#[$doc:meta])*
@@ -43,6 +63,8 @@ macro_rules! container {
             #[default(None::<fn()>)] on_click: Option<impl FnMut() + 'static>,
             #[default(None::<(::compose_rust::PointerKinds, fn(::compose_rust::PointerEvent))>)]
             on_pointer: Option<(PointerKinds, impl FnMut(PointerEvent) + 'static)>,
+            #[default(None::<(::compose_rust::NestedScrollKinds, fn(::compose_rust::NestedScroll))>)]
+            on_nested_scroll: Option<(NestedScrollKinds, impl FnMut(NestedScroll) + 'static)>,
             #[default(None::<fn()>)] on_focus_gained: Option<impl FnMut() + 'static>,
             #[default(None::<fn()>)] on_focus_lost: Option<impl FnMut() + 'static>,
             #[default(None::<fn(::compose_rust::KeyEvent)>)]
@@ -53,6 +75,11 @@ macro_rules! container {
             focus_handle: impl Into<Option<&'a FocusHandle>>,
             #[default(None::<fn(::compose_rust::MotionFinished)>)]
             on_motion_finished: Option<impl FnMut(MotionFinished) + 'static>,
+            #[default(None::<fn(::compose_rust::BackRequested)>)]
+            on_back_requested: Option<impl FnMut(BackRequested) + 'static>,
+            #[default(None::<fn(::compose_rust::TextInput)>)]
+            on_text_input: Option<impl FnMut(TextInput) + 'static>,
+            #[default(None::<[f32; 4]>)] text_input_caret: Option<[f32; 4]>,
             #[default(None::<&str>)] tear_off_key: impl Into<Option<&'a str>>,
             #[default(None::<fn(::compose_rust::windows::WindowDragOver)>)]
             on_window_drag_over: Option<impl FnMut(WindowDragOver) + 'static>,
@@ -63,6 +90,9 @@ macro_rules! container {
             if let Some((kinds, handler)) = on_pointer {
                 $scope = $scope.on_pointer(kinds, handler);
             }
+            if let Some((kinds, handler)) = on_nested_scroll {
+                $scope = $scope.on_nested_scroll(kinds, handler);
+            }
             set!($scope; focus_handle, tear_off_key);
             set_some!(
                 $scope;
@@ -72,6 +102,9 @@ macro_rules! container {
                 on_key_down,
                 on_key_up,
                 on_motion_finished,
+                on_back_requested,
+                on_text_input,
+                text_input_caret,
                 on_window_drag_over,
             );
             $scope.content(content);
@@ -92,6 +125,8 @@ macro_rules! container {
             #[default(None::<fn()>)] on_click: Option<impl FnMut() + 'static>,
             #[default(None::<(::compose_rust::PointerKinds, fn(::compose_rust::PointerEvent))>)]
             on_pointer: Option<(PointerKinds, impl FnMut(PointerEvent) + 'static)>,
+            #[default(None::<(::compose_rust::NestedScrollKinds, fn(::compose_rust::NestedScroll))>)]
+            on_nested_scroll: Option<(NestedScrollKinds, impl FnMut(NestedScroll) + 'static)>,
             #[default(None::<fn()>)] on_focus_gained: Option<impl FnMut() + 'static>,
             #[default(None::<fn()>)] on_focus_lost: Option<impl FnMut() + 'static>,
             #[default(None::<fn(::compose_rust::KeyEvent)>)]
@@ -102,12 +137,17 @@ macro_rules! container {
             focus_handle: impl Into<Option<&'a FocusHandle>>,
             #[default(None::<fn(::compose_rust::MotionFinished)>)]
             on_motion_finished: Option<impl FnMut(MotionFinished) + 'static>,
+            #[default(None::<fn(::compose_rust::BackRequested)>)]
+            on_back_requested: Option<impl FnMut(BackRequested) + 'static>,
             #[default(|| {})] content: impl FnOnce(),
         ) {
             let mut $scope = crate::ui::widgets::$name().modifier(modifier);
             $apply;
             if let Some((kinds, handler)) = on_pointer {
                 $scope = $scope.on_pointer(kinds, handler);
+            }
+            if let Some((kinds, handler)) = on_nested_scroll {
+                $scope = $scope.on_nested_scroll(kinds, handler);
             }
             set!($scope; focus_handle);
             set_some!(
@@ -118,6 +158,7 @@ macro_rules! container {
                 on_key_down,
                 on_key_up,
                 on_motion_finished,
+                on_back_requested,
             );
             $scope.content(content);
         }
@@ -195,10 +236,12 @@ macro_rules! scroll {
                 #[default(None::<&::compose_rust::ui::ScrollState>)]
                 scroll_state: impl Into<Option<&'a ScrollState>>,
                 #[default(::compose_rust::ui::Snap::None)] snap: Snap,
+                #[default(::compose_rust::ui::ScrollbarWidth::Auto)] scrollbar: ScrollbarWidth,
             },
             apply: |scope| {
                 set!(scope; scroll_state);
                 scope = scope.snap(snap);
+                scope = scope.scrollbar(scrollbar);
             }
         }
     };
@@ -207,8 +250,10 @@ macro_rules! scroll {
 scroll! {
     /// All of its content, with a vertical scroll the Renderer owns.
     ///
-    /// `scroll_state` binds a [`ScrollState`] to read the offset and move it. `snap` is
-    /// where the content comes to rest once a drag or a fling ends.
+    /// `scroll_state` binds a [`ScrollState`] to read the offset, the furthest offset and
+    /// the size of the viewport, and to move it. `snap` is
+    /// where the content comes to rest once a drag or a fling ends. `scrollbar` is how
+    /// the scrollbar is drawn.
     ScrollColumn
 }
 

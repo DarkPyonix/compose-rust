@@ -43,6 +43,27 @@ compose-rust lets Rust code author declarative UI with **Dioxus** (`dioxus-core`
 5. When a requirement's acceptance criteria are verified, update its status (`Draft` → `Agreed` → `Done`) in the same change that proves it. A status is a statement about evidence, so this one follows the evidence rather than needing to be asked for; every other edit to those documents does.
 6. Resolved open questions are removed from `PROJECT.md` and recorded as decisions in INTENT/SPEC, once the question has actually been answered by the person who asked it.
 
+## No legacy or interim code
+
+Owner, 2026-11-29: "레거시 코드들 임시로 남겨둔것들 있던데 왜 일을 그딴식으로 하는거야? 이번에 정상적으로
+바로잡도록 하고, 그딴식으로 작업하게 허용한 규정 메모리 문서 전부 리바이즈 진행해".
+
+1. **Nothing temporary merges.** No legacy, interim, transitional, compatibility or parallel code
+   path, no "kept for now", no "removed in a later PR". A migration deletes the old path in the
+   same PR that adds the new one.
+2. **Toolkit bugs are fixed in the toolkit.** A bug in compose-rust, dioxus-compose or
+   compose-multiplatform-core-extended gets an issue there and is fixed there first. No workaround
+   for it merges in the code that uses the toolkit; that PR waits for the fix or lands with the new
+   pin. When a fix ships, the code that waited is cleaned in the next PR and checked on a display
+   then, never "kept until checked".
+3. **No stand-ins for a missing part.** A screen or client whose server side is missing gets the
+   server side built (SPEC first), not a local or demo stand-in in production code.
+4. **Old data formats** are migrated once, on read, by a tested migration that has a removal
+   date in the SPEC; no field is kept only "for backwards compatibility".
+5. Plans and reviews reject any step that schedules a leftover. An existing marker of this kind
+   (`TODO(server)`, `TODO(<toolkit>#N)`, "workaround kept until", "legacy", "transitional") is a
+   bug to fix, not a convention to copy.
+
 ## Branches
 
 `develop` is where work happens. `release` and `main` are produced from it by
@@ -86,6 +107,36 @@ something under `experiments/`; a comment may name it only as being on `develop`
     `develop` is deleted; its commits are in `develop`, so nothing is kept for it, no
     `archive/` tag either. In the forks, `extended` and the upstream branch (`jb-main`) stay, and a branch merged
     into `extended` is deleted the same way.
+    **A branch lives until its work is done, and is deleted in the same step** (owner,
+    2026-12-14, after finding 148 branches in the Ember repository: "합쳐지면 바로 바로
+    지우라고 했지?"; same rule as thisisthepy's repositories). Only `main`, `develop` and
+    `release` are standing branches.
+    - Merge with `gh pr merge --delete-branch`. In the same step remove the local branch, its
+      worktree and every build output made for it (its `target/`, `build/`, scratch folder).
+      Work is not finished while any of these remain.
+    - A pull request closed without merging: its branch is deleted when it is closed, with the
+      reason in a closing comment (superseded by #N, landed through #N, decided against).
+    - A CI, train or probe branch, here or on a fork used only to run CI, is deleted as soon as
+      its run has been read.
+    - No archive tags for deleted branches. A closed pull request keeps its commits on GitHub.
+    **No work branch is left behind** (owner, 2026-12-14: "담당이 바뀌거나 사용 상한으로
+    멈추면서 중간에 손을 놓은 경우는 발생해서는 안되는거야"). Every pushed work branch has an
+    open pull request (a draft while unfinished) that says what is done and what is left. When a
+    worker stops, runs out of budget or hands the work to someone else, the pull request is updated
+    with that state and the next owner named, in the same step. Splitting work into several
+    branches that are then folded into one is not done; when it happens, the folded branches are
+    deleted when the combined pull request opens. A branch older than a day with no pull request
+    is a finding the leader's hourly check fixes: landed, given its pull request, or deleted.
+11. **Outside repositories need the owner's approval.** No issue, comment, pull request or
+    fork on a repository outside the DarkPyonix, thisisthepy and LogitAI organizations (for
+    example DioxusLabs/blitz) without the owner's explicit approval, asked through the leader
+    first. An upstream bug stays as our own issue, patch and SPEC note until the owner approves
+    posting (owner, 2026-12-12).
+12. **Keep external libraries on their latest release, and drop patches they make unneeded.**
+    An upstream fix stays as our own local patch. Every external library moves to its latest
+    release, and each upgrade re-tests every patch against it and deletes, in the same pull
+    request, each one the new release makes unneeded. A patch outliving its reason hides what
+    upstream already fixed and makes the next upgrade harder (owner, 2026-12-12).
 
 ### Releasing
 
@@ -105,8 +156,9 @@ A new version is what reaches `main`, so a release goes through `main` and nowhe
    Publish to crates.io. The tag is the release: a tag on `develop` would publish a commit
    that never reached `main`.
    The one exception is the `renderer-dev` tag, which holds development renderer assets
-   (owner, 2026-10-25). CI only uploads assets to its release; it never moves that tag or
-   creates another.
+   (owner, 2026-10-25). CI only uploads assets to its release, and the schema-renderer
+   pruning (SPEC 5.3.8) may delete that release's old assets; it never touches another
+   release, never moves that tag and never creates another.
 5. Never delete or move a published tag or release. A crates.io version can be yanked but
    never replaced, so a broken release is fixed by the next version.
 
@@ -171,7 +223,7 @@ none of it.
    - folders: `.github/`, `compose-rust/`, `docs/`, `experiments/`,
      `renderer/`, `samples/`, `scripts/`;
    - files: `.gitignore`, `Cargo.toml`, `Cargo.lock`, `CHANGELOG.md`, `LICENSE`,
-     `README.md`, `AGENTS.md`, `CLAUDE.md`, `PROJECT.md`;
+     `README.md`, `AGENTS.md`, `PROJECT.md`;
    - temporary, each with the date it leaves:
    `adapters/` and `bench/dioxus-baseline/` moved to dioxus-compose on 2026-10-04 (#37
    step 4); `design-systems/` moved to compose-multiplatform-core-extended (#39).
@@ -327,7 +379,7 @@ Not everything can be automated. IME behaviour (§6) and accessibility (§7) are
 
 Never introduce anything that violates these. If a task seems to require it, stop and ask.
 
-- **No webview**: no WKWebView, WebView2, or WebKitGTK; no Tauri or wry.
+- **No UI built from a webview** (owner, 2026-11-27): the application's UI is drawn by Compose, never by WKWebView, WebView2, WebKitGTK, Tauri or wry. Web content the application did not build may sit inside a window as one `WebView` widget (SPEC FR-92), hosted by the fork's window modules and loaded only when the first one is created (NFR-2).
 - **No bundled JVM**: desktop ships as one executable per application with an AWT-free renderer linked in (Kotlin/Native on macOS, Linux and Windows; INTENT D4, NFR-14, NFR-15). GraalVM native-image remains only where a platform has no Kotlin/Native renderer yet. iOS ships as Kotlin/Native. The JVM is allowed only for the development shell.
 - **No hand-written JNI or cinterop glue**: all boundary shims are generated from the Rust schema (FR-7).
 - **Type safety on the Rust side**: schema types are defined in Rust as the single source; Kotlin types are generated.

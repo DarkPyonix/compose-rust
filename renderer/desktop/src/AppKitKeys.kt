@@ -3,6 +3,7 @@
 package dev.darkpyonix.composerust.ui.platform
 
 import androidx.compose.ui.input.key.Key
+import org.thisisthepy.compose.window.ModifierKeys
 
 /**
  * The Compose key a platform key number means.
@@ -92,5 +93,29 @@ internal fun composeKey(platformKey: Int): Key = when (platformKey) {
     0x6F -> Key.F12
     // The context-menu key of a PC keyboard plugged into a Mac.
     0x6E -> Key.Menu
+    // The punctuation keys, named by where they sit on a US board, and Caps Lock. What they
+    // type on another layout arrives as text; the key is still known for a shortcut.
+    0x29 -> Key.Semicolon
+    0x18 -> Key.Equals
+    0x2B -> Key.Comma
+    0x1B -> Key.Minus
+    0x2F -> Key.Period
+    0x2C -> Key.Slash
+    0x32 -> Key.Grave
+    0x21 -> Key.LeftBracket
+    0x2A -> Key.Backslash
+    0x1E -> Key.RightBracket
+    0x27 -> Key.Apostrophe
+    0x39 -> Key.CapsLock
+    // The modifiers, each with its side, which a window sends when one is pressed or let go
+    // on its own.
+    ModifierKeys.SHIFT -> Key.ShiftLeft
+    ModifierKeys.RIGHT_SHIFT -> Key.ShiftRight
+    ModifierKeys.CONTROL -> Key.CtrlLeft
+    ModifierKeys.RIGHT_CONTROL -> Key.CtrlRight
+    ModifierKeys.OPTION -> Key.AltLeft
+    ModifierKeys.RIGHT_OPTION -> Key.AltRight
+    ModifierKeys.COMMAND -> Key.MetaLeft
+    ModifierKeys.RIGHT_COMMAND -> Key.MetaRight
     else -> Key.Unknown
 }

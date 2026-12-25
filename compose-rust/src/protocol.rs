@@ -5,8 +5,8 @@ use crate::schema::{
     FileDialogStatus, FileOp, IoStatus, Key, MAX_MODIFIER_WORDS, MaterialRole, MessageDuration,
     MessageHorizontal, MessagePlacement, MessageVertical, Modifier, MotionRole,
     NotificationImportance, NotificationPermission, NotificationPresentation, Paint, PropertyKind,
-    SEMANTICS_STATE_MASK, Selection, SemanticsRole, ShapeRole, SpaceRole, TYPE_ROLE_COUNT, Theme,
-    WidgetKind, modifier_extra_words,
+    SEMANTICS_STATE_MASK, SIZE_MOTION_HEIGHT_BIT, SIZE_MOTION_WIDTH_BIT, Selection, SemanticsRole,
+    ShapeRole, SpaceRole, TYPE_ROLE_COUNT, Theme, WidgetKind, modifier_extra_words,
 };
 use core::fmt;
 
@@ -90,6 +90,15 @@ const TAG_SET_SELECTIONS: u16 = 41;
 /// `SetSelections` in full: the 4 byte head, the node, the base version and the reference
 /// to the selections.
 const SET_SELECTIONS_LEN: usize = 20;
+// 42 applies one formatting command to the selection of a rich text field.
+const TAG_FORMAT_TEXT: u16 = 42;
+/// `FormatText` in full: the 4 byte head, the node, the operation, its value and the paint.
+const FORMAT_TEXT_LEN: usize = 20;
+// 43 replaces a rich text field's document: text, character runs, paragraphs, selection.
+const TAG_SET_RICH_TEXT: u16 = 43;
+/// `SetRichText` in full: the 4 byte head, the node, three references (the text, the
+/// character runs and the paragraphs) and the selection's two ends.
+const SET_RICH_TEXT_LEN: usize = 40;
 // 40 puts a snippet into a code editor and opens its tab stops.
 const TAG_INSERT_SNIPPET: u16 = 40;
 /// `InsertSnippet` in full: the 4 byte head, the node, the base version, the range and the
@@ -110,12 +119,44 @@ const ATTACH_NATIVE_VIEW_LEN: usize = 24;
 /// `FocusNativeView` in full: the 4 byte head, the node, the focus word, and a trailing
 /// reserved word.
 const FOCUS_NATIVE_VIEW_LEN: usize = 16;
+// 44 to 48 are a `WebView`'s commands. Unlike the records before them, the text and the
+// bytes 45 to 47 carry ride inside the record, padded to four bytes, so the record's own
+// length says where it ends.
+pub const TAG_WEB_VIEW_ACTION: u16 = 44;
+pub const TAG_WEB_POST_MESSAGE: u16 = 45;
+pub const TAG_WEB_EVALUATE_JAVASCRIPT: u16 = 46;
+pub const TAG_WEB_ANSWER_RESOURCE: u16 = 47;
+pub const TAG_WEB_FAIL_RESOURCE: u16 = 48;
+/// `WebViewAction` in full: the 4 byte head, the node, the operation and the zoom.
+const WEB_VIEW_ACTION_LEN: usize = 16;
+/// `WebPostMessage` before its text: the head, the node, the flags and reserved halves,
+/// and the text's length.
+const WEB_POST_MESSAGE_HEAD: usize = 16;
+/// `WebEvaluateJavascript` before its script: the head, the node, the request, the flags
+/// and reserved halves, and the script's length.
+const WEB_EVALUATE_JAVASCRIPT_HEAD: usize = 20;
+/// `WebAnswerResource` before its MIME type, headers and body: the head, the node, the
+/// request, the status and flags halves, and three lengths.
+const WEB_ANSWER_RESOURCE_HEAD: usize = 28;
+/// `WebFailResource` in full: the head, the node, the request and a reserved word.
+const WEB_FAIL_RESOURCE_LEN: usize = 16;
+/// The longest record a u16 length can carry, kept to a multiple of four.
+pub const MAX_RECORD_LEN: usize = (u16::MAX as usize) & !3;
+
+// 49 asks a media player to play, pause or move. 44 to 48 are held by commands on other
+// branches.
+const TAG_MEDIA_ACTION: u16 = 49;
+/// `MediaAction` in full: the 4 byte head, the node, the operation, a reserved half word, a
+/// reserved word, and the position as an `i64` on an eight byte boundary.
+const MEDIA_ACTION_LEN: usize = 24;
 /// The head of a `StartAnimation` record, before its keyframes.
 const ANIMATION_HEADER_LEN: usize = 52;
 /// A keyframe before its value: offset, timing, step position, flags and four numbers.
 const KEYFRAME_HEAD_LEN: usize = 24;
 /// One transform function: its kind and six numbers.
 const TRANSFORM_FUNCTION_LEN: usize = 28;
+/// A `Transform3D` keyframe's value: sixteen `f32`, column-major like the modifier's.
+const MATRIX3D_VALUE_LEN: usize = 64;
 const KEYFRAME_FROM_PRESENTED: u16 = 1;
 const ENVELOPE_LEN: usize = 12;
 /// `SetTheme` after its header: four `u16` fields, one font slot per type role, and the
@@ -142,6 +183,35 @@ pub enum PropertyValue<'a> {
     Integer(i64),
     Float(f32),
     Bytes(&'a [u8]),
+}
+
+/// Where the body of a `WebAnswerResource` is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum WebResourceBody<'a> {
+    /// In the record, as much as one record holds with the MIME type and the headers.
+    Inline(&'a [u8]),
+    /// In the asset registered under this id, for a body too long to ride in a record.
+    Asset(u32),
+}
+
+/// Where the MIME type and the headers of a `WebAnswerResource` are.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum WebAnswerHead<'a> {
+    /// In the record. `headers` is `name\0value\0` pairs.
+    Inline { mime: &'a str, headers: &'a str },
+    /// In the `Bytes` asset registered under this id, for a MIME type and headers too long
+    /// to ride in a record: the MIME type, a zero byte, then the header pairs.
+    Asset(u32),
+}
+
+/// Where the text of a `WebPostMessage` or a `WebEvaluateJavascript` is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum WebTextBody<'a> {
+    /// In the record, as much as one record holds.
+    Inline(&'a str),
+    /// In the `Bytes` asset registered under this id, as UTF-8, for a text too long to ride
+    /// in a record.
+    Asset(u32),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -217,6 +287,10 @@ pub enum Mutation<'a> {
     /// and `None` leaves each to the design system. On the wire an absent placement is two
     /// zero tags and an absent offset is a NaN, so a record written before they existed
     /// reads as a message with neither.
+    ///
+    /// `window_id` is the `Window` node the message is shown in, and 0 is the main window:
+    /// the one window of a single window application, the first `Window` of a multi-window
+    /// one. A window that no longer exists is answered by the main window.
     ShowMessage {
         handler_id: u64,
         text: &'a str,
@@ -224,6 +298,7 @@ pub enum Mutation<'a> {
         duration: MessageDuration,
         placement: Option<MessagePlacement>,
         offset_dp: Option<f32>,
+        window_id: u32,
     },
     /// Asks the platform to show one notification outside the window.
     ///
@@ -430,6 +505,47 @@ pub enum Mutation<'a> {
         node_id: u32,
         focus: bool,
     },
+    /// Asks the media player of the `VideoPlayer` or `AudioPlayer` node `node_id` to play,
+    /// pause, go to `position_ms` from the start (`Seek`) or move by `position_ms` from
+    /// where it is (`SeekBy`). `position_ms` is 0 for `Play` and `Pause`.
+    MediaAction {
+        node_id: u32,
+        op: crate::schema::MediaOp,
+        position_ms: i64,
+    },
+    /// Asks the page of the `WebView` node `node_id` to reload, stop, go back or forward,
+    /// or zoom to `value` (`WebViewOp::SetZoom` only; 0 for the others).
+    WebViewAction {
+        node_id: u32,
+        op: crate::schema::WebViewOp,
+        value: f32,
+    },
+    /// Hands the JSON text `json` to the page's bridge, as a `message` event in the page.
+    WebPostMessage {
+        node_id: u32,
+        json: WebTextBody<'a>,
+    },
+    /// Runs `script` in the page. Answered once by a `WebScriptResult` with `request_id`.
+    WebEvaluateJavascript {
+        node_id: u32,
+        request_id: u32,
+        script: WebTextBody<'a>,
+    },
+    /// Answers the page's request `request_id` to one of the application's schemes.
+    /// The MIME type and the headers, and separately the body, each ride in the record or
+    /// are a registered asset.
+    WebAnswerResource {
+        node_id: u32,
+        request_id: u32,
+        status: u16,
+        head: WebAnswerHead<'a>,
+        body: WebResourceBody<'a>,
+    },
+    /// Ends the page's request `request_id` as a network error.
+    WebFailResource {
+        node_id: u32,
+        request_id: u32,
+    },
     /// Asks the code editor `node_id` where a caret at `line` and `column` would be drawn.
     /// Answered exactly once, by a `PositionRect` event carrying `request`: a rectangle in
     /// the window's dp, or none where the position is not on screen.
@@ -477,6 +593,26 @@ pub enum Mutation<'a> {
         base_version: u32,
         selections: &'a [u8],
     },
+    /// Applies one formatting command to the selection of a rich text field. `value` is
+    /// what the operation takes (a toggle, a paragraph role or a list kind, else 0) and
+    /// `paint` is only for [`FormatOp::Color`]. [`crate::rich_text::Format`] builds and
+    /// reads these.
+    FormatText {
+        node_id: u32,
+        op: crate::schema::FormatOp,
+        value: u16,
+        paint: Option<Paint>,
+    },
+    /// Replaces a rich text field's document. `characters` and `paragraphs` are the 24-byte
+    /// and 16-byte records [`crate::rich_text::RichDocument`] writes, checked against `text`
+    /// where this is encoded and where it is decoded. The selection is as `SetText` keeps it.
+    SetRichText {
+        node_id: u32,
+        text: &'a str,
+        characters: &'a [u8],
+        paragraphs: &'a [u8],
+        selection: Option<Selection>,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -512,13 +648,50 @@ pub enum ProtocolError {
     /// into another. Compose keeps one composition per window and has no
     /// way to hand a node from one to the next.
     MisplacedWindow,
+    /// Rich text that does not hold together: a run or paragraph record outside the text, a
+    /// command value no operation takes, a selection state with a word that is not one.
+    InvalidRichText(crate::rich_text::RichTextError),
+    /// The Renderer asked for the bytes of an asset id the Host never handed out, or let
+    /// go of without setting the bytes aside: there is nothing to send it.
+    UnknownAsset(u32),
+    /// A Canvas command that cannot be drawn: an unknown or retired tag, a path whose verbs
+    /// or point count do not hold together, data outside the list, a coordinate or stroke
+    /// width that is not a finite number, or a style, alignment or reserved word with a
+    /// value nobody defined. `command` counts records from zero, and `verb` counts the
+    /// path's verbs from zero where one verb is the problem.
+    InvalidDrawCommand {
+        command: u32,
+        verb: Option<u32>,
+    },
 }
 
+/// One event the Renderer sent the Host: the node it happened on, the handler that hears
+/// it and what happened.
+///
+/// It is non-exhaustive so that a field can be added without breaking code outside this
+/// crate. Build one with [`HostEvent::new`] rather than a struct literal, and destructure it
+/// with `..` at the end of the pattern.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct HostEvent<'a> {
     pub node_id: u32,
     pub handler_id: u64,
     pub payload: crate::schema::EventPayload<'a>,
+}
+
+impl<'a> HostEvent<'a> {
+    /// An event for `handler_id` on `node_id`, carrying `payload`.
+    pub const fn new(
+        node_id: u32,
+        handler_id: u64,
+        payload: crate::schema::EventPayload<'a>,
+    ) -> Self {
+        Self {
+            node_id,
+            handler_id,
+            payload,
+        }
+    }
 }
 
 const EVENT_CLICK: u16 = 1;
@@ -528,10 +701,13 @@ const EVENT_FOCUS_LOST: u16 = 4;
 const EVENT_PROTOCOL_ERROR: u16 = 5;
 const EVENT_KEY_DOWN: u16 = 6;
 const EVENT_RANGE_REQUESTED: u16 = 7;
-// Tag 8 is the pointer event and 9 to 15 are reserved for the gesture events, so this one
-// starts at 16 and the window size report continues from 17.
+// Tag 8 is the pointer event, 9 to 14 are reserved and 15 is the nested scroll, so the value
+// change starts at 16 and the window size report continues from 17.
 const EVENT_POINTER: u16 = 8;
 const POINTER_RECORD_LEN: usize = 72;
+// 15 is one step of a nested scroll: the header, three words and four floats.
+const EVENT_NESTED_SCROLL: u16 = 15;
+const NESTED_SCROLL_LEN: usize = 44;
 const EVENT_VALUE_CHANGED: u16 = 16;
 const EVENT_WINDOW_SIZE_CHANGED: u16 = 17;
 const EVENT_RESYNC: u16 = 18;
@@ -540,11 +716,16 @@ const EVENT_LIFECYCLE_STOP: u16 = 20;
 const EVENT_DESIGN_SYSTEM_RESOLVED: u16 = 21;
 const EVENT_FILES_ENTERED: u16 = 22;
 const EVENT_FILES_DROPPED: u16 = 23;
+// 72 is files that entered a node leaving it without a drop. The header alone.
+const EVENT_FILES_LEFT: u16 = 72;
 const EVENT_NOTIFICATION_ACTIVATED: u16 = 24;
 const EVENT_NOTIFICATION_PERMISSION_CHANGED: u16 = 25;
 const EVENT_CODE_CHANGED: u16 = 26;
 const EVENT_CODE_EDIT_REJECTED: u16 = 27;
 const EVENT_CODE_HOVERED: u16 = 28;
+/// `CodeHovered` in full: the header, the decoration, the line, the column, the phase, the
+/// modifier bits, the pointer's x and y in the window in dp, and a reserved word.
+const CODE_HOVERED_LEN: usize = 52;
 const EVENT_CODE_SAVE_REQUESTED: u16 = 29;
 const EVENT_DECORATION_ACTIVATED: u16 = 30;
 const EVENT_ANIMATION: u16 = 31;
@@ -619,9 +800,65 @@ const EVENT_CODE_POINTER: u16 = 66;
 // 67 is every selection of a code editor: the version, then the selections' reference.
 const EVENT_SELECTIONS_CHANGED: u16 = 67;
 const SELECTIONS_CHANGED_LEN: usize = 28;
-const CODE_POINTER_LEN: usize = POINTER_RECORD_LEN + 8;
+// 68 is the formatting at the selection of a rich text field: the 16 byte header, the style
+// words, the paragraph words and the shared colour.
+const EVENT_TEXT_FORMAT: u16 = 68;
+const TEXT_FORMAT_EVENT_LEN: usize = 36;
+// 69 is a rich text field's document: the header, then the text's, the character runs' and
+// the paragraphs' references.
+const EVENT_RICH_TEXT_CHANGED: u16 = 69;
+const RICH_TEXT_CHANGED_LEN: usize = 40;
+// 71 is a font the Renderer needs the bytes of: its id, one `u32` after the header.
+const EVENT_ASSET_WANTED: u16 = 71;
+// 70 is a request to go back that reached the application.
+const EVENT_BACK_REQUESTED: u16 = 70;
+// 85 is the platform's power mode: one `PowerMode` word after the header. 72 to 84 are held
+// by events on other branches.
+const EVENT_POWER_MODE_CHANGED: u16 = 85;
+/// `BackRequested` in full: the 16 byte header and the source word.
+const BACK_REQUESTED_LEN: usize = 20;
+// 86 is a media player's state changing and 87 its position while it plays, both with the
+// state word, a reserved word, the length and the position. 88 is a media player failing,
+// with the protocol error's shape.
+const EVENT_MEDIA_STATE_CHANGED: u16 = 86;
+const EVENT_MEDIA_POSITION: u16 = 87;
+const EVENT_MEDIA_ERROR: u16 = 88;
+/// `MediaStateChanged` and `MediaPosition` in full: the 16 byte header, the state word, a
+/// reserved word and two `u64`.
+const MEDIA_STATE_LEN: usize = 40;
+/// The length a media player reports while it does not know its length.
+const MEDIA_DURATION_UNKNOWN: u64 = u64::MAX;
+// 74 to 84 are a `WebView`'s reports. All but 80 carry one text inside the record after
+// the request number, a flags word and the text's length; 80 carries a request's method,
+// URL, headers and body the same way. Content too long for a record follows it in the
+// same event buffer instead.
+const EVENT_WEB_FIRST: u16 = 74;
+const EVENT_WEB_RESOURCE_REQUESTED: u16 = 80;
+const EVENT_WEB_LAST: u16 = 84;
+/// A `WebText` event before its text: the event head, the request, the flags word, the
+/// asset flags and reserved halves, and the text's length.
+const WEB_TEXT_HEAD: usize = 32;
+/// A `WebResourceRequest` event before its four parts: the event head, the request, the
+/// four lengths, the asset flags and the reserved half.
+const WEB_RESOURCE_REQUEST_HEAD: usize = 40;
+// 89 is text an input method gave a focused node that is not a text field: the phase word,
+// then the text's reference, the shape of a protocol error.
+const EVENT_TEXT_INPUT: u16 = 89;
+/// `TextInput` in full: the 16 byte header, the phase word and the text's reference.
+const TEXT_INPUT_LEN: usize = 28;
+/// The last phase a `TextInput` has: text committed without a composition.
+const TEXT_INPUT_LAST_PHASE: u32 = 3;
+// 73 is a paste a text field asks about before it inserts.
+const EVENT_PASTE_REQUESTED: u16 = 73;
+/// `PasteRequested` in full: the 16 byte header, the status and the length, and the text's
+/// reference.
+const PASTE_REQUESTED_LEN: usize = 32;
+/// The pointer record, the line and the column, then the gutter line.
+const CODE_POINTER_LEN: usize = POINTER_RECORD_LEN + 12;
 /// The line and the column of a pointer that is over no character.
 const NO_CODE_POSITION: u32 = u32::MAX;
+/// The gutter line of a pointer that is not over a gutter row.
+const NO_GUTTER_LINE: u32 = u32::MAX;
 
 /// Where `SetWindow` keeps the mode and the last window policy: in the bits of the
 /// `resizable` word above the flag.
@@ -774,6 +1011,7 @@ pub fn decode_event(bytes: &[u8]) -> Result<HostEvent<'_>, ProtocolError> {
             crate::schema::EventPayload::DesignSystemResolved(system)
         }
         EVENT_FILES_ENTERED if record_len == 16 => crate::schema::EventPayload::FilesEntered,
+        EVENT_FILES_LEFT if record_len == 16 => crate::schema::EventPayload::FilesLeft,
         EVENT_FILES_DROPPED if record_len == 24 => {
             crate::schema::EventPayload::FilesDropped(read_string(bytes, 16, record_len)?)
         }
@@ -837,6 +1075,16 @@ pub fn decode_event(bytes: &[u8]) -> Result<HostEvent<'_>, ProtocolError> {
                 ))?;
             crate::schema::EventPayload::ColorSchemeChanged(scheme)
         }
+        EVENT_POWER_MODE_CHANGED if record_len == 20 => {
+            let raw = read_u32(bytes, 16)?;
+            let mode = u16::try_from(raw)
+                .ok()
+                .and_then(|tag| crate::schema::PowerMode::try_from(tag).ok())
+                .ok_or(ProtocolError::InvalidValueKind(
+                    raw.min(u32::from(u16::MAX)) as u16,
+                ))?;
+            crate::schema::EventPayload::PowerModeChanged(mode)
+        }
         EVENT_DENSITY_CHANGED if record_len == 20 => {
             let scale = f32::from_bits(read_u32(bytes, 16)?);
             // A density is a positive number of pixels. Zero, a negative number and NaN
@@ -846,6 +1094,9 @@ pub fn decode_event(bytes: &[u8]) -> Result<HostEvent<'_>, ProtocolError> {
             }
             crate::schema::EventPayload::DensityChanged { scale }
         }
+        EVENT_ASSET_WANTED if record_len == 20 => crate::schema::EventPayload::AssetWanted {
+            asset_id: read_u32(bytes, 16)?,
+        },
         EVENT_CODE_CHANGED if record_len == 44 => crate::schema::EventPayload::CodeChanged {
             version: read_u32(bytes, 16)?,
             start_line: read_u32(bytes, 20)?,
@@ -865,7 +1116,7 @@ pub fn decode_event(bytes: &[u8]) -> Result<HostEvent<'_>, ProtocolError> {
                 end_column: read_u32(bytes, 40)?,
             }
         }
-        EVENT_CODE_HOVERED if record_len == 36 => {
+        EVENT_CODE_HOVERED if record_len == CODE_HOVERED_LEN => {
             let raw_phase = read_u32(bytes, 32)?;
             let phase = u16::try_from(raw_phase)
                 .ok()
@@ -876,6 +1127,9 @@ pub fn decode_event(bytes: &[u8]) -> Result<HostEvent<'_>, ProtocolError> {
                 line: read_u32(bytes, 24)?,
                 column: read_u32(bytes, 28)?,
                 phase,
+                modifiers: read_u32(bytes, 36)?,
+                x_dp: f32::from_bits(read_u32(bytes, 40)?),
+                y_dp: f32::from_bits(read_u32(bytes, 44)?),
             }
         }
         EVENT_CODE_SAVE_REQUESTED if record_len == 24 => {
@@ -1021,6 +1275,14 @@ pub fn decode_event(bytes: &[u8]) -> Result<HostEvent<'_>, ProtocolError> {
             }
         }
         EVENT_CLIPBOARD_TEXT => return Err(ProtocolError::InvalidRecordLength),
+        EVENT_PASTE_REQUESTED if record_len == PASTE_REQUESTED_LEN => {
+            crate::schema::EventPayload::PasteRequested {
+                status: read_u32(bytes, 16)?,
+                len: read_u32(bytes, 20)?,
+                text: read_string(bytes, 24, record_len)?,
+            }
+        }
+        EVENT_PASTE_REQUESTED => return Err(ProtocolError::InvalidRecordLength),
         EVENT_CODE_METRICS if record_len == 24 => crate::schema::EventPayload::CodeMetrics {
             line_height_px: f64::from_bits(read_u64(bytes, 16)?),
         },
@@ -1204,6 +1466,10 @@ pub fn decode_event(bytes: &[u8]) -> Result<HostEvent<'_>, ProtocolError> {
                 }
                 (line, column) => Some(crate::code::Position::new(line, column)),
             };
+            let gutter_line = match read_u32(bytes, POINTER_RECORD_LEN + 8)? {
+                NO_GUTTER_LINE => None,
+                line => Some(line),
+            };
             crate::schema::EventPayload::CodePointer {
                 kind,
                 pointer_id,
@@ -1219,6 +1485,7 @@ pub fn decode_event(bytes: &[u8]) -> Result<HostEvent<'_>, ProtocolError> {
                 delta_mode,
                 timestamp_nanos,
                 position,
+                gutter_line,
             }
         }
         EVENT_CODE_POINTER => return Err(ProtocolError::InvalidRecordLength),
@@ -1233,6 +1500,113 @@ pub fn decode_event(bytes: &[u8]) -> Result<HostEvent<'_>, ProtocolError> {
             }
         }
         EVENT_SELECTIONS_CHANGED => return Err(ProtocolError::InvalidRecordLength),
+        EVENT_TEXT_FORMAT if record_len == TEXT_FORMAT_EVENT_LEN => {
+            let wire = crate::rich_text::TextFormatWire {
+                flags: read_u32(bytes, 16)?,
+                role: read_u16(bytes, 20)?,
+                list: read_u16(bytes, 22)?,
+                indent: read_u16(bytes, 24)?,
+                quote: read_u16(bytes, 26)?,
+                paint: read_u64(bytes, 28)?,
+            };
+            crate::schema::EventPayload::TextFormatAtSelection(
+                crate::rich_text::TextFormat::from_wire(wire)
+                    .map_err(ProtocolError::InvalidRichText)?,
+            )
+        }
+        EVENT_TEXT_FORMAT => return Err(ProtocolError::InvalidRecordLength),
+        EVENT_RICH_TEXT_CHANGED if record_len == RICH_TEXT_CHANGED_LEN => {
+            let text = read_string(bytes, 16, record_len)?;
+            let characters = read_bytes(bytes, 24, record_len)?;
+            let paragraphs = read_bytes(bytes, 32, record_len)?;
+            crate::rich_text::validate_wire(text, characters, paragraphs)
+                .map_err(ProtocolError::InvalidRichText)?;
+            crate::schema::EventPayload::RichTextChanged {
+                text,
+                characters,
+                paragraphs,
+            }
+        }
+        EVENT_RICH_TEXT_CHANGED => return Err(ProtocolError::InvalidRecordLength),
+        EVENT_BACK_REQUESTED if record_len == BACK_REQUESTED_LEN => {
+            let raw = read_u32(bytes, 16)?;
+            // A source this Host has no name for is a newer or a broken Renderer. Taking it
+            // for one of the four would let a handler act on a gesture that never happened.
+            let source = u16::try_from(raw)
+                .ok()
+                .and_then(|tag| crate::schema::BackSource::try_from(tag).ok())
+                .ok_or(ProtocolError::InvalidValueKind(
+                    raw.min(u32::from(u16::MAX)) as u16,
+                ))?;
+            crate::schema::EventPayload::BackRequested { source }
+        }
+        EVENT_BACK_REQUESTED => return Err(ProtocolError::InvalidRecordLength),
+        EVENT_NESTED_SCROLL if record_len == NESTED_SCROLL_LEN => decode_nested_scroll(bytes)?,
+        EVENT_NESTED_SCROLL => return Err(ProtocolError::InvalidRecordLength),
+        EVENT_MEDIA_STATE_CHANGED | EVENT_MEDIA_POSITION if record_len == MEDIA_STATE_LEN => {
+            let raw = read_u32(bytes, 16)?;
+            // A state this Host has no name for is a newer or a broken Renderer; reading it
+            // as one of the six would tell the application something that did not happen.
+            let state = u16::try_from(raw)
+                .ok()
+                .and_then(|tag| crate::schema::MediaState::try_from(tag).ok())
+                .ok_or(ProtocolError::InvalidValueKind(
+                    raw.min(u32::from(u16::MAX)) as u16,
+                ))?;
+            if read_u32(bytes, 20)? != 0 {
+                return Err(ProtocolError::InvalidValueKind(0));
+            }
+            let duration = read_u64(bytes, 24)?;
+            let duration_ms = (duration != MEDIA_DURATION_UNKNOWN).then_some(duration);
+            let position_ms = read_u64(bytes, 32)?;
+            if tag == EVENT_MEDIA_STATE_CHANGED {
+                crate::schema::EventPayload::MediaStateChanged {
+                    state,
+                    duration_ms,
+                    position_ms,
+                }
+            } else {
+                crate::schema::EventPayload::MediaPosition {
+                    state,
+                    duration_ms,
+                    position_ms,
+                }
+            }
+        }
+        EVENT_MEDIA_STATE_CHANGED | EVENT_MEDIA_POSITION => {
+            return Err(ProtocolError::InvalidRecordLength);
+        }
+        EVENT_MEDIA_ERROR if record_len == 28 => {
+            let raw = read_u32(bytes, 16)?;
+            let code = u16::try_from(raw)
+                .ok()
+                .and_then(|tag| crate::schema::MediaErrorCode::try_from(tag).ok())
+                .ok_or(ProtocolError::InvalidValueKind(
+                    raw.min(u32::from(u16::MAX)) as u16,
+                ))?;
+            crate::schema::EventPayload::MediaError {
+                code,
+                message: read_string(bytes, 20, record_len)?,
+            }
+        }
+        EVENT_MEDIA_ERROR => return Err(ProtocolError::InvalidRecordLength),
+        EVENT_WEB_RESOURCE_REQUESTED => decode_web_resource_request(bytes, record_len)?,
+        EVENT_WEB_FIRST..=EVENT_WEB_LAST => decode_web_text(tag, bytes, record_len)?,
+        EVENT_TEXT_INPUT if record_len == TEXT_INPUT_LEN => {
+            let phase = read_u32(bytes, 16)?;
+            // Four phases exist. A fifth would be a newer or a broken Renderer, and taking
+            // it for one of the four would start or end a composition that never did.
+            if phase > TEXT_INPUT_LAST_PHASE {
+                return Err(ProtocolError::InvalidValueKind(
+                    phase.min(u32::from(u16::MAX)) as u16,
+                ));
+            }
+            crate::schema::EventPayload::TextInput {
+                phase,
+                text: read_string(bytes, 20, record_len)?,
+            }
+        }
+        EVENT_TEXT_INPUT => return Err(ProtocolError::InvalidRecordLength),
         EVENT_WINDOW_CLOSE_REQUESTED..=EVENT_APPLICATION_REOPEN => {
             return Err(ProtocolError::InvalidRecordLength);
         }
@@ -1258,7 +1632,10 @@ pub fn decode_event(bytes: &[u8]) -> Result<HostEvent<'_>, ProtocolError> {
         | EVENT_POINTER
         | EVENT_REDUCED_MOTION_CHANGED
         | EVENT_COLOR_SCHEME_CHANGED
+        | EVENT_POWER_MODE_CHANGED
         | EVENT_DENSITY_CHANGED
+        | EVENT_ASSET_WANTED
+        | EVENT_FILES_LEFT
         | EVENT_ZOOM_CHANGED
         | EVENT_FOCUS_GAINED
         | EVENT_KEY_UP => {
@@ -1270,6 +1647,31 @@ pub fn decode_event(bytes: &[u8]) -> Result<HostEvent<'_>, ProtocolError> {
         node_id,
         handler_id,
         payload,
+    })
+}
+
+/// One word of a nested scroll record read as one of an enum's tags. A word this Host has
+/// no name for is a newer or a broken Renderer, and reading it as one of the names would
+/// hand a handler a phase, a source or an input that never happened.
+fn nested_scroll_word<T: TryFrom<u16>>(bytes: &[u8], offset: usize) -> Result<T, ProtocolError> {
+    let raw = read_u32(bytes, offset)?;
+    u16::try_from(raw)
+        .ok()
+        .and_then(|tag| T::try_from(tag).ok())
+        .ok_or(ProtocolError::InvalidValueKind(
+            raw.min(u32::from(u16::MAX)) as u16,
+        ))
+}
+
+fn decode_nested_scroll(bytes: &[u8]) -> Result<crate::schema::EventPayload<'_>, ProtocolError> {
+    Ok(crate::schema::EventPayload::NestedScroll {
+        phase: nested_scroll_word(bytes, 16)?,
+        source: nested_scroll_word(bytes, 20)?,
+        pointer_type: nested_scroll_word(bytes, 24)?,
+        available_x: f32::from_bits(read_u32(bytes, 28)?),
+        available_y: f32::from_bits(read_u32(bytes, 32)?),
+        consumed_x: f32::from_bits(read_u32(bytes, 36)?),
+        consumed_y: f32::from_bits(read_u32(bytes, 40)?),
     })
 }
 
@@ -1475,6 +1877,7 @@ pub fn encode_event(event: &HostEvent<'_>, output: &mut Vec<u8>) -> Result<(), P
         delta_mode,
         timestamp_nanos,
         position,
+        gutter_line,
     } = event.payload
     {
         // The pointer record as a `Pointer` event writes it, under this tag and length.
@@ -1507,6 +1910,7 @@ pub fn encode_event(event: &HostEvent<'_>, output: &mut Vec<u8>) -> Result<(), P
         });
         output.extend_from_slice(&line.to_le_bytes());
         output.extend_from_slice(&column.to_le_bytes());
+        output.extend_from_slice(&gutter_line.unwrap_or(NO_GUTTER_LINE).to_le_bytes());
         return Ok(());
     }
     if let crate::schema::EventPayload::ReducedMotionChanged(state) = event.payload {
@@ -1525,12 +1929,28 @@ pub fn encode_event(event: &HostEvent<'_>, output: &mut Vec<u8>) -> Result<(), P
         output.extend_from_slice(&u32::from(u16::from(scheme)).to_le_bytes());
         return Ok(());
     }
+    if let crate::schema::EventPayload::PowerModeChanged(mode) = event.payload {
+        output.extend_from_slice(&EVENT_POWER_MODE_CHANGED.to_le_bytes());
+        output.extend_from_slice(&20_u16.to_le_bytes());
+        output.extend_from_slice(&event.node_id.to_le_bytes());
+        output.extend_from_slice(&event.handler_id.to_le_bytes());
+        output.extend_from_slice(&u32::from(u16::from(mode)).to_le_bytes());
+        return Ok(());
+    }
     if let crate::schema::EventPayload::DensityChanged { scale } = event.payload {
         output.extend_from_slice(&EVENT_DENSITY_CHANGED.to_le_bytes());
         output.extend_from_slice(&20_u16.to_le_bytes());
         output.extend_from_slice(&event.node_id.to_le_bytes());
         output.extend_from_slice(&event.handler_id.to_le_bytes());
         output.extend_from_slice(&scale.to_bits().to_le_bytes());
+        return Ok(());
+    }
+    if let crate::schema::EventPayload::AssetWanted { asset_id } = event.payload {
+        output.extend_from_slice(&EVENT_ASSET_WANTED.to_le_bytes());
+        output.extend_from_slice(&20_u16.to_le_bytes());
+        output.extend_from_slice(&event.node_id.to_le_bytes());
+        output.extend_from_slice(&event.handler_id.to_le_bytes());
+        output.extend_from_slice(&asset_id.to_le_bytes());
         return Ok(());
     }
     match event.payload {
@@ -1580,12 +2000,20 @@ pub fn encode_event(event: &HostEvent<'_>, output: &mut Vec<u8>) -> Result<(), P
             line,
             column,
             phase,
+            modifiers,
+            x_dp,
+            y_dp,
         } => {
-            put_event_header(output, EVENT_CODE_HOVERED, 36, event);
+            put_event_header(output, EVENT_CODE_HOVERED, CODE_HOVERED_LEN as u16, event);
             output.extend_from_slice(&decoration.to_le_bytes());
             output.extend_from_slice(&line.to_le_bytes());
             output.extend_from_slice(&column.to_le_bytes());
             output.extend_from_slice(&u32::from(u16::from(phase)).to_le_bytes());
+            output.extend_from_slice(&modifiers.to_le_bytes());
+            output.extend_from_slice(&x_dp.to_bits().to_le_bytes());
+            output.extend_from_slice(&y_dp.to_bits().to_le_bytes());
+            // The reserved word that keeps the record a multiple of eight.
+            output.extend_from_slice(&0_u32.to_le_bytes());
             return Ok(());
         }
         crate::schema::EventPayload::CodeSaveRequested { version } => {
@@ -1763,6 +2191,21 @@ pub fn encode_event(event: &HostEvent<'_>, output: &mut Vec<u8>) -> Result<(), P
         output.extend_from_slice(text.as_bytes());
         return Ok(());
     }
+    if let crate::schema::EventPayload::PasteRequested { status, len, text } = event.payload {
+        put_event_header(
+            output,
+            EVENT_PASTE_REQUESTED,
+            PASTE_REQUESTED_LEN as u16,
+            event,
+        );
+        output.extend_from_slice(&status.to_le_bytes());
+        output.extend_from_slice(&len.to_le_bytes());
+        let text_len = u32::try_from(text.len()).map_err(|_| ProtocolError::LengthOverflow)?;
+        output.extend_from_slice(&(PASTE_REQUESTED_LEN as u32).to_le_bytes());
+        output.extend_from_slice(&text_len.to_le_bytes());
+        output.extend_from_slice(text.as_bytes());
+        return Ok(());
+    }
     match event.payload {
         crate::schema::EventPayload::CodeMetrics { line_height_px } => {
             put_event_header(output, EVENT_CODE_METRICS, 24, event);
@@ -1792,6 +2235,49 @@ pub fn encode_event(event: &HostEvent<'_>, output: &mut Vec<u8>) -> Result<(), P
         output.extend_from_slice(&(SELECTIONS_CHANGED_LEN as u32).to_le_bytes());
         output.extend_from_slice(&len.to_le_bytes());
         output.extend_from_slice(selections);
+        return Ok(());
+    }
+    if let crate::schema::EventPayload::TextFormatAtSelection(format) = event.payload {
+        let wire = format.to_wire().map_err(ProtocolError::InvalidRichText)?;
+        put_event_header(
+            output,
+            EVENT_TEXT_FORMAT,
+            TEXT_FORMAT_EVENT_LEN as u16,
+            event,
+        );
+        output.extend_from_slice(&wire.flags.to_le_bytes());
+        output.extend_from_slice(&wire.role.to_le_bytes());
+        output.extend_from_slice(&wire.list.to_le_bytes());
+        output.extend_from_slice(&wire.indent.to_le_bytes());
+        output.extend_from_slice(&wire.quote.to_le_bytes());
+        output.extend_from_slice(&wire.paint.to_le_bytes());
+        return Ok(());
+    }
+    if let crate::schema::EventPayload::RichTextChanged {
+        text,
+        characters,
+        paragraphs,
+    } = event.payload
+    {
+        crate::rich_text::validate_wire(text, characters, paragraphs)
+            .map_err(ProtocolError::InvalidRichText)?;
+        put_event_header(
+            output,
+            EVENT_RICH_TEXT_CHANGED,
+            RICH_TEXT_CHANGED_LEN as u16,
+            event,
+        );
+        let mut offset = RICH_TEXT_CHANGED_LEN;
+        for part in [text.as_bytes(), characters, paragraphs] {
+            let len = u32::try_from(part.len()).map_err(|_| ProtocolError::LengthOverflow)?;
+            let at = u32::try_from(offset).map_err(|_| ProtocolError::LengthOverflow)?;
+            output.extend_from_slice(&at.to_le_bytes());
+            output.extend_from_slice(&len.to_le_bytes());
+            offset += part.len();
+        }
+        output.extend_from_slice(text.as_bytes());
+        output.extend_from_slice(characters);
+        output.extend_from_slice(paragraphs);
         return Ok(());
     }
     if let crate::schema::EventPayload::IoAnswer {
@@ -1900,6 +2386,132 @@ pub fn encode_event(event: &HostEvent<'_>, output: &mut Vec<u8>) -> Result<(), P
         output.extend_from_slice(&scale.to_bits().to_le_bytes());
         return Ok(());
     }
+    if let crate::schema::EventPayload::MediaStateChanged {
+        state,
+        duration_ms,
+        position_ms,
+    }
+    | crate::schema::EventPayload::MediaPosition {
+        state,
+        duration_ms,
+        position_ms,
+    } = event.payload
+    {
+        let tag = if matches!(
+            event.payload,
+            crate::schema::EventPayload::MediaStateChanged { .. }
+        ) {
+            EVENT_MEDIA_STATE_CHANGED
+        } else {
+            EVENT_MEDIA_POSITION
+        };
+        put_event_header(output, tag, MEDIA_STATE_LEN as u16, event);
+        output.extend_from_slice(&u32::from(u16::from(state)).to_le_bytes());
+        output.extend_from_slice(&0_u32.to_le_bytes());
+        output.extend_from_slice(&duration_ms.unwrap_or(MEDIA_DURATION_UNKNOWN).to_le_bytes());
+        output.extend_from_slice(&position_ms.to_le_bytes());
+        return Ok(());
+    }
+    if let crate::schema::EventPayload::WebText {
+        event: web,
+        request_id,
+        flags,
+        text,
+    } = event.payload
+    {
+        // A text that fits rides in the record. A longer one follows the 32 byte record in
+        // the same event buffer, and bit 0 of the asset flags says so.
+        let inline = inline_record_len(WEB_TEXT_HEAD, &[text.as_bytes()]);
+        let (record_len, asset_flags) = match inline {
+            Ok(len) => (len, 0),
+            Err(_) => (WEB_TEXT_HEAD, crate::schema::web_flags::CONTENT_ASSET),
+        };
+        let text_len = u32::try_from(text.len()).map_err(|_| ProtocolError::LengthOverflow)?;
+        put_event_header(output, web as u16, record_len as u16, event);
+        output.extend_from_slice(&request_id.to_le_bytes());
+        output.extend_from_slice(&flags.to_le_bytes());
+        output.extend_from_slice(&asset_flags.to_le_bytes());
+        output.extend_from_slice(&0_u16.to_le_bytes());
+        output.extend_from_slice(&text_len.to_le_bytes());
+        if asset_flags == 0 {
+            put_inline_parts(output, &[text.as_bytes()]);
+        } else {
+            output.extend_from_slice(text.as_bytes());
+        }
+        return Ok(());
+    }
+    if let crate::schema::EventPayload::WebResourceRequest {
+        request_id,
+        method,
+        url,
+        headers,
+        body,
+    } = event.payload
+    {
+        let parts = [method.as_bytes(), url.as_bytes(), headers.as_bytes(), body];
+        // Parts that fit ride in the record. Longer ones follow the 40 byte record in the
+        // same event buffer, in the same order, and bit 0 of the asset flags says so.
+        let (record_len, asset_flags) = match inline_record_len(WEB_RESOURCE_REQUEST_HEAD, &parts) {
+            Ok(len) => (len, 0),
+            Err(_) => (
+                WEB_RESOURCE_REQUEST_HEAD,
+                crate::schema::web_flags::CONTENT_ASSET,
+            ),
+        };
+        let mut lengths = [0_u32; 4];
+        for (length, part) in lengths.iter_mut().zip(parts) {
+            *length = u32::try_from(part.len()).map_err(|_| ProtocolError::LengthOverflow)?;
+        }
+        put_event_header(
+            output,
+            EVENT_WEB_RESOURCE_REQUESTED,
+            record_len as u16,
+            event,
+        );
+        output.extend_from_slice(&request_id.to_le_bytes());
+        for length in lengths {
+            output.extend_from_slice(&length.to_le_bytes());
+        }
+        output.extend_from_slice(&asset_flags.to_le_bytes());
+        output.extend_from_slice(&0_u16.to_le_bytes());
+        if asset_flags == 0 {
+            put_inline_parts(output, &parts);
+        } else {
+            for part in parts {
+                output.extend_from_slice(part);
+            }
+        }
+        return Ok(());
+    }
+    if let crate::schema::EventPayload::BackRequested { source } = event.payload {
+        put_event_header(
+            output,
+            EVENT_BACK_REQUESTED,
+            BACK_REQUESTED_LEN as u16,
+            event,
+        );
+        output.extend_from_slice(&u32::from(u16::from(source)).to_le_bytes());
+        return Ok(());
+    }
+    if let crate::schema::EventPayload::NestedScroll {
+        phase,
+        source,
+        pointer_type,
+        available_x,
+        available_y,
+        consumed_x,
+        consumed_y,
+    } = event.payload
+    {
+        put_event_header(output, EVENT_NESTED_SCROLL, NESTED_SCROLL_LEN as u16, event);
+        for word in [u16::from(phase), u16::from(source), u16::from(pointer_type)] {
+            output.extend_from_slice(&u32::from(word).to_le_bytes());
+        }
+        for value in [available_x, available_y, consumed_x, consumed_y] {
+            output.extend_from_slice(&value.to_bits().to_le_bytes());
+        }
+        return Ok(());
+    }
     if let crate::schema::EventPayload::NativeViewFocus { focused } = event.payload {
         put_event_header(
             output,
@@ -1975,6 +2587,7 @@ pub fn encode_event(event: &HostEvent<'_>, output: &mut Vec<u8>) -> Result<(), P
         crate::schema::EventPayload::FocusLost => (EVENT_FOCUS_LOST, 16, None, None),
         crate::schema::EventPayload::FocusGained => (EVENT_FOCUS_GAINED, 16, None, None),
         crate::schema::EventPayload::FilesEntered => (EVENT_FILES_ENTERED, 16, None, None),
+        crate::schema::EventPayload::FilesLeft => (EVENT_FILES_LEFT, 16, None, None),
         crate::schema::EventPayload::FilesDropped(paths) => {
             (EVENT_FILES_DROPPED, 24, Some(*paths), None)
         }
@@ -2005,6 +2618,20 @@ pub fn encode_event(event: &HostEvent<'_>, output: &mut Vec<u8>) -> Result<(), P
         crate::schema::EventPayload::NotificationActivated { action, key } => {
             (EVENT_NOTIFICATION_ACTIVATED, 28, Some(*key), Some(*action))
         }
+        // The same shape again: the reason's code, then the message.
+        crate::schema::EventPayload::MediaError { code, message } => (
+            EVENT_MEDIA_ERROR,
+            28,
+            Some(*message),
+            Some(u32::from(u16::from(*code))),
+        ),
+        // The same shape again: the phase word, then the text.
+        crate::schema::EventPayload::TextInput { phase, text } => (
+            EVENT_TEXT_INPUT,
+            TEXT_INPUT_LEN as u16,
+            Some(*text),
+            Some(*phase),
+        ),
         crate::schema::EventPayload::KeyDown { .. }
         | crate::schema::EventPayload::KeyUp { .. }
         | crate::schema::EventPayload::RangeRequested { .. }
@@ -2030,22 +2657,33 @@ pub fn encode_event(event: &HostEvent<'_>, output: &mut Vec<u8>) -> Result<(), P
         | crate::schema::EventPayload::CodeScrolled { .. }
         | crate::schema::EventPayload::FileDialogResult { .. }
         | crate::schema::EventPayload::ClipboardText { .. }
+        | crate::schema::EventPayload::PasteRequested { .. }
         | crate::schema::EventPayload::IoAnswer { .. }
         | crate::schema::EventPayload::FileHandles { .. }
         | crate::schema::EventPayload::ScrollChanged { .. }
         | crate::schema::EventPayload::NativeViewParent { .. }
         | crate::schema::EventPayload::NativeViewFocus { .. }
+        | crate::schema::EventPayload::BackRequested { .. }
+        | crate::schema::EventPayload::NestedScroll { .. }
+        | crate::schema::EventPayload::MediaStateChanged { .. }
+        | crate::schema::EventPayload::MediaPosition { .. }
         | crate::schema::EventPayload::MotionFinished { .. }
         | crate::schema::EventPayload::CaretRect { .. }
         | crate::schema::EventPayload::PositionRect { .. }
         | crate::schema::EventPayload::CodePointer { .. }
         | crate::schema::EventPayload::CodeEditGroupResult { .. }
-        | crate::schema::EventPayload::SelectionsChanged { .. } => unreachable!(),
+        | crate::schema::EventPayload::SelectionsChanged { .. }
+        | crate::schema::EventPayload::TextFormatAtSelection(_)
+        | crate::schema::EventPayload::RichTextChanged { .. }
+        | crate::schema::EventPayload::WebText { .. }
+        | crate::schema::EventPayload::WebResourceRequest { .. } => unreachable!(),
         crate::schema::EventPayload::AnimationEvent { .. }
         | crate::schema::EventPayload::Pointer { .. }
         | crate::schema::EventPayload::ReducedMotionChanged(_)
         | crate::schema::EventPayload::ColorSchemeChanged(_)
+        | crate::schema::EventPayload::PowerModeChanged(_)
         | crate::schema::EventPayload::DensityChanged { .. }
+        | crate::schema::EventPayload::AssetWanted { .. }
         | crate::schema::EventPayload::ZoomChanged { .. } => unreachable!(),
     };
     output.extend_from_slice(&tag.to_le_bytes());
@@ -2273,8 +2911,9 @@ impl BatchEncoder {
                 duration,
                 placement,
                 offset_dp,
+                window_id,
             } => {
-                self.begin_record(TAG_SHOW_MESSAGE, 36);
+                self.begin_record(TAG_SHOW_MESSAGE, 40);
                 self.put_u64(*handler_id);
                 self.put_string_ref(text)?;
                 self.put_string_ref(action)?;
@@ -2285,6 +2924,8 @@ impl BatchEncoder {
                 self.put_u16(placement.map_or(0, |placement| placement.horizontal as u16));
                 self.put_u16(0);
                 self.put_u32(offset_dp.unwrap_or(f32::NAN).to_bits());
+                // Always written, 0 included, so the record has one length.
+                self.put_u32(*window_id);
             }
             Mutation::EditCode {
                 node_id,
@@ -2501,6 +3142,39 @@ impl BatchEncoder {
                 self.put_u32(*base_version);
                 self.put_bytes_ref(selections)?;
             }
+            Mutation::FormatText {
+                node_id,
+                op,
+                value,
+                paint,
+            } => {
+                crate::rich_text::Format::from_command(*op, *value, *paint)
+                    .map_err(ProtocolError::InvalidRichText)?;
+                self.begin_record(TAG_FORMAT_TEXT, (FORMAT_TEXT_LEN - 4) as u16);
+                self.put_u32(*node_id);
+                self.put_u16(u16::from(*op));
+                self.put_u16(*value);
+                self.put_u64(optional_paint_word(*paint));
+            }
+            Mutation::SetRichText {
+                node_id,
+                text,
+                characters,
+                paragraphs,
+                selection,
+            } => {
+                crate::rich_text::validate_wire(text, characters, paragraphs)
+                    .map_err(ProtocolError::InvalidRichText)?;
+                self.begin_record(TAG_SET_RICH_TEXT, (SET_RICH_TEXT_LEN - 4) as u16);
+                self.put_u32(*node_id);
+                self.put_string_ref(text)?;
+                self.put_bytes_ref(characters)?;
+                self.put_bytes_ref(paragraphs)?;
+                let (start, end) =
+                    selection.map_or((u32::MAX, u32::MAX), |value| (value.start, value.end));
+                self.put_u32(start);
+                self.put_u32(end);
+            }
             Mutation::InsertSnippet {
                 node_id,
                 base_version,
@@ -2566,6 +3240,107 @@ impl BatchEncoder {
                 self.begin_record(TAG_FOCUS_NATIVE_VIEW, (FOCUS_NATIVE_VIEW_LEN - 4) as u16);
                 self.put_u32(*node_id);
                 self.put_u32(u32::from(*focus));
+                self.put_u32(0);
+            }
+            Mutation::MediaAction {
+                node_id,
+                op,
+                position_ms,
+            } => {
+                self.begin_record(TAG_MEDIA_ACTION, (MEDIA_ACTION_LEN - 4) as u16);
+                self.put_u32(*node_id);
+                self.put_u16(u16::from(*op));
+                self.put_u16(0);
+                self.put_u32(0);
+                // Play and pause carry no position, so the record says the same thing
+                // whatever the caller passed.
+                let position = match op {
+                    crate::schema::MediaOp::Play | crate::schema::MediaOp::Pause => 0,
+                    _ => *position_ms,
+                };
+                self.put_u64(position as u64);
+            }
+            Mutation::WebViewAction { node_id, op, value } => {
+                self.begin_record(TAG_WEB_VIEW_ACTION, (WEB_VIEW_ACTION_LEN - 4) as u16);
+                self.put_u32(*node_id);
+                self.put_u32(*op as u32);
+                self.put_u32(value.to_bits());
+            }
+            Mutation::WebPostMessage { node_id, json } => {
+                let mut asset_word = [0_u8; 4];
+                let (flags, part) = web_text_part(*json, &mut asset_word);
+                let parts = [part];
+                let len = inline_record_len(WEB_POST_MESSAGE_HEAD, &parts)?;
+                self.begin_record(TAG_WEB_POST_MESSAGE, (len - 4) as u16);
+                self.put_u32(*node_id);
+                self.put_u16(flags);
+                self.put_u16(0);
+                self.put_u32(part.len() as u32);
+                put_inline_parts(&mut self.records, &parts);
+            }
+            Mutation::WebEvaluateJavascript {
+                node_id,
+                request_id,
+                script,
+            } => {
+                let mut asset_word = [0_u8; 4];
+                let (flags, part) = web_text_part(*script, &mut asset_word);
+                let parts = [part];
+                let len = inline_record_len(WEB_EVALUATE_JAVASCRIPT_HEAD, &parts)?;
+                self.begin_record(TAG_WEB_EVALUATE_JAVASCRIPT, (len - 4) as u16);
+                self.put_u32(*node_id);
+                self.put_u32(*request_id);
+                self.put_u16(flags);
+                self.put_u16(0);
+                self.put_u32(part.len() as u32);
+                put_inline_parts(&mut self.records, &parts);
+            }
+            Mutation::WebAnswerResource {
+                node_id,
+                request_id,
+                status,
+                head,
+                body,
+            } => {
+                let asset_word;
+                let (body_flag, body): (u16, &[u8]) = match body {
+                    WebResourceBody::Inline(bytes) => (0, *bytes),
+                    WebResourceBody::Asset(asset_id) => {
+                        asset_word = asset_id.to_le_bytes();
+                        (crate::schema::web_flags::ANSWER_ASSET, &asset_word)
+                    }
+                };
+                let head_word;
+                let (head_flag, mime, headers): (u16, &[u8], &[u8]) = match head {
+                    WebAnswerHead::Inline { mime, headers } => {
+                        (0, mime.as_bytes(), headers.as_bytes())
+                    }
+                    WebAnswerHead::Asset(asset_id) => {
+                        // No MIME type, and the asset id where the headers would be.
+                        head_word = asset_id.to_le_bytes();
+                        (crate::schema::web_flags::ANSWER_HEAD_ASSET, &[], &head_word)
+                    }
+                };
+                let flags = body_flag | head_flag;
+                let parts = [mime, headers, body];
+                let len = inline_record_len(WEB_ANSWER_RESOURCE_HEAD, &parts)?;
+                self.begin_record(TAG_WEB_ANSWER_RESOURCE, (len - 4) as u16);
+                self.put_u32(*node_id);
+                self.put_u32(*request_id);
+                self.put_u16(*status);
+                self.put_u16(flags);
+                for part in parts {
+                    self.put_u32(part.len() as u32);
+                }
+                put_inline_parts(&mut self.records, &parts);
+            }
+            Mutation::WebFailResource {
+                node_id,
+                request_id,
+            } => {
+                self.begin_record(TAG_WEB_FAIL_RESOURCE, (WEB_FAIL_RESOURCE_LEN - 4) as u16);
+                self.put_u32(*node_id);
+                self.put_u32(*request_id);
                 self.put_u32(0);
             }
             Mutation::SetWindow(window) => {
@@ -2714,6 +3489,7 @@ impl BatchEncoder {
                         KeyframeValue::Transform(functions) => {
                             4 + TRANSFORM_FUNCTION_LEN * functions.len()
                         }
+                        KeyframeValue::Matrix3D(_) => MATRIX3D_VALUE_LEN,
                     }
             })
             .sum();
@@ -2752,6 +3528,10 @@ impl BatchEncoder {
                     [x1.to_bits(), y1.to_bits(), x2.to_bits(), y2.to_bits()],
                 ),
                 Timing::Steps { count, position } => (3, position as u8, [count, 0, 0, 0]),
+                Timing::Spring {
+                    stiffness,
+                    damping_ratio,
+                } => (4, 0, [stiffness.to_bits(), damping_ratio.to_bits(), 0, 0]),
             };
             self.records.push(kind);
             self.records.push(position);
@@ -2776,6 +3556,11 @@ impl BatchEncoder {
                         for value in function.values {
                             self.put_u32(value.to_bits());
                         }
+                    }
+                }
+                KeyframeValue::Matrix3D(m) => {
+                    for value in m {
+                        self.put_u32(value.to_bits());
                     }
                 }
             }
@@ -3142,6 +3927,113 @@ pub fn decode_batch(bytes: &[u8]) -> Result<Vec<Mutation<'_>>, ProtocolError> {
                     focus: read_flag(bytes, payload + 4)?,
                 }
             }
+            TAG_MEDIA_ACTION if len == MEDIA_ACTION_LEN => {
+                let raw_op = read_u16(bytes, payload + 4)?;
+                let op = crate::schema::MediaOp::try_from(raw_op)
+                    .map_err(|()| ProtocolError::InvalidValueKind(raw_op))?;
+                if read_u16(bytes, payload + 6)? != 0 {
+                    return Err(ProtocolError::InvalidValueKind(read_u16(
+                        bytes,
+                        payload + 6,
+                    )?));
+                }
+                require_zero_word(bytes, payload + 8)?;
+                let position_ms = read_u64(bytes, payload + 12)? as i64;
+                // A play or a pause that carries a position is a record the sides disagree
+                // on: the position would be silently dropped.
+                if matches!(
+                    op,
+                    crate::schema::MediaOp::Play | crate::schema::MediaOp::Pause
+                ) && position_ms != 0
+                {
+                    return Err(ProtocolError::InvalidValueKind(raw_op));
+                }
+                Mutation::MediaAction {
+                    node_id: read_u32(bytes, payload)?,
+                    op,
+                    position_ms,
+                }
+            }
+            TAG_WEB_VIEW_ACTION if len == WEB_VIEW_ACTION_LEN => {
+                let raw = read_u32(bytes, payload + 4)?;
+                Mutation::WebViewAction {
+                    node_id: read_u32(bytes, payload)?,
+                    op: crate::schema::WebViewOp::try_from(raw).map_err(|()| {
+                        ProtocolError::InvalidValueKind(raw.min(u32::from(u16::MAX)) as u16)
+                    })?,
+                    value: f32::from_bits(read_u32(bytes, payload + 8)?),
+                }
+            }
+            TAG_WEB_POST_MESSAGE if len >= WEB_POST_MESSAGE_HEAD => {
+                let record = &bytes[position..position + len];
+                Mutation::WebPostMessage {
+                    node_id: read_u32(record, 4)?,
+                    json: read_web_text(record, 8, WEB_POST_MESSAGE_HEAD, len)?,
+                }
+            }
+            TAG_WEB_EVALUATE_JAVASCRIPT if len >= WEB_EVALUATE_JAVASCRIPT_HEAD => {
+                let record = &bytes[position..position + len];
+                Mutation::WebEvaluateJavascript {
+                    node_id: read_u32(record, 4)?,
+                    request_id: read_u32(record, 8)?,
+                    script: read_web_text(record, 12, WEB_EVALUATE_JAVASCRIPT_HEAD, len)?,
+                }
+            }
+            TAG_WEB_ANSWER_RESOURCE if len >= WEB_ANSWER_RESOURCE_HEAD => {
+                let record = &bytes[position..position + len];
+                let flags = read_u16(record, 14)?;
+                if flags
+                    & !(crate::schema::web_flags::ANSWER_ASSET
+                        | crate::schema::web_flags::ANSWER_HEAD_ASSET)
+                    != 0
+                {
+                    return Err(ProtocolError::InvalidValueKind(flags));
+                }
+                let body_len = read_u32(record, 24)?;
+                let [mime, headers, body] = inline_parts(
+                    record,
+                    WEB_ANSWER_RESOURCE_HEAD,
+                    [read_u32(record, 16)?, read_u32(record, 20)?, body_len],
+                    len,
+                )?;
+                let body = if flags & crate::schema::web_flags::ANSWER_ASSET != 0 {
+                    // An asset id in the body's place, and nothing else.
+                    if body.len() != 4 {
+                        return Err(ProtocolError::InvalidRecordLength);
+                    }
+                    WebResourceBody::Asset(read_u32(body, 0)?)
+                } else {
+                    WebResourceBody::Inline(body)
+                };
+                let head = if flags & crate::schema::web_flags::ANSWER_HEAD_ASSET != 0 {
+                    // No MIME type, and an asset id in the headers' place.
+                    if !mime.is_empty() || headers.len() != 4 {
+                        return Err(ProtocolError::InvalidRecordLength);
+                    }
+                    WebAnswerHead::Asset(read_u32(headers, 0)?)
+                } else {
+                    let headers = inline_str(headers)?;
+                    check_web_headers(headers)?;
+                    WebAnswerHead::Inline {
+                        mime: inline_str(mime)?,
+                        headers,
+                    }
+                };
+                Mutation::WebAnswerResource {
+                    node_id: read_u32(record, 4)?,
+                    request_id: read_u32(record, 8)?,
+                    status: read_u16(record, 12)?,
+                    head,
+                    body,
+                }
+            }
+            TAG_WEB_FAIL_RESOURCE if len == WEB_FAIL_RESOURCE_LEN => {
+                require_zero_word(bytes, payload + 8)?;
+                Mutation::WebFailResource {
+                    node_id: read_u32(bytes, payload)?,
+                    request_id: read_u32(bytes, payload + 4)?,
+                }
+            }
             TAG_SET_WINDOW if len == 32 => {
                 let chrome = read_u16(bytes, payload)?;
                 let title_bar = read_u16(bytes, payload + 2)?;
@@ -3209,7 +4101,7 @@ pub fn decode_batch(bytes: &[u8]) -> Result<Vec<Mutation<'_>>, ProtocolError> {
             TAG_RELEASE_ASSET if len == 8 => Mutation::ReleaseAsset {
                 asset_id: read_u32(bytes, payload)?,
             },
-            TAG_SHOW_MESSAGE if len == 40 => {
+            TAG_SHOW_MESSAGE if len == 44 => {
                 let raw_duration = read_u16(bytes, payload + 24)?;
                 let raw_vertical = read_u16(bytes, payload + 26)?;
                 let raw_horizontal = read_u16(bytes, payload + 28)?;
@@ -3234,6 +4126,7 @@ pub fn decode_batch(bytes: &[u8]) -> Result<Vec<Mutation<'_>>, ProtocolError> {
                         .map_err(|()| ProtocolError::InvalidMessageDuration(raw_duration))?,
                     placement,
                     offset_dp: (!offset.is_nan()).then_some(offset),
+                    window_id: read_u32(bytes, payload + 36)?,
                 }
             }
             TAG_EDIT_CODE if len == 40 => Mutation::EditCode {
@@ -3355,6 +4248,45 @@ pub fn decode_batch(bytes: &[u8]) -> Result<Vec<Mutation<'_>>, ProtocolError> {
                 selections: read_bytes(bytes, payload + 8, records_len)?,
             },
             TAG_SET_SELECTIONS => return Err(ProtocolError::InvalidRecordLength),
+            TAG_FORMAT_TEXT if len == FORMAT_TEXT_LEN => {
+                let node_id = read_u32(bytes, payload)?;
+                let op_raw = read_u16(bytes, payload + 4)?;
+                let value = read_u16(bytes, payload + 6)?;
+                let paint_bits = read_u64(bytes, payload + 8)?;
+                let invalid = ProtocolError::InvalidRichText;
+                let op = crate::schema::FormatOp::try_from(op_raw).map_err(|()| {
+                    invalid(crate::rich_text::RichTextError::InvalidFormat { op: op_raw, value })
+                })?;
+                let paint = decode_optional_paint(paint_bits).map_err(|_| {
+                    invalid(crate::rich_text::RichTextError::InvalidPaint { bits: paint_bits })
+                })?;
+                crate::rich_text::Format::from_command(op, value, paint).map_err(invalid)?;
+                Mutation::FormatText {
+                    node_id,
+                    op,
+                    value,
+                    paint,
+                }
+            }
+            TAG_FORMAT_TEXT => return Err(ProtocolError::InvalidRecordLength),
+            TAG_SET_RICH_TEXT if len == SET_RICH_TEXT_LEN => {
+                let text = read_string(bytes, payload + 4, records_len)?;
+                let characters = read_bytes(bytes, payload + 12, records_len)?;
+                let paragraphs = read_bytes(bytes, payload + 20, records_len)?;
+                crate::rich_text::validate_wire(text, characters, paragraphs)
+                    .map_err(ProtocolError::InvalidRichText)?;
+                let start = read_u32(bytes, payload + 28)?;
+                let end = read_u32(bytes, payload + 32)?;
+                Mutation::SetRichText {
+                    node_id: read_u32(bytes, payload)?,
+                    text,
+                    characters,
+                    paragraphs,
+                    selection: (start != u32::MAX || end != u32::MAX)
+                        .then_some(Selection { start, end }),
+                }
+            }
+            TAG_SET_RICH_TEXT => return Err(ProtocolError::InvalidRecordLength),
             TAG_EDIT_CODE_GROUP if len == EDIT_CODE_GROUP_LEN => Mutation::EditCodeGroup {
                 node_id: read_u32(bytes, payload)?,
                 request_id: read_u32(bytes, payload + 4)?,
@@ -3373,7 +4305,9 @@ pub fn decode_batch(bytes: &[u8]) -> Result<Vec<Mutation<'_>>, ProtocolError> {
             | TAG_SCROLL_TO
             | TAG_SCROLL_INTO_VIEW
             | TAG_ATTACH_NATIVE_VIEW
-            | TAG_FOCUS_NATIVE_VIEW => {
+            | TAG_FOCUS_NATIVE_VIEW
+            | TAG_MEDIA_ACTION
+            | TAG_WEB_VIEW_ACTION..=TAG_WEB_FAIL_RESOURCE => {
                 return Err(ProtocolError::InvalidRecordLength);
             }
             other => return Err(ProtocolError::InvalidTag(other)),
@@ -3437,6 +4371,11 @@ fn decode_animation(record: &[u8]) -> Result<crate::schema::Animation<'static>, 
     {
         return Err(bad);
     }
+    // A 3D matrix animation turns about its base modifier's origin. An origin here as well
+    // would leave two answers to which one wins, so the record must not carry one.
+    if property == AnimatedProperty::Transform3D && (origin_x != 0.0 || origin_y != 0.0) {
+        return Err(bad);
+    }
     let mut keyframes = Vec::with_capacity(keyframe_count);
     let mut at = ANIMATION_HEADER_LEN;
     for index in 0..keyframe_count {
@@ -3474,6 +4413,24 @@ fn decode_animation(record: &[u8]) -> Result<crate::schema::Animation<'static>, 
                     return Err(bad);
                 }
                 Timing::Steps { count, position }
+            }
+            4 => {
+                // A spring is its stiffness and damping ratio; the last two numbers and
+                // the step position have no meaning for it and must be zero.
+                let (stiffness, damping_ratio) = (float(at + 8)?, float(at + 12)?);
+                let positive = |value: f32| value.is_finite() && value > 0.0;
+                if !positive(stiffness)
+                    || !positive(damping_ratio)
+                    || read_u32(record, at + 16)? != 0
+                    || read_u32(record, at + 20)? != 0
+                    || raw_position != 0
+                {
+                    return Err(bad);
+                }
+                Timing::Spring {
+                    stiffness,
+                    damping_ratio,
+                }
             }
             _ => return Err(bad),
         };
@@ -3524,6 +4481,16 @@ fn decode_animation(record: &[u8]) -> Result<crate::schema::Animation<'static>, 
                     KeyframeValue::Transform(std::borrow::Cow::Owned(functions)),
                     4 + TRANSFORM_FUNCTION_LEN * count,
                 )
+            }
+            AnimatedProperty::Transform3D => {
+                let mut m = [0.0_f32; 16];
+                for (slot, value) in m.iter_mut().enumerate() {
+                    *value = float(value_at + 4 * slot)?;
+                }
+                if !m.iter().all(|value| value.is_finite()) {
+                    return Err(bad);
+                }
+                (KeyframeValue::Matrix3D(m), MATRIX3D_VALUE_LEN)
             }
         };
         keyframes.push(Keyframe {
@@ -3596,6 +4563,11 @@ const fn unpack_low(word: u64) -> f32 {
 const fn unpack_high(word: u64) -> f32 {
     f32::from_bits((word >> 32) as u32)
 }
+
+/// The last `repeat` a `Mask` can name: `Round`.
+const MASK_REPEAT_LAST: u8 = 5;
+/// The last `size_mode` a `Mask` can name: `Explicit`.
+const MASK_SIZE_LAST: u8 = 3;
 
 /// The value's words with nothing past the first two, which is every modifier but the few
 /// whose schema entry gives them more.
@@ -3802,6 +4774,14 @@ fn modifier_fields(modifier: &Modifier) -> (u16, [u64; MAX_MODIFIER_WORDS]) {
             44,
             two_words(paint.to_bits(), pack_floats(*width_dp, *offset_dp)),
         ),
+        Modifier::Backdrop {
+            blur_dp,
+            saturation,
+            tint,
+        } => (
+            47,
+            two_words(pack_floats(*blur_dp, *saturation), tint.to_bits()),
+        ),
         Modifier::PressStyle { tint, press_easing } => {
             // A NaN first point is no curve, the one value a curve can never start at.
             let [x1, y1, x2, y2] = press_easing.unwrap_or([f32::NAN, 0.0, 0.0, 0.0]);
@@ -3811,6 +4791,67 @@ fn modifier_fields(modifier: &Modifier) -> (u16, [u64; MAX_MODIFIER_WORDS]) {
                     optional_paint_word(*tint),
                     pack_floats(x1, y1),
                     pack_floats(x2, y2),
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                ],
+            )
+        }
+        Modifier::WeightUnfilled(value) => (48, two_words(float_word(*value), 0)),
+        Modifier::SizeMotion {
+            role,
+            duration_ms,
+            curve,
+            width,
+            height,
+        } => {
+            let (kind, position, [a, b, c, d]) = size_motion_curve_fields(*curve);
+            let timing = u32::from(kind) | (u32::from(position) << 8);
+            let mut flags = 0;
+            if *width {
+                flags |= SIZE_MOTION_WIDTH_BIT;
+            }
+            if *height {
+                flags |= SIZE_MOTION_HEIGHT_BIT;
+            }
+            (
+                49,
+                [
+                    (*role as u64) | (float_word(*duration_ms) << 32),
+                    u64::from(timing) | (u64::from(flags) << 32),
+                    pack_floats(a, b),
+                    pack_floats(c, d),
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                ],
+            )
+        }
+        Modifier::Mask {
+            brush,
+            repeat,
+            size_mode,
+            size_width,
+            size_height,
+            pos_x,
+            pos_y,
+        } => {
+            // The repeat in the low byte of the flags and the size mode in the next; the two
+            // bytes above them are reserved and zero.
+            let flags = u32::from(*repeat) | (u32::from(*size_mode) << 8);
+            (
+                46,
+                [
+                    u64::from(*brush) | (u64::from(flags) << 32),
+                    pack_floats(*size_width, *size_height),
+                    pack_floats(*pos_x, *pos_y),
                     0,
                     0,
                     0,
@@ -3866,6 +4907,149 @@ fn modifier_fields(modifier: &Modifier) -> (u16, [u64; MAX_MODIFIER_WORDS]) {
             ],
         ),
     }
+}
+
+/// A `SizeMotion` value as the 32 bytes of its four wire words, the form the `size_motion`
+/// attribute carries from the app-facing Modifier to the writer. Any other modifier is
+/// empty.
+pub(crate) fn size_motion_bytes(modifier: &Modifier) -> Vec<u8> {
+    if !matches!(modifier, Modifier::SizeMotion { .. }) {
+        return Vec::new();
+    }
+    let (_, words) = modifier_fields(modifier);
+    words[..4]
+        .iter()
+        .flat_map(|word| word.to_le_bytes())
+        .collect()
+}
+
+/// Reads what [`size_motion_bytes`] wrote, with the checks the decoder makes, so a value
+/// the Renderer would refuse is never sent.
+pub(crate) fn size_motion_from_bytes(bytes: &[u8]) -> Option<Modifier> {
+    let word = |at: usize| -> Option<u64> {
+        Some(u64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?))
+    };
+    if bytes.len() != 32 {
+        return None;
+    }
+    decode_size_motion(word(0)?, word(8)?, word(16)?, word(24)?).ok()
+}
+
+/// A size motion curve as its kind, its step position and its four numbers: the kind 0 for
+/// the role's own curve, otherwise the `TimingKind`. A step count travels as a whole
+/// number in the first float, so all four numbers read the same way.
+fn size_motion_curve_fields(curve: Option<crate::schema::Timing>) -> (u8, u8, [f32; 4]) {
+    match curve {
+        None => (0, 0, [0.0; 4]),
+        Some(crate::schema::Timing::Linear) => (1, 0, [0.0; 4]),
+        Some(crate::schema::Timing::CubicBezier { x1, y1, x2, y2 }) => (2, 0, [x1, y1, x2, y2]),
+        Some(crate::schema::Timing::Steps { count, position }) => {
+            (3, position as u8, [count as f32, 0.0, 0.0, 0.0])
+        }
+        Some(crate::schema::Timing::Spring {
+            stiffness,
+            damping_ratio,
+        }) => (4, 0, [stiffness, damping_ratio, 0.0, 0.0]),
+    }
+}
+
+/// Reads a `SizeMotion` value, refusing what cannot be played: no axis, a length that is
+/// negative or infinite, an unknown curve, a reserved bit that is set, and a curve that
+/// breaks the rules a keyframe's timing keeps.
+fn decode_size_motion(
+    first: u64,
+    second: u64,
+    third: u64,
+    fourth: u64,
+) -> Result<Modifier, ProtocolError> {
+    let bad = ProtocolError::InvalidModifier(49);
+    let role = decode_role::<MotionRole>(first & 0xffff_ffff).map_err(|_| bad.clone())?;
+    let duration_ms = unpack_high(first);
+    if !duration_ms.is_nan() && !(duration_ms.is_finite() && duration_ms >= 0.0) {
+        return Err(bad);
+    }
+    let timing = second as u32;
+    let flags = (second >> 32) as u32;
+    if timing >> 16 != 0 || flags & !(SIZE_MOTION_WIDTH_BIT | SIZE_MOTION_HEIGHT_BIT) != 0 {
+        return Err(bad);
+    }
+    let width = flags & SIZE_MOTION_WIDTH_BIT != 0;
+    let height = flags & SIZE_MOTION_HEIGHT_BIT != 0;
+    if !width && !height {
+        return Err(bad);
+    }
+    let kind = timing & 0xff;
+    let raw_position = (timing >> 8) & 0xff;
+    let [a, b, c, d] = [
+        unpack_low(third),
+        unpack_high(third),
+        unpack_low(fourth),
+        unpack_high(fourth),
+    ];
+    // What a curve does not use must be zero, so a value has one encoding.
+    let unused_zero = |values: &[f32]| values.iter().all(|value| value.to_bits() == 0);
+    if kind != 3 && raw_position != 0 {
+        return Err(bad);
+    }
+    let curve = match kind {
+        0 | 1 => {
+            if !unused_zero(&[a, b, c, d]) {
+                return Err(bad);
+            }
+            (kind == 1).then_some(crate::schema::Timing::Linear)
+        }
+        2 => {
+            if ![a, b, c, d].iter().all(|value| value.is_finite())
+                || !(0.0..=1.0).contains(&a)
+                || !(0.0..=1.0).contains(&c)
+            {
+                return Err(bad);
+            }
+            Some(crate::schema::Timing::CubicBezier {
+                x1: a,
+                y1: b,
+                x2: c,
+                y2: d,
+            })
+        }
+        3 => {
+            let position = crate::schema::StepPosition::try_from(raw_position as u16)
+                .map_err(|()| bad.clone())?;
+            let least = if position == crate::schema::StepPosition::JumpNone {
+                2.0
+            } else {
+                1.0
+            };
+            if !a.is_finite() || a.fract() != 0.0 || a < least || a > u32::MAX as f32 {
+                return Err(bad);
+            }
+            if !unused_zero(&[b, c, d]) {
+                return Err(bad);
+            }
+            Some(crate::schema::Timing::Steps {
+                count: a as u32,
+                position,
+            })
+        }
+        4 => {
+            let positive = |value: f32| value.is_finite() && value > 0.0;
+            if !positive(a) || !positive(b) || !unused_zero(&[c, d]) {
+                return Err(bad);
+            }
+            Some(crate::schema::Timing::Spring {
+                stiffness: a,
+                damping_ratio: b,
+            })
+        }
+        _ => return Err(bad),
+    };
+    Ok(Modifier::SizeMotion {
+        role,
+        duration_ms,
+        curve,
+        width,
+        height,
+    })
 }
 
 fn decode_role<T: TryFrom<u16, Error = ()>>(first: u64) -> Result<T, ProtocolError> {
@@ -4145,6 +5329,20 @@ fn decode_modifier(tag: u16, words: &[u64; MAX_MODIFIER_WORDS]) -> Result<Modifi
             width_dp: unpack_low(second),
             offset_dp: unpack_high(second),
         }),
+        47 => {
+            let (blur_dp, saturation) = (unpack_low(first), unpack_high(first));
+            // A blur or a saturation below zero, or one that is not a number, is nothing
+            // that can be drawn. Zero is: no blur, and no colour left.
+            let drawable = |value: f32| value.is_finite() && value >= 0.0;
+            if !drawable(blur_dp) || !drawable(saturation) {
+                return Err(ProtocolError::InvalidModifier(47));
+            }
+            Ok(Modifier::Backdrop {
+                blur_dp,
+                saturation,
+                tint: decode_paint(second)?,
+            })
+        }
         45 => Ok(Modifier::PressStyle {
             tint: decode_optional_paint(first)?,
             press_easing: if unpack_low(second).is_nan() {
@@ -4158,6 +5356,26 @@ fn decode_modifier(tag: u16, words: &[u64; MAX_MODIFIER_WORDS]) -> Result<Modifi
                 ])
             },
         }),
+        48 => Ok(Modifier::WeightUnfilled(f32::from_bits(first as u32))),
+        49 => decode_size_motion(first, second, third, fourth),
+        46 => {
+            let flags = (first >> 32) as u32;
+            let repeat = (flags & 0xff) as u8;
+            let size_mode = ((flags >> 8) & 0xff) as u8;
+            // Six ways to repeat and four to size are all CSS has; the reserved bytes are 0.
+            if flags >> 16 != 0 || repeat > MASK_REPEAT_LAST || size_mode > MASK_SIZE_LAST {
+                return Err(ProtocolError::InvalidModifier(46));
+            }
+            Ok(Modifier::Mask {
+                brush: first as u32,
+                repeat,
+                size_mode,
+                size_width: unpack_low(second),
+                size_height: unpack_high(second),
+                pos_x: unpack_low(third),
+                pos_y: unpack_high(third),
+            })
+        }
         other => Err(ProtocolError::InvalidModifier(other)),
     }
 }
@@ -4228,6 +5446,315 @@ fn read_flag(bytes: &[u8], position: usize) -> Result<bool, ProtocolError> {
             other.min(u32::from(u16::MAX)) as u16,
         )),
     }
+}
+
+/// `len` rounded up to the next multiple of four, which is where a record carrying `len`
+/// bytes inside it ends.
+const fn padded(len: usize) -> usize {
+    (len + 3) & !3
+}
+
+/// The parts that ride inside one web record or event, one after another from `start`,
+/// each as long as its length word says. The record's length has to be exactly the head
+/// and the parts, padded to four bytes: a part that runs past it, or a record longer than
+/// its parts, is one the two sides read differently.
+fn inline_parts<'a, const N: usize>(
+    bytes: &'a [u8],
+    start: usize,
+    lengths: [u32; N],
+    record_len: usize,
+) -> Result<[&'a [u8]; N], ProtocolError> {
+    let mut parts: [&'a [u8]; N] = [&[]; N];
+    let mut at = start;
+    for (part, length) in parts.iter_mut().zip(lengths) {
+        let length = usize::try_from(length).map_err(|_| ProtocolError::LengthOverflow)?;
+        let end = at
+            .checked_add(length)
+            .ok_or(ProtocolError::LengthOverflow)?;
+        if end > record_len {
+            return Err(ProtocolError::InvalidRecordLength);
+        }
+        *part = bytes.get(at..end).ok_or(ProtocolError::Truncated)?;
+        at = end;
+    }
+    if padded(at) != record_len {
+        return Err(ProtocolError::InvalidRecordLength);
+    }
+    Ok(parts)
+}
+
+fn inline_str(bytes: &[u8]) -> Result<&str, ProtocolError> {
+    std::str::from_utf8(bytes).map_err(|_| ProtocolError::InvalidUtf8)
+}
+
+/// Checks `name\0value\0` pairs: empty, or text that ends on a NUL with an even number of
+/// them, so every name has its value.
+fn check_web_headers(headers: &str) -> Result<(), ProtocolError> {
+    if headers.is_empty() {
+        return Ok(());
+    }
+    let nuls = headers.bytes().filter(|byte| *byte == 0).count();
+    if !headers.ends_with('\0') || nuls % 2 != 0 {
+        return Err(ProtocolError::InvalidStringRange);
+    }
+    Ok(())
+}
+
+/// One `WebText` event: the request, the flags, the text's length and the text.
+fn decode_web_text(
+    tag: u16,
+    bytes: &[u8],
+    record_len: usize,
+) -> Result<crate::schema::EventPayload<'_>, ProtocolError> {
+    let event =
+        crate::schema::WebTextEvent::try_from(tag).map_err(|()| ProtocolError::InvalidTag(tag))?;
+    if record_len < WEB_TEXT_HEAD {
+        return Err(ProtocolError::InvalidRecordLength);
+    }
+    let request_id = read_u32(bytes, 16)?;
+    let flags = read_u32(bytes, 20)?;
+    let asset_flags = read_u16(bytes, 24)?;
+    if read_u16(bytes, 26)? != 0 {
+        return Err(ProtocolError::InvalidRecordLength);
+    }
+    if asset_flags & !crate::schema::web_flags::CONTENT_ASSET != 0 {
+        return Err(ProtocolError::InvalidValueKind(asset_flags));
+    }
+    let text_len =
+        usize::try_from(read_u32(bytes, 28)?).map_err(|_| ProtocolError::LengthOverflow)?;
+    let text = if asset_flags & crate::schema::web_flags::CONTENT_ASSET != 0 {
+        // A text longer than a record follows the 32 byte record in the same buffer, and
+        // the buffer ends where it does.
+        let end = WEB_TEXT_HEAD
+            .checked_add(text_len)
+            .ok_or(ProtocolError::LengthOverflow)?;
+        if record_len != WEB_TEXT_HEAD || bytes.len() != end {
+            return Err(ProtocolError::InvalidRecordLength);
+        }
+        &bytes[WEB_TEXT_HEAD..end]
+    } else {
+        // The text is in the record, and nothing follows it.
+        if bytes.len() != record_len {
+            return Err(ProtocolError::InvalidRecordLength);
+        }
+        let [text] = inline_parts(bytes, WEB_TEXT_HEAD, [read_u32(bytes, 28)?], record_len)?;
+        text
+    };
+    // A bit the event does not define, or a direction that is neither way, is a newer or a
+    // broken Renderer; a handler acting on a guess would be worse than no report.
+    let unknown = if event == crate::schema::WebTextEvent::FocusLeaving {
+        u32::from(crate::schema::WebFocusDirection::try_from(flags).is_err())
+    } else {
+        flags & !event.known_flags()
+    };
+    if unknown != 0 {
+        return Err(ProtocolError::InvalidValueKind(
+            flags.min(u32::from(u16::MAX)) as u16,
+        ));
+    }
+    Ok(crate::schema::EventPayload::WebText {
+        event,
+        request_id,
+        flags,
+        text: inline_str(text)?,
+    })
+}
+
+/// One `WebResourceRequest` event: the request, four lengths, the asset flags and the
+/// four parts.
+fn decode_web_resource_request(
+    bytes: &[u8],
+    record_len: usize,
+) -> Result<crate::schema::EventPayload<'_>, ProtocolError> {
+    if record_len < WEB_RESOURCE_REQUEST_HEAD {
+        return Err(ProtocolError::InvalidRecordLength);
+    }
+    let lengths = [
+        read_u32(bytes, 20)?,
+        read_u32(bytes, 24)?,
+        read_u32(bytes, 28)?,
+        read_u32(bytes, 32)?,
+    ];
+    let asset_flags = read_u16(bytes, 36)?;
+    if read_u16(bytes, 38)? != 0 {
+        return Err(ProtocolError::InvalidRecordLength);
+    }
+    if asset_flags & !crate::schema::web_flags::CONTENT_ASSET != 0 {
+        return Err(ProtocolError::InvalidValueKind(asset_flags));
+    }
+    let [method, url, headers, body] = if asset_flags & crate::schema::web_flags::CONTENT_ASSET != 0
+    {
+        // Parts longer than a record follow the 40 byte record in the same buffer, in
+        // order, and the buffer ends where they do.
+        if record_len != WEB_RESOURCE_REQUEST_HEAD {
+            return Err(ProtocolError::InvalidRecordLength);
+        }
+        let mut parts: [&[u8]; 4] = [&[]; 4];
+        let mut start = WEB_RESOURCE_REQUEST_HEAD;
+        for (part, length) in parts.iter_mut().zip(lengths) {
+            let length = usize::try_from(length).map_err(|_| ProtocolError::LengthOverflow)?;
+            let end = start
+                .checked_add(length)
+                .ok_or(ProtocolError::LengthOverflow)?;
+            if end > bytes.len() {
+                return Err(ProtocolError::InvalidRecordLength);
+            }
+            *part = &bytes[start..end];
+            start = end;
+        }
+        if start != bytes.len() {
+            return Err(ProtocolError::InvalidRecordLength);
+        }
+        parts
+    } else {
+        // The parts are in the record, and nothing follows it.
+        if bytes.len() != record_len {
+            return Err(ProtocolError::InvalidRecordLength);
+        }
+        inline_parts(bytes, WEB_RESOURCE_REQUEST_HEAD, lengths, record_len)?
+    };
+    let headers = inline_str(headers)?;
+    check_web_headers(headers)?;
+    Ok(crate::schema::EventPayload::WebResourceRequest {
+        request_id: read_u32(bytes, 16)?,
+        method: inline_str(method)?,
+        url: inline_str(url)?,
+        headers,
+        body,
+    })
+}
+
+/// Writes the parts of a web record or event after its head, then the zero bytes that
+/// pad it to four.
+fn put_inline_parts(output: &mut Vec<u8>, parts: &[&[u8]]) {
+    let start = output.len();
+    for part in parts {
+        output.extend_from_slice(part);
+    }
+    let written = output.len() - start;
+    output.resize(start + padded(written), 0);
+}
+
+/// The length of a record whose head is `head` bytes and whose parts follow it, or
+/// `LengthOverflow` where the record's two byte length cannot say it.
+fn inline_record_len(head: usize, parts: &[&[u8]]) -> Result<usize, ProtocolError> {
+    let mut len = head;
+    for part in parts {
+        len = len
+            .checked_add(part.len())
+            .ok_or(ProtocolError::LengthOverflow)?;
+    }
+    let len = padded(len);
+    if len > MAX_RECORD_LEN {
+        return Err(ProtocolError::LengthOverflow);
+    }
+    Ok(len)
+}
+
+/// Writes a string list property of a `WebView` (`WebDocumentStartScripts`, `WebSchemes`,
+/// `WebAllowedOrigins`): a `u32` count, then for each entry a `u32` length and its UTF-8,
+/// each entry padded to four bytes, all little-endian.
+pub fn encode_string_list<S: AsRef<str>>(items: &[S], output: &mut Vec<u8>) {
+    output.clear();
+    output.extend_from_slice(&(items.len() as u32).to_le_bytes());
+    for item in items {
+        let item = item.as_ref().as_bytes();
+        output.extend_from_slice(&(item.len() as u32).to_le_bytes());
+        put_inline_parts(output, &[item]);
+    }
+}
+
+/// Reads a string list property back, refusing bytes that are not exactly one.
+pub fn decode_string_list(bytes: &[u8]) -> Result<Vec<&str>, ProtocolError> {
+    let count = read_u32(bytes, 0)?;
+    let mut at = 4;
+    // The count is the sender's word, so it only sizes what the bytes could hold.
+    let mut items = Vec::with_capacity((count as usize).min(bytes.len() / 4));
+    for _ in 0..count {
+        let len =
+            usize::try_from(read_u32(bytes, at)?).map_err(|_| ProtocolError::LengthOverflow)?;
+        let start = at + 4;
+        let end = start
+            .checked_add(len)
+            .ok_or(ProtocolError::LengthOverflow)?;
+        let item = bytes.get(start..end).ok_or(ProtocolError::Truncated)?;
+        items.push(inline_str(item)?);
+        at = padded(end);
+    }
+    if at != bytes.len() {
+        return Err(ProtocolError::InvalidStringRange);
+    }
+    Ok(items)
+}
+
+/// How long a `WebAnswerResource` with these parts is, or `LengthOverflow` where it does
+/// not fit in one record. The Host asks before it writes one, and sends a body that would
+/// not fit through the asset path instead.
+pub fn web_answer_record_len(
+    mime: &str,
+    headers: &str,
+    body_len: usize,
+) -> Result<usize, ProtocolError> {
+    let len = WEB_ANSWER_RESOURCE_HEAD
+        .checked_add(mime.len())
+        .and_then(|len| len.checked_add(headers.len()))
+        .and_then(|len| len.checked_add(body_len))
+        .ok_or(ProtocolError::LengthOverflow)?;
+    let len = padded(len);
+    if len > MAX_RECORD_LEN {
+        return Err(ProtocolError::LengthOverflow);
+    }
+    Ok(len)
+}
+
+/// The flags half and the bytes a `WebPostMessage` or a `WebEvaluateJavascript` carries:
+/// the text itself, or the asset id that names it, written into `asset_word`.
+fn web_text_part<'a>(text: WebTextBody<'a>, asset_word: &'a mut [u8; 4]) -> (u16, &'a [u8]) {
+    match text {
+        WebTextBody::Inline(text) => (0, text.as_bytes()),
+        WebTextBody::Asset(asset_id) => {
+            *asset_word = asset_id.to_le_bytes();
+            let word: &'a [u8; 4] = asset_word;
+            (crate::schema::web_flags::CONTENT_ASSET, &word[..])
+        }
+    }
+}
+
+/// The text of a `WebPostMessage` or a `WebEvaluateJavascript` whose flags half is at
+/// `flags_at` and whose text follows a head of `head` bytes.
+fn read_web_text(
+    record: &[u8],
+    flags_at: usize,
+    head: usize,
+    len: usize,
+) -> Result<WebTextBody<'_>, ProtocolError> {
+    let flags = read_u16(record, flags_at)?;
+    if flags & !crate::schema::web_flags::CONTENT_ASSET != 0 {
+        return Err(ProtocolError::InvalidValueKind(flags));
+    }
+    if read_u16(record, flags_at + 2)? != 0 {
+        return Err(ProtocolError::InvalidRecordLength);
+    }
+    let [text] = inline_parts(record, head, [read_u32(record, flags_at + 4)?], len)?;
+    if flags & crate::schema::web_flags::CONTENT_ASSET != 0 {
+        // An asset id in the text's place, and nothing else.
+        if text.len() != 4 {
+            return Err(ProtocolError::InvalidRecordLength);
+        }
+        return Ok(WebTextBody::Asset(read_u32(text, 0)?));
+    }
+    Ok(WebTextBody::Inline(inline_str(text)?))
+}
+
+/// How long a `WebPostMessage` (`script` false) or a `WebEvaluateJavascript` (`script`
+/// true) carrying `text` is, or `LengthOverflow` where it does not fit in one record.
+pub fn web_text_command_len(text: &str, script: bool) -> Result<usize, ProtocolError> {
+    let head = if script {
+        WEB_EVALUATE_JAVASCRIPT_HEAD
+    } else {
+        WEB_POST_MESSAGE_HEAD
+    };
+    inline_record_len(head, &[text.as_bytes()])
 }
 
 fn read_u64(bytes: &[u8], position: usize) -> Result<u64, ProtocolError> {
@@ -4351,7 +5878,7 @@ mod tests {
         encoder.encode(&mutation).unwrap();
         assert_eq!(decode_batch(encoder.finish().unwrap()).unwrap(), [mutation]);
 
-        let words = [SemanticsRole::Button as u64, 0x4000, 0, 0, 0, 0, 0, 0, 0, 0];
+        let words = [SemanticsRole::Button as u64, 0x8000, 0, 0, 0, 0, 0, 0, 0, 0];
         assert_eq!(
             decode_modifier(34, &words),
             Err(ProtocolError::InvalidModifier(34))
@@ -4396,21 +5923,73 @@ mod tests {
         assert!(
             ROLE_ENUM_SCHEMA
                 .iter()
-                .any(|e| e.name == "SemanticsRole" && e.variants.len() == 19),
-            "the schema must list all 19 roles"
+                .any(|e| e.name == "SemanticsRole" && e.variants.len() == 22),
+            "the schema must list all 22 roles"
         );
     }
 
     #[test]
+    fn fr71_combobox_listbox_option_roles_round_trip() {
+        use crate::schema::*;
+        let roles = [
+            (SemanticsRole::ComboBox, 20),
+            (SemanticsRole::ListBox, 21),
+            (SemanticsRole::Option, 22),
+        ];
+        for (role, value) in roles {
+            assert_eq!(role as u64, value, "{role:?} changed its wire value");
+            let mutation = Mutation::SetModifier {
+                node_id: 1,
+                index: 0,
+                modifier: Modifier::Semantics {
+                    role,
+                    state: 2 << SEMANTICS_EXPANDED_SHIFT,
+                },
+            };
+            let mut encoder = BatchEncoder::default();
+            encoder.encode(&mutation).unwrap();
+            assert_eq!(decode_batch(encoder.finish().unwrap()).unwrap(), [mutation]);
+        }
+        // The option a combobox points at is a node id carried as an integer property.
+        assert_eq!(PropertyKind::ActiveDescendant as u16, 219);
+        let mutation = Mutation::SetProp {
+            node_id: 1,
+            property: PropertyKind::ActiveDescendant,
+            value: PropertyValue::Integer(7),
+        };
+        let mut encoder = BatchEncoder::default();
+        encoder.encode(&mutation).unwrap();
+        assert_eq!(decode_batch(encoder.finish().unwrap()).unwrap(), [mutation]);
+    }
+
+    #[test]
+    fn fr71_modal_bit_round_trips() {
+        use crate::schema::*;
+        assert_eq!(SEMANTICS_MODAL_BIT, 1 << 14);
+        assert_eq!(SEMANTICS_MODAL_BIT & !SEMANTICS_STATE_MASK, 0);
+        let mutation = Mutation::SetModifier {
+            node_id: 1,
+            index: 0,
+            modifier: Modifier::Semantics {
+                role: SemanticsRole::Group,
+                state: SEMANTICS_MODAL_BIT,
+            },
+        };
+        let mut encoder = BatchEncoder::default();
+        encoder.encode(&mutation).unwrap();
+        assert_eq!(decode_batch(encoder.finish().unwrap()).unwrap(), [mutation]);
+    }
+
+    #[test]
     fn nfr7_unknown_semantics_bit_is_a_protocol_error() {
-        // Bit 14 is the first one above the mask.
-        let words = [SemanticsRole::Group as u64, 1 << 14, 0, 0, 0, 0, 0, 0, 0, 0];
+        // Bit 15 is the first one above the mask.
+        let words = [SemanticsRole::Group as u64, 1 << 15, 0, 0, 0, 0, 0, 0, 0, 0];
         assert_eq!(
             decode_modifier(34, &words),
             Err(ProtocolError::InvalidModifier(34))
         );
         // The highest bit the mask allows still decodes.
-        let words = [SemanticsRole::Group as u64, 1 << 13, 0, 0, 0, 0, 0, 0, 0, 0];
+        let words = [SemanticsRole::Group as u64, 1 << 14, 0, 0, 0, 0, 0, 0, 0, 0];
         assert!(decode_modifier(34, &words).is_ok());
     }
 
@@ -4912,6 +6491,7 @@ mod tests {
                 horizontal: MessageHorizontal::Center,
             }),
             offset_dp: Some(96.0),
+            window_id: 0,
         };
         let unplaced = Mutation::ShowMessage {
             handler_id: 0,
@@ -4920,6 +6500,7 @@ mod tests {
             duration: MessageDuration::Long,
             placement: None,
             offset_dp: None,
+            window_id: 0,
         };
         let top_end = Mutation::ShowMessage {
             handler_id: 0,
@@ -4931,6 +6512,7 @@ mod tests {
                 horizontal: MessageHorizontal::End,
             }),
             offset_dp: None,
+            window_id: 0,
         };
         let mutations = [placed, unplaced, top_end];
         let mut encoder = BatchEncoder::default();
@@ -4940,7 +6522,7 @@ mod tests {
         let bytes = encoder.finish().unwrap();
         let record = ENVELOPE_LEN;
         assert_eq!(read_u16(bytes, record).unwrap(), TAG_SHOW_MESSAGE);
-        assert_eq!(read_u16(bytes, record + 2).unwrap(), 40);
+        assert_eq!(read_u16(bytes, record + 2).unwrap(), 44);
         // The old fields where they always were: the handler, the duration.
         assert_eq!(read_u64(bytes, record + 4).unwrap(), 9);
         assert_eq!(read_u16(bytes, record + 28).unwrap(), 1);
@@ -4949,7 +6531,7 @@ mod tests {
         assert_eq!(read_u16(bytes, record + 32).unwrap(), 2);
         assert_eq!(f32::from_bits(read_u32(bytes, record + 36).unwrap()), 96.0);
         // No placement is two zero tags, no offset a NaN.
-        let second = record + 40;
+        let second = record + 44;
         assert_eq!(read_u16(bytes, second + 30).unwrap(), 0);
         assert_eq!(read_u16(bytes, second + 32).unwrap(), 0);
         assert!(f32::from_bits(read_u32(bytes, second + 36).unwrap()).is_nan());
@@ -4968,6 +6550,45 @@ mod tests {
                 "offset {offset} set to {raw} must be refused"
             );
         }
+    }
+
+    /// The window a message is shown in rides at the end of the record, after every field
+    /// the record had, and always: a message for the main window writes 0 there.
+    #[test]
+    fn fr53_message_window_id_round_trips() {
+        let mutations = [
+            Mutation::ShowMessage {
+                handler_id: 0,
+                text: "Saved",
+                action: "",
+                duration: MessageDuration::Short,
+                placement: None,
+                offset_dp: None,
+                window_id: 0,
+            },
+            Mutation::ShowMessage {
+                handler_id: 0,
+                text: "Saved",
+                action: "",
+                duration: MessageDuration::Short,
+                placement: None,
+                offset_dp: None,
+                window_id: 17,
+            },
+        ];
+        let mut encoder = BatchEncoder::default();
+        for mutation in &mutations {
+            encoder.encode(mutation).unwrap();
+        }
+        let bytes = encoder.finish().unwrap();
+        let first = ENVELOPE_LEN;
+        let second = first + 44;
+        assert_eq!(read_u16(bytes, first + 2).unwrap(), 44);
+        assert_eq!(read_u32(bytes, first + 40).unwrap(), 0);
+        assert_eq!(read_u32(bytes, second + 40).unwrap(), 17);
+        // The text's string offsets differ, since each record's text lands at its own place in
+        // the string area; the decoded records show the window is the only change.
+        assert_eq!(decode_batch(bytes).unwrap(), mutations);
     }
 
     /// An importance or a presentation this side does not know is an error, never a guess

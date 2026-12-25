@@ -1,8 +1,9 @@
 package dev.darkpyonix.composerust.foundation
 
+import dev.darkpyonix.composerust.design.LocalDesignTheme
+import dev.darkpyonix.composerust.ui.pressSurface
 import dev.darkpyonix.composerust.ui.paintProp
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -122,7 +123,7 @@ private fun Tab(
     val container = if (selected) selectedFill else Color.Transparent
     Column(
         modifier
-            .clickable(role = Role.Tab, onClick = onSelect)
+            .pressSurface(LocalDesignTheme.current, style.selectedShape, role = Role.Tab, ink = style.selectedContent, onClick = onSelect)
             .clip(style.selectedShape)
             .background(container, style.selectedShape)
             .padding(horizontal = style.horizontalPadding, vertical = style.verticalPadding),

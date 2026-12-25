@@ -10,6 +10,7 @@ import dev.darkpyonix.composerust.design.bundledFamily
 import dev.darkpyonix.composerust.protocol.AssetKind
 import dev.darkpyonix.composerust.ui.node.Asset
 import dev.darkpyonix.composerust.ui.node.AssetCache
+import dev.darkpyonix.composerust.ui.node.SkiaFontFile
 import java.lang.ref.WeakReference
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -82,8 +83,8 @@ class FontSingleCopyTest {
         val regular = load(family, FontWeight.Normal, FontStyle.Normal)
         val bold = load(family, FontWeight.Bold, FontStyle.Normal)
         val italic = load(family, FontWeight.Normal, FontStyle.Italic)
-        assertEquals(400, regular.fontStyle.weight)
-        assertEquals(700, bold.fontStyle.weight)
+        assertEquals(400, regular.fontStyle.weight.value)
+        assertEquals(700, bold.fontStyle.weight.value)
         assertEquals(3, setOf(regular.uniqueId, bold.uniqueId, italic.uniqueId).size, "three faces, three typefaces")
         // Each face's glyph has its own width, so the width says which file the typeface is.
         assertEquals(1500f, advance(regular), 1f, "the regular face")
@@ -91,12 +92,41 @@ class FontSingleCopyTest {
         assertEquals(1250f, advance(italic), 1f, "the italic face")
     }
 
+    /** A variable face is several fonts of one file, and they share the one copy. */
+    @Test
+    fun nfr3_a_variable_font_file_is_not_kept_as_a_byte_array_and_still_varies() {
+        val cache = AssetCache()
+        val file = registerFont(cache, FACE, TinyIconFont.buildVariable(family = "Tiny Varied"))
+        assertTrue(collected(file), "the variable font's byte array is still reachable after registration")
+        val family = (cache.asset(FACE) as Asset.Font).family
+        val light = advance(load(family, FontWeight(300), FontStyle.Normal))
+        val bold = advance(load(family, FontWeight.Bold, FontStyle.Normal))
+        assertTrue(bold > light, "weight 700 draws wider than 300: $bold against $light")
+    }
+
+    /**
+     * Compose's own caches may still hold the font after the Host let go of it, so the font
+     * must not lead to the file any more, nor to one that is closed.
+     */
+    @Test
+    fun nfr3_a_released_font_lets_go_of_skias_copy_too() {
+        val cache = AssetCache()
+        registerFont(cache, FACE, TinyIconFont.build(family = "Tiny Released"))
+        val font = cache.asset(FACE) as Asset.Font
+        val file = font.files.single() as SkiaFontFile
+        val copy = file.read()
+        assertTrue(copy.size > 0, "Skia has the file while the font is registered")
+        cache.release(FACE)
+        assertTrue(copy.isClosed, "Skia's copy is closed with the release")
+        assertEquals(0, file.read().size, "a late loader reads an empty file, not a closed one")
+    }
+
     @Test
     fun nfr3_a_bundled_family_does_not_keep_its_files() {
         val (family, file) = bundled(TinyIconFont.build(family = "Tiny Bundled", weight = 700))
         assertTrue(collected(file), "the bundled face's byte array is still reachable")
         val typeface = load(family, FontWeight.Bold, FontStyle.Normal)
-        assertEquals(700, typeface.fontStyle.weight)
+        assertEquals(700, typeface.fontStyle.weight.value)
         assertNotEquals(0.toShort(), typeface.getUTF32Glyph('A'.code))
     }
 

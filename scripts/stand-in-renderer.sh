@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Usage: scripts/stand-in-renderer.sh <output directory>
-#        scripts/stand-in-renderer.sh --if-refused <output directory>
+# Usage: scripts/stand-in-renderer.sh [--webview] <output directory>
+#        scripts/stand-in-renderer.sh [--webview] --if-refused <output directory>
 #
 # Build a stand-in for the renderer: a shared library with the renderer's file name and
 # its two entry points, generated from this checkout's schema, that draws nothing.
@@ -25,6 +25,12 @@
 #
 #     <output>/lib/libcompose_rust_renderer.{dylib,so}
 #     <output>/schema-hash.txt
+#     <output>/renderer.features     (with --webview)
+#
+# --webview stands in for the renderer built with web content, which is the one a build
+# with the `webview` feature asks for: the build script refuses a renderer of the other
+# kind, so a stand-in says which kind it is the way a real renderer does, in
+# renderer.features. With --if-refused it asks the build script with that feature on.
 #
 # With --if-refused it first asks the build script, the way any build of this crate
 # would, for the renderer it finds. Only if that renderer is refused for its schema, or
@@ -37,15 +43,20 @@
 set -euo pipefail
 
 usage() {
-    echo "usage: $0 [--if-refused] <output directory>" >&2
+    echo "usage: $0 [--webview] [--if-refused] <output directory>" >&2
     exit 2
 }
 
 if_refused=0
-if [[ "${1:-}" == "--if-refused" ]]; then
-    if_refused=1
+webview=0
+while [[ "${1:-}" == --* ]]; do
+    case "$1" in
+        --if-refused) if_refused=1 ;;
+        --webview) webview=1 ;;
+        *) usage ;;
+    esac
     shift
-fi
+done
 [[ $# -eq 1 ]] || usage
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -57,16 +68,23 @@ if [[ $if_refused -eq 1 ]]; then
     log="$(mktemp "$repo_root/target/stand-in-probe.XXXXXX")"
     # A check is enough: the build script runs, finds a renderer and checks its schema,
     # and nothing is linked.
-    if (cd "$repo_root" && cargo check -p compose-rust --lib --quiet) 2>"$log"; then
+    features=()
+    [[ $webview -eq 1 ]] && features=(--features webview)
+    if (cd "$repo_root" && cargo check -p compose-rust --lib --quiet ${features[@]+"${features[@]}"}) 2>"$log"; then
         rm -f "$log"
         echo "the renderer this build finds was generated from this checkout's schema" >&2
         exit 0
     fi
-    # The two refusals that mean no published renderer fits this tree. The first is the
-    # schema check. The second is a release that answered, with no artifact for this
-    # version, which is what every version bump looks like until it is released. A network
-    # failure, a bad checksum or anything else is not one of them and still fails.
-    if grep -q "generated from a different schema" "$log"; then
+    # The three refusals that mean no published renderer fits this tree. The first is the
+    # lookup finding neither the version's release nor a renderer published under this
+    # schema hash, which is what a schema change looks like until develop has published
+    # its renderer. The second is the schema check on a renderer that was found. The third
+    # is a release that answered, with no artifact for this version, which is what every
+    # version bump looks like until it is released. A network failure, a bad checksum or
+    # anything else is not one of them and still fails.
+    if grep -q "no published renderer was built from this crate's schema" "$log"; then
+        reason="no published renderer was built from this checkout's schema"
+    elif grep -q "generated from a different schema" "$log"; then
         reason="the renderer this build finds was generated from a different schema than this checkout"
     elif grep -q "The server was reached and answered that there is no such file" "$log"; then
         reason="no renderer is published for this crate version yet"
@@ -255,6 +273,7 @@ else
 fi
 
 cp "$repo_root/compose-rust/schema-hash.txt" "$out/schema-hash.txt"
+[[ $webview -eq 0 ]] || echo webview > "$out/renderer.features"
 
 echo "stand-in renderer: $out/lib/$library (schema $(cat "$out/schema-hash.txt"))" >&2
 if [[ $if_refused -eq 1 ]]; then

@@ -21,6 +21,7 @@ import androidx.compose.ui.text.style.TextOverflow as ComposeOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.isUnspecified
 import androidx.compose.ui.unit.sp
 import dev.darkpyonix.composerust.design.ResolvedTheme
@@ -38,12 +39,14 @@ import dev.darkpyonix.composerust.protocol.PropertyKind
 import dev.darkpyonix.composerust.protocol.PropertyValue
 import dev.darkpyonix.composerust.protocol.SpanFontFeatureRecords
 import dev.darkpyonix.composerust.protocol.SpanFontRecords
+import dev.darkpyonix.composerust.protocol.SpanMetric
 import dev.darkpyonix.composerust.protocol.TYPE_ROLE_NONE
 import dev.darkpyonix.composerust.protocol.TextAlign
 import dev.darkpyonix.composerust.protocol.TypeRole
 import dev.darkpyonix.composerust.protocol.WordBreak
 import dev.darkpyonix.composerust.ui.floatProp
 import dev.darkpyonix.composerust.ui.letterSpacingProp
+import dev.darkpyonix.composerust.ui.lineHeightEmProp
 import dev.darkpyonix.composerust.ui.lineHeightProp
 import dev.darkpyonix.composerust.ui.intProp
 import dev.darkpyonix.composerust.ui.maxLines
@@ -51,9 +54,13 @@ import dev.darkpyonix.composerust.ui.node.Asset
 import dev.darkpyonix.composerust.ui.node.AssetCache
 import dev.darkpyonix.composerust.ui.node.FontChain
 import dev.darkpyonix.composerust.ui.node.FontTracking
+import dev.darkpyonix.composerust.ui.node.MissingGlyphFaces
+import dev.darkpyonix.composerust.ui.node.PendingFace
 import dev.darkpyonix.composerust.ui.node.fontTracking
+import dev.darkpyonix.composerust.ui.node.opticalSizeFamily
 import dev.darkpyonix.composerust.ui.node.Node
 import dev.darkpyonix.composerust.ui.node.systemFontFamily
+import dev.darkpyonix.composerust.ui.node.lineBreakOpportunities
 import dev.darkpyonix.composerust.ui.overflow
 import dev.darkpyonix.composerust.ui.paintProp
 import dev.darkpyonix.composerust.ui.role
@@ -80,6 +87,11 @@ internal class TextInput(
      */
     val runFontFeatures: Map<Int, String> = emptyMap(),
     /**
+     * The sizes and letter spacing runs set for themselves, by run index. Taken only where
+     * the text has no role, and only by a run with no role of its own.
+     */
+    val runMetrics: Map<Int, SpanMetric> = emptyMap(),
+    /**
      * True for text with no rung of the ladder at all, which takes its size, weight,
      * line height, letter spacing and font from its own values and nothing from the
      * design system.
@@ -94,6 +106,11 @@ internal class TextInput(
     val italic: Boolean = false,
     val letterSpacing: Float? = null,
     val lineHeight: Float? = null,
+    /**
+     * The line height as a multiple of the font size, which wins over [lineHeight] where
+     * both are there. Null is none.
+     */
+    val lineHeightEm: Float? = null,
     val maxLines: Int = Int.MAX_VALUE,
     val softWrap: Boolean = true,
     val tabSize: Int = DEFAULT_TAB_SIZE,
@@ -147,8 +164,19 @@ internal class ResolvedText(
      * where nothing was. The runs themselves are still drawn.
      */
     val runFeaturesProblem: String? = null,
+    /**
+     * What was wrong with the sizes and letter spacing the runs set, none of which were
+     * used, or null where nothing was. The runs themselves are still drawn.
+     */
+    val runMetricsProblem: String? = null,
     /** Which fonts the text named and is not set in, or null where it is set in all it named. */
     val ignoredFonts: String? = null,
+    /**
+     * Whether a word wider than its line stays whole and overflows the line, as CSS keeps it
+     * with `overflow-wrap: normal` and a `word-break` other than `break-all`. Where false, the
+     * word is broken where the line ends, which is what Compose does by itself.
+     */
+    val keepWords: Boolean = false,
 )
 
 /**
@@ -196,7 +224,9 @@ internal fun resolveText(
         TextStyle(
             fontSize = sized(input.fontSize ?: TextInput.NO_ROLE_FONT_SIZE),
             fontWeight = FontWeight(input.fontWeight ?: TextInput.NO_ROLE_FONT_WEIGHT),
-            lineHeight = input.lineHeight?.let(::sized) ?: TextUnit.Unspecified,
+            lineHeight = input.lineHeightEm?.em
+                ?: input.lineHeight?.let(::sized)
+                ?: TextUnit.Unspecified,
             letterSpacing = tracking?.let { sized(it.spacing(input.fontSize ?: TextInput.NO_ROLE_FONT_SIZE)) }
                 ?: input.letterSpacing?.let(::sized)
                 ?: TextUnit.Unspecified,
@@ -214,14 +244,14 @@ internal fun resolveText(
         TextStyle(
             fontSize = sized(input.fontSize ?: token.size),
             fontWeight = input.fontWeight?.let { FontWeight(it) } ?: FontWeight(token.weight),
-            lineHeight = sized(input.lineHeight ?: token.lineHeight),
+            lineHeight = input.lineHeightEm?.em ?: sized(input.lineHeight ?: token.lineHeight),
             letterSpacing = sized(input.letterSpacing ?: token.letterSpacing),
             // A font named for text that has a role is ignored: the theme decides what a
             // rung is written in, and one node cannot say otherwise.
             fontFamily = theme.family(role),
         )
     }
-    val style = base.merge(
+    val requested = base.merge(
         TextStyle(
             color = when {
                 forMeasure -> androidx.compose.ui.graphics.Color.Unspecified
@@ -249,12 +279,19 @@ internal fun resolveText(
     // of runs, so none of it is trusted. Runs that were left out have said so already.
     val badRunFeatures = if (badRuns == null) runFeaturesProblem(input.runFontFeatures, runs.size) else null
     val runFeatures = if (badRuns == null && badRunFeatures == null) input.runFontFeatures else emptyMap()
+    // The same for the runs' own sizes and letter spacing.
+    val badRunMetrics = if (badRuns == null) runMetricsProblem(input.runMetrics, runs.size) else null
+    val runMetrics = if (badRuns == null && badRunMetrics == null) input.runMetrics else emptyMap()
     val mode = when (intrinsicWordBreak ?: input.wordBreak) {
         WordBreak.KeepAll -> BreakMode.KeepAll
         WordBreak.BreakAll -> BreakMode.BreakAll
         WordBreak.Normal, null -> BreakMode.Normal
     }
-    val text = annotate(input, runs, runFeatures, mode, chain, tracking, theme, assets, density, ::sized, link, problems)
+    val annotated = annotate(input, runs, runFeatures, runMetrics, mode, chain, tracking, theme, assets, density, ::sized, link, problems)
+    // Last, once every span is in: a face with an optical size axis is set at the size each
+    // stretch of letters is drawn at, whatever decided that size, its weight or its family.
+    val style = opticalStyle(requested)
+    val text = opticalSpans(annotated, requested, style)
     val (placeholders, inline) = tabStops(text, style, input.tabSize, density, fontFamilyResolver)
 
     // Breaking anywhere only matters to the narrowest width: laid out at any width, a word
@@ -262,7 +299,8 @@ internal fun resolveText(
     // made only for that question, and only where the answer differs.
     val anywhere = input.overflowWrap == OverflowWrap.Anywhere && mode != BreakMode.BreakAll
     val minContent = if (anywhere) {
-        annotate(input, runs, runFeatures, BreakMode.BreakAll, chain, tracking, theme, assets, density, ::sized, null, mutableListOf())
+        val broken = annotate(input, runs, runFeatures, runMetrics, BreakMode.BreakAll, chain, tracking, theme, assets, density, ::sized, null, mutableListOf())
+        opticalSpans(broken, requested, style)
     } else {
         null
     }
@@ -284,6 +322,8 @@ internal fun resolveText(
         problems = problems,
         ignoredFonts = ignoredFontsProblem(input),
         runFeaturesProblem = badRunFeatures,
+        runMetricsProblem = badRunMetrics,
+        keepWords = input.softWrap && input.overflowWrap == OverflowWrap.Normal && mode != BreakMode.BreakAll,
     )
 }
 
@@ -293,6 +333,108 @@ internal fun resolveText(
  */
 internal fun textDensity(input: TextInput, density: Density): Density =
     if (input.absoluteSize && density.fontScale != 1f) Density(density.density, 1f) else density
+
+/** What Compose sets text in where a style names no size. */
+private const val COMPOSE_DEFAULT_FONT_SIZE = 14f
+
+/** [size] in sp, [inherited] scaled where it is in em, or [inherited] where it is unset. */
+private fun spSize(size: TextUnit, inherited: Float): Float = when {
+    size.isSp -> size.value
+    size.isEm -> inherited * size.value
+    else -> inherited
+}
+
+/**
+ * [style] with its family set at the optical size of its own size, weight and slant (see
+ * [opticalSizeFamily]), or [style] itself where that changes nothing, which is every
+ * family but an installed one with an optical size axis.
+ *
+ * For a style that sets all its letters alike: a field's, or a label's. Text with spans of
+ * its own goes through [opticalSpans] as well, because a span can change any of the four.
+ */
+internal fun opticalStyle(style: TextStyle): TextStyle {
+    val family = style.fontFamily
+    val optical = opticalSizeFamily(
+        family,
+        spSize(style.fontSize, COMPOSE_DEFAULT_FONT_SIZE),
+        style.fontWeight?.weight ?: FontWeight.Normal.weight,
+        style.fontStyle == FontStyle.Italic,
+    )
+    return if (optical === family) style else style.copy(fontFamily = optical)
+}
+
+/**
+ * [text] with a span that sets the family at its optical size over every stretch of letters
+ * whose family, size, weight or slant its spans change, where that family differs from what
+ * the stretch would take from [paragraph], which is [style] at its optical size.
+ *
+ * A family set at an optical size is one face, right for one weight and slant at one size,
+ * so a bold run, an italic run, a run at its role's size and a run in its own installed
+ * family each need their own. The stretches are where the spans begin and end, and each is
+ * set the way Compose sets it: the paragraph's style, then every span over it in the order
+ * they were added, the later winning. Nothing is added where nothing differs, which is all
+ * text below the size an axis starts at, so text that has no optical size to set is laid
+ * out exactly as it was.
+ */
+private fun opticalSpans(text: AnnotatedString, style: TextStyle, paragraph: TextStyle): AnnotatedString {
+    val spans = text.spanStyles
+    if (spans.isEmpty()) return text
+    if (spans.none { it.item.fontFamily != null || !it.item.fontSize.isUnspecified || it.item.fontWeight != null || it.item.fontStyle != null }) {
+        return text
+    }
+    val baseSize = spSize(style.fontSize, COMPOSE_DEFAULT_FONT_SIZE)
+    val baseWeight = style.fontWeight?.weight ?: FontWeight.Normal.weight
+    val baseItalic = style.fontStyle == FontStyle.Italic
+    val edges = IntArray(spans.size * 2 + 2)
+    edges[0] = 0
+    edges[1] = text.length
+    for (index in spans.indices) {
+        edges[2 + index * 2] = spans[index].start.coerceIn(0, text.length)
+        edges[3 + index * 2] = spans[index].end.coerceIn(0, text.length)
+    }
+    edges.sort()
+    var added: MutableList<AnnotatedString.Range<SpanStyle>>? = null
+    var from = edges[0]
+    for (edge in edges) {
+        if (edge == from) continue
+        val to = edge
+        var family = style.fontFamily
+        var ownFamily = false
+        var size = baseSize
+        var weight = baseWeight
+        var italic = baseItalic
+        for (span in spans) {
+            if (span.start > from || span.end < to) continue
+            val item = span.item
+            item.fontFamily?.let {
+                family = it
+                ownFamily = true
+            }
+            size = spSize(item.fontSize, size)
+            item.fontWeight?.let { weight = it.weight }
+            item.fontStyle?.let { italic = it == FontStyle.Italic }
+        }
+        val optical = opticalSizeFamily(family, size, weight, italic)
+        val inherited = if (ownFamily) family else paragraph.fontFamily
+        if (optical !== inherited) {
+            val list = added ?: mutableListOf<AnnotatedString.Range<SpanStyle>>().also { added = it }
+            val last = list.lastOrNull()
+            // One span over stretches next to each other in the same face, so the shaper
+            // sees one run and kerns across where the other spans happen to begin and end.
+            if (last != null && last.end == from && last.item.fontFamily === optical) {
+                list[list.size - 1] = AnnotatedString.Range(last.item, last.start, to)
+            } else {
+                list += AnnotatedString.Range(SpanStyle(fontFamily = optical), from, to)
+            }
+        }
+        from = to
+    }
+    val extra = added ?: return text
+    return AnnotatedString.Builder(text).run {
+        for (range in extra) addStyle(range.item, range.start, range.end)
+        toAnnotatedString()
+    }
+}
 
 /**
  * How text with no role is tracked: its own letter spacing, with the tracking of the face
@@ -362,7 +504,8 @@ internal fun resolveFontFamily(
  * names fonts it may not find is what a font list is for. An installed or a generic family
  * takes every letter left, so the list stops there. Nothing resolving is a sans serif.
  * A letter none of them has is looked for in the fallback faces the renderer carries, where
- * it carries any.
+ * it carries any. A font the Host has not sent yet (`LazyAsset`) takes every letter left as
+ * well, as a missing glyph, until its bytes arrive.
  */
 internal fun resolveFontChain(
     refs: List<FontRef>,
@@ -370,6 +513,16 @@ internal fun resolveFontChain(
     problems: MutableList<String>,
 ): FontChain {
     val members = ArrayList<FontChain.Member>()
+    /** Adds a registered font's families, and says whether the list stops at it. */
+    fun add(font: Asset.Font): Boolean {
+        val chain = font.chain
+        if (chain != null) {
+            members += chain.members
+            return false
+        }
+        members += FontChain.Member(font.family, font.face?.hasGlyph)
+        return font.face == null
+    }
     for (ref in refs) {
         when (ref) {
             is FontRef.Asset -> {
@@ -378,12 +531,27 @@ internal fun resolveFontChain(
                     problems += "font asset ${ref.assetId} is not a registered font; the next font in the list is used"
                     continue
                 }
-                val chain = font.chain
-                if (chain != null) {
-                    members += chain.members
-                } else {
-                    members += FontChain.Member(font.family, font.face?.hasGlyph)
-                    if (font.face == null) break
+                if (add(font)) break
+            }
+            // A font the Host has not sent is a candidate all the same. Until its bytes are
+            // here it takes every letter that reaches it, drawn as a missing glyph, and asks
+            // for them; nothing after it is reached, so no letter falls to the machine's own
+            // fonts in the meantime. Once they are here it is what an `Asset` would be.
+            is FontRef.LazyAsset -> {
+                when (val loaded = assets.asset(ref.assetId)) {
+                    null -> {
+                        members += FontChain.Member(
+                            MissingGlyphFaces.empty,
+                            hasGlyph = null,
+                            pending = PendingFace(intArrayOf(ref.assetId), assets::want),
+                        )
+                        break
+                    }
+                    is Asset.Font -> if (add(loaded)) break
+                    else -> {
+                        problems += "font asset ${ref.assetId} is not a registered font; the next font in the list is used"
+                        continue
+                    }
                 }
             }
             is FontRef.System -> {
@@ -402,20 +570,56 @@ internal fun resolveFontChain(
 }
 
 /**
- * The chain member for an installed or a generic [family]: one whose letters are not known,
- * which takes every letter that reaches it.
+ * What each registered font [refs] names is now: the asset under each `Asset` and
+ * `LazyAsset` id, or null where there is none.
  *
- * The exception is the default family where the renderer carries it itself. Its letters
- * are known, so the member is the one of [platformDefaultChain], and a letter it lacks goes
- * on to the fallback faces the renderer carries.
+ * For a widget that keeps the chain it resolved from its font list ([resolveFontList]).
+ * Read in composition, so the widget is composed again when one of those ids is registered,
+ * released, or registered again with other bytes, and it keys what it keeps on this. Not on
+ * how many assets there are: releasing one and registering another in one batch leaves the
+ * count as it was and the list naming a font that is gone.
  */
-private fun platformMember(family: FontFamily): FontChain.Member =
-    platformDefaultChain?.members?.first()?.takeIf { it.family === family } ?: FontChain.Member(family, null)
+internal fun fontListAssets(refs: List<FontRef>, assets: AssetCache): List<Asset?> = refs.mapNotNull { ref ->
+    when (ref) {
+        is FontRef.Asset -> ref.assetId
+        is FontRef.LazyAsset -> ref.assetId
+        is FontRef.System, is FontRef.Generic -> null
+    }
+}.map(assets::asset)
+
+/** A font list resolved for a widget, and the first thing wrong with it, for the widget to report. */
+internal class ResolvedFontList(val chain: FontChain, val problem: String?)
+
+/**
+ * [resolveFontChain] for a widget that keeps the result: the chain, and what was wrong with
+ * the list, which the widget reports as a `Text` reports its own. A text field and a code
+ * editor resolve their lists here, so a font that is not there is said the same way
+ * whichever widget named it.
+ */
+internal fun resolveFontList(refs: List<FontRef>, assets: AssetCache): ResolvedFontList {
+    val problems = mutableListOf<String>()
+    val chain = resolveFontChain(refs, assets, problems)
+    return ResolvedFontList(chain, problems.firstOrNull())
+}
+
+/**
+ * The chain member for an installed or a generic [family].
+ *
+ * On platforms with system fonts ([platformDefaultChain] is null), the family's letters are
+ * not known here, so it takes every letter that reaches it and lets the machine fall back.
+ * Where the renderer carries its own default family and fallback faces, the default family
+ * reuses [platformDefaultChain]'s member, and other generic or named families share its
+ * glyph check so symbols it lacks still reach the bundled fallback faces.
+ */
+private fun platformMember(family: FontFamily): FontChain.Member {
+    val default = platformDefaultChain?.members?.first() ?: return FontChain.Member(family, null)
+    return if (default.family === family) default else FontChain.Member(family, default::has)
+}
 
 /**
  * CSS's `ui-serif`, `ui-sans-serif`, `ui-monospace` and `ui-rounded`: the faces this
- * platform writes its own interface in, in each of those styles. Null for any other name,
- * and for a `ui-` name this platform has no face for, which a font list passes over as a
+ * platform writes its own interface in, in each of those styles, and the two older names
+ * for `system-ui` below. Null for any other name, and for a `ui-` name this platform has no face for, which a font list passes over as a
  * browser does.
  *
  * They arrive as installed family names, because that is what a CSS list leaves them as,
@@ -424,9 +628,17 @@ private fun platformMember(family: FontFamily): FontChain.Member =
  * as any installed family answers only where it really exists, so elsewhere the name falls
  * to the platform's own generic face of the same kind. There is no rounded interface face
  * outside Apple's platforms, so `ui-rounded` is not found there and the list moves on.
+ *
+ * `-apple-system` and `BlinkMacSystemFont` are read the same way, as `system-ui`. They are
+ * the names pages wrote for the system face before `system-ui` existed, and Safari and
+ * Chromium still read them as it. No machine has a family by either name, so asked for as
+ * installed families they were passed over, and a list such as `-apple-system,
+ * BlinkMacSystemFont, sans-serif` fell to `sans-serif`: the same letters, but set without
+ * the tracking the interface face is set with. Matched without regard to case, as CSS
+ * matches family names.
  */
 internal fun cssUiFontFamily(name: String): FontFamily? = when (name.lowercase()) {
-    "ui-sans-serif" -> platformUiFamily
+    "ui-sans-serif", "-apple-system", "blinkmacsystemfont" -> platformUiFamily
     "ui-serif" -> systemFontFamily(".AppleSystemUIFontSerif") ?: FontFamily.Serif
     "ui-monospace" -> systemFontFamily(".AppleSystemUIFontMonospaced") ?: FontFamily.Monospace
     "ui-rounded" -> systemFontFamily(".AppleSystemUIFontRounded")
@@ -512,6 +724,158 @@ internal class BrokenText(val text: String, private val map: IntArray?) {
     }
 }
 
+/**
+ * [laidOut] without the characters [breakText] put in to steer line breaking, its spans kept:
+ * what a reader is told and what a test finds by name. [original] is the string the Host sent.
+ * A character of [laidOut] that is not the next one of [original] was put in, and only one of
+ * the two invisible characters ever is.
+ */
+internal fun spokenText(laidOut: AnnotatedString, original: String): AnnotatedString {
+    if (laidOut.text == original) return laidOut
+    val out = AnnotatedString.Builder(laidOut.length)
+    var next = 0
+    var keptFrom = 0
+    for (index in laidOut.indices) {
+        val char = laidOut[index]
+        if (next < original.length && char == original[next]) {
+            next++
+        } else if (char == WORD_JOINER || char == ZERO_WIDTH_SPACE || char == LINE_SEPARATOR) {
+            if (keptFrom < index) out.append(laidOut.subSequence(keptFrom, index))
+            keptFrom = index + 1
+        } else {
+            // Something else changed the string (an inline placeholder); say it as laid out.
+            return laidOut
+        }
+    }
+    if (keptFrom < laidOut.length) out.append(laidOut.subSequence(keptFrom, laidOut.length))
+    return out.toAnnotatedString()
+}
+
+/** Ends a line where [keepWordsWhole] fitted one. */
+private const val LINE_SEPARATOR = '\u2028'
+
+/** A text whose lines [keepWordsWhole] fitted, and the width to lay it out at. */
+internal class KeptWords(
+    /** The text with a line separator at the end of every line that does not end by itself. */
+    val resolved: ResolvedText,
+    /** The width, in pixels, every line fits: the line's own width, or the widest word's. */
+    val layoutWidth: Int,
+)
+
+/**
+ * The lines of [resolved] at [maxWidth] pixels, set the way CSS sets them where a word wider
+ * than its line is not broken inside: each line takes every word that fits, and a word wider
+ * than the line has a line of its own and overflows it. Null where that is what laying the
+ * text out at [maxWidth] does anyway, which is whenever its widest word fits.
+ *
+ * Laid out at [maxWidth], Compose would break the wide word where the line ends. Laid out at
+ * the wide word's width, the other lines would take more words than fit. So the lines are
+ * fitted here, at the line breaker's own opportunities and with the widths of an unbroken
+ * layout, and each one is ended with a line separator; laid out at [KeptWords.layoutWidth]
+ * the text then breaks exactly there. The separators steer the layout only: [spokenText]
+ * leaves them out, as it does the joiners [breakText] puts in.
+ *
+ * Text with right to left letters is left to Compose: the widths here are read along one
+ * direction.
+ */
+internal fun keepWordsWhole(
+    resolved: ResolvedText,
+    maxWidth: Int,
+    density: Density,
+    fontFamilyResolver: FontFamily.Resolver,
+): KeptWords? {
+    if (!resolved.keepWords || maxWidth == Constraints.Infinity) return null
+    val string = resolved.text.text
+    val intrinsics = MultiParagraphIntrinsics(resolved.text, resolved.style, resolved.placeholders, density, fontFamilyResolver)
+    if (intrinsics.minIntrinsicWidth <= maxWidth || string.any(::rightToLeft)) return null
+    val unbroken = MultiParagraph(
+        intrinsics,
+        Constraints.fitPrioritizingWidth(0, ceil(intrinsics.maxIntrinsicWidth).toInt() + 1, 0, Constraints.Infinity),
+    )
+    fun x(offset: Int): Float = unbroken.getHorizontalPosition(offset, usePrimaryDirection = true)
+    // How wide a line from [from] to [to] is: the spaces it ends with hang past its end.
+    fun width(from: Int, to: Int): Float {
+        var end = to
+        while (end > from && string[end - 1].isWhitespace()) end--
+        return if (end == from) 0f else kotlin.math.abs(x(end) - x(from))
+    }
+    val breaks = ArrayList<Int>()
+    // Taken from the words themselves, without the space after them. The paragraph's own
+    // narrowest width counts that space in, and the text would be laid out that much wider
+    // than its widest word.
+    var widest = 0f
+    var start = 0
+    // The farthest opportunity the line from [start] reaches within [maxWidth], or -1.
+    var fits = -1
+    val ends = lineBreakOpportunities(string)
+    var index = 0
+    while (index < ends.size) {
+        val end = ends[index]
+        val ended = string[end - 1].let { it == '\n' || it == '\r' || it == LINE_SEPARATOR || it == '\u2029' }
+        val wide = width(start, end)
+        when {
+            wide <= maxWidth -> {
+                if (ended) { start = end; fits = -1 } else fits = end
+                index++
+            }
+            fits > start -> {
+                breaks += fits
+                start = fits
+                fits = -1
+            }
+            else -> {
+                // A word wider than the line: alone on it, and whole.
+                widest = maxOf(widest, wide)
+                if (!ended && end < string.length) breaks += end
+                start = end
+                fits = -1
+                index++
+            }
+        }
+    }
+    val fitted = if (breaks.isEmpty()) {
+        resolved
+    } else {
+        val text = AnnotatedString.Builder(string.length + breaks.size).run {
+            var from = 0
+            for (at in breaks) {
+                append(resolved.text.subSequence(from, at))
+                append(LINE_SEPARATOR)
+                from = at
+            }
+            append(resolved.text.subSequence(from, string.length))
+            toAnnotatedString()
+        }
+        // An offset of the text moves by the separators put in before it.
+        fun moved(offset: Int, upTo: Boolean): Int = offset + breaks.count { if (upTo) it < offset else it <= offset }
+        ResolvedText(
+            text = text,
+            style = resolved.style,
+            softWrap = resolved.softWrap,
+            maxLines = resolved.maxLines,
+            overflow = resolved.overflow,
+            placeholders = resolved.placeholders.map {
+                AnnotatedString.Range(it.item, moved(it.start, upTo = false), moved(it.end, upTo = true))
+            },
+            inlineContent = resolved.inlineContent,
+            minContentText = resolved.minContentText,
+            minContentPlaceholders = resolved.minContentPlaceholders,
+            runsProblem = resolved.runsProblem,
+            problems = resolved.problems,
+            runFeaturesProblem = resolved.runFeaturesProblem,
+            ignoredFonts = resolved.ignoredFonts,
+            keepWords = true,
+        )
+    }
+    return KeptWords(fitted, maxOf(maxWidth, ceil(widest).toInt()))
+}
+
+/** A letter of a script written right to left: Hebrew, Arabic, Syriac, Thaana and their forms. */
+private fun rightToLeft(char: Char): Boolean {
+    val code = char.code
+    return code in 0x0590..0x08FF || code in 0xFB1D..0xFDFF || code in 0xFE70..0xFEFF
+}
+
 internal fun breakText(text: String, mode: BreakMode): BrokenText {
     if (mode == BreakMode.Normal || text.length < 2) return BrokenText(text, null)
     val out = StringBuilder(text.length + text.length / 2)
@@ -552,6 +916,8 @@ private fun annotate(
     runs: List<TextRun>,
     /** The features of the runs that name any, by index into [runs]. */
     runFeatures: Map<Int, String>,
+    /** The sizes and letter spacing of the runs that set any, by index into [runs]. */
+    runMetrics: Map<Int, SpanMetric>,
     mode: BreakMode,
     chain: FontChain?,
     tracking: TextTracking?,
@@ -592,7 +958,16 @@ private fun annotate(
             val runChain = input.runFonts[index]
                 ?.takeIf { input.noRole && run.role == null }
                 ?.let { resolveFontChain(it, assets, problems) }
-            val spacing = if (input.noRole) runSpacing(input, run, runChain, tracking, theme) else null
+            // A run of text with no role may set its own size and letter spacing too, and
+            // here as well the role wins where the run has one. NaN leaves either to the text.
+            val metric = runMetrics[index]?.takeIf { input.noRole && run.role == null }
+            val metricSize = metric?.fontSize?.takeUnless { it.isNaN() }
+            val metricSpacing = metric?.letterSpacing?.takeUnless { it.isNaN() }
+            val spacing = when {
+                metricSpacing != null -> metricSpacing
+                input.noRole -> runSpacing(input, run, runChain, tracking, theme, metricSize)
+                else -> null
+            }
             // A span's features replace the paragraph's for its letters, they are not added
             // to them. So a run that names features is given the text's as well, with its
             // own after them, where a tag both name takes the run's value. A run that names
@@ -605,6 +980,7 @@ private fun annotate(
                 sized,
                 spacing?.let(sized) ?: TextUnit.Unspecified,
                 features,
+                metricSize?.let(sized),
             )
             addStyle(style, from, to)
             runChain?.spans(broken.text.substring(from, to))?.forEach { span ->
@@ -634,8 +1010,10 @@ private fun runSpacing(
     runChain: FontChain?,
     tracking: TextTracking?,
     theme: ResolvedTheme,
+    /** The size the run set for itself, which it is tracked at in place of the text's. */
+    ownSize: Float? = null,
 ): Float? {
-    val size = run.role?.let { theme.type(it).size } ?: input.fontSize ?: TextInput.NO_ROLE_FONT_SIZE
+    val size = ownSize ?: run.role?.let { theme.type(it).size } ?: input.fontSize ?: TextInput.NO_ROLE_FONT_SIZE
     if (runChain != null) {
         val weight = if (run.bold) FontWeight.Bold.weight else input.fontWeight ?: TextInput.NO_ROLE_FONT_WEIGHT
         val face = fontTracking(runChain.primary, weight, input.italic || run.italic)
@@ -643,7 +1021,8 @@ private fun runSpacing(
         val letterSpacing = input.letterSpacing ?: 0f
         return letterSpacing + (face?.table?.em(size)?.times(size) ?: 0f)
     }
-    if (tracking == null || run.role == null) return null
+    // A run at the text's own size is tracked as the text is, by the text's style.
+    if (tracking == null || (run.role == null && ownSize == null)) return null
     return tracking.spacing(size)
 }
 
@@ -659,6 +1038,8 @@ private fun spanStyle(
     sized: (Float) -> TextUnit,
     letterSpacing: TextUnit = TextUnit.Unspecified,
     fontFeatures: String? = null,
+    /** The size a run of text with no role set for itself, which no role can then give. */
+    fontSize: TextUnit? = null,
 ): SpanStyle {
     return SpanStyle(
         color = run.color?.let(theme::color) ?: androidx.compose.ui.graphics.Color.Unspecified,
@@ -667,7 +1048,7 @@ private fun spanStyle(
         background = runBackground(run, theme),
         fontWeight = if (run.bold) FontWeight.Bold else null,
         fontStyle = if (run.italic) FontStyle.Italic else null,
-        fontSize = run.role?.let { sized(theme.type(it).size) } ?: TextUnit.Unspecified,
+        fontSize = run.role?.let { sized(theme.type(it).size) } ?: fontSize ?: TextUnit.Unspecified,
         fontFamily = family,
         letterSpacing = letterSpacing,
         fontFeatureSettings = fontFeatures,
@@ -757,9 +1138,102 @@ private fun startOf(
     return paragraph.getHorizontalPosition(offset, usePrimaryDirection = true)
 }
 
-/** What a `Text` node says about how it is set, read off its properties. */
+/**
+ * The properties a `Text` node's [TextInput] is read from. [textInput] keeps the value each
+ * of them held when it last built one, and builds again only when one of them holds another.
+ */
+private val TEXT_INPUT_PROPERTIES = arrayOf(
+    PropertyKind.Text,
+    PropertyKind.Spans,
+    PropertyKind.SpanFonts,
+    PropertyKind.TypeRole,
+    PropertyKind.FontSize,
+    PropertyKind.FontWeight,
+    PropertyKind.LetterSpacing,
+    PropertyKind.LineHeight,
+    PropertyKind.MaxLines,
+    PropertyKind.SoftWrap,
+    PropertyKind.TabSize,
+    PropertyKind.WordBreak,
+    PropertyKind.OverflowWrap,
+    PropertyKind.AbsoluteSize,
+    PropertyKind.Font,
+    PropertyKind.Color,
+    PropertyKind.TextAlign,
+    PropertyKind.Overflow,
+)
+
+/**
+ * The [TextInput] a node last gave, and everything it was read from.
+ *
+ * Reading a text's input decodes its runs and its fonts and builds a dozen objects, and
+ * the text is read on every composition of it. Kept here, a composition in which nothing
+ * the text is set from has changed reads the same input again and allocates nothing.
+ */
+internal class TextInputCache {
+    /** What each of [TEXT_INPUT_PROPERTIES] held, by position, compared by identity. */
+    val sources = arrayOfNulls<PropertyValue>(TEXT_INPUT_PROPERTIES.size)
+    var spanFontFeatures: Map<Int, String>? = null
+    var spanMetrics: Map<Int, SpanMetric>? = null
+    var fontFeatures: String? = null
+    var inheritedStyle: dev.darkpyonix.composerust.ui.node.InheritedTextStyle? = null
+
+    /** Null until the first read, and while a read that found a change is building. */
+    var input: TextInput? = null
+}
+
+/**
+ * What a `Text` node says about how it is set, read off its properties.
+ *
+ * The same instance comes back for as long as none of what it was read from has changed,
+ * so a text read on every composition allocates nothing when it stays as it was. Every
+ * property is still read on every call, so a composition that reads the text is told of a
+ * change to any of them exactly as it would be if the input were built each time.
+ */
 internal fun Node.textInput(
     inheritedStyle: dev.darkpyonix.composerust.ui.node.InheritedTextStyle? = null,
+): TextInput {
+    val cache = textInputCache ?: TextInputCache().also { textInputCache = it }
+    val sources = cache.sources
+    var changed = false
+    for (index in TEXT_INPUT_PROPERTIES.indices) {
+        val value = property(TEXT_INPUT_PROPERTIES[index])
+        if (value !== sources[index]) {
+            sources[index] = value
+            changed = true
+        }
+    }
+    // All made when their property arrived and kept on the node. Never read from the
+    // bytes here: a table that was refused stays refused.
+    val spanFeatures = spanFontFeatures
+    val metrics = spanMetrics
+    val features = fontFeatures
+    val kept = cache.input
+    if (!changed && kept != null && spanFeatures === cache.spanFontFeatures &&
+        metrics === cache.spanMetrics && features === cache.fontFeatures && inheritedStyle == cache.inheritedStyle
+    ) {
+        return kept
+    }
+    // Cleared first, so a build that throws leaves nothing to be taken for current.
+    cache.input = null
+    val input = buildTextInput(inheritedStyle, spanFeatures, metrics, features)
+    cache.spanFontFeatures = spanFeatures
+    cache.spanMetrics = metrics
+    cache.fontFeatures = features
+    cache.inheritedStyle = inheritedStyle
+    cache.input = input
+    return input
+}
+
+/**
+ * The input built afresh. Reads no property outside [TEXT_INPUT_PROPERTIES]: one read here
+ * and missing there is a change [textInput] would never see.
+ */
+private fun Node.buildTextInput(
+    inheritedStyle: dev.darkpyonix.composerust.ui.node.InheritedTextStyle?,
+    spanFeatures: Map<Int, String>?,
+    metrics: Map<Int, SpanMetric>?,
+    features: String?,
 ): TextInput {
     val blob = (property(PropertyKind.Spans) as? PropertyValue.Bytes)?.value
     val decoded = blob?.let(::decodeRuns)
@@ -768,15 +1242,15 @@ internal fun Node.textInput(
         text = text(PropertyKind.Text),
         runs = decoded ?: emptyList(),
         runFonts = bytes(PropertyKind.SpanFonts)?.let(SpanFontRecords::decodeBlob) ?: emptyMap(),
-        // Made when the table arrived and kept on the node. Never read from the bytes here:
-        // this runs on every composition, and a table that was refused stays refused.
-        runFontFeatures = spanFontFeatures ?: emptyMap(),
+        runFontFeatures = spanFeatures ?: emptyMap(),
+        runMetrics = metrics ?: emptyMap(),
         noRole = noRole,
         role = if (noRole) null else (typeRole() ?: inheritedStyle?.typeRole),
         fontSize = floatProp(PropertyKind.FontSize),
         fontWeight = intProp(PropertyKind.FontWeight)?.toInt() ?: inheritedStyle?.fontWeight,
         letterSpacing = letterSpacingProp(),
         lineHeight = lineHeightProp(),
+        lineHeightEm = lineHeightEmProp(),
         maxLines = maxLines(),
         softWrap = (property(PropertyKind.SoftWrap) as? PropertyValue.Bool)?.value != false,
         tabSize = intProp(PropertyKind.TabSize)?.toInt() ?: TextInput.DEFAULT_TAB_SIZE,
@@ -791,7 +1265,7 @@ internal fun Node.textInput(
         color = paintProp(PropertyKind.Color),
         textAlign = role(PropertyKind.TextAlign, TextAlign.entries.toTypedArray()),
         overflow = overflow(),
-        fontFeatures = fontFeatures,
+        fontFeatures = features,
     )
 }
 
@@ -905,6 +1379,19 @@ private fun runFeaturesProblem(features: Map<Int, String>, runs: Int): String? {
     for (run in features.keys) {
         if (run < 0 || run >= runs) {
             return "features are named for run $run where the text has $runs runs"
+        }
+    }
+    return null
+}
+
+/**
+ * What is wrong with the runs a metrics table names, for a text of [runs] runs, or null
+ * where every one of them is a run the text has.
+ */
+internal fun runMetricsProblem(metrics: Map<Int, SpanMetric>, runs: Int): String? {
+    for (run in metrics.keys) {
+        if (run < 0 || run >= runs) {
+            return "sizes or letter spacing are set for run $run where the text has $runs runs"
         }
     }
     return null

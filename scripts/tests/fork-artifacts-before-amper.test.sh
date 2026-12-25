@@ -4,7 +4,7 @@
 # scripts/publish-skiko-awt.sh). When a build script runs the Kotlin toolchain before they are
 # there, the toolchain tries to download them, fails, and records the failure in its own cache.
 # From then on the build keeps failing with "Unable to download checksums of file
-# foundation-1.11.1-ext.5.pom" even after ~/.m2 holds the files, until someone finds that cache.
+# foundation-1.11.1-ext.6.pom" even after ~/.m2 holds the files, until someone finds that cache.
 #
 # So every script that resolves those versions checks ~/.m2 first and stops before the
 # toolchain runs. This proves it for each script by running it in a copy of the tree with the
@@ -62,7 +62,8 @@ fork_files() {
 tree="$work/tree"
 mkdir -p "$tree/renderer/desktop/scripts" "$tree/renderer/desktop/c" "$tree/renderer/scripts" \
     "$tree/scripts" "$tree/bin" "$tree/fork/extended/window/graalvm/graalvm-macos/native" \
-    "$tree/fork/extended/window/graalvm/graalvm-linux/c"
+    "$tree/fork/extended/window/graalvm/graalvm-linux/c" \
+    "$tree/fork/extended/window/linux-shared/c"
 cp "$repo"/renderer/desktop/scripts/*.sh "$tree/renderer/desktop/scripts/"
 cp "$repo/renderer/scripts/build-compose.sh" "$tree/renderer/scripts/"
 cp "$repo/renderer/scripts/require-symlinks.sh" "$tree/renderer/scripts/"
@@ -70,6 +71,9 @@ cp "$repo/renderer/scripts/require-symlinks.sh" "$tree/renderer/scripts/"
     cp "$repo/renderer/scripts/require-fork-artifacts.sh" "$tree/renderer/scripts/"
 [[ -f "$repo/renderer/scripts/fork-dependencies.sh" ]] &&
     cp "$repo/renderer/scripts/fork-dependencies.sh" "$tree/renderer/scripts/"
+# The build scripts choose the web content variant first, before anything else runs.
+[[ -f "$repo/renderer/scripts/webview-variant.sh" ]] &&
+    cp "$repo/renderer/scripts/webview-variant.sh" "$tree/renderer/scripts/"
 for module in macos desktop linux; do
     mkdir -p "$tree/renderer/$module"
     cp "$repo/renderer/$module/module.yaml" "$tree/renderer/$module/"
@@ -77,7 +81,8 @@ done
 touch "$tree/renderer/desktop/c/renderer_entry.c" "$tree/renderer/desktop/c/macos_main_thread.m" \
     "$tree/renderer/desktop/c/macos_notifications.m" \
     "$tree/fork/extended/window/graalvm/graalvm-macos/native/appkit_window.m" \
-    "$tree/fork/extended/window/graalvm/graalvm-linux/c/x11_window.c"
+    "$tree/fork/extended/window/graalvm/graalvm-linux/c/x11_window.c" \
+    "$tree/fork/extended/window/linux-shared/c/x11_native_views.c"
 
 calls="$work/calls"
 stub() {

@@ -41,17 +41,21 @@ impl Recomposer {
     /// A runtime for `content`, composed by [`Recomposer::rebuild`].
     pub fn new(content: impl Fn() + 'static) -> Self {
         let composition = Composition::new();
-        let (window, design, permission) = {
+        let (window, design, permission, lifecycle, power, reduced_motion) = {
             let composer = composition.composer.borrow();
             (
                 composer.ambient.window,
                 composer.ambient.design,
                 composer.ambient.permission,
+                composer.ambient.lifecycle,
+                composer.ambient.power,
+                composer.ambient.reduced_motion,
             )
         };
         // The values themselves stay in the modules the Host publishes them to. A state
         // per value is what lets a composable read one and be run again when it moves,
         // and the subscription is what moves it.
+        let owner = std::thread::current().id();
         let subscriptions: Vec<Box<dyn Any>> = vec![
             Box::new(crate::window::subscribe(Arc::new(move || {
                 window.set(crate::window::window_size())
@@ -61,6 +65,26 @@ impl Recomposer {
             }))),
             Box::new(crate::notification::subscribe_permission(Arc::new(
                 move || permission.set(crate::notification::notification_permission()),
+            ))),
+            // These two are process-wide, because a worker thread reads them too. A
+            // composition's states belong to the thread that composes it, so only a
+            // report on that thread moves them.
+            Box::new(crate::app_state::subscribe_app_lifecycle(Arc::new(
+                move || {
+                    if std::thread::current().id() == owner {
+                        lifecycle.set(crate::app_state::app_lifecycle());
+                    }
+                },
+            ))),
+            Box::new(crate::app_state::subscribe_power_mode(Arc::new(
+                move || {
+                    if std::thread::current().id() == owner {
+                        power.set(crate::app_state::power_mode());
+                    }
+                },
+            ))),
+            Box::new(crate::animation::subscribe_reduced_motion(Arc::new(
+                move || reduced_motion.set(crate::animation::reduced_motion()),
             ))),
         ];
         Self {
@@ -87,6 +111,26 @@ impl Recomposer {
             .borrow()
             .writer
             .size_token(node_id)
+    }
+
+    /// Every node the composition asked to have measured, with the application's name
+    /// for it, as `(node_id, token)` in `node_id` order: the other direction of
+    /// [`Recomposer::size_token`]. A node that left the tree is not listed after the
+    /// frame that removed it.
+    ///
+    /// A runtime that wraps this one and writes a tree of its own under a composable's
+    /// node finds that node here, by the token the composable gave
+    /// `Modifier.observe_size`. That works under three conditions:
+    ///
+    /// - the composable emits no children under that node in any recomposition, because
+    ///   the composition counts only its own children when it places an `Insert` or a
+    ///   `Move`, and children of another writer there would shift its indices;
+    /// - the other writer uses node ids the composition never allocates;
+    /// - when the composition removes the node, the Renderer drops the other writer's
+    ///   subtree with it and nobody tells that writer, which notices by the node going
+    ///   missing from this list.
+    pub fn observed_nodes(&self) -> Vec<(u32, u32)> {
+        self.composition.composer.borrow().writer.observed_nodes()
     }
 
     /// Composes the whole tree. Called once, on a fresh runtime.
@@ -135,7 +179,7 @@ impl Recomposer {
         // handler's node is in.
         let window = with_composer(|composer| composer.writer.window_of(node)).unwrap_or(0);
         let _window = crate::windows::DispatchWindow::enter(window);
-        deliver(&callback, &event.payload)
+        deliver(&callback, node, &event.payload)
     }
 
     /// Runs code the application handed to the Host, a message's action for one, with
@@ -189,9 +233,16 @@ impl Recomposer {
         effects::apply_effects();
         drain_graveyard();
         effects::poll_woken();
-        // Focus asked for by the handlers, the composition or its effects goes out last,
-        // once every node it may name has been placed.
+        // A text given to a field and focus asked for by the handlers, the composition or
+        // its effects go out last, once every node they may name has been placed.
+        with_composer(Composer::flush_text_requests);
         with_composer(Composer::flush_focus_requests);
+        // Formatting asked of rich text fields goes out with it, for the same reason.
+        with_composer(Composer::flush_rich_requests);
+        // So do requests to scroll a lazy list, which may name a list composed this round.
+        with_composer(Composer::flush_scroll_requests);
+        // So do commands to a media player, which may name a player composed this round.
+        with_composer(Composer::flush_media_requests);
         // Whatever was written during this round, by the composition, an effect or a
         // future, is the next frame's.
         let pending = with_composer(|composer| {
@@ -245,6 +296,21 @@ impl ComposeHost {
             let content = Arc::clone(&content);
             Box::new(Recomposer::new(move || content())) as Box<dyn Runtime>
         }))
+    }
+
+    /// A Host for a closure in the given theme (used by offscreen preview rendering).
+    pub fn with_content_and_theme(
+        content: impl Fn() + Send + Sync + 'static,
+        theme: Theme,
+    ) -> Self {
+        let content = Arc::new(content);
+        Self(Host::with_theme(
+            move || {
+                let content = Arc::clone(&content);
+                Box::new(Recomposer::new(move || content())) as Box<dyn Runtime>
+            },
+            theme,
+        ))
     }
 }
 
@@ -321,15 +387,31 @@ pub fn application(content: fn()) {
     launch(content);
 }
 
+/// What a nested scroll handler took, as the one `i64` a `dispatch_event` returns: the bits
+/// of `x` in the low 32 bits and those of `y` in the high 32, the way the schema packs two
+/// `f32` into a `u64` elsewhere. Nothing taken is 0, the answer of a Host that never answers.
+pub(crate) fn nested_scroll_answer((x, y): (f32, f32)) -> i64 {
+    ((u64::from(y.to_bits()) << 32) | u64::from(x.to_bits())) as i64
+}
+
 /// Calls a handler with an event's payload, converted to what the handler takes.
-fn deliver(callback: &EventCallback, payload: &EventPayload<'_>) -> Result<i64, ProtocolError> {
+fn deliver(
+    callback: &EventCallback,
+    node: u32,
+    payload: &EventPayload<'_>,
+) -> Result<i64, ProtocolError> {
+    // Only a web view's reports need the node: a request and its answer are numbered per
+    // node.
+    #[cfg(not(feature = "webview"))]
+    let _ = node;
     match (callback, payload) {
         (
             EventCallback::Unit(handler),
             EventPayload::Clicked
             | EventPayload::FocusLost
             | EventPayload::FocusGained
-            | EventPayload::FilesEntered,
+            | EventPayload::FilesEntered
+            | EventPayload::FilesLeft,
         ) => (*handler.borrow_mut())(),
         (EventCallback::Text(handler), EventPayload::TextChanged(text))
         | (EventCallback::Text(handler), EventPayload::TextSubmitted(text)) => {
@@ -425,6 +507,121 @@ fn deliver(callback: &EventCallback, payload: &EventPayload<'_>) -> Result<i64, 
             width_dp: *width_dp,
             height_dp: *height_dp,
         }),
+        (EventCallback::TextFormat(handler), EventPayload::TextFormatAtSelection(format)) => {
+            (*handler.borrow_mut())(*format)
+        }
+        (
+            EventCallback::RichText(handler),
+            EventPayload::RichTextChanged {
+                text,
+                characters,
+                paragraphs,
+            },
+        ) => {
+            let document = crate::rich_text::RichDocument::from_wire(text, characters, paragraphs)
+                .map_err(ProtocolError::InvalidRichText)?;
+            (*handler.borrow_mut())(document)
+        }
+        (
+            EventCallback::Scroll(handler),
+            EventPayload::ScrollChanged {
+                item,
+                can_scroll_backward,
+                can_scroll_forward,
+                x_px,
+                y_px,
+                max_x_px,
+                max_y_px,
+                viewport_width_px,
+                viewport_height_px,
+                ..
+            },
+        ) => (*handler.borrow_mut())(super::composer::ScrollReport {
+            item: *item,
+            can_scroll_backward: *can_scroll_backward,
+            can_scroll_forward: *can_scroll_forward,
+            x_px: *x_px,
+            y_px: *y_px,
+            max_x_px: *max_x_px,
+            max_y_px: *max_y_px,
+            viewport_width_px: *viewport_width_px,
+            viewport_height_px: *viewport_height_px,
+        }),
+        (
+            EventCallback::Media(handler),
+            payload @ (EventPayload::MediaStateChanged { .. } | EventPayload::MediaPosition { .. }),
+        ) => {
+            if let Some(event) = crate::ui::MediaEvent::from_payload(payload) {
+                (*handler.borrow_mut())(event);
+            }
+        }
+        (EventCallback::MediaError(handler), payload @ EventPayload::MediaError { .. }) => {
+            if let Some(failure) = crate::ui::MediaFailure::from_payload(payload) {
+                (*handler.borrow_mut())(failure);
+            }
+        }
+        (EventCallback::TextInput(handler), EventPayload::TextInput { phase, text }) => {
+            // The decoder refuses a phase no variant has, but an event built in process has
+            // not been through it.
+            let phase = crate::TextInputPhase::from_wire(*phase).ok_or(
+                ProtocolError::InvalidValueKind((*phase).min(u32::from(u16::MAX)) as u16),
+            )?;
+            (*handler.borrow_mut())(crate::TextInput::new(phase, *text))
+        }
+        (EventCallback::Back(handler), EventPayload::BackRequested { source }) => {
+            let event = crate::BackRequested::new(*source);
+            (*handler.borrow_mut())(event.clone());
+            return Ok(i64::from(event.consumed()));
+        }
+        (
+            EventCallback::NestedScroll(handler),
+            EventPayload::NestedScroll {
+                phase,
+                source,
+                pointer_type,
+                available_x,
+                available_y,
+                consumed_x,
+                consumed_y,
+            },
+        ) => {
+            let event = crate::NestedScroll::new(
+                *phase,
+                *source,
+                *pointer_type,
+                (*available_x, *available_y),
+                (*consumed_x, *consumed_y),
+            );
+            (*handler.borrow_mut())(event.clone());
+            return Ok(nested_scroll_answer(event.consumed()));
+        }
+        // A web view's report, turned into what its handler takes. Only a navigation
+        // about to start reads the answer: a consumed one does not happen.
+        #[cfg(feature = "webview")]
+        (EventCallback::Web(handler), payload) => {
+            let Some(event) = crate::web_view::WebEvent::from_payload(node, payload) else {
+                return Err(ProtocolError::InvalidValueKind(0));
+            };
+            let consumed = (*handler.borrow_mut())(event);
+            return Ok(i64::from(consumed));
+        }
+        (EventCallback::Paste(handler), EventPayload::PasteRequested { status, len, text }) => {
+            let event = match *status {
+                crate::clipboard::read_status::TEXT => crate::PasteRequest::new(text),
+                crate::clipboard::read_status::TOO_LONG => {
+                    crate::PasteRequest::too_long(*len as usize)
+                }
+                // A paste is asked about only when there is text, so any other word is a
+                // newer or a broken Renderer, and a guess could insert what nobody saw.
+                other => {
+                    return Err(ProtocolError::InvalidValueKind(
+                        other.min(u32::from(u16::MAX)) as u16,
+                    ));
+                }
+            };
+            (*handler.borrow_mut())(event.clone());
+            return Ok(i64::from(event.consumed()));
+        }
         (EventCallback::Window(handler), payload) => {
             let Some(event) = crate::windows::WindowEvent::from_payload(payload) else {
                 return Err(ProtocolError::InvalidValueKind(0));

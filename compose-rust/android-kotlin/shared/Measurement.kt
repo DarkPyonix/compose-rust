@@ -22,16 +22,20 @@ import dev.darkpyonix.composerust.foundation.ResolvedText
 import dev.darkpyonix.composerust.foundation.TextInput
 import dev.darkpyonix.composerust.foundation.TextRun
 import dev.darkpyonix.composerust.foundation.fontFeatureSettings
+import dev.darkpyonix.composerust.foundation.keepWordsWhole
 import dev.darkpyonix.composerust.foundation.resolveText
+import dev.darkpyonix.composerust.foundation.runMetricsProblem
 import dev.darkpyonix.composerust.foundation.spanFontFeatureSettings
 import dev.darkpyonix.composerust.protocol.FontRefRecords
 import dev.darkpyonix.composerust.protocol.MeasureRecords
 import dev.darkpyonix.composerust.protocol.OverflowWrap
 import dev.darkpyonix.composerust.protocol.SpanFontRecords
+import dev.darkpyonix.composerust.protocol.SpanMetricRecords
 import dev.darkpyonix.composerust.protocol.SpanRecords
 import dev.darkpyonix.composerust.protocol.TYPE_ROLE_NONE
 import dev.darkpyonix.composerust.protocol.TypeRole
 import dev.darkpyonix.composerust.protocol.WordBreak
+import dev.darkpyonix.composerust.ui.lineHeightEm
 import dev.darkpyonix.composerust.ui.node.NodeTable
 import dev.darkpyonix.composerust.ui.node.RenderNode
 import dev.darkpyonix.composerust.ui.node.TableError
@@ -40,6 +44,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.ceil
 import kotlin.math.roundToInt
+import dev.darkpyonix.composerust.ui.widthPxRoundedUp
 
 /**
  * The Renderer's half of a measure call: how big a run of text, or a node the Host already
@@ -207,19 +212,37 @@ internal class MeasureContext(
         val width = Float.fromBits(requests.getInt(at + MeasureRecords.TEXT_WIDTH_AT))
         val resolved = resolveText(input, theme, table.assets, density, fontFamilyResolver, forMeasure = true)
         resolved.runsProblem?.let { table.report(TableError.UNSUPPORTED_PROPERTY, "text runs in a measure request: $it") }
-        resolved.problems.forEach { table.report(TableError.UNKNOWN_ASSET, it) }
+        // Once per call however many requests name the same missing font, as drawn text
+        // reports it once per node.
+        resolved.problems.forEach { table.reportOnce(TableError.UNKNOWN_ASSET, it) }
         resolved.ignoredFonts?.let { table.reportOnce(TableError.UNSUPPORTED_PROPERTY, "text fonts in a measure request: $it") }
         return when (constraint) {
             MeasureRecords.CONSTRAINT_MIN_CONTENT -> intrinsic(resolved, minimum = true, density)
             MeasureRecords.CONSTRAINT_MAX_CONTENT -> intrinsic(resolved, minimum = false, density)
             MeasureRecords.CONSTRAINT_AT_MOST -> {
                 if (width.isNaN() || width < 0f) return Measured.MALFORMED
+                // Rounded up as a text node's width is, so the text measured here is laid out
+                // at the same pixel width it is drawn at.
                 val maxWidth = if (width.isInfinite()) {
                     Constraints.Infinity
                 } else {
-                    (width * density.density).roundToInt()
+                    density.widthPxRoundedUp(width)
                 }
-                described(layout(resolved, maxWidth, density), width = null, density)
+                // A word wider than the line that CSS keeps whole: the lines are fitted as CSS
+                // fits them, and the answer is as wide as the widest, the word included.
+                val kept = keepWordsWhole(resolved, maxWidth, density, fontFamilyResolver)
+                if (kept != null) {
+                    val laid = layout(kept.resolved, kept.layoutWidth, density)
+                    // Cut to the width it is laid out at: the paragraph's own widest line
+                    // counts the space a kept word ends with, which hangs past the line's end.
+                    val widest = minOf(laid.multiParagraph.intrinsics.maxIntrinsicWidth, kept.layoutWidth.toFloat())
+                    return described(laid, width = widest / density.density, density)
+                }
+                val laid = layout(resolved, maxWidth, density)
+                // The width before Compose rounds it up to whole pixels: an HTML layout adds
+                // text widths up along a line, and whole pixels would add a pixel or two each.
+                val unrounded = minOf(laid.multiParagraph.intrinsics.maxIntrinsicWidth, maxWidth.toFloat())
+                described(laid, width = unrounded / density.density, density)
             }
             else -> Measured.MALFORMED
         }
@@ -457,11 +480,27 @@ internal class MeasureContext(
             if (malformed) return null
             parsed ?: emptyMap()
         }
+        // The entries of the same table the `SpanMetrics` property carries, read by the same
+        // decoder, so each run is measured at the size and spacing it is drawn with. A run
+        // index the text does not have makes the request one that cannot be answered.
+        val runMetrics = SpanMetricRecords.decode(
+            requests,
+            limit,
+            int(MeasureRecords.TEXT_SPAN_METRICS_OFFSET_AT),
+            int(MeasureRecords.TEXT_SPAN_METRICS_COUNT_AT),
+        ) { why ->
+            table.report(TableError.INVALID_SPAN_METRICS, "span metrics in measure request: $why")
+        } ?: return null
+        runMetricsProblem(runMetrics, runs.size)?.let { why ->
+            table.report(TableError.INVALID_SPAN_METRICS, "span metrics in measure request: $why")
+            return null
+        }
         return TextInput(
             text = text,
             runs = runs,
             runFonts = runFonts,
             runFontFeatures = runFontFeatures,
+            runMetrics = runMetrics,
             noRole = roleTag == TYPE_ROLE_NONE,
             role = role,
             fontSize = fontSize.takeIf { it > 0f },
@@ -469,6 +508,7 @@ internal class MeasureContext(
             italic = byte(MeasureRecords.TEXT_ITALIC_AT) != 0,
             letterSpacing = letterSpacing.takeUnless { it.isNaN() },
             lineHeight = lineHeight.takeUnless { it.isNaN() },
+            lineHeightEm = lineHeightEm(real(MeasureRecords.TEXT_LINE_HEIGHT_EM_AT)),
             maxLines = if (maxLines <= 0) Int.MAX_VALUE else maxLines,
             softWrap = byte(MeasureRecords.TEXT_WRAP_AT) != 0,
             tabSize = if (tabSize == 0) TextInput.DEFAULT_TAB_SIZE else tabSize,

@@ -101,6 +101,18 @@
       스크롤하면 목록의 항목만 다시 실행되고 그 위는 실행되지 않습니다. <code>LazyGrid!</code> 는
       <code>columns = n</code> 이나 <code>min_column_width = dp</code> 를 받습니다.
     </p>
+    <p id="scroll-state">
+      코드에서 목록을 스크롤하려면 <code>remember_lazy_list_state()</code>로 만든
+      <code>LazyListState</code>를 <code>state = s.clone()</code>으로 넘깁니다.
+      <code>scroll_to_item(index, offset_dp)</code>와 <code>animate_scroll_to_item</code>은 렌더러에게
+      그 항목으로 가 달라고 요청하고, 렌더러는 그곳의 창을 요청합니다. 그래서 1만 행의 끝으로 뛰어도
+      화면에 보이는 행만 구성됩니다. 상태는 <code>first_visible_item()</code>,
+      <code>first_visible_item_offset()</code>, <code>viewport_size()</code>,
+      <code>can_scroll_backward()</code>, <code>can_scroll_forward()</code>를 읽습니다.
+      <code>can_scroll_forward()</code>는 끝이 보이는 동안 <code>false</code>입니다. 새 항목을
+      따라갈지는 앱이 정합니다. 새 항목이 오면 <code>can_scroll_forward()</code>가
+      <code>false</code>일 때만 그 항목으로 스크롤하므로, 위로 스크롤해 둔 독자는 그 자리에 머뭅니다.
+    </p>
     <p>
       <a href="https://github.com/DarkPyonix/compose-rust/tree/main/samples/todo"><code>todo</code></a>
       샘플은 <code>LazyColumn</code> 에 5천 행을 채우고,

@@ -1,6 +1,8 @@
 package dev.darkpyonix.composerust.ui
 
 import androidx.compose.animation.animateContentSize
+import dev.darkpyonix.composerust.ui.node.SpringTiming
+import dev.darkpyonix.composerust.ui.node.WebAnimationTiming
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -9,8 +11,11 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import dev.darkpyonix.composerust.runtime.LocalWindowDragExclusion
 import dev.darkpyonix.composerust.runtime.LocalWindowDrag
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.delay
@@ -19,6 +24,7 @@ import kotlinx.coroutines.Job
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.FocusInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -26,6 +32,9 @@ import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -47,8 +56,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.composed
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalDensity
 import dev.darkpyonix.composerust.protocol.WindowHeightClass
@@ -65,10 +77,11 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import dev.darkpyonix.composerust.foundation.LocalOverlayFocusStack
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Outline
@@ -80,28 +93,30 @@ import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
-import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.constrainWidth
+import kotlin.math.ceil
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
-import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
 import androidx.compose.ui.unit.dp
 import dev.darkpyonix.composerust.protocol.HostEvent
 import dev.darkpyonix.composerust.protocol.Modifier as ProtocolModifier
+import dev.darkpyonix.composerust.design.PressLook
 import dev.darkpyonix.composerust.design.ResolvedTheme
 import dev.darkpyonix.composerust.design.glassLift
 import dev.darkpyonix.composerust.design.glassSurface
+import dev.darkpyonix.composerust.foundation.hostBackdrop
 import dev.darkpyonix.composerust.runtime.EventDispatcher
 import dev.darkpyonix.composerust.ui.node.TableError
+import dev.darkpyonix.composerust.ui.node.blurredShadow
 
 /**
  * Rebuilds a Compose `Modifier` chain from the Host's modifier value list.
@@ -125,6 +140,18 @@ internal fun List<ProtocolModifier>.toComposeModifier(
     allowPadding: Boolean = true,
     pointerEvents: Modifier? = null,
     motionFinished: ((initialValue: IntSize, targetValue: IntSize) -> Unit)? = null,
+    /**
+     * Where a press on this node puts its scale, for a node that can be pressed. The scale
+     * is applied here, outside everything the node draws, so its fill, border and shadow
+     * shrink with its content and the tint laid over them still covers them exactly.
+     */
+    pressScale: PressScale? = null,
+    /**
+     * Whether a width is rounded up to whole device pixels rather than to the nearest: a
+     * text's. A Host gives a text the unrounded width it measured, and that width rounded
+     * down would wrap its last word onto a line of its own.
+     */
+    roundWidthUp: Boolean = false,
 ): Modifier {
     // The last Shape or ShapeRole in the list is what clips, what the border
     // follows and what the background fills, whatever their order in the chain.
@@ -142,7 +169,12 @@ internal fun List<ProtocolModifier>.toComposeModifier(
     // came last, after the padding and the clip, and a glass composer was drawn as a
     // capsule inside its own padding with the lift cut off at the edge.
     val material = lastOrNull { it is ProtocolModifier.Material } as ProtocolModifier.Material?
-    val surface = if (material == null) {
+    // The application's own blur is a surface too, and where a node has both it is the one
+    // that is drawn: it was chosen for this node, and the material was left to the system.
+    val backdrop = lastOrNull { it is ProtocolModifier.Backdrop } as ProtocolModifier.Backdrop?
+    val surface = if (backdrop != null) {
+        Modifier.hostBackdrop(backdrop.blurDp, backdrop.saturation, theme.color(backdrop.tint), shape)
+    } else if (material == null) {
         Modifier
     } else {
         // Resolved by the running design system, which answers with blur where it blurs
@@ -166,6 +198,7 @@ internal fun List<ProtocolModifier>.toComposeModifier(
     var alphaSeen = false
     var backgroundSeen = false
     var transformSeen = false
+    var transform3DSeen = false
     var borderSeen = false
     var pressableAttached = false
     fun attachPressableIfNeeded(chain: Modifier): Modifier {
@@ -183,6 +216,7 @@ internal fun List<ProtocolModifier>.toComposeModifier(
             hoverStyle,
             focusRing,
             pressStyle,
+            pressScale,
         )
     }
     // A paint laid over the node, in the same outline its background fills. It goes in
@@ -236,9 +270,60 @@ internal fun List<ProtocolModifier>.toComposeModifier(
         ?.takeIf { it.isFinite() && it != 1f }
         ?.let { alpha -> Modifier.hoverFade(containerEnabled, alpha.coerceIn(0f, 1f)) }
         ?: Modifier
-    val outermost = hoverFade.then(
+    // An alpha mask covers everything the node draws, its surface, shadow, background,
+    // border and children, as one composited group, so it goes outside all of them whatever
+    // slot it came in. It goes inside the node's transform, opacity and offset, the way CSS
+    // masks an element in its own box: the mask turns and moves with the node, and fading
+    // the masked group is the same as masking the faded one.
+    val mask = (lastOrNull { it is ProtocolModifier.Mask } as ProtocolModifier.Mask?)
+        ?.takeIf { maskFlagsAreKnown(it.flags) }
+    val maskLayer = if (mask == null) {
+        Modifier
+    } else {
+        val maskPaint = dev.darkpyonix.composerust.protocol.Paint.Asset(mask.brush)
+        theme.brush(maskPaint)?.let { brush -> Modifier.alphaMask(brush, mask) }
+            ?: Modifier.composed {
+                reportUnknownBrush(nodeId, maskPaint, dispatcher, "so node $nodeId was drawn without its mask")
+            }
+    }
+    val maskAfter = if (mask == null) {
+        -1
+    } else {
+        indexOfLast {
+            it is ProtocolModifier.Transform || it is ProtocolModifier.Transform3D ||
+                it is ProtocolModifier.Alpha || it is ProtocolModifier.Offset
+        }
+    }
+    // A size motion moves the node's own bounds and keeps what is inside them where it was
+    // laid out, so it goes outside every size the node was given, where it can see the
+    // size they ask for and report a different one. The surface is outside it and follows
+    // the moving bounds; everything else is cut by them.
+    val sizeMotion = lastOrNull { it is ProtocolModifier.SizeMotion } as ProtocolModifier.SizeMotion?
+    val sizeMotionLayer = if (sizeMotion == null || sizeMotionProblem(sizeMotion) != null) {
+        Modifier
+    } else {
+        Modifier.sizeMotion(
+            sizeMotion,
+            theme,
+            targetWidthDp = sizeMotionTarget(width = true),
+            targetHeightDp = sizeMotionTarget(width = false),
+            clipShape = corners ?: shape,
+            finished = motionFinished,
+        )
+    }
+    val pressLayer = if (pressScale == null) {
+        Modifier
+    } else {
+        // Read in the draw pass, so a press redraws the node and does not recompose it.
+        Modifier.graphicsLayer {
+            val scale = pressScale.running?.value ?: 1f
+            scaleX = scale
+            scaleY = scale
+        }
+    }
+    val outermost = pressLayer.then(hoverFade).then(if (mask != null && maskAfter < 0) maskLayer else Modifier).then(
         if (pointerEvents != null && pointerAfter < 0) pointerEvents.then(surface) else surface,
-    )
+    ).then(sizeMotionLayer)
     val folded = foldIndexed(outermost) { index, chain, value ->
         val next = when (value) {
             is ProtocolModifier.WindowDrag -> chain.composed {
@@ -268,6 +353,10 @@ internal fun List<ProtocolModifier>.toComposeModifier(
                 }
             }
             is ProtocolModifier.PressFeedback -> chain
+            // Drawn as the node's surface, through `surface` above.
+            is ProtocolModifier.Backdrop -> chain
+            // Laid over everything the node draws, through `maskLayer` above.
+            is ProtocolModifier.Mask -> chain
             // Read through `hoverStyle`, `focusRing` and `pressStyle` above: they change how
             // the press, the hover and the focus are drawn, and on their own draw nothing.
             is ProtocolModifier.HoverStyle -> chain
@@ -292,9 +381,15 @@ internal fun List<ProtocolModifier>.toComposeModifier(
             is ProtocolModifier.MatchParentSize -> chain
             is ProtocolModifier.FillMaxWidth -> chain.fillMaxWidth()
             is ProtocolModifier.FillMaxHeight -> chain.fillMaxHeight()
-            is ProtocolModifier.Width -> chain.width(value.value.dp)
+            is ProtocolModifier.Width ->
+                if (roundWidthUp) chain.widthRoundedUp(value.value.dp) else chain.width(value.value.dp)
             is ProtocolModifier.Height -> chain.height(value.value.dp)
-            is ProtocolModifier.Size -> chain.size(value.width.dp, value.height.dp)
+            is ProtocolModifier.Size ->
+                if (roundWidthUp) {
+                    chain.widthRoundedUp(value.width.dp).height(value.height.dp)
+                } else {
+                    chain.size(value.width.dp, value.height.dp)
+                }
             is ProtocolModifier.SizeIn -> chain.sizeIn(
                 minWidth = if (value.minWidth.isNaN()) Dp.Unspecified else value.minWidth.dp,
                 maxWidth = if (value.maxWidth.isNaN()) Dp.Unspecified else value.maxWidth.dp,
@@ -320,7 +415,7 @@ internal fun List<ProtocolModifier>.toComposeModifier(
                 if (allowPress) {
                     chain.pressable(
                         nodeId, value.handlerId, containerEnabled, dispatcher, theme, shape, feedback, pressColor,
-                        hoverStyle, focusRing, pressStyle,
+                        hoverStyle, focusRing, pressStyle, pressScale,
                     )
                 } else {
                     chain
@@ -404,15 +499,25 @@ internal fun List<ProtocolModifier>.toComposeModifier(
             // calls the listener only for a run that finished, never for one a newer target
             // interrupted, and never for the first layout, which has nothing to animate. A
             // node without the handler passes no listener, which is the modifier it always had.
+            //
+            // A node that also has a size motion has its size moved by that, outside the
+            // chain, and reports through it, so the two never run on one size.
             is ProtocolModifier.Motion ->
-                chain.animateContentSize(theme.motion(value.role), finishedListener = motionFinished)
+                if (sizeMotion != null) {
+                    chain
+                } else {
+                    chain.animateContentSize(theme.motion(value.role), finishedListener = motionFinished)
+                }
+
+            // Applied outside the chain, through `sizeMotionLayer` above.
+            is ProtocolModifier.SizeMotion -> chain
 
             // What this node's surface is made of, drawn above at the outside of the chain.
             is ProtocolModifier.Material -> chain
 
             // Weight is parent data: it is applied by the Column or Row that owns this node,
             // not here. See `weightOf` and `Children` in RenderNode.kt.
-            is ProtocolModifier.Weight -> chain
+            is ProtocolModifier.Weight, is ProtocolModifier.WeightUnfilled -> chain
 
             // The elements an HTML and CSS screen is drawn with. The Host's layout engine has
             // already decided where every box goes and how big it is, so these place and
@@ -486,12 +591,29 @@ internal fun List<ProtocolModifier>.toComposeModifier(
             // exactly, so the layout is untouched and a pointer is tested against the shape
             // that is drawn. The plan is worked out here, once for each value of the record.
             is ProtocolModifier.Transform3D -> {
-                val plan = Transform3DPlan()
-                plan.solve(
-                    floatArrayOf(value.m0, value.m1, value.m2, value.m3, value.m4, value.m5, value.m6, value.m7, value.m8, value.m9, value.m10, value.m11, value.m12, value.m13, value.m14, value.m15),
-                    value.backfaceHidden,
-                )
-                chain.perspectiveTransform(plan, value.originX, value.originY)
+                val holder = if (!transform3DSeen) animated?.invoke() else null
+                transform3DSeen = true
+                val base = floatArrayOf(value.m0, value.m1, value.m2, value.m3, value.m4, value.m5, value.m6, value.m7, value.m8, value.m9, value.m10, value.m11, value.m12, value.m13, value.m14, value.m15)
+                if (holder != null && holder.transform3DAnimated.value) {
+                    // An animation plays on this matrix: the layers read what it shows in
+                    // the layer phase and solve it again there, once per new value, so the
+                    // node is neither composed nor measured again while it plays. The
+                    // origin and backface-visibility stay the modifier's.
+                    val plan = Transform3DPlan()
+                    var solvedVersion = Int.MIN_VALUE
+                    chain.changingPerspectiveTransform(value.originX, value.originY) {
+                        val version = holder.transform3DVersion.intValue
+                        if (version != solvedVersion) {
+                            solvedVersion = version
+                            plan.solve(if (holder.transform3DShown) holder.matrix3D else base, value.backfaceHidden)
+                        }
+                        plan
+                    }
+                } else {
+                    val plan = Transform3DPlan()
+                    plan.solve(base, value.backfaceHidden)
+                    chain.perspectiveTransform(plan, value.originX, value.originY)
+                }
             }
 
             // The node and everything in it are drawn into one layer first, and the layer is
@@ -510,7 +632,8 @@ internal fun List<ProtocolModifier>.toComposeModifier(
                 }
             }
         }
-        if (index == pointerAfter && pointerEvents != null) next.then(pointerEvents) else next
+        val masked = if (index == maskAfter) next.then(maskLayer) else next
+        if (index == pointerAfter && pointerEvents != null) masked.then(pointerEvents) else masked
     }
     return beforePadding(attachUnboundedWidthIfNeeded(folded))
 }
@@ -727,6 +850,8 @@ private fun Modifier.reportUnknownBrush(
     nodeId: Int,
     paint: dev.darkpyonix.composerust.protocol.Paint,
     dispatcher: EventDispatcher,
+    /** What became of the node for want of the brush, as the end of the report's sentence. */
+    consequence: String = "so node $nodeId was not painted",
 ): Modifier {
     val assetId = (paint as? dev.darkpyonix.composerust.protocol.Paint.Asset)?.assetId ?: return this
     LaunchedEffect(nodeId, assetId) {
@@ -735,7 +860,7 @@ private fun Modifier.reportUnknownBrush(
                 nodeId = nodeId,
                 handlerId = 0,
                 code = TableError.UNKNOWN_ASSET,
-                message = "brush $assetId is not registered, so node $nodeId was not painted",
+                message = "brush $assetId is not registered, $consequence",
             ),
         )
     }
@@ -1022,35 +1147,16 @@ private fun Modifier.boxShadow(
             }
         }
     }
-    // CSS's blur radius is twice the standard deviation of the Gaussian it blurs with. The
-    // shape is drawn into a layer with room for the blur around it, and the layer is
-    // blurred as a whole.
-    val sigma = blur / 2f
-    val margin = ceil(3f * sigma)
-    val layer = obtainGraphicsLayer()
-    layer.record(
-        this,
-        layoutDirection,
-        IntSize(ceil(shadowWidth + 2f * margin).toInt(), ceil(shadowHeight + 2f * margin).toInt()),
-    ) {
-        translate(margin, margin) { drawPath(shapePath, brush) }
-    }
-    layer.renderEffect = BlurEffect(composeBlurRadius(sigma), composeBlurRadius(sigma), TileMode.Decal)
+    // CSS's blur radius is twice the standard deviation of the Gaussian it blurs with. How the
+    // shape is blurred is the platform's: one path with a blurring paint on the Skia
+    // renderers, a blurred layer on Android.
+    val drawShadow = blurredShadow(shapePath, brush, blur / 2f, shadowWidth, shadowHeight)
     onDrawBehind {
         clipPath(boxPath, ClipOp.Difference) {
-            translate(dx - spread - margin, dy - spread - margin) { drawLayer(layer) }
+            translate(dx - spread, dy - spread) { drawShadow() }
         }
     }
 }
-
-/**
- * The radius Compose's blur takes for a Gaussian of standard deviation [sigma].
- *
- * Compose turns a blur radius r into a deviation of 0.57735 r + 0.5, the conversion Skia
- * and Android both use, so this is that conversion run backwards. Below half a pixel there
- * is nothing to blur.
- */
-private fun composeBlurRadius(sigma: Float): Float = max(0f, (sigma - 0.5f) / 0.57735f)
 
 /**
  * A corner radius after a shadow's spread, as CSS Backgrounds 3 gives it: a radius of zero
@@ -1067,11 +1173,19 @@ private fun spreadRadius(radius: Float, spread: Float): Float = when {
     }
 }
 
+/** The weight this node asked its parent layout for, and whether it fills its share. */
+internal data class ChildWeight(val value: Float, val fill: Boolean)
+
 /** The weight this node asked its parent layout for, or null. */
-internal fun List<ProtocolModifier>.weightOf(): Float? =
-    lastOrNull { it is ProtocolModifier.Weight }
-        ?.let { (it as ProtocolModifier.Weight).value }
-        ?.takeIf { it > 0f }
+internal fun List<ProtocolModifier>.weightOf(): ChildWeight? =
+    lastOrNull { it is ProtocolModifier.Weight || it is ProtocolModifier.WeightUnfilled }
+        ?.let {
+            when (it) {
+                is ProtocolModifier.Weight -> if (it.value > 0f) ChildWeight(it.value, fill = true) else null
+                is ProtocolModifier.WeightUnfilled -> if (it.value > 0f) ChildWeight(it.value, fill = false) else null
+                else -> null
+            }
+        }
 
 /**
  * Makes a node a button: it takes keyboard focus, a click and Enter or Space run
@@ -1093,6 +1207,7 @@ internal fun Modifier.pressable(
     hoverStyle: ProtocolModifier.HoverStyle? = null,
     focusRing: ProtocolModifier.FocusRing? = null,
     pressStyle: ProtocolModifier.PressStyle? = null,
+    pressScale: PressScale? = null,
 ): Modifier = composed {
     val source = remember(nodeId, handlerId) { MutableInteractionSource() }
     val overlayFocusStack = LocalOverlayFocusStack.current
@@ -1100,7 +1215,7 @@ internal fun Modifier.pressable(
     this
         .focusRequester(focusRequester)
         .onFocusChanged { state -> overlayFocusStack.noteFocused(focusRequester, state.isFocused) }
-        .pressFeedback(source, enabled, theme, shape, pressColor, feedback, pressStyle)
+        .pressFeedback(source, enabled, theme, shape, pressColor, feedback, pressStyle, pressScale)
         .hoverable(source, enabled)
         .clickable(
             interactionSource = source,
@@ -1306,6 +1421,46 @@ internal fun pressInEasing(pressStyle: ProtocolModifier.PressStyle?): androidx.c
 
 internal fun pressReleaseDelay(elapsedMillis: Long): Long = (PRESS_MIN_MILLIS - elapsedMillis).coerceAtLeast(0)
 
+/**
+ * Where a ripple is at [progress] of its spread over a surface of [size]: the centre of its
+ * circle and the circle's radius, in px. It starts at [origin], three tenths of the longer
+ * side across, and ends centred on the surface and reaching its corners.
+ */
+internal fun rippleAt(size: Size, origin: Offset, progress: Float): Pair<Offset, Float> {
+    val t = progress.coerceIn(0f, 1f)
+    val centre = Offset(size.width / 2f, size.height / 2f)
+    val start = max(size.width, size.height) * RIPPLE_START_FRACTION
+    val end = kotlin.math.hypot(size.width, size.height) / 2f
+    return Offset(
+        origin.x + (centre.x - origin.x) * t,
+        origin.y + (centre.y - origin.y) * t,
+    ) to start + (end - start) * t
+}
+
+private const val RIPPLE_START_FRACTION = 0.3f
+private const val RIPPLE_SPREAD_MILLIS = 225
+private const val RIPPLE_IN_MILLIS = 75
+private const val RIPPLE_OUT_MILLIS = 150
+private val RIPPLE_EASING = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
+
+/**
+ * The scale a press gives a node, handed from where the press is heard to where the node is
+ * drawn. The press is heard inside the node's padding, and what shrinks is the whole node:
+ * its fill, its border and its shadow with its content.
+ */
+@Stable
+internal class PressScale {
+    /** The running scale, or null while the node has no press layer that shrinks it. */
+    var running: State<Float>? by mutableStateOf(null)
+}
+
+/**
+ * Draws the press of a pressable surface over its content, cut to [shape], from the presses
+ * [source] reports. Every surface the renderer lets a user press draws through here.
+ *
+ * What is drawn is the Host's when the surface carries a press modifier, and otherwise the
+ * design system's: a ripple from the pressed point, or the surface shrinking under a tint.
+ */
 internal fun Modifier.pressFeedback(
     source: MutableInteractionSource,
     enabled: Boolean,
@@ -1314,8 +1469,13 @@ internal fun Modifier.pressFeedback(
     ink: Color,
     feedback: ProtocolModifier.PressFeedback?,
     pressStyle: ProtocolModifier.PressStyle? = null,
+    outer: PressScale? = null,
 ): Modifier = composed {
     var visible by remember(source) { mutableStateOf(false) }
+    // Where the press landed, for a ripple to start from. Unspecified is the centre, which
+    // is what a key press gives.
+    var origin by remember(source) { mutableStateOf(Offset.Unspecified) }
+    var presses by remember(source) { mutableStateOf(0) }
     LaunchedEffect(source, enabled) {
         if (!enabled) {
             visible = false
@@ -1327,6 +1487,8 @@ internal fun Modifier.pressFeedback(
                     is PressInteraction.Press -> {
                         release?.cancel()
                         started = kotlin.time.TimeSource.Monotonic.markNow()
+                        origin = interaction.pressPosition
+                        presses += 1
                         visible = true
                     }
                     is PressInteraction.Release, is PressInteraction.Cancel -> {
@@ -1341,27 +1503,352 @@ internal fun Modifier.pressFeedback(
             }
         }
     }
-    val state = pressFeedbackTarget(visible, enabled, dev.darkpyonix.composerust.ui.node.platformReducedMotion(), theme.dark, feedback)
+    val reducedMotion = dev.darkpyonix.composerust.ui.node.platformReducedMotion()
+    val look = if (feedback == null && pressStyle == null) theme.rules.press(theme) else PressLook.ScaleAndTint
+    if (look is PressLook.Ripple) {
+        val spread = remember(source) { Animatable(0f) }
+        LaunchedEffect(source, presses, reducedMotion) {
+            if (presses == 0) return@LaunchedEffect
+            if (reducedMotion) {
+                spread.snapTo(1f)
+            } else {
+                spread.snapTo(0f)
+                spread.animateTo(1f, tween(RIPPLE_SPREAD_MILLIS, easing = RIPPLE_EASING))
+            }
+        }
+        val shown = enabled && visible
+        val alpha by animateFloatAsState(
+            targetValue = if (shown) look.alpha.coerceIn(0f, 1f) else 0f,
+            animationSpec = tween(if (shown) RIPPLE_IN_MILLIS else RIPPLE_OUT_MILLIS, easing = LinearEasing),
+        )
+        val clip = remember { Path() }
+        return@composed this.drawWithContent {
+            drawContent()
+            if (alpha > 0f && size.width > 0f && size.height > 0f) {
+                val from = if (origin.isSpecified) origin else Offset(size.width / 2f, size.height / 2f)
+                // Read in the draw pass, so a spreading ripple redraws and does not recompose.
+                val at = rippleAt(size, from, if (reducedMotion) 1f else spread.value)
+                clip.rewind()
+                clip.addOutline(shape.createOutline(size, layoutDirection, this))
+                clipPath(clip) { drawCircle(ink.copy(alpha = alpha), at.second, at.first) }
+            }
+        }
+    }
+    val state = pressFeedbackTarget(visible, enabled, reducedMotion, theme.dark, feedback)
     val target = state.scale.takeIf { it.isFinite() }?.coerceIn(0.5f, 1.5f) ?: 1f
     val pressIn = remember(pressStyle) { pressInEasing(pressStyle) }
-    val scale by animateFloatAsState(
+    val scale = animateFloatAsState(
         targetValue = target,
         animationSpec = tween(
             durationMillis = if (target == 1f) PRESS_OUT_MILLIS else PRESS_IN_MILLIS,
             easing = if (target == 1f) PRESS_OUT_EASING else pressIn,
         ),
     )
+    if (outer != null) {
+        DisposableEffect(outer, scale) {
+            outer.running = scale
+            onDispose { if (outer.running === scale) outer.running = null }
+        }
+    }
     val tint = state.tint
     // A press style's tint takes the place of the content colour; its alpha is still the
     // press feedback's.
     val tintColor = pressStyle?.tint?.let { theme.color(it) } ?: ink
-    this.graphicsLayer { scaleX = scale; scaleY = scale }
+    // A node's own layer is further out, round its fill and its border. A surface with no
+    // such layer shrinks here, with what is inside it.
+    val scaled = if (outer != null) {
+        this
+    } else {
+        this.graphicsLayer {
+            scaleX = scale.value
+            scaleY = scale.value
+        }
+    }
+    scaled
         .drawWithContent {
             drawContent()
             if (enabled && visible && tint > 0f) {
                 drawOutline(shape.createOutline(size, layoutDirection, this), tintColor.copy(alpha = tint.coerceIn(0f, 1f)))
             }
         }
+}
+
+/** The bit of a `SizeMotion` flags word that moves the width. */
+internal const val SIZE_MOTION_WIDTH: Int = 1
+
+/** The bit of a `SizeMotion` flags word that moves the height. */
+internal const val SIZE_MOTION_HEIGHT: Int = 2
+
+/**
+ * Why a `SizeMotion` value cannot be played, or null when it can: the same rules the Host's
+ * decoder keeps, so a value either side refuses is refused by both.
+ */
+internal fun sizeMotionProblem(value: ProtocolModifier.SizeMotion): String? {
+    val duration = value.durationMs
+    if (!duration.isNaN() && !(duration.isFinite() && duration >= 0f)) {
+        return "its length is $duration ms; it must be zero or more, or NaN for the role's"
+    }
+    if (value.flags and (SIZE_MOTION_WIDTH or SIZE_MOTION_HEIGHT).inv() != 0) {
+        return "its flags 0x${value.flags.toString(16)} set bits other than the width (1) and the height (2)"
+    }
+    if (value.flags and (SIZE_MOTION_WIDTH or SIZE_MOTION_HEIGHT) == 0) {
+        return "it moves neither the width nor the height"
+    }
+    if (value.timing ushr 16 != 0) return "its curve word 0x${value.timing.toString(16)} sets reserved bytes"
+    val kind = value.timing and 0xff
+    val position = (value.timing ushr 8) and 0xff
+    val numbers = listOf(value.curveA, value.curveB, value.curveC, value.curveD)
+    fun zero(vararg values: Float) = values.all { it.toRawBits() == 0 }
+    if (kind != 3 && position != 0) return "its curve of kind $kind names a step position"
+    return when (kind) {
+        0, 1 -> if (zero(*numbers.toFloatArray())) null else "its curve of kind $kind carries numbers"
+        2 -> if (numbers.all { it.isFinite() } && value.curveA in 0f..1f && value.curveC in 0f..1f) {
+            null
+        } else {
+            "its cubic-bezier $numbers needs four numbers with both x between 0 and 1"
+        }
+        3 -> {
+            val least = if (position == 3) 2f else 1f
+            when {
+                position !in 1..4 -> "its step position $position is not one of 1 to 4"
+                !value.curveA.isFinite() || value.curveA % 1f != 0f || value.curveA < least ->
+                    "its step count ${value.curveA} is not a whole number of at least ${least.toInt()}"
+                !zero(value.curveB, value.curveC, value.curveD) -> "its steps carry numbers past the count"
+                else -> null
+            }
+        }
+        4 -> if (value.curveA.isFinite() && value.curveA > 0f && value.curveB.isFinite() && value.curveB > 0f &&
+            zero(value.curveC, value.curveD)
+        ) {
+            null
+        } else {
+            "its spring needs a stiffness and a damping ratio that are both above zero"
+        }
+        else -> "its curve kind $kind is not one of 0 to 4"
+    }
+}
+
+/**
+ * The curve a size motion runs along: its own, or null for the role's. Worked out once for
+ * each value, so a frame eases without allocating.
+ */
+internal fun sizeMotionEasing(value: ProtocolModifier.SizeMotion): androidx.compose.animation.core.Easing? =
+    when (value.timing and 0xff) {
+        1 -> androidx.compose.animation.core.LinearEasing
+        2 -> CubicBezierEasing(value.curveA, value.curveB, value.curveC, value.curveD)
+        3 -> {
+            val count = value.curveA.toInt()
+            val position = dev.darkpyonix.composerust.protocol.StepPosition.entries[((value.timing ushr 8) and 0xff) - 1]
+            androidx.compose.animation.core.Easing { input -> WebAnimationTiming.steps(input, count, position, false) }
+        }
+        4 -> {
+            val stiffness = value.curveA
+            val damping = value.curveB
+            val settle = SpringTiming.settleMs(stiffness, damping)
+            androidx.compose.animation.core.Easing { input -> SpringTiming.ease(stiffness, damping, input, settle) }
+        }
+        else -> null
+    }
+
+/**
+ * The spec a size motion runs on: the application's length and curve where it gave them
+ * and the role's where it did not. A reader who asked for reduced motion gets a run of no
+ * length, whatever length was given, so the size changes inside one frame.
+ */
+internal fun sizeMotionSpec(
+    value: ProtocolModifier.SizeMotion,
+    theme: ResolvedTheme,
+    reducedMotion: Boolean,
+): androidx.compose.animation.core.FiniteAnimationSpec<IntSize> {
+    if (reducedMotion) return tween(0)
+    val motion = theme.rules.motion
+    val millis = if (value.durationMs.isNaN()) motion.millis(value.role) else kotlin.math.round(value.durationMs).toInt()
+    return tween(millis, easing = sizeMotionEasing(value) ?: motion.easing(value.role))
+}
+
+/**
+ * The size in dp a node's own modifiers give it on one axis, which is where its size motion
+ * heads, or null when its content decides. `Width`, `Height` and `Size` are the sizes a node
+ * is given; a `RequiredSize` overrides its parent and is left to measure as it is.
+ */
+private fun List<ProtocolModifier>.sizeMotionTarget(width: Boolean): Float? {
+    for (index in indices.reversed()) {
+        when (val value = this[index]) {
+            is ProtocolModifier.Width -> if (width) return value.value
+            is ProtocolModifier.Height -> if (!width) return value.value
+            is ProtocolModifier.Size -> return if (width) value.width else value.height
+            else -> Unit
+        }
+    }
+    return null
+}
+
+/** What a node's size motion remembers between layouts. */
+private class SizeMotionState {
+    /** The moving size, created at the first layout, which has nothing to animate. */
+    var animatable: androidx.compose.animation.core.Animatable<IntSize, androidx.compose.animation.core.AnimationVector2D>? = null
+
+    /** Where the current run is heading, set the moment it starts. */
+    var target: IntSize = IntSize.Zero
+
+    /**
+     * The least size the node's content is laid out at while a run is going: the size it
+     * was laid out at when the run began, so content that is about to be cut away stays
+     * where it was rather than being laid out again at the smaller size. Zero once a run
+     * settles. A state, so the content is laid out at its own size again when it does.
+     */
+    val floorWidth = androidx.compose.runtime.mutableIntStateOf(0)
+    val floorHeight = androidx.compose.runtime.mutableIntStateOf(0)
+
+    /** The size the content was last laid out at, on each axis. */
+    var laidOutWidth = 0
+    var laidOutHeight = 0
+
+    /** The size last reported on an axis that does not move. */
+    var still: IntSize = IntSize.Zero
+}
+
+/**
+ * Moves the node's bounds towards the size its own modifiers ask for while its content keeps
+ * the size it measures at.
+ *
+ * The content is measured once a layout. On a moving axis with a size of its own
+ * ([targetWidthDp], [targetHeightDp]) the content is laid out at the larger of that size and
+ * the size it was laid out at when the run began, so growing lays it out at the new size at
+ * once and reveals it, and shrinking keeps it as it was and cuts it away. On a moving axis
+ * without one, the content is measured at its own size, from zero up to what the parent
+ * offers. Either way the content is placed at the start, so a child's position does not
+ * change while the bounds move, and the bounds cut it in [clipShape].
+ *
+ * The run is played on the Renderer's frame clock and read in the layout, so it never
+ * recomposes the node and never reaches the Host. [finished] hears a run that reached its
+ * target, never one a newer target interrupted, and never the first layout.
+ */
+private fun Modifier.sizeMotion(
+    value: ProtocolModifier.SizeMotion,
+    theme: ResolvedTheme,
+    targetWidthDp: Float?,
+    targetHeightDp: Float?,
+    clipShape: Shape,
+    finished: ((initialValue: IntSize, targetValue: IntSize) -> Unit)?,
+): Modifier = composed {
+    val reduced = dev.darkpyonix.composerust.ui.node.platformReducedMotion()
+    val spec = remember(value, theme, reduced) { sizeMotionSpec(value, theme, reduced) }
+    val state = remember { SizeMotionState() }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val movesWidth = value.flags and SIZE_MOTION_WIDTH != 0
+    val movesHeight = value.flags and SIZE_MOTION_HEIGHT != 0
+    clip(clipShape).layout { measurable, constraints ->
+        val explicitWidth = targetWidthDp?.takeIf { movesWidth && it.isFinite() && it >= 0f }
+            ?.let { constraints.constrainWidth(it.dp.roundToPx()) }
+        val explicitHeight = targetHeightDp?.takeIf { movesHeight && it.isFinite() && it >= 0f }
+            ?.let { constraints.constrainHeight(it.dp.roundToPx()) }
+        val running = state.animatable
+        // A new size of its own starts a run, which holds the content at the size it was
+        // laid out at until the run settles.
+        if (running != null) {
+            if (explicitWidth != null && explicitWidth != state.target.width && state.laidOutWidth > state.floorWidth.intValue) {
+                state.floorWidth.intValue = state.laidOutWidth
+            }
+            if (explicitHeight != null && explicitHeight != state.target.height && state.laidOutHeight > state.floorHeight.intValue) {
+                state.floorHeight.intValue = state.laidOutHeight
+            }
+        }
+        val layoutWidth = explicitWidth?.let { maxOf(it, state.floorWidth.intValue).coerceAtMost(constraints.maxWidth) }
+        val layoutHeight = explicitHeight?.let { maxOf(it, state.floorHeight.intValue).coerceAtMost(constraints.maxHeight) }
+        val childConstraints = Constraints(
+            minWidth = layoutWidth ?: if (movesWidth) 0 else constraints.minWidth,
+            maxWidth = layoutWidth ?: constraints.maxWidth,
+            minHeight = layoutHeight ?: if (movesHeight) 0 else constraints.minHeight,
+            maxHeight = layoutHeight ?: constraints.maxHeight,
+        )
+        val placeable = measurable.measure(childConstraints)
+        state.laidOutWidth = placeable.width
+        state.laidOutHeight = placeable.height
+        // Where the bounds are heading. An axis that does not move heads nowhere and is
+        // zero here, so a change on it starts no run.
+        val target = IntSize(
+            if (movesWidth) explicitWidth ?: constraints.constrainWidth(placeable.width) else 0,
+            if (movesHeight) explicitHeight ?: constraints.constrainHeight(placeable.height) else 0,
+        )
+        state.still = IntSize(placeable.width, placeable.height)
+        val animatable = running ?: androidx.compose.animation.core.Animatable(
+            target,
+            IntSize.VectorConverter,
+        ).also {
+            state.animatable = it
+            state.target = target
+        }
+        if (target != state.target) {
+            state.target = target
+            val from = animatable.value
+            scope.launch {
+                val result = animatable.animateTo(target, spec)
+                if (result.endReason == androidx.compose.animation.core.AnimationEndReason.Finished) {
+                    state.floorWidth.intValue = 0
+                    state.floorHeight.intValue = 0
+                    finished?.invoke(
+                        from,
+                        IntSize(
+                            if (movesWidth) target.width else state.still.width,
+                            if (movesHeight) target.height else state.still.height,
+                        ),
+                    )
+                }
+            }
+        }
+        val shown = animatable.value
+        val width = if (movesWidth) constraints.constrainWidth(shown.width) else constraints.constrainWidth(placeable.width)
+        val height = if (movesHeight) constraints.constrainHeight(shown.height) else constraints.constrainHeight(placeable.height)
+        layout(width, height) {
+            // At the start, so a child stays where it was laid out while the bounds move.
+            placeable.placeRelative(0, 0)
+        }
+    }
+}
+
+/**
+ * Makes a surface the toolkit draws for itself pressable: a tab, a row of a menu or a list
+ * of choices, a cell of a picker. It takes a click and Enter or Space, and its hover, press
+ * and keyboard focus are drawn over it in [shape], the way a node the Host made clickable
+ * draws them. With [selected] set it is one of a group of which one is chosen.
+ *
+ * Compose would otherwise draw its own stand-in for a press here, a black rectangle that
+ * knows nothing of the surface's shape. Every press surface outside this file's two
+ * functions is a mistake for that reason, and a test looks for them.
+ */
+internal fun Modifier.pressSurface(
+    theme: ResolvedTheme,
+    shape: Shape,
+    enabled: Boolean = true,
+    role: Role? = null,
+    selected: Boolean? = null,
+    ink: Color = theme.color(ColorRole.OnSurface),
+    onClickLabel: String? = null,
+    onClick: () -> Unit,
+): Modifier = composed {
+    val source = remember { MutableInteractionSource() }
+    val pressed = this.pressFeedback(source, enabled, theme, shape, ink, feedback = null)
+    val taking = if (selected != null) {
+        pressed.selectable(
+            selected = selected,
+            interactionSource = source,
+            indication = null,
+            enabled = enabled,
+            role = role,
+            onClick = onClick,
+        )
+    } else {
+        pressed.clickable(
+            interactionSource = source,
+            indication = null,
+            enabled = enabled,
+            onClickLabel = onClickLabel,
+            role = role,
+            onClick = onClick,
+        )
+    }
+    taking.hoverAndFocusRing(source, enabled, theme, shape)
 }
 
 /**
@@ -1485,7 +1972,11 @@ private fun Modifier.reportSizeTo(nodeId: Int, dispatcher: EventDispatcher): Mod
         val density = LocalDensity.current
         val reportedWidth = remember(nodeId) { arrayOfNulls<WindowSizeClass>(1) }
         val reportedHeight = remember(nodeId) { arrayOfNulls<WindowHeightClass>(1) }
-        onSizeChanged { size ->
+        // After the layout pass and not inside it, as onSizeChanged would be. A Host that
+        // answers by laying its page out asks this side to measure nodes before the call
+        // returns, and Compose refuses to measure one while a measure pass is running.
+        onGloballyPositioned { coordinates ->
+            val size = coordinates.size
             val widthDp = with(density) { size.width.toDp().value }
             val heightDp = with(density) { size.height.toDp().value }
             val sizeClass = windowSizeClassOf(widthDp)
@@ -1512,3 +2003,202 @@ private fun Modifier.reportSizeTo(nodeId: Int, dispatcher: EventDispatcher): Mod
             }
         }
     }
+
+/** The repeats an alpha mask can name, as CSS `mask-repeat`. */
+private const val MASK_REPEAT_BOTH = 0
+private const val MASK_REPEAT_X = 1
+private const val MASK_REPEAT_Y = 2
+private const val MASK_REPEAT_SPACE = 4
+private const val MASK_REPEAT_ROUND = 5
+private const val MASK_REPEAT_LAST = 5
+
+/** The sizes an alpha mask can name, as CSS `mask-size`. */
+private const val MASK_SIZE_COVER = 1
+private const val MASK_SIZE_CONTAIN = 2
+private const val MASK_SIZE_EXPLICIT = 3
+private const val MASK_SIZE_LAST = 3
+
+/**
+ * Whether a `Mask` modifier's flags word is one this renderer can draw: the repeat in the
+ * low byte, the size mode in the next, and the two bytes above them zero.
+ */
+internal fun maskFlagsAreKnown(flags: Int): Boolean =
+    flags ushr 16 == 0 && (flags and 0xff) <= MASK_REPEAT_LAST && ((flags ushr 8) and 0xff) <= MASK_SIZE_LAST
+
+/**
+ * Masks the node and everything drawn inside it with [brush], as CSS `mask-image` does:
+ * the content is drawn into a layer of its own, the mask is drawn into a second layer, and
+ * the second is laid over the first so that only as much of the content stays as the mask
+ * is opaque. Drawing only: what the node takes up and where it is pressed stay the same.
+ */
+private fun Modifier.alphaMask(brush: Brush, mask: ProtocolModifier.Mask): Modifier {
+    val group = Paint()
+    val keep = Paint().apply { blendMode = androidx.compose.ui.graphics.BlendMode.DstIn }
+    return drawWithContent {
+        if (size.width <= 0f || size.height <= 0f) {
+            drawContent()
+            return@drawWithContent
+        }
+        val bounds = Rect(androidx.compose.ui.geometry.Offset.Zero, size)
+        val repeat = mask.flags and 0xff
+        val sizeMode = (mask.flags ushr 8) and 0xff
+        // The whole box, not the tiles: the layer is laid over the content as one picture,
+        // so where no tile reaches the mask is clear and so is the content.
+        drawContext.canvas.saveLayer(bounds, group)
+        drawContent()
+        drawContext.canvas.saveLayer(bounds, keep)
+        if (brush is dev.darkpyonix.composerust.ui.node.ImageBrush) {
+            drawImageMask(brush.bitmap, repeat, sizeMode, mask)
+        } else {
+            drawBrushMask(brush, repeat, sizeMode, mask)
+        }
+        drawContext.canvas.restore()
+        drawContext.canvas.restore()
+    }
+}
+
+/**
+ * Where the copies of a mask tile start along one side of the box, and how long each is,
+ * in px. [origin] is where the mask was placed; a repeated mask is tiled out from there in
+ * both directions until the box is covered.
+ */
+private fun maskTiles(
+    boxLength: Float,
+    tileLength: Float,
+    origin: Float,
+    repeated: Boolean,
+    space: Boolean,
+    round: Boolean,
+): Pair<Float, List<Float>> {
+    if (tileLength <= 0f || tileLength.isNaN()) return tileLength to emptyList()
+    if (round) {
+        // As many copies as fit to the nearest whole one, stretched to fill the box.
+        val count = max(1, kotlin.math.round(boxLength / tileLength).toInt())
+        val stretched = boxLength / count
+        return stretched to List(count) { it * stretched }
+    }
+    if (space) {
+        // As many whole copies as fit, the first and last at the edges and the room left
+        // spread between them. One that does not fit twice is placed once.
+        val count = floor(boxLength / tileLength).toInt()
+        if (count <= 1) return tileLength to listOf(origin)
+        val gap = (boxLength - count * tileLength) / (count - 1)
+        return tileLength to List(count) { it * (tileLength + gap) }
+    }
+    if (!repeated) return tileLength to listOf(origin)
+    val tiles = ArrayList<Float>()
+    var at = origin - kotlin.math.ceil(origin / tileLength) * tileLength
+    while (at < boxLength) {
+        tiles += at
+        at += tileLength
+    }
+    return tileLength to tiles
+}
+
+/** Tiles a picture mask over the box, at the size and repeat CSS would give it. */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawImageMask(
+    bitmap: androidx.compose.ui.graphics.ImageBitmap,
+    repeat: Int,
+    sizeMode: Int,
+    mask: ProtocolModifier.Mask,
+) {
+    val imageWidth = bitmap.width.toFloat()
+    val imageHeight = bitmap.height.toFloat()
+    if (imageWidth <= 0f || imageHeight <= 0f) return
+    val (width, height) = when (sizeMode) {
+        MASK_SIZE_COVER -> {
+            val scale = max(size.width / imageWidth, size.height / imageHeight)
+            imageWidth * scale to imageHeight * scale
+        }
+        MASK_SIZE_CONTAIN -> {
+            val scale = kotlin.math.min(size.width / imageWidth, size.height / imageHeight)
+            imageWidth * scale to imageHeight * scale
+        }
+        MASK_SIZE_EXPLICIT -> {
+            // A side given below zero follows the other in the picture's proportions, and
+            // with neither given the picture keeps its own size.
+            val hasWidth = mask.sizeWidth >= 0f
+            val hasHeight = mask.sizeHeight >= 0f
+            when {
+                hasWidth && hasHeight -> mask.sizeWidth.dp.toPx() to mask.sizeHeight.dp.toPx()
+                hasWidth -> mask.sizeWidth.dp.toPx().let { it to it * imageHeight / imageWidth }
+                hasHeight -> mask.sizeHeight.dp.toPx().let { it * imageWidth / imageHeight to it }
+                else -> imageWidth to imageHeight
+            }
+        }
+        else -> imageWidth to imageHeight
+    }
+    val (tileWidth, xs) = maskTiles(
+        size.width, width, mask.posX.dp.toPx(),
+        repeated = repeat == MASK_REPEAT_BOTH || repeat == MASK_REPEAT_X,
+        space = repeat == MASK_REPEAT_SPACE,
+        round = repeat == MASK_REPEAT_ROUND,
+    )
+    val (tileHeight, ys) = maskTiles(
+        size.height, height, mask.posY.dp.toPx(),
+        repeated = repeat == MASK_REPEAT_BOTH || repeat == MASK_REPEAT_Y,
+        space = repeat == MASK_REPEAT_SPACE,
+        round = repeat == MASK_REPEAT_ROUND,
+    )
+    if (tileWidth <= 0f || tileHeight <= 0f) return
+    val tile = IntSize(max(1, kotlin.math.round(tileWidth).toInt()), max(1, kotlin.math.round(tileHeight).toInt()))
+    for (y in ys) {
+        for (x in xs) {
+            drawImage(
+                image = bitmap,
+                dstOffset = androidx.compose.ui.unit.IntOffset(kotlin.math.round(x).toInt(), kotlin.math.round(y).toInt()),
+                dstSize = tile,
+            )
+        }
+    }
+}
+
+/**
+ * Tiles a gradient mask over the box. A gradient has no size of its own, so it spans the
+ * box unless the mask names a size, and is measured against each tile it fills.
+ */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawBrushMask(
+    brush: Brush,
+    repeat: Int,
+    sizeMode: Int,
+    mask: ProtocolModifier.Mask,
+) {
+    val explicit = sizeMode == MASK_SIZE_EXPLICIT
+    val width = if (explicit && mask.sizeWidth >= 0f) mask.sizeWidth.dp.toPx() else size.width
+    val height = if (explicit && mask.sizeHeight >= 0f) mask.sizeHeight.dp.toPx() else size.height
+    val (tileWidth, xs) = maskTiles(
+        size.width, width, mask.posX.dp.toPx(),
+        repeated = repeat == MASK_REPEAT_BOTH || repeat == MASK_REPEAT_X,
+        space = repeat == MASK_REPEAT_SPACE,
+        round = repeat == MASK_REPEAT_ROUND,
+    )
+    val (tileHeight, ys) = maskTiles(
+        size.height, height, mask.posY.dp.toPx(),
+        repeated = repeat == MASK_REPEAT_BOTH || repeat == MASK_REPEAT_Y,
+        space = repeat == MASK_REPEAT_SPACE,
+        round = repeat == MASK_REPEAT_ROUND,
+    )
+    if (tileWidth <= 0f || tileHeight <= 0f) return
+    val tile = Size(tileWidth, tileHeight)
+    for (y in ys) {
+        for (x in xs) {
+            translate(x, y) { drawRect(brush = brush, size = tile) }
+        }
+    }
+}
+
+/**
+ * Device pixels for a width of [dp]: rounded up, never down. Float arithmetic leaves a whole
+ * width a hair over (100 dp at a density of 1.1 is 110.00001), which is not rounded up.
+ */
+internal fun androidx.compose.ui.unit.Density.widthPxRoundedUp(dp: Float): Int = ceil(dp * density - WIDTH_ROUNDING_SLACK).toInt()
+
+/** How far over a whole pixel a width may come out of float arithmetic and still be that pixel. */
+private const val WIDTH_ROUNDING_SLACK = 1e-3f
+
+/** A fixed width, like `Modifier.width`, whose device pixels are rounded up instead of to the nearest. */
+internal fun Modifier.widthRoundedUp(width: Dp): Modifier = this.layout { measurable, constraints ->
+    val px = constraints.constrainWidth(widthPxRoundedUp(width.value))
+    val placeable = measurable.measure(constraints.copy(minWidth = px, maxWidth = px))
+    layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
+}

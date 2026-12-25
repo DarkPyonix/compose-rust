@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.PaddingValues
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import dev.darkpyonix.composerust.protocol.HostEvent
@@ -99,16 +100,24 @@ internal fun HostLazyColumn(
 
     HostScroll(node, table, remember(state) { state.scrollSurface(vertical = true) })
 
-    LazyColumn(modifier = sized, state = state) {
+    // Under a bar that floats over the page the list ends lower by what the bar covers.
+    val barReserve = LocalFloatingBarReserve.current
+    // Each item carries the wheel gate, the one place inside the list's own scroll.
+    val gate = Modifier.wheelGate(node, table)
+    LazyColumn(
+        modifier = sized.edgeWheel(node, table, state, vertical = true),
+        state = state,
+        contentPadding = PaddingValues(bottom = barReserve),
+    ) {
         items(
             count = itemCount,
             key = { index -> lazyItemKey(table, children, index - windowStart, index) },
         ) { index ->
             val childId = children.getOrNull(index - windowStart)
             if (childId == null) {
-                Spacer(Modifier.fillMaxWidth().height(gapHeight))
+                Spacer(gate.fillMaxWidth().height(gapHeight))
             } else {
-                RenderNode(childId, table, dispatcher)
+                RenderNode(childId, table, dispatcher, gate)
             }
         }
     }
@@ -194,7 +203,7 @@ internal fun Node.declaresOwnHeight(table: NodeTable): Boolean = modifiers.any {
     value is ProtocolModifier.Height ||
         value is ProtocolModifier.Size ||
         value is ProtocolModifier.FillMaxHeight ||
-        (value is ProtocolModifier.Weight && table.stacksVertically(parentId))
+        ((value is ProtocolModifier.Weight || value is ProtocolModifier.WeightUnfilled) && table.stacksVertically(parentId))
 }
 
 /** True when the node hosting a child stacks its children top to bottom. */
