@@ -8,7 +8,7 @@
 #
 # A project of its own (this folder has its own project.yaml), not part of renderer/project.yaml: it needs the
 # toolkit's apple-webview, which only a renderer with web content links. Its sources are the
-# iOS renderer's (renderer/scripts/probe-sources.sh links them into src/renderer before a build) and the files of
+# iOS renderer's (renderer/scripts/probe-sources.sh copies them into src/renderer before a build) and the files of
 # renderer/ios/webview, so it tests exactly what a renderer built with COMPOSE_RUST_WEBVIEW=1
 # compiles. Amper writes the Xcode project and Info.plist beside this file on a build.
 product: ios/app
