@@ -68,6 +68,11 @@ static DEFERRED_FRAME_REQUEST: AtomicBool = AtomicBool::new(false);
 /// asked to draw.
 static LIFECYCLE_SUPPRESSED: AtomicBool = AtomicBool::new(false);
 
+/// Whether the Renderer stopped the UI and has not started it again.
+pub(crate) fn lifecycle_suppressed() -> bool {
+    LIFECYCLE_SUPPRESSED.load(Ordering::Acquire)
+}
+
 pub fn install_renderer_api(api: RendererApi) -> Result<(), RendererApi> {
     RENDERER_API.set(api)
 }
@@ -471,6 +476,9 @@ impl Host {
         // and never sent is that Host's business.
         crate::zoom::reset_zoom();
         crate::native_view::reset_native_parents();
+        // A web view's open requests, answers and commands were the old Renderer's.
+        #[cfg(feature = "webview")]
+        crate::web_view::reset();
         // The density is reported again at start as well, before the first frame.
         crate::density::reset_density();
         // The windows' commands and registrations belong to the Host that queued them.
@@ -551,17 +559,26 @@ impl Host {
 
     /// Suppresses timers and animations while the UI is off screen, and releases the
     /// request that arrived while it was, so nothing is lost by stopping.
+    ///
+    /// A change also reaches the application: a component reading the lifecycle runs
+    /// again, and a worker that subscribed is woken. A repeat of the same report reaches
+    /// nobody.
     fn set_lifecycle_running(&mut self, running: bool) -> Result<(&[u8], i64), ProtocolError> {
-        LIFECYCLE_SUPPRESSED.store(!running, Ordering::Release);
+        let changed = LIFECYCLE_SUPPRESSED.swap(!running, Ordering::AcqRel) == running;
         if running {
             if DEFERRED_FRAME_REQUEST.swap(false, Ordering::AcqRel) {
                 (renderer_api().request_frame)();
             }
             FRAME_REQUESTED.store(false, Ordering::Release);
         }
-        // An empty batch, not a frame: starting again is the Renderer's cue to draw, and
-        // it asks for that frame itself.
+        // An empty batch, not a frame, when nothing reads the lifecycle: starting again
+        // is the Renderer's cue to draw, and it asks for that frame itself.
         self.batch().begin();
+        if changed && crate::app_state::lifecycle_changed() {
+            self.runtime.render(None);
+            self.flush_messages();
+            self.arm_scheduler_wake();
+        }
         Ok((self.runtime.batch_mut().finish()?, 0))
     }
 
@@ -893,6 +910,20 @@ impl Host {
                 self.arm_scheduler_wake();
                 return Ok((self.runtime.batch_mut().finish()?, 0));
             }
+            // Whether the platform is saving power, the same kind of report: no node, no
+            // handler, and only a change wakes anyone.
+            EventPayload::PowerModeChanged(mode) => {
+                if event.node_id != 0 || event.handler_id != 0 {
+                    return Err(ProtocolError::InvalidValueKind(0));
+                }
+                self.batch().begin();
+                if crate::app_state::publish_power_mode(mode) {
+                    self.runtime.render(None);
+                }
+                self.flush_messages();
+                self.arm_scheduler_wake();
+                return Ok((self.runtime.batch_mut().finish()?, 0));
+            }
             // The system's light or dark appearance, the same kind of report: no node, no
             // handler, and only a change wakes anyone.
             EventPayload::ColorSchemeChanged(scheme) => {
@@ -1155,12 +1186,18 @@ impl Host {
             EventPayload::Clicked => crate::message::take_action(event.handler_id),
             _ => None,
         };
-        if let Some(mut action) = message_action {
+        if let Some((mut action, context)) = message_action {
             if event.node_id != 0 {
                 return Err(ProtocolError::InvalidValueKind(0));
             }
             let _dispatch_guard = EventDispatchGuard::enter();
-            self.runtime.run_in_context(&mut *action);
+            let mut ran = false;
+            self.runtime
+                .run_in_context(&mut || ran = context.run(&mut *action));
+            // A context that is gone dropped the action, so nothing changed.
+            if !ran {
+                return self.empty_batch();
+            }
             return self.render_and_finish(0);
         }
         // Everything else names a handler on a node, and handlers belong to the runtime.
@@ -1264,17 +1301,18 @@ impl Host {
         // whole batch before drawing any of it, but because a batch read by a person
         // debugging one reads in the order the screen was built.
         crate::asset::drain(|pending| {
-            batch.register_asset(pending.asset_id, pending.kind, pending.bytes);
+            batch.register_asset(pending.asset_id, pending.kind, &pending.bytes);
         });
         crate::asset::drain_releases(|asset_id| batch.release_asset(asset_id));
         crate::message::drain(|message| {
-            batch.show_placed_message(
+            batch.show_window_message(
                 message.handler_id,
                 &message.text,
                 &message.action,
                 message.duration,
                 message.placement,
                 message.offset_dp,
+                message.window_id,
             );
         });
         self.flush_notifications();
@@ -1300,6 +1338,10 @@ impl Host {
         // Animations an application started from a handler, a component or a worker.
         let batch = self.runtime.batch_mut();
         crate::animation::drain(|mutation| batch.write(mutation));
+        // What web view handles asked of their pages, and the answers to the pages'
+        // requests, workers' answers among them.
+        #[cfg(feature = "webview")]
+        crate::web_view::drain(self.runtime.batch_mut());
     }
 
     /// Writes the notification commands waiting in the Host into this batch.

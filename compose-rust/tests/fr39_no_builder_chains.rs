@@ -16,11 +16,17 @@ const VALUE_TYPES: &[&str] = &[
     "Modifier",
     "TextSpans",
     "DrawListBuilder",
+    // A canvas path, built point by point and passed to a draw list as a value.
+    "Path",
+    // The width, cap and join a canvas path is stroked with.
+    "Stroke",
     "HoverStyle",
     "PressStyle",
     "Shadow",
     "LaunchBuilder",
     "BackgroundBrush",
+    "Mask",
+    "SizeMotion",
     "SemanticsState",
     "Message",
     "KeyEvent",
@@ -56,8 +62,15 @@ const VALUE_TYPES: &[&str] = &[
     "Theme",
     // A bit set of animation moments; `union` joins two.
     "AnimationEvents",
+    // A repeating keyframe animation, made from its keyframes and then timed.
+    "KeyframeAnimation",
     // A bit set of pointer event kinds; `union` joins two.
     "PointerKinds",
+    // A bit set of nested scroll phases; `union` joins two.
+    "NestedScrollKinds",
+    // An animated value, passed to the modifier that plays it; `initial` gives a new node
+    // the value it enters from.
+    "Animated",
     // A file dialog, built and then shown.
     "FileDialog",
     // A font fallback stack.

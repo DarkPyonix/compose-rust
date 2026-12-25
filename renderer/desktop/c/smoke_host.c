@@ -467,9 +467,10 @@ static void build_label_update(const char *label) {
  */
 /* The length of one measure request record, MEASURE_RECORD_LEN in compose-rust/src/measure.rs.
  * The records here are zeroed first, so a field added at the end (the font features at 72, the
- * runs' font feature table at 80) reads as absent: its length or count is zero.
+ * runs' font feature table at 80, the runs' sizes and letter spacing at 88, the line height
+ * multiple at 96) reads as absent: its length, count or multiple is zero.
  * scripts/tests/smoke-host-measure-record.test.sh holds the two lengths equal. */
-#define MEASURE_RECORD 88
+#define MEASURE_RECORD 100
 #define MEASURE_WIDTH 1000.0f
 #define HTML_NODE 6
 #define HTML_TEXT "Measured as CSS text"
@@ -680,6 +681,9 @@ HOST_EXPORT int32_t compose_rust_host_init(
     return STATUS_OK;
 }
 
+/* The two event kinds the host tells apart from a press. */
+enum { EVENT_LIFECYCLE_START = 19, EVENT_LIFECYCLE_STOP = 20 };
+
 HOST_EXPORT int32_t compose_rust_host_dispatch_event(
     const uint8_t *event, uint32_t len, MutationBatch *out
 ) {
@@ -691,6 +695,18 @@ HOST_EXPORT int32_t compose_rust_host_dispatch_event(
     /* The marker scene has nothing to change: whatever the renderer reports, it stays as it
        is, as hand-check's does. */
     if (marker_scene) {
+        out->ptr = NULL;
+        out->len = 0;
+        out->result = 0;
+        return STATUS_OK;
+    }
+    /* The application going to the background and coming back. An event's kind is its first
+       two bytes, little endian. Nothing on the screen changes for either. */
+    uint16_t kind = (uint16_t)(event[0] | (event[1] << 8));
+    if (kind == EVENT_LIFECYCLE_STOP || kind == EVENT_LIFECYCLE_START) {
+        printf("compose_rust_host_dispatch_event: lifecycle %s\n",
+               kind == EVENT_LIFECYCLE_STOP ? "Background" : "Foreground");
+        fflush(stdout);
         out->ptr = NULL;
         out->len = 0;
         out->result = 0;

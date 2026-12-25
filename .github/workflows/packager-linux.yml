@@ -89,7 +89,7 @@ jobs:
 
       - name: Install the libraries a Linux application links
         run: |
-          sudo apt-get update
+          bash .github/scripts/apt-update.sh
           sudo apt-get install -y --no-install-recommends build-essential pkg-config \
             libx11-dev libxext-dev libgl1-mesa-dev libegl-dev libfontconfig1-dev libfreetype-dev
           rustup toolchain install stable --profile minimal && rustup default stable
@@ -192,7 +192,7 @@ jobs:
 
       - name: Install tools
         run: |
-          sudo apt-get update
+          bash .github/scripts/apt-update.sh
           sudo apt-get install -y --no-install-recommends \
             desktop-file-utils appstream gnupg fuse3 libfuse2t64 patchelf \
             xvfb xauth imagemagick libgl1 libegl1 libgl1-mesa-dri fontconfig \
@@ -302,7 +302,7 @@ jobs:
           # Ubuntu 24.04 stops unprivileged user namespaces through AppArmor, and
           # bubblewrap, which builds and runs every sandbox, needs them.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          sudo apt-get update
+          bash .github/scripts/apt-update.sh
           # No flatpak-builder from apt: it is too old for the options Flathub requires.
           # Flathub's own builder is installed below as the org.flatpak.Builder Flatpak.
           sudo apt-get install -y --no-install-recommends flatpak elfutils dbus-daemon patchelf xvfb xauth imagemagick \
@@ -467,7 +467,7 @@ jobs:
 
       - name: Install dpkg and rpmbuild
         run: |
-          sudo apt-get update
+          bash .github/scripts/apt-update.sh
           sudo apt-get install -y dpkg rpm
 
       - name: Build packager and demo executable

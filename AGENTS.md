@@ -107,6 +107,36 @@ something under `experiments/`; a comment may name it only as being on `develop`
     `develop` is deleted; its commits are in `develop`, so nothing is kept for it, no
     `archive/` tag either. In the forks, `extended` and the upstream branch (`jb-main`) stay, and a branch merged
     into `extended` is deleted the same way.
+    **A branch lives until its work is done, and is deleted in the same step** (owner,
+    2026-12-14, after finding 148 branches in the Ember repository: "합쳐지면 바로 바로
+    지우라고 했지?"; same rule as thisisthepy's repositories). Only `main`, `develop` and
+    `release` are standing branches.
+    - Merge with `gh pr merge --delete-branch`. In the same step remove the local branch, its
+      worktree and every build output made for it (its `target/`, `build/`, scratch folder).
+      Work is not finished while any of these remain.
+    - A pull request closed without merging: its branch is deleted when it is closed, with the
+      reason in a closing comment (superseded by #N, landed through #N, decided against).
+    - A CI, train or probe branch, here or on a fork used only to run CI, is deleted as soon as
+      its run has been read.
+    - No archive tags for deleted branches. A closed pull request keeps its commits on GitHub.
+    **No work branch is left behind** (owner, 2026-12-14: "담당이 바뀌거나 사용 상한으로
+    멈추면서 중간에 손을 놓은 경우는 발생해서는 안되는거야"). Every pushed work branch has an
+    open pull request (a draft while unfinished) that says what is done and what is left. When a
+    worker stops, runs out of budget or hands the work to someone else, the pull request is updated
+    with that state and the next owner named, in the same step. Splitting work into several
+    branches that are then folded into one is not done; when it happens, the folded branches are
+    deleted when the combined pull request opens. A branch older than a day with no pull request
+    is a finding the leader's hourly check fixes: landed, given its pull request, or deleted.
+11. **Outside repositories need the owner's approval.** No issue, comment, pull request or
+    fork on a repository outside the DarkPyonix, thisisthepy and LogitAI organizations (for
+    example DioxusLabs/blitz) without the owner's explicit approval, asked through the leader
+    first. An upstream bug stays as our own issue, patch and SPEC note until the owner approves
+    posting (owner, 2026-12-12).
+12. **Keep external libraries on their latest release, and drop patches they make unneeded.**
+    An upstream fix stays as our own local patch. Every external library moves to its latest
+    release, and each upgrade re-tests every patch against it and deletes, in the same pull
+    request, each one the new release makes unneeded. A patch outliving its reason hides what
+    upstream already fixed and makes the next upgrade harder (owner, 2026-12-12).
 
 ### Releasing
 
@@ -349,7 +379,7 @@ Not everything can be automated. IME behaviour (§6) and accessibility (§7) are
 
 Never introduce anything that violates these. If a task seems to require it, stop and ask.
 
-- **No webview**: no WKWebView, WebView2, or WebKitGTK; no Tauri or wry.
+- **No UI built from a webview** (owner, 2026-11-27): the application's UI is drawn by Compose, never by WKWebView, WebView2, WebKitGTK, Tauri or wry. Web content the application did not build may sit inside a window as one `WebView` widget (SPEC FR-92), hosted by the fork's window modules and loaded only when the first one is created (NFR-2).
 - **No bundled JVM**: desktop ships as one executable per application with an AWT-free renderer linked in (Kotlin/Native on macOS, Linux and Windows; INTENT D4, NFR-14, NFR-15). GraalVM native-image remains only where a platform has no Kotlin/Native renderer yet. iOS ships as Kotlin/Native. The JVM is allowed only for the development shell.
 - **No hand-written JNI or cinterop glue**: all boundary shims are generated from the Rust schema (FR-7).
 - **Type safety on the Rust side**: schema types are defined in Rust as the single source; Kotlin types are generated.

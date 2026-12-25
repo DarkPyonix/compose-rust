@@ -69,6 +69,8 @@ internal fun runRenderer(
     dev.darkpyonix.composerust.ui.installResizeCursor()
     // Available behind CodeEditorPath.Drawn; the default path is not changed by this.
     dev.darkpyonix.composerust.foundation.code.installDrawnCodeEditor()
+    // A box that draws its own text and asked for input method text gets the input session.
+    dev.darkpyonix.composerust.foundation.installBoxTextInputSession()
     val host = ComposeRustHost(connection())
     // Started on the thread the window will be driven from, which is not the thread this
     // function was called on.

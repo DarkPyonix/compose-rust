@@ -21,7 +21,7 @@
 #![allow(non_snake_case)]
 
 use super::lazy_state::{LazyListState, bind_lazy_list_state};
-use super::widgets::motion_input;
+use super::widgets::{NestedScrollSubscription, motion_input, nested_scroll_input};
 use super::{Attrs, Modifier, Mods, emit_node, push_modifiers, widget_key};
 use crate::runtime::__private::{RestartGroup, start_restart_group};
 use crate::runtime::composer::{EventCallback, OwnedAttr};
@@ -101,6 +101,7 @@ pub(crate) struct LazyList {
     min_column_width: Option<f32>,
     on_motion_finished: Option<Box<dyn FnMut(MotionFinished)>>,
     state: Option<LazyListState>,
+    nested_scroll: Option<NestedScrollSubscription>,
     done: bool,
 }
 
@@ -129,6 +130,7 @@ impl LazyList {
             min_column_width: None,
             on_motion_finished: None,
             state: None,
+            nested_scroll: None,
             done: false,
         }
     }
@@ -160,6 +162,17 @@ impl LazyList {
         handler: impl FnMut(MotionFinished) + 'static,
     ) -> Self {
         self.on_motion_finished = Some(Box::new(handler));
+        self
+    }
+
+    /// Subscribes the list to the phases in `kinds` of its own scroll and every scroll
+    /// inside its items. The handler answers with `consume`, before the step is applied.
+    pub(crate) fn on_nested_scroll(
+        mut self,
+        kinds: crate::NestedScrollKinds,
+        handler: impl FnMut(crate::NestedScroll) + 'static,
+    ) -> Self {
+        self.nested_scroll = Some(NestedScrollSubscription::new(kinds, handler));
         self
     }
 
@@ -201,6 +214,8 @@ impl LazyList {
         let intervals = Rc::new(scope.intervals);
         let mut listeners = vec![("onrangerequest", listener)];
         motion_input(self.on_motion_finished.take(), &mut listeners);
+        let mut subscription = Attrs::new();
+        nested_scroll_input(self.nested_scroll.take(), &mut subscription, &mut listeners);
         // A grid scrolls down like a column. Without a state the list hears no scroll
         // report and sends no request.
         let vertical = kind != Kind::Row;
@@ -232,6 +247,7 @@ impl LazyList {
                             .map_or(OwnedAttr::None, |dp| OwnedAttr::Float(f64::from(dp))),
                     ));
                 }
+                attrs.append(&mut subscription);
             },
             listeners,
             || Items(range, intervals),

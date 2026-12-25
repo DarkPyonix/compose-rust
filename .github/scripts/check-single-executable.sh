@@ -149,8 +149,6 @@ if [[ "$os" == Windows ]]; then
         "The ICU data is to be inside the renderer's object, not beside it."
     DXC_WINDOWS_NATIVE_LIB="$(cygpath -w "$kit")"
     export DXC_WINDOWS_NATIVE_LIB
-    # A hosted runner has no card: Windows' software adapter draws instead.
-    export DXC_D3D12_WARP="${DXC_D3D12_WARP:-1}"
 fi
 
 # What every system the application may name lives under. Anything else is a file that
