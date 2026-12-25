@@ -11,7 +11,7 @@
 # one, and the first pages it opened loaded late or never. The simulator is booted to the end
 # first for the same process, which starts minutes late on a simulator still booting.
 #
-# Build the app first, from this folder, with the renderer's sources linked in:
+# Build the app first, from this folder, with the renderer's sources copied in:
 #   ../../../scripts/probe-sources.sh ios-webview
 #   ../../../kotlin build -p iosSimulatorArm64
 # with the fork's window modules in mavenLocal (renderer/scripts/publish-window-mobile.sh).
