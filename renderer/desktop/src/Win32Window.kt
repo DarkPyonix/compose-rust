@@ -4,6 +4,8 @@
 package dev.darkpyonix.composerust.ui.platform
 
 import dev.darkpyonix.composerust.runtime.framePhaseFrameDone
+import dev.darkpyonix.composerust.runtime.FramePhase
+import dev.darkpyonix.composerust.runtime.framePhase
 import dev.darkpyonix.composerust.runtime.framePhasePresent
 import dev.darkpyonix.composerust.runtime.framePhaseResizeDraw
 import dev.darkpyonix.composerust.runtime.framePhaseWindowTick
@@ -514,7 +516,7 @@ private fun drawSceneFrame(
     // list of its own, and a buffer presented before that list runs is a buffer with
     // nothing in it: on macOS the same mistake made the window come up black with the
     // paint never reaching the GPU.
-    surface.flushAndSubmit(true)
+    framePhase(FramePhase.Draw) { surface.flushAndSubmit(true) }
     surface.close()
     target.close()
     // Waits for the screen, so there is no sleep after this: presenting with an interval

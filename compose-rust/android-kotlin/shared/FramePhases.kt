@@ -388,7 +388,19 @@ internal inline fun framePhaseResizeDraw() {
     if (FRAME_PHASES) activeFramePhases?.let { phases -> if (phases.inFrame) phases.markResizeDraw() }
 }
 
-/** Runs [work] as one phase of the frame. */
+/** Opens a phase that ends in another function than it began in, with [framePhaseEnd]. */
+@Suppress("NOTHING_TO_INLINE")
+internal inline fun framePhaseBegin(phase: FramePhase) {
+    if (FRAME_PHASES) activeFramePhases?.begin(phase)
+}
+
+/** Closes what [framePhaseBegin] opened. */
+@Suppress("NOTHING_TO_INLINE")
+internal inline fun framePhaseEnd(phase: FramePhase) {
+    if (FRAME_PHASES) activeFramePhases?.end(phase)
+}
+
+/** Runs [work] as one phase of the frame, or as more of a phase that already ran in it. */
 internal inline fun <T> framePhase(phase: FramePhase, work: () -> T): T {
     val phases = if (FRAME_PHASES) activeFramePhases else null
     if (FRAME_PHASES) phases?.begin(phase)

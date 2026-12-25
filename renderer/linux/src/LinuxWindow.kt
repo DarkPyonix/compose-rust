@@ -8,6 +8,9 @@ package dev.darkpyonix.composerust.ui.platform
 
 import dev.darkpyonix.composerust.foundation.WebViewLoop
 import dev.darkpyonix.composerust.runtime.framePhaseFrameDone
+import dev.darkpyonix.composerust.runtime.FramePhase
+import dev.darkpyonix.composerust.runtime.framePhaseBegin
+import dev.darkpyonix.composerust.runtime.framePhaseEnd
 import dev.darkpyonix.composerust.runtime.framePhasePresent
 import dev.darkpyonix.composerust.runtime.framePhaseWindowTick
 import androidx.compose.runtime.Composable
@@ -331,6 +334,7 @@ internal class LinuxWindow private constructor(
         }
         val nanos = frameClock.frameNanos()
         val begun = System.nanoTime()
+        var submitting = false
         val drew = x11.draw(width, height) { canvas ->
             if (edgeMark) {
                 EdgeMark.around(canvas, width, height) { sceneFrames.render(canvas.asComposeCanvas(), nanos) }
@@ -338,7 +342,12 @@ internal class LinuxWindow private constructor(
                 sceneFrames.render(canvas.asComposeCanvas(), nanos)
             }
             if (keepFrames) lastFrame = readCanvas(canvas, width, height)
+            // The window submits the drawing to the GPU once this returns, which is part of
+            // drawing it.
+            framePhaseBegin(FramePhase.Draw)
+            submitting = true
         }
+        if (submitting) framePhaseEnd(FramePhase.Draw)
         if (drew) {
             painted = true
             framesDrawn++

@@ -5,6 +5,8 @@ package dev.darkpyonix.composerust.ui.platform
 
 import dev.darkpyonix.composerust.foundation.WebViewLoop
 import dev.darkpyonix.composerust.runtime.framePhaseFrameDone
+import dev.darkpyonix.composerust.runtime.FramePhase
+import dev.darkpyonix.composerust.runtime.framePhase
 import dev.darkpyonix.composerust.runtime.framePhasePresent
 import dev.darkpyonix.composerust.runtime.framePhaseWindowTick
 import androidx.compose.ui.graphics.asComposeCanvas
@@ -374,7 +376,7 @@ private fun drawSceneFrame(
     frames.render(surface.canvas.asComposeCanvas(), nanos)
     // Submitted, not only recorded. Skia keeps the frame in work of its own, and a buffer
     // swapped before that work runs is a buffer with nothing in it.
-    surface.flushAndSubmit(true)
+    framePhase(FramePhase.Draw) { surface.flushAndSubmit(true) }
     surface.close()
     target.close()
     framePhasePresent { window.present(size.width, size.height) }
