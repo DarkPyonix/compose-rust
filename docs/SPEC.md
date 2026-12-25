@@ -7427,10 +7427,12 @@ Host의 `render_frame`이 Compose의 프레임 클록(`withFrameNanos`) 안에�
   잰다(시계 절).
 - 잴 수 없는 단계는 0으로 두지 않고 그 단계의 "재지 않음" 비트를 세운다([leader, 2026-12-01]). 0은 "쟀고
   0이었다"이다. Web의 `present`(브라우저 합성기)가 그 예다.
-- `compose`, `layout`, `draw`의 경계는 포크의 장면 단계 콜백이 알린다. 포크의
-  `BaseComposeScene.render`가 이 셋을 한 호출 안에서 돌리므로 Renderer 바깥에서는 나눌 수 없다. 포크는
-  셋 각각의 시작과 끝을 부르는 작은 콜백을 장면에 두고, Renderer는 그 콜백을 NFR-6의 어댑터 파일 하나를
-  통해서만 쓴다([leader, 2026-12-01]). 포크 쪽 작업은 포크 이슈로 따로 낸다.
+- `compose`, `layout`, `draw`의 경계는 장면을 그리는 쪽이 알린다([leader, 2026-12-26]).
+  - Renderer가 직접 그리는 창(GraalVM의 세 OS, Kotlin/Native의 Linux와 Windows)에서는 Renderer가
+    재구성, 레이아웃, 그리기를 차례로 부르므로 그 자리에서 직접 잰다(`SceneFrames`).
+  - 툴킷이 그리는 창(Kotlin/Native의 macOS, iOS, Web)에서는 셋이 포크의 한 호출 안에 있으므로 포크의
+    장면 단계 콜백이 알린다. 포크는 셋 각각의 시작과 끝을 부르는 작은 콜백을 두고, Renderer는 그 콜백을
+    NFR-6의 어댑터 파일 하나를 통해서만 쓴다([leader, 2026-12-01]). 포크 쪽 작업은 포크 이슈로 따로 낸다.
 - **Android는 경계가 다르다.** Android는 포크가 아니라 상위 Jetpack Compose를 쓰므로 장면 콜백이 없다.
   Android의 `layout`, `draw`, `present`는 `Window.addOnFrameMetricsAvailableListener`(API 24+)의 값으로
   채우고, 레코드에 `android_frame_metrics` 비트를 세운다. 아래 대응표와 프레임이 끝난 뒤에 쓰는 규칙은 리더가 정한 것이다([leader, 2026-12-01]). 대응은 다음과 같다.
@@ -7611,7 +7613,8 @@ pub mod frame_phases {
 
 12. 포크 관찰자: 포크(`extended`)의 장면 단계 콜백 시험이 통과한다(포크 이슈의 시험 목록). 이 저장소에서는
     `nfr9_frame_phases_scene_callback_reaches_adapter`가 어댑터를 거쳐 `compose`, `layout`, `draw`의
-    시작과 끝이 순서대로 오는지 본다.
+    시작과 끝이 순서대로 오는지 본다. Renderer가 직접 그리는 창에서는
+    `nfr9_frame_phases_own_window_records_the_scene`이 셋을 각각 잰 값을 본다.
 13. Android 경계: `nfr9_frame_phases_android_maps_frame_metrics`. FrameMetrics의 값이 아래 Android 대응표대로
     레코드 칸에 들어가고, Android 레코드에 `android_frame_metrics` 비트가 선다.
 
