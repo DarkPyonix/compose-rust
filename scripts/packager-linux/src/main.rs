@@ -43,7 +43,9 @@ common options:
   --screenshot-caption <text>  a caption for each --screenshot, in the same order
 
 appdir / deb / rpm:
-  --payload <dir|file>   the executable, or a directory holding it and its renderer
+  --payload <dir|file>   the executable, or a directory holding it. An AppDir takes the
+                         whole directory; deb and rpm install every program at its top
+                         in /usr/bin and refuse a directory that holds anything else
   --out <dir>
 
 flatpak:

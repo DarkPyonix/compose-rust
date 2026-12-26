@@ -752,7 +752,7 @@ fn fr22_6_6_rpm_spec_matches_dioxus_toml() {
     assert_eq!(rpm_package_name(&meta), "sample-calculator");
     assert_eq!(spec_file_name(&meta), "sample-calculator.spec");
 
-    let spec = rpm_spec(&meta, &icons);
+    let spec = rpm_spec(&meta, &["sample-calculator"], &icons);
     for expected in [
         "Name:           sample-calculator\n",
         "Version:        1.2.3\n",

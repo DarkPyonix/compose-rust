@@ -13,6 +13,7 @@ pub mod desktop;
 pub mod flatpak;
 pub mod icons;
 pub mod metadata;
+pub mod payload;
 pub mod rpm;
 pub mod templates;
 
