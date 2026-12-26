@@ -2,7 +2,7 @@
 # The probe projects compile the renderer's own sources. Amper compiles a file that is a link
 # and does not go into a folder that is one, which is how three probe builds once saw none of
 # the renderer. renderer/scripts/probe-sources.sh rebuilds the folders with a link per file;
-# this checks what it leaves, and that every workflow building a probe runs it first.
+# (a copy per file for iOS, whose application may hold no link); this checks what it leaves, and that every workflow building a probe runs it first.
 set -uo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -47,6 +47,13 @@ for probe in android-scroll android-webview ios-webview; do
         git -C "$repo" check-ignore -q "renderer/$dir/"; check $? "$probe: $dir is not checked in"
     done
 done
+
+for file in IosWebViewHosts WebViewToolkit WebViewSharedCases; do
+    [[ -f "$repo/renderer/ios/webview/simulator/src/webview/$file.kt" ]]; check $? "ios-webview: src/webview has $file.kt"
+done
+git -C "$repo" check-ignore -q renderer/ios/webview/simulator/src/webview/; check $? "ios-webview: src/webview is not checked in"
+links="$(find "$repo/renderer/ios/webview/simulator/src" -type l | head -3)"
+[[ -z "$links" ]]; check $? "ios-webview: src holds no link, which iOS would refuse in the application${links:+ ($links)}"
 
 bash "$script" nothing >/dev/null 2>&1; [[ $? -eq 2 ]]; check $? "a probe nobody knows is refused"
 

@@ -16,6 +16,7 @@ import dev.darkpyonix.composerust.foundation.NativeViewWindowEvents
 import dev.darkpyonix.composerust.protocol.NativeViewWire
 import dev.darkpyonix.composerust.ui.platform.AndroidNativeViewWindow
 import dev.darkpyonix.composerust.ui.platform.AndroidNativeViews
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -57,6 +58,11 @@ class NativeViewProbeActivity : ComponentActivity() {
             log("start: $case")
             try {
                 fr81_android_view_is_composed_with_android_view_not_an_overlay()
+            } catch (error: CancellationException) {
+                // The activity was destroyed, as a configuration change does, and the
+                // one that replaces it runs every case again. This one says nothing, so
+                // the run script reads that one's verdict, not cases that never ran.
+                throw error
             } catch (error: Throwable) {
                 check(false, "ran to the end ($error)")
             }
