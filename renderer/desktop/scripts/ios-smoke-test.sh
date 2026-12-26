@@ -177,11 +177,30 @@ for _ in $(seq 1 120); do
     sleep 1
 done
 # And for the first frame after it, which is where the host makes its measure round trip.
+started_at=$SECONDS
 for _ in $(seq 1 15); do
     grep -q "compose_rust_renderer_measure:" "$log" 2>/dev/null && break
     sleep 1
 done
 sleep 3
+# No frame yet fails this test below, whatever comes later. What comes later still says which
+# failure it is: a renderer that draws nothing, or a simulator too slow to show it in time.
+late=""
+if ! grep -q "compose_rust_renderer_measure:" "$log" 2>/dev/null; then
+    [[ -n "$screenshot" ]] && xcrun simctl io "$device" screenshot "$screenshot" >/dev/null 2>&1
+    for _ in $(seq 1 90); do
+        grep -q "compose_rust_renderer_measure:" "$log" 2>/dev/null && break
+        sleep 1
+    done
+    if grep -q "compose_rust_renderer_measure:" "$log" 2>/dev/null; then
+        late="the first frames came $((SECONDS - started_at)) s after the host started: they are late, not missing"
+    else
+        late="still no frame $((SECONDS - started_at)) s after the host started"
+        echo "==> simulator log for the app (last three minutes)"
+        xcrun simctl spawn "$device" log show --last 3m --style compact \
+            --predicate "process CONTAINS[c] 'smoke'" 2>/dev/null | tail -80
+    fi
+fi
 
 if (( await_click )); then
     echo
@@ -208,7 +227,7 @@ if (( lifecycle )); then
     done
 fi
 
-if [[ -n "$screenshot" ]]; then
+if [[ -n "$screenshot" && -z "$late" ]]; then
     xcrun simctl io "$device" screenshot "$screenshot"
     echo "screenshot: $screenshot"
 fi
@@ -231,6 +250,7 @@ if ! grep -q "compose_rust_host_init" "$log"; then
 fi
 # The host measures its own label twice from inside a frame, once as text and once as the
 # node the renderer drew, and the two answers have to be the same numbers.
+[[ -z "$late" ]] || die "no frame within 18 s of the host's start" "$late" "Console log: $log"
 grep -q "compose_rust_renderer_measure: agree" "$log" || die \
     "the measure round trip did not agree, or never ran" \
     "Console log: $log"
