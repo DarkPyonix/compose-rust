@@ -92,6 +92,7 @@ private fun modelWith(text: String, vararg marks: Triple<Int, Int, Int>): CodeEd
         buffer.putInt(0).putInt(line).putShort(kind.toShort()).putShort(color.toShort()).putLong(0L).putInt(0).putInt(0)
     }
     table.apply(Mutation.SetProp(EDITOR, PropertyKind.GutterDecorations, PropertyValue.Bytes(buffer.array())))
+    assertEquals(emptyList(), table.drainErrors())
     return table.node(EDITOR)!!.code!!
 }
 

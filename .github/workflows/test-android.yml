@@ -56,7 +56,7 @@ jobs:
           api-level: 34
           target: google_apis
           arch: x86_64
-          script: ./renderer/android/scrollprobe/run-probe.sh
+          script: ./.github/scripts/run-then-stop-emulator.sh ./renderer/android/scrollprobe/run-probe.sh
 
       - name: Keep Amper's toolchain and downloads for the next run
         # Saved even when a step above failed: what Amper fetched before it is still good.
@@ -69,7 +69,8 @@ jobs:
   windows:
     name: Run the several-window cases (Android, tablet emulator)
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    # A whole run takes a little over twenty minutes.
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 
@@ -144,7 +145,7 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_tablet
-          script: ./renderer/android/windowstest/run-windows-test.sh windows-check.apk
+          script: ./.github/scripts/run-then-stop-emulator.sh ./renderer/android/windowstest/run-windows-test.sh windows-check.apk
 
       - name: Keep the pictures of a failure
         if: failure()
