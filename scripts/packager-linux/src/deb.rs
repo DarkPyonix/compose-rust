@@ -103,7 +103,15 @@ pub fn deb_maintainer(meta: &AppMetadata) -> String {
 }
 
 /// Renders `DEBIAN/control` from `AppMetadata` for the given Debian architecture.
-pub fn control_file(meta: &AppMetadata, arch: &str) -> String {
+/// `libraries` are the packages the programs' shared libraries come from; the application's
+/// own `[bundle.deb] depends` follow them.
+pub fn control_file(meta: &AppMetadata, arch: &str, libraries: &[String]) -> String {
+    let mut depends: Vec<&str> = Vec::new();
+    for package in libraries.iter().chain(&meta.deb_depends) {
+        if !depends.contains(&package.trim()) {
+            depends.push(package.trim());
+        }
+    }
     let mut out = String::new();
     let mut field = |key: &str, value: &str| {
         out.push_str(key);
@@ -116,6 +124,9 @@ pub fn control_file(meta: &AppMetadata, arch: &str) -> String {
     field("Section", deb_section(meta));
     field("Priority", "optional");
     field("Architecture", arch);
+    if !depends.is_empty() {
+        field("Depends", &depends.join(", "));
+    }
     field("Maintainer", &deb_maintainer(meta));
     field("Homepage", &meta.homepage);
     field("Description", &meta.summary);
@@ -140,6 +151,9 @@ pub struct DebInputs<'a> {
     pub icons: &'a [Icon],
     /// Debian architecture name (for example `amd64` or `arm64`).
     pub arch: &'a str,
+    /// The packages the programs' shared libraries come from
+    /// ([`crate::depends::library_packages`]).
+    pub libraries: &'a [String],
     /// Optional `SOURCE_DATE_EPOCH` in seconds for deterministic file timestamps.
     pub source_date_epoch: Option<u64>,
 }
@@ -185,7 +199,7 @@ pub fn assemble_deb(inputs: &DebInputs, out: &Path) -> Result<Vec<PathBuf>, DebE
 
     write(
         "DEBIAN/control",
-        control_file(meta, inputs.arch).as_bytes(),
+        control_file(meta, inputs.arch, inputs.libraries).as_bytes(),
         false,
     )?;
 

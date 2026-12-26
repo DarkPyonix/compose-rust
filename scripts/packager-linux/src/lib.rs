@@ -9,6 +9,7 @@
 pub mod appimage;
 pub mod appstream;
 pub mod deb;
+pub mod depends;
 pub mod desktop;
 pub mod flatpak;
 pub mod icons;

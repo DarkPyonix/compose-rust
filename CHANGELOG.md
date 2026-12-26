@@ -6,6 +6,10 @@
 
 `packager-linux deb` and `rpm` installed only the main executable of a `--payload` folder and left the others out without a word. They install every program at the top of the folder in `/usr/bin` now. A folder that holds anything else (a folder, a data file, a shared library) is refused, and the message names it. See [#1320](https://github.com/DarkPyonix/compose-rust/issues/1320).
 
+### A `.deb` names the packages its programs need
+
+The `.deb` that `packager-linux deb` lays out had no `Depends`, so an application installed without its libraries and then did not start. It names them now, with the lowest glibc version, read from every program by `dpkg-shlibdeps`: the machine that packages needs `dpkg-dev`. An application adds the package of a library it opens while it runs with `[bundle.deb] depends`, and for an `.rpm` with `[linux.store] rpm_requires`. See [#1323](https://github.com/DarkPyonix/compose-rust/issues/1323).
+
 ### A screen reader hears the option an editable combo box points at
 
 On Windows, Linux and macOS, moving through the suggestions of a combo box you can type in was silent, because the window looked for an option named like the typed text. It is now told which option it is.

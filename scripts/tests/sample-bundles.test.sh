@@ -273,6 +273,7 @@ elif platform == "linux":
     if fault != "missing-deb":
         deb(artifacts / f"demo-{target}.deb",
             f"Package: sample-demo\nVersion: {deb_version}\nArchitecture: amd64\n"
+            + ("" if fault == "deb-without-depends" else "Depends: libc6 (>= 2.39), libx11-6\n") +
             "Description: A demonstration.\n A demonstration.\n", payload)
     rpm_name = "not-the-sample" if fault == "wrong-package-name" else "sample-demo"
     rpm(artifacts / f"demo-{target}.rpm", rpm_name, VERSION, "A demonstration.",
@@ -457,6 +458,8 @@ else
     fail "fr22_6_5_allow_missing_opt_in_records_skipped_format: skipped-linux-x64.txt does not name it"
 fi
 run_case fr22_6_5_linux_arm64_bundles_that_are_right_pass linux-arm64 "" ok "ok    demo-linux-arm64.rpm"
+run_case fr22_6_6_a_deb_without_its_libraries_fails linux-x64 deb-without-depends fail \
+    "demo-linux-x64.deb does not name the packages its program needs"
 run_case fr22_6_5_a_missing_deb_fails linux-x64 missing-deb fail \
     "::error title=Format missing::sample-demo has no .deb for linux-x64"
 run_case fr22_6_5_a_missing_flatpak_fails linux-x64 missing-flatpak fail \
