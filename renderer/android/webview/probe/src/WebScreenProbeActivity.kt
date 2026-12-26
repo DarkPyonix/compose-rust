@@ -148,6 +148,8 @@ class WebScreenProbeActivity : Activity() {
         check(waitUntil { reports.isNotEmpty() }, "fr92_android_web_process_death_leaves_the_launcher_running: it is reported")
         check(waitUntil { activityCount() == 1 && hasWindowFocus() }, "fr92_android_web_process_death_leaves_the_launcher_running: the screen does not come back")
         check(reports == listOf(WEB_SCREEN_CLOSED_PROCESS_GONE), "fr92_android_web_process_death_leaves_the_launcher_running: once ($reports)")
+        WebScreens.close()
+        check(reports == listOf(WEB_SCREEN_CLOSED_PROCESS_GONE), "closing a screen whose process died says nothing more ($reports)")
         val before = taps
         log("want tap")
         check(waitUntil { taps > before }, "fr92_android_web_process_death_leaves_the_launcher_running: this Activity takes input")

@@ -520,6 +520,26 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn fr92_closing_a_web_screen_that_ended_does_nothing() {
+        for (code, why) in [
+            (WEB_SCREEN_CLOSED_PROCESS_GONE, WebScreenClosed::ProcessGone),
+            (WEB_SCREEN_CLOSED_BACK, WebScreenClosed::Back),
+        ] {
+            let screen = open_web_screen(WebScreen::new("http://localhost/")).unwrap();
+            let heard = listen(&screen);
+            closed(code);
+            calls();
+            // Before its handlers have run, and after.
+            screen.close();
+            deliver_ended();
+            screen.close();
+            deliver_ended();
+            assert_eq!(calls(), Vec::<String>::new(), "the platform is not asked");
+            assert_eq!(*heard.borrow(), [why]);
+        }
+    }
+
+    #[test]
     fn fr92_a_web_screen_handler_may_open_the_next_screen() {
         let screen = open_web_screen(WebScreen::new("http://localhost/")).unwrap();
         let next = Rc::new(RefCell::new(None));
