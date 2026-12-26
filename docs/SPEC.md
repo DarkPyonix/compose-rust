@@ -2610,7 +2610,7 @@ FR-41의 `AnimationEvent`(이벤트 31)는 쓰지 않습니다. 그 이벤트는
 
 ### FR-26 서식 있는 텍스트 (`Agreed`)
 
-> **미완료(#638).** 편집 가능한 리치 텍스트(FR-26.1)의 검증은 [#965](https://github.com/DarkPyonix/compose-rust/pull/965), [#973](https://github.com/DarkPyonix/compose-rust/pull/973), [#974](https://github.com/DarkPyonix/compose-rust/pull/974)에 남아 있습니다. 아래 시험은 `Text`의 스팬을 검증합니다.
+> **검증 기록(#638).** 편집 가능한 리치 텍스트(FR-26.1)는 JVM 렌더러의 `fr26_1_*` 시험 26개와 Rust 시험, 웹(`fr26_1_web_bold_on_a_selection_reaches_the_host`), Android(`fr26_1_android_formatting_reads_back_as_it_was_written`)로 확인했습니다. iOS 전용 시험은 없고, 굵은 구간 안의 한글 조합을 손으로 확인하는 일은 darkpyonix#141에 남았습니다. 아래 시험은 `Text`의 스팬을 검증합니다.
 
 `Text`의 스팬 모델입니다. 위젯을 더하는 것이 아니라 `Text`가 구간마다 다른 역할을 가질 수 있게 하는 것입니다.
 
