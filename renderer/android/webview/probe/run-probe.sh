@@ -19,7 +19,10 @@
 # DxcLifecycleProbe): the app goes home and comes back, Battery Saver goes on and off, and the
 # verdict checks that the Host heard PowerModeChanged(Normal), LifecycleStop, LifecycleStart,
 # PowerModeChanged(Low) and PowerModeChanged(Normal), in that order and once each. Battery
-# Saver is turned off and the battery state reset afterwards, whatever happens.
+# Saver is turned off and the battery state reset afterwards, whatever happens. A new emulator
+# still updates its own apps, which changes every app's resource paths, and Android then makes
+# the Activity again, without what it had recorded. The Activity says which change ended it, and
+# those cases are run again, once.
 #
 # Build the app first, from this folder, with the renderer's sources linked in:
 #   ../../../scripts/probe-sources.sh android-webview
@@ -128,8 +131,13 @@ restore_power() {
     adb shell dumpsys battery reset >/dev/null 2>&1 || true
 }
 
+# The Activity's own line for being made again because of a configuration change, if there is one.
+remade_by_configuration() {
+    lifecycle_lines | grep -E 'ended, configuration changes 0x0*[1-9a-f]' | head -1 || true
+}
+
 run_lifecycle() {
-    local ok=0
+    local again="${1:-}" ok=0 remade
     adb shell am force-stop "$package"
     # The system refuses Battery Saver while the device charges, and an emulator always
     # reports a charger, so the battery is unplugged for the run.
@@ -155,6 +163,12 @@ run_lifecycle() {
     echo "== lifecycle"
     lifecycle_lines
     grep -qE 'lifecycle probe: ok$' <<<"$(lifecycle_lines)" || ok=1
+    remade="$(remade_by_configuration)"
+    if [[ "$ok" -ne 0 && -n "$remade" && -z "$again" ]]; then
+        echo "run-probe.sh: the system made the Activity again in the lifecycle cases, running them again: $remade" >&2
+        run_lifecycle again
+        return
+    fi
     if [[ "$ok" -ne 0 ]]; then
         adb logcat -d | tail -200 >&2
     fi
