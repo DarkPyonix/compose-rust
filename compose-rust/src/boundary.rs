@@ -31,6 +31,11 @@ pub const STATUS_INVALID_IDENTIFIER: i32 = -6;
 /// would reach the shell as 251 and read as a signal rather than an ordinary failure.
 const EXIT_FAILURE: i32 = 1;
 
+/// What a drawing without a window answers when the picture and its buffer do not fit.
+pub(crate) const DRAW_BAD_ARGUMENT: i32 = -1;
+/// What it answers when there is nothing to draw with.
+pub(crate) const DRAW_UNAVAILABLE: i32 = -5;
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct MutationBatch {
@@ -107,6 +112,75 @@ extern "C" fn native_run() -> c_int {
 extern "C" fn native_request_frame() {
     // SAFETY: The Renderer contract makes request_frame thread-safe.
     unsafe { compose_rust_renderer_request_frame() }
+}
+
+/// Draws one tree into `rgba` without a window. Only the renderers of the desktop have this
+/// entry point, so nowhere else may name it.
+///
+/// Answers the moment drawn in milliseconds, or a negative status. The buffers are borrowed
+/// for the call, and their lengths are what the Renderer checks the size against.
+#[cfg(all(
+    renderer_linked,
+    any(target_os = "macos", target_os = "linux", target_os = "windows"),
+    not(any(test, feature = "mock-renderer"))
+))]
+pub(crate) fn renderer_draw_offscreen(
+    batch: &[u8],
+    width_px: i32,
+    height_px: i32,
+    scale: f32,
+    at_ms: i64,
+    rgba: &mut [u8],
+) -> i32 {
+    unsafe extern "C" {
+        fn compose_rust_renderer_draw_offscreen(
+            batch: *const u8,
+            batch_len: u32,
+            width_px: i32,
+            height_px: i32,
+            scale: f32,
+            at_ms: i64,
+            rgba: *mut u8,
+            rgba_len: u32,
+        ) -> i32;
+    }
+    let (Ok(batch_len), Ok(rgba_len)) = (u32::try_from(batch.len()), u32::try_from(rgba.len()))
+    else {
+        return DRAW_BAD_ARGUMENT;
+    };
+    // The Kotlin/Native renderers refer to the Host functions, so an executable that only
+    // draws has to keep them linked, as one that runs a window does.
+    std::hint::black_box(&BOUNDARY_EXPORTS);
+    // SAFETY: both buffers are borrowed for the whole call and are as long as is said.
+    unsafe {
+        compose_rust_renderer_draw_offscreen(
+            batch.as_ptr(),
+            batch_len,
+            width_px,
+            height_px,
+            scale,
+            at_ms,
+            rgba.as_mut_ptr(),
+            rgba_len,
+        )
+    }
+}
+
+/// There is nothing to draw with: no renderer is linked, or this platform's has no such entry.
+#[cfg(not(all(
+    renderer_linked,
+    any(target_os = "macos", target_os = "linux", target_os = "windows"),
+    not(any(test, feature = "mock-renderer"))
+)))]
+pub(crate) fn renderer_draw_offscreen(
+    _batch: &[u8],
+    _width_px: i32,
+    _height_px: i32,
+    _scale: f32,
+    _at_ms: i64,
+    _rgba: &mut [u8],
+) -> i32 {
+    DRAW_UNAVAILABLE
 }
 
 /// # Safety
@@ -312,6 +386,11 @@ struct FrameTimingGuard {
 #[cfg(all(debug_assertions, not(target_family = "wasm")))]
 impl FrameTimingGuard {
     fn enter(operation: &'static str) -> Self {
+        // Standard error's lock boxes its mutex the first time it is taken. Taking it here,
+        // on the first Host call, keeps that allocation out of the frame whose warning would
+        // otherwise be the first thing to write there.
+        static STDERR_READY: std::sync::Once = std::sync::Once::new();
+        STDERR_READY.call_once(|| drop(std::io::stderr().lock()));
         let already_active = FRAME_TIMING_ACTIVE.with(|flag| flag.replace(true));
         if already_active {
             Self { active: None }
@@ -1218,7 +1297,10 @@ impl Host {
             // has to get out while nobody is looking. Only that goes. The components are
             // not rendered and the held frame request is left held, so timers and
             // animations stay suppressed until start delivers it.
+            // A web screen covers the application, so its end usually arrives here. What its
+            // handler changes is drawn once the UI is back.
             self.batch().begin();
+            self.deliver_web_screens();
             self.flush_notifications();
             return self.runtime.batch_mut().finish();
         }
@@ -1230,12 +1312,26 @@ impl Host {
         #[cfg(target_family = "wasm")]
         crate::time::on_frame();
         self.batch().begin();
+        self.deliver_web_screens();
         self.runtime.render(Some(frame_time_nanos));
         self.flush_pending_appends();
         self.flush_messages();
         self.arm_scheduler_wake();
         self.runtime.batch_mut().finish()
     }
+
+    /// Tells the application about a web screen that ended since the last frame.
+    #[cfg(any(test, all(target_os = "android", feature = "webview")))]
+    fn deliver_web_screens(&mut self) {
+        if crate::web_screen::has_ended() {
+            self.runtime
+                .run_in_context(&mut crate::web_screen::deliver_ended);
+        }
+    }
+
+    /// Only an Android application with web content has web screens.
+    #[cfg(not(any(test, all(target_os = "android", feature = "webview"))))]
+    fn deliver_web_screens(&mut self) {}
 
     /// Queues a streamed tail for the next frame. Tokens arriving inside one frame are
     /// merged into a single `AppendText` record, so a token never costs a batch of its own.
@@ -1566,6 +1662,13 @@ impl LaunchBuilder {
     ///
     /// The window that closes last ends the application, except on macOS where the
     /// application stays; [`LaunchBuilder::on_last_window_closed`] chooses.
+    ///
+    /// On Android a window torn off the application is started by the system, in split
+    /// screen or a desktop window, and the system starts it only for an application that
+    /// declares it can run several instances. Turn on this crate's
+    /// `android-multi-instance` feature to declare it:
+    /// `compose-rust = { version = "...", features = ["android-multi-instance"] }`.
+    /// The build cannot see this call, so it does not declare it on its own.
     pub fn windows(mut self) -> Self {
         self.window = self.window.with_windows();
         self

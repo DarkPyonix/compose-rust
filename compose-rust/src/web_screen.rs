@@ -1,0 +1,557 @@
+//! A web page in a screen of its own, in a process of its own (Android).
+//!
+//! A `WebView` node puts a page inside the application's window, which loads the system's
+//! web view library into the application's process. Some applications cannot have that: a
+//! launcher that opens an editor in a page must keep running, and stay small, whatever the
+//! page does. [`open_web_screen`] shows the page in a second Activity that Android runs in the
+//! application's `:web` process. The application's own process never loads the web view, and a
+//! page that takes its process down takes nothing else with it.
+//!
+//! ```ignore
+//! use compose_rust::android::{WebScreen, WebScreenClosed, open_web_screen};
+//!
+//! let screen = open_web_screen(WebScreen::new("http://127.0.0.1:8080/").title("Editor"))?;
+//! screen.on_closed(|why| match why {
+//!     WebScreenClosed::Back | WebScreenClosed::Closed => {}
+//!     WebScreenClosed::ProcessGone => show_message("The editor stopped."),
+//! });
+//! ```
+//!
+//! Nothing but opening, closing and the end crosses between the two processes. What the page
+//! and the application have to say to each other goes through the server the page came from.
+//!
+//! Everything here is called on the UI thread: from a component, an event handler or a task of
+//! the UI scope.
+
+use crate::runtime::callback_context::Captured;
+use crate::schema::{
+    WEB_SCREEN_CLOSED_BACK, WEB_SCREEN_CLOSED_PROCESS_GONE, WEB_SCREEN_NO_ACTIVITY,
+    WEB_SCREEN_OFF_UI_THREAD, WEB_SCREEN_OPENED,
+};
+use std::cell::{Cell, RefCell};
+use std::fmt;
+use std::marker::PhantomData;
+use std::rc::Rc;
+
+#[cfg(target_os = "android")]
+use crate::web_screen_jni as platform;
+#[cfg(not(target_os = "android"))]
+use tests::platform;
+
+/// What a web screen shows and where its page may go.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WebScreen {
+    url: String,
+    allowed_origins: Vec<String>,
+    loopback_only: bool,
+    title: String,
+}
+
+impl WebScreen {
+    /// A screen showing `url`, which is `http` or `https`.
+    ///
+    /// The page may move within the origin of `url` and nowhere else, and `url` has to be on
+    /// this device: see [`allow_origin`](Self::allow_origin) and
+    /// [`loopback_only`](Self::loopback_only).
+    pub fn new(url: impl Into<String>) -> Self {
+        Self {
+            url: url.into(),
+            allowed_origins: Vec::new(),
+            loopback_only: true,
+            title: String::new(),
+        }
+    }
+
+    /// Lets the page move to `origin` (`https://example.com`, `http://127.0.0.1:9000`) as well
+    /// as to the origin of its own address.
+    ///
+    /// While the screen is loopback only, an origin that is not on this device stays closed
+    /// even when it is named here.
+    pub fn allow_origin(mut self, origin: impl Into<String>) -> Self {
+        self.allowed_origins.push(origin.into());
+        self
+    }
+
+    /// Whether only addresses on this device are allowed: `127.0.0.1`, `[::1]` and
+    /// `localhost`. True unless it is turned off here.
+    pub fn loopback_only(mut self, only: bool) -> Self {
+        self.loopback_only = only;
+        self
+    }
+
+    /// The name the list of recent applications shows while the screen is in front.
+    pub fn title(mut self, title: impl Into<String>) -> Self {
+        self.title = title.into();
+        self
+    }
+
+    /// Every origin the page may be at, its own first.
+    fn origins(&self) -> Result<Vec<String>, WebScreenError> {
+        let own = Origin::of(&self.url)
+            .ok_or_else(|| WebScreenError::InvalidAddress(self.url.clone()))?;
+        if self.loopback_only && !own.loopback {
+            return Err(WebScreenError::OriginNotAllowed(own.text));
+        }
+        let mut origins = vec![own.text];
+        for named in &self.allowed_origins {
+            let origin =
+                Origin::of(named).ok_or_else(|| WebScreenError::InvalidAddress(named.clone()))?;
+            if !origins.contains(&origin.text) {
+                origins.push(origin.text);
+            }
+        }
+        Ok(origins)
+    }
+}
+
+/// Why a web screen did not open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum WebScreenError {
+    /// The address, or an origin named beside it, is not an `http` or `https` address this can
+    /// read. Holds what was given.
+    InvalidAddress(String),
+    /// The screen is loopback only and its address is not on this device. Holds the origin.
+    OriginNotAllowed(String),
+    /// No Activity of the application is there to open it from: the application has none on
+    /// screen or in the background.
+    NoActivity,
+    /// Called from a thread other than the UI thread.
+    OffUiThread,
+    /// The system refused to start the screen. The log says why.
+    Refused,
+}
+
+impl fmt::Display for WebScreenError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidAddress(given) => {
+                write!(f, "`{given}` is not an http or https address")
+            }
+            Self::OriginNotAllowed(origin) => write!(
+                f,
+                "{origin} is not on this device, and the screen only takes 127.0.0.1, [::1] and \
+                 localhost unless loopback_only(false) is set"
+            ),
+            Self::NoActivity => {
+                f.write_str("the application has no Activity to open the web screen from")
+            }
+            Self::OffUiThread => {
+                f.write_str("a web screen is opened from the UI thread, and this is another one")
+            }
+            Self::Refused => f.write_str("Android did not start the web screen; the log says why"),
+        }
+    }
+}
+
+impl std::error::Error for WebScreenError {}
+
+/// How a web screen ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WebScreenClosed {
+    /// The user went back past the page's first entry.
+    Back,
+    /// The application closed it, or the Activity it was opened from ended.
+    Closed,
+    /// The process that held the page ended, or the page's renderer in it did.
+    ProcessGone,
+}
+
+impl WebScreenClosed {
+    /// The reason the platform reports as `code`. A code this does not know can only come from
+    /// a mismatched build, and the screen is gone all the same.
+    fn from_code(code: i32) -> Self {
+        match code {
+            WEB_SCREEN_CLOSED_BACK => Self::Back,
+            WEB_SCREEN_CLOSED_PROCESS_GONE => Self::ProcessGone,
+            _ => Self::Closed,
+        }
+    }
+}
+
+/// An open web screen.
+///
+/// Dropping it does not close the screen, which stays until the user or the application
+/// closes it. Two handles are equal when they are the same screen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WebScreenHandle {
+    id: u64,
+    /// The screen's state lives on the UI thread, so the handle stays there too.
+    ui_thread: PhantomData<Rc<()>>,
+}
+
+impl WebScreenHandle {
+    fn new(id: u64) -> Self {
+        Self {
+            id,
+            ui_thread: PhantomData,
+        }
+    }
+
+    /// Closes the screen. Does nothing when it is closed already.
+    pub fn close(&self) {
+        if self.is_open() {
+            platform::close();
+        }
+    }
+
+    /// Whether the screen is still open.
+    pub fn is_open(&self) -> bool {
+        CURRENT.with_borrow(|current| current.as_ref().is_some_and(|open| open.id == self.id))
+    }
+
+    /// Calls `handler` once, when the screen has closed, with how.
+    ///
+    /// Every handler given to one screen is called. One given after the screen closed is not:
+    /// ask [`is_open`](Self::is_open) first when that can happen.
+    pub fn on_closed(&self, handler: impl FnMut(WebScreenClosed) + 'static) {
+        // Captured before the state is borrowed: a capture may do anything.
+        let context = Captured::here();
+        CURRENT.with_borrow_mut(|current| {
+            if let Some(open) = current.as_mut().filter(|open| open.id == self.id) {
+                open.handlers.push((context, Box::new(handler)));
+            }
+        });
+    }
+}
+
+type Handler = (Captured, Box<dyn FnMut(WebScreenClosed)>);
+
+struct Open {
+    id: u64,
+    handlers: Vec<Handler>,
+}
+
+thread_local! {
+    static CURRENT: RefCell<Option<Open>> = const { RefCell::new(None) };
+    /// Screens that ended, until the next frame calls their handlers.
+    static ENDED: RefCell<Vec<(Open, WebScreenClosed)>> = const { RefCell::new(Vec::new()) };
+    static NEXT_ID: Cell<u64> = const { Cell::new(1) };
+}
+
+/// Shows `screen` in an Activity of its own, in the application's `:web` process.
+///
+/// One web screen is open at a time. While one is, this brings it to the front and returns its
+/// handle, and the page stays where it is.
+pub fn open_web_screen(screen: WebScreen) -> Result<WebScreenHandle, WebScreenError> {
+    let origins = screen.origins()?;
+    // The platform keeps one screen as well, so an open one is brought forward by the same call.
+    match platform::open(
+        &screen.url,
+        &origins.join("\n"),
+        screen.loopback_only,
+        &screen.title,
+    ) {
+        WEB_SCREEN_OPENED => {}
+        WEB_SCREEN_NO_ACTIVITY => return Err(WebScreenError::NoActivity),
+        WEB_SCREEN_OFF_UI_THREAD => return Err(WebScreenError::OffUiThread),
+        _ => return Err(WebScreenError::Refused),
+    }
+    let id = CURRENT.with_borrow_mut(|current| {
+        current
+            .get_or_insert_with(|| Open {
+                id: NEXT_ID.with(|next| next.replace(next.get() + 1)),
+                handlers: Vec::new(),
+            })
+            .id
+    });
+    Ok(WebScreenHandle::new(id))
+}
+
+/// The platform's report that the open screen ended, on the UI thread.
+///
+/// It may arrive inside a Host call (the application closed the screen from a handler) or
+/// outside one, so the handlers wait for the frame this asks for.
+pub(crate) fn closed(code: i32) {
+    let Some(open) = CURRENT.with_borrow_mut(Option::take) else {
+        return;
+    };
+    ENDED.with_borrow_mut(|ended| ended.push((open, WebScreenClosed::from_code(code))));
+    // The screen covers the application, so the application may be stopped while it closes.
+    // This asks for a frame then too.
+    crate::boundary::request_frame_for_notifications();
+}
+
+/// Whether a screen ended and its handlers have not been called.
+pub(crate) fn has_ended() -> bool {
+    ENDED.with_borrow(|ended| !ended.is_empty())
+}
+
+/// Calls the handlers of every screen that ended, each once.
+pub(crate) fn deliver_ended() {
+    // Taken out first: a handler may open the next screen or close it.
+    for (mut open, why) in ENDED.take() {
+        for (context, handler) in &mut open.handlers {
+            context.run(&mut || handler(why));
+        }
+    }
+}
+
+/// The origin of an address: its scheme, host and port, as a browser compares them.
+#[derive(Debug, PartialEq, Eq)]
+struct Origin {
+    text: String,
+    loopback: bool,
+}
+
+impl Origin {
+    /// Reads the origin of an `http` or `https` address, or `None` when it is not one.
+    ///
+    /// Strict where browsers are forgiving. A browser reads `\` as `/`, drops tabs and line
+    /// breaks, and takes what is before an `@` for a user name, so an address with any of them
+    /// may lead somewhere other than where it seems to. None of them is accepted.
+    fn of(address: &str) -> Option<Self> {
+        if address
+            .chars()
+            .any(|c| c == '\\' || c.is_whitespace() || c.is_control())
+        {
+            return None;
+        }
+        let (scheme, rest) = address.split_once("://")?;
+        let scheme = scheme.to_ascii_lowercase();
+        let default_port = match scheme.as_str() {
+            "http" => 80,
+            "https" => 443,
+            _ => return None,
+        };
+        let authority = rest.split(['/', '?', '#']).next()?;
+        if authority.contains('@') {
+            return None;
+        }
+        // An IPv6 address keeps its brackets, and the colons inside them are not the port's.
+        let host_end = match authority.strip_prefix('[') {
+            Some(inside) => inside.find(']')? + 2,
+            None => authority.find(':').unwrap_or(authority.len()),
+        };
+        let (host, port) = authority.split_at(host_end);
+        if host.is_empty() {
+            return None;
+        }
+        let port = match port.strip_prefix(':') {
+            Some("") => default_port,
+            Some(digits) if digits.bytes().all(|b| b.is_ascii_digit()) => {
+                digits.parse::<u16>().ok()?
+            }
+            Some(_) => return None,
+            None if port.is_empty() => default_port,
+            None => return None,
+        };
+        let host = host.to_ascii_lowercase();
+        let loopback = matches!(host.as_str(), "127.0.0.1" | "[::1]" | "localhost");
+        let text = if port == default_port {
+            format!("{scheme}://{host}")
+        } else {
+            format!("{scheme}://{host}:{port}")
+        };
+        Some(Self { text, loopback })
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::schema::{WEB_SCREEN_CLOSED_BY_APPLICATION, WEB_SCREEN_REFUSED};
+
+    /// The Android side, as these tests drive it.
+    pub(crate) mod platform {
+        use std::cell::{Cell, RefCell};
+
+        thread_local! {
+            pub(crate) static ANSWER: Cell<i32> = const { Cell::new(super::WEB_SCREEN_OPENED) };
+            pub(crate) static CALLS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+        }
+
+        pub(crate) fn open(url: &str, origins: &str, loopback_only: bool, title: &str) -> i32 {
+            CALLS.with_borrow_mut(|calls| {
+                calls.push(format!("open {url} [{origins}] {loopback_only} {title}"))
+            });
+            ANSWER.get()
+        }
+
+        pub(crate) fn close() {
+            CALLS.with_borrow_mut(|calls| calls.push("close".to_owned()));
+            // Android's side reports the end before this returns.
+            super::closed(super::WEB_SCREEN_CLOSED_BY_APPLICATION);
+        }
+    }
+
+    fn calls() -> Vec<String> {
+        platform::CALLS.take()
+    }
+
+    fn origin(address: &str) -> Option<String> {
+        Origin::of(address).map(|origin| origin.text)
+    }
+
+    /// Records what the handler of `screen` hears.
+    fn listen(screen: &WebScreenHandle) -> Rc<RefCell<Vec<WebScreenClosed>>> {
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let sink = heard.clone();
+        screen.on_closed(move |why| sink.borrow_mut().push(why));
+        heard
+    }
+
+    #[test]
+    fn fr92_a_web_screen_address_off_this_device_is_refused() {
+        for address in [
+            "https://example.com/",
+            "http://127.0.0.1.example.com/",
+            "http://localhost.example.com:8080/",
+            "http://10.0.2.2:8080/",
+            "http://[::2]/",
+        ] {
+            assert!(
+                matches!(
+                    open_web_screen(WebScreen::new(address)),
+                    Err(WebScreenError::OriginNotAllowed(_))
+                ),
+                "{address}"
+            );
+        }
+        assert_eq!(calls(), Vec::<String>::new(), "nothing was started");
+        assert!(
+            open_web_screen(WebScreen::new("https://example.com/a").loopback_only(false)).is_ok()
+        );
+        assert_eq!(
+            calls(),
+            ["open https://example.com/a [https://example.com] false "]
+        );
+        closed(WEB_SCREEN_CLOSED_BACK);
+        deliver_ended();
+    }
+
+    #[test]
+    fn fr92_a_web_screen_address_a_browser_reads_differently_is_refused() {
+        for address in [
+            "http://127.0.0.1@example.com/",
+            "http://127.0.0.1\\@example.com/",
+            "http://127.0.0.1\t.example.com/",
+            "http://127.0.0.1:80x/",
+            "http://127.0.0.1:99999/",
+            "http://[::1/",
+            "http://[::1]x/",
+            "http://",
+            "file:///sdcard/page.html",
+            "javascript:alert(1)",
+            "127.0.0.1:8080",
+        ] {
+            assert_eq!(
+                open_web_screen(WebScreen::new(address)),
+                Err(WebScreenError::InvalidAddress(address.to_owned()))
+            );
+        }
+        assert_eq!(calls(), Vec::<String>::new(), "nothing was started");
+    }
+
+    #[test]
+    fn fr92_a_web_screen_origin_is_scheme_host_and_port() {
+        assert_eq!(
+            origin("HTTP://LocalHost:80/a?b#c").as_deref(),
+            Some("http://localhost")
+        );
+        assert_eq!(
+            origin("https://127.0.0.1:/x").as_deref(),
+            Some("https://127.0.0.1")
+        );
+        assert_eq!(
+            origin("http://[::1]:8080?q=http://x").as_deref(),
+            Some("http://[::1]:8080")
+        );
+    }
+
+    #[test]
+    fn fr92_a_web_screen_takes_its_own_origin_and_the_ones_named() {
+        let screen = WebScreen::new("http://127.0.0.1:8080/ide")
+            .allow_origin("http://127.0.0.1:9000/")
+            .allow_origin("http://127.0.0.1:8080")
+            .title("Editor");
+        assert!(open_web_screen(screen).is_ok());
+        assert_eq!(
+            calls(),
+            [
+                "open http://127.0.0.1:8080/ide [http://127.0.0.1:8080\nhttp://127.0.0.1:9000] true Editor"
+            ]
+        );
+        closed(WEB_SCREEN_CLOSED_BACK);
+        deliver_ended();
+    }
+
+    #[test]
+    fn fr92_a_second_web_screen_open_returns_the_open_one() {
+        let first = open_web_screen(WebScreen::new("http://127.0.0.1:1/")).unwrap();
+        let second = open_web_screen(WebScreen::new("http://127.0.0.1:2/")).unwrap();
+        assert_eq!(first, second);
+        first.close();
+        assert!(!second.is_open());
+        let third = open_web_screen(WebScreen::new("http://127.0.0.1:1/")).unwrap();
+        assert_ne!(
+            first, third,
+            "a closed screen's handle is not the next one's"
+        );
+        first.close();
+        assert!(
+            third.is_open(),
+            "an old handle does not close the next screen"
+        );
+        third.close();
+        deliver_ended();
+    }
+
+    #[test]
+    fn fr92_a_web_screen_reports_how_it_closed_once() {
+        for (code, why) in [
+            (WEB_SCREEN_CLOSED_BACK, WebScreenClosed::Back),
+            (WEB_SCREEN_CLOSED_BY_APPLICATION, WebScreenClosed::Closed),
+            (WEB_SCREEN_CLOSED_PROCESS_GONE, WebScreenClosed::ProcessGone),
+        ] {
+            let screen = open_web_screen(WebScreen::new("http://localhost/")).unwrap();
+            let heard = listen(&screen);
+            let also = listen(&screen);
+            closed(code);
+            closed(code);
+            assert!(heard.borrow().is_empty(), "the handlers wait for the frame");
+            assert!(has_ended());
+            deliver_ended();
+            deliver_ended();
+            assert_eq!(*heard.borrow(), [why]);
+            assert_eq!(*also.borrow(), [why]);
+            assert!(!has_ended());
+        }
+    }
+
+    #[test]
+    fn fr92_a_web_screen_handler_may_open_the_next_screen() {
+        let screen = open_web_screen(WebScreen::new("http://localhost/")).unwrap();
+        let next = Rc::new(RefCell::new(None));
+        let slot = next.clone();
+        screen.on_closed(move |_| {
+            *slot.borrow_mut() = open_web_screen(WebScreen::new("http://localhost/")).ok();
+        });
+        screen.close();
+        deliver_ended();
+        let next = next
+            .borrow_mut()
+            .take()
+            .expect("the handler opened a screen");
+        assert!(next.is_open());
+        next.close();
+        deliver_ended();
+    }
+
+    #[test]
+    fn fr92_a_web_screen_that_did_not_start_has_no_handle() {
+        for (answer, error) in [
+            (WEB_SCREEN_NO_ACTIVITY, WebScreenError::NoActivity),
+            (WEB_SCREEN_OFF_UI_THREAD, WebScreenError::OffUiThread),
+            (WEB_SCREEN_REFUSED, WebScreenError::Refused),
+        ] {
+            platform::ANSWER.set(answer);
+            assert_eq!(
+                open_web_screen(WebScreen::new("http://localhost/")),
+                Err(error)
+            );
+        }
+        platform::ANSWER.set(WEB_SCREEN_OPENED);
+        assert!(CURRENT.with_borrow(Option::is_none));
+    }
+}

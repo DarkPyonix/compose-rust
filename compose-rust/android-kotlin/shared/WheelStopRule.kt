@@ -70,6 +70,11 @@ internal class StopRuleWheelRun(
     private val channel = Channel<Offset>(capacity = Channel.UNLIMITED)
     private var receiving: Job? = null
 
+    /** The wheels sent to [channel] that no run has taken yet. */
+    private var queued = 0
+
+    override val hasNext: Boolean get() = queued > 0
+
     override var isRunning: Boolean by mutableStateOf(false)
         private set
 
@@ -79,12 +84,13 @@ internal class StopRuleWheelRun(
         if (event.type != PointerEventType.Scroll) return
         val modifierNode = node.node
         if (!modifierNode.isAttached) return
-        channel.trySend(delta)
+        if (channel.trySend(delta).isSuccess) queued++
         if (receiving != null) return
         receiving = modifierNode.coroutineScope.launch {
             try {
                 while (isActive) {
                     val first = channel.receive()
+                    queued--
                     val density = node.currentValueOf(LocalDensity)
                     run(first, with(density) { ANIMATION_THRESHOLD.toPx() }, with(density) { ANIMATION_SPEED.toPx() })
                 }
@@ -99,6 +105,7 @@ internal class StopRuleWheelRun(
         var sum: Offset? = null
         while (true) {
             val next = channel.tryReceive().getOrNull() ?: return sum
+            queued--
             sum = (sum ?: Offset.Zero) + next
         }
     }
@@ -112,6 +119,7 @@ internal class StopRuleWheelRun(
             val timer = launch { delay(timeout) }
             val receiver = launch {
                 next = channel.receive()
+                queued--
                 timer.cancel()
             }
             timer.join()

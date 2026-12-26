@@ -63,10 +63,15 @@ compose-build/
 /target-*/
 renderer/web/browser-tests/node_modules/
 
-# The renderer's sources as renderer/scripts/probe-sources.sh links them into each probe
+# The renderer's sources as renderer/scripts/probe-sources.sh puts them into each probe
 renderer/android/scrollprobe/src/shared/
 renderer/android/scrollprobe/src/bridge/
 renderer/android/webview/probe/src/shared/
 renderer/android/webview/probe/src/bridge/
 renderer/ios/webview/simulator/src/renderer/
+renderer/ios/webview/simulator/src/webview/
 renderer/ios/webview/simulator/cinterop/
+
+# The Xcode project Amper writes for the iOS webview probe, which changes nothing in it
+renderer/ios/webview/simulator/module.xcodeproj/
+renderer/ios/webview/simulator/Info.plist

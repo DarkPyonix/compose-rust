@@ -70,6 +70,22 @@ if ! grep -q "needs: \[build, android, ios, web\]" .github/workflows/test-sample
         "A release attached before a platform finishes is a release missing it."
 fi
 
+# The iPad cases are a UI test, so they run beside the builds and hold up nothing that ships:
+# not the samples release, and not the job that packages the renderer.
+windows_job="$(awk '/^  ios-windows:$/ { on = 1; next } on && /^  [a-z-]+:$/ { exit } on' \
+    .github/workflows/test-samples.yml)"
+if ! grep -q 'scripts/fr53-ios-windows-check.sh' <<<"$windows_job"; then
+    fail "the several-window cases do not run on an iPad simulator" \
+        "The ios-windows job in .github/workflows/test-samples.yml runs them."
+fi
+if ! grep -qF "github.event_name != 'push' && inputs.tag == ''" <<<"$windows_job" ||
+    grep -qE '^    needs: .*ios-windows' .github/workflows/test-samples.yml ||
+    grep -q 'fr53-ios-windows-check' .github/workflows/test-native-renderer.yml; then
+    fail "a release waits for the iPad cases" \
+        "Keep them in the ios-windows job of test-samples.yml, which no job needs and which" \
+        "a run with a tag leaves out."
+fi
+
 if [[ $failures -eq 0 ]]; then
     echo "ok    samples are built for every published target and every other platform"
 fi
