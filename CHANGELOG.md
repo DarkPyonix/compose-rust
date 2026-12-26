@@ -6,6 +6,18 @@
 
 Narrator could read a button but not press it: the window passed the request on and nothing took it. A press, a new value, a step of a slider, a scroll and a move of the focus now reach the control, and the Host gets the event a click or an edit gives. (#419)
 
+### A Windows window wears its icon at the sizes Windows asks for
+
+An app's icon, often 1024 pixels wide, was handed to Windows as it was, for the task bar and the caption alike. The window now makes both sizes for its display and makes them again when it moves to a display with another scale. (#1270)
+
+### In macOS full screen, the GraalVM window has no toolbar band
+
+`WindowSafeArea.top` stayed at the height of the title bar in full screen, where there is none. It is now 0 there and comes back in a window. (#1170)
+
+### `DXC_LEGACY_RESIZE` is gone
+
+It brought back the stretched picture of an old resize on the GraalVM macOS window. There is one way to resize now.
+
 ### AVIF pictures are drawn on Windows
 
 No AVIF was read in a Windows app: the renderer's decoders were linked in, but the code that registers them was left out by the compiler. It is now kept, and the renderer's build fails if it goes missing.
