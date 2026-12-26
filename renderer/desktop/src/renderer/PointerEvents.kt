@@ -577,7 +577,6 @@ internal class PointerRouter(val alive: (Int) -> Boolean) {
 
     /** Nodes with a move waiting for the frame, innermost first. */
     private val pending = ArrayList<HostPointerNode>()
-    private var scheduled = false
     private var flushing = false
 
     /** Nodes the pointer entered or left during a press, told once the press is over. */
@@ -1041,14 +1040,14 @@ internal class PointerRouter(val alive: (Int) -> Boolean) {
     }
 
     private fun enqueue(node: HostPointerNode) {
+        // Asked of the list and not kept beside it: a node that is cancelled or removed takes
+        // its move out before the frame, and the move after that has to wake the loop again.
+        val first = pending.isEmpty()
         // Taken out and put back, so the list stays innermost first whichever node was
         // already waiting.
         pending.remove(node)
         pending.add(node)
-        if (!scheduled) {
-            scheduled = true
-            pendingGeneration.intValue++
-        }
+        if (first) pendingGeneration.intValue++
     }
 
     /**
@@ -1057,7 +1056,6 @@ internal class PointerRouter(val alive: (Int) -> Boolean) {
      */
     fun flush() {
         if (flushing) return
-        scheduled = false
         if (pending.isEmpty()) return
         flushing = true
         try {
