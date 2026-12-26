@@ -78,7 +78,7 @@ class HoverAfterEditorPressTest {
     }
 
     /** Presses the editor at [place], [consumed] by its own handler or not, then points at the row. */
-    private fun pageHearsTheRow(place: Offset, consumed: Boolean) {
+    private fun pageHearsTheRow(place: Offset, consumed: Boolean, movedThere: Boolean = true) {
         installDrawnCodeEditor()
         for (path in listOf(CodeEditorPath.Windowed, CodeEditorPath.Drawn)) {
             defaultCodeEditorPath = path
@@ -99,7 +99,8 @@ class HoverAfterEditorPressTest {
                 repeat(2) { round ->
                     val what = "$path, consumed $consumed, round $round"
                     box.performMouseInput {
-                        moveTo(place)
+                        // Without the move the press is the first the page hears of the place.
+                        if (movedThere) moveTo(place) else updatePointerTo(place)
                         press()
                         release()
                     }
@@ -124,6 +125,13 @@ class HoverAfterEditorPressTest {
     @Test
     fun fr34_5_a_page_hears_the_pointer_on_a_row_after_a_press_in_an_editors_text() =
         pageHearsTheRow(Offset(120f, 30f), consumed = false)
+
+    /** A program can click where the pointer never moved to. */
+    @Test
+    fun fr34_5_a_page_hears_the_pointer_on_a_row_after_a_press_with_no_move_before_it() {
+        pageHearsTheRow(Offset(120f, 30f), consumed = false, movedThere = false)
+        pageHearsTheRow(Offset(4f, 30f), consumed = true, movedThere = false)
+    }
 
     /** A press the editor's handler used, as one in the margin that sets a breakpoint is. */
     @Test
