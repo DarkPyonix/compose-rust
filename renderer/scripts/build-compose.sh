@@ -83,14 +83,17 @@ set -euo pipefail
 # (fork #388) and the system media transport controls (fork #390); `java.awt.Desktop` kept behind
 # compose.awt for opening links (fork #403); and a trackpad scroll sent as `WindowEvent.PAN_START`,
 # `PAN_MOVE` and `PAN_END` on macOS and Windows (fork #402).
-# It is now e43318fb, the merge of fork #417 on `extended`, still on the 1.13.0-rc01-ext.2 line.
+# It was e43318fb, the merge of fork #417 on `extended`, still on the 1.13.0-rc01-ext.2 line.
 # Past 295ea31 the Compose sources change in a text field's Password semantics following its
 # visual transformation, and the design systems carry the stack frame colour roles (fork #415,
 # #417), which the token test reads at this commit.
+# It is now f5961641, the merge of fork #447 on `extended`, on the same version line. Past e43318fb
+# `SkiaDataFont` takes the Skia data itself, so a font file is held once (fork #446), and the
+# fork's local publish builds the targets it is asked for only (fork #438).
 # The fork releases all of it as 1.13.0-rc01-ext.2, the version every line publishes as
 # (COMPOSE_AS below).
 FORK="https://github.com/thisisthepy/compose-multiplatform-core-extended.git"
-REVISION="e43318fb54003c7fb9a97d767a608ad9a5a9271b"
+REVISION="f5961641d37bb527934e73788bb7c4c98c1c77cb"
 # The window modules and skiko's builds are not Compose sources: the renderer builds them from
 # this commit (scripts/fetch-fork-window.sh and fetch-fork-skiko.sh) into artifacts of its own,
 # so they can move without moving the Compose build above. This is the tip of the fork's
@@ -176,19 +179,23 @@ REVISION="e43318fb54003c7fb9a97d767a608ad9a5a9271b"
 # shared AppKit numbering (fork #340), with fork #334.
 # It is extended at 154b374e, which adds the native view frame before attach (fork #425) and a
 # macOS window drawing its first frame when it opens (fork #426).
-# It is the Compose pin's commit again, e43318fb. Past 154b374e the macOS window reports the
+# It was the Compose pin's commit, e43318fb. Past 154b374e the macOS window reports the
 # height of its plain title bar with its caption (fork #427), and the fork's scripts download
 # from Maven Central through the build's mirror (fork #428).
+# It is the Compose pin's commit again, f5961641. Past e43318fb a Windows window wears its icon at
+# the sizes Windows asks for and a drag step waits for the next composition when too little time
+# is left before it (fork #444), the GraalVM macOS window has one way to resize and no longer
+# reads DXC_LEGACY_RESIZE (fork #445), and it drops the toolbar band in full screen (fork #447).
 # The window modules publish on the same line, 1.13.0-rc01-ext.2 (publish-window.sh).
-WINDOW_REVISION="e43318fb54003c7fb9a97d767a608ad9a5a9271b"
+WINDOW_REVISION="f5961641d37bb527934e73788bb7c4c98c1c77cb"
 # The commit the Windows build takes. It was its own pin while the Windows Compose lived on a
 # branch apart from the Compose pin; the fork's `extended` now holds mingwX64 for every Compose UI
 # module, the skiko build for mingwX64 (extended/skiko/build-skiko-mingw.sh, which also compiles
 # Skia's ICU data in as embedded_icu.obj) and publish-local.sh mingwX64, so it is the Compose
-# pin's commit, as the window pin is: e43318fb, the merge of fork #417.
+# pin's commit, as the window pin is: f5961641, the merge of fork #447.
 # The name stays so the Windows pin can move apart again. compose-fork-mingw.changes lists
 # what this commit must hold, and scripts/tests/compose-fork.test.sh checks both pins.
-MINGW_REVISION="e43318fb54003c7fb9a97d767a608ad9a5a9271b"
+MINGW_REVISION="f5961641d37bb527934e73788bb7c4c98c1c77cb"
 # What the pinned commit publishes as: its gradle.properties gives every library line a version
 # of the form <upstream version>-ext.<N>. The renderer modules ask for these by name, and
 # scripts/tests/fork-versions.test.sh checks that they do; this script checks the pinned

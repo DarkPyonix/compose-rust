@@ -26,21 +26,34 @@ import dev.darkpyonix.composerust.runtime.ComposeRustHost
 import dev.darkpyonix.composerust.runtime.HostConnection
 import java.lang.System
 import kotlin.math.abs
+import kotlinx.cinterop.CFunction
+import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.UIntVar
 import kotlinx.cinterop.UShortVar
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.allocArray
+import kotlinx.cinterop.invoke
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
+import kotlinx.cinterop.sizeOf
+import kotlinx.cinterop.toCPointer
 import kotlinx.cinterop.toLong
 import kotlinx.cinterop.value
 import kotlin.time.TimeSource
 import kotlinx.cinterop.COpaquePointer
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.toKStringFromUtf16
+import org.jetbrains.skia.Bitmap
+import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Image
 import org.thisisthepy.compose.window.windows.Win32Loop
 import org.thisisthepy.compose.window.windows.Win32System
+import platform.windows.BITMAP
 import platform.windows.ClientToScreen
+import platform.windows.DeleteObject
+import platform.windows.GetIconInfo
+import platform.windows.GetObjectW
+import platform.windows.ICONINFO
 import platform.windows.POINT
 
 // The checks of several windows in one process on Windows, run by the renderer itself against real
@@ -173,25 +186,31 @@ private fun firstPowerModeReportReachesTheHost() {
 }
 
 /**
- * A window wears the icon asset it names. Window 1 names a PNG through `WindowIcon`
- * and gets it once the asset has arrived (WM_GETICON answers a handle). Window 2 names none and
+ * A window wears the icon asset it names, at the two sizes Windows draws at its DPI. Window 1
+ * names a 1024 pixel PNG through `WindowIcon` and gets it once the asset has arrived. Window 2 names none and
  * the application named none, so it is left with the class's icon (WM_GETICON answers 0).
  * Before, Windows ignored both SetWindow.icon and WindowIcon.
  */
 private fun windowWearsTheIconItNames() {
     val h = Fr53Harness(
-        listOf(setWindow(), Mutation.RegisterAsset(ICON_ASSET, AssetKind.Png.ordinal + 1, ICON_PNG)) +
+        listOf(setWindow(), Mutation.RegisterAsset(ICON_ASSET, AssetKind.Png.ordinal + 1, iconPng())) +
             windowNode(1, PropertyKind.WindowIcon to PropertyValue.Integer(ICON_ASSET.toLong())) +
             windowNode(2),
     )
     try {
         val one = checkNotNull(h.backend.find(1)) { "no window for node 1" }
         val two = checkNotNull(h.backend.find(2)) { "no window for node 2" }
-        fun icon(handle: COpaquePointer): Long =
-            platform.windows.SendMessageW(handle.reinterpret(), WM_GETICON, ICON_BIG, 0L)
-        h.until("window 1 to wear its icon") { icon(one.handle) != 0L }
+        h.until("window 1 to wear its icon") { wornIconWidth(one.handle, ICON_BIG) != 0 }
+        val dpiOf = checkNotNull(getDpiForWindow) { "no GetDpiForWindow" }
+        val dpi = dpiOf(one.handle)
+        val metric = checkNotNull(systemMetricsForDpi) { "no GetSystemMetricsForDpi" }
+        for ((which, index) in listOf(ICON_BIG to SM_CXICON, ICON_SMALL to SM_CXSMICON)) {
+            val worn = wornIconWidth(one.handle, which)
+            val wanted = metric(index, dpi)
+            check(worn == wanted) { "icon $which is $worn pixels wide, and Windows asks for $wanted at $dpi DPI" }
+        }
         h.forMillis(300)
-        check(icon(two.handle) == 0L) { "window 2 wears an icon it never named" }
+        check(wornIconWidth(two.handle, ICON_BIG) == 0) { "window 2 wears an icon it never named" }
     } finally {
         h.close()
     }
@@ -200,17 +219,34 @@ private fun windowWearsTheIconItNames() {
 private const val ICON_ASSET = 900
 private const val WM_GETICON = 0x007Fu
 private const val ICON_BIG = 1uL
-private val ICON_PNG = byteArrayOf(
-    0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
-    0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
-    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
-    0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4.toByte(),
-    0x89.toByte(), 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41,
-    0x54, 0x78, 0x9C.toByte(), 0x63, 0x00, 0x01, 0x00, 0x00,
-    0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4.toByte(), 0x00,
-    0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE.toByte(),
-    0x42, 0x60, 0x82.toByte(),
-)
+private const val ICON_SMALL = 0uL
+private const val SM_CXICON = 11
+private const val SM_CXSMICON = 49
+
+/** An application's icon as they often come: a PNG of 1024 pixels, larger than Windows draws any. */
+private fun iconPng(): ByteArray {
+    val bitmap = Bitmap().apply { allocN32Pixels(1024, 1024) }
+    bitmap.erase(0xFF2060C0.toInt())
+    val encoded = checkNotNull(Image.makeFromBitmap(bitmap).encodeToData(EncodedImageFormat.PNG)) { "no PNG was made" }
+    return encoded.bytes
+}
+
+private val systemMetricsForDpi: CPointer<CFunction<(Int, Int) -> Int>>? by lazy {
+    user32("GetSystemMetricsForDpi")?.reinterpret()
+}
+
+/** How wide the [which] icon of the window [handle] is, in pixels, or 0 where it wears none. */
+private fun wornIconWidth(handle: COpaquePointer, which: ULong): Int = memScoped {
+    val icon = platform.windows.SendMessageW(handle.reinterpret(), WM_GETICON, which, 0L)
+    if (icon == 0L) return 0
+    val info = alloc<ICONINFO>()
+    check(GetIconInfo(icon.toCPointer(), info.ptr) != 0) { "GetIconInfo refused the window's icon" }
+    val picture = alloc<BITMAP>()
+    GetObjectW(info.hbmColor, sizeOf<BITMAP>().toInt(), picture.ptr)
+    DeleteObject(info.hbmColor)
+    DeleteObject(info.hbmMask)
+    picture.bmWidth
+}
 
 /**
  * A `ShowFileDialog` for a window opens the system's file dialog owned by that window,
