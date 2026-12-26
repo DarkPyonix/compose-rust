@@ -10,23 +10,31 @@ import dev.darkpyonix.composerust.foundation.NativeViewPlatform
 import dev.darkpyonix.composerust.foundation.NativeViewWindow
 import dev.darkpyonix.composerust.foundation.NativeViewWindowEvents
 import dev.darkpyonix.composerust.foundation.pointerKindBit
-import dev.darkpyonix.composerust.protocol.ColorScheme
-import dev.darkpyonix.composerust.protocol.DesignSystem
 import dev.darkpyonix.composerust.protocol.HostEvent
 import dev.darkpyonix.composerust.protocol.Modifier as ProtocolModifier
 import dev.darkpyonix.composerust.protocol.Mutation
 import dev.darkpyonix.composerust.protocol.NativeViewWire
-import dev.darkpyonix.composerust.protocol.Paint
 import dev.darkpyonix.composerust.protocol.PointerKind
 import dev.darkpyonix.composerust.protocol.PropertyKind
 import dev.darkpyonix.composerust.protocol.PropertyValue
-import dev.darkpyonix.composerust.protocol.ScrollWire
-import dev.darkpyonix.composerust.protocol.ScrollbarWidth
-import dev.darkpyonix.composerust.protocol.Theme
 import dev.darkpyonix.composerust.protocol.WidgetKind
 import dev.darkpyonix.composerust.runtime.ComposeRustContent
 import dev.darkpyonix.composerust.runtime.ComposeRustHost
 import dev.darkpyonix.composerust.runtime.HostConnection
+import dev.darkpyonix.composerust.test.NativeViewPage.COLUMN_H
+import dev.darkpyonix.composerust.test.NativeViewPage.COLUMN_W
+import dev.darkpyonix.composerust.test.NativeViewPage.GAP
+import dev.darkpyonix.composerust.test.NativeViewPage.GAP_H
+import dev.darkpyonix.composerust.test.NativeViewPage.LIST
+import dev.darkpyonix.composerust.test.NativeViewPage.MARK_H
+import dev.darkpyonix.composerust.test.NativeViewPage.ROOT
+import dev.darkpyonix.composerust.test.NativeViewPage.VIEW
+import dev.darkpyonix.composerust.test.NativeViewPage.VIEW_H
+import dev.darkpyonix.composerust.test.NativeViewPage.box
+import dev.darkpyonix.composerust.test.NativeViewPage.nativeView
+import dev.darkpyonix.composerust.test.NativeViewPage.page
+import dev.darkpyonix.composerust.test.NativeViewPage.scrollTo
+import dev.darkpyonix.composerust.test.NativeViewPage.timedPage
 import dev.darkpyonix.composerust.ui.node.TableError
 import dev.darkpyonix.composerust.ui.platform.MacosNativeViewWindow
 import kotlinx.cinterop.CPointer
@@ -101,7 +109,6 @@ import platform.darwin.NSObject
 import platform.darwin.dispatch_get_main_queue
 import platform.posix.getenv
 import platform.posix.memcpy
-import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -144,39 +151,18 @@ import kotlin.test.assertTrue
 //      change.
 //   6. Click back into the NSTextField: the input method composes there again.
 
-private const val ROOT = 1
-private const val LIST = 2
-private const val GAP = 3
-private const val MARK_ABOVE = 4
-private const val VIEW = 5
-private const val MARK_BELOW = 6
-private const val FILLER = 7
 private const val SECOND = 8
 private const val FIELD = 9
 private const val POPOVER = 10
 private const val ANCHOR = 11
 private const val CONTENT = 12
 private const val HOVER = 13
-private const val FOCUS_HANDLER = 51L
 private const val FOCUS_LOST = 52L
 private const val POINTER_HANDLER = 53L
 private const val SCROLL_HANDLER = 54L
 
-/** Fewer frames than this and the middle one says little about the rest. */
-private const val FRAMES_FOR_A_MEDIAN = 30
-
 // GitHub Actions sets CI=true on every runner.
 private fun runsOnCi(): Boolean = getenv("CI")?.toKString() == "true"
-
-private const val GREEN = 0xFF00C000.toInt()
-private const val BLUE = 0xFF0000E0.toInt()
-
-/** The view sizes and the column, in points. */
-private const val COLUMN_W = 300f
-private const val COLUMN_H = 260f
-private const val GAP_H = 60f
-private const val MARK_H = 40f
-private const val VIEW_H = 100f
 
 /** A plain view of one colour that takes the keyboard when clicked, as a web view does. */
 private class SolidView : NSView(NSMakeRect(0.0, 0.0, 10.0, 10.0)) {
@@ -573,59 +559,6 @@ private class Fixture(
     }
 }
 
-private fun theme() = Mutation.SetTheme(Theme(DesignSystem.Material3, DesignSystem.Material3, ColorScheme.Light, adaptive = false))
-
-private fun box(id: Int, width: Float, height: Float, argb: Int? = null): List<Mutation> = buildList {
-    add(Mutation.Create(id, WidgetKind.Box))
-    add(Mutation.SetModifier(id, 0, ProtocolModifier.Size(width, height)))
-    if (argb != null) add(Mutation.SetModifier(id, 1, ProtocolModifier.Background(Paint.Literal(argb))))
-}
-
-private fun nativeView(id: Int, width: Float, height: Float, handle: Long): List<Mutation> = listOf(
-    Mutation.Create(id, WidgetKind.NativeView),
-    Mutation.SetModifier(id, 0, ProtocolModifier.Size(width, height)),
-    Mutation.SetProp(id, PropertyKind.OnNativeViewFocus, PropertyValue.Integer(FOCUS_HANDLER)),
-    Mutation.AttachNativeView(id, handle),
-)
-
-/**
- * A green page, and on it a column [COLUMN_W] by [COLUMN_H] points that scrolls: a gap, a blue
- * marker, the view, another blue marker, and a long filler. The view starts at y 100.
- */
-private fun page(handle: Long, viewCount: Int = 1, extraHandles: List<Long> = emptyList()): List<Mutation> = buildList {
-    add(theme())
-    add(Mutation.Create(ROOT, WidgetKind.Row))
-    add(Mutation.SetModifier(ROOT, 0, ProtocolModifier.FillMaxWidth))
-    add(Mutation.SetModifier(ROOT, 1, ProtocolModifier.FillMaxHeight))
-    add(Mutation.SetModifier(ROOT, 2, ProtocolModifier.Background(Paint.Literal(GREEN))))
-    add(Mutation.Create(LIST, WidgetKind.ScrollColumn))
-    add(Mutation.SetModifier(LIST, 0, ProtocolModifier.Size(COLUMN_W, COLUMN_H)))
-    add(Mutation.Insert(ROOT, LIST, 0))
-    addAll(box(GAP, COLUMN_W, GAP_H))
-    add(Mutation.Insert(LIST, GAP, 0))
-    addAll(box(MARK_ABOVE, COLUMN_W, MARK_H, BLUE))
-    add(Mutation.Insert(LIST, MARK_ABOVE, 1))
-    if (handle != 0L) {
-        addAll(nativeView(VIEW, COLUMN_W, VIEW_H, handle))
-    } else {
-        addAll(box(VIEW, COLUMN_W, VIEW_H))
-    }
-    add(Mutation.Insert(LIST, VIEW, 2))
-    addAll(box(MARK_BELOW, COLUMN_W, MARK_H, BLUE))
-    add(Mutation.Insert(LIST, MARK_BELOW, 3))
-    // More views below, for the benchmark.
-    extraHandles.forEachIndexed { index, extra ->
-        val id = 100 + index
-        if (extra != 0L) addAll(nativeView(id, COLUMN_W, 60f, extra)) else addAll(box(id, COLUMN_W, 60f))
-        add(Mutation.Insert(LIST, id, 4 + index))
-    }
-    addAll(box(FILLER, COLUMN_W, 2000f))
-    add(Mutation.Insert(LIST, FILLER, 4 + extraHandles.size))
-}
-
-private fun scrollTo(y: Double, animate: Boolean = false) =
-    Mutation.ScrollTo(LIST, 0, ScrollWire.TO_Y or (if (animate) ScrollWire.TO_ANIMATE else 0), 0.0, y)
-
 /**
  * Opens a window drawing [initial] with a native view slot, and runs [body] in it.
  *
@@ -694,82 +627,8 @@ private class FrameCost(val nanos: Long) {
     }
 }
 
-/** How many pairs the frame budget is judged from. */
-private const val FRAME_BUDGET_PAIRS = 12
-
 /** How many pairs the check of the method itself takes: its cost is far above the noise. */
 private const val ADDED_COST_PAIRS = 5
-
-/**
- * One measurement of the page without native views and the measurement of the page with them
- * taken right after it, as median frame times in milliseconds.
- */
-internal data class FramePair(val without: Double, val with: Double)
-
-internal enum class FrameBudget {
-    /** The measured cost is not shown to be over the allowance. */
-    INSIDE,
-
-    /** The measured cost is over the allowance by more than its noise. */
-    OVER,
-
-    /** Too few pairs, or a time that is not a positive finite number: nothing was judged. */
-    NOT_MEASURED,
-}
-
-/**
- * What the views cost a frame, [cost] (the mean of the paired differences) and its
- * [standardError], against the [allowance] at the mean [baseline], all in milliseconds.
- */
-internal data class FrameBudgetVerdict(
-    val budget: FrameBudget,
-    val cost: Double,
-    val standardError: Double,
-    val baseline: Double,
-    val allowance: Double,
-    val reason: String,
-) {
-    val margin: Double get() = allowance - cost
-}
-
-/**
- * Judges the frame budget from interleaved pairs.
- *
- * The cost is the mean of the paired differences, with minus without; each pair is measured
- * back to back, so load on the machine lands on both of its halves. The allowance is a tenth
- * of the mean frame time without views, plus 0.05 ms for the clock. The verdict is over when
- * the cost minus two standard errors of that mean is still above the allowance.
- *
- * What it proves: the test fails when the measurement shows the cost over the budget. What it
- * does not: a single pair's difference swings by about 0.3 ms on a loaded machine, so with
- * twelve pairs two standard errors are about 0.17 ms, and a cost over the allowance by less
- * than that is not told apart from noise. The test reliably catches a cost of about 0.3 ms a
- * frame over the allowance and up. Telling smaller overruns apart needs many more pairs (about
- * 65, ten minutes of measuring), which is not what a test run can afford.
- *
- * Two rules were tried first and dropped. The lowest median of each page paired one lucky
- * fast baseline with whatever the other page did, and failed fine runs. The best single pair
- * failed a fine run about a quarter of the time over five pairs, and let most real
- * regressions through.
- */
-internal fun judgeFrameBudget(pairs: List<FramePair>): FrameBudgetVerdict {
-    fun refused(reason: String) = FrameBudgetVerdict(FrameBudget.NOT_MEASURED, Double.NaN, Double.NaN, Double.NaN, Double.NaN, reason)
-    if (pairs.size < 2) return refused("${pairs.size} pairs measured; a spread needs two at least")
-    val bad = pairs.firstOrNull { pair -> listOf(pair.without, pair.with).any { !it.isFinite() || it <= 0.0 } }
-    if (bad != null) return refused("a frame time that is not a positive finite number: $bad")
-    val differences = pairs.map { it.with - it.without }
-    val cost = differences.average()
-    val variance = differences.sumOf { (it - cost) * (it - cost) } / (differences.size - 1)
-    val standardError = sqrt(variance / differences.size)
-    val baseline = pairs.map { it.without }.average()
-    val allowance = 0.10 * baseline + 0.05
-    val over = cost - 2 * standardError > allowance
-    val reason = "${if (over) "over" else "inside"}: cost ${ms(cost)} ms, less two standard errors " +
-        "${ms(cost - 2 * standardError)} ms, against ${ms(allowance)} ms allowed"
-    return FrameBudgetVerdict(if (over) FrameBudget.OVER else FrameBudget.INSIDE, cost, standardError, baseline, allowance, reason)
-}
-
-private fun ms(value: Double) = (value * 1000).toLong() / 1000.0
 
 /**
  * The frame times, in nanoseconds and sorted, of an animated scroll back and forth on the page
@@ -779,11 +638,7 @@ private fun ms(value: Double) = (value * 1000).toLong() / 1000.0
  */
 private fun scrollingFrameTimes(first: Long, extra: List<Long>, scrollCost: FrameCost? = null): List<Long> {
     var result = emptyList<Long>()
-    // Without the column's scrollbar: it lingers and fades for most of a second after every
-    // scroll, and those frames move nothing and carry no scroll report. With it, three frames
-    // in four were the bar's, and the median was a frame the scroll had no part in.
-    val initial = page(first, extraHandles = extra) +
-        Mutation.SetProp(LIST, PropertyKind.ScrollbarWidth, PropertyValue.Integer((ScrollbarWidth.None.ordinal + 1).toLong())) +
+    val initial = timedPage(first, extra) +
         listOfNotNull(scrollCost?.let { Mutation.SetProp(LIST, PropertyKind.OnScrollChanged, PropertyValue.Integer(SCROLL_HANDLER)) })
     withWindow(initial, scrollCost) { f ->
         val times = ArrayList<Long>()
@@ -791,8 +646,8 @@ private fun scrollingFrameTimes(first: Long, extra: List<Long>, scrollCost: Fram
         // Back and forth until there are frames enough for a median. A slow display (a shared
         // runner draws a few frames a second) needs more passes than three.
         var pass = 0
-        while (pass < 3 || (times.size < FRAMES_FOR_A_MEDIAN && pass < 24)) {
-            f.send(scrollTo(if (pass % 2 == 0) 900.0 * f.scale else 0.0, animate = true), settle = 1.2)
+        while (needsAnotherPass(pass, times.size)) {
+            f.send(scrollOfPass(pass, f.scale), settle = SCROLL_PASS_MILLIS / 1000.0)
             pass++
         }
         f.window.onFrameRendered = null
@@ -802,8 +657,6 @@ private fun scrollingFrameTimes(first: Long, extra: List<Long>, scrollCost: Fram
     }
     return result
 }
-
-private fun List<Long>.medianMs(): Double = this[size / 2] / 1e6
 
 /**
  * Measures the page with plain boxes and then the page with four native views,
@@ -831,8 +684,6 @@ private fun measureFramePairs(count: Int, cost: (withoutMs: Double) -> FrameCost
         }
         FramePair(without, withTimes.medianMs())
     }
-
-private fun FramePair.printed() = "(${ms(without)}, ${ms(with)})"
 
 class NativeViewWindowTest {
     @Test
@@ -1178,8 +1029,8 @@ class NativeViewWindowTest {
         // mean something: on a developer's machine and in the merge gate.
         if (runsOnCi()) {
             println(
-                "fr81 frame budget not judged on CI: without views ${ms(verdict.baseline)} ms, " +
-                    "with four ${ms(verdict.baseline + verdict.cost)} ms",
+                "fr81 frame budget not judged on CI: without views ${thousandths(verdict.baseline)} ms, " +
+                    "with four ${thousandths(verdict.baseline + verdict.cost)} ms",
             )
             return
         }
@@ -1202,72 +1053,4 @@ class NativeViewWindowTest {
         println("${verdict.printed()}; the method check judges it ${verdict.budget.name.lowercase()}")
         assertEquals(FrameBudget.OVER, verdict.budget, "an added cost of at least a whole frame was not judged over the budget: ${verdict.reason}")
     }
-
-    @Test
-    fun fr81_frame_budget_judges_a_cost_clearly_over_as_over() {
-        // Every pair carries 0.5 ms more than the recorded ones, on the recorded spread.
-        val verdict = judgeFrameBudget(RECORDED_PAIRS.take(12).map { FramePair(it.without, it.with + 0.5) })
-        assertEquals(FrameBudget.OVER, verdict.budget, verdict.reason)
-    }
-
-    @Test
-    fun fr81_frame_budget_passes_the_measured_cost() {
-        // The cost measured on a loaded machine: about 0.17 ms on a 1.9 ms frame, with a pair's
-        // difference swinging by about 0.3 ms.
-        val all = judgeFrameBudget(RECORDED_PAIRS)
-        assertEquals(FrameBudget.INSIDE, all.budget, all.reason)
-        assertEquals(0.166, all.cost, 0.001)
-        val twelve = judgeFrameBudget(RECORDED_PAIRS.take(12))
-        assertEquals(FrameBudget.INSIDE, twelve.budget, twelve.reason)
-    }
-
-    @Test
-    fun fr81_frame_budget_does_not_tell_an_overrun_inside_the_noise_from_noise_by_design() {
-        // Over the allowance by 0.05 ms, with differences spread by 0.3 ms: two standard errors
-        // over twelve pairs are about 0.17 ms, so this is not called over. That is the stated
-        // resolution of the method, not an accident of the numbers.
-        val spread = listOf(-0.30, 0.30, -0.25, 0.25, -0.20, 0.20, -0.35, 0.35, -0.10, 0.10, -0.40, 0.40)
-        val allowance = 0.10 * 1.9 + 0.05
-        val pairs = spread.map { FramePair(1.9, 1.9 + allowance + 0.05 + it) }
-        val verdict = judgeFrameBudget(pairs)
-        assertTrue(verdict.cost > verdict.allowance, "the cost is over the allowance: ${verdict.reason}")
-        assertEquals(FrameBudget.INSIDE, verdict.budget, verdict.reason)
-    }
-
-    @Test
-    fun fr81_frame_budget_with_no_spread_is_strict() {
-        // No noise at all: a cost a hair over the allowance is over.
-        val allowance = 0.10 * 1.4 + 0.05
-        val verdict = judgeFrameBudget(List(12) { FramePair(1.4, 1.4 + allowance + 0.001) })
-        assertEquals(0.0, verdict.standardError, 1e-9)
-        assertEquals(FrameBudget.OVER, verdict.budget, verdict.reason)
-        assertEquals(FrameBudget.INSIDE, judgeFrameBudget(List(12) { FramePair(1.4, 1.4 + allowance - 0.001) }).budget)
-    }
-
-    @Test
-    fun fr81_frame_budget_fails_without_a_measurement() {
-        assertEquals(FrameBudget.NOT_MEASURED, judgeFrameBudget(emptyList()).budget)
-        assertEquals(FrameBudget.NOT_MEASURED, judgeFrameBudget(listOf(FramePair(1.4, 1.5))).budget)
-        assertEquals(FrameBudget.NOT_MEASURED, judgeFrameBudget(listOf(FramePair(1.4, 1.4), FramePair(Double.NaN, 1.4))).budget)
-        assertEquals(FrameBudget.NOT_MEASURED, judgeFrameBudget(listOf(FramePair(1.4, Double.POSITIVE_INFINITY), FramePair(1.4, 1.4))).budget)
-        assertEquals(FrameBudget.NOT_MEASURED, judgeFrameBudget(listOf(FramePair(0.0, 0.0), FramePair(1.4, 1.4))).budget)
-        assertEquals(FrameBudget.NOT_MEASURED, judgeFrameBudget(listOf(FramePair(-1.0, 1.4), FramePair(1.4, 1.4))).budget)
-    }
 }
-
-/**
- * Thirty pairs (without views, with four) in milliseconds, measured on a macOS arm64 machine
- * under its usual load, on two commits whose native view path is the same.
- */
-private val RECORDED_PAIRS = listOf(
-    FramePair(1.318, 1.506), FramePair(1.422, 1.724), FramePair(1.584, 1.702), FramePair(1.525, 1.813), FramePair(1.713, 2.178),
-    FramePair(2.171, 1.929), FramePair(1.931, 2.497), FramePair(2.163, 2.293), FramePair(2.418, 1.988), FramePair(2.381, 2.418),
-    FramePair(1.848, 1.861), FramePair(1.598, 2.332), FramePair(1.613, 2.224), FramePair(2.19, 1.983), FramePair(2.174, 1.859),
-    FramePair(2.109, 2.034), FramePair(1.946, 2.142), FramePair(1.95, 2.303), FramePair(1.847, 1.748), FramePair(1.54, 2.1),
-    FramePair(1.96, 2.377), FramePair(2.226, 2.139), FramePair(1.912, 2.329), FramePair(2.118, 2.285), FramePair(2.024, 2.505),
-    FramePair(1.962, 2.207), FramePair(2.146, 2.145), FramePair(1.967, 2.314), FramePair(2.141, 2.159), FramePair(1.758, 1.529),
-)
-
-private fun FrameBudgetVerdict.printed(): String =
-    "fr81 native views cost ${ms(cost)} ms a frame (standard error ${ms(standardError)} ms) at a baseline of " +
-        "${ms(baseline)} ms; allowed ${ms(allowance)} ms; margin ${ms(margin)} ms"
