@@ -2,6 +2,44 @@
 
 ## Unreleased
 
+### Web video costs the page's thread far less
+
+The web renderer reads a video's pictures in a worker, in the pixel order Skia draws in. Before, the page's own thread read each picture and Skia converted it again as it drew. A picture is shown about 10 ms later than before; sound is not delayed.
+
+- `VideoPlayer!` needs a browser with `VideoFrame`: Chrome or Edge 94, Firefox 130, Safari 16.4, or later. An older one gives `MediaError(Unavailable)` and draws the player's children.
+- A page with a content security policy has to allow `worker-src blob:`. One that does not gives the same error and the same children.
+- `AudioPlayer!` needs neither.
+
+On every platform, a player that reports `Unavailable` after it opened now draws its children too, and a picture that comes after a pause or a seek is drawn. See [#1249](https://github.com/DarkPyonix/compose-rust/issues/1249).
+
+### Every Android window draws, and a tab tears off into an Activity on Android 15
+
+A second Android window draws now: each Activity of an application with several windows answers the process's one frame driver from its own frames, where before only the event that changed it redrew it. On Android 15 (API 35) and later a long press and a drag on a node with a `tear_off_key` starts the system's drag, and a drop where no window of the application takes it may open the window as an Activity, which the system decides; the application hears `WindowRequested` with the key. Below Android 15 the public API has no such drag and the tab is an ordinary node, so an application offers "open in new window" itself. A tab dragged over another window of the application reaches that window's `on_window_drag_over` nodes, whose event names the window the tab is over, and a tab dropped back inside a window opens nothing. A window revived after its process died is matched by its restore key and no longer by the old process' node id, and draws only the `Window` node the application answers with: the first node waits for the launcher to start the application, where before the revived window took it. The title of a window reaches its entry in the recent tasks from the start ([#931](https://github.com/DarkPyonix/compose-rust/issues/931), FR-53).
+
+### A tab tears off into a new iPad scene, and every iOS scene draws
+
+On iPadOS the system's drag interaction lifts a node with a `tear_off_key` after a long press, and a drop at the edge of the screen makes a new scene, for which the application hears `WindowRequested` with the key. A tab dragged over another scene of the application reaches that scene's `on_window_drag_over` nodes, whose event names the scene the tab is over, and that scene takes the drop only over such a node. On an iPhone no drag starts. Every scene of an application with several windows now draws from its own frames, where before only the event that changed it redrew it, and a scene reconnected after the process died is matched by its restore key rather than by the old process' node id, except the scene the application itself was opened with, which draws the first window again. An application that starts with no `Window` node keeps its first scene, and the node it puts in later is drawn there. An application of one window draws in one scene: a second one the user opens is closed and the first comes to the front, where before both drew the same tree with a frame loop each. An application needs `UIApplicationSceneManifest` with `UIApplicationSupportsMultipleScenes` and `NSUserActivityTypes` with `dev.darkpyonix.composerust.window` under `[ios.plist]` in its `Dioxus.toml` for either ([#931](https://github.com/DarkPyonix/compose-rust/issues/931), FR-53).
+
+### A tab with a `tear_off_key` tears off into a window of its own on the desktop
+
+A node with a `tear_off_key` can now be pulled out into a window of its own in an application that runs several windows; before, nothing started the drag on any platform. On a desktop window (macOS, Windows, Linux) a press on the node that leaves the window sends `WindowRequested` with the key, and the `Window` node the application puts in for it follows the pointer until the button is released. A drag that stays inside the window is not a tear-off, and a tap is still a click. ([#355](https://github.com/DarkPyonix/compose-rust/issues/355), [#931](https://github.com/DarkPyonix/compose-rust/issues/931), FR-53).
+
+### A Windows screen reader can act on controls
+
+Narrator could read a button but not press it: the window passed the request on and nothing took it. A press, a new value, a step of a slider, a scroll and a move of the focus now reach the control, and the Host gets the event a click or an edit gives. (#419)
+
+### A Windows window wears its icon at the sizes Windows asks for
+
+An app's icon, often 1024 pixels wide, was handed to Windows as it was, for the task bar and the caption alike. The window now makes both sizes for its display and makes them again when it moves to a display with another scale. (#1270)
+
+### In macOS full screen, the GraalVM window has no toolbar band
+
+`WindowSafeArea.top` stayed at the height of the title bar in full screen, where there is none. It is now 0 there and comes back in a window. (#1170)
+
+### `DXC_LEGACY_RESIZE` is gone
+
+It brought back the stretched picture of an old resize on the GraalVM macOS window. There is one way to resize now.
+
 ### AVIF pictures are drawn on Windows
 
 No AVIF was read in a Windows app: the renderer's decoders were linked in, but the code that registers them was left out by the compiler. It is now kept, and the renderer's build fails if it goes missing.
