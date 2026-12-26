@@ -158,6 +158,21 @@ class WindowsMediaTest {
         engine.release()
     }
 
+    /** A video with sound plays to its end, on a machine with nothing to play the sound on too. */
+    @Test
+    fun fr96_a_video_with_sound_plays_to_its_end_windows() {
+        if (!available()) return
+        val events = RecordedEvents()
+        val engine = opened(video = true, bytes = MediaFixtures.clipWithSound, events = events)
+        assertTrue("ready" in events.said, said(events))
+        assertEquals(1, events.said.count { it == "ready" }, said(events))
+        assertEquals(MediaFixtures.CLIP_WIDTH, events.width)
+        engine.play()
+        spin(4.0) { engine.poll(); "ended" in events.said }
+        assertTrue("ended" in events.said, said(events))
+        engine.release()
+    }
+
     /** The engine calls a missing file and unknown bytes the same; the HRESULT beside it does not. */
     @Test
     fun fr96_errors_are_told_apart_by_their_result_windows() {
@@ -168,6 +183,8 @@ class WindowsMediaTest {
         assertEquals(MediaErrorCode.Decode, mediaErrorCode(3, 0))
         assertEquals(MediaErrorCode.Unsupported, mediaErrorCode(4, 0xC00D5212u.toInt()))
         assertEquals(MediaErrorCode.NotAllowed, mediaErrorCode(5, 0))
+        // No sound output is the machine's lack, not the media's.
+        assertEquals(MediaErrorCode.Unavailable, mediaErrorCode(4, 0xC00D36FAu.toInt()))
     }
 
     @Test

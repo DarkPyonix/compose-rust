@@ -164,6 +164,16 @@ private const val EVENT_ENDED = 19
 private const val EVENT_FORMATCHANGE = 1000
 
 /**
+ * MF_E_CANNOT_CREATE_SINK. The engine makes one sink, the sound output, so this says the
+ * machine has nothing to play sound on. It says nothing about the media.
+ */
+private const val CANNOT_CREATE_SINK = 0xC00D36FAu
+
+// MF_MEDIA_ENGINE_CREATEFLAGS values.
+private const val AUDIO_ONLY = 0x1u
+private const val FORCE_MUTE = 0x4u
+
+/**
  * What the Host is told for an error of the engine: [kind] is its MF_MEDIA_ENGINE_ERR, and
  * [result] the HRESULT that came with it.
  *
@@ -180,6 +190,7 @@ internal fun mediaErrorCode(kind: Int, result: Int): MediaErrorCode = when (kind
         in 0x80072EE0u..0x80072F8Fu -> MediaErrorCode.Network
         // MF_E_UNSUPPORTED_BYTESTREAM_TYPE: no parser knows the bytes.
         0xC00D36C4u -> MediaErrorCode.Decode
+        CANNOT_CREATE_SINK -> MediaErrorCode.Unavailable
         else -> MediaErrorCode.Unsupported
     }
     5 -> MediaErrorCode.NotAllowed
@@ -219,7 +230,7 @@ private fun notifyObject(slot: Int): COpaquePointer {
 
 class WindowsMediaEngine(private val video: Boolean, private val events: MediaEngineEvents) : MediaEngine {
     private val mf = MediaFoundation
-    private val slot = nextSlot.incrementAndGet() % 64
+    private var slot = 0
     private var engine: COpaquePointer? = null
     private var bitmap: COpaquePointer? = null
     private var bitmapWidth = 0
@@ -231,7 +242,24 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
     /** A picture is due that [frame] has not taken yet. */
     private var pictureDue = false
 
+    /** Made without a sound output, because the machine has none. */
+    private var silent = false
+
+    // What was asked of the engine, for the one that takes its place when there is no output.
+    private var url: String? = null
+    private var wantPlaying = false
+    private var muted = false
+    private var volume = 1f
+    private var looping = false
+    private var rate = 1f
+
     init {
+        makeEngine()
+    }
+
+    private fun makeEngine() {
+        // A slot of its own, so nothing the engine before it still says is read as this one's.
+        slot = nextSlot.incrementAndGet() % 64
         pendingEvents[slot].value = 0L
         val attributes = mf.createAttributes()
         if (attributes != null) {
@@ -245,8 +273,7 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
             memScoped {
                 val out = alloc<COpaquePointerVar>()
                 val factory = mf.factory!!
-                // MF_MEDIA_ENGINE_AUDIOONLY is 0x1 for a sound-only player.
-                val flags = if (video) 0u else 1u
+                val flags = (if (video) 0u else AUDIO_ONLY) or (if (silent) FORCE_MUTE else 0u)
                 if (method(factory, 3).reinterpret<CFunction<(COpaquePointer?, UInt, COpaquePointer?, CPointer<COpaquePointerVar>?) -> Int>>()(
                         factory, flags, attributes, out.ptr,
                     ) >= 0
@@ -272,12 +299,37 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
             is MediaSourceSpec.Url -> source.url
             is MediaSourceSpec.Bytes -> "file:///" + writeTemporary(source.bytes).replace('\\', '/')
         }
+        this.url = url
+        load(url)
+    }
+
+    private fun load(url: String) {
         memScoped {
             val bstr = mf.sysAllocString(url.wcstr.ptr)
             call(6) { e, f -> f.reinterpret<CFunction<(COpaquePointer?, COpaquePointer?) -> Int>>()(e, bstr) }
             mf.sysFreeString(bstr)
         }
         call(12) { e, f -> f.reinterpret<CFunction<(COpaquePointer?) -> Int>>()(e) }
+    }
+
+    /**
+     * Opens the same media on an engine that is always muted, for a machine with no sound
+     * output: time passes and the media ends as it does anywhere, and nothing is heard.
+     */
+    private fun reopenSilent(url: String) {
+        shutDown()
+        silent = true
+        makeEngine()
+        if (engine == null) {
+            events.failed(MediaErrorCode.Unavailable, "Media Foundation could not make a media engine without sound")
+            return
+        }
+        setMuted(muted)
+        setVolume(volume)
+        setLooping(looping)
+        setRate(rate)
+        load(url)
+        if (wantPlaying) play()
     }
 
     private fun writeTemporary(bytes: ByteArray): String {
@@ -303,6 +355,11 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
             val error = pendingErrors[slot].value
             val kind = (error ushr 32).toInt()
             val result = error.toInt()
+            val opened = url
+            if (result.toUInt() == CANNOT_CREATE_SINK && !silent && opened != null) {
+                reopenSilent(opened)
+                return
+            }
             events.failed(
                 mediaErrorCode(kind, result),
                 "Media Foundation reported error $kind (0x${result.toUInt().toString(16)})",
@@ -327,26 +384,37 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
         if (w.value > 0u && h.value > 0u) events.videoSize(w.value.toInt(), h.value.toInt())
     }
 
-    override fun play() { call(32) { e, f -> f.reinterpret<CFunction<(COpaquePointer?) -> Int>>()(e) } }
-    override fun pause() { call(33) { e, f -> f.reinterpret<CFunction<(COpaquePointer?) -> Int>>()(e) } }
+    override fun play() {
+        wantPlaying = true
+        call(32) { e, f -> f.reinterpret<CFunction<(COpaquePointer?) -> Int>>()(e) }
+    }
+
+    override fun pause() {
+        wantPlaying = false
+        call(33) { e, f -> f.reinterpret<CFunction<(COpaquePointer?) -> Int>>()(e) }
+    }
 
     override fun seek(positionMs: Long) {
         call(17) { e, f -> f.reinterpret<CFunction<(COpaquePointer?, Double) -> Int>>()(e, positionMs / 1000.0) }
     }
 
     override fun setMuted(muted: Boolean) {
+        this.muted = muted
         call(35) { e, f -> f.reinterpret<CFunction<(COpaquePointer?, Int) -> Int>>()(e, if (muted) 1 else 0) }
     }
 
     override fun setVolume(volume: Float) {
+        this.volume = volume
         call(37) { e, f -> f.reinterpret<CFunction<(COpaquePointer?, Double) -> Int>>()(e, volume.toDouble()) }
     }
 
     override fun setLooping(looping: Boolean) {
+        this.looping = looping
         call(31) { e, f -> f.reinterpret<CFunction<(COpaquePointer?, Int) -> Int>>()(e, if (looping) 1 else 0) }
     }
 
     override fun setRate(rate: Float) {
+        this.rate = rate
         call(24) { e, f -> f.reinterpret<CFunction<(COpaquePointer?, Double) -> Int>>()(e, rate.toDouble()) }
     }
 
@@ -432,10 +500,15 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
         return bitmap
     }
 
-    override fun release() {
+    /** IMFMediaEngine::Shutdown, and lets the engine go. */
+    private fun shutDown() {
         call(42) { e, f -> f.reinterpret<CFunction<(COpaquePointer?) -> Int>>()(e) }
         release(engine)
         engine = null
+    }
+
+    override fun release() {
+        shutDown()
         release(bitmap)
         bitmap = null
         temporaryFile?.let { platform.posix.remove(it) }
