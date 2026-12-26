@@ -24,6 +24,13 @@ internal class SkiaMediaFrame(private val image: Image) : MediaFrame {
     override fun DrawScope.draw(dstOffset: IntOffset, dstSize: IntSize) = drawPicture(image, dstOffset, dstSize)
 
     override fun toImageBitmap(): ImageBitmap = image.toComposeImageBitmap()
+
+    /**
+     * Lets the picture go without waiting for the garbage collector, which does not see how
+     * large it is. Only for a frame nothing will draw again; what has been drawn already
+     * holds the picture itself.
+     */
+    fun close() = image.close()
 }
 
 /** Draws the whole of [image] into the rectangle at [dstOffset] of [dstSize], copying nothing. */

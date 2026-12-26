@@ -346,9 +346,9 @@ class MediaPlayback internal constructor(
     internal fun open(source: MediaSourceSpec?, key: String?) {
         if (key == openedSource) return
         openedSource = key
+        frame = null
         engine?.release()
         engine = null
-        frame = null
         durationMs = -1L
         positionMs = 0L
         unavailable = false
@@ -358,7 +358,6 @@ class MediaPlayback internal constructor(
         }
         val made = factory?.create(video, events)
         if (made == null) {
-            unavailable = true
             fail(MediaErrorCode.Unavailable, "this platform has no media player")
             return
         }
@@ -453,7 +452,12 @@ class MediaPlayback internal constructor(
     }
 
     internal fun poll() {
-        engine?.poll()
+        val engine = engine ?: return
+        engine.poll()
+        // A picture can come after the player stopped: the last one before a pause, where the
+        // platform hands pictures over late, or the one a seek moved to. Before the first
+        // picture there is the poster, which stays until the player plays.
+        if (state != MediaState.Playing && frame != null) engine.frame()?.let { frame = it }
     }
 
     /** Sends the position report, at the interval the Host chose. */
@@ -476,6 +480,8 @@ class MediaPlayback internal constructor(
     fun release() {
         if (released) return
         released = true
+        // An engine may let its pictures go with itself, so none is left to draw.
+        frame = null
         engine?.release()
         engine = null
         MediaPlatform.unregister(this)
@@ -501,6 +507,7 @@ class MediaPlayback internal constructor(
 
     private fun fail(code: MediaErrorCode, message: String) {
         wantPlaying = false
+        if (code == MediaErrorCode.Unavailable) unavailable = true
         changeState(MediaState.Error)
         val handler = node.handler(PropertyKind.OnMediaError) ?: return
         dispatcher.dispatch(HostEvent.MediaError(node.id, handler, code, message))

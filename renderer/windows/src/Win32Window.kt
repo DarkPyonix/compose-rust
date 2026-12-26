@@ -357,6 +357,11 @@ internal class Win32Window private constructor(
             if (reportInput && event.kind != WindowEvent.POINTER_MOVE) {
                 System.err.println("compose-rust: window heard $event")
             }
+            // A reader's request goes to the control it names, not to the scene as input.
+            if (semantics.receive(event)) {
+                heard = true
+                continue
+            }
             textScale.receive(event)
             receiveVisibility(this, event)
             // Files let go over the window go to the node under them.
@@ -407,6 +412,13 @@ internal class Win32Window private constructor(
         for (event in Win32Loop.drainEvents()) {
             if (reportInput && event.kind != WindowEvent.POINTER_MOVE) {
                 System.err.println("compose-rust: window heard $event")
+            }
+            // A reader's request goes to the control it names, not to the scene as input.
+            if (semantics.receive(event)) {
+                heard = true
+                // The control may have closed this window, as a handler of an event may.
+                if (gone) return true
+                continue
             }
             textScale.receive(event)
             receiveVisibility(this, event)
