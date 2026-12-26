@@ -14,6 +14,7 @@ import kotlin.wasm.unsafe.UnsafeWasmMemoryApi
 import kotlin.wasm.unsafe.withScopedMemoryAllocator
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
+import org.jetbrains.skia.Data
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageInfo
 
@@ -21,17 +22,32 @@ import org.jetbrains.skia.ImageInfo
  * The browser's own `<video>` and `<audio>` behind the renderer's media players.
  *
  * The element is never in the page: the canvas Compose draws on is the page. A video's
- * current frame is drawn into an offscreen canvas and its pixels are read back into a
- * Skia image, the same CPU path every platform has.
+ * current picture goes to a worker, which reads its pixels in the order Skia draws in, and
+ * the pixels come back to be copied once into Skia's memory. Reading them takes most of a
+ * 60 Hz frame whichever way it is done, so it is not done on this thread. The picture is
+ * later by that time, about 10 ms for a 1080p one.
+ *
+ * [worker] is the worker's program, a parameter so that a test can take a browser's
+ * abilities away from it.
  */
 @OptIn(UnsafeWasmMemoryApi::class)
-class WebMediaEngine(private val video: Boolean, private val events: MediaEngineEvents) : MediaEngine {
+class WebMediaEngine internal constructor(
+    private val video: Boolean,
+    private val events: MediaEngineEvents,
+    worker: String,
+) : MediaEngine {
+    constructor(video: Boolean, events: MediaEngineEvents) : this(video, events, FRAME_WORKER)
+
     private val id = nextId++
+
+    private var current: SkiaMediaFrame? = null
+    private var previous: SkiaMediaFrame? = null
 
     init {
         mediaCreate(
             id,
             video,
+            worker,
             onReady = { events.ready() },
             onPlaying = { events.playing() },
             onPaused = { events.paused() },
@@ -71,32 +87,50 @@ class WebMediaEngine(private val video: Boolean, private val events: MediaEngine
         }
 
     override fun frame(): MediaFrame? {
-        if (!video || !mediaCaptureFrame(id)) return null
-        val width = mediaFrameWidth(id)
-        val height = mediaFrameHeight(id)
-        val size = width * height * 4
-        // One bulk copy of the frame's pixels into this module's linear memory, done by the
-        // browser with a typed array over `wasmExports.memory`; then a loop inside the module
-        // moves them into the array Skia takes. No call crosses to JavaScript per pixel.
-        val bytes = ByteArray(size)
-        withScopedMemoryAllocator { allocator ->
-            val at = allocator.allocate(size)
-            mediaCopyFrame(id, at.address.toInt())
-            for (index in 0 until size) bytes[index] = (at + index).loadByte()
-        }
-        // A video has no transparency, and saying so lets Skia copy its pixels rather than blend them.
-        val info = ImageInfo(width, height, ColorType.RGBA_8888, ColorAlphaType.OPAQUE)
-        return SkiaMediaFrame(Image.makeRaster(info, bytes, width * 4))
+        if (!video) return null
+        val frame = if (mediaFrameArrived(id)) takeArrived() else null
+        // After taking, so that the buffer just emptied goes back to the worker with the next picture.
+        mediaSendFrame(id)
+        return frame
     }
 
-    override fun release() = mediaRelease(id)
+    private fun takeArrived(): MediaFrame {
+        val width = mediaFrameWidth(id)
+        val height = mediaFrameHeight(id)
+        // The browser copies the pixels once, into a buffer in Skia's own memory, and the
+        // image is made of that buffer. Nothing in this module touches a pixel.
+        val pixels = Data.makeUninitialized(width * height * 4)
+        mediaCopyFrame(id, loadedWasm, pixels.writableData())
+        // Skia draws in BGRA, and converts any other order each time it draws the picture. A
+        // video has no transparency, and saying so lets Skia copy the pixels rather than blend them.
+        val info = ImageInfo(width, height, ColorType.BGRA_8888, ColorAlphaType.OPAQUE)
+        val frame = SkiaMediaFrame(Image.makeRaster(info, pixels, width * 4))
+        // The image holds the buffer from here on.
+        pixels.close()
+        // The node draws the newest frame only. The one before it is kept a frame longer, so
+        // that nothing still about to draw it finds it gone.
+        previous?.close()
+        previous = current
+        current = frame
+        return frame
+    }
+
+    override fun release() {
+        mediaRelease(id)
+        previous?.close()
+        current?.close()
+        previous = null
+        current = null
+    }
 
     private fun errorCode(code: Int): MediaErrorCode = when (code) {
         // MediaError codes: 1 aborted, 2 network, 3 decode, 4 source not supported.
         2 -> MediaErrorCode.Network
         3 -> MediaErrorCode.Decode
         4 -> MediaErrorCode.Unsupported
+        // This file's own: 5 refused without a gesture, 6 no way to read a video's pictures.
         5 -> MediaErrorCode.NotAllowed
+        6 -> MediaErrorCode.Unavailable
         else -> MediaErrorCode.Decode
     }
 
@@ -134,13 +168,70 @@ class WebMediaSystem : MediaSystemControls {
  * playing, as the browser's own do, so the page's visibility is not watched.
  */
 fun installWebMedia() {
-    MediaPlatform.engines = MediaEngineFactory { video, events -> WebMediaEngine(video, events) }
+    MediaPlatform.engines = MediaEngineFactory { video, events ->
+        if (video && !canReadVideoFrames()) null else WebMediaEngine(video, events)
+    }
     MediaPlatform.system = WebMediaSystem()
 }
+
+/** Whether the browser has what a video's pictures are read with. Sound needs none of it. */
+private fun canReadVideoFrames(): Boolean = js(
+    """typeof VideoFrame !== 'undefined' && typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined'""",
+)
+
+/**
+ * The program of the worker that reads a video's pictures: a `VideoFrame` in, the same
+ * picture as BGRA bytes out, in the buffer that came with it when that has the right size.
+ *
+ * `copyTo` converts to BGRA by itself where it knows its `format` option. A browser that
+ * does not know the option ignores it and says nothing, so the size it announces is
+ * compared with BGRA's first; a picture already in an RGB order would have that size
+ * either way, so it does not take this route. A picture shown turned or stretched does not
+ * either, because `copyTo` gives it as stored. The rest are drawn to a canvas and read back,
+ * and red and blue change places.
+ */
+internal const val FRAME_WORKER = """
+let canvas = null, context = null;
+const direct = (frame, width, height, size) => {
+    const visible = frame.visibleRect;
+    if (!visible || visible.width !== width || visible.height !== height || frame.rotation || frame.flip) return false;
+    if (!frame.format || frame.format.startsWith('RGB') || frame.format.startsWith('BGR')) return false;
+    try { return frame.allocationSize({ format: 'BGRA' }) === size; } catch (_) { return false; }
+};
+onmessage = async (event) => {
+    const frame = event.data.frame;
+    try {
+        const width = frame.displayWidth, height = frame.displayHeight, size = width * height * 4;
+        let buffer = event.data.buffer;
+        if (!buffer || buffer.byteLength !== size) buffer = new ArrayBuffer(size);
+        if (direct(frame, width, height, size)) {
+            await frame.copyTo(buffer, { format: 'BGRA' });
+        } else {
+            if (!canvas || canvas.width !== width || canvas.height !== height) {
+                canvas = new OffscreenCanvas(width, height);
+                context = canvas.getContext('2d', { willReadFrequently: true });
+            }
+            context.drawImage(frame, 0, 0, width, height);
+            const from = new Uint32Array(context.getImageData(0, 0, width, height).data.buffer);
+            const to = new Uint32Array(buffer);
+            for (let i = 0; i < from.length; i++) {
+                const p = from[i];
+                to[i] = (p & 0xff00ff00) | ((p & 0xff) << 16) | ((p >>> 16) & 0xff);
+            }
+        }
+        postMessage({ buffer: buffer, width: width, height: height }, [buffer]);
+    } catch (error) {
+        postMessage({ failed: String(error) });
+    } finally {
+        frame.close();
+    }
+};
+"""
 
 private fun mediaCreate(
     id: Int,
     video: Boolean,
+    worker: String,
     onReady: () -> Unit,
     onPlaying: () -> Unit,
     onPaused: () -> Unit,
@@ -156,7 +247,7 @@ private fun mediaCreate(
         element.preload = 'auto';
         element.playsInline = true;
         element.crossOrigin = 'anonymous';
-        const entry = { element: element, canvas: null, context: null, pixels: null, bytes: null, url: null, lastTime: -1 };
+        const entry = { element: element, worker: null, sending: false, arrived: null, spare: null, failed: false, url: null, program: null, lastTime: -1 };
         element.addEventListener('loadedmetadata', () => {
             if (video && element.videoWidth > 0) onSize(element.videoWidth, element.videoHeight);
             onReady(); });
@@ -169,7 +260,31 @@ private fun mediaCreate(
             const error = element.error;
             onError(error ? error.code : 3, error && error.message ? error.message : 'the browser could not play the media'); });
         entry.onError = onError;
-        all.set(id, entry); }""",
+        entry.fail = (code, message) => {
+            if (entry.failed) return;
+            entry.failed = true;
+            if (entry.worker) { entry.worker.terminate(); entry.worker = null; }
+            onError(code, message);
+            // No picture will come, so the sound does not go on without it.
+            element.pause(); element.removeAttribute('src'); element.load(); };
+        all.set(id, entry);
+        if (!video) return;
+        const blocked = 'the page does not allow the worker that reads video pictures (worker-src blob:)';
+        const address = URL.createObjectURL(new Blob([worker], { type: 'text/javascript' }));
+        try {
+            entry.worker = new Worker(address);
+            // Only a program that could not be loaded comes here: the program reports its own errors.
+            entry.worker.onerror = (event) => { event.preventDefault(); entry.fail(6, blocked); };
+            entry.worker.onmessage = (event) => {
+                entry.sending = false;
+                if (event.data.failed) entry.fail(3, event.data.failed); else entry.arrived = event.data; };
+        } catch (_) {
+            // Some browsers refuse here and some with the event above. The player is still
+            // being made, so it hears of it when that is done.
+            queueMicrotask(() => { if (all.get(id) === entry) entry.fail(6, blocked); });
+        }
+        // The worker fetches its program on its own time, so the address outlives this call.
+        entry.program = address; }""",
 )
 
 private fun mediaOpenUrl(id: Int, url: String): Unit = js(
@@ -185,6 +300,7 @@ private fun mediaOpenBytes(id: Int, address: Int, length: Int): Unit = js(
 
 private fun mediaPlay(id: Int): Unit = js(
     """{ const entry = globalThis.__composeRustMedia.get(id);
+        if (entry.failed) return;
         const started = entry.element.play();
         if (started) started.catch((error) => {
             if (error && error.name === 'NotAllowedError') entry.onError(5, 'the browser refused to play without a user gesture');
@@ -200,34 +316,45 @@ private fun mediaSetRate(id: Int, rate: Double): Unit = js("""{ globalThis.__com
 private fun mediaPosition(id: Int): Double = js("""globalThis.__composeRustMedia.get(id).element.currentTime""")
 private fun mediaDuration(id: Int): Double = js("""globalThis.__composeRustMedia.get(id).element.duration""")
 
-/** Draws the current frame into the offscreen canvas; false when there is no new one. */
-private fun mediaCaptureFrame(id: Int): Boolean = js(
-    """(() => { const entry = globalThis.__composeRustMedia.get(id);
+/**
+ * Sends the element's picture to the worker when it is a new one and the worker is free. One
+ * picture is on its way at a time, so what a slow worker misses is skipped, never queued.
+ */
+private fun mediaSendFrame(id: Int): Unit = js(
+    """{ const entry = globalThis.__composeRustMedia.get(id);
         const element = entry.element;
-        if (element.readyState < 2 || element.videoWidth === 0) return false;
-        if (element.currentTime === entry.lastTime) return false;
-        entry.lastTime = element.currentTime;
-        if (!entry.canvas || entry.canvas.width !== element.videoWidth || entry.canvas.height !== element.videoHeight) {
-            entry.canvas = new OffscreenCanvas(element.videoWidth, element.videoHeight);
-            entry.context = entry.canvas.getContext('2d', { willReadFrequently: true });
+        if (!entry.worker || entry.sending || element.readyState < 2 || element.videoWidth === 0) return;
+        if (element.currentTime === entry.lastTime) return;
+        let frame;
+        try { frame = new VideoFrame(element); } catch (error) {
+            // Between two sources the element has no picture for a moment; the next call asks again.
+            if (error && error.name === 'InvalidStateError') return;
+            entry.fail(3, String(error)); return;
         }
-        entry.context.drawImage(element, 0, 0);
-        entry.pixels = entry.context.getImageData(0, 0, entry.canvas.width, entry.canvas.height).data;
-        return true; })()""",
+        entry.lastTime = element.currentTime;
+        entry.sending = true;
+        const buffer = entry.spare; entry.spare = null;
+        entry.worker.postMessage({ frame: frame, buffer: buffer }, buffer ? [frame, buffer] : [frame]); }""",
 )
 
-private fun mediaFrameWidth(id: Int): Int = js("""globalThis.__composeRustMedia.get(id).canvas.width""")
-private fun mediaFrameHeight(id: Int): Int = js("""globalThis.__composeRustMedia.get(id).canvas.height""")
-/** Copies the captured frame's RGBA bytes to [address] in linear memory in one `set`. */
-private fun mediaCopyFrame(id: Int, address: Int): Unit = js(
+private fun mediaFrameArrived(id: Int): Boolean = js("""globalThis.__composeRustMedia.get(id).arrived !== null""")
+private fun mediaFrameWidth(id: Int): Int = js("""globalThis.__composeRustMedia.get(id).arrived.width""")
+private fun mediaFrameHeight(id: Int): Int = js("""globalThis.__composeRustMedia.get(id).arrived.height""")
+
+/** Copies the arrived picture's bytes to [address] in the memory of [skia]'s module in one `set`. */
+@Suppress("UNUSED_PARAMETER")
+private fun mediaCopyFrame(id: Int, skia: JsAny, address: Int): Unit = js(
     """{ const entry = globalThis.__composeRustMedia.get(id);
-        new Uint8Array(wasmExports.memory.buffer, address, entry.pixels.length).set(entry.pixels);
-        entry.pixels = null; }""",
+        const buffer = entry.arrived.buffer;
+        new Uint8Array(skia._.memory.buffer, address, buffer.byteLength).set(new Uint8Array(buffer));
+        entry.spare = buffer; entry.arrived = null; }""",
 )
 
 private fun mediaRelease(id: Int): Unit = js(
     """{ const all = globalThis.__composeRustMedia; const entry = all.get(id); if (!entry) return;
         entry.element.pause(); entry.element.removeAttribute('src'); entry.element.load();
+        if (entry.worker) entry.worker.terminate();
+        if (entry.program) URL.revokeObjectURL(entry.program);
         if (entry.url) URL.revokeObjectURL(entry.url);
         all.delete(id); }""",
 )

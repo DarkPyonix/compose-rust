@@ -15,8 +15,10 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
 import dev.darkpyonix.composerust.protocol.SemanticsRole
 import dev.darkpyonix.composerust.ui.DeclaredActiveOption
+import dev.darkpyonix.composerust.ui.DeclaredActiveOptionNode
 import dev.darkpyonix.composerust.ui.DeclaredExpanded
 import dev.darkpyonix.composerust.ui.DeclaredHasPopup
+import dev.darkpyonix.composerust.ui.DeclaredOptionNode
 import dev.darkpyonix.composerust.ui.DeclaredRole
 import dev.darkpyonix.composerust.ui.MultiLineText
 import dev.darkpyonix.composerust.ui.declaredStateDescription
@@ -24,6 +26,7 @@ import org.thisisthepy.compose.window.AccessibleAction
 import org.thisisthepy.compose.window.AccessibleElement
 import org.thisisthepy.compose.window.AccessibleState
 import org.thisisthepy.compose.window.ElementRole
+import org.thisisthepy.compose.window.WindowEvent
 
 // What the window tells a reader who cannot see it.
 //
@@ -51,8 +54,34 @@ internal fun SemanticsOwner.describe(density: Float): List<AccessibleElement> = 
 /** What [describe] hands the platform for this node and everything below it. */
 internal fun SemanticsNode.describeSubtree(density: Float): List<AccessibleElement> {
     val found = ArrayList<AccessibleElement>()
-    describeTree(this, null, density, found)
+    val pointing = PointedOptions()
+    describeTree(this, null, density, found, pointing)
+    pointing.fillIn(found)
     return found
+}
+
+/**
+ * Which element each option is and which option each combobox points at, collected while the
+ * tree is described: a combobox usually comes before its options, so what it points at is known
+ * only at the end.
+ */
+private class PointedOptions {
+    /** The element id of each option, by its Host node. */
+    private val options = HashMap<Int, Int>()
+    /** The place in the list of each combobox that points at something, and the Host node it names. */
+    private val comboboxes = ArrayList<Pair<Int, Int>>()
+
+    fun note(node: SemanticsNode, element: AccessibleElement, at: Int) {
+        node.config.getOrNull(DeclaredOptionNode)?.let { options[it] = element.id }
+        node.config.getOrNull(DeclaredActiveOptionNode)?.let { comboboxes += at to it }
+    }
+
+    /** A combobox that names a node which is no option in the window points at none. */
+    fun fillIn(elements: MutableList<AccessibleElement>) {
+        for ((at, node) in comboboxes) {
+            options[node]?.let { elements[at] = elements[at].copy(activeOptionId = it) }
+        }
+    }
 }
 
 /**
@@ -105,13 +134,17 @@ private fun describeTree(
     parent: AccessibleElement?,
     density: Float,
     into: MutableList<AccessibleElement>,
+    pointing: PointedOptions,
 ) {
     val parentId = parent?.id ?: -1
     var element = node.describe(parentId, density)
     if (element != null && parent != null && element.isRepeatOf(parent)) element = null
     val at = into.size
-    if (element != null) into += element
-    for (child in node.children) describeTree(child, element ?: parent, density, into)
+    if (element != null) {
+        pointing.note(node, element, at)
+        into += element
+    }
+    for (child in node.children) describeTree(child, element ?: parent, density, into, pointing)
     if (element != null && element.role == ElementRole.TEXT && into.size > at + 1 &&
         node.config.getOrNull(SemanticsProperties.Text) == null
     ) {
@@ -250,6 +283,25 @@ internal fun SemanticsNode.describe(parentId: Int, density: Float): AccessibleEl
     )
 }
 
+/** Runs the semantics action an [AccessibleAction] stands for on this node, with [argument] for a new value. */
+internal fun SemanticsNode.performAccessibleAction(action: Int, argument: String?): Boolean =
+    config.perform(action, argument, size.height.toFloat(), size.width.toFloat())
+
+/** What a reader asked of the control with [id]: one [AccessibleAction], and the new value of a set-value request. */
+internal data class AccessibilityRequest(val id: Int, val action: Int, val argument: String?)
+
+/**
+ * The request a window wrote to its event queue as [WindowEvent.ACCESSIBILITY_ACTION] (the
+ * Windows window does, for UI Automation), or null for any other event. The element is in
+ * `keyCode`, the action in `codePoint`, and a new value in `text`, which means nothing for
+ * the other actions.
+ */
+internal fun accessibilityRequest(event: WindowEvent): AccessibilityRequest? {
+    if (event.kind != WindowEvent.ACCESSIBILITY_ACTION) return null
+    val argument = if (event.codePoint == AccessibleAction.SET_VALUE) event.text else null
+    return AccessibilityRequest(event.keyCode, event.codePoint, argument)
+}
+
 /**
  * Runs the semantics action an [AccessibleAction] stands for. [height] and [width] are the
  * node's size in pixels, the distance one page of scrolling moves.
@@ -358,7 +410,18 @@ internal class NativeSemantics(private val push: (List<AccessibleElement>) -> Un
      */
     fun perform(id: Int, action: Int, argument: String?): Boolean {
         val node = owner?.getAllSemanticsNodes(mergingEnabled = true)?.firstOrNull { it.id == id } ?: return false
-        return node.config.perform(action, argument, node.size.height.toFloat(), node.size.width.toFloat())
+        return node.performAccessibleAction(action, argument)
+    }
+
+    /**
+     * Hands a reader's request that arrived as a window event to the control it names.
+     * True when [event] was such a request, whether or not the control did it: either way it
+     * is not input, and the caller does not give it to the scene.
+     */
+    fun receive(event: WindowEvent): Boolean {
+        val request = accessibilityRequest(event) ?: return false
+        perform(request.id, request.action, request.argument)
+        return true
     }
 
     // What was last handed over, so that reading again costs a comparison rather than a
