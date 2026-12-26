@@ -2156,6 +2156,102 @@ fn fr36_the_generated_activity_hands_notification_presses_to_the_renderer() {
 /// The dx template's Activity, as it reaches this build: no keyboard setting at all.
 const DX_MANIFEST: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">\n    <application android:label=\"@string/app_name\">\n        <activity\n            android:configChanges=\"orientation|keyboardHidden|screenSize\"\n            android:exported=\"true\"\n            android:name=\"dev.dioxus.main.MainActivity\">\n            <intent-filter>\n                <action android:name=\"android.intent.action.MAIN\" />\n            </intent-filter>\n        </activity>\n    </application>\n</manifest>\n";
 
+/// The web screen's Activity goes into the application's manifest with the `webview` feature, in
+/// a process of its own and closed to other applications.
+#[test]
+fn fr92_android_web_screen_activity_is_declared_in_its_own_process() {
+    let declared = renderer_dir::with_web_screen_activity(DX_MANIFEST, true).unwrap();
+    let name = "android:name=\"dev.darkpyonix.composerust.ui.platform.WebScreenActivity\"";
+    let at = declared.find(name).expect("the Activity is declared");
+    let open = declared[..at].rfind("<activity").unwrap();
+    let tag = &declared[open..at + declared[at..].find("/>").unwrap()];
+    assert!(tag.contains("android:process=\":web\""));
+    assert!(tag.contains("android:exported=\"false\""));
+    assert!(at < declared.find("</application>").unwrap());
+    assert!(
+        declared.find("MainActivity").unwrap() < open,
+        "the application's own Activity stays the first"
+    );
+    assert_eq!(
+        renderer_dir::with_web_screen_activity(&declared, true),
+        None,
+        "a second build changes nothing"
+    );
+    assert_eq!(
+        renderer_dir::with_web_screen_activity("<manifest />", true),
+        None
+    );
+}
+
+/// The device test declares the Activity itself, having no build script, so what it runs has to
+/// be what an application gets.
+#[test]
+fn fr92_the_device_test_declares_the_web_screen_as_an_application_does() {
+    let declared = renderer_dir::with_web_screen_activity(DX_MANIFEST, true).unwrap();
+    let activity = |manifest: &str| {
+        let at = manifest.find("platform.WebScreenActivity").unwrap();
+        let open = manifest[..at].rfind("<activity").unwrap();
+        let end = at + manifest[at..].find("/>").unwrap();
+        manifest[open..end].to_owned()
+    };
+    assert_eq!(
+        activity(include_str!(
+            "../../renderer/android/webview/probe/src/AndroidManifest.xml"
+        )),
+        activity(&declared)
+    );
+}
+
+/// Without the feature there is no way to ask for a web screen and no Activity to show one,
+/// also in a project the build before had the feature on for.
+#[test]
+fn fr92_android_web_screen_absent_without_the_feature() {
+    assert_eq!(
+        renderer_dir::with_web_screen_activity(DX_MANIFEST, false),
+        None
+    );
+    let declared = renderer_dir::with_web_screen_activity(DX_MANIFEST, true).unwrap();
+    assert_eq!(
+        renderer_dir::with_web_screen_activity(&declared, false).as_deref(),
+        Some(DX_MANIFEST)
+    );
+    let library = include_str!("../src/lib.rs");
+    assert!(library.contains(
+        "#[cfg(all(target_os = \"android\", feature = \"webview\"))]\npub mod android {"
+    ));
+    assert!(
+        !std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("android-kotlin/bridge/WebScreenActivity.kt")
+            .exists(),
+        "the Activity travels with the web content, not with every application"
+    );
+    let build = include_str!("../build.rs");
+    assert!(build.contains("place_android_web_screen(&destination);"));
+}
+
+/// Android refuses plain HTTP unless the application's rules allow it, and a web screen takes
+/// this device under each of its names.
+#[test]
+fn fr92_android_web_screen_reaches_this_device_over_plain_http() {
+    let rules = "<network-security-config>\n    <domain-config cleartextTrafficPermitted=\"true\">\n        <domain includeSubdomains=\"true\">127.0.0.1</domain>\n    </domain-config>\n</network-security-config>\n";
+    let open = renderer_dir::with_loopback_cleartext(rules, true).unwrap();
+    for host in ["127.0.0.1", "localhost", "[::1]"] {
+        assert!(open.contains(&format!(">{host}</domain>")), "{host}");
+    }
+    assert_eq!(open.matches("<domain-config").count(), 1);
+    assert_eq!(renderer_dir::with_loopback_cleartext(&open, true), None);
+    assert_eq!(
+        renderer_dir::with_loopback_cleartext(&open, false).as_deref(),
+        Some(rules)
+    );
+    let own = "<network-security-config><base-config cleartextTrafficPermitted=\"true\" /></network-security-config>";
+    assert_eq!(
+        renderer_dir::with_loopback_cleartext(own, true),
+        None,
+        "an application's own rules are its own"
+    );
+}
+
 /// The window resizes for the keyboard instead of panning. A pan slides the whole window
 /// up by the keyboard's height, which took the top bar off the screen and left whatever was
 /// below the field under the keyboard; with `adjustResize` the renderer is told how much
@@ -2187,6 +2283,82 @@ fn fr19_the_android_activity_resizes_for_the_keyboard() {
     );
     // A second build changes nothing.
     assert_eq!(renderer_dir::with_keyboard_resize(&resized), None);
+}
+
+/// A window torn off a multi-window application is launched by the system, and Android 16
+/// launches it only for an Activity that declares it may run as several instances. The
+/// declaration goes on the generated Activity, inside its tag, once.
+#[test]
+fn fr53_the_android_activity_declares_multi_instance_when_opted_in() {
+    let property = "<property android:name=\"android.window.PROPERTY_SUPPORTS_MULTI_INSTANCE_SYSTEM_UI\" android:value=\"true\" />";
+    let declared = renderer_dir::with_multi_instance(DX_MANIFEST).unwrap();
+    let activity_at = declared.find("<activity").unwrap();
+    let open_end = activity_at + declared[activity_at..].find('>').unwrap();
+    let property_at = declared
+        .find(property)
+        .expect("the system refuses to start a torn-off window without the property");
+    let close_at = declared.find("</activity>").unwrap();
+    assert!(
+        open_end < property_at && property_at < close_at,
+        "the property is a child of the Activity, which is where the system UI reads it"
+    );
+    assert_eq!(declared.matches("MULTI_INSTANCE").count(), 1, "said once");
+    // The rest of the manifest is untouched.
+    assert_eq!(
+        declared.replace(&format!("\n            {property}"), ""),
+        DX_MANIFEST
+    );
+    // A second build changes nothing, and neither does a value the application wrote.
+    assert_eq!(renderer_dir::with_multi_instance(&declared), None);
+    assert_eq!(
+        renderer_dir::with_multi_instance(&declared.replace("\"true\"", "\"false\"")),
+        None
+    );
+    assert_eq!(
+        renderer_dir::with_multi_instance("<manifest><application /></manifest>"),
+        None,
+        "a manifest with no Activity has nothing to declare it on"
+    );
+    // An Activity with no body gets one.
+    let bare = "<manifest><application><activity android:name=\"b\" /></application></manifest>";
+    let declared = renderer_dir::with_multi_instance(bare).unwrap();
+    assert!(declared.contains(&format!(
+        "<activity android:name=\"b\">\n            {property}\n        </activity></application>"
+    )));
+}
+
+/// The declaration is an opt-in. A one-window application that declared it could be
+/// started a second time by the system, as a second copy of the whole application, so the
+/// build adds it only under the `android-multi-instance` feature.
+#[test]
+fn fr53_the_android_multi_instance_property_is_opt_in() {
+    let build = include_str!("../build.rs");
+    let feature = build
+        .find("CARGO_FEATURE_ANDROID_MULTI_INSTANCE")
+        .expect("the build reads the feature");
+    let guarded = build[feature..]
+        .find("if multi_instance {")
+        .map(|at| feature + at)
+        .unwrap();
+    let call = build.find("renderer_dir::with_multi_instance(").unwrap();
+    assert!(
+        guarded < call,
+        "the property is written only when the feature is on"
+    );
+    assert_eq!(
+        build.matches("renderer_dir::with_multi_instance(").count(),
+        1
+    );
+    let manifest = include_str!("../Cargo.toml");
+    assert!(manifest.contains("\nandroid-multi-instance = []"));
+    let default = manifest
+        .lines()
+        .find(|line| line.starts_with("default = "))
+        .unwrap();
+    assert!(
+        !default.contains("android-multi-instance"),
+        "a one-window application does not declare it"
+    );
 }
 
 /// A pan that was asked for is replaced, because it is what moves the bars off the screen;

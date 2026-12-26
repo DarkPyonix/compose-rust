@@ -1,0 +1,153 @@
+// !$*UTF8*$!
+// Written by hand. One UI test bundle and no application: the tests launch the owner-checks
+// sample by its identifier, and `dx build` makes that. scripts/fr53-ios-windows-check.sh runs it.
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXFileReference section */
+		F53000000000000000000001 /* WindowsUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = WindowsUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		F53000000000000000000002 /* WindowsUITests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = WindowsUITests;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		F53000000000000000000003 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		F53000000000000000000004 = {
+			isa = PBXGroup;
+			children = (
+				F53000000000000000000002 /* WindowsUITests */,
+				F53000000000000000000005 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		F53000000000000000000005 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				F53000000000000000000001 /* WindowsUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		F53000000000000000000006 /* WindowsUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F53000000000000000000007 /* Build configuration list for PBXNativeTarget "WindowsUITests" */;
+			buildPhases = (
+				F53000000000000000000008 /* Sources */,
+				F53000000000000000000003 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				F53000000000000000000002 /* WindowsUITests */,
+			);
+			name = WindowsUITests;
+			productName = WindowsUITests;
+			productReference = F53000000000000000000001 /* WindowsUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		F53000000000000000000009 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+			};
+			buildConfigurationList = F5300000000000000000000A /* Build configuration list for PBXProject "WindowsUITests" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = F53000000000000000000004;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = F53000000000000000000005 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				F53000000000000000000006 /* WindowsUITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		F53000000000000000000008 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		F5300000000000000000000B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+			};
+			name = Debug;
+		};
+		F5300000000000000000000C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.darkpyonix.composerust.samples.ownerchecks.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = iphonesimulator;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		F53000000000000000000007 /* Build configuration list for PBXNativeTarget "WindowsUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F5300000000000000000000C /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		F5300000000000000000000A /* Build configuration list for PBXProject "WindowsUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F5300000000000000000000B /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = F53000000000000000000009 /* Project object */;
+}

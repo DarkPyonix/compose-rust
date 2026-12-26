@@ -322,6 +322,23 @@ class MediaPlayerTest {
         assertEquals(MediaState.Paused, screen.states.last().state)
     }
 
+    /** A platform that hands pictures over late gives the last one after the player stopped. */
+    @Test
+    fun fr96_a_picture_that_comes_after_a_pause_is_drawn() = runComposeUiTest {
+        val screen = screen(page(player(VIDEO, WidgetKind.VideoPlayer, 0, url)))
+        val engine = engines.single()
+        engine.nextFrame = androidx.compose.ui.graphics.ImageBitmap(4, 4)
+        mainClock.advanceTimeBy(500)
+        assertTrue(engine.nextFrame != null, "before the player plays, the poster stays")
+        send(screen, Mutation.MediaAction(VIDEO, MediaOp.Play, 0))
+        mainClock.advanceTimeBy(500)
+        assertTrue(engine.nextFrame == null, "a playing player draws what comes")
+        send(screen, Mutation.MediaAction(VIDEO, MediaOp.Pause, 0))
+        engine.nextFrame = androidx.compose.ui.graphics.ImageBitmap(4, 4)
+        mainClock.advanceTimeBy(500)
+        assertTrue(engine.nextFrame == null, "the picture that came after the pause was not taken")
+    }
+
     @Test
     fun fr96_media_action_for_a_node_that_plays_nothing_is_a_table_error() = runComposeUiTest {
         val screen = screen(page(listOf(Mutation.Create(PLAIN, WidgetKind.Box), Mutation.Insert(ROOT, PLAIN, 0))))
@@ -367,6 +384,20 @@ class MediaPlayerTest {
             player(VIDEO, WidgetKind.VideoPlayer, 0, url),
             listOf(Mutation.Create(FALLBACK, WidgetKind.Text), Mutation.SetProp(FALLBACK, PropertyKind.Text, PropertyValue.Text("no video")), Mutation.Insert(VIDEO, FALLBACK, 0)),
         ))
+        assertEquals(MediaErrorCode.Unavailable, screen.failures.single().code)
+        onNodeWithTag(nodeTestTag(FALLBACK)).assertExists()
+    }
+
+    /** A player can find out that it cannot play only after it was made. */
+    @Test
+    fun fr96_a_player_that_turns_out_unavailable_draws_the_fallback() = runComposeUiTest {
+        val screen = screen(page(
+            player(VIDEO, WidgetKind.VideoPlayer, 0, url),
+            listOf(Mutation.Create(FALLBACK, WidgetKind.Text), Mutation.SetProp(FALLBACK, PropertyKind.Text, PropertyValue.Text("no video")), Mutation.Insert(VIDEO, FALLBACK, 0)),
+        ))
+        onNodeWithTag(nodeTestTag(FALLBACK)).assertDoesNotExist()
+        runOnIdle { engines.single().events.failed(MediaErrorCode.Unavailable, "blocked") }
+        frames()
         assertEquals(MediaErrorCode.Unavailable, screen.failures.single().code)
         onNodeWithTag(nodeTestTag(FALLBACK)).assertExists()
     }

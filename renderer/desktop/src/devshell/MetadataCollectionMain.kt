@@ -11,5 +11,5 @@ import dev.darkpyonix.composerust.tooling.m0DemoHost
  * types that exist only inside a native image.
  */
 fun main() {
-    runRenderer((System.getenv("COMPOSE_RUST_AUTOEXIT_MS") ?: System.getenv("DIOXUS_COMPOSE_AUTOEXIT_MS"))?.toLongOrNull()) { m0DemoHost() }
+    runRenderer(System.getenv("COMPOSE_RUST_AUTOEXIT_MS")?.toLongOrNull()) { m0DemoHost() }
 }
