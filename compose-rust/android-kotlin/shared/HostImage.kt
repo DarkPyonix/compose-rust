@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.geometry.Offset
@@ -21,6 +22,7 @@ import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -29,6 +31,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import dev.darkpyonix.composerust.design.IconStyle
 import dev.darkpyonix.composerust.design.ResolvedTheme
 import androidx.compose.ui.graphics.Path
@@ -46,14 +50,16 @@ import dev.darkpyonix.composerust.ui.node.AnimationRun
 import dev.darkpyonix.composerust.ui.node.Asset
 import dev.darkpyonix.composerust.ui.node.AssetCache
 import dev.darkpyonix.composerust.ui.node.drawBitmapScaled
-import dev.darkpyonix.composerust.ui.node.drawVectorDocument
 import dev.darkpyonix.composerust.ui.node.rememberReducedMotion
 import dev.darkpyonix.composerust.ui.node.drawVectorDocumentFitted
 import dev.darkpyonix.composerust.ui.node.Node
 import dev.darkpyonix.composerust.ui.node.TableError
+import dev.darkpyonix.composerust.ui.node.vectorHasViewBox
 import dev.darkpyonix.composerust.ui.node.vectorIntrinsicSize
+import dev.darkpyonix.composerust.ui.node.vectorNaturalSize
 import dev.darkpyonix.composerust.ui.role
 import dev.darkpyonix.composerust.ui.paintProp
+import kotlin.math.roundToInt
 
 /**
  * A registered asset drawn as a picture.
@@ -80,12 +86,13 @@ internal fun HostImage(
     // Not sent is `Fit`, which is how every picture was drawn before there was a choice.
     val scale = node.role(PropertyKind.ContentScale, ContentScale.entries.toTypedArray())
         ?: ContentScale.Fit
+    val sized = pictureSize(asset)?.let { modifier.sizedAs(it) } ?: modifier
     val animation = (asset as? Asset.Raster)?.animation
     if (animation != null) {
-        AnimatedHostImage(node, modifier, animation, scale, dispatcher)
+        AnimatedHostImage(node, sized, animation, scale, dispatcher)
         return
     }
-    Canvas(modifier) {
+    Canvas(sized) {
         when (asset) {
             is Asset.Raster -> drawRaster(asset, scale)
             is Asset.Vector -> drawVector(asset, scale)
@@ -98,6 +105,47 @@ internal fun HostImage(
             null -> Unit
         }
     }
+}
+
+/**
+ * The size a picture has of its own, a pixel of a bitmap or a unit of a document counted as
+ * one dp, or null for a document that says none and for what is not a picture.
+ */
+private fun pictureSize(asset: Asset?): Size? = when (asset) {
+    is Asset.Raster -> Size(asset.bitmap.width.toFloat(), asset.bitmap.height.toFloat())
+    is Asset.Vector -> vectorNaturalSize(asset.document)
+    else -> null
+}?.takeIf { it.width > 0f && it.height > 0f }
+
+/**
+ * Gives what the modifiers before it left free the size of a picture of [own] dp.
+ *
+ * With one side settled the other follows from the picture's proportions. With neither
+ * settled the picture takes its own size, made smaller as a whole where that is more than
+ * there is room for. The limits of the modifiers hold in every case, and where one of them
+ * decides, the picture is laid into the box as its content scale says.
+ */
+private fun Modifier.sizedAs(own: Size): Modifier = layout { measurable, constraints ->
+    val room = if (constraints.hasFixedWidth && constraints.hasFixedHeight) {
+        constraints
+    } else {
+        val factor = when {
+            constraints.hasFixedWidth -> constraints.maxWidth / own.width
+            constraints.hasFixedHeight -> constraints.maxHeight / own.height
+            else -> minOf(
+                density,
+                if (constraints.hasBoundedWidth) constraints.maxWidth / own.width else density,
+                if (constraints.hasBoundedHeight) constraints.maxHeight / own.height else density,
+            )
+        }
+        val width = constraints.constrainWidth((own.width * factor).roundToInt())
+        val height = constraints.constrainHeight((own.height * factor).roundToInt())
+        // A picture thousands of times longer than it is wide can come to more than a layout
+        // can hold, which this cuts to what it can.
+        Constraints.fitPrioritizingWidth(width, width, height, height)
+    }
+    val placeable = measurable.measure(room)
+    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
 }
 
 /**
@@ -334,24 +382,26 @@ private fun AnimatedHostImage(
 /**
  * Lays the vector document into the box, as [fit] says.
  *
- * `Fit` hands the document the whole box and lets it place itself, which for a document
- * that does not say otherwise is the same centred, whole, proportional fit. `Crop` and
- * `FillBounds` need the document's own proportions: it is drawn into a box of its own size,
- * and that box is scaled onto the node's. A document that gives no size of its own has no
- * proportions to keep or to give up, and is drawn as `Fit`.
+ * `Fit` hands a document with a viewBox the whole box and lets it place itself, which for a
+ * document that does not say otherwise is the same centred, whole, proportional fit. A width
+ * and height on its root do not hold it to that size, as a bitmap is not held to its pixels.
+ * Everything else needs the document's own proportions: it is drawn into a box of its own
+ * size, and that box is scaled onto the node's. A document that gives no size of its own has
+ * no proportions to keep or to give up, and is given the whole box.
  */
 private fun DrawScope.drawVector(asset: Asset.Vector, fit: ContentScale = ContentScale.Fit) {
     if (size.width <= 0f || size.height <= 0f) return
-    val intrinsic = if (fit == ContentScale.Fit) null else vectorIntrinsicSize(asset.document)
+    val placesItself = fit == ContentScale.Fit && vectorHasViewBox(asset.document)
+    val intrinsic = if (placesItself) null else vectorIntrinsicSize(asset.document)
     if (intrinsic == null) {
-        drawVectorDocument(asset.document)
+        drawVectorDocumentFitted(asset.document)
         return
     }
     val box = size
     var scaleX = box.width / intrinsic.width
     var scaleY = box.height / intrinsic.height
-    if (fit == ContentScale.Crop) {
-        val factor = maxOf(scaleX, scaleY)
+    if (fit != ContentScale.FillBounds) {
+        val factor = if (fit == ContentScale.Crop) maxOf(scaleX, scaleY) else minOf(scaleX, scaleY)
         scaleX = factor
         scaleY = factor
     }
@@ -365,7 +415,8 @@ private fun DrawScope.drawVector(asset: Asset.Vector, fit: ContentScale = Conten
             // document's own size in the scaled space.
             inset(0f, 0f, box.width - intrinsic.width, box.height - intrinsic.height)
         }) {
-            drawVectorDocument(asset.document)
+            // Fitted, because a root may give a width and a height other than its viewBox's.
+            drawVectorDocumentFitted(asset.document)
         }
     }
 }
