@@ -3319,6 +3319,21 @@ Notification::new("세션이 끝났습니다")
     2. `fixed_gutter_columns(true)`인 편집기에서 접기와 변경 막대가 없는 문서와 있는 문서의 본문 시작 x 좌표가 같습니다(fr38_editor_fixed_gutter_columns_keep_text_start_constant).
     3. `CodeEditorColors::new().current_line(SurfaceVariant).current_line_gutter(SurfaceVariant).current_line_number(OnSurface)`를 주면 캐럿 줄의 거터 픽셀이 `SurfaceVariant`로 칠해지고 줄 번호가 `OnSurface`로 그려집니다(fr38_editor_current_line_gutter_and_number_colors).
 30. [leader, provisional] (darkpyonix leader, 2026-11-15) **캐럿 따라가기(#841).** 캐럿이 키나 입력으로 움직이면 편집기는 캐럿 줄 전체가 뷰포트 안에 들어오도록 필요한 만큼만 스크롤한다(위로 넘으면 줄 위가 맨 위에, 아래로 넘으면 줄 아래가 맨 아래에). 뷰포트 안의 이동은 스크롤하지 않고, 내용 여백도 계산에 넣는다 (fr38_caret_move_keeps_the_whole_caret_line_in_view, fr38_caret_move_keeps_the_whole_caret_line_in_view_with_content_padding).
+31. **문서를 따라가는 실행 취소 기록 (이슈 #1296, 요청: Ember #1514, [leader 승인] (darkpyonix leader, 2026-12-26, #1296)).** `CodeEditor::document_key(key)`(속성 `DocumentKey`, 속성 태그 280, String, 기본 없음)로 앱이 문서에 이름을 붙인다. 이름이 있는 문서의 실행 취소와 다시 실행 기록, 선택은 편집기 노드가 아니라 문서에 딸린다. 다른 창의 편집기로 옮기거나, 한 편집기에서 다른 문서를 보였다가 돌아와도 남는다. 이름이 없으면 지금과 같다. 이름은 앱 안에서 문서 하나만 가리켜야 한다. 파일 경로만으로는 다른 컴퓨터나 다른 폴더의 같은 경로와 섞이므로, 그런 앱은 컴퓨터와 폴더도 이름에 넣는다. 기록은 계속 Renderer의 것이고(38.1) Host로 가지 않는다.
+    - **맡기기.** 편집기의 이름이 바뀌거나 편집기가 없어지면 Renderer는 그 문서의 마지막 글자, 기록, 선택을 이름으로 맡아 둔다. 프로세스 안에서만 맡고 디스크에 쓰지 않는다.
+    - **되찾기.** 편집기가 그 이름과 `Text`를 받고 `Text`가 맡아 둔 글자와 같으면 기록과 선택을 되찾는다. 글자가 다르면 맡아 둔 것을 버리고 새 문서로 연다. 이름이 바뀌면 글자가 같아도 다른 문서다(빈 파일 둘). 맞지 않는 기록으로 되돌리는 일은 없다.
+    - **순서.** 이름과 `Text`는 한 묶음 안에서 어느 것이 먼저 와도 결과가 같다. 새 편집기를 만드는 것과 옛 편집기를 없애는 것도 그렇다.
+    - **버전.** 되찾은 문서도 버전 0부터 시작한다. 되찾기는 글자를 바꾸지 않으므로 변경 이벤트가 없다. 선택은 바뀌면 보통처럼 알린다. 되찾은 뒤의 첫 글자는 앞의 타이핑과 한 단계로 합쳐지지 않는다.
+    - **같은 이름의 편집기가 둘이면** 나중에 이름을 받은 쪽이 기록을 갖고, 앞의 편집기는 글자는 그대로이고 기록만 빈다.
+    - **버리는 때.** 글자가 다를 때, 그리고 보이지 않는 문서가 64개 또는 글자와 기록을 합쳐 16 MiB를 넘을 때 가장 오래 안 보인 것부터 버린다(두 수는 제안값, 재지 않음). 프로세스가 끝나면 모두 없어진다.
+    1. 한 편집기에서 고친 문서를 다른 창의 편집기에 보이면 앞의 편집이 되돌려지고 다시 실행된다. 선택도 남는다(fr38_a_documents_history_follows_it_to_another_editor).
+    2. 한 편집기에서 A를 고치고 B를 보였다가 A로 돌아오면 A의 기록이 남고, B에서 되돌리기는 A의 편집을 건드리지 않는다(fr38_a_document_shown_again_keeps_its_own_history).
+    3. 그 사이 앱이 글자를 바꾸면 기록이 비고 되돌리기는 아무것도 하지 않는다(fr38_a_text_changed_in_between_drops_the_history).
+    4. 이름과 `Text`, 만들기와 없애기의 순서를 바꿔도 결과가 같다(fr38_the_order_of_key_and_text_does_not_matter).
+    5. 같은 이름의 편집기가 둘이면 나중 것만 되돌린다(fr38_the_last_editor_to_name_a_document_has_its_history).
+    6. 한도를 넘으면 가장 오래 안 보인 문서의 기록부터 없어진다(fr38_the_oldest_hidden_history_goes_first).
+    7. 이름이 없는 편집기는 지금과 같다(fr38_an_editor_without_a_document_key_keeps_todays_behaviour).
+    8. `DocumentKey`가 속성 태그 280으로 왕복한다(fr38_document_key_round_trips).
 
 #### 38.9 추가 기능의 와이어 (소유자 승인 2026-10-25, 이슈 #30)
 
