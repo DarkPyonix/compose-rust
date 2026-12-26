@@ -11,6 +11,7 @@ use crate::appstream::{metainfo, metainfo_file_name};
 use crate::desktop::{desktop_entry, desktop_file_name};
 use crate::icons::Icon;
 use crate::metadata::AppMetadata;
+use crate::payload::programs;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DebError(pub String);
@@ -133,7 +134,8 @@ pub fn control_file(meta: &AppMetadata, arch: &str) -> String {
 #[derive(Debug, Clone)]
 pub struct DebInputs<'a> {
     pub meta: &'a AppMetadata,
-    /// The compiled executable, or a directory holding it at its top level.
+    /// The compiled executable, or a directory holding it and the application's other
+    /// programs ([`programs`]).
     pub payload: &'a Path,
     pub icons: &'a [Icon],
     /// Debian architecture name (for example `amd64` or `arm64`).
@@ -144,7 +146,7 @@ pub struct DebInputs<'a> {
 
 /// Stages a `.deb` package tree at `out`, which must not exist yet.
 ///
-/// Writes `DEBIAN/control`, `usr/bin/<exec>`, `usr/share/applications/<id>.desktop`,
+/// Writes `DEBIAN/control`, each program in `usr/bin`, `usr/share/applications/<id>.desktop`,
 /// `usr/share/metainfo/<id>.metainfo.xml` and `usr/share/icons/hicolor/...`.
 pub fn assemble_deb(inputs: &DebInputs, out: &Path) -> Result<Vec<PathBuf>, DebError> {
     let meta = inputs.meta;
@@ -159,6 +161,7 @@ pub fn assemble_deb(inputs: &DebInputs, out: &Path) -> Result<Vec<PathBuf>, DebE
             "no icon: pass --icon or set [bundle] icon for a .deb package".into(),
         ));
     }
+    let programs = programs(inputs.payload, &meta.exec).map_err(DebError)?;
     let io_error = |what: &str, error: io::Error| DebError(format!("{what}: {error}"));
     let mtime = inputs
         .source_date_epoch
@@ -186,10 +189,10 @@ pub fn assemble_deb(inputs: &DebInputs, out: &Path) -> Result<Vec<PathBuf>, DebE
         false,
     )?;
 
-    let exec_source = resolve_executable(inputs.payload, &meta.exec)?;
-    let exec_bytes =
-        fs::read(&exec_source).map_err(|e| io_error(&exec_source.display().to_string(), e))?;
-    write(&format!("usr/bin/{}", meta.exec), &exec_bytes, true)?;
+    for (name, source) in &programs {
+        let bytes = fs::read(source).map_err(|e| io_error(&source.display().to_string(), e))?;
+        write(&format!("usr/bin/{name}"), &bytes, true)?;
+    }
 
     write(
         &format!("usr/share/applications/{}", desktop_file_name(meta)),
@@ -212,27 +215,6 @@ pub fn assemble_deb(inputs: &DebInputs, out: &Path) -> Result<Vec<PathBuf>, DebE
     }
 
     Ok(written)
-}
-
-fn resolve_executable(payload: &Path, exec: &str) -> Result<PathBuf, DebError> {
-    if payload.is_dir() {
-        let candidate = payload.join(exec);
-        if candidate.is_file() {
-            return Ok(candidate);
-        }
-        return Err(DebError(format!(
-            "the payload directory {} has no {} at its top level",
-            payload.display(),
-            exec
-        )));
-    }
-    if payload.is_file() {
-        return Ok(payload.to_path_buf());
-    }
-    Err(DebError(format!(
-        "the payload {} does not exist",
-        payload.display()
-    )))
 }
 
 fn set_mtime(path: &Path, time: std::time::SystemTime) -> io::Result<()> {

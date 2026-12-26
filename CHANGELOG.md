@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### A `.deb` and an `.rpm` hold every program of an application
+
+`packager-linux deb` and `rpm` installed only the main executable of a `--payload` folder and left the others out without a word. They install every program at the top of the folder in `/usr/bin` now. A folder that holds anything else (a folder, a data file, a shared library) is refused, and the message names it. See [#1320](https://github.com/DarkPyonix/compose-rust/issues/1320).
+
 ### Quitting a macOS application runs its own ending
 
 A quit from the Dock, a logout, a shutdown or Command-Q ended the process inside the window loop, so code after `run` or `run_windows` did not run. Now the loop returns 0 and that code runs, also when a dialog is open. The windows that were open are remembered and asked for again at the next start. No window gets a close request and the application cannot refuse, so keep anything unsaved in the code after the loop. A macOS application without a menu of its own now has one with Hide (Command-H) and Quit (Command-Q). (#1308)
