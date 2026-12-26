@@ -54,8 +54,12 @@ class DocumentHistories(
     fun setText(editor: CodeEditorModel, text: String) {
         val name = editor.documentKey
         // The name may still change later in this batch, and then what the editor had is the old
-        // document's. Kept once: a second text in one batch replaces one nobody has seen.
-        val before = if (holds(editor) && editor !in replaced && !editor.document.contentEquals(text)) {
+        // document's. Kept once: a second text in one batch replaces one nobody has seen. A name
+        // still waiting for its text has none of its own yet: what the editor shows is from before
+        // it was given the name.
+        val before = if (
+            holds(editor) && name !in opening && editor !in replaced && !editor.document.contentEquals(text)
+        ) {
             editor.history()
         } else {
             null
