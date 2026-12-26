@@ -216,6 +216,9 @@ class WindowsMediaTest {
         val engine = WindowsMediaEngine(video = true, events = RecordedEvents())
         val result = VideoFrameCost.measure("windows", engine) { seconds, until -> spin(seconds, until) }
         println(result.line)
+        // The rest of taking a picture is Media Foundation's own conversion into the bitmap. The
+        // few pictures taken before the counting began are in the copy's total too.
+        println("fr96 frame cost windows: at most ${engine.copyNanos / 1e6 / result.frames} ms of that is copying it out of the bitmap")
         assertTrue(result.overheadMs <= VideoFrameCost.BUDGET_MS, result.line)
     }
 

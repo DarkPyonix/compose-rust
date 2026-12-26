@@ -242,6 +242,10 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
     /** A picture is due that [frame] has not taken yet. */
     private var pictureDue = false
 
+    /** How long copying the pictures out of the bitmap has taken so far, for the check of a frame's cost. */
+    internal var copyNanos = 0L
+        private set
+
     /** Made without a sound output, because the machine has none. */
     private var silent = false
 
@@ -464,11 +468,13 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
             val stride = width * 4
             // Copied once, into memory Skia owns: the image takes it as it is, where an array
             // would be cleared first and copied again.
+            val copying = kotlin.time.TimeSource.Monotonic.markNow()
             val pixels = Data.makeUninitialized(stride * height)
             try {
                 val copied = method(target, 7).reinterpret<CFunction<(COpaquePointer?, COpaquePointer?, UInt, UInt, COpaquePointer?) -> Int>>()(
                     target, null, stride.toUInt(), (stride * height).toUInt(), interpretCPointer<ByteVar>(pixels.writableData()),
                 )
+                copyNanos += copying.elapsedNow().inWholeNanoseconds
                 if (copied < 0) return@memScoped null
                 SkiaMediaFrame(
                     Image.makeRaster(ImageInfo(width, height, ColorType.BGRA_8888, ColorAlphaType.OPAQUE), pixels, stride),
