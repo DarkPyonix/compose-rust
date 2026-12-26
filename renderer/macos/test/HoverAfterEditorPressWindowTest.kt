@@ -213,6 +213,34 @@ class HoverAfterEditorPressWindowTest {
         assertEquals(emptyList(), wrong, "ways after which the page does not follow the pointer")
     }
 
+    /**
+     * A program clicks without moving there first: the window knew the pointer on the row, and
+     * the next thing it hears is the press in the editor. Moves come again only afterwards.
+     */
+    @Test
+    fun fr34_5_a_window_tells_the_page_where_the_pointer_is_after_a_press_with_no_move_before_it() {
+        val wrong = ways.mapNotNull { (what, way) ->
+            var problem: String? = null
+            withHoverWindow { page ->
+                repeat(2) { round ->
+                    page.moveTo(ON_THE_ROW)
+                    page.press(way.first, way.second)
+                    page.moveTo(ON_THE_ROW)
+                    page.moveTo(ON_THE_ROW.right(5.0))
+                    val last = page.heard.lastOrNull()
+                    val downs = page.heard.count { it.kind == PointerKind.Down }
+                    val ups = page.heard.count { it.kind == PointerKind.Up }
+                    val onTheRow = last?.kind == PointerKind.Move && last.x == 45f && last.y == 195f && last.buttons == 0
+                    if (problem == null && (!onTheRow || downs != round + 1 || ups != round + 1)) {
+                        problem = "$what, round $round, $downs presses and $ups releases: ${page.order()}"
+                    }
+                }
+            }
+            problem
+        }
+        assertEquals(emptyList(), wrong, "ways after which the page does not follow the pointer")
+    }
+
     /** A release says the button is up, however late the window read the drag before it. */
     @Test
     fun fr34_5_a_release_in_a_window_holds_no_button() {
