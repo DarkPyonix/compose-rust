@@ -7,6 +7,7 @@ import kotlin.time.TimeSource
 import dev.darkpyonix.composerust.ui.platform.OpeningFrame
 import dev.darkpyonix.composerust.ui.platform.reportWindowStart
 import org.thisisthepy.compose.window.macos.MacosWindow
+import org.thisisthepy.compose.window.scene.WindowSteps
 import platform.AppKit.NSApplication
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -51,7 +52,21 @@ class FirstFrameTest {
     /** Opens a window the way the renderer does, hands [check] what it took, and takes it away. */
     private fun openWindow(check: (OpenedWindow) -> Unit) {
         val started = TimeSource.Monotonic.markNow()
-        val window = MacosWindow(name = "first frame", width = 320, height = 200)
+        // What the window itself reports, from the GPU device to the frame handed to the display:
+        // each step's own time. Printed for every run, so a fast run can be compared with a slow one.
+        val steps = ArrayList<String>()
+        var stepped = started.elapsedNow().inWholeMicroseconds
+        WindowSteps.listener = { step ->
+            val now = started.elapsedNow().inWholeMicroseconds
+            steps += "$step ${(now - stepped) / 1000}.${(now - stepped) % 1000 / 100}"
+            stepped = now
+        }
+        val window = try {
+            MacosWindow(name = "first frame", width = 320, height = 200)
+        } catch (failure: Throwable) {
+            WindowSteps.listener = null
+            throw failure
+        }
         val made = started.elapsedNow().inWholeMilliseconds
         var drawn: Pair<Int, Int>? = null
         // When each part of filling the window was first reached, so a slow first frame says
@@ -75,10 +90,13 @@ class FirstFrameTest {
                 }
             }
             val filled = started.elapsedNow().inWholeMilliseconds
+            WindowSteps.listener = null
+            println("first frame steps, ms each: ${steps.joinToString()}; total $filled")
             window.window.makeKeyAndOrderFront(null)
             val shown = started.elapsedNow().inWholeMilliseconds
             check(OpenedWindow(window, drawn, made, filled - made, shown - filled, reached))
         } finally {
+            WindowSteps.listener = null
             // Taken off the screen rather than closed: a closed window releases itself, and the
             // reference held here would then be released a second time.
             window.window.orderOut(null)
