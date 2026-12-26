@@ -2268,7 +2268,7 @@ class NodeTable {
 
         /** The widgets that can take text from the input method without being a text field. */
         internal val BOX_TEXT_INPUT_WIDGETS: Set<WidgetKind> =
-            setOf(WidgetKind.Box, WidgetKind.Column, WidgetKind.Row)
+            setOf(WidgetKind.Box, WidgetKind.Column, WidgetKind.Row, WidgetKind.AbsoluteBox)
 
         internal fun supportsProperty(widget: WidgetKind, property: PropertyKind): Boolean =
             when (property) {

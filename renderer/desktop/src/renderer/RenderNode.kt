@@ -294,7 +294,7 @@ fun RenderNode(
     val keyUpHandler = node.handler(PropertyKind.OnKeyUp)
     val listensForKeys = (keyDownHandler != null || keyUpHandler != null) &&
         node.widget != WidgetKind.TextField
-    // A box, column or row that draws its own text and asked for what the input method
+    // A container that draws its own text and asked for what the input method
     // gives it. It hears typed characters with its keys, and the platform's input session
     // is opened on its focus target below.
     val textInput = if (node.widget in NodeTable.BOX_TEXT_INPUT_WIDGETS &&
@@ -1706,8 +1706,17 @@ object LayoutProfile {
         totals.entries.map { Triple(it.key, it.value.nanos / 1e6, it.value.count) }.sortedByDescending { it.second }
 }
 
-/** The containers that become focus targets when they listen for keys. */
-private val KeyFocusTargets = setOf(WidgetKind.Box, WidgetKind.Column, WidgetKind.Row, WidgetKind.FileDropTarget)
+/**
+ * The containers that become focus targets when they listen for keys or take text input. An
+ * element of an HTML page is drawn as an `AbsoluteBox`.
+ */
+private val KeyFocusTargets = setOf(
+    WidgetKind.Box,
+    WidgetKind.Column,
+    WidgetKind.Row,
+    WidgetKind.AbsoluteBox,
+    WidgetKind.FileDropTarget,
+)
 
 /**
  * Holds a node with the `Sticky` modifier at the start edge of the scrolling container it is
