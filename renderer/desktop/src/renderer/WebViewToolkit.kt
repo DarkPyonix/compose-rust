@@ -25,7 +25,7 @@ import org.thisisthepy.compose.window.WebViewOrigins
  * The [WebViewHosts] of a platform over the toolkit's [WebViewHost]: one host per window, made
  * at the window's first `WebView` node, and a [WebViewNodeController] for each node.
  */
-abstract class ToolkitWebViewHosts : WebViewHosts {
+internal abstract class ToolkitWebViewHosts : WebViewHosts {
     private val made = LinkedHashMap<Long, Result<WebViewHost>>()
 
     /** Makes the host of the window whose native view slot has [parentHandle]; opens the system's webview library. */
@@ -108,7 +108,7 @@ abstract class ToolkitWebViewHosts : WebViewHosts {
  * [attach] puts a ready view's handle into the node's slot (0 takes it out); [events] hears
  * what the page does.
  */
-class WebViewNodeController internal constructor(
+internal class WebViewNodeController internal constructor(
     private val host: () -> Result<WebViewHost>,
     private val attach: (handle: Long) -> Unit,
     private val events: WebViewNodeEvents,

@@ -312,6 +312,11 @@ struct FrameTimingGuard {
 #[cfg(all(debug_assertions, not(target_family = "wasm")))]
 impl FrameTimingGuard {
     fn enter(operation: &'static str) -> Self {
+        // Standard error's lock boxes its mutex the first time it is taken. Taking it here,
+        // on the first Host call, keeps that allocation out of the frame whose warning would
+        // otherwise be the first thing to write there.
+        static STDERR_READY: std::sync::Once = std::sync::Once::new();
+        STDERR_READY.call_once(|| drop(std::io::stderr().lock()));
         let already_active = FRAME_TIMING_ACTIVE.with(|flag| flag.replace(true));
         if already_active {
             Self { active: None }
@@ -1566,6 +1571,13 @@ impl LaunchBuilder {
     ///
     /// The window that closes last ends the application, except on macOS where the
     /// application stays; [`LaunchBuilder::on_last_window_closed`] chooses.
+    ///
+    /// On Android a window torn off the application is started by the system, in split
+    /// screen or a desktop window, and the system starts it only for an application that
+    /// declares it can run several instances. Turn on this crate's
+    /// `android-multi-instance` feature to declare it:
+    /// `compose-rust = { version = "...", features = ["android-multi-instance"] }`.
+    /// The build cannot see this call, so it does not declare it on its own.
     pub fn windows(mut self) -> Self {
         self.window = self.window.with_windows();
         self

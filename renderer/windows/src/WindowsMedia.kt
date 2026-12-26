@@ -29,6 +29,7 @@ import kotlinx.cinterop.alloc
 import kotlinx.cinterop.allocArray
 import kotlinx.cinterop.cstr
 import kotlinx.cinterop.get
+import kotlinx.cinterop.interpretCPointer
 import kotlinx.cinterop.invoke
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.nativeHeap
@@ -45,6 +46,7 @@ import kotlinx.cinterop.wcstr
 import org.jetbrains.skia.ColorAlphaType
 import org.thisisthepy.compose.window.WindowEvent
 import org.jetbrains.skia.ColorType
+import org.jetbrains.skia.Data
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageInfo
 import platform.windows.GetProcAddress
@@ -145,7 +147,9 @@ private fun release(target: COpaquePointer?) {
 
 /** Each engine's pending notifications, one bit per event, written from Media Foundation's thread. */
 private val pendingEvents = Array(64) { AtomicLong(0L) }
-private val pendingErrors = Array(64) { AtomicInt(0) }
+
+/** The last error of each engine: its MF_MEDIA_ENGINE_ERR in the high half, its HRESULT in the low. */
+private val pendingErrors = Array(64) { AtomicLong(0L) }
 private val nextSlot = AtomicInt(0)
 
 // MF_MEDIA_ENGINE_EVENT values.
@@ -160,6 +164,29 @@ private const val EVENT_ENDED = 19
 private const val EVENT_FORMATCHANGE = 1000
 
 /**
+ * What the Host is told for an error of the engine: [kind] is its MF_MEDIA_ENGINE_ERR, and
+ * [result] the HRESULT that came with it.
+ *
+ * The engine calls both a file that is not there and bytes no parser knows "source not
+ * supported", and only the HRESULT tells them apart.
+ */
+internal fun mediaErrorCode(kind: Int, result: Int): MediaErrorCode = when (kind) {
+    // 1 aborted, 2 network, 3 decode, 4 source not supported, 5 encrypted.
+    2 -> MediaErrorCode.Network
+    4 -> when (result.toUInt()) {
+        // ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_BAD_NETPATH, ERROR_BAD_NET_NAME.
+        0x80070002u, 0x80070003u, 0x80070035u, 0x80070043u -> MediaErrorCode.Network
+        // WinINet's and WinHTTP's own errors, 12000 to 12175.
+        in 0x80072EE0u..0x80072F8Fu -> MediaErrorCode.Network
+        // MF_E_UNSUPPORTED_BYTESTREAM_TYPE: no parser knows the bytes.
+        0xC00D36C4u -> MediaErrorCode.Decode
+        else -> MediaErrorCode.Unsupported
+    }
+    5 -> MediaErrorCode.NotAllowed
+    else -> MediaErrorCode.Decode
+}
+
+/**
  * The IMFMediaEngineNotify the engine is given: a vtable of four functions and, after the
  * vtable pointer, the slot whose bit set it writes. It is never freed by reference count;
  * it lives as long as the slot.
@@ -172,10 +199,10 @@ private fun notifyObject(slot: Int): COpaquePointer {
     }
     vtable[1] = staticCFunction { _: COpaquePointer? -> 1u }
     vtable[2] = staticCFunction { _: COpaquePointer? -> 1u }
-    vtable[3] = staticCFunction { self: COpaquePointer?, event: UInt, _: Long, param2: UInt ->
+    vtable[3] = staticCFunction { self: COpaquePointer?, event: UInt, param1: Long, param2: UInt ->
         val at = self!!.reinterpret<LongVar>()[1].toInt()
         val code = event.toInt()
-        if (code == EVENT_ERROR) pendingErrors[at].value = param2.toInt()
+        if (code == EVENT_ERROR) pendingErrors[at].value = (param1 shl 32) or param2.toLong()
         val bit = if (code == EVENT_FORMATCHANGE) 63 else code.coerceIn(0, 62)
         while (true) {
             val before = pendingEvents[at].value
@@ -200,6 +227,9 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
     private var temporaryFile: String? = null
     private var ready = false
     private var lastTick = Long.MIN_VALUE
+
+    /** A picture is due that [frame] has not taken yet. */
+    private var pictureDue = false
 
     init {
         pendingEvents[slot].value = 0L
@@ -263,18 +293,20 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
     }
 
     override fun poll() {
+        // The engine hands out pictures only as it is asked, and a video nobody asks stands
+        // still and never ends. Nothing is drawn while the window is hidden, so the poll asks.
+        if (video && ready) askForPicture()
         val bits = pendingEvents[slot].getAndSet(0L)
         if (bits == 0L) return
         fun has(event: Int) = bits and (1L shl event) != 0L
         if (has(EVENT_ERROR)) {
-            val code = when (pendingErrors[slot].value) {
-                // MF_MEDIA_ENGINE_ERR: 1 aborted, 2 network, 3 decode, 4 source not supported, 5 encrypted.
-                2 -> MediaErrorCode.Network
-                4 -> MediaErrorCode.Unsupported
-                5 -> MediaErrorCode.NotAllowed
-                else -> MediaErrorCode.Decode
-            }
-            events.failed(code, "Media Foundation reported error ${pendingErrors[slot].value}")
+            val error = pendingErrors[slot].value
+            val kind = (error ushr 32).toInt()
+            val result = error.toInt()
+            events.failed(
+                mediaErrorCode(kind, result),
+                "Media Foundation reported error $kind (0x${result.toUInt().toString(16)})",
+            )
             return
         }
         if (has(EVENT_LOADEDMETADATA) || has(63)) readVideoSize()
@@ -327,15 +359,27 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
             return if (seconds.isNaN() || seconds.isInfinite() || seconds < 0) -1L else (seconds * 1000.0).toLong()
         }
 
-    override fun frame(): MediaFrame? {
-        if (!video) return null
-        val engine = engine ?: return null
-        return memScoped {
+    /** IMFMediaEngine::OnVideoStreamTick, which also moves the video on. */
+    private fun askForPicture() {
+        val engine = engine ?: return
+        memScoped {
             val tick = alloc<LongVar>()
             val fresh = method(engine, 44).reinterpret<CFunction<(COpaquePointer?, CPointer<LongVar>?) -> Int>>()(engine, tick.ptr)
             // S_OK with a new time is a new frame; S_FALSE is none.
-            if (fresh != 0 || tick.value == lastTick) return@memScoped null
-            lastTick = tick.value
+            if (fresh == 0 && tick.value != lastTick) {
+                lastTick = tick.value
+                pictureDue = true
+            }
+        }
+    }
+
+    override fun frame(): MediaFrame? {
+        if (!video) return null
+        val engine = engine ?: return null
+        askForPicture()
+        if (!pictureDue) return null
+        pictureDue = false
+        return memScoped {
             val w = alloc<UIntVar>()
             val h = alloc<UIntVar>()
             method(engine, 40).reinterpret<CFunction<(COpaquePointer?, CPointer<UIntVar>?, CPointer<UIntVar>?) -> Int>>()(engine, w.ptr, h.ptr)
@@ -350,16 +394,21 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
             )
             if (transferred < 0) return@memScoped null
             val stride = width * 4
-            val bytes = ByteArray(stride * height)
-            val copied = bytes.usePinned { pinned ->
-                method(target, 7).reinterpret<CFunction<(COpaquePointer?, COpaquePointer?, UInt, UInt, COpaquePointer?) -> Int>>()(
-                    target, null, stride.toUInt(), bytes.size.toUInt(), pinned.addressOf(0),
+            // Copied once, into memory Skia owns: the image takes it as it is, where an array
+            // would be cleared first and copied again.
+            val pixels = Data.makeUninitialized(stride * height)
+            try {
+                val copied = method(target, 7).reinterpret<CFunction<(COpaquePointer?, COpaquePointer?, UInt, UInt, COpaquePointer?) -> Int>>()(
+                    target, null, stride.toUInt(), (stride * height).toUInt(), interpretCPointer<ByteVar>(pixels.writableData()),
                 )
+                if (copied < 0) return@memScoped null
+                SkiaMediaFrame(
+                    Image.makeRaster(ImageInfo(width, height, ColorType.BGRA_8888, ColorAlphaType.OPAQUE), pixels, stride),
+                )
+            } finally {
+                // The image holds Skia's own reference to it.
+                pixels.close()
             }
-            if (copied < 0) return@memScoped null
-            SkiaMediaFrame(
-                Image.makeRaster(ImageInfo(width, height, ColorType.BGRA_8888, ColorAlphaType.OPAQUE), bytes, stride),
-            )
         }
     }
 
