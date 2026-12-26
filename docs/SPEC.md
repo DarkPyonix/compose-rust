@@ -3759,6 +3759,8 @@ TextField!(value, on_change, label = || Text("이름"), single_line = true);    
 - **뒤로 가기.** 웹뷰가 뒤로 갈 기록이 있으면 페이지 안에서 뒤로 가고, 없으면 Activity를 끝내고 `Back`을 보낸다.
 - **수명.** 런처 Activity가 끝나면 웹 화면도 끝나고 `Closed`가 온다. `:web` 프로세스가 죽으면(`onRenderProcessGone`
   이나 프로세스 종료) 런처는 `ProcessGone`을 받고, 런처는 영향을 받지 않는다.
+  이미 닫혔거나 프로세스가 죽은 화면의 `close()`는 조용히 무시하고, 닫힘 신호는 화면마다 한 번만 온다
+  ([leader 승인] (darkpyonix leader, 2026-12-26, #1180)).
 - **iOS.** 같은 API의 iOS 쪽은 별도 이슈로 뒤따른다(iOS는 별도 프로세스를 앱이 만들 수 없으므로 같은 프로세스의
   모달 화면이 된다). 이 절은 Android만 정한다.
 
@@ -3779,6 +3781,8 @@ TextField!(value, on_change, label = || Text("이름"), single_line = true);    
    (fr92_android_second_open_reuses_the_screen).
 7. 기능 `webview`를 끈 빌드에는 `open_web_screen`이 없고, 매니페스트에 `WebScreenActivity`가 병합되지 않는다
    (fr92_android_web_screen_absent_without_the_feature).
+8. `:web` 프로세스가 죽은 화면과 이미 닫힌 화면의 `close()`는 아무것도 하지 않고, `on_closed`는 한 번만 불린다
+   (fr92_closing_a_web_screen_that_ended_does_nothing).
 
 
 ### FR-91 앱 수준의 뒤로 가기: `BackRequested` (`Agreed`, 이슈 #302, [leader, 2026-11-22])
