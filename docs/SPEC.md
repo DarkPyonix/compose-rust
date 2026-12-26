@@ -4679,6 +4679,7 @@ Host는 디스플레이 배율(밀도)을 모르고 바뀐 것도 모릅니다. 
     - Web(Kotlin/Wasm, 같은 Skia 파일): 같은 공유 시험이 브라우저에서 통과합니다.
     - Android: Galaxy Z Flip 4(SM-F721N)에서 adb로 확인합니다(fr48_android_device_check). 시험 화면을 띄워 `screencap`으로 기준 1의 글리프와 기준 3의 가변 글꼴 300, 700의 다른 굵기를 확인하고, 깨진 바이트와 WOFF를 등록했을 때 logcat에 `ProtocolError`가 하나씩 나오고 `FATAL EXCEPTION`이 없음을 확인합니다(기준 6). 사람 손으로 확인하는 항목이며, 결과는 날짜와 기기, 빌드를 이 줄 아래에 적습니다.
     - Rust 쪽 기준 2, 8, 9는 `cargo test`에서 통과합니다.
+    - **결과(2026-12-27).** Android 기기 확인만 남았습니다. JVM의 기준 시험, macOS와 Linux와 iOS와 Web의 공유 시험 일곱, Rust 시험 셋은 9d7e62c47의 CI 51991514139에서 통과했습니다. Windows의 공유 시험 일곱은 1e4e7071e의 CI 51922386020(DirectWrite, MSVC로 링크한 실행 파일)에서 통과했습니다. macOS, iOS, Windows 작업은 글꼴과 무관한 다른 시험 때문에 빨간색이었습니다.
 
 #### 48.3 비용
 
@@ -6253,7 +6254,7 @@ ScrollColumn(
 
 ### FR-81 `NativeView`: 플랫폼 뷰를 노드의 사각형에 놓는 자리 (`Agreed`, [leader, provisional] (darkpyonix leader, 2026-11-13), 이슈 #680, #932)
 
-> **1.0 작업(소유자, 2026-11-21).** macOS 밖의 플랫폼(Windows, Linux, Android, iOS, Web)의 `NativeView`는 1.0에 들어갑니다. iOS와 Android 렌더러 구현이 더해졌으며, Windows/Linux/Web이 뒤따릅니다(이슈 #932).
+> **1.0 작업(소유자, 2026-11-21).** macOS 밖의 플랫폼(Windows, Linux, Android, iOS, Web)의 `NativeView`는 1.0에 들어갑니다. 다섯 플랫폼 모두 구현이 들어갔고, 플랫폼별 증거는 수용 기준 아래에 있습니다(이슈 #932).
 
 요청한 쪽은 darkpyonix-ember의 에디터 창입니다(ember INTENT D44, `docs/design/EDITOR-WEBVIEWS.md`, ember #823). 확장의 웹뷰 패널, 커스텀 편집기, 노트북 출력은 창 안의 자기 패널에서 플랫폼 웹뷰로 돕니다. 그러려면 Compose가 그린 창의 한 사각형에 플랫폼 뷰를 놓고, 배치를 따라 옮기고, 자르고, 겹침 순서를 맞추고, 포커스를 주고받는 자리가 필요합니다.
 
@@ -6270,7 +6271,7 @@ ScrollColumn(
 - **포커스: 이벤트 `NativeViewFocus`(이벤트 태그 62)와 명령 `FocusNativeView`(명령 태그 38).** 이벤트는 머리 16바이트 뒤에 `focused: u32@16`가 오는 24바이트입니다(나머지는 0). 핸들러 속성 `OnNativeViewFocus`(속성 태그 191)가 붙은 노드만 보냅니다. 뷰 안을 누르면 플랫폼이 그 뷰에 키보드 포커스를 줍니다. 그러면 Renderer는 Compose의 포커스를 거두어(어느 필드에도 캐럿이 남지 않게) `focused=1`을 보냅니다. 명령 `FocusNativeView`는 16바이트 고정 레코드(`tag=38, len=16`)이며 머리 4바이트 뒤에 `node_id: u32@4`, `focus: u32@8`, `reserved: u32@12`(0)가 오고, `focus=1`이면 `focus(id)`, `0`이면 `focusScene()`입니다. 포커스를 가진 뷰가 숨거나 떼어지거나 노드가 지워지면 포커스는 Compose로 돌아가고 `focused=0`이 옵니다. 창이 비활성화되면 `focused=0`, 다시 활성화되어 그 뷰가 다시 포커스를 받으면 `focused=1`입니다. FR-65의 `RequestFocus`가 Compose 노드에 포커스를 주면 뷰는 포커스를 잃고 `focused=0`이 옵니다.
 - **입력.** 보이는 영역 안의 포인터, 스크롤, 끌어 놓기, 커서 모양은 뷰의 것입니다. Compose 장면은 거기서 아무것도 받지 않고, FR-27의 파일 놓기도 영역 밖에서만 받습니다. 포인터가 장면에서 뷰로 들어가면 장면이 hover하던 노드는 포인터가 나간 것으로 처리됩니다(FR-46의 `Exit`). 돌아오면 다시 들어온 것으로 처리됩니다. 구멍 안의 입력은 장면의 것입니다. 키와 IME는 키보드 포커스를 가진 쪽이 받습니다. macOS 메뉴 막대의 키(`performKeyEquivalent`)는 뷰가 포커스를 가져도 지금처럼 앱 메뉴에 갑니다. 그 밖에 앱 단축키를 뷰에서 앱으로 넘기는 일은 뷰를 만든 쪽이 합니다(웹뷰 크레이트는 페이지가 처리하지 않은 keydown을 넘깁니다). 이 위젯은 키를 가로채지 않습니다.
 - **여러 개.** 한 창에 `NativeView`를 몇 개든 둘 수 있습니다. 서로 겹치면 나중에 붙인 뷰가 위입니다. 나중에 순서를 바꾸는 명령은 없습니다. 플랫폼 뷰를 다시 넣으면 키 포커스를 잃기 때문입니다.
-- **플랫폼.** macOS Kotlin/Native가 먼저입니다(포크 #207). GraalVM macOS 경로에도 슬롯이 있습니다. 소유자가 2026-12-01에 2026-11-13의 결정(슬롯 없음, `nativeViews == null`, 포크 #208)을 다시 열어 바꿨습니다: "다시 열어 만듦". 그래서 `WebView`(FR-92)가 모든 경로에서 동작합니다. 포크가 그 창에 슬롯을 내기 전까지 이 경로의 `AttachNativeView`는 `TableError.NATIVE_VIEW_UNSUPPORTED`입니다(#932). Windows(최상위 HWND의 자식, `dxc_surface`의 형제), Linux X11(최상위 창의 자식 X 창), Android(Compose `AndroidView`), iOS(`UIKitView`)는 같은 와이어로 뒤따르고, 플랫폼마다 이슈를 둡니다. Web의 자리는 아래 "Web 자리"가 정합니다.
+- **플랫폼.** macOS Kotlin/Native가 먼저입니다(포크 #207). GraalVM macOS 경로에도 슬롯이 있습니다. 소유자가 2026-12-01에 2026-11-13의 결정(슬롯 없음, `nativeViews == null`, 포크 #208)을 다시 열어 바꿨습니다: "다시 열어 만듦". 그래서 `WebView`(FR-92)가 모든 경로에서 동작합니다. 포크가 그 창에 슬롯을 냈고, 렌더러의 GraalVM 창 셋(macOS, Windows, Linux)이 그 슬롯을 `GraalNativeViewWindow`로 잇습니다(`GraalNativeViewWindowTest`, 실제 macOS 창은 포크의 `appkit_native_views_test.m`, 포크 CI 51993889740). Windows(최상위 HWND의 자식, `dxc_surface`의 형제), Linux X11(최상위 창의 자식 X 창), Android(Compose `AndroidView`), iOS(`UIKitView`)도 같은 와이어를 씁니다(#932). Web의 자리는 아래 "Web 자리"가 정합니다.
 - **Web 자리(`Agreed`, [owner, 2026-12-04], [leader, 2026-12-04]).** 웹 대상에서는 Renderer(Kotlin/Wasm)가 Compose 캔버스 위에 덮개 요소 하나(`position: fixed`, 페이지 전체, `pointer-events: none`)를 두고, 그 안에 뷰마다 담는 요소 하나를 둔다. 와이어는 데스크톱과 같다. 새 태그는 없고 `NativeParentKind`에 값 하나가 더해진다.
   - **부모 핸들.** `NativeViewParent`의 `kind`는 새 값 `Dom = 6`이고, `handle`은 덮개 요소의 번호 1이다. `scale`은 `window.devicePixelRatio`다.
   - **핸들은 요소 등록부의 번호다.** 페이지 전역의 등록부 `globalThis.__composeRustNativeViews`(번호에서 `HTMLElement`로 가는 `Map`)에 Host가 자기 요소를 넣고 받은 번호(2 이상)를 `AttachNativeView`의 `handle`로 보낸다. 번호 1은 덮개 요소의 것이다. Host는 Rust API `ui::web::register_element(&HtmlElement) -> NativeHandle`과 `ui::web::unregister_element(NativeHandle)`로 등록한다. 이것은 Host가 자기 DOM 바인딩으로 하는 일이고 경계 호출이 아니다. 이 두 함수는 `web-sys`를 쓰고, `web-sys`는 기능 `web-dom` 아래의 선택 의존성이며 wasm32에서만 들어간다. `webview`는 `web-dom`을 켜므로, `WebView` 없이 `NativeView`에 자기 DOM 요소를 넣는 앱은 `web-dom`만 켜면 된다. 경계 호출 길에는 JS가 없다(PR-6). 등록부에 없는 번호는 `NATIVE_VIEW_REJECTED`다.
@@ -6324,6 +6325,13 @@ ScrollColumn(
     - CI 러너에서는 두 값을 "budget not judged on CI"라는 말과 함께 찍고 판정하지 않습니다(환경 변수 `CI`가 `true`일 때). 공유 러너의 프레임 시간은 예산의 10%보다 크게 흔들립니다. 프레임이 모자라면 CI에서도 실패합니다. 예산은 개발자 기기와 병합 게이트에서 판정합니다([leader, provisional] (darkpyonix leader, 2026-11-16)).
 16. Web(헤드리스 Chromium): 등록부에 넣은 `<div>`를 붙이면 `NativeViewParent`가 `kind=Dom`, `handle=1`로 한 번 오고, 요소가 노드의 사각형을 따라 같은 프레임에 움직이며, 스크롤 밖으로 나간 절반과 위에 연 `Popover`의 둥근 구멍이 `clip-path`로 가려지고 구멍 안의 누름은 캔버스로 간다(시험 이름 fr81_web_slot_places_clips_and_holes_a_dom_element).
 17. Web: 요소 안의 `focusin`과 밖으로의 `focusout`이 `NativeViewFocus(1)`과 `(0)`을 보내고, 떼기는 요소를 덮개에서 빼되 등록부에 남기며, 등록부에 없는 번호는 `NATIVE_VIEW_REJECTED`다(시험 이름 fr81_web_slot_focus_detach_and_rejection).
+- **macOS 밖의 증거(2026-12-27).** 배치, 자르기, 구멍, 숨김, 겹침, 오류를 정하는 코드는 모든 플랫폼이 공유하고 JVM의 `fr81_*` 시험이 확인합니다. 아래는 플랫폼마다 다른 부분입니다. 렌더러의 실행은 CI 51991514139(9d7e62c47)이고, Windows 렌더러만 CI 51922386020(1e4e7071e)입니다.
+    - Windows: 렌더러의 연결은 `WindowsNativeViewWindowTest` 여섯이, 실제 HWND의 배치, 자르기, 구멍, 겹침, 포인터, 포커스, 떼기는 포크의 `win32_shared_test.c`(FR-81의 실제 창 시험, 포크 CI 51961374555, Windows 2022와 2025)가 확인합니다.
+    - Linux X11: 렌더러의 연결은 `LinuxNativeViewWindowTest` 여섯이, 실제 X 창은 포크의 `LinuxNativeViewsTest`와 `LinuxNativeViewSlotTest`(포크 CI 51904442652)가 확인합니다.
+    - Android: 에뮬레이터의 `fr81_android_view_is_composed_with_android_view_not_an_overlay`와 `fr81_android_window_deactivation_sends_focus_zero_then_one`.
+    - iOS: 시뮬레이터의 `fr81_ios_*` 셋.
+    - Web: 기준 16과 17의 시험.
+    - 남은 것: 기준 14의 손 확인을 macOS 밖의 플랫폼에서도 합니다. 기준 15의 프레임 비용은 macOS에서만 쟀고, 나머지 플랫폼에서도 재야 합니다.
 
 ### FR-82 HiDPI 선명도: 장치 픽셀로 그리고, 배율이 바뀌면 새 배율로 다시 그립니다 (`Agreed`, [leader, provisional] (darkpyonix leader, 2026-11-13), 이슈 #18)
 
