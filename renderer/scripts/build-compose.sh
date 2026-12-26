@@ -90,16 +90,19 @@ set -euo pipefail
 # It was f5961641, the merge of fork #447 on `extended`, on the same version line. Past e43318fb
 # `SkiaDataFont` takes the Skia data itself, so a font file is held once (fork #446), and the
 # fork's local publish builds the targets it is asked for only (fork #438).
-# It is now 35c9c4e0, the merge of fork #463 on `extended`, on the same version line. Past f5961641
+# It was 35c9c4e0, the merge of fork #463 on `extended`, on the same version line. Past f5961641
 # work Compose has queued runs once even when a flush starts inside another, as it does while macOS
 # holds the thread in a text field's menu (fork #468, #469): before it, frames drawn under the menu
 # opened the menu again and the application ended. A scene also tells a listener where each phase of
 # a frame starts and ends (fork #451), and every design system klib has a short name, so an iOS
 # framework's Objective-C header compiles (fork #449).
+# It is now bb8c1298, the merge of fork #478 on `extended`, on the same version line. Past 35c9c4e0
+# a caller can build a text context menu with Compose's own labels (fork #471), and a caret that
+# only blinks no longer counts as the window drawing (fork #473).
 # The fork releases all of it as 1.13.0-rc01-ext.2, the version every line publishes as
 # (COMPOSE_AS below).
 FORK="https://github.com/thisisthepy/compose-multiplatform-core-extended.git"
-REVISION="35c9c4e0e3e40c94456b548134cebfda988770ba"
+REVISION="bb8c1298f7ac566afc0f62f476c0c7f066ae7dfe"
 # The window modules and skiko's builds are not Compose sources: the renderer builds them from
 # this commit (scripts/fetch-fork-window.sh and fetch-fork-skiko.sh) into artifacts of its own,
 # so they can move without moving the Compose build above. This is the tip of the fork's
@@ -192,21 +195,25 @@ REVISION="35c9c4e0e3e40c94456b548134cebfda988770ba"
 # the sizes Windows asks for and a drag step waits for the next composition when too little time
 # is left before it (fork #444), the GraalVM macOS window has one way to resize and no longer
 # reads DXC_LEGACY_RESIZE (fork #445), and it drops the toolbar band in full screen (fork #447).
-# It is the Compose pin's commit again, 35c9c4e0. Past f5961641 the window modules' klibs have short
+# At 35c9c4e0, past f5961641, the window modules' klibs have short
 # names too (fork #449), a Kotlin/Native macOS window tells a listening reader where things are
 # after the last frame of a live resize (fork #450), a window tells a listener each step until its
 # first frame is on the screen (fork #456), and a combobox names the option it points at by the
 # option's id instead of by its value (fork #463).
+# It is the Compose pin's commit again, bb8c1298. Past 35c9c4e0 a macOS application's loop returns
+# when it is asked to quit and it has a menu with Hide and Quit (fork #478), a native view stays in
+# place when a macOS window's height changes in one step (fork #477), and a Windows drag step waits
+# out a composition it cannot make (fork #474).
 # The window modules publish on the same line, 1.13.0-rc01-ext.2 (publish-window.sh).
-WINDOW_REVISION="35c9c4e0e3e40c94456b548134cebfda988770ba"
+WINDOW_REVISION="bb8c1298f7ac566afc0f62f476c0c7f066ae7dfe"
 # The commit the Windows build takes. It was its own pin while the Windows Compose lived on a
 # branch apart from the Compose pin; the fork's `extended` now holds mingwX64 for every Compose UI
 # module, the skiko build for mingwX64 (extended/skiko/build-skiko-mingw.sh, which also compiles
 # Skia's ICU data in as embedded_icu.obj) and publish-local.sh mingwX64, so it is the Compose
-# pin's commit, as the window pin is: 35c9c4e0, the merge of fork #463.
+# pin's commit, as the window pin is: bb8c1298, the merge of fork #478.
 # The name stays so the Windows pin can move apart again. compose-fork-mingw.changes lists
 # what this commit must hold, and scripts/tests/compose-fork.test.sh checks both pins.
-MINGW_REVISION="35c9c4e0e3e40c94456b548134cebfda988770ba"
+MINGW_REVISION="bb8c1298f7ac566afc0f62f476c0c7f066ae7dfe"
 # What the pinned commit publishes as: its gradle.properties gives every library line a version
 # of the form <upstream version>-ext.<N>. The renderer modules ask for these by name, and
 # scripts/tests/fork-versions.test.sh checks that they do; this script checks the pinned

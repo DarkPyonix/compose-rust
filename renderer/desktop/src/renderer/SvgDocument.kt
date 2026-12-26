@@ -90,6 +90,15 @@ class SvgDocument private constructor(
             if (w != null && h != null && w > 0f && h > 0f) Size(w, h) else null
         }
 
+    internal val hasViewBox: Boolean get() = viewBox != null
+
+    /** The width and height on the root where both are plain numbers, or [intrinsicSize]. */
+    internal val naturalSize: Size? = run {
+        val w = width.takeIf { it.unit == SvgLengthUnit.Number }?.value
+        val h = height.takeIf { it.unit == SvgLengthUnit.Number }?.value
+        if (w != null && h != null && w > 0f && h > 0f) Size(w, h) else intrinsicSize
+    }
+
     // The picture built for the last viewport it was drawn in. Percentages in it resolve
     // against the viewport, which is the viewBox when there is one and the drawing area when
     // not, so a document with a viewBox is built once and every later frame reuses it.

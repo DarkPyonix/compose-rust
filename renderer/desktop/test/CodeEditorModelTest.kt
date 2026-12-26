@@ -449,8 +449,8 @@ class CodeEditorModelTest {
         table.apply(Mutation.Create(3, WidgetKind.CodeEditor))
         table.apply(Mutation.SetProp(3, PropertyKind.Text, PropertyValue.Text("abc")))
         table.apply(Mutation.SetProp(3, PropertyKind.Decorations, PropertyValue.Bytes(records.array())))
-        assertEquals(1, table.node(3)?.code?.decorations?.size)
         assertEquals(TableError.INVALID_CODE_EDIT, table.drainErrors().single().code)
+        assertEquals(1, table.node(3)?.code?.decorations?.size)
     }
 
     /** What a code editor carries is kept on a code editor and nowhere else. */
