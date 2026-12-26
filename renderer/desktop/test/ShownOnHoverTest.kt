@@ -48,7 +48,7 @@ private val STROKE = Color(0xFF336699)
 @OptIn(ExperimentalTestApi::class)
 class ShownOnHoverTest {
     private val at = ProtocolModifier.Offset(60f, 0f)
-    private val size = ProtocolModifier.RequiredSize(20f, 20f)
+    private val actionSize = ProtocolModifier.RequiredSize(20f, 20f)
     private val click = ProtocolModifier.Clickable(77L)
 
     private fun MutableList<Mutation>.node(id: Int, widget: WidgetKind, parent: Int, vararg modifiers: ProtocolModifier) {
@@ -68,7 +68,7 @@ class ShownOnHoverTest {
         add(Mutation.SetModifier(PAGE, 1, ProtocolModifier.Background(Paint.Literal(0xFFFFFFFF.toInt()))))
         node(ROW, WidgetKind.AbsoluteBox, PAGE, ProtocolModifier.Offset(0f, 0f), ProtocolModifier.RequiredSize(100f, 20f), click)
         node(NEXT_ROW, WidgetKind.AbsoluteBox, PAGE, ProtocolModifier.Offset(0f, 20f), ProtocolModifier.RequiredSize(100f, 20f), click)
-        node(ACTION, WidgetKind.AbsoluteBox, parent, at, size, ProtocolModifier.Alpha(0f), click)
+        node(ACTION, WidgetKind.AbsoluteBox, parent, at, actionSize, ProtocolModifier.Alpha(0f), click)
         node(FRAME, WidgetKind.AbsoluteBox, ACTION, ProtocolModifier.Offset(2f, 2f), ProtocolModifier.RequiredSize(16f, 16f))
         node(PICTURE, WidgetKind.Image, FRAME, ProtocolModifier.Offset(0f, 0f), ProtocolModifier.RequiredSize(16f, 16f))
         add(Mutation.SetProp(PICTURE, PropertyKind.Asset, PropertyValue.Integer(ICON.toLong())))
