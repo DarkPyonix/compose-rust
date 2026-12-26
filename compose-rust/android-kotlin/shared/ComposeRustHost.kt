@@ -220,6 +220,7 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
             report(event)
             return 0L
         }
+        if (isForGoneNode(event.nodeId, event.handlerId)) return 0L
         // A plain local: `applyTransaction` is inlined, so the call below writes it directly
         // rather than through a captured, heap-allocated reference.
         var result = 0L
@@ -238,6 +239,7 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
         consumedX: Float,
         consumedY: Float,
     ): Long {
+        if (isForGoneNode(nodeId, handlerId)) return 0L
         var result = 0L
         applyTransaction { apply ->
             result = connection.dispatchNestedScroll(
@@ -247,6 +249,18 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
         }
         return result
     }
+
+    /**
+     * Whether an event is for a handler of a node the Host has removed.
+     *
+     * A batch takes a node out at once, and what is on screen for it goes with the next
+     * composition. In between it can still lose the focus, see a key or a pointer go up, or
+     * be pressed. Its handler went with the node, so the Host refuses such an event, and the
+     * refusal was printed as an error of an application that did nothing wrong. An event with
+     * no handler is an answer the Host asked for by other means, and is always sent.
+     */
+    private fun isForGoneNode(nodeId: Int, handlerId: Long): Boolean =
+        handlerId != 0L && nodeId != NodeTable.ROOT_ID && !table.holds(nodeId)
 
     /**
      * Throws the interpreted tree away and asks the Host for the whole of it again.

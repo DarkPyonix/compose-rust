@@ -527,6 +527,39 @@
       설명합니다.
     </p>
 
+    <h2 id="ipad-windows">iPad에서 여러 창 쓰기</h2>
+    <p>
+      앱은 <code>Window::with_windows()</code> 로 여러 창을 쓰겠다고 정하고, 그리는
+      <code>Window!</code> 하나가 창 하나가 됩니다. iPad에서는 앱의 <code>Info.plist</code> 에
+      허용한다고 적혀 있어야 iOS가 창을 더 열어 줍니다. <code>Dioxus.toml</code> 에 다음 줄을
+      넣으세요.
+    </p>
+
+    <figure class="codeblock" data-copy="복사" data-copied="복사됨">
+      <figcaption>Dioxus.toml</figcaption>
+<pre><code>[ios.plist]
+NSUserActivityTypes = ["dev.darkpyonix.composerust.window"]
+
+[ios.plist.UIApplicationSceneManifest]
+UIApplicationSupportsMultipleScenes = true</code></pre>
+    </figure>
+
+    <ul>
+      <li>
+        <code>UIApplicationSupportsMultipleScenes</code> 는 앱이 창을 둘 이상 가질 수 있게 합니다.
+        없으면 두 번째 <code>Window!</code> 가 열리지 않고 <code>on_unavailable</code> 이 실행됩니다.
+      </li>
+      <li>
+        <code>NSUserActivityTypes</code> 는 화면 가장자리로 끈 탭이 창이 될 수 있게 합니다. 이름은
+        여기 적힌 그대로 쓰세요. 앱이 아니라 렌더러가 쓰는 이름입니다.
+      </li>
+    </ul>
+    <p>
+      <code>dx</code> 는 빌드 스크립트가 모두 끝난 뒤 <code>Info.plist</code> 를 쓰므로,
+      compose-rust가 이 줄을 대신 넣을 수 없습니다. 다른 플랫폼에는 필요한 설정이 없습니다.
+      <code>owner-checks</code> 샘플에 이 줄이 들어 있습니다.
+    </p>
+
     <h2 id="animation">애니메이션 <span class="pill works">구현</span></h2>
     <p>
       애니메이션은 스크롤과 같은 규칙을 따릅니다. 렌더러가 Compose 프레임 시계 위에서 재생하고, 그

@@ -111,6 +111,30 @@ fr22_7_1_pages_publishes_every_sample() {
         ok "1: a sample missing from the archive fails the deployment and is named"
     fi
 
+    # A run that deploys nothing says which samples the release was built from. One added
+    # after it cannot be in the archive, so it is left out and named; one the release did
+    # have, or a page that is there but broken, still fails.
+    printf '%s\n' "${samples[@]:1}" > "$scratch/released"
+    site="$scratch/site-newer"
+    cp -R docs/guide "$site"
+    if ! out="$("$place" "$scratch/missing.tar.gz" "$site" "$scratch/released" 2>&1)"; then
+        fail "1: a sample added after the release fails a run that deploys nothing: $out"
+    elif [[ "$out" != *"::warning::"*"$gone"* ]]; then
+        fail "1: a sample added after the release is left out without being named: $out"
+    elif [[ -e "$site/samples/$gone" || ! -s "$site/samples/${samples[1]}/web.wasm" ]]; then
+        fail "1: the other samples were not placed beside the one the release is too old for"
+    else
+        ok "1: a run that deploys nothing names a sample the release is too old for"
+    fi
+    printf '%s\n' "${samples[@]}" > "$scratch/released"
+    site="$scratch/site-released"
+    cp -R docs/guide "$site"
+    if "$place" "$scratch/missing.tar.gz" "$site" "$scratch/released" >/dev/null 2>&1; then
+        fail "1: a sample the release was built from is missing, and the run passed"
+    else
+        ok "1: a sample the release was built from still has to be in the archive"
+    fi
+
     # A page that is only the template, or that lacks a module, is not a page.
     local tree="$scratch/broken"
     mkdir -p "$tree"
@@ -127,6 +151,12 @@ fr22_7_1_pages_publishes_every_sample() {
         fail "1: not every incomplete page is named: $out"
     else
         ok "1: a template page, an empty module and a missing module each fail"
+    fi
+    printf '%s\n' "${samples[0]}" > "$scratch/released"
+    if "$place" "$scratch/broken.tar.gz" "$site" "$scratch/released" >/dev/null 2>&1; then
+        fail "1: a broken page passed because its sample is newer than the release"
+    else
+        ok "1: a broken page fails in every run"
     fi
 
     # The release the pages come from, through a fake gh.
@@ -207,6 +237,13 @@ GH
     grep -q 'path: \${{ runner.temp }}/site' "$pages" && grep -q '"\$RUNNER_TEMP/site"' "$pages" &&
         ok "1: the directory the samples are placed in is the one uploaded" ||
         fail "1: $pages uploads a directory other than the one the samples go into"
+    # A deployment is never told which samples the release had, so for it every one counts.
+    if grep -qF "DEPLOYS: \${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}" "$pages" &&
+        grep -qF 'if [[ "$DEPLOYS" != true ]]; then' "$pages"; then
+        ok "1: only a run that deploys nothing may leave out a sample"
+    else
+        fail "1: $pages does not keep a deployment from leaving out a sample"
+    fi
     if grep -qE 'continue-on-error|\|\| *true' "$pages"; then
         fail "1: $pages lets a step fail without failing the run"
     else

@@ -209,11 +209,9 @@ pub fn manifest_with(template: &str, meta: &AppMetadata, options: &FlatpakOption
             ));
             if !renderer.is_empty() {
                 // The build records where the renderer was inside the build sandbox. Point
-                // the executable at the copy installed beside it instead. Executables built
-                // before the rename to compose-rust name the renderer
-                // libdioxus_compose_renderer.so, so the match takes either name.
+                // the executable at the copy installed beside it instead.
                 after_mkdir.push(format!(
-                    "recorded=\"$(readelf -d {lib}/{exec} | sed -n 's/.*(NEEDED).*\\[\\(.*lib[a-z_]*_renderer.so\\)\\]/\\1/p')\"; \
+                    "recorded=\"$(readelf -d {lib}/{exec} | sed -n 's/.*(NEEDED).*\\[\\(.*libcompose_rust_renderer.so\\)\\]/\\1/p')\"; \
                      if [ -n \"$recorded\" ] && [ \"$recorded\" != \"${{recorded##*/}}\" ]; then \
                      patchelf --replace-needed \"$recorded\" \"${{recorded##*/}}\" {lib}/{exec}; fi; \
                      patchelf --set-rpath '$ORIGIN/lib' {lib}/{exec}",

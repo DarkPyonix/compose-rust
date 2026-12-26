@@ -26,6 +26,9 @@
 #include <time.h>
 #define HOST_EXPORT
 #endif
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
 
 int32_t compose_rust_renderer_run(void);
 void compose_rust_renderer_request_frame(void);
@@ -39,6 +42,15 @@ typedef struct {
 int32_t compose_rust_renderer_measure(
     const uint8_t *requests, uint32_t len, uint32_t count, MeasureResult *results
 );
+
+/* Only the desktop renderers draw without a window. This file is the iOS smoke host too. */
+#if !(defined(__APPLE__) && TARGET_OS_IPHONE)
+#define DRAWS_OFFSCREEN 1
+int32_t compose_rust_renderer_draw_offscreen(
+    const uint8_t *batch, uint32_t batch_len, int32_t width_px, int32_t height_px, float scale,
+    int64_t at_ms, uint8_t *rgba, uint32_t rgba_len
+);
+#endif
 
 typedef struct {
     const uint8_t *ptr;
@@ -758,7 +770,40 @@ HOST_EXPORT void compose_rust_host_shutdown(void) {
     printf("compose_rust_host_shutdown\n");
 }
 
+#ifdef DRAWS_OFFSCREEN
+/*
+ * COMPOSE_RUST_SMOKE_OFFSCREEN=1 draws the default tree without a window, twice, and ends. The
+ * two pictures have to be the same bytes and hold more than a flat colour, and a call whose
+ * buffer is not the size of its picture has to be refused.
+ */
+#define OFFSCREEN_WIDTH 390
+#define OFFSCREEN_HEIGHT 300
+
+static int draw_offscreen(void) {
+    static uint8_t first[OFFSCREEN_WIDTH * OFFSCREEN_HEIGHT * 4], second[sizeof first];
+    build_tree("smoke host: 0 clicks");
+    int32_t at = compose_rust_renderer_draw_offscreen(
+        batch_bytes, batch_length, OFFSCREEN_WIDTH, OFFSCREEN_HEIGHT, 1.0f, -1, first, sizeof first);
+    int32_t again = compose_rust_renderer_draw_offscreen(
+        batch_bytes, batch_length, OFFSCREEN_WIDTH, OFFSCREEN_HEIGHT, 1.0f, -1, second, sizeof second);
+    int32_t refused = compose_rust_renderer_draw_offscreen(
+        batch_bytes, batch_length, OFFSCREEN_WIDTH, OFFSCREEN_HEIGHT, 1.0f, -1, second, sizeof second - 4);
+    uint32_t drawn = 0;
+    for (uint32_t i = 4; i < sizeof first; i += 4) drawn += memcmp(first, first + i, 4) != 0;
+    int same = at >= 0 && again == at && memcmp(first, second, sizeof first) == 0;
+    printf("compose_rust_renderer_draw_offscreen: status %d and %d, %u pixels off the corner's colour, "
+           "a short buffer answers %d\n", at, again, drawn, refused);
+    printf("compose_rust_renderer_draw_offscreen: %s\n",
+           same && drawn > 200 && refused == -1 ? "agree" : "disagree");
+    return same && drawn > 200 && refused == -1 ? 0 : 1;
+}
+#endif
+
 int main(void) {
+#ifdef DRAWS_OFFSCREEN
+    const char *offscreen = getenv("COMPOSE_RUST_SMOKE_OFFSCREEN");
+    if (offscreen != NULL && strcmp(offscreen, "1") == 0) return draw_offscreen();
+#endif
     marker_scene = want_marker_scene();
     if (marker_scene) {
         /* Unbuffered: the resize probe's script stops this process when it is done with it,

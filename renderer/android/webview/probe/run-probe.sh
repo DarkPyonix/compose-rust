@@ -24,6 +24,10 @@
 # the Activity again, without what it had recorded. The Activity says which change ended it, and
 # those cases are run again, once.
 #
+# Then the web screen (WebScreenProbeActivity, tag DxcWebScreenProbe): a page in the app's
+# `:web` process, opened, held to its origins, brought forward, closed, left with Back and
+# killed. The probe asks for what only the outside can do with "want back" and "want tap" lines.
+#
 # Build the app first, from this folder, with the renderer's sources linked in:
 #   ../../../scripts/probe-sources.sh android-webview
 #   ../../../kotlin build
@@ -175,12 +179,39 @@ run_lifecycle() {
     return "$ok"
 }
 
+# Runs the web screen's cases, pressing Back and tapping whenever the probe asks for it.
+run_web_screen() {
+    local lines="" wants=0 done_wants=0
+    adb shell am force-stop "$package"
+    adb logcat -c
+    adb shell am start -W -n "$package/dev.darkpyonix.composerust.ui.platform.WebScreenProbeActivity" >/dev/null
+    for _ in $(seq 1 240); do
+        lines="$(adb logcat -d -s DxcWebScreenProbe:I | grep 'web screen probe:' || true)"
+        grep -qE 'web screen probe: (ok|[0-9]+ failed)$' <<<"$lines" && break
+        wants="$(grep -c 'web screen probe: want ' <<<"$lines" || true)"
+        if [[ "$wants" -gt "$done_wants" ]]; then
+            case "$(grep 'web screen probe: want ' <<<"$lines" | tail -1)" in
+                *"want back") adb shell input keyevent KEYCODE_BACK ;;
+                *"want tap") adb shell input tap 300 700 ;;
+            esac
+            done_wants="$wants"
+        fi
+        sleep 1
+    done
+    echo "== web screen"
+    echo "$lines"
+    grep -qE 'web screen probe: ok$' <<<"$lines" && return 0
+    adb logcat -d | grep -E "$package|dxc-web-screen|AndroidRuntime|ActivityManager: (Start proc|Process|Killing)" | tail -200 >&2 || true
+    return 1
+}
+
 status=0
 trap restore_power EXIT
 run_lifecycle || status=1
 restore_power
 run_mode shared || status=1
 run_mode process-gone || status=1
+run_web_screen || status=1
 
 provider="$(webview_package)"
 if [[ -z "$provider" ]]; then

@@ -99,6 +99,19 @@ class MacosWindowChromeTest {
     }
 
     /**
+     * What the native image's window measures in full screen: the layout rect is the whole
+     * frame, there are no buttons, no plain bar and no corners of its own. Content starts at
+     * the top for both title bars.
+     */
+    @Test
+    fun fr19_macos_full_screen_measurements_leave_no_caption() {
+        for (mode in listOf(TitleBar.Normal, TitleBar.Simple)) {
+            val chrome = MacosWindowChrome.of(Chrome.Modern, mode)
+            assertEquals(WindowCaption.None, macosWindowCaption(chrome, 1440.0, 1440.0, null, null, null, null), "at $mode")
+        }
+    }
+
+    /**
      * The two styles, each measured as the window reported it, give each its own caption:
      * the content of the toolbar style starts lower and clears buttons set further in. The
      * numbers are what macOS 26 reports for each; the function does not know which is which.

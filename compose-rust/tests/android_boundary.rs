@@ -9,6 +9,7 @@
 use compose_rust::boundary::STATUS_OK;
 use compose_rust::codegen::{
     generate_android_bridge_kotlin, generate_fast_native_kotlin, generate_jni_rust,
+    generate_web_screen_jni_rust, generate_web_screen_kotlin,
 };
 use compose_rust::schema::{BOUNDARY_SCHEMA, BoundaryParam};
 use compose_rust::{RendererApi, install_renderer_api, request_frame_from_worker};
@@ -256,6 +257,47 @@ fn pr5_generated_shims_match_the_boundary_schema() {
         generate_fast_native_kotlin(),
         "the generated annotation is stale; run `cargo run -p compose-rust --bin codegen`",
     );
+}
+
+/// The web screen's two halves come from one generator as well, and what is checked in has to
+/// be what it produces today. The Rust half finds the Kotlin one by names and signatures, so
+/// both have to spell them the same.
+#[test]
+fn fr92_generated_web_screen_shims_are_current_and_agree() {
+    let rust = generate_web_screen_jni_rust();
+    let kotlin = generate_web_screen_kotlin();
+    assert_eq!(
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src/web_screen_jni.gen.rs"
+        )),
+        rust,
+        "generated web screen shims are stale; run `cargo run -p compose-rust --bin codegen`",
+    );
+    assert_eq!(
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../renderer/android/webview/WebScreenBridge.gen.kt"
+        )),
+        kotlin,
+        "generated Kotlin is stale; run `cargo run -p compose-rust --bin codegen`",
+    );
+    assert!(kotlin.contains("@file:JvmName(\"WebScreenBridge\")"));
+    assert!(rust.contains(
+        "fn Java_dev_darkpyonix_composerust_ui_platform_WebScreenBridge_nativeWebScreenClosed("
+    ));
+    assert!(kotlin.contains("external fun nativeWebScreenClosed(reason: Int)"));
+    assert!(rust.contains("\"onWebScreenOpen\""));
+    assert!(kotlin.contains(
+        "fun onWebScreenOpen(url: String, allowedOrigins: String, loopbackOnly: Boolean, title: String): Int"
+    ));
+    assert!(rust.contains("(Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;)I"));
+    assert!(rust.contains("\"onWebScreenClose\""));
+    assert!(kotlin.contains("fun onWebScreenClose()"));
+    // An application without web content has neither class, so nothing may look for one.
+    assert!(generate_jni_rust().contains(
+        "#[cfg(feature = \"webview\")]\n    if crate::web_screen_jni::resolve(&mut env).is_err() {"
+    ));
 }
 
 /// The two halves have to agree on how many arguments each call takes and on how many
