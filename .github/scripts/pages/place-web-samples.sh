@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: .github/scripts/pages/place-web-samples.sh <archive> <site-directory>
+# Usage: .github/scripts/pages/place-web-samples.sh <archive> <site-directory> [released]
 #
 # Unpacks the web sample archive into <site-directory>/samples/<name>/, one page per
 # sample, and fails unless every sample in this checkout is there.
@@ -10,6 +10,11 @@
 # It fails rather than skipping it, because a deployment that goes ahead without one
 # hides the broken build instead of reporting it.
 #
+# <released> is for a run that deploys nothing: a file with the names of the samples the
+# release was built from, one a line. A sample added after that release cannot be in its
+# archive, and no change on a branch can put it there, so it is left out with a warning.
+# Every other sample still has to be there whole. A deployment never passes this.
+#
 # A page counts when it holds what a browser needs to draw it: the built page (not the
 # template with its `{{kotlin.scripts}}` placeholder), the renderer's module and its
 # loader, Skia's module, and the sample's own module with the generated loader that carries
@@ -18,6 +23,7 @@ set -euo pipefail
 
 archive="${1:?usage: place-web-samples.sh <archive> <site-directory>}"
 site="${2:?usage: place-web-samples.sh <archive> <site-directory>}"
+released="${3:-}"
 repo_root="${SAMPLES_REPO_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)}"
 
 page_files=(
@@ -32,6 +38,7 @@ page_files=(
 
 [[ -f "$archive" ]] || { echo "error: $archive does not exist" >&2; exit 1; }
 [[ -d "$site" ]] || { echo "error: $site is not a directory" >&2; exit 1; }
+[[ -z "$released" || -s "$released" ]] || { echo "error: $released names no sample" >&2; exit 1; }
 
 samples=()
 for main in "$repo_root"/samples/*/src/main.rs; do
@@ -50,8 +57,14 @@ trap 'rm -rf "$staging"' EXIT
 tar -xzf "$archive" -C "$staging"
 
 missing=()
+placed=()
 for sample in "${samples[@]}"; do
     page="$staging/$sample"
+    if [[ -n "$released" && ! -e "$page" ]] && ! grep -qxF "$sample" "$released"; then
+        echo "::warning::$sample has no page yet: it was added after the samples release. Deploying the guide needs a new sample-v* release first."
+        continue
+    fi
+    placed+=("$sample")
     lacks=()
     for file in "${page_files[@]}"; do
         [[ -s "$page/$file" ]] || lacks+=("$file")
@@ -74,7 +87,7 @@ fi
 
 rm -rf "$site/samples"
 mkdir -p "$site/samples"
-for sample in "${samples[@]}"; do
+for sample in "${placed[@]}"; do
     cp -R "$staging/$sample" "$site/samples/$sample"
 done
 
@@ -103,4 +116,4 @@ cat > "$site/samples/index.html" <<'HTML'
 </html>
 HTML
 
-echo "placed ${#samples[@]} sample pages under $site/samples: ${samples[*]}"
+echo "placed ${#placed[@]} sample pages under $site/samples: ${placed[*]}"
