@@ -213,6 +213,16 @@ static void lay_out(
     out->flags = shown < lines ? TRUNCATED : 0;
 }
 
+/* It draws nothing, and says so with the answer for a renderer that cannot. */
+int32_t compose_rust_renderer_draw_offscreen(
+    const uint8_t *batch, uint32_t batch_len, int32_t width_px, int32_t height_px, float scale,
+    int64_t at_ms, uint8_t *rgba, uint32_t rgba_len
+) {
+    (void)batch; (void)batch_len; (void)width_px; (void)height_px; (void)scale;
+    (void)at_ms; (void)rgba; (void)rgba_len;
+    return -5;
+}
+
 int32_t compose_rust_renderer_measure(
     const uint8_t *requests, uint32_t length, uint32_t count, MeasureResult *results
 ) {

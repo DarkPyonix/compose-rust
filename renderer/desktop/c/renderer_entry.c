@@ -50,6 +50,11 @@ int32_t compose_rust_renderer_measure_impl(
     graal_isolatethread_t *thread, const uint8_t *requests, uint32_t length, uint32_t count,
     void *results
 );
+int32_t compose_rust_renderer_draw_offscreen_impl(
+    graal_isolatethread_t *thread, const char *library_dir, const uint8_t *batch,
+    uint32_t batch_length, int32_t width_px, int32_t height_px, float scale, int64_t at_ms,
+    uint8_t *rgba, uint32_t rgba_length
+);
 int32_t compose_rust_renderer_run(void);
 
 /**
@@ -526,6 +531,19 @@ static DWORD WINAPI dxc_reclaim_caption(LPVOID unused) {
 }
 #endif
 
+#ifndef _WIN32
+/* The directory this library is in. AWT and Skiko find their files there, not beside the executable. */
+static int renderer_library_dir(char *out, size_t out_size) {
+    Dl_info info;
+    char library_path[PATH_MAX];
+    if (!dladdr((const void *)&compose_rust_renderer_run, &info) || info.dli_fname == NULL) {
+        return 0;
+    }
+    copy_path(library_path, sizeof library_path, info.dli_fname);
+    copy_path(out, out_size, dirname(library_path));
+    return 1;
+}
+#endif
 
 int32_t compose_rust_renderer_run(void) {
 #ifdef _WIN32
@@ -556,20 +574,9 @@ int32_t compose_rust_renderer_run(void) {
 
     static struct renderer_run run;
 
-    /* AWT and Skiko resolve their files relative to this library, not the executable. */
-#ifdef _WIN32
     if (!renderer_library_dir(run.library_dir, sizeof run.library_dir)) {
         return RUN_LIBRARY_PATH_UNKNOWN;
     }
-#else
-    Dl_info info;
-    char library_path[PATH_MAX];
-    if (!dladdr((const void *)&compose_rust_renderer_run, &info) || info.dli_fname == NULL) {
-        return RUN_LIBRARY_PATH_UNKNOWN;
-    }
-    copy_path(library_path, sizeof library_path, info.dli_fname);
-    copy_path(run.library_dir, sizeof run.library_dir, dirname(library_path));
-#endif
 
 
 #ifdef __APPLE__
@@ -650,6 +657,46 @@ int32_t compose_rust_renderer_measure(
         return MEASURE_UNREADABLE;
     }
     return compose_rust_renderer_measure_impl(thread, requests, length, count, results);
+}
+
+/* What a drawing answers when it drew nothing. The Host's numbers. */
+#define OFFSCREEN_BAD_ARGUMENT (-1)
+#define OFFSCREEN_UNAVAILABLE (-5)
+
+/*
+ * Draws one tree into the caller's memory without a window, for a preview. No window runs in
+ * such a process, so the isolate is this call's to make, once. The Host makes one drawing call
+ * at a time.
+ */
+int32_t compose_rust_renderer_draw_offscreen(
+    const uint8_t *batch, uint32_t batch_length, int32_t width_px, int32_t height_px, float scale,
+    int64_t at_ms, uint8_t *rgba, uint32_t rgba_length
+) {
+    static char library_dir[PATH_MAX];
+    static graal_isolate_t *drawing_isolate;
+    graal_isolatethread_t *thread = NULL;
+
+    if (batch == NULL || rgba == NULL || batch_length > INT32_MAX || rgba_length > INT32_MAX) {
+        return OFFSCREEN_BAD_ARGUMENT;
+    }
+    if (library_dir[0] == 0 && !renderer_library_dir(library_dir, sizeof library_dir)) {
+        return OFFSCREEN_UNAVAILABLE;
+    }
+    if (drawing_isolate == NULL) {
+        if (graal_create_isolate(NULL, &drawing_isolate, &thread) != 0) {
+            drawing_isolate = NULL;
+            return OFFSCREEN_UNAVAILABLE;
+        }
+    } else {
+        thread = graal_get_current_thread(drawing_isolate);
+        if (thread == NULL && graal_attach_thread(drawing_isolate, &thread) != 0) {
+            return OFFSCREEN_UNAVAILABLE;
+        }
+    }
+    return compose_rust_renderer_draw_offscreen_impl(
+        thread, library_dir, batch, batch_length, width_px, height_px, scale, at_ms, rgba,
+        rgba_length
+    );
 }
 
 /*
