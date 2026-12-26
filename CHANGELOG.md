@@ -2,13 +2,29 @@
 
 ## Unreleased
 
+### A `.deb` names the packages its programs need
+
+The `.deb` that `packager-linux deb` lays out had no `Depends`, so an application installed without its libraries and then did not start. It names them now, with the lowest glibc version, read from every program by `dpkg-shlibdeps`: the machine that packages needs `dpkg-dev`. An application adds the package of a library it opens while it runs with `[bundle.deb] depends`, and for an `.rpm` with `[linux.store] rpm_requires`. See [#1323](https://github.com/DarkPyonix/compose-rust/issues/1323).
+
 ### A `.deb` and an `.rpm` hold every program of an application
 
 `packager-linux deb` and `rpm` installed only the main executable of a `--payload` folder and left the others out without a word. They install every program at the top of the folder in `/usr/bin` now. A folder that holds anything else (a folder, a data file, a shared library) is refused, and the message names it. See [#1320](https://github.com/DarkPyonix/compose-rust/issues/1320).
 
-### A `.deb` names the packages its programs need
+### Quitting a macOS application runs its own ending
 
-The `.deb` that `packager-linux deb` lays out had no `Depends`, so an application installed without its libraries and then did not start. It names them now, with the lowest glibc version, read from every program by `dpkg-shlibdeps`: the machine that packages needs `dpkg-dev`. An application adds the package of a library it opens while it runs with `[bundle.deb] depends`, and for an `.rpm` with `[linux.store] rpm_requires`. See [#1323](https://github.com/DarkPyonix/compose-rust/issues/1323).
+A quit from the Dock, a logout, a shutdown or Command-Q ended the process inside the window loop, so code after `run` or `run_windows` did not run. Now the loop returns 0 and that code runs, also when a dialog is open. The windows that were open are remembered and asked for again at the next start. No window gets a close request and the application cannot refuse, so keep anything unsaved in the code after the loop. A macOS application without a menu of its own now has one with Hide (Command-H) and Quit (Command-Q). (#1308)
+
+### A `CodeEditor` keeps its view zones when they arrive before the text
+
+View zones, decorations, marks beside the line numbers, folds and colour runs were lost, with a protocol error, when a batch set them before the text or the document's name. A side-by-side diff then showed no blank rows. The order inside a batch no longer matters. (#1306)
+
+### A document's undo history follows it to another code editor
+
+Undo steps and the caret belonged to the editor on screen, so moving a document to another window, or showing another one in the same editor, lost them. An application can now name the document with the new property `DocumentKey` (tag 280). An editor given the same name and the same text gets the steps and the selection back. If the text changed in between, the steps are dropped. The last 64 documents no longer on screen are remembered, up to 16 MiB. The name must tell every document apart, so a path alone is not enough for an application that opens files of several computers. The schema hash changes. (#1296)
+
+### An `Image` takes the size of its picture
+
+An `Image` with one side left free, such as `fill_max_width().max_height(300.0)`, had no size on that side and drew nothing. The free side now follows the picture's proportions, and an `Image` with no size at all is as large as its picture, one pixel or SVG unit counted as one dp. An SVG with a `width` and a `height` on its root now fits its box as a bitmap does. It used to keep its own size, so it ran out of a smaller box and stayed small in a larger one. (#1307)
 
 ### A screen reader hears the option an editable combo box points at
 
