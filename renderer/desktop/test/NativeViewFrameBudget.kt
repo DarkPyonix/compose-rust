@@ -12,7 +12,6 @@ import dev.darkpyonix.composerust.protocol.ScrollbarWidth
 import dev.darkpyonix.composerust.protocol.Theme
 import dev.darkpyonix.composerust.protocol.WidgetKind
 import kotlin.math.sqrt
-import kotlin.test.assertTrue
 import kotlin.time.TimeSource
 
 /** The page the native view tests scroll, the same on every target. */
@@ -212,7 +211,7 @@ internal fun medianScrollingFrameMs(scale: Double, send: (Mutation) -> Unit, tur
         while (begun.elapsedNow().inWholeMilliseconds < SCROLL_PASS_MILLIS) turn()?.let { times += it }
         pass++
     }
-    assertTrue(times.size >= FRAMES_FOR_A_MEDIAN, "frames drawn: ${times.size} in $pass passes")
+    check(times.size >= FRAMES_FOR_A_MEDIAN) { "frames drawn: ${times.size} in $pass passes" }
     times.sort()
     return times.medianMs()
 }
@@ -226,8 +225,8 @@ internal fun recordFrameBudget(target: String, clock: String, pairs: List<FrameP
     val verdict = judgeFrameBudget(pairs)
     println("fr81 $target frame time pairs (without views, with four) in ms of $clock: ${pairs.joinToString { it.printed() }}")
     println("$target: ${verdict.printed()}; ${verdict.budget.name.lowercase()}${if (judged) "" else ", recorded and not judged here"}")
-    assertTrue(verdict.budget != FrameBudget.NOT_MEASURED, verdict.reason)
+    check(verdict.budget != FrameBudget.NOT_MEASURED) { verdict.reason }
     if (judged) {
-        assertTrue(verdict.budget == FrameBudget.INSIDE, "four native views cost more than the budget allows: ${verdict.reason}")
+        check(verdict.budget == FrameBudget.INSIDE) { "four native views cost more than the budget allows: ${verdict.reason}" }
     }
 }
