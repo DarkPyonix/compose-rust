@@ -67,6 +67,7 @@ needs an installer signing identity to open. `--macos-installer` keeps it.
 | Option | Meaning |
 |---|---|
 | `--executable PATH` | The built executable. Required. |
+| `--extra-executable PATH` | A program to ship beside the main one, repeatable: the application finds it next to its own executable. It keeps its file name (Windows adds `.exe`), and updates replace it with the rest. On macOS it goes into `Contents/MacOS` before signing, and must have its renderer linked in. |
 | `--output-dir DIR` | Where the packages and feed go. Use a new directory per release. Required. |
 | `--project DIR` | Directory with `Cargo.toml` and `Dioxus.toml`, read for the id (`[bundle] identifier`), title (`[application] name`), authors (`[bundle] publisher`), version and icons (`[bundle] icon`). |
 | `--pack-id`, `--pack-version`, `--pack-title`, `--pack-authors` | Override what the project says. The version must be SemVer 2. The id names the install directory, so one vpk refuses is an error, not rewritten. |

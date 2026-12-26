@@ -52,6 +52,10 @@ An app's icon, often 1024 pixels wide, was handed to Windows as it was, for the 
 
 It brought back the stretched picture of an old resize on the GraalVM macOS window. There is one way to resize now.
 
+### An app's second program reaches Velopack's packages
+
+`scripts/package-velopack.py` packed one executable, so an app that starts another program from beside its own lost it in `Setup.exe`, the `.msi`, the `.dmg`, the AppImage and every update. `--extra-executable PATH`, repeatable, now packs it too, signed with the app on macOS. See [#1298](https://github.com/DarkPyonix/compose-rust/issues/1298).
+
 ### A right click in a text field no longer ends a macOS app
 
 macOS holds the app's thread while a text field's menu is open. If something on screen changed meanwhile, the frame drawn under the menu ran the same work again, asked for a second menu, and could end the app. Each piece of work now runs once. See [fork #468](https://github.com/thisisthepy/compose-multiplatform-core-extended/issues/468).
