@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### A document's undo history follows it to another code editor
+
+Undo steps and the caret belonged to the editor on screen, so moving a document to another window, or showing another one in the same editor, lost them. An application can now name the document with the new property `DocumentKey` (tag 280). An editor given the same name and the same text gets the steps and the selection back. If the text changed in between, the steps are dropped. The last 64 documents no longer on screen are remembered, up to 16 MiB. The name must tell every document apart, so a path alone is not enough for an application that opens files of several computers. The schema hash changes. (#1296)
+
 ### An `Image` takes the size of its picture
 
 An `Image` with one side left free, such as `fill_max_width().max_height(300.0)`, had no size on that side and drew nothing. The free side now follows the picture's proportions, and an `Image` with no size at all is as large as its picture, one pixel or SVG unit counted as one dp. An SVG with a `width` and a `height` on its root now fits its box as a bitmap does. It used to keep its own size, so it ran out of a smaller box and stayed small in a larger one. (#1307)

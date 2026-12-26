@@ -38,6 +38,7 @@ import dev.darkpyonix.composerust.protocol.WidgetKind
 import dev.darkpyonix.composerust.protocol.Modifier as ProtocolModifier
 import dev.darkpyonix.composerust.foundation.code.CodeEditorModel
 import dev.darkpyonix.composerust.foundation.code.CodePosition
+import dev.darkpyonix.composerust.foundation.code.DocumentHistories
 import dev.darkpyonix.composerust.foundation.codeEvents
 import dev.darkpyonix.composerust.foundation.contentPaddingDp
 import dev.darkpyonix.composerust.foundation.wordWrapRule
@@ -451,6 +452,9 @@ class NodeTable {
      * did, a list per batch, for as long as any editor exists.
      */
     private val codeNodeList = ArrayList<Node>()
+
+    /** The undo histories of the documents the application named, kept past their editors. */
+    internal val documentHistories = DocumentHistories()
     private val rootChildren = mutableStateListOf<Int>()
     private val errors = mutableListOf<TableError>()
 
@@ -857,6 +861,7 @@ class NodeTable {
         // Asked once the whole batch is in, because a batch may start an animation before
         // the record that gives it something to play on.
         animations.afterBatch(failAfterBatch)
+        documentHistories.afterBatch()
         batchSerial++
         if (errors.isEmpty()) return
         for (index in errors.indices) into.add(errors[index])
@@ -880,6 +885,8 @@ class NodeTable {
         animations.clear()
         scrolls.clear()
         nodes.clear()
+        // The documents outlive their editors: the Host shows them again from what it holds.
+        for (node in codeNodeList) node.code?.let(documentHistories::remove)
         codeNodes.clear()
         codeNodeList.clear()
         rootChildren.clear()
@@ -1641,7 +1648,10 @@ class NodeTable {
     private fun feedCode(node: Node, kind: PropertyKind, value: PropertyValue) {
         val code = node.code ?: return
         when (kind) {
-            PropertyKind.Text -> code.setHostText((value as? PropertyValue.Text)?.value ?: "")
+            PropertyKind.Text -> documentHistories.setText(code, (value as? PropertyValue.Text)?.value ?: "")
+            // An empty name is no name.
+            PropertyKind.DocumentKey ->
+                documentHistories.setKey(code, (value as? PropertyValue.Text)?.value?.takeIf { it.isNotEmpty() })
             PropertyKind.Decorations -> code.setDecorations(
                 (value as? PropertyValue.Bytes)?.value?.let { bytes ->
                     CodeEditorRecords.decodeDecorations(bytes) { message ->
@@ -2104,6 +2114,7 @@ class NodeTable {
         node.removed = true
         if (codeNodes.remove(nodeId) != null) {
             codeNodeList.remove(node)
+            node.code?.let(documentHistories::remove)
             // A query the editor had not answered yet is answered now, with nothing on
             // screen: it never will be otherwise.
             for (request in node.code?.abandonQueries().orEmpty()) {
@@ -2767,6 +2778,8 @@ class NodeTable {
                 // Room that scrolls with the text, and a gutter whose columns stay put.
                 PropertyKind.ContentPaddingDp,
                 PropertyKind.FixedGutterColumns,
+                // The name its document's undo history is kept under.
+                PropertyKind.DocumentKey,
                 -> widget == WidgetKind.CodeEditor
 
                 PropertyKind.OnCompositionChange ->
