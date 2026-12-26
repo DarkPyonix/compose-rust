@@ -45,12 +45,17 @@ if git cat-file -e "$moved_rev^{commit}" 2>/dev/null; then
     have_moved_rev=true
 fi
 
+# Every Rust and Kotlin function name, read in one pass. The SPEC names hundreds of tests,
+# and searching the sources again for each one took minutes.
+functions="$(mktemp)"
+trap 'rm -f "$functions"' EXIT
+grep -rhoE '(fn|fun) [A-Za-z0-9_]+' --include='*.rs' --include='*.kt' \
+    compose-rust renderer samples 2>/dev/null | sed -E 's/^(fn|fun) //' | sort -u > "$functions"
+
 # A test name in the SPEC looks like `fr14_something_or_other`: a requirement prefix, an
 # underscore, and lowercase words. Anything else in backticks is a type, a path or a flag.
 while read -r name; do
-    if grep -rq "fn $name\b\|fun $name\b" \
-        --include='*.rs' --include='*.kt' \
-        compose-rust renderer samples 2>/dev/null; then
+    if grep -qxF -- "$name" "$functions"; then
         continue
     fi
     # A check that only CI can run, because it needs the built pages and a browser, is a

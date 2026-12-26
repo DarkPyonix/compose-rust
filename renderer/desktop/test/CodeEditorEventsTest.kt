@@ -359,8 +359,8 @@ class CodeEditorEventsTest {
             intArrayOf(0, 6, 8, 1),
         )
         table.apply(Mutation.SetProp(EDITOR, PropertyKind.Folds, PropertyValue.Bytes(blob)))
-        assertEquals(listOf(6), table.model().folds.map { it.startLine })
         assertEquals(List(3) { TableError.INVALID_CODE_EDIT }, table.drainErrors().map { it.code })
+        assertEquals(listOf(6), table.model().folds.map { it.startLine })
     }
 
     /**
@@ -414,6 +414,7 @@ class CodeEditorEventsTest {
         val table = editorTable(lines(10))
         val model = table.model()
         table.apply(Mutation.SetProp(EDITOR, PropertyKind.Folds, PropertyValue.Bytes(foldBlob(intArrayOf(0, 1, 4, 0)))))
+        assertEquals(emptyList(), table.drainEvents())
         val rows = RowMap.of(model)
         val rowPx = 20
         pressGutter(model, rows, Offset(90f, 1 * rowPx + 3f), 0, rowPx, 100, 0, rowPx)
@@ -434,8 +435,8 @@ class CodeEditorEventsTest {
             gutterRecord(buffer, 0, 3, 3, 0, 7L, 0xD800)
         }
         table.apply(Mutation.SetProp(EDITOR, PropertyKind.GutterDecorations, PropertyValue.Bytes(blob)))
-        assertEquals(listOf(1), table.model().gutterMarks.map { it.line })
         assertEquals(List(2) { TableError.INVALID_CODE_EDIT }, table.drainErrors().map { it.code })
+        assertEquals(listOf(1), table.model().gutterMarks.map { it.line })
     }
 
     /**

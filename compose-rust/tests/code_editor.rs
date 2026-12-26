@@ -990,6 +990,34 @@ fn fr38_editor_padding_and_fixed_gutter_keep_their_assigned_tags() {
     );
 }
 
+/// The name of a document travels as a string under its own tag.
+#[test]
+fn fr38_document_key_round_trips() {
+    assert_eq!(PropertyKind::DocumentKey as u16, 280);
+    assert_eq!(PropertyKind::try_from(280), Ok(PropertyKind::DocumentKey));
+    assert_eq!(
+        PropertyKind::from_name("document_key"),
+        Ok(PropertyKind::DocumentKey)
+    );
+    let mut encoder = BatchEncoder::default();
+    encoder
+        .encode(&Mutation::SetProp {
+            node_id: 2,
+            property: PropertyKind::DocumentKey,
+            value: PropertyValue::String("mac:/work:문서.rs"),
+        })
+        .unwrap();
+    let batch = encoder.finish().unwrap().to_vec();
+    assert_eq!(
+        records(&batch),
+        vec![Record::Prop(
+            2,
+            PropertyKind::DocumentKey,
+            Value::Text("mac:/work:문서.rs".to_string())
+        )]
+    );
+}
+
 /// The content padding travels as eight bytes, top then bottom, each a little-endian f32
 /// of dp, and a side below zero or not a number is refused whole.
 #[test]
