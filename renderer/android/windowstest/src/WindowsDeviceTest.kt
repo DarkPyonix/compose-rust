@@ -9,6 +9,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
 import androidx.test.uiautomator.Configurator
+import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import org.junit.After
@@ -268,7 +269,20 @@ class WindowsDeviceTest {
             if (condition()) return
             SystemClock.sleep(200)
         }
-        throw AssertionError(message())
+        throw AssertionError("${message()}\n${whatIsShown()}")
+    }
+
+    /** What every window shows, for a failure that has to be understood without the screen. */
+    private fun whatIsShown(): String = buildString {
+        append("On the screen, tasks ${taskBounds()}:")
+        for (node in device.findObjects(By.pkg(APP))) {
+            try {
+                val said = node.text ?: node.contentDescription ?: continue
+                append("\n  ${node.visibleBounds.toShortString()} $said")
+            } catch (_: StaleObjectException) {
+                // Drawn again while it was read.
+            }
+        }
     }
 
     // ---- what the system says of it --------------------------------------------------------
