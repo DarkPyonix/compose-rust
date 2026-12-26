@@ -6,6 +6,9 @@
 # was rewritten and checked (crate-readme.test.sh) while the guide went on teaching the old
 # project, because nothing looked at it. This looks at it.
 #
+# `Dioxus.toml` by its exact name is not such a mention: it is the file dx reads an
+# application's settings from, for a compose-rust application as well.
+#
 # Three rules, for every page under docs/guide:
 #   1. Dioxus and rsx! appear only on a line that names dioxus-compose, the project for
 #      people who want them.
@@ -40,9 +43,14 @@ done < <(find "$guide" -name '*.html' | sort)
     exit 1
 }
 
+# The lines of $1 that name Dioxus or rsx, numbered, with the settings file's name taken out.
+mentions() {
+    sed 's/Dioxus\.toml//g' "$1" | grep -n -i -E 'dioxus|rsx' || true
+}
+
 # Rule 1: every mention outside the pointer.
 for page in "${pages[@]}"; do
-    hits="$(grep -n -i -E 'dioxus|rsx' "$page" | grep -v -i 'dioxus-compose' || true)"
+    hits="$(mentions "$page" | grep -v -i 'dioxus-compose' || true)"
     if [[ -n "$hits" ]]; then
         echo "error: $page mentions Dioxus or rsx outside the dioxus-compose pointer" >&2
         echo "       The guide describes compose-rust, which contains neither. Readers who" >&2
@@ -58,13 +66,15 @@ for dir in "$guide"/*/; do
     count=0
     for page in "$dir"/*.html; do
         [[ -f "$page" ]] || continue
-        n="$(grep -c -i -E 'dioxus|rsx' "$page" || true)"
+        n="$(mentions "$page" | grep -c . || true)"
         count=$((count + n))
     done
     if [[ $count -gt 1 ]]; then
         echo "error: $dir names Dioxus or rsx on $count lines; the one dioxus-compose pointer is all" >&2
         echo "       the guide may have, so the guide stays about compose-rust" >&2
-        { grep -n -i -E 'dioxus|rsx' "$dir"/*.html | sed 's/^/       /' | head -20 >&2; } || true
+        for page in "$dir"/*.html; do
+            mentions "$page" | sed "s|^|       $page:|" >&2
+        done
         status=1
     fi
 done

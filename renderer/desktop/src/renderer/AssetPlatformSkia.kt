@@ -27,7 +27,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import kotlin.math.abs
-import androidx.compose.ui.text.platform.Font
+import androidx.compose.ui.text.platform.SkiaDataFont
 import androidx.compose.ui.text.platform.SystemFont
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.Canvas
@@ -168,13 +168,22 @@ internal fun rewriteSkiaEllipseGradients(bytes: ByteArray): ByteArray {
  * identity, so two weights of one typeface stay two faces: named by the family name the
  * file gives, the second weight registered would have drawn as the first.
  *
+ * The file is copied into Skia once, here, and every typeface Compose makes for the face
+ * refers to that copy, including the ones it makes again after its own typeface cache lets
+ * an entry go. Nothing keeps [bytes] after this returns: a font that read them would keep
+ * them in the Kotlin heap for as long as the face is registered, beside Skia's copy.
+ *
  * The glyph table is read out of the `cmap` table into a compact range array and the
- * validation typeface is closed right away. Compose reads the bytes through [FontBytes],
+ * validation typeface is closed right away. Compose reads the copy through [SkiaFontFile],
  * which the cache empties when the font is released, so its caches of loaded fonts do not
  * keep the file after the Host let go of it.
  */
 internal fun decodeFontAsset(bytes: ByteArray): Asset.Font? {
-    val typeface = FontMgr.default.makeFromData(Data.makeFromBytes(bytes)) ?: return null
+    val data = Data.makeFromBytes(bytes)
+    val typeface = FontMgr.default.makeFromData(data) ?: run {
+        data.close()
+        return null
+    }
     val declared = typeface.fontStyle
     val weight = declared.weight.value.coerceIn(1, 1000)
     // The slant is read from the file where the file says: one loader takes it from the
@@ -187,7 +196,7 @@ internal fun decodeFontAsset(bytes: ByteArray): Asset.Font? {
     val glyphs = parseCmapRanges(bytes) ?: probeGlyphRanges(typeface)
     typeface.close()
     val style = if (italic) FontStyle.Italic else FontStyle.Normal
-    val file = FontBytes(bytes)
+    val file = SkiaFontFile(data)
     val baseIdentity = "compose-rust-font-${bytes.size}-${bytes.contentHashCode()}"
     if (wghtBounds != null) {
         val (minWeight, maxWeight) = wghtBounds
@@ -200,7 +209,7 @@ internal fun decodeFontAsset(bytes: ByteArray): Asset.Font? {
             }
         }.sorted()
         val fonts = weights.map { w ->
-            Font(
+            SkiaDataFont(
                 identity = "$baseIdentity-w$w",
                 getData = file::read,
                 weight = FontWeight(w),
@@ -214,7 +223,7 @@ internal fun decodeFontAsset(bytes: ByteArray): Asset.Font? {
             face = Asset.Font.Face(primary, weight, italic, glyphs::contains, fonts, file),
         )
     }
-    val font = Font(
+    val font = SkiaDataFont(
         identity = baseIdentity,
         getData = file::read,
         weight = FontWeight(weight),
@@ -222,8 +231,27 @@ internal fun decodeFontAsset(bytes: ByteArray): Asset.Font? {
     )
     return Asset.Font(
         family = FontFamily(font),
-        face = Asset.Font.Face(font, weight, italic, glyphs::contains, bytes = file),
+        face = Asset.Font.Face(font, weight, italic, glyphs::contains, file = file),
     )
+}
+
+/**
+ * Skia's copy of one font file. A typeface already made holds the file itself, so closing
+ * the copy here takes nothing from it.
+ */
+internal class SkiaFontFile(data: Data) : FontFile {
+    private var held: Data? = data
+
+    /**
+     * The file, or an empty one once it was let go of: only a loader that had not read it yet
+     * could still ask, and it gets a file it cannot read rather than one that is closed.
+     */
+    fun read(): Data = held ?: Data.makeFromBytes(ByteArray(0))
+
+    override fun release() {
+        held?.close()
+        held = null
+    }
 }
 
 private fun probeGlyphRanges(typeface: org.jetbrains.skia.Typeface): GlyphRanges {

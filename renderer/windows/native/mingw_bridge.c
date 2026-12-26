@@ -51,5 +51,7 @@ long _gnu_exception_handler(void *exception) {
 // put in the MSVC runtime's own initialiser table instead.
 int __cpu_indicator_init(void);
 static void init_cpu_model(void) { __cpu_indicator_init(); }
+// Not static: nothing refers to it, and clang leaves out a static nobody refers to, section
+// and all, which left this never run.
 #pragma section(".CRT$XCU", read)
-__declspec(allocate(".CRT$XCU")) static void (*const init_cpu_model_entry)(void) = init_cpu_model;
+__declspec(allocate(".CRT$XCU")) void (*const init_cpu_model_entry)(void) = init_cpu_model;

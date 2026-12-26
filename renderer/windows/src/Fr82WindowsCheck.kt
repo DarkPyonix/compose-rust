@@ -207,12 +207,12 @@ private fun captureClient(handle: COpaquePointer): HiDpiImage? {
 // Looked up at run time, as win32_window.c looks DwmFlush up: the renderer then links nothing
 // new, and a system without one of them answers null here rather than failing to load.
 
-private fun user32(name: String): COpaquePointer? {
+internal fun user32(name: String): COpaquePointer? {
     val module = GetModuleHandleW("user32.dll") ?: LoadLibraryW("user32.dll") ?: return null
     return GetProcAddress(module, name)
 }
 
-private val getDpiForWindow: CPointer<CFunction<(COpaquePointer?) -> Int>>? by lazy {
+internal val getDpiForWindow: CPointer<CFunction<(COpaquePointer?) -> Int>>? by lazy {
     user32("GetDpiForWindow")?.reinterpret()
 }
 

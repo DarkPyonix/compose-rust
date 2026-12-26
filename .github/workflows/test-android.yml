@@ -3,6 +3,8 @@
 # logcat, and the picture format cases (WebP, GIF, AVIF through Android's own decoders) in
 # the same app. These cases need a device: Amper builds no R classes for an Android unit test's
 # AAR dependencies, which Compose's ComposeView needs, and has no instrumented test task.
+# A second job drives the owner-checks sample's windows check, several windows of one
+# application, on a tablet emulator with Android 15 (renderer/android/windowstest).
 # Called by the development CI.
 name: Android test
 
@@ -55,6 +57,94 @@ jobs:
           target: google_apis
           arch: x86_64
           script: ./renderer/android/scrollprobe/run-probe.sh
+
+      - name: Keep Amper's toolchain and downloads for the next run
+        # Saved even when a step above failed: what Amper fetched before it is still good.
+        if: always() && github.event_name != 'pull_request' && steps.amper-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.amper.outputs.dir }}
+          key: ${{ steps.amper-cache.outputs.cache-primary-key }}
+
+  windows:
+    name: Run the several-window cases (Android, tablet emulator)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/maven-mirror
+
+      - name: Work out Amper's cache
+        id: amper
+        uses: ./.github/actions/amper-cache
+
+      - name: Restore Amper's toolchain and downloads
+        # Before the first Amper call, so a warm run fetches nothing from Maven Central.
+        id: amper-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.amper.outputs.dir }}
+          key: ${{ steps.amper.outputs.key }}
+          restore-keys: ${{ steps.amper.outputs.prefix }}
+
+      - name: Install the pinned Rust toolchain
+        # The emulator's ABI, not a phone's.
+        run: |
+          rustup toolchain install stable --profile minimal && rustup default stable
+          rustup target add x86_64-linux-android
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install the NDK
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          "$sdk/cmdline-tools/latest/bin/sdkmanager" --install "ndk;27.1.12297006"
+          echo "ANDROID_NDK_HOME=$sdk/ndk/27.1.12297006" >> "$GITHUB_ENV"
+
+      - name: Send Gradle to the Maven Central mirror
+        # dx generates the sample's Android project and runs its Gradle, as in the sample
+        # builds (test-samples.yml).
+        run: |
+          set -euo pipefail
+          init_d="${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          mkdir -p "$init_d"
+          sed "s#@MIRROR@#https://maven-central.storage-download.googleapis.com/maven2/#" \
+            renderer/scripts/maven-central-mirror.gradle > "$init_d/dxc-maven-central-mirror.gradle"
+
+      - name: Install the Dioxus CLI
+        run: cargo install dioxus-cli --version 0.7.10 --locked
+
+      - name: Build the owner-checks sample's windows check
+        run: |
+          set -euo pipefail
+          dx build --package sample-owner-checks --platform android \
+            --target x86_64-linux-android --release --features windows-check
+          cp "$(find target/dx/sample-owner-checks -name '*.apk' -print -quit)" windows-check.apk
+
+      - name: Build the test app
+        working-directory: renderer/android/windowstest
+        run: ../../kotlin build
+
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run the cases on a tablet emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          # Android 15, the first version whose public API lets a dragged tab open a window.
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_tablet
+          script: ./renderer/android/windowstest/run-windows-test.sh windows-check.apk
 
       - name: Keep Amper's toolchain and downloads for the next run
         # Saved even when a step above failed: what Amper fetched before it is still good.
