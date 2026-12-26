@@ -30,6 +30,7 @@ import org.thisisthepy.compose.window.ElementRole
 import org.thisisthepy.compose.window.SystemDarkMonitor
 import org.thisisthepy.compose.window.contentMinimum
 import org.thisisthepy.compose.window.macos.DeclaredElementRoles
+import org.thisisthepy.compose.window.macos.MacosApplicationLoop
 import org.thisisthepy.compose.window.macos.MacosWindow
 import org.thisisthepy.compose.window.macos.observeSystemAppearance
 import org.thisisthepy.compose.window.macos.systemIsDark
@@ -39,8 +40,8 @@ import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.launch
 import platform.AppKit.NSApplication
 import platform.AppKit.NSApplicationActivationPolicy
-import platform.AppKit.NSApplicationWillTerminateNotification
 import platform.AppKit.NSWindow
+import platform.AppKit.NSWindowWillCloseNotification
 import platform.AppKit.NSWindowStyleMaskResizable
 import platform.AppKit.NSWorkspace
 import platform.AppKit.accessibilityDisplayShouldReduceMotion
@@ -140,14 +141,9 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     // Low Power Mode, before the first frame and on every change. A desktop window has no
     // lifecycle to report: being minimised or covered is the window's state, not a stop.
     ApplePowerModeReporter(host).install()
-    // Quitting ends the process from inside the run loop, so `run` below never returns to
-    // say so. What this application posted is taken back when the platform says it is
-    // about to go: a notification left behind would point at work no process knows about.
-    NSNotificationCenter.defaultCenter.addObserverForName(
-        name = NSApplicationWillTerminateNotification,
-        `object` = null,
-        queue = NSOperationQueue.mainQueue,
-    ) { _ -> host.table.notifications.shutdown() }
+    // A quit from the Dock, a logout or the application menu makes `run` below return, so what
+    // the renderer and the application do after the loop is done.
+    MacosApplicationLoop.install()
     // What the application asked for. A window that said nothing is listed under whatever
     // this renderer happens to be called, which is the library's name and not any
     // application's, and a measurement of zero means it did not ask.
@@ -271,9 +267,22 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     // The made-up input of a parity run, when `DXC_SYNTH` asks for it.
     startParityRun(window)
 
+    endLoopWhenClosed(window.window)
     application.activateIgnoringOtherApps(true)
     application.run()
+    // What this application posted is taken back: a notification left behind would point at work
+    // no process knows about.
+    host.table.notifications.shutdown()
     return 0
+}
+
+/** The single window is the application: the loop ends when [window] closes. */
+internal fun endLoopWhenClosed(window: NSWindow) {
+    NSNotificationCenter.defaultCenter.addObserverForName(
+        name = NSWindowWillCloseNotification,
+        `object` = window,
+        queue = null,
+    ) { _ -> MacosApplicationLoop.end() }
 }
 
 /** How often the single-window scene takes a turn on the main run loop. */
