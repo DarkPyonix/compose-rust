@@ -1,0 +1,18 @@
+# An application outside the workspace, the way one that is not this repository depends on
+# compose-rust: by a released version from crates.io, with no path into this checkout.
+# compose-rust-ios bundles it with the renderer that version's release carries, which is
+# what an application such as Ember gets. CI sets the version to the one being released.
+[package]
+name = "ios-bundle-fixture"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+
+[dependencies]
+compose-rust = "=0.0.12"
+
+# Its own workspace, so cargo does not take it for a member of the repository's.
+[workspace]

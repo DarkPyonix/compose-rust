@@ -540,6 +540,41 @@
       <a href="design-systems.html#modes">Design systems</a> explains the theme.
     </p>
 
+    <h2 id="ipad-windows">Several windows on an iPad</h2>
+    <p>
+      An application asks for several windows with <code>Window::with_windows()</code>, and each
+      <code>Window!</code> it draws is a window. On an iPad iOS allows that only when the
+      application's <code>Info.plist</code> says so, so add these lines to
+      <code>Dioxus.toml</code>:
+    </p>
+
+    <figure class="codeblock" data-copy="Copy" data-copied="Copied">
+      <figcaption>Dioxus.toml</figcaption>
+<pre><code>[ios.plist]
+NSUserActivityTypes = ["dev.darkpyonix.composerust.window"]
+
+[ios.plist.UIApplicationSceneManifest]
+UIApplicationSupportsMultipleScenes = true</code></pre>
+    </figure>
+
+    <ul>
+      <li>
+        <code>UIApplicationSupportsMultipleScenes</code> lets the application have more than one
+        window. Without it, a second <code>Window!</code> does not open and its
+        <code>on_unavailable</code> runs.
+      </li>
+      <li>
+        <code>NSUserActivityTypes</code> lets a tab dragged to the edge of the screen become a
+        window. Write the name exactly as it is here: it is the renderer's, not your
+        application's.
+      </li>
+    </ul>
+    <p>
+      compose-rust cannot add the lines for you, because <code>dx</code> writes
+      <code>Info.plist</code> after every build script has run. The other platforms need no
+      setting. The <code>owner-checks</code> sample has the lines in place.
+    </p>
+
     <h2 id="animation">Animation <span class="pill works">Works</span></h2>
     <p>
       Animation follows the same rule as scrolling: the renderer plays it on the Compose frame

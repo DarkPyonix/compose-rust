@@ -54,6 +54,7 @@ pub mod runtime;
 pub mod schema;
 pub mod spans;
 pub mod storage;
+mod test_marker;
 pub mod theme;
 pub mod time;
 pub mod tokens;
@@ -143,6 +144,7 @@ pub use schema::{Cursor, PointerKind, PointerType, UserSelect, WheelDeltaMode};
 pub use schema::{FormatOp, ListKind, ParagraphRole};
 pub use schema::{MinimapSide, WordWrapMode};
 pub use schema::{NativeHandle, NativeParentKind};
+pub use test_marker::{TEST_MARKERS_ENV, test_marker};
 pub use schema::{NestedScrollPhase, NestedScrollPointer, NestedScrollSource};
 pub use theme::{
     ThemeHandle, resolved_color_scheme, subscribe_system_color_scheme, system_color_scheme,
@@ -163,7 +165,8 @@ pub use zoom::{Zoom, ZoomHandle, zoom};
 /// Kotlin/Native archive and the two are linked into a single executable, so there is no
 /// Activity to load anything and no page to fetch anything. What there is instead is a
 /// `main`, and a `main` in an application bundle has to be C, so this exports the launch
-/// under a name that C can call.
+/// under a name that C can call. `compose-rust-ios build` generates that C `main` when it
+/// links the bundle, so the application carries no C file of its own.
 ///
 /// ```ignore
 /// compose_rust::ios_main!(launch);

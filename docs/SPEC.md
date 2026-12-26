@@ -5038,11 +5038,11 @@ Electron 앱(VS Code)과 브라우저가 하는 일입니다. 탭을 잡고 창 
 
 - **`TearOffKey`(문자열) 속성.** 떼어 낼 수 있는 노드(탭)에 붙입니다. 값은 떼어 낸 뒤 생길 창의 `RestoreKey`입니다. 이 속성이 붙은 노드를 사용자가 길게 눌러 끌면 Renderer가 플랫폼의 끌어 놓기를 시작합니다.
   - **iPadOS**: `UIDragInteraction`의 `NSItemProvider`에 `NSUserActivity`(활동 종류는 앱의 창 활동, `userInfo`에 키)를 등록합니다. Safari의 탭과 같은 방식이고, 화면 가장자리에 놓으면 시스템이 새 장면을 만듭니다.
-  - **Android 12L 이상**: `View.startDragAndDrop`의 `ClipData`에 창 Activity를 띄우는 `PendingIntent`(`ClipDescription.MIMETYPE_APPLICATION_ACTIVITY`, 키를 실은 인텐트)를 싣습니다. 분할 화면 자리에 놓으면 시스템이 그 Activity를 띄웁니다(drag to split).
-  - **Android 12L 미만, iPhone**: 끌어서 창을 만드는 길이 시스템에 없습니다. Renderer는 끌기를 시작하지 않고, 앱은 같은 일을 메뉴 동작("새 창에서 열기")으로 내어 줍니다. 메뉴 동작은 `Window` 노드를 그냥 넣는 것이고 53.9의 플랫폼별 열기가 그대로 적용됩니다.
+  - **Android 15(API 35) 이상**: `View.startDragAndDrop`의 `ClipData` 항목에 창 Activity를 띄우는 `PendingIntent`(키를 실은 인텐트)의 `IntentSender`를 싣고(`ClipData.Item.Builder.setIntentSender`), `View.DRAG_FLAG_START_INTENT_SENDER_ON_UNHANDLED_DRAG`로 끌기를 시작합니다. 둘 다 API 35에서 생긴 공개 API입니다. 앱의 어느 창도 받지 않는 자리(분할 화면 자리, 자유 형태 창의 빈 자리)에 놓으면, 그 `IntentSender`로 Activity를 띄울지는 시스템이 화면 크기와 창 방식을 보고 정합니다(drag to split). 처음에 적었던 `ClipDescription.MIMETYPE_APPLICATION_ACTIVITY`와 그 `PendingIntent`를 싣는 추가 값은 숨은 API여서 API 34, 35, 36의 SDK에 없습니다. 그래서 그 길을 쓰지 않고, 공개 API가 있는 Android 15부터 끌기를 시작합니다 `[leader, 2026-11-23]`. Android에서 창 방식을 쓰는 앱은 그 Activity가 인스턴스 여럿을 지원한다고 선언합니다(매니페스트 속성 `android.window.PROPERTY_SUPPORTS_MULTI_INSTANCE_SYSTEM_UI`, crate의 `android-multi-instance` 기능이 켭니다). 이 선언이 없으면 시스템은 놓은 탭을 거절하고 창을 열지 않습니다 `[leader, 2026-11-23]`.
+  - **Android 15 미만, iPhone**: 끌어서 창을 만드는 길이 시스템에 없습니다. Renderer는 끌기를 시작하지 않고, 앱은 같은 일을 메뉴 동작("새 창에서 열기")으로 내어 줍니다. 메뉴 동작은 `Window` 노드를 그냥 넣는 것이고 53.9의 플랫폼별 열기가 그대로 적용됩니다.
   - **데스크톱**: 같은 속성이 같은 일을 합니다. 그 노드를 누른 포인터가 창 밖으로 나가면 Renderer가 `WindowRequested`(키, 요청 번호)를 보내고, 앱이 그 배치에서 넣은 `Window` 노드에 Renderer가 `DragFromPointer`를 대신 붙여 53.7대로 따라 옮깁니다. anchor는 누른 자리입니다. 그래서 탭을 떼어 내는 앱의 코드는 플랫폼마다 다르지 않습니다. 53.7의 Host가 정하는 길은 그대로 남습니다.
 - 시스템이 새 창을 만들면 Renderer가 루트에 `WindowRequested`(키)를 보내고, 앱은 그 키의 `Window` 노드를 넣고 원래 창의 탭을 지웁니다. 놓은 자리가 창을 만들지 않았으면(끌기 취소, 같은 창 안에 놓음) `WindowRequested`가 오지 않고 탭은 제자리에 있습니다.
-- 끌어 놓기 세션 자체는 플랫폼의 것이고, 놓이는 쪽이 같은 앱의 다른 창이면 53.7의 `WindowDragOver`가 그 창의 구독 노드에 옵니다(iPadOS의 `UIDropInteraction`, Android의 `OnDragListener`). 합치기는 데스크톱과 같습니다.
+- 끌어 놓기 세션 자체는 플랫폼의 것이고, 놓이는 쪽이 같은 앱의 다른 창이면 53.7의 `WindowDragOver`가 그 창의 구독 노드에 옵니다(iPadOS의 `UIDropInteraction`, Android의 `OnDragListener`). 합치기는 데스크톱과 같습니다. 끌리는 것이 창이 아니라 시스템의 끌어 놓기에 실린 탭이면(Android, iPadOS) `WindowDragOver`의 `window`는 탭이 지나는 창, 곧 받는 창의 `Window` 노드 id이고, 어느 탭인지는 끌어 놓기의 내용이 나릅니다. 탭이 나온 창 자신은 판정에서 빠집니다 `[leader, 2026-11-23]`.
 
 #### 53.8 프로그램으로 옮기기와 크기 바꾸기
 
@@ -5069,15 +5069,16 @@ Electron 앱(VS Code)과 브라우저가 하는 일입니다. 탭을 잡고 창 
 **Android.**
 
 - 창 하나가 Activity 하나이고, 모든 Activity가 같은 프로세스에서 Host 하나와 노드 표 하나를 나눠 씁니다. Host의 수명은 Activity가 아니라 프로세스의 것입니다. 첫 Activity가 Host를 초기화하고, 뒤의 Activity는 이미 있는 Host에 자기 `Window` 노드의 하위를 그리는 `ComposeView`를 붙입니다. PR-5의 "Activity가 프로세스와 루프를 소유한다"는 첫 Activity가 그 일을 시작한다는 뜻으로 읽고, Activity 하나가 끝나도 Host를 닫지 않습니다.
-- 첫 `Window` 노드는 앱을 연 Activity가 그립니다. 그 뒤의 `Window` 노드마다 Renderer는 창 Activity를 `FLAG_ACTIVITY_NEW_DOCUMENT | FLAG_ACTIVITY_MULTIPLE_TASK`로 띄우고, 분할 화면을 지원하는 기기에서는 `FLAG_ACTIVITY_LAUNCH_ADJACENT`를 더합니다. 그래서 창마다 최근 작업에 따로 나타나고, 분할 화면, 자유 형태 창, 큰 화면의 데스크톱 창 모드(Android 16)에서 따로 놓입니다. 인텐트는 `Window` 노드 id와 `RestoreKey`를 싣습니다.
+- 첫 `Window` 노드는 앱을 연 Activity가 그립니다. 그 뒤의 `Window` 노드마다 Renderer는 창 Activity를 `FLAG_ACTIVITY_NEW_DOCUMENT | FLAG_ACTIVITY_MULTIPLE_TASK`로 띄우고, 분할 화면을 지원하는 기기에서는 `FLAG_ACTIVITY_LAUNCH_ADJACENT`를 더합니다. 다만 여는 창이 자유 형태 창일 때 `Position`이 있는 창은 나란히 요청하지 않습니다. 나란히 요청하면 시스템이 위치와 크기를 버리고, 여는 창이 자유 형태가 아니면 나란히 요청하지 않아도 시스템이 위치를 쓰지 않기 때문입니다([leader 승인], darkpyonix leader, 2026-12-26, #1234). 여는 창이 자유 형태인지 알려 주는 공개 API가 없어 창 크기로 판단합니다. 멀티 윈도 상태이고 가로와 세로가 모두 화면보다 작으면 자유 형태로 보므로, 화면의 가로나 세로를 꽉 채운 자유 형태 창은 알아보지 못하고 나란히 요청합니다. 그래서 창마다 최근 작업에 따로 나타나고, 분할 화면, 자유 형태 창, 큰 화면의 데스크톱 창 모드(Android 16)에서 따로 놓입니다. 인텐트는 `Window` 노드 id와 `RestoreKey`를 싣습니다.
 - 창 Activity는 앱 빌드가 매니페스트에 선언합니다(PR-5.1의 생성된 `MainActivity`와 같은 경로, `documentLaunchMode`와 `resizeableActivity`). 앱 개발자가 손으로 적지 않습니다.
 - **설정 변경으로 Activity가 다시 만들어져도 창은 같은 창입니다.** 노드 표와 Host가 프로세스에 남으므로(PR-5), 새 Activity는 `savedInstanceState`의 노드 id로 같은 `Window` 노드를 다시 그립니다. `WindowClosed`도 `WindowRequested`도 가지 않습니다.
 - 프로세스가 죽은 뒤 시스템이 최근 작업에서 창 Activity를 되살리면, Host는 처음부터 다시 만들어지고 Renderer는 인텐트의 `RestoreKey`로 `WindowRequested`를 보냅니다. 상태를 되살리는 것은 PR-5대로 앱의 `SaveState` 몫입니다.
 - 첫 창이 아닌 Activity에서 뒤로 가기는 `WindowCloseRequested`이고, 최근 작업에서 밀어 닫으면 `WindowClosed`입니다. 앱이 `Window` 노드를 지우면 Renderer가 그 Activity를 `finishAndRemoveTask`로 닫습니다.
+- 런처에서 시작한 Activity가 그릴 수 있는 `Window` 노드를 찾지 못하면(사용자가 창을 모두 닫았는데 프로세스가 남은 경우) Renderer는 빈 키로 `WindowRequested`를 보냅니다. 그 Activity는 앱이 그 배치에서 넣은 `Window` 노드를 그리고, 앱이 넣지 않으면 그 Activity만 `finish`로 닫힙니다. 다른 살아 있는 Activity가 그리는 창은 그릴 수 있는 창이 아니므로, 첫 창이 닫히고 다른 창이 열려 있을 때의 런처 시작도 그 창을 가져가지 않고 같은 요청을 보내며, 앱이 답하지 않아도 열린 창과 그 작업은 그대로 남습니다(iOS와 같아서 앱은 한곳에서 정합니다) `[leader, 2026-11-23]`.
 
 **iOS와 iPadOS.**
 
-- 앱은 `UIApplicationSupportsMultipleScenes`를 켭니다(앱 빌드가 `Info.plist`에 넣습니다). 창 하나가 `UIWindowScene` 하나이고, 장면마다 `ComposeUIViewController`가 그 `Window` 노드의 하위를 그립니다. 모든 장면이 Host 하나와 메인 스레드 하나를 씁니다.
+- 여러 창을 쓰는 앱은 `Dioxus.toml`의 `[ios.plist]`에 `UIApplicationSceneManifest`의 `UIApplicationSupportsMultipleScenes`와 `NSUserActivityTypes`의 `dev.darkpyonix.composerust.window`를 적습니다. dx는 빌드 스크립트가 끝난 뒤 `Info.plist`를 쓰므로 crate가 대신 넣을 수 없습니다. `[leader, 2026-12-23]` 창 하나가 `UIWindowScene` 하나이고, 장면마다 `ComposeUIViewController`가 그 `Window` 노드의 하위를 그립니다. 모든 장면이 Host 하나와 메인 스레드 하나를 씁니다.
 - 첫 `Window` 노드는 앱을 연 장면이 그립니다. 그 뒤의 `Window` 노드마다 Renderer는 `requestSceneSessionActivation`으로 새 장면을 요청하고, 요청에 노드 id와 `RestoreKey`를 실은 `NSUserActivity`를 붙입니다.
 - **iPadOS**는 Split View, Slide Over, Stage Manager에서 장면들을 나란히 보여 줍니다.
 - **iPhone**도 장면 여럿을 가질 수 있지만 한 번에 하나만 보입니다. 거기서 "새 창 열기"는 **새 장면으로 넘어가는 것**입니다. 새 장면이 앞에 오고 전에 보이던 장면은 배경으로 갑니다. 그 창은 `WindowFocusChanged(0)`을 받고 닫히지 않으며, 앱 전환기에서 다시 고를 수 있습니다. 끌어서 떼어 내기는 없습니다(53.7.1).
@@ -5129,7 +5130,7 @@ Electron 앱(VS Code)과 브라우저가 하는 일입니다. 탭을 잡고 창 
 | 속성 | `TearOffKey` | 168 | 문자열. 창이 아닌 노드에 붙음 |
 
 - `SetWindow`의 방식과 마지막 창 정책은 기존 레코드의 `resizable` 낱말(`u16`)의 남는 비트에 싣습니다. 0비트가 `resizable`, 8에서 11비트가 방식(`Single=0`, `Windows=1`), 12에서 15비트가 `LastWindowClosed`(`Exit=0`, `KeepRunning=1`)입니다. 그 밖의 비트가 서 있으면 `ProtocolError`입니다.
-- `WindowRequested`와 `ApplicationReopen`은 루트의 이벤트라 `node_id`와 `handler_id`가 모두 0입니다. 나머지 창 이벤트는 `Window` 노드의 id를 `node_id`로, 그 노드에 등록된 핸들러 id를 `handler_id`로 싣습니다. `WindowDragOver`는 구독한 노드의 id를 싣고 끌리는 창의 id는 페이로드에 있습니다.
+- `WindowRequested`와 `ApplicationReopen`은 루트의 이벤트라 `node_id`와 `handler_id`가 모두 0입니다. 나머지 창 이벤트는 `Window` 노드의 id를 `node_id`로, 그 노드에 등록된 핸들러 id를 `handler_id`로 싣습니다. `WindowDragOver`는 구독한 노드의 id를 `node_id`로 싣습니다. 페이로드의 `window`는 창이 끌릴 때는 끌리는 창의 id이고, 시스템의 끌어 놓기에 실린 탭이 지날 때(Android, iPadOS)는 그 탭을 받는 창의 id입니다(53.7.1). `[leader, 2026-12-23]`
 - 속성 번호는 150에서 시작하는 새 블록입니다. 140에서 142가 마지막 블록의 끝이고, 143에서 149는 그 블록의 몫으로 남깁니다.
 
 #### 53.11 수용 기준
@@ -5151,7 +5152,7 @@ Rust 테스트와 Kotlin 인터프리터 테스트는 CI의 "Test"에서, 창을
 13. Web 렌더러에서 둘째 `Window` 노드는 `WindowUnavailable` 한 건을 받고, 첫째 창은 그대로 그려집니다(fr53_unsupported_platform_reports_unavailable).
 14. 창 셋이 열린 장면에서 정상 상태 프레임의 Host 할당이 0이고 프레임 시간이 NFR-9 예산 안입니다. 둘째 창을 여는 데 드는 메모리를 플랫폼마다 재어 이 항목에 기록합니다.
     - **macOS(Kotlin/Native, Apple Silicon, 2026-11-13, #405).** `scripts/parity/macos-windows.sh`로 다중 창 픽스처를 창 1, 2, 3개로 띄우고 30초 쉬게 해 잰 값입니다. 유휴 CPU는 1.03%, 1.07%, 1.16%(다시 잰 값 0.70%, 0.94%, 1.03%), 쉬는 동안의 초당 프레임은 0.63, 0, 0(다시 잰 값 0.07, 0, 0), 메모리 풋프린트는 44, 51, 71MB(다시 잰 값 43, 57, 71MB)입니다. 둘째 창은 7MB와 14MB로 재졌습니다. 메인 런 루프의 60Hz 타이머가 장면들을 돌리므로(포크가 `NSApplication.run()` 아래에서 창 이벤트를 비우지 않음) 이 값에는 그 타이머가 들어 있습니다. Host 할당과 프레임 시간은 이 측정에 들어 있지 않습니다.
-15. **Android(에뮬레이터, 계측 테스트).** 둘째 `Window` 노드를 넣으면 같은 프로세스에 둘째 Activity가 따로의 작업(`ActivityManager.appTasks`가 둘)으로 뜨고, 한 Activity의 핸들러가 쓴 상태가 다른 Activity의 화면에 같은 배치로 반영됩니다(fr53_android_second_window_is_a_second_activity). 둘째 Activity를 회전시켜도 같은 노드 id를 그리고 상태가 남으며 `WindowClosed`, `WindowRequested`가 가지 않습니다(fr53_android_recreation_keeps_the_window). 뒤로 가기는 `WindowCloseRequested`, 노드를 지우면 Activity가 끝나고 작업이 사라집니다(fr53_android_back_and_remove_close_the_activity). 태블릿 에뮬레이터(API 33 이상)에서 `TearOffKey` 노드를 UiAutomator로 끌어 분할 자리에 놓으면 `WindowRequested`가 그 키로 오고, 자유 형태 창을 켠 에뮬레이터에서 `Position`과 `Size`가 처음 크기로 쓰입니다(fr53_android_drag_to_split_requests_a_window, fr53_android_launch_bounds_follow_position_and_size).
+15. **Android(에뮬레이터, 계측 테스트).** 둘째 `Window` 노드를 넣으면 같은 프로세스에 둘째 Activity가 따로의 작업(`ActivityManager.appTasks`가 둘)으로 뜨고, 한 Activity의 핸들러가 쓴 상태가 다른 Activity의 화면에 같은 배치로 반영됩니다(fr53_android_second_window_is_a_second_activity). 둘째 Activity를 회전시켜도 같은 노드 id를 그리고 상태가 남으며 `WindowClosed`, `WindowRequested`가 가지 않습니다(fr53_android_recreation_keeps_the_window). 뒤로 가기는 `WindowCloseRequested`, 노드를 지우면 Activity가 끝나고 작업이 사라집니다(fr53_android_back_and_remove_close_the_activity). 태블릿 에뮬레이터(API 35 이상)에서 `TearOffKey` 노드를 UiAutomator로 끌어 분할 자리에 놓으면 `WindowRequested`가 그 키로 오고, 자유 형태 창을 켠 에뮬레이터에서 `Position`과 `Size`가 처음 크기로 쓰입니다(fr53_android_drag_to_split_requests_a_window, fr53_android_launch_bounds_follow_position_and_size).
 16. **iPadOS(iPad 시뮬레이터, XCUITest).** 둘째 `Window` 노드를 넣으면 `connectedScenes`가 둘이 되고 두 장면이 같은 상태를 그립니다(fr53_ipados_second_window_is_a_second_scene). 장면의 연결 끊김과 다시 이음을 장면 대리자 호출로 재현했을 때 같은 노드 id와 상태를 그립니다(fr53_ios_scene_reconnect_keeps_the_window). `TearOffKey` 노드의 끌기가 키를 실은 `NSUserActivity`를 등록하고(fr53_ipados_tear_off_registers_a_user_activity), 화면 가장자리로 끌어 놓으면 `WindowRequested`가 그 키로 옵니다(fr53_ipados_drop_at_edge_requests_a_window).
 17. **iOS(iPhone 시뮬레이터).** 둘째 `Window` 노드를 넣으면 새 장면이 앞에 오고, 전 장면은 `WindowFocusChanged(0)`을 받고 닫히지 않습니다. `TearOffKey` 노드는 끌기를 시작하지 않습니다(fr53_iphone_new_window_switches_scene).
 18. 프로세스를 죽인 뒤 Android의 최근 작업과 iOS의 장면 세션에서 창을 되살리면 `RestoreKey`로 `WindowRequested`가 오고, 앱이 그 배치에서 넣은 노드가 그 창에 그려집니다. 넣지 않으면 그 창은 닫힙니다(fr53_restored_window_is_matched_by_restore_key).
@@ -6640,6 +6641,96 @@ DOM에서 `tabindex`와 `onkeydown`을 가진 요소는 자기가 포커스를 �
 4. 부모 레이아웃 관점에서는 `UnboundedWidth` 노드의 레이아웃 크기가 부모의 제약 폭으로 유지됩니다 (`fr87_unbounded_width_layout_clamped_to_parent`).
 5. 슬롯보다 넓은 내용물은 슬롯에 맞춰 잘려 그려집니다. 슬롯의 오른쪽 가장자리 바로 바깥 픽셀은 내용물의 색이 아니라 뒤의 바탕색입니다 (`fr87_unbounded_width_content_is_clipped_to_the_slot`).
 
+### FR-94 앱 크레이트의 iOS 번들: 패키징 도구 `compose-rust-ios` (`Agreed`, [leader, 2026-12-04, 이슈 #1172])
+
+요청한 쪽: Ember iOS 클라이언트(darkpyonix-ember#1333, FR-L36.1). 지금 iOS 번들을 만드는 길은 이 저장소의 `renderer/desktop/scripts/build-sample-ios.sh`뿐이고, 그 스크립트에는 `samples/<name>`과 샘플의 번들 식별자가 박혀 있다. `compose-rust/build.rs`는 iOS에서 렌더러를 링크하지 않으므로(`RendererLinkage::Provided`) 렌더러를 앱에 넣는 일이 사용자 몫으로 남아 있고, FR-22.4의 표도 iOS를 "사용자 경로 없음"으로 적는다. 이 FR은 크레이트를 쓰는 아무 앱이 저장소 파일 없이 iOS `.app`과 `.ipa`를 만드는 길이다. FR-22.6(이 저장소 샘플의 데스크톱 릴리스)의 하위가 아니다.
+
+#### 94.1 결정
+
+1. **도구의 형태는 실행 파일이다(Q1 (a)).** `compose-rust/ios-tool/`의 작은 크레이트 `compose-rust-ios`가 같은 이름의 실행 파일을 내고, `compose-rust`와 같은 버전으로 crates.io에 나간다(`cargo install compose-rust-ios`). 저장소 스크립트가 아닌 이유는 FR-22.4가 적은 대로 저장소에만 있는 스크립트는 크레이트만 쓰는 사람에게 없기 때문이다. 별도 크레이트인 이유는 설정 읽기와 JSON에 드는 의존성을 라이브러리 `compose-rust`의 의존성 그래프에 넣지 않기 위해서다. `dx`가 링크 단계를 부를 수 있게 되면 같은 코드를 그 안으로 옮긴다.
+2. **`main`은 도구가 링크 때 만든다(Q2 (b)).** 앱은 `main.c`를 들고 다니지 않는다. 도구가 `compose_rust_ios_main`(`compose_rust::ios_main!`이 내는 기호)을 부르는 작은 C `main`을 생성해 같이 컴파일한다. 크레이트의 staticlib 안에 `main`을 두지 않는 이유는 다른 진입점을 쓰려는 앱에서 기호가 충돌하기 때문이다.
+3. **저장소 밖 크레이트의 시험은 `scripts/tests/ios-bundle-fixture`로 한다(Q3).** 경로 의존 없이 릴리스된 `compose-rust` 버전만 고정한 작은 크레이트다. Ember를 CI에 끌어오면 다른 저장소의 비밀과 일정에 묶인다.
+4. **App Store 업로드는 도구가 하지 않는다(Q4, 리더 결정).** 도구는 서명한 `.app`과 `.ipa`까지 만든다. 업로드는 계정 자격 증명을 다뤄야 하므로 앱의 CI가 자기 비밀로 `xcrun altool`이나 `notarytool`을 부른다. Ember는 자기 CI에서 이렇게 올린다. 이것은 남은 일이 아니라 경계다.
+5. **iOS Info.plist 템플릿은 포크에 둔다(Q5).** FR-22.6.11과 같은 규칙이다. 템플릿은 core-extended의 `extended/packaging/templates/ios-Info.plist.in`이고, `scripts/packaging-templates/`의 고정 복사본으로 이 저장소에 온다. 도구 크레이트는 그 파일을 바이트 그대로 하나 더 들고 있다(출판된 크레이트는 저장소 디렉터리를 읽을 수 없다).
+6. **최소 iOS 기본값은 15.0이다(Q6).** `[ios] minimum_os`로 올릴 수 있고, 렌더러가 15.0으로 링크되어 있으므로 그보다 낮은 값은 거부한다.
+
+#### 94.2 동작
+
+1. **입력.** 앱 크레이트의 `Cargo.toml`(`--manifest-path`, 기본은 현재 디렉터리), 대상(`--target sim`이 `aarch64-apple-ios-sim`, `--target device`가 `aarch64-apple-ios`, 기본 `sim`), 프로파일(`--release`). 하위 명령 `build`가 기본이다.
+2. **설정.** 앱 설정은 그 크레이트의 `Dioxus.toml`에서 읽는다. `[application] name`, `[bundle] identifier`, `version`(없으면 크레이트 버전), `icon`, 그리고 새 표 `[ios]`의 `minimum_os`(기본 15.0), `device_family`(기본 `[1, 2]`), `display_name`(기본 `name`), `build_number`(기본 `1`), `launch_screen`(컴파일한 `.storyboardc`의 경로), `icon`(`[bundle] icon`보다 먼저), `signing_identity`, `provisioning_profile`, `entitlements`. 샘플과 데스크톱 패키저가 읽는 파일과 같으므로 앱이 같은 사실을 두 곳에 적지 않는다.
+3. **검사 먼저.** 잘못된 식별자, 버전, 빌드 번호, 최소 OS, 기기 종류, 1024px가 아닌 아이콘, 장치 빌드의 빠진 서명 사실은 어떤 파일도 쓰기 전에 거부하고, 설정해야 할 키 이름을 적는다(22.6.3과 같은 규칙).
+4. **앱 크레이트 빌드.** `cargo build --target <대상> --lib`로 staticlib을 만든다. 크레이트 유형에 `staticlib`이 없으면 빌드 전에 `[lib] crate-type`에 넣을 줄을 알려 주고 멈춘다.
+5. **렌더러.** 앱이 고정한 `compose-rust` 버전의 iOS XCFramework를 받는다. 레지스트리 버전이면 그 버전의 릴리스 자산 `compose-rust-renderer-v<버전>-ios.tar.gz`를 먼저 보고, git이나 경로 의존이면 `renderer-dev` 릴리스의 `compose-rust-renderer-schema-<해시>-ios.tar.gz`를 먼저 본다. 어느 쪽이든 `.sha256`과 대조한 뒤 풀고, 자산 안의 `schema-hash.txt`가 크레이트의 `schema-hash.txt`와 같아야 쓴다. 풀어 둔 곳은 `target/compose-rust-ios/renderer/<자산 이름>/`이다. sha256이 맞지 않으면 바로 멈추고, 스키마 해시가 다르면 다른 쪽 자산을 보고 그것도 아니면 멈춘다. 멈출 때는 받은 값과 기대한 값을 둘 다 적는다. `--renderer <경로>`는 XCFramework나 `libcompose_rust_renderer.a`와 `schema-hash.txt`가 있는 디렉터리를 받아 내려받기를 건너뛴다(이 저장소의 CI가 쓴다). 그때도 스키마 해시는 대조한다.
+6. **링크.** XCFramework에서 대상에 맞는 조각을 고르고, 생성한 `main`과 앱의 staticlib과 함께 `xcrun clang -target arm64-apple-ios<min>[-simulator]`로 링크한다. `-Wl,-export_dynamic`이 들어간다. 렌더러가 `compose_rust_host_*`를 `dlsym`으로 찾기 때문이다. 프레임워크 목록과 `-lc++ -lsqlite3 -lz`는 지금 샘플 스크립트의 것이다.
+7. **Info.plist.** 포크의 템플릿을 채운 뒤 더하기만 한다(FR-22.6.11의 규칙). 반드시 들어가는 키: `CFBundleExecutable`, `CFBundleIdentifier`, `CFBundleName`, `CFBundleDisplayName`, `CFBundleShortVersionString`, `CFBundleVersion`, `CFBundlePackageType APPL`, `LSRequiresIPhoneOS`, `MinimumOSVersion`, `UIDeviceFamily`(기본 `[1, 2]`), `UILaunchScreen`, `CADisableMinimumFrameDurationOnPhone true`(없으면 Compose가 시작하지 않는다). 아이콘이 있으면 `CFBundleIcons`와 `CFBundleIcons~ipad`, 장치 빌드면 `UIRequiredDeviceCapabilities arm64`, `launch_screen`이 있으면 `UILaunchStoryboardName`을 더한다. 아이콘은 1024px PNG 하나에서 `actool`로 `Assets.car`를 만든다. 같은 입력은 같은 바이트의 Info.plist를 만든다.
+8. **서명.**
+   - 시뮬레이터: ad hoc(`codesign --force --sign -`). 실패하면 멈춘다.
+   - 장치: `signing_identity`와 `provisioning_profile`이 있어야 한다. 프로파일을 `embedded.mobileprovision`으로 넣고, 엔타이틀먼트는 앱의 `entitlements` 파일에 프로파일의 것을 합쳐(앱이 적은 키가 이긴다) `codesign --sign <identity> --entitlements`로 서명한다.
+   - 훅: `--sign-command <명령>`이 있으면 위 단계를 건너뛰고 `.app` 경로를 마지막 인자로 그 명령을 한 번 부른다(fastlane match, CI 키체인 등). 이때 장치 빌드도 서명 사실을 요구하지 않는다. 자격 증명은 도구가 다루지 않는다.
+   - `--ipa`면 서명한 `.app`을 `Payload/`에 넣어 `.ipa`로 묶는다. 업로드는 하지 않는다(94.1.4).
+9. **출력.** `target/<대상>/<프로파일>/bundle/ios/<name>.app`(와 `--ipa`면 `<name>.ipa`), 그리고 각 산출물의 `.sha256`. `.app`의 `.sha256`은 번들 안 모든 파일의 sha256을 경로 순으로 적은 목록이다. 실패는 종료 코드 1과 `error:`, 고칠 방법이 있으면 `fix:` 줄이다.
+10. **샘플.** `build-sample-ios.sh`는 이 도구를 부르는 몇 줄이 되고, 샘플의 `ios/main.c`는 없어진다. FR-22.4 표의 "iOS: 사용자 경로 없음" 행은 이 FR이 `Done`이 될 때 고친다.
+
+와이어는 바뀌지 않는다. 스키마도 경계 함수도 그대로다. 렌더러 쪽 변경은 iOS 자산에 `schema-hash.txt`를 넣는 것(`build-ios.sh`가 쓰고 `.github/scripts/package-ios-renderer.sh`가 묶는다) 하나다.
+
+#### 94.3 수용 기준
+
+1. 설정 읽기와 Info.plist 채우기가 단위 시험으로 확인된다. 필수 키가 모두 있고 `UIDeviceFamily`가 `[1, 2]`이며 같은 입력은 같은 바이트다(`fr94_info_plist_has_every_required_key`, `fr94_info_plist_is_deterministic`). 도구가 든 템플릿은 고정 복사본과 같은 바이트다(`fr94_the_tool_template_is_the_pinned_copy`).
+2. 잘못된 식별자나 빠진 서명 사실은 어떤 파일도 쓰기 전에 키 이름과 함께 거부된다(`fr94_bad_settings_are_refused_before_any_file_is_written`, `fr94_device_build_without_identity_names_the_key`).
+3. 렌더러 자산의 sha256이나 스키마 해시가 맞지 않으면 두 값을 적고 멈춘다(`fr94_renderer_checksum_mismatch_stops`, `fr94_renderer_schema_mismatch_stops`).
+4. CI(macOS 러너): `samples/academic`을 `--target sim`으로 묶은 `.app`이 FR-95의 `compose-rust-ios run`으로 시뮬레이터에서 첫 프레임까지 뜬다(`fr94_sample_bundle_runs_on_the_simulator`). `test-samples.yml`의 "Build the sample (iOS, simulator)" 잡이 이 도구를 부르는 `build-sample-ios.sh`를 쓴다.
+5. CI: `--target device`로 링크까지 되고, 서명 사실이 없으면 2번대로 멈추며, `--sign-command`에 기록용 명령을 주면 그 명령이 `.app` 경로로 한 번 불린다(`fr94_sign_command_hook_receives_the_app`).
+6. CI: `codesign --verify --deep --strict`가 시뮬레이터 번들에서 통과하고, `nm -gU`로 본 실행 파일의 동적 기호표에 `compose_rust_host_*`가 있다(`fr94_host_symbols_are_exported`).
+7. 저장소 밖 크레이트 `scripts/tests/ios-bundle-fixture`가 저장소 파일 없이 크레이트 버전 고정만으로 같은 결과를 낸다(`fr94_out_of_tree_crate_bundles_with_the_released_renderer`). 릴리스 자산이 `schema-hash.txt`를 가진 첫 버전부터, 그 버전의 태그에서 돈다.
+
+#### 94.4 손으로 확인하는 것
+
+- 실제 기기 설치와 실행, TestFlight 업로드는 Apple 개발자 계정과 인증서가 있어야 하므로 손으로 확인하고 날짜, 기기, iOS 버전을 이 항목에 적는다. CI에는 그 비밀이 없다. 업로드는 앱의 CI가 한다(94.1.4).
+- 아이콘과 실행 화면이 기기 홈 화면과 앱 전환기에서 맞게 보이는지.
+
+### FR-95 앱을 iOS 시뮬레이터에서 띄우고 확인하는 `compose-rust-ios run` (`Agreed`, [leader, 2026-12-04, 이슈 #1174])
+
+요청한 쪽: Ember iOS CI(darkpyonix-ember#1333, macos-26 러너의 "Build iOS app (simulator)" 잡). 지금 시뮬레이터를 다루는 코드는 `renderer/desktop/scripts/ios-smoke-test.sh`에만 있고, 첫 프레임 판정이 smoke 호스트가 찍는 줄과 고정 `sleep 3`에 묶여 있어 다른 앱에는 쓸 수 없다. 이 FR은 앱마다 시뮬레이터 다루는 코드를 다시 쓰지 않게 한다. FR-94와 짝이지만 따로 둔다. 번들을 다른 방법으로 만든 앱도 쓸 수 있어야 하기 때문이다.
+
+#### 95.1 결정
+
+1. **도구의 형태는 FR-94 실행 파일의 하위 명령이다(Q1 (a)).** `compose-rust-ios run`. 한 번 설치로 둘 다 얻고, 종료 코드와 장치 고르기를 단위 시험할 수 있다.
+2. **탭과 입력 흉내는 이 FR에 없다(Q2, 리더 결정).** `simctl`에는 탭 명령이 없고, 탭과 입력은 XCUITest(FR-53이 이미 쓴다)의 몫이다. 이 도구는 기동, 첫 프레임, 앱이 찍는 표지, 스크린샷까지다. 이것은 남은 일이 아니라 경계다. 사람이 만져야 하는 확인은 `--keep-running`으로 띄워 둔 앱에서 한다.
+3. **렌더러가 표준 오류에 시험 표지를 찍는다(Q3).** 환경 변수로만 켜진다. 로그 문구 맞추기보다 튼튼하고, 꺼진 상태의 비용은 분기 하나다. 경계에 시험용 진입점을 더하는 대안은 PR-2상 SPEC 변경이 필요하고 더 무겁다.
+4. **샘플은 첫 화면에서 `test_marker("ready")`를 부른다(Q4).** 샘플 CI가 사용자와 같은 방법으로 도구를 쓰고, 복사되는 샘플이 앱이 따라 할 예가 된다.
+
+#### 95.2 동작
+
+1. **입력.** `.app` 경로(필수), `--device "<이름>"`(기본: 가장 새 iOS 런타임의 첫 iPhone), `--runtime <iOS 버전>`, `--env KEY=VALUE`(여러 번, `SIMCTL_CHILD_KEY`로 넘긴다), `--arg <값>`(실행 인자, 여러 번), `--screenshot <경로>`(여러 장이면 `--screenshot-every <ms> --frames <n>`), `--timeout <초>`(기본 180), `--expect-mark <이름>`(여러 번), `--allow-protocol-error`, `--keep-running`, `--erase`(실행 전 `simctl erase`), `--out <경로>`.
+2. **순서.** 장치를 찾고, 그 이름의 장치가 없을 때만 만든다(`simctl create`). 꺼져 있으면 부팅하고 `bootstatus -b`로 기다린다. 같은 식별자로 이미 설치된 앱을 지우고 설치한 뒤 `launch --console-pty --terminate-running-process`로 띄운다. 띄울 때 `SIMCTL_CHILD_COMPOSE_RUST_TEST_MARKERS=1`을 늘 넘긴다.
+3. **표지.** 환경 `COMPOSE_RUST_TEST_MARKERS`가 켜지면(비어 있지 않고 `0`이 아님) 다음 줄이 표준 오류에 한 번씩 찍힌다.
+   - `compose-rust: host-init`: iOS 렌더러가 Host를 시작하고 첫 배치를 적용한 직후.
+   - `compose-rust: first-frame <width>x<height>`: 첫 배치가 적용된 화면을 Compose가 처음 그린 다음 프레임(점 단위 창 크기).
+   - `compose-rust: protocol-error <code>`: 렌더러가 Host에 `ProtocolError`를 보고할 때마다.
+   - `compose-rust: mark <이름>`: 앱 Rust 코드가 `compose_rust::test_marker("<이름>")`을 부를 때마다. 모든 대상에서 같다.
+   환경이 없으면 아무것도 찍지 않는다. 공유 인터프리터는 바뀌지 않는다. iOS 쪽은 `renderer/ios/src/IosTestMarkers.kt`가 Host 연결을 감싸 보고를 보고, 첫 프레임은 뷰 컨트롤러의 내용에서 본다.
+4. **기다림과 단언.** `first-frame`이 `--timeout` 안에 오지 않으면 시간 초과다. `first-frame`이 왔어도 `--expect-mark`가 모두 오지 않으면 단언 실패다. `protocol-error`가 하나라도 오면 단언 실패다(`--allow-protocol-error`로 끈다). 성공 조건이 차기 전에 앱이 끝나면 앱이 죽은 것이다.
+5. **결과.** 종료 코드 0 성공, 1 단언 실패, 2 시간 초과, 3 앱이 죽음, 4 환경 문제(Xcode, 런타임, 장치 없음). 출력 디렉터리(기본 `target/compose-rust-ios/run/<UTC 시각>/`)에 콘솔 로그 `console.log`, 스크린샷, 실패하면 크래시 보고서와 통합 로그 마지막 2분 `unified.log`, 그리고 기계가 읽는 `result.json`(종료 코드, 결과 이름, 표지와 그 시각, 장치, 런타임, 스크린샷, 메시지)이 남는다. 고칠 방법이 있는 실패는 `fix:` 줄을 붙인다.
+6. **마치기.** `--keep-running`이 없으면 앱을 끝내고, 이 명령이 부팅한 장치만 종료한다. 이미 켜져 있던 장치는 그대로 둔다.
+7. **`ios-smoke-test.sh`.** 장치 고르기, 부팅, 설치, 실행, 로그 수집을 이 명령에 맡기고 smoke 전용 단언(측정 일치, `--await-click`의 탭)만 남긴다. smoke 호스트는 표지가 켜지면 측정이 맞을 때 `mark measure`를, 탭을 받으면 `mark clicked`를 찍는다. `test-native-renderer.yml`의 잡 이름은 그대로다.
+
+와이어는 바뀌지 않는다. 표지는 프로토콜이 아니라 표준 오류의 텍스트다. Rust API는 `pub fn compose_rust::test_marker(name: &str)` 하나다. 꺼져 있으면 원자 읽기 하나로 끝난다.
+
+#### 95.3 수용 기준
+
+1. 선택지 해석과 `SIMCTL_CHILD_` 변환, 장치 고르기 규칙(가장 새 런타임의 첫 iPhone)이 `simctl list -j` 고정 출력으로 단위 시험된다(`fr95_env_is_passed_with_the_simctl_child_prefix`, `fr95_default_device_is_the_newest_iphone`).
+2. 종료 코드 표가 가짜 `xcrun`(PATH 앞의 기록용 스크립트)으로 다섯 경우 모두 확인되고, 각 경우의 `result.json`이 같은 코드를 적는다(`fr95_exit_codes_distinguish_timeout_crash_and_assertion`).
+3. iOS 렌더러 시험: 표지 환경이 켜지면 `host-init`, `first-frame` 순으로 한 번씩 찍히고, 꺼지면 아무것도 찍히지 않는다(`fr95_ios_markers_print_only_when_asked`). Rust 쪽 `test_marker`도 같다(`fr95_test_marker_prints_only_when_asked`).
+4. CI(macOS 러너, 시뮬레이터): FR-94로 묶은 `samples/academic`이 `run --expect-mark ready --screenshot`으로 0을 내고 스크린샷이 생긴다(`fr95_sample_runs_to_its_first_frame_on_the_simulator`).
+5. CI: 시작하자마자 `panic!`하는 고정 앱 `scripts/tests/ios-crash-fixture`에서 종료 코드 3이고 출력 디렉터리에 크래시 보고서나 통합 로그가 있다(`fr95_a_crashing_app_reports_its_crash`).
+6. `ios-smoke-test.sh`가 이 명령 위에서 지금과 같은 단언(측정 일치)으로 통과한다.
+7. FR-93(#1173)의 기준 9가 이 도구로 돈다(`fr93_ios_app_goes_to_background_and_back_on_the_simulator`).
+
+#### 95.4 손으로 확인하는 것
+
+- 탭과 입력은 자동화하지 않는다(95.1.2). `--keep-running`으로 띄워 둔 앱을 사람이 만진다.
+- Ember 쪽 macos-26 러너에서 Ember 앱이 같은 명령으로 도는 것은 Ember CI가 확인하고, 그 첫 성공 실행의 링크를 이 항목에 적는다.
+
 ### FR-97 디버거 스택 프레임 줄 색 역할 (`Draft`, 이슈 #1082, [leader, 2026-12-11])
 
 디버거가 멈춘 줄과 사용자가 고른 프레임의 줄을 Code-OSS처럼 글자 밑의 반투명 색으로 칠합니다. 지금은 그 역할이 없어 Ember가 거터 화살표 색(`Tertiary`)을 줄 배경으로 씁니다.
@@ -6734,7 +6825,15 @@ pub fn power_mode() -> PowerMode;
 | Android | `android.media.MediaPlayer`(의존성 0) | `AndroidView(TextureView)`. ExoPlayer(media3)는 HLS/DASH가 필요해질 때 PR-5의 Maven 좌표로 더하고 그때 크기를 잰다 |
 | Windows | Media Foundation `IMFMediaEngine`(Windows 8 이상) | `TransferVideoFrame`으로 BGRA 텍스처에 받고 CPU로 한 번 복사한다 |
 | Linux | GStreamer를 실행 중에 연다(`dlopen`), `playbin` + `appsink` | `appsink`의 RGBA 프레임을 복사한다. 열 수 없으면 `MediaError(Unavailable)`이고 대체 내용을 그린다 |
-| 웹 | 문서의 숨긴 `<video>`, `<audio>` 요소 | `<video>`를 2D 캔버스에 그리고 픽셀을 한 번 복사한다 |
+| 웹 | 문서의 숨긴 `<video>`, `<audio>` 요소 | `<video>`의 현재 그림을 `VideoFrame`으로 워커에 넘기고, 워커가 BGRA 픽셀로 바꿔 돌려주면 Skia 메모리로 한 번 복사한다. `VideoFrame`이 없는 브라우저는 `MediaError(Unavailable)`이고 대체 내용을 그린다 |
+
+웹의 영상 경로(`Agreed`, 이슈 #1249, [leader, 2026-12-23]):
+
+- **이유.** 메인 스레드에서 그림을 꺼내면 어느 방법이든 1080p에서 프레임당 8~9.5 ms가 들어 예산(3.33 ms)을 넘는다. 또 Skia는 BGRA로 그리므로 RGBA 그림은 그릴 때마다 형식을 바꾼다. 그래서 꺼내기와 BGRA 변환을 모두 워커에서 한다.
+- **지연.** 워커에 있는 그림은 한 번에 하나이고, 그동안 나온 그림은 가장 새 것만 이어서 보낸다. 그림은 약 10 ms 늦게 오므로 한 화면 프레임 늦게 보일 수 있다. 소리는 늦지 않는다.
+- **지원하지 않는 브라우저.** `VideoFrame`은 Chrome과 Edge 94, Firefox 130, Safari 16.4부터 있다. 그보다 오래된 브라우저의 `VideoPlayer`는 `MediaError(Unavailable)`이고 대체 내용을 그린다. BGRA로 바로 꺼내지 못하는 브라우저(Safari, Chrome과 Edge 94~126)에서는 워커가 `OffscreenCanvas`로 읽어 빨강과 파랑을 바꾼다.
+- **워커를 막는 보안 정책.** 워커는 `blob:` 주소로 만든다. 페이지의 콘텐츠 보안 정책(`worker-src`)이 이를 막으면 역시 `MediaError(Unavailable)`이고 대체 내용을 그린다. 영상을 쓰는 페이지는 `worker-src blob:`을 허용해야 한다.
+- `AudioPlayer`는 워커를 쓰지 않으므로 위의 제한을 받지 않는다.
 
 웹뷰는 쓰지 않는다. 웹 대상의 `<video>`와 `<audio>`는 Renderer가 이미 도는 문서의 요소다. 데스크톱이나 모바일에서 웹뷰(FR-92의 `WebView` 포함)로 미디어를 트는 길은 금지다.
 

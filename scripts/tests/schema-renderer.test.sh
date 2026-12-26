@@ -87,6 +87,7 @@ nfr16_ios_package_names_the_release_asset() {
         mkdir -p "$build/$slice"
         echo archive > "$build/$slice/libcompose_rust_renderer.a"
         echo "// header" > "$build/$slice/libcompose_rust_renderer_api.h"
+        echo 0x62b9a55ed371acad > "$build/$slice/schema-hash.txt"
     done
     mkdir -p "$work/ios-bin"
     cat > "$work/ios-bin/xcodebuild" <<'XC'
@@ -105,6 +106,12 @@ XC
         test "$(cut -d' ' -f1 < "$tarball.sha256")" = "$(sha "$tarball")"
     expect "it holds the XCFramework under the same name" \
         bash -c "tar -tzf '$tarball' | grep -q '^compose-rust-renderer-v0.0.13-ios.xcframework/'"
+    expect "it says which schema the renderer was generated from" \
+        test "$(tar -xzOf "$tarball" schema-hash.txt)" = 0x62b9a55ed371acad
+    echo 0x0000000000000001 > "$build/simulator/schema-hash.txt"
+    expect "slices of two schemas are refused" \
+        bash -c "! PATH='$work/ios-bin:$PATH' '$repo_root/.github/scripts/package-ios-renderer.sh' x '$build' '$work/ios-out-3' 2>/dev/null"
+    cp "$build/device/schema-hash.txt" "$build/simulator/schema-hash.txt"
     expect "a missing slice is refused" \
         bash -c "rm '$build/device/libcompose_rust_renderer.a'; ! PATH='$work/ios-bin:$PATH' '$repo_root/.github/scripts/package-ios-renderer.sh' x '$build' '$work/ios-out-2' 2>/dev/null"
 }

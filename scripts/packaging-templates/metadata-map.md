@@ -42,12 +42,17 @@ Derived placeholders (computed by the implementation, never read from the app):
 | `{{app_id}}` | MSIX application id: `name` reduced to ASCII letters and digits, `App` if it does not start with a letter |
 | `{{min_windows}}` / `{{max_windows_tested}}` | `10.0.17763.0` / `10.0.26100.0` |
 | `{{min_macos}}` | `13.0` |
+| `{{display_name}}` | iOS `CFBundleDisplayName`, the name under the home screen icon; default `name` |
+| `{{ios_platform}}` | `iPhoneOS` for a device build, `iPhoneSimulator` for the simulator |
+| `{{min_ios}}` | `MinimumOSVersion`, default `15.0`, the version the renderer is linked for and the lowest accepted |
+| `{{upgrade_code}}` | MSI `UpgradeCode` GUID derived deterministically (UUID v5) from `{{identifier}}` |
 
 How each value maps per format:
 
 | Format | name | identifier | version | icon | description |
 |---|---|---|---|---|---|
 | `.app` / `.dmg` / `.pkg` | `CFBundleName`, `CFBundleDisplayName` | `CFBundleIdentifier` | `CFBundleShortVersionString` | `AppIcon.icns` (`CFBundleIconFile`) | `.dmg` volume name only; `.pkg` product title |
+| iOS `.app` / `.ipa` (`ios-Info.plist.in`) | `CFBundleName`, `CFBundleDisplayName` (`{{display_name}}`) | `CFBundleIdentifier` | `CFBundleShortVersionString` | `Assets.car` from the one PNG (`CFBundleIcons`, an addition) | none |
 | `.AppImage` (Velopack) | `Name=` in the `.desktop` file (`--packTitle`) | `.desktop` file name, `Icon=` (`--packId`) | `--packVersion` | `.DirIcon` and `{{identifier}}.png` at the AppDir root | none (vpk writes `Comment=` from the title and version) |
 | `.deb` / `.rpm` | `Package`/`Name` (lowercased, `-`) | desktop file name | `Version` | hicolor icons | `Description` |
 | Flatpak | `<name>` in metainfo | manifest `id`, desktop and metainfo file names | metainfo `<release version>` | `share/icons/hicolor/<size>/apps/{{identifier}}.png` | metainfo `<summary>` and `<description>` |

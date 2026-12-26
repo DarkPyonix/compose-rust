@@ -1,0 +1,5 @@
+[application]
+name = "LifecycleFixture"
+
+[bundle]
+identifier = "dev.darkpyonix.composerust.tests.lifecyclefixture"

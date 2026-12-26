@@ -7,7 +7,7 @@
 # calls `compose_rust_renderer_run` from `main`, and none of that changes on iOS. If the
 # same file draws the same tree on both platforms, the C ABI really is the same.
 #
-# Usage: ios-smoke-test.sh [--device-name "iPhone 16"] [--screenshot <path>]
+# Usage: ios-smoke-test.sh [--device-name "<simulator>"] [--screenshot <path>]
 #                          [--await-click [seconds]] [--navigation] [--lifecycle]
 #
 # --lifecycle puts another application in front and comes back, and fails unless the host
@@ -38,7 +38,7 @@ die() {
     exit 1
 }
 
-device_name="iPhone 16"
+device_name=""
 screenshot=""
 await_click=0
 await_seconds=120
@@ -89,7 +89,7 @@ xcrun clang \
     -framework UIKit -framework Foundation -framework CoreGraphics -framework CoreText \
     -framework CoreFoundation -framework QuartzCore -framework Metal -framework MetalKit \
     -framework CoreServices -framework ImageIO -framework UniformTypeIdentifiers \
-    -framework AudioToolbox -framework AVFoundation -framework CoreMedia -framework Security
+    -framework AudioToolbox -framework AVFoundation -framework CoreMedia -framework MediaPlayer -framework Security
 
 cat > "$app/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -112,128 +112,85 @@ cat > "$app/Info.plist" <<PLIST
 </plist>
 PLIST
 
-# Every one of these pipelines can legitimately match nothing, and this script runs under
-# `set -e` with `pipefail`, which turns "grep found no lines" into a silent abort with no
-# message at all. That is not hypothetical: a runner image whose newest simulator was an
-# iPhone 17 killed this script here, two seconds after a successful link, printing nothing,
-# and the failure read as a linker problem for a day. `|| true` keeps the lookup a lookup,
-# so the explanation below is the thing that actually reports the problem.
-requested_device_name="$device_name"
-available="$(xcrun simctl list devices available || true)"
-device="$(printf '%s\n' "$available" | grep -F "$device_name (" | head -1 |
-    sed -E 's/.*\(([-0-9A-F]{36})\).*/\1/' || true)"
-
-if [[ -z "$device" ]]; then
-    # Any iPhone will do: this test proves the C ABI and that the renderer draws, neither
-    # of which depends on the model. Pinning a model that the runner image has since
-    # dropped would fail for a reason that has nothing to do with the code under test.
-    fallback_line="$(printf '%s\n' "$available" | grep -E '^    iPhone .*\(' | head -1 || true)"
-    device="$(printf '%s\n' "$fallback_line" |
-        sed -E 's/.*\(([-0-9A-F]{36})\).*/\1/' || true)"
-    if [[ -n "$device" ]]; then
-        device_name="$(printf '%s\n' "$fallback_line" | sed -E 's/^ *(.*) \(([-0-9A-F]{36})\).*/\1/')"
-        echo "==> '$requested_device_name' is not available here, using $device_name" >&2
-    fi
-fi
-
-[[ -n "$device" ]] || die "no iPhone simulator is available" \
-    "Wanted '$requested_device_name' and found no iPhone at all. Available devices:" \
-    "$(printf '%s\n' "$available")"
-
-echo "==> booting $device_name ($device)"
-xcrun simctl boot "$device" 2>/dev/null || true
-xcrun simctl bootstatus "$device" -b >/dev/null
-
-# `simctl boot` boots the device headless. Nothing is on screen until Simulator.app
-# is running and showing this device, which is invisible to a screenshot-only run
-# and the reason --await-click had nothing to tap.
+# Everything from here is compose-rust-ios run, the simulator runner applications use:
+# it picks or makes the device, boots it, installs and launches the bundle with the
+# renderer's test markers on, and waits for the renderer to say it drew its first frame.
+# What is left here is what only the smoke host can say: that the measure round trip
+# agreed, with --await-click that a tap reached it, and with --lifecycle that it heard the
+# application leave the screen and come back.
+out="$PROJECT_DIR/build/ios/smoke-run"
+rm -rf "$out"
+run_args=(run "$app" --out "$out" --expect-mark measure)
+[[ -n "$device_name" ]] && run_args+=(--device "$device_name")
+[[ -n "$screenshot" ]] && run_args+=(--screenshot "$screenshot")
+(( navigation )) && run_args+=(--env COMPOSE_RUST_SMOKE_NAVIGATION=1)
 if (( await_click )); then
-    open -a Simulator --args -CurrentDeviceUDID "$device"
-    for _ in $(seq 1 20); do
-        pgrep -q -x Simulator && break
-        sleep 1
-    done
-    pgrep -q -x Simulator || die "Simulator.app did not start, so there is no window to tap"
-fi
-
-echo "==> installing and launching"
-xcrun simctl uninstall "$device" "$BUNDLE_ID" >/dev/null 2>&1 || true
-xcrun simctl install "$device" "$app"
-log="$PROJECT_DIR/build/ios/smoke-console.log"
-# simctl passes anything prefixed SIMCTL_CHILD_ through to the app it launches.
-if (( navigation )); then
-    export SIMCTL_CHILD_COMPOSE_RUST_SMOKE_NAVIGATION=1
-fi
-xcrun simctl launch --console-pty --terminate-running-process "$device" "$BUNDLE_ID" \
-    >"$log" 2>&1 &
-launch_pid=$!
-
-# The renderer never returns from run() on iOS (UIApplicationMain owns the process), so the
-# test waits for the window to come up rather than for the process to exit. A freshly
-# booted simulator on a busy CI runner has taken longer than 30 seconds to bring the app's
-# first line out, so the wait is two minutes and ends as soon as the line appears.
-for _ in $(seq 1 120); do
-    grep -q "compose_rust_host_init" "$log" 2>/dev/null && break
-    sleep 1
-done
-# And for the first frame after it, which is where the host makes its measure round trip.
-for _ in $(seq 1 15); do
-    grep -q "compose_rust_renderer_measure:" "$log" 2>/dev/null && break
-    sleep 1
-done
-sleep 3
-
-if (( await_click )); then
-    echo
-    echo "==> tap 'click me' in the simulator (waiting up to ${await_seconds}s)"
-    for _ in $(seq 1 "$await_seconds"); do
-        grep -q "dispatch_event: click" "$log" 2>/dev/null && break
-        sleep 1
-    done
+    # simctl has no tap command, so a person taps; Simulator.app has to be showing the
+    # device for there to be anything to tap.
+    open -a Simulator
+    run_args+=(--expect-mark clicked --timeout "$(( await_seconds + 120 ))")
+    echo "==> tap 'click me' in the simulator (waiting up to ${await_seconds}s after start)"
 fi
 
 if (( lifecycle )); then
+    run_args+=(--expect-mark background --expect-mark foreground)
+fi
+
+repo_root="$(cd "$PROJECT_DIR/.." && pwd)"
+log="$out/console.log"
+said="$PROJECT_DIR/build/ios/smoke-run.log"
+# Built first, so that the run in the background below starts at once and what cargo says
+# is not mixed with what the run says.
+(cd "$repo_root" && cargo build --quiet --release --package compose-rust-ios)
+"$repo_root/target/release/compose-rust-ios" "${run_args[@]}" 2>"$said" &
+run_pid=$!
+
+# Waits up to $1 seconds for the mark $2, and gives up as soon as the run has ended.
+await_mark() {
+    local waited
+    for (( waited = 0; waited < $1; waited++ )); do
+        grep -q "compose-rust: mark $2" "$log" 2>/dev/null && return 0
+        kill -0 "$run_pid" 2>/dev/null || return 1
+        sleep 1
+    done
+    return 1
+}
+
+# When either wait fails there is nothing to do here: the run is still watching for the
+# marks and says which one never came.
+if (( lifecycle )) && await_mark 180 measure; then
     # Another application in front sends this one to the background, and launching it again
-    # while it runs brings it back. The host prints what it hears of each.
+    # while it runs brings it back. The host marks each as it hears it.
+    device="$(sed -nE 's/^==> launching .* \(([-0-9A-Fa-f]{36})\)$/\1/p' "$said" | head -1)"
+    [[ -n "$device" ]] || { kill "$run_pid" 2>/dev/null || true; die "the run did not name its simulator" "Output: $said"; }
     echo "==> putting Safari in front, then coming back"
     xcrun simctl launch "$device" com.apple.mobilesafari >/dev/null
-    for _ in $(seq 1 30); do
-        grep -q "lifecycle Background" "$log" 2>/dev/null && break
-        sleep 1
-    done
-    xcrun simctl launch "$device" "$BUNDLE_ID" >/dev/null
-    for _ in $(seq 1 30); do
-        grep -q "lifecycle Foreground" "$log" 2>/dev/null && break
-        sleep 1
-    done
+    if await_mark 30 background; then
+        xcrun simctl launch "$device" "$BUNDLE_ID" >/dev/null
+    fi
 fi
 
-if [[ -n "$screenshot" ]]; then
-    xcrun simctl io "$device" screenshot "$screenshot"
-    echo "screenshot: $screenshot"
+code=0
+wait "$run_pid" || code=$?
+cat "$said" >&2
+if [[ $code -ne 0 ]]; then
+    [[ -f "$log" ]] && cat "$log"
+    case $code in
+        1) die "a mark the run waits for never came, or a protocol error was reported" "Result: $out/result.json" ;;
+        2) die "the renderer drew no first frame in time" "Result: $out/result.json" ;;
+        3) die "the smoke host ended before it was done" \
+            "Crash reports and the simulator log are in $out" ;;
+        *) die "compose-rust-ios run could not run the smoke host (exit $code)" "Result: $out/result.json" ;;
+    esac
 fi
 
-kill "$launch_pid" 2>/dev/null || true
-xcrun simctl terminate "$device" "$BUNDLE_ID" >/dev/null 2>&1 || true
-
-echo
-cat "$log"
-if ! grep -q "compose_rust_host_init" "$log"; then
-    # An empty console says nothing about why. A crash leaves a report, and the unified log
-    # keeps what the process said before it died, so both go into the job output.
-    echo "==> crash reports for $BUNDLE_ID"
-    ls -t "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | grep -i "smoke\|compose" | head -3 |
-        while read -r report; do sed -n '1,60p' "$HOME/Library/Logs/DiagnosticReports/$report"; done
-    echo "==> simulator log for the app (last two minutes)"
-    xcrun simctl spawn "$device" log show --last 2m --style compact \
-        --predicate "process CONTAINS[c] 'smoke' OR subsystem CONTAINS[c] 'compose'" 2>/dev/null | tail -60
-    die "the renderer never called compose_rust_host_init" "Console log: $log"
-fi
 # The host measures its own label twice from inside a frame, once as text and once as the
 # node the renderer drew, and the two answers have to be the same numbers.
 grep -q "compose_rust_renderer_measure: agree" "$log" || die \
     "the measure round trip did not agree, or never ran" \
     "Console log: $log"
+grep -q "compose_rust_host_init" "$log" || die \
+    "the renderer never called compose_rust_host_init" "Console log: $log"
 if (( await_click )); then
     grep -q "dispatch_event: click" "$log" || die \
         "no tap reached the host within ${await_seconds}s" \

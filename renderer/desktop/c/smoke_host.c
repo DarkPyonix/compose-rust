@@ -61,7 +61,7 @@ enum {
 /* PropertyKind tags. */
 enum {
     PROP_TEXT = 1, PROP_ON_CLICK = 5, PROP_TYPE_ROLE = 13, PROP_FONT_SIZE = 14,
-    PROP_ARRANGEMENT = 22, PROP_SELECTED_INDEX = 42, PROP_ICON = 60, PROP_FONT = 100
+    PROP_ARRANGEMENT = 22, PROP_SELECTED_INDEX = 42, PROP_ICON = 60, PROP_FONT = 110
 };
 /* PropertyValue tags. */
 enum { VALUE_TEXT = 1, VALUE_INTEGER = 3, VALUE_FLOAT = 4, VALUE_BYTES = 5 };
@@ -194,6 +194,20 @@ static void end_batch(void) {
 static int want_navigation(void) {
     const char *flag = getenv("COMPOSE_RUST_SMOKE_NAVIGATION");
     return flag != NULL && flag[0] == '1' && flag[1] == '\0';
+}
+
+/*
+ * The marks compose-rust-ios run waits on, the stand-in for compose_rust::test_marker: one
+ * line on standard error, only when COMPOSE_RUST_TEST_MARKERS is set to something other
+ * than empty or 0.
+ */
+static void test_mark(const char *name) {
+    const char *flag = getenv("COMPOSE_RUST_TEST_MARKERS");
+    if (flag == NULL || flag[0] == '\0' || (flag[0] == '0' && flag[1] == '\0')) {
+        return;
+    }
+    fprintf(stderr, "compose-rust: mark %s\n", name);
+    fflush(stderr);
 }
 
 /* COMPOSE_RUST_SMOKE_IME=1 adds the text field on any platform. */
@@ -579,6 +593,9 @@ static void measure_round_trip(void) {
     int agree = status == 0 && same(&results[0], &results[1]) && same(&results[2], &results[3]);
     printf("compose_rust_renderer_measure: %s\n", agree ? "agree" : "disagree");
     fflush(stdout);
+    if (agree) {
+        test_mark("measure");
+    }
 }
 
 /* A monotonic clock in nanoseconds, for timing the sidebar below. */
@@ -697,6 +714,7 @@ HOST_EXPORT int32_t compose_rust_host_dispatch_event(
         printf("compose_rust_host_dispatch_event: lifecycle %s\n",
                kind == EVENT_LIFECYCLE_STOP ? "Background" : "Foreground");
         fflush(stdout);
+        test_mark(kind == EVENT_LIFECYCLE_STOP ? "background" : "foreground");
         out->ptr = NULL;
         out->len = 0;
         out->result = 0;
@@ -707,6 +725,8 @@ HOST_EXPORT int32_t compose_rust_host_dispatch_event(
     build_label_update(label);
     snprintf(measured_label, sizeof measured_label, "%s", label);
     printf("compose_rust_host_dispatch_event: click %d\n", clicks);
+    fflush(stdout);
+    test_mark("clicked");
     out->ptr = batch_bytes;
     out->len = batch_length;
     out->result = 1;

@@ -26,8 +26,10 @@ agent="compose-rust-release-workflow"
 # How long to wait for the index to serve a just-published version.
 index_wait_seconds="${INDEX_WAIT_SECONDS:-900}"
 
-# Dependency order: compose-rust names compose-rust-macros by version.
-crates=(compose-rust-macros compose-rust)
+# Dependency order: compose-rust names compose-rust-macros by version. compose-rust-ios
+# depends on neither; it goes last so a failed library publish does not leave a tool out
+# for a version whose library is missing.
+crates=(compose-rust-macros compose-rust compose-rust-ios)
 
 version_of() {
     cargo metadata --no-deps --format-version 1 |

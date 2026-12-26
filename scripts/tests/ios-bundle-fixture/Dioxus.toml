@@ -1,0 +1,5 @@
+[application]
+name = "BundleFixture"
+
+[bundle]
+identifier = "dev.darkpyonix.composerust.tests.bundlefixture"

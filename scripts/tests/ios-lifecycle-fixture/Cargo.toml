@@ -1,0 +1,16 @@
+# An application that prints a mark each time the Host hears the application went to the
+# background or came back, so compose-rust-ios run can watch a real round trip on the
+# simulator. Its own workspace, built against this checkout's compose-rust.
+[package]
+name = "ios-lifecycle-fixture"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+
+[dependencies]
+compose-rust = { path = "../../../compose-rust" }
+
+[workspace]
