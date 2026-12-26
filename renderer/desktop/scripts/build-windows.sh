@@ -47,13 +47,9 @@ bash "$PROJECT_DIR/scripts/require-symlinks.sh"
 REPO_DIR="$(cd "$PROJECT_DIR/.." && pwd)"
 LIBRARY_NAME="libcompose_rust_renderer"
 
-die() {
-    echo "error: $1" >&2
-    shift
-    local line
-    for line in "$@"; do echo "       $line" >&2; done
-    exit 1
-}
+# die, tool_path, and finding the toolchain, the klibs and the compiler: shared with
+# test-windows.sh, which links the tests of this renderer the same way.
+source "$SCRIPT_DIR/windows-konan.sh"
 
 optimization="-g"
 build_type="debug"
@@ -68,35 +64,7 @@ done
 konan_target="mingw_x64"
 amper_platform="mingwX64"
 
-case "$(uname -s)" in
-    MINGW*|MSYS*|CYGWIN*) host=windows ;;
-    Darwin) host=macos ;;
-    Linux) host=linux ;;
-    *) die "this script does not know the host $(uname -s)" ;;
-esac
-
-# What a native Windows tool is handed: a path it can open. Forward slashes, because the
-# compiler's argument files read a backslash as an escape.
-tool_path() {
-    if [[ "$host" == windows ]]; then cygpath -m "$1"; else echo "$1"; fi
-}
-
-# Windows puts an app execution alias named python3 on PATH when no interpreter is
-# installed, which opens the Store rather than running anything: `command -v` finds it,
-# and it answers to `--version` with nothing useful and exit code 0, so a plain existence
-# check is not enough. A real interpreter is the one that prints its own version.
-PYTHON=""
-for candidate in python3 python; do
-    found="$(command -v "$candidate" || true)"
-    if [[ -n "$found" ]] && "$found" --version >/dev/null 2>&1; then
-        PYTHON="$found"
-        break
-    fi
-done
-[[ -n "$PYTHON" ]] || die "no working python3 on PATH" \
-    "fix-mingw-objects.py rewrites the renderer object with it." \
-    "A python3 found on PATH that does nothing useful is the Store's app execution" \
-    "alias; install Python and put it ahead of that alias."
+PYTHON="$(find_python)"
 
 KOTLIN_WRAPPER="$PROJECT_DIR/kotlin"
 [[ -x "$KOTLIN_WRAPPER" ]] || die "$KOTLIN_WRAPPER is missing or not executable" \
@@ -123,66 +91,26 @@ echo "==> publishing the fork's window modules"
 "$PROJECT_DIR/scripts/publish-window.sh" > "$LOG_DIR/publish-window.log" 2>&1 ||
     { tail -60 "$LOG_DIR/publish-window.log" >&2; die "could not publish the fork's window modules" "Full log: $LOG_DIR/publish-window.log"; }
 
-# 1. The module, with the debug log that names every klib the compile resolved. The link step
-# has to be handed exactly what the compile used, not a list kept by hand. The task directory
-# is found without regard to case, for the reason build-linux.sh gives.
+# 1. The module, with the debug log that names every klib the compile resolved. The task has to
+# actually run, so what an earlier build left of it goes first.
 build_log="$LOG_DIR/$amper_platform-build.log"
 task_dir_name="_windows_compile${amper_platform}Debug"
-compile_task_dirs() {
-    [[ -d "$PROJECT_DIR/build/tasks" ]] || return 0
-    find "$PROJECT_DIR/build/tasks" -mindepth 1 -maxdepth 1 -type d -iname "$task_dir_name"
-}
-# The compile has to actually run: an up-to-date task logs no arguments.
-while IFS= read -r stale; do rm -rf "$stale"; done < <(compile_task_dirs)
-echo "==> kotlin build -m windows -m staticlib-windows ($amper_platform)"
-(cd "$PROJECT_DIR" && "$KOTLIN_WRAPPER" --log-level=debug build -m windows -m staticlib-windows) \
+forget_task "$task_dir_name"
+# Web content or not, as COMPOSE_RUST_WEBVIEW asks (scripts/webview-variant.sh).
+source "$PROJECT_DIR/scripts/webview-variant.sh"
+webview_variant_begin "$PROJECT_DIR/windows"
+# The two compile tasks and not `build`: `build` also links the module's test executable,
+# and a MinGW link has no Skia to give it (Skia and skiko's C++ half are MSVC, linked by the
+# Host). The names are the ones the toolchain gives the tasks, with the platform capitalised.
+compile_tasks=(":windows:compile${amper_platform^}Debug" ":staticlib-windows:compile${amper_platform^}Debug")
+echo "==> kotlin task ${compile_tasks[*]}"
+(cd "$PROJECT_DIR" && "$KOTLIN_WRAPPER" --log-level=debug task "${compile_tasks[@]}") \
     >"$build_log" 2>&1 || { tail -80 "$build_log" >&2; die "the windows module did not compile" "Full log: $build_log"; }
 
-klibs="$(while IFS= read -r dir; do
-    if [[ -f "$dir/windows.klib" ]]; then echo "$dir/windows.klib"; fi
-done < <(compile_task_dirs))"
-klib_count="$(printf '%s' "$klibs" | grep -c . || true)"
-[[ "$klib_count" -eq 1 ]] || die \
-    "expected one windows.klib in a build/tasks directory named $task_dir_name (any case), found $klib_count" \
-    "Found: ${klibs:-nothing}" \
-    "Directories under $PROJECT_DIR/build/tasks: $(ls "$PROJECT_DIR/build/tasks" 2>/dev/null | tr '\n' ' ')" \
-    "Full log: $build_log"
-klib="$klibs"
-
-# The block of compiler arguments that names this target, as build-linux.sh reads it. A log
-# written on Windows ends its lines with a carriage return, which is taken off first, and
-# names the project's own outputs with either slash.
+klib="$(task_klib "$task_dir_name" windows.klib "$build_log")"
 libraries_file="$LOG_DIR/$amper_platform-libraries.txt"
-tr -d '\r' <"$build_log" | awk -v target="-target=$konan_target" '
-    /^[A-Z]+ / {
-        if (wanted) { for (i = 1; i <= count; i++) print libraries[i] }
-        wanted = 0; count = 0
-        collecting = /Native metadata compilation args/
-        next
-    }
-    collecting && $0 == target { wanted = 1 }
-    collecting && /^-library=/ { libraries[++count] = substr($0, 10) }
-    END { if (wanted) { for (i = 1; i <= count; i++) print libraries[i] } }
-' | grep -vE '[/\\]build[/\\]tasks[/\\]' | sort -u > "$libraries_file" || true
-[[ -s "$libraries_file" ]] || die "could not read the resolved klib list for $konan_target out of $build_log" \
-    "The Kotlin Toolchain changed its debug output; update the awk block in this script."
-
-# The Kotlin/Native compiler the toolchain wrapper unpacked, for whichever machine this is.
-konan_home=""
-case "$host" in
-    macos) caches=("$HOME/Library/Caches/JetBrains/Kotlin/extract.cache") ;;
-    linux) caches=("$HOME/.cache/JetBrains/Kotlin/extract.cache") ;;
-    windows) caches=("$(cygpath -u "${LOCALAPPDATA:-$HOME/AppData/Local}")/JetBrains/Kotlin/extract.cache") ;;
-esac
-for cache in "${caches[@]}"; do
-    for candidate in "$cache"/*kotlin-native-prebuilt-*.d; do
-        [[ -f "$candidate/bin/konanc" || -f "$candidate/bin/konanc.bat" ]] && konan_home="$candidate"
-    done
-done
-[[ -n "$konan_home" ]] || die "no Kotlin/Native compiler in the toolchain cache (${caches[*]})" \
-    "It is unpacked by the first 'kotlin build' of a native module."
-konanc="$konan_home/bin/konanc"
-[[ "$host" == windows ]] && konanc="$konan_home/bin/konanc.bat"
+resolved_klibs "$build_log" "$konan_target" "$libraries_file"
+konanc="$(find_konanc)"
 
 # 2. The static library. The entry points are the main module and the renderer a library, so
 # the generated header holds the two boundary functions and nothing else (build-linux.sh says
@@ -194,12 +122,10 @@ entry_source="$PROJECT_DIR/staticlib-windows/src/WindowsEntryPoints.kt"
 arguments="$LOG_DIR/$amper_platform-konanc.args"
 {
     printf '%s\n' -produce static -target "$konan_target" "$optimization" \
-        -module-name compose_rust_renderer -opt-in kotlin.experimental.ExperimentalNativeApi
+        -module-name compose_rust_renderer -opt-in kotlin.experimental.ExperimentalNativeApi \
+        -opt-in kotlin.native.SymbolNameIsInternal
     echo "\"-library=$(tool_path "$klib")\""
-    while IFS= read -r line; do
-        [[ "$host" == windows ]] && line="$(cygpath -m "$line")"
-        echo "\"-library=$line\""
-    done < "$libraries_file"
+    library_arguments "$libraries_file"
     echo "\"$(tool_path "$entry_source")\""
     echo "-o"
     echo "\"$(tool_path "$output")\""
@@ -285,8 +211,28 @@ c_dir="$("$PROJECT_DIR/../scripts/fetch-fork-window.sh")/extended/window/windows
 [[ -f "$c_dir/win32_window.c" ]] || die "the pinned fork commit has no extended/window/windows-shared/c/win32_window.c"
 compile "$c_dir/win32_window.c" "$OUT_DIR/native/win32_window.obj" "/I$(tool_path "$c_dir")"
 compile "$c_dir/win32_notifications.c" "$OUT_DIR/native/win32_notifications.obj"
+# The media keys and the Now Playing flyout, beside the toasts and by the same means.
+compile "$c_dir/win32_media_controls.c" "$OUT_DIR/native/win32_media_controls.obj" "/I$(tool_path "$c_dir")"
 compile "$c_dir/win32_file_dialog.c" "$OUT_DIR/native/win32_file_dialog.obj" "/I$(tool_path "$c_dir")"
+# The window's DirectComposition calls, the fork's one C++ file. No exceptions and no RTTI, so
+# it needs no C++ runtime: what it calls is COM, and dcomp.dll is loaded when it runs.
+[[ -f "$c_dir/win32_dcomp.cpp" ]] || die "the pinned fork commit has no extended/window/windows-shared/c/win32_dcomp.cpp"
+compile "$c_dir/win32_dcomp.cpp" "$OUT_DIR/native/win32_dcomp.obj" "/I$(tool_path "$c_dir")" \
+    /std:c++17 /GR- /EHs-c-
+# The window's DirectManipulation half, which turns a trackpad's two-finger scroll into a pan:
+# win32_window.c calls its dxc_dm_* functions, so the window does not link without it. C++
+# built the same way as the DirectComposition file, COM and no C++ runtime of its own.
+[[ -f "$c_dir/win32_direct_manipulation.cpp" ]] ||
+    die "the pinned fork commit has no extended/window/windows-shared/c/win32_direct_manipulation.cpp"
+compile "$c_dir/win32_direct_manipulation.cpp" "$OUT_DIR/native/win32_direct_manipulation.obj" \
+    "/I$(tool_path "$c_dir")" /std:c++17 /GR- /EHs-c-
 compile "$PROJECT_DIR/windows/native/mingw_bridge.c" "$OUT_DIR/native/mingw_bridge.obj"
+# Windows' own AVIF decoder through WIC, for a machine with the AV1 extension.
+compile "$PROJECT_DIR/windows/native/dxc_wic_avif.c" "$OUT_DIR/native/dxc_wic_avif.obj"
+# And the one the renderer carries for a machine without it: libavif with dav1d, and the
+# renderer's C that hands them to it. See scripts/build-avif.sh.
+bash "$PROJECT_DIR/scripts/build-avif.sh" --target windows-x64 --out "$OUT_DIR/avif" >"$LOG_DIR/avif.log" 2>&1 ||
+    { tail -40 "$LOG_DIR/avif.log" >&2; die "the AVIF decoder did not build" "Full log: $LOG_DIR/avif.log"; }
 # Skia's ICU data, compiled in by the fork's skiko build (embedded_icu.obj), so no icudtl.dat sits
 # beside the executable. Taken as it is built: the fork compiles it with the flags clang 19 needs.
 cp "$SKIKO_OUT/embedded_icu.obj" "$OUT_DIR/native/embedded_icu.obj"
@@ -301,8 +247,34 @@ rm -rf "$OUT_DIR/static-ucrt"
 # does not: it travels in the rlib to every application. Whole, because nothing calls into
 # the ICU loader or the initialiser the bridge registers, and a member nothing calls is a
 # member the linker leaves out.
-(cd "$OUT_DIR/native" && "$llvm_ar" rcs dxc-windows-native.lib win32_window.obj \
-    win32_notifications.obj win32_file_dialog.obj mingw_bridge.obj embedded_icu.obj)
+# The webview C of a renderer with web content: the fork's WebView2 host, compiled against the
+# WebView2 SDK, and the SDK's static loader beside it for the Host to link, so no
+# WebView2Loader.dll ships. The runtime itself is found and loaded at the first `WebView` node.
+rm -f -- "$OUT_DIR/native/WebView2LoaderStatic.lib"
+webview_objects=()
+if webview_variant_on; then
+    webview_dir="$(dirname "$c_dir")/../windows-webview"
+    webview2_sdk="$BUILD_DIR/webview2-sdk"
+    bash "$webview_dir/fetch-webview2-sdk.sh" "$webview2_sdk" || die "could not fetch the WebView2 SDK"
+    compile "$webview_dir/c/win32_webview.cpp" "$OUT_DIR/native/win32_webview.obj" \
+        "/I$(tool_path "$webview_dir/cinterop/include")" "/I$(tool_path "$webview2_sdk/include")" \
+        /std:c++17 /GR- /EHs-c-
+    cp "$webview2_sdk/x64/WebView2LoaderStatic.lib" "$OUT_DIR/native/"
+    webview_objects=(win32_webview.obj)
+fi
+# The AVIF decoders are in it too, WIC's and the one the renderer carries (libavif with
+# dav1d), so both register themselves when the program starts.
+(cd "$OUT_DIR/native" && {
+    echo "create dxc-windows-native.lib"
+    for object in win32_window.obj win32_dcomp.obj win32_direct_manipulation.obj win32_notifications.obj win32_media_controls.obj \
+        win32_file_dialog.obj mingw_bridge.obj embedded_icu.obj dxc_wic_avif.obj \
+        ${webview_objects[@]+"${webview_objects[@]}"}; do
+        echo "addmod $object"
+    done
+    echo "addlib $(tool_path "$OUT_DIR/avif/dxc_avif.lib")"
+    echo "save"
+    echo "end"
+} | "$llvm_ar" -M)
 cp "$SKIKO_OUT/skiko-bridges.lib" "$OUT_DIR/skiko/"
 cp "$SKIKO_OUT"/skia/*.lib "$OUT_DIR/skiko/"
 
@@ -317,6 +289,14 @@ for symbol in compose_rust_renderer_run compose_rust_renderer_request_frame; do
         die "$archive does not export $symbol" \
             "Check the @CName annotations in staticlib/src/IosEntryPoints.kt."
 done
+# The same for what runs before main. Nothing calls these, so one the compiler left out is
+# missed by no link: the AVIF decoders were never registered that way.
+initialisers="$("$nm_tool" "$(tool_path "$OUT_DIR/native/dxc-windows-native.lib")" 2>/dev/null | tr -d '\r' || true)"
+for symbol in dxc_avif_install_entry dxc_wic_install_entry init_cpu_model_entry; do
+    grep -qE " [RD] $symbol\$" <<<"$initialisers" ||
+        die "dxc-windows-native.lib has no $symbol" \
+            "The compiler left out an initialiser that has to run before main."
+done
 
 # The schema this renderer was generated from, written beside it, so the Host's build script
 # can see the two disagree, and so the release can package the kit as it does the others.
@@ -328,6 +308,7 @@ schema_hash_decimal="$(
 [[ -n "$schema_hash_decimal" ]] || die "could not read SCHEMA_HASH from desktop/src/protocol/Protocol.gen.kt"
 # printf rather than awk: the hash fills all 64 bits and awk works in doubles.
 printf '0x%016x\n' "$schema_hash_decimal" > "$OUT_DIR/schema-hash.txt"
+webview_variant_mark "$OUT_DIR"
 
 echo
 echo "$OUT_DIR"

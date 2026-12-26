@@ -85,10 +85,15 @@ else
     echo "skipped the accounting: no C compiler"
 fi
 
-# What a message does, between its definition and the closing brace at the margin.
+# What a function or a message does, between its definition and the closing brace at the
+# margin. A message (`- (...)`) is read from the window's view, DxcView, only: other views in
+# the file (the native view slots' root among them) define messages of the same name.
 body() {
     awk -v pattern="$1" '
-        index($0, pattern) { inside = 1 }
+        BEGIN { message = (substr(pattern, 1, 3) == "- (") }
+        /^@implementation DxcView([ \t]|$)/ { view = 1 }
+        /^@end/ { view = 0 }
+        (view || !message) && index($0, pattern) { inside = 1 }
         inside { print }
         inside && /^}/ { exit }
     ' "$source_file"
@@ -103,7 +108,8 @@ after="$(sed -n '/dxc_draw_frame(dxc_draw_thread)/=' <<< "$resized" | head -1)"
 [[ -n "$before" && -n "$after" && "$before" -lt "$after" ]] ||
     fail "setFrameSize draws before it has told the layer the new size"
 
-grep -q 'viewWillStartLiveResize' "$source_file" && grep -q 'presentsWithTransaction = !dxc_legacy_resize()' "$source_file" ||
+started="$(body '- (void)viewWillStartLiveResize')"
+grep -q 'presentsWithTransaction = YES' <<< "$started" ||
     fail "a live resize does not present with the transaction"
 grep -q 'viewDidEndLiveResize' "$source_file" && grep -q 'presentsWithTransaction = NO' "$source_file" ||
     fail "the end of a live resize does not go back to presenting on its own"

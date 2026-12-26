@@ -25,10 +25,42 @@ const LAST_OPTIONAL_PROPERTY: u16 = PropertyKind::Variant as u16;
 /// and got the Renderer's default instead. A list of runs has no such value. Empty and
 /// absent are the same state, so the first empty one is worth no record.
 const SPANS_BIT: u32 = 63;
+/// A count that is absent is not a count of 0, so only `None` is neutral for it. Its own bit:
+/// sharing one with another property outside the range would let one clear the other's.
+const COUNT_BIT: u32 = 61;
+
+/// The bit that tracks whether a button currently carries a kind.
+///
+/// Outside the range for the same reason, and safe for the same one: a button kind is a
+/// role tag, its values start at 1, and the Renderer reads both 0 and nothing as the
+/// standard button. So a button that names no kind sends no record, and one that drops
+/// its kind sends the zero once.
+const BUTTON_KIND_BIT: u32 = 62;
 
 /// How many Modifier slots a node has. The slot numbers are assigned in `modifier_for`,
 /// and this is one past the last of them.
-const MODIFIER_SLOTS: usize = 42;
+const MODIFIER_SLOTS: usize = 45;
+
+/// Owner tag for an unwritten or cleared Modifier slot. Any attribute that writes a slot
+/// stores a non-zero tag scoped to that slot, so clearing one attribute never clears a
+/// partner that shares the same slot.
+const OWNER_NONE: u8 = 0;
+
+/// Single-owner tag for shadow and background-brush slots, which have no partner
+/// attributes sharing their slots.
+const OWNER_LAYER: u8 = 1;
+
+/// Compact per-node table of which attribute last wrote each Modifier slot.
+///
+/// Storing a 1-byte per-slot owner tag keeps each entry at 44 bytes inline with zero
+/// heap indirection, instead of `[&'static str; 42]` (672 bytes).
+type ModifierSlotOwners = [u8; MODIFIER_SLOTS];
+
+/// Floor capacity retained when per-node tables shrink after a large subtree is removed.
+///
+/// `HashMap` rounds capacity up to 7/8 of a power of two (so `shrink_to(256)` lands at
+/// 448), which releases multi-MiB transient spikes without thrashing small screens.
+const MIN_RETAINED_TABLE_CAPACITY: usize = 256;
 
 /// The first of the slots a node's shadow layers take, and how many there are.
 const SHADOW_BASE: u16 = 8;
@@ -65,6 +97,15 @@ pub enum AttrValue<'a> {
     Bytes(&'a [u8]),
 }
 
+/// One keyframe animation a node plays, as the writer started it.
+struct KeyframesPlaying {
+    slot: u8,
+    animation_id: u32,
+    /// The record as the front end wrote it, with no node, name or slot, to tell a value
+    /// that changed from the same one sent again.
+    template: crate::schema::Animation<'static>,
+}
+
 /// The Host's half of the node table, and the batch the current call is writing.
 pub struct NodeWriter {
     /// The batch the records go into: the one the Host writes its own records into too.
@@ -86,8 +127,8 @@ pub struct NodeWriter {
     /// A border arrives as a width and a colour in separate attributes; this holds
     /// whichever came first until the pair can be written as one modifier.
     pending_borders: HashMap<u32, (Option<f32>, Option<crate::Paint>)>,
-    /// Which attribute last wrote each of a node's Modifier slots, or `""` for a slot
-    /// nothing has written.
+    /// Which attribute last wrote each of a node's Modifier slots, or `OWNER_NONE` for a
+    /// slot nothing has written.
     ///
     /// Two things need the owner rather than a "written" bit. Clearing a slot that was
     /// never written would cost a mutation on the first frame of every widget, for a
@@ -96,13 +137,15 @@ pub struct NodeWriter {
     /// the padding: the one left unset arrives as an empty attribute, and without the
     /// owner it would clear the modifier its partner had just written, which is how a
     /// rounded container came out square.
-    modifier_slots: HashMap<u32, [&'static str; MODIFIER_SLOTS]>,
+    modifier_slots: HashMap<u32, ModifierSlotOwners>,
     /// Which application token each observed node was given, for reading a report back.
     size_tokens: HashMap<u32, u32>,
-    /// Which animated values each node has been given, one bit for each of
+    /// The last animated value each node was given, one place for each of
     /// `animated_alpha`, `animated_background` and `animated_offset`. The first value is
-    /// where the node starts; every later one is a change to animate.
-    animated: HashMap<u32, u8>,
+    /// where the node starts; every later one is a change to animate from the one before.
+    animated: HashMap<u32, [Option<crate::schema::KeyframeValue>; 3]>,
+    /// The keyframe animations each node plays, as they were last started.
+    keyframes: HashMap<u32, Vec<KeyframesPlaying>>,
     /// The name the next animation this writer starts is given. Never 0.
     next_animation_id: u32,
     /// The `Window` nodes. Empty in a single-window application.
@@ -134,6 +177,7 @@ impl NodeWriter {
             size_tokens: HashMap::new(),
             // Empty until a screen animates something, for the same reason.
             animated: HashMap::new(),
+            keyframes: HashMap::new(),
             next_animation_id: 1,
             windows: HashSet::new(),
             forgotten_windows: Vec::new(),
@@ -149,6 +193,17 @@ impl NodeWriter {
     /// The application's name for an observed node, if that node is observed.
     pub(crate) fn size_token(&self, node_id: u32) -> Option<u32> {
         self.size_tokens.get(&node_id).copied()
+    }
+
+    /// Every observed node and the application's name for it, as `(node_id, token)`.
+    pub(crate) fn observed_nodes(&self) -> Vec<(u32, u32)> {
+        let mut nodes: Vec<(u32, u32)> = self
+            .size_tokens
+            .iter()
+            .map(|(&node_id, &token)| (node_id, token))
+            .collect();
+        nodes.sort_unstable();
+        nodes
     }
 
     /// Whether `node_id` is a `Window` node.
@@ -240,6 +295,10 @@ impl NodeWriter {
             self.set_background_brushes(node_id, value);
             return;
         }
+        if name == "keyframes" {
+            self.set_keyframes(node_id, value);
+            return;
+        }
         if let Some(slot) = self.modifier_for(node_id, name, value) {
             if let Some((index, modifier)) = slot {
                 self.write(Mutation::SetModifier {
@@ -274,18 +333,30 @@ impl NodeWriter {
             }
         }
         let mut writes = Vec::new();
-        let owners = self
-            .modifier_slots
-            .entry(node_id)
-            .or_insert([""; MODIFIER_SLOTS]);
-        for layer in 0..SHADOW_LAYERS {
-            let slot = SHADOW_BASE as usize + layer;
-            if let Some(modifier) = layers.get(layer) {
-                owners[slot] = "shadows";
-                writes.push((slot as u16, modifier.clone()));
-            } else if owners[slot] == "shadows" {
-                owners[slot] = "";
-                writes.push((slot as u16, crate::Modifier::Empty));
+        if layers.is_empty() {
+            if let Some(owners) = self.modifier_slots.get_mut(&node_id) {
+                for layer in 0..SHADOW_LAYERS {
+                    let slot = SHADOW_BASE as usize + layer;
+                    if owners[slot] == OWNER_LAYER {
+                        owners[slot] = OWNER_NONE;
+                        writes.push((slot as u16, crate::Modifier::Empty));
+                    }
+                }
+            }
+        } else {
+            let owners = self
+                .modifier_slots
+                .entry(node_id)
+                .or_insert([OWNER_NONE; MODIFIER_SLOTS]);
+            for layer in 0..SHADOW_LAYERS {
+                let slot = SHADOW_BASE as usize + layer;
+                if let Some(modifier) = layers.get(layer) {
+                    owners[slot] = OWNER_LAYER;
+                    writes.push((slot as u16, modifier.clone()));
+                } else if owners[slot] == OWNER_LAYER {
+                    owners[slot] = OWNER_NONE;
+                    writes.push((slot as u16, crate::Modifier::Empty));
+                }
             }
         }
         for (index, modifier) in writes {
@@ -346,18 +417,30 @@ impl NodeWriter {
             }
         }
         let mut writes = Vec::new();
-        let owners = self
-            .modifier_slots
-            .entry(node_id)
-            .or_insert([""; MODIFIER_SLOTS]);
-        for layer in 0..BACKGROUND_BRUSH_LAYERS {
-            let slot = BACKGROUND_BRUSH_BASE as usize + layer;
-            if let Some(modifier) = layers.get(layer) {
-                owners[slot] = "background_brushes";
-                writes.push((slot as u16, modifier.clone()));
-            } else if owners[slot] == "background_brushes" {
-                owners[slot] = "";
-                writes.push((slot as u16, crate::Modifier::Empty));
+        if layers.is_empty() {
+            if let Some(owners) = self.modifier_slots.get_mut(&node_id) {
+                for layer in 0..BACKGROUND_BRUSH_LAYERS {
+                    let slot = BACKGROUND_BRUSH_BASE as usize + layer;
+                    if owners[slot] == OWNER_LAYER {
+                        owners[slot] = OWNER_NONE;
+                        writes.push((slot as u16, crate::Modifier::Empty));
+                    }
+                }
+            }
+        } else {
+            let owners = self
+                .modifier_slots
+                .entry(node_id)
+                .or_insert([OWNER_NONE; MODIFIER_SLOTS]);
+            for layer in 0..BACKGROUND_BRUSH_LAYERS {
+                let slot = BACKGROUND_BRUSH_BASE as usize + layer;
+                if let Some(modifier) = layers.get(layer) {
+                    owners[slot] = OWNER_LAYER;
+                    writes.push((slot as u16, modifier.clone()));
+                } else if owners[slot] == OWNER_LAYER {
+                    owners[slot] = OWNER_NONE;
+                    writes.push((slot as u16, crate::Modifier::Empty));
+                }
             }
         }
         for (index, modifier) in writes {
@@ -367,6 +450,111 @@ impl NodeWriter {
                 modifier,
             });
         }
+    }
+
+    /// Starts and cancels a node's keyframe animations so that what plays is what the
+    /// `keyframes` attribute holds.
+    ///
+    /// Each animation takes the next slot of its property, from 1 up, so that two of the same
+    /// kind both play and a transition, which plays in slot 0, does not replace one. One
+    /// whose slot holds the same animation as before keeps playing and costs nothing; one
+    /// that is new or different is started, which replaces whatever played in its slot; and
+    /// a slot nothing holds any more is cancelled.
+    ///
+    /// The front end gives the node its underlying value of each kind (an `Alpha`, a
+    /// `Background` or a `Transform`), because the Renderer plays an animation only over one.
+    fn set_keyframes(&mut self, node_id: u32, value: &AttrValue<'_>) {
+        use crate::schema::AnimationControl;
+        let templates = match value {
+            AttrValue::Bytes(bytes) => crate::animation::read_keyframes(bytes),
+            _ => Vec::new(),
+        };
+        if templates.is_empty() && !self.keyframes.contains_key(&node_id) {
+            return;
+        }
+        let previous = self.keyframes.remove(&node_id).unwrap_or_default();
+        // Slots taken so far, by property tag.
+        let mut taken = [0_u8; 8];
+        let mut playing = Vec::with_capacity(templates.len());
+        for template in templates {
+            let Some(count) = taken.get_mut(template.property as usize) else {
+                continue;
+            };
+            let Some(slot) = count.checked_add(1) else {
+                continue;
+            };
+            *count = slot;
+            let same = previous.iter().find(|entry| {
+                entry.template.property == template.property
+                    && entry.slot == slot
+                    && entry.template == template
+            });
+            let animation_id = match same {
+                Some(entry) => entry.animation_id,
+                None => {
+                    let animation_id = self.allocate_animation_id();
+                    let mut record = template.clone();
+                    record.node_id = node_id;
+                    record.animation_id = animation_id;
+                    record.slot = slot;
+                    self.write(Mutation::StartAnimation(record));
+                    animation_id
+                }
+            };
+            playing.push(KeyframesPlaying {
+                slot,
+                animation_id,
+                template,
+            });
+        }
+        for entry in &previous {
+            let property = entry.template.property;
+            if !playing
+                .iter()
+                .any(|now| now.template.property == property && now.slot == entry.slot)
+            {
+                self.write(Mutation::ControlAnimation {
+                    node_id,
+                    animation_id: entry.animation_id,
+                    property,
+                    slot: entry.slot,
+                    op: AnimationControl::Cancel,
+                    at_time_nanos: 0,
+                });
+            }
+        }
+        if !playing.is_empty() {
+            self.keyframes.insert(node_id, playing);
+        }
+    }
+
+    /// Cancels the keyframe animations of a node that is leaving the tree, and of every
+    /// node under it.
+    fn cancel_keyframes_under(&mut self, node_id: u32) {
+        if self.keyframes.is_empty() {
+            return;
+        }
+        for entry in self.keyframes.remove(&node_id).unwrap_or_default() {
+            self.write(Mutation::ControlAnimation {
+                node_id,
+                animation_id: entry.animation_id,
+                property: entry.template.property,
+                slot: entry.slot,
+                op: crate::schema::AnimationControl::Cancel,
+                at_time_nanos: 0,
+            });
+        }
+        let children = self.children.get(&node_id).cloned().unwrap_or_default();
+        for child in children {
+            self.cancel_keyframes_under(child);
+        }
+    }
+
+    /// The name of the next animation this writer starts. Never 0.
+    fn allocate_animation_id(&mut self) -> u32 {
+        let animation_id = self.next_animation_id;
+        self.next_animation_id = self.next_animation_id.wrapping_add(1).max(1);
+        animation_id
     }
 
     /// Writes the handler id of an event listener under the property the Renderer fires
@@ -453,6 +641,13 @@ impl NodeWriter {
         const HOVER_STYLE: u16 = 39;
         const FOCUS_RING: u16 = 40;
         const PRESS_STYLE: u16 = 41;
+        const BACKDROP: u16 = 42;
+        // The Renderer lays a mask over the node's own drawing and its children wherever it
+        // sits in the list, so its slot number says nothing about what it covers.
+        const MASK: u16 = 43;
+        // The Renderer moves the node's bounds outside every size the node was given,
+        // wherever it sits in the list, so its slot number says nothing about what it wraps.
+        const SIZE_MOTION: u16 = 44;
 
         let float = |value: &AttrValue<'_>| match value {
             AttrValue::Float(number) => Some(*number as f32),
@@ -475,75 +670,90 @@ impl NodeWriter {
             _ => None,
         };
 
-        let slot_of = |name: &str| match name {
-            "weight" => Some(WEIGHT),
-            "fill_max_width" => Some(FILL_MAX_WIDTH),
-            "match_parent_size" => Some(MATCH_PARENT_SIZE),
-            "fill_max_height" => Some(FILL_MAX_HEIGHT),
-            "width" => Some(WIDTH),
-            "height" => Some(HEIGHT),
-            "shape_role" | "corner_radius" | "corner_radii" => Some(SHAPE),
-            "clip" => Some(CLIP),
-            "window_drag" => Some(WINDOW_DRAG),
-            "background" | "animated_background" => Some(BACKGROUND),
-            "transform" | "animated_offset" => Some(TRANSFORM),
-            "alpha" | "animated_alpha" => Some(ALPHA),
-            "offset" => Some(OFFSET),
-            "border_width" | "border_color" | "border_each" => Some(BORDER),
-            "border_dash" => Some(BORDER_DASH),
-            "hover_style" => Some(HOVER_STYLE),
-            "focus_ring" => Some(FOCUS_RING),
-            "press_style" => Some(PRESS_STYLE),
-            "elevation" => Some(ELEVATION),
-            "onclickable" => Some(CLICKABLE),
-            "padding" | "padding_role" | "padding_each" => Some(PADDING),
-            "content_padding" => Some(CONTENT_PADDING),
-            "observe_size" | "observe_size_every_dp" => Some(OBSERVE_SIZE),
-            "motion" => Some(MOTION),
-            "material" => Some(MATERIAL),
-            "press_feedback" => Some(PRESS_FEEDBACK),
-            "semantics" => Some(SEMANTICS),
-            "corner_curve" => Some(CORNER_CURVE),
-            "size_in" => Some(SIZE_IN),
-            "aspect_ratio" => Some(ASPECT_RATIO),
-            "min_touch_target" => Some(MIN_TOUCH_TARGET),
-            "overlay" => Some(OVERLAY),
-            "sticky" => Some(STICKY),
-            "unbounded_width" => Some(UNBOUNDED_WIDTH),
-            _ => None,
+        let slot_and_owner = |name: &str| -> Option<(u16, u8)> {
+            match name {
+                "weight" => Some((WEIGHT, 1)),
+                "weight_unfilled" => Some((WEIGHT, 2)),
+                "fill_max_width" => Some((FILL_MAX_WIDTH, 1)),
+                "match_parent_size" => Some((MATCH_PARENT_SIZE, 1)),
+                "fill_max_height" => Some((FILL_MAX_HEIGHT, 1)),
+                "width" => Some((WIDTH, 1)),
+                "height" => Some((HEIGHT, 1)),
+                "shape_role" => Some((SHAPE, 1)),
+                "corner_radius" => Some((SHAPE, 2)),
+                "corner_radii" => Some((SHAPE, 3)),
+                "clip" => Some((CLIP, 1)),
+                "window_drag" => Some((WINDOW_DRAG, 1)),
+                "background" => Some((BACKGROUND, 1)),
+                "animated_background" => Some((BACKGROUND, 2)),
+                "transform" => Some((TRANSFORM, 1)),
+                "animated_offset" => Some((TRANSFORM, 2)),
+                "alpha" => Some((ALPHA, 1)),
+                "animated_alpha" => Some((ALPHA, 2)),
+                "offset" => Some((OFFSET, 1)),
+                "border_width" => Some((BORDER, 1)),
+                "border_color" => Some((BORDER, 2)),
+                "border_each" => Some((BORDER, 3)),
+                "border_dash" => Some((BORDER_DASH, 1)),
+                "hover_style" => Some((HOVER_STYLE, 1)),
+                "focus_ring" => Some((FOCUS_RING, 1)),
+                "press_style" => Some((PRESS_STYLE, 1)),
+                "backdrop" => Some((BACKDROP, 1)),
+                "mask" => Some((MASK, 1)),
+                "elevation" => Some((ELEVATION, 1)),
+                "onclickable" => Some((CLICKABLE, 1)),
+                "padding" => Some((PADDING, 1)),
+                "padding_role" => Some((PADDING, 2)),
+                "padding_each" => Some((PADDING, 3)),
+                "content_padding" => Some((CONTENT_PADDING, 1)),
+                "observe_size" => Some((OBSERVE_SIZE, 1)),
+                "observe_size_every_dp" => Some((OBSERVE_SIZE, 2)),
+                "motion" => Some((MOTION, 1)),
+                "size_motion" => Some((SIZE_MOTION, 1)),
+                "material" => Some((MATERIAL, 1)),
+                "press_feedback" => Some((PRESS_FEEDBACK, 1)),
+                "semantics" => Some((SEMANTICS, 1)),
+                "corner_curve" => Some((CORNER_CURVE, 1)),
+                "size_in" => Some((SIZE_IN, 1)),
+                "aspect_ratio" => Some((ASPECT_RATIO, 1)),
+                "min_touch_target" => Some((MIN_TOUCH_TARGET, 1)),
+                "overlay" => Some((OVERLAY, 1)),
+                "sticky" => Some((STICKY, 1)),
+                "unbounded_width" => Some((UNBOUNDED_WIDTH, 1)),
+                _ => None,
+            }
         };
-        let slot = slot_of(name)?;
+        let (slot, owner) = slot_and_owner(name)?;
 
         // An unset Modifier attribute is not a property, so it must not fall through to
         // set_property and be rejected as an unknown one. It only produces a mutation if
         // this slot already holds something, because clearing a slot that was never
         // written would cost a mutation on the first frame of every widget.
         if matches!(value, AttrValue::None) {
-            let owners = self
-                .modifier_slots
-                .entry(node_id)
-                .or_insert([""; MODIFIER_SLOTS]);
+            let Some(owners) = self.modifier_slots.get_mut(&node_id) else {
+                return Some(None);
+            };
             // Only the attribute that wrote the slot may clear it. `corner_radius` being
             // unset says nothing about the `shape_role` sitting in the same slot.
-            if owners[slot as usize] != name {
+            if owners[slot as usize] != owner {
                 return Some(None);
             }
-            owners[slot as usize] = "";
+            owners[slot as usize] = OWNER_NONE;
             // An animated value taken away starts again from wherever it is next set.
-            let bit = match name {
-                "animated_alpha" => 1,
-                "animated_background" => 2,
-                "animated_offset" => 4,
-                _ => 0,
+            let place = match name {
+                "animated_alpha" => Some(0),
+                "animated_background" => Some(1),
+                "animated_offset" => Some(2),
+                _ => None,
             };
-            if let Some(seen) = self.animated.get_mut(&node_id) {
-                *seen &= !bit;
+            if let (Some(place), Some(seen)) = (place, self.animated.get_mut(&node_id)) {
+                seen[place] = None;
             }
             return Some(Some((slot, crate::Modifier::Empty)));
         }
         self.modifier_slots
             .entry(node_id)
-            .or_insert([""; MODIFIER_SLOTS])[slot as usize] = name;
+            .or_insert([OWNER_NONE; MODIFIER_SLOTS])[slot as usize] = owner;
 
         match name {
             // The token is the application's name for this node, and it stays here: what
@@ -595,6 +805,7 @@ impl NodeWriter {
                 )))
             }
             "weight" => Some(Some((WEIGHT, Modifier::Weight(float(value)?)))),
+            "weight_unfilled" => Some(Some((WEIGHT, Modifier::WeightUnfilled(float(value)?)))),
             "width" => Some(Some((WIDTH, Modifier::Width(float(value)?)))),
             "height" => Some(Some((HEIGHT, Modifier::Height(float(value)?)))),
             "padding" => Some(Some((PADDING, Modifier::Padding(float(value)?)))),
@@ -785,6 +996,52 @@ impl NodeWriter {
                     },
                 )))
             }
+            "backdrop" => {
+                let AttrValue::Bytes(bytes) = value else {
+                    return Some(None);
+                };
+                let blur_dp = f32::from_le_bytes(bytes.get(0..4)?.try_into().ok()?);
+                let saturation = f32::from_le_bytes(bytes.get(4..8)?.try_into().ok()?);
+                let bits = u64::from_le_bytes(bytes.get(8..16)?.try_into().ok()?);
+                let tint = crate::Paint::from_bits(bits)?;
+                Some(Some((
+                    BACKDROP,
+                    Modifier::Backdrop {
+                        blur_dp,
+                        saturation,
+                        tint,
+                    },
+                )))
+            }
+            // The four wire words, checked the way the decoder checks them.
+            "size_motion" => {
+                let AttrValue::Bytes(bytes) = value else {
+                    return Some(None);
+                };
+                Some(
+                    crate::protocol::size_motion_from_bytes(bytes)
+                        .map(|motion| (SIZE_MOTION, motion)),
+                )
+            }
+            "mask" => {
+                let AttrValue::Bytes(bytes) = value else {
+                    return Some(None);
+                };
+                let word =
+                    |at: usize| -> Option<[u8; 4]> { bytes.get(at..at + 4)?.try_into().ok() };
+                Some(Some((
+                    MASK,
+                    Modifier::Mask {
+                        brush: u32::from_le_bytes(word(0)?),
+                        repeat: *bytes.get(4)?,
+                        size_mode: *bytes.get(5)?,
+                        size_width: f32::from_le_bytes(word(8)?),
+                        size_height: f32::from_le_bytes(word(12)?),
+                        pos_x: f32::from_le_bytes(word(16)?),
+                        pos_y: f32::from_le_bytes(word(20)?),
+                    },
+                )))
+            }
             "focus_ring" => {
                 let AttrValue::Bytes(bytes) = value else {
                     return Some(None);
@@ -934,15 +1191,26 @@ impl NodeWriter {
                 )))
             }
             // A value that is animated to. The node's underlying value becomes the target at
-            // once, and from the second value on a transition from whatever is on screen to
-            // it goes out in the same batch, for the Renderer to play on its own clock.
+            // once, and from the second value on a transition from the value before to it
+            // goes out in the same batch, for the Renderer to play on its own clock. Its first
+            // keyframe is marked from what is presented, so a change mid-way carries on. A
+            // first value with an initial one plays too, from the initial value, held
+            // during any delay, starting on the first frame that draws the node.
             "animated_alpha" | "animated_background" | "animated_offset" => {
                 use crate::schema::{AnimatedProperty, KeyframeValue, TransformFunction};
                 let AttrValue::Bytes(bytes) = value else {
                     return Some(None);
                 };
-                let (target, spec) = crate::animation::read_animated(bytes)?;
-                let (slot, base, property, to, bit) = match (name, target.as_slice()) {
+                let crate::animation::ReadAnimated {
+                    target,
+                    initial,
+                    spec,
+                } = crate::animation::read_animated(bytes)?;
+                let initial = match initial {
+                    Some(words) => Some(animated_keyframe(name, &words)?),
+                    None => None,
+                };
+                let (slot, base, property, to, place) = match (name, target.as_slice()) {
                     ("animated_alpha", [alpha]) => {
                         let alpha = f32::from_bits(*alpha);
                         (
@@ -950,7 +1218,7 @@ impl NodeWriter {
                             Modifier::Alpha(alpha),
                             AnimatedProperty::Alpha,
                             KeyframeValue::Alpha(alpha),
-                            1_u8,
+                            0_usize,
                         )
                     }
                     ("animated_background", [low, high]) => {
@@ -961,7 +1229,7 @@ impl NodeWriter {
                             Modifier::Background(paint),
                             AnimatedProperty::Background,
                             KeyframeValue::Paint(paint),
-                            2,
+                            1,
                         )
                     }
                     ("animated_offset", [x, y]) => {
@@ -982,24 +1250,23 @@ impl NodeWriter {
                             KeyframeValue::Transform(std::borrow::Cow::Owned(vec![
                                 TransformFunction::translate(x, y),
                             ])),
-                            4,
+                            2,
                         )
                     }
                     _ => return None,
                 };
-                let seen = self.animated.entry(node_id).or_insert(0);
-                let first = *seen & bit == 0;
-                *seen |= bit;
-                if !first {
-                    let animation_id = self.next_animation_id;
-                    self.next_animation_id = self.next_animation_id.wrapping_add(1).max(1);
-                    self.write(Mutation::StartAnimation(crate::animation::transition(
-                        node_id,
-                        animation_id,
-                        property,
-                        to,
-                        spec,
-                    )));
+                let seen = self.animated.entry(node_id).or_default();
+                let animation = match seen[place].replace(to.clone()) {
+                    None => initial.map(|from| {
+                        crate::animation::entrance(node_id, 0, property, from, to, spec)
+                    }),
+                    Some(from) => Some(crate::animation::transition(
+                        node_id, 0, property, from, to, spec,
+                    )),
+                };
+                if let Some(mut animation) = animation {
+                    animation.animation_id = self.allocate_animation_id();
+                    self.write(Mutation::StartAnimation(animation));
                 }
                 Some(Some((slot, base)))
             }
@@ -1023,6 +1290,10 @@ impl NodeWriter {
             u32::from(tag - FIRST_OPTIONAL_PROPERTY)
         } else if property == PropertyKind::Spans {
             SPANS_BIT
+        } else if property == PropertyKind::Count {
+            COUNT_BIT
+        } else if property == PropertyKind::ButtonKind {
+            BUTTON_KIND_BIT
         } else {
             return true;
         };
@@ -1068,7 +1339,7 @@ impl NodeWriter {
         // Letter spacing has the same problem: CSS `letter-spacing: 0` is a real 0, drawn
         // with no extra spacing, where an unset spacing takes the role's. So its unset value
         // is NaN (or nothing), and an explicit 0 is written like any other value.
-        let neutral = if property == PropertyKind::TypeRole {
+        let neutral = if matches!(property, PropertyKind::TypeRole | PropertyKind::Count) {
             matches!(value, PropertyValue::None)
         } else if property == PropertyKind::LetterSpacing {
             match value {
@@ -1109,6 +1380,7 @@ impl NodeWriter {
         }
         self.parents.remove(&node_id);
         self.animated.remove(&node_id);
+        self.keyframes.remove(&node_id);
         // Everything the writer keeps per node, so that a node id that is gone leaves
         // nothing behind. Ids are never reused, so a stale entry is never read again and
         // only costs memory, for as long as the process runs.
@@ -1121,17 +1393,38 @@ impl NodeWriter {
         }
     }
 
+    /// Releases excess capacity in the per-node tables when a large subtree leaves the
+    /// tree. `HashMap::remove` keeps its bucket array forever, so a transient large screen
+    /// would otherwise pin multi-MiB tables for the rest of the process lifetime.
+    fn shrink_tables_if_sparse(&mut self) {
+        shrink_map_if_sparse(&mut self.parents, MIN_RETAINED_TABLE_CAPACITY);
+        shrink_map_if_sparse(&mut self.children, MIN_RETAINED_TABLE_CAPACITY);
+        shrink_map_if_sparse(&mut self.optional_props, MIN_RETAINED_TABLE_CAPACITY);
+        shrink_map_if_sparse(&mut self.pending_borders, MIN_RETAINED_TABLE_CAPACITY);
+        shrink_map_if_sparse(&mut self.modifier_slots, MIN_RETAINED_TABLE_CAPACITY);
+        shrink_map_if_sparse(&mut self.size_tokens, MIN_RETAINED_TABLE_CAPACITY);
+        shrink_map_if_sparse(&mut self.animated, MIN_RETAINED_TABLE_CAPACITY);
+    }
+
     /// Takes a drawn node and everything under it out of the tree, and tells the Renderer.
     pub(crate) fn remove_node(&mut self, node_id: u32) {
         if let Some(parent) = self.parents.get(&node_id).copied() {
             if let Some(position) = self.position_of(parent, node_id) {
                 if let Some(list) = self.children.get_mut(&parent) {
                     list.remove(position);
+                    if list.capacity() > MIN_RETAINED_TABLE_CAPACITY * 2
+                        && list.len().saturating_mul(4) < list.capacity()
+                    {
+                        list.shrink_to(list.len().max(MIN_RETAINED_TABLE_CAPACITY));
+                    }
                 }
             }
         }
+        // Before the removal, while the node is still there to name.
+        self.cancel_keyframes_under(node_id);
         self.write(Mutation::Remove { node_id });
         self.forget(node_id);
+        self.shrink_tables_if_sparse();
     }
 
     /// Places a node immediately after `after` under `parent`, or first when `after` is
@@ -1211,6 +1504,16 @@ impl NodeWriter {
     }
 }
 
+fn shrink_map_if_sparse<K: Eq + std::hash::Hash, V>(map: &mut HashMap<K, V>, min_capacity: usize) {
+    // `HashMap` rounds capacity up to 7/8 of a power of two (e.g. `shrink_to(256)` lands
+    // at 448). Checking `capacity > min_capacity * 2` keeps tables that are already at
+    // their floor from re-entering `shrink_to` on every removal.
+    let cap = map.capacity();
+    if cap > min_capacity.saturating_mul(2) && map.len().saturating_mul(4) < cap {
+        map.shrink_to(map.len().max(min_capacity));
+    }
+}
+
 fn property_kind(name: &str) -> Option<PropertyKind> {
     match name {
         "hairline" => Some(PropertyKind::Separator),
@@ -1233,11 +1536,37 @@ pub(crate) fn event_property(name: &str) -> Option<PropertyKind> {
         "rangerequest" | "onrangerequest" => Some(PropertyKind::OnRangeRequested),
         "dismiss" | "ondismiss" => Some(PropertyKind::OnDismiss),
         "filesentered" | "onfilesentered" => Some(PropertyKind::OnFilesEntered),
+        "filesleft" | "onfilesleft" => Some(PropertyKind::OnFilesLeft),
+        "paste" | "onpaste" => Some(PropertyKind::OnPaste),
         "filesdropped" | "onfilesdropped" => Some(PropertyKind::OnFilesDropped),
         "pointer" | "onpointer" => Some(PropertyKind::OnPointer),
+        "nestedscroll" | "onnestedscroll" => Some(PropertyKind::OnNestedScroll),
         "scrollchanged" | "onscrollchanged" => Some(PropertyKind::OnScrollChanged),
         "motionfinished" | "onmotionfinished" => Some(PropertyKind::OnMotionFinished),
         "nativeviewfocus" | "onnativeviewfocus" => Some(PropertyKind::OnNativeViewFocus),
+        "backrequested" | "onbackrequested" => Some(PropertyKind::OnBackRequested),
+        "mediastatechanged" | "onmediastatechanged" => Some(PropertyKind::OnMediaStateChanged),
+        "mediaerror" | "onmediaerror" => Some(PropertyKind::OnMediaError),
+        "webnavigationstarting" | "onwebnavigationstarting" => {
+            Some(PropertyKind::OnWebNavigationStarting)
+        }
+        "webnewwindowrequested" | "onwebnewwindowrequested" => {
+            Some(PropertyKind::OnWebNewWindowRequested)
+        }
+        "webloadfinished" | "onwebloadfinished" => Some(PropertyKind::OnWebLoadFinished),
+        "webtitlechanged" | "onwebtitlechanged" => Some(PropertyKind::OnWebTitleChanged),
+        "webmessage" | "onwebmessage" => Some(PropertyKind::OnWebMessage),
+        "webresourcerequested" | "onwebresourcerequested" => {
+            Some(PropertyKind::OnWebResourceRequested)
+        }
+        "webresourcecancelled" | "onwebresourcecancelled" => {
+            Some(PropertyKind::OnWebResourceCancelled)
+        }
+        "webscriptresult" | "onwebscriptresult" => Some(PropertyKind::OnWebScriptResult),
+        "webfocusleaving" | "onwebfocusleaving" => Some(PropertyKind::OnWebFocusLeaving),
+        "webprocessgone" | "onwebprocessgone" => Some(PropertyKind::OnWebProcessGone),
+        "webviewunavailable" | "onwebviewunavailable" => Some(PropertyKind::OnWebViewUnavailable),
+        "textinput" | "ontextinput" => Some(PropertyKind::OnTextInput),
         "windowclose" | "onwindowclose" => Some(PropertyKind::OnWindowCloseRequested),
         "windowfocus" | "onwindowfocus" => Some(PropertyKind::OnWindowFocusChanged),
         "windowmoved" | "onwindowmoved" => Some(PropertyKind::OnWindowMoved),
@@ -1246,9 +1575,31 @@ pub(crate) fn event_property(name: &str) -> Option<PropertyKind> {
         "windowclosed" | "onwindowclosed" => Some(PropertyKind::OnWindowClosed),
         "windowdragover" | "onwindowdragover" => Some(PropertyKind::OnWindowDragOver),
         "compositionchange" | "oncompositionchange" => Some(PropertyKind::OnCompositionChange),
+        "textformat" | "ontextformat" => Some(PropertyKind::OnTextFormat),
+        "richtextchanged" | "onrichtextchanged" => Some(PropertyKind::OnRichTextChanged),
         "change" | "onchange" => Some(PropertyKind::OnValueChange),
         _ => None,
     }
+}
+
+/// The keyframe value an animated attribute's words stand for: what `animated_bytes`
+/// wrote for `animated_alpha`, `animated_background` or `animated_offset`.
+fn animated_keyframe(name: &str, words: &[u32]) -> Option<crate::schema::KeyframeValue> {
+    use crate::schema::{KeyframeValue, TransformFunction};
+    Some(match (name, words) {
+        ("animated_alpha", [alpha]) => KeyframeValue::Alpha(f32::from_bits(*alpha)),
+        ("animated_background", [low, high]) => {
+            let bits = u64::from(*low) | (u64::from(*high) << 32);
+            KeyframeValue::Paint(crate::Paint::from_bits(bits)?)
+        }
+        ("animated_offset", [x, y]) => {
+            let (x, y) = (f32::from_bits(*x), f32::from_bits(*y));
+            KeyframeValue::Transform(std::borrow::Cow::Owned(vec![TransformFunction::translate(
+                x, y,
+            )]))
+        }
+        _ => return None,
+    })
 }
 
 #[cfg(test)]
@@ -1265,6 +1616,30 @@ mod tests {
         let tab = writer.allocate_node(WidgetKind::Box);
         writer.place_after(first, tab, None);
         (writer, first, second, tab)
+    }
+
+    /// Each property kept outside the optional range has a bit of its own: a count never
+    /// sent stays unsent on a node that carries a button kind, and the other way round.
+    #[test]
+    fn fr30_1_properties_outside_the_optional_range_keep_separate_sent_bits() {
+        let bits = [SPANS_BIT, COUNT_BIT, BUTTON_KIND_BIT];
+        for (i, a) in bits.iter().enumerate() {
+            assert!(*a > u32::from(LAST_OPTIONAL_PROPERTY - FIRST_OPTIONAL_PROPERTY));
+            for b in &bits[i + 1..] {
+                assert_ne!(a, b, "two properties share a sent bit");
+            }
+        }
+        let mut writer = NodeWriter::new();
+        assert!(writer.should_write_optional_property(1, PropertyKind::ButtonKind, false));
+        assert!(
+            !writer.should_write_optional_property(1, PropertyKind::Count, true),
+            "a count never sent is not cleared because a button kind was"
+        );
+        assert!(writer.should_write_optional_property(2, PropertyKind::Count, false));
+        assert!(
+            !writer.should_write_optional_property(2, PropertyKind::ButtonKind, true),
+            "a button kind never sent is not cleared because a count was"
+        );
     }
 
     #[test]
@@ -1306,9 +1681,192 @@ mod tests {
         let mut writer = NodeWriter::new();
         let role = i64::from(u16::from(crate::SemanticsRole::Group));
         let accepted =
-            writer.modifier_for(1, "semantics", &AttrValue::Int(role | (1 << (16 + 13))));
+            writer.modifier_for(1, "semantics", &AttrValue::Int(role | (1 << (16 + 14))));
         assert!(matches!(accepted, Some(Some(_))));
-        let refused = writer.modifier_for(1, "semantics", &AttrValue::Int(role | (1 << (16 + 14))));
+        let refused = writer.modifier_for(1, "semantics", &AttrValue::Int(role | (1 << (16 + 15))));
         assert!(matches!(refused, Some(None)));
+    }
+
+    #[test]
+    fn nfr_17_node_writer_modifier_slots_compacts_and_shrinks_after_removal() {
+        assert!(
+            std::mem::size_of::<ModifierSlotOwners>() <= 64,
+            "ModifierSlotOwners grew to {} bytes",
+            std::mem::size_of::<ModifierSlotOwners>()
+        );
+        assert!(
+            std::mem::size_of::<(u32, ModifierSlotOwners)>() <= 64,
+            "(u32, ModifierSlotOwners) grew to {} bytes",
+            std::mem::size_of::<(u32, ModifierSlotOwners)>()
+        );
+
+        let mut writer = NodeWriter::new();
+        let root = writer.allocate_node(WidgetKind::Column);
+        writer.place_after(PLACEHOLDER_NODE, root, None);
+
+        let mut previous = None;
+        for _ in 0..5_000 {
+            let child = writer.allocate_node(WidgetKind::Box);
+            writer.place_after(root, child, previous);
+            writer.set_attribute(child, "width", &AttrValue::Float(120.0));
+            writer.set_attribute(child, "padding", &AttrValue::Float(8.0));
+            writer.set_attribute(child, "corner_radius", &AttrValue::Float(4.0));
+            writer.set_attribute(child, "type_role", &AttrValue::Int(1));
+            previous = Some(child);
+        }
+
+        assert_eq!(writer.modifier_slots.len(), 5_000);
+        assert!(writer.modifier_slots.capacity() >= 5_000);
+        assert!(writer.parents.capacity() >= 5_000);
+
+        writer.remove_node(root);
+
+        assert!(writer.modifier_slots.is_empty());
+        assert!(
+            writer.modifier_slots.capacity() <= 512,
+            "modifier_slots retained capacity {} after subtree removal",
+            writer.modifier_slots.capacity()
+        );
+        assert!(writer.parents.is_empty());
+        assert!(
+            writer.parents.capacity() <= 512,
+            "parents retained capacity {} after subtree removal",
+            writer.parents.capacity()
+        );
+        assert!(
+            writer.children.capacity() <= 512,
+            "children retained capacity {} after subtree removal",
+            writer.children.capacity()
+        );
+        assert!(
+            writer.optional_props.capacity() <= 512,
+            "optional_props retained capacity {} after subtree removal",
+            writer.optional_props.capacity()
+        );
+    }
+
+    #[test]
+    fn nfr_17_modifier_slot_ownership_semantics_preserved() {
+        let mut writer = NodeWriter::new();
+        let node = writer.allocate_node(WidgetKind::Box);
+
+        // Unsetting a modifier on a node that never had one does nothing and does not
+        // allocate a `modifier_slots` entry.
+        assert_eq!(
+            writer.modifier_for(node, "corner_radius", &AttrValue::None),
+            Some(None)
+        );
+        assert!(!writer.modifier_slots.contains_key(&node));
+
+        // `shape_role` and `corner_radius` share the SHAPE slot: unsetting the partner
+        // must not clear what `shape_role` wrote.
+        let shape_role = i64::from(u16::from(crate::ShapeRole::Large));
+        assert!(matches!(
+            writer.modifier_for(node, "shape_role", &AttrValue::Int(shape_role)),
+            Some(Some((_, crate::Modifier::ShapeRole(_))))
+        ));
+        assert_eq!(
+            writer.modifier_for(node, "corner_radius", &AttrValue::None),
+            Some(None)
+        );
+        assert!(matches!(
+            writer.modifier_for(node, "shape_role", &AttrValue::None),
+            Some(Some((_, crate::Modifier::Empty)))
+        ));
+        // Clearing an already-empty slot emits nothing.
+        assert_eq!(
+            writer.modifier_for(node, "shape_role", &AttrValue::None),
+            Some(None)
+        );
+
+        // Overriding `padding` with `padding_role` transfers slot ownership.
+        assert!(matches!(
+            writer.modifier_for(node, "padding", &AttrValue::Float(12.0)),
+            Some(Some((_, crate::Modifier::Padding(_))))
+        ));
+        let space_role = i64::from(u16::from(crate::SpaceRole::Md));
+        assert!(matches!(
+            writer.modifier_for(node, "padding_role", &AttrValue::Int(space_role)),
+            Some(Some((_, crate::Modifier::PaddingRole(_))))
+        ));
+        assert_eq!(
+            writer.modifier_for(node, "padding", &AttrValue::None),
+            Some(None)
+        );
+        assert!(matches!(
+            writer.modifier_for(node, "padding_role", &AttrValue::None),
+            Some(Some((_, crate::Modifier::Empty)))
+        ));
+
+        // Shadow layers track ownership across slots and clear only previously written
+        // layers when the list shrinks or empties.
+        let mut shadow_layer = [0u8; SHADOW_BYTES];
+        shadow_layer[16..24].copy_from_slice(
+            &crate::Paint::Role(crate::ColorRole::Outline)
+                .to_bits()
+                .to_le_bytes(),
+        );
+        let mut two_shadows = Vec::with_capacity(SHADOW_BYTES * 2);
+        two_shadows.extend_from_slice(&shadow_layer);
+        two_shadows.extend_from_slice(&shadow_layer);
+
+        writer.set_attribute(node, "shadows", &AttrValue::Bytes(&two_shadows));
+        assert_eq!(
+            writer.modifier_slots[&node][SHADOW_BASE as usize],
+            OWNER_LAYER
+        );
+        assert_eq!(
+            writer.modifier_slots[&node][SHADOW_BASE as usize + 1],
+            OWNER_LAYER
+        );
+
+        writer.set_attribute(node, "shadows", &AttrValue::Bytes(&shadow_layer));
+        assert_eq!(
+            writer.modifier_slots[&node][SHADOW_BASE as usize],
+            OWNER_LAYER
+        );
+        assert_eq!(
+            writer.modifier_slots[&node][SHADOW_BASE as usize + 1],
+            OWNER_NONE
+        );
+
+        writer.set_attribute(node, "shadows", &AttrValue::None);
+        assert_eq!(
+            writer.modifier_slots[&node][SHADOW_BASE as usize],
+            OWNER_NONE
+        );
+    }
+
+    #[test]
+    fn fr80_writer_maps_on_nested_scroll() {
+        assert_eq!(
+            event_property("nestedscroll"),
+            Some(PropertyKind::OnNestedScroll)
+        );
+        assert_eq!(
+            event_property("onnestedscroll"),
+            Some(PropertyKind::OnNestedScroll)
+        );
+        let mut writer = NodeWriter::new();
+        let column = writer.allocate_node(WidgetKind::ScrollColumn);
+        writer.place_after(PLACEHOLDER_NODE, column, None);
+        writer.set_listener(column, "onnestedscroll", 116);
+        writer.set_attribute(column, "nested_scroll_kinds", &AttrValue::Int(19));
+        let bytes = writer
+            .batch_mut()
+            .finish()
+            .expect("the batch is valid")
+            .to_vec();
+        let mutations = crate::protocol::decode_batch(&bytes).expect("the batch decodes");
+        assert!(mutations.contains(&Mutation::SetProp {
+            node_id: column,
+            property: PropertyKind::OnNestedScroll,
+            value: PropertyValue::Integer(116),
+        }));
+        assert!(mutations.contains(&Mutation::SetProp {
+            node_id: column,
+            property: PropertyKind::NestedScrollKinds,
+            value: PropertyValue::Integer(19),
+        }));
     }
 }

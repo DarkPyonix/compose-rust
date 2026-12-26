@@ -1,0 +1,126 @@
+# Windows renderer test -- the Kotlin/Native tests under renderer/windows/test, and the ones
+# the module shares with the other renderers through links there (the fonts the Host
+# registers, read by DirectWrite through Skia; media; AVIF; native views; power mode).
+#
+# A job of its own and not a step of the kit build (windows-static.yml): a workflow that
+# builds what a release carries must not stop on a test.
+#
+# The tests are linked the way an application links the renderer, by
+# renderer/desktop/scripts/test-windows.sh: compiled into a static library with Kotlin/Native,
+# rewritten for an MSVC link, and linked with cl beside the renderer kit, which holds the Skia
+# they draw with. The toolchain's own `kotlin test` links a MinGW executable, which cannot take
+# MSVC's Skia.
+#
+# The caller has to have run windows-static.yml in the same run: Compose and skiko for
+# mingwX64 come from its `compose-mingwx64` artifact and the kit from its
+# `windows-static-renderer-kit` one.
+
+name: Windows renderer test
+
+on:
+  workflow_call: {}
+
+permissions:
+  contents: read
+
+env:
+  KOTLIN_DEFAULT_MAVEN_CENTRAL_URL: https://maven-central.storage-download.googleapis.com/maven2
+
+jobs:
+  test:
+    name: Test the Windows renderer
+    # The image the kit is built on, so its objects and this link use one Visual Studio.
+    runs-on: windows-2022
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check symbolic links out as links
+        run: |
+          git config --global core.symlinks true
+          git config --global core.longpaths true
+
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/maven-mirror
+
+      - name: Install a JDK 17 for the Kotlin/Native compiler
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Receive Compose and skiko for mingwX64
+        uses: actions/download-artifact@v4
+        with:
+          name: compose-mingwx64
+          path: ${{ runner.temp }}/compose-mingwx64
+
+      - name: Put them where the builds look
+        run: |
+          set -euo pipefail
+          kit="$(cygpath -u "$RUNNER_TEMP")/compose-mingwx64"
+          m2="$(find "$kit" -type d -path '*/.m2/repository' | head -1)"
+          [[ -n "$m2" ]] || { echo "the artifact holds no Maven repository" >&2; exit 1; }
+          mkdir -p ~/.m2
+          rm -rf ~/.m2/repository
+          mv "$m2" ~/.m2/repository
+          ls ~/.m2/repository/org/thisisthepy/compose/ui | head
+
+      - name: Work out Amper's cache
+        id: amper
+        uses: ./.github/actions/amper-cache
+
+      - name: Restore Amper's toolchain and downloads
+        # Before the first Amper call, so a warm run fetches nothing from Maven Central.
+        id: amper-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.amper.outputs.dir }}
+          key: ${{ steps.amper.outputs.key }}
+          restore-keys: ${{ steps.amper.outputs.prefix }}
+
+      - name: Receive the renderer kit
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-static-renderer-kit
+          path: renderer/build/windows
+
+      - name: Enter the Visual Studio developer environment
+        # cl.exe, and the headers and libraries it links against.
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvars64.bat"
+          $tools = $null
+          cmd /c "`"$vcvars`" >nul && set" | ForEach-Object {
+            if ($_ -match '^(INCLUDE|LIB|LIBPATH|VCToolsInstallDir|WindowsSdkDir|WindowsSDKVersion)=(.*)$') {
+              "$($matches[1])=$($matches[2])" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+              if ($matches[1] -eq 'VCToolsInstallDir') { $tools = $matches[2] }
+            }
+          }
+          $bin = Join-Path $tools "bin\Hostx64\x64"
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          Write-Output "MSVC tools: $bin"
+
+      - name: Link the tests beside the kit and run them
+        run: ./renderer/desktop/scripts/test-windows.sh renderer/build/windows
+
+      - name: Keep the build, link and test logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-renderer-test-logs
+          path: renderer/build/windows-test-logs/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Keep Amper's toolchain and downloads for the next run
+        # Saved even when a step above failed: what Amper fetched before it is still good.
+        if: always() && github.event_name != 'pull_request' && steps.amper-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.amper.outputs.dir }}
+          key: ${{ steps.amper-cache.outputs.cache-primary-key }}

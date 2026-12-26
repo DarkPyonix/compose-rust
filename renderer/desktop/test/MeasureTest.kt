@@ -91,22 +91,6 @@ internal fun ComposeUiTest.drawnLayout(nodeId: Int): TextLayoutResult {
     return assertNotNull(find(node), "node $nodeId has no text layout to compare with")
 }
 
-/** The measured answer is the drawn layout, field by field and bit for bit. */
-internal fun assertSameAsDrawn(measured: MeasuredResult, drawn: TextLayoutResult, density: Float, case: String) {
-    assertEquals(MeasureRecords.STATUS_OK, measured.status, "$case: status")
-    assertEquals(drawn.size.width / density, measured.width, "$case: width")
-    assertEquals(drawn.size.height / density, measured.height, "$case: height")
-    assertEquals(drawn.firstBaseline / density, measured.firstBaseline, "$case: first baseline")
-    assertEquals(drawn.lineCount, measured.lineCount, "$case: line count")
-    val last = drawn.lineCount - 1
-    assertEquals(
-        (drawn.getLineRight(last) - drawn.getLineLeft(last)) / density,
-        measured.lastLineWidth,
-        "$case: last line width",
-    )
-    assertEquals(drawn.multiParagraph.didExceedMaxLines, measured.truncated, "$case: truncated")
-}
-
 /**
  * The measure call, answered by the Renderer.
  *
@@ -196,6 +180,85 @@ class MeasureTest {
             text(text, width = width, fontSize = 22f, fontWeight = 700, lineHeight = 30f)
         },
     )
+
+    /** File names and a heading, as an editor tab row and a probe page measure them. */
+    private val runs = listOf("Button.test.tsx", "Button.tsx", "format.ts", "# Probe workspace", "README.md", "index.ts")
+
+    /** A Text node holding [run] and nothing else, with [modifiers] on it. */
+    private fun lonelyText(run: String, vararg modifiers: ProtocolModifier) =
+        listOf(
+            Mutation.Create(COLUMN, WidgetKind.Column),
+            Mutation.Create(TEXT, WidgetKind.Text),
+            Mutation.SetProp(TEXT, PropertyKind.Text, PropertyValue.Text(run)),
+        ) + modifiers.mapIndexed { index, modifier -> Mutation.SetModifier(TEXT, index, modifier) } +
+            Mutation.Insert(COLUMN, TEXT, 0)
+
+    /**
+     * The width a run is measured at is the one Compose lays it out with, not that width rounded
+     * up to whole pixels: an HTML line adds its runs' widths up, and whole pixels add one or two
+     * each. Unbounded, it is the widest the run can be.
+     *
+     * The comparison is with the unrounded width Compose itself reports for the drawn text, not
+     * with "has a fraction": where glyphs are placed on whole pixels (the CI macOS runner lays
+     * every run out whole) a fraction never appears, and the rounding would go unseen.
+     */
+    @Test
+    fun pr2_measured_width_is_not_rounded_to_whole_pixels() {
+        for (run in runs) {
+            runComposeUiTest {
+                startHost(FakeHostConnection(lonelyText(run)), Density(1f))
+                val requests = MeasureRequests()
+                    .text(run, width = Float.POSITIVE_INFINITY)
+                    .text(run, constraint = MeasureRecords.CONSTRAINT_MAX_CONTENT)
+                val (status, results) = measure(requests)
+                assertEquals(MeasureRecords.CALL_OK, status)
+                val (atMost, widest) = results
+                assertEquals(widest.width, atMost.width, "'$run' unbounded is as wide as it can be")
+                val drawn = drawnLayout(TEXT)
+                val unrounded = drawn.multiParagraph.intrinsics.maxIntrinsicWidth / density.density
+                assertEquals(unrounded, atMost.width, 1e-3f, "'$run' measured width")
+            }
+        }
+    }
+
+    /**
+     * A Host gives a text the width it measured, fractions and all. That width rounded to the
+     * nearest pixel would be narrower than the text whenever the fraction is under a half, and
+     * the last word would wrap; the text's width is rounded up instead.
+     *
+     * The widths given carry a fraction under a half by construction (the measured width plus
+     * 0.3, and the measured width itself when its own fraction is under a half), so the check
+     * holds where text lays out in whole pixels as well as where it does not.
+     */
+    @Test
+    fun pr2_a_text_given_its_measured_width_keeps_its_lines() {
+        var measured: List<MeasuredResult> = emptyList()
+        runComposeUiTest {
+            startHost(FakeHostConnection(emptyList()), Density(1f))
+            val requests = MeasureRequests()
+            for (run in runs) requests.text(run, width = Float.POSITIVE_INFINITY)
+            measured = measure(requests).second
+        }
+        for ((index, run) in runs.withIndex()) {
+            val width = measured[index].width
+            val given = buildList {
+                add(kotlin.math.ceil(width) + 0.3f)
+                val fraction = width - kotlin.math.floor(width)
+                if (fraction in 0.001f..0.499f) add(width)
+            }
+            for (w in given) {
+                val nearest = kotlin.math.round(w).toInt()
+                val up = kotlin.math.ceil(w).toInt()
+                assertTrue(nearest < up, "'$run' at $w: rounding to nearest would not have been narrower")
+                runComposeUiTest {
+                    startHost(FakeHostConnection(lonelyText(run, ProtocolModifier.Width(w))), Density(1f))
+                    val drawn = drawnLayout(TEXT)
+                    assertEquals(1, drawn.lineCount, "'$run' given $w (measured $width) wrapped")
+                    assertEquals(up, drawn.size.width, "'$run' given $w: box")
+                }
+            }
+        }
+    }
 
     @Test
     fun pr2_measured_text_matches_the_drawn_text() {

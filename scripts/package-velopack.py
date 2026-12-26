@@ -210,6 +210,32 @@ def main_exe_name(executable: Path, target_os: str, explicit: str | None = None)
     return name
 
 
+def extra_executables(request: "PackRequest", main_exe: str) -> dict[str, Path]:
+    """The programs that ship beside the main one, by the name each has in the package."""
+    found: dict[str, Path] = {}
+    # Windows and, by default, macOS do not tell Ember from ember, so neither does this. The
+    # rest are names vpk puts beside the application itself.
+    taken = {name.lower() for name in (main_exe, "sq.version", "Update.exe", "UpdateMac", "UpdateNix")}
+    for path in request.extra_executables:
+        path = Path(path)
+        name = main_exe_name(path, request.target_os)
+        if name.lower() in taken:
+            raise VelopackError(f"--extra-executable {path} would take the place of {name} in the package")
+        if not request.dry_run and not path.is_file():
+            raise VelopackError(f"--extra-executable {path} does not exist")
+        taken.add(name.lower())
+        found[name] = path
+    return found
+
+
+def stage_executables(executables: dict[str, Path], directory: Path) -> None:
+    """Copy each program into `directory` under its name there, runnable."""
+    for name, path in executables.items():
+        staged = directory / name
+        shutil.copy2(path, staged)
+        staged.chmod(0o755)
+
+
 def icon_for_os(meta: ProjectMetadata, target_os: str) -> Path | None:
     """The icon vpk (Windows, Linux) or the .app (macOS) gets.
 
@@ -394,6 +420,8 @@ class PackRequest:
     release_notes: Path | None = None
     vpk_args: list[str] = field(default_factory=list)
     main_exe: str | None = None
+    # Programs the application starts from beside its own executable.
+    extra_executables: list[Path] = field(default_factory=list)
     # macOS
     sign_app_identity: str = AD_HOC
     sign_entitlements: Path | None = None
@@ -458,6 +486,7 @@ def package_macos(request: PackRequest) -> dict:
 
     meta = request.meta
     main_exe = main_exe_name(request.executable, "macos", request.main_exe)
+    extras = extra_executables(request, main_exe)
     with _scratch(request) as scratch_dir:
         scratch = Path(scratch_dir)
         staging = _staging(scratch_dir, request)
@@ -474,7 +503,14 @@ def package_macos(request: PackRequest) -> dict:
         if request.dry_run:
             app = staging / f"{meta.title}.app"
         else:
+            for path in extras.values():
+                if bundle.renderer_reference(path) is not None:
+                    raise VelopackError(
+                        f"--extra-executable {path} loads {bundle.RENDERER_LIBRARY} from where it "
+                        f"was built, which is not on the reader's Mac; link its renderer in"
+                    )
             app = bundle.assemble(app_meta, request.executable, staging)
+            stage_executables(extras, app / "Contents" / "MacOS")
             # Code nested below the bundle's standard places (a renderer's
             # Frameworks/lib) is signed innermost first here, because `codesign --deep`
             # does not reach every such file; vpk then signs the whole bundle over it.
@@ -509,6 +545,9 @@ def package_macos(request: PackRequest) -> dict:
         vpk_app = apps[0]
         if not (vpk_app / "Contents" / "MacOS" / "UpdateMac").is_file():
             raise VelopackError(f"{vpk_app.name} in {portable.name} has no Contents/MacOS/UpdateMac")
+        for name in extras:
+            if not (vpk_app / "Contents" / "MacOS" / name).is_file():
+                raise VelopackError(f"{vpk_app.name} in {portable.name} has no Contents/MacOS/{name}")
         # vpk zipped this bundle and the .nupkg's from the same signed directory, so a
         # signature that holds here holds for the update as well.
         try:
@@ -525,12 +564,11 @@ def package_linux(request: PackRequest) -> dict:
     """Velopack's self-updating AppImage and the update packages."""
     meta = request.meta
     main_exe = main_exe_name(request.executable, "linux", request.main_exe)
+    extras = extra_executables(request, main_exe)
     with _scratch(request) as scratch_dir:
         staging = _staging(scratch_dir, request)
         if not request.dry_run:
-            staged = staging / main_exe
-            shutil.copy2(request.executable, staged)
-            staged.chmod(0o755)
+            stage_executables({main_exe: request.executable, **extras}, staging)
         command = base_command(request, staging, main_exe)
         icon = icon_for_os(meta, "linux")
         if icon is not None:
@@ -550,10 +588,11 @@ def package_windows(request: PackRequest) -> dict:
     """Setup.exe, the portable .zip, optionally the .msi, and the update packages."""
     meta = request.meta
     main_exe = main_exe_name(request.executable, "windows", request.main_exe)
+    extras = extra_executables(request, main_exe)
     with _scratch(request) as scratch_dir:
         staging = _staging(scratch_dir, request)
         if not request.dry_run:
-            shutil.copy2(request.executable, staging / main_exe)
+            stage_executables({main_exe: request.executable, **extras}, staging)
         command = base_command(request, staging, main_exe)
         icon = icon_for_os(meta, "windows")
         if icon is not None:
@@ -637,6 +676,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="directory with the application's Cargo.toml and Dioxus.toml")
     parser.add_argument("--executable", type=Path, required=True,
                         help="the built application executable")
+    parser.add_argument("--extra-executable", dest="extra_executables", type=Path, action="append",
+                        default=[], metavar="PATH",
+                        help="a program to ship beside the main executable, repeatable")
     parser.add_argument("--output-dir", type=Path, required=True,
                         help="directory the packages and feed go to; one per release")
     parser.add_argument("--delta-dir", type=Path,
@@ -697,6 +739,7 @@ def main(argv=None) -> int:
         release_notes=args.release_notes,
         vpk_args=args.vpk_args,
         main_exe=args.main_exe,
+        extra_executables=args.extra_executables,
         sign_app_identity=args.sign_app_identity,
         sign_entitlements=args.sign_entitlements,
         notary_profile=args.notary_profile,

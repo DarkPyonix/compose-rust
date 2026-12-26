@@ -8,7 +8,11 @@
 # same file draws the same tree on both platforms, the C ABI really is the same.
 #
 # Usage: ios-smoke-test.sh [--device-name "iPhone 16"] [--screenshot <path>]
-#                          [--await-click [seconds]] [--navigation]
+#                          [--await-click [seconds]] [--navigation] [--lifecycle]
+#
+# --lifecycle puts another application in front and comes back, and fails unless the host
+# heard the application go to the background once and return to the foreground once, in
+# that order.
 #
 # --navigation wraps the smoke host's screen in a navigation with two destinations. On
 # iOS 26 that is what the renderer turns into the system's own tab bar and title bar, and
@@ -39,16 +43,18 @@ screenshot=""
 await_click=0
 await_seconds=120
 navigation=0
+lifecycle=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --device-name) device_name="${2:-}"; shift 2 ;;
         --screenshot) screenshot="${2:-}"; shift 2 ;;
         --navigation) navigation=1; shift ;;
+        --lifecycle) lifecycle=1; shift ;;
         --await-click)
             await_click=1
             if [[ "${2:-}" =~ ^[0-9]+$ ]]; then await_seconds="$2"; shift 2; else shift; fi
             ;;
-        -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
         *) die "unknown argument '$1'" ;;
     esac
 done
@@ -83,7 +89,7 @@ xcrun clang \
     -framework UIKit -framework Foundation -framework CoreGraphics -framework CoreText \
     -framework CoreFoundation -framework QuartzCore -framework Metal -framework MetalKit \
     -framework CoreServices -framework ImageIO -framework UniformTypeIdentifiers \
-    -framework AudioToolbox -framework AVFoundation -framework CoreMedia -framework Security
+    -framework AudioToolbox -framework AVFoundation -framework CoreMedia -framework MediaPlayer -framework Security
 
 cat > "$app/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -171,22 +177,57 @@ for _ in $(seq 1 120); do
     sleep 1
 done
 # And for the first frame after it, which is where the host makes its measure round trip.
+started_at=$SECONDS
 for _ in $(seq 1 15); do
     grep -q "compose_rust_renderer_measure:" "$log" 2>/dev/null && break
     sleep 1
 done
 sleep 3
+# No frame yet fails this test below, whatever comes later. What comes later still says which
+# failure it is: a renderer that draws nothing, or a simulator too slow to show it in time.
+late=""
+if ! grep -q "compose_rust_renderer_measure:" "$log" 2>/dev/null; then
+    [[ -n "$screenshot" ]] && xcrun simctl io "$device" screenshot "$screenshot" >/dev/null 2>&1
+    for _ in $(seq 1 90); do
+        grep -q "compose_rust_renderer_measure:" "$log" 2>/dev/null && break
+        sleep 1
+    done
+    if grep -q "compose_rust_renderer_measure:" "$log" 2>/dev/null; then
+        late="the first frames came $((SECONDS - started_at)) s after the host started: they are late, not missing"
+    else
+        late="still no frame $((SECONDS - started_at)) s after the host started"
+        echo "==> simulator log for the app (last three minutes)"
+        xcrun simctl spawn "$device" log show --last 3m --style compact \
+            --predicate "process CONTAINS[c] 'smoke'" 2>/dev/null | tail -80
+    fi
+fi
 
 if (( await_click )); then
     echo
     echo "==> tap 'click me' in the simulator (waiting up to ${await_seconds}s)"
     for _ in $(seq 1 "$await_seconds"); do
-        grep -q "dispatch_event" "$log" 2>/dev/null && break
+        grep -q "dispatch_event: click" "$log" 2>/dev/null && break
         sleep 1
     done
 fi
 
-if [[ -n "$screenshot" ]]; then
+if (( lifecycle )); then
+    # Another application in front sends this one to the background, and launching it again
+    # while it runs brings it back. The host prints what it hears of each.
+    echo "==> putting Safari in front, then coming back"
+    xcrun simctl launch "$device" com.apple.mobilesafari >/dev/null
+    for _ in $(seq 1 30); do
+        grep -q "lifecycle Background" "$log" 2>/dev/null && break
+        sleep 1
+    done
+    xcrun simctl launch "$device" "$BUNDLE_ID" >/dev/null
+    for _ in $(seq 1 30); do
+        grep -q "lifecycle Foreground" "$log" 2>/dev/null && break
+        sleep 1
+    done
+fi
+
+if [[ -n "$screenshot" && -z "$late" ]]; then
     xcrun simctl io "$device" screenshot "$screenshot"
     echo "screenshot: $screenshot"
 fi
@@ -209,16 +250,27 @@ if ! grep -q "compose_rust_host_init" "$log"; then
 fi
 # The host measures its own label twice from inside a frame, once as text and once as the
 # node the renderer drew, and the two answers have to be the same numbers.
+[[ -z "$late" ]] || die "no frame within 18 s of the host's start" "$late" "Console log: $log"
 grep -q "compose_rust_renderer_measure: agree" "$log" || die \
     "the measure round trip did not agree, or never ran" \
     "Console log: $log"
 if (( await_click )); then
-    grep -q "dispatch_event" "$log" || die \
+    grep -q "dispatch_event: click" "$log" || die \
         "no tap reached the host within ${await_seconds}s" \
         "Either nobody tapped the button, or hit testing does not reach compose_rust_host_dispatch_event on iOS." \
         "Console log: $log"
     echo
     echo "ok: a tap reached the host handler on iOS"
+fi
+
+if (( lifecycle )); then
+    heard="$(grep -o "lifecycle [A-Za-z]*" "$log" | tr '\n' ' ')"
+    [[ "$heard" == "lifecycle Background lifecycle Foreground " ]] || die \
+        "the host did not hear the application go to the background once and come back once" \
+        "It heard: ${heard:-nothing}" \
+        "Console log: $log"
+    echo
+    echo "ok: the host heard the application go to the background and come back"
 fi
 
 echo

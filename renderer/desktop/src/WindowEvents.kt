@@ -2,15 +2,19 @@
 
 package dev.darkpyonix.composerust.ui.platform
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
 import androidx.compose.ui.scene.ComposeScene
 import androidx.compose.ui.unit.Density
+import org.thisisthepy.compose.window.HeldModifiers
+import org.thisisthepy.compose.window.ModifierKeys
 import org.thisisthepy.compose.window.TextScale
 import org.thisisthepy.compose.window.WindowEvent
 
@@ -53,7 +57,7 @@ internal fun ComposeScene.forgetPointer() {
  * platform's scene measures in, so nothing is converted here beyond naming which kind of
  * event it was.
  */
-internal fun ComposeScene.receive(event: WindowEvent, win32: Boolean = false): Boolean {
+internal fun ComposeScene.receive(event: WindowEvent): Boolean {
     var keyConsumed = false
     when (event.kind) {
         // Built from parts rather than from a platform event. The toolkit's own key
@@ -64,24 +68,12 @@ internal fun ComposeScene.receive(event: WindowEvent, win32: Boolean = false): B
             } else {
                 KeyEventType.KeyUp
             }
-            val key = if (win32) {
-                KeyEvent(
-                    key = win32ComposeKey(event.keyCode),
-                    type = type,
-                    codePoint = event.codePoint,
-                    isAltPressed = event.modifiers and 4 != 0,
-                    isCtrlPressed = event.modifiers and 2 != 0,
-                    isMetaPressed = event.modifiers and 8 != 0,
-                    isShiftPressed = event.modifiers and 1 != 0,
-                )
-            } else {
-                // The modifiers are AppKit's flag word, which the X11 window fills in
-                // with the same bits.
-                macKeyEvent(event.keyCode, event.modifiers.toLong() and 0xFFFFFFFFL, type, event.codePoint)
-            }
+            // Every window hands a key over in one numbering, AppKit's key codes with
+            // NSEvent's modifier bits; the window module translates the other platforms' own.
+            val key = macKeyEvent(event.keyCode, event.modifiers.toLong() and 0xFFFFFFFFL, type, event.codePoint)
             val consumed = sendKeyEvent(key)
             if (event.kind == WindowEvent.KEY_DOWN) keyConsumed = consumed
-            if (!win32) KeyLog.compose(key, consumed)
+            KeyLog.compose(key, consumed)
         }
 
         WindowEvent.EDIT_COMMAND -> {
@@ -96,21 +88,22 @@ internal fun ComposeScene.receive(event: WindowEvent, win32: Boolean = false): B
             sendPointerEvent(
                 eventType = PointerEventType.Move,
                 position = pos,
-                buttons = PointerButtons(isPrimaryPressed = event.buttons and 1 != 0),
+                buttons = pointerButtonsOf(event.buttons),
+                keyboardModifiers = keyboardModifiersOf(event.modifiers),
             )
         }
 
         WindowEvent.POINTER_DOWN -> {
             val pos = Offset(event.x, event.y)
             lastPointerPositions[this] = pos
+            val button = pressedButton(event)
+            val mask = if (event.buttons != 0) event.buttons else 1
             sendPointerEvent(
                 eventType = PointerEventType.Press,
                 position = pos,
-                button = pressedButton(event),
-                buttons = PointerButtons(
-                    isPrimaryPressed = !event.isSecondary,
-                    isSecondaryPressed = event.isSecondary,
-                ),
+                button = button,
+                buttons = pointerButtonsOf(mask),
+                keyboardModifiers = keyboardModifiersOf(event.modifiers),
             )
         }
 
@@ -122,8 +115,28 @@ internal fun ComposeScene.receive(event: WindowEvent, win32: Boolean = false): B
                 position = pos,
                 button = pressedButton(event),
                 buttons = PointerButtons(isPrimaryPressed = false),
+                keyboardModifiers = keyboardModifiersOf(event.modifiers),
             )
         }
+
+        // The pointer went into a native view slot, where the scene does not get it, or came
+        // back (the Windows window says so): what it hovered stops being hovered, and starts
+        // again on the way back.
+        WindowEvent.POINTER_EXIT -> {
+            val pos = Offset(event.x, event.y)
+            lastPointerPositions[this] = pos
+            sendPointerEvent(eventType = PointerEventType.Exit, position = pos, buttons = pointerButtonsOf(event.buttons))
+        }
+
+        WindowEvent.POINTER_ENTER -> {
+            val pos = Offset(event.x, event.y)
+            lastPointerPositions[this] = pos
+            sendPointerEvent(eventType = PointerEventType.Enter, position = pos, buttons = pointerButtonsOf(event.buttons))
+        }
+
+        // A native view took the keyboard: the scene lets go of its focus, so no field keeps
+        // a caret or takes the input method while keys go elsewhere.
+        WindowEvent.NATIVE_VIEW_FOCUS_IN -> focusManager.releaseFocus()
 
         // The wheel's travel arrives where a position usually is, because a scroll
         // happens wherever the pointer already was in this window.
@@ -131,86 +144,99 @@ internal fun ComposeScene.receive(event: WindowEvent, win32: Boolean = false): B
             eventType = PointerEventType.Scroll,
             position = lastPointerPositions[this] ?: Offset.Zero,
             scrollDelta = Offset(event.x, event.y),
+            keyboardModifiers = keyboardModifiersOf(event.modifiers),
+        )
+
+        // A trackpad's fingers on the pad: Compose's own pan, so a scrollable drags with them,
+        // a nested scroll hears a trackpad drag and the lift flings. The step rides in x and y
+        // in scene pixels, with the sign of a scroll, which is the sign of Compose's pan offset.
+        // Like a scroll, a pan happens where the pointer already was in this window.
+        WindowEvent.PAN_START, WindowEvent.PAN_MOVE, WindowEvent.PAN_END -> sendPointerEvent(
+            eventType = when (event.kind) {
+                WindowEvent.PAN_START -> PointerEventType.PanStart
+                WindowEvent.PAN_MOVE -> PointerEventType.PanMove
+                else -> PointerEventType.PanEnd
+            },
+            position = lastPointerPositions[this] ?: Offset.Zero,
+            keyboardModifiers = keyboardModifiersOf(event.modifiers),
+            panGestureOffset = if (event.kind == WindowEvent.PAN_MOVE) Offset(event.x, event.y) else Offset.Zero,
         )
     }
     return keyConsumed
 }
 
 
-private val WindowEvent.isSecondary: Boolean
-    get() = buttons and WindowEvent.SECONDARY_BUTTON != 0
+/**
+ * The keyboard modifiers in NSEvent's flag bits (Shift 1 shl 17, Control 18, Option 19,
+ * Command 20), which every window writes for its key, pointer and scroll events.
+ */
+internal fun keyboardModifiersOf(modifiers: Int): PointerKeyboardModifiers = PointerKeyboardModifiers(
+    isShiftPressed = modifiers and ModifierKeys.SHIFT_BIT != 0,
+    isCtrlPressed = modifiers and ModifierKeys.CONTROL_BIT != 0,
+    isAltPressed = modifiers and ModifierKeys.OPTION_BIT != 0,
+    isMetaPressed = modifiers and ModifierKeys.COMMAND_BIT != 0,
+)
 
-private fun pressedButton(event: WindowEvent): PointerButton =
-    if (event.isSecondary) PointerButton.Secondary else PointerButton.Primary
+/**
+ * The modifier keys a window's scene sees held, read as the scene's
+ * `WindowInfo.keyboardModifiers`.
+ *
+ * A pointer event says which modifiers are held, but only when the pointer moves. Something
+ * with no focused field (a code editor deciding what a hover shows while Alt is held) reads
+ * the window's own idea instead, and that has to follow a modifier pressed or let go alone.
+ * Every event the window hears goes through [heard]; the window losing the keyboard goes
+ * through [follow], because a key let go in another window is never heard here.
+ *
+ * Snapshot state, so what reads it recomposes when a modifier changes.
+ */
+internal class WindowModifiers {
+    private val held = HeldModifiers()
+    private var focused = true
 
-internal fun win32ComposeKey(virtualKey: Int): Key = when (virtualKey) {
-    // The letters and digits, which are their own numbers in a virtual key. Without them
-    // control with C, V, X or Z reaches Compose as a key it does not know.
-    0x41 -> Key.A
-    0x42 -> Key.B
-    0x43 -> Key.C
-    0x44 -> Key.D
-    0x45 -> Key.E
-    0x46 -> Key.F
-    0x47 -> Key.G
-    0x48 -> Key.H
-    0x49 -> Key.I
-    0x4A -> Key.J
-    0x4B -> Key.K
-    0x4C -> Key.L
-    0x4D -> Key.M
-    0x4E -> Key.N
-    0x4F -> Key.O
-    0x50 -> Key.P
-    0x51 -> Key.Q
-    0x52 -> Key.R
-    0x53 -> Key.S
-    0x54 -> Key.T
-    0x55 -> Key.U
-    0x56 -> Key.V
-    0x57 -> Key.W
-    0x58 -> Key.X
-    0x59 -> Key.Y
-    0x5A -> Key.Z
-    0x30 -> Key.Zero
-    0x31 -> Key.One
-    0x32 -> Key.Two
-    0x33 -> Key.Three
-    0x34 -> Key.Four
-    0x35 -> Key.Five
-    0x36 -> Key.Six
-    0x37 -> Key.Seven
-    0x38 -> Key.Eight
-    0x39 -> Key.Nine
-    0x0D -> Key.Enter
-    0x09 -> Key.Tab
-    0x20 -> Key.Spacebar
-    0x08 -> Key.Backspace
-    0x1B -> Key.Escape
-    0x2E -> Key.Delete
-    0x25 -> Key.DirectionLeft
-    0x27 -> Key.DirectionRight
-    0x28 -> Key.DirectionDown
-    0x26 -> Key.DirectionUp
-    0x24 -> Key.MoveHome
-    0x23 -> Key.MoveEnd
-    0x21 -> Key.PageUp
-    0x22 -> Key.PageDown
-    // VK_F1 to VK_F12 run in order, and VK_APPS is the context-menu key.
-    0x70 -> Key.F1
-    0x71 -> Key.F2
-    0x72 -> Key.F3
-    0x73 -> Key.F4
-    0x74 -> Key.F5
-    0x75 -> Key.F6
-    0x76 -> Key.F7
-    0x77 -> Key.F8
-    0x78 -> Key.F9
-    0x79 -> Key.F10
-    0x7A -> Key.F11
-    0x7B -> Key.F12
-    0x5D -> Key.Menu
-    else -> Key.Unknown
+    /** The modifiers held now. */
+    var value: PointerKeyboardModifiers by mutableStateOf(PointerKeyboardModifiers())
+        private set
+
+    /** Takes what [event] says about the modifier keys. Events that carry none change nothing. */
+    fun heard(event: WindowEvent) {
+        val before = held.bits
+        if (held.heard(event) != before) value = keyboardModifiersOf(held.bits)
+    }
+
+    /**
+     * Follows whether the window has the keyboard. Losing it lets go of every modifier; the
+     * window may call this every turn, as only the change from focused to not does anything.
+     */
+    fun follow(focused: Boolean) {
+        if (this.focused && !focused) clear()
+        this.focused = focused
+    }
+
+    /** Nothing held. */
+    fun clear() {
+        held.clear()
+        if (value != NONE) value = NONE
+    }
+
+    private companion object {
+        val NONE = PointerKeyboardModifiers()
+    }
+}
+
+internal fun pointerButtonsOf(mask: Int): PointerButtons = PointerButtons(
+    isPrimaryPressed = mask and 1 != 0,
+    isSecondaryPressed = mask and WindowEvent.SECONDARY_BUTTON != 0,
+    isTertiaryPressed = mask and 4 != 0,
+    isBackPressed = mask and 8 != 0,
+    isForwardPressed = mask and 16 != 0,
+)
+
+private fun pressedButton(event: WindowEvent): PointerButton = when {
+    event.buttons and WindowEvent.SECONDARY_BUTTON != 0 -> PointerButton.Secondary
+    event.buttons and 4 != 0 -> PointerButton.Tertiary
+    event.buttons and 8 != 0 -> PointerButton.Back
+    event.buttons and 16 != 0 -> PointerButton.Forward
+    else -> PointerButton.Primary
 }
 
 /**

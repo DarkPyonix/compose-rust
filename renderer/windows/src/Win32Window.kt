@@ -8,22 +8,37 @@ package dev.darkpyonix.composerust.ui.platform
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
 import androidx.compose.ui.platform.PlatformContext
 import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.platform.WindowInfo
-import androidx.compose.ui.scene.CanvasLayersComposeScene
+import dev.darkpyonix.composerust.ui.SceneFrames
 import androidx.compose.ui.scene.ComposeScene
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
+import dev.darkpyonix.composerust.foundation.BlockingOsMenuPresenter
+import dev.darkpyonix.composerust.foundation.WindowsBlockingOsMenu
+import dev.darkpyonix.composerust.foundation.WindowsMediaSession
+import dev.darkpyonix.composerust.foundation.runOsMenuAfterFrame
 import dev.darkpyonix.composerust.protocol.Chrome
 import dev.darkpyonix.composerust.ui.node.LayoutProfile
 import java.lang.System
+import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.COpaquePointer
+import kotlinx.cinterop.alloc
+import kotlinx.cinterop.ptr
+import kotlinx.cinterop.readBytes
+import kotlinx.cinterop.value
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.staticCFunction
 import kotlin.math.roundToInt
 import org.jetbrains.skia.BackendRenderTarget
+import org.jetbrains.skia.Canvas
+import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorSpace
+import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.DirectContext
+import org.jetbrains.skia.ImageInfo
 import org.jetbrains.skia.PixelGeometry
 import org.jetbrains.skia.Surface
 import org.jetbrains.skia.SurfaceColorFormat
@@ -73,6 +88,11 @@ internal class Win32Window private constructor(
 
     private val reportInput = System.getenv("DXC_REPORT_INPUT") != null
 
+    init {
+        // Counted among the windows whose showing lets the media controls attach.
+        WindowsMediaSession.visibility.opened(this)
+    }
+
     /** The size the scene was last told. Changed only where a frame finds the buffer is new. */
     private var size = IntSize(measured.width, measured.height)
 
@@ -111,10 +131,17 @@ internal class Win32Window private constructor(
     private val work = FrameDispatcher()
 
     /**
-     * Whether the window is the active one. A window on its own is always taken to be, as it
-     * always was; a window of several is told by the activations the C side reports.
+     * Whether the window is the active one. A window on its own starts from
+     * whether it is active and follows the activations it reports, read once a turn in [run];
+     * a window of several is told by the window manager, which reads the same reports.
      */
-    val focused = androidx.compose.runtime.mutableStateOf(true)
+    private val activation = WindowActivation(initial = if (multi) true else windowIsActive()) {
+        if (multi) null else memScopedActivation()
+    }
+    val focused = activation.focused
+
+    /** The modifier keys held, which the scene's WindowInfo reports. */
+    private val modifiers = WindowModifiers()
 
     /** Called with the frame's time after each frame that reached the swapchain. Windows of several only. */
     var afterFrame: ((Long) -> Unit)? = null
@@ -138,12 +165,30 @@ internal class Win32Window private constructor(
     /** The handle of the window, which names it to the C side. */
     val handle: COpaquePointer get() = native.window
 
+    /**
+     * The window's place for the Host's platform views, provided to its content as
+     * `LocalNativeViewWindow`. It hears the window's events after the scene and the scale of
+     * every frame.
+     */
+    val nativeViews = WindowsNativeViewWindow(native)
+
     /** How many pixels a point is on the monitor the window is on. */
     fun pixelsPerPoint(): Float = native.measure().scale
+
+    /**
+     * This window's entry menus as Windows' own popup menus, anchored in its pixels. Its content
+     * is given this as `LocalOsMenuPresenter` ([WindowsPlatformLocals]), and [step] and [turn]
+     * put a waiting menu up after the frame, once the frame has been presented.
+     */
+    val osMenu = BlockingOsMenuPresenter(WindowsBlockingOsMenu({ native.window }, { pixelsPerPoint() }))
+
+    /** Whether an entry menu waits to go up, so the loop must not wait on the message queue. */
+    val osMenuWaiting: Boolean get() = osMenu.waiting
 
     private val windowInfo = object : WindowInfo {
         override val isWindowFocused: Boolean get() = focused.value
         override val containerSize: IntSize get() = size
+        override val keyboardModifiers: PointerKeyboardModifiers get() = modifiers.value
     }
 
     private val platformContext: PlatformContext =
@@ -162,6 +207,13 @@ internal class Win32Window private constructor(
              */
             override fun setPointerIcon(pointerIcon: PointerIcon) {
                 this@Win32Window.select()
+                // A CSS `cursor` keyword: the fork's closest IDC_* shape for it.
+                val keyword = (pointerIcon as? dev.darkpyonix.composerust.foundation.CursorKeywordIcon)
+                    ?.let { org.thisisthepy.compose.window.CursorShape.fromWire(it.keyword) }
+                if (keyword != null) {
+                    Win32Loop.setCursorShape(keyword)
+                    return
+                }
                 Win32Loop.setCursor(
                     when (pointerIcon) {
                         PointerIcon.Hand -> Win32Cursor.HAND
@@ -176,12 +228,14 @@ internal class Win32Window private constructor(
     /** The system's text size, which the scene gets as its font scale and follows when it changes. */
     private val textScale = WindowTextScale(Win32Loop.textScale())
 
-    private val scene: ComposeScene = CanvasLayersComposeScene(
+    private val frames = SceneFrames(
+        work = work,
         density = textScale.density(measured.scale),
         size = size,
-        coroutineContext = work,
         platformContext = platformContext,
     )
+
+    private val scene: ComposeScene = frames.scene
 
     private var nanos = 0L
     /** This window's own clock, for a window on its own; one of several reads [frameNanos]. */
@@ -190,64 +244,145 @@ internal class Win32Window private constructor(
     private var painted = false
     private var drew = false
 
+    /**
+     * Keeps a copy of every frame's pixels in [lastFrame], read back from the buffer after it
+     * was drawn, for the check that compares the screen with what was drawn
+     * (`HiDpiCheck.kt`). Off otherwise: the read back costs a copy of the whole frame.
+     */
+    internal var keepFrames = false
+
+    /** The pixels of the last frame, as drawn, while [keepFrames] is on. */
+    internal var lastFrame: HiDpiImage? = null
+        private set
+
+    /** How many frames reached the window. */
+    internal var framesDrawn = 0
+        private set
+
+    /** The size of the buffer the last frame was drawn into, in pixels. */
+    internal var drawnSize = IntSize.Zero
+        private set
+
+    /** How many times the scene's density changed, which a change of the display scale does once. */
+    internal var densityChanges = 0
+        private set
+
+    /** The density the scene is drawn at now. */
+    internal val sceneDensity: Density get() = scene.density
+
+    /**
+     * Draws [paint] into a texture of [width] by [height] pixels on this window's own Direct3D
+     * context, in the swapchain's colour type, colour space, origin and pixel geometry, and
+     * reads it back; null where the texture could not be made or read. For the check that
+     * compares the screen with Compose drawn off the screen, which has to draw that reference
+     * with the rasteriser the window's frames use (`HiDpiCheck.kt`).
+     */
+    internal fun drawOnContext(width: Int, height: Int, paint: (Canvas) -> Unit): HiDpiImage? {
+        if (gone || width <= 0 || height <= 0) return null
+        select()
+        val info = ImageInfo(width, height, ColorType.BGRA_8888, ColorAlphaType.PREMUL, ColorSpace.sRGB)
+        val surface = runCatching {
+            Surface.makeRenderTarget(context, false, info, 0, SurfaceOrigin.TOP_LEFT, SurfaceProps(PixelGeometry.RGB_H))
+        }.getOrNull() ?: return null
+        try {
+            paint(surface.canvas)
+            surface.flushAndSubmit(true)
+            return readSurface(surface, width, height)
+        } finally {
+            surface.close()
+        }
+    }
+
     fun setContent(content: @Composable () -> Unit) {
-        scene.setContent(content)
+        // No parent composition: the scene composes under its own frame recomposer.
+        scene.setContent(content = content)
         if (!multi) WindowStartReport.sceneCreated(size.width, size.height, scene.density.density)
     }
 
     /** Holds the window until it closes. */
     fun run() {
-        resizing = this
-        installResizeCallback()
+        begin()
         // Rests only when the last turn found nothing to do. A frame that drew has already
         // waited for the screen inside Present, and waiting again would halve the rate of
         // anything that animates.
         var busy = true
         if (System.getenv("DXC_HITTEST_CHECK") == "1") native.debugHitTest()
-        while (!Win32Loop.closed) {
-            drew = false
-            // The window's own turn, before anything is read from it. This thread is the one
-            // Windows delivers to, so the messages of this frame arrive here or not at all.
-            Win32Loop.pump(if (busy) 0.0 else FRAME_SECONDS)
-            work.runPending()
-            if (DrawBench.due()) DrawBench.run(scene, context) { nanos }
-            if (ResizeMetrics.due()) {
-                ResizeMetrics.run(
-                    phase = { name ->
-                        System.err.println(
-                            "compose-rust: metrics phase $name ${ResizeMetrics.summary()} " +
-                                "skia_cache_limit_mb=${context.resourceCacheLimit / 1048576}",
-                        )
-                        Win32Loop.reportMetrics(name)
-                    },
-                    resize = { from, to, steps ->
-                        native.debugResize(from.first, from.second, to.first, to.second, steps, 0)
-                    },
-                )
-            }
-            var heard = false
-            Win32EditMenu.current = editMenu
-            for (event in Win32Loop.drainEvents()) {
-                if (reportInput && event.kind != WindowEvent.POINTER_MOVE) {
-                    System.err.println("compose-rust: window heard $event")
-                }
-                textScale.receive(event)
-                // Files let go over the window go to the node under them.
-                routeFileDrop(event)
-                // Told which desktop it is, because the key numbers are Windows' own.
-                scene.receive(event, win32 = true)
-                textInput.receive(event)
-                noteForEditMenu(event)
-                heard = true
-            }
-            if (!painted || heard || scene.hasInvalidations()) {
-                draw()
-            }
-            updateEditMenu(changed = heard || drew)
-            // After the drawing, because that is when what is in the window has been placed.
-            semantics.pushIfChanged(scene.density.density, afterDrawing = drew)
-            busy = heard || drew
+        while (!Win32Loop.closed) busy = step(busy)
+    }
+
+    /** What [run] does before its loop: from here on a resize draws this window. */
+    internal fun begin() {
+        resizing = this
+        installResizeCallback()
+    }
+
+    /**
+     * One turn of [run]'s loop. [busy] is what the turn before answered, and a turn that
+     * follows one with nothing to do waits a frame's length for the system first. True when
+     * this turn heard something or drew.
+     */
+    internal fun step(busy: Boolean): Boolean {
+        drew = false
+        // The window's own turn, before anything is read from it. This thread is the one
+        // Windows delivers to, so the messages of this frame arrive here or not at all.
+        Win32Loop.pump(if (busy || osMenu.waiting) 0.0 else FRAME_SECONDS)
+        deliverWindowsFileDialogs()
+        // The media keys pressed since the last turn, and the controls attached once the
+        // window they belong to is shown.
+        WindowsMediaSession.poll()
+        work.runPending()
+        if (DrawBench.due()) DrawBench.run(frames, context) { nanos }
+        if (ResizeMetrics.due()) {
+            ResizeMetrics.run(
+                phase = { name ->
+                    System.err.println(
+                        "compose-rust: metrics phase $name ${ResizeMetrics.summary()} " +
+                            "skia_cache_limit_mb=${context.resourceCacheLimit / 1048576}",
+                    )
+                    Win32Loop.reportMetrics(name)
+                },
+                resize = { from, to, steps ->
+                    native.debugResize(from.first, from.second, to.first, to.second, steps, 0)
+                },
+            )
         }
+        // After the pump, which is when WM_ACTIVATE arrives. A change invalidates what
+        // reads isWindowFocused, so the frame below draws it.
+        activation.poll()
+        // A modifier let go while another window had the keyboard is never heard here.
+        modifiers.follow(focused.value)
+        var heard = false
+        Win32EditMenu.current = editMenu
+        for (event in Win32Loop.drainEvents()) {
+            if (reportInput && event.kind != WindowEvent.POINTER_MOVE) {
+                System.err.println("compose-rust: window heard $event")
+            }
+            // A reader's request goes to the control it names, not to the scene as input.
+            if (semantics.receive(event)) {
+                heard = true
+                continue
+            }
+            textScale.receive(event)
+            receiveVisibility(this, event)
+            // Files let go over the window go to the node under them.
+            routeFileDrop(event)
+            modifiers.heard(event)
+            scene.receive(event)
+            nativeViews.receive(event)
+            textInput.receive(event)
+            noteForEditMenu(event)
+            heard = true
+        }
+        if (!painted || heard || frames.needsFrame()) {
+            draw()
+        }
+        updateEditMenu(changed = heard || drew)
+        // After the drawing, because that is when what is in the window has been placed.
+        semantics.pushIfChanged(scene.density.density, afterDrawing = drew)
+        // Last, with the frame presented and nothing of the scene's on the stack:
+        // `TrackPopupMenuEx` runs the system's menu loop until the menu closes.
+        val menu = runOsMenuAfterFrame(osMenu)
+        return heard || drew || menu
     }
 
     /**
@@ -269,15 +404,28 @@ internal class Win32Window private constructor(
         drew = false
         work.runPending()
         applyPointerCancel()
+        WindowsMediaSession.poll()
+        // The window manager sets [focused] for a window of several.
+        modifiers.follow(focused.value)
         var heard = false
         Win32EditMenu.current = editMenu
         for (event in Win32Loop.drainEvents()) {
             if (reportInput && event.kind != WindowEvent.POINTER_MOVE) {
                 System.err.println("compose-rust: window heard $event")
             }
+            // A reader's request goes to the control it names, not to the scene as input.
+            if (semantics.receive(event)) {
+                heard = true
+                // The control may have closed this window, as a handler of an event may.
+                if (gone) return true
+                continue
+            }
             textScale.receive(event)
+            receiveVisibility(this, event)
             routeFileDrop(event)
-            if (!withheld(event)) scene.receive(event, win32 = true)
+            modifiers.heard(event)
+            if (!withheld(event)) scene.receive(event)
+            nativeViews.receive(event)
             textInput.receive(event)
             noteForEditMenu(event)
             heard = true
@@ -286,13 +434,17 @@ internal class Win32Window private constructor(
             // A handler of that event may have torn a window off under the pointer.
             applyPointerCancel()
         }
-        if (!painted || heard || scene.hasInvalidations() || frameWanted()) {
+        if (!painted || heard || frames.needsFrame() || frameWanted()) {
             draw()
         }
         if (gone) return true
         updateEditMenu(changed = heard || drew)
         semantics.pushIfChanged(scene.density.density, afterDrawing = drew)
-        return heard || drew
+        // Last, with the frame presented and nothing of the scene's on the stack:
+        // `TrackPopupMenuEx` runs the system's menu loop until the menu closes. The other
+        // windows' messages arrive meanwhile and wait in their records for their turns.
+        val menu = runOsMenuAfterFrame(osMenu)
+        return heard || drew || menu
     }
 
     /**
@@ -401,6 +553,7 @@ internal class Win32Window private constructor(
         if (gone) return
         gone = true
         live.remove(native.window.rawValue.toLong())
+        WindowsMediaSession.visibility.closed(this)
         if (live.isEmpty()) Win32Loop.setDrawCallback(null)
         destroyHandle(native.window)
     }
@@ -408,17 +561,18 @@ internal class Win32Window private constructor(
     /** Takes the scene and everything under it down after [destroy]. */
     fun release() {
         scene.forgetPointer()
-        scene.close()
+        frames.close()
         context.close()
         releaseHandle(native.window)
     }
 
     /** In this order: a message dispatched after the scene has closed would draw into it. */
     fun close() {
+        WindowsMediaSession.visibility.closed(this)
         Win32Loop.setDrawCallback(null)
         resizing = null
         scene.forgetPointer()
-        scene.close()
+        frames.close()
         context.close()
     }
 
@@ -441,6 +595,8 @@ internal class Win32Window private constructor(
             if (drawn) {
                 painted = true
                 drew = true
+                framesDrawn++
+                drawnSize = size
                 if (!multi) WindowStartReport.frameDrawn(size.width, size.height)
                 afterFrame?.invoke(nanos)
             }
@@ -468,6 +624,7 @@ internal class Win32Window private constructor(
         val fitted = IntSize(measured.width, measured.height)
         val density = textScale.density(measured.scale)
         if (scene.size != fitted || scene.density != density) {
+            if (scene.density.density != density.density) densityChanges++
             scene.density = density
             scene.size = fitted
         }
@@ -496,10 +653,16 @@ internal class Win32Window private constructor(
             target.close()
             return false
         }
-        scene.render(surface.canvas.asComposeCanvas(), nanos)
+        frames.render(surface.canvas.asComposeCanvas(), nanos)
+        // After the layout of this frame, so the views placed again for a new scale are placed
+        // where it put them; they reach the screen with this frame (the window places them
+        // after the present).
+        nativeViews.scaleSeen(measured.scale)
         // Submitted, not only recorded: a buffer presented before Skia's command list runs is
         // a buffer with nothing in it.
         surface.flushAndSubmit(true)
+        // Before the buffer is given to the screen, which takes it away.
+        if (keepFrames) lastFrame = readSurface(surface, measured.width, measured.height)
         surface.close()
         target.close()
         // Waits for the screen, so there is no sleep after this.
@@ -521,12 +684,19 @@ internal class Win32Window private constructor(
         val fitted = IntSize(target.width, target.height)
         val density = textScale.density(measured.scale)
         if (scene.size != fitted || scene.density != density) {
+            if (scene.density.density != density.density) densityChanges++
             scene.density = density
             scene.size = fitted
         }
         size = fitted
         RasterDraw.draw(RasterVariant.chosen, target.pixels, target.rowBytes, fitted.width, fitted.height) { canvas ->
-            scene.render(canvas.asComposeCanvas(), nanos)
+            frames.render(canvas.asComposeCanvas(), nanos)
+        }
+        nativeViews.scaleSeen(measured.scale)
+        if (keepFrames) {
+            // The C side's DIB, in blue, green, red, alpha order, rows from the top.
+            val bytes = target.pixels.reinterpret<ByteVar>().readBytes(target.rowBytes * fitted.height)
+            lastFrame = HiDpiImage.fromBgra(bytes, fitted.width, fitted.height, target.rowBytes)
         }
         Win32Loop.endRasterFrame()
         return true
@@ -554,6 +724,7 @@ internal class Win32Window private constructor(
                 backdrop = 0,
             )
             configureAppCaption(config.chrome == Chrome.FullSize)
+            configureCaptionHeight(windowsCaptionHeight(config.chrome, config.titleBar))
             val x = config.x
             val y = config.y
             if (x != null && y != null) {
@@ -567,7 +738,6 @@ internal class Win32Window private constructor(
                 ?: return null
             selectWindow(native.window)
             setCloseDeferred(1)
-            Win32Loop.setRasterResize(System.getenv("DXC_RASTER_RESIZE") != "0")
             val context = DirectContext.makeDirect3D(native.adapter.rawValue, native.device.rawValue, native.queue.rawValue)
             val window = Win32Window(native, context, native.measure(), multi = true, frameNanos = frameNanos)
             live[native.window.rawValue.toLong()] = window
@@ -589,13 +759,13 @@ internal class Win32Window private constructor(
             minHeight: Int = 0,
             systemChrome: Boolean = true,
             appCaption: Boolean = false,
+            captionHeight: androidx.compose.ui.unit.Dp = androidx.compose.ui.unit.Dp(0f),
         ): Win32Window? {
             if (System.getenv("DXC_LAYOUT_PROFILE") == "1") LayoutProfile.enabled = true
             Win32NativeWindow.configure(resizable, minWidth, minHeight, systemChrome, backdrop = 0)
             configureAppCaption(appCaption)
+            configureCaptionHeight(captionHeight)
             val native = Win32NativeWindow.open(title, width, height) ?: return null
-            // Resize frames on the CPU unless asked not to (DXC_RASTER_RESIZE=0).
-            Win32Loop.setRasterResize(System.getenv("DXC_RASTER_RESIZE") != "0")
             val context = DirectContext.makeDirect3D(native.adapter.rawValue, native.device.rawValue, native.queue.rawValue)
             if (System.getenv("DXC_PIXEL_COMPARE") == "1") PixelCompare.run(context)
             val measured = native.measure()
@@ -637,3 +807,9 @@ private const val DEFAULT_OPEN_HEIGHT = 360
 private const val SWAPCHAIN_FORMAT = 87
 
 private const val FRAME_SECONDS = 0.016
+
+/** The activation the selected window reported since it was last asked, or null. */
+private fun memScopedActivation(): Boolean? = kotlinx.cinterop.memScoped {
+    val active = alloc<kotlinx.cinterop.IntVar>()
+    if (takeActivation(active.ptr)) active.value != 0 else null
+}

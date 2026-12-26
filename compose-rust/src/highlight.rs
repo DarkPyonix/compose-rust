@@ -245,7 +245,7 @@ mod tests {
 
         let mut host = crate::ComposeHost::with_content(move || {
             let encoded_spans = TextSpans::new(spans.clone());
-            crate::ui::Text(source).spans(encoded_spans);
+            crate::ui::widgets::Text(source).spans(encoded_spans);
         });
         let wire = host.rebuild().expect("the batch encodes").to_vec();
         let mutations = decode_batch(&wire).expect("the batch decodes");
@@ -335,7 +335,7 @@ mod tests {
             WIDGET_SCHEMA,
         };
 
-        assert_eq!(COLOR_ROLE_COUNT, 45);
+        assert_eq!(COLOR_ROLE_COUNT, 48);
         assert_eq!(COLOR_ROLE_SCHEMA.len(), COLOR_ROLE_COUNT);
         assert_eq!(COLOR_ROLE_SCHEMA[22].name, "OnTertiaryContainer");
         assert_eq!(COLOR_ROLE_SCHEMA[22].tag, 23);
@@ -343,6 +343,12 @@ mod tests {
         assert_eq!(COLOR_ROLE_SCHEMA[23].tag, 24);
         assert_eq!(COLOR_ROLE_SCHEMA[44].name, "DiffRemovedEmphasis");
         assert_eq!(COLOR_ROLE_SCHEMA[44].tag, 45);
+        assert_eq!(COLOR_ROLE_SCHEMA[45].name, "HoverHighlight");
+        assert_eq!(COLOR_ROLE_SCHEMA[45].tag, 46);
+        assert_eq!(COLOR_ROLE_SCHEMA[46].name, "StackFrameHighlight");
+        assert_eq!(COLOR_ROLE_SCHEMA[46].tag, 47);
+        assert_eq!(COLOR_ROLE_SCHEMA[47].name, "FocusedStackFrameHighlight");
+        assert_eq!(COLOR_ROLE_SCHEMA[47].tag, 48);
         for (index, entry) in COLOR_ROLE_SCHEMA.iter().enumerate() {
             assert_eq!(
                 entry.tag as usize,
@@ -435,21 +441,21 @@ mod tests {
                           must leave it as it is";
         assert_eq!(
             WIDGET_SCHEMA.len(),
-            49,
+            52,
             "the number of widgets moved: {on_purpose}"
         );
         assert_eq!(
             PROPERTY_SCHEMA.len(),
-            153,
+            219,
             "the number of properties moved: {on_purpose}"
         );
         assert_eq!(
             MODIFIER_SCHEMA.len(),
-            44,
+            48,
             "the number of modifiers moved: {on_purpose}"
         );
         assert_eq!(
-            tables_hash, 0xa456_8b07_c280_6ef0,
+            tables_hash, 0x3264_7987_00f9_36ea,
             "the names, tags or modifier fields of the widget, property and modifier tables \
              moved, and now hash to {tables_hash:#018x}: {on_purpose}"
         );

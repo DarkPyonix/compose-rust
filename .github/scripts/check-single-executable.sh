@@ -149,8 +149,6 @@ if [[ "$os" == Windows ]]; then
         "The ICU data is to be inside the renderer's object, not beside it."
     DXC_WINDOWS_NATIVE_LIB="$(cygpath -w "$kit")"
     export DXC_WINDOWS_NATIVE_LIB
-    # A hosted runner has no card: Windows' software adapter draws instead.
-    export DXC_D3D12_WARP="${DXC_D3D12_WARP:-1}"
 fi
 
 # What every system the application may name lives under. Anything else is a file that
@@ -350,7 +348,9 @@ report() {
 
 binary="$(build default "")"
 [[ -x "$binary" ]] || fail "the build produced no $binary"
-[[ "$os" == Windows ]] || ls "$scratch/cache/renderer"/v"$crate_version"/* >/dev/null 2>&1 ||
+# The build keeps an unpacked renderer under the schema it was built from, not under the
+# crate version, so that is where the artifact has to have landed.
+[[ "$os" == Windows ]] || ls "$scratch/cache/renderer"/schema-*/* >/dev/null 2>&1 ||
     fail "the build did not unpack the artifact into $scratch/cache/renderer" \
         "It found a renderer somewhere else, so this did not test the artifact."
 check_libraries "$binary"

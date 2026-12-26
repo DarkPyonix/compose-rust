@@ -10,6 +10,7 @@ import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.platform.PlatformContext
 import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
 import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.CommitTextCommand
@@ -27,16 +28,22 @@ import kotlinx.coroutines.awaitCancellation
 /**
  * The window a scene is in, as far as Compose needs to know.
  *
- * Focus is reported as held, because a window that never says so leaves a text field
- * drawing no caret: the field is told the window it sits in is not the one being typed at.
- * Following the real focus is the next thing this learns, and the shell already hears it.
+ * Focus is reported as held where a window does not say, because a window that never says so
+ * leaves a text field drawing no caret: the field is told the window it sits in is not the
+ * one being typed at.
+ *
+ * The modifier keys held are the window's own idea of them ([WindowModifiers]), so something
+ * with no focused field sees Alt go down and up without the pointer moving. Without this it
+ * reads Compose's global, which only the toolkit's own window sets.
  */
 class NativeWindowInfo(
     private val size: () -> IntSize,
     private val focused: () -> Boolean = { true },
+    private val modifiers: () -> PointerKeyboardModifiers = { PointerKeyboardModifiers() },
 ) : WindowInfo {
     override val isWindowFocused: Boolean get() = focused()
     override val containerSize: IntSize get() = size()
+    override val keyboardModifiers: PointerKeyboardModifiers get() = modifiers()
 }
 
 /** Pointer or keyboard, which decides whether focus is drawn. */
@@ -60,11 +67,31 @@ class NativePlatformContext(
     /** Sets the shape of the pointer, by the number [pointerShapeOf] answers with. */
     private val setCursor: (Int) -> Unit,
     private val focused: () -> Boolean = { true },
+    /**
+     * Sets the pointer's shape by its CSS keyword, on a window that can: the fork's
+     * table gives each keyword its closest shape there. Null where the window knows only the
+     * few shapes of [PointerShape]; a keyword then takes the nearest of those.
+     */
+    private val setCursorShape: ((org.thisisthepy.compose.window.CursorShape) -> Unit)? = null,
+    /**
+     * The modifier keys held, as the window's [WindowModifiers] last said. Required, so a window
+     * cannot leave its scene reading Compose's global, which nothing here sets.
+     */
+    private val keyboardModifiers: () -> PointerKeyboardModifiers,
 ) : PlatformContext {
 
-    override val windowInfo: WindowInfo = NativeWindowInfo(size, focused)
+    override val windowInfo: WindowInfo = NativeWindowInfo(size, focused, keyboardModifiers)
     override val inputModeManager: InputModeManager = NativeInputModeManager()
     override val semanticsOwnerListener: PlatformContext.SemanticsOwnerListener = semantics
+
+    // Compose asks every platform for these since 1.13; upstream's own defaults, which is what
+    // the scene used before it asked.
+    private val defaults = PlatformContext.Empty()
+    override val taskDispatchers: androidx.compose.ui.platform.TaskDispatchers get() = defaults.taskDispatchers
+    override val clipboard: androidx.compose.ui.platform.Clipboard get() = defaults.clipboard
+    override val uriHandler: androidx.compose.ui.platform.UriHandler get() = defaults.uriHandler
+    override val fontFamilyResolver: androidx.compose.ui.text.font.FontFamily.Resolver
+        get() = defaults.fontFamilyResolver
 
     /**
      * The shape the pointer takes over whatever it is on.
@@ -74,7 +101,14 @@ class NativePlatformContext(
      * looks like anyway.
      */
     override fun setPointerIcon(pointerIcon: PointerIcon) {
-        setCursor(pointerShapeOf(pointerIcon))
+        val keyword = (pointerIcon as? dev.darkpyonix.composerust.foundation.CursorKeywordIcon)
+            ?.let { org.thisisthepy.compose.window.CursorShape.fromWire(it.keyword) }
+        val byKeyword = setCursorShape
+        if (keyword != null && byKeyword != null) {
+            byKeyword(keyword)
+        } else {
+            setCursor(pointerShapeOf(pointerIcon))
+        }
     }
 
     override suspend fun startInputMethod(request: PlatformTextInputMethodRequest): Nothing =
@@ -95,7 +129,40 @@ internal fun pointerShapeOf(pointerIcon: PointerIcon): Int = when (pointerIcon) 
     // The split pane's divider, which asks for the shape the platform uses for dragging
     // something left or right.
     dev.darkpyonix.composerust.foundation.platformResizeCursor -> PointerShape.RESIZE_LEFT_RIGHT
+    is dev.darkpyonix.composerust.foundation.CursorKeywordIcon ->
+        org.thisisthepy.compose.window.CursorShape.fromWire(pointerIcon.keyword)
+            ?.let(::nearestPointerShape) ?: PointerShape.ARROW
     else -> PointerShape.ARROW
+}
+
+/**
+ * The nearest of the few shapes every desktop window here knows, for a CSS `cursor` keyword on
+ * a window that cannot set one by keyword. Anything without a near shape is the arrow.
+ */
+internal fun nearestPointerShape(shape: org.thisisthepy.compose.window.CursorShape): Int {
+    return when (shape) {
+        org.thisisthepy.compose.window.CursorShape.Pointer,
+        org.thisisthepy.compose.window.CursorShape.Grab,
+        org.thisisthepy.compose.window.CursorShape.Grabbing,
+        -> PointerShape.HAND
+        org.thisisthepy.compose.window.CursorShape.Text,
+        org.thisisthepy.compose.window.CursorShape.VerticalText,
+        -> PointerShape.TEXT
+        org.thisisthepy.compose.window.CursorShape.Crosshair,
+        org.thisisthepy.compose.window.CursorShape.Cell,
+        -> PointerShape.CROSSHAIR
+        org.thisisthepy.compose.window.CursorShape.ColResize,
+        org.thisisthepy.compose.window.CursorShape.EResize,
+        org.thisisthepy.compose.window.CursorShape.WResize,
+        org.thisisthepy.compose.window.CursorShape.EwResize,
+        -> PointerShape.RESIZE_LEFT_RIGHT
+        org.thisisthepy.compose.window.CursorShape.RowResize,
+        org.thisisthepy.compose.window.CursorShape.NResize,
+        org.thisisthepy.compose.window.CursorShape.SResize,
+        org.thisisthepy.compose.window.CursorShape.NsResize,
+        -> PointerShape.RESIZE_UP_DOWN
+        else -> PointerShape.ARROW
+    }
 }
 
 /** What a pointer can look like, in the small set the renderer and each window's C side agree on. */

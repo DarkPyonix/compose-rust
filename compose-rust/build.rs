@@ -26,8 +26,9 @@ use windows_crt::{
 };
 
 use renderer_dir::{
-    CACHE_DIR_ENV, FetchError, RENDERER_DIR_ENV, RendererKind, RendererLinkage, RendererSource,
-    Request, acquire_renderer, artifact_target, default_cache_root, renderer_linkage,
+    CACHE_DIR_ENV, FetchError, RENDERER_DIR_ENV, RENDERER_URL_ENV, RendererKind, RendererLinkage,
+    RendererSource, Request, acquire_renderer, artifact_target, default_cache_root,
+    renderer_linkage, schema_hash_in_messages,
 };
 
 /// Point at a directory holding a static renderer built in a checkout of this repository
@@ -73,6 +74,7 @@ fn main() {
     println!("cargo:rerun-if-env-changed={MACOS_STATIC_ENV}");
     println!("cargo:rerun-if-env-changed={LINUX_STATIC_ENV}");
     println!("cargo:rerun-if-env-changed={CACHE_DIR_ENV}");
+    println!("cargo:rerun-if-env-changed={RENDERER_URL_ENV}");
     println!("cargo:rerun-if-env-changed=DIOXUS_COMPOSE_RENDERER_DIR");
     println!("cargo:rerun-if-env-changed=DIOXUS_COMPOSE_CACHE_DIR");
     println!("cargo:rerun-if-env-changed={DOCS_RS_ENV}");
@@ -161,6 +163,10 @@ fn main() {
     let target_arch =
         std::env::var("CARGO_CFG_TARGET_ARCH").expect("Cargo sets CARGO_CFG_TARGET_ARCH");
     let target = artifact_target(&target_os, &target_arch);
+    // Web content is a renderer of its own: the `webview` feature asks for the renderer built
+    // with it, and an application without the feature gets one that links no webview.
+    let webview = std::env::var_os("CARGO_FEATURE_WEBVIEW").is_some();
+    let renderer_target = renderer_dir::variant_target(&target, webview);
 
     // A static renderer built in a checkout, named by the variable that has always named it.
     let static_override = match target_os.as_str() {
@@ -175,17 +181,15 @@ fn main() {
             .is_file()
         {
             panic!(
-                "\n\ncompose-rust: {} does not hold {}.\n\nThe variable names the \
-                 directory a static renderer build wrote: \
-                 renderer/desktop/scripts/build-macos.sh writes \
-                 renderer/build/macos, and build-linux.sh writes \
-                 renderer/build/linux. Unset it and this build finds or \
-                 downloads a renderer by itself.\n\n",
-                dir.display(),
-                renderer_dir::renderer_static_file(&target_os)
+                "\n\n{}\n\n",
+                renderer_dir::static_override_missing_message(
+                    &dir,
+                    renderer_dir::renderer_static_file(&target_os)
+                )
             );
         }
         check_schema_agreement(&dir);
+        check_webview_agreement(&dir, webview);
         link_static(&target_os, &target, &dir);
         return;
     }
@@ -211,6 +215,25 @@ fn main() {
         .chain((target_os != "windows").then_some(shared_dir.as_path()))
         .collect();
     let cache_root = cache_root();
+    // The schema this crate was generated from. It is what a renderer has to match, so it is
+    // also what the cache is keyed by and what a renderer is looked up by when the release
+    // for this version was built from another one.
+    let crate_schema_hash = read_hash(&manifest_dir.join("schema-hash.txt"));
+    println!(
+        "cargo:rerun-if-changed={}",
+        manifest_dir.join("schema-hash.txt").display()
+    );
+    // The renderer/ tree this crate was published with. One schema can carry several
+    // renderers (a fix to the renderer leaves the schema as it was), so a renderer is looked
+    // up and cached by this as well, and a revision gets the renderer built from its own code.
+    let crate_renderer_tree = read_hash(&manifest_dir.join(renderer_dir::RENDERER_TREE_FILE));
+    println!(
+        "cargo:rerun-if-changed={}",
+        manifest_dir
+            .join(renderer_dir::RENDERER_TREE_FILE)
+            .display()
+    );
+    let renderer_url = std::env::var(RENDERER_URL_ENV).ok();
 
     let renderer = match acquire_renderer(&Request {
         env_dir: renamed_var(RENDERER_DIR_ENV, "DIOXUS_COMPOSE_RENDERER_DIR")
@@ -219,8 +242,11 @@ fn main() {
         workspace_dirs: &workspace_dirs,
         cache_root: cache_root.as_deref(),
         crate_version: &crate_version,
-        target: &target,
+        target: &renderer_target,
         target_os: &target_os,
+        crate_schema_hash: crate_schema_hash.as_deref(),
+        crate_renderer_tree: crate_renderer_tree.as_deref(),
+        release_base_url: renderer_url.as_deref(),
         fetch: Some(&fetch),
     }) {
         Ok(renderer) => renderer,
@@ -237,14 +263,28 @@ fn main() {
         // tens of megabytes is worth a line; it is written in the past tense because Cargo
         // replays a cached build script's warnings on later builds, and a line claiming to
         // be downloading something would then be a lie.
-        println!(
-            "cargo:warning=compose-rust: unpacked the renderer for v{crate_version} ({target}) into {}",
-            renderer.lib_dir.display()
-        );
+        match crate_schema_hash
+            .as_deref()
+            .filter(|_| renderer.schema_release)
+        {
+            // The release for this version was built from another schema, so the renderer
+            // published for this crate's schema was the one unpacked. Saying so is what
+            // tells a surprising build apart from an ordinary one in the log.
+            Some(hash) => println!(
+                "cargo:warning=compose-rust: unpacked the renderer published for schema {} ({target}) into {}",
+                schema_hash_in_messages(hash),
+                renderer.lib_dir.display()
+            ),
+            None => println!(
+                "cargo:warning=compose-rust: unpacked the renderer for v{crate_version} ({target}) into {}",
+                renderer.lib_dir.display()
+            ),
+        }
     }
 
     let lib_dir = renderer.lib_dir;
     check_schema_agreement(&lib_dir);
+    check_webview_agreement(&lib_dir, webview);
     match renderer.kind {
         RendererKind::Static if target_os == "windows" => link_windows_native(&lib_dir),
         RendererKind::Static => link_static(&target_os, &target, &lib_dir),
@@ -288,6 +328,12 @@ fn static_link(target_os: &str) -> Option<StaticLink> {
                 "UserNotifications",
                 // The file open and save sheets name the types a filter lets through.
                 "UniformTypeIdentifiers",
+                // The media players: AVPlayer decodes, CoreVideo holds the frames it hands
+                // over, and MediaPlayer is the system's now playing display and media keys.
+                "AVFoundation",
+                "CoreMedia",
+                "CoreVideo",
+                "MediaPlayer",
             ],
             libraries: &["c++", "z"],
             arm64_libraries: &[],
@@ -345,6 +391,9 @@ fn link_static(target_os: &str, target: &str, lib_dir: &Path) {
     for framework in link.frameworks {
         println!("cargo:rustc-link-lib=framework={framework}");
     }
+    // WebKit is not linked, even into a renderer with web content: the toolkit opens it with
+    // dlopen when the first WKWebView host is made, so an application whose window shows no
+    // web content never loads it.
     for path in link.search_paths {
         println!("cargo:rustc-link-search=native={path}");
     }
@@ -424,11 +473,8 @@ fn link_windows_native(dir: &Path) {
     ] {
         if !dir.join(piece).is_file() {
             panic!(
-                "\n\ncompose-rust: the Windows renderer kit at {} has no {piece} ({what}).\n\n\
-                 renderer/desktop/scripts/build-windows.sh writes the whole \
-                 directory; build the renderer again, or set DXC_WINDOWS_NATIVE_LIB (or \
-                 COMPOSE_RUST_RENDERER_DIR) to the directory it wrote.\n\n",
-                dir.display()
+                "\n\n{}\n\n",
+                renderer_dir::windows_kit_incomplete_message(dir, piece, what)
             );
         }
     }
@@ -464,6 +510,14 @@ fn link_windows_native(dir: &Path) {
     // linked whole: nothing calls the ICU loader or the initialiser the bridge registers by
     // name, and a member nothing calls is one the linker leaves out.
     println!("cargo:rustc-link-lib=static:+whole-archive,+verbatim=dxc-windows-native.lib");
+    // A renderer with web content carries the WebView2 SDK's static loader beside it, so no
+    // WebView2Loader.dll ships; the runtime itself is found when the first view is made.
+    if dir.join("native/WebView2LoaderStatic.lib").is_file() {
+        println!("cargo:rustc-link-lib=static:+verbatim=WebView2LoaderStatic.lib");
+        for library in ["shlwapi", "advapi32", "ole32", "oleaut32"] {
+            println!("cargo:rustc-link-lib=dylib={library}");
+        }
+    }
     // The GCC runtime the renderer object carries, as Kotlin/Native links it into a MinGW
     // executable of its own: statically.
     for library in ["libstdc++.a", "libgcc.a", "libgcc_eh.a", "libwinpthread.a"] {
@@ -478,6 +532,14 @@ fn link_windows_native(dir: &Path) {
         "skresources",
         "skparagraph",
         "skia",
+        // Ganesh, the GPU backend skiko's DirectContext and render targets are made with, is
+        // its own library beside skia.lib in the m156 Skia.
+        "skia_ganesh_ext",
+        // Since m151 Skia's shader compiler holds raw_ptr<T>, which on Windows is Chromium's
+        // BackupRefPtr: skia.lib calls into these three for it.
+        "raw_ptr",
+        "allocator_core",
+        "allocator_base",
         "icu",
         "jsonreader",
         "skottie",
@@ -501,7 +563,7 @@ fn link_windows_native(dir: &Path) {
     ] {
         let file = format!("{library}.lib");
         let source = dir.join("skiko").join(&file);
-        rewrite_runtime_directives(&source, &rewritten.join(&file));
+        rewrite_runtime_directives(&source, &rewritten.join(&file), Some(dir));
         println!("cargo:rustc-link-lib=static={library}");
     }
 
@@ -514,7 +576,7 @@ fn link_windows_native(dir: &Path) {
     // (LNK2001, 160 times, for a link that named msvcprt.lib instead).
     let source = msvc_library("libcpmt.lib");
     println!("cargo:rerun-if-changed={}", source.display());
-    rewrite_runtime_directives(&source, &rewritten.join("dxc-libcpmt.lib"));
+    rewrite_runtime_directives(&source, &rewritten.join("dxc-libcpmt.lib"), None);
     println!("cargo:rustc-link-lib=static:+verbatim=dxc-libcpmt.lib");
     match crt {
         WindowsCrt::LinkedIn | WindowsCrt::FullyStatic => {
@@ -560,6 +622,8 @@ fn link_windows_native(dir: &Path) {
         "shell32",
         "bcrypt",
         "runtimeobject",
+        // timeGetTime, which partition_alloc's clock (allocator_base) reads.
+        "winmm",
     ] {
         println!("cargo:rustc-link-lib=dylib={library}");
     }
@@ -573,14 +637,12 @@ fn link_windows_native(dir: &Path) {
 /// Copies a prebuilt MSVC library with its runtime directives blanked
 /// (`build/windows_crt.rs`), or stops the build naming it when it was built against a
 /// runtime that cannot share an executable with the others.
-fn rewrite_runtime_directives(source: &Path, destination: &Path) {
+fn rewrite_runtime_directives(source: &Path, destination: &Path, kit: Option<&Path>) {
     let mut bytes = match std::fs::read(source) {
         Ok(bytes) => bytes,
         Err(error) => panic!(
-            "\n\ncompose-rust: could not read {}: {error}\n\n\
-             renderer/desktop/scripts/build-windows.sh writes every library the \
-             Windows renderer links; build the renderer again.\n\n",
-            source.display()
+            "\n\n{}\n\n",
+            renderer_dir::windows_library_unreadable_message(source, &error.to_string(), kit)
         ),
     };
     let found = blank_runtime_directives(&mut bytes);
@@ -869,9 +931,69 @@ fn unpack_android_kotlin() {
             destination.display()
         );
     }
+    place_android_webview(&destination, &staged);
     write_android_activity(&destination, package);
     add_compose_to_gradle(&destination);
     add_notification_permission(&destination);
+}
+
+/// Puts the renderer's web content into the application's sources when the `webview` feature
+/// is on, and takes it out when it is off: the files staged beside the Kotlin
+/// (`android-kotlin-webview`) go over it, the webview's `WebViewInstall.kt` in place of the one
+/// that installs nothing, and the toolkit's Android webview goes into the Gradle build. Without
+/// the feature the application's sources and build name no webview, and a `WebView` node draws
+/// its fallback and reports WebViewUnavailable.
+fn place_android_webview(destination: &Path, staged: &Path) {
+    let webview_staged = staged.with_file_name(format!("{ANDROID_KOTLIN_DIR}-webview"));
+    println!("cargo:rerun-if-changed={}", webview_staged.display());
+    let on = std::env::var_os("CARGO_FEATURE_WEBVIEW").is_some();
+    if on {
+        if let Err(error) = copy_tree(&webview_staged, destination) {
+            panic!(
+                "\n\ncompose-rust: could not put the renderer's web content into {}: {error}\n\n",
+                destination.display()
+            );
+        }
+    } else if let Ok(entries) = std::fs::read_dir(webview_staged.join("bridge")) {
+        // A build with the feature before this one left its files; the no-webview
+        // WebViewInstall.kt was already copied back over its own.
+        for entry in entries.flatten() {
+            if entry.file_name() != "WebViewInstall.kt" {
+                let _ = std::fs::remove_file(destination.join("bridge").join(entry.file_name()));
+            }
+        }
+    }
+    let Some(module_dir) = destination
+        .parent()
+        .and_then(Path::parent)
+        .and_then(Path::parent)
+    else {
+        return;
+    };
+    let module_path = module_dir.join("build.gradle.kts");
+    let Ok(module) = std::fs::read_to_string(&module_path) else {
+        return;
+    };
+    let text = if on {
+        renderer_dir::with_android_dependencies(
+            &module,
+            &renderer_dir::ANDROID_WEBVIEW_DEPENDENCIES,
+        )
+    } else {
+        renderer_dir::without_android_dependencies(
+            &module,
+            &renderer_dir::ANDROID_WEBVIEW_DEPENDENCIES,
+        )
+    };
+    let Some(text) = text else {
+        return;
+    };
+    if let Err(error) = std::fs::write(&module_path, text) {
+        panic!(
+            "\n\ncompose-rust: could not update {}: {error}\n\n",
+            module_path.display()
+        );
+    }
 }
 
 /// Declares the notification permission in the application's generated manifest.
@@ -886,8 +1008,14 @@ fn unpack_android_kotlin() {
 /// (`windowSoftInputMode="adjustResize"`), for the same reason: there is no manifest of the
 /// renderer's own to carry it.
 ///
-/// A manifest that already says both, or that is not where the CLI puts one, is left as
-/// it is.
+/// With the `android-multi-instance` feature the same pass declares that the system UI may
+/// start the Activity as another instance, which is what lets a window torn off a
+/// multi-window application open in split screen or a desktop window. It is a feature
+/// because the build cannot see whether the application calls `LaunchBuilder::windows()`,
+/// and a one-window application should not be started twice by the system.
+///
+/// A manifest that already says all of it, or that is not where the CLI puts one, is left
+/// as it is.
 fn add_notification_permission(destination: &Path) {
     let Some(main_dir) = destination.parent() else {
         return;
@@ -897,17 +1025,24 @@ fn add_notification_permission(destination: &Path) {
     let Ok(manifest) = std::fs::read_to_string(&manifest_path) else {
         return;
     };
-    let permitted = renderer_dir::with_notification_permission(&manifest);
-    let current = permitted.as_deref().unwrap_or(&manifest);
+    let multi_instance = std::env::var_os("CARGO_FEATURE_ANDROID_MULTI_INSTANCE").is_some();
+    let mut text = manifest.clone();
+    if let Some(permitted) = renderer_dir::with_notification_permission(&text) {
+        text = permitted;
+    }
     // The window resizes for the keyboard rather than sliding up under it, so the page
     // can stop above the keyboard and the bars keep their place.
-    let text = match renderer_dir::with_keyboard_resize(current) {
-        Some(resized) => resized,
-        None => match permitted {
-            Some(text) => text,
-            None => return,
-        },
-    };
+    if let Some(resized) = renderer_dir::with_keyboard_resize(&text) {
+        text = resized;
+    }
+    if multi_instance {
+        if let Some(declared) = renderer_dir::with_multi_instance(&text) {
+            text = declared;
+        }
+    }
+    if text == manifest {
+        return;
+    }
     if let Err(error) = std::fs::write(&manifest_path, text) {
         panic!(
             "\n\ncompose-rust: could not update the application's manifest at {}: \
@@ -1023,14 +1158,25 @@ package {package}
 
 import android.content.Intent
 import android.os.Bundle
+import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
+import dev.darkpyonix.composerust.foundation.LocalNativeViewWindow
+import dev.darkpyonix.composerust.foundation.LocalOsMenuPresenter
 import dev.darkpyonix.composerust.runtime.ComposeRustContent
+import dev.darkpyonix.composerust.ui.platform.AndroidActivityWindow
+import dev.darkpyonix.composerust.ui.platform.AndroidNativeViewWindow
+import dev.darkpyonix.composerust.ui.platform.AndroidMedia
 import dev.darkpyonix.composerust.ui.platform.AndroidNotifications
+import dev.darkpyonix.composerust.ui.platform.AndroidOsMenuPresenter
+import dev.darkpyonix.composerust.ui.platform.AndroidWindowBackend
 import dev.darkpyonix.composerust.ui.platform.ComposeRustRuntime
+import dev.darkpyonix.composerust.ui.platform.ServeWindowFrames
 import dev.darkpyonix.composerust.ui.platform.installStorageLocation
 import dev.darkpyonix.composerust.ui.platform.installSystemChrome
 import dev.darkpyonix.composerust.ui.platform.installZoomLevelStore
@@ -1043,6 +1189,11 @@ class MainActivity : ComponentActivity() {{
             AndroidNotifications.permissionAnswered()
         }}
 
+    private var nativeViews: AndroidNativeViewWindow? = null
+    private var activityWindow: AndroidActivityWindow? = null
+    private var windowNodeId: Int = 0
+    private var osMenus: AndroidOsMenuPresenter? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {{
         // The window draws under the system's strips with nothing of the system's own
         // over them, and the renderer decides whether the clock and the gesture bar are
@@ -1053,6 +1204,8 @@ class MainActivity : ComponentActivity() {{
         // Where the application's storage lives: its own files directory, which only a
         // Context knows, so the Host hears it from here.
         installStorageLocation(this)
+        // The media players: MediaPlayer and the media session.
+        AndroidMedia.install(this)
         super.onCreate(savedInstanceState)
         ComposeRustRuntime.load("{library}")
         // Before the Host: a press on a notification that started this process is in the
@@ -1062,16 +1215,78 @@ class MainActivity : ComponentActivity() {{
         }}
         AndroidNotifications.handle(intent)
         val host = ComposeRustRuntime.host()
+        val requestedNodeId = savedInstanceState?.getInt(AndroidWindowBackend.EXTRA_WINDOW_NODE_ID, 0)
+            ?: intent.getIntExtra(AndroidWindowBackend.EXTRA_WINDOW_NODE_ID, 0)
+        // The process that issued that id. One that died left ids this process never issued.
+        val carriedProcess = savedInstanceState?.getLong(AndroidWindowBackend.EXTRA_WINDOW_PROCESS, 0L)
+            ?: intent.getLongExtra(AndroidWindowBackend.EXTRA_WINDOW_PROCESS, 0L)
+        val restoreKey = intent.getStringExtra(AndroidWindowBackend.EXTRA_WINDOW_RESTORE_KEY) ?: ""
+        val boundWindow = ComposeRustRuntime.attachActivity(this, requestedNodeId, restoreKey, carriedProcess)
+        activityWindow = boundWindow
+        windowNodeId = boundWindow?.nodeId ?: requestedNodeId
+        // Back closes a window of its own (one the renderer opened, a torn-off one, or one
+        // revived from recents) by asking the application. Such a window is the root of its
+        // own document task, so the task root cannot tell it apart from the first window;
+        // the intent can, because only the renderer's own launches carry these extras, and
+        // the intent survives recreation and process death.
+        val launchedAsWindow = intent.hasExtra(AndroidWindowBackend.EXTRA_WINDOW_NODE_ID) ||
+            intent.hasExtra(AndroidWindowBackend.EXTRA_WINDOW_RESTORE_KEY)
+        if (windowNodeId != 0 && launchedAsWindow) {{
+            onBackPressedDispatcher.addCallback(
+                this,
+                object : OnBackPressedCallback(true) {{
+                    override fun handleOnBackPressed() {{
+                        activityWindow?.backPressed()
+                    }}
+                }},
+            )
+        }}
         ComposeRustRuntime.attached()
+        val root = FrameLayout(this)
         val view = ComposeView(this)
+        val slotWindow = AndroidNativeViewWindow(root)
+        val menuPresenter = AndroidOsMenuPresenter(root)
+        nativeViews = slotWindow
+        osMenus = menuPresenter
+        val renderedNodeId = windowNodeId
+        val windowFrames = boundWindow?.frames
         view.setContent {{
             // The whole window. Where the system bars are is the renderer's to decide:
             // a bar that opens the tree grows up into the status bar and a navigation
             // grows down into the gesture bar, and whatever is left over is kept off the
             // page there.
-            ComposeRustContent(host, Modifier.fillMaxSize())
+            CompositionLocalProvider(
+                LocalNativeViewWindow provides slotWindow,
+                LocalOsMenuPresenter provides menuPresenter,
+            ) {{
+                // One window of several serves no frames itself: its clock answers the
+                // process's one driver from this content's frames.
+                ServeWindowFrames(windowFrames)
+                ComposeRustContent(host, Modifier.fillMaxSize(), windowNodeId = renderedNodeId)
+            }}
         }}
-        setContentView(view)
+        root.addView(
+            view,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        setContentView(root)
+    }}
+
+    override fun onSaveInstanceState(outState: Bundle) {{
+        super.onSaveInstanceState(outState)
+        if (windowNodeId != 0) {{
+            outState.putInt(AndroidWindowBackend.EXTRA_WINDOW_NODE_ID, windowNodeId)
+            outState.putLong(AndroidWindowBackend.EXTRA_WINDOW_PROCESS, ComposeRustRuntime.processToken)
+        }}
+    }}
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {{
+        super.onWindowFocusChanged(hasFocus)
+        activityWindow?.focusChanged(hasFocus)
+        nativeViews?.windowFocusChanged(hasFocus)
     }}
 
     override fun onStart() {{
@@ -1091,6 +1306,16 @@ class MainActivity : ComponentActivity() {{
     }}
 
     override fun onDestroy() {{
+        if (isFinishing && !isChangingConfigurations) {{
+            activityWindow?.closedBySystem()
+        }}
+        activityWindow = null
+        osMenus?.close()
+        osMenus = null
+        // Its web views go with it, before the slot lets go of its handle.
+        ComposeRustRuntime.windowClosing(nativeViews)
+        nativeViews?.close()
+        nativeViews = null
         // The process may stay without an Activity, and a worker's notification still has
         // to go out from it.
         ComposeRustRuntime.detached()
@@ -1115,6 +1340,20 @@ class MainActivity : ComponentActivity() {{
 /// at run time: the program builds, starts, opens a window and draws nothing, and the
 /// report comes back as a white window rather than as two artifacts that do not match.
 /// Both numbers are already on disk while there is still a build to stop.
+/// Stops the build when the renderer found was not built the way the `webview` feature asks.
+fn check_webview_agreement(lib_dir: &Path, webview: bool) {
+    println!(
+        "cargo:rerun-if-changed={}",
+        lib_dir
+            .join("..")
+            .join(renderer_dir::RENDERER_FEATURES_FILE)
+            .display()
+    );
+    if let Some(message) = renderer_dir::webview_mismatch_message(lib_dir, webview) {
+        panic!("\n\n{message}\n\n");
+    }
+}
+
 fn check_schema_agreement(lib_dir: &Path) {
     let renderer_hash = read_hash(&lib_dir.join("..").join("schema-hash.txt"))
         .or_else(|| read_hash(&lib_dir.join("schema-hash.txt")));
@@ -1142,10 +1381,11 @@ fn check_schema_agreement(lib_dir: &Path) {
              this crate.\n\n  renderer: {renderer}\n  crate:    {crate_hash}\n\nA program \
              built from the two would compile, start, open a window and draw nothing, \
              because the first call across the boundary is refused.\n\nThe renderer at \
-             {} is the one to replace. A published renderer only matches the crate \
-             version it was published with, so a checkout whose schema has moved needs one \
-             built from that checkout: run the renderer build for this platform, or point \
-             COMPOSE_RUST_RENDERER_DIR at one that was.\n\n",
+             {} is the one to replace. A renderer named by COMPOSE_RUST_RENDERER_DIR, \
+             DXC_MACOS_NATIVE_LIB or DXC_LINUX_NATIVE_LIB, or built in this checkout, is \
+             used as it is: build it again from this tree, or unset the variable (or remove \
+             the checkout's renderer build) and the build looks up the renderer published \
+             for this crate's schema by itself.\n\n",
             lib_dir.display()
         ),
     }

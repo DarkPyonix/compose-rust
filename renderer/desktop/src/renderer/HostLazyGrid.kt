@@ -19,6 +19,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.PaddingValues
 import dev.darkpyonix.composerust.protocol.HostEvent
 import dev.darkpyonix.composerust.protocol.PropertyKind
 import dev.darkpyonix.composerust.protocol.PropertyValue
@@ -108,16 +109,25 @@ internal fun HostLazyGrid(
 
     HostScroll(node, table, remember(state) { state.scrollSurface() })
 
-    LazyVerticalGrid(columns = cells, modifier = sized, state = state) {
+    // Under a bar that floats over the page the grid ends lower by what the bar covers.
+    val barReserve = LocalFloatingBarReserve.current
+    // Each item carries the wheel gate, the one place inside the grid's own scroll.
+    val gate = Modifier.wheelGate(node, table)
+    LazyVerticalGrid(
+        columns = cells,
+        modifier = sized.edgeWheel(node, table, state, vertical = true),
+        state = state,
+        contentPadding = PaddingValues(bottom = barReserve),
+    ) {
         items(
             count = itemCount,
             key = { index -> lazyItemKey(table, children, index - windowStart, index) },
         ) { index ->
             val childId = children.getOrNull(index - windowStart)
             if (childId == null) {
-                Spacer(Modifier.fillMaxWidth().height(GRID_GAP_HEIGHT))
+                Spacer(gate.fillMaxWidth().height(GRID_GAP_HEIGHT))
             } else {
-                RenderNode(childId, table, dispatcher)
+                RenderNode(childId, table, dispatcher, gate)
             }
         }
     }

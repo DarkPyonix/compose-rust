@@ -5,8 +5,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.Rect
@@ -14,13 +18,16 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import dev.darkpyonix.composerust.design.IconStyle
 import dev.darkpyonix.composerust.design.ResolvedTheme
@@ -30,12 +37,17 @@ import dev.darkpyonix.composerust.protocol.ColorRole
 import dev.darkpyonix.composerust.protocol.ContentScale
 import dev.darkpyonix.composerust.protocol.HostEvent
 import dev.darkpyonix.composerust.protocol.IconRole
+import dev.darkpyonix.composerust.protocol.ImagePlayback
 import dev.darkpyonix.composerust.protocol.PropertyKind
 import dev.darkpyonix.composerust.runtime.EventDispatcher
 import dev.darkpyonix.composerust.ui.intProp
+import dev.darkpyonix.composerust.ui.node.AnimatedPicture
+import dev.darkpyonix.composerust.ui.node.AnimationRun
 import dev.darkpyonix.composerust.ui.node.Asset
 import dev.darkpyonix.composerust.ui.node.AssetCache
+import dev.darkpyonix.composerust.ui.node.drawBitmapScaled
 import dev.darkpyonix.composerust.ui.node.drawVectorDocument
+import dev.darkpyonix.composerust.ui.node.rememberReducedMotion
 import dev.darkpyonix.composerust.ui.node.drawVectorDocumentFitted
 import dev.darkpyonix.composerust.ui.node.Node
 import dev.darkpyonix.composerust.ui.node.TableError
@@ -61,10 +73,18 @@ internal fun HostImage(
 ) {
     val assetId = node.intProp(PropertyKind.Asset)?.toInt()
     val asset = assetId?.let(assets::asset)
-    ReportMissingAsset(node.id, assetId, asset, dispatcher)
+    // A picture a decoder is still reading is waited for, not reported missing.
+    if (assetId == null || !assets.isPending(assetId)) {
+        ReportMissingAsset(node.id, assetId, asset, dispatcher)
+    }
     // Not sent is `Fit`, which is how every picture was drawn before there was a choice.
     val scale = node.role(PropertyKind.ContentScale, ContentScale.entries.toTypedArray())
         ?: ContentScale.Fit
+    val animation = (asset as? Asset.Raster)?.animation
+    if (animation != null) {
+        AnimatedHostImage(node, modifier, animation, scale, dispatcher)
+        return
+    }
     Canvas(modifier) {
         when (asset) {
             is Asset.Raster -> drawRaster(asset, scale)
@@ -72,9 +92,9 @@ internal fun HostImage(
             // A symbol carries a meaning rather than a picture, so drawn as a picture it
             // takes the surface's own colour.
             is Asset.Symbol -> Unit
-            // Neither a face nor a fill is a picture. An `Image` that names one is a
+            // Neither a face, a fill nor raw bytes is a picture. An `Image` that names one is a
             // mistake, and the report above is what says so.
-            is Asset.Font, is Asset.Brush -> Unit
+            is Asset.Font, is Asset.Brush, is Asset.Bytes -> Unit
             null -> Unit
         }
     }
@@ -98,6 +118,13 @@ internal fun HostIcon(
 ) {
     val paint = node.paintProp(PropertyKind.Color)
     val tint = if (paint != null) theme.color(paint) else theme.color(ColorRole.OnSurface)
+    // A role on its own, with no asset: the same artwork a button or a destination draws
+    // for it, at this design system's size for that role and in the icon's colour.
+    val role = node.role(PropertyKind.Icon, IconRole.entries.toTypedArray())
+    if (role != null) {
+        RoleIcon(role, tint, theme, modifier)
+        return
+    }
     val pictureId = node.intProp(PropertyKind.IconAsset)?.toInt()
     if (pictureId != null) {
         val picture = assets.asset(pictureId)
@@ -126,7 +153,7 @@ internal fun HostIcon(
 
         // Neither a face nor a fill has a shape to draw. An `Icon` that names one is a
         // mistake, and the report above is what says so.
-        is Asset.Font, is Asset.Brush -> Box(modifier)
+        is Asset.Font, is Asset.Brush, is Asset.Bytes -> Box(modifier)
 
         null -> Box(modifier)
     }
@@ -154,8 +181,8 @@ private fun TintedIcon(picture: Asset?, tint: Color, theme: ResolvedTheme, modif
             val style = theme.rules.icon(picture.role, theme)
             Canvas(modifier.size(style.size)) { drawSymbol(picture, style, tint) }
         }
-        // Neither a face nor a fill is a picture, and a missing id has been reported.
-        is Asset.Font, is Asset.Brush, null -> Box(sized)
+        // Neither a face, a fill nor raw bytes is a picture, and a missing id has been reported.
+        is Asset.Font, is Asset.Brush, is Asset.Bytes, null -> Box(sized)
     }
 }
 
@@ -187,6 +214,31 @@ internal fun RoleIcon(
 
 /** Only one role is needed to ask the design system what an icon's optical size is. */
 private val fallbackRole = IconRole.Back
+
+/**
+ * The design system's icons as pixels for an operating system menu, in [tint], for a
+ * platform that has no symbol of its own for a role.
+ *
+ * Each icon is drawn the way [RoleIcon] draws it, scaled so the design system's optical
+ * size fills the square it is asked for, strokes included, so it keeps its proportions at
+ * any size a platform asks for.
+ */
+internal fun roleIconArt(theme: ResolvedTheme, tint: Color): OsMenuIconArt = OsMenuIconArt { role, sizePx ->
+    if (sizePx <= 0) return@OsMenuIconArt null
+    val style = theme.rules.icon(role, theme)
+    if (style.size.value <= 0f) return@OsMenuIconArt null
+    val bitmap = ImageBitmap(sizePx, sizePx)
+    val square = Size(sizePx.toFloat(), sizePx.toFloat())
+    CanvasDrawScope().draw(
+        Density(sizePx / style.size.value),
+        LayoutDirection.Ltr,
+        androidx.compose.ui.graphics.Canvas(bitmap),
+        square,
+    ) {
+        drawRole(role, style, tint)
+    }
+    bitmap
+}
 
 /**
  * Tells the Host once that the id names nothing.
@@ -222,30 +274,60 @@ private fun ReportMissingAsset(
  * covers the box, centred, cut to the box. `FillBounds` stretches it to the box in each
  * direction on its own.
  */
-private fun DrawScope.drawRaster(asset: Asset.Raster, scale: ContentScale = ContentScale.Fit) {
-    val bitmap = asset.bitmap
-    if (bitmap.width <= 0 || bitmap.height <= 0) return
-    if (scale == ContentScale.FillBounds) {
-        drawImage(
-            image = bitmap,
-            dstOffset = IntOffset.Zero,
-            dstSize = IntSize(size.width.toInt(), size.height.toInt()),
-        )
-        return
+private fun DrawScope.drawRaster(asset: Asset.Raster, scale: ContentScale = ContentScale.Fit) =
+    drawBitmapScaled(asset.bitmap, scale)
+
+/**
+ * An animated GIF or WebP, played here.
+ *
+ * Which frame is on screen is this side's state, as an open dialog's is: the Host said once
+ * how the picture plays, and hears only that a run reached its end. The picture stands
+ * still where it cannot be seen (no visible area) and where the system asks for reduced
+ * motion, and carries on from where it stopped when it can be seen again.
+ */
+@Composable
+private fun AnimatedHostImage(
+    node: Node,
+    modifier: Modifier,
+    animation: AnimatedPicture,
+    scale: ContentScale,
+    dispatcher: EventDispatcher,
+) {
+    // Not sent, or 0, is `Auto`. A tag this renderer does not know was reported when it
+    // arrived and is played as `Auto`.
+    val playback = when (node.intProp(PropertyKind.ImagePlayback)) {
+        1L -> ImagePlayback.Paused
+        2L -> ImagePlayback.Once
+        else -> ImagePlayback.Auto
     }
-    val factor = if (scale == ContentScale.Crop) {
-        maxOf(size.width / bitmap.width, size.height / bitmap.height)
-    } else {
-        minOf(size.width / bitmap.width, size.height / bitmap.height)
-    }
-    val width = bitmap.width * factor
-    val height = bitmap.height * factor
-    val offset = IntOffset(((size.width - width) / 2f).toInt(), ((size.height - height) / 2f).toInt())
-    val drawn = IntSize(width.toInt(), height.toInt())
-    if (scale == ContentScale.Crop) {
-        clipRect { drawImage(image = bitmap, dstOffset = offset, dstSize = drawn) }
-    } else {
-        drawImage(image = bitmap, dstOffset = offset, dstSize = drawn)
+    val reducedMotion = rememberReducedMotion()
+    val visible = remember { mutableStateOf(true) }
+    val size = remember { mutableStateOf(IntSize.Zero) }
+    val density = LocalDensity.current
+    val handler = node.handler(PropertyKind.OnMotionFinished)
+    val player = animation.rememberPlayer(
+        AnimationRun(playback, reducedMotion, visible.value),
+        onFinished = {
+            if (handler != null) {
+                dispatcher.dispatch(
+                    HostEvent.MotionFinished(
+                        nodeId = node.id,
+                        handlerId = handler,
+                        widthDp = size.value.width / density.density,
+                        heightDp = size.value.height / density.density,
+                    ),
+                )
+            }
+        },
+    )
+    Canvas(
+        modifier.onGloballyPositioned { coordinates ->
+            size.value = coordinates.size
+            val bounds = coordinates.boundsInWindow()
+            visible.value = bounds.width > 0f && bounds.height > 0f
+        },
+    ) {
+        with(player) { drawFrame(scale) }
     }
 }
 

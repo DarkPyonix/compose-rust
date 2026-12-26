@@ -9,10 +9,12 @@
 #
 # The other platforms' own files (they feed no macOS job of this workflow):
 #   renderer/windows/, renderer/staticlib-windows/, renderer/linux/, renderer/staticlib-linux/
-#   renderer/desktop/scripts/*.ps1, build-windows.sh, build-linux.sh,
+#   renderer/desktop/scripts/*.ps1, build-windows.sh, test-windows.sh, windows-konan.sh, build-linux.sh,
 #   renderer/desktop/scripts/windows-build-contract.test.sh, windows-metadata/
 #   scripts/check-windows-consumer.sh and the multi-window fixture only it builds
-#   (compose-rust/tests/fixtures/multi-window/), .github/scripts/check-linux-input-access.sh,
+#   (compose-rust/tests/fixtures/multi-window/), the HiDPI check on Windows with its scale tool
+#   and the fixture only it builds here (.github/scripts/hidpi-windows-check.sh,
+#   set-display-scale.c, compose-rust/tests/fixtures/hidpi/), .github/scripts/check-linux-input-access.sh,
 #   .github/scripts/atspi-walk.py, .github/workflows/windows-static.yml
 #
 # Everything else counts as macOS-relevant: the shared renderer sources, the build scripts,
@@ -29,9 +31,11 @@ while IFS= read -r file; do
         renderer/windows/*|renderer/staticlib-windows/*|renderer/linux/*|renderer/staticlib-linux/*) ;;
         renderer/desktop/scripts/windows-metadata/*|renderer/desktop/scripts/*.ps1) ;;
         renderer/desktop/scripts/build-windows.sh|renderer/desktop/scripts/build-linux.sh) ;;
+        renderer/desktop/scripts/test-windows.sh|renderer/desktop/scripts/windows-konan.sh) ;;
         renderer/desktop/scripts/windows-build-contract.test.sh) ;;
         scripts/check-windows-consumer.sh|.github/scripts/check-linux-input-access.sh) ;;
-        compose-rust/tests/fixtures/multi-window/*) ;;
+        compose-rust/tests/fixtures/multi-window/*|compose-rust/tests/fixtures/hidpi/*) ;;
+        .github/scripts/hidpi-windows-check.sh|.github/scripts/set-display-scale.c) ;;
         .github/scripts/atspi-walk.py|.github/workflows/windows-static.yml) ;;
         *) echo "macos=true"; exit 0 ;;
     esac

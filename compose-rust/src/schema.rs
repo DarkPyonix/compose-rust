@@ -155,7 +155,8 @@ pub enum EventPayloadType {
     /// was written against, the version the document had reached, and the range as sent.
     CodeEditRejected,
     /// A pointer resting on, or leaving, a place in a code editor: the decoration under it,
-    /// where it is, and which of the two it was.
+    /// where it is, which of the two it was, the modifier keys held, and the pointer's
+    /// place in the window in dp. A fixed 52-byte record.
     CodeHover,
     /// The save shortcut, with the version of the document it was pressed on.
     CodeSave,
@@ -240,6 +241,53 @@ pub enum EventPayloadType {
     /// kind of handle as a `u16`, a reserved `u16`, and the window's backing scale as an
     /// `f32`. A fixed 32-byte record.
     NativeViewParent,
+    /// The formatting at a rich text field's selection: a word of two-bit style states, the
+    /// paragraph role, list kind, indent and quote as halves, and the shared colour as a
+    /// `u64` paint. A fixed 36-byte record.
+    TextFormat,
+    /// A rich text field's document: the text, then the character run and paragraph
+    /// records, each a reference behind the record. A fixed 40-byte record and its three
+    /// arrays.
+    RichText,
+    /// One `u32`: the id of a font the Renderer needs and has not been sent, which the Host
+    /// set aside with `lazy_asset`. A fixed 20-byte record.
+    AssetWanted,
+    /// One `u32`: where a request to go back came from, a `BackSource` tag. A fixed
+    /// 20-byte record.
+    Back,
+    /// One step of a nested scroll: the phase, the source and the input that made it as
+    /// three `u32`, then what is available and what the inner nodes already took as four
+    /// `f32` in physical pixels (pixels a second for a fling). A fixed 44-byte record.
+    NestedScroll,
+    /// Where a media player is: a `MediaState` word, a reserved word, then the length and
+    /// the position in milliseconds as two `u64`, the length `u64::MAX` while it is not
+    /// known. A fixed 40-byte record.
+    MediaState,
+    /// Why a media player failed: a `MediaErrorCode` word and the message as one string
+    /// reference, the protocol error's shape. A fixed 28-byte record and its text.
+    MediaError,
+    /// A web view's report that carries one text: the request number, a flags word and the
+    /// text's length, then the UTF-8 text inside the record, padded to four bytes. Every
+    /// web view event but `WebResourceRequested` has this shape.
+    WebText,
+    /// A request a web page made of one of the application's schemes: the request number,
+    /// then the lengths of the method, the URL, the headers (`name\0value\0` pairs) and the
+    /// body, an asset flags half word and a reserved one, then the four inside the record
+    /// in that order, padded to four bytes. When the four are too long for one record, bit
+    /// 0 of the asset flags is set, the record ends after its 40 byte head, and the four
+    /// follow it in the same event buffer.
+    WebResourceRequest,
+    /// One `u32`: the platform's power mode, a `PowerMode` tag. A fixed 20-byte record.
+    PowerMode,
+    /// Text an input method gave a focused node that is not a text field: a `u32` phase
+    /// (0 composition start, 1 update, 2 end, 3 text committed without a composition), then
+    /// the text as a string reference. A fixed 28-byte record and its text.
+    TextInput,
+    /// A paste a text field asks about before it inserts: a status word (1 text, 2 too long
+    /// to carry, the clipboard read's words), the text's length in UTF-8 bytes, and the text
+    /// as one string reference, empty when it is too long. A fixed 32-byte record and the
+    /// text.
+    Paste,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -252,19 +300,23 @@ pub struct EventSchema {
 /// Canonical schema text. Variant order is wire-significant and must only be appended to.
 pub const SCHEMA_DESCRIPTOR: &str = concat!(
     "compose-rust/v1;",
-    "widgets=Column,Row,Box,Text,TextField,Button,Spacer,LazyColumn,ScrollColumn,Image,Icon,Checkbox,RadioButton,Switch,Slider,ProgressIndicator,Divider,Card,Surface,Dialog,Menu,Tabs,TopAppBar,LazyRow,Tooltip,Canvas,DatePicker,TimePicker,Dropdown,Navigation,NavigationItem,Sheet,Scaffold,ScaffoldSlot,LazyGrid,FileDropTarget,ScrollRow,Chip,FloatingAction,Badge,SelectionContainer,SplitPane,CodeEditor,AbsoluteBox,Window,FlowRow,Popover,NativeView;",
-    "properties=text,placeholder,enabled,multiline,on_click,on_value_change,on_submit,on_focus_lost,on_key_down,item_count,item_key,on_range_requested,type_role,font_size,font_weight,line_height,letter_spacing,color,text_align,max_lines,overflow,arrangement,spacing,space_role,alignment,variant,asset,checked,steps,determinate,circular,vertical,open,on_dismiss,selected_index,commands,value,min,max,icon,slot,columns,min_column_width,spans,on_files_entered,on_files_dropped,section,count,collapsible,button_kind,decorations,syntax_spans,tab_width,on_edit_rejected,on_hover,on_save,on_decoration_click,folds,gutter_decorations,on_selection_change,font,word_break,overflow_wrap,tab_size,absolute_size,soft_wrap,span_fonts,on_visible_range_change,on_editor_focus_change,on_fold_change,on_composition_change,on_pointer,pointer_kinds,cursor,user_select,island_zoom,window_title,window_size,window_min_size,window_resizable,window_chrome,window_title_bar,window_icon,window_position,window_restore_key,window_zoom_level,drag_from_pointer,on_window_close_requested,on_window_focus_changed,on_window_moved,on_window_drag,on_window_unavailable,on_window_closed,on_window_drag_over,tear_off_key,on_focus_gained,on_key_up,accessible_name,track_color,thumb_color,active_track_color,container_color,check_color,control_size,report_size,scrim,bare,horizontal_spacing,vertical_spacing,horizontal_alignment,vertical_alignment,max_items_in_each_row,placement,align,offset_dp,line_numbers,gutter_min_width_dp,gutter_padding_dp,text_inset_dp,code_editor_colors,on_code_metrics,on_code_scrolled,compact_navigation,on_scroll_changed,collapse_below,snap,max_height_fraction,font_feature_settings,on_motion_finished,on_edit_group_result,on_caret_rect,on_key_preview,on_code_pointer,radio_group,minimap,view_zones,word_wrap,content_scale,thumb_size,placeholder_color,caret_color,icon_asset,presentation,max_width,separator,span_font_features,content_padding_dp,fixed_gutter_columns,sheet_handle,read_only,native_visible,on_native_view_focus;",
-    "modifiers=Empty,Padding,FillMaxWidth,FillMaxHeight,Width,Height,Size,Background,Clickable,PaddingRole,PaddingEach,Weight,Shape,ShapeRole,Border,Elevation,ObserveSize,Motion,Material,Offset,RequiredSize,BorderEach,CornerEach,Shadow,Clip,Alpha,Transform,Transform3D,MatchParentSize,WindowDrag,PressFeedback,Semantics,CornerCurve,BackgroundBrush,SizeIn,AspectRatio,MinTouchTarget,Overlay,Sticky,UnboundedWidth,BorderDash,HoverStyle,FocusRing,PressStyle;",
+    "widgets=Column,Row,Box,Text,TextField,Button,Spacer,LazyColumn,ScrollColumn,Image,Icon,Checkbox,RadioButton,Switch,Slider,ProgressIndicator,Divider,Card,Surface,Dialog,Menu,Tabs,TopAppBar,LazyRow,Tooltip,Canvas,DatePicker,TimePicker,Dropdown,Navigation,NavigationItem,Sheet,Scaffold,ScaffoldSlot,LazyGrid,FileDropTarget,ScrollRow,Chip,FloatingAction,Badge,SelectionContainer,SplitPane,CodeEditor,AbsoluteBox,Window,FlowRow,Popover,NativeView,WebView,VideoPlayer,AudioPlayer;",
+    "properties=text,placeholder,enabled,multiline,on_click,on_value_change,on_submit,on_focus_lost,on_key_down,item_count,item_key,on_range_requested,type_role,font_size,font_weight,line_height,letter_spacing,color,text_align,max_lines,overflow,arrangement,spacing,space_role,alignment,variant,asset,checked,steps,determinate,circular,vertical,open,on_dismiss,selected_index,commands,value,min,max,icon,slot,columns,min_column_width,spans,on_files_entered,on_files_dropped,section,count,collapsible,button_kind,decorations,syntax_spans,tab_width,on_edit_rejected,on_hover,on_save,on_decoration_click,folds,gutter_decorations,on_selection_change,font,word_break,overflow_wrap,tab_size,absolute_size,soft_wrap,span_fonts,on_visible_range_change,on_editor_focus_change,on_fold_change,on_composition_change,on_pointer,pointer_kinds,cursor,user_select,island_zoom,window_title,window_size,window_min_size,window_resizable,window_chrome,window_title_bar,window_icon,window_position,window_restore_key,window_zoom_level,drag_from_pointer,on_window_close_requested,on_window_focus_changed,on_window_moved,on_window_drag,on_window_unavailable,on_window_closed,on_window_drag_over,tear_off_key,on_focus_gained,on_key_up,accessible_name,track_color,thumb_color,active_track_color,container_color,check_color,control_size,report_size,scrim,bare,horizontal_spacing,vertical_spacing,horizontal_alignment,vertical_alignment,max_items_in_each_row,placement,align,offset_dp,line_numbers,gutter_min_width_dp,gutter_padding_dp,text_inset_dp,code_editor_colors,on_code_metrics,on_code_scrolled,compact_navigation,on_scroll_changed,collapse_below,snap,max_height_fraction,font_feature_settings,on_motion_finished,on_edit_group_result,on_caret_rect,on_key_preview,on_code_pointer,radio_group,minimap,view_zones,word_wrap,content_scale,thumb_size,placeholder_color,caret_color,icon_asset,presentation,max_width,separator,span_font_features,content_padding_dp,fixed_gutter_columns,thumb_elevation,track_border,sheet_handle,read_only,native_visible,on_native_view_focus,indeterminate,outline_color,rich_text,on_text_format,on_rich_text_changed,fold_column_width_dp,insert_spaces,on_back_requested,sheet_detents,sheet_drag_to_dismiss,active_descendant,shortcut_label,menu_entry,on_files_left,span_metrics,text_field_obscured,text_field_input_kind,scrollbar_width,on_nested_scroll,nested_scroll_kinds,image_playback,media_url,media_asset,media_playing,media_muted,media_volume,media_looping,media_rate,media_controls,media_position_interval_ms,video_poster,media_description,on_media_state_changed,media_background,on_media_error,web_url,web_html,web_base_url,web_dev_tools,web_profile,web_document_start_scripts,web_user_agent_suffix,web_schemes,web_allowed_origins,web_file_root,on_web_navigation_starting,on_web_new_window_requested,on_web_load_finished,on_web_title_changed,on_web_message,on_web_resource_requested,on_web_resource_cancelled,on_web_script_result,on_web_focus_leaving,on_web_process_gone,on_web_view_unavailable,outline_width,mixed_fill,mixed_bar,on_text_input,text_input_caret,popover_side_box,line_height_em,on_paste;",
+    "modifiers=Empty,Padding,FillMaxWidth,FillMaxHeight,Width,Height,Size,Background,Clickable,PaddingRole,PaddingEach,Weight,Shape,ShapeRole,Border,Elevation,ObserveSize,Motion,Material,Offset,RequiredSize,BorderEach,CornerEach,Shadow,Clip,Alpha,Transform,Transform3D,MatchParentSize,WindowDrag,PressFeedback,Semantics,CornerCurve,BackgroundBrush,SizeIn,AspectRatio,MinTouchTarget,Overlay,Sticky,UnboundedWidth,BorderDash,HoverStyle,FocusRing,PressStyle,WeightUnfilled,Backdrop,Mask,SizeMotion;",
     "keys=Enter,Other;",
-    "events=Clicked,TextChanged,TextSubmitted,FocusLost,ProtocolError,KeyDown,RangeRequested,ValueChanged,WindowSizeChanged,DesignSystemResolved,FilesEntered,FilesDropped,NotificationActivated,NotificationPermissionChanged,CodeChanged,CodeEditRejected,CodeHovered,CodeSaveRequested,DecorationActivated,AnimationEvent,ReducedMotionChanged,Pointer,ZoomChanged,SelectionChanged,VisibleRangeChanged,EditorFocusChanged,FoldChanged,CompositionChanged,WindowCloseRequested,WindowFocusChanged,WindowMoved,WindowDrag,WindowDragOver,WindowUnavailable,WindowClosed,WindowRequested,ApplicationReopen,FocusGained,KeyUp,FileDialogResult,CodeEditGroupResult,ClipboardText,CodeMetrics,CodeScrolled,IoAnswer,FileHandles,StorageLocation,ScrollChanged,NativeViewParent,NativeViewFocus,MotionFinished,CaretRect,PositionRect,CodePointer,ColorSchemeChanged,SelectionsChanged,DensityChanged;",
+    "events=Clicked,TextChanged,TextSubmitted,FocusLost,ProtocolError,KeyDown,RangeRequested,ValueChanged,WindowSizeChanged,DesignSystemResolved,FilesEntered,FilesDropped,NotificationActivated,NotificationPermissionChanged,CodeChanged,CodeEditRejected,CodeHovered,CodeSaveRequested,DecorationActivated,AnimationEvent,ReducedMotionChanged,Pointer,ZoomChanged,SelectionChanged,VisibleRangeChanged,EditorFocusChanged,FoldChanged,CompositionChanged,WindowCloseRequested,WindowFocusChanged,WindowMoved,WindowDrag,WindowDragOver,WindowUnavailable,WindowClosed,WindowRequested,ApplicationReopen,FocusGained,KeyUp,FileDialogResult,CodeEditGroupResult,ClipboardText,CodeMetrics,CodeScrolled,IoAnswer,FileHandles,StorageLocation,ScrollChanged,NativeViewParent,NativeViewFocus,MotionFinished,CaretRect,PositionRect,CodePointer,ColorSchemeChanged,SelectionsChanged,DensityChanged,TextFormatAtSelection,RichTextChanged,AssetWanted,BackRequested,FilesLeft,NestedScroll,MediaStateChanged,MediaPosition,MediaError,WebViewUnavailable,WebNavigationStarting,WebNewWindowRequested,WebLoadFinished,WebTitleChanged,WebMessage,WebResourceRequested,WebResourceCancelled,WebScriptResult,WebFocusLeaving,WebProcessGone,PowerModeChanged,TextInput,PasteRequested;",
     "windowsizeclasses=Compact,Medium,Expanded;",
     "windowheightclasses=Compact,Medium,Expanded;",
-    "commands=Create,SetProp,SetModifier,Insert,Move,Remove,SetText,AppendText,SetTheme,SetWindow,RegisterAsset,ReleaseAsset,ShowMessage,PostNotification,WithdrawNotification,RequestNotificationPermission,EditCode,StartAnimation,ControlAnimation,SetSelection,RevealRange,SetFolded,SetWindowTheme,FocusWindow,RequestFocus,ShowFileDialog,SetOverlayTokens,EditCodeGroup,SetClipboardText,ReadClipboard,SetScrollOffset,StorageCall,FileCall,ReleaseFileHandle,ScrollTo,ScrollIntoView,AttachNativeView,FocusNativeView,QueryPositionRect,InsertSnippet,SetSelections;",
+    "commands=Create,SetProp,SetModifier,Insert,Move,Remove,SetText,AppendText,SetTheme,SetWindow,RegisterAsset,ReleaseAsset,ShowMessage,PostNotification,WithdrawNotification,RequestNotificationPermission,EditCode,StartAnimation,ControlAnimation,SetSelection,RevealRange,SetFolded,SetWindowTheme,FocusWindow,RequestFocus,ShowFileDialog,SetOverlayTokens,EditCodeGroup,SetClipboardText,ReadClipboard,SetScrollOffset,StorageCall,FileCall,ReleaseFileHandle,ScrollTo,ScrollIntoView,AttachNativeView,FocusNativeView,QueryPositionRect,InsertSnippet,SetSelections,FormatText,SetRichText,MediaAction,WebViewAction,WebPostMessage,WebEvaluateJavascript,WebAnswerResource,WebFailResource;",
     // The fields of the overlay tokens record in wire order. A field is only appended, and
     // appending one changes the record's length, so it is part of what the hash covers.
     "overlaytokens=sheet_corner_radius,dialog_corner_radius,popup_corner_radius,sheet_elevation,popup_elevation,dialog_elevation,sheet_padding,dialog_padding,popup_padding,scrim,toast_elevation,toast_corner_radius,toast_container_light,toast_container_dark,toast_content_light,toast_content_dark,toast_border_width,toast_padding_horizontal,toast_padding_vertical,toast_font_size,toast_line_height;",
     // The fields of the message record in wire order, appended to in the same way.
-    "showmessage=handler_id,text,action,duration,vertical,horizontal,offset_dp"
+    "showmessage=handler_id,text,action,duration,vertical,horizontal,offset_dp,window_id;",
+    // The fields of a code editor's hover event in wire order, after the header. Appended to
+    // in the same way: a Renderer still writing the shorter record would otherwise be read
+    // as broken records rather than refused at the handshake.
+    "codehovered=decoration,line,column,phase,modifiers,x_dp,y_dp,reserved"
 );
 
 const fn hash_bytes(mut hash: u64, bytes: &[u8]) -> u64 {
@@ -383,6 +435,7 @@ const fn schema_hash() -> u64 {
                     crate::drawing::DrawFieldType::Float => 1,
                     crate::drawing::DrawFieldType::U32 => 2,
                     crate::drawing::DrawFieldType::Role(_) => 3,
+                    crate::drawing::DrawFieldType::DataOffset => 4,
                 }],
             );
             if let crate::drawing::DrawFieldType::Role(role) = field.ty {
@@ -443,6 +496,18 @@ const fn schema_hash() -> u64 {
                 EventPayloadType::CodeSelections => 40,
                 EventPayloadType::Density => 41,
                 EventPayloadType::NativeViewParent => 42,
+                EventPayloadType::TextFormat => 43,
+                EventPayloadType::RichText => 44,
+                EventPayloadType::Back => 45,
+                EventPayloadType::AssetWanted => 46,
+                EventPayloadType::NestedScroll => 48,
+                EventPayloadType::WebText => 49,
+                EventPayloadType::WebResourceRequest => 50,
+                EventPayloadType::PowerMode => 51,
+                EventPayloadType::MediaState => 52,
+                EventPayloadType::MediaError => 53,
+                EventPayloadType::TextInput => 54,
+                EventPayloadType::Paste => 47,
             }],
         );
         index += 1;
@@ -454,6 +519,7 @@ const fn schema_hash() -> u64 {
     hash = crate::code::hash_record_schema(hash, crate::code::CODE_EDITOR_COLORS_RECORD);
     hash = crate::code::hash_record_schema(hash, crate::code::VIEW_ZONE_RECORD);
     hash = hash_bytes(hash, &SEMANTICS_STATE_MASK.to_le_bytes());
+    hash = hash_bytes(hash, &SEMANTICS_CHECKED_MIXED.to_le_bytes());
     hash
 }
 
@@ -662,6 +728,19 @@ crate::extensions::define_widget_schema_with_extensions!(define_wire_enum; WIDGE
     // children and has no size of its own: its modifiers and its parent's constraints size
     // it, and what the modifiers draw shows only where the view does not cover the node.
     NativeView = 48,
+    // A web page in the node's rectangle, in a web view the Renderer makes with the
+    // platform's own engine and puts in the place a `NativeView` would take. Unlike a
+    // `NativeView` it takes children: they are the fallback content, drawn until the view
+    // is ready, when no web view can be made, and after its content process has gone.
+    WebView = 49,
+    // A video, decoded by the platform's player and drawn into this node like a picture, so
+    // that clipping, corners, alpha and anything laid over it apply as they do to any node.
+    // The design system draws the controls over it. Playback state is the Renderer's: the
+    // Host says what it wants and hears what happened. The children are what is drawn where
+    // no player can be made. 49 is held by a widget on another branch.
+    VideoPlayer = 50,
+    // The same player with nothing to draw but its controls and a line of text.
+    AudioPlayer = 51,
 });
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -889,11 +968,24 @@ define_wire_enum!(COLOR_ROLE_SCHEMA, ColorRole {
     DiffRemovedContainer = 43,
     DiffAddedEmphasis = 44,
     DiffRemovedEmphasis = 45,
+    // The background of the range the pointer rests on in a code editor, the one role that
+    // is translucent: the text and the selection under it have to show through, so it is
+    // laid over them rather than painted beneath. Each system answers it from its own
+    // editor's hover highlight, the role Code-OSS calls `editor.hoverHighlightBackground`.
+    // A `RangeBackground` decoration takes it as well as the diff roles.
+    HoverHighlight = 46,
+    // The line a debugger has stopped on, and the line of the stack frame the user picked
+    // when it is not the top one. Laid under the text by a `LineBackground` decoration and
+    // translucent like the hover highlight, so a selection or a diff tint on the same line
+    // still shows. Each system starts from Code-OSS's `editor.stackFrameHighlightBackground`
+    // and `editor.focusedStackFrameHighlightBackground`.
+    StackFrameHighlight = 47,
+    FocusedStackFrameHighlight = 48,
 });
 
 /// How many colour roles there are, which is how many rows every token table has and how
 /// many slots a palette carries per scheme.
-pub const COLOR_ROLE_COUNT: usize = 45;
+pub const COLOR_ROLE_COUNT: usize = 48;
 
 // The nine-rung type ladder every supported design system maps onto.
 //
@@ -1001,6 +1093,13 @@ define_wire_enum!(SEMANTICS_ROLE_SCHEMA, SemanticsRole {
     List = 17,
     ListItem = 18,
     Group = 19,
+    // A field with a list of choices it opens, the WAI-ARIA combobox: the node keyboard focus
+    // stays on while `ActiveDescendant` names the option the keys point at.
+    ComboBox = 20,
+    // The list a combobox opens, holding its options.
+    ListBox = 21,
+    // One choice of a list box.
+    Option = 22,
 });
 
 // Density roles, because dp density differs per design system.
@@ -1059,6 +1158,11 @@ define_wire_enum!(BUTTON_VARIANT_SCHEMA, ButtonVariant {
     Outlined = 3,
     Text = 4,
     Operator = 5,
+    // Filled buttons that carry no accent anywhere: a neutral fill with body ink, and a
+    // second neutral step that stands apart from it beside it. Which one is lighter is the
+    // design system's answer.
+    Neutral = 6,
+    NeutralSecondary = 7,
 });
 
 // What a button is, independently from the visual emphasis its variant carries.
@@ -1083,6 +1187,16 @@ define_wire_enum!(ASSET_KIND_SCHEMA, AssetKind {
     // are the brush's own fixed layout rather than a file: nothing on any platform stores
     // a list of stops as a document, and a format would be a parser to write and keep.
     Brush = 6,
+    // Bytes the Renderer hands on unread: the body of an answer to a web page's request
+    // that is too long to ride in its record. Registered, named by the answer and released
+    // in the same batch, so the Renderer takes its copy while it applies the answer.
+    Bytes = 7,
+    // Raster pictures in the formats pictures from the web come in. The bytes are the file.
+    // The kind is a promise: bytes whose header names another format are refused, so a
+    // registration never draws only because a decoder happened to recognise the bytes.
+    Webp = 8,
+    Gif = 9,
+    Avif = 10,
 });
 
 // How a brush carries on past the area it was given.
@@ -1152,6 +1266,47 @@ define_wire_enum!(ICON_ROLE_SCHEMA, IconRole {
     CompactOverlay = 37,
     Calculator = 38,
     Refresh = 39,
+    Delete = 40,
+    // What an agent-built screen names (A2UI `Icon`, #1166): the icons a form, a player, a
+    // message and a status line reach for. `MoreVert` is the vertical twin of `More`, and
+    // `AccountCircle` the framed twin of `Person`.
+    AttachFile = 41,
+    CalendarToday = 42,
+    Call = 43,
+    Camera = 44,
+    Download = 45,
+    Edit = 46,
+    Event = 47,
+    Error = 48,
+    FastForward = 49,
+    FavoriteOff = 50,
+    Folder = 51,
+    Help = 52,
+    Info = 53,
+    LocationOn = 54,
+    LockOpen = 55,
+    Mail = 56,
+    NotificationsOff = 57,
+    Pause = 58,
+    Payment = 59,
+    Phone = 60,
+    Print = 61,
+    Rewind = 62,
+    SkipNext = 63,
+    SkipPrevious = 64,
+    StarHalf = 65,
+    StarOff = 66,
+    Stop = 67,
+    Upload = 68,
+    Visibility = 69,
+    VisibilityOff = 70,
+    VolumeDown = 71,
+    VolumeMute = 72,
+    VolumeOff = 73,
+    VolumeUp = 74,
+    Warning = 75,
+    MoreVert = 76,
+    AccountCircle = 77,
 });
 
 // How long a transient message stays on screen. Closed, and deliberately short: a message
@@ -1335,12 +1490,15 @@ define_wire_enum!(REVEAL_ALIGN_SCHEMA, RevealAlign {
 // its `color` property, its first `Background`, its first `Transform`, and the colour of
 // every side of its first `Border` or `BorderEach`. A container's `color` is the colour
 // the text inside it inherits, so one animation on it recolours all of that text.
+// `Transform3D` is the 4x4 matrix of the node's first `Transform3D`: a 3D transform
+// arrives folded into one matrix, so it is animated as a matrix rather than a list.
 define_wire_enum!(ANIMATED_PROPERTY_SCHEMA, AnimatedProperty {
     Alpha = 1,
     Color = 2,
     Background = 3,
     Transform = 4,
     BorderColor = 5,
+    Transform3D = 6,
 });
 
 define_wire_enum!(PLAYBACK_DIRECTION_SCHEMA, PlaybackDirection {
@@ -1373,6 +1531,7 @@ define_wire_enum!(TIMING_KIND_SCHEMA, TimingKind {
     Linear = 1,
     CubicBezier = 2,
     Steps = 3,
+    Spring = 4,
 });
 
 define_wire_enum!(STEP_POSITION_SCHEMA, StepPosition {
@@ -1416,6 +1575,66 @@ define_wire_enum!(SYSTEM_COLOR_SCHEME_SCHEMA, SystemColorScheme {
     Dark = 1,
 });
 
+// Whether the platform is saving power: iOS and macOS Low Power Mode, Android's battery
+// saver, Windows' energy saver. `Unknown` where the platform has no such setting to read.
+define_wire_enum!(POWER_MODE_SCHEMA, PowerMode {
+    Normal = 1,
+    Low = 2,
+    Unknown = 3,
+});
+
+// Where a request to go back came from. The application usually treats them alike; the
+// source is there for the one that wants Escape to mean something else.
+define_wire_enum!(BACK_SOURCE_SCHEMA, BackSource {
+    // Android's back gesture or button.
+    SystemBack = 1,
+    // The Escape key, when no control and no open overlay used it.
+    Escape = 2,
+    // A mouse's back button.
+    PointerBack = 3,
+    // A swipe in from the leading edge of an iOS screen.
+    EdgeSwipe = 4,
+});
+
+// What a `MediaAction` asks a media player to do.
+define_wire_enum!(MEDIA_OP_SCHEMA, MediaOp {
+    Play = 1,
+    Pause = 2,
+    // To the position the record carries, from the start.
+    Seek = 3,
+    // By the amount the record carries, from where the player is now. Negative goes back.
+    SeekBy = 4,
+});
+
+// Where a media player is, as the Renderer reports it.
+define_wire_enum!(MEDIA_STATE_SCHEMA, MediaState {
+    // Opening the source; nothing is known about it yet.
+    Loading = 1,
+    // Opened, with its length known, and not playing.
+    Ready = 2,
+    Playing = 3,
+    Paused = 4,
+    // Reached the end and stopped there. A looping player never says this.
+    Ended = 5,
+    // Failed; the `MediaError` event said why.
+    Error = 6,
+});
+
+// Why a media player failed.
+define_wire_enum!(MEDIA_ERROR_CODE_SCHEMA, MediaErrorCode {
+    // The source could not be fetched: no such file, no network, a refused request.
+    Network = 1,
+    // The bytes were fetched and could not be decoded.
+    Decode = 2,
+    // A format or a scheme this platform's player does not take.
+    Unsupported = 3,
+    // No player can be made here at all, such as Linux without GStreamer.
+    Unavailable = 4,
+    // The platform refused: autoplay with sound outside a user gesture on the web, or
+    // background playback the application did not declare.
+    NotAllowed = 5,
+});
+
 define_wire_enum!(POINTER_KIND_SCHEMA, PointerKind {
     Move = 1,
     Enter = 2,
@@ -1437,6 +1656,42 @@ define_wire_enum!(WHEEL_DELTA_MODE_SCHEMA, WheelDeltaMode {
     Pixel = 0,
     Line = 1,
     Page = 2,
+});
+
+// Where in Compose's nested scroll one `NestedScroll` event is. The first four are
+// `NestedScrollConnection`'s callbacks; `Settled` says the gesture and its fling are over.
+define_wire_enum!(NESTED_SCROLL_PHASE_SCHEMA, NestedScrollPhase {
+    // Before the child scrolls: everything the gesture moved.
+    PreScroll = 1,
+    // After the child scrolled: what it left. Past an edge, this is the overscroll.
+    PostScroll = 2,
+    // The release velocity, before the child flings.
+    PreFling = 3,
+    // The velocity left once the child's fling ended.
+    PostFling = 4,
+    // The gesture that moved this chain, and its fling, ended.
+    Settled = 5,
+});
+
+// What moved a nested scroll.
+define_wire_enum!(NESTED_SCROLL_SOURCE_SCHEMA, NestedScrollSource {
+    // A finger, a pen or a trackpad while it is held on the surface.
+    Drag = 1,
+    // A mouse wheel, and a Linux X11 trackpad, which arrives as one.
+    Wheel = 2,
+    // The fling after a release.
+    Fling = 3,
+});
+
+// The input that made a nested scroll. The first four are `PointerType`'s numbers.
+define_wire_enum!(NESTED_SCROLL_POINTER_SCHEMA, NestedScrollPointer {
+    // Not a pointer: the keyboard, or an action of assistive technology.
+    None = 0,
+    Mouse = 1,
+    Touch = 2,
+    Pen = 3,
+    // A trackpad whose window reports when the fingers are lifted (macOS and Windows).
+    Trackpad = 4,
 });
 
 // CSS `cursor` keywords, by name and in the order CSS lists them. `Auto` is "let the widget
@@ -1486,6 +1741,73 @@ define_wire_enum!(USER_SELECT_SCHEMA, UserSelect {
     None = 1,
     Text = 2,
     All = 3,
+});
+
+// What a `FormatText` command does. The first four turn a character style on or off over the
+// selection, `Color` sets the text colour, the next two set what a paragraph is, and the
+// last three move or mark whole paragraphs. A value that is not here is a protocol error.
+define_wire_enum!(FORMAT_OP_SCHEMA, FormatOp {
+    Bold = 1,
+    Italic = 2,
+    Underline = 3,
+    Strikethrough = 4,
+    Color = 5,
+    Paragraph = 6,
+    List = 7,
+    Indent = 8,
+    Outdent = 9,
+    Quote = 10,
+});
+
+// What a paragraph of a rich text field is, by role rather than by size: the design system
+// decides how each is drawn.
+define_wire_enum!(PARAGRAPH_ROLE_SCHEMA, ParagraphRole {
+    Body = 1,
+    Title = 2,
+    Heading = 3,
+    Subheading = 4,
+    Monostyled = 5,
+});
+
+// The list a paragraph belongs to. `None` is 0 so a paragraph that is not in a list is the
+// zero of its field.
+define_wire_enum!(LIST_KIND_SCHEMA, ListKind {
+    None = 0,
+    Bulleted = 1,
+    Dashed = 2,
+    Numbered = 3,
+});
+
+// A Canvas path's verbs, named after Compose `Path`'s own calls. The tag is also how many
+// points a verb takes, shifted: MoveTo and LineTo take one, QuadraticTo two, CubicTo
+// three and Close none.
+define_wire_enum!(PATH_VERB_SCHEMA, PathVerb {
+    MoveTo = 1,
+    LineTo = 2,
+    QuadraticTo = 3,
+    CubicTo = 4,
+    Close = 5,
+});
+
+// Which side of a self-crossing path is inside. Zero on the wire means "not given", which
+// is Compose's default, `NonZero`.
+define_wire_enum!(PATH_FILL_TYPE_SCHEMA, PathFillType {
+    NonZero = 1,
+    EvenOdd = 2,
+});
+
+// How a stroked path's open ends are drawn. Zero on the wire is Compose's default, `Butt`.
+define_wire_enum!(STROKE_CAP_SCHEMA, StrokeCap {
+    Butt = 1,
+    Round = 2,
+    Square = 3,
+});
+
+// How a stroked path's corners are drawn. Zero on the wire is Compose's default, `Miter`.
+define_wire_enum!(STROKE_JOIN_SCHEMA, StrokeJoin {
+    Miter = 1,
+    Round = 2,
+    Bevel = 3,
 });
 
 /// Every role enum codegen mirrors, in wire order. Appending is the only allowed edit.
@@ -1699,6 +2021,18 @@ pub const ROLE_ENUM_SCHEMA: &[RoleEnumSchema] = &[
         variants: USER_SELECT_SCHEMA,
     },
     RoleEnumSchema {
+        name: "FormatOp",
+        variants: FORMAT_OP_SCHEMA,
+    },
+    RoleEnumSchema {
+        name: "ParagraphRole",
+        variants: PARAGRAPH_ROLE_SCHEMA,
+    },
+    RoleEnumSchema {
+        name: "ListKind",
+        variants: LIST_KIND_SCHEMA,
+    },
+    RoleEnumSchema {
         name: "WindowMode",
         variants: WINDOW_MODE_SCHEMA,
     },
@@ -1725,6 +2059,10 @@ pub const ROLE_ENUM_SCHEMA: &[RoleEnumSchema] = &[
     RoleEnumSchema {
         name: "Snap",
         variants: SNAP_SCHEMA,
+    },
+    RoleEnumSchema {
+        name: "ScrollbarWidth",
+        variants: SCROLLBAR_WIDTH_SCHEMA,
     },
     RoleEnumSchema {
         name: "MinimapSide",
@@ -1771,12 +2109,64 @@ pub const ROLE_ENUM_SCHEMA: &[RoleEnumSchema] = &[
         variants: CONTENT_SCALE_SCHEMA,
     },
     RoleEnumSchema {
+        name: "ImagePlayback",
+        variants: IMAGE_PLAYBACK_SCHEMA,
+    },
+    RoleEnumSchema {
         name: "BackgroundRepeat",
         variants: BACKGROUND_REPEAT_SCHEMA,
     },
     RoleEnumSchema {
         name: "SheetPresentation",
         variants: SHEET_PRESENTATION_SCHEMA,
+    },
+    RoleEnumSchema {
+        name: "BackSource",
+        variants: BACK_SOURCE_SCHEMA,
+    },
+    RoleEnumSchema {
+        name: "NestedScrollPhase",
+        variants: NESTED_SCROLL_PHASE_SCHEMA,
+    },
+    RoleEnumSchema {
+        name: "NestedScrollSource",
+        variants: NESTED_SCROLL_SOURCE_SCHEMA,
+    },
+    RoleEnumSchema {
+        name: "NestedScrollPointer",
+        variants: NESTED_SCROLL_POINTER_SCHEMA,
+    },
+    RoleEnumSchema {
+        name: "MediaOp",
+        variants: MEDIA_OP_SCHEMA,
+    },
+    RoleEnumSchema {
+        name: "MediaState",
+        variants: MEDIA_STATE_SCHEMA,
+    },
+    RoleEnumSchema {
+        name: "MediaErrorCode",
+        variants: MEDIA_ERROR_CODE_SCHEMA,
+    },
+    RoleEnumSchema {
+        name: "PowerMode",
+        variants: POWER_MODE_SCHEMA,
+    },
+    RoleEnumSchema {
+        name: "PathVerb",
+        variants: PATH_VERB_SCHEMA,
+    },
+    RoleEnumSchema {
+        name: "PathFillType",
+        variants: PATH_FILL_TYPE_SCHEMA,
+    },
+    RoleEnumSchema {
+        name: "StrokeCap",
+        variants: STROKE_CAP_SCHEMA,
+    },
+    RoleEnumSchema {
+        name: "StrokeJoin",
+        variants: STROKE_JOIN_SCHEMA,
     },
 ];
 
@@ -1875,12 +2265,62 @@ define_wire_enum!(TITLE_BAR_SCHEMA, TitleBar {
 // design system. `None` leaves the destinations off a compact window altogether, with
 // nothing to call them: the application draws its own way to them. The name is Compose's
 // `NavigationSuiteType.None`.
+//
+// `Floating` is a pill-shaped bar floating over the bottom of the page, held off the
+// window's edges and above the bottom safe area. The page runs on under it and shows
+// through it, and a scroll container in the page is given room at its end so its last
+// content is not left behind the bar.
 define_wire_enum!(COMPACT_NAVIGATION_SCHEMA, CompactNavigation {
     Sidebar = 1,
     None = 2,
+    Floating = 3,
 } unlisted {
     Default = 0,
 });
+
+/// The heights a bottom sheet may rest at, as a set: `SheetDetents::MEDIUM |
+/// SheetDetents::LARGE` opens at half the window and is pulled up to nearly all of it.
+///
+/// `MEDIUM` is half the window's height. `LARGE` is the window's height less the top safe
+/// area and the room the design system keeps above a sheet. With one of them the sheet has
+/// that one height, and with `NONE` it has the height the design system gives it. Which
+/// height the sheet is at is the Renderer's state and is never reported.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub struct SheetDetents(u32);
+
+impl SheetDetents {
+    /// No resting heights of its own: the design system's one height.
+    pub const NONE: SheetDetents = SheetDetents(0);
+    pub const MEDIUM: SheetDetents = SheetDetents(1);
+    pub const LARGE: SheetDetents = SheetDetents(2);
+
+    /// The set as the bits the `SheetDetents` property carries.
+    pub const fn bits(self) -> u32 {
+        self.0
+    }
+
+    /// The set these bits name, or nothing where a bit is set that names no height.
+    pub const fn from_bits(bits: u32) -> Option<SheetDetents> {
+        if bits & !(Self::MEDIUM.0 | Self::LARGE.0) == 0 {
+            Some(SheetDetents(bits))
+        } else {
+            None
+        }
+    }
+
+    /// Whether every height in `other` is in this set.
+    pub const fn contains(self, other: SheetDetents) -> bool {
+        self.0 & other.0 == other.0
+    }
+}
+
+impl std::ops::BitOr for SheetDetents {
+    type Output = SheetDetents;
+
+    fn bitor(self, other: SheetDetents) -> SheetDetents {
+        SheetDetents(self.0 | other.0)
+    }
+}
 
 // How a `Sheet` is presented: entering from an edge (`Edge = 0`, the default) or centered in
 // the window (`Centered = 1`).
@@ -1925,6 +2365,19 @@ define_wire_enum!(SNAP_SCHEMA, Snap {
     None = 0,
 });
 
+// How a `ScrollRow` or `ScrollColumn` draws its scrollbar, as CSS `scrollbar-width`.
+//
+// `Auto`, the default and never sent, draws the bar at the design system's scrollbar
+// thickness. `Thin` draws it at half that thickness. `None` draws no bar and leaves
+// scrolling as it was. The bar's colour and whether it stays visible are the design
+// system's.
+define_wire_enum!(SCROLLBAR_WIDTH_SCHEMA, ScrollbarWidth {
+    Thin = 1,
+    None = 2,
+} unlisted {
+    Auto = 0,
+});
+
 // How an `Image` lays its picture into the box it was given, as Compose's `ContentScale`.
 //
 // `Fit` keeps the picture's proportions and shows all of it, centred, leaving the rest of
@@ -1935,6 +2388,64 @@ define_wire_enum!(CONTENT_SCALE_SCHEMA, ContentScale {
     Fit = 1,
     Crop = 2,
     FillBounds = 3,
+});
+
+/// Which soft keyboard a `TextField` asks the platform for, as Compose's
+/// `KeyboardOptions.keyboardType` and the web's `inputmode`.
+///
+/// `Number` and `Decimal` also filter: such a field takes only the digits, one leading `-`
+/// and, for `Decimal`, one decimal separator in the system language's form, from the
+/// keyboard, a paste, an input method or a `SetText`. Text still being composed is left
+/// alone and filtered once committed, because filtering inside an IME composition breaks
+/// it. `Phone`, `Email` and `Uri` pick a keyboard and filter nothing.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+#[repr(u8)]
+pub enum TextInputKind {
+    /// Ordinary text, the default.
+    #[default]
+    Text = 0,
+    /// Whole numbers: a digit keypad.
+    Number = 1,
+    /// Numbers with a decimal separator.
+    Decimal = 2,
+    /// A telephone number keypad.
+    Phone = 3,
+    /// An email address, with `@` and `.` at hand.
+    Email = 4,
+    /// A web address, with `/` and `.` at hand.
+    Uri = 5,
+}
+
+impl TextInputKind {
+    /// The tag this kind travels as.
+    pub const fn wire(self) -> u8 {
+        self as u8
+    }
+
+    /// The kind a tag names. A tag this side does not know is `Text`, so a newer Host
+    /// asking for a keyboard an older Renderer lacks gets the ordinary keyboard rather than
+    /// an error.
+    pub const fn from_wire(tag: u8) -> Self {
+        match tag {
+            1 => Self::Number,
+            2 => Self::Decimal,
+            3 => Self::Phone,
+            4 => Self::Email,
+            5 => Self::Uri,
+            _ => Self::Text,
+        }
+    }
+}
+
+// Whether an `Image` of an animated GIF or WebP plays. `Auto`, the default and never sent,
+// plays it as the file says. `Paused` holds the first frame. `Once` plays it through once
+// and holds the last frame. Where the system asks for reduced motion every one of them
+// holds the first frame. Where it plays is the Renderer's state: nothing crosses for a
+// frame, and only the end of a run is reported, to `on_motion_finished`.
+define_wire_enum!(IMAGE_PLAYBACK_SCHEMA, ImagePlayback {
+    Auto = 0,
+    Paused = 1,
+    Once = 2,
 });
 
 // How a `BackgroundBrush` repeats its rectangle across the node, as CSS
@@ -2700,12 +3211,14 @@ pub enum Modifier {
     },
     /// What this node is to assistive technology: its role, and whether it is checked or
     /// selected. `state` holds two tri-state fields, `SEMANTICS_CHECKED_SHIFT` and
-    /// `SEMANTICS_SELECTED_SHIFT` bits up, each 0 for unset, 1 for off and 2 for on. The
+    /// `SEMANTICS_SELECTED_SHIFT` bits up, each 0 for unset, 1 for off and 2 for on; the
+    /// checked field also takes 3, `SEMANTICS_CHECKED_MIXED`, for a mixed node. The
     /// accessible name is the `AccessibleName` property, because a string does not fit in
     /// a modifier's words. Above those, `expanded`, `disabled` and `focused` are tri-state
     /// fields in the same encoding, `SEMANTICS_HIDDEN_BIT` leaves the node out of the
-    /// accessibility tree, the two action bits expose a click and a focus action, and
-    /// `SEMANTICS_HAS_POPUP_BIT` says the node opens a popup.
+    /// accessibility tree, the two action bits expose a click and a focus action,
+    /// `SEMANTICS_HAS_POPUP_BIT` says the node opens a popup, and `SEMANTICS_MODAL_BIT` makes
+    /// the node a modal that leaves everything outside it out of the accessibility tree.
     Semantics {
         role: SemanticsRole,
         state: u32,
@@ -2811,7 +3324,68 @@ pub enum Modifier {
         tint: Option<Paint>,
         press_easing: Option<[f32; 4]>,
     },
+    /// Compose `Modifier.weight(w, fill = false)`: takes up to its weighted share of the
+    /// parent's remaining main-axis space, without forcing a shorter child to expand.
+    WeightUnfilled(f32),
+    /// Blurs what the application drew behind this node, inside the node's outline, by
+    /// `blur_dp`, multiplies its saturation by `saturation` (1 leaves it as it is) and lays
+    /// `tint` over it. The values are the application's and are the same on every design
+    /// system, where `Material` leaves the look to the design system. Only what this
+    /// application drew is blurred, never the desktop behind the window.
+    ///
+    /// Where the Renderer cannot blur, or the reader asked for reduced transparency, the
+    /// node is painted with `tint` at full opacity. A `blur_dp` or a `saturation` that is
+    /// negative or not a number is a protocol error, and the node is painted the same way.
+    /// On a node that also has a `Material`, this is what is drawn.
+    Backdrop {
+        blur_dp: f32,
+        saturation: f32,
+        tint: Paint,
+    },
+    /// CSS `mask-image`: the node and its children are composited as one layer, and the
+    /// registered brush asset `brush` (a gradient or an image) is drawn over it so that
+    /// where the brush is clear the node is too. `repeat` is CSS `mask-repeat` (`Repeat`
+    /// 0, `RepeatX` 1, `RepeatY` 2, `NoRepeat` 3, `Space` 4, `Round` 5) and `size_mode` is
+    /// `mask-size` (`Auto` 0, `Cover` 1, `Contain` 2, `Explicit` 3). `size_width` and
+    /// `size_height` are the size in dp when `size_mode` is `Explicit`, and a negative one
+    /// leaves that axis to the image. `pos_x` and `pos_y` move the mask from the node's top
+    /// left corner, in dp. A brush id nobody registered is a protocol error, and the node
+    /// is drawn without a mask. The mask changes what is seen, never what can be pressed.
+    Mask {
+        brush: u32,
+        repeat: u8,
+        size_mode: u8,
+        size_width: f32,
+        size_height: f32,
+        pos_x: f32,
+        pos_y: f32,
+    },
+    /// Moves this node's size towards the size it is laid out at, on the Renderer's own
+    /// clock, while its children keep the size they measure at. The children sit at the
+    /// start of the node and the node's moving bounds cut them, so a child neither moves
+    /// nor squeezes while the node grows or shrinks around it: what changes is how much of
+    /// it shows.
+    ///
+    /// `role` says how important the change is, as [`Modifier::Motion`] does. A
+    /// `duration_ms` that is not a number, and a `curve` of `None`, leave the length and the
+    /// curve to the role; a number or a curve is the application's own, the same on every
+    /// design system. `width` and `height` say which axes move; at least one does. When the
+    /// reader asked for reduced motion the change takes no time at all, whatever length was
+    /// given. A node with an `OnMotionFinished` handler is told when a run settles, as it is
+    /// for `Motion`.
+    SizeMotion {
+        role: MotionRole,
+        duration_ms: f32,
+        curve: Option<Timing>,
+        width: bool,
+        height: bool,
+    },
 }
+
+/// In a `SizeMotion` value's flags word, the bit that moves the width.
+pub const SIZE_MOTION_WIDTH_BIT: u32 = 1;
+/// In a `SizeMotion` value's flags word, the bit that moves the height.
+pub const SIZE_MOTION_HEIGHT_BIT: u32 = 2;
 
 /// The smoothing a `CornerCurve` value draws with: clamped to 0..=1, NaN as 0.
 pub fn corner_smoothing(smoothing: f32) -> f32 {
@@ -2835,6 +3409,10 @@ pub const SEMANTICS_DISABLED_SHIFT: u32 = 6;
 /// Where the focused field sits in `Modifier::Semantics::state`: 0 unset, 1 not focused,
 /// 2 focused.
 pub const SEMANTICS_FOCUSED_SHIFT: u32 = 8;
+/// The value of the checked field that says the node is mixed, neither checked nor
+/// unchecked: a box that stands for a set of which only some are checked. The two-bit field
+/// is otherwise 0 unset, 1 off and 2 on, so this takes the one value that was left.
+pub const SEMANTICS_CHECKED_MIXED: u32 = 3;
 /// The bit that excludes the node from the accessibility tree.
 pub const SEMANTICS_HIDDEN_BIT: u32 = 1 << 10;
 /// The bit that exposes a click action on the node.
@@ -2843,8 +3421,11 @@ pub const SEMANTICS_CLICK_ACTION_BIT: u32 = 1 << 11;
 pub const SEMANTICS_FOCUS_ACTION_BIT: u32 = 1 << 12;
 /// The bit that says the node opens a popup.
 pub const SEMANTICS_HAS_POPUP_BIT: u32 = 1 << 13;
+/// The bit that makes the node a modal: while it is in the tree and not hidden, only the
+/// nodes inside it stay in the accessibility tree, and Tab does not leave it.
+pub const SEMANTICS_MODAL_BIT: u32 = 1 << 14;
 /// Every bit `Modifier::Semantics::state` may set.
-pub const SEMANTICS_STATE_MASK: u32 = 0b11_1111_1111_1111;
+pub const SEMANTICS_STATE_MASK: u32 = 0b111_1111_1111_1111;
 
 impl Modifier {
     /// A border with a width and a paint for each side, in CSS order: top, right, bottom,
@@ -2919,6 +3500,15 @@ pub enum Timing {
         count: u32,
         position: StepPosition,
     },
+    /// Compose's `spring()`: a damped oscillator of mass 1 that starts at rest at 0 and
+    /// settles at 1. The segment's progress `u` is the time `u * T`, where `T` is how long
+    /// the spring takes to come within 0.001 of 1 and stay there, so the curve ends at
+    /// exactly 1. Below a damping ratio of 1 it overshoots. Both numbers are finite and
+    /// positive.
+    Spring {
+        stiffness: f32,
+        damping_ratio: f32,
+    },
 }
 
 /// One CSS transform function: its kind and up to six values, the unused ones zero.
@@ -2977,6 +3567,9 @@ pub enum KeyframeValue {
     Paint(Paint),
     /// A list of functions, the same kinds in the same order in every keyframe.
     Transform(std::borrow::Cow<'static, [TransformFunction]>),
+    /// For `Transform3D`: a 4x4 matrix, column-major like `Modifier::Transform3D`'s `m`
+    /// (`m[4 * column + row]`).
+    Matrix3D([f32; 16]),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -3583,6 +4176,60 @@ const FOCUS_RING_FIELDS: &[FieldSchema] = &[
     },
 ];
 
+// The brush id and the repeat and size flags share the first word (the repeat in the low
+// byte of the flags, the size mode in the next), the size the second and the position the
+// third.
+const MASK_FIELDS: &[FieldSchema] = &[
+    FieldSchema {
+        name: "brush",
+        ty: FieldType::U32,
+        slot: FieldSlot::FirstLow,
+    },
+    FieldSchema {
+        name: "flags",
+        ty: FieldType::U32,
+        slot: FieldSlot::FirstHigh,
+    },
+    FieldSchema {
+        name: "sizeWidth",
+        ty: FieldType::Float,
+        slot: FieldSlot::SecondLow,
+    },
+    FieldSchema {
+        name: "sizeHeight",
+        ty: FieldType::Float,
+        slot: FieldSlot::SecondHigh,
+    },
+    FieldSchema {
+        name: "posX",
+        ty: FieldType::Float,
+        slot: FieldSlot::ThirdLow,
+    },
+    FieldSchema {
+        name: "posY",
+        ty: FieldType::Float,
+        slot: FieldSlot::ThirdHigh,
+    },
+];
+
+const BACKDROP_FIELDS: &[FieldSchema] = &[
+    FieldSchema {
+        name: "blurDp",
+        ty: FieldType::Float,
+        slot: FieldSlot::FirstLow,
+    },
+    FieldSchema {
+        name: "saturation",
+        ty: FieldType::Float,
+        slot: FieldSlot::FirstHigh,
+    },
+    FieldSchema {
+        name: "tint",
+        ty: FieldType::Paint,
+        slot: FieldSlot::Second,
+    },
+];
+
 const PRESS_STYLE_FIELDS: &[FieldSchema] = &[
     FieldSchema {
         name: "tint",
@@ -3608,6 +4255,51 @@ const PRESS_STYLE_FIELDS: &[FieldSchema] = &[
         name: "easingY2",
         ty: FieldType::Float,
         slot: FieldSlot::ThirdHigh,
+    },
+];
+
+// The role and the length share the first word, the curve's kind and the axes the
+// second, and the curve's four numbers the third and the fourth.
+const SIZE_MOTION_FIELDS: &[FieldSchema] = &[
+    FieldSchema {
+        name: "role",
+        ty: FieldType::Role("MotionRole"),
+        slot: FieldSlot::FirstLow,
+    },
+    FieldSchema {
+        name: "durationMs",
+        ty: FieldType::Float,
+        slot: FieldSlot::FirstHigh,
+    },
+    FieldSchema {
+        name: "timing",
+        ty: FieldType::U32,
+        slot: FieldSlot::SecondLow,
+    },
+    FieldSchema {
+        name: "flags",
+        ty: FieldType::U32,
+        slot: FieldSlot::SecondHigh,
+    },
+    FieldSchema {
+        name: "curveA",
+        ty: FieldType::Float,
+        slot: FieldSlot::ThirdLow,
+    },
+    FieldSchema {
+        name: "curveB",
+        ty: FieldType::Float,
+        slot: FieldSlot::ThirdHigh,
+    },
+    FieldSchema {
+        name: "curveC",
+        ty: FieldType::Float,
+        slot: FieldSlot::FourthLow,
+    },
+    FieldSchema {
+        name: "curveD",
+        ty: FieldType::Float,
+        slot: FieldSlot::FourthHigh,
     },
 ];
 
@@ -3888,6 +4580,34 @@ pub const MODIFIER_SCHEMA: &[VariantSchema] = &[
         tag: 45,
         extra_words: 1,
         fields: PRESS_STYLE_FIELDS,
+    },
+    VariantSchema {
+        name: "WeightUnfilled",
+        tag: 48,
+        extra_words: 0,
+        fields: VALUE_FLOAT_FIELD,
+    },
+    // The blur and the saturation share the first word and the tint is the second.
+    VariantSchema {
+        name: "Backdrop",
+        tag: 47,
+        extra_words: 0,
+        fields: BACKDROP_FIELDS,
+    },
+    // The brush and the flags, the size and the position: three words, one past the two
+    // every modifier has.
+    VariantSchema {
+        name: "Mask",
+        tag: 46,
+        extra_words: 1,
+        fields: MASK_FIELDS,
+    },
+    // Four words, two past the two every modifier has.
+    VariantSchema {
+        name: "SizeMotion",
+        tag: 49,
+        extra_words: 2,
+        fields: SIZE_MOTION_FIELDS,
     },
 ];
 
@@ -4306,9 +5026,17 @@ crate::extensions::define_property_schema_with_extensions!(define_wire_enum; PRO
     // gutter, so the text starts at the same place whether or not the file has folds or
     // changes. A boolean, absent is no.
     FixedGutterColumns = 211,
+    // How high a `Switch` lifts its thumb, an f32 in dp: a soft shadow under the thumb
+    // that travels with it, cut to the track. Absent is the design system's, which is no
+    // shadow in every system today; 0 is no shadow.
+    ThumbElevation = 212,
+    // A line around a `Switch`'s track in both states, as a blob of 12 bytes: the width as
+    // an f32 in dp, then the `Paint` bits as a u64, both little-endian. The fields are the
+    // `Border` modifier's, in its order. Absent is the design system's border; a width of 0
+    // is none.
+    TrackBorder = 213,
     // Whether a bottom `Sheet` draws its drag handle, a boolean. Absent is yes. Without it
-    // the sheet still drags the same way. 212 and 213 are held by properties on other
-    // branches.
+    // the sheet still drags the same way.
     SheetHandle = 214,
     // When true on a TextField, the field stays focusable and selectable (including copy)
     // while rejecting edits and announcing itself as read-only.
@@ -4320,9 +5048,212 @@ crate::extensions::define_property_schema_with_extensions!(define_wire_enum; PRO
     NativeVisible = 190,
     // The handler that hears the platform view take and lose keyboard focus.
     OnNativeViewFocus = 191,
+    // Whether a Checkbox is in the mixed state, a boolean sent only when true. It wins over
+    // `Checked`: the box is drawn filled with a dash instead of a check, assistive
+    // technology hears it as mixed, and a press asks for checked.
+    Indeterminate = 216,
+    // The colour of a Checkbox's border as `Paint` bits, in every state alike. Absent is the
+    // design system's border.
+    OutlineColor = 217,
+    // When true on a TextField, the Renderer keeps character and paragraph formatting for the
+    // field's text, takes `FormatText` and `SetRichText`, and reports the formatting at the
+    // selection and the document. Absent is a plain field with no formatting bookkeeping.
+    RichText = 220,
+    // The handler that hears the formatting at a rich text field's selection.
+    OnTextFormat = 221,
+    // The handler that hears a rich text field's document: text, character runs, paragraphs.
+    OnRichTextChanged = 222,
+    // The width in dp of a code editor's fold column when folds (or fixed gutter columns) are
+    // shown, an f32. Absent leaves the column one row wide (`rowPx`).
+    FoldColumnWidthDp = 226,
+    // Whether pressing Tab in a code editor inserts spaces to the next tab stop (true, the
+    // default when absent) or a literal tab character (false). A boolean.
+    InsertSpaces = 227,
+    // The handler that hears a request to go back that no open overlay and no focused
+    // control took: Android's back, Escape, a mouse's back button or an iOS edge swipe.
+    // On a layout container or a `Window`.
+    OnBackRequested = 223,
+    // The heights a bottom `Sheet` may rest at, as the bits of a `SheetDetents`: 1 is
+    // medium, half the window, and 2 is large, nearly all of it. Absent or 0 is the one
+    // height the design system gives a sheet.
+    SheetDetents = 224,
+    // Whether pulling a bottom `Sheet` down closes it, a boolean. Absent is yes. Escape,
+    // the platform's back and a press outside ask to close it either way.
+    SheetDragToDismiss = 225,
+    // The option a combobox's keys point at while focus stays on the combobox, as the node
+    // id of an `Option` inside the list box it opens: WAI-ARIA's `aria-activedescendant`.
+    // An integer. Absent or 0 is none, and an id no node has is read as none, because a
+    // list being redrawn can name an option that has just gone.
+    ActiveDescendant = 219,
+    // The text a menu entry shows at its trailing edge for the key that does the same thing,
+    // such as "Ctrl+S". Text only: no menu registers the key with the system, because the
+    // application already handles it and would otherwise hear it twice. On a `Button` that
+    // is a menu entry. Absent is no shortcut text.
+    ShortcutLabel = 228,
+    // Whether a node is an entry of a menu, a boolean sent only as true. On a `Button` it is
+    // an item that can be chosen (a `MenuItem`); on a `Menu` it is a submenu, an item that
+    // opens the entries after its first child, named by that child. A `Divider` among the
+    // entries is a separator and needs no mark. A menu made only of entries is one the
+    // operating system can put up as its own.
+    MenuEntry = 229,
+    // The handler that hears files that entered a `FileDropTarget` leave it without being
+    // dropped: onto another node or empty space, out of the window, or a cancelled drag.
+    OnFilesLeft = 230,
+    // The size and letter spacing runs of a Text set for themselves, beside its `Spans`:
+    // the number of entries as a u32, then 16-byte entries (run index u32, font size f32
+    // in dp, letter spacing f32 in dp, each NaN where the run leaves it to the text, and a
+    // reserved u32 that is 0). Read only by text with no role, and a run with a role keeps
+    // the role's. Absent is no run with metrics of its own.
+    SpanMetrics = 218,
+    // Whether a `TextField` draws its text as one mask character per character, a boolean
+    // sent only as true. Copy and cut are refused, assistive technology hears a password
+    // field and is not read the value, and the platform keyboard opens in its password
+    // mode. The value is still the field's and travels in `TextChanged` as typed, because
+    // the application has to check it. Absent is a plain field.
+    TextFieldObscured = 255,
+    // Which soft keyboard a `TextField` asks for, as a `TextInputKind` tag. `Number` and
+    // `Decimal` also keep out what is not a number; the other kinds filter nothing.
+    // Absent or 0 is `Text`, and a tag this side does not know is read as `Text`.
+    TextFieldInputKind = 256,
+    // How a `ScrollRow` or `ScrollColumn` draws its scrollbar, as a `ScrollbarWidth` tag.
+    // Absent or 0 draws it at the design system's thickness.
+    ScrollbarWidth = 273,
+    // A node's nested scroll subscription, the pair `OnPointer` and `PointerKinds` are: the
+    // handler that hears the scrolls inside the node, and the phases it wants as a bit mask
+    // (`1 << (phase - 1)`, and bit 5 for the fling's own scrolls). 74 was reserved for a
+    // scroll gesture that was never sent, so it is free to carry the handler.
+    OnNestedScroll = 74,
+    NestedScrollKinds = 233,
+    // Whether an `Image` of an animated GIF or WebP plays, as an `ImagePlayback` tag:
+    // `Paused` 1, `Once` 2. Absent or 0 is `Auto`, which plays it as the file says. On an
+    // `Image` only.
+    ImagePlayback = 257,
+    // A `VideoPlayer`'s and an `AudioPlayer`'s properties.
+    //
+    // Where the media comes from: an `https:`, `http:` or `file:` URL. Giving this and
+    // `MediaAsset` both is a protocol error.
+    MediaUrl = 258,
+    // Where the media comes from: an asset registered as `Bytes`, at most 16 MiB.
+    MediaAsset = 259,
+    // Whether the application wants it playing, a boolean. Absent is no. The Renderer
+    // follows a change of this value; the user can still pause and play with the controls,
+    // and the application hears it in `OnMediaStateChanged`.
+    MediaPlaying = 260,
+    // Whether the sound is off, a boolean. Absent is no.
+    MediaMuted = 261,
+    // How loud, an f32 from 0 to 1. Absent is 1.
+    MediaVolume = 262,
+    // Whether it starts again from the beginning at the end, a boolean. Absent is no.
+    MediaLooping = 263,
+    // How fast, an f32 from 0.5 to 2. Absent is 1.
+    MediaRate = 264,
+    // Whether the design system draws the controls, a boolean. Absent is yes.
+    MediaControls = 265,
+    // How often a playing player reports its position, a u32 in milliseconds. Absent is
+    // 1000, 0 is never, and less than 100 is 100.
+    MediaPositionIntervalMs = 266,
+    // A `VideoPlayer`'s picture before its first frame, a raster asset id.
+    VideoPoster = 267,
+    // What the media is, as text: shown beside an `AudioPlayer`'s controls, its accessible
+    // name, and the title the system's now playing display shows for either widget.
+    MediaDescription = 268,
+    // The handler that hears the player's state change and its position reports.
+    OnMediaStateChanged = 269,
+    // Whether it keeps playing while the application is in the background, a boolean.
+    // Absent is no: it pauses when the application goes to the background.
+    MediaBackground = 270,
+    // The handler that hears the player fail.
+    OnMediaError = 271,
+    // A `WebView`'s properties.
+    //
+    // The page to load, a string. A change loads the new one.
+    WebUrl = 234,
+    // A document to show instead of a URL, a string. A change loads it again.
+    WebHtml = 235,
+    // The address `WebHtml` is read against, a string. Read together with `WebHtml`.
+    WebBaseUrl = 236,
+    // Whether the page's developer tools may open, a boolean. The Host sends false from a
+    // build without debug assertions, whatever the application asked. Read when the view
+    // is made; a change makes the view again.
+    WebDevTools = 237,
+    // The name of the profile that keeps cookies and storage, a string. Empty is a profile
+    // that lasts as long as the view. Read when the view is made.
+    WebProfile = 238,
+    // Scripts that run at the start of every document, a string list as bytes: a `u32`
+    // count, then for each a `u32` length and its UTF-8, little-endian, each entry padded
+    // to four bytes. Read when the view is made.
+    WebDocumentStartScripts = 239,
+    // Text added to the end of the user agent, a string. Read when the view is made.
+    WebUserAgentSuffix = 240,
+    // The URL schemes the application answers itself, a string list as bytes, in the same
+    // layout. Read when the view is made.
+    WebSchemes = 241,
+    // Origins that count as the application's own, a string list as bytes, in the same
+    // layout. The origin of `WebUrl` and the application's schemes always count. Read when
+    // the view is made.
+    WebAllowedOrigins = 242,
+    // The one folder `file://` may open below, an absolute path as a string. Empty blocks
+    // `file://`. Read when the view is made.
+    WebFileRoot = 243,
+    // The handlers of a `WebView`'s eleven events, in event tag order.
+    OnWebNavigationStarting = 244,
+    OnWebNewWindowRequested = 245,
+    OnWebLoadFinished = 246,
+    OnWebTitleChanged = 247,
+    OnWebMessage = 248,
+    OnWebResourceRequested = 249,
+    OnWebResourceCancelled = 250,
+    OnWebScriptResult = 251,
+    OnWebFocusLeaving = 252,
+    OnWebProcessGone = 253,
+    OnWebViewUnavailable = 254,
+    // The width in dp of a Checkbox's border, an f32, in every state alike and on a box the
+    // application filled as well. Zero is no border. Absent, negative or not finite is the
+    // design system's width.
+    OutlineWidth = 276,
+    // Whether a mixed Checkbox is filled, a boolean sent only as false. False leaves the
+    // inside as an unchecked box's and draws the border and the bar in the checked fill
+    // colour. Absent is filled.
+    MixedFill = 277,
+    // The bar a mixed Checkbox draws, 12 bytes: its thickness, its inset from the inner edge
+    // of the border on the left and the right, and its corner radius, each the bits of an
+    // f32 in dp, little-endian. It sits in the middle of the box vertically. Absent is the
+    // design system's bar.
+    MixedBar = 278,
+    // The handler that hears what an input method gives a focused `Box`, `Column` or `Row`
+    // that draws its own text: compositions starting, changing and ending, and text
+    // committed without one. Its presence is what makes the node take platform text input.
+    OnTextInput = 274,
+    // Where a node that takes text input draws its caret, so the input method puts its
+    // candidate window there: `x`, `y`, `width` and `height` as four `f32` in dp from the
+    // node's top left, a 16-byte blob. Absent, the node's own rectangle is used.
+    TextInputCaret = 275,
+    // The box a `Popover`'s content opens beside instead of its anchor, as a node id. An
+    // integer. Along the side `Placement` names, the content stands `OffsetDp` away from
+    // this box and flips to its other side when there is no room; across that side it
+    // still lines up with the anchor. Absent or 0 is none, and an id no node has, or a
+    // node not drawn in the same window, is read as none, because a screen being redrawn
+    // can name a node that has just gone.
+    PopoverSideBox = 272,
+    // The line height as a multiple of the node's font size, like CSS's unitless
+    // `line-height: 1.25`: a 20 sp text at 1.25 has 25 sp lines. Taken by `Text` and by the
+    // labels of `Button`, `Chip` and `TextField`. Where both this and `LineHeight` arrive,
+    // this one is used, because the wire does not say which was set later and a multiple
+    // stays right when the font size changes. NaN, zero, a negative value or an infinity
+    // is no multiple at all, and the line height falls back to `LineHeight` or the role's.
+    LineHeightEm = 231,
+    // The handler a `TextField` asks before it pastes, from the shortcut, the context menu or
+    // any other way the platform pastes. Its synchronous result decides: consumed drops the
+    // paste, anything else inserts it. Absent, the field pastes on its own and asks nobody.
+    OnPaste = 232,
 });
 
+/// What happened, for each event the Renderer can send.
+///
+/// It is non-exhaustive so that an event can be added without breaking code outside this
+/// crate: a `match` on it ends with a `_` arm.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum EventPayload<'a> {
     Clicked,
     TextChanged(&'a str),
@@ -4380,6 +5311,10 @@ pub enum EventPayload<'a> {
     /// Files were let go over a node. The paths arrive together, separated by a byte no
     /// path on any of the three desktops may contain.
     FilesDropped(&'a str),
+    /// Files that entered a node left it without being dropped there: they moved onto
+    /// another node or empty space, left the window, or the drag was cancelled. Every
+    /// `FilesEntered` is followed by exactly one `FilesLeft` or `FilesDropped`.
+    FilesLeft,
     /// The Renderer resolved the theme and this is what it chose. Sent once and then
     /// only when the answer changes, the same way a size class is.
     DesignSystemResolved(DesignSystem),
@@ -4430,12 +5365,18 @@ pub enum EventPayload<'a> {
         end_column: u32,
     },
     /// A pointer came to rest over a place in a code editor, or left it. `decoration` is
-    /// the id of the hover anchor under it, or zero where there is none.
+    /// the id of the hover anchor under it, or zero where there is none. `modifiers` holds
+    /// the keys held, in the bits a key event carries (shift 1, ctrl 2, alt 4, meta 8); a
+    /// change in them while the pointer rests sends `Rest` again. `x_dp` and `y_dp` are
+    /// where the pointer is in the window, in dp, on both phases.
     CodeHovered {
         decoration: u64,
         line: u32,
         column: u32,
         phase: HoverPhase,
+        modifiers: u32,
+        x_dp: f32,
+        y_dp: f32,
     },
     /// The reader pressed the platform's save shortcut on a code editor.
     CodeSaveRequested {
@@ -4465,6 +5406,10 @@ pub enum EventPayload<'a> {
     /// Whether the system appearance is light or dark, sent once before the first frame and
     /// then only when it changes. It is sent whatever the theme's `color_scheme` is.
     ColorSchemeChanged(SystemColorScheme),
+    /// Whether the platform is saving power, sent once before the first frame and then only
+    /// when it changes. The Renderer slows nothing down on its own account; what to defer
+    /// is the application's choice.
+    PowerModeChanged(PowerMode),
     /// A pointer did something inside a node that subscribed to it. Coordinates are in dp
     /// from the node's top left corner, `buttons` is what is held now and `button` is the
     /// one that caused a `Down` or an `Up`. `timestamp_nanos` is on the frame time's clock.
@@ -4497,6 +5442,14 @@ pub enum EventPayload<'a> {
     /// `ZoomChanged` reports on its own.
     DensityChanged {
         scale: f32,
+    },
+    /// The Renderer needs the bytes of a font it was named by id and never sent: text
+    /// reached a lazy candidate of a font list or a font stack with a letter no font before
+    /// it has. Sent once per id, and again after a `ReleaseAsset` of it. Delivered to the
+    /// Host itself, with no node and no handler, which answers with the `RegisterAsset` the
+    /// application set aside with `lazy_asset`.
+    AssetWanted {
+        asset_id: u32,
     },
     /// The selection of a code editor moved, or an edit moved it. `version` is the document
     /// version it is read against, the same series `CodeChanged` counts, and an edit's
@@ -4701,7 +5654,9 @@ pub enum EventPayload<'a> {
     /// A pointer event over a code editor: every field a `Pointer` event has, with the same
     /// meaning and the same rules, and the place in the text under the pointer. `position`
     /// is `None` where the pointer is not over a character: over the gutter, past the end
-    /// of a line or below the last one.
+    /// of a line or below the last one. `gutter_line` is the line (from 0) of the gutter row
+    /// under the pointer, whether or not it carries a decoration, and `None` anywhere else:
+    /// over the text, or below the last line.
     CodePointer {
         kind: PointerKind,
         pointer_id: u32,
@@ -4717,6 +5672,7 @@ pub enum EventPayload<'a> {
         delta_mode: WheelDeltaMode,
         timestamp_nanos: u64,
         position: Option<crate::code::Position>,
+        gutter_line: Option<u32>,
     },
     /// Every selection of a code editor, the primary first, read against `version`: sent
     /// while there is more than one, and once more when it comes back to one, to the same
@@ -4725,6 +5681,17 @@ pub enum EventPayload<'a> {
     SelectionsChanged {
         version: u32,
         selections: &'a [u8],
+    },
+    /// The formatting at a rich text field's selection, sent when the selection or its
+    /// formatting changes, at most once a frame.
+    TextFormatAtSelection(crate::rich_text::TextFormat),
+    /// A rich text field's document, debounced as `TextChanged` is. `characters` and
+    /// `paragraphs` are the 24-byte and 16-byte records of [`crate::rich_text`], which
+    /// [`crate::rich_text::RichDocument::from_payload`] reads and checks.
+    RichTextChanged {
+        text: &'a str,
+        characters: &'a [u8],
+        paragraphs: &'a [u8],
     },
     /// What became of one `EditCodeGroup`, sent exactly once for each. `current_version`
     /// is the version after the last change the group made where it went in, and the
@@ -4752,6 +5719,221 @@ pub enum EventPayload<'a> {
     NativeViewFocus {
         focused: bool,
     },
+    /// The user asked to go back and nothing the Renderer owns took it: no open overlay
+    /// and no focused control. Reported to the innermost node of the window with an
+    /// `OnBackRequested` handler, and then to each ancestor that has one until a handler
+    /// consumes it.
+    BackRequested {
+        source: BackSource,
+    },
+    /// One step of Compose's nested scroll inside a node with an `OnNestedScroll` handler,
+    /// sent before the step is applied. The handler's answer is what it takes, as two `f32`
+    /// in the call's result (x in the low 32 bits, y in the high 32 bits).
+    ///
+    /// Lengths are physical pixels and a fling's are pixels a second, with Compose's sign:
+    /// positive moves the content down and to the right. `consumed` is what the child and
+    /// the subscribers inside this node already took, and is zero except in `PostScroll`
+    /// and `PostFling`. A `Settled` event carries no numbers.
+    NestedScroll {
+        phase: NestedScrollPhase,
+        source: NestedScrollSource,
+        pointer_type: NestedScrollPointer,
+        available_x: f32,
+        available_y: f32,
+        consumed_x: f32,
+        consumed_y: f32,
+    },
+    /// A media player's state changed: it opened, became ready, started, paused, ended or
+    /// failed. Reported to the node's `OnMediaStateChanged` handler with the length (`None`
+    /// while it is not known) and the position, both in milliseconds.
+    MediaStateChanged {
+        state: MediaState,
+        duration_ms: Option<u64>,
+        position_ms: u64,
+    },
+    /// A playing media player's position, reported at the node's position interval to its
+    /// `OnMediaStateChanged` handler. The same fields as `MediaStateChanged`.
+    MediaPosition {
+        state: MediaState,
+        duration_ms: Option<u64>,
+        position_ms: u64,
+    },
+    /// A media player failed, reported to the node's `OnMediaError` handler.
+    MediaError {
+        code: MediaErrorCode,
+        message: &'a str,
+    },
+    /// One of a `WebView`'s reports that carries a text, to the handler for `event` on the
+    /// node. `request_id` is the number of the script or resource request it answers, 0
+    /// for the others; `flags` holds the bits the event defines (see [`web_flags`]); `text`
+    /// is the URL, title, message, result or reason the event names.
+    WebText {
+        event: WebTextEvent,
+        request_id: u32,
+        flags: u32,
+        text: &'a str,
+    },
+    /// A request a page made of one of the application's schemes, to the node's
+    /// `OnWebResourceRequested` handler. `headers` is `name\0value\0` pairs. The answer
+    /// goes back as a `WebAnswerResource` or a `WebFailResource` with the same number.
+    WebResourceRequest {
+        request_id: u32,
+        method: &'a str,
+        url: &'a str,
+        headers: &'a str,
+        body: &'a [u8],
+    },
+    /// An input method gave text to a focused node that takes text input without being a
+    /// text field. `phase` is 0 when a composition starts (with empty text, an update with the
+    /// first letters follows), 1 when it changes, 2 when it ends
+    /// (committed, or cancelled with empty text) and 3 for text committed with no
+    /// composition. What is being composed stays the Renderer's: the Host is told, and
+    /// never sends it back.
+    TextInput {
+        phase: u32,
+        text: &'a str,
+    },
+    /// A text field with an `OnPaste` handler is about to paste, and has not yet. `status`
+    /// is a word from `clipboard::read_status`: text, or text too long to carry. `len` is
+    /// the text's length in UTF-8 bytes and `text` the text the field would insert, empty
+    /// when it is too long. The handler's consume drops the paste.
+    PasteRequested {
+        status: u32,
+        len: u32,
+        text: &'a str,
+    },
+}
+
+/// Which `WebView` report a [`EventPayload::WebText`] is, named by its event tag.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[repr(u16)]
+pub enum WebTextEvent {
+    /// No web view could be made for the node, or making it failed. The text is why.
+    Unavailable = 74,
+    /// The main frame is about to go to the URL in the text. A handler that consumes it
+    /// stops the navigation.
+    NavigationStarting = 75,
+    /// The page asked for a new window at the URL in the text. No window opens.
+    NewWindowRequested = 76,
+    /// A load ended at the URL in the text, successfully or not.
+    LoadFinished = 77,
+    /// The page's title changed to the text.
+    TitleChanged = 78,
+    /// The page sent the JSON text through its bridge.
+    Message = 79,
+    /// The page let go of the resource request `request_id`; an answer to it is dropped.
+    ResourceCancelled = 81,
+    /// A script the Host asked to run finished: its JSON result, or an error message when
+    /// bit 0 of the flags is set.
+    ScriptResult = 82,
+    /// Tab or Shift+Tab left the end of the page. The flags word is a
+    /// [`WebFocusDirection`].
+    FocusLeaving = 83,
+    /// The web content process ended. The text is why.
+    ProcessGone = 84,
+}
+
+impl WebTextEvent {
+    /// The flag bits the event may carry. A bit outside them is a newer or broken
+    /// Renderer.
+    pub const fn known_flags(self) -> u32 {
+        match self {
+            Self::NavigationStarting | Self::NewWindowRequested => web_flags::USER_INITIATED,
+            Self::LoadFinished => web_flags::SUCCESS,
+            Self::ScriptResult => web_flags::ERROR,
+            Self::FocusLeaving => 1,
+            _ => 0,
+        }
+    }
+}
+
+impl TryFrom<u16> for WebTextEvent {
+    type Error = ();
+
+    fn try_from(tag: u16) -> Result<Self, ()> {
+        Ok(match tag {
+            74 => Self::Unavailable,
+            75 => Self::NavigationStarting,
+            76 => Self::NewWindowRequested,
+            77 => Self::LoadFinished,
+            78 => Self::TitleChanged,
+            79 => Self::Message,
+            81 => Self::ResourceCancelled,
+            82 => Self::ScriptResult,
+            83 => Self::FocusLeaving,
+            84 => Self::ProcessGone,
+            _ => return Err(()),
+        })
+    }
+}
+
+/// The bits of a `WebText` event's flags word.
+pub mod web_flags {
+    /// `WebNavigationStarting` and `WebNewWindowRequested`: the user started it.
+    pub const USER_INITIATED: u32 = 1;
+    /// `WebLoadFinished`: the load succeeded.
+    pub const SUCCESS: u32 = 1;
+    /// `WebScriptResult`: the text is an error, not a result.
+    pub const ERROR: u32 = 1;
+    /// `WebAnswerResource`'s own flags half word: the body is an asset id.
+    pub const ANSWER_ASSET: u16 = 1;
+    /// `WebAnswerResource`'s own flags half word: the MIME type and the headers are an
+    /// asset id, the asset holding the MIME type, a zero byte and the header pairs.
+    pub const ANSWER_HEAD_ASSET: u16 = 2;
+    /// The flags half of `WebPostMessage` and `WebEvaluateJavascript`, and a `WebText`
+    /// event's asset flags half: an asset id stands where the text would be. In a
+    /// `WebText` or `WebResourceRequest` event it says the content follows the record in
+    /// the same event buffer.
+    pub const CONTENT_ASSET: u16 = 1;
+}
+
+/// What a `WebViewAction` asks of a page.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[repr(u32)]
+pub enum WebViewOp {
+    Reload = 0,
+    Stop = 1,
+    GoBack = 2,
+    GoForward = 3,
+    /// Sets the page's zoom to the record's value, 1.0 being the page's own size.
+    SetZoom = 4,
+}
+
+impl TryFrom<u32> for WebViewOp {
+    type Error = ();
+
+    fn try_from(value: u32) -> Result<Self, ()> {
+        Ok(match value {
+            0 => Self::Reload,
+            1 => Self::Stop,
+            2 => Self::GoBack,
+            3 => Self::GoForward,
+            4 => Self::SetZoom,
+            _ => return Err(()),
+        })
+    }
+}
+
+/// Which way keyboard focus left a page.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[repr(u32)]
+pub enum WebFocusDirection {
+    /// Tab past the last element.
+    Forward = 0,
+    /// Shift+Tab past the first element.
+    Backward = 1,
+}
+
+impl TryFrom<u32> for WebFocusDirection {
+    type Error = ();
+
+    fn try_from(value: u32) -> Result<Self, ()> {
+        match value {
+            0 => Ok(Self::Forward),
+            1 => Ok(Self::Backward),
+            _ => Err(()),
+        }
+    }
 }
 
 /// A platform view, or the window it is made in, as the platform names it: an `NSView*`
@@ -4784,6 +5966,8 @@ pub enum NativeParentKind {
     Android = 4,
     /// The `UIView*` of an iOS window's content.
     UIKit = 5,
+    /// The page's overlay element on the web, number 1 of the element registry.
+    Dom = 6,
 }
 
 impl TryFrom<u16> for NativeParentKind {
@@ -4796,6 +5980,7 @@ impl TryFrom<u16> for NativeParentKind {
             3 => Ok(Self::X11),
             4 => Ok(Self::Android),
             5 => Ok(Self::UIKit),
+            6 => Ok(Self::Dom),
             _ => Err(()),
         }
     }
@@ -4941,7 +6126,7 @@ pub const EVENT_SCHEMA: &[EventSchema] = &[
     },
     EventSchema {
         name: "ValueChanged",
-        // Tag 8 is the pointer event and 9 to 15 are reserved for the gesture events.
+        // Tag 8 is the pointer event, 9 to 14 are reserved and 15 is the nested scroll.
         tag: 16,
         payload: EventPayloadType::Double,
     },
@@ -5034,7 +6219,7 @@ pub const EVENT_SCHEMA: &[EventSchema] = &[
         tag: 32,
         payload: EventPayloadType::ReducedMotion,
     },
-    // Tag 8 is the pointer event and 9 stays reserved. It is listed last because this table
+    // Tag 8 is the pointer event and 9 stays reserved. It is listed here because this table
     // is append only, not because its tag is the highest.
     EventSchema {
         name: "Pointer",
@@ -5240,6 +6425,137 @@ pub const EVENT_SCHEMA: &[EventSchema] = &[
         name: "DensityChanged",
         tag: 53,
         payload: EventPayloadType::Density,
+    },
+    // The formatting at the selection of a rich text field, to its format listener.
+    EventSchema {
+        name: "TextFormatAtSelection",
+        tag: 68,
+        payload: EventPayloadType::TextFormat,
+    },
+    // A rich text field's document, to its document listener.
+    EventSchema {
+        name: "RichTextChanged",
+        tag: 69,
+        payload: EventPayloadType::RichText,
+    },
+    // A font the Renderer needs the bytes of, addressed to the Host.
+    EventSchema {
+        name: "AssetWanted",
+        tag: 71,
+        payload: EventPayloadType::AssetWanted,
+    },
+    // A request to go back that reached the application.
+    EventSchema {
+        name: "BackRequested",
+        tag: 70,
+        payload: EventPayloadType::Back,
+    },
+    // Files that entered a node left it without a drop. Nothing after the header, like
+    // `FilesEntered`.
+    EventSchema {
+        name: "FilesLeft",
+        tag: 72,
+        payload: EventPayloadType::None,
+    },
+    // One step of a nested scroll, to the node's `OnNestedScroll` handler. 15 was reserved
+    // for a scroll gesture that was never sent, so it is free to carry this one.
+    EventSchema {
+        name: "NestedScroll",
+        tag: 15,
+        payload: EventPayloadType::NestedScroll,
+    },
+    // A media player's state, its position and its failures. 72 to 85 are held by events on
+    // other branches.
+    EventSchema {
+        name: "MediaStateChanged",
+        tag: 86,
+        payload: EventPayloadType::MediaState,
+    },
+    EventSchema {
+        name: "MediaPosition",
+        tag: 87,
+        payload: EventPayloadType::MediaState,
+    },
+    EventSchema {
+        name: "MediaError",
+        tag: 88,
+        payload: EventPayloadType::MediaError,
+    },
+    // A `WebView`'s reports, to the handler of each on the node. 72 and 73 are held by
+    // events other work has numbered.
+    EventSchema {
+        name: "WebViewUnavailable",
+        tag: 74,
+        payload: EventPayloadType::WebText,
+    },
+    EventSchema {
+        name: "WebNavigationStarting",
+        tag: 75,
+        payload: EventPayloadType::WebText,
+    },
+    EventSchema {
+        name: "WebNewWindowRequested",
+        tag: 76,
+        payload: EventPayloadType::WebText,
+    },
+    EventSchema {
+        name: "WebLoadFinished",
+        tag: 77,
+        payload: EventPayloadType::WebText,
+    },
+    EventSchema {
+        name: "WebTitleChanged",
+        tag: 78,
+        payload: EventPayloadType::WebText,
+    },
+    EventSchema {
+        name: "WebMessage",
+        tag: 79,
+        payload: EventPayloadType::WebText,
+    },
+    EventSchema {
+        name: "WebResourceRequested",
+        tag: 80,
+        payload: EventPayloadType::WebResourceRequest,
+    },
+    EventSchema {
+        name: "WebResourceCancelled",
+        tag: 81,
+        payload: EventPayloadType::WebText,
+    },
+    EventSchema {
+        name: "WebScriptResult",
+        tag: 82,
+        payload: EventPayloadType::WebText,
+    },
+    EventSchema {
+        name: "WebFocusLeaving",
+        tag: 83,
+        payload: EventPayloadType::WebText,
+    },
+    EventSchema {
+        name: "WebProcessGone",
+        tag: 84,
+        payload: EventPayloadType::WebText,
+    },
+    // About the platform rather than a node, like the reduced motion setting. Tags 74 to 84
+    // are web view events.
+    EventSchema {
+        name: "PowerModeChanged",
+        tag: 85,
+        payload: EventPayloadType::PowerMode,
+    },
+    // What an input method gave a focused node that is not a text field.
+    EventSchema {
+        name: "TextInput",
+        tag: 89,
+        payload: EventPayloadType::TextInput,
+    },
+    // A text field about to paste, asking its `OnPaste` handler first.
+    EventSchema {
+        name: "PasteRequested",
+        tag: 73,
+        payload: EventPayloadType::Paste,
     },
 ];
 

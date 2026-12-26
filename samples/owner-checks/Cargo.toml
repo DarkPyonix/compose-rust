@@ -1,0 +1,47 @@
+[package]
+name = "sample-owner-checks"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+# Three shapes of the same sample, as every sample has. The rlib is what the binary and the
+# tests use; the cdylib is what an Android Activity loads and what a browser page fetches;
+# the staticlib is iOS, where the renderer is a Kotlin/Native archive linked into one
+# executable with it.
+[lib]
+name = "sample_owner_checks"
+path = "src/lib.rs"
+crate-type = ["rlib", "cdylib", "staticlib"]
+bench = false
+
+# compose-rust alone. The one platform view the native view page makes is made through the
+# Objective-C runtime the system already has, so there is no binding crate either.
+[dependencies]
+compose-rust = { path = "../../compose-rust" }
+
+# Velopack installs and updates the desktop build, and starts it with hook arguments
+# while it does; main answers them first. Not on Android, iOS or the web, which Velopack
+# does not package.
+[target.'cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))'.dependencies]
+velopack.workspace = true
+
+# The windows check instead of the sample's screens: several windows, tabs that tear off
+# into windows of their own, and a second window that keeps drawing. A phone has no command
+# line to ask with, so it is a feature; a desktop build also takes `--windows-check`.
+# On Android it also declares that the system may start the Activity as another instance,
+# without which Android 16 refuses to open a torn-off tab. The sample's one-window build
+# leaves it out, so the system never starts that build twice.
+[features]
+windows-check = ["compose-rust/android-multi-instance"]
+
+[dev-dependencies]
+sample-frames = { path = "../frames" }
+
+# The sample is an application, not a benchmark. Without this `cargo bench` runs the
+# binary with Criterion's flags, which its plain test harness rejects.
+[[bin]]
+name = "sample-owner-checks"
+path = "src/main.rs"
+bench = false
