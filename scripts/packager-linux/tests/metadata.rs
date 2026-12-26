@@ -858,3 +858,92 @@ fn fr22_6_5_deb_and_rpm_stage_single_executable_icon_and_metadata() {
         assert!(rpm_out.join(rel).is_file(), "missing {}", rel.display());
     }
 }
+
+#[cfg(unix)]
+fn write_program(path: &Path, contents: &[u8]) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::write(path, contents).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// Lays out both packages from `payload`; the trees are at `dir/deb` and `dir/rpm`.
+#[cfg(unix)]
+fn deb_and_rpm(dir: &Path, payload: &Path) -> [Result<Vec<PathBuf>, String>; 2] {
+    let meta = meta();
+    let icon_path = dir.join("icon-256.png");
+    std::fs::write(&icon_path, png(256)).unwrap();
+    let icons = vec![Icon::classify(&icon_path, &png(256)).unwrap()];
+    let deb = DebInputs {
+        meta: &meta,
+        payload,
+        icons: &icons,
+        arch: "amd64",
+        source_date_epoch: None,
+    };
+    let rpm = RpmInputs {
+        meta: &meta,
+        payload,
+        icons: &icons,
+        source_date_epoch: None,
+    };
+    [
+        assemble_deb(&deb, &dir.join("deb")).map_err(|e| e.to_string()),
+        assemble_rpm(&rpm, &dir.join("rpm")).map_err(|e| e.to_string()),
+    ]
+}
+
+#[cfg(unix)]
+#[test]
+fn fr22_6_5_deb_and_rpm_install_every_program_of_the_payload() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = scratch("deb_and_rpm_programs");
+    let payload = dir.join("payload");
+    std::fs::create_dir_all(&payload).unwrap();
+    let programs = ["sample-calculator", "calculator-window", "zoom-window"];
+    for name in programs {
+        write_program(&payload.join(name), name.as_bytes());
+    }
+    let [deb, rpm] = deb_and_rpm(&dir, &payload);
+    let (deb, rpm) = (deb.unwrap(), rpm.unwrap());
+    let spec = std::fs::read_to_string(dir.join("rpm/SPECS/sample-calculator.spec")).unwrap();
+    let files = spec.split("%files\n").nth(1).unwrap();
+    for name in programs {
+        for (written, root, relative) in [
+            (&deb, "deb", format!("usr/bin/{name}")),
+            (&rpm, "rpm", format!("SOURCES/{name}")),
+        ] {
+            let path = dir.join(root).join(&relative);
+            assert!(written.contains(&PathBuf::from(&relative)), "{relative}");
+            assert_eq!(std::fs::read(&path).unwrap(), name.as_bytes());
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o111, 0o111, "{relative} is not executable");
+        }
+        let install =
+            format!("install -m 0755 %{{_sourcedir}}/{name} %{{buildroot}}/usr/bin/{name}\n");
+        assert!(spec.contains(&install), "missing {install} in\n{spec}");
+        assert!(files.contains(&format!("/usr/bin/{name}\n")), "{files}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn fr22_6_5_deb_and_rpm_refuse_what_they_would_leave_out() {
+    let dir = scratch("deb_and_rpm_left_out");
+    let payload = dir.join("payload");
+    std::fs::create_dir_all(payload.join("lib")).unwrap();
+    write_program(&payload.join("sample-calculator"), b"main");
+    write_program(&payload.join("libhelper.so"), b"library");
+    write_program(&payload.join("two words"), b"name");
+    std::fs::write(payload.join("notes.txt"), b"data").unwrap();
+    for (format, result) in ["deb", "rpm"].iter().zip(deb_and_rpm(&dir, &payload)) {
+        let error = result.unwrap_err();
+        for name in ["lib,", "libhelper.so", "notes.txt", "two words"] {
+            assert!(
+                error.contains(name),
+                "{format}: {error} does not name {name}"
+            );
+        }
+        assert!(!error.contains("sample-calculator,"), "{format}: {error}");
+        assert!(!dir.join(format).exists(), "{format} wrote files first");
+    }
+}
