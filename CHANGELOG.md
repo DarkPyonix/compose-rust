@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### A press under the last line of a `CodeEditor` keeps the focus
+
+A press in the empty space under a short document took the keyboard focus away from the editor. It now focuses the editor and puts the caret at the end of the document, and a drag from there selects. The space above and beside the text works the same way. See [#1293](https://github.com/DarkPyonix/compose-rust/issues/1293).
+
 ### No refused events for an element that was just removed
 
 An element the application removes stays on screen until the next frame. When it lost the focus or saw a key or pointer go up in that time, the renderer sent the event to a handler that was gone, and printed `protocol error 100: compose_rust_host_dispatch_event returned -1`. Such an event is no longer sent. (#1193, #1077)

@@ -339,7 +339,8 @@ class CodeEditorModel(
     /** Whether a query is waiting for the surface to be drawn. */
     val hasWaitingQueries: Boolean get() = waitingQueries.isNotEmpty()
 
-    private var focused = false
+    var focused = false
+        private set
     private var composing = false
 
     /**
