@@ -86,6 +86,18 @@ enum class MobileWindowStart {
 }
 
 /**
+ * Whether an Android window of [width] by [height] on a display of [displayWidth] by
+ * [displayHeight] is free-form, in pixels. [severalOnScreen] is the system's word that the display
+ * is shared between windows.
+ *
+ * Android has no public call that says so. Half of a split reaches across the display one way, and
+ * a free-form window is smaller than the display both ways. One stretched across the display is
+ * taken for a split.
+ */
+fun isFreeFormWindow(severalOnScreen: Boolean, width: Int, height: Int, displayWidth: Int, displayHeight: Int): Boolean =
+    severalOnScreen && width in 1 until displayWidth && height in 1 until displayHeight
+
+/**
  * Tells what each new `Window` node gets, from how the process was started.
  *
  * The first `Window` node belongs to the Activity or the scene that opens the application.

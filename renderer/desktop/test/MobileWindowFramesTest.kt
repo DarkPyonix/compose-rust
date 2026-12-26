@@ -23,6 +23,7 @@ import dev.darkpyonix.composerust.ui.platform.PlatformWindowConfig
 import dev.darkpyonix.composerust.ui.platform.PlatformWindowListener
 import dev.darkpyonix.composerust.ui.platform.ScreenBounds
 import dev.darkpyonix.composerust.ui.platform.ScreenPointer
+import dev.darkpyonix.composerust.ui.platform.isFreeFormWindow
 import dev.darkpyonix.composerust.ui.platform.StartedActivity
 import dev.darkpyonix.composerust.ui.platform.WindowBackend
 import dev.darkpyonix.composerust.ui.platform.WindowFrameClock
@@ -798,6 +799,16 @@ class MobileWindowFramesTest {
         assertEquals(0, carriedWindowNodeId(3, carriedProcess = 6_999_999L, thisProcess = now), "another process' id names another node here")
         assertEquals(0, carriedWindowNodeId(3, carriedProcess = 0L, thisProcess = now), "an id carried with no token is not trusted")
         assertEquals(0, carriedWindowNodeId(0, carriedProcess = now, thisProcess = now))
+    }
+
+    @Test
+    fun fr53_an_android_window_is_free_form_when_it_is_smaller_than_the_display_both_ways() {
+        fun freeForm(several: Boolean, width: Int, height: Int) = isFreeFormWindow(several, width, height, 2560, 1600)
+        assertTrue(freeForm(several = true, 1040, 880))
+        assertFalse(freeForm(several = false, 2560, 1600), "full screen, whatever the device could do")
+        assertFalse(freeForm(several = true, 1276, 1600), "half of a split, side by side")
+        assertFalse(freeForm(several = true, 2560, 796), "half of a split, one above the other")
+        assertFalse(freeForm(several = true, 0, 0), "a window not laid out yet")
     }
 
     @Test
