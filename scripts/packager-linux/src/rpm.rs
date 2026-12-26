@@ -11,6 +11,7 @@ use crate::appstream::{metainfo, metainfo_file_name};
 use crate::desktop::{desktop_entry, desktop_file_name};
 use crate::icons::{Icon, IconKind};
 use crate::metadata::AppMetadata;
+use crate::payload::programs;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RpmError(pub String);
@@ -73,8 +74,8 @@ pub fn icon_source_path(meta: &AppMetadata, icon: &Icon) -> String {
     }
 }
 
-/// Renders an RPM `.spec` file from `AppMetadata` and `icons`.
-pub fn rpm_spec(meta: &AppMetadata, icons: &[Icon]) -> String {
+/// Renders an RPM `.spec` file from `AppMetadata`, the names of its programs and `icons`.
+pub fn rpm_spec(meta: &AppMetadata, programs: &[&str], icons: &[Icon]) -> String {
     let pkg = rpm_package_name(meta);
     let desktop = desktop_file_name(meta);
     let appstream = metainfo_file_name(meta);
@@ -105,10 +106,11 @@ pub fn rpm_spec(meta: &AppMetadata, icons: &[Icon]) -> String {
 
     out.push_str("\n%install\n");
     out.push_str("mkdir -p %{buildroot}/usr/bin\n");
-    out.push_str(&format!(
-        "install -m 0755 %{{_sourcedir}}/{exec} %{{buildroot}}/usr/bin/{exec}\n",
-        exec = meta.exec
-    ));
+    for program in programs {
+        out.push_str(&format!(
+            "install -m 0755 %{{_sourcedir}}/{program} %{{buildroot}}/usr/bin/{program}\n"
+        ));
+    }
     out.push_str("mkdir -p %{buildroot}/usr/share/applications\n");
     out.push_str(&format!(
         "install -m 0644 %{{_sourcedir}}/{desktop} %{{buildroot}}/usr/share/applications/{desktop}\n"
@@ -131,7 +133,9 @@ pub fn rpm_spec(meta: &AppMetadata, icons: &[Icon]) -> String {
     }
 
     out.push_str("\n%files\n");
-    out.push_str(&format!("/usr/bin/{}\n", meta.exec));
+    for program in programs {
+        out.push_str(&format!("/usr/bin/{program}\n"));
+    }
     out.push_str(&format!("/usr/share/applications/{desktop}\n"));
     out.push_str(&format!("/usr/share/metainfo/{appstream}\n"));
     for icon in icons {
@@ -145,7 +149,8 @@ pub fn rpm_spec(meta: &AppMetadata, icons: &[Icon]) -> String {
 #[derive(Debug, Clone)]
 pub struct RpmInputs<'a> {
     pub meta: &'a AppMetadata,
-    /// The compiled executable, or a directory holding it at its top level.
+    /// The compiled executable, or a directory holding it and the application's other
+    /// programs ([`programs`]).
     pub payload: &'a Path,
     pub icons: &'a [Icon],
     /// Optional `SOURCE_DATE_EPOCH` in seconds for deterministic file timestamps.
@@ -155,7 +160,7 @@ pub struct RpmInputs<'a> {
 /// Lays out an `rpmbuild` topdir at `out`, which must not exist yet.
 ///
 /// Creates `BUILD`, `RPMS`, `SOURCES`, `SPECS`, `SRPMS`, writes `SPECS/<pkg>.spec`,
-/// and stages the executable, desktop entry, AppStream metainfo and icons under `SOURCES/`.
+/// and stages the programs, desktop entry, AppStream metainfo and icons under `SOURCES/`.
 pub fn assemble_rpm(inputs: &RpmInputs, out: &Path) -> Result<Vec<PathBuf>, RpmError> {
     let meta = inputs.meta;
     if out.exists() {
@@ -169,6 +174,7 @@ pub fn assemble_rpm(inputs: &RpmInputs, out: &Path) -> Result<Vec<PathBuf>, RpmE
             "no icon: pass --icon or set [bundle] icon for an .rpm package".into(),
         ));
     }
+    let programs = programs(inputs.payload, &meta.exec).map_err(RpmError)?;
     let io_error = |what: &str, error: io::Error| RpmError(format!("{what}: {error}"));
     for dir in ["BUILD", "RPMS", "SOURCES", "SPECS", "SRPMS"] {
         let path = out.join(dir);
@@ -195,16 +201,17 @@ pub fn assemble_rpm(inputs: &RpmInputs, out: &Path) -> Result<Vec<PathBuf>, RpmE
         Ok::<(), RpmError>(())
     };
 
+    let names: Vec<&str> = programs.iter().map(|(name, _)| name.as_str()).collect();
     write(
         &format!("SPECS/{}", spec_file_name(meta)),
-        rpm_spec(meta, inputs.icons).as_bytes(),
+        rpm_spec(meta, &names, inputs.icons).as_bytes(),
         false,
     )?;
 
-    let exec_source = resolve_executable(inputs.payload, &meta.exec)?;
-    let exec_bytes =
-        fs::read(&exec_source).map_err(|e| io_error(&exec_source.display().to_string(), e))?;
-    write(&format!("SOURCES/{}", meta.exec), &exec_bytes, true)?;
+    for (name, source) in &programs {
+        let bytes = fs::read(source).map_err(|e| io_error(&source.display().to_string(), e))?;
+        write(&format!("SOURCES/{name}"), &bytes, true)?;
+    }
 
     write(
         &format!("SOURCES/{}", desktop_file_name(meta)),
@@ -227,27 +234,6 @@ pub fn assemble_rpm(inputs: &RpmInputs, out: &Path) -> Result<Vec<PathBuf>, RpmE
     }
 
     Ok(written)
-}
-
-fn resolve_executable(payload: &Path, exec: &str) -> Result<PathBuf, RpmError> {
-    if payload.is_dir() {
-        let candidate = payload.join(exec);
-        if candidate.is_file() {
-            return Ok(candidate);
-        }
-        return Err(RpmError(format!(
-            "the payload directory {} has no {} at its top level",
-            payload.display(),
-            exec
-        )));
-    }
-    if payload.is_file() {
-        return Ok(payload.to_path_buf());
-    }
-    Err(RpmError(format!(
-        "the payload {} does not exist",
-        payload.display()
-    )))
 }
 
 fn set_mtime(path: &Path, time: std::time::SystemTime) -> io::Result<()> {
