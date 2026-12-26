@@ -221,7 +221,7 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
             LocalCursorBlinkEnabled provides cursorBlink,
             LocalSystemDarkObserver provides { dark.value },
             dev.darkpyonix.composerust.runtime.LocalWindowDrag provides {
-            beginMacosWindowDrag(window.window)
+            window.startMove()
         },
         ) {
             // A theme the application sends later moves the window's appearance with it.

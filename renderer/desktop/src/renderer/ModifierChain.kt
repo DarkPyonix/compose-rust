@@ -338,7 +338,8 @@ internal fun List<ProtocolModifier>.toComposeModifier(
                             val excludedHere = exclusion?.isMarked(down.id.value, down.uptimeMillis) == true
                             if (!down.isConsumed && !excludedHere) {
                                 down.consume()
-                                drag()
+                                // The caption strip may have given the window this press already.
+                                if (exclusion?.give(down.id.value, down.uptimeMillis) != false) drag()
                             }
                         } else {
                             // Mark this down for the strip without consuming it, so ancestors can click.

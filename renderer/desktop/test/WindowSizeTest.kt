@@ -13,6 +13,7 @@ import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -353,23 +354,127 @@ class WindowSizeTest {
         assertEquals(1, connection.events.filterIsInstance<HostEvent.Clicked>().size)
     }
 
+    /** A window whose page runs under a 32 dp strip, with a label in the strip. */
+    private fun stripWithALabel(vararg more: Mutation) = FakeHostConnection(listOf(
+        Mutation.Create(LABEL, WidgetKind.Text),
+        Mutation.SetProp(LABEL, PropertyKind.Text, PropertyValue.Text("strip")),
+        *more,
+    ))
+
+    /** A mouse press in the strip that nothing took is the window's from the press on, once. */
     @Test
-    fun fr19_9_unconsumed_strip_drag_starts_once_after_slop() = runComposeUiTest {
+    fun fr19_9_an_unconsumed_mouse_press_in_the_strip_is_given_to_the_window_once() = runComposeUiTest {
         var drags = 0
-        val connection = FakeHostConnection(listOf(
-            Mutation.Create(LABEL, WidgetKind.Text),
-            Mutation.SetProp(LABEL, PropertyKind.Text, PropertyValue.Text("strip")),
-        ))
+        val connection = stripWithALabel()
         setContent {
             CompositionLocalProvider(LocalFrameRequests provides frames, LocalWindowDrag provides { drags++ }) {
                 ComposeRustContent(rememberComposeRustHost(connection), Modifier.requiredSize(200.dp, 200.dp),
                     caption = WindowCaption(height = 32.dp, fullSize = true))
             }
         }
-        onNodeWithText("strip").performMouseInput {
+        onNodeWithText("strip").performMouseInput { moveTo(center); press() }
+        assertEquals(1, drags, "the window hears the press before the pointer goes, so it moves from the pressed point")
+        onNodeWithText("strip").performMouseInput { moveBy(Offset(30f, 0f)); moveBy(Offset(30f, 0f)); release() }
+        assertEquals(1, drags, "and the drag that follows gives it nothing more")
+    }
+
+    /** Both presses of a double click reach the window, which is what answers it. */
+    @Test
+    fun fr19_9_each_press_of_a_double_click_in_the_strip_reaches_the_window() = runComposeUiTest {
+        var drags = 0
+        val connection = stripWithALabel()
+        setContent {
+            CompositionLocalProvider(LocalFrameRequests provides frames, LocalWindowDrag provides { drags++ }) {
+                ComposeRustContent(rememberComposeRustHost(connection), Modifier.requiredSize(200.dp, 200.dp),
+                    caption = WindowCaption(height = 32.dp, fullSize = true))
+            }
+        }
+        onNodeWithText("strip").performMouseInput { moveTo(center); press(); release(); press(); release() }
+        assertEquals(2, drags)
+    }
+
+    /** A press on a `WindowDrag` node inside the strip is one press, though both would give it. */
+    @Test
+    fun fr19_9_a_press_on_a_drag_node_in_the_strip_is_given_once() = runComposeUiTest {
+        var drags = 0
+        val connection = stripWithALabel(Mutation.SetModifier(LABEL, 0, ProtocolModifier.WindowDrag(true)))
+        setContent {
+            CompositionLocalProvider(LocalFrameRequests provides frames, LocalWindowDrag provides { drags++ }) {
+                ComposeRustContent(rememberComposeRustHost(connection), Modifier.requiredSize(200.dp, 200.dp),
+                    caption = WindowCaption(height = 32.dp, fullSize = true))
+            }
+        }
+        onNodeWithText("strip").performMouseInput { moveTo(center); press(); release() }
+        assertEquals(1, drags, "the window counts presses to tell a double click, so one press is given once")
+    }
+
+    /** A finger's press may still be a scroll, so the window gets it only once it drags. */
+    @Test
+    fun fr19_9_a_finger_in_the_strip_is_given_to_the_window_once_it_drags() = runComposeUiTest {
+        var drags = 0
+        val connection = stripWithALabel()
+        setContent {
+            CompositionLocalProvider(LocalFrameRequests provides frames, LocalWindowDrag provides { drags++ }) {
+                ComposeRustContent(rememberComposeRustHost(connection), Modifier.requiredSize(200.dp, 200.dp),
+                    caption = WindowCaption(height = 32.dp, fullSize = true))
+            }
+        }
+        onNodeWithText("strip").performTouchInput { down(center) }
+        assertEquals(0, drags, "a finger that has only landed")
+        onNodeWithText("strip").performTouchInput { moveBy(Offset(60f, 0f)); moveBy(Offset(60f, 0f)) }
+        assertEquals(1, drags, "a finger that dragged")
+        onNodeWithText("strip").performTouchInput { up() }
+        assertEquals(1, drags)
+    }
+
+    /** A window that opens with a bar: the bar's title and a button in it, inside the caption strip. */
+    private fun barWithAButton() = FakeHostConnection(listOf(
+        Mutation.Create(LABEL, WidgetKind.TopAppBar),
+        Mutation.Create(2, WidgetKind.Text),
+        Mutation.SetProp(2, PropertyKind.Text, PropertyValue.Text("title")),
+        Mutation.Insert(LABEL, 2, 0),
+        Mutation.Create(3, WidgetKind.Box),
+        Mutation.SetProp(3, PropertyKind.OnClick, PropertyValue.Integer(1L)),
+        Mutation.Create(4, WidgetKind.Text),
+        Mutation.SetProp(4, PropertyKind.Text, PropertyValue.Text("button")),
+        Mutation.Insert(3, 4, 0),
+        Mutation.Insert(LABEL, 3, 1),
+    ))
+
+    /** A drag on the empty part of a bar that is the window's caption moves the window, once. */
+    @Test
+    fun fr19_2_a_drag_on_the_empty_part_of_a_caption_bar_moves_the_window() = runComposeUiTest {
+        var drags = 0
+        val connection = barWithAButton()
+        setContent {
+            CompositionLocalProvider(LocalFrameRequests provides frames, LocalWindowDrag provides { drags++ }) {
+                ComposeRustContent(rememberComposeRustHost(connection), Modifier.requiredSize(400.dp, 300.dp),
+                    caption = WindowCaption(height = 96.dp))
+            }
+        }
+        onNodeWithText("title", useUnmergedTree = true).performMouseInput {
             moveTo(center); press(); moveBy(Offset(30f, 0f)); moveBy(Offset(30f, 0f)); release()
         }
-        assertEquals(1, drags)
+        assertEquals(1, drags, "a drag on the bar's title did not give the window one press")
+    }
+
+    /** A drag that starts on a button in that bar is the button's, and the window stays. */
+    @Test
+    fun fr19_2_a_drag_from_a_button_in_a_caption_bar_leaves_the_window() = runComposeUiTest {
+        var drags = 0
+        val connection = barWithAButton()
+        setContent {
+            CompositionLocalProvider(LocalFrameRequests provides frames, LocalWindowDrag provides { drags++ }) {
+                ComposeRustContent(rememberComposeRustHost(connection), Modifier.requiredSize(400.dp, 300.dp),
+                    caption = WindowCaption(height = 96.dp))
+            }
+        }
+        onNodeWithText("button", useUnmergedTree = true).performMouseInput {
+            moveTo(center); press(); moveBy(Offset(30f, 0f)); moveBy(Offset(30f, 0f)); release()
+        }
+        assertEquals(0, drags, "a drag begun on a button in the bar was given to the window")
+        onNodeWithText("button", useUnmergedTree = true).performMouseInput { moveTo(center); press(); release(); press(); release() }
+        assertEquals(0, drags, "nor is a double click on the button a double click on the title bar")
     }
 
     /** The safe area the Host is told about for a window whose buttons sit as [caption] says. */

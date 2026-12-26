@@ -18,8 +18,6 @@ import org.thisisthepy.compose.window.macos.MacosWindow
 import platform.AppKit.NSApplication
 import platform.AppKit.NSApplicationDelegateProtocol
 import platform.AppKit.NSEvent
-import platform.AppKit.NSEventTypeLeftMouseDown
-import platform.Foundation.NSProcessInfo
 import platform.AppKit.NSEventTypeApplicationDefined
 import platform.AppKit.NSScreen
 import platform.AppKit.NSWindow
@@ -624,28 +622,6 @@ internal fun stopApplicationLoop() {
     app.postEvent(wake, atStart = true)
 }
 
-
-/**
- * Starts the system window drag for [window] from the pointer's current place.
- *
- * `performWindowDragWithEvent` wants the mouse down that begins the drag. By the time the
- * pointer handler runs, that event has been consumed, so a left mouse down is built at the
- * pointer's place in the window instead; the system only reads its place and window.
- */
-internal fun beginMacosWindowDrag(window: NSWindow) {
-    val event = NSEvent.mouseEventWithType(
-        type = NSEventTypeLeftMouseDown,
-        location = window.mouseLocationOutsideOfEventStream,
-        modifierFlags = 0u,
-        timestamp = NSProcessInfo.processInfo.systemUptime,
-        windowNumber = window.windowNumber,
-        context = null,
-        eventNumber = 0,
-        clickCount = 1,
-        pressure = 1.0f,
-    ) ?: return
-    window.performWindowDragWithEvent(event)
-}
 
 /**
  * Leaves the right-click menu to Compose. The text field's menu is already an `NSMenu` here,

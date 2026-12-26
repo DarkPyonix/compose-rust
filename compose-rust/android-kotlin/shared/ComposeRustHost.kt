@@ -4,6 +4,7 @@ import dev.darkpyonix.composerust.foundation.leavingOverlays
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import dev.darkpyonix.composerust.foundation.behindModal
 
@@ -102,15 +103,31 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import dev.darkpyonix.composerust.design.HostPlatform
 
 /**
- * The press a `WindowDrag(false)` node saw, as pointer id and uptime. Two fields rather than
- * a pair, so marking a press allocates nothing.
+ * The press a `WindowDrag(false)` node saw, and the press the window was last given, each as
+ * pointer id and uptime. Fields rather than pairs, so marking a press allocates nothing.
  */
 internal class WindowDragExclusion {
     var downId: Long = -1L
     var downUptime: Long = -1L
+    private var givenId: Long = -1L
+    private var givenUptime: Long = -1L
     fun mark(id: Long, uptime: Long) { downId = id; downUptime = uptime }
     fun clear() { downId = -1L; downUptime = -1L }
     fun isMarked(id: Long, uptime: Long): Boolean = downId == id && downUptime == uptime
+
+    /**
+     * Whether this press has not been given to the window yet, and records that it now is.
+     *
+     * A press can lie in the caption strip and on a `WindowDrag` node at once, and both would
+     * give it to the window. The window counts the presses it is given to tell a double
+     * click, so the same press given twice would be one.
+     */
+    fun give(id: Long, uptime: Long): Boolean {
+        if (givenId == id && givenUptime == uptime) return false
+        givenId = id
+        givenUptime = uptime
+        return true
+    }
 }
 internal val LocalWindowDragExclusion = staticCompositionLocalOf<WindowDragExclusion?> { null }
 
@@ -1185,19 +1202,29 @@ private fun ComposeRustTree(
     val dragExclusion = remember { WindowDragExclusion() }
     // The platform views of this window, and the surfaces drawn above them.
     val nativeViews = dev.darkpyonix.composerust.foundation.rememberNativeViews(host.table, windowNodeId, host)
-    val dragStrip = if (caption.fullSize && caption.height > 0.dp) Modifier.pointerInput(caption.height, dragWindow) {
+    // The strip the window buttons sit in is the window's title bar wherever nothing took the
+    // press, whether the page runs under it or a bar fills it. The window is never left to
+    // find those presses itself: it cannot tell a button in the bar from the bar.
+    //
+    // A mouse press there is given to the window at once. The window moves with it when the
+    // pointer goes, from the point that was pressed, and answers a double click as its title
+    // bars do, which it can only do if it hears every press. A finger's press may still become
+    // a scroll of what lies under the strip, so it is given only once it has gone further than
+    // a tap does with nothing having taken it.
+    val dragStrip = if ((caption.fullSize || barIsCaption) && caption.height > 0.dp) Modifier.pointerInput(caption.height, dragWindow) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
             if (!down.isConsumed && !dragExclusion.isMarked(down.id.value, down.uptimeMillis) && down.position.y < caption.height.toPx()) {
-                while (true) {
+                var given = down.type == PointerType.Mouse
+                while (!given) {
                     val change = awaitPointerEvent(PointerEventPass.Final).changes.firstOrNull { it.id == down.id } ?: break
                     if (change.isConsumed || !change.pressed) break
                     if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
                         change.consume()
-                        dragWindow()
-                        break
+                        given = true
                     }
                 }
+                if (given && dragExclusion.give(down.id.value, down.uptimeMillis)) dragWindow()
             }
         }
     } else Modifier
