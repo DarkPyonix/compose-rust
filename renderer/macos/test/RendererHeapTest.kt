@@ -4,9 +4,15 @@ import dev.darkpyonix.composerust.ui.platform.IDLE_TRIM_DELAY_MS
 import dev.darkpyonix.composerust.ui.platform.IdleHeapTrimmer
 import dev.darkpyonix.composerust.ui.platform.IdleTrimHandle
 import dev.darkpyonix.composerust.ui.platform.IdleTrimScheduler
+import dev.darkpyonix.composerust.ui.platform.MacosWindowBackend
+import dev.darkpyonix.composerust.ui.platform.PlatformWindowConfig
+import dev.darkpyonix.composerust.ui.platform.PlatformWindowListener
 import dev.darkpyonix.composerust.ui.platform.RENDERER_HEAP_UTILIZATION
+import dev.darkpyonix.composerust.ui.platform.ScreenBounds
 import dev.darkpyonix.composerust.ui.platform.configureRendererHeap
 import dev.darkpyonix.composerust.ui.platform.trimRendererHeap
+import org.thisisthepy.compose.window.macos.MacosWindow
+import platform.AppKit.NSApplication
 import kotlin.native.runtime.GC
 import kotlin.native.runtime.NativeRuntimeApi
 import kotlin.test.AfterTest
@@ -24,7 +30,7 @@ import kotlin.test.assertTrue
  * counts as in use before the next collection, and an application that opened eight screens
  * four times held 69 to 87 MB of heap pages for 20 MB of objects.
  */
-@OptIn(NativeRuntimeApi::class, ExperimentalStdlibApi::class)
+@OptIn(NativeRuntimeApi::class, ExperimentalStdlibApi::class, kotlinx.cinterop.ExperimentalForeignApi::class)
 class RendererHeapTest {
     private var before = 0.0
 
@@ -149,6 +155,44 @@ class RendererHeapTest {
         assertEquals(2, trims)
     }
 
+    /**
+     * An application that declares its windows opens them through [MacosWindowBackend] and
+     * never through the single window's start, where the trim was first counted from.
+     */
+    @Test
+    fun nfr3_a_declared_windows_frames_start_the_idle_trim() {
+        NSApplication.sharedApplication()
+        val clock = FakeIdleTrimScheduler()
+        var trims = 0
+        val trimmer = IdleHeapTrimmer(scheduler = clock, onTrim = { trims++ })
+        var shown: MacosWindow? = null
+        val backend = MacosWindowBackend(
+            scene = { _, window, _, _ ->
+                shown = window
+                {}
+            },
+            frameDrawn = trimmer::noteActivity,
+        )
+        val opened = assertNotNull(
+            backend.open(PlatformWindowConfig(nodeId = 0, title = "idle-trim", width = 320f, height = 240f), NoWindowEvents),
+        )
+        try {
+            clock.advanceBy(IDLE_TRIM_DELAY_MS)
+            assertEquals(1, trims, "a declared window that drew its first frame and went quiet must be trimmed")
+
+            val window = assertNotNull(shown)
+            val drawn = assertNotNull(window.onFrameDrawn, "nobody hears the window's frames")
+            clock.advanceBy(IDLE_TRIM_DELAY_MS)
+            drawn(320, 240)
+            clock.advanceBy(IDLE_TRIM_DELAY_MS - 1L)
+            assertEquals(1, trims, "a new frame must put the next trim off by the whole delay")
+            clock.advanceBy(1L)
+            assertEquals(2, trims, "a declared window's later frames must start the trim again")
+        } finally {
+            opened.close()
+        }
+    }
+
     @Test
     fun nfr3_stale_timer_callback_after_debounce_or_cancel_is_ignored() {
         val scheduled = mutableListOf<() -> Unit>()
@@ -183,6 +227,13 @@ class RendererHeapTest {
             "trimRendererHeap must run a collection so empty pages can be returned to the OS",
         )
     }
+}
+
+private object NoWindowEvents : PlatformWindowListener {
+    override fun onCloseRequested() {}
+    override fun onFocusChanged(focused: Boolean) {}
+    override fun onMoved(bounds: ScreenBounds) {}
+    override fun onFollowEnded(cancelled: Boolean) {}
 }
 
 private class FakeIdleTrimScheduler : IdleTrimScheduler {

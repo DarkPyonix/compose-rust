@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### An idle macOS app that declares its windows gives memory back
+
+Five seconds after the last frame the macOS renderer returns the empty pages of its heap to the system. It counted frames only in an app with the one window it starts with, so an app that declares its windows with `Window!` never did it. It now counts the frames of every window. ([#1043](https://github.com/DarkPyonix/compose-rust/issues/1043))
+
 ### Quitting a macOS application runs its own ending
 
 A quit from the Dock, a logout, a shutdown or Command-Q ended the process inside the window loop, so code after `run` or `run_windows` did not run. Now the loop returns 0 and that code runs, also when a dialog is open. The windows that were open are remembered and asked for again at the next start. No window gets a close request and the application cannot refuse, so keep anything unsaved in the code after the loop. A macOS application without a menu of its own now has one with Hide (Command-H) and Quit (Command-Q). (#1308)
