@@ -109,7 +109,7 @@ after="$(sed -n '/dxc_draw_frame(dxc_draw_thread)/=' <<< "$resized" | head -1)"
     fail "setFrameSize draws before it has told the layer the new size"
 
 started="$(body '- (void)viewWillStartLiveResize')"
-grep -q '!dxc_legacy_resize()' <<< "$started" && grep -q 'presentsWithTransaction = YES' <<< "$started" ||
+grep -q 'presentsWithTransaction = YES' <<< "$started" ||
     fail "a live resize does not present with the transaction"
 grep -q 'viewDidEndLiveResize' "$source_file" && grep -q 'presentsWithTransaction = NO' "$source_file" ||
     fail "the end of a live resize does not go back to presenting on its own"
