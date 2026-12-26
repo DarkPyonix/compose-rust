@@ -59,6 +59,8 @@ class WindowsDeviceTest {
         device.wakeUp()
         device.executeShellCommand("wm dismiss-keyguard")
         device.executeShellCommand("am force-stop $APP")
+        val dialogs = systemDialogs()
+        if (dialogs.isNotEmpty()) fail("The application was not started yet.", "a system dialog covers the screen: $dialogs")
         start()
         named(OPEN_SECOND)
         assertEquals("one window at the start", 1, windowTasks().size)
@@ -312,15 +314,28 @@ class WindowsDeviceTest {
             if (condition()) return
             SystemClock.sleep(200)
         }
-        // A picture as well: a window of the system's over the application, such as a dialog that
-        // says something does not respond, hides the application from the test, not from the eye.
-        device.executeShellCommand("mkdir -p $PICTURES")
-        device.executeShellCommand("screencap -p $PICTURES/${SystemClock.uptimeMillis()}.png")
-        val then = "${windowsOnTheScreen()}\n${whatIsShown()}"
+        val covered = systemDialogs()
+        val then = whatIsShown()
         // Every window counts its own seconds, so one whose count stands still is not drawing.
         SystemClock.sleep(2_500)
-        throw AssertionError("${message()}\n$then\n2.5 s later:\n${whatIsShown()}")
+        val rest = "${message()}\n$then\n2.5 s later:\n${whatIsShown()}"
+        fail(rest, if (covered.isEmpty()) null else "a system dialog covers the application: $covered")
     }
+
+    /** Fails with a picture of the screen kept, and with [cause] first where it is known. */
+    private fun fail(what: String, cause: String?): Nothing {
+        device.executeShellCommand("mkdir -p $PICTURES")
+        device.executeShellCommand("screencap -p $PICTURES/${SystemClock.uptimeMillis()}.png")
+        throw AssertionError("${if (cause == null) "" else "$cause\n"}$what\n${windowsOnTheScreen()}")
+    }
+
+    /**
+     * The system's dialogs that say a program does not respond or has stopped, each with the
+     * program. Such a dialog takes every press, and the system then hides the windows under it
+     * from a test, which would otherwise only say that the application shows nothing.
+     */
+    private fun systemDialogs(): Set<String> =
+        all("dumpsys window windows", """Window\{\S+ u\d+ (Application (?:Not Responding|Error): [^}]+)\}""").toSet()
 
     /** The windows the system lets a test read, topmost first. A window under one that takes every
      * press is left out by the system, so an application that is missing here is covered. */
