@@ -5046,6 +5046,11 @@ toolkit이 다른 내용 위에 띄워 그리는 면은 전부 Compose의 `Popup
 - 한 창 방식은 지금처럼 창을 닫으면 끝납니다.
 - 모바일에서는 프로세스의 수명을 시스템이 정하므로 이 설정을 무시합니다. 마지막 창이 닫혀도 Renderer는 프로세스를 끝내지 않습니다.
 - `KeepRunning`인데 창이 하나도 없고 Dock도 없는 플랫폼(Windows, Linux)에서는 앱이 다시 창을 열 길을 가지고 있어야 합니다(트레이, 다른 프로세스의 요청). 그런 길이 없는 앱이 이 값을 고르면 다시 열 수 없는 프로세스가 남으므로, 디버그 빌드에서 시작할 때 한 번 경고합니다.
+- **종료 요청.** 사용자나 시스템이 앱을 끝내라고 하면(macOS의 Dock 종료, 로그아웃과 시스템 종료, 앱 메뉴의 종료와 ⌘Q) 렌더러는 프로세스를 그 자리에서 끝내지 않고 루프를 끝냅니다. `run`이 0을 반환하고, 앱이 창 루프 뒤에 둔 마무리가 돕니다. `LastWindowClosed`의 값과 관계없습니다. [leader 승인] (darkpyonix leader, 2026-12-26, #1308)
+- 종료 요청은 창마다 `WindowCloseRequested`를 보내지 않으며 앱이 막을 수 없습니다. 열려 있던 창은 다시 열기 키로 기억됩니다(53.2). 대화상자가 열려 있어도 같습니다. 저장하지 않은 것은 앱이 마무리에서 보관합니다.
+- 로그아웃 중의 종료 요청을 취소로 답하지 않습니다. 취소로 답하면 로그아웃이 멈춥니다.
+- macOS의 앱 메뉴에는 "<앱 이름> 가리기"(⌘H)와 "<앱 이름> 종료"(⌘Q)가 있습니다. 두 macOS 경로(Kotlin/Native, GraalVM)가 같습니다. 창과 메뉴 코드는 포크에 둡니다.
+- 한 창 방식에서도 같습니다.
 
 #### 53.7 탭을 끌어 새 창으로 떼어 내기
 
@@ -5185,6 +5190,10 @@ Rust 테스트와 Kotlin 인터프리터 테스트는 CI의 "Test"에서, 창을
 17. **iOS(iPhone 시뮬레이터).** 둘째 `Window` 노드를 넣으면 새 장면이 앞에 오고, 전 장면은 `WindowFocusChanged(0)`을 받고 닫히지 않습니다. `TearOffKey` 노드는 끌기를 시작하지 않습니다(fr53_iphone_new_window_switches_scene).
 18. 프로세스를 죽인 뒤 Android의 최근 작업과 iOS의 장면 세션에서 창을 되살리면 `RestoreKey`로 `WindowRequested`가 오고, 앱이 그 배치에서 넣은 노드가 그 창에 그려집니다. 넣지 않으면 그 창은 닫힙니다(fr53_restored_window_is_matched_by_restore_key).
 19. **사람이 확인합니다.** 둘째 창에서 IME 조합(§6)과 스크린 리더(§7, VoiceOver, 내레이터, Orca, TalkBack)가 첫째 창과 같게 동작합니다. Android의 데스크톱 창 모드와 iPadOS의 Stage Manager에서 창 넷을 나란히 놓고 탭을 떼어 내고 합쳐 봅니다. 확인한 날짜와 운영체제를 이 항목에 적습니다.
+20. 종료 Apple 이벤트를 받으면 `NSApplication.run()`이 돌아오고, 그 뒤의 코드가 한 번 돕니다(fr53_a_quit_from_the_system_lets_the_loop_return).
+21. 앱 메뉴에 종료 항목이 ⌘Q로 있고, 같은 길로 끝납니다(fr53_the_application_menu_quits_the_same_way).
+22. 종료로 끝난 실행은 열려 있던 창의 키를 남기고, 마지막 창이 닫혀 끝난 실행은 남기지 않습니다(fr53_a_quit_remembers_the_open_windows).
+23. 손 확인(macOS): Dock의 종료, ⌘Q, 로그아웃, 빨간 단추.
 
 #### 53.12 열린 질문
 
