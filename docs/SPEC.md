@@ -3301,6 +3301,7 @@ Notification::new("세션이 끝났습니다")
 24. 보기 영역(이슈 #543). 속성 `ViewZones`(속성 태그 199): 레코드 열 `{ after_line, height_lines: f32, text }`. 영역은 그 줄 뒤에 글자가 아닌 행을 끼웁니다(diff의 빈 맞춤 줄). 캐럿, 선택, 복사가 건너뛰고, 편집을 따라 움직이며(앞에 줄을 끼우면 아래로), 보이는 범위 이벤트는 모델 줄로 보고합니다. `text`가 있으면 흐린 글자로 그립니다. `after_line`이 `u32::MAX`(Rust `ViewZone::before_first_line`)이면 영역은 첫 줄 위에 들어갑니다. 이 영역도 문서와 함께 스크롤되고, 캐럿, 선택, 복사가 건너뛰며, 보이는 범위 이벤트는 모델 줄로 보고합니다. 첫 줄 앞에 줄을 끼우면 영역은 끼운 줄 위에 남습니다(diff의 위쪽에서 지운 줄). 문서 줄 수를 넘는 다른 값은 지금처럼 다룹니다.
     1. 3번째 줄 뒤 2줄 높이 영역이 그 높이만큼 4번째 줄을 아래로 밀고, 아래 화살표가 영역을 건너뛰고, 앞에 줄을 끼우면 영역이 따라갑니다(fr38_view_zones_push_lines_and_are_skipped).
     2. 첫 줄 위 2줄 높이 영역이 있으면 0번 줄이 2줄 아래에 그려지고, 보이는 범위의 첫 줄은 여전히 0이며, 위 화살표가 0번 줄에서 영역으로 가지 않습니다(fr38_view_zone_above_the_first_line).
+    - 한 배치 안에서 `Text`, `DocumentKey`와 문서의 줄을 가리키는 목록(`ViewZones`, `Decorations`, `GutterDecorations`, `Folds`, `SyntaxSpans`)이 온 차례는 결과를 바꾸지 않습니다. 목록은 배치가 끝난 문서에 대고 읽습니다. 같은 편집기로 가는 명령이 배치 안에 있으면, 그 앞에 온 목록은 명령보다 먼저 읽습니다(fr38_lists_are_kept_whichever_of_text_and_lists_comes_first, fr38_a_command_finds_the_lists_set_before_it). [leader 승인] (darkpyonix leader, 2026-12-26, #1306)
 25. 줄 감싸기(이슈 #548). 속성 `WordWrap`(속성 태그 200): `Off`(기본), `Viewport`, `Column(n)`, `Bounded(n)`(둘 중 좁은 쪽). 긴 줄은 보이는 줄 여러 개로 나뉘고, 위아래 화살표와 Home/End는 보이는 줄을 따르며, 적중 판정, 선택, 장식은 보이는 줄 위에 그려지고, 줄 번호는 첫 보이는 줄에만, 보이는 범위 이벤트는 모델 줄로 보고합니다.
     1. 폭 200dp에서 `Viewport`이면 500자 한 줄이 여러 보이는 줄로 그려지고, 아래 화살표가 같은 모델 줄의 다음 보이는 줄로 갑니다(fr38_word_wrap_viewport_breaks_long_lines).
     2. `Column(40)`이면 40열에서 나뉩니다(fr38_word_wrap_column).
