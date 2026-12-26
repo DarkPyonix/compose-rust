@@ -546,6 +546,11 @@ jobs:
     needs: [requested, calculator]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    env:
+      # ubuntu:24.04 and fedora:42, by content: a tag moves, and then a run could fail for a
+      # change nobody made here.
+      UBUNTU_IMAGE: ubuntu@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
+      FEDORA_IMAGE: fedora@sha256:99e203b80b1c3d8f7e161ec10a68fd02b081ef83a3963553e513c82846b97814
     steps:
       - uses: actions/checkout@v4
 
@@ -580,17 +585,23 @@ jobs:
           cp "$topdir"/RPMS/*/*.rpm work/packages/calculator.rpm
           rpm -qp --requires work/packages/calculator.rpm
 
+      - name: Download the system images
+        # A step of its own: a failure here is Docker Hub's, not a package's.
+        run: |
+          docker pull --quiet "$UBUNTU_IMAGE" || { echo "::error title=Download failed::$UBUNTU_IMAGE"; exit 1; }
+          docker pull --quiet "$FEDORA_IMAGE" || { echo "::error title=Download failed::$FEDORA_IMAGE"; exit 1; }
+
       # The libraries are looked for before the virtual display is installed, which brings
       # some of them along.
       - name: The .deb installs on Ubuntu and the calculator starts
         run: |
           docker run --rm -v "$PWD/work/packages:/packages:ro" \
             -v "$PWD/scripts/packager-linux/clean-install.sh:/clean-install.sh:ro" \
-            ubuntu:24.04 bash /clean-install.sh deb
+            "$UBUNTU_IMAGE" bash /clean-install.sh deb
 
       - name: The .rpm installs on Fedora and the calculator starts
         if: ${{ !cancelled() }}
         run: |
           docker run --rm -v "$PWD/work/packages:/packages:ro" \
             -v "$PWD/scripts/packager-linux/clean-install.sh:/clean-install.sh:ro" \
-            fedora:42 bash /clean-install.sh rpm
+            "$FEDORA_IMAGE" bash /clean-install.sh rpm
