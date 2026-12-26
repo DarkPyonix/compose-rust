@@ -186,6 +186,17 @@ class WindowsDeviceTest {
             "1",
             device.executeShellCommand("settings get global enable_freeform_support").trim(),
         )
+        // The setting alone places nothing. Android gives a new window the place it asks for where
+        // the window that opens it is free-form itself, as on a desktop; from a full-screen window
+        // the new one is full-screen too.
+        device.executeShellCommand("am force-stop $APP")
+        start(freeForm = true)
+        named(OPEN_SECOND)
+        val opener = taskBounds().values.single()
+        assertTrue(
+            "the first window is not free-form: $opener",
+            opener.width() < device.displayWidth || opener.height() < device.displayHeight,
+        )
         openSecond()
         val density = InstrumentationRegistry.getInstrumentation().context.resources.displayMetrics.density
         fun px(dp: Int) = (dp * density).roundToInt()
@@ -200,9 +211,11 @@ class WindowsDeviceTest {
 
     // ---- the application on the screen -----------------------------------------------------
 
-    private fun start() {
+    /** Starts the application, in a free-form window (the system's windowing mode 5) if [freeForm]. */
+    private fun start(freeForm: Boolean = false) {
+        val mode = if (freeForm) "--windowingMode 5 " else ""
         device.executeShellCommand(
-            "am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n $ACTIVITY",
+            "am start -W $mode-a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n $ACTIVITY",
         )
     }
 

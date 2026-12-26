@@ -14,7 +14,7 @@ On every platform, a player that reports `Unavailable` after it opened now draws
 
 ### Every Android window draws, and a tab tears off into an Activity on Android 15
 
-A second Android window draws now: each Activity of an application with several windows answers the process's one frame driver from its own frames, where before only the event that changed it redrew it. On Android 15 (API 35) and later a long press and a drag on a node with a `tear_off_key` starts the system's drag, and a drop where no window of the application takes it may open the window as an Activity, which the system decides; the application hears `WindowRequested` with the key. Below Android 15 the public API has no such drag and the tab is an ordinary node, so an application offers "open in new window" itself. A tab dragged over another window of the application reaches that window's `on_window_drag_over` nodes, whose event names the window the tab is over, and a tab dropped back inside a window opens nothing. A window revived after its process died is matched by its restore key and no longer by the old process' node id, and draws only the `Window` node the application answers with: the first node waits for the launcher to start the application, where before the revived window took it. The title of a window reaches its entry in the recent tasks from the start ([#931](https://github.com/DarkPyonix/compose-rust/issues/931), FR-53).
+A second Android window draws now: each Activity of an application with several windows answers the process's one frame driver from its own frames, where before only the event that changed it redrew it. On Android 15 (API 35) and later a long press and a drag on a node with a `tear_off_key` starts the system's drag, and a drop where no window of the application takes it may open the window as an Activity, which the system decides; the application hears `WindowRequested` with the key. Below Android 15 the public API has no such drag and the tab is an ordinary node, so an application offers "open in new window" itself. A tab dragged over another window of the application reaches that window's `on_window_drag_over` nodes, whose event names the window the tab is over, and a tab dropped back inside a window opens nothing. A window revived after its process died is matched by its restore key and no longer by the old process' node id, and draws only the `Window` node the application answers with: the first node waits for the launcher to start the application, where before the revived window took it. The title of a window reaches its entry in the recent tasks from the start ([#931](https://github.com/DarkPyonix/compose-rust/issues/931), FR-53). A window with a `Position` opens in that place when the window that opens it is free-form; from any other window it opens beside it in a split, where before a device with free-form windows switched on covered the first window with it.
 
 ### A tab tears off into a new iPad scene, and every iOS scene draws
 
@@ -28,6 +28,14 @@ A node with a `tear_off_key` can now be pulled out into a window of its own in a
 
 Narrator could read a button but not press it: the window passed the request on and nothing took it. A press, a new value, a step of a slider, a scroll and a move of the focus now reach the control, and the Host gets the event a click or an edit gives. (#419)
 
+### An iOS framework with the renderer's types in its Kotlin API compiles
+
+Kotlin wrote the Maven coordinates of the window modules and design systems, colon and all, into the framework's Objective-C header. Each now has a short name. (#1233)
+
+### macOS tells a screen reader where things are after a resize
+
+When nothing was drawn after a live resize, the reader kept the old places. (#1148)
+
 ### A Windows window wears its icon at the sizes Windows asks for
 
 An app's icon, often 1024 pixels wide, was handed to Windows as it was, for the task bar and the caption alike. The window now makes both sizes for its display and makes them again when it moves to a display with another scale. (#1270)
@@ -39,6 +47,10 @@ An app's icon, often 1024 pixels wide, was handed to Windows as it was, for the 
 ### `DXC_LEGACY_RESIZE` is gone
 
 It brought back the stretched picture of an old resize on the GraalVM macOS window. There is one way to resize now.
+
+### A right click in a text field no longer ends a macOS app
+
+macOS holds the app's thread while a text field's menu is open. If something on screen changed meanwhile, the frame drawn under the menu ran the same work again, asked for a second menu, and could end the app. Each piece of work now runs once. See [fork #468](https://github.com/thisisthepy/compose-multiplatform-core-extended/issues/468).
 
 ### AVIF pictures are drawn on Windows
 
