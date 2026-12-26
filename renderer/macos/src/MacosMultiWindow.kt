@@ -34,15 +34,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.thisisthepy.compose.window.DockIcon
 import org.thisisthepy.compose.window.SystemDarkMonitor
+import org.thisisthepy.compose.window.macos.MacosApplicationLoop
 import org.thisisthepy.compose.window.macos.MacosWindow
 import org.thisisthepy.compose.window.macos.observeSystemAppearance
 import org.thisisthepy.compose.window.macos.systemIsDark
 import dev.darkpyonix.composerust.protocol.PropertyKind
 import dev.darkpyonix.composerust.protocol.WidgetKind
 import platform.AppKit.NSApplication
-import platform.AppKit.NSApplicationWillTerminateNotification
-import platform.Foundation.NSNotificationCenter
-import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSUserDefaults
 
 /**
@@ -53,7 +51,8 @@ import platform.Foundation.NSUserDefaults
  * [MacosWindowBackend], each with its own scene drawing that node from the shared node table,
  * and one driver serves the Host's frame requests for all of them ([serveWindowFrames]).
  * `NSApplication.run()` owns the loop. It returns when the manager ends it, which is the last
- * window going under `LastWindowClosed.Exit`, and the renderer then returns 0.
+ * window going under `LastWindowClosed.Exit`, or when the application is asked to quit, and the
+ * renderer then returns 0.
  */
 @OptIn(DelicateCoroutinesApi::class)
 @Suppress("DEPRECATION")
@@ -108,7 +107,7 @@ internal fun runWindows(application: NSApplication, host: ComposeRustHost, asked
     val manager = WindowManager(
         host,
         windows,
-        onExit = { stopApplicationLoop() },
+        onExit = { MacosApplicationLoop.end() },
         dropTargets = DropTargets.registered(windows::contentScale),
     )
     // A tab carrying a `TearOffKey` pulled out of its window becomes a window that follows the pointer.
@@ -119,13 +118,6 @@ internal fun runWindows(application: NSApplication, host: ComposeRustHost, asked
     // application answers with the node or the window is closed again.
     val restore = WindowRestore(UserDefaultsRestoreKeys, keepsWindows = ::systemKeepsWindows)
     for (key in restore.keysToRequest(openRestoreKeys(host))) windows.requestWindow(key)
-    // A quit with windows open is the one that remembers them. The loop ending because the
-    // last window went leaves nothing to bring back.
-    NSNotificationCenter.defaultCenter.addObserverForName(
-        name = NSApplicationWillTerminateNotification,
-        `object` = null,
-        queue = NSOperationQueue.mainQueue,
-    ) { _ -> restore.remember(openRestoreKeys(host)) }
     // A batch is one snapshot for every window: each is drawn again after it is applied, not
     // only the one whose frame carried it.
     host.afterBatch = {
@@ -147,7 +139,7 @@ internal fun runWindows(application: NSApplication, host: ComposeRustHost, asked
 
     application.activateIgnoringOtherApps(true)
     application.run()
-    restore.remember(emptyList())
+    restore.loopEnded(byQuit = MacosApplicationLoop.quitRequested, open = openRestoreKeys(host))
     host.table.notifications.shutdown()
     return 0
 }
@@ -188,7 +180,13 @@ internal class WindowRestore(
         return store.load().filter { it.isNotEmpty() && it !in have }.distinct()
     }
 
-    fun remember(open: List<String>) {
+    /**
+     * Keeps the keys of the windows [open] as the loop ended by a quit. A loop that ended because
+     * the last window closed leaves nothing to bring back.
+     */
+    fun loopEnded(byQuit: Boolean, open: List<String>) = remember(if (byQuit) open else emptyList())
+
+    private fun remember(open: List<String>) {
         store.save(open.filter { it.isNotEmpty() }.distinct())
     }
 }

@@ -553,6 +553,8 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
     private fun report(event: HostEvent.ProtocolError) {
         try {
             connection.dispatchEvent(event, applyReported)
+            // The answer is no batch of [applyTransaction], which would do this as it ends.
+            Snapshot.withMutableSnapshot { table.applyWaitingCodeLists() }
         } catch (refused: Throwable) {
             if (refused is InterruptedException) throw refused
             onProtocolError(TableError(event.code, event.message))
