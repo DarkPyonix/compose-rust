@@ -1,5 +1,6 @@
 package dev.darkpyonix.composerust.test
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithTag
@@ -16,6 +17,8 @@ import dev.darkpyonix.composerust.runtime.ComposeRustContent
 import dev.darkpyonix.composerust.runtime.rememberComposeRustHost
 import dev.darkpyonix.composerust.tooling.FakeHostConnection
 import dev.darkpyonix.composerust.ui.node.nodeTestTag
+import dev.darkpyonix.composerust.ui.platform.FrameRequestSource
+import dev.darkpyonix.composerust.ui.platform.LocalFrameRequests
 import dev.darkpyonix.composerust.ui.platform.describe
 import dev.darkpyonix.composerust.ui.platform.describeSubtree
 import org.thisisthepy.compose.window.AccessibleAction
@@ -107,6 +110,62 @@ class PlatformRoleTreeTest {
             assertEquals("", field.label, "the editor is named by its document")
             assertEquals(document, field.value)
         }
+    }
+
+    /** What is typed is the field's value, so only the id can say which option the keys are on. */
+    @Test
+    fun fr71_an_editable_combobox_hands_the_window_the_active_option_id() = runComposeUiTest {
+        val column = 9
+        val field = 1
+        val list = 2
+        val frames = FrameRequestSource()
+        val connection = FakeHostConnection(
+            buildList {
+                add(Mutation.Create(column, WidgetKind.Column))
+                add(Mutation.Create(field, WidgetKind.TextField))
+                add(Mutation.SetProp(field, PropertyKind.Text, PropertyValue.Text("so")))
+                add(Mutation.SetProp(field, PropertyKind.AccessibleName, PropertyValue.Text("Model")))
+                add(Mutation.SetModifier(field, 0, ProtocolModifier.Semantics(SemanticsRole.ComboBox, 2 shl 4)))
+                add(Mutation.SetProp(field, PropertyKind.ActiveDescendant, PropertyValue.Integer(21L)))
+                add(Mutation.Insert(column, field, 0))
+                add(Mutation.Create(list, WidgetKind.Column))
+                add(Mutation.SetModifier(list, 0, ProtocolModifier.Semantics(SemanticsRole.ListBox, 0)))
+                add(Mutation.Insert(column, list, 1))
+                for ((index, label) in listOf("Opus", "Sonnet").withIndex()) {
+                    val option = 21 + index
+                    add(Mutation.Create(option, WidgetKind.Text))
+                    add(Mutation.SetProp(option, PropertyKind.Text, PropertyValue.Text(label)))
+                    add(Mutation.SetModifier(option, 0, ProtocolModifier.Semantics(SemanticsRole.Option, 0)))
+                    add(Mutation.Insert(list, option, index))
+                }
+            },
+        )
+        setContent {
+            CompositionLocalProvider(LocalFrameRequests provides frames) {
+                ComposeRustContent(rememberComposeRustHost(connection))
+            }
+        }
+        waitForIdle()
+        fun check(option: String?) {
+            val elements = window()
+            val box = elements.single { it.role == ElementRole.COMBO_BOX }
+            assertEquals("so", box.value, "the value stays what was typed")
+            val pointed = elements.singleOrNull { it.role == ElementRole.LIST_ITEM && it.id == box.activeOptionId }
+            assertEquals(option, pointed?.label)
+            if (option == null) assertEquals(-1, box.activeOptionId)
+        }
+        fun point(at: Long) {
+            connection.scheduleFrame(listOf(Mutation.SetProp(field, PropertyKind.ActiveDescendant, PropertyValue.Integer(at))))
+            frames.request()
+            waitForIdle()
+        }
+
+        check("Opus")
+        point(22)
+        check("Sonnet")
+        // No node has this id: nothing is pointed at.
+        point(99)
+        check(null)
     }
 
     @Test

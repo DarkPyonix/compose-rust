@@ -5038,11 +5038,11 @@ Electron 앱(VS Code)과 브라우저가 하는 일입니다. 탭을 잡고 창 
 
 - **`TearOffKey`(문자열) 속성.** 떼어 낼 수 있는 노드(탭)에 붙입니다. 값은 떼어 낸 뒤 생길 창의 `RestoreKey`입니다. 이 속성이 붙은 노드를 사용자가 길게 눌러 끌면 Renderer가 플랫폼의 끌어 놓기를 시작합니다.
   - **iPadOS**: `UIDragInteraction`의 `NSItemProvider`에 `NSUserActivity`(활동 종류는 앱의 창 활동, `userInfo`에 키)를 등록합니다. Safari의 탭과 같은 방식이고, 화면 가장자리에 놓으면 시스템이 새 장면을 만듭니다.
-  - **Android 12L 이상**: `View.startDragAndDrop`의 `ClipData`에 창 Activity를 띄우는 `PendingIntent`(`ClipDescription.MIMETYPE_APPLICATION_ACTIVITY`, 키를 실은 인텐트)를 싣습니다. 분할 화면 자리에 놓으면 시스템이 그 Activity를 띄웁니다(drag to split).
-  - **Android 12L 미만, iPhone**: 끌어서 창을 만드는 길이 시스템에 없습니다. Renderer는 끌기를 시작하지 않고, 앱은 같은 일을 메뉴 동작("새 창에서 열기")으로 내어 줍니다. 메뉴 동작은 `Window` 노드를 그냥 넣는 것이고 53.9의 플랫폼별 열기가 그대로 적용됩니다.
+  - **Android 15(API 35) 이상**: `View.startDragAndDrop`의 `ClipData` 항목에 창 Activity를 띄우는 `PendingIntent`(키를 실은 인텐트)의 `IntentSender`를 싣고(`ClipData.Item.Builder.setIntentSender`), `View.DRAG_FLAG_START_INTENT_SENDER_ON_UNHANDLED_DRAG`로 끌기를 시작합니다. 둘 다 API 35에서 생긴 공개 API입니다. 앱의 어느 창도 받지 않는 자리(분할 화면 자리, 자유 형태 창의 빈 자리)에 놓으면, 그 `IntentSender`로 Activity를 띄울지는 시스템이 화면 크기와 창 방식을 보고 정합니다(drag to split). 처음에 적었던 `ClipDescription.MIMETYPE_APPLICATION_ACTIVITY`와 그 `PendingIntent`를 싣는 추가 값은 숨은 API여서 API 34, 35, 36의 SDK에 없습니다. 그래서 그 길을 쓰지 않고, 공개 API가 있는 Android 15부터 끌기를 시작합니다 `[leader, 2026-11-23]`. Android에서 창 방식을 쓰는 앱은 그 Activity가 인스턴스 여럿을 지원한다고 선언합니다(매니페스트 속성 `android.window.PROPERTY_SUPPORTS_MULTI_INSTANCE_SYSTEM_UI`, crate의 `android-multi-instance` 기능이 켭니다). 이 선언이 없으면 시스템은 놓은 탭을 거절하고 창을 열지 않습니다 `[leader, 2026-11-23]`.
+  - **Android 15 미만, iPhone**: 끌어서 창을 만드는 길이 시스템에 없습니다. Renderer는 끌기를 시작하지 않고, 앱은 같은 일을 메뉴 동작("새 창에서 열기")으로 내어 줍니다. 메뉴 동작은 `Window` 노드를 그냥 넣는 것이고 53.9의 플랫폼별 열기가 그대로 적용됩니다.
   - **데스크톱**: 같은 속성이 같은 일을 합니다. 그 노드를 누른 포인터가 창 밖으로 나가면 Renderer가 `WindowRequested`(키, 요청 번호)를 보내고, 앱이 그 배치에서 넣은 `Window` 노드에 Renderer가 `DragFromPointer`를 대신 붙여 53.7대로 따라 옮깁니다. anchor는 누른 자리입니다. 그래서 탭을 떼어 내는 앱의 코드는 플랫폼마다 다르지 않습니다. 53.7의 Host가 정하는 길은 그대로 남습니다.
 - 시스템이 새 창을 만들면 Renderer가 루트에 `WindowRequested`(키)를 보내고, 앱은 그 키의 `Window` 노드를 넣고 원래 창의 탭을 지웁니다. 놓은 자리가 창을 만들지 않았으면(끌기 취소, 같은 창 안에 놓음) `WindowRequested`가 오지 않고 탭은 제자리에 있습니다.
-- 끌어 놓기 세션 자체는 플랫폼의 것이고, 놓이는 쪽이 같은 앱의 다른 창이면 53.7의 `WindowDragOver`가 그 창의 구독 노드에 옵니다(iPadOS의 `UIDropInteraction`, Android의 `OnDragListener`). 합치기는 데스크톱과 같습니다.
+- 끌어 놓기 세션 자체는 플랫폼의 것이고, 놓이는 쪽이 같은 앱의 다른 창이면 53.7의 `WindowDragOver`가 그 창의 구독 노드에 옵니다(iPadOS의 `UIDropInteraction`, Android의 `OnDragListener`). 합치기는 데스크톱과 같습니다. 끌리는 것이 창이 아니라 시스템의 끌어 놓기에 실린 탭이면(Android, iPadOS) `WindowDragOver`의 `window`는 탭이 지나는 창, 곧 받는 창의 `Window` 노드 id이고, 어느 탭인지는 끌어 놓기의 내용이 나릅니다. 탭이 나온 창 자신은 판정에서 빠집니다 `[leader, 2026-11-23]`.
 
 #### 53.8 프로그램으로 옮기기와 크기 바꾸기
 
@@ -5069,15 +5069,16 @@ Electron 앱(VS Code)과 브라우저가 하는 일입니다. 탭을 잡고 창 
 **Android.**
 
 - 창 하나가 Activity 하나이고, 모든 Activity가 같은 프로세스에서 Host 하나와 노드 표 하나를 나눠 씁니다. Host의 수명은 Activity가 아니라 프로세스의 것입니다. 첫 Activity가 Host를 초기화하고, 뒤의 Activity는 이미 있는 Host에 자기 `Window` 노드의 하위를 그리는 `ComposeView`를 붙입니다. PR-5의 "Activity가 프로세스와 루프를 소유한다"는 첫 Activity가 그 일을 시작한다는 뜻으로 읽고, Activity 하나가 끝나도 Host를 닫지 않습니다.
-- 첫 `Window` 노드는 앱을 연 Activity가 그립니다. 그 뒤의 `Window` 노드마다 Renderer는 창 Activity를 `FLAG_ACTIVITY_NEW_DOCUMENT | FLAG_ACTIVITY_MULTIPLE_TASK`로 띄우고, 분할 화면을 지원하는 기기에서는 `FLAG_ACTIVITY_LAUNCH_ADJACENT`를 더합니다. 그래서 창마다 최근 작업에 따로 나타나고, 분할 화면, 자유 형태 창, 큰 화면의 데스크톱 창 모드(Android 16)에서 따로 놓입니다. 인텐트는 `Window` 노드 id와 `RestoreKey`를 싣습니다.
+- 첫 `Window` 노드는 앱을 연 Activity가 그립니다. 그 뒤의 `Window` 노드마다 Renderer는 창 Activity를 `FLAG_ACTIVITY_NEW_DOCUMENT | FLAG_ACTIVITY_MULTIPLE_TASK`로 띄우고, 분할 화면을 지원하는 기기에서는 `FLAG_ACTIVITY_LAUNCH_ADJACENT`를 더합니다. 다만 여는 창이 자유 형태 창일 때 `Position`이 있는 창은 나란히 요청하지 않습니다. 나란히 요청하면 시스템이 위치와 크기를 버리고, 여는 창이 자유 형태가 아니면 나란히 요청하지 않아도 시스템이 위치를 쓰지 않기 때문입니다([leader 승인], darkpyonix leader, 2026-12-26, #1234). 여는 창이 자유 형태인지 알려 주는 공개 API가 없어 창 크기로 판단합니다. 멀티 윈도 상태이고 가로와 세로가 모두 화면보다 작으면 자유 형태로 보므로, 화면의 가로나 세로를 꽉 채운 자유 형태 창은 알아보지 못하고 나란히 요청합니다. 그래서 창마다 최근 작업에 따로 나타나고, 분할 화면, 자유 형태 창, 큰 화면의 데스크톱 창 모드(Android 16)에서 따로 놓입니다. 인텐트는 `Window` 노드 id와 `RestoreKey`를 싣습니다.
 - 창 Activity는 앱 빌드가 매니페스트에 선언합니다(PR-5.1의 생성된 `MainActivity`와 같은 경로, `documentLaunchMode`와 `resizeableActivity`). 앱 개발자가 손으로 적지 않습니다.
 - **설정 변경으로 Activity가 다시 만들어져도 창은 같은 창입니다.** 노드 표와 Host가 프로세스에 남으므로(PR-5), 새 Activity는 `savedInstanceState`의 노드 id로 같은 `Window` 노드를 다시 그립니다. `WindowClosed`도 `WindowRequested`도 가지 않습니다.
 - 프로세스가 죽은 뒤 시스템이 최근 작업에서 창 Activity를 되살리면, Host는 처음부터 다시 만들어지고 Renderer는 인텐트의 `RestoreKey`로 `WindowRequested`를 보냅니다. 상태를 되살리는 것은 PR-5대로 앱의 `SaveState` 몫입니다.
 - 첫 창이 아닌 Activity에서 뒤로 가기는 `WindowCloseRequested`이고, 최근 작업에서 밀어 닫으면 `WindowClosed`입니다. 앱이 `Window` 노드를 지우면 Renderer가 그 Activity를 `finishAndRemoveTask`로 닫습니다.
+- 런처에서 시작한 Activity가 그릴 수 있는 `Window` 노드를 찾지 못하면(사용자가 창을 모두 닫았는데 프로세스가 남은 경우) Renderer는 빈 키로 `WindowRequested`를 보냅니다. 그 Activity는 앱이 그 배치에서 넣은 `Window` 노드를 그리고, 앱이 넣지 않으면 그 Activity만 `finish`로 닫힙니다. 다른 살아 있는 Activity가 그리는 창은 그릴 수 있는 창이 아니므로, 첫 창이 닫히고 다른 창이 열려 있을 때의 런처 시작도 그 창을 가져가지 않고 같은 요청을 보내며, 앱이 답하지 않아도 열린 창과 그 작업은 그대로 남습니다(iOS와 같아서 앱은 한곳에서 정합니다) `[leader, 2026-11-23]`.
 
 **iOS와 iPadOS.**
 
-- 앱은 `UIApplicationSupportsMultipleScenes`를 켭니다(앱 빌드가 `Info.plist`에 넣습니다). 창 하나가 `UIWindowScene` 하나이고, 장면마다 `ComposeUIViewController`가 그 `Window` 노드의 하위를 그립니다. 모든 장면이 Host 하나와 메인 스레드 하나를 씁니다.
+- 여러 창을 쓰는 앱은 `Dioxus.toml`의 `[ios.plist]`에 `UIApplicationSceneManifest`의 `UIApplicationSupportsMultipleScenes`와 `NSUserActivityTypes`의 `dev.darkpyonix.composerust.window`를 적습니다. dx는 빌드 스크립트가 끝난 뒤 `Info.plist`를 쓰므로 crate가 대신 넣을 수 없습니다. `[leader, 2026-12-23]` 창 하나가 `UIWindowScene` 하나이고, 장면마다 `ComposeUIViewController`가 그 `Window` 노드의 하위를 그립니다. 모든 장면이 Host 하나와 메인 스레드 하나를 씁니다.
 - 첫 `Window` 노드는 앱을 연 장면이 그립니다. 그 뒤의 `Window` 노드마다 Renderer는 `requestSceneSessionActivation`으로 새 장면을 요청하고, 요청에 노드 id와 `RestoreKey`를 실은 `NSUserActivity`를 붙입니다.
 - **iPadOS**는 Split View, Slide Over, Stage Manager에서 장면들을 나란히 보여 줍니다.
 - **iPhone**도 장면 여럿을 가질 수 있지만 한 번에 하나만 보입니다. 거기서 "새 창 열기"는 **새 장면으로 넘어가는 것**입니다. 새 장면이 앞에 오고 전에 보이던 장면은 배경으로 갑니다. 그 창은 `WindowFocusChanged(0)`을 받고 닫히지 않으며, 앱 전환기에서 다시 고를 수 있습니다. 끌어서 떼어 내기는 없습니다(53.7.1).
@@ -5129,7 +5130,7 @@ Electron 앱(VS Code)과 브라우저가 하는 일입니다. 탭을 잡고 창 
 | 속성 | `TearOffKey` | 168 | 문자열. 창이 아닌 노드에 붙음 |
 
 - `SetWindow`의 방식과 마지막 창 정책은 기존 레코드의 `resizable` 낱말(`u16`)의 남는 비트에 싣습니다. 0비트가 `resizable`, 8에서 11비트가 방식(`Single=0`, `Windows=1`), 12에서 15비트가 `LastWindowClosed`(`Exit=0`, `KeepRunning=1`)입니다. 그 밖의 비트가 서 있으면 `ProtocolError`입니다.
-- `WindowRequested`와 `ApplicationReopen`은 루트의 이벤트라 `node_id`와 `handler_id`가 모두 0입니다. 나머지 창 이벤트는 `Window` 노드의 id를 `node_id`로, 그 노드에 등록된 핸들러 id를 `handler_id`로 싣습니다. `WindowDragOver`는 구독한 노드의 id를 싣고 끌리는 창의 id는 페이로드에 있습니다.
+- `WindowRequested`와 `ApplicationReopen`은 루트의 이벤트라 `node_id`와 `handler_id`가 모두 0입니다. 나머지 창 이벤트는 `Window` 노드의 id를 `node_id`로, 그 노드에 등록된 핸들러 id를 `handler_id`로 싣습니다. `WindowDragOver`는 구독한 노드의 id를 `node_id`로 싣습니다. 페이로드의 `window`는 창이 끌릴 때는 끌리는 창의 id이고, 시스템의 끌어 놓기에 실린 탭이 지날 때(Android, iPadOS)는 그 탭을 받는 창의 id입니다(53.7.1). `[leader, 2026-12-23]`
 - 속성 번호는 150에서 시작하는 새 블록입니다. 140에서 142가 마지막 블록의 끝이고, 143에서 149는 그 블록의 몫으로 남깁니다.
 
 #### 53.11 수용 기준
@@ -5151,7 +5152,7 @@ Rust 테스트와 Kotlin 인터프리터 테스트는 CI의 "Test"에서, 창을
 13. Web 렌더러에서 둘째 `Window` 노드는 `WindowUnavailable` 한 건을 받고, 첫째 창은 그대로 그려집니다(fr53_unsupported_platform_reports_unavailable).
 14. 창 셋이 열린 장면에서 정상 상태 프레임의 Host 할당이 0이고 프레임 시간이 NFR-9 예산 안입니다. 둘째 창을 여는 데 드는 메모리를 플랫폼마다 재어 이 항목에 기록합니다.
     - **macOS(Kotlin/Native, Apple Silicon, 2026-11-13, #405).** `scripts/parity/macos-windows.sh`로 다중 창 픽스처를 창 1, 2, 3개로 띄우고 30초 쉬게 해 잰 값입니다. 유휴 CPU는 1.03%, 1.07%, 1.16%(다시 잰 값 0.70%, 0.94%, 1.03%), 쉬는 동안의 초당 프레임은 0.63, 0, 0(다시 잰 값 0.07, 0, 0), 메모리 풋프린트는 44, 51, 71MB(다시 잰 값 43, 57, 71MB)입니다. 둘째 창은 7MB와 14MB로 재졌습니다. 메인 런 루프의 60Hz 타이머가 장면들을 돌리므로(포크가 `NSApplication.run()` 아래에서 창 이벤트를 비우지 않음) 이 값에는 그 타이머가 들어 있습니다. Host 할당과 프레임 시간은 이 측정에 들어 있지 않습니다.
-15. **Android(에뮬레이터, 계측 테스트).** 둘째 `Window` 노드를 넣으면 같은 프로세스에 둘째 Activity가 따로의 작업(`ActivityManager.appTasks`가 둘)으로 뜨고, 한 Activity의 핸들러가 쓴 상태가 다른 Activity의 화면에 같은 배치로 반영됩니다(fr53_android_second_window_is_a_second_activity). 둘째 Activity를 회전시켜도 같은 노드 id를 그리고 상태가 남으며 `WindowClosed`, `WindowRequested`가 가지 않습니다(fr53_android_recreation_keeps_the_window). 뒤로 가기는 `WindowCloseRequested`, 노드를 지우면 Activity가 끝나고 작업이 사라집니다(fr53_android_back_and_remove_close_the_activity). 태블릿 에뮬레이터(API 33 이상)에서 `TearOffKey` 노드를 UiAutomator로 끌어 분할 자리에 놓으면 `WindowRequested`가 그 키로 오고, 자유 형태 창을 켠 에뮬레이터에서 `Position`과 `Size`가 처음 크기로 쓰입니다(fr53_android_drag_to_split_requests_a_window, fr53_android_launch_bounds_follow_position_and_size).
+15. **Android(에뮬레이터, 계측 테스트).** 둘째 `Window` 노드를 넣으면 같은 프로세스에 둘째 Activity가 따로의 작업(`ActivityManager.appTasks`가 둘)으로 뜨고, 한 Activity의 핸들러가 쓴 상태가 다른 Activity의 화면에 같은 배치로 반영됩니다(fr53_android_second_window_is_a_second_activity). 둘째 Activity를 회전시켜도 같은 노드 id를 그리고 상태가 남으며 `WindowClosed`, `WindowRequested`가 가지 않습니다(fr53_android_recreation_keeps_the_window). 뒤로 가기는 `WindowCloseRequested`, 노드를 지우면 Activity가 끝나고 작업이 사라집니다(fr53_android_back_and_remove_close_the_activity). 태블릿 에뮬레이터(API 35 이상)에서 `TearOffKey` 노드를 UiAutomator로 끌어 분할 자리에 놓으면 `WindowRequested`가 그 키로 오고, 자유 형태 창을 켠 에뮬레이터에서 `Position`과 `Size`가 처음 크기로 쓰입니다(fr53_android_drag_to_split_requests_a_window, fr53_android_launch_bounds_follow_position_and_size).
 16. **iPadOS(iPad 시뮬레이터, XCUITest).** 둘째 `Window` 노드를 넣으면 `connectedScenes`가 둘이 되고 두 장면이 같은 상태를 그립니다(fr53_ipados_second_window_is_a_second_scene). 장면의 연결 끊김과 다시 이음을 장면 대리자 호출로 재현했을 때 같은 노드 id와 상태를 그립니다(fr53_ios_scene_reconnect_keeps_the_window). `TearOffKey` 노드의 끌기가 키를 실은 `NSUserActivity`를 등록하고(fr53_ipados_tear_off_registers_a_user_activity), 화면 가장자리로 끌어 놓으면 `WindowRequested`가 그 키로 옵니다(fr53_ipados_drop_at_edge_requests_a_window).
 17. **iOS(iPhone 시뮬레이터).** 둘째 `Window` 노드를 넣으면 새 장면이 앞에 오고, 전 장면은 `WindowFocusChanged(0)`을 받고 닫히지 않습니다. `TearOffKey` 노드는 끌기를 시작하지 않습니다(fr53_iphone_new_window_switches_scene).
 18. 프로세스를 죽인 뒤 Android의 최근 작업과 iOS의 장면 세션에서 창을 되살리면 `RestoreKey`로 `WindowRequested`가 오고, 앱이 그 배치에서 넣은 노드가 그 창에 그려집니다. 넣지 않으면 그 창은 닫힙니다(fr53_restored_window_is_matched_by_restore_key).
@@ -5460,15 +5461,17 @@ Rust 테스트와 Kotlin 인터프리터 테스트는 CI의 "Test"에서, 창을
 10. [leader, 2026-11-23] **콤보박스, 목록 상자, 선택지(#942).**
     - **어휘.** 역할 열거에 `ComboBox`(20), `ListBox`(21), `Option`(22)을 이어 붙입니다. 속성 219 `ActiveDescendant`(정수, 노드 id)는 `ComboBox` 노드에 두고, 그 콤보박스가 여는 `ListBox` 안의 `Option` 노드 가운데 지금 키보드가 가리키는 하나를 가리킵니다(WAI-ARIA `aria-activedescendant`). 속성이 없거나 0이면 가리키는 선택지가 없습니다. 없는 노드의 id는 오류가 아니고 가리키는 선택지가 없는 것으로 읽습니다. 선택지 목록을 다시 그리는 사이에 잠깐 생길 수 있는 일이기 때문입니다. 추가 전용이고 스키마 해시가 움직입니다.
     - **Host API.** `Modifier::role(Role::ComboBox)`, `Role::ListBox`, `Role::Option`, 그리고 `Modifier::active_descendant(&FocusHandle)`입니다. 선택지 위젯에 `focus_handle`로 묶은 손잡이를 넘기면 그 손잡이가 수정자를 만드는 때에 묶여 있는 노드의 id가 나갑니다. 아직 아무 노드에도 묶이지 않은 손잡이는 아무것도 보내지 않습니다. dioxus-compose처럼 노드 id를 직접 아는 쪽은 `active_descendant` 속성을 정수로 씁니다.
-    - **Renderer, 모든 플랫폼 공통.** Compose의 `Role`에는 세 역할의 대응이 없으므로 1단계의 규칙대로 `stateDescription`에 역할 이름(`combobox`, `listbox`, `option`)을 싣습니다. `ListBox`는 기준 8의 컨테이너 역할입니다(순회 그룹, 자식 수를 담은 컬렉션 정보). Compose 의미 트리에는 `aria-activedescendant`에 해당하는 관계 속성이 없습니다. 그래서 Renderer는 가리키는 선택지의 이름(그 노드의 `AccessibleName`, 없으면 그 노드와 자손의 `Text`)을 콤보박스의 `stateDescription` 끝에 덧붙입니다. TalkBack에는 상태 설명으로, iOS VoiceOver에는 요소의 값으로 갑니다. 관계 자체는 노출되지 않습니다.
-    - **macOS 창.** `ComboBox`는 `ElementRole.COMBO_BOX`(AXComboBox), `ListBox`는 `LIST`, `Option`은 `LIST_ITEM`으로 나갑니다(GraalVM 창과 Kotlin/Native 창의 역할 훅 모두). 창이 역할을 제 말로 하므로 GraalVM 창은 값에서 역할 이름을 빼고, 편집할 수 없는 콤보박스에서는 가리키는 선택지의 이름만 값으로 냅니다. 편집할 수 있는 콤보박스(`TextField`)의 값은 입력한 글자이므로, 이 창에서는 선택지의 이름이 나가지 않습니다. AX의 관계 속성(선택된 자식 등)은 포크 브리지에 없어서 내보내지 않습니다.
-    - **Windows, Linux, 웹.** 각 창의 브리지가 공용 의미 트리에서 읽는 것(역할 이름이 담긴 상태 설명과 그 값)까지입니다. UIA와 AT-SPI의 관계 속성, 웹 DOM 경로의 `role="combobox"`와 `aria-activedescendant`는 없습니다. 웹 DOM 경로는 #871이 추적합니다.
+    - **Renderer, 모든 플랫폼 공통.** Compose의 `Role`에는 세 역할의 대응이 없으므로 1단계의 규칙대로 `stateDescription`에 역할 이름(`combobox`, `listbox`, `option`)을 싣습니다. `ListBox`는 기준 8의 컨테이너 역할입니다(순회 그룹, 자식 수를 담은 컬렉션 정보). Compose 의미 트리에는 `aria-activedescendant`에 해당하는 관계 속성이 없습니다. 그래서 Renderer는 가리키는 선택지의 이름(그 노드의 `AccessibleName`, 없으면 그 노드와 자손의 `Text`)을 콤보박스의 `stateDescription` 끝에 덧붙입니다. TalkBack에는 상태 설명으로, iOS VoiceOver에는 요소의 값으로 갑니다. 이 두 곳에는 관계 자체가 노출되지 않습니다.
+    - **데스크톱 창 공통.** [leader 승인] (darkpyonix leader, 2026-12-26, #942) Renderer는 콤보박스가 가리키는 선택지를 접근성 요소의 id로 창에 넘깁니다. 편집할 수 있는 콤보박스도 같습니다. Windows, Linux, macOS 브리지는 이 id로 선택지를 찾고, 콤보박스의 값과 선택지의 이름을 비교하지 않습니다. 편집할 수 있는 콤보박스의 값은 입력한 글자라서 어느 선택지의 이름과도 같지 않을 수 있기 때문입니다. 창에 넘긴 요소 가운데 그 id의 선택지가 없으면 가리키는 선택지가 없습니다.
+    - **macOS 창.** `ComboBox`는 `ElementRole.COMBO_BOX`(AXComboBox), `ListBox`는 `LIST`, `Option`은 `LIST_ITEM`으로 나갑니다(GraalVM 창과 Kotlin/Native 창의 역할 훅 모두). 창이 역할을 제 말로 하므로 GraalVM 창은 값에서 역할 이름을 빼고, 편집할 수 없는 콤보박스에서는 가리키는 선택지의 이름만 값으로 냅니다. 편집할 수 있는 콤보박스(`TextField`)의 값은 입력한 글자이므로, 값으로는 선택지의 이름이 나가지 않습니다. 두 창 모두 `ListBox`의 `AXSelectedChildren`으로 가리키는 선택지를, 콤보박스의 `AXLinkedUIElements`로 그 `ListBox`를 냅니다.
+    - **Windows, Linux, 웹.** 포커스가 콤보박스에 있는 채로 가리키는 선택지가 바뀌면, Windows 창은 새 선택지에 UIA `SelectionItem_ElementSelected`를, Linux 창은 콤보박스에서 AT-SPI `active-descendant-changed`를 보냅니다. 웹은 `role="combobox"`와 `aria-activedescendant`를 냅니다.
     - **위젯.** 지금 이 역할과 속성을 스스로 쓰는 위젯은 없습니다. `Dropdown`은 Compose의 `Role.DropdownList`를 그대로 쓰고, 제안 목록을 가진 `TextField`는 없습니다. 이 기준은 어휘와 그 매핑을 정하고, 앱(예: Ember의 모델 선택기)과 dioxus-compose의 `role`, `aria-activedescendant`가 수정자와 속성으로 씁니다.
     - 수용 기준(자동):
       1. 세 역할이 20, 21, 22로 왕복하고 스키마가 역할 22개를 나열합니다(`fr71_combobox_listbox_option_roles_round_trip`, `fr71_every_new_role_round_trips_and_is_exposed`).
       2. `Modifier::active_descendant`가 묶인 손잡이 노드의 id를 `ActiveDescendant`로 보내고, 묶이지 않은 손잡이는 보내지 않습니다(`fr71_active_descendant_sends_the_option_node_id`).
       3. 세 역할의 노드가 역할 이름을 담은 상태 설명을 갖고, `ListBox`는 자식 수를 담은 컬렉션 정보를 냅니다(`fr71_combobox_listbox_and_option_reach_the_accessibility_node`). macOS 창의 역할 매핑은 `fr71_platform_role_every_role_compose_cannot_name_has_the_platforms_own`이 확인합니다.
       4. `ActiveDescendant`가 가리키는 선택지의 이름이 콤보박스의 상태 설명 끝에 붙고 편집할 수 없는 콤보박스에서는 GraalVM macOS 창의 값으로 나가며, 선택지가 바뀌면 따라 바뀌고, 없는 id는 아무것도 붙이지 않습니다(`fr71_active_descendant_names_the_active_option`).
+      5. 입력한 글자가 어느 선택지의 이름과도 다른 편집할 수 있는 콤보박스에서도, 창에 넘긴 콤보박스 요소가 가리키는 선택지의 id를 담습니다. 선택지가 바뀌면 id도 바뀌고, 없는 노드를 가리키면 id가 없습니다(`fr71_an_editable_combobox_hands_the_window_the_active_option_id`).
     - 사람 손으로 확인하는 항목: 콤보박스에 포커스를 둔 채 화살표로 가리키는 선택지를 바꾸면 VoiceOver(macOS, iOS), TalkBack, Narrator가 새 선택지의 이름을 읽는지 확인합니다.
 11. [leader 승인] (darkpyonix leader, 2026-11-27, #1092, #1093) **창이 플랫폼에 넘기는 요소의 네 규칙.** Ember 편집기 창의 macOS 실측(darkpyonix-ember#302)에서 나온 것으로, 데스크톱 창 세 곳(macOS, Windows, Linux)이 같은 요소 목록(`AppKitAccessibility.kt`의 `describe`)을 읽으므로 모두에 적용된다.
     - **선언한 역할이 먼저.** Host가 `Semantics`로 선언한 역할(플랫폼 역할이 있는 `TreeItem`, `TabList` 등과 `Tab`)은 눌리는 컨테이너가 Compose에서 얻는 `Button` 역할보다 앞선다. 눌리는 트리 행은 아웃라인 행(`AXRow`/`AXOutlineRow`), 눌리는 탭은 탭(`AXRadioButton`/`AXTabButton`)이고, 역할과 펼침 상태는 값 텍스트가 아니라 플랫폼의 속성으로 나간다(fr71_a_pressable_tree_row_is_a_row_of_the_outline_not_a_button, fr71_a_pressable_tab_is_a_tab_not_a_button).
@@ -6734,7 +6737,15 @@ pub fn power_mode() -> PowerMode;
 | Android | `android.media.MediaPlayer`(의존성 0) | `AndroidView(TextureView)`. ExoPlayer(media3)는 HLS/DASH가 필요해질 때 PR-5의 Maven 좌표로 더하고 그때 크기를 잰다 |
 | Windows | Media Foundation `IMFMediaEngine`(Windows 8 이상) | `TransferVideoFrame`으로 BGRA 텍스처에 받고 CPU로 한 번 복사한다 |
 | Linux | GStreamer를 실행 중에 연다(`dlopen`), `playbin` + `appsink` | `appsink`의 RGBA 프레임을 복사한다. 열 수 없으면 `MediaError(Unavailable)`이고 대체 내용을 그린다 |
-| 웹 | 문서의 숨긴 `<video>`, `<audio>` 요소 | `<video>`를 2D 캔버스에 그리고 픽셀을 한 번 복사한다 |
+| 웹 | 문서의 숨긴 `<video>`, `<audio>` 요소 | `<video>`의 현재 그림을 `VideoFrame`으로 워커에 넘기고, 워커가 BGRA 픽셀로 바꿔 돌려주면 Skia 메모리로 한 번 복사한다. `VideoFrame`이 없는 브라우저는 `MediaError(Unavailable)`이고 대체 내용을 그린다 |
+
+웹의 영상 경로(`Agreed`, 이슈 #1249, [leader, 2026-12-23]):
+
+- **이유.** 메인 스레드에서 그림을 꺼내면 어느 방법이든 1080p에서 프레임당 8~9.5 ms가 들어 예산(3.33 ms)을 넘는다. 또 Skia는 BGRA로 그리므로 RGBA 그림은 그릴 때마다 형식을 바꾼다. 그래서 꺼내기와 BGRA 변환을 모두 워커에서 한다.
+- **지연.** 워커에 있는 그림은 한 번에 하나이고, 그동안 나온 그림은 가장 새 것만 이어서 보낸다. 그림은 약 10 ms 늦게 오므로 한 화면 프레임 늦게 보일 수 있다. 소리는 늦지 않는다.
+- **지원하지 않는 브라우저.** `VideoFrame`은 Chrome과 Edge 94, Firefox 130, Safari 16.4부터 있다. 그보다 오래된 브라우저의 `VideoPlayer`는 `MediaError(Unavailable)`이고 대체 내용을 그린다. BGRA로 바로 꺼내지 못하는 브라우저(Safari, Chrome과 Edge 94~126)에서는 워커가 `OffscreenCanvas`로 읽어 빨강과 파랑을 바꾼다.
+- **워커를 막는 보안 정책.** 워커는 `blob:` 주소로 만든다. 페이지의 콘텐츠 보안 정책(`worker-src`)이 이를 막으면 역시 `MediaError(Unavailable)`이고 대체 내용을 그린다. 영상을 쓰는 페이지는 `worker-src blob:`을 허용해야 한다.
+- `AudioPlayer`는 워커를 쓰지 않으므로 위의 제한을 받지 않는다.
 
 웹뷰는 쓰지 않는다. 웹 대상의 `<video>`와 `<audio>`는 Renderer가 이미 도는 문서의 요소다. 데스크톱이나 모바일에서 웹뷰(FR-92의 `WebView` 포함)로 미디어를 트는 길은 금지다.
 
