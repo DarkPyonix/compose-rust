@@ -7,13 +7,11 @@ import android.app.PendingIntent
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Point
 import android.graphics.Rect
 import android.os.Build
-import android.provider.Settings
 import android.view.DragEvent
 import android.view.View
 import dev.darkpyonix.composerust.protocol.ColorScheme
@@ -254,9 +252,10 @@ class AndroidWindowBackend(
 
         if (!supportsMultipleWindows || currentRoot == null) return null
         // A window asked for beside this one goes in the other half of a split, and its place and
-        // size are forgotten. So where the system has free-form windows, a window with a place
-        // asks for that place alone. Elsewhere a place means nothing and the split is asked for.
-        val placed = if (hasFreeFormWindows(currentRoot)) launchBoundsOptions(currentRoot, config) else null
+        // size are forgotten. So from a free-form window, a window with a place asks for that
+        // place alone. From any other window the system gives no place, also on a device that has
+        // free-form windows, and the split is asked for.
+        val placed = if (isFreeForm(currentRoot)) launchBoundsOptions(currentRoot, config) else null
         val targetClass = windowActivityClass ?: currentRoot::class.java
         val intent = Intent(currentRoot, targetClass).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
@@ -284,17 +283,20 @@ class AndroidWindowBackend(
         }
     }
 
-    /**
-     * Whether the system gives applications free-form windows: a device built for them, or one
-     * where the developer option switched them on. The system decides it from the same two.
-     */
-    private fun hasFreeFormWindows(activity: Activity): Boolean =
-        activity.packageManager.hasSystemFeature(PackageManager.FEATURE_FREEFORM_WINDOW_MANAGEMENT) ||
-            try {
-                Settings.Global.getInt(activity.contentResolver, "enable_freeform_support", 0) != 0
-            } catch (_: SecurityException) {
-                false
-            }
+    /** Whether [activity]'s window is free-form now, which is judged by its size: [isFreeFormWindow]. */
+    @Suppress("DEPRECATION") // What replaces it needs API 30, and tells no more.
+    private fun isFreeForm(activity: Activity): Boolean {
+        val window = activity.window?.decorView ?: return false
+        val display = Point()
+        activity.windowManager.defaultDisplay.getRealSize(display)
+        return isFreeFormWindow(
+            severalOnScreen = activity.isInMultiWindowMode && !activity.isInPictureInPictureMode,
+            width = window.width,
+            height = window.height,
+            displayWidth = display.x,
+            displayHeight = display.y,
+        )
+    }
 
     private fun launchBoundsOptions(activity: Activity, config: PlatformWindowConfig): android.os.Bundle? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return null
