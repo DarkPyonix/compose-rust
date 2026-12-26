@@ -254,6 +254,9 @@ private object IosRendererSession {
     private var windowManager: WindowManager? = null
     private var fallbackWindow: UIWindow? = null
     private var reduceTransparencyObserver: Any? = null
+
+    // The window made as the application launched, until a scene takes it.
+    private var launchWindow: UIWindow? = null
     private var windowFrames: Job? = null
 
     /** The drag interactions' delegates, which UIKit holds weakly, one per scene window. */
@@ -383,6 +386,30 @@ private object IosRendererSession {
         if (!backend.isHeld(window)) return false
         show(window, UIViewController())
         return true
+    }
+
+    /** Puts the first content up in [window], made as the application launched, with no scene yet. */
+    fun launchedWith(window: UIWindow) {
+        launchWindow = window
+        connect(window, session = null, nodeId = 0, restoreKey = null)
+    }
+
+    /**
+     * Moves the window made at launch into [scene], and answers it, or null when there is none.
+     *
+     * iOS 26 connects a scene to an application whose Info.plist has no scene manifest too. The
+     * window made at launch then belongs to no scene and is on no screen, though it draws the
+     * content. It goes into the scene as it is, rather than the scene getting a window of its
+     * own: that one would be a second scene of an application that has one.
+     */
+    fun moveLaunchWindow(scene: UIWindowScene, session: UISceneSession): UIWindow? {
+        val window = launchWindow ?: return null
+        launchWindow = null
+        window.windowScene = scene
+        window.setFrame(scene.coordinateSpace.bounds)
+        onlyScene.sceneArrived(window, session)
+        window.makeKeyAndVisible()
+        return window
     }
 
     private fun createWindowBackend(
@@ -570,8 +597,8 @@ private class RendererAppDelegate : UIResponder, UIApplicationDelegateProtocol {
             return true
         }
         val window = UIWindow(frame = UIScreen.mainScreen.bounds)
-        IosRendererSession.connect(window, session = null, nodeId = 0, restoreKey = null)
         mainWindow = window
+        IosRendererSession.launchedWith(window)
         return true
     }
 
@@ -622,6 +649,10 @@ private class RendererSceneDelegate : UIResponder, UIWindowSceneDelegateProtocol
         options: UISceneConnectionOptions,
     ) {
         val windowScene = scene as? UIWindowScene ?: return
+        IosRendererSession.moveLaunchWindow(windowScene, willConnectToSession)?.let { launched ->
+            sceneWindowHandle = launched
+            return
+        }
         val uiWindow = UIWindow(windowScene = windowScene)
         val activityInfo = options.userActivities
             .filterIsInstance<NSUserActivity>()

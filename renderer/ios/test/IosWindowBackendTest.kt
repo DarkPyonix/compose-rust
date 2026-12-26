@@ -318,6 +318,22 @@ class IosWindowBackendTest {
         assertTrue(scenes.connect(uiWindow(), "a"))
     }
 
+    /** iOS 26 connects a scene after the window made at launch already draws the content. */
+    @Test
+    fun fr53_ios_the_window_made_at_launch_belongs_to_the_scene_that_arrives() {
+        val calls = mutableListOf<String>()
+        val scenes = IosOnlyScene<String>(bringToFront = { calls += "front $it" }, close = { calls += "close $it" })
+        val launched = uiWindow()
+        assertTrue(scenes.connect(launched, null))
+        scenes.sceneArrived(launched, "a")
+        assertEquals(emptyList(), calls, "the scene that arrives is the window's own and stays open")
+
+        assertFalse(scenes.connect(uiWindow(), "b"), "a scene after that is a second one")
+        assertEquals(listOf("front a", "close b"), calls)
+        scenes.disconnected(launched)
+        assertTrue(scenes.connect(uiWindow(), "c"))
+    }
+
     @Test
     fun fr53_ios_multi_window_backend_returns_null_when_multiple_scenes_unsupported() {
         val primaryUiWindow = UIWindow(frame = CGRectMake(0.0, 0.0, 390.0, 844.0))

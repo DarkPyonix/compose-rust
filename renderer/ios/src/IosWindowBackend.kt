@@ -443,6 +443,11 @@ internal class IosOnlyScene<S : Any>(
         return true
     }
 
+    /** The scene of [session] now shows [window], which drew the content before it had a scene. */
+    fun sceneArrived(window: UIWindow, session: S) {
+        if (this.window == window) this.session = session
+    }
+
     fun disconnected(window: UIWindow) {
         if (this.window != window) return
         this.window = null
