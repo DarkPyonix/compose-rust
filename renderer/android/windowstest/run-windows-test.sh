@@ -37,7 +37,10 @@ run() {
     out="$(adb shell am instrument -w -e class "$list" "$package/androidx.test.runner.AndroidJUnitRunner")"
     echo "$out"
     if ! grep -qE "^OK \(${#cases[@]} tests?\)" <<<"$(tr -d '\r' <<<"$out")"; then
-        adb logcat -d -t 400 >&2 || true
+        # The application's own lines from the whole run. The last lines of everything were the
+        # system's, from the cases after the one that failed.
+        adb logcat -d -v threadtime 2>/dev/null |
+            grep -E 'ownerchecks|Choreographer|HWUI|ActivityTaskManager: (START|Displayed)' | tail -n 400 >&2 || true
         return 1
     fi
 }

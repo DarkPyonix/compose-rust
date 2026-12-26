@@ -34,7 +34,9 @@ private const val PRESS = "Count a press in every window"
 private const val NO_EVENT = "Last window event: none yet"
 private const val TAB_A = "Tab A"
 
-private fun presses(count: Int) = "Presses in every window: $count"
+private const val PRESSES = "Presses in every window: "
+private const val SECONDS = "Seconds counted in this window: "
+private fun presses(count: Int) = "$PRESSES$count"
 
 /**
  * The owner-checks sample's windows check, driven from outside its process.
@@ -83,8 +85,17 @@ class WindowsDeviceTest {
         if (device.findObject(By.text(OPEN_SECOND)) == null && device.findObject(By.desc(OPEN_SECOND)) == null) {
             device.pressBack()
         }
-        eventually({ "the first Activity does not show the press made in the second" }) {
-            besides(named(OPEN_SECOND), By.text(presses(1))) != null
+        val pressed = SystemClock.uptimeMillis()
+        val seen = mutableListOf<String>()
+        eventually({ "the first Activity does not show the press made in the second\n${seen.joinToString("\n")}" }) {
+            val first = named(OPEN_SECOND)
+            val shows = besides(first, By.text(presses(1))) != null
+            // The window's own seconds say whether it draws, and the lines on the whole screen
+            // whether the press is there and only the way to it from the button is not.
+            seen += "${SystemClock.uptimeMillis() - pressed} ms: found=$shows, " +
+                "beside the button: ${textBeside(first, SECONDS)}, ${textBeside(first, PRESSES)}, " +
+                "on the screen: ${textsOnTheScreen(PRESSES)}"
+            shows
         }
     }
 
@@ -255,6 +266,22 @@ class WindowsDeviceTest {
         }
         return null
     }
+
+    private fun textBeside(node: UiObject2, start: String): String? =
+        try {
+            besides(node, By.textStartsWith(start))?.text
+        } catch (_: StaleObjectException) {
+            "drawn again while it was read"
+        }
+
+    private fun textsOnTheScreen(start: String): List<String?> =
+        device.findObjects(By.textStartsWith(start)).map { node ->
+            try {
+                node.text
+            } catch (_: StaleObjectException) {
+                "drawn again while it was read"
+            }
+        }
 
     /** The node with [text] on it, waited for. */
     private fun shown(text: String): UiObject2 {
