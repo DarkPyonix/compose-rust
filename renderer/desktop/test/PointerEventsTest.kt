@@ -249,6 +249,34 @@ class PointerEventsTest {
         assertNear(90f, moves[0].y, "the last y")
     }
 
+    /**
+     * The window takes the pointer back before the frame that would have sent the move, so
+     * nothing is waiting when the frame loop looks. The next move still has to be heard.
+     */
+    @OptIn(InternalComposeUiApi::class)
+    @Test
+    fun fr46_a_move_is_heard_after_a_waiting_one_was_cancelled() = runComposeUiTest {
+        val connection = FakeHostConnection(single(kinds(PointerKind.Move)))
+        show(connection)
+        val box = onNodeWithTag(nodeTestTag(OUTER))
+        val corner = box.fetchSemanticsNode().positionInRoot
+        // Both in one turn of the UI thread, so the loop cannot run in between.
+        runOnIdle {
+            val scene = (this as SkikoComposeUiTest).scene
+            scene.sendPointerEvent(PointerEventType.Move, corner + at(10f, 10f))
+            scene.sendPointerEvent(PointerEventType.Move, corner + at(20f, 10f))
+            scene.cancelPointerInput()
+        }
+        waitForIdle()
+        assertEquals(emptyList(), connection.pointers(), "the cancelled move is not sent")
+        for (step in 1..3) {
+            box.performMouseInput { moveTo(at(30f + step, 40f)) }
+            waitForIdle()
+        }
+        assertEquals(listOf(PointerKind.Move), connection.kindsSeen().distinct(), "moves go on being heard")
+        assertNear(33f, connection.pointers().last().x, "the last place")
+    }
+
     @Test
     fun fr46_pending_move_flushes_before_down() = runComposeUiTest {
         val connection = FakeHostConnection(single(kinds(PointerKind.Move, PointerKind.Down)))
