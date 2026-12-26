@@ -2,6 +2,7 @@ package dev.darkpyonix.composerust.test
 
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -38,6 +39,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.TimeSource
+import kotlin.time.measureTime
 
 /**
  * The room the collector gives this renderer's heap (#939) and the debounced idle trim that
@@ -228,14 +231,7 @@ class RendererHeapTest {
                     previous?.invoke(width, height)
                     frames++
                 }
-                {
-                    val focus = remember { FocusRequester() }
-                    // The caret shows only in a window that has the focus, which a test's need not have.
-                    CompositionLocalProvider(LocalWindowInfo provides FocusedWindow) {
-                        BasicTextField("still", {}, Modifier.size(280.dp, 120.dp).focusRequester(focus))
-                    }
-                    LaunchedEffect(Unit) { focus.requestFocus() }
-                }
+                { FocusedField() }
             },
             frameDrawn = { activity++ },
         )
@@ -256,6 +252,59 @@ class RendererHeapTest {
             assertTrue(frames - framesFrom >= blinks - 1, "${frames - framesFrom} frames for $blinks blinks: some were not drawn")
             assertEquals(quietFrom, activity, "a caret's blink counted as activity, so the trim never gets its quiet time")
         } finally {
+            opened.close()
+        }
+    }
+
+    /**
+     * The trim stops the thread the caret is drawn on. With a field focused it must come once,
+     * not again at each blink, and every blink, the ones around it included, must be drawn.
+     * The line it prints is the pause; this test's heap is far smaller than an application's.
+     */
+    @Test
+    fun nfr3_the_trim_runs_once_beside_a_blinking_caret_and_no_blink_is_missed() {
+        NSApplication.sharedApplication()
+        val pauses = mutableListOf<Double>()
+        val trimmer = IdleHeapTrimmer(delayMs = 1_200L, onTrim = {
+            pauses += measureTime { trimRendererHeap() }.inWholeMicroseconds / 1000.0
+        })
+        val drawnAt = mutableSetOf<Long>()
+        val backend = MacosWindowBackend(
+            scene = { _, window, _, _ ->
+                val previous = window.onFrameDrawn
+                window.onFrameDrawn = { width, height ->
+                    previous?.invoke(width, height)
+                    drawnAt += CaretBlink.count
+                }
+                { FocusedField() }
+            },
+            frameDrawn = trimmer::noteActivity,
+        )
+        val opened = assertNotNull(
+            backend.open(PlatformWindowConfig(nodeId = 0, title = "trim-caret", width = 320f, height = 240f), NoWindowEvents),
+        )
+        try {
+            fun turnUntil(seconds: Double, done: () -> Boolean): Boolean {
+                val started = TimeSource.Monotonic.markNow()
+                while (!done()) {
+                    if (started.elapsedNow().inWholeMilliseconds > seconds * 1000) return false
+                    NSRunLoop.mainRunLoop.runUntilDate(NSDate.dateWithTimeIntervalSinceNow(0.02))
+                }
+                return true
+            }
+            val first = CaretBlink.count
+            assertTrue(turnUntil(5.0) { CaretBlink.count >= first + 2 }, "the caret does not blink")
+            assertTrue(turnUntil(5.0) { pauses.isNotEmpty() }, "the caret's blinks held the trim off")
+            val trimmedAt = CaretBlink.count
+            assertTrue(turnUntil(5.0) { CaretBlink.count >= trimmedAt + 5 }, "the caret stopped blinking")
+            println("idle heap trim beside a blinking caret, ms: $pauses")
+            assertEquals(1, pauses.size, "a blink made the heap be trimmed again")
+            // The last blink may still be waiting for its frame.
+            val missed = (first + 1 until CaretBlink.count).filter { it !in drawnAt }
+            assertTrue(missed.isEmpty(), "blinks $missed were never drawn (trim at $trimmedAt)")
+            assertTrue(pauses[0] < CARET_PHASE_MS, "the trim held the caret for ${pauses[0]} ms, longer than it stays on")
+        } finally {
+            trimmer.cancel()
             opened.close()
         }
     }
@@ -294,6 +343,20 @@ class RendererHeapTest {
             "trimRendererHeap must run a collection so empty pages can be returned to the OS",
         )
     }
+}
+
+/** How long a caret stays on, and then off, in milliseconds. */
+private const val CARET_PHASE_MS = 500.0
+
+/** A text field that has the focus and shows its caret. */
+@Composable
+private fun FocusedField() {
+    val focus = remember { FocusRequester() }
+    // The caret shows only in a window that has the focus, which a test's need not have.
+    CompositionLocalProvider(LocalWindowInfo provides FocusedWindow) {
+        BasicTextField("still", {}, Modifier.size(280.dp, 120.dp).focusRequester(focus))
+    }
+    LaunchedEffect(Unit) { focus.requestFocus() }
 }
 
 private object FocusedWindow : WindowInfo {

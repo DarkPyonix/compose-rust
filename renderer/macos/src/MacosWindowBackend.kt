@@ -127,8 +127,9 @@ typealias MacosSceneContent =
     (config: PlatformWindowConfig, window: MacosWindow, frames: MacosSceneFrames, slot: MacosWindowSlot) -> (@Composable () -> Unit)
 
 /**
- * [frameDrawn] hears every frame of every window but the ones that only blink a text caret. It is what the idle heap trim counts its
- * quiet time from, so the trim waits until no window of the application draws.
+ * [frameDrawn] hears every frame of every window but the ones that only blink a text caret.
+ * It is what the idle heap trim counts its quiet time from, so the trim waits until no window
+ * of the application draws.
  */
 class MacosWindowBackend(
     private val scene: MacosSceneContent? = null,
