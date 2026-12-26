@@ -1,5 +1,18 @@
 package dev.darkpyonix.composerust.test
 
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.CaretBlink
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.WindowInfo
+import androidx.compose.ui.unit.dp
 import dev.darkpyonix.composerust.ui.platform.IDLE_TRIM_DELAY_MS
 import dev.darkpyonix.composerust.ui.platform.IdleHeapTrimmer
 import dev.darkpyonix.composerust.ui.platform.IdleTrimHandle
@@ -13,6 +26,10 @@ import dev.darkpyonix.composerust.ui.platform.configureRendererHeap
 import dev.darkpyonix.composerust.ui.platform.trimRendererHeap
 import org.thisisthepy.compose.window.macos.MacosWindow
 import platform.AppKit.NSApplication
+import platform.Foundation.NSDate
+import platform.Foundation.NSRunLoop
+import platform.Foundation.dateWithTimeIntervalSinceNow
+import platform.Foundation.runUntilDate
 import kotlin.native.runtime.GC
 import kotlin.native.runtime.NativeRuntimeApi
 import kotlin.test.AfterTest
@@ -30,7 +47,7 @@ import kotlin.test.assertTrue
  * counts as in use before the next collection, and an application that opened eight screens
  * four times held 69 to 87 MB of heap pages for 20 MB of objects.
  */
-@OptIn(NativeRuntimeApi::class, ExperimentalStdlibApi::class, kotlinx.cinterop.ExperimentalForeignApi::class)
+@OptIn(NativeRuntimeApi::class, ExperimentalStdlibApi::class, kotlinx.cinterop.ExperimentalForeignApi::class, InternalComposeUiApi::class)
 class RendererHeapTest {
     private var before = 0.0
 
@@ -193,6 +210,56 @@ class RendererHeapTest {
         }
     }
 
+    /**
+     * The renderer hears of a blink's frame like of any other, so what is checked is that a
+     * focused field in a declared window leaves the trim its quiet time.
+     */
+    @Test
+    fun nfr3_a_blinking_caret_does_not_put_the_idle_trim_off() {
+        NSApplication.sharedApplication()
+        var activity = 0
+        var frames = 0
+        var shown: MacosWindow? = null
+        val backend = MacosWindowBackend(
+            scene = { _, window, _, _ ->
+                shown = window
+                val previous = window.onFrameDrawn
+                window.onFrameDrawn = { width, height ->
+                    previous?.invoke(width, height)
+                    frames++
+                }
+                {
+                    val focus = remember { FocusRequester() }
+                    // The caret shows only in a window that has the focus, which a test's need not have.
+                    CompositionLocalProvider(LocalWindowInfo provides FocusedWindow) {
+                        BasicTextField("still", {}, Modifier.size(280.dp, 120.dp).focusRequester(focus))
+                    }
+                    LaunchedEffect(Unit) { focus.requestFocus() }
+                }
+            },
+            frameDrawn = { activity++ },
+        )
+        val opened = assertNotNull(
+            backend.open(PlatformWindowConfig(nodeId = 0, title = "idle-caret", width = 320f, height = 240f), NoWindowEvents),
+        )
+        try {
+            assertNotNull(shown)
+            fun turn(seconds: Double) = NSRunLoop.mainRunLoop.runUntilDate(NSDate.dateWithTimeIntervalSinceNow(seconds))
+            // The window settles: it opens, takes the focus and shows its caret.
+            turn(1.0)
+            val quietFrom = activity
+            val framesFrom = frames
+            val blinksFrom = CaretBlink.count
+            turn(2.6)
+            val blinks = CaretBlink.count - blinksFrom
+            assertTrue(blinks >= 4, "the caret blinked $blinks times in 2.6 s, so this shows nothing")
+            assertTrue(frames - framesFrom >= blinks - 1, "${frames - framesFrom} frames for $blinks blinks: some were not drawn")
+            assertEquals(quietFrom, activity, "a caret's blink counted as activity, so the trim never gets its quiet time")
+        } finally {
+            opened.close()
+        }
+    }
+
     @Test
     fun nfr3_stale_timer_callback_after_debounce_or_cancel_is_ignored() {
         val scheduled = mutableListOf<() -> Unit>()
@@ -227,6 +294,10 @@ class RendererHeapTest {
             "trimRendererHeap must run a collection so empty pages can be returned to the OS",
         )
     }
+}
+
+private object FocusedWindow : WindowInfo {
+    override val isWindowFocused: Boolean get() = true
 }
 
 private object NoWindowEvents : PlatformWindowListener {

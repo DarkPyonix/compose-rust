@@ -4,7 +4,7 @@
 
 ### An idle macOS app that declares its windows gives memory back
 
-Five seconds after the last frame the macOS renderer returns the empty pages of its heap to the system. It counted frames only in an app with the one window it starts with, so an app that declares its windows with `Window!` never did it. It now counts the frames of every window. ([#1043](https://github.com/DarkPyonix/compose-rust/issues/1043))
+Five seconds after the last frame the macOS renderer returns the empty pages of its heap to the system. It counted frames only in an app with the one window it starts with, so an app that declares its windows with `Window!` never did it. It now counts the frames of every window, and a blinking text caret no longer keeps it or the window's graphics memory from being given back. ([#1305](https://github.com/DarkPyonix/compose-rust/issues/1305), [#1043](https://github.com/DarkPyonix/compose-rust/issues/1043))
 
 ### Quitting a macOS application runs its own ending
 

@@ -127,7 +127,7 @@ typealias MacosSceneContent =
     (config: PlatformWindowConfig, window: MacosWindow, frames: MacosSceneFrames, slot: MacosWindowSlot) -> (@Composable () -> Unit)
 
 /**
- * [frameDrawn] hears every frame of every window. It is what the idle heap trim counts its
+ * [frameDrawn] hears every frame of every window but the ones that only blink a text caret. It is what the idle heap trim counts its
  * quiet time from, so the trim waits until no window of the application draws.
  */
 class MacosWindowBackend(
@@ -201,7 +201,8 @@ class MacosWindowBackend(
                 previousOnFrameDrawn?.invoke(width, height)
                 created.host?.describeForReaders()
                 osMenu?.afterFrame()
-                frameDrawn()
+                // A caret going on or off is not activity: a focused field would hold the trim off for ever.
+                if (!created.frameWasCaretBlink) frameDrawn()
             }
             // The first frame was drawn as the content was set, before anything listened.
             frameDrawn()
