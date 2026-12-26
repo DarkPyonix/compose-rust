@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Quitting a macOS application runs its own ending
+
+A quit from the Dock, a logout, a shutdown or Command-Q ended the process inside the window loop, so code after `run` or `run_windows` did not run. Now the loop returns 0 and that code runs, also when a dialog is open. The windows that were open are remembered and asked for again at the next start. No window gets a close request and the application cannot refuse, so keep anything unsaved in the code after the loop. A macOS application without a menu of its own now has one with Hide (Command-H) and Quit (Command-Q). (#1308)
+
 ### A `CodeEditor` keeps its view zones when they arrive before the text
 
 View zones, decorations, marks beside the line numbers, folds and colour runs were lost, with a protocol error, when a batch set them before the text or the document's name. A side-by-side diff then showed no blank rows. The order inside a batch no longer matters. (#1306)
