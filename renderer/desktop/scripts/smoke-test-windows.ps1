@@ -126,6 +126,19 @@ if ($LASTEXITCODE -ne 0) {
 if ($Output -notmatch "compose_rust_renderer_measure: agree") {
     Fail "the measure round trip did not agree, or never ran; see $SmokeLog"
 }
+# A preview is drawn without a window.
+$OldPath = $env:PATH
+try {
+    $env:PATH = "$BinDir;$OldPath"
+    $env:COMPOSE_RUST_SMOKE_OFFSCREEN = "1"
+    Invoke-Native { & $SmokeHost 2>&1 } | ForEach-Object { $_.ToString() }
+    if ($LASTEXITCODE -ne 0) {
+        Fail "the renderer did not draw a tree without a window"
+    }
+} finally {
+    $env:PATH = $OldPath
+    $env:COMPOSE_RUST_SMOKE_OFFSCREEN = $null
+}
 if ($RequireClick -and $Output -notmatch "compose_rust_host_dispatch_event: click") {
     Fail "no click reached the Host; click the button before the 30 second timeout and rerun"
 }

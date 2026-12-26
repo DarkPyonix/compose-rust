@@ -300,7 +300,6 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
     // speed of the wall clock whatever the refresh rate and however late a frame.
     val frameClock = FrameClock(::frameTimeNanos)
     var drew = false
-    val legacyResize = System.getenv("DXC_LEGACY_RESIZE") != null
 
     // What one frame is, wherever the ask comes from. The loop below is one caller and the
     // window's own resize is the other: AppKit stays inside a tracking loop for as long as
@@ -404,7 +403,7 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
             drew = true
         }
     }
-    if (!legacyResize) registerAppKitFrameCallback()
+    registerAppKitFrameCallback()
     // Set when the turn before put a menu up or left one waiting: the next turn does not wait
     // for the window, as for a frame that is due.
     var menuBusy = false

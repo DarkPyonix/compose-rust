@@ -221,7 +221,8 @@ done
 # pipefail would look like a failed check, so its output is read from a file.
 symbols_file="$LOG_DIR/$amper_platform-symbols.txt"
 nm -g "$archive" >"$symbols_file" 2>/dev/null || true
-for symbol in compose_rust_renderer_run compose_rust_renderer_request_frame compose_rust_renderer_measure; do
+for symbol in compose_rust_renderer_run compose_rust_renderer_request_frame compose_rust_renderer_measure \
+              compose_rust_renderer_draw_offscreen; do
     grep -q " T _$symbol\$" "$symbols_file" ||
         die "$archive does not export $symbol" \
             "Check the @CName annotations in staticlib/src/IosEntryPoints.kt."

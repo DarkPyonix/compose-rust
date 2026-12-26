@@ -17,9 +17,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.gestures.scrollable
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
@@ -83,9 +87,12 @@ import androidx.compose.ui.input.key.utf16CodePoint
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isAltPressed
+import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isMetaPressed
+import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.runtime.snapshotFlow
@@ -965,6 +972,11 @@ internal class FieldWindow(val model: CodeEditorModel, private val whole: Boolea
         if (outside || nearTop || nearBottom) load(visibleFirst - margin, visibleLast + 1 + margin)
     }
 
+    /** Selects between two field offsets, as a press or a drag in the field itself does. */
+    fun select(anchor: Int, caret: Int) {
+        state.edit { selection = TextRange(anchor.coerceIn(0, length), caret.coerceIn(0, length)) }
+    }
+
     /** Selects the whole document, which means holding all of it. */
     fun selectAll() {
         syncUserEdit()
@@ -1497,6 +1509,7 @@ private fun FieldSurface(
     // keeping it in a state would recompose this surface once per layout for nothing. The
     // reader itself reads the field's layout state, so what draws from it still follows.
     val layoutHolder = remember { arrayOfNulls<() -> TextLayoutResult?>(1) }
+    val areaHolder = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val clipboard = LocalClipboardManager.current
     val focus = remember { FocusRequester() }
     val overlayFocusStack = dev.darkpyonix.composerust.foundation.LocalOverlayFocusStack.current
@@ -1689,6 +1702,31 @@ private fun FieldSurface(
                 Box(
                     Modifier
                         .fillMaxHeight()
+                        .onGloballyPositioned { areaHolder[0] = it }
+                        // The field is only as tall as its text, and the rest of the
+                        // editor is the editor's to press as well.
+                        .pointerInput(window, places) {
+                            fun inField(point: Offset): Offset? {
+                                val area = areaHolder[0]?.takeIf { it.isAttached } ?: return null
+                                val field = places.field?.takeIf { it.isAttached } ?: return null
+                                return field.localPositionOf(area, point)
+                            }
+                            pressAroundText(
+                                window,
+                                focus,
+                                callbacks,
+                                onText = { point ->
+                                    val at = inField(point)
+                                    val size = places.field?.size
+                                    at != null && size != null &&
+                                        at.x >= 0f && at.x < size.width && at.y >= 0f && at.y < size.height
+                                },
+                                offsetAt = { point ->
+                                    val layout = layoutHolder[0]?.invoke()
+                                    inField(point)?.let { at -> layout?.let { window.offsetNear(it, at) } }
+                                },
+                            )
+                        }
                         // The editor follows the caret down the document itself. The field's
                         // own request would move the view again by its own reckoning, which
                         // is off by pixels once there is content padding. Along the line it
@@ -2262,6 +2300,67 @@ private fun lensAt(window: FieldWindow, layout: TextLayoutResult, point: Offset)
 }
 
 private const val LENS_SEPARATOR_LENGTH = 5
+
+/**
+ * The field offset nearest to [point], in the field's own coordinates: the start of the text
+ * above it, and the end of what is shown below it.
+ */
+private fun FieldWindow.offsetNear(layout: TextLayoutResult, point: Offset): Int {
+    val shown = when {
+        point.y < 0f -> 0
+        point.y >= layout.size.height -> layout.layoutInput.text.length
+        else -> layout.getOffsetForPosition(point)
+    }
+    return toFieldOffset(shown).first.coerceIn(0, state.text.length)
+}
+
+/**
+ * A press in the part of the editor the text does not reach: under the last line, above the
+ * first and beside them. It takes the keyboard focus and puts the caret at the nearest place,
+ * and a drag from there selects. A press on the text is the field's own, and one the
+ * Host took arrives here consumed.
+ *
+ * A finger puts the caret on a tap and not on the way down, which may be the start of a scroll.
+ */
+private suspend fun PointerInputScope.pressAroundText(
+    window: FieldWindow,
+    focus: FocusRequester,
+    callbacks: CodeEditorCallbacks,
+    onText: (Offset) -> Boolean,
+    offsetAt: (Offset) -> Int?,
+) = awaitEachGesture {
+    val down = awaitFirstDown()
+    if (onText(down.position)) return@awaitEachGesture
+    val finger = down.type == PointerType.Touch
+    if (!finger && !currentEvent.buttons.isPrimaryPressed) return@awaitEachGesture
+    val modifiers = currentEvent.keyboardModifiers
+    val at = if (finger) {
+        val up = waitForUpOrCancellation() ?: return@awaitEachGesture
+        up.consume()
+        up.position
+    } else {
+        down.consume()
+        down.position
+    }
+    val offset = offsetAt(at) ?: return@awaitEachGesture
+    focus.requestFocus()
+    if (modifiers.isAltPressed) {
+        // Alt and a press adds a caret and leaves the others where they are, as on the text.
+        window.syncUserEdit()
+        window.model.addCaret(window.toDoc(offset))
+        callbacks.onOutput()
+        return@awaitEachGesture
+    }
+    window.presses += 1
+    window.select(if (modifiers.isShiftPressed) window.state.selection.start else offset, offset)
+    if (finger) return@awaitEachGesture
+    drag(down.id) { change ->
+        // The field may be filled again as the view scrolls, and it keeps the selection then,
+        // so where the drag began is read from it each time.
+        offsetAt(change.position)?.let { window.select(window.state.selection.start, it) }
+        change.consume()
+    }
+}
 
 /** The document position under a point in the field, or null over a lens or a suggestion. */
 private fun positionAt(window: FieldWindow, layout: TextLayoutResult, point: Offset): CodePosition? {

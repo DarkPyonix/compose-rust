@@ -1,17 +1,17 @@
-//! Builds a crate's `#[Preview]` functions and composes them into mutation batches.
+//! Builds a crate's `#[Preview]` functions and has them drawn.
 //!
 //! `#[Preview]` adds, under `--cfg compose_rust_preview`, one library test per preview
 //! function. This module builds the crate's library tests with that flag in a build
 //! directory of its own, runs the one test that belongs to the requested preview, and
-//! passes it the variants to compose through [`PREVIEW_JOBS_ENV`]. The test calls the
-//! preview function through `compose_rust::preview::render_to_batch` and writes one batch
-//! per variant, which the renderer then draws.
+//! passes it the variants to draw through [`PREVIEW_JOBS_ENV`]. The test composes the
+//! preview function and draws it, without a window, with the renderer the crate is linked
+//! with, which is the one its application uses, and leaves one picture per variant.
 //!
 //! Using the crate's own test target means the build uses the crate's workspace, lockfile,
 //! patches and features exactly as the application's own build does, needs no `build.rs`
 //! in the application, and runs no code before `main`.
 
-use compose_rust::preview::{PREVIEW_JOBS_ENV, PreviewJob};
+use compose_rust::preview::{PREVIEW_JOBS_ENV, PreviewJob, PreviewPicture};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -81,21 +81,21 @@ fn preview_rustflags() -> String {
     flags.join(" ")
 }
 
-/// Build `crate_name` with previews on and compose preview `id` once per job.
+/// Build `crate_name` with previews on and draw preview `id` once per job.
 ///
-/// Every job's batch is at its `out` path when this returns `Ok`. `features`, when given,
+/// Returns the pictures in the order of the jobs. `features`, when given,
 /// is passed to cargo as `--features`. Cargo's own output goes to this process's standard
 /// error so a compile error is visible.
-pub fn build_preview_batches(
+pub fn draw_previews(
     crate_dir: &Path,
     crate_name: &str,
     target_dir: &Path,
     features: Option<&str>,
     id: &str,
     jobs: &[PreviewJob],
-) -> Result<(), String> {
+) -> Result<Vec<PreviewPicture>, String> {
     if jobs.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     for job in jobs {
         let _ = std::fs::remove_file(&job.out);
@@ -129,19 +129,25 @@ pub fn build_preview_batches(
             "the preview build of `{crate_name}` failed ({status}); cargo's output is above"
         ));
     }
-    let missing: Vec<String> = jobs
+    let pictures = jobs
         .iter()
-        .filter(|j| !j.out.is_file())
-        .map(|j| j.out.display().to_string())
-        .collect();
-    if !missing.is_empty() {
+        .filter(|j| j.out.is_file())
+        .map(|j| {
+            let bytes = std::fs::read(&j.out)
+                .map_err(|e| format!("failed to read {}: {e}", j.out.display()))?;
+            let _ = std::fs::remove_file(&j.out);
+            PreviewPicture::from_bytes(&bytes)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if pictures.len() != jobs.len() {
         return Err(format!(
-            "the preview build of `{crate_name}` ran but `{id}` wrote no batch to {}. \
+            "the preview build of `{crate_name}` ran but `{id}` left {} of {} pictures. \
              Its test `{test_name}` was not found: the preview must be in the crate's \
              library (`src/`), and the library's tests must not be turned off with \
              `test = false`",
-            missing.join(", ")
+            pictures.len(),
+            jobs.len()
         ));
     }
-    Ok(())
+    Ok(pictures)
 }

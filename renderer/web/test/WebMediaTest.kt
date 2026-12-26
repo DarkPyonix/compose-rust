@@ -121,6 +121,23 @@ private fun hidePage(): Unit = js(
         delete document.visibilityState; delete document.hidden; }""",
 )
 
+/** Takes a global away from the page until [showGlobal] puts it back. */
+private fun hideGlobal(name: String): Unit = js(
+    """{ (globalThis.__composeRustHidden ||= {})[name] = globalThis[name]; globalThis[name] = undefined; }""",
+)
+private fun showGlobal(name: String): Unit = js(
+    """{ globalThis[name] = globalThis.__composeRustHidden[name]; delete globalThis.__composeRustHidden[name]; }""",
+)
+
+/** Puts a `Worker` in the page that is refused, by an exception or by an event. */
+private fun blockWorkers(atOnce: Boolean): Unit = js(
+    """{ globalThis.Worker = function () {
+        if (atOnce) { const e = new Error('blocked'); e.name = 'SecurityError'; throw e; }
+        const worker = { terminate: () => {}, postMessage: () => {} };
+        setTimeout(() => worker.onerror({ preventDefault: () => {} }), 0);
+        return worker; }; }""",
+)
+
 /** The browser player's state machine, against a stand-in element. */
 class WebMediaTest {
     @BeforeTest fun fake() = installFakeElement(refusePlay = false)
@@ -276,6 +293,48 @@ class WebMediaTest {
     }
 
     @Test
+    fun fr96_video_is_unavailable_without_video_frames_web() {
+        installWebMedia()
+        hideGlobal("VideoFrame")
+        try {
+            val factory = assertNotNull(MediaPlatform.engines)
+            assertNull(factory.create(video = true, events = Said()), "no picture can be read")
+            assertNotNull(factory.create(video = false, events = Said()), "sound needs no picture").release()
+        } finally {
+            showGlobal("VideoFrame")
+            MediaPlatform.engines = null
+            MediaPlatform.system = null
+        }
+    }
+
+    /** A security policy stops the worker in one of two ways: at once, or with an event later. */
+    @Test
+    fun fr96_video_is_unavailable_where_workers_are_blocked_web(): Promise<JsAny?> {
+        val atOnce = Said()
+        val later = Said()
+        hideGlobal("Worker")
+        val engines = try {
+            blockWorkers(atOnce = true)
+            val first = WebMediaEngine(video = true, events = atOnce)
+            assertNull(atOnce.failure, "nothing is reported while the player is being made")
+            blockWorkers(atOnce = false)
+            listOf(first, WebMediaEngine(video = true, events = later))
+        } finally {
+            showGlobal("Worker")
+        }
+        return afterMicrotasks().then { _ ->
+            afterMicrotasks().then { _ ->
+                assertEquals(MediaErrorCode.Unavailable, atOnce.failure)
+                assertEquals(MediaErrorCode.Unavailable, later.failure)
+                engines.forEach { it.play() }
+                assertTrue("playing" !in atOnce.said && "playing" !in later.said, "no sound without the picture")
+                engines.forEach { it.release() }
+                null
+            }
+        }
+    }
+
+    @Test
     fun fr96_hidden_page_keeps_playing_web() {
         // A hidden tab is not a background: the page's players go on, as the browser's do.
         installWebMedia()
@@ -324,6 +383,44 @@ class WebMediaDecodingTest {
         }
     }
 
+    /** The clip's first second is red. The picture's bytes are BGRA, and one mistake there makes it blue. */
+    private fun firstSecondIsRed(engine: WebMediaEngine, events: RecordedEvents): Promise<JsAny?> {
+        engine.open(MediaSourceSpec.Bytes(MediaFixtures.clip))
+        var frame: androidx.compose.ui.graphics.ImageBitmap? = null
+        return pollUntil(5.0, { "ready" in events.said || events.failure != null }) {
+            assertNull(events.failure, "the browser could not open MP4 with H.264: ${events.failure}")
+            engine.setMuted(true)
+            engine.play()
+        }.then { _ ->
+            pollUntil(4.0, {
+                if (frame == null) engine.frame()?.let { frame = it.toImageBitmap() }
+                frame != null || events.failure != null
+            }) {
+                assertNull(events.failure, "the picture could not be read: ${events.failure}")
+                val drawn = assertNotNull(frame, "a frame came out")
+                val pixel = drawn.toPixelMap()[drawn.width / 2, drawn.height / 2]
+                assertTrue(pixel.red > 0.7f && pixel.blue < 0.3f && pixel.green < 0.3f,
+                    "the first frame is red, got $pixel")
+                engine.release()
+            }
+        }
+    }
+
+    @Test
+    fun fr96_video_keeps_red_and_blue_apart_web(): Promise<JsAny?> {
+        val events = RecordedEvents()
+        return firstSecondIsRed(WebMediaEngine(video = true, events = events), events)
+    }
+
+    /** The same picture where the browser does not convert to BGRA, as Safari does not. */
+    @Test
+    fun fr96_video_keeps_red_and_blue_apart_without_bgra_copies_web(): Promise<JsAny?> {
+        val events = RecordedEvents()
+        val without = "VideoFrame.prototype.allocationSize = () => 0;" +
+            "VideoFrame.prototype.copyTo = () => Promise.reject(new Error('copyTo was used'));" + FRAME_WORKER
+        return firstSecondIsRed(WebMediaEngine(video = true, events = events, worker = without), events)
+    }
+
     /** The 1080p30 frame cost in this browser; the printed line is the record. */
     @Test
     fun fr96_video_frame_cost_is_recorded_web(): Promise<JsAny?> {
@@ -354,13 +451,14 @@ class WebMediaDecodingTest {
             pollUntil(4.0, {
                 val start = kotlin.time.TimeSource.Monotonic.markNow()
                 val fresh = engine.frame()
+                // Every call counts, also one that only sends a picture to the worker.
+                taking += start.elapsedNow().inWholeNanoseconds
                 if (fresh != null) {
-                    taking += start.elapsedNow().inWholeNanoseconds
                     picture = fresh
                     drawScreen(video = true)
-                    withVideo += start.elapsedNow().inWholeNanoseconds
                     frames++
                 }
+                withVideo += start.elapsedNow().inWholeNanoseconds
                 began.elapsedNow().inWholeMilliseconds > 3000 && frames >= 30
             }) {
                 assertTrue(frames > 0, "no picture came while playing")

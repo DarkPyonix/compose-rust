@@ -173,6 +173,8 @@ private fun runWindows(
     )
     opened(backend)
     val manager = WindowManager(host, backend, onExit = backend::requestExit, dropTargets = DropTargets.Registered)
+    // A tab carrying a `TearOffKey` pulled out of its window becomes a window that follows the pointer.
+    manager.tearOffDrag = manager.leaveWindowTearOff
     val frames = CoroutineScope(main + Job())
     try {
         manager.attach()
@@ -340,4 +342,10 @@ private fun runQuery(command: String): String? {
  */
 internal fun installLinuxPowerMode(host: ComposeRustHost) {
     host.reportPowerMode(dev.darkpyonix.composerust.protocol.PowerMode.Unknown)
+}
+
+/** What a window sets up before its first frame, as far as a picture without one needs it. */
+internal fun prepareOffscreen() {
+    dev.darkpyonix.composerust.ui.node.installNativeAvif()
+    dev.darkpyonix.composerust.design.installPlatformUiFamily()
 }

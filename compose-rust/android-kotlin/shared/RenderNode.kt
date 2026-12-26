@@ -105,6 +105,7 @@ import dev.darkpyonix.composerust.protocol.PropertyKind
 import dev.darkpyonix.composerust.protocol.PropertyValue
 import dev.darkpyonix.composerust.runtime.LocalWindowNodeId
 import dev.darkpyonix.composerust.runtime.WindowDropTargets
+import dev.darkpyonix.composerust.runtime.tearOff
 import dev.darkpyonix.composerust.runtime.LocalZoom
 import dev.darkpyonix.composerust.runtime.islandDensity
 import dev.darkpyonix.composerust.protocol.TypeRole
@@ -506,7 +507,9 @@ fun RenderNode(
         val bounds = coordinates.boundsInWindow()
         WindowDropTargets.update(windowId, nodeId, bounds.left, bounds.top, bounds.right, bounds.bottom, density, depth)
     } else focusableModifier
-    val dropTarget = platformFileDrop(dropModifier, node, dispatcher)
+    // A node with a `TearOffKey` can be pulled out into a window of its own, where the
+    // platform window can do that.
+    val dropTarget = platformFileDrop(dropModifier.tearOff(node, table, windowId, depth), node, dispatcher)
     // Where the node is drawn, recorded only while something needs to know: a scroll
     // request, or an open popover placed beside this node. The bounds are a snapshot value
     // so the popover is placed again when only this node moved.
@@ -1439,31 +1442,22 @@ private class WeightedStackPolicy(
     }
 
     private fun IntrinsicMeasureScope.crossIntrinsic(children: List<IntrinsicMeasurable>, main: Int, min: Boolean): Int {
-        val total = weights.mapNotNull { it?.value }.sum()
-        val remaining = if (main == Constraints.Infinity || total <= 0f) {
-            Constraints.Infinity
+        // The sizes measuring will give the weighted children, so the cross size is the one
+        // their content has at the size it is drawn at.
+        val shares = if (main == Constraints.Infinity || weights.all { it == null }) {
+            null
         } else {
             val gap = spacing(this) * (children.size - 1).coerceAtLeast(0)
             val fixed = children.indices.filter { weights[it] == null }.map { index ->
                 val child = children[index]
                 intrinsic(index) { if (horizontal) child.maxIntrinsicWidth(Constraints.Infinity) else child.maxIntrinsicHeight(Constraints.Infinity) }
             }.fold(0L) { sum, value -> sum + value }
-            (main.toLong() - fixed - gap).coerceAtLeast(0).toInt()
+            val remaining = (main.toLong() - fixed - gap).coerceAtLeast(0).toInt()
+            weightedShares(children, weights, remaining, Constraints.Infinity, bounded = true)
         }
         return children.indices.maxOfOrNull { index ->
             val child = children[index]
-            val weight = weights[index]
-            val size = if (weight == null || remaining == Constraints.Infinity) {
-                Constraints.Infinity
-            } else {
-                val available = (remaining * weight.value / total).roundToInt()
-                if (weight.fill) {
-                    val minimum = intrinsic(index) { if (horizontal) child.minIntrinsicWidth(Constraints.Infinity) else child.minIntrinsicHeight(Constraints.Infinity) }
-                    maxOf(available, minimum)
-                } else {
-                    available
-                }
-            }
+            val size = if (shares == null || weights[index] == null) Constraints.Infinity else shares[index]
             intrinsic(index) { if (horizontal) {
                 if (min) child.minIntrinsicHeight(size) else child.maxIntrinsicHeight(size)
             } else {
@@ -1489,7 +1483,7 @@ private class WeightedStackPolicy(
      * floors shrink in proportion, so no child runs past the parent.
      */
     private fun weightedShares(
-        measurables: List<Measurable>,
+        measurables: List<IntrinsicMeasurable>,
         weights: List<ChildWeight?>,
         remaining: Int,
         crossMax: Int,
