@@ -3340,6 +3340,18 @@ Notification::new("세션이 끝났습니다")
     6. 한도를 넘으면 가장 오래 안 보인 문서의 기록부터 없어진다(fr38_the_oldest_hidden_history_goes_first).
     7. 이름이 없는 편집기는 지금과 같다(fr38_an_editor_without_a_document_key_keeps_todays_behaviour).
     8. `DocumentKey`가 속성 태그 280으로 왕복한다(fr38_document_key_round_trips).
+32. **편집기의 오른쪽 버튼 메뉴 (이슈 #1301, [leader 승인] (darkpyonix leader, 2026-12-26, #1301)).** 데스크톱에서 편집기의 글을 오른쪽 버튼으로 누르면 편집기 자신의 텍스트 메뉴 하나가 뜬다. 33.1의 규칙을 그대로 따른다: 기본은 OS 메뉴이고, 앱이 표준 확장점을 덮어쓰면 앱의 것 하나이며, Linux는 디자인 시스템이 그린다. 새 API와 와이어는 없다.
+    - **항목.** 잘라내기, 복사, 붙여넣기, 전체 선택이고 단축키와 같은 동작을 부른다. 대상은 편집기의 문서와 선택이다. 쓸 수 없는 항목은 입력란과 같은 규칙으로 보인다. 선택이 비면 잘라내기와 복사를, 클립보드에 글이 없으면 붙여넣기를 쓸 수 없다.
+    - **선택.** 선택 안을 누르면 선택이 그대로이고, 밖을 누르면 캐럿이 그 자리로 간다. 메뉴 키와 Shift+F10은 캐럿 자리에서 같은 메뉴를 연다.
+    - **하나만.** 편집기를 감싼 `SelectionContainer`나 페이지의 메뉴는 뜨지 않고, 페이지의 글은 선택되지 않는다. 거터를 누르면 텍스트 메뉴가 없다.
+    - **앱의 메뉴.** `ContextMenu` 종류의 `CodePointer`를 Host가 소비하면 아무 메뉴도 뜨지 않고 선택도 그대로다(21번).
+    - **닫기.** Escape와 바깥 누름이 메뉴를 닫고 포커스는 편집기에 남는다.
+    1. 오른쪽 버튼, 전체 선택, 오른쪽 버튼, 복사 뒤 클립보드가 문서 전체다(fr38_the_editors_menu_copies_the_whole_document).
+    2. `SelectionContainer` 안의 편집기에서 메뉴 요청이 하나이고 바깥 글의 선택이 없다(fr38_an_editor_in_a_selection_area_asks_for_one_menu).
+    3. 선택 안을 누르면 선택이 남고, 밖을 누르면 캐럿이 옮겨진다(fr38_a_secondary_press_keeps_the_selection_it_lands_in).
+    4. 빈 선택과 빈 클립보드에서 쓸 수 있는 항목이 입력란과 같다(fr38_the_editors_menu_enables_what_a_field_does).
+    5. Host가 소비한 `ContextMenu`는 메뉴도 선택 변화도 만들지 않는다(fr38_a_consumed_context_menu_shows_none).
+    6. Escape로 닫은 뒤 친 글자가 편집기에 들어간다. 실제 OS 메뉴는 화면에서 확인한다.
 
 #### 38.9 추가 기능의 와이어 (소유자 승인 2026-10-25, 이슈 #30)
 
