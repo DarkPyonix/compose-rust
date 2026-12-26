@@ -525,12 +525,6 @@ jobs:
           restore-keys: |
             kotlin-ios-
 
-      - name: Protocol codec tests on Kotlin/Native (PR-4)
-        working-directory: renderer
-        env:
-          DXC_RETRY_LOG: ${{ runner.temp }}/amper-test-retry.log
-        run: ./scripts/retry-resolution.sh ./kotlin test -m ios
-
       - name: Install what the AVIF decoder is built with
         shell: bash
         run: bash .github/scripts/install-avif-tools.sh
@@ -560,6 +554,16 @@ jobs:
         env:
           DXC_REQUIRE_IOS_SIMULATOR: '1'
         run: bash scripts/tests/ios-lifecycle-simulator.test.sh
+
+      - name: Protocol codec tests on Kotlin/Native (PR-4)
+        # After the smoke tests, and run even when one of them failed: a failure on either
+        # side still fails the job, and neither hides what the other found. Before the
+        # packaging, so nothing is packaged from a renderer whose tests failed.
+        if: ${{ !cancelled() }}
+        working-directory: renderer
+        env:
+          DXC_RETRY_LOG: ${{ runner.temp }}/amper-test-retry.log
+        run: ./scripts/retry-resolution.sh ./kotlin test -m ios
 
       - name: Package the iOS renderer as an XCFramework
         # Both slices in one bundle, which is the only form Xcode links directly. A bare

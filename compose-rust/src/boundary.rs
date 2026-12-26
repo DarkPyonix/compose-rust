@@ -1223,7 +1223,10 @@ impl Host {
             // has to get out while nobody is looking. Only that goes. The components are
             // not rendered and the held frame request is left held, so timers and
             // animations stay suppressed until start delivers it.
+            // A web screen covers the application, so its end usually arrives here. What its
+            // handler changes is drawn once the UI is back.
             self.batch().begin();
+            self.deliver_web_screens();
             self.flush_notifications();
             return self.runtime.batch_mut().finish();
         }
@@ -1235,12 +1238,26 @@ impl Host {
         #[cfg(target_family = "wasm")]
         crate::time::on_frame();
         self.batch().begin();
+        self.deliver_web_screens();
         self.runtime.render(Some(frame_time_nanos));
         self.flush_pending_appends();
         self.flush_messages();
         self.arm_scheduler_wake();
         self.runtime.batch_mut().finish()
     }
+
+    /// Tells the application about a web screen that ended since the last frame.
+    #[cfg(any(test, all(target_os = "android", feature = "webview")))]
+    fn deliver_web_screens(&mut self) {
+        if crate::web_screen::has_ended() {
+            self.runtime
+                .run_in_context(&mut crate::web_screen::deliver_ended);
+        }
+    }
+
+    /// Only an Android application with web content has web screens.
+    #[cfg(not(any(test, all(target_os = "android", feature = "webview"))))]
+    fn deliver_web_screens(&mut self) {}
 
     /// Queues a streamed tail for the next frame. Tokens arriving inside one frame are
     /// merged into a single `AppendText` record, so a token never costs a batch of its own.
@@ -1571,6 +1588,13 @@ impl LaunchBuilder {
     ///
     /// The window that closes last ends the application, except on macOS where the
     /// application stays; [`LaunchBuilder::on_last_window_closed`] chooses.
+    ///
+    /// On Android a window torn off the application is started by the system, in split
+    /// screen or a desktop window, and the system starts it only for an application that
+    /// declares it can run several instances. Turn on this crate's
+    /// `android-multi-instance` feature to declare it:
+    /// `compose-rust = { version = "...", features = ["android-multi-instance"] }`.
+    /// The build cannot see this call, so it does not declare it on its own.
     pub fn windows(mut self) -> Self {
         self.window = self.window.with_windows();
         self
