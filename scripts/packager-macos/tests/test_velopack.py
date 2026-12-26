@@ -12,6 +12,7 @@ import io
 import json
 import os
 import stat
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -42,6 +43,9 @@ FAKE_VPK = textwrap.dedent(
     exe = pack_dir / ("Contents/MacOS" if macos else "") / opt("--mainExe")
     assert exe.is_file(), exe
     windows = exe.suffix == ".exe"
+    # What went into the package, for the tests: each program's name and whether it runs.
+    out.with_name(out.name + "-programs.json").write_text(json.dumps(
+        {p.name: os.access(p, os.X_OK) for p in exe.parent.iterdir() if p.is_file()}))
     def name(kind):
         if windows and channel == "win":
             return f"{pack_id}-{version}-{kind}.nupkg"
@@ -353,6 +357,58 @@ class StandInVpkTests(unittest.TestCase):
         self.assertTrue(result["msi"].endswith("dev.darkpyonix.fixture-win.msi"))
         self.assertTrue(result["full_nupkg"].endswith("dev.darkpyonix.fixture-1.0.0-full.nupkg"))
         self.assertTrue((out / "dev.darkpyonix.fixture-win" "-Setup.exe").is_file())
+
+    def second_program(self, name="fixture-helper"):
+        path = self.scratch / "built" / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(b"\x7fELF")
+        return path
+
+    def test_fr22_6_7_a_second_program_is_packed_beside_the_first(self):
+        helper, other = self.second_program(), self.second_program("other")
+        extra = ["--extra-executable", str(helper), "--extra-executable", str(other)]
+        for target_os, suffix in (("linux", ""), ("windows", ".exe")):
+            out = self.scratch / target_os
+            self.pack(target_os, "1.0.0", out, extra=extra)
+            packed = json.loads((self.scratch / f"{target_os}-programs.json").read_text())
+            self.assertEqual(
+                packed, {f"{n}{suffix}": True for n in ("velopack-fixture", "fixture-helper", "other")}
+            )
+
+    def test_fr22_6_7_a_second_program_that_cannot_be_packed_is_refused(self):
+        clash = self.second_program("Velopack-Fixture")
+        twice = self.second_program()
+        updater = self.second_program("UpdateNix")
+        for paths, says in (
+            ([clash], "take the place of"),
+            ([twice, twice], "take the place of"),
+            ([updater], "take the place of"),
+            ([self.scratch / "missing"], "does not exist"),
+        ):
+            extra = [word for path in paths for word in ("--extra-executable", str(path))]
+            with self.assertRaisesRegex(package_velopack.VelopackError, says):
+                self.pack("linux", "1.0.0", self.scratch / "refused", extra=extra)
+
+    @unittest.skipUnless(sys.platform == "darwin", "makes and signs a .app")
+    def test_fr22_6_12_a_second_program_is_signed_in_the_app_an_update_delivers(self):
+        for name in ("fixture", "fixture-helper"):
+            path = self.scratch / name
+            path.write_bytes(Path("/bin/echo").read_bytes())
+            path.chmod(0o755)
+        out = self.scratch / "mac"
+        code, stdout, stderr = run_main([
+            "--pack-id", "dev.darkpyonix.fixture", "--pack-version", "1.0.0", "--pack-title", "Fixture",
+            "--executable", str(self.scratch / "fixture"),
+            "--extra-executable", str(self.scratch / "fixture-helper"),
+            "--output-dir", str(out), "--target-os", "macos", "--vpk", str(self.vpk),
+        ])
+        self.assertEqual(code, 0, stderr)
+        unpacked = self.scratch / "unpacked"
+        subprocess.run(["ditto", "-x", "-k", json.loads(stdout)["portable"], str(unpacked)], check=True)
+        helper = unpacked / "Fixture.app" / "Contents" / "MacOS" / "fixture-helper"
+        self.assertEqual(subprocess.run([str(helper), "runs"], capture_output=True, text=True).stdout, "runs\n")
+        subprocess.run(["codesign", "--verify", "--strict", str(helper)], check=True)
+        subprocess.run(["codesign", "--verify", "--deep", "--strict", str(unpacked / "Fixture.app")], check=True)
 
     @unittest.skipUnless(sys.platform == "darwin", "makes and signs a .app and a .dmg")
     def test_fr22_6_12_the_dmg_holds_the_app_vpk_signed(self):

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### An app's second program reaches Velopack's packages
+
+`scripts/package-velopack.py` packed one executable, so an app that starts another program from beside its own lost it in `Setup.exe`, the `.msi`, the `.dmg`, the AppImage and every update. `--extra-executable PATH`, repeatable, now packs it too, signed with the app on macOS. See [#1298](https://github.com/DarkPyonix/compose-rust/issues/1298).
+
 ### AVIF pictures are drawn on Windows
 
 No AVIF was read in a Windows app: the renderer's decoders were linked in, but the code that registers them was left out by the compiler. It is now kept, and the renderer's build fails if it goes missing.
