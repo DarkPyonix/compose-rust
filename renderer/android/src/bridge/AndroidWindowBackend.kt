@@ -7,11 +7,13 @@ import android.app.PendingIntent
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Point
 import android.graphics.Rect
 import android.os.Build
+import android.provider.Settings
 import android.view.DragEvent
 import android.view.View
 import dev.darkpyonix.composerust.protocol.ColorScheme
@@ -188,8 +190,8 @@ class AndroidActivityWindow(
  * system started the process to revive a window ([startedAsWindow]) it binds to none, and the
  * next start from the launcher draws it ([MobileWindowStarts]). Each subsequent `Window` node
  * launches a new document Activity with `FLAG_ACTIVITY_NEW_DOCUMENT | FLAG_ACTIVITY_MULTIPLE_TASK`
- * (and `FLAG_ACTIVITY_LAUNCH_ADJACENT` on API 24+ when in multi-window mode), carrying the
- * `Window` node id and `RestoreKey` in its Intent extras.
+ * (and `FLAG_ACTIVITY_LAUNCH_ADJACENT` on API 24+, except for a window with a place of its own
+ * where the system has free-form windows), carrying the `Window` node id and `RestoreKey` in its Intent extras.
  */
 class AndroidWindowBackend(
     private var rootActivity: Activity? = null,
@@ -251,10 +253,14 @@ class AndroidWindowBackend(
         }
 
         if (!supportsMultipleWindows || currentRoot == null) return null
+        // A window asked for beside this one goes in the other half of a split, and its place and
+        // size are forgotten. So where the system has free-form windows, a window with a place
+        // asks for that place alone. Elsewhere a place means nothing and the split is asked for.
+        val placed = if (hasFreeFormWindows(currentRoot)) launchBoundsOptions(currentRoot, config) else null
         val targetClass = windowActivityClass ?: currentRoot::class.java
         val intent = Intent(currentRoot, targetClass).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && placed == null) {
                 addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
             }
             putExtra(EXTRA_WINDOW_NODE_ID, config.nodeId)
@@ -262,12 +268,7 @@ class AndroidWindowBackend(
             putExtra(EXTRA_WINDOW_RESTORE_KEY, config.restoreKey)
         }
         return try {
-            val options = launchBoundsOptions(currentRoot, config)
-            if (options != null) {
-                currentRoot.startActivity(intent, options)
-            } else {
-                currentRoot.startActivity(intent)
-            }
+            if (placed != null) currentRoot.startActivity(intent, placed) else currentRoot.startActivity(intent)
             val window = AndroidActivityWindow(
                 nodeId = config.nodeId,
                 restoreKey = config.restoreKey,
@@ -282,6 +283,18 @@ class AndroidWindowBackend(
             null
         }
     }
+
+    /**
+     * Whether the system gives applications free-form windows: a device built for them, or one
+     * where the developer option switched them on. The system decides it from the same two.
+     */
+    private fun hasFreeFormWindows(activity: Activity): Boolean =
+        activity.packageManager.hasSystemFeature(PackageManager.FEATURE_FREEFORM_WINDOW_MANAGEMENT) ||
+            try {
+                Settings.Global.getInt(activity.contentResolver, "enable_freeform_support", 0) != 0
+            } catch (_: SecurityException) {
+                false
+            }
 
     private fun launchBoundsOptions(activity: Activity, config: PlatformWindowConfig): android.os.Bundle? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return null
