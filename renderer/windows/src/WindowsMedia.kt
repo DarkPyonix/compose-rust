@@ -242,9 +242,11 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
     /** A picture is due that [frame] has not taken yet. */
     private var pictureDue = false
 
-    /** How long copying the pictures out of the bitmap has taken so far, for the check of a frame's cost. */
-    internal var copyNanos = 0L
-        private set
+    /**
+     * Told of each picture taken, for the check of a frame's cost: the nanoseconds Media
+     * Foundation took to convert it into the bitmap, and those of copying it out of there.
+     */
+    internal var onPictureTaken: ((convertNanos: Long, copyNanos: Long) -> Unit)? = null
 
     /** Made without a sound output, because the machine has none. */
     private var silent = false
@@ -461,9 +463,11 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
             val target = bitmapFor(width, height) ?: return@memScoped null
             val rect = allocArray<IntVar>(4)
             rect[0] = 0; rect[1] = 0; rect[2] = width; rect[3] = height
+            val converting = kotlin.time.TimeSource.Monotonic.markNow()
             val transferred = method(engine, 43).reinterpret<CFunction<(COpaquePointer?, COpaquePointer?, COpaquePointer?, COpaquePointer?, COpaquePointer?) -> Int>>()(
                 engine, target, null, rect, null,
             )
+            val convertNanos = converting.elapsedNow().inWholeNanoseconds
             if (transferred < 0) return@memScoped null
             val stride = width * 4
             // Copied once, into memory Skia owns: the image takes it as it is, where an array
@@ -474,8 +478,9 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
                 val copied = method(target, 7).reinterpret<CFunction<(COpaquePointer?, COpaquePointer?, UInt, UInt, COpaquePointer?) -> Int>>()(
                     target, null, stride.toUInt(), (stride * height).toUInt(), interpretCPointer<ByteVar>(pixels.writableData()),
                 )
-                copyNanos += copying.elapsedNow().inWholeNanoseconds
+                val copyNanos = copying.elapsedNow().inWholeNanoseconds
                 if (copied < 0) return@memScoped null
+                onPictureTaken?.invoke(convertNanos, copyNanos)
                 SkiaMediaFrame(
                     Image.makeRaster(ImageInfo(width, height, ColorType.BGRA_8888, ColorAlphaType.OPAQUE), pixels, stride),
                 )
