@@ -18,7 +18,7 @@ import kotlin.math.roundToInt
 const val FORK_MENU_ICON_POINTS = 16
 
 /** A menu icon's side in the window's pixels at [scale] (pixels per point). */
-fun forkMenuIconPixels(scale: Float): Int = (FORK_MENU_ICON_POINTS * scale).roundToInt().coerceAtLeast(1)
+internal fun forkMenuIconPixels(scale: Float): Int = (FORK_MENU_ICON_POINTS * scale).roundToInt().coerceAtLeast(1)
 
 /**
  * [request]'s entries as the fork's. An entry's icon is the picture [OsMenuRequest.iconArt]
@@ -26,7 +26,7 @@ fun forkMenuIconPixels(scale: Float): Int = (FORK_MENU_ICON_POINTS * scale).roun
  * symbol. The order is kept, separators included, so the fork's answer is a path into
  * [OsMenuRequest.entries] as [OsMenuResult.Chosen] counts it.
  */
-fun forkPopupMenuEntries(request: OsMenuRequest, iconPixels: Int): List<PopupMenuEntry> {
+internal fun forkPopupMenuEntries(request: OsMenuRequest, iconPixels: Int): List<PopupMenuEntry> {
     val drawn = HashMap<IconRole, PopupMenuIcon?>()
     fun icon(role: IconRole?): PopupMenuIcon? {
         val art = request.iconArt ?: return null
@@ -59,7 +59,7 @@ fun forkPopupMenuEntries(request: OsMenuRequest, iconPixels: Int): List<PopupMen
 }
 
 /** [request]'s anchor as the fork's: the same window pixels, the start edge by layout direction. */
-fun forkPopupMenuAnchor(request: OsMenuRequest): PopupMenuAnchor = PopupMenuAnchor(
+internal fun forkPopupMenuAnchor(request: OsMenuRequest): PopupMenuAnchor = PopupMenuAnchor(
     x = request.anchor.x.toFloat(),
     y = request.anchor.y.toFloat(),
     width = request.anchor.width.toFloat(),
@@ -71,7 +71,7 @@ fun forkPopupMenuAnchor(request: OsMenuRequest): PopupMenuAnchor = PopupMenuAnch
  * [bitmap] as the fork's menu picture: premultiplied eight-bit red, green, blue and alpha, rows
  * unpadded. [ImageBitmap.readPixels] answers unpremultiplied ARGB. Null for an empty bitmap.
  */
-fun forkPopupMenuIcon(bitmap: ImageBitmap): PopupMenuIcon? {
+internal fun forkPopupMenuIcon(bitmap: ImageBitmap): PopupMenuIcon? {
     val width = bitmap.width
     val height = bitmap.height
     if (width <= 0 || height <= 0) return null

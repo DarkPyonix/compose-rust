@@ -7,7 +7,9 @@
 # from the release a dispatch names. Building them here would repeat a build of tens of
 # minutes on every edit to the guide, and the pages served are then the ones from a tagged
 # commit of main. A sample that has a src/main.rs but no page in the archive fails the run,
-# so a broken web build is reported rather than hidden behind a missing link.
+# so a broken web build is reported rather than hidden behind a missing link. In a run that
+# deploys nothing, a sample added after that release is only warned about: its page cannot
+# exist until the next release.
 #
 # Only main deploys. A pull request or a dispatch on another branch assembles the same
 # site and uploads it as the run's artifact, so the result can be checked without
@@ -71,12 +73,22 @@ jobs:
           echo "$result" >> "$GITHUB_OUTPUT"
 
       - name: Put every sample under samples/
+        env:
+          DEPLOYS: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+          RELEASE: ${{ steps.fetch.outputs.release }}
         run: |
           set -euo pipefail
           cp -R docs/guide "$RUNNER_TEMP/site"
+          released=()
+          if [[ "$DEPLOYS" != true ]]; then
+            git fetch --quiet --depth 1 origin "refs/tags/$RELEASE"
+            git ls-tree -r --name-only FETCH_HEAD samples/ |
+              sed -n 's#^samples/\([^/]*\)/src/main\.rs$#\1#p' > "$RUNNER_TEMP/released-samples"
+            released=("$RUNNER_TEMP/released-samples")
+          fi
           .github/scripts/pages/place-web-samples.sh \
-            "$RUNNER_TEMP/web-samples/samples-web.tar.gz" "$RUNNER_TEMP/site"
-          echo "Sample pages from release ${{ steps.fetch.outputs.release }}." >> "$GITHUB_STEP_SUMMARY"
+            "$RUNNER_TEMP/web-samples/samples-web.tar.gz" "$RUNNER_TEMP/site" ${released[@]+"${released[@]}"}
+          echo "Sample pages from release $RELEASE." >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-pages-artifact@v3
         with:
