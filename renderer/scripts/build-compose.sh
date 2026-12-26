@@ -87,10 +87,14 @@ set -euo pipefail
 # Past 295ea31 the Compose sources change in a text field's Password semantics following its
 # visual transformation, and the design systems carry the stack frame colour roles (fork #415,
 # #417), which the token test reads at this commit.
+# It is now 6b5f808a, that commit with one fix on top (fork #468, #469): work Compose has queued
+# runs once even when a flush starts inside another, as it does while macOS holds the thread in a
+# text field's menu. Before it, frames drawn under the menu opened the menu again and the
+# application ended. The window and Windows pins below are the same commit.
 # The fork releases all of it as 1.13.0-rc01-ext.2, the version every line publishes as
 # (COMPOSE_AS below).
 FORK="https://github.com/thisisthepy/compose-multiplatform-core-extended.git"
-REVISION="e43318fb54003c7fb9a97d767a608ad9a5a9271b"
+REVISION="6b5f808afdd36eea375d63f86fd9a30ec159091a"
 # The window modules and skiko's builds are not Compose sources: the renderer builds them from
 # this commit (scripts/fetch-fork-window.sh and fetch-fork-skiko.sh) into artifacts of its own,
 # so they can move without moving the Compose build above. This is the tip of the fork's
@@ -180,7 +184,7 @@ REVISION="e43318fb54003c7fb9a97d767a608ad9a5a9271b"
 # height of its plain title bar with its caption (fork #427), and the fork's scripts download
 # from Maven Central through the build's mirror (fork #428).
 # The window modules publish on the same line, 1.13.0-rc01-ext.2 (publish-window.sh).
-WINDOW_REVISION="e43318fb54003c7fb9a97d767a608ad9a5a9271b"
+WINDOW_REVISION="6b5f808afdd36eea375d63f86fd9a30ec159091a"
 # The commit the Windows build takes. It was its own pin while the Windows Compose lived on a
 # branch apart from the Compose pin; the fork's `extended` now holds mingwX64 for every Compose UI
 # module, the skiko build for mingwX64 (extended/skiko/build-skiko-mingw.sh, which also compiles
@@ -188,7 +192,7 @@ WINDOW_REVISION="e43318fb54003c7fb9a97d767a608ad9a5a9271b"
 # pin's commit, as the window pin is: e43318fb, the merge of fork #417.
 # The name stays so the Windows pin can move apart again. compose-fork-mingw.changes lists
 # what this commit must hold, and scripts/tests/compose-fork.test.sh checks both pins.
-MINGW_REVISION="e43318fb54003c7fb9a97d767a608ad9a5a9271b"
+MINGW_REVISION="6b5f808afdd36eea375d63f86fd9a30ec159091a"
 # What the pinned commit publishes as: its gradle.properties gives every library line a version
 # of the form <upstream version>-ext.<N>. The renderer modules ask for these by name, and
 # scripts/tests/fork-versions.test.sh checks that they do; this script checks the pinned
