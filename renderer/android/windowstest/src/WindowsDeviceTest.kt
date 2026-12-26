@@ -269,12 +269,15 @@ class WindowsDeviceTest {
             if (condition()) return
             SystemClock.sleep(200)
         }
-        throw AssertionError("${message()}\n${whatIsShown()}")
+        val then = whatIsShown()
+        // Every window counts its own seconds, so one whose count stands still is not drawing.
+        SystemClock.sleep(2_500)
+        throw AssertionError("${message()}\n$then\n2.5 s later:\n${whatIsShown()}")
     }
 
     /** What every window shows, for a failure that has to be understood without the screen. */
     private fun whatIsShown(): String = buildString {
-        append("On the screen, tasks ${taskBounds()}:")
+        append("On the screen, tasks ${taskBounds()}, Activities ${activityStates()}:")
         for (node in device.findObjects(By.pkg(APP))) {
             try {
                 val said = node.text ?: node.contentDescription ?: continue
@@ -304,6 +307,13 @@ class WindowsDeviceTest {
 
     /** The Activity objects of the application, by identity: a recreated Activity is another one. */
     private fun activityInstances(): Set<String> = all("dumpsys activity $APP", """Local Activity (\w+) State""").toSet()
+
+    /** Whether each Activity object is resumed and whether it is stopped, as it says itself. */
+    private fun activityStates(): List<String> =
+        Regex("""Local Activity (\w+) State:[\s\S]*?(mResumed=\w+ mStopped=\w+)""")
+            .findAll(device.executeShellCommand("dumpsys activity $APP"))
+            .map { "${it.groupValues[1]} ${it.groupValues[2]}" }
+            .toList()
 
     /** Where each root task is, in pixels of the screen. */
     private fun taskBounds(): Map<Int, Rect> =
