@@ -59,12 +59,12 @@ pub use crate::runtime::{application, launch};
 pub use crate::schema::SemanticsRole as Role;
 pub use crate::schema::{
     Alignment, Arrangement, BackgroundRepeat, ButtonKind, ButtonVariant, Color, ColorRole,
-    ColorScheme, CompactNavigation, ContentScale, DesignSystem, HorizontalAlignment, IconRole,
-    ImagePlayback, Key, MaterialRole, MessageDuration, MessageHorizontal, MessagePlacement,
-    MessageVertical, MotionRole, Paint, PopoverAlign, PopoverPlacement, ScrollbarWidth,
-    SemanticsRole, ShapeRole, SheetDetents, SheetPresentation, Snap, SpaceRole, StepPosition,
-    TextAlign, TextInputKind, TextOverflow, Theme, Timing, TypeRole, VerticalAlignment,
-    WindowHeightClass, WindowSizeClass,
+    ColorScheme, CompactNavigation, ContentScale, DesignSystem, EdgeEffect, HorizontalAlignment,
+    IconRole, ImagePlayback, Key, MaterialRole, MessageDuration, MessageHorizontal,
+    MessagePlacement, MessageVertical, MotionRole, Paint, PopoverAlign, PopoverPlacement,
+    ScrollbarWidth, SemanticsRole, ShapeRole, SheetDetents, SheetPresentation, Snap, SpaceRole,
+    StepPosition, TextAlign, TextInputKind, TextOverflow, Theme, Timing, TypeRole,
+    VerticalAlignment, WindowHeightClass, WindowSizeClass,
 };
 pub use crate::schema::{ListKind, ParagraphRole};
 pub use crate::spans::TextSpans;

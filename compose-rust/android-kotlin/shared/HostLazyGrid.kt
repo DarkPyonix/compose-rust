@@ -118,6 +118,9 @@ internal fun HostLazyGrid(
         modifier = sized.edgeWheel(node, table, state, vertical = true),
         state = state,
         contentPadding = PaddingValues(bottom = barReserve),
+        overscrollEffect = rememberHostEdgeEffect(node, vertical = true) {
+            state.canScrollForward || state.canScrollBackward
+        },
     ) {
         items(
             count = itemCount,

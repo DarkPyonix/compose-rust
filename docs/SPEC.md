@@ -4913,6 +4913,66 @@ toolkit이 다른 내용 위에 띄워 그리는 면은 전부 Compose의 `Popup
 8. 닫히는 면이 Host로 보내는 이벤트가 이 항목 전과 같은 때에 같은 수로 갑니다(`fr98_dismissal_events_do_not_wait_for_the_exit`).
 9. 화면 확인(수동): Ember의 화면에서 메뉴, 드롭다운, `Popover`, `Dialog`, `Sheet`를 열고 닫아 같은 OS의 네이티브 앱과 나란히 봅니다. 화면 녹화를 PR에 붙입니다.
 
+### FR-99 스크롤 가장자리 너머의 당김은 디자인 시스템의 효과로 보입니다 (`Agreed`, [owner, 2026-12-12], [leader, 2026-12-13])
+
+소유자 보고(2026-12-12, 원문):
+
+> "스크롤되는 애니메이션같은거도 전부 없던데 대체 compose를 썼는데 왜 이렇게 된건지"
+
+측정(2026-12-13, macOS arm64, Kotlin/Native Renderer 최적화 빌드, `samples/todo`, 75Hz): 휠 한 칸과 트랙패드 팬은 프레임마다 움직입니다. 그러나 목록의 맨 위에서 트랙패드로 98px를 더 당기면 88-91프레임 가운데 한 픽셀도 달라지지 않습니다. 같은 OS의 네이티브 목록은 손가락을 따라 늘어났다가 돌아옵니다. 데스크톱의 Compose에는 가장자리 효과가 없고, toolkit도 채우지 않았습니다. 이 항목이 그것입니다.
+
+대상은 스크롤하는 컨테이너 전부입니다. `ScrollColumn`, `ScrollRow`, `LazyColumn`, `LazyRow`, `LazyGrid`, 그리고 앞으로 더해지는 스크롤 컨테이너입니다. `CodeEditor`와 `TextField`의 안쪽 스크롤은 대상이 아닙니다. 네이티브 편집기도 글자 영역은 튕기지 않습니다.
+
+#### 99.1 값
+
+값은 디자인 시스템의 것입니다. `ComponentRules`에 `edgeEffect()` 하나를 더합니다.
+
+| 디자인 시스템 | 효과 |
+| --- | --- |
+| Cupertino, Liquid Glass | **고무줄.** 내용이 당긴 방향으로 따라 움직이되 당길수록 덜 움직이고, 놓으면 제자리로 돌아옵니다 |
+| Material 3 | **늘어남.** 내용이 당긴 가장자리에 붙은 채 스크롤 축으로 늘어나고, 놓으면 돌아옵니다(Android 12 이후의 모습) |
+| Fluent | 없음 |
+| GNOME, Breeze, Deepin | 없음 |
+
+- Cupertino, Liquid Glass, Material 3, Fluent의 값은 리더의 결정입니다(2026-12-13). GNOME, Breeze, Deepin의 "없음"은 이 항목을 쓰면서 둔 기본값이고, 세 시스템의 네이티브 목록을 화면에서 확인한 뒤 바꿀 수 있습니다.
+- **고무줄의 이동량.** 가장자리 너머로 당긴 거리가 `x`, 스크롤 축의 뷰포트 길이가 `d`일 때 내용은 `(1 - 1 / (x * 0.55 / d + 1)) * d`만큼 움직입니다. 그래서 아무리 당겨도 뷰포트 길이를 넘지 않습니다. 돌아오는 움직임은 FR-24의 `Standard` 역할의 길이와 곡선입니다.
+- **늘어남의 크기.** 내용은 당긴 가장자리를 기준점으로 스크롤 축에서만 커집니다. 배율은 `1 + min(x / d, 1) * 0.1`입니다. 돌아오는 움직임은 `Standard` 역할입니다. Android에서 Material 3는 플랫폼의 늘어남 효과를 그대로 씁니다. Compose가 이미 주는 것이기 때문입니다.
+- **무엇이 당김인가.** 손가락이 닿아 있는 입력만 효과를 움직입니다. 터치의 끌기와 트랙패드의 팬입니다(FR-80.1의 `source = Drag`). 마우스 휠은 효과를 움직이지 않습니다. 네이티브 목록도 휠에는 튕기지 않습니다.
+- **플링이 가장자리에 닿으면** 고무줄은 남은 속도로 가장자리를 넘어갔다가 돌아오고, 늘어남은 남은 속도만큼 늘어났다가 돌아옵니다. 효과가 없는 시스템에서는 지금처럼 가장자리에서 멈춥니다.
+- 스크롤할 것이 없는 축(내용이 뷰포트보다 짧음)에서는 효과도 없습니다.
+- **모션 줄이기에서도 당기는 동안은 같습니다.** 손가락을 따라가는 움직임은 재생이 아니기 때문입니다. 돌아오는 움직임만 길이가 0이 됩니다.
+
+#### 99.2 상태와 보고
+
+- 효과의 상태는 Renderer의 것입니다(D5). 당기는 동안과 돌아오는 동안 프레임마다 Host를 부르지 않습니다.
+- **Host가 보는 스크롤 위치는 범위를 벗어나지 않습니다.** `ScrollChanged`의 오프셋(FR-80)은 효과가 내용을 얼마나 옮겼든 0과 최댓값 사이입니다. 효과는 그리기에만 적용됩니다.
+- FR-80.1의 순서는 그대로입니다. `PostScroll`이 효과보다 먼저 오고, Host가 가져간 이동량은 효과에 가지 않습니다(80.1의 수용 기준 10). 그래서 당겨서 새로 고치는 화면은 효과 없이 자기 것을 그릴 수 있습니다.
+- 효과가 내용을 옮긴 동안에도 누르기와 포커스는 그려진 자리를 따릅니다.
+
+#### 99.3 끄기
+
+애플리케이션은 컨테이너마다 효과를 끌 수 있습니다.
+
+- 새 속성 `EdgeEffect`(속성 태그 **279**), `EdgeEffect` 태그 하나입니다. `Auto = 0`은 디자인 시스템의 효과이고 `None = 1`은 효과 없음입니다. 없거나 0이면 `Auto`이고, 이쪽이 모르는 태그는 `Auto`로 읽습니다.
+- Rust에서는 스크롤 컨테이너의 `edge_effect: EdgeEffect`입니다. 기본값은 `Auto`이고 기본값은 보내지 않습니다.
+- 효과를 다른 것으로 바꾸는 값은 두지 않습니다. 어떤 효과인지는 디자인 시스템의 답입니다.
+- `PropertyKind`가 하나 늘어 스키마 해시가 바뀌고, 프로토콜 벡터를 다시 만듭니다.
+
+수용 기준:
+
+1. Cupertino와 Liquid Glass에서 맨 위에 있는 목록을 `Drag`로 `x`만큼 더 당기면 내용이 99.1의 식만큼 내려가 그려지고, 놓은 뒤 `Standard`의 길이가 지나면 제자리입니다(`fr99_rubber_band_follows_the_pull_and_returns`).
+2. Material 3에서 같은 당김에 내용이 맨 위 가장자리를 기준으로 99.1의 배율로 늘어나고, 놓으면 돌아옵니다(`fr99_stretch_scales_from_the_pulled_edge_and_returns`).
+3. Fluent, GNOME, Breeze, Deepin에서는 같은 당김에 그림이 달라지지 않습니다(`fr99_systems_without_an_edge_effect_draw_nothing`).
+4. 마우스 휠로 가장자리 너머를 굴리면 어느 시스템에서도 그림이 달라지지 않습니다(`fr99_a_wheel_does_not_move_the_edge_effect`).
+5. `EdgeEffect`가 `None`인 컨테이너는 Cupertino에서도 당김에 그림이 달라지지 않습니다(`fr99_edge_effect_none_turns_it_off`).
+6. 당기는 동안과 돌아오는 동안 Host로 가는 `ScrollChanged`의 오프셋은 0 아래로 내려가지 않고, 효과 때문에 늘어나는 Host 호출이 없습니다(`fr99_the_reported_offset_stays_in_range`).
+7. `PostScroll`을 다 가져가는 핸들러가 있으면 효과는 움직이지 않습니다(`fr99_consumed_post_scroll_leaves_the_edge_effect_still`).
+8. 플링이 가장자리에 닿으면 고무줄은 가장자리를 넘었다가 돌아옵니다(`fr99_a_fling_into_the_edge_overshoots_and_returns`).
+9. 모션 줄이기에서 당기는 동안의 그림은 기준 1, 2와 같고, 놓은 다음 그림은 제자리입니다(`fr99_reduced_motion_returns_at_once`).
+10. Rust에서 `edge_effect`를 주지 않으면 `EdgeEffect`가 가지 않고, `None`을 주면 태그 1이 갑니다(`fr99_edge_effect_is_sent_only_when_set`).
+11. 화면 확인(수동): macOS에서 Liquid Glass의 `samples/todo` 목록을 트랙패드로 맨 위와 맨 아래 너머로 당겨 같은 OS의 네이티브 목록과 나란히 봅니다. 화면 녹화를 PR에 붙입니다.
+
+
 ### FR-53 한 프로세스의 여러 창 (`Agreed`, 소유자 승인 2026-10-26, 이슈 #355, #931)
 
 > **1.0 작업(소유자, 2026-11-21).** Android, iOS, iPadOS의 여러 창(53.9)은 1.0에 들어갑니다. iOS/iPadOS(`IosWindowBackend`)와 Android(`AndroidWindowBackend`) 백엔드가 구현되었습니다(이슈 #931).

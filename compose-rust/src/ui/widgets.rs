@@ -22,7 +22,7 @@ use crate::fonts::FontRefs;
 use crate::runtime::composer::{EventCallback, OwnedAttr};
 use crate::schema::{
     Alignment, Arrangement, ButtonKind, ButtonVariant, ColorRole, CompactNavigation, ContentScale,
-    HorizontalAlignment, IconRole, ImagePlayback, OverflowWrap, Paint, PopoverAlign,
+    EdgeEffect, HorizontalAlignment, IconRole, ImagePlayback, OverflowWrap, Paint, PopoverAlign,
     PopoverPlacement, ScrollbarWidth, SheetDetents, SheetPresentation, SlotRole, Snap, SpaceRole,
     TextAlign, TextOverflow, TypeRole, VerticalAlignment, WidgetKind, WordBreak,
 };
@@ -1064,6 +1064,7 @@ macro_rules! scroll_container {
             scroll_state: Option<ScrollState>,
             snap: Snap,
             scrollbar: ScrollbarWidth,
+            edge_effect: EdgeEffect,
             pointer: Option<PointerSubscription>,
             nested_scroll: Option<NestedScrollSubscription>,
             on_click: Option<Box<dyn FnMut()>>,
@@ -1078,6 +1079,7 @@ macro_rules! scroll_container {
                 scroll_state: None,
                 snap: Snap::None,
                 scrollbar: ScrollbarWidth::Auto,
+                edge_effect: EdgeEffect::Auto,
                 pointer: None,
                 nested_scroll: None,
                 on_click: None,
@@ -1116,10 +1118,19 @@ macro_rules! scroll_container {
                 self
             }
 
+            /// Whether pulling the container past its end shows the design system's
+            /// edge effect. `EdgeEffect::Auto`, the default, shows it; `None` shows
+            /// nothing. Which effect it is stays the design system's answer.
+            pub(crate) fn edge_effect(mut self, edge_effect: EdgeEffect) -> Self {
+                self.edge_effect = edge_effect;
+                self
+            }
+
             fn compose(&mut self, content: impl FnOnce()) {
                 let modifier = std::mem::take(&mut self.modifier);
                 let snap = self.snap;
                 let scrollbar = self.scrollbar;
+                let edge_effect = self.edge_effect;
                 let scroll_state = self.scroll_state.take();
                 let pointer = self.pointer.take();
                 let mut listeners = Vec::new();
@@ -1144,6 +1155,13 @@ macro_rules! scroll_container {
                             attrs.push((
                                 "scrollbar_width",
                                 OwnedAttr::Int(i64::from(u16::from(scrollbar))),
+                            ));
+                        }
+                        // The design system's effect is the default and is not sent.
+                        if edge_effect != EdgeEffect::Auto {
+                            attrs.push((
+                                "edge_effect",
+                                OwnedAttr::Int(i64::from(u16::from(edge_effect))),
                             ));
                         }
                         attrs.append(&mut subscription);

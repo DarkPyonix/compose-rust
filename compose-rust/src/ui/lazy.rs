@@ -102,6 +102,7 @@ pub(crate) struct LazyList {
     on_motion_finished: Option<Box<dyn FnMut(MotionFinished)>>,
     state: Option<LazyListState>,
     nested_scroll: Option<NestedScrollSubscription>,
+    edge_effect: crate::schema::EdgeEffect,
     done: bool,
 }
 
@@ -131,6 +132,7 @@ impl LazyList {
             on_motion_finished: None,
             state: None,
             nested_scroll: None,
+            edge_effect: crate::schema::EdgeEffect::Auto,
             done: false,
         }
     }
@@ -162,6 +164,13 @@ impl LazyList {
         handler: impl FnMut(MotionFinished) + 'static,
     ) -> Self {
         self.on_motion_finished = Some(Box::new(handler));
+        self
+    }
+
+    /// Whether pulling the list past its end shows the design system's edge effect.
+    /// `EdgeEffect::None` turns it off; the default shows it.
+    pub(crate) fn edge_effect(mut self, edge_effect: crate::schema::EdgeEffect) -> Self {
+        self.edge_effect = edge_effect;
         self
     }
 
@@ -214,6 +223,7 @@ impl LazyList {
         let intervals = Rc::new(scope.intervals);
         let mut listeners = vec![("onrangerequest", listener)];
         motion_input(self.on_motion_finished.take(), &mut listeners);
+        let edge_effect = self.edge_effect;
         let mut subscription = Attrs::new();
         nested_scroll_input(self.nested_scroll.take(), &mut subscription, &mut listeners);
         // A grid scrolls down like a column. Without a state the list hears no scroll
@@ -245,6 +255,13 @@ impl LazyList {
                         "min_column_width",
                         min_column_width
                             .map_or(OwnedAttr::None, |dp| OwnedAttr::Float(f64::from(dp))),
+                    ));
+                }
+                // The design system's effect is the default and is not sent.
+                if edge_effect != crate::schema::EdgeEffect::Auto {
+                    attrs.push((
+                        "edge_effect",
+                        OwnedAttr::Int(i64::from(u16::from(edge_effect))),
                     ));
                 }
                 attrs.append(&mut subscription);

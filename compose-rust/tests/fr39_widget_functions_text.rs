@@ -265,6 +265,7 @@ mod functions {
             Some(|_: MotionFinished| {}),
             remember_lazy_list_state(),
             None::<(NestedScrollKinds, fn(NestedScroll))>,
+            compose_rust::ui::EdgeEffect::Auto,
             |list| {
                 list.item(|| {
                     Text!("header");
@@ -279,6 +280,7 @@ mod functions {
             None::<fn(MotionFinished)>,
             None::<LazyListState>,
             None::<(NestedScrollKinds, fn(NestedScroll))>,
+            compose_rust::ui::EdgeEffect::Auto,
             |list| list.items(2, |_| {}),
         );
         LazyGrid(
@@ -288,6 +290,7 @@ mod functions {
             None::<fn(MotionFinished)>,
             Some(LazyListState::new()),
             None::<(NestedScrollKinds, fn(NestedScroll))>,
+            compose_rust::ui::EdgeEffect::Auto,
             |list| list.items(2, |_| {}),
         );
     }

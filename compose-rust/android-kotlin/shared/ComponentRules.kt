@@ -40,6 +40,9 @@ import dev.darkpyonix.composerust.foundation.code.UnderlineShape
  * expressive ladder, which is the part of this that a reader sees first.
  */
 internal object Material3Rules : ComponentRules {
+    /** A list pulled past its end stretches, as Android's have since Android 12. */
+    override fun edgeEffect(theme: ResolvedTheme): EdgeEffectKind = EdgeEffectKind.Stretch
+
     /**
      * Google's Calculator draws its keys round: a circle where the cell is square and a
      * pill where it is wider, the full shape every Material 3 button rests at.
@@ -646,6 +649,9 @@ internal object Material3Rules : ComponentRules {
  * shadow at all, and the press feedback is a dim, not a ripple.
  */
 internal object CupertinoRules : ComponentRules {
+    /** A list pulled past its end follows the finger and springs back. */
+    override fun edgeEffect(theme: ResolvedTheme): EdgeEffectKind = EdgeEffectKind.RubberBand
+
     /**
      * Apple's Calculator keys are circles, half the short side in radius, rather than the
      * continuous rounded rectangle a button on a page is.
@@ -3575,6 +3581,9 @@ internal object DeepinRules : ComponentRules {
  * is where that decision lives.
  */
 internal object LiquidGlassRules : ComponentRules {
+    /** A list pulled past its end follows the finger and springs back. */
+    override fun edgeEffect(theme: ResolvedTheme): EdgeEffectKind = EdgeEffectKind.RubberBand
+
     /** The same circular key as Apple's Calculator under the earlier material. */
     override fun actionKeyShape(theme: ResolvedTheme): Shape = theme.shape(ShapeRole.Full)
 

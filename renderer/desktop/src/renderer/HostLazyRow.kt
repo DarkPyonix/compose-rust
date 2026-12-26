@@ -63,7 +63,13 @@ internal fun HostLazyRow(
 
     // Each item carries the wheel gate, the one place inside the list's own scroll.
     val gate = Modifier.wheelGate(node, table)
-    LazyRow(modifier = modifier.edgeWheel(node, table, state, vertical = false), state = state) {
+    LazyRow(
+        modifier = modifier.edgeWheel(node, table, state, vertical = false),
+        state = state,
+        overscrollEffect = rememberHostEdgeEffect(node, vertical = false) {
+            state.canScrollForward || state.canScrollBackward
+        },
+    ) {
         items(
             count = itemCount,
             key = { index -> lazyItemKey(table, children, index - windowStart, index) },
