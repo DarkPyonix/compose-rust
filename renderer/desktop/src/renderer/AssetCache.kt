@@ -46,10 +46,10 @@ sealed interface Asset {
         val face: Face? = null,
         val chain: FontChain? = null,
         /**
-         * The bytes of the font files this font draws with: its own file, or every file of
-         * a stack. The cache lets go of each when nothing it holds draws with it any more.
+         * The font files this font draws with: its own file, or every file of a stack. The
+         * cache lets go of each when nothing it holds draws with it any more.
          */
-        val bytes: List<FontBytes> = listOfNotNull(face?.bytes),
+        val files: List<FontFile> = listOfNotNull(face?.file),
     ) : Asset {
         /**
          * The families this font's letters are looked for in: the stack, or for one font
@@ -79,8 +79,8 @@ sealed interface Asset {
             val italic: Boolean,
             val hasGlyph: (Int) -> Boolean,
             val fonts: List<androidx.compose.ui.text.font.Font> = listOf(font),
-            /** The file's bytes, where the platform reads them again after registration. */
-            val bytes: FontBytes? = null,
+            /** The file, where the platform reads it again after registration. */
+            val file: FontFile? = null,
         )
     }
 
@@ -108,28 +108,17 @@ sealed interface Asset {
 }
 
 /**
- * The bytes of one font file, which the platform's font loader reads through rather than
- * holding the array itself.
+ * One font file, as the platform keeps it, which the platform's font loader reads through
+ * rather than holding the file itself.
  *
  * Compose keeps the fonts it has loaded, and every font keeps the function that reads its
- * bytes, in caches this renderer cannot empty. Read through here, the bytes go when the
+ * file, in caches this renderer cannot empty. Read through here, the file goes when the
  * font is released ([AssetCache.release]) whatever those caches still hold: a font that
  * stayed in memory after the Host let go of it would be there until the process ended.
  */
-class FontBytes(bytes: ByteArray) {
-    private var held: ByteArray? = bytes
-
-    /**
-     * The bytes, or none once they were let go of. Nothing draws with a released font, so
-     * only a loader that had not read it yet could ask, and it gets a file it cannot read.
-     */
-    fun read(): ByteArray = held ?: ByteArray(0)
-
-    val released: Boolean get() = held == null
-
-    internal fun release() {
-        held = null
-    }
+interface FontFile {
+    /** Lets go of the file. Nothing draws with a released font. */
+    fun release()
 }
 
 /**
@@ -268,7 +257,7 @@ class AssetCache {
             return TableError(TableError.UNREADABLE_ASSET, "asset $assetId $reason")
         }
         val replaced = entries.put(assetId, asset)
-        if (replaced is Asset.Font) letGoOfBytes(replaced)
+        if (replaced is Asset.Font) letGoOfFiles(replaced)
         holding.remove(assetId)
         if (kind == AssetKind.Font) {
             if (isFontStack(bytes)) {
@@ -297,7 +286,7 @@ class AssetCache {
     internal fun clear() {
         val fonts = entries.values.filterIsInstance<Asset.Font>()
         entries.clear()
-        fonts.forEach(::letGoOfBytes)
+        fonts.forEach(::letGoOfFiles)
         requested.clear()
         wanted.clear()
         lazyStacks.clear()
@@ -313,7 +302,7 @@ class AssetCache {
                 TableError.UNKNOWN_ASSET,
                 "ReleaseAsset for asset $assetId, which is not registered",
             )
-        if (removed is Asset.Font) letGoOfBytes(removed)
+        if (removed is Asset.Font) letGoOfFiles(removed)
         // A face let go of is asked for again the next time a letter needs it.
         requested.remove(assetId)
         heldOnce.remove(assetId)
@@ -323,17 +312,17 @@ class AssetCache {
     }
 
     /**
-     * Lets go of the bytes of [font]'s files that no font still registered draws with. A
-     * face released while a stack still names it keeps its bytes until the stack goes too.
+     * Lets go of [font]'s files that no font still registered draws with. A face released
+     * while a stack still names it keeps its file until the stack goes too.
      */
-    private fun letGoOfBytes(font: Asset.Font) {
-        if (font.bytes.isEmpty()) return
-        val kept = HashSet<FontBytes>()
+    private fun letGoOfFiles(font: Asset.Font) {
+        if (font.files.isEmpty()) return
+        val kept = HashSet<FontFile>()
         for (other in entries.values) {
-            if (other is Asset.Font) kept.addAll(other.bytes)
+            if (other is Asset.Font) kept.addAll(other.files)
         }
-        for (bytes in font.bytes) {
-            if (bytes !in kept) bytes.release()
+        for (file in font.files) {
+            if (file !in kept) file.release()
         }
     }
 
@@ -352,7 +341,7 @@ class AssetCache {
                 continue
             }
             val old = entries.put(stackId, remade)
-            if (old is Asset.Font) letGoOfBytes(old)
+            if (old is Asset.Font) letGoOfFiles(old)
         }
     }
 
@@ -1322,7 +1311,7 @@ internal fun decodeFontStack(
     require(count in 1..MAX_FONT_STACK_FAMILIES) { "a font stack holds 1 to $MAX_FONT_STACK_FAMILIES families, not $count" }
     var at = 12
     val members = ArrayList<FontChain.Member>(count)
-    val files = ArrayList<FontBytes>()
+    val files = ArrayList<FontFile>()
     repeat(count) {
         val lazy = if (version == FONT_STACK_LAZY_VERSION) {
             val kind = word(at)
@@ -1349,7 +1338,7 @@ internal fun decodeFontStack(
                 val font = found as? Asset.Font
                 require(font?.face != null) { "the font stack names asset $id, which is not a registered font file" }
                 fonts += font!!
-                files += font.bytes
+                files += font.files
             }
         }
         members += if (missing.isEmpty()) {
@@ -1364,7 +1353,7 @@ internal fun decodeFontStack(
     require(at == bytes.size) { "the font stack has ${bytes.size - at} bytes after its last family" }
     // The chain's first family is made here and is a family no other text is set in: that
     // is what lets the theme tell text in this stack from text in its first face.
-    return Asset.Font(family = members.first().family, chain = FontChain(members), bytes = files.distinct())
+    return Asset.Font(family = members.first().family, chain = FontChain(members), files = files.distinct())
 }
 
 /**
