@@ -87,6 +87,9 @@ have_tools() {
 
 exe_suffix() { [[ "$target" == windows ]] && printf '.exe'; }
 
+# The second program the fixture is packed with.
+helper="velopack-fixture-helper$(exe_suffix)"
+
 # Builds the fixture as $1 and copies it to $2. The fixture's Cargo.lock is checked in, so
 # the build uses exactly it. FIXTURE_VERSION is read with option_env!, which cargo tracks, so
 # the second build recompiles the fixture with the new version.
@@ -94,7 +97,25 @@ build_fixture() {
     local version="$1" dest="$2"
     FIXTURE_VERSION="$version" cargo build --release --locked --manifest-path "$fixture_dir/Cargo.toml" >&2 ||
         return 1
-    cp "$fixture_dir/target/release/velopack-fixture$(exe_suffix)" "$dest"
+    cp "$fixture_dir/target/release/velopack-fixture$(exe_suffix)" "$dest" || return 1
+    # The same program again as the application's second one. It prints its own version, so a
+    # package or an update that left it out or left it old is seen.
+    mkdir -p "$work/helper-$version" &&
+        cp "$dest" "$work/helper-$version/$helper"
+}
+
+# Checks that the second program at $2 runs and prints version $3. $1 is the check's name.
+check_helper() {
+    local name="$1" program="$2" expected="$3" got
+    if [[ ! -f "$program" ]]; then
+        fail "$name" "the $expected app has no $helper beside it" "$(ls "$(dirname "$program")" 2>&1 | tr '\n' ' ')"
+        return 1
+    fi
+    got="$("$program" --version 2>/dev/null | tr -d '\r')" || true
+    if [[ "$got" != "$expected" ]]; then
+        fail "$name" "$helper beside the $expected app printed '$got'"
+        return 1
+    fi
 }
 
 # Packs $1 (an executable) as version $2 into $3, against the previous release in $4 if
@@ -111,6 +132,7 @@ pack() {
         --pack-version "$version"
         --main-exe velopack-fixture
         --executable "$(to_native "$executable")"
+        --extra-executable "$(to_native "$work/helper-$version/$helper")"
         --output-dir "$(to_native "$out")"
     )
     if [[ -n "$previous" ]]; then
@@ -232,6 +254,7 @@ fr22_6_7_windows_setup_installs_and_a_delta_update_applies() {
         fail "$name" "the installed app printed '$got', not 1.0.0"
         return 1
     fi
+    check_helper "$name" "$root/current/$helper" 1.0.0 || return 1
 
     local update_output
     if ! update_output="$("$installed" --update "$(to_native "$work/v2")" 2>&1)"; then
@@ -255,6 +278,7 @@ fr22_6_7_windows_setup_installs_and_a_delta_update_applies() {
         fail "$name" "Velopack's manifest says '$got' after the update, not 1.0.1"
         return 1
     fi
+    check_helper "$name" "$root/current/$helper" 1.0.1 || return 1
     # Applying the delta to the 1.0.0 base rebuilds the 1.0.1 full package locally.
     if [[ ! -f "$root/packages/$pack_id-1.0.1-full.nupkg" ]]; then
         note "$name: no rebuilt 1.0.1 package in $root/packages ($(ls "$root/packages" 2>/dev/null | tr '\n' ' '))"
@@ -313,6 +337,7 @@ fr22_6_12_adhoc_signed_app_receives_velopack_update_and_launches() {
         fail "$name" "the installed app printed '$got', not 1.0.0"
         return 1
     fi
+    check_helper "$name" "$app/Contents/MacOS/$helper" 1.0.0 || return 1
 
     local update_output
     if ! update_output="$("$executable" --update "$work/v2" 2>&1)"; then
@@ -335,6 +360,7 @@ fr22_6_12_adhoc_signed_app_receives_velopack_update_and_launches() {
         fail "$name" "the updated app does not pass codesign --verify --deep --strict" "$verify"
         return 1
     fi
+    check_helper "$name" "$app/Contents/MacOS/$helper" 1.0.1 || return 1
     note "$name: updated signature: $(codesign -dv "$app" 2>&1 | grep -E '^(Signature|CodeDirectory)' | tr '\n' ' ')"
     pass "$name"
 }
@@ -385,6 +411,16 @@ fr22_6_7_linux_appimage_replaces_itself_with_the_update() {
         fail "$name" "the file at the AppImage's path is not the 1.0.1 AppImage"
         return 1
     fi
+    # The programs are inside the image; unpacked, they can be run by path. The update put
+    # 1.0.1's image in place byte for byte, so the installed file is the one to open.
+    mkdir -p "$work/unpacked"
+    if ! (cd "$work/unpacked" && "$installed" --appimage-extract >/dev/null 2>"$work/extract.stderr"); then
+        fail "$name" "the updated AppImage could not be unpacked" "$(tail -n 20 "$work/extract.stderr")"
+        return 1
+    fi
+    local inside
+    inside="$(find "$work/unpacked" -type f -name velopack-fixture | head -n 1)"
+    check_helper "$name" "$(dirname "$inside")/$helper" 1.0.1 || return 1
     pass "$name"
 }
 
