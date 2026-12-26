@@ -1004,7 +1004,7 @@ fn fr38_document_key_round_trips() {
         .encode(&Mutation::SetProp {
             node_id: 2,
             property: PropertyKind::DocumentKey,
-            value: PropertyValue::Text("mac:/work:문서.rs"),
+            value: PropertyValue::String("mac:/work:문서.rs"),
         })
         .unwrap();
     let batch = encoder.finish().unwrap().to_vec();
