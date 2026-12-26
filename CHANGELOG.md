@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### A right click in a text field no longer ends a macOS app
+
+macOS holds the app's thread while a text field's menu is open. If something on screen changed meanwhile, the frame drawn under the menu ran the same work again, asked for a second menu, and could end the app. Each piece of work now runs once. See [fork #468](https://github.com/thisisthepy/compose-multiplatform-core-extended/issues/468).
+
 ### AVIF pictures are drawn on Windows
 
 No AVIF was read in a Windows app: the renderer's decoders were linked in, but the code that registers them was left out by the compiler. It is now kept, and the renderer's build fails if it goes missing.
