@@ -6,6 +6,14 @@
 
 Narrator could read a button but not press it: the window passed the request on and nothing took it. A press, a new value, a step of a slider, a scroll and a move of the focus now reach the control, and the Host gets the event a click or an edit gives. (#419)
 
+### An iOS framework with the renderer's types in its Kotlin API compiles
+
+Kotlin wrote the Maven coordinates of the window modules and design systems, colon and all, into the framework's Objective-C header. Each now has a short name. (#1233)
+
+### macOS tells a screen reader where things are after a resize
+
+When nothing was drawn after a live resize, the reader kept the old places. (#1148)
+
 ### A Windows window wears its icon at the sizes Windows asks for
 
 An app's icon, often 1024 pixels wide, was handed to Windows as it was, for the task bar and the caption alike. The window now makes both sizes for its display and makes them again when it moves to a display with another scale. (#1270)
@@ -17,6 +25,10 @@ An app's icon, often 1024 pixels wide, was handed to Windows as it was, for the 
 ### `DXC_LEGACY_RESIZE` is gone
 
 It brought back the stretched picture of an old resize on the GraalVM macOS window. There is one way to resize now.
+
+### A right click in a text field no longer ends a macOS app
+
+macOS holds the app's thread while a text field's menu is open. If something on screen changed meanwhile, the frame drawn under the menu ran the same work again, asked for a second menu, and could end the app. Each piece of work now runs once. See [fork #468](https://github.com/thisisthepy/compose-multiplatform-core-extended/issues/468).
 
 ### AVIF pictures are drawn on Windows
 
