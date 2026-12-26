@@ -1211,7 +1211,19 @@ PR-4의 고정 레이아웃 레코드에는 이미지 바이트가 들어가지 
 
 #### 16.3-2 `Image`의 `content_scale` (소유자 승인 2026-10-25, 이슈 #96)
 
-`Image`는 상자 안에 그림을 놓는 방식을 속성으로 받습니다. 속성 `ContentScale`, 태그 37(15.2.2의 28-39 블록에서 `Divider`의 `Vertical`=36 다음)이고 값은 `u32`입니다: `Fit=1`, `Crop=2`, `FillBounds=3`. 보내지 않거나 0이면 `Fit`입니다(지금의 동작). 각각 Compose의 `ContentScale.Fit`, `Crop`, `FillBounds`에 대응합니다. `FillBounds`는 가로세로 비율을 무시하고 상자를 채우며, CSS `object-fit: fill`에 필요합니다. 모르는 값은 `ProtocolError`이고 `Fit`으로 그립니다. 수용 기준: 가로세로 비가 다른 상자에서 `FillBounds`의 그림이 상자를 빈틈없이 채우고, 보내지 않은 `Image`는 이전과 픽셀이 같습니다(fr16_image_content_scale_fill_bounds_stretches).
+`Image`는 상자 안에 그림을 놓는 방식을 속성으로 받습니다. 속성 `ContentScale`, 태그 37(15.2.2의 28-39 블록에서 `Divider`의 `Vertical`=36 다음)이고 값은 `u32`입니다: `Fit=1`, `Crop=2`, `FillBounds=3`. 보내지 않거나 0이면 `Fit`입니다(지금의 동작). 각각 Compose의 `ContentScale.Fit`, `Crop`, `FillBounds`에 대응합니다. `FillBounds`는 가로세로 비율을 무시하고 상자를 채우며, CSS `object-fit: fill`에 필요합니다. 모르는 값은 `ProtocolError`이고 `Fit`으로 그립니다. 수용 기준: 가로세로 비가 다른 상자에서 `FillBounds`의 그림이 상자를 빈틈없이 채우고, 보내지 않은 `Image`는 이전과 픽셀이 같습니다. 루트에 `width`와 `height`가 있는 SVG는 뺍니다(#1307, 16.3-3)(fr16_image_content_scale_fill_bounds_stretches).
+
+#### 16.3-3 `Image`의 크기 ([leader 승인] (darkpyonix leader, 2026-12-26, #1307))
+
+`Image`는 수정자가 정하지 않은 변의 크기를 그림에서 얻습니다. 그림의 원래 크기는 비트맵의 1픽셀, SVG의 1단위를 1dp로 셉니다. SVG는 루트의 `width`와 `height`가 둘 다 수나 `px`이면 그 값, 아니면 `viewBox`의 크기입니다.
+
+- 한 변만 정해지면 다른 변은 그림의 비율을 따릅니다. 수정자의 최소와 최대는 그대로 지킵니다.
+- 두 변이 모두 정해지지 않으면 원래 크기입니다. 자리가 모자라면 비율을 지키며 줄입니다.
+- 두 변이 모두 정해지면 그 크기입니다. 원래 크기가 없는 SVG는 수정자가 정한 크기만 씁니다.
+
+`Fit`은 SVG 루트에 `width`와 `height`가 있어도 상자에 맞춰 줄이거나 키웁니다.
+
+수용 기준: fr16_image_with_a_free_side_takes_it_from_the_proportions, fr16_image_with_no_size_takes_its_own, fr16_svg_with_its_own_size_fits_its_box.
 
 #### 16.4 애플리케이션이 등록하는 경로
 
@@ -2598,7 +2610,7 @@ FR-41의 `AnimationEvent`(이벤트 31)는 쓰지 않습니다. 그 이벤트는
 
 ### FR-26 서식 있는 텍스트 (`Agreed`)
 
-> **미완료(#638).** 편집 가능한 리치 텍스트(FR-26.1)의 검증은 [#965](https://github.com/DarkPyonix/compose-rust/pull/965), [#973](https://github.com/DarkPyonix/compose-rust/pull/973), [#974](https://github.com/DarkPyonix/compose-rust/pull/974)에 남아 있습니다. 아래 시험은 `Text`의 스팬을 검증합니다.
+> **검증 기록(#638).** 편집 가능한 리치 텍스트(FR-26.1)는 JVM 렌더러의 `fr26_1_*` 시험 26개와 Rust 시험, 웹(`fr26_1_web_bold_on_a_selection_reaches_the_host`), Android(`fr26_1_android_formatting_reads_back_as_it_was_written`)로 확인했습니다. iOS 전용 시험은 없고, 굵은 구간 안의 한글 조합을 손으로 확인하는 일은 darkpyonix#141에 남았습니다. 아래 시험은 `Text`의 스팬을 검증합니다.
 
 `Text`의 스팬 모델입니다. 위젯을 더하는 것이 아니라 `Text`가 구간마다 다른 역할을 가질 수 있게 하는 것입니다.
 
@@ -3289,6 +3301,7 @@ Notification::new("세션이 끝났습니다")
 24. 보기 영역(이슈 #543). 속성 `ViewZones`(속성 태그 199): 레코드 열 `{ after_line, height_lines: f32, text }`. 영역은 그 줄 뒤에 글자가 아닌 행을 끼웁니다(diff의 빈 맞춤 줄). 캐럿, 선택, 복사가 건너뛰고, 편집을 따라 움직이며(앞에 줄을 끼우면 아래로), 보이는 범위 이벤트는 모델 줄로 보고합니다. `text`가 있으면 흐린 글자로 그립니다. `after_line`이 `u32::MAX`(Rust `ViewZone::before_first_line`)이면 영역은 첫 줄 위에 들어갑니다. 이 영역도 문서와 함께 스크롤되고, 캐럿, 선택, 복사가 건너뛰며, 보이는 범위 이벤트는 모델 줄로 보고합니다. 첫 줄 앞에 줄을 끼우면 영역은 끼운 줄 위에 남습니다(diff의 위쪽에서 지운 줄). 문서 줄 수를 넘는 다른 값은 지금처럼 다룹니다.
     1. 3번째 줄 뒤 2줄 높이 영역이 그 높이만큼 4번째 줄을 아래로 밀고, 아래 화살표가 영역을 건너뛰고, 앞에 줄을 끼우면 영역이 따라갑니다(fr38_view_zones_push_lines_and_are_skipped).
     2. 첫 줄 위 2줄 높이 영역이 있으면 0번 줄이 2줄 아래에 그려지고, 보이는 범위의 첫 줄은 여전히 0이며, 위 화살표가 0번 줄에서 영역으로 가지 않습니다(fr38_view_zone_above_the_first_line).
+    - 한 배치 안에서 `Text`, `DocumentKey`와 문서의 줄을 가리키는 목록(`ViewZones`, `Decorations`, `GutterDecorations`, `Folds`, `SyntaxSpans`)이 온 차례는 결과를 바꾸지 않습니다. 목록은 배치가 끝난 문서에 대고 읽습니다. 같은 편집기로 가는 명령이 배치 안에 있으면, 그 앞에 온 목록은 명령보다 먼저 읽습니다(fr38_lists_are_kept_whichever_of_text_and_lists_comes_first, fr38_a_command_finds_the_lists_set_before_it). [leader 승인] (darkpyonix leader, 2026-12-26, #1306)
 25. 줄 감싸기(이슈 #548). 속성 `WordWrap`(속성 태그 200): `Off`(기본), `Viewport`, `Column(n)`, `Bounded(n)`(둘 중 좁은 쪽). 긴 줄은 보이는 줄 여러 개로 나뉘고, 위아래 화살표와 Home/End는 보이는 줄을 따르며, 적중 판정, 선택, 장식은 보이는 줄 위에 그려지고, 줄 번호는 첫 보이는 줄에만, 보이는 범위 이벤트는 모델 줄로 보고합니다.
     1. 폭 200dp에서 `Viewport`이면 500자 한 줄이 여러 보이는 줄로 그려지고, 아래 화살표가 같은 모델 줄의 다음 보이는 줄로 갑니다(fr38_word_wrap_viewport_breaks_long_lines).
     2. `Column(40)`이면 40열에서 나뉩니다(fr38_word_wrap_column).
@@ -3307,6 +3320,21 @@ Notification::new("세션이 끝났습니다")
     2. `fixed_gutter_columns(true)`인 편집기에서 접기와 변경 막대가 없는 문서와 있는 문서의 본문 시작 x 좌표가 같습니다(fr38_editor_fixed_gutter_columns_keep_text_start_constant).
     3. `CodeEditorColors::new().current_line(SurfaceVariant).current_line_gutter(SurfaceVariant).current_line_number(OnSurface)`를 주면 캐럿 줄의 거터 픽셀이 `SurfaceVariant`로 칠해지고 줄 번호가 `OnSurface`로 그려집니다(fr38_editor_current_line_gutter_and_number_colors).
 30. [leader, provisional] (darkpyonix leader, 2026-11-15) **캐럿 따라가기(#841).** 캐럿이 키나 입력으로 움직이면 편집기는 캐럿 줄 전체가 뷰포트 안에 들어오도록 필요한 만큼만 스크롤한다(위로 넘으면 줄 위가 맨 위에, 아래로 넘으면 줄 아래가 맨 아래에). 뷰포트 안의 이동은 스크롤하지 않고, 내용 여백도 계산에 넣는다 (fr38_caret_move_keeps_the_whole_caret_line_in_view, fr38_caret_move_keeps_the_whole_caret_line_in_view_with_content_padding).
+31. **문서를 따라가는 실행 취소 기록 (이슈 #1296, 요청: Ember #1514, [leader 승인] (darkpyonix leader, 2026-12-26, #1296)).** `CodeEditor::document_key(key)`(속성 `DocumentKey`, 속성 태그 280, String, 기본 없음)로 앱이 문서에 이름을 붙인다. 이름이 있는 문서의 실행 취소와 다시 실행 기록, 선택은 편집기 노드가 아니라 문서에 딸린다. 다른 창의 편집기로 옮기거나, 한 편집기에서 다른 문서를 보였다가 돌아와도 남는다. 이름이 없으면 지금과 같다. 이름은 앱 안에서 문서 하나만 가리켜야 한다. 파일 경로만으로는 다른 컴퓨터나 다른 폴더의 같은 경로와 섞이므로, 그런 앱은 컴퓨터와 폴더도 이름에 넣는다. 기록은 계속 Renderer의 것이고(38.1) Host로 가지 않는다.
+    - **맡기기.** 편집기의 이름이 바뀌거나 편집기가 없어지면 Renderer는 그 문서의 마지막 글자, 기록, 선택을 이름으로 맡아 둔다. 프로세스 안에서만 맡고 디스크에 쓰지 않는다.
+    - **되찾기.** 편집기가 그 이름과 `Text`를 받고 `Text`가 맡아 둔 글자와 같으면 기록과 선택을 되찾는다. 글자가 다르면 맡아 둔 것을 버리고 새 문서로 연다. 이름이 바뀌면 글자가 같아도 다른 문서다(빈 파일 둘). 맞지 않는 기록으로 되돌리는 일은 없다.
+    - **순서.** 이름과 `Text`는 한 묶음 안에서 어느 것이 먼저 와도 결과가 같다. 새 편집기를 만드는 것과 옛 편집기를 없애는 것도 그렇다.
+    - **버전.** 되찾은 문서도 버전 0부터 시작한다. 되찾기는 글자를 바꾸지 않으므로 변경 이벤트가 없다. 선택은 바뀌면 보통처럼 알린다. 되찾은 뒤의 첫 글자는 앞의 타이핑과 한 단계로 합쳐지지 않는다.
+    - **같은 이름의 편집기가 둘이면** 나중에 이름을 받은 쪽이 기록을 갖고, 앞의 편집기는 글자는 그대로이고 기록만 빈다.
+    - **버리는 때.** 글자가 다를 때, 그리고 보이지 않는 문서가 64개 또는 글자와 기록을 합쳐 16 MiB를 넘을 때 가장 오래 안 보인 것부터 버린다(두 수는 제안값, 재지 않음). 프로세스가 끝나면 모두 없어진다.
+    1. 한 편집기에서 고친 문서를 다른 창의 편집기에 보이면 앞의 편집이 되돌려지고 다시 실행된다. 선택도 남는다(fr38_a_documents_history_follows_it_to_another_editor).
+    2. 한 편집기에서 A를 고치고 B를 보였다가 A로 돌아오면 A의 기록이 남고, B에서 되돌리기는 A의 편집을 건드리지 않는다(fr38_a_document_shown_again_keeps_its_own_history).
+    3. 그 사이 앱이 글자를 바꾸면 기록이 비고 되돌리기는 아무것도 하지 않는다(fr38_a_text_changed_in_between_drops_the_history).
+    4. 이름과 `Text`, 만들기와 없애기의 순서를 바꿔도 결과가 같다(fr38_the_order_of_key_and_text_does_not_matter).
+    5. 같은 이름의 편집기가 둘이면 나중 것만 되돌린다(fr38_the_last_editor_to_name_a_document_has_its_history).
+    6. 한도를 넘으면 가장 오래 안 보인 문서의 기록부터 없어진다(fr38_the_oldest_hidden_history_goes_first).
+    7. 이름이 없는 편집기는 지금과 같다(fr38_an_editor_without_a_document_key_keeps_todays_behaviour).
+    8. `DocumentKey`가 속성 태그 280으로 왕복한다(fr38_document_key_round_trips).
 
 #### 38.9 추가 기능의 와이어 (소유자 승인 2026-10-25, 이슈 #30)
 
