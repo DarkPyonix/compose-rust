@@ -1211,7 +1211,19 @@ PR-4의 고정 레이아웃 레코드에는 이미지 바이트가 들어가지 
 
 #### 16.3-2 `Image`의 `content_scale` (소유자 승인 2026-10-25, 이슈 #96)
 
-`Image`는 상자 안에 그림을 놓는 방식을 속성으로 받습니다. 속성 `ContentScale`, 태그 37(15.2.2의 28-39 블록에서 `Divider`의 `Vertical`=36 다음)이고 값은 `u32`입니다: `Fit=1`, `Crop=2`, `FillBounds=3`. 보내지 않거나 0이면 `Fit`입니다(지금의 동작). 각각 Compose의 `ContentScale.Fit`, `Crop`, `FillBounds`에 대응합니다. `FillBounds`는 가로세로 비율을 무시하고 상자를 채우며, CSS `object-fit: fill`에 필요합니다. 모르는 값은 `ProtocolError`이고 `Fit`으로 그립니다. 수용 기준: 가로세로 비가 다른 상자에서 `FillBounds`의 그림이 상자를 빈틈없이 채우고, 보내지 않은 `Image`는 이전과 픽셀이 같습니다(fr16_image_content_scale_fill_bounds_stretches).
+`Image`는 상자 안에 그림을 놓는 방식을 속성으로 받습니다. 속성 `ContentScale`, 태그 37(15.2.2의 28-39 블록에서 `Divider`의 `Vertical`=36 다음)이고 값은 `u32`입니다: `Fit=1`, `Crop=2`, `FillBounds=3`. 보내지 않거나 0이면 `Fit`입니다(지금의 동작). 각각 Compose의 `ContentScale.Fit`, `Crop`, `FillBounds`에 대응합니다. `FillBounds`는 가로세로 비율을 무시하고 상자를 채우며, CSS `object-fit: fill`에 필요합니다. 모르는 값은 `ProtocolError`이고 `Fit`으로 그립니다. 수용 기준: 가로세로 비가 다른 상자에서 `FillBounds`의 그림이 상자를 빈틈없이 채우고, 보내지 않은 `Image`는 이전과 픽셀이 같습니다. 루트에 `width`와 `height`가 있는 SVG는 뺍니다(#1307, 16.3-3)(fr16_image_content_scale_fill_bounds_stretches).
+
+#### 16.3-3 `Image`의 크기 ([leader 승인] (darkpyonix leader, 2026-12-26, #1307))
+
+`Image`는 수정자가 정하지 않은 변의 크기를 그림에서 얻습니다. 그림의 원래 크기는 비트맵의 1픽셀, SVG의 1단위를 1dp로 셉니다. SVG는 루트의 `width`와 `height`가 둘 다 수나 `px`이면 그 값, 아니면 `viewBox`의 크기입니다.
+
+- 한 변만 정해지면 다른 변은 그림의 비율을 따릅니다. 수정자의 최소와 최대는 그대로 지킵니다.
+- 두 변이 모두 정해지지 않으면 원래 크기입니다. 자리가 모자라면 비율을 지키며 줄입니다.
+- 두 변이 모두 정해지면 그 크기입니다. 원래 크기가 없는 SVG는 수정자가 정한 크기만 씁니다.
+
+`Fit`은 SVG 루트에 `width`와 `height`가 있어도 상자에 맞춰 줄이거나 키웁니다.
+
+수용 기준: fr16_image_with_a_free_side_takes_it_from_the_proportions, fr16_image_with_no_size_takes_its_own, fr16_svg_with_its_own_size_fits_its_box.
 
 #### 16.4 애플리케이션이 등록하는 경로
 
