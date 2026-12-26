@@ -6326,7 +6326,7 @@ ScrollColumn(
 16. Web(헤드리스 Chromium): 등록부에 넣은 `<div>`를 붙이면 `NativeViewParent`가 `kind=Dom`, `handle=1`로 한 번 오고, 요소가 노드의 사각형을 따라 같은 프레임에 움직이며, 스크롤 밖으로 나간 절반과 위에 연 `Popover`의 둥근 구멍이 `clip-path`로 가려지고 구멍 안의 누름은 캔버스로 간다(시험 이름 fr81_web_slot_places_clips_and_holes_a_dom_element).
 17. Web: 요소 안의 `focusin`과 밖으로의 `focusout`이 `NativeViewFocus(1)`과 `(0)`을 보내고, 떼기는 요소를 덮개에서 빼되 등록부에 남기며, 등록부에 없는 번호는 `NATIVE_VIEW_REJECTED`다(시험 이름 fr81_web_slot_focus_detach_and_rejection).
 - **macOS 밖의 증거(2026-12-27).** 배치, 자르기, 구멍, 숨김, 겹침, 오류를 정하는 코드는 모든 플랫폼이 공유하고 JVM의 `fr81_*` 시험이 확인합니다. 아래는 플랫폼마다 다른 부분입니다. 렌더러의 실행은 CI 51991514139(9d7e62c47)이고, Windows 렌더러만 CI 51922386020(1e4e7071e)입니다.
-    - Windows: 렌더러의 연결은 `WindowsNativeViewWindowTest` 여섯이, 실제 HWND의 배치, 자르기, 구멍, 겹침, 포인터, 포커스, 떼기는 포크의 `fr81_native_views_in_a_real_window`(포크 CI 51961374555, Windows 2022와 2025)가 확인합니다.
+    - Windows: 렌더러의 연결은 `WindowsNativeViewWindowTest` 여섯이, 실제 HWND의 배치, 자르기, 구멍, 겹침, 포인터, 포커스, 떼기는 포크의 `win32_shared_test.c`(FR-81의 실제 창 시험, 포크 CI 51961374555, Windows 2022와 2025)가 확인합니다.
     - Linux X11: 렌더러의 연결은 `LinuxNativeViewWindowTest` 여섯이, 실제 X 창은 포크의 `LinuxNativeViewsTest`와 `LinuxNativeViewSlotTest`(포크 CI 51904442652)가 확인합니다.
     - Android: 에뮬레이터의 `fr81_android_view_is_composed_with_android_view_not_an_overlay`와 `fr81_android_window_deactivation_sends_focus_zero_then_one`.
     - iOS: 시뮬레이터의 `fr81_ios_*` 셋.
