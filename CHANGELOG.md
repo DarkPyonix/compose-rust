@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### An idle macOS app that declares its windows gives memory back
+
+Five seconds after the last frame the macOS renderer returns the empty pages of its heap to the system. It counted frames only in an app with the one window it starts with, so an app that declares its windows with `Window!` never did it. It now counts the frames of every window. ([#1043](https://github.com/DarkPyonix/compose-rust/issues/1043))
+
 ### A right click in a text field no longer ends a macOS app
 
 macOS holds the app's thread while a text field's menu is open. If something on screen changed meanwhile, the frame drawn under the menu ran the same work again, asked for a second menu, and could end the app. Each piece of work now runs once. See [fork #468](https://github.com/thisisthepy/compose-multiplatform-core-extended/issues/468).
