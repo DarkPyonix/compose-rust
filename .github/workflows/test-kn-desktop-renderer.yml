@@ -225,6 +225,26 @@ jobs:
           mkdir -p "$COMPOSE_RUST_TEXT_CAPTURE"
           ./scripts/retry-resolution.sh ./kotlin test -m macos
 
+      - name: Record the first window's steps again, in new processes
+        # The test above opened the first window this machine showed. These open the first window
+        # of a process on a machine that has already run the program, so the two together say
+        # whether a slow first frame is paid by every start or only by the first one. A record
+        # only: the test above gives the verdict, so a slow window here fails nothing, and a run
+        # that prints no steps does.
+        if: always() && matrix.module == 'macos'
+        working-directory: renderer
+        run: |
+          set -euo pipefail
+          kexe=build/tasks/_macos_linkMacosArm64TestDebug/macos_test.kexe
+          [ -x "$kexe" ] || { echo "the macOS tests were not built, so there is nothing to record"; exit 0; }
+          echo "### First window of a new process, after the tests" >> "$GITHUB_STEP_SUMMARY"
+          for run in 1 2 3; do
+            log="$RUNNER_TEMP/first-frame-$run.log"
+            "$kexe" --ktest_filter='*FirstFrameTest.nfr14_a_new_window*' > "$log" 2>&1 || echo "process $run: over the test's limit, or failed"
+            grep 'first frame steps' "$log" | head -1 | sed "s/^/process $run: /" | tee -a "$GITHUB_STEP_SUMMARY" \
+              || { cat "$log"; echo "::error::process $run printed no steps"; exit 1; }
+          done
+
       - name: System text is as wide as CoreText and Chromium set it
         # The regular pangram at 11, 13 and 20px, measured by the renderer in SF taken by name,
         # within a pixel of the widths CoreText and Chromium set it at. The table lists every
