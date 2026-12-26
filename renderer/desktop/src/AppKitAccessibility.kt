@@ -15,8 +15,10 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
 import dev.darkpyonix.composerust.protocol.SemanticsRole
 import dev.darkpyonix.composerust.ui.DeclaredActiveOption
+import dev.darkpyonix.composerust.ui.DeclaredActiveOptionNode
 import dev.darkpyonix.composerust.ui.DeclaredExpanded
 import dev.darkpyonix.composerust.ui.DeclaredHasPopup
+import dev.darkpyonix.composerust.ui.DeclaredOptionNode
 import dev.darkpyonix.composerust.ui.DeclaredRole
 import dev.darkpyonix.composerust.ui.MultiLineText
 import dev.darkpyonix.composerust.ui.declaredStateDescription
@@ -51,8 +53,34 @@ internal fun SemanticsOwner.describe(density: Float): List<AccessibleElement> = 
 /** What [describe] hands the platform for this node and everything below it. */
 internal fun SemanticsNode.describeSubtree(density: Float): List<AccessibleElement> {
     val found = ArrayList<AccessibleElement>()
-    describeTree(this, null, density, found)
+    val pointing = PointedOptions()
+    describeTree(this, null, density, found, pointing)
+    pointing.fillIn(found)
     return found
+}
+
+/**
+ * Which element each option is and which option each combobox points at, collected while the
+ * tree is described: a combobox usually comes before its options, so what it points at is known
+ * only at the end.
+ */
+private class PointedOptions {
+    /** The element id of each option, by its Host node. */
+    private val options = HashMap<Int, Int>()
+    /** The place in the list of each combobox that points at something, and the Host node it names. */
+    private val comboboxes = ArrayList<Pair<Int, Int>>()
+
+    fun note(node: SemanticsNode, element: AccessibleElement, at: Int) {
+        node.config.getOrNull(DeclaredOptionNode)?.let { options[it] = element.id }
+        node.config.getOrNull(DeclaredActiveOptionNode)?.let { comboboxes += at to it }
+    }
+
+    /** A combobox that names a node which is no option in the window points at none. */
+    fun fillIn(elements: MutableList<AccessibleElement>) {
+        for ((at, node) in comboboxes) {
+            options[node]?.let { elements[at] = elements[at].copy(activeOptionId = it) }
+        }
+    }
 }
 
 /**
@@ -105,13 +133,17 @@ private fun describeTree(
     parent: AccessibleElement?,
     density: Float,
     into: MutableList<AccessibleElement>,
+    pointing: PointedOptions,
 ) {
     val parentId = parent?.id ?: -1
     var element = node.describe(parentId, density)
     if (element != null && parent != null && element.isRepeatOf(parent)) element = null
     val at = into.size
-    if (element != null) into += element
-    for (child in node.children) describeTree(child, element ?: parent, density, into)
+    if (element != null) {
+        pointing.note(node, element, at)
+        into += element
+    }
+    for (child in node.children) describeTree(child, element ?: parent, density, into, pointing)
     if (element != null && element.role == ElementRole.TEXT && into.size > at + 1 &&
         node.config.getOrNull(SemanticsProperties.Text) == null
     ) {

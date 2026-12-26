@@ -219,6 +219,20 @@ internal val DeclaredActiveOption = SemanticsPropertyKey<String>(
 )
 
 /**
+ * The node an option is, and the option a combobox points at, both as the Host numbers nodes. A
+ * window is told of the option by the number Compose gave its element, which only the tree of
+ * elements can turn this into.
+ */
+internal val DeclaredOptionNode = SemanticsPropertyKey<Int>(
+    name = "ComposeRustDeclaredOptionNode",
+    mergePolicy = { parent, _ -> parent },
+)
+internal val DeclaredActiveOptionNode = SemanticsPropertyKey<Int>(
+    name = "ComposeRustDeclaredActiveOptionNode",
+    mergePolicy = { parent, _ -> parent },
+)
+
+/**
  * What a node's state description says about its declared [role], [expanded] state, whether
  * it [hasPopup], and the [activeOption] a combobox points at, for a reader that has no other
  * way to hear them. A window that names them natively leaves this text out, so the reader
@@ -281,6 +295,8 @@ internal fun Modifier.accessibility(
     val focusAction = onFocusAction.takeIf { state and FOCUS_ACTION_BIT != 0 }
     // Only a combobox points at an option; the property on any other node says nothing.
     val pointedAt = activeOption.takeIf { declaredRole == SemanticsRole.ComboBox }
+    val pointedNode = node.handler(PropertyKind.ActiveDescendant)?.toInt()
+        ?.takeIf { it != 0 && declaredRole == SemanticsRole.ComboBox }
     // A platform that names a popup trigger itself says so; the description would repeat it.
     val describePopup = hasPopup && !PLATFORM_NAMES_HAS_POPUP
     val declaredDescription = declaredStateDescription(declaredRole, expanded, describePopup, pointedAt)
@@ -307,6 +323,8 @@ internal fun Modifier.accessibility(
             platformHasPopup()
         }
         if (pointedAt != null) this[DeclaredActiveOption] = pointedAt
+        if (pointedNode != null) this[DeclaredActiveOptionNode] = pointedNode
+        if (declaredRole == SemanticsRole.Option) this[DeclaredOptionNode] = node.id
         if (checked != null) toggleableState = checked
         if (selected != null) this.selected = selected
         if (isDisabled == true) disabled()
