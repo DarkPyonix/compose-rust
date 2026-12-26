@@ -26,6 +26,9 @@ private const val APP = "dev.darkpyonix.composerust.samples.ownerchecks"
 private const val ACTIVITY = "$APP/dev.dioxus.main.MainActivity"
 private const val WAIT_MILLIS = 15_000L
 
+// Where run-windows-test.sh fetches the pictures of a failure from.
+private const val PICTURES = "/data/local/tmp/windows-test"
+
 // What the windows check says (samples/owner-checks/src/windows_check.rs).
 private const val OPEN_SECOND = "Open a second window"
 private const val SECOND_WINDOW = "Second window"
@@ -309,10 +312,26 @@ class WindowsDeviceTest {
             if (condition()) return
             SystemClock.sleep(200)
         }
-        val then = whatIsShown()
+        // A picture as well: a window of the system's over the application, such as a dialog that
+        // says something does not respond, hides the application from the test, not from the eye.
+        device.executeShellCommand("mkdir -p $PICTURES")
+        device.executeShellCommand("screencap -p $PICTURES/${SystemClock.uptimeMillis()}.png")
+        val then = "${windowsOnTheScreen()}\n${whatIsShown()}"
         // Every window counts its own seconds, so one whose count stands still is not drawing.
         SystemClock.sleep(2_500)
         throw AssertionError("${message()}\n$then\n2.5 s later:\n${whatIsShown()}")
+    }
+
+    /** The windows the system lets a test read, topmost first. A window under one that takes every
+     * press is left out by the system, so an application that is missing here is covered. */
+    private fun windowsOnTheScreen(): String = buildString {
+        append("Windows a test can read:")
+        val automation = InstrumentationRegistry.getInstrumentation()
+            .getUiAutomation(Configurator.getInstance().uiAutomationFlags)
+        for (window in automation.windows) {
+            val bounds = Rect().also(window::getBoundsInScreen)
+            append("\n  ${bounds.toShortString()} \"${window.title}\", type ${window.type}, of ${window.root?.packageName}")
+        }
     }
 
     /** What every window shows, for a failure that has to be understood without the screen. */

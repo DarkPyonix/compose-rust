@@ -37,10 +37,12 @@ run() {
     out="$(adb shell am instrument -w -e class "$list" "$package/androidx.test.runner.AndroidJUnitRunner")"
     echo "$out"
     if ! grep -qE "^OK \(${#cases[@]} tests?\)" <<<"$(tr -d '\r' <<<"$out")"; then
-        # The application's own lines from the whole run. The last lines of everything were the
-        # system's, from the cases after the one that failed.
+        # The application's own lines from the whole run, and the system's when something does not
+        # respond. The last lines of everything were from the cases after the one that failed.
         adb logcat -d -v threadtime 2>/dev/null |
-            grep -E 'ownerchecks|Choreographer|HWUI|ActivityTaskManager: (START|Displayed)' | tail -n 400 >&2 || true
+            grep -E 'ownerchecks|Choreographer|HWUI|ANR in|[Nn]ot [Rr]esponding|ActivityTaskManager: (START|Displayed)' | tail -n 400 >&2 || true
+        mkdir -p windows-test-pictures
+        adb pull /data/local/tmp/windows-test/. windows-test-pictures >&2 || true
         return 1
     fi
 }
@@ -59,6 +61,7 @@ adb install -r "$sample" >/dev/null
 adb install -r "$test_apk" >/dev/null
 
 status=0
+adb shell rm -rf /data/local/tmp/windows-test
 run fr53_android_second_window_is_a_second_activity \
     fr53_android_recreation_keeps_the_window \
     fr53_android_back_and_remove_close_the_activity \

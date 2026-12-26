@@ -146,6 +146,14 @@ jobs:
           profile: pixel_tablet
           script: ./renderer/android/windowstest/run-windows-test.sh windows-check.apk
 
+      - name: Keep the pictures of a failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-test-pictures
+          path: windows-test-pictures
+          if-no-files-found: ignore
+
       - name: Keep Amper's toolchain and downloads for the next run
         # Saved even when a step above failed: what Amper fetched before it is still good.
         if: always() && github.event_name != 'pull_request' && steps.amper-cache.outputs.cache-hit != 'true'
