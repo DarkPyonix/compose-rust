@@ -64,7 +64,7 @@ class IosAppStateTest {
         val backgroundReporter = IosLifecycleReporter(
             ComposeRustHost(background),
             startsInBackground = { true },
-            afterLaunch = { it() },
+            afterASecond = { it() },
         )
         try {
             backgroundReporter.install()
@@ -77,17 +77,20 @@ class IosAppStateTest {
     @Test
     fun fr93_ios_foreground_launch_that_reads_background_while_launching_says_nothing() {
         // While didFinishLaunching runs, the application can still read as backgrounded
-        // even though the user opened it. By the time launching is over it is not.
+        // even though the user opened it. It goes on doing so until its scene comes forward,
+        // which on a slow machine is not yet the case on the next turn of the main queue.
         val connection = RecordingHost()
         var launching = true
         var deferred: (() -> Unit)? = null
         val reporter = IosLifecycleReporter(
             ComposeRustHost(connection),
             startsInBackground = { launching },
-            afterLaunch = { deferred = it },
+            afterASecond = { deferred = it },
         )
         try {
             reporter.install()
+            repeat(2) { deferred?.invoke() }
+            assertEquals(emptyList(), lifecycle(connection.events), "the scene may still come forward")
             launching = false
             post(UIApplicationWillEnterForegroundNotification)
             deferred?.invoke()
