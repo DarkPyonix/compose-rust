@@ -1483,6 +1483,75 @@ internal class FieldPlaces(private val window: FieldWindow) : CodePointerTarget 
 }
 
 /**
+ * The editor's text menu over a field path. Its edits are made in the model and the field is
+ * filled again from it, because the selection may reach lines the field does not hold.
+ */
+private class FieldMenuTarget(
+    private val window: FieldWindow,
+    private val places: FieldPlaces,
+    private val requester: FocusRequester,
+    private val area: () -> LayoutCoordinates?,
+) : EditorMenuTarget {
+    override lateinit var clipboard: ClipboardManager
+    lateinit var callbacks: CodeEditorCallbacks
+
+    override val model: CodeEditorModel get() = window.model
+    override val composing: Boolean get() = window.state.composition != null
+
+    override fun positionAt(point: Offset): CodePosition? {
+        val from = area()?.takeIf { it.isAttached } ?: return null
+        val field = places.field?.takeIf { it.isAttached } ?: return null
+        val layout = places.layout?.invoke() ?: return null
+        return window.toDoc(window.offsetNear(layout, field.localPositionOf(from, point)))
+    }
+
+    override fun toWindow(point: Offset): Offset =
+        area()?.takeIf { it.isAttached }?.localToWindow(point) ?: point
+
+    override fun caretInWindow(): Rect {
+        val view = places.viewport?.takeIf { it.isAttached } ?: return Rect.Zero
+        val caret = places.caretInView() ?: Rect(Offset(places.textLeftPx, 0f), Size.Zero)
+        return caret.translate(view.localToWindow(Offset.Zero))
+    }
+
+    override fun focus() {
+        requester.requestFocus()
+    }
+
+    override fun placeCaret(position: CodePosition) {
+        val offset = window.toField(position) ?: return
+        window.presses += 1
+        window.select(offset, offset)
+        window.syncUserEdit()
+        window.syncSelection()
+        callbacks.onOutput()
+    }
+
+    override fun commit() {
+        window.syncUserEdit()
+        window.syncSelection()
+    }
+
+    override fun replaceSelection(text: String) {
+        if (model.secondary.isNotEmpty()) {
+            if (!model.editAtSelections(text, origin = EditOrigin.Reader)) return
+        } else {
+            val selection = model.selection
+            val change = model.edit(selection.start, selection.end, text, EditOrigin.Reader) ?: return
+            model.selection = CodeSelection.at(change.newEnd)
+        }
+        window.applyHostSelection()
+        window.scrollToCaret += 1
+        callbacks.onOutput()
+    }
+
+    override fun selectAll() {
+        window.selectAll()
+        callbacks.onOutput()
+    }
+}
+
+/**
  * The two field paths. [whole] holds every line; otherwise the field holds the lines around
  * the screen and is refilled as the view scrolls.
  */
@@ -1615,6 +1684,10 @@ private fun FieldSurface(
     DisposableEffect(model, places) {
         onDispose { if (model.locator === places.locate) model.locator = null }
     }
+    val menu = remember(window) { EditorMenuState() }
+    val menuTarget = remember(window, places) { FieldMenuTarget(window, places, focus) { areaHolder[0] } }
+    menuTarget.clipboard = clipboard
+    menuTarget.callbacks = callbacks
 
     CompositionLocalProvider(
         LocalTextSelectionColors provides TextSelectionColors(look.cursor, look.selection),
@@ -1622,6 +1695,7 @@ private fun FieldSurface(
         Box(
             modifier
                 .boundedHeight(DEFAULT_EDITOR_HEIGHT)
+                .editorMenuKey(menu, menuTarget)
                 // Outside the field, so the Host hears a press before the field moves the
                 // caret for it, and over the gutter as well as the text.
                 .then(callbacks.codePointer(places))
@@ -1711,6 +1785,7 @@ private fun FieldSurface(
                     Modifier
                         .fillMaxHeight()
                         .onGloballyPositioned { areaHolder[0] = it }
+                        .editorMenuPress(menu, menuTarget)
                         // The field is only as tall as its text, and the rest of the
                         // editor is the editor's to press as well.
                         .pointerInput(window, places) {
@@ -1882,6 +1957,7 @@ private fun FieldSurface(
                 )
             }
             SnippetChoices(model, look, { places.caretInView() }) { callbacks.onOutput() }
+            platformEditorMenu?.invoke(menu)
         }
     }
 }

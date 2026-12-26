@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### The secondary button menu of a `CodeEditor` acts on the whole document
+
+Select All in the menu stopped at the lines around the screen, because it was the menu of the field the editor keeps those lines in. In a selection area, the menu was not the editor's own. The editor now opens one menu of its own on macOS, Windows and Linux. Cut, Copy, Paste and Select All do what the keys do. A press inside the selection keeps it, and a press outside it moves the caret there. The menu key and Shift+F10 open the menu at the caret. A `ContextMenu` pointer event the application consumes still shows no menu. (#1301)
+
 ### A `CodeEditor` uses the font stack of its type role
 
 A code editor with no font list of its own now takes the stack the theme sets its role in, as a `Text` does. Before, a stack with a lazy first family was never asked for, so an editor that opened with the application showed its code in a font of the machine. Letters the first family lacks come from the next one, and line numbers and lenses are set in the same faces (#1354).

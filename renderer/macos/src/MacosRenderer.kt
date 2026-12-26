@@ -119,6 +119,8 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     installMacosZoomLevelStore()
     // A box that draws its own text and asked for input method text gets the input session.
     dev.darkpyonix.composerust.foundation.installBoxTextInputSession()
+    // A code editor's text menu acts on its whole document.
+    installPresentedEditorMenu()
     // The notification centre, before the Host exists: the Host's first batch may already
     // post one. A press on the body brings this application to the front and its window
     // back from the Dock, which is what the platform does for an application it launches.

@@ -82,6 +82,8 @@ internal fun installNativeWindowHooks() {
     }
     // A box that draws its own text and asked for input method text gets the input session.
     dev.darkpyonix.composerust.foundation.installBoxTextInputSession()
+    // A code editor's text menu acts on its whole document.
+    dev.darkpyonix.composerust.ui.platform.installDesktopEditorMenu()
 }
 
 /**

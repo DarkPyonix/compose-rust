@@ -71,6 +71,8 @@ internal fun runRenderer(
     dev.darkpyonix.composerust.foundation.code.installDrawnCodeEditor()
     // A box that draws its own text and asked for input method text gets the input session.
     dev.darkpyonix.composerust.foundation.installBoxTextInputSession()
+    // A code editor's text menu acts on its whole document.
+    dev.darkpyonix.composerust.ui.platform.installDesktopEditorMenu()
     val host = ComposeRustHost(connection())
     // Started on the thread the window will be driven from, which is not the thread this
     // function was called on.

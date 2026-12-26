@@ -135,6 +135,8 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
     // A box that draws its own text and asked for input method text gets the input session.
     // Set before the Host starts, because its first batch may already contain one.
     dev.darkpyonix.composerust.foundation.installBoxTextInputSession()
+    // A code editor's text menu acts on its whole document.
+    dev.darkpyonix.composerust.ui.platform.installDesktopEditorMenu()
     val host = dev.darkpyonix.composerust.runtime.ComposeRustHost(NativeHostConnection())
     host.start()
     var exitRequested = false

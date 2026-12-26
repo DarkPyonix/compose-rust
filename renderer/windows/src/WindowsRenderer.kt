@@ -68,6 +68,8 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     }
     // A box that draws its own text and asked for input method text gets the input session.
     dev.darkpyonix.composerust.foundation.installBoxTextInputSession()
+    // A code editor's text menu acts on its whole document.
+    installPresentedEditorMenu()
     // Where the application's zoom level is kept between runs, before the first
     // composition reads it.
     dev.darkpyonix.composerust.runtime.platformZoomLevelStore = ::windowsZoomLevelStore
