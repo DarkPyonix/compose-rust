@@ -92,6 +92,10 @@ pub fn rpm_spec(meta: &AppMetadata, programs: &[&str], icons: &[Icon]) -> String
         "Packager:       {}\n",
         clean(&meta.developer_name)
     ));
+    // rpmbuild adds the libraries the programs are linked against by itself.
+    for package in &meta.rpm_requires {
+        out.push_str(&format!("Requires:       {}\n", package.trim()));
+    }
     out.push_str("%global debug_package %{nil}\n");
     out.push_str("%global _build_id_links none\n\n");
 
