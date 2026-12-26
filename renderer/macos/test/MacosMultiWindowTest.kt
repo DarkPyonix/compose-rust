@@ -28,6 +28,7 @@ import dev.darkpyonix.composerust.ui.platform.KnIdleSoakReport
 import dev.darkpyonix.composerust.ui.platform.MultiWindowStarts
 import dev.darkpyonix.composerust.ui.platform.RestoreKeyStore
 import dev.darkpyonix.composerust.ui.platform.WindowRestore
+import dev.darkpyonix.composerust.ui.platform.endLoopWhenClosed
 import dev.darkpyonix.composerust.ui.platform.MacosWindowZoom
 import dev.darkpyonix.composerust.runtime.ComposeRustContent
 import dev.darkpyonix.composerust.runtime.LocalWindowNodeId
@@ -67,11 +68,20 @@ import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.ImageInfo
 import org.thisisthepy.compose.window.WindowEvent
+import org.thisisthepy.compose.window.macos.MacosApplicationLoop
 import org.thisisthepy.compose.window.macos.MacosWindow
 import platform.AppKit.NSApplication
+import platform.AppKit.NSBackingStoreBuffered
+import platform.AppKit.NSTerminateCancel
+import platform.AppKit.NSTerminateNow
+import platform.AppKit.NSWindow
+import platform.AppKit.NSWindowStyleMaskClosable
+import platform.AppKit.NSWindowStyleMaskTitled
 import platform.Foundation.NSDate
 import platform.Foundation.NSDefaultRunLoopMode
 import platform.Foundation.NSRunLoop
+import platform.Foundation.NSMakeRect
+import platform.Foundation.NSTimer
 import platform.Foundation.dateWithTimeIntervalSinceNow
 import platform.Foundation.runMode
 import kotlin.math.abs
@@ -706,14 +716,71 @@ class MacosMultiWindowTest {
         }
         var keeps = true
         val restore = WindowRestore(store, keepsWindows = { keeps })
-        restore.remember(listOf("ws:1", "", "ws:2", "ws:1"))
+        restore.loopEnded(byQuit = true, open = listOf("ws:1", "", "ws:2", "ws:1"))
         assertEquals(listOf("ws:1", "ws:2"), store.saved, "empty and repeated keys are not kept")
         assertEquals(listOf("ws:1"), restore.keysToRequest(listOf("ws:2")), "a window already open is not asked for again")
         keeps = false
         assertEquals(emptyList(), restore.keysToRequest(emptyList()), "a system set to close windows at a quit restores none")
-        restore.remember(emptyList())
+        restore.loopEnded(byQuit = true, open = emptyList())
         keeps = true
         assertEquals(emptyList(), restore.keysToRequest(emptyList()))
+    }
+
+    @Test
+    fun fr53_a_quit_remembers_the_open_windows() {
+        val store = object : RestoreKeyStore {
+            var saved = listOf("from:before")
+            override fun load() = saved
+            override fun save(keys: List<String>) {
+                saved = keys
+            }
+        }
+        val restore = WindowRestore(store, keepsWindows = { true })
+        restore.loopEnded(byQuit = true, open = listOf("ws:1", "ws:2"))
+        assertEquals(listOf("ws:1", "ws:2"), restore.keysToRequest(emptyList()), "a quit leaves the windows it closed")
+        restore.loopEnded(byQuit = false, open = listOf("ws:1"))
+        assertEquals(emptyList(), restore.keysToRequest(emptyList()), "a last window closed leaves nothing")
+    }
+
+    /** Runs the application's loop with [act] done inside it, and says whether [act] ended it. */
+    private fun endsTheLoop(act: () -> Unit): Boolean {
+        var gaveUp = false
+        fun later(seconds: Double, what: () -> Unit): NSTimer =
+            NSTimer.scheduledTimerWithTimeInterval(seconds, repeats = false) { _: NSTimer? -> what() }
+        val timers = listOf(
+            later(0.2, act),
+            later(10.0) {
+                gaveUp = true
+                MacosApplicationLoop.end()
+            },
+        )
+        NSApplication.sharedApplication().run()
+        timers.forEach { it.invalidate() }
+        return !gaveUp
+    }
+
+    @Test
+    fun fr53_closing_the_single_window_ends_the_loop() {
+        NSApplication.sharedApplication()
+        val window = NSWindow(
+            contentRect = NSMakeRect(0.0, 0.0, 200.0, 120.0),
+            styleMask = NSWindowStyleMaskTitled or NSWindowStyleMaskClosable,
+            backing = NSBackingStoreBuffered,
+            defer = false,
+        )
+        window.releasedWhenClosed = false
+        endLoopWhenClosed(window)
+        assertTrue(endsTheLoop { window.performClose(null) }, "the red button ends an application of one window")
+    }
+
+    @Test
+    fun fr53_code_that_terminates_a_multi_window_application_ends_the_loop() {
+        val delegate = MacosApplicationDelegate()
+        val app = NSApplication.sharedApplication()
+        var answer = NSTerminateNow
+        assertTrue(endsTheLoop { answer = delegate.applicationShouldTerminate(app) })
+        assertEquals(NSTerminateCancel, answer, "the loop ends instead of the process")
+        assertTrue(MacosApplicationLoop.quitRequested)
     }
 
     @Test

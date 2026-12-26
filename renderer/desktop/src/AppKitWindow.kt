@@ -281,7 +281,7 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
             }
         }
     }
-    installApplicationMenu(options.title)
+    installApplicationMenu()
 
     val started = System.nanoTime()
     val dockIcon = DockIcon<androidx.compose.ui.graphics.ImageBitmap>(

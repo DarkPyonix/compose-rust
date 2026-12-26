@@ -14,13 +14,14 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.thisisthepy.compose.window.WindowApplication
 import org.thisisthepy.compose.window.contentMinimum
+import org.thisisthepy.compose.window.macos.MacosApplicationLoop
 import org.thisisthepy.compose.window.macos.MacosWindow
 import platform.AppKit.NSApplication
 import platform.AppKit.NSApplicationDelegateProtocol
+import platform.AppKit.NSApplicationTerminateReply
 import platform.AppKit.NSEvent
 import platform.AppKit.NSEventTypeLeftMouseDown
 import platform.Foundation.NSProcessInfo
-import platform.AppKit.NSEventTypeApplicationDefined
 import platform.AppKit.NSScreen
 import platform.AppKit.NSWindow
 import kotlinx.cinterop.ObjCAction
@@ -575,6 +576,9 @@ internal class MacosApplicationDelegate : NSObject(), NSApplicationDelegateProto
 
     override fun applicationShouldTerminateAfterLastWindowClosed(sender: NSApplication): Boolean = false
 
+    override fun applicationShouldTerminate(sender: NSApplication): NSApplicationTerminateReply =
+        MacosApplicationLoop.shouldTerminate(sender)
+
     /**
      * The new tab button of a tabbed window, which AppKit shows when something in the
      * responder chain answers this, and sends here through it. The system is the one making a
@@ -602,28 +606,6 @@ internal fun primaryScreenHeight(): Double {
 /** A point of the renderer's space as an AppKit point. */
 internal fun topLeftToAppKit(x: Double, y: Double) =
     flipPoint(x, y, primaryScreenHeight()).let { CGPointMake(it.first, it.second) }
-
-/**
- * Ends `NSApplication.run()`. `stop` only takes effect once the loop has handled an event, so
- * one is posted to make it look.
- */
-internal fun stopApplicationLoop() {
-    val app = NSApplication.sharedApplication()
-    app.stop(null)
-    val wake = NSEvent.otherEventWithType(
-        type = NSEventTypeApplicationDefined,
-        location = CGPointMake(0.0, 0.0),
-        modifierFlags = 0u,
-        timestamp = 0.0,
-        windowNumber = 0L,
-        context = null,
-        subtype = 0,
-        data1 = 0L,
-        data2 = 0L,
-    ) ?: return
-    app.postEvent(wake, atStart = true)
-}
-
 
 /**
  * Starts the system window drag for [window] from the pointer's current place.
