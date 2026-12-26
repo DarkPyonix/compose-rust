@@ -56,6 +56,8 @@ const VALUE_TYPES: &[&str] = &[
     "WindowSize",
     // The launch settings of a window (`compose_rust::schema::Window`), not the widget.
     "Window",
+    // The page, the origins and the title of a full-screen web page, passed to `open_web_screen`.
+    "WebScreen",
     // The application's overlay theme tokens.
     "OverlayTokens",
     // The design system choice and its tokens.

@@ -297,3 +297,52 @@ fn fr46_nfr9_trackpad_wheel_calls_per_frame_are_bounded() {
     assert_eq!(per_frame.len(), INPUTS_PER_FRAME * 2);
     measure("trackpad wheel", &mut host, &per_frame);
 }
+
+#[Composable]
+fn SlowWheelScreen() {
+    Box!(
+        on_pointer = Some((PointerKinds::WHEEL, |_: PointerEvent| {
+            // The first call is fast and warms the Host up; every one after it runs over the
+            // Host's 1 ms budget, so the call writes its slow-frame warning.
+            thread_local! { static CALLS: Cell<u32> = const { Cell::new(0) }; }
+            if CALLS.with(|calls| calls.replace(calls.get() + 1)) > 0 {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        })),
+        {
+            Text!("content");
+        }
+    );
+}
+
+/// A frame that runs over budget is still a frame: the warning it writes to standard error
+/// allocates nothing, not even the first time anything is written there. A runner that
+/// stalls once in a scroll measurement made the Host appear to allocate.
+#[test]
+fn nfr9_a_slow_frame_warning_allocates_nothing() {
+    let mut host = ComposeHost::with_content(SlowWheelScreen);
+    let mut tree = Tree::default();
+    tree.apply(host.rebuild().expect("the first batch encodes"));
+    let node = tree.find("Box", None, 0, PropertyKind::OnPointer);
+    let event = wheel(node, 3.0);
+    let (batch, result) = host.dispatch_event(&event).expect("the warm-up dispatches");
+    std::hint::black_box((batch.len(), result));
+
+    ALLOCATIONS.with(|count| count.set(0));
+    TRACKING.with(|tracking| tracking.set(true));
+    let started = Instant::now();
+    let (batch, result) = host.dispatch_event(&event).expect("the event dispatches");
+    let spent = started.elapsed();
+    std::hint::black_box((batch.len(), result));
+    TRACKING.with(|tracking| tracking.set(false));
+    let allocations = ALLOCATIONS.with(Cell::get);
+
+    assert!(
+        spent > Duration::from_millis(1),
+        "the call took {spent:?}, under the budget"
+    );
+    assert_eq!(
+        allocations, 0,
+        "a slow call allocated {allocations} times writing its warning"
+    );
+}

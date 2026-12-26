@@ -212,6 +212,8 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     val nativeViews = MacosNativeViewWindow(window)
     // The window's entry menus are `NSMenu`s, put up between its frames.
     val osMenu = MacosOsMenuLoop({ window.window }, window::requestFrame)
+    // Before the content is set, which is when the first frame is drawn.
+    val opening = OpeningFrame(window)
     @Suppress("DEPRECATION")
     window.setContent {
         CompositionLocalProvider(
@@ -256,13 +258,12 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
 
     // How far the start got, in the words the native image's window uses. The scene was
     // made with the window, but its size and density are the screen's, which are known only
-    // now that the window is on one. The frame is the window's to report: it is drawn where
-    // AppKit displays the view, a turn of the run loop from here.
-    val opened = window.measure()
-    WindowStartReport.windowOpened(opened.width, opened.height, opened.scale)
-    WindowStartReport.sceneCreated(opened.width, opened.height, opened.scale)
+    // now that the window is on one. The frame is the window's to report, and the first one
+    // was drawn as the content was set: that is the frame the report names.
+    reportWindowStart(window, opening)
+    val reported = window.onFrameDrawn
     window.onFrameDrawn = { width, height ->
-        WindowStartReport.frameDrawn(width, height)
+        reported?.invoke(width, height)
         window.host?.describeForReaders()
         rendererIdleTrimmer.noteActivity()
     }

@@ -31,3 +31,6 @@
 -keep class dev.darkpyonix.composerust.ui.platform.HostBridge {
     public static void onFrameRequested();
 }
+-keep class dev.darkpyonix.composerust.ui.platform.WebScreenBridge {
+    public static *** onWebScreen*(...);
+}

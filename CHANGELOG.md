@@ -10,6 +10,88 @@
 
 `compose-rust-preview export` and `watch` need no Java and no `COMPOSE_RUST_PREVIEW_RENDERER_CP` any more. The preview build draws with the renderer the application itself links, on macOS, Linux and Windows, with no window, display or GPU, through a new entry point, `compose_rust_renderer_draw_offscreen`. A `delay` in a preview runs on the picture's clock, so `--at-ms 500` shows what the screen shows at 500 ms however long the drawing took. `export` no longer takes `--batch`, and `compose_rust::preview` gains `draw_batch` and `PreviewPicture`. (#1183, #969)
 
+### A row beside a wide sibling is tall enough for its text
+
+In a row that takes its height from its content, a text squeezed by a sibling with a wide minimum was given the height it needs at its full share. Its last lines did not fit. The row now measures it at the width it is drawn at. (#1171)
+
+### A web page in an Android process of its own
+
+`compose_rust::android::open_web_screen(WebScreen::new("http://127.0.0.1:8080/"))` shows a page over the whole screen in the application's `:web` process, with the `webview` feature. The application's own process never loads the system's web view, and a page that takes its process down leaves the application running. The page stays within its own origin and any named with `allow_origin`, and on this device unless `loopback_only(false)` says otherwise. The handle closes the screen, and `on_closed` says whether the user went back, the application closed it or its process ended. One is open at a time.
+
+### No empty band across a macOS window in full screen
+
+A window with the full-size chrome kept an empty toolbar band, about 66 points tall, over its content in full screen. The band is gone there and `WindowSafeArea.top` is 0; both come back when the window leaves full screen. (#1170)
+
+### A registered font file is held in memory once
+
+On every platform but Android, a registered font file is copied into Skia once and every typeface made for the face shares that copy. Before, the renderer also kept the file's bytes for as long as the face was registered: 7.1 MB in a macOS process that bundles that much.
+
+### Variables with the project's old name are no longer read
+
+`DIOXUS_COMPOSE_RENDERER_DIR`, `DIOXUS_COMPOSE_CACHE_DIR` and `DIOXUS_COMPOSE_AUTOEXIT_MS` do nothing now. Use `COMPOSE_RUST_RENDERER_DIR`, `COMPOSE_RUST_CACHE_DIR` and `COMPOSE_RUST_AUTOEXIT_MS`. The build warned about the first two since the rename.
+
+### Web video costs the page's thread far less
+
+The web renderer reads a video's pictures in a worker, in the pixel order Skia draws in. Before, the page's own thread read each picture and Skia converted it again as it drew. A picture is shown about 10 ms later than before; sound is not delayed.
+
+- `VideoPlayer!` needs a browser with `VideoFrame`: Chrome or Edge 94, Firefox 130, Safari 16.4, or later. An older one gives `MediaError(Unavailable)` and draws the player's children.
+- A page with a content security policy has to allow `worker-src blob:`. One that does not gives the same error and the same children.
+- `AudioPlayer!` needs neither.
+
+On every platform, a player that reports `Unavailable` after it opened now draws its children too, and a picture that comes after a pause or a seek is drawn. See [#1249](https://github.com/DarkPyonix/compose-rust/issues/1249).
+
+### Every Android window draws, and a tab tears off into an Activity on Android 15
+
+A second Android window draws now: each Activity of an application with several windows answers the process's one frame driver from its own frames, where before only the event that changed it redrew it. On Android 15 (API 35) and later a long press and a drag on a node with a `tear_off_key` starts the system's drag, and a drop where no window of the application takes it may open the window as an Activity, which the system decides; the application hears `WindowRequested` with the key. Below Android 15 the public API has no such drag and the tab is an ordinary node, so an application offers "open in new window" itself. A tab dragged over another window of the application reaches that window's `on_window_drag_over` nodes, whose event names the window the tab is over, and a tab dropped back inside a window opens nothing. A window revived after its process died is matched by its restore key and no longer by the old process' node id, and draws only the `Window` node the application answers with: the first node waits for the launcher to start the application, where before the revived window took it. The title of a window reaches its entry in the recent tasks from the start ([#931](https://github.com/DarkPyonix/compose-rust/issues/931), FR-53).
+
+### A tab tears off into a new iPad scene, and every iOS scene draws
+
+On iPadOS the system's drag interaction lifts a node with a `tear_off_key` after a long press, and a drop at the edge of the screen makes a new scene, for which the application hears `WindowRequested` with the key. A tab dragged over another scene of the application reaches that scene's `on_window_drag_over` nodes, whose event names the scene the tab is over, and that scene takes the drop only over such a node. On an iPhone no drag starts. Every scene of an application with several windows now draws from its own frames, where before only the event that changed it redrew it, and a scene reconnected after the process died is matched by its restore key rather than by the old process' node id, except the scene the application itself was opened with, which draws the first window again. An application that starts with no `Window` node keeps its first scene, and the node it puts in later is drawn there. An application of one window draws in one scene: a second one the user opens is closed and the first comes to the front, where before both drew the same tree with a frame loop each. An application needs `UIApplicationSceneManifest` with `UIApplicationSupportsMultipleScenes` and `NSUserActivityTypes` with `dev.darkpyonix.composerust.window` under `[ios.plist]` in its `Dioxus.toml` for either ([#931](https://github.com/DarkPyonix/compose-rust/issues/931), FR-53).
+
+### A tab with a `tear_off_key` tears off into a window of its own on the desktop
+
+A node with a `tear_off_key` can now be pulled out into a window of its own in an application that runs several windows; before, nothing started the drag on any platform. On a desktop window (macOS, Windows, Linux) a press on the node that leaves the window sends `WindowRequested` with the key, and the `Window` node the application puts in for it follows the pointer until the button is released. A drag that stays inside the window is not a tear-off, and a tap is still a click. ([#355](https://github.com/DarkPyonix/compose-rust/issues/355), [#931](https://github.com/DarkPyonix/compose-rust/issues/931), FR-53).
+
+### A Windows screen reader can act on controls
+
+Narrator could read a button but not press it: the window passed the request on and nothing took it. A press, a new value, a step of a slider, a scroll and a move of the focus now reach the control, and the Host gets the event a click or an edit gives. (#419)
+
+### A Windows window wears its icon at the sizes Windows asks for
+
+An app's icon, often 1024 pixels wide, was handed to Windows as it was, for the task bar and the caption alike. The window now makes both sizes for its display and makes them again when it moves to a display with another scale. (#1270)
+
+### In macOS full screen, the GraalVM window has no toolbar band
+
+`WindowSafeArea.top` stayed at the height of the title bar in full screen, where there is none. It is now 0 there and comes back in a window. (#1170)
+
+### `DXC_LEGACY_RESIZE` is gone
+
+It brought back the stretched picture of an old resize on the GraalVM macOS window. There is one way to resize now.
+
+### AVIF pictures are drawn on Windows
+
+No AVIF was read in a Windows app: the renderer's decoders were linked in, but the code that registers them was left out by the compiler. It is now kept, and the renderer's build fails if it goes missing.
+
+### A video on Windows ends, and says why it failed
+
+A video whose pictures nobody took, as in a hidden window, could stand still and never report `Ended`. The player now keeps it moving. A file that is not there is reported as `Network` and one with an unknown format as `Decode`; before, every failure said `Decode`. Each picture is also copied once less.
+
+### On the web, `on_paste` is asked about the browser's own paste
+
+A field with `on_paste` took a paste from the keyboard shortcut or the browser's menu without asking the handler. The browser hands that text over in an event, and only reads of the clipboard were noticed. The handler is now asked first there too, and can refuse. See [#1271](https://github.com/DarkPyonix/compose-rust/issues/1271).
+
+### The macOS start report names the first frame a window drew
+
+A macOS window draws its first frame before it is on the screen, and `compose-rust: first frame drawn` was printed only for the one after it. A run that ended early could end without the line. It is now printed for the first frame.
+
+### A mouse wheel is no longer reported as a drag
+
+A node with `on_nested_scroll` could hear a mouse wheel's steps as `Drag` with no pointer type. It happened when the wheel turned again at the moment the scroll before it ended. Those steps now say `Wheel` and `Mouse`, as the others do.
+
+### An HTML element takes the focus, its keys and the input method
+
+An `AbsoluteBox` with a key handler, which is what an element of an HTML page is drawn as, takes the focus the Host asks for and hears its keys. It also takes `OnTextInput`, so Korean, Japanese and Chinese can be composed in it. Before, the focus request found nothing to focus and `OnTextInput` was refused with `UNSUPPORTED_PROPERTY`.
+
 ### Video frames are copied once less on Linux, Windows and the web
 
 A decoded video frame is drawn from the picture the player gave. Before, these three copied each frame into a second bitmap and drew that, eight megabytes for a 1080p frame.
@@ -21,6 +103,10 @@ A `TextField` with `on_paste` could take a paste without asking it when the clip
 ### A dialog's own surface moves with it, and keeps its colour
 
 A `Dialog` with its own `background`, `border` or `shadow` now fades and grows in as one piece. Before, that surface was drawn at full size on the first frame, empty, and only its content came in. A raised container with its own `background` is also drawn in that colour under Material 3 and Deepin, which covered it with the tone they give raised surfaces. The shadow stays.
+
+### iOS opens a system menu without a call that could crash
+
+Opening a system menu on iOS called a method that returns nothing as if it returned an object, which could end the application. It now makes the call directly. See [#1273](https://github.com/DarkPyonix/compose-rust/issues/1273).
 
 ### A git revision gets the renderer built from its own code
 

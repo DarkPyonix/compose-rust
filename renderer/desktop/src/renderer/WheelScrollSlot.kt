@@ -34,14 +34,30 @@ internal val wheelScrollRule: WheelScrollRule? = object : WheelScrollRule {
         // watched for: once it has started, and then stopped.
         private var watching: Job? = null
 
+        /** Whether the run being watched has been seen to start. */
+        private var started = false
+
+        /** Whether a wheel came after the watched run stopped and before that was noticed. */
+        private var late = false
+
+        override val hasNext: Boolean get() = late || run.isRunning
+
         override fun onWheel(event: PointerEvent, delta: Offset) {
+            if (started && !run.isRunning) late = true
             run.onWheel(event, delta)
             if (watching?.isActive == true || !node.node.isAttached) return
             watching = node.node.coroutineScope.launch {
-                snapshotFlow { run.isRunning }.first { it }
-                snapshotFlow { run.isRunning }.first { !it }
+                do {
+                    late = false
+                    started = false
+                    snapshotFlow { run.isRunning }.first { it }
+                    started = true
+                    snapshotFlow { run.isRunning }.first { !it }
+                    val next = hasNext
+                    onStopped?.invoke()
+                } while (next)
+                started = false
                 watching = null
-                onStopped?.invoke()
             }
         }
 

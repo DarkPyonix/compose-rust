@@ -53,9 +53,7 @@ fun rendererRun(thread: IsolateThread?, libraryDir: CCharPointer?): Int =
         val isMac = Platform.includedIn(Platform.MACOS::class.java)
         val isWindows = Platform.includedIn(Platform.WINDOWS::class.java)
         val isLinux = Platform.includedIn(Platform.LINUX::class.java)
-        val autoExitMillis =
-            (System.getenv("COMPOSE_RUST_AUTOEXIT_MS") ?: System.getenv("DIOXUS_COMPOSE_AUTOEXIT_MS"))
-                ?.toLongOrNull()
+        val autoExitMillis = System.getenv("COMPOSE_RUST_AUTOEXIT_MS")?.toLongOrNull()
         // The notification centre, before the Host starts: its first batch may already post
         // one. macOS and Windows reach theirs through the C this image was linked with;
         // Linux speaks to the notification daemon over the session bus. A development run on
