@@ -427,6 +427,39 @@ class CodeEditorModel(
      */
     fun setHostText(text: String): Boolean {
         if (document.contentEquals(text)) return false
+        open(text)
+        return true
+    }
+
+    /** The name the application gave the document, or null. [DocumentHistories] sets it. */
+    internal var documentKey: String? = null
+
+    /** Opens the text the editor holds as a new document at version 0. */
+    internal fun startOver() = open(document.text())
+
+    /** The document as it stands, to be kept while no editor shows it. */
+    internal fun history(): DocumentHistory =
+        DocumentHistory(document.text(), undoStack.toList(), redoStack.toList(), selection, secondary)
+
+    /** Drops every step and leaves the text and the selection. */
+    internal fun forgetHistory() {
+        undoStack.clear()
+        redoStack.clear()
+    }
+
+    /** Takes back the steps and the selection of [kept], whose text is this document's. */
+    internal fun takeHistory(kept: DocumentHistory) {
+        forgetHistory()
+        undoStack += kept.undo
+        redoStack += kept.redo
+        // What is typed next is a step of its own, however soon it comes.
+        undoStack.lastOrNull()?.let { undoStack[undoStack.size - 1] = it.closed() }
+        selection = kept.selection
+        secondary = kept.secondary
+        hostSelection += 1
+    }
+
+    private fun open(text: String) {
         document.reset(text)
         if (wrapColumns > 0) rewrapAll()
         decorationList.clear()
@@ -446,7 +479,6 @@ class CodeEditorModel(
         selection = CodeSelection.at(CodePosition.Zero)
         contentRevision += 1
         overlayRevision += 1
-        return true
     }
 
     /** Replaces every decoration with the Host's new list. */
@@ -2173,23 +2205,35 @@ class CodeEditorModel(
         if (moved) overlayRevision += 1
     }
 
-    private class UndoEntry(
-        val changes: List<AppliedChange>,
-        val selectionBefore: CodeSelection,
-        val selectionAfter: CodeSelection,
-        /** Whether the next typed character may join this step. */
-        val mergeable: Boolean,
-        /** When the step last grew. */
-        val at: Long,
-        /** The selections past the primary one, before and after the step. */
-        val secondaryBefore: List<CodeSelection> = emptyList(),
-        val secondaryAfter: List<CodeSelection> = emptyList(),
-    )
-
     companion object {
         /** Characters typed within this long of each other undo together. */
         const val TYPING_GROUP_NANOS: Long = 1_000_000_000L
     }
+}
+
+/** One step of an undo history. */
+internal class UndoEntry(
+    val changes: List<AppliedChange>,
+    val selectionBefore: CodeSelection,
+    val selectionAfter: CodeSelection,
+    /** Whether the next typed character may join this step. */
+    val mergeable: Boolean,
+    /** When the step last grew. */
+    val at: Long,
+    /** The selections past the primary one, before and after the step. */
+    val secondaryBefore: List<CodeSelection> = emptyList(),
+    val secondaryAfter: List<CodeSelection> = emptyList(),
+) {
+    /** The UTF-16 units its changes put in and took out. */
+    val units: Long get() = changes.sumOf { it.text.length.toLong() + it.removed.length }
+
+    /** The same step, which the next typed character does not join. */
+    fun closed(): UndoEntry =
+        if (mergeable) {
+            UndoEntry(changes, selectionBefore, selectionAfter, false, at, secondaryBefore, secondaryAfter)
+        } else {
+            this
+        }
 }
 
 /** One place a snippet's tab stop is in the document, followed through edits. */

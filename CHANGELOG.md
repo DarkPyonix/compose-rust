@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### A document's undo history follows it to another code editor
+
+Undo steps and the caret belonged to the editor on screen, so moving a document to another window, or showing another one in the same editor, lost them. An application can now name the document with the new property `DocumentKey` (tag 280). An editor given the same name and the same text gets the steps and the selection back. If the text changed in between, the steps are dropped. The last 64 documents no longer on screen are remembered, up to 16 MiB. The name must tell every document apart, so a path alone is not enough for an application that opens files of several computers. The schema hash changes. (#1296)
+
 ### A press under the last line of a `CodeEditor` keeps the focus
 
 A press in the empty space under a short document took the keyboard focus away from the editor. It now focuses the editor and puts the caret at the end of the document, and a drag from there selects. The space above and beside the text works the same way. See [#1293](https://github.com/DarkPyonix/compose-rust/issues/1293).
