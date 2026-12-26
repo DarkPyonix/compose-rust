@@ -20,7 +20,6 @@ import dev.darkpyonix.composerust.runtime.TearOffTrigger
 import dev.darkpyonix.composerust.runtime.reduceTransparency
 import kotlinx.cinterop.ObjCObjectBase.OverrideInit
 import kotlinx.cinterop.ObjCSignatureOverride
-import kotlinx.cinterop.useContents
 import kotlinx.cinterop.objcPtr
 import kotlinx.cinterop.toLong
 import kotlinx.cinterop.useContents
