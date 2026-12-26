@@ -1857,6 +1857,51 @@ pub fn with_notification_permission(manifest: &str) -> Option<String> {
     Some(text)
 }
 
+/// The Activity of a web screen, as it goes into an application's manifest.
+///
+/// In a process of its own, and closed to other applications. It takes every change of
+/// configuration itself, because being made again would load its page again.
+const WEB_SCREEN_ACTIVITY: &str = r#"
+        <activity
+            android:name="dev.darkpyonix.composerust.ui.platform.WebScreenActivity"
+            android:process=":web"
+            android:exported="false"
+            android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="colorMode|density|fontScale|keyboard|keyboardHidden|layoutDirection|locale|navigation|orientation|screenLayout|screenSize|smallestScreenSize|touchscreen|uiMode" />"#;
+
+/// The application's manifest with the web screen's Activity in it, or without it when `on` is
+/// false. `None` when nothing changes, and when there is no `</application>` to put it before.
+pub fn with_web_screen_activity(manifest: &str, on: bool) -> Option<String> {
+    let bare = manifest.replace(WEB_SCREEN_ACTIVITY, "");
+    let text = if on {
+        let end = bare.rfind("</application>")?;
+        // After the last element, so the closing tag keeps its own line and indent.
+        let at = bare[..end].trim_end().len();
+        format!("{}{WEB_SCREEN_ACTIVITY}{}", &bare[..at], &bare[at..])
+    } else {
+        bare
+    };
+    (text != manifest).then_some(text)
+}
+
+/// The network rules the CLI generates, with every name this device has for itself where it has
+/// `127.0.0.1`, or as the CLI wrote them when `on` is false. `None` when nothing changes, and
+/// for rules in any other form.
+pub fn with_loopback_cleartext(rules: &str, on: bool) -> Option<String> {
+    const GENERATED: &str = "<domain includeSubdomains=\"true\">127.0.0.1</domain>";
+    // Android compares the host as the web view spells it, which for IPv6 has the brackets.
+    const OTHERS: &str = "\n        <domain includeSubdomains=\"false\">localhost</domain>\n        <domain includeSubdomains=\"false\">[::1]</domain>";
+    let bare = rules.replace(OTHERS, "");
+    let text = if on {
+        let at = bare.find(GENERATED)? + GENERATED.len();
+        format!("{}{OTHERS}{}", &bare[..at], &bare[at..])
+    } else {
+        bare
+    };
+    (text != rules).then_some(text)
+}
+
 /// The application's manifest with its first Activity told to resize for the keyboard, or
 /// `None` when it already says so or has no `<activity>` to say it on.
 ///
@@ -1907,6 +1952,54 @@ pub fn with_keyboard_resize(manifest: &str) -> Option<String> {
     text.push_str(&manifest[..value_at]);
     text.push_str(&parts.join("|"));
     text.push_str(&manifest[value_end..]);
+    Some(text)
+}
+
+/// The manifest property that tells the system UI an Activity may run as several
+/// instances (`WindowManager.PROPERTY_SUPPORTS_MULTI_INSTANCE_SYSTEM_UI`, API 35).
+pub const ANDROID_MULTI_INSTANCE_PROPERTY: &str =
+    "android.window.PROPERTY_SUPPORTS_MULTI_INSTANCE_SYSTEM_UI";
+
+/// The application's manifest with its first Activity declaring that the system UI may
+/// start it as another instance, or `None` when it already declares the property (either
+/// way) or has no `<activity>` to declare it on.
+///
+/// A window torn off a multi-window application is started by the system: the drag
+/// carries an intent for the same Activity, and split screen or desktop windowing launches
+/// it when the drop lands at a screen edge or on the desktop. Android 16 refuses that
+/// launch for an Activity that does not declare the property, and logs that the app does
+/// not support multi-instance. The Activity is the one the build generates, and it is the
+/// one the tear-off starts, so the property goes on that.
+pub fn with_multi_instance(manifest: &str) -> Option<String> {
+    if manifest.contains(ANDROID_MULTI_INSTANCE_PROPERTY) {
+        return None;
+    }
+    let open = manifest
+        .match_indices("<activity")
+        .map(|(at, _)| at)
+        .find(|&at| {
+            manifest[at + "<activity".len()..]
+                .chars()
+                .next()
+                .is_some_and(char::is_whitespace)
+        })?;
+    let close = open + manifest[open..].find('>')?;
+    let property = format!(
+        "<property android:name=\"{ANDROID_MULTI_INSTANCE_PROPERTY}\" android:value=\"true\" />"
+    );
+    let mut text = String::with_capacity(manifest.len() + property.len() + 32);
+    if manifest[..close].ends_with('/') {
+        // `<activity ... />` has no body to put the property in, so it gets one.
+        text.push_str(manifest[..close - 1].trim_end());
+        text.push_str(">\n            ");
+        text.push_str(&property);
+        text.push_str("\n        </activity>");
+    } else {
+        text.push_str(&manifest[..=close]);
+        text.push_str("\n            ");
+        text.push_str(&property);
+    }
+    text.push_str(&manifest[close + 1..]);
     Some(text)
 }
 

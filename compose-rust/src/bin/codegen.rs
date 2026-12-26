@@ -4,12 +4,13 @@ use compose_rust::codegen::{
     EVENT_VECTOR_RELATIVE_PATH, GENERATED_RELATIVE_PATH, JNI_RUST_RELATIVE_PATH,
     LINUX_HOST_DEF_RELATIVE_PATH, MUTATION_VECTOR_RELATIVE_PATH, SCHEMA_HASH_RELATIVE_PATH,
     TRANSFORM_3D_VECTOR_RELATIVE_PATH, VECTOR_DESCRIPTION_RELATIVE_PATH, WASM_RUST_RELATIVE_PATH,
-    WEB_BRIDGE_RELATIVE_PATH, WEB_LOADER_RELATIVE_PATH, WEB_TEST_LOADER_RELATIVE_PATH,
-    generate_android_bridge_kotlin, generate_background_brush_vector, generate_canvas_path_vector,
-    generate_event_vector, generate_fast_native_kotlin, generate_jni_rust, generate_kotlin,
-    generate_linux_host_def, generate_mutation_vector, generate_schema_hash,
-    generate_transform_3d_vector, generate_vector_description, generate_wasm_rust,
-    generate_web_bridge_kotlin, generate_web_loader_js,
+    WEB_BRIDGE_RELATIVE_PATH, WEB_LOADER_RELATIVE_PATH, WEB_SCREEN_KOTLIN_RELATIVE_PATH,
+    WEB_SCREEN_RUST_RELATIVE_PATH, WEB_TEST_LOADER_RELATIVE_PATH, generate_android_bridge_kotlin,
+    generate_background_brush_vector, generate_canvas_path_vector, generate_event_vector,
+    generate_fast_native_kotlin, generate_jni_rust, generate_kotlin, generate_linux_host_def,
+    generate_mutation_vector, generate_schema_hash, generate_transform_3d_vector,
+    generate_vector_description, generate_wasm_rust, generate_web_bridge_kotlin,
+    generate_web_loader_js, generate_web_screen_jni_rust, generate_web_screen_kotlin,
 };
 use std::path::{Path, PathBuf};
 
@@ -69,6 +70,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     write(
         manifest_dir.join(ANDROID_FAST_NATIVE_RELATIVE_PATH),
         generate_fast_native_kotlin().as_bytes(),
+    )?;
+    write(
+        manifest_dir.join(WEB_SCREEN_RUST_RELATIVE_PATH),
+        generate_web_screen_jni_rust().as_bytes(),
+    )?;
+    write(
+        manifest_dir.join(WEB_SCREEN_KOTLIN_RELATIVE_PATH),
+        generate_web_screen_kotlin().as_bytes(),
     )?;
     // Every part of the web boundary comes from the same schema: the shims, the imports
     // that call them, and the loader that carries the trampoline between the two and wires

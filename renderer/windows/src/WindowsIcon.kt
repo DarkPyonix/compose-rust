@@ -24,36 +24,37 @@ import org.thisisthepy.compose.window.windows.c.dxc_native_set_icon
 // batch that names it, so it is looked for until it is there, through the window module's
 // DockIcon as on macOS.
 
-/** [picture] as unpadded RGBA rows, premultiplied as the window module takes them, or null. */
-private fun iconRgba(picture: ImageBitmap): Triple<ByteArray, Int, Int>? {
+/** An icon's picture: unpadded RGBA rows, premultiplied as the window module takes them. */
+private class IconPixels(val rgba: ByteArray, val width: Int, val height: Int)
+
+/** The pixels of [picture], or null while they cannot be read. */
+private fun iconPixels(picture: ImageBitmap): IconPixels? {
     val bitmap = picture.asSkiaBitmap()
     val info = ImageInfo(bitmap.width, bitmap.height, ColorType.RGBA_8888, ColorAlphaType.PREMUL)
     val rgba = bitmap.readPixels(info, info.minRowBytes) ?: return null
-    return Triple(rgba, bitmap.width, bitmap.height)
+    return IconPixels(rgba, bitmap.width, bitmap.height)
 }
 
-/** Puts [picture] on [window] (dxc_native_set_icon on the selected window). Answers whether it could. */
-internal fun applyWindowsIcon(window: Win32Window, picture: ImageBitmap): Boolean {
-    val (rgba, width, height) = iconRgba(picture) ?: return false
+/** Puts [picture] on [window], which wears it at the sizes Windows asks for. */
+private fun applyWindowsIcon(window: Win32Window, picture: IconPixels) {
     window.select()
     memScoped {
-        val bytes = allocArray<UByteVar>(rgba.size)
-        for (index in rgba.indices) bytes[index] = rgba[index].toUByte()
-        dxc_native_set_icon(bytes, width, height)
+        val bytes = allocArray<UByteVar>(picture.rgba.size)
+        for (index in picture.rgba.indices) bytes[index] = picture.rgba[index].toUByte()
+        dxc_native_set_icon(bytes, picture.width, picture.height)
     }
-    return true
 }
 
 /**
- * Looks for asset [assetId] until it is there and puts it on [window] once. Nothing for 0, the
- * application naming no icon.
+ * Looks for asset [assetId] until it is there and its pixels can be read, and puts it on [window]
+ * once. Nothing for 0, the application naming no icon.
  */
 @Composable
 internal fun WindowsIconEffect(host: ComposeRustHost, window: Win32Window, assetId: Int) {
     if (assetId == 0) return
     LaunchedEffect(window, assetId) {
         val icon = DockIcon(
-            lookup = { id -> (host.table.assets.asset(id) as? Asset.Raster)?.bitmap },
+            lookup = { id -> (host.table.assets.asset(id) as? Asset.Raster)?.bitmap?.let(::iconPixels) },
             apply = { picture -> applyWindowsIcon(window, picture) },
         )
         while (!icon.tryApply(assetId)) delay(100)

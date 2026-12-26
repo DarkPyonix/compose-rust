@@ -1,16 +1,16 @@
 //! `compose-rust-preview` CLI: `list`, `export`, and `watch`.
 
 use compose_rust::preview::{
-    PreviewJob, PreviewSize, format_scale, platform_default_system, preview_filename, scheme_slug,
+    PREVIEW_LIMIT_MS, PreviewJob, PreviewSize, format_scale, platform_default_system, scheme_slug,
     system_slug,
 };
 use compose_rust::{ColorScheme, DesignSystem};
 use compose_rust_preview::discover::{
     DiscoveredPreview, discover_in_crate, matches_glob, parse_system_name,
 };
-use compose_rust_preview::harness::{build_preview_batches, preview_target_dir};
+use compose_rust_preview::harness::{draw_previews, preview_target_dir};
 use compose_rust_preview::image_cmp::compare_pngs;
-use compose_rust_preview::render::{ClockAdvance, ExportRequest, export_batch_via_renderer};
+use compose_rust_preview::render::{ExportRequest, write_preview_png};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -147,8 +147,7 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
     let mut scheme_override: Option<Vec<ColorScheme>> = None;
     let mut system_override: Option<DesignSystem> = None;
     let mut scale_override: Option<f32> = None;
-    let mut at_ms: Option<u64> = None;
-    let mut batch_path: Option<PathBuf> = None;
+    let mut at_ms: Option<u32> = None;
     let mut out_dir: Option<PathBuf> = None;
     let mut compare_path: Option<PathBuf> = None;
     let mut check_dir: Option<PathBuf> = None;
@@ -203,12 +202,6 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
                 i += 1;
                 let s = args.get(i).ok_or("--at-ms requires milliseconds")?;
                 at_ms = Some(s.parse().map_err(|_| format!("invalid --at-ms `{s}`"))?);
-            }
-            "--batch" => {
-                i += 1;
-                batch_path = Some(PathBuf::from(
-                    args.get(i).ok_or("--batch requires a file path")?,
-                ));
             }
             "--out" => {
                 i += 1;
@@ -285,34 +278,20 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
                             scheme,
                             system,
                             at_ms,
-                            animation_duration_ms: None,
                         });
                     }
                 }
             }
         }
 
-        let results = match batch_path.as_deref() {
-            Some(bp) => requests
-                .iter()
-                .map(|req| export_batch_via_renderer(req, bp, &out_dir))
-                .collect::<Result<Vec<_>, _>>()?,
-            None => export_previews(
-                &dir,
-                &name,
-                &target_dir,
-                features.as_deref(),
-                &requests,
-                &out_dir,
-            )?,
-        };
-        for (png_path, clock) in results {
-            if clock.capped_at_limit {
-                eprintln!(
-                    "warning: {} did not settle within 10s; captured at 10000ms",
-                    p.id
-                );
-            }
+        for png_path in export_previews(
+            &dir,
+            &name,
+            &target_dir,
+            features.as_deref(),
+            &requests,
+            &out_dir,
+        )? {
             println!("{}", png_path.display());
             written.push(png_path);
         }
@@ -372,8 +351,8 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// Build the crate with previews on, compose every request of one preview into a batch,
-/// and draw each batch through the renderer into a PNG in `out_dir`.
+/// Build the crate with previews on, have every request of one preview drawn, and write each
+/// picture as a PNG in `out_dir`.
 ///
 /// All requests must share one preview id, so one build covers them.
 fn export_previews(
@@ -383,34 +362,28 @@ fn export_previews(
     features: Option<&str>,
     requests: &[ExportRequest],
     out_dir: &Path,
-) -> Result<Vec<(PathBuf, ClockAdvance)>, String> {
+) -> Result<Vec<PathBuf>, String> {
     let Some(first) = requests.first() else {
         return Ok(Vec::new());
     };
-    let batch_dir = target_dir.join("batches");
-    let jobs: Vec<PreviewJob> = requests
-        .iter()
-        .map(|req| PreviewJob {
-            size: req.size,
-            scheme: req.scheme,
-            system: req.system,
-            scale: req.scale,
-            out: batch_dir.join(format!(
-                "{}.batch",
-                preview_filename(&req.id, req.size, req.scale, req.scheme, req.system)
-            )),
-        })
-        .collect();
-    build_preview_batches(
+    let picture_dir = target_dir.join("pictures");
+    let jobs: Vec<PreviewJob> = requests.iter().map(|req| req.job(&picture_dir)).collect();
+    let pictures = draw_previews(
         crate_dir, crate_name, target_dir, features, &first.id, &jobs,
     )?;
-    let mut out = Vec::with_capacity(requests.len());
-    for (req, job) in requests.iter().zip(&jobs) {
-        let result = export_batch_via_renderer(req, &job.out, out_dir);
-        let _ = fs::remove_file(&job.out);
-        out.push(result?);
-    }
-    Ok(out)
+    requests
+        .iter()
+        .zip(&pictures)
+        .map(|(req, picture)| {
+            if req.was_cut_off(picture) {
+                eprintln!(
+                    "warning: {} was still moving after {PREVIEW_LIMIT_MS} ms; drawn as it was then",
+                    req.filename()
+                );
+            }
+            write_preview_png(req, picture, out_dir)
+        })
+        .collect()
 }
 
 fn cmd_watch(args: &[String]) -> Result<(), String> {
@@ -493,7 +466,6 @@ fn cmd_watch(args: &[String]) -> Result<(), String> {
             scheme,
             system,
             at_ms: None,
-            animation_duration_ms: None,
         };
         let exported = export_previews(
             &crate_dir,
@@ -506,7 +478,7 @@ fn cmd_watch(args: &[String]) -> Result<(), String> {
         let total_ms = t0.elapsed().as_millis();
         match exported {
             Ok(frames) => {
-                for (path, _) in frames {
+                for path in frames {
                     println!("frame {} (total={}ms)", path.display(), total_ms);
                 }
             }

@@ -21,3 +21,6 @@ check_smoke_startup "$out" "$status" || exit 1
 # node the renderer drew, and the two answers have to be the same numbers.
 grep -q "compose_rust_renderer_measure: agree" <<<"$out" || die \
     "the measure round trip did not agree, or never ran"
+# A preview is drawn without a window.
+COMPOSE_RUST_SMOKE_OFFSCREEN=1 "$host" || die \
+    "the renderer did not draw a tree without a window"
