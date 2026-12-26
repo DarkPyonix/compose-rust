@@ -397,6 +397,12 @@ internal fun ellipticalRadialShader(
 /** The size the document says it is in its own units, or null where it says none. */
 internal fun vectorIntrinsicSize(document: VectorDocument): Size? = document.intrinsicSize
 
+/** Whether the document says which of its units it shows, so that it fits itself to any area. */
+internal fun vectorHasViewBox(document: VectorDocument): Boolean = document.hasViewBox
+
+/** The size the document asks to be shown at where nothing else decides. */
+internal fun vectorNaturalSize(document: VectorDocument): Size? = document.naturalSize
+
 /**
  * Draws a blurred box shadow: [shape] in [brush], blurred by a Gaussian of standard deviation
  * [sigma], over a shadow of [width] by [height].

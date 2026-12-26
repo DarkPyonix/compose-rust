@@ -502,8 +502,7 @@ internal fun DrawScope.drawVectorDocument(document: VectorDocument) {
  * Many icon sets write a fixed size on the root (`width='24' height='24'`) beside the
  * `viewBox`, and Skia draws such a root at that size, so a 24 unit icon stayed 24 pixels in
  * a slot of 48. The root is given the whole area for this one draw and its own size is put
- * back after, because the same document is also drawn as an `Image` at the size the file
- * gave it.
+ * back after, because an `Image` with no size of its own is laid out from it.
  */
 internal fun DrawScope.drawVectorDocumentFitted(document: VectorDocument) {
     val root = document.root
@@ -562,6 +561,24 @@ internal fun vectorIntrinsicSize(document: VectorDocument): Size? {
     if (width.unit !in absolute || height.unit !in absolute) return null
     if (width.value <= 0f || height.value <= 0f) return null
     return Size(width.value, height.value)
+}
+
+/** Whether the document says which of its units it shows, so that it fits itself to any area. */
+internal fun vectorHasViewBox(document: VectorDocument): Boolean = document.root?.viewBox != null
+
+/**
+ * The size the document asks to be shown at where nothing else decides: the width and height
+ * on its root where both are plain numbers or pixels, or its [vectorIntrinsicSize].
+ */
+internal fun vectorNaturalSize(document: VectorDocument): Size? {
+    val root = document.root ?: return null
+    val absolute = setOf(SVGLengthUnit.NUMBER, SVGLengthUnit.PX)
+    val width = root.width
+    val height = root.height
+    if (width.unit in absolute && height.unit in absolute && width.value > 0f && height.value > 0f) {
+        return Size(width.value, height.value)
+    }
+    return vectorIntrinsicSize(document)
 }
 
 /**

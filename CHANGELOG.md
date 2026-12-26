@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### An `Image` takes the size of its picture
+
+An `Image` with one side left free, such as `fill_max_width().max_height(300.0)`, had no size on that side and drew nothing. The free side now follows the picture's proportions, and an `Image` with no size at all is as large as its picture, one pixel or SVG unit counted as one dp. An SVG with a `width` and a `height` on its root now fits its box as a bitmap does. It used to keep its own size, so it ran out of a smaller box and stayed small in a larger one. (#1307)
+
 ### A screen reader hears the option an editable combo box points at
 
 On Windows, Linux and macOS, moving through the suggestions of a combo box you can type in was silent, because the window looked for an option named like the typed text. It is now told which option it is.
