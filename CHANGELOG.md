@@ -6,6 +6,14 @@
 
 Five seconds after the last frame the macOS renderer returns the empty pages of its heap to the system. It counted frames only in an app with the one window it starts with, so an app that declares its windows with `Window!` never did it. It now counts the frames of every window, and a blinking text caret no longer keeps it or the window's graphics memory from being given back. ([#1305](https://github.com/DarkPyonix/compose-rust/issues/1305), [#1043](https://github.com/DarkPyonix/compose-rust/issues/1043))
 
+### A `.deb` and an `.rpm` hold every program of an application
+
+`packager-linux deb` and `rpm` installed only the main executable of a `--payload` folder and left the others out without a word. They install every program at the top of the folder in `/usr/bin` now. A folder that holds anything else (a folder, a data file, a shared library) is refused, and the message names it. See [#1320](https://github.com/DarkPyonix/compose-rust/issues/1320).
+
+### A macOS window centres its buttons in the application's own bar
+
+The close, minimise and zoom buttons of a `Chrome::FullSize` window sat where the system's bar puts them, too low in a bar that is not as tall. A `Window` node now carries the bar's height, `window_title_bar_height` in dp, and the buttons are centred in it. The safe area's `top` and the drag band follow. Without it nothing changes, and other platforms ignore it (#1302).
+
 ### Quitting a macOS application runs its own ending
 
 A quit from the Dock, a logout, a shutdown or Command-Q ended the process inside the window loop, so code after `run` or `run_windows` did not run. Now the loop returns 0 and that code runs, also when a dialog is open. The windows that were open are remembered and asked for again at the next start. No window gets a close request and the application cannot refuse, so keep anything unsaved in the code after the loop. A macOS application without a menu of its own now has one with Hide (Command-H) and Quit (Command-Q). (#1308)

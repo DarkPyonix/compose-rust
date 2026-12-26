@@ -733,6 +733,7 @@ fn fr53_wire_numbers_are_the_ones_the_spec_lists() {
         (PropertyKind::WindowIcon, 156),
         (PropertyKind::WindowPosition, 157),
         (PropertyKind::WindowRestoreKey, 158),
+        (PropertyKind::WindowTitleBarHeight, 281),
         (PropertyKind::WindowZoomLevel, 159),
         (PropertyKind::DragFromPointer, 160),
         (PropertyKind::OnWindowCloseRequested, 161),

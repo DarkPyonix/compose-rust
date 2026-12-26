@@ -474,6 +474,10 @@ jobs:
         run: |
           set -euo pipefail
           COMPOSE_RUST_APP_VERSION=1.0.0 cargo build --release -p packager-linux -p packager-linux-demo
+          # A second program beside the application's own, as an application ships one.
+          mkdir -p "$RUNNER_TEMP/programs"
+          cp target/release/update-demo "$RUNNER_TEMP/programs/update-demo"
+          cp target/release/packager-linux "$RUNNER_TEMP/programs/update-demo-window"
 
       - name: Build and verify .deb from Dioxus.toml
         run: |
@@ -484,7 +488,7 @@ jobs:
           target/release/packager-linux deb \
             --dioxus-toml scripts/packager-linux/demo/Dioxus.toml \
             --version 1.0.0 \
-            --payload target/release/update-demo \
+            --payload "$RUNNER_TEMP/programs" \
             --out "$stage"
           deb_file="$RUNNER_TEMP/update-demo_1.0.0_amd64.deb"
           dpkg-deb --root-owner-group --build "$stage" "$deb_file"
@@ -496,7 +500,8 @@ jobs:
           grep -q "A small program built with compose-rust" <<<"$info"
           contents="$(dpkg-deb --contents "$deb_file")"
           echo "$contents"
-          grep -q "./usr/bin/update-demo" <<<"$contents"
+          grep -q "./usr/bin/update-demo$" <<<"$contents"
+          grep -q "./usr/bin/update-demo-window$" <<<"$contents"
           grep -q "./usr/share/applications/dev.darkpyonix.compose.UpdateDemo.desktop" <<<"$contents"
           grep -q "./usr/share/metainfo/dev.darkpyonix.compose.UpdateDemo.metainfo.xml" <<<"$contents"
           grep -q "./usr/share/icons/hicolor/.*/apps/dev.darkpyonix.compose.UpdateDemo.png" <<<"$contents"
@@ -513,7 +518,7 @@ jobs:
           target/release/packager-linux rpm \
             --dioxus-toml scripts/packager-linux/demo/Dioxus.toml \
             --version 1.0.0 \
-            --payload target/release/update-demo \
+            --payload "$RUNNER_TEMP/programs" \
             --out "$topdir"
           rpmbuild --define "_topdir $topdir" -bb "$topdir/SPECS/update-demo.spec"
           rpm_file="$(find "$topdir/RPMS" -name '*.rpm' | head -1)"
@@ -527,6 +532,7 @@ jobs:
           files="$(rpm -qpl "$rpm_file")"
           echo "$files"
           grep -qx "/usr/bin/update-demo" <<<"$files"
+          grep -qx "/usr/bin/update-demo-window" <<<"$files"
           grep -qx "/usr/share/applications/dev.darkpyonix.compose.UpdateDemo.desktop" <<<"$files"
           grep -qx "/usr/share/metainfo/dev.darkpyonix.compose.UpdateDemo.metainfo.xml" <<<"$files"
           grep -qE "^/usr/share/icons/hicolor/.*/apps/dev\.darkpyonix\.compose\.UpdateDemo\.png$" <<<"$files"

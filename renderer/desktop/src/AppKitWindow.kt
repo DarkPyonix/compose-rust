@@ -59,6 +59,7 @@ import org.thisisthepy.compose.window.graalvm.macos.registerFrameCallback
 import org.thisisthepy.compose.window.graalvm.macos.setAppearanceCode
 import org.thisisthepy.compose.window.graalvm.macos.setApplicationIcon
 import org.thisisthepy.compose.window.graalvm.macos.setPointerShape
+import org.thisisthepy.compose.window.graalvm.macos.setTitleBarHeight
 import org.thisisthepy.compose.window.graalvm.macos.ACCESSIBILITY_ACTION_EVENT
 import org.thisisthepy.compose.window.graalvm.macos.takeAccessibilityArgument
 
@@ -147,7 +148,18 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
     val host = dev.darkpyonix.composerust.runtime.ComposeRustHost(NativeHostConnection())
     host.start()
     var exitRequested = false
-    val singleWindow = SingleWindowSession(host, onExit = { exitRequested = true })
+    // Asked for as the session attaches, before there is a window, and again whenever the
+    // application changes it.
+    var titleBarHeight: Float? = null
+    var titleBarHeightChanged: (() -> Unit)? = null
+    val singleWindow = SingleWindowSession(
+        host,
+        onExit = { exitRequested = true },
+        onTitleBarHeight = { height ->
+            titleBarHeight = height
+            titleBarHeightChanged?.invoke()
+        },
+    )
     singleWindow.attach()
     val asked = host.table.window
     val options = nativeWindowOptions(host, backdropSupported = true)
@@ -184,6 +196,8 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
     )
     val appearance = WindowSchemeFollower { scheme -> window.setAppearanceCode(windowAppearanceCode(scheme)) }
     appearance.follow(host.table.theme)
+    // Before the title bar is measured, so the first frame is laid out around the asked height.
+    titleBarHeight?.let(window::setTitleBarHeight)
     val context = org.jetbrains.skia.DirectContext.makeMetal(window.device, window.queue)
     // A smaller Skia resource cache, for a soak that measures how much of what it holds is
     // that cache, and capped at 16 MB by default so blur scratch textures do not accumulate
@@ -208,6 +222,10 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
     val caption = androidx.compose.runtime.mutableStateOf(
         window.captionStrip(chrome) ?: dev.darkpyonix.composerust.runtime.WindowCaption.None,
     )
+    titleBarHeightChanged = {
+        window.setTitleBarHeight(titleBarHeight)
+        window.captionStrip(chrome)?.let { caption.value = it }
+    }
     val textInput = NativeTextInput()
     val synthetic = System.getenv("DXC_SYNTH")?.let { SyntheticInput(it) }
     val semantics = NativeSemantics { elements ->

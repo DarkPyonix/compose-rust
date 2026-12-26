@@ -1767,6 +1767,7 @@ Window::new().chrome(Chrome::FullSize)
 - **전달**: Renderer는 창 크기를 Host에 알릴 때 같은 기록에 이 세 값을 함께 싣고, 값이 바뀔 때(창 모드, DPI, 최대화) 다시 보냅니다. 추가 전용이고 스키마 해시가 움직입니다. Host 쪽 읽는 방법은 dioxus-compose가 둡니다.
 - **기본 드래그 영역**: `FullSize`에서 창 맨 위 `top` 높이의 띠 가운데 상호작용 위젯이 없는 곳은 창을 끄는 영역입니다(19.2의 드래그 규칙과 같습니다). 애플리케이션은 노드에 `WindowDrag(bool)` 모디파이어를 달아 그 노드를 드래그 영역으로 만들거나(true) 빼낼 수 있습니다(false).
 - **macOS**: 창은 이미 콘텐츠를 타이틀바 아래까지 그리고 타이틀바를 투명하게 둡니다(19.1). 이 모드는 Renderer의 배치 규칙만 바꾼다는 판단이며, 포크의 창 코드 변경이 필요 없음을 테스트로 확인합니다. 필요하다고 드러나면 19.8대로 포크가 먼저입니다.
+- **바의 높이 (이슈 #1302)**: `Window::title_bar_height(dp)`(속성 `WindowTitleBarHeight`, 속성 태그 281, f32, 기본 없음)로 앱이 자기 바의 높이를 알립니다. macOS의 `FullSize` 창에만 쓰입니다. 신호등의 세로 가운데가 그 높이의 가운데에 오고, `WindowSafeArea.top`과 기본 드래그 띠가 그 높이를 따릅니다. `leading`은 그대로입니다. 28dp보다 작거나 고른 타이틀바 모드의 시스템 높이보다 크면 가까운 끝으로 맞춥니다(28은 제안값, 재지 않음). 창 모서리 반경은 바뀌지 않습니다. Windows와 Linux에서는 무시합니다. 창 버튼의 크기와 자리가 그 플랫폼의 것이기 때문입니다(19.5). 공개 API만 씁니다. `[leader 승인, 2026-12-26, 이슈 #1302]`
 
 수용 기준:
 
@@ -1775,6 +1776,7 @@ Window::new().chrome(Chrome::FullSize)
 3. 창을 최대화하거나 타이틀바 모드를 바꾸면 새 값이 Host에 도착합니다.
 4. 맨 위 띠의 빈 곳을 끌면 창이 움직이고, 버튼 위에서는 움직이지 않습니다. `WindowDrag(false)`를 단 노드 위에서는 움직이지 않고, `WindowDrag(true)`를 단 노드 위에서는 그 띠 밖이어도 움직입니다.
 5. `FullSize`를 고르지 않은 앱은 지금과 같습니다.
+6. macOS에서 36을 준 창은 신호등의 가운데가 18, `top`이 36입니다. 크기를 바꾸거나 전체 화면을 나온 뒤에도 같습니다. 주지 않으면 지금과 같습니다. Kotlin/Native와 GraalVM 창 모두 그렇습니다(fr19_macos_the_window_buttons_centre_in_the_bar_height).
 
 #### 19.5 창 버튼의 모양은 운영체제가 정합니다
 
@@ -2302,7 +2304,7 @@ tag 12, 44바이트: handler_id: u64, text: (offset, len), action: (offset, len)
 2. 각 번들의 실행 파일은 빌드 머신의 렌더러 절대 경로를 참조하지 않으며, 번들 안에 렌더러와 동반 파일이 있습니다.
 3. 번들의 이름, 식별자, 설명은 샘플 설정과 일치하고 아이콘이 포함됩니다. 잘못된 입력은 어떤 파일도 쓰기 전에 거부하고, 빠진 스토어 사실(`[linux.store] license`, `homepage`, `[bundle] identifier`, `--exec`, `--version` 등)은 설정해야 할 키 이름을 알려 줍니다(fr22_6_3_bad_values_are_refused_before_any_file_is_written, fr22_6_3_missing_store_facts_name_the_key_to_set). Velopack이 만드는 직접 배포 패키지에서는 vpk가 쓰는 자리가 있습니다. Linux `.AppImage`의 desktop 항목 `Comment`는 vpk가 제목과 버전으로 쓰므로, 그 형식에서는 이름(`Name`)과 아이콘(`Icon`)을 확인하고 설명은 같은 샘플의 `.deb`, `.rpm`, Flatpak의 메타데이터로 확인합니다. `Setup.exe`와 `.msi`는 내용물 대신 형식(Windows 실행 파일, Windows Installer 데이터베이스)을 확인하고, 그 안에 들어가는 앱은 전체 `.nupkg`의 `.nuspec`(id, 제목, 버전, 주 실행 파일, 채널)과 `lib/app/`의 실행 파일로 확인합니다. 샘플마다 Velopack 채널은 `<sample>-<target>`이어서, 한 릴리스에 모든 샘플과 대상의 갱신 피드(`releases.<sample>-<target>.json`)가 겹치지 않고 함께 놓입니다. 스토어 `.pkg`의 앱에는 Velopack 갱신기가 없습니다(스토어가 갱신합니다).
 4. MSIX는 서명되지 않은 패키지로 생성됩니다. 설치에는 개발자 모드 또는 신뢰된 인증서로 다시 서명하는 절차가 필요함을 릴리스에 알립니다. 실제 설치 확인은 Windows 환경에서 수동으로 합니다.
-5. 위 표의 형식마다 아티팩트를 만들고 체크섬을 기록합니다. 형식이 `.dmg`, `.pkg`, `.deb`, `.rpm`, `Setup.exe`, `.msi`, Flatpak 중 무엇이든 번들은 실행 파일 하나와 아이콘, 메타데이터만 담습니다. CI가 아티팩트의 존재와 내용물 목록, 체크섬 기록을 검사합니다.
+5. 위 표의 형식마다 아티팩트를 만들고 체크섬을 기록합니다. 형식이 `.dmg`, `.pkg`, `.deb`, `.rpm`, `Setup.exe`, `.msi`, Flatpak 중 무엇이든 번들은 애플리케이션의 프로그램과 아이콘, 메타데이터만 담습니다. 샘플은 프로그램이 하나입니다. 프로그램이 여럿인 애플리케이션은 한 폴더에 모아 `packager-linux`에 넘깁니다(`--payload`). `.deb`와 `.rpm`은 그 폴더 바로 아래의 프로그램을 모두 `/usr/bin`에 설치합니다. 설치하지 않을 것(폴더, 실행 권한이 없는 파일, 공유 라이브러리)이 있으면 그 이름을 알리고, 어떤 파일도 쓰기 전에 거부합니다. 애플리케이션이 시작하는 프로그램이 패키지에서 조용히 빠지지 않게 하기 위해서입니다. [leader 승인] (darkpyonix leader, 2026-12-27, #1320) (fr22_6_5_deb_and_rpm_install_every_program_of_the_payload, fr22_6_5_deb_and_rpm_refuse_what_they_would_leave_out). CI가 아티팩트의 존재와 내용물 목록, 체크섬 기록을 검사합니다.
 6. `.deb`와 `.rpm`은 각각 `dpkg-deb --info`와 `rpm -qp --info`로 이름, 버전, 설명이 샘플 설정과 일치하는지 CI에서 확인합니다. 실제 설치와 실행은 해당 배포판에서 수동으로 확인합니다.
 7. 세 OS의 직접 배포 패키지는 Velopack으로 만들고, 이전 버전에서 새 버전으로 가는 델타 패키지와 갱신 피드(nupkg 전체와 델타, `releases.{channel}.json`)를 함께 만듭니다. CI는 Velopack Rust SDK를 쓰는 작은 앱(`scripts/tests/velopack-fixture`)을 1.0.0과 1.0.1로 두 번 패키징하고(두 번째는 첫 번째의 전체 패키지를 두고 만들어 델타가 생깁니다), 각 OS에서 1.0.0을 설치해 1.0.1 피드로 갱신한 뒤 다시 실행해 1.0.1이 나오는지 봅니다. Windows는 `Setup.exe`, 전체와 델타 nupkg, `releases.win.json`, `.msi`가 생기는지 보고, `Setup.exe --silent`로 `%LocalAppData%\<packId>`에 설치한 1.0.0이 델타 하나로 1.0.1이 되는 것을 확인합니다(fr22_6_7_windows_setup_installs_and_a_delta_update_applies). Linux는 1.0.0 `.AppImage`가 갱신 뒤 같은 경로에서 1.0.1로 바뀌는 것을 확인합니다(fr22_6_7_linux_appimage_replaces_itself_with_the_update). macOS는 12번이 확인합니다. vpk에 넘기는 명령과 피드 읽기는 packager 단위 테스트가 봅니다(fr22_6_7_the_packager_builds_vpk_commands_and_reads_the_feed). macOS(`.dmg`에서 복사한 앱)와 Linux(`.AppImage`)는 기기에 이전 전체 패키지가 없어 첫 갱신을 전체 패키지로 받고, 델타는 그다음 갱신부터 쓰입니다. 이 두 번째 갱신은 CI가 확인하지 않습니다. 창이 있는 실제 앱이 갱신되어 다시 뜨는 것은 각 OS의 실제 기기에서 수동으로 확인합니다. Windows `.msi`는 `PerUser` 기본과 `PerMachine` 선택 설치가 각각 되는지도 Windows에서 수동으로 확인합니다. Linux `.AppImage`에는 zsync 갱신 정보가 없습니다.
 8. macOS `.pkg`는 Mac App Store 제출 형식으로 만들며, 구조와 메타데이터는 `pkgutil --check-signature`와 `pkgutil --payload-files`로 CI에서 확인합니다. 스토어 제출과 승인은 Apple 계정이 있는 환경에서 수동으로만 확인할 수 있습니다.
@@ -4679,6 +4681,7 @@ Host는 디스플레이 배율(밀도)을 모르고 바뀐 것도 모릅니다. 
     - Web(Kotlin/Wasm, 같은 Skia 파일): 같은 공유 시험이 브라우저에서 통과합니다.
     - Android: Galaxy Z Flip 4(SM-F721N)에서 adb로 확인합니다(fr48_android_device_check). 시험 화면을 띄워 `screencap`으로 기준 1의 글리프와 기준 3의 가변 글꼴 300, 700의 다른 굵기를 확인하고, 깨진 바이트와 WOFF를 등록했을 때 logcat에 `ProtocolError`가 하나씩 나오고 `FATAL EXCEPTION`이 없음을 확인합니다(기준 6). 사람 손으로 확인하는 항목이며, 결과는 날짜와 기기, 빌드를 이 줄 아래에 적습니다.
     - Rust 쪽 기준 2, 8, 9는 `cargo test`에서 통과합니다.
+    - **결과(2026-12-27).** Android 기기 확인만 남았습니다. JVM의 기준 시험, macOS와 Linux와 iOS와 Web의 공유 시험 일곱, Rust 시험 셋은 9d7e62c47의 CI 51991514139에서 통과했습니다. Windows의 공유 시험 일곱은 1e4e7071e의 CI 51922386020(DirectWrite, MSVC로 링크한 실행 파일)에서 통과했습니다. macOS, iOS, Windows 작업은 글꼴과 무관한 다른 시험 때문에 빨간색이었습니다.
 
 #### 48.3 비용
 
@@ -6253,7 +6256,7 @@ ScrollColumn(
 
 ### FR-81 `NativeView`: 플랫폼 뷰를 노드의 사각형에 놓는 자리 (`Agreed`, [leader, provisional] (darkpyonix leader, 2026-11-13), 이슈 #680, #932)
 
-> **1.0 작업(소유자, 2026-11-21).** macOS 밖의 플랫폼(Windows, Linux, Android, iOS, Web)의 `NativeView`는 1.0에 들어갑니다. iOS와 Android 렌더러 구현이 더해졌으며, Windows/Linux/Web이 뒤따릅니다(이슈 #932).
+> **1.0 작업(소유자, 2026-11-21).** macOS 밖의 플랫폼(Windows, Linux, Android, iOS, Web)의 `NativeView`는 1.0에 들어갑니다. 다섯 플랫폼 모두 구현이 들어갔고, 플랫폼별 증거는 수용 기준 아래에 있습니다(이슈 #932).
 
 요청한 쪽은 darkpyonix-ember의 에디터 창입니다(ember INTENT D44, `docs/design/EDITOR-WEBVIEWS.md`, ember #823). 확장의 웹뷰 패널, 커스텀 편집기, 노트북 출력은 창 안의 자기 패널에서 플랫폼 웹뷰로 돕니다. 그러려면 Compose가 그린 창의 한 사각형에 플랫폼 뷰를 놓고, 배치를 따라 옮기고, 자르고, 겹침 순서를 맞추고, 포커스를 주고받는 자리가 필요합니다.
 
@@ -6270,7 +6273,7 @@ ScrollColumn(
 - **포커스: 이벤트 `NativeViewFocus`(이벤트 태그 62)와 명령 `FocusNativeView`(명령 태그 38).** 이벤트는 머리 16바이트 뒤에 `focused: u32@16`가 오는 24바이트입니다(나머지는 0). 핸들러 속성 `OnNativeViewFocus`(속성 태그 191)가 붙은 노드만 보냅니다. 뷰 안을 누르면 플랫폼이 그 뷰에 키보드 포커스를 줍니다. 그러면 Renderer는 Compose의 포커스를 거두어(어느 필드에도 캐럿이 남지 않게) `focused=1`을 보냅니다. 명령 `FocusNativeView`는 16바이트 고정 레코드(`tag=38, len=16`)이며 머리 4바이트 뒤에 `node_id: u32@4`, `focus: u32@8`, `reserved: u32@12`(0)가 오고, `focus=1`이면 `focus(id)`, `0`이면 `focusScene()`입니다. 포커스를 가진 뷰가 숨거나 떼어지거나 노드가 지워지면 포커스는 Compose로 돌아가고 `focused=0`이 옵니다. 창이 비활성화되면 `focused=0`, 다시 활성화되어 그 뷰가 다시 포커스를 받으면 `focused=1`입니다. FR-65의 `RequestFocus`가 Compose 노드에 포커스를 주면 뷰는 포커스를 잃고 `focused=0`이 옵니다.
 - **입력.** 보이는 영역 안의 포인터, 스크롤, 끌어 놓기, 커서 모양은 뷰의 것입니다. Compose 장면은 거기서 아무것도 받지 않고, FR-27의 파일 놓기도 영역 밖에서만 받습니다. 포인터가 장면에서 뷰로 들어가면 장면이 hover하던 노드는 포인터가 나간 것으로 처리됩니다(FR-46의 `Exit`). 돌아오면 다시 들어온 것으로 처리됩니다. 구멍 안의 입력은 장면의 것입니다. 키와 IME는 키보드 포커스를 가진 쪽이 받습니다. macOS 메뉴 막대의 키(`performKeyEquivalent`)는 뷰가 포커스를 가져도 지금처럼 앱 메뉴에 갑니다. 그 밖에 앱 단축키를 뷰에서 앱으로 넘기는 일은 뷰를 만든 쪽이 합니다(웹뷰 크레이트는 페이지가 처리하지 않은 keydown을 넘깁니다). 이 위젯은 키를 가로채지 않습니다.
 - **여러 개.** 한 창에 `NativeView`를 몇 개든 둘 수 있습니다. 서로 겹치면 나중에 붙인 뷰가 위입니다. 나중에 순서를 바꾸는 명령은 없습니다. 플랫폼 뷰를 다시 넣으면 키 포커스를 잃기 때문입니다.
-- **플랫폼.** macOS Kotlin/Native가 먼저입니다(포크 #207). GraalVM macOS 경로에도 슬롯이 있습니다. 소유자가 2026-12-01에 2026-11-13의 결정(슬롯 없음, `nativeViews == null`, 포크 #208)을 다시 열어 바꿨습니다: "다시 열어 만듦". 그래서 `WebView`(FR-92)가 모든 경로에서 동작합니다. 포크가 그 창에 슬롯을 내기 전까지 이 경로의 `AttachNativeView`는 `TableError.NATIVE_VIEW_UNSUPPORTED`입니다(#932). Windows(최상위 HWND의 자식, `dxc_surface`의 형제), Linux X11(최상위 창의 자식 X 창), Android(Compose `AndroidView`), iOS(`UIKitView`)는 같은 와이어로 뒤따르고, 플랫폼마다 이슈를 둡니다. Web의 자리는 아래 "Web 자리"가 정합니다.
+- **플랫폼.** macOS Kotlin/Native가 먼저입니다(포크 #207). GraalVM macOS 경로에도 슬롯이 있습니다. 소유자가 2026-12-01에 2026-11-13의 결정(슬롯 없음, `nativeViews == null`, 포크 #208)을 다시 열어 바꿨습니다: "다시 열어 만듦". 그래서 `WebView`(FR-92)가 모든 경로에서 동작합니다. 포크가 그 창에 슬롯을 냈고, 렌더러의 GraalVM 창 셋(macOS, Windows, Linux)이 그 슬롯을 `GraalNativeViewWindow`로 잇습니다(`GraalNativeViewWindowTest`, 실제 macOS 창은 포크의 `appkit_native_views_test.m`, 포크 CI 51993889740). Windows(최상위 HWND의 자식, `dxc_surface`의 형제), Linux X11(최상위 창의 자식 X 창), Android(Compose `AndroidView`), iOS(`UIKitView`)도 같은 와이어를 씁니다(#932). Web의 자리는 아래 "Web 자리"가 정합니다.
 - **Web 자리(`Agreed`, [owner, 2026-12-04], [leader, 2026-12-04]).** 웹 대상에서는 Renderer(Kotlin/Wasm)가 Compose 캔버스 위에 덮개 요소 하나(`position: fixed`, 페이지 전체, `pointer-events: none`)를 두고, 그 안에 뷰마다 담는 요소 하나를 둔다. 와이어는 데스크톱과 같다. 새 태그는 없고 `NativeParentKind`에 값 하나가 더해진다.
   - **부모 핸들.** `NativeViewParent`의 `kind`는 새 값 `Dom = 6`이고, `handle`은 덮개 요소의 번호 1이다. `scale`은 `window.devicePixelRatio`다.
   - **핸들은 요소 등록부의 번호다.** 페이지 전역의 등록부 `globalThis.__composeRustNativeViews`(번호에서 `HTMLElement`로 가는 `Map`)에 Host가 자기 요소를 넣고 받은 번호(2 이상)를 `AttachNativeView`의 `handle`로 보낸다. 번호 1은 덮개 요소의 것이다. Host는 Rust API `ui::web::register_element(&HtmlElement) -> NativeHandle`과 `ui::web::unregister_element(NativeHandle)`로 등록한다. 이것은 Host가 자기 DOM 바인딩으로 하는 일이고 경계 호출이 아니다. 이 두 함수는 `web-sys`를 쓰고, `web-sys`는 기능 `web-dom` 아래의 선택 의존성이며 wasm32에서만 들어간다. `webview`는 `web-dom`을 켜므로, `WebView` 없이 `NativeView`에 자기 DOM 요소를 넣는 앱은 `web-dom`만 켜면 된다. 경계 호출 길에는 JS가 없다(PR-6). 등록부에 없는 번호는 `NATIVE_VIEW_REJECTED`다.
@@ -6324,6 +6327,13 @@ ScrollColumn(
     - CI 러너에서는 두 값을 "budget not judged on CI"라는 말과 함께 찍고 판정하지 않습니다(환경 변수 `CI`가 `true`일 때). 공유 러너의 프레임 시간은 예산의 10%보다 크게 흔들립니다. 프레임이 모자라면 CI에서도 실패합니다. 예산은 개발자 기기와 병합 게이트에서 판정합니다([leader, provisional] (darkpyonix leader, 2026-11-16)).
 16. Web(헤드리스 Chromium): 등록부에 넣은 `<div>`를 붙이면 `NativeViewParent`가 `kind=Dom`, `handle=1`로 한 번 오고, 요소가 노드의 사각형을 따라 같은 프레임에 움직이며, 스크롤 밖으로 나간 절반과 위에 연 `Popover`의 둥근 구멍이 `clip-path`로 가려지고 구멍 안의 누름은 캔버스로 간다(시험 이름 fr81_web_slot_places_clips_and_holes_a_dom_element).
 17. Web: 요소 안의 `focusin`과 밖으로의 `focusout`이 `NativeViewFocus(1)`과 `(0)`을 보내고, 떼기는 요소를 덮개에서 빼되 등록부에 남기며, 등록부에 없는 번호는 `NATIVE_VIEW_REJECTED`다(시험 이름 fr81_web_slot_focus_detach_and_rejection).
+- **macOS 밖의 증거(2026-12-27).** 배치, 자르기, 구멍, 숨김, 겹침, 오류를 정하는 코드는 모든 플랫폼이 공유하고 JVM의 `fr81_*` 시험이 확인합니다. 아래는 플랫폼마다 다른 부분입니다. 렌더러의 실행은 CI 51991514139(9d7e62c47)이고, Windows 렌더러만 CI 51922386020(1e4e7071e)입니다.
+    - Windows: 렌더러의 연결은 `WindowsNativeViewWindowTest` 여섯이, 실제 HWND의 배치, 자르기, 구멍, 겹침, 포인터, 포커스, 떼기는 포크의 `win32_shared_test.c`(FR-81의 실제 창 시험, 포크 CI 51961374555, Windows 2022와 2025)가 확인합니다.
+    - Linux X11: 렌더러의 연결은 `LinuxNativeViewWindowTest` 여섯이, 실제 X 창은 포크의 `LinuxNativeViewsTest`와 `LinuxNativeViewSlotTest`(포크 CI 51904442652)가 확인합니다.
+    - Android: 에뮬레이터의 `fr81_android_view_is_composed_with_android_view_not_an_overlay`와 `fr81_android_window_deactivation_sends_focus_zero_then_one`.
+    - iOS: 시뮬레이터의 `fr81_ios_*` 셋.
+    - Web: 기준 16과 17의 시험.
+    - 남은 것: 기준 14의 손 확인을 macOS 밖의 플랫폼에서도 합니다. 기준 15의 프레임 비용은 macOS에서만 쟀고, 나머지 플랫폼에서도 재야 합니다.
 
 ### FR-82 HiDPI 선명도: 장치 픽셀로 그리고, 배율이 바뀌면 새 배율로 다시 그립니다 (`Agreed`, [leader, provisional] (darkpyonix leader, 2026-11-13), 이슈 #18)
 
