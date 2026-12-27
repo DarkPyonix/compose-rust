@@ -4,7 +4,7 @@
 
 ### A macOS application's icon takes less memory
 
-The renderer kept the icon at the full size of the picture the application gave, and the Dock's copies were of that size too: about 16 MiB for a 1024 by 1024 PNG. It keeps the icon at 256 pixels a side now, the most the Dock draws. The picture still draws at its full size in a window. (#1369)
+The renderer kept the icon at the full size of the picture the application gave, and the Dock's copies were of that size too: about 20 MiB for a 1024 by 1024 PNG, with a copy Skia kept in its cache. It keeps the icon at 256 pixels a side now, the most the Dock draws. The picture still draws at its full size in a window. No picture an application registers leaves that second copy in the cache any more, on any platform drawn with Skia. (#1369)
 
 ### Text of any length is drawn
 

@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.RadialGradientShader
 import androidx.compose.ui.graphics.Shader
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.asComposeImageBitmap
 import androidx.compose.ui.graphics.asComposeShader
 import androidx.compose.ui.graphics.skiaShader
 import androidx.compose.ui.graphics.skiaPaint
@@ -38,7 +39,9 @@ import org.jetbrains.skia.FontMgr
 import org.jetbrains.skia.FontSlant
 import org.jetbrains.skia.FontWidth
 import org.jetbrains.skia.Image
+import org.jetbrains.skia.ImageInfo
 import org.jetbrains.skia.Matrix33
+import org.jetbrains.skia.impl.use
 import org.jetbrains.skia.svg.SVGDOM
 import org.jetbrains.skia.svg.SVGLength
 import org.jetbrains.skia.svg.SVGLengthUnit
@@ -53,8 +56,19 @@ import org.jetbrains.skia.svg.SVGLengthUnit
  */
 typealias VectorDocument = SVGDOM
 
+/**
+ * Decoded straight into the bitmap that is kept. `toComposeImageBitmap` draws the picture
+ * into one instead, and Skia then keeps the decoded pixels in its own cache as well: a second
+ * copy, which nothing reads and which stays until another picture is decoded.
+ */
 internal fun decodeRasterAsset(bytes: ByteArray): ImageBitmap? =
-    Image.makeFromEncoded(bytes).toComposeImageBitmap()
+    Image.makeFromEncoded(bytes).use { image ->
+        val bitmap = Bitmap()
+        bitmap.allocPixels(ImageInfo.makeN32Premul(image.width, image.height))
+        if (!image.readPixels(null, bitmap, 0, 0, false)) return null
+        bitmap.setImmutable()
+        bitmap.asComposeImageBitmap()
+    }
 
 /**
  * A GIF or a WebP with more than one frame, as a picture the renderer plays; null for one
