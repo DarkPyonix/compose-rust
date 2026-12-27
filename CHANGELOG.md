@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### An item of a list says which one it is
+
+A `LazyColumn`, `LazyRow` or `LazyGrid` whose role counts its items tells a reader the place of each item in the whole list, beside the count it already gave (#1400).
+
 ### Text typed far from the caret goes in at the caret
 
 With the code editor scrolled some forty lines or more away from the caret, text that came without a key event, as a phone's keyboard sends it, went in at the first line the editor held in memory. It goes in at the caret now, over what was selected, and the view comes back to it (#1417).

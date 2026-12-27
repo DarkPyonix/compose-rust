@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import dev.darkpyonix.composerust.protocol.PropertyKind
 import dev.darkpyonix.composerust.runtime.EventDispatcher
+import dev.darkpyonix.composerust.ui.itemPlace
 import dev.darkpyonix.composerust.ui.node.Node
 import dev.darkpyonix.composerust.ui.node.NodeTable
 import dev.darkpyonix.composerust.ui.node.RenderNode
@@ -67,7 +68,7 @@ internal fun HostLazyRow(
             if (childId == null) {
                 Spacer(gate.fillMaxHeight().width(gapWidth))
             } else {
-                RenderNode(childId, table, dispatcher, gate.reportsFocus(focus, sent.key(index)))
+                RenderNode(childId, table, dispatcher, gate.reportsFocus(focus, sent.key(index)).itemPlace(node, index))
             }
         }
     }

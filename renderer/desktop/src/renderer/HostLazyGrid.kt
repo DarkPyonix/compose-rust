@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import dev.darkpyonix.composerust.protocol.PropertyKind
 import dev.darkpyonix.composerust.protocol.PropertyValue
 import dev.darkpyonix.composerust.runtime.EventDispatcher
+import dev.darkpyonix.composerust.ui.itemPlace
 import dev.darkpyonix.composerust.ui.node.Node
 import dev.darkpyonix.composerust.ui.node.NodeTable
 import dev.darkpyonix.composerust.ui.node.RenderNode
@@ -122,7 +123,7 @@ internal fun HostLazyGrid(
             if (childId == null) {
                 Spacer(gate.fillMaxWidth().height(GRID_GAP_HEIGHT))
             } else {
-                RenderNode(childId, table, dispatcher, gate.reportsFocus(focus, sent.key(index)))
+                RenderNode(childId, table, dispatcher, gate.reportsFocus(focus, sent.key(index)).itemPlace(node, index))
             }
         }
     }

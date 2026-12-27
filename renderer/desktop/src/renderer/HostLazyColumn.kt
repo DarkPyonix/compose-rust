@@ -31,6 +31,7 @@ import dev.darkpyonix.composerust.protocol.HostEvent
 import dev.darkpyonix.composerust.protocol.PropertyKind
 import dev.darkpyonix.composerust.protocol.PropertyValue
 import dev.darkpyonix.composerust.runtime.EventDispatcher
+import dev.darkpyonix.composerust.ui.itemPlace
 import dev.darkpyonix.composerust.ui.node.Node
 import dev.darkpyonix.composerust.ui.node.NodeTable
 import dev.darkpyonix.composerust.ui.node.RenderNode
@@ -125,7 +126,7 @@ internal fun HostLazyColumn(
             if (childId == null) {
                 Spacer(gate.fillMaxWidth().height(gapHeight))
             } else {
-                RenderNode(childId, table, dispatcher, gate.reportsFocus(focus, sent.key(index)))
+                RenderNode(childId, table, dispatcher, gate.reportsFocus(focus, sent.key(index)).itemPlace(node, index))
             }
         }
     }
