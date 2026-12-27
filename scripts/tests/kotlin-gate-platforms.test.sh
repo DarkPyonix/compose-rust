@@ -32,12 +32,12 @@ declared="$(sed -n 's/^[[:space:]]*platforms:[[:space:]]*\[\(.*\)\][[:space:]]*$
 
 # linuxX64 is the one that has to be absent, and it has to be declared somewhere or this
 # test is checking nothing.
-echo "$declared" | grep -qx linuxX64 || fail "no module declares linuxX64 any more"
+grep -qx linuxX64 <<<"$declared" || fail "no module declares linuxX64 any more"
 if [[ ! -e /usr/include/X11/Xlib.h && ! -e /opt/X11/include/X11/Xlib.h ]]; then
-    echo "$listed" | grep -qx linuxX64 &&
+    grep -qx linuxX64 <<<"$listed" &&
         fail "this machine has no X11 header and the gate still names linuxX64"
 else
-    echo "$listed" | grep -qx linuxX64 ||
+    grep -qx linuxX64 <<<"$listed" ||
         fail "this machine has the X11 header and the gate leaves linuxX64 out"
 fi
 
@@ -45,59 +45,59 @@ fi
 # hour of someone else's build. Where that has not been done the gate leaves it out, and
 # where it has the gate builds it. Its tests are never the toolchain's to run: it links them
 # with MinGW, which cannot take MSVC's Skia, so desktop/scripts/test-windows.sh runs them.
-echo "$declared" | grep -qx mingwX64 || fail "no module declares mingwX64 any more"
+grep -qx mingwX64 <<<"$declared" || fail "no module declares mingwX64 any more"
 if [[ -d "$HOME/.m2/repository/org/thisisthepy/compose/ui/ui-mingwx64" ]]; then
-    echo "$listed" | grep -qx mingwX64 ||
+    grep -qx mingwX64 <<<"$listed" ||
         fail "Compose for mingwX64 is published here and the gate leaves mingwX64 out"
 else
-    echo "$listed" | grep -qx mingwX64 &&
+    grep -qx mingwX64 <<<"$listed" &&
         fail "Compose for mingwX64 is not published here and the gate still names mingwX64"
 fi
-echo "$testable" | grep -qx mingwX64 &&
+grep -qx mingwX64 <<<"$testable" &&
     fail "the gate runs the mingwX64 tests through the toolchain, whose link has no Skia"
 # linuxArm64 is cross compiled and linked against arm64 libraries, so it is built only on
 # an x86-64 Linux machine that has them, and never tested.
-if echo "$declared" | grep -qx linuxArm64; then
-    echo "$testable" | grep -qx linuxArm64 && fail "the gate runs arm64 Linux tests on $(uname -m)"
+if grep -qx linuxArm64 <<<"$declared"; then
+    grep -qx linuxArm64 <<<"$testable" && fail "the gate runs arm64 Linux tests on $(uname -m)"
     if [[ ! -e /usr/lib/aarch64-linux-gnu/libX11.so || "$(uname -s)" != Linux ]]; then
-        echo "$listed" | grep -qx linuxArm64 &&
+        grep -qx linuxArm64 <<<"$listed" &&
             fail "this machine has no arm64 X11 library and the gate still names linuxArm64"
     fi
 fi
 
 # A device target has no test task, so naming it is an error rather than a skip. It is
 # still built.
-echo "$listed" | grep -qx iosArm64 || fail "iosArm64 is not built"
-echo "$testable" | grep -qx iosArm64 && fail "the gate runs tests on an iOS device target"
+grep -qx iosArm64 <<<"$listed" || fail "iosArm64 is not built"
+grep -qx iosArm64 <<<"$testable" && fail "the gate runs tests on an iOS device target"
 
 # Android's tests are instrumented. Building needs no device, so it is built either way.
-echo "$listed" | grep -qx android || fail "android is not built"
+grep -qx android <<<"$listed" || fail "android is not built"
 if ! adb devices 2>/dev/null | awk 'NR > 1 && $2 == "device" { found = 1 } END { exit !found }'; then
-    echo "$testable" | grep -qx android &&
+    grep -qx android <<<"$testable" &&
         fail "no Android device is attached and the gate still runs its tests"
 fi
 
 # The iOS simulator target is the same shape of answer: built always, tested only where
 # there is a simulator to test in. This is the one that was actually failing the gate, and
 # it failed after every other platform had passed, so it read as the gate breaking.
-echo "$listed" | grep -qx iosSimulatorArm64 || fail "iosSimulatorArm64 is not built"
+grep -qx iosSimulatorArm64 <<<"$listed" || fail "iosSimulatorArm64 is not built"
 if ! xcrun simctl list devices available 2>/dev/null |
         grep -qE '^[[:space:]]+[^[:space:]].*\([0-9A-F-]{36}\)'; then
-    echo "$testable" | grep -qx iosSimulatorArm64 &&
+    grep -qx iosSimulatorArm64 <<<"$testable" &&
         fail "this machine has no simulator and the gate still runs the simulator's tests"
 fi
 
 # Everything else a module declares has to be built.
 while read -r platform; do
     [[ "$platform" == "linuxX64" || "$platform" == "linuxArm64" || "$platform" == "mingwX64" ]] && continue
-    echo "$listed" | grep -qx "$platform" ||
+    grep -qx "$platform" <<<"$listed" ||
         fail "$platform is declared by a module and the gate does not name it"
 done <<< "$declared"
 
 # The two a product implies rather than declares. Both are built and both are tested.
 for implied in jvm wasmJs; do
-    echo "$listed" | grep -qx "$implied" || fail "the gate does not build $implied"
-    echo "$testable" | grep -qx "$implied" || fail "the gate does not test $implied"
+    grep -qx "$implied" <<<"$listed" || fail "the gate does not build $implied"
+    grep -qx "$implied" <<<"$testable" || fail "the gate does not test $implied"
 done
 
 # The gate has to actually use it, or the list is a file nobody reads.

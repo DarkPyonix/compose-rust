@@ -62,7 +62,7 @@ internal fun drawOffscreen(
     val clock = OffscreenClock()
     val frames = SceneFrames(work = clock, density = Density(scale), size = IntSize(width, height))
     try {
-        frames.scene.setContent(content)
+        frames.scene.setContent(content = content)
         val canvas = surface.canvas.asComposeCanvas()
         fun draw(millis: Long) {
             clock.advanceTo(millis)

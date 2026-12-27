@@ -160,6 +160,8 @@ class Bundle(unittest.TestCase):
         self.assertEqual(cli._verify(app), [])
 
     def test_fr22_6_5_disk_image_carries_the_app_applications_and_install_notes(self):
+        (self.app / "Contents" / "Resources" / "big.bin").write_bytes(b"\1" * (40 * 1024 * 1024))
+        bundle.sign(self.app)
         image = bundle.dmg(self.app, self.scratch / "Demo.dmg", "Demo App")
         mount = self.scratch / "mount"
         attached = subprocess.run(
@@ -170,7 +172,13 @@ class Bundle(unittest.TestCase):
             # A sandboxed shell may make images but not mount them; CI can do both.
             self.skipTest(f"this shell cannot mount a disk image: {attached.stderr.strip()}")
         try:
-            self.assertTrue((mount / "Demo App.app" / "Contents" / "Info.plist").is_file())
+            inside = mount / self.app.name
+            for path in self.app.rglob("*"):
+                copy = inside / path.relative_to(self.app)
+                if path.is_file():
+                    self.assertEqual(copy.read_bytes(), path.read_bytes(), copy)
+                else:
+                    self.assertTrue(copy.is_dir(), copy)
             self.assertEqual(str((mount / "Applications").readlink()), "/Applications")
             notes = (mount / "If macOS will not open the app.txt").read_text()
             self.assertIn("Open Anyway", notes)
@@ -181,6 +189,42 @@ class Bundle(unittest.TestCase):
             )
         finally:
             subprocess.run(["hdiutil", "detach", str(mount)], capture_output=True)
+
+    def test_fr22_6_5_disk_image_is_given_the_size_its_files_need(self):
+        big = self.app / "Contents" / "Resources" / "big.bin"
+        big.write_bytes(b"\0" * (40 * 1024 * 1024))
+        commands = []
+
+        def recording(command, **kwargs):
+            commands.append([str(part) for part in command])
+            return subprocess.run(command, check=True, text=True, capture_output=True, **kwargs)
+
+        with mock.patch.object(bundle, "run", recording):
+            image = bundle.dmg(self.app, self.scratch / "Demo.dmg", "Demo App")
+        create = next(command for command in commands if command[:2] == ["hdiutil", "create"])
+        self.assertIn("-size", create, "hdiutil was left to guess how large the image has to be")
+        size = create[create.index("-size") + 1]
+        self.assertTrue(size.endswith("k"), size)
+        files = sum(path.lstat().st_size for path in self.app.rglob("*") if path.is_file()) / 1024
+        # What the files hold, a quarter more and 64 MB, and nothing like twice that.
+        self.assertGreaterEqual(int(size[:-1]), files * 1.25 + 65536)
+        self.assertLess(int(size[:-1]), files * 1.5 + 2 * 65536)
+        # The free room of a compressed image takes no space in the file.
+        self.assertLess(image.stat().st_size, 5 * 1024 * 1024)
+
+    def test_fr22_6_5_an_image_too_small_names_the_sizes_and_the_disk(self):
+        # A size too small for the files ends the way a full disk does, with a message about
+        # room that macOS words in the user's language. The numbers tell the two apart.
+        big = self.app / "Contents" / "Resources" / "big.bin"
+        big.write_bytes(b"\0" * (40 * 1024 * 1024))
+        with mock.patch.object(bundle, "image_kilobytes", lambda files: 20 * 1024):
+            with self.assertRaises(metadata.PackagingError) as raised:
+                bundle.dmg(self.app, self.scratch / "Demo.dmg", "Demo App")
+        said = str(raised.exception)
+        self.assertIn("hdiutil create", said)
+        self.assertRegex(said, r"the files hold 4\d{4} KB")
+        self.assertIn("an image of 20480 KB was asked for", said)
+        self.assertRegex(said, r"KB free where the image is written")
 
     def test_fr22_6_8_pkg_builds_mas_component_and_passes_pkgutil_checks(self):
         out_pkg = self.scratch / "Demo App.pkg"

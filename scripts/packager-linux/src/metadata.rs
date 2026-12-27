@@ -58,6 +58,14 @@ struct BundleTable {
     category: Option<String>,
     icon: Option<Vec<String>>,
     version: Option<String>,
+    deb: DebTable,
+}
+
+/// dx's `[bundle.deb]` table.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct DebTable {
+    depends: Vec<String>,
 }
 
 /// dx's `[linux]` table: overrides of `[bundle]`, plus desktop entry and Flatpak keys.
@@ -112,6 +120,9 @@ pub struct StoreTable {
     pub content_rating: BTreeMap<String, String>,
     /// Branch of `org.freedesktop.Platform` the Flatpak runs on.
     pub flatpak_runtime_version: Option<String>,
+    /// Packages an `.rpm` requires beside the libraries its programs are linked against, one
+    /// per entry. dx has this key for a `.deb` only (`[bundle.deb] depends`).
+    pub rpm_requires: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -166,6 +177,10 @@ pub struct AppMetadata {
     pub content_rating: BTreeMap<String, String>,
     pub runtime_version: Option<String>,
     pub finish_args: Vec<String>,
+    /// What the application adds to the packages a `.deb` and an `.rpm` need: a library it
+    /// opens while it runs is named in none of its files.
+    pub deb_depends: Vec<String>,
+    pub rpm_requires: Vec<String>,
 }
 
 /// Why metadata could not be produced. Each one names the key to set.
@@ -330,6 +345,17 @@ impl AppMetadata {
             }
         }
 
+        for (key, packages) in [
+            ("[bundle.deb] depends", &bundle.deb.depends),
+            ("[linux.store] rpm_requires", &linux.rpm_requires),
+        ] {
+            for package in packages {
+                if package.trim().is_empty() || package.contains([',', '\r', '\n']) {
+                    return error(format!("{key}: `{package}` is not one package"));
+                }
+            }
+        }
+
         for (key, colour) in [
             ("brand_light", linux.brand_light.as_ref()),
             ("brand_dark", linux.brand_dark.as_ref()),
@@ -379,6 +405,8 @@ impl AppMetadata {
             content_rating: linux.content_rating,
             runtime_version: linux.flatpak_runtime_version,
             finish_args: dx.flatpak_permissions,
+            deb_depends: bundle.deb.depends,
+            rpm_requires: linux.rpm_requires,
         })
     }
 }
