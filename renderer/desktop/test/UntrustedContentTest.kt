@@ -52,8 +52,8 @@ private val LONG_WORD = "aGVsbG8w".repeat(7_500)
  * What a Host passes on from somebody else, a message or a file, does not end the application.
  *
  * This file is common Kotlin, as [RegisteredFontTest] is: the desktop renderer runs it on the JVM
- * and the Windows renderer runs the same file in an executable linked as an application is, where
- * an exception nothing catches ends the process and Skia is the one an application carries. The
+ * and the macOS, Linux and Windows renderers run the same file natively, where an exception
+ * nothing catches ends the process and Skia is the one an application carries. The
  * cases in depth are the desktop's own (`LongWordTest`, `ImageDecodeFailureTest`).
  */
 class UntrustedContentTest {
