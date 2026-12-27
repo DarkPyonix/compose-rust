@@ -189,6 +189,8 @@ import dev.darkpyonix.composerust.ui.overflow
 import dev.darkpyonix.composerust.ui.paintProp
 import dev.darkpyonix.composerust.ui.textStyle
 import dev.darkpyonix.composerust.ui.motionFinishedListener
+import dev.darkpyonix.composerust.ui.afterLeadingOffset
+import dev.darkpyonix.composerust.ui.leadingOffset
 import dev.darkpyonix.composerust.ui.toComposeModifier
 import dev.darkpyonix.composerust.ui.verticalAlignment
 import dev.darkpyonix.composerust.ui.verticalArrangement

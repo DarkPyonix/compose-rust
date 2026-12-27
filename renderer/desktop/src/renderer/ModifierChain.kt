@@ -142,7 +142,7 @@ internal fun Modifier.leadingOffset(modifiers: List<ProtocolModifier>): Modifier
 /** The modifiers after the ones [leadingOffset] applies. */
 internal fun List<ProtocolModifier>.afterLeadingOffset(): List<ProtocolModifier> {
     val leading = leadingOffsets()
-    return if (leading == 0) this else subList(leading, size)
+    return if (leading == 0) this else drop(leading)
 }
 
 /**
