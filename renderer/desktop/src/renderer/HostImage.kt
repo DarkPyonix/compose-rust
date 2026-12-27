@@ -111,8 +111,8 @@ internal fun HostImage(
  * The size a picture has of its own, a pixel of a bitmap or a unit of a document counted as
  * one dp, or null for a document that says none and for what is not a picture.
  */
-private fun pictureSize(asset: Asset?): Size? = when (asset) {
-    is Asset.Raster -> Size(asset.bitmap.width.toFloat(), asset.bitmap.height.toFloat())
+internal fun pictureSize(asset: Asset?): Size? = when (asset) {
+    is Asset.Raster -> Size(asset.size.width.toFloat(), asset.size.height.toFloat())
     is Asset.Vector -> vectorNaturalSize(asset.document)
     else -> null
 }?.takeIf { it.width > 0f && it.height > 0f }

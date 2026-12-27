@@ -6,9 +6,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ImageShader
+import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Shader
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.unit.IntSize
 
 // The brush layout, which is this project's own and not a file format. A kind, a stop
 // count, a tile mode, two bytes of padding, four coordinates, and then one eight byte
@@ -50,7 +52,7 @@ internal fun decodeBrushAsset(
         // The picture's id rides in the first coordinate's bits, which is where the Host
         // put it rather than giving the image case a second layout to read.
         val picture = imageOf(coordinates[0].toRawBits()) as? Asset.Raster ?: return null
-        return ImageBrush(picture.bitmap, tile)
+        return ImageBrush(picture.bitmap, tile, picture.size)
     }
 
     val stops = Array(stopCount) { index ->
@@ -101,17 +103,29 @@ private fun tileMode(tag: Int): TileMode? = when (tag) {
  * only its shader, so a mask can size and place copies of it the way CSS `mask-size` and
  * `mask-repeat` do, which a shader that tiles from the corner at the picture's own size
  * cannot.
+ *
+ * [tileSize] is the size of one copy, the picture's own: a bitmap with fewer pixels than its
+ * file is drawn larger by as much.
  */
 internal class ImageBrush(
     val bitmap: ImageBitmap,
     private val tile: TileMode,
+    val tileSize: IntSize = IntSize(bitmap.width, bitmap.height),
 ) : ShaderBrush() {
+    init {
+        if (tileSize.width != bitmap.width || tileSize.height != bitmap.height) {
+            transform = Matrix().apply {
+                scale(tileSize.width.toFloat() / bitmap.width, tileSize.height.toFloat() / bitmap.height)
+            }
+        }
+    }
+
     override fun createShader(size: Size): Shader = ImageShader(bitmap, tile, tile)
 
     override fun equals(other: Any?): Boolean =
-        other is ImageBrush && other.bitmap == bitmap && other.tile == tile
+        other is ImageBrush && other.bitmap == bitmap && other.tile == tile && other.tileSize == tileSize
 
-    override fun hashCode(): Int = 31 * bitmap.hashCode() + tile.hashCode()
+    override fun hashCode(): Int = 31 * (31 * bitmap.hashCode() + tile.hashCode()) + tileSize.hashCode()
 }
 
 /**

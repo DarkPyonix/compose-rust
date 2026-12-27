@@ -27,6 +27,8 @@ import androidx.compose.ui.text.font.FontListFontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
+import dev.darkpyonix.composerust.protocol.AssetKind
 import kotlin.math.abs
 import androidx.compose.ui.text.platform.SystemFont
 import org.jetbrains.skia.AnimationFrameInfo
@@ -68,6 +70,11 @@ internal fun decodeRasterAsset(bytes: ByteArray): ImageBitmap? =
         bitmap.setImmutable()
         bitmap.asComposeImageBitmap()
     }
+
+/** How many pixels the picture in [bytes] has. Skia draws a bitmap of any size, so all of them are in [bitmap]. */
+@Suppress("UNUSED_PARAMETER")
+internal fun pixelSizeOf(kind: AssetKind, bytes: ByteArray, bitmap: ImageBitmap): IntSize =
+    IntSize(bitmap.width, bitmap.height)
 
 /**
  * A GIF or a WebP with more than one frame, as a picture the renderer plays; null for one

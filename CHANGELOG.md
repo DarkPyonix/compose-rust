@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Android: a very large picture no longer ends the application
+
+A picture that took more than about 26 million pixels could end an Android application when it was drawn, because Android refuses so large a bitmap. It is now read with every second pixel, or fewer, until Android can draw it, and it takes the same place in the layout as before (#1398).
+
 ### A lazy list keeps its place when items are put before it
 
 With `items_keyed`, items added or removed before the first one in view leave that item and its offset where they are, in a `LazyColumn`, a `LazyRow` and a `LazyGrid`, however many there are. Before, the list jumped to other items when more came than the window holds. A list at its first item shows what is put before it, as in Compose (#1395).

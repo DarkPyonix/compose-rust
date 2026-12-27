@@ -45,6 +45,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
+import dev.darkpyonix.composerust.protocol.AssetKind
 import dev.darkpyonix.composerust.protocol.ContentScale
 import dev.darkpyonix.composerust.protocol.ImagePlayback
 import java.nio.ByteBuffer
@@ -60,8 +61,72 @@ import org.aomedia.avif.android.AvifDecoder
  */
 typealias VectorDocument = SvgDocument
 
-internal fun decodeRasterAsset(bytes: ByteArray): ImageBitmap? =
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+internal fun decodeRasterAsset(bytes: ByteArray): ImageBitmap? {
+    val header = headerOf(bytes) ?: return null
+    return decodedToDraw(header.width, header.height) { sample ->
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+    }?.asImageBitmap()
+}
+
+/**
+ * The most bytes a bitmap may take to be drawn. Android throws from the drawing of a larger
+ * one, which nothing in the application can catch, so it would end the application. The limit
+ * is 100 MB up to Android 10 and 150 MB or more in later versions; the lowest is used on all,
+ * so a picture looks the same on every version.
+ */
+internal const val LARGEST_DRAWN_BYTES = 100 * 1024 * 1024
+
+/** How many pixels of a side become one, a power of two, for a picture that size to be drawn. */
+private fun sampleFor(width: Int, height: Int): Int {
+    var sample = 1
+    while ((width / sample).toLong() * (height / sample) * 4 > LARGEST_DRAWN_BYTES) sample *= 2
+    return sample
+}
+
+/**
+ * What [decode] reads of a picture of [width] by [height], with as few pixels left out as lets
+ * Android draw it. Some pictures take more than the four bytes a pixel reckoned with, so what
+ * came out is measured, and read again smaller where it is still too large.
+ */
+private inline fun decodedToDraw(width: Int, height: Int, decode: (sample: Int) -> Bitmap?): Bitmap? {
+    var sample = sampleFor(width, height)
+    while (sample <= SMALLEST_SAMPLE) {
+        val bitmap = decode(sample) ?: return null
+        if (bitmap.byteCount <= LARGEST_DRAWN_BYTES) return bitmap
+        bitmap.recycle()
+        sample *= 2
+    }
+    return null
+}
+
+private const val SMALLEST_SAMPLE = 1 shl 16
+
+/** The size a PNG, JPEG, WebP or GIF says it has, read without its pixels. */
+private fun headerOf(bytes: ByteArray): IntSize? {
+    val header = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, header)
+    return if (header.outWidth > 0 && header.outHeight > 0) IntSize(header.outWidth, header.outHeight) else null
+}
+
+/** The size an AVIF says it has. libavif reads the address of the bytes, so they go in a buffer outside the heap. */
+private fun avifHeaderOf(bytes: ByteArray): IntSize? {
+    val encoded = ByteBuffer.allocateDirect(bytes.size).put(bytes)
+    encoded.rewind()
+    val info = AvifDecoder.Info()
+    return if (AvifDecoder.getInfo(encoded, bytes.size, info)) IntSize(info.width, info.height) else null
+}
+
+/**
+ * How many pixels the picture in [bytes] has, of which [bitmap] may hold fewer
+ * ([decodedToDraw]). A decoder that turned the picture as its file asks has its sides the
+ * other way round from the header.
+ */
+internal fun pixelSizeOf(kind: AssetKind, bytes: ByteArray, bitmap: ImageBitmap): IntSize {
+    val decoded = IntSize(bitmap.width, bitmap.height)
+    val header = (if (kind == AssetKind.Avif) avifHeaderOf(bytes) else headerOf(bytes)) ?: return decoded
+    val turned = (header.width > header.height) != (decoded.width > decoded.height)
+    return if (turned) IntSize(header.height, header.width) else header
+}
 
 /**
  * A GIF or a WebP with more than one frame, as a picture the renderer plays; null for one
@@ -82,7 +147,9 @@ internal fun decodeAnimatedAsset(bytes: ByteArray, warn: (String) -> Unit): Anim
         }
         return null
     }
-    val drawable = ImageDecoder.decodeDrawable(ImageDecoder.createSource(ByteBuffer.wrap(bytes)))
+    val drawable = ImageDecoder.decodeDrawable(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
+        decoder.setTargetSampleSize(sampleFor(info.size.width, info.size.height))
+    }
     if (drawable !is AnimatedImageDrawable) return null
     val first = decodeRasterAsset(bytes) ?: return null
     return DrawablePicture(first, drawable)
@@ -178,10 +245,14 @@ internal fun installAndroidAvif() {
     platformAvifDecoder = if (Build.VERSION.SDK_INT >= 31) {
         { bytes ->
             try {
-                ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, _, _ ->
-                    // Software, so the pixels can be read and drawn anywhere, like a PNG's.
-                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                }.asImageBitmap()
+                // The size is not known before the decoder has read the header.
+                decodedToDraw(1, 1) { sample ->
+                    ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
+                        // Software, so the pixels can be read and drawn anywhere, like a PNG's.
+                        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                        decoder.setTargetSampleSize(maxOf(sample, sampleFor(info.size.width, info.size.height)))
+                    }
+                }?.asImageBitmap()
             } catch (unreadable: java.io.IOException) {
                 null
             }
@@ -195,8 +266,14 @@ internal fun installAndroidAvif() {
         encoded.rewind()
         val info = AvifDecoder.Info()
         if (AvifDecoder.getInfo(encoded, bytes.size, info)) {
-            val bitmap = Bitmap.createBitmap(info.width, info.height, Bitmap.Config.ARGB_8888)
-            if (AvifDecoder.decode(encoded, bytes.size, bitmap)) bitmap.asImageBitmap() else null
+            // libavif scales what it read to the bitmap it is given.
+            decodedToDraw(info.width, info.height) { sample ->
+                Bitmap.createBitmap(
+                    (info.width / sample).coerceAtLeast(1),
+                    (info.height / sample).coerceAtLeast(1),
+                    Bitmap.Config.ARGB_8888,
+                ).takeIf { AvifDecoder.decode(encoded, bytes.size, it) }
+            }?.asImageBitmap()
         } else {
             null
         }

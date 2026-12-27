@@ -29,8 +29,15 @@ sealed interface Asset {
      *
      * [animation] is there for a GIF or a WebP with more than one frame, and [bitmap] is then
      * its first frame: what anything that only wants a picture draws.
+     *
+     * [size] is how many pixels the file has, which is what it is laid out by. The bitmap has
+     * fewer where the platform cannot draw one that large.
      */
-    class Raster(bitmap: ImageBitmap, val animation: AnimatedPicture? = null) : Asset {
+    class Raster(
+        bitmap: ImageBitmap,
+        val animation: AnimatedPicture? = null,
+        val size: IntSize = IntSize(bitmap.width, bitmap.height),
+    ) : Asset {
         private var whole: ImageBitmap? = bitmap
         private var small: ImageBitmap? = null
         private var decodeAgain: () -> ImageBitmap? = { null }
@@ -481,22 +488,29 @@ class AssetCache {
         }
     }
 
+    private fun raster(
+        kind: AssetKind,
+        bytes: ByteArray,
+        bitmap: ImageBitmap,
+        animation: AnimatedPicture? = null,
+    ): Asset.Raster = Asset.Raster(bitmap, animation, pixelSizeOf(kind, bytes, bitmap))
+
     private fun decode(kind: AssetKind, bytes: ByteArray): Asset? = when (kind) {
-        AssetKind.Png, AssetKind.Jpeg -> decodeRasterAsset(bytes)?.let { Asset.Raster(it) }
+        AssetKind.Png, AssetKind.Jpeg -> decodeRasterAsset(bytes)?.let { raster(kind, bytes, it) }
 
         // A GIF or a WebP with more than one frame is kept with its frames, to be played
         // where it is drawn as an image. One with a single frame is a still like a PNG.
         AssetKind.Webp, AssetKind.Gif -> {
             val animation = decodeAnimatedAsset(bytes) { why -> decodeWarning = why }
             if (animation != null) {
-                Asset.Raster(animation.first, animation)
+                raster(kind, bytes, animation.first, animation)
             } else {
-                decodeRasterAsset(bytes)?.let { Asset.Raster(it) }
+                decodeRasterAsset(bytes)?.let { raster(kind, bytes, it) }
             }
         }
 
         // Read before this by [decodeAvif], which is where the decoder is chosen.
-        AssetKind.Avif -> lastAvif?.let { Asset.Raster(it) }.also { lastAvif = null }
+        AssetKind.Avif -> lastAvif?.let { raster(kind, bytes, it) }.also { lastAvif = null }
 
         AssetKind.Svg -> decodeVectorAsset(bytes)?.let(Asset::Vector)
 

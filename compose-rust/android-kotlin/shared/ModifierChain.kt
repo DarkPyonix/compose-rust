@@ -2068,7 +2068,7 @@ private fun Modifier.alphaMask(brush: Brush, mask: ProtocolModifier.Mask): Modif
         drawContent()
         drawContext.canvas.saveLayer(bounds, keep)
         if (brush is dev.darkpyonix.composerust.ui.node.ImageBrush) {
-            drawImageMask(brush.bitmap, repeat, sizeMode, mask)
+            drawImageMask(brush.bitmap, brush.tileSize, repeat, sizeMode, mask)
         } else {
             drawBrushMask(brush, repeat, sizeMode, mask)
         }
@@ -2118,12 +2118,13 @@ private fun maskTiles(
 /** Tiles a picture mask over the box, at the size and repeat CSS would give it. */
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawImageMask(
     bitmap: androidx.compose.ui.graphics.ImageBitmap,
+    own: androidx.compose.ui.unit.IntSize,
     repeat: Int,
     sizeMode: Int,
     mask: ProtocolModifier.Mask,
 ) {
-    val imageWidth = bitmap.width.toFloat()
-    val imageHeight = bitmap.height.toFloat()
+    val imageWidth = own.width.toFloat()
+    val imageHeight = own.height.toFloat()
     if (imageWidth <= 0f || imageHeight <= 0f) return
     val (width, height) = when (sizeMode) {
         MASK_SIZE_COVER -> {
