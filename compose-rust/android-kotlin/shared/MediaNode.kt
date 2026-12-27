@@ -597,7 +597,7 @@ internal fun HostMediaPlayer(
     playback.follow(playing, muted, volume, looping, rate, title, background)
 
     val revision = node.mediaCommandRevision
-    LaunchedEffect(node, revision) { playback.runCommands(node.mediaCommands) }
+    LaunchedEffect(node, revision) { node.mediaCommands?.let(playback::runCommands) }
 
     val interval = mediaReportInterval(node)
     val state = playback.state
