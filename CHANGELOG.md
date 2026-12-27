@@ -48,7 +48,7 @@ A window with the full-size chrome kept an empty toolbar band, about 66 points t
 
 ### A registered font file is held in memory once
 
-On every platform but Android, a registered font file is copied into Skia once and every typeface made for the face shares that copy. Before, the renderer also kept the file's bytes for as long as the face was registered: 7.1 MB in a macOS process that bundles that much.
+The macOS, Linux and Windows renderers copy a registered font file into Skia once, and every typeface made for the face shares that copy. Before, the renderer also kept the file's bytes for as long as the face was registered: 7.1 MB in a macOS process that bundles that much.
 
 ### Variables with the project's old name are no longer read
 
