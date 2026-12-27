@@ -9,6 +9,10 @@
 # failed", or no verdict in 180 s, fails it. Every probe line is printed, and the script
 # fails if any set failed. PROBE_SETS="image" runs only the named sets.
 #
+# PROBE_SETS="nativeviewcost" measures what native views cost a frame ("nativeviewcost probe:",
+# DxcNativeViewCost). It takes about two minutes and is not in the usual sets: it records a
+# number, which means something only on a device that is doing nothing else.
+#
 # Build the app first, from this folder, with the renderer's sources linked in:
 #   ../../scripts/probe-sources.sh android-scroll
 #   ../../kotlin build
@@ -48,6 +52,7 @@ for set in ${PROBE_SETS:-scroll image nativeview}; do
         scroll) run_set scroll ScrollProbeActivity DxcScrollProbe || failed=1 ;;
         image) run_set image ImageProbeActivity DxcImageProbe || failed=1 ;;
         nativeview) run_set nativeview NativeViewProbeActivity DxcNativeViewProbe || failed=1 ;;
+        nativeviewcost) run_set nativeviewcost NativeViewCostActivity DxcNativeViewCost || failed=1 ;;
         *) echo "run-probe.sh: no case set '$set'" >&2; failed=1 ;;
     esac
 done

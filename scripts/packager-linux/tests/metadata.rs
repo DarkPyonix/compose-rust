@@ -15,6 +15,7 @@ use packager_linux::appstream::{appdata_file_name, metainfo, metainfo_file_name}
 use packager_linux::deb::{
     DebInputs, assemble_deb, control_file, deb_arch, deb_file_name, deb_package_name,
 };
+use packager_linux::depends::library_packages;
 use packager_linux::desktop::{desktop_entry, desktop_file_name};
 use packager_linux::flatpak::{
     DEFAULT_RUNTIME_VERSION, FlatpakOptions, Json, Payload, SourceRef, finish_args, manifest,
@@ -22,6 +23,7 @@ use packager_linux::flatpak::{
 };
 use packager_linux::icons::{Icon, IconKind, best, check_for_flathub, png_size};
 use packager_linux::metadata::{check_app_id, check_screenshot_url, paragraphs, release_date};
+use packager_linux::payload::programs;
 use packager_linux::rpm::{
     RpmInputs, assemble_rpm, rpm_arch, rpm_package_name, rpm_spec, spec_file_name,
 };
@@ -721,7 +723,7 @@ fn fr22_6_6_deb_control_matches_dioxus_toml() {
         "sample-calculator_1.2.3_amd64.deb"
     );
 
-    let control = control_file(&meta, "amd64");
+    let control = control_file(&meta, "amd64", &[]);
     for expected in [
         "Package: sample-calculator\n",
         "Version: 1.2.3\n",
@@ -793,6 +795,7 @@ fn fr22_6_5_deb_and_rpm_stage_single_executable_icon_and_metadata() {
             payload: &binary,
             icons: &icons,
             arch: "amd64",
+            libraries: &[],
             source_date_epoch: Some(epoch),
         },
         &deb_out,
@@ -878,6 +881,7 @@ fn deb_and_rpm(dir: &Path, payload: &Path) -> [Result<Vec<PathBuf>, String>; 2] 
         payload,
         icons: &icons,
         arch: "amd64",
+        libraries: &[],
         source_date_epoch: None,
     };
     let rpm = RpmInputs {
@@ -945,5 +949,108 @@ fn fr22_6_5_deb_and_rpm_refuse_what_they_would_leave_out() {
         }
         assert!(!error.contains("sample-calculator,"), "{format}: {error}");
         assert!(!dir.join(format).exists(), "{format} wrote files first");
+    }
+}
+
+/// Held by a test that writes a program and runs it. Another test that starts a process in
+/// between would hand it the program's open file, and Linux runs no file open for writing.
+#[cfg(unix)]
+static RUNS_A_PROGRAM: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// A stand-in for `dpkg-shlibdeps` that notes what it was asked in `dir/asked`.
+#[cfg(unix)]
+fn shlibdeps(dir: &Path, script: &str) -> PathBuf {
+    let tool = dir.join("shlibdeps");
+    let asked = dir.join("asked");
+    let text = format!(
+        "#!/bin/sh\ntest -f debian/control || exit 9\nprintf '%s\\n' \"$@\" > '{}'\n{script}\n",
+        asked.display()
+    );
+    write_program(&tool, text.as_bytes());
+    tool
+}
+
+#[cfg(unix)]
+#[test]
+fn fr22_6_6_deb_depends_on_the_libraries_of_its_programs() {
+    let _alone = RUNS_A_PROGRAM.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = scratch("deb_depends");
+    let payload = dir.join("payload");
+    std::fs::create_dir_all(&payload).unwrap();
+    write_program(&payload.join("sample-calculator"), b"\x7fELF main");
+    write_program(&payload.join("calculator-window"), b"\x7fELF window");
+    write_program(&payload.join("open-calculator"), b"#!/bin/sh\n");
+    let programs = programs(&payload, "sample-calculator").unwrap();
+    let tool = shlibdeps(
+        &dir,
+        "echo 'shlibs:Depends=libc6 (>= 2.39), libx11-6, libgl1'",
+    );
+    let libraries = library_packages(&programs, &tool).unwrap();
+    assert_eq!(libraries, ["libc6 (>= 2.39)", "libx11-6", "libgl1"]);
+
+    // Every linked program is read, and the script is not.
+    let asked = std::fs::read_to_string(dir.join("asked")).unwrap();
+    let files: Vec<&str> = asked.lines().filter(|l| l.starts_with("-e/")).collect();
+    assert_eq!(files.len(), 2, "{asked}");
+    for name in ["sample-calculator", "calculator-window"] {
+        assert!(files.iter().any(|f| f.ends_with(name)), "{name}: {asked}");
+    }
+
+    let control = control_file(&meta(), "amd64", &libraries);
+    let line = "Depends: libc6 (>= 2.39), libx11-6, libgl1\n";
+    assert!(control.contains(line), "{control}");
+    // A package that needs nothing has no empty field.
+    assert!(!control_file(&meta(), "amd64", &[]).contains("Depends"));
+}
+
+#[cfg(unix)]
+#[test]
+fn fr22_6_6_deb_is_refused_when_its_libraries_cannot_be_read() {
+    let _alone = RUNS_A_PROGRAM.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = scratch("deb_depends_refused");
+    let program = dir.join("sample-calculator");
+    write_program(&program, b"\x7fELF");
+    let programs = programs(&program, "sample-calculator").unwrap();
+
+    let missing = library_packages(&programs, &dir.join("absent")).unwrap_err();
+    assert!(missing.contains("dpkg-dev"), "{missing}");
+
+    let tool = shlibdeps(&dir, "echo 'no package holds libodd.so.1' >&2; exit 2");
+    let unknown = library_packages(&programs, &tool).unwrap_err();
+    assert!(unknown.contains("libodd.so.1"), "{unknown}");
+}
+
+#[test]
+fn fr22_6_6_an_application_adds_packages_for_deb_and_rpm() {
+    let overlay = r#"
+[bundle.deb]
+depends = ["libwebkit2gtk-4.1-0", "libgl1"]
+
+[linux.store]
+rpm_requires = ["webkit2gtk4.1", "gtk3 >= 3.24"]
+"#;
+    let meta = AppMetadata::resolve(DIOXUS_TOML, &[overlay], &facts()).unwrap();
+    let libraries = ["libc6 (>= 2.39)".to_owned(), "libgl1".to_owned()];
+    let control = control_file(&meta, "amd64", &libraries);
+    let line = "Depends: libc6 (>= 2.39), libgl1, libwebkit2gtk-4.1-0\n";
+    assert!(control.contains(line), "{control}");
+
+    let spec = rpm_spec(&meta, &["sample-calculator"], &icons_256());
+    let head = spec.split("%description").next().unwrap();
+    for line in [
+        "Requires:       webkit2gtk4.1\n",
+        "Requires:       gtk3 >= 3.24\n",
+    ] {
+        assert!(head.contains(line), "missing {line} in\n{spec}");
+    }
+
+    for (key, bad) in [
+        ("[bundle.deb] depends", "[bundle.deb]\ndepends = [\"a, b\"]"),
+        (
+            "[linux.store] rpm_requires",
+            "[linux.store]\nrpm_requires = [\"\"]",
+        ),
+    ] {
+        assert!(resolve_error(DIOXUS_TOML, &[bad]).contains(key), "{key}");
     }
 }

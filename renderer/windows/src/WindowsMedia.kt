@@ -1,4 +1,7 @@
-@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+@file:OptIn(
+    kotlinx.cinterop.ExperimentalForeignApi::class,
+    kotlin.native.concurrent.ObsoleteWorkersApi::class,
+)
 
 package dev.darkpyonix.composerust.ui.platform
 
@@ -15,6 +18,10 @@ import dev.darkpyonix.composerust.foundation.WindowsMediaSession
 import dev.darkpyonix.composerust.protocol.MediaErrorCode
 import kotlin.concurrent.AtomicInt
 import kotlin.concurrent.AtomicLong
+import kotlin.native.concurrent.Future
+import kotlin.native.concurrent.FutureState
+import kotlin.native.concurrent.TransferMode
+import kotlin.native.concurrent.Worker
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.CFunction
 import kotlinx.cinterop.COpaquePointer
@@ -71,6 +78,9 @@ internal object MediaFoundation {
     private lateinit var mfCreateAttributes: CPointer<CFunction<(CPointer<COpaquePointerVar>?, UInt) -> Int>>
     private lateinit var coCreateInstance: CPointer<CFunction<(COpaquePointer?, COpaquePointer?, UInt, COpaquePointer?, CPointer<COpaquePointerVar>?) -> Int>>
     private lateinit var coInitializeEx: CPointer<CFunction<(COpaquePointer?, UInt) -> Int>>
+    private lateinit var coUninitialize: CPointer<CFunction<() -> Unit>>
+    lateinit var createSourceResolver: CPointer<CFunction<(CPointer<COpaquePointerVar>?) -> Int>>
+        private set
     lateinit var sysAllocString: CPointer<CFunction<(CPointer<kotlinx.cinterop.UShortVar>?) -> COpaquePointer?>>
     lateinit var sysFreeString: CPointer<CFunction<(COpaquePointer?) -> Unit>>
 
@@ -85,6 +95,8 @@ internal object MediaFoundation {
     val MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT = guid("5066893C-8CF9-42BC-8B8A-472212E52726")
     val IID_IUnknown = guid("00000000-0000-0000-C000-000000000046")
     val IID_IMFMediaEngineNotify = guid("FEE7C112-E776-42B5-9BBF-0048524E2BD5")
+    val IID_IMFMediaSource = guid("279A808D-AEC7-40C8-9C6B-A6B492C78A66")
+    val MF_PD_DURATION = guid("6C990D33-BB8E-477A-8598-0D5D96FCD88A")
     val CLSID_WICImagingFactory = guid("CACAF262-9370-4615-A13B-9F5539DA4C0A")
     val IID_IWICImagingFactory = guid("EC5EC8A9-C395-4314-9C77-54D7A935FF70")
     val GUID_WICPixelFormat32bppBGRA = guid("6FDDC324-4E03-4BFE-B185-3D77768DC90F")
@@ -97,8 +109,10 @@ internal object MediaFoundation {
         val oleaut32 = LoadLibraryW("oleaut32.dll") ?: return false
         mfStartup = GetProcAddress(mfplat, "MFStartup")?.reinterpret() ?: return false
         mfCreateAttributes = GetProcAddress(mfplat, "MFCreateAttributes")?.reinterpret() ?: return false
+        createSourceResolver = GetProcAddress(mfplat, "MFCreateSourceResolver")?.reinterpret() ?: return false
         coCreateInstance = GetProcAddress(ole32, "CoCreateInstance")?.reinterpret() ?: return false
         coInitializeEx = GetProcAddress(ole32, "CoInitializeEx")?.reinterpret() ?: return false
+        coUninitialize = GetProcAddress(ole32, "CoUninitialize")?.reinterpret() ?: return false
         sysAllocString = GetProcAddress(oleaut32, "SysAllocString")?.reinterpret() ?: return false
         sysFreeString = GetProcAddress(oleaut32, "SysFreeString")?.reinterpret() ?: return false
         // Apartment threaded, as the window's thread already is; S_FALSE means it was.
@@ -114,6 +128,16 @@ internal object MediaFoundation {
         }
         available = true
         return true
+    }
+
+    /** Runs [body] on a thread of our own, which COM has to be told of first. */
+    fun <T> onOwnThread(body: () -> T): T {
+        val told = coInitializeEx(null, 0x0u) >= 0
+        try {
+            return body()
+        } finally {
+            if (told) coUninitialize()
+        }
     }
 
     fun createAttributes(): COpaquePointer? = memScoped {
@@ -164,6 +188,70 @@ private const val EVENT_ENDED = 19
 private const val EVENT_FORMATCHANGE = 1000
 
 /**
+ * MF_E_CANNOT_CREATE_SINK. The engine makes one sink, the sound output, so this says the
+ * machine has nothing to play sound on. It says nothing about the media.
+ */
+private const val CANNOT_CREATE_SINK = 0xC00D36FAu
+
+// MF_MEDIA_ENGINE_CREATEFLAGS values.
+private const val AUDIO_ONLY = 0x1u
+
+// MF_RESOLUTION_MEDIASOURCE, and MF_RESOLUTION_CONTENT_DOES_NOT_HAVE_TO_MATCH_EXTENSION_OR_MIME_TYPE:
+// the file our bytes are written to has no extension.
+private const val RESOLVE_ANY_SOURCE = 0x11u
+
+/** A sound's length in milliseconds, negative where it has none, or the HRESULT that kept it. */
+private class SoundLength(val result: Int, val millis: Long)
+
+/**
+ * Reads the length of the sound at [url] from the media itself, which needs no sound output.
+ * It opens the media, so it can take as long as a network does and is never called on the UI
+ * thread.
+ */
+private fun readSoundLength(url: String): SoundLength = memScoped {
+    fun failed(result: Int) = SoundLength(result, -1L)
+    val out = alloc<COpaquePointerVar>()
+    val made = MediaFoundation.createSourceResolver(out.ptr)
+    if (made < 0) return failed(made)
+    val resolver = out.value
+    val type = alloc<IntVar>()
+    out.value = null
+    // IMFSourceResolver::CreateObjectFromURL
+    val resolved = method(resolver!!, 3).reinterpret<CFunction<(COpaquePointer?, CPointer<kotlinx.cinterop.UShortVar>?, UInt, COpaquePointer?, CPointer<IntVar>?, CPointer<COpaquePointerVar>?) -> Int>>()(
+        resolver, url.wcstr.ptr, RESOLVE_ANY_SOURCE, null, type.ptr, out.ptr,
+    )
+    release(resolver)
+    if (resolved < 0) return failed(resolved)
+    val unknown = out.value
+    out.value = null
+    // IUnknown::QueryInterface
+    val asked = method(unknown!!, 0).reinterpret<CFunction<(COpaquePointer?, COpaquePointer?, CPointer<COpaquePointerVar>?) -> Int>>()(
+        unknown, MediaFoundation.IID_IMFMediaSource, out.ptr,
+    )
+    release(unknown)
+    if (asked < 0) return failed(asked)
+    val source = out.value
+    out.value = null
+    // IMFMediaSource::CreatePresentationDescriptor
+    val described = method(source!!, 8).reinterpret<CFunction<(COpaquePointer?, CPointer<COpaquePointerVar>?) -> Int>>()(source, out.ptr)
+    val descriptor = out.value
+    var millis = -1L
+    if (described >= 0 && descriptor != null) {
+        val length = alloc<LongVar>()
+        // IMFAttributes::GetUINT64, in units of 100 ns. A live stream does not have it.
+        val known = method(descriptor, 8).reinterpret<CFunction<(COpaquePointer?, COpaquePointer?, CPointer<LongVar>?) -> Int>>()(
+            descriptor, MediaFoundation.MF_PD_DURATION, length.ptr,
+        )
+        if (known >= 0) millis = length.value / 10_000
+        release(descriptor)
+    }
+    // IMFMediaSource::Shutdown
+    method(source, 12).reinterpret<CFunction<(COpaquePointer?) -> Int>>()(source)
+    release(source)
+    if (described < 0) failed(described) else SoundLength(0, millis)
+}
+
+/**
  * What the Host is told for an error of the engine: [kind] is its MF_MEDIA_ENGINE_ERR, and
  * [result] the HRESULT that came with it.
  *
@@ -180,6 +268,7 @@ internal fun mediaErrorCode(kind: Int, result: Int): MediaErrorCode = when (kind
         in 0x80072EE0u..0x80072F8Fu -> MediaErrorCode.Network
         // MF_E_UNSUPPORTED_BYTESTREAM_TYPE: no parser knows the bytes.
         0xC00D36C4u -> MediaErrorCode.Decode
+        CANNOT_CREATE_SINK -> MediaErrorCode.Unavailable
         else -> MediaErrorCode.Unsupported
     }
     5 -> MediaErrorCode.NotAllowed
@@ -219,7 +308,7 @@ private fun notifyObject(slot: Int): COpaquePointer {
 
 class WindowsMediaEngine(private val video: Boolean, private val events: MediaEngineEvents) : MediaEngine {
     private val mf = MediaFoundation
-    private val slot = nextSlot.incrementAndGet() % 64
+    private var slot = 0
     private var engine: COpaquePointer? = null
     private var bitmap: COpaquePointer? = null
     private var bitmapWidth = 0
@@ -231,7 +320,36 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
     /** A picture is due that [frame] has not taken yet. */
     private var pictureDue = false
 
+    /**
+     * Told of each picture taken, for the check of a frame's cost: the nanoseconds Media
+     * Foundation took to convert it into the bitmap, and those of copying it out of there.
+     */
+    internal var onPictureTaken: ((convertNanos: Long, copyNanos: Long) -> Unit)? = null
+
+    /** Keeps the time of a sound this machine has no output for, in the engine's place. */
+    private var clock: SilentSound? = null
+
+    /** Whether the sound goes on without being heard, because the machine has no output. */
+    internal val silent: Boolean get() = clock != null
+
+    /** The thread that reads the length for [clock], and what it was asked, until it answers. */
+    private var lengthReader: Worker? = null
+    private var length: Future<SoundLength>? = null
+
+    // What was asked of the engine, for the clock that takes its place when there is no output.
+    private var url: String? = null
+    private var wantPlaying = false
+    private var looping = false
+    private var rate = 1f
+    private var lastPositionMs = 0L
+
     init {
+        makeEngine()
+    }
+
+    private fun makeEngine() {
+        // A slot of its own, so nothing the engine before it still says is read as this one's.
+        slot = nextSlot.incrementAndGet() % 64
         pendingEvents[slot].value = 0L
         val attributes = mf.createAttributes()
         if (attributes != null) {
@@ -245,8 +363,7 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
             memScoped {
                 val out = alloc<COpaquePointerVar>()
                 val factory = mf.factory!!
-                // MF_MEDIA_ENGINE_AUDIOONLY is 0x1 for a sound-only player.
-                val flags = if (video) 0u else 1u
+                val flags = if (video) 0u else AUDIO_ONLY
                 if (method(factory, 3).reinterpret<CFunction<(COpaquePointer?, UInt, COpaquePointer?, CPointer<COpaquePointerVar>?) -> Int>>()(
                         factory, flags, attributes, out.ptr,
                     ) >= 0
@@ -272,12 +389,60 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
             is MediaSourceSpec.Url -> source.url
             is MediaSourceSpec.Bytes -> "file:///" + writeTemporary(source.bytes).replace('\\', '/')
         }
+        this.url = url
+        load(url)
+    }
+
+    private fun load(url: String) {
         memScoped {
             val bstr = mf.sysAllocString(url.wcstr.ptr)
             call(6) { e, f -> f.reinterpret<CFunction<(COpaquePointer?, COpaquePointer?) -> Int>>()(e, bstr) }
             mf.sysFreeString(bstr)
         }
         call(12) { e, f -> f.reinterpret<CFunction<(COpaquePointer?) -> Int>>()(e) }
+    }
+
+    /**
+     * Goes on without the engine, which makes a sound output for a sound even when it is told to
+     * stay mute. The time passes from where the sound was, and nothing is heard.
+     */
+    private fun goOnSilently(url: String) {
+        shutDown()
+        val clock = SilentSound(events)
+        clock.seek(lastPositionMs)
+        clock.setLooping(looping)
+        clock.setRate(rate)
+        if (wantPlaying) clock.play()
+        this.clock = clock
+        val reader = Worker.start(name = "sound length")
+        lengthReader = reader
+        length = reader.execute(TransferMode.SAFE, { url }) { asked ->
+            MediaFoundation.onOwnThread { readSoundLength(asked) }
+        }
+    }
+
+    private fun pollSilently(clock: SilentSound) {
+        val answer = length
+        if (answer != null) {
+            if (answer.state == FutureState.SCHEDULED) return
+            length = null
+            lengthReader?.requestTermination()
+            lengthReader = null
+            val read = answer.result
+            if (read.result < 0) {
+                events.failed(
+                    mediaErrorCode(4, read.result),
+                    "there is no sound output, and the sound's length could not be read (0x${read.result.toUInt().toString(16)})",
+                )
+                return
+            }
+            clock.opened(read.millis)
+            if (!ready) {
+                ready = true
+                events.ready()
+            }
+        }
+        clock.poll()
     }
 
     private fun writeTemporary(bytes: ByteArray): String {
@@ -296,13 +461,20 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
         // The engine hands out pictures only as it is asked, and a video nobody asks stands
         // still and never ends. Nothing is drawn while the window is hidden, so the poll asks.
         if (video && ready) askForPicture()
+        clock?.let { return pollSilently(it) }
         val bits = pendingEvents[slot].getAndSet(0L)
-        if (bits == 0L) return
         fun has(event: Int) = bits and (1L shl event) != 0L
+        if (ready && !has(EVENT_ERROR)) lastPositionMs = positionMs
+        if (bits == 0L) return
         if (has(EVENT_ERROR)) {
             val error = pendingErrors[slot].value
             val kind = (error ushr 32).toInt()
             val result = error.toInt()
+            val opened = url
+            if (result.toUInt() == CANNOT_CREATE_SINK && !video && opened != null) {
+                goOnSilently(opened)
+                return
+            }
             events.failed(
                 mediaErrorCode(kind, result),
                 "Media Foundation reported error $kind (0x${result.toUInt().toString(16)})",
@@ -327,10 +499,21 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
         if (w.value > 0u && h.value > 0u) events.videoSize(w.value.toInt(), h.value.toInt())
     }
 
-    override fun play() { call(32) { e, f -> f.reinterpret<CFunction<(COpaquePointer?) -> Int>>()(e) } }
-    override fun pause() { call(33) { e, f -> f.reinterpret<CFunction<(COpaquePointer?) -> Int>>()(e) } }
+    override fun play() {
+        wantPlaying = true
+        clock?.let { return it.play() }
+        call(32) { e, f -> f.reinterpret<CFunction<(COpaquePointer?) -> Int>>()(e) }
+    }
+
+    override fun pause() {
+        wantPlaying = false
+        clock?.let { return it.pause() }
+        call(33) { e, f -> f.reinterpret<CFunction<(COpaquePointer?) -> Int>>()(e) }
+    }
 
     override fun seek(positionMs: Long) {
+        lastPositionMs = positionMs
+        clock?.let { return it.seek(positionMs) }
         call(17) { e, f -> f.reinterpret<CFunction<(COpaquePointer?, Double) -> Int>>()(e, positionMs / 1000.0) }
     }
 
@@ -343,18 +526,25 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
     }
 
     override fun setLooping(looping: Boolean) {
+        this.looping = looping
+        clock?.let { return it.setLooping(looping) }
         call(31) { e, f -> f.reinterpret<CFunction<(COpaquePointer?, Int) -> Int>>()(e, if (looping) 1 else 0) }
     }
 
     override fun setRate(rate: Float) {
+        this.rate = rate
+        clock?.let { return it.setRate(rate) }
         call(24) { e, f -> f.reinterpret<CFunction<(COpaquePointer?, Double) -> Int>>()(e, rate.toDouble()) }
     }
 
     override val positionMs: Long
-        get() = call(16) { e, f -> (f.reinterpret<CFunction<(COpaquePointer?) -> Double>>()(e) * 1000.0).toLong() } ?: 0L
+        get() = clock?.positionMs
+            ?: call(16) { e, f -> (f.reinterpret<CFunction<(COpaquePointer?) -> Double>>()(e) * 1000.0).toLong() }
+            ?: 0L
 
     override val durationMs: Long
         get() {
+            clock?.let { return it.durationMs }
             val seconds = call(19) { e, f -> f.reinterpret<CFunction<(COpaquePointer?) -> Double>>()(e) } ?: return -1L
             return if (seconds.isNaN() || seconds.isInfinite() || seconds < 0) -1L else (seconds * 1000.0).toLong()
         }
@@ -389,19 +579,24 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
             val target = bitmapFor(width, height) ?: return@memScoped null
             val rect = allocArray<IntVar>(4)
             rect[0] = 0; rect[1] = 0; rect[2] = width; rect[3] = height
+            val converting = kotlin.time.TimeSource.Monotonic.markNow()
             val transferred = method(engine, 43).reinterpret<CFunction<(COpaquePointer?, COpaquePointer?, COpaquePointer?, COpaquePointer?, COpaquePointer?) -> Int>>()(
                 engine, target, null, rect, null,
             )
+            val convertNanos = converting.elapsedNow().inWholeNanoseconds
             if (transferred < 0) return@memScoped null
             val stride = width * 4
             // Copied once, into memory Skia owns: the image takes it as it is, where an array
             // would be cleared first and copied again.
+            val copying = kotlin.time.TimeSource.Monotonic.markNow()
             val pixels = Data.makeUninitialized(stride * height)
             try {
                 val copied = method(target, 7).reinterpret<CFunction<(COpaquePointer?, COpaquePointer?, UInt, UInt, COpaquePointer?) -> Int>>()(
                     target, null, stride.toUInt(), (stride * height).toUInt(), interpretCPointer<ByteVar>(pixels.writableData()),
                 )
+                val copyNanos = copying.elapsedNow().inWholeNanoseconds
                 if (copied < 0) return@memScoped null
+                onPictureTaken?.invoke(convertNanos, copyNanos)
                 SkiaMediaFrame(
                     Image.makeRaster(ImageInfo(width, height, ColorType.BGRA_8888, ColorAlphaType.OPAQUE), pixels, stride),
                 )
@@ -432,14 +627,29 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
         return bitmap
     }
 
-    override fun release() {
+    /** IMFMediaEngine::Shutdown, and lets the engine go. */
+    private fun shutDown() {
         call(42) { e, f -> f.reinterpret<CFunction<(COpaquePointer?) -> Int>>()(e) }
         release(engine)
         engine = null
+    }
+
+    override fun release() {
+        shutDown()
         release(bitmap)
         bitmap = null
-        temporaryFile?.let { platform.posix.remove(it) }
+        val file = temporaryFile
         temporaryFile = null
+        val reader = lengthReader
+        if (reader == null) {
+            file?.let { platform.posix.remove(it) }
+            return
+        }
+        // The length is still being read, from this very file: it goes when that is done.
+        if (file != null) reader.execute(TransferMode.SAFE, { file }) { platform.posix.remove(it) }
+        reader.requestTermination()
+        lengthReader = null
+        length = null
     }
 }
 

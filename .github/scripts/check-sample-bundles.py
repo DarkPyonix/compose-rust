@@ -676,6 +676,9 @@ def check_deb(path, sample, version):
     problems = field_problems(path.name, {"name": fields.get("Package"), "version": fields.get("Version"),
                                           "summary": fields.get("Description")}, sample, version)
     problems += linux_package_problems(path.name, list(entries), sample)
+    if not re.search(r"\blibc6 \(>= [0-9.]+\)", fields.get("Depends", "")):
+        problems.append(f"{path.name} does not name the packages its program needs: "
+                        f"Depends is {fields.get('Depends')!r}, with no lowest libc6 version")
     if exe_bytes is not None:
         problems += reference_problems(f"{path.name}:usr/bin/{sample.executable}", exe_bytes, "linux")
     return problems

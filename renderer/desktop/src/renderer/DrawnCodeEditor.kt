@@ -488,7 +488,13 @@ private class DrawnState(
     }
 
     fun positionAt(point: Offset): Pair<CodePosition, Boolean> {
-        val at = (point.y + docOffset).toInt().coerceAtLeast(0)
+        // Above the text is its start, and below it is the end of its last line.
+        if (point.y + docOffset < 0f) return CodePosition.Zero to false
+        val at = (point.y + docOffset).toInt()
+        if (at >= rows.totalPx(rowPx)) {
+            val last = rows.lineAtPx(rows.totalPx(rowPx) - 1, rowPx).coerceIn(0, model.document.lineCount - 1)
+            return CodePosition(last, model.document.line(last).length) to false
+        }
         val line = rows.lineAtPx(at, rowPx).coerceIn(0, model.document.lineCount - 1)
         val onLens = rows.hasLens(line) && at < rows.textTopPx(line, rowPx)
         val view = view(line)

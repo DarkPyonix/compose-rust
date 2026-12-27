@@ -186,8 +186,9 @@ done
     "fix: cd $PROJECT_DIR && ./kotlin build -m linux"
 
 output="$OUT_DIR/$LIBRARY_NAME"
-entry_source="$PROJECT_DIR/staticlib-linux/src/LinuxEntryPoints.kt"
-[[ -f "$entry_source" ]] || die "missing $entry_source"
+# Every source of the module: one left out here is missing from the archive.
+entry_sources=("$PROJECT_DIR"/staticlib-linux/src/*.kt)
+[[ -f "${entry_sources[0]}" ]] || die "no Kotlin source in $PROJECT_DIR/staticlib-linux/src"
 
 echo "==> konanc -produce static ($konan_target, $build_type)"
 library_args=("-library=$klib")
@@ -207,7 +208,7 @@ while IFS= read -r line; do library_args+=("-library=$line"); done < "$libraries
     -opt-in kotlin.experimental.ExperimentalNativeApi \
     -opt-in kotlin.native.SymbolNameIsInternal \
     "${library_args[@]}" \
-    "$entry_source" \
+    "${entry_sources[@]}" \
     -o "$output" 2>&1 | tee "$LOG_DIR/$amper_platform-link.log"
 
 archive="$output.a"
@@ -247,10 +248,11 @@ if [[ "$arch" == arm64 ]]; then
         "Debian and Ubuntu: apt-get install binutils-aarch64-linux-gnu"
 fi
 "$nm_tool" -g "$archive" >"$symbols_file" 2>/dev/null || true
-for symbol in compose_rust_renderer_run compose_rust_renderer_request_frame compose_rust_renderer_measure; do
+for symbol in compose_rust_renderer_run compose_rust_renderer_request_frame compose_rust_renderer_measure \
+              compose_rust_renderer_draw_offscreen; do
     grep -q " T $symbol\$" "$symbols_file" ||
         die "$archive does not export $symbol" \
-            "Check the @CName annotations in staticlib-linux/src/LinuxEntryPoints.kt."
+            "Check the @CName annotations in staticlib-linux/src."
 done
 
 # The schema this renderer was generated from, written beside it, so the Host's build script

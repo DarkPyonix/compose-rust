@@ -422,10 +422,30 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Receive the renderer kit
+        if: needs.changed.outputs.promoted != 'true'
         uses: actions/download-artifact@v4
         with:
           name: windows-static-renderer-kit
           path: renderer/build/windows
+
+      # A promoted tag builds no kit, so the check runs on the tarball the release will carry.
+      # The tarball's root is the kit's root.
+      - name: Receive the promoted renderer
+        if: needs.changed.outputs.promoted == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: compose-rust-renderer-${{ github.ref_name }}-windows-x64
+          path: promoted
+
+      - name: Unpack the promoted renderer where the kit would be
+        if: needs.changed.outputs.promoted == 'true'
+        run: |
+          set -euo pipefail
+          tarball="compose-rust-renderer-$GITHUB_REF_NAME-windows-x64.tar.gz"
+          (cd promoted && sha256sum -c "$tarball.sha256")
+          mkdir -p renderer/build/windows
+          tar -xzf "promoted/$tarball" -C renderer/build/windows
+          ls -la renderer/build/windows
 
       - name: Install the Rust toolchain
         run: rustup toolchain install stable --profile minimal && rustup default stable

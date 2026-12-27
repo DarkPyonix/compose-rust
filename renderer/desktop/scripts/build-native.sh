@@ -95,7 +95,8 @@ bash "$PROJECT_DIR/scripts/build-avif.sh" --target "$avif_target" --out "$obj/av
     { tail -40 "$obj/avif.log" >&2; die "the AVIF decoder did not build" "Full log: $obj/avif.log"; }
 cc -c -O2 -arch "$arch" -o "$obj/dxc_avif_graal.o" "$NATIVE_DIR/c/dxc_avif_graal.c"
 
-exported=(compose_rust_renderer_run compose_rust_renderer_request_frame compose_rust_renderer_measure)
+exported=(compose_rust_renderer_run compose_rust_renderer_request_frame compose_rust_renderer_measure
+          compose_rust_renderer_draw_offscreen)
 # The renderer calls the Host's compose_rust_host_* functions, which live in the Rust
 # executable that loads this library. They are resolved at load time, so the link must
 # tolerate them being undefined here.

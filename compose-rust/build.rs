@@ -75,8 +75,6 @@ fn main() {
     println!("cargo:rerun-if-env-changed={LINUX_STATIC_ENV}");
     println!("cargo:rerun-if-env-changed={CACHE_DIR_ENV}");
     println!("cargo:rerun-if-env-changed={RENDERER_URL_ENV}");
-    println!("cargo:rerun-if-env-changed=DIOXUS_COMPOSE_RENDERER_DIR");
-    println!("cargo:rerun-if-env-changed=DIOXUS_COMPOSE_CACHE_DIR");
     println!("cargo:rerun-if-env-changed={DOCS_RS_ENV}");
     println!("cargo:rerun-if-changed=build/renderer_dir.rs");
     println!("cargo:rerun-if-changed=build/sha256.rs");
@@ -236,7 +234,7 @@ fn main() {
     let renderer_url = std::env::var(RENDERER_URL_ENV).ok();
 
     let renderer = match acquire_renderer(&Request {
-        env_dir: renamed_var(RENDERER_DIR_ENV, "DIOXUS_COMPOSE_RENDERER_DIR")
+        env_dir: std::env::var_os(RENDERER_DIR_ENV)
             .map(PathBuf::from)
             .as_deref(),
         workspace_dirs: &workspace_dirs,
@@ -737,20 +735,6 @@ fn visual_studio_tools() -> Vec<PathBuf> {
     }
 }
 
-/// A variable under its current name, or under the name it had before the project was
-/// called compose-rust. The old name still works for this release and says so on every
-/// build, so a setup that relied on it keeps building and learns what to rename.
-fn renamed_var(name: &str, old_name: &str) -> Option<std::ffi::OsString> {
-    if let Some(value) = std::env::var_os(name) {
-        return Some(value);
-    }
-    let value = std::env::var_os(old_name)?;
-    println!(
-        "cargo:warning=compose-rust: {old_name} is the old name of {name}; it is read for now and will stop being read in a later release"
-    );
-    Some(value)
-}
-
 /// Gives every Windows executable that links this crate the application manifest in
 /// `build/application.manifest` (per-monitor v2 DPI awareness, `asInvoker`).
 ///
@@ -791,7 +775,7 @@ fn embed_application_manifest() {
 /// Where downloads are cached. This is a property of the machine running the build, not
 /// of the target being built for, so it reads the host's own environment.
 fn cache_root() -> Option<PathBuf> {
-    if let Some(dir) = renamed_var(CACHE_DIR_ENV, "DIOXUS_COMPOSE_CACHE_DIR") {
+    if let Some(dir) = std::env::var_os(CACHE_DIR_ENV) {
         return Some(PathBuf::from(dir));
     }
     default_cache_root(

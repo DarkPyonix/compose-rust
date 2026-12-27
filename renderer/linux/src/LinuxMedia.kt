@@ -2,7 +2,7 @@
 
 package dev.darkpyonix.composerust.ui.platform
 
-import dev.darkpyonix.composerust.foundation.SkiaMediaFrame
+import dev.darkpyonix.composerust.foundation.LentMediaFrame
 import dev.darkpyonix.composerust.foundation.MediaEngine
 import dev.darkpyonix.composerust.foundation.MediaEngineEvents
 import dev.darkpyonix.composerust.foundation.MediaFrame
@@ -32,7 +32,6 @@ import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.nativeHeap
 import kotlinx.cinterop.plus
 import kotlinx.cinterop.ptr
-import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.set
 import kotlinx.cinterop.staticCFunction
@@ -43,6 +42,7 @@ import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
+import org.jetbrains.skia.Data
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageInfo
 import platform.posix.RTLD_LAZY
@@ -93,6 +93,7 @@ internal object GStreamer {
     lateinit var objectUnref: CPointer<CFunction<(COpaquePointer?) -> Unit>>
     lateinit var parseError: CPointer<CFunction<(COpaquePointer?, CPointer<COpaquePointerVar>?, CPointer<CPointerVar<ByteVar>>?) -> Unit>>
     lateinit var appSinkTryPull: CPointer<CFunction<(COpaquePointer?, Long) -> COpaquePointer?>>
+    lateinit var appSinkTryPullPreroll: CPointer<CFunction<(COpaquePointer?, Long) -> COpaquePointer?>>
     lateinit var appSrcPushBuffer: CPointer<CFunction<(COpaquePointer?, COpaquePointer?) -> Int>>
     lateinit var appSrcEndOfStream: CPointer<CFunction<(COpaquePointer?) -> Int>>
     lateinit var bufferNewAllocate: CPointer<CFunction<(COpaquePointer?, ULong, COpaquePointer?) -> COpaquePointer?>>
@@ -101,10 +102,14 @@ internal object GStreamer {
     lateinit var sampleGetCaps: CPointer<CFunction<(COpaquePointer?) -> COpaquePointer?>>
     lateinit var capsGetStructure: CPointer<CFunction<(COpaquePointer?, UInt) -> COpaquePointer?>>
     lateinit var structureGetInt: CPointer<CFunction<(COpaquePointer?, CPointer<ByteVar>?, CPointer<IntVar>?) -> Int>>
-    lateinit var bufferExtractDup: CPointer<CFunction<(COpaquePointer?, ULong, ULong, CPointer<COpaquePointerVar>?, CPointer<ULongVar>?) -> Unit>>
+    lateinit var bufferMap: CPointer<CFunction<(COpaquePointer?, COpaquePointer?, Int) -> Int>>
+    lateinit var bufferUnmap: CPointer<CFunction<(COpaquePointer?, COpaquePointer?) -> Unit>>
     lateinit var sampleUnref: CPointer<CFunction<(COpaquePointer?) -> Unit>>
     lateinit var gFree: CPointer<CFunction<(COpaquePointer?) -> Unit>>
     lateinit var errorFree: CPointer<CFunction<(COpaquePointer?) -> Unit>>
+    lateinit var coreErrorQuark: CPointer<CFunction<() -> UInt>>
+    lateinit var resourceErrorQuark: CPointer<CFunction<() -> UInt>>
+    lateinit var streamErrorQuark: CPointer<CFunction<() -> UInt>>
     lateinit var valueInit: CPointer<CFunction<(COpaquePointer?, ULong) -> COpaquePointer?>>
     lateinit var valueUnset: CPointer<CFunction<(COpaquePointer?) -> Unit>>
     lateinit var valueSetBoolean: CPointer<CFunction<(COpaquePointer?, Int) -> Unit>>
@@ -147,6 +152,7 @@ internal object GStreamer {
         objectUnref = find(core, "gst_object_unref") ?: return false
         parseError = find(core, "gst_message_parse_error") ?: return false
         appSinkTryPull = find(app, "gst_app_sink_try_pull_sample") ?: return false
+        appSinkTryPullPreroll = find(app, "gst_app_sink_try_pull_preroll") ?: return false
         appSrcPushBuffer = find(app, "gst_app_src_push_buffer") ?: return false
         appSrcEndOfStream = find(app, "gst_app_src_end_of_stream") ?: return false
         bufferNewAllocate = find(core, "gst_buffer_new_allocate") ?: return false
@@ -155,10 +161,14 @@ internal object GStreamer {
         sampleGetCaps = find(core, "gst_sample_get_caps") ?: return false
         capsGetStructure = find(core, "gst_caps_get_structure") ?: return false
         structureGetInt = find(core, "gst_structure_get_int") ?: return false
-        bufferExtractDup = find(core, "gst_buffer_extract_dup") ?: return false
+        bufferMap = find(core, "gst_buffer_map") ?: return false
+        bufferUnmap = find(core, "gst_buffer_unmap") ?: return false
         sampleUnref = find(core, "gst_mini_object_unref") ?: return false
         gFree = find(glib, "g_free") ?: return false
         errorFree = find(glib, "g_error_free") ?: return false
+        coreErrorQuark = find(core, "gst_core_error_quark") ?: return false
+        resourceErrorQuark = find(core, "gst_resource_error_quark") ?: return false
+        streamErrorQuark = find(core, "gst_stream_error_quark") ?: return false
         valueInit = find(gobject, "g_value_init") ?: return false
         valueUnset = find(gobject, "g_value_unset") ?: return false
         valueSetBoolean = find(gobject, "g_value_set_boolean") ?: return false
@@ -251,6 +261,12 @@ internal object GStreamer {
     // GstState
     const val STATE_NULL = 1
     const val STATE_PAUSED = 3
+    const val MAP_READ = 1
+
+    /** `GstMapInfo` on a 64-bit machine, in longs: how many, and where its `data` and `size` are. */
+    const val MAP_INFO_LONGS = 13
+    const val MAP_INFO_DATA = 2
+    const val MAP_INFO_SIZE = 3
     const val STATE_PLAYING = 4
 
     // GstFormat
@@ -265,9 +281,28 @@ internal object GStreamer {
     const val MESSAGE_BUFFERING = 32
     const val MESSAGE_ASYNC_DONE = 1 shl 21
 
+    // GstCoreError and GstStreamError: what is missing is a plugin that reads the media.
+    private const val CORE_MISSING_PLUGIN = 12
+    private const val STREAM_CODEC_NOT_FOUND = 6
+
+    /**
+     * What an error is, by its GError domain and code. Its text says it in words for a person:
+     * a missing file is "No such file", with nothing in it that names a kind, and the words
+     * are in the machine's language.
+     */
+    fun errorCode(domain: UInt, code: Int): MediaErrorCode = when {
+        domain == resourceErrorQuark() -> MediaErrorCode.Network
+        domain == coreErrorQuark() && code == CORE_MISSING_PLUGIN -> MediaErrorCode.Unsupported
+        domain == streamErrorQuark() && code == STREAM_CODEC_NOT_FOUND -> MediaErrorCode.Unsupported
+        else -> MediaErrorCode.Decode
+    }
+
     // GstAppStreamType: seekable, so a bytes asset can be sought in.
     const val APP_STREAM_SEEKABLE = 1
 }
+
+/** `Data.makeWithoutCopy` wants an object to keep alive; the frame is what does. */
+private val NoOwner = Data.makeEmpty()
 
 /*
  * A bytes asset fed to playbin through `appsrc://`, with no file written. The bytes are
@@ -318,8 +353,8 @@ private val sourceSetup = staticCFunction { _: COpaquePointer?, source: COpaqueP
 }
 
 /**
- * One `playbin`, with an `appsink` as its video sink asking for RGBA. Frames are pulled
- * without waiting and copied into a Skia image.
+ * One `playbin`, with an `appsink` as its video sink asking for BGRA. Frames are pulled
+ * without waiting and drawn from the player's own memory, with no copy ([LentMediaFrame]).
  */
 class GStreamerMediaEngine(private val video: Boolean, private val events: MediaEngineEvents) : MediaEngine {
     private val g = GStreamer
@@ -334,15 +369,25 @@ class GStreamerMediaEngine(private val video: Boolean, private val events: Media
     private var feedBytes: CPointer<ByteVar>? = null
     private var width = 0
     private var height = 0
+    private var failed = false
+
+    /** The picture handed over last, which the player's memory backs until a newer one comes. */
+    private var current: LentMediaFrame? = null
+
+    /** The first picture, taken for its size when the player got ready and not drawn yet. */
+    private var firstSample: COpaquePointer? = null
 
     init {
         if (playbin != null) {
             if (sink != null) {
-                val caps = memScoped { g.capsFromString("video/x-raw,format=RGBA".cstr.ptr) }
+                val caps = memScoped { g.capsFromString("video/x-raw,format=BGRA".cstr.ptr) }
                 g.setProperty(sink, "caps", caps)
                 g.capsUnref(caps)
                 g.setProperty(sink, "max-buffers", 2)
                 g.setProperty(sink, "drop", true)
+                // A video nobody draws takes no pictures, and has to reach its end all the
+                // same. By default the sink holds the end back until the last one is taken.
+                g.setProperty(sink, "wait-on-eos", false)
                 g.setProperty(playbin, "video-sink", sink)
             } else {
                 // Sound only: a fake video sink so a file with a picture does not open a window.
@@ -384,24 +429,25 @@ class GStreamerMediaEngine(private val video: Boolean, private val events: Media
             val type = g.messageType(message)
             when {
                 type and GStreamer.MESSAGE_ERROR != 0 -> {
+                    var code = MediaErrorCode.Decode
                     val text = memScoped {
                         val error = alloc<COpaquePointerVar>()
                         val debug = alloc<CPointerVar<ByteVar>>()
                         g.parseError(message, error.ptr, debug.ptr)
                         // GError: domain u32, code i32, then the message.
                         val gerror = error.value
+                        gerror?.reinterpret<IntVar>()?.let { code = g.errorCode(it[0].toUInt(), it[1]) }
                         val said = gerror?.reinterpret<CPointerVar<ByteVar>>()?.get(1)?.toKString()
                         gerror?.let { g.errorFree(it) }
                         debug.value?.let { g.gFree(it) }
                         said ?: "GStreamer could not play the media"
                     }
-                    val lower = text.lowercase()
-                    val code = when {
-                        "resource" in lower || "http" in lower -> MediaErrorCode.Network
-                        "codec" in lower || "decoder" in lower -> MediaErrorCode.Unsupported
-                        else -> MediaErrorCode.Decode
+                    // The first is the cause. What the rest of the pipeline says after it
+                    // only follows from it.
+                    if (!failed) {
+                        failed = true
+                        events.failed(code, text)
                     }
-                    events.failed(code, text)
                 }
                 type and GStreamer.MESSAGE_EOS != 0 -> if (looping) {
                     seek(0)
@@ -411,6 +457,7 @@ class GStreamerMediaEngine(private val video: Boolean, private val events: Media
                 }
                 type and GStreamer.MESSAGE_ASYNC_DONE != 0 -> if (!ready) {
                     ready = true
+                    readSize()
                     events.ready()
                 }
                 type and GStreamer.MESSAGE_BUFFERING != 0 -> events.buffering()
@@ -475,38 +522,115 @@ class GStreamerMediaEngine(private val video: Boolean, private val events: Media
             }
         }
 
+    /**
+     * Says how large the video is once it is ready, played or not: a paused player lays its
+     * box out too. The picture that says it is kept for the first [frame].
+     */
+    private fun readSize() {
+        val sink = sink ?: return
+        val sample = g.appSinkTryPullPreroll(sink, 0L) ?: return
+        firstSample?.let { g.sampleUnref(it) }
+        firstSample = sample
+        reportSize(sample)
+    }
+
+    private fun reportSize(sample: COpaquePointer) = memScoped {
+        val structure = g.capsGetStructure(g.sampleGetCaps(sample), 0u)
+        val w = alloc<IntVar>()
+        val h = alloc<IntVar>()
+        g.structureGetInt(structure, "width".cstr.ptr, w.ptr)
+        g.structureGetInt(structure, "height".cstr.ptr, h.ptr)
+        if (w.value != width || h.value != height) {
+            width = w.value
+            height = h.value
+            events.videoSize(width, height)
+        }
+    }
+
+    /**
+     * The newest picture not taken yet. A paused player hands pictures over apart from the
+     * ones it plays: the first, and the one a seek moved to.
+     */
+    private fun nextSample(sink: COpaquePointer): COpaquePointer? {
+        val first = firstSample
+        firstSample = null
+        val played = g.appSinkTryPull(sink, 0L) ?: if (playing) null else g.appSinkTryPullPreroll(sink, 0L)
+        if (played == null) return first
+        first?.let { g.sampleUnref(it) }
+        return played
+    }
+
     override fun frame(): MediaFrame? {
+        LentMediaFrame.freeUnused()
         val sink = sink ?: return null
-        val sample = g.appSinkTryPull(sink, 0L) ?: return null
-        try {
-            return memScoped {
-                val structure = g.capsGetStructure(g.sampleGetCaps(sample), 0u)
-                val w = alloc<IntVar>()
-                val h = alloc<IntVar>()
-                g.structureGetInt(structure, "width".cstr.ptr, w.ptr)
-                g.structureGetInt(structure, "height".cstr.ptr, h.ptr)
-                if (w.value != width || h.value != height) {
-                    width = w.value
-                    height = h.value
-                    events.videoSize(width, height)
-                }
-                val data = alloc<COpaquePointerVar>()
-                val size = alloc<ULongVar>()
-                g.bufferExtractDup(g.sampleGetBuffer(sample), 0u, ULong.MAX_VALUE, data.ptr, size.ptr)
-                val pointer = data.value ?: return@memScoped null
-                val bytes = pointer.reinterpret<ByteVar>().readBytes(size.value.toInt())
-                g.gFree(pointer)
-                val rowBytes = if (height > 0) bytes.size / height else width * 4
-                SkiaMediaFrame(
-                    Image.makeRaster(ImageInfo(width, height, ColorType.RGBA_8888, ColorAlphaType.OPAQUE), bytes, rowBytes),
-                )
-            }
+        val sample = nextSample(sink) ?: return null
+        reportSize(sample)
+        val made = lent(sample, width, height)
+        if (made == null) {
+            g.sampleUnref(sample)
+            return null
+        }
+        current?.retire()
+        current = made
+        return made
+    }
+
+    /**
+     * A frame over the memory of [sample], which it takes over; null when it has no BGRA rows.
+     * The buffer stays mapped for reading until the frame gives it back.
+     *
+     * BGRA because that is how the surface keeps its pixels: Skia copies the rows as they are,
+     * where any other order is converted pixel by pixel on the UI thread.
+     */
+    private fun lent(sample: COpaquePointer, width: Int, height: Int): LentMediaFrame? {
+        if (width <= 0 || height <= 0) return null
+        val buffer = g.sampleGetBuffer(sample) ?: return null
+        val map = nativeHeap.allocArray<LongVar>(GStreamer.MAP_INFO_LONGS)
+        if (g.bufferMap(buffer, map, GStreamer.MAP_READ) == 0) {
+            nativeHeap.free(map)
+            return null
+        }
+        val giveBack = {
+            g.bufferUnmap(buffer, map)
+            nativeHeap.free(map)
+        }
+        val address = map[GStreamer.MAP_INFO_DATA]
+        val size = map[GStreamer.MAP_INFO_SIZE]
+        val rowBytes = size / height
+        if (address == 0L || rowBytes < width * 4L) {
+            giveBack()
+            return null
+        }
+        // The data is a view with no owner of its own; the image keeps Skia's reference to it,
+        // and the frame keeps the memory.
+        val pixels = Data.makeWithoutCopy(address.toCPointer<ByteVar>()!!.rawValue, size.toInt(), NoOwner)
+        val image = try {
+            Image.makeRaster(
+                ImageInfo(width, height, ColorType.BGRA_8888, ColorAlphaType.OPAQUE),
+                pixels,
+                rowBytes.toInt(),
+            )
+        } catch (error: Throwable) {
+            giveBack()
+            g.sampleUnref(sample)
+            throw error
         } finally {
+            pixels.close()
+        }
+        return LentMediaFrame(image) {
+            giveBack()
             g.sampleUnref(sample)
         }
     }
 
     override fun release() {
+        // Whatever still holds a frame is a picture about to be dropped, and the memory goes
+        // back when it has been. A sample outlives the pipeline it came from.
+        current?.retire()
+        current = null
+        LentMediaFrame.freeUnused()
+        firstSample?.let { g.sampleUnref(it) }
+        firstSample = null
         playbin?.let {
             g.setState(it, GStreamer.STATE_NULL)
             g.objectUnref(it)

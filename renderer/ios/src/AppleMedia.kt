@@ -2,11 +2,7 @@
 
 package dev.darkpyonix.composerust.ui.platform
 
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.toComposeImageBitmap
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
+import dev.darkpyonix.composerust.foundation.LentMediaFrame
 import dev.darkpyonix.composerust.foundation.MediaEngine
 import dev.darkpyonix.composerust.foundation.MediaEngineEvents
 import dev.darkpyonix.composerust.foundation.MediaFrame
@@ -15,7 +11,6 @@ import dev.darkpyonix.composerust.foundation.MediaPlatform
 import dev.darkpyonix.composerust.foundation.MediaSourceSpec
 import dev.darkpyonix.composerust.foundation.MediaSystemCommands
 import dev.darkpyonix.composerust.foundation.MediaSystemControls
-import dev.darkpyonix.composerust.foundation.drawPicture
 import dev.darkpyonix.composerust.protocol.MediaErrorCode
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.useContents
@@ -95,7 +90,7 @@ import kotlin.math.roundToLong
  * AVPlayer behind the renderer's media players, on macOS and iOS.
  *
  * Frames come out through an `AVPlayerItemVideoOutput` asking for BGRA, and each new one is
- * given to Skia as an image over the pixel buffer's own memory, with no copy ([PixelBufferFrame]). The player's state is read when the renderer polls
+ * given to Skia as an image over the pixel buffer's own memory, with no copy ([LentMediaFrame]). The player's state is read when the renderer polls
  * the engine, about ten times a second while the player is open, rather than by key-value
  * observing, which Kotlin/Native cannot subclass for cheaply.
  */
@@ -113,7 +108,7 @@ class AppleMediaEngine(private val video: Boolean, private val events: MediaEngi
     private var opened: NSURL? = null
     private var lastWidth = 0
     private var lastHeight = 0
-    private var current: PixelBufferFrame? = null
+    private var current: LentMediaFrame? = null
 
     override fun open(source: MediaSourceSpec) {
         val url = when (source) {
@@ -264,12 +259,12 @@ class AppleMediaEngine(private val video: Boolean, private val events: MediaEngi
         if (value.isNaN() || value.isInfinite() || value < 0) null else (value * 1000).roundToLong()
 
     override fun frame(): MediaFrame? {
-        PixelBufferFrame.freeUnused()
+        LentMediaFrame.freeUnused()
         val output = output ?: return null
         val time = output.itemTimeForHostTime(platform.QuartzCore.CACurrentMediaTime())
         if (!output.hasNewPixelBufferForItemTime(time)) return null
         val buffer = output.copyPixelBufferForItemTime(time, itemTimeForDisplay = null) ?: return null
-        val made = PixelBufferFrame.of(buffer)
+        val made = lent(buffer)
         // Only the format asked for is read as BGRA rows; anything else is no picture.
         if (made == null) {
             CVPixelBufferRelease(buffer)
@@ -286,7 +281,7 @@ class AppleMediaEngine(private val video: Boolean, private val events: MediaEngi
         // then is a picture about to be dropped, and the buffers go when it has been.
         current?.retire()
         current = null
-        PixelBufferFrame.freeUnused()
+        LentMediaFrame.freeUnused()
         observers.forEach { NSNotificationCenter.defaultCenter.removeObserver(it) }
         observers.clear()
         player.pause()
@@ -297,96 +292,35 @@ class AppleMediaEngine(private val video: Boolean, private val events: MediaEngi
 }
 
 /**
- * A picture AVPlayer decoded, drawn from its pixel buffer's own memory.
- *
- * The buffer stays locked for reading and retained for as long as the frame lives, and the
- * Skia image is a view of that memory: nothing copies the eight megabytes of a 1080p picture.
- * It is drawn straight to Skia's canvas, because an `ImageBitmap` of it would be a copy. Skia
- * uploads the pixels to the GPU itself when the picture is drawn.
+ * A picture AVPlayer decoded, drawn from its pixel buffer's own memory: a frame over [buffer],
+ * which it takes over; null when the buffer is not BGRA rows. The buffer stays locked for
+ * reading and retained until the frame gives it back.
  */
-internal class PixelBufferFrame private constructor(
-    private val buffer: CVPixelBufferRef,
-    private val image: Image,
-    override val width: Int,
-    override val height: Int,
-) : MediaFrame {
-    private var seenUnused = false
-
-    /** Whether this object holds the only reference to the image: no picture draws it. */
-    private val unused: Boolean get() = image.refCount == 1
-
-    /** The player has a newer frame, or is gone: the buffer goes back once nothing draws this. */
-    fun retire() {
-        retired += this
+private fun lent(buffer: CVPixelBufferRef): LentMediaFrame? {
+    if (CVPixelBufferGetPixelFormatType(buffer) != kCVPixelFormatType_32BGRA) return null
+    CVPixelBufferLockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly)
+    val width = CVPixelBufferGetWidth(buffer).toInt()
+    val height = CVPixelBufferGetHeight(buffer).toInt()
+    val rowBytes = CVPixelBufferGetBytesPerRow(buffer).toInt()
+    val base = CVPixelBufferGetBaseAddress(buffer)
+    if (base == null || width <= 0 || height <= 0) {
+        CVPixelBufferUnlockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly)
+        return null
     }
-
-    override fun DrawScope.draw(dstOffset: IntOffset, dstSize: IntSize) = drawPicture(image, dstOffset, dstSize)
-
-    override fun toImageBitmap(): ImageBitmap = image.toComposeImageBitmap()
-
-    /** Lets the image go and gives the buffer back to the player's pool. */
-    private fun free() {
-        image.close()
+    val info = ImageInfo(width, height, ColorType.BGRA_8888, ColorAlphaType.OPAQUE)
+    // The data is a view with no owner of its own; the image keeps Skia's reference
+    // to it, and this frame keeps the memory.
+    val data = Data.makeWithoutCopy(base.rawValue, rowBytes * height, NoOwner)
+    val image = Image.makeRaster(info, data, rowBytes)
+    data.close()
+    return LentMediaFrame(image) {
         CVPixelBufferUnlockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly)
         CVPixelBufferRelease(buffer)
     }
-
-    companion object {
-        /** Frames no player shows any more, whose buffers are not given back yet. */
-        private val retired = ArrayList<PixelBufferFrame>()
-
-        /** How many frames wait to give their buffer back. */
-        val waiting: Int get() = retired.size
-
-        /**
-         * Gives back the pixel buffers of the retired frames nothing draws any more.
-         *
-         * A frame lends its buffer's memory to Skia, so the buffer has to outlive every
-         * reader of it: the recorded pictures that hold the image, and the upload Skia makes
-         * of it when one of them is drawn. The image's reference count says when the pictures
-         * have let go. The upload is made in the pass that draws the picture, before the next
-         * frame begins, so a frame seen unused is freed on the call after, never on the same
-         * one. Called whenever a player asks for a frame and when one is released; the last
-         * frames of the last player wait here until the next player's first frame.
-         */
-        fun freeUnused() {
-            val each = retired.iterator()
-            while (each.hasNext()) {
-                val frame = each.next()
-                if (frame.seenUnused) {
-                    frame.free()
-                    each.remove()
-                } else if (frame.unused) {
-                    frame.seenUnused = true
-                }
-            }
-        }
-
-        /** A frame over [buffer], which it takes over; null when the buffer is not BGRA rows. */
-        fun of(buffer: CVPixelBufferRef): PixelBufferFrame? {
-            if (CVPixelBufferGetPixelFormatType(buffer) != kCVPixelFormatType_32BGRA) return null
-            CVPixelBufferLockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly)
-            val width = CVPixelBufferGetWidth(buffer).toInt()
-            val height = CVPixelBufferGetHeight(buffer).toInt()
-            val rowBytes = CVPixelBufferGetBytesPerRow(buffer).toInt()
-            val base = CVPixelBufferGetBaseAddress(buffer)
-            if (base == null || width <= 0 || height <= 0) {
-                CVPixelBufferUnlockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly)
-                return null
-            }
-            val info = ImageInfo(width, height, ColorType.BGRA_8888, ColorAlphaType.OPAQUE)
-            // The data is a view with no owner of its own; the image keeps Skia's reference
-            // to it, and this frame keeps the memory.
-            val data = Data.makeWithoutCopy(base.rawValue, rowBytes * height, NoOwner)
-            val image = Image.makeRaster(info, data, rowBytes)
-            data.close()
-            return PixelBufferFrame(buffer, image, width, height)
-        }
-
-        /** `Data.makeWithoutCopy` wants an object to keep alive; the frame is what does. */
-        private val NoOwner = Data.makeEmpty()
-    }
 }
+
+/** `Data.makeWithoutCopy` wants an object to keep alive; the frame is what does. */
+private val NoOwner = Data.makeEmpty()
 
 /**
  * The now playing display and the media keys: MPNowPlayingInfoCenter and
