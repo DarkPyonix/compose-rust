@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### No picture ends the application
+
+An animated GIF or WebP that is cut short or damaged ended the application when the player reached the broken frame, and one shown in two places at once could do the same. Each place now has its own decoder. A frame that cannot be decoded leaves the last decoded one on screen, and the Host is told once with a `ProtocolError`. A video whose picture cannot be read reports a `Decode` error and keeps its last picture. (#1332)
+
 ### A `.deb` and an `.rpm` hold every program of an application
 
 `packager-linux deb` and `rpm` installed only the main executable of a `--payload` folder and left the others out without a word. They install every program at the top of the folder in `/usr/bin` now. A folder that holds anything else (a folder, a data file, a shared library) is refused, and the message names it. See [#1320](https://github.com/DarkPyonix/compose-rust/issues/1320).

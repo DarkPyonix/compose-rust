@@ -267,6 +267,18 @@ class AssetCache {
             }
             return TableError(TableError.UNREADABLE_ASSET, "asset $assetId $reason")
         }
+        ((asset as? Asset.Raster)?.animation as? FramePicture)?.onUnreadable = { index, cause ->
+            // Released, or registered again, since: the picture is nobody's any more.
+            if (entries[assetId] === asset) {
+                lateError(
+                    TableError(
+                        TableError.UNREADABLE_ASSET,
+                        "asset $assetId stopped playing: its frame ${index + 1} could not be read as " +
+                            "$kind (${cause.message ?: "unreadable"}), so the last frame read stays",
+                    ),
+                )
+            }
+        }
         val replaced = entries.put(assetId, asset)
         if (replaced is Asset.Font) letGoOfBytes(replaced)
         holding.remove(assetId)
@@ -483,8 +495,8 @@ class AssetCache {
     internal fun isPending(assetId: Int): Boolean = assetId in pending
 
     /**
-     * Where a picture that turns out unreadable after its registration was accepted is
-     * reported. The composition installs the Host's error report here.
+     * Where a picture that turns out unreadable after its registration was accepted, or a
+     * frame of one that plays, is reported. The composition installs the Host's error report here.
      */
     var lateError: (TableError) -> Unit = {}
 

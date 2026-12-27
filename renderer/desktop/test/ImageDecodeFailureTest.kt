@@ -22,6 +22,8 @@ import dev.darkpyonix.composerust.runtime.ComposeRustContent
 import dev.darkpyonix.composerust.runtime.rememberComposeRustHost
 import dev.darkpyonix.composerust.tooling.FakeHostConnection
 import dev.darkpyonix.composerust.ui.node.AnimationRun
+import dev.darkpyonix.composerust.ui.node.Asset
+import dev.darkpyonix.composerust.ui.node.AssetCache
 import dev.darkpyonix.composerust.ui.node.FramePicture
 import dev.darkpyonix.composerust.ui.node.FrameSource
 import dev.darkpyonix.composerust.ui.node.TableError
@@ -31,6 +33,8 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 // The wire tags of the kinds, written out: the generated enum's positions are not the tags.
@@ -110,6 +114,28 @@ class ImageDecodeFailureTest {
         play(400) { source.decoded.get() >= 4 }
         assertTrue(source.decoded.get() >= 4, "both places play, got ${source.decoded.get()} frames")
         assertEquals(1, source.most.get(), "frames of one picture decoded at once")
+    }
+
+    /** Two places read the same file at once, each by a decoder of its own, and both read all of it. */
+    @Test
+    fun fr16_8_1_each_place_reads_the_frames_with_its_own_decoder() {
+        val cache = AssetCache()
+        assertNull(cache.register(PICTURE, GIF_KIND, ImageFixtures.ANIMATED_GIF))
+        val picture = assertIs<FramePicture>(assertIs<Asset.Raster>(cache.asset(PICTURE)).animation)
+        val failures = AtomicInteger()
+        val places = List(2) { picture.source.forPlace() }
+        val threads = places.mapIndexed { offset, place ->
+            Thread {
+                repeat(600) { turn ->
+                    val index = (turn + offset) % 3
+                    val colour = runCatching { place.frame(index).toPixelMap()[8, 8] }.getOrNull()
+                    if (colour != listOf(FIRST, SECOND, Color(0xFF0000FF))[index]) failures.incrementAndGet()
+                }
+            }
+        }
+        threads.forEach(Thread::start)
+        threads.forEach(Thread::join)
+        assertEquals(0, failures.get(), "frames that were wrong or could not be read")
     }
 
     /** A file that ends early plays up to the frame it is cut in, in every place it is shown. */
