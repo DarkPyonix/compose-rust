@@ -1961,12 +1961,11 @@ private fun FieldSurface(
                                                     val position = result?.let {
                                                         positionAt(window, it, change.position)
                                                     }
-                                                    hover.place(change.position, density.density)
-                                                    hover.moved(window.model, position, event.keyboardModifiers.bits())
+                                                    val held = hover.place(change.position, density.density, event.keyboardModifiers.bits())
+                                                    hover.moved(window.model, position, held)
                                                 }
                                                 PointerEventType.Exit -> {
-                                                    hover.place(change.position, density.density)
-                                                    hover.left(event.keyboardModifiers.bits())
+                                                    hover.left(hover.place(change.position, density.density, event.keyboardModifiers.bits()))
                                                 }
                                                 else -> {}
                                             }
@@ -2532,10 +2531,24 @@ internal class HoverTracker {
     var resends by mutableIntStateOf(0)
         private set
 
-    /** Records where the pointer is, from a place in the editor's own layout in pixels. */
-    fun place(local: Offset, density: Float) {
+    /** Whether [pointer] is a place the pointer has been. */
+    private var placed = false
+
+    /**
+     * Records where the pointer is, from a place in the editor's own layout in pixels, and
+     * answers the keys held there. [held] is what the pointer event says of them.
+     *
+     * When the layout changes under a pointer that rests, Compose sends the last pointer event
+     * again, with the keys of that event. They are older than any key pressed since, so an
+     * event at the place in the window the pointer already had says nothing new of the keys.
+     */
+    fun place(local: Offset, density: Float, held: Int): Int {
         val inWindow = coordinates?.takeIf { it.isAttached }?.localToWindow(local) ?: local
-        pointer = Offset(inWindow.x / density, inWindow.y / density)
+        val now = Offset(inWindow.x / density, inWindow.y / density)
+        val sentAgain = placed && (now - pointer).getDistance() < SAME_PLACE_DP
+        pointer = now
+        placed = true
+        return if (sentAgain) modifiers else held
     }
 
     fun moved(model: CodeEditorModel, position: CodePosition?, modifiers: Int) {
@@ -2578,6 +2591,9 @@ internal class HoverTracker {
         resends += 1
     }
 }
+
+/** Two places nearer than this are one place, measured again through a layout that moved. */
+private const val SAME_PLACE_DP = 0.01f
 
 internal data class HoverTarget(val decoration: Long, val position: CodePosition?, val anchor: LiveDecoration?)
 

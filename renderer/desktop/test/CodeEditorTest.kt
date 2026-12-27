@@ -433,6 +433,51 @@ class CodeEditorTest {
     }
 
     /**
+     * Alt goes down over a resting pointer, and then the editor is laid out again. Compose
+     * sends the last pointer event once more, from before the key. Alt is still held, so
+     * nothing new is said until it is let go.
+     */
+    @Test
+    fun fr38_hover_keeps_a_held_key_when_the_layout_changes() = runComposeUiTest {
+        val connection = hoverEditor()
+        lateinit var host: ComposeRustHost
+        setContent {
+            host = rememberComposeRustHost(connection)
+            ComposeRustContent(host)
+        }
+        waitForIdle()
+        val field = onNodeWithTag(CODE_EDITOR_FIELD_TAG, useUnmergedTree = true)
+        field.requestFocus()
+        field.performMouseInput { moveTo(Offset(12f, 6f)) }
+        mainClock.advanceTimeBy(2_000)
+        mainClock.advanceTimeByFrame()
+        waitForIdle()
+        field.performKeyInput { keyDown(Key.AltLeft) }
+        mainClock.advanceTimeByFrame()
+        waitForIdle()
+        fun held() = connection.nodeEvents.filterIsInstance<HostEvent.CodeHovered>().map { it.phase to it.modifiers }
+        val pressed = listOf(HoverPhase.Rest to 0, HoverPhase.Rest to 4)
+        assertEquals(pressed, held(), "Alt went down")
+
+        connection.scheduleFrame(listOf(Mutation.SetProp(EDITOR, PropertyKind.LineHeight, PropertyValue.Float(26f))))
+        host.renderFrame(0L)
+        mainClock.advanceTimeBy(2_000)
+        waitForIdle()
+        assertEquals(pressed, held(), "the layout changed and Alt did not")
+
+        // The same event again on its own, as Compose sends it: the same place, no keys.
+        field.performMouseInput { moveTo(Offset(12f, 6f)) }
+        mainClock.advanceTimeBy(2_000)
+        waitForIdle()
+        assertEquals(pressed, held(), "an event at the same place let go of Alt")
+
+        field.performKeyInput { keyUp(Key.AltLeft) }
+        mainClock.advanceTimeByFrame()
+        waitForIdle()
+        assertEquals(pressed + (HoverPhase.Rest to 0), held(), "Alt was let go")
+    }
+
+    /**
      * A rest carries where the pointer is in the window in dp: the field's place in the
      * window plus the place inside it, over the density. A departure carries a place too.
      */
