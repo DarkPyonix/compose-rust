@@ -744,10 +744,9 @@ internal fun menuEntriesIn(
                 menuItems += id
                 return
             }
-            SemanticsRole.Menu -> if (menuContainer == null) menuContainer = current
             else -> {}
         }
-        // Do not descend into a nested overlay's own content.
+        // A nested overlay's content is its own, and so is its being a menu.
         if (current.widget == WidgetKind.Popover ||
             current.widget == WidgetKind.Menu ||
             current.widget == WidgetKind.Dialog ||
@@ -755,6 +754,7 @@ internal fun menuEntriesIn(
         ) {
             return
         }
+        if (menuContainer == null && current.declaredSemanticsRole() == SemanticsRole.Menu) menuContainer = current
         for (childId in current.children) walk(childId)
     }
 
