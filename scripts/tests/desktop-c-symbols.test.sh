@@ -173,7 +173,7 @@ dxc_native_set_text_factor_for dxc_native_window_begin_drag_at"
 windows_reached="$(printf '%s\n' $declared $windows_fork_names $windows_own | sort -u)"
 leaked=""
 for name in $appkit_only $x11_only; do
-    printf '%s\n' $windows_reached | grep -qx "$name" && leaked="$leaked $name"
+    printf '%s\n' $windows_reached | grep >/dev/null -cx "$name" && leaked="$leaked $name"
 done
 if [ -n "$leaked" ]; then
     echo "  FAIL: the Windows image reaches names only another window has:$leaked" >&2

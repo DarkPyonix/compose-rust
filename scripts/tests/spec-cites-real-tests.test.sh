@@ -70,7 +70,7 @@ while read -r name; do
     fi
     if file="$(moved_file "$name")"; then
         if [[ "$have_moved_rev" == true ]] &&
-            ! git show "$moved_rev:$file" 2>/dev/null | grep -q "fn $name\b"; then
+            ! git show "$moved_rev:$file" 2>/dev/null | grep >/dev/null -c "fn $name\b"; then
             missing+=("$name (not in $file at $moved_rev either)")
         else
             echo "note  $name is in dioxus-compose, moved from $file"
