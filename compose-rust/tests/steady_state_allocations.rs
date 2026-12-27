@@ -189,3 +189,67 @@ fn fr48_a_frame_naming_a_registered_font_allocates_nothing() {
         "sixty frames naming a registered font allocated {allocations} times"
     );
 }
+
+/// What twenty warm frames of one recomposing panel allocate, with `modifier` made in it as an
+/// application writes it, on a thread of its own so that each count starts from nothing.
+fn panel_frames(modifier: fn() -> compose_rust::ui::Modifier) -> usize {
+    use compose_rust::runtime::*;
+    use compose_rust::ui::*;
+
+    std::thread::spawn(move || {
+        let count = mutable_state_of(0);
+        let state = count;
+        let mut host = compose_rust::ComposeHost::with_content(move || {
+            let _ = state.get();
+            Column!({
+                Box!(modifier = modifier(), {});
+            });
+        });
+        host.rebuild().unwrap();
+        for frame in 1..10u64 {
+            count.set(frame as i32);
+            host.render_frame(frame).unwrap();
+        }
+        steady_frames(&mut host, count, 100)
+    })
+    .join()
+    .unwrap()
+}
+
+#[test]
+fn fr23_a_frame_painted_with_a_brush_allocates_no_more_than_one_with_a_colour() {
+    use compose_rust::schema::{Color, ColorRole};
+    use compose_rust::ui::*;
+    use std::sync::OnceLock;
+
+    static SKY: OnceLock<Paint> = OnceLock::new();
+    fn painted() -> Modifier {
+        let sky = SKY.get_or_init(|| {
+            brush(Brush::vertical(vec![
+                Stop::new(0.0, Color::rgb(0x102030)),
+                Stop::new(0.5, Color::rgb(0x405060)),
+                Stop::new(1.0, Color::rgb(0x708090)),
+            ]))
+        });
+        Modifier.background(*sky)
+    }
+    let colour = panel_frames(|| Modifier.background(Paint::Role(ColorRole::Primary)));
+    let brushed = panel_frames(painted);
+    assert_eq!(
+        brushed, colour,
+        "twenty frames allocated {brushed} times with a brush and {colour} with a colour"
+    );
+}
+
+#[test]
+fn fr24_a_frame_with_a_motion_role_allocates_no_more_than_one_without() {
+    use compose_rust::schema::MotionRole;
+    use compose_rust::ui::*;
+
+    let still = panel_frames(|| Modifier.height(40.0));
+    let moving = panel_frames(|| Modifier.motion(MotionRole::Standard).height(40.0));
+    assert_eq!(
+        moving, still,
+        "twenty frames allocated {moving} times with a motion role and {still} without"
+    );
+}

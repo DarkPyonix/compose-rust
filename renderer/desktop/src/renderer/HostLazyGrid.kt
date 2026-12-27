@@ -136,7 +136,13 @@ internal fun HostLazyGrid(
         LaunchedEffect(state, handlerId, itemCount, dispatcher) {
             snapshotFlow {
                 val visible = state.layoutInfo.visibleItemsInfo
-                if (visible.isEmpty() || visible.none { it.size.height > 0 }) {
+                // A window of items that all measure nothing is kept, as the list keeps it:
+                // Compose moves its first row past them, and a grid that asked for what is
+                // there would trade the last two windows back and forth for ever.
+                if (
+                    visible.none { it.size.height > 0 } ||
+                    windowDrawsNothing(visible, node, windowStart, { it.index }, { it.size.height })
+                ) {
                     null
                 } else {
                     val (start, count) = requestedRange(

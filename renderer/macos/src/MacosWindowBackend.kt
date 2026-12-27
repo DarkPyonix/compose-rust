@@ -177,6 +177,7 @@ class MacosWindowBackend(
                 unifiedToolbar = chrome.unifiedToolbar,
             ),
             topLeft = if (x != null && y != null) wholePoints(x) to wholePoints(y) else null,
+            transparent = config.backdrop,
         )
         // Before the content is set, which is when the first frame is drawn.
         val opening = OpeningFrame(created)
@@ -188,8 +189,7 @@ class MacosWindowBackend(
         val content = scene?.invoke(config, created, frames, slot)
         if (content != null) {
             created.leaveRightClickMenuToCompose()
-            @Suppress("DEPRECATION")
-            created.setContent(content)
+            created.setRendererContent(content)
             created.listenForReader()
             val previousOnFrameDrawn = created.onFrameDrawn
             created.onFrameDrawn = { width, height ->
@@ -236,7 +236,10 @@ class MacosWindowBackend(
      */
     fun requestWindow(key: String, tabWith: NSWindow? = null): Boolean {
         val listener = application ?: return false
-        val window = open(PlatformWindowConfig(nodeId = 0, restoreKey = key), UnclaimedWindow) as? MacosPlatformWindow
+        // What it will hold is not known yet and cannot change how it was opened, so it is made
+        // like the windows beside it. A page that asks for no material is painted whole.
+        val backdrop = live.any { !it.nativeWindow.opaque }
+        val window = open(PlatformWindowConfig(nodeId = 0, restoreKey = key, backdrop = backdrop), UnclaimedWindow) as? MacosPlatformWindow
             ?: return false
         listener.onWindowRequested(key, window)
         if (window.isClosed) return false

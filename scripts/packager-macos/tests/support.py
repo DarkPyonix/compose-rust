@@ -1,5 +1,6 @@
 """Shared helpers for the packager tests."""
 
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -9,9 +10,19 @@ REPOSITORY = PACKAGER.parents[1]
 sys.path.insert(0, str(PACKAGER))
 
 
-def project(cargo, dioxus=None, files=()):
+def scratch(test, prefix):
+    """An empty directory that goes when `test` ends, whether it passes, fails or breaks in setUp.
+
+    A directory that cannot be removed fails the test, so nothing is left behind unnoticed.
+    """
+    directory = Path(tempfile.mkdtemp(prefix=prefix))
+    test.addCleanup(shutil.rmtree, directory)
+    return directory
+
+
+def project(test, cargo, dioxus=None, files=()):
     """A throwaway project directory with the given Cargo.toml and Dioxus.toml text."""
-    directory = Path(tempfile.mkdtemp(prefix="packager-test-"))
+    directory = scratch(test, "packager-test-")
     (directory / "Cargo.toml").write_text(cargo)
     if dioxus is not None:
         (directory / "Dioxus.toml").write_text(dioxus)

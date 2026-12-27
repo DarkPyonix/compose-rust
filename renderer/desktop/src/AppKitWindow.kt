@@ -133,9 +133,7 @@ private fun chromeForNextWindow(chrome: MacosWindowChrome) = configureNativeWind
  * watches.
  */
 internal fun runAppKitWindow(autoExitMillis: Long? = null) {
-    // The window is a real one with the desktop behind it, so a design that draws glass
-    // can let that show through.
-    installNativeWindowHooks(backdropSupported = true)
+    installNativeWindowHooks()
     // The Host is started before there is a window, because what the window should look
     // like is in its first batch and a window cannot be told afterwards. Started on this
     // thread, which is the one every later call to it is made from: the boundary is a
@@ -270,6 +268,8 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
         androidx.compose.runtime.CompositionLocalProvider(
             androidx.compose.foundation.LocalContextMenuRepresentation provides menu,
             dev.darkpyonix.composerust.foundation.LocalNativeViewWindow provides nativeViews,
+            // The window was opened with the desktop behind it only where the tree asked.
+            dev.darkpyonix.composerust.runtime.LocalWindowShowsDesktop provides backdrop,
         ) {
             dev.darkpyonix.composerust.foundation.ProvideOsMenu(osMenu) {
                 NativeWindowContent(

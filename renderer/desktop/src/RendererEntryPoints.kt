@@ -107,11 +107,6 @@ fun rendererRun(thread: IsolateThread?, libraryDir: CCharPointer?): Int =
         dev.darkpyonix.composerust.ui.node.platformWindowMaterial = { asked ->
             setWindowMaterial(if (asked) 1 else 0)
         }
-        // Whether asking for a material actually put anything behind the window. The
-        // toolkit's window cannot, on any platform that still opens one, so its design
-        // system draws for an opaque window rather than for a desktop that never shows
-        // through.
-        dev.darkpyonix.composerust.runtime.platformBacksWindowWithMaterial = { false }
         // The toolkit's window: development runs on a JVM only. An image built
         // without it (see ToolkitWindow) has no way to get here and says so.
         if (!ToolkitWindow.available) {
