@@ -65,6 +65,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.TimeSource
@@ -96,6 +97,9 @@ private class FakeEngine(val video: Boolean, val events: MediaEngineEvents) : Me
     override var positionMs = 0L
     override var durationMs = 10_000L
     var nextFrame: ImageBitmap? = null
+    /** What taking a picture throws, for a video whose pictures turn out broken. */
+    var frameFailure: Throwable? = null
+    var framesAsked = 0
 
     override fun open(source: MediaSourceSpec) {
         opened = source
@@ -122,7 +126,11 @@ private class FakeEngine(val video: Boolean, val events: MediaEngineEvents) : Me
     override fun setVolume(volume: Float) { this.volume = volume }
     override fun setLooping(looping: Boolean) { this.looping = looping }
     override fun setRate(rate: Float) { this.rate = rate }
-    override fun frame(): MediaFrame? = nextFrame?.let(::BitmapMediaFrame).also { nextFrame = null }
+    override fun frame(): MediaFrame? {
+        framesAsked++
+        frameFailure?.let { throw it }
+        return nextFrame?.let(::BitmapMediaFrame).also { nextFrame = null }
+    }
     override fun release() { released = true }
 }
 
@@ -337,6 +345,28 @@ class MediaPlayerTest {
         engine.nextFrame = androidx.compose.ui.graphics.ImageBitmap(4, 4)
         mainClock.advanceTimeBy(500)
         assertTrue(engine.nextFrame == null, "the picture that came after the pause was not taken")
+    }
+
+    /**
+     * A picture of a video that cannot be read stops the video with an error, told once. The
+     * engine is not asked again, and the application goes on.
+     */
+    @Test
+    fun fr96_a_video_picture_that_cannot_be_read_is_an_error_and_not_the_end() = runComposeUiTest {
+        val screen = screen(page(player(VIDEO, WidgetKind.VideoPlayer, 0, url)))
+        val engine = engines.single()
+        send(screen, Mutation.MediaAction(VIDEO, MediaOp.Play, 0))
+        engine.nextFrame = androidx.compose.ui.graphics.ImageBitmap(4, 4)
+        mainClock.advanceTimeBy(100)
+        assertTrue(engine.nextFrame == null, "a playing player draws what comes")
+        engine.frameFailure = IllegalStateException("no picture in these bytes")
+        mainClock.advanceTimeBy(1_000)
+        val asked = engine.framesAsked
+        mainClock.advanceTimeBy(1_000)
+        assertEquals(asked, engine.framesAsked, "a broken video is not asked for more pictures")
+        assertEquals(listOf(MediaErrorCode.Decode), screen.failures.map { it.code })
+        assertEquals(MediaState.Error, screen.states.last().state)
+        assertFalse(engine.playing, "the sound stops with the picture")
     }
 
     @Test

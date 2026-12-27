@@ -81,7 +81,7 @@ internal fun Modifier.minimumHitArea(minimum: Dp, area: HitArea, pointerInput: M
         }
 
 /** Room for a box up to [amount] wider and taller than [this] allows. */
-private fun Constraints.growMaximum(amount: Int): Constraints = Constraints(
+private fun Constraints.growMaximum(amount: Int): Constraints = Constraints.fitPrioritizingWidth(
     minWidth = minWidth,
     maxWidth = if (hasBoundedWidth) maxWidth + amount else Constraints.Infinity,
     minHeight = minHeight,

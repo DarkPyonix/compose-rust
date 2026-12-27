@@ -299,6 +299,9 @@ class MediaPlayback internal constructor(
     private var looping = false
     private var released = false
 
+    /** A picture of the open source could not be read, so no more are asked for. */
+    private var picturesBroken = false
+
     internal val commands = object : MediaSystemCommands {
         override fun play() = userPlay()
         override fun pause() = userPause()
@@ -347,6 +350,7 @@ class MediaPlayback internal constructor(
         if (key == openedSource) return
         openedSource = key
         frame = null
+        picturesBroken = false
         engine?.release()
         engine = null
         durationMs = -1L
@@ -447,7 +451,7 @@ class MediaPlayback internal constructor(
     /** One drawn frame's work: the newest picture and the position, read without allocating. */
     internal fun onFrame() {
         val engine = engine ?: return
-        engine.frame()?.let { frame = it }
+        takePicture(engine)
         positionMs = engine.positionMs
     }
 
@@ -457,7 +461,22 @@ class MediaPlayback internal constructor(
         // A picture can come after the player stopped: the last one before a pause, where the
         // platform hands pictures over late, or the one a seek moved to. Before the first
         // picture there is the poster, which stays until the player plays.
-        if (state != MediaState.Playing && frame != null) engine.frame()?.let { frame = it }
+        if (state != MediaState.Playing && frame != null) takePicture(engine)
+    }
+
+    /**
+     * Takes the newest picture. One that cannot be read is this video's error, and the last
+     * picture stays: let out of the frame callback it runs in, it would end the application.
+     */
+    private fun takePicture(engine: MediaEngine) {
+        if (picturesBroken) return
+        try {
+            engine.frame()?.let { frame = it }
+        } catch (unreadable: Throwable) {
+            picturesBroken = true
+            fail(MediaErrorCode.Decode, "a picture of the video could not be read: ${unreadable.message ?: "unreadable"}")
+            engine.pause()
+        }
     }
 
     /** Sends the position report, at the interval the Host chose. */

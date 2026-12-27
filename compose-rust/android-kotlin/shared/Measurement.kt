@@ -21,6 +21,7 @@ import dev.darkpyonix.composerust.design.currentThreadToken
 import dev.darkpyonix.composerust.foundation.ResolvedText
 import dev.darkpyonix.composerust.foundation.TextInput
 import dev.darkpyonix.composerust.foundation.TextRun
+import dev.darkpyonix.composerust.foundation.WIDEST_LINE
 import dev.darkpyonix.composerust.foundation.fontFeatureSettings
 import dev.darkpyonix.composerust.foundation.keepWordsWhole
 import dev.darkpyonix.composerust.foundation.resolveText
@@ -241,7 +242,7 @@ internal class MeasureContext(
                 val laid = layout(resolved, maxWidth, density)
                 // The width before Compose rounds it up to whole pixels: an HTML layout adds
                 // text widths up along a line, and whole pixels would add a pixel or two each.
-                val unrounded = minOf(laid.multiParagraph.intrinsics.maxIntrinsicWidth, maxWidth.toFloat())
+                val unrounded = minOf(laid.multiParagraph.intrinsics.maxIntrinsicWidth, maxWidth.toFloat(), WIDEST_LINE.toFloat())
                 described(laid, width = unrounded / density.density, density)
             }
             else -> Measured.MALFORMED
@@ -256,6 +257,10 @@ internal class MeasureContext(
      * handed to a measurer that would work them out a second time.
      *
      * Text that does not wrap is as narrow as it is wide: there is nowhere for it to break.
+     *
+     * No answer is wider than a layout can hold ([WIDEST_LINE]), because the Host sizes a box
+     * by it. A word wider than that is broken anywhere, so its text is as narrow as a letter,
+     * which the font's size stands for.
      */
     private fun intrinsic(resolved: ResolvedText, minimum: Boolean, density: Density): Measured {
         val narrowest = minimum && resolved.softWrap
@@ -266,7 +271,12 @@ internal class MeasureContext(
             density,
             fontFamilyResolver,
         )
-        val pixels = if (narrowest) intrinsics.minIntrinsicWidth else intrinsics.maxIntrinsicWidth
+        val asked = if (narrowest) intrinsics.minIntrinsicWidth else intrinsics.maxIntrinsicWidth
+        val pixels = when {
+            asked <= WIDEST_LINE -> asked
+            narrowest && resolved.style.fontSize.isSp -> with(density) { resolved.style.fontSize.toPx() }
+            else -> WIDEST_LINE.toFloat()
+        }
         val paragraph = MultiParagraph(
             intrinsics,
             Constraints.fitPrioritizingWidth(0, ceil(pixels).toInt(), 0, Constraints.Infinity),

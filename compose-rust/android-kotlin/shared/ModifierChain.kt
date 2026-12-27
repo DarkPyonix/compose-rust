@@ -46,12 +46,10 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.composed
@@ -107,6 +105,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import kotlin.math.floor
 import kotlin.math.max
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
 import dev.darkpyonix.composerust.protocol.HostEvent
 import dev.darkpyonix.composerust.protocol.Modifier as ProtocolModifier
 import dev.darkpyonix.composerust.design.PressLook
@@ -382,15 +381,15 @@ internal fun List<ProtocolModifier>.toComposeModifier(
             is ProtocolModifier.FillMaxWidth -> chain.fillMaxWidth()
             is ProtocolModifier.FillMaxHeight -> chain.fillMaxHeight()
             is ProtocolModifier.Width ->
-                if (roundWidthUp) chain.widthRoundedUp(value.value.dp) else chain.width(value.value.dp)
-            is ProtocolModifier.Height -> chain.height(value.value.dp)
+                if (roundWidthUp) chain.widthRoundedUp(value.value.dp) else chain.sizedByHost(width = value.value.dp)
+            is ProtocolModifier.Height -> chain.sizedByHost(height = value.value.dp)
             is ProtocolModifier.Size ->
                 if (roundWidthUp) {
-                    chain.widthRoundedUp(value.width.dp).height(value.height.dp)
+                    chain.widthRoundedUp(value.width.dp).sizedByHost(height = value.height.dp)
                 } else {
-                    chain.size(value.width.dp, value.height.dp)
+                    chain.sizedByHost(value.width.dp, value.height.dp)
                 }
-            is ProtocolModifier.SizeIn -> chain.sizeIn(
+            is ProtocolModifier.SizeIn -> chain.sizedByHostIn(
                 minWidth = if (value.minWidth.isNaN()) Dp.Unspecified else value.minWidth.dp,
                 maxWidth = if (value.maxWidth.isNaN()) Dp.Unspecified else value.maxWidth.dp,
                 minHeight = if (value.minHeight.isNaN()) Dp.Unspecified else value.minHeight.dp,
@@ -527,7 +526,7 @@ internal fun List<ProtocolModifier>.toComposeModifier(
             // Absolute, not relative to the reading direction: the Host's coordinates are
             // the screen's, and a right-to-left page has already been laid out as one.
             is ProtocolModifier.Offset -> chain.absoluteOffset(value.x.dp, value.y.dp)
-            is ProtocolModifier.RequiredSize -> chain.requiredSize(value.width.dp, value.height.dp)
+            is ProtocolModifier.RequiredSize -> chain.sizedByHost(value.width.dp, value.height.dp, required = true)
             is ProtocolModifier.BorderEach -> {
                 val paints = listOf(value.topPaint, value.rightPaint, value.bottomPaint, value.leftPaint)
                 val brushes = paints.map { theme.brush(it) }
@@ -1756,7 +1755,7 @@ private fun Modifier.sizeMotion(
         }
         val layoutWidth = explicitWidth?.let { maxOf(it, state.floorWidth.intValue).coerceAtMost(constraints.maxWidth) }
         val layoutHeight = explicitHeight?.let { maxOf(it, state.floorHeight.intValue).coerceAtMost(constraints.maxHeight) }
-        val childConstraints = Constraints(
+        val childConstraints = Constraints.fitPrioritizingWidth(
             minWidth = layoutWidth ?: if (movesWidth) 0 else constraints.minWidth,
             maxWidth = layoutWidth ?: constraints.maxWidth,
             minHeight = layoutHeight ?: if (movesHeight) 0 else constraints.minHeight,
@@ -2199,6 +2198,73 @@ private const val WIDTH_ROUNDING_SLACK = 1e-3f
 /** A fixed width, like `Modifier.width`, whose device pixels are rounded up instead of to the nearest. */
 internal fun Modifier.widthRoundedUp(width: Dp): Modifier = this.layout { measurable, constraints ->
     val px = constraints.constrainWidth(widthPxRoundedUp(width.value))
-    val placeable = measurable.measure(constraints.copy(minWidth = px, maxWidth = px))
+    val placeable = measurable.measure(
+        Constraints.fitPrioritizingWidth(px, px, constraints.minHeight, constraints.maxHeight),
+    )
     layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
 }
+
+/**
+ * A side up to this long always fits a layout constraint beside another one as long, at any
+ * density a window is drawn at: 32,000 pixels at a density of 16.
+ */
+private val ORDINARY_SIDE = 2_000.dp
+
+/** The most pixels Compose lays a node out at, in either direction. */
+private const val LONGEST_SIDE = (1 shl 24) - 1
+
+/**
+ * A size the Host gave: [width] and [height] as `Modifier.size` takes them, or as
+ * `Modifier.requiredSize` does where [required]. A side left out is not set.
+ */
+private fun Modifier.sizedByHost(
+    width: Dp = Dp.Unspecified,
+    height: Dp = Dp.Unspecified,
+    required: Boolean = false,
+): Modifier = when {
+    isLong(width) || isLong(height) -> longSize(width, width, height, height, required)
+    required -> requiredSize(width, height)
+    else -> size(width, height)
+}
+
+/** The bounds the Host gave a size, as `Modifier.sizeIn` takes them. */
+private fun Modifier.sizedByHostIn(minWidth: Dp, minHeight: Dp, maxWidth: Dp, maxHeight: Dp): Modifier =
+    if (isLong(minWidth) || isLong(maxWidth) || isLong(minHeight) || isLong(maxHeight)) {
+        longSize(minWidth, maxWidth, minHeight, maxHeight, required = false)
+    } else {
+        sizeIn(minWidth, minHeight, maxWidth, maxHeight)
+    }
+
+private fun isLong(side: Dp): Boolean = side.isSpecified && side > ORDINARY_SIDE
+
+/**
+ * A size that may be more than a layout constraint can say, which Compose's own size
+ * modifiers throw at: a long document is 400,000 pixels tall, and a constraint holds 262,142.
+ * The content is measured at as much of the size as can be said, and the node takes all of
+ * it, so what follows stands below its end.
+ */
+private fun Modifier.longSize(minWidth: Dp, maxWidth: Dp, minHeight: Dp, maxHeight: Dp, required: Boolean): Modifier =
+    layout { measurable, constraints ->
+        fun least(side: Dp) = if (side.isSpecified && side != Dp.Infinity) side.roundToPx().coerceIn(0, LONGEST_SIDE) else 0
+        fun most(side: Dp, least: Int) = if (side.isSpecified && side != Dp.Infinity) {
+            side.roundToPx().coerceIn(least, LONGEST_SIDE)
+        } else {
+            Constraints.Infinity
+        }
+        var leastWidth = least(minWidth)
+        var mostWidth = most(maxWidth, leastWidth)
+        var leastHeight = least(minHeight)
+        var mostHeight = most(maxHeight, leastHeight)
+        if (!required) {
+            leastWidth = leastWidth.coerceIn(constraints.minWidth, constraints.maxWidth)
+            mostWidth = mostWidth.coerceIn(constraints.minWidth, constraints.maxWidth)
+            leastHeight = leastHeight.coerceIn(constraints.minHeight, constraints.maxHeight)
+            mostHeight = mostHeight.coerceIn(constraints.minHeight, constraints.maxHeight)
+        }
+        val placeable = measurable.measure(
+            Constraints.fitPrioritizingWidth(leastWidth, mostWidth, leastHeight, mostHeight),
+        )
+        layout(maxOf(leastWidth, placeable.width), maxOf(leastHeight, placeable.height)) {
+            placeable.placeRelative(0, 0)
+        }
+    }
