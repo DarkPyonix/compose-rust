@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### A grid or a row of empty items settles
+
+A `LazyGrid` or `LazyRow` whose items in view all measured nothing asked the application for one window after another for as long as it was on screen, and kept the window's thread busy. It now keeps the window it has, as `LazyColumn` does (#58).
+
 ### An application built on an Intel Mac can be packaged
 
 `packager-macos` signed the main executable before the other code in the bundle. macOS refuses that while the other code has no signature, and the linker signs only what it makes for Apple silicon, so an application with a renderer library built for Intel ended in "code object is not signed at all". The other code is signed first now.
@@ -21,10 +25,6 @@ A seek sent before the player was ready could be lost. The player now goes to th
 ### A macOS application packed with Velopack says what `Dioxus.toml` says
 
 `package-velopack.py` left the category, the minimum macOS version and the copyright of `Dioxus.toml` out of the application, while `package-macos` wrote them. Both write them now. It also refuses an application that loads a library from outside its bundle, which would not start on another Mac.
-
-### A date before 1970 is in the user's time zone on Windows
-
-`local_at` answered in UTC for an instant before 1970 on Windows, so the date could be a day off. It uses the time zone there as it does everywhere else.
 
 ### A `CodeEditor` uses the font stack of its type role
 
