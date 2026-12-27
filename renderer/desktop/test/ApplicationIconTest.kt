@@ -10,12 +10,19 @@ import dev.darkpyonix.composerust.protocol.Window
 import dev.darkpyonix.composerust.protocol.WindowMode
 import dev.darkpyonix.composerust.ui.node.Asset
 import dev.darkpyonix.composerust.ui.node.NodeTable
+import org.jetbrains.skia.ColorAlphaType
+import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Graphics
+import org.jetbrains.skia.Image
+import org.jetbrains.skia.ImageInfo
 import org.jetbrains.skia.Rect
 import org.jetbrains.skia.Paint
 import org.jetbrains.skia.Surface
 import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -36,6 +43,40 @@ private fun png(width: Int, height: Int): ByteArray {
     surface.canvas.clear(RED)
     surface.canvas.drawRect(Rect.makeLTRB(width / 2f, 0f, width.toFloat(), height.toFloat()), Paint().apply { color = BLUE })
     return surface.makeImageSnapshot().encodeToData(EncodedImageFormat.PNG)!!.bytes
+}
+
+/** How light the fine pattern of a picture [side] pixels wide is at a pixel, 0 to 255. */
+private fun light(x: Int, y: Int, side: Int): Int {
+    val wave = side / SIDE.toDouble() * 0.9
+    return (127.5 + 127.5 * sin(x / wave) * sin(y / wave)).roundToInt()
+}
+
+/** A PNG of [light], which wavers too finely for a scaling that skips pixels. */
+private fun finePng(side: Int): ByteArray {
+    val pixels = ByteArray(side * side * 4)
+    for (y in 0 until side) for (x in 0 until side) {
+        val at = (y * side + x) * 4
+        pixels.fill(light(x, y, side).toByte(), at, at + 3)
+        pixels[at + 3] = -1
+    }
+    val info = ImageInfo(side, side, ColorType.RGBA_8888, ColorAlphaType.PREMUL)
+    return Image.makeRaster(info, pixels, side * 4).encodeToData(EncodedImageFormat.PNG)!!.bytes
+}
+
+/** How far [icon] is from the average of the pixels under each of its own, out of 255. */
+private fun distanceFromAverage(icon: androidx.compose.ui.graphics.ImageBitmap, side: Int): Double {
+    val map = icon.toPixelMap()
+    val step = side / SIDE.toDouble()
+    var squares = 0.0
+    for (y in 64 until 128) for (x in 64 until 128) {
+        var sum = 0
+        for (j in 0 until 8) for (i in 0 until 8) {
+            sum += light(((x + (i + 0.5) / 8) * step).toInt(), ((y + (j + 0.5) / 8) * step).toInt(), side)
+        }
+        val off = map[x, y].red * 255 - sum / 64.0
+        squares += off * off
+    }
+    return sqrt(squares / (64 * 64))
 }
 
 /** The table of an application whose window names [ICON], as its first batch fills it. */
@@ -84,10 +125,21 @@ class ApplicationIconTest {
     @Test
     fun nfr3_a_decoded_picture_leaves_no_copy_in_skias_cache() {
         val file = png(1024, 1024)
-        Graphics.purgeResourceCache()
-        val picture = table(0, PICTURE to file).raster(PICTURE).bitmap
-        assertEquals(0, Graphics.resourceCacheTotalUsed)
-        assertHalves(picture)
+        for (id in listOf(PICTURE, ICON)) {
+            Graphics.purgeResourceCache()
+            val picture = table(SIDE, id to file).raster(id).icon
+            assertEquals(0, Graphics.resourceCacheTotalUsed, "asset $id")
+            assertHalves(picture)
+        }
+    }
+
+    /** Reading four pixels for each new one, whatever the size, is off by 4 to 6 here. */
+    @Test
+    fun nfr3_the_smaller_icon_is_made_of_every_pixel_of_the_picture() {
+        for ((side, most) in listOf(512 to 1.0, 800 to 4.0, 1024 to 1.0, 2048 to 1.0)) {
+            val off = distanceFromAverage(table(SIDE, ICON to finePng(side)).raster(ICON).icon, side)
+            assertTrue(off < most, "from $side pixels it is off by $off")
+        }
     }
 
     @Test
