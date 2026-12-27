@@ -136,6 +136,10 @@ In a row that takes its height from its content, a text squeezed by a sibling wi
 
 `compose-rust-preview export` and `watch` need no Java and no `COMPOSE_RUST_PREVIEW_RENDERER_CP` any more. The preview build draws with the renderer the application itself links, on macOS, Linux and Windows, with no window, display or GPU, through a new entry point, `compose_rust_renderer_draw_offscreen`. A `delay` in a preview runs on the picture's clock, so `--at-ms 500` shows what the screen shows at 500 ms however long the drawing took. `export` no longer takes `--batch`, and `compose_rust::preview` gains `draw_batch` and `PreviewPicture`. (#1183, #969)
 
+### No refused events for an element that was just removed
+
+An element the application removes stays on screen until the next frame. When it lost the focus or saw a key or pointer go up in that time, the renderer sent the event to a handler that was gone, and printed `protocol error 100: compose_rust_host_dispatch_event returned -1`. Such an event is no longer sent. (#1193, #1077)
+
 ### Video frames are copied once less on Linux, Windows and the web
 
 A decoded video frame is drawn from the picture the player gave. Before, these three copied each frame into a second bitmap and drew that, eight megabytes for a 1080p frame.
