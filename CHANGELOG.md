@@ -18,10 +18,6 @@ A seek sent before the player was ready could be lost. The player now goes to th
 
 `package-velopack.py` left the category, the minimum macOS version and the copyright of `Dioxus.toml` out of the application, while `package-macos` wrote them. Both write them now. It also refuses an application that loads a library from outside its bundle, which would not start on another Mac.
 
-### A date before 1970 is in the user's time zone on Windows
-
-`local_at` answered in UTC for an instant before 1970 on Windows, so the date could be a day off. It uses the time zone there as it does everywhere else.
-
 ### The secondary button menu of a `CodeEditor` acts on the whole document
 
 Select All in the menu stopped at the lines around the screen, because it was the menu of the field the editor keeps those lines in. In a selection area, the menu was not the editor's own. The editor now opens one menu of its own on macOS, Windows and Linux. Cut, Copy, Paste and Select All do what the keys do. A press inside the selection keeps it, and a press outside it moves the caret there. The menu key and Shift+F10 open the menu at the caret. A `ContextMenu` pointer event the application consumes still shows no menu. (#1301)
