@@ -17,7 +17,7 @@ fail() { echo "FAIL: $1"; status=1; }
 
 if grep -rn "DXC_X11_WINDOW" "$repo_root/renderer" "$repo_root/compose-rust" "$repo_root/scripts" \
     --include='*.kt' --include='*.c' --include='*.m' --include='*.sh' --include='*.rs' --include='*.md' |
-    grep -v 'linux-window-default.test.sh' | grep -q .; then
+    grep -v 'linux-window-default.test.sh' | grep >/dev/null -c .; then
     fail "something still reads DXC_X11_WINDOW, so the window depends on the environment"
 fi
 

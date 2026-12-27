@@ -86,7 +86,7 @@ fr22_7_1_pages_publishes_every_sample() {
             fail "1: samples/index.html does not lead to the guide's samples page"
         [[ ! -e "$site/samples/frames" ]] && ok "1: frames, which has no application, is not a page" ||
             fail "1: frames was published as a page"
-        if find "$site" -maxdepth 1 -name '.web-samples.*' | grep -q .; then
+        if find "$site" -maxdepth 1 -name '.web-samples.*' | grep >/dev/null -c .; then
             fail "1: the unpacked archive was left in the site"
         else
             ok "1: nothing unpacked is left behind in the site"

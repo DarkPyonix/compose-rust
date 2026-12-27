@@ -75,7 +75,7 @@ grep -q 'c/linux_host_references\.c' "$build" || {
 }
 sed 's/[[:space:]]*#.*$//' "$build" |
     awk '/cc -shared/ { inside = 1 } inside { print } inside && !/\\$/ { inside = 0 }' |
-    grep -q 'linux_host_references\.o' || {
+    grep >/dev/null -c 'linux_host_references\.o' || {
         echo "fail  $build does not link linux_host_references.o into the renderer library" >&2
         failures=$((failures + 1))
     }
