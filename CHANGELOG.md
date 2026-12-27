@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### A key held over a resting pointer stays held when the layout changes
+
+`CodeHover` said that Alt was let go when only the layout under the pointer had changed. Compose sends the last pointer event again then, with the keys of that event, and the editor took them for new ones (#1419).
+
 ### Compose fork moved to 1.13.0-rc01-ext.3
 
 The renderer now builds with the Compose fork's `1.13.0-rc01-ext.3` release (`3bf0a85`). The Compose sources and the windows are the ones of the pin before it; the fork's design system libraries are new, and the renderer does not use them yet. The version is published to local Maven repositories only, so a build of the renderer publishes it there first, as before.
