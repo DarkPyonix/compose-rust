@@ -624,7 +624,7 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
-          sudo apt-get install -y --no-install-recommends rpm
+          sudo apt-get install -y --no-install-recommends rpm dpkg-dev
           version="$(sed -n 's/^version *= *"\(.*\)"/\1/p' compose-rust/Cargo.toml | head -n 1)"
           export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
           cargo build --release -p packager-linux

@@ -10,6 +10,10 @@ A word with nowhere to break, such as 20,000 letters of base64 or JSON on one li
 
 An animated GIF or WebP that is cut short or damaged ended the application when the player reached the broken frame, and one shown in two places at once could do the same. Each place now has its own decoder. A frame that cannot be decoded leaves the last decoded one on screen, and the Host is told once with a `ProtocolError`. An SVG nested more than 256 elements deep, which could run a reader out of stack, is refused as unreadable. A video whose picture cannot be read reports a `Decode` error and keeps its last picture. (#1332)
 
+### A `.deb` names the packages its programs need
+
+The `.deb` that `packager-linux deb` lays out had no `Depends`, so an application installed without its libraries and then did not start. It names them now, with the lowest glibc version, read from every program by `dpkg-shlibdeps`: the machine that packages needs `dpkg-dev`. An application adds the package of a library it opens while it runs with `[bundle.deb] depends`, and for an `.rpm` with `[linux.store] rpm_requires`. See [#1323](https://github.com/DarkPyonix/compose-rust/issues/1323).
+
 ### A `.deb` and an `.rpm` hold every program of an application
 
 `packager-linux deb` and `rpm` installed only the main executable of a `--payload` folder and left the others out without a word. They install every program at the top of the folder in `/usr/bin` now. A folder that holds anything else (a folder, a data file, a shared library) is refused, and the message names it. See [#1320](https://github.com/DarkPyonix/compose-rust/issues/1320).

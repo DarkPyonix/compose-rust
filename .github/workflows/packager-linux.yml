@@ -468,7 +468,7 @@ jobs:
       - name: Install dpkg and rpmbuild
         run: |
           bash .github/scripts/apt-update.sh
-          sudo apt-get install -y dpkg rpm
+          sudo apt-get install -y dpkg dpkg-dev rpm
 
       - name: Build packager and demo executable
         run: |
@@ -498,6 +498,7 @@ jobs:
           grep -q "Version: 1.0.0" <<<"$info"
           grep -q "A small packaged application" <<<"$info"
           grep -q "A small program built with compose-rust" <<<"$info"
+          grep -qE "^ Depends: (.*, )?libc6 \(>= [0-9.]+\)" <<<"$info"
           contents="$(dpkg-deb --contents "$deb_file")"
           echo "$contents"
           grep -q "./usr/bin/update-demo$" <<<"$contents"
@@ -539,3 +540,68 @@ jobs:
           sha256sum "$rpm_file" > "${rpm_file}.sha256"
           cat "${rpm_file}.sha256"
           sha256sum -c "${rpm_file}.sha256"
+
+  clean-install:
+    name: Packages install and start on a clean system (x64)
+    needs: [requested, calculator]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      # ubuntu:24.04 and fedora:42, by content: a tag moves, and then a run could fail for a
+      # change nobody made here.
+      UBUNTU_IMAGE: ubuntu@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
+      FEDORA_IMAGE: fedora@sha256:99e203b80b1c3d8f7e161ec10a68fd02b081ef83a3963553e513c82846b97814
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the package tools and the libraries the calculator is linked against
+        # dpkg-shlibdeps finds the package of a library among the installed ones.
+        run: |
+          bash .github/scripts/apt-update.sh
+          sudo apt-get install -y --no-install-recommends dpkg-dev rpm \
+            libx11-6 libxext6 libgl1 libegl1 libfontconfig1 libfreetype6
+          rustup toolchain install stable --profile minimal && rustup default stable
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: calculator-linux-x64
+          path: work
+
+      - name: Package the calculator
+        run: |
+          set -euo pipefail
+          cargo build --release -p packager-linux
+          tar -xzf work/calculator-linux-x64.tar.gz -C work
+          common=(--dioxus-toml samples/calculator/Dioxus.toml --overlay scripts/packager-linux/samples.toml
+                  --exec sample-calculator --icon samples/calculator/assets/icon-256.png
+                  --version 1.0.0 --payload work/calculator/sample-calculator)
+          mkdir -p work/packages
+          target/release/packager-linux deb "${common[@]}" --out work/deb
+          dpkg-deb --root-owner-group --build work/deb work/packages/calculator.deb
+          dpkg-deb --field work/packages/calculator.deb Depends
+          topdir="$PWD/work/rpm"
+          target/release/packager-linux rpm "${common[@]}" --out "$topdir"
+          rpmbuild --define "_topdir $topdir" -bb "$topdir"/SPECS/*.spec
+          cp "$topdir"/RPMS/*/*.rpm work/packages/calculator.rpm
+          rpm -qp --requires work/packages/calculator.rpm
+
+      - name: Download the system images
+        # A step of its own: a failure here is Docker Hub's, not a package's.
+        run: |
+          docker pull --quiet "$UBUNTU_IMAGE" || { echo "::error title=Download failed::$UBUNTU_IMAGE"; exit 1; }
+          docker pull --quiet "$FEDORA_IMAGE" || { echo "::error title=Download failed::$FEDORA_IMAGE"; exit 1; }
+
+      # The libraries are looked for before the virtual display is installed, which brings
+      # some of them along.
+      - name: The .deb installs on Ubuntu and the calculator starts
+        run: |
+          docker run --rm -v "$PWD/work/packages:/packages:ro" \
+            -v "$PWD/scripts/packager-linux/clean-install.sh:/clean-install.sh:ro" \
+            "$UBUNTU_IMAGE" bash /clean-install.sh deb
+
+      - name: The .rpm installs on Fedora and the calculator starts
+        if: ${{ !cancelled() }}
+        run: |
+          docker run --rm -v "$PWD/work/packages:/packages:ro" \
+            -v "$PWD/scripts/packager-linux/clean-install.sh:/clean-install.sh:ro" \
+            "$FEDORA_IMAGE" bash /clean-install.sh rpm
