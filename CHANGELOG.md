@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Two parts of an application can show the same picture and let go of it apart
+
+`asset::hold` registers bytes and returns an `AssetHold`. The picture stays while any hold on the same bytes is left. Before, two parts that registered the same bytes shared one id, and `release_owned` from one took the picture from the other. `asset`, `register_owned` and their releases work as before when nothing holds the bytes.
+
+### An exported preview draws text in a font set aside
+
+A preview drawn without a window left text empty when its font came from `lazy_asset`, and reported success. The preview now carries those fonts. A window still asks for them when it needs them (#1387).
+
+### A grid or a row of empty items settles
+
+A `LazyGrid` or `LazyRow` whose items in view all measured nothing asked the application for one window after another for as long as it was on screen, and kept the window's thread busy. It now keeps the window it has, as `LazyColumn` does (#58).
+
 ### A window on Linux takes an icon of any size
 
 An icon went to the X server at the full size of its picture, once for every window: 4 MiB each for 1024 by 1024 pixels. One of 2048 by 2048 is longer than a request to the server may be, and the application ends when the server refuses it. An icon is now sent at 256 pixels a side at most, with its shape kept. (#1371)
@@ -37,6 +49,10 @@ A seek sent before the player was ready could be lost. The player now goes to th
 ### A macOS application packed with Velopack says what `Dioxus.toml` says
 
 `package-velopack.py` left the category, the minimum macOS version and the copyright of `Dioxus.toml` out of the application, while `package-macos` wrote them. Both write them now. It also refuses an application that loads a library from outside its bundle, which would not start on another Mac.
+
+### The secondary button menu of a `CodeEditor` acts on the whole document
+
+Select All in the menu stopped at the lines around the screen, because it was the menu of the field the editor keeps those lines in. In a selection area, the menu was not the editor's own. The editor now opens one menu of its own on macOS, Windows and Linux. Cut, Copy, Paste and Select All do what the keys do. A press inside the selection keeps it, and a press outside it moves the caret there. The menu key and Shift+F10 open the menu at the caret. A `ContextMenu` pointer event the application consumes still shows no menu. (#1301)
 
 ### A `CodeEditor` uses the font stack of its type role
 
@@ -85,6 +101,10 @@ An `Image` with one side left free, such as `fill_max_width().max_height(300.0)`
 ### A screen reader hears the option an editable combo box points at
 
 On Windows, Linux and macOS, moving through the suggestions of a combo box you can type in was silent, because the window looked for an option named like the typed text. It is now told which option it is.
+
+### A web page in an Android process of its own
+
+`compose_rust::android::open_web_screen(WebScreen::new("http://127.0.0.1:8080/"))` shows a page over the whole screen in the application's `:web` process, with the `webview` feature. The application's own process never loads the system's web view, and a page that takes its process down leaves the application running. The page stays within its own origin and any named with `allow_origin`, and on this device unless `loopback_only(false)` says otherwise. The handle closes the screen, and `on_closed` says whether the user went back, the application closed it or its process ended. One is open at a time.
 
 ### No empty band across a macOS window in full screen
 

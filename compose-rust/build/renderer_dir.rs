@@ -1857,6 +1857,51 @@ pub fn with_notification_permission(manifest: &str) -> Option<String> {
     Some(text)
 }
 
+/// The Activity of a web screen, as it goes into an application's manifest.
+///
+/// In a process of its own, and closed to other applications. It takes every change of
+/// configuration itself, because being made again would load its page again.
+const WEB_SCREEN_ACTIVITY: &str = r#"
+        <activity
+            android:name="dev.darkpyonix.composerust.ui.platform.WebScreenActivity"
+            android:process=":web"
+            android:exported="false"
+            android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="colorMode|density|fontScale|keyboard|keyboardHidden|layoutDirection|locale|navigation|orientation|screenLayout|screenSize|smallestScreenSize|touchscreen|uiMode" />"#;
+
+/// The application's manifest with the web screen's Activity in it, or without it when `on` is
+/// false. `None` when nothing changes, and when there is no `</application>` to put it before.
+pub fn with_web_screen_activity(manifest: &str, on: bool) -> Option<String> {
+    let bare = manifest.replace(WEB_SCREEN_ACTIVITY, "");
+    let text = if on {
+        let end = bare.rfind("</application>")?;
+        // After the last element, so the closing tag keeps its own line and indent.
+        let at = bare[..end].trim_end().len();
+        format!("{}{WEB_SCREEN_ACTIVITY}{}", &bare[..at], &bare[at..])
+    } else {
+        bare
+    };
+    (text != manifest).then_some(text)
+}
+
+/// The network rules the CLI generates, with every name this device has for itself where it has
+/// `127.0.0.1`, or as the CLI wrote them when `on` is false. `None` when nothing changes, and
+/// for rules in any other form.
+pub fn with_loopback_cleartext(rules: &str, on: bool) -> Option<String> {
+    const GENERATED: &str = "<domain includeSubdomains=\"true\">127.0.0.1</domain>";
+    // Android compares the host as the web view spells it, which for IPv6 has the brackets.
+    const OTHERS: &str = "\n        <domain includeSubdomains=\"false\">localhost</domain>\n        <domain includeSubdomains=\"false\">[::1]</domain>";
+    let bare = rules.replace(OTHERS, "");
+    let text = if on {
+        let at = bare.find(GENERATED)? + GENERATED.len();
+        format!("{}{OTHERS}{}", &bare[..at], &bare[at..])
+    } else {
+        bare
+    };
+    (text != rules).then_some(text)
+}
+
 /// The application's manifest with its first Activity told to resize for the keyboard, or
 /// `None` when it already says so or has no `<activity>` to say it on.
 ///

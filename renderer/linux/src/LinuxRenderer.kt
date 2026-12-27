@@ -86,6 +86,8 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     }
     // A box that draws its own text and asked for input method text gets the input session.
     dev.darkpyonix.composerust.foundation.installBoxTextInputSession()
+    // A code editor's text menu acts on its whole document.
+    installPresentedEditorMenu()
     NativeViewPlatform.available = true
     val host = ComposeRustHost(connection())
     host.start()
