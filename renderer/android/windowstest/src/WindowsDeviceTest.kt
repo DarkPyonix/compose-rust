@@ -94,7 +94,10 @@ class WindowsDeviceTest {
         val seen = mutableListOf<String>()
         eventually({ "the first Activity does not show the press made in the second\n${seen.joinToString("\n")}" }) {
             val first = named(OPEN_SECOND)
-            val shows = besides(first, By.text(presses(1))) != null
+            // Found by how the line starts and then read, not searched for with its number: a search
+            // goes by the copy of the tree UiAutomator keeps, which can still hold the old number,
+            // and reading a node's text fetches it again.
+            val shows = textBeside(first, PRESSES) == presses(1)
             // The window's own seconds say whether it draws, and the lines on the whole screen
             // whether the press is there and only the way to it from the button is not.
             seen += "${SystemClock.uptimeMillis() - pressed} ms: found=$shows, " +
