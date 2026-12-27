@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### A macOS application packed with Velopack says what `Dioxus.toml` says
+
+`package-velopack.py` left the category, the minimum macOS version and the copyright of `Dioxus.toml` out of the application, while `package-macos` wrote them. Both write them now. It also refuses an application that loads a library from outside its bundle, which would not start on another Mac.
+
 ### Text of any length is drawn
 
 A word with nowhere to break, such as 20,000 letters of base64 or JSON on one line, ended the application, because it was wider than a layout constraint can say (262,142 pixels). Such a word, and a line of that width in text that does not wrap, is now broken where its line ends. The string itself does not change, so a copy is the original. A box taller than that limit is drawn too. (#1332)
