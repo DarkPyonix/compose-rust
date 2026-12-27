@@ -428,6 +428,13 @@ jobs:
       - name: Build, check, move and run an application
         run: ./scripts/check-windows-consumer.sh renderer/build/windows "$(cygpath -u "$RUNNER_TEMP")/consumer-windows"
 
+      - name: Files dragged from another process reach the application
+        # Real mouse input and a real OLE drag; what it checks: check-file-drop.sh.
+        run: |
+          set -euo pipefail
+          out="$(cygpath -u "$RUNNER_TEMP")"
+          ./.github/scripts/check-file-drop.sh "$out/consumer-windows/alone/consumer.exe" "$out/file-drop"
+
       - name: Report Windows C runtime executable sizes
         if: always()
         run: |

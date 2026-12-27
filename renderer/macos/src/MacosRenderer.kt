@@ -132,6 +132,11 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
             application.windows.forEach { (it as? NSWindow)?.deminiaturize(null) }
         },
     )
+    // Files let go over a window go to the node under them. Set before the Host starts, because
+    // its first batch may already contain a drop target.
+    dev.darkpyonix.composerust.ui.node.platformFileDrop = { modifier, node, dispatcher ->
+        modifier.nativeFileDrop(node, dispatcher)
+    }
     // The file dialogs, before the Host exists for the same reason: the node table takes the
     // platform when it is made, and the first batch may already ask for one. The windows they
     // attach to are handed in once they exist.
@@ -234,6 +239,7 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
             }
         }
     }
+    window.routeFileDrops { 0 }
     configureSingleMacosWindow(window, asked)
 
     // How far the start got, in the words the native image's window uses. The scene was
@@ -382,6 +388,20 @@ internal fun MacosWindow.setRendererContent(content: @Composable () -> Unit) {
     val showsDesktop = !window.opaque
     setContent {
         CompositionLocalProvider(LocalWindowShowsDesktop provides showsDesktop, content = content)
+    }
+}
+
+/**
+ * Sends the files dragged over [this] window to the node under them. [nodeId] is the `Window`
+ * node the window draws now, 0 for a window on its own. Called once the content is set, which
+ * is where the window's scene hooks its own event handler in; this one is chained after it.
+ */
+internal fun MacosWindow.routeFileDrops(nodeId: () -> Int) {
+    val scene = onEvent
+    onEvent = { event ->
+        scene?.invoke(event)
+        // What the Host answers with is drawn in the next frame, which nothing else asks for.
+        if (routeFileDrop(nodeId(), event)) requestFrame()
     }
 }
 

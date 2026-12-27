@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Files dropped on a window reach the target under them on macOS
+
+The Kotlin/Native macOS renderer accepted files dropped on a window and told the application nothing. `on_files_entered`, `on_files_left` and `on_files_dropped` now run there as on the other desktops. In an application with several windows, files go to the target of the window they are over; before, a target at the same place in another window could take them (#1363).
+
 ### The last window leaves the screen when `launch()` returns on macOS
 
 An application that did other work after `launch()` returned kept its last window on the screen until the process ended. The window is now gone when `launch()` returns, also after a quit with windows open (#1365).

@@ -17,6 +17,7 @@ import dev.darkpyonix.composerust.protocol.WindowMode
 import dev.darkpyonix.composerust.runtime.ComposeRustContent
 import dev.darkpyonix.composerust.runtime.ComposeRustHost
 import dev.darkpyonix.composerust.runtime.HostConnection
+import dev.darkpyonix.composerust.ui.node.platformFileDrop
 import dev.darkpyonix.composerust.ui.platform.DropTargets
 import dev.darkpyonix.composerust.ui.platform.FrameRequestSource
 import dev.darkpyonix.composerust.ui.platform.MacosApplicationDelegate
@@ -55,6 +56,7 @@ import dev.darkpyonix.composerust.ui.platform.WindowManager
 import dev.darkpyonix.composerust.ui.platform.appKitRectToTopLeft
 import dev.darkpyonix.composerust.ui.platform.flipPoint
 import dev.darkpyonix.composerust.ui.platform.followFrameTopLeft
+import dev.darkpyonix.composerust.ui.platform.nativeFileDrop
 import dev.darkpyonix.composerust.ui.platform.primaryButtonDown
 import dev.darkpyonix.composerust.ui.platform.toScreenBounds
 import dev.darkpyonix.composerust.ui.platform.wholePoints
@@ -228,6 +230,18 @@ private fun windowNode(id: Int, vararg props: Pair<PropertyKind, PropertyValue>)
     for ((kind, value) in props) add(Mutation.SetProp(id, kind, value))
     add(Mutation.Insert(0, id, APPEND))
 }
+
+/** A `FileDropTarget` child of [parent] around a `Text`, with handlers [handler] to [handler] + 2. */
+private fun fileTarget(parent: Int, id: Int, handler: Long): List<Mutation> = listOf(
+    Mutation.Create(id, WidgetKind.FileDropTarget),
+    Mutation.SetProp(id, PropertyKind.OnFilesEntered, PropertyValue.Integer(handler)),
+    Mutation.SetProp(id, PropertyKind.OnFilesLeft, PropertyValue.Integer(handler + 1)),
+    Mutation.SetProp(id, PropertyKind.OnFilesDropped, PropertyValue.Integer(handler + 2)),
+    Mutation.Create(id + 1, WidgetKind.Text),
+    Mutation.SetProp(id + 1, PropertyKind.Text, PropertyValue.Text("drop files here")),
+    Mutation.Insert(id, id + 1, APPEND),
+    Mutation.Insert(parent, id, APPEND),
+)
 
 /** A `Text` child of [parent] that asked to hear a dragged window pass over it. */
 private fun strip(parent: Int, id: Int, handler: Long): List<Mutation> = listOf(
@@ -619,6 +633,58 @@ class MacosMultiWindowTest {
             assertTrue(reported(2).last().k < reported(1).last().k)
         } finally {
             h.close()
+        }
+    }
+
+    /**
+     * Two windows draw a target at the same place. What the window module reports about files
+     * over a window reaches the target of that window and no other.
+     */
+    @Test
+    fun fr27_files_dropped_on_a_window_reach_that_window_s_target() {
+        val hook = platformFileDrop
+        platformFileDrop = { modifier, node, dispatcher -> modifier.nativeFileDrop(node, dispatcher) }
+        val h = Harness(
+            listOf(setWindow()) + windowNode(1) + fileTarget(1, 11, 100L) + windowNode(2) + fileTarget(2, 21, 200L),
+            withScenes = true,
+        )
+        fun files(kind: Int, y: Float, text: String = "") = WindowEvent(
+            kind = kind, x = 4f, y = y, buttons = 0, modifiers = 0, keyCode = 0, codePoint = 0, text = text,
+        )
+        fun heard() = h.connection.events.filter {
+            it is HostEvent.FilesEntered || it is HostEvent.FilesLeft || it is HostEvent.FilesDropped
+        }
+        try {
+            for ((index, target, handler) in listOf(Triple(0, 11, 100L), Triple(1, 21, 200L))) {
+                val window = (h.backend.windows[index] as MacosPlatformWindow).macosWindow
+                h.connection.events.clear()
+                var y = 0f
+                // The target is laid out by the window's first frame, below whatever the
+                // window keeps for its caption, so its place is found and not assumed.
+                spinUntil(turns = 100) {
+                    y = 0f
+                    while (heard().isEmpty() && y < 400f) {
+                        y += 4f
+                        window.inject(files(WindowEvent.FILES_ENTERED, y))
+                    }
+                    heard().isNotEmpty()
+                }
+                window.inject(files(WindowEvent.FILES_EXITED, 0f))
+                window.inject(files(WindowEvent.FILES_ENTERED, y))
+                window.inject(files(WindowEvent.FILES_DROPPED, y, "/tmp/a b.txt\u0000/tmp/c.txt"))
+                assertEquals(
+                    listOf<HostEvent>(
+                        HostEvent.FilesEntered(target, handler),
+                        HostEvent.FilesLeft(target, handler + 1),
+                        HostEvent.FilesEntered(target, handler),
+                        HostEvent.FilesDropped(target, handler + 2, "/tmp/a b.txt\u0000/tmp/c.txt"),
+                    ),
+                    heard(),
+                )
+            }
+        } finally {
+            h.close()
+            platformFileDrop = hook
         }
     }
 
