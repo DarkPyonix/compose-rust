@@ -8,7 +8,7 @@ import java.nio.charset.StandardCharsets
 
 enum class WidgetKind { Column, Row, Box, Text, TextField, Button, Spacer, LazyColumn, ScrollColumn, Image, Icon, Checkbox, RadioButton, Switch, Slider, ProgressIndicator, Divider, Card, Surface, Dialog, Menu, Tabs, TopAppBar, LazyRow, Tooltip, Canvas, DatePicker, TimePicker, Dropdown, Navigation, NavigationItem, Sheet, Scaffold, ScaffoldSlot, LazyGrid, FileDropTarget, ScrollRow, Chip, FloatingAction, Badge, SelectionContainer, SplitPane, CodeEditor, AbsoluteBox, Window, FlowRow, Popover, NativeView, WebView, VideoPlayer, AudioPlayer, LinearProgressIndicator }
 
-enum class PropertyKind { Text, Placeholder, Enabled, Multiline, OnClick, OnValueChange, OnSubmit, OnFocusLost, OnKeyDown, ItemCount, ItemKey, OnRangeRequested, TypeRole, FontSize, FontWeight, LineHeight, LetterSpacing, Color, TextAlign, MaxLines, Overflow, Arrangement, Spacing, SpaceRole, Alignment, Variant, Asset, Checked, Steps, Determinate, Circular, Vertical, Open, OnDismiss, SelectedIndex, Commands, Value, Min, Max, Icon, Slot, Columns, MinColumnWidth, Spans, OnFilesEntered, OnFilesDropped, Section, Count, Collapsible, ButtonKind, Decorations, SyntaxSpans, TabWidth, OnEditRejected, OnHover, OnSave, OnDecorationClick, Folds, GutterDecorations, OnSelectionChange, Font, WordBreak, OverflowWrap, TabSize, AbsoluteSize, SoftWrap, SpanFonts, OnVisibleRangeChange, OnEditorFocusChange, OnFoldChange, OnCompositionChange, OnPointer, PointerKinds, Cursor, UserSelect, IslandZoom, WindowTitle, WindowSize, WindowMinSize, WindowResizable, WindowChrome, WindowTitleBar, WindowIcon, WindowPosition, WindowRestoreKey, WindowZoomLevel, DragFromPointer, OnWindowCloseRequested, OnWindowFocusChanged, OnWindowMoved, OnWindowDrag, OnWindowUnavailable, OnWindowClosed, OnWindowDragOver, TearOffKey, OnFocusGained, OnKeyUp, AccessibleName, TrackColor, ThumbColor, ActiveTrackColor, ContainerColor, CheckColor, ControlSize, ReportSize, Scrim, Bare, HorizontalSpacing, VerticalSpacing, HorizontalAlignment, VerticalAlignment, MaxItemsInEachRow, Placement, Align, OffsetDp, LineNumbers, GutterMinWidthDp, GutterPaddingDp, TextInsetDp, CodeEditorColors, OnCodeMetrics, OnCodeScrolled, CompactNavigation, OnScrollChanged, CollapseBelow, Snap, MaxHeightFraction, FontFeatureSettings, OnMotionFinished, OnEditGroupResult, OnCaretRect, OnKeyPreview, OnCodePointer, RadioGroup, Minimap, ViewZones, WordWrap, ContentScale, ThumbSize, PlaceholderColor, CaretColor, IconAsset, Presentation, MaxWidth, Separator, SpanFontFeatures, ContentPaddingDp, FixedGutterColumns, ThumbElevation, TrackBorder, SheetHandle, ReadOnly, NativeVisible, OnNativeViewFocus, Indeterminate, OutlineColor, RichText, OnTextFormat, OnRichTextChanged, FoldColumnWidthDp, InsertSpaces, OnBackRequested, SheetDetents, SheetDragToDismiss, ActiveDescendant, ShortcutLabel, MenuEntry, OnFilesLeft, SpanMetrics, TextFieldObscured, TextFieldInputKind, ScrollbarWidth, OnNestedScroll, NestedScrollKinds, ImagePlayback, MediaUrl, MediaAsset, MediaPlaying, MediaMuted, MediaVolume, MediaLooping, MediaRate, MediaControls, MediaPositionIntervalMs, VideoPoster, MediaDescription, OnMediaStateChanged, MediaBackground, OnMediaError, WebUrl, WebHtml, WebBaseUrl, WebDevTools, WebProfile, WebDocumentStartScripts, WebUserAgentSuffix, WebSchemes, WebAllowedOrigins, WebFileRoot, OnWebNavigationStarting, OnWebNewWindowRequested, OnWebLoadFinished, OnWebTitleChanged, OnWebMessage, OnWebResourceRequested, OnWebResourceCancelled, OnWebScriptResult, OnWebFocusLeaving, OnWebProcessGone, OnWebViewUnavailable, OutlineWidth, MixedFill, MixedBar, OnTextInput, TextInputCaret, PopoverSideBox, LineHeightEm, OnPaste, DocumentKey, WindowTitleBarHeight, ItemIndex, Progress }
+enum class PropertyKind { Text, Placeholder, Enabled, Multiline, OnClick, OnValueChange, OnSubmit, OnFocusLost, OnKeyDown, ItemCount, ItemKey, OnRangeRequested, TypeRole, FontSize, FontWeight, LineHeight, LetterSpacing, Color, TextAlign, MaxLines, Overflow, Arrangement, Spacing, SpaceRole, Alignment, Variant, Asset, Checked, Steps, Determinate, Circular, Vertical, Open, OnDismiss, SelectedIndex, Commands, Value, Min, Max, Icon, Slot, Columns, MinColumnWidth, Spans, OnFilesEntered, OnFilesDropped, Section, Count, Collapsible, ButtonKind, Decorations, SyntaxSpans, TabWidth, OnEditRejected, OnHover, OnSave, OnDecorationClick, Folds, GutterDecorations, OnSelectionChange, Font, WordBreak, OverflowWrap, TabSize, AbsoluteSize, SoftWrap, SpanFonts, OnVisibleRangeChange, OnEditorFocusChange, OnFoldChange, OnCompositionChange, OnPointer, PointerKinds, Cursor, UserSelect, IslandZoom, WindowTitle, WindowSize, WindowMinSize, WindowResizable, WindowChrome, WindowTitleBar, WindowIcon, WindowPosition, WindowRestoreKey, WindowZoomLevel, DragFromPointer, OnWindowCloseRequested, OnWindowFocusChanged, OnWindowMoved, OnWindowDrag, OnWindowUnavailable, OnWindowClosed, OnWindowDragOver, TearOffKey, OnFocusGained, OnKeyUp, AccessibleName, TrackColor, ThumbColor, ActiveTrackColor, ContainerColor, CheckColor, ControlSize, ReportSize, Scrim, Bare, HorizontalSpacing, VerticalSpacing, HorizontalAlignment, VerticalAlignment, MaxItemsInEachRow, Placement, Align, OffsetDp, LineNumbers, GutterMinWidthDp, GutterPaddingDp, TextInsetDp, CodeEditorColors, OnCodeMetrics, OnCodeScrolled, CompactNavigation, OnScrollChanged, CollapseBelow, Snap, MaxHeightFraction, FontFeatureSettings, OnMotionFinished, OnEditGroupResult, OnCaretRect, OnKeyPreview, OnCodePointer, RadioGroup, Minimap, ViewZones, WordWrap, ContentScale, ThumbSize, PlaceholderColor, CaretColor, IconAsset, Presentation, MaxWidth, Separator, SpanFontFeatures, ContentPaddingDp, FixedGutterColumns, ThumbElevation, TrackBorder, SheetHandle, ReadOnly, NativeVisible, OnNativeViewFocus, Indeterminate, OutlineColor, RichText, OnTextFormat, OnRichTextChanged, FoldColumnWidthDp, InsertSpaces, OnBackRequested, SheetDetents, SheetDragToDismiss, ActiveDescendant, ShortcutLabel, MenuEntry, OnFilesLeft, SpanMetrics, TextFieldObscured, TextFieldInputKind, ScrollbarWidth, OnNestedScroll, NestedScrollKinds, ImagePlayback, MediaUrl, MediaAsset, MediaPlaying, MediaMuted, MediaVolume, MediaLooping, MediaRate, MediaControls, MediaPositionIntervalMs, VideoPoster, MediaDescription, OnMediaStateChanged, MediaBackground, OnMediaError, WebUrl, WebHtml, WebBaseUrl, WebDevTools, WebProfile, WebDocumentStartScripts, WebUserAgentSuffix, WebSchemes, WebAllowedOrigins, WebFileRoot, OnWebNavigationStarting, OnWebNewWindowRequested, OnWebLoadFinished, OnWebTitleChanged, OnWebMessage, OnWebResourceRequested, OnWebResourceCancelled, OnWebScriptResult, OnWebFocusLeaving, OnWebProcessGone, OnWebViewUnavailable, OutlineWidth, MixedFill, MixedBar, OnTextInput, TextInputCaret, PopoverSideBox, LineHeightEm, OnPaste, DocumentKey, WindowTitleBarHeight, ItemIndex, OnImageError, Progress }
 
 enum class Key { Enter, Other, Escape, Tab, Backspace, Delete, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Home, End, PageUp, PageDown, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, ContextMenu }
 
@@ -183,6 +183,8 @@ enum class MediaOp { Play, Pause, Seek, SeekBy }
 enum class MediaState { Loading, Ready, Playing, Paused, Ended, Error }
 
 enum class MediaErrorCode { Network, Decode, Unsupported, Unavailable, NotAllowed }
+
+enum class ImageErrorCode { Unreadable, TooLarge, Unsupported }
 
 enum class PowerMode { Normal, Low, Unknown }
 
@@ -2410,13 +2412,14 @@ sealed interface HostEvent {
         override fun toString(): String =
             "PasteRequested(nodeId=$nodeId, handlerId=$handlerId, status=$status, length=$length)"
     }
+    data class ImageError(override val nodeId: Int, override val handlerId: Long, val code: ImageErrorCode, val message: String) : HostEvent
 }
 
 class ProtocolException(message: String, val offset: Int) :
     IllegalArgumentException("$message at byte offset $offset")
 
 object Protocol {
-    const val SCHEMA_HASH: Long = 4531719674023271865L
+    const val SCHEMA_HASH: Long = -4695119831706490157L
     const val PROTOCOL_VERSION: Int = 1
 
     private const val TAG_ENVELOPE = 0
@@ -3349,6 +3352,7 @@ object Protocol {
                 is HostEvent.PowerModeChanged -> null
                 is HostEvent.TextInput -> event.text.toByteArray(StandardCharsets.UTF_8)
                 is HostEvent.PasteRequested -> event.text.toByteArray(StandardCharsets.UTF_8)
+                is HostEvent.ImageError -> event.message.toByteArray(StandardCharsets.UTF_8)
             }
             val recordLength = when (event) {
                 is HostEvent.Clicked -> 16
@@ -3434,6 +3438,7 @@ object Protocol {
                 is HostEvent.PowerModeChanged -> 20
                 is HostEvent.TextInput -> 28
                 is HostEvent.PasteRequested -> 32
+                is HostEvent.ImageError -> 28
             }
             val totalLength = recordLength.toLong() + (text?.size ?: 0)
             if (totalLength > Int.MAX_VALUE || totalLength > out.remaining().toLong()) {
@@ -3523,6 +3528,7 @@ object Protocol {
                 is HostEvent.PowerModeChanged -> 85
                 is HostEvent.TextInput -> 89
                 is HostEvent.PasteRequested -> 73
+                is HostEvent.ImageError -> 90
             }
             out.putShort(tag.toShort())
             out.putShort(recordLength.toShort())
@@ -4034,6 +4040,10 @@ object Protocol {
                     out.putInt(event.length)
                     writeStringReference(out, recordLength, text!!)
                 }
+                is HostEvent.ImageError -> {
+                    out.putInt(imageErrorCodeTag(event.code))
+                    writeStringReference(out, recordLength, text!!)
+                }
             }
             if (text != null) out.put(text)
             return out.position() - start
@@ -4416,6 +4426,7 @@ object Protocol {
         280 -> PropertyKind.DocumentKey
         281 -> PropertyKind.WindowTitleBarHeight
         282 -> PropertyKind.ItemIndex
+        283 -> PropertyKind.OnImageError
         27 -> PropertyKind.Progress
         else -> throw ProtocolException("unknown property tag $tag", offset)
     }
@@ -4614,6 +4625,12 @@ object Protocol {
         MediaErrorCode.Unsupported -> 3
         MediaErrorCode.Unavailable -> 4
         MediaErrorCode.NotAllowed -> 5
+    }
+
+    private fun imageErrorCodeTag(value: ImageErrorCode): Int = when (value) {
+        ImageErrorCode.Unreadable -> 1
+        ImageErrorCode.TooLarge -> 2
+        ImageErrorCode.Unsupported -> 3
     }
 
     private fun paletteRole(tag: Int): ColorRole? = when (tag) {
@@ -5508,6 +5525,13 @@ object Protocol {
         4 -> MediaErrorCode.Unavailable
         5 -> MediaErrorCode.NotAllowed
         else -> throw ProtocolException("unknown MediaErrorCode tag $tag", offset)
+    }
+
+    private fun imageErrorCode(tag: Int, offset: Int): ImageErrorCode = when (tag) {
+        1 -> ImageErrorCode.Unreadable
+        2 -> ImageErrorCode.TooLarge
+        3 -> ImageErrorCode.Unsupported
+        else -> throw ProtocolException("unknown ImageErrorCode tag $tag", offset)
     }
 
     private fun powerMode(tag: Int, offset: Int): PowerMode = when (tag) {

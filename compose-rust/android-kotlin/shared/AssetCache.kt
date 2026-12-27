@@ -13,6 +13,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.IntSize
 import dev.darkpyonix.composerust.protocol.AssetKind
 import dev.darkpyonix.composerust.protocol.IconRole
+import dev.darkpyonix.composerust.protocol.ImageErrorCode
 import java.lang.InterruptedException
 
 /**
@@ -196,6 +197,15 @@ internal sealed interface StaticFontRead {
     data object Unsupported : StaticFontRead
 }
 
+/** One registration that was refused: why, and which nodes have been told. */
+internal class AssetRefusal(val code: ImageErrorCode, val message: String) {
+    // Node ids are never used again, so a node is told once however often it is composed.
+    private val told = HashSet<Int>()
+
+    /** Whether [nodeId] has still to be told, which it has not after this. */
+    fun tell(nodeId: Int): Boolean = told.add(nodeId)
+}
+
 /**
  * The assets the Host registered, by id.
  *
@@ -290,14 +300,27 @@ class AssetCache {
      * without stopping the rest of the batch.
      */
     internal fun register(assetId: Int, kindTag: Int, bytes: ByteArray): TableError? {
+        refusals.remove(assetId)
         val kind = assetKindForTag(kindTag)
-            ?: return TableError(
+            ?: return refuse(
+                assetId,
+                ImageErrorCode.Unsupported,
                 TableError.UNSUPPORTED_ASSET,
                 "asset $assetId has kind tag $kindTag, which this renderer cannot read",
             )
         decodeWarning = null
         pending.remove(assetId)
         headerMismatch(assetId, kind, bytes)?.let { return it }
+        // Judged from the header, so that the pixels of a picture this large are never read.
+        pictureHeaderSize(bytes)?.takeIf { kind in PICTURE_KINDS && it.pixels > LARGEST_PICTURE_PIXELS }?.let { size ->
+            return refuse(
+                assetId,
+                ImageErrorCode.TooLarge,
+                TableError.UNREADABLE_ASSET,
+                "asset $assetId is a picture of ${size.width} by ${size.height} pixels, and this renderer " +
+                    "reads pictures of up to $LARGEST_PICTURE_PIXELS pixels",
+            )
+        }
         if (kind == AssetKind.Avif) {
             when (val read = decodeAvif(assetId, bytes)) {
                 AvifRead.Later -> {
@@ -308,7 +331,9 @@ class AssetCache {
                     return null
                 }
                 is AvifRead.Now -> if (read.bitmap == null) {
-                    return TableError(
+                    return refuse(
+                        assetId,
+                        read.code,
                         TableError.UNREADABLE_ASSET,
                         "asset $assetId could not be read as Avif: ${read.reason}",
                     )
@@ -319,10 +344,14 @@ class AssetCache {
         // reads WOFF and another does not, and Android's answers bytes it cannot read with
         // the system face rather than with nothing.
         if (kind == AssetKind.Font && !isFontStack(bytes)) {
-            fontFileProblem(bytes)?.let { return TableError(TableError.UNREADABLE_ASSET, "asset $assetId $it") }
+            fontFileProblem(bytes)?.let {
+                return refuse(assetId, ImageErrorCode.Unreadable, TableError.UNREADABLE_ASSET, "asset $assetId $it")
+            }
         }
         if (kind == AssetKind.Svg && SvgNesting(bytes.decodeToString()).deeperThan(SVG_NESTING_LIMIT)) {
-            return TableError(
+            return refuse(
+                assetId,
+                ImageErrorCode.Unreadable,
                 TableError.UNREADABLE_ASSET,
                 "asset $assetId is an SVG nested more than $SVG_NESTING_LIMIT elements deep, which this renderer does not read",
             )
@@ -333,7 +362,9 @@ class AssetCache {
             // A corrupt or truncated file is the Host's mistake and gets reported as one.
             // Letting the decoder's exception out would take the composition down with it.
             if (error is InterruptedException) throw error
-            return TableError(
+            return refuse(
+                assetId,
+                ImageErrorCode.Unreadable,
                 TableError.UNREADABLE_ASSET,
                 "asset $assetId could not be read as $kind: ${error.message ?: "unreadable"}",
             )
@@ -344,7 +375,7 @@ class AssetCache {
             } else {
                 "could not be read as $kind by this platform's graphics"
             }
-            return TableError(TableError.UNREADABLE_ASSET, "asset $assetId $reason")
+            return refuse(assetId, ImageErrorCode.Unreadable, TableError.UNREADABLE_ASSET, "asset $assetId $reason")
         }
         ((asset as? Asset.Raster)?.animation as? FramePicture)?.onUnreadable = { index, cause ->
             // Released, or registered again, since: the picture is nobody's any more.
@@ -387,6 +418,7 @@ class AssetCache {
      * file is kept, here or in the graphics library.
      */
     internal fun registerStaticFont(assetId: Int, address: Long, length: Int): TableError? {
+        refusals.remove(assetId)
         pending.remove(assetId)
         if (address == 0L || length <= 0) {
             return TableError(TableError.UNREADABLE_ASSET, "asset $assetId names a font file of $length bytes at $address")
@@ -416,6 +448,18 @@ class AssetCache {
         }
     }
 
+    /** Why the last registration of an id was refused, until it is released or registered again. */
+    private val refusals = mutableStateMapOf<Int, AssetRefusal>()
+
+    /** Why the last registration of [assetId] was refused, or null where it was not. */
+    internal fun refusal(assetId: Int): AssetRefusal? = refusals[assetId]
+
+    /** Remembers why [assetId] was refused, for every image that names it, and gives the error to report. */
+    private fun refuse(assetId: Int, code: ImageErrorCode, error: Int, message: String): TableError {
+        refusals[assetId] = AssetRefusal(code, message)
+        return TableError(error, message)
+    }
+
     // What the decoder could not honour in an asset it still read, for the registration
     // that is under way. A brush whose ellipse cannot be drawn is drawn as a circle.
     private var decodeWarning: String? = null
@@ -435,10 +479,12 @@ class AssetCache {
         holding.clear()
         heldOnce.clear()
         pending.clear()
+        refusals.clear()
         iconAsset = 0
     }
 
     internal fun release(assetId: Int): TableError? {
+        refusals.remove(assetId)
         if (pending.remove(assetId)) return null
         val removed = entries.remove(assetId)
             ?: return TableError(
@@ -552,7 +598,9 @@ class AssetCache {
         if (named == kind) return null
         val what = named?.let { "that of a $it" } ?: "none this renderer knows"
         if (strict) {
-            return TableError(
+            return refuse(
+                assetId,
+                ImageErrorCode.Unreadable,
                 TableError.UNREADABLE_ASSET,
                 "asset $assetId was registered as $kind but its header is $what, so it is " +
                     "not registered; register it under the kind its bytes are",
@@ -566,7 +614,11 @@ class AssetCache {
     /** What reading an AVIF came to. */
     private sealed interface AvifRead {
         /** Read in the call, or not readable, with the reason. */
-        class Now(val bitmap: ImageBitmap?, val reason: String) : AvifRead
+        class Now(
+            val bitmap: ImageBitmap?,
+            val reason: String,
+            val code: ImageErrorCode = ImageErrorCode.Unreadable,
+        ) : AvifRead
 
         /** Handed to a decoder that answers later. */
         data object Later : AvifRead
@@ -611,7 +663,7 @@ class AssetCache {
             later(bytes) { bitmap -> arrived(assetId, bitmap) }
             return AvifRead.Later
         }
-        if (tried.isEmpty()) tried += NO_AVIF_DECODER
+        if (tried.isEmpty()) return AvifRead.Now(null, NO_AVIF_DECODER, ImageErrorCode.Unsupported)
         return AvifRead.Now(null, tried.joinToString("; "))
     }
 
@@ -634,7 +686,9 @@ class AssetCache {
             entries[assetId] = Asset.Raster(bitmap)
         } else {
             lateError(
-                TableError(
+                refuse(
+                    assetId,
+                    ImageErrorCode.Unreadable,
                     TableError.UNREADABLE_ASSET,
                     "asset $assetId could not be read as Avif by the browser",
                 ),

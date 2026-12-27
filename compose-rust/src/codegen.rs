@@ -1062,6 +1062,9 @@ object ScrollWire {
             EventPayloadType::MediaError => {
                 output.push_str(", val code: MediaErrorCode, val message: String");
             }
+            EventPayloadType::ImageError => {
+                output.push_str(", val code: ImageErrorCode, val message: String");
+            }
             // `flags` holds the bits the event defines (`WebViewWire.FLAG_*`, or a
             // `WebViewWire.FOCUS_*` word for `WebFocusLeaving`).
             EventPayloadType::WebText => {
@@ -2106,7 +2109,9 @@ object Protocol {
                 )
                 .unwrap();
             }
-            EventPayloadType::ProtocolError | EventPayloadType::MediaError => {
+            EventPayloadType::ProtocolError
+            | EventPayloadType::MediaError
+            | EventPayloadType::ImageError => {
                 writeln!(
                     output,
                     "                is HostEvent.{} -> event.message.toByteArray(StandardCharsets.UTF_8)",
@@ -2321,7 +2326,7 @@ object Protocol {
             // The state, a reserved word, then the length and the position.
             EventPayloadType::MediaState => 40,
             // A word and a string reference, the protocol error's shape.
-            EventPayloadType::MediaError => 28,
+            EventPayloadType::MediaError | EventPayloadType::ImageError => 28,
             EventPayloadType::PowerMode => 20,
             // The phase word and the text's reference, the protocol error's shape.
             EventPayloadType::TextInput => 28,
@@ -2627,6 +2632,14 @@ object Protocol {
             EventPayloadType::MediaError => {
                 writeln!(output, "                is HostEvent.{} -> {{", event.name).unwrap();
                 output.push_str("                    out.putInt(mediaErrorCodeTag(event.code))\n");
+                output.push_str(
+                    "                    writeStringReference(out, recordLength, text!!)\n",
+                );
+                output.push_str("                }\n");
+            }
+            EventPayloadType::ImageError => {
+                writeln!(output, "                is HostEvent.{} -> {{", event.name).unwrap();
+                output.push_str("                    out.putInt(imageErrorCodeTag(event.code))\n");
                 output.push_str(
                     "                    writeStringReference(out, recordLength, text!!)\n",
                 );
@@ -3246,6 +3259,11 @@ object Protocol {
             "mediaErrorCodeTag",
             "MediaErrorCode",
             crate::schema::MEDIA_ERROR_CODE_SCHEMA,
+        ),
+        (
+            "imageErrorCodeTag",
+            "ImageErrorCode",
+            crate::schema::IMAGE_ERROR_CODE_SCHEMA,
         ),
     ] {
         writeln!(
@@ -6639,8 +6657,7 @@ pub fn generate_event_vector() -> Result<Vec<u8>, ProtocolError> {
         handler_id: 0,
         payload: EventPayload::PowerModeChanged(crate::schema::PowerMode::Low),
     };
-    // A paste a text field asks its handler about before it inserts. Last, so no older
-    // record moves.
+    // A paste a text field asks its handler about before it inserts.
     let paste = HostEvent {
         node_id: 8,
         handler_id: 304,
@@ -6650,6 +6667,15 @@ pub fn generate_event_vector() -> Result<Vec<u8>, ProtocolError> {
             text: "한글\n줄 🙂",
         },
     };
+    // An image whose picture could not be drawn. Last, so no older record moves.
+    let image_error = HostEvent {
+        node_id: 2,
+        handler_id: 305,
+        payload: EventPayload::ImageError {
+            code: crate::schema::ImageErrorCode::TooLarge,
+            message: "too many pixels",
+        },
+    };
     let mut output = Vec::new();
     let mut encoded = Vec::new();
     for event in events
@@ -6657,6 +6683,7 @@ pub fn generate_event_vector() -> Result<Vec<u8>, ProtocolError> {
         .chain(&web_view_vector_events())
         .chain(std::iter::once(&power_mode))
         .chain(std::iter::once(&paste))
+        .chain(std::iter::once(&image_error))
     {
         encode_event(event, &mut encoded)?;
         output.extend_from_slice(&encoded);
@@ -6819,7 +6846,8 @@ pub fn generate_vector_description() -> String {
       {{ "type": "WebProcessGone", "offset": 2786, "length": 40, "nodeId": 31, "handlerId": 412, "requestId": 0, "flags": 0, "text": "crashed" }},
       {{ "type": "NativeViewParent", "offset": 2826, "length": 32, "nodeId": 0, "handlerId": 0, "handle": 1, "kind": 6, "scale": 1.5 }},
       {{ "type": "PowerModeChanged", "offset": 2858, "length": 20, "nodeId": 0, "handlerId": 0, "mode": "Low" }},
-      {{ "type": "PasteRequested", "offset": 2878, "length": 47, "nodeId": 8, "handlerId": 304, "status": 1, "textLength": 15, "text": "한글\n줄 🙂" }}
+      {{ "type": "PasteRequested", "offset": 2878, "length": 47, "nodeId": 8, "handlerId": 304, "status": 1, "textLength": 15, "text": "한글\n줄 🙂" }},
+      {{ "type": "ImageError", "offset": 2925, "length": 43, "nodeId": 2, "handlerId": 305, "code": "TooLarge", "message": "too many pixels" }}
     ]
   }}
 }}

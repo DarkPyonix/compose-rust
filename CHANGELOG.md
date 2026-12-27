@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### An `Image` says when its picture could not be drawn
+
+`Image!` takes `on_error`, which gives an `ImageFailure`: a reason (`Unreadable`, `TooLarge` or `Unsupported`) and a text for a log. It is told once for each time the picture is registered, also when the picture was refused before the image came. An application can put something else in the picture's place (#1399).
+
+A picture of more than 100,000,000 pixels is refused on every platform, from the size its header gives, before its pixels are read. Such a picture takes over 400 MB.
+
 ### Android: a very large picture no longer ends the application
 
 A picture that took more than about 26 million pixels could end an Android application when it was drawn, because Android refuses so large a bitmap. It is now read with every second pixel, or fewer, until Android can draw it, and it takes the same place in the layout as before (#1398).

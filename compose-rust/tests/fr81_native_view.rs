@@ -165,6 +165,7 @@ fn fr81_native_view_records_round_trip_through_the_protocol_vectors() {
             + 568
             + 20
             + 47
+            + 43
     );
     for (at, len, event) in [
         (PARENT_AT, PARENT_LEN, vector_parent()),

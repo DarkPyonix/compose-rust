@@ -166,7 +166,7 @@ fn fr80_nested_scroll_records_round_trip_through_the_protocol_vectors() {
     // The three media events, the web view block and the power mode report follow it.
     assert_eq!(
         EVENTS.len(),
-        NESTED_AT + NESTED_LEN + 3 * 40 + 568 + 20 + 47
+        NESTED_AT + NESTED_LEN + 3 * 40 + 568 + 20 + 47 + 43
     );
     assert_eq!(
         u16::from_le_bytes([EVENTS[2090], EVENTS[2091]]),

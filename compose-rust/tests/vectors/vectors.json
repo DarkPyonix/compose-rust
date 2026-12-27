@@ -1,6 +1,6 @@
 {
   "format": "compose-rust protocol vectors v1",
-  "schemaHashUnsigned": "4531719674023271865",
+  "schemaHashUnsigned": "13751624242003061459",
   "byteOrder": "little-endian",
   "mutations": {
     "file": "mutations.bin",
@@ -151,7 +151,8 @@
       { "type": "WebProcessGone", "offset": 2786, "length": 40, "nodeId": 31, "handlerId": 412, "requestId": 0, "flags": 0, "text": "crashed" },
       { "type": "NativeViewParent", "offset": 2826, "length": 32, "nodeId": 0, "handlerId": 0, "handle": 1, "kind": 6, "scale": 1.5 },
       { "type": "PowerModeChanged", "offset": 2858, "length": 20, "nodeId": 0, "handlerId": 0, "mode": "Low" },
-      { "type": "PasteRequested", "offset": 2878, "length": 47, "nodeId": 8, "handlerId": 304, "status": 1, "textLength": 15, "text": "한글\n줄 🙂" }
+      { "type": "PasteRequested", "offset": 2878, "length": 47, "nodeId": 8, "handlerId": 304, "status": 1, "textLength": 15, "text": "한글\n줄 🙂" },
+      { "type": "ImageError", "offset": 2925, "length": 43, "nodeId": 2, "handlerId": 305, "code": "TooLarge", "message": "too many pixels" }
     ]
   }
 }

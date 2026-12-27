@@ -23,7 +23,7 @@ const EVENTS: &[u8] = include_bytes!("vectors/events.bin");
 const LEFT_AT: usize = 2110;
 /// The web view block, the power mode report and the paste request, which come after the
 /// leave.
-const WEB_AND_POWER_LEN: usize = 568 + 20 + 47;
+const WEB_AND_POWER_LEN: usize = 568 + 20 + 47 + 43;
 const LEFT_LEN: usize = 16;
 /// The nested scroll and the three media events, the records after the leave.
 const AFTER_LEFT_LEN: usize = 44 + 40 + 40 + 40;
@@ -74,7 +74,7 @@ fn fr27_files_left_round_trips() {
     assert_eq!(
         EVENTS.len(),
         LEFT_AT + LEFT_LEN + AFTER_LEFT_LEN + WEB_AND_POWER_LEN,
-        "only the nested scroll, the media events, the web view block, the power mode report and the paste request follow the leave"
+        "only the nested scroll, the media events, the web view block, the power mode report, the paste request and the image error follow the leave"
     );
     assert_eq!(
         decode_event(&EVENTS[LEFT_AT..LEFT_AT + LEFT_LEN]),

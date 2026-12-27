@@ -334,7 +334,7 @@ fn fr96_media_records_round_trip() {
         ),
     ];
     // The web view block and the power mode report follow the media events.
-    assert_eq!(EVENTS.len(), ERROR_AT + ERROR_LEN + 568 + 20 + 47);
+    assert_eq!(EVENTS.len(), ERROR_AT + ERROR_LEN + 568 + 20 + 47 + 43);
     for (at, len, event) in vectors {
         let bytes = &EVENTS[at..at + len];
         assert_eq!(decode_event(bytes), Ok(event.clone()));

@@ -3027,8 +3027,9 @@ class NodeTable {
                 // optical size, so only an image has a box to lay it into.
                 PropertyKind.ContentScale -> widget == WidgetKind.Image || widget == WidgetKind.VideoPlayer
 
-                // Whether an animated picture plays. Only an image plays one.
-                PropertyKind.ImagePlayback -> widget == WidgetKind.Image
+                // Whether an animated picture plays, and the handler told that a picture could not
+                // be drawn. Only an image has them.
+                PropertyKind.ImagePlayback, PropertyKind.OnImageError -> widget == WidgetKind.Image
 
                 // Whether a bar across the top of a screen draws the design system's
                 // hairline separator underneath.

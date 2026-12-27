@@ -837,6 +837,7 @@ const BACK_REQUESTED_LEN: usize = 20;
 const EVENT_MEDIA_STATE_CHANGED: u16 = 86;
 const EVENT_MEDIA_POSITION: u16 = 87;
 const EVENT_MEDIA_ERROR: u16 = 88;
+const EVENT_IMAGE_ERROR: u16 = 90;
 /// `MediaStateChanged` and `MediaPosition` in full: the 16 byte header, the state word, a
 /// reserved word and two `u64`.
 const MEDIA_STATE_LEN: usize = 40;
@@ -1608,6 +1609,20 @@ pub fn decode_event(bytes: &[u8]) -> Result<HostEvent<'_>, ProtocolError> {
             }
         }
         EVENT_MEDIA_ERROR => return Err(ProtocolError::InvalidRecordLength),
+        EVENT_IMAGE_ERROR if record_len == 28 => {
+            let raw = read_u32(bytes, 16)?;
+            let code = u16::try_from(raw)
+                .ok()
+                .and_then(|tag| crate::schema::ImageErrorCode::try_from(tag).ok())
+                .ok_or(ProtocolError::InvalidValueKind(
+                    raw.min(u32::from(u16::MAX)) as u16,
+                ))?;
+            crate::schema::EventPayload::ImageError {
+                code,
+                message: read_string(bytes, 20, record_len)?,
+            }
+        }
+        EVENT_IMAGE_ERROR => return Err(ProtocolError::InvalidRecordLength),
         EVENT_WEB_RESOURCE_REQUESTED => decode_web_resource_request(bytes, record_len)?,
         EVENT_WEB_FIRST..=EVENT_WEB_LAST => decode_web_text(tag, bytes, record_len)?,
         EVENT_TEXT_INPUT if record_len == TEXT_INPUT_LEN => {
@@ -2647,6 +2662,12 @@ pub fn encode_event(event: &HostEvent<'_>, output: &mut Vec<u8>) -> Result<(), P
         // The same shape again: the reason's code, then the message.
         crate::schema::EventPayload::MediaError { code, message } => (
             EVENT_MEDIA_ERROR,
+            28,
+            Some(*message),
+            Some(u32::from(u16::from(*code))),
+        ),
+        crate::schema::EventPayload::ImageError { code, message } => (
+            EVENT_IMAGE_ERROR,
             28,
             Some(*message),
             Some(u32::from(u16::from(*code))),

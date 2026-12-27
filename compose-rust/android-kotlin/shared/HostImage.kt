@@ -83,6 +83,7 @@ internal fun HostImage(
     if (assetId == null || !assets.isPending(assetId)) {
         ReportMissingAsset(node.id, assetId, asset, dispatcher)
     }
+    ReportRefusedPicture(node, assetId, assets, dispatcher)
     // Not sent is `Fit`, which is how every picture was drawn before there was a choice.
     val scale = node.role(PropertyKind.ContentScale, ContentScale.entries.toTypedArray())
         ?: ContentScale.Fit
@@ -312,6 +313,29 @@ private fun ReportMissingAsset(
                 message = "asset $assetId is not registered, so node $nodeId drew nothing",
             ),
         )
+    }
+}
+
+/**
+ * Tells an image's `on_error` handler that the picture it names was refused, once for each
+ * registration, whether the refusal came before this node or after it.
+ *
+ * In a function of its own, so that a refusal that comes later, from the browser's decoder,
+ * composes this again and not the image.
+ */
+@Composable
+private fun ReportRefusedPicture(
+    node: Node,
+    assetId: Int?,
+    assets: AssetCache,
+    dispatcher: EventDispatcher,
+) {
+    val handler = node.handler(PropertyKind.OnImageError) ?: return
+    val refusal = assetId?.let(assets::refusal) ?: return
+    LaunchedEffect(node.id, refusal) {
+        if (refusal.tell(node.id)) {
+            dispatcher.dispatch(HostEvent.ImageError(node.id, handler, refusal.code, refusal.message))
+        }
     }
 }
 

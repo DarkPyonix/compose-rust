@@ -566,6 +566,11 @@ fn deliver(
                 (*handler.borrow_mut())(failure);
             }
         }
+        (EventCallback::ImageError(handler), payload @ EventPayload::ImageError { .. }) => {
+            if let Some(failure) = crate::ui::ImageFailure::from_payload(payload) {
+                (*handler.borrow_mut())(failure);
+            }
+        }
         (EventCallback::TextInput(handler), EventPayload::TextInput { phase, text }) => {
             // The decoder refuses a phase no variant has, but an event built in process has
             // not been through it.
