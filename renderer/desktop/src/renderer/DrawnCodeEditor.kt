@@ -755,8 +755,8 @@ private fun DrawnSurface(
                                         state.moved()
                                         if (pastEdge() != 0f) startAutoScroll()
                                     } else {
-                                        hover.place(change.position, density.density)
-                                        hover.moved(model, if (onLens) null else position, event.keyboardModifiers.bits())
+                                        val held = hover.place(change.position, density.density, event.keyboardModifiers.bits())
+                                        hover.moved(model, if (onLens) null else position, held)
                                     }
                                 }
                                 PointerEventType.Release -> {
@@ -764,8 +764,7 @@ private fun DrawnSurface(
                                     autoScroll?.cancel()
                                 }
                                 PointerEventType.Exit -> {
-                                    hover.place(change.position, density.density)
-                                    hover.left(event.keyboardModifiers.bits())
+                                    hover.left(hover.place(change.position, density.density, event.keyboardModifiers.bits()))
                                 }
                                 else -> {}
                             }

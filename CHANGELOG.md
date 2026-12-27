@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### A key held over a resting pointer stays held when the layout changes
+
+`CodeHover` said that Alt was let go when only the layout under the pointer had changed. Compose sends the last pointer event again then, with the keys of that event, and the editor took them for new ones (#1419).
+
 ### A node moved by an offset is pressed and hovered where it is drawn
 
 A node with an `Offset` heard its pointer events, its hover fade and its larger touch area where it would be without the offset. Every box of an HTML page has one, so a press or a right click on the first of several tabs could reach the last. A leading offset now moves everything the node has: what it hears, where it takes focus, the point a press shrinks it about, its material, and where assistive technology finds it (#1404).
