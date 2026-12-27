@@ -44,10 +44,11 @@ env:
 
 jobs:
   changed:
-    # Decides whether the macOS jobs run. Hosted macOS runners are the scarce ones (five at a
-    # time), so a change that no macOS job can be affected by, such as documents or the
-    # Windows renderer's own files, leaves them out. The rule is .github/scripts/needs-macos.sh
-    # and it fails open: any doubt, an error here, or an event other than a pull request
+    # Decides whether the macOS jobs run. Hosted macOS runners are the scarce ones, and the
+    # arm64 ones most of all: jobs have waited hours for one and been cancelled. So a job is on
+    # macos-15-intel unless it runs an arm64 program (scripts/tests/macos-runners.test.sh), and a
+    # change that no macOS job can be affected by, such as documents or the Windows renderer's
+    # own files, leaves them all out. The rule is .github/scripts/needs-macos.sh and it fails open: any doubt, an error here, or an event other than a pull request
     # (a manual run) runs all of them. A job left out is reported as skipped, which a required
     # check accepts, and the Linux and Windows jobs always run.
     name: Decide whether macOS jobs run
@@ -86,14 +87,14 @@ jobs:
           kotlin='{"include":[
             {"platform":"jvm","runs-on":"macos-latest","test":true},
             {"platform":"iosSimulatorArm64","runs-on":"macos-latest","test":true},
-            {"platform":"iosArm64","runs-on":"macos-latest","test":false},
+            {"platform":"iosArm64","runs-on":"macos-15-intel","test":false},
             {"platform":"wasmJs","runs-on":"ubuntu-latest","test":true},
             {"platform":"android","runs-on":"ubuntu-latest","test":true}]}'
           if [[ "$MACOS" == "false" ]]; then
             os='["ubuntu-latest"]'
-            kotlin="$(jq -c '.include |= map(select(.["runs-on"] != "macos-latest"))' <<< "$kotlin")"
+            kotlin="$(jq -c '.include |= map(select(.["runs-on"] | startswith("macos-") | not))' <<< "$kotlin")"
           else
-            os='["macos-latest","ubuntu-latest"]'
+            os='["macos-15-intel","ubuntu-latest"]'
             kotlin="$(jq -c . <<< "$kotlin")"
           fi
           echo "os=$os" >> "$GITHUB_OUTPUT"
@@ -107,8 +108,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macos-latest is Apple silicon, which is the platform SPEC PR-8
-        # describes and the one the benchmark baseline was measured on.
+        # An Intel Mac, because the arm64 ones are scarce. No renderer is published for it, so
+        # this links the stand-in below. An executable with the real macOS renderer in it is
+        # checked on Apple silicon by test-native-renderer.yml.
         os: ${{ fromJSON(needs.changed.outputs.os) }}
     steps:
       - uses: actions/checkout@v4
@@ -133,9 +135,9 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: cargo-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
-            cargo-${{ runner.os }}-
+            cargo-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Install the Linux renderer's link libraries
         # The published Linux renderer is a static archive that leaves X11, GL, fontconfig
@@ -353,7 +355,8 @@ jobs:
     #                       interpreter sources with the desktop one through symlinks, and runs
     #                       the protocol codec tests on it.
     #   iosArm64            the device slice, linked and never run: running it needs a signed
-    #                       app on real hardware. It proves the arm64 slice still compiles.
+    #                       app on real hardware. It proves the arm64 slice still compiles, which
+    #                       an Intel Mac does as well.
     #   wasmJs              built and tested on Linux, against a Host built by
     #                       web/scripts/build-host.sh. skiko's wasm module once reached the test
     #                       page truncated: the app bundle and the test bundle unpacked it into
@@ -394,9 +397,14 @@ jobs:
           path: |
             ~/.konan
             ~/.m2/repository
-          key: kotlin-${{ matrix.platform }}-${{ runner.os }}-${{ hashFiles('renderer/**/module.yaml', 'renderer/libs.versions.toml', 'renderer/kotlin') }}
+          key: kotlin-${{ matrix.platform }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('renderer/**/module.yaml', 'renderer/libs.versions.toml', 'renderer/kotlin') }}
           restore-keys: |
-            kotlin-${{ matrix.platform }}-${{ runner.os }}-
+            kotlin-${{ matrix.platform }}-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Select the Xcode with the iOS 26 SDK (Intel)
+        # The Intel image's default is 16.4, whose SDKs lack what the AppKit and UIKit code uses.
+        if: ${{ matrix.runs-on == 'macos-15-intel' }}
+        run: sudo xcode-select -s /Applications/Xcode_26.3.app && xcodebuild -version
 
       - name: Take the Compose fork's desktop modules
         if: matrix.platform == 'jvm'
@@ -530,6 +538,11 @@ jobs:
           bash .github/scripts/apt-update.sh
           sudo apt-get install -y libx11-dev libxext-dev libgl-dev libfontconfig1-dev libfreetype-dev
 
+      - name: Select the Xcode with the iOS 26 SDK (Intel)
+        # The Intel image's default is 16.4, whose SDKs lack what the AppKit and UIKit code uses.
+        if: ${{ matrix.os == 'macos-15-intel' }}
+        run: sudo xcode-select -s /Applications/Xcode_26.3.app && xcodebuild -version
+
       - name: Install the wasm target
         # web-host-imports.test.sh builds the Host as a wasm module and compares what it
         # imports against what the page supplies. Without the target it skips, and a
@@ -548,7 +561,7 @@ jobs:
             ~/.cargo/bin/wasm-bindgen
             ~/.cargo/bin/wasm-bindgen-test-runner
             ~/.cargo/bin/wasm2es6js
-          key: wasm-bindgen-cli-${{ runner.os }}-${{ steps.wasm-bindgen.outputs.version }}
+          key: wasm-bindgen-cli-${{ runner.os }}-${{ runner.arch }}-${{ steps.wasm-bindgen.outputs.version }}
 
       - name: Install the wasm-bindgen CLI
         # build-host.sh runs it on a Host that makes DOM calls through web-sys, and refuses a
