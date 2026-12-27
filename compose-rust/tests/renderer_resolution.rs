@@ -2156,6 +2156,102 @@ fn fr36_the_generated_activity_hands_notification_presses_to_the_renderer() {
 /// The dx template's Activity, as it reaches this build: no keyboard setting at all.
 const DX_MANIFEST: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">\n    <application android:label=\"@string/app_name\">\n        <activity\n            android:configChanges=\"orientation|keyboardHidden|screenSize\"\n            android:exported=\"true\"\n            android:name=\"dev.dioxus.main.MainActivity\">\n            <intent-filter>\n                <action android:name=\"android.intent.action.MAIN\" />\n            </intent-filter>\n        </activity>\n    </application>\n</manifest>\n";
 
+/// The web screen's Activity goes into the application's manifest with the `webview` feature, in
+/// a process of its own and closed to other applications.
+#[test]
+fn fr92_android_web_screen_activity_is_declared_in_its_own_process() {
+    let declared = renderer_dir::with_web_screen_activity(DX_MANIFEST, true).unwrap();
+    let name = "android:name=\"dev.darkpyonix.composerust.ui.platform.WebScreenActivity\"";
+    let at = declared.find(name).expect("the Activity is declared");
+    let open = declared[..at].rfind("<activity").unwrap();
+    let tag = &declared[open..at + declared[at..].find("/>").unwrap()];
+    assert!(tag.contains("android:process=\":web\""));
+    assert!(tag.contains("android:exported=\"false\""));
+    assert!(at < declared.find("</application>").unwrap());
+    assert!(
+        declared.find("MainActivity").unwrap() < open,
+        "the application's own Activity stays the first"
+    );
+    assert_eq!(
+        renderer_dir::with_web_screen_activity(&declared, true),
+        None,
+        "a second build changes nothing"
+    );
+    assert_eq!(
+        renderer_dir::with_web_screen_activity("<manifest />", true),
+        None
+    );
+}
+
+/// The device test declares the Activity itself, having no build script, so what it runs has to
+/// be what an application gets.
+#[test]
+fn fr92_the_device_test_declares_the_web_screen_as_an_application_does() {
+    let declared = renderer_dir::with_web_screen_activity(DX_MANIFEST, true).unwrap();
+    let activity = |manifest: &str| {
+        let at = manifest.find("platform.WebScreenActivity").unwrap();
+        let open = manifest[..at].rfind("<activity").unwrap();
+        let end = at + manifest[at..].find("/>").unwrap();
+        manifest[open..end].to_owned()
+    };
+    assert_eq!(
+        activity(include_str!(
+            "../../renderer/android/webview/probe/src/AndroidManifest.xml"
+        )),
+        activity(&declared)
+    );
+}
+
+/// Without the feature there is no way to ask for a web screen and no Activity to show one,
+/// also in a project the build before had the feature on for.
+#[test]
+fn fr92_android_web_screen_absent_without_the_feature() {
+    assert_eq!(
+        renderer_dir::with_web_screen_activity(DX_MANIFEST, false),
+        None
+    );
+    let declared = renderer_dir::with_web_screen_activity(DX_MANIFEST, true).unwrap();
+    assert_eq!(
+        renderer_dir::with_web_screen_activity(&declared, false).as_deref(),
+        Some(DX_MANIFEST)
+    );
+    let library = include_str!("../src/lib.rs");
+    assert!(library.contains(
+        "#[cfg(all(target_os = \"android\", feature = \"webview\"))]\npub mod android {"
+    ));
+    assert!(
+        !std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("android-kotlin/bridge/WebScreenActivity.kt")
+            .exists(),
+        "the Activity travels with the web content, not with every application"
+    );
+    let build = include_str!("../build.rs");
+    assert!(build.contains("place_android_web_screen(&destination);"));
+}
+
+/// Android refuses plain HTTP unless the application's rules allow it, and a web screen takes
+/// this device under each of its names.
+#[test]
+fn fr92_android_web_screen_reaches_this_device_over_plain_http() {
+    let rules = "<network-security-config>\n    <domain-config cleartextTrafficPermitted=\"true\">\n        <domain includeSubdomains=\"true\">127.0.0.1</domain>\n    </domain-config>\n</network-security-config>\n";
+    let open = renderer_dir::with_loopback_cleartext(rules, true).unwrap();
+    for host in ["127.0.0.1", "localhost", "[::1]"] {
+        assert!(open.contains(&format!(">{host}</domain>")), "{host}");
+    }
+    assert_eq!(open.matches("<domain-config").count(), 1);
+    assert_eq!(renderer_dir::with_loopback_cleartext(&open, true), None);
+    assert_eq!(
+        renderer_dir::with_loopback_cleartext(&open, false).as_deref(),
+        Some(rules)
+    );
+    let own = "<network-security-config><base-config cleartextTrafficPermitted=\"true\" /></network-security-config>";
+    assert_eq!(
+        renderer_dir::with_loopback_cleartext(own, true),
+        None,
+        "an application's own rules are its own"
+    );
+}
+
 /// The window resizes for the keyboard instead of panning. A pan slides the whole window
 /// up by the keyboard's height, which took the top bar off the screen and left whatever was
 /// below the field under the keyboard; with `adjustResize` the renderer is told how much

@@ -46,6 +46,10 @@ An `Image` with one side left free, such as `fill_max_width().max_height(300.0)`
 
 On Windows, Linux and macOS, moving through the suggestions of a combo box you can type in was silent, because the window looked for an option named like the typed text. It is now told which option it is.
 
+### A web page in an Android process of its own
+
+`compose_rust::android::open_web_screen(WebScreen::new("http://127.0.0.1:8080/"))` shows a page over the whole screen in the application's `:web` process, with the `webview` feature. The application's own process never loads the system's web view, and a page that takes its process down leaves the application running. The page stays within its own origin and any named with `allow_origin`, and on this device unless `loopback_only(false)` says otherwise. The handle closes the screen, and `on_closed` says whether the user went back, the application closed it or its process ended. One is open at a time.
+
 ### No empty band across a macOS window in full screen
 
 A window with the full-size chrome kept an empty toolbar band, about 66 points tall, over its content in full screen. The band is gone there and `WindowSafeArea.top` is 0; both come back when the window leaves full screen. (#1170)
