@@ -103,6 +103,9 @@ internal class LinuxWindow private constructor(
     internal val zoom: Zoom,
 ) : WindowListener {
 
+    /** The `Window` node this window draws, 0 for a window on its own. */
+    internal var nodeId = 0
+
     /** Whether to paint the mark that says where the drawing reaches; see [EdgeMark]. */
     private val edgeMark = EdgeMark.enabled()
 
@@ -591,7 +594,7 @@ internal class LinuxWindow private constructor(
                 event.kind == WindowEvent.FILES_DROPPED ||
                 event.kind == WindowEvent.FILES_EXITED
             ) {
-                routeFileDrop(event.kind, androidx.compose.ui.geometry.Offset(event.x, event.y)) {
+                routeFileDrop(nodeId, event.kind, androidx.compose.ui.geometry.Offset(event.x, event.y)) {
                     event.text
                 }
             }

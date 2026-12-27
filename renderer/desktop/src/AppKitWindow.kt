@@ -367,7 +367,7 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
                 event.kind == WindowEvent.FILES_DROPPED ||
                 event.kind == WindowEvent.FILES_EXITED
             ) {
-                routeFileDrop(event.kind, androidx.compose.ui.geometry.Offset(event.x, event.y)) {
+                routeFileDrop(0, event.kind, androidx.compose.ui.geometry.Offset(event.x, event.y)) {
                     readDroppedPaths()
                 }
             }
