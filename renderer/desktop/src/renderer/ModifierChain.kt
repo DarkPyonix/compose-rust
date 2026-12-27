@@ -1172,15 +1172,36 @@ private fun spreadRadius(radius: Float, spread: Float): Float = when {
     }
 }
 
-/** The weight this node asked its parent layout for, and whether it fills its share. */
-internal data class ChildWeight(val value: Float, val fill: Boolean)
+/**
+ * The weight this node asked its parent layout for, and whether it fills its share.
+ *
+ * [minWidth] and [minHeight] are the smallest sizes it stated, in dp, and `NaN` where it stated
+ * none. Zero is a statement: the content has no say in the child's share.
+ */
+internal data class ChildWeight(
+    val value: Float,
+    val fill: Boolean,
+    val minWidth: Float = Float.NaN,
+    val minHeight: Float = Float.NaN,
+)
+
+/** The last minimum these modifiers state on one axis, or `NaN` where they state none. */
+private inline fun List<ProtocolModifier>.statedMinimum(side: (ProtocolModifier.SizeIn) -> Float): Float {
+    var stated = Float.NaN
+    forEach { if (it is ProtocolModifier.SizeIn && !side(it).isNaN()) stated = side(it) }
+    return stated
+}
 
 /** The weight this node asked its parent layout for, or null. */
 internal fun List<ProtocolModifier>.weightOf(): ChildWeight? =
     lastOrNull { it is ProtocolModifier.Weight || it is ProtocolModifier.WeightUnfilled }
         ?.let {
             when (it) {
-                is ProtocolModifier.Weight -> if (it.value > 0f) ChildWeight(it.value, fill = true) else null
+                is ProtocolModifier.Weight -> if (it.value > 0f) {
+                    ChildWeight(it.value, fill = true, statedMinimum { it.minWidth }, statedMinimum { it.minHeight })
+                } else {
+                    null
+                }
                 is ProtocolModifier.WeightUnfilled -> if (it.value > 0f) ChildWeight(it.value, fill = false) else null
                 else -> null
             }

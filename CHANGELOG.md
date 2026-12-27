@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Cells of equal size, whatever is in them
+
+A weighted child that states a minimum on the axis it is stacked along gets that as its floor, where its content's minimum size used to win: `min_width(0.0).weight(1.0)` in a `Row` is CSS's `flex: 1; min-width: 0`, and `min_height` does the same in a `Column`. A child that states none still keeps its longest word (#1386).
+
 ### Video on Windows no longer takes the window's time
 
 Converting and copying each picture of a 1080p video held the window's thread for about four milliseconds. One media thread now owns every player and converts the pictures, and the window draws them from that memory without a copy. Play, pause and seek take effect a moment after the call. The picture shown after a seek is never one from before it (#1327).

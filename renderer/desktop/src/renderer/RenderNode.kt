@@ -1477,12 +1477,14 @@ private class WeightedStackPolicy(
 
     /**
      * Splits [remaining] between the weighted children. A filled child is never given less than
-     * its main-axis minimum intrinsic size (so text keeps its longest word), and the room that
-     * floor takes comes out of the other weighted children rather than past the parent's edge.
+     * its floor, and the room that floor takes comes out of the other weighted children rather
+     * than past the parent's edge. The floor is the main-axis minimum the child states. One that
+     * states none has its minimum intrinsic size, so text keeps its longest word: the difference
+     * CSS makes between `min-width: 0` and `min-width: auto`.
      * When the parent is bounded and the floors alone do not fit, the parent's bound wins and the
      * floors shrink in proportion, so no child runs past the parent.
      */
-    private fun weightedShares(
+    private fun Density.weightedShares(
         measurables: List<IntrinsicMeasurable>,
         weights: List<ChildWeight?>,
         remaining: Int,
@@ -1494,9 +1496,15 @@ private class WeightedStackPolicy(
         measurables.forEachIndexed { index, measurable ->
             val weight = weights[index] ?: return@forEachIndexed
             if (weight.fill) {
-                floors[index] = intrinsic(index) {
-                    if (horizontal) measurable.minIntrinsicWidth(crossMax) else measurable.minIntrinsicHeight(crossMax)
-                }.coerceAtLeast(0)
+                val stated = if (horizontal) weight.minWidth else weight.minHeight
+                val floor = if (stated.isNaN()) {
+                    intrinsic(index) {
+                        if (horizontal) measurable.minIntrinsicWidth(crossMax) else measurable.minIntrinsicHeight(crossMax)
+                    }
+                } else {
+                    stated.dp.roundToPx()
+                }
+                floors[index] = floor.coerceAtLeast(0)
             }
         }
         val open = weights.indices.filter { weights[it] != null }.toMutableList()
