@@ -50,6 +50,11 @@ had finished would leave the update unsigned. vpk signs with
 `codesign --force --timestamp --options runtime --entitlements <file> --deep`, which takes
 `-` as the identity like any other.
 
+The `.app` says what `Dioxus.toml` says: `[bundle] category` and `copyright` (or
+`publisher`), and `[macos] minimum_system_version`. A program in it that loads a library from
+outside the bundle and the system stops the run, because that library is not on the reader's
+Mac.
+
 Before vpk, the script signs the code inside the bundle innermost first, because
 `codesign --deep` does not reach a renderer library under `Contents/Frameworks/lib`. After
 vpk, it unpacks the portable `.zip`, checks it with `codesign --verify --deep --strict`,

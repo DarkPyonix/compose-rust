@@ -171,6 +171,52 @@ fn fr54_a_preview_function_is_composed_with_its_context() {
     );
 }
 
+/// Stand-in font bytes: the Host does not read them, the Renderer does.
+static SET_ASIDE: &[u8] = b"\x00\x01\x00\x00fr54 a face the application loads late";
+
+fn late_font_preview(_ctx: &PreviewContext) {
+    use compose_rust::schema::{AssetKind, TypeRole};
+    use compose_rust::ui::*;
+    use compose_rust::{FontRef, FontRefs, lazy_asset};
+    let font = FontRefs::new([FontRef::LazyAsset(lazy_asset(AssetKind::Font, SET_ASIDE))]);
+    Text!("code", type_role = TypeRole::None, font = font);
+}
+
+/// How often a batch registers the font set aside, by its bytes.
+fn times_sent(batch: &[u8]) -> usize {
+    use compose_rust::protocol::{Mutation, decode_batch};
+    decode_batch(batch)
+        .expect("the batch decodes")
+        .iter()
+        .filter(|mutation| {
+            matches!(mutation, Mutation::RegisterAsset { bytes, .. } if bytes[..] == *SET_ASIDE)
+        })
+        .count()
+}
+
+/// A preview is one batch, so a font its text names is in it: nobody is left to ask for it.
+/// Every preview has it, and a window made on the same thread still keeps it on the Host.
+#[test]
+fn fr54_a_preview_carries_the_fonts_set_aside() {
+    let context = || {
+        PreviewContext::new(
+            PreviewSize::Phone,
+            ColorScheme::Light,
+            DesignSystem::Material3,
+            1.0,
+            None,
+        )
+    };
+    for preview in ["the first", "the second"] {
+        let batch = render_to_batch(context(), late_font_preview).unwrap();
+        assert_eq!(times_sent(&batch), 1, "{preview} preview");
+    }
+
+    let mut window = compose_rust::ComposeHost::with_content(move || late_font_preview(&context()));
+    let first = window.rebuild().expect("the first batch encodes");
+    assert_eq!(times_sent(first), 0, "a window's Renderer asks for it");
+}
+
 #[test]
 fn fr54_a_preview_job_reaches_the_build_as_it_was_asked() {
     let settled = PreviewJob {

@@ -216,6 +216,64 @@ class RegisteredFontTest {
         }
     }
 
+    private fun themeNaming(asset: Int, vararg roles: TypeRole) = Mutation.SetTheme(
+        Theme(DesignSystem.Material3, DesignSystem.Material3, ColorScheme.Light, adaptive = false).let { theme ->
+            theme.copy(fonts = theme.fonts.toMutableList().also { for (role in roles) it[role.ordinal] = asset })
+        },
+    )
+
+    @Test
+    fun fr23_a_theme_naming_a_font_nobody_registered_is_reported_once() {
+        val batch = listOf(themeNaming(ICON, TypeRole.Display, TypeRole.Body)) +
+            column(text(NODE, "A", listOf(FontRef.Generic(GenericFamily.SansSerif))))
+        onStage(batch) { stage ->
+            val said = stage.fontErrors()
+            assertEquals(listOf(TableError.UNKNOWN_ASSET), said.map { it.code }, "two roles name one missing font: $said")
+            assertTrue("font asset $ICON " in said.single().message, "the report names the font: $said")
+        }
+    }
+
+    /**
+     * A title in the font the theme names for `Display`, and a body line under it that stays in
+     * the system's. The faces' blocks are 1 em and 1.5 em wide, so the title's width says which
+     * drew it at the role's own size, and the body's width is the same whatever the title is in.
+     */
+    @Test
+    fun fr23_a_title_is_drawn_in_the_font_the_theme_names_and_the_body_is_not() {
+        fun line(id: Int, role: TypeRole, at: Int) = listOf(
+            Mutation.Create(id, WidgetKind.Text),
+            Mutation.SetProp(id, PropertyKind.Text, PropertyValue.Text("A")),
+            Mutation.SetProp(id, PropertyKind.TypeRole, PropertyValue.Integer(role.ordinal + 1L)),
+            Mutation.Insert(COLUMN, id, at),
+        )
+        fun widths(font: Int?): List<Int> {
+            var drawn = emptyList<Int>()
+            val batch = listOf(register(LATIN, latin), register(ICON, icon)) + column() +
+                listOfNotNull(font?.let { themeNaming(it, TypeRole.Display) }) +
+                line(NODE, TypeRole.Display, 0) + line(NODE + 1, TypeRole.Body, 1)
+            onStage(batch) { stage ->
+                drawn = stage.bands().map { it.width }
+                assertEquals(emptyList(), stage.fontErrors(), "nothing to report")
+            }
+            assertEquals(2, drawn.size, "a title and a body line, drew $drawn")
+            return drawn
+        }
+        val system = widths(null)
+        val inLatin = widths(LATIN)
+        val inIcon = widths(ICON)
+        assertNear((inLatin[0] * 1.5f).roundToInt(), inIcon[0], "the title in the wider face")
+        assertTrue(abs(system[0] - inLatin[0]) > 1, "the title in the system font is the block too: $system")
+        assertEquals(system[1], inLatin[1], "the body line changed with the title's font")
+        assertEquals(system[1], inIcon[1], "the body line changed with the title's font")
+    }
+
+    @Test
+    fun fr23_a_theme_before_its_font_in_the_same_batch_is_not_reported() {
+        val batch = listOf(themeNaming(ICON, TypeRole.Display), register(ICON, icon)) +
+            column(text(NODE, "A", listOf(FontRef.Generic(GenericFamily.SansSerif))))
+        onStage(batch) { stage -> assertEquals(emptyList(), stage.fontErrors(), "the font came with the theme") }
+    }
+
     /** One node of text with no role, set at 20 in [fonts]. */
     private class TextNode(
         val id: Int,

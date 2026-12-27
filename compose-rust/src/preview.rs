@@ -441,6 +441,8 @@ pub const fn platform_default_system() -> DesignSystem {
 /// Compose a `#[Preview]` function into its binary mutation batch for offscreen rendering.
 ///
 /// The returned bytes are the batch a window's renderer is sent, which [`draw_batch`] draws.
+/// Fonts set aside with [`lazy_asset`](crate::lazy_asset) are in it too, because nothing can be
+/// asked for once it is made.
 pub fn render_to_batch<F>(ctx: PreviewContext, preview_fn: F) -> Result<Vec<u8>, String>
 where
     F: Fn(&PreviewContext) + Send + Sync + 'static,
@@ -458,10 +460,8 @@ where
     crate::design::publish(ctx.system());
     let mut host =
         crate::runtime::ComposeHost::with_content_and_theme(move || preview_fn(&ctx), theme);
-    let bytes = host
-        .rebuild()
-        .map_err(|e| format!("preview composition failed: {e:?}"))?
-        .to_vec();
+    let bytes = crate::asset::with_lazy_sent(|| host.rebuild().map(<[u8]>::to_vec))
+        .map_err(|e| format!("preview composition failed: {e:?}"))?;
     crate::window::reset_window_size();
     crate::design::reset_design_system();
     Ok(bytes)

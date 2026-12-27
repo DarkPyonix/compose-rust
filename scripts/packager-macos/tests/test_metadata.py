@@ -10,7 +10,7 @@ from dxc_packager.metadata import PackagingError
 
 class Load(unittest.TestCase):
     def test_fr22_6_3_metadata_comes_from_the_project_files(self):
-        meta = metadata.load(project(CARGO, DIOXUS))
+        meta = metadata.load(project(self, CARGO, DIOXUS))
         self.assertEqual(meta.identifier, "dev.example.demo")
         self.assertEqual(meta.name, "Demo App")
         self.assertEqual(meta.executable, "sample-demo")
@@ -33,35 +33,35 @@ class Load(unittest.TestCase):
         dioxus = DIOXUS.replace("[macos]\nbundle_name = \"Demo App\"", "") + (
             "\n[bundle.macos]\nbundle_name = \"Other\"\nminimum_system_version = \"14.0\"\n"
         )
-        meta = metadata.load(project(CARGO, dioxus))
+        meta = metadata.load(project(self, CARGO, dioxus))
         self.assertEqual(meta.name, "Other")
         self.assertEqual(meta.minimum_system_version, "14.0")
 
     def test_fr22_6_3_overrides_win_and_build_follows_version(self):
-        meta = metadata.load(project(CARGO, DIOXUS), version="2.0.0")
+        meta = metadata.load(project(self, CARGO, DIOXUS), version="2.0.0")
         self.assertEqual((meta.version, meta.build), ("2.0.0", "2.0.0"))
-        meta = metadata.load(project(CARGO, DIOXUS), version="2.0.0", build="57")
+        meta = metadata.load(project(self, CARGO, DIOXUS), version="2.0.0", build="57")
         self.assertEqual(meta.build, "57")
 
     def test_fr22_6_3_icon_falls_back_to_the_asset_directory(self):
-        directory = project(CARGO, DIOXUS, files=[("assets/icon.png", b"png")])
+        directory = project(self, CARGO, DIOXUS, files=[("assets/icon.png", b"png")])
         self.assertEqual(metadata.load(directory).icon, directory / "assets" / "icon.png")
 
     def test_fr22_6_3_missing_identifier_is_an_error_not_a_guess(self):
         with self.assertRaisesRegex(PackagingError, "identifier"):
-            metadata.load(project(CARGO, "[application]\nname = \"X\"\n"))
+            metadata.load(project(self, CARGO, "[application]\nname = \"X\"\n"))
 
     def test_fr22_6_3_prerelease_version_needs_explicit_numbers(self):
         cargo = CARGO.replace("1.4.2", "1.4.2-beta.1")
         with self.assertRaisesRegex(PackagingError, "one to three dot separated integers"):
-            metadata.load(project(cargo, DIOXUS))
-        meta = metadata.load(project(cargo, DIOXUS), version="1.4.2", build="142")
+            metadata.load(project(self, cargo, DIOXUS))
+        meta = metadata.load(project(self, cargo, DIOXUS), version="1.4.2", build="142")
         self.assertEqual(meta.version, "1.4.2")
 
     def test_fr22_6_3_workspace_version_has_to_be_given(self):
         cargo = CARGO.replace('version = "1.4.2"', "version.workspace = true")
         with self.assertRaisesRegex(PackagingError, "--version"):
-            metadata.load(project(cargo, DIOXUS))
+            metadata.load(project(self, cargo, DIOXUS))
 
     def test_fr22_6_3_categories_accept_both_spellings_and_refuse_others(self):
         self.assertEqual(metadata.category_type("Utility"), "public.app-category.utilities")

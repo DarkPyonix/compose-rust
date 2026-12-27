@@ -11,7 +11,8 @@ on:
         # owner-checks-<os> downloads), memory_report (the blank window's memory on Linux and
         # Windows, reported only and never part of all), publish_schema_renderer (builds the
         # renderers for this commit's schema and uploads them to the renderer-dev release, on
-        # develop only, never part of all; dispatch it alone, since it builds its own Windows
+        # develop only, never part of all, and with it the Rust checks on Apple silicon;
+        # dispatch it alone, since it builds its own Windows
         # kit and renderers under the same artifact names the other jobs use), or a comma list
         # of these and job names. scripts/ci-suites.sh says which jobs each runs.
         description: 'all, fast, measure, owner_checks, memory_report, publish_schema_renderer, or suites and job names separated by commas'
@@ -33,6 +34,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       test: ${{ steps.choose.outputs.test }}
+      test_apple_silicon: ${{ steps.choose.outputs.test_apple_silicon }}
       test_graalvm_renderer: ${{ steps.choose.outputs.test_graalvm_renderer }}
       windows_static_kit: ${{ steps.choose.outputs.windows_static_kit }}
       windows_static_consumer: ${{ steps.choose.outputs.windows_static_consumer }}
@@ -64,6 +66,15 @@ jobs:
     if: needs.plan.outputs.test == 'true'
     needs: plan
     uses: ./.github/workflows/test.yml
+    secrets: inherit
+  # The Rust checks on Apple silicon, which `test` runs on an Intel Mac: in `all` and beside
+  # publish_schema_renderer, so that no version goes out without them.
+  test_apple_silicon:
+    if: needs.plan.outputs.test_apple_silicon == 'true'
+    needs: plan
+    uses: ./.github/workflows/test.yml
+    with:
+      part: rust_apple_silicon
     secrets: inherit
   test_graalvm_renderer:
     if: needs.plan.outputs.test_graalvm_renderer == 'true'

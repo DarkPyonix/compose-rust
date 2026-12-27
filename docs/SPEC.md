@@ -1243,12 +1243,15 @@ rsx! { Image { asset_id: asset(AssetKind::Svg, HERO), height: 240.0 } }
 4. id는 1부터 Host가 나눠 줍니다. 애플리케이션이 숫자를 고르지 않으므로 두 화면이 같은 id를 쓰는 일이 생기지 않습니다.
 5. 새 `Host`가 스레드를 넘겨받으면 큐와 id가 비워집니다. 새 Renderer의 캐시는 비어 있으므로, 이전 Host가 나눠 준 id를 그대로 쓰면 등록되지 않은 id가 됩니다.
 6. 레코드 순서는 문제가 되지 않습니다. Renderer는 배치 전체를 적용한 뒤에 그리므로, 같은 배치 안에서 `RegisterAsset`이 그것을 쓰는 노드보다 뒤에 있어도 그릴 때는 이미 캐시에 있습니다.
+7. **놓을 생각으로 등록하는 곳은 `asset::hold(kind, bytes)`로 등록하고, 돌려받은 `AssetHold`를 쥐고 있는다.** `[leader 승인]` (darkpyonix leader, 2026-12-28, #1381) id는 `AssetHold::id()`로 읽는다. 이미 등록된 바이트면 같은 id를 주고, 아니면 새로 등록한다. 복제하면 쥔 곳이 하나 늘고, 버리면 하나 준다. 마지막 것을 버리면 `ReleaseAsset`이 다음 배치에 한 번 나간다. `asset`과 `register_owned`로 한 등록은 지금처럼 `release_asset`이나 `release_owned`를 부를 때까지 남는다. 같은 바이트를 쥔 곳이 있으면 그 호출은 그 등록의 몫만 끝내고, 그림은 마지막으로 쥔 곳이 버릴 때 놓인다. `asset`과 `register_owned`를 부른 횟수는 세지 않는다. 매 렌더 부르는 것이 바른 쓰기이기 때문이다. 새 레코드는 없다.
 
 수용 기준:
 - `asset(...)`을 부른 컴포넌트의 첫 배치에 `RegisterAsset`이 한 건 있고, 같은 바이트를 여러 번 불러도 한 건입니다. 같은 내용이 서로 다른 두 주소로 도착해도 한 건입니다.
 - 같은 화면의 두 번째 프레임에는 `RegisterAsset`이 없습니다.
 - 두 개의 다른 바이트는 서로 다른 id를 받습니다.
 - 새 `Host`에서 같은 화면을 다시 만들면 `RegisterAsset`이 다시 나갑니다.
+- 두 곳이 같은 바이트를 등록하고 하나가 놓아도 다른 하나는 보인다. 둘 다 놓으면 `ReleaseAsset`이 한 번 나간다(`fr16_4_two_places_with_the_same_bytes_each_keep_them`).
+- 쥔 채로 새 Renderer가 시작되면 같은 id로 다시 등록된다(`fr16_4_a_held_picture_is_sent_to_a_new_renderer_under_its_id`).
 
 #### 16.6 Lottie 애니메이션 (`미결`, 결정 전)
 
@@ -2682,8 +2685,7 @@ FR-20은 창의 크기를 답합니다. 이것은 특정 노드의 크기를 답
 - **구독한 노드만 비용을 냅니다.** `Modifier::ObserveSize`가 붙은 노드에만 측정 구독이 붙습니다. 아무도 구독하지 않은 트리는 지금과 한 바이트도 다르지 않아야 하고, 그것이 이 요구사항의 첫 번째 수용 기준입니다.
 - 이벤트는 FR-20이 만든 것을 그대로 씁니다. `node_id`가 0이면 창이고, 아니면 그 노드입니다. 두 번째 전달 수단을 만들지 않습니다.
 - 크기 클래스도 같은 규칙으로 계산해 실어 보냅니다. 노드에게도 "좁다"와 "넓다"는 창에서와 같은 뜻이고, 폭 클래스와 높이 클래스가 FR-20.3의 한 레코드에 같이 실립니다.
-- `Modifier::ObserveSize { token }`이 모디파이어 목록의 태그 16으로 들어갑니다. Host가 구독 토큰을 발급해 이 모디파이어에 싣고, Renderer는 그 노드가 클래스를 넘을 때 그 노드의 `node_id`를 싣고 `handler_id`는 0으로 보냅니다. Host는 `node_id`로 그 노드의 토큰을 찾습니다. 노드가 트리에서 사라지면 Host가 그 노드의 토큰도 함께 지우므로, 구독을 따로 지우는 절차는 없습니다.
-  - 고친 이유(#58, `[leader, 2026-12-27]`): 전에는 구독 id를 `handler_id`로 싣는다고 적었지만, 창의 크기 이벤트(FR-20.3)처럼 이 이벤트도 핸들러가 소유하지 않고 구현은 처음부터 `node_id`로 찾았습니다.
+- `Modifier::ObserveSize { token }`이 모디파이어 목록의 태그 16으로 들어갑니다. `token`은 앱이 그 노드를 부르는 이름이고, 핸들러 id가 아닙니다. Renderer는 그 노드가 클래스를 넘을 때 `node_id`를 싣고 `handler_id`는 0으로 보냅니다. Host는 `node_id`로 그 노드의 토큰을 찾아 크기를 알립니다. 노드 하나에 구독은 하나이므로 `node_id`만으로 충분합니다. 노드가 트리에서 사라지면 Host가 토큰도 함께 지우고, 그 뒤에 온 크기 이벤트는 아무것도 바꾸지 않습니다. 구독을 따로 지우는 절차는 없습니다. [leader 승인] (darkpyonix leader, 2026-12-27, #58)
 - 보내는 시점의 규칙은 FR-20.4와 같습니다. 노드마다 마지막으로 보낸 폭 클래스와 높이 클래스를 하나씩 들고 비교하며, 시작값은 창과 같이 `Compact`입니다. 처음 측정은 클래스와 관계없이 늘 한 번 보냅니다(이슈 #538). 노드가 놓인 자리의 크기를 처음부터 알아야 하는 앱(dioxus-compose의 HTML 페이지)이 그 보고로 첫 배치를 정합니다. 그 뒤로는 마지막으로 보낸 클래스와 비교합니다.
 - 구독하지 않은 노드는 모디파이어 목록에 이 항목이 없으므로, 측정 콜백도 마지막 클래스를 담을 자리도 생기지 않습니다.
 - **크기 변화도 받는 노드**(이슈 #538): `Modifier::ObserveSize { token, every_dp: bool }`로 옵트인하면 같은 클래스 안에서도 폭이나 높이를 정수 dp로 반올림한 값이 바뀔 때마다 이벤트를 보냅니다(FR-20.8과 같은 반올림 규칙입니다). 한 프레임에 여러 번 바뀌어도 마지막 크기로 한 번만 보냅니다. 기본값은 `false`이고, 끈 노드의 동작은 지금과 같습니다. 수정자 와이어가 바뀌므로 스키마 해시가 움직입니다. 수용 기준: `every_dp` 노드를 520dp에서 580dp로 넓히면 같은 클래스 안에서도 마지막 크기로 한 번 보고합니다(fr28_every_dp_node_reports_a_resize_inside_one_class). 처음 측정은 어느 노드든 한 번 보고합니다(fr28_first_measurement_always_reports).
@@ -6895,6 +6897,7 @@ Button!("Skip 30s", move || skip.seek_by(Duration::from_secs(30)));
       - **바꾸는 조건**: 복사를 되살린 느린 경로가 그 한도에서 실패하는 것을 보인 대상만 CI의 판정을 바꾼다. 그 전까지, 그리고 느린 경로가 갈리지 않는 대상은 계속 CI에서도 3.33 ms로 판정한다.
     - macOS(Apple silicon, 디버그 Kotlin/Native 시험 바이너리, 2026-12-14, 복사 없는 경로): 영상이 있을 때 프레임당 0.811 ms, 없을 때 0.148 ms다. 차이는 0.662 ms로 30 fps 프레임의 1.99%이고, 예산(3.33 ms) 안이다. 그중 플레이어에서 그림을 받는 데 0.11 ms가 든다. 74프레임을 쟀다(`fr96_video_frame_cost_is_recorded_macos`). 복사 경로였던 2026-12-13에는 차이가 9.758 ms(29.3%)였다.
     - iOS(시뮬레이터 iPhone 16, iOS 26.5, Apple silicon Mac, 디버그 시험 바이너리, 2026-12-14, 복사 없는 경로): 영상이 있을 때 프레임당 1.837 ms, 없을 때 0.193 ms다. 차이는 1.644 ms로 4.94%이고, 예산 안이다. 그중 그림을 받는 데 0.632 ms가 든다. 74프레임을 쟀다(`fr96_video_frame_cost_is_recorded_ios`). 시뮬레이터는 영상을 CPU로 디코딩하므로 기계가 바쁘면 숫자가 크게 오른다. 시뮬레이터가 부팅 중이던 같은 날의 다른 실행에서는 차이가 9.175 ms였고 그중 4.151 ms가 그림을 받는 시간이었다.
+    - Linux(CI x64 가상 기계, 디버그 Kotlin/Native 시험 바이너리, 2026-12-28, 복사 없는 경로): 영상이 있을 때 프레임당 0.779 ms, 없을 때 0.199 ms다. 차이는 0.579 ms로 30 fps 프레임의 1.74%이고, 예산(3.33 ms) 안이다. 그중 플레이어에서 그림을 받는 데 0.077 ms가 든다. 75프레임을 쟀다(`fr96_video_frame_cost_is_recorded_linux`). 앞선 실행에서는 0.494 ms였고, 복사 경로였던 2026-12-27에는 7.944 ms였다.
     - Apple 대상(macOS, iOS)의 복사 없는 경로(`Agreed`, 이슈 #1230, 구현됨, 실제 화면 확인 전, [leader, 2026-12-14]): 영상 출력에서 IOSurface 기반 BGRA 버퍼를 받아, 그 메모리를 복사하지 않고 Skia 그림으로 넘기고, `ImageBitmap`을 거치지 않고 Skia 캔버스에 바로 그린다. Renderer는 픽셀을 CPU로 복사하지 않는다. GPU로 올리는 일은 Skia가 한다. 2026-12-13에 정했던 Metal 텍스처로 감싸는 경로를 이 경로가 대신한다. 이유는 측정이다(macOS, Apple silicon, 디버그 Kotlin/Native 시험 바이너리, 1080p30, 2026-12-14). 영상 없는 같은 화면보다 프레임당 더 드는 시간이, Metal 표면에 그릴 때 지금 경로는 2.74 ms이고 이 경로는 1.51 ms다(GPU를 기다리는 flush로는 3.78 ms와 1.65 ms). 지금 경로에는 복사가 셋 있었다: `memcpy` 0.90 ms, `Image.makeRaster` 0.74 ms, `toComposeImageBitmap()` 안의 비트맵 복사 약 0.9 ms. `ImageBitmap`은 그림을 비트맵으로 다시 복사하므로 GPU 그림을 `ImageBitmap`으로 넘기면 CPU로 되읽힌다. 감싼 텍스처는 Skia의 올리기(많아야 약 1.4 ms)만 더 줄이는데, skiko가 드러내지 않는 promise image가 있어야 한다. GPU 그림은 자기 컨텍스트의 스레드에서 만들고 해제해야 하는데, iOS의 그리기는 별도 큐에서 돌고 Kotlin/Native는 Skia 객체를 정리 스레드에서 해제하기 때문이다. 그러려면 포크에서 skiko의 C++ 절반을 Apple 대상 셋에 대해 빌드해야 한다. 감싼 Metal 텍스처 경로는 이 경로로도 예산을 넘는 대상이 있을 때만 별도 항목으로 연다. 수용 기준은 단언을 바꾸지 않은 `fr96_video_frame_cost_is_recorded_macos`와 `fr96_video_frame_cost_is_recorded_ios`가 통과하고 그 숫자가 이 항목에 적히는 것, `fr96_video_draws_decoded_frames`가 두 대상에서 그대로 통과하는 것이다. 1080p 영상은 macOS와 iOS의 실제 화면에서 손으로도 확인한다.
 14. 와이어의 위젯, 속성, 이벤트, 명령이 Rust와 Kotlin에서 같은 바이트로 인코딩되고 디코딩된다. 체크인된 프로토콜 벡터에 덧붙고 기존 레코드는 그대로다(`fr96_media_records_round_trip`).
 15. 재생 중인 노드가 미디어 키의 재생/멈춤으로 멈추고 `MediaStateChanged(Paused)`가 오며, OS의 지금 재생 중 정보에 제목과 길이가 있다(`fr96_media_keys_and_now_playing`). OS 쪽 표시는 대상마다 손으로도 확인한다.

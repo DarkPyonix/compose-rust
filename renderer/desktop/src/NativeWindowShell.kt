@@ -72,7 +72,7 @@ private const val DEFAULT_HEIGHT = 360
  * Installs what the tree reads from the platform, before the Host starts: its first batch
  * may already ask.
  */
-internal fun installNativeWindowHooks(backdropSupported: Boolean) {
+internal fun installNativeWindowHooks() {
     dev.darkpyonix.composerust.design.installPlatformUiFamily()
     dev.darkpyonix.composerust.ui.installReducedMotion()
     dev.darkpyonix.composerust.ui.installHighContrast()
@@ -80,7 +80,6 @@ internal fun installNativeWindowHooks(backdropSupported: Boolean) {
     dev.darkpyonix.composerust.ui.node.platformFileDrop = { modifier, node, dispatcher ->
         modifier.nativeFileDrop(node, dispatcher)
     }
-    dev.darkpyonix.composerust.runtime.platformBacksWindowWithMaterial = { backdropSupported }
     // A box that draws its own text and asked for input method text gets the input session.
     dev.darkpyonix.composerust.foundation.installBoxTextInputSession()
 }

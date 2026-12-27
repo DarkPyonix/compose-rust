@@ -222,8 +222,8 @@ class SizeMotionTest {
 
     /**
      * 400 ms on a straight line, on two systems whose own `Standard` lengths differ: both
-     * settle at 400 ms, give or take the frames a run takes to start and end, and half way
-     * through the width is half way between its ends.
+     * settle at 400 ms, give or take one frame, and half way through the width is half way
+     * between its ends, give or take one frame's worth.
      */
     @Test
     fun fr24_2_size_motion_takes_an_explicit_duration() {
@@ -238,22 +238,23 @@ class SizeMotionTest {
                 val screen = screen(sidebar(widthMotion(durationMs = 400f, timing = LINEAR), system = system))
                 frames(5)
                 send(screen, width(72f))
-                var frame = 0
-                var halfway: Int? = null
-                while (frame < 60) {
+                val widths = List(60) {
                     mainClock.advanceTimeByFrame()
-                    frame++
-                    val drawn = drawnWidth()
-                    // The run starts on the first frame that lays the change out. Frames are
-                    // 16 ms apart, so the one kept is the last at or before 200 ms, at 192 ms.
-                    if ((frame - 1) * FRAME_MILLIS <= 200L) halfway = drawn
-                    if (drawn == 72) break
+                    drawnWidth()
                 }
-                val elapsed = frame * FRAME_MILLIS
-                assertTrue(elapsed in 400L - FRAME_MILLIS..400L + 3 * FRAME_MILLIS, "$system: settled after $elapsed ms")
-                val middle = assertNotNull(halfway, "$system: no frame was drawn by 200 ms")
-                // 168 dp over 400 ms is about 7 dp a frame: 159 dp at 192 ms; two frames of slack.
-                assertTrue(abs(middle - 159) <= 14, "$system: $middle dp at 192 ms, not about 159")
+                // The run starts on the last frame still drawn at the old width.
+                val start = widths.indexOfLast { it == 240 }
+                val end = widths.indexOf(72)
+                assertTrue(start >= 0 && end > start, "$system: $widths")
+                val elapsed = (end - start) * FRAME_MILLIS
+                assertTrue(
+                    elapsed in 400L - FRAME_MILLIS..400L + FRAME_MILLIS,
+                    "$system: settled after $elapsed ms: $widths",
+                )
+                // Frames are 16 ms apart, so the one looked at is at 192 ms: 168 dp over 400 ms
+                // is about 7 dp a frame, and 159 dp there. One frame of slack.
+                val middle = widths[start + 12]
+                assertTrue(abs(middle - 159) <= 7, "$system: $middle dp at 192 ms, not about 159: $widths")
                 settled[system] = elapsed
             }
         }
@@ -304,7 +305,8 @@ class SizeMotionTest {
 
     /**
      * Asked to hold still, the platform runs the change in no time at all, a length of its
-     * own included: the width is the new one by the second frame after the change.
+     * own included: the width goes from the old one to the new in one frame, with nothing in
+     * between, by the second frame after the change.
      */
     @Test
     fun fr24_2_reduced_motion_makes_it_instant() = runComposeUiTest {
@@ -312,8 +314,12 @@ class SizeMotionTest {
         val screen = screen(sidebar(widthMotion(durationMs = 400f, timing = LINEAR)))
         frames(5)
         send(screen, width(72f))
-        frames(2)
-        assertEquals(72, drawnWidth())
+        val widths = List(6) {
+            mainClock.advanceTimeByFrame()
+            drawnWidth()
+        }
+        assertTrue(widths.all { it == 240 || it == 72 }, "a width in between was drawn: $widths")
+        assertTrue(widths.drop(1).all { it == 72 }, "the new width was late or did not stay: $widths")
         assertEquals(ICON_X, iconX())
     }
 
