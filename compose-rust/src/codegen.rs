@@ -432,6 +432,12 @@ sealed interface Mutation {
             (assetId * 31 + kind) * 31 + bytes.contentHashCode()
     }
 
+    /**
+     * A font file that is part of the program, by where it is: [length] bytes at [address] in
+     * this process, there for as long as the process is. The decoder does not look at them.
+     */
+    data class RegisterStaticFont(val assetId: Int, val address: Long, val length: Int) : Mutation
+
     data class ReleaseAsset(val assetId: Int) : Mutation
 
     /**
@@ -1289,6 +1295,7 @@ object Protocol {
     private const val TAG_WEB_ANSWER_RESOURCE = 47
     private const val TAG_WEB_FAIL_RESOURCE = 48
     private const val TAG_MEDIA_ACTION = 49
+    private const val TAG_REGISTER_STATIC_FONT = 50
     private const val ENVELOPE_LENGTH = 12
     private const val ANIMATION_HEADER_LENGTH = 52
     private const val KEYFRAME_HEAD_LENGTH = 24
@@ -1867,6 +1874,17 @@ object Protocol {
                             readU32(batch, base, available, offset + 4).toInt(),
                             readU16(batch, base, available, offset + 8),
                             readBytes(batch, base, available, offset + 12),
+                        )
+                    }
+                    TAG_REGISTER_STATIC_FONT -> {
+                        requireRecordLength(length, 24, offset)
+                        if (readU32(batch, base, available, offset + 20) != 0L) {
+                            throw ProtocolException("reserved word is not zero", offset + 20)
+                        }
+                        Mutation.RegisterStaticFont(
+                            assetId = readU32(batch, base, available, offset + 4).toInt(),
+                            address = readU64(batch, base, available, offset + 8),
+                            length = readU32(batch, base, available, offset + 16).toInt(),
                         )
                     }
                     TAG_RELEASE_ASSET -> {
@@ -5717,6 +5735,16 @@ pub fn generate_mutation_vector() -> Result<Vec<u8>, ProtocolError> {
             op: crate::schema::MediaOp::Play,
             position_ms: 0,
         },
+        // Neither names memory, so an interpreter given this batch reports both and reads
+        // nothing: the first has a length and no address, the second an address and no length.
+        Mutation::RegisterStaticFont {
+            asset_id: 10,
+            font: crate::asset::StaticBytes::from_wire(0, 0x0001_2345),
+        },
+        Mutation::RegisterStaticFont {
+            asset_id: 11,
+            font: crate::asset::StaticBytes::from_wire(0x0102_0304_0506_0708, 0),
+        },
     ];
     let mut encoder = BatchEncoder::default();
     for mutation in &mutations {
@@ -6633,7 +6661,7 @@ pub fn generate_vector_description() -> String {
   "mutations": {{
     "file": "mutations.bin",
     "description": "One batch covering every record, property value, modifier layout, drawing command, asset, message, notification command, palette entry, text run, split pane property, the HTML and CSS drawing elements, the animations the Renderer plays and code editor record",
-    "recordCount": 231,
+    "recordCount": 233,
     "palette": [
       {{ "role": "Primary", "scheme": "Light", "argb": "ffe8590c" }},
       {{ "role": "Primary", "scheme": "Dark", "argb": "ffff8a4c" }},

@@ -193,8 +193,27 @@ internal fun rewriteSkiaEllipseGradients(bytes: ByteArray): ByteArray {
  * which the cache empties when the font is released, so its caches of loaded fonts do not
  * keep the file after the Host let go of it.
  */
-internal fun decodeFontAsset(bytes: ByteArray): Asset.Font? {
-    val data = Data.makeFromBytes(bytes)
+internal fun decodeFontAsset(bytes: ByteArray): Asset.Font? = fontAsset(bytes, Data.makeFromBytes(bytes))
+
+/**
+ * Reads a font file that is part of the program, [length] bytes at [address], where it is.
+ *
+ * Skia reads the file at that address for as long as a typeface needs it. The byte array here
+ * is for the tables this renderer reads itself, and nothing holds it after this returns.
+ */
+internal fun decodeStaticFontAsset(address: Long, length: Int): StaticFontRead {
+    val data = skiaDataAt(address, length) ?: return StaticFontRead.Unsupported
+    val bytes = data.bytes
+    fontFileProblem(bytes)?.let {
+        data.close()
+        return StaticFontRead.Refused(it)
+    }
+    val font = fontAsset(bytes, data) ?: return StaticFontRead.Refused("this platform's graphics cannot read it")
+    return StaticFontRead.Read(font)
+}
+
+/** The font of the file [data] holds, whose content is [bytes]. Closes [data] where there is none. */
+private fun fontAsset(bytes: ByteArray, data: Data): Asset.Font? {
     val typeface = FontMgr.default.makeFromData(data) ?: run {
         data.close()
         return null
@@ -251,8 +270,8 @@ internal fun decodeFontAsset(bytes: ByteArray): Asset.Font? {
 }
 
 /**
- * Skia's copy of one font file. A typeface already made holds the file itself, so closing
- * the copy here takes nothing from it.
+ * Skia's hold on one font file: a copy of its own, or the place in the program where the file
+ * is. A typeface already made holds the file itself, so closing this one takes nothing from it.
  */
 internal class SkiaFontFile(data: Data) : FontFile {
     private var held: Data? = data

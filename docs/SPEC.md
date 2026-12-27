@@ -1201,8 +1201,8 @@ PR-4의 고정 레이아웃 레코드에는 이미지 바이트가 들어가지 
 5. 등록되지 않은 `asset_id`는 `ProtocolError`입니다(NFR-7). 프로세스를 중단시키지 않습니다.
 6. **프로그램에 들어 있는 글꼴은 복사하지 않고 제자리에서 읽습니다** (NFR-3, [leader 승인] (darkpyonix leader, 2026-12-28, #1376)). 명령 `RegisterStaticFont`(명령 태그 50)는 24바이트 고정 레코드(`tag=50, len=24`)이고, 머리 4바이트 뒤에 `asset_id: u32@4`, `address: u64@8`, `length: u32@16`, `reserved: u32@20`(0이어야 합니다)이 옵니다. 캐시, id, `ReleaseAsset`의 규칙은 `RegisterAsset`과 같습니다.
    - **형이 `&'static [u8]`인 글꼴 파일만 이 길로 갑니다.** 명령에 담는 값을 `'static` 바이트에서만 만들 수 있게 하여 컴파일러가 지킵니다. 실행 중에 읽거나 만든 바이트(`register_owned`), 글꼴이 아닌 에셋, 글꼴 목록은 지금처럼 `RegisterAsset`으로 가고 Renderer가 복사합니다.
-   - **macOS, Linux, Windows의 Renderer가 제자리에서 읽습니다.** iOS, Android, 웹의 Host는 이 명령을 보내지 않고, 그 Renderer는 이 명령을 받으면 `ProtocolError`로 답합니다. 그쪽 글꼴 로더는 파일을 자기 메모리로 읽으므로 얻는 것이 없습니다.
-   - Renderer는 등록할 때 글꼴의 표를 읽으려고 파일을 한 번 훑으며, 그때 만든 사본은 가지고 있지 않습니다. `ReleaseAsset`이나 같은 id의 재등록 뒤에는 그 주소에서 새로 읽지 않습니다. 이미 만든 typeface는 주소를 계속 볼 수 있고, `'static`이므로 안전합니다.
+   - **macOS, Linux, Windows의 Renderer가 제자리에서 읽습니다.** iOS, Android, 웹의 Host는 이 명령을 보내지 않고, 그 Renderer는 이 명령을 받으면 `ProtocolError`로 답합니다. 그쪽 글꼴 로더는 파일을 자기 메모리로 읽으므로 얻는 것이 없습니다. 이 문서에서 글꼴이 `RegisterAsset`으로 간다고 적은 곳(FR-16.4, FR-48)은 위의 세 Host에서 `RegisterStaticFont`로 읽습니다.
+   - Renderer는 등록할 때 글꼴의 표를 읽으려고 파일을 한 번 훑으며, 그때 만든 사본은 가지고 있지 않습니다. `ReleaseAsset`이나 같은 id의 재등록 뒤에는 그 주소에서 새로 읽지 않습니다. 놓은 글꼴을 이름으로 쓰는 글꼴 목록이 남아 있으면 그 목록이 놓일 때까지는 읽을 수 있습니다(`RegisterAsset`의 사본과 같습니다). 이미 만든 typeface는 주소를 계속 볼 수 있고, `'static`이므로 안전합니다.
 
 - `kind`: `Png=1, Jpeg=2, Svg=3, VectorIcon=4`. Renderer가 해석할 수 없는 종류는 `ProtocolError`입니다.
 - **시스템 아이콘 이름을 보내는 경로는 두지 않습니다.** 이름을 보내면 존재 검증이 런타임으로 밀리고, 폰트 패밀리를 뺀 이유(13.7)와 같은 문제가 생깁니다. 디자인 시스템별 기본 아이콘 세트는 Renderer 번들이 소유하고, `VectorIcon` 종류가 그 세트의 **역할**(`Back`, `Close`, `Search` 등 닫힌 enum)을 가리킵니다. 그래야 Cupertino에서는 SF Symbols 모양, Material에서는 Material Symbols 모양이 나옵니다.

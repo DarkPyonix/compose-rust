@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### A font that is part of the application is in memory once
+
+A font registered with `asset` or `lazy_asset`, such as one from `include_bytes!`, was copied into the renderer, so an application held each of its font files twice. On macOS, Linux and Windows the renderer reads such a font where the application has it and keeps no copy. A font registered with `register_owned` is copied as before, because its bytes go away when it is released. Nothing changes in an application's code.
+
 ### A date before 1970 is in the user's time zone on Windows
 
 `local_at` answered in UTC for an instant before 1970 on Windows, so the date could be a day off. It uses the time zone there as it does everywhere else.

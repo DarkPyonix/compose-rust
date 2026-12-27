@@ -1052,6 +1052,10 @@ class NodeTable {
             is Mutation.RegisterAsset ->
                 assets.register(mutation.assetId, mutation.kind, mutation.bytes)?.let(errors::add)
 
+            // A font that is part of the program is read where it is and never copied.
+            is Mutation.RegisterStaticFont ->
+                assets.registerStaticFont(mutation.assetId, mutation.address, mutation.length)?.let(errors::add)
+
             is Mutation.ReleaseAsset -> assets.release(mutation.assetId)?.let(errors::add)
 
             // A sentence to say, not a node to draw. It joins the line; how long it stays

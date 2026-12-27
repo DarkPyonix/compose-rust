@@ -127,6 +127,8 @@ class ProtocolVectorsTest {
                 is Mutation.RequestFocus -> mutation.nodeId !in created && mutation.nodeId != 0
                 is Mutation.Create -> false
                 is Mutation.RegisterAsset -> true
+                // One has no address and the other no length, so both are refused unread.
+                is Mutation.RegisterStaticFont -> true
                 is Mutation.ReleaseAsset -> true
                 // A message names no node, so there is no node for it to have got wrong.
                 is Mutation.ShowMessage -> false
@@ -598,6 +600,18 @@ class ProtocolVectorsTest {
         )
     }
 
+    /** A font named by its address keeps all 64 bits of it, and the decoder does not look there. */
+    @Test
+    fun pr4_static_font_records_decode_from_the_protocol_vectors() {
+        assertEquals(
+            listOf(
+                Mutation.RegisterStaticFont(assetId = 10, address = 0L, length = 0x12345),
+                Mutation.RegisterStaticFont(assetId = 11, address = 0x0102030405060708L, length = 0),
+            ),
+            decodeVector("mutations.bin").filterIsInstance<Mutation.RegisterStaticFont>(),
+        )
+    }
+
     /**
      * The nested scroll and the two properties of its subscription, against the bytes the
      * Host wrote: the header, three words and four floats, 44 bytes, after every older event.
@@ -611,8 +625,9 @@ class ProtocolVectorsTest {
                 Mutation.SetProp(1, PropertyKind.NestedScrollKinds, PropertyValue.Integer(19L)),
             ),
             // The media players' 19 records come after them (two creations, fourteen
-            // properties and three commands), and the web view's 31 after those.
-            mutations.dropLast(19 + 31).takeLast(2),
+            // properties and three commands), then two fonts named by address, and the web
+            // view's 31 after those.
+            mutations.dropLast(19 + 2 + 31).takeLast(2),
             "the two properties come after every older record, and the media records follow",
         )
         val bytes = vectorFile("events.bin").readBytes()

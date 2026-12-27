@@ -206,6 +206,13 @@ internal fun installAndroidAvif() {
 internal fun decodeVectorAsset(bytes: ByteArray): VectorDocument? = SvgDocument.parse(bytes)
 
 /**
+ * Not read here: Android's typefaces are made from a file, so the font would be copied out of the
+ * program whatever it was named by. The Host sends this renderer the bytes.
+ */
+@Suppress("UNUSED_PARAMETER")
+internal fun decodeStaticFontAsset(address: Long, length: Int): StaticFontRead = StaticFontRead.Unsupported
+
+/**
  * Reads a font file into a family, through a file because that is the only door Android
  * offers.
  *

@@ -107,6 +107,17 @@ sealed interface Asset {
     class Bytes(val bytes: ByteArray) : Asset
 }
 
+/** What came of reading a font file where the program has it. */
+internal sealed interface StaticFontRead {
+    class Read(val font: Asset.Font) : StaticFontRead
+
+    /** The file is not one this platform's loader reads. */
+    class Refused(val reason: String) : StaticFontRead
+
+    /** This renderer's fonts are read into memory of their own, so the Host sends the bytes. */
+    data object Unsupported : StaticFontRead
+}
+
 /**
  * One font file, as the platform keeps it, which the platform's font loader reads through
  * rather than holding the file itself.
@@ -290,6 +301,43 @@ class AssetCache {
         val warning = decodeWarning ?: return null
         decodeWarning = null
         return TableError(TableError.UNREADABLE_ASSET, "asset $assetId: $warning")
+    }
+
+    /**
+     * Keeps a font file that is part of the program: [length] bytes at [address], which are
+     * there for as long as the process is. Returns the error to report, or null.
+     *
+     * The id behaves as one given to [register] does. What differs is that no copy of the
+     * file is kept, here or in the graphics library.
+     */
+    internal fun registerStaticFont(assetId: Int, address: Long, length: Int): TableError? {
+        pending.remove(assetId)
+        if (address == 0L || length <= 0) {
+            return TableError(TableError.UNREADABLE_ASSET, "asset $assetId names a font file of $length bytes at $address")
+        }
+        val read = try {
+            decodeStaticFontAsset(address, length)
+        } catch (error: Throwable) {
+            if (error is InterruptedException) throw error
+            StaticFontRead.Refused(error.message ?: "unreadable")
+        }
+        return when (read) {
+            StaticFontRead.Unsupported -> TableError(
+                TableError.UNSUPPORTED_ASSET,
+                "asset $assetId is a font named by its address, which this renderer does not read: send its bytes",
+            )
+            is StaticFontRead.Refused ->
+                TableError(TableError.UNREADABLE_ASSET, "asset $assetId could not be read as Font: ${read.reason}")
+            is StaticFontRead.Read -> {
+                val replaced = entries.put(assetId, read.font)
+                if (replaced is Asset.Font) letGoOfFiles(replaced)
+                holding.remove(assetId)
+                // The id may have been a font list until now.
+                lazyStacks.remove(assetId)
+                remakeStacksNaming(assetId)
+                null
+            }
+        }
     }
 
     // What the decoder could not honour in an asset it still read, for the registration
