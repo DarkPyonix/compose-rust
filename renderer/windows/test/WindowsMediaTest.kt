@@ -4,7 +4,6 @@ package dev.darkpyonix.composerust.test
 
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toPixelMap
-import dev.darkpyonix.composerust.foundation.MediaEngine
 import dev.darkpyonix.composerust.foundation.MediaSourceSpec
 import dev.darkpyonix.composerust.protocol.MediaErrorCode
 import dev.darkpyonix.composerust.ui.platform.MediaFoundation
@@ -54,7 +53,7 @@ class WindowsMediaTest {
     private fun said(events: RecordedEvents) =
         "said ${events.said}, ${events.failureMessage}; ${platform.windows.waveOutGetNumDevs()} sound outputs"
 
-    private fun opened(video: Boolean, source: MediaSourceSpec, events: RecordedEvents): MediaEngine {
+    private fun opened(video: Boolean, source: MediaSourceSpec, events: RecordedEvents): WindowsMediaEngine {
         val engine = WindowsMediaEngine(video = video, events = events)
         engine.open(source)
         spin(5.0) { engine.poll(); "ready" in events.said || events.failure != null }
@@ -158,6 +157,7 @@ class WindowsMediaTest {
         engine.seek(1500)
         spin(2.0) { engine.poll(); abs(engine.positionMs - 1500) <= 100 }
         assertTrue(abs(engine.positionMs - 1500) <= 100, "position ${engine.positionMs}")
+        println("fr96 sound windows: ready with silent=${engine.silent}")
         engine.setMuted(true)
         engine.play()
         spin(3.0) { engine.poll(); "ended" in events.said }
@@ -173,6 +173,7 @@ class WindowsMediaTest {
         val engine = opened(video = true, bytes = MediaFixtures.clipWithSound, events = events)
         assertTrue("ready" in events.said, said(events))
         assertEquals(1, events.said.count { it == "ready" }, said(events))
+        println("fr96 video with sound windows: ready with silent=${engine.silent}")
         assertEquals(MediaFixtures.CLIP_WIDTH, events.width)
         engine.play()
         spin(4.0) { engine.poll(); "ended" in events.said }
