@@ -1,13 +1,18 @@
 package dev.darkpyonix.composerust.android
 
+import android.graphics.Rect
+import android.graphics.RenderNode
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import android.view.Choreographer
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toPixelMap
+import dev.darkpyonix.composerust.foundation.pictureSize
 import dev.darkpyonix.composerust.test.ImageFixtures
 import dev.darkpyonix.composerust.ui.node.Asset
 import dev.darkpyonix.composerust.ui.node.AssetCache
@@ -20,6 +25,11 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
+import java.nio.ByteBuffer
+import java.util.zip.CRC32
+import java.util.zip.DeflaterOutputStream
 import kotlin.coroutines.resume
 import kotlin.math.abs
 
@@ -66,6 +76,9 @@ class ImageProbeActivity : ComponentActivity() {
                 "fr16_8_kind_and_header_must_agree" to ::fr16_8_kind_and_header_must_agree,
                 "fr16_8_avif_draws_on_every_target" to ::fr16_8_avif_draws_on_every_target,
                 "fr16_8_avif_falls_back_to_the_bundled_decoder" to ::fr16_8_avif_falls_back_to_the_bundled_decoder,
+                "fr16_a_picture_too_large_to_draw_is_drawn_smaller" to ::fr16_a_picture_too_large_to_draw_is_drawn_smaller,
+                "fr16_an_animation_too_large_to_draw_is_drawn_smaller" to
+                    ::fr16_an_animation_too_large_to_draw_is_drawn_smaller,
             )
             log("API ${Build.VERSION.SDK_INT}")
             for ((name, run) in cases) {
@@ -166,7 +179,91 @@ class ImageProbeActivity : ComponentActivity() {
         avifLooksLikeThePng("the bundled decoder")
     }
 
+    /**
+     * Drawn as a window draws, into a display list. Android refuses a bitmap over its limit
+     * there, by throwing; in a window that throw ends the application.
+     */
+    private fun drawsInAWindow(bitmap: ImageBitmap): Throwable? {
+        val node = RenderNode("picture").apply { setPosition(0, 0, 16, 16) }
+        return try {
+            node.beginRecording().drawBitmap(bitmap.asAndroidBitmap(), null, Rect(0, 0, 16, 16), null)
+            null
+        } catch (refused: RuntimeException) {
+            refused
+        } finally {
+            node.endRecording()
+        }
+    }
+
+    /** 8,000 pixels a side are 256 MB decoded. The left half is red and the right half blue. */
+    fun fr16_a_picture_too_large_to_draw_is_drawn_smaller() {
+        val (asset, error) = registered(PNG, largePng(LARGE))
+        check(error == null, "registers without complaint (${error?.message})")
+        val raster = asset as? Asset.Raster ?: return check(false, "is a raster picture")
+        val refused = drawsInAWindow(raster.bitmap)
+        check(refused == null, "is drawn in a window ($refused)")
+        check(pictureSize(raster) == Size(LARGE.toFloat(), LARGE.toFloat()), "keeps its size in the layout (${pictureSize(raster)})")
+        val bitmap = raster.bitmap.asAndroidBitmap()
+        val (left, right) = bitmap.width / 4 to bitmap.width * 3 / 4
+        val middle = bitmap.height / 2
+        check(
+            bitmap.getPixel(left, middle) == 0xFFFF0000.toInt() && bitmap.getPixel(right, middle) == 0xFF0000FF.toInt(),
+            "shows the whole picture",
+        )
+    }
+
+    fun fr16_an_animation_too_large_to_draw_is_drawn_smaller() {
+        val (asset, error) = registered(GIF, largeGif(LARGE))
+        check(error == null, "registers without complaint (${error?.message})")
+        val raster = asset as? Asset.Raster ?: return check(false, "is a raster picture")
+        check(raster.animation != null, "has its frames")
+        val refused = drawsInAWindow(raster.bitmap)
+        check(refused == null, "its first frame is drawn in a window ($refused)")
+        check(pictureSize(raster) == Size(LARGE.toFloat(), LARGE.toFloat()), "keeps its size in the layout (${pictureSize(raster)})")
+    }
+
     companion object {
+        const val LARGE = 8000
+
+        /** A PNG of [side] pixels a side in two colours, one bit a pixel, so it is made without its pixels. */
+        private fun largePng(side: Int): ByteArray {
+            val rowBytes = side / 8
+            val row = ByteArray(1 + rowBytes) { if (it > rowBytes / 2) 0xFF.toByte() else 0 }
+            val pixels = ByteArrayOutputStream()
+            DeflaterOutputStream(pixels).use { out -> repeat(side) { out.write(row) } }
+            val out = ByteArrayOutputStream()
+            val data = DataOutputStream(out)
+            data.write(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A))
+            fun chunk(type: String, body: ByteArray) {
+                val named = type.toByteArray(Charsets.US_ASCII) + body
+                data.writeInt(body.size)
+                data.write(named)
+                data.writeInt(CRC32().apply { update(named) }.value.toInt())
+            }
+            val header = ByteBuffer.allocate(13).putInt(side).putInt(side).put(byteArrayOf(1, 3, 0, 0, 0)).array()
+            chunk("IHDR", header)
+            chunk("PLTE", byteArrayOf(0xFF.toByte(), 0, 0, 0, 0, 0xFF.toByte()))
+            chunk("IDAT", pixels.toByteArray())
+            chunk("IEND", ByteArray(0))
+            return out.toByteArray()
+        }
+
+        /** A GIF of [side] pixels a side with two frames, each of one pixel in the corner. */
+        private fun largeGif(side: Int): ByteArray {
+            val out = ByteArrayOutputStream()
+            fun bytes(vararg values: Int) = values.forEach(out::write)
+            out.write("GIF89a".toByteArray(Charsets.US_ASCII))
+            bytes(side and 0xFF, side shr 8, side and 0xFF, side shr 8, 0x80, 0, 0)
+            bytes(0xFF, 0, 0, 0, 0, 0xFF)
+            repeat(2) {
+                bytes(0x21, 0xF9, 4, 0, 10, 0, 0, 0)
+                bytes(0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0)
+                bytes(2, 2, 0x44, 0x01, 0)
+            }
+            bytes(0x3B)
+            return out.toByteArray()
+        }
+
         const val TAG = "DxcImageProbe"
     }
 }
