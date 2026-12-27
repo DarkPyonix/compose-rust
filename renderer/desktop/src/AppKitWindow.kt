@@ -59,6 +59,7 @@ import org.thisisthepy.compose.window.graalvm.macos.registerFrameCallback
 import org.thisisthepy.compose.window.graalvm.macos.setAppearanceCode
 import org.thisisthepy.compose.window.graalvm.macos.setApplicationIcon
 import org.thisisthepy.compose.window.graalvm.macos.setPointerShape
+import org.thisisthepy.compose.window.graalvm.macos.setTitle
 import org.thisisthepy.compose.window.graalvm.macos.setTitleBarHeight
 import org.thisisthepy.compose.window.graalvm.macos.ACCESSIBILITY_ACTION_EVENT
 import org.thisisthepy.compose.window.graalvm.macos.takeAccessibilityArgument
@@ -164,7 +165,7 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
     )
     singleWindow.attach()
     val asked = host.table.window
-    val options = nativeWindowOptions(host, backdropSupported = true)
+    val options = nativeWindowOptions(singleWindow, backdropSupported = true)
     val backdrop = options.backdrop
     val minimum = contentMinimum(options.minWidth, options.minHeight)
     configureNativeWindow(
@@ -299,6 +300,7 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
                     caption.value.copy(fullSize = asked?.chrome == Chrome.FullSize),
                     actions = null,
                     session = singleWindow,
+                    setTitle = window::setTitle,
                 )
             }
         }
