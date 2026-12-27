@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### The last window leaves the screen when `launch()` returns on macOS
+
+An application that did other work after `launch()` returned kept its last window on the screen until the process ended. The window is now gone when `launch()` returns, also after a quit with windows open (#1365).
+
 ### Cells of equal size, whatever is in them
 
 A weighted child that states a minimum on the axis it is stacked along gets that as its floor, where its content's minimum size used to win: `min_width(0.0).weight(1.0)` in a `Row` is CSS's `flex: 1; min-width: 0`, and `min_height` does the same in a `Column`. A child that states none still keeps its longest word (#1386).

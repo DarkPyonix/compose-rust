@@ -254,7 +254,8 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
 
     endLoopWhenClosed(window.window)
     application.activateIgnoringOtherApps(true)
-    application.run()
+    // Returns with the windows off the screen: the process may go on after `launch` returns.
+    MacosApplicationLoop.run()
     // What this application posted is taken back: a notification left behind would point at work
     // no process knows about.
     host.table.notifications.shutdown()

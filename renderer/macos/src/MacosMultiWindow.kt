@@ -138,7 +138,8 @@ internal fun runWindows(application: NSApplication, host: ComposeRustHost, asked
     }
 
     application.activateIgnoringOtherApps(true)
-    application.run()
+    // Returns with the windows off the screen: the process may go on after `launch` returns.
+    MacosApplicationLoop.run()
     restore.loopEnded(byQuit = MacosApplicationLoop.quitRequested, open = openRestoreKeys(host))
     host.table.notifications.shutdown()
     return 0
