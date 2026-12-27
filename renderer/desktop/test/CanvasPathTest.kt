@@ -1,11 +1,13 @@
 package dev.darkpyonix.composerust.test
 
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.registerSkikoComposeImplementation
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
@@ -55,8 +57,13 @@ import kotlin.test.assertTrue
  * Everything draws at a density of 1, so a dp is a pixel and a coordinate on the wire is a
  * pixel in the captured image.
  */
-@OptIn(ExperimentalTestApi::class)
+@OptIn(ExperimentalTestApi::class, InternalComposeUiApi::class)
 class CanvasPathTest {
+    init {
+        // Something here draws before any scene is open, and a scene or a window is what fills
+        // the registry that graphics reach Skia through. Idempotent.
+        registerSkikoComposeImplementation()
+    }
 
     @Test
     fun fr17_path_vector_decodes_the_same_on_both_sides() {

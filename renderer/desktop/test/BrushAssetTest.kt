@@ -1,5 +1,6 @@
 package dev.darkpyonix.composerust.test
 
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -11,6 +12,7 @@ import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.registerSkikoComposeImplementation
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import dev.darkpyonix.composerust.design.HostPlatform
@@ -33,7 +35,14 @@ import kotlin.test.assertTrue
  * The bytes are this project's own layout rather than a file format, because no platform
  * stores a list of stops as a document and a format would be a parser to keep.
  */
+@OptIn(InternalComposeUiApi::class)
 class BrushAssetTest {
+
+    init {
+        // No scene or window is open here, and one of them is what fills the registry that
+        // graphics reach Skia through. Idempotent.
+        registerSkikoComposeImplementation()
+    }
 
     private fun linear(vararg stops: Pair<Float, Int>): ByteArray =
         brushBytes(KIND_LINEAR, floatArrayOf(0.5f, 0f, 0.5f, 1f), *stops)

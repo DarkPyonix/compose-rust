@@ -1,11 +1,13 @@
 package dev.darkpyonix.composerust.test
 
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.registerSkikoComposeImplementation
 import androidx.compose.ui.unit.LayoutDirection
 import dev.darkpyonix.composerust.foundation.NativeRect
 import dev.darkpyonix.composerust.foundation.OsMenuEntry.Item
@@ -32,7 +34,14 @@ import kotlin.test.assertSame
  * `PopupMenuEntry` list: [forkPopupMenuEntries] and [forkPopupMenuAnchor] are the
  * whole translation, shared by the Kotlin/Native and GraalVM windows of both systems.
  */
+@OptIn(InternalComposeUiApi::class)
 class ForkOsMenuTest {
+
+    init {
+        // No scene or window is open here, and one of them is what fills the registry that
+        // graphics reach Skia through. Idempotent.
+        registerSkikoComposeImplementation()
+    }
 
     private val entries = listOf(
         Item(id = 1, label = "Open", shortcutLabel = "Ctrl+O"),
