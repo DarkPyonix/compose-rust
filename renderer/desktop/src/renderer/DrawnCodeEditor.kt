@@ -548,7 +548,7 @@ private fun DrawnSurface(
     state.padBottomPx = padBottomPx
     val extent = rows.totalPx(rowPx) + padTopPx + padBottomPx - viewportHeight
     SideEffect { vertical.max = extent }
-    val digitWidth = remember(look.textStyle) { measurer.measure("0", look.textStyle).size.width }
+    val digitWidth = remember(look) { measurer.measure(look.inFonts("0"), look.textStyle).size.width }
     val markColumn = if (model.hasOrdinaryMarks) rowPx else 0
     val foldColumn = density.foldColumnWidthPx(model, look, rowPx)
     val gutterWidth = (
@@ -871,7 +871,7 @@ private fun DrawScope.drawLines(
             }
         }
         lenses[line]?.let { row ->
-            val label = state.measurer!!.measure(row.joinToString("  |  ") { it.text }, state.style.copy(color = look.lens))
+            val label = state.measurer!!.measure(look.inFonts(row.joinToString("  |  ") { it.text }), state.style.copy(color = look.lens))
             drawText(label, topLeft = Offset(state.textLeft, top - rowPx))
         }
         for (other in model.secondary) {
@@ -928,7 +928,7 @@ private fun DrawScope.drawLines(
         val divider = gutterDividerPx(look)
         if (look.lineNumbers) {
             val number = state.measurer!!.measure(
-                (line + 1).toString(),
+                look.inFonts((line + 1).toString()),
                 state.style.copy(
                     color = if (line == selection.caret.line) look.currentLineNumber else look.lineNumber,
                     fontFeatureSettings = look.lineNumberFeatures,
@@ -959,7 +959,7 @@ private fun DrawScope.drawLines(
         val text = rows.zoneText(index).substringBefore('\n')
         if (text.isEmpty()) continue
         val top = rows.zoneTopPx(index, state.rowPx).toFloat()
-        val label = state.measurer!!.measure(text, state.style.copy(color = look.lens), softWrap = false)
+        val label = state.measurer!!.measure(look.inFonts(text), state.style.copy(color = look.lens), softWrap = false)
         drawText(label, topLeft = Offset(state.textLeft, top + (rowPx - label.size.height) / 2))
     }
 }

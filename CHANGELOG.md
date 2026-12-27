@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### A `CodeEditor` uses the font stack of its type role
+
+A code editor with no font list of its own now takes the stack the theme sets its role in, as a `Text` does. Before, a stack with a lazy first family was never asked for, so an editor that opened with the application showed its code in a font of the machine. Letters the first family lacks come from the next one, and line numbers and lenses are set in the same faces (#1354).
+
 ### Text of any length is drawn
 
 A word with nowhere to break, such as 20,000 letters of base64 or JSON on one line, ended the application, because it was wider than a layout constraint can say (262,142 pixels). Such a word, and a line of that width in text that does not wrap, is now broken where its line ends. The string itself does not change, so a copy is the original. A box taller than that limit is drawn too. (#1332)
