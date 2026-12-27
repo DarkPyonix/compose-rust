@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Windows: the caption buttons are at the top of the window
+
+In the default title bar the three buttons were drawn 6 dp below the top edge, so a press in the top right corner of a maximised window did not close it. They are at the top now, and the maximise button is the same rectangle Windows shows Snap Layouts for (#1413).
+
+### The code editor follows text that comes without a key
+
+Text from a soft keyboard or an input method could move the caret below the visible lines and leave the view behind. The view now follows it, as it follows a key (#1414).
+
 ### Compose fork moved to 1.13.0-rc01-ext.3
 
 The renderer now builds with the Compose fork's `1.13.0-rc01-ext.3` release (`3bf0a85`). The Compose sources and the windows are the ones of the pin before it; the fork's design system libraries are new, and the renderer does not use them yet. The version is published to local Maven repositories only, so a build of the renderer publishes it there first, as before.

@@ -12,6 +12,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.runComposeUiTest
@@ -155,6 +156,38 @@ class CodeEditorCaretFollowTest {
 
             // Up past the top, back to the first line.
             for (line in 2 * SHOWN - 2 downTo 0) press(Key.DirectionUp, line)
+        }
+    }
+
+    /**
+     * New lines sent as text alone, as a soft keyboard sends them, until the caret is past the
+     * last line the view showed. The caret's line stays in view, with no key ever pressed.
+     */
+    @Test
+    fun fr38_text_without_a_key_keeps_the_whole_caret_line_in_view() {
+        defaultCodeEditorPath = CodeEditorPath.Windowed
+        runComposeUiTest {
+            val connection = FakeHostConnection(editor())
+            val host = show(connection)
+            val model = host().table.node(EDITOR)!!.code!!
+            val box = onNodeWithTag(nodeTestTag(EDITOR)).getUnclippedBoundsInRoot()
+            val field = onNodeWithTag(CODE_EDITOR_FIELD_TAG, useUnmergedTree = true)
+            field.requestFocus()
+            waitForIdle()
+            connection.scheduleFrame(listOf(Mutation.SetSelection(EDITOR, 0, 0, 0, 0, 0)))
+            host().renderFrame(0L)
+            waitForIdle()
+            for (line in 1..2 * SHOWN) {
+                field.performTextInput("\n")
+                waitForIdle()
+                assertEquals(line, model.selection.caret.line, "the caret is not on line $line")
+                val rect = connection.nodeEvents.filterIsInstance<HostEvent.CaretRect>().last()
+                assertEquals(line, rect.line, "the caret on line $line was not reported")
+                assertTrue(
+                    rect.y >= box.top.value - 0.5f && rect.y + rect.height <= box.bottom.value + 0.5f,
+                    "line $line is at ${rect.y} to ${rect.y + rect.height}, outside the editor's ${box.top} to ${box.bottom}",
+                )
+            }
         }
     }
 
