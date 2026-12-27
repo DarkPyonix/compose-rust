@@ -77,10 +77,15 @@ import platform.AppKit.NSTerminateNow
 import platform.AppKit.NSWindow
 import platform.AppKit.NSWindowStyleMaskClosable
 import platform.AppKit.NSWindowStyleMaskTitled
+import platform.CoreGraphics.CGWindowListCopyWindowInfo
+import platform.CoreGraphics.kCGNullWindowID
+import platform.CoreGraphics.kCGWindowListOptionOnScreenOnly
+import platform.Foundation.CFBridgingRelease
 import platform.Foundation.NSDate
 import platform.Foundation.NSDefaultRunLoopMode
 import platform.Foundation.NSRunLoop
 import platform.Foundation.NSMakeRect
+import platform.Foundation.NSNumber
 import platform.Foundation.NSTimer
 import platform.Foundation.dateWithTimeIntervalSinceNow
 import platform.Foundation.runMode
@@ -149,6 +154,15 @@ private fun config(
 )
 
 private fun PlatformWindow.native() = (this as MacosPlatformWindow).nativeWindow
+
+/**
+ * Whether the window server is showing window [number]. AppKit says a window is not visible from
+ * the moment it is ordered out, while it still fades.
+ */
+private fun onScreen(number: Long): Boolean {
+    val windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID)) as? List<*>
+    return windows.orEmpty().any { ((it as? Map<*, *>)?.get("kCGWindowNumber") as? NSNumber)?.longValue == number }
+}
 
 private fun PlatformWindow.visible() = native().visible
 
@@ -754,7 +768,7 @@ class MacosMultiWindowTest {
                 MacosApplicationLoop.end()
             },
         )
-        NSApplication.sharedApplication().run()
+        MacosApplicationLoop.run()
         timers.forEach { it.invalidate() }
         return !gaveUp
     }
@@ -771,6 +785,27 @@ class MacosMultiWindowTest {
         window.releasedWhenClosed = false
         endLoopWhenClosed(window)
         assertTrue(endsTheLoop { window.performClose(null) }, "the red button ends an application of one window")
+    }
+
+    /**
+     * The last window closes and the loop ends in the same turn, as `on_last_window_closed(Exit)`
+     * does. The application may go on after that, so nothing of the window is left on the screen.
+     */
+    @Test
+    fun fr53_the_last_window_is_off_the_screen_when_the_loop_returns() {
+        NSApplication.sharedApplication()
+        val backend = MacosWindowBackend(scene = { _, _, _, _ -> {} })
+        val window = assertNotNull(backend.open(config(1), Recorder())) as MacosPlatformWindow
+        val number = window.nativeWindow.windowNumber
+        var shown = false
+        val ended = endsTheLoop {
+            shown = onScreen(number)
+            window.close()
+            MacosApplicationLoop.end()
+        }
+        assertTrue(ended)
+        assertTrue(shown, "the window server shows the window while the loop runs")
+        assertFalse(onScreen(number), "and no longer once the loop has returned")
     }
 
     @Test

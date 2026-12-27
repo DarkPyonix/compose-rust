@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### The last window leaves the screen when `launch()` returns on macOS
+
+An application that did other work after `launch()` returned kept its last window on the screen until the process ended. The window is now gone when `launch()` returns, also after a quit with windows open (#1365).
+
 ### Media on Windows keeps the position asked for as it opens
 
 A seek sent before the player was ready was lost when the machine had no sound output, because the media is opened a second time there. The player now goes to that position once the media is known, and media that has to be opened again goes on from where it was (#1326).
