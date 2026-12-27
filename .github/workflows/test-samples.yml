@@ -469,6 +469,25 @@ jobs:
           python .github/scripts/check-sample-velopack-hooks.py \
             --bin-dir target/release --built built.txt --exe-suffix "$suffix"
 
+      - name: A screen reader finds the owner-checks controls (Windows)
+        # Another process reads the names, kinds and states of the "Screen reader" screen
+        # through UI Automation, and switches a switch there. On the sample just built, before
+        # packaging, so a wrong tree is told apart from a wrong package.
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! grep -qx owner-checks built.txt; then
+            if grep -qx owner-checks skipped.txt; then
+              echo "::error title=Windows accessibility::owner-checks did not build, so nothing was read"
+              exit 1
+            fi
+            echo "owner-checks was not asked for"
+            exit 0
+          fi
+          powershell -NoProfile -ExecutionPolicy Bypass \
+            -File .github/scripts/windows-uia-check.ps1 target/release/sample-owner-checks.exe
+
       - name: Package each sample
         # On every desktop platform a sample is one executable with the renderer inside it,
         # and that file is the whole archive.
