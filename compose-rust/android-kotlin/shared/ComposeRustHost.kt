@@ -220,7 +220,10 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
             report(event)
             return 0L
         }
-        if (isForGoneNode(event.nodeId, event.handlerId)) return 0L
+        // A platform view gives the focus back as its node goes, and that is always said: the
+        // Host was told the view has it, and accepts this from a node it has removed.
+        val isFocusGivenBack = event is HostEvent.NativeViewFocus && !event.focused
+        if (!isFocusGivenBack && isForGoneNode(event.nodeId, event.handlerId)) return 0L
         // A plain local: `applyTransaction` is inlined, so the call below writes it directly
         // rather than through a captured, heap-allocated reference.
         var result = 0L
