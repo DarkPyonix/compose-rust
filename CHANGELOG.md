@@ -2,13 +2,37 @@
 
 ## Unreleased
 
+### Two parts of an application can show the same picture and let go of it apart
+
+`asset::hold` registers bytes and returns an `AssetHold`. The picture stays while any hold on the same bytes is left. Before, two parts that registered the same bytes shared one id, and `release_owned` from one took the picture from the other. `asset`, `register_owned` and their releases work as before when nothing holds the bytes.
+
+### An exported preview draws text in a font set aside
+
+A preview drawn without a window left text empty when its font came from `lazy_asset`, and reported success. The preview now carries those fonts. A window still asks for them when it needs them (#1387).
+
+### A grid or a row of empty items settles
+
+A `LazyGrid` or `LazyRow` whose items in view all measured nothing asked the application for one window after another for as long as it was on screen, and kept the window's thread busy. It now keeps the window it has, as `LazyColumn` does (#58).
+
+### An application built on an Intel Mac can be packaged
+
+`packager-macos` signed the main executable before the other code in the bundle. macOS refuses that while the other code has no signature, and the linker signs only what it makes for Apple silicon, so an application with a renderer library built for Intel ended in "code object is not signed at all". The other code is signed first now.
+
+### Video on Windows no longer takes the window's time
+
+Converting and copying each picture of a 1080p video held the window's thread for about four milliseconds. One media thread now owns every player and converts the pictures, and the window draws them from that memory without a copy. Play, pause and seek take effect a moment after the call. The picture shown after a seek is never one from before it (#1327).
+
 ### Media on Windows keeps the position asked for as it opens
 
-A seek sent before the player was ready was lost when the machine had no sound output, because the media is opened a second time there. The player now goes to that position once the media is known, and media that has to be opened again goes on from where it was (#1326).
+A seek sent before the player was ready could be lost. The player now goes to that position once the media is known (#1326).
 
 ### A date before 1970 is in the user's time zone on Windows
 
 `local_at` answered in UTC for an instant before 1970 on Windows, so the date could be a day off. It uses the time zone there as it does everywhere else.
+
+### A macOS application packed with Velopack says what `Dioxus.toml` says
+
+`package-velopack.py` left the category, the minimum macOS version and the copyright of `Dioxus.toml` out of the application, while `package-macos` wrote them. Both write them now. It also refuses an application that loads a library from outside its bundle, which would not start on another Mac.
 
 ### A `CodeEditor` uses the font stack of its type role
 
@@ -61,6 +85,10 @@ The macOS, Linux and Windows renderers copy a registered font file into Skia onc
 ### Variables with the project's old name are no longer read
 
 `DIOXUS_COMPOSE_RENDERER_DIR`, `DIOXUS_COMPOSE_CACHE_DIR` and `DIOXUS_COMPOSE_AUTOEXIT_MS` do nothing now. Use `COMPOSE_RUST_RENDERER_DIR`, `COMPOSE_RUST_CACHE_DIR` and `COMPOSE_RUST_AUTOEXIT_MS`. The build warned about the first two since the rename.
+
+### A sound plays silently on Windows where there is nothing to play it on
+
+An `AudioPlayer!` on a machine with no sound output, such as a virtual machine or a remote session, failed with `Unsupported`. It now plays without being heard: it reports ready and its length, the time passes, and it ends or loops as it does anywhere. ([#1326](https://github.com/DarkPyonix/compose-rust/issues/1326))
 
 ### Linux video is drawn from the player's own memory
 

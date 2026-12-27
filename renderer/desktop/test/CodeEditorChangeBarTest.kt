@@ -1,11 +1,13 @@
 package dev.darkpyonix.composerust.test
 
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.registerSkikoComposeImplementation
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.text.TextMeasurer
@@ -98,8 +100,14 @@ private fun modelWith(text: String, vararg marks: Triple<Int, Int, Int>): CodeEd
 
 private val lines = (0 until 6).joinToString("\n") { "l$it" }
 
-@OptIn(ExperimentalTestApi::class)
+@OptIn(ExperimentalTestApi::class, InternalComposeUiApi::class)
 class CodeEditorChangeBarTest {
+    init {
+        // Something here draws before any scene is open, and a scene or a window is what fills
+        // the registry that graphics reach Skia through. Idempotent.
+        registerSkikoComposeImplementation()
+    }
+
     /** Draws the gutter adornments of the first [rows] lines into a bitmap, one row per line. */
     private fun render(model: CodeEditorModel, rows: Int = 6): androidx.compose.ui.graphics.PixelMap {
         var measurer: TextMeasurer? = null

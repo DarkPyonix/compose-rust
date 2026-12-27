@@ -19,7 +19,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-latest]
+        # Python that lays out bundles: any Mac will do, and the arm64 ones are scarce.
+        os: [macos-15-intel, ubuntu-latest]
     steps:
       - uses: actions/checkout@v4
 
@@ -38,6 +39,7 @@ jobs:
   # Velopack wants the two at the same version.
   velopack-macos:
     name: Velopack packaging and self-update (macos-latest)
+    # Apple silicon: only there does macOS refuse to start a program whose signature an update broke.
     runs-on: macos-latest
     env:
       VPK_VERSION: '1.2.161'
