@@ -335,8 +335,28 @@ internal fun longestWordWidth(
     fontResolver: androidx.compose.ui.text.font.FontFamily.Resolver,
 ): Int = if (input.softWrap && (input.wordBreak == null || input.wordBreak == WordBreak.Normal) && input.overflowWrap != OverflowWrap.Anywhere) {
     val words = resolveText(input, theme, assets, density, fontResolver, intrinsicWordBreak = WordBreak.KeepAll)
-    kotlin.math.ceil(MultiParagraphIntrinsics(words.text, words.style, words.placeholders, density, fontResolver).minIntrinsicWidth).toInt()
+    wholeWordWidth(kotlin.math.ceil(MultiParagraphIntrinsics(words.text, words.style, words.placeholders, density, fontResolver).minIntrinsicWidth).toInt())
 } else 0
+
+/**
+ * The width a word [pixels] wide is kept whole at, or 0 for one no layout can hold: 20,000
+ * letters of base64 or of JSON on one line are more than a layout constraint can say, and
+ * asking for that width ends the composition. Such a word is broken where its line ends, so
+ * it has no width of its own to keep.
+ */
+private fun wholeWordWidth(pixels: Int): Int = if (pixels > WIDEST_LINE) 0 else pixels
+
+/**
+ * Measures a text, whose line ends at [WIDEST_LINE] where its parent sets no end to it. Its
+ * parents add that width up and hand it back as a constraint, which has to be able to say it.
+ */
+private fun Measurable.measureText(constraints: Constraints): androidx.compose.ui.layout.Placeable = measure(
+    if (!constraints.hasBoundedWidth && maxIntrinsicWidth(constraints.maxHeight) > WIDEST_LINE) {
+        Constraints.fitPrioritizingWidth(constraints.minWidth, WIDEST_LINE, constraints.minHeight, constraints.maxHeight)
+    } else {
+        constraints
+    },
+)
 
 /**
  * Whether a text is laid out no narrower than its longest word, even where its parent leaves
@@ -418,12 +438,15 @@ private open class WordFloorNode(var width: Int) : Modifier.Node(), LayoutModifi
     }
 
     override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
-        val placeable = measurable.measure(constraints)
+        val placeable = measurable.measureText(constraints)
         return layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
     }
 
     override fun IntrinsicMeasureScope.minIntrinsicWidth(measurable: IntrinsicMeasurable, height: Int): Int =
-        maxOf(width, measurable.minIntrinsicWidth(height))
+        maxOf(width, wholeWordWidth(measurable.minIntrinsicWidth(height)))
+
+    override fun IntrinsicMeasureScope.maxIntrinsicWidth(measurable: IntrinsicMeasurable, height: Int): Int =
+        measurable.maxIntrinsicWidth(height).coerceAtMost(WIDEST_LINE)
 }
 
 /**
@@ -444,12 +467,18 @@ private class KeptWordsNode(width: Int) : WordFloorNode(width), DrawModifierNode
 
     override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
         val floor = if (constraints.hasBoundedWidth) {
-            maxOf(width, measurable.minIntrinsicWidth(constraints.maxHeight))
+            maxOf(width, wholeWordWidth(measurable.minIntrinsicWidth(constraints.maxHeight)))
         } else {
             0
         }
         val wide = floor > constraints.maxWidth
-        val placeable = measurable.measure(if (wide) constraints.copy(maxWidth = floor) else constraints)
+        val placeable = if (wide) {
+            measurable.measure(
+                Constraints.fitPrioritizingWidth(constraints.minWidth, floor, constraints.minHeight, constraints.maxHeight),
+            )
+        } else {
+            measurable.measureText(constraints)
+        }
         val shown = constraints.constrainWidth(placeable.width)
         val nowClipped = placeable.width > shown
         // The reported size changing redraws the node, but whether it clips can change at
@@ -472,7 +501,12 @@ private class KeptWordsNode(width: Int) : WordFloorNode(width), DrawModifierNode
 private class LaidOutAt(private val width: Int) : LayoutModifier {
     override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): androidx.compose.ui.layout.MeasureResult {
         val placeable = measurable.measure(
-            constraints.copy(minWidth = minOf(constraints.minWidth, width), maxWidth = maxOf(width, constraints.minWidth)),
+            Constraints.fitPrioritizingWidth(
+                minOf(constraints.minWidth, width),
+                maxOf(width, constraints.minWidth),
+                constraints.minHeight,
+                constraints.maxHeight,
+            ),
         )
         return layout(constraints.constrainWidth(placeable.width), constraints.constrainHeight(placeable.height)) {
             placeable.placeRelative(0, 0)
@@ -483,11 +517,14 @@ private class LaidOutAt(private val width: Int) : LayoutModifier {
 /** The narrowest width of a text that may break anywhere: [width], not its longest token. */
 private class MinContentWidth(private val width: Int) : LayoutModifier {
     override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints) =
-        measurable.measure(constraints).let { placeable ->
+        measurable.measureText(constraints).let { placeable ->
             layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
         }
 
     override fun IntrinsicMeasureScope.minIntrinsicWidth(measurable: IntrinsicMeasurable, height: Int): Int = width
+
+    override fun IntrinsicMeasureScope.maxIntrinsicWidth(measurable: IntrinsicMeasurable, height: Int): Int =
+        measurable.maxIntrinsicWidth(height).coerceAtMost(WIDEST_LINE)
 }
 
 /**

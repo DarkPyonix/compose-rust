@@ -311,7 +311,7 @@ internal fun resolveText(
     return ResolvedText(
         text = text,
         style = style,
-        softWrap = input.softWrap,
+        softWrap = input.softWrap || lineTooWide(input, text, style, placeholders, density, fontFamilyResolver),
         maxLines = input.maxLines,
         overflow = input.overflow,
         placeholders = placeholders,
@@ -326,6 +326,30 @@ internal fun resolveText(
         keepWords = input.softWrap && input.overflowWrap == OverflowWrap.Normal && mode != BreakMode.BreakAll,
     )
 }
+
+/**
+ * The widest a line of text is laid out, in pixels: the most a layout constraint can say,
+ * 18 bits less the two values it keeps for itself.
+ */
+internal const val WIDEST_LINE = 262_142
+
+/** A line this short is not wider than [WIDEST_LINE] at any size text is read at, so it is not measured. */
+private const val SHORT_LINE = 1_024
+
+/**
+ * Whether a text that does not wrap has a line wider than a layout can hold. That line is
+ * broken after all: cut at the limit, the rest of it could not be read or reached. A text cut
+ * to a number of lines is left as it is, because what does not fit it is meant to be cut.
+ */
+private fun lineTooWide(
+    input: TextInput,
+    text: AnnotatedString,
+    style: TextStyle,
+    placeholders: List<AnnotatedString.Range<Placeholder>>,
+    density: Density,
+    fontFamilyResolver: FontFamily.Resolver,
+): Boolean = !input.softWrap && input.maxLines == Int.MAX_VALUE && text.length > SHORT_LINE &&
+    MultiParagraphIntrinsics(text, style, placeholders, density, fontFamilyResolver).maxIntrinsicWidth > WIDEST_LINE
 
 /**
  * The density a text is set in: the one it is drawn or measured under, with the font scale
@@ -776,7 +800,9 @@ internal class KeptWords(
  * leaves them out, as it does the joiners [breakText] puts in.
  *
  * Text with right to left letters is left to Compose: the widths here are read along one
- * direction.
+ * direction. So is text wider on one line than a layout can hold ([WIDEST_LINE]), a word of
+ * 20,000 letters for one: there is no unbroken layout to read the widths from, and Compose
+ * breaks the word where its line ends.
  */
 internal fun keepWordsWhole(
     resolved: ResolvedText,
@@ -788,6 +814,7 @@ internal fun keepWordsWhole(
     val string = resolved.text.text
     val intrinsics = MultiParagraphIntrinsics(resolved.text, resolved.style, resolved.placeholders, density, fontFamilyResolver)
     if (intrinsics.minIntrinsicWidth <= maxWidth || string.any(::rightToLeft)) return null
+    if (intrinsics.maxIntrinsicWidth >= WIDEST_LINE) return null
     val unbroken = MultiParagraph(
         intrinsics,
         Constraints.fitPrioritizingWidth(0, ceil(intrinsics.maxIntrinsicWidth).toInt() + 1, 0, Constraints.Infinity),

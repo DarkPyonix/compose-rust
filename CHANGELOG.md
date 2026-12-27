@@ -8,7 +8,7 @@ A word with nowhere to break, such as 20,000 letters of base64 or JSON on one li
 
 ### No picture ends the application
 
-An animated GIF or WebP that is cut short or damaged ended the application when the player reached the broken frame, and one shown in two places at once could do the same. Each place now has its own decoder. A frame that cannot be decoded leaves the last decoded one on screen, and the Host is told once with a `ProtocolError`. A video whose picture cannot be read reports a `Decode` error and keeps its last picture. (#1332)
+An animated GIF or WebP that is cut short or damaged ended the application when the player reached the broken frame, and one shown in two places at once could do the same. Each place now has its own decoder. A frame that cannot be decoded leaves the last decoded one on screen, and the Host is told once with a `ProtocolError`. An SVG nested more than 256 elements deep, which could run a reader out of stack, is refused as unreadable. A video whose picture cannot be read reports a `Decode` error and keeps its last picture. (#1332)
 
 ### A `.deb` and an `.rpm` hold every program of an application
 
