@@ -17,6 +17,10 @@ script="$repo/renderer/scripts/build-compose.sh"
 version="$(sed -n 's/^SKIKO_AWT_AS="\([^"]*\)"$/\1/p' "$script")"
 [[ -n "$version" ]] || { echo "error: $script has no SKIKO_AWT_AS" >&2; exit 1; }
 [[ $# -eq 1 ]] || { echo "usage: publish-skiko-awt.sh <work-dir>" >&2; exit 1; }
+# The commit fetch-fork-skiko.sh takes. Recorded at the end, once the jar is there.
+revision="$(sed -n 's/^WINDOW_REVISION="\([0-9a-f]\{40\}\)"$/\1/p' "$script")"
+[[ -n "$revision" ]] || { echo "error: $script names no 40 character WINDOW_REVISION" >&2; exit 1; }
+"$repo/renderer/scripts/fork-revision.sh" clear skiko-awt
 
 fork="$("$repo/scripts/fetch-fork-skiko.sh")"
 published="$(sed -n 's/^PUBLISHED_AS="\([^"]*\)"$/\1/p' "$fork/extended/skiko/build-skiko-awt.sh")"
@@ -47,4 +51,5 @@ PY
 
 jar="$HOME/.m2/repository/org/thisisthepy/compose/skiko/skiko-awt/$version/skiko-awt-$version.jar"
 [[ -f "$jar" ]] || { echo "error: no $jar after the build" >&2; exit 1; }
+"$repo/renderer/scripts/fork-revision.sh" write skiko-awt "$revision"
 echo "published $jar"

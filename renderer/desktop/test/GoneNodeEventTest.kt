@@ -54,6 +54,18 @@ class GoneNodeEventTest {
         )
     }
 
+    /** The Host was told the platform view has the focus, so it is told that the view gave it back. */
+    @Test
+    fun fr81_focus_given_back_by_a_removed_view_is_sent() {
+        val connection = FakeHostConnection(tree)
+        val host = started(connection)
+        connection.scheduleFrame(listOf(Mutation.Remove(BOX)))
+        host.renderFrame(0L)
+        host.dispatch(HostEvent.NativeViewFocus(BOX, HANDLER, true))
+        host.dispatch(HostEvent.NativeViewFocus(BOX, HANDLER, false))
+        assertEquals(listOf<HostEvent>(HostEvent.NativeViewFocus(BOX, HANDLER, false)), connection.nodeEvents)
+    }
+
     /** The answer to a position query names a request, and the Host waits for it either way. */
     @Test
     fun nfr7_an_answer_without_a_handler_is_sent_for_a_removed_node() {

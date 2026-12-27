@@ -3,7 +3,9 @@ package dev.darkpyonix.composerust.test
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PixelMap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
@@ -14,7 +16,9 @@ import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import dev.darkpyonix.composerust.protocol.ColorScheme
+import dev.darkpyonix.composerust.protocol.ColorRole
 import dev.darkpyonix.composerust.protocol.DesignSystem
+import dev.darkpyonix.composerust.protocol.DesignTokens
 import dev.darkpyonix.composerust.protocol.HostEvent
 import dev.darkpyonix.composerust.protocol.MaterialRole
 import dev.darkpyonix.composerust.protocol.Modifier as ProtocolModifier
@@ -204,6 +208,49 @@ class BackdropTest {
             ),
         )
         assertEquals(setOf(0xffffffff.toInt()), alone.glass().toSet())
+    }
+
+    /** `Material(Regular)` over the same stripes comes out as other pixels in each design system. */
+    @Test
+    fun fr23_the_same_material_is_drawn_differently_in_every_design_system() {
+        val drawn = DesignSystem.entries.associateWith { system ->
+            capture(scene(system, ProtocolModifier.Material(MaterialRole.Regular))).glass()
+        }
+        for ((system, pixels) in drawn) {
+            val same = drawn.filter { (other, theirs) -> other != system && theirs == pixels }.keys
+            assertEquals(emptySet(), same, "$system draws the material as these do")
+        }
+    }
+
+    /**
+     * Where nothing can blur, the material hides what is behind it in every design system, and
+     * text in the system's own colour can be read on it (4.5 to 1, as WCAG AA asks).
+     */
+    @Test
+    fun fr23_the_materials_fallback_is_drawn_opaque_and_keeps_its_contrast() {
+        val previous = reduceTransparency
+        reduceTransparency = true
+        try {
+            for (system in DesignSystem.entries) {
+                val pixels = capture(scene(system, ProtocolModifier.Material(MaterialRole.Regular)))
+                val y = GLASS_HEIGHT / 2
+                for (x in 12 until GLASS_WIDTH - 22) {
+                    // One stripe further along is black where this one is white.
+                    val here = pixels[x, y].toArgb()
+                    val next = pixels[x + STRIPE, y].toArgb()
+                    for (shift in listOf(16, 8, 0)) {
+                        val difference = abs(((here shr shift) and 0xff) - ((next shr shift) and 0xff))
+                        assertTrue(difference <= 2, "$system: a stripe shows through at $x")
+                    }
+                }
+                val fill = pixels[GLASS_WIDTH / 2, y].luminance()
+                val text = Color(DesignTokens.of(system).color(ColorRole.OnSurface, dark = false)).luminance()
+                val contrast = (maxOf(fill, text) + 0.05f) / (minOf(fill, text) + 0.05f)
+                assertTrue(contrast >= 4.5f, "$system: $contrast to 1 on the fallback")
+            }
+        } finally {
+            reduceTransparency = previous
+        }
     }
 
     /** With a material and a backdrop on the same node, what is drawn is the backdrop. */

@@ -10,6 +10,12 @@ use compose_rust::schema::{BOUNDARY_SCHEMA, PROPERTY_SCHEMA, SCHEMA_DESCRIPTOR, 
 use compose_rust::tokens::DESIGN_TOKENS;
 use compose_rust::{EventPayload, Key, PropertyKind, WidgetKind};
 
+/// A checked-in text with the line ends the generator writes. Git for Windows may have
+/// checked it out with CRLF.
+fn lf(checked_in: &str) -> String {
+    checked_in.replace("\r\n", "\n")
+}
+
 #[test]
 fn fr7_generated_kotlin_matches_schema() {
     let generated = generate_kotlin();
@@ -35,10 +41,10 @@ fn fr7_generated_kotlin_matches_schema() {
         )));
     }
     assert_eq!(
-        include_str!(concat!(
+        lf(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../renderer/desktop/src/protocol/Protocol.gen.kt"
-        )),
+        ))),
         generated,
         "generated Kotlin is stale; run `cargo run -p compose-rust --bin codegen`",
     );
@@ -96,7 +102,7 @@ fn fr7_generated_vectors_match_schema() {
         "event vector is stale; run `cargo run -p compose-rust --bin codegen`",
     );
     assert_eq!(
-        include_str!("vectors/vectors.json"),
+        lf(include_str!("vectors/vectors.json")),
         generate_vector_description(),
         "vector description is stale; run `cargo run -p compose-rust --bin codegen`",
     );
@@ -461,10 +467,10 @@ fn fr7_generated_linux_host_references_match_the_boundary_schema() {
     }
     assert!(generated.contains(&format!("static inline void* {LINKED_HOST_FUNCTION}(")));
     assert_eq!(
-        include_str!(concat!(
+        lf(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../renderer/linux/cinterop/host.def"
-        )),
+        ))),
         generated,
         "the Linux host references are stale; run `cargo run -p compose-rust --bin codegen`",
     );

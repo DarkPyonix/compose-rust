@@ -62,7 +62,7 @@ internal fun drawOffscreen(
     val clock = OffscreenClock()
     val frames = SceneFrames(work = clock, density = Density(scale), size = IntSize(width, height))
     try {
-        frames.scene.setContent(content)
+        frames.scene.setContent(content = content)
         val canvas = surface.canvas.asComposeCanvas()
         fun draw(millis: Long) {
             clock.advanceTo(millis)
@@ -72,6 +72,10 @@ internal fun drawOffscreen(
         }
         var now = 0L
         draw(now)
+        // The first pass measures the picture, and what reads the size, such as the window's
+        // class, composes again. No time passes in between: this is still the same moment, and
+        // a tree with nothing moving is at rest in it.
+        if (frames.needsFrame()) draw(now)
         val end = atMillis ?: OFFSCREEN_LIMIT_MILLIS
         while (now < end && (atMillis != null || frames.needsFrame())) {
             now = minOf(now + OFFSCREEN_STEP_MILLIS, end)

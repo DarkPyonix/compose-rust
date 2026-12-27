@@ -73,6 +73,8 @@ class ProjectMetadata:
     executable_name: str
     icon: Path | None = None
     icons: list[Path] = field(default_factory=list)
+    # The parsed Dioxus.toml, for what only one OS's package states.
+    dioxus: dict = field(default_factory=dict)
 
 
 def _read_toml(path: Path) -> dict:
@@ -93,6 +95,7 @@ def parse_metadata(project_dir: Path | None, overrides: dict) -> ProjectMetadata
     executable_name = overrides.get("executable_name")
     explicit_icon = overrides.get("icon")
     icons: list[Path] = []
+    dioxus: dict = {}
 
     if project_dir is not None:
         project_dir = Path(project_dir)
@@ -162,6 +165,7 @@ def parse_metadata(project_dir: Path | None, overrides: dict) -> ProjectMetadata
         executable_name=executable_name,
         icon=icons[0] if icons else None,
         icons=icons,
+        dioxus=dioxus,
     )
 
 
@@ -499,6 +503,7 @@ def package_macos(request: PackRequest) -> dict:
             version=bundle_version,
             build=bundle_version,
             icon=icon_for_os(meta, "macos"),
+            **mac_meta.bundle_facts(meta.dioxus),
         )
         if request.dry_run:
             app = staging / f"{meta.title}.app"
@@ -515,6 +520,11 @@ def package_macos(request: PackRequest) -> dict:
             # Frameworks/lib) is signed innermost first here, because `codesign --deep`
             # does not reach every such file; vpk then signs the whole bundle over it.
             bundle.sign(app)
+            outside = bundle.absolute_references(app)
+            if outside:
+                raise VelopackError(
+                    "the app loads libraries that are not on the reader's Mac:\n  " + "\n  ".join(outside)
+                )
 
         command = base_command(request, app, main_exe)
         command += ["--signAppIdentity", request.sign_app_identity]

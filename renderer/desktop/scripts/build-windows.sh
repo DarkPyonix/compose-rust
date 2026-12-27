@@ -117,8 +117,9 @@ konanc="$(find_konanc)"
 # why the other way round fails). The arguments go in a file: there are well over a hundred
 # klibs, and a Windows command line holds eight thousand characters.
 output="$OUT_DIR/$LIBRARY_NAME"
-entry_source="$PROJECT_DIR/staticlib-windows/src/WindowsEntryPoints.kt"
-[[ -f "$entry_source" ]] || die "missing $entry_source"
+# Every source of the module: one left out here is missing from the archive.
+entry_sources=("$PROJECT_DIR"/staticlib-windows/src/*.kt)
+[[ -f "${entry_sources[0]}" ]] || die "no Kotlin source in $PROJECT_DIR/staticlib-windows/src"
 arguments="$LOG_DIR/$amper_platform-konanc.args"
 {
     printf '%s\n' -produce static -target "$konan_target" "$optimization" \
@@ -126,7 +127,7 @@ arguments="$LOG_DIR/$amper_platform-konanc.args"
         -opt-in kotlin.native.SymbolNameIsInternal
     echo "\"-library=$(tool_path "$klib")\""
     library_arguments "$libraries_file"
-    echo "\"$(tool_path "$entry_source")\""
+    for entry_source in "${entry_sources[@]}"; do echo "\"$(tool_path "$entry_source")\""; done
     echo "-o"
     echo "\"$(tool_path "$output")\""
 } > "$arguments"
@@ -288,7 +289,7 @@ for symbol in compose_rust_renderer_run compose_rust_renderer_request_frame comp
               compose_rust_renderer_draw_offscreen; do
     grep -q " T $symbol\$" "$symbols_file" ||
         die "$archive does not export $symbol" \
-            "Check the @CName annotations in staticlib/src/IosEntryPoints.kt."
+            "Check the @CName annotations in staticlib-windows/src."
 done
 # The same for what runs before main. Nothing calls these, so one the compiler left out is
 # missed by no link: the AVIF decoders were never registered that way.

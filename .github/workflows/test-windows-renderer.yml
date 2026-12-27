@@ -106,7 +106,9 @@ jobs:
           Write-Output "MSVC tools: $bin"
 
       - name: Link the tests beside the kit and run them
-        run: ./renderer/desktop/scripts/test-windows.sh renderer/build/windows
+        # Compiled as the kit's own library is, so what runs is the code an application gets.
+        # The debug build took 58 to 92 minutes in the compiler alone, against 16 for the kit's.
+        run: ./renderer/desktop/scripts/test-windows.sh --release renderer/build/windows
 
       - name: Keep the build, link and test logs
         if: failure()

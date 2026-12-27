@@ -406,6 +406,11 @@ mod platform {
                 *synced = wanted;
             }
         }
+        // The runtime refuses a time before 1970 or after the year 3000. The calendar repeats
+        // every 400 years, weekdays and leap days included, and the runtime uses today's rule
+        // for every year, so the same moment of a year it takes has the same offset.
+        const CALENDAR_CYCLE: i64 = 146_097 * 86_400;
+        let seconds = seconds.rem_euclid(CALENDAR_CYCLE);
         let mut tm = Tm::default();
         // SAFETY: both pointers are to locals that outlive the call.
         let failed = unsafe {

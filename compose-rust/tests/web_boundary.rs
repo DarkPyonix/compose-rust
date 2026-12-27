@@ -18,6 +18,12 @@ use compose_rust::schema::{
 };
 use compose_rust::web_event_buffer::{LentEventBuffer, region_address};
 
+/// A checked-in text with the line ends the generator writes. Git for Windows may have
+/// checked it out with CRLF.
+fn lf(checked_in: &str) -> String {
+    checked_in.replace("\r\n", "\n")
+}
+
 /// The wasm symbol for one operation, spelled out here rather than taken from the
 /// generator, so that a renamed symbol fails a test instead of renaming its own assertion.
 fn symbol(op: &BoundaryOp) -> String {
@@ -140,36 +146,36 @@ fn pr6_generated_web_bindings_match_the_boundary_schema() {
     );
 
     assert_eq!(
-        include_str!(concat!(
+        lf(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/src/boundary_wasm.gen.rs"
-        )),
+        ))),
         rust,
         "generated wasm shims are stale; run `cargo run -p compose-rust --bin codegen`",
     );
     assert_eq!(
-        include_str!(concat!(
+        lf(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../renderer/web/src/bridge/HostBridge.gen.kt"
-        )),
+        ))),
         kotlin,
         "generated Kotlin bridge is stale; run `cargo run -p compose-rust --bin codegen`",
     );
     assert_eq!(
-        include_str!(concat!(
+        lf(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../renderer/web/resources/compose-rust-host.gen.mjs"
-        )),
+        ))),
         loader,
         "the generated loader is stale; run `cargo run -p compose-rust --bin codegen`",
     );
     // The test page needs the same loader, because the Renderer's module imports it by name
     // and does not load without it.
     assert_eq!(
-        include_str!(concat!(
+        lf(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../renderer/web/testResources/compose-rust-host.gen.mjs"
-        )),
+        ))),
         loader,
         "the test page's loader is stale; run `cargo run -p compose-rust --bin codegen`",
     );

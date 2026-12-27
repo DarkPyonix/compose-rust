@@ -61,25 +61,28 @@ cargo test -p compose-rust --no-default-features --no-fail-fast || status=$?
 [ "$status" -eq 0 ] || exit "$status"
 # The generated JNI shims are behind cfg(target_os = "android"), so nothing above compiles
 # them. The staleness test proves the checked-in file is what the generator writes; this
-# proves the generator writes something that builds. Skipped where the target is missing,
-# because adding it is a download and this gate is meant to run anywhere.
-if rustup target list --installed | grep -qx aarch64-linux-android; then
+# proves the generator writes something that builds. Skipped on a developer's machine without
+# the target, because adding it is a download and this gate is meant to run anywhere. Never
+# skipped in CI (has-target.sh), where nobody would see that it was.
+need_target() {
+    local answer=0
+    "$repo_root/scripts/has-target.sh" "$1" || answer=$?
+    [[ $answer -ne 2 ]] || exit 1
+    return "$answer"
+}
+if need_target aarch64-linux-android; then
     cargo clippy -p compose-rust --target aarch64-linux-android -- -D warnings
-else
-    echo "skipping the Android target (rustup target add aarch64-linux-android)"
 fi
 # The same for the browser's shims, which are behind cfg(target_family = "wasm"). The
 # renderer feature is off because a browser links no renderer: the generated web shims
 # install the renderer API from the entry point the page calls.
-if rustup target list --installed | grep -qx wasm32-unknown-unknown; then
+if need_target wasm32-unknown-unknown; then
     cargo clippy -p compose-rust --no-default-features \
         --target wasm32-unknown-unknown -- -D warnings
     # The page's entry point is exported by the application, and web_host is the one this
     # repository builds, so it has to build for the browser too.
     cargo clippy -p compose-rust --no-default-features --example web_host \
         --target wasm32-unknown-unknown -- -D warnings
-else
-    echo "skipping the wasm target (rustup target add wasm32-unknown-unknown)"
 fi
 # What docs.rs does: the feature is on and there is no network to fetch a renderer with.
 # The documentation still has to build.

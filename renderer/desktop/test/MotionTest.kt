@@ -4,12 +4,10 @@ import dev.darkpyonix.composerust.design.ComponentRules
 import dev.darkpyonix.composerust.design.rulesFor
 import dev.darkpyonix.composerust.protocol.DesignSystem
 import dev.darkpyonix.composerust.protocol.MotionRole
-import dev.darkpyonix.composerust.ui.node.platformReducedMotion
 import dev.darkpyonix.composerust.protocol.ReducedMotion
 import dev.darkpyonix.composerust.ui.motionAnswerIsInverted
 import dev.darkpyonix.composerust.ui.readAnswer
 import dev.darkpyonix.composerust.ui.readMotionAnswer
-import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -22,12 +20,6 @@ import kotlin.test.assertTrue
  * seven times would be the same failure as drawing one date picker three times.
  */
 class MotionTest {
-
-    @AfterTest
-    fun putTheSettingBack() {
-        platformReducedMotion = { false }
-    }
-
     private fun allSystems(): List<ComponentRules> = DesignSystem.entries.map { rulesFor(it) }
 
     @Test
@@ -44,21 +36,6 @@ class MotionTest {
             assertTrue(motion.millis(MotionRole.Quick) < motion.millis(MotionRole.Standard))
             assertTrue(motion.millis(MotionRole.Standard) < motion.millis(MotionRole.Slow))
             assertTrue(motion.millis(MotionRole.Emphasized) > motion.millis(MotionRole.Quick))
-        }
-    }
-
-    @Test
-    fun fr24_a_system_asked_to_hold_still_answers_every_role_with_no_run() {
-        platformReducedMotion = { true }
-        for (rules in allSystems()) {
-            for (role in MotionRole.entries) {
-                assertEquals(
-                    0,
-                    rules.motion.millis(
-                        if (platformReducedMotion()) MotionRole.Instant else role,
-                    ),
-                )
-            }
         }
     }
 

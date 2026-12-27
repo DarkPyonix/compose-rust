@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### Video on Windows no longer takes the window's time
+
+Converting and copying each picture of a 1080p video held the window's thread for about four milliseconds. One media thread now owns every player and converts the pictures, and the window draws them from that memory without a copy. Play, pause and seek take effect a moment after the call. The picture shown after a seek is never one from before it (#1327).
+
+### Media on Windows keeps the position asked for as it opens
+
+A seek sent before the player was ready could be lost. The player now goes to that position once the media is known (#1326).
+
+### A date before 1970 is in the user's time zone on Windows
+
+`local_at` answered in UTC for an instant before 1970 on Windows, so the date could be a day off. It uses the time zone there as it does everywhere else.
+
+### A macOS application packed with Velopack says what `Dioxus.toml` says
+
+`package-velopack.py` left the category, the minimum macOS version and the copyright of `Dioxus.toml` out of the application, while `package-macos` wrote them. Both write them now. It also refuses an application that loads a library from outside its bundle, which would not start on another Mac.
+
+### A date before 1970 is in the user's time zone on Windows
+
+`local_at` answered in UTC for an instant before 1970 on Windows, so the date could be a day off. It uses the time zone there as it does everywhere else.
+
 ### A `CodeEditor` uses the font stack of its type role
 
 A code editor with no font list of its own now takes the stack the theme sets its role in, as a `Text` does. Before, a stack with a lazy first family was never asked for, so an editor that opened with the application showed its code in a font of the machine. Letters the first family lacks come from the next one, and line numbers and lenses are set in the same faces (#1354).
@@ -13,6 +33,10 @@ A word with nowhere to break, such as 20,000 letters of base64 or JSON on one li
 ### No picture ends the application
 
 An animated GIF or WebP that is cut short or damaged ended the application when the player reached the broken frame, and one shown in two places at once could do the same. Each place now has its own decoder. A frame that cannot be decoded leaves the last decoded one on screen, and the Host is told once with a `ProtocolError`. An SVG nested more than 256 elements deep, which could run a reader out of stack, is refused as unreadable. A video whose picture cannot be read reports a `Decode` error and keeps its last picture. (#1332)
+
+### A `.deb` names the packages its programs need
+
+The `.deb` that `packager-linux deb` lays out had no `Depends`, so an application installed without its libraries and then did not start. It names them now, with the lowest glibc version, read from every program by `dpkg-shlibdeps`: the machine that packages needs `dpkg-dev`. An application adds the package of a library it opens while it runs with `[bundle.deb] depends`, and for an `.rpm` with `[linux.store] rpm_requires`. See [#1323](https://github.com/DarkPyonix/compose-rust/issues/1323).
 
 ### An idle macOS app that declares its windows gives memory back
 
@@ -52,11 +76,19 @@ A window with the full-size chrome kept an empty toolbar band, about 66 points t
 
 ### A registered font file is held in memory once
 
-On every platform but Android, a registered font file is copied into Skia once and every typeface made for the face shares that copy. Before, the renderer also kept the file's bytes for as long as the face was registered: 7.1 MB in a macOS process that bundles that much.
+The macOS, Linux and Windows renderers copy a registered font file into Skia once, and every typeface made for the face shares that copy. Before, the renderer also kept the file's bytes for as long as the face was registered: 7.1 MB in a macOS process that bundles that much.
 
 ### Variables with the project's old name are no longer read
 
 `DIOXUS_COMPOSE_RENDERER_DIR`, `DIOXUS_COMPOSE_CACHE_DIR` and `DIOXUS_COMPOSE_AUTOEXIT_MS` do nothing now. Use `COMPOSE_RUST_RENDERER_DIR`, `COMPOSE_RUST_CACHE_DIR` and `COMPOSE_RUST_AUTOEXIT_MS`. The build warned about the first two since the rename.
+
+### A sound plays silently on Windows where there is nothing to play it on
+
+An `AudioPlayer!` on a machine with no sound output, such as a virtual machine or a remote session, failed with `Unsupported`. It now plays without being heard: it reports ready and its length, the time passes, and it ends or loops as it does anywhere. ([#1326](https://github.com/DarkPyonix/compose-rust/issues/1326))
+
+### Linux video is drawn from the player's own memory
+
+A decoded picture on Linux was copied on the UI thread and its colours reordered as it was drawn. It is now read where GStreamer put it, in the pixel order Skia draws in.
 
 ### Web video costs the page's thread far less
 

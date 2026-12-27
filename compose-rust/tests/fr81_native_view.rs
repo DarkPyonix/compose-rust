@@ -403,6 +403,40 @@ fn fr81_focus_report_reaches_the_handler() {
     assert_eq!(HEARD.load(Ordering::SeqCst), 2);
 }
 
+/// The view gives the focus back as its node goes, so the report comes after the handler went.
+#[test]
+fn fr81_focus_given_back_by_a_removed_view_is_accepted() {
+    let (mut host, mut tree, _) = start(|| {
+        let shown = remember(|| mutable_state_of(true));
+        Column!({
+            Button!("Remove", move || shown.set(false));
+            if shown.get() {
+                NativeView!(
+                    NativeHandle(0x1000),
+                    on_focus_change = Some(|_focused: bool| {})
+                );
+            }
+        });
+    });
+    let (node_id, handler_id) = tree.handled("NativeView", PropertyKind::OnNativeViewFocus)[0];
+    click(&mut host, &mut tree, "Remove");
+    let report = |focused| {
+        HostEvent::new(
+            node_id,
+            handler_id,
+            EventPayload::NativeViewFocus { focused },
+        )
+    };
+    let (batch, _) = host
+        .dispatch(report(false))
+        .expect("giving the focus back is accepted");
+    assert!(decode_batch(batch).unwrap().is_empty());
+    assert!(
+        host.dispatch(report(true)).is_err(),
+        "a removed view cannot take the focus"
+    );
+}
+
 #[test]
 fn fr81_parent_report_is_kept_per_window_and_wakes_subscribers() {
     let (mut host, _tree, _) = start(|| {

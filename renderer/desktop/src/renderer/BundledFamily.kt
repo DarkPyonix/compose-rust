@@ -3,9 +3,9 @@ package dev.darkpyonix.composerust.design
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.platform.SkiaDataFont
 import dev.darkpyonix.composerust.ui.node.FontChain
 import dev.darkpyonix.composerust.ui.node.decodeFontAsset
+import dev.darkpyonix.composerust.ui.node.skiaFileFont
 import org.jetbrains.skia.Data
 
 /**
@@ -68,13 +68,13 @@ const val WEB_FONT_DIRECTORY: String = "fonts"
  * Every face is one font of the family at the weight and slant the table says, so Compose's
  * font matching, which follows CSS, chooses the face for a requested weight and style.
  *
- * Each file is copied into Skia once and the font is made from that copy, so the typefaces
- * Compose makes for it share it and the byte array is not kept beside it.
+ * Each file is copied into Skia once and the font is made from that copy ([skiaFileFont]), so the
+ * byte array is not kept beside it.
  */
 fun bundledFamily(faces: List<Pair<BundledFace, ByteArray>>): FontFamily = FontFamily(
     faces.map { (face, bytes) ->
         val data = Data.makeFromBytes(bytes)
-        SkiaDataFont(
+        skiaFileFont(
             identity = "compose-rust-bundled-${face.file}",
             getData = { data },
             weight = FontWeight(face.weight),

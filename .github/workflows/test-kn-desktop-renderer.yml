@@ -105,6 +105,16 @@ jobs:
             -o "$RUNNER_TEMP/macos-display-modes"
           "$RUNNER_TEMP/macos-display-modes" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      # The script tests run on macOS 15, whose windows are not rounded as macOS 26's are. This
+      # one compares the window with what the system draws, so it runs here on the newer one too.
+      - name: The window styles match what macOS 26 draws
+        if: matrix.module == 'macos'
+        run: |
+          set -euo pipefail
+          [[ "$(sw_vers -productVersion | cut -d. -f1)" -ge 26 ]]
+          bash scripts/fetch-fork-window.sh
+          bash scripts/tests/macos-window-styles.test.sh
+
       - name: Make room for the Compose build
         if: runner.os == 'Linux'
         run: |
@@ -216,6 +226,9 @@ jobs:
       - name: Publish the fork's window modules
         run: ./renderer/scripts/publish-window.sh
 
+      # A test that fails here fails the job, and the steps after it still run: they check the
+      # renderer an application is built with, which says nothing about that test. Skipped with it,
+      # they went unrun on macOS from 2026-12-12 on.
       - name: Build and test the macOS renderer
         if: matrix.module == 'macos'
         working-directory: renderer
@@ -228,11 +241,31 @@ jobs:
           mkdir -p "$COMPOSE_RUST_TEXT_CAPTURE"
           ./scripts/retry-resolution.sh ./kotlin test -m macos
 
+      - name: Record the first window's steps again, in new processes
+        # The test above opened the first window this machine showed. These open the first window
+        # of a process on a machine that has already run the program, so the two together say
+        # whether a slow first frame is paid by every start or only by the first one. The time
+        # is a record. A window that does not draw its first frame by itself fails here too.
+        if: always() && matrix.module == 'macos'
+        working-directory: renderer
+        run: |
+          set -euo pipefail
+          kexe=build/tasks/_macos_linkMacosArm64TestDebug/macos_test.kexe
+          [ -x "$kexe" ] || { echo "the macOS tests were not built, so there is nothing to record"; exit 0; }
+          echo "### First window of a new process, after the tests" >> "$GITHUB_STEP_SUMMARY"
+          for run in 1 2 3; do
+            log="$RUNNER_TEMP/first-frame-$run.log"
+            "$kexe" --ktest_filter='*FirstFrameTest.nfr14_a_new_window*' > "$log" 2>&1 \
+              || { cat "$log"; echo "::error::process $run did not draw its first frame"; exit 1; }
+            grep 'first frame steps' "$log" | head -1 | sed "s/^/process $run: /" | tee -a "$GITHUB_STEP_SUMMARY" \
+              || { cat "$log"; echo "::error::process $run printed no steps"; exit 1; }
+          done
+
       - name: System text is as wide as CoreText and Chromium set it
         # The regular pangram at 11, 13 and 20px, measured by the renderer in SF taken by name,
         # within a pixel of the widths CoreText and Chromium set it at. The table lists every
         # line before and after, the bold and italic ones and 32 and 48px included.
-        if: matrix.module == 'macos'
+        if: ${{ !cancelled() && matrix.module == 'macos' }}
         run: |
           set -o pipefail
           { echo "### macOS Kotlin/Native system-ui widths"; ./.github/scripts/text-width-check.sh "$RUNNER_TEMP/system-ui-text"; } | tee -a "$GITHUB_STEP_SUMMARY"
@@ -249,12 +282,13 @@ jobs:
           retention-days: 14
 
       - name: Install what the AVIF decoder is built with
-        if: matrix.module == 'macos'
+        if: ${{ !cancelled() && matrix.module == 'macos' }}
         shell: bash
         run: bash .github/scripts/install-avif-tools.sh
 
       - name: Build the static macOS renderer and an application on it
-        if: matrix.module == 'macos'
+        id: macos_application
+        if: ${{ !cancelled() && matrix.module == 'macos' }}
         run: |
           set -euo pipefail
           ./renderer/desktop/scripts/build-macos.sh
@@ -265,16 +299,18 @@ jobs:
         # Fails unless the run exits 0 and prints the window line, the scene line on the main
         # run loop's dispatcher and the first frame line, which the native image's smoke
         # requires too. An application that opened a window and never drew passes nothing else.
-        if: matrix.module == 'macos'
+        if: ${{ !cancelled() && steps.macos_application.outcome == 'success' }}
         run: ./renderer/desktop/scripts/smoke-test-kn.sh compose-rust/tests/fixtures/consumer/target/release/consumer macos
 
       - name: Previews are drawn by the macOS renderer, without a display
         # The preview tool's tests that need a renderer that draws, then the sample's screen as
-        # PNGs for a person to look at. DISPLAY is not set in either.
-        if: matrix.module == 'macos'
+        # PNGs for a person to look at. DISPLAY is not set in either. The tests build a sample
+        # of their own, so its crates are fetched before any test starts.
+        if: ${{ !cancelled() && steps.macos_application.outcome == 'success' }}
         run: |
           set -euo pipefail
           export DXC_MACOS_NATIVE_LIB="$PWD/renderer/build/macos"
+          cargo fetch --locked --target aarch64-apple-darwin
           cargo test -p compose-rust-preview --test fr54_export -- --ignored --test-threads=1
           cargo run -p compose-rust-preview -- export -p samples/minimal --out "$RUNNER_TEMP/previews"
 
@@ -291,7 +327,7 @@ jobs:
         # A frame drawn inside a resize used to leave its drawable to the run loop's pool,
         # and 100 sizes in one turn held 528 MB of Metal memory. The bounds and why they are
         # what they are: .github/scripts/resize-memory-check.sh.
-        if: matrix.module == 'macos'
+        if: ${{ !cancelled() && steps.macos_application.outcome == 'success' }}
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/resize-metrics"
@@ -308,7 +344,7 @@ jobs:
         # seconds after each. Memory that levels off passes; memory that grows round after
         # round reaches the bound. The bound and why it is what it is:
         # .github/scripts/resize-soak-check.sh.
-        if: matrix.module == 'macos'
+        if: ${{ !cancelled() && steps.macos_application.outcome == 'success' }}
         env:
           SOAK_BOUND_MB: '16'
         run: |
@@ -318,7 +354,7 @@ jobs:
           { echo "### Kotlin/Native soak"; ./.github/scripts/resize-memory-check.sh --soak "$out/soak-macos-kn.log" "$SOAK_BOUND_MB"; } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Memory and frame count stay flat at rest after typing
-        if: matrix.module == 'macos'
+        if: ${{ !cancelled() && steps.macos_application.outcome == 'success' }}
         env:
           DXC_IDLE_SOAK_SECONDS: '60'
         run: |
@@ -331,7 +367,7 @@ jobs:
           { echo "### Kotlin/Native idle after typing"; ./.github/scripts/idle-soak-check.sh "$out/idle-macos-kn.log" 4 4; } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Memory stays under 2x start after thousands of synthetic-input frames
-        if: matrix.module == 'macos'
+        if: ${{ !cancelled() && steps.macos_application.outcome == 'success' }}
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/resize-metrics"
@@ -346,7 +382,7 @@ jobs:
         # frame a step behind its layers now and then, a plain AppKit window included, and
         # that is a miss of the absolute bound the check still prints. See
         # .github/scripts/vertical-resize-check.sh.
-        if: matrix.module == 'macos'
+        if: ${{ !cancelled() && steps.macos_application.outcome == 'success' }}
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/resize-metrics"
@@ -372,16 +408,17 @@ jobs:
         run: ./scripts/retry-resolution.sh xvfb-run -a -s '-screen 0 1280x1024x24' ./kotlin test -m linux
 
       - name: Install the Rust toolchain for the application
-        if: matrix.module == 'linux'
+        if: ${{ !cancelled() && matrix.module == 'linux' }}
         run: rustup toolchain install stable --profile minimal && rustup default stable
 
       - name: Install what the AVIF decoder is built with
-        if: matrix.module == 'linux'
+        if: ${{ !cancelled() && matrix.module == 'linux' }}
         shell: bash
         run: bash .github/scripts/install-avif-tools.sh
 
       - name: Build the static Linux renderer and an application on it
-        if: matrix.module == 'linux'
+        id: linux_application
+        if: ${{ !cancelled() && matrix.module == 'linux' }}
         run: |
           set -euo pipefail
           ./renderer/desktop/scripts/build-linux.sh
@@ -390,17 +427,20 @@ jobs:
 
       - name: The application comes up on the Linux renderer
         # The same check as the macOS job's, with the main dispatcher Linux has.
-        if: matrix.module == 'linux'
+        if: ${{ !cancelled() && steps.linux_application.outcome == 'success' }}
         run: xvfb-run -a -s '-screen 0 1280x1024x24' ./renderer/desktop/scripts/smoke-test-kn.sh compose-rust/tests/fixtures/consumer/target/release/consumer linux
 
       - name: Previews are drawn by the Linux renderer, without a display
         # The preview tool's tests that need a renderer that draws, then the sample's screen as
         # PNGs for a person to look at. DISPLAY is not set in either, and the tests run in a
         # network namespace of their own with no interface, once everything is fetched and built.
-        if: matrix.module == 'linux'
+        # Building the tests fetches only what the preview tool needs. The sample they build in
+        # there needs more, so the whole workspace is fetched.
+        if: ${{ !cancelled() && steps.linux_application.outcome == 'success' }}
         run: |
           set -euo pipefail
           export DXC_LINUX_NATIVE_LIB="$PWD/renderer/build/linux"
+          cargo fetch --locked --target x86_64-unknown-linux-gnu
           cargo test -p compose-rust-preview --test fr54_export --no-run
           sudo unshare -n -- sudo -u "$USER" env "PATH=$PATH" "HOME=$HOME" \
             "DXC_LINUX_NATIVE_LIB=$DXC_LINUX_NATIVE_LIB" CARGO_NET_OFFLINE=true \
@@ -422,7 +462,7 @@ jobs:
         # window's edge and the magenta bar the renderer draws flush with what it drew. Every
         # frame shown during a resize must be drawn at the window's size, so the bound is 0 px.
         # See .github/scripts/linux-live-resize.sh.
-        if: matrix.module == 'linux'
+        if: ${{ !cancelled() && steps.linux_application.outcome == 'success' }}
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/resize-metrics"
@@ -430,7 +470,7 @@ jobs:
             compose-rust/tests/fixtures/consumer/target/release/consumer --launch | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Memory stays under 2x start after thousands of synthetic-input frames
-        if: matrix.module == 'linux'
+        if: ${{ !cancelled() && steps.linux_application.outcome == 'success' }}
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/resize-metrics"
@@ -439,7 +479,7 @@ jobs:
           { echo "### Linux Kotlin/Native frame soak"; ./.github/scripts/frame-soak-check.sh "$out/frame-soak-linux-kn.log" 2.0 2000; } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Build the HiDPI fixture on the Linux renderer
-        if: matrix.module == 'linux'
+        if: ${{ !cancelled() && steps.linux_application.outcome == 'success' }}
         run: |
           set -euo pipefail
           export DXC_LINUX_NATIVE_LIB="$PWD/renderer/build/linux"
@@ -449,7 +489,7 @@ jobs:
         # The renderer checks its own marker scene against the screen at Xft.dpi 96, 120, 144
         # and 192, and once more while Xft.dpi goes from 192 to 120 and back.
         # .github/scripts/hidpi-linux-check.sh says what each line it prints measures.
-        if: matrix.module == 'linux'
+        if: ${{ !cancelled() && steps.linux_application.outcome == 'success' }}
         run: |
           set -o pipefail
           # -noreset: Xvfb otherwise resets when its last client leaves, which drops the Xft.dpi
