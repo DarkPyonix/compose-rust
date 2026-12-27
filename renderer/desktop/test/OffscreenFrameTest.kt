@@ -111,6 +111,14 @@ class OffscreenFrameTest {
     /** How many pixels of the first row are red. */
     private fun redIn(pixels: ByteArray): Int = (0 until 100).count { pixels[it * 4 + 1].toInt() == 0 }
 
+    /** The window's size is known only after a first pass, which must not cost it a step. */
+    @Test
+    fun fr54_a_tree_with_nothing_moving_is_drawn_at_the_start() {
+        val frame = drawOffscreenHost(FakeHostConnection(emptyList()), 40, 30, 1f)
+        assertTrue(frame.settled)
+        assertEquals(0L, frame.atMillis)
+    }
+
     @Test
     fun fr54_the_clock_runs_until_the_animation_ends() {
         val frame = bar(atMillis = null)

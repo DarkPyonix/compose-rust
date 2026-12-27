@@ -3,8 +3,8 @@
 package dev.darkpyonix.composerust.test
 
 import kotlinx.cinterop.useContents
-import org.thisisthepy.compose.window.WindowCaption
 import org.thisisthepy.compose.window.macos.MacosWindow
+import org.thisisthepy.compose.window.macos.WindowCaption
 import platform.AppKit.NSApplication
 import platform.AppKit.NSWindowCloseButton
 import platform.AppKit.NSWindowDidExitFullScreenNotification
