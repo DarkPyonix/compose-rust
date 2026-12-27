@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Files dropped on a window reach the target under them on macOS
+
+The Kotlin/Native macOS renderer accepted files dropped on a window and told the application nothing. `on_files_entered`, `on_files_left` and `on_files_dropped` now run there as on the other desktops. In an application with several windows, files go to the target of the window they are over; before, a target at the same place in another window could take them (#1363).
+
 ### Media on Windows keeps the position asked for as it opens
 
 A seek sent before the player was ready was lost when the machine had no sound output, because the media is opened a second time there. The player now goes to that position once the media is known, and media that has to be opened again goes on from where it was (#1326).

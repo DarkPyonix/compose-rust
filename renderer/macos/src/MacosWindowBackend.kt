@@ -190,6 +190,7 @@ class MacosWindowBackend(
         if (content != null) {
             created.leaveRightClickMenuToCompose()
             created.setRendererContent(content)
+            created.routeFileDrops { slot.nodeId }
             created.listenForReader()
             val previousOnFrameDrawn = created.onFrameDrawn
             created.onFrameDrawn = { width, height ->
