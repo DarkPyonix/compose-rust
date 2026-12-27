@@ -2615,7 +2615,7 @@ class NodeTable {
                     widget == WidgetKind.LazyColumn ||
                         widget == WidgetKind.LazyRow ||
                         widget == WidgetKind.LazyGrid
-                PropertyKind.ItemKey -> true
+                PropertyKind.ItemKey, PropertyKind.ItemIndex -> true
 
                 // Design primitives, resolved against the design system's token table when
                 // the node is drawn.

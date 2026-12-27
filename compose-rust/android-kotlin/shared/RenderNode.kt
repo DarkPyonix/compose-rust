@@ -154,6 +154,7 @@ import dev.darkpyonix.composerust.foundation.HostImage
 import dev.darkpyonix.composerust.foundation.HostTimePicker
 import dev.darkpyonix.composerust.foundation.HostLazyColumn
 import dev.darkpyonix.composerust.foundation.HostLazyRow
+import dev.darkpyonix.composerust.foundation.NO_FOCUSED_ITEM
 import dev.darkpyonix.composerust.foundation.HostMenu
 import dev.darkpyonix.composerust.foundation.HostPopover
 import dev.darkpyonix.composerust.foundation.HostNativeView
@@ -1181,6 +1182,8 @@ private fun rememberHostScrollState(node: Node, dispatcher: EventDispatcher): Sc
                             handlerId,
                             offsetDp.toBits(),
                             maxDp.toBits(),
+                            firstVisible = 0,
+                            focused = NO_FOCUSED_ITEM,
                         ),
                     )
                 }

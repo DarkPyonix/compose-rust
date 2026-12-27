@@ -8,7 +8,7 @@ import java.nio.charset.StandardCharsets
 
 enum class WidgetKind { Column, Row, Box, Text, TextField, Button, Spacer, LazyColumn, ScrollColumn, Image, Icon, Checkbox, RadioButton, Switch, Slider, ProgressIndicator, Divider, Card, Surface, Dialog, Menu, Tabs, TopAppBar, LazyRow, Tooltip, Canvas, DatePicker, TimePicker, Dropdown, Navigation, NavigationItem, Sheet, Scaffold, ScaffoldSlot, LazyGrid, FileDropTarget, ScrollRow, Chip, FloatingAction, Badge, SelectionContainer, SplitPane, CodeEditor, AbsoluteBox, Window, FlowRow, Popover, NativeView, WebView, VideoPlayer, AudioPlayer, LinearProgressIndicator }
 
-enum class PropertyKind { Text, Placeholder, Enabled, Multiline, OnClick, OnValueChange, OnSubmit, OnFocusLost, OnKeyDown, ItemCount, ItemKey, OnRangeRequested, TypeRole, FontSize, FontWeight, LineHeight, LetterSpacing, Color, TextAlign, MaxLines, Overflow, Arrangement, Spacing, SpaceRole, Alignment, Variant, Asset, Checked, Steps, Determinate, Circular, Vertical, Open, OnDismiss, SelectedIndex, Commands, Value, Min, Max, Icon, Slot, Columns, MinColumnWidth, Spans, OnFilesEntered, OnFilesDropped, Section, Count, Collapsible, ButtonKind, Decorations, SyntaxSpans, TabWidth, OnEditRejected, OnHover, OnSave, OnDecorationClick, Folds, GutterDecorations, OnSelectionChange, Font, WordBreak, OverflowWrap, TabSize, AbsoluteSize, SoftWrap, SpanFonts, OnVisibleRangeChange, OnEditorFocusChange, OnFoldChange, OnCompositionChange, OnPointer, PointerKinds, Cursor, UserSelect, IslandZoom, WindowTitle, WindowSize, WindowMinSize, WindowResizable, WindowChrome, WindowTitleBar, WindowIcon, WindowPosition, WindowRestoreKey, WindowZoomLevel, DragFromPointer, OnWindowCloseRequested, OnWindowFocusChanged, OnWindowMoved, OnWindowDrag, OnWindowUnavailable, OnWindowClosed, OnWindowDragOver, TearOffKey, OnFocusGained, OnKeyUp, AccessibleName, TrackColor, ThumbColor, ActiveTrackColor, ContainerColor, CheckColor, ControlSize, ReportSize, Scrim, Bare, HorizontalSpacing, VerticalSpacing, HorizontalAlignment, VerticalAlignment, MaxItemsInEachRow, Placement, Align, OffsetDp, LineNumbers, GutterMinWidthDp, GutterPaddingDp, TextInsetDp, CodeEditorColors, OnCodeMetrics, OnCodeScrolled, CompactNavigation, OnScrollChanged, CollapseBelow, Snap, MaxHeightFraction, FontFeatureSettings, OnMotionFinished, OnEditGroupResult, OnCaretRect, OnKeyPreview, OnCodePointer, RadioGroup, Minimap, ViewZones, WordWrap, ContentScale, ThumbSize, PlaceholderColor, CaretColor, IconAsset, Presentation, MaxWidth, Separator, SpanFontFeatures, ContentPaddingDp, FixedGutterColumns, ThumbElevation, TrackBorder, SheetHandle, ReadOnly, NativeVisible, OnNativeViewFocus, Indeterminate, OutlineColor, RichText, OnTextFormat, OnRichTextChanged, FoldColumnWidthDp, InsertSpaces, OnBackRequested, SheetDetents, SheetDragToDismiss, ActiveDescendant, ShortcutLabel, MenuEntry, OnFilesLeft, SpanMetrics, TextFieldObscured, TextFieldInputKind, ScrollbarWidth, OnNestedScroll, NestedScrollKinds, ImagePlayback, MediaUrl, MediaAsset, MediaPlaying, MediaMuted, MediaVolume, MediaLooping, MediaRate, MediaControls, MediaPositionIntervalMs, VideoPoster, MediaDescription, OnMediaStateChanged, MediaBackground, OnMediaError, WebUrl, WebHtml, WebBaseUrl, WebDevTools, WebProfile, WebDocumentStartScripts, WebUserAgentSuffix, WebSchemes, WebAllowedOrigins, WebFileRoot, OnWebNavigationStarting, OnWebNewWindowRequested, OnWebLoadFinished, OnWebTitleChanged, OnWebMessage, OnWebResourceRequested, OnWebResourceCancelled, OnWebScriptResult, OnWebFocusLeaving, OnWebProcessGone, OnWebViewUnavailable, OutlineWidth, MixedFill, MixedBar, OnTextInput, TextInputCaret, PopoverSideBox, LineHeightEm, OnPaste, DocumentKey, WindowTitleBarHeight, Progress }
+enum class PropertyKind { Text, Placeholder, Enabled, Multiline, OnClick, OnValueChange, OnSubmit, OnFocusLost, OnKeyDown, ItemCount, ItemKey, OnRangeRequested, TypeRole, FontSize, FontWeight, LineHeight, LetterSpacing, Color, TextAlign, MaxLines, Overflow, Arrangement, Spacing, SpaceRole, Alignment, Variant, Asset, Checked, Steps, Determinate, Circular, Vertical, Open, OnDismiss, SelectedIndex, Commands, Value, Min, Max, Icon, Slot, Columns, MinColumnWidth, Spans, OnFilesEntered, OnFilesDropped, Section, Count, Collapsible, ButtonKind, Decorations, SyntaxSpans, TabWidth, OnEditRejected, OnHover, OnSave, OnDecorationClick, Folds, GutterDecorations, OnSelectionChange, Font, WordBreak, OverflowWrap, TabSize, AbsoluteSize, SoftWrap, SpanFonts, OnVisibleRangeChange, OnEditorFocusChange, OnFoldChange, OnCompositionChange, OnPointer, PointerKinds, Cursor, UserSelect, IslandZoom, WindowTitle, WindowSize, WindowMinSize, WindowResizable, WindowChrome, WindowTitleBar, WindowIcon, WindowPosition, WindowRestoreKey, WindowZoomLevel, DragFromPointer, OnWindowCloseRequested, OnWindowFocusChanged, OnWindowMoved, OnWindowDrag, OnWindowUnavailable, OnWindowClosed, OnWindowDragOver, TearOffKey, OnFocusGained, OnKeyUp, AccessibleName, TrackColor, ThumbColor, ActiveTrackColor, ContainerColor, CheckColor, ControlSize, ReportSize, Scrim, Bare, HorizontalSpacing, VerticalSpacing, HorizontalAlignment, VerticalAlignment, MaxItemsInEachRow, Placement, Align, OffsetDp, LineNumbers, GutterMinWidthDp, GutterPaddingDp, TextInsetDp, CodeEditorColors, OnCodeMetrics, OnCodeScrolled, CompactNavigation, OnScrollChanged, CollapseBelow, Snap, MaxHeightFraction, FontFeatureSettings, OnMotionFinished, OnEditGroupResult, OnCaretRect, OnKeyPreview, OnCodePointer, RadioGroup, Minimap, ViewZones, WordWrap, ContentScale, ThumbSize, PlaceholderColor, CaretColor, IconAsset, Presentation, MaxWidth, Separator, SpanFontFeatures, ContentPaddingDp, FixedGutterColumns, ThumbElevation, TrackBorder, SheetHandle, ReadOnly, NativeVisible, OnNativeViewFocus, Indeterminate, OutlineColor, RichText, OnTextFormat, OnRichTextChanged, FoldColumnWidthDp, InsertSpaces, OnBackRequested, SheetDetents, SheetDragToDismiss, ActiveDescendant, ShortcutLabel, MenuEntry, OnFilesLeft, SpanMetrics, TextFieldObscured, TextFieldInputKind, ScrollbarWidth, OnNestedScroll, NestedScrollKinds, ImagePlayback, MediaUrl, MediaAsset, MediaPlaying, MediaMuted, MediaVolume, MediaLooping, MediaRate, MediaControls, MediaPositionIntervalMs, VideoPoster, MediaDescription, OnMediaStateChanged, MediaBackground, OnMediaError, WebUrl, WebHtml, WebBaseUrl, WebDevTools, WebProfile, WebDocumentStartScripts, WebUserAgentSuffix, WebSchemes, WebAllowedOrigins, WebFileRoot, OnWebNavigationStarting, OnWebNewWindowRequested, OnWebLoadFinished, OnWebTitleChanged, OnWebMessage, OnWebResourceRequested, OnWebResourceCancelled, OnWebScriptResult, OnWebFocusLeaving, OnWebProcessGone, OnWebViewUnavailable, OutlineWidth, MixedFill, MixedBar, OnTextInput, TextInputCaret, PopoverSideBox, LineHeightEm, OnPaste, DocumentKey, WindowTitleBarHeight, ItemIndex, Progress }
 
 enum class Key { Enter, Other, Escape, Tab, Backspace, Delete, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Home, End, PageUp, PageDown, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, ContextMenu }
 
@@ -2284,7 +2284,7 @@ sealed interface HostEvent {
     data class FocusLost(override val nodeId: Int, override val handlerId: Long) : HostEvent
     data class ProtocolError(override val nodeId: Int, override val handlerId: Long, val code: Int, val message: String) : HostEvent
     data class KeyDown(override val nodeId: Int, override val handlerId: Long, val key: Key, val shiftKey: Boolean, val ctrlKey: Boolean, val altKey: Boolean, val metaKey: Boolean, val repeat: Boolean, val code: Int, val text: String) : HostEvent
-    data class RangeRequested(override val nodeId: Int, override val handlerId: Long, val start: Int, val count: Int) : HostEvent
+    data class RangeRequested(override val nodeId: Int, override val handlerId: Long, val start: Int, val count: Int, val firstVisible: Int, val focused: Int) : HostEvent
     data class ValueChanged(override val nodeId: Int, override val handlerId: Long, val value: Double) : HostEvent
     data class WindowSizeChanged(override val nodeId: Int, override val handlerId: Long, val widthDp: kotlin.Float, val heightDp: kotlin.Float, val sizeClass: WindowSizeClass, val heightClass: WindowHeightClass, val safeAreaTop: kotlin.Float, val safeAreaLeading: kotlin.Float, val safeAreaTrailing: kotlin.Float, val safeAreaBottom: kotlin.Float) : HostEvent
     data class Resync(override val nodeId: Int, override val handlerId: Long) : HostEvent
@@ -2416,7 +2416,7 @@ class ProtocolException(message: String, val offset: Int) :
     IllegalArgumentException("$message at byte offset $offset")
 
 object Protocol {
-    const val SCHEMA_HASH: Long = 8856679134303226599L
+    const val SCHEMA_HASH: Long = 4531719674023271865L
     const val PROTOCOL_VERSION: Int = 1
 
     private const val TAG_ENVELOPE = 0
@@ -3357,7 +3357,7 @@ object Protocol {
                 is HostEvent.FocusLost -> 16
                 is HostEvent.ProtocolError -> 28
                 is HostEvent.KeyDown -> 32
-                is HostEvent.RangeRequested -> 24
+                is HostEvent.RangeRequested -> 32
                 is HostEvent.ValueChanged -> 24
                 is HostEvent.WindowSizeChanged -> 48
                 is HostEvent.Resync -> 16
@@ -3552,6 +3552,8 @@ object Protocol {
                 is HostEvent.RangeRequested -> {
                     out.putInt(event.start)
                     out.putInt(event.count)
+                    out.putInt(event.firstVisible)
+                    out.putInt(event.focused)
                 }
                 is HostEvent.ValueChanged -> out.putDouble(event.value)
                 is HostEvent.WindowSizeChanged -> {
@@ -4413,6 +4415,7 @@ object Protocol {
         232 -> PropertyKind.OnPaste
         280 -> PropertyKind.DocumentKey
         281 -> PropertyKind.WindowTitleBarHeight
+        282 -> PropertyKind.ItemIndex
         27 -> PropertyKind.Progress
         else -> throw ProtocolException("unknown property tag $tag", offset)
     }

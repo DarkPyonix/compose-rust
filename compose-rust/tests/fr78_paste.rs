@@ -20,7 +20,7 @@ const EVENTS: &[u8] = include_bytes!("vectors/events.bin");
 
 /// Where the paste request sits in the event vector: after the power mode report, the
 /// last record.
-const PASTE_AT: usize = 2870;
+const PASTE_AT: usize = 2878;
 /// The header, the status and the length, the text's reference, and the 15 bytes of
 /// "한글\n줄 🙂".
 const PASTE_LEN: usize = 32 + 15;

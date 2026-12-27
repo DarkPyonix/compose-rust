@@ -9,19 +9,17 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
-import dev.darkpyonix.composerust.protocol.HostEvent
 import dev.darkpyonix.composerust.protocol.PropertyKind
 import dev.darkpyonix.composerust.runtime.EventDispatcher
 import dev.darkpyonix.composerust.ui.node.Node
@@ -48,11 +46,10 @@ internal fun HostLazyRow(
     dispatcher: EventDispatcher,
     state: LazyListState = rememberLazyListState(),
 ) {
-    val children = node.children
     val itemCount = node.itemCount()
     val handlerId = node.handler(PropertyKind.OnRangeRequested)
-    // The global index of `children[0]`, which is whatever was last asked for.
-    var windowStart by remember(node.id) { mutableIntStateOf(0) }
+    val sent = LazyItems(node, table)
+    val focus = rememberLazyFocus(node.id, sent)
     // A slot outside the window has to be as wide as a real item, or the viewport would
     // never fill and every one of `item_count` slots would be measured.
     var gapWidth by remember(node.id) { mutableStateOf(ESTIMATED_ITEM_WIDTH) }
@@ -64,16 +61,17 @@ internal fun HostLazyRow(
     LazyRow(modifier = modifier.edgeWheel(node, table, state, vertical = false), state = state) {
         items(
             count = itemCount,
-            key = { index -> lazyItemKey(table, children, index - windowStart, index) },
+            key = sent::key,
         ) { index ->
-            val childId = children.getOrNull(index - windowStart)
+            val childId = sent.child(index)
             if (childId == null) {
                 Spacer(gate.fillMaxHeight().width(gapWidth))
             } else {
-                RenderNode(childId, table, dispatcher, gate)
+                RenderNode(childId, table, dispatcher, gate.reportsFocus(focus, sent.key(index)))
             }
         }
     }
+    KeepLazyPlace(node.id, sent, { state.seenFirst() }, state::requestScrollToItem)
 
     val density = LocalDensity.current
     LaunchedEffect(state, density) {
@@ -85,34 +83,31 @@ internal fun HostLazyRow(
     }
 
     if (handlerId != null) {
+        val shown by rememberUpdatedState(sent)
         LaunchedEffect(state, handlerId, itemCount, dispatcher) {
             snapshotFlow {
                 // Items that measure nothing are neither counted nor answered with another
                 // window, for the reasons the column gives.
                 val visible = state.layoutInfo.visibleItemsInfo
-                if (windowDrawsNothing(visible, node, windowStart, { it.index }, { it.size })) {
+                if (
+                    !shown.laidOut(visible, { it.index }, { it.key }) ||
+                    windowDrawsNothing(visible, shown, { it.index }, { it.size })
+                ) {
                     null
                 } else {
-                    requestedRange(
-                        firstVisible = state.firstVisibleItemIndex,
+                    val firstVisible = state.firstVisibleItemIndex
+                    val (start, count) = requestedRange(
+                        firstVisible = firstVisible,
                         visibleCount = visible.count { it.size > 0 },
                         itemCount = itemCount,
                     )
+                    LazyRequest(start, count, firstVisible, focus.index(shown))
                 }
             }
                 .filterNotNull()
                 // A scroll that stays inside the window costs no boundary call.
                 .distinctUntilChanged()
-                .collect { (start, count) ->
-                    if (count <= 0) return@collect
-                    // One transaction, so no frame sees the new children at the old offset.
-                    Snapshot.withMutableSnapshot {
-                        windowStart = start
-                        dispatcher.dispatch(
-                            HostEvent.RangeRequested(node.id, handlerId, start, count),
-                        )
-                    }
-                }
+                .collect { dispatcher.dispatchRange(node.id, handlerId, it) }
         }
     }
 }

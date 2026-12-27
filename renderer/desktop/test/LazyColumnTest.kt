@@ -48,7 +48,7 @@ private const val EMPTY_ITEM_COUNT = 200
 private const val FIRST_ITEM_NODE = 100
 
 /**
- * What the Host answers to a `RangeRequested`: exactly `count` items starting at `start`,
+ * What the Host answers to a `RangeRequested`: `count` items starting at `start`,
  * replacing whatever window was materialised before.
  */
 private fun window(
@@ -66,6 +66,7 @@ private fun window(
         val index = start + offset
         add(Mutation.Create(box, WidgetKind.Box))
         add(Mutation.SetProp(box, PropertyKind.ItemKey, PropertyValue.Text("key-$index")))
+        add(Mutation.SetProp(box, PropertyKind.ItemIndex, PropertyValue.Integer(index.toLong())))
         if (empty) {
             add(Mutation.Create(text, WidgetKind.Box))
         } else {

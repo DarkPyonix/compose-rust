@@ -24,7 +24,7 @@ const EVENTS: &[u8] = include_bytes!("vectors/events.bin");
 
 /// Where the nested scroll sits in the event vector, after the back request and the
 /// files-left event.
-const NESTED_AT: usize = 2118;
+const NESTED_AT: usize = 2126;
 const NESTED_LEN: usize = 44;
 
 fn nested(
@@ -169,7 +169,7 @@ fn fr80_nested_scroll_records_round_trip_through_the_protocol_vectors() {
         NESTED_AT + NESTED_LEN + 3 * 40 + 568 + 20 + 47
     );
     assert_eq!(
-        u16::from_le_bytes([EVENTS[2082], EVENTS[2083]]),
+        u16::from_le_bytes([EVENTS[2090], EVENTS[2091]]),
         70,
         "the back request keeps its place"
     );

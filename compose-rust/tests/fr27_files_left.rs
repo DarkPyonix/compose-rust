@@ -20,7 +20,7 @@ const EVENTS: &[u8] = include_bytes!("vectors/events.bin");
 
 /// Where the leave sits in the event vector: after the back request, the last record
 /// before it.
-const LEFT_AT: usize = 2102;
+const LEFT_AT: usize = 2110;
 /// The web view block, the power mode report and the paste request, which come after the
 /// leave.
 const WEB_AND_POWER_LEN: usize = 568 + 20 + 47;

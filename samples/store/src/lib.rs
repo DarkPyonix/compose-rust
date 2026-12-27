@@ -1737,6 +1737,8 @@ mod tests {
                     EventPayload::RangeRequested {
                         start: 0,
                         count: Category::STRIP.len() as u32,
+                        first_visible: 0,
+                        focused: None,
                     },
                 ));
             }

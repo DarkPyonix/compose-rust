@@ -308,6 +308,7 @@ class ContainerWidgetsTest {
                         val index = event.start + offset
                         add(Mutation.Create(box, WidgetKind.Box))
                         add(Mutation.SetProp(box, PropertyKind.ItemKey, PropertyValue.Text("key-$index")))
+                        add(Mutation.SetProp(box, PropertyKind.ItemIndex, PropertyValue.Integer(index.toLong())))
                         add(Mutation.Create(label, WidgetKind.Text))
                         add(Mutation.SetProp(label, PropertyKind.Text, PropertyValue.Text("item $index")))
                         add(Mutation.Insert(box, label, 0))

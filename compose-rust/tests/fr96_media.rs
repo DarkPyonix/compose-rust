@@ -25,9 +25,9 @@ const EVENTS: &[u8] = include_bytes!("vectors/events.bin");
 
 /// Where the media events sit in the event vector, after the back request and the nested
 /// scroll's 44 bytes.
-const STATE_AT: usize = 2162;
-const POSITION_AT: usize = 2202;
-const ERROR_AT: usize = 2242;
+const STATE_AT: usize = 2170;
+const POSITION_AT: usize = 2210;
+const ERROR_AT: usize = 2250;
 const STATE_LEN: usize = 40;
 /// The error's record and its twelve byte message.
 const ERROR_LEN: usize = 40;

@@ -871,6 +871,8 @@ const PASTE_REQUESTED_LEN: usize = 32;
 const CODE_POINTER_LEN: usize = POINTER_RECORD_LEN + 12;
 /// The line and the column of a pointer that is over no character.
 const NO_CODE_POSITION: u32 = u32::MAX;
+/// What a range request carries when no item of the list holds the focus.
+const NO_FOCUSED_ITEM: u32 = u32::MAX;
 /// The gutter line of a pointer that is not over a gutter row.
 const NO_GUTTER_LINE: u32 = u32::MAX;
 
@@ -987,9 +989,11 @@ pub fn decode_event(bytes: &[u8]) -> Result<HostEvent<'_>, ProtocolError> {
                 text: read_string(bytes, 24, record_len)?,
             }
         }
-        EVENT_RANGE_REQUESTED if record_len == 24 => crate::schema::EventPayload::RangeRequested {
+        EVENT_RANGE_REQUESTED if record_len == 32 => crate::schema::EventPayload::RangeRequested {
             start: read_u32(bytes, 16)?,
             count: read_u32(bytes, 20)?,
+            first_visible: read_u32(bytes, 24)?,
+            focused: Some(read_u32(bytes, 28)?).filter(|item| *item != NO_FOCUSED_ITEM),
         },
         EVENT_VALUE_CHANGED if record_len == 24 => {
             crate::schema::EventPayload::ValueChanged(f64::from_bits(read_u64(bytes, 16)?))
@@ -2581,13 +2585,21 @@ pub fn encode_event(event: &HostEvent<'_>, output: &mut Vec<u8>) -> Result<(), P
         output.extend_from_slice(&level.to_le_bytes());
         return Ok(());
     }
-    if let crate::schema::EventPayload::RangeRequested { start, count } = event.payload {
+    if let crate::schema::EventPayload::RangeRequested {
+        start,
+        count,
+        first_visible,
+        focused,
+    } = event.payload
+    {
         output.extend_from_slice(&EVENT_RANGE_REQUESTED.to_le_bytes());
-        output.extend_from_slice(&24_u16.to_le_bytes());
+        output.extend_from_slice(&32_u16.to_le_bytes());
         output.extend_from_slice(&event.node_id.to_le_bytes());
         output.extend_from_slice(&event.handler_id.to_le_bytes());
         output.extend_from_slice(&start.to_le_bytes());
         output.extend_from_slice(&count.to_le_bytes());
+        output.extend_from_slice(&first_visible.to_le_bytes());
+        output.extend_from_slice(&focused.unwrap_or(NO_FOCUSED_ITEM).to_le_bytes());
         return Ok(());
     }
     let (tag, record_len, text, error_code) = match &event.payload {
@@ -6273,6 +6285,8 @@ mod tests {
                 payload: crate::EventPayload::RangeRequested {
                     start: 100,
                     count: 20,
+                    first_visible: 104,
+                    focused: None,
                 },
             },
             HostEvent {

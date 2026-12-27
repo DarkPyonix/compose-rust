@@ -345,9 +345,9 @@ fn fr10_lazy_asset_font_ref_round_trips() {
     // web view's 568 and the power mode's 20.
     assert_eq!(
         events.len(),
-        2062 + 20 + 20 + 16 + 44 + 40 + 40 + 40 + 568 + 20 + 47
+        2070 + 20 + 20 + 16 + 44 + 40 + 40 + 40 + 568 + 20 + 47
     );
-    assert_eq!(decode_event(&events[2062..2082]), Ok(asset_wanted(42)));
+    assert_eq!(decode_event(&events[2070..2090]), Ok(asset_wanted(42)));
 
     let mut long = Vec::new();
     encode_event(&asset_wanted(42), &mut long).unwrap();

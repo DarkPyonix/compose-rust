@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### A lazy list keeps its place when items are put before it
+
+With `items_keyed`, items added or removed before the first one in view leave that item and its offset where they are, in a `LazyColumn`, a `LazyRow` and a `LazyGrid`, however many there are. Before, the list jumped to other items when more came than the window holds. A list at its first item shows what is put before it, as in Compose (#1395).
+
+### A focused text field stays when it is scrolled out of sight
+
+The item of a lazy list that has the keyboard focus was removed when it left the window, and the focus and unfinished input-method text went with it. It now stays until the focus moves elsewhere (#1396).
+
+A Host that composes its own lazy lists gives each item its index with the new `item_index` property. `RangeRequest` also carries the first item in view and the focused one, so `RangeRequest::new` takes four arguments.
+
 ### A lazy list tells TalkBack how many items it has
 
 A `LazyColumn`, `LazyRow` or `LazyGrid` with a role that counts items gave the number of items that existed at that moment, about 20 of a list of 1,000, and the number changed while scrolling. It now gives the whole count (#1394). The desktop windows do not pass a count to the system yet.

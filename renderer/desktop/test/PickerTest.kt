@@ -205,6 +205,7 @@ class PickerTest {
             PropertyKind.Max,
             PropertyKind.Enabled,
             PropertyKind.ItemKey,
+            PropertyKind.ItemIndex,
             PropertyKind.OnClick,
             PropertyKind.OnValueChange,
             PropertyKind.OnSubmit,
