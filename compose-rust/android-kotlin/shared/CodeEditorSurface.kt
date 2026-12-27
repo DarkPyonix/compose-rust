@@ -788,6 +788,26 @@ internal class FieldWindow(val model: CodeEditorModel, private val whole: Boolea
     private var keyText: CharSequence? = null
     private var keyPresses = 0
 
+    /**
+     * The reader changed the text and the view has not followed yet. A soft keyboard and an
+     * input method send text with no key, so the text itself says so and not only a key.
+     */
+    private var textMoved = false
+    private var composed: CharSequence? = null
+
+    /** Notes the text an input method is composing, null for none, so its caret is followed. */
+    fun composing(text: CharSequence?) {
+        if (text != null && text !== composed) textMoved = true
+        composed = text
+    }
+
+    /** Whether the caret moved in a way the view follows, by a key or by text, answered once. */
+    fun takeCaretMove(): Boolean {
+        val byText = textMoved
+        textMoved = false
+        return takeKeyMove() || (byText && !caretOutside)
+    }
+
     /** Notes a key going down, so the caret it moves is followed. */
     fun keyDown() {
         keyPending = true
@@ -797,7 +817,7 @@ internal class FieldWindow(val model: CodeEditorModel, private val whole: Boolea
     }
 
     /** Whether a key moved the caret or changed the text since [keyDown], answered once. */
-    fun takeKeyMove(): Boolean {
+    private fun takeKeyMove(): Boolean {
         if (!keyPending) return false
         if (presses != keyPresses) {
             keyPending = false
@@ -890,6 +910,7 @@ internal class FieldWindow(val model: CodeEditorModel, private val whole: Boolea
         committedRef = text
         val old = committed
         if (text.length == old.length && text.contentEquals(old)) return false
+        textMoved = true
         val limit = min(old.length, text.length)
         var prefix = 0
         while (prefix < limit && old[prefix] == text[prefix]) prefix += 1
@@ -1999,9 +2020,10 @@ private fun Sync(
         if (window.end == 0) window.load(firstVisible - FieldWindow.MIN_MARGIN, lastVisible + FieldWindow.MIN_MARGIN)
         window.sync(firstVisible, lastVisible)
         if (!composing) window.model.compositionChanged(false)
-        // A key moved the caret or typed: the model now has where it went, so the view
+        window.composing(if (composing) window.state.text else null)
+        // A key moved the caret, or text came with a key or without one: the model now has where it went, so the view
         // follows it. The rows are read again, since the key may have added a line.
-        if (viewportHeight > 0 && window.takeKeyMove()) {
+        if (viewportHeight > 0 && window.takeCaretMove()) {
             val model = window.model
             val now = RowMap.of(model, wholeZoneRows = true)
             vertical.max = now.totalPx(rowPx) + padTopPx + padBottomPx - viewportHeight

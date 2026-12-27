@@ -4,6 +4,12 @@
 
 ### A key held over a resting pointer stays held when the layout changes
 
+### Windows: the caption buttons are at the top of the window
+In the default title bar the three buttons were drawn 6 dp below the top edge, so a press in the top right corner of a maximised window did not close it. They are at the top now, and the maximise button is the same rectangle Windows shows Snap Layouts for (#1413).
+
+### The code editor follows text that comes without a key
+Text from a soft keyboard or an input method could move the caret below the visible lines and leave the view behind. The view now follows it, as it follows a key (#1414).
+
 `CodeHover` said that Alt was let go when only the layout under the pointer had changed. Compose sends the last pointer event again then, with the keys of that event, and the editor took them for new ones (#1419).
 
 ### A turned, scaled or rounded node hears where it is drawn
