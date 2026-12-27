@@ -313,6 +313,8 @@ const ON_CLICK: u64 = 2;
 const DROP: u32 = 13;
 const LABEL: u32 = 14;
 const ON_DROP: u64 = 3;
+const ON_FILES_ENTERED: u64 = 4;
+const ON_FILES_LEFT: u64 = 5;
 
 /// A column holding a text field, a button and a place to drop files, and nothing else.
 struct Form {
@@ -387,6 +389,8 @@ impl Runtime for Form {
         self.handler(SAVE, PropertyKind::OnClick, ON_CLICK);
         self.text(LABEL, PropertyKind::Text, "DROP FILES HERE ................................");
         self.handler(DROP, PropertyKind::OnFilesDropped, ON_DROP);
+        self.handler(DROP, PropertyKind::OnFilesEntered, ON_FILES_ENTERED);
+        self.handler(DROP, PropertyKind::OnFilesLeft, ON_FILES_LEFT);
         self.batch.write(Mutation::Insert { parent_id: DROP, node_id: LABEL, index: 0 });
         for (index, node_id) in [FIELD, SAVE, DROP].into_iter().enumerate() {
             self.batch.write(Mutation::Insert {
@@ -407,6 +411,14 @@ impl Runtime for Form {
             }
             (DROP, ON_DROP, EventPayload::FilesDropped(paths)) => {
                 println!("input-check: dropped = {paths}");
+                Ok(0)
+            }
+            (DROP, ON_FILES_ENTERED, EventPayload::FilesEntered) => {
+                println!("input-check: files entered");
+                Ok(0)
+            }
+            (DROP, ON_FILES_LEFT, EventPayload::FilesLeft) => {
+                println!("input-check: files left");
                 Ok(0)
             }
             (SAVE, ON_CLICK, EventPayload::Clicked) => {
