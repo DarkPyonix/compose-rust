@@ -63,12 +63,27 @@ impl std::ops::Deref for AssetBytes {
 /// ```
 ///
 /// It is a number and a length, and nothing in this crate reads through it. One decoded from
-/// a batch is only as good as the batch.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// a batch says what the batch said, which need not be true, so an encoder refuses to send it
+/// ([`ProtocolError::DecodedAddress`](crate::protocol::ProtocolError::DecodedAddress)).
+/// The two compare equal when they name the same bytes.
+///
+/// The bytes have to stay for as long as the process does. A library that is unloaded while
+/// the application runs takes its `static` bytes with it, so it must not register a font.
+#[derive(Clone, Copy, Debug)]
 pub struct StaticBytes {
     address: u64,
     len: u32,
+    /// Whether an encoder may send it: false for one that was read out of a batch.
+    sendable: bool,
 }
+
+impl PartialEq for StaticBytes {
+    fn eq(&self, other: &Self) -> bool {
+        (self.address, self.len) == (other.address, other.len)
+    }
+}
+
+impl Eq for StaticBytes {}
 
 impl StaticBytes {
     /// Where `bytes` are. A file of 4 GiB or more, which no record can name, is given the
@@ -77,12 +92,31 @@ impl StaticBytes {
         Self {
             address: bytes.as_ptr() as usize as u64,
             len: u32::try_from(bytes.len()).unwrap_or(0),
+            sendable: true,
         }
     }
 
-    /// What a record said, for the decoder and the protocol vectors.
-    pub(crate) const fn from_wire(address: u64, len: u32) -> Self {
-        Self { address, len }
+    /// What a record said, for the decoder.
+    pub(crate) const fn decoded(address: u64, len: u32) -> Self {
+        Self {
+            address,
+            len,
+            sendable: false,
+        }
+    }
+
+    /// A record of the protocol vectors, which names no memory: no address, or no length.
+    pub(crate) const fn naming_nothing(address: u64, len: u32) -> Self {
+        assert!(address == 0 || len == 0);
+        Self {
+            address,
+            len,
+            sendable: true,
+        }
+    }
+
+    pub(crate) const fn sendable(&self) -> bool {
+        self.sendable
     }
 
     pub fn address(&self) -> u64 {

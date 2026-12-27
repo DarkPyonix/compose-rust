@@ -665,6 +665,9 @@ pub enum ProtocolError {
     /// The Renderer asked for the bytes of an asset id the Host never handed out, or let
     /// go of without setting the bytes aside: there is nothing to send it.
     UnknownAsset(u32),
+    /// A `RegisterStaticFont` for this asset id whose address was read out of a batch. The
+    /// Renderer reads at that address, so only one made from `'static` bytes is sent.
+    DecodedAddress(u32),
     /// A Canvas command that cannot be drawn: an unknown or retired tag, a path whose verbs
     /// or point count do not hold together, data outside the list, a coordinate or stroke
     /// width that is not a finite number, or a style, alignment or reserved word with a
@@ -2912,6 +2915,9 @@ impl BatchEncoder {
                 self.put_bytes_ref(bytes)?;
             }
             Mutation::RegisterStaticFont { asset_id, font } => {
+                if !font.sendable() {
+                    return Err(ProtocolError::DecodedAddress(*asset_id));
+                }
                 self.begin_record(
                     TAG_REGISTER_STATIC_FONT,
                     (REGISTER_STATIC_FONT_LEN - 4) as u16,
@@ -4123,7 +4129,7 @@ pub fn decode_batch(bytes: &[u8]) -> Result<Vec<Mutation<'_>>, ProtocolError> {
                 require_zero_word(bytes, payload + 16)?;
                 Mutation::RegisterStaticFont {
                     asset_id: read_u32(bytes, payload)?,
-                    font: crate::asset::StaticBytes::from_wire(
+                    font: crate::asset::StaticBytes::decoded(
                         read_u64(bytes, payload + 4)?,
                         read_u32(bytes, payload + 12)?,
                     ),

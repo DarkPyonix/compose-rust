@@ -164,6 +164,29 @@ fn pr4_register_static_font_is_a_24_byte_record() {
     );
 }
 
+/// The Renderer reads at the address, so one that safe code can make from any bytes must not
+/// reach it: a decoded record is refused, and with it the batch it was written into.
+#[test]
+fn nfr3_an_address_read_out_of_a_batch_is_not_sent() {
+    let vector = generate_mutation_vector().expect("the vector encodes");
+    let mutations = decode_batch(&vector).expect("the vector decodes");
+    let decoded = mutations
+        .iter()
+        .find(|mutation| matches!(mutation, Mutation::RegisterStaticFont { .. }))
+        .expect("the vector has a static font");
+    let mut encoder = BatchEncoder::default();
+    assert_eq!(
+        encoder.encode(decoded),
+        Err(ProtocolError::DecodedAddress(10))
+    );
+
+    // The same through the batch a runtime outside this crate writes into.
+    let mut batch = compose_rust::runtime::Batch::default();
+    batch.begin();
+    batch.write(decoded.clone());
+    assert_eq!(batch.finish(), Err(ProtocolError::DecodedAddress(10)));
+}
+
 /// The vector's two records are there for the Renderer's decoder. Neither names memory: a
 /// Renderer that applies the whole vector must report them and read nothing.
 #[test]

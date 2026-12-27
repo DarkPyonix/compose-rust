@@ -5739,11 +5739,11 @@ pub fn generate_mutation_vector() -> Result<Vec<u8>, ProtocolError> {
         // nothing: the first has a length and no address, the second an address and no length.
         Mutation::RegisterStaticFont {
             asset_id: 10,
-            font: crate::asset::StaticBytes::from_wire(0, 0x0001_2345),
+            font: crate::asset::StaticBytes::naming_nothing(0, 0x0001_2345),
         },
         Mutation::RegisterStaticFont {
             asset_id: 11,
-            font: crate::asset::StaticBytes::from_wire(0x0102_0304_0506_0708, 0),
+            font: crate::asset::StaticBytes::naming_nothing(0x0102_0304_0506_0708, 0),
         },
     ];
     let mut encoder = BatchEncoder::default();
