@@ -181,6 +181,58 @@ class WindowsMediaTest {
         engine.release()
     }
 
+    /**
+     * A position asked for as the media opens holds, on a machine with no sound output too,
+     * where the media is opened a second time.
+     */
+    @Test
+    fun fr96_a_seek_before_ready_holds_windows() {
+        if (!available()) return
+        val events = RecordedEvents()
+        val engine = WindowsMediaEngine(video = false, events = events)
+        engine.open(MediaSourceSpec.Bytes(MediaFixtures.sound))
+        engine.seek(1500)
+        spin(5.0) { engine.poll(); "ready" in events.said || events.failure != null }
+        assertTrue("ready" in events.said, said(events))
+        // Longer than a seek takes, so this is the engine's own position and not the one asked for.
+        spin(1.0) { engine.poll(); false }
+        assertTrue(abs(engine.positionMs - 1500) <= 100, "position ${engine.positionMs}")
+        engine.release()
+    }
+
+    /**
+     * Media opened again without sound goes on from where it was. The clip is red in its first
+     * second and green in its second, so a picture says where the engine really is.
+     */
+    @Test
+    fun fr96_media_reopened_without_sound_goes_on_where_it_was_windows() {
+        if (!available()) return
+        val events = RecordedEvents()
+        val engine = opened(video = true, bytes = MediaFixtures.clip, events = events)
+        engine.setMuted(true)
+        engine.seek(1200)
+        spin(2.0) { engine.poll(); abs(engine.positionMs - 1200) <= 100 }
+        engine.play()
+        spin(2.0) { engine.poll(); "playing" in events.said }
+        assertTrue("playing" in events.said, said(events))
+
+        engine.reopenSilent()
+        var earliest = Long.MAX_VALUE
+        var first: ImageBitmap? = null
+        spin(5.0) {
+            engine.poll()
+            earliest = minOf(earliest, engine.positionMs)
+            engine.frame()?.let { if (first == null) first = it.toImageBitmap() }
+            "ended" in events.said || events.failure != null
+        }
+        assertTrue("ended" in events.said, said(events))
+        assertTrue(earliest >= 1100, "the position went back to $earliest")
+        val colour = centre(assertNotNull(first, "a picture came after it was opened again"))
+        assertTrue(near(colour, MediaFixtures.CLIP_SECOND_COLOUR), "and it is green, got ${colour.toString(16)}")
+        assertEquals(1, events.said.count { it == "ready" }, said(events))
+        engine.release()
+    }
+
     /** The engine calls a missing file and unknown bytes the same; the HRESULT beside it does not. */
     @Test
     fun fr96_errors_are_told_apart_by_their_result_windows() {
