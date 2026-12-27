@@ -2021,8 +2021,9 @@ private fun Sync(
         window.sync(firstVisible, lastVisible)
         if (!composing) window.model.compositionChanged(false)
         window.composing(if (composing) window.state.text else null)
-        // A key moved the caret, or text came with a key or without one: the model now has where it went, so the view
-        // follows it. The rows are read again, since the key may have added a line.
+        // A key moved the caret, or text came with a key or without one: the model now has
+        // where it went, so the view follows it. The rows are read again, since either may
+        // have added a line.
         if (viewportHeight > 0 && window.takeCaretMove()) {
             val model = window.model
             val now = RowMap.of(model, wholeZoneRows = true)

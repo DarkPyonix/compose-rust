@@ -52,6 +52,9 @@ private const val ROW = 20f
 private const val VIEW_HEIGHT = 210f
 private const val SHOWN = 10
 
+/** The caret is drawn inside its row, so it may start or end this far from the row's edge. */
+private const val EDGE = 3f
+
 /** Three times the lines the view shows. */
 private val DOCUMENT = (0 until 3 * SHOWN).joinToString("\n") { "line $it" }
 
@@ -145,8 +148,16 @@ class CodeEditorCaretFollowTest {
             for (line in 1 until SHOWN - 2) press(Key.DirectionDown, line)
             assertEquals(emptyList(), scrolls(), "$path: a move inside the view scrolled it")
 
-            // Past the bottom, and on to twice the lines the view shows.
-            for (line in SHOWN - 2..2 * SHOWN) press(Key.DirectionDown, line)
+            // Past the bottom, and on to twice the lines the view shows. Each step scrolls the
+            // least that shows the line, which leaves it on the view's bottom edge.
+            for (line in SHOWN - 2..2 * SHOWN) {
+                val before = scrolls().size
+                press(Key.DirectionDown, line)
+                if (scrolls().size > before) {
+                    val end = caret().let { it.y + it.height }
+                    assertEquals(boxBottom, end, EDGE, "$path: line $line is not on the bottom edge it was scrolled to")
+                }
+            }
             assertTrue(scrolls().isNotEmpty(), "$path: the view never followed the caret down")
 
             // One line up is still inside the view: it does not scroll.
@@ -155,7 +166,16 @@ class CodeEditorCaretFollowTest {
             assertEquals(before, scrolls().size, "$path: a move up inside the view scrolled it")
 
             // Up past the top, back to the first line.
-            for (line in 2 * SHOWN - 2 downTo 0) press(Key.DirectionUp, line)
+            var atTop = 0
+            for (line in 2 * SHOWN - 2 downTo 0) {
+                val seen = scrolls().size
+                press(Key.DirectionUp, line)
+                if (scrolls().size > seen) {
+                    atTop++
+                    assertEquals(boxTop, caret().y, EDGE, "$path: line $line is not on the top edge it was scrolled to")
+                }
+            }
+            assertTrue(atTop > 0, "$path: the view never followed the caret up")
         }
     }
 
