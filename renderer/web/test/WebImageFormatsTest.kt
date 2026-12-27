@@ -102,4 +102,40 @@ class WebImageFormatsTest {
         }
         null
     }
+
+    /** The browser reads the file, and the canvas its pixels come from does not work. */
+    @Test
+    fun fr16_8_an_avif_without_pixels_is_reported(): Promise<JsAny?> = GlobalScope.promise<JsAny?> {
+        installWebAvif()
+        val cache = AssetCache()
+        val late = mutableListOf<TableError>()
+        cache.lateError = { late += it }
+        breakCanvas()
+        try {
+            assertNull(cache.register(1, AVIF, ImageFixtures.AVIF))
+            withTimeout(10_000) {
+                while (cache.isPending(1)) kotlinx.coroutines.delay(10)
+            }
+        } finally {
+            mendCanvas()
+        }
+        assertEquals(listOf(TableError.UNREADABLE_ASSET), late.map { it.code })
+        assertNull(cache.asset(1))
+        null
+    }
 }
+
+/** What a browser does with a canvas it has no memory for: there is no context to draw with. */
+private fun breakCanvas(): Unit = js(
+    """{
+    globalThis.composeRustCanvasContext = OffscreenCanvas.prototype.getContext;
+    OffscreenCanvas.prototype.getContext = function () { return null; };
+}""",
+)
+
+private fun mendCanvas(): Unit = js(
+    """{
+    OffscreenCanvas.prototype.getContext = globalThis.composeRustCanvasContext;
+    delete globalThis.composeRustCanvasContext;
+}""",
+)

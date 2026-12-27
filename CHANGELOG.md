@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### An AVIF the browser cannot turn into a picture is reported
+
+On the web, an AVIF the browser decoded but whose pixels could not be read left its place empty and said nothing. The Host now gets `UNREADABLE_ASSET` for it, as for any file that cannot be read.
+
 ### A date before 1970 is in the user's time zone on Windows
 
 `local_at` answered in UTC for an instant before 1970 on Windows, so the date could be a day off. It uses the time zone there as it does everywhere else.
