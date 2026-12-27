@@ -1,5 +1,6 @@
 package dev.darkpyonix.composerust.test
 
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas
@@ -9,6 +10,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.registerSkikoComposeImplementation
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import dev.darkpyonix.composerust.ui.node.blurredShadowPaint
@@ -27,7 +29,14 @@ import kotlin.test.assertTrue
  * full size on every frame, and on Metal the textures that takes stay held while the shadow
  * is on screen.
  */
+@OptIn(InternalComposeUiApi::class)
 class ShadowBlurPaintTest {
+
+    init {
+        // No scene or window is open here, and one of them is what fills the registry that
+        // graphics reach Skia through. Idempotent.
+        registerSkikoComposeImplementation()
+    }
 
     /**
      * An outline 80 wide, far taller than the blur, blurred with a deviation of 16 (a CSS

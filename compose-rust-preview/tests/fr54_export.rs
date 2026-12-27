@@ -305,6 +305,49 @@ fn fr54_export_is_byte_identical() {
     assert_eq!(take("same1"), take("same2"));
 }
 
+/// Text in a font set aside with `lazy_asset` is drawn, and as it is in the same font registered.
+#[test]
+#[ignore = "needs a renderer that draws: the desktop renderer jobs run it"]
+fn fr54_export_draws_text_in_a_font_set_aside() {
+    let out = temp_dir("late_font");
+    let take = |id: &str| {
+        export(
+            &own_crate(),
+            &out,
+            &[
+                "--preview",
+                id,
+                "--scheme",
+                "light",
+                "--system",
+                "material3",
+            ],
+        );
+        let png = exported(
+            &out,
+            id,
+            PreviewSize::Phone,
+            ColorScheme::Light,
+            DesignSystem::Material3,
+        );
+        read_png_rgba(&png).unwrap()
+    };
+    let registered = take("compose_rust_preview::self_previews::registered_font_preview");
+    let late = take("compose_rust_preview::self_previews::late_font_preview");
+    assert!(
+        registered
+            .pixels
+            .chunks_exact(4)
+            .any(|px| px != last_pixel(&registered)),
+        "the text in the registered font was not drawn"
+    );
+    assert!(
+        late.pixels == registered.pixels,
+        "the text in the font set aside is drawn differently"
+    );
+    let _ = fs::remove_dir_all(&out);
+}
+
 /// A sample application's own screen, with no display to open a window on.
 #[test]
 #[ignore = "needs a renderer that draws: the desktop renderer jobs run it"]

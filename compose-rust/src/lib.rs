@@ -92,7 +92,7 @@ pub use app_state::{
     AppLifecycle, AppLifecycleSubscription, PowerModeSubscription, app_lifecycle, power_mode,
     subscribe_app_lifecycle, subscribe_power_mode,
 };
-pub use asset::{AssetId, asset, lazy_asset, release_asset};
+pub use asset::{AssetHold, AssetId, asset, lazy_asset, release_asset};
 pub use boundary::{
     Host, LaunchBuilder, MutationBatch, RendererApi, RuntimeFactory, demo_theme, demo_theme_for,
     install_renderer_api, launch_runtime, request_frame_from_worker,

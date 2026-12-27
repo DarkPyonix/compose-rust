@@ -1243,12 +1243,15 @@ rsx! { Image { asset_id: asset(AssetKind::Svg, HERO), height: 240.0 } }
 4. id는 1부터 Host가 나눠 줍니다. 애플리케이션이 숫자를 고르지 않으므로 두 화면이 같은 id를 쓰는 일이 생기지 않습니다.
 5. 새 `Host`가 스레드를 넘겨받으면 큐와 id가 비워집니다. 새 Renderer의 캐시는 비어 있으므로, 이전 Host가 나눠 준 id를 그대로 쓰면 등록되지 않은 id가 됩니다.
 6. 레코드 순서는 문제가 되지 않습니다. Renderer는 배치 전체를 적용한 뒤에 그리므로, 같은 배치 안에서 `RegisterAsset`이 그것을 쓰는 노드보다 뒤에 있어도 그릴 때는 이미 캐시에 있습니다.
+7. **놓을 생각으로 등록하는 곳은 `asset::hold(kind, bytes)`로 등록하고, 돌려받은 `AssetHold`를 쥐고 있는다.** `[leader 승인]` (darkpyonix leader, 2026-12-28, #1381) id는 `AssetHold::id()`로 읽는다. 이미 등록된 바이트면 같은 id를 주고, 아니면 새로 등록한다. 복제하면 쥔 곳이 하나 늘고, 버리면 하나 준다. 마지막 것을 버리면 `ReleaseAsset`이 다음 배치에 한 번 나간다. `asset`과 `register_owned`로 한 등록은 지금처럼 `release_asset`이나 `release_owned`를 부를 때까지 남는다. 같은 바이트를 쥔 곳이 있으면 그 호출은 그 등록의 몫만 끝내고, 그림은 마지막으로 쥔 곳이 버릴 때 놓인다. `asset`과 `register_owned`를 부른 횟수는 세지 않는다. 매 렌더 부르는 것이 바른 쓰기이기 때문이다. 새 레코드는 없다.
 
 수용 기준:
 - `asset(...)`을 부른 컴포넌트의 첫 배치에 `RegisterAsset`이 한 건 있고, 같은 바이트를 여러 번 불러도 한 건입니다. 같은 내용이 서로 다른 두 주소로 도착해도 한 건입니다.
 - 같은 화면의 두 번째 프레임에는 `RegisterAsset`이 없습니다.
 - 두 개의 다른 바이트는 서로 다른 id를 받습니다.
 - 새 `Host`에서 같은 화면을 다시 만들면 `RegisterAsset`이 다시 나갑니다.
+- 두 곳이 같은 바이트를 등록하고 하나가 놓아도 다른 하나는 보인다. 둘 다 놓으면 `ReleaseAsset`이 한 번 나간다(`fr16_4_two_places_with_the_same_bytes_each_keep_them`).
+- 쥔 채로 새 Renderer가 시작되면 같은 id로 다시 등록된다(`fr16_4_a_held_picture_is_sent_to_a_new_renderer_under_its_id`).
 
 #### 16.6 Lottie 애니메이션 (`미결`, 결정 전)
 
