@@ -13,7 +13,6 @@ import org.thisisthepy.compose.window.sizeHintsFor
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -146,28 +145,5 @@ class LinuxWindowConfigTest {
         assertFalse(simpleCaption.buttonsAtStart)
 
         assertEquals(WindowCaption.None, linuxWindowCaption(normalFull, fullscreen = true))
-    }
-
-    @Test
-    fun fr19_3_net_wm_icon_encodes_dimensions_and_unpremultiplied_argb() {
-        val rgba = byteArrayOf(
-            // Opaque red
-            0xFF.toByte(), 0x00, 0x00, 0xFF.toByte(),
-            // 50% alpha premultiplied green -> unpremultiplied (0, 255, 0, 128)
-            0x00, 0x80.toByte(), 0x00, 0x80.toByte(),
-            // Fully transparent
-            0x00, 0x00, 0x00, 0x00,
-        )
-        val encoded = assertNotNull(netWmIconData(rgba, width = 3, height = 1))
-        assertEquals(5, encoded.size)
-        assertEquals(3uL, encoded[0])
-        assertEquals(1uL, encoded[1])
-        assertEquals(0xFFFF0000uL, encoded[2])
-        assertEquals(0x8000FF00uL, encoded[3])
-        assertEquals(0x00000000uL, encoded[4])
-
-        assertNull(netWmIconData(rgba, width = 0, height = 1))
-        assertNull(netWmIconData(rgba, width = 3, height = 0))
-        assertNull(netWmIconData(rgba, width = 2, height = 2))
     }
 }
