@@ -70,6 +70,9 @@ private external fun configureCaptionHeight(dip: Int)
 @CFunction("dxc_native_window_set_color_scheme")
 private external fun setWindowColorScheme(scheme: Int): Int
 
+@CFunction("dxc_native_window_set_title")
+private external fun setWindowTitle(title: CCharPointer?)
+
 /**
  * The system's popup menu, built from the lines [items] holds (`packMenu`): up until it
  * closes, answering the index of the entry chosen or -1. The window's C defines it on every
@@ -167,7 +170,7 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
     }
     configureCaptionHeight(kotlin.math.round(captionHeight.value).toInt())
     val window = openWin32Window(
-        asked?.title?.takeIf { it.isNotEmpty() } ?: "compose-rust",
+        singleWindow.title,
         if (asked != null && asked.width > 0) asked.width else 520,
         if (asked != null && asked.height > 0) asked.height else 360,
     )
@@ -296,7 +299,14 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
             dev.darkpyonix.composerust.foundation.LocalNativeViewWindow provides nativeViews,
         ) {
             dev.darkpyonix.composerust.foundation.ProvideOsMenu(osMenu) {
-                SingleWindowHostContent(singleWindow, caption = caption)
+                SingleWindowHostContent(
+                    singleWindow,
+                    setTitle = { title ->
+                        val text = title.toByteArray(Charsets.UTF_8) + byteArrayOf(0)
+                        CTypeConversion.toCBytes(text).use { setWindowTitle(it.get()) }
+                    },
+                    caption = caption,
+                )
             }
         }
     }

@@ -2,10 +2,14 @@
 
 package dev.darkpyonix.composerust.ui.platform
 
+import kotlinx.cinterop.cstr
+import kotlinx.cinterop.memScoped
 import dev.darkpyonix.composerust.protocol.WindowMode
 import dev.darkpyonix.composerust.runtime.WindowContent
 import dev.darkpyonix.composerust.runtime.ComposeRustHost
+import dev.darkpyonix.composerust.runtime.FollowWindowTitle
 import dev.darkpyonix.composerust.runtime.HostConnection
+import dev.darkpyonix.composerust.runtime.windowTitle
 
 /**
  * Runs the renderer's Compose application. This is what `compose_rust_renderer_run` calls.
@@ -105,7 +109,7 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
         asked?.titleBar ?: dev.darkpyonix.composerust.protocol.TitleBar.Normal,
     )
     val window = Win32Window.open(
-        title = asked?.title?.takeIf { it.isNotEmpty() } ?: "compose-rust",
+        title = host.windowTitle(),
         width = if (asked != null && asked.width > 0) asked.width else DEFAULT_WIDTH,
         height = if (asked != null && asked.height > 0) asked.height else DEFAULT_HEIGHT,
         resizable = asked?.resizable ?: true,
@@ -142,6 +146,7 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
             androidx.compose.runtime.LaunchedEffect(Unit) {
                 androidx.compose.runtime.snapshotFlow { host.table.theme }.collect { colorScheme.follow(it) }
             }
+            FollowWindowTitle(host::windowTitle) { title -> memScoped { setWindowTitle(title.cstr.ptr) } }
             WindowsPlatformLocals(window, host, asked?.icon ?: 0) { WindowContent(host) }
         }
     } else {
@@ -155,6 +160,7 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
             androidx.compose.runtime.LaunchedEffect(Unit) {
                 androidx.compose.runtime.snapshotFlow { host.table.theme }.collect { colorScheme.follow(it) }
             }
+            FollowWindowTitle(host::windowTitle) { title -> memScoped { setWindowTitle(title.cstr.ptr) } }
             androidx.compose.runtime.CompositionLocalProvider(
                 dev.darkpyonix.composerust.runtime.LocalWindowActions provides actions,
             ) {

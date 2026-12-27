@@ -980,12 +980,6 @@ enum class CaptionSide { Start, End }
 enum class CaptionTitleAlignment { Start, Center }
 
 /**
- * Whether a top app bar draws its title inside the bar or leaves it to the platform caption
- * when the window has a caption strip.
- */
-enum class CaptionTitlePlacement { Bar, SystemCaption }
-
-/**
  * How the window's own caption is drawn: the three buttons, and where the title sits.
  *
  * All seven systems are described by one shape, because the differences between them are
@@ -1024,8 +1018,6 @@ data class CaptionStyle(
     val spacing: Dp,
     val edgePadding: Dp,
     val titleAlignment: CaptionTitleAlignment,
-    /** Whether the top bar draws its title or leaves it to the platform caption. */
-    val titlePlacement: CaptionTitlePlacement = CaptionTitlePlacement.Bar,
     /**
      * How tall the caption is where the application draws it.
      *
@@ -1082,19 +1074,6 @@ fun platformCaptionHeight(platform: HostPlatform, titleBar: TitleBar): Dp {
 }
 
 /**
- * Whether a window on [platform] leaves its bar title to the operating system's caption or
- * draws it inside the top app bar.
- *
- * Only macOS provides an operating-system caption that carries the window title alongside
- * the traffic lights. Windows and Linux draw their own caption strip inside the renderer, so
- * every design system keeps its title in the bar there.
- */
-internal fun captionTitlePlacementFor(platform: HostPlatform): CaptionTitlePlacement = when (platform) {
-    HostPlatform.MacOs -> CaptionTitlePlacement.SystemCaption
-    else -> CaptionTitlePlacement.Bar
-}
-
-/**
  * The window buttons a window drawn under [theme] actually gets: the operating system's, in
  * the application's colours.
  *
@@ -1105,17 +1084,15 @@ internal fun captionTitlePlacementFor(platform: HostPlatform): CaptionTitlePlace
  * middle one. So which end, how big, what shape and how far apart come from the platform's
  * own design system, measured in that system's own tokens. The fills and the glyph colours
  * are that system's rules applied to the application's palette, which is how a Fluent
- * application and a Material one already differed on Windows. Whether the title sits in the
- * bar or in the system caption also belongs to the platform (see [captionTitlePlacementFor]),
- * while alignment inside the bar stays the application's design system's.
+ * application and a Material one already differed on Windows. Where the title sits in the bar
+ * stays the application's design system's.
  *
  * Where the renderer draws no buttons (see [captionSystemFor]) this is the design system's
- * own answer with the platform's title placement.
+ * own answer.
  */
 fun platformCaption(theme: ResolvedTheme, titleBar: TitleBar = TitleBar.Normal): CaptionStyle {
     val own = theme.rules.caption(theme, titleBar)
-    val placement = captionTitlePlacementFor(theme.platform)
-    val system = captionSystemFor(theme.platform) ?: return own.copy(titlePlacement = placement)
+    val system = captionSystemFor(theme.platform) ?: return own
     val rules = rulesFor(system)
     // The platform's system under its own tokens, for everything that is a measurement.
     val native = ResolvedTheme(system, DesignTokens.of(system), rules, theme.dark, platform = theme.platform)
@@ -1133,7 +1110,6 @@ fun platformCaption(theme: ResolvedTheme, titleBar: TitleBar = TitleBar.Normal):
         pressed = colours.pressed,
         closePressed = colours.closePressed,
         titleAlignment = own.titleAlignment,
-        titlePlacement = placement,
     )
 }
 

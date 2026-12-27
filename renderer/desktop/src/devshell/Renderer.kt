@@ -28,6 +28,7 @@ import dev.darkpyonix.composerust.runtime.rememberStartedComposeRustHost
 import dev.darkpyonix.composerust.runtime.rememberComposeRustHost
 import dev.darkpyonix.composerust.runtime.LocalSystemDarkObserver
 import dev.darkpyonix.composerust.runtime.LocalWindowActions
+import dev.darkpyonix.composerust.runtime.windowTitle
 
 /**
  * Runs the renderer's Compose application on the calling thread until its window closes.
@@ -126,15 +127,13 @@ private fun runRendererWithHost(
     } else {
         rememberWindowState()
     }
-    val dynamicTitle = remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    val windowTitle = remember { androidx.compose.runtime.mutableStateOf(host.windowTitle()) }
     Window(
         onCloseRequest = ::exitApplication,
         // The application's own name where it gave one. A desktop lists windows by their
         // title, and every window this ever opened was listed as the renderer's name,
         // which is the library's name and not any application's.
-        title = dynamicTitle.value?.takeIf { it.isNotEmpty() }
-            ?: asked?.title?.takeIf { it.isNotEmpty() }
-            ?: "ComposeRust",
+        title = windowTitle.value,
         undecorated = undecorated,
         transparent = wantsBackdrop,
         resizable = asked?.resizable ?: true,
@@ -263,10 +262,10 @@ private fun runRendererWithHost(
                 val singleWindow = rememberSingleWindowSession(
                     startedHost,
                     onExit = ::exitApplication,
-                    onTitle = { dynamicTitle.value = it },
                 )
                 SingleWindowHostContent(
                     singleWindow,
+                    setTitle = { windowTitle.value = it },
                     Modifier.fillMaxSize(),
                     // Content runs under the caption on purpose, but a widget sitting
                     // where the window buttons are would leave both unusable. The strip
