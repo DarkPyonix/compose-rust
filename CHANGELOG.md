@@ -34,6 +34,18 @@ An `Image` with one side left free, such as `fill_max_width().max_height(300.0)`
 
 On Windows, Linux and macOS, moving through the suggestions of a combo box you can type in was silent, because the window looked for an option named like the typed text. It is now told which option it is.
 
+### No empty band across a macOS window in full screen
+
+A window with the full-size chrome kept an empty toolbar band, about 66 points tall, over its content in full screen. The band is gone there and `WindowSafeArea.top` is 0; both come back when the window leaves full screen. (#1170)
+
+### A registered font file is held in memory once
+
+On every platform but Android, a registered font file is copied into Skia once and every typeface made for the face shares that copy. Before, the renderer also kept the file's bytes for as long as the face was registered: 7.1 MB in a macOS process that bundles that much.
+
+### Variables with the project's old name are no longer read
+
+`DIOXUS_COMPOSE_RENDERER_DIR`, `DIOXUS_COMPOSE_CACHE_DIR` and `DIOXUS_COMPOSE_AUTOEXIT_MS` do nothing now. Use `COMPOSE_RUST_RENDERER_DIR`, `COMPOSE_RUST_CACHE_DIR` and `COMPOSE_RUST_AUTOEXIT_MS`. The build warned about the first two since the rename.
+
 ### Web video costs the page's thread far less
 
 The web renderer reads a video's pictures in a worker, in the pixel order Skia draws in. Before, the page's own thread read each picture and Skia converted it again as it drew. A picture is shown about 10 ms later than before; sound is not delayed.

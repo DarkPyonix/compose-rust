@@ -3,19 +3,24 @@
 package dev.darkpyonix.composerust.test
 
 import kotlinx.cinterop.useContents
+import org.thisisthepy.compose.window.WindowCaption
 import org.thisisthepy.compose.window.macos.MacosWindow
 import platform.AppKit.NSApplication
 import platform.AppKit.NSWindowCloseButton
+import platform.AppKit.NSWindowDidExitFullScreenNotification
 import platform.AppKit.NSWindowStyleMaskFullSizeContentView
+import platform.AppKit.NSWindowWillEnterFullScreenNotification
 import platform.AppKit.NSWindowZoomButton
 import platform.Foundation.NSDate
 import platform.Foundation.NSDefaultRunLoopMode
+import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSRunLoop
 import platform.Foundation.dateWithTimeIntervalSinceNow
 import platform.Foundation.runMode
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
@@ -57,6 +62,38 @@ class FullSizeSafeAreaTest {
                 abs(caption.height.value - (frameHeight - layoutHeight).toFloat()) < 0.5f && caption.height.value > 0f,
                 "top is the title bar's height: ${caption.height} vs ${frameHeight - layoutHeight}",
             )
+        } finally {
+            window.window.close()
+        }
+    }
+
+    /**
+     * In full screen the bar and its buttons are out of sight, so nothing keeps content from
+     * the top. AppKit says so before it lays the full screen out, and this says it in AppKit's
+     * place: a real full screen would move the machine that runs the test to another Space.
+     */
+    @Test
+    fun fr19_macos_full_screen_drops_the_toolbar_band() {
+        NSApplication.sharedApplication()
+        val window = MacosWindow(name = "full screen", width = 640, height = 400)
+        window.initWindow()
+        try {
+            repeat(20) {
+                if (window.caption.value.buttonsWidth.value > 0f) return@repeat
+                NSRunLoop.mainRunLoop.runMode(NSDefaultRunLoopMode, beforeDate = NSDate.dateWithTimeIntervalSinceNow(0.05))
+            }
+            val toolbar = assertNotNull(window.window.toolbar, "the bar of a full-size window is a toolbar")
+            val windowed = window.caption.value
+            assertTrue(toolbar.visible && windowed.height.value > 0f, "the band is there in a window: $windowed")
+
+            val notifications = NSNotificationCenter.defaultCenter
+            notifications.postNotificationName(NSWindowWillEnterFullScreenNotification, window.window)
+            assertEquals(false, toolbar.visible, "the band is not drawn in full screen")
+            assertEquals(WindowCaption.None, window.caption.value, "content starts at the top in full screen")
+
+            notifications.postNotificationName(NSWindowDidExitFullScreenNotification, window.window)
+            assertTrue(toolbar.visible, "the band comes back")
+            assertEquals(windowed, window.caption.value, "and the space content leaves for it")
         } finally {
             window.window.close()
         }
