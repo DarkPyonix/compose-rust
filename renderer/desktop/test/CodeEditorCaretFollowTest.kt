@@ -4,6 +4,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
@@ -29,6 +30,7 @@ import dev.darkpyonix.composerust.protocol.Modifier as ProtocolModifier
 import dev.darkpyonix.composerust.protocol.Mutation
 import dev.darkpyonix.composerust.protocol.PropertyKind
 import dev.darkpyonix.composerust.protocol.PropertyValue
+import dev.darkpyonix.composerust.protocol.RevealAlign
 import dev.darkpyonix.composerust.protocol.Theme
 import dev.darkpyonix.composerust.protocol.WidgetKind
 import dev.darkpyonix.composerust.runtime.ComposeRustContent
@@ -208,6 +210,63 @@ class CodeEditorCaretFollowTest {
                     "line $line is at ${rect.y} to ${rect.y + rect.height}, outside the editor's ${box.top} to ${box.bottom}",
                 )
             }
+        }
+    }
+
+    /**
+     * The view is scrolled so far from the caret that the field holds none of its lines, and
+     * text comes with no key event. It goes in at the caret, over what was selected, and the
+     * view comes back to it.
+     */
+    @Test
+    fun fr38_text_without_a_key_goes_in_at_a_caret_scrolled_far_away() {
+        defaultCodeEditorPath = CodeEditorPath.Windowed
+        val lines = List(600) { "  line $it" }
+        runComposeUiTest {
+            val connection = FakeHostConnection(
+                editor(Mutation.SetProp(EDITOR, PropertyKind.Text, PropertyValue.Text(lines.joinToString("\n")))),
+            )
+            val host = show(connection)
+            val model = host().table.node(EDITOR)!!.code!!
+            val box = onNodeWithTag(nodeTestTag(EDITOR)).getUnclippedBoundsInRoot()
+            val field = onNodeWithTag(CODE_EDITOR_FIELD_TAG, useUnmergedTree = true)
+            field.requestFocus()
+            waitForIdle()
+            fun send(mutation: Mutation) {
+                connection.scheduleFrame(listOf(mutation))
+                host().renderFrame(0L)
+                waitForIdle()
+            }
+            fun text() = (0 until model.document.lineCount).map { model.document.line(it).toString() }
+            fun farAway() {
+                send(Mutation.RevealRange(EDITOR, model.document.version, 500, 0, 500, 0, RevealAlign.Top))
+                val shown = field.fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+                assertTrue("line 500" in shown && "line 1\n" !in shown, "the field still holds the caret's line")
+            }
+
+            // Over the word "line" on line 1.
+            send(Mutation.SetSelection(EDITOR, model.document.version, 1, 2, 1, 6))
+            farAway()
+            field.performTextInput("row")
+            waitForIdle()
+            val replaced = lines.toMutableList().also { it[1] = "  row 1" }
+            assertEquals(replaced, text(), "the text did not replace the selection")
+            assertEquals(CodePosition(1, 5), model.selection.caret)
+            val rect = connection.nodeEvents.filterIsInstance<HostEvent.CaretRect>().last()
+            assertEquals(1, rect.line, "the view did not come back to the caret")
+            assertTrue(rect.y >= box.top.value - 0.5f && rect.y + rect.height <= box.bottom.value + 0.5f, "$rect is outside $box")
+
+            // A new line keeps the indentation of the line it splits, and the field goes on.
+            farAway()
+            field.performTextInput("\n")
+            waitForIdle()
+            field.performTextInput("x")
+            waitForIdle()
+            val split = replaced.toMutableList().also {
+                it[1] = "  row"
+                it.add(2, "  x 1")
+            }
+            assertEquals(split, text(), "the new line is not at the caret")
         }
     }
 
