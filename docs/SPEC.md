@@ -1776,6 +1776,7 @@ Window::new().chrome(Chrome::FullSize)
 3. 창을 최대화하거나 타이틀바 모드를 바꾸면 새 값이 Host에 도착합니다.
 4. 맨 위 띠의 빈 곳을 끌면 창이 움직이고, 버튼 위에서는 움직이지 않습니다. `WindowDrag(false)`를 단 노드 위에서는 움직이지 않고, `WindowDrag(true)`를 단 노드 위에서는 그 띠 밖이어도 움직입니다.
 5. `FullSize`를 고르지 않은 앱은 지금과 같습니다.
+6. macOS 전체 화면에서는 툴바 띠가 없고 `WindowSafeArea`의 `top`이 0이며, 전체 화면을 나오면 둘 다 돌아옵니다. Kotlin/Native와 GraalVM 창 모두 그렇습니다 `[leader, 2026-12-04, 이슈 #1170]`(fr19_macos_full_screen_drops_the_toolbar_band).
 
 #### 19.5 창 버튼의 모양은 운영체제가 정합니다
 
@@ -2304,7 +2305,7 @@ tag 12, 44바이트: handler_id: u64, text: (offset, len), action: (offset, len)
 3. 번들의 이름, 식별자, 설명은 샘플 설정과 일치하고 아이콘이 포함됩니다. 잘못된 입력은 어떤 파일도 쓰기 전에 거부하고, 빠진 스토어 사실(`[linux.store] license`, `homepage`, `[bundle] identifier`, `--exec`, `--version` 등)은 설정해야 할 키 이름을 알려 줍니다(fr22_6_3_bad_values_are_refused_before_any_file_is_written, fr22_6_3_missing_store_facts_name_the_key_to_set). Velopack이 만드는 직접 배포 패키지에서는 vpk가 쓰는 자리가 있습니다. Linux `.AppImage`의 desktop 항목 `Comment`는 vpk가 제목과 버전으로 쓰므로, 그 형식에서는 이름(`Name`)과 아이콘(`Icon`)을 확인하고 설명은 같은 샘플의 `.deb`, `.rpm`, Flatpak의 메타데이터로 확인합니다. `Setup.exe`와 `.msi`는 내용물 대신 형식(Windows 실행 파일, Windows Installer 데이터베이스)을 확인하고, 그 안에 들어가는 앱은 전체 `.nupkg`의 `.nuspec`(id, 제목, 버전, 주 실행 파일, 채널)과 `lib/app/`의 실행 파일로 확인합니다. 샘플마다 Velopack 채널은 `<sample>-<target>`이어서, 한 릴리스에 모든 샘플과 대상의 갱신 피드(`releases.<sample>-<target>.json`)가 겹치지 않고 함께 놓입니다. 스토어 `.pkg`의 앱에는 Velopack 갱신기가 없습니다(스토어가 갱신합니다).
 4. MSIX는 서명되지 않은 패키지로 생성됩니다. 설치에는 개발자 모드 또는 신뢰된 인증서로 다시 서명하는 절차가 필요함을 릴리스에 알립니다. 실제 설치 확인은 Windows 환경에서 수동으로 합니다.
 5. 위 표의 형식마다 아티팩트를 만들고 체크섬을 기록합니다. 형식이 `.dmg`, `.pkg`, `.deb`, `.rpm`, `Setup.exe`, `.msi`, Flatpak 중 무엇이든 번들은 애플리케이션의 프로그램과 아이콘, 메타데이터만 담습니다. 샘플은 프로그램이 하나입니다. 프로그램이 여럿인 애플리케이션은 한 폴더에 모아 `packager-linux`에 넘깁니다(`--payload`). `.deb`와 `.rpm`은 그 폴더 바로 아래의 프로그램을 모두 `/usr/bin`에 설치합니다. 설치하지 않을 것(폴더, 실행 권한이 없는 파일, 공유 라이브러리)이 있으면 그 이름을 알리고, 어떤 파일도 쓰기 전에 거부합니다. 애플리케이션이 시작하는 프로그램이 패키지에서 조용히 빠지지 않게 하기 위해서입니다. [leader 승인] (darkpyonix leader, 2026-12-27, #1320) (fr22_6_5_deb_and_rpm_install_every_program_of_the_payload, fr22_6_5_deb_and_rpm_refuse_what_they_would_leave_out). CI가 아티팩트의 존재와 내용물 목록, 체크섬 기록을 검사합니다.
-6. `.deb`와 `.rpm`은 각각 `dpkg-deb --info`와 `rpm -qp --info`로 이름, 버전, 설명이 샘플 설정과 일치하는지 CI에서 확인합니다. 실제 설치와 실행은 해당 배포판에서 수동으로 확인합니다.
+6. `.deb`와 `.rpm`은 각각 `dpkg-deb --info`와 `rpm -qp --info`로 이름, 버전, 설명이 샘플 설정과 일치하는지 CI에서 확인합니다. 두 패키지는 프로그램에 필요한 패키지를 적습니다. 공유 라이브러리는 프로그램 파일에서 읽습니다. `.rpm`은 `rpmbuild`가, `.deb`는 `packager-linux`가 부르는 `dpkg-shlibdeps`가 읽으며, `.deb`의 `Depends`에는 프로그램 전부의 것과 가장 낮은 glibc 버전이 들어갑니다. 읽을 수 없으면(도구가 없거나, 어느 패키지의 것인지 모르는 라이브러리가 있으면) 그 이유를 알리고 어떤 파일도 쓰기 전에 거부합니다. 실행 중에 여는 라이브러리는 파일에 적혀 있지 않으므로 애플리케이션이 `Dioxus.toml`에 더합니다. `.deb`는 dx의 `[bundle.deb] depends`이고, dx에 키가 없는 `.rpm`은 `[linux.store] rpm_requires`입니다. [leader 승인] (darkpyonix leader, 2026-12-27, compose-rust#1323) (fr22_6_6_deb_depends_on_the_libraries_of_its_programs, fr22_6_6_deb_is_refused_when_its_libraries_cannot_be_read, fr22_6_6_an_application_adds_packages_for_deb_and_rpm). CI는 계산기의 두 패키지를 아무것도 더하지 않은 Ubuntu와 Fedora에 설치하고, 빠진 라이브러리가 없는지와 창이 뜨는지 확인합니다. 데스크톱 환경이 있는 실제 배포판의 설치와 실행은 수동으로 확인합니다.
 7. 세 OS의 직접 배포 패키지는 Velopack으로 만들고, 이전 버전에서 새 버전으로 가는 델타 패키지와 갱신 피드(nupkg 전체와 델타, `releases.{channel}.json`)를 함께 만듭니다. CI는 Velopack Rust SDK를 쓰는 작은 앱(`scripts/tests/velopack-fixture`)을 1.0.0과 1.0.1로 두 번 패키징하고(두 번째는 첫 번째의 전체 패키지를 두고 만들어 델타가 생깁니다), 각 OS에서 1.0.0을 설치해 1.0.1 피드로 갱신한 뒤 다시 실행해 1.0.1이 나오는지 봅니다. Windows는 `Setup.exe`, 전체와 델타 nupkg, `releases.win.json`, `.msi`가 생기는지 보고, `Setup.exe --silent`로 `%LocalAppData%\<packId>`에 설치한 1.0.0이 델타 하나로 1.0.1이 되는 것을 확인합니다(fr22_6_7_windows_setup_installs_and_a_delta_update_applies). Linux는 1.0.0 `.AppImage`가 갱신 뒤 같은 경로에서 1.0.1로 바뀌는 것을 확인합니다(fr22_6_7_linux_appimage_replaces_itself_with_the_update). macOS는 12번이 확인합니다. vpk에 넘기는 명령과 피드 읽기는 packager 단위 테스트가 봅니다(fr22_6_7_the_packager_builds_vpk_commands_and_reads_the_feed). macOS(`.dmg`에서 복사한 앱)와 Linux(`.AppImage`)는 기기에 이전 전체 패키지가 없어 첫 갱신을 전체 패키지로 받고, 델타는 그다음 갱신부터 쓰입니다. 이 두 번째 갱신은 CI가 확인하지 않습니다. 창이 있는 실제 앱이 갱신되어 다시 뜨는 것은 각 OS의 실제 기기에서 수동으로 확인합니다. Windows `.msi`는 `PerUser` 기본과 `PerMachine` 선택 설치가 각각 되는지도 Windows에서 수동으로 확인합니다. Linux `.AppImage`에는 zsync 갱신 정보가 없습니다.
 8. macOS `.pkg`는 Mac App Store 제출 형식으로 만들며, 구조와 메타데이터는 `pkgutil --check-signature`와 `pkgutil --payload-files`로 CI에서 확인합니다. 스토어 제출과 승인은 Apple 계정이 있는 환경에서 수동으로만 확인할 수 있습니다.
 9. Flatpak은 Flathub용 매니페스트로 만들고(런타임은 `org.freedesktop.Platform`/`Sdk` 25.08입니다. 26.08은 Flathub의 appstream 목록에는 있으나 `flathub` 원격에 ref가 아직 없어 설치되지 않으므로, 설치되는 가장 새 런타임을 씁니다)  `flatpak-builder`로 빌드되는 것을 CI에서 확인합니다. 설치와 실행은 수동으로 확인합니다. 패키지 메타데이터는 같은 입력에서 같은 출력을 만듭니다. 릴리스 날짜는 현재 시각이 아니라 `SOURCE_DATE_EPOCH` 같은 주어진 값(없으면 빌드 사실의 시각)에서 정해지고, 해석할 수 없는 값은 안전한 기본으로 떨어집니다(Flathub 제출 요건, fr22_6_9_release_dates_are_reproducible). Linux 애플리케이션 식별자는 Flatpak과 D-Bus 이름 규칙(점으로 나뉜 세 요소 이상, 요소는 숫자로 시작하지 않음, 앞쪽 요소에는 `-` 금지, 특수문자 금지)을 따르며 어긋나면 만들지 않습니다(fr22_6_9_application_ids_follow_flatpak_and_dbus_rules).
@@ -3198,6 +3199,7 @@ Notification::new("세션이 끝났습니다")
 - **큰 파일**: 십만 줄 파일이 열리고, 스크롤과 입력이 프레임 예산(NFR-9) 안에 있어야 합니다. 보이지 않는 줄은 그리지 않습니다.
 - 여러 커서와 찾기는 이 항목에 넣지 않고 따로 엽니다(요청한 앱이 후순위로 정했습니다).
 - **역할만 내보냅니다**(FR-14.1). 줄 번호 영역, 현재 줄 표시, 밑줄 굵기, 고스트 텍스트의 흐림은 디자인 시스템의 답입니다. 글자는 `Mono` 타입 역할입니다. Renderer 쪽 확장은 `ComponentRules`에 `codeEditor()` 하나를 더하고, 21.6처럼 기본 구현을 둡니다.
+- **글이 닿지 않는 곳을 누름** `[leader 승인]` (darkpyonix leader, 2026-12-26, 이슈 #1293): 글이 닿지 않는 곳(마지막 줄 아래, 첫 줄 위, 글 옆)을 누르면 편집기가 포커스를 받고 커서가 가장 가까운 자리로 갑니다. 마지막 줄 아래면 문서의 끝입니다. 거기서 끌면 선택됩니다. 손가락은 떼는 때에 정해집니다(`fr38_a_press_under_the_last_line_focuses_the_editor_at_the_end`).
 
 #### 38.6 와이어
 
@@ -3414,7 +3416,7 @@ Notification::new("세션이 끝났습니다")
 > - 39.4.5 effect: `fr39_effects_run_after_composition_restart_on_a_new_key_and_clean_up_when_they_leave`.
 > - 39.4.6 같은 와이어: `fr39_a_composable_application_runs_through_the_unchanged_boundary`. 렌더러 아티팩트 하나가 두 경로를 그리는 것은 dioxus-compose의 CI가 같은 렌더러로 돌기 때문이고, 이 저장소에 그것을 묻는 시험은 없습니다.
 > - 39.4.7 `rsx!`와 같은 표현력: FR-90으로 옮겼습니다. 소유자 결정으로 1.0 뒤에 확인합니다(2026-11-20).
-> - 39.4.8 성능 10배: **측정 안 됨.** 벤치(`compose-rust/benches/fr39`: baseline, candidate, scenarios, `parity.sh`, `run.sh`)는 있고, 기록된 결과가 없습니다. `compose-rust/benches/baseline.json`이 아직 없습니다. 남은 일은 빌더 제거 뒤의 벤치를 다시 빌드하고, 한가한 기계에서 `parity.sh`와 `run.sh`를 돌려 결과를 남기고, 다른 세션이 같은 벤치로 같은 결과를 확인하는 것입니다(39.4.8의 7, 8, 이슈 #23).
+> - 39.4.8 성능 10배: **판정 전.** 참고 측정, load 1.01: 2026-12-27에 Apple M1에서 fd30559b4를 쟀습니다. 기준 경로보다 p50은 기하평균 1.57배(목표 10배), p99는 1.55배(목표 5배) 빠릅니다. 열한 시나리오 모두 기준보다 빠르고, `long_list_scroll`의 p50이 4.63배로 가장 크며 나머지는 1.27배에서 1.97배입니다. `tab_switching`은 기준보다 레코드 15개(3401 대 3386)와 612바이트를 더 보내 레코드 규칙을 어깁니다. 부하 평균은 시작할 때 0.85였고 끝 무렵 1.01까지 올라 한도 1.0을 넘었으므로, 이 값으로 판정하지 않습니다. 다른 세션이 `fr39-measure.sh --verify`로 다시 재고, 부하 평균이 1.0 아래에 머문 그 값으로 판정합니다(39.4.8의 7, 8, 이슈 #23). 기록은 `compose-rust/benches/baseline.json`에 있습니다.
 > - 39.5.1 함수 형태: `fr39_function_form_no_public_method_chains_outside_the_value_types`가 39.1의 값 타입 밖에 `self`를 받아 `Self`를 돌려주는 공개 메서드가 없음을, `fr39_function_form_every_widget_function_returns_nothing`이 공개 위젯 함수가 값을 돌려주지 않음을 확인합니다. `fr39_function_form_takes_every_argument_and_no_defaults`와 위젯 종류마다의 `fr39_function_form_*_composes_with_every_parameter`가 함수 형태로 모든 인자를 줍니다. 첫 검사는 지금 `compose-rust/src/ui` 아래의 파일만 읽어서, `ui`가 다른 파일에서 다시 내보내는 타입은 보지 않습니다.
 > - 39.5.2에서 39.5.13: `fr39_call_macro_*`, `fr39_state_*`, `fr39_default_*` 시험과 `compose-rust/macros/tests/ui`의 trybuild 고정 출력이 증거입니다. 내용 클로저를 두 번 준 호출(`fail_content_twice`)과 const 제네릭, `impl Trait` 인자의 composable(`fr39_call_macro_limits_const_generics_and_impl_trait_are_inferred_like_the_function_form`)은 2026-11-20에 더했습니다.
 >
@@ -5276,7 +5278,8 @@ Rust 테스트와 Kotlin 인터프리터 테스트는 CI의 "Test"에서, 창을
 
 #### 54.4 화면 밖 그리기와 PNG (`export`)
 
-- 렌더러에 **화면 밖 그리기 진입점 하나**를 더합니다. 창을 그리는 것과 같은 Compose 장면을 창 없이 만들고, Skia의 CPU 래스터 표면(RGBA 8888, premul, sRGB)에 Host가 준 프레임 시각으로 그려 PNG로 인코딩합니다. 창, GPU, 디스플레이 연결을 쓰지 않습니다. 진입점의 C 서명은 PR-2의 경계 함수 목록에 먼저 적고 나서 구현합니다.
+- 렌더러에 **화면 밖 그리기 진입점 하나**(`compose_rust_renderer_draw_offscreen`, PR-2)를 더합니다. 창을 그리는 것과 같은 Compose 장면을 창 없이 만들고, Skia의 CPU 래스터 표면(RGBA 8888, premul, sRGB)에 가상 시각으로 그려 픽셀을 호출한 쪽의 버퍼에 씁니다. 창, GPU, 디스플레이 연결을 쓰지 않습니다. 데스크톱 렌더러 모두(Kotlin/Native macOS, Linux, Windows와 GraalVM)가 내보냅니다.
+- PNG는 도구가 씁니다. 렌더러는 픽셀만 돌려주고, 인코딩과 텍스트 덩어리는 `compose-rust-preview`가 맡습니다. 그리는 길은 이 진입점 하나이고, JVM으로 그리는 길은 두지 않습니다.
 - 그림의 픽셀 크기는 논리 크기 곱하기 배율입니다(1440x900, 배율 2면 2880x1800).
 - **시계는 가상입니다.** 기본은 프레임 시각을 16ms씩 진행해 실행 중인 애니메이션(FR-41.2)이 없어질 때까지 간 뒤 그립니다. 10초를 넘으면 10초 시점을 그리고 경고합니다. `--at-ms <n>`이면 그 시각을 그립니다. 커서 깜빡임은 그리지 않습니다.
 - **결정적입니다.** 같은 플랫폼과 아키텍처, 같은 렌더러 버전, 같은 미리보기와 인자에서 바이트 단위로 같은 PNG가 나옵니다. PNG의 텍스트 덩어리에 식별자, 크기, 명암, 디자인 시스템, 배율, 렌더러 버전, 플랫폼을 적고 시각은 적지 않습니다.
@@ -6810,7 +6813,7 @@ pub fn power_mode() -> PowerMode;
 6. **접근성.** 각 단추는 이름(재생, 멈춤, 음소거, 음소거 해제)과 단추 역할을 갖고, 진행 막대는 FR-71의 조절 가능 값이다(`setProgress`로 찾는다).
 7. **전체 화면.** 이 항목은 전체 화면을 만들지 않는다. 앱이 `VideoPlayer`를 창 전체 크기의 노드로 옮기면 된다. 영상이 보통 노드이므로 노드가 움직여도 재생이 끊기지 않는다(기준 8). 창을 전체 화면으로 만드는 것은 기존 창 API다.
 8. **노드의 수명.** 노드를 지우면 재생기를 해제한다. 같은 `key`로 다른 부모에 옮기면(Host가 같은 노드로 옮기면) 재생이 이어진다.
-9. **쓸 수 없는 곳.** 재생기를 만들 수 없으면(Linux에서 GStreamer를 열 수 없음 등) `MediaError(Unavailable)`이고 위젯은 자식(대체 내용)을 그린다. 자식이 없으면 빈 면을 그린다.
+9. **쓸 수 없는 곳.** 재생기를 만들 수 없으면(Linux에서 GStreamer를 열 수 없음 등) `MediaError(Unavailable)`이고 위젯은 자식(대체 내용)을 그린다. 자식이 없으면 빈 면을 그린다. 소리를 낼 장치가 없는 기계에서는 소리 없이 재생한다. 시간은 그대로 흐르고 끝나면 Ended가 온다. 그렇게도 재생할 수 없으면 MediaError(Unavailable)이다. [leader 승인] (darkpyonix leader, 2026-12-27, #1326)
 10. **소리 세션.** iOS는 `AVAudioSession` 범주를 `playback`으로 둔다(무음 스위치를 무시하는 것이 미디어 앱의 관례다). 다른 대상은 시스템 기본이다.
 11. **미디어 키와 Now Playing.** 재생을 가장 최근에 시작한 미디어 노드가 그 창의 "지금 재생 중"이다. 그 노드가 OS의 재생 키(재생/멈춤, 재생, 멈춤, 다음 찾기, 이전 찾기)를 받고, OS의 지금 재생 중 표시에 제목(`description`, 없으면 URL의 마지막 경로 조각), 길이, 위치, 재생 속도를 알린다. 재생 키로 바뀐 상태는 조작부로 바뀐 상태와 같이 `MediaStateChanged`로 온다. 대상마다: macOS와 iOS는 `MPRemoteCommandCenter`와 `MPNowPlayingInfoCenter`, Android는 `MediaSession`, Windows는 `SystemMediaTransportControls`, Linux는 D-Bus의 MPRIS, 웹은 `navigator.mediaSession`이다. 노드가 지워지거나 끝나면 알림을 거둔다.
 12. **백그라운드 재생(옵트인).** `background=true`인 노드는 앱이 가려지거나 백그라운드로 가도 계속 재생한다. 기본(false)은 앱이 백그라운드로 가면 멈추고 `MediaStateChanged(Paused)`를 보낸다. iOS는 앱의 `Info.plist`에 `UIBackgroundModes audio`가 있어야 하고, Android는 Renderer가 내는 포그라운드 서비스(`mediaPlayback` 종류)를 앱 매니페스트에 선언해야 한다. 선언이 없으면 `MediaError(NotAllowed)`이고 기본 동작으로 돌아간다. 데스크톱과 웹은 창이 가려져도 재생이 이어지므로 이 값이 동작을 바꾸지 않는다.
@@ -6959,6 +6962,11 @@ void    compose_rust_renderer_request_frame(void);  // 스레드 안전. 다음 
 // 측정: 요청 레코드 count개를 읽고 결과 레코드 count개를 채웁니다. UI 스레드에서만, 동기(PR-2.1)
 int32_t compose_rust_renderer_measure(const uint8_t* requests, uint32_t len,
                                       uint32_t count, MeasureResult* results);
+// 화면 밖 그리기(FR-54.4): 초기 트리 배치 하나를 창 없이 그려 rgba에 width_px * height_px * 4바이트를 채웁니다.
+// at_ms가 -1이면 애니메이션이 끝날 때까지(최대 10초) 갑니다. 그린 가상 시각(ms, 0 이상)이나 음수 오류를 돌려줍니다
+int32_t compose_rust_renderer_draw_offscreen(const uint8_t* batch, uint32_t batch_len,
+                                             int32_t width_px, int32_t height_px, float scale,
+                                             int64_t at_ms, uint8_t* rgba, uint32_t rgba_len);
 ```
 
 - `LoopMode`
@@ -7716,6 +7724,13 @@ Cargo는 path 패키지의 유닛 해시에 패키지 경로를 넣지 않습니
 5. §6 IME 체크리스트 아홉 항목이 세 플랫폼의 이 빌드에서 통과합니다(사람이 확인). Compose의 플랫폼 텍스트 입력을 우회하는 경로가 코드에 없습니다.
 6. §7 접근성: 접근성 트리가 노출되고, macOS VoiceOver, Windows Narrator, Linux Orca(AT-SPI)가 Text와 Button 라벨을 읽습니다(사람이 확인).
 7. §5.1 프레임 예산과 NFR-3 무게 기준을 이 빌드에서 잽니다.
+8. **시작 시간(macOS).** 프로세스를 켠 때부터 렌더러가 `first frame drawn`을 찍을 때까지입니다. 출시마다 실제 Mac에서 판정하고, 숫자를 기계, macOS 버전, 날짜와 함께 이 항목에 적습니다. CI는 시간을 출력만 하고 판정하지 않습니다. CI의 가상 기계는 같은 창에 0.28초에서 2.2초까지 걸려, 사용자의 Mac을 대신하지 못합니다 (`[leader 승인] (darkpyonix leader, 2026-12-27, #1250)`).
+   - **처음 켤 때**: 그 Mac이 한 번도 켜 보지 않은 앱을 켠 시간의 중앙값이 1.5초 이하입니다.
+   - **다시 켤 때**: 같은 앱을 그 뒤에 켠 시간의 중앙값이 300 ms 이하입니다.
+   - **재는 방법**: `scripts/bench/macos-start.py <앱.app>`. 앱을 새 이름으로 다섯 벌 복사하고 서명해, 벌마다 처음 한 번과 그 뒤 세 번을 켭니다. 같은 크기의 아무 일도 하지 않는 프로그램도 처음 켜 보고, macOS가 새 프로그램을 확인하는 데 드는 몫을 함께 적습니다.
+   - **2026-12-27**, Mac mini(Apple M1, 16GB), macOS 26.5.1, `owner-checks` 샘플(2026-12-26 빌드, 44MB, 960x700 창), 다른 작업이 도는 중(부하 7~8): 처음 켤 때 1042~1555 ms, 중앙값 1044 ms(5번). 다시 켤 때 157~225 ms, 중앙값 174 ms(15번). 두 기준 모두 충족입니다. 아무 일도 하지 않는 같은 크기의 프로그램도 처음에는 682~693 ms가 듭니다.
+   - 재지 않은 것: Mac을 다시 시동한 직후, 인터넷에서 받아 공증된 앱, Windows와 Linux.
+   - CI에서는 새 창이 화면 시계를 기다리지 않고 첫 프레임을 그리는지만 판정합니다(`nfr14_a_new_window_draws_its_first_frame_without_waiting_for_its_display_clock`).
 
 ### 5.6 Windows 단일 실행 파일 (NFR-13)
 

@@ -440,8 +440,7 @@ pub const fn platform_default_system() -> DesignSystem {
 
 /// Compose a `#[Preview]` function into its binary mutation batch for offscreen rendering.
 ///
-/// The returned bytes are the exact wire-format batch that the desktop renderer decodes
-/// and draws through Compose Multiplatform + Skia.
+/// The returned bytes are the batch a window's renderer is sent, which [`draw_batch`] draws.
 pub fn render_to_batch<F>(ctx: PreviewContext, preview_fn: F) -> Result<Vec<u8>, String>
 where
     F: Fn(&PreviewContext) + Send + Sync + 'static,
@@ -468,8 +467,116 @@ where
     Ok(bytes)
 }
 
+/// Where a picture that never comes to rest is drawn, in milliseconds.
+pub const PREVIEW_LIMIT_MS: u32 = 10_000;
+
+/// A picture of a preview: rows of red, green, blue and alpha, eight bits each and not
+/// multiplied by the alpha.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviewPicture {
+    pub width_px: u32,
+    pub height_px: u32,
+    /// The moment it shows, in milliseconds from the first frame.
+    pub at_ms: u32,
+    pub rgba: Vec<u8>,
+}
+
+impl PreviewPicture {
+    const HEADER_LEN: usize = 12;
+
+    /// The file a preview build leaves for the tool: the width, the height and the moment as
+    /// little-endian `u32`s, then the pixels.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(Self::HEADER_LEN + self.rgba.len());
+        for field in [self.width_px, self.height_px, self.at_ms] {
+            out.extend_from_slice(&field.to_le_bytes());
+        }
+        out.extend_from_slice(&self.rgba);
+        out
+    }
+
+    /// Reads what [`PreviewPicture::to_bytes`] wrote.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
+        let field = |index: usize| {
+            bytes
+                .get(index * 4..index * 4 + 4)
+                .and_then(|b| b.try_into().ok())
+                .map(u32::from_le_bytes)
+                .ok_or_else(|| format!("a preview picture of {} bytes has no header", bytes.len()))
+        };
+        let (width_px, height_px, at_ms) = (field(0)?, field(1)?, field(2)?);
+        let rgba = &bytes[Self::HEADER_LEN..];
+        if rgba.len() as u64 != u64::from(width_px) * u64::from(height_px) * 4 {
+            return Err(format!(
+                "a preview picture of {width_px} x {height_px} pixels has {} bytes of them",
+                rgba.len()
+            ));
+        }
+        Ok(Self {
+            width_px,
+            height_px,
+            at_ms,
+            rgba: rgba.to_vec(),
+        })
+    }
+}
+
+/// Draw a mutation batch with the renderer this program is linked with, without a window.
+///
+/// `at_ms` names the moment to draw. Without it the picture is taken once nothing moves any
+/// more, and at [`PREVIEW_LIMIT_MS`] at the latest.
+pub fn draw_batch(
+    batch: &[u8],
+    size: PreviewSize,
+    scale: f32,
+    at_ms: Option<u32>,
+) -> Result<PreviewPicture, String> {
+    // One drawing at a time: the renderer composes on the thread that calls it, and keeps
+    // what every picture shares, fonts among it, without a lock.
+    static DRAWING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _drawing = DRAWING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+
+    let (width_px, height_px) = size.pixel_dimensions(scale);
+    let too_big = || format!("a picture of {width_px} x {height_px} pixels is too big to draw");
+    let length = u64::from(width_px) * u64::from(height_px) * 4;
+    if length > i32::MAX as u64 {
+        return Err(too_big());
+    }
+    let mut rgba = vec![0u8; length as usize];
+    let status = crate::boundary::renderer_draw_offscreen(
+        batch,
+        i32::try_from(width_px).map_err(|_| too_big())?,
+        i32::try_from(height_px).map_err(|_| too_big())?,
+        scale,
+        at_ms.map_or(-1, i64::from),
+        &mut rgba,
+    );
+    match u32::try_from(status) {
+        Ok(at_ms) => Ok(PreviewPicture {
+            width_px,
+            height_px,
+            at_ms,
+            rgba,
+        }),
+        Err(_) if status == crate::boundary::DRAW_UNAVAILABLE => Err(
+            "there is no renderer to draw the preview with: this build links none, or links a \
+             stand-in. Previews are drawn on macOS, Linux and Windows, with the \
+             `native-renderer` feature on and `mock-renderer` off"
+                .to_string(),
+        ),
+        Err(_) if status == crate::boundary::DRAW_BAD_ARGUMENT => Err(format!(
+            "the renderer refused a picture of {width_px} x {height_px} pixels at scale {scale}"
+        )),
+        Err(_) => Err(format!(
+            "the renderer could not draw the preview (status {status}); what it said is above"
+        )),
+    }
+}
+
 /// Environment variable through which `compose-rust-preview` tells a preview build which
-/// variants of a preview to compose and where to write each batch.
+/// variants of a preview to draw and where to write each picture.
 ///
 /// The preview tool builds the crate's library tests with `--cfg compose_rust_preview`. In
 /// that build `#[Preview]` adds one test per preview function that reads this variable and
@@ -477,18 +584,21 @@ where
 /// test nor anything that reads the variable.
 pub const PREVIEW_JOBS_ENV: &str = "COMPOSE_RUST_PREVIEW_JOBS";
 
-/// One variant of a preview to compose, and the file its mutation batch is written to.
+/// One variant of a preview to draw, and the file its [`PreviewPicture`] is written to.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PreviewJob {
     pub size: PreviewSize,
     pub scheme: ColorScheme,
     pub system: DesignSystem,
     pub scale: f32,
+    /// The moment to draw, or `None` for once nothing moves any more.
+    pub at_ms: Option<u32>,
     pub out: std::path::PathBuf,
 }
 
 impl PreviewJob {
-    /// Encode as one tab-separated line: `size`, `scheme`, `system`, `scale`, `out`.
+    /// Encode as one tab-separated line: `size`, `scheme`, `system`, `scale`, `at_ms`
+    /// (empty for none), `out`.
     pub fn to_line(&self) -> String {
         let size = match self.size {
             PreviewSize::Desktop => "Desktop".to_string(),
@@ -498,21 +608,22 @@ impl PreviewJob {
             PreviewSize::Custom(w, h) => format!("{w}x{h}"),
         };
         format!(
-            "{size}\t{}\t{}\t{}\t{}",
+            "{size}\t{}\t{}\t{}\t{}\t{}",
             scheme_slug(self.scheme),
             system_slug(self.system),
             self.scale,
+            self.at_ms.map(|ms| ms.to_string()).unwrap_or_default(),
             self.out.display()
         )
     }
 
     /// Decode a line written by [`PreviewJob::to_line`].
     pub fn parse_line(line: &str) -> Result<Self, String> {
-        let fields: Vec<&str> = line.splitn(5, '\t').collect();
-        let [size, scheme, system, scale, out] = fields[..] else {
+        let fields: Vec<&str> = line.splitn(6, '\t').collect();
+        let [size, scheme, system, scale, at_ms, out] = fields[..] else {
             return Err(format!(
-                "a preview job has five tab-separated fields (size, scheme, system, scale, \
-                 output path); got `{line}`"
+                "a preview job has six tab-separated fields (size, scheme, system, scale, \
+                 moment, output path); got `{line}`"
             ));
         };
         let scheme = match scheme {
@@ -528,6 +639,15 @@ impl PreviewJob {
         let scale: f32 = scale
             .parse()
             .map_err(|_| format!("invalid scale `{scale}` in a preview job"))?;
+        let at_ms = if at_ms.is_empty() {
+            None
+        } else {
+            Some(
+                at_ms
+                    .parse()
+                    .map_err(|_| format!("invalid moment `{at_ms}` in a preview job"))?,
+            )
+        };
         if out.is_empty() {
             return Err("a preview job has an empty output path".to_string());
         }
@@ -536,6 +656,7 @@ impl PreviewJob {
             scheme,
             system,
             scale,
+            at_ms,
             out: std::path::PathBuf::from(out),
         })
     }
@@ -551,9 +672,9 @@ const ALL_DESIGN_SYSTEMS: [DesignSystem; 7] = [
     DesignSystem::LiquidGlass,
 ];
 
-/// Compose `render` once per job line in `jobs` and write each mutation batch to its file.
+/// Draw `render` once per job line in `jobs` and write each picture to its file.
 ///
-/// Returns how many batches were written. Blank lines are skipped, so an empty `jobs`
+/// Returns how many pictures were written. Blank lines are skipped, so an empty `jobs`
 /// writes nothing. This is what the test `#[Preview]` adds in a preview build calls.
 pub fn run_preview_jobs(
     jobs: &str,
@@ -565,11 +686,12 @@ pub fn run_preview_jobs(
         let job = PreviewJob::parse_line(line)?;
         let ctx = PreviewContext::new(job.size, job.scheme, job.system, job.scale, fixture);
         let batch = render_to_batch(ctx, render)?;
+        let picture = draw_batch(&batch, job.size, job.scale, job.at_ms)?;
         if let Some(dir) = job.out.parent() {
             std::fs::create_dir_all(dir)
                 .map_err(|e| format!("failed to create {}: {e}", dir.display()))?;
         }
-        std::fs::write(&job.out, &batch)
+        std::fs::write(&job.out, picture.to_bytes())
             .map_err(|e| format!("failed to write {}: {e}", job.out.display()))?;
         written += 1;
     }

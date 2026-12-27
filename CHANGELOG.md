@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### A date before 1970 is in the user's time zone on Windows
+
+`local_at` answered in UTC for an instant before 1970 on Windows, so the date could be a day off. It uses the time zone there as it does everywhere else.
+
 ### Text of any length is drawn
 
 A word with nowhere to break, such as 20,000 letters of base64 or JSON on one line, ended the application, because it was wider than a layout constraint can say (262,142 pixels). Such a word, and a line of that width in text that does not wrap, is now broken where its line ends. The string itself does not change, so a copy is the original. A box taller than that limit is drawn too. (#1332)
@@ -9,6 +13,10 @@ A word with nowhere to break, such as 20,000 letters of base64 or JSON on one li
 ### No picture ends the application
 
 An animated GIF or WebP that is cut short or damaged ended the application when the player reached the broken frame, and one shown in two places at once could do the same. Each place now has its own decoder. A frame that cannot be decoded leaves the last decoded one on screen, and the Host is told once with a `ProtocolError`. An SVG nested more than 256 elements deep, which could run a reader out of stack, is refused as unreadable. A video whose picture cannot be read reports a `Decode` error and keeps its last picture. (#1332)
+
+### A `.deb` names the packages its programs need
+
+The `.deb` that `packager-linux deb` lays out had no `Depends`, so an application installed without its libraries and then did not start. It names them now, with the lowest glibc version, read from every program by `dpkg-shlibdeps`: the machine that packages needs `dpkg-dev`. An application adds the package of a library it opens while it runs with `[bundle.deb] depends`, and for an `.rpm` with `[linux.store] rpm_requires`. See [#1323](https://github.com/DarkPyonix/compose-rust/issues/1323).
 
 ### A `.deb` and an `.rpm` hold every program of an application
 
@@ -33,6 +41,26 @@ An `Image` with one side left free, such as `fill_max_width().max_height(300.0)`
 ### A screen reader hears the option an editable combo box points at
 
 On Windows, Linux and macOS, moving through the suggestions of a combo box you can type in was silent, because the window looked for an option named like the typed text. It is now told which option it is.
+
+### No empty band across a macOS window in full screen
+
+A window with the full-size chrome kept an empty toolbar band, about 66 points tall, over its content in full screen. The band is gone there and `WindowSafeArea.top` is 0; both come back when the window leaves full screen. (#1170)
+
+### A registered font file is held in memory once
+
+The macOS, Linux and Windows renderers copy a registered font file into Skia once, and every typeface made for the face shares that copy. Before, the renderer also kept the file's bytes for as long as the face was registered: 7.1 MB in a macOS process that bundles that much.
+
+### Variables with the project's old name are no longer read
+
+`DIOXUS_COMPOSE_RENDERER_DIR`, `DIOXUS_COMPOSE_CACHE_DIR` and `DIOXUS_COMPOSE_AUTOEXIT_MS` do nothing now. Use `COMPOSE_RUST_RENDERER_DIR`, `COMPOSE_RUST_CACHE_DIR` and `COMPOSE_RUST_AUTOEXIT_MS`. The build warned about the first two since the rename.
+
+### A sound plays silently on Windows where there is nothing to play it on
+
+An `AudioPlayer!` on a machine with no sound output, such as a virtual machine or a remote session, failed with `Unsupported`. It now plays without being heard: it reports ready and its length, the time passes, and it ends or loops as it does anywhere. ([#1326](https://github.com/DarkPyonix/compose-rust/issues/1326))
+
+### Linux video is drawn from the player's own memory
+
+A decoded picture on Linux was copied on the UI thread and its colours reordered as it was drawn. It is now read where GStreamer put it, in the pixel order Skia draws in.
 
 ### Web video costs the page's thread far less
 
@@ -88,6 +116,10 @@ It brought back the stretched picture of an old resize on the GraalVM macOS wind
 
 macOS holds the app's thread while a text field's menu is open. If something on screen changed meanwhile, the frame drawn under the menu ran the same work again, asked for a second menu, and could end the app. Each piece of work now runs once. See [fork #468](https://github.com/thisisthepy/compose-multiplatform-core-extended/issues/468).
 
+### A press under the last line of a `CodeEditor` keeps the focus
+
+A press in the empty space under a short document took the keyboard focus away from the editor. It now focuses the editor and puts the caret at the end of the document, and a drag from there selects. The space above and beside the text works the same way. See [#1293](https://github.com/DarkPyonix/compose-rust/issues/1293).
+
 ### AVIF pictures are drawn on Windows
 
 No AVIF was read in a Windows app: the renderer's decoders were linked in, but the code that registers them was left out by the compiler. It is now kept, and the renderer's build fails if it goes missing.
@@ -111,6 +143,22 @@ A node with `on_nested_scroll` could hear a mouse wheel's steps as `Drag` with n
 ### An HTML element takes the focus, its keys and the input method
 
 An `AbsoluteBox` with a key handler, which is what an element of an HTML page is drawn as, takes the focus the Host asks for and hears its keys. It also takes `OnTextInput`, so Korean, Japanese and Chinese can be composed in it. Before, the focus request found nothing to focus and `OnTextInput` was refused with `UNSUPPORTED_PROPERTY`.
+
+### A row beside a wide sibling is tall enough for its text
+
+In a row that takes its height from its content, a text squeezed by a sibling with a wide minimum was given the height it needs at its full share. Its last lines did not fit. The row now measures it at the width it is drawn at. (#1171)
+
+### A preview PNG shows the screen after its animations
+
+`compose-rust-preview export` drew the first frame, so an animation that runs when a screen opens was caught at its start. The clock now runs until nothing moves, to 10 seconds at most. `--at-ms` still draws the moment it names. (#969)
+
+### Previews are drawn by the renderer the application links
+
+`compose-rust-preview export` and `watch` need no Java and no `COMPOSE_RUST_PREVIEW_RENDERER_CP` any more. The preview build draws with the renderer the application itself links, on macOS, Linux and Windows, with no window, display or GPU, through a new entry point, `compose_rust_renderer_draw_offscreen`. A `delay` in a preview runs on the picture's clock, so `--at-ms 500` shows what the screen shows at 500 ms however long the drawing took. `export` no longer takes `--batch`, and `compose_rust::preview` gains `draw_batch` and `PreviewPicture`. (#1183, #969)
+
+### No refused events for an element that was just removed
+
+An element the application removes stays on screen until the next frame. When it lost the focus or saw a key or pointer go up in that time, the renderer sent the event to a handler that was gone, and printed `protocol error 100: compose_rust_host_dispatch_event returned -1`. Such an event is no longer sent. (#1193, #1077)
 
 ### Video frames are copied once less on Linux, Windows and the web
 

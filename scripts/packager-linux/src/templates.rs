@@ -48,9 +48,13 @@ pub fn render(template: &str, values: &[(&str, &str)]) -> String {
             .collect::<Vec<_>>()
             .join(", ")
     );
+    // A Windows checkout can give the template CRLF line ends, and what the packager adds
+    // afterwards finds its place by whole lines ending in "\n". The output has LF ends on
+    // every system, as the pinned template does.
+    let template = template.replace("\r\n", "\n");
     // One pass over the template, so a value that happens to hold `{{...}}` stays as it is.
     let mut out = String::with_capacity(template.len());
-    let mut rest = template;
+    let mut rest = template.as_str();
     while let Some(start) = rest.find("{{") {
         let Some(end) = rest[start + 2..].find("}}") else {
             break;
@@ -264,5 +268,21 @@ pub fn json_holds(template: &Json, output: &Json, path: &str) -> Result<(), Stri
             output.render(0),
             template.render(0)
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fr22_6_3_a_template_with_crlf_line_ends_renders_as_with_lf() {
+        for lf in [DESKTOP, METAINFO, FLATPAK].map(|template| template.replace("\r\n", "\n")) {
+            let keys = placeholders(&lf);
+            let values: Vec<(&str, &str)> = keys.iter().map(|key| (key.as_str(), "x")).collect();
+            let rendered = render(&lf.replace('\n', "\r\n"), &values);
+            assert_eq!(rendered, render(&lf, &values));
+            assert!(!rendered.contains('\r'));
+        }
     }
 }

@@ -164,8 +164,9 @@ done
     "fix: cd $PROJECT_DIR && ./kotlin build -m macos"
 
 output="$OUT_DIR/$LIBRARY_NAME"
-entry_source="$PROJECT_DIR/staticlib-macos/src/MacosEntryPoints.kt"
-[[ -f "$entry_source" ]] || die "missing $entry_source"
+# Every source of the module: one left out here is missing from the archive.
+entry_sources=("$PROJECT_DIR"/staticlib-macos/src/*.kt)
+[[ -f "${entry_sources[0]}" ]] || die "no Kotlin source in $PROJECT_DIR/staticlib-macos/src"
 
 echo "==> konanc -produce static ($konan_target, $build_type)"
 library_args=("-library=$klib")
@@ -185,7 +186,7 @@ while IFS= read -r line; do library_args+=("-library=$line"); done < "$libraries
     -opt-in kotlin.experimental.ExperimentalNativeApi \
     -opt-in kotlin.native.SymbolNameIsInternal \
     "${library_args[@]}" \
-    "$entry_source" \
+    "${entry_sources[@]}" \
     -o "$output" 2>&1 | tee "$LOG_DIR/$amper_platform-link.log"
 
 archive="$output.a"
@@ -221,10 +222,11 @@ done
 # pipefail would look like a failed check, so its output is read from a file.
 symbols_file="$LOG_DIR/$amper_platform-symbols.txt"
 nm -g "$archive" >"$symbols_file" 2>/dev/null || true
-for symbol in compose_rust_renderer_run compose_rust_renderer_request_frame compose_rust_renderer_measure; do
+for symbol in compose_rust_renderer_run compose_rust_renderer_request_frame compose_rust_renderer_measure \
+              compose_rust_renderer_draw_offscreen; do
     grep -q " T _$symbol\$" "$symbols_file" ||
         die "$archive does not export $symbol" \
-            "Check the @CName annotations in staticlib/src/IosEntryPoints.kt."
+            "Check the @CName annotations in staticlib-macos/src."
 done
 
 # The schema this renderer was generated from, written beside it, so the Host's build script

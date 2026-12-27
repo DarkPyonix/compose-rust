@@ -7,21 +7,29 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
 import dev.darkpyonix.composerust.protocol.Modifier as ProtocolModifier
 import dev.darkpyonix.composerust.protocol.Mutation
+import dev.darkpyonix.composerust.protocol.PropertyKind
+import dev.darkpyonix.composerust.protocol.PropertyValue
 import dev.darkpyonix.composerust.protocol.WidgetKind
 import dev.darkpyonix.composerust.runtime.ComposeRustContent
 import dev.darkpyonix.composerust.runtime.rememberComposeRustHost
 import dev.darkpyonix.composerust.tooling.FakeHostConnection
 import dev.darkpyonix.composerust.ui.node.nodeTestTag
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 private const val ROW = 1
 private const val PANE_A = 2
 private const val PANE_B = 3
 private const val WIDE = 4
+private const val TEXT = 5
+private const val ROOT = 6
+private const val REFERENCE = 7
+private const val REFERENCE_TEXT = 8
 
 /**
  * Two weighted panes in a 300 px Row, the second holding content whose minimum width is wider
@@ -71,5 +79,54 @@ class WeightedOverflowTest {
     fun fr70_weighted_child_wider_than_the_parent_stops_at_the_parent_edge() {
         val (_, _, right) = bounds(400f)
         assertTrue(right <= 300.5f, "the wide pane ends at $right, past the 300 px Row")
+    }
+
+    /**
+     * A Row that takes its height from its content (a child fills the height) asks how tall the
+     * panes are at the widths they are drawn at. The text's half is 150 px, but its sibling's
+     * minimum leaves it 50, where it has more lines.
+     */
+    @Test
+    fun fr70_row_is_as_tall_as_its_text_at_the_width_the_sibling_leaves() = runComposeUiTest {
+        val words = PropertyValue.Text("one two six ten one two six ten one two six ten")
+        val batch = listOf(
+            Mutation.Create(ROOT, WidgetKind.Column),
+            Mutation.Create(ROW, WidgetKind.Row),
+            Mutation.SetModifier(ROW, 0, ProtocolModifier.Width(300f)),
+            Mutation.Create(PANE_A, WidgetKind.Column),
+            Mutation.SetModifier(PANE_A, 0, ProtocolModifier.Weight(1f)),
+            Mutation.Create(TEXT, WidgetKind.Text),
+            Mutation.SetProp(TEXT, PropertyKind.Text, words),
+            Mutation.Insert(PANE_A, TEXT, 0),
+            Mutation.Insert(ROW, PANE_A, 0),
+            Mutation.Create(PANE_B, WidgetKind.Box),
+            Mutation.SetModifier(PANE_B, 0, ProtocolModifier.Weight(1f)),
+            Mutation.SetModifier(PANE_B, 1, ProtocolModifier.FillMaxHeight),
+            Mutation.Create(WIDE, WidgetKind.Box),
+            Mutation.SetModifier(WIDE, 0, ProtocolModifier.Size(250f, 20f)),
+            Mutation.Insert(PANE_B, WIDE, 0),
+            Mutation.Insert(ROW, PANE_B, 1),
+            Mutation.Insert(ROOT, ROW, 0),
+            Mutation.Create(REFERENCE, WidgetKind.Column),
+            Mutation.SetModifier(REFERENCE, 0, ProtocolModifier.Width(50f)),
+            Mutation.Create(REFERENCE_TEXT, WidgetKind.Text),
+            Mutation.SetProp(REFERENCE_TEXT, PropertyKind.Text, words),
+            Mutation.Insert(REFERENCE, REFERENCE_TEXT, 0),
+            Mutation.Insert(ROOT, REFERENCE, 1),
+        )
+        setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                ComposeRustContent(rememberComposeRustHost(FakeHostConnection(batch)))
+            }
+        }
+        waitForIdle()
+        fun boundsOf(id: Int) = onNodeWithTag(nodeTestTag(id)).getUnclippedBoundsInRoot()
+        assertEquals(50f, boundsOf(PANE_A).width.value, 0.5f, "the text's pane takes what its sibling leaves")
+        assertEquals(
+            boundsOf(REFERENCE).height.value,
+            boundsOf(ROW).height.value,
+            0.5f,
+            "the Row is as tall as the same text in 50 px",
+        )
     }
 }

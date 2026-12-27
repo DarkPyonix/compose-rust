@@ -11,6 +11,7 @@ application's `Dioxus.toml`:
 | File | What it does |
 |---|---|
 | `src/` | The `packager-linux` command: desktop entry, AppStream metainfo, icons, AppDir, Flatpak manifest |
+| `clean-install.sh` | Installs the calculator's `.deb` or `.rpm` in a bare container and starts it, for the packaging workflow |
 | `appimage.sh` | Builds an AppImage with pinned AppImage tools |
 | `flatpak.sh` | Writes the manifest, then builds, installs and lints it the way Flathub does |
 | `flathub/` | Ember's Flathub listing (`dev.darkpyonix.Ember`) and `ember.sh`, which generates the submission from an Ember release |
@@ -20,6 +21,23 @@ application's `Dioxus.toml`:
 
 Run `packager-linux` with no arguments for its options. `.github/workflows/packager-linux.yml`
 runs everything here on GitHub's Ubuntu runners.
+
+## What a `.deb` and an `.rpm` depend on
+
+Both name the packages the programs' shared libraries come from. `rpmbuild` reads them from the
+programs, and `packager-linux deb` runs `dpkg-shlibdeps` (package `dpkg-dev`) for the same, so the
+`.deb` is laid out on a Debian or Ubuntu system that has those libraries installed.
+
+A library a program opens while it runs is written in none of its files. The application adds its
+package in `Dioxus.toml`, under the name each distribution has for it:
+
+```toml
+[bundle.deb]
+depends = ["libwebkit2gtk-4.1-0"]
+
+[linux.store]
+rpm_requires = ["webkit2gtk4.1"]
+```
 
 ## Secrets
 
