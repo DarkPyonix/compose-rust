@@ -294,11 +294,13 @@ jobs:
 
       - name: Previews are drawn by the macOS renderer, without a display
         # The preview tool's tests that need a renderer that draws, then the sample's screen as
-        # PNGs for a person to look at. DISPLAY is not set in either.
-        if: matrix.module == 'macos'
+        # PNGs for a person to look at. DISPLAY is not set in either. The tests build a sample
+        # of their own, so its crates are fetched before any test starts.
+        if: ${{ !cancelled() && steps.macos_application.outcome == 'success' }}
         run: |
           set -euo pipefail
           export DXC_MACOS_NATIVE_LIB="$PWD/renderer/build/macos"
+          cargo fetch --locked --target aarch64-apple-darwin
           cargo test -p compose-rust-preview --test fr54_export -- --ignored --test-threads=1
           cargo run -p compose-rust-preview -- export -p samples/minimal --out "$RUNNER_TEMP/previews"
 
@@ -422,10 +424,13 @@ jobs:
         # The preview tool's tests that need a renderer that draws, then the sample's screen as
         # PNGs for a person to look at. DISPLAY is not set in either, and the tests run in a
         # network namespace of their own with no interface, once everything is fetched and built.
-        if: matrix.module == 'linux'
+        # Building the tests fetches only what the preview tool needs. The sample they build in
+        # there needs more, so the whole workspace is fetched.
+        if: ${{ !cancelled() && steps.linux_application.outcome == 'success' }}
         run: |
           set -euo pipefail
           export DXC_LINUX_NATIVE_LIB="$PWD/renderer/build/linux"
+          cargo fetch --locked --target x86_64-unknown-linux-gnu
           cargo test -p compose-rust-preview --test fr54_export --no-run
           sudo unshare -n -- sudo -u "$USER" env "PATH=$PATH" "HOME=$HOME" \
             "DXC_LINUX_NATIVE_LIB=$DXC_LINUX_NATIVE_LIB" CARGO_NET_OFFLINE=true \
