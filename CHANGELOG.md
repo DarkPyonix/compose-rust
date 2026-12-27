@@ -100,6 +100,10 @@ It brought back the stretched picture of an old resize on the GraalVM macOS wind
 
 macOS holds the app's thread while a text field's menu is open. If something on screen changed meanwhile, the frame drawn under the menu ran the same work again, asked for a second menu, and could end the app. Each piece of work now runs once. See [fork #468](https://github.com/thisisthepy/compose-multiplatform-core-extended/issues/468).
 
+### A press under the last line of a `CodeEditor` keeps the focus
+
+A press in the empty space under a short document took the keyboard focus away from the editor. It now focuses the editor and puts the caret at the end of the document, and a drag from there selects. The space above and beside the text works the same way. See [#1293](https://github.com/DarkPyonix/compose-rust/issues/1293).
+
 ### AVIF pictures are drawn on Windows
 
 No AVIF was read in a Windows app: the renderer's decoders were linked in, but the code that registers them was left out by the compiler. It is now kept, and the renderer's build fails if it goes missing.
