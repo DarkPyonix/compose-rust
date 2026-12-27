@@ -119,7 +119,7 @@ grep -q 'waitUntilScheduled' <<< "$ended" && grep -q '\[drawable present\]' <<< 
     fail "a frame presented with the transaction is not presented after its work is scheduled"
 grep -q 'dxc_resize_present' <<< "$ended" || fail "presented frames are not counted against the view's size"
 
-grep -q 'dxc_native_set_draw_callback' "$source_file" && ! grep -A4 'void dxc_native_set_draw_callback' "$source_file" | grep -q '(void)callback' ||
+grep -q 'dxc_native_set_draw_callback' "$source_file" && ! grep -A4 'void dxc_native_set_draw_callback' "$source_file" | grep >/dev/null -c '(void)callback' ||
     fail "the draw callback is a stub, so nothing draws during a drag"
 
 [[ $status -eq 0 ]] && echo "the AppKit window draws inside a live resize: ok"

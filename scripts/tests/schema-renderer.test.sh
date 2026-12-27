@@ -104,7 +104,7 @@ XC
     expect "its .sha256 matches it" \
         test "$(cut -d' ' -f1 < "$tarball.sha256")" = "$(sha "$tarball")"
     expect "it holds the XCFramework under the same name" \
-        bash -c "tar -tzf '$tarball' | grep -q '^compose-rust-renderer-v0.0.13-ios.xcframework/'"
+        bash -c "tar -tzf '$tarball' | grep >/dev/null -c '^compose-rust-renderer-v0.0.13-ios.xcframework/'"
     expect "a missing slice is refused" \
         bash -c "rm '$build/device/libcompose_rust_renderer.a'; ! PATH='$work/ios-bin:$PATH' '$repo_root/.github/scripts/package-ios-renderer.sh' x '$build' '$work/ios-out-2' 2>/dev/null"
 }
