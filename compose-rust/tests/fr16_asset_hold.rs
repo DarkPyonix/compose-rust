@@ -1,6 +1,8 @@
 //! Two parts of an application that show the same bytes share one registration. Each holds
 //! it for as long as it needs it, and the Renderer is told once, when the last lets go.
 
+use std::cell::RefCell;
+
 use compose_rust::asset::{AssetHold, hold, register_owned, release_owned};
 use compose_rust::protocol::{Mutation, decode_batch};
 use compose_rust::runtime::*;
@@ -136,15 +138,44 @@ fn fr16_4_a_registration_stays_when_the_last_hold_goes() {
         );
     }
 
-    // Registered before it is held.
-    let mut host = ComposeHost::with_content(Empty);
-    let id = asset(AssetKind::Svg, PICTURE);
-    let picture = held();
-    assert_eq!(picture.id(), id);
-    host.rebuild().expect("the first batch");
-    drop(picture);
-    assert_eq!(records(host.render_frame(1).expect("a frame")), NOTHING);
-    assert!(release_asset(id));
+    for (at, register) in registrations.into_iter().enumerate() {
+        // Registered before it is held.
+        let mut host = ComposeHost::with_content(Empty);
+        let id = register();
+        let picture = held();
+        assert_eq!(picture.id(), id, "registration {at}");
+        host.rebuild().expect("the first batch");
+        drop(picture);
+        assert_eq!(
+            records(host.render_frame(1).expect("a frame")),
+            NOTHING,
+            "registration {at}"
+        );
+        assert!(release_asset(id), "registration {at}");
+        assert_eq!(
+            records(host.render_frame(2).expect("a frame")),
+            (vec![], vec![id]),
+            "registration {at}"
+        );
+    }
+}
+
+/// An application may keep a hold in its own thread's storage, made before the Host. The
+/// lists a release goes through are then gone before the hold is, and a panic there would end
+/// the process, this test with it.
+#[test]
+fn fr16_4_a_hold_kept_until_its_thread_ends_gives_nothing_back() {
+    thread_local! {
+        static KEPT: RefCell<Option<AssetHold>> = const { RefCell::new(None) };
+    }
+    std::thread::spawn(|| {
+        KEPT.set(Some(held()));
+        let mut host = ComposeHost::with_content(Empty);
+        host.rebuild().expect("the first batch");
+        host.render_frame(1).expect("a frame");
+    })
+    .join()
+    .expect("the thread ends");
 }
 
 #[test]

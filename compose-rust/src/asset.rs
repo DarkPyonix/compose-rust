@@ -283,15 +283,19 @@ impl Drop for AssetHold {
 /// Image!(picture.id());
 /// ```
 ///
-/// Bytes that [`asset`] or [`register_owned`] registered too stay until [`release_asset`] or
-/// [`release_owned`] is called for them, whatever becomes of the holds. While a hold is left,
-/// that call ends only their own share, and the last hold sends the release.
+/// Bytes that [`asset`], [`register_owned`] or [`lazy_asset`] was given too, before or after,
+/// stay until [`release_asset`] or [`release_owned`] is called for them, whatever becomes of the
+/// holds. While a hold is left, that call ends only their own share, and the last hold sends the
+/// release.
 pub fn hold(kind: AssetKind, bytes: impl Into<Cow<'static, [u8]>>) -> AssetHold {
     let bytes = bytes.into();
     let known = REGISTERED.with_borrow(|registered| match &bytes {
         Cow::Borrowed(bytes) => registered_id(registered, bytes),
         Cow::Owned(bytes) => id_of_content(registered, bytes),
     });
+    // `lazy_asset` handed an id out without registering anything yet, which counts the same.
+    let standing = known.is_some()
+        || LAZY.with_borrow(|lazy| lazy.iter().any(|(known, _, _)| **known == *bytes));
     let asset_id = known.unwrap_or_else(|| {
         register(
             kind,
@@ -307,7 +311,7 @@ pub fn hold(kind: AssetKind, bytes: impl Into<Cow<'static, [u8]>>) -> AssetHold 
             None => held.push(Held {
                 asset_id,
                 holds: 1,
-                standing: known.is_some(),
+                standing,
             }),
         },
     );
@@ -592,15 +596,22 @@ pub(crate) fn release(asset_id: u32, kind: AssetKind) -> bool {
 }
 
 /// Takes a registration out and tells the Renderer, if the Renderer ever heard of it.
+///
+/// A hold kept in a thread's own storage is dropped as the thread ends, and by then any of
+/// these lists may be gone, in no order to rely on. One that is gone has nothing to give back,
+/// and asking for it any other way would end the process.
 fn forget(asset_id: u32) {
-    REGISTERED.with_borrow_mut(|registered| registered.retain(|(_, id, _)| *id != asset_id));
-    let was_waiting = QUEUE.with_borrow_mut(|queue| {
+    let _ = REGISTERED.try_with(|registered| {
+        registered.borrow_mut().retain(|(_, id, _)| *id != asset_id);
+    });
+    let was_waiting = QUEUE.try_with(|queue| {
+        let mut queue = queue.borrow_mut();
         let before = queue.len();
         queue.retain(|pending| pending.asset_id != asset_id);
         queue.len() != before
     });
-    if !was_waiting {
-        RELEASES.with_borrow_mut(|releases| releases.push(asset_id));
+    if was_waiting != Ok(true) {
+        let _ = RELEASES.try_with(|releases| releases.borrow_mut().push(asset_id));
     }
 }
 
