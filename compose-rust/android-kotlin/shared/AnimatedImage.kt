@@ -20,6 +20,8 @@ import dev.darkpyonix.composerust.protocol.ImagePlayback
 import dev.darkpyonix.composerust.protocol.ReducedMotion
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -136,7 +138,9 @@ class AnimationTimeline(durationsMillis: IntArray, val plays: Int) {
  * The frames of an animated picture, decoded one at a time.
  *
  * [frame] is called off the UI thread and never twice at once, in the order the frames are
- * shown, so a decoder that builds a frame on the one before it can keep that one.
+ * shown, so a decoder that builds a frame on the one before it can keep that one. It throws
+ * for a frame that cannot be decoded: a file can end early or be damaged past the first
+ * frame, which is all that registering it reads.
  */
 interface FrameSource {
     val frameCount: Int
@@ -147,6 +151,13 @@ interface FrameSource {
     fun durationMillis(index: Int): Int
 
     fun frame(index: Int): ImageBitmap
+
+    /**
+     * The same frames for one more place that plays them, read by a decoder of its own where
+     * decoding keeps a state. Two places are rarely at the same frame, and a decoder that
+     * goes back and forth between them decodes every frame before the one it is asked for.
+     */
+    fun forPlace(): FrameSource = this
 }
 
 /** What decides whether a picture moves: what the Host asked for and what the system says. */
@@ -198,6 +209,10 @@ class FramePlayer(first: ImageBitmap, private val timeline: AnimationTimeline) {
     private var pending: Pair<Int, ImageBitmap>? = null
     private var reported = false
     private var target = timeline.position(0)
+
+    /** Whether a frame could not be decoded, so the picture stays on the one shown. */
+    var stopped = false
+        private set
 
     /** Where the run is, in milliseconds since it started. */
     val elapsedMillis: Long get() = elapsedNanos / 1_000_000
@@ -256,8 +271,15 @@ class FramePlayer(first: ImageBitmap, private val timeline: AnimationTimeline) {
         return true
     }
 
+    /** The next frame cannot be decoded: the last one that could stays on screen. */
+    fun stop() {
+        stopped = true
+        pending = null
+    }
+
     /** Back to the first frame and the start of the run, for `Paused` and reduced motion. */
     fun holdFirst() {
+        stopped = false
         shown = firstFrame
         shownIndex = 0
         elapsedNanos = 0L
@@ -269,6 +291,31 @@ class FramePlayer(first: ImageBitmap, private val timeline: AnimationTimeline) {
 
 /** An animated picture whose frames come from a [FrameSource]: everywhere Skia draws. */
 class FramePicture(override val first: ImageBitmap, val source: FrameSource) : AnimatedPicture {
+    /** One frame of this picture at a time, whichever place asks for it. */
+    private val decoding = Mutex()
+    private var reported = false
+
+    /**
+     * Told on the UI thread when a frame cannot be decoded: which one, and why. Once for the
+     * picture, however many places show it and however often they come back into view.
+     */
+    internal var onUnreadable: (index: Int, cause: Throwable) -> Unit = { _, _ -> }
+
+    private fun reportUnreadable(index: Int, cause: Throwable) {
+        if (reported) return
+        reported = true
+        onUnreadable(index, cause)
+    }
+
+    /**
+     * The frame, decoded off the UI thread, or why it cannot be. Whatever the decoder throws
+     * is an answer about this picture: let out of the coroutine, it would end the application.
+     */
+    private suspend fun decode(from: FrameSource, index: Int): Result<ImageBitmap> =
+        withContext(Dispatchers.Default) {
+            decoding.withLock { runCatching { from.frame(index) } }
+        }
+
     @Composable
     override fun rememberPlayer(run: AnimationRun, onFinished: () -> Unit): AnimationPlayer {
         val plays = AnimationTimeline.plays(source.repetitionCount, run.playback)
@@ -278,6 +325,7 @@ class FramePicture(override val first: ImageBitmap, val source: FrameSource) : A
                 AnimationTimeline(IntArray(source.frameCount) { source.durationMillis(it) }, plays),
             )
         }
+        val place = remember(this) { source.forPlace() }
         val finished by rememberUpdatedState(onFinished)
         LaunchedEffect(player, run.holdsFirstFrame, run.advances) {
             if (run.holdsFirstFrame) {
@@ -288,8 +336,8 @@ class FramePicture(override val first: ImageBitmap, val source: FrameSource) : A
                 player.advance(0L, running = false)
                 return@LaunchedEffect
             }
-            var decoding = false
-            while (true) {
+            var asked = false
+            while (!player.stopped) {
                 val position = withFrameNanos { now -> player.advance(now, running = true) }
                 if (player.takeFinished()) {
                     finished()
@@ -297,15 +345,20 @@ class FramePicture(override val first: ImageBitmap, val source: FrameSource) : A
                 }
                 if (position.finished && player.shownIndex == position.index) break
                 val next = player.frameToDecode()
-                if (next != null && !decoding) {
-                    decoding = true
+                if (next != null && !asked) {
+                    asked = true
                     // Off the UI thread: the frame is ready before it is due, and the frame
                     // that draws it only draws. One decode at a time, in order, because a
                     // GIF frame is often built on the one before it.
                     launch {
-                        val bitmap = withContext(Dispatchers.Default) { source.frame(next) }
-                        player.offer(next, bitmap)
-                        decoding = false
+                        decode(place, next).fold(
+                            onSuccess = { player.offer(next, it) },
+                            onFailure = { cause ->
+                                player.stop()
+                                reportUnreadable(next, cause)
+                            },
+                        )
+                        asked = false
                     }
                 }
             }

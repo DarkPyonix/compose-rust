@@ -29,6 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import kotlin.math.abs
 import androidx.compose.ui.text.platform.Font
 import androidx.compose.ui.text.platform.SystemFont
+import org.jetbrains.skia.AnimationFrameInfo
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.Canvas
 import org.jetbrains.skia.Codec
@@ -63,9 +64,10 @@ internal fun decodeRasterAsset(bytes: ByteArray): ImageBitmap? =
  * already carries, so playing them adds no decoder to the renderer.
  */
 internal fun decodeAnimatedAsset(bytes: ByteArray, warn: (String) -> Unit): AnimatedPicture? {
-    val codec = Codec.makeFromData(Data.makeFromBytes(bytes))
+    val encoded = Data.makeFromBytes(bytes)
+    val codec = Codec.makeFromData(encoded)
     if (codec.frameCount < 2) return null
-    val frames = CodecFrames(codec)
+    val frames = CodecFrames(encoded, codec.framesInfo, codec.repetitionCount) { codec }
     return FramePicture(frames.frame(0), frames)
 }
 
@@ -76,15 +78,28 @@ internal fun decodeAnimatedAsset(bytes: ByteArray, warn: (String) -> Unit): Anim
  * frame is built on, and when that is the frame decoded last, its pixels are the start and
  * only the new frame is decoded. Otherwise the codec builds the frame from the start, which
  * it does on its own. Two bitmaps are alive at a time: the one on screen and the next.
+ *
+ * A codec keeps its place in the file, and calls from two threads leave it unable to read
+ * any frame again, so every place that plays the picture has one of its own over the same
+ * bytes. It is opened with the first frame that place asks for, off the UI thread.
  */
-private class CodecFrames(private val codec: Codec) : FrameSource {
-    private val infos = codec.framesInfo
-    override val frameCount: Int = codec.frameCount
-    override val repetitionCount: Int = codec.repetitionCount
+private class CodecFrames(
+    private val encoded: Data,
+    private val infos: Array<AnimationFrameInfo>,
+    override val repetitionCount: Int,
+    reader: () -> Codec,
+) : FrameSource {
+    private val codec by lazy(LazyThreadSafetyMode.NONE, reader)
+    override val frameCount: Int = infos.size
     private var last: Bitmap? = null
     private var lastIndex = -1
 
     override fun durationMillis(index: Int): Int = infos[index].duration
+
+    override fun forPlace(): FrameSource = CodecFrames(encoded, infos, repetitionCount) {
+        // Counting the frames is what finds where each begins; without it only the first is known.
+        Codec.makeFromData(encoded).also { it.frameCount }
+    }
 
     override fun frame(index: Int): ImageBitmap {
         val bitmap = Bitmap()

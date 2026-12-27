@@ -248,6 +248,12 @@ class AssetCache {
         if (kind == AssetKind.Font && !isFontStack(bytes)) {
             fontFileProblem(bytes)?.let { return TableError(TableError.UNREADABLE_ASSET, "asset $assetId $it") }
         }
+        if (kind == AssetKind.Svg && SvgNesting(bytes.decodeToString()).deeperThan(SVG_NESTING_LIMIT)) {
+            return TableError(
+                TableError.UNREADABLE_ASSET,
+                "asset $assetId is an SVG nested more than $SVG_NESTING_LIMIT elements deep, which this renderer does not read",
+            )
+        }
         val asset = try {
             decode(kind, bytes)
         } catch (error: Throwable) {
@@ -266,6 +272,18 @@ class AssetCache {
                 "could not be read as $kind by this platform's graphics"
             }
             return TableError(TableError.UNREADABLE_ASSET, "asset $assetId $reason")
+        }
+        ((asset as? Asset.Raster)?.animation as? FramePicture)?.onUnreadable = { index, cause ->
+            // Released, or registered again, since: the picture is nobody's any more.
+            if (entries[assetId] === asset) {
+                lateError(
+                    TableError(
+                        TableError.UNREADABLE_ASSET,
+                        "asset $assetId stopped playing: its frame ${index + 1} could not be read as " +
+                            "$kind (${cause.message ?: "unreadable"}), so the last frame read stays",
+                    ),
+                )
+            }
         }
         val replaced = entries.put(assetId, asset)
         if (replaced is Asset.Font) letGoOfBytes(replaced)
@@ -483,8 +501,8 @@ class AssetCache {
     internal fun isPending(assetId: Int): Boolean = assetId in pending
 
     /**
-     * Where a picture that turns out unreadable after its registration was accepted is
-     * reported. The composition installs the Host's error report here.
+     * Where a picture that turns out unreadable after its registration was accepted, or a
+     * frame of one that plays, is reported. The composition installs the Host's error report here.
      */
     var lateError: (TableError) -> Unit = {}
 
@@ -507,6 +525,140 @@ class AssetCache {
         if (bytes.size < 2) return null
         val tag = (bytes[0].toInt() and 0xFF) or ((bytes[1].toInt() and 0xFF) shl 8)
         return IconRole.entries.getOrNull(tag - 1)
+    }
+}
+
+/**
+ * How deep an SVG may be nested. The readers go down a document by calling themselves, a few
+ * hundred bytes of stack a level or more, on stacks as small as a megabyte. Drawings nest a few dozen deep.
+ */
+private const val SVG_NESTING_LIMIT = 256
+
+/**
+ * How deep an SVG goes, found without going down it: elements inside elements, and elements
+ * that draw another by its id (`use`, a gradient, a pattern, a clip), each of which is one
+ * more level to whoever reads or draws the document.
+ *
+ * It reads just enough of the text for that, and says nothing about whether the document is
+ * well formed. An end that matches no open element is left out, so a damaged document is
+ * counted deeper rather than shallower.
+ */
+internal class SvgNesting(private val text: String) {
+    private class Open(val name: String, val id: String?)
+
+    /** An element [target] drawn from [depth] levels below where it was counted from. */
+    private class Reference(val target: String, val depth: Int)
+
+    private val unclosed = ArrayList<Open>()
+    private val references = ArrayList<Reference>()
+
+    /** For each id, how many levels are inside its element, and what is drawn from in there. */
+    private val heights = HashMap<String, Int>()
+    private val inside = HashMap<String, ArrayList<Reference>>()
+
+    fun deeperThan(limit: Int): Boolean {
+        var at = text.indexOf('<')
+        while (at >= 0) {
+            val next = when {
+                text.startsWith("<!--", at) -> past("-->", at + 4)
+                text.startsWith("<![CDATA[", at) -> past("]]>", at)
+                text.startsWith("<?", at) -> past("?>", at)
+                text.startsWith("<!", at) -> pastDeclaration(at)
+                text.startsWith("</", at) -> endTag(at)
+                else -> startTag(at, limit) ?: return true
+            }
+            at = text.indexOf('<', next)
+        }
+        val known = HashMap<String, Int>()
+        return references.any { it.depth + levels(it.target, 0, limit, known, HashSet()) > limit }
+    }
+
+    private fun past(end: String, from: Int): Int = text.indexOf(end, from).let { if (it < 0) text.length else it + end.length }
+
+    /** A document type can hold declarations of its own in brackets, which end in `>` too. */
+    private fun pastDeclaration(from: Int): Int {
+        var brackets = 0
+        for (index in from until text.length) {
+            when (text[index]) {
+                '[' -> brackets++
+                ']' -> brackets--
+                '>' -> if (brackets <= 0) return index + 1
+            }
+        }
+        return text.length
+    }
+
+    private fun endTag(from: Int): Int {
+        val end = text.indexOf('>', from).let { if (it < 0) text.length else it }
+        if (unclosed.lastOrNull()?.name == text.substring(from + 2, end).trim()) unclosed.removeAt(unclosed.lastIndex)
+        return minOf(end + 1, text.length)
+    }
+
+    /** Reads a start tag. Null once the element is deeper than [limit]. */
+    private fun startTag(from: Int, limit: Int): Int? {
+        var at = from + 1
+        while (at < text.length && !text[at].isWhitespace() && text[at] != '>' && text[at] != '/') at++
+        val name = text.substring(from + 1, at)
+        var id: String? = null
+        var targets: ArrayList<String>? = null
+        while (at < text.length && text[at] != '>') {
+            val quote = text[at]
+            if (quote != '"' && quote != '\'') {
+                at++
+                continue
+            }
+            val end = text.indexOf(quote, at + 1).let { if (it < 0) text.length else it }
+            val value = text.substring(at + 1, end)
+            if (id == null && attributeBefore(at) == "id") id = value
+            // `#name`, alone in an `href` or inside `url(...)`. A colour written the same way
+            // names no element, so it counts for nothing.
+            val mark = value.indexOf('#')
+            if (mark >= 0) {
+                val target = value.substring(mark + 1).takeWhile { it != ')' && it != '"' && it != '\'' && !it.isWhitespace() }
+                if (target.isNotEmpty()) targets = (targets ?: ArrayList()).also { it += target }
+            }
+            at = minOf(end + 1, text.length)
+        }
+        val alone = at > from && at <= text.length && text[at - 1] == '/'
+        unclosed += Open(name, id)
+        if (unclosed.size > limit) return null
+        for ((level, ancestor) in unclosed.withIndex()) {
+            val named = ancestor.id ?: continue
+            val below = unclosed.size - level
+            if (below > (heights[named] ?: 0)) heights[named] = below
+            targets?.forEach { inside.getOrPut(named) { ArrayList() }.add(Reference(it, below)) }
+        }
+        targets?.forEach { references += Reference(it, unclosed.size) }
+        if (alone) unclosed.removeAt(unclosed.lastIndex)
+        return minOf(at + 1, text.length)
+    }
+
+    /** The name of the attribute whose value opens with the quote at [quote]. */
+    private fun attributeBefore(quote: Int): String {
+        var end = quote
+        while (end > 0 && (text[end - 1].isWhitespace() || text[end - 1] == '=')) end--
+        var start = end
+        while (start > 0 && !text[start - 1].isWhitespace() && text[start - 1] != '"' && text[start - 1] != '\'') start--
+        return text.substring(start, end)
+    }
+
+    /**
+     * The levels the element [id] adds where it is drawn, its own references followed. Never
+     * goes deeper than [limit] itself, and an element that reaches itself ends there, as it
+     * does in the readers.
+     */
+    private fun levels(id: String, hops: Int, limit: Int, known: HashMap<String, Int>, path: HashSet<String>): Int {
+        if (hops > limit) return limit + 1
+        known[id]?.let { return it }
+        var most = heights[id] ?: return 0
+        if (!path.add(id)) return 0
+        for (reference in inside[id].orEmpty()) {
+            most = maxOf(most, reference.depth + levels(reference.target, hops + 1, limit, known, path))
+            if (most > limit) break
+        }
+        path.remove(id)
+        known[id] = most
+        return most
     }
 }
 
