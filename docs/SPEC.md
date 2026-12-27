@@ -5459,6 +5459,7 @@ Rust 테스트와 Kotlin 인터프리터 테스트는 CI의 "Test"에서, 창을
 
 - `Row` 안에서 `weight`나 채움 수정자가 없는 `Box`, `Row`, `Column`은 내용 크기(wrap_content)로 측정되고 남은 폭을 가져가지 않습니다.
 - 글자는 가장 긴 단어(한글은 어절)의 폭보다 좁게 줄바꿈되지 않습니다(min-content). 가중치 형제가 남은 폭을 얼마나 요구해도 같습니다. 다만 부모의 경계가 남긴 폭이 가장 긴 단어보다 좁으면 경계가 이깁니다. 그 단어는 한 줄로 남아 끊기지 않고, 경계에서 잘립니다 `[leader, 2026-12-04, 이슈 #1171]`.
+- 쌓는 축의 최소 크기를 애플리케이션이 말하면(`Row`에서는 `min_width`, `Column`에서는 `min_height`) 채우는 `weight` 자식의 바닥은 최소 내재 크기가 아니라 그 값입니다. `min_width(0.0).weight(1.0)`은 내용과 상관없이 정확한 몫을 받습니다. CSS의 `flex: 1; min-width: 0`, `minmax(0, 1fr)`과 같습니다. 말하지 않으면(`NaN`) 지금처럼 가장 긴 낱말의 너비를 지킵니다. 바닥의 합이 부모보다 크면 부모의 경계가 이기는 규칙은 그대로입니다. 새 레코드는 없습니다. [leader 승인] (darkpyonix leader, 2026-12-28, #1386)
 - `weight`를 가진 `Row`/`Column`(`WeightedStack`)은 `Modifier::clip()`이 지정되지 않은 한 자식을 경계로 암묵적으로 잘라내지 않습니다(이슈 #982, `[leader, provisional]`). 가중치가 없는 `Row`/`Column` 및 Compose 기본값과 일치시켜, 안쪽 여백이 있는 컨테이너의 안쪽 가장자리에 맞닿은 1px 스트로크나 장식이 잘리지 않게 합니다.
 
 수용 기준.
@@ -5466,6 +5467,7 @@ Rust 테스트와 Kotlin 인터프리터 테스트는 CI의 "Test"에서, 창을
 2. 같은 `Row`에서 Column의 폭은 가장 긴 어절의 폭 이상이고, 어떤 줄도 한 글자만 담지 않습니다. 폭 300의 `Row`에 `[Column.weight(1){Text}, 폭 290의 Box]`를 넣어 남은 폭(10)이 가장 긴 어절보다 좁으면, Column의 폭은 10이고 그 어절은 한 줄에 남아 끊기지 않으며 그림은 Column의 경계에서 잘립니다 `[leader, 2026-12-04, 이슈 #1171]`(fr70_weighted_text_keeps_room_for_the_longest_word). 측정 호출은 부모의 경계가 아니라 가장 긴 어절을 포함한 전체 폭을 답하고, 그 어절은 경계를 넘칩니다(CSS `overflow-wrap: normal`). 경계에서 잘리는 것은 가중치를 받은 `Row` 안에서 그려지는 `Text`뿐입니다 `[leader, 2026-12-11, 이슈 #1107, #1171]`.
 3. FR-61의 기존 시험은 그대로 통과합니다.
 4. 테두리와 `PaddingEach(20, 16, 20, 16)`을 가진 `Box` 안의 `Row` -> `Column(Weight(1))` -> `Canvas`에서 `x = 0` 위치의 1px 스트로크가 잘리지 않고 `Padding(16) + Spacer(4)` 구성과 픽셀 단위로 일치합니다(`PaddingXyWeightedClipTest`, `fr70_padding_xy_slot_order`).
+5. 폭 300의 `Row`에 `weight(1)`과 `min_width(0)`인 자식 둘을 넣고 하나에 폭 250의 내용을 담으면 둘 다 150입니다. `min_width(80)`이면 바닥이 80이고, 말하지 않으면 지금과 같습니다. `Column`의 `min_height`도 같습니다(`fr70_a_stated_minimum_replaces_the_longest_word`). [leader 승인] (darkpyonix leader, 2026-12-28, #1386)
 
 시험 이름은 `fr70_`로 시작합니다.
 
