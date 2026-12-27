@@ -64,6 +64,8 @@ while read -r group artifact version; do
 done < <(sed -En "s/^[[:space:]]*-[[:space:]]*(org\.thisisthepy\.compose\.(ui|foundation|material3|runtime)[A-Za-z0-9.]*):([A-Za-z0-9._-]+):($fork_as|$material3_as)[[:space:]]*\$/\1 \3 \4/p" \
     "$tree/renderer/macos/module.yaml")
 [[ -d "$home_complete/.m2" ]] || { fail "renderer/macos/module.yaml names nothing at $fork_as"; exit 1; }
+HOME="$home_complete" bash "$repo/renderer/scripts/fork-revision.sh" write macosarm64 \
+    "$(sed -n 's/^REVISION="\([^"]*\)"$/\1/p' "$repo/renderer/scripts/build-compose.sh")"
 home_empty="$work/home-empty"
 mkdir -p "$home_empty/.m2/repository"
 

@@ -32,6 +32,8 @@ compose_script="$repo/renderer/scripts/build-compose.sh"
 compose_as="$(sed -n 's/^COMPOSE_AS="\([^"]*\)"$/\1/p' "$compose_script")"
 material3_as="$(sed -n 's/^MATERIAL3_AS="\([^"]*\)"$/\1/p' "$compose_script")"
 skiko_as="$(sed -n 's/^SKIKO_AWT_AS="\([^"]*\)"$/\1/p' "$compose_script")"
+compose_pin="$(sed -n 's/^REVISION="\([^"]*\)"$/\1/p' "$compose_script")"
+skiko_pin="$(sed -n 's/^WINDOW_REVISION="\([^"]*\)"$/\1/p' "$compose_script")"
 [[ -n "$compose_as" && -n "$material3_as" && -n "$skiko_as" ]] ||
     { fail "build-compose.sh names no COMPOSE_AS, MATERIAL3_AS or SKIKO_AWT_AS"; exit 1; }
 
@@ -71,6 +73,7 @@ cp "$repo/renderer/scripts/require-symlinks.sh" "$tree/renderer/scripts/"
     cp "$repo/renderer/scripts/require-fork-artifacts.sh" "$tree/renderer/scripts/"
 [[ -f "$repo/renderer/scripts/fork-dependencies.sh" ]] &&
     cp "$repo/renderer/scripts/fork-dependencies.sh" "$tree/renderer/scripts/"
+cp "$repo/renderer/scripts/fork-revision.sh" "$tree/renderer/scripts/"
 # The build scripts choose the web content variant first, before anything else runs.
 [[ -f "$repo/renderer/scripts/webview-variant.sh" ]] &&
     cp "$repo/renderer/scripts/webview-variant.sh" "$tree/renderer/scripts/"
@@ -169,6 +172,10 @@ for case_line in "${cases[@]}"; do
         continue
     fi
     home="$(home_with complete "${files[@]}")"
+    for target in macosarm64 desktop linuxx64 linuxarm64; do
+        HOME="$home" "$tree/renderer/scripts/fork-revision.sh" write "$target" "$compose_pin"
+    done
+    HOME="$home" "$tree/renderer/scripts/fork-revision.sh" write skiko-awt "$skiko_pin"
     run "$script" "$os" "$arch" "$home" || true
     if ! grep -q '^kotlin ' "$calls"; then
         fail "$script never reached the Kotlin toolchain with every fork artifact present"

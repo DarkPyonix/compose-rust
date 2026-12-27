@@ -331,12 +331,20 @@ for line in "COMPOSE=$COMPOSE_AS" "COMPOSE_MATERIAL3=$MATERIAL3_AS"; do
             "Set COMPOSE_AS and MATERIAL3_AS here to what it publishes, and the renderer modules with them."
 done
 
+# No target has a record of its commit until everything below went through, so a build that stops
+# half way does not leave one that vouches for a mixture.
+record_targets=()
+while IFS= read -r name; do record_targets+=("$name"); done < <(printf '%s\n' "${publish_targets[@]}" | tr 'A-Z' 'a-z')
+for name in "${record_targets[@]}"; do "$SCRIPT_DIR/fork-revision.sh" clear "$name"; done
+
 echo "==> publishing the fork's Compose for ${publish_targets[*]} as $COMPOSE_AS"
 "$RETRY" "$publish" "${publish_targets[@]}"
 
 # Every sibling a published module names is there, nothing names JetBrains' copy of a module the
 # fork publishes, and nothing at JetBrains' coordinates carries a fork version.
 python3 -I "$check"
+
+for name in "${record_targets[@]}"; do "$SCRIPT_DIR/fork-revision.sh" write "$name" "$revision"; done
 
 echo
 echo "published to $HOME/.m2/repository/org/thisisthepy/compose as $COMPOSE_AS"
