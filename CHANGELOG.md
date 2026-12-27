@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### A popover that holds another popover's menu is not a menu
+
+Its first button took the focus as it opened, and the arrow keys moved between the nested popover's nodes. Only a menu declared in the popover's own content makes it one now.
+
 ### Windows: the caption buttons are at the top of the window
 
 In the default title bar the three buttons were drawn 6 dp below the top edge, so a press in the top right corner of a maximised window did not close it. They are at the top now, and the maximise button is the same rectangle Windows shows Snap Layouts for (#1413).
