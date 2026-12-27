@@ -36,6 +36,7 @@ import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.Canvas
 import org.jetbrains.skia.Codec
 import org.jetbrains.skia.Data
+import org.jetbrains.skia.EncodedOrigin
 import org.jetbrains.skia.FontMgr
 import org.jetbrains.skia.FontSlant
 import org.jetbrains.skia.FontWidth
@@ -70,6 +71,51 @@ internal fun decodeRasterAsset(bytes: ByteArray): ImageBitmap? =
         bitmap.setImmutable()
         bitmap.asComposeImageBitmap()
     }
+
+/**
+ * [decodeRasterAsset] with [sample] pixels of a side, a power of two of at most 8, made one.
+ *
+ * Skia reads a JPEG and a WebP smaller without reading them whole first. A PNG and a GIF it
+ * does not, and a file that is cut short it reads that way only by failing, so those are read
+ * whole and made smaller, and show what they always showed.
+ */
+internal fun decodeRasterAsset(bytes: ByteArray, sample: Int): ImageBitmap? {
+    if (sample <= 1) return decodeRasterAsset(bytes)
+    val kind = rasterHeaderKind(bytes)
+    val smaller = if (kind == AssetKind.Jpeg || kind == AssetKind.Webp) decodeSmaller(bytes, sample) else null
+    return smaller ?: decodeRasterAsset(bytes)?.sampled(sample)
+}
+
+private fun decodeSmaller(bytes: ByteArray, sample: Int): ImageBitmap? = try {
+    Codec.makeFromData(Data.makeFromBytes(bytes)).use { codec ->
+        val bitmap = Bitmap()
+        bitmap.allocPixels(ImageInfo.makeN32Premul(sampledSide(codec.width, sample), sampledSide(codec.height, sample)))
+        codec.readPixels(bitmap)
+        bitmap.setImmutable()
+        bitmap.turned(codec.encodedOrigin).asComposeImageBitmap()
+    }
+} catch (refused: RuntimeException) {
+    null
+}
+
+/** This picture as its file asks to be turned: a camera held upright stores the photo on its side. */
+private fun Bitmap.turned(origin: EncodedOrigin): Bitmap {
+    if (origin == EncodedOrigin.TOP_LEFT) return this
+    val upright = Bitmap()
+    val (across, down) = if (origin.swapsWidthHeight()) height to width else width to height
+    upright.allocPixels(ImageInfo.makeN32Premul(across, down))
+    upright.erase(0)
+    Canvas(upright).use { canvas ->
+        canvas.concat(origin.toMatrix(across, down))
+        Image.makeFromBitmap(this).use { canvas.drawImage(it, 0f, 0f) }
+    }
+    upright.setImmutable()
+    return upright
+}
+
+/** The size of the picture in [bytes] as it is drawn, turned as its file asks, read without its pixels. */
+internal fun rasterSizeOf(bytes: ByteArray): IntSize? =
+    Image.makeFromEncoded(bytes).use { IntSize(it.width, it.height) }
 
 /** How many pixels the picture in [bytes] has. Skia draws a bitmap of any size, so all of them are in [bitmap]. */
 @Suppress("UNUSED_PARAMETER")

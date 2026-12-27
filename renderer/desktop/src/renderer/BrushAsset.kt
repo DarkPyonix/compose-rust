@@ -52,7 +52,9 @@ internal fun decodeBrushAsset(
         // The picture's id rides in the first coordinate's bits, which is where the Host
         // put it rather than giving the image case a second layout to read.
         val picture = imageOf(coordinates[0].toRawBits()) as? Asset.Raster ?: return null
-        return ImageBrush(picture.bitmap, tile, picture.size)
+        // A tile is as large as the picture is, so a large one is read whole for it.
+        val pixels = if (picture.large == null) picture.bitmap else picture.large.whole() ?: return null
+        return ImageBrush(pixels, tile, picture.size)
     }
 
     val stops = Array(stopCount) { index ->

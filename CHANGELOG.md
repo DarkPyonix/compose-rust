@@ -8,6 +8,10 @@
 
 A picture of more than 100,000,000 pixels is refused on every platform, from the size its header gives, before its pixels are read. Such a picture takes over 400 MB.
 
+### A large picture takes the memory of the size it is drawn at
+
+A still picture of more than 4,000,000 pixels is read when it is first laid out, at about the size it is drawn, and read again when it is drawn larger. A photo of 48 million pixels drawn 1,600 pixels wide keeps 12 MB in place of 195, by calculation. It is read off the thread that draws, so its place is empty for a moment, where the window used to stop. A browser has no such thread. That such a file is damaged is told when it is first drawn (#1402).
+
 ### Android: a very large picture no longer ends the application
 
 A picture that took more than about 26 million pixels could end an Android application when it was drawn, because Android refuses so large a bitmap. It is now read with every second pixel, or fewer, until Android can draw it, and it takes the same place in the layout as before (#1398).

@@ -61,9 +61,10 @@ import org.aomedia.avif.android.AvifDecoder
  */
 typealias VectorDocument = SvgDocument
 
-internal fun decodeRasterAsset(bytes: ByteArray): ImageBitmap? {
+/** The picture in [bytes] with [least] pixels of a side, a power of two, made one, or more where Android could not draw it. */
+internal fun decodeRasterAsset(bytes: ByteArray, least: Int = 1): ImageBitmap? {
     val header = headerOf(bytes) ?: return null
-    return decodedToDraw(header.width, header.height) { sample ->
+    return decodedToDraw(header.width, header.height, least) { sample ->
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
     }?.asImageBitmap()
 }
@@ -88,8 +89,8 @@ private fun sampleFor(width: Int, height: Int): Int {
  * Android draw it. Some pictures take more than the four bytes a pixel reckoned with, so what
  * came out is measured, and read again smaller where it is still too large.
  */
-private inline fun decodedToDraw(width: Int, height: Int, decode: (sample: Int) -> Bitmap?): Bitmap? {
-    var sample = sampleFor(width, height)
+private inline fun decodedToDraw(width: Int, height: Int, least: Int = 1, decode: (sample: Int) -> Bitmap?): Bitmap? {
+    var sample = maxOf(least, sampleFor(width, height))
     while (sample <= LARGEST_SAMPLE) {
         val bitmap = decode(sample) ?: return null
         if (bitmap.byteCount <= LARGEST_DRAWN_BYTES) return bitmap
@@ -107,6 +108,9 @@ private fun headerOf(bytes: ByteArray): IntSize? {
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, header)
     return if (header.outWidth > 0 && header.outHeight > 0) IntSize(header.outWidth, header.outHeight) else null
 }
+
+/** The size of the picture in [bytes] as it is drawn, read without its pixels. `BitmapFactory` does not turn a picture. */
+internal fun rasterSizeOf(bytes: ByteArray): IntSize? = headerOf(bytes)
 
 /** The size an AVIF says it has. libavif reads the address of the bytes, so they go in a buffer outside the heap. */
 private fun avifHeaderOf(bytes: ByteArray): IntSize? {

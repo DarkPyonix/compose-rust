@@ -18,6 +18,7 @@ import dev.darkpyonix.composerust.ui.node.Asset
 import dev.darkpyonix.composerust.ui.node.AssetCache
 import dev.darkpyonix.composerust.ui.node.TableError
 import dev.darkpyonix.composerust.ui.node.bundledAvifDecoder
+import dev.darkpyonix.composerust.ui.node.decodeRasterAsset
 import dev.darkpyonix.composerust.ui.node.installAndroidAvif
 import dev.darkpyonix.composerust.ui.node.platformAvifDecoder
 import kotlinx.coroutines.CancellationException
@@ -77,6 +78,7 @@ class ImageProbeActivity : ComponentActivity() {
                 "fr16_8_avif_draws_on_every_target" to ::fr16_8_avif_draws_on_every_target,
                 "fr16_8_avif_falls_back_to_the_bundled_decoder" to ::fr16_8_avif_falls_back_to_the_bundled_decoder,
                 "fr16_a_picture_too_large_to_draw_is_drawn_smaller" to ::fr16_a_picture_too_large_to_draw_is_drawn_smaller,
+                "fr16_a_large_picture_is_read_at_the_size_it_is_drawn" to ::fr16_a_large_picture_is_read_at_the_size_it_is_drawn,
                 "fr16_an_animation_too_large_to_draw_is_drawn_smaller" to
                     ::fr16_an_animation_too_large_to_draw_is_drawn_smaller,
             )
@@ -210,6 +212,16 @@ class ImageProbeActivity : ComponentActivity() {
             bitmap.getPixel(left, middle) == 0xFFFF0000.toInt() && bitmap.getPixel(right, middle) == 0xFF0000FF.toInt(),
             "shows the whole picture",
         )
+    }
+
+    /** Registered, only its header is read. An eighth of a side is what is then asked of the decoder. */
+    fun fr16_a_large_picture_is_read_at_the_size_it_is_drawn() {
+        val bytes = largePng(LARGE)
+        val (asset, error) = registered(PNG, bytes)
+        check(error == null, "registers without complaint (${error?.message})")
+        check((asset as? Asset.Raster)?.drawn == null, "is not read before it is laid out")
+        val read = decodeRasterAsset(bytes, 8)
+        check(read != null && read.width == LARGE / 8 && read.height == LARGE / 8, "is read at an eighth (${read?.width} by ${read?.height})")
     }
 
     fun fr16_an_animation_too_large_to_draw_is_drawn_smaller() {

@@ -230,6 +230,10 @@ private class HeaderBytes(private val bytes: ByteArray) {
     }
 }
 
+/** Whether a WebP is an animation, which its extended header says in one bit. */
+internal fun webpHasFrames(bytes: ByteArray): Boolean =
+    bytes.size > 20 && "VP8X".indices.all { bytes[12 + it].toInt() == "VP8X"[it].code } && bytes[20].toInt() and 0x02 != 0
+
 /** Whether a GIF or a WebP says it has more than one frame, read from its header alone. */
 internal fun saysItIsAnimated(bytes: ByteArray): Boolean {
     val text = bytes.copyOf(minOf(bytes.size, 4096)).decodeToString()

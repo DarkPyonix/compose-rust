@@ -15,6 +15,8 @@ import dev.darkpyonix.composerust.protocol.AssetKind
 import dev.darkpyonix.composerust.protocol.IconRole
 import dev.darkpyonix.composerust.protocol.ImageErrorCode
 import java.lang.InterruptedException
+import kotlin.coroutines.resume
+import kotlin.coroutines.suspendCoroutine
 
 /**
  * What one registered asset became once the Renderer read it.
@@ -33,12 +35,27 @@ sealed interface Asset {
      *
      * [size] is how many pixels the file has, which is what it is laid out by. The bitmap has
      * fewer where the platform cannot draw one that large.
+     *
+     * [large] is there for a picture that is read at the size it is drawn. What draws one asks
+     * [drawn] for the pixels, and [largePicture] for them to be read.
      */
-    class Raster(
-        bitmap: ImageBitmap,
-        val animation: AnimatedPicture? = null,
-        val size: IntSize = IntSize(bitmap.width, bitmap.height),
+    class Raster private constructor(
+        bitmap: ImageBitmap?,
+        val animation: AnimatedPicture?,
+        val size: IntSize,
+        internal val large: LargePicture?,
     ) : Asset {
+        constructor(
+            bitmap: ImageBitmap,
+            animation: AnimatedPicture? = null,
+            size: IntSize = IntSize(bitmap.width, bitmap.height),
+        ) : this(bitmap, animation, size, null)
+
+        internal constructor(large: LargePicture) : this(null, null, large.size, large)
+
+        /** What is drawn now: null while a large picture has not been read. */
+        internal val drawn: ImageBitmap? get() = if (large == null) bitmap else large.shown
+
         private var whole: ImageBitmap? = bitmap
         private var small: ImageBitmap? = null
         private var decodeAgain: () -> ImageBitmap? = { null }
@@ -50,9 +67,17 @@ sealed interface Asset {
         /** Whether the picture is in memory at its full size. */
         internal val holdsWhole: Boolean get() = whole != null
 
-        /** The picture at its full size, decoded again where only the icon was kept. */
+        /**
+         * The picture at its full size, decoded again where only the icon was kept. A large
+         * picture is read for the caller and not kept, and one whose file turns out to be
+         * damaged is a single clear pixel.
+         */
         val bitmap: ImageBitmap
-            get() = whole ?: (decodeAgain()?.also { decodes++ } ?: small!!).also { whole = it }
+            get() = if (large != null) {
+                large.whole() ?: ImageBitmap(1, 1)
+            } else {
+                whole ?: (decodeAgain()?.also { decodes++ } ?: small!!).also { whole = it }
+            }
 
         /** The picture as the application's icon: at the size it is shown, where that is known. */
         val icon: ImageBitmap get() = small ?: bitmap
@@ -62,6 +87,10 @@ sealed interface Asset {
          * size, which [decode] reads again if a window draws the picture too.
          */
         internal fun keepAsIcon(side: Int, decode: () -> ImageBitmap?) {
+            if (large != null) {
+                small = large.iconOf(side)
+                return
+            }
             val full = whole ?: return
             if (animation != null || maxOf(full.width, full.height) <= side) return
             small = full.scaledTo(side)
@@ -156,7 +185,7 @@ sealed interface Asset {
  * skip some, because Compose reads the four nearest pixels for each new one at any
  * [FilterQuality] but the highest, and that one is for enlarging.
  */
-private fun ImageBitmap.scaledTo(side: Int): ImageBitmap {
+internal fun ImageBitmap.scaledTo(side: Int): ImageBitmap {
     val longer = maxOf(width, height)
     val size = IntSize((width * side / longer).coerceAtLeast(1), (height * side / longer).coerceAtLeast(1))
     var step = this
@@ -166,7 +195,7 @@ private fun ImageBitmap.scaledTo(side: Int): ImageBitmap {
     return if (step.width == size.width && step.height == size.height) step else step.drawnAt(size)
 }
 
-private fun ImageBitmap.drawnAt(size: IntSize): ImageBitmap {
+internal fun ImageBitmap.drawnAt(size: IntSize): ImageBitmap {
     val drawn = ImageBitmap(size.width, size.height)
     Canvas(drawn).drawImageRect(this, dstSize = size, paint = Paint().apply { filterQuality = FilterQuality.Low })
     return drawn
@@ -357,7 +386,7 @@ class AssetCache {
             )
         }
         val asset = try {
-            decode(kind, bytes)
+            largeAsset(kind, bytes) ?: decode(kind, bytes)
         } catch (error: Throwable) {
             // A corrupt or truncated file is the Host's mistake and gets reported as one.
             // Letting the decoder's exception out would take the composition down with it.
@@ -377,6 +406,7 @@ class AssetCache {
             }
             return refuse(assetId, ImageErrorCode.Unreadable, TableError.UNREADABLE_ASSET, "asset $assetId $reason")
         }
+        (asset as? Asset.Raster)?.large?.onUnreadable = { cause, isShown -> largeUnreadable(assetId, asset, kind, cause, isShown) }
         ((asset as? Asset.Raster)?.animation as? FramePicture)?.onUnreadable = { index, cause ->
             // Released, or registered again, since: the picture is nobody's any more.
             if (entries[assetId] === asset) {
@@ -541,6 +571,61 @@ class AssetCache {
         animation: AnimatedPicture? = null,
     ): Asset.Raster = Asset.Raster(bitmap, animation, pixelSizeOf(kind, bytes, bitmap))
 
+    /**
+     * The picture in [bytes] as one that is read when it is first laid out, or null for one
+     * that is read now: a small one, one that plays, and whatever is no picture.
+     */
+    private fun largeAsset(kind: AssetKind, bytes: ByteArray): Asset? {
+        if (kind !in PICTURE_KINDS) return null
+        val said = pictureHeaderSize(bytes) ?: return null
+        if (said.pixels <= READ_WHOLE_PIXELS) return null
+        if (kind == AssetKind.Avif) {
+            // Read before this by [decodeAvif]: what a file turns itself by is known only then.
+            val whole = lastAvif ?: return null
+            lastAvif = null
+            val size = pixelSizeOf(kind, bytes, whole)
+            return Asset.Raster(LargePicture(size, whole) { sample -> avifAgain(bytes)?.sampledFrom(size, sample) })
+        }
+        if (kind == AssetKind.Gif || (kind == AssetKind.Webp && webpHasFrames(bytes))) {
+            decodeAnimatedAsset(bytes) { why -> decodeWarning = why }?.let { return raster(kind, bytes, it.first, it) }
+        }
+        val size = rasterSizeOf(bytes) ?: return null
+        return Asset.Raster(LargePicture(size) { sample -> decodeRasterAsset(bytes, sample) })
+    }
+
+    /** The AVIF in [bytes] read once more, for a place that draws it larger. */
+    private suspend fun avifAgain(bytes: ByteArray): ImageBitmap? =
+        platformAvifDecoder?.let { runCatching { it(bytes) }.getOrNull() }
+            ?: bundledAvifDecoder?.let { runCatching { it(bytes) }.getOrNull() }
+            ?: laterAvifDecoder?.let { later -> suspendCoroutine<ImageBitmap?> { answer -> later(bytes) { answer.resume(it) } } }
+
+    /**
+     * The file of a large picture turned out to be damaged. With nothing read before, it is
+     * refused as it would have been at registration. With a smaller picture on screen, that stays.
+     */
+    private fun largeUnreadable(assetId: Int, asset: Asset, kind: AssetKind, cause: Throwable?, isShown: Boolean) {
+        // Released, or registered again, since: the picture is nobody's any more.
+        if (entries[assetId] !== asset) return
+        val why = cause?.message ?: "unreadable"
+        if (isShown) {
+            lateError(
+                TableError(
+                    TableError.UNREADABLE_ASSET,
+                    "asset $assetId could not be read again as $kind at a larger size ($why), so the smaller picture stays",
+                ),
+            )
+            return
+        }
+        val error = refuse(
+            assetId,
+            ImageErrorCode.Unreadable,
+            TableError.UNREADABLE_ASSET,
+            "asset $assetId could not be read as $kind: $why",
+        )
+        entries.remove(assetId)
+        lateError(error)
+    }
+
     private fun decode(kind: AssetKind, bytes: ByteArray): Asset? = when (kind) {
         AssetKind.Png, AssetKind.Jpeg -> decodeRasterAsset(bytes)?.let { raster(kind, bytes, it) }
 
@@ -660,7 +745,7 @@ class AssetCache {
             tried += "the bundled decoder could not read it"
         }
         laterAvifDecoder?.let { later ->
-            later(bytes) { bitmap -> arrived(assetId, bitmap) }
+            later(bytes) { bitmap -> arrived(assetId, bytes, bitmap) }
             return AvifRead.Later
         }
         if (tried.isEmpty()) return AvifRead.Now(null, NO_AVIF_DECODER, ImageErrorCode.Unsupported)
@@ -679,11 +764,16 @@ class AssetCache {
      */
     var lateError: (TableError) -> Unit = {}
 
-    private fun arrived(assetId: Int, bitmap: ImageBitmap?) {
+    private fun arrived(assetId: Int, bytes: ByteArray, bitmap: ImageBitmap?) {
         // Released, or registered again, while it was being read: the answer is for nobody.
         if (!pending.remove(assetId)) return
         if (bitmap != null) {
-            entries[assetId] = Asset.Raster(bitmap)
+            lastAvif = bitmap
+            val asset = largeAsset(AssetKind.Avif, bytes) ?: Asset.Raster(bitmap)
+            lastAvif = null
+            (asset as? Asset.Raster)?.large?.onUnreadable =
+                { cause, isShown -> largeUnreadable(assetId, asset, AssetKind.Avif, cause, isShown) }
+            entries[assetId] = asset
         } else {
             lateError(
                 refuse(

@@ -50,6 +50,7 @@ import dev.darkpyonix.composerust.ui.node.AnimationRun
 import dev.darkpyonix.composerust.ui.node.Asset
 import dev.darkpyonix.composerust.ui.node.AssetCache
 import dev.darkpyonix.composerust.ui.node.drawBitmapScaled
+import dev.darkpyonix.composerust.ui.node.largePicture
 import dev.darkpyonix.composerust.ui.node.rememberReducedMotion
 import dev.darkpyonix.composerust.ui.node.drawVectorDocumentFitted
 import dev.darkpyonix.composerust.ui.node.Node
@@ -93,7 +94,7 @@ internal fun HostImage(
         AnimatedHostImage(node, sized, animation, scale, dispatcher)
         return
     }
-    Canvas(sized) {
+    Canvas(sized.largePicture(asset, scale)) {
         when (asset) {
             is Asset.Raster -> drawRaster(asset, scale)
             is Asset.Vector -> drawVector(asset, scale)
@@ -192,7 +193,7 @@ internal fun HostIcon(
 
         // An icon slot can also hold a picture. It still takes the icon's optical size, so
         // a row of icons lines up whatever each one was registered as.
-        is Asset.Raster -> Canvas(modifier.size(theme.rules.icon(fallbackRole, theme).size)) {
+        is Asset.Raster -> Canvas(modifier.size(theme.rules.icon(fallbackRole, theme).size).largePicture(asset)) {
             drawRaster(asset)
         }
 
@@ -224,7 +225,7 @@ private fun TintedIcon(picture: Asset?, tint: Color, theme: ResolvedTheme, modif
     val layer = remember(tint) { Paint().apply { colorFilter = ColorFilter.tint(tint, BlendMode.SrcIn) } }
     when (picture) {
         is Asset.Vector -> Canvas(sized) { tinted(layer) { drawVectorDocumentFitted(picture.document) } }
-        is Asset.Raster -> Canvas(sized) { tinted(layer) { drawRaster(picture) } }
+        is Asset.Raster -> Canvas(sized.largePicture(picture)) { tinted(layer) { drawRaster(picture) } }
         // A meaning has its own artwork, which already takes the icon's colour.
         is Asset.Symbol -> {
             val style = theme.rules.icon(picture.role, theme)
@@ -346,8 +347,9 @@ private fun ReportRefusedPicture(
  * covers the box, centred, cut to the box. `FillBounds` stretches it to the box in each
  * direction on its own.
  */
-private fun DrawScope.drawRaster(asset: Asset.Raster, scale: ContentScale = ContentScale.Fit) =
-    drawBitmapScaled(asset.bitmap, scale)
+private fun DrawScope.drawRaster(asset: Asset.Raster, scale: ContentScale = ContentScale.Fit) {
+    asset.drawn?.let { drawBitmapScaled(it, scale) }
+}
 
 /**
  * An animated GIF or WebP, played here.
