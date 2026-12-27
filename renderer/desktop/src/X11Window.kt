@@ -45,7 +45,7 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
     // like is in its first batch and a window cannot be told afterwards. Started on this
     // thread, which is the one every later call to it is made from.
     // The window shows nothing behind itself, so a design is told it has no material.
-    installNativeWindowHooks(backdropSupported = false)
+    installNativeWindowHooks()
     // The window places platform views (a `WebView` node's among them) through the fork's
     // slots, so a view is not refused as unsupported. Said before the Host starts, because its
     // first batch can already ask for one.

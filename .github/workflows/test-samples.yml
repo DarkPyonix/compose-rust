@@ -991,7 +991,7 @@ jobs:
             ~/.cargo/bin/wasm-bindgen
             ~/.cargo/bin/wasm-bindgen-test-runner
             ~/.cargo/bin/wasm2es6js
-          key: wasm-bindgen-cli-${{ runner.os }}-${{ steps.wasm-bindgen.outputs.version }}
+          key: wasm-bindgen-cli-${{ runner.os }}-${{ runner.arch }}-${{ steps.wasm-bindgen.outputs.version }}
 
       - name: Install the wasm-bindgen CLI
         # build-host.sh runs it on a Host that makes DOM calls through web-sys, and refuses a

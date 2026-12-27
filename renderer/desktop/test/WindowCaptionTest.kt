@@ -23,7 +23,7 @@ import dev.darkpyonix.composerust.runtime.opensWithANavigation
 import dev.darkpyonix.composerust.protocol.ColorScheme
 import dev.darkpyonix.composerust.protocol.DesignSystem
 import dev.darkpyonix.composerust.protocol.Theme
-import dev.darkpyonix.composerust.runtime.platformBacksWindowWithMaterial
+import dev.darkpyonix.composerust.runtime.LocalWindowShowsDesktop
 import dev.darkpyonix.composerust.protocol.MaterialRole
 import dev.darkpyonix.composerust.runtime.asksForWindowMaterial
 import dev.darkpyonix.composerust.runtime.windowFill
@@ -293,15 +293,13 @@ class WindowCaptionTest {
     fun fr29_a_window_made_of_chrome_lets_its_backdrop_through() {
         val glass = glassTheme()
         val chrome = tableOf(TREE_MADE_OF_CHROME)
-        val fill = chrome.windowFill(chrome.roots, glass)
-        if (platformBacksWindowWithMaterial()) {
-            // None of it. The material behind the window is the page, and a page painted
-            // over it is paint over the thing that was asked for: three quarters opacity
-            // left four percent of the backdrop showing, which measured as two levels.
-            assertEquals(0f, fill.alpha, "a painted page hides the window's own backdrop")
-        } else {
-            assertEquals(1f, fill.alpha, "nothing is put behind the window here to reveal")
-        }
+        // None of it. The material behind the window is the page, and a page painted
+        // over it is paint over the thing that was asked for: three quarters opacity
+        // left four percent of the backdrop showing, which measured as two levels.
+        val behind = chrome.windowFill(chrome.roots, glass, hasWindowBackdrop = true)
+        assertEquals(0f, behind.alpha, "a painted page hides the window's own backdrop")
+        val opaque = chrome.windowFill(chrome.roots, glass, hasWindowBackdrop = false)
+        assertEquals(1f, opaque.alpha, "nothing is behind this window to reveal")
     }
 
     /**
@@ -350,6 +348,24 @@ class WindowCaptionTest {
     fun fr29_a_tree_with_no_material_asks_for_nothing() {
         val plain = tableOf(TREE_WITHOUT_A_BAR)
         assertTrue(!plain.asksForWindowMaterial(plain.roots))
+    }
+
+    /** Glass in one window says nothing about another window of the same application. */
+    @Test
+    fun fr29_a_material_asks_only_for_the_window_it_is_in() {
+        val table = tableOf(
+            listOf(
+                Mutation.Create(1, WidgetKind.Column),
+                Mutation.Insert(0, 1, 0),
+                Mutation.Create(2, WidgetKind.Column),
+                Mutation.Insert(0, 2, 1),
+                Mutation.Create(3, WidgetKind.Column),
+                Mutation.SetModifier(3, 0, ProtocolModifier.Material(MaterialRole.Thick)),
+                Mutation.Insert(2, 3, 0),
+            ),
+        )
+        assertTrue(!table.asksForWindowMaterial(listOf(1)), "nothing under node 1 is made of a material")
+        assertTrue(table.asksForWindowMaterial(listOf(2)), "a child of node 2 is")
     }
 
     /** A material that goes away takes the window's reason for a backdrop with it. */
@@ -435,28 +451,22 @@ class WindowCaptionTest {
      */
     @Test
     fun fr19_material_mounted_after_first_frame_keeps_window_opaque() = runComposeUiTest {
-        val previous = dev.darkpyonix.composerust.runtime.platformBacksWindowWithMaterial
-        dev.darkpyonix.composerust.runtime.platformBacksWindowWithMaterial = { true }
-        try {
-            val connection = FakeHostConnection(TREE_PAINTED_BY_THE_APPLICATION)
-            lateinit var host: dev.darkpyonix.composerust.runtime.ComposeRustHost
-            setContent {
-                CompositionLocalProvider(LocalFrameRequests provides frames) {
-                    host = rememberComposeRustHost(connection)
-                    ComposeRustContent(host, caption = CAPTION)
-                }
+        val connection = FakeHostConnection(TREE_PAINTED_BY_THE_APPLICATION)
+        lateinit var host: dev.darkpyonix.composerust.runtime.ComposeRustHost
+        setContent {
+            CompositionLocalProvider(LocalFrameRequests provides frames, LocalWindowShowsDesktop provides true) {
+                host = rememberComposeRustHost(connection)
+                ComposeRustContent(host, caption = CAPTION)
             }
-            waitForIdle()
-            assertTrue(!host.table.asksForWindowMaterial(host.roots))
-
-            // Mount a Material modifier after the window has already opened without a backdrop.
-            host.table.apply(Mutation.SetModifier(ROOT, 1, ProtocolModifier.Material(MaterialRole.Chrome)))
-            waitForIdle()
-            assertTrue(host.table.asksForWindowMaterial(host.roots))
-            val fill = host.table.windowFill(host.roots, glassTheme(), hasWindowBackdrop = false)
-            assertEquals(1f, fill.alpha, "a late-mounted material must keep the window fill opaque")
-        } finally {
-            dev.darkpyonix.composerust.runtime.platformBacksWindowWithMaterial = previous
         }
+        waitForIdle()
+        assertTrue(!host.table.asksForWindowMaterial(host.roots))
+
+        // Mount a Material modifier after the window has already opened without a backdrop.
+        host.table.apply(Mutation.SetModifier(ROOT, 1, ProtocolModifier.Material(MaterialRole.Chrome)))
+        waitForIdle()
+        assertTrue(host.table.asksForWindowMaterial(host.roots))
+        val fill = host.table.windowFill(host.roots, glassTheme(), hasWindowBackdrop = false)
+        assertEquals(1f, fill.alpha, "a late-mounted material must keep the window fill opaque")
     }
 }

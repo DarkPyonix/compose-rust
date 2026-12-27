@@ -105,6 +105,16 @@ jobs:
             -o "$RUNNER_TEMP/macos-display-modes"
           "$RUNNER_TEMP/macos-display-modes" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      # The script tests run on macOS 15, whose windows are not rounded as macOS 26's are. This
+      # one compares the window with what the system draws, so it runs here on the newer one too.
+      - name: The window styles match what macOS 26 draws
+        if: matrix.module == 'macos'
+        run: |
+          set -euo pipefail
+          [[ "$(sw_vers -productVersion | cut -d. -f1)" -ge 26 ]]
+          bash scripts/fetch-fork-window.sh
+          bash scripts/tests/macos-window-styles.test.sh
+
       - name: Make room for the Compose build
         if: runner.os == 'Linux'
         run: |

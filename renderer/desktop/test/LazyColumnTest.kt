@@ -246,6 +246,37 @@ class LazyColumnTest {
         onNodeWithTag(nodeTestTag(LIST)).assertIsDisplayed()
     }
 
+    /** A row keeps a window of items that measure nothing, as the column does. */
+    @Test
+    fun fr8_a_row_of_items_that_measure_nothing_does_not_keep_asking() = runComposeUiTest {
+        val connection = FakeHostConnection(
+            listOf(
+                Mutation.Create(LIST, WidgetKind.LazyRow),
+                Mutation.SetModifier(LIST, 0, ProtocolModifier.Size(200f, 200f)),
+                Mutation.SetProp(LIST, PropertyKind.ItemCount, PropertyValue.Integer(EMPTY_ITEM_COUNT.toLong())),
+                Mutation.SetProp(LIST, PropertyKind.OnRangeRequested, PropertyValue.Integer(RANGE_HANDLER)),
+                Mutation.Insert(0, LIST, 0),
+            ),
+        )
+        var materialised = 0
+        connection.respondWith { event ->
+            if (event is HostEvent.RangeRequested) {
+                val batch = window(event.start, event.count, materialised, empty = true)
+                materialised = event.count
+                HostResponse(batch)
+            } else {
+                HostResponse()
+            }
+        }
+        setContent { ComposeRustContent(rememberComposeRustHost(connection)) }
+        waitForIdle()
+
+        val requests = connection.events.filterIsInstance<HostEvent.RangeRequested>()
+        assertTrue(requests.isNotEmpty(), "the row has to ask for a range")
+        assertTrue(requests.size < 40, "the row never settled: ${requests.map { it.start to it.count }}")
+        assertTrue(requests.last().count < EMPTY_ITEM_COUNT / 2, "empty items made the row ask for all")
+    }
+
     /** The first materialised child is the item at the requested `start`. */
     @Test
     fun fr8_the_window_is_drawn_at_the_requested_global_offset() = runComposeUiTest {

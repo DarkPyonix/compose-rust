@@ -142,7 +142,7 @@ internal fun HostLazyColumn(
                 // replace each other for as long as the list is on screen while nothing
                 // is ever drawn. An item that measures nothing costs nothing, including
                 // the request that would have followed it.
-                if (windowDrawsNothing(state, node, windowStart)) {
+                if (windowDrawsNothing(state.layoutInfo.visibleItemsInfo, node, windowStart, { it.index }, { it.size })) {
                     null
                 } else {
                     requestedRange(
@@ -183,12 +183,21 @@ internal fun HostLazyColumn(
  * those items exactly while its index falls inside the window. A window that has scrolled
  * off the screen is not a window of empty items, and the list still has to ask for the one
  * it has scrolled to.
+ *
+ * Lists and grids describe a visible slot with types that share nothing, so the caller says
+ * how to read its [index] and its [extent] along the scroll.
  */
-private fun windowDrawsNothing(state: LazyListState, node: Node, windowStart: Int): Boolean {
+internal fun <T> windowDrawsNothing(
+    visible: List<T>,
+    node: Node,
+    windowStart: Int,
+    index: (T) -> Int,
+    extent: (T) -> Int,
+): Boolean {
     if (node.children.isEmpty()) return false
     val window = windowStart until windowStart + node.children.size
-    val onScreen = state.layoutInfo.visibleItemsInfo.filter { item -> item.index in window }
-    return onScreen.isNotEmpty() && onScreen.none { item -> item.size > 0 }
+    val onScreen = visible.filter { item -> index(item) in window }
+    return onScreen.isNotEmpty() && onScreen.none { item -> extent(item) > 0 }
 }
 
 /**

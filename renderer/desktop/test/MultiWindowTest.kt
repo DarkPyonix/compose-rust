@@ -353,6 +353,17 @@ private class MwHarness(
 class MultiWindowTest {
 
     @Test
+    fun fr29_a_window_opens_with_a_backdrop_only_for_a_material_of_its_own() {
+        val h = MwHarness(
+            listOf(setWindow()) + window(1) + child(1, 11) +
+                Mutation.SetModifier(11, 0, dev.darkpyonix.composerust.protocol.Modifier.Material(dev.darkpyonix.composerust.protocol.MaterialRole.Thick)) +
+                window(2) + child(2, 12),
+        )
+        assertEquals(true, h.backend.windowFor(1).config.backdrop, "its child is made of a material")
+        assertEquals(false, h.backend.windowFor(2).config.backdrop, "the material is in the other window")
+    }
+
+    @Test
     fun fr53_window_nodes_open_and_close_platform_windows() {
         val h = MwHarness(
             listOf(setWindow()) +

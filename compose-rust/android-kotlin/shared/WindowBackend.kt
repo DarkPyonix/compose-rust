@@ -60,6 +60,11 @@ data class PlatformWindowConfig(
     val colorScheme: ColorScheme = ColorScheme.FollowSystem,
     /** The zoom level the application asked for the window, or null. */
     val zoomLevel: Int? = null,
+    /**
+     * Whether something in the window asked to be made of a material as the window opens, so it
+     * needs the desktop behind it where the platform can put it there.
+     */
+    val backdrop: Boolean = false,
 )
 
 /**

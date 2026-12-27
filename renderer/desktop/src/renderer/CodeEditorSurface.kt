@@ -228,9 +228,9 @@ class CodeEditorLook(
     /** The least width of the line number column, its padding included. */
     val gutterMinWidth: Dp = 0.dp,
     /**
-     * The runs of a piece of shown text that are set in a later family of the application's
-     * own font list, because the first family has no glyph for them. Null where the text is
-     * set in the design system's face.
+     * The runs of a piece of shown text that are set in a later family of the node's font
+     * list or the theme's font stack, because the first family has no glyph for them or its
+     * bytes are still on the Host. Null where the text is set in one face.
      */
     val fontFallback: ((String) -> List<AnnotatedString.Range<SpanStyle>>)? = null,
     /**
@@ -271,7 +271,15 @@ class CodeEditorLook(
      * system's, so a list meant for code does not change how the gutter's digits are drawn.
      */
     val lineNumberFeatures: String? = textStyle.fontFeatureSettings,
-)
+) {
+    /**
+     * [text] with each letter in the family that has it. Everything the editor measures or
+     * draws beside its lines goes through here, so that a line number or a lens is in the
+     * same faces as the code, and asks for them when they are not here yet.
+     */
+    internal fun inFonts(text: String): AnnotatedString =
+        AnnotatedString(text, spanStyles = fontFallback?.invoke(text) ?: emptyList())
+}
 
 /** The room above the first line and below the last, in whole pixels. */
 internal fun Density.contentPaddingPx(look: CodeEditorLook): Pair<Int, Int> =
@@ -1497,7 +1505,7 @@ private fun FieldSurface(
         )
     }
     val measurer = rememberTextMeasurer()
-    val digitWidth = remember(style) { measurer.measure("0", style).size.width }
+    val digitWidth = remember(style, look) { measurer.measure(look.inFonts("0"), style).size.width }
     val vertical = remember { EditorScroll() }
     val horizontal = rememberScrollState()
     val window = remember(model, whole) { FieldWindow(model, whole) }
@@ -2594,7 +2602,7 @@ private fun DrawScope.drawGutter(
             val label = (line + 1).toString()
             val color = if (line == caretLine) look.currentLineNumber else look.lineNumber
             // The same style as the text, so a number is the size of the code beside it.
-            val measured = measurer.measure(label, style.copy(color = color))
+            val measured = measurer.measure(look.inFonts(label), style.copy(color = color))
             val x = width - divider - foldColumn - changeColumn - padding - measured.size.width
             drawText(measured, topLeft = Offset(x, top))
         }
@@ -2635,7 +2643,7 @@ internal fun DrawScope.drawGutterAdornments(
                 GutterDecorationKind.Bar ->
                     drawRect(color, Offset(markColumn / 2f - cell * 0.1f, top), Size(cell * 0.2f, cell))
                 GutterDecorationKind.Glyph -> {
-                    val glyph = measurer.measure(codePointString(mark.glyph), style.copy(color = color))
+                    val glyph = measurer.measure(look.inFonts(codePointString(mark.glyph)), style.copy(color = color))
                     drawText(glyph, topLeft = Offset((markColumn - glyph.size.width) / 2f, top + (cell - glyph.size.height) / 2f))
                 }
             }
@@ -2643,7 +2651,7 @@ internal fun DrawScope.drawGutterAdornments(
     }
     val fold = if (foldColumn > 0) model.foldAt(line) else null
     if (fold != null) {
-        val marker = measurer.measure(if (fold.collapsed) "\u25B8" else "\u25BE", style.copy(color = look.foldMarker))
+        val marker = measurer.measure(look.inFonts(if (fold.collapsed) "\u25B8" else "\u25BE"), style.copy(color = look.foldMarker))
         drawText(marker, topLeft = Offset(foldLeft + (foldColumn - marker.size.width) / 2f, top + (cell - marker.size.height) / 2f))
     }
 }
@@ -2993,7 +3001,7 @@ internal fun SnippetChoices(
     ) {
         for ((index, choice) in choices.withIndex()) {
             BasicText(
-                choice,
+                look.inFonts(choice),
                 style = look.textStyle,
                 modifier = Modifier
                     .background(if (index == marked) look.selection else Color.Transparent)

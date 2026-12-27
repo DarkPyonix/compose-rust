@@ -14,6 +14,8 @@ import dev.darkpyonix.composerust.runtime.TearOffDrag
 import dev.darkpyonix.composerust.runtime.TearOffRequest
 import dev.darkpyonix.composerust.runtime.TearOffTrigger
 import dev.darkpyonix.composerust.runtime.WindowSizeReporter
+import dev.darkpyonix.composerust.runtime.asksForWindowMaterial
+import dev.darkpyonix.composerust.runtime.rootsOf
 import dev.darkpyonix.composerust.ui.node.Node
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
@@ -297,6 +299,7 @@ class WindowManager(
         restoreKey = spec.restoreKey,
         colorScheme = spec.scheme,
         zoomLevel = spec.zoomLevel,
+        backdrop = host.table.asksForWindowMaterial(host.table.rootsOf(id)),
     )
 
     private fun readSpec(node: Node): WindowSpec = WindowSpec(
