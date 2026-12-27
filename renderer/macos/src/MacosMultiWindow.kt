@@ -67,7 +67,7 @@ internal fun runWindows(application: NSApplication, host: ComposeRustHost, asked
     )
     observeSystemAppearance(appearance::refresh)
     val dockIcon = DockIcon(
-        lookup = { id -> (host.table.assets.asset(id) as? Asset.Raster)?.bitmap },
+        lookup = { id -> (host.table.assets.asset(id) as? Asset.Raster)?.icon },
         apply = { picture -> applyDockIcon(picture) },
     )
     val iconAsset = asked?.icon ?: 0

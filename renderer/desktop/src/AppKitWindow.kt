@@ -144,6 +144,10 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
     // first batch can already ask for one.
     dev.darkpyonix.composerust.foundation.NativeViewPlatform.available = true
     val host = dev.darkpyonix.composerust.runtime.ComposeRustHost(NativeHostConnection())
+    host.table.assets.iconSide = DOCK_ICON_SIDE
+    // The first batch brings the application's icon, which is made smaller as it arrives, and no
+    // window is open yet.
+    dev.darkpyonix.composerust.ui.connectGraphics()
     host.start()
     var exitRequested = false
     // Asked for as the session attaches, before there is a window, and again whenever the
@@ -304,7 +308,7 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
     val started = System.nanoTime()
     val dockIcon = DockIcon<androidx.compose.ui.graphics.ImageBitmap>(
         lookup = { id ->
-            (host.table.assets.asset(id) as? dev.darkpyonix.composerust.ui.node.Asset.Raster)?.bitmap
+            (host.table.assets.asset(id) as? dev.darkpyonix.composerust.ui.node.Asset.Raster)?.icon
         },
         apply = { picture ->
             iconPixels(picture)?.let { (pixels, width, height) ->

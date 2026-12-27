@@ -1064,7 +1064,10 @@ class NodeTable {
             // this out of the first batch and builds the window from it, so by the time
             // the batch is applied the window already looks the way it says. Keeping it
             // here as well is what lets a later rebuild change it.
-            is Mutation.SetWindow -> window = mutation.window
+            is Mutation.SetWindow -> {
+                window = mutation.window
+                assets.iconAsset = mutation.window.icon
+            }
             // A theme for one window, and bringing one forward. The theme is kept with the
             // window's node and read by the scene drawn for it; the focus request waits for
             // the window manager, which owns the platform windows, and is acted on after

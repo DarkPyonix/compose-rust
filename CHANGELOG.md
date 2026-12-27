@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### A macOS application's icon takes less memory
+
+The renderer kept the icon at the full size of the picture the application gave, and the Dock's copies were of that size too: about 20 MiB for a 1024 by 1024 PNG, with a copy Skia kept in its cache. It keeps the icon at 256 pixels a side now, the most the Dock draws. The picture still draws at its full size in a window. No picture an application registers leaves that second copy in the cache any more, on any platform drawn with Skia, and one whose pixels cannot be read is reported instead of drawn empty. (#1369)
+
 ### A window on Linux takes an icon of any size
 
 An icon went to the X server at the full size of its picture, once for every window: 4 MiB each for 1024 by 1024 pixels. One of 2048 by 2048 is longer than a request to the server may be, and the application ends when the server refuses it. An icon is now sent at 256 pixels a side at most, with its shape kept. (#1371)
