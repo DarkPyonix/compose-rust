@@ -107,17 +107,6 @@ sealed interface Asset {
     class Bytes(val bytes: ByteArray) : Asset
 }
 
-/** What came of reading a font file where the program has it. */
-internal sealed interface StaticFontRead {
-    class Read(val font: Asset.Font) : StaticFontRead
-
-    /** The file is not one this platform's loader reads. */
-    class Refused(val reason: String) : StaticFontRead
-
-    /** This renderer's fonts are read into memory of their own, so the Host sends the bytes. */
-    data object Unsupported : StaticFontRead
-}
-
 /**
  * One font file, as the platform keeps it, which the platform's font loader reads through
  * rather than holding the file itself.
@@ -130,6 +119,17 @@ internal sealed interface StaticFontRead {
 interface FontFile {
     /** Lets go of the file. Nothing draws with a released font. */
     fun release()
+}
+
+/** What came of reading a font file where the program has it. */
+internal sealed interface StaticFontRead {
+    class Read(val font: Asset.Font) : StaticFontRead
+
+    /** The file is not one this platform's loader reads. */
+    class Refused(val reason: String) : StaticFontRead
+
+    /** This renderer's fonts are read into memory of their own, so the Host sends the bytes. */
+    data object Unsupported : StaticFontRead
 }
 
 /**
