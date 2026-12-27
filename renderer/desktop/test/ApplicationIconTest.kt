@@ -11,6 +11,7 @@ import dev.darkpyonix.composerust.protocol.WindowMode
 import dev.darkpyonix.composerust.ui.node.Asset
 import dev.darkpyonix.composerust.ui.node.NodeTable
 import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Graphics
 import org.jetbrains.skia.Rect
 import org.jetbrains.skia.Paint
 import org.jetbrains.skia.Surface
@@ -78,6 +79,15 @@ class ApplicationIconTest {
         assertSame(shown, icon.icon, "asked for again, it is the same picture")
         assertEquals(1, icon.decodes)
         assertFalse(icon.holdsWhole, "the full size is not kept beside it")
+    }
+
+    @Test
+    fun nfr3_a_decoded_picture_leaves_no_copy_in_skias_cache() {
+        val file = png(1024, 1024)
+        Graphics.purgeResourceCache()
+        val picture = table(0, PICTURE to file).raster(PICTURE).bitmap
+        assertEquals(0, Graphics.resourceCacheTotalUsed)
+        assertHalves(picture)
     }
 
     @Test
