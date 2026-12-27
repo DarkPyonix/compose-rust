@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### A macOS application packed with Velopack says what `Dioxus.toml` says
+
+`package-velopack.py` left the category, the minimum macOS version and the copyright of `Dioxus.toml` out of the application, while `package-macos` wrote them. Both write them now. It also refuses an application that loads a library from outside its bundle, which would not start on another Mac.
+
 ### A date before 1970 is in the user's time zone on Windows
 
 `local_at` answered in UTC for an instant before 1970 on Windows, so the date could be a day off. It uses the time zone there as it does everywhere else.
