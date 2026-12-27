@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -18,11 +19,18 @@ import dev.darkpyonix.composerust.protocol.AssetKind
 import dev.darkpyonix.composerust.protocol.ContentScale
 import dev.darkpyonix.composerust.protocol.ImagePlayback
 import dev.darkpyonix.composerust.protocol.ReducedMotion
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+
+/**
+ * Where the frames of an animated image are decoded. In a window, off the thread that draws. A
+ * picture drawn without one decodes in place, so which frame it shows depends on its clock alone.
+ */
+internal val LocalImageDecoding = staticCompositionLocalOf<CoroutineContext> { Dispatchers.Default }
 
 /**
  * The kind a registration's tag names.
@@ -308,11 +316,11 @@ class FramePicture(override val first: ImageBitmap, val source: FrameSource) : A
     }
 
     /**
-     * The frame, decoded off the UI thread, or why it cannot be. Whatever the decoder throws
+     * The frame, decoded in [where] ([LocalImageDecoding]), or why it cannot be. Whatever the decoder throws
      * is an answer about this picture: let out of the coroutine, it would end the application.
      */
-    private suspend fun decode(from: FrameSource, index: Int): Result<ImageBitmap> =
-        withContext(Dispatchers.Default) {
+    private suspend fun decode(where: CoroutineContext, from: FrameSource, index: Int): Result<ImageBitmap> =
+        withContext(where) {
             decoding.withLock { runCatching { from.frame(index) } }
         }
 
@@ -327,6 +335,7 @@ class FramePicture(override val first: ImageBitmap, val source: FrameSource) : A
         }
         val place = remember(this) { source.forPlace() }
         val finished by rememberUpdatedState(onFinished)
+        val decodesIn = LocalImageDecoding.current
         LaunchedEffect(player, run.holdsFirstFrame, run.advances) {
             if (run.holdsFirstFrame) {
                 player.holdFirst()
@@ -351,7 +360,7 @@ class FramePicture(override val first: ImageBitmap, val source: FrameSource) : A
                     // that draws it only draws. One decode at a time, in order, because a
                     // GIF frame is often built on the one before it.
                     launch {
-                        decode(place, next).fold(
+                        decode(decodesIn, place, next).fold(
                             onSuccess = { player.offer(next, it) },
                             onFailure = { cause ->
                                 player.stop()

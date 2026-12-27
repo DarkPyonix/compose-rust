@@ -31,6 +31,11 @@ pub const STATUS_INVALID_IDENTIFIER: i32 = -6;
 /// would reach the shell as 251 and read as a signal rather than an ordinary failure.
 const EXIT_FAILURE: i32 = 1;
 
+/// What a drawing without a window answers when the picture and its buffer do not fit.
+pub(crate) const DRAW_BAD_ARGUMENT: i32 = -1;
+/// What it answers when there is nothing to draw with.
+pub(crate) const DRAW_UNAVAILABLE: i32 = -5;
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct MutationBatch {
@@ -107,6 +112,75 @@ extern "C" fn native_run() -> c_int {
 extern "C" fn native_request_frame() {
     // SAFETY: The Renderer contract makes request_frame thread-safe.
     unsafe { compose_rust_renderer_request_frame() }
+}
+
+/// Draws one tree into `rgba` without a window. Only the renderers of the desktop have this
+/// entry point, so nowhere else may name it.
+///
+/// Answers the moment drawn in milliseconds, or a negative status. The buffers are borrowed
+/// for the call, and their lengths are what the Renderer checks the size against.
+#[cfg(all(
+    renderer_linked,
+    any(target_os = "macos", target_os = "linux", target_os = "windows"),
+    not(any(test, feature = "mock-renderer"))
+))]
+pub(crate) fn renderer_draw_offscreen(
+    batch: &[u8],
+    width_px: i32,
+    height_px: i32,
+    scale: f32,
+    at_ms: i64,
+    rgba: &mut [u8],
+) -> i32 {
+    unsafe extern "C" {
+        fn compose_rust_renderer_draw_offscreen(
+            batch: *const u8,
+            batch_len: u32,
+            width_px: i32,
+            height_px: i32,
+            scale: f32,
+            at_ms: i64,
+            rgba: *mut u8,
+            rgba_len: u32,
+        ) -> i32;
+    }
+    let (Ok(batch_len), Ok(rgba_len)) = (u32::try_from(batch.len()), u32::try_from(rgba.len()))
+    else {
+        return DRAW_BAD_ARGUMENT;
+    };
+    // The Kotlin/Native renderers refer to the Host functions, so an executable that only
+    // draws has to keep them linked, as one that runs a window does.
+    std::hint::black_box(&BOUNDARY_EXPORTS);
+    // SAFETY: both buffers are borrowed for the whole call and are as long as is said.
+    unsafe {
+        compose_rust_renderer_draw_offscreen(
+            batch.as_ptr(),
+            batch_len,
+            width_px,
+            height_px,
+            scale,
+            at_ms,
+            rgba.as_mut_ptr(),
+            rgba_len,
+        )
+    }
+}
+
+/// There is nothing to draw with: no renderer is linked, or this platform's has no such entry.
+#[cfg(not(all(
+    renderer_linked,
+    any(target_os = "macos", target_os = "linux", target_os = "windows"),
+    not(any(test, feature = "mock-renderer"))
+)))]
+pub(crate) fn renderer_draw_offscreen(
+    _batch: &[u8],
+    _width_px: i32,
+    _height_px: i32,
+    _scale: f32,
+    _at_ms: i64,
+    _rgba: &mut [u8],
+) -> i32 {
+    DRAW_UNAVAILABLE
 }
 
 /// # Safety

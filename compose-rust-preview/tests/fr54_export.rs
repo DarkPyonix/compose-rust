@@ -1,15 +1,18 @@
-//! End-to-end tests for `compose-rust-preview` discovery, deterministic PNG export,
-//! virtual clock stepping, headless/offline operation, and `--compare`/`--check`.
+//! End-to-end tests for `compose-rust-preview`: discovery, PNG export, `--compare` and `--check`.
+//!
+//! The tests marked `ignore` run the tool on a real crate and look at what the renderer drew, so
+//! they need the renderer of this checkout and not the stand-in the other tests link. The desktop
+//! renderer jobs run them with `--ignored`, against the renderer they have just built.
 
-use compose_rust::preview::PreviewSize;
-use compose_rust::{ColorScheme, DesignSystem};
+use compose_rust::preview::{PreviewPicture, PreviewSize, preview_filename};
+use compose_rust::tokens::DESIGN_TOKENS;
+use compose_rust::{ColorRole, ColorScheme, DesignSystem};
 use compose_rust_preview::discover::{discover_in_crate, matches_glob};
-use compose_rust_preview::image_cmp::{compare_pngs, read_png_rgba, write_png};
-use compose_rust_preview::render::{
-    ExportRequest, MAX_SETTLE_MS, background_color, color_to_rgba, export_preview_png,
-};
+use compose_rust_preview::image_cmp::{RgbaImage, compare_pngs, read_png_rgba, write_png};
+use compose_rust_preview::render::{ExportRequest, write_preview_png};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 fn temp_dir(tag: &str) -> PathBuf {
@@ -25,9 +28,19 @@ fn temp_dir(tag: &str) -> PathBuf {
     dir
 }
 
+fn request(size: PreviewSize, scale: f32, at_ms: Option<u32>) -> ExportRequest {
+    ExportRequest {
+        id: "demo::ui::home".to_string(),
+        size,
+        scale,
+        scheme: ColorScheme::Light,
+        system: DesignSystem::Material3,
+        at_ms,
+    }
+}
+
 #[test]
 fn fr54_export_size_follows_size_and_scale() {
-    let out = temp_dir("sizes");
     let cases = [
         (PreviewSize::Desktop, 1.0, (1440, 900)),
         (PreviewSize::Desktop, 2.0, (2880, 1800)),
@@ -36,160 +49,54 @@ fn fr54_export_size_follows_size_and_scale() {
         (PreviewSize::Phone, 1.0, (390, 844)),
         (PreviewSize::Custom(640, 480), 2.0, (1280, 960)),
     ];
-    for (size, scale, (ew, eh)) in cases {
-        let req = ExportRequest {
-            id: "demo::ui::home".to_string(),
-            size,
-            scale,
-            scheme: ColorScheme::Light,
-            system: DesignSystem::Material3,
-            at_ms: None,
-            animation_duration_ms: None,
-        };
-        let (path, _) = export_preview_png(&req, &out).unwrap();
-        let img = read_png_rgba(&path).unwrap();
-        assert_eq!((img.width, img.height), (ew, eh));
+    for (size, scale, pixels) in cases {
+        assert_eq!(size.pixel_dimensions(scale), pixels);
     }
+}
+
+#[test]
+fn fr54_a_png_holds_the_picture_and_what_it_is_of() {
+    let out = temp_dir("png");
+    let req = request(PreviewSize::Custom(2, 1), 1.0, None);
+    let picture = PreviewPicture {
+        width_px: 2,
+        height_px: 1,
+        at_ms: 0,
+        rgba: vec![255, 0, 0, 255, 0, 0, 255, 128],
+    };
+    let path = write_preview_png(&req, &picture, &out).unwrap();
+    assert_eq!(path, out.join("demo.ui.home@2x1@1x-light-material3.png"));
+    let read = read_png_rgba(&path).unwrap();
+    assert_eq!((read.width, read.height), (2, 1));
+    assert_eq!(read.pixels, picture.rgba);
+    let bytes = fs::read(&path).unwrap();
+    for text in ["demo::ui::home", "2x1", "light", "material3"] {
+        assert!(
+            bytes.windows(text.len()).any(|w| w == text.as_bytes()),
+            "the PNG does not say `{text}`"
+        );
+    }
+    write_preview_png(&req, &picture, &out).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), bytes);
     let _ = fs::remove_dir_all(&out);
 }
 
 #[test]
-fn fr54_export_scheme_and_system_flags() {
-    let out = temp_dir("scheme_system");
-    let light_req = ExportRequest {
-        id: "demo::ui::card".to_string(),
-        size: PreviewSize::Phone,
-        scale: 1.0,
-        scheme: ColorScheme::Light,
-        system: DesignSystem::Material3,
-        at_ms: None,
-        animation_duration_ms: None,
+fn fr54_only_a_picture_nobody_timed_can_be_cut_off() {
+    let at = |at_ms| PreviewPicture {
+        width_px: 0,
+        height_px: 0,
+        at_ms,
+        rgba: Vec::new(),
     };
-    let dark_req = ExportRequest {
-        scheme: ColorScheme::Dark,
-        ..light_req.clone()
-    };
-    let cupertino_dark = ExportRequest {
-        system: DesignSystem::Cupertino,
-        ..dark_req.clone()
-    };
-
-    let (lp, _) = export_preview_png(&light_req, &out).unwrap();
-    let (dp, _) = export_preview_png(&dark_req, &out).unwrap();
-    let (cp, _) = export_preview_png(&cupertino_dark, &out).unwrap();
-
-    let l_bytes = fs::read(&lp).unwrap();
-    let d_bytes = fs::read(&dp).unwrap();
-    assert_ne!(l_bytes, d_bytes, "light and dark PNGs must differ");
-
-    let l_img = read_png_rgba(&lp).unwrap();
-    let d_img = read_png_rgba(&dp).unwrap();
-    let c_img = read_png_rgba(&cp).unwrap();
-
-    assert_eq!(
-        &l_img.pixels[0..4],
-        &color_to_rgba(background_color(
-            DesignSystem::Material3,
-            ColorScheme::Light
-        ))
-    );
-    assert_eq!(
-        &d_img.pixels[0..4],
-        &color_to_rgba(background_color(DesignSystem::Material3, ColorScheme::Dark))
-    );
-    assert_eq!(
-        &c_img.pixels[0..4],
-        &color_to_rgba(background_color(DesignSystem::Cupertino, ColorScheme::Dark))
-    );
-    let _ = fs::remove_dir_all(&out);
+    let settles = request(PreviewSize::Phone, 1.0, None);
+    assert!(!settles.was_cut_off(&at(496)));
+    assert!(settles.was_cut_off(&at(10_000)));
+    assert!(!request(PreviewSize::Phone, 1.0, Some(10_000)).was_cut_off(&at(10_000)));
 }
 
 #[test]
-fn fr54_export_is_byte_identical() {
-    let out1 = temp_dir("det1");
-    let out2 = temp_dir("det2");
-    let req = ExportRequest {
-        id: "demo::ui::home".to_string(),
-        size: PreviewSize::Desktop,
-        scale: 1.0,
-        scheme: ColorScheme::Dark,
-        system: DesignSystem::Fluent,
-        at_ms: None,
-        animation_duration_ms: None,
-    };
-    let (p1, _) = export_preview_png(&req, &out1).unwrap();
-    let (p2, _) = export_preview_png(&req, &out2).unwrap();
-    assert_eq!(fs::read(&p1).unwrap(), fs::read(&p2).unwrap());
-    let _ = fs::remove_dir_all(&out1);
-    let _ = fs::remove_dir_all(&out2);
-}
-
-#[test]
-fn fr54_export_uses_a_virtual_clock() {
-    let out = temp_dir("clock");
-    let looping = ExportRequest {
-        id: "demo::ui::spinner".to_string(),
-        size: PreviewSize::Phone,
-        scale: 1.0,
-        scheme: ColorScheme::Light,
-        system: DesignSystem::Material3,
-        at_ms: None,
-        animation_duration_ms: Some(u64::MAX),
-    };
-    let (a, clk_a) = export_preview_png(&looping, &out).unwrap();
-    assert!(clk_a.capped_at_limit);
-    assert_eq!(clk_a.settled_ms, MAX_SETTLE_MS);
-    let bytes_a = fs::read(&a).unwrap();
-
-    let (b, _) = export_preview_png(&looping, &out).unwrap();
-    assert_eq!(
-        bytes_a,
-        fs::read(&b).unwrap(),
-        "looping animation must settle deterministically"
-    );
-
-    let at_250 = ExportRequest {
-        at_ms: Some(250),
-        ..looping.clone()
-    };
-    let at_500 = ExportRequest {
-        at_ms: Some(500),
-        ..looping
-    };
-    let (p250_a, _) = export_preview_png(&at_250, &out).unwrap();
-    let b250_a = fs::read(&p250_a).unwrap();
-    let (p250_b, _) = export_preview_png(&at_250, &out).unwrap();
-    assert_eq!(b250_a, fs::read(&p250_b).unwrap());
-
-    let (p500_a, _) = export_preview_png(&at_500, &out).unwrap();
-    let b500_a = fs::read(&p500_a).unwrap();
-    let (p500_b, _) = export_preview_png(&at_500, &out).unwrap();
-    assert_eq!(b500_a, fs::read(&p500_b).unwrap());
-    assert_ne!(b250_a, b500_a, "--at-ms 250 and --at-ms 500 must differ");
-    let _ = fs::remove_dir_all(&out);
-}
-
-#[test]
-fn fr54_export_runs_without_a_display() {
-    // Runs via CPU rasterization with no DISPLAY / WAYLAND_DISPLAY / GPU dependency.
-    let out = temp_dir("headless");
-    let req = ExportRequest {
-        id: "demo::ui::headless".to_string(),
-        size: PreviewSize::Laptop,
-        scale: 1.0,
-        scheme: ColorScheme::Light,
-        system: DesignSystem::Gnome,
-        at_ms: None,
-        animation_duration_ms: None,
-    };
-    let (p, _) = export_preview_png(&req, &out).unwrap();
-    assert!(p.is_file());
-    let _ = fs::remove_dir_all(&out);
-}
-
-#[test]
-fn fr54_preview_runs_without_network() {
-    // Discovery + export operate purely on local source files and local token tables.
+fn fr54_previews_are_found_in_the_source() {
     let root = temp_dir("offline_crate");
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(
@@ -245,68 +152,212 @@ fn fr54_compare_and_check() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// The tool builds a real crate with previews on, runs its `#[Preview]` function, and the
-/// batch it gets back is that function's composition. With a renderer classpath in
-/// `COMPOSE_RUST_PREVIEW_RENDERER_CP` the batch is drawn as well, and the PNG must hold
-/// more than the flat background the placeholder rasterizer used to write.
+/// `compose-rust-preview export` in `crate_dir`, with no display to open a window on.
+fn export_command(crate_dir: &Path, out: &Path, arguments: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_compose-rust-preview"));
+    command
+        .arg("export")
+        .args(arguments)
+        .arg("--out")
+        .arg(out)
+        .current_dir(crate_dir)
+        .env_remove("DISPLAY")
+        .env_remove("WAYLAND_DISPLAY");
+    command
+}
+
+/// Runs it, and gives back what it said on standard error.
+fn export(crate_dir: &Path, out: &Path, arguments: &[&str]) -> String {
+    let run = export_command(crate_dir, out, arguments).output().unwrap();
+    let said = String::from_utf8_lossy(&run.stderr).into_owned();
+    assert!(run.status.success(), "the export failed:\n{said}");
+    said
+}
+
+fn exported(
+    out: &Path,
+    id: &str,
+    size: PreviewSize,
+    scheme: ColorScheme,
+    system: DesignSystem,
+) -> PathBuf {
+    out.join(preview_filename(id, size, 1.0, scheme, system))
+}
+
+fn background(system: DesignSystem, scheme: ColorScheme) -> [u8; 4] {
+    let argb = DESIGN_TOKENS[system as usize - 1]
+        .color(ColorRole::Background, scheme)
+        .to_argb();
+    let [a, r, g, b] = argb.to_be_bytes();
+    [r, g, b, a]
+}
+
+fn last_pixel(image: &RgbaImage) -> &[u8] {
+    &image.pixels[image.pixels.len() - 4..]
+}
+
+const STILL: &str = "compose_rust_preview::self_previews::still_preview";
+const ENDLESS: &str = "compose_rust_preview::self_previews::endless_preview";
+
+/// The previews the tool has of its own, which stand still and never stand still.
+fn own_crate() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
 #[test]
-fn fr54_export_draws_the_preview_function() {
-    use compose_rust::preview::PreviewJob;
-    use compose_rust_preview::harness::{build_preview_batches, preview_target_dir};
-    use compose_rust_preview::render::export_batch_via_renderer;
-
-    let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../samples/minimal");
-    let found = discover_in_crate(&crate_dir, "sample-minimal").unwrap();
-    let preview = found
-        .iter()
-        .find(|p| p.id == "sample_minimal::minimal_preview")
-        .expect("samples/minimal declares minimal_preview");
-
-    let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("fr54-export-draws");
-    let _ = fs::remove_dir_all(&out);
-    let job = PreviewJob {
-        size: PreviewSize::Phone,
-        scheme: ColorScheme::Light,
-        system: DesignSystem::Material3,
-        scale: 1.0,
-        out: out.join("minimal.batch"),
-    };
-    build_preview_batches(
-        &crate_dir,
-        "sample-minimal",
-        &preview_target_dir(&crate_dir),
-        None,
-        &preview.id,
-        std::slice::from_ref(&job),
-    )
-    .unwrap();
-    let batch = fs::read(&job.out).unwrap();
-    assert!(
-        batch.windows(b"Amount".len()).any(|w| w == b"Amount"),
-        "the batch does not carry the sample's `Amount` label, so it is not the preview's \
-         composition"
-    );
-
-    if std::env::var_os("COMPOSE_RUST_PREVIEW_RENDERER_CP").is_some() {
-        let req = ExportRequest {
-            id: preview.id.clone(),
-            size: job.size,
-            scale: job.scale,
-            scheme: job.scheme,
-            system: job.system,
-            at_ms: None,
-            animation_duration_ms: None,
-        };
-        let (png, _) = export_batch_via_renderer(&req, &job.out, &out).unwrap();
-        let img = read_png_rgba(&png).unwrap();
-        assert_eq!((img.width, img.height), (390, 844));
-        let bg = color_to_rgba(background_color(job.system, job.scheme));
-        let drawn = img
-            .pixels
-            .chunks_exact(4)
-            .filter(|px| **px != bg[..])
-            .count();
-        assert!(drawn > 0, "the PNG is only the background colour");
+#[ignore = "needs a renderer that draws: the desktop renderer jobs run it"]
+fn fr54_export_scheme_and_system_flags() {
+    let out = temp_dir("scheme_system");
+    let phone = PreviewSize::Phone;
+    let mut pictures = Vec::new();
+    for (flag, system) in [
+        ("material3", DesignSystem::Material3),
+        ("cupertino", DesignSystem::Cupertino),
+    ] {
+        export(
+            &own_crate(),
+            &out,
+            &["--preview", STILL, "--scheme", "both", "--system", flag],
+        );
+        for scheme in [ColorScheme::Light, ColorScheme::Dark] {
+            let image = read_png_rgba(&exported(&out, STILL, phone, scheme, system)).unwrap();
+            assert_eq!((image.width, image.height), (390, 844));
+            assert_eq!(
+                last_pixel(&image),
+                background(system, scheme),
+                "the background of {system:?} {scheme:?}"
+            );
+            assert!(
+                image
+                    .pixels
+                    .chunks_exact(4)
+                    .any(|px| px != last_pixel(&image)),
+                "the text of {system:?} {scheme:?} was not drawn"
+            );
+            pictures.push(image.pixels);
+        }
     }
+    assert_ne!(pictures[0], pictures[1], "light and dark must differ");
+    let _ = fs::remove_dir_all(&out);
+}
+
+#[test]
+#[ignore = "needs a renderer that draws: the desktop renderer jobs run it"]
+fn fr54_export_uses_a_virtual_clock() {
+    let out = temp_dir("clock");
+    let png = exported(
+        &out,
+        ENDLESS,
+        PreviewSize::Phone,
+        ColorScheme::Light,
+        DesignSystem::Material3,
+    );
+    let take = |moment: Option<&str>| {
+        let mut arguments = vec!["--preview", ENDLESS, "--system", "material3"];
+        if let Some(ms) = moment {
+            arguments.extend(["--at-ms", ms]);
+        }
+        let said = export(&own_crate(), &out, &arguments);
+        (fs::read(&png).unwrap(), said.contains("still moving"))
+    };
+    let (at_250, warned) = take(Some("250"));
+    assert!(!warned, "a moment that was asked for is not a cut");
+    assert_eq!(
+        at_250,
+        take(Some("250")).0,
+        "the same moment, the same bytes"
+    );
+    assert_ne!(
+        at_250,
+        take(Some("500")).0,
+        "it moves between 250 and 500 ms"
+    );
+    let (cut, warned) = take(None);
+    assert!(
+        warned,
+        "an animation that never ends is drawn at the limit, and that is said"
+    );
+    assert_eq!(cut, take(None).0);
+    let _ = fs::remove_dir_all(&out);
+}
+
+#[test]
+#[ignore = "needs a renderer that draws: the desktop renderer jobs run it"]
+fn fr54_export_is_byte_identical() {
+    let take = |tag| {
+        let out = temp_dir(tag);
+        export(
+            &own_crate(),
+            &out,
+            &["--preview", STILL, "--scheme", "dark", "--system", "fluent"],
+        );
+        let png = exported(
+            &out,
+            STILL,
+            PreviewSize::Phone,
+            ColorScheme::Dark,
+            DesignSystem::Fluent,
+        );
+        let bytes = fs::read(png).unwrap();
+        let _ = fs::remove_dir_all(&out);
+        bytes
+    };
+    assert_eq!(take("same1"), take("same2"));
+}
+
+/// A sample application's own screen, with no display to open a window on.
+#[test]
+#[ignore = "needs a renderer that draws: the desktop renderer jobs run it"]
+fn fr54_export_runs_without_a_display() {
+    let out = temp_dir("sample");
+    export(
+        &own_crate().join("../samples/minimal"),
+        &out,
+        &[
+            "--size",
+            "Phone",
+            "--scheme",
+            "light",
+            "--system",
+            "material3",
+        ],
+    );
+    let png = exported(
+        &out,
+        "sample_minimal::minimal_preview",
+        PreviewSize::Phone,
+        ColorScheme::Light,
+        DesignSystem::Material3,
+    );
+    let image = read_png_rgba(&png).unwrap();
+    let drawn = image
+        .pixels
+        .chunks_exact(4)
+        .filter(|px| *px != last_pixel(&image))
+        .count();
+    assert!(drawn > 1000, "only {drawn} pixels are not the background");
+    let _ = fs::remove_dir_all(&out);
+}
+
+/// Cargo is told to stay offline and every proxy points at a port nobody answers on, so a build
+/// or an export that reached for the network would fail. On Linux the job runs all of these
+/// tests where there is no network interface at all.
+#[test]
+#[ignore = "needs a renderer that draws: the desktop renderer jobs run it"]
+fn fr54_preview_runs_without_network() {
+    let out = temp_dir("offline");
+    let nobody = "http://127.0.0.1:9";
+    let run = export_command(&own_crate(), &out, &["--preview", STILL])
+        .env("CARGO_NET_OFFLINE", "true")
+        .env("HTTP_PROXY", nobody)
+        .env("HTTPS_PROXY", nobody)
+        .env("ALL_PROXY", nobody)
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
     let _ = fs::remove_dir_all(&out);
 }

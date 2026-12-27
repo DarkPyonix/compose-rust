@@ -128,6 +128,14 @@ An `AbsoluteBox` with a key handler, which is what an element of an HTML page is
 
 In a row that takes its height from its content, a text squeezed by a sibling with a wide minimum was given the height it needs at its full share. Its last lines did not fit. The row now measures it at the width it is drawn at. (#1171)
 
+### A preview PNG shows the screen after its animations
+
+`compose-rust-preview export` drew the first frame, so an animation that runs when a screen opens was caught at its start. The clock now runs until nothing moves, to 10 seconds at most. `--at-ms` still draws the moment it names. (#969)
+
+### Previews are drawn by the renderer the application links
+
+`compose-rust-preview export` and `watch` need no Java and no `COMPOSE_RUST_PREVIEW_RENDERER_CP` any more. The preview build draws with the renderer the application itself links, on macOS, Linux and Windows, with no window, display or GPU, through a new entry point, `compose_rust_renderer_draw_offscreen`. A `delay` in a preview runs on the picture's clock, so `--at-ms 500` shows what the screen shows at 500 ms however long the drawing took. `export` no longer takes `--batch`, and `compose_rust::preview` gains `draw_batch` and `PreviewPicture`. (#1183, #969)
+
 ### Video frames are copied once less on Linux, Windows and the web
 
 A decoded video frame is drawn from the picture the player gave. Before, these three copied each frame into a second bitmap and drew that, eight megabytes for a 1080p frame.

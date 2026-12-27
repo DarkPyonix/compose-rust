@@ -265,6 +265,25 @@ jobs:
         if: matrix.module == 'macos'
         run: ./renderer/desktop/scripts/smoke-test-kn.sh compose-rust/tests/fixtures/consumer/target/release/consumer macos
 
+      - name: Previews are drawn by the macOS renderer, without a display
+        # The preview tool's tests that need a renderer that draws, then the sample's screen as
+        # PNGs for a person to look at. DISPLAY is not set in either.
+        if: matrix.module == 'macos'
+        run: |
+          set -euo pipefail
+          export DXC_MACOS_NATIVE_LIB="$PWD/renderer/build/macos"
+          cargo test -p compose-rust-preview --test fr54_export -- --ignored --test-threads=1
+          cargo run -p compose-rust-preview -- export -p samples/minimal --out "$RUNNER_TEMP/previews"
+
+      - name: Keep the macOS previews
+        if: always() && matrix.module == 'macos'
+        uses: actions/upload-artifact@v4
+        with:
+          name: previews-macos-kn
+          path: ${{ runner.temp }}/previews/
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Memory after 100 scripted resizes stays bounded
         # A frame drawn inside a resize used to leave its drawable to the run loop's pool,
         # and 100 sizes in one turn held 528 MB of Metal memory. The bounds and why they are
@@ -368,6 +387,29 @@ jobs:
         # The same check as the macOS job's, with the main dispatcher Linux has.
         if: matrix.module == 'linux'
         run: xvfb-run -a -s '-screen 0 1280x1024x24' ./renderer/desktop/scripts/smoke-test-kn.sh compose-rust/tests/fixtures/consumer/target/release/consumer linux
+
+      - name: Previews are drawn by the Linux renderer, without a display
+        # The preview tool's tests that need a renderer that draws, then the sample's screen as
+        # PNGs for a person to look at. DISPLAY is not set in either, and the tests run in a
+        # network namespace of their own with no interface, once everything is fetched and built.
+        if: matrix.module == 'linux'
+        run: |
+          set -euo pipefail
+          export DXC_LINUX_NATIVE_LIB="$PWD/renderer/build/linux"
+          cargo test -p compose-rust-preview --test fr54_export --no-run
+          sudo unshare -n -- sudo -u "$USER" env "PATH=$PATH" "HOME=$HOME" \
+            "DXC_LINUX_NATIVE_LIB=$DXC_LINUX_NATIVE_LIB" CARGO_NET_OFFLINE=true \
+            cargo test -p compose-rust-preview --test fr54_export -- --ignored --test-threads=1
+          cargo run -p compose-rust-preview -- export -p samples/minimal --out "$RUNNER_TEMP/previews"
+
+      - name: Keep the Linux previews
+        if: always() && matrix.module == 'linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: previews-linux-kn
+          path: ${{ runner.temp }}/previews/
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: The drawing keeps up with the right edge while it is dragged
         # Runs the application with DXC_EDGE_MARK=1 under openbox, drags the right edge with
