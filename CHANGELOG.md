@@ -124,6 +124,10 @@ A node with `on_nested_scroll` could hear a mouse wheel's steps as `Drag` with n
 
 An `AbsoluteBox` with a key handler, which is what an element of an HTML page is drawn as, takes the focus the Host asks for and hears its keys. It also takes `OnTextInput`, so Korean, Japanese and Chinese can be composed in it. Before, the focus request found nothing to focus and `OnTextInput` was refused with `UNSUPPORTED_PROPERTY`.
 
+### A row beside a wide sibling is tall enough for its text
+
+In a row that takes its height from its content, a text squeezed by a sibling with a wide minimum was given the height it needs at its full share. Its last lines did not fit. The row now measures it at the width it is drawn at. (#1171)
+
 ### Video frames are copied once less on Linux, Windows and the web
 
 A decoded video frame is drawn from the picture the player gave. Before, these three copied each frame into a second bitmap and drew that, eight megabytes for a 1080p frame.
