@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Video on Windows no longer takes the window's time
+
+Converting and copying each picture of a 1080p video held the window's thread for about four milliseconds. One media thread now owns every player and converts the pictures, and the window draws them from that memory without a copy. Play, pause and seek take effect a moment after the call. The picture shown after a seek is never one from before it (#1327).
+
 ### Media on Windows keeps the position asked for as it opens
 
 A seek sent before the player was ready was lost when the machine had no sound output, because the media is opened a second time there. The player now goes to that position once the media is known, and media that has to be opened again goes on from where it was (#1326).

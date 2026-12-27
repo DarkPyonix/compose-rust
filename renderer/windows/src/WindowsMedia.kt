@@ -1,8 +1,11 @@
-@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+@file:OptIn(
+    kotlin.native.concurrent.ObsoleteWorkersApi::class,
+    kotlinx.cinterop.ExperimentalForeignApi::class,
+)
 
 package dev.darkpyonix.composerust.ui.platform
 
-import dev.darkpyonix.composerust.foundation.SkiaMediaFrame
+import dev.darkpyonix.composerust.foundation.LentMediaFrame
 import dev.darkpyonix.composerust.foundation.MediaEngine
 import dev.darkpyonix.composerust.foundation.MediaEngineEvents
 import dev.darkpyonix.composerust.foundation.MediaFrame
@@ -15,6 +18,10 @@ import dev.darkpyonix.composerust.foundation.WindowsMediaSession
 import dev.darkpyonix.composerust.protocol.MediaErrorCode
 import kotlin.concurrent.AtomicInt
 import kotlin.concurrent.AtomicLong
+import kotlin.concurrent.AtomicReference
+import kotlin.concurrent.Volatile
+import kotlin.native.concurrent.TransferMode
+import kotlin.native.concurrent.Worker
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.CFunction
 import kotlinx.cinterop.COpaquePointer
@@ -29,7 +36,6 @@ import kotlinx.cinterop.alloc
 import kotlinx.cinterop.allocArray
 import kotlinx.cinterop.cstr
 import kotlinx.cinterop.get
-import kotlinx.cinterop.interpretCPointer
 import kotlinx.cinterop.invoke
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.nativeHeap
@@ -54,18 +60,15 @@ import platform.windows.LoadLibraryW
 
 /**
  * Media Foundation's `IMFMediaEngine` behind the renderer's media players on Windows, in
- * frame server mode: the engine renders nothing itself, and each new frame is transferred
- * into a WIC bitmap in BGRA and copied into a Skia image, the CPU path every platform has.
+ * frame server mode: the engine renders nothing itself, and each new frame is converted into a
+ * WIC bitmap in BGRA whose memory Skia then draws from.
  *
  * Everything is reached through COM vtables by index, as the Windows SDK headers lay them
- * out, so nothing beyond the system's own DLLs is linked. The engine's notifications arrive
- * on a Media Foundation thread; they are folded into a bit set per engine and read on the
- * UI thread when the player polls.
+ * out, so nothing beyond the system's own DLLs is linked. All of it belongs to [mediaThread]:
+ * nothing Microsoft has written says the media engine may be called from two threads.
  */
 internal object MediaFoundation {
-    private var tried = false
-    var available = false
-        private set
+    private val started: Boolean by lazy { mediaThread.execute(TransferMode.SAFE, {}) { MediaFoundation.start() }.result }
 
     private lateinit var mfStartup: CPointer<CFunction<(UInt, UInt) -> Int>>
     private lateinit var mfCreateAttributes: CPointer<CFunction<(CPointer<COpaquePointerVar>?, UInt) -> Int>>
@@ -89,9 +92,10 @@ internal object MediaFoundation {
     val IID_IWICImagingFactory = guid("EC5EC8A9-C395-4314-9C77-54D7A935FF70")
     val GUID_WICPixelFormat32bppBGRA = guid("6FDDC324-4E03-4BFE-B185-3D77768DC90F")
 
-    fun load(): Boolean {
-        if (tried) return available
-        tried = true
+    /** Whether this machine has Media Foundation. The first call waits while it is started. */
+    fun load(): Boolean = started
+
+    private fun start(): Boolean {
         val mfplat = LoadLibraryW("mfplat.dll") ?: return false
         val ole32 = LoadLibraryW("ole32.dll") ?: return false
         val oleaut32 = LoadLibraryW("oleaut32.dll") ?: return false
@@ -101,8 +105,8 @@ internal object MediaFoundation {
         coInitializeEx = GetProcAddress(ole32, "CoInitializeEx")?.reinterpret() ?: return false
         sysAllocString = GetProcAddress(oleaut32, "SysAllocString")?.reinterpret() ?: return false
         sysFreeString = GetProcAddress(oleaut32, "SysFreeString")?.reinterpret() ?: return false
-        // Apartment threaded, as the window's thread already is; S_FALSE means it was.
-        coInitializeEx(null, 0x2u)
+        // Multithreaded, the mode Media Foundation recommends for a thread with no windows.
+        coInitializeEx(null, 0x0u)
         if (mfStartup(0x20070u, 0u) < 0) return false
         memScoped {
             val out = alloc<COpaquePointerVar>()
@@ -112,7 +116,6 @@ internal object MediaFoundation {
             if (coCreateInstance(CLSID_WICImagingFactory, null, 1u, IID_IWICImagingFactory, out.ptr) < 0) return false
             wic = out.value
         }
-        available = true
         return true
     }
 
@@ -145,12 +148,16 @@ private fun release(target: COpaquePointer?) {
     method(target, 2).reinterpret<CFunction<(COpaquePointer?) -> UInt>>()(target)
 }
 
-/** Each engine's pending notifications, one bit per event, written from Media Foundation's thread. */
-private val pendingEvents = Array(64) { AtomicLong(0L) }
+/**
+ * The one thread that makes, calls and closes every media engine and every bitmap. Converting
+ * a 1080p picture takes two milliseconds of it, which a window's thread does not have.
+ */
+private val mediaThread: Worker by lazy { Worker.start(name = "media") }
 
-/** The last error of each engine: its MF_MEDIA_ENGINE_ERR in the high half, its HRESULT in the low. */
-private val pendingErrors = Array(64) { AtomicLong(0L) }
-private val nextSlot = AtomicInt(0)
+/** The open players by the number their engine reports under. Only [mediaThread] touches it. */
+private val players = HashMap<Int, MediaThreadPlayer>()
+
+private fun onMediaThread(work: () -> Unit) = mediaThread.executeAfter(0L, work)
 
 // MF_MEDIA_ENGINE_EVENT values.
 private const val EVENT_ERROR = 5
@@ -163,6 +170,11 @@ private const val EVENT_CANPLAY = 14
 private const val EVENT_SEEKED = 17
 private const val EVENT_ENDED = 19
 private const val EVENT_FORMATCHANGE = 1000
+
+private val heardEvents = setOf(
+    EVENT_ERROR, EVENT_PLAY, EVENT_PAUSE, EVENT_LOADEDMETADATA, EVENT_WAITING, EVENT_PLAYING,
+    EVENT_CANPLAY, EVENT_SEEKED, EVENT_ENDED, EVENT_FORMATCHANGE,
+)
 
 /**
  * MF_E_CANNOT_CREATE_SINK. The engine makes one sink, the sound output, so this says the
@@ -200,10 +212,10 @@ internal fun mediaErrorCode(kind: Int, result: Int): MediaErrorCode = when (kind
 
 /**
  * The IMFMediaEngineNotify the engine is given: a vtable of four functions and, after the
- * vtable pointer, the slot whose bit set it writes. It is never freed by reference count;
- * it lives as long as the slot.
+ * vtable pointer, the number of its player. The engine calls it on threads of its own, so it
+ * only passes the news on to [mediaThread]. It is never freed: the engine may still hold it.
  */
-private fun notifyObject(slot: Int): COpaquePointer {
+private fun notifyObject(number: Int): COpaquePointer {
     val vtable = nativeHeap.allocArray<COpaquePointerVar>(4)
     vtable[0] = staticCFunction { self: COpaquePointer?, _: COpaquePointer?, out: CPointer<COpaquePointerVar>? ->
         out?.pointed?.value = self
@@ -212,50 +224,103 @@ private fun notifyObject(slot: Int): COpaquePointer {
     vtable[1] = staticCFunction { _: COpaquePointer? -> 1u }
     vtable[2] = staticCFunction { _: COpaquePointer? -> 1u }
     vtable[3] = staticCFunction { self: COpaquePointer?, event: UInt, param1: Long, param2: UInt ->
-        val at = self!!.reinterpret<LongVar>()[1].toInt()
+        val from = self!!.reinterpret<LongVar>()[1].toInt()
         val code = event.toInt()
-        if (code == EVENT_ERROR) pendingErrors[at].value = (param1 shl 32) or param2.toLong()
-        val bit = if (code == EVENT_FORMATCHANGE) 63 else code.coerceIn(0, 62)
-        while (true) {
-            val before = pendingEvents[at].value
-            if (pendingEvents[at].compareAndSet(before, before or (1L shl bit))) break
-        }
-        RendererApi.requestFrame()
+        if (code in heardEvents) onMediaThread { players[from]?.heard(code, param1.toInt(), param2.toInt()) }
         0
     }
     val self = nativeHeap.allocArray<LongVar>(2)
     self[0] = vtable.toLong()
-    self[1] = slot.toLong()
+    self[1] = number.toLong()
     return self
 }
 
-class WindowsMediaEngine(private val video: Boolean, private val events: MediaEngineEvents) : MediaEngine {
+/** A WIC bitmap, locked for reading while Skia draws from its memory. */
+private class PictureMemory(val bitmap: COpaquePointer, val width: Int, val height: Int) {
+    var lock: COpaquePointer? = null
+}
+
+/** A converted picture on its way to the window: the pixels are [memory]'s, at [address]. */
+private class Picture(
+    val memory: PictureMemory,
+    val address: COpaquePointer,
+    val rowBytes: Int,
+    /** Which of the window's seeks it comes after. */
+    val seeks: Int,
+    val convertNanos: Long,
+)
+
+/** What the window's thread and [mediaThread] leave for each other. Neither waits for it. */
+private class MediaExchange {
+    /** The newest picture the window has not taken. */
+    val picture = AtomicReference<Picture?>(null)
+
+    /** The window has asked for a picture since the last one was made. */
+    val pictureWanted = AtomicInt(0)
+
+    /** A look at the engine is on its way, so another need not be asked for. */
+    val lookComing = AtomicInt(0)
+
+    /** Where the media is, in the low 48 bits, and the seek it was read after, above them. */
+    val position = AtomicLong(0L)
+    val duration = AtomicLong(-1L)
+
+    private val said = AtomicReference<List<MediaEngineEvents.() -> Unit>>(emptyList())
+
+    fun say(what: MediaEngineEvents.() -> Unit) {
+        while (true) {
+            val before = said.value
+            if (said.compareAndSet(before, before + what)) break
+        }
+        RendererApi.requestFrame()
+    }
+
+    fun takeSaid(): List<MediaEngineEvents.() -> Unit> =
+        if (said.value.isEmpty()) emptyList() else said.getAndSet(emptyList())
+}
+
+private const val POSITION_BITS = 48
+private const val POSITION_MASK = (1L shl POSITION_BITS) - 1
+private const val SEEKS_MASK = 0x7FFF
+
+/**
+ * How many bitmaps a player may have at once: the one on screen, two waiting until nothing
+ * draws them, one the window has not taken and one being written, and one to spare. With all
+ * of them in use the next picture waits.
+ */
+private const val MOST_PICTURES = 6
+
+/** The media engine of one player. Every member is for [mediaThread] only. */
+private class MediaThreadPlayer(private val video: Boolean, private val exchange: MediaExchange) {
     private val mf = MediaFoundation
-    private var slot = 0
+    private var number = 0
     private var engine: COpaquePointer? = null
-    private var bitmap: COpaquePointer? = null
-    private var bitmapWidth = 0
-    private var bitmapHeight = 0
     private var temporaryFile: String? = null
     private var ready = false
+    private var closed = false
     private var lastTick = Long.MIN_VALUE
 
-    /** A picture is due that [frame] has not taken yet. */
+    /** The engine has a picture that has not been converted yet. */
     private var pictureDue = false
 
-    /**
-     * Told of each picture taken, for the check of a frame's cost: the nanoseconds Media
-     * Foundation took to convert it into the bitmap, and those of copying it out of there.
-     */
-    internal var onPictureTaken: ((convertNanos: Long, copyNanos: Long) -> Unit)? = null
+    /** The newest of the window's seeks that has been carried out. */
+    private var seeks = 0
+
+    private val freeMemory = ArrayList<PictureMemory>()
+    private var memories = 0
 
     /** Made without a sound output, because the machine has none. */
-    internal var silent = false
+    @Volatile
+    var silent = false
         private set
 
     // What was asked of the engine, for the one that takes its place when there is no output.
     private var url: String? = null
     private var wantPlaying = false
+    private var muted = false
+    private var volume = 1f
+    private var looping = false
+    private var rate = 1f
 
     /** This engine knows its media, so it can be moved and played. */
     private var loaded = false
@@ -265,43 +330,36 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
      * for before the media was known, or the one an engine before it had reached.
      */
     private var resumeAt: Long? = null
-    private var muted = false
-    private var volume = 1f
-    private var looping = false
-    private var rate = 1f
 
-    init {
-        makeEngine()
-    }
+    /** The engine is on its way to another position, and its picture is still the old one. */
+    private var seeking = false
 
     private fun makeEngine() {
-        // A slot of its own, so nothing the engine before it still says is read as this one's.
-        slot = nextSlot.incrementAndGet() % 64
-        pendingEvents[slot].value = 0L
-        val attributes = mf.createAttributes()
-        if (attributes != null) {
-            method(attributes, 27).reinterpret<CFunction<(COpaquePointer?, COpaquePointer?, COpaquePointer?) -> Int>>()(
-                attributes, mf.MF_MEDIA_ENGINE_CALLBACK, notifyObject(slot),
-            )
-            // DXGI_FORMAT_B8G8R8A8_UNORM
-            method(attributes, 21).reinterpret<CFunction<(COpaquePointer?, COpaquePointer?, UInt) -> Int>>()(
-                attributes, mf.MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, 87u,
-            )
-            memScoped {
-                val out = alloc<COpaquePointerVar>()
-                val factory = mf.factory!!
-                // A muted engine is not also told that there is only sound: made with both, it
-                // still asked for a sound output and gave up on an MP3 and a WAV.
-                val flags = if (silent) FORCE_MUTE else if (video) 0u else AUDIO_ONLY
-                if (method(factory, 3).reinterpret<CFunction<(COpaquePointer?, UInt, COpaquePointer?, CPointer<COpaquePointerVar>?) -> Int>>()(
-                        factory, flags, attributes, out.ptr,
-                    ) >= 0
-                ) {
-                    engine = out.value
-                }
+        // A number of its own, so nothing the engine before it still says is read as this one's.
+        number = nextNumber++
+        players[number] = this
+        val attributes = mf.createAttributes() ?: return
+        method(attributes, 27).reinterpret<CFunction<(COpaquePointer?, COpaquePointer?, COpaquePointer?) -> Int>>()(
+            attributes, mf.MF_MEDIA_ENGINE_CALLBACK, notifyObject(number),
+        )
+        // DXGI_FORMAT_B8G8R8A8_UNORM
+        method(attributes, 21).reinterpret<CFunction<(COpaquePointer?, COpaquePointer?, UInt) -> Int>>()(
+            attributes, mf.MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, 87u,
+        )
+        memScoped {
+            val out = alloc<COpaquePointerVar>()
+            val factory = mf.factory!!
+            // A muted engine is not also told that there is only sound: made with both, it
+            // still asked for a sound output and gave up on an MP3 and a WAV.
+            val flags = if (silent) FORCE_MUTE else if (video) 0u else AUDIO_ONLY
+            if (method(factory, 3).reinterpret<CFunction<(COpaquePointer?, UInt, COpaquePointer?, CPointer<COpaquePointerVar>?) -> Int>>()(
+                    factory, flags, attributes, out.ptr,
+                ) >= 0
+            ) {
+                engine = out.value
             }
-            release(attributes)
         }
+        release(attributes)
     }
 
     private inline fun <T> call(index: Int, body: (COpaquePointer, COpaquePointer) -> T): T? {
@@ -309,11 +367,13 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
         return body(engine, method(engine, index))
     }
 
-    override fun open(source: MediaSourceSpec) {
+    fun open(source: MediaSourceSpec) {
+        makeEngine()
         if (engine == null) {
-            events.failed(MediaErrorCode.Unavailable, "Media Foundation could not make a media engine")
+            exchange.say { failed(MediaErrorCode.Unavailable, "Media Foundation could not make a media engine") }
             return
         }
+        applySettings()
         val url = when (source) {
             is MediaSourceSpec.Url -> source.url
             is MediaSourceSpec.Bytes -> "file:///" + writeTemporary(source.bytes).replace('\\', '/')
@@ -335,23 +395,23 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
      * Opens the same media on an engine that is always muted, for a machine with no sound
      * output: time passes and the media ends as it does anywhere, and nothing is heard.
      */
-    internal fun reopenSilent() {
+    fun reopenSilent() {
         val url = url ?: return
-        if (loaded) resumeAt = positionMs
+        if (loaded) resumeAt = enginePosition()
         loaded = false
+        seeking = false
         lastTick = Long.MIN_VALUE
         pictureDue = false
         shutDown()
         silent = true
         makeEngine()
         if (engine == null) {
-            events.failed(MediaErrorCode.Unavailable, "Media Foundation could not make a media engine without sound")
+            exchange.say {
+                failed(MediaErrorCode.Unavailable, "Media Foundation could not make a media engine without sound")
+            }
             return
         }
-        setMuted(muted)
-        setVolume(volume)
-        setLooping(looping)
-        setRate(rate)
+        applySettings()
         load(url)
     }
 
@@ -363,63 +423,85 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
 
     private fun writeTemporary(bytes: ByteArray): String {
         val directory = platform.posix.getenv("TEMP")?.toKString() ?: "."
-        val path = "$directory\\compose-rust-media-$slot-${hashCode()}"
+        val path = "$directory\\compose-rust-media-$number-${hashCode()}"
         val file = platform.posix.fopen(path, "wb")
         if (file != null) {
-            bytes.usePinned { platform.posix.fwrite(it.addressOf(0), 1u, bytes.size.toULong(), file) }
+            if (bytes.isNotEmpty()) {
+                bytes.usePinned { platform.posix.fwrite(it.addressOf(0), 1u, bytes.size.toULong(), file) }
+            }
             platform.posix.fclose(file)
         }
         temporaryFile = path
         return path
     }
 
-    override fun poll() {
-        // The engine hands out pictures only as it is asked, and a video nobody asks stands
-        // still and never ends. Nothing is drawn while the window is hidden, so the poll asks.
-        if (video && ready) askForPicture()
-        val bits = pendingEvents[slot].getAndSet(0L)
-        if (bits == 0L) return
-        fun has(event: Int) = bits and (1L shl event) != 0L
-        if (has(EVENT_ERROR)) {
-            val error = pendingErrors[slot].value
-            val kind = (error ushr 32).toInt()
-            val result = error.toInt()
-            if (result.toUInt() == CANNOT_CREATE_SINK && !silent) {
-                reopenSilent()
+    /** Takes one piece of news from the engine, in the order the engine gave it. */
+    fun heard(event: Int, kind: Int, result: Int) {
+        when (event) {
+            EVENT_ERROR -> {
+                if (result.toUInt() == CANNOT_CREATE_SINK && !silent) {
+                    reopenSilent()
+                    return
+                }
+                val message = "Media Foundation reported error $kind (0x${result.toUInt().toString(16)})" +
+                    if (silent) " on the engine made without a sound output" else ""
+                exchange.say { failed(mediaErrorCode(kind, result), message) }
                 return
             }
-            events.failed(
-                mediaErrorCode(kind, result),
-                "Media Foundation reported error $kind (0x${result.toUInt().toString(16)})" +
-                    if (silent) " on the engine made without a sound output" else "",
-            )
-            return
+            // Playing says it as well: the engine plays only after it was told to move.
+            EVENT_SEEKED -> arrived()
+            EVENT_PLAYING -> {
+                arrived()
+                exchange.say { playing() }
+            }
+            EVENT_PLAY -> exchange.say { playing() }
+            EVENT_PAUSE -> exchange.say { paused() }
+            EVENT_WAITING -> exchange.say { buffering() }
+            EVENT_ENDED -> {
+                arrived()
+                // The position the window reads with the news is the end's.
+                tellPosition()
+                exchange.say { ended() }
+            }
+            EVENT_LOADEDMETADATA, EVENT_CANPLAY, EVENT_FORMATCHANGE -> {
+                if (event != EVENT_CANPLAY) tellVideoSize()
+                exchange.duration.value = engineDuration()
+                if (event != EVENT_FORMATCHANGE) mediaKnown()
+            }
         }
-        // Playing says it as well: the engine plays only after it was told to move.
-        if (loaded && (has(EVENT_SEEKED) || has(EVENT_PLAYING) || has(EVENT_ENDED))) resumeAt = null
-        if (has(EVENT_LOADEDMETADATA) || has(63)) readVideoSize()
-        if ((has(EVENT_CANPLAY) || has(EVENT_LOADEDMETADATA)) && !loaded) {
+        look()
+    }
+
+    private fun arrived() {
+        if (!loaded) return
+        resumeAt = null
+        seeking = false
+    }
+
+    private fun mediaKnown() {
+        if (!loaded) {
             loaded = true
             resume()
         }
-        if ((has(EVENT_CANPLAY) || has(EVENT_LOADEDMETADATA)) && !ready) {
+        if (!ready) {
             ready = true
-            events.ready()
+            exchange.say { ready() }
         }
-        if (has(EVENT_WAITING)) events.buffering()
-        if (has(EVENT_PLAYING) || has(EVENT_PLAY)) events.playing()
-        if (has(EVENT_PAUSE)) events.paused()
-        if (has(EVENT_ENDED)) events.ended()
     }
 
-    private fun readVideoSize() = memScoped {
+    private fun tellVideoSize() {
+        val (width, height) = videoSize()
+        if (width > 0 && height > 0) exchange.say { videoSize(width, height) }
+    }
+
+    private fun videoSize(): Pair<Int, Int> = memScoped {
         val w = alloc<UIntVar>()
         val h = alloc<UIntVar>()
         call(40) { e, f -> f.reinterpret<CFunction<(COpaquePointer?, CPointer<UIntVar>?, CPointer<UIntVar>?) -> Int>>()(e, w.ptr, h.ptr) }
-        if (w.value > 0u && h.value > 0u) events.videoSize(w.value.toInt(), h.value.toInt())
+        w.value.toInt() to h.value.toInt()
     }
 
-    override fun play() {
+    fun play() {
         wantPlaying = true
         // An engine still loading is played by [resume].
         if (loaded) startPlaying()
@@ -429,12 +511,13 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
         call(32) { e, f -> f.reinterpret<CFunction<(COpaquePointer?) -> Int>>()(e) }
     }
 
-    override fun pause() {
+    fun pause() {
         wantPlaying = false
         call(33) { e, f -> f.reinterpret<CFunction<(COpaquePointer?) -> Int>>()(e) }
     }
 
-    override fun seek(positionMs: Long) {
+    fun seek(positionMs: Long, seeks: Int) {
+        this.seeks = seeks
         if (loaded) {
             resumeAt = null
             moveTo(positionMs)
@@ -448,39 +531,65 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
         val result = call(17) { e, f ->
             f.reinterpret<CFunction<(COpaquePointer?, Double) -> Int>>()(e, positionMs / 1000.0)
         }
-        return result != null && result >= 0
+        seeking = result != null && result >= 0
+        return seeking
     }
 
-    override fun setMuted(muted: Boolean) {
+    private fun applySettings() {
+        setMuted(muted)
+        setVolume(volume)
+        setLooping(looping)
+        setRate(rate)
+    }
+
+    fun setMuted(muted: Boolean) {
         this.muted = muted
         call(35) { e, f -> f.reinterpret<CFunction<(COpaquePointer?, Int) -> Int>>()(e, if (muted) 1 else 0) }
     }
 
-    override fun setVolume(volume: Float) {
+    fun setVolume(volume: Float) {
         this.volume = volume
         call(37) { e, f -> f.reinterpret<CFunction<(COpaquePointer?, Double) -> Int>>()(e, volume.toDouble()) }
     }
 
-    override fun setLooping(looping: Boolean) {
+    fun setLooping(looping: Boolean) {
         this.looping = looping
         call(31) { e, f -> f.reinterpret<CFunction<(COpaquePointer?, Int) -> Int>>()(e, if (looping) 1 else 0) }
     }
 
-    override fun setRate(rate: Float) {
+    fun setRate(rate: Float) {
         this.rate = rate
         call(24) { e, f -> f.reinterpret<CFunction<(COpaquePointer?, Double) -> Int>>()(e, rate.toDouble()) }
     }
 
-    override val positionMs: Long
-        get() = resumeAt
-            ?: call(16) { e, f -> (f.reinterpret<CFunction<(COpaquePointer?) -> Double>>()(e) * 1000.0).toLong() }
-            ?: 0L
+    private fun enginePosition(): Long = resumeAt
+        ?: call(16) { e, f -> (f.reinterpret<CFunction<(COpaquePointer?) -> Double>>()(e) * 1000.0).toLong() }
+        ?: 0L
 
-    override val durationMs: Long
-        get() {
-            val seconds = call(19) { e, f -> f.reinterpret<CFunction<(COpaquePointer?) -> Double>>()(e) } ?: return -1L
-            return if (seconds.isNaN() || seconds.isInfinite() || seconds < 0) -1L else (seconds * 1000.0).toLong()
-        }
+    private fun engineDuration(): Long {
+        val seconds = call(19) { e, f -> f.reinterpret<CFunction<(COpaquePointer?) -> Double>>()(e) } ?: return -1L
+        return if (seconds.isNaN() || seconds.isInfinite() || seconds < 0) -1L else (seconds * 1000.0).toLong()
+    }
+
+    private fun tellPosition() {
+        exchange.position.value = (seeks.toLong() shl POSITION_BITS) or (enginePosition().coerceAtLeast(0L) and POSITION_MASK)
+    }
+
+    /** Moves the video on, says where it is, and makes the picture the window asked for. */
+    fun look() {
+        if (closed || engine == null) return
+        tellPosition()
+        if (!video || !ready) return
+        // The engine hands out pictures only as it is asked, and a video nobody asks stands
+        // still and never ends, so it is asked whether or not a picture is wanted.
+        askForPicture()
+        // A picture from before the media is where it was sent would show the wrong moment.
+        if (!pictureDue || seeking || exchange.pictureWanted.value == 0) return
+        val picture = convert() ?: return
+        pictureDue = false
+        exchange.pictureWanted.value = 0
+        exchange.picture.getAndSet(picture)?.let { takeBack(it.memory) }
+    }
 
     /** IMFMediaEngine::OnVideoStreamTick, which also moves the video on. */
     private fun askForPicture() {
@@ -496,86 +605,251 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
         }
     }
 
-    override fun frame(): MediaFrame? {
-        if (!video) return null
+    /** The engine's current picture in memory of its own, or null when there is none to be had now. */
+    private fun convert(): Picture? {
         val engine = engine ?: return null
-        askForPicture()
-        // A picture from before the media is back where it was would show the wrong moment.
-        if (!pictureDue || resumeAt != null) return null
-        pictureDue = false
-        return memScoped {
-            val w = alloc<UIntVar>()
-            val h = alloc<UIntVar>()
-            method(engine, 40).reinterpret<CFunction<(COpaquePointer?, CPointer<UIntVar>?, CPointer<UIntVar>?) -> Int>>()(engine, w.ptr, h.ptr)
-            val width = w.value.toInt()
-            val height = h.value.toInt()
-            if (width <= 0 || height <= 0) return@memScoped null
-            val target = bitmapFor(width, height) ?: return@memScoped null
+        val (width, height) = videoSize()
+        if (width <= 0 || height <= 0) return null
+        val memory = memoryFor(width, height) ?: return null
+        val picture = memScoped {
             val rect = allocArray<IntVar>(4)
             rect[0] = 0; rect[1] = 0; rect[2] = width; rect[3] = height
             val converting = kotlin.time.TimeSource.Monotonic.markNow()
             val transferred = method(engine, 43).reinterpret<CFunction<(COpaquePointer?, COpaquePointer?, COpaquePointer?, COpaquePointer?, COpaquePointer?) -> Int>>()(
-                engine, target, null, rect, null,
+                engine, memory.bitmap, null, rect, null,
             )
-            val convertNanos = converting.elapsedNow().inWholeNanoseconds
-            if (transferred < 0) return@memScoped null
-            val stride = width * 4
-            // Copied once, into memory Skia owns: the image takes it as it is, where an array
-            // would be cleared first and copied again.
-            val copying = kotlin.time.TimeSource.Monotonic.markNow()
-            val pixels = Data.makeUninitialized(stride * height)
-            try {
-                val copied = method(target, 7).reinterpret<CFunction<(COpaquePointer?, COpaquePointer?, UInt, UInt, COpaquePointer?) -> Int>>()(
-                    target, null, stride.toUInt(), (stride * height).toUInt(), interpretCPointer<ByteVar>(pixels.writableData()),
-                )
-                val copyNanos = copying.elapsedNow().inWholeNanoseconds
-                if (copied < 0) return@memScoped null
-                onPictureTaken?.invoke(convertNanos, copyNanos)
-                SkiaMediaFrame(
-                    Image.makeRaster(ImageInfo(width, height, ColorType.BGRA_8888, ColorAlphaType.OPAQUE), pixels, stride),
-                )
-            } finally {
-                // The image holds Skia's own reference to it.
-                pixels.close()
-            }
+            if (transferred < 0) null else lend(memory, converting.elapsedNow().inWholeNanoseconds)
         }
+        if (picture == null) takeBack(memory)
+        return picture
     }
 
-    private fun bitmapFor(width: Int, height: Int): COpaquePointer? {
-        if (bitmap != null && width == bitmapWidth && height == bitmapHeight) return bitmap
-        release(bitmap)
-        bitmap = null
+    /** Locks [memory] for reading: its address holds until [takeBack] lets the lock go. */
+    private fun lend(memory: PictureMemory, convertNanos: Long): Picture? = memScoped {
+        val out = alloc<COpaquePointerVar>()
+        // IWICBitmap::Lock, WICBitmapLockRead, the whole bitmap.
+        val locked = method(memory.bitmap, 8).reinterpret<CFunction<(COpaquePointer?, COpaquePointer?, UInt, CPointer<COpaquePointerVar>?) -> Int>>()(
+            memory.bitmap, null, 1u, out.ptr,
+        )
+        if (locked < 0) return@memScoped null
+        val lock = out.value ?: return@memScoped null
+        memory.lock = lock
+        val stride = alloc<UIntVar>()
+        val size = alloc<UIntVar>()
+        val address = alloc<COpaquePointerVar>()
+        // IWICBitmapLock::GetStride and GetDataPointer.
+        if (method(lock, 4).reinterpret<CFunction<(COpaquePointer?, CPointer<UIntVar>?) -> Int>>()(lock, stride.ptr) < 0) return@memScoped null
+        if (method(lock, 5).reinterpret<CFunction<(COpaquePointer?, CPointer<UIntVar>?, CPointer<COpaquePointerVar>?) -> Int>>()(lock, size.ptr, address.ptr) < 0) return@memScoped null
+        val pixels = address.value ?: return@memScoped null
+        // Skia reads whole rows; memory that is shorter is no picture.
+        if (size.value.toLong() < stride.value.toLong() * (memory.height - 1) + memory.width * 4L) return@memScoped null
+        Picture(memory, pixels, stride.value.toInt(), seeks, convertNanos)
+    }
+
+    private fun memoryFor(width: Int, height: Int): PictureMemory? {
+        while (freeMemory.isNotEmpty()) {
+            val memory = freeMemory.removeAt(freeMemory.lastIndex)
+            if (memory.width == width && memory.height == height) return memory
+            discard(memory)
+        }
+        if (memories >= MOST_PICTURES) return null
         val wic = mf.wic ?: return null
-        memScoped {
+        return memScoped {
             val out = alloc<COpaquePointerVar>()
-            // IWICImagingFactory::CreateBitmap, WICBitmapCacheOnLoad
+            // IWICImagingFactory::CreateBitmap, WICBitmapCacheOnDemand
             val made = method(wic, 17).reinterpret<CFunction<(COpaquePointer?, UInt, UInt, COpaquePointer?, Int, CPointer<COpaquePointerVar>?) -> Int>>()(
                 wic, width.toUInt(), height.toUInt(), mf.GUID_WICPixelFormat32bppBGRA, 1, out.ptr,
             )
-            if (made >= 0) {
-                bitmap = out.value
-                bitmapWidth = width
-                bitmapHeight = height
-            }
+            val bitmap = out.value
+            if (made < 0 || bitmap == null) return@memScoped null
+            memories++
+            PictureMemory(bitmap, width, height)
         }
-        return bitmap
+    }
+
+    /** Nothing reads [memory] any more, so the next picture may be written into it. */
+    fun takeBack(memory: PictureMemory) {
+        release(memory.lock)
+        memory.lock = null
+        if (closed) discard(memory) else freeMemory += memory
+    }
+
+    private fun discard(memory: PictureMemory) {
+        release(memory.bitmap)
+        memories--
     }
 
     /** IMFMediaEngine::Shutdown, and lets the engine go. */
     private fun shutDown() {
+        players.remove(number)
         call(42) { e, f -> f.reinterpret<CFunction<(COpaquePointer?) -> Int>>()(e) }
         release(engine)
         engine = null
     }
 
-    override fun release() {
+    /** Closes the player. Pictures the window still draws give their memory back later. */
+    fun close() {
+        if (closed) return
+        closed = true
         shutDown()
-        release(bitmap)
-        bitmap = null
+        exchange.picture.getAndSet(null)?.let { takeBack(it.memory) }
+        freeMemory.forEach(::discard)
+        freeMemory.clear()
         temporaryFile?.let { platform.posix.remove(it) }
         temporaryFile = null
     }
+
+    private companion object {
+        var nextNumber = 1
+    }
 }
+
+/**
+ * One player as the window's thread sees it. A command is handed to [mediaThread] and takes
+ * effect a moment later; the position, the news and the pictures are the last ones it left.
+ */
+class WindowsMediaEngine(private val video: Boolean, private val events: MediaEngineEvents) : MediaEngine {
+    private val exchange = MediaExchange()
+    private val player = MediaThreadPlayer(video, exchange)
+    private val look: () -> Unit = {
+        exchange.lookComing.value = 0
+        player.look()
+    }
+
+    private var current: LentMediaFrame? = null
+    private var released = false
+
+    /** Counts the seeks, so that a position or a picture from before the last one is not shown. */
+    private var seeks = 0
+    private var soughtMs = 0L
+
+    // What the player was last told. The properties are followed at every recomposition.
+    private var muted = false
+    private var volume = 1f
+    private var looping = false
+    private var rate = 1f
+
+    /** Told how long Media Foundation took to convert each picture taken, for the check of a frame's cost. */
+    internal var onPictureTaken: ((convertNanos: Long) -> Unit)? = null
+
+    internal val silent: Boolean get() = player.silent
+
+    private fun tell(what: MediaThreadPlayer.() -> Unit) {
+        if (!released) onMediaThread { player.what() }
+    }
+
+    /** Has the engine looked at soon, once however often it is asked for meanwhile. */
+    private fun askForLook() {
+        if (!released && exchange.lookComing.compareAndSet(0, 1)) onMediaThread(look)
+    }
+
+    override fun open(source: MediaSourceSpec) = tell { open(source) }
+
+    internal fun reopenSilent() = tell { reopenSilent() }
+
+    override fun poll() {
+        askForLook()
+        for (news in exchange.takeSaid()) {
+            // What it is told may make the owner release the player.
+            if (released) return
+            events.news()
+        }
+    }
+
+    override fun play() = tell { play() }
+
+    override fun pause() = tell { pause() }
+
+    override fun seek(positionMs: Long) {
+        seeks = (seeks + 1) and SEEKS_MASK
+        soughtMs = positionMs
+        val count = seeks
+        tell { seek(positionMs, count) }
+    }
+
+    override fun setMuted(muted: Boolean) {
+        if (this.muted == muted) return
+        this.muted = muted
+        tell { setMuted(muted) }
+    }
+
+    override fun setVolume(volume: Float) {
+        if (this.volume == volume) return
+        this.volume = volume
+        tell { setVolume(volume) }
+    }
+
+    override fun setLooping(looping: Boolean) {
+        if (this.looping == looping) return
+        this.looping = looping
+        tell { setLooping(looping) }
+    }
+
+    override fun setRate(rate: Float) {
+        if (this.rate == rate) return
+        this.rate = rate
+        tell { setRate(rate) }
+    }
+
+    override val positionMs: Long
+        get() {
+            val told = exchange.position.value
+            return if ((told shr POSITION_BITS).toInt() == seeks) told and POSITION_MASK else soughtMs
+        }
+
+    override val durationMs: Long get() = exchange.duration.value
+
+    override fun frame(): MediaFrame? {
+        if (released) return null
+        if (!video) {
+            askForLook()
+            return null
+        }
+        LentMediaFrame.freeUnused()
+        val picture = exchange.picture.getAndSet(null)
+        exchange.pictureWanted.value = 1
+        askForLook()
+        if (picture == null) return null
+        if (picture.seeks != seeks) {
+            giveBack(picture.memory)
+            return null
+        }
+        onPictureTaken?.invoke(picture.convertNanos)
+        val memory = picture.memory
+        val info = ImageInfo(memory.width, memory.height, ColorType.BGRA_8888, ColorAlphaType.OPAQUE)
+        // A view of the bitmap's memory, which this frame keeps until nothing draws it.
+        val length = picture.rowBytes * (memory.height - 1) + memory.width * 4
+        val data = Data.makeWithoutCopy(picture.address.rawValue, length, NoOwner)
+        val image = try {
+            Image.makeRaster(info, data, picture.rowBytes)
+        } catch (unreadable: Throwable) {
+            giveBack(memory)
+            throw unreadable
+        } finally {
+            data.close()
+        }
+        val made = LentMediaFrame(image) { giveBack(memory) }
+        current?.retire()
+        current = made
+        return made
+    }
+
+    /** Also after the release: the bitmap is let go then. */
+    private fun giveBack(memory: PictureMemory) = onMediaThread { player.takeBack(memory) }
+
+    override fun release() {
+        if (released) return
+        tell { close() }
+        released = true
+        // The owner has stopped drawing; what still holds a frame is a picture about to go.
+        current?.retire()
+        current = null
+        LentMediaFrame.freeUnused()
+    }
+}
+
+/** `Data.makeWithoutCopy` wants an object to keep alive; the frame is what does. */
+private val NoOwner = Data.makeEmpty()
 
 // The media transport controls of the Compose fork's
 // `extended/window/windows-shared/c/win32_media_controls.c`, compiled for MSVC and linked into
