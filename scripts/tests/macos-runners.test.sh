@@ -20,7 +20,7 @@ test-mobile-webview.yml 1 an arm64 iOS simulator
 test-native-renderer.yml 2 the finished arm64 executable, and an arm64 iOS simulator
 test-samples.yml 2 the samples for Apple silicon and for iOS
 test-windows-resize-metrics.yml 1 times the arm64 renderer's window
-test.yml 1 the tests of the iOS renderer, in an arm64 simulator
+test.yml 2 the tests of the iOS renderer in an arm64 simulator, and the Rust checks before a version
 LIST
 )"
 # A place is a value (`runs-on: macos-26`, `"runs-on":"macos-latest"`, `&& 'macos-latest'`), not

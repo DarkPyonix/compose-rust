@@ -26,7 +26,9 @@
 #   publish_schema_renderer  the renderers for the commit's schema, built and uploaded to the
 #            renderer-dev release (a run on develop only; elsewhere it publishes nothing). It
 #            publishes release assets, so it runs only when asked for by its own name: never
-#            in all, fast, measure or memory_report. Dispatch it alone: it builds its own
+#            in all, fast, measure or memory_report. It brings test_apple_silicon, the Rust
+#            checks on an arm64 Mac, which every other run but `all` makes on an Intel one.
+#            Dispatch it alone: it builds its own
 #            Windows kit and renderers, under the artifact names the other jobs use.
 #   a,b,...  these suites and jobs together, by their names (all, fast, measure, test,
 #            test_samples, ...), and what they need: a job that takes the Windows kit brings
@@ -43,6 +45,7 @@ set -euo pipefail
 # does not name, or names one ci.yml does not have.
 jobs=(
     test
+    test_apple_silicon
     test_graalvm_renderer
     windows_static_kit
     windows_static_consumer
@@ -102,6 +105,11 @@ for name in "${names[@]}"; do
         owner_checks)
             owner_checks=true
             select_job test_samples
+            ;;
+        # What comes before a version: the Rust checks on Apple silicon run beside the upload.
+        publish_schema_renderer)
+            select_job publish_schema_renderer
+            select_job test_apple_silicon
             ;;
         memory_report) for job in "${memory_report[@]}"; do select_job "$job"; done ;;
         measure)

@@ -18,7 +18,13 @@
 name: Test
 
 on:
-  workflow_call: {}
+  workflow_call:
+    inputs:
+      part:
+        # all: every job here except the Rust checks on Apple silicon. rust_apple_silicon: those
+        # checks and nothing else, which ci.yml runs before a version is published.
+        type: string
+        default: all
 
 permissions:
   contents: read
@@ -48,7 +54,8 @@ jobs:
     # arm64 ones most of all: jobs have waited hours for one and been cancelled. So a job is on
     # macos-15-intel unless it runs an arm64 program (scripts/tests/macos-runners.test.sh), and a
     # change that no macOS job can be affected by, such as documents or the Windows renderer's
-    # own files, leaves them all out. The rule is .github/scripts/needs-macos.sh and it fails open: any doubt, an error here, or an event other than a pull request
+    # own files, leaves them all out. The rule is .github/scripts/needs-macos.sh and it fails
+    # open: any doubt, an error here, or an event other than a pull request
     # (a manual run) runs all of them. A job left out is reported as skipped, which a required
     # check accepts, and the Linux and Windows jobs always run.
     name: Decide whether macOS jobs run
@@ -83,6 +90,7 @@ jobs:
         # the matrices themselves. Anything but an explicit macos=false keeps them.
         env:
           MACOS: ${{ steps.decide.outputs.macos }}
+          PART: ${{ inputs.part }}
         run: |
           kotlin='{"include":[
             {"platform":"jvm","runs-on":"macos-15-intel","test":true},
@@ -97,6 +105,9 @@ jobs:
             os='["macos-15-intel","ubuntu-latest"]'
             kotlin="$(jq -c . <<< "$kotlin")"
           fi
+          # What people run is nearly always Apple silicon, so its Rust checks run before a
+          # version is published, and the Intel ones on every other run.
+          [[ "$PART" != rust_apple_silicon ]] || os='["macos-latest"]'
           echo "os=$os" >> "$GITHUB_OUTPUT"
           echo "kotlin=$kotlin" >> "$GITHUB_OUTPUT"
           cat "$GITHUB_OUTPUT"
@@ -108,9 +119,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # An Intel Mac, because the arm64 ones are scarce. No renderer is published for it, so
-        # this links the stand-in below. An executable with the real macOS renderer in it is
-        # checked on Apple silicon by test-native-renderer.yml.
+        # An Intel Mac, because the arm64 ones are scarce, and Apple silicon before a version is
+        # published (`part`). No renderer is published for Intel, so there this links the
+        # stand-in below. An executable with the real macOS renderer in it is checked on Apple
+        # silicon by test-native-renderer.yml.
         os: ${{ fromJSON(needs.changed.outputs.os) }}
     steps:
       - uses: actions/checkout@v4
@@ -202,6 +214,7 @@ jobs:
           key: ${{ steps.cache-1.outputs.cache-primary-key }}
 
   rust-windows:
+    if: inputs.part == 'all'
     name: Run the Rust tests (windows-latest)
     # The whole workspace's tests on Windows, which no other job runs there. Nothing here draws,
     # so the crate's mock renderer stands in and no renderer has to be found.
@@ -230,6 +243,7 @@ jobs:
         run: cargo test --workspace --no-fail-fast --features compose-rust/mock-renderer
 
   bench:
+    if: inputs.part == 'all'
     # The benchmark workspaces under compose-rust/benches/ are cargo workspaces of their own,
     # so the Rust job above never formats, lints or tests them. A job of its own keeps the
     # Rust job as long as it was and names the bench when it is the bench that fails.
@@ -275,6 +289,7 @@ jobs:
           key: ${{ steps.cache-bench.outputs.cache-primary-key }}
 
   generated:
+    if: inputs.part == 'all'
     # The generated files, regenerated from this tree's schema and compared with what is
     # checked in. The Rust gate's staleness tests say that a file is stale; this says what
     # it should be, and keeps the regenerated copies as an artifact, so a change can be
@@ -328,12 +343,14 @@ jobs:
           exit 1
 
   fork-desktop:
+    if: inputs.part == 'all'
     # The renderer's desktop module asks for the fork's Compose and skiko-awt by version, and
     # nobody publishes those but this repository's own build.
     name: Build the Compose fork's desktop modules
     uses: ./.github/workflows/fork-desktop-modules.yml
 
   kotlin:
+    if: inputs.part == 'all'
     needs: [fork-desktop, changed]
     # One job per platform, not one job for all of them.
     #
@@ -508,6 +525,7 @@ jobs:
           key: ${{ steps.amper-cache.outputs.cache-primary-key }}
 
   shell:
+    if: inputs.part == 'all'
     needs: changed
     name: Run the shell script tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -610,6 +628,7 @@ jobs:
           fi
 
   shell-windows:
+    if: inputs.part == 'all'
     # The Windows renderer build runs the fork fetch scripts under Git Bash, which rewrites
     # path-like arguments before git sees them. The rest of the shell suite assumes a Unix
     # system, so only the tests about what Git Bash does run here.
@@ -628,6 +647,7 @@ jobs:
         run: bash scripts/tests/publish-window-windows-tools.test.sh
 
   packaging:
+    if: inputs.part == 'all'
     name: Check the crates.io package
     runs-on: ubuntu-latest
     steps:
