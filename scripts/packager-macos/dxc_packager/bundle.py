@@ -244,6 +244,21 @@ def sign(app):
     return app
 
 
+def files_kilobytes(folder):
+    """What the files in `folder` take on a disk, in whole blocks of 4 KB."""
+    return sum(
+        (path.lstat().st_size + 4095) // 4096 * 4
+        for path in Path(folder).rglob("*")
+        if path.is_file() and not path.is_symlink()
+    )
+
+
+def image_kilobytes(files):
+    """How large an image for `files` KB is made: a quarter and 64 MB more, for the file system
+    itself. The room left over is compressed away, so it costs nothing in the file."""
+    return files + files // 4 + 64 * 1024
+
+
 def dmg(app, out, volume_name):
     """A disk image for the first install: the app, a link to /Applications, and the notes
     that say how to open an application macOS cannot attribute to a developer."""
@@ -256,12 +271,24 @@ def dmg(app, out, volume_name):
         run(["ditto", str(app), str(staging / Path(app).name)])
         (staging / "Applications").symlink_to("/Applications")
         shutil.copyfile(INSTALL_NOTES, staging / "If macOS will not open the app.txt")
-        run(
-            [
-                "hdiutil", "create", "-volname", volume_name, "-srcfolder", str(staging),
-                "-ov", "-format", "UDZO", str(out),
-            ]
-        )
+        # Given a size, because hdiutil otherwise guesses one from the folder, and a guess that
+        # is too small ends the copy with "No space left on device".
+        files = files_kilobytes(staging)
+        size = image_kilobytes(files)
+        try:
+            run(
+                [
+                    "hdiutil", "create", "-volname", volume_name, "-srcfolder", str(staging),
+                    "-size", f"{size}k", "-ov", "-format", "UDZO", str(out),
+                ]
+            )
+        except PackagingError as error:
+            # A full disk and an image that is too small give the same message.
+            raise PackagingError(
+                f"{error}\nthe files hold {files} KB and an image of {size} KB was asked for; "
+                f"{shutil.disk_usage(out.parent).free // 1024} KB free where the image is written, "
+                f"{shutil.disk_usage(scratch).free // 1024} KB free in {tempfile.gettempdir()}"
+            ) from error
     return out
 
 
