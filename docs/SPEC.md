@@ -1241,7 +1241,7 @@ PR-4의 고정 레이아웃 레코드에는 이미지 바이트가 들어가지 
 
 수용 기준: fr16_image_with_a_free_side_takes_it_from_the_proportions, fr16_image_with_no_size_takes_its_own, fr16_svg_with_its_own_size_fits_its_box.
 
-#### 16.3-4 `Image`의 `on_error` ([leader 승인] (darkpyonix leader, 2026-12-28, #1399 #1584))
+#### 16.3-4 `Image`의 `on_error` ([leader 승인] (darkpyonix leader, 2026-12-28, #1399 #1584; 기준 문장 2026-12-28, #1399))
 
 `Image`는 이름으로 쓴 그림을 그릴 수 없을 때 `on_error`로 알립니다. 값은 이유 코드와 로그용 문구입니다.
 
@@ -1253,7 +1253,7 @@ PR-4의 고정 레이아웃 레코드에는 이미지 바이트가 들어가지 
 - 와이어: 속성 `OnImageError`(핸들러 id), 이벤트 `ImageError`(28바이트, `MediaError`와 같은 배치), 열거형 `ImageErrorCode`. 태그는 구현할 때의 다음 빈 번호입니다.
 
 수용 기준:
-- 잘린 WebP와 자기를 참조하는 SVG는 `Unreadable`이 한 번 옵니다(`fr16_image_error_unreadable`).
+- 잘린 WebP와 256단보다 깊은 SVG는 `Unreadable`이 한 번 옵니다(`fr16_image_error_unreadable`).
 - 머리글이 한도를 넘는 PNG와 GIF는 픽셀을 풀지 않고 `TooLarge`가 옵니다(`fr16_image_error_too_large`).
 - 이미 거절된 id를 나중에 쓰는 두 번째 `Image`도 자기 `on_error`를 받습니다(`fr16_image_error_reaches_a_later_image`).
 - 종류가 다르지만 그려진 PNG와 JPEG에서는 오지 않습니다(`fr16_image_warning_is_no_error`).
