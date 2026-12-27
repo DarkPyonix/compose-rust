@@ -50,7 +50,7 @@ private fun table(side: Int, vararg pictures: Pair<Int, ByteArray>) = NodeTable(
         ),
     )
     for ((id, bytes) in pictures) apply(Mutation.RegisterAsset(id, PNG_KIND, bytes))
-    assertTrue(errors.isEmpty(), "$errors")
+    assertEquals(emptyList(), buildList { drainErrors(this) })
 }
 
 private fun NodeTable.raster(id: Int) = assertIs<Asset.Raster>(assets.asset(id))
