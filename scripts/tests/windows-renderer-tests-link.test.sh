@@ -73,8 +73,8 @@ grep -Fq '[[ "$passed" == "$written" ]]' "$script" ||
 # The job runs it, with the kit and the MSVC tools.
 # ---------------------------------------------------------------------------
 
-grep -Fq 'renderer/desktop/scripts/test-windows.sh renderer/build/windows' "$workflow" ||
-    fail "test-windows-renderer.yml does not run test-windows.sh on the kit"
+grep -Fq 'renderer/desktop/scripts/test-windows.sh --release renderer/build/windows' "$workflow" ||
+    fail "test-windows-renderer.yml does not run test-windows.sh on the kit, compiled as the kit is"
 for artifact in compose-mingwx64 windows-static-renderer-kit; do
     grep -Fq "name: $artifact" "$workflow" || fail "test-windows-renderer.yml does not download $artifact"
 done
