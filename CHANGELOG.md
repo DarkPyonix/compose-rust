@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Media on Windows keeps the position asked for as it opens
+
+A seek sent before the player was ready was lost when the machine had no sound output, because the media is opened a second time there. The player now goes to that position once the media is known, and media that has to be opened again goes on from where it was (#1326).
+
 ### Text of any length is drawn
 
 A word with nowhere to break, such as 20,000 letters of base64 or JSON on one line, ended the application, because it was wider than a layout constraint can say (262,142 pixels). Such a word, and a line of that width in text that does not wrap, is now broken where its line ends. The string itself does not change, so a copy is the original. A box taller than that limit is drawn too. (#1332)

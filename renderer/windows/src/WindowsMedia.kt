@@ -160,6 +160,7 @@ private const val EVENT_LOADEDMETADATA = 10
 private const val EVENT_WAITING = 12
 private const val EVENT_PLAYING = 13
 private const val EVENT_CANPLAY = 14
+private const val EVENT_SEEKED = 17
 private const val EVENT_ENDED = 19
 private const val EVENT_FORMATCHANGE = 1000
 
@@ -254,6 +255,15 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
     // What was asked of the engine, for the one that takes its place when there is no output.
     private var url: String? = null
     private var wantPlaying = false
+
+    /** This engine knows its media, so it can be moved and played. */
+    private var loaded = false
+
+    /**
+     * Where the media is to go on from, while the engine is not there yet: a position asked
+     * for before the media was known, or the one an engine before it had reached.
+     */
+    private var resumeAt: Long? = null
     private var muted = false
     private var volume = 1f
     private var looping = false
@@ -322,7 +332,12 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
      * Opens the same media on an engine that is always muted, for a machine with no sound
      * output: time passes and the media ends as it does anywhere, and nothing is heard.
      */
-    private fun reopenSilent(url: String) {
+    internal fun reopenSilent() {
+        val url = url ?: return
+        if (loaded) resumeAt = positionMs
+        loaded = false
+        lastTick = Long.MIN_VALUE
+        pictureDue = false
         shutDown()
         silent = true
         makeEngine()
@@ -335,7 +350,12 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
         setLooping(looping)
         setRate(rate)
         load(url)
-        if (wantPlaying) play()
+    }
+
+    /** Moves a newly loaded engine to where the media was, and only then plays it. */
+    private fun resume() {
+        resumeAt?.let { if (!moveTo(it)) resumeAt = null }
+        if (wantPlaying) startPlaying()
     }
 
     private fun writeTemporary(bytes: ByteArray): String {
@@ -361,9 +381,8 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
             val error = pendingErrors[slot].value
             val kind = (error ushr 32).toInt()
             val result = error.toInt()
-            val opened = url
-            if (result.toUInt() == CANNOT_CREATE_SINK && !silent && opened != null) {
-                reopenSilent(opened)
+            if (result.toUInt() == CANNOT_CREATE_SINK && !silent) {
+                reopenSilent()
                 return
             }
             events.failed(
@@ -372,7 +391,13 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
             )
             return
         }
+        // Playing says it as well: the engine plays only after it was told to move.
+        if (loaded && (has(EVENT_SEEKED) || has(EVENT_PLAYING) || has(EVENT_ENDED))) resumeAt = null
         if (has(EVENT_LOADEDMETADATA) || has(63)) readVideoSize()
+        if ((has(EVENT_CANPLAY) || has(EVENT_LOADEDMETADATA)) && !loaded) {
+            loaded = true
+            resume()
+        }
         if ((has(EVENT_CANPLAY) || has(EVENT_LOADEDMETADATA)) && !ready) {
             ready = true
             events.ready()
@@ -392,6 +417,11 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
 
     override fun play() {
         wantPlaying = true
+        // An engine still loading is played by [resume].
+        if (loaded) startPlaying()
+    }
+
+    private fun startPlaying() {
         call(32) { e, f -> f.reinterpret<CFunction<(COpaquePointer?) -> Int>>()(e) }
     }
 
@@ -401,7 +431,20 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
     }
 
     override fun seek(positionMs: Long) {
-        call(17) { e, f -> f.reinterpret<CFunction<(COpaquePointer?, Double) -> Int>>()(e, positionMs / 1000.0) }
+        if (loaded) {
+            resumeAt = null
+            moveTo(positionMs)
+        } else {
+            resumeAt = positionMs
+        }
+    }
+
+    /** IMFMediaEngine::SetCurrentTime, which ends later, with [EVENT_SEEKED]. */
+    private fun moveTo(positionMs: Long): Boolean {
+        val result = call(17) { e, f ->
+            f.reinterpret<CFunction<(COpaquePointer?, Double) -> Int>>()(e, positionMs / 1000.0)
+        }
+        return result != null && result >= 0
     }
 
     override fun setMuted(muted: Boolean) {
@@ -425,7 +468,9 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
     }
 
     override val positionMs: Long
-        get() = call(16) { e, f -> (f.reinterpret<CFunction<(COpaquePointer?) -> Double>>()(e) * 1000.0).toLong() } ?: 0L
+        get() = resumeAt
+            ?: call(16) { e, f -> (f.reinterpret<CFunction<(COpaquePointer?) -> Double>>()(e) * 1000.0).toLong() }
+            ?: 0L
 
     override val durationMs: Long
         get() {
@@ -451,7 +496,8 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
         if (!video) return null
         val engine = engine ?: return null
         askForPicture()
-        if (!pictureDue) return null
+        // A picture from before the media is back where it was would show the wrong moment.
+        if (!pictureDue || resumeAt != null) return null
         pictureDue = false
         return memScoped {
             val w = alloc<UIntVar>()
