@@ -18,10 +18,6 @@ A seek sent before the player was ready could be lost. The player now goes to th
 
 `package-velopack.py` left the category, the minimum macOS version and the copyright of `Dioxus.toml` out of the application, while `package-macos` wrote them. Both write them now. It also refuses an application that loads a library from outside its bundle, which would not start on another Mac.
 
-### A date before 1970 is in the user's time zone on Windows
-
-`local_at` answered in UTC for an instant before 1970 on Windows, so the date could be a day off. It uses the time zone there as it does everywhere else.
-
 ### A `CodeEditor` uses the font stack of its type role
 
 A code editor with no font list of its own now takes the stack the theme sets its role in, as a `Text` does. Before, a stack with a lazy first family was never asked for, so an editor that opened with the application showed its code in a font of the machine. Letters the first family lacks come from the next one, and line numbers and lenses are set in the same faces (#1354).
