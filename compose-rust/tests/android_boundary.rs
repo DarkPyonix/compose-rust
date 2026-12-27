@@ -16,6 +16,12 @@ use std::ffi::c_int;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
+/// A checked-in text with the line ends the generator writes. Git for Windows may have
+/// checked it out with CRLF.
+fn lf(checked_in: &str) -> String {
+    checked_in.replace("\r\n", "\n")
+}
+
 static FRAME_REQUESTS: AtomicUsize = AtomicUsize::new(0);
 static FRAME_STATE: Mutex<()> = Mutex::new(());
 
@@ -233,26 +239,26 @@ fn pr5_generated_shims_match_the_boundary_schema() {
     assert!(rust.contains("attach_current_thread_permanently"));
 
     assert_eq!(
-        include_str!(concat!(
+        lf(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/src/boundary_jni.gen.rs"
-        )),
+        ))),
         rust,
         "generated JNI shims are stale; run `cargo run -p compose-rust --bin codegen`",
     );
     assert_eq!(
-        include_str!(concat!(
+        lf(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../renderer/android/src/bridge/HostBridge.gen.kt"
-        )),
+        ))),
         kotlin,
         "generated Kotlin bridge is stale; run `cargo run -p compose-rust --bin codegen`",
     );
     assert_eq!(
-        include_str!(concat!(
+        lf(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../renderer/android/src/bridge/FastNative.gen.kt"
-        )),
+        ))),
         generate_fast_native_kotlin(),
         "the generated annotation is stale; run `cargo run -p compose-rust --bin codegen`",
     );
