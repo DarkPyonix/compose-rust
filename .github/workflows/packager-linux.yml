@@ -112,7 +112,7 @@ jobs:
           exe=work/calculator/calculator/sample-calculator
           readelf -d "$exe" | grep -E '\((NEEDED|RUNPATH|RPATH)\)' || true
           # The renderer is linked in: no library of its own is needed beside it.
-          ! readelf -d "$exe" | grep -qi renderer
+          ! readelf -d "$exe" | grep >/dev/null -ci renderer
           tar -czf "work/calculator-${{ matrix.target }}.tar.gz" -C work/calculator calculator
 
       - uses: actions/upload-artifact@v4
@@ -234,7 +234,7 @@ jobs:
           set -euo pipefail
           app=work/dist/UpdateDemo-1.0.0-$ARCH.AppImage
           # No update information: Velopack owns updates.
-          ! "$app" --appimage-updateinformation 2>/dev/null | grep -q zsync
+          ! "$app" --appimage-updateinformation 2>/dev/null | grep >/dev/null -c zsync
           "$app" --appimage-signature | head -3
           "$app" --appimage-extract >/dev/null
           test -x squashfs-root/usr/lib/update-demo/update-demo
@@ -243,7 +243,7 @@ jobs:
             squashfs-root/usr/share/metainfo/dev.darkpyonix.compose.UpdateDemo.appdata.xml
           rm -rf squashfs-root
           cp "$app" work/UpdateDemo.AppImage
-          work/UpdateDemo.AppImage --version | tee /dev/stderr | grep -qx "update-demo 1.0.0"
+          work/UpdateDemo.AppImage --version | tee /dev/stderr | grep >/dev/null -cx "update-demo 1.0.0"
 
       - name: Download the calculator
         uses: actions/download-artifact@v4
@@ -336,14 +336,14 @@ jobs:
             --screenshot "$SCREENSHOT_URL" --screenshot-caption "The demo" \
             --out work/flatpak-src --build work/repo --lint
           id=dev.darkpyonix.compose.UpdateDemo
-          flatpak run "$id" --version | tee /dev/stderr | grep -qx "update-demo 1.0.0"
+          flatpak run "$id" --version | tee /dev/stderr | grep >/dev/null -cx "update-demo 1.0.0"
           # One executable: it runs, and no renderer library is among what it loads.
           flatpak run --devel --command=sh "$id" -c 'ls /app/lib/update-demo; readelf -d /app/lib/update-demo/update-demo | grep -E "RUNPATH|RPATH|NEEDED" || true'
           flatpak run --command=sh "$id" -c '
             set -e
             test -x /app/lib/update-demo/update-demo
-            ! readelf -d /app/lib/update-demo/update-demo | grep -qi "renderer"
-            ! ls /app/lib/update-demo | grep -qi "renderer"'
+            ! readelf -d /app/lib/update-demo/update-demo | grep >/dev/null -ci "renderer"
+            ! ls /app/lib/update-demo | grep >/dev/null -ci "renderer"'
           cat work/flatpak-src/$id.json
 
       - name: Build 1.0.1 into the same repository, and flatpak update installs it
@@ -356,7 +356,7 @@ jobs:
           flatpak --user remote-add --no-gpg-verify --if-not-exists local-repo "$PWD/work/repo"
           flatpak --user uninstall --noninteractive "$id"
           flatpak --user install --noninteractive local-repo "$id"
-          flatpak run "$id" --version | grep -qx "update-demo 1.0.0"
+          flatpak run "$id" --version | grep >/dev/null -cx "update-demo 1.0.0"
           # flatpak talks to its system helper over the session bus, which a runner has
           # none of until one is started.
           dbus-run-session -- scripts/packager-linux/flatpak.sh \
@@ -369,7 +369,7 @@ jobs:
             --compose-url-policy=full --mirror-screenshots-url=https://dl.flathub.org/media --user --force-clean \
             --install-deps-from=flathub --state-dir="$PWD/.flatpak-builder" --repo="$PWD/../repo" build "$id.json")
           flatpak --user update --noninteractive "$id"
-          flatpak run "$id" --version | tee /dev/stderr | grep -qx "update-demo 1.0.1"
+          flatpak run "$id" --version | tee /dev/stderr | grep >/dev/null -cx "update-demo 1.0.1"
           flatpak --user info "$id"
           echo "### Flatpak 1.0.0 updated to 1.0.1 with flatpak update" >> "$GITHUB_STEP_SUMMARY"
 

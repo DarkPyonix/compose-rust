@@ -222,14 +222,14 @@ check_libraries() {
                 failures=$((failures + 1))
             }
         done < <(otool -L "$binary" | tail -n +2 | awk '{ print $1 }')
-        if otool -l "$binary" | grep -q LC_RPATH; then
+        if otool -l "$binary" | grep >/dev/null -c LC_RPATH; then
             echo "      the executable carries an rpath, so it expects something beside it" >&2
             failures=$((failures + 1))
         fi
     else
         echo "-- readelf -d $(basename "$binary") (NEEDED, RPATH, RUNPATH)"
         readelf -d "$binary" | grep -E '\((NEEDED|RPATH|RUNPATH)\)' || true
-        if readelf -d "$binary" | grep -qE '\((RPATH|RUNPATH)\)'; then
+        if readelf -d "$binary" | grep >/dev/null -cE '\((RPATH|RUNPATH)\)'; then
             echo "      the executable carries a search path, so it expects something beside it" >&2
             failures=$((failures + 1))
         fi

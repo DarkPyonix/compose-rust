@@ -28,7 +28,7 @@ fi
 # From that choice to the window being run, only the auto-exit time is read.
 choice="$(awk '/if \(isWindows\) \{/{on=1} on{print} on && /return@rendererRun 0/{exit}' "$kotlin")"
 grep -q 'runWin32Window(' <<< "$choice" || fail "the Windows branch does not run the Win32 window"
-if grep -v 'AUTOEXIT_MS' <<< "$choice" | grep -q 'getenv'; then
+if grep -v 'AUTOEXIT_MS' <<< "$choice" | grep >/dev/null -c 'getenv'; then
     fail "the Windows choice of window reads the environment"
 fi
 

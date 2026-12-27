@@ -46,7 +46,7 @@ top_level_mirror() {
 # Succeeds when nothing in the workflow sets the variable to anything but the mirror.
 no_other_value() {
     ! grep -E 'KOTLIN_DEFAULT_MAVEN_CENTRAL_URL[[:space:]]*[:=]' "$1" |
-        grep -vqE "KOTLIN_DEFAULT_MAVEN_CENTRAL_URL: $mirror\$"
+        grep >/dev/null -vcE "KOTLIN_DEFAULT_MAVEN_CENTRAL_URL: $mirror\$"
 }
 
 mkdir -p "$repo/.scratch"
