@@ -9,12 +9,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use packager_linux::appimage::{AppDirInputs, appimage_arch, appimage_file_name, assemble_appdir};
 use packager_linux::appstream::{metainfo, metainfo_file_name};
 use packager_linux::deb::{DebInputs, assemble_deb, deb_arch};
+use packager_linux::depends::{SHLIBDEPS, library_packages};
 use packager_linux::desktop::{desktop_entry, desktop_file_name};
 use packager_linux::flatpak::{FlatpakOptions, Payload, SourceRef, icon_source_path, manifest};
 use packager_linux::icons::{Icon, check_for_flathub};
 use packager_linux::metadata::{
     AppMetadata, BuildFacts, Screenshot, check_screenshot_url, release_date,
 };
+use packager_linux::payload::programs;
 use packager_linux::rpm::{RpmInputs, assemble_rpm};
 
 const USAGE: &str = "\
@@ -45,7 +47,9 @@ common options:
 appdir / deb / rpm:
   --payload <dir|file>   the executable, or a directory holding it. An AppDir takes the
                          whole directory; deb and rpm install every program at its top
-                         in /usr/bin and refuse a directory that holds anything else
+                         in /usr/bin and refuse a directory that holds anything else.
+                         deb runs dpkg-shlibdeps (package dpkg-dev) to name the packages
+                         the programs' libraries come from
   --out <dir>
 
 flatpak:
@@ -254,6 +258,8 @@ fn run(args: &[String]) -> Result<(), String> {
             let payload = PathBuf::from(options.required("payload")?);
             let debian_arch =
                 deb_arch(&arch).ok_or_else(|| format!("no Debian architecture for {arch}"))?;
+            let libraries =
+                library_packages(&programs(&payload, &meta.exec)?, Path::new(SHLIBDEPS))?;
             let source_date_epoch = std::env::var("SOURCE_DATE_EPOCH")
                 .ok()
                 .and_then(|v| v.trim().parse::<u64>().ok());
@@ -263,6 +269,7 @@ fn run(args: &[String]) -> Result<(), String> {
                     payload: &payload,
                     icons: &icons,
                     arch: debian_arch,
+                    libraries: &libraries,
                     source_date_epoch,
                 },
                 &out,

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### A date before 1970 is in the user's time zone on Windows
+
+`local_at` answered in UTC for an instant before 1970 on Windows, so the date could be a day off. It uses the time zone there as it does everywhere else.
+
 ### Text of any length is drawn
 
 A word with nowhere to break, such as 20,000 letters of base64 or JSON on one line, ended the application, because it was wider than a layout constraint can say (262,142 pixels). Such a word, and a line of that width in text that does not wrap, is now broken where its line ends. The string itself does not change, so a copy is the original. A box taller than that limit is drawn too. (#1332)
@@ -9,6 +13,10 @@ A word with nowhere to break, such as 20,000 letters of base64 or JSON on one li
 ### No picture ends the application
 
 An animated GIF or WebP that is cut short or damaged ended the application when the player reached the broken frame, and one shown in two places at once could do the same. Each place now has its own decoder. A frame that cannot be decoded leaves the last decoded one on screen, and the Host is told once with a `ProtocolError`. An SVG nested more than 256 elements deep, which could run a reader out of stack, is refused as unreadable. A video whose picture cannot be read reports a `Decode` error and keeps its last picture. (#1332)
+
+### A `.deb` names the packages its programs need
+
+The `.deb` that `packager-linux deb` lays out had no `Depends`, so an application installed without its libraries and then did not start. It names them now, with the lowest glibc version, read from every program by `dpkg-shlibdeps`: the machine that packages needs `dpkg-dev`. An application adds the package of a library it opens while it runs with `[bundle.deb] depends`, and for an `.rpm` with `[linux.store] rpm_requires`. See [#1323](https://github.com/DarkPyonix/compose-rust/issues/1323).
 
 ### A `.deb` and an `.rpm` hold every program of an application
 
