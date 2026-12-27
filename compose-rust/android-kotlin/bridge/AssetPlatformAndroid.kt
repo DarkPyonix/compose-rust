@@ -90,7 +90,7 @@ private fun sampleFor(width: Int, height: Int): Int {
  */
 private inline fun decodedToDraw(width: Int, height: Int, decode: (sample: Int) -> Bitmap?): Bitmap? {
     var sample = sampleFor(width, height)
-    while (sample <= SMALLEST_SAMPLE) {
+    while (sample <= LARGEST_SAMPLE) {
         val bitmap = decode(sample) ?: return null
         if (bitmap.byteCount <= LARGEST_DRAWN_BYTES) return bitmap
         bitmap.recycle()
@@ -99,7 +99,7 @@ private inline fun decodedToDraw(width: Int, height: Int, decode: (sample: Int) 
     return null
 }
 
-private const val SMALLEST_SAMPLE = 1 shl 16
+private const val LARGEST_SAMPLE = 1 shl 16
 
 /** The size a PNG, JPEG, WebP or GIF says it has, read without its pixels. */
 private fun headerOf(bytes: ByteArray): IntSize? {
