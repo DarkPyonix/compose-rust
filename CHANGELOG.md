@@ -8,7 +8,7 @@ Converting and copying each picture of a 1080p video held the window's thread fo
 
 ### Media on Windows keeps the position asked for as it opens
 
-A seek sent before the player was ready was lost when the machine had no sound output, because the media is opened a second time there. The player now goes to that position once the media is known, and media that has to be opened again goes on from where it was (#1326).
+A seek sent before the player was ready could be lost. The player now goes to that position once the media is known (#1326).
 
 ### A date before 1970 is in the user's time zone on Windows
 
@@ -61,6 +61,10 @@ The macOS, Linux and Windows renderers copy a registered font file into Skia onc
 ### Variables with the project's old name are no longer read
 
 `DIOXUS_COMPOSE_RENDERER_DIR`, `DIOXUS_COMPOSE_CACHE_DIR` and `DIOXUS_COMPOSE_AUTOEXIT_MS` do nothing now. Use `COMPOSE_RUST_RENDERER_DIR`, `COMPOSE_RUST_CACHE_DIR` and `COMPOSE_RUST_AUTOEXIT_MS`. The build warned about the first two since the rename.
+
+### A sound plays silently on Windows where there is nothing to play it on
+
+An `AudioPlayer!` on a machine with no sound output, such as a virtual machine or a remote session, failed with `Unsupported`. It now plays without being heard: it reports ready and its length, the time passes, and it ends or loops as it does anywhere. ([#1326](https://github.com/DarkPyonix/compose-rust/issues/1326))
 
 ### Linux video is drawn from the player's own memory
 

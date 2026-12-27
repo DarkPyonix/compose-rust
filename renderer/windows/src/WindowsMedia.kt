@@ -74,6 +74,9 @@ internal object MediaFoundation {
     private lateinit var mfCreateAttributes: CPointer<CFunction<(CPointer<COpaquePointerVar>?, UInt) -> Int>>
     private lateinit var coCreateInstance: CPointer<CFunction<(COpaquePointer?, COpaquePointer?, UInt, COpaquePointer?, CPointer<COpaquePointerVar>?) -> Int>>
     private lateinit var coInitializeEx: CPointer<CFunction<(COpaquePointer?, UInt) -> Int>>
+    private lateinit var coUninitialize: CPointer<CFunction<() -> Unit>>
+    lateinit var createSourceResolver: CPointer<CFunction<(CPointer<COpaquePointerVar>?) -> Int>>
+        private set
     lateinit var sysAllocString: CPointer<CFunction<(CPointer<kotlinx.cinterop.UShortVar>?) -> COpaquePointer?>>
     lateinit var sysFreeString: CPointer<CFunction<(COpaquePointer?) -> Unit>>
 
@@ -88,6 +91,8 @@ internal object MediaFoundation {
     val MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT = guid("5066893C-8CF9-42BC-8B8A-472212E52726")
     val IID_IUnknown = guid("00000000-0000-0000-C000-000000000046")
     val IID_IMFMediaEngineNotify = guid("FEE7C112-E776-42B5-9BBF-0048524E2BD5")
+    val IID_IMFMediaSource = guid("279A808D-AEC7-40C8-9C6B-A6B492C78A66")
+    val MF_PD_DURATION = guid("6C990D33-BB8E-477A-8598-0D5D96FCD88A")
     val CLSID_WICImagingFactory = guid("CACAF262-9370-4615-A13B-9F5539DA4C0A")
     val IID_IWICImagingFactory = guid("EC5EC8A9-C395-4314-9C77-54D7A935FF70")
     val GUID_WICPixelFormat32bppBGRA = guid("6FDDC324-4E03-4BFE-B185-3D77768DC90F")
@@ -101,8 +106,10 @@ internal object MediaFoundation {
         val oleaut32 = LoadLibraryW("oleaut32.dll") ?: return false
         mfStartup = GetProcAddress(mfplat, "MFStartup")?.reinterpret() ?: return false
         mfCreateAttributes = GetProcAddress(mfplat, "MFCreateAttributes")?.reinterpret() ?: return false
+        createSourceResolver = GetProcAddress(mfplat, "MFCreateSourceResolver")?.reinterpret() ?: return false
         coCreateInstance = GetProcAddress(ole32, "CoCreateInstance")?.reinterpret() ?: return false
         coInitializeEx = GetProcAddress(ole32, "CoInitializeEx")?.reinterpret() ?: return false
+        coUninitialize = GetProcAddress(ole32, "CoUninitialize")?.reinterpret() ?: return false
         sysAllocString = GetProcAddress(oleaut32, "SysAllocString")?.reinterpret() ?: return false
         sysFreeString = GetProcAddress(oleaut32, "SysFreeString")?.reinterpret() ?: return false
         // Multithreaded, the mode Media Foundation recommends for a thread with no windows.
@@ -117,6 +124,16 @@ internal object MediaFoundation {
             wic = out.value
         }
         return true
+    }
+
+    /** Runs [body] on a thread of our own, which COM has to be told of first. */
+    fun <T> onOwnThread(body: () -> T): T {
+        val told = coInitializeEx(null, 0x0u) >= 0
+        try {
+            return body()
+        } finally {
+            if (told) coUninitialize()
+        }
     }
 
     fun createAttributes(): COpaquePointer? = memScoped {
@@ -184,7 +201,61 @@ private const val CANNOT_CREATE_SINK = 0xC00D36FAu
 
 // MF_MEDIA_ENGINE_CREATEFLAGS values.
 private const val AUDIO_ONLY = 0x1u
-private const val FORCE_MUTE = 0x4u
+
+// MF_RESOLUTION_MEDIASOURCE, and MF_RESOLUTION_CONTENT_DOES_NOT_HAVE_TO_MATCH_EXTENSION_OR_MIME_TYPE:
+// the file our bytes are written to has no extension.
+private const val RESOLVE_ANY_SOURCE = 0x11u
+
+/** A sound's length in milliseconds, negative where it has none, or the HRESULT that kept it. */
+private class SoundLength(val result: Int, val millis: Long)
+
+/**
+ * Reads the length of the sound at [url] from the media itself, which needs no sound output.
+ * It opens the media, so it can take as long as a network does and is never called on the UI
+ * thread.
+ */
+private fun readSoundLength(url: String): SoundLength = memScoped {
+    fun failed(result: Int) = SoundLength(result, -1L)
+    val out = alloc<COpaquePointerVar>()
+    val made = MediaFoundation.createSourceResolver(out.ptr)
+    if (made < 0) return failed(made)
+    val resolver = out.value
+    val type = alloc<IntVar>()
+    out.value = null
+    // IMFSourceResolver::CreateObjectFromURL
+    val resolved = method(resolver!!, 3).reinterpret<CFunction<(COpaquePointer?, CPointer<kotlinx.cinterop.UShortVar>?, UInt, COpaquePointer?, CPointer<IntVar>?, CPointer<COpaquePointerVar>?) -> Int>>()(
+        resolver, url.wcstr.ptr, RESOLVE_ANY_SOURCE, null, type.ptr, out.ptr,
+    )
+    release(resolver)
+    if (resolved < 0) return failed(resolved)
+    val unknown = out.value
+    out.value = null
+    // IUnknown::QueryInterface
+    val asked = method(unknown!!, 0).reinterpret<CFunction<(COpaquePointer?, COpaquePointer?, CPointer<COpaquePointerVar>?) -> Int>>()(
+        unknown, MediaFoundation.IID_IMFMediaSource, out.ptr,
+    )
+    release(unknown)
+    if (asked < 0) return failed(asked)
+    val source = out.value
+    out.value = null
+    // IMFMediaSource::CreatePresentationDescriptor
+    val described = method(source!!, 8).reinterpret<CFunction<(COpaquePointer?, CPointer<COpaquePointerVar>?) -> Int>>()(source, out.ptr)
+    val descriptor = out.value
+    var millis = -1L
+    if (described >= 0 && descriptor != null) {
+        val length = alloc<LongVar>()
+        // IMFAttributes::GetUINT64, in units of 100 ns. A live stream does not have it.
+        val known = method(descriptor, 8).reinterpret<CFunction<(COpaquePointer?, COpaquePointer?, CPointer<LongVar>?) -> Int>>()(
+            descriptor, MediaFoundation.MF_PD_DURATION, length.ptr,
+        )
+        if (known >= 0) millis = length.value / 10_000
+        release(descriptor)
+    }
+    // IMFMediaSource::Shutdown
+    method(source, 12).reinterpret<CFunction<(COpaquePointer?) -> Int>>()(source)
+    release(source)
+    if (described < 0) failed(described) else SoundLength(0, millis)
+}
 
 /**
  * What the Host is told for an error of the engine: [kind] is its MF_MEDIA_ENGINE_ERR, and
@@ -309,12 +380,18 @@ private class MediaThreadPlayer(private val video: Boolean, private val exchange
     private val freeMemory = ArrayList<PictureMemory>()
     private var memories = 0
 
-    /** Made without a sound output, because the machine has none. */
+    /** Whether the sound goes on without being heard, because the machine has no output. */
     @Volatile
     var silent = false
         private set
 
-    // What was asked of the engine, for the one that takes its place when there is no output.
+    /** Keeps the time of a sound this machine has no output for, in the engine's place. */
+    private var clock: SilentSound? = null
+
+    /** The length for [clock] is being read, from [temporaryFile] where there is one. */
+    private var readingLength = false
+
+    // What was asked of the engine, for the clock that takes its place when there is no output.
     private var url: String? = null
     private var wantPlaying = false
     private var muted = false
@@ -326,8 +403,8 @@ private class MediaThreadPlayer(private val video: Boolean, private val exchange
     private var loaded = false
 
     /**
-     * Where the media is to go on from, while the engine is not there yet: a position asked
-     * for before the media was known, or the one an engine before it had reached.
+     * Where the media is to begin, while the engine does not know it yet: a position asked for
+     * before that.
      */
     private var resumeAt: Long? = null
 
@@ -349,9 +426,7 @@ private class MediaThreadPlayer(private val video: Boolean, private val exchange
         memScoped {
             val out = alloc<COpaquePointerVar>()
             val factory = mf.factory!!
-            // A muted engine is not also told that there is only sound: made with both, it
-            // still asked for a sound output and gave up on an MP3 and a WAV.
-            val flags = if (silent) FORCE_MUTE else if (video) 0u else AUDIO_ONLY
+            val flags = if (video) 0u else AUDIO_ONLY
             if (method(factory, 3).reinterpret<CFunction<(COpaquePointer?, UInt, COpaquePointer?, CPointer<COpaquePointerVar>?) -> Int>>()(
                     factory, flags, attributes, out.ptr,
                 ) >= 0
@@ -392,27 +467,71 @@ private class MediaThreadPlayer(private val video: Boolean, private val exchange
     }
 
     /**
-     * Opens the same media on an engine that is always muted, for a machine with no sound
-     * output: time passes and the media ends as it does anywhere, and nothing is heard.
+     * Goes on without the engine, which makes a sound output for a sound even when it is told to
+     * stay mute. The time passes from where the sound was, and nothing is heard.
      */
-    fun reopenSilent() {
+    fun goOnSilently() {
         val url = url ?: return
-        if (loaded) resumeAt = enginePosition()
-        loaded = false
-        seeking = false
-        lastTick = Long.MIN_VALUE
-        pictureDue = false
+        val at = enginePosition()
         shutDown()
+        loaded = false
+        val clock = SilentSound(ClockNews())
+        clock.seek(at)
+        clock.setLooping(looping)
+        clock.setRate(rate)
+        if (wantPlaying) clock.play()
+        this.clock = clock
         silent = true
-        makeEngine()
-        if (engine == null) {
-            exchange.say {
-                failed(MediaErrorCode.Unavailable, "Media Foundation could not make a media engine without sound")
-            }
+        if (readingLength) return
+        readingLength = true
+        // A thread of its own: a slow address would hold every other player up here.
+        val reader = Worker.start(name = "sound length")
+        reader.executeAfter(0L) {
+            val read = MediaFoundation.onOwnThread { readSoundLength(url) }
+            onMediaThread { lengthRead(read) }
+        }
+        reader.requestTermination()
+    }
+
+    private fun lengthRead(read: SoundLength) {
+        readingLength = false
+        if (closed) {
+            removeTemporary()
             return
         }
-        applySettings()
-        load(url)
+        if (read.result < 0) {
+            val message = "there is no sound output, and the sound's length could not be read " +
+                "(0x${read.result.toUInt().toString(16)})"
+            exchange.say { failed(mediaErrorCode(4, read.result), message) }
+            return
+        }
+        clock?.opened(read.millis)
+        exchange.duration.value = read.millis
+        if (!ready) {
+            ready = true
+            exchange.say { ready() }
+        }
+        look()
+    }
+
+    /** What the clock says, on its way to the window. */
+    private inner class ClockNews : MediaEngineEvents {
+        override fun ready() = exchange.say { ready() }
+        override fun playing() = exchange.say { playing() }
+        override fun paused() = exchange.say { paused() }
+        override fun buffering() = exchange.say { buffering() }
+        override fun failed(code: MediaErrorCode, message: String) = exchange.say { failed(code, message) }
+        override fun videoSize(width: Int, height: Int) = exchange.say { videoSize(width, height) }
+        override fun ended() {
+            // The position the window reads with the news is the end's.
+            tellPosition()
+            exchange.say { ended() }
+        }
+    }
+
+    private fun removeTemporary() {
+        temporaryFile?.let { platform.posix.remove(it) }
+        temporaryFile = null
     }
 
     /** Moves a newly loaded engine to where the media was, and only then plays it. */
@@ -439,12 +558,11 @@ private class MediaThreadPlayer(private val video: Boolean, private val exchange
     fun heard(event: Int, kind: Int, result: Int) {
         when (event) {
             EVENT_ERROR -> {
-                if (result.toUInt() == CANNOT_CREATE_SINK && !silent) {
-                    reopenSilent()
+                if (result.toUInt() == CANNOT_CREATE_SINK && !video) {
+                    goOnSilently()
                     return
                 }
-                val message = "Media Foundation reported error $kind (0x${result.toUInt().toString(16)})" +
-                    if (silent) " on the engine made without a sound output" else ""
+                val message = "Media Foundation reported error $kind (0x${result.toUInt().toString(16)})"
                 exchange.say { failed(mediaErrorCode(kind, result), message) }
                 return
             }
@@ -503,6 +621,7 @@ private class MediaThreadPlayer(private val video: Boolean, private val exchange
 
     fun play() {
         wantPlaying = true
+        clock?.let { return it.play() }
         // An engine still loading is played by [resume].
         if (loaded) startPlaying()
     }
@@ -513,11 +632,13 @@ private class MediaThreadPlayer(private val video: Boolean, private val exchange
 
     fun pause() {
         wantPlaying = false
+        clock?.let { return it.pause() }
         call(33) { e, f -> f.reinterpret<CFunction<(COpaquePointer?) -> Int>>()(e) }
     }
 
     fun seek(positionMs: Long, seeks: Int) {
         this.seeks = seeks
+        clock?.let { return it.seek(positionMs) }
         if (loaded) {
             resumeAt = null
             moveTo(positionMs)
@@ -554,15 +675,18 @@ private class MediaThreadPlayer(private val video: Boolean, private val exchange
 
     fun setLooping(looping: Boolean) {
         this.looping = looping
+        clock?.let { return it.setLooping(looping) }
         call(31) { e, f -> f.reinterpret<CFunction<(COpaquePointer?, Int) -> Int>>()(e, if (looping) 1 else 0) }
     }
 
     fun setRate(rate: Float) {
         this.rate = rate
+        clock?.let { return it.setRate(rate) }
         call(24) { e, f -> f.reinterpret<CFunction<(COpaquePointer?, Double) -> Int>>()(e, rate.toDouble()) }
     }
 
-    private fun enginePosition(): Long = resumeAt
+    private fun enginePosition(): Long = clock?.positionMs
+        ?: resumeAt
         ?: call(16) { e, f -> (f.reinterpret<CFunction<(COpaquePointer?) -> Double>>()(e) * 1000.0).toLong() }
         ?: 0L
 
@@ -577,7 +701,12 @@ private class MediaThreadPlayer(private val video: Boolean, private val exchange
 
     /** Moves the video on, says where it is, and makes the picture the window asked for. */
     fun look() {
-        if (closed || engine == null) return
+        if (closed) return
+        clock?.let {
+            it.poll()
+            return tellPosition()
+        }
+        if (engine == null) return
         tellPosition()
         if (!video || !ready) return
         // The engine hands out pictures only as it is asked, and a video nobody asks stands
@@ -695,8 +824,8 @@ private class MediaThreadPlayer(private val video: Boolean, private val exchange
         exchange.picture.getAndSet(null)?.let { takeBack(it.memory) }
         freeMemory.forEach(::discard)
         freeMemory.clear()
-        temporaryFile?.let { platform.posix.remove(it) }
-        temporaryFile = null
+        // While the length is read from it, the file goes when that is done.
+        if (!readingLength) removeTemporary()
     }
 
     private companion object {
@@ -745,7 +874,7 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
 
     override fun open(source: MediaSourceSpec) = tell { open(source) }
 
-    internal fun reopenSilent() = tell { reopenSilent() }
+    internal fun goOnSilently() = tell { goOnSilently() }
 
     override fun poll() {
         askForLook()
