@@ -24,6 +24,7 @@ install-notes.txt), but once it is open nothing else differs.
 """
 
 import os
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -227,15 +228,16 @@ def sign(app):
     app = Path(app)
     contents = app / "Contents"
 
-    macos = contents / "MacOS"
-    if macos.is_dir():
-        for path in sorted(macos.rglob("*")):
-            if path.is_file() and not path.is_symlink() and is_mach_o(path):
-                _codesign(path)
-
-    libraries = contents / "Frameworks" / "lib"
-    if libraries.is_dir():
-        for path in sorted(libraries.rglob("*")):
+    # Signing the main executable signs the bundle, and codesign refuses that while other code
+    # in it is unsigned, which is how the linker leaves everything it makes for Intel. So the
+    # main executable is left to the last line, which signs it with the app.
+    main = plistlib.loads((contents / "Info.plist").read_bytes())["CFBundleExecutable"]
+    for folder in (contents / "Frameworks" / "lib", contents / "MacOS"):
+        if not folder.is_dir():
+            continue
+        for path in sorted(folder.rglob("*")):
+            if path == contents / "MacOS" / main:
+                continue
             if path.is_file() and not path.is_symlink() and is_mach_o(path):
                 _codesign(path)
 

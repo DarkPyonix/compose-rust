@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### An application built on an Intel Mac can be packaged
+
+`packager-macos` signed the main executable before the other code in the bundle. macOS refuses that while the other code has no signature, and the linker signs only what it makes for Apple silicon, so an application with a renderer library built for Intel ended in "code object is not signed at all". The other code is signed first now.
+
 ### Video on Windows no longer takes the window's time
 
 Converting and copying each picture of a 1080p video held the window's thread for about four milliseconds. One media thread now owns every player and converts the pictures, and the window draws them from that memory without a copy. Play, pause and seek take effect a moment after the call. The picture shown after a seek is never one from before it (#1327).
