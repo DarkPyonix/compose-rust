@@ -1497,13 +1497,14 @@ private class WeightedStackPolicy(
             val weight = weights[index] ?: return@forEachIndexed
             if (weight.fill) {
                 val stated = if (horizontal) weight.minWidth else weight.minHeight
-                floors[index] = if (stated.isNaN()) {
+                val floor = if (stated.isNaN()) {
                     intrinsic(index) {
                         if (horizontal) measurable.minIntrinsicWidth(crossMax) else measurable.minIntrinsicHeight(crossMax)
                     }
                 } else {
                     stated.dp.roundToPx()
-                }.coerceAtLeast(0)
+                }
+                floors[index] = floor.coerceAtLeast(0)
             }
         }
         val open = weights.indices.filter { weights[it] != null }.toMutableList()
