@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Video on Windows no longer takes the window's time
+
+Converting and copying each picture of a 1080p video held the window's thread for about four milliseconds. One media thread now owns every player and converts the pictures, and the window draws them from that memory without a copy. Play, pause and seek take effect a moment after the call. The picture shown after a seek is never one from before it (#1327).
+
+### Media on Windows keeps the position asked for as it opens
+
+A seek sent before the player was ready could be lost. The player now goes to that position once the media is known (#1326).
+
+### A date before 1970 is in the user's time zone on Windows
+
+`local_at` answered in UTC for an instant before 1970 on Windows, so the date could be a day off. It uses the time zone there as it does everywhere else.
+
 ### A macOS application packed with Velopack says what `Dioxus.toml` says
 
 `package-velopack.py` left the category, the minimum macOS version and the copyright of `Dioxus.toml` out of the application, while `package-macos` wrote them. Both write them now. It also refuses an application that loads a library from outside its bundle, which would not start on another Mac.
