@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Two parts of an application can show the same picture and let go of it apart
+
+`asset::hold` registers bytes and returns an `AssetHold`. The picture stays while any hold on the same bytes is left. Before, two parts that registered the same bytes shared one id, and `release_owned` from one took the picture from the other. `asset`, `register_owned` and their releases work as before when nothing holds the bytes.
+
 ### A date before 1970 is in the user's time zone on Windows
 
 `local_at` answered in UTC for an instant before 1970 on Windows, so the date could be a day off. It uses the time zone there as it does everywhere else.
