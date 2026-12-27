@@ -188,8 +188,16 @@ class AppleMediaTest {
     @Test
     fun fr96_audio_player_plays_and_is_named() {
         val events = RecordedEvents()
+        val opening = TimeSource.Monotonic.markNow()
         val engine = opened(video = false, bytes = MediaFixtures.sound, events = events)
-        assertTrue("ready" in events.said, "said ${events.said}")
+        val inTime = "ready" in events.said
+        if (!inTime) {
+            // Still a failure. It has happened once on a hosted runner with no error from the
+            // player, so the log says whether the sound came late or not at all.
+            spin(30.0) { engine.poll(); "ready" in events.said || events.failure != null }
+            println("fr96 sound macos: late, said ${events.said} ${events.failureMessage.orEmpty()} after ${opening.elapsedNow()}")
+        }
+        assertTrue(inTime, "ready within 5 s; said ${events.said} ${events.failureMessage.orEmpty()} after ${opening.elapsedNow()}")
         assertTrue(abs(engine.durationMs - MediaFixtures.SOUND_DURATION_MS) <= 80, "length ${engine.durationMs}")
         engine.seek(1500)
         spin(2.0) { engine.poll(); abs(engine.positionMs - 1500) <= 100 }
