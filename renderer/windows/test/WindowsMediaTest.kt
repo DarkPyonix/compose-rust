@@ -158,6 +158,7 @@ class WindowsMediaTest {
         engine.seek(1500)
         spin(2.0) { engine.poll(); abs(engine.positionMs - 1500) <= 100 }
         assertTrue(abs(engine.positionMs - 1500) <= 100, "position ${engine.positionMs}")
+        println("fr96 sound windows: ready with silent=${engine.silent}")
         engine.setMuted(true)
         engine.play()
         spin(3.0) { engine.poll(); "ended" in events.said }
@@ -173,6 +174,7 @@ class WindowsMediaTest {
         val engine = opened(video = true, bytes = MediaFixtures.clipWithSound, events = events)
         assertTrue("ready" in events.said, said(events))
         assertEquals(1, events.said.count { it == "ready" }, said(events))
+        println("fr96 video with sound windows: ready with silent=${engine.silent}")
         assertEquals(MediaFixtures.CLIP_WIDTH, events.width)
         engine.play()
         spin(4.0) { engine.poll(); "ended" in events.said }

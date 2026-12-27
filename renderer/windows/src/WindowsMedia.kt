@@ -249,7 +249,8 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
     internal var onPictureTaken: ((convertNanos: Long, copyNanos: Long) -> Unit)? = null
 
     /** Made without a sound output, because the machine has none. */
-    private var silent = false
+    internal var silent = false
+        private set
 
     // What was asked of the engine, for the one that takes its place when there is no output.
     private var url: String? = null
@@ -279,7 +280,9 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
             memScoped {
                 val out = alloc<COpaquePointerVar>()
                 val factory = mf.factory!!
-                val flags = (if (video) 0u else AUDIO_ONLY) or (if (silent) FORCE_MUTE else 0u)
+                // A muted engine is not also told that there is only sound: made with both, it
+                // still asked for a sound output and gave up on an MP3 and a WAV.
+                val flags = if (silent) FORCE_MUTE else if (video) 0u else AUDIO_ONLY
                 if (method(factory, 3).reinterpret<CFunction<(COpaquePointer?, UInt, COpaquePointer?, CPointer<COpaquePointerVar>?) -> Int>>()(
                         factory, flags, attributes, out.ptr,
                     ) >= 0
@@ -368,7 +371,8 @@ class WindowsMediaEngine(private val video: Boolean, private val events: MediaEn
             }
             events.failed(
                 mediaErrorCode(kind, result),
-                "Media Foundation reported error $kind (0x${result.toUInt().toString(16)})",
+                "Media Foundation reported error $kind (0x${result.toUInt().toString(16)})" +
+                    if (silent) " on the engine made without a sound output" else "",
             )
             return
         }
