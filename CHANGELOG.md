@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### A window on Linux takes an icon of any size
+
+An icon went to the X server at the full size of its picture, once for every window: 4 MiB each for 1024 by 1024 pixels. One of 2048 by 2048 is longer than a request to the server may be, and the application ends when the server refuses it. An icon is now sent at 256 pixels a side at most, with its shape kept. (#1371)
+
 ### Files dropped on a window reach the target under them on macOS
 
 The Kotlin/Native macOS renderer accepted files dropped on a window and told the application nothing. `on_files_entered`, `on_files_left` and `on_files_dropped` now run there as on the other desktops. In an application with several windows, files go to the target of the window they are over; before, a target at the same place in another window could take them (#1363).
