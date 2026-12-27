@@ -2510,7 +2510,9 @@ E2를 기본 경로로 삼으면 KSP가 Rust 열거형, Dioxus element, 컴포�
 - 14.1이 정한 것을 뒤집지 않습니다. 흉내 낸 반투명을 "Liquid Glass를 구현했다"고 말하지 않는다는 규칙은 그대로이고, 이것은 그 주장이 아니라 흐림을 말할 어휘입니다.
 - 수용 기준: 같은 `Material(Regular)` 선언이 여섯 시스템에서 서로 다른 픽셀을 냅니다. 흐림을 지원하지 않는 환경에서 대비를 지키는 불투명 대체가 나옵니다(14.1의 3번 그대로).
 
-#### 23.3.1 앱이 고르는 흐림: `Backdrop` (`Agreed`, 이슈 #300, [leader, 2026-11-22])
+#### 23.3.1 앱이 고르는 흐림: `Backdrop` (`Done`, 이슈 #300, [leader, 2026-11-22])
+
+> **검증 기록(#58, 2026-12-27).** 수용 기준 1은 양쪽의 `fr23_3_1_backdrop_round_trips`와 `fr23_3_1_backdrop_values_out_of_range_are_a_protocol_error`, 2는 `fr23_3_1_backdrop_blurs_the_same_on_every_design_system`, 3은 `fr23_3_1_reduced_transparency_draws_the_tint_only`, 4는 `fr23_3_1_backdrop_wins_over_material`이 확인합니다. CI 실행 52033023908의 JVM과 Rust(ubuntu) 작업에서 통과했고, 그 커밋의 `renderer/`와 `compose-rust/`는 develop `4beeed855`와 같습니다. 그리기는 JVM에서만 확인했습니다.
 
 `Material(role)`은 흐림을 디자인 시스템에 맡깁니다. Material 3는 불투명한 색을 칠하므로, 모든 플랫폼에서 Liquid Glass처럼 보여야 하는 앱의 떠 있는 막대, 위 막대, 팝오버, 시트는 그 모습을 말할 수 없습니다. 색에서 `Paint::Role`이 기본이고 `Paint::Literal`이 탈출구이듯(FR-41.2의 같은 논리), 흐림에도 역할 옆에 값으로 말하는 탈출구를 둡니다.
 
@@ -2540,7 +2542,9 @@ E2를 기본 경로로 삼으면 KSP가 Rust 열거형, Dioxus element, 컴포�
 - 접근성: 시스템이 모션 감소를 요청하면 Renderer가 모든 역할을 `Instant`로 해석합니다. Host는 관여하지 않습니다(D5).
 - 수용 기준: `Motion(Standard)`을 단 노드의 보임 전환이 여섯 시스템에서 서로 다른 길이로 끝납니다. 모션 감소가 켜진 상태에서는 여섯 모두 한 프레임 안에 끝납니다. 정상 상태 할당이 없습니다.
 
-#### 24.1 크기 모션이 끝났음을 알림 (이슈 #315,)
+#### 24.1 크기 모션이 끝났음을 알림 (`Done`, 이슈 #315)
+
+> **검증 기록(#58, 2026-12-27).** 수용 기준 1부터 7은 각 기준에 적은 시험이 확인하고, 8은 `fr24_motion_finished_reports_once_with_the_final_size`가 일곱 시스템을 모두 돌며 확인합니다. CI 실행 52033023908의 JVM과 Rust(ubuntu) 작업에서 통과했고, 그 커밋의 `renderer/`와 `compose-rust/`는 develop `4beeed855`와 같습니다.
 
 요청한 쪽: dioxus-compose의 `AnimatedVisibility`(그쪽 FR-24.1). 숨기는 자식은 높이가 다 접힌 **뒤에** 트리에서 빼야 합니다. 지금은 페이드와 슬라이드가 끝나면 자식을 빼고 그다음 높이가 접히므로, 접히는 동안 빈 자리가 보입니다. 접힘이 언제 끝나는지는 그 애니메이션을 돌리는 Renderer만 압니다.
 
@@ -2678,10 +2682,11 @@ FR-20은 창의 크기를 답합니다. 이것은 특정 노드의 크기를 답
 - **구독한 노드만 비용을 냅니다.** `Modifier::ObserveSize`가 붙은 노드에만 측정 구독이 붙습니다. 아무도 구독하지 않은 트리는 지금과 한 바이트도 다르지 않아야 하고, 그것이 이 요구사항의 첫 번째 수용 기준입니다.
 - 이벤트는 FR-20이 만든 것을 그대로 씁니다. `node_id`가 0이면 창이고, 아니면 그 노드입니다. 두 번째 전달 수단을 만들지 않습니다.
 - 크기 클래스도 같은 규칙으로 계산해 실어 보냅니다. 노드에게도 "좁다"와 "넓다"는 창에서와 같은 뜻이고, 폭 클래스와 높이 클래스가 FR-20.3의 한 레코드에 같이 실립니다.
-- `Modifier::ObserveSize { handler_id }`가 모디파이어 목록의 태그 16으로 들어갑니다. Host가 구독 id를 발급해 이 모디파이어에 싣고, Renderer는 그 노드가 클래스를 넘을 때 그 노드의 `node_id`와 그 id를 `handler_id`로 실어 보냅니다. 구독 하나가 곧 핸들러 하나이므로, 노드가 트리에서 사라질 때 그 노드의 핸들러가 사라지는 기존 규칙이 구독도 함께 없앱니다. 구독을 따로 지우는 절차는 없습니다.
+- `Modifier::ObserveSize { token }`이 모디파이어 목록의 태그 16으로 들어갑니다. Host가 구독 토큰을 발급해 이 모디파이어에 싣고, Renderer는 그 노드가 클래스를 넘을 때 그 노드의 `node_id`를 싣고 `handler_id`는 0으로 보냅니다. Host는 `node_id`로 그 노드의 토큰을 찾습니다. 노드가 트리에서 사라지면 Host가 그 노드의 토큰도 함께 지우므로, 구독을 따로 지우는 절차는 없습니다.
+  - 고친 이유(#58, `[leader, 2026-12-27]`): 전에는 구독 id를 `handler_id`로 싣는다고 적었지만, 창의 크기 이벤트(FR-20.3)처럼 이 이벤트도 핸들러가 소유하지 않고 구현은 처음부터 `node_id`로 찾았습니다.
 - 보내는 시점의 규칙은 FR-20.4와 같습니다. 노드마다 마지막으로 보낸 폭 클래스와 높이 클래스를 하나씩 들고 비교하며, 시작값은 창과 같이 `Compact`입니다. 처음 측정은 클래스와 관계없이 늘 한 번 보냅니다(이슈 #538). 노드가 놓인 자리의 크기를 처음부터 알아야 하는 앱(dioxus-compose의 HTML 페이지)이 그 보고로 첫 배치를 정합니다. 그 뒤로는 마지막으로 보낸 클래스와 비교합니다.
 - 구독하지 않은 노드는 모디파이어 목록에 이 항목이 없으므로, 측정 콜백도 마지막 클래스를 담을 자리도 생기지 않습니다.
-- **크기 변화도 받는 노드**(이슈 #538): `Modifier::ObserveSize { handler_id, every_dp: bool }`로 옵트인하면 같은 클래스 안에서도 폭이나 높이를 정수 dp로 반올림한 값이 바뀔 때마다 이벤트를 보냅니다(FR-20.8과 같은 반올림 규칙입니다). 한 프레임에 여러 번 바뀌어도 마지막 크기로 한 번만 보냅니다. 기본값은 `false`이고, 끈 노드의 동작은 지금과 같습니다. 수정자 와이어가 바뀌므로 스키마 해시가 움직입니다. 수용 기준: `every_dp` 노드를 520dp에서 580dp로 넓히면 같은 클래스 안에서도 마지막 크기로 한 번 보고합니다(fr28_every_dp_node_reports_a_resize_inside_one_class). 처음 측정은 어느 노드든 한 번 보고합니다(fr28_first_measurement_always_reports).
+- **크기 변화도 받는 노드**(이슈 #538): `Modifier::ObserveSize { token, every_dp: bool }`로 옵트인하면 같은 클래스 안에서도 폭이나 높이를 정수 dp로 반올림한 값이 바뀔 때마다 이벤트를 보냅니다(FR-20.8과 같은 반올림 규칙입니다). 한 프레임에 여러 번 바뀌어도 마지막 크기로 한 번만 보냅니다. 기본값은 `false`이고, 끈 노드의 동작은 지금과 같습니다. 수정자 와이어가 바뀌므로 스키마 해시가 움직입니다. 수용 기준: `every_dp` 노드를 520dp에서 580dp로 넓히면 같은 클래스 안에서도 마지막 크기로 한 번 보고합니다(fr28_every_dp_node_reports_a_resize_inside_one_class). 처음 측정은 어느 노드든 한 번 보고합니다(fr28_first_measurement_always_reports).
 - 수용 기준: 구독이 하나도 없는 트리의 프레임당 경계 호출 수가 FR-20만 있을 때와 같습니다. 구독한 노드의 폭이 클래스 경계를 넘으면 이벤트가 한 번 오고, 같은 클래스 안에서 바뀌는 동안에는 오지 않습니다. 노드가 트리에서 사라지면 구독도 사라집니다.
 - **토큰으로 노드 찾기**(이슈 #1117): 컴포지션을 감싸는 런타임(dioxus-compose의 `DioxusView`)은 컴포저블이 `observe_size`에 준 토큰으로 그 노드를 찾아 자기 트리를 그 아래에 씁니다. `Recomposer::observed_nodes()`는 `ObserveSize`가 붙은 노드를 `(node_id, token)`으로 모두 node_id 순서대로 돌려주고, 트리에서 사라진 노드는 그 프레임 뒤로 돌려주지 않습니다. 약속은 셋입니다. 컴포저블은 그 노드 아래에 어느 재구성에서도 자식을 내지 않습니다(컴포지션의 `Insert`와 `Move` 위치는 자기 자식만 세기 때문입니다). 다른 쪽은 컴포지션이 할당하지 않는 노드 id만 씁니다. 컴포지션이 노드를 지우면 렌더러가 그 아래 남의 트리도 함께 지우고 따로 알리지 않으므로, 다른 쪽은 `observed_nodes()`에서 노드가 빠진 것으로 알아챕니다. 수용 기준: 토큰을 준 노드가 `observed_nodes()`에 그 토큰과 함께 나오고, 노드가 컴포지션에서 빠진 뒤에는 나오지 않습니다(fr28_observed_nodes_name_the_node_a_token_is_on).
 
@@ -6884,6 +6889,10 @@ Button!("Skip 30s", move || skip.seek_by(Duration::from_secs(30)));
 11. Linux에서 GStreamer를 찾을 수 없게 한 환경은 `MediaError(Unavailable)`와 대체 내용이다(`fr96_linux_without_gstreamer_draws_the_fallback`).
 12. `url`과 `asset`을 함께 준 노드, 모르는 `MediaOp`, 미디어 노드가 아닌 노드의 `MediaAction`은 `ProtocolError`다(`fr96_bad_media_records_are_protocol_errors`).
 13. 1080p30 영상 재생 중 프레임 시간을 영상 없는 같은 화면과 비교해 기록한다. 예산은 NFR-9의 10% 이내다. 대상마다 숫자를 이 항목에 적는다. 예산을 넘는 대상이 있으면 그 대상의 GPU 텍스처 경로를 별도 항목으로 연다(`fr96_video_frame_cost_is_recorded`).
+    - **판정하는 곳을 둘로 나눈다** (`[leader 승인] (darkpyonix leader, 2026-12-27, #1230)`). CI의 기계는 실행마다 속도가 달라서, 제품 코드가 같은데도 웹의 차이가 1.319 ms와 4.351 ms로 나왔다.
+      - **실제 기계**: 3.33 ms 예산은 출시마다 대상마다 실제 기계에서 반드시 판정하고, 숫자를 이 항목에 적는다.
+      - **CI**: 같은 실행에서 플레이어 없이 그린 1080p 그림을 기준으로 삼아, 거기에 견준 값으로 회귀를 잡는다. 한도는 대상마다 CI에서 10번 이상 잰 값으로 정한다.
+      - **바꾸는 조건**: 복사를 되살린 느린 경로가 그 한도에서 실패하는 것을 보인 대상만 CI의 판정을 바꾼다. 그 전까지, 그리고 느린 경로가 갈리지 않는 대상은 계속 CI에서도 3.33 ms로 판정한다.
     - macOS(Apple silicon, 디버그 Kotlin/Native 시험 바이너리, 2026-12-14, 복사 없는 경로): 영상이 있을 때 프레임당 0.811 ms, 없을 때 0.148 ms다. 차이는 0.662 ms로 30 fps 프레임의 1.99%이고, 예산(3.33 ms) 안이다. 그중 플레이어에서 그림을 받는 데 0.11 ms가 든다. 74프레임을 쟀다(`fr96_video_frame_cost_is_recorded_macos`). 복사 경로였던 2026-12-13에는 차이가 9.758 ms(29.3%)였다.
     - iOS(시뮬레이터 iPhone 16, iOS 26.5, Apple silicon Mac, 디버그 시험 바이너리, 2026-12-14, 복사 없는 경로): 영상이 있을 때 프레임당 1.837 ms, 없을 때 0.193 ms다. 차이는 1.644 ms로 4.94%이고, 예산 안이다. 그중 그림을 받는 데 0.632 ms가 든다. 74프레임을 쟀다(`fr96_video_frame_cost_is_recorded_ios`). 시뮬레이터는 영상을 CPU로 디코딩하므로 기계가 바쁘면 숫자가 크게 오른다. 시뮬레이터가 부팅 중이던 같은 날의 다른 실행에서는 차이가 9.175 ms였고 그중 4.151 ms가 그림을 받는 시간이었다.
     - Apple 대상(macOS, iOS)의 복사 없는 경로(`Agreed`, 이슈 #1230, 구현됨, 실제 화면 확인 전, [leader, 2026-12-14]): 영상 출력에서 IOSurface 기반 BGRA 버퍼를 받아, 그 메모리를 복사하지 않고 Skia 그림으로 넘기고, `ImageBitmap`을 거치지 않고 Skia 캔버스에 바로 그린다. Renderer는 픽셀을 CPU로 복사하지 않는다. GPU로 올리는 일은 Skia가 한다. 2026-12-13에 정했던 Metal 텍스처로 감싸는 경로를 이 경로가 대신한다. 이유는 측정이다(macOS, Apple silicon, 디버그 Kotlin/Native 시험 바이너리, 1080p30, 2026-12-14). 영상 없는 같은 화면보다 프레임당 더 드는 시간이, Metal 표면에 그릴 때 지금 경로는 2.74 ms이고 이 경로는 1.51 ms다(GPU를 기다리는 flush로는 3.78 ms와 1.65 ms). 지금 경로에는 복사가 셋 있었다: `memcpy` 0.90 ms, `Image.makeRaster` 0.74 ms, `toComposeImageBitmap()` 안의 비트맵 복사 약 0.9 ms. `ImageBitmap`은 그림을 비트맵으로 다시 복사하므로 GPU 그림을 `ImageBitmap`으로 넘기면 CPU로 되읽힌다. 감싼 텍스처는 Skia의 올리기(많아야 약 1.4 ms)만 더 줄이는데, skiko가 드러내지 않는 promise image가 있어야 한다. GPU 그림은 자기 컨텍스트의 스레드에서 만들고 해제해야 하는데, iOS의 그리기는 별도 큐에서 돌고 Kotlin/Native는 Skia 객체를 정리 스레드에서 해제하기 때문이다. 그러려면 포크에서 skiko의 C++ 절반을 Apple 대상 셋에 대해 빌드해야 한다. 감싼 Metal 텍스처 경로는 이 경로로도 예산을 넘는 대상이 있을 때만 별도 항목으로 연다. 수용 기준은 단언을 바꾸지 않은 `fr96_video_frame_cost_is_recorded_macos`와 `fr96_video_frame_cost_is_recorded_ios`가 통과하고 그 숫자가 이 항목에 적히는 것, `fr96_video_draws_decoded_frames`가 두 대상에서 그대로 통과하는 것이다. 1080p 영상은 macOS와 iOS의 실제 화면에서 손으로도 확인한다.
