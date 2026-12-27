@@ -189,6 +189,24 @@ class MovedNodeTest {
         }
     }
 
+    /** A button lays its own padding out, so the list its chain is made of is not the node's: the offset is still applied once. */
+    @Test
+    fun fr46_a_button_padded_before_its_offset_is_moved_once() = runComposeUiTest {
+        show(
+            page {
+                add(Mutation.Create(FIRST, WidgetKind.Button))
+                add(Mutation.SetModifier(FIRST, 0, ProtocolModifier.PaddingEach(4f, 4f, 4f, 4f)))
+                add(Mutation.SetModifier(FIRST, 1, ProtocolModifier.Offset(100f, 20f)))
+                add(Mutation.SetModifier(FIRST, 2, ProtocolModifier.RequiredSize(80f, 40f)))
+                add(Mutation.Insert(PAGE, FIRST, 0))
+            },
+        )
+        val page = onNodeWithTag(nodeTestTag(PAGE)).fetchSemanticsNode().boundsInRoot
+        val box = onNodeWithTag(nodeTestTag(FIRST)).fetchSemanticsNode().boundsInRoot
+        assertNear(100f * SCALE, box.left - page.left, "left")
+        assertNear(20f * SCALE, box.top - page.top, "top")
+    }
+
     /**
      * A node that hears keys takes focus itself, ahead of its other modifiers. Assistive
      * technology is told the outermost box a node has, which is that one.

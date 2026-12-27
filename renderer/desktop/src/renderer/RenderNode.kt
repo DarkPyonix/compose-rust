@@ -273,6 +273,19 @@ fun RenderNode(
     } else {
         dev.darkpyonix.composerust.foundation.inTreeModal(node, table)
     }
+    // A popover's material is what its floating box is made of, and the popover draws it
+    // in that box's own corner. Left in the chain it would be drawn a second time, square.
+    //
+    // A button's four-sided padding is the room between its edge and its label, which the
+    // button lays out itself. Left in the chain it would be added round the button as well.
+    val ownModifiers: List<dev.darkpyonix.composerust.protocol.Modifier> =
+        if (node.widget == WidgetKind.Popover) {
+            node.modifiers.filterNot { it is dev.darkpyonix.composerust.protocol.Modifier.Material }
+        } else if (node.widget == WidgetKind.Button) {
+            node.modifiers.filterNot { it is dev.darkpyonix.composerust.protocol.Modifier.PaddingEach }
+        } else {
+            node.modifiers
+        }
     // Outside everything else the node has, so the larger area is centred on the box the
     // node is drawn in and its neighbours are laid out against that box as before.
     //
@@ -280,7 +293,7 @@ fun RenderNode(
     // with, where it takes focus, what it draws round itself and where assistive technology
     // finds it are then the box it is drawn in, wherever each of them goes in the chain.
     val profiled = measured.behindModal(behind).then(holdsFocus).sticky(node)
-        .leadingOffset(node.modifiers).minTouchTarget(node, dispatcher)
+        .leadingOffset(ownModifiers).minTouchTarget(node, dispatcher)
     // A container that was given an `OnClick` is a button. One that was not is left
     // exactly as it was: no focus stop, no semantics, no pointer handling.
     // A node that also carries the `Clickable` modifier is already pressable there, once.
@@ -396,19 +409,6 @@ fun RenderNode(
     val withTextInput = (if (focusRequester == null) menuEntry else menuEntry.focusRequester(focusRequester))
         .let { if (textInput != null) platformBoxTextInput(it, textInput) else it }
     val requested = if (keyFocusTarget) withTextInput.focusable() else withTextInput
-    // A popover's material is what its floating box is made of, and the popover draws it
-    // in that box's own corner. Left in the chain it would be drawn a second time, square.
-    //
-    // A button's four-sided padding is the room between its edge and its label, which the
-    // button lays out itself. Left in the chain it would be added round the button as well.
-    val ownModifiers: List<dev.darkpyonix.composerust.protocol.Modifier> =
-        if (node.widget == WidgetKind.Popover) {
-            node.modifiers.filterNot { it is dev.darkpyonix.composerust.protocol.Modifier.Material }
-        } else if (node.widget == WidgetKind.Button) {
-            node.modifiers.filterNot { it is dev.darkpyonix.composerust.protocol.Modifier.PaddingEach }
-        } else {
-            node.modifiers
-        }
     // Only a node that was given a motion handler hears its size motion settle. The
     // listener is made once per handler, so the chain stays equal across compositions.
     val motionFinishedHandler = node.handler(PropertyKind.OnMotionFinished)
