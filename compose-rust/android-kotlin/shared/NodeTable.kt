@@ -2159,11 +2159,8 @@ class NodeTable {
         }
         val replaced = node.modifiers[mutation.index]
         node.modifiers[mutation.index] = mutation.modifier
-        // Counted rather than searched for. Whether any node in the tree is made of a
-        // material decides whether the window is stood up in a form that can show what is
-        // behind it, and that question is asked once per frame: walking the tree to answer
-        // it would put the size of the tree into every frame for a screen that mostly says
-        // no.
+        // Counted, so that an application with no material, which is most of them, answers a
+        // window that asks about one without walking its tree.
         if (replaced is ProtocolModifier.Material) materials--
         if (mutation.modifier is ProtocolModifier.Material) materials++
     }
