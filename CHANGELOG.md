@@ -6,6 +6,10 @@
 
 `asset::hold` registers bytes and returns an `AssetHold`. The picture stays while any hold on the same bytes is left. Before, two parts that registered the same bytes shared one id, and `release_owned` from one took the picture from the other. `asset`, `register_owned` and their releases work as before when nothing holds the bytes.
 
+### An exported preview draws text in a font set aside
+
+A preview drawn without a window left text empty when its font came from `lazy_asset`, and reported success. The preview now carries those fonts. A window still asks for them when it needs them (#1387).
+
 ### A date before 1970 is in the user's time zone on Windows
 
 `local_at` answered in UTC for an instant before 1970 on Windows, so the date could be a day off. It uses the time zone there as it does everywhere else.

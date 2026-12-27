@@ -159,6 +159,8 @@ thread_local! {
     /// because a released id leaves a hole and the next registration must not reuse it:
     /// a stale `Paint` would then silently name a different brush.
     static LAST_ID: Cell<u32> = const { Cell::new(0) };
+    /// Whether the batch being made carries the fonts of `LAZY` too: see [`with_lazy_sent`].
+    static LAZY_SENT: Cell<bool> = const { Cell::new(false) };
     /// The registrations that [`AssetHold`]s keep. One that nobody holds is not here.
     static HELD: RefCell<Vec<Held>> = const { RefCell::new(Vec::new()) };
 }
@@ -501,11 +503,50 @@ pub fn release_owned(asset_id: u32, kind: AssetKind) -> bool {
     release(asset_id, kind)
 }
 
+/// Runs `compose`, and sends every font set aside by [`lazy_asset`] with the batch it makes.
+///
+/// A picture drawn without a window is one batch, and the Host is gone when the Renderer finds
+/// that it needs a font, so there is nobody left to ask. The fonts stay set aside: a window's
+/// Host on this thread still keeps them until its Renderer asks.
+pub(crate) fn with_lazy_sent<T>(compose: impl FnOnce() -> T) -> T {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            LAZY_SENT.set(false);
+        }
+    }
+    LAZY_SENT.set(true);
+    let _reset = Reset;
+    compose()
+}
+
+/// Queues the fonts set aside that no registration has sent already.
+fn queue_lazy() {
+    REGISTERED.with_borrow(|registered| {
+        LAZY.with_borrow(|lazy| {
+            QUEUE.with_borrow_mut(|queue| {
+                queue.extend(
+                    lazy.iter()
+                        .filter(|(_, id, _)| !registered.iter().any(|(_, known, _)| known == id))
+                        .map(|&(bytes, asset_id, kind)| PendingAsset {
+                            asset_id,
+                            kind,
+                            bytes: AssetBytes::Static(bytes),
+                        }),
+                );
+            });
+        });
+    });
+}
+
 /// Hands every queued registration to `emit` and empties the queue.
 ///
 /// The buffer is moved out and put back, so the steady state, where nothing new has been
 /// registered, touches an empty `Vec` and allocates nothing.
 pub(crate) fn drain(mut emit: impl FnMut(&PendingAsset)) {
+    if LAZY_SENT.get() {
+        queue_lazy();
+    }
     let mut taken = QUEUE.with_borrow_mut(std::mem::take);
     if taken.is_empty() {
         return;
