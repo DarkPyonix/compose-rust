@@ -120,6 +120,22 @@ class Bundle(unittest.TestCase):
         self.assertIn("Identifier=dev.example.demo", details)
         self.assertEqual(cli._verify(self.app), [])
 
+    def test_fr22_6_14_code_the_linker_left_unsigned_is_signed(self):
+        # The linker signs what it makes for Apple silicon and nothing it makes for Intel, and
+        # codesign refuses a bundle's main executable while other code in the bundle is
+        # unsigned. So the code beside it goes first, a second program on either side of its
+        # name included.
+        meta = metadata.load(project(self, CARGO, DIOXUS))
+        app = bundle.assemble(meta, self.executable, self.scratch / "unsigned")
+        macos = app / "Contents" / "MacOS"
+        for name in ("a-helper", "z-helper"):
+            compile_c("int main(void) { return 0; }", macos / name)
+        for path in [*macos.iterdir(), *(app / "Contents/Frameworks/lib").iterdir()]:
+            subprocess.run(["codesign", "--remove-signature", str(path)], check=True)
+        bundle.sign(app)
+        self.assertEqual(bundle.unsigned_code(app), [])
+        self.assertEqual(subprocess.run([str(macos / "sample-demo")]).returncode, 0)
+
     def test_fr22_6_14_the_signed_application_runs(self):
         # The point of signing at all: Apple silicon kills unsigned arm64 code on sight,
         # and rewriting the load command left the linker's signature invalid.
