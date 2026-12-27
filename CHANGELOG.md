@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### A font that is part of the application is in memory once
+
+A font registered with `asset` or `lazy_asset`, such as one from `include_bytes!`, was copied into the renderer, so an application held each of its font files twice. On macOS, Linux and Windows the renderer reads such a font where the application has it and keeps no copy. The saving was measured on macOS. A font registered with `register_owned` is copied as before, because its bytes go away when it is released. Nothing changes in an application's code.
+
 ### A macOS application's icon takes less memory
 
 The renderer kept the icon at the full size of the picture the application gave, and the Dock's copies were of that size too: about 20 MiB for a 1024 by 1024 PNG, with a copy Skia kept in its cache. It keeps the icon at 256 pixels a side now, the most the Dock draws. The picture still draws at its full size in a window. No picture an application registers leaves that second copy in the cache any more, on any platform drawn with Skia, and one whose pixels cannot be read is reported instead of drawn empty. (#1369)

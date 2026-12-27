@@ -1393,8 +1393,9 @@ impl Host {
         // Registrations first. Not because the Renderer needs them first, it applies the
         // whole batch before drawing any of it, but because a batch read by a person
         // debugging one reads in the order the screen was built.
-        crate::asset::drain(|pending| {
-            batch.register_asset(pending.asset_id, pending.kind, &pending.bytes);
+        crate::asset::drain(|pending| match pending.font_in_place() {
+            Some(font) => batch.register_static_font(pending.asset_id, font),
+            None => batch.register_asset(pending.asset_id, pending.kind, &pending.bytes),
         });
         crate::asset::drain_releases(|asset_id| batch.release_asset(asset_id));
         crate::message::drain(|message| {

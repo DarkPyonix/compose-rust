@@ -149,6 +149,10 @@ const TAG_MEDIA_ACTION: u16 = 49;
 /// `MediaAction` in full: the 4 byte head, the node, the operation, a reserved half word, a
 /// reserved word, and the position as an `i64` on an eight byte boundary.
 const MEDIA_ACTION_LEN: usize = 24;
+const TAG_REGISTER_STATIC_FONT: u16 = 50;
+/// `RegisterStaticFont` in full: the 4 byte head, the asset id, the address as a `u64` on an
+/// eight byte boundary, the length and a reserved word.
+const REGISTER_STATIC_FONT_LEN: usize = 24;
 /// The head of a `StartAnimation` record, before its keyframes.
 const ANIMATION_HEADER_LEN: usize = 52;
 /// A keyframe before its value: offset, timing, step position, flags and four numbers.
@@ -270,6 +274,13 @@ pub enum Mutation<'a> {
         asset_id: u32,
         kind: AssetKind,
         bytes: &'a [u8],
+    },
+    /// Names a font file that is part of the program by where it is. The Renderer reads it
+    /// there and keeps no copy, which [`StaticBytes`](crate::asset::StaticBytes) makes sound:
+    /// the bytes are there for as long as the process is.
+    RegisterStaticFont {
+        asset_id: u32,
+        font: crate::asset::StaticBytes,
     },
     /// Drops an asset from the Renderer's cache. The Host owns the lifetime.
     ReleaseAsset {
@@ -654,6 +665,9 @@ pub enum ProtocolError {
     /// The Renderer asked for the bytes of an asset id the Host never handed out, or let
     /// go of without setting the bytes aside: there is nothing to send it.
     UnknownAsset(u32),
+    /// A `RegisterStaticFont` for this asset id whose address was read out of a batch. The
+    /// Renderer reads at that address, so only one made from `'static` bytes is sent.
+    DecodedAddress(u32),
     /// A Canvas command that cannot be drawn: an unknown or retired tag, a path whose verbs
     /// or point count do not hold together, data outside the list, a coordinate or stroke
     /// width that is not a finite number, or a style, alignment or reserved word with a
@@ -2900,6 +2914,19 @@ impl BatchEncoder {
                 self.put_u16(0);
                 self.put_bytes_ref(bytes)?;
             }
+            Mutation::RegisterStaticFont { asset_id, font } => {
+                if !font.sendable() {
+                    return Err(ProtocolError::DecodedAddress(*asset_id));
+                }
+                self.begin_record(
+                    TAG_REGISTER_STATIC_FONT,
+                    (REGISTER_STATIC_FONT_LEN - 4) as u16,
+                );
+                self.put_u32(*asset_id);
+                self.put_u64(font.address());
+                self.put_u32(font.len());
+                self.put_u32(0);
+            }
             Mutation::ReleaseAsset { asset_id } => {
                 self.begin_record(TAG_RELEASE_ASSET, 4);
                 self.put_u32(*asset_id);
@@ -4098,6 +4125,16 @@ pub fn decode_batch(bytes: &[u8]) -> Result<Vec<Mutation<'_>>, ProtocolError> {
                     bytes: read_bytes(bytes, payload + 8, records_len)?,
                 }
             }
+            TAG_REGISTER_STATIC_FONT if len == REGISTER_STATIC_FONT_LEN => {
+                require_zero_word(bytes, payload + 16)?;
+                Mutation::RegisterStaticFont {
+                    asset_id: read_u32(bytes, payload)?,
+                    font: crate::asset::StaticBytes::decoded(
+                        read_u64(bytes, payload + 4)?,
+                        read_u32(bytes, payload + 12)?,
+                    ),
+                }
+            }
             TAG_RELEASE_ASSET if len == 8 => Mutation::ReleaseAsset {
                 asset_id: read_u32(bytes, payload)?,
             },
@@ -4307,6 +4344,7 @@ pub fn decode_batch(bytes: &[u8]) -> Result<Vec<Mutation<'_>>, ProtocolError> {
             | TAG_ATTACH_NATIVE_VIEW
             | TAG_FOCUS_NATIVE_VIEW
             | TAG_MEDIA_ACTION
+            | TAG_REGISTER_STATIC_FONT
             | TAG_WEB_VIEW_ACTION..=TAG_WEB_FAIL_RESOURCE => {
                 return Err(ProtocolError::InvalidRecordLength);
             }
