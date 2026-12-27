@@ -6808,7 +6808,7 @@ pub fn power_mode() -> PowerMode;
 6. **접근성.** 각 단추는 이름(재생, 멈춤, 음소거, 음소거 해제)과 단추 역할을 갖고, 진행 막대는 FR-71의 조절 가능 값이다(`setProgress`로 찾는다).
 7. **전체 화면.** 이 항목은 전체 화면을 만들지 않는다. 앱이 `VideoPlayer`를 창 전체 크기의 노드로 옮기면 된다. 영상이 보통 노드이므로 노드가 움직여도 재생이 끊기지 않는다(기준 8). 창을 전체 화면으로 만드는 것은 기존 창 API다.
 8. **노드의 수명.** 노드를 지우면 재생기를 해제한다. 같은 `key`로 다른 부모에 옮기면(Host가 같은 노드로 옮기면) 재생이 이어진다.
-9. **쓸 수 없는 곳.** 재생기를 만들 수 없으면(Linux에서 GStreamer를 열 수 없음 등) `MediaError(Unavailable)`이고 위젯은 자식(대체 내용)을 그린다. 자식이 없으면 빈 면을 그린다.
+9. **쓸 수 없는 곳.** 재생기를 만들 수 없으면(Linux에서 GStreamer를 열 수 없음 등) `MediaError(Unavailable)`이고 위젯은 자식(대체 내용)을 그린다. 자식이 없으면 빈 면을 그린다. 소리를 낼 장치가 없는 기계에서는 소리 없이 재생한다. 시간은 그대로 흐르고 끝나면 Ended가 온다. 그렇게도 재생할 수 없으면 MediaError(Unavailable)이다. [leader 승인] (darkpyonix leader, 2026-12-27, #1326)
 10. **소리 세션.** iOS는 `AVAudioSession` 범주를 `playback`으로 둔다(무음 스위치를 무시하는 것이 미디어 앱의 관례다). 다른 대상은 시스템 기본이다.
 11. **미디어 키와 Now Playing.** 재생을 가장 최근에 시작한 미디어 노드가 그 창의 "지금 재생 중"이다. 그 노드가 OS의 재생 키(재생/멈춤, 재생, 멈춤, 다음 찾기, 이전 찾기)를 받고, OS의 지금 재생 중 표시에 제목(`description`, 없으면 URL의 마지막 경로 조각), 길이, 위치, 재생 속도를 알린다. 재생 키로 바뀐 상태는 조작부로 바뀐 상태와 같이 `MediaStateChanged`로 온다. 대상마다: macOS와 iOS는 `MPRemoteCommandCenter`와 `MPNowPlayingInfoCenter`, Android는 `MediaSession`, Windows는 `SystemMediaTransportControls`, Linux는 D-Bus의 MPRIS, 웹은 `navigator.mediaSession`이다. 노드가 지워지거나 끝나면 알림을 거둔다.
 12. **백그라운드 재생(옵트인).** `background=true`인 노드는 앱이 가려지거나 백그라운드로 가도 계속 재생한다. 기본(false)은 앱이 백그라운드로 가면 멈추고 `MediaStateChanged(Paused)`를 보낸다. iOS는 앱의 `Info.plist`에 `UIBackgroundModes audio`가 있어야 하고, Android는 Renderer가 내는 포그라운드 서비스(`mediaPlayback` 종류)를 앱 매니페스트에 선언해야 한다. 선언이 없으면 `MediaError(NotAllowed)`이고 기본 동작으로 돌아간다. 데스크톱과 웹은 창이 가려져도 재생이 이어지므로 이 값이 동작을 바꾸지 않는다.

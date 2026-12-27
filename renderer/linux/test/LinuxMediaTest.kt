@@ -53,6 +53,8 @@ private fun centre(frame: ImageBitmap): Int {
 class LinuxMediaTest {
     private fun available(): Boolean {
         if (GStreamer.load()) return true
+        // CI sets this: a run that skipped every media test would read as a pass.
+        assertTrue(platform.posix.getenv("COMPOSE_RUST_TEST_MEDIA") == null, "COMPOSE_RUST_TEST_MEDIA is set and GStreamer did not load")
         println("fr96: no GStreamer on this machine; the player is Unavailable here")
         return false
     }

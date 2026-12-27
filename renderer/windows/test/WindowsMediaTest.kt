@@ -1,3 +1,5 @@
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+
 package dev.darkpyonix.composerust.test
 
 import androidx.compose.ui.graphics.ImageBitmap
@@ -15,6 +17,11 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.TimeSource
+import kotlinx.cinterop.ByteVar
+import kotlinx.cinterop.interpretCPointer
+import org.jetbrains.skia.Data
+import platform.posix.memcpy
+import platform.posix.memset
 
 private fun spin(seconds: Double, step: () -> Boolean) {
     val start = TimeSource.Monotonic.markNow()
@@ -158,6 +165,21 @@ class WindowsMediaTest {
         engine.release()
     }
 
+    /** A video with sound plays to its end, on a machine with nothing to play the sound on too. */
+    @Test
+    fun fr96_a_video_with_sound_plays_to_its_end_windows() {
+        if (!available()) return
+        val events = RecordedEvents()
+        val engine = opened(video = true, bytes = MediaFixtures.clipWithSound, events = events)
+        assertTrue("ready" in events.said, said(events))
+        assertEquals(1, events.said.count { it == "ready" }, said(events))
+        assertEquals(MediaFixtures.CLIP_WIDTH, events.width)
+        engine.play()
+        spin(4.0) { engine.poll(); "ended" in events.said }
+        assertTrue("ended" in events.said, said(events))
+        engine.release()
+    }
+
     /** The engine calls a missing file and unknown bytes the same; the HRESULT beside it does not. */
     @Test
     fun fr96_errors_are_told_apart_by_their_result_windows() {
@@ -168,6 +190,8 @@ class WindowsMediaTest {
         assertEquals(MediaErrorCode.Decode, mediaErrorCode(3, 0))
         assertEquals(MediaErrorCode.Unsupported, mediaErrorCode(4, 0xC00D5212u.toInt()))
         assertEquals(MediaErrorCode.NotAllowed, mediaErrorCode(5, 0))
+        // No sound output is the machine's lack, not the media's.
+        assertEquals(MediaErrorCode.Unavailable, mediaErrorCode(4, 0xC00D36FAu.toInt()))
     }
 
     @Test
@@ -192,13 +216,58 @@ class WindowsMediaTest {
         next.release()
     }
 
+    private fun spread(nanos: List<Long>): String {
+        val sorted = nanos.sorted()
+        fun ms(value: Double) = ((value / 1000).toLong() / 1000.0).toString()
+        return "mean ${ms(nanos.average())} ms, median ${ms(sorted[sorted.size / 2].toDouble())} ms, " +
+            "95th percentile ${ms(sorted[(sorted.size * 95 / 100).coerceAtMost(sorted.size - 1)].toDouble())} ms"
+    }
+
+    /**
+     * What this machine takes to copy the bytes of a 1080p picture into memory it has just been
+     * given, as the player does for every picture, and into memory it has written before. The
+     * difference is what keeping the memory would save without giving up the copy.
+     */
+    private fun printCopyReference() {
+        val size = 1920 * 1080 * 4
+        val source = Data.makeUninitialized(size)
+        val kept = Data.makeUninitialized(size)
+        memset(interpretCPointer<ByteVar>(source.writableData()), 0x40, size.toULong())
+        fun copy(into: Data) {
+            memcpy(interpretCPointer<ByteVar>(into.writableData()), interpretCPointer<ByteVar>(source.writableData()), size.toULong())
+        }
+        fun timed(step: () -> Unit): Long {
+            val start = TimeSource.Monotonic.markNow()
+            step()
+            return start.elapsedNow().inWholeNanoseconds
+        }
+        copy(kept)
+        val keptTimes = List(30) { timed { copy(kept) } }
+        val newTimes = List(30) {
+            var made: Data? = null
+            timed { made = Data.makeUninitialized(size).also { copy(it) } }.also { made?.close() }
+        }
+        println("fr96 frame cost windows: a plain copy into new memory ${spread(newTimes)}")
+        println("fr96 frame cost windows: a plain copy into kept memory ${spread(keptTimes)}")
+        source.close()
+        kept.close()
+    }
+
     /** The 1080p30 frame cost on this target's player; the printed line is the record. */
     @Test
     fun fr96_video_frame_cost_is_recorded_windows() {
         if (!available()) return
         val engine = WindowsMediaEngine(video = true, events = RecordedEvents())
+        val converting = mutableListOf<Long>()
+        val copying = mutableListOf<Long>()
+        engine.onPictureTaken = { convert, copy -> converting += convert; copying += copy }
         val result = VideoFrameCost.measure("windows", engine) { seconds, until -> spin(seconds, until) }
         println(result.line)
+        // The last pictures are the counted ones; a few were taken before the counting began.
+        assertTrue(copying.size >= result.frames, "${copying.size} pictures timed of ${result.frames} counted")
+        println("fr96 frame cost windows: converting it into the bitmap ${spread(converting.takeLast(result.frames))}")
+        println("fr96 frame cost windows: copying it out of the bitmap ${spread(copying.takeLast(result.frames))}")
+        printCopyReference()
         assertTrue(result.overheadMs <= VideoFrameCost.BUDGET_MS, result.line)
     }
 

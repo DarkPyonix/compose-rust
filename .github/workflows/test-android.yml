@@ -50,6 +50,15 @@ jobs:
         working-directory: renderer/android/scrollprobe
         run: ../../kotlin build
 
+      - name: Keep the probe app
+        # Before the emulator, so it is there whatever the cases say. run-probe.sh takes it as
+        # its argument, for a measurement on a real phone (PROBE_SETS=nativeviewcost).
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-scroll-probe
+          path: renderer/android/scrollprobe/build/**/*.apk
+          if-no-files-found: error
+
       - name: Run the probe on an emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
