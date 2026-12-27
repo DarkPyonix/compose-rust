@@ -199,6 +199,33 @@ jobs:
             target
           key: ${{ steps.cache-1.outputs.cache-primary-key }}
 
+  rust-windows:
+    name: Run the Rust tests (windows-latest)
+    # The whole workspace's tests on Windows, which no other job runs there. Nothing here draws,
+    # so the crate's mock renderer stands in and no renderer has to be found.
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check symbolic links out as links
+        # Git for Windows checks them out as small text files unless told otherwise.
+        run: |
+          git config --global core.symlinks true
+          git config --global core.longpaths true
+
+      - uses: actions/checkout@v4
+
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal && rustup default "$RUST_TOOLCHAIN"
+
+      - name: Fetch the design systems the token test reads
+        run: ./scripts/fetch-design-systems.sh
+
+      - name: Run every test
+        run: cargo test --workspace --no-fail-fast --features compose-rust/mock-renderer
+
   bench:
     # The benchmark workspaces under compose-rust/benches/ are cargo workspaces of their own,
     # so the Rust job above never formats, lints or tests them. A job of its own keeps the
