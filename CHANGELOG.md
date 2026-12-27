@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Two parts of an application can show the same picture and let go of it apart
+
+`asset::hold` registers bytes and returns an `AssetHold`. The picture stays while any hold on the same bytes is left. Before, two parts that registered the same bytes shared one id, and `release_owned` from one took the picture from the other. `asset`, `register_owned` and their releases work as before when nothing holds the bytes.
+
+### An exported preview draws text in a font set aside
+
+A preview drawn without a window left text empty when its font came from `lazy_asset`, and reported success. The preview now carries those fonts. A window still asks for them when it needs them (#1387).
+
+### A grid or a row of empty items settles
+
+A `LazyGrid` or `LazyRow` whose items in view all measured nothing asked the application for one window after another for as long as it was on screen, and kept the window's thread busy. It now keeps the window it has, as `LazyColumn` does (#58).
+
 ### Cells of equal size, whatever is in them
 
 A weighted child that states a minimum on the axis it is stacked along gets that as its floor, where its content's minimum size used to win: `min_width(0.0).weight(1.0)` in a `Row` is CSS's `flex: 1; min-width: 0`, and `min_height` does the same in a `Column`. A child that states none still keeps its longest word (#1386).
