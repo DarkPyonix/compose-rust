@@ -117,6 +117,29 @@ import dev.darkpyonix.composerust.runtime.EventDispatcher
 import dev.darkpyonix.composerust.ui.node.TableError
 import dev.darkpyonix.composerust.ui.node.blurredShadow
 
+/** How many modifiers this list starts with that only move the node. */
+private fun List<ProtocolModifier>.leadingOffsets(): Int =
+    indexOfFirst { it !is ProtocolModifier.Offset && it !is ProtocolModifier.Empty }.let { if (it < 0) size else it }
+
+/**
+ * Moves a node by the offset [modifiers] start with. It is applied outside everything else the
+ * node has, so [toComposeModifier] is given the rest of the list, [afterLeadingOffset].
+ */
+internal fun Modifier.leadingOffset(modifiers: List<ProtocolModifier>): Modifier {
+    var moved = this
+    for (index in 0 until modifiers.leadingOffsets()) {
+        val offset = modifiers[index]
+        if (offset is ProtocolModifier.Offset) moved = moved.absoluteOffset(offset.x.dp, offset.y.dp)
+    }
+    return moved
+}
+
+/** The modifiers after the ones [leadingOffset] applies. */
+internal fun List<ProtocolModifier>.afterLeadingOffset(): List<ProtocolModifier> {
+    val leading = leadingOffsets()
+    return if (leading == 0) this else subList(leading, size)
+}
+
 /**
  * Rebuilds a Compose `Modifier` chain from the Host's modifier value list.
  *
@@ -255,13 +278,16 @@ internal fun List<ProtocolModifier>.toComposeModifier(
         }
     }
     // A node's pointer subscription listens over the whole node, so it goes ahead of everything
-    // else. A node drawn through a transform is the exception: there it goes just inside the
-    // last one, where Compose has already taken the pointer back through the transform, so
-    // the node is hit where it is drawn and the position is in its own untransformed box.
+    // else. A node with a transform, or an offset that is not at the start of the list, is the
+    // exception: there it goes just inside the last one, where Compose has already taken the
+    // pointer back through it, so the node is hit where it is drawn and the position is in its
+    // own box, before it was turned or moved.
     val pointerAfter = if (pointerEvents == null) {
         -1
     } else {
-        indexOfLast { it is ProtocolModifier.Transform || it is ProtocolModifier.Transform3D }
+        indexOfLast {
+            it is ProtocolModifier.Transform || it is ProtocolModifier.Transform3D || it is ProtocolModifier.Offset
+        }
     }
     // A hover that fades the node fades all of it, its surface included, so it goes
     // outside everything else this node draws.

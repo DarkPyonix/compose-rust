@@ -273,7 +273,12 @@ fun RenderNode(
     }
     // Outside everything else the node has, so the larger area is centred on the box the
     // node is drawn in and its neighbours are laid out against that box as before.
-    val profiled = measured.behindModal(behind).then(holdsFocus).sticky(node).minTouchTarget(node, dispatcher)
+    //
+    // An offset the node's modifiers start with goes outside all of it. What the node listens
+    // with, where it takes focus, what it draws round itself and where assistive technology
+    // finds it are then the box it is drawn in, wherever each of them goes in the chain.
+    val profiled = measured.behindModal(behind).then(holdsFocus).sticky(node)
+        .leadingOffset(node.modifiers).minTouchTarget(node, dispatcher)
     // A container that was given an `OnClick` is a button. One that was not is left
     // exactly as it was: no focus stop, no semantics, no pointer handling.
     // A node that also carries the `Clickable` modifier is already pressable there, once.
@@ -422,7 +427,7 @@ fun RenderNode(
     val pressScale = if (pressable) remember(nodeId) { PressScale() } else null
     val chain = requested
         .then(
-            ownModifiers.toComposeModifier(
+            ownModifiers.afterLeadingOffset().toComposeModifier(
                 nodeId,
                 dispatcher,
                 theme,
