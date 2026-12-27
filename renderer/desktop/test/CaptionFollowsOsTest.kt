@@ -18,12 +18,14 @@ import dev.darkpyonix.composerust.design.CaptionStyle
 import dev.darkpyonix.composerust.design.HostPlatform
 import dev.darkpyonix.composerust.design.ResolvedTheme
 import dev.darkpyonix.composerust.design.platformCaption
+import dev.darkpyonix.composerust.design.platformCaptionHeight
 import dev.darkpyonix.composerust.design.resolveTheme
 import dev.darkpyonix.composerust.protocol.ColorScheme
 import dev.darkpyonix.composerust.protocol.DesignSystem
 import dev.darkpyonix.composerust.protocol.HostEvent
 import dev.darkpyonix.composerust.protocol.Mutation
 import dev.darkpyonix.composerust.protocol.Theme
+import dev.darkpyonix.composerust.protocol.TitleBar
 import dev.darkpyonix.composerust.protocol.WidgetKind
 import dev.darkpyonix.composerust.runtime.ComposeRustContent
 import dev.darkpyonix.composerust.runtime.LocalWindowActions
@@ -182,6 +184,27 @@ class CaptionFollowsOsTest {
             assertNear(right - 138.dp, minimise.left, "$name's minimise button's left edge")
             assertNear(right - 92.dp, minimise.right, "$name's minimise button's right edge")
             assertEquals(Triple(32f, 0f, 138f), drawn.safeArea, "$name tells the Host the wrong safe area")
+        }
+    }
+
+    /**
+     * The default title bar is taller than a button. The buttons are at the top of it, where
+     * the window answers for them: with room above close, the corner of a maximised window
+     * would not close it.
+     */
+    @Test
+    fun fr19_5_windows_buttons_sit_at_the_top_of_a_taller_caption() {
+        val height = platformCaptionHeight(HostPlatform.Windows, TitleBar.Normal)
+        assertTrue(height > 32.dp, "the default caption is $height, no taller than a button, so this shows nothing")
+        for (system in APPLE + DesignSystem.Fluent) {
+            val drawn = draw(HostPlatform.Windows, system, WindowCaption(height = height), actions = true)
+            val name = "$system on Windows"
+            val top = drawn.window.top
+            for ((button, bounds) in listOf("minimise" to drawn.minimise, "maximise" to drawn.maximise, "close" to drawn.close)) {
+                checkNotNull(bounds) { "$name drew no $button button" }
+                assertNear(top, bounds.top, "$name's $button button's top")
+                assertNear(top + 32.dp, bounds.bottom, "$name's $button button's bottom")
+            }
         }
     }
 

@@ -1772,6 +1772,7 @@ internal object FluentRules : ComponentRules {
         // The window's outline belongs to the compositor here and the buttons are drawn at
         // the end this platform puts them, so there is no corner to come in from. What the
         // mode chooses is how tall the caption is.
+        buttonsAtTop = true,
         height = if (titleBar == TitleBar.Normal) TALL_CAPTION else PLAIN_CAPTION,
     )
 

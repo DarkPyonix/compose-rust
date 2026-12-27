@@ -120,7 +120,8 @@ internal fun WindowButtons(style: CaptionStyle, modifier: Modifier = Modifier) {
             .padding(horizontal = style.edgePadding)
             .height(style.buttonHeight),
         horizontalArrangement = Arrangement.spacedBy(style.spacing),
-        verticalAlignment = Alignment.CenterVertically,
+        // The row is as tall as the caption, which may be taller than a button.
+        verticalAlignment = if (style.buttonsAtTop) Alignment.Top else Alignment.CenterVertically,
     ) {
         order.forEach { button ->
             WindowButtonCell(

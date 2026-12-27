@@ -1041,6 +1041,11 @@ data class CaptionStyle(
     val pressed: Color = Color.Transparent,
     /** The fill under close while it is held, where the system reddens close on hover. */
     val closePressed: Color = Color.Transparent,
+    /**
+     * Whether the buttons sit at the top of a caption taller than they are, rather than in the
+     * middle of it. Windows keeps its own there, so the corner of a maximised window closes it.
+     */
+    val buttonsAtTop: Boolean = false,
 )
 
 /**
