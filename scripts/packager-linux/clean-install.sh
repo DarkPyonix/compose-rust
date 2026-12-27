@@ -18,7 +18,10 @@ download_failed() {
 install_deb() {
     apt-get install -y --no-install-recommends --simulate "$@" >/dev/null
     apt-get install -y --no-install-recommends --download-only "$@" || download_failed "apt could not fetch $*"
-    apt-get install -y --no-install-recommends --no-download "$@"
+    # Everything is in apt's cache by now, so nothing is fetched here. Not --no-download: apt
+    # takes the path of a .deb given as a file when it fetches it, and without that it stops
+    # at "Pathname to install is not absolute".
+    apt-get install -y --no-install-recommends "$@"
 }
 
 install_rpm() {
