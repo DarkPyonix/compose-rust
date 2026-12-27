@@ -6,10 +6,10 @@ import dev.darkpyonix.composerust.foundation.MediaEngine
 import dev.darkpyonix.composerust.foundation.MediaSourceSpec
 import dev.darkpyonix.composerust.protocol.MediaErrorCode
 import dev.darkpyonix.composerust.foundation.MediaPlatform
+import dev.darkpyonix.composerust.foundation.LentMediaFrame
 import dev.darkpyonix.composerust.foundation.MediaSystemCommands
 import dev.darkpyonix.composerust.ui.platform.AppleMediaEngine
 import dev.darkpyonix.composerust.ui.platform.AppleMediaSystem
-import dev.darkpyonix.composerust.ui.platform.PixelBufferFrame
 import dev.darkpyonix.composerust.foundation.drawVideoFrame
 import dev.darkpyonix.composerust.ui.platform.mediaFileExtension
 import platform.MediaPlayer.MPMediaItemPropertyPlaybackDuration
@@ -128,7 +128,7 @@ class AppleMediaTest {
                     drawVideoFrame(fresh, dev.darkpyonix.composerust.protocol.ContentScale.Fit)
                 }
                 frames++
-                mostWaiting = maxOf(mostWaiting, PixelBufferFrame.waiting)
+                mostWaiting = maxOf(mostWaiting, LentMediaFrame.waiting)
                 colour = centre(target)
             }
             frames >= 10 && near(colour, MediaFixtures.CLIP_SECOND_COLOUR)
@@ -188,8 +188,16 @@ class AppleMediaTest {
     @Test
     fun fr96_audio_player_plays_and_is_named() {
         val events = RecordedEvents()
+        val opening = TimeSource.Monotonic.markNow()
         val engine = opened(video = false, bytes = MediaFixtures.sound, events = events)
-        assertTrue("ready" in events.said, "said ${events.said}")
+        val inTime = "ready" in events.said
+        if (!inTime) {
+            // Still a failure. It has happened once on a hosted runner with no error from the
+            // player, so the log says whether the sound came late or not at all.
+            spin(30.0) { engine.poll(); "ready" in events.said || events.failure != null }
+            println("fr96 sound macos: late, said ${events.said} ${events.failureMessage.orEmpty()} after ${opening.elapsedNow()}")
+        }
+        assertTrue(inTime, "ready within 5 s; said ${events.said} ${events.failureMessage.orEmpty()} after ${opening.elapsedNow()}")
         assertTrue(abs(engine.durationMs - MediaFixtures.SOUND_DURATION_MS) <= 80, "length ${engine.durationMs}")
         engine.seek(1500)
         spin(2.0) { engine.poll(); abs(engine.positionMs - 1500) <= 100 }

@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas
@@ -35,6 +36,7 @@ import dev.darkpyonix.composerust.foundation.MediaTransportControls
 import dev.darkpyonix.composerust.foundation.WindowsMediaSession
 import dev.darkpyonix.composerust.foundation.BitmapMediaFrame
 import dev.darkpyonix.composerust.foundation.MediaFrame
+import dev.darkpyonix.composerust.foundation.LentMediaFrame
 import dev.darkpyonix.composerust.foundation.SkiaMediaFrame
 import dev.darkpyonix.composerust.foundation.drawVideoFrame
 import dev.darkpyonix.composerust.foundation.formatMediaTime
@@ -42,6 +44,7 @@ import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageInfo
+import org.jetbrains.skia.PictureRecorder
 import dev.darkpyonix.composerust.protocol.ColorScheme
 import dev.darkpyonix.composerust.protocol.ContentScale
 import dev.darkpyonix.composerust.protocol.DesignSystem
@@ -595,6 +598,36 @@ class MediaPlayerTest {
         println("fr96 1080p frame draw: ${"%.3f".format(perFrameMs)} ms per frame")
         assertNotNull(perFrameMs)
         assertTrue(perFrameMs < 33.3 * 0.10, "a 1080p frame took $perFrameMs ms; the budget is 3.33 ms")
+    }
+
+    /**
+     * A player's memory stays lent while a recorded picture still draws the frame, and one
+     * call longer, because Skia may read it until the pass that draws the picture is over.
+     */
+    @Test
+    fun fr96_a_lent_frame_goes_back_once_nothing_draws_it() {
+        val info = ImageInfo(8, 8, ColorType.BGRA_8888, ColorAlphaType.OPAQUE)
+        var givenBack = 0
+        val frame = LentMediaFrame(Image.makeRaster(info, ByteArray(8 * 8 * 4), 8 * 4)) { givenBack++ }
+        val recorder = PictureRecorder()
+        val canvas = recorder.beginRecording(org.jetbrains.skia.Rect.makeWH(8f, 8f)).asComposeCanvas()
+        CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, canvas, Size(8f, 8f)) {
+            drawVideoFrame(frame, ContentScale.Fit)
+        }
+        val picture = recorder.finishRecordingAsPicture()
+
+        frame.retire()
+        repeat(5) { LentMediaFrame.freeUnused() }
+        assertEquals(0, givenBack, "a picture still draws the frame")
+
+        picture.close()
+        recorder.close()
+        LentMediaFrame.freeUnused()
+        assertEquals(0, givenBack, "the pass that drew the picture may still read it")
+        LentMediaFrame.freeUnused()
+        assertEquals(1, givenBack, "nothing reads it any more")
+        LentMediaFrame.freeUnused()
+        assertEquals(1, givenBack, "it goes back once")
     }
 
     /** A video frame of one colour, as the fake engine hands it over. */

@@ -121,8 +121,43 @@ sys.exit(1 if failures else 0)
 PY
 }
 
-if nfr16_release_gate_needs_every_job_unless_promoted; then
+# A job that still runs on a promoted tag cannot take what a skipped build would have made.
+# The HiDPI check once asked for the kit windows-static uploads whether or not that job ran, so
+# a promoted tag would have ended red, and a red run does not start the crates.io publication.
+nfr16_jobs_of_a_promoted_tag_take_the_promoted_renderer() {
+    python3 -I - "$workflow" <<'PY'
+import re, sys
+
+text = open(sys.argv[1]).read().split("\njobs:\n", 1)[1]
+parts = re.split(r"(?m)^  ([\w-]+):[ \t]*$", text)
+kit = "windows-static-renderer-kit"
+promoted_kit = "compose-rust-renderer-${{ github.ref_name }}-windows-x64"
+failures = seen = 0
+for name, body in zip(parts[1::2], parts[2::2]):
+    head, _, steps = body.partition("\n    steps:\n")
+    if "needs.changed.outputs.promoted != 'true'" in head:
+        continue
+    steps = re.split(r"(?m)^      - ", steps)
+    takes = [s for s in steps if "actions/download-artifact" in s and re.search(rf"name: {kit}\s", s)]
+    for step in takes:
+        seen += 1
+        guarded = re.search(r"if: .*needs\.changed\.outputs\.promoted != 'true'", step)
+        instead = [s for s in steps if "actions/download-artifact" in s and promoted_kit in s
+                   and re.search(r"if: .*needs\.changed\.outputs\.promoted == 'true'", s)]
+        ok = bool(guarded) and len(instead) == 1
+        print(("ok   - " if ok else "FAIL - ") + f"{name} takes the promoted Windows renderer when its build was skipped")
+        failures += not ok
+if not seen:
+    print("FAIL - no job takes the Windows kit; this check reads nothing")
+    failures += 1
+sys.exit(1 if failures else 0)
+PY
+}
+
+status=0
+nfr16_release_gate_needs_every_job_unless_promoted || status=1
+nfr16_jobs_of_a_promoted_tag_take_the_promoted_renderer || status=1
+if [[ "$status" == 0 ]]; then
     echo "all passed"
-else
-    exit 1
 fi
+exit "$status"

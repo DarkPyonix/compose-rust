@@ -113,6 +113,27 @@ def _read_toml(path):
         raise PackagingError(f"{path} is not valid TOML: {error}") from error
 
 
+def _macos_table(dioxus):
+    return {**dioxus.get("macos", {}), **dioxus.get("bundle", {}).get("macos", {})}
+
+
+def bundle_facts(dioxus):
+    """The `AppMetadata` fields that only a parsed Dioxus.toml states, for every packager that
+    makes a macOS bundle: package-macos and package-velopack.py."""
+    bundle = dioxus.get("bundle", {})
+    copyright_text = bundle.get("copyright")
+    if copyright_text is None and bundle.get("publisher"):
+        copyright_text = f"Copyright {bundle['publisher']}"
+    return {
+        "minimum_system_version": _macos_table(dioxus).get(
+            "minimum_system_version", DEFAULT_MINIMUM_SYSTEM_VERSION
+        ),
+        "copyright": copyright_text,
+        "category": category_type(bundle.get("category")),
+        "description": bundle.get("short_description"),
+    }
+
+
 def load(manifest_dir, *, executable=None, version=None, build=None):
     """Metadata for the project at `manifest_dir`, with explicit overrides applied last."""
     manifest_dir = Path(manifest_dir)
@@ -135,7 +156,7 @@ def load(manifest_dir, *, executable=None, version=None, build=None):
 
     application = dioxus.get("application", {})
     bundle = dioxus.get("bundle", {})
-    macos = {**dioxus.get("macos", {}), **bundle.get("macos", {})}
+    macos = _macos_table(dioxus)
 
     identifier = bundle.get("identifier")
     if not identifier:
@@ -167,10 +188,6 @@ def load(manifest_dir, *, executable=None, version=None, build=None):
         if fallback.exists():
             icon = fallback
 
-    copyright_text = bundle.get("copyright")
-    if copyright_text is None and bundle.get("publisher"):
-        copyright_text = f"Copyright {bundle['publisher']}"
-
     metadata = AppMetadata(
         name=name,
         display_name=name,
@@ -178,13 +195,8 @@ def load(manifest_dir, *, executable=None, version=None, build=None):
         executable=executable,
         version=version,
         build=build or version,
-        minimum_system_version=macos.get(
-            "minimum_system_version", DEFAULT_MINIMUM_SYSTEM_VERSION
-        ),
-        copyright=copyright_text,
-        category=category_type(bundle.get("category")),
-        description=bundle.get("short_description"),
         icon=icon,
+        **bundle_facts(dioxus),
     )
     check_bundle_version("CFBundleShortVersionString", metadata.version)
     check_bundle_version("CFBundleVersion", metadata.build)

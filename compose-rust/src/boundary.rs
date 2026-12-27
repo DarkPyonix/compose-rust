@@ -1284,7 +1284,21 @@ impl Host {
             return Err(ProtocolError::InvalidValueKind(0));
         }
         let _dispatch_guard = EventDispatchGuard::enter();
-        let result = self.runtime.handle_event(&event)?;
+        let result = match self.runtime.handle_event(&event) {
+            Ok(result) => result,
+            // A platform view that had the focus gives it back when its node is removed, and
+            // by then the handler went with the node. Nobody is left to tell, which is no
+            // fault of the Renderer's.
+            Err(_)
+                if matches!(
+                    event.payload,
+                    EventPayload::NativeViewFocus { focused: false }
+                ) =>
+            {
+                return self.empty_batch();
+            }
+            Err(error) => return Err(error),
+        };
         self.render_and_finish(result)
     }
 

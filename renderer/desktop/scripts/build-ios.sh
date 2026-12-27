@@ -131,8 +131,9 @@ done
     "fix: cd $PROJECT_DIR && ./kotlin build -m ios"
 
 output="$OUT_DIR/$LIBRARY_NAME"
-entry_source="$PROJECT_DIR/staticlib/src/IosEntryPoints.kt"
-[[ -f "$entry_source" ]] || die "missing $entry_source"
+# Every source of the module: one left out here is missing from the archive.
+entry_sources=("$PROJECT_DIR"/staticlib/src/*.kt)
+[[ -f "${entry_sources[0]}" ]] || die "no Kotlin source in $PROJECT_DIR/staticlib/src"
 
 echo "==> konanc -produce static ($konan_target, $build_type)"
 library_args=("-library=$klib")
@@ -152,7 +153,7 @@ while IFS= read -r line; do library_args+=("-library=$line"); done < "$libraries
     -opt-in kotlin.experimental.ExperimentalNativeApi \
     -opt-in kotlin.native.SymbolNameIsInternal \
     "${library_args[@]}" \
-    "$entry_source" \
+    "${entry_sources[@]}" \
     -o "$output" 2>&1 | tee "$LOG_DIR/$amper_platform-link.log"
 
 archive="$output.a"
@@ -181,7 +182,7 @@ nm -g "$archive" >"$symbols_file" 2>/dev/null || true
 for symbol in compose_rust_renderer_run compose_rust_renderer_request_frame compose_rust_renderer_measure; do
     grep -q " T _$symbol\$" "$symbols_file" ||
         die "$archive does not export $symbol" \
-            "Check the @CName annotations in staticlib/src/IosEntryPoints.kt."
+            "Check the @CName annotations in staticlib/src."
 done
 
 echo

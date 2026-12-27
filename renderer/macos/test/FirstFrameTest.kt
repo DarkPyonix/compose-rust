@@ -12,7 +12,6 @@ import platform.AppKit.NSApplication
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
-import kotlin.test.fail
 
 /**
  * A window that has just opened draws its first frame without waiting for its display clock.
@@ -24,6 +23,10 @@ import kotlin.test.fail
  *
  * The window is opened the way the renderer opens one, and the run loop never turns, so no
  * display clock tick can be what drew the frame. The window itself has to draw it.
+ *
+ * How long it took is printed and not judged. Most of it is paid by the first start of a program
+ * on a machine, and CI's virtual machines take from a quarter of a second to over two. Start-up
+ * time is judged on a real Mac, with scripts/bench/macos-start.py.
  */
 class FirstFrameTest {
 
@@ -34,16 +37,9 @@ class FirstFrameTest {
             // No turn of the run loop since the window opened: nothing the display clock does
             // can have drawn this frame.
             val frame = assertNotNull(opened.drawn, "the window opened without drawing its first frame")
-            if (opened.totalMillis >= FIRST_FRAME_BOUND_MILLIS) {
-                // A second window tells what every window costs from what the process pays once.
-                openWindow { second ->
-                    fail(
-                        "the first frame took ${opened.totalMillis} ms, more than " +
-                            "$FIRST_FRAME_BOUND_MILLIS ms: ${opened.phases}; " +
-                            "a second window: ${second.phases}",
-                    )
-                }
-            }
+            println("first frame, first window: ${opened.phases}")
+            // A second window tells what every window costs from what the process pays once.
+            openWindow { second -> println("first frame, second window: ${second.phases}") }
             val measured = opened.window.measure()
             assertEquals(measured.width to measured.height, frame)
         }
@@ -136,13 +132,9 @@ class FirstFrameTest {
         private val shownMillis: Long,
         private val reachedMillis: Map<String, Long>,
     ) {
-        val totalMillis = madeMillis + contentMillis + shownMillis
-        val phases = "window $madeMillis ms, content $contentMillis ms, shown $shownMillis ms " +
+        val phases = "${madeMillis + contentMillis + shownMillis} ms: window $madeMillis ms, content $contentMillis ms, shown $shownMillis ms " +
             reachedMillis.entries.joinToString(prefix = "(from the start: ", postfix = ")") { (part, at) ->
                 "$part at $at ms"
             }
     }
 }
-
-/** Well under the quarter second after which the Host stops waiting for the clock. */
-private const val FIRST_FRAME_BOUND_MILLIS = 200L

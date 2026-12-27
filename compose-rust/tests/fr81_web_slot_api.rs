@@ -22,8 +22,10 @@ fn fr81_web_slot_api_has_the_specified_signatures() {
 
 #[test]
 fn fr81_web_slot_api_exists_only_in_a_browser_build_with_web_dom() {
+    // Git for Windows may have checked the source out with CRLF line ends.
+    let ui = UI.replace("\r\n", "\n");
     assert!(
-        UI.contains("#[cfg(all(feature = \"web-dom\", target_arch = \"wasm32\"))]\npub mod web;"),
+        ui.contains("#[cfg(all(feature = \"web-dom\", target_arch = \"wasm32\"))]\npub mod web;"),
         "ui::web is compiled only for wasm32 with the web-dom feature"
     );
     assert!(

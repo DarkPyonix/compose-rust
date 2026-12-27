@@ -27,7 +27,6 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import kotlin.math.abs
-import androidx.compose.ui.text.platform.SkiaDataFont
 import androidx.compose.ui.text.platform.SystemFont
 import org.jetbrains.skia.AnimationFrameInfo
 import org.jetbrains.skia.Bitmap
@@ -183,10 +182,11 @@ internal fun rewriteSkiaEllipseGradients(bytes: ByteArray): ByteArray {
  * identity, so two weights of one typeface stay two faces: named by the family name the
  * file gives, the second weight registered would have drawn as the first.
  *
- * The file is copied into Skia once, here, and every typeface Compose makes for the face
- * refers to that copy, including the ones it makes again after its own typeface cache lets
- * an entry go. Nothing keeps [bytes] after this returns: a font that read them would keep
- * them in the Kotlin heap for as long as the face is registered, beside Skia's copy.
+ * The file is copied into Skia once, here, and every typeface Compose makes for the face is
+ * made from that copy ([skiaFileFont]), including the ones it makes again after its own
+ * typeface cache lets an entry go. Nothing keeps [bytes] after this returns: a font that read
+ * them would keep them in the Kotlin heap for as long as the face is registered, beside
+ * Skia's copy.
  *
  * The glyph table is read out of the `cmap` table into a compact range array and the
  * validation typeface is closed right away. Compose reads the copy through [SkiaFontFile],
@@ -224,7 +224,7 @@ internal fun decodeFontAsset(bytes: ByteArray): Asset.Font? {
             }
         }.sorted()
         val fonts = weights.map { w ->
-            SkiaDataFont(
+            skiaFileFont(
                 identity = "$baseIdentity-w$w",
                 getData = file::read,
                 weight = FontWeight(w),
@@ -238,7 +238,7 @@ internal fun decodeFontAsset(bytes: ByteArray): Asset.Font? {
             face = Asset.Font.Face(primary, weight, italic, glyphs::contains, fonts, file),
         )
     }
-    val font = SkiaDataFont(
+    val font = skiaFileFont(
         identity = baseIdentity,
         getData = file::read,
         weight = FontWeight(weight),

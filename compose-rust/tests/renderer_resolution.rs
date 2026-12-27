@@ -927,7 +927,12 @@ fn nfr10_a_renderer_reached_by_a_relative_path_is_named_absolutely() {
     );
     assert!(resolved.ends_with("dist/lib"));
 
-    let already = Path::new("/somewhere/lib");
+    // A path with no drive is relative to the current drive on Windows.
+    let already = Path::new(if cfg!(windows) {
+        "C:/somewhere/lib"
+    } else {
+        "/somewhere/lib"
+    });
     assert_eq!(
         renderer_dir::absolute(already),
         already,

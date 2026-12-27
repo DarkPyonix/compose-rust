@@ -2307,7 +2307,7 @@ tag 12, 44바이트: handler_id: u64, text: (offset, len), action: (offset, len)
 3. 번들의 이름, 식별자, 설명은 샘플 설정과 일치하고 아이콘이 포함됩니다. 잘못된 입력은 어떤 파일도 쓰기 전에 거부하고, 빠진 스토어 사실(`[linux.store] license`, `homepage`, `[bundle] identifier`, `--exec`, `--version` 등)은 설정해야 할 키 이름을 알려 줍니다(fr22_6_3_bad_values_are_refused_before_any_file_is_written, fr22_6_3_missing_store_facts_name_the_key_to_set). Velopack이 만드는 직접 배포 패키지에서는 vpk가 쓰는 자리가 있습니다. Linux `.AppImage`의 desktop 항목 `Comment`는 vpk가 제목과 버전으로 쓰므로, 그 형식에서는 이름(`Name`)과 아이콘(`Icon`)을 확인하고 설명은 같은 샘플의 `.deb`, `.rpm`, Flatpak의 메타데이터로 확인합니다. `Setup.exe`와 `.msi`는 내용물 대신 형식(Windows 실행 파일, Windows Installer 데이터베이스)을 확인하고, 그 안에 들어가는 앱은 전체 `.nupkg`의 `.nuspec`(id, 제목, 버전, 주 실행 파일, 채널)과 `lib/app/`의 실행 파일로 확인합니다. 샘플마다 Velopack 채널은 `<sample>-<target>`이어서, 한 릴리스에 모든 샘플과 대상의 갱신 피드(`releases.<sample>-<target>.json`)가 겹치지 않고 함께 놓입니다. 스토어 `.pkg`의 앱에는 Velopack 갱신기가 없습니다(스토어가 갱신합니다).
 4. MSIX는 서명되지 않은 패키지로 생성됩니다. 설치에는 개발자 모드 또는 신뢰된 인증서로 다시 서명하는 절차가 필요함을 릴리스에 알립니다. 실제 설치 확인은 Windows 환경에서 수동으로 합니다.
 5. 위 표의 형식마다 아티팩트를 만들고 체크섬을 기록합니다. 형식이 `.dmg`, `.pkg`, `.deb`, `.rpm`, `Setup.exe`, `.msi`, Flatpak 중 무엇이든 번들은 애플리케이션의 프로그램과 아이콘, 메타데이터만 담습니다. 샘플은 프로그램이 하나입니다. 프로그램이 여럿인 애플리케이션은 한 폴더에 모아 `packager-linux`에 넘깁니다(`--payload`). `.deb`와 `.rpm`은 그 폴더 바로 아래의 프로그램을 모두 `/usr/bin`에 설치합니다. 설치하지 않을 것(폴더, 실행 권한이 없는 파일, 공유 라이브러리)이 있으면 그 이름을 알리고, 어떤 파일도 쓰기 전에 거부합니다. 애플리케이션이 시작하는 프로그램이 패키지에서 조용히 빠지지 않게 하기 위해서입니다. [leader 승인] (darkpyonix leader, 2026-12-27, #1320) (fr22_6_5_deb_and_rpm_install_every_program_of_the_payload, fr22_6_5_deb_and_rpm_refuse_what_they_would_leave_out). CI가 아티팩트의 존재와 내용물 목록, 체크섬 기록을 검사합니다.
-6. `.deb`와 `.rpm`은 각각 `dpkg-deb --info`와 `rpm -qp --info`로 이름, 버전, 설명이 샘플 설정과 일치하는지 CI에서 확인합니다. 실제 설치와 실행은 해당 배포판에서 수동으로 확인합니다.
+6. `.deb`와 `.rpm`은 각각 `dpkg-deb --info`와 `rpm -qp --info`로 이름, 버전, 설명이 샘플 설정과 일치하는지 CI에서 확인합니다. 두 패키지는 프로그램에 필요한 패키지를 적습니다. 공유 라이브러리는 프로그램 파일에서 읽습니다. `.rpm`은 `rpmbuild`가, `.deb`는 `packager-linux`가 부르는 `dpkg-shlibdeps`가 읽으며, `.deb`의 `Depends`에는 프로그램 전부의 것과 가장 낮은 glibc 버전이 들어갑니다. 읽을 수 없으면(도구가 없거나, 어느 패키지의 것인지 모르는 라이브러리가 있으면) 그 이유를 알리고 어떤 파일도 쓰기 전에 거부합니다. 실행 중에 여는 라이브러리는 파일에 적혀 있지 않으므로 애플리케이션이 `Dioxus.toml`에 더합니다. `.deb`는 dx의 `[bundle.deb] depends`이고, dx에 키가 없는 `.rpm`은 `[linux.store] rpm_requires`입니다. [leader 승인] (darkpyonix leader, 2026-12-27, compose-rust#1323) (fr22_6_6_deb_depends_on_the_libraries_of_its_programs, fr22_6_6_deb_is_refused_when_its_libraries_cannot_be_read, fr22_6_6_an_application_adds_packages_for_deb_and_rpm). CI는 계산기의 두 패키지를 아무것도 더하지 않은 Ubuntu와 Fedora에 설치하고, 빠진 라이브러리가 없는지와 창이 뜨는지 확인합니다. 데스크톱 환경이 있는 실제 배포판의 설치와 실행은 수동으로 확인합니다.
 7. 세 OS의 직접 배포 패키지는 Velopack으로 만들고, 이전 버전에서 새 버전으로 가는 델타 패키지와 갱신 피드(nupkg 전체와 델타, `releases.{channel}.json`)를 함께 만듭니다. CI는 Velopack Rust SDK를 쓰는 작은 앱(`scripts/tests/velopack-fixture`)을 1.0.0과 1.0.1로 두 번 패키징하고(두 번째는 첫 번째의 전체 패키지를 두고 만들어 델타가 생깁니다), 각 OS에서 1.0.0을 설치해 1.0.1 피드로 갱신한 뒤 다시 실행해 1.0.1이 나오는지 봅니다. Windows는 `Setup.exe`, 전체와 델타 nupkg, `releases.win.json`, `.msi`가 생기는지 보고, `Setup.exe --silent`로 `%LocalAppData%\<packId>`에 설치한 1.0.0이 델타 하나로 1.0.1이 되는 것을 확인합니다(fr22_6_7_windows_setup_installs_and_a_delta_update_applies). Linux는 1.0.0 `.AppImage`가 갱신 뒤 같은 경로에서 1.0.1로 바뀌는 것을 확인합니다(fr22_6_7_linux_appimage_replaces_itself_with_the_update). macOS는 12번이 확인합니다. vpk에 넘기는 명령과 피드 읽기는 packager 단위 테스트가 봅니다(fr22_6_7_the_packager_builds_vpk_commands_and_reads_the_feed). macOS(`.dmg`에서 복사한 앱)와 Linux(`.AppImage`)는 기기에 이전 전체 패키지가 없어 첫 갱신을 전체 패키지로 받고, 델타는 그다음 갱신부터 쓰입니다. 이 두 번째 갱신은 CI가 확인하지 않습니다. 창이 있는 실제 앱이 갱신되어 다시 뜨는 것은 각 OS의 실제 기기에서 수동으로 확인합니다. Windows `.msi`는 `PerUser` 기본과 `PerMachine` 선택 설치가 각각 되는지도 Windows에서 수동으로 확인합니다. Linux `.AppImage`에는 zsync 갱신 정보가 없습니다.
 8. macOS `.pkg`는 Mac App Store 제출 형식으로 만들며, 구조와 메타데이터는 `pkgutil --check-signature`와 `pkgutil --payload-files`로 CI에서 확인합니다. 스토어 제출과 승인은 Apple 계정이 있는 환경에서 수동으로만 확인할 수 있습니다.
 9. Flatpak은 Flathub용 매니페스트로 만들고(런타임은 `org.freedesktop.Platform`/`Sdk` 25.08입니다. 26.08은 Flathub의 appstream 목록에는 있으나 `flathub` 원격에 ref가 아직 없어 설치되지 않으므로, 설치되는 가장 새 런타임을 씁니다)  `flatpak-builder`로 빌드되는 것을 CI에서 확인합니다. 설치와 실행은 수동으로 확인합니다. 패키지 메타데이터는 같은 입력에서 같은 출력을 만듭니다. 릴리스 날짜는 현재 시각이 아니라 `SOURCE_DATE_EPOCH` 같은 주어진 값(없으면 빌드 사실의 시각)에서 정해지고, 해석할 수 없는 값은 안전한 기본으로 떨어집니다(Flathub 제출 요건, fr22_6_9_release_dates_are_reproducible). Linux 애플리케이션 식별자는 Flatpak과 D-Bus 이름 규칙(점으로 나뉜 세 요소 이상, 요소는 숫자로 시작하지 않음, 앞쪽 요소에는 `-` 금지, 특수문자 금지)을 따르며 어긋나면 만들지 않습니다(fr22_6_9_application_ids_follow_flatpak_and_dbus_rules).
@@ -2512,7 +2512,9 @@ E2를 기본 경로로 삼으면 KSP가 Rust 열거형, Dioxus element, 컴포�
 - 14.1이 정한 것을 뒤집지 않습니다. 흉내 낸 반투명을 "Liquid Glass를 구현했다"고 말하지 않는다는 규칙은 그대로이고, 이것은 그 주장이 아니라 흐림을 말할 어휘입니다.
 - 수용 기준: 같은 `Material(Regular)` 선언이 여섯 시스템에서 서로 다른 픽셀을 냅니다. 흐림을 지원하지 않는 환경에서 대비를 지키는 불투명 대체가 나옵니다(14.1의 3번 그대로).
 
-#### 23.3.1 앱이 고르는 흐림: `Backdrop` (`Agreed`, 이슈 #300, [leader, 2026-11-22])
+#### 23.3.1 앱이 고르는 흐림: `Backdrop` (`Done`, 이슈 #300, [leader, 2026-11-22])
+
+> **검증 기록(#58, 2026-12-27).** 수용 기준 1은 양쪽의 `fr23_3_1_backdrop_round_trips`와 `fr23_3_1_backdrop_values_out_of_range_are_a_protocol_error`, 2는 `fr23_3_1_backdrop_blurs_the_same_on_every_design_system`, 3은 `fr23_3_1_reduced_transparency_draws_the_tint_only`, 4는 `fr23_3_1_backdrop_wins_over_material`이 확인합니다. CI 실행 52033023908의 JVM과 Rust(ubuntu) 작업에서 통과했고, 그 커밋의 `renderer/`와 `compose-rust/`는 develop `4beeed855`와 같습니다. 그리기는 JVM에서만 확인했습니다.
 
 `Material(role)`은 흐림을 디자인 시스템에 맡깁니다. Material 3는 불투명한 색을 칠하므로, 모든 플랫폼에서 Liquid Glass처럼 보여야 하는 앱의 떠 있는 막대, 위 막대, 팝오버, 시트는 그 모습을 말할 수 없습니다. 색에서 `Paint::Role`이 기본이고 `Paint::Literal`이 탈출구이듯(FR-41.2의 같은 논리), 흐림에도 역할 옆에 값으로 말하는 탈출구를 둡니다.
 
@@ -2542,7 +2544,9 @@ E2를 기본 경로로 삼으면 KSP가 Rust 열거형, Dioxus element, 컴포�
 - 접근성: 시스템이 모션 감소를 요청하면 Renderer가 모든 역할을 `Instant`로 해석합니다. Host는 관여하지 않습니다(D5).
 - 수용 기준: `Motion(Standard)`을 단 노드의 보임 전환이 여섯 시스템에서 서로 다른 길이로 끝납니다. 모션 감소가 켜진 상태에서는 여섯 모두 한 프레임 안에 끝납니다. 정상 상태 할당이 없습니다.
 
-#### 24.1 크기 모션이 끝났음을 알림 (이슈 #315,)
+#### 24.1 크기 모션이 끝났음을 알림 (`Done`, 이슈 #315)
+
+> **검증 기록(#58, 2026-12-27).** 수용 기준 1부터 7은 각 기준에 적은 시험이 확인하고, 8은 `fr24_motion_finished_reports_once_with_the_final_size`가 일곱 시스템을 모두 돌며 확인합니다. CI 실행 52033023908의 JVM과 Rust(ubuntu) 작업에서 통과했고, 그 커밋의 `renderer/`와 `compose-rust/`는 develop `4beeed855`와 같습니다.
 
 요청한 쪽: dioxus-compose의 `AnimatedVisibility`(그쪽 FR-24.1). 숨기는 자식은 높이가 다 접힌 **뒤에** 트리에서 빼야 합니다. 지금은 페이드와 슬라이드가 끝나면 자식을 빼고 그다음 높이가 접히므로, 접히는 동안 빈 자리가 보입니다. 접힘이 언제 끝나는지는 그 애니메이션을 돌리는 Renderer만 압니다.
 
@@ -2680,10 +2684,10 @@ FR-20은 창의 크기를 답합니다. 이것은 특정 노드의 크기를 답
 - **구독한 노드만 비용을 냅니다.** `Modifier::ObserveSize`가 붙은 노드에만 측정 구독이 붙습니다. 아무도 구독하지 않은 트리는 지금과 한 바이트도 다르지 않아야 하고, 그것이 이 요구사항의 첫 번째 수용 기준입니다.
 - 이벤트는 FR-20이 만든 것을 그대로 씁니다. `node_id`가 0이면 창이고, 아니면 그 노드입니다. 두 번째 전달 수단을 만들지 않습니다.
 - 크기 클래스도 같은 규칙으로 계산해 실어 보냅니다. 노드에게도 "좁다"와 "넓다"는 창에서와 같은 뜻이고, 폭 클래스와 높이 클래스가 FR-20.3의 한 레코드에 같이 실립니다.
-- `Modifier::ObserveSize { handler_id }`가 모디파이어 목록의 태그 16으로 들어갑니다. Host가 구독 id를 발급해 이 모디파이어에 싣고, Renderer는 그 노드가 클래스를 넘을 때 그 노드의 `node_id`와 그 id를 `handler_id`로 실어 보냅니다. 구독 하나가 곧 핸들러 하나이므로, 노드가 트리에서 사라질 때 그 노드의 핸들러가 사라지는 기존 규칙이 구독도 함께 없앱니다. 구독을 따로 지우는 절차는 없습니다.
+- `Modifier::ObserveSize { token }`이 모디파이어 목록의 태그 16으로 들어갑니다. `token`은 앱이 그 노드를 부르는 이름이고, 핸들러 id가 아닙니다. Renderer는 그 노드가 클래스를 넘을 때 `node_id`를 싣고 `handler_id`는 0으로 보냅니다. Host는 `node_id`로 그 노드의 토큰을 찾아 크기를 알립니다. 노드 하나에 구독은 하나이므로 `node_id`만으로 충분합니다. 노드가 트리에서 사라지면 Host가 토큰도 함께 지우고, 그 뒤에 온 크기 이벤트는 아무것도 바꾸지 않습니다. 구독을 따로 지우는 절차는 없습니다. [leader 승인] (darkpyonix leader, 2026-12-27, #58)
 - 보내는 시점의 규칙은 FR-20.4와 같습니다. 노드마다 마지막으로 보낸 폭 클래스와 높이 클래스를 하나씩 들고 비교하며, 시작값은 창과 같이 `Compact`입니다. 처음 측정은 클래스와 관계없이 늘 한 번 보냅니다(이슈 #538). 노드가 놓인 자리의 크기를 처음부터 알아야 하는 앱(dioxus-compose의 HTML 페이지)이 그 보고로 첫 배치를 정합니다. 그 뒤로는 마지막으로 보낸 클래스와 비교합니다.
 - 구독하지 않은 노드는 모디파이어 목록에 이 항목이 없으므로, 측정 콜백도 마지막 클래스를 담을 자리도 생기지 않습니다.
-- **크기 변화도 받는 노드**(이슈 #538): `Modifier::ObserveSize { handler_id, every_dp: bool }`로 옵트인하면 같은 클래스 안에서도 폭이나 높이를 정수 dp로 반올림한 값이 바뀔 때마다 이벤트를 보냅니다(FR-20.8과 같은 반올림 규칙입니다). 한 프레임에 여러 번 바뀌어도 마지막 크기로 한 번만 보냅니다. 기본값은 `false`이고, 끈 노드의 동작은 지금과 같습니다. 수정자 와이어가 바뀌므로 스키마 해시가 움직입니다. 수용 기준: `every_dp` 노드를 520dp에서 580dp로 넓히면 같은 클래스 안에서도 마지막 크기로 한 번 보고합니다(fr28_every_dp_node_reports_a_resize_inside_one_class). 처음 측정은 어느 노드든 한 번 보고합니다(fr28_first_measurement_always_reports).
+- **크기 변화도 받는 노드**(이슈 #538): `Modifier::ObserveSize { token, every_dp: bool }`로 옵트인하면 같은 클래스 안에서도 폭이나 높이를 정수 dp로 반올림한 값이 바뀔 때마다 이벤트를 보냅니다(FR-20.8과 같은 반올림 규칙입니다). 한 프레임에 여러 번 바뀌어도 마지막 크기로 한 번만 보냅니다. 기본값은 `false`이고, 끈 노드의 동작은 지금과 같습니다. 수정자 와이어가 바뀌므로 스키마 해시가 움직입니다. 수용 기준: `every_dp` 노드를 520dp에서 580dp로 넓히면 같은 클래스 안에서도 마지막 크기로 한 번 보고합니다(fr28_every_dp_node_reports_a_resize_inside_one_class). 처음 측정은 어느 노드든 한 번 보고합니다(fr28_first_measurement_always_reports).
 - 수용 기준: 구독이 하나도 없는 트리의 프레임당 경계 호출 수가 FR-20만 있을 때와 같습니다. 구독한 노드의 폭이 클래스 경계를 넘으면 이벤트가 한 번 오고, 같은 클래스 안에서 바뀌는 동안에는 오지 않습니다. 노드가 트리에서 사라지면 구독도 사라집니다.
 - **토큰으로 노드 찾기**(이슈 #1117): 컴포지션을 감싸는 런타임(dioxus-compose의 `DioxusView`)은 컴포저블이 `observe_size`에 준 토큰으로 그 노드를 찾아 자기 트리를 그 아래에 씁니다. `Recomposer::observed_nodes()`는 `ObserveSize`가 붙은 노드를 `(node_id, token)`으로 모두 node_id 순서대로 돌려주고, 트리에서 사라진 노드는 그 프레임 뒤로 돌려주지 않습니다. 약속은 셋입니다. 컴포저블은 그 노드 아래에 어느 재구성에서도 자식을 내지 않습니다(컴포지션의 `Insert`와 `Move` 위치는 자기 자식만 세기 때문입니다). 다른 쪽은 컴포지션이 할당하지 않는 노드 id만 씁니다. 컴포지션이 노드를 지우면 렌더러가 그 아래 남의 트리도 함께 지우고 따로 알리지 않으므로, 다른 쪽은 `observed_nodes()`에서 노드가 빠진 것으로 알아챕니다. 수용 기준: 토큰을 준 노드가 `observed_nodes()`에 그 토큰과 함께 나오고, 노드가 컴포지션에서 빠진 뒤에는 나오지 않습니다(fr28_observed_nodes_name_the_node_a_token_is_on).
 
@@ -3425,7 +3429,7 @@ Notification::new("세션이 끝났습니다")
 > - 39.4.5 effect: `fr39_effects_run_after_composition_restart_on_a_new_key_and_clean_up_when_they_leave`.
 > - 39.4.6 같은 와이어: `fr39_a_composable_application_runs_through_the_unchanged_boundary`. 렌더러 아티팩트 하나가 두 경로를 그리는 것은 dioxus-compose의 CI가 같은 렌더러로 돌기 때문이고, 이 저장소에 그것을 묻는 시험은 없습니다.
 > - 39.4.7 `rsx!`와 같은 표현력: FR-90으로 옮겼습니다. 소유자 결정으로 1.0 뒤에 확인합니다(2026-11-20).
-> - 39.4.8 성능 10배: **측정 안 됨.** 벤치(`compose-rust/benches/fr39`: baseline, candidate, scenarios, `parity.sh`, `run.sh`)는 있고, 기록된 결과가 없습니다. `compose-rust/benches/baseline.json`이 아직 없습니다. 남은 일은 빌더 제거 뒤의 벤치를 다시 빌드하고, 한가한 기계에서 `parity.sh`와 `run.sh`를 돌려 결과를 남기고, 다른 세션이 같은 벤치로 같은 결과를 확인하는 것입니다(39.4.8의 7, 8, 이슈 #23).
+> - 39.4.8 성능 10배: **판정 전.** 참고 측정, load 1.01: 2026-12-27에 Apple M1에서 fd30559b4를 쟀습니다. 기준 경로보다 p50은 기하평균 1.57배(목표 10배), p99는 1.55배(목표 5배) 빠릅니다. 열한 시나리오 모두 기준보다 빠르고, `long_list_scroll`의 p50이 4.63배로 가장 크며 나머지는 1.27배에서 1.97배입니다. `tab_switching`은 기준보다 레코드 15개(3401 대 3386)와 612바이트를 더 보내 레코드 규칙을 어깁니다. 부하 평균은 시작할 때 0.85였고 끝 무렵 1.01까지 올라 한도 1.0을 넘었으므로, 이 값으로 판정하지 않습니다. 다른 세션이 `fr39-measure.sh --verify`로 다시 재고, 부하 평균이 1.0 아래에 머문 그 값으로 판정합니다(39.4.8의 7, 8, 이슈 #23). 기록은 `compose-rust/benches/baseline.json`에 있습니다.
 > - 39.5.1 함수 형태: `fr39_function_form_no_public_method_chains_outside_the_value_types`가 39.1의 값 타입 밖에 `self`를 받아 `Self`를 돌려주는 공개 메서드가 없음을, `fr39_function_form_every_widget_function_returns_nothing`이 공개 위젯 함수가 값을 돌려주지 않음을 확인합니다. `fr39_function_form_takes_every_argument_and_no_defaults`와 위젯 종류마다의 `fr39_function_form_*_composes_with_every_parameter`가 함수 형태로 모든 인자를 줍니다. 첫 검사는 지금 `compose-rust/src/ui` 아래의 파일만 읽어서, `ui`가 다른 파일에서 다시 내보내는 타입은 보지 않습니다.
 > - 39.5.2에서 39.5.13: `fr39_call_macro_*`, `fr39_state_*`, `fr39_default_*` 시험과 `compose-rust/macros/tests/ui`의 trybuild 고정 출력이 증거입니다. 내용 클로저를 두 번 준 호출(`fail_content_twice`)과 const 제네릭, `impl Trait` 인자의 composable(`fr39_call_macro_limits_const_generics_and_impl_trait_are_inferred_like_the_function_form`)은 2026-11-20에 더했습니다.
 >
@@ -6902,8 +6906,13 @@ Button!("Skip 30s", move || skip.seek_by(Duration::from_secs(30)));
 11. Linux에서 GStreamer를 찾을 수 없게 한 환경은 `MediaError(Unavailable)`와 대체 내용이다(`fr96_linux_without_gstreamer_draws_the_fallback`).
 12. `url`과 `asset`을 함께 준 노드, 모르는 `MediaOp`, 미디어 노드가 아닌 노드의 `MediaAction`은 `ProtocolError`다(`fr96_bad_media_records_are_protocol_errors`).
 13. 1080p30 영상 재생 중 프레임 시간을 영상 없는 같은 화면과 비교해 기록한다. 예산은 NFR-9의 10% 이내다. 대상마다 숫자를 이 항목에 적는다. 예산을 넘는 대상이 있으면 그 대상의 GPU 텍스처 경로를 별도 항목으로 연다(`fr96_video_frame_cost_is_recorded`).
+    - **판정하는 곳을 둘로 나눈다** (`[leader 승인] (darkpyonix leader, 2026-12-27, #1230)`). CI의 기계는 실행마다 속도가 달라서, 제품 코드가 같은데도 웹의 차이가 1.319 ms와 4.351 ms로 나왔다.
+      - **실제 기계**: 3.33 ms 예산은 출시마다 대상마다 실제 기계에서 반드시 판정하고, 숫자를 이 항목에 적는다.
+      - **CI**: 같은 실행에서 플레이어 없이 그린 1080p 그림을 기준으로 삼아, 거기에 견준 값으로 회귀를 잡는다. 한도는 대상마다 CI에서 10번 이상 잰 값으로 정한다.
+      - **바꾸는 조건**: 복사를 되살린 느린 경로가 그 한도에서 실패하는 것을 보인 대상만 CI의 판정을 바꾼다. 그 전까지, 그리고 느린 경로가 갈리지 않는 대상은 계속 CI에서도 3.33 ms로 판정한다.
     - macOS(Apple silicon, 디버그 Kotlin/Native 시험 바이너리, 2026-12-14, 복사 없는 경로): 영상이 있을 때 프레임당 0.811 ms, 없을 때 0.148 ms다. 차이는 0.662 ms로 30 fps 프레임의 1.99%이고, 예산(3.33 ms) 안이다. 그중 플레이어에서 그림을 받는 데 0.11 ms가 든다. 74프레임을 쟀다(`fr96_video_frame_cost_is_recorded_macos`). 복사 경로였던 2026-12-13에는 차이가 9.758 ms(29.3%)였다.
     - iOS(시뮬레이터 iPhone 16, iOS 26.5, Apple silicon Mac, 디버그 시험 바이너리, 2026-12-14, 복사 없는 경로): 영상이 있을 때 프레임당 1.837 ms, 없을 때 0.193 ms다. 차이는 1.644 ms로 4.94%이고, 예산 안이다. 그중 그림을 받는 데 0.632 ms가 든다. 74프레임을 쟀다(`fr96_video_frame_cost_is_recorded_ios`). 시뮬레이터는 영상을 CPU로 디코딩하므로 기계가 바쁘면 숫자가 크게 오른다. 시뮬레이터가 부팅 중이던 같은 날의 다른 실행에서는 차이가 9.175 ms였고 그중 4.151 ms가 그림을 받는 시간이었다.
+    - Linux(CI x64 가상 기계, 디버그 Kotlin/Native 시험 바이너리, 2026-12-28, 복사 없는 경로): 영상이 있을 때 프레임당 0.779 ms, 없을 때 0.199 ms다. 차이는 0.579 ms로 30 fps 프레임의 1.74%이고, 예산(3.33 ms) 안이다. 그중 플레이어에서 그림을 받는 데 0.077 ms가 든다. 75프레임을 쟀다(`fr96_video_frame_cost_is_recorded_linux`). 앞선 실행에서는 0.494 ms였고, 복사 경로였던 2026-12-27에는 7.944 ms였다.
     - Apple 대상(macOS, iOS)의 복사 없는 경로(`Agreed`, 이슈 #1230, 구현됨, 실제 화면 확인 전, [leader, 2026-12-14]): 영상 출력에서 IOSurface 기반 BGRA 버퍼를 받아, 그 메모리를 복사하지 않고 Skia 그림으로 넘기고, `ImageBitmap`을 거치지 않고 Skia 캔버스에 바로 그린다. Renderer는 픽셀을 CPU로 복사하지 않는다. GPU로 올리는 일은 Skia가 한다. 2026-12-13에 정했던 Metal 텍스처로 감싸는 경로를 이 경로가 대신한다. 이유는 측정이다(macOS, Apple silicon, 디버그 Kotlin/Native 시험 바이너리, 1080p30, 2026-12-14). 영상 없는 같은 화면보다 프레임당 더 드는 시간이, Metal 표면에 그릴 때 지금 경로는 2.74 ms이고 이 경로는 1.51 ms다(GPU를 기다리는 flush로는 3.78 ms와 1.65 ms). 지금 경로에는 복사가 셋 있었다: `memcpy` 0.90 ms, `Image.makeRaster` 0.74 ms, `toComposeImageBitmap()` 안의 비트맵 복사 약 0.9 ms. `ImageBitmap`은 그림을 비트맵으로 다시 복사하므로 GPU 그림을 `ImageBitmap`으로 넘기면 CPU로 되읽힌다. 감싼 텍스처는 Skia의 올리기(많아야 약 1.4 ms)만 더 줄이는데, skiko가 드러내지 않는 promise image가 있어야 한다. GPU 그림은 자기 컨텍스트의 스레드에서 만들고 해제해야 하는데, iOS의 그리기는 별도 큐에서 돌고 Kotlin/Native는 Skia 객체를 정리 스레드에서 해제하기 때문이다. 그러려면 포크에서 skiko의 C++ 절반을 Apple 대상 셋에 대해 빌드해야 한다. 감싼 Metal 텍스처 경로는 이 경로로도 예산을 넘는 대상이 있을 때만 별도 항목으로 연다. 수용 기준은 단언을 바꾸지 않은 `fr96_video_frame_cost_is_recorded_macos`와 `fr96_video_frame_cost_is_recorded_ios`가 통과하고 그 숫자가 이 항목에 적히는 것, `fr96_video_draws_decoded_frames`가 두 대상에서 그대로 통과하는 것이다. 1080p 영상은 macOS와 iOS의 실제 화면에서 손으로도 확인한다.
 14. 와이어의 위젯, 속성, 이벤트, 명령이 Rust와 Kotlin에서 같은 바이트로 인코딩되고 디코딩된다. 체크인된 프로토콜 벡터에 덧붙고 기존 레코드는 그대로다(`fr96_media_records_round_trip`).
 15. 재생 중인 노드가 미디어 키의 재생/멈춤으로 멈추고 `MediaStateChanged(Paused)`가 오며, OS의 지금 재생 중 정보에 제목과 길이가 있다(`fr96_media_keys_and_now_playing`). OS 쪽 표시는 대상마다 손으로도 확인한다.
@@ -7733,6 +7742,13 @@ Cargo는 path 패키지의 유닛 해시에 패키지 경로를 넣지 않습니
 5. §6 IME 체크리스트 아홉 항목이 세 플랫폼의 이 빌드에서 통과합니다(사람이 확인). Compose의 플랫폼 텍스트 입력을 우회하는 경로가 코드에 없습니다.
 6. §7 접근성: 접근성 트리가 노출되고, macOS VoiceOver, Windows Narrator, Linux Orca(AT-SPI)가 Text와 Button 라벨을 읽습니다(사람이 확인).
 7. §5.1 프레임 예산과 NFR-3 무게 기준을 이 빌드에서 잽니다.
+8. **시작 시간(macOS).** 프로세스를 켠 때부터 렌더러가 `first frame drawn`을 찍을 때까지입니다. 출시마다 실제 Mac에서 판정하고, 숫자를 기계, macOS 버전, 날짜와 함께 이 항목에 적습니다. CI는 시간을 출력만 하고 판정하지 않습니다. CI의 가상 기계는 같은 창에 0.28초에서 2.2초까지 걸려, 사용자의 Mac을 대신하지 못합니다 (`[leader 승인] (darkpyonix leader, 2026-12-27, #1250)`).
+   - **처음 켤 때**: 그 Mac이 한 번도 켜 보지 않은 앱을 켠 시간의 중앙값이 1.5초 이하입니다.
+   - **다시 켤 때**: 같은 앱을 그 뒤에 켠 시간의 중앙값이 300 ms 이하입니다.
+   - **재는 방법**: `scripts/bench/macos-start.py <앱.app>`. 앱을 새 이름으로 다섯 벌 복사하고 서명해, 벌마다 처음 한 번과 그 뒤 세 번을 켭니다. 같은 크기의 아무 일도 하지 않는 프로그램도 처음 켜 보고, macOS가 새 프로그램을 확인하는 데 드는 몫을 함께 적습니다.
+   - **2026-12-27**, Mac mini(Apple M1, 16GB), macOS 26.5.1, `owner-checks` 샘플(2026-12-26 빌드, 44MB, 960x700 창), 다른 작업이 도는 중(부하 7~8): 처음 켤 때 1042~1555 ms, 중앙값 1044 ms(5번). 다시 켤 때 157~225 ms, 중앙값 174 ms(15번). 두 기준 모두 충족입니다. 아무 일도 하지 않는 같은 크기의 프로그램도 처음에는 682~693 ms가 듭니다.
+   - 재지 않은 것: Mac을 다시 시동한 직후, 인터넷에서 받아 공증된 앱, Windows와 Linux.
+   - CI에서는 새 창이 화면 시계를 기다리지 않고 첫 프레임을 그리는지만 판정합니다(`nfr14_a_new_window_draws_its_first_frame_without_waiting_for_its_display_clock`).
 
 ### 5.6 Windows 단일 실행 파일 (NFR-13)
 
