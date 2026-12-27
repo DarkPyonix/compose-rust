@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Compose fork moved to 1.13.0-rc01-ext.3
+
+The renderer now builds with the Compose fork's `1.13.0-rc01-ext.3` release (`3bf0a85`). The Compose sources and the windows are the ones of the pin before it; the fork's design system libraries are new, and the renderer does not use them yet. The version is published to local Maven repositories only, so a build of the renderer publishes it there first, as before.
+
 ### A turned, scaled or rounded node hears where it is drawn
 
 A node with a transform took its hover fade, its larger touch area, its focus and its place for assistive technology from the box it was laid out in, not the one it is drawn in. The corner a rounded node cuts away no longer hears the pointer, and a node larger than its parent hears over all of itself (#1406).

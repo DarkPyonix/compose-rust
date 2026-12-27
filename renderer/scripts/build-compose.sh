@@ -10,7 +10,7 @@
 # edits by hand, and runs the fork's own extended/compose/publish-local.sh, which publishes
 # every module the renderer draws with to the local Maven repository.
 #
-# The fork publishes under its own group and version, org.thisisthepy.compose.*:1.13.0-rc01-ext.2
+# The fork publishes under its own group and version, org.thisisthepy.compose.*:1.13.0-rc01-ext.3
 # (its extended/COORDINATES.md), and the renderer modules ask for exactly those. Nothing
 # JetBrains publishes sits at those coordinates, so a resolver that already holds JetBrains'
 # Compose (Amper's cache does) cannot take JetBrains' jars in their place, and nothing here
@@ -101,12 +101,15 @@ set -euo pipefail
 # only blinks no longer counts as the window drawing (fork #473).
 # It was 1ed354b5, the merge of fork #485 on `extended`, on the same version line. No Compose source
 # changes past bb8c1298.
-# It is now aa951620, the merge of fork #501 on `extended`, on the same version line. No Compose source
-# changes past bb8c1298 here either; the window pin below says what does.
-# The fork releases all of it as 1.13.0-rc01-ext.2, the version every line publishes as
+# It was aa951620, the merge of fork #501 on `extended`, on the same version line. No Compose source
+# changes past bb8c1298 there either; the window pin below says what does.
+# It is now 3bf0a85e, the merge of fork #505 on `extended` and the v1.13.0-rc01-ext.3 tag. Past
+# aa951620 the design systems take the shape the renderer needs (fork #487), which the token test
+# reads at this commit. No Compose source changes past bb8c1298 here either.
+# The fork releases all of it as 1.13.0-rc01-ext.3, the version every line publishes as
 # (COMPOSE_AS below).
 FORK="https://github.com/thisisthepy/compose-multiplatform-core-extended.git"
-REVISION="aa9516205ead66618fc88adc7e16bc2804d30d8a"
+REVISION="3bf0a85e3cefc01b6940ac3e2b14c8065b050274"
 # The window modules and skiko's builds are not Compose sources: the renderer builds them from
 # this commit (scripts/fetch-fork-window.sh and fetch-fork-skiko.sh) into artifacts of its own,
 # so they can move without moving the Compose build above. This is the tip of the fork's
@@ -211,31 +214,33 @@ REVISION="aa9516205ead66618fc88adc7e16bc2804d30d8a"
 # At 1ed354b5, past bb8c1298, a macOS window can centre its buttons
 # in a bar of the height the application gives (fork #479), it can log the pointer events it hears
 # (fork #482), and a move says which buttons were held when it happened (fork #485).
-# It is the Compose pin's commit again, aa951620. Past 1ed354b5 a Kotlin/Native macOS window reports
+# At aa951620, past 1ed354b5, a Kotlin/Native macOS window reports
 # the files dragged over it (fork #490), the last macOS window leaves the screen when the loop
 # returns (fork #492), a macOS drawable fits its window again once a resize is over (fork #501), and
 # an X11 window sends its icon at 256 pixels a side at most (fork #494).
-# The window modules publish on the same line, 1.13.0-rc01-ext.2 (publish-window.sh).
-WINDOW_REVISION="aa9516205ead66618fc88adc7e16bc2804d30d8a"
+# It is the Compose pin's commit again, 3bf0a85e, the v1.13.0-rc01-ext.3 tag. No window code changes
+# past aa951620.
+# The window modules publish on the same line, 1.13.0-rc01-ext.3 (publish-window.sh).
+WINDOW_REVISION="3bf0a85e3cefc01b6940ac3e2b14c8065b050274"
 # The commit the Windows build takes. It was its own pin while the Windows Compose lived on a
 # branch apart from the Compose pin; the fork's `extended` now holds mingwX64 for every Compose UI
 # module, the skiko build for mingwX64 (extended/skiko/build-skiko-mingw.sh, which also compiles
 # Skia's ICU data in as embedded_icu.obj) and publish-local.sh mingwX64, so it is the Compose
-# pin's commit, as the window pin is: aa951620, the merge of fork #501.
+# pin's commit, as the window pin is: 3bf0a85e, the merge of fork #505.
 # The name stays so the Windows pin can move apart again. compose-fork-mingw.changes lists
 # what this commit must hold, and scripts/tests/compose-fork.test.sh checks both pins.
-MINGW_REVISION="aa9516205ead66618fc88adc7e16bc2804d30d8a"
+MINGW_REVISION="3bf0a85e3cefc01b6940ac3e2b14c8065b050274"
 # What the pinned commit publishes as: its gradle.properties gives every library line a version
 # of the form <upstream version>-ext.<N>. The renderer modules ask for these by name, and
 # scripts/tests/fork-versions.test.sh checks that they do; this script checks the pinned
 # commit's gradle.properties says the same before it builds anything.
-COMPOSE_AS="1.13.0-rc01-ext.2"
-MATERIAL3_AS="1.13.0-rc01-ext.2"
+COMPOSE_AS="1.13.0-rc01-ext.3"
+MATERIAL3_AS="1.13.0-rc01-ext.3"
 # The fork's patched skiko-awt, published by its extended/skiko/build-skiko-awt.sh (through
 # scripts/publish-skiko-awt.sh). It goes out as org.thisisthepy.compose.skiko:skiko-awt on the
 # fork's version line. Since 1.11.1-ext.4 its module metadata declares its own capability only
 # (fork #167); ext.3's also declared JetBrains' skiko-awt, which publish-skiko-awt.sh drops.
-SKIKO_AWT_AS="1.13.0-rc01-ext.2"
+SKIKO_AWT_AS="1.13.0-rc01-ext.3"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RENDERER_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
