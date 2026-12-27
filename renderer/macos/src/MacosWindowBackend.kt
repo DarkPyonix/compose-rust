@@ -181,6 +181,7 @@ class MacosWindowBackend(
         )
         // Before the content is set, which is when the first frame is drawn.
         val opening = OpeningFrame(created)
+        config.titleBarHeight?.let { created.setTitleBarHeight(it.toDouble()) }
         val frames = MacosSceneFrames()
         // Its own menus, anchored in its own pixels, put up between its frames.
         val osMenu = if (scene != null) MacosOsMenuLoop({ created.window }, created::requestFrame) else null
@@ -374,6 +375,10 @@ internal class MacosPlatformWindow(
         } else {
             native.styleMask and NSWindowStyleMaskResizable.inv()
         }
+    }
+
+    override fun setTitleBarHeight(height: Float?) {
+        if (!closed) macosWindow.setTitleBarHeight(height?.toDouble())
     }
 
     override fun setPosition(x: Float, y: Float) {

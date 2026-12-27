@@ -1768,6 +1768,7 @@ Window::new().chrome(Chrome::FullSize)
 - **전달**: Renderer는 창 크기를 Host에 알릴 때 같은 기록에 이 세 값을 함께 싣고, 값이 바뀔 때(창 모드, DPI, 최대화) 다시 보냅니다. 추가 전용이고 스키마 해시가 움직입니다. Host 쪽 읽는 방법은 dioxus-compose가 둡니다.
 - **기본 드래그 영역**: `FullSize`에서 창 맨 위 `top` 높이의 띠 가운데 상호작용 위젯이 없는 곳은 창을 끄는 영역입니다(19.2의 드래그 규칙과 같습니다). 애플리케이션은 노드에 `WindowDrag(bool)` 모디파이어를 달아 그 노드를 드래그 영역으로 만들거나(true) 빼낼 수 있습니다(false).
 - **macOS**: 창은 이미 콘텐츠를 타이틀바 아래까지 그리고 타이틀바를 투명하게 둡니다(19.1). 이 모드는 Renderer의 배치 규칙만 바꾼다는 판단이며, 포크의 창 코드 변경이 필요 없음을 테스트로 확인합니다. 필요하다고 드러나면 19.8대로 포크가 먼저입니다.
+- **바의 높이 (이슈 #1302)**: `Window::title_bar_height(dp)`(속성 `WindowTitleBarHeight`, 속성 태그 281, f32, 기본 없음)로 앱이 자기 바의 높이를 알립니다. macOS의 `FullSize` 창에만 쓰입니다. 신호등의 세로 가운데가 그 높이의 가운데에 오고, `WindowSafeArea.top`과 기본 드래그 띠가 그 높이를 따릅니다. `leading`은 그대로입니다. 28dp보다 작거나 고른 타이틀바 모드의 시스템 높이보다 크면 가까운 끝으로 맞춥니다(28은 제안값, 재지 않음). 창 모서리 반경은 바뀌지 않습니다. Windows와 Linux에서는 무시합니다. 창 버튼의 크기와 자리가 그 플랫폼의 것이기 때문입니다(19.5). 공개 API만 씁니다. `[leader 승인, 2026-12-26, 이슈 #1302]`
 
 수용 기준:
 
@@ -1777,6 +1778,7 @@ Window::new().chrome(Chrome::FullSize)
 4. 맨 위 띠의 빈 곳을 끌면 창이 움직이고, 버튼 위에서는 움직이지 않습니다. `WindowDrag(false)`를 단 노드 위에서는 움직이지 않고, `WindowDrag(true)`를 단 노드 위에서는 그 띠 밖이어도 움직입니다.
 5. `FullSize`를 고르지 않은 앱은 지금과 같습니다.
 6. macOS 전체 화면에서는 툴바 띠가 없고 `WindowSafeArea`의 `top`이 0이며, 전체 화면을 나오면 둘 다 돌아옵니다. Kotlin/Native와 GraalVM 창 모두 그렇습니다 `[leader, 2026-12-04, 이슈 #1170]`(fr19_macos_full_screen_drops_the_toolbar_band).
+7. macOS에서 36을 준 창은 신호등의 가운데가 18, `top`이 36입니다. 크기를 바꾸거나 전체 화면을 나온 뒤에도 같습니다. 주지 않으면 지금과 같습니다. Kotlin/Native와 GraalVM 창 모두 그렇습니다(fr19_macos_the_window_buttons_centre_in_the_bar_height).
 
 #### 19.5 창 버튼의 모양은 운영체제가 정합니다
 
