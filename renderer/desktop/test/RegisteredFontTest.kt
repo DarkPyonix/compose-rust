@@ -216,6 +216,30 @@ class RegisteredFontTest {
         }
     }
 
+    private fun themeNaming(asset: Int, vararg roles: TypeRole) = Mutation.SetTheme(
+        Theme(DesignSystem.Material3, DesignSystem.Material3, ColorScheme.Light, adaptive = false).let { theme ->
+            theme.copy(fonts = theme.fonts.toMutableList().also { for (role in roles) it[role.ordinal] = asset })
+        },
+    )
+
+    @Test
+    fun fr23_a_theme_naming_a_font_nobody_registered_is_reported_once() {
+        val batch = listOf(themeNaming(ICON, TypeRole.Display, TypeRole.Body)) +
+            column(text(NODE, "A", listOf(FontRef.Generic(GenericFamily.SansSerif))))
+        onStage(batch) { stage ->
+            val said = stage.fontErrors()
+            assertEquals(listOf(TableError.UNKNOWN_ASSET), said.map { it.code }, "two roles name one missing font: $said")
+            assertTrue("font asset $ICON " in said.single().message, "the report names the font: $said")
+        }
+    }
+
+    @Test
+    fun fr23_a_theme_before_its_font_in_the_same_batch_is_not_reported() {
+        val batch = listOf(themeNaming(ICON, TypeRole.Display), register(ICON, icon)) +
+            column(text(NODE, "A", listOf(FontRef.Generic(GenericFamily.SansSerif))))
+        onStage(batch) { stage -> assertEquals(emptyList(), stage.fontErrors(), "the font came with the theme") }
+    }
+
     /** One node of text with no role, set at 20 in [fonts]. */
     private class TextNode(
         val id: Int,

@@ -932,10 +932,34 @@ class NodeTable {
         animations.afterBatch(failAfterBatch)
         applyWaitingCodeLists()
         documentHistories.afterBatch()
+        reportMissingThemeFonts()
         batchSerial++
         if (errors.isEmpty()) return
         for (index in errors.indices) into.add(errors[index])
         errors.clear()
+    }
+
+    /** The themes this batch brought, whose fonts are looked up once all of it is in. */
+    private val themesToCheck = ArrayList<Theme>()
+
+    /**
+     * Says which fonts the batch's themes name that are not there. The roles that name one
+     * are in the system font, which is easy to take for the right one. Asked after the batch,
+     * because the font may be registered later in the same one, and said once for each font
+     * however many roles name it.
+     */
+    private fun reportMissingThemeFonts() {
+        if (themesToCheck.isEmpty()) return
+        for (theme in themesToCheck) {
+            for (id in theme.fonts) {
+                if (id == 0 || assets.asset(id) is Asset.Font) continue
+                reportOnce(
+                    TableError.UNKNOWN_ASSET,
+                    "font asset $id is not a registered font; the theme's roles that name it are in the system font",
+                )
+            }
+        }
+        themesToCheck.clear()
     }
 
     /** Kept, not written at the call, where capturing this table made one per batch. */
@@ -965,6 +989,7 @@ class NodeTable {
         errors.clear()
         outbox.clear()
         windowThemes.clear()
+        themesToCheck.clear()
         focusRequests.clear()
         nativeHandles.clear()
         backNodes.clear()
@@ -1026,6 +1051,7 @@ class NodeTable {
             // resolves it into tokens and rules, and Compose invalidates the readers.
             is Mutation.SetTheme -> {
                 theme = mutation.theme
+                themesToCheck += mutation.theme
                 // The entries that were wrong are already out of the palette and the rest
                 // of it applies. Each one is still said, so an application whose brand
                 // colour did not arrive can find out why.
@@ -1450,6 +1476,7 @@ class NodeTable {
     private fun setWindowTheme(mutation: Mutation.SetWindowTheme) {
         windowNode(mutation.nodeId, "SetWindowTheme") ?: return
         windowThemes[mutation.nodeId] = mutation.theme
+        themesToCheck += mutation.theme
         mutation.theme.paletteProblems.forEach { problem ->
             fail(TableError.INVALID_PALETTE, "window ${mutation.nodeId} theme palette: $problem")
         }
