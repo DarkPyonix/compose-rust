@@ -1383,9 +1383,9 @@ private class WeightedStackPolicy(
         var fixed = 0
         val gaps = gap * (measurables.size - 1).coerceAtLeast(0)
         fun childConstraints(min: Int, max: Int) = if (horizontal) {
-            Constraints(minWidth = min, maxWidth = max, maxHeight = crossMax)
+            Constraints.fitPrioritizingWidth(min, max, 0, crossMax)
         } else {
-            Constraints(minHeight = min, maxHeight = max, maxWidth = crossMax)
+            Constraints.fitPrioritizingHeight(0, crossMax, min, max)
         }
         measurables.forEachIndexed { index, measurable ->
             if (weights[index] == null) {
