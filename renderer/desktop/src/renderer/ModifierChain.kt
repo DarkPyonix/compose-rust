@@ -117,9 +117,14 @@ import dev.darkpyonix.composerust.runtime.EventDispatcher
 import dev.darkpyonix.composerust.ui.node.TableError
 import dev.darkpyonix.composerust.ui.node.blurredShadow
 
-/** How many modifiers this list starts with that only move the node. */
-private fun List<ProtocolModifier>.leadingOffsets(): Int =
-    indexOfFirst { it !is ProtocolModifier.Offset && it !is ProtocolModifier.Empty }.let { if (it < 0) size else it }
+/**
+ * How many modifiers this list starts with that only move the node, or that this chain does
+ * nothing with: an empty place, and a weight, which is the parent's.
+ */
+private fun List<ProtocolModifier>.leadingOffsets(): Int = indexOfFirst {
+    it !is ProtocolModifier.Offset && it !is ProtocolModifier.Empty &&
+        it !is ProtocolModifier.Weight && it !is ProtocolModifier.WeightUnfilled
+}.let { if (it < 0) size else it }
 
 /**
  * Moves a node by the offset [modifiers] start with. It is applied outside everything else the

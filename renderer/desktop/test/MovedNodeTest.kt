@@ -175,6 +175,7 @@ class MovedNodeTest {
         val turned = ProtocolModifier.Transform(-1f, 0f, 0f, -1f, 0f, 0f, 0.5f, 0.5f)
         val lists = listOf(
             Triple("size, offset", listOf(size, offset), 10f to 5f),
+            Triple("weight, offset, size", listOf(ProtocolModifier.Weight(1f), offset, size), 10f to 5f),
             Triple("offset, size, transform", listOf(offset, size, turned), 70f to 35f),
         )
         for ((name, modifiers, expected) in lists) runComposeUiTest {
