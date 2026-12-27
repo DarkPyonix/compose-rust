@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### A key held over a resting pointer stays held when the layout changes
+
+`CodeHover` said that Alt was let go when only the layout under the pointer had changed. Compose sends the last pointer event again then, with the keys of that event, and the editor took them for new ones (#1419).
+
 ### A turned, scaled or rounded node hears where it is drawn
 
 A node with a transform took its hover fade, its larger touch area, its focus and its place for assistive technology from the box it was laid out in, not the one it is drawn in. The corner a rounded node cuts away no longer hears the pointer, and a node larger than its parent hears over all of itself (#1406).
