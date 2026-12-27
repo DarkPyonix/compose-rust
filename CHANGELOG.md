@@ -54,6 +54,10 @@ The macOS, Linux and Windows renderers copy a registered font file into Skia onc
 
 `DIOXUS_COMPOSE_RENDERER_DIR`, `DIOXUS_COMPOSE_CACHE_DIR` and `DIOXUS_COMPOSE_AUTOEXIT_MS` do nothing now. Use `COMPOSE_RUST_RENDERER_DIR`, `COMPOSE_RUST_CACHE_DIR` and `COMPOSE_RUST_AUTOEXIT_MS`. The build warned about the first two since the rename.
 
+### Linux video is drawn from the player's own memory
+
+A decoded picture on Linux was copied on the UI thread and its colours reordered as it was drawn. It is now read where GStreamer put it, in the pixel order Skia draws in.
+
 ### Web video costs the page's thread far less
 
 The web renderer reads a video's pictures in a worker, in the pixel order Skia draws in. Before, the page's own thread read each picture and Skia converted it again as it drew. A picture is shown about 10 ms later than before; sound is not delayed.

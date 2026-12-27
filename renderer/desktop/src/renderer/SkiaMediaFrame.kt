@@ -33,6 +33,67 @@ internal class SkiaMediaFrame(private val image: Image) : MediaFrame {
     fun close() = image.close()
 }
 
+/**
+ * A decoded picture whose Skia image is a view of memory the player lent.
+ *
+ * Nothing copies the eight megabytes of a 1080p picture, so the memory has to outlive every
+ * reader of it; [giveBack] hands it to the player again, once, when nothing reads it any more.
+ * It is drawn straight to Skia's canvas, because an `ImageBitmap` of it would be a copy.
+ */
+internal class LentMediaFrame(private val image: Image, private val giveBack: () -> Unit) : MediaFrame {
+    override val width: Int = image.width
+    override val height: Int = image.height
+    private var seenUnused = false
+
+    /** Whether this object holds the only reference to the image: no picture draws it. */
+    private val unused: Boolean get() = image.refCount == 1
+
+    /** The player has a newer frame, or is gone: the memory goes back once nothing draws this. */
+    fun retire() {
+        retired += this
+    }
+
+    override fun DrawScope.draw(dstOffset: IntOffset, dstSize: IntSize) = drawPicture(image, dstOffset, dstSize)
+
+    override fun toImageBitmap(): ImageBitmap = image.toComposeImageBitmap()
+
+    private fun free() {
+        image.close()
+        giveBack()
+    }
+
+    companion object {
+        /** Frames no player shows any more, whose memory is not given back yet. */
+        private val retired = ArrayList<LentMediaFrame>()
+
+        /** How many frames wait to give their memory back. */
+        val waiting: Int get() = retired.size
+
+        /**
+         * Gives back the memory of the retired frames nothing draws any more.
+         *
+         * Two things read it: the recorded pictures that hold the image, and the upload Skia
+         * makes of it when one of them is drawn. The image's reference count says when the
+         * pictures have let go. The upload is made in the pass that draws the picture, before
+         * the next frame begins, so a frame seen unused is freed on the call after, never on
+         * the same one. Called whenever a player asks for a frame and when one is released; the
+         * last frames of the last player wait here until the next player's first frame.
+         */
+        fun freeUnused() {
+            val each = retired.iterator()
+            while (each.hasNext()) {
+                val frame = each.next()
+                if (frame.seenUnused) {
+                    frame.free()
+                    each.remove()
+                } else if (frame.unused) {
+                    frame.seenUnused = true
+                }
+            }
+        }
+    }
+}
+
 /** Draws the whole of [image] into the rectangle at [dstOffset] of [dstSize], copying nothing. */
 internal fun DrawScope.drawPicture(image: Image, dstOffset: IntOffset, dstSize: IntSize) = drawIntoCanvas { canvas ->
     canvas.nativeCanvas.drawImageRect(

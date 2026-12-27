@@ -6,10 +6,10 @@ import dev.darkpyonix.composerust.foundation.MediaEngine
 import dev.darkpyonix.composerust.foundation.MediaSourceSpec
 import dev.darkpyonix.composerust.protocol.MediaErrorCode
 import dev.darkpyonix.composerust.foundation.MediaPlatform
+import dev.darkpyonix.composerust.foundation.LentMediaFrame
 import dev.darkpyonix.composerust.foundation.MediaSystemCommands
 import dev.darkpyonix.composerust.ui.platform.AppleMediaEngine
 import dev.darkpyonix.composerust.ui.platform.AppleMediaSystem
-import dev.darkpyonix.composerust.ui.platform.PixelBufferFrame
 import dev.darkpyonix.composerust.foundation.drawVideoFrame
 import dev.darkpyonix.composerust.ui.platform.mediaFileExtension
 import platform.MediaPlayer.MPMediaItemPropertyPlaybackDuration
@@ -128,7 +128,7 @@ class AppleMediaTest {
                     drawVideoFrame(fresh, dev.darkpyonix.composerust.protocol.ContentScale.Fit)
                 }
                 frames++
-                mostWaiting = maxOf(mostWaiting, PixelBufferFrame.waiting)
+                mostWaiting = maxOf(mostWaiting, LentMediaFrame.waiting)
                 colour = centre(target)
             }
             frames >= 10 && near(colour, MediaFixtures.CLIP_SECOND_COLOUR)
