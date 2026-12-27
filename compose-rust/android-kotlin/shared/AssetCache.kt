@@ -141,15 +141,27 @@ sealed interface Asset {
     class Bytes(val bytes: ByteArray) : Asset
 }
 
-/** This picture with [side] pixels for its longer side, its shape kept. */
+/**
+ * This picture with [side] pixels for its longer side, its shape kept.
+ *
+ * Halved until one step is left, so that every pixel counts: a step of more than half would
+ * skip some, because Compose reads the four nearest pixels for each new one at any
+ * [FilterQuality] but the highest, and that one is for enlarging.
+ */
 private fun ImageBitmap.scaledTo(side: Int): ImageBitmap {
     val longer = maxOf(width, height)
     val size = IntSize((width * side / longer).coerceAtLeast(1), (height * side / longer).coerceAtLeast(1))
-    val scaled = ImageBitmap(size.width, size.height)
-    // Medium reads through smaller copies of the picture. High is for enlarging, and skips
-    // pixels when the picture is made this much smaller.
-    Canvas(scaled).drawImageRect(this, dstSize = size, paint = Paint().apply { filterQuality = FilterQuality.Medium })
-    return scaled
+    var step = this
+    while (maxOf(step.width, step.height) / 2 >= side) {
+        step = step.drawnAt(IntSize((step.width / 2).coerceAtLeast(1), (step.height / 2).coerceAtLeast(1)))
+    }
+    return if (step.width == size.width && step.height == size.height) step else step.drawnAt(size)
+}
+
+private fun ImageBitmap.drawnAt(size: IntSize): ImageBitmap {
+    val drawn = ImageBitmap(size.width, size.height)
+    Canvas(drawn).drawImageRect(this, dstSize = size, paint = Paint().apply { filterQuality = FilterQuality.Low })
+    return drawn
 }
 
 /**

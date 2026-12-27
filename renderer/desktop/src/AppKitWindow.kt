@@ -145,6 +145,7 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
     // first batch can already ask for one.
     dev.darkpyonix.composerust.foundation.NativeViewPlatform.available = true
     val host = dev.darkpyonix.composerust.runtime.ComposeRustHost(NativeHostConnection())
+    host.table.assets.iconSide = DOCK_ICON_SIDE
     host.start()
     var exitRequested = false
     val singleWindow = SingleWindowSession(host, onExit = { exitRequested = true })
@@ -286,7 +287,7 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
     val started = System.nanoTime()
     val dockIcon = DockIcon<androidx.compose.ui.graphics.ImageBitmap>(
         lookup = { id ->
-            (host.table.assets.asset(id) as? dev.darkpyonix.composerust.ui.node.Asset.Raster)?.bitmap
+            (host.table.assets.asset(id) as? dev.darkpyonix.composerust.ui.node.Asset.Raster)?.icon
         },
         apply = { picture ->
             iconPixels(picture)?.let { (pixels, width, height) ->
