@@ -911,6 +911,13 @@ internal class FieldWindow(val model: CodeEditorModel, private val whole: Boolea
         val old = committed
         if (text.length == old.length && text.contentEquals(old)) return false
         textMoved = true
+        // The reader's caret is on a line the field does not hold, and the field's own stands
+        // in for it at the start. Text put in there, by a keyboard on the screen or by an input
+        // method once it commits, was typed at the caret.
+        if (caretOutside && presses == seenPresses && text.length > old.length && text.endsWith(old)) {
+            typeAtCaret(text.subSequence(0, text.length - old.length).toString())
+            return true
+        }
         val limit = min(old.length, text.length)
         var prefix = 0
         while (prefix < limit && old[prefix] == text[prefix]) prefix += 1
@@ -957,6 +964,25 @@ internal class FieldWindow(val model: CodeEditorModel, private val whole: Boolea
         syncSelection()
         revision += 1
         return true
+    }
+
+    /** Puts [text] over the document's selection, and brings its lines into the field and the view. */
+    private fun typeAtCaret(text: String) {
+        val selection = model.selection
+        // The field keeps the indentation of the line it splits, and here it split another one.
+        val typed = if (text == "\n") {
+            val line = model.document.line(selection.start.line)
+            text + line.take(selection.start.column).takeWhile { it == ' ' || it == '\t' }
+        } else {
+            text
+        }
+        val origin = if (selection.collapsed && typed.length in 1..2 && '\n' !in typed) EditOrigin.Typing else EditOrigin.Reader
+        if (!model.editLikePrimary(selection, selection.start, selection.end, typed, origin)) {
+            model.dropSecondary()
+            model.edit(selection.start, selection.end, typed, origin)?.let { model.selection = CodeSelection.at(it.newEnd) }
+        }
+        loadAroundCaret()
+        scrollToCaret += 1
     }
 
     /** Tells the model where the reader put the selection. */
@@ -2022,8 +2048,9 @@ private fun Sync(
         window.sync(firstVisible, lastVisible)
         if (!composing) window.model.compositionChanged(false)
         window.composing(if (composing) window.state.text else null)
-        // A key moved the caret, or text came with a key or without one: the model now has where it went, so the view
-        // follows it. The rows are read again, since the key may have added a line.
+        // A key moved the caret, or text came with a key or without one: the model now has
+        // where it went, so the view follows it. The rows are read again, since either may
+        // have added a line.
         if (viewportHeight > 0 && window.takeCaretMove()) {
             val model = window.model
             val now = RowMap.of(model, wholeZoneRows = true)
