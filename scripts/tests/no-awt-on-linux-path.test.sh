@@ -43,7 +43,7 @@ entry="$desktop/src/RendererEntryPoints.kt"
 branch="$(awk '/if \(isLinux\) \{/{on=1} on{print} on && /^        \}/{exit}' "$entry")"
 grep -q 'java.awt.headless' <<< "$branch" || fail "the Linux branch does not declare there is no display for the toolkit"
 grep -q 'runX11Window(' <<< "$branch" || fail "the Linux branch does not open the X11 window"
-if grep -v 'java\.awt\.headless' "$entry" | grep -qE 'java\.awt|bringAwtWindowToFront'; then
+if grep -v 'java\.awt\.headless' "$entry" | grep >/dev/null -cE 'java\.awt|bringAwtWindowToFront'; then
     fail "$entry reaches the toolkit, which the Linux image would then carry"
 fi
 

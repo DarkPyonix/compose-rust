@@ -24,7 +24,7 @@ for m in "${modules[@]}"; do
   check "$m: module.yaml keeps its webview dependency for the variant" \
     "grep -Eq '^[[:space:]]*#webview: - org\\.thisisthepy\\.compose\\.window:[a-z]+-webview' '$yaml'"
   check "$m: src has the WebViewInstall.kt that installs nothing" \
-    "find '$renderer/$m/src' -name WebViewInstall.kt | grep -q . && ! grep -rq 'WebViewPlatform.hosts' \$(find '$renderer/$m/src' -name WebViewInstall.kt)"
+    "find '$renderer/$m/src' -name WebViewInstall.kt | grep >/dev/null -c . && ! grep -rq 'WebViewPlatform.hosts' \$(find '$renderer/$m/src' -name WebViewInstall.kt)"
   check "$m: webview/ has the WebViewInstall.kt that installs the hosts" \
     "grep -q 'WebViewPlatform.hosts' '$renderer/$m/webview/WebViewInstall.kt'"
   check "$m: no source names a webview backend" \
@@ -50,7 +50,7 @@ check "build-native-windows.ps1 chooses and records the variant" \
 
 build_rs="$repo_root/compose-rust/build.rs"
 check "the crate has a webview feature, off by default" \
-  "grep -Eq '^webview = \\[' '$repo_root/compose-rust/Cargo.toml' && ! grep -E '^default = ' '$repo_root/compose-rust/Cargo.toml' | grep -q webview"
+  "grep -Eq '^webview = \\[' '$repo_root/compose-rust/Cargo.toml' && ! grep -E '^default = ' '$repo_root/compose-rust/Cargo.toml' | grep >/dev/null -c webview"
 check "the Host's build script compares the renderer with its feature" \
   "grep -q 'check_webview_agreement' '$build_rs' && grep -q 'CARGO_FEATURE_WEBVIEW' '$build_rs'"
 
@@ -162,7 +162,7 @@ check "package: the plain build is packaged as the plain asset" \
 check "package: the webview build is packaged as the -webview asset" \
   "pkg '$host_symbols' '$scratch/build-web' linux-x64-webview && [[ -f '$scratch/out-pkg/compose-rust-renderer-v0.0.0-linux-x64-webview.tar.gz' ]]"
 check "package: the -webview asset carries renderer.features saying so" \
-  "tar -xOzf '$scratch/out-pkg/compose-rust-renderer-v0.0.0-linux-x64-webview.tar.gz' ./renderer.features | grep -qx webview"
+  "tar -xOzf '$scratch/out-pkg/compose-rust-renderer-v0.0.0-linux-x64-webview.tar.gz' ./renderer.features | grep >/dev/null -cx webview"
 check "package: a plain build is not released under the -webview name" \
   "! pkg '$plain_symbols' '$scratch/build-plain' linux-x64-webview"
 check "package: a webview build is not released under the plain name" \

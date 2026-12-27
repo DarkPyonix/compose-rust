@@ -6,7 +6,7 @@
 # developer's machine may go without. In CI a skipped stage is one nobody sees fail.
 set -euo pipefail
 
-if rustup target list --installed | grep -qx -- "$1"; then
+if rustup target list --installed | grep >/dev/null -cx -- "$1"; then
     exit 0
 fi
 if [[ -n "${CI:-}" ]]; then

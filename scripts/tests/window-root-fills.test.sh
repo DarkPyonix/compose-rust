@@ -30,7 +30,7 @@ for f in "${files[@]}"; do
 done
 
 helper="$repo_root/renderer/desktop/src/renderer/ComposeRustHost.kt"
-if ! awk '/^fun WindowContent\(/{on=1} on{print} on && /^}/{exit}' "$helper" | grep -q 'Modifier.fillMaxSize()'; then
+if ! awk '/^fun WindowContent\(/{on=1} on{print} on && /^}/{exit}' "$helper" | grep >/dev/null -c 'Modifier.fillMaxSize()'; then
     fail "WindowContent no longer fills the window"
 fi
 
