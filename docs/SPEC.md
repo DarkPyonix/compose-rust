@@ -2509,7 +2509,9 @@ E2를 기본 경로로 삼으면 KSP가 Rust 열거형, Dioxus element, 컴포�
 - 14.1이 정한 것을 뒤집지 않습니다. 흉내 낸 반투명을 "Liquid Glass를 구현했다"고 말하지 않는다는 규칙은 그대로이고, 이것은 그 주장이 아니라 흐림을 말할 어휘입니다.
 - 수용 기준: 같은 `Material(Regular)` 선언이 여섯 시스템에서 서로 다른 픽셀을 냅니다. 흐림을 지원하지 않는 환경에서 대비를 지키는 불투명 대체가 나옵니다(14.1의 3번 그대로).
 
-#### 23.3.1 앱이 고르는 흐림: `Backdrop` (`Agreed`, 이슈 #300, [leader, 2026-11-22])
+#### 23.3.1 앱이 고르는 흐림: `Backdrop` (`Done`, 이슈 #300, [leader, 2026-11-22])
+
+> **검증 기록(#58, 2026-12-27).** 수용 기준 1은 양쪽의 `fr23_3_1_backdrop_round_trips`와 `fr23_3_1_backdrop_values_out_of_range_are_a_protocol_error`, 2는 `fr23_3_1_backdrop_blurs_the_same_on_every_design_system`, 3은 `fr23_3_1_reduced_transparency_draws_the_tint_only`, 4는 `fr23_3_1_backdrop_wins_over_material`이 확인합니다. CI 실행 52033023908의 JVM과 Rust(ubuntu) 작업에서 통과했고, 그 커밋의 `renderer/`와 `compose-rust/`는 develop `4beeed855`와 같습니다. 그리기는 JVM에서만 확인했습니다.
 
 `Material(role)`은 흐림을 디자인 시스템에 맡깁니다. Material 3는 불투명한 색을 칠하므로, 모든 플랫폼에서 Liquid Glass처럼 보여야 하는 앱의 떠 있는 막대, 위 막대, 팝오버, 시트는 그 모습을 말할 수 없습니다. 색에서 `Paint::Role`이 기본이고 `Paint::Literal`이 탈출구이듯(FR-41.2의 같은 논리), 흐림에도 역할 옆에 값으로 말하는 탈출구를 둡니다.
 
@@ -2539,7 +2541,9 @@ E2를 기본 경로로 삼으면 KSP가 Rust 열거형, Dioxus element, 컴포�
 - 접근성: 시스템이 모션 감소를 요청하면 Renderer가 모든 역할을 `Instant`로 해석합니다. Host는 관여하지 않습니다(D5).
 - 수용 기준: `Motion(Standard)`을 단 노드의 보임 전환이 여섯 시스템에서 서로 다른 길이로 끝납니다. 모션 감소가 켜진 상태에서는 여섯 모두 한 프레임 안에 끝납니다. 정상 상태 할당이 없습니다.
 
-#### 24.1 크기 모션이 끝났음을 알림 (이슈 #315,)
+#### 24.1 크기 모션이 끝났음을 알림 (`Done`, 이슈 #315)
+
+> **검증 기록(#58, 2026-12-27).** 수용 기준 1부터 7은 각 기준에 적은 시험이 확인하고, 8은 `fr24_motion_finished_reports_once_with_the_final_size`가 일곱 시스템을 모두 돌며 확인합니다. CI 실행 52033023908의 JVM과 Rust(ubuntu) 작업에서 통과했고, 그 커밋의 `renderer/`와 `compose-rust/`는 develop `4beeed855`와 같습니다.
 
 요청한 쪽: dioxus-compose의 `AnimatedVisibility`(그쪽 FR-24.1). 숨기는 자식은 높이가 다 접힌 **뒤에** 트리에서 빼야 합니다. 지금은 페이드와 슬라이드가 끝나면 자식을 빼고 그다음 높이가 접히므로, 접히는 동안 빈 자리가 보입니다. 접힘이 언제 끝나는지는 그 애니메이션을 돌리는 Renderer만 압니다.
 
