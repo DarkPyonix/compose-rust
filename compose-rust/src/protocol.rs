@@ -51,7 +51,7 @@ const TAG_EDIT_CODE_GROUP: u16 = 28;
 /// the reference to the edits.
 const EDIT_CODE_GROUP_LEN: usize = 24;
 const TAG_SET_SCROLL_OFFSET: u16 = 30;
-/// 9 u16 fields (18 bytes) + 1 u16 reserved (2 bytes) + 1 u32 scrim (4 bytes) = 24 bytes.
+/// Every field of the overlay tokens and the bytes kept in reserve.
 const OVERLAY_TOKENS_PAYLOAD_LEN: usize = 56;
 /// What `toast_border_width` is sent as when the design system keeps its own line.
 const TOAST_BORDER_DESIGN_SYSTEM: u16 = u16::MAX;
