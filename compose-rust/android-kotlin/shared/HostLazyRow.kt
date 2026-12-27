@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import dev.darkpyonix.composerust.protocol.HostEvent
 import dev.darkpyonix.composerust.protocol.PropertyKind
 import dev.darkpyonix.composerust.protocol.PropertyValue
@@ -89,12 +90,20 @@ internal fun HostLazyRow(
     if (handlerId != null) {
         LaunchedEffect(state, handlerId, itemCount, dispatcher) {
             snapshotFlow {
-                requestedRange(
-                    firstVisible = state.firstVisibleItemIndex,
-                    visibleCount = state.layoutInfo.visibleItemsInfo.size,
-                    itemCount = itemCount,
-                )
+                // Items that measure nothing are neither counted nor answered with another
+                // window, for the reasons the column gives.
+                val visible = state.layoutInfo.visibleItemsInfo
+                if (windowDrawsNothing(visible, node, windowStart, { it.index }, { it.size })) {
+                    null
+                } else {
+                    requestedRange(
+                        firstVisible = state.firstVisibleItemIndex,
+                        visibleCount = visible.count { it.size > 0 },
+                        itemCount = itemCount,
+                    )
+                }
             }
+                .filterNotNull()
                 // A scroll that stays inside the window costs no boundary call.
                 .distinctUntilChanged()
                 .collect { (start, count) ->

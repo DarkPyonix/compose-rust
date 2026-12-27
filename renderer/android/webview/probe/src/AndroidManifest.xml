@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
-    <application android:label="Webview probe">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Plain HTTP to every address, so that a page that got out of a web screen would arrive. -->
+    <application android:label="Webview probe" android:usesCleartextTraffic="true">
         <!-- No emoji font from Google Play services. Asking for it ties this process to their
              font provider, and Android kills a process tied to a provider whose process dies.
              On a freshly started emulator Play services restart themselves, which ended the
@@ -33,5 +35,16 @@
             android:exported="true"
             android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|density|screenSize|smallestScreenSize|layoutDirection|colorMode|grammaticalGender|fontWeightAdjustment"
             android:launchMode="singleTask" />
+        <!-- The web screen, declared as the Host's build script declares it in an application. -->
+        <activity
+            android:name="dev.darkpyonix.composerust.ui.platform.WebScreenProbeActivity"
+            android:exported="true" />
+        <activity
+            android:name="dev.darkpyonix.composerust.ui.platform.WebScreenActivity"
+            android:process=":web"
+            android:exported="false"
+            android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="colorMode|density|fontScale|keyboard|keyboardHidden|layoutDirection|locale|navigation|orientation|screenLayout|screenSize|smallestScreenSize|touchscreen|uiMode" />
     </application>
 </manifest>
