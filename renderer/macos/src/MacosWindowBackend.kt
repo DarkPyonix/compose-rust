@@ -126,9 +126,15 @@ class MacosWindowSlot(nodeId: Int, val zoom: Zoom, val osMenu: MacosOsMenuLoop? 
 typealias MacosSceneContent =
     (config: PlatformWindowConfig, window: MacosWindow, frames: MacosSceneFrames, slot: MacosWindowSlot) -> (@Composable () -> Unit)
 
+/**
+ * [frameDrawn] hears every frame of every window but the ones that only blink a text caret.
+ * It is what the idle heap trim counts its quiet time from, so the trim waits until no window
+ * of the application draws.
+ */
 class MacosWindowBackend(
     private val scene: MacosSceneContent? = null,
     private val makeZoom: () -> Zoom = { Zoom(store = platformZoomLevelStore()) },
+    private val frameDrawn: () -> Unit = { rendererIdleTrimmer.noteActivity() },
 ) : WindowBackend {
     override val supportsMultipleWindows: Boolean get() = true
 
@@ -197,7 +203,11 @@ class MacosWindowBackend(
                 previousOnFrameDrawn?.invoke(width, height)
                 created.host?.describeForReaders()
                 osMenu?.afterFrame()
+                // A caret going on or off is not activity: a focused field would hold the trim off for ever.
+                if (!created.frameWasCaretBlink) frameDrawn()
             }
+            // The first frame was drawn as the content was set, before anything listened.
+            frameDrawn()
         } else {
             created.initWindow()
         }
