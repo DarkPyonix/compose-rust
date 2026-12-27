@@ -1241,6 +1241,23 @@ PR-4의 고정 레이아웃 레코드에는 이미지 바이트가 들어가지 
 
 수용 기준: fr16_image_with_a_free_side_takes_it_from_the_proportions, fr16_image_with_no_size_takes_its_own, fr16_svg_with_its_own_size_fits_its_box.
 
+#### 16.3-4 `Image`의 `on_error` ([leader 승인] (darkpyonix leader, 2026-12-28, #1399 #1584))
+
+`Image`는 이름으로 쓴 그림을 그릴 수 없을 때 `on_error`로 알립니다. 값은 이유 코드와 로그용 문구입니다.
+
+- 이유는 셋입니다. `Unreadable=1`: 파일이 손상되었거나, 등록한 종류와 내용이 다르거나, 읽지 않기로 한 SVG입니다. `TooLarge=2`: 그림의 픽셀 수가 한도를 넘습니다. `Unsupported=3`: 이 Renderer나 플랫폼이 읽지 못하는 종류입니다.
+- 한도는 100,000,000픽셀이고 모든 플랫폼에서 같습니다. 시작값이며, 잰 값이 아닙니다. Renderer는 머리글의 크기로 판단하고, 넘으면 픽셀을 풀지 않습니다.
+- 등록이 `Image`보다 먼저여도 알립니다. Renderer는 거절한 id의 이유를 해제나 재등록까지 기억합니다. 한 노드에 한 등록마다 한 번 알립니다. 브라우저처럼 나중에 읽는 곳에서는 읽기가 실패한 때에 알립니다.
+- 그림을 그린 경고(PNG 종류로 등록한 JPEG 등)와, 재생 중에 다음 장면을 읽지 못해 마지막 장면이 남은 경우는 알리지 않습니다. 등록하지 않았거나 해제한 id는 지금처럼 `ProtocolError`입니다.
+- `ProtocolError`는 지금처럼 함께 옵니다. `on_error`가 없는 `Image`의 동작은 바뀌지 않습니다.
+- 와이어: 속성 `OnImageError`(핸들러 id), 이벤트 `ImageError`(28바이트, `MediaError`와 같은 배치), 열거형 `ImageErrorCode`. 태그는 구현할 때의 다음 빈 번호입니다.
+
+수용 기준:
+- 잘린 WebP와 자기를 참조하는 SVG는 `Unreadable`이 한 번 옵니다(`fr16_image_error_unreadable`).
+- 머리글이 한도를 넘는 PNG와 GIF는 픽셀을 풀지 않고 `TooLarge`가 옵니다(`fr16_image_error_too_large`).
+- 이미 거절된 id를 나중에 쓰는 두 번째 `Image`도 자기 `on_error`를 받습니다(`fr16_image_error_reaches_a_later_image`).
+- 종류가 다르지만 그려진 PNG와 JPEG에서는 오지 않습니다(`fr16_image_warning_is_no_error`).
+
 #### 16.4 애플리케이션이 등록하는 경로
 
 16.2는 배치에 무엇이 실리는지를 정하지만, 그 레코드를 만들 수 있는 것은 `Host`뿐이었습니다. `Host`는 경계 객체이고 사용자 코드는 경계 함수를 부르지 않으므로(PR-3), `Image`는 와이어에도 위젯 목록에도 있는데 애플리케이션이 쓸 방법이 없었습니다. 통합 샘플 일곱 개의 그림이 전부 단색 사각형인 이유가 이것이고, 그 사실이 샘플 주석에 "그릴 수 없다"고 여러 번 적혀 있었습니다. 위젯이 있는데 부를 수 없으면 요구사항이 절반만 구현된 것입니다.
