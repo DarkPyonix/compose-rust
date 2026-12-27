@@ -3,10 +3,14 @@ package dev.darkpyonix.composerust.ui.node
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.graphics.Brush as ComposeBrush
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.IntSize
 import dev.darkpyonix.composerust.protocol.AssetKind
 import dev.darkpyonix.composerust.protocol.IconRole
 import java.lang.InterruptedException
@@ -26,7 +30,37 @@ sealed interface Asset {
      * [animation] is there for a GIF or a WebP with more than one frame, and [bitmap] is then
      * its first frame: what anything that only wants a picture draws.
      */
-    class Raster(val bitmap: ImageBitmap, val animation: AnimatedPicture? = null) : Asset
+    class Raster(bitmap: ImageBitmap, val animation: AnimatedPicture? = null) : Asset {
+        private var whole: ImageBitmap? = bitmap
+        private var small: ImageBitmap? = null
+        private var decodeAgain: () -> ImageBitmap? = { null }
+
+        /** How many times the file was decoded, for tests that check it was only once. */
+        internal var decodes = 1
+            private set
+
+        /** Whether the picture is in memory at its full size. */
+        internal val holdsWhole: Boolean get() = whole != null
+
+        /** The picture at its full size, decoded again where only the icon was kept. */
+        val bitmap: ImageBitmap
+            get() = whole ?: (decodeAgain()?.also { decodes++ } ?: small!!).also { whole = it }
+
+        /** The picture as the application's icon: at the size it is shown, where that is known. */
+        val icon: ImageBitmap get() = small ?: bitmap
+
+        /**
+         * Keeps the picture at [side] pixels for its longer side and lets go of the full
+         * size, which [decode] reads again if a window draws the picture too.
+         */
+        internal fun keepAsIcon(side: Int, decode: () -> ImageBitmap?) {
+            val full = whole ?: return
+            if (animation != null || maxOf(full.width, full.height) <= side) return
+            small = full.scaledTo(side)
+            decodeAgain = decode
+            whole = null
+        }
+    }
 
     /** A parsed vector document, drawn at whatever size the modifier chain gives it. */
     class Vector(val document: VectorDocument) : Asset
@@ -107,6 +141,17 @@ sealed interface Asset {
     class Bytes(val bytes: ByteArray) : Asset
 }
 
+/** This picture with [side] pixels for its longer side, its shape kept. */
+private fun ImageBitmap.scaledTo(side: Int): ImageBitmap {
+    val longer = maxOf(width, height)
+    val size = IntSize((width * side / longer).coerceAtLeast(1), (height * side / longer).coerceAtLeast(1))
+    val scaled = ImageBitmap(size.width, size.height)
+    // Medium reads through smaller copies of the picture. High is for enlarging, and skips
+    // pixels when the picture is made this much smaller.
+    Canvas(scaled).drawImageRect(this, dstSize = size, paint = Paint().apply { filterQuality = FilterQuality.Medium })
+    return scaled
+}
+
 /**
  * The bytes of one font file, which the platform's font loader reads through rather than
  * holding the array itself.
@@ -145,6 +190,15 @@ class AssetCache {
     private val entries = mutableStateMapOf<Int, Asset>()
 
     fun asset(assetId: Int): Asset? = entries[assetId]
+
+    /**
+     * The most pixels a side the application's icon is shown at, or 0 where the platform
+     * does not say. Set before the first batch, which carries the icon.
+     */
+    var iconSide = 0
+
+    /** The picture the application named as its icon, or 0. The Host names it before it sends it. */
+    internal var iconAsset = 0
 
     /** Ids whose bytes were asked of the Host since they were last let go of. */
     private val requested = HashSet<Int>()
@@ -285,6 +339,9 @@ class AssetCache {
                 )
             }
         }
+        if (assetId == iconAsset && iconSide > 0 && kind != AssetKind.Avif) {
+            (asset as? Asset.Raster)?.keepAsIcon(iconSide) { decodeRasterAsset(bytes) }
+        }
         val replaced = entries.put(assetId, asset)
         if (replaced is Asset.Font) letGoOfBytes(replaced)
         holding.remove(assetId)
@@ -322,6 +379,7 @@ class AssetCache {
         holding.clear()
         heldOnce.clear()
         pending.clear()
+        iconAsset = 0
     }
 
     internal fun release(assetId: Int): TableError? {

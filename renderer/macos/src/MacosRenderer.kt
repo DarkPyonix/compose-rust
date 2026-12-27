@@ -137,6 +137,7 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     FileDialogs.platform = fileDialogs
     val host = ComposeRustHost(connection())
     fileDialogs.nodeWindow = { id -> host.table.fileDialogs.windowResolver(id) }
+    host.table.assets.iconSide = DOCK_ICON_SIDE
     host.start()
     // Low Power Mode, before the first frame and on every change. A desktop window has no
     // lifecycle to report: being minimised or covered is the window's state, not a stop.
@@ -198,7 +199,7 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
         }
     }
     val dockIcon = DockIcon(
-        lookup = { id -> (host.table.assets.asset(id) as? Asset.Raster)?.bitmap },
+        lookup = { id -> (host.table.assets.asset(id) as? Asset.Raster)?.icon },
         apply = { picture -> applyDockIcon(picture) },
     )
     val iconAsset = asked?.icon ?: 0

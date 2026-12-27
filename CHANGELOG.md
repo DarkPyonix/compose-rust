@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### A macOS application's icon takes less memory
+
+The renderer kept the icon at the full size of the picture the application gave, and the Dock's copies were of that size too: about 16 MiB for a 1024 by 1024 PNG. It keeps the icon at 256 pixels a side now, the most the Dock draws. The picture still draws at its full size in a window. (#1369)
+
 ### Text of any length is drawn
 
 A word with nowhere to break, such as 20,000 letters of base64 or JSON on one line, ended the application, because it was wider than a layout constraint can say (262,142 pixels). Such a word, and a line of that width in text that does not wrap, is now broken where its line ends. The string itself does not change, so a copy is the original. A box taller than that limit is drawn too. (#1332)
