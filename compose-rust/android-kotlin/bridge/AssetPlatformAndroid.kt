@@ -40,6 +40,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
@@ -48,6 +49,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import dev.darkpyonix.composerust.protocol.ContentScale
 import dev.darkpyonix.composerust.protocol.ImagePlayback
 import java.nio.ByteBuffer
+import kotlinx.coroutines.withContext
 import org.aomedia.avif.android.AvifDecoder
 
 /**
@@ -82,11 +84,13 @@ internal fun decodeAnimatedAsset(bytes: ByteArray, warn: (String) -> Unit): Anim
         }
         return null
     }
-    val drawable = ImageDecoder.decodeDrawable(ImageDecoder.createSource(ByteBuffer.wrap(bytes)))
-    if (drawable !is AnimatedImageDrawable) return null
+    val drawable = decodeMoving(bytes) ?: return null
     val first = decodeRasterAsset(bytes) ?: return null
-    return DrawablePicture(first, drawable)
+    return DrawablePicture(first, bytes, drawable)
 }
+
+private fun decodeMoving(bytes: ByteArray): AnimatedImageDrawable? =
+    ImageDecoder.decodeDrawable(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) as? AnimatedImageDrawable
 
 /**
  * An animated picture Android plays itself.
@@ -94,21 +98,39 @@ internal fun decodeAnimatedAsset(bytes: ByteArray, warn: (String) -> Unit): Anim
  * The drawable keeps its own clock and cannot be moved to a frame, so holding the first
  * frame (for `Paused` and reduced motion) draws the first frame as a still instead, and a
  * picture off screen is stopped where it is. `Once` sets the drawable to a single run.
+ *
+ * One drawable is one clock, so each place that shows the picture has a drawable of its own:
+ * a place that is stopped or done leaves the others playing.
  */
 private class DrawablePicture(
     override val first: ImageBitmap,
-    private val drawable: AnimatedImageDrawable,
+    private val bytes: ByteArray,
+    registered: AnimatedImageDrawable,
 ) : AnimatedPicture {
-    private val fileRepeats = drawable.repeatCount
+    private val fileRepeats = registered.repeatCount
+
+    /** What registering the picture decoded, for the first place that shows it. */
+    private var unused: AnimatedImageDrawable? = registered
+
+    private fun takeUnused(): AnimatedImageDrawable? = unused.also { unused = null }
 
     @Composable
     override fun rememberPlayer(run: AnimationRun, onFinished: () -> Unit): AnimationPlayer {
         val ticks = remember(this) { mutableLongStateOf(0L) }
         val playing = remember(this) { mutableStateOf(false) }
         val finished by rememberUpdatedState(onFinished)
-        DisposableEffect(this) {
+        val decodesIn = LocalImageDecoding.current
+        // The first frame is drawn as a still until this place's drawable is there. A file that
+        // cannot be read again stays that still.
+        val own by produceState<AnimatedImageDrawable?>(null, this) {
+            value = takeUnused() ?: withContext(decodesIn) { runCatching { decodeMoving(bytes) }.getOrNull() }
+        }
+        DisposableEffect(own) {
+            val drawable = own ?: return@DisposableEffect onDispose {}
             val callback = object : Animatable2.AnimationCallback() {
                 override fun onAnimationEnd(ended: Drawable?) {
+                    // Stopped by this place, out of view or held, is not the end of the run.
+                    if (!playing.value) return
                     playing.value = false
                     finished()
                 }
@@ -119,11 +141,12 @@ private class DrawablePicture(
                 drawable.stop()
             }
         }
-        LaunchedEffect(this, run.playback, run.holdsFirstFrame, run.advances) {
+        LaunchedEffect(own, run.playback, run.holdsFirstFrame, run.advances) {
+            val drawable = own ?: return@LaunchedEffect
             drawable.repeatCount = if (run.playback == ImagePlayback.Once) 0 else fileRepeats
             if (!run.advances) {
-                drawable.stop()
                 playing.value = false
+                drawable.stop()
                 return@LaunchedEffect
             }
             drawable.start()
@@ -137,7 +160,8 @@ private class DrawablePicture(
         return remember(this, run.holdsFirstFrame) {
             object : AnimationPlayer {
                 override fun DrawScope.drawFrame(scale: ContentScale) {
-                    if (run.holdsFirstFrame) {
+                    val drawable = own
+                    if (run.holdsFirstFrame || drawable == null) {
                         drawBitmapScaled(first, scale)
                         return
                     }

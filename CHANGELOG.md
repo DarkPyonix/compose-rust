@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### An animated picture plays apart in each place on Android
+
+A GIF or a WebP shown in two places had one clock between them on Android, so stopping it in one place (out of view, or at the end of `Once`) stopped it in the other. Each place plays its own now, and one that is stopped out of view no longer reports the end of its run.
+
 ### An AVIF the browser cannot turn into a picture is reported
 
 On the web, an AVIF the browser decoded but whose pixels could not be read left its place empty and said nothing. The Host now gets `UNREADABLE_ASSET` for it, as for any file that cannot be read.

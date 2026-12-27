@@ -5,10 +5,21 @@ import android.os.Bundle
 import android.util.Log
 import android.view.Choreographer
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.unit.dp
+import dev.darkpyonix.composerust.protocol.ContentScale
+import dev.darkpyonix.composerust.protocol.ImagePlayback
 import dev.darkpyonix.composerust.test.ImageFixtures
+import dev.darkpyonix.composerust.ui.node.AnimatedPicture
+import dev.darkpyonix.composerust.ui.node.AnimationRun
 import dev.darkpyonix.composerust.ui.node.Asset
 import dev.darkpyonix.composerust.ui.node.AssetCache
 import dev.darkpyonix.composerust.ui.node.TableError
@@ -18,8 +29,10 @@ import dev.darkpyonix.composerust.ui.node.platformAvifDecoder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 import kotlin.math.abs
 
@@ -68,25 +81,28 @@ class ImageProbeActivity : ComponentActivity() {
                 "fr16_8_avif_falls_back_to_the_bundled_decoder" to ::fr16_8_avif_falls_back_to_the_bundled_decoder,
             )
             log("API ${Build.VERSION.SDK_INT}")
-            for ((name, run) in cases) {
-                awaitFrame()
-                case = name
-                log("start: $name")
-                try {
-                    run()
-                } catch (error: CancellationException) {
-                    // The activity was destroyed, as a configuration change does, and the
-                    // one that replaces it runs every case again. This one says nothing, so
-                    // the run script reads that one's verdict, not cases that never ran.
-                    throw error
-                } catch (error: Throwable) {
-                    check(false, "ran to the end ($error)")
-                } finally {
-                    platformAvifDecoder = null
-                    bundledAvifDecoder = null
-                }
-            }
+            for ((name, run) in cases) runCase(name) { run() }
+            runCase("fr16_8_1_two_places_play_one_picture_apart") { fr16_8_1_two_places_play_one_picture_apart() }
             log(if (failures.isEmpty()) "ok" else "${failures.size} failed")
+        }
+    }
+
+    private suspend fun runCase(name: String, run: suspend () -> Unit) {
+        awaitFrame()
+        case = name
+        log("start: $name")
+        try {
+            run()
+        } catch (error: CancellationException) {
+            // The activity was destroyed, as a configuration change does, and the
+            // one that replaces it runs every case again. This one says nothing, so
+            // the run script reads that one's verdict, not cases that never ran.
+            throw error
+        } catch (error: Throwable) {
+            check(false, "ran to the end ($error)")
+        } finally {
+            platformAvifDecoder = null
+            bundledAvifDecoder = null
         }
     }
 
@@ -164,6 +180,39 @@ class ImageProbeActivity : ComponentActivity() {
         installAndroidAvif()
         platformAvifDecoder = { null }
         avifLooksLikeThePng("the bundled decoder")
+    }
+
+    /**
+     * One picture that plays once, in view in one place and out of view in another. The first
+     * plays to its end and says so once; the second, which stands still, says nothing.
+     */
+    suspend fun fr16_8_1_two_places_play_one_picture_apart() {
+        // Android plays no animated picture before API 28.
+        if (Build.VERSION.SDK_INT < 28) return
+        val picture = (registered(GIF, ImageFixtures.ONCE_GIF).first as? Asset.Raster)?.animation
+        check(picture != null, "is an animated picture")
+        picture ?: return
+        var seenEnded = 0
+        var unseenEnded = 0
+        val compose = ComposeView(this)
+        compose.setContent {
+            Column {
+                Place(picture, visible = true) { seenEnded++ }
+                Place(picture, visible = false) { unseenEnded++ }
+            }
+        }
+        setContentView(compose)
+        withTimeoutOrNull(10_000) { while (seenEnded == 0) delay(20) }
+        // Long enough for a second end, or the other place's, to come too.
+        delay(500)
+        check(seenEnded == 1, "the place in view plays to its end once ($seenEnded)")
+        check(unseenEnded == 0, "the place out of view does not end ($unseenEnded)")
+    }
+
+    @Composable
+    private fun Place(picture: AnimatedPicture, visible: Boolean, onFinished: () -> Unit) {
+        val player = picture.rememberPlayer(AnimationRun(ImagePlayback.Once, reducedMotion = false, visible = visible), onFinished)
+        Canvas(Modifier.size(40.dp)) { with(player) { drawFrame(ContentScale.Fit) } }
     }
 
     companion object {
