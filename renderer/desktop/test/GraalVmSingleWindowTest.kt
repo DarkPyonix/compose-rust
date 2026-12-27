@@ -191,7 +191,7 @@ class GraalVmSingleWindowTest {
         session.attach()
 
         setContent {
-            SingleWindowHostContent(session)
+            SingleWindowHostContent(session, setTitle = {})
         }
         waitForIdle()
 
