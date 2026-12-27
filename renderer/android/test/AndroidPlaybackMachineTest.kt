@@ -43,6 +43,7 @@ private class FakePlayer : AndroidPlayer {
     override var currentPositionMs = 0
     override var durationMs = 4000
     var released = false
+    var seen: Boolean? = null
 
     override fun setListener(listener: AndroidPlayerListener) { this.listener = listener }
     override fun setSource(source: MediaSourceSpec) {
@@ -57,6 +58,7 @@ private class FakePlayer : AndroidPlayer {
     override fun setLooping(looping: Boolean) { isLooping = looping }
     override fun setSpeed(rate: Float) { speed = rate }
     override fun frame(): ImageBitmap? = null
+    override fun setInView(inView: Boolean) { seen = inView }
     override fun release() { released = true }
 }
 
@@ -78,6 +80,17 @@ class AndroidPlaybackMachineTest {
     private val player = FakePlayer()
     private val said = Said()
     private val machine = AndroidPlaybackMachine(player, said)
+
+    /** Its pictures have to be let go while nobody asks for them, or the decoder stops. */
+    @Test
+    fun fr96_the_player_is_told_when_it_is_out_of_view() {
+        val player = FakePlayer()
+        val machine = AndroidPlaybackMachine(player, Said())
+        machine.setInView(false)
+        assertEquals(false, player.seen)
+        machine.setInView(true)
+        assertEquals(true, player.seen)
+    }
 
     @Test
     fun fr96_video_reports_ready_and_duration_android() {

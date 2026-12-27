@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### A video out of view costs nothing to draw
+
+A playing `VideoPlayer` that was scrolled out of view still took and converted every picture, and kept the window drawing at the display's rate. Out of view it plays on, with its sound, its events and its end, and no picture is taken until it can be seen again. An `AudioPlayer` out of view lets the window rest too.
+
 ### A date before 1970 is in the user's time zone on Windows
 
 `local_at` answered in UTC for an instant before 1970 on Windows, so the date could be a day off. It uses the time zone there as it does everywhere else.
