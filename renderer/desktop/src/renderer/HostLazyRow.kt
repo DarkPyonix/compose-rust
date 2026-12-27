@@ -23,7 +23,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import dev.darkpyonix.composerust.protocol.HostEvent
 import dev.darkpyonix.composerust.protocol.PropertyKind
-import dev.darkpyonix.composerust.protocol.PropertyValue
 import dev.darkpyonix.composerust.runtime.EventDispatcher
 import dev.darkpyonix.composerust.ui.node.Node
 import dev.darkpyonix.composerust.ui.node.NodeTable
@@ -50,9 +49,7 @@ internal fun HostLazyRow(
     state: LazyListState = rememberLazyListState(),
 ) {
     val children = node.children
-    val declaredCount =
-        (node.property(PropertyKind.ItemCount) as? PropertyValue.Integer)?.value?.toInt()
-    val itemCount = declaredCount ?: children.size
+    val itemCount = node.itemCount()
     val handlerId = node.handler(PropertyKind.OnRangeRequested)
     // The global index of `children[0]`, which is whatever was last asked for.
     var windowStart by remember(node.id) { mutableIntStateOf(0) }

@@ -84,9 +84,7 @@ internal fun HostLazyGrid(
     state: LazyGridState = rememberLazyGridState(),
 ) {
     val children = node.children
-    val declaredCount =
-        (node.property(PropertyKind.ItemCount) as? PropertyValue.Integer)?.value?.toInt()
-    val itemCount = declaredCount ?: children.size
+    val itemCount = node.itemCount()
     val handlerId = node.handler(PropertyKind.OnRangeRequested)
     var windowStart by remember(node.id) { mutableIntStateOf(0) }
 

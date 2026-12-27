@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### A lazy list tells TalkBack how many items it has
+
+A `LazyColumn`, `LazyRow` or `LazyGrid` with a role that counts items gave the number of items that existed at that moment, about 20 of a list of 1,000, and the number changed while scrolling. It now gives the whole count (#1394). The desktop windows do not pass a count to the system yet.
+
 ### Two parts of an application can show the same picture and let go of it apart
 
 `asset::hold` registers bytes and returns an `AssetHold`. The picture stays while any hold on the same bytes is left. Before, two parts that registered the same bytes shared one id, and `release_owned` from one took the picture from the other. `asset`, `register_owned` and their releases work as before when nothing holds the bytes.

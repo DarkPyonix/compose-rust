@@ -46,6 +46,13 @@ const val LAZY_COLUMN_BUFFER: Int = 4
 /** Height a not-yet-materialised slot stands at until a real item has been measured. */
 private val ESTIMATED_ITEM_HEIGHT: Dp = 24.dp
 
+/**
+ * How many items this node holds: a lazy list's whole count, which its children are only a
+ * window of, and the children of any other node.
+ */
+internal fun Node.itemCount(): Int =
+    (property(PropertyKind.ItemCount) as? PropertyValue.Integer)?.value?.toInt() ?: children.size
+
 /** The window of items to ask the Host for, given what is on screen. */
 internal fun requestedRange(
     firstVisible: Int,
@@ -79,9 +86,7 @@ internal fun HostLazyColumn(
     state: LazyListState = rememberLazyListState(),
 ) {
     val children = node.children
-    val declaredCount =
-        (node.property(PropertyKind.ItemCount) as? PropertyValue.Integer)?.value?.toInt()
-    val itemCount = declaredCount ?: children.size
+    val itemCount = node.itemCount()
     val handlerId = node.handler(PropertyKind.OnRangeRequested)
     // The global index of `children[0]`, which is whatever was last asked for (D5).
     var windowStart by remember(node.id) { mutableIntStateOf(0) }
