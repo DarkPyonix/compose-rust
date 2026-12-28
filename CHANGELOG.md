@@ -68,7 +68,7 @@ Five seconds after the last frame the macOS renderer returns the empty pages of 
 
 ### A macOS window centres its buttons in the application's own bar
 
-The close, minimise and zoom buttons of a `Chrome::FullSize` window sat where the system's bar puts them, too low in a bar that is not as tall. A `Window` node now carries the bar's height, `window_title_bar_height` in dp, and the buttons are centred in it. The safe area's `top` and the drag band follow. Without it nothing changes, and other platforms ignore it (#1302).
+The close, minimise and zoom buttons of a `Chrome::FullSize` window sat where the system's bar puts them, too low in a bar that is not as tall. `Window!` now takes the bar's height, `title_bar_height` in dp, and the buttons are centred in it. The safe area's `top` and the drag band follow. Without it nothing changes, and other platforms ignore it (#1302).
 
 ### Quitting a macOS application runs its own ending
 
