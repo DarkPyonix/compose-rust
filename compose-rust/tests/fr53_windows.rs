@@ -168,6 +168,43 @@ fn fr53_windows_share_state_in_one_batch() {
     assert_eq!(tree.texts(), vec!["a: 1", "add", "b: 1", "add"]);
 }
 
+// ----- the height of the application's bar ------------------------------------------------
+
+#[Composable]
+fn BarHeights() {
+    Window!(
+        || {},
+        chrome = Chrome::FullSize,
+        title_bar_height = 36.0,
+        content = Nothing
+    );
+    Window!(|| {}, chrome = Chrome::FullSize, content = Nothing);
+}
+
+/// An application says how tall its own bar is on the window, and a window that does not say
+/// sends nothing about it.
+#[test]
+fn fr19_9_a_window_sends_the_height_of_the_applications_bar() {
+    let mut host = ComposeHost::with_theme(BarHeights, Theme::unified(DesignSystem::Material3))
+        .with_window(several_windows());
+    let batch = host.rebuild().expect("the first batch encodes").to_vec();
+    let windows = window_ids(&batch);
+    assert_eq!(windows.len(), 2);
+    let heights: Vec<_> = decode_batch(&batch)
+        .unwrap()
+        .into_iter()
+        .filter_map(|mutation| match mutation {
+            Mutation::SetProp {
+                node_id,
+                property: PropertyKind::WindowTitleBarHeight,
+                value: PropertyValue::Float(height),
+            } => Some((node_id, height)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(heights, vec![(windows[0], 36.0)]);
+}
+
 // ----- events name their window --------------------------------------------------------
 
 static PANE_RUNS: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
