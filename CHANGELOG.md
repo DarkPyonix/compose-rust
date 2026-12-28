@@ -4,22 +4,23 @@
 
 ### A key held over a resting pointer stays held when the layout changes
 
+`CodeHover` said that Alt was let go when only the layout under the pointer had changed. Compose sends the last pointer event again then, with the keys of that event, and the editor took them for new ones (#1419).
+
 ### A macOS window shows its bar's title, and is listed by it
+
 A macOS window left the title of its `TopAppBar` to the system's title bar, which draws none, so the title appeared nowhere. The bar draws it now, as on every other platform. A window the application gave no title is called by the title of the bar its content opens with, in Mission Control, the window menu and the taskbar, and follows it when it changes (#1412).
 
 ### Text typed far from the caret goes in at the caret
+
 With the code editor scrolled some forty lines or more away from the caret, text that came without a key event, as a phone's keyboard sends it, went in at the first line the editor held in memory. It goes in at the caret now, over what was selected, and the view comes back to it (#1417).
 
 ### A popover that holds another popover's menu is not a menu
+
 Its first button took the focus as it opened, and the arrow keys moved between the nested popover's nodes. Only a menu declared in the popover's own content makes it one now.
 
-### Windows: the caption buttons are at the top of the window
-In the default title bar the three buttons were drawn 6 dp below the top edge, so a press in the top right corner of a maximised window did not close it. They are at the top now, and the maximise button is the same rectangle Windows shows Snap Layouts for (#1413).
-
 ### The code editor follows text that comes without a key
-Text from a soft keyboard or an input method could move the caret below the visible lines and leave the view behind. The view now follows it, as it follows a key (#1414).
 
-`CodeHover` said that Alt was let go when only the layout under the pointer had changed. Compose sends the last pointer event again then, with the keys of that event, and the editor took them for new ones (#1419).
+Text from a soft keyboard or an input method could move the caret below the visible lines and leave the view behind. The view now follows it, as it follows a key (#1414).
 
 ### A turned, scaled or rounded node hears where it is drawn
 
