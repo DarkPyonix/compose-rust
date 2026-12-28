@@ -501,7 +501,7 @@ skiko는 `mingwX64`를 발행하지 않고 Compose도 Windows용 Kotlin/Native �
 | 모니터처럼 넓은 시트를 위한 전용 크기 등급 | 폭 하나를 위해 이름 붙은 등급을 늘리게 된다. `MaxWidth` 하나로 같은 일을 한다 |
 | 가운데 시트를 별도 위젯(`Modal`)으로 | `Dialog`, `Sheet`와 같은 오버레이에 같은 `Open`/`OnDismiss`를 쓰는 위젯이 셋째로 생긴다. 표현만 다르므로 속성이다 |
 | 바가 없을 때 띠를 남기는 19.2 규칙을 모든 앱에서 없애기 | 바를 두지 않은 기존 앱의 첫 줄이 창 버튼 아래로 들어간다. 옵트인이어야 한다 |
-| 안전 영역을 앱이 상수로 들고 있기(Windows 138dp 같은) | 버튼 폭과 신호등 자리는 OS, DPI, OS 버전, 타이틀바 모드에 따라 바뀐다(19.5, 19.7). Linux에서는 데스크톱마다 버튼 묶음의 폭이 다르다. 디자인 시스템은 이제 버튼의 색만 정하고 폭과 자리는 바꾸지 않지만([leader, provisional] (darkpyonix leader, 2026-11-16; owner rule)), 남은 변수만으로도 상수는 틀린다. Renderer만 실제 값을 안다 |
+| 안전 영역을 앱이 상수로 들고 있기(Windows 138dp 같은) | 버튼 폭과 신호등 자리는 OS, DPI, OS 버전, 타이틀바 모드에 따라 바뀐다(19.5, 19.7). Linux에서는 데스크톱마다 버튼 묶음의 폭이 다르다. 디자인 시스템은 이제 버튼의 색만 정하고 폭과 자리는 바꾸지 않지만([leader 승인] (darkpyonix leader, 2026-12-28, .scratch/prov/review.md)), 남은 변수만으로도 상수는 틀린다. Renderer만 실제 값을 안다 |
 
 ### D23. 창 여러 개는 한 Host, 한 composition 안의 `Window` 노드다 (2026-10-26)
 
@@ -588,11 +588,11 @@ skiko는 `mingwX64`를 발행하지 않고 Compose도 Windows용 Kotlin/Native �
 
 ### D25. 가이드 사이트는 릴리스의 웹 샘플을 그대로 싣고, 빠진 샘플이 있으면 배포가 실패한다 (2026-11-13)
 
-**결정**: Pages는 wasm을 직접 빌드하지 않고 태그의 릴리스에서 웹 샘플 아카이브를 가져와 `/samples/<name>/`에 싣는다. 배포는 main에서만 하고, 빌드되지 않은 샘플이 있으면 배포가 실패한다(SPEC FR-22.7, 이슈 #20). [leader, provisional, 2026-11-13]
+**결정**: Pages는 wasm을 직접 빌드하지 않고 태그의 릴리스에서 웹 샘플 아카이브를 가져와 `/samples/<name>/`에 싣는다. 배포는 main에서만 하고, 빌드되지 않은 샘플이 있으면 배포가 실패한다(SPEC FR-22.7, 이슈 #20). [leader 승인] (darkpyonix leader, 2026-12-28, .scratch/prov/review.md)
 
 ### D26. 앱 상태는 compose-rust의 저장 API에 두고, 사용자의 파일은 Web에서도 FR-72의 대화상자로 연다 (2026-11-13)
 
-**결정**: 소유자가 (b)안을 골랐다. `compose_rust::storage`가 앱 식별자마다 이름 붙은 값을 주고, 네이티브는 Host 워커가 데이터 폴더의 파일에, Web은 Renderer가 IndexedDB에 쓴다. 사용자의 파일은 새 API가 아니라 FR-72를 Web에서 File System Access API로 구현하고, 그 API가 없는 브라우저는 `<input type=file>`과 내려받기로 대신한다. 경계 진입점은 늘지 않는다(SPEC FR-79, FR-72.9, 이슈 #529, #483). [leader, provisional, 2026-11-13]
+**결정**: 소유자가 (b)안을 골랐다. `compose_rust::storage`가 앱 식별자마다 이름 붙은 값을 주고, 네이티브는 Host 워커가 데이터 폴더의 파일에, Web은 Renderer가 IndexedDB에 쓴다. 사용자의 파일은 새 API가 아니라 FR-72를 Web에서 File System Access API로 구현하고, 그 API가 없는 브라우저는 `<input type=file>`과 내려받기로 대신한다. 경계 진입점은 늘지 않는다(SPEC FR-79, FR-72.9, 이슈 #529, #483). [leader 승인] (darkpyonix leader, 2026-12-28, .scratch/prov/review.md)
 
 ### D27. 가중치 자식은 경계가 있는 부모를 넘지 않고, 그 경계가 가장 긴 낱말보다 이긴다 (2026-12-04)
 
