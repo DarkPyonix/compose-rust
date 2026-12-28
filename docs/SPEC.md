@@ -2823,7 +2823,7 @@ macOS도 같습니다. 신호등 버튼이 놓인 줄이 곧 막대이고, 그 �
 막대가 제목을 그리지 않으면 창 어디에도 제목이 없습니다.
 
 창 버튼은 다릅니다. 창 버튼의 모양과 자리는 디자인 시스템이 아니라 플랫폼이 정합니다
-([leader, provisional] (darkpyonix leader, 2026-11-16; owner rule), 19.5).
+([leader 승인] (darkpyonix leader, 2026-12-28, .scratch/prov/review.md), 19.5).
 
 - 막대는 `titleAlignment`에 따라 앞쪽 또는 가운데에 제목을 놓습니다. 막대의 다른 자식의 자리는
   바뀌지 않습니다. `Weight`를 받은 여백은 가운데 제목의 막대에서도 뒤의 동작을 끝으로 밉니다.
