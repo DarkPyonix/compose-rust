@@ -10,6 +10,10 @@
 
 A macOS window left the title of its `TopAppBar` to the system's title bar, which draws none, so the title appeared nowhere. The bar draws it now, as on every other platform. A window the application gave no title is called by the title of the bar its content opens with, in Mission Control, the window menu and the taskbar, and follows it when it changes (#1412).
 
+### An item without a key no longer shares one with a keyed item
+
+An item of a lazy list that was given no key took its number in the list as one. A keyed item could have the same, and the list ended in an exception when both were in view. Rows keyed by a number with one item after them were enough (#1422).
+
 ### Text typed far from the caret goes in at the caret
 
 With the code editor scrolled some forty lines or more away from the caret, text that came without a key event, as a phone's keyboard sends it, went in at the first line the editor held in memory. It goes in at the caret now, over what was selected, and the view comes back to it (#1417).
