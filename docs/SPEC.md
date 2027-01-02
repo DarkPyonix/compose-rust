@@ -2122,6 +2122,7 @@ Fluent의 `NavigationView`가 결정적입니다. 한 컴포넌트가 폭에 따
 - **손잡이.** 아래 시트의 손잡이(32x4dp, `ShapeRole.Full`. 색은 Material3가 `OnSurfaceVariant` 40%, 손잡이를 그리는 다른 시스템은 `Outline`이고, Fluent 2와 Breeze는 손잡이를 그리지 않습니다)는 시트 자신의 테두리 위, 위쪽 모서리의 클립 안에 그려지며, 밝은 테마와 어두운 테마 모두에서 시트 표면과 1.5:1 이상의 대비로 보입니다. `Sheet!`의 `handle` 인자(속성 214 `SheetHandle`, Bool, `Sheet`에만, 기본 참)로 끌 수 있습니다. 거짓이면 손잡이를 그리지 않고 끌기 동작은 그대로입니다.
 - **손잡이 아래 간격.** 손잡이를 그리는 시트는 막대 위와 아래에 간격을 두고, 시트 내용은 손잡이 아래 그 간격 다음에서 시작합니다. Material3는 Compose `BottomSheetDefaults.DragHandle`과 같이 막대 위와 아래에 각각 22dp(`DragHandleVerticalPadding`)를 둡니다. 다른 디자인 시스템에서 손잡이 위와 아래 간격은 그 시스템의 시트 내용 여백, 곧 그 시스템의 `SheetStyle`이 이미 쓰는 `SpaceRole`입니다. 시스템마다 새 숫자를 만들지 않습니다. 손잡이 위 간격이 시트의 위쪽 여백을 대신하므로 둘이 겹쳐 쌓이지 않습니다. `handle(false)`이면 손잡이도 그 간격도 없고, 내용은 시트의 여백에서 바로 시작합니다. 이 간격 규칙은 아래 시트뿐 아니라 옆 가장자리에서 나오는 시트(side sheet)에도 똑같이 적용됩니다. 손잡이를 그리는 모든 시트에 손잡이 규칙은 하나입니다(`[leader, 2026-11-22]`). 와이어와 스키마는 바뀌지 않습니다. 할 일 샘플에서 시트의 제목이 손잡이 바로 밑에 붙어 보였고, 원인은 샘플이 아니라 손잡이 다음에 간격을 두지 않은 Renderer였습니다. 리더의 결정입니다(2026-11-21, 이슈 #914).
 - **아래 안전 영역.** 아래 시트는 내용을 아래 안전 영역(19.9의 `bottom`)과 키보드 높이 중 큰 값만큼 띄웁니다. 시트 표면은 그대로 화면 아래 끝까지 닿고, 내용만 제스처 손잡이와 탐색 막대 위에서 끝납니다.
+- **위 안전 영역.** 옆 가장자리에서 나오는 시트의 손잡이와 내용은 상태 표시줄 아래에서 시작하고, 높이를 정한 시트는 `max_height_fraction`이 1이어도 상태 표시줄 아래에서 멈춥니다([leader 승인] (darkpyonix leader, 2027-01-02)).
 
 수용 기준:
 
@@ -2133,6 +2134,7 @@ Fluent의 `NavigationView`가 결정적입니다. 한 컴포넌트가 폭에 따
 5. Material3 아래 시트에서 손잡이의 위 끝은 시트의 위 끝에서 22dp 아래에 있고, 첫 자식의 위 끝은 손잡이의 아래 끝에서 22dp 이상 아래에 있습니다(fr21_sheet_content_starts_below_the_handle).
 6. Material3가 아니면서 손잡이를 그리는 디자인 시스템(GNOME)의 아래 시트에서 손잡이 아래 끝과 첫 자식 위 끝 사이의 간격이 그 시스템의 시트 내용 여백(시트의 왼쪽 끝에서 첫 자식까지의 거리)과 같습니다(fr21_sheet_handle_gap_is_the_sheet_padding_outside_material3).
 7. `handle(false)`인 Material3 아래 시트에서 첫 자식은 시트의 위 끝에서 시트 내용 여백만큼 아래에서 시작하고, 손잡이 몫의 간격이 남지 않습니다(fr21_sheet_without_handle_leaves_no_gap).
+8. 위 안전 영역이 50dp인 창에서 옆 시트의 손잡이는 그 아래에서 시스템의 간격만큼 떨어져 시작하고, `max_height_fraction(1.0)`인 시트의 위 끝은 50dp보다 위로 가지 않습니다(fr21_side_sheet_handle_has_its_room_below_the_status_bar, fr21_open_sheet_keeps_its_handle_below_the_status_bar).
 
 #### 21.3.2 Esc가 열린 Dialog와 Sheet를 닫으려 합니다 (`Done`, 이슈 #476)
 

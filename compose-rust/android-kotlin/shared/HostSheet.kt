@@ -175,18 +175,15 @@ internal fun overlayKeyboardInset(): Dp = platformKeyboardInset().coerceAtLeast(
 /**
  * How tall a sheet along the bottom edge is, in a window [window] tall.
  *
- * The design system asks for a share of the window ([fraction]), and the keyboard does not
- * change what it asked for: the sheet keeps its height and moves up above the keyboard. Only
- * when the space between the keyboard and the status bar ([top]) is smaller than that does
- * it give way, and then it takes all of that space rather than running under either. Taking
- * the keyboard off the height before the share was applied made the sheet shrink every time
- * the keyboard opened.
+ * The sheet asks for a share of the window ([fraction]), and the keyboard does not change
+ * what it asked for: the sheet keeps its height and moves up above the keyboard. Only when
+ * the space between the bottom edge, or the keyboard, and the status bar ([top]) is smaller
+ * than that does it give way, and then it takes all of that space rather than running under
+ * either. Taking the keyboard off the height before the share was applied made the sheet
+ * shrink every time the keyboard opened.
  */
-internal fun bottomSheetHeight(window: Dp, fraction: Float, keyboard: Dp, top: Dp): Dp {
-    val asked = window * fraction
-    if (keyboard <= 0.dp) return asked
-    return minOf(asked, window - keyboard - top).coerceAtLeast(0.dp)
-}
+internal fun bottomSheetHeight(window: Dp, fraction: Float, keyboard: Dp, top: Dp): Dp =
+    minOf(window * fraction, window - keyboard - top).coerceAtLeast(0.dp)
 
 /** The bits of a sheet's `SheetDetents` property: the heights it may rest at. */
 internal const val SHEET_DETENT_MEDIUM = 1
@@ -384,15 +381,14 @@ internal fun HostSheet(
     // The application can turn the handle off; the drag is the surface's, so the sheet drags
     // the same either way.
     val handle = style.handle?.takeIf { !isCentered && node.flag(PropertyKind.SheetHandle, default = true) }
-    val ownPadding = node.setsOwnPadding()
     val sheetPadding = when {
-        ownPadding -> Modifier
-        // The space above the handle is the handle's own, so the sheet's top padding is not
-        // stacked on it as well.
+        node.setsOwnPadding() -> node.ownPadding(theme)
+        // The room under the handle is the content's room above, so they are not stacked.
         handle != null -> Modifier.padding(start = contentPadding, end = contentPadding, bottom = contentPadding)
         else -> Modifier.padding(contentPadding)
     }
-    val handleGap = style.handleGap ?: contentPadding
+    // The design system's alone: a padding the application set is its content's.
+    val handleGap = style.handleGap ?: style.padding
 
     ModalOverlayWindow(close, onEscape) {
         val focusManager = LocalFocusManager.current
@@ -440,6 +436,10 @@ internal fun HostSheet(
             } else {
                 0.dp
             }
+            // A side sheet is as tall as the window, so its surface runs under the system's
+            // strip along the top and its handle and its content start below it. Every other
+            // sheet is kept shorter than the room under that strip.
+            val clearTop = if (!bottom && !isCentered && maxHeight == null) top else 0.dp
             // A sheet along the bottom is given its height here, against the whole window
             // and before the keyboard is taken off, so the keyboard moves it rather than
             // shrinking it. The keyboard's strip is part of what is measured here and is
@@ -492,7 +492,9 @@ internal fun HostSheet(
                             if (keyboard > 0.dp) minOf(resting, window - keyboard - top).coerceAtLeast(0.dp) else resting
                         }
                         bottom -> bottomSheetHeight(window, maxHeight ?: style.heightFraction, keyboard, top)
-                        else -> window * maxHeight!!
+                        // Centred along the side, so what it keeps clear of at the top it
+                        // leaves at the bottom as well.
+                        else -> minOf(window * maxHeight!!, window - keyboard - top * 2).coerceAtLeast(0.dp)
                     }
                     val height = (sheet + keyboard)
                         .roundToPx()
@@ -612,14 +614,12 @@ internal fun HostSheet(
                     // swallowed here rather than reaching the scrim behind.
                     .pointerInput(Unit) { detectTapGestures { } },
             ) {
-                Column(modifier.fillMaxWidth().then(sheetPadding).padding(bottom = clearBottom)) {
-                    // The content starts a gap below the handle rather than level with
-                    // it. Padding the Host set itself already holds the space above.
+                // The handle has a slot of its own above the content, as in Compose's own sheet,
+                // and the padding is round the content alone.
+                Column(modifier.fillMaxWidth().padding(top = clearTop)) {
                     if (handle != null) {
                         Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(top = if (ownPadding) 0.dp else handleGap, bottom = handleGap),
+                            Modifier.fillMaxWidth().padding(vertical = handleGap),
                             contentAlignment = Alignment.Center,
                         ) {
                             Box(
@@ -632,29 +632,31 @@ internal fun HostSheet(
                             )
                         }
                     }
-                    if (maxHeight == null && !isCentered && detents == 0) {
-                        node.children.forEach { childId ->
-                            key(childId) { RenderNode(childId, table, dispatcher) }
-                        }
-                    } else {
-                        // The handle stays put and only what the application put in the
-                        // sheet scrolls.
-                        Column(
-                            Modifier
-                                .hostTestTag(sheetContentTestTag(node.id))
-                                .fillMaxWidth()
-                                .verticalScroll(rememberScrollState()),
-                        ) {
+                    Column(Modifier.fillMaxWidth().then(sheetPadding).padding(bottom = clearBottom)) {
+                        if (maxHeight == null && !isCentered && detents == 0) {
                             node.children.forEach { childId ->
-                                val requester = focusRequesters.getOrPut(childId) { FocusRequester() }
-                                val focusModifier = if (isCentered) {
-                                    Modifier
-                                        .focusRequester(requester)
-                                        .onFocusChanged { if (it.hasFocus) focusedChildId = childId }
-                                } else {
-                                    Modifier
+                                key(childId) { RenderNode(childId, table, dispatcher) }
+                            }
+                        } else {
+                            // The handle stays put and only what the application put in the
+                            // sheet scrolls.
+                            Column(
+                                Modifier
+                                    .hostTestTag(sheetContentTestTag(node.id))
+                                    .fillMaxWidth()
+                                    .verticalScroll(rememberScrollState()),
+                            ) {
+                                node.children.forEach { childId ->
+                                    val requester = focusRequesters.getOrPut(childId) { FocusRequester() }
+                                    val focusModifier = if (isCentered) {
+                                        Modifier
+                                            .focusRequester(requester)
+                                            .onFocusChanged { if (it.hasFocus) focusedChildId = childId }
+                                    } else {
+                                        Modifier
+                                    }
+                                    key(childId) { RenderNode(childId, table, dispatcher, parentModifier = focusModifier) }
                                 }
-                                key(childId) { RenderNode(childId, table, dispatcher, parentModifier = focusModifier) }
                             }
                         }
                     }

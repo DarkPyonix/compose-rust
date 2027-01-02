@@ -648,7 +648,8 @@ fun RenderNode(
             enabled = enabled,
             widgetSurface = widgetSurface,
             pressColor = pressColor,
-            allowPadding = node.widget != WidgetKind.TextField,
+            // A sheet puts its padding round its content, below its handle.
+            allowPadding = node.widget != WidgetKind.TextField && node.widget != WidgetKind.Sheet,
             pointerEvents = pointerEvents,
             motionFinished = motionFinished,
             roundWidthUp = roundWidthUp,
