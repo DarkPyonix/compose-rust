@@ -202,11 +202,7 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
     // Before the title bar is measured, so the first frame is laid out around the asked height.
     titleBarHeight?.let(window::setTitleBarHeight)
     val context = org.jetbrains.skia.DirectContext.makeMetal(window.device, window.queue)
-    // A smaller Skia resource cache, for a soak that measures how much of what it holds is
-    // that cache, and capped at 16 MB by default so blur scratch textures do not accumulate
-    // toward Skia's 256 MB default.
-    context.resourceCacheLimit =
-        (System.getenv("DXC_SKIA_CACHE_MB")?.toLongOrNull() ?: 16L) * 1048576L
+        .apply { resourceCacheLimit = skiaCacheLimitBytes() }
     val soak = if (System.getenv("DXC_RESIZE_SOAK") != null) SoakHeapReport(context) else null
     val idleSoak = System.getenv("DXC_IDLE_SOAK_SECONDS")?.toIntOrNull()?.takeIf { it > 0 }?.let {
         IdleSoakReport(window, context, it)

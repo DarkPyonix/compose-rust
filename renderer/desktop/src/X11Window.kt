@@ -114,6 +114,7 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
         return
     }
     val context = org.jetbrains.skia.DirectContext.makeGL()
+        .apply { resourceCacheLimit = skiaCacheLimitBytes() }
     val measured = window.measure()
     WindowStartReport.windowOpened(measured.width, measured.height, measured.scale)
 

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Windows keeps the same limits on its memory as macOS
+
+A window on Windows let Skia keep up to 256 MB on the graphics device between frames, and its heap could grow to twice what was in use before it was collected. It has the limits macOS has now: 16 MB for each window, and a collection when the heap is 80 percent in use. The heap limit holds on Linux too (#59).
+
 ### Windows memory is reported whole
 
 `measure-memory.ps1` and the memory report quoted the private working set of one process, the smallest of the values Windows has. They now show the working set, the private working set, private bytes, shared memory and the graphics card's memory together, added over every process the application started, and name the largest. The script works again with the renderer that is linked into the application, and on a Windows that is not in English. Beside the blank window the report measures a long conversation with code and pictures, at rest for five minutes, and says what each part of it and each cache holds (#59).
