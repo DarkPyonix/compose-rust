@@ -256,6 +256,46 @@ class Bundle(unittest.TestCase):
         self.assertIn("an image of 20480 KB was asked for", said)
         self.assertRegex(said, r"KB free where the image is written")
 
+    def image_after(self, *answers):
+        """Makes an image with an hdiutil that fails with each of `answers` and then works.
+        Returns the tries, the waits and what was reported, or raises what `dmg` raises."""
+        left, tries, waits, said = list(answers), [], [], io.StringIO()
+
+        def hdiutil(command, **kwargs):
+            if [str(part) for part in command[:2]] != ["hdiutil", "create"]:
+                return subprocess.run(command, check=True, text=True, capture_output=True, **kwargs)
+            tries.append(command)
+            if left:
+                raise metadata.PackagingError(f"hdiutil create\nhdiutil: create failed - {left.pop(0)}")
+
+        self.tries, self.waits = tries, waits
+        with (
+            mock.patch.object(bundle, "run", hdiutil),
+            mock.patch.object(bundle.time, "sleep", waits.append),
+            contextlib.redirect_stderr(said),
+        ):
+            bundle.dmg(self.app, self.scratch / "Demo.dmg", "Demo App")
+        return said.getvalue()
+
+    def test_fr22_6_5_a_busy_disk_image_is_tried_again_and_reported(self):
+        said = self.image_after("Resource busy", "Resource busy")
+        self.assertEqual(len(self.tries), 3)
+        self.assertEqual(self.waits, list(bundle.BUSY_WAITS[:2]))
+        self.assertEqual(said.count("Resource busy"), 2)
+
+    def test_fr22_6_5_an_image_that_stays_busy_fails(self):
+        with self.assertRaises(metadata.PackagingError) as raised:
+            self.image_after(*["Resource busy"] * 20)
+        self.assertEqual(len(self.tries), len(bundle.BUSY_WAITS) + 1)
+        self.assertIn("Resource busy", str(raised.exception))
+        self.assertIn("KB free where the image is written", str(raised.exception))
+
+    def test_fr22_6_5_any_other_answer_is_not_tried_again(self):
+        with self.assertRaises(metadata.PackagingError):
+            self.image_after("No space left on device")
+        self.assertEqual(len(self.tries), 1)
+        self.assertEqual(self.waits, [])
+
     def test_fr22_6_8_pkg_builds_mas_component_and_passes_pkgutil_checks(self):
         out_pkg = self.scratch / "Demo App.pkg"
         built = bundle.pkg(self.app, out_pkg)
