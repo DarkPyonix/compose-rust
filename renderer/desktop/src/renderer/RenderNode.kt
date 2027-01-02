@@ -1,5 +1,8 @@
 package dev.darkpyonix.composerust.ui.node
 
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
 import dev.darkpyonix.composerust.foundation.wheelGate
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.unit.roundToIntRect
@@ -210,6 +213,46 @@ internal object RenderNodeObserver {
      * not measure it again. Set only by tests.
      */
     var onMeasure: ((Int) -> Unit)? = null
+
+    /**
+     * Told the node each time its drawing runs, also when only an ancestor's layer is recorded
+     * again. Asked when the node's chain is built, so it has to be set before the content is.
+     * Set only by tests; null adds nothing to any chain.
+     */
+    var onDraw: ((Int) -> Unit)? = null
+}
+
+/** The widgets that draw something of their own, whatever their modifiers. */
+private val DRAWING_WIDGETS = setOf(WidgetKind.Text, WidgetKind.Image, WidgetKind.Icon, WidgetKind.Canvas)
+
+/** Whether the node draws anything of its own, rather than only laying its children out. */
+private fun Node.draws(): Boolean = widget in DRAWING_WIDGETS || modifiers.any {
+    it is dev.darkpyonix.composerust.protocol.Modifier.Background ||
+        it is dev.darkpyonix.composerust.protocol.Modifier.Border ||
+        it is dev.darkpyonix.composerust.protocol.Modifier.BorderEach ||
+        it is dev.darkpyonix.composerust.protocol.Modifier.Shadow ||
+        it is dev.darkpyonix.composerust.protocol.Modifier.BackgroundBrush ||
+        it is dev.darkpyonix.composerust.protocol.Modifier.Overlay ||
+        it is dev.darkpyonix.composerust.protocol.Modifier.Elevation
+}
+
+/** The counter of a node that draws, while a test counts; nothing otherwise. */
+private fun Modifier.countDraws(node: Node): Modifier =
+    if (RenderNodeObserver.onDraw != null && node.draws()) then(DrawCounterElement(node.id)) else this
+
+private data class DrawCounterElement(val nodeId: Int) : ModifierNodeElement<DrawCounterNode>() {
+    override fun create() = DrawCounterNode(nodeId)
+
+    override fun update(node: DrawCounterNode) {
+        node.nodeId = nodeId
+    }
+}
+
+private class DrawCounterNode(var nodeId: Int) : Modifier.Node(), DrawModifierNode {
+    override fun ContentDrawScope.draw() {
+        RenderNodeObserver.onDraw?.invoke(nodeId)
+        drawContent()
+    }
 }
 
 /** The containers whose `OnClick` makes them buttons. */
@@ -428,6 +471,7 @@ fun RenderNode(
         )
     val pressScale = if (pressable) remember(nodeId) { PressScale() } else null
     val chain = requested
+        .countDraws(node)
         .then(
             ownModifiers.afterLeadingOffset().toComposeModifier(
                 nodeId,
