@@ -273,18 +273,18 @@ fn fr92_generated_web_screen_shims_are_current_and_agree() {
     let rust = generate_web_screen_jni_rust();
     let kotlin = generate_web_screen_kotlin();
     assert_eq!(
-        include_str!(concat!(
+        lf(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/src/web_screen_jni.gen.rs"
-        )),
+        ))),
         rust,
         "generated web screen shims are stale; run `cargo run -p compose-rust --bin codegen`",
     );
     assert_eq!(
-        include_str!(concat!(
+        lf(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../renderer/android/webview/WebScreenBridge.gen.kt"
-        )),
+        ))),
         kotlin,
         "generated Kotlin is stale; run `cargo run -p compose-rust --bin codegen`",
     );

@@ -2192,6 +2192,11 @@ fn fr92_android_web_screen_activity_is_declared_in_its_own_process() {
     );
 }
 
+/// A checkout on Windows may end its lines with CR LF; what is compared here is the text.
+fn lf(checked_in: &str) -> String {
+    checked_in.replace("\r\n", "\n")
+}
+
 /// Without a process of its own, so it runs in the application's.
 const WEB_SCREEN_SERVICE: &str = "<service
             android:name=\"dev.darkpyonix.composerust.ui.platform.WebScreenOpenerService\"
@@ -2208,8 +2213,10 @@ fn fr92_the_device_test_declares_the_web_screen_as_an_application_does() {
         let end = at + manifest[at..].find("/>").unwrap();
         manifest[open..end].to_owned()
     };
-    let probe = include_str!("../../renderer/android/webview/probe/src/AndroidManifest.xml");
-    assert_eq!(activity(probe), activity(&declared));
+    let probe = lf(include_str!(
+        "../../renderer/android/webview/probe/src/AndroidManifest.xml"
+    ));
+    assert_eq!(activity(&probe), activity(&declared));
     assert!(probe.contains(WEB_SCREEN_SERVICE));
 }
 
@@ -2226,7 +2233,7 @@ fn fr92_android_web_screen_absent_without_the_feature() {
         renderer_dir::with_web_screen_activity(&declared, false).as_deref(),
         Some(DX_MANIFEST)
     );
-    let library = include_str!("../src/lib.rs");
+    let library = lf(include_str!("../src/lib.rs"));
     assert!(library.contains(
         "#[cfg(all(target_os = \"android\", feature = \"webview\"))]\npub mod android {"
     ));
