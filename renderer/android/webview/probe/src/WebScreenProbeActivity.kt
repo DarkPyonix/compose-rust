@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.ActivityManager
 import android.os.Bundle
 import android.os.Process
+import android.os.SystemClock
 import android.util.Log
 import android.view.MotionEvent
 import android.view.View
@@ -80,6 +81,20 @@ class WebScreenProbeActivity : Activity() {
         return condition()
     }
 
+    /** The longest time this process did not run in the next [millis]. */
+    private suspend fun longestPause(millis: Long): Long {
+        var last = SystemClock.elapsedRealtime()
+        val end = last + millis
+        var longest = 0L
+        while (last < end) {
+            delay(100)
+            val now = SystemClock.elapsedRealtime()
+            longest = maxOf(longest, now - last)
+            last = now
+        }
+        return longest
+    }
+
     private fun open() = WebScreens.open("http://127.0.0.1:${server.port}/", listOf("http://127.0.0.1:${server.port}"), true, "Probe page")
 
     private suspend fun openAndWait(): Boolean {
@@ -94,8 +109,15 @@ class WebScreenProbeActivity : Activity() {
 
     private fun activityCount(): Int = manager.appTasks.sumOf { it.taskInfo?.numActivities ?: 0 }
 
+    /**
+     * What a process has mapped of the web view package. The small loader library is not of it:
+     * Android puts that one into every application's process before the application starts.
+     */
+    private fun webViewOf(process: String): List<String> = File("/proc/$process/maps").readLines()
+        .filter { WEB_VIEW_FILE.containsMatchIn(it) && "libwebviewchromium_loader.so" !in it }
+
     private fun checkNoWebViewHere(whenever: String) {
-        val loaded = File("/proc/self/maps").readLines().filter { "webviewchromium" in it.lowercase() }
+        val loaded = webViewOf("self")
         check(loaded.isEmpty(), "fr92_android_launcher_process_never_loads_the_webview: $whenever (${loaded.firstOrNull()})")
     }
 
@@ -105,9 +127,12 @@ class WebScreenProbeActivity : Activity() {
         check(openAndWait(), "fr92_android_web_screen_opens_in_its_own_process: the page loads")
         val web = webProcess()
         check(web != null && web != Process.myPid(), "fr92_android_web_screen_opens_in_its_own_process: $packageName:web runs ($web)")
+        // The same search finds it in the process that has one, or finding none here says nothing.
+        val there = runCatching { webViewOf("$web").size }
+        check(there.getOrDefault(0) > 0, "fr92_android_launcher_process_never_loads_the_webview: the web process has it ($there)")
         checkNoWebViewHere("while a screen is open")
 
-        for (way in listOf("location", "redirect", "form", "window", "frame", "frame-redirect")) {
+        for (way in WAYS_OUT) {
             server.tell(way)
             check(waitUntil { server.told() }, "the page hears \"$way\"")
             delay(1500)
@@ -129,6 +154,10 @@ class WebScreenProbeActivity : Activity() {
         reports.clear()
         check(openAndWait(), "a screen opens right after another was closed")
         check(waitUntil { activityCount() == 2 }, "only the last one stays (${activityCount()})")
+
+        // Android freezes a process nobody sees after ten seconds, and the page's server with it.
+        val longest = longestPause(15_000)
+        check(longest < 2_000 && waitUntil { server.alive() }, "fr92_android_the_application_runs_on_behind_a_web_screen: the longest pause was $longest ms")
 
         server.tell("next")
         check(waitUntil { server.count("/second") == 1 && server.alive() }, "the page moves within its origin")
@@ -245,6 +274,11 @@ class WebScreenProbeActivity : Activity() {
               'window': () => { window.open('$outside') },
               'frame': () => frame('$outside'),
               'frame-redirect': () => frame('/away'),
+              'form-redirect': () => { const f = document.createElement('form'); f.method = 'post'; f.action = '/away'; document.body.append(f); f.submit() },
+              'frame-form-redirect': () => {
+                const inside = document.createElement('iframe'); inside.name = 'inside'; document.body.append(inside)
+                const f = document.createElement('form'); f.method = 'post'; f.action = '/away'; f.target = 'inside'; document.body.append(f); f.submit()
+              },
               'next': () => { location.href = '/second' },
             }
             setInterval(async () => {
@@ -258,5 +292,12 @@ class WebScreenProbeActivity : Activity() {
     private companion object {
         const val TAG = "DxcWebScreenProbe"
         const val TIMEOUT = 20_000L
+
+        /** What the page tries, to get to an address it may not be at. */
+        val WAYS_OUT = listOf(
+            "location", "redirect", "form", "form-redirect", "window", "frame", "frame-redirect", "frame-form-redirect",
+        )
+
+        val WEB_VIEW_FILE = Regex("webviewchromium|trichrome|monochrome|android\\.webview|/webview", RegexOption.IGNORE_CASE)
     }
 }

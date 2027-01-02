@@ -2,9 +2,11 @@ package dev.darkpyonix.composerust.ui.platform
 
 import android.app.Activity
 import android.app.Application
+import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.Binder
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -38,6 +40,16 @@ internal object WebScreenLink {
     const val EXTRA_LOOPBACK_ONLY = "compose-rust.web-screen.loopback-only"
     const val EXTRA_TITLE = "compose-rust.web-screen.title"
     const val BINDER = "binder"
+
+    const val OPENER_SERVICE = "dev.darkpyonix.composerust.ui.platform.WebScreenOpenerService"
+}
+
+/**
+ * Runs in the application's own process and does nothing. The web screen binds to it, which tells
+ * Android that what the user sees needs this process.
+ */
+class WebScreenOpenerService : Service() {
+    override fun onBind(intent: Intent?): IBinder = Binder()
 }
 
 /**

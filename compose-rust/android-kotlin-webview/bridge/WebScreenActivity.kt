@@ -2,6 +2,10 @@ package dev.darkpyonix.composerust.ui.platform
 
 import android.annotation.SuppressLint
 import android.app.ActivityManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
 import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
@@ -26,6 +30,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.webkit.WebViewCompat
 import java.io.ByteArrayInputStream
 
 /**
@@ -54,6 +59,19 @@ class WebScreenActivity : ComponentActivity() {
         },
     )
 
+    /**
+     * Keeps the application's own process running for as long as this is up. This Activity covers
+     * all of that process's, and Android freezes a process nobody sees after ten seconds: the
+     * server this page comes from is in it. Nothing is said over this connection.
+     */
+    private val openerHeld = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, service: IBinder?) = Unit
+
+        // Let go at once. Still bound, Android would start the process again for the service.
+        override fun onServiceDisconnected(name: ComponentName?) = letGoOfOpener()
+    }
+    private var holding = false
+
     private val openerDeath = IBinder.DeathRecipient { runOnUiThread { finish() } }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -70,6 +88,7 @@ class WebScreenActivity : ComponentActivity() {
             return
         }
         shownHere = token
+        holdOpener()
         origins = WebScreenOrigins(
             intent.getStringArrayExtra(WebScreenLink.EXTRA_ORIGINS)?.toList().orEmpty(),
             intent.getBooleanExtra(WebScreenLink.EXTRA_LOOPBACK_ONLY, true),
@@ -115,6 +134,20 @@ class WebScreenActivity : ComponentActivity() {
         } catch (_: RemoteException) {
             false
         }
+    }
+
+    private fun holdOpener() {
+        holding = true
+        val service = Intent().setClassName(this, WebScreenLink.OPENER_SERVICE)
+        if (!bindService(service, openerHeld, Context.BIND_AUTO_CREATE)) {
+            Log.w(TAG, "the application's process may stop while this screen is up")
+        }
+    }
+
+    private fun letGoOfOpener() {
+        if (!holding) return
+        holding = false
+        unbindService(openerHeld)
     }
 
     private fun say(what: Int) {
@@ -187,6 +220,9 @@ class WebScreenActivity : ComponentActivity() {
             // would open what it asked for in this one.
             setSupportMultipleWindows(true)
         }
+        // Throws where the web view is too old to take it, which ends the screen: without it the
+        // page would not be held to its origins.
+        WebViewCompat.addDocumentStartJavaScript(view, frameRule(), setOf("*"))
         view.webViewClient = Client()
         view.webChromeClient = object : WebChromeClient() {
             override fun onCreateWindow(
@@ -203,11 +239,37 @@ class WebScreenActivity : ComponentActivity() {
     }
 
     /**
+     * A script for every document the page is made of, run before any of its own. It gives the
+     * document a content security policy, which the engine also checks at each redirect.
+     *
+     * The policy stays when the element that brought it is gone. Policies add up, so the page's
+     * own still holds as well. They have no way to name an IPv6 address: a page on `[::1]` may
+     * have frames from there as its own origin, and another page may not.
+     */
+    private fun frameRule(): String {
+        val places = (listOf("'self'") + origins.all().filterNot { '[' in it }).joinToString(" ")
+        val policy = "frame-src $places ${LOCAL_SCHEMES.joinToString(" ")}; form-action $places"
+        return """
+            (() => {
+              const html = 'http://www.w3.org/1999/xhtml'
+              const head = document.createElementNS(html, 'head')
+              const meta = document.createElementNS(html, 'meta')
+              meta.httpEquiv = 'Content-Security-Policy'
+              meta.content = "$policy"
+              head.append(meta)
+              document.documentElement?.prepend(head)
+              head.remove()
+            })()
+        """.trimIndent()
+    }
+
+    /**
      * Holds the page to its origins.
      *
      * The web view asks [shouldOverrideUrlLoading] about links, scripts and redirects, but not
      * about a form that posts or a frame inside the page. Those it only asks for as a request, so
      * [shouldInterceptRequest] answers them with "no content", which leaves the page as it is.
+     * It asks for nothing when one of those two is redirected; [frameRule] holds them then.
      * Pictures, scripts and other parts of a page are not navigations and are not held.
      */
     private inner class Client : WebViewClient() {
@@ -269,6 +331,7 @@ class WebScreenActivity : ComponentActivity() {
         // Null when it never joined, and false when the other process died first.
         opener?.let { runCatching { it.binder.unlinkToDeath(openerDeath, 0) } }
         opener = null
+        letGoOfOpener()
         page?.let { view ->
             (view.parent as? ViewGroup)?.removeView(view)
             view.destroy()
