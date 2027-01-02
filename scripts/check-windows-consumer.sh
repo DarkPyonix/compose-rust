@@ -451,7 +451,7 @@ run_alone "$scratch/mixed" "$mixed_binary"
 echo "== 5. the same application with the runtime from its DLLs, and with all of it static"
 DXC_WINDOWS_CRT=dynamic build "$fixture/Cargo.toml" shared
 dynamic_binary="$target/shared/debug/consumer.exe"
-dependents "$dynamic_binary" | grep -qi '^vcruntime140' ||
+dependents "$dynamic_binary" | grep >/dev/null -ci '^vcruntime140' ||
     fail "the dynamic runtime build does not import VCRUNTIME140.dll, so it measured something else"
 dynamic_size="$(size_of "$dynamic_binary")"
 RUSTFLAGS="-C target-feature=+crt-static" build "$fixture/Cargo.toml" crt-static

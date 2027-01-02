@@ -88,7 +88,7 @@ for manifest in samples/*/Cargo.toml; do
         continue
     fi
     # `unzip -Z1` lists one entry name per line, so the match is on the whole path.
-    if ! unzip -Z1 "$apk" 2>/dev/null | grep -qx "lib/$abi/libmain.so"; then
+    if ! unzip -Z1 "$apk" 2>/dev/null | grep >/dev/null -cx "lib/$abi/libmain.so"; then
         echo "ERROR: $apk has no lib/$abi/libmain.so, so it is not an $abi APK." >&2
         echo "       Its host libraries are:" >&2
         unzip -Z1 "$apk" 2>/dev/null | grep -E '^lib/[^/]+/libmain\.so$' | sed 's/^/         /' >&2 ||

@@ -24,11 +24,11 @@ grep -q 'add_webview_module windows-webview' "$script" || fail "windows-webview 
 grep -q '  - linux-webview' "$script" || fail "linux-webview is not in the per-architecture project"
 
 # Each next to its window: the same block that adds the window module.
-grep -A1 'graalvm/graalvm-linux graalvm/graalvm-windows)' "$script" | grep -q graalvm-webview ||
+grep -A1 'graalvm/graalvm-linux graalvm/graalvm-windows)' "$script" | grep >/dev/null -c graalvm-webview ||
     fail "graalvm-webview is not added with the GraalVM window modules"
-grep -A1 'modules+=(native/macos)' "$script" | grep -q apple-webview ||
+grep -A1 'modules+=(native/macos)' "$script" | grep >/dev/null -c apple-webview ||
     fail "apple-webview is not added with native/macos"
-grep -A1 'modules+=(windows-shared)' "$script" | grep -q windows-webview ||
+grep -A1 'modules+=(windows-shared)' "$script" | grep >/dev/null -c windows-webview ||
     fail "windows-webview is not added with windows-shared"
 
 # The guard: a folder the pinned commit lacks is skipped with a message, not a failure.

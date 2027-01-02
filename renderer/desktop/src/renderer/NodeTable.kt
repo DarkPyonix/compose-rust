@@ -2962,6 +2962,7 @@ class NodeTable {
                 PropertyKind.ReportSize,
                 PropertyKind.WindowChrome,
                 PropertyKind.WindowTitleBar,
+                PropertyKind.WindowTitleBarHeight,
                 PropertyKind.WindowIcon,
                 PropertyKind.WindowPosition,
                 PropertyKind.WindowRestoreKey,
