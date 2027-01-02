@@ -120,7 +120,7 @@ class WeightUnfilledTest {
     /**
      * In every layout that stacks its children downwards, a short child with an unfilled
      * weight keeps its own height and the next one follows it at once, and a tall one stops
-     * where the room left for it ends. In one that scrolls the room does not end.
+     * where the room left for it ends. One that scrolls shares out the height it is shown at.
      */
     @Test
     fun fr13_weight_unfilled_holds_in_every_vertical_layout() {
@@ -129,12 +129,7 @@ class WeightUnfilledTest {
             assertTrue(abs(short - 30f) < 1f, "$stack: a 30 px child is $short px high")
             assertTrue(abs(afterShort) < 1f, "$stack: the next child is $afterShort px below the short one")
             val (tall, afterTall) = stacked(stack, 500f)
-            if (stack == WidgetKind.ScrollColumn) {
-                // It scrolls, so there is no end to the room and the child is as tall as it is.
-                assertTrue(abs(tall - 500f) < 1f, "$stack: a 500 px child is $tall px high")
-            } else {
-                assertTrue(tall in 100f..260.5f, "$stack: a 500 px child is $tall px high, with 260 px left for it at most")
-            }
+            assertTrue(tall in 100f..260.5f, "$stack: a 500 px child is $tall px high, with 260 px left for it at most")
             assertTrue(abs(afterTall) < 1f, "$stack: the next child is $afterTall px below the tall one")
         }
     }

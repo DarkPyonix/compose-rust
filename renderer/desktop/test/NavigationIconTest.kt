@@ -1,6 +1,8 @@
 package dev.darkpyonix.composerust.test
 
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -8,6 +10,7 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import dev.darkpyonix.composerust.protocol.ColorScheme
 import dev.darkpyonix.composerust.protocol.DesignSystem
 import dev.darkpyonix.composerust.protocol.IconRole
@@ -58,7 +61,12 @@ class NavigationIconTest {
         runDesktopComposeUiTest(1200, 400) {
             setContent {
                 CompositionLocalProvider(LocalDensity provides Density(1f)) {
-                    ComposeRustContent(rememberComposeRustHost(FakeHostConnection(batch(system, role))))
+                    // With no size of its own the content is as wide as what it holds, and a
+                    // system that puts its sidebar away in a narrow window holds next to nothing.
+                    ComposeRustContent(
+                        rememberComposeRustHost(FakeHostConnection(batch(system, role))),
+                        Modifier.requiredSize(1200.dp, 400.dp),
+                    )
                 }
             }
             waitForIdle()

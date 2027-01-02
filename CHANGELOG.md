@@ -176,7 +176,7 @@ On Windows, Linux and macOS, moving through the suggestions of a combo box you c
 
 ### A web page in an Android process of its own
 
-`compose_rust::android::open_web_screen(WebScreen::new("http://127.0.0.1:8080/"))` shows a page over the whole screen in the application's `:web` process, with the `webview` feature. The application's own process never loads the system's web view, and a page that takes its process down leaves the application running. The page stays within its own origin and any named with `allow_origin`, and on this device unless `loopback_only(false)` says otherwise. The handle closes the screen, and `on_closed` says whether the user went back, the application closed it or its process ended. One is open at a time.
+`compose_rust::android::open_web_screen(WebScreen::new("http://127.0.0.1:8080/"))` shows a page over the whole screen in the application's `:web` process, with the `webview` feature. The application's own process never loads the system's web view, and a page that takes its process down leaves the application running. The page stays within its own origin and any named with `allow_origin`, and on this device unless `loopback_only(false)` says otherwise. A link that leaves them stays closed, and `on_blocked` gives its address, so the application can open it in the system's browser. The handle closes the screen, and `on_closed` says whether the user went back, the application closed it or its process ended. One is open at a time.
 
 ### No empty band across a macOS window in full screen
 

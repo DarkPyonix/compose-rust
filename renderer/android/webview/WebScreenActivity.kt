@@ -44,6 +44,9 @@ class WebScreenActivity : ComponentActivity() {
     /** Where the application's own process listens. */
     private var opener: Messenger? = null
     private var page: WebView? = null
+
+    /** Stands in for the last window the page asked for, until it says for which address. */
+    private var asked: WebView? = null
     private lateinit var origins: WebScreenOrigins
 
     /** Whether the other side knows that, and why, this ends. */
@@ -231,8 +234,17 @@ class WebScreenActivity : ComponentActivity() {
                 isUserGesture: Boolean,
                 resultMsg: Message?,
             ): Boolean {
-                Log.w(TAG, "the page asked for a new window, which a web screen does not open")
-                return false
+                resultMsg ?: return false
+                val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
+                dropAsked()
+                // The web view says which address only to the window it is given. This one is
+                // never shown and loads nothing.
+                val window = WebView(this@WebScreenActivity)
+                window.webViewClient = NewWindow(isUserGesture)
+                asked = window
+                transport.webView = window
+                resultMsg.sendToTarget()
+                return true
             }
         }
         return view
@@ -263,6 +275,65 @@ class WebScreenActivity : ComponentActivity() {
         """.trimIndent()
     }
 
+    private fun dropAsked() {
+        asked?.destroy()
+        asked = null
+    }
+
+    /** Tells the application's process what the page was kept from. */
+    private fun tellBlocked(address: String, newWindow: Boolean, byUser: Boolean) {
+        if (said || address.length > MOST_ADDRESS) return
+        val message = Message.obtain(null, WebScreenLink.BLOCKED)
+        message.data = Bundle().apply {
+            putString(WebScreenLink.URL, address)
+            putBoolean(WebScreenLink.NEW_WINDOW, newWindow)
+            putBoolean(WebScreenLink.BY_USER, byUser)
+        }
+        try {
+            opener?.send(message)
+        } catch (_: RemoteException) {
+            // Nobody is left to hear it, or it has more waiting than it can take.
+        }
+    }
+
+    /** Hears which address a new window was asked for, and lets nothing load in it. */
+    private inner class NewWindow(private val byUser: Boolean) : WebViewClient() {
+        private var heard = false
+
+        override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+            if (request?.isForMainFrame == true) hear(view, request.url.toString())
+            return true
+        }
+
+        // The first address of a window is not always asked about above. Not on the UI thread.
+        override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse {
+            if (request?.isForMainFrame == true) {
+                val address = request.url.toString()
+                runOnUiThread { hear(view, address) }
+            }
+            return noContent()
+        }
+
+        // One that ends takes this process with it unless it is handled. The page shares it, and
+        // says so itself.
+        override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean = true
+
+        private fun hear(window: WebView?, address: String) {
+            if (heard) return
+            heard = true
+            Log.w(TAG, "a web screen opens no new window, and the page asked for one at ${named(address)}")
+            tellBlocked(address, newWindow = true, byUser = byUser)
+            // Not from inside its own call.
+            window?.post { if (asked === window) dropAsked() }
+        }
+    }
+
+    private fun noContent() = WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+        .apply { setStatusCodeAndReasonPhrase(204, "No Content") }
+
+    /** The origin of an address alone, for the log. The rest of it may hold a secret. */
+    private fun named(address: String): String = webOrigin(address) ?: address.substringBefore(':')
+
     /**
      * Holds the page to its origins.
      *
@@ -279,6 +350,7 @@ class WebScreenActivity : ComponentActivity() {
             // What a frame is given in place of an address: nothing, or text the page made.
             if (!request.isForMainFrame && LOCAL_SCHEMES.any(address::startsWith)) return false
             refused(address)
+            if (request.isForMainFrame) tellBlocked(address, newWindow = false, byUser = request.hasGesture())
             return true
         }
 
@@ -288,8 +360,7 @@ class WebScreenActivity : ComponentActivity() {
             val address = request.url.toString()
             if (origins.allows(address)) return null
             refused(address)
-            return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
-                .apply { setStatusCodeAndReasonPhrase(204, "No Content") }
+            return noContent()
         }
 
         /** Whether a request inside the page is for a document of a frame, by what it accepts. */
@@ -306,8 +377,7 @@ class WebScreenActivity : ComponentActivity() {
         }
 
         private fun refused(address: String) {
-            // The origin alone. The rest of an address may hold a secret.
-            Log.w(TAG, "the page may not go to ${webOrigin(address) ?: address.substringBefore(':')}")
+            Log.w(TAG, "the page may not go to ${named(address)}")
         }
     }
 
@@ -332,6 +402,7 @@ class WebScreenActivity : ComponentActivity() {
         opener?.let { runCatching { it.binder.unlinkToDeath(openerDeath, 0) } }
         opener = null
         letGoOfOpener()
+        dropAsked()
         page?.let { view ->
             (view.parent as? ViewGroup)?.removeView(view)
             view.destroy()
@@ -342,6 +413,9 @@ class WebScreenActivity : ComponentActivity() {
 
     private companion object {
         const val TAG = "dxc-web-screen"
+
+        /** The longest address told to the application. One message between processes has a limit. */
+        const val MOST_ADDRESS = 65_536
         val LOCAL_SCHEMES = listOf("about:", "blob:", "data:")
 
         /** The screen this process has shown, which tells a rotation from a revival. */
