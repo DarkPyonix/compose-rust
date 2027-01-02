@@ -405,11 +405,18 @@ pub struct MotionFinished {
 pub struct RangeRequest {
     start: u32,
     count: u32,
+    first_visible: u32,
+    focused: Option<u32>,
 }
 
 impl RangeRequest {
-    pub fn new(start: u32, count: u32) -> Self {
-        Self { start, count }
+    pub fn new(start: u32, count: u32, first_visible: u32, focused: Option<u32>) -> Self {
+        Self {
+            start,
+            count,
+            first_visible,
+            focused,
+        }
     }
 
     pub fn start(&self) -> usize {
@@ -418,6 +425,16 @@ impl RangeRequest {
 
     pub fn count(&self) -> usize {
         self.count as usize
+    }
+
+    /// The first item in view.
+    pub fn first_visible(&self) -> usize {
+        self.first_visible as usize
+    }
+
+    /// The item the keyboard focus is in, if it is in one.
+    pub fn focused(&self) -> Option<usize> {
+        self.focused.map(|item| item as usize)
     }
 }
 

@@ -59,7 +59,9 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
-          target: google_apis
+          # Without Google Play services: they restart themselves on a new emulator, and Android
+          # ends every process that took a font from them, the web screen's among them.
+          target: default
           arch: x86_64
           script: ./renderer/android/webview/probe/run-probe.sh
 

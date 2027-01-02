@@ -1017,6 +1017,7 @@ private fun wheelTurnedForwardScrollsTowardTheTop() {
         for (index in 0 until items) {
             addAll(sized(100 + index, 150f, itemHeight))
             add(Mutation.SetProp(100 + index, PropertyKind.ItemKey, text("item-$index")))
+            add(Mutation.SetProp(100 + index, PropertyKind.ItemIndex, PropertyValue.Integer(index.toLong())))
             add(Mutation.Insert(lazy, 100 + index, APPEND))
         }
         // Applied once each container has been measured: the middle of what each holds.

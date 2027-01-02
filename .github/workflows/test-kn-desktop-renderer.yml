@@ -302,6 +302,13 @@ jobs:
         if: ${{ !cancelled() && steps.macos_application.outcome == 'success' }}
         run: ./renderer/desktop/scripts/smoke-test-kn.sh compose-rust/tests/fixtures/consumer/target/release/consumer macos
 
+      - name: Files dragged from another process reach the application
+        # Real mouse input and a real dragging session; what it checks: check-file-drop.sh.
+        if: ${{ !cancelled() && steps.macos_application.outcome == 'success' }}
+        run: |
+          ./.github/scripts/check-file-drop.sh \
+            compose-rust/tests/fixtures/consumer/target/release/consumer "$RUNNER_TEMP/file-drop"
+
       - name: Previews are drawn by the macOS renderer, without a display
         # The preview tool's tests that need a renderer that draws, then the sample's screen as
         # PNGs for a person to look at. DISPLAY is not set in either. The tests build a sample

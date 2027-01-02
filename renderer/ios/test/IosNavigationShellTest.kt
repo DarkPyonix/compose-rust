@@ -235,4 +235,17 @@ class IosNavigationShellTest {
             assertNotNull(UIImage.systemImageNamed(symbol), "$role names $symbol, which this system does not have")
         }
     }
+
+    /** The roles the sample references asked for, and the bin after them, name symbols this system has. */
+    @Test
+    fun fr16_sample_roles_have_their_own_ios_symbols() {
+        val roles = IconRole.entries.filter { it.ordinal + 1 in 22..40 }
+        assertEquals(19, roles.size)
+        val symbols = roles.map { role -> assertNotNull(symbolName(role), "$role has no symbol") }
+        assertEquals(symbols.size, symbols.distinct().size, "two roles share a symbol: $symbols")
+        for ((role, symbol) in roles.zip(symbols)) {
+            assertNotNull(UIImage.systemImageNamed(symbol), "$role names $symbol, which this system does not have")
+        }
+        assertEquals("trash", symbolName(IconRole.Delete))
+    }
 }
