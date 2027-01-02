@@ -5,8 +5,17 @@
 //! How many calls the Renderer makes in a frame is the Renderer's, and is counted on its side.
 //! Here the Host is handed those calls, as many as the bound allows, and is measured: it may
 //! not allocate, and the calls of one frame together have to fit in a tenth of the frame.
-//! Each test prints the calls per frame, the p50 and p99 of one call and the worst frame's
-//! sum, which are the numbers recorded for the budget.
+//!
+//! The time is the wall clock's, so a machine that stops this process for a few milliseconds
+//! would be read as the Host's cost. Every scene is therefore always played [`ROUNDS`] times,
+//! each time by a new Host, so that a frame does the same work in every round, and a frame
+//! counts with the shortest of its times ([`worst_frame`]). What this cannot find is a call
+//! that is slow only now and then and not in every round, such as a wait for a lock: that
+//! shows only in the slowest single time, which is printed and not judged. Allocations are
+//! counted in every round.
+//!
+//! Each test prints the calls per frame, the p50 and p99 of one call, the frame that is judged
+//! and the slowest single time, which are the numbers recorded for the budget.
 
 mod support;
 
@@ -73,6 +82,9 @@ const INPUTS_PER_FRAME: usize = 4;
 /// Two seconds of frames.
 const FRAMES: usize = 120;
 
+/// How often the same frames are played. Always all of them, whatever the first ones cost.
+const ROUNDS: usize = 5;
+
 /// The share of a frame the Host's calls may spend together.
 fn budget() -> Duration {
     Duration::from_nanos(FRAME_NANOS / 10)
@@ -84,10 +96,62 @@ fn encoded(event: &HostEvent<'_>) -> Vec<u8> {
     bytes
 }
 
-/// Plays `frames` frames of `per_frame` calls each into `host`, after one frame to warm up,
-/// and checks what they cost. `per_frame` is the most calls the Renderer may make in one frame
-/// of this scene.
-fn measure(what: &str, host: &mut ComposeHost, per_frame: &[Vec<u8>]) {
+/// The slowest frame, where a frame's time is the shortest it took in any round. `rounds` holds
+/// the same frames in the same order each time.
+fn worst_frame(rounds: &[Vec<Duration>]) -> Duration {
+    let frames = rounds.first().map_or(0, Vec::len);
+    (0..frames)
+        .filter_map(|frame| rounds.iter().map(|round| round[frame]).min())
+        .max()
+        .unwrap_or_default()
+}
+
+/// Plays [`FRAMES`] frames into a new Host from `scene`, [`ROUNDS`] times, each time after one
+/// frame to warm up, and checks what they cost. `scene` gives the Host and the calls of one
+/// frame, the most the Renderer may make in this scene.
+fn measure(what: &str, scene: impl Fn() -> (ComposeHost, Vec<Vec<u8>>)) {
+    let mut every_call = Vec::new();
+    let mut rounds = Vec::with_capacity(ROUNDS);
+    let mut calls_per_frame = 0;
+    for round in 1..=ROUNDS {
+        let (mut host, per_frame) = scene();
+        let (sums, calls, allocations) = play_round(&mut host, &per_frame);
+        assert_eq!(
+            allocations, 0,
+            "{what}: the Host allocated {allocations} times in {FRAMES} frames of scrolling, in round {round}"
+        );
+        calls_per_frame = per_frame.len();
+        every_call.extend(calls);
+        rounds.push(sums);
+    }
+
+    every_call.sort_unstable();
+    let p50 = every_call[every_call.len() / 2];
+    let p99 = every_call[(every_call.len() * 99) / 100];
+    let worst = worst_frame(&rounds);
+    let slowest = rounds.iter().flatten().copied().max().unwrap_or_default();
+    let total: Duration = rounds.iter().flatten().sum();
+    println!("{what}: {calls_per_frame} calls a frame, one call p50 {p50:?} p99 {p99:?}");
+    println!(
+        "{what}: a frame's calls {:?} on average, {worst:?} in the worst frame, \
+         {slowest:?} at the slowest single time, budget {:?}",
+        total / (FRAMES * ROUNDS) as u32,
+        budget()
+    );
+    assert!(
+        worst <= budget(),
+        "{what}: a frame took {worst:?} or more in all {ROUNDS} rounds, over a tenth of \
+         the frame ({:?})",
+        budget()
+    );
+}
+
+/// One round: what each frame's calls took together, what each call took, and how often the
+/// Host allocated.
+fn play_round(
+    host: &mut ComposeHost,
+    per_frame: &[Vec<u8>],
+) -> (Vec<Duration>, Vec<Duration>, usize) {
     let play = |host: &mut ComposeHost, frame: u64, calls: &mut Vec<Duration>| -> Duration {
         let mut sum = Duration::ZERO;
         for event in per_frame {
@@ -118,30 +182,28 @@ fn measure(what: &str, host: &mut ComposeHost, per_frame: &[Vec<u8>]) {
         sums.push(sum);
     }
     TRACKING.with(|tracking| tracking.set(false));
-    let allocations = ALLOCATIONS.with(Cell::get);
+    (sums, calls, ALLOCATIONS.with(Cell::get))
+}
 
-    calls.sort_unstable();
-    let p50 = calls[calls.len() / 2];
-    let p99 = calls[(calls.len() * 99) / 100];
-    let worst = sums.iter().copied().max().unwrap_or_default();
-    let total: Duration = sums.iter().sum();
-    println!(
-        "{what}: {} calls a frame, one call p50 {p50:?} p99 {p99:?}",
-        per_frame.len()
-    );
-    println!(
-        "{what}: a frame's calls {:?} on average, {worst:?} at worst, budget {:?}",
-        total / FRAMES as u32,
-        budget()
-    );
+/// A pause of the machine falls on one frame of one round and is left out. A frame that is
+/// slow every time it is played is the Host's, and is not.
+#[test]
+fn nfr9_a_pause_in_one_round_is_not_a_frames_cost() {
+    let usual = Duration::from_micros(100);
+    let slow = Duration::from_millis(4);
+    let mut rounds = vec![vec![usual; FRAMES]; ROUNDS];
+    for (round, sums) in rounds.iter_mut().enumerate() {
+        sums[round * 7] = slow;
+    }
+    assert_eq!(worst_frame(&rounds), usual, "a pause was taken for a cost");
+
+    for sums in &mut rounds {
+        sums[70] = slow;
+    }
     assert_eq!(
-        allocations, 0,
-        "{what}: the Host allocated {allocations} times in {FRAMES} frames of scrolling"
-    );
-    assert!(
-        worst <= budget(),
-        "{what}: a frame's calls took {worst:?}, more than a tenth of the frame ({:?})",
-        budget()
+        worst_frame(&rounds),
+        slow,
+        "a frame slow in every round was missed"
     );
 }
 
@@ -204,34 +266,36 @@ fn step(
 /// allocates nothing and spends at most a tenth of the frame on them.
 #[test]
 fn fr80_nfr9_nested_scroll_calls_per_frame_are_bounded() {
-    let mut host = ComposeHost::with_content(NestedScreen);
-    let mut tree = Tree::default();
-    tree.apply(host.rebuild().expect("the first batch encodes"));
-    let outer = tree.find("Box", None, 0, PropertyKind::OnNestedScroll);
-    let inner = tree.find("ScrollColumn", None, 0, PropertyKind::OnNestedScroll);
+    measure("nested scroll", || {
+        let mut host = ComposeHost::with_content(NestedScreen);
+        let mut tree = Tree::default();
+        tree.apply(host.rebuild().expect("the first batch encodes"));
+        let outer = tree.find("Box", None, 0, PropertyKind::OnNestedScroll);
+        let inner = tree.find("ScrollColumn", None, 0, PropertyKind::OnNestedScroll);
 
-    let mut per_frame = Vec::new();
-    for input in 0..INPUTS_PER_FRAME {
-        let dy = -6.0 - input as f32;
-        // Outermost first before the column, innermost first after it, each handed what the
-        // one before it left.
-        per_frame.push(step(outer, NestedScrollPhase::PreScroll, dy, 0.0));
-        per_frame.push(step(inner, NestedScrollPhase::PreScroll, dy, 0.0));
-        per_frame.push(step(
-            inner,
-            NestedScrollPhase::PostScroll,
-            dy * 0.25,
-            dy * 0.75,
-        ));
-        per_frame.push(step(
-            outer,
-            NestedScrollPhase::PostScroll,
-            dy * 0.25,
-            dy * 0.75,
-        ));
-    }
-    assert_eq!(per_frame.len(), INPUTS_PER_FRAME * 2 * 2);
-    measure("nested scroll", &mut host, &per_frame);
+        let mut per_frame = Vec::new();
+        for input in 0..INPUTS_PER_FRAME {
+            let dy = -6.0 - input as f32;
+            // Outermost first before the column, innermost first after it, each handed what the
+            // one before it left.
+            per_frame.push(step(outer, NestedScrollPhase::PreScroll, dy, 0.0));
+            per_frame.push(step(inner, NestedScrollPhase::PreScroll, dy, 0.0));
+            per_frame.push(step(
+                inner,
+                NestedScrollPhase::PostScroll,
+                dy * 0.25,
+                dy * 0.75,
+            ));
+            per_frame.push(step(
+                outer,
+                NestedScrollPhase::PostScroll,
+                dy * 0.25,
+                dy * 0.75,
+            ));
+        }
+        assert_eq!(per_frame.len(), INPUTS_PER_FRAME * 2 * 2);
+        (host, per_frame)
+    });
 }
 
 #[Composable]
@@ -281,21 +345,23 @@ fn wheel((node, handler): (u32, u64), delta_y: f32) -> Vec<u8> {
 /// most a tenth of the frame on them.
 #[test]
 fn fr46_nfr9_trackpad_wheel_calls_per_frame_are_bounded() {
-    let mut host = ComposeHost::with_content(WheelScreen);
-    let mut tree = Tree::default();
-    tree.apply(host.rebuild().expect("the first batch encodes"));
-    let outer = tree.find("Box", None, 0, PropertyKind::OnPointer);
-    let inner = tree.find("Column", None, 0, PropertyKind::OnPointer);
+    measure("trackpad wheel", || {
+        let mut host = ComposeHost::with_content(WheelScreen);
+        let mut tree = Tree::default();
+        tree.apply(host.rebuild().expect("the first batch encodes"));
+        let outer = tree.find("Box", None, 0, PropertyKind::OnPointer);
+        let inner = tree.find("Column", None, 0, PropertyKind::OnPointer);
 
-    let mut per_frame = Vec::new();
-    for input in 0..INPUTS_PER_FRAME {
-        let dy = 3.0 + input as f32;
-        // Innermost first; the inner node leaves a wheel down the page to the outer one.
-        per_frame.push(wheel(inner, dy));
-        per_frame.push(wheel(outer, dy));
-    }
-    assert_eq!(per_frame.len(), INPUTS_PER_FRAME * 2);
-    measure("trackpad wheel", &mut host, &per_frame);
+        let mut per_frame = Vec::new();
+        for input in 0..INPUTS_PER_FRAME {
+            let dy = 3.0 + input as f32;
+            // Innermost first; the inner node leaves a wheel down the page to the outer one.
+            per_frame.push(wheel(inner, dy));
+            per_frame.push(wheel(outer, dy));
+        }
+        assert_eq!(per_frame.len(), INPUTS_PER_FRAME * 2);
+        (host, per_frame)
+    });
 }
 
 #[Composable]
