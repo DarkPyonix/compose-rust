@@ -252,7 +252,7 @@ scripts/packager-macos/package-macos app --manifest-dir . \
 scripts/packager-macos/package-macos dmg --app "dist/My App.app" --out dist/MyApp-1.0.0.dmg
 ```
 
-실행 파일은 애플리케이션이 도는 가장 낮은 macOS에 맞춰 빌드합니다. `Dioxus.toml`에 따로 적지
+실행 파일은 애플리케이션이 도는 가장 낮은 macOS에 맞춰 빌드합니다. 번들 설정에 따로 적지
 않았다면 13.0입니다. rustc의 기본값은 11.0이고, 거기에 맞춰 링크한 프로그램은 도는 내내 상수
 데이터를 메모리에 둡니다(한 애플리케이션에서 5.9 MiB). crate가 애플리케이션 대신 정할 수 없으므로
 애플리케이션의 `.cargo/config.toml`에 적습니다.

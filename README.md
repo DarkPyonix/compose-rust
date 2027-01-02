@@ -272,8 +272,8 @@ scripts/packager-macos/package-macos app --manifest-dir . \
 scripts/packager-macos/package-macos dmg --app "dist/My App.app" --out dist/MyApp-1.0.0.dmg
 ```
 
-Build the executable for the lowest macOS the application runs on, 13.0 unless `Dioxus.toml` says
-otherwise. rustc builds for 11.0 by default, and a program linked for that keeps its constant data
+Build the executable for the lowest macOS the application runs on, 13.0 unless your bundle
+configuration says otherwise. rustc builds for 11.0 by default, and a program linked for that keeps its constant data
 in memory for as long as it runs (5.9 MiB in one application). The crate cannot set this for the
 application, so put it in the application's `.cargo/config.toml`:
 
