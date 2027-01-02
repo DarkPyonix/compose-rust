@@ -31,7 +31,9 @@ import dev.darkpyonix.composerust.protocol.SpaceRole
 import dev.darkpyonix.composerust.protocol.Theme
 import dev.darkpyonix.composerust.protocol.WidgetKind
 import dev.darkpyonix.composerust.runtime.ComposeRustContent
+import dev.darkpyonix.composerust.runtime.SystemBars
 import dev.darkpyonix.composerust.runtime.rememberComposeRustHost
+import dev.darkpyonix.composerust.runtime.systemBarsOverride
 import dev.darkpyonix.composerust.tooling.FakeHostConnection
 import dev.darkpyonix.composerust.ui.node.nodeTestTag
 import dev.darkpyonix.composerust.ui.platform.FrameRequestSource
@@ -50,6 +52,9 @@ private const val LARGE = 2L
 /** How thick the handle is, and how long: it lies along a bottom sheet and stands in a side one. */
 private val HANDLE_THICKNESS = 4.dp
 private val HANDLE_LENGTH = 32.dp
+
+/** The status bar of a phone with a camera in it. */
+private val STATUS_BAR = 50.dp
 
 private const val LONG_TITLE =
     "A title far too long for one line of a phone, which an application may well be given by a person who names things"
@@ -173,14 +178,21 @@ class SheetHandleRoomTest {
     }
 
     /**
-     * The handle is its design system's gap below the sheet's top edge and in the middle of the
+     * The handle is its design system's gap below the sheet's top edge (below [covered],
+     * where the system's own strip lies over the sheet) and in the middle of the
      * sheet. The first row is the same gap below the handle, and [own] further, the padding the
      * application put on top of its content. A sheet with no handle starts at [own], or at the
      * design system's padding where the application set none.
      */
-    private fun assertRoom(case: Case, places: Places, own: Dp? = null, system: Dp = MEASURES.getValue(case.system).padding) {
+    private fun assertRoom(
+        case: Case,
+        places: Places,
+        own: Dp? = null,
+        system: Dp = MEASURES.getValue(case.system).padding,
+        covered: Dp = 0.dp,
+    ) {
         val measures = MEASURES.getValue(case.system)
-        val top = places.sheet.top
+        val top = places.sheet.top + covered
         val gap = measures.handleGap
         if (gap == null) {
             assertEquals(null, places.handle, "${case.name}: this system draws no handle")
@@ -201,6 +213,16 @@ class SheetHandleRoomTest {
             places.first.top - handle.bottom >= gap - 1.dp,
             "${case.name}: the first row is ${places.first.top - handle.bottom} below the handle, less than $gap",
         )
+    }
+
+    private fun <T> withSystemBars(bars: SystemBars, block: () -> T): T {
+        val previous = systemBarsOverride
+        systemBarsOverride = bars
+        try {
+            return block()
+        } finally {
+            systemBarsOverride = previous
+        }
     }
 
     /** With nothing said by the application: in a compact, a medium and a wide window, with and without a title. */
@@ -248,6 +270,46 @@ class SheetHandleRoomTest {
             for (padding in listOf(2, 100)) {
                 val case = Case(system, tokens = OverlayTokens(sheetPadding = padding))
                 assertRoom(case, placesOf(case), system = padding.dp)
+            }
+        }
+    }
+
+    /**
+     * A side sheet is as tall as the window, so its top lies under the status bar. The room
+     * above its handle, and above its first row where there is no handle, starts below that.
+     */
+    @Test
+    fun fr21_side_sheet_handle_has_its_room_below_the_status_bar() = withSystemBars(SystemBars(top = STATUS_BAR)) {
+        for (system in DesignSystem.entries) {
+            for (width in listOf(700, 1100)) {
+                val case = Case(system, width = width)
+                val places = placesOf(case)
+                assertNear(places.window.top, places.sheet.top, "${case.name}: the surface still runs to the top edge")
+                assertRoom(case, places, covered = STATUS_BAR)
+            }
+        }
+    }
+
+    /**
+     * Fully open, a sheet stops below the status bar, whether its content took it there or its
+     * resting height did, so the room above its handle is all there. Partly open it never
+     * reaches the strip, and leaves no room for one.
+     */
+    @Test
+    fun fr21_open_sheet_keeps_its_handle_below_the_status_bar() = withSystemBars(SystemBars(top = STATUS_BAR)) {
+        for (system in DesignSystem.entries) {
+            for (case in listOf(
+                Case(system),
+                Case(system, detents = LARGE),
+                Case(system, maxHeightFraction = 1f, bodyHeight = 2000f),
+                Case(system, width = 1100, maxHeightFraction = 1f, bodyHeight = 2000f),
+            )) {
+                val places = placesOf(case)
+                assertTrue(
+                    places.sheet.top >= places.window.top + STATUS_BAR - 1.dp,
+                    "${case.name}: the sheet starts at ${places.sheet.top}, under the status bar",
+                )
+                assertRoom(case, places)
             }
         }
     }
