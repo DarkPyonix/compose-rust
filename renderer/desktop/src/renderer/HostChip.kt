@@ -56,7 +56,7 @@ internal fun HostChip(
     val enabled = node.flag(PropertyKind.Enabled, default = true)
     val handlerId = node.handler(PropertyKind.OnClick)
     val label = node.text(PropertyKind.Text)
-    val icon = node.role(PropertyKind.Icon, IconRole.entries.toTypedArray())
+    val icon = node.role(PropertyKind.Icon, IconRole.entries)
 
     val interactions = remember { MutableInteractionSource() }
     val pressed by interactions.collectIsPressedAsState()

@@ -647,7 +647,7 @@ private fun VideoSurface(
     } else {
         16f / 9f
     }
-    val fit = node.nodeRole(PropertyKind.ContentScale, ContentScale.entries.toTypedArray()) ?: ContentScale.Fit
+    val fit = node.nodeRole(PropertyKind.ContentScale, ContentScale.entries) ?: ContentScale.Fit
     val poster = node.intProp(PropertyKind.VideoPoster)?.toInt()
         ?.let { table.assets.asset(it) as? Asset.Raster }
     val surface = theme.color(ColorRole.SurfaceContainer).copy(alpha = 1f)

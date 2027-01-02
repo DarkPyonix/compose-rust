@@ -131,7 +131,7 @@ private const val DISABLED_ALPHA = 0.38f
 private fun Node?.fillsStrip(role: SlotRole): Boolean =
     this != null &&
         widget == WidgetKind.ScaffoldSlot &&
-        this.role(PropertyKind.Slot, SlotRole.entries.toTypedArray()) == role
+        this.role(PropertyKind.Slot, SlotRole.entries) == role
 
 @Composable
 internal fun HostNavigation(
@@ -219,7 +219,7 @@ internal fun HostNavigation(
                 ShellDestination(
                     nodeId = childId,
                     label = destination.text(PropertyKind.Text),
-                    icon = destination.role(PropertyKind.Icon, IconRole.entries.toTypedArray()),
+                    icon = destination.role(PropertyKind.Icon, IconRole.entries),
                     enabled = destination.flag(PropertyKind.Enabled, default = true),
                     badge = (destination.property(PropertyKind.Count) as? PropertyValue.Integer)
                         ?.value
@@ -793,7 +793,7 @@ internal fun Destination(
 ) {
     RenderNodeObserver.onCompose?.let { observer -> SideEffect { observer(node.id) } }
     val label = node.text(PropertyKind.Text)
-    val role = node.role(PropertyKind.Icon, IconRole.entries.toTypedArray())
+    val role = node.role(PropertyKind.Icon, IconRole.entries)
     val enabled = node.flag(PropertyKind.Enabled, default = true)
     // Read raw, as a badge reads it: a count of zero is a count, not the absence of one.
     val count = (node.property(PropertyKind.Count) as? PropertyValue.Integer)?.value
@@ -1084,7 +1084,7 @@ fun navigationToggleTestTag(nodeId: Int): String = "${nodeTestTag(nodeId)}-toggl
 internal fun ResolvedTheme.navigationFor(node: Node?, sizeClass: WindowSizeClass): NavigationStyle {
     val answer = rules.navigation(sizeClass, this)
     if (sizeClass != WindowSizeClass.Compact) return answer
-    return when (node?.role(PropertyKind.CompactNavigation, CompactNavigation.entries.toTypedArray())) {
+    return when (node?.role(PropertyKind.CompactNavigation, CompactNavigation.entries)) {
         null -> answer
         CompactNavigation.Sidebar ->
             if (answer.presentation == NavigationPresentation.PutAway) {

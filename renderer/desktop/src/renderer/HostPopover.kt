@@ -370,9 +370,9 @@ private fun PopoverContent(
     val density = LocalDensity.current
     val margin = popoverWindowMargin(theme)
     val offset = node.number(PropertyKind.OffsetDp)?.dp ?: popoverDefaultOffset(theme)
-    val placement = node.role(PropertyKind.Placement, PopoverPlacement.entries.toTypedArray())
+    val placement = node.role(PropertyKind.Placement, PopoverPlacement.entries)
         ?: PopoverPlacement.Bottom
-    val align = node.role(PropertyKind.Align, PopoverAlign.entries.toTypedArray())
+    val align = node.role(PropertyKind.Align, PopoverAlign.entries)
         ?: PopoverAlign.Start
     val offsetPx = with(density) { offset.roundToPx() }
     val marginPx = with(density) { margin.roundToPx() }
