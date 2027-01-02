@@ -213,7 +213,12 @@ fn fr7_every_property_in_the_schema_has_an_arm_in_the_interpreter() {
 #[test]
 fn fr7_every_modifier_in_the_schema_has_an_arm_in_the_interpreter() {
     let generated = generate_kotlin();
-    let block = when_block(MODIFIER_CHAIN, "value");
+    // The chain is folded in `toComposeModifier`; the helpers ahead of it dispatch on a
+    // few modifiers of their own.
+    let chain = MODIFIER_CHAIN
+        .find("List<ProtocolModifier>.toComposeModifier(")
+        .expect("`toComposeModifier` is gone from ModifierChain.kt; was it renamed?");
+    let block = when_block(&MODIFIER_CHAIN[chain..], "value");
     // The interpreter imports the protocol's `Modifier` under another name, because
     // Compose has a `Modifier` of its own and both are in scope there.
     assert_covered(

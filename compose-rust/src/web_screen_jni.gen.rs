@@ -2,15 +2,15 @@
 //! JNI shims for the web screen, the page an Android application shows in its `:web` process.
 //!
 //! These calls belong to no batch. The Host asks for a screen or closes it, and is told when
-//! one ended, always on the UI thread. The Kotlin half is only in an application built with
+//! one ended or stopped its page, always on the UI thread. The Kotlin half is only in an application built with
 //! the `webview` feature, and so is this file.
 
 #![allow(non_snake_case)]
 
 use crate::schema::{WEB_SCREEN_OFF_UI_THREAD, WEB_SCREEN_REFUSED};
-use jni::objects::{GlobalRef, JClass, JObject, JStaticMethodID, JValue};
+use jni::objects::{GlobalRef, JClass, JObject, JStaticMethodID, JString, JValue};
 use jni::signature::{Primitive, ReturnType};
-use jni::sys::jint;
+use jni::sys::{jboolean, jint};
 use jni::{JNIEnv, JavaVM};
 use std::sync::OnceLock;
 
@@ -117,6 +117,25 @@ pub extern "system" fn Java_dev_darkpyonix_composerust_ui_platform_WebScreenBrid
 ) {
     // A panic must not unwind into the VM.
     let _ = std::panic::catch_unwind(|| crate::web_screen::closed(reason));
+}
+
+/// The open screen kept its page from going to `url`, or from opening it in a new window.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_darkpyonix_composerust_ui_platform_WebScreenBridge_nativeWebScreenBlocked(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    url: JString<'_>,
+    new_window: jboolean,
+    by_user: jboolean,
+) {
+    let Ok(url) = env.get_string(&url).map(String::from) else {
+        let _ = env.exception_clear();
+        return;
+    };
+    // A panic must not unwind into the VM.
+    let _ = std::panic::catch_unwind(|| {
+        crate::web_screen::blocked(url, new_window != 0, by_user != 0);
+    });
 }
 
 const BRIDGE_CLASS: &str = "dev/darkpyonix/composerust/ui/platform/WebScreenBridge";
