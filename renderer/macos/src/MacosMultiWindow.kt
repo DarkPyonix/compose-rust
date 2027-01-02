@@ -67,7 +67,7 @@ internal fun runWindows(application: NSApplication, host: ComposeRustHost, asked
     )
     observeSystemAppearance(appearance::refresh)
     val dockIcon = DockIcon(
-        lookup = { id -> (host.table.assets.asset(id) as? Asset.Raster)?.bitmap },
+        lookup = { id -> (host.table.assets.asset(id) as? Asset.Raster)?.icon },
         apply = { picture -> applyDockIcon(picture) },
     )
     val iconAsset = asked?.icon ?: 0
@@ -138,7 +138,8 @@ internal fun runWindows(application: NSApplication, host: ComposeRustHost, asked
     }
 
     application.activateIgnoringOtherApps(true)
-    application.run()
+    // Returns with the windows off the screen: the process may go on after `launch` returns.
+    MacosApplicationLoop.run()
     restore.loopEnded(byQuit = MacosApplicationLoop.quitRequested, open = openRestoreKeys(host))
     host.table.notifications.shutdown()
     return 0

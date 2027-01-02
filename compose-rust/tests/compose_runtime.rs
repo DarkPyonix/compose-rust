@@ -797,7 +797,12 @@ fn request_range(host: &mut ComposeHost, tree: &mut Tree, start: u32, count: u32
         .dispatch(HostEvent::new(
             node_id,
             handler_id,
-            EventPayload::RangeRequested { start, count },
+            EventPayload::RangeRequested {
+                start,
+                count,
+                first_visible: start,
+                focused: None,
+            },
         ))
         .unwrap();
     let batch = batch.to_vec();

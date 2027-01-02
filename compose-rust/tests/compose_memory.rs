@@ -191,6 +191,8 @@ fn nfr_17_a_list_that_grows_and_a_text_that_streams_do_not_leave_memory_behind()
                         EventPayload::RangeRequested {
                             start: 0,
                             count: 30,
+                            first_visible: 0,
+                            focused: None,
                         },
                     ))
                     .unwrap()

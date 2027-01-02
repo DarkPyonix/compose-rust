@@ -1,0 +1,15 @@
+# A window with an application's worth of content, for measuring what content costs in
+# memory on top of the blank window beside this.
+#
+# Its own workspace root, like blank-window, so `cargo build` works in this directory on
+# every desktop whatever the enclosing workspace says.
+[workspace]
+
+[package]
+name = "conversation"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+compose-rust = { path = "../../.." }

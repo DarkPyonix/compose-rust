@@ -188,6 +188,7 @@ mod macros {
             color = PRIMARY,
             content_scale = ContentScale::FillBounds,
             playback = ImagePlayback::Once,
+            on_error = Some(|_: ImageFailure| {}),
             on_motion_finished = Some(|_: MotionFinished| {}),
         );
         Icon!(
@@ -515,6 +516,7 @@ mod functions {
             PRIMARY,
             ContentScale::FillBounds,
             ImagePlayback::Once,
+            Some(|_: ImageFailure| {}),
             Some(|_: MotionFinished| {}),
         );
         Icon(

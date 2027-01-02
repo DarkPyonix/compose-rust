@@ -12,17 +12,20 @@
 #   - on Linux, the script starts an application, reads it at both times, closes it by its
 #     pid and leaves nothing running, and fails when the application is gone at its first
 #     reading;
-#   - neither script closes anything by name;
+#   - neither script closes anything by name, and the Windows one reports every kind of memory
+#     of every process the application started;
 #   - the workflow is called only by ci.yml, measures both systems with these scripts, and
 #     judges no number.
 set -uo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 script="$root/.github/scripts/blank-window-memory.sh"
-ps1="$root/.github/scripts/blank-window-memory.ps1"
+ps1="$root/renderer/desktop/scripts/measure-memory.ps1"
 summary="$root/.github/scripts/blank-window-memory-summary.py"
 workflow="$root/.github/workflows/test-memory-report.yml"
 fixture="$root/compose-rust/tests/fixtures/blank-window"
+conversation="$root/compose-rust/tests/fixtures/conversation"
+graphics="$root/renderer/desktop/scripts/windows-graphics-cost.cpp"
 data="$root/scripts/tests/fixtures/blank-window-memory"
 failures=0
 ok() { echo "ok    $1"; }
@@ -64,15 +67,6 @@ grep -qF '| +60 s | **PSS** | **58.5** | 58.0 | 59.0 | 2 of 3 |' <<<"$linux_md" 
     ok "a launch with no reading is counted out and said so" || fail "no +60 s PSS row of 58.5 MB from 2 of 3: $linux_md"
 grep -qF '| +10 s | RSS (reference) | 105.0 |' <<<"$linux_md" &&
     ok "RSS is shown beside PSS, not marked as the metric" || fail "no RSS reference row: $linux_md"
-
-windows_md="$(python3 -I "$summary" "$data/windows-samples.json" "Windows")"
-rc=$?
-[[ $rc == 0 ]] && ok "the summary of the Windows samples passes" || fail "the summary of the Windows samples exited $rc"
-grep -qF '| +60 s | **Private working set** | **147.0** |' <<<"$windows_md" &&
-    ok "the Windows table reads its columns from the objects PowerShell writes" || fail "no Windows private row: $windows_md"
-grep -qF 'used: counter: Working Set - Private, fallback: PrivateMemorySize64 (private bytes)' <<<"$windows_md" &&
-    grep -qF 'The readings mix methods' <<<"$windows_md" &&
-    ok "the summary says which methods the readings used, and that they mix" || fail "the methods are not printed: $windows_md"
 
 if python3 -I "$summary" "$data/empty-samples.json" >/dev/null 2>&1; then
     fail "a report with no reading passed"
@@ -119,15 +113,38 @@ if grep -nE '\b(pkill|killall)\b|kill -[A-Z]+ -?[^"$ ]*\$\(pgrep' "$script"; the
 else
     ok "the Linux script closes only the pid it started"
 fi
+# The Windows tool, which runs on Windows alone: what can be read from its text.
 if grep -niE 'Stop-Process +-Name|taskkill|Get-Process +-Name' "$ps1"; then
-    fail "the Windows script closes or picks a process by name"
+    fail "the Windows tool closes or picks a process by name"
 else
-    ok "the Windows script closes only the process it started"
+    ok "the Windows tool closes only what it started"
 fi
-grep -qF '\Process($instance)\Working Set - Private' "$ps1" && grep -qF 'PrivateMemorySize64' "$ps1" &&
-    grep -qF '\Process($instance)\ID Process' "$ps1" &&
-    ok "Windows reads the private working set counter, checks its pid, and falls back to PrivateMemorySize64" ||
-    fail "the Windows script does not read the counter with a fallback"
+missing=""
+for key in working_set_kb private_working_set_kb private_bytes_kb shared_kb gpu_dedicated_kb gpu_shared_kb; do
+    grep -qF "key = '$key'" "$ps1" || missing="$missing $key"
+done
+[[ -z "$missing" ]] && ok "the Windows tool reports every kind of memory together" || fail "the Windows tool leaves out$missing"
+grep -qF 'ParentProcessId' "$ps1" && ok "the Windows tool adds the processes the application started" ||
+    fail "the Windows tool reads one process only"
+if grep -nE 'Get-Counter' "$ps1"; then
+    fail "the Windows tool names a counter, and the names are translated on a Windows that is not in English"
+else
+    ok "the Windows tool names no counter that a display language translates"
+fi
+# A number may not be made smaller by asking the system to move pages out of RAM.
+if grep -rnE 'EmptyWorkingSet|SetProcessWorkingSetSize|MEM_RESET|OfferVirtualMemory|EmptyStandbyList' \
+    "$ps1" "$root/renderer/windows/src" "$root/renderer/desktop/src" "$root/compose-rust/src"; then
+    fail "something empties a working set"
+else
+    ok "nothing empties a working set"
+fi
+
+# The application with content, and the program that divides the window's graphics.
+grep -qF 'compose-rust = { path = "../../.." }' "$conversation/Cargo.toml" && grep -qF 'conversation: at rest' "$conversation/src/main.rs" &&
+    ok "the conversation is a fixture of its own and says when it rests" || fail "the conversation fixture is missing or does not say when it rests"
+for part in window d3d12 queue on12 swapchain d3d11 surfaces texture; do
+    grep -qF "{\"$part\", make_$part}" "$graphics" || fail "the graphics cost program has no part $part"
+done
 
 # The workflow.
 if [[ -f "$workflow" ]]; then
@@ -135,7 +152,7 @@ if [[ -f "$workflow" ]]; then
     grep -qE '^  workflow_call:' <<<"$on" && ! grep -qE '^  (push|pull_request|workflow_dispatch|schedule):' <<<"$on" &&
         ok "the memory report is only called, never started on its own" || fail "the memory report has a trigger of its own: $on"
     grep -qE '^name: Memory report$' "$workflow" && ok "the workflow is named Memory report" || fail "the workflow is not named Memory report"
-    grep -qF 'blank-window-memory.sh' "$workflow" && grep -qF 'blank-window-memory.ps1' "$workflow" &&
+    grep -qF 'blank-window-memory.sh' "$workflow" && grep -qF 'renderer/desktop/scripts/measure-memory.ps1' "$workflow" &&
         grep -qF 'blank-window-memory-summary.py' "$workflow" && grep -qF 'GITHUB_STEP_SUMMARY' "$workflow" &&
         ok "both systems are measured by these scripts and summarised in the job summary" || fail "the workflow does not run the scripts"
     grep -qF "xvfb-run -a -s '-screen 0 1280x1024x24'" "$workflow" && grep -qF 'runs-on: ubuntu-latest' "$workflow" &&

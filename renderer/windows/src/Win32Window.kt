@@ -86,6 +86,9 @@ internal class Win32Window private constructor(
     private val frameNanos: (() -> Long)? = null,
 ) {
 
+    /** The `Window` node this window draws, 0 for a window on its own. */
+    var nodeId = 0
+
     private val reportInput = System.getenv("DXC_REPORT_INPUT") != null
 
     init {
@@ -129,6 +132,9 @@ internal class Win32Window private constructor(
 
     /** Where the scene's own work runs: here, on the thread that draws, once a frame. */
     private val work = FrameDispatcher()
+
+    /** Who holds this process's memory, where a measurement asked for it. */
+    private val memoryReport = MemoryReport.ofProcess(context)
 
     /**
      * Whether the window is the active one. A window on its own starts from
@@ -332,6 +338,7 @@ internal class Win32Window private constructor(
         WindowsMediaSession.poll()
         work.runPending()
         if (DrawBench.due()) DrawBench.run(frames, context) { nanos }
+        memoryReport?.turn()
         if (ResizeMetrics.due()) {
             ResizeMetrics.run(
                 phase = { name ->
@@ -365,7 +372,7 @@ internal class Win32Window private constructor(
             textScale.receive(event)
             receiveVisibility(this, event)
             // Files let go over the window go to the node under them.
-            routeFileDrop(event)
+            routeFileDrop(nodeId, event)
             modifiers.heard(event)
             scene.receive(event)
             nativeViews.receive(event)
@@ -403,6 +410,7 @@ internal class Win32Window private constructor(
         select()
         drew = false
         work.runPending()
+        memoryReport?.turn()
         applyPointerCancel()
         WindowsMediaSession.poll()
         // The window manager sets [focused] for a window of several.
@@ -422,7 +430,7 @@ internal class Win32Window private constructor(
             }
             textScale.receive(event)
             receiveVisibility(this, event)
-            routeFileDrop(event)
+            routeFileDrop(nodeId, event)
             modifiers.heard(event)
             if (!withheld(event)) scene.receive(event)
             nativeViews.receive(event)

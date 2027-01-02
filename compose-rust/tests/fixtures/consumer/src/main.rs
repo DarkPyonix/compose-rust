@@ -313,6 +313,8 @@ const ON_CLICK: u64 = 2;
 const DROP: u32 = 13;
 const LABEL: u32 = 14;
 const ON_DROP: u64 = 3;
+const ON_FILES_ENTERED: u64 = 4;
+const ON_FILES_LEFT: u64 = 5;
 
 /// A column holding a text field, a button and a place to drop files, and nothing else.
 struct Form {
@@ -387,6 +389,8 @@ impl Runtime for Form {
         self.handler(SAVE, PropertyKind::OnClick, ON_CLICK);
         self.text(LABEL, PropertyKind::Text, "DROP FILES HERE ................................");
         self.handler(DROP, PropertyKind::OnFilesDropped, ON_DROP);
+        self.handler(DROP, PropertyKind::OnFilesEntered, ON_FILES_ENTERED);
+        self.handler(DROP, PropertyKind::OnFilesLeft, ON_FILES_LEFT);
         self.batch.write(Mutation::Insert { parent_id: DROP, node_id: LABEL, index: 0 });
         for (index, node_id) in [FIELD, SAVE, DROP].into_iter().enumerate() {
             self.batch.write(Mutation::Insert {
@@ -407,6 +411,14 @@ impl Runtime for Form {
             }
             (DROP, ON_DROP, EventPayload::FilesDropped(paths)) => {
                 println!("input-check: dropped = {paths}");
+                Ok(0)
+            }
+            (DROP, ON_FILES_ENTERED, EventPayload::FilesEntered) => {
+                println!("input-check: files entered");
+                Ok(0)
+            }
+            (DROP, ON_FILES_LEFT, EventPayload::FilesLeft) => {
+                println!("input-check: files left");
                 Ok(0)
             }
             (SAVE, ON_CLICK, EventPayload::Clicked) => {
@@ -672,9 +684,17 @@ fn main() {
         if std::env::var_os("COMPOSE_RUST_AUTOEXIT_MS").is_none() {
             end_when_drawn();
         }
-        let status = LaunchBuilder::new().try_launch_runtime(move || {
-            Box::new(Screen::new(true).with_deep_tree(deep_tree)) as Box<dyn Runtime>
-        });
+        // An icon as large as applications ship. It comes in the first batch, before the renderer
+        // has a window, and a renderer that has to make it smaller does so there.
+        let window = compose_rust::schema::Window::new().with_icon(compose_rust::asset::asset(
+            compose_rust::schema::AssetKind::Png,
+            include_bytes!("../icon.png"),
+        ));
+        let status = LaunchBuilder::new()
+            .with_window(window)
+            .try_launch_runtime(move || {
+                Box::new(Screen::new(true).with_deep_tree(deep_tree)) as Box<dyn Runtime>
+            });
         let reached = STEP.load(Ordering::SeqCst);
         if status != STATUS_OK {
             eprintln!("self-check: the renderer loop ended with status {status}");

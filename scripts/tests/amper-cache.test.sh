@@ -38,7 +38,9 @@ check('"$HOME/.cache/JetBrains/Kotlin/cli"' in wrapper and
       '"$HOME/Library/Caches/JetBrains/Kotlin/cli"' in wrapper,
       "the wrapper still bootstraps into <cache directory>/cli")
 
-amper_call = re.compile(r"\./kotlin\b|kotlin\.bat|publish-window\.sh|renderer/desktop/scripts/|build-sample-pages\.sh")
+# The two that measure memory build nothing.
+amper_call = re.compile(r"\./kotlin\b|kotlin\.bat|publish-window\.sh"
+                        r"|renderer/desktop/scripts/(?!measure-memory|windows-graphics-cost)|build-sample-pages\.sh")
 exempt = {("windows-static.yml", "renderer")}
 
 def steps_of(lines):

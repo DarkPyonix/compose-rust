@@ -197,6 +197,8 @@ pub(crate) enum EventCallback {
     Media(Rc<RefCell<dyn FnMut(crate::ui::MediaEvent)>>),
     /// A media player's failure.
     MediaError(Rc<RefCell<dyn FnMut(crate::ui::MediaFailure)>>),
+    /// A picture an image could not draw.
+    ImageError(Rc<RefCell<dyn FnMut(crate::ui::ImageFailure)>>),
     /// What an input method gave a focused node that is not a text field.
     TextInput(Rc<RefCell<dyn FnMut(crate::TextInput)>>),
     /// A paste a text field asks about, which the handler consumes to drop it.

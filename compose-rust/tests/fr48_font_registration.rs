@@ -3,6 +3,7 @@
 //! time are let go of when the font is released.
 
 use compose_rust::ComposeHost;
+use compose_rust::asset::StaticBytes;
 use compose_rust::asset::register_owned;
 use compose_rust::protocol::{Mutation, decode_batch};
 use compose_rust::runtime::*;
@@ -77,6 +78,15 @@ fn Empty() {
     Row!({});
 }
 
+/// The font file a `RegisterStaticFont` names, found by its address among the ones here.
+fn font_at(font: StaticBytes, known: &[&'static [u8]]) -> Vec<u8> {
+    known
+        .iter()
+        .find(|bytes| StaticBytes::new(bytes) == font)
+        .expect("the address is one of this file's fonts")
+        .to_vec()
+}
+
 /// The font registrations a batch carries, as (id, bytes).
 fn font_registrations(batch: &[u8]) -> Vec<(u32, Vec<u8>)> {
     decode_batch(batch)
@@ -88,6 +98,9 @@ fn font_registrations(batch: &[u8]) -> Vec<(u32, Vec<u8>)> {
                 kind: AssetKind::Font,
                 bytes,
             } => Some((*asset_id, bytes.to_vec())),
+            Mutation::RegisterStaticFont { asset_id, font } => {
+                Some((*asset_id, font_at(*font, &[FONT])))
+            }
             _ => None,
         })
         .collect()
