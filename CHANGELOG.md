@@ -16,6 +16,10 @@ The renderer now builds with the Compose fork's `1.13.0-ext.1` release (`9323f5e
 
 A web view whose page's process ended cannot be used again. `reload()` and a new address after that open the page in a new view; until it is ready, the fallback stays.
 
+### A drag that starts on a button in the title bar stays with the button
+
+On macOS a press on a button in a `TopAppBar` that is the window's title bar moved the window and pressed the button. The window moves only by the empty part of the bar now. It starts from the point that was pressed, and a double click there does what the user chose for title bars.
+
 ### A macOS window shows its bar's title, and is listed by it
 
 A macOS window left the title of its `TopAppBar` to the system's title bar, which draws none, so the title appeared nowhere. The bar draws it now, as on every other platform. A window the application gave no title is called by the title of the bar its content opens with, in Mission Control, the window menu and the taskbar, and follows it when it changes (#1412).
