@@ -5,6 +5,8 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.selection.SelectionState
+import androidx.compose.foundation.text.selection.rememberSelectionState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -25,8 +27,14 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.Clipboard
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.NativeClipboard
 import androidx.compose.ui.text.AnnotatedString
+import dev.darkpyonix.composerust.foundation.code.RememberTextMenuAround
+import dev.darkpyonix.composerust.foundation.code.applicationTextMenu
 import dev.darkpyonix.composerust.protocol.PropertyKind
 import dev.darkpyonix.composerust.protocol.PropertyValue
 import dev.darkpyonix.composerust.protocol.UserSelect
@@ -35,6 +43,7 @@ import dev.darkpyonix.composerust.ui.floatProp
 import dev.darkpyonix.composerust.ui.node.CLICKABLE_CONTAINERS
 import dev.darkpyonix.composerust.ui.node.Node
 import dev.darkpyonix.composerust.ui.node.NodeTable
+import dev.darkpyonix.composerust.ui.platform.readyClipEntry
 
 /**
  * Whether what is being drawn is inside a region whose text can be selected.
@@ -54,7 +63,8 @@ val LocalSelectedWhole = staticCompositionLocalOf { false }
 /**
  * A region whose text can be dragged over and copied, as one selection.
  *
- * This is Compose's own `SelectionContainer` and nothing on top of it. Every `Text` drawn
+ * This is Compose's own `SelectionContainer`, with one thing on top of it: what it copies is
+ * the Host's text, without the characters put in to steer line breaking. Every `Text` drawn
  * inside joins the same selection however deep it is, including text in a list that
  * scrolls sideways, and copying a selection that spans several of them puts a line break
  * between each, which is what Compose does when it gathers the selected text. The copy
@@ -66,9 +76,42 @@ val LocalSelectedWhole = staticCompositionLocalOf { false }
  */
 @Composable
 internal fun SelectableRegion(modifier: Modifier, content: @Composable () -> Unit) {
-    SelectionContainer(modifier) {
-        CompositionLocalProvider(LocalInSelectionRegion provides true, content = content)
+    val applicationMenu = applicationTextMenu()
+    val state = rememberSelectionState()
+    val clipboard = LocalClipboard.current
+    val copying = remember(state, clipboard) { HostTextClipboard(clipboard, state) }
+    CompositionLocalProvider(LocalClipboard provides copying) {
+        SelectionContainer(state, modifier) {
+            RememberTextMenuAround(applicationMenu) {
+                // What is inside, a text field for one, copies its own text.
+                CompositionLocalProvider(
+                    LocalClipboard provides clipboard,
+                    LocalInSelectionRegion provides true,
+                    content = content,
+                )
+            }
+        }
     }
+}
+
+/**
+ * The clipboard a selection copies to. Compose copies the text as it is laid out, and that can
+ * hold invisible characters the renderer put in: a Korean word copied with them does not match
+ * the same word typed. So where the selected text has any, the entry is made again without
+ * them, as plain text. Any other copy goes through as Compose made it.
+ */
+private class HostTextClipboard(private val delegate: Clipboard, private val state: SelectionState) : Clipboard {
+    override suspend fun getClipEntry(): ClipEntry? = delegate.getClipEntry()
+
+    override suspend fun setClipEntry(clipEntry: ClipEntry?) {
+        val text = if (clipEntry != null) copiedText(state.selectedTexts) else null
+        delegate.setClipEntry(if (text != null) readyClipEntry(text) else clipEntry)
+    }
+
+    // Handed through untouched. On the web the type behind it is one Compose still marks
+    // experimental, and a Clipboard has to offer it.
+    @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+    override val nativeClipboard: NativeClipboard get() = delegate.nativeClipboard
 }
 
 /**

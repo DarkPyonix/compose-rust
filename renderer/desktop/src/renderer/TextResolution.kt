@@ -726,7 +726,33 @@ private const val ZERO_WIDTH_SPACE = '​'
  * between syllables, which is CSS `normal`, so `keep-all` is the one that has to be asked
  * for, and it differs from platform to platform in ways that this does not.
  */
-internal class BrokenText(val text: String, private val map: IntArray?) {
+internal class BrokenText(
+    val text: String,
+    private val map: IntArray?,
+    /** The character that was put in between the letters, or null where none was. */
+    private val inserted: Char? = null,
+) {
+    /**
+     * [laidOut], which is [text] with its styles, with the characters that were put in marked
+     * ([STEERS_LAYOUT]). [original] is the string the Host sent. Where it holds the same
+     * character itself, the mark leaves that one out.
+     */
+    fun marked(laidOut: AnnotatedString, original: String): AnnotatedString {
+        val char = inserted ?: return laidOut
+        if (text.length == original.length) return laidOut
+        return AnnotatedString.Builder(laidOut).apply {
+            var from = 0
+            var own = original.indexOf(char)
+            while (own >= 0) {
+                val at = position(own)
+                if (from < at) addStringAnnotation(STEERS_LAYOUT, char.toString(), from, at)
+                from = at + 1
+                own = original.indexOf(char, own + 1)
+            }
+            if (from < text.length) addStringAnnotation(STEERS_LAYOUT, char.toString(), from, text.length)
+        }.toAnnotatedString()
+    }
+
     /** Where character [index] of the original string is in [text]. */
     fun position(index: Int): Int = map?.get(index) ?: index
 
@@ -756,6 +782,16 @@ internal class BrokenText(val text: String, private val map: IntArray?) {
  */
 internal fun spokenText(laidOut: AnnotatedString, original: String): AnnotatedString {
     if (laidOut.text == original) return laidOut
+    // Without the marks first: each piece below would carry a copy of them.
+    return unmarked(laidOut).withoutInserted(original) ?: laidOut
+}
+
+private fun unmarked(text: AnnotatedString): AnnotatedString =
+    text.flatMapAnnotations { if (it.tag == STEERS_LAYOUT) emptyList() else listOf(it) }
+
+/** This text with only the characters of [original], or null where it holds others than those put in. */
+private fun AnnotatedString.withoutInserted(original: String): AnnotatedString? {
+    val laidOut = this
     val out = AnnotatedString.Builder(laidOut.length)
     var next = 0
     var keptFrom = 0
@@ -768,11 +804,33 @@ internal fun spokenText(laidOut: AnnotatedString, original: String): AnnotatedSt
             keptFrom = index + 1
         } else {
             // Something else changed the string (an inline placeholder); say it as laid out.
-            return laidOut
+            return null
         }
     }
     if (keptFrom < laidOut.length) out.append(laidOut.subSequence(keptFrom, laidOut.length))
     return out.toAnnotatedString()
+}
+
+/**
+ * Marks the characters that were put into a text to steer where its lines end, so that a copy
+ * can leave them out. The annotation is the character, and every one of it in the range was
+ * put in. One mark spans a whole text, rather than one for each of its letters.
+ */
+internal const val STEERS_LAYOUT = "org.thisisthepy.compose.steersLayout"
+
+/**
+ * What a copy of [selected] puts on the clipboard, one text to a line as Compose gathers them,
+ * or null where nothing was put into them and Compose's own copy is right.
+ */
+internal fun copiedText(selected: List<AnnotatedString>): String? {
+    if (selected.none { it.hasStringAnnotations(STEERS_LAYOUT, 0, it.length) }) return null
+    return selected.dropLastWhile { it.isEmpty() }.joinToString("\n") { text ->
+        val inserted = BooleanArray(text.length)
+        for (mark in text.getStringAnnotations(STEERS_LAYOUT, 0, text.length)) {
+            for (at in mark.start until mark.end) if (text[at] == mark.item[0]) inserted[at] = true
+        }
+        buildString(text.length) { text.forEachIndexed { at, char -> if (!inserted[at]) append(char) } }
+    }
 }
 
 /** Ends a line where [keepWordsWhole] fitted one. */
@@ -868,6 +926,7 @@ internal fun keepWordsWhole(
             for (at in breaks) {
                 append(resolved.text.subSequence(from, at))
                 append(LINE_SEPARATOR)
+                addStringAnnotation(STEERS_LAYOUT, LINE_SEPARATOR.toString(), length - 1, length)
                 from = at
             }
             append(resolved.text.subSequence(from, string.length))
@@ -905,6 +964,7 @@ private fun rightToLeft(char: Char): Boolean {
 
 internal fun breakText(text: String, mode: BreakMode): BrokenText {
     if (mode == BreakMode.Normal || text.length < 2) return BrokenText(text, null)
+    val inserted = if (mode == BreakMode.KeepAll) WORD_JOINER else ZERO_WIDTH_SPACE
     val out = StringBuilder(text.length + text.length / 2)
     val map = IntArray(text.length + 1)
     for (index in text.indices) {
@@ -917,10 +977,10 @@ internal fun breakText(text: String, mode: BreakMode): BrokenText {
             BreakMode.BreakAll -> letter(current) && letter(next) && !joinedJamo(current, next)
             BreakMode.Normal -> false
         }
-        if (insert) out.append(if (mode == BreakMode.KeepAll) WORD_JOINER else ZERO_WIDTH_SPACE)
+        if (insert) out.append(inserted)
     }
     map[text.length] = out.length
-    return BrokenText(out.toString(), map)
+    return BrokenText(out.toString(), map, inserted)
 }
 
 /** A letter or digit, whole: half of a surrogate pair is never split from the other. */
@@ -963,9 +1023,9 @@ private fun annotate(
     // Letters the tracked face has no glyph for come from a face its tracking is not for.
     val untracked = tracking?.face?.untracked(broken.text)
     val hasUntracked = untracked != null && untracked.isNotEmpty()
-    if (runs.isEmpty() && !hasTabs && fallback.isEmpty() && !hasUntracked) return AnnotatedString(broken.text)
+    if (runs.isEmpty() && !hasTabs && fallback.isEmpty() && !hasUntracked) return broken.marked(AnnotatedString(broken.text), input.text)
     val utf8 = if (runs.isEmpty()) null else input.text.encodeToByteArray()
-    return buildAnnotatedString {
+    val laidOut = buildAnnotatedString {
         // Tabs become placeholders, each standing in place of its own character, so the
         // string keeps its length and every run still covers what it covered.
         var tab = 0
@@ -1021,6 +1081,7 @@ private fun annotate(
             for (at in untracked!!.indices step 2) addStyle(spacing, untracked[at], untracked[at + 1])
         }
     }
+    return broken.marked(laidOut, input.text)
 }
 
 /**

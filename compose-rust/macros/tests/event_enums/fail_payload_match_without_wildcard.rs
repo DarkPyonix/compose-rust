@@ -78,6 +78,7 @@ fn handle(payload: &EventPayload<'_>) {
         EventPayload::PowerModeChanged(_) => {}
         EventPayload::TextInput { .. } => {}
         EventPayload::PasteRequested { .. } => {}
+        EventPayload::ImageError { .. } => {}
     }
 }
 

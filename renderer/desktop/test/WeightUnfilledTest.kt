@@ -24,6 +24,7 @@ import kotlin.test.assertTrue
 private const val ROW = 1
 private const val LABEL = 2
 private const val BADGE = 3
+private const val INNER = 4
 
 private const val OVERFLOW_ELLIPSIS = 2L
 
@@ -114,5 +115,57 @@ class WeightUnfilledTest {
             badgeBounds.right.value <= 200.5f,
             "Sibling Box should fit cleanly inside 200 px Row, got right=${badgeBounds.right.value}",
         )
+    }
+
+    /**
+     * In every layout that stacks its children downwards, a short child with an unfilled
+     * weight keeps its own height and the next one follows it at once, and a tall one stops
+     * where the room left for it ends. One that scrolls shares out the height it is shown at.
+     */
+    @Test
+    fun fr13_weight_unfilled_holds_in_every_vertical_layout() {
+        for (stack in listOf(WidgetKind.Column, WidgetKind.Card, WidgetKind.Surface, WidgetKind.ScrollColumn)) {
+            val (short, afterShort) = stacked(stack, 30f)
+            assertTrue(abs(short - 30f) < 1f, "$stack: a 30 px child is $short px high")
+            assertTrue(abs(afterShort) < 1f, "$stack: the next child is $afterShort px below the short one")
+            val (tall, afterTall) = stacked(stack, 500f)
+            assertTrue(tall in 100f..260.5f, "$stack: a 500 px child is $tall px high, with 260 px left for it at most")
+            assertTrue(abs(afterTall) < 1f, "$stack: the next child is $afterTall px below the tall one")
+        }
+    }
+
+    /**
+     * A weighted column holding [content] px, then a 40 px box, in a [stack] 300 px high: the
+     * weighted child's height, and the room between the two.
+     */
+    private fun stacked(stack: WidgetKind, content: Float): Pair<Float, Float> {
+        var result = 0f to 0f
+        runComposeUiTest {
+            val batch = listOf(
+                Mutation.Create(ROW, stack),
+                Mutation.SetModifier(ROW, 0, ProtocolModifier.Size(200f, 300f)),
+                Mutation.Create(LABEL, WidgetKind.Column),
+                Mutation.SetModifier(LABEL, 0, ProtocolModifier.WeightUnfilled(1f)),
+                // A weighted child that states no minimum is kept as tall as its content.
+                Mutation.SetModifier(LABEL, 1, ProtocolModifier.SizeIn(Float.NaN, Float.NaN, 0f, Float.NaN)),
+                Mutation.Create(INNER, WidgetKind.Box),
+                Mutation.SetModifier(INNER, 0, ProtocolModifier.Size(50f, content)),
+                Mutation.Insert(LABEL, INNER, 0),
+                Mutation.Insert(ROW, LABEL, 0),
+                Mutation.Create(BADGE, WidgetKind.Box),
+                Mutation.SetModifier(BADGE, 0, ProtocolModifier.Size(50f, 40f)),
+                Mutation.Insert(ROW, BADGE, 1),
+            )
+            setContent {
+                CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                    ComposeRustContent(rememberComposeRustHost(FakeHostConnection(batch)))
+                }
+            }
+            waitForIdle()
+            val weighted = onNodeWithTag(nodeTestTag(LABEL)).getUnclippedBoundsInRoot()
+            val next = onNodeWithTag(nodeTestTag(BADGE)).getUnclippedBoundsInRoot()
+            result = (weighted.bottom - weighted.top).value to (next.top - weighted.bottom).value
+        }
+        return result
     }
 }
