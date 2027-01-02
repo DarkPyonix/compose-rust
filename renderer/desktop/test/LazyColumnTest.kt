@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.unit.height
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.runComposeUiTest
@@ -284,7 +285,7 @@ class LazyColumnTest {
 
     /**
      * A reader is told how many items a lazy list has, not how many of them exist right now,
-     * and hears the same number after a scroll.
+     * and which of them an item is. A scroll changes neither.
      */
     @Test
     fun fr71_a_lazy_list_says_how_many_items_it_has() {
@@ -314,11 +315,24 @@ class LazyColumnTest {
                 fun told() = onNodeWithTag(nodeTestTag(LIST)).fetchSemanticsNode()
                     .config.getOrNull(SemanticsProperties.CollectionInfo)?.rowCount
                 assertEquals(1_000, told(), "$widget")
+                // Each item in the tree beside the text that names it.
+                fun places() = onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.CollectionItemInfo), useUnmergedTree = true)
+                    .fetchSemanticsNodes()
+                    .map { item ->
+                        val text = item.children.single().config[SemanticsProperties.Text].single().text
+                        item.config[SemanticsProperties.CollectionItemInfo].rowIndex to text
+                    }
+                fun checkPlaces(first: Int) {
+                    assertTrue(places().any { it.first == first }, "$widget: item $first is not there: ${places()}")
+                    for ((index, text) in places()) assertEquals("message $index", text, "$widget says the wrong place")
+                }
+                checkPlaces(0)
 
                 onNodeWithTag(nodeTestTag(LIST)).performScrollToIndex(500)
                 waitForIdle()
                 assertTrue(materialised in 1 until 200, "$widget keeps a window, of $materialised")
                 assertEquals(1_000, told(), "$widget after a scroll")
+                checkPlaces(500)
             }
         }
     }

@@ -20,6 +20,10 @@ On macOS a press on a button in a `TopAppBar` that is the window's title bar mov
 
 A macOS window left the title of its `TopAppBar` to the system's title bar, which draws none, so the title appeared nowhere. The bar draws it now, as on every other platform. A window the application gave no title is called by the title of the bar its content opens with, in Mission Control, the window menu and the taskbar, and follows it when it changes (#1412).
 
+### An item of a list says which one it is
+
+A `LazyColumn`, `LazyRow` or `LazyGrid` whose role counts its items tells a reader the place of each item in the whole list, beside the count it already gave (#1400).
+
 ### An item without a key no longer shares one with a keyed item
 
 An item of a lazy list that was given no key took its number in the list as one. A keyed item could have the same, and the list ended in an exception when both were in view. Rows keyed by a number with one item after them were enough (#1422).
@@ -31,6 +35,10 @@ With the code editor scrolled some forty lines or more away from the caret, text
 ### A popover that holds another popover's menu is not a menu
 
 Its first button took the focus as it opened, and the arrow keys moved between the nested popover's nodes. Only a menu declared in the popover's own content makes it one now.
+
+### Windows: the caption buttons are at the top of the window
+
+In the default title bar the three buttons were drawn 6 dp below the top edge, so a press in the top right corner of a maximised window did not close it. They are at the top now, and the maximise button is the same rectangle Windows shows Snap Layouts for (#1413).
 
 ### The code editor follows text that comes without a key
 

@@ -2,12 +2,14 @@ package dev.darkpyonix.composerust.ui
 
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.CollectionInfo
+import androidx.compose.ui.semantics.CollectionItemInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.focused
 import androidx.compose.ui.semantics.collectionInfo
+import androidx.compose.ui.semantics.collectionItemInfo
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.isEditable
@@ -348,3 +350,14 @@ internal fun Modifier.accessibility(
         if (focusAction != null) requestFocus(label = null) { focusAction() }
     }
 }
+
+/**
+ * Says which item of [list] this is, in the whole list and not among the items sent, where the
+ * list tells a reader how many it has. A list that says no count has no "fifth of a thousand".
+ */
+internal fun Modifier.itemPlace(list: Node, index: Int): Modifier =
+    if (list.declaredSemanticsRole()?.countsItems() == true) {
+        semantics { collectionItemInfo = CollectionItemInfo(rowIndex = index, rowSpan = 1, columnIndex = 0, columnSpan = 1) }
+    } else {
+        this
+    }
