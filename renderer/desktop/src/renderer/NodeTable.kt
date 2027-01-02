@@ -486,27 +486,35 @@ class Node internal constructor(val id: Int, val widget: WidgetKind) {
 
 /**
  * Counts of a node's children by the modifiers its layout decides with: a weight, a
- * maximum height or width, and a backdrop. Each is its own state and is written only when
- * it changes.
+ * maximum height or width, and a backdrop. Each is its own state once something has read it,
+ * and is written only when it changes. Most nodes have no such child and lay nothing out by
+ * one, and those make none of it.
  */
 internal class ChildKinds {
-    private val weighted = mutableIntStateOf(0)
-    private val fillHeight = mutableIntStateOf(0)
-    private val fillWidth = mutableIntStateOf(0)
-    private val backdrop = mutableIntStateOf(0)
+    private var counts: IntArray? = null
+    private var seen: Array<MutableIntState?>? = null
 
-    val anyWeighted: Boolean get() = weighted.intValue > 0
-    val anyFillHeight: Boolean get() = fillHeight.intValue > 0
-    val anyFillWidth: Boolean get() = fillWidth.intValue > 0
-    val anyBackdrop: Boolean get() = backdrop.intValue > 0
+    val anyWeighted: Boolean get() = any(0)
+    val anyFillHeight: Boolean get() = any(1)
+    val anyFillWidth: Boolean get() = any(2)
+    val anyBackdrop: Boolean get() = any(3)
+
+    /** Whether a child of the [kind]th flag is there, observed by whoever asks. */
+    private fun any(kind: Int): Boolean {
+        val states = seen ?: arrayOfNulls<MutableIntState>(FLAGS).also { seen = it }
+        val state = states[kind] ?: mutableIntStateOf(counts?.get(kind) ?: 0).also { states[kind] = it }
+        return state.intValue > 0
+    }
 
     /** Adds ([sign] 1) or takes away ([sign] -1) one child of [flags]. */
     fun count(flags: Int, sign: Int) {
         if (flags == 0) return
-        if (flags and WEIGHTED != 0) weighted.intValue += sign
-        if (flags and FILL_HEIGHT != 0) fillHeight.intValue += sign
-        if (flags and FILL_WIDTH != 0) fillWidth.intValue += sign
-        if (flags and BACKDROP != 0) backdrop.intValue += sign
+        val now = counts ?: IntArray(FLAGS).also { counts = it }
+        for (kind in 0 until FLAGS) {
+            if (flags and (1 shl kind) == 0) continue
+            now[kind] += sign
+            seen?.get(kind)?.intValue = now[kind]
+        }
     }
 
     companion object {
@@ -514,6 +522,9 @@ internal class ChildKinds {
         const val FILL_HEIGHT = 2
         const val FILL_WIDTH = 4
         const val BACKDROP = 8
+
+        /** How many flags there are; the flag of the nth is `1 shl n`. */
+        private const val FLAGS = 4
 
         /** What [node]'s slots count for in its parent, read without observing them. */
         fun of(node: Node): Int {
@@ -542,13 +553,25 @@ internal class ChildKinds {
  * the decoder makes a new object for every record, so equality is by value.
  *
  * The states are made the first time a kind is read, so a node pays only for the kinds
- * something reads. What a node holds is also kept in a plain array, which is what a write
- * compares against and what [peek] answers, so comparing reads no state.
+ * something reads. What a node holds is also kept plainly, which is what a write compares
+ * against and what [peek] answers, so comparing reads no state.
+ *
+ * The protocol has hundreds of kinds and a node uses a few dozen at most, so there is room
+ * here only for the kinds the node holds or something has read: [kinds] names them in rising
+ * order, and the other arrays hold theirs at the same places. An array with a place for every
+ * kind would take kilobytes of every node of a screen.
  */
 class NodeProps internal constructor(private val owner: Int) {
-    private val values = arrayOfNulls<PropertyValue>(KINDS)
-    private val states = arrayOfNulls<MutableState<PropertyValue?>>(KINDS)
-    private val shapes = arrayOfNulls<MutableIntState>(KINDS)
+    private var kinds = ShortArray(FIRST_ROOM)
+    private var values = arrayOfNulls<PropertyValue>(FIRST_ROOM)
+    private var states = arrayOfNulls<MutableState<PropertyValue?>>(FIRST_ROOM)
+
+    /** Null until something reads the [shape] of a kind, which few nodes have done to them. */
+    private var shapes: Array<MutableIntState?>? = null
+    private var count = 0
+
+    /** How many kinds there is room for, for a test. */
+    internal val room: Int get() = kinds.size
 
     /**
      * Kinds written since anything last read them, kept only while a test observes updates
@@ -556,13 +579,52 @@ class NodeProps internal constructor(private val owner: Int) {
      */
     private var unread: BooleanArray? = null
 
+    /** The place of the kind numbered [ordinal], or where it would go, as `-place - 1`. */
+    private fun find(ordinal: Int): Int {
+        var low = 0
+        var high = count - 1
+        while (low <= high) {
+            val middle = (low + high) ushr 1
+            val there = kinds[middle].toInt()
+            when {
+                there < ordinal -> low = middle + 1
+                there > ordinal -> high = middle - 1
+                else -> return middle
+            }
+        }
+        return -low - 1
+    }
+
+    /** The place of the kind numbered [ordinal], made where it has none yet. */
+    private fun place(ordinal: Int): Int {
+        val found = find(ordinal)
+        if (found >= 0) return found
+        val at = -found - 1
+        if (count == kinds.size) {
+            val size = count + MORE_ROOM
+            kinds = kinds.copyOf(size)
+            values = values.copyOf(size)
+            states = states.copyOf(size)
+            shapes = shapes?.copyOf(size)
+        }
+        kinds.copyInto(kinds, at + 1, at, count)
+        values.copyInto(values, at + 1, at, count)
+        states.copyInto(states, at + 1, at, count)
+        shapes?.let { it.copyInto(it, at + 1, at, count); it[at] = null }
+        kinds[at] = ordinal.toShort()
+        values[at] = null
+        states[at] = null
+        count++
+        return at
+    }
+
     /** The value of [kind], observed by whoever reads it. */
     operator fun get(kind: PropertyKind): PropertyValue? {
-        val index = kind.ordinal
-        val state = states[index] ?: mutableStateOf(values[index]).also { states[index] = it }
+        val at = place(kind.ordinal)
+        val state = states[at] ?: mutableStateOf(values[at]).also { states[at] = it }
         val pending = unread
-        if (pending != null && pending[index]) {
-            pending[index] = false
+        if (pending != null && pending[kind.ordinal]) {
+            pending[kind.ordinal] = false
             RenderNodeObserver.onUpdate?.invoke(owner)
         }
         return state.value
@@ -578,15 +640,14 @@ class NodeProps internal constructor(private val owner: Int) {
      * leaves every state alone.
      */
     fun write(kind: PropertyKind, value: PropertyValue?): Boolean {
-        val index = kind.ordinal
-        val old = values[index]
-        if (old == value) return false
-        values[index] = value
-        states[index]?.value = value
+        if (peek(kind) == value) return false
+        val at = place(kind.ordinal)
+        values[at] = value
+        states[at]?.value = value
         if (RenderNodeObserver.onUpdate != null) {
-            (unread ?: BooleanArray(KINDS).also { unread = it })[index] = true
+            (unread ?: BooleanArray(PropertyKind.entries.size).also { unread = it })[kind.ordinal] = true
         }
-        val shape = shapes[index]
+        val shape = shapes?.get(at)
         if (shape != null) {
             val code = shapeOf(value)
             if (shape.intValue != code) shape.intValue = code
@@ -596,13 +657,16 @@ class NodeProps internal constructor(private val owner: Int) {
 
     /** Clears [kind] and gives back what it held. */
     fun remove(kind: PropertyKind): PropertyValue? {
-        val old = values[kind.ordinal]
+        val old = peek(kind)
         write(kind, null)
         return old
     }
 
     /** The value of [kind] without observing it: for comparing, and for a reader that observes [shape]. */
-    fun peek(kind: PropertyKind): PropertyValue? = values[kind.ordinal]
+    fun peek(kind: PropertyKind): PropertyValue? {
+        val at = find(kind.ordinal)
+        return if (at < 0) null else values[at]
+    }
 
     /**
      * Observes only what kind of value [kind] holds: none, or which variant, and for an
@@ -611,13 +675,16 @@ class NodeProps internal constructor(private val owner: Int) {
      * this, and is not invalidated by a value of the same kind.
      */
     fun shape(kind: PropertyKind): Int {
-        val index = kind.ordinal
-        val state = shapes[index] ?: mutableIntStateOf(shapeOf(values[index])).also { shapes[index] = it }
+        val at = place(kind.ordinal)
+        val seen = shapes ?: arrayOfNulls<MutableIntState>(kinds.size).also { shapes = it }
+        val state = seen[at] ?: mutableIntStateOf(shapeOf(values[at])).also { seen[at] = it }
         return state.intValue
     }
 
     private companion object {
-        val KINDS = PropertyKind.entries.size
+        /** Room for what an ordinary node holds, and how much more there is each time it runs out. */
+        const val FIRST_ROOM = 8
+        const val MORE_ROOM = 8
 
         fun shapeOf(value: PropertyValue?): Int = when (value) {
             null -> 0
@@ -653,7 +720,18 @@ class NodeModifiers internal constructor(private val owner: Int) : AbstractList<
          */
         var unread = false
         val shape: MutableState<ProtocolModifier> = mutableStateOf(value, neverEqualPolicy())
-        val value: MutableState<ProtocolModifier> = mutableStateOf(value, neverEqualPolicy())
+
+        /** Made when drawing, placing or measuring first reads the slot; most slots never are. */
+        private var live: MutableState<ProtocolModifier>? = null
+
+        /** The value, observing every change of it. */
+        fun observed(): ProtocolModifier =
+            (live ?: mutableStateOf(current, neverEqualPolicy()).also { live = it }).value
+
+        /** Tells whoever reads the value that [current] has changed. */
+        fun changed() {
+            live?.value = current
+        }
     }
 
     private val slots = ArrayList<Slot>()
@@ -699,7 +777,7 @@ class NodeModifiers internal constructor(private val owner: Int) : AbstractList<
     /** What slot [index] holds, observing every change of it. */
     fun live(index: Int): ProtocolModifier {
         val slot = slots[index]
-        val value = slot.value.value
+        val value = slot.observed()
         if (slot.unread) read(slot)
         return value
     }
@@ -729,7 +807,7 @@ class NodeModifiers internal constructor(private val owner: Int) : AbstractList<
         val old = slot.current
         if (old == value) return null
         slot.current = value
-        slot.value.value = value
+        slot.changed()
         if (RenderNodeObserver.onUpdate != null) slot.unread = true
         if (!sameShape(old, value)) {
             slot.shape.value = value
@@ -2584,7 +2662,7 @@ class NodeTable {
         if (mutation.property == PropertyKind.MediaUrl || mutation.property == PropertyKind.MediaAsset) {
             // One source or the other. Both is a player the Host has not decided about, and
             // guessing one would play something nobody chose, so neither is kept.
-            if (node.props.containsKey(PropertyKind.MediaUrl) && node.props.containsKey(PropertyKind.MediaAsset)) {
+            if (node.props.peek(PropertyKind.MediaUrl) != null && node.props.peek(PropertyKind.MediaAsset) != null) {
                 fail(
                     TableError.INVALID_MEDIA_COMMAND,
                     "${node.widget} ${node.id} was given a URL and an asset both; it plays neither",
