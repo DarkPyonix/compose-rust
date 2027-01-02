@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Text that waits for its font no longer makes a font for every stretch
+
+Until the bytes of a font arrive, its letters are drawn as missing glyphs. Each stretch of letters got a font of its own for that, and a long conversation with much code kept 23 MB of them on macOS. Three fonts have every letter now, whatever the text, and one more for each part of the emoji and the rarer planes that is used (#59).
+
 ### A key held over a resting pointer stays held when the layout changes
 
 `CodeHover` said that Alt was let go when only the layout under the pointer had changed. Compose sends the last pointer event again then, with the keys of that event, and the editor took them for new ones (#1419).
