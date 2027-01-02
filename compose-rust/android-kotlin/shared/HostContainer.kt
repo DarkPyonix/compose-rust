@@ -4,7 +4,6 @@ import dev.darkpyonix.composerust.design.OverlayKind
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.Color
 import dev.darkpyonix.composerust.design.CaptionTitleAlignment
-import dev.darkpyonix.composerust.design.CaptionTitlePlacement
 import dev.darkpyonix.composerust.design.platformCaption
 import dev.darkpyonix.composerust.protocol.ColorRole
 import dev.darkpyonix.composerust.protocol.PropertyKind
@@ -76,7 +75,6 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
@@ -89,6 +87,7 @@ import dev.darkpyonix.composerust.design.LocalGlassBackdrop
 import dev.darkpyonix.composerust.protocol.HostEvent
 import dev.darkpyonix.composerust.protocol.IconRole
 import dev.darkpyonix.composerust.protocol.PropertyValue
+import dev.darkpyonix.composerust.ui.node.hostTestTag
 import dev.darkpyonix.composerust.ui.node.nodeTestTag
 import dev.darkpyonix.composerust.ui.node.TableError
 
@@ -316,12 +315,9 @@ internal fun HostTopAppBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val title = node.text(PropertyKind.Text)
-            val captionStyle = platformCaption(theme)
-            val titleInBar = title.isNotEmpty() &&
-                !(caption.height > 0.dp && captionStyle.titlePlacement == CaptionTitlePlacement.SystemCaption)
             val centred = caption.height > 0.dp &&
-                captionStyle.titleAlignment == CaptionTitleAlignment.Center
-            if (titleInBar && centred) {
+                platformCaption(theme).titleAlignment == CaptionTitleAlignment.Center
+            if (title.isNotEmpty() && centred) {
                 // Centred in the window rather than between the bar's other children.
                 // GNOME, Breeze and Deepin all put the window title in the middle of the
                 // caption and everything else at the leading edge, and a title that
@@ -329,11 +325,13 @@ internal fun HostTopAppBar(
                 // the row is the only way to centre against the window while the rest of
                 // the row lays out normally.
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    // As wide as the bar, so a weighted child has a width to take its share of
+                    // and pushes the actions to the far end as it does beside a leading title.
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         val children = node.children.toList()
                         val split = table.trailingActionsStart(children)
                         children.subList(0, split).forEach { childId ->
-                            key(childId) { RenderNode(childId, table, dispatcher) }
+                            key(childId) { BarChild(childId, table, dispatcher) }
                         }
                         if (split < children.size) {
                             BarActions(node, children.subList(split, children.size), table, dispatcher, theme, gap = 0.dp, capsule = null)
@@ -343,7 +341,7 @@ internal fun HostTopAppBar(
                 }
             } else {
                 val room = rememberBarOverflowState(node.id)
-                if (titleInBar) {
+                if (title.isNotEmpty()) {
                     BarTitle(node, title, theme, room)
                 } else {
                     room.titleWidth = 0
@@ -449,10 +447,8 @@ private fun FloatingTopAppBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val title = node.text(PropertyKind.Text)
-        val titleInBar = title.isNotEmpty() &&
-            !(caption.height > 0.dp && platformCaption(theme).titlePlacement == CaptionTitlePlacement.SystemCaption)
         val room = rememberBarOverflowState(node.id)
-        if (titleInBar) {
+        if (title.isNotEmpty()) {
             BarTitle(node, title, theme, room)
         } else {
             room.titleWidth = 0
@@ -570,7 +566,7 @@ private fun BarTitle(node: Node, title: String, theme: ResolvedTheme, room: BarO
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier
-            .testTag(barTitleTestTag(node.id))
+            .hostTestTag(barTitleTestTag(node.id))
             .let { if (room == null) it else it.givesWayToActions(room) },
     )
 }
@@ -895,7 +891,7 @@ private fun OverflowButton(
             button,
             Modifier
                 .focusRequester(buttonRequester)
-                .testTag(barOverflowTestTag(bar.id))
+                .hostTestTag(barOverflowTestTag(bar.id))
                 .semantics { contentDescription = OVERFLOW_NAME },
             table,
             local,
@@ -946,7 +942,7 @@ private fun OverflowMenu(
         CompositionLocalProvider(LocalGlassBackdrop provides null, LocalInAMenu provides true) {
             Column(
                 Modifier
-                    .testTag(barOverflowMenuTestTag(bar.id))
+                    .hostTestTag(barOverflowMenuTestTag(bar.id))
                     .overlayMotion(surface.id, OverlayKind.Anchored, theme, origin)
                     .menuKeys(keys)
                     .containerDecoration(surface, style, theme, overlay = true, role = ContainerRole.Menu)

@@ -60,7 +60,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
 static GLOBAL: CountingAllocator = CountingAllocator;
 
 /// Where the power mode report sits in the event vector, after every older record.
-const POWER_AT: usize = 2850;
+const POWER_AT: usize = 2858;
 const POWER_LEN: usize = 20;
 
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
@@ -114,7 +114,7 @@ fn fr93_power_mode_event_round_trips() {
             .iter()
             .map(|event| event.name)
             .collect::<Vec<_>>(),
-        ["TextInput", "PasteRequested"],
+        ["TextInput", "PasteRequested", "ImageError"],
         "the event table is append only: only the events added since follow it"
     );
     assert_eq!(
@@ -136,8 +136,8 @@ fn fr93_power_mode_event_round_trips() {
     }
 
     let events = include_bytes!("vectors/events.bin");
-    // Only the paste request's 47 bytes follow it.
-    assert_eq!(events.len(), POWER_AT + POWER_LEN + 47);
+    // Only the paste request's 47 bytes and the image error's 43 follow it.
+    assert_eq!(events.len(), POWER_AT + POWER_LEN + 47 + 43);
     assert_eq!(
         decode_event(&events[POWER_AT..POWER_AT + POWER_LEN]),
         Ok(power(PowerMode::Low))

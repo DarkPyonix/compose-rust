@@ -27,6 +27,8 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import dev.darkpyonix.composerust.foundation.code.RememberTextMenuAround
+import dev.darkpyonix.composerust.foundation.code.applicationTextMenu
 import dev.darkpyonix.composerust.protocol.PropertyKind
 import dev.darkpyonix.composerust.protocol.PropertyValue
 import dev.darkpyonix.composerust.protocol.UserSelect
@@ -66,8 +68,11 @@ val LocalSelectedWhole = staticCompositionLocalOf { false }
  */
 @Composable
 internal fun SelectableRegion(modifier: Modifier, content: @Composable () -> Unit) {
+    val applicationMenu = applicationTextMenu()
     SelectionContainer(modifier) {
-        CompositionLocalProvider(LocalInSelectionRegion provides true, content = content)
+        RememberTextMenuAround(applicationMenu) {
+            CompositionLocalProvider(LocalInSelectionRegion provides true, content = content)
+        }
     }
 }
 

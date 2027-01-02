@@ -16,6 +16,7 @@ import dev.darkpyonix.composerust.runtime.TearOffTrigger
 import dev.darkpyonix.composerust.runtime.WindowSizeReporter
 import dev.darkpyonix.composerust.runtime.asksForWindowMaterial
 import dev.darkpyonix.composerust.runtime.rootsOf
+import dev.darkpyonix.composerust.runtime.windowTitle
 import dev.darkpyonix.composerust.ui.node.Node
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
@@ -74,6 +75,9 @@ class WindowManager(
 
     /** The ids of the `Window` nodes that have a platform window open now, in opening order. */
     val openWindows: List<Int> get() = entries.values.filter { it.platform != null }.map { it.nodeId }
+
+    /** The platform windows open now, in the order their nodes were opened. */
+    val openPlatformWindows: List<PlatformWindow> get() = entries.values.mapNotNull { it.platform }
 
     private val appListener = object : ApplicationListener {
         override fun onReopen() {
@@ -305,7 +309,7 @@ class WindowManager(
     )
 
     private fun readSpec(node: Node): WindowSpec = WindowSpec(
-        title = node.text(PropertyKind.WindowTitle),
+        title = table.windowTitle(node.text(PropertyKind.WindowTitle), table.rootsOf(node.id)),
         size = node.pair(PropertyKind.WindowSize),
         minSize = node.pair(PropertyKind.WindowMinSize),
         resizable = (node.property(PropertyKind.WindowResizable) as? PropertyValue.Bool)?.value,
@@ -397,6 +401,13 @@ class WindowManager(
     // ---- frames --------------------------------------------------------------------------
 
     /**
+     * The window whose clock answered the last [awaitFrame], or null when none has since it
+     * was called (the clock had stopped and the Host is being called without a frame).
+     */
+    var lastFrameWindow: PlatformWindow? = null
+        private set
+
+    /**
      * Waits for the first frame any open window draws, and calls [onFrame] once for it.
      *
      * The frame driver of the whole process waits here, so the Host is asked for a frame once
@@ -405,6 +416,7 @@ class WindowManager(
      * driver's stopped-clock rule serve the request directly.
      */
     suspend fun awaitFrame(onFrame: (Long) -> Unit) {
+        lastFrameWindow = null
         val windows = entries.values.mapNotNull { it.platform }
         if (windows.isEmpty()) awaitCancellation()
         coroutineScope {
@@ -413,7 +425,10 @@ class WindowManager(
             for (window in windows) {
                 clocks += launch {
                     window.awaitFrame { nanos ->
-                        if (first.complete(Unit)) onFrame(nanos)
+                        if (first.complete(Unit)) {
+                            lastFrameWindow = window
+                            onFrame(nanos)
+                        }
                     }
                 }
             }

@@ -3,6 +3,11 @@
 
 package dev.darkpyonix.composerust.ui.platform
 
+import dev.darkpyonix.composerust.runtime.framePhaseFrameDone
+import dev.darkpyonix.composerust.runtime.FramePhase
+import dev.darkpyonix.composerust.runtime.framePhase
+import dev.darkpyonix.composerust.runtime.framePhasePresent
+import dev.darkpyonix.composerust.runtime.framePhaseWindowTick
 import androidx.compose.foundation.background
 import org.thisisthepy.compose.window.graalvm.windows.Win32Frames
 import androidx.compose.foundation.clickable
@@ -59,6 +64,7 @@ import org.thisisthepy.compose.window.graalvm.macos.registerFrameCallback
 import org.thisisthepy.compose.window.graalvm.macos.setAppearanceCode
 import org.thisisthepy.compose.window.graalvm.macos.setApplicationIcon
 import org.thisisthepy.compose.window.graalvm.macos.setPointerShape
+import org.thisisthepy.compose.window.graalvm.macos.setTitle
 import org.thisisthepy.compose.window.graalvm.macos.setTitleBarHeight
 import org.thisisthepy.compose.window.graalvm.macos.ACCESSIBILITY_ACTION_EVENT
 import org.thisisthepy.compose.window.graalvm.macos.takeAccessibilityArgument
@@ -144,6 +150,10 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
     // first batch can already ask for one.
     dev.darkpyonix.composerust.foundation.NativeViewPlatform.available = true
     val host = dev.darkpyonix.composerust.runtime.ComposeRustHost(NativeHostConnection())
+    host.table.assets.iconSide = DOCK_ICON_SIDE
+    // The first batch brings the application's icon, which is made smaller as it arrives, and no
+    // window is open yet.
+    dev.darkpyonix.composerust.ui.connectGraphics()
     host.start()
     var exitRequested = false
     // Asked for as the session attaches, before there is a window, and again whenever the
@@ -160,7 +170,7 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
     )
     singleWindow.attach()
     val asked = host.table.window
-    val options = nativeWindowOptions(host, backdropSupported = true)
+    val options = nativeWindowOptions(singleWindow, backdropSupported = true)
     val backdrop = options.backdrop
     val minimum = contentMinimum(options.minWidth, options.minHeight)
     configureNativeWindow(
@@ -226,7 +236,8 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
     }
     val textInput = NativeTextInput()
     val synthetic = System.getenv("DXC_SYNTH")?.let { SyntheticInput(it) }
-    val semantics = NativeSemantics { elements ->
+    val sceneThread = Thread.currentThread()
+    val semantics = NativeSemantics(AccessibilityReport.forWindow { Thread.currentThread() === sceneThread }) { elements ->
         if (report) {
             System.err.println("compose-rust: the window has ${elements.size} things to say")
         }
@@ -295,6 +306,7 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
                     caption.value.copy(fullSize = asked?.chrome == Chrome.FullSize),
                     actions = null,
                     session = singleWindow,
+                    setTitle = window::setTitle,
                 )
             }
         }
@@ -304,7 +316,7 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
     val started = System.nanoTime()
     val dockIcon = DockIcon<androidx.compose.ui.graphics.ImageBitmap>(
         lookup = { id ->
-            (host.table.assets.asset(id) as? dev.darkpyonix.composerust.ui.node.Asset.Raster)?.bitmap
+            (host.table.assets.asset(id) as? dev.darkpyonix.composerust.ui.node.Asset.Raster)?.icon
         },
         apply = { picture ->
             iconPixels(picture)?.let { (pixels, width, height) ->
@@ -385,7 +397,7 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
                 event.kind == WindowEvent.FILES_DROPPED ||
                 event.kind == WindowEvent.FILES_EXITED
             ) {
-                routeFileDrop(event.kind, androidx.compose.ui.geometry.Offset(event.x, event.y)) {
+                routeFileDrop(0, event.kind, androidx.compose.ui.geometry.Offset(event.x, event.y)) {
                     readDroppedPaths()
                 }
             }
@@ -427,6 +439,10 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
     var menuBusy = false
 
     try {
+        // How often the Host was called against the clock this window should have, when asked.
+        // The image cannot count the display's refreshes from here, so the window is held to a
+        // timer at the fallback rate.
+        val clockReport = fallbackFrameClockReport()
         // A plain loop rather than a clock: it waits for the window rather than for a
         // refresh. What a frame is drawn at comes from the display link, above.
         while (!isWindowClosed() && !exitRequested) {
@@ -444,6 +460,7 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
             // all. Waiting the frame's length rather than sleeping afterwards, because a
             // window with nothing happening should rest rather than spin.
             pumpWindowEvents(if (menuBusy || osMenu.waiting) 0.0 else TURN_WAIT_SECONDS)
+            clockReport?.poll()
             LatencyTrace.mark("loop turn $frame")
             if (synthetic != null && synthetic.resizeDue(System.nanoTime())) {
                 window.scriptedResize(size.width / backingScale.scale.toInt() to size.height / backingScale.scale.toInt(),
@@ -620,6 +637,24 @@ private fun drawFrame(
     size: androidx.compose.ui.unit.IntSize,
     transparent: Boolean = false,
 ): Boolean {
+    // One frame of the frame-phase record: begun at the window's tick, written once the
+    // frame is presented or skipped.
+    framePhaseWindowTick(0)
+    try {
+        return drawSceneFrame(window, context, scene, nanos, size, transparent)
+    } finally {
+        framePhaseFrameDone()
+    }
+}
+
+private fun drawSceneFrame(
+    window: NativeWindow,
+    context: org.jetbrains.skia.DirectContext,
+    scene: ComposeScene,
+    nanos: Long,
+    size: androidx.compose.ui.unit.IntSize,
+    transparent: Boolean,
+): Boolean {
     val texture = window.beginFrame()
     // Zero means the system had no drawable to give, which happens when frames are made
     // faster than the screen takes them. The answer is to skip one.
@@ -645,10 +680,10 @@ private fun drawFrame(
     // Submitted, not only recorded. Skia's Metal backend keeps the frame in a command
     // buffer of its own, and a drawable presented before that buffer runs is a drawable
     // with nothing in it: the window came up black with the paint never reaching the GPU.
-    surface.flushAndSubmit(true)
+    framePhase(FramePhase.Draw) { surface.flushAndSubmit(true) }
     surface.close()
     target.close()
-    window.endFrame()
+    framePhasePresent { window.endFrame() }
     return true
 }
 

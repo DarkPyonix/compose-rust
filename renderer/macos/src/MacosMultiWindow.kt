@@ -67,7 +67,7 @@ internal fun runWindows(application: NSApplication, host: ComposeRustHost, asked
     )
     observeSystemAppearance(appearance::refresh)
     val dockIcon = DockIcon(
-        lookup = { id -> (host.table.assets.asset(id) as? Asset.Raster)?.bitmap },
+        lookup = { id -> (host.table.assets.asset(id) as? Asset.Raster)?.icon },
         apply = { picture -> applyDockIcon(picture) },
     )
     val iconAsset = asked?.icon ?: 0
@@ -96,6 +96,9 @@ internal fun runWindows(application: NSApplication, host: ComposeRustHost, asked
         val duties = starts.next()
         if (duties.startReport) reportWindowStart(window, opening)
         if (duties.parityRun) startParityRun(window)
+        MacosFrameClockReport.startFor(window.window) {
+            windows.windows.firstOrNull { (it as? MacosPlatformWindow)?.nativeWindow === window.window }
+        }
     }
     // A dialog on node 0 has no `Window` node of its own here, so it goes to the window in
     // use, or the first one open.
@@ -138,7 +141,8 @@ internal fun runWindows(application: NSApplication, host: ComposeRustHost, asked
     }
 
     application.activateIgnoringOtherApps(true)
-    application.run()
+    // Returns with the windows off the screen: the process may go on after `launch` returns.
+    MacosApplicationLoop.run()
     restore.loopEnded(byQuit = MacosApplicationLoop.quitRequested, open = openRestoreKeys(host))
     host.table.notifications.shutdown()
     return 0

@@ -1311,7 +1311,10 @@ impl Host {
             // has to get out while nobody is looking. Only that goes. The components are
             // not rendered and the held frame request is left held, so timers and
             // animations stay suppressed until start delivers it.
+            // A web screen covers the application, so its end usually arrives here. What its
+            // handler changes is drawn once the UI is back.
             self.batch().begin();
+            self.deliver_web_screens();
             self.flush_notifications();
             return self.runtime.batch_mut().finish();
         }
@@ -1323,12 +1326,27 @@ impl Host {
         #[cfg(target_family = "wasm")]
         crate::time::on_frame();
         self.batch().begin();
+        self.deliver_web_screens();
         self.runtime.render(Some(frame_time_nanos));
         self.flush_pending_appends();
         self.flush_messages();
         self.arm_scheduler_wake();
         self.runtime.batch_mut().finish()
     }
+
+    /// Tells the application about a web screen that ended or blocked something since the
+    /// last frame.
+    #[cfg(any(test, all(target_os = "android", feature = "webview")))]
+    fn deliver_web_screens(&mut self) {
+        if crate::web_screen::has_news() {
+            self.runtime
+                .run_in_context(&mut crate::web_screen::deliver_news);
+        }
+    }
+
+    /// Only an Android application with web content has web screens.
+    #[cfg(not(any(test, all(target_os = "android", feature = "webview"))))]
+    fn deliver_web_screens(&mut self) {}
 
     /// Queues a streamed tail for the next frame. Tokens arriving inside one frame are
     /// merged into a single `AppendText` record, so a token never costs a batch of its own.
@@ -1393,8 +1411,9 @@ impl Host {
         // Registrations first. Not because the Renderer needs them first, it applies the
         // whole batch before drawing any of it, but because a batch read by a person
         // debugging one reads in the order the screen was built.
-        crate::asset::drain(|pending| {
-            batch.register_asset(pending.asset_id, pending.kind, &pending.bytes);
+        crate::asset::drain(|pending| match pending.font_in_place() {
+            Some(font) => batch.register_static_font(pending.asset_id, font),
+            None => batch.register_asset(pending.asset_id, pending.kind, &pending.bytes),
         });
         crate::asset::drain_releases(|asset_id| batch.release_asset(asset_id));
         crate::message::drain(|message| {
@@ -2036,6 +2055,12 @@ pub unsafe extern "C" fn compose_rust_host_init(
         // SAFETY: Validated according to the function's C ABI contract.
         let bytes = unsafe { input_slice(handshake, len) }.map_err(protocol_error)?;
         let _mode = parse_handshake(bytes).map_err(protocol_error)?;
+        // The handshake does not carry the frame-phase ring yet. When it gains
+        // `frame_phases_ptr: u64` and `frame_phases_capacity: u32`, parse_handshake returns
+        // them and they are passed here in place of 0, 0. Until then every renderer reads as
+        // one built without the feature.
+        #[cfg(feature = "frame-phases")]
+        crate::frame_phases::attach(0, 0);
         let factory = launched_app().ok_or(STATUS_NOT_INITIALIZED)?;
         HOST.with(|slot| {
             let mut host_slot = slot.borrow_mut();
@@ -2085,6 +2110,10 @@ pub unsafe extern "C" fn compose_rust_host_render_frame(
     out: *mut MutationBatch,
 ) -> i32 {
     ffi_status(|| {
+        // What the renderer recorded for the frames before this one, read before this
+        // frame's work so none of it is counted in it.
+        #[cfg(feature = "frame-phases")]
+        crate::frame_phases::pull();
         HOST.with(|slot| {
             let mut host_slot = slot.borrow_mut();
             let host = host_slot.as_mut().ok_or(STATUS_NOT_INITIALIZED)?;
@@ -2128,6 +2157,8 @@ pub extern "C" fn compose_rust_host_shutdown() {
     let _ = catch_unwind(AssertUnwindSafe(|| {
         HOST.with(|slot| *slot.borrow_mut() = None);
         FRAME_REQUESTED.store(false, Ordering::Release);
+        #[cfg(feature = "frame-phases")]
+        crate::frame_phases::detach();
     }));
 }
 

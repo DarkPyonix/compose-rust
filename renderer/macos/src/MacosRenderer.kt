@@ -10,7 +10,9 @@ import androidx.compose.foundation.ComposeFoundationFlags
 import java.lang.System
 import dev.darkpyonix.composerust.runtime.WindowContent
 import dev.darkpyonix.composerust.runtime.ComposeRustHost
+import dev.darkpyonix.composerust.runtime.FollowWindowTitle
 import dev.darkpyonix.composerust.runtime.HostConnection
+import dev.darkpyonix.composerust.runtime.windowTitle
 import dev.darkpyonix.composerust.runtime.WindowCaption
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -119,6 +121,8 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     installMacosZoomLevelStore()
     // A box that draws its own text and asked for input method text gets the input session.
     dev.darkpyonix.composerust.foundation.installBoxTextInputSession()
+    // A code editor's text menu acts on its whole document.
+    installPresentedEditorMenu()
     // The notification centre, before the Host exists: the Host's first batch may already
     // post one. A press on the body brings this application to the front and its window
     // back from the Dock, which is what the platform does for an application it launches.
@@ -132,6 +136,11 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
             application.windows.forEach { (it as? NSWindow)?.deminiaturize(null) }
         },
     )
+    // Files let go over a window go to the node under them. Set before the Host starts, because
+    // its first batch may already contain a drop target.
+    dev.darkpyonix.composerust.ui.node.platformFileDrop = { modifier, node, dispatcher ->
+        modifier.nativeFileDrop(node, dispatcher)
+    }
     // The file dialogs, before the Host exists for the same reason: the node table takes the
     // platform when it is made, and the first batch may already ask for one. The windows they
     // attach to are handed in once they exist.
@@ -139,6 +148,10 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     FileDialogs.platform = fileDialogs
     val host = ComposeRustHost(connection())
     fileDialogs.nodeWindow = { id -> host.table.fileDialogs.windowResolver(id) }
+    host.table.assets.iconSide = DOCK_ICON_SIDE
+    // The first batch brings the application's icon, which is made smaller as it arrives, and no
+    // window is open yet.
+    dev.darkpyonix.composerust.ui.connectGraphics()
     host.start()
     // Low Power Mode, before the first frame and on every change. A desktop window has no
     // lifecycle to report: being minimised or covered is the window's state, not a stop.
@@ -183,7 +196,7 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
         }
     }
     val dockIcon = DockIcon(
-        lookup = { id -> (host.table.assets.asset(id) as? Asset.Raster)?.bitmap },
+        lookup = { id -> (host.table.assets.asset(id) as? Asset.Raster)?.icon },
         apply = { picture -> applyDockIcon(picture) },
     )
     val iconAsset = asked?.icon ?: 0
@@ -210,6 +223,7 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
             LaunchedEffect(Unit) {
                 snapshotFlow { host.table.theme }.collect { appearanceFollower.follow(it) }
             }
+            FollowWindowTitle(host::windowTitle) { window.window.setTitle(it) }
             // The asset arrives a little after the first batch names it, so it is looked for
             // until it is there.
             if (iconAsset != 0) {
@@ -217,23 +231,31 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
                     while (!dockIcon.tryApply(iconAsset)) delay(100)
                 }
             }
-            val strip = window.caption.value
-            ProvideOsMenu(osMenu.presenter) {
-                WindowContent(
-                    host,
-                    caption = WindowCaption(
-                        height = strip.height,
-                        buttonsWidth = strip.buttonsWidth,
-                        buttonsAtStart = strip.buttonsAtStart,
-                        insetTop = strip.insetTop,
-                        cornerRadius = strip.cornerRadius,
-                        plainHeight = strip.plainHeight,
-                        fullSize = asked?.chrome == Chrome.FullSize,
-                    ),
-                )
+            // A parity scene's Compose twin, drawn in place of the Host's tree so the two are
+            // measured in the same window with the same harness.
+            val twin = parityTwinContent()
+            if (twin != null) {
+                twin()
+            } else {
+                val strip = window.caption.value
+                ProvideOsMenu(osMenu.presenter) {
+                    WindowContent(
+                        host,
+                        caption = WindowCaption(
+                            height = strip.height,
+                            buttonsWidth = strip.buttonsWidth,
+                            buttonsAtStart = strip.buttonsAtStart,
+                            insetTop = strip.insetTop,
+                            cornerRadius = strip.cornerRadius,
+                            plainHeight = strip.plainHeight,
+                            fullSize = asked?.chrome == Chrome.FullSize,
+                        ),
+                    )
+                }
             }
         }
     }
+    window.routeFileDrops { 0 }
     configureSingleMacosWindow(window, asked)
 
     // How far the start got, in the words the native image's window uses. The scene was
@@ -244,17 +266,22 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     val reported = window.onFrameDrawn
     window.onFrameDrawn = { width, height ->
         reported?.invoke(width, height)
-        window.host?.describeForReaders()
         // A caret going on or off is not activity: a focused field would hold the trim off for ever.
         if (!window.frameWasCaretBlink) rendererIdleTrimmer.noteActivity()
     }
     startSingleWindowTurns(window, osMenu)
+    // How often the display refreshed against how often the Host was called, when asked.
+    MacosFrameClockReport.startFor(window.window)
     // The made-up input of a parity run, when `DXC_SYNTH` asks for it.
     startParityRun(window)
+    // The allocation, recomposition and phase measurement of a parity scene, when
+    // `DXC_PARITY_SCENE` asks for one.
+    startSceneMeasurement(window)
 
     endLoopWhenClosed(window.window)
     application.activateIgnoringOtherApps(true)
-    application.run()
+    // Returns with the windows off the screen: the process may go on after `launch` returns.
+    MacosApplicationLoop.run()
     // What this application posted is taken back: a notification left behind would point at work
     // no process knows about.
     host.table.notifications.shutdown()
@@ -302,27 +329,31 @@ internal fun installMacosDeclaredElementRoles() {
 }
 
 /**
- * Starts the run-loop turns and accessibility updates for the single-window Kotlin/Native
- * macOS path.
+ * Starts the run-loop turns for the single-window Kotlin/Native macOS path.
  *
  * The window hands its scene the input it hears from its own event handlers, so input needs
  * no turn. The scene's own work does: the coroutines its dispatcher holds and the frames an
  * animation or a state change asks for run only in a turn or a draw, and nothing asks AppKit
  * to draw when such work is waiting. `NSApplication.run()` never calls `pumpHost` on its own,
  * so a timer on the main run loop (in the common modes, so it also runs during a live resize
- * or menu tracking) takes one turn per frame. `listenForReader()` is enabled up front so the window's `NSAccessibility` tree is
- * populated from the first frame for VoiceOver and external `AXUIElement` / `System Events`
- * clients without waiting for an in-process `accessibilityChildren()` call.
+ * or menu tracking) takes one turn per frame.
+ *
+ * Accessibility is the window's own business. A frame its display's clock draws describes
+ * what changed once, and only while a reader listens: VoiceOver is on, or a client (VoiceOver, `System Events`, an
+ * `AXUIElement`) has asked the window for its children, which turns listening on and
+ * describes the tree before answering. Nothing here turns listening on, so a window nobody
+ * reads describes nothing, and nothing describes again after a draw, so a frame is
+ * described at most once. The one exception is a check that asks for a reader from the start
+ * ([readerFromTheStart]), on a machine where no outside reader is allowed to ask.
  *
  * [osMenu] is told after every frame and every turn, so an entry menu the content asked for
  * goes up right after the frame that asked, never from inside it.
  */
 internal fun startSingleWindowTurns(window: MacosWindow, osMenu: MacosOsMenuLoop? = null): NSTimer {
-    window.listenForReader()
+    if (readerFromTheStart) window.listenForReader()
     val previousOnFrameDrawn = window.onFrameDrawn
     window.onFrameDrawn = { width, height ->
         previousOnFrameDrawn?.invoke(width, height)
-        window.host?.describeForReaders()
         osMenu?.afterFrame()
     }
     var turning = false
@@ -356,7 +387,7 @@ internal fun singleMacosWindow(host: ComposeRustHost): MacosWindow {
         titleBar = asked?.titleBar ?: TitleBar.Normal,
     )
     return MacosWindow(
-        name = asked?.title?.takeIf { it.isNotEmpty() } ?: "compose-rust",
+        name = host.windowTitle(),
         width = if (asked != null && asked.width > 0) asked.width else 520,
         height = if (asked != null && asked.height > 0) asked.height else 360,
         minimumSize = contentMinimum(asked?.minWidth ?: 0, asked?.minHeight ?: 0),
@@ -381,6 +412,20 @@ internal fun MacosWindow.setRendererContent(content: @Composable () -> Unit) {
     val showsDesktop = !window.opaque
     setContent {
         CompositionLocalProvider(LocalWindowShowsDesktop provides showsDesktop, content = content)
+    }
+}
+
+/**
+ * Sends the files dragged over [this] window to the node under them. [nodeId] is the `Window`
+ * node the window draws now, 0 for a window on its own. Called once the content is set, which
+ * is where the window's scene hooks its own event handler in; this one is chained after it.
+ */
+internal fun MacosWindow.routeFileDrops(nodeId: () -> Int) {
+    val scene = onEvent
+    onEvent = { event ->
+        scene?.invoke(event)
+        // What the Host answers with is drawn in the next frame, which nothing else asks for.
+        if (routeFileDrop(nodeId(), event)) requestFrame()
     }
 }
 
@@ -450,3 +495,11 @@ internal fun prepareOffscreen() {
     dev.darkpyonix.composerust.ui.node.installNativeAvif()
     dev.darkpyonix.composerust.design.installPlatformUiFamily()
 }
+
+/**
+ * Whether a window counts as having a reader from its first frame, the way it does once a
+ * reader has asked it something. For the accessibility checks on a CI runner, where no outside
+ * reader is trusted to ask: `DXC_ACCESSIBILITY_READER`, read once when the renderer starts.
+ * Without it nothing turns listening on but a reader's own question or VoiceOver.
+ */
+internal val readerFromTheStart: Boolean = System.getenv("DXC_ACCESSIBILITY_READER") != null

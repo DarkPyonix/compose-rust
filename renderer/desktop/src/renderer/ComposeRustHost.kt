@@ -449,6 +449,12 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
      */
     private inline fun applyTransaction(call: ((Mutation) -> Unit) -> Unit) {
         val transaction = beginTransaction()
+        // Host time runs from here until the batch it returns starts to be decoded, which a
+        // connection says with hostReturned, and apply from there until the batch's snapshot
+        // is applied. A connection that does not say so is taken to have returned at its first
+        // mutation, or at the end of the call when it sent none.
+        val phases = if (FRAME_PHASES) activeFramePhases else null
+        if (FRAME_PHASES) phases?.begin(FramePhase.Host)
         try {
             try {
                 try {
@@ -459,8 +465,10 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
                     if (error is InterruptedException) throw error
                     transaction.errors += TableError(PROTOCOL_DECODE_ERROR, error.describe())
                 }
+                if (FRAME_PHASES) phases?.hostReturned()
                 commit(transaction)
             } finally {
+                if (FRAME_PHASES) phases?.end(FramePhase.Apply)
                 transaction.snapshot?.dispose()
                 transaction.snapshot = null
             }
@@ -491,6 +499,7 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
      * which reads no snapshot state.
      */
     private fun applyInTransaction(mutation: Mutation) {
+        if (FRAME_PHASES) activeFramePhases?.let { it.hostReturned(); it.countMutations(1) }
         val transaction = transactions[depth - 1]
         val snapshot = transaction.snapshot
             ?: Snapshot.takeMutableSnapshot().also { transaction.snapshot = it }
@@ -686,15 +695,10 @@ fun ComposeRustContent(
      * for all of them (the window manager's `awaitFrame`), not once per window.
      */
     windowNodeId: Int = 0,
-    /**
-     * Called when the opening `TopAppBar` carries a non-empty title so the platform window can
-     * mirror it into the system caption.
-     */
-    onCaptionTitle: (String) -> Unit = {},
 ) {
     if (windowNodeId != 0) {
         CompositionLocalProvider(LocalWindowNodeId provides windowNodeId) {
-            ComposeRustContent(host, modifier, caption, 0, onCaptionTitle)
+            ComposeRustContent(host, modifier, caption)
         }
         return
     }
@@ -720,12 +724,6 @@ fun ComposeRustContent(
     ) {
         ZoomReporter(host, zoom)
         DensityReporter(host)
-        val captionTitle = host.table.openingBarTitle(host.table.roots)
-        LaunchedEffect(captionTitle) {
-            if (captionTitle != null) {
-                onCaptionTitle(captionTitle)
-            }
-        }
         // `onKeyEvent` rather than the preview: it runs after everything inside has had the
         // key, so a key the application consumed never reaches it.
         ComposeRustTree(
@@ -791,6 +789,10 @@ private fun ComposeRustTree(
     LaunchedEffect(clearFocusRevision) {
         if (clearFocusRevision > 0L) focusManager.clearFocus()
     }
+    // The recorder this composition's frames go to, and that the Host connection, the measure
+    // entry point and the window report to while it is composed.
+    val phaseRecorder = if (FRAME_PHASES) LocalFramePhaseRecorder.current else null
+    if (FRAME_PHASES) SideEffect { activeFramePhases = phaseRecorder }
     LaunchedEffect(host, frames, windowNodeId, servesFrames) {
         if (windowNodeId != 0 || !servesFrames) return@LaunchedEffect
         // Counted from the Host's start, not from the moment this loop began listening. The
@@ -800,7 +802,18 @@ private fun ComposeRustTree(
         // unrelated event to be drawn; in a window where none came, it waited for ever.
         serveFrameRequests(
             frames.counter,
-            awaitFrame = { onFrame -> withFrameNanos(onFrame) },
+            awaitFrame = { onFrame ->
+                val recorder = if (FRAME_PHASES) phaseRecorder else null
+                if (FRAME_PHASES && recorder != null) {
+                    // The tick is where a frame starts for a window that does not mark its own.
+                    withFrameNanos { nanos ->
+                        recorder.tick(windowNodeId)
+                        onFrame(nanos)
+                    }
+                } else {
+                    withFrameNanos { onFrame(it) }
+                }
+            },
             serve = host::renderFrame,
             alreadyServed = if (host.startedWith === frames) host.requestsBeforeStart else frames.counter.value,
         )
@@ -1509,14 +1522,31 @@ internal fun NodeTable.openingTopBar(roots: List<Int>): Int? {
 }
 
 /**
- * The non-empty title declared on the page's opening `TopAppBar`, or null when there is no
- * opening bar or its title is blank.
+ * What a window drawing [roots] is called: the title the application [declared] for it, or
+ * the title of the `TopAppBar` its content opens with, or an empty text where there is neither.
+ *
+ * The bar draws its own title, so a window that names itself nowhere else would be listed
+ * without a name, by Mission Control, the window menu and the taskbar alike.
  */
-internal fun NodeTable.openingBarTitle(roots: List<Int>): String? {
-    val barId = openingTopBar(roots) ?: return null
-    val title = node(barId)?.text(PropertyKind.Text).orEmpty()
-    return title.ifEmpty { null }
+internal fun NodeTable.windowTitle(declared: String, roots: List<Int>): String = declared.ifEmpty {
+    openingTopBar(roots)?.let { node(it)?.text(PropertyKind.Text) }.orEmpty()
 }
+
+/** The title of the one window of a single window application (see [NodeTable.windowTitle]). */
+internal fun ComposeRustHost.windowTitle(): String =
+    table.windowTitle(table.window?.title.orEmpty(), table.roots).ifEmpty { UNNAMED_WINDOW }
+
+/**
+ * Hands [setTitle] the window's [title], now and whenever it changes. Read as a snapshot, so
+ * a new title does not recompose the window's content.
+ */
+@Composable
+internal fun FollowWindowTitle(title: () -> String, setTitle: (String) -> Unit) {
+    LaunchedEffect(Unit) { snapshotFlow(title).collect { setTitle(it) } }
+}
+
+/** What a window is listed as when neither the application nor its bar names it. */
+internal const val UNNAMED_WINDOW = "compose-rust"
 
 /**
  * True when the first thing the tree draws is an HTML island, followed through the same
@@ -1653,8 +1683,9 @@ private fun NodeTable.paintAtTheTopOfTheWindow(roots: List<Int>): Paint? {
     var atTheRoot = true
     repeat(BAR_SEARCH_DEPTH) {
         val node = node(id) ?: return null
-        val painted = node.modifiers.firstNotNullOfOrNull {
-            (it as? ProtocolModifier.Background)?.paint
+        // Read live: a new background colour is written without composing the node again.
+        val painted = node.modifiers.indices.firstNotNullOfOrNull { index ->
+            (node.modifiers.live(index) as? ProtocolModifier.Background)?.paint
         }
         when (node.widget) {
             // Chrome, not the window. A bar or a picture takes the caption and paints that

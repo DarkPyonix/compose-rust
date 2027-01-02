@@ -11,6 +11,12 @@
 #   (built with web content, for the crate's `webview` feature), and compose-rust-renderer-schema-<hash>-<tree>.source
 #   naming the commit and renderer/ tree they were built from.
 #
+# With the input frame_phases they are built with the renderer's framePhases feature, which
+# records how long each frame spends in each phase, for a crate built with frame-phases, and
+# they replace the set for the schema and tree whatever is there. The .source then says so, and a
+# release promotes no renderer built with it and builds its own. Without the input they are
+# the release's renderers, and a release promotes them as before.
+#
 # <hash> is compose-rust/schema-hash.txt without 0x, and <tree> the first twelve digits of
 # compose-rust/renderer-tree.txt, the git tree of renderer/. The tree is in the name so that a
 # renderer fix that keeps the schema is published as a new set rather than being found
@@ -47,11 +53,21 @@
 name: Publish schema renderer
 
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      frame_phases:
+        description: Publish renderers built with framePhases
+        type: boolean
+        default: false
   # ci.yml calls it for its publish_schema_renderer suite. A called workflow sees the caller's
   # event and ref, so the request job below passes and the develop check reads the
   # dispatched branch.
-  workflow_call: {}
+  workflow_call:
+    inputs:
+      frame_phases:
+        description: Publish renderers built with framePhases
+        type: boolean
+        default: false
 
 concurrency:
   group: publish-schema-renderer
@@ -110,6 +126,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           HASH: ${{ steps.hash.outputs.hash }}
+          FRAME_PHASES: ${{ inputs.frame_phases }}
           TREE: ${{ steps.hash.outputs.tree }}
         run: |
           set -euo pipefail
@@ -127,6 +144,11 @@ jobs:
             cat "$RUNNER_TEMP/view.err" >&2
             exit 1
           fi
+          if [[ "$FRAME_PHASES" == true ]]; then
+            # Asked for: the framePhases set replaces whatever the schema and tree have there.
+            echo "publish=true" | tee -a "$GITHUB_OUTPUT"
+            exit 0
+          fi
           ./.github/scripts/schema-renderer.sh plan "$HASH" "$TREE" "$RUNNER_TEMP/assets.txt" | tee -a "$GITHUB_OUTPUT"
 
   macos-static:
@@ -135,6 +157,7 @@ jobs:
     uses: ./.github/workflows/static-renderer.yml
     with:
       target: macos-aarch64
+      frame_phases: ${{ inputs.frame_phases }}
 
   linux-static:
     needs: plan
@@ -142,6 +165,7 @@ jobs:
     uses: ./.github/workflows/static-renderer.yml
     with:
       target: linux-x64
+      frame_phases: ${{ inputs.frame_phases }}
 
   linux-arm64-static:
     needs: plan
@@ -149,6 +173,7 @@ jobs:
     uses: ./.github/workflows/static-renderer.yml
     with:
       target: linux-arm64
+      frame_phases: ${{ inputs.frame_phases }}
 
   windows-static:
     needs: plan
@@ -156,6 +181,7 @@ jobs:
     uses: ./.github/workflows/windows-static.yml
     with:
       part: kit
+      frame_phases: ${{ inputs.frame_phases }}
 
   # The desktop renderers with web content, as the release carries them.
   macos-static-webview:
@@ -165,6 +191,7 @@ jobs:
     with:
       target: macos-aarch64
       webview: true
+      frame_phases: ${{ inputs.frame_phases }}
 
   linux-static-webview:
     needs: plan
@@ -173,6 +200,7 @@ jobs:
     with:
       target: linux-x64
       webview: true
+      frame_phases: ${{ inputs.frame_phases }}
 
   linux-arm64-static-webview:
     needs: plan
@@ -181,6 +209,7 @@ jobs:
     with:
       target: linux-arm64
       webview: true
+      frame_phases: ${{ inputs.frame_phases }}
 
   windows-static-webview:
     needs: plan
@@ -189,6 +218,7 @@ jobs:
     with:
       part: kit
       webview: true
+      frame_phases: ${{ inputs.frame_phases }}
 
   ios:
     needs: plan
@@ -232,9 +262,13 @@ jobs:
         run: bash .github/scripts/install-avif-tools.sh
 
       - name: Build the simulator archive
+        env:
+          COMPOSE_RUST_FRAME_PHASES: ${{ inputs.frame_phases && '1' || '0' }}
         run: ./renderer/desktop/scripts/build-ios.sh
 
       - name: Build the device archive
+        env:
+          COMPOSE_RUST_FRAME_PHASES: ${{ inputs.frame_phases && '1' || '0' }}
         run: ./renderer/desktop/scripts/build-ios.sh --target device
 
       - name: Package it the way the release carries it
@@ -302,7 +336,8 @@ jobs:
           set -euo pipefail
           ls -la "$RUNNER_TEMP/built"
           ./.github/scripts/schema-renderer.sh rename "$HASH" "$TREE" "$RUNNER_TEMP/built" "$RUNNER_TEMP/publish"
-          ./.github/scripts/schema-renderer.sh source "$HASH" "$TREE" "$GITHUB_SHA" "$RUNNER_TEMP/publish"
+          SCHEMA_RENDERER_FEATURES="${{ inputs.frame_phases && 'framePhases' || '' }}" \
+            ./.github/scripts/schema-renderer.sh source "$HASH" "$TREE" "$GITHUB_SHA" "$RUNNER_TEMP/publish"
           count="$(ls "$RUNNER_TEMP/publish"/*.tar.gz | wc -l)"
           if [[ "$count" -ne "$(./.github/scripts/schema-renderer.sh targets | wc -l)" ]]; then
             echo "::error::$count renderers were packaged; a release promotes only a full set, so none is published"

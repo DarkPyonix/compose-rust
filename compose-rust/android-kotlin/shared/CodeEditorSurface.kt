@@ -106,7 +106,6 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
@@ -135,6 +134,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import dev.darkpyonix.composerust.ui.node.hostTestTag
 
 /** How a diagnostic is marked under the text it is about. */
 enum class UnderlineShape { Wavy, Straight, Dotted }
@@ -788,6 +788,26 @@ internal class FieldWindow(val model: CodeEditorModel, private val whole: Boolea
     private var keyText: CharSequence? = null
     private var keyPresses = 0
 
+    /**
+     * The reader changed the text and the view has not followed yet. A soft keyboard and an
+     * input method send text with no key, so the text itself says so and not only a key.
+     */
+    private var textMoved = false
+    private var composed: CharSequence? = null
+
+    /** Notes the text an input method is composing, null for none, so its caret is followed. */
+    fun composing(text: CharSequence?) {
+        if (text != null && text !== composed) textMoved = true
+        composed = text
+    }
+
+    /** Whether the caret moved in a way the view follows, by a key or by text, answered once. */
+    fun takeCaretMove(): Boolean {
+        val byText = textMoved
+        textMoved = false
+        return takeKeyMove() || (byText && !caretOutside)
+    }
+
     /** Notes a key going down, so the caret it moves is followed. */
     fun keyDown() {
         keyPending = true
@@ -797,7 +817,7 @@ internal class FieldWindow(val model: CodeEditorModel, private val whole: Boolea
     }
 
     /** Whether a key moved the caret or changed the text since [keyDown], answered once. */
-    fun takeKeyMove(): Boolean {
+    private fun takeKeyMove(): Boolean {
         if (!keyPending) return false
         if (presses != keyPresses) {
             keyPending = false
@@ -890,6 +910,14 @@ internal class FieldWindow(val model: CodeEditorModel, private val whole: Boolea
         committedRef = text
         val old = committed
         if (text.length == old.length && text.contentEquals(old)) return false
+        textMoved = true
+        // The reader's caret is on a line the field does not hold, and the field's own stands
+        // in for it at the start. Text put in there, by a keyboard on the screen or by an input
+        // method once it commits, was typed at the caret.
+        if (caretOutside && presses == seenPresses && text.length > old.length && text.endsWith(old)) {
+            typeAtCaret(text.subSequence(0, text.length - old.length).toString())
+            return true
+        }
         val limit = min(old.length, text.length)
         var prefix = 0
         while (prefix < limit && old[prefix] == text[prefix]) prefix += 1
@@ -936,6 +964,25 @@ internal class FieldWindow(val model: CodeEditorModel, private val whole: Boolea
         syncSelection()
         revision += 1
         return true
+    }
+
+    /** Puts [text] over the document's selection, and brings its lines into the field and the view. */
+    private fun typeAtCaret(text: String) {
+        val selection = model.selection
+        // The field keeps the indentation of the line it splits, and here it split another one.
+        val typed = if (text == "\n") {
+            val line = model.document.line(selection.start.line)
+            text + line.take(selection.start.column).takeWhile { it == ' ' || it == '\t' }
+        } else {
+            text
+        }
+        val origin = if (selection.collapsed && typed.length in 1..2 && '\n' !in typed) EditOrigin.Typing else EditOrigin.Reader
+        if (!model.editLikePrimary(selection, selection.start, selection.end, typed, origin)) {
+            model.dropSecondary()
+            model.edit(selection.start, selection.end, typed, origin)?.let { model.selection = CodeSelection.at(it.newEnd) }
+        }
+        loadAroundCaret()
+        scrollToCaret += 1
     }
 
     /** Tells the model where the reader put the selection. */
@@ -1483,6 +1530,75 @@ internal class FieldPlaces(private val window: FieldWindow) : CodePointerTarget 
 }
 
 /**
+ * The editor's text menu over a field path. Its edits are made in the model and the field is
+ * filled again from it, because the selection may reach lines the field does not hold.
+ */
+private class FieldMenuTarget(
+    private val window: FieldWindow,
+    private val places: FieldPlaces,
+    private val requester: FocusRequester,
+    private val area: () -> LayoutCoordinates?,
+) : EditorMenuTarget {
+    override lateinit var clipboard: ClipboardManager
+    lateinit var callbacks: CodeEditorCallbacks
+
+    override val model: CodeEditorModel get() = window.model
+    override val composing: Boolean get() = window.state.composition != null
+
+    override fun positionAt(point: Offset): CodePosition? {
+        val from = area()?.takeIf { it.isAttached } ?: return null
+        val field = places.field?.takeIf { it.isAttached } ?: return null
+        val layout = places.layout?.invoke() ?: return null
+        return window.toDoc(window.offsetNear(layout, field.localPositionOf(from, point)))
+    }
+
+    override fun toWindow(point: Offset): Offset =
+        area()?.takeIf { it.isAttached }?.localToWindow(point) ?: point
+
+    override fun caretInWindow(): Rect {
+        val view = places.viewport?.takeIf { it.isAttached } ?: return Rect.Zero
+        val caret = places.caretInView() ?: Rect(Offset(places.textLeftPx, 0f), Size.Zero)
+        return caret.translate(view.localToWindow(Offset.Zero))
+    }
+
+    override fun focus() {
+        requester.requestFocus()
+    }
+
+    override fun placeCaret(position: CodePosition) {
+        val offset = window.toField(position) ?: return
+        window.presses += 1
+        window.select(offset, offset)
+        window.syncUserEdit()
+        window.syncSelection()
+        callbacks.onOutput()
+    }
+
+    override fun commit() {
+        window.syncUserEdit()
+        window.syncSelection()
+    }
+
+    override fun replaceSelection(text: String) {
+        if (model.secondary.isNotEmpty()) {
+            if (!model.editAtSelections(text, origin = EditOrigin.Reader)) return
+        } else {
+            val selection = model.selection
+            val change = model.edit(selection.start, selection.end, text, EditOrigin.Reader) ?: return
+            model.selection = CodeSelection.at(change.newEnd)
+        }
+        window.applyHostSelection()
+        window.scrollToCaret += 1
+        callbacks.onOutput()
+    }
+
+    override fun selectAll() {
+        window.selectAll()
+        callbacks.onOutput()
+    }
+}
+
+/**
  * The two field paths. [whole] holds every line; otherwise the field holds the lines around
  * the screen and is refilled as the view scrolls.
  */
@@ -1615,6 +1731,10 @@ private fun FieldSurface(
     DisposableEffect(model, places) {
         onDispose { if (model.locator === places.locate) model.locator = null }
     }
+    val menu = remember(window) { EditorMenuState() }
+    val menuTarget = remember(window, places) { FieldMenuTarget(window, places, focus) { areaHolder[0] } }
+    menuTarget.clipboard = clipboard
+    menuTarget.callbacks = callbacks
 
     CompositionLocalProvider(
         LocalTextSelectionColors provides TextSelectionColors(look.cursor, look.selection),
@@ -1622,6 +1742,7 @@ private fun FieldSurface(
         Box(
             modifier
                 .boundedHeight(DEFAULT_EDITOR_HEIGHT)
+                .editorMenuKey(menu, menuTarget)
                 // Outside the field, so the Host hears a press before the field moves the
                 // caret for it, and over the gutter as well as the text.
                 .then(callbacks.codePointer(places))
@@ -1711,6 +1832,7 @@ private fun FieldSurface(
                     Modifier
                         .fillMaxHeight()
                         .onGloballyPositioned { areaHolder[0] = it }
+                        .editorMenuPress(menu, menuTarget)
                         // The field is only as tall as its text, and the rest of the
                         // editor is the editor's to press as well.
                         .pointerInput(window, places) {
@@ -1778,7 +1900,7 @@ private fun FieldSurface(
                                     focusOutput.send(callbacks)
                                 }
                                 .focusRequester(focus)
-                                .testTag(CODE_EDITOR_FIELD_TAG)
+                                .hostTestTag(CODE_EDITOR_FIELD_TAG)
                                 // A document of lines: a reader is told a text area.
                                 .semantics { this[dev.darkpyonix.composerust.ui.MultiLineText] = true }
                                 .onPreviewKeyEvent { event ->
@@ -1839,12 +1961,11 @@ private fun FieldSurface(
                                                     val position = result?.let {
                                                         positionAt(window, it, change.position)
                                                     }
-                                                    hover.place(change.position, density.density)
-                                                    hover.moved(window.model, position, event.keyboardModifiers.bits())
+                                                    val held = hover.place(change.position, density.density, event.keyboardModifiers.bits())
+                                                    hover.moved(window.model, position, held)
                                                 }
                                                 PointerEventType.Exit -> {
-                                                    hover.place(change.position, density.density)
-                                                    hover.left(event.keyboardModifiers.bits())
+                                                    hover.left(hover.place(change.position, density.density, event.keyboardModifiers.bits()))
                                                 }
                                                 else -> {}
                                             }
@@ -1882,6 +2003,7 @@ private fun FieldSurface(
                 )
             }
             SnippetChoices(model, look, { places.caretInView() }) { callbacks.onOutput() }
+            platformEditorMenu?.invoke(menu)
         }
     }
 }
@@ -1924,9 +2046,11 @@ private fun Sync(
         if (window.end == 0) window.load(firstVisible - FieldWindow.MIN_MARGIN, lastVisible + FieldWindow.MIN_MARGIN)
         window.sync(firstVisible, lastVisible)
         if (!composing) window.model.compositionChanged(false)
-        // A key moved the caret or typed: the model now has where it went, so the view
-        // follows it. The rows are read again, since the key may have added a line.
-        if (viewportHeight > 0 && window.takeKeyMove()) {
+        window.composing(if (composing) window.state.text else null)
+        // A key moved the caret, or text came with a key or without one: the model now has
+        // where it went, so the view follows it. The rows are read again, since either may
+        // have added a line.
+        if (viewportHeight > 0 && window.takeCaretMove()) {
             val model = window.model
             val now = RowMap.of(model, wholeZoneRows = true)
             vertical.max = now.totalPx(rowPx) + padTopPx + padBottomPx - viewportHeight
@@ -2407,10 +2531,24 @@ internal class HoverTracker {
     var resends by mutableIntStateOf(0)
         private set
 
-    /** Records where the pointer is, from a place in the editor's own layout in pixels. */
-    fun place(local: Offset, density: Float) {
+    /** Whether [pointer] is a place the pointer has been. */
+    private var placed = false
+
+    /**
+     * Records where the pointer is, from a place in the editor's own layout in pixels, and
+     * answers the keys held there. [held] is what the pointer event says of them.
+     *
+     * When the layout changes under a pointer that rests, Compose sends the last pointer event
+     * again, with the keys of that event. They are older than any key pressed since, so an
+     * event at the place in the window the pointer already had says nothing new of the keys.
+     */
+    fun place(local: Offset, density: Float, held: Int): Int {
         val inWindow = coordinates?.takeIf { it.isAttached }?.localToWindow(local) ?: local
-        pointer = Offset(inWindow.x / density, inWindow.y / density)
+        val now = Offset(inWindow.x / density, inWindow.y / density)
+        val sentAgain = placed && (now - pointer).getDistance() < SAME_PLACE_DP
+        pointer = now
+        placed = true
+        return if (sentAgain) modifiers else held
     }
 
     fun moved(model: CodeEditorModel, position: CodePosition?, modifiers: Int) {
@@ -2453,6 +2591,9 @@ internal class HoverTracker {
         resends += 1
     }
 }
+
+/** Two places nearer than this are one place, measured again through a layout that moved. */
+private const val SAME_PLACE_DP = 0.01f
 
 internal data class HoverTarget(val decoration: Long, val position: CodePosition?, val anchor: LiveDecoration?)
 
@@ -2823,7 +2964,7 @@ internal fun Minimap(
         modifier
             .width(look.minimapWidth)
             .fillMaxHeight()
-            .testTag(CODE_EDITOR_MINIMAP_TAG)
+            .hostTestTag(CODE_EDITOR_MINIMAP_TAG)
             .pointerInput(vertical, padTopPx, padBottomPx) {
                 awaitPointerEventScope {
                     var dragging = false
@@ -2995,7 +3136,7 @@ internal fun SnippetChoices(
     Column(
         Modifier
             .offset { IntOffset(at.left.roundToInt(), at.bottom.roundToInt()) }
-            .testTag(CODE_EDITOR_CHOICES_TAG)
+            .hostTestTag(CODE_EDITOR_CHOICES_TAG)
             .background(look.gutter)
             .border(1.dp, look.lineNumber.copy(alpha = look.lineNumber.alpha * 0.4f)),
     ) {

@@ -3,6 +3,12 @@
 
 package dev.darkpyonix.composerust.ui.platform
 
+import dev.darkpyonix.composerust.runtime.framePhaseFrameDone
+import dev.darkpyonix.composerust.runtime.FramePhase
+import dev.darkpyonix.composerust.runtime.framePhase
+import dev.darkpyonix.composerust.runtime.framePhasePresent
+import dev.darkpyonix.composerust.runtime.framePhaseResizeDraw
+import dev.darkpyonix.composerust.runtime.framePhaseWindowTick
 import org.graalvm.nativeimage.c.function.CFunction
 import androidx.compose.ui.graphics.asComposeCanvas
 import dev.darkpyonix.composerust.ui.SceneFrames
@@ -70,6 +76,9 @@ private external fun configureCaptionHeight(dip: Int)
 @CFunction("dxc_native_window_set_color_scheme")
 private external fun setWindowColorScheme(scheme: Int): Int
 
+@CFunction("dxc_native_window_set_title")
+private external fun setWindowTitle(title: CCharPointer?)
+
 /**
  * The system's popup menu, built from the lines [items] holds (`packMenu`): up until it
  * closes, answering the index of the entry chosen or -1. The window's C defines it on every
@@ -135,6 +144,8 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
     // A box that draws its own text and asked for input method text gets the input session.
     // Set before the Host starts, because its first batch may already contain one.
     dev.darkpyonix.composerust.foundation.installBoxTextInputSession()
+    // A code editor's text menu acts on its whole document.
+    dev.darkpyonix.composerust.ui.platform.installDesktopEditorMenu()
     val host = dev.darkpyonix.composerust.runtime.ComposeRustHost(NativeHostConnection())
     host.start()
     var exitRequested = false
@@ -165,7 +176,7 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
     }
     configureCaptionHeight(kotlin.math.round(captionHeight.value).toInt())
     val window = openWin32Window(
-        asked?.title?.takeIf { it.isNotEmpty() } ?: "compose-rust",
+        singleWindow.title,
         if (asked != null && asked.width > 0) asked.width else 520,
         if (asked != null && asked.height > 0) asked.height else 360,
     )
@@ -213,7 +224,8 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
     // What the window would tell a reader who cannot see it, read after each frame that
     // painted and handed on when it has changed. Where it goes is UI Automation, which
     // the window answers for rather than this file.
-    val semantics = NativeSemantics { elements ->
+    val sceneThread = Thread.currentThread()
+    val semantics = NativeSemantics(AccessibilityReport.forWindow { Thread.currentThread() === sceneThread }) { elements ->
         if (report) {
             System.err.println("compose-rust: the window has ${elements.size} things to say")
         }
@@ -294,7 +306,14 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
             dev.darkpyonix.composerust.foundation.LocalNativeViewWindow provides nativeViews,
         ) {
             dev.darkpyonix.composerust.foundation.ProvideOsMenu(osMenu) {
-                SingleWindowHostContent(singleWindow, caption = caption)
+                SingleWindowHostContent(
+                    singleWindow,
+                    setTitle = { title ->
+                        val text = title.toByteArray(Charsets.UTF_8) + byteArrayOf(0)
+                        CTypeConversion.toCBytes(text).use { setWindowTitle(it.get()) }
+                    },
+                    caption = caption,
+                )
             }
         }
     }
@@ -341,6 +360,10 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
         // already waited for the screen inside `Present`, and waiting again on top of
         // that would halve the rate of anything that animates.
         var busy = true
+        // How often the Host was called against the clock this window should have, when asked.
+        // The image cannot count the display's refreshes from here, so the window is held to a
+        // timer at the fallback rate.
+        val clockReport = fallbackFrameClockReport()
         while (!window.closed() && !exitRequested) {
             if (autoExitMillis != null && (System.nanoTime() - started) / 1_000_000 >= autoExitMillis) {
                 break
@@ -354,6 +377,7 @@ internal fun runWin32Window(autoExitMillis: Long? = null) {
             // one Windows delivers to, so the messages of this frame arrive here or not
             // at all.
             window.pump(if (busy || osMenu.waiting) 0.0 else FRAME_SECONDS)
+            clockReport?.poll()
             LatencyTrace.mark("loop turn")
             // The media keys pressed since the last turn, and the controls attached once the
             // window is shown.
@@ -448,6 +472,23 @@ private fun drawFrame(
     nanos: Long,
     textScale: WindowTextScale,
 ): IntSize? {
+    // One frame of the frame-phase record: begun at the window's tick, written once the
+    // frame is presented or skipped.
+    framePhaseWindowTick(0)
+    try {
+        return drawSceneFrame(window, context, frames, nanos, textScale)
+    } finally {
+        framePhaseFrameDone()
+    }
+}
+
+private fun drawSceneFrame(
+    window: Win32GraalWindow,
+    context: org.jetbrains.skia.DirectContext,
+    frames: SceneFrames,
+    nanos: Long,
+    textScale: WindowTextScale,
+): IntSize? {
     val scene = frames.scene
     val resource = window.beginFrame()
     if (resource == 0L) return null
@@ -492,12 +533,12 @@ private fun drawFrame(
     // list of its own, and a buffer presented before that list runs is a buffer with
     // nothing in it: on macOS the same mistake made the window come up black with the
     // paint never reaching the GPU.
-    surface.flushAndSubmit(true)
+    framePhase(FramePhase.Draw) { surface.flushAndSubmit(true) }
     surface.close()
     target.close()
     // Waits for the screen, so there is no sleep after this: presenting with an interval
     // of one is what paces a frame that was drawn.
-    window.endFrame()
+    framePhasePresent { window.endFrame() }
     return fitted
 }
 
@@ -508,6 +549,17 @@ private fun drawFrame(
  * the window before the resize returns. Null where the C side had no pixels to give.
  */
 private fun drawRasterFrame(window: Win32GraalWindow, frames: SceneFrames, nanos: Long, textScale: WindowTextScale): IntSize? {
+    // A frame of its own in the frame-phase record, drawn because the window is resizing.
+    framePhaseWindowTick(0)
+    framePhaseResizeDraw()
+    try {
+        return drawRasterSceneFrame(window, frames, nanos, textScale)
+    } finally {
+        framePhaseFrameDone()
+    }
+}
+
+private fun drawRasterSceneFrame(window: Win32GraalWindow, frames: SceneFrames, nanos: Long, textScale: WindowTextScale): IntSize? {
     val scene = frames.scene
     val target = window.rasterBegin() ?: return null
     val measured = window.measure()

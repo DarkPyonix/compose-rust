@@ -9,9 +9,12 @@ import dev.darkpyonix.composerust.protocol.Chrome
 import dev.darkpyonix.composerust.protocol.TitleBar
 import dev.darkpyonix.composerust.protocol.WidgetKind
 import dev.darkpyonix.composerust.runtime.ComposeRustHost
+import dev.darkpyonix.composerust.runtime.FollowWindowTitle
 import dev.darkpyonix.composerust.runtime.HostConnection
+import dev.darkpyonix.composerust.runtime.UNNAMED_WINDOW
 import dev.darkpyonix.composerust.runtime.WindowCaption
 import dev.darkpyonix.composerust.runtime.WindowContent
+import dev.darkpyonix.composerust.runtime.windowTitle
 import dev.darkpyonix.composerust.ui.node.Asset
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -86,6 +89,8 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     }
     // A box that draws its own text and asked for input method text gets the input session.
     dev.darkpyonix.composerust.foundation.installBoxTextInputSession()
+    // A code editor's text menu acts on its whole document.
+    installPresentedEditorMenu()
     NativeViewPlatform.available = true
     val host = ComposeRustHost(connection())
     host.start()
@@ -100,7 +105,7 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     if (asked?.mode == dev.darkpyonix.composerust.protocol.WindowMode.Windows) {
         return runWindows(host, main) { openedMany = it }
     }
-    val window = LinuxWindow.open(linuxWindowConfig(asked), main)
+    val window = LinuxWindow.open(linuxWindowConfig(asked, host.windowTitle()), main)
     if (window == null) {
         java.lang.System.err.println(
             "compose-rust: no X11 display, or no double buffered GLX visual on it. " +
@@ -122,12 +127,18 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     // The bus is read on this thread every turn, because there is no other thread to read it
     // on and nothing else would notice a press arriving while the window is idle. The icon
     // asset may also arrive after the first batch, so it is checked until applied.
+    // How often the Host was called against the window's clock, when asked. The window has no
+    // synchronisation signal to count under a virtual display, so it is held to the clock it
+    // should have there: a timer at the fallback rate.
+    val clockReport = fallbackFrameClockReport()
     window.onTurn = {
         if (iconAsset != 0 && !windowIcon.applied) windowIcon.tryApply(iconAsset)
         host.table.notifications.pump()
+        clockReport?.poll()
     }
     val caption = linuxWindowCaption(asked?.chrome, window.x11.caption())
     window.setContent {
+        FollowWindowTitle(host::windowTitle) { window.x11.setTitle(it) }
         CompositionLocalProvider(LocalNativeViewWindow provides window.nativeViewWindow) {
             WindowContent(host, caption = caption)
         }
@@ -186,18 +197,32 @@ private fun runWindows(
             )
             return RendererApi.RUN_FAILED
         }
-        backend.onTurn = { host.table.notifications.pump() }
+        // Each window's Host frames against the clock it should have under a virtual display, a
+        // 60 Hz timer, when asked. A report is started for a window the first turn it is open.
+        val reporting = java.lang.System.getenv("DXC_REPORT_FRAMES") != null
+        val clockReports = LinkedHashMap<PlatformWindow, FrameClockReport>()
+        backend.onTurn = {
+            host.table.notifications.pump()
+            if (reporting) {
+                for (open in manager.openPlatformWindows) {
+                    clockReports.getOrPut(open) {
+                        FrameClockReport(
+                            window = clockReports.size + 1,
+                            emit = { java.lang.System.err.println(it) },
+                            clock = FrameClockReport.fallbackName(FrameClockReport.FALLBACK_HZ),
+                            fallbackHz = FrameClockReport.FALLBACK_HZ,
+                            frameKey = { open },
+                        )
+                    }
+                }
+                for (report in clockReports.values) report.poll()
+            }
+        }
         backend.onApplicationFocus = { host.table.notifications.windowFocusChanged(it) }
         frames.launch {
-            serveFrameRequests(
-                FrameRequests.global.counter,
-                awaitFrame = manager::awaitFrame,
-                serve = { nanos ->
-                    host.renderFrame(nanos)
-                    manager.flushFrame()
-                },
-                alreadyServed = host.requestsBeforeStart,
-            )
+            // The shared driver, which also counts each Host frame under the window whose clock
+            // answered it.
+            serveWindowFrames(host, manager, alreadyServed = host.requestsBeforeStart)
         }
         backend.run()
     } finally {
@@ -234,9 +259,12 @@ internal fun linuxTitleBarStyle(titleBar: TitleBar?): TitleBarStyle = when (titl
  * A window that said nothing opens at the default size, resizable, with no minimum, in modern
  * chrome with a normal title bar.
  */
-internal fun linuxWindowConfig(asked: dev.darkpyonix.composerust.protocol.Window?): WindowConfig =
+internal fun linuxWindowConfig(
+    asked: dev.darkpyonix.composerust.protocol.Window?,
+    title: String = asked?.title.orEmpty().ifEmpty { UNNAMED_WINDOW },
+): WindowConfig =
     WindowConfig(
-        title = asked?.title?.takeIf { it.isNotEmpty() } ?: "compose-rust",
+        title = title,
         width = if (asked != null && asked.width > 0) asked.width else DEFAULT_WIDTH,
         height = if (asked != null && asked.height > 0) asked.height else DEFAULT_HEIGHT,
         minWidth = asked?.minWidth?.takeIf { it > 0 } ?: 0,

@@ -1,5 +1,7 @@
 package dev.darkpyonix.composerust.ui.platform
 
+import dev.darkpyonix.composerust.runtime.AndroidFramePhases
+import dev.darkpyonix.composerust.runtime.FRAME_PHASES
 import android.app.Activity
 import android.os.Build
 import dev.darkpyonix.composerust.foundation.MediaPlatform
@@ -78,6 +80,15 @@ object ComposeRustRuntime {
             )
         }
         library = name
+    }
+
+    /**
+     * An Activity of the application was created. The generated Activity calls this before it
+     * asks for the Host, whose first tree may already want something of an Activity, such as a
+     * web screen opened from it.
+     */
+    fun created(activity: Activity) {
+        attachWebScreens(activity)
     }
 
     /** The Host, started on first use and kept until the process ends. */
@@ -167,7 +178,11 @@ object ComposeRustRuntime {
         restoreKey: String,
         carriedProcess: Long,
     ): AndroidActivityWindow? {
+        created(activity)
         val currentHost = host()
+        // The display's vsync ticks against the Host's frames, when the launch asked for them.
+        AndroidFrameClockReport.startIfAsked(activity)
+        if (FRAME_PHASES) AndroidFramePhases.attach(activity)
         // Battery Saver, told to the Host before the first frame the first Activity draws,
         // and listened for on the application's context for as long as the process lives.
         if (powerMode == null) {

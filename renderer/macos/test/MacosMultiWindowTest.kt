@@ -17,6 +17,7 @@ import dev.darkpyonix.composerust.protocol.WindowMode
 import dev.darkpyonix.composerust.runtime.ComposeRustContent
 import dev.darkpyonix.composerust.runtime.ComposeRustHost
 import dev.darkpyonix.composerust.runtime.HostConnection
+import dev.darkpyonix.composerust.ui.node.platformFileDrop
 import dev.darkpyonix.composerust.ui.platform.DropTargets
 import dev.darkpyonix.composerust.ui.platform.FrameRequestSource
 import dev.darkpyonix.composerust.ui.platform.MacosApplicationDelegate
@@ -55,6 +56,7 @@ import dev.darkpyonix.composerust.ui.platform.WindowManager
 import dev.darkpyonix.composerust.ui.platform.appKitRectToTopLeft
 import dev.darkpyonix.composerust.ui.platform.flipPoint
 import dev.darkpyonix.composerust.ui.platform.followFrameTopLeft
+import dev.darkpyonix.composerust.ui.platform.nativeFileDrop
 import dev.darkpyonix.composerust.ui.platform.primaryButtonDown
 import dev.darkpyonix.composerust.ui.platform.toScreenBounds
 import dev.darkpyonix.composerust.ui.platform.wholePoints
@@ -77,10 +79,16 @@ import platform.AppKit.NSTerminateNow
 import platform.AppKit.NSWindow
 import platform.AppKit.NSWindowStyleMaskClosable
 import platform.AppKit.NSWindowStyleMaskTitled
+import platform.AppKit.NSWindowTitleHidden
+import platform.CoreGraphics.CGWindowListCopyWindowInfo
+import platform.CoreGraphics.kCGNullWindowID
+import platform.CoreGraphics.kCGWindowListOptionOnScreenOnly
+import platform.Foundation.CFBridgingRelease
 import platform.Foundation.NSDate
 import platform.Foundation.NSDefaultRunLoopMode
 import platform.Foundation.NSRunLoop
 import platform.Foundation.NSMakeRect
+import platform.Foundation.NSNumber
 import platform.Foundation.NSTimer
 import platform.Foundation.dateWithTimeIntervalSinceNow
 import platform.Foundation.runMode
@@ -150,6 +158,15 @@ private fun config(
 
 private fun PlatformWindow.native() = (this as MacosPlatformWindow).nativeWindow
 
+/**
+ * Whether the window server is showing window [number]. AppKit says a window is not visible from
+ * the moment it is ordered out, while it still fades.
+ */
+private fun onScreen(number: Long): Boolean {
+    val windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID)) as? List<*>
+    return windows.orEmpty().any { ((it as? Map<*, *>)?.get("kCGWindowNumber") as? NSNumber)?.longValue == number }
+}
+
 private fun PlatformWindow.visible() = native().visible
 
 private class ScriptedHost(private val initial: List<Mutation>) : HostConnection {
@@ -214,6 +231,18 @@ private fun windowNode(id: Int, vararg props: Pair<PropertyKind, PropertyValue>)
     for ((kind, value) in props) add(Mutation.SetProp(id, kind, value))
     add(Mutation.Insert(0, id, APPEND))
 }
+
+/** A `FileDropTarget` child of [parent] around a `Text`, with handlers [handler] to [handler] + 2. */
+private fun fileTarget(parent: Int, id: Int, handler: Long): List<Mutation> = listOf(
+    Mutation.Create(id, WidgetKind.FileDropTarget),
+    Mutation.SetProp(id, PropertyKind.OnFilesEntered, PropertyValue.Integer(handler)),
+    Mutation.SetProp(id, PropertyKind.OnFilesLeft, PropertyValue.Integer(handler + 1)),
+    Mutation.SetProp(id, PropertyKind.OnFilesDropped, PropertyValue.Integer(handler + 2)),
+    Mutation.Create(id + 1, WidgetKind.Text),
+    Mutation.SetProp(id + 1, PropertyKind.Text, PropertyValue.Text("drop files here")),
+    Mutation.Insert(id, id + 1, APPEND),
+    Mutation.Insert(parent, id, APPEND),
+)
 
 /** A `Text` child of [parent] that asked to hear a dragged window pass over it. */
 private fun strip(parent: Int, id: Int, handler: Long): List<Mutation> = listOf(
@@ -453,6 +482,31 @@ class MacosMultiWindowTest {
         }
     }
 
+    /**
+     * The system draws no title in the window, and still has it: Mission Control and the
+     * window menu list a window by its `NSWindow` title.
+     */
+    @Test
+    fun fr30_2_the_bars_title_is_the_title_of_the_nswindow() {
+        NSApplication.sharedApplication()
+        val h = Harness(
+            listOf(setWindow()) + windowNode(1) + listOf(
+                Mutation.Create(10, WidgetKind.TopAppBar),
+                Mutation.SetProp(10, PropertyKind.Text, PropertyValue.Text("Notes")),
+                Mutation.Insert(1, 10, APPEND),
+            ),
+        )
+        try {
+            val window = h.backend.windows.single().native()
+            assertEquals("Notes", window.title)
+            assertEquals(NSWindowTitleHidden, window.titleVisibility, "the bar draws it, not the system")
+            h.batch(Mutation.SetProp(10, PropertyKind.Text, PropertyValue.Text("Notes, edited")))
+            assertEquals("Notes, edited", window.title)
+        } finally {
+            h.close()
+        }
+    }
+
     @Test
     fun fr53_macos_two_window_nodes_open_two_nswindows_and_close_one() {
         NSApplication.sharedApplication()
@@ -608,6 +662,58 @@ class MacosMultiWindowTest {
         }
     }
 
+    /**
+     * Two windows draw a target at the same place. What the window module reports about files
+     * over a window reaches the target of that window and no other.
+     */
+    @Test
+    fun fr27_files_dropped_on_a_window_reach_that_window_s_target() {
+        val hook = platformFileDrop
+        platformFileDrop = { modifier, node, dispatcher -> modifier.nativeFileDrop(node, dispatcher) }
+        val h = Harness(
+            listOf(setWindow()) + windowNode(1) + fileTarget(1, 11, 100L) + windowNode(2) + fileTarget(2, 21, 200L),
+            withScenes = true,
+        )
+        fun files(kind: Int, y: Float, text: String = "") = WindowEvent(
+            kind = kind, x = 4f, y = y, buttons = 0, modifiers = 0, keyCode = 0, codePoint = 0, text = text,
+        )
+        fun heard() = h.connection.events.filter {
+            it is HostEvent.FilesEntered || it is HostEvent.FilesLeft || it is HostEvent.FilesDropped
+        }
+        try {
+            for ((index, target, handler) in listOf(Triple(0, 11, 100L), Triple(1, 21, 200L))) {
+                val window = (h.backend.windows[index] as MacosPlatformWindow).macosWindow
+                h.connection.events.clear()
+                var y = 0f
+                // The target is laid out by the window's first frame, below whatever the
+                // window keeps for its caption, so its place is found and not assumed.
+                spinUntil(turns = 100) {
+                    y = 0f
+                    while (heard().isEmpty() && y < 400f) {
+                        y += 4f
+                        window.inject(files(WindowEvent.FILES_ENTERED, y))
+                    }
+                    heard().isNotEmpty()
+                }
+                window.inject(files(WindowEvent.FILES_EXITED, 0f))
+                window.inject(files(WindowEvent.FILES_ENTERED, y))
+                window.inject(files(WindowEvent.FILES_DROPPED, y, "/tmp/a b.txt\u0000/tmp/c.txt"))
+                assertEquals(
+                    listOf<HostEvent>(
+                        HostEvent.FilesEntered(target, handler),
+                        HostEvent.FilesLeft(target, handler + 1),
+                        HostEvent.FilesEntered(target, handler),
+                        HostEvent.FilesDropped(target, handler + 2, "/tmp/a b.txt\u0000/tmp/c.txt"),
+                    ),
+                    heard(),
+                )
+            }
+        } finally {
+            h.close()
+            platformFileDrop = hook
+        }
+    }
+
     @Test
     fun fr33_macos_right_click_puts_up_one_menu_and_it_is_compose_s() {
         NSApplication.sharedApplication()
@@ -754,7 +860,7 @@ class MacosMultiWindowTest {
                 MacosApplicationLoop.end()
             },
         )
-        NSApplication.sharedApplication().run()
+        MacosApplicationLoop.run()
         timers.forEach { it.invalidate() }
         return !gaveUp
     }
@@ -771,6 +877,27 @@ class MacosMultiWindowTest {
         window.releasedWhenClosed = false
         endLoopWhenClosed(window)
         assertTrue(endsTheLoop { window.performClose(null) }, "the red button ends an application of one window")
+    }
+
+    /**
+     * The last window closes and the loop ends in the same turn, as `on_last_window_closed(Exit)`
+     * does. The application may go on after that, so nothing of the window is left on the screen.
+     */
+    @Test
+    fun fr53_the_last_window_is_off_the_screen_when_the_loop_returns() {
+        NSApplication.sharedApplication()
+        val backend = MacosWindowBackend(scene = { _, _, _, _ -> {} })
+        val window = assertNotNull(backend.open(config(1), Recorder())) as MacosPlatformWindow
+        val number = window.nativeWindow.windowNumber
+        var shown = false
+        val ended = endsTheLoop {
+            shown = onScreen(number)
+            window.close()
+            MacosApplicationLoop.end()
+        }
+        assertTrue(ended)
+        assertTrue(shown, "the window server shows the window while the loop runs")
+        assertFalse(onScreen(number), "and no longer once the loop has returned")
     }
 
     @Test

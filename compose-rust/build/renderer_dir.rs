@@ -469,6 +469,11 @@ pub struct Request<'a> {
     pub crate_renderer_tree: Option<&'a str>,
     /// The value of [`RENDERER_URL_ENV`], if it is set.
     pub release_base_url: Option<&'a str>,
+    /// The crate's `frame-phases` feature is on. Frame phase timing needs a renderer built
+    /// with its `framePhases` feature, which the renderers published by schema
+    /// ([`SCHEMA_RELEASE_TAG`]) have and the release for a version does not. So the release
+    /// for the version is not asked, and the renderer is cached apart from the release's.
+    pub frame_phases: bool,
     /// `None` means this build may not use the network, which is how the tests run the
     /// whole search order offline.
     pub fetch: Option<Fetch<'a>>,
@@ -580,7 +585,7 @@ fn acquire_by_schema(
     crate_tree: &str,
 ) -> Result<Renderer, String> {
     let base = release_base_url(request.release_base_url);
-    let plan = lookup_plan(
+    let mut plan = lookup_plan(
         &base,
         cache_root,
         request.crate_version,
@@ -588,6 +593,9 @@ fn acquire_by_schema(
         crate_tree,
         request.target,
     );
+    if request.frame_phases {
+        plan.cache_dir = frame_phases_cache_dir(&plan.cache_dir);
+    }
 
     // An entry counts only when the renderer in it says it was built from this schema and
     // this tree. The key already says so, and the files say it again because a directory can
@@ -610,7 +618,10 @@ fn acquire_by_schema(
     // build of a released version, and then nothing else is asked for.
     let version_page = version_release_page(&base, request.crate_version);
     let version_url_of = |name: &str| version_artifact_url(&base, request.crate_version, name);
-    let version_tried = match obtain(
+    let version_tried = if request.frame_phases {
+        Tried::NotPublished
+    } else {
+        match obtain(
         request,
         cache_root,
         &plan.version_artifact,
@@ -642,13 +653,14 @@ fn acquire_by_schema(
                         let _ = std::fs::remove_dir_all(&scratch);
                     }
                     Tried::Carries(hash, tree)
+                    }
                 }
             }
+            // A version that has not been released yet, which a git dependency on a revision
+            // after a version bump is. The renderer published for its schema can still be there.
+            Err(Unobtained::NotFound { .. }) => Tried::NotPublished,
+            Err(Unobtained::Failed(message)) => return Err(message),
         }
-        // A version that has not been released yet, which a git dependency on a revision
-        // after a version bump is. The renderer published for its schema can still be there.
-        Err(Unobtained::NotFound { .. }) => Tried::NotPublished,
-        Err(Unobtained::Failed(message)) => return Err(message),
     };
 
     let schema_page = schema_release_page(&base);
@@ -694,6 +706,14 @@ fn acquire_by_schema(
         ));
     }
     install_and_finish(&tarball, &scratch, &plan.cache_dir, request, source, true)
+}
+
+/// Where a renderer built with `framePhases` is cached: beside the entry for the same
+/// schema, tree and target, never in it, because the two renderers differ.
+pub fn frame_phases_cache_dir(cache_dir: &Path) -> PathBuf {
+    let mut name = cache_dir.file_name().unwrap_or_default().to_os_string();
+    name.push("-frame-phases");
+    cache_dir.with_file_name(name)
 }
 
 /// The renderer in a cache entry, when the entry says it was built from this crate's schema
@@ -1855,6 +1875,54 @@ pub fn with_notification_permission(manifest: &str) -> Option<String> {
     text.push_str("\" />");
     text.push_str(&manifest[end..]);
     Some(text)
+}
+
+/// The Activity of a web screen, as it goes into an application's manifest.
+///
+/// In a process of its own, and closed to other applications. It takes every change of
+/// configuration itself, because being made again would load its page again.
+const WEB_SCREEN_ACTIVITY: &str = r#"
+        <activity
+            android:name="dev.darkpyonix.composerust.ui.platform.WebScreenActivity"
+            android:process=":web"
+            android:exported="false"
+            android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="colorMode|density|fontScale|keyboard|keyboardHidden|layoutDirection|locale|navigation|orientation|screenLayout|screenSize|smallestScreenSize|touchscreen|uiMode" />
+        <service
+            android:name="dev.darkpyonix.composerust.ui.platform.WebScreenOpenerService"
+            android:exported="false" />"#;
+
+/// The application's manifest with the web screen's Activity in it and the service that keeps the
+/// application's own process running behind it, or without the two when `on` is false. `None` when nothing changes, and when there is no `</application>` to put it before.
+pub fn with_web_screen_activity(manifest: &str, on: bool) -> Option<String> {
+    let bare = manifest.replace(WEB_SCREEN_ACTIVITY, "");
+    let text = if on {
+        let end = bare.rfind("</application>")?;
+        // After the last element, so the closing tag keeps its own line and indent.
+        let at = bare[..end].trim_end().len();
+        format!("{}{WEB_SCREEN_ACTIVITY}{}", &bare[..at], &bare[at..])
+    } else {
+        bare
+    };
+    (text != manifest).then_some(text)
+}
+
+/// The network rules the CLI generates, with every name this device has for itself where it has
+/// `127.0.0.1`, or as the CLI wrote them when `on` is false. `None` when nothing changes, and
+/// for rules in any other form.
+pub fn with_loopback_cleartext(rules: &str, on: bool) -> Option<String> {
+    const GENERATED: &str = "<domain includeSubdomains=\"true\">127.0.0.1</domain>";
+    // Android compares the host as the web view spells it, which for IPv6 has the brackets.
+    const OTHERS: &str = "\n        <domain includeSubdomains=\"false\">localhost</domain>\n        <domain includeSubdomains=\"false\">[::1]</domain>";
+    let bare = rules.replace(OTHERS, "");
+    let text = if on {
+        let at = bare.find(GENERATED)? + GENERATED.len();
+        format!("{}{OTHERS}{}", &bare[..at], &bare[at..])
+    } else {
+        bare
+    };
+    (text != rules).then_some(text)
 }
 
 /// The application's manifest with its first Activity told to resize for the keyboard, or

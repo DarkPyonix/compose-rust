@@ -42,7 +42,9 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -67,6 +69,7 @@ import dev.darkpyonix.composerust.ui.node.Asset
 import dev.darkpyonix.composerust.ui.node.MEDIA_ASSET_LIMIT_BYTES
 import dev.darkpyonix.composerust.ui.node.Node
 import dev.darkpyonix.composerust.ui.node.NodeTable
+import dev.darkpyonix.composerust.ui.node.largePicture
 import kotlinx.coroutines.delay
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -139,6 +142,13 @@ interface MediaEngine {
      * player is open, whatever its state.
      */
     fun poll() {}
+
+    /**
+     * Whether anybody can see the player. Out of view [frame] is not called, while the media
+     * plays on to its end. An engine whose platform stops when its pictures are not taken
+     * lets them go by itself then, and keeps the newest for when the player is seen again.
+     */
+    fun setInView(inView: Boolean) {}
 }
 
 /** Makes a platform's players. */
@@ -232,7 +242,7 @@ object MediaPlatform {
         system?.update(
             playback.title,
             playback.state == MediaState.Playing,
-            playback.positionMs,
+            playback.knownPosition,
             playback.durationMs,
             playback.rate,
         )
@@ -267,6 +277,8 @@ class MediaPlayback internal constructor(
         private set
     var durationMs by mutableLongStateOf(-1L)
         private set
+
+    /** Where the controls stand. Out of view nothing draws them, so it stays where it was. */
     var positionMs by mutableLongStateOf(0L)
         private set
     var frame by mutableStateOf<MediaFrame?>(null)
@@ -284,6 +296,16 @@ class MediaPlayback internal constructor(
     /** True when no engine could be made, or it failed: the fallback content is drawn. */
     var unavailable by mutableStateOf(false)
         private set
+
+    /** Whether the player can be seen anywhere. False until it is laid out. */
+    var inView by mutableStateOf(false)
+        private set
+
+    /** The places the node is drawn in, and whether each can be seen. */
+    private val places = HashMap<Any, Boolean>()
+
+    /** Whether the open source has played, after which a picture takes the poster's place. */
+    private var hasPlayed = false
 
     private var engine: MediaEngine? = null
     private var openedSource: String? = null
@@ -317,7 +339,10 @@ class MediaPlayback internal constructor(
             if (wantPlaying) engine?.play()
         }
 
-        override fun playing() = changeState(MediaState.Playing)
+        override fun playing() {
+            hasPlayed = true
+            changeState(MediaState.Playing)
+        }
 
         override fun paused() {
             if (state != MediaState.Ended && state != MediaState.Error) changeState(MediaState.Paused)
@@ -351,6 +376,7 @@ class MediaPlayback internal constructor(
         openedSource = key
         frame = null
         picturesBroken = false
+        hasPlayed = false
         engine?.release()
         engine = null
         durationMs = -1L
@@ -369,6 +395,7 @@ class MediaPlayback internal constructor(
         changeState(MediaState.Loading)
         made.setLooping(looping)
         made.setRate(rate)
+        made.setInView(inView)
         made.open(source)
     }
 
@@ -448,6 +475,19 @@ class MediaPlayback internal constructor(
 
     internal fun currentPosition(): Long = engine?.positionMs ?: positionMs
 
+    /** [positionMs] where it is kept up to date, which is in view, and the engine's own elsewhere. */
+    internal val knownPosition: Long get() = if (inView) positionMs else currentPosition()
+
+    /** Says whether the player can be seen where [place] draws it, or, with null, that it is gone. */
+    internal fun seenIn(place: Any, visible: Boolean?) {
+        if (visible == null) places.remove(place) else places[place] = visible
+        val seen = places.values.any { it }
+        if (seen == inView) return
+        inView = seen
+        engine?.setInView(seen)
+        if (seen) positionMs = currentPosition()
+    }
+
     /** One drawn frame's work: the newest picture and the position, read without allocating. */
     internal fun onFrame() {
         val engine = engine ?: return
@@ -461,7 +501,7 @@ class MediaPlayback internal constructor(
         // A picture can come after the player stopped: the last one before a pause, where the
         // platform hands pictures over late, or the one a seek moved to. Before the first
         // picture there is the poster, which stays until the player plays.
-        if (state != MediaState.Playing && frame != null) takePicture(engine)
+        if (inView && state != MediaState.Playing && hasPlayed) takePicture(engine)
     }
 
     /**
@@ -482,8 +522,10 @@ class MediaPlayback internal constructor(
     /** Sends the position report, at the interval the Host chose. */
     internal fun reportPosition() {
         val handler = node.handler(PropertyKind.OnMediaStateChanged) ?: return
-        positionMs = currentPosition()
-        dispatcher.dispatch(HostEvent.MediaPosition(node.id, handler, state, durationMs, positionMs))
+        val now = currentPosition()
+        // Out of view the Host is told all the same, and the controls are not composed again.
+        if (inView) positionMs = now
+        dispatcher.dispatch(HostEvent.MediaPosition(node.id, handler, state, durationMs, now))
         MediaPlatform.report(this)
     }
 
@@ -597,7 +639,7 @@ internal fun HostMediaPlayer(
     playback.follow(playing, muted, volume, looping, rate, title, background)
 
     val revision = node.mediaCommandRevision
-    LaunchedEffect(node, revision) { playback.runCommands(node.mediaCommands) }
+    LaunchedEffect(node, revision) { node.mediaCommands?.let(playback::runCommands) }
 
     val interval = mediaReportInterval(node)
     val state = playback.state
@@ -608,10 +650,15 @@ internal fun HostMediaPlayer(
             playback.reportPosition()
         }
     }
-    LaunchedEffect(node, state == MediaState.Playing) {
-        if (state != MediaState.Playing) return@LaunchedEffect
+    // Waiting for a frame keeps the window drawing, so a player out of view does not wait for
+    // one: the platform plays on, and the poll below hears what it says.
+    val inView = playback.inView
+    LaunchedEffect(node, state == MediaState.Playing, inView) {
+        if (state != MediaState.Playing || !inView) return@LaunchedEffect
         while (true) withFrameNanos { playback.onFrame() }
     }
+    val place = remember(playback) { Any() }
+    DisposableEffect(playback, place) { onDispose { playback.seenIn(place, null) } }
     LaunchedEffect(node) {
         while (true) {
             delay(MEDIA_POLL_MS)
@@ -625,10 +672,15 @@ internal fun HostMediaPlayer(
     }
 
     val controls = node.flag(PropertyKind.MediaControls, default = true)
+    val watched = modifier.onGloballyPositioned { coordinates ->
+        // What the scrolling and clipping around the node leave of it.
+        val bounds = coordinates.boundsInWindow()
+        playback.seenIn(place, bounds.width > 0f && bounds.height > 0f)
+    }
     if (video) {
-        VideoSurface(node, playback, modifier, table, theme, controls)
+        VideoSurface(node, playback, watched, table, theme, controls)
     } else {
-        AudioRow(playback, modifier, theme, controls, title)
+        AudioRow(playback, watched, theme, controls, title)
     }
 }
 
@@ -648,7 +700,7 @@ private fun VideoSurface(
     }
     val fit = node.nodeRole(PropertyKind.ContentScale, ContentScale.entries.toTypedArray()) ?: ContentScale.Fit
     val poster = node.intProp(PropertyKind.VideoPoster)?.toInt()
-        ?.let { table.assets.asset(it) as? Asset.Raster }?.bitmap
+        ?.let { table.assets.asset(it) as? Asset.Raster }
     val surface = theme.color(ColorRole.SurfaceContainer).copy(alpha = 1f)
     var shownAt by remember { mutableLongStateOf(0L) }
     var visible by remember { mutableStateOf(true) }
@@ -678,9 +730,11 @@ private fun VideoSurface(
                 stateDescription = playback.state.name
             },
     ) {
-        val posterFrame = remember(poster) { poster?.let(::BitmapMediaFrame) }
+        val posterPixels = poster?.drawn
+        val posterFrame = remember(posterPixels) { posterPixels?.let(::BitmapMediaFrame) }
         val picture = playback.frame ?: posterFrame
-        Canvas(Modifier.fillMaxSize()) {
+        // A film that plays has no use for its poster's pixels, so they are not read then.
+        Canvas(Modifier.fillMaxSize().largePicture(poster.takeIf { playback.frame == null }, fit)) {
             if (picture == null) {
                 drawRect(surface)
             } else {
