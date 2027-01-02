@@ -293,6 +293,12 @@ fn fr92_generated_web_screen_shims_are_current_and_agree() {
         "fn Java_dev_darkpyonix_composerust_ui_platform_WebScreenBridge_nativeWebScreenClosed("
     ));
     assert!(kotlin.contains("external fun nativeWebScreenClosed(reason: Int)"));
+    assert!(rust.contains(
+        "fn Java_dev_darkpyonix_composerust_ui_platform_WebScreenBridge_nativeWebScreenBlocked("
+    ));
+    assert!(kotlin.contains(
+        "external fun nativeWebScreenBlocked(url: String, newWindow: Boolean, byUser: Boolean)"
+    ));
     assert!(rust.contains("\"onWebScreenOpen\""));
     assert!(kotlin.contains(
         "fun onWebScreenOpen(url: String, allowedOrigins: String, loopbackOnly: Boolean, title: String): Int"

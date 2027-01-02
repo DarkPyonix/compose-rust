@@ -195,13 +195,14 @@ fn fr80_nested_scroll_records_round_trip_through_the_protocol_vectors() {
     let handler_at = mutations.iter().position(|m| *m == handler);
     let mask_at = mutations.iter().position(|m| *m == mask);
     // The media players' 19 records come after them (two creations, fourteen properties
-    // and three commands), and the web view's 31 after those.
-    let media_records = 19 + 31;
+    // and three commands), then two fonts named by address, the web view's 31 and a list
+    // item's index.
+    let later_records = 19 + 2 + 31 + 1;
     assert_eq!(
         (handler_at, mask_at),
         (
-            Some(mutations.len() - media_records - 2),
-            Some(mutations.len() - media_records - 1)
+            Some(mutations.len() - later_records - 2),
+            Some(mutations.len() - later_records - 1)
         ),
         "the two properties come after every older record, and the media records follow"
     );
