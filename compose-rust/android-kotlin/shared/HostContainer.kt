@@ -46,7 +46,10 @@ import dev.darkpyonix.composerust.ui.node.Node
 import dev.darkpyonix.composerust.ui.node.NodeTable
 import dev.darkpyonix.composerust.ui.node.Children
 import dev.darkpyonix.composerust.ui.node.RenderNode
+import dev.darkpyonix.composerust.ui.NodePress
+import dev.darkpyonix.composerust.ui.NodeSurface
 import dev.darkpyonix.composerust.ui.resolvedShape
+import dev.darkpyonix.composerust.ui.toComposeModifier
 import dev.darkpyonix.composerust.ui.cornerCurve
 import dev.darkpyonix.composerust.ui.withCornerCurve
 import dev.darkpyonix.composerust.ui.weightOf
@@ -100,14 +103,14 @@ internal fun Node.setsOwnShape(): Boolean =
     }
 
 /**
- * The corner this container is drawn with: the one the Host asked for if it asked, and the
- * design system's corner for this kind of container otherwise.
+ * The corner this widget is drawn with: the one the Host asked for if it asked, and
+ * [systemShape], the design system's corner for this kind of widget, otherwise.
  */
-internal fun Node.containerShape(style: ContainerStyle, theme: ResolvedTheme): Shape =
+internal fun Node.containerShape(systemShape: Shape, theme: ResolvedTheme): Shape =
     if (setsOwnShape()) {
         modifiers.resolvedShape(theme)
     } else {
-        style.shape.withCornerCurve(modifiers.cornerCurve())
+        systemShape.withCornerCurve(modifiers.cornerCurve())
     }
 
 /** True when the Host set a resting height of its own, which then replaces the default. */
@@ -155,7 +158,7 @@ internal fun Modifier.containerDecoration(
     role: ContainerRole? = null,
 ): Modifier {
     val shape = (if (node.setsOwnShape()) {
-        node.containerShape(style, theme)
+        node.containerShape(style.shape, theme)
     } else if (overlay) {
         when (role) {
             ContainerRole.Dialog -> theme.overlay?.dialogCornerRadius?.takeIf { it > 0 }?.let { RoundedCornerShape(it.dp) }
@@ -887,15 +890,29 @@ private fun OverflowButton(
     if (read != null) ReportNotAnEntry(bar.id, read, dispatcher)
     val anchor = rememberMenuAnchor(button.id)
     Box(modifier.then(anchor.modifier)) {
+        val press = remember(button.id) { NodePress() }
+        val look = button.buttonLook(theme)
         HostButton(
             button,
             Modifier
                 .focusRequester(buttonRequester)
+                .then(
+                    button.modifiers.toComposeModifier(
+                        button.id,
+                        local,
+                        theme,
+                        clickHandler = button.handler(PropertyKind.OnClick),
+                        widgetSurface = NodeSurface(button.containerShape(look.shape, theme), look.content),
+                        pressColor = look.content,
+                        press = press,
+                    ),
+                )
                 .testTag(barOverflowTestTag(bar.id))
                 .semantics { contentDescription = OVERFLOW_NAME },
             table,
             local,
             theme,
+            press,
         )
         if (state.open && presenter != null && read != null) {
             OsEntryMenu(

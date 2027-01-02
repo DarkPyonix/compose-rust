@@ -6,8 +6,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -27,16 +25,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorProducer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -46,7 +40,6 @@ import androidx.compose.ui.text.style.TextOverflow as ComposeOverflow
 import dev.darkpyonix.composerust.protocol.ButtonKind
 import dev.darkpyonix.composerust.protocol.ButtonVariant
 import dev.darkpyonix.composerust.protocol.ColorRole
-import dev.darkpyonix.composerust.protocol.HostEvent
 import dev.darkpyonix.composerust.protocol.IconRole
 import dev.darkpyonix.composerust.protocol.PropertyKind
 import dev.darkpyonix.composerust.protocol.SpaceRole
@@ -55,9 +48,6 @@ import dev.darkpyonix.composerust.protocol.TypeRole
 import dev.darkpyonix.composerust.design.compositeOver
 import dev.darkpyonix.composerust.design.ensureContrast
 import dev.darkpyonix.composerust.protocol.Modifier as ProtocolModifier
-import dev.darkpyonix.composerust.ui.resolvedShape
-import dev.darkpyonix.composerust.ui.cornerCurve
-import dev.darkpyonix.composerust.ui.withCornerCurve
 import dev.darkpyonix.composerust.design.ButtonStyle
 import dev.darkpyonix.composerust.design.ResolvedTheme
 import dev.darkpyonix.composerust.runtime.EventDispatcher
@@ -67,9 +57,7 @@ import dev.darkpyonix.composerust.ui.node.LocalInheritedTextColor
 import dev.darkpyonix.composerust.ui.node.LocalInheritedTextStyle
 import dev.darkpyonix.composerust.ui.node.Node
 import dev.darkpyonix.composerust.ui.node.NodeTable
-import dev.darkpyonix.composerust.ui.hoverAndFocusRing
-import dev.darkpyonix.composerust.ui.PressScale
-import dev.darkpyonix.composerust.ui.pressFeedback
+import dev.darkpyonix.composerust.ui.NodePress
 import dev.darkpyonix.composerust.ui.floatProp
 import dev.darkpyonix.composerust.ui.groupAlpha
 import dev.darkpyonix.composerust.ui.intProp
@@ -94,33 +82,20 @@ internal fun HostButton(
     table: NodeTable,
     dispatcher: EventDispatcher,
     theme: ResolvedTheme,
-    /** Where the press puts its scale when [modifier] is a node's chain, which draws it. */
-    pressScale: PressScale? = null,
+    /** The press [modifier] hears and draws, which this button answers with its own colours. */
+    press: NodePress?,
 ) {
     val enabled = node.flag(PropertyKind.Enabled, default = true)
-    val handlerId = node.handler(PropertyKind.OnClick)
-    val inMenu = LocalInAMenu.current || node.property(PropertyKind.Checked) != null
+    val inMenu = node.isMenuButton()
     val checked = node.flag(PropertyKind.Checked, default = false)
     val alignStart = inMenu ||
         node.role(PropertyKind.TextAlign, TextAlign.entries.toTypedArray()) == TextAlign.Start
     val kind = node.buttonKind()
-    val style = buttonStyle(node.variant(), kind, theme).let { base ->
-        val entry = if (inMenu) theme.rules.menuEntry(base, theme) else base
-        if (inMenu && node.variant() == ButtonVariant.Text) {
-            entry.copy(
-                container = if (checked) theme.color(ColorRole.SurfaceVariant) else entry.container,
-                content = theme.color(ColorRole.OnSurface),
-            )
-        } else {
-            entry
-        }
-    }
-    val interactions = remember { MutableInteractionSource() }
+    val style = node.buttonLook(theme)
+    val interactions = press?.source ?: remember { MutableInteractionSource() }
     val pressed by interactions.collectIsPressedAsState()
     val hovered by interactions.collectIsHoveredAsState()
     val hoverStyle = node.modifiers.lastOrNull { it is ProtocolModifier.HoverStyle } as? ProtocolModifier.HoverStyle
-    val focusRing = node.modifiers.lastOrNull { it is ProtocolModifier.FocusRing } as? ProtocolModifier.FocusRing
-    val pressStyle = node.modifiers.lastOrNull { it is ProtocolModifier.PressStyle } as? ProtocolModifier.PressStyle
     // A hover style that names a border colour gives the variant's border that colour
     // while the mouse is over the button. A press still shows the pressed border.
     val hoverBorder = hoverStyle?.border?.let { theme.color(it) }
@@ -158,14 +133,7 @@ internal fun HostButton(
     // label instead of staying opaque behind it. The label is the exception: it is drawn
     // again outside the fade, in a colour that keeps its contrast with the faded fill.
     val available = if (enabled) Modifier else Modifier.groupAlpha { style.disabledAlpha }
-    val overlayFocusStack = LocalOverlayFocusStack.current
-    val focusRequester = remember(node.id) { FocusRequester() }
-    val ownShape = node.modifiers.any {
-        it is ProtocolModifier.Shape ||
-            it is ProtocolModifier.ShapeRole ||
-            it is ProtocolModifier.CornerEach
-    }
-    val shape = if (ownShape) node.modifiers.resolvedShape(theme) else style.shape.withCornerCurve(node.modifiers.cornerCurve())
+    val shape = node.containerShape(style.shape, theme)
     val hasExplicitSize = node.modifiers.any {
         it is ProtocolModifier.Size ||
             it is ProtocolModifier.Width ||
@@ -202,34 +170,6 @@ internal fun HostButton(
     // into '보' over '내'. With no soft wrap the label's narrowest width is its whole line.
     val lines = node.intProp(PropertyKind.MaxLines)?.toInt()?.takeIf { it > 0 } ?: 1
 
-    val clickable = if (handlerId == null) {
-        available.then(modifier)
-    } else {
-        // The Host result is not used here: a click that reached a Button is never offered
-        // to anything below it. Indication is null because the design system owns the
-        // feedback, and a ripple is only one system's answer.
-        available.then(modifier)
-            .focusRequester(focusRequester)
-            .onFocusChanged { state -> overlayFocusStack.noteFocused(focusRequester, state.isFocused) }
-            .pressFeedback(
-                interactions, enabled, theme, shape,
-                node.paintProp(PropertyKind.Color)?.let { theme.color(it) } ?: style.content,
-                node.modifiers.lastOrNull { it is dev.darkpyonix.composerust.protocol.Modifier.PressFeedback } as? dev.darkpyonix.composerust.protocol.Modifier.PressFeedback,
-                pressStyle,
-                pressScale,
-            )
-            .hoverable(interactions, enabled)
-            .clickable(
-                interactionSource = interactions,
-                indication = null,
-                enabled = enabled,
-                role = Role.Button,
-            ) { dispatcher.dispatch(HostEvent.Clicked(node.id, handlerId)) }
-            // The hover layer and the keyboard focus ring follow the rules every pressable
-            // container follows, drawn over the fill, the border and the label.
-            .hoverAndFocusRing(interactions, enabled, theme, shape, hoverStyle, focusRing)
-    }
-
     // A Host that named its own Background has already had it applied to this node's
     // modifier chain, so painting the variant's fill here would cover it. The shape, the
     // border, the resting height and the padding still come from the design system: only
@@ -240,7 +180,7 @@ internal fun HostButton(
     // system is active, which answers with its own accent.
     val ownFill = node.setsOwnBackground()
     val decorated = theme.rules
-        .elevation(clickable, elevation, shape, theme)
+        .elevation(available.then(modifier), elevation, shape, theme)
         .clip(shape)
         .then(if (ownFill) Modifier else Modifier.background(container, shape))
         .then(
@@ -411,6 +351,24 @@ internal fun HostButton(
             ) { ButtonLabel() }
         }
     }
+}
+
+/** Whether this button is an entry of a menu, which is drawn as its design system's entries are. */
+@Composable
+private fun Node.isMenuButton(): Boolean = LocalInAMenu.current || property(PropertyKind.Checked) != null
+
+/** How this button looks where it is: its variant and kind, or a menu's entry inside a menu. */
+@Composable
+internal fun Node.buttonLook(theme: ResolvedTheme): ButtonStyle {
+    val base = buttonStyle(variant(), buttonKind(), theme)
+    if (!isMenuButton()) return base
+    val entry = theme.rules.menuEntry(base, theme)
+    if (variant() != ButtonVariant.Text) return entry
+    val checked = flag(PropertyKind.Checked, default = false)
+    return entry.copy(
+        container = if (checked) theme.color(ColorRole.SurfaceVariant) else entry.container,
+        content = theme.color(ColorRole.OnSurface),
+    )
 }
 
 /** The mean of two opposite sides in dp. A side that is not a length counts as none. */
