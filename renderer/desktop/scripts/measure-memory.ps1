@@ -1,281 +1,456 @@
 <#
 .SYNOPSIS
-Measures what a compose-rust application costs in memory on Windows.
+Measures what an application costs in memory on Windows, every process it started included.
 
 .DESCRIPTION
-The companion to measure-memory.sh, which does the same on macOS. The two do not print the
-same metric, because the two systems do not have the same one, and pretending otherwise
-would invite a comparison that means nothing.
+Starts the application -Launches times, one after another, and reads its memory at each of
+the seconds in -At. Every reading is the sum over the process it started and every process
+that one started in turn (a server, a webview's processes), and has all of these:
 
-macOS is measured by physical footprint. The nearest thing here is the PRIVATE WORKING SET:
-the pages this process has in RAM that no other process shares. It is what Task Manager's
-"Memory" column shows, so a number from this script is a number you can see in Task Manager.
-Working set and commit are printed beside it because they answer different questions, and
-because a gap between them is itself a finding.
+  working set          pages in RAM, the ones shared with other processes included
+  private working set  pages in RAM that no other process shares; Task Manager's "Memory" column
+  private bytes        memory this application asked for and the system has promised (commit),
+                       in RAM or not
+  shared               working set without the private part: mostly the code of DLLs. Counted
+                       once for each process that has it
+  GPU dedicated        memory on the graphics card
+  GPU shared           memory of the computer the graphics card uses
 
-The window's size is reported with every sample. The window surface scales with its area,
-so a measurement that does not say how big the window was cannot be compared with anything.
-On macOS this caught a run where the window never reached the size it was asked for and the
-number was 40MB out.
+No single one of them says what an application costs, and the smallest is the one that looks
+best, so the report shows all of them and names the LARGEST as the one to judge by. A value
+that could not be read is written as `unread`, never as 0. GPU memory is unread on a machine
+whose graphics driver does not count it, such as one without a card.
+
+With -Regions the last reading of the first launch also lists what the process's address
+space is made of: each DLL, each mapped file, and its private memory by the size of the piece
+it was asked for in. That needs a 64-bit PowerShell.
+
+Nothing here makes a number smaller: no working set is emptied and nothing is asked of the
+application but to close.
+
+Writes into -Out:
+  samples.json           every reading, and every process of it
+  summary.md             the table, which is also printed
+  regions.txt            with -Regions
+  launch-<n>.out.log     and launch-<n>.err.log, what the application printed on that start
+
+Exits 1 when the application was not running at its first reading, or nothing could be read.
+A high number fails nothing unless -Limit is given.
+
+Works in Windows PowerShell 5.1 and in PowerShell 7, in every display language.
 
 .PARAMETER Exe
-The application to measure. A sample from a release works, and so does
-target\release\examples\memory_probe.exe, which takes DXC_PROBE_WIDTH, DXC_PROBE_HEIGHT and
-DXC_PROBE_ROWS and is the one that isolates what the window costs from what the content
-costs. The probe is an example of the Dioxus adapter, which lives in dioxus-compose
-(https://github.com/DarkPyonix/dioxus-compose), so it is built there; the commands below
-are run in that checkout.
+The application to measure.
 
-.PARAMETER Width
-.PARAMETER Height
-Passed to the probe. Ignored by an application that sets its own window size.
+.PARAMETER Arguments
+What to start it with.
 
-.PARAMETER Rows
-How many rows of six buttons the probe draws. 0 is an empty window.
+.PARAMETER Out
+The directory to write into. Made if missing.
 
-.PARAMETER Settle
-Seconds to wait before the first sample. The renderer finishes starting and the first frame
-lands well before this; shorter measurements have come out low.
+.PARAMETER Title
+The table's heading.
 
-.PARAMETER Samples
-How many samples to take. The median is reported, because one sample lands anywhere.
+.PARAMETER Launches
+How many times to start it. The median of the launches is the number to quote.
+
+.PARAMETER At
+Seconds after each start to read at. 300 after the application came to rest is what it holds
+on to.
+
+.PARAMETER Limit
+The largest value, in MB, that the last reading may have. Over it, or unread, exits 3.
+
+.PARAMETER Regions
+Also list what the address space of each process is made of.
 
 .EXAMPLE
-.\measure-memory.ps1 -Exe .\target\release\examples\memory_probe.exe -Width 800 -Height 600 -Rows 0
-
-.EXAMPLE
-.\measure-memory.ps1 -Exe .\sample-todo.exe
+.\measure-memory.ps1 -Exe .\ember-app.exe -At 10,330 -Launches 3 -Regions
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$Exe,
-    [int]$Width = 800,
-    [int]$Height = 600,
-    [int]$Rows = 0,
-    [int]$Settle = 15,
-    [int]$Samples = 5,
-    [string]$RendererDir
+    [string[]]$Arguments = @(),
+    [string]$Out = 'memory-report',
+    [string]$Title = '',
+    [int]$Launches = 3,
+    [int[]]$At = @(10, 60),
+    [double]$Limit = 0,
+    [switch]$Regions
 )
 
 $ErrorActionPreference = 'Stop'
 
-# GetWindowRect, so the report says how big the window actually was rather than how big it
-# was asked to be. A measurement that cannot say that is not comparable with anything, and
-# on macOS a run once came out 40MB low because the window never reached the size it was
-# given.
-#
-# Declared once per session: the type stays loaded, and Add-Type refuses to define it twice.
-if (-not ('DxcWin32' -as [type])) {
-    Add-Type @'
+if (-not (Test-Path -LiteralPath $Exe -PathType Leaf)) {
+    Write-Host "error: $Exe is not a file"
+    exit 2
+}
+$At = @($At | Sort-Object -Unique)
+if ($Launches -lt 1 -or $At.Count -lt 1 -or $At[0] -lt 1) {
+    Write-Host 'error: -Launches and every second of -At must be at least 1'
+    exit 2
+}
+$Exe = (Resolve-Path -LiteralPath $Exe).Path
+New-Item -ItemType Directory -Force -Path $Out | Out-Null
+$Out = (Resolve-Path -LiteralPath $Out).Path
+if (-not $Title) { $Title = [System.IO.Path]::GetFileName($Exe) }
+
+# The values, in the order the table has them. Judged by the largest of them.
+$columns = @(
+    [ordered]@{ key = 'working_set_kb'; label = 'Working set' },
+    [ordered]@{ key = 'private_working_set_kb'; label = 'Private working set' },
+    [ordered]@{ key = 'private_bytes_kb'; label = 'Private bytes' },
+    [ordered]@{ key = 'shared_kb'; label = 'Shared' },
+    [ordered]@{ key = 'gpu_dedicated_kb'; label = 'GPU dedicated' },
+    [ordered]@{ key = 'gpu_shared_kb'; label = 'GPU shared' }
+)
+
+if (-not ('DxcMemory' -as [type])) {
+    # Windows PowerShell leaves out the library Linq is in; PowerShell 7 has it already and
+    # would leave out everything else if it were named.
+    $library = @{}
+    if ($PSVersionTable.PSVersion.Major -lt 6) { $library.ReferencedAssemblies = 'System.Core' }
+    Add-Type @library -TypeDefinition @'
 using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
-public class DxcWin32 {
+using System.Text;
+
+public static class DxcMemory {
     [StructLayout(LayoutKind.Sequential)]
     public struct RECT { public int Left, Top, Right, Bottom; }
     [DllImport("user32.dll")]
-    public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+    public static extern bool GetClientRect(IntPtr window, out RECT rect);
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct Region {
+        public IntPtr Base, AllocationBase;
+        public uint AllocationProtect;
+        public uint Partition;
+        public IntPtr Size;
+        public uint State, Protect, Type;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct Page { public IntPtr Address; public UIntPtr Flags; }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern IntPtr OpenProcess(uint access, bool inherit, int id);
+    [DllImport("kernel32.dll")]
+    static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll")]
+    static extern IntPtr VirtualQueryEx(IntPtr process, IntPtr address, out Region region, IntPtr length);
+    [DllImport("kernel32.dll", EntryPoint = "K32QueryWorkingSetEx")]
+    static extern bool QueryWorkingSetEx(IntPtr process, [In, Out] Page[] pages, int bytes);
+    [DllImport("kernel32.dll", EntryPoint = "K32GetMappedFileNameW", CharSet = CharSet.Unicode)]
+    static extern int GetMappedFileName(IntPtr process, IntPtr address, StringBuilder name, int length);
+
+    class Sum { public long Committed, Resident, Own; public int Pieces; }
+
+    // What the address space of a process is made of: committed memory, how much of it is in
+    // RAM, and how much of that no other process shares, for each file and, for private
+    // memory, for each size of the pieces it was asked for in.
+    public static string Regions(int id) {
+        IntPtr process = OpenProcess(0x0410, false, id); // query information and read
+        if (process == IntPtr.Zero) return "process " + id + ": unread, error " + Marshal.GetLastWin32Error() + "\n";
+        try {
+            var sums = new Dictionary<string, Sum>();
+            var pieces = new List<KeyValuePair<Region, long[]>>();
+            var sizes = new Dictionary<long, long>();
+            long at = 0;
+            Region region;
+            IntPtr length = new IntPtr(Marshal.SizeOf(typeof(Region)));
+            while (VirtualQueryEx(process, new IntPtr(at), out region, length) != IntPtr.Zero) {
+                long size = region.Size.ToInt64();
+                if (region.State == 0x1000) {
+                    int count = (int)(size / 4096);
+                    var pages = new Page[count];
+                    for (int i = 0; i < count; i++) pages[i].Address = new IntPtr(region.Base.ToInt64() + i * 4096L);
+                    long resident = 0, own = 0;
+                    if (QueryWorkingSetEx(process, pages, count * Marshal.SizeOf(typeof(Page)))) {
+                        foreach (var page in pages) {
+                            ulong flags = page.Flags.ToUInt64();
+                            if ((flags & 1) == 0) continue;
+                            resident += 4096;
+                            if ((flags & 0x8000) == 0) own += 4096;
+                        }
+                    }
+                    pieces.Add(new KeyValuePair<Region, long[]>(region, new[] { size, resident, own }));
+                    long key = region.AllocationBase.ToInt64();
+                    long known;
+                    sizes.TryGetValue(key, out known);
+                    sizes[key] = known + size;
+                }
+                long next = region.Base.ToInt64() + size;
+                if (next <= at) break;
+                at = next;
+            }
+            var counted = new HashSet<long>();
+            foreach (var piece in pieces) {
+                string name;
+                long allocation = piece.Key.AllocationBase.ToInt64();
+                if (piece.Key.Type == 0x20000) {
+                    long whole = sizes[allocation];
+                    string bucket = whole >= 16L << 20 ? "16 MB and more" : whole >= 4L << 20 ? "4 to 16 MB"
+                        : whole >= 1L << 20 ? "1 to 4 MB" : whole >= 256L << 10 ? "256 KB to 1 MB" : "under 256 KB";
+                    name = "private, pieces of " + bucket;
+                } else {
+                    var file = new StringBuilder(1024);
+                    name = GetMappedFileName(process, piece.Key.Base, file, file.Capacity) > 0
+                        ? file.ToString().Substring(file.ToString().LastIndexOf('\\') + 1) : "(no file)";
+                    name = (piece.Key.Type == 0x1000000 ? "image, " : "mapped, ") + name;
+                }
+                Sum sum;
+                if (!sums.TryGetValue(name, out sum)) sums[name] = sum = new Sum();
+                sum.Committed += piece.Value[0];
+                sum.Resident += piece.Value[1];
+                sum.Own += piece.Value[2];
+                if (counted.Add(allocation)) sum.Pieces++;
+            }
+            var text = new StringBuilder();
+            text.AppendLine(string.Format("{0,12} {1,12} {2,12} {3,7}  {4}", "committed kB", "in RAM kB", "own RAM kB", "pieces", "what"));
+            foreach (var kind in new[] { "private", "image", "mapped" }) {
+                var ours = sums.Where(s => s.Key.StartsWith(kind)).ToList();
+                text.AppendLine(Line("all " + kind, ours.Sum(s => s.Value.Committed), ours.Sum(s => s.Value.Resident),
+                    ours.Sum(s => s.Value.Own), ours.Sum(s => s.Value.Pieces)));
+            }
+            foreach (var sum in sums.OrderByDescending(s => s.Value.Resident).Take(60)) {
+                text.AppendLine(Line(sum.Key, sum.Value.Committed, sum.Value.Resident, sum.Value.Own, sum.Value.Pieces));
+            }
+            return text.ToString();
+        } finally {
+            CloseHandle(process);
+        }
+    }
+
+    static string Line(string what, long committed, long resident, long own, int pieces) {
+        return string.Format("{0,12} {1,12} {2,12} {3,7}  {4}", committed / 1024, resident / 1024, own / 1024, pieces, what);
+    }
 }
 '@
 }
 
-# The repository root, found by walking up from this script until the workspace manifest
-# turns up. Cargo puts its output there rather than next to whatever directory you happened
-# to type the command in, which is the first thing that goes wrong when running this.
-$repoRoot = $PSScriptRoot
-while ($repoRoot -and -not (Test-Path (Join-Path $repoRoot 'Cargo.toml'))) {
-    $repoRoot = Split-Path $repoRoot -Parent
-}
-
-$resolved = $null
-foreach ($candidate in @($Exe, (Join-Path $repoRoot $Exe))) {
-    if ($candidate -and (Test-Path $candidate)) { $resolved = (Resolve-Path $candidate).Path; break }
-}
-if (-not $resolved) {
-    Write-Host "no executable at $Exe"
-    if ($repoRoot) {
-        Write-Host ""
-        Write-Host "cargo builds into the workspace root, not the directory you ran it from."
-        Write-Host "The probe is at:"
-        Write-Host "  $repoRoot\target\release\examples\memory_probe.exe"
-        Write-Host "and a sample at:"
-        Write-Host "  $repoRoot\target\release\sample-todo.exe"
-    }
-    exit 1
-}
-$Exe = $resolved
-
-# The renderer is a DLL found on the loader's search path and nowhere else, so an
-# application started without it on PATH prints that it cannot find it and exits. Guessing
-# the path was not good enough: the first attempt checked three likely places, found none
-# of them, and the run died anyway. So this looks for the file itself.
-# The native image is named with a `lib` prefix on every platform, because that is what
-# the import library beside it carries and what the crate links against. Both spellings
-# are accepted so a rename does not turn this into a silent no-match.
-$rendererDlls = @('libcompose_rust_renderer.dll', 'compose_rust_renderer.dll')
-$searched = @()
-$rendererDir = $null
-
-foreach ($candidate in @(
-    $RendererDir,
-    $env:COMPOSE_RUST_RENDERER_DIR,
-    # The build script copies the renderer next to the executables, so the first place to
-    # look is where the executable actually is.
-    (Split-Path $Exe -Parent),
-    (Join-Path $repoRoot 'renderer\build\native-image\dist\bin'),
-    (Join-Path $repoRoot 'renderer\build\native-image\dist\lib')
-)) {
-    if (-not $candidate) { continue }
-    $searched += $candidate
-    foreach ($name in $rendererDlls) {
-        if (Test-Path (Join-Path $candidate $name)) { $rendererDir = $candidate; break }
-    }
-    if ($rendererDir) { break }
-}
-
-# The cache the build script unpacks into. Its version and target are in the path, and
-# hardcoding either goes stale, so the DLL is searched for instead.
-if (-not $rendererDir) {
-    $cacheRoot = Join-Path $env:LOCALAPPDATA 'compose-rust'
-    $searched += "$cacheRoot (searched)"
-    if (Test-Path $cacheRoot) {
-        $found = Get-ChildItem -Path $cacheRoot -Include $rendererDlls -Recurse -File -ErrorAction SilentlyContinue |
-            Select-Object -First 1
-        if ($found) { $rendererDir = $found.DirectoryName }
-    }
-}
-
-if ($rendererDir) {
-    $env:PATH = "$rendererDir;$env:PATH"
-    Write-Host "renderer       $rendererDir"
-
-    # Windows looks in the executable's own directory before anything on PATH, and the
-    # crate's build script copies the renderer it linked against to exactly there. So a
-    # renderer named here loses to that copy, silently, and the measurement is of whatever
-    # was linked rather than of what was asked for.
-    #
-    # The renderer is chosen at build time, not at run time. Saying so is the only useful
-    # thing this can do about it.
-    $besideExe = Split-Path $Exe -Parent
-    if ($rendererDir -ne $besideExe) {
-        $shadowing = $rendererDlls | Where-Object { Test-Path -LiteralPath (Join-Path $besideExe $_) }
-        if ($shadowing) {
-            Write-Host ''
-            Write-Host "a renderer is already sitting next to the executable, and Windows"
-            Write-Host "loads that one before anything on PATH. What you named here will be"
-            Write-Host "ignored. To measure a particular renderer, build against it:"
-            Write-Host ""
-            Write-Host "  `$env:COMPOSE_RUST_RENDERER_DIR = '$rendererDir'"
-            Write-Host "  cargo clean -p compose-rust"
-            Write-Host "  cargo build --release --example memory_probe --features native-renderer"
-            Write-Host ''
+# Every process the application has started so far, by id, with when it was started: an id is
+# used again once its process has ended, and a child outlives the process that started it.
+function Update-Family([hashtable]$Family) {
+    $running = @(Get-CimInstance -ClassName Win32_Process -Property ProcessId, ParentProcessId, CreationDate, Name)
+    do {
+        $found = $false
+        foreach ($one in $running) {
+            $id = [int]$one.ProcessId
+            $parent = [int]$one.ParentProcessId
+            if ($Family.ContainsKey($id) -or -not $Family.ContainsKey($parent)) { continue }
+            if ($null -eq $one.CreationDate -or $one.CreationDate -lt $Family[$parent].started) { continue }
+            $Family[$id] = @{ name = $one.Name; started = $one.CreationDate }
+            $found = $true
         }
+    } while ($found)
+    $alive = @{}
+    foreach ($one in $running) {
+        $id = [int]$one.ProcessId
+        if ($Family.ContainsKey($id) -and $Family[$id].started -eq $one.CreationDate) { $alive[$id] = $one.Name }
     }
-} else {
-    Write-Host ("no " + ($rendererDlls -join ' or ') + " found.")
-    Write-Host "The application will not start without one on PATH. Looked in:"
-    $searched | ForEach-Object { Write-Host "  $_" }
-    Write-Host ''
-    Write-Host 'cargo build prints the directory it unpacked the renderer into. Pass that'
-    Write-Host 'with -RendererDir, or put it on PATH yourself.'
-    exit 1
+    return $alive
 }
 
-$env:DXC_PROBE_WIDTH = $Width
-$env:DXC_PROBE_HEIGHT = $Height
-$env:DXC_PROBE_ROWS = $Rows
-
-Write-Host "starting $Exe"
-$stdout = [System.IO.Path]::GetTempFileName()
-$stderr = [System.IO.Path]::GetTempFileName()
-$process = Start-Process -FilePath $Exe -PassThru `
-    -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-try {
-    Start-Sleep -Seconds $Settle
-    if ($process.HasExited) {
-        Write-Host "the process exited after $Settle seconds with code $($process.ExitCode)."
-        Write-Host "It never got far enough to be measured. What it printed:"
-        Write-Host ""
-        Get-Content $stdout, $stderr -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  $_" }
-        exit 1
+# The system's own counters, read as classes and not by counter name, because the names are
+# translated on a Windows that is not in English.
+function Read-Memory([hashtable]$Alive) {
+    $counted = @{}
+    foreach ($row in @(Get-CimInstance -ClassName Win32_PerfRawData_PerfProc_Process)) {
+        if ($row.Name -ne '_Total') { $counted[[int]$row.IDProcess] = $row }
     }
+    $gpu = @{}
+    $gpuRead = $false
+    try {
+        foreach ($row in @(Get-CimInstance -ClassName Win32_PerfRawData_GPUPerformanceCounters_GPUProcessMemory -ErrorAction Stop)) {
+            if ($row.Name -notmatch '^pid_(\d+)_') { continue }
+            $gpuRead = $true
+            $id = [int]$Matches[1]
+            if (-not $gpu.ContainsKey($id)) { $gpu[$id] = @{ dedicated = 0.0; shared = 0.0 } }
+            $gpu[$id].dedicated += [double]$row.DedicatedUsage
+            $gpu[$id].shared += [double]$row.SharedUsage
+        }
+    } catch {
+        Write-Host "  GPU memory could not be read: $($_.Exception.Message)"
+    }
+    $processes = @()
+    foreach ($id in @($Alive.Keys | Sort-Object)) {
+        $one = [ordered]@{ pid = $id; name = $Alive[$id] }
+        foreach ($column in $columns) { $one[$column.key] = $null }
+        if ($counted.ContainsKey($id)) {
+            $row = $counted[$id]
+            $one.working_set_kb = [math]::Round([double]$row.WorkingSet / 1024)
+            $one.private_working_set_kb = [math]::Round([double]$row.WorkingSetPrivate / 1024)
+            $one.private_bytes_kb = [math]::Round([double]$row.PrivateBytes / 1024)
+            $one.shared_kb = $one.working_set_kb - $one.private_working_set_kb
+        }
+        # A process that never used the graphics card has no row, which is a 0 only where the
+        # card's memory is counted at all.
+        if ($gpu.ContainsKey($id)) {
+            $one.gpu_dedicated_kb = [math]::Round($gpu[$id].dedicated / 1024)
+            $one.gpu_shared_kb = [math]::Round($gpu[$id].shared / 1024)
+        } elseif ($gpuRead) {
+            $one.gpu_dedicated_kb = 0
+            $one.gpu_shared_kb = 0
+        }
+        $processes += , $one
+    }
+    return , $processes
+}
 
-    # The private working set, from the performance counter rather than from the Process
-    # object: PrivateMemorySize64 is commit, which counts pages that were never brought
-    # into RAM, and reads high.
-    $instance = [System.IO.Path]::GetFileNameWithoutExtension($Exe)
-    $privateSamples = @()
-    $workingSamples = @()
-    $commitSamples = @()
-    for ($i = 0; $i -lt $Samples; $i++) {
-        $process.Refresh()
-        $workingSamples += $process.WorkingSet64
-        $commitSamples += $process.PrivateMemorySize64
-        try {
-            $counter = Get-Counter "\Process V2($instance*)\Working Set - Private" -ErrorAction Stop
-            $privateSamples += ($counter.CounterSamples | Select-Object -First 1).CookedValue
-        } catch {
-            # Older builds have no Process V2 counter set. The Process counter is the same
-            # number without the instance disambiguation, which only matters when two of
-            # these are running at once.
-            try {
-                $counter = Get-Counter "\Process($instance)\Working Set - Private" -ErrorAction Stop
-                $privateSamples += ($counter.CounterSamples | Select-Object -First 1).CookedValue
-            } catch {
-                $privateSamples += 0
+# The sum over the processes, or nothing where one of them was not read: a sum that leaves a
+# process out is a smaller number than the truth.
+function Get-Sum($Processes, [string]$Key) {
+    $sum = 0
+    foreach ($one in $Processes) {
+        if ($null -eq $one[$Key]) { return $null }
+        $sum += $one[$Key]
+    }
+    return $sum
+}
+
+function Get-Median($Values) {
+    $sorted = @($Values | Sort-Object)
+    if ($sorted.Count -eq 0) { return $null }
+    $middle = [int][math]::Floor($sorted.Count / 2)
+    if ($sorted.Count % 2) { return $sorted[$middle] }
+    return ($sorted[$middle - 1] + $sorted[$middle]) / 2
+}
+
+function Format-MB($Kb) {
+    if ($null -eq $Kb) { return 'unread' }
+    return ($Kb / 1024).ToString('0.0', [System.Globalization.CultureInfo]::InvariantCulture)
+}
+
+function Close-Family([System.Diagnostics.Process]$Process, [hashtable]$Family) {
+    if (-not $Process.HasExited) {
+        # Asked first, as a person closing the window would; then ended by its id.
+        [void]$Process.CloseMainWindow()
+        if (-not $Process.WaitForExit(5000)) { Stop-Process -Id $Process.Id -Force -ErrorAction SilentlyContinue }
+    }
+    Start-Sleep -Seconds 1
+    foreach ($id in (Update-Family $Family).Keys) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }
+}
+
+$samples = New-Object System.Collections.Generic.List[object]
+$window = 'unknown'
+$notStarted = 0
+
+for ($launch = 1; $launch -le $Launches; $launch++) {
+    $stdout = Join-Path $Out "launch-$launch.out.log"
+    $stderr = Join-Path $Out "launch-$launch.err.log"
+    $start = @{
+        FilePath = $Exe
+        PassThru = $true
+        WorkingDirectory = (Split-Path -Parent $Exe)
+        RedirectStandardOutput = $stdout
+        RedirectStandardError = $stderr
+    }
+    if ($Arguments.Count -gt 0) { $start.ArgumentList = $Arguments }
+    $clock = [System.Diagnostics.Stopwatch]::StartNew()
+    $process = Start-Process @start
+    # Held from the start, or the exit code of a process that ended cannot be read.
+    [void]$process.Handle
+    Write-Host "launch ${launch}: pid $($process.Id)"
+    $family = @{}
+    $root = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId=$($process.Id)"
+    if ($null -ne $root) { $family[$process.Id] = @{ name = $root.Name; started = $root.CreationDate } }
+    try {
+        foreach ($second in $At) {
+            # Looked at on the way, so that a child is known even when what started it is gone.
+            while (($left = $second - $clock.Elapsed.TotalSeconds) -gt 0) {
+                Start-Sleep -Milliseconds ([int](1000 * [math]::Min($left, 2)))
+                if ($left -gt 2) { [void](Update-Family $family) }
+            }
+            $process.Refresh()
+            if ($process.HasExited) {
+                Write-Host "::error title=The application ended::launch $launch (pid $($process.Id)) exited with code $($process.ExitCode) before $second s. What it printed:"
+                Get-Content $stdout, $stderr -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  $_" }
+                $notStarted++
+                break
+            }
+            $alive = Update-Family $family
+            $processes = Read-Memory $alive
+            $sample = [ordered]@{ launch = $launch; at_s = $second; processes = $processes }
+            foreach ($column in $columns) { $sample[$column.key] = Get-Sum $processes $column.key }
+            $samples.Add($sample)
+            $said = @($columns | ForEach-Object { "$($_.label) $(Format-MB $sample[$_.key])" }) -join ', '
+            Write-Host "launch $launch at $second s, $($processes.Count) processes, MB: $said"
+            if ($window -eq 'unknown' -and $process.MainWindowHandle -ne [IntPtr]::Zero) {
+                $rect = New-Object DxcMemory+RECT
+                if ([DxcMemory]::GetClientRect($process.MainWindowHandle, [ref]$rect)) {
+                    $window = "$($rect.Right - $rect.Left)x$($rect.Bottom - $rect.Top) client pixels"
+                }
+            }
+            if ($Regions -and $launch -eq 1 -and $second -eq $At[-1]) {
+                $text = foreach ($id in @($alive.Keys | Sort-Object)) { "== $($alive[$id]), pid $id"; [DxcMemory]::Regions($id) }
+                Set-Content -LiteralPath (Join-Path $Out 'regions.txt') -Value $text -Encoding utf8
             }
         }
-        Start-Sleep -Seconds 1
-    }
-
-    $rect = New-Object DxcWin32+RECT
-    $size = 'unknown'
-    if ($process.MainWindowHandle -ne 0 -and [DxcWin32]::GetWindowRect($process.MainWindowHandle, [ref]$rect)) {
-        $size = "$($rect.Right - $rect.Left)x$($rect.Bottom - $rect.Top)"
-    }
-
-    function Median($values) {
-        $sorted = $values | Sort-Object
-        return $sorted[[int]($sorted.Count / 2)]
-    }
-    $private = Median $privateSamples
-    $working = Median $workingSamples
-    $commit = Median $commitSamples
-
-    Write-Host ''
-    Write-Host "exe            $Exe"
-    Write-Host "window         $size (asked for ${Width}x${Height})"
-    Write-Host "rows           $Rows"
-    Write-Host ("private ws     {0:N1} MB   <- compare this one" -f ($private / 1MB))
-    Write-Host ("working set    {0:N1} MB" -f ($working / 1MB))
-    Write-Host ("commit         {0:N1} MB" -f ($commit / 1MB))
-    if ($private -eq 0) {
-        Write-Host ''
-        Write-Host "the private working set counter was unavailable, so only the two below are real."
-        Write-Host "run this in an elevated shell, or read the Memory column in Task Manager instead."
-    }
-
-    # Always, not only when the process died. An application that comes up with an empty
-    # window is still running, and the reason it drew nothing is in here: the renderer says
-    # so on stderr when it cannot reach the Host's functions. A measurement of a window
-    # that never drew anything is a measurement of nothing, and that has already been
-    # mistaken for a memory number once.
-    $said = Get-Content $stdout, $stderr -ErrorAction SilentlyContinue
-    if ($said) {
-        Write-Host ''
-        Write-Host 'the application said:'
-        $said | ForEach-Object { Write-Host "  $_" }
-    }
-
-    if ($size -ne 'unknown' -and $size -ne "${Width}x${Height}") {
-        Write-Host ''
-        Write-Host "the window is $size and $Width x $Height was asked for."
-        Write-Host "The size travels in the first batch from the Host, so a window that"
-        Write-Host "ignored it is a window that received no batch at all. Nothing was drawn"
-        Write-Host "and this number is not a measurement of an application."
-    }
-} finally {
-    if (-not $process.HasExited) {
-        $process.Kill()
-        $process.WaitForExit(5000) | Out-Null
+    } finally {
+        Close-Family $process $family
     }
 }
+
+$cards = @(Get-CimInstance -ClassName Win32_VideoController | ForEach-Object { $_.Name }) -join ', '
+$system = (Get-CimInstance -ClassName Win32_OperatingSystem)
+$report = [ordered]@{
+    os = "$($system.Caption) $($system.Version)"
+    graphics = $cards
+    application = [System.IO.Path]::GetFileName($Exe)
+    window = $window
+    launches = $Launches
+    readings_s = $At
+    columns = $columns
+    samples = $samples.ToArray()
+}
+Set-Content -LiteralPath (Join-Path $Out 'samples.json') -Value (ConvertTo-Json -InputObject $report -Depth 8) -Encoding utf8
+
+$lines = @("### $Title", '',
+    "- ``$($report.application)``, window $window, $Launches launches, on $($report.os) with $cards",
+    '- MB (1 MB = 1024 kB), the median of the launches with the lowest and highest. Every process the application started is added in', '',
+    "| Reading | Processes | $(@($columns | ForEach-Object { $_.label }) -join ' | ') | Largest |",
+    "|$('---|' * ($columns.Count + 3))")
+$judged = $null
+foreach ($second in $At) {
+    $there = @($samples | Where-Object { $_.at_s -eq $second })
+    $largest = $null
+    $named = 'unread'
+    $cells = foreach ($column in $columns) {
+        $values = @($there | ForEach-Object { $_[$column.key] } | Where-Object { $null -ne $_ })
+        $median = Get-Median $values
+        if ($null -eq $median) { 'unread'; continue }
+        if ($null -eq $largest -or $median -gt $largest) { $largest = $median; $named = $column.label }
+        $spread = $values | Measure-Object -Minimum -Maximum
+        $cell = "$(Format-MB $median) ($(Format-MB $spread.Minimum) to $(Format-MB $spread.Maximum))"
+        if ($values.Count -ne $Launches) { $cell += ", $($values.Count) of $Launches" }
+        $cell
+    }
+    $count = Get-Median @($there | ForEach-Object { $_.processes.Count })
+    $lines += "| +$second s | $count | $($cells -join ' | ') | **$(Format-MB $largest)**, $named |"
+    $judged = $largest
+}
+if ($samples.Count -gt 0) {
+    $last = $samples[$samples.Count - 1]
+    if ($last.processes.Count -gt 1) {
+        $lines += @('', "Each process at +$($last.at_s) s of launch $($last.launch):", '',
+            "| Process | $(@($columns | ForEach-Object { $_.label }) -join ' | ') |", "|$('---|' * ($columns.Count + 1))")
+        foreach ($one in $last.processes) {
+            $lines += "| $($one.name) | $(@($columns | ForEach-Object { Format-MB $one[$_.key] }) -join ' | ') |"
+        }
+    }
+}
+Set-Content -LiteralPath (Join-Path $Out 'summary.md') -Value $lines -Encoding utf8
+$lines | ForEach-Object { Write-Host $_ }
+
+if ($notStarted -gt 0 -or $samples.Count -eq 0) {
+    Write-Host "error: the application did not stay up on $notStarted of $Launches launches"
+    exit 1
+}
+if ($Limit -gt 0 -and ($null -eq $judged -or $judged / 1024 -gt $Limit)) {
+    Write-Host "::error title=Over the memory limit::the largest value at +$($At[-1]) s is $(Format-MB $judged) MB, and the limit is $Limit MB"
+    exit 3
+}
+exit 0

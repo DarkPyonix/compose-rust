@@ -11,10 +11,13 @@
 #   linux    PSS from /proc/<pid>/smaps_rollup (RSS beside it for reference), under Xvfb.
 #            Xvfb has no graphics card, so GL is Mesa's software rasteriser and there is no
 #            driver memory to count; a desktop with a GPU reads differently.
-#   windows  the private working set from the \Process(<name>)\Working Set - Private
-#            counter, or PrivateMemorySize64 where the counter cannot be read (the summary
-#            says which), with the working set beside it. The runner draws with WARP on the
-#            Basic Render Driver at 100% display scale.
+#   windows  the blank window and compose-rust/tests/fixtures/conversation (a long conversation
+#            with code, pictures and two scripts, read through once), each with the working
+#            set, the private working set, private bytes, shared memory and the graphics
+#            card's, over every process the application started, judged by the largest. The
+#            conversation is also read after five minutes at rest, and divided: without one
+#            part of its content at a time, and with the renderer's caches let go of one
+#            after another. The runner draws with WARP, so no graphics driver is counted.
 #
 # A job fails only when the window does not come up (the process is gone at its first
 # reading) or no reading could be made, because a report of nothing must not read as a pass.
@@ -208,9 +211,9 @@ jobs:
           key: ${{ steps.amper-cache.outputs.cache-primary-key }}
 
   windows:
-    name: Blank window memory (Windows, x64)
+    name: Application memory (Windows, x64)
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash
@@ -251,39 +254,101 @@ jobs:
           $bin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
           Write-Output "MSVC tools: $bin"
 
-      - name: Build the blank window against the renderer
+      - name: Build the blank window and the conversation against the renderer
         run: |
           set -euo pipefail
           export DXC_WINDOWS_NATIVE_LIB="$(cygpath -w "$PWD/renderer/build/windows")"
-          cargo build --release --manifest-path compose-rust/tests/fixtures/blank-window/Cargo.toml
+          for fixture in blank-window conversation; do
+            cargo build --release --manifest-path "compose-rust/tests/fixtures/$fixture/Cargo.toml"
+          done
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
+      - name: Build the graphics cost program
+        shell: pwsh
+        run: |
+          cl /nologo /EHsc /O2 /Fo"$env:RUNNER_TEMP\" /Fe"$env:RUNNER_TEMP\windows-graphics-cost.exe" renderer/desktop/scripts/windows-graphics-cost.cpp
+          exit $LASTEXITCODE
+
+      - name: Measure what each part of the window's graphics costs
+        shell: pwsh
+        # As the window makes them, then without one of them at a time.
+        run: |
+          $out = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/memory-report"
+          $orders = @(
+            'window d3d12 queue on12 swapchain d3d11 surfaces texture',
+            'window d3d12 queue on12 surfaces texture',
+            'window d3d12 queue d3d11 surfaces texture',
+            'window d3d12 queue texture'
+          )
+          foreach ($order in $orders) {
+            "== $order" | Tee-Object -Append "$out/graphics-cost.txt"
+            & "$env:RUNNER_TEMP/windows-graphics-cost.exe" @($order -split ' ') | Tee-Object -Append "$out/graphics-cost.txt"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
 
       - name: Measure the blank window
         shell: pwsh
         # The runner has no graphics card; the window takes Windows' software adapter by itself.
         run: |
-          ./.github/scripts/blank-window-memory.ps1 `
+          ./renderer/desktop/scripts/measure-memory.ps1 -Title 'Blank window' -Regions -At 10,60 `
             -Exe compose-rust/tests/fixtures/blank-window/target/release/blank-window.exe `
-            -Out "$env:RUNNER_TEMP/memory-report" -Launches 3
+            -Out "$env:RUNNER_TEMP/memory-report/blank"
           exit $LASTEXITCODE
+
+      - name: Measure the conversation
+        shell: pwsh
+        # It has read itself through and rests well before 60 s; the last reading is after five
+        # minutes in which nothing changed.
+        run: |
+          ./renderer/desktop/scripts/measure-memory.ps1 -Title 'A long conversation' -Regions -At 10,60,360 `
+            -Exe compose-rust/tests/fixtures/conversation/target/release/conversation.exe `
+            -Out "$env:RUNNER_TEMP/memory-report/conversation"
+          exit $LASTEXITCODE
+
+      - name: Divide the conversation's memory by who holds it
+        if: always()
+        shell: pwsh
+        # Without one part of the content at a time, and at the end of each run the renderer lets
+        # go of its caches one after another and says what the process holds after each.
+        run: |
+          $env:DXC_METRICS = 'memory'
+          $env:DXC_MEMORY_RELEASE_AT = '60'
+          $failed = 0
+          $fixtures = 'compose-rust/tests/fixtures'
+          foreach ($left in @('nothing', 'pictures', 'korean', 'reading', 'pictures,korean,reading')) {
+            $env:CONVERSATION_WITHOUT = $left
+            $name = $left -replace ',', '-'
+            ./renderer/desktop/scripts/measure-memory.ps1 -Title "A long conversation, without $left" -Launches 1 -At 55,80 `
+              -Exe "$fixtures/conversation/target/release/conversation.exe" -Out "$env:RUNNER_TEMP/memory-report/without-$name"
+            if ($LASTEXITCODE -ne 0) { $failed = $LASTEXITCODE }
+          }
+          ./renderer/desktop/scripts/measure-memory.ps1 -Title 'Blank window, caches let go of' -Launches 1 -At 55,80 `
+            -Exe "$fixtures/blank-window/target/release/blank-window.exe" -Out "$env:RUNNER_TEMP/memory-report/blank-released"
+          if ($LASTEXITCODE -ne 0) { $failed = $LASTEXITCODE }
+          exit $failed
 
       - name: Write the summary
         if: always()
         run: |
           set -euo pipefail
           out="$(cygpath -u "$RUNNER_TEMP")/memory-report"
-          [[ -f "$out/samples.json" ]] || { echo "no samples.json: the measurement did not get that far" >&2; exit 1; }
-          python -I .github/scripts/blank-window-memory-summary.py "$out/samples.json" \
-            "Blank window memory, Kotlin/Native renderer (Windows, x64)" | tee "$out/summary.md"
           {
-            cat "$out/summary.md"
-            echo "The runner draws with WARP on the Basic Render Driver at 100% display scale, so no graphics driver memory of a real card is counted."
-            echo "Commit ${{ github.sha }}, runner $(powershell -NoProfile -Command '(Get-CimInstance Win32_OperatingSystem).Caption')."
-            echo
-          } >> "$GITHUB_STEP_SUMMARY"
+            for part in blank conversation without-nothing without-pictures without-korean without-reading \
+              without-pictures-korean-reading blank-released; do
+              [[ -f "$out/$part/summary.md" ]] && cat "$out/$part/summary.md" || echo "### $part: not measured"
+              echo
+              if grep -qh 'memory-holders\|memory-breakdown' "$out/$part/launch-1.err.log" 2>/dev/null; then
+                echo '```'
+                grep -h 'memory-holders\|memory-breakdown' "$out/$part/launch-1.err.log"
+                echo '```'
+              fi
+            done
+            echo "### What the window's graphics cost, one part after another"
+            echo '```'
+            cat "$out/graphics-cost.txt" || true
+            echo '```'
+            echo "The runner draws with WARP, Windows' software adapter, so nothing here is a graphics card's driver or memory."
+            echo "Commit ${{ github.sha }}."
+          } | tee "$out/summary.md" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Keep every sample
         if: always()
