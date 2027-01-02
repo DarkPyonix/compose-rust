@@ -132,7 +132,7 @@ nfr9_frame_phases_compiled_out_when_off() {
         fi
         # Names survive mangling as substrings, and a stripped binary keeps its strings.
         if grep -qiE 'frame_phases|FramePhaseRing|FramePhaseRecorder' <<< "$symbols" ||
-            strings "$artifact" | grep -qE 'frame_phases|FramePhaseRing|FramePhaseRecorder'; then
+            strings "$artifact" | grep >/dev/null -cE 'frame_phases|FramePhaseRing|FramePhaseRecorder'; then
             echo "${FUNCNAME[0]}: FAIL $artifact carries frame-phase instrumentation" >&2
             status=1
         fi

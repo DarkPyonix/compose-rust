@@ -240,14 +240,14 @@ dsym_of() {
 # blind profile is a failure and never a pass.
 symbol_visible() {
     local app="$1" dsym
-    if nm -j "$app" 2>/dev/null | grep -q "$describe_symbol"; then
+    if nm -j "$app" 2>/dev/null | grep >/dev/null -c "$describe_symbol"; then
         return 0
     fi
     dsym="$(dsym_of "$app")"
     if [[ -n "$dsym" ]]; then
         local dwarf
         for dwarf in "$dsym"/Contents/Resources/DWARF/*; do
-            nm -j "$dwarf" 2>/dev/null | grep -q "$describe_symbol" && return 0
+            nm -j "$dwarf" 2>/dev/null | grep >/dev/null -c "$describe_symbol" && return 0
         done
     fi
     return 1

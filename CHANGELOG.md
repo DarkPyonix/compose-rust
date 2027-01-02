@@ -118,6 +118,12 @@ A seek sent before the player was ready could be lost. The player now goes to th
 
 Every node made the state of a text field, a media player, a web view, a native view and more, though few nodes use any of it. It is made now when a node first needs it. By calculation that is about 1 KB less for each other node on Kotlin/Native. (#1389)
 
+### A changed value touches only what shows it
+
+A new colour, opacity, offset, size or transform of a node is read where the node is drawn, placed or measured, so the node is not composed again for it. A new weight of a child measures its row again and composes nothing. Each window calls the application once per drawn frame, and a macOS window describes itself to assistive technology once per frame, and only what changed, while something reads it (#1145, #1147, #1151, #1153).
+
+An application that finds Host nodes by test tag sets `DXC_NODE_TEST_TAGS=1`; the renderer no longer tags every node by itself.
+
 ### A video out of view costs nothing to draw
 
 A playing `VideoPlayer` that was scrolled out of view still took and converted every picture, and kept the window drawing at the display's rate. Out of view it plays on, with its sound, its events and its end, and no picture is taken until it can be seen again. An `AudioPlayer` out of view lets the window rest too.

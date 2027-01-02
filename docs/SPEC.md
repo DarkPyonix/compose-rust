@@ -6974,7 +6974,7 @@ Button!("Skip 30s", move || skip.seek_by(Duration::from_secs(30)));
 14. 와이어의 위젯, 속성, 이벤트, 명령이 Rust와 Kotlin에서 같은 바이트로 인코딩되고 디코딩된다. 체크인된 프로토콜 벡터에 덧붙고 기존 레코드는 그대로다(`fr96_media_records_round_trip`).
 15. 재생 중인 노드가 미디어 키의 재생/멈춤으로 멈추고 `MediaStateChanged(Paused)`가 오며, OS의 지금 재생 중 정보에 제목과 길이가 있다(`fr96_media_keys_and_now_playing`). OS 쪽 표시는 대상마다 손으로도 확인한다.
 16. `background=false`인 노드는 앱이 백그라운드로 가면 `Paused`가 오고, `background=true`인 노드는 계속 `Playing`이다(`fr96_background_playback_is_opt_in`, iOS와 Android).
-17. 화면 밖(96.3의 13)의 `VideoPlayer`는 그림을 받지 않고 위치와 끝남을 그대로 보내며, 다시 보이면 그림을 받는다(`fr96_a_video_out_of_view_plays_on_without_its_pictures`). 안 보이는 동안 멈춘 영상은 멈춘 자리의 그림을 그린다(`fr96_a_video_paused_out_of_view_shows_its_last_picture`). 그동안 창은 쉰다(`fr96_a_video_out_of_view_lets_the_window_rest`). 진짜 재생기로도 제때 끝난다(`fr96_a_video_out_of_view_ends_on_time`, Windows와 Linux).
+17. 화면 밖(96.3의 13)의 `VideoPlayer`는 그림을 받지 않고 위치와 끝남을 그대로 보내며, 다시 보이면 그림을 받는다(`fr96_a_video_out_of_view_plays_on_without_its_pictures`). 안 보이는 동안 멈춘 영상은 멈춘 자리의 그림을 그린다(`fr96_a_video_paused_out_of_view_shows_its_last_picture`). 그동안 창은 쉰다(`fr96_a_video_out_of_view_lets_the_window_rest`). 진짜 재생기로도 제때 끝난다(`fr96_a_video_out_of_view_ends_on_time_windows`, `fr96_a_video_out_of_view_ends_on_time_linux`).
 
 손으로 확인하는 것:
 
