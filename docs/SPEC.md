@@ -3851,6 +3851,18 @@ TextField!(value, on_change, label = || Text("이름"), single_line = true);    
   `localhost`의 출처만 허용한다. 허용 밖으로의 이동과 새 창 요청은 막고, 막은 것은 `WebScreenError`가 아니라
   로그 한 줄로 남긴다. `loopback_only`가 true인데 `url`이 루프백이 아니면 열지 않고
   `WebScreenError::OriginNotAllowed`를 돌려준다.
+- **프레임만 더 허용하기 ([leader 승인], 2027-01-02, 이슈 #1443, 요청: Ember #80).** `WebScreen::allow_frame_origin(origin)`은
+  페이지 안의 프레임에만 출처를 더 허용한다. 페이지 자체의 이동, 폼의 전송, 새 창에는 쓰이지 않는다. 기본은 비어 있고,
+  그때 프레임은 페이지와 같은 출처 제한을 받는다.
+  - 받는 꼴은 셋이다: 출처 하나(`https://example.com`), 그 아래 모든 호스트(`https://*.example.com`, `example.com` 자체는
+    들어가지 않는다), 루프백 주소의 모든 포트(`http://127.0.0.1:*`, `http://localhost:*`). 그 밖의 꼴은
+    `WebScreenError::OriginNotAllowed`로 거절한다.
+  - 별표는 맨 앞 한 자리에만 오고, 뒤에는 점이 든 진짜 호스트 이름이 있어야 한다. `https://*`, `https://*.com`,
+    `https://*.co.uk`처럼 여러 주인이 나눠 쓰는 넓은 이름은 거절한다.
+  - `loopback_only`가 true여도 여기 적은 출처의 프레임은 열린다. 앱이 이름을 적어 허용한 것이기 때문이다. 루프백 밖은
+    `https`만 받는다.
+  - 허용한 프레임 안의 문서도 같은 규칙을 받는다. 그 안의 프레임은 자기 출처이거나 허용된 출처여야 하고, 페이지를 허용
+    밖으로 옮기지 못한다.
 - **막은 링크를 앱에 알림 ([leader], 2027-01-02, 요청: Ember #1701).** 핸들의 `on_blocked(FnMut(&WebScreenBlocked))`는
   페이지가 허용 밖으로 이동하려다 막힐 때(링크, 스크립트, 리다이렉트)와 새 창을 청할 때마다 불린다. 앱은 이것으로 링크를
   시스템 브라우저에서 열 수 있다. 툴킷은 스스로 아무것도 열지 않는다.
@@ -3904,6 +3916,8 @@ TextField!(value, on_change, label = || Text("이름"), single_line = true);    
     `new_window`와 `by_user`가 true로 알려진다. 프레임과 폼이 막힌 것은 알려지지 않는다(fr92_android_a_blocked_link_is_reported).
 11. 핸들러는 다음 프레임에 차례대로 불리고, 핸들러 안에서 화면을 닫을 수 있으며, 닫힘보다 먼저 온 알림은 닫힘 신호보다
     먼저 전해진다. 쌓이는 알림은 16개를 넘지 않는다(fr92_a_web_screen_reports_what_it_blocked).
+12. `allow_frame_origin`으로 허용한 출처의 프레임은 열리고, 적지 않은 출처의 프레임과 허용하지 않은 곳으로의 리다이렉트는
+    막힌다. 같은 출처로 페이지를 옮기려 하면 여전히 막힌다(fr92_android_web_screen_allows_named_frames).
 
 
 ### FR-91 앱 수준의 뒤로 가기: `BackRequested` (`Agreed`, 이슈 #302, [leader, 2026-11-22])
