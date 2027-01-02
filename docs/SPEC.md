@@ -5320,7 +5320,7 @@ Rust 테스트와 Kotlin 인터프리터 테스트는 CI의 "Test"에서, 창을
   - 첫 보고 전에는 세 값이 모두 `0.0`입니다. `offset()`과 `max_offset()`이 지금 첫 보고 전에 돌려주는 값과 같습니다. 음수는 `0.0`으로 읽고, 유한하지 않은 값은 그 칸을 바꾸지 않습니다. 뷰포트가 0인 보고를 받으면 `viewport_size()`는 `0.0`입니다.
 
 수용 기준.
-1. `ScrollColumn().scroll_state(&s)`에서 `s.scroll_to(120.0)`을 부르면 렌더러의 스크롤 위치가 120dp로 이동하고, 사용자나 코드가 스크롤한 뒤 `s.offset()`과 `s.max_offset()`이 갱신됩니다(`fr_62_scroll_state_moves_and_reports_offset_and_max`, 그리고 `ScrollChanged`로는 `fr62_scroll_state_container_reports_offset_max_and_viewport_through_scroll_changed`).
+1. `ScrollColumn().scroll_state(&s)`에서 `s.scroll_to(120.0)`을 부르면 렌더러의 스크롤 위치가 120dp로 이동하고, 사용자나 코드가 스크롤한 뒤 `s.offset()`과 `s.max_offset()`이 갱신됩니다(`fr62_scroll_state_container_reports_offset_max_and_viewport_through_scroll_changed`).
 2. `scroll_to(0.0)`을 두 번 연속 불러도 `Count(revision)`가 증가하여 매번 와이어 레코드가 나갑니다(`fr62_scroll_state_sends_target_and_reads_offset_from_scroll_changed`).
 3. `scroll_state`를 붙인 컨테이너는 `OnScrollChanged`를 보내고 `OnRangeRequested`는 보내지 않습니다(`fr62_scroll_state_subscribes_scroll_changed_and_not_range_requested`). `viewport_size()`는 첫 보고 전에 `0.0`이고(`fr62_viewport_size_is_zero_before_the_first_report`), 보고 뒤에는 `ScrollColumn`의 높이(`fr62_viewport_size_reads_the_height_of_a_scroll_column`)와 `ScrollRow`의 폭(`fr62_viewport_size_reads_the_width_of_a_scroll_row`)입니다. 밀도 2와 확대 수준 1에서 720px는 300dp입니다(`fr62_scroll_state_converts_pixels_with_the_density_and_the_app_zoom`). 뷰포트가 0인 보고 뒤에는 `0.0`입니다(`fr62_a_report_with_no_viewport_reads_as_zero`). 운영체제 글자 크기가 1이 아니어도 세 값은 레이아웃 dp 그대로입니다. 표시 배율 1.5, 확대 수준 2에서 글자 크기가 1.0에서 1.3으로 바뀌어 `k`가 움직여도, 같은 보고는 같은 `offset()`, `max_offset()`, `viewport_size()`가 됩니다(`fr62_scroll_state_values_do_not_move_with_the_system_text_size`).
 

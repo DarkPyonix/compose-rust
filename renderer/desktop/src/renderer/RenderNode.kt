@@ -97,7 +97,6 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlin.math.roundToInt
 import dev.darkpyonix.composerust.protocol.ColorRole
 import dev.darkpyonix.composerust.protocol.HostEvent
@@ -154,7 +153,6 @@ import dev.darkpyonix.composerust.foundation.HostImage
 import dev.darkpyonix.composerust.foundation.HostTimePicker
 import dev.darkpyonix.composerust.foundation.HostLazyColumn
 import dev.darkpyonix.composerust.foundation.HostLazyRow
-import dev.darkpyonix.composerust.foundation.NO_FOCUSED_ITEM
 import dev.darkpyonix.composerust.foundation.HostMenu
 import dev.darkpyonix.composerust.foundation.HostPopover
 import dev.darkpyonix.composerust.foundation.HostNativeView
@@ -630,7 +628,7 @@ fun RenderNode(
                 }
             }
             WidgetKind.ScrollColumn -> {
-                val scrollState = rememberHostScrollState(node, dispatcher)
+                val scrollState = rememberHostScrollState(node)
                 val snap = rememberItemStartSnap(node, scrollState, vertical = true)
                 // Under a bar that floats over the page the content ends lower by what the
                 // bar covers, so its last line can be scrolled clear of the bar. The room
@@ -661,7 +659,7 @@ fun RenderNode(
             // state is remembered here, under the node's own key, so a recomposition of the
             // row or of any child leaves the position where the user put it.
             WidgetKind.ScrollRow -> {
-                val scrollState = rememberHostScrollState(node, dispatcher)
+                val scrollState = rememberHostScrollState(node)
                 val snap = rememberItemStartSnap(node, scrollState, vertical = false)
                 Row(
                     modifier = modifier.hostScroll(node, table, scrollState, vertical = false)
@@ -1162,11 +1160,10 @@ private fun Node.usesIntrinsicCrossAxis(table: NodeTable): Boolean {
 
 /**
  * Remembers the Compose [ScrollState] of a [WidgetKind.ScrollColumn] or [WidgetKind.ScrollRow]
- * and wires the Host's optional scroll commands (`Value`, `Determinate`, `Count`) and scroll
- * position reporting (`OnRangeRequested`).
+ * and wires the Host's optional scroll commands (`Value`, `Determinate`, `Count`).
  */
 @Composable
-private fun rememberHostScrollState(node: Node, dispatcher: EventDispatcher): ScrollState {
+private fun rememberHostScrollState(node: Node): ScrollState {
     val state = rememberScrollState()
     val density = LocalDensity.current
     val revision = (node.property(PropertyKind.Count) as? PropertyValue.Integer)?.value ?: 0L
@@ -1176,28 +1173,6 @@ private fun rememberHostScrollState(node: Node, dispatcher: EventDispatcher): Sc
             // and is applied there, once.
             if (node.scroll?.statedRevision == revision) return@LaunchedEffect
             node.statedScroll(state, density)
-        }
-    }
-    val handlerId = node.handler(PropertyKind.OnRangeRequested)
-    if (handlerId != null) {
-        LaunchedEffect(node.id, state, handlerId, density, dispatcher) {
-            snapshotFlow { state.value to state.maxValue }
-                .distinctUntilChanged()
-                .collect { (valuePx, maxPx) ->
-                    val clampedMax = if (maxPx == Int.MAX_VALUE) 0 else maxPx.coerceAtLeast(0)
-                    val offsetDp = with(density) { valuePx.coerceAtLeast(0).toDp().value }
-                    val maxDp = with(density) { clampedMax.toDp().value }
-                    dispatcher.dispatch(
-                        HostEvent.RangeRequested(
-                            node.id,
-                            handlerId,
-                            offsetDp.toBits(),
-                            maxDp.toBits(),
-                            firstVisible = 0,
-                            focused = NO_FOCUSED_ITEM,
-                        ),
-                    )
-                }
         }
     }
     return state
