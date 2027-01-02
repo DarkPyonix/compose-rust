@@ -23,10 +23,9 @@ while IFS= read -r file; do
         # Workflow path filters name the folder without running it.
         hits="$(grep -vE "^[0-9]+:[[:space:]]*-[[:space:]]+'experiments/" <<< "$hits" || true)"
     fi
-    # These describe the folder or skip when it is absent (accessibility-runtime checks
-    # for the file and skips); none of them fails on a tree without it.
+    # These describe the folder or skip when it is absent: none of them fails on a tree without it.
     case "$file" in
-        .github/workflows/release-sync.yml|scripts/tests/renderer/accessibility-runtime.test.sh|scripts/tests/sync-release.test.sh|scripts/tests/core-has-no-dioxus.test.sh|.github/scripts/release/sync-release.sh) continue ;;
+        .github/workflows/release-sync.yml|scripts/tests/sync-release.test.sh|scripts/tests/core-has-no-dioxus.test.sh|.github/scripts/release/sync-release.sh) continue ;;
     esac
     if [[ -n "$hits" ]]; then
         echo "FAIL  $file uses experiments/:"

@@ -39,7 +39,7 @@ for launcher in "${launchers[@]}"; do
         note "$launcher does not forbid running cargo"
     ! grep -q 'Cargo inside your own worktree' "$launcher" ||
         note "$launcher still tells the run that cargo is allowed"
-    for forbidden in 'kotlin build' 'kotlin test' 'native-image'; do
+    for forbidden in 'kotlin build' 'kotlin test'; do
         grep -q "$forbidden" "$launcher" ||
             note "$launcher does not name '$forbidden' among what a run must not do"
     done

@@ -1,23 +1,24 @@
 #!/usr/bin/env bash
-# The macOS renderer draws on the process main thread (8MB stack). A drawing thread the
-# JDK or pthread creates gets the 512KB secondary-thread default, which overflowed in Skia
-# RenderNode recording when a renderer still drew on AWT-EventQueue-0.
+# The macOS renderer draws on the process main thread (8MB stack). A thread made with pthread
+# gets the 512KB secondary-thread default, which overflowed in Skia RenderNode recording when a
+# renderer still drew on a thread of its own.
 #
-# This fails when the entry point stops requiring the main thread, creates its own thread
-# on macOS, or the macOS image build links the toolkit again.
+# This fails when the entry point stops requiring the main thread, or the macOS renderer
+# creates a thread to draw on.
 set -uo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 status=0
 fail() { echo "FAIL: $1"; status=1; }
-entry=renderer/desktop/c/renderer_entry.c
-build=renderer/desktop/scripts/build-native.sh
+entry=renderer/staticlib/src/IosEntryPoints.kt
+link=renderer/staticlib-macos/src/MacosEntryPoints.kt
+api=renderer/macos/src/RendererApi.kt
 
-grep -q 'pthread_main_np()' "$entry" || fail "$entry no longer checks pthread_main_np"
-grep -q 'RUN_NOT_MAIN_THREAD' "$entry" || fail "$entry no longer refuses to run off the main thread"
-if grep -vE '^[[:space:]]*(//|\*|/\*)' "$entry" | grep >/dev/null -c 'pthread_create'; then
-    fail "$entry creates a pthread, which would get a small default stack"
-fi
-code="$(grep -vE '^[[:space:]]*#' "$build")"
-grep -q 'skiko-awt-runtime-' <<< "$code" || fail "$build no longer filters the toolkit runtime out"
-grep -q 'libawt_lwawt\|libjawt' <<< "$code" && fail "$build links the toolkit, whose event thread has a 512KB stack"
+[[ "$(readlink "$link")" == "../../staticlib/src/IosEntryPoints.kt" ]] || fail "$link is not the shared entry point $entry"
+grep -q 'RendererApi.run()' "$entry" || fail "$entry does not enter the renderer through RendererApi.run"
+run="$(sed -n '/fun run(): Int/,/^    }/p;/fun run(): Int =/,/^$/p' "$api")"
+grep -q '!NSThread.isMainThread -> RUN_NOT_MAIN_THREAD' <<< "$run" ||
+    fail "$api no longer refuses to run off the main thread"
+threads="$(grep -rnE 'pthread_create|NSThread\.detach|NSThread\(|detachNewThread' renderer/macos/src --include='*.kt' |
+    grep -vE ':[0-9]+:[[:space:]]*(//|\*|/\*)' || true)"
+[[ -z "$threads" ]] || fail "the macOS renderer creates a thread, which would get a small default stack: $threads"
 exit $status

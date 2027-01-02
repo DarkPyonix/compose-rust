@@ -20,8 +20,7 @@ import dev.darkpyonix.composerust.protocol.PropertyValue
  * to true, and they are the only cheap way to ask: allocation is not visible in the
  * interpreter's output, so without a number here a copy can be added and nothing notices.
  *
- * Measured on the JVM development shell, which is the same bytecode the native image is
- * compiled from. Figures are bytes allocated by this thread, averaged over a run long
+ * Measured on the JVM, over the sources every renderer compiles. Figures are bytes allocated by this thread, averaged over a run long
  * enough that the measurement's own cost disappears.
  */
 class BoundaryCostTest {

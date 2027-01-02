@@ -6,7 +6,7 @@ package java.lang
 /**
  * The handful of JVM names the interpreter sources use, supplied for Kotlin/Wasm.
  *
- * The interpreter is written once, for the desktop native image, and compiled unchanged for
+ * The interpreter is written once, in `desktop/src/`, and compiled unchanged for
  * the browser through the symlinks in `src/shared/`. It is ordinary Compose code apart from
  * these names, which Kotlin/Wasm has no equivalent for.
  *

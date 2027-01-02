@@ -10,7 +10,7 @@
 #   <macos|linux>  which renderer it links, which decides the main dispatcher its scene line
 #                  has to name.
 #
-# Came up means what it means for the native image (smoke-startup.sh): the run exited 0 and
+# Came up means what smoke-startup.sh says: the run exited 0 and
 # printed the window line, the scene line on that platform's main dispatcher, and the first
 # frame line. Everything the run printed is echoed, the renderer's standard error included.
 #
@@ -32,10 +32,6 @@ case "$2" in
         ;;
 esac
 [[ -x "$application" ]] || { echo "error: $application is not an executable" >&2; exit 2; }
-
-# The Kotlin/Native renderers cannot close their own window, so a run told to wait for that
-# would never end. The self-check ends the process itself once the frames are in.
-unset COMPOSE_RUST_AUTOEXIT_MS
 
 status=0
 out="$("$application" --self-check 2>&1)" || status=$?

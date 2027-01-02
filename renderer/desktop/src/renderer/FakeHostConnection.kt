@@ -12,7 +12,7 @@ data class HostResponse(
 
 /**
  * In-memory Host used by previews, the JVM dev shell, and tests. Working on the renderer
- * must not require building the Rust side or a native image.
+ * must not require building the Rust side or a native renderer.
  *
  * It is a fake, not a mock: it behaves like the real Host from the interpreter's point of
  * view - batches arrive on the same call stack, and events are recorded in arrival order.

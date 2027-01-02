@@ -1,38 +1,35 @@
 #!/usr/bin/env bash
-# The GraalVM macOS window puts up one right-click menu, and it is the one Compose asks for.
+# The macOS window puts up one right-click menu, and it is the one Compose asks for.
 #
-# The fork's AppKit window can put up a text edit menu of its own on a right click, once it is
-# given one with setTextMenu. The renderer does not give it one. Its menu comes from Compose's
-# LocalContextMenuRepresentation, which the renderer answers with the system's NSMenu. That
-# path is the one that holds what an application added with ContextMenuDataProvider, and the
-# one an application replaces when it provides a representation or a TextContextMenu of its own.
-# The window's own menu knows neither: armed as well, a right click on a field would bring up
-# two menus, and an application that draws its own would still get the system's beside it.
+# The fork's macOS window can put up a text edit menu of its own on a right click. Compose on
+# this platform already answers a text field's or a selection's menu with the system's NSMenu,
+# and an application that provides a menu of its own replaces that one. The window's own menu
+# knows neither: on as well, a right click on a field would bring up two menus.
 #
-# So this checks that nothing in the renderer arms the window's menu, and that the Compose
-# path is still the one wired in.
+# So this checks that the renderer turns the window's menu off on every window it opens, and
+# that Compose's path to the system's menu is the one turned on.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-renderer="$repo_root/renderer"
+macos="$repo_root/renderer/macos/src"
 fail=0
+fail() { echo "FAIL: $1"; fail=1; }
 
-armed="$(grep -rnE '\bsetTextMenu\b|dxc_native_set_text_menu|AppKitWindowPlatform' \
-    "$renderer"/desktop/src "$renderer"/macos/src 2>/dev/null | grep -v '^\s*//' || true)"
-if [[ -n "$armed" ]]; then
-    echo "FAIL: the renderer arms the window's own text menu, which comes up beside Compose's:"
-    echo "$armed"
-    fail=1
-fi
+grep -q 'editMenuOnRightClick = false' "$macos/MacosWindowBackend.kt" ||
+    fail "leaveRightClickMenuToCompose no longer turns the window's own menu off"
+armed="$(grep -rn 'editMenuOnRightClick = true' "$macos" || true)"
+[[ -z "$armed" ]] || fail "the renderer turns on the window's own text menu, which comes up beside Compose's: $armed"
+# The single window is made in MacosRenderer.kt and the windows of several in
+# MacosWindowBackend.kt, and no other file makes one.
+makers="$(grep -rlE '(=|return) MacosWindow\(' "$macos" | sort | xargs -n1 basename | tr '\n' ' ')"
+[[ "$makers" == "MacosRenderer.kt MacosWindowBackend.kt " ]] ||
+    fail "windows are made in '$makers', which this check does not read"
+for file in MacosRenderer.kt MacosWindowBackend.kt; do
+    grep -qE '^[[:space:]]+[a-z]+\.leaveRightClickMenuToCompose\(\)' "$macos/$file" ||
+        fail "$file makes a window and does not leave its right-click menu to Compose"
+done
+grep -q 'ComposeFoundationFlags.isNewContextMenuEnabled = true' "$macos/MacosRenderer.kt" ||
+    fail "MacosRenderer.kt does not turn on Compose's path to the system's menu"
 
-window="$renderer/desktop/src/AppKitWindow.kt"
-if ! grep -q 'LocalContextMenuRepresentation provides menu' "$window" ||
-   ! grep -q 'NativeContextMenuRepresentation {' "$window"; then
-    echo "FAIL: $window no longer gives Compose's menu representation the system's NSMenu"
-    fail=1
-fi
-
-if [[ "$fail" -ne 0 ]]; then
-    exit 1
-fi
-echo "ok: one right-click menu on the GraalVM macOS window, the one Compose asks for"
+[[ "$fail" -eq 0 ]] || exit 1
+echo "ok: one right-click menu on the macOS window, the one Compose asks for"

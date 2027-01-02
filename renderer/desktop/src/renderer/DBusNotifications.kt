@@ -6,9 +6,8 @@ import dev.darkpyonix.composerust.protocol.NotificationPermission
 /**
  * One connection to the session bus, already authenticated, that carries whole messages.
  *
- * Two renderers open one: the native image on Linux, through a Java socket channel, and the
- * Kotlin/Native renderer, through the C library's socket calls. Everything above this line
- * is the same for both, which is why it is written once here.
+ * The Linux renderer opens one through the C library's socket calls. What is said over it is
+ * written here, apart from the socket, so a test can stand in for the bus.
  */
 interface BusConnection {
     /** Sends one complete message. False when the connection has gone. */

@@ -2,7 +2,7 @@
 # The sample build takes the renderer of the release for its crate version on every desktop
 # platform, Windows included, and builds it only when the release does not carry it. For
 # Windows that needs the release's windows-x64 tarball to be the Kotlin/Native static kit,
-# so this also checks that a tag releases that kit and not the GraalVM DLL.
+# so this also checks that a tag releases that kit and not a renderer DLL.
 #
 # Reads the workflows as text and runs .github/scripts/windows-renderer-is-static.sh on
 # tarballs made here. Builds nothing.

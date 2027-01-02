@@ -61,10 +61,9 @@ import org.thisisthepy.compose.window.windows.Win32NativeWindow
  * A window of this renderer's own on Windows, drawn into with Skia through Direct3D 12 and with
  * no toolkit in between.
  *
- * The Kotlin/Native twin of the native image's `Win32Window.kt`, and the same window: the
- * fork's C opens it, owns the device and the swapchain, translates messages into the shared event
+ * The fork's C opens it, owns the device and the swapchain, translates messages into the shared event
  * record, composes text through IMM32 and answers UI Automation. What is here is what a scene
- * needs from all that, drawn the same way the native image draws it.
+ * needs from all that.
  *
  * The frame that belongs to a resize is drawn from inside the resize. While the reader drags an
  * edge, Windows runs a loop of its own inside the message that began the drag and this thread's

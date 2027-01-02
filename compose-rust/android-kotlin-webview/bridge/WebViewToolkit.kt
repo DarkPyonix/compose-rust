@@ -19,7 +19,7 @@ import org.thisisthepy.compose.window.WebViewOrigins
 //
 // Only a renderer built with web content carries this file: the build copies it into the
 // module beside the platform's hosts (scripts/webview-variant.sh). The desktop module keeps it
-// in its sources for its tests; nothing reaches it there unless the hosts are installed.
+// in its sources for its tests; nothing else reaches it there.
 
 /**
  * The [WebViewHosts] of a platform over the toolkit's [WebViewHost]: one host per window, made

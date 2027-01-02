@@ -10,7 +10,7 @@
 # The two builds differ in two places of a module, both put back when the build ends:
 #   - module.yaml: each `#webview: - <dependency>` line becomes `- <dependency>`;
 #   - src/: the files in the module's `webview/` folder are copied in beside the no-webview
-#     WebViewInstall.kt, wherever under src/ it is (src/ on the desktop modules and iOS,
+#     WebViewInstall.kt, wherever under src/ it is (src/ on the macOS, Linux, Windows and iOS modules,
 #     src/bridge/ on Android), and the one named WebViewInstall.kt takes its place.
 # The output directory records which build it holds in `renderer.features`, which the Host's
 # build script compares with its own `webview` feature.
@@ -84,7 +84,7 @@ webview_variant_mark() {
 # which a renderer refers to when it calls them; the second is the toolkit's webview hosts and
 # the renderer's own adapters over them, which only a build with web content compiles in.
 WEBVIEW_SYSTEM_SYMBOLS='WKWebView|webkit_web_view_|CreateCoreWebView2|ICoreWebView2|GetAvailableCoreWebView2BrowserVersionString'
-WEBVIEW_HOST_SYMBOLS='AppleWebViewHost|WindowsWebViewHost|LinuxWebViewHost|GraalWebViewHost|NativeWebViewHost|ToolkitWebViewHosts|WebViewNodeController|MacosWebViewHosts|WindowsWebViewHosts|LinuxWebViewHosts'
+WEBVIEW_HOST_SYMBOLS='AppleWebViewHost|WindowsWebViewHost|LinuxWebViewHost|NativeWebViewHost|ToolkitWebViewHosts|WebViewNodeController|MacosWebViewHosts|WindowsWebViewHosts|LinuxWebViewHosts'
 
 # Prints the symbol table of the archive $1 with the first tool that can read it: $NM when it
 # is set, then nm, llvm-nm and the aarch64 cross nm. Fails when none can.

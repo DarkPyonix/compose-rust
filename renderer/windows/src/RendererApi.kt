@@ -10,8 +10,8 @@ import kotlinx.cinterop.CPointer
  * What the C entry points call. See `staticlib-windows/src/WindowsEntryPoints.kt` for the
  * symbols themselves and for why they live in a module of their own.
  *
- * The status codes are the desktop shim's codes (`desktop/c/renderer_entry.c`), so a Host
- * reads the same number for the same mistake on every platform.
+ * The status codes are the same on every platform, so a Host reads the same number for the
+ * same mistake.
  *
  * Windows has no main thread to insist on. A window may be created on any thread, and the
  * thread that creates it is the one its messages are delivered to, so this renderer opens

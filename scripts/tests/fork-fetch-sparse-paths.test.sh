@@ -31,7 +31,7 @@ fork="$work/fork"
 git init -q "$fork"
 mkdir -p "$fork/extended/window/common" "$fork/extended/skiko" "$fork/extended/design-systems" "$fork/other"
 echo window > "$fork/extended/window/common/module.yaml"
-echo skiko > "$fork/extended/skiko/build-skiko-static-jvm.sh"
+echo skiko > "$fork/extended/skiko/build-skiko-awt.sh"
 echo tokens > "$fork/extended/design-systems/tokens.txt"
 echo elsewhere > "$fork/other/file.txt"
 git -C "$fork" add -A
@@ -88,7 +88,7 @@ check() {
 }
 
 check fetch-fork-window.sh extended/window common/module.yaml
-check fetch-fork-skiko.sh extended/skiko build-skiko-static-jvm.sh
+check fetch-fork-skiko.sh extended/skiko build-skiko-awt.sh
 if grep -q "sparse-checkout" "$tree/scripts/fetch-design-systems.sh"; then
     check fetch-design-systems.sh extended/design-systems tokens.txt
 fi

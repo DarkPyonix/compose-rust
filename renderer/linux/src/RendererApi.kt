@@ -10,16 +10,15 @@ import kotlinx.cinterop.CPointer
  * What the C entry points call. See `staticlib-linux/src/LinuxEntryPoints.kt` for the symbols
  * themselves and for why they live in a module of their own.
  *
- * The status codes are the desktop shim's codes (`desktop/c/renderer_entry.c`), so a Host reads
- * the same number for the same mistake on every platform.
+ * The status codes are the same on every platform, so a Host reads the same number for the same
+ * mistake.
  *
  * Written again rather than shared with the iOS one, because the thread rule is the opposite
  * shape and the check that enforces it there is Foundation's:
  *
  * - On iOS, `UIApplicationMain` must be called on the process main thread, it installs the main
  *   run loop there, and it never returns. `RendererApi.run` refuses anything else.
- * - On macOS, the shim keeps the process main thread for `NSApplication` and the renderer runs on
- *   a secondary one.
+ * - On macOS, `NSApplication` runs on the process main thread, and the renderer with it.
  * - Here there is no such rule to enforce. X11 has no thread that owns the display server: a
  *   connection belongs to whoever opened it, and this renderer opens one, reads its events and
  *   draws its frames all on the thread that called in. That thread is also the one the Host keeps

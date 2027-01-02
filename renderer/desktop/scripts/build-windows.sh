@@ -206,7 +206,7 @@ compile() {
         die "$source did not compile in MSVC mode"
 }
 # The window and the toasts are the Compose fork's extended/window/windows-shared, at the pinned
-# WINDOW_REVISION: the same C the native image compiles, compiled for MSVC here.
+# WINDOW_REVISION, compiled for MSVC here.
 c_dir="$("$PROJECT_DIR/../scripts/fetch-fork-window.sh")/extended/window/windows-shared/c" ||
     die "could not fetch the window modules from the Compose fork"
 [[ -f "$c_dir/win32_window.c" ]] || die "the pinned fork commit has no extended/window/windows-shared/c/win32_window.c"

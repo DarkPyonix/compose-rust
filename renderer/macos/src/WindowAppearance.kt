@@ -28,7 +28,7 @@ internal fun windowAppearanceFor(scheme: ColorScheme): NSAppearance? = when (sch
  *
  * The several-window path has this from the window manager, which reads each window's
  * theme after every batch. The single window has no manager, so it is told here, through
- * the [WindowSchemeFollower] the native image's AppKit window uses as well: once before
+ * a [WindowSchemeFollower]: once before
  * the first frame and again whenever the theme changes.
  *
  * [apply] is the window's, and is only called when the scheme actually changed: setting

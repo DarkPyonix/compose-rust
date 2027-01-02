@@ -115,8 +115,7 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
         return RendererApi.RUN_FAILED
     }
 
-    // The application's own tree, drawn by the same interpreter the native image path uses.
-    // Nothing in it knows which of the two it is running on, which is the point.
+    // The application's own tree, drawn by the interpreter every platform shares.
     opened = window
     val iconAsset = asked?.icon ?: 0
     val windowIcon = DockIcon(

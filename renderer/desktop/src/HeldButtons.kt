@@ -10,10 +10,8 @@ package dev.darkpyonix.composerust.ui.platform
  * nothing it is pressed on ever sees a whole click, so every button in the window stops
  * working.
  *
- * The native image's window does not have this problem, because every event it records
- * carries `NSEvent.pressedMouseButtons`, the system's own answer, and the scene takes the
- * buttons from that. The Kotlin/Native window sends a press or a release per event, so it
- * writes down what it sent here and asks [stale] before each event and when a menu closes.
+ * The window sends a press or a release per event, so it writes down what it sent here and
+ * asks [stale] before each event and when a menu closes.
  *
  * Keyed by the system's button numbers: 0 primary, 1 secondary, 2 the middle button.
  */

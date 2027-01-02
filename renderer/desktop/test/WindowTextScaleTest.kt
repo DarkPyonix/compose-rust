@@ -11,8 +11,7 @@ import kotlin.test.assertTrue
 /**
  * The system's text size as every desktop window hands it to its scene.
  *
- * The Windows windows (Kotlin/Native and the native image) and the native image's X11 window
- * start from what the window module read when the window opened and follow the text size
+ * A window starts from what the window module read when the window opened and follows the text size
  * events it queues. What the scene gets is `Density(display scale, fontScale = system)`.
  * Reading the setting itself is the window module's, tested in the Compose fork.
  */
@@ -57,7 +56,7 @@ class WindowTextScaleTest {
 
     @Test
     fun fr43_windows_text_size_percent_becomes_the_font_scale() {
-        // What the native image's Win32 window turns the C record's percent into.
+        // What the setting's percent is turned into.
         assertEquals(1.25f, WindowTextScale(TextScale.fromWindowsPercent(125)).value)
         assertEquals(1f, WindowTextScale(TextScale.fromWindowsPercent(0)).value, "an unset slider is 1")
     }

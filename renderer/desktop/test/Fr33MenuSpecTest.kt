@@ -5,17 +5,9 @@
 
 package dev.darkpyonix.composerust.test
 
-import androidx.compose.foundation.ContextMenuItem
-import androidx.compose.foundation.ContextMenuRepresentation
-import androidx.compose.foundation.ContextMenuState
 import androidx.compose.foundation.LocalContextMenuRepresentation
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
@@ -58,13 +50,6 @@ import dev.darkpyonix.composerust.tooling.FakeHostConnection
 import dev.darkpyonix.composerust.ui.node.nodeTestTag
 import dev.darkpyonix.composerust.ui.platform.FrameRequestSource
 import dev.darkpyonix.composerust.ui.platform.LocalFrameRequests
-import dev.darkpyonix.composerust.ui.platform.NativeContextMenuRepresentation
-import dev.darkpyonix.composerust.ui.platform.NativeMenuEntry
-import dev.darkpyonix.composerust.ui.platform.PasteboardClipboard
-import dev.darkpyonix.composerust.ui.platform.WindowClipboardImpl
-import dev.darkpyonix.composerust.ui.platform.WindowClipboardManager
-import java.awt.datatransfer.DataFlavor
-import java.awt.datatransfer.StringSelection
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -72,20 +57,6 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class Fr33MenuSpecTest {
-
-    private class RecordingDrawnRepresentation(
-        private val requests: MutableList<List<NativeMenuEntry>>,
-    ) : ContextMenuRepresentation {
-        @Composable
-        override fun Representation(state: ContextMenuState, items: () -> List<ContextMenuItem>) {
-            if (state.status is ContextMenuState.Status.Open) {
-                LaunchedEffect(state.status) {
-                    requests += items().map { NativeMenuEntry(it.label, it.enabled) }
-                    state.status = ContextMenuState.Status.Closed
-                }
-            }
-        }
-    }
 
     private fun textFieldBatch(): List<Mutation> = listOf(
         Mutation.SetTheme(Theme(DesignSystem.Material3, DesignSystem.Material3, ColorScheme.Light, false)),
@@ -110,11 +81,8 @@ class Fr33MenuSpecTest {
     @Suppress("DEPRECATION")
     @Test
     fun fr33_1_paste_enabled_state_follows_clipboard() = runComposeUiTest {
-        var backing: String? = null
-        val pasteboard = PasteboardClipboard(readText = { backing }, writeText = { backing = it })
-        val clipboard = WindowClipboardImpl(pasteboard)
-        val clipboardManager = WindowClipboardManager(pasteboard)
-        val requests = mutableListOf<List<NativeMenuEntry>>()
+        val clipboard = HeldClipboard()
+        val requests = mutableListOf<List<TextMenuEntry>>()
         var localization: PlatformLocalization? = null
         val frames = FrameRequestSource()
         val connection = FakeHostConnection(textFieldBatch())
@@ -125,8 +93,8 @@ class Fr33MenuSpecTest {
                 LocalFrameRequests provides frames,
                 LocalDensity provides Density(1f),
                 LocalClipboard provides clipboard,
-                LocalClipboardManager provides clipboardManager,
-                LocalContextMenuRepresentation provides RecordingDrawnRepresentation(requests),
+                LocalClipboardManager provides clipboard.manager,
+                LocalContextMenuRepresentation provides ScriptedTextMenu { requests += it; -1 },
             ) {
                 ComposeRustContent(rememberComposeRustHost(connection), Modifier.fillMaxSize())
             }
@@ -135,7 +103,6 @@ class Fr33MenuSpecTest {
         val strings = assertNotNull(localization, "localization must be available")
 
         // Empty (null) clipboard -> Paste disabled.
-        assertFalse(pasteboard.isDataFlavorAvailable(DataFlavor.stringFlavor))
         onNodeWithTag(nodeTestTag(2)).performMouseInput { rightClick(center) }
         waitForIdle()
         val emptyEntries = requests.last()
@@ -143,8 +110,7 @@ class Fr33MenuSpecTest {
         assertFalse(emptyPaste.enabled, "Paste must be disabled when clipboard is empty")
 
         // Non-empty clipboard -> Paste enabled.
-        pasteboard.setContents(StringSelection("hello"), null)
-        assertTrue(pasteboard.isDataFlavorAvailable(DataFlavor.stringFlavor))
+        clipboard.text = "hello"
         onNodeWithTag(nodeTestTag(2)).performMouseInput { rightClick(center) }
         waitForIdle()
         val filledEntries = requests.last()
@@ -152,8 +118,7 @@ class Fr33MenuSpecTest {
         assertTrue(filledPaste.enabled, "Paste must be enabled when clipboard holds text")
 
         // Empty string clipboard -> Paste disabled again.
-        backing = ""
-        assertFalse(pasteboard.isDataFlavorAvailable(DataFlavor.stringFlavor))
+        clipboard.text = ""
         onNodeWithTag(nodeTestTag(2)).performMouseInput { rightClick(center) }
         waitForIdle()
         val clearedEntries = requests.last()
@@ -163,22 +128,11 @@ class Fr33MenuSpecTest {
 
     @Suppress("DEPRECATION")
     @Test
-    fun fr33_1_linux_drawn_text_menu_matches_items_and_enabled_state() {
-        // 1. HostTextField: drawn menu vs native menu produce the same items (Cut, Copy, Paste, Select All)
-        //    in the same order and with identical enabled states as clipboard toggles.
+    fun fr33_1_text_menus_offer_the_same_entries_in_the_same_order() {
+        // 1. A text field: Cut, Copy, Paste and Select All, in that order.
         runComposeUiTest {
-            var backing: String? = "copied"
-            val pasteboard = PasteboardClipboard(readText = { backing }, writeText = { backing = it })
-            val clipboard = WindowClipboardImpl(pasteboard)
-            val clipboardManager = WindowClipboardManager(pasteboard)
-            val drawnRequests = mutableListOf<List<NativeMenuEntry>>()
-            val nativeRequests = mutableListOf<List<NativeMenuEntry>>()
-            val drawn = RecordingDrawnRepresentation(drawnRequests)
-            val native = NativeContextMenuRepresentation { entries ->
-                nativeRequests += entries
-                -1
-            }
-            var useNative by mutableStateOf(false)
+            val clipboard = HeldClipboard("copied")
+            val requests = mutableListOf<List<TextMenuEntry>>()
             var localization: PlatformLocalization? = null
             val frames = FrameRequestSource()
             val connection = FakeHostConnection(textFieldBatch())
@@ -189,8 +143,8 @@ class Fr33MenuSpecTest {
                     LocalFrameRequests provides frames,
                     LocalDensity provides Density(1f),
                     LocalClipboard provides clipboard,
-                    LocalClipboardManager provides clipboardManager,
-                    LocalContextMenuRepresentation provides if (useNative) native else drawn,
+                    LocalClipboardManager provides clipboard.manager,
+                    LocalContextMenuRepresentation provides ScriptedTextMenu { requests += it; -1 },
                 ) {
                     ComposeRustContent(rememberComposeRustHost(connection), Modifier.fillMaxSize())
                 }
@@ -199,47 +153,17 @@ class Fr33MenuSpecTest {
             val strings = assertNotNull(localization)
             val expectedOrder = listOf(strings.cut, strings.copy, strings.paste, strings.selectAll)
 
-            // Non-empty clipboard: drawn vs native match, Paste enabled.
-            onNodeWithTag(nodeTestTag(2)).performMouseInput { rightClick(center) }
-            waitForIdle()
-            useNative = true
-            waitForIdle()
             onNodeWithTag(nodeTestTag(2)).performMouseInput { rightClick(center) }
             waitForIdle()
 
-            assertEquals(1, drawnRequests.size)
-            assertEquals(1, nativeRequests.size)
-            assertEquals(nativeRequests.last(), drawnRequests.last())
-            val labels = drawnRequests.last().map { it.label }
+            assertEquals(1, requests.size, "one right click, one menu")
+            val labels = requests.last().map { it.label }
             assertEquals(expectedOrder, labels.filter { it in expectedOrder })
-            assertTrue(drawnRequests.last().first { it.label == strings.paste }.enabled)
-
-            // Empty clipboard: drawn vs native still match, Paste disabled.
-            backing = null
-            useNative = false
-            waitForIdle()
-            onNodeWithTag(nodeTestTag(2)).performMouseInput { rightClick(center) }
-            waitForIdle()
-            useNative = true
-            waitForIdle()
-            onNodeWithTag(nodeTestTag(2)).performMouseInput { rightClick(center) }
-            waitForIdle()
-
-            assertEquals(nativeRequests.last(), drawnRequests.last())
-            assertFalse(drawnRequests.last().first { it.label == strings.paste }.enabled)
         }
 
-        // 2. SelectionContainer: selecting text and right-clicking offers Copy enabled
-        //    with the same entries in both drawn and native representations.
+        // 2. SelectionContainer: selecting text and right-clicking offers Copy enabled.
         runComposeUiTest {
-            val drawnRequests = mutableListOf<List<NativeMenuEntry>>()
-            val nativeRequests = mutableListOf<List<NativeMenuEntry>>()
-            val drawn = RecordingDrawnRepresentation(drawnRequests)
-            val native = NativeContextMenuRepresentation { entries ->
-                nativeRequests += entries
-                -1
-            }
-            var useNative by mutableStateOf(false)
+            val requests = mutableListOf<List<TextMenuEntry>>()
             var localization: PlatformLocalization? = null
             val frames = FrameRequestSource()
             val connection = FakeHostConnection(selectionContainerBatch())
@@ -249,7 +173,7 @@ class Fr33MenuSpecTest {
                 CompositionLocalProvider(
                     LocalFrameRequests provides frames,
                     LocalDensity provides Density(1f),
-                    LocalContextMenuRepresentation provides if (useNative) native else drawn,
+                    LocalContextMenuRepresentation provides ScriptedTextMenu { requests += it; -1 },
                 ) {
                     ComposeRustContent(rememberComposeRustHost(connection), Modifier.fillMaxSize())
                 }
@@ -268,17 +192,11 @@ class Fr33MenuSpecTest {
 
             onNodeWithTag(nodeTestTag(3)).performMouseInput { rightClick(center) }
             waitForIdle()
-            useNative = true
-            waitForIdle()
-            onNodeWithTag(nodeTestTag(3)).performMouseInput { rightClick(center) }
-            waitForIdle()
 
-            assertEquals(1, drawnRequests.size)
-            assertEquals(1, nativeRequests.size)
-            assertEquals(nativeRequests.last(), drawnRequests.last())
+            assertEquals(1, requests.size)
             val copyEntry = assertNotNull(
-                drawnRequests.last().firstOrNull { it.label == strings.copy },
-                "SelectionContainer context menu must offer Copy: ${drawnRequests.last()}",
+                requests.last().firstOrNull { it.label == strings.copy },
+                "SelectionContainer context menu must offer Copy: ${requests.last()}",
             )
             assertTrue(copyEntry.enabled, "Copy must be enabled when text is selected")
         }

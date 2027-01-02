@@ -10,7 +10,7 @@ import platform.posix.stderr
 /**
  * The handful of JVM names the interpreter sources use, supplied for Kotlin/Native.
  *
- * The interpreter is written once, for the desktop native image, and compiled unchanged here
+ * The interpreter is written once, in `desktop/src/`, and compiled unchanged here
  * through the symlinks in `src/shared/`. These names are declared in `java.lang` so that a
  * shared source writing `import java.lang.System` gets the JDK class on the desktop target and
  * this one here.

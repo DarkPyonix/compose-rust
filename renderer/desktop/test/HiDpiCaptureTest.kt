@@ -15,8 +15,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.darkpyonix.composerust.ui.platform.WindowBackingScale
-import dev.darkpyonix.composerust.ui.platform.WindowTextScale
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
@@ -26,7 +24,6 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 private const val SCENE_W_DP = 160
@@ -277,33 +274,7 @@ class HiDpiCaptureTest {
     }
 
     @Test
-    fun fr82_scale_change_redraws_at_the_new_scale() {
-        val follower = WindowBackingScale(2.0f, WindowTextScale(1.0f))
-        // 200% -> 125%
-        val to125 = assertNotNull(
-            follower.follow((SCENE_W_DP * 1.25f).roundToInt(), (SCENE_H_DP * 1.25f).roundToInt(), 1.25f),
-            "200% -> 125% triggers redraw",
-        )
-        assertEquals(1.25f, to125.density.density)
-        assertEquals(SCENE_W_DP, (to125.size.width / to125.density.density).roundToInt())
-        assertEquals(SCENE_H_DP, (to125.size.height / to125.density.density).roundToInt())
-        // 125% -> 200%
-        val back200 = assertNotNull(
-            follower.follow(SCENE_W_DP * 2, SCENE_H_DP * 2, 2.0f),
-            "125% -> 200% triggers redraw",
-        )
-        assertEquals(2.0f, back200.density.density)
-        assertEquals(SCENE_W_DP, (back200.size.width / back200.density.density).roundToInt())
-        assertEquals(SCENE_H_DP, (back200.size.height / back200.density.density).roundToInt())
-    }
-
-    @Test
     fun fr82_macos_scales_one_and_two() {
-        val follower = WindowBackingScale(1.0f, WindowTextScale(1.0f))
-        val to2x = assertNotNull(follower.follow(SCENE_W_DP * 2, SCENE_H_DP * 2, 2.0f))
-        assertEquals(2.0f, to2x.density.density)
-        val back1x = assertNotNull(follower.follow(SCENE_W_DP, SCENE_H_DP, 1.0f))
-        assertEquals(1.0f, back1x.density.density)
         // Both 1x and 2x renders have exact device-pixel dimensions.
         assertEquals(SCENE_W_DP, renderDiagnostic(1.0f).width)
         assertEquals(SCENE_W_DP * 2, renderDiagnostic(2.0f).width)

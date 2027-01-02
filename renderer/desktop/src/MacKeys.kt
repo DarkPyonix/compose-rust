@@ -13,10 +13,9 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import java.lang.System
 
-// How a key pressed in an AppKit window reaches Compose, written once for both macOS
-// windows: the one the native image opens through C and the Kotlin/Native one. Each of
-// them reads its `NSEvent` and asks the functions here what to do with it, so the two
-// cannot answer the same key differently.
+// How a key pressed in an AppKit window reaches Compose, apart from the window
+// so that it can be checked without one. The window reads its `NSEvent` and asks the functions
+// here what to do with it.
 
 /** The bits of `NSEvent.modifierFlags`, from NSEvent.h. */
 internal object MacModifiers {
@@ -197,11 +196,6 @@ internal object KeyLog {
     fun command(selector: String, handled: Boolean) {
         if (!enabled) return
         line("doCommandBySelector $selector mapped=$handled")
-    }
-
-    fun menu(message: String) {
-        if (!enabled) return
-        line("menu $message")
     }
 
     fun line(text: String) = System.err.println("compose-rust key: $text")

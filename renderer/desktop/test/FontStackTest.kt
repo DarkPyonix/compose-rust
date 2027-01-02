@@ -50,8 +50,8 @@ import org.jetbrains.skia.FontMgr
  * Pretendard: a Korean letter in Latin text has to come from the Korean face the
  * application shipped, not from whichever Korean font the machine happens to have.
  *
- * These run on the desktop renderer's own interpreter, which the GraalVM image and the
- * Kotlin/Native renderers for macOS, Linux and Windows all compile from the same files.
+ * These run on the desktop renderer's own interpreter, which the
+ * renderers for macOS, Linux and Windows all compile from the same files.
  */
 @OptIn(ExperimentalTestApi::class)
 class FontStackTest {

@@ -254,7 +254,7 @@ internal class LinuxWindow private constructor(
     private val scene: ComposeScene = sceneFrames.scene
 
     init {
-        // How far the start got, in the words the native image's window uses: the window is
+        // How far the start got, in the words every renderer uses: the window is
         // open and the scene is made, at the size and density it was made with.
         val opened = x11.measure()
         WindowStartReport.windowOpened(opened.width, opened.height, opened.scale)

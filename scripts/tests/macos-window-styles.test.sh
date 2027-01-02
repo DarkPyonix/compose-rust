@@ -1,34 +1,31 @@
 #!/usr/bin/env bash
-# Both macOS title bar styles, opened as real windows, measured the way each renderer
-# measures them.
+# Both macOS title bar styles, opened as real windows and measured.
 #
 # A window can ask for the plain title bar (no toolbar) or the toolbar one. macOS gives the
 # two different corner radii, bar heights and button positions, and every one of those
-# numbers is the system's. The renderers read the bar and the buttons from the window
+# numbers is the system's. The renderer reads the bar and the buttons from the window
 # instead of keeping a design system constant, because a constant is right for one style on
 # one release. AppKit reports no corner radius through a public API, and a private key is
 # rejected by Mac App Store review, so the radius comes from the fork's table keyed by style
 # and release (MacosCornerRadius.kt), and the fork's corner check measures the corner the
 # system draws on screen against it.
 #
-# Both windows are the Compose fork's (extended/window), fetched at the pinned revision.
-# The native image's window is `appkit_window.m`. The Kotlin/Native one is `MacosWindow.kt`,
-# which this script cannot compile, so its `applyChrome` is checked line for line against
-# the window built here in its place. Each style is opened twice, once by the C window and
-# once the Kotlin/Native way, and the two must report the same geometry: frame height,
-# the height below the bar, where the buttons start and end, and whether it has a toolbar.
+# The window is the Compose fork's `MacosWindow.kt` (extended/window), read at the pinned
+# revision. This script cannot compile it, so its `applyChrome` is checked line for line against
+# the window built here in its place. Each style is opened once and has to differ from the other
+# the way the system says: frame height, the height below the bar, where the buttons start and
+# end, and whether it has a toolbar.
 set -uo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 fork_window="$("$repo_root/scripts/fetch-fork-window.sh")/extended/window" ||
     { echo "FAIL: could not fetch the fork's window modules"; exit 1; }
-source_dir="$fork_window/graalvm/graalvm-macos/native"
 native_kt="$fork_window/native/macos/src/org/thisisthepy/compose/window/macos/MacosWindow.kt"
 chrome_kt="$repo_root/renderer/desktop/src/MacosWindowChrome.kt"
 status=0
 fail() { echo "FAIL: $1"; status=1; }
 
-for file in "$source_dir/appkit_window.m" "$native_kt" "$chrome_kt"; do
+for file in "$native_kt" "$chrome_kt"; do
     [[ -f "$file" ]] || { echo "FAIL: $file is missing"; exit 1; }
 done
 
@@ -78,14 +75,27 @@ work="$(mktemp -d "$repo_root/.scratch/macos-window-styles.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
 cat > "$work/styles.m" <<'EOF'
-#include "appkit_window.m"
+#import <AppKit/AppKit.h>
+#include <stdio.h>
 
-// What each renderer measures: the four numbers it hands macosWindowCaption, and whether
+// What is measured: the frame, the height below the bar, the buttons' ends, and whether
 // the window has a toolbar, which with the release picks the corner radius from the table.
 struct geometry { float frame, layout, close, zoom, toolbar; };
 
-// The Kotlin/Native window: its style mask, then MacosWindow.kt's applyChrome.
-static struct geometry kotlin_native(int toolbar) {
+// Gives the window server and the run loop a turn, as the renderer's own loop does.
+static void pump(double seconds) {
+    NSDate *until = [NSDate dateWithTimeIntervalSinceNow:seconds];
+    NSEvent *event;
+    while ((event = [NSApp nextEventMatchingMask:NSEventMaskAny
+                                       untilDate:until
+                                          inMode:NSDefaultRunLoopMode
+                                         dequeue:YES])) {
+        [NSApp sendEvent:event];
+    }
+}
+
+// The window: its style mask, then MacosWindow.kt's applyChrome.
+static struct geometry open_window(int toolbar) {
     NSWindow *window = [[NSWindow alloc]
         initWithContentRect:NSMakeRect(0, 0, 480, 640)
                   styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskMiniaturizable |
@@ -105,7 +115,7 @@ static struct geometry kotlin_native(int toolbar) {
         window.toolbar = nil;
     }
     [window orderFront:nil];
-    dxc_native_pump(0.1);
+    pump(0.1);
     NSButton *close = [window standardWindowButton:NSWindowCloseButton];
     NSButton *zoom = [window standardWindowButton:NSWindowZoomButton];
     struct geometry g = {
@@ -119,35 +129,14 @@ static struct geometry kotlin_native(int toolbar) {
     return g;
 }
 
-// The native image's window, built by appkit_window.m from the same chrome.
-static int native_image(int toolbar, struct geometry *g) {
-    dxc_native_window_chrome(1, 1, 1, toolbar);
-    struct dxc_native_window native = {0};
-    if (dxc_native_window_open("title bar styles", 480, 640, &native) != 0) return 1;
-    dxc_native_pump(0.1);
-    float out[7];
-    dxc_native_window_title_bar(native.view, out);
-    *g = (struct geometry){out[0], out[1], out[2], out[3], out[4]};
-    [(__bridge NSWindow *)native.window close];
-    return 0;
-}
-
 int main(void) {
     @autoreleasepool {
+        [NSApplication sharedApplication];
         const char *names[] = {"simple", "toolbar"};
-        struct geometry c[2], k[2];
         for (int toolbar = 0; toolbar < 2; toolbar++) {
-            if (native_image(toolbar, &c[toolbar]) != 0) {
-                puts("SKIP this machine has no Metal device to open the window with");
-                return 3;
-            }
-            k[toolbar] = kotlin_native(toolbar);
-            printf("%s c %.1f %.1f %.1f %.1f %.1f k %.1f %.1f %.1f %.1f %.1f\n",
-                   names[toolbar],
-                   c[toolbar].frame, c[toolbar].layout, c[toolbar].close, c[toolbar].zoom,
-                   c[toolbar].toolbar,
-                   k[toolbar].frame, k[toolbar].layout, k[toolbar].close, k[toolbar].zoom,
-                   k[toolbar].toolbar);
+            struct geometry g = open_window(toolbar);
+            printf("%s %.1f %.1f %.1f %.1f %.1f\n",
+                   names[toolbar], g.frame, g.layout, g.close, g.zoom, g.toolbar);
         }
         printf("os %ld\n", (long)NSProcessInfo.processInfo.operatingSystemVersion.majorVersion);
         return 0;
@@ -155,31 +144,23 @@ int main(void) {
 }
 EOF
 
-cc -Wno-deprecated-declarations -fobjc-arc -fblocks -I "$source_dir" \
-    "$work/styles.m" -framework AppKit -framework Carbon -framework CoreGraphics \
-    -framework Metal -framework QuartzCore -o "$work/styles" ||
+cc -Wno-deprecated-declarations -fobjc-arc -fblocks \
+    "$work/styles.m" -framework AppKit -o "$work/styles" ||
     { echo "FAIL: the probe did not compile"; exit 1; }
 
 run_status=0
 output="$("$work/styles")" || run_status=$?
 echo "$output"
-if [[ $run_status -eq 3 ]]; then
-    [[ $status -eq 0 ]] && echo "skipped the windows: ${output#SKIP }"
-    exit $status
-fi
 [[ $run_status -eq 0 ]] || { echo "FAIL: the probe exited $run_status"; exit 1; }
 
-read -r _ _ s_frame s_layout s_close s_zoom s_toolbar _ ks_frame ks_layout ks_close ks_zoom ks_toolbar \
-    <<< "$(grep '^simple ' <<< "$output")"
-read -r _ _ t_frame t_layout t_close t_zoom t_toolbar _ kt_frame kt_layout kt_close kt_zoom kt_toolbar \
-    <<< "$(grep '^toolbar ' <<< "$output")"
+read -r _ s_frame s_layout s_close s_zoom s_toolbar <<< "$(grep '^simple ' <<< "$output")"
+read -r _ t_frame t_layout t_close t_zoom t_toolbar <<< "$(grep '^toolbar ' <<< "$output")"
 os="$(sed -n 's/^os //p' <<< "$output")"
 
-# fr19_7_both_paths_open_the_same_window_per_style
-[[ "$s_frame $s_layout $s_close $s_zoom $s_toolbar" == "$ks_frame $ks_layout $ks_close $ks_zoom $ks_toolbar" ]] ||
-    fail "fr19_7 the simple title bar differs between the native image and Kotlin/Native windows"
-[[ "$t_frame $t_layout $t_close $t_zoom $t_toolbar" == "$kt_frame $kt_layout $kt_close $kt_zoom $kt_toolbar" ]] ||
-    fail "fr19_7 the toolbar title bar differs between the native image and Kotlin/Native windows"
+# fr19_7_the_buttons_are_on_the_window_in_both_styles
+awk -v sc="$s_close" -v sz="$s_zoom" -v tc="$t_close" -v tz="$t_zoom" \
+    'BEGIN { exit !(sc > 0 && sz > sc && tc > 0 && tz > tc) }' ||
+    fail "fr19_7 a style opens without its buttons ($s_close to $s_zoom, $t_close to $t_zoom)"
 
 # fr19_7_the_content_top_follows_the_style
 awk -v t="$t_frame" -v tl="$t_layout" -v s="$s_frame" -v sl="$s_layout" \
@@ -216,5 +197,5 @@ if [[ "${os:-0}" -ge 26 ]]; then
         fail "fr19_7 on macOS $os the toolbar window's buttons are not further in"
 fi
 
-[[ $status -eq 0 ]] && echo "both title bar styles open the same window on both macOS paths: ok"
+[[ $status -eq 0 ]] && echo "both title bar styles open the window the system describes: ok"
 exit $status

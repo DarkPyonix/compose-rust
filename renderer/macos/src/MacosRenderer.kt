@@ -105,7 +105,7 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     // links answers it on this platform with an `NSMenu` holding Compose's own items. The
     // old path has no such place here and draws a menu of its own, which came up beside
     // the one the window put up, two menus for one click. The window puts up none now,
-    // so the one that appears is the system's, the same one the native image shows.
+    // so the one that appears is the system's.
     ComposeFoundationFlags.isNewContextMenuEnabled = true
 
     // The interface face, before the Host starts: every piece of text drawn after this reads
@@ -251,7 +251,7 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     window.routeFileDrops { 0 }
     configureSingleMacosWindow(window, asked)
 
-    // How far the start got, in the words the native image's window uses. The scene was
+    // How far the start got, in the words every renderer uses. The scene was
     // made with the window, but its size and density are the screen's, which are known only
     // now that the window is on one. The frame is the window's to report, and the first one
     // was drawn as the content was set: that is the frame the report names.
@@ -365,8 +365,8 @@ internal fun startSingleWindowTurns(window: MacosWindow, osMenu: MacosOsMenuLoop
  */
 internal fun singleMacosWindow(host: ComposeRustHost): MacosWindow {
     val asked = host.table.window
-    // How the title bar is built, by the same decision the native image's window takes, so
-    // both macOS renderers have the same corners and start the content at the same height.
+    // How the title bar is built, by the decision the windows of a several-window application
+    // take too, so both have the same corners and start the content at the same height.
     val chrome = MacosWindowChrome.of(
         chrome = asked?.chrome ?: Chrome.Modern,
         titleBar = asked?.titleBar ?: TitleBar.Normal,

@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.toAwtImage
@@ -13,11 +12,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
-import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.window.WindowDraggableArea
 import androidx.compose.ui.window.application
-import kotlinx.coroutines.delay
-import dev.darkpyonix.composerust.runtime.ComposeRustContent
 import dev.darkpyonix.composerust.runtime.asksForWindowMaterial
 import dev.darkpyonix.composerust.runtime.HostConnection
 import androidx.compose.ui.window.rememberWindowState
@@ -25,20 +21,10 @@ import androidx.compose.ui.unit.DpSize
 import dev.darkpyonix.composerust.protocol.Chrome
 import dev.darkpyonix.composerust.runtime.ComposeRustHost
 import dev.darkpyonix.composerust.runtime.rememberStartedComposeRustHost
-import dev.darkpyonix.composerust.runtime.rememberComposeRustHost
 import dev.darkpyonix.composerust.runtime.LocalSystemDarkObserver
 import dev.darkpyonix.composerust.runtime.LocalWindowActions
 import dev.darkpyonix.composerust.runtime.windowTitle
 
-/**
- * Runs the renderer's Compose application on the calling thread until its window closes.
- *
- * The window draws the interpreted Host tree and nothing else: every widget on screen comes
- * from the mutation batches `connection` streams.
- *
- * `exitProcessOnExit` is off because the process belongs to the Rust host: closing the
- * window must return control to it, not terminate it.
- */
 /**
  * Runs [work] on AWT's event thread and waits for it.
  *
@@ -53,15 +39,17 @@ private fun onEventThread(work: () -> Unit) {
     }
 }
 
-internal fun runRenderer(
-    autoExitMillis: Long? = null,
-    connection: () -> HostConnection,
-) {
+/**
+ * Runs the JVM development shell on the calling thread until its window closes.
+ *
+ * The window draws the interpreted Host tree and nothing else: every widget on screen comes
+ * from the mutation batches `connection` streams.
+ */
+internal fun runRenderer(connection: () -> HostConnection) {
     // The Host is started before there is a window, because what the window should look
     // like is in the first batch and a window cannot be told afterwards: whether it is
-    // decorated is settled when it is created. `compose_rust_host_init` answers with
-    // that batch, so asking early costs nothing and needs no argument on any boundary
-    // function.
+    // decorated is settled when it is created. Starting the Host answers with that batch,
+    // so asking early costs nothing.
     // Before the first frame, because every piece of text drawn after this reads it.
     dev.darkpyonix.composerust.design.installPlatformUiFamily()
     dev.darkpyonix.composerust.ui.installFileDrop()
@@ -78,12 +66,9 @@ internal fun runRenderer(
     // Started on the thread the window will be driven from, which is not the thread this
     // function was called on.
     //
-    // The boundary is a direct call on one thread and the Host keeps its state there,
-    // in storage that belongs to that thread and to no other. This entry point runs on the thread the C shim created for the renderer, and
-    // Compose then drives the window from AWT's event thread, so a Host started here had
-    // no state anywhere the application would later call it from: the first batch drew,
-    // and after that every click, key and report came back refused with the status that
-    // means "not initialised on this thread". A calculator drew and could not count.
+    // The boundary is a direct call on one thread, the one the Host is started on, and
+    // Compose drives the window from AWT's event thread. A Host started here instead would
+    // refuse every click, key and report that comes after the first batch.
     //
     // invokeAndWait rather than invokeLater, because what the window should look like is
     // in the batch this produces and the window is built from it on the next line.
@@ -95,7 +80,7 @@ internal fun runRenderer(
         // would already have refused that, so this is the ordinary modern case.
         else -> WindowChrome.Modern
     }
-    runRendererWithHost(host, asked, chrome, autoExitMillis)
+    runRendererWithHost(host, asked, chrome)
 }
 
 /** How long the surface is asked to stay transparent while the window settles. */
@@ -106,8 +91,7 @@ private fun runRendererWithHost(
     host: ComposeRustHost,
     asked: dev.darkpyonix.composerust.protocol.Window?,
     chrome: WindowChrome,
-    autoExitMillis: Long?,
-) = application(exitProcessOnExit = false) {
+) = application {
     // Undecorated only where the system will not let the window keep its frame and give
     // up the bar. macOS makes the real bar transparent; Windows keeps the frame and hands
     // the caption strip to the client area. Linux has neither, so the whole decoration
@@ -226,14 +210,6 @@ private fun runRendererWithHost(
             WindowIcon.use(icon?.toAwtImage())
         }
 
-        // The tracing agent writes its output only on a clean shutdown, so unattended
-        // metadata collection needs the window to close by itself.
-        autoExitMillis?.let { timeout ->
-            LaunchedEffect(Unit) {
-                delay(timeout)
-                exitApplication()
-            }
-        }
         // Compose's own reading of the system appearance is taken once on this platform, so
         // the window is given one that keeps looking. It is provided here, around this
         // window's content, rather than stored anywhere a later composition could inherit

@@ -13,7 +13,7 @@ import kotlinx.cinterop.toKString
 /**
  * A measurement of what the collector does to a live resize, asked for with DXC_METRICS=1.
  *
- * The Kotlin/Native twin of the native image's GcExperiment. Three seconds in it reports
+ * Three seconds in it reports
  * the heap, dirties it the way a session of use does, then takes the window through 100
  * sizes in one scripted drag, printing for every frame drawn during it how long it took and
  * how many collections ran, read from the runtime's own record of its last collection.

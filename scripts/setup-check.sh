@@ -102,25 +102,9 @@ case "$uname_s" in
         ;;
 esac
 
-# --- Optional legacy native-image toolchain ---------------------------------
-# Every shipped desktop platform (macOS, Linux, and Windows) uses the AWT-free
-# Kotlin/Native static renderer, which links no AWT and carries no Java runtime.
-# Neither the Rust development loop nor any shipped desktop renderer needs GraalVM
-# native-image. If GRAALVM_HOME is explicitly set, check that it points at a real
-# native-image binary so a broken override is caught early.
-graalvm_home="${GRAALVM_HOME:-}"
-if [[ -n "$graalvm_home" ]]; then
-    if [[ ! -x "$graalvm_home/bin/native-image" ]]; then
-        fail "GRAALVM_HOME=$graalvm_home has no bin/native-image" \
-             "GRAALVM_HOME is optional (the shipped desktop renderer is Kotlin/Native)," \
-             "but when set it must point at a JDK with bin/native-image." \
-             "fix: unset GRAALVM_HOME, or point it at a valid GraalVM installation"
-    else
-        ok "optional native-image: $graalvm_home/bin/native-image"
-    fi
-else
-    ok "desktop renderer path: Kotlin/Native (no GraalVM or AWT required)"
-fi
+# Every shipped desktop renderer is a Kotlin/Native static archive, which links no Java toolkit
+# and carries no Java runtime.
+ok "desktop renderer path: Kotlin/Native (no Java runtime required)"
 
 # --- The patched Compose ----------------------------------------------------
 # What the Kotlin/Native desktop renderer cannot be built without. It resolves Compose

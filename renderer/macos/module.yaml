@@ -1,18 +1,13 @@
-# The renderer for macOS, without a virtual machine in it (SPEC NFR-4).
+# The renderer for macOS, without a virtual machine in it.
 #
-# The same renderer the desktop native image builds, compiled for the platform directly:
+# The same renderer every desktop system has, compiled for the platform directly:
 # `src/shared/` holds symlinks into `desktop/src/`, so there is one copy of the interpreter
 # and one copy of the generated protocol. The boundary is the iOS one, which is Kotlin
 # native and POSIX and names nothing of either platform, so it is shared rather than
 # written twice.
 #
-# What this is for: the desktop image carries a Java runtime, and most of what it weighs is
-# that runtime rather than anything drawn. Compose publishes this target, so on this
-# platform none of it is needed.
-#
 # The window itself, AppKit and the Metal surface, is the fork's `extended/window/native/macos`
-# module; this module draws the renderer's content in it. Windows has no such target and keeps
-# the native image path.
+# module; this module draws the renderer's content in it.
 product:
   type: lib
   platforms: [ macosArm64 ]

@@ -14,10 +14,8 @@ import dev.darkpyonix.composerust.runtime.windowTitle
 /**
  * Runs the renderer's Compose application. This is what `compose_rust_renderer_run` calls.
  *
- * The window is the Compose fork's `extended/window/windows-shared`, the one the native image
- * opens on this platform too,
- * linked into the application's own executable beside this renderer. What differs from the
- * native image is what is not here: no Java runtime and no toolkit underneath.
+ * The window is the Compose fork's `extended/window/windows-shared`, linked into the
+ * application's own executable beside this renderer.
  *
  * Returns when the window closes, or for an application of several windows when the last of
  * them is removed (see [runMultiWindow]).
@@ -97,7 +95,7 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     // window for every `Window` node and a loop of its own; what follows is the window of an
     // application that has one, and is as it always was.
     if (asked?.mode == WindowMode.Windows) return runMultiWindow(host)
-    // Who draws the caption, as the application asked and as the native image does: with
+    // Who draws the caption, as the application asked: with
     // Chrome.System the system's caption, otherwise the window gives the caption strip to
     // the content, which draws the title and the three buttons in it.
     val systemChrome = asked?.chrome == dev.darkpyonix.composerust.protocol.Chrome.System

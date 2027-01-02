@@ -16,7 +16,6 @@ import dev.darkpyonix.composerust.protocol.Window
 import dev.darkpyonix.composerust.protocol.WindowMode
 import dev.darkpyonix.composerust.runtime.ComposeRustHost
 import dev.darkpyonix.composerust.runtime.HostConnection
-import dev.darkpyonix.composerust.runtime.WindowCaption
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -88,9 +87,9 @@ private fun textChild(parent: Int, id: Int, label: String): List<Mutation> = lis
     Mutation.Insert(parent, id, APPEND),
 )
 
-class GraalVmSingleWindowTest {
+class SingleWindowTest {
     @Test
-    fun fr53_9_graalvm_single_window_renders_first_window_and_reports_unavailable_for_second() = runComposeUiTest {
+    fun fr53_9_single_window_renders_first_window_and_reports_unavailable_for_second() = runComposeUiTest {
         val connection = SingleWindowTestConnection(
             listOf(setWindowMode()) +
                 windowNode(1) +
@@ -102,7 +101,7 @@ class GraalVmSingleWindowTest {
         host.start(FrameRequestSource())
 
         setContent {
-            NativeWindowContent(host, WindowCaption.None, actions = null)
+            SingleWindowHostContent(rememberSingleWindowSession(host), setTitle = {})
         }
         waitForIdle()
 
@@ -116,7 +115,7 @@ class GraalVmSingleWindowTest {
     }
 
     @Test
-    fun fr53_9_graalvm_single_window_second_window_added_later_emits_unavailable_once() = runComposeUiTest {
+    fun fr53_9_single_window_second_window_added_later_emits_unavailable_once() = runComposeUiTest {
         val connection = SingleWindowTestConnection(
             listOf(setWindowMode()) +
                 windowNode(1) +
@@ -126,7 +125,7 @@ class GraalVmSingleWindowTest {
         host.start(FrameRequestSource())
 
         setContent {
-            NativeWindowContent(host, WindowCaption.None, actions = null)
+            SingleWindowHostContent(rememberSingleWindowSession(host), setTitle = {})
         }
         waitForIdle()
 
@@ -159,7 +158,7 @@ class GraalVmSingleWindowTest {
     }
 
     @Test
-    fun fr53_9_graalvm_single_window_keeps_single_window_mode_unchanged() = runComposeUiTest {
+    fun fr53_9_single_window_keeps_single_window_mode_unchanged() = runComposeUiTest {
         val connection = SingleWindowTestConnection(
             listOf(setWindowMode(WindowMode.Single)) +
                 textChild(0, 10, "Single mode"),
@@ -168,7 +167,7 @@ class GraalVmSingleWindowTest {
         host.start(FrameRequestSource())
 
         setContent {
-            NativeWindowContent(host, WindowCaption.None, actions = null)
+            SingleWindowHostContent(rememberSingleWindowSession(host), setTitle = {})
         }
         waitForIdle()
 
@@ -178,7 +177,7 @@ class GraalVmSingleWindowTest {
     }
 
     @Test
-    fun fr53_9_graalvm_single_window_exit_and_keep_running_lifecycle() = runComposeUiTest {
+    fun fr53_9_single_window_exit_and_keep_running_lifecycle() = runComposeUiTest {
         var exits = 0
         val connection = SingleWindowTestConnection(
             listOf(setWindowMode(last = LastWindowClosed.Exit)) +
@@ -209,7 +208,7 @@ class GraalVmSingleWindowTest {
     }
 
     @Test
-    fun fr53_9_graalvm_single_window_title_follows_first_window_only() {
+    fun fr53_9_single_window_title_follows_first_window_only() {
         val connection = SingleWindowTestConnection(
             listOf(setWindowMode()) +
                 windowNode(1, PropertyKind.WindowTitle to PropertyValue.Text("Main")) +
@@ -254,7 +253,7 @@ class GraalVmSingleWindowTest {
         val host = ComposeRustHost(connection)
         host.start(FrameRequestSource())
         val titles = mutableListOf<String>()
-        setContent { NativeWindowContent(host, WindowCaption.None, actions = null, setTitle = { titles += it }) }
+        setContent { SingleWindowHostContent(rememberSingleWindowSession(host), setTitle = { titles += it }) }
         waitForIdle()
         assertEquals("Notes", titles.lastOrNull())
 
@@ -267,31 +266,5 @@ class GraalVmSingleWindowTest {
         runOnIdle { host.renderFrame(2_000_000L) }
         waitForIdle()
         assertEquals("app", titles.lastOrNull(), "the title the application gave the window wins")
-    }
-
-    /** The window's buttons follow the first window's bar, from its opening and as it changes. */
-    @Test
-    fun fr19_9_graalvm_single_window_is_told_the_height_of_the_applications_bar() {
-        val heights = mutableListOf<Float?>()
-        val connection = SingleWindowTestConnection(
-            listOf(setWindowMode()) +
-                windowNode(
-                    1,
-                    PropertyKind.WindowChrome to PropertyValue.Integer(3L),
-                    PropertyKind.WindowTitleBarHeight to PropertyValue.Float(36f),
-                ),
-        )
-        val host = ComposeRustHost(connection)
-        host.start(FrameRequestSource())
-        val session = SingleWindowSession(host, onTitleBarHeight = { heights += it })
-        session.attach()
-        assertEquals(listOf<Float?>(36f), heights)
-
-        connection.queueBatch(
-            listOf(Mutation.SetProp(1, PropertyKind.WindowTitleBarHeight, PropertyValue.Float(44f))),
-        )
-        host.renderFrame(1_000_000L)
-        assertEquals(listOf<Float?>(36f, 44f), heights)
-        session.shutdown()
     }
 }

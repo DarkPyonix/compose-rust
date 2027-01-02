@@ -57,8 +57,7 @@ import dev.darkpyonix.composerust.runtime.rememberComposeRustHost
 import dev.darkpyonix.composerust.tooling.FakeHostConnection
 import dev.darkpyonix.composerust.tooling.HostResponse
 import dev.darkpyonix.composerust.ui.node.nodeTestTag
-import dev.darkpyonix.composerust.ui.platform.NativeContextMenuRepresentation
-import dev.darkpyonix.composerust.ui.platform.NativeMenuEntry
+import dev.darkpyonix.composerust.ui.platform.PresentedEditorMenu
 import dev.darkpyonix.composerust.ui.platform.installDesktopEditorMenu
 import dev.darkpyonix.composerust.ui.platform.label
 import kotlin.test.AfterTest
@@ -99,11 +98,11 @@ class CodeEditorMenuTest {
     private lateinit var clipboard: TextClipboard
 
     /** What a text field or a selection area around the editor asked the system to show. */
-    private val composeMenus = mutableListOf<List<NativeMenuEntry>>()
+    private val composeMenus = mutableListOf<List<TextMenuEntry>>()
 
     @BeforeTest
     fun install() {
-        installDesktopEditorMenu()
+        platformEditorMenu = { PresentedEditorMenu(it) }
         installDrawnCodeEditor()
     }
 
@@ -118,7 +117,7 @@ class CodeEditorMenuTest {
         vararg more: Mutation,
         inArea: Boolean = false,
         consumesMenu: Boolean = false,
-        representation: ContextMenuRepresentation = NativeContextMenuRepresentation { composeMenus += it; -1 },
+        representation: ContextMenuRepresentation = ScriptedTextMenu { composeMenus += it; -1 },
         body: ComposeUiTest.(CodeEditorModel, SemanticsNodeInteraction, FakeHostConnection) -> Unit,
     ) {
         for (path in listOf(CodeEditorPath.Windowed, CodeEditorPath.Drawn)) {
@@ -304,8 +303,10 @@ class CodeEditorMenuTest {
         assertFalse(anchor.x == 0, "at the caret and not at the window's corner: $anchor")
     }
 
+    /** In the JVM development shell, whose Compose has a place for an application's own menu. */
     @Test
     fun fr38_the_applications_menu_replaces_the_editors() {
+        installDesktopEditorMenu()
         val asked = mutableListOf<List<String>>()
         val application = object : ContextMenuRepresentation {
             @Composable

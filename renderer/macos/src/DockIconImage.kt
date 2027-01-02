@@ -22,8 +22,8 @@ internal fun iconPixels(picture: ImageBitmap): IconPixels? {
 }
 
 /**
- * Puts [picture] on the Dock and the application switcher through the window module, the
- * same call and pixel form as the native image's window. Answers whether it was accepted.
+ * Puts [picture] on the Dock and the application switcher through the window module.
+ * Answers whether it was accepted.
  */
 internal fun applyDockIcon(picture: ImageBitmap): Boolean {
     val pixels = iconPixels(picture) ?: return false

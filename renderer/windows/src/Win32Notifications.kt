@@ -19,8 +19,8 @@ import kotlinx.cinterop.staticCFunction
 import kotlinx.cinterop.value
 
 // The toasts of the Compose fork's `extended/window/windows-shared/c/win32_notifications.c`,
-// compiled for MSVC and linked into the same executable. The same C file and the same names
-// the native image reaches through `NativeDesktopNotifications`, called here by symbol name.
+// compiled for MSVC and linked into the same executable. They are
+// called here by symbol name.
 
 @SymbolName("dxc_notify_start")
 private external fun notifyStart(): Int

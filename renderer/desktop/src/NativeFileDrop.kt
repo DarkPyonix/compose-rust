@@ -17,11 +17,9 @@ import org.thisisthepy.compose.window.WindowEvent
 
 // Files let go over a window of our own, delivered to the node they were let go over.
 //
-// The toolkit's window did this through the toolkit's drag and drop, which knows which
-// component is under the pointer. A window of our own is told where the files are and
-// nothing else, so the nodes that take files say where they are and this finds the one
-// under the point. No toolkit type appears here, which is what lets the same file serve
-// every window that has no toolkit.
+// The window is told where the files are and nothing else, so the nodes that take files say
+// where they are and this finds the one under the point. No platform type appears here, which
+// is what lets the same file serve every window.
 
 /**
  * The nodes that take files, and which of them the files are over in each window.

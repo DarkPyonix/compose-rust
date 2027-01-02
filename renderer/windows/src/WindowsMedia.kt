@@ -982,8 +982,7 @@ private val NoOwner = Data.makeEmpty()
 
 // The media transport controls of the Compose fork's
 // `extended/window/windows-shared/c/win32_media_controls.c`, compiled for MSVC and linked into
-// the same executable, called by symbol name as the toasts are. The native image reaches the
-// same C through the fork's graalvm-windows module.
+// the same executable, called by symbol name as the toasts are.
 
 @SymbolName("dxc_media_controls_set_wake")
 private external fun mediaControlsSetWake(wake: CPointer<CFunction<() -> Unit>>?)

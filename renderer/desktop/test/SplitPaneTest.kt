@@ -476,7 +476,7 @@ class SplitPaneTest {
     /**
      * To a screen reader the divider is an adjustable control named for the side pane, with
      * its width and its range, and setting it reports once. Whether VoiceOver, Narrator and
-     * Orca read it that way is checked by hand on the native image.
+     * Orca read it that way is checked by hand on the native renderers.
      */
     @Test
     fun fr15_2_12_the_divider_is_an_adjustable_control_with_a_name_and_a_width() = runDesktopComposeUiTest(1100, 600) {

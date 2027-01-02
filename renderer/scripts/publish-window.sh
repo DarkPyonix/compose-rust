@@ -6,18 +6,15 @@
 # The window code is the Compose fork's, at the commit build-compose.sh pins. The renderer
 # depends on it as org.thisisthepy.compose.window:<module>:1.13.0-rc01-ext.2, so the modules are built
 # from that commit and published under ~/.m2 before the renderer is, the same way the patched
-# Compose is. common is published on every machine. The GraalVM window modules and the scene
-# they name are published wherever the fork's desktop Compose is in the local repository, which
-# is every build of the renderer's desktop module, so a Linux or Windows checkout resolves the
-# coordinates that module asks for. native/macos is published on a Mac and native/linux on
-# Linux, because each is built from that system's headers, and windows-shared on Windows, the
-# host the Windows renderer is built on.
+# Compose is. common is published on every machine. native/macos, and the scene it names, are
+# published on a Mac and native/linux on Linux, because each is built from that system's
+# headers, and windows-shared on Windows, the host the Windows renderer is built on.
 #
 # The webview hosts (a renderer built with web content links one) are published beside the
-# window of the same system: graalvm-webview with the GraalVM modules, apple-webview with
-# native/macos, linux-webview with native/linux, windows-webview with windows-shared. A pinned
-# fork commit older than the webview hosts has none of their folders, and each is skipped with
-# a message saying so; a renderer without web content does not ask for them.
+# window of the same system: apple-webview with native/macos, linux-webview with native/linux,
+# windows-webview with windows-shared. A pinned fork commit older than the webview hosts has
+# none of their folders, and each is skipped with a message saying so; a renderer without web
+# content does not ask for them.
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -41,25 +38,14 @@ add_webview_module() {
         echo "publish-window: the pinned fork commit has no extended/window/$1; skipping it (a renderer with web content cannot resolve it until the pin includes it)" >&2
     fi
 }
-# The GraalVM window modules name scene (compile-only, for the window surfaces runComposeWindow
-# uses), and scene compiles against the fork's Compose for the desktop, which only a build that
-# published it has (build-compose.sh, or the compose-fork-desktop artifact in CI). A
-# Kotlin/Native build needs none of the three, and would fail resolving scene's Compose.
-if [[ -d "$HOME/.m2/repository/org/thisisthepy/compose/ui/ui-desktop" ]]; then
-    modules+=(scene graalvm/graalvm-macos graalvm/graalvm-linux graalvm/graalvm-windows)
-    add_webview_module graalvm/graalvm-webview
-fi
 # native/macos compiles against the fork's Compose for macosArm64, which only a build that ran
 # build-compose.sh --target macosArm64 has; a desktop-only build has no use for it.
 case "$(uname -s)" in
     Darwin)
         if [[ -d "$HOME/.m2/repository/org/thisisthepy/compose/ui/ui-macosarm64" ]]; then
-            # native/macos names ../../scene, so scene is published with it even on a Mac that
-            # has only the macosArm64 Compose and not the desktop one.
-            [[ " ${modules[*]} " == *" scene "* ]] || modules+=(scene)
-            # native/macos names ../../apple-webview for its tests, and the project model
-            # cannot be read without every module a listed one names.
-            modules+=(native/macos)
+            # native/macos names ../../scene, and ../../apple-webview for its tests, and the
+            # project model cannot be read without every module a listed one names.
+            modules+=(scene native/macos)
             add_webview_module apple-webview
         fi ;;
     # The Windows window's Kotlin/Native layer, for mingwX64. Its C is compiled by MSVC from
@@ -108,8 +94,8 @@ case "$(uname -s)" in
             sed -i.orig 's/^  platforms: \[.*\]$/  platforms: [ jvm, linuxX64 ]/' "$window/common/module.yaml"
         else
             # Kotlin/Native has no compiler that runs on an arm64 Linux host (JetBrains publishes
-            # no kotlin-native-prebuilt-*-linux-aarch64), so common is the JVM alone here, which
-            # is all the GraalVM image uses. On the JVM alone common's sources are JVM sources,
+            # no kotlin-native-prebuilt-*-linux-aarch64), so common is the JVM alone
+            # here. On the JVM alone common's sources are JVM sources,
             # and the one Objective-C annotation in them, an optional expectation, is refused
             # there; it means nothing on the JVM, so this build's copy goes without it.
             sed -i.orig 's/^  platforms: \[.*\]$/  platforms: [ jvm ]/' "$window/common/module.yaml"
@@ -132,20 +118,12 @@ case "$(uname -s)" in
         rm -f "$window/common/module.yaml.orig"
         ;;
 esac
-# scene is built for the JVM, which the GraalVM window modules compile against, and on a Mac that
-# also has the fork's Compose for macosArm64 for macosArm64 as well, because native/macos depends
-# on it. The Linux and Windows layers do not: native/linux-scene is published by
-# publish-native-linux.sh with its own scene, and nothing else asks for scene's native halves.
+# scene is built for macosArm64 alone: native/macos is what names it. native/linux-scene is
+# published by publish-native-linux.sh with its own scene, and nothing else asks for scene.
 if [[ " ${modules[*]} " == *" scene "* ]]; then
-    scene_platforms=()
-    # The JVM half compiles against the fork's desktop Compose, and the macosArm64 half against
-    # its macosArm64 Compose: each is built only where that Compose is in the local repository.
-    [[ -d "$HOME/.m2/repository/org/thisisthepy/compose/ui/ui-desktop" ]] && scene_platforms+=(jvm)
-    [[ " ${modules[*]} " == *" native/macos "* ]] && scene_platforms+=(macosArm64)
-    scene_platforms_list="$(IFS=,; echo "${scene_platforms[*]}" | sed 's/,/, /g')"
     # A suffix for -i and the copy removed after, because BSD sed on macOS takes the next
     # argument to -i as one.
-    sed -i.orig "s/^  platforms: \\[.*\\]\$/  platforms: [ $scene_platforms_list ]/" "$window/scene/module.yaml"
+    sed -i.orig 's/^  platforms: \[.*\]$/  platforms: [ macosArm64 ]/' "$window/scene/module.yaml"
     rm -f "$window/scene/module.yaml.orig"
 fi
 # The PATH kotlin.bat runs with on Windows: System32 first, and none of Git's own directories
@@ -188,7 +166,7 @@ esac
 # one module for both, the toolchain compiles the common metadata first, and that has none of the
 # platform-specific dependencies the module names, so each architecture is built alone. It
 # compiles against the patched Compose for linuxX64, which only a machine that ran build-compose.sh
-# has, and the GraalVM image build has no use for it.
+# has.
 if [[ "$(uname -s)" == "Linux" && "$(uname -m)" == "x86_64" && -d "$window/native/linux" &&
       -d "$HOME/.m2/repository/org/thisisthepy/compose/ui/ui-linuxx64" ]]; then
     linux_module="$window/native/linux/module.yaml"

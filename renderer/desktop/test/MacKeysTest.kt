@@ -45,11 +45,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * How an AppKit key reaches Compose, on both macOS windows.
- *
- * The same file runs in the native image's tests and, through a symlink, in the
- * Kotlin/Native renderer's, because both windows call the functions it holds. A key that
- * the two paths answered differently is what this is here to stop.
+ * How an AppKit key reaches Compose.
  */
 class MacKeysTest {
     private val command = MacModifiers.COMMAND

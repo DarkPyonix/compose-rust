@@ -90,7 +90,6 @@ import dev.darkpyonix.composerust.ui.node.Node
 import dev.darkpyonix.composerust.ui.node.NodeTable
 import dev.darkpyonix.composerust.ui.node.RenderNode
 import dev.darkpyonix.composerust.ui.node.platformFallbackFamilies
-import dev.darkpyonix.composerust.ui.node.platformWindowMaterial
 import dev.darkpyonix.composerust.ui.node.TableError
 import java.lang.InterruptedException
 import java.lang.System
@@ -1229,13 +1228,10 @@ private fun ComposeRustTree(
         // the inset outside instead leaves the window's own background showing through the
         // strip the title bar used to occupy, which reads as a leftover title bar rather
         // than as content extending underneath one.
-        // Told once, and again only when the answer changes. A window that never asks is
-        // never told, and comes up on exactly the path it did before any of this existed.
         val drawnMenuPresenter =
             dev.darkpyonix.composerust.foundation.LocalOsMenuPresenter.current as?
                 dev.darkpyonix.composerust.foundation.DrawnOsMenuPresenter
         SideEffect {
-            platformWindowMaterial(asked)
             drawnMenuPresenter?.theme = theme
         }
         // The platform's back closes the topmost overlay, as Escape does. With none open it

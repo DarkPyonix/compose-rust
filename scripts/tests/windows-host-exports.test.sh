@@ -10,7 +10,7 @@
 # white window is exactly what the first person to run this on Windows saw.
 #
 # Nothing here needs Windows. Three lists have to agree, and all three are in the tree:
-# what the build script exports, what the C shim looks up, and what the Host defines.
+# what the build script exports, what the renderer looks up, and what the Host defines.
 set -uo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -20,10 +20,10 @@ cd "$repo_root"
 # script's link arguments reach that package's own binaries and stop there, and the
 # binaries that matter belong to whoever depends on this one.
 build_script=compose-rust/src/boundary.rs
-shim=renderer/desktop/c/renderer_entry.c
+renderer=renderer/windows/src/IosHostConnection.kt
 host=compose-rust/src/boundary.rs
 
-for file in "$build_script" "$shim" "$host"; do
+for file in "$build_script" "$renderer" "$host"; do
     [[ -f "$file" ]] || { echo "fail  $file is missing" >&2; exit 1; }
 done
 
@@ -40,10 +40,9 @@ grep -q '\.drectve' "$build_script" || {
 # What the build script asks the linker to export.
 exported="$(grep -oE '/EXPORT:compose_rust_host_[a-z_]+' "$build_script" |
     sed 's|/EXPORT:||' | sort -u)"
-# What the shim looks up. `LOAD_HOST_EXPORT(init, ...)` means compose_rust_host_init.
-# The macro's own definition names its parameter `field`, so only the call sites count.
-looked_up="$(grep -oE '^ *LOAD_HOST_EXPORT\([a-z_]+' "$shim" |
-    sed 's/^ *LOAD_HOST_EXPORT(/compose_rust_host_/' | grep -v '_field$' | sort -u)"
+# What the renderer looks up, each by its whole name.
+looked_up="$(grep -oE 'lookup<[A-Za-z]+>\("compose_rust_host_[a-z_]+"\)' "$renderer" |
+    sed 's/.*("//; s/")//' | sort -u)"
 # What the Host actually defines.
 defined="$(grep -oE 'fn compose_rust_host_[a-z_]+' "$host" |
     sed 's/fn //' | sort -u)"
@@ -68,7 +67,7 @@ compare() {
 }
 
 compare "the linker is told to export a different set than the renderer looks up" \
-    "$exported" "$looked_up" "the build script" "the renderer shim"
+    "$exported" "$looked_up" "the build script" "the renderer"
 compare "the Host defines a different set than the linker is told to export" \
     "$defined" "$exported" "the Host" "the build script"
 
@@ -108,32 +107,21 @@ if [[ "${#missing[@]}" -gt 0 ]]; then
     exit 1
 fi
 
-shim_attaches="$(grep -c 'AttachConsole' "$shim" || true)"
-[[ "$shim_attaches" -gt 0 ]] || {
-    echo "fail  the renderer does not attach to a parent console on Windows" >&2
-    echo "      The window subsystem leaves the process without a standard error, so the" >&2
-    echo "      messages explaining a window that drew nothing would go nowhere." >&2
-    exit 1
-}
-echo "ok    the Windows link makes a window application that can still be run from a terminal"
+echo "ok    the Windows link makes a window application"
 
 # Windows scales a window it thinks does not understand scaling: it renders at 96 DPI and
 # stretches the result, which is why an application on a scaled display looks soft while
-# everything around it is sharp. There is no such mechanism on macOS, so this is a defect
-# that can only be seen on the platform it belongs to, and only by someone looking.
-#
-# It has to be declared before anything creates a window, which is why the check is that
-# it happens in the entry point rather than merely somewhere in the file.
-grep -q 'compose_rust_declare_dpi_awareness' "$shim" || {
-    echo "fail  the renderer does not declare DPI awareness on Windows" >&2
+# everything around it is sharp. It has to be declared before the window exists, and the
+# fork's window does it as the first thing it does when it opens one.
+source "$repo_root/scripts/tests/fork-window.sh"
+fork_window_or_skip "$repo_root"
+window_c="$fork_window/windows-shared/c/win32_window.c"
+opening="$(sed -n '/^static int32_t dxc_open_window(/,/CreateWindowExW(/p' "$window_c")"
+grep -q 'CreateWindowExW(' <<< "$opening" &&
+    grep -q 'SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)' <<< "$opening" || {
+    echo "fail  the window does not declare DPI awareness before it is made" >&2
     echo "      Windows renders an unaware window at 96 DPI and stretches it, so the" >&2
     echo "      application looks blurred against everything else on a scaled display." >&2
-    exit 1
-}
-grep -A 4 'int32_t compose_rust_renderer_run(void) {' "$shim" |
-    grep >/dev/null -c 'compose_rust_declare_dpi_awareness();' || {
-    echo "fail  DPI awareness is declared somewhere other than the entry point" >&2
-    echo "      It has no effect once a window or a device context exists." >&2
     exit 1
 }
 echo "ok    the renderer says it draws at the display's real resolution"

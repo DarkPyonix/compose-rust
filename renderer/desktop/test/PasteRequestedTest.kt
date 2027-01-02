@@ -40,10 +40,6 @@ import dev.darkpyonix.composerust.tooling.HostResponse
 import dev.darkpyonix.composerust.ui.node.nodeTestTag
 import dev.darkpyonix.composerust.ui.platform.ClipboardReadStatus
 import dev.darkpyonix.composerust.ui.platform.ClipboardReads
-import dev.darkpyonix.composerust.ui.platform.NativeContextMenuRepresentation
-import dev.darkpyonix.composerust.ui.platform.PasteboardClipboard
-import dev.darkpyonix.composerust.ui.platform.WindowClipboardImpl
-import dev.darkpyonix.composerust.ui.platform.WindowClipboardManager
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.StringSelection
 import java.awt.datatransfer.Transferable
@@ -80,8 +76,7 @@ private val onMac = System.getProperty("os.name").orEmpty().startsWith("Mac")
  * the handler refuses, whichever way the paste was asked for. A field without one pastes
  * as it always did.
  *
- * The clipboard is a pasteboard held in the test, given to the window as the native one is,
- * so nothing here touches the machine's clipboard. Its text arrives late, and going idle
+ * The clipboard is held in the test, so nothing here touches the machine's. Its text arrives late, and going idle
  * does not wait for that, so each test waits for what the paste does. The composition runs
  * on the test's own dispatcher, which brings the paste back to the test's thread as a window
  * brings it back to its UI thread.
@@ -99,26 +94,23 @@ class PasteRequestedTest {
         add(Mutation.Insert(0, FIELD, 0))
     }
 
-    /** Puts the field on screen over a pasteboard holding [copied], with the context menu given. */
+    /** Puts the field on screen over a clipboard holding [copied], with the context menu given. */
     @Suppress("DEPRECATION")
     private fun ComposeUiTest.show(
         connection: FakeHostConnection,
         copied: String = COPIED,
-        menu: NativeContextMenuRepresentation? = null,
+        menu: ScriptedTextMenu? = null,
         pasteLabel: (String) -> Unit = {},
     ) {
-        var backing: String? = copied
-        val pasteboard = PasteboardClipboard(readText = { backing }, writeText = { backing = it })
-        val window = WindowClipboardImpl(pasteboard)
-        val clipboard = object : Clipboard by window {
-            override suspend fun getClipEntry(): ClipEntry? = backing?.let { ClipEntry(SlowText(it)) }
+        val held = HeldClipboard(copied)
+        val clipboard = object : Clipboard by held {
+            override suspend fun getClipEntry(): ClipEntry? = held.text?.let { ClipEntry(SlowText(it)) }
         }
-        val clipboardManager = WindowClipboardManager(pasteboard)
         setContent {
             pasteLabel(LocalLocalization.current.paste)
             CompositionLocalProvider(
                 LocalClipboard provides clipboard,
-                LocalClipboardManager provides clipboardManager,
+                LocalClipboardManager provides held.manager,
             ) {
                 if (menu == null) {
                     ComposeRustContent(rememberComposeRustHost(connection))
@@ -215,7 +207,7 @@ class PasteRequestedTest {
     @Test
     fun fr78_context_menu_paste_asks_too() = runComposeUiTest {
         var label = ""
-        val menu = NativeContextMenuRepresentation { entries -> entries.indexOfFirst { it.label == label } }
+        val menu = ScriptedTextMenu { entries -> entries.indexOfFirst { it.label == label } }
         val connection = FakeHostConnection(field(withPasteHandler = true, start = "kept"))
         connection.respondWith { event -> HostResponse(result = if (event is HostEvent.PasteRequested) 1 else 0) }
         show(connection, menu = menu, pasteLabel = { label = it })

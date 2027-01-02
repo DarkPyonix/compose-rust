@@ -8,16 +8,13 @@ import java.lang.System
 /**
  * The lines a window of our own prints as it comes up, which the smoke runs read.
  *
- * A renderer that returns 0 has not shown that it drew anything. An image built from upstream
- * Compose opens its window and then dies making the scene, because upstream sends Compose's
- * main-thread work to Swing and Swing loads the toolkit's library, which this image does not
- * carry. These lines say how far a start got: the window opened, the scene exists, Compose's
- * main-thread work goes to the dispatcher named here, and a frame reached the window.
+ * A renderer that returns 0 has not shown that it drew anything. These lines say how far a
+ * start got: the window opened, the scene exists, Compose's main-thread work goes to the
+ * dispatcher named here, and a frame reached the window.
  *
- * One file for every desktop renderer: the native image's windows compile it, and the
- * Kotlin/Native renderers for macOS and Linux link it from here. Every renderer then says the
- * same thing in the same words, and a check written against one reads the others. What
- * differs is only how a runtime names a class, which [mainDispatcherName] answers for each.
+ * One file for every desktop renderer, linked from here. Every renderer then says the same
+ * thing in the same words, and a check written against one reads the others. What differs is
+ * only how a runtime names a class, which [mainDispatcherName] answers for each.
  */
 internal object WindowStartReport {
     private var frameReported = false
@@ -27,17 +24,11 @@ internal object WindowStartReport {
         System.err.println(windowOpenedLine(width, height, scale))
     }
 
-    /**
-     * Once the scene is made. The dispatcher is the one `Dispatchers.Main` resolves to. On the
-     * native image that is where the Compose fork sends its main-thread work when
-     * `compose.main.dispatcher` says `coroutines`, and it has to be [FrameMainDispatcher]. A
-     * Kotlin/Native build has no such property and reads `unset`.
-     */
+    /** Once the scene is made, naming what `Dispatchers.Main` resolves to. */
     fun sceneCreated(width: Int, height: Int, scale: Float) {
         System.err.println(
             sceneCreatedLine(
                 dispatcher = mainDispatcherName(),
-                asked = System.getProperty("compose.main.dispatcher"),
                 width = width,
                 height = height,
                 scale = scale,
@@ -55,9 +46,9 @@ internal object WindowStartReport {
     fun windowOpenedLine(width: Int, height: Int, scale: Float): String =
         "compose-rust: a window of our own, ${width}x$height at ${scale}x, with no toolkit in it"
 
-    fun sceneCreatedLine(dispatcher: String, asked: String?, width: Int, height: Int, scale: Float): String =
-        "compose-rust: Compose scene created, main dispatcher $dispatcher " +
-            "(compose.main.dispatcher=${asked ?: "unset"}), window ${width}x$height at ${scale}x"
+    fun sceneCreatedLine(dispatcher: String, width: Int, height: Int, scale: Float): String =
+        "compose-rust: Compose scene created, main dispatcher $dispatcher, " +
+            "window ${width}x$height at ${scale}x"
 
     fun firstFrameLine(width: Int, height: Int): String = "compose-rust: first frame drawn, ${width}x$height"
 }

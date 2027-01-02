@@ -13,8 +13,8 @@ import platform.Foundation.NSThread
  * What the C entry points call. See `staticlib/src/IosEntryPoints.kt` for the
  * symbols themselves and for why they live in a module of their own.
  *
- * The status codes are the desktop shim's codes (`desktop/c/renderer_entry.c`), so a Host
- * reads the same number for the same mistake on both platforms.
+ * The status codes are the same on every platform, so a Host reads the same number for the
+ * same mistake.
  */
 object RendererApi {
     const val RUN_OK = 0
