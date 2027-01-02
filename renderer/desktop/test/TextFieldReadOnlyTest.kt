@@ -97,7 +97,11 @@ class TextFieldReadOnlyTest {
             override suspend fun getClipEntry(): ClipEntry? = clip?.let { ClipEntry(StringSelection(it)) }
 
             override suspend fun setClipEntry(clipEntry: ClipEntry?) {
-                clip = (clipEntry?.nativeClipEntry as? Transferable)?.getTransferData(DataFlavor.stringFlavor) as? String
+                clip = when (val native = clipEntry?.nativeClipEntry) {
+                    is AnnotatedString -> native.text
+                    is Transferable -> native.getTransferData(DataFlavor.stringFlavor) as? String
+                    else -> null
+                }
             }
 
             override val nativeClipboard: NativeClipboard = java.awt.datatransfer.Clipboard("read-only-field-test")
