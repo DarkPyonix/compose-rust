@@ -30,6 +30,10 @@ Text from a soft keyboard or an input method could move the caret below the visi
 
 A node with a transform took its hover fade, its larger touch area, its focus and its place for assistive technology from the box it was laid out in, not the one it is drawn in. The corner a rounded node cuts away no longer hears the pointer, and a node larger than its parent hears over all of itself (#1406).
 
+### A tooltip stands beside what it explains
+
+The label of a `Tooltip` was drawn inside its child. Over a small button it took the pointer, which ended the hover, and it flickered. It opens below the child now, or above when there is no room below (#1424).
+
 ### A node moved by an offset is pressed and hovered where it is drawn
 
 A node with an `Offset` heard its pointer events, its hover fade and its larger touch area where it would be without the offset. Every box of an HTML page has one, so a press or a right click on the first of several tabs could reach the last. A leading offset now moves everything the node has: what it hears, where it takes focus, the point a press shrinks it about, its material, and where assistive technology finds it (#1404).
