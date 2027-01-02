@@ -216,6 +216,14 @@ internal fun medianScrollingFrameMs(scale: Double, send: (Mutation) -> Unit, tur
     return times.medianMs()
 }
 
+/** How a verdict is said: what was judged, or both frame times where nothing is judged. */
+internal fun FrameBudgetVerdict.outcome(judged: Boolean): String =
+    if (judged) {
+        budget.name.lowercase()
+    } else {
+        "fr81 frame budget not judged on CI: without views ${thousandths(baseline)} ms, with four ${thousandths(baseline + cost)} ms"
+    }
+
 /**
  * Prints what [pairs] say about [target], and fails when they say nothing. The budget itself is
  * judged only where [judged]: a shared runner's frame times swing by more than the tenth it
@@ -224,7 +232,7 @@ internal fun medianScrollingFrameMs(scale: Double, send: (Mutation) -> Unit, tur
 internal fun recordFrameBudget(target: String, clock: String, pairs: List<FramePair>, judged: Boolean) {
     val verdict = judgeFrameBudget(pairs)
     println("fr81 $target frame time pairs (without views, with four) in ms of $clock: ${pairs.joinToString { it.printed() }}")
-    println("$target: ${verdict.printed()}; ${verdict.budget.name.lowercase()}${if (judged) "" else ", recorded and not judged here"}")
+    println("$target: ${verdict.printed()}; ${verdict.outcome(judged)}")
     check(verdict.budget != FrameBudget.NOT_MEASURED) { verdict.reason }
     if (judged) {
         check(verdict.budget == FrameBudget.INSIDE) { "four native views cost more than the budget allows: ${verdict.reason}" }

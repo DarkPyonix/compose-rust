@@ -9,9 +9,12 @@ import dev.darkpyonix.composerust.protocol.Chrome
 import dev.darkpyonix.composerust.protocol.TitleBar
 import dev.darkpyonix.composerust.protocol.WidgetKind
 import dev.darkpyonix.composerust.runtime.ComposeRustHost
+import dev.darkpyonix.composerust.runtime.FollowWindowTitle
 import dev.darkpyonix.composerust.runtime.HostConnection
+import dev.darkpyonix.composerust.runtime.UNNAMED_WINDOW
 import dev.darkpyonix.composerust.runtime.WindowCaption
 import dev.darkpyonix.composerust.runtime.WindowContent
+import dev.darkpyonix.composerust.runtime.windowTitle
 import dev.darkpyonix.composerust.ui.node.Asset
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -86,6 +89,8 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     }
     // A box that draws its own text and asked for input method text gets the input session.
     dev.darkpyonix.composerust.foundation.installBoxTextInputSession()
+    // A code editor's text menu acts on its whole document.
+    installPresentedEditorMenu()
     NativeViewPlatform.available = true
     val host = ComposeRustHost(connection())
     host.start()
@@ -100,7 +105,7 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     if (asked?.mode == dev.darkpyonix.composerust.protocol.WindowMode.Windows) {
         return runWindows(host, main) { openedMany = it }
     }
-    val window = LinuxWindow.open(linuxWindowConfig(asked), main)
+    val window = LinuxWindow.open(linuxWindowConfig(asked, host.windowTitle()), main)
     if (window == null) {
         java.lang.System.err.println(
             "compose-rust: no X11 display, or no double buffered GLX visual on it. " +
@@ -128,6 +133,7 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     }
     val caption = linuxWindowCaption(asked?.chrome, window.x11.caption())
     window.setContent {
+        FollowWindowTitle(host::windowTitle) { window.x11.setTitle(it) }
         CompositionLocalProvider(LocalNativeViewWindow provides window.nativeViewWindow) {
             WindowContent(host, caption = caption)
         }
@@ -234,9 +240,12 @@ internal fun linuxTitleBarStyle(titleBar: TitleBar?): TitleBarStyle = when (titl
  * A window that said nothing opens at the default size, resizable, with no minimum, in modern
  * chrome with a normal title bar.
  */
-internal fun linuxWindowConfig(asked: dev.darkpyonix.composerust.protocol.Window?): WindowConfig =
+internal fun linuxWindowConfig(
+    asked: dev.darkpyonix.composerust.protocol.Window?,
+    title: String = asked?.title.orEmpty().ifEmpty { UNNAMED_WINDOW },
+): WindowConfig =
     WindowConfig(
-        title = asked?.title?.takeIf { it.isNotEmpty() } ?: "compose-rust",
+        title = title,
         width = if (asked != null && asked.width > 0) asked.width else DEFAULT_WIDTH,
         height = if (asked != null && asked.height > 0) asked.height else DEFAULT_HEIGHT,
         minWidth = asked?.minWidth?.takeIf { it > 0 } ?: 0,
