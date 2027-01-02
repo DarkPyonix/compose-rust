@@ -52,6 +52,11 @@ internal class BoxTextInput(
     /** The node's `OnKeyDown` and `OnKeyUp` handlers, where a deletion goes as keys. */
     private val keyDownHandler: () -> Long? = { null },
     private val keyUpHandler: () -> Long? = { null },
+    /**
+     * Whether an input method here may compose by putting letters in and replacing them, as the
+     * Korean one on macOS does in an application it does not know yet.
+     */
+    private val lettersReplaced: Boolean = boxLettersReplaced,
 ) {
     /**
      * The handler the last report went to. A composition that is still open when the
@@ -63,9 +68,29 @@ internal class BoxTextInput(
     var composing: String = ""
         private set
 
-    /** Whether an input method has a composition open on this node. */
+    /** Whether the Host has a composition open on this node: text an input method marked, or [holding]. */
     var isComposing: Boolean = false
         private set
+
+    /**
+     * Whether what is being composed is a letter the input method put in as finished text. It
+     * may still replace it with the longer syllable, and the text is the application's by then,
+     * which cannot take it back. So the Host hears it as a composition until something else
+     * comes, and the input method is told it stands there finished.
+     */
+    var holding: Boolean = false
+        private set
+
+    /**
+     * The end of what was typed here since the last key that was not text. An input method that
+     * replaces letters asks where the caret went and what is before it, and types every letter
+     * apart where nothing it put in is there. Empty where input methods only mark text.
+     */
+    var typedBefore: String = ""
+        private set
+
+    /** The input method marks what it composes here, so a letter it puts in is a finished one. */
+    private var marksText = false
 
     /** A consumed key that carries text was pressed, and nothing has come from it yet. */
     private var keyTaken = false
@@ -88,6 +113,11 @@ internal class BoxTextInput(
 
     /** Text the reader is still composing. Empty ends the composition with nothing. */
     fun compose(text: String) {
+        if (text.isNotEmpty()) marksText = true
+        if (holding) {
+            if (text.isEmpty()) return
+            end(composing)
+        }
         when {
             !isComposing && text.isEmpty() -> Unit
             // A composition the input method starts from a key the Host consumed.
@@ -108,12 +138,69 @@ internal class BoxTextInput(
 
     /** Text the reader has finished choosing, which ends a composition that is open. */
     fun commit(text: String) {
+        if (holding) {
+            if (text.isEmpty()) return
+            end(composing)
+        }
         when {
             isComposing -> end(text)
             text.isEmpty() -> Unit
             takeConsumedKey() -> Unit
-            else -> send(TEXT_INPUT_COMMIT, text)
+            lettersReplaced && !marksText && text.length == 1 && isHangul(text[0]) -> hold(text)
+            else -> {
+                send(TEXT_INPUT_COMMIT, text)
+                noteTyped(text)
+            }
         }
+    }
+
+    /**
+     * Finished text in place of the [before] units in front of the caret, which is how an input
+     * method that marks nothing makes a letter into a syllable. In place of a letter that is
+     * held this is the next step of its composition; the text before it is the application's,
+     * and goes as a deletion does.
+     */
+    fun replace(before: Int, text: String) {
+        if (!holding || before != composing.length) {
+            deleteSurrounding(before, 0)
+            commit(text)
+            return
+        }
+        if (text.isEmpty() || !isHangul(text.last())) {
+            end(text)
+            return
+        }
+        // The last consonant of a syllable goes over to the next one: two syllables for one.
+        if (text.length > 1) {
+            end(text.dropLast(1))
+            hold(text.takeLast(1))
+        } else if (text != composing) {
+            composing = text
+            send(TEXT_INPUT_COMPOSITION_UPDATE, text)
+        }
+    }
+
+    private fun hold(letter: String) {
+        isComposing = true
+        holding = true
+        composing = letter
+        send(TEXT_INPUT_COMPOSITION_START, "")
+        send(TEXT_INPUT_COMPOSITION_UPDATE, letter)
+    }
+
+    private fun noteTyped(text: String) {
+        if (lettersReplaced) typedBefore = (typedBefore + text).takeLast(TYPED_BEFORE)
+    }
+
+    /**
+     * A key on its way to the node's handlers. One that is no text (Enter, an arrow, Backspace
+     * the input method left alone, a shortcut) ends a letter that is held, so the Host has the
+     * letter before the key. A letter key does not: what it makes of the held one comes next.
+     */
+    fun keyComing(event: ComposeKeyEvent) {
+        if (event.type != KeyEventType.KeyDown || carriesText(event) || event.key in MODIFIER_KEYS) return
+        if (holding) end(composing)
+        typedBefore = ""
     }
 
     /** Keeps what is being composed as it is, which ends the composition with it. */
@@ -125,6 +212,8 @@ internal class BoxTextInput(
     fun focusLost() {
         finishComposing()
         keyTaken = false
+        typedBefore = ""
+        marksText = false
     }
 
     /**
@@ -180,6 +269,7 @@ internal class BoxTextInput(
      */
     fun typed(event: ComposeKeyEvent): Boolean {
         if (event.type != KeyEventType.Unknown) return false
+        if (holding && typedText(event.utf16CodePoint) != null) end(composing)
         // The input method is composing: the key is its own.
         if (isComposing) return false
         if (takeConsumedKey()) return true
@@ -188,6 +278,7 @@ internal class BoxTextInput(
         if (event.isMetaPressed || (event.isCtrlPressed && !event.isAltPressed)) return false
         val text = typedText(event.utf16CodePoint) ?: return false
         send(TEXT_INPUT_COMMIT, text)
+        noteTyped(text)
         return true
     }
 
@@ -199,7 +290,15 @@ internal class BoxTextInput(
      * would.
      */
     fun deleteSurrounding(before: Int, after: Int) {
+        if (before <= 0 && after <= 0) return
+        if (holding) {
+            // The held letter is not the application's yet: taking it out ends its composition.
+            if (before > 0) end("") else end(composing)
+            if (before > 1 || after > 0) deleteSurrounding(before - 1, after)
+            return
+        }
         if (isComposing) return
+        typedBefore = typedBefore.dropLast(before.coerceAtLeast(0))
         repeat(before.coerceAtLeast(0)) { pressKey(Key.Backspace) }
         repeat(after.coerceAtLeast(0)) { pressKey(Key.Delete) }
     }
@@ -229,8 +328,10 @@ internal class BoxTextInput(
 
     private fun end(text: String) {
         isComposing = false
+        holding = false
         composing = ""
         send(TEXT_INPUT_COMPOSITION_END, text)
+        noteTyped(text)
     }
 
     private fun send(phase: Int, text: String) {
@@ -239,6 +340,24 @@ internal class BoxTextInput(
         dispatcher.dispatch(HostEvent.TextInput(nodeId, handler, phase, text))
     }
 }
+
+/** How much of what was typed an input method can read back, in UTF-16 units. */
+private const val TYPED_BEFORE = 64
+
+/** The keys that change others and type nothing of their own. */
+private val MODIFIER_KEYS = setOf(
+    Key.ShiftLeft, Key.ShiftRight, Key.CtrlLeft, Key.CtrlRight, Key.AltLeft, Key.AltRight,
+    Key.MetaLeft, Key.MetaRight, Key.CapsLock, Key.Function,
+)
+
+/** A Korean letter, or a syllable of them: what an input method may still add a letter to. */
+private fun isHangul(char: Char): Boolean = char in '\u3131'..'\u318E' || char in '\uAC00'..'\uD7A3'
+
+/**
+ * Whether the platform's input methods may compose in a node that draws its own text by
+ * replacing letters. Set with the input session, by macOS alone: elsewhere they mark text.
+ */
+internal var boxLettersReplaced = false
 
 /**
  * A `TextInputCaret` blob read as `x, y, width, height` in dp, or null for one that is not

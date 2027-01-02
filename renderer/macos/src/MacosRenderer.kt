@@ -120,7 +120,7 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     dev.darkpyonix.composerust.ui.node.installNativeAvif()
     installMacosZoomLevelStore()
     // A box that draws its own text and asked for input method text gets the input session.
-    dev.darkpyonix.composerust.foundation.installBoxTextInputSession()
+    dev.darkpyonix.composerust.foundation.installBoxTextInputSession(lettersReplaced = true)
     // A code editor's text menu acts on its whole document.
     installPresentedEditorMenu()
     // The notification centre, before the Host exists: the Host's first batch may already
