@@ -1868,10 +1868,13 @@ const WEB_SCREEN_ACTIVITY: &str = r#"
             android:exported="false"
             android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar"
             android:windowSoftInputMode="adjustResize"
-            android:configChanges="colorMode|density|fontScale|keyboard|keyboardHidden|layoutDirection|locale|navigation|orientation|screenLayout|screenSize|smallestScreenSize|touchscreen|uiMode" />"#;
+            android:configChanges="colorMode|density|fontScale|keyboard|keyboardHidden|layoutDirection|locale|navigation|orientation|screenLayout|screenSize|smallestScreenSize|touchscreen|uiMode" />
+        <service
+            android:name="dev.darkpyonix.composerust.ui.platform.WebScreenOpenerService"
+            android:exported="false" />"#;
 
-/// The application's manifest with the web screen's Activity in it, or without it when `on` is
-/// false. `None` when nothing changes, and when there is no `</application>` to put it before.
+/// The application's manifest with the web screen's Activity in it and the service that keeps the
+/// application's own process running behind it, or without the two when `on` is false. `None` when nothing changes, and when there is no `</application>` to put it before.
 pub fn with_web_screen_activity(manifest: &str, on: bool) -> Option<String> {
     let bare = manifest.replace(WEB_SCREEN_ACTIVITY, "");
     let text = if on {
