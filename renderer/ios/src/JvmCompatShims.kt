@@ -1,5 +1,6 @@
 package java.lang
 
+import kotlinx.cinterop.toKString
 import platform.Foundation.NSLog
 
 /**
@@ -16,8 +17,9 @@ import platform.Foundation.NSLog
  *
  * Both are real implementations rather than stubs:
  * - `System.getProperty("os.name")` answers `ios`, which is what the host platform
- *   detection reads to choose the Cupertino design system here. `getenv` answers null,
- *   because iOS has no meaningful environment to read.
+ *   detection reads to choose the Cupertino design system here. `getenv` reads the
+ *   process environment, which on iOS is what the Xcode scheme or a UI test's launch
+ *   environment sets: that is how an application turns on the renderer's test tags.
  * - `System.err.println` goes to NSLog, so a protocol error reaches the device console.
  * - `InterruptedException` exists so the catch clauses that re-throw it still compile.
  *   Nothing on iOS throws it: there is no Thread.interrupt.
@@ -30,7 +32,8 @@ object System {
         else -> null
     }
 
-    fun getenv(name: String): String? = null
+    @OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+    fun getenv(name: String): String? = platform.posix.getenv(name)?.toKString()
 
     class ErrorStream internal constructor() {
         fun println(line: String) = NSLog("%s", line)

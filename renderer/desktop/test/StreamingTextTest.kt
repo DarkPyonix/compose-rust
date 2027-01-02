@@ -40,6 +40,7 @@ class StreamingTextTest {
     @AfterTest
     fun clearObserver() {
         RenderNodeObserver.onCompose = null
+        RenderNodeObserver.onUpdate = null
     }
 
     /**
@@ -49,7 +50,9 @@ class StreamingTextTest {
     @Test
     fun fr9_append_text_grows_the_node_without_recomposing_anything_else() = runComposeUiTest {
         val compositions = mutableMapOf<Int, Int>()
+        val updates = mutableMapOf<Int, Int>()
         RenderNodeObserver.onCompose = { id -> compositions[id] = (compositions[id] ?: 0) + 1 }
+        RenderNodeObserver.onUpdate = { id -> updates[id] = (updates[id] ?: 0) + 1 }
         val tokens = ArrayDeque(listOf("Hello", ", ", "world"))
         val connection = FakeHostConnection(streamingColumn())
         connection.respondWith { event ->
@@ -63,6 +66,7 @@ class StreamingTextTest {
         setContent { host = rememberComposeRustHost(connection) ; ComposeRustContent(host) }
         waitForIdle()
         val before = compositions.toMap()
+        val updatedBefore = updates.toMap()
 
         repeat(3) {
             host.dispatch(HostEvent.Clicked(STREAM, TICK_HANDLER))
@@ -70,11 +74,14 @@ class StreamingTextTest {
         }
 
         onNodeWithTag(nodeTestTag(STREAM)).assertTextEquals("Hello, world")
+        // The text is read inside the Text node, so each tail is counted where it is read.
         assertEquals(
-            (before[STREAM] ?: 0) + 3,
-            compositions[STREAM],
-            "the streaming Text recomposes once per appended tail",
+            (updatedBefore[STREAM] ?: 0) + 3,
+            updates[STREAM],
+            "the streaming Text is updated once per appended tail",
         )
+        assertEquals(before[STREAM], compositions[STREAM], "the streaming Text is not interpreted again")
+        assertEquals(updatedBefore[SIBLING], updates[SIBLING], "a streamed tail must not update a sibling")
         assertEquals(
             before[SIBLING],
             compositions[SIBLING],

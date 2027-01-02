@@ -1,6 +1,10 @@
 package dev.darkpyonix.composerust.ui.node
 
+import androidx.compose.runtime.MutableIntState
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.neverEqualPolicy
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -46,6 +50,7 @@ import dev.darkpyonix.composerust.foundation.fontFeatureSettings
 import dev.darkpyonix.composerust.foundation.spanFontFeatureSettings
 import dev.darkpyonix.composerust.protocol.CodeEditorRecords
 import dev.darkpyonix.composerust.protocol.HostEvent
+import dev.darkpyonix.composerust.ui.AffineParts
 import dev.darkpyonix.composerust.protocol.WebViewWire
 import dev.darkpyonix.composerust.foundation.WebViewNode
 import dev.darkpyonix.composerust.ui.SEMANTICS_STATE_MASK
@@ -131,17 +136,102 @@ internal fun formatTextProblem(op: FormatOp, value: Int, paint: Paint?): String?
     return if (fits) null else "$op does not take the value $value"
 }
 
+/** The font settings a text or a field has beyond its style. Replaced whole when one changes. */
+private data class FontSettings(
+    val features: String? = null,
+    val spanFeatures: Map<Int, String>? = null,
+    val spanMetrics: Map<Int, SpanMetric>? = null,
+)
+
+/** What the Host asked of a text field: the text it pushed, and the rich text requests waiting. */
+private class FieldRequests {
+    var hostText by mutableStateOf<HostText?>(null)
+    var richRevision by mutableLongStateOf(0L)
+    val rich = ArrayList<RichRequest>()
+    var richBytes: Long = 0
+    var droppedRich: Int = 0
+}
+
+/** Where a node is drawn, for as long as something watches it. */
+private class PlacementWatch {
+    var watchers by mutableIntStateOf(0)
+    var bounds by mutableStateOf<androidx.compose.ui.unit.IntRect?>(null)
+    var coordinates: androidx.compose.ui.layout.LayoutCoordinates? = null
+}
+
+/** What the Host asked of a platform view, a media player or a web view. */
+private class PlatformRequests {
+    var nativeHandle by mutableLongStateOf(0L)
+    var nativeFocus by mutableStateOf<NativeFocusRequest?>(null)
+    var mediaRevision by mutableLongStateOf(0L)
+    val media = ArrayDeque<Mutation.MediaAction>()
+    val web = ArrayList<(WebViewNode) -> Unit>()
+}
+
+/**
+ * The state only a few nodes have. A screen has thousands of nodes, and each of these states
+ * takes memory whether or not it was ever set, so a node makes the groups it needs when it
+ * first needs them.
+ */
+private class RareState {
+    var focusRequestRevision by mutableLongStateOf(0L)
+    var fonts by mutableStateOf<FontSettings?>(null)
+    var field by mutableStateOf<FieldRequests?>(null)
+    var watch by mutableStateOf<PlacementWatch?>(null)
+    var platform by mutableStateOf<PlatformRequests?>(null)
+
+    fun fieldRequests() = field ?: FieldRequests().also { field = it }
+    fun placementWatch() = watch ?: PlacementWatch().also { watch = it }
+    fun platformRequests() = platform ?: PlatformRequests().also { platform = it }
+}
+
 /**
  * One interpreted node. Each field is its own snapshot state, so a `SetProp` on one node
  * invalidates only the composables that read that node.
  */
 class Node internal constructor(val id: Int, val widget: WidgetKind) {
-    internal val props = mutableStateMapOf<PropertyKind, PropertyValue>()
-    internal val modifiers = mutableStateListOf<ProtocolModifier>()
+    internal val props = NodeProps(id)
+    internal val modifiers = NodeModifiers(id)
     internal val children = mutableStateListOf<Int>()
     internal var parentId: Int = NodeTable.ROOT_ID
-    internal var hostText by mutableStateOf<HostText?>(null)
-    internal var focusRequestRevision by mutableStateOf(0L)
+
+    /**
+     * How many of this node's children carry each modifier a layout decides with, kept by
+     * the table as children come, go and change. A layout reads these, its own state, to
+     * choose how it lays its children out, so it never reads a child's state to choose.
+     */
+    internal val childKinds = ChildKinds()
+
+    /**
+     * The groups of state few nodes have, or null while this one has none of them. Snapshot
+     * state itself, so whoever read that something is not there is told when it appears.
+     */
+    private var rare by mutableStateOf<RareState?>(null)
+
+    /** Whether the node has made any of its rarely used state. */
+    internal val hasRareState: Boolean get() = rare != null
+
+    private fun rareState(): RareState = rare ?: RareState().also { rare = it }
+
+    internal var hostText: HostText?
+        get() = rare?.field?.hostText
+        set(value) {
+            if (value != null || rare?.field != null) rareState().fieldRequests().hostText = value
+        }
+
+    /** Moves with each request for the keyboard focus, and is 0 before the first. */
+    internal var focusRequestRevision: Long
+        get() = rare?.focusRequestRevision ?: 0L
+        set(value) {
+            rareState().focusRequestRevision = value
+        }
+
+    /**
+     * Set once the table lets go of this node: removed, thrown away with the whole tree, or
+     * replaced by a new node under the same id. A reader that found the node observes this,
+     * so it looks the id up again instead of drawing a node the table no longer holds.
+     */
+    internal val released = mutableIntStateOf(0)
 
     /** Whether a `TextField` keeps character and paragraph formatting (`RichText`). */
     internal val rich: Boolean get() = flag(PropertyKind.RichText, default = false)
@@ -152,29 +242,24 @@ class Node internal constructor(val id: Int, val widget: WidgetKind) {
     /** The handler that hears the document, or null. */
     internal val onRichTextChanged: Long? get() = handler(PropertyKind.OnRichTextChanged)
 
-    private val richQueue = ArrayList<RichRequest>()
-
     /**
      * What the Host asked of a rich text field and nothing has applied yet, oldest first.
      * Only a field with `RichText` on gets any. [queueRich] adds to it and
      * [takePendingRich] empties it.
      */
-    internal val pendingRich: List<RichRequest> get() = richQueue
+    internal val pendingRich: List<RichRequest> get() = rare?.field?.rich.orEmpty()
 
     /** What [pendingRich] holds, in bytes, kept as requests come and go so it is never summed. */
-    internal var pendingRichBytes: Long = 0
-        private set
+    internal val pendingRichBytes: Long get() = rare?.field?.richBytes ?: 0L
 
     /**
      * Changes each time a request is added to [pendingRich], so the field that takes them
      * is told there is something to take.
      */
-    internal var richRevision by mutableStateOf(0L)
-        private set
+    internal val richRevision: Long get() = rare?.field?.richRevision ?: 0L
 
     /** How many requests found no room since [pendingRich] was last taken. */
-    internal var droppedRich: Int = 0
-        private set
+    internal val droppedRich: Int get() = rare?.field?.droppedRich ?: 0
 
     /**
      * Adds [request] to the ones waiting, and answers whether it did. A request that does
@@ -182,23 +267,32 @@ class Node internal constructor(val id: Int, val widget: WidgetKind) {
      * counted. One that finds nothing waiting is taken whatever its size.
      */
     internal fun queueRich(request: RichRequest): Boolean {
-        if (richQueue.isNotEmpty() && pendingRichBytes + request.bytes > MAX_PENDING_RICH_BYTES) {
-            droppedRich++
+        val field = rareState().fieldRequests()
+        if (field.rich.isNotEmpty() && field.richBytes + request.bytes > MAX_PENDING_RICH_BYTES) {
+            field.droppedRich++
             return false
         }
-        richQueue += request
-        pendingRichBytes += request.bytes
-        richRevision++
+        field.rich += request
+        field.richBytes += request.bytes
+        field.richRevision++
         return true
     }
 
     /** Hands over the waiting requests, oldest first, and leaves room for new ones. */
     internal fun takePendingRich(): List<RichRequest> {
-        val taken = richQueue.toList()
-        richQueue.clear()
-        pendingRichBytes = 0
-        droppedRich = 0
+        val field = rare?.field ?: return emptyList()
+        val taken = field.rich.toList()
+        field.rich.clear()
+        field.richBytes = 0
+        field.droppedRich = 0
         return taken
+    }
+
+    private inline fun changeFonts(empty: Boolean, change: FontSettings.() -> FontSettings) {
+        val fonts = rare?.fonts
+        // Taking away what was never set makes nothing.
+        if (empty && fonts == null) return
+        rareState().fonts = (fonts ?: FontSettings()).change()
     }
 
     /**
@@ -206,7 +300,9 @@ class Node internal constructor(val id: Int, val widget: WidgetKind) {
      * Made once when the `FontFeatureSettings` property changes and read as it is on every
      * frame after, so a text whose value changes builds no string for its features.
      */
-    internal var fontFeatures by mutableStateOf<String?>(null)
+    internal var fontFeatures: String?
+        get() = rare?.fonts?.features
+        set(value) = changeFonts(value == null) { copy(features = value) }
 
     /**
      * The OpenType features runs of a `Text` name for themselves, as Compose's
@@ -214,14 +310,18 @@ class Node internal constructor(val id: Int, val widget: WidgetKind) {
      * table could not be read. Made once when the `SpanFontFeatures` property changes and
      * read as it is on every composition, so drawing the text parses nothing.
      */
-    internal var spanFontFeatures by mutableStateOf<Map<Int, String>?>(null)
+    internal var spanFontFeatures: Map<Int, String>?
+        get() = rare?.fonts?.spanFeatures
+        set(value) = changeFonts(value == null) { copy(spanFeatures = value) }
 
     /**
      * The size and letter spacing runs of a `Text` set for themselves, by run index, or
      * null where no run sets any or the table could not be read. Made once when the
      * `SpanMetrics` property changes, so drawing the text parses nothing.
      */
-    internal var spanMetrics by mutableStateOf<Map<Int, SpanMetric>?>(null)
+    internal var spanMetrics: Map<Int, SpanMetric>?
+        get() = rare?.fonts?.spanMetrics
+        set(value) = changeFonts(value == null) { copy(spanMetrics = value) }
 
     /**
      * What a `Text` node was last read as, kept so that reading it again when nothing it is
@@ -251,13 +351,16 @@ class Node internal constructor(val id: Int, val widget: WidgetKind) {
     }
 
     /**
-     * Count of active scroll requests that need to know where this node is drawn. Nothing
-     * records that for a node nobody asked about, and overlapping requests on the same
-     * target keep placement alive until the last request finishes.
+     * Whether something needs to know where this node is drawn. Nothing records that for a
+     * node nobody asked about, and overlapping requests on the same target keep placement
+     * alive until the last request finishes.
      */
-    private var placementWatchers by mutableIntStateOf(0)
-    internal val placementWanted: Boolean get() = placementWatchers > 0
-    internal var placement: androidx.compose.ui.layout.LayoutCoordinates? = null
+    internal val placementWanted: Boolean get() = (rare?.watch?.watchers ?: 0) > 0
+    internal var placement: androidx.compose.ui.layout.LayoutCoordinates?
+        get() = rare?.watch?.coordinates
+        set(value) {
+            rare?.watch?.coordinates = value
+        }
 
     /**
      * The node's bounds in its window, in pixels, while placement is watched: a snapshot
@@ -265,17 +368,22 @@ class Node internal constructor(val id: Int, val widget: WidgetKind) {
      * node moves or changes size even though nothing else about it changed. Null while
      * unwatched, and while the node is not drawn.
      */
-    internal var placedBounds by mutableStateOf<androidx.compose.ui.unit.IntRect?>(null)
+    internal var placedBounds: androidx.compose.ui.unit.IntRect?
+        get() = rare?.watch?.bounds
+        set(value) {
+            rare?.watch?.bounds = value
+        }
 
     internal fun watchPlacement() {
-        placementWatchers++
+        rareState().placementWatch().watchers++
     }
 
     internal fun unwatchPlacement() {
-        placementWatchers = (placementWatchers - 1).coerceAtLeast(0)
-        if (placementWatchers == 0) {
-            placement = null
-            placedBounds = null
+        val watch = rare?.watch ?: return
+        watch.watchers = (watch.watchers - 1).coerceAtLeast(0)
+        if (watch.watchers == 0) {
+            watch.coordinates = null
+            watch.bounds = null
         }
     }
 
@@ -283,10 +391,18 @@ class Node internal constructor(val id: Int, val widget: WidgetKind) {
      * A `NativeView`'s platform view: the handle the Host attached, 0 for none. The view is
      * put into the window, and taken out, where the node is drawn.
      */
-    internal var nativeHandle by androidx.compose.runtime.mutableLongStateOf(0L)
+    internal var nativeHandle: Long
+        get() = rare?.platform?.nativeHandle ?: 0L
+        set(value) {
+            if (value != 0L || rare?.platform != null) rareState().platformRequests().nativeHandle = value
+        }
 
     /** The last `FocusNativeView` for this node, or null before one came. */
-    internal var nativeFocusRequest by mutableStateOf<NativeFocusRequest?>(null)
+    internal var nativeFocusRequest: NativeFocusRequest?
+        get() = rare?.platform?.nativeFocus
+        set(value) {
+            if (value != null || rare?.platform != null) rareState().platformRequests().nativeFocus = value
+        }
 
     /**
      * A media player's playback: the platform's player, the state it reported last, and the
@@ -296,11 +412,17 @@ class Node internal constructor(val id: Int, val widget: WidgetKind) {
      */
     internal var media: dev.darkpyonix.composerust.foundation.MediaPlayback? = null
 
-    /** `MediaAction` commands for this player not yet carried out, oldest first. */
-    internal val mediaCommands = ArrayDeque<Mutation.MediaAction>()
+    /** `MediaAction` commands for this player not yet carried out, oldest first, or null before the first. */
+    internal val mediaCommands: ArrayDeque<Mutation.MediaAction>? get() = rare?.platform?.media
 
     /** Moves each time a command is queued, so the player's composition hears of it. */
-    internal var mediaCommandRevision by androidx.compose.runtime.mutableLongStateOf(0L)
+    internal val mediaCommandRevision: Long get() = rare?.platform?.mediaRevision ?: 0L
+
+    internal fun queueMedia(command: Mutation.MediaAction) {
+        val requests = rareState().platformRequests()
+        requests.media.addLast(command)
+        requests.mediaRevision += 1
+    }
 
     /**
      * Set once the Host removes the node. A modifier that outlives the node in composition
@@ -316,19 +438,34 @@ class Node internal constructor(val id: Int, val widget: WidgetKind) {
     internal var webView: WebViewNode? = null
         set(value) {
             field = value
-            if (value != null && webPending.isNotEmpty()) {
-                val waiting = webPending.toList()
-                webPending.clear()
+            val pending = rare?.platform?.web
+            if (value != null && !pending.isNullOrEmpty()) {
+                val waiting = pending.toList()
+                pending.clear()
                 waiting.forEach { it(value) }
             }
         }
 
     /**
-     * Commands for a `WebView` that came before its view did (in the batch that created the
-     * node, say), in order, run when it arrives. Bounded, so a Host that keeps sending to a
-     * node that is never drawn does not grow it for ever.
+     * Keeps [command] for a `WebView` whose view has not come yet (it was sent in the batch
+     * that created the node, say), to run in order when it arrives. Answers false, and keeps
+     * nothing, where [most] are waiting already, so a Host that keeps sending to a node that
+     * is never drawn does not grow the list for ever.
      */
-    internal val webPending = ArrayList<(WebViewNode) -> Unit>()
+    internal fun queueWeb(command: (WebViewNode) -> Unit, most: Int): Boolean {
+        val pending = rareState().platformRequests().web
+        if (pending.size >= most) return false
+        pending += command
+        return true
+    }
+
+    /** Lets go of the commands for a player or a web view that has not taken them. */
+    internal fun forgetPending() {
+        rare?.platform?.let {
+            it.media.clear()
+            it.web.clear()
+        }
+    }
 
     fun property(kind: PropertyKind): PropertyValue? = props[kind]
 
@@ -345,6 +482,483 @@ class Node internal constructor(val id: Int, val widget: WidgetKind) {
 
     /** The raw bytes of a byte-valued property, such as a Canvas command list. */
     fun bytes(kind: PropertyKind): ByteArray? = (props[kind] as? PropertyValue.Bytes)?.value
+}
+
+/**
+ * Counts of a node's children by the modifiers its layout decides with: a weight, a
+ * maximum height or width, and a backdrop. Each is its own state once something has read it,
+ * and is written only when it changes. Most nodes have no such child and lay nothing out by
+ * one, and those make none of it.
+ */
+internal class ChildKinds {
+    private var counts: IntArray? = null
+    private var seen: Array<MutableIntState?>? = null
+
+    val anyWeighted: Boolean get() = any(0)
+    val anyFillHeight: Boolean get() = any(1)
+    val anyFillWidth: Boolean get() = any(2)
+    val anyBackdrop: Boolean get() = any(3)
+
+    /** Whether a child of the [kind]th flag is there, observed by whoever asks. */
+    private fun any(kind: Int): Boolean {
+        val states = seen ?: arrayOfNulls<MutableIntState>(FLAGS).also { seen = it }
+        val state = states[kind] ?: mutableIntStateOf(counts?.get(kind) ?: 0).also { states[kind] = it }
+        return state.intValue > 0
+    }
+
+    /** Adds ([sign] 1) or takes away ([sign] -1) one child of [flags]. */
+    fun count(flags: Int, sign: Int) {
+        if (flags == 0) return
+        val now = counts ?: IntArray(FLAGS).also { counts = it }
+        for (kind in 0 until FLAGS) {
+            if (flags and (1 shl kind) == 0) continue
+            now[kind] += sign
+            seen?.get(kind)?.intValue = now[kind]
+        }
+    }
+
+    companion object {
+        const val WEIGHTED = 1
+        const val FILL_HEIGHT = 2
+        const val FILL_WIDTH = 4
+        const val BACKDROP = 8
+
+        /** How many flags there are; the flag of the nth is `1 shl n`. */
+        private const val FLAGS = 4
+
+        /** What [node]'s slots count for in its parent, read without observing them. */
+        fun of(node: Node): Int {
+            var flags = 0
+            val slots = node.modifiers
+            for (index in 0 until slots.slotCount) {
+                flags = flags or when (val value = slots.peek(index)) {
+                    is ProtocolModifier.Weight -> if (value.value > 0f) WEIGHTED else 0
+                    is ProtocolModifier.WeightUnfilled -> if (value.value > 0f) WEIGHTED else 0
+                    is ProtocolModifier.FillMaxHeight -> FILL_HEIGHT
+                    is ProtocolModifier.FillMaxWidth -> FILL_WIDTH
+                    is ProtocolModifier.Backdrop -> BACKDROP
+                    else -> 0
+                }
+            }
+            return flags
+        }
+    }
+}
+
+/**
+ * A node's properties, each kind its own snapshot state.
+ *
+ * A reader observes the one kind it reads, so a `SetProp` invalidates the places that read
+ * that kind of that node and nothing else. A value equal to the one held writes nothing:
+ * the decoder makes a new object for every record, so equality is by value.
+ *
+ * The states are made the first time a kind is read, so a node pays only for the kinds
+ * something reads. What a node holds is also kept plainly, which is what a write compares
+ * against and what [peek] answers, so comparing reads no state.
+ *
+ * The protocol has hundreds of kinds and a node uses a few dozen at most, so there is room
+ * here only for the kinds the node holds or something has read: [kinds] names them in rising
+ * order, and the other arrays hold theirs at the same places. An array with a place for every
+ * kind would take kilobytes of every node of a screen.
+ */
+class NodeProps internal constructor(private val owner: Int) {
+    private var kinds = ShortArray(FIRST_ROOM)
+    private var values = arrayOfNulls<PropertyValue>(FIRST_ROOM)
+    private var states = arrayOfNulls<MutableState<PropertyValue?>>(FIRST_ROOM)
+
+    /** Null until something reads the [shape] of a kind, which few nodes have done to them. */
+    private var shapes: Array<MutableIntState?>? = null
+    private var count = 0
+
+    /** How many kinds there is room for, for a test. */
+    internal val room: Int get() = kinds.size
+
+    /**
+     * Kinds written since anything last read them, kept only while a test observes updates
+     * (see [RenderNodeObserver.onUpdate]). Null, and never touched, otherwise.
+     */
+    private var unread: BooleanArray? = null
+
+    /** The place of the kind numbered [ordinal], or where it would go, as `-place - 1`. */
+    private fun find(ordinal: Int): Int {
+        var low = 0
+        var high = count - 1
+        while (low <= high) {
+            val middle = (low + high) ushr 1
+            val there = kinds[middle].toInt()
+            when {
+                there < ordinal -> low = middle + 1
+                there > ordinal -> high = middle - 1
+                else -> return middle
+            }
+        }
+        return -low - 1
+    }
+
+    /** The place of the kind numbered [ordinal], made where it has none yet. */
+    private fun place(ordinal: Int): Int {
+        val found = find(ordinal)
+        if (found >= 0) return found
+        val at = -found - 1
+        if (count == kinds.size) {
+            val size = count + MORE_ROOM
+            kinds = kinds.copyOf(size)
+            values = values.copyOf(size)
+            states = states.copyOf(size)
+            shapes = shapes?.copyOf(size)
+        }
+        kinds.copyInto(kinds, at + 1, at, count)
+        values.copyInto(values, at + 1, at, count)
+        states.copyInto(states, at + 1, at, count)
+        shapes?.let { it.copyInto(it, at + 1, at, count); it[at] = null }
+        kinds[at] = ordinal.toShort()
+        values[at] = null
+        states[at] = null
+        count++
+        return at
+    }
+
+    /** The value of [kind], observed by whoever reads it. */
+    operator fun get(kind: PropertyKind): PropertyValue? {
+        val at = place(kind.ordinal)
+        val state = states[at] ?: mutableStateOf(values[at]).also { states[at] = it }
+        val pending = unread
+        if (pending != null && pending[kind.ordinal]) {
+            pending[kind.ordinal] = false
+            RenderNodeObserver.onUpdate?.invoke(owner)
+        }
+        return state.value
+    }
+
+    /** Sets [kind] to [value]; see [write]. */
+    operator fun set(kind: PropertyKind, value: PropertyValue) {
+        write(kind, value)
+    }
+
+    /**
+     * Sets [kind] to [value] and answers whether that changed anything. An equal value
+     * leaves every state alone.
+     */
+    fun write(kind: PropertyKind, value: PropertyValue?): Boolean {
+        if (peek(kind) == value) return false
+        val at = place(kind.ordinal)
+        values[at] = value
+        states[at]?.value = value
+        if (RenderNodeObserver.onUpdate != null) {
+            (unread ?: BooleanArray(PropertyKind.entries.size).also { unread = it })[kind.ordinal] = true
+        }
+        val shape = shapes?.get(at)
+        if (shape != null) {
+            val code = shapeOf(value)
+            if (shape.intValue != code) shape.intValue = code
+        }
+        return true
+    }
+
+    /** Clears [kind] and gives back what it held. */
+    fun remove(kind: PropertyKind): PropertyValue? {
+        val old = peek(kind)
+        write(kind, null)
+        return old
+    }
+
+    /** The value of [kind] without observing it: for comparing, and for a reader that observes [shape]. */
+    fun peek(kind: PropertyKind): PropertyValue? {
+        val at = find(kind.ordinal)
+        return if (at < 0) null else values[at]
+    }
+
+    /**
+     * Observes only what kind of value [kind] holds: none, or which variant, and for an
+     * integer which tag its top half carries (a colour's role or literal). A reader that
+     * builds with what kind of value it is and reads the value itself while drawing reads
+     * this, and is not invalidated by a value of the same kind.
+     */
+    fun shape(kind: PropertyKind): Int {
+        val at = place(kind.ordinal)
+        val seen = shapes ?: arrayOfNulls<MutableIntState>(kinds.size).also { shapes = it }
+        val state = seen[at] ?: mutableIntStateOf(shapeOf(values[at])).also { seen[at] = it }
+        return state.intValue
+    }
+
+    private companion object {
+        /** Room for what an ordinary node holds, and how much more there is each time it runs out. */
+        const val FIRST_ROOM = 8
+        const val MORE_ROOM = 8
+
+        fun shapeOf(value: PropertyValue?): Int = when (value) {
+            null -> 0
+            is PropertyValue.Integer -> 1 + ((value.value ushr 32).toInt() and 0xFF)
+            else -> 0x1000
+        }
+    }
+}
+
+/**
+ * A node's modifier slots, each its own snapshot state.
+ *
+ * Every slot has two states. Its shape is what a chain is built from: which modifier it
+ * holds and every value that changes how the chain is made. Its value is everything,
+ * and is read by the drawing, layer, placement and measuring code a chain is built with.
+ * A modifier whose value only decides how the node is drawn, placed or measured (an
+ * opacity, a transform, an offset, a literal background or border colour, a width or a
+ * height) writes only its value when it changes, so the node is neither composed again nor
+ * its chain built again. Anything else writes both. An equal value writes neither.
+ *
+ * As a list it answers with the values, observing the shapes: a reader in a composition
+ * that asks what a slot holds is told the current value and invalidated only when the
+ * slot's shape changes. A reader whose result depends on such a value reads it with
+ * [live] or [lastLive] instead.
+ */
+class NodeModifiers internal constructor(private val owner: Int) : AbstractList<ProtocolModifier>() {
+    private class Slot(value: ProtocolModifier) {
+        var current: ProtocolModifier = value
+
+        /**
+         * Written since anything last read it. Set only while a test observes updates (see
+         * [RenderNodeObserver.onUpdate]).
+         */
+        var unread = false
+        val shape: MutableState<ProtocolModifier> = mutableStateOf(value, neverEqualPolicy())
+
+        /** Made when drawing, placing or measuring first reads the slot; most slots never are. */
+        private var live: MutableState<ProtocolModifier>? = null
+
+        /** The value, observing every change of it. */
+        fun observed(): ProtocolModifier =
+            (live ?: mutableStateOf(current, neverEqualPolicy()).also { live = it }).value
+
+        /** Tells whoever reads the value that [current] has changed. */
+        fun changed() {
+            live?.value = current
+        }
+    }
+
+    private val slots = ArrayList<Slot>()
+    private val count = mutableIntStateOf(0)
+    private val shapeRevision = mutableIntStateOf(0)
+
+    override val size: Int get() = count.intValue
+
+    override fun get(index: Int): ProtocolModifier {
+        val slot = slots[index]
+        slot.shape.value
+        if (slot.unread) read(slot)
+        return slot.current
+    }
+
+    /** Tells the observer that [slot]'s new value has been read, once per write. */
+    private fun read(slot: Slot) {
+        slot.unread = false
+        RenderNodeObserver.onUpdate?.invoke(owner)
+    }
+
+    /**
+     * Counts every change of a slot's shape and of how many slots there are, and the first
+     * animation started on the node. A chain built from these slots is kept for as long as
+     * this stays the same.
+     */
+    val revision: Int get() = shapeRevision.intValue
+
+    /**
+     * Says that the node has just been given the values an animation shows. A chain, and
+     * anything else composed while the node had none, is built once more and finds them.
+     */
+    internal fun animationArrived() {
+        shapeRevision.intValue++
+    }
+
+    /** How many slots there are, observing nothing: for the table's own bookkeeping. */
+    internal val slotCount: Int get() = slots.size
+
+    /** What slot [index] holds, observing nothing: for comparing. */
+    fun peek(index: Int): ProtocolModifier = slots[index].current
+
+    /** What slot [index] holds, observing every change of it. */
+    fun live(index: Int): ProtocolModifier {
+        val slot = slots[index]
+        val value = slot.observed()
+        if (slot.unread) read(slot)
+        return value
+    }
+
+    /** The last slot holding a [T], read with [live], or null where none does. */
+    inline fun <reified T : ProtocolModifier> lastLive(): T? {
+        for (index in size - 1 downTo 0) {
+            if (get(index) is T) return live(index) as? T
+        }
+        return null
+    }
+
+    /** Adds a slot at the end holding [value]. */
+    fun add(value: ProtocolModifier) {
+        slots.add(Slot(value))
+        count.intValue = slots.size
+        shapeRevision.intValue++
+    }
+
+    /**
+     * Puts [value] in slot [index], adding empty slots up to it, and gives back what the
+     * slot held, or null where it already held an equal value and nothing was written.
+     */
+    fun write(index: Int, value: ProtocolModifier): ProtocolModifier? {
+        while (slots.size <= index) add(ProtocolModifier.Empty)
+        val slot = slots[index]
+        val old = slot.current
+        if (old == value) return null
+        slot.current = value
+        slot.changed()
+        if (RenderNodeObserver.onUpdate != null) slot.unread = true
+        if (!sameShape(old, value)) {
+            slot.shape.value = value
+            shapeRevision.intValue++
+        }
+        return old
+    }
+
+    internal companion object {
+        /**
+         * Whether a slot that held [old] and now holds [new] builds the same chain, which is
+         * so when the chain reads what changed while drawing, placing or measuring.
+         */
+        fun sameShape(old: ProtocolModifier, new: ProtocolModifier): Boolean = when (old) {
+            is ProtocolModifier.Alpha -> new is ProtocolModifier.Alpha
+            is ProtocolModifier.Offset -> new is ProtocolModifier.Offset
+            is ProtocolModifier.Width -> new is ProtocolModifier.Width && definite(old.value) == definite(new.value)
+            is ProtocolModifier.Height -> new is ProtocolModifier.Height && definite(old.value) == definite(new.value)
+            is ProtocolModifier.Size -> new is ProtocolModifier.Size &&
+                definite(old.width) == definite(new.width) && definite(old.height) == definite(new.height)
+            is ProtocolModifier.Transform -> new is ProtocolModifier.Transform &&
+                old.originX == new.originX && old.originY == new.originY &&
+                AffineParts.isOneLayer(old.a, old.b, old.c, old.d) == AffineParts.isOneLayer(new.a, new.b, new.c, new.d)
+            is ProtocolModifier.Background -> new is ProtocolModifier.Background &&
+                old.paint is Paint.Literal && new.paint is Paint.Literal
+            is ProtocolModifier.Border -> new is ProtocolModifier.Border && old.width == new.width &&
+                old.paint is Paint.Literal && new.paint is Paint.Literal
+            // The layers a 3D transform is drawn through read the matrix from the slot in the
+            // layer phase from the start, so a new matrix changes no chain. Building one on
+            // the first change would measure the node again.
+            is ProtocolModifier.Transform3D -> new is ProtocolModifier.Transform3D &&
+                old.originX == new.originX && old.originY == new.originY && old.backfaceHidden == new.backfaceHidden
+            else -> false
+        }
+
+        /** A size the layout takes as given: a finite number of zero or more. */
+        private fun definite(value: Float): Boolean = value >= 0f && value.isFinite()
+    }
+}
+
+/**
+ * The table's nodes by id: an open-addressed map of int keys, so a lookup boxes nothing and
+ * allocates nothing on the apply path. It is not a snapshot state. What a composition must
+ * see change, a node created or removed, is said through [membership].
+ */
+internal class NodeMap {
+    private var keys = IntArray(64)
+    private var values = arrayOfNulls<Node>(64)
+    private var used = BooleanArray(64)
+    private var tombstones = BooleanArray(64)
+    private var count = 0
+    private var filled = 0
+    private val revision = mutableIntStateOf(0)
+
+    val size: Int get() = count
+
+    /** Read to observe nodes being created and removed. */
+    val membership: Int get() = revision.intValue
+
+    private fun slotOf(key: Int): Int {
+        val mask = keys.size - 1
+        var index = (key * -0x61c88647) ushr 7 and mask
+        while (used[index] || tombstones[index]) {
+            if (used[index] && keys[index] == key) return index
+            index = (index + 1) and mask
+        }
+        return -1
+    }
+
+    operator fun get(key: Int): Node? {
+        val index = slotOf(key)
+        return if (index < 0) null else values[index]
+    }
+
+    fun containsKey(key: Int): Boolean = slotOf(key) >= 0
+
+    operator fun set(key: Int, node: Node) {
+        val found = slotOf(key)
+        if (found >= 0) {
+            values[found]?.takeIf { it !== node }?.released?.intValue = 1
+            values[found] = node
+            return
+        }
+        if ((filled + 1) * 4 >= keys.size * 3) grow()
+        val mask = keys.size - 1
+        var index = (key * -0x61c88647) ushr 7 and mask
+        while (used[index]) index = (index + 1) and mask
+        if (!tombstones[index]) filled++
+        tombstones[index] = false
+        used[index] = true
+        keys[index] = key
+        values[index] = node
+        count++
+        revision.intValue++
+    }
+
+    fun remove(key: Int): Node? {
+        val index = slotOf(key)
+        if (index < 0) return null
+        val node = values[index]
+        node?.released?.intValue = 1
+        used[index] = false
+        tombstones[index] = true
+        values[index] = null
+        count--
+        revision.intValue++
+        return node
+    }
+
+    fun clear() {
+        for (index in values.indices) if (used[index]) values[index]?.released?.intValue = 1
+        keys.fill(0)
+        values.fill(null)
+        used.fill(false)
+        tombstones.fill(false)
+        count = 0
+        filled = 0
+        revision.intValue++
+    }
+
+    /** The ids of the nodes [take] accepts. */
+    fun ids(take: (Node) -> Boolean): List<Int> {
+        val found = ArrayList<Int>()
+        for (index in keys.indices) {
+            val node = values[index]
+            if (used[index] && node != null && take(node)) found += keys[index]
+        }
+        return found
+    }
+
+    private fun grow() {
+        val oldKeys = keys
+        val oldValues = values
+        val oldUsed = used
+        val capacity = if (count * 2 >= oldKeys.size) oldKeys.size * 2 else oldKeys.size
+        keys = IntArray(capacity)
+        values = arrayOfNulls(capacity)
+        used = BooleanArray(capacity)
+        tombstones = BooleanArray(capacity)
+        filled = 0
+        val mask = capacity - 1
+        for (old in oldKeys.indices) {
+            if (!oldUsed[old]) continue
+            var index = (oldKeys[old] * -0x61c88647) ushr 7 and mask
+            while (used[index]) index = (index + 1) and mask
+            used[index] = true
+            keys[index] = oldKeys[old]
+            values[index] = oldValues[old]
+            filled++
+        }
+    }
 }
 
 /** One node that hears a request to go back, and the handler it is sent to. */
@@ -499,7 +1113,7 @@ internal class IntIdSet {
 internal const val MEDIA_ASSET_LIMIT_BYTES = 16 * 1024 * 1024
 
 class NodeTable {
-    private val nodes = mutableStateMapOf<Int, Node>()
+    private val nodes = NodeMap()
 
     /** The ids of [nodes] again, for [holds]. */
     private val nodeIds = IntIdSet()
@@ -883,7 +1497,22 @@ class NodeTable {
     /** Top-level nodes, in creation order until the Host parents them. */
     val roots: List<Int> get() = rootChildren
 
-    fun node(id: Int): Node? = nodes[id]
+    /**
+     * The node [id], or null. A lookup that finds nothing observes the table's membership,
+     * so a reader that waited for a node is told when it is created. One that finds it
+     * observes only whether that node is let go: a resync, or a remove and a create of the
+     * same id, puts a new node under the id, and the reader has to look it up again. What
+     * it reads of the node besides is the node's own state.
+     */
+    fun node(id: Int): Node? {
+        val found = nodes[id]
+        if (found == null) {
+            nodes.membership
+            return null
+        }
+        found.released.intValue
+        return found
+    }
 
     /**
      * Whether [id] is a node of the tree now. Asked for every event sent to the Host, so it
@@ -974,7 +1603,7 @@ class NodeTable {
      */
     fun clear() {
         // The windows go with the nodes, and a dialog open on one of them ends with a cancel.
-        nodes.filterValues { it.widget == WidgetKind.Window }.keys.toList()
+        nodes.ids { it.widget == WidgetKind.Window }
             .forEach(fileDialogs::windowRemoved)
         animations.clear()
         scrolls.clear()
@@ -1249,8 +1878,7 @@ class NodeTable {
             )
             return
         }
-        node.mediaCommands.addLast(mutation)
-        node.mediaCommandRevision += 1
+        node.queueMedia(mutation)
     }
 
     /** The `WebView` a web command names, or null after reporting that it names none. */
@@ -1273,11 +1901,9 @@ class NodeTable {
             command(view)
             return
         }
-        if (node.webPending.size >= MAX_PENDING_WEB_COMMANDS) {
+        if (!node.queueWeb(command, MAX_PENDING_WEB_COMMANDS)) {
             log("web view ${node.id} is not drawn and holds $MAX_PENDING_WEB_COMMANDS commands already; one is dropped")
-            return
         }
-        node.webPending += command
     }
 
     /**
@@ -2018,16 +2644,25 @@ class NodeTable {
             node.props.remove(mutation.property)
             return
         }
-        if (mutation.value is PropertyValue.None) {
-            node.props.remove(mutation.property)
+        val changed = if (mutation.value is PropertyValue.None) {
+            node.props.remove(mutation.property) != null
         } else {
-            node.props[mutation.property] = mutation.value
+            node.props.write(mutation.property, mutation.value)
+        }
+        // A value equal to the one the node holds writes nothing and invalidates nothing.
+        // A scroll container's stated move is the exception: the Host states it again to
+        // move there again, so it is passed on whatever it equals.
+        if (!changed) {
+            if (mutation.property == PropertyKind.Count && node.scroll != null) {
+                node.scroll.stated(batchSerial, (mutation.value as? PropertyValue.Integer)?.value ?: 0L)
+            }
+            return
         }
         if (node.code != null) feedCode(node, mutation.property, mutation.value)
         if (mutation.property == PropertyKind.MediaUrl || mutation.property == PropertyKind.MediaAsset) {
             // One source or the other. Both is a player the Host has not decided about, and
             // guessing one would play something nobody chose, so neither is kept.
-            if (node.props.containsKey(PropertyKind.MediaUrl) && node.props.containsKey(PropertyKind.MediaAsset)) {
+            if (node.props.peek(PropertyKind.MediaUrl) != null && node.props.peek(PropertyKind.MediaAsset) != null) {
                 fail(
                     TableError.INVALID_MEDIA_COMMAND,
                     "${node.widget} ${node.id} was given a URL and an asset both; it plays neither",
@@ -2161,11 +2796,15 @@ class NodeTable {
                     "${modifier.saturation}; both must be numbers of zero or more, so the node is painted with its tint",
             )
         }
-        while (node.modifiers.size <= mutation.index) {
-            node.modifiers.add(ProtocolModifier.Empty)
+        val before = ChildKinds.of(node)
+        val replaced = node.modifiers.write(mutation.index, mutation.modifier) ?: return
+        val after = ChildKinds.of(node)
+        if (before != after) {
+            nodes[node.parentId]?.childKinds?.let { kinds ->
+                kinds.count(before, -1)
+                kinds.count(after, 1)
+            }
         }
-        val replaced = node.modifiers[mutation.index]
-        node.modifiers[mutation.index] = mutation.modifier
         // Counted, so that an application with no material, which is most of them, answers a
         // window that asks about one without walking its tree.
         if (replaced is ProtocolModifier.Material) materials--
@@ -2240,7 +2879,10 @@ class NodeTable {
             index
         }
         siblings.add(position, nodeId)
-        nodes[nodeId]?.parentId = parentId
+        nodes[nodeId]?.let { child ->
+            child.parentId = parentId
+            nodes[parentId]?.childKinds?.count(ChildKinds.of(child), 1)
+        }
         // A node that hears back may have moved into or out of a window, or under an overlay.
         if (backNodes.isNotEmpty()) backRevision++
     }
@@ -2276,8 +2918,7 @@ class NodeTable {
         // another parent keeps playing.
         node.media?.release()
         node.media = null
-        node.mediaCommands.clear()
-        node.webPending.clear()
+        node.forgetPending()
         if (node.widget == WidgetKind.Window) {
             windowThemes.remove(nodeId)
             fileDialogs.windowRemoved(nodeId)
@@ -2343,6 +2984,10 @@ class NodeTable {
 
     private fun detach(nodeId: Int) {
         val parent = nodes[nodeId]?.parentId ?: ROOT_ID
+        val child = nodes[nodeId]
+        if (child != null && parent != ROOT_ID && nodes[parent]?.children?.contains(nodeId) == true) {
+            nodes[parent]?.childKinds?.count(ChildKinds.of(child), -1)
+        }
         childrenOf(parent)?.remove(nodeId)
         rootChildren.remove(nodeId)
         nodes[nodeId]?.parentId = ROOT_ID
