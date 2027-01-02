@@ -137,6 +137,18 @@ internal fun Node.setsOwnPadding(): Boolean =
             it is ProtocolModifier.PaddingRole
     }
 
+/** The paddings the Host set itself, for a widget that puts them round a part of what it draws. */
+internal fun Node.ownPadding(theme: ResolvedTheme): Modifier =
+    modifiers.fold<ProtocolModifier, Modifier>(Modifier) { chain, value ->
+        when (value) {
+            is ProtocolModifier.Padding -> chain.padding(value.value.dp)
+            is ProtocolModifier.PaddingEach ->
+                chain.padding(value.start.dp, value.top.dp, value.end.dp, value.bottom.dp)
+            is ProtocolModifier.PaddingRole -> chain.padding(theme.space(value.role))
+            else -> chain
+        }
+    }
+
 /**
  * Background, corner, stroke, resting height and inner padding for a container role.
  *

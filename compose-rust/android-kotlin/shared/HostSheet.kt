@@ -399,15 +399,14 @@ internal fun HostSheet(
     // The application can turn the handle off; the drag is the surface's, so the sheet drags
     // the same either way.
     val handle = style.handle?.takeIf { !isCentered && node.flag(PropertyKind.SheetHandle, default = true) }
-    val ownPadding = node.setsOwnPadding()
     val sheetPadding = when {
-        ownPadding -> Modifier
-        // The space above the handle is the handle's own, so the sheet's top padding is not
-        // stacked on it as well.
+        node.setsOwnPadding() -> node.ownPadding(theme)
+        // The room under the handle is the content's room above, so they are not stacked.
         handle != null -> Modifier.padding(start = contentPadding, end = contentPadding, bottom = contentPadding)
         else -> Modifier.padding(contentPadding)
     }
-    val handleGap = style.handleGap ?: contentPadding
+    // The design system's alone: a padding the application set is its content's.
+    val handleGap = style.handleGap ?: style.padding
 
     ModalOverlayWindow(close, onEscape) {
         val focusManager = LocalFocusManager.current
@@ -627,14 +626,12 @@ internal fun HostSheet(
                     // swallowed here rather than reaching the scrim behind.
                     .pointerInput(Unit) { detectTapGestures { } },
             ) {
-                Column(modifier.fillMaxWidth().then(sheetPadding).padding(bottom = clearBottom)) {
-                    // The content starts a gap below the handle rather than level with
-                    // it. Padding the Host set itself already holds the space above.
+                // The handle has a slot of its own above the content, as in Compose's own sheet,
+                // and the padding is round the content alone.
+                Column(modifier.fillMaxWidth()) {
                     if (handle != null) {
                         Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(top = if (ownPadding) 0.dp else handleGap, bottom = handleGap),
+                            Modifier.fillMaxWidth().padding(vertical = handleGap),
                             contentAlignment = Alignment.Center,
                         ) {
                             Box(
@@ -647,29 +644,31 @@ internal fun HostSheet(
                             )
                         }
                     }
-                    if (maxHeight == null && !isCentered && detents == 0) {
-                        node.children.forEach { childId ->
-                            key(childId) { RenderNode(childId, table, dispatcher) }
-                        }
-                    } else {
-                        // The handle stays put and only what the application put in the
-                        // sheet scrolls.
-                        Column(
-                            Modifier
-                                .testTag(sheetContentTestTag(node.id))
-                                .fillMaxWidth()
-                                .verticalScroll(rememberScrollState()),
-                        ) {
+                    Column(Modifier.fillMaxWidth().then(sheetPadding).padding(bottom = clearBottom)) {
+                        if (maxHeight == null && !isCentered && detents == 0) {
                             node.children.forEach { childId ->
-                                val requester = focusRequesters.getOrPut(childId) { FocusRequester() }
-                                val focusModifier = if (isCentered) {
-                                    Modifier
-                                        .focusRequester(requester)
-                                        .onFocusChanged { if (it.hasFocus) focusedChildId = childId }
-                                } else {
-                                    Modifier
+                                key(childId) { RenderNode(childId, table, dispatcher) }
+                            }
+                        } else {
+                            // The handle stays put and only what the application put in the
+                            // sheet scrolls.
+                            Column(
+                                Modifier
+                                    .testTag(sheetContentTestTag(node.id))
+                                    .fillMaxWidth()
+                                    .verticalScroll(rememberScrollState()),
+                            ) {
+                                node.children.forEach { childId ->
+                                    val requester = focusRequesters.getOrPut(childId) { FocusRequester() }
+                                    val focusModifier = if (isCentered) {
+                                        Modifier
+                                            .focusRequester(requester)
+                                            .onFocusChanged { if (it.hasFocus) focusedChildId = childId }
+                                    } else {
+                                        Modifier
+                                    }
+                                    key(childId) { RenderNode(childId, table, dispatcher, parentModifier = focusModifier) }
                                 }
-                                key(childId) { RenderNode(childId, table, dispatcher, parentModifier = focusModifier) }
                             }
                         }
                     }

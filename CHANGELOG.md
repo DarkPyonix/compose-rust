@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### A sheet's handle keeps its room whatever the application pads
+
+A `Sheet` with a padding of its own, zero above all, had its drag handle on the sheet's very edge. The handle has a slot of its own above the content now, as in Compose's Material 3 sheet: the same room above it as below it, decided by the design system alone. A padding on the sheet is its content's and starts below that slot, so a sheet with a top padding of its own starts its content that much further down.
+
 ### A key held over a resting pointer stays held when the layout changes
 
 `CodeHover` said that Alt was let go when only the layout under the pointer had changed. Compose sends the last pointer event again then, with the keys of that event, and the editor took them for new ones (#1419).
