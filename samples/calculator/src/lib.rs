@@ -1756,6 +1756,14 @@ mod tests {
             true
         }
 
+        /// Opens the sheet a narrow window keeps the tape in, from the bar's button.
+        fn open_tape(&mut self) {
+            assert!(
+                self.press_icon(IconRole::History) || self.press_icon(IconRole::Sidebar),
+                "the screen has no button that opens the tape"
+            );
+        }
+
         /// Whether anything of this kind carrying this text stands on the screen itself
         /// rather than inside a sheet.
         ///
@@ -1892,6 +1900,7 @@ mod tests {
             screen.press(label);
         }
         assert_eq!(screen.display(), "42");
+        screen.open_tape();
         assert!(
             screen.labelled("12 + 30 = 42").is_some(),
             "the finished calculation is not on the tape"
@@ -1920,6 +1929,7 @@ mod tests {
             vec![("5 \u{00f7} 0 has no answer".to_owned(), String::new())],
             "a result the calculator cannot show should be said once, not written down"
         );
+        screen.open_tape();
         assert!(
             screen.labelled("Clear").is_some(),
             "the tape panel should still be on the screen"
@@ -1934,6 +1944,7 @@ mod tests {
         for label in ["6", "\u{00d7}", "7", "="] {
             screen.press(label);
         }
+        screen.open_tape();
         assert!(screen.labelled("6 \u{00d7} 7 = 42").is_some());
 
         screen.press("Clear");
@@ -1956,6 +1967,7 @@ mod tests {
         for label in ["6", "\u{00d7}", "7", "="] {
             screen.press(label);
         }
+        screen.open_tape();
         let node_id = screen.labelled("Clear").expect("the tape has no clear");
         let handler = screen.clicks[&node_id];
         encode_event(

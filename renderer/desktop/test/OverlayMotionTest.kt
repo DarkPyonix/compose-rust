@@ -273,6 +273,27 @@ class OverlayMotionTest {
         assertEquals(emptyList(), connection.events.filterIsInstance<HostEvent.ProtocolError>())
     }
 
+    /** The Host composes a dialog's content only while it is open, so closing removes it too. */
+    @Test
+    fun fr98_a_closing_batch_that_removes_the_content_leaves_the_full_picture() = runComposeUiTest {
+        val connection = show(open = true)
+        waitForIdle()
+        assertEquals(BLOCK, centre())
+        mainClock.autoAdvance = false
+        send(
+            connection,
+            Mutation.SetProp(OVERLAY, PropertyKind.Open, PropertyValue.Bool(false)),
+            Mutation.Remove(FILL),
+        )
+        onNodeWithTag(dialogTestTag(OVERLAY)).assertDoesNotExist()
+        val leaving = centre()
+        // An empty dialog is a pale surface, whose red is close to the page's.
+        assertTrue(blueOf(leaving) == 0xff && redOf(leaving) < 0xc0, "the block is in the picture that leaves: #%08x".format(leaving))
+        mainClock.advanceTimeBy(2_000)
+        assertEquals(WHITE, centre(), "and it is gone once the exit has run")
+        assertEquals(emptyList(), connection.events.filterIsInstance<HostEvent.ProtocolError>())
+    }
+
     @Test
     fun fr98_leaving_overlay_takes_no_input() = runComposeUiTest {
         val connection = show(open = true)

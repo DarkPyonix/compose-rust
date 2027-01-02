@@ -1102,6 +1102,7 @@ FR-13.8이 코어 속성 태그를 26까지 썼고, FR-11 확장 예제가 27을
 
 - **D5**: Dialog의 열림, Menu의 펼침, Tabs의 선택, 스크롤 위치는 전부 Renderer의 상태입니다. Host 속성은 초기값과 바깥에서 들어온 변경을 주고, Renderer는 바뀐 사실만 이벤트로 알립니다. 여는 애니메이션이나 탭 전환이 프레임마다 Rust를 왕복하지 않습니다.
 - **자식 규약**: `Menu`는 자식 0이 앵커이고 나머지가 팝업 항목입니다. `Tooltip`은 자식이 앵커이고 설명은 `text` 속성입니다. `Tabs`의 자식이 곧 탭이며, 탭 `i`를 고르면 자식 `i`의 `OnClick` 핸들러로 `Clicked`를 보냅니다. `Dialog`, `Card`, `Surface`, `TopAppBar`의 자식은 그대로 내용입니다.
+- **닫힌 내용은 조합하지 않습니다** `[leader 승인] (darkpyonix leader, 2027-01-02, #1461)`. `Dialog`, `Sheet`, `Popover`의 내용은 `Open`이 true인 동안에만 Host가 조합합니다. 여는 배치가 내용의 노드를 만들고 닫는 배치가 지웁니다. 안에서 기억한 상태는 닫을 때 끝나므로, 닫은 뒤에도 필요한 상태는 애플리케이션이 내용 밖에 둡니다. `Popover`의 기준점과 `Menu`, `Submenu`의 항목은 닫혀 있어도 조합합니다. 넘친 막대의 닫힌 `Menu`가 하위 메뉴가 되는 것은 Renderer만 알기 때문입니다. 닫는 배치가 내용을 지워도 사라지는 그림(98.2)에는 내용이 있습니다(`fr15_2_3_a_dialog_composes_its_content_only_while_open`, `fr21_3_a_sheet_composes_its_content_only_while_open`, `fr77_a_popover_composes_its_content_only_while_open`, `fr98_a_closing_batch_that_removes_the_content_leaves_the_full_picture`).
 - **역할만 내보냅니다**(FR-14.1): 카드의 배경과 모서리, 대화상자의 스크림과 위치, 메뉴 팝업의 그림자, 탭 인디케이터의 모양, 툴팁의 지연 시간은 전부 디자인 시스템의 규칙입니다. Host가 지정할 속성을 두지 않습니다. Renderer 쪽 확장은 `ComponentRules`에 `container(ContainerRole)`와 `tabs()` 둘을 더하는 것으로 끝나고, 네 번째 디자인 시스템은 여전히 구현 하나입니다.
 - **고도**: `Surface`와 `Card`는 `Modifier::Elevation`(FR-13.5)을 그대로 받습니다. 값이 없으면 디자인 시스템이 정한 기본 고도를 씁니다.
 - **`LazyRow`**: FR-8의 `item_count`, `item_key`, `on_range_requested`를 그대로 씁니다. 가로 축이라는 것 말고 다른 점이 없어야 하고, 선읽기 버퍼도 같은 이유로 Renderer가 소유합니다.
@@ -2039,6 +2040,8 @@ Fluent의 `NavigationView`가 결정적입니다. 한 컴포넌트가 폭에 따
 - **서랍이 열려 있는지, 레일이 접혀 있는지는 Renderer의 상태입니다.** Host 속성이 없습니다. 창이 넓으면 서랍은 항상 보이고, 그 사실은 Host가 알 필요가 없습니다.
 
 #### 21.3 시트
+
+닫힌 시트는 내용을 조합하지 않습니다(15.2.3).
 
 `Sheet`는 `Dialog`와 같은 오버레이이고, 같은 두 속성을 씁니다: `Open`(태그 40)이 Renderer의 열림 상태를 seed하고, `OnDismiss`(태그 41)가 사용자가 닫으려 했다는 사실을 한 번 알립니다. 자식이 내용입니다.
 
@@ -5830,6 +5833,8 @@ pub enum FileError { NotFound, PermissionDenied, ReadOnly, NotAFolder, IsAFolder
 3. 같은 트리가 macOS, Windows, Linux, iOS, Android, 웹에서 같은 줄 나눔을 냅니다(글자 폭이 같은 글꼴일 때)(fr76_flow_row_same_on_every_target).
 
 ### FR-77 `Popover`: 노드에 붙어 열리는 떠 있는 상자 (`Agreed`, 이슈 #313)
+
+닫힌 상자는 내용을 조합하지 않습니다(15.2.3).
 
 요청한 쪽: darkpyonix-ember(작성창의 모델 고르기, 필터, 편집기의 ... 메뉴). `Menu`(FR-64)는 항목 의미를 가지므로 임의 내용을 담는 새 위젯이 필요합니다. dioxus-compose FR-21.9가 이 위젯 위에 섭니다.
 

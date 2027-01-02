@@ -14,6 +14,9 @@ use compose_rust_macros::Composable;
 /// `open` seeds the Renderer's own open state, and `on_dismiss` says once that the user
 /// asked to close it. A dialog sizes itself to its content and is always centered.
 ///
+/// The content is composed only while `open` is true. State remembered inside it is gone
+/// once it closes, so state that has to outlive a close is remembered outside the content.
+///
 /// `scrim` is the colour of the scrim behind it, instead of the design system's.
 /// `on_motion_finished` runs once when the node's size motion comes to rest, with the size
 /// it settled at in dp; the node needs `Modifier::motion` for its size to move.
@@ -42,6 +45,9 @@ pub fn Dialog(
 /// `open` seeds the Renderer's own open state, and `on_dismiss` says once that the user
 /// asked to close it. `scrim` is the colour of the scrim behind it, instead of the design
 /// system's.
+///
+/// The content is composed only while `open` is true. State remembered inside it is gone
+/// once it closes, so state that has to outlive a close is remembered outside the content.
 ///
 /// `max_height_fraction` is the tallest the sheet grows, as a fraction of the window's
 /// height, above 0 and at most 1. Below it the sheet is as tall as its content; taller
@@ -133,10 +139,13 @@ pub fn Menu<'a>(
 
 /// A floating box of any content attached to its anchor.
 ///
-/// The anchor is always drawn. The content is drawn only while `open` is true, and `open`
-/// is the application's: pressing outside the box or pressing Escape calls `on_dismiss`
-/// once and changes nothing, so the handler is where the application closes it or keeps
-/// it open to ask about unsaved work.
+/// The anchor is always composed. The content is composed only while `open` is true: state
+/// remembered inside it is gone once it closes, so state that has to outlive a close is
+/// remembered outside the content.
+///
+/// `open` is the application's: pressing outside the box or pressing Escape calls
+/// `on_dismiss` once and changes nothing, so the handler is where the application closes it
+/// or keeps it open to ask about unsaved work.
 ///
 /// The Renderer places the box. It opens on the side `placement` names (`Bottom` when it
 /// is unset), lined up with the edge `align` names (`Start` when it is unset), and it moves
