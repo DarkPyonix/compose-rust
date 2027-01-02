@@ -92,7 +92,15 @@ internal class WindowClipboardImpl(
     override suspend fun getClipEntry(): ClipEntry? = pasteboard.getContents(null)?.let(::ClipEntry)
 
     override suspend fun setClipEntry(clipEntry: ClipEntry?) =
-        pasteboard.setContents(clipEntry?.asAwtTransferable, null)
+        pasteboard.setContents(
+            // Compose's toolkit-free desktop modules carry text as it is, not as a Transferable.
+            when (val native = clipEntry?.nativeClipEntry) {
+                is String -> StringSelection(native)
+                is AnnotatedString -> StringSelection(native.text)
+                else -> clipEntry?.asAwtTransferable
+            },
+            null,
+        )
 
     override val nativeClipboard: NativeClipboard get() = pasteboard
 }

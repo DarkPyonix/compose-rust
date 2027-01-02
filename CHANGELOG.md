@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Copied text is the text the application sent
+
+Text set to keep or break words is laid out with invisible characters between its letters. A selection copied them too, so a Korean word pasted into a search field did not match the same word typed. They are left out of a copy now. Such a copy is plain text on Android as well, without its bold or coloured parts (#1447).
+
 ### A key held over a resting pointer stays held when the layout changes
 
 `CodeHover` said that Alt was let go when only the layout under the pointer had changed. Compose sends the last pointer event again then, with the keys of that event, and the editor took them for new ones (#1419).
