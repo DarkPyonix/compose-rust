@@ -1340,8 +1340,7 @@ data class SheetStyle(
     /**
      * The space kept above and below the handle, where the system's own sheet specifies one.
      * Null means the sheet's [padding]: a handle sits in the padding the content would have
-     * had, and the content starts that far below it. Measured from the sheet's edge, and not
-     * moved by a padding the application set for its content.
+     * had, and the content starts that far below it.
      */
     val handleGap: Dp? = null,
     /**

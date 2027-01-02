@@ -9,7 +9,6 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -176,15 +175,18 @@ internal fun overlayKeyboardInset(): Dp = platformKeyboardInset().coerceAtLeast(
 /**
  * How tall a sheet along the bottom edge is, in a window [window] tall.
  *
- * The sheet asks for a share of the window ([fraction]), and the keyboard does not change
- * what it asked for: the sheet keeps its height and moves up above the keyboard. Only when
- * the space between the bottom edge, or the keyboard, and the status bar ([top]) is smaller
- * than that does it give way, and then it takes all of that space rather than running under
- * either. Taking the keyboard off the height before the share was applied made the sheet
- * shrink every time the keyboard opened.
+ * The design system asks for a share of the window ([fraction]), and the keyboard does not
+ * change what it asked for: the sheet keeps its height and moves up above the keyboard. Only
+ * when the space between the keyboard and the status bar ([top]) is smaller than that does
+ * it give way, and then it takes all of that space rather than running under either. Taking
+ * the keyboard off the height before the share was applied made the sheet shrink every time
+ * the keyboard opened.
  */
-internal fun bottomSheetHeight(window: Dp, fraction: Float, keyboard: Dp, top: Dp): Dp =
-    minOf(window * fraction, window - keyboard - top).coerceAtLeast(0.dp)
+internal fun bottomSheetHeight(window: Dp, fraction: Float, keyboard: Dp, top: Dp): Dp {
+    val asked = window * fraction
+    if (keyboard <= 0.dp) return asked
+    return minOf(asked, window - keyboard - top).coerceAtLeast(0.dp)
+}
 
 /** The bits of a sheet's `SheetDetents` property: the heights it may rest at. */
 internal const val SHEET_DETENT_MEDIUM = 1
@@ -398,21 +400,14 @@ internal fun HostSheet(
     // the same either way.
     val handle = style.handle?.takeIf { !isCentered && node.flag(PropertyKind.SheetHandle, default = true) }
     val ownPadding = node.setsOwnPadding()
-    val sheetPadding = if (ownPadding) Modifier else Modifier.padding(contentPadding)
-    // The handle stands where the design system puts it, the same gap above it as below it.
-    // It is measured from the sheet's edge and not from the content's padding: an application
-    // that sets a padding of its own, zero above all, is laying out its content, and the
-    // handle used to go to the edge of the sheet with it.
-    val handleGap = style.handleGap ?: style.padding
-    val handleHeight = if (bottom) HANDLE_THICKNESS else HANDLE_LENGTH
-    // What the handle needs of the sheet's top beyond the padding already there. The padding
-    // is measured from the sheet's edge too, so the two overlap rather than add up.
-    val handleRoom = if (handle == null) {
-        0.dp
-    } else {
-        val topPadding = if (ownPadding) node.ownPaddingTop(theme) else contentPadding
-        (handleGap + handleHeight + handleGap - topPadding).coerceAtLeast(0.dp)
+    val sheetPadding = when {
+        ownPadding -> Modifier
+        // The space above the handle is the handle's own, so the sheet's top padding is not
+        // stacked on it as well.
+        handle != null -> Modifier.padding(start = contentPadding, end = contentPadding, bottom = contentPadding)
+        else -> Modifier.padding(contentPadding)
     }
+    val handleGap = style.handleGap ?: contentPadding
 
     ModalOverlayWindow(close, onEscape) {
         val focusManager = LocalFocusManager.current
@@ -460,10 +455,6 @@ internal fun HostSheet(
             } else {
                 0.dp
             }
-            // A side sheet is as tall as the window, so its surface runs under the system's
-            // strip along the top and its handle and its content start below it. Every other
-            // sheet is kept shorter than the room under that strip.
-            val clearTop = if (!bottom && !isCentered && maxHeight == null) top else 0.dp
             // A sheet along the bottom is given its height here, against the whole window
             // and before the keyboard is taken off, so the keyboard moves it rather than
             // shrinking it. The keyboard's strip is part of what is measured here and is
@@ -516,9 +507,7 @@ internal fun HostSheet(
                             if (keyboard > 0.dp) minOf(resting, window - keyboard - top).coerceAtLeast(0.dp) else resting
                         }
                         bottom -> bottomSheetHeight(window, maxHeight ?: style.heightFraction, keyboard, top)
-                        // Centred along the side, so what it keeps clear of at the top it
-                        // leaves at the bottom as well.
-                        else -> minOf(window * maxHeight!!, window - keyboard - top * 2).coerceAtLeast(0.dp)
+                        else -> window * maxHeight!!
                     }
                     val height = (sheet + keyboard)
                         .roundToPx()
@@ -639,8 +628,25 @@ internal fun HostSheet(
                     .pointerInput(Unit) { detectTapGestures { } },
             ) {
                 Column(modifier.fillMaxWidth().then(sheetPadding).padding(bottom = clearBottom)) {
-                    val topRoom = clearTop + handleRoom
-                    if (topRoom > 0.dp) Spacer(Modifier.height(topRoom))
+                    // The content starts a gap below the handle rather than level with
+                    // it. Padding the Host set itself already holds the space above.
+                    if (handle != null) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(top = if (ownPadding) 0.dp else handleGap, bottom = handleGap),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                Modifier
+                                    .testTag(sheetHandleTestTag(node.id))
+                                    .width(if (bottom) HANDLE_LENGTH else HANDLE_THICKNESS)
+                                    .height(if (bottom) HANDLE_THICKNESS else HANDLE_LENGTH)
+                                    .clip(theme.shape(ShapeRole.Full))
+                                    .background(handle),
+                            )
+                        }
+                    }
                     if (maxHeight == null && !isCentered && detents == 0) {
                         node.children.forEach { childId ->
                             key(childId) { RenderNode(childId, table, dispatcher) }
@@ -666,20 +672,6 @@ internal fun HostSheet(
                                 key(childId) { RenderNode(childId, table, dispatcher, parentModifier = focusModifier) }
                             }
                         }
-                    }
-                }
-                // Drawn on the sheet's surface rather than among its content, so nothing the
-                // application put on the node moves it.
-                if (handle != null) {
-                    Box(Modifier.align(Alignment.TopCenter).padding(top = clearTop + handleGap)) {
-                        Box(
-                            Modifier
-                                .testTag(sheetHandleTestTag(node.id))
-                                .width(if (bottom) HANDLE_LENGTH else HANDLE_THICKNESS)
-                                .height(handleHeight)
-                                .clip(theme.shape(ShapeRole.Full))
-                                .background(handle),
-                        )
                     }
                 }
             }

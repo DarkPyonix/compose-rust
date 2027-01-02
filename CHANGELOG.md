@@ -2,12 +2,6 @@
 
 ## Unreleased
 
-### A sheet's handle keeps its room whatever the application pads
-
-A `Sheet` with a padding of its own, zero above all, had its drag handle on the sheet's very edge. Now the design system alone decides where the handle stands: the same room above it as below it, in every window, and neither the sheet's own padding nor the theme's `sheet_padding` moves it. The padding is measured from the sheet's edge as before, and the content starts below the handle's room or at the padding, whichever is further down. A sheet with a large padding of its own therefore starts its content a little higher than it did.
-
-A sheet from the side starts its handle and its content below a status bar, and a sheet that asks for all of the window's height stops below it. Both ran under it.
-
 ### A key held over a resting pointer stays held when the layout changes
 
 `CodeHover` said that Alt was let go when only the layout under the pointer had changed. Compose sends the last pointer event again then, with the keys of that event, and the editor took them for new ones (#1419).

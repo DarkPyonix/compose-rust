@@ -52,9 +52,7 @@ pub fn Dialog(
 /// (`Centered`). `max_width` is the widest a centered sheet grows in dp; zero or unset
 /// leaves it to the design system (560 dp), and an edge sheet does not take it. `handle`
 /// says whether a bottom sheet draws its drag handle; without it the sheet still drags
-/// down and closes the same way. The design system decides where the handle stands and how
-/// far below it the content starts. A padding in `modifier` is the content's: it is measured
-/// from the sheet's edge, does not move the handle, and never puts content under it.
+/// down and closes the same way.
 ///
 /// `detents` is the set of heights a bottom sheet rests at: `SheetDetents::MEDIUM |
 /// SheetDetents::LARGE` opens at half the window and is pulled up to nearly all of it and
