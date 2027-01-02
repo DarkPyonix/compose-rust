@@ -4,16 +4,23 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
+import dev.darkpyonix.composerust.foundation.BitmapMediaFrame
 import dev.darkpyonix.composerust.foundation.MediaEngine
 import dev.darkpyonix.composerust.foundation.MediaEngineEvents
 import dev.darkpyonix.composerust.foundation.MediaSourceSpec
 import dev.darkpyonix.composerust.foundation.MediaFrame
+import dev.darkpyonix.composerust.foundation.SkiaMediaFrame
 import dev.darkpyonix.composerust.foundation.drawVideoFrame
 import dev.darkpyonix.composerust.protocol.ContentScale
 import kotlin.time.TimeSource
+import org.jetbrains.skia.ColorAlphaType
+import org.jetbrains.skia.ColorType
+import org.jetbrains.skia.Image
+import org.jetbrains.skia.ImageInfo
 import dev.darkpyonix.composerust.protocol.MediaErrorCode
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
@@ -838,4 +845,114 @@ object VideoFrameCost {
         engine.release()
         return Result(target, withVideo / 1e6 / frames, without / 1e6 / frames, frames, taking / 1e6 / frames)
     }
+
+    /**
+     * The same cost beside two others measured in the same run, for a machine whose speed
+     * changes from run to run. Nothing is judged by these numbers yet: they are collected
+     * first, to learn whether the two paths can be told apart on the target at all.
+     *
+     * [video] is a picture taken from the player and drawn. [still] is a 1080p picture Skia
+     * has not seen, drawn with no player. [copied] is [video] with the three copies an older
+     * version of the renderer made of each picture put back.
+     */
+    class Beside(val target: String, val video: Costs, val still: Costs, val copied: Costs) {
+        val lines: List<String>
+            get() = listOf(
+                "fr96 frame cost beside a still picture $target: video ${video.line}; still ${still.line}; " +
+                    "video with its copies back ${copied.line}",
+                "fr96 frame cost beside a still picture $target: the video is ${times(video)} times the still " +
+                    "picture, and ${times(copied)} times with its copies back",
+            )
+
+        private fun times(costs: Costs): String =
+            ((costs.medianMs / still.medianMs * 100).toLong() / 100.0).toString()
+    }
+
+    /** What each frame of one kind cost, in milliseconds. */
+    class Costs(nanos: List<Long>) {
+        private val sorted = nanos.sorted().map { it / 1e6 }
+        val frames: Int = sorted.size
+        val medianMs: Double = sorted[sorted.size / 2]
+        val meanMs: Double = sorted.sum() / sorted.size
+        val slowestMs: Double = sorted.last()
+        val line: String
+            get() = "median ${ms(medianMs)} ms, mean ${ms(meanMs)}, slowest ${ms(slowestMs)} over $frames frames"
+
+        private fun ms(value: Double): String = ((value * 1000).toLong() / 1000.0).toString()
+    }
+
+    /** Plays [hdClip][MediaFixtures.hdClip] on [engine] and measures it beside the two others. */
+    @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+    fun besideStill(target: String, engine: MediaEngine, wait: (Double, () -> Boolean) -> Unit): Beside {
+        androidx.compose.ui.platform.registerSkikoComposeImplementation()
+        val canvas = Canvas(ImageBitmap(WIDTH, HEIGHT))
+        val scope = CanvasDrawScope()
+        fun draw(picture: MediaFrame) {
+            scope.draw(Density(1f), LayoutDirection.Ltr, canvas, Size(WIDTH.toFloat(), HEIGHT.toFloat())) {
+                drawRect(Color.Black)
+                drawVideoFrame(picture, ContentScale.Fit)
+            }
+        }
+        val info = ImageInfo(WIDTH, HEIGHT, ColorType.BGRA_8888, ColorAlphaType.OPAQUE)
+        val stride = WIDTH * 4
+        val pixels = ByteArray(stride * HEIGHT)
+        val copy = ByteArray(pixels.size)
+
+        engine.open(MediaSourceSpec.Bytes(MediaFixtures.hdClip))
+        engine.setMuted(true)
+        engine.setLooping(true)
+        engine.play()
+        var playing = false
+        wait(5.0) { engine.poll(); playing = playing || engine.frame() != null; playing }
+        check(playing) { "$target: the player gave no 1080p picture" }
+
+        // Takes each new picture, hands it on, and keeps the time from asking for it to its drawing.
+        fun played(draws: (MediaFrame) -> Unit): Costs {
+            val costs = ArrayList<Long>()
+            wait(5.0) {
+                engine.poll()
+                val start = TimeSource.Monotonic.markNow()
+                val fresh = engine.frame()
+                if (fresh != null) {
+                    draws(fresh)
+                    costs += start.elapsedNow().inWholeNanoseconds
+                }
+                costs.size >= BESIDE_FRAMES
+            }
+            check(costs.isNotEmpty()) { "$target: no new picture came while playing" }
+            return Costs(costs)
+        }
+
+        val video = played { draw(it) }
+        val copied = played {
+            // What was done with the player's memory before: copied out of it, copied into an
+            // image, and copied again into the bitmap that was drawn. The bytes are this
+            // test's own, of the same size, because a target may not let them be read twice.
+            pixels.copyInto(copy)
+            val image = SkiaMediaFrame(Image.makeRaster(info, copy, stride))
+            val bitmap = image.toImageBitmap()
+            draw(BitmapMediaFrame(bitmap))
+            image.close()
+            bitmap.asSkiaBitmap().close()
+        }
+        engine.release()
+
+        val still = ArrayList<Long>()
+        repeat(BESIDE_FRAMES) { frame ->
+            pixels[frame * 4] = frame.toByte()
+            // A new image each time, so nothing Skia kept of the last one helps it.
+            val image = SkiaMediaFrame(Image.makeRaster(info, pixels, stride))
+            val start = TimeSource.Monotonic.markNow()
+            draw(image)
+            still += start.elapsedNow().inWholeNanoseconds
+            image.close()
+        }
+        return Beside(target, video, Costs(still), copied)
+    }
+
+    private const val WIDTH = 1920
+    private const val HEIGHT = 1080
+
+    /** Enough for a median, and about a second of the clip for each part that plays it. */
+    private const val BESIDE_FRAMES = 30
 }

@@ -19,6 +19,7 @@ import dev.darkpyonix.composerust.design.HostPlatform
 import dev.darkpyonix.composerust.design.ResolvedTheme
 import dev.darkpyonix.composerust.design.platformCaption
 import dev.darkpyonix.composerust.design.resolveTheme
+import dev.darkpyonix.composerust.protocol.ColorRole
 import dev.darkpyonix.composerust.protocol.ColorScheme
 import dev.darkpyonix.composerust.protocol.DesignSystem
 import dev.darkpyonix.composerust.protocol.HostEvent
@@ -221,6 +222,30 @@ class CaptionFollowsOsTest {
                     "$name tells the Host the wrong safe area",
                 )
             }
+        }
+    }
+
+    /**
+     * The colours are the application's design system's, on a desktop that is not that
+     * system's own: the buttons keep their places and take the palette's hover and glyph.
+     */
+    @Test
+    fun fr19_5_the_applications_design_system_colours_the_buttons() {
+        for (platform in listOf(HostPlatform.Windows) + LINUX_DESKTOPS.map { it.first }) {
+            val glyphs = mutableSetOf<Color>()
+            for (system in DesignSystem.entries) {
+                for (scheme in listOf(ColorScheme.Light, ColorScheme.Dark)) {
+                    val theme = themeOf(system, platform, scheme)
+                    val style = platformCaption(theme)
+                    val name = "$system ($scheme) on $platform"
+                    glyphs += style.glyph
+                    if (platform == HostPlatform.Windows) {
+                        assertEquals(theme.color(ColorRole.OnSurface), style.glyph, "$name draws its glyphs in a colour of its own")
+                        assertEquals(theme.color(ColorRole.SurfaceVariant), style.hover, "$name hovers in a colour of its own")
+                    }
+                }
+            }
+            assertTrue(glyphs.size > 2, "every design system has the same glyphs on $platform: $glyphs")
         }
     }
 
