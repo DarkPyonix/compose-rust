@@ -4,16 +4,16 @@ use crate::protocol::{
     BatchEncoder, HostEvent, Mutation, PropertyValue, ProtocolError, encode_event,
 };
 use crate::schema::{
-    ANDROID_BRIDGE_CLASS, BOUNDARY_SCHEMA, BoundaryOp, BoundaryParam, Color, ColorRole,
-    ColorScheme, DESIGN_SYSTEM_SCHEMA, DesignSystem, EVENT_SCHEMA, EventPayloadType, FieldSchema,
-    FieldSlot, FieldType, HOVER_PHASE_SCHEMA, KEY_SCHEMA, Key, MODIFIER_SCHEMA,
-    NOTIFICATION_PERMISSION_SCHEMA, NotificationImportance, NotificationPermission,
-    NotificationPresentation, PROPERTY_SCHEMA, PROTOCOL_VERSION, Paint, PropertyKind,
-    ROLE_ENUM_SCHEMA, SCHEMA_HASH, Selection, ShapeRole, SpaceRole, Theme, WEB_BATCH_BYTES,
-    WEB_BATCH_FIELDS, WEB_EVENT_BUFFER_BYTES, WEB_EVENT_BUFFER_MAX_BYTES, WEB_EVENT_BUFFER_OFFSET,
-    WEB_LEND_EVENT_BUFFER_SYMBOL, WEB_MODULE_GLOBAL, WEB_RENDERER_IMPORT_MODULE,
-    WEB_RUST_REGION_BASE, WEB_START_SYMBOL, WEB_TABLE_GLOBAL, WIDGET_SCHEMA,
-    WINDOW_HEIGHT_CLASS_SCHEMA, WINDOW_SIZE_CLASS_SCHEMA, WidgetKind,
+    ANDROID_BRIDGE_CLASS, ANDROID_WEB_SCREEN_CLASS, ANDROID_WEB_SCREEN_CODES, BOUNDARY_SCHEMA,
+    BoundaryOp, BoundaryParam, Color, ColorRole, ColorScheme, DESIGN_SYSTEM_SCHEMA, DesignSystem,
+    EVENT_SCHEMA, EventPayloadType, FieldSchema, FieldSlot, FieldType, HOVER_PHASE_SCHEMA,
+    KEY_SCHEMA, Key, MODIFIER_SCHEMA, NOTIFICATION_PERMISSION_SCHEMA, NotificationImportance,
+    NotificationPermission, NotificationPresentation, PROPERTY_SCHEMA, PROTOCOL_VERSION, Paint,
+    PropertyKind, ROLE_ENUM_SCHEMA, SCHEMA_HASH, Selection, ShapeRole, SpaceRole, Theme,
+    WEB_BATCH_BYTES, WEB_BATCH_FIELDS, WEB_EVENT_BUFFER_BYTES, WEB_EVENT_BUFFER_MAX_BYTES,
+    WEB_EVENT_BUFFER_OFFSET, WEB_LEND_EVENT_BUFFER_SYMBOL, WEB_MODULE_GLOBAL,
+    WEB_RENDERER_IMPORT_MODULE, WEB_RUST_REGION_BASE, WEB_START_SYMBOL, WEB_TABLE_GLOBAL,
+    WIDGET_SCHEMA, WINDOW_HEIGHT_CLASS_SCHEMA, WINDOW_SIZE_CLASS_SCHEMA, WidgetKind,
 };
 use crate::schema::{
     AnimatedProperty, Animation, AnimationControl, AnimationEvents, ColorInterpolation, FillMode,
@@ -431,6 +431,12 @@ sealed interface Mutation {
         override fun hashCode(): Int =
             (assetId * 31 + kind) * 31 + bytes.contentHashCode()
     }
+
+    /**
+     * A font file that is part of the program, by where it is: [length] bytes at [address] in
+     * this process, there for as long as the process is. The decoder does not look at them.
+     */
+    data class RegisterStaticFont(val assetId: Int, val address: Long, val length: Int) : Mutation
 
     data class ReleaseAsset(val assetId: Int) : Mutation
 
@@ -1010,7 +1016,9 @@ object ScrollWire {
             EventPayloadType::KeyDown => {
                 output.push_str(", val key: Key, val shiftKey: Boolean, val ctrlKey: Boolean, val altKey: Boolean, val metaKey: Boolean, val repeat: Boolean, val code: Int, val text: String");
             }
-            EventPayloadType::Range => output.push_str(", val start: Int, val count: Int"),
+            EventPayloadType::Range => {
+                output.push_str(", val start: Int, val count: Int, val firstVisible: Int, val focused: Int")
+            }
             EventPayloadType::Double => output.push_str(", val value: Double"),
             EventPayloadType::WindowSize => {
                 output.push_str(
@@ -1053,6 +1061,9 @@ object ScrollWire {
             ),
             EventPayloadType::MediaError => {
                 output.push_str(", val code: MediaErrorCode, val message: String");
+            }
+            EventPayloadType::ImageError => {
+                output.push_str(", val code: ImageErrorCode, val message: String");
             }
             // `flags` holds the bits the event defines (`WebViewWire.FLAG_*`, or a
             // `WebViewWire.FOCUS_*` word for `WebFocusLeaving`).
@@ -1289,6 +1300,7 @@ object Protocol {
     private const val TAG_WEB_ANSWER_RESOURCE = 47
     private const val TAG_WEB_FAIL_RESOURCE = 48
     private const val TAG_MEDIA_ACTION = 49
+    private const val TAG_REGISTER_STATIC_FONT = 50
     private const val ENVELOPE_LENGTH = 12
     private const val ANIMATION_HEADER_LENGTH = 52
     private const val KEYFRAME_HEAD_LENGTH = 24
@@ -1869,6 +1881,17 @@ object Protocol {
                             readBytes(batch, base, available, offset + 12),
                         )
                     }
+                    TAG_REGISTER_STATIC_FONT -> {
+                        requireRecordLength(length, 24, offset)
+                        if (readU32(batch, base, available, offset + 20) != 0L) {
+                            throw ProtocolException("reserved word is not zero", offset + 20)
+                        }
+                        Mutation.RegisterStaticFont(
+                            assetId = readU32(batch, base, available, offset + 4).toInt(),
+                            address = readU64(batch, base, available, offset + 8),
+                            length = readU32(batch, base, available, offset + 16).toInt(),
+                        )
+                    }
                     TAG_RELEASE_ASSET -> {
                         requireRecordLength(length, 8, offset)
                         Mutation.ReleaseAsset(readU32(batch, base, available, offset + 4).toInt())
@@ -2086,7 +2109,9 @@ object Protocol {
                 )
                 .unwrap();
             }
-            EventPayloadType::ProtocolError | EventPayloadType::MediaError => {
+            EventPayloadType::ProtocolError
+            | EventPayloadType::MediaError
+            | EventPayloadType::ImageError => {
                 writeln!(
                     output,
                     "                is HostEvent.{} -> event.message.toByteArray(StandardCharsets.UTF_8)",
@@ -2273,7 +2298,7 @@ object Protocol {
             EventPayloadType::Text => 24,
             EventPayloadType::ProtocolError => 28,
             EventPayloadType::KeyDown => 32,
-            EventPayloadType::Range => 24,
+            EventPayloadType::Range => 32,
             EventPayloadType::Double => 24,
             EventPayloadType::WindowSize => 48,
             // A tag and the padding that keeps the record a multiple of four.
@@ -2301,7 +2326,7 @@ object Protocol {
             // The state, a reserved word, then the length and the position.
             EventPayloadType::MediaState => 40,
             // A word and a string reference, the protocol error's shape.
-            EventPayloadType::MediaError => 28,
+            EventPayloadType::MediaError | EventPayloadType::ImageError => 28,
             EventPayloadType::PowerMode => 20,
             // The phase word and the text's reference, the protocol error's shape.
             EventPayloadType::TextInput => 28,
@@ -2439,6 +2464,8 @@ object Protocol {
                 writeln!(output, "                is HostEvent.{} -> {{", event.name).unwrap();
                 output.push_str("                    out.putInt(event.start)\n");
                 output.push_str("                    out.putInt(event.count)\n");
+                output.push_str("                    out.putInt(event.firstVisible)\n");
+                output.push_str("                    out.putInt(event.focused)\n");
                 output.push_str("                }\n");
             }
             EventPayloadType::DesignSystem => {
@@ -2605,6 +2632,14 @@ object Protocol {
             EventPayloadType::MediaError => {
                 writeln!(output, "                is HostEvent.{} -> {{", event.name).unwrap();
                 output.push_str("                    out.putInt(mediaErrorCodeTag(event.code))\n");
+                output.push_str(
+                    "                    writeStringReference(out, recordLength, text!!)\n",
+                );
+                output.push_str("                }\n");
+            }
+            EventPayloadType::ImageError => {
+                writeln!(output, "                is HostEvent.{} -> {{", event.name).unwrap();
+                output.push_str("                    out.putInt(imageErrorCodeTag(event.code))\n");
                 output.push_str(
                     "                    writeStringReference(out, recordLength, text!!)\n",
                 );
@@ -3224,6 +3259,11 @@ object Protocol {
             "mediaErrorCodeTag",
             "MediaErrorCode",
             crate::schema::MEDIA_ERROR_CODE_SCHEMA,
+        ),
+        (
+            "imageErrorCodeTag",
+            "ImageErrorCode",
+            crate::schema::IMAGE_ERROR_CODE_SCHEMA,
         ),
     ] {
         writeln!(
@@ -5717,6 +5757,22 @@ pub fn generate_mutation_vector() -> Result<Vec<u8>, ProtocolError> {
             op: crate::schema::MediaOp::Play,
             position_ms: 0,
         },
+        // Neither names memory, so an interpreter given this batch reports both and reads
+        // nothing: the first has a length and no address, the second an address and no length.
+        Mutation::RegisterStaticFont {
+            asset_id: 10,
+            font: crate::asset::StaticBytes::naming_nothing(0, 0x0001_2345),
+        },
+        Mutation::RegisterStaticFont {
+            asset_id: 11,
+            font: crate::asset::StaticBytes::naming_nothing(0x0102_0304_0506_0708, 0),
+        },
+        // Any node takes it: an item's place in the lazy list it is in.
+        Mutation::SetProp {
+            node_id: 30,
+            property: PropertyKind::ItemIndex,
+            value: PropertyValue::Integer(104),
+        },
     ];
     let mut encoder = BatchEncoder::default();
     for mutation in &mutations {
@@ -6100,6 +6156,8 @@ pub fn generate_event_vector() -> Result<Vec<u8>, ProtocolError> {
             payload: EventPayload::RangeRequested {
                 start: 100,
                 count: 20,
+                first_visible: 104,
+                focused: Some(3),
             },
         },
         HostEvent {
@@ -6599,8 +6657,7 @@ pub fn generate_event_vector() -> Result<Vec<u8>, ProtocolError> {
         handler_id: 0,
         payload: EventPayload::PowerModeChanged(crate::schema::PowerMode::Low),
     };
-    // A paste a text field asks its handler about before it inserts. Last, so no older
-    // record moves.
+    // A paste a text field asks its handler about before it inserts.
     let paste = HostEvent {
         node_id: 8,
         handler_id: 304,
@@ -6610,6 +6667,15 @@ pub fn generate_event_vector() -> Result<Vec<u8>, ProtocolError> {
             text: "한글\n줄 🙂",
         },
     };
+    // An image whose picture could not be drawn. Last, so no older record moves.
+    let image_error = HostEvent {
+        node_id: 2,
+        handler_id: 305,
+        payload: EventPayload::ImageError {
+            code: crate::schema::ImageErrorCode::TooLarge,
+            message: "too many pixels",
+        },
+    };
     let mut output = Vec::new();
     let mut encoded = Vec::new();
     for event in events
@@ -6617,6 +6683,7 @@ pub fn generate_event_vector() -> Result<Vec<u8>, ProtocolError> {
         .chain(&web_view_vector_events())
         .chain(std::iter::once(&power_mode))
         .chain(std::iter::once(&paste))
+        .chain(std::iter::once(&image_error))
     {
         encode_event(event, &mut encoded)?;
         output.extend_from_slice(&encoded);
@@ -6633,7 +6700,7 @@ pub fn generate_vector_description() -> String {
   "mutations": {{
     "file": "mutations.bin",
     "description": "One batch covering every record, property value, modifier layout, drawing command, asset, message, notification command, palette entry, text run, split pane property, the HTML and CSS drawing elements, the animations the Renderer plays and code editor record",
-    "recordCount": 231,
+    "recordCount": 234,
     "palette": [
       {{ "role": "Primary", "scheme": "Light", "argb": "ffe8590c" }},
       {{ "role": "Primary", "scheme": "Dark", "argb": "ffff8a4c" }},
@@ -6711,75 +6778,76 @@ pub fn generate_vector_description() -> String {
       {{ "type": "FocusLost", "offset": 74, "length": 16, "nodeId": 8, "handlerId": 14 }},
       {{ "type": "ProtocolError", "offset": 90, "length": 35, "nodeId": 0, "handlerId": 0, "code": 9, "message": "bad tag" }},
       {{ "type": "KeyDown", "offset": 125, "length": 37, "nodeId": 9, "handlerId": 15, "key": "Enter", "shiftKey": true, "ctrlKey": true, "altKey": true, "metaKey": true, "repeat": true, "code": 40, "text": "Enter" }},
-      {{ "type": "RangeRequested", "offset": 162, "length": 24, "nodeId": 10, "handlerId": 16, "start": 100, "count": 20 }},
-      {{ "type": "ValueChanged", "offset": 186, "length": 24, "nodeId": 11, "handlerId": 17, "value": -19723.5 }},
-      {{ "type": "WindowSizeChanged", "offset": 210, "length": 48, "nodeId": 0, "handlerId": 0, "widthDp": 840.0, "heightDp": 600.0, "sizeClass": "Expanded", "heightClass": "Medium", "safeAreaTop": 0.0, "safeAreaLeading": 0.0, "safeAreaTrailing": 0.0, "safeAreaBottom": 0.0 }},
-      {{ "type": "NotificationActivated", "offset": 258, "length": 37, "nodeId": 0, "handlerId": 0, "action": 1, "key": "session/7" }},
-      {{ "type": "NotificationPermissionChanged", "offset": 295, "length": 20, "nodeId": 0, "handlerId": 0, "state": "Denied" }},
-      {{ "type": "CodeChanged", "offset": 315, "length": 48, "nodeId": 12, "handlerId": 18, "version": 1, "startLine": 1, "startColumn": 8, "endLine": 1, "endColumn": 8, "text": "mut " }},
-      {{ "type": "CodeEditRejected", "offset": 363, "length": 44, "nodeId": 12, "handlerId": 19, "requestId": 7, "baseVersion": 0, "currentVersion": 2, "startLine": 1, "startColumn": 8, "endLine": 1, "endColumn": 9 }},
-      {{ "type": "CodeHovered", "offset": 407, "length": 52, "nodeId": 12, "handlerId": 20, "decoration": 42, "line": 0, "column": 4, "phase": "Rest", "modifiers": 4, "xDp": 312.5, "yDp": 96.25 }},
-      {{ "type": "CodeSaveRequested", "offset": 459, "length": 24, "nodeId": 12, "handlerId": 21, "version": 2 }},
-      {{ "type": "DecorationActivated", "offset": 483, "length": 24, "nodeId": 12, "handlerId": 22, "decoration": 41 }},
-      {{ "type": "AnimationEvent", "offset": 507, "length": 40, "nodeId": 8, "handlerId": 0, "animationId": 7, "kind": "End", "property": "Transform", "slot": 2, "iteration": 3, "elapsedMs": 3000.0, "timeNanos": 123456789012 }},
-      {{ "type": "ReducedMotionChanged", "offset": 547, "length": 20, "nodeId": 0, "handlerId": 0, "state": "On" }},
-      {{ "type": "Pointer", "offset": 567, "length": 72, "nodeId": 13, "handlerId": 23, "kind": "Down", "pointerId": 1, "pointerType": "Mouse", "x": 12.5, "y": -3.0, "buttons": 9, "button": 8, "modifiers": 5, "clickCount": 2, "deltaX": 0.0, "deltaY": 0.0, "deltaMode": "Pixel", "timestampNanos": 987654321000 }},
-      {{ "type": "SelectionChanged", "offset": 639, "length": 36, "nodeId": 12, "handlerId": 23, "version": 2, "anchorLine": 1, "anchorColumn": 12, "activeLine": 0, "activeColumn": 3 }},
-      {{ "type": "VisibleRangeChanged", "offset": 675, "length": 28, "nodeId": 12, "handlerId": 24, "version": 2, "firstLine": 0, "lastLine": 3 }},
-      {{ "type": "EditorFocusChanged", "offset": 703, "length": 24, "nodeId": 12, "handlerId": 25, "focused": true }},
-      {{ "type": "FoldChanged", "offset": 727, "length": 24, "nodeId": 12, "handlerId": 26, "startLine": 0, "collapsed": true }},
-      {{ "type": "CompositionChanged", "offset": 751, "length": 24, "nodeId": 12, "handlerId": 27, "composing": true }},
-      {{ "type": "WindowCloseRequested", "offset": 775, "length": 16, "nodeId": 20, "handlerId": 201 }},
-      {{ "type": "WindowFocusChanged", "offset": 791, "length": 20, "nodeId": 20, "handlerId": 202, "focused": true }},
-      {{ "type": "WindowMoved", "offset": 811, "length": 32, "nodeId": 20, "handlerId": 203, "x": 100.5, "y": -20.0, "width": 800.0, "height": 600.0 }},
-      {{ "type": "WindowDrag", "offset": 843, "length": 32, "nodeId": 20, "handlerId": 204, "phase": 2, "screenX": 640.25, "screenY": 360.5, "overWindow": 21 }},
-      {{ "type": "WindowDragOver", "offset": 875, "length": 32, "nodeId": 1, "handlerId": 207, "kind": 4, "window": 20, "x": 12.5, "y": 3.0 }},
-      {{ "type": "WindowUnavailable", "offset": 907, "length": 16, "nodeId": 20, "handlerId": 205 }},
-      {{ "type": "WindowClosed", "offset": 923, "length": 16, "nodeId": 20, "handlerId": 206 }},
-      {{ "type": "WindowRequested", "offset": 939, "length": 34, "nodeId": 0, "handlerId": 0, "request": 3, "key": "ws/1:2" }},
-      {{ "type": "ApplicationReopen", "offset": 973, "length": 16, "nodeId": 0, "handlerId": 0 }},
-      {{ "type": "FileDialogResult", "offset": 989, "length": 73, "nodeId": 0, "handlerId": 0, "request": 7, "status": "Chosen", "filter": 1, "paths": "/Users/한글/문서.txt\u0000/tmp/a b.png" }},
-      {{ "type": "ClipboardText", "offset": 1062, "length": 51, "nodeId": 0, "handlerId": 0, "request": 9, "status": 1, "textLength": 15, "text": "한글\n줄 🙂" }},
-      {{ "type": "IoAnswer", "offset": 1113, "length": 37, "nodeId": 0, "handlerId": 0, "request": 11, "status": "Ok", "data": "eab09200ff" }},
-      {{ "type": "IoAnswer", "offset": 1150, "length": 36, "nodeId": 0, "handlerId": 0, "request": 2147483665, "status": "Ok", "data": "00ff7f80" }},
-      {{ "type": "FileHandles", "offset": 1186, "length": 71, "nodeId": 0, "handlerId": 0, "request": 7, "status": "Chosen", "filter": 1, "delivery": "Handle", "firstHandle": 3, "names": "문서.txt\u0000사진", "kinds": "fd" }},
-      {{ "type": "StorageLocation", "offset": 1257, "length": 82, "nodeId": 0, "handlerId": 0, "text": "/data/user/0/dev.darkpyonix.composerust.samples.todo/files" }},
-      {{ "type": "ScrollChanged", "offset": 1339, "length": 72, "nodeId": 10, "handlerId": 21, "item": 3, "flags": 3, "xPx": 0.0, "yPx": 700.5, "maxXPx": 0.0, "maxYPx": -1.0, "viewportWidthPx": 320.0, "viewportHeightPx": 300.0 }},
-      {{ "type": "CodeMetrics", "offset": 1411, "length": 24, "nodeId": 12, "handlerId": 28, "value": 40.0 }},
-      {{ "type": "CodeScrolled", "offset": 1435, "length": 24, "nodeId": 12, "handlerId": 29, "value": 1234.5 }},
-      {{ "type": "MotionFinished", "offset": 1459, "length": 24, "nodeId": 14, "handlerId": 30, "widthDp": 240.5, "heightDp": 0.0 }},
-      {{ "type": "CaretRect", "offset": 1483, "length": 40, "nodeId": 12, "handlerId": 30, "line": 1, "column": 8, "x": 120.5, "y": 64.25, "width": 2.0, "height": 20.0 }},
-      {{ "type": "PositionRect", "offset": 1523, "length": 40, "nodeId": 12, "handlerId": 0, "request": 17, "found": true, "x": 88.75, "y": 64.25, "width": 2.0, "height": 20.0 }},
-      {{ "type": "CodePointer", "offset": 1563, "length": 84, "nodeId": 12, "handlerId": 31, "kind": "Down", "pointerId": 1, "pointerType": "Mouse", "x": 96.5, "y": 30.25, "buttons": 1, "button": 1, "modifiers": 8, "clickCount": 1, "deltaX": 0.0, "deltaY": 0.0, "deltaMode": "Pixel", "timestampNanos": 123456789000, "line": 1, "column": 13, "gutterLine": null }},
-      {{ "type": "CodeEditGroupResult", "offset": 1647, "length": 36, "nodeId": 12, "handlerId": 32, "requestId": 8, "status": "Applied", "baseVersion": 1, "currentVersion": 3, "index": 2 }},
-      {{ "type": "ColorSchemeChanged", "offset": 1683, "length": 20, "nodeId": 0, "handlerId": 0, "scheme": "Dark" }},
-      {{ "type": "SelectionsChanged", "offset": 1703, "length": 76, "nodeId": 12, "handlerId": 33, "version": 4, "selections": [[0, 3, 0, 7], [1, 12, 1, 8], [2, 0, 2, 0]] }},
-      {{ "type": "DensityChanged", "offset": 1779, "length": 20, "nodeId": 0, "handlerId": 0, "scale": 2.0 }},
-      {{ "type": "NativeViewParent", "offset": 1799, "length": 32, "nodeId": 20, "handlerId": 0, "handle": 105553296416496, "kind": 1, "scale": 2.0 }},
-      {{ "type": "NativeViewFocus", "offset": 1831, "length": 24, "nodeId": 25, "handlerId": 301, "focused": true }},
-      {{ "type": "TextFormatAtSelection", "offset": 1855, "length": 36, "nodeId": 26, "handlerId": 34, "bold": "All", "italic": "Mixed", "underline": "None", "strikethrough": "All", "colorMixed": false, "color": "ffcc3300", "role": "Heading", "list": "Numbered", "indent": 2, "quote": "Mixed" }},
-      {{ "type": "RichTextChanged", "offset": 1891, "length": 171, "nodeId": 26, "handlerId": 35, "text": "제목\n굵게 보통\n항목", "characters": [[7, 6, "bold"], [14, 6, "italic", "ffcc3300"], [21, 6, "underline strikethrough"]], "paragraphs": [[0, "Title", "None", 0, false], [21, "Subheading", "Numbered", 2, true]] }},
-      {{ "type": "AssetWanted", "offset": 2062, "length": 20, "nodeId": 0, "handlerId": 0, "assetId": 42 }},
-      {{ "type": "BackRequested", "offset": 2082, "length": 20, "nodeId": 1, "handlerId": 302, "source": "EdgeSwipe" }},
-      {{ "type": "FilesLeft", "offset": 2102, "length": 16, "nodeId": 19, "handlerId": 303 }},
-      {{ "type": "NestedScroll", "offset": 2118, "length": 44, "nodeId": 1, "handlerId": 116, "phase": "PostScroll", "source": "Drag", "pointerType": "Touch", "availableX": -1.25, "availableY": 37.5, "consumedX": 0.5, "consumedY": 12.5 }},
-      {{ "type": "MediaStateChanged", "offset": 2162, "length": 40, "nodeId": 29, "handlerId": 401, "state": "Ready", "durationMs": 4294969296, "positionMs": 0 }},
-      {{ "type": "MediaPosition", "offset": 2202, "length": 40, "nodeId": 29, "handlerId": 401, "state": "Playing", "durationMs": 4294969296, "positionMs": 1500 }},
-      {{ "type": "MediaError", "offset": 2242, "length": 40, "nodeId": 29, "handlerId": 402, "code": "Network", "message": "no such file" }},
-      {{ "type": "WebViewUnavailable", "offset": 2282, "length": 60, "nodeId": 31, "handlerId": 413, "requestId": 0, "flags": 0, "text": "WebView2 runtime not found" }},
-      {{ "type": "WebNavigationStarting", "offset": 2342, "length": 56, "nodeId": 31, "handlerId": 403, "requestId": 0, "flags": 1, "text": "https://example.com/next" }},
-      {{ "type": "WebNewWindowRequested", "offset": 2398, "length": 52, "nodeId": 31, "handlerId": 404, "requestId": 0, "flags": 0, "text": "https://example.org/" }},
-      {{ "type": "WebLoadFinished", "offset": 2450, "length": 56, "nodeId": 31, "handlerId": 405, "requestId": 0, "flags": 1, "text": "data:text/html,<p>1</p>" }},
-      {{ "type": "WebTitleChanged", "offset": 2506, "length": 40, "nodeId": 31, "handlerId": 406, "requestId": 0, "flags": 0, "text": "제목" }},
-      {{ "type": "WebMessage", "offset": 2546, "length": 44, "nodeId": 31, "handlerId": 407, "requestId": 0, "flags": 0, "text": "{{\"한\":1}}" }},
-      {{ "type": "WebResourceRequested", "offset": 2590, "length": 88, "nodeId": 31, "handlerId": 408, "requestId": 9, "method": "POST", "url": "app://local/index.html", "headers": "accept\u0000text/html\u0000", "body": "00ff7f" }},
-      {{ "type": "WebResourceCancelled", "offset": 2678, "length": 32, "nodeId": 31, "handlerId": 409, "requestId": 10, "flags": 0, "text": "" }},
-      {{ "type": "WebScriptResult", "offset": 2710, "length": 36, "nodeId": 31, "handlerId": 410, "requestId": 7, "flags": 0, "text": "2" }},
-      {{ "type": "WebFocusLeaving", "offset": 2746, "length": 32, "nodeId": 31, "handlerId": 411, "requestId": 0, "flags": 1, "text": "" }},
-      {{ "type": "WebProcessGone", "offset": 2778, "length": 40, "nodeId": 31, "handlerId": 412, "requestId": 0, "flags": 0, "text": "crashed" }},
-      {{ "type": "NativeViewParent", "offset": 2818, "length": 32, "nodeId": 0, "handlerId": 0, "handle": 1, "kind": 6, "scale": 1.5 }},
-      {{ "type": "PowerModeChanged", "offset": 2850, "length": 20, "nodeId": 0, "handlerId": 0, "mode": "Low" }},
-      {{ "type": "PasteRequested", "offset": 2870, "length": 47, "nodeId": 8, "handlerId": 304, "status": 1, "textLength": 15, "text": "한글\n줄 🙂" }}
+      {{ "type": "RangeRequested", "offset": 162, "length": 32, "nodeId": 10, "handlerId": 16, "start": 100, "count": 20, "firstVisible": 104, "focused": 3 }},
+      {{ "type": "ValueChanged", "offset": 194, "length": 24, "nodeId": 11, "handlerId": 17, "value": -19723.5 }},
+      {{ "type": "WindowSizeChanged", "offset": 218, "length": 48, "nodeId": 0, "handlerId": 0, "widthDp": 840.0, "heightDp": 600.0, "sizeClass": "Expanded", "heightClass": "Medium", "safeAreaTop": 0.0, "safeAreaLeading": 0.0, "safeAreaTrailing": 0.0, "safeAreaBottom": 0.0 }},
+      {{ "type": "NotificationActivated", "offset": 266, "length": 37, "nodeId": 0, "handlerId": 0, "action": 1, "key": "session/7" }},
+      {{ "type": "NotificationPermissionChanged", "offset": 303, "length": 20, "nodeId": 0, "handlerId": 0, "state": "Denied" }},
+      {{ "type": "CodeChanged", "offset": 323, "length": 48, "nodeId": 12, "handlerId": 18, "version": 1, "startLine": 1, "startColumn": 8, "endLine": 1, "endColumn": 8, "text": "mut " }},
+      {{ "type": "CodeEditRejected", "offset": 371, "length": 44, "nodeId": 12, "handlerId": 19, "requestId": 7, "baseVersion": 0, "currentVersion": 2, "startLine": 1, "startColumn": 8, "endLine": 1, "endColumn": 9 }},
+      {{ "type": "CodeHovered", "offset": 415, "length": 52, "nodeId": 12, "handlerId": 20, "decoration": 42, "line": 0, "column": 4, "phase": "Rest", "modifiers": 4, "xDp": 312.5, "yDp": 96.25 }},
+      {{ "type": "CodeSaveRequested", "offset": 467, "length": 24, "nodeId": 12, "handlerId": 21, "version": 2 }},
+      {{ "type": "DecorationActivated", "offset": 491, "length": 24, "nodeId": 12, "handlerId": 22, "decoration": 41 }},
+      {{ "type": "AnimationEvent", "offset": 515, "length": 40, "nodeId": 8, "handlerId": 0, "animationId": 7, "kind": "End", "property": "Transform", "slot": 2, "iteration": 3, "elapsedMs": 3000.0, "timeNanos": 123456789012 }},
+      {{ "type": "ReducedMotionChanged", "offset": 555, "length": 20, "nodeId": 0, "handlerId": 0, "state": "On" }},
+      {{ "type": "Pointer", "offset": 575, "length": 72, "nodeId": 13, "handlerId": 23, "kind": "Down", "pointerId": 1, "pointerType": "Mouse", "x": 12.5, "y": -3.0, "buttons": 9, "button": 8, "modifiers": 5, "clickCount": 2, "deltaX": 0.0, "deltaY": 0.0, "deltaMode": "Pixel", "timestampNanos": 987654321000 }},
+      {{ "type": "SelectionChanged", "offset": 647, "length": 36, "nodeId": 12, "handlerId": 23, "version": 2, "anchorLine": 1, "anchorColumn": 12, "activeLine": 0, "activeColumn": 3 }},
+      {{ "type": "VisibleRangeChanged", "offset": 683, "length": 28, "nodeId": 12, "handlerId": 24, "version": 2, "firstLine": 0, "lastLine": 3 }},
+      {{ "type": "EditorFocusChanged", "offset": 711, "length": 24, "nodeId": 12, "handlerId": 25, "focused": true }},
+      {{ "type": "FoldChanged", "offset": 735, "length": 24, "nodeId": 12, "handlerId": 26, "startLine": 0, "collapsed": true }},
+      {{ "type": "CompositionChanged", "offset": 759, "length": 24, "nodeId": 12, "handlerId": 27, "composing": true }},
+      {{ "type": "WindowCloseRequested", "offset": 783, "length": 16, "nodeId": 20, "handlerId": 201 }},
+      {{ "type": "WindowFocusChanged", "offset": 799, "length": 20, "nodeId": 20, "handlerId": 202, "focused": true }},
+      {{ "type": "WindowMoved", "offset": 819, "length": 32, "nodeId": 20, "handlerId": 203, "x": 100.5, "y": -20.0, "width": 800.0, "height": 600.0 }},
+      {{ "type": "WindowDrag", "offset": 851, "length": 32, "nodeId": 20, "handlerId": 204, "phase": 2, "screenX": 640.25, "screenY": 360.5, "overWindow": 21 }},
+      {{ "type": "WindowDragOver", "offset": 883, "length": 32, "nodeId": 1, "handlerId": 207, "kind": 4, "window": 20, "x": 12.5, "y": 3.0 }},
+      {{ "type": "WindowUnavailable", "offset": 915, "length": 16, "nodeId": 20, "handlerId": 205 }},
+      {{ "type": "WindowClosed", "offset": 931, "length": 16, "nodeId": 20, "handlerId": 206 }},
+      {{ "type": "WindowRequested", "offset": 947, "length": 34, "nodeId": 0, "handlerId": 0, "request": 3, "key": "ws/1:2" }},
+      {{ "type": "ApplicationReopen", "offset": 981, "length": 16, "nodeId": 0, "handlerId": 0 }},
+      {{ "type": "FileDialogResult", "offset": 997, "length": 73, "nodeId": 0, "handlerId": 0, "request": 7, "status": "Chosen", "filter": 1, "paths": "/Users/한글/문서.txt\u0000/tmp/a b.png" }},
+      {{ "type": "ClipboardText", "offset": 1070, "length": 51, "nodeId": 0, "handlerId": 0, "request": 9, "status": 1, "textLength": 15, "text": "한글\n줄 🙂" }},
+      {{ "type": "IoAnswer", "offset": 1121, "length": 37, "nodeId": 0, "handlerId": 0, "request": 11, "status": "Ok", "data": "eab09200ff" }},
+      {{ "type": "IoAnswer", "offset": 1158, "length": 36, "nodeId": 0, "handlerId": 0, "request": 2147483665, "status": "Ok", "data": "00ff7f80" }},
+      {{ "type": "FileHandles", "offset": 1194, "length": 71, "nodeId": 0, "handlerId": 0, "request": 7, "status": "Chosen", "filter": 1, "delivery": "Handle", "firstHandle": 3, "names": "문서.txt\u0000사진", "kinds": "fd" }},
+      {{ "type": "StorageLocation", "offset": 1265, "length": 82, "nodeId": 0, "handlerId": 0, "text": "/data/user/0/dev.darkpyonix.composerust.samples.todo/files" }},
+      {{ "type": "ScrollChanged", "offset": 1347, "length": 72, "nodeId": 10, "handlerId": 21, "item": 3, "flags": 3, "xPx": 0.0, "yPx": 700.5, "maxXPx": 0.0, "maxYPx": -1.0, "viewportWidthPx": 320.0, "viewportHeightPx": 300.0 }},
+      {{ "type": "CodeMetrics", "offset": 1419, "length": 24, "nodeId": 12, "handlerId": 28, "value": 40.0 }},
+      {{ "type": "CodeScrolled", "offset": 1443, "length": 24, "nodeId": 12, "handlerId": 29, "value": 1234.5 }},
+      {{ "type": "MotionFinished", "offset": 1467, "length": 24, "nodeId": 14, "handlerId": 30, "widthDp": 240.5, "heightDp": 0.0 }},
+      {{ "type": "CaretRect", "offset": 1491, "length": 40, "nodeId": 12, "handlerId": 30, "line": 1, "column": 8, "x": 120.5, "y": 64.25, "width": 2.0, "height": 20.0 }},
+      {{ "type": "PositionRect", "offset": 1531, "length": 40, "nodeId": 12, "handlerId": 0, "request": 17, "found": true, "x": 88.75, "y": 64.25, "width": 2.0, "height": 20.0 }},
+      {{ "type": "CodePointer", "offset": 1571, "length": 84, "nodeId": 12, "handlerId": 31, "kind": "Down", "pointerId": 1, "pointerType": "Mouse", "x": 96.5, "y": 30.25, "buttons": 1, "button": 1, "modifiers": 8, "clickCount": 1, "deltaX": 0.0, "deltaY": 0.0, "deltaMode": "Pixel", "timestampNanos": 123456789000, "line": 1, "column": 13, "gutterLine": null }},
+      {{ "type": "CodeEditGroupResult", "offset": 1655, "length": 36, "nodeId": 12, "handlerId": 32, "requestId": 8, "status": "Applied", "baseVersion": 1, "currentVersion": 3, "index": 2 }},
+      {{ "type": "ColorSchemeChanged", "offset": 1691, "length": 20, "nodeId": 0, "handlerId": 0, "scheme": "Dark" }},
+      {{ "type": "SelectionsChanged", "offset": 1711, "length": 76, "nodeId": 12, "handlerId": 33, "version": 4, "selections": [[0, 3, 0, 7], [1, 12, 1, 8], [2, 0, 2, 0]] }},
+      {{ "type": "DensityChanged", "offset": 1787, "length": 20, "nodeId": 0, "handlerId": 0, "scale": 2.0 }},
+      {{ "type": "NativeViewParent", "offset": 1807, "length": 32, "nodeId": 20, "handlerId": 0, "handle": 105553296416496, "kind": 1, "scale": 2.0 }},
+      {{ "type": "NativeViewFocus", "offset": 1839, "length": 24, "nodeId": 25, "handlerId": 301, "focused": true }},
+      {{ "type": "TextFormatAtSelection", "offset": 1863, "length": 36, "nodeId": 26, "handlerId": 34, "bold": "All", "italic": "Mixed", "underline": "None", "strikethrough": "All", "colorMixed": false, "color": "ffcc3300", "role": "Heading", "list": "Numbered", "indent": 2, "quote": "Mixed" }},
+      {{ "type": "RichTextChanged", "offset": 1899, "length": 171, "nodeId": 26, "handlerId": 35, "text": "제목\n굵게 보통\n항목", "characters": [[7, 6, "bold"], [14, 6, "italic", "ffcc3300"], [21, 6, "underline strikethrough"]], "paragraphs": [[0, "Title", "None", 0, false], [21, "Subheading", "Numbered", 2, true]] }},
+      {{ "type": "AssetWanted", "offset": 2070, "length": 20, "nodeId": 0, "handlerId": 0, "assetId": 42 }},
+      {{ "type": "BackRequested", "offset": 2090, "length": 20, "nodeId": 1, "handlerId": 302, "source": "EdgeSwipe" }},
+      {{ "type": "FilesLeft", "offset": 2110, "length": 16, "nodeId": 19, "handlerId": 303 }},
+      {{ "type": "NestedScroll", "offset": 2126, "length": 44, "nodeId": 1, "handlerId": 116, "phase": "PostScroll", "source": "Drag", "pointerType": "Touch", "availableX": -1.25, "availableY": 37.5, "consumedX": 0.5, "consumedY": 12.5 }},
+      {{ "type": "MediaStateChanged", "offset": 2170, "length": 40, "nodeId": 29, "handlerId": 401, "state": "Ready", "durationMs": 4294969296, "positionMs": 0 }},
+      {{ "type": "MediaPosition", "offset": 2210, "length": 40, "nodeId": 29, "handlerId": 401, "state": "Playing", "durationMs": 4294969296, "positionMs": 1500 }},
+      {{ "type": "MediaError", "offset": 2250, "length": 40, "nodeId": 29, "handlerId": 402, "code": "Network", "message": "no such file" }},
+      {{ "type": "WebViewUnavailable", "offset": 2290, "length": 60, "nodeId": 31, "handlerId": 413, "requestId": 0, "flags": 0, "text": "WebView2 runtime not found" }},
+      {{ "type": "WebNavigationStarting", "offset": 2350, "length": 56, "nodeId": 31, "handlerId": 403, "requestId": 0, "flags": 1, "text": "https://example.com/next" }},
+      {{ "type": "WebNewWindowRequested", "offset": 2406, "length": 52, "nodeId": 31, "handlerId": 404, "requestId": 0, "flags": 0, "text": "https://example.org/" }},
+      {{ "type": "WebLoadFinished", "offset": 2458, "length": 56, "nodeId": 31, "handlerId": 405, "requestId": 0, "flags": 1, "text": "data:text/html,<p>1</p>" }},
+      {{ "type": "WebTitleChanged", "offset": 2514, "length": 40, "nodeId": 31, "handlerId": 406, "requestId": 0, "flags": 0, "text": "제목" }},
+      {{ "type": "WebMessage", "offset": 2554, "length": 44, "nodeId": 31, "handlerId": 407, "requestId": 0, "flags": 0, "text": "{{\"한\":1}}" }},
+      {{ "type": "WebResourceRequested", "offset": 2598, "length": 88, "nodeId": 31, "handlerId": 408, "requestId": 9, "method": "POST", "url": "app://local/index.html", "headers": "accept\u0000text/html\u0000", "body": "00ff7f" }},
+      {{ "type": "WebResourceCancelled", "offset": 2686, "length": 32, "nodeId": 31, "handlerId": 409, "requestId": 10, "flags": 0, "text": "" }},
+      {{ "type": "WebScriptResult", "offset": 2718, "length": 36, "nodeId": 31, "handlerId": 410, "requestId": 7, "flags": 0, "text": "2" }},
+      {{ "type": "WebFocusLeaving", "offset": 2754, "length": 32, "nodeId": 31, "handlerId": 411, "requestId": 0, "flags": 1, "text": "" }},
+      {{ "type": "WebProcessGone", "offset": 2786, "length": 40, "nodeId": 31, "handlerId": 412, "requestId": 0, "flags": 0, "text": "crashed" }},
+      {{ "type": "NativeViewParent", "offset": 2826, "length": 32, "nodeId": 0, "handlerId": 0, "handle": 1, "kind": 6, "scale": 1.5 }},
+      {{ "type": "PowerModeChanged", "offset": 2858, "length": 20, "nodeId": 0, "handlerId": 0, "mode": "Low" }},
+      {{ "type": "PasteRequested", "offset": 2878, "length": 47, "nodeId": 8, "handlerId": 304, "status": 1, "textLength": 15, "text": "한글\n줄 🙂" }},
+      {{ "type": "ImageError", "offset": 2925, "length": 43, "nodeId": 2, "handlerId": 305, "code": "TooLarge", "message": "too many pixels" }}
     ]
   }}
 }}
@@ -8179,6 +8247,11 @@ pub const ANDROID_BRIDGE_RELATIVE_PATH: &str = "../renderer/android/src/bridge/H
 pub const ANDROID_FAST_NATIVE_RELATIVE_PATH: &str =
     "../renderer/android/src/bridge/FastNative.gen.kt";
 
+/// The web screen's shims and their Kotlin half, which only an application with web content has.
+pub const WEB_SCREEN_RUST_RELATIVE_PATH: &str = "src/web_screen_jni.gen.rs";
+pub const WEB_SCREEN_KOTLIN_RELATIVE_PATH: &str =
+    "../renderer/android/webview/WebScreenBridge.gen.kt";
+
 const ANDROID_KOTLIN_PACKAGE: &str = "dev.darkpyonix.composerust.ui.platform";
 
 /// `out` slots, in order. The Kotlin side reads them by the same generated constants.
@@ -8466,6 +8539,10 @@ pub unsafe extern "system" fn JNI_OnLoad(vm: *mut jni::sys::JavaVM, _reserved: *
         method,
         measure: measure_method,
     });
+    #[cfg(feature = "webview")]
+    if crate::web_screen_jni::resolve(&mut env).is_err() {
+        return JNI_ERR;
+    }
     let _ = VM.set(vm);
     let _ = install_renderer_api(RendererApi {
         run: platform_run,
@@ -8722,6 +8799,213 @@ private const val FRAME_TAG = "dxc-frame"
 "#,
     );
     output
+}
+
+/// Emits the Rust half of the web screen: the two calls the Host makes and the report it hears.
+pub fn generate_web_screen_jni_rust() -> String {
+    let source = String::from(
+        r#"// Generated by `cargo run -p compose-rust --bin codegen`. DO NOT EDIT.
+//! JNI shims for the web screen, the page an Android application shows in its `:web` process.
+//!
+//! These calls belong to no batch. The Host asks for a screen or closes it, and is told when
+//! one ended or stopped its page, always on the UI thread. The Kotlin half is only in an application built with
+//! the `webview` feature, and so is this file.
+
+#![allow(non_snake_case)]
+
+use crate::schema::{WEB_SCREEN_OFF_UI_THREAD, WEB_SCREEN_REFUSED};
+use jni::objects::{GlobalRef, JClass, JObject, JStaticMethodID, JString, JValue};
+use jni::signature::{Primitive, ReturnType};
+use jni::sys::{jboolean, jint};
+use jni::{JNIEnv, JavaVM};
+use std::sync::OnceLock;
+
+struct Upcalls {
+    vm: JavaVM,
+    class: GlobalRef,
+    open: JStaticMethodID,
+    close: JStaticMethodID,
+}
+
+static UPCALLS: OnceLock<Upcalls> = OnceLock::new();
+
+/// Finds the Kotlin half, from `JNI_OnLoad`. That is the one place where the application's
+/// classes can be found by name whichever thread asks later.
+pub(crate) fn resolve(env: &mut JNIEnv<'_>) -> jni::errors::Result<()> {
+    let class = env.find_class(BRIDGE_CLASS)?;
+    let open = env.get_static_method_id(
+        &class,
+        "onWebScreenOpen",
+        "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;)I",
+    )?;
+    let close = env.get_static_method_id(&class, "onWebScreenClose", "()V")?;
+    let _ = UPCALLS.set(Upcalls {
+        vm: env.get_java_vm()?,
+        class: env.new_global_ref(&class)?,
+        open,
+        close,
+    });
+    Ok(())
+}
+
+/// Shows `url`, or brings the open screen to the front. `allowed_origins`, and
+/// `frame_origins` for frames alone, have one on each line. Answers with one of the
+/// `WEB_SCREEN_*` numbers.
+pub(crate) fn open(
+    url: &str,
+    allowed_origins: &str,
+    frame_origins: &str,
+    loopback_only: bool,
+    title: &str,
+) -> jint {
+    let Some(upcalls) = UPCALLS.get() else {
+        return WEB_SCREEN_REFUSED;
+    };
+    // A thread the VM does not know cannot be the UI thread.
+    let Ok(mut env) = upcalls.vm.get_env() else {
+        return WEB_SCREEN_OFF_UI_THREAD;
+    };
+    let answer = env.with_local_frame(8, |env| -> jni::errors::Result<jint> {
+        let url = JObject::from(env.new_string(url)?);
+        let allowed_origins = JObject::from(env.new_string(allowed_origins)?);
+        let frame_origins = JObject::from(env.new_string(frame_origins)?);
+        let title = JObject::from(env.new_string(title)?);
+        let arguments = [
+            JValue::Object(&url).as_jni(),
+            JValue::Object(&allowed_origins).as_jni(),
+            JValue::Object(&frame_origins).as_jni(),
+            JValue::Bool(u8::from(loopback_only)).as_jni(),
+            JValue::Object(&title).as_jni(),
+        ];
+        // SAFETY: the method id was resolved on this class for the signature
+        // `(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;)I`, and
+        // the arguments match it.
+        unsafe {
+            env.call_static_method_unchecked(
+                <&JClass>::from(upcalls.class.as_obj()),
+                upcalls.open,
+                ReturnType::Primitive(Primitive::Int),
+                &arguments,
+            )
+        }?
+        .i()
+    });
+    answer.unwrap_or_else(|_| {
+        // The exception is cleared so the VM stays usable, and described first so the log
+        // says what it was.
+        let _ = env.exception_describe();
+        let _ = env.exception_clear();
+        WEB_SCREEN_REFUSED
+    })
+}
+
+/// Closes the open screen. Its end is reported before this returns.
+pub(crate) fn close() {
+    let Some(upcalls) = UPCALLS.get() else {
+        return;
+    };
+    let Ok(mut env) = upcalls.vm.get_env() else {
+        return;
+    };
+    // SAFETY: the method id was resolved on this class for the signature `()V`, and the
+    // argument list matches it.
+    let result = unsafe {
+        env.call_static_method_unchecked(
+            <&JClass>::from(upcalls.class.as_obj()),
+            upcalls.close,
+            ReturnType::Primitive(Primitive::Void),
+            &[],
+        )
+    };
+    if result.is_err() {
+        let _ = env.exception_describe();
+        let _ = env.exception_clear();
+    }
+}
+
+/// The open screen ended, for the reason `reason`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_CLASS_SYMBOL_nativeWebScreenClosed(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    reason: jint,
+) {
+    // A panic must not unwind into the VM.
+    let _ = std::panic::catch_unwind(|| crate::web_screen::closed(reason));
+}
+
+/// The open screen kept its page from going to `url`, or from opening it in a new window.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_CLASS_SYMBOL_nativeWebScreenBlocked(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    url: JString<'_>,
+    new_window: jboolean,
+    by_user: jboolean,
+) {
+    let Ok(url) = env.get_string(&url).map(String::from) else {
+        let _ = env.exception_clear();
+        return;
+    };
+    // A panic must not unwind into the VM.
+    let _ = std::panic::catch_unwind(|| {
+        crate::web_screen::blocked(url, new_window != 0, by_user != 0);
+    });
+}
+
+const BRIDGE_CLASS: &str = "CLASS_NAME";
+"#,
+    );
+    rustfmt(
+        source
+            .replace("CLASS_SYMBOL", &ANDROID_WEB_SCREEN_CLASS.replace('/', "_"))
+            .replace("CLASS_NAME", ANDROID_WEB_SCREEN_CLASS),
+    )
+}
+
+/// Emits the Kotlin half of the web screen, with the numbers the two sides share.
+pub fn generate_web_screen_kotlin() -> String {
+    let mut constants = String::new();
+    for (name, value, meaning) in ANDROID_WEB_SCREEN_CODES {
+        writeln!(
+            constants,
+            "/** {meaning} */\nconst val {name}: Int = {value}"
+        )
+        .unwrap();
+    }
+    String::from(
+        r#"// Generated by `cargo run -p compose-rust --bin codegen`. DO NOT EDIT.
+@file:JvmName("WebScreenBridge")
+
+package KOTLIN_PACKAGE
+
+// The web screen's half of the Android boundary, in an application built with the `webview`
+// feature. The Host calls the two functions below on the UI thread, and hears through the
+// external ones, on the same thread, when the screen has ended or stopped its page.
+
+CONSTANTS
+/** Tells the Host that the open web screen ended, with one of the `WEB_SCREEN_CLOSED_*` reasons. */
+external fun nativeWebScreenClosed(reason: Int)
+
+/**
+ * Tells the Host that the open web screen kept its page from going to [url], or from opening it
+ * in a new window, and whether the user's own press asked for it.
+ */
+external fun nativeWebScreenBlocked(url: String, newWindow: Boolean, byUser: Boolean)
+
+/**
+ * Called by the Host through JNI to show [url], or to bring the open screen to the front.
+ * [allowedOrigins], and [frameOrigins] for frames alone, have one on each line.
+ */
+fun onWebScreenOpen(url: String, allowedOrigins: String, frameOrigins: String, loopbackOnly: Boolean, title: String): Int =
+    WebScreens.open(url, allowedOrigins.lines(), frameOrigins.lines().filter(String::isNotEmpty), loopbackOnly, title)
+
+/** Called by the Host through JNI to close the open screen. */
+fun onWebScreenClose() = WebScreens.close()
+"#,
+    )
+    .replace("KOTLIN_PACKAGE", ANDROID_KOTLIN_PACKAGE)
+    .replace("CONSTANTS\n", &format!("{constants}\n"))
 }
 
 /// The `@FastNative` annotation is not in `android.jar`: the runtime reads it off the dex

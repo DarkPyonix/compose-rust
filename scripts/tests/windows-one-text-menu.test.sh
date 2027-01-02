@@ -51,6 +51,11 @@ grep -Fq '.then(platformTextMenuModifier)' "$shared/HostTextField.kt" ||
     fail "HostTextField does not take platformTextMenuModifier, so its Compose menu opens beside the window's"
 grep -Fq 'platformTextMenuModifier' "$shared/CodeEditorSurface.kt" ||
     fail "the code editor's field does not take platformTextMenuModifier"
+# The code editor's menu is the editor's own, so the window's stays shut for that press.
+grep -Fq 'platformContextMenuTaken()' "$shared/CodeEditorMenu.kt" ||
+    fail "the code editor opens its menu without telling the window, so the window's comes up beside it"
+grep -Fq 'installPresentedEditorMenu()' "$windows/WindowsRenderer.kt" ||
+    fail "the Windows renderer never installs the code editor's menu"
 grep -Fq 'if (menu) platformContextMenuTaken()' "$shared/PointerEvents.kt" ||
     fail "a menu press the application consumed is not told to the platform"
 

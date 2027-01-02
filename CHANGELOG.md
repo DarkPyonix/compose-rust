@@ -2,9 +2,69 @@
 
 ## Unreleased
 
+### A key held over a resting pointer stays held when the layout changes
+
+`CodeHover` said that Alt was let go when only the layout under the pointer had changed. Compose sends the last pointer event again then, with the keys of that event, and the editor took them for new ones (#1419).
+
+### A macOS window shows its bar's title, and is listed by it
+
+A macOS window left the title of its `TopAppBar` to the system's title bar, which draws none, so the title appeared nowhere. The bar draws it now, as on every other platform. A window the application gave no title is called by the title of the bar its content opens with, in Mission Control, the window menu and the taskbar, and follows it when it changes (#1412).
+
+### An item without a key no longer shares one with a keyed item
+
+An item of a lazy list that was given no key took its number in the list as one. A keyed item could have the same, and the list ended in an exception when both were in view. Rows keyed by a number with one item after them were enough (#1422).
+
+### Text typed far from the caret goes in at the caret
+
+With the code editor scrolled some forty lines or more away from the caret, text that came without a key event, as a phone's keyboard sends it, went in at the first line the editor held in memory. It goes in at the caret now, over what was selected, and the view comes back to it (#1417).
+
+### A popover that holds another popover's menu is not a menu
+
+Its first button took the focus as it opened, and the arrow keys moved between the nested popover's nodes. Only a menu declared in the popover's own content makes it one now.
+
+### The code editor follows text that comes without a key
+
+Text from a soft keyboard or an input method could move the caret below the visible lines and leave the view behind. The view now follows it, as it follows a key (#1414).
+
+### A turned, scaled or rounded node hears where it is drawn
+
+A node with a transform took its hover fade, its larger touch area, its focus and its place for assistive technology from the box it was laid out in, not the one it is drawn in. The corner a rounded node cuts away no longer hears the pointer, and a node larger than its parent hears over all of itself (#1406).
+
+### A tooltip stands beside what it explains
+
+The label of a `Tooltip` was drawn inside its child. Over a small button it took the pointer, which ended the hover, and it flickered. It opens below the child now, or above when there is no room below (#1424).
+
 ### A node moved by an offset is pressed and hovered where it is drawn
 
 A node with an `Offset` heard its pointer events, its hover fade and its larger touch area where it would be without the offset. Every box of an HTML page has one, so a press or a right click on the first of several tabs could reach the last. A leading offset now moves everything the node has: what it hears, where it takes focus, the point a press shrinks it about, its material, and where assistive technology finds it (#1404).
+
+### An `Image` says when its picture could not be drawn
+
+`Image!` takes `on_error`, which gives an `ImageFailure`: a reason (`Unreadable`, `TooLarge` or `Unsupported`) and a text for a log. It is told once for each time the picture is registered, also when the picture was refused before the image came. An application can put something else in the picture's place (#1399).
+
+A picture of more than 100,000,000 pixels is refused on every platform, from the size its header gives, before its pixels are read. Such a picture takes over 400 MB.
+
+### A large picture takes the memory of the size it is drawn at
+
+A still picture of more than 4,000,000 pixels is read when it is first laid out, at about the size it is drawn, and read again when it is drawn larger. A photo of 48 million pixels drawn 1,600 pixels wide keeps 12 MB in place of 195, by calculation. It is read off the thread that draws, so its place is empty for a moment, where the window used to stop. A browser has no such thread. That such a file is damaged is told when it is first drawn (#1402).
+
+### Android: a very large picture no longer ends the application
+
+A picture that took more than about 26 million pixels could end an Android application when it was drawn, because Android refuses so large a bitmap. It is now read with every second pixel, or fewer, until Android can draw it, and it takes the same place in the layout as before (#1398).
+
+### A lazy list keeps its place when items are put before it
+
+With `items_keyed`, items added or removed before the first one in view leave that item and its offset where they are, in a `LazyColumn`, a `LazyRow` and a `LazyGrid`, however many there are. Before, the list jumped to other items when more came than the window holds. A list at its first item shows what is put before it, as in Compose (#1395).
+
+### A focused text field stays when it is scrolled out of sight
+
+The item of a lazy list that has the keyboard focus was removed when it left the window, and the focus and unfinished input-method text went with it. It now stays until the focus moves elsewhere (#1396).
+
+A Host that composes its own lazy lists gives each item its index with the new `item_index` property. `RangeRequest` also carries the first item in view and the focused one, so `RangeRequest::new` takes four arguments.
+
+### A lazy list tells TalkBack how many items it has
+
+A `LazyColumn`, `LazyRow` or `LazyGrid` with a role that counts items gave the number of items that existed at that moment, about 20 of a list of 1,000, and the number changed while scrolling. It now gives the whole count (#1394). The desktop windows do not pass a count to the system yet.
 
 ### Two parts of an application can show the same picture and let go of it apart
 
@@ -17,6 +77,26 @@ A preview drawn without a window left text empty when its font came from `lazy_a
 ### A grid or a row of empty items settles
 
 A `LazyGrid` or `LazyRow` whose items in view all measured nothing asked the application for one window after another for as long as it was on screen, and kept the window's thread busy. It now keeps the window it has, as `LazyColumn` does (#58).
+
+### A font that is part of the application is in memory once
+
+A font registered with `asset` or `lazy_asset`, such as one from `include_bytes!`, was copied into the renderer, so an application held each of its font files twice. On macOS, Linux and Windows the renderer reads such a font where the application has it and keeps no copy. The saving was measured on macOS. A font registered with `register_owned` is copied as before, because its bytes go away when it is released. Nothing changes in an application's code.
+
+### A macOS application's icon takes less memory
+
+The renderer kept the icon at the full size of the picture the application gave, and the Dock's copies were of that size too: about 20 MiB for a 1024 by 1024 PNG, with a copy Skia kept in its cache. It keeps the icon at 256 pixels a side now, the most the Dock draws. The picture still draws at its full size in a window. No picture an application registers leaves that second copy in the cache any more, on any platform drawn with Skia, and one whose pixels cannot be read is reported instead of drawn empty. (#1369)
+
+### A window on Linux takes an icon of any size
+
+An icon went to the X server at the full size of its picture, once for every window: 4 MiB each for 1024 by 1024 pixels. One of 2048 by 2048 is longer than a request to the server may be, and the application ends when the server refuses it. An icon is now sent at 256 pixels a side at most, with its shape kept. (#1371)
+
+### Files dropped on a window reach the target under them on macOS
+
+The Kotlin/Native macOS renderer accepted files dropped on a window and told the application nothing. `on_files_entered`, `on_files_left` and `on_files_dropped` now run there as on the other desktops. In an application with several windows, files go to the target of the window they are over; before, a target at the same place in another window could take them (#1363).
+
+### The last window leaves the screen when `launch()` returns on macOS
+
+An application that did other work after `launch()` returned kept its last window on the screen until the process ended. The window is now gone when `launch()` returns, also after a quit with windows open (#1365).
 
 ### Cells of equal size, whatever is in them
 
@@ -41,6 +121,10 @@ A seek sent before the player was ready could be lost. The player now goes to th
 ### A macOS application packed with Velopack says what `Dioxus.toml` says
 
 `package-velopack.py` left the category, the minimum macOS version and the copyright of `Dioxus.toml` out of the application, while `package-macos` wrote them. Both write them now. It also refuses an application that loads a library from outside its bundle, which would not start on another Mac.
+
+### The secondary button menu of a `CodeEditor` acts on the whole document
+
+Select All in the menu stopped at the lines around the screen, because it was the menu of the field the editor keeps those lines in. In a selection area, the menu was not the editor's own. The editor now opens one menu of its own on macOS, Windows and Linux. Cut, Copy, Paste and Select All do what the keys do. A press inside the selection keeps it, and a press outside it moves the caret there. The menu key and Shift+F10 open the menu at the caret. A `ContextMenu` pointer event the application consumes still shows no menu. (#1301)
 
 ### A `CodeEditor` uses the font stack of its type role
 
@@ -89,6 +173,10 @@ An `Image` with one side left free, such as `fill_max_width().max_height(300.0)`
 ### A screen reader hears the option an editable combo box points at
 
 On Windows, Linux and macOS, moving through the suggestions of a combo box you can type in was silent, because the window looked for an option named like the typed text. It is now told which option it is.
+
+### A web page in an Android process of its own
+
+`compose_rust::android::open_web_screen(WebScreen::new("http://127.0.0.1:8080/"))` shows a page over the whole screen in the application's `:web` process, with the `webview` feature. The application's own process never loads the system's web view, and a page that takes its process down leaves the application running. The page stays within its own origin and any named with `allow_origin`, and on this device unless `loopback_only(false)` says otherwise. A link that leaves them stays closed, and `on_blocked` gives its address, so the application can open it in the system's browser. `allow_frame_origin` lets frames alone be at other origins: one, every host below one (`https://*.example.com`), or every port of this device (`http://127.0.0.1:*`). The handle closes the screen, and `on_closed` says whether the user went back, the application closed it or its process ended. One is open at a time.
 
 ### No empty band across a macOS window in full screen
 

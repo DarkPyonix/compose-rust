@@ -24,6 +24,10 @@
 # the Activity again, without what it had recorded. The Activity says which change ended it, and
 # those cases are run again, once.
 #
+# Then the web screen (WebScreenProbeActivity, tag DxcWebScreenProbe): a page in the app's
+# `:web` process, opened, held to its origins, brought forward, closed, left with Back and
+# killed. The probe asks for what only the outside can do with "want back" and "want tap" lines.
+#
 # Build the app first, from this folder, with the renderer's sources linked in:
 #   ../../../scripts/probe-sources.sh android-webview
 #   ../../../kotlin build
@@ -175,12 +179,43 @@ run_lifecycle() {
     return "$ok"
 }
 
+# Runs the web screen's cases, pressing Back and tapping whenever the probe asks for it.
+run_web_screen() {
+    local lines="" wants=0 done_wants=0 size
+    # The middle of the screen, whatever its size: an emulator's may be 320 by 640.
+    size="$(adb shell wm size | tr -d '\r' | sed -n 's/.*size: //p' | tail -1)"
+    adb logcat -G 16M
+    adb shell am force-stop "$package"
+    adb logcat -c
+    adb shell am start -W -n "$package/dev.darkpyonix.composerust.ui.platform.WebScreenProbeActivity" >/dev/null
+    for _ in $(seq 1 240); do
+        lines="$(adb logcat -d -s DxcWebScreenProbe:I | grep 'web screen probe:' || true)"
+        grep -qE 'web screen probe: (ok|[0-9]+ failed)$' <<<"$lines" && break
+        wants="$(grep -c 'web screen probe: want ' <<<"$lines" || true)"
+        if [[ "$wants" -gt "$done_wants" ]]; then
+            done_wants=$((done_wants + 1))
+            case "$(grep 'web screen probe: want ' <<<"$lines" | sed -n "${done_wants}p")" in
+                *"want back") adb shell input keyevent KEYCODE_BACK ;;
+                *"want tap") adb shell input tap $((${size%x*} / 2)) $((${size#*x} / 2)) ;;
+            esac
+        fi
+        sleep 1
+    done
+    echo "== web screen"
+    echo "$lines"
+    grep -qE 'web screen probe: ok$' <<<"$lines" && return 0
+    # From the start of the cases: what ended a page or its process is long before the end.
+    adb logcat -d | grep -E " (dxc-web-screen|AndroidRuntime|DEBUG|libc|chromium|cr_[A-Za-z]+) *:|ActivityManager: (Start proc|Process|Killing|Scheduling)" | head -600 >&2 || true
+    return 1
+}
+
 status=0
 trap restore_power EXIT
 run_lifecycle || status=1
 restore_power
 run_mode shared || status=1
 run_mode process-gone || status=1
+run_web_screen || status=1
 
 provider="$(webview_package)"
 if [[ -z "$provider" ]]; then

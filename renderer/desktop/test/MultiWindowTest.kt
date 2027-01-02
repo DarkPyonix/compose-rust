@@ -629,6 +629,35 @@ class MultiWindowTest {
         assertEquals("New", fake.shownTitle)
     }
 
+    /** Each window with no title of its own is called what the bar its content opens with says. */
+    @Test
+    fun fr30_2_each_window_takes_the_title_of_its_own_bar() {
+        fun bar(parent: Int, id: Int, title: String) = listOf(
+            Mutation.Create(id, WidgetKind.TopAppBar),
+            Mutation.SetProp(id, PropertyKind.Text, text(title)),
+            Mutation.Insert(parent, id, APPEND),
+        )
+        val h = MwHarness(
+            listOf(setWindow()) +
+                window(1) + bar(1, 10, "Inbox") +
+                window(2) + bar(2, 20, "Drafts") +
+                window(3, PropertyKind.WindowTitle to text("Named")) + bar(3, 30, "Bar"),
+        )
+        assertEquals("Inbox", h.backend.windowFor(1).config.title)
+        assertEquals("Drafts", h.backend.windowFor(2).config.title)
+        assertEquals("Named", h.backend.windowFor(3).config.title)
+
+        h.batch(
+            listOf(
+                Mutation.SetProp(20, PropertyKind.Text, text("Sent")),
+                Mutation.SetProp(30, PropertyKind.Text, text("Other")),
+            ),
+        )
+        assertEquals("Inbox", h.backend.windowFor(1).shownTitle)
+        assertEquals("Sent", h.backend.windowFor(2).shownTitle)
+        assertEquals("Named", h.backend.windowFor(3).shownTitle)
+    }
+
     @Test
     fun fr19_window_title_bar_height_reaches_a_full_size_window_only() {
         fun height(value: Float) = PropertyKind.WindowTitleBarHeight to PropertyValue.Float(value)
