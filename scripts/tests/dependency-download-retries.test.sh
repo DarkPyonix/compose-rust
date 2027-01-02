@@ -171,7 +171,7 @@ installed="$work/gh/init.d/dxc-maven-central-mirror.gradle"
 grep -q "def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'" "$installed" 2>/dev/null
 check $? "on a GitHub runner build-compose.sh installs the Google Maven Central mirror into init.d"
 env -u GITHUB_ACTIONS -u GITHUB_ENV GRADLE_USER_HOME="$work/gh-off" DXC_MAVEN_CENTRAL_MIRROR=off \
-    "$repo/renderer/scripts/install-maven-mirror.sh" 2>/dev/null | grep -q COMPOSE_MAVEN_MIRROR
+    "$repo/renderer/scripts/install-maven-mirror.sh" 2>/dev/null | grep >/dev/null -c COMPOSE_MAVEN_MIRROR
 [ $? -ne 0 ] && grep -q 'eval "\$mirror_exports"' "$repo/renderer/scripts/build-compose.sh"
 check $? "build-compose.sh names the mirror to the fork's own repository lists (COMPOSE_MAVEN_MIRROR) only when it installs it"
 rm -rf "$work/gh"; compose_at GITHUB_ACTIONS=true DXC_MAVEN_CENTRAL_MIRROR=https://mirror.example/m2/

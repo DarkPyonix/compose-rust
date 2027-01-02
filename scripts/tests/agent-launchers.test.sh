@@ -64,29 +64,29 @@ for launcher in "${launchers[@]}"; do
         note "$launcher has no --builder flag"
     grep -q 'DXC_AGENT_BUILDER' "$launcher" ||
         note "$launcher cannot start a builder through DXC_AGENT_BUILDER"
-    awk '/^prompt="Your working directory/ , /^\$prompt"$/' "$launcher" | grep -qx '\$build_rule' ||
+    awk '/^prompt="Your working directory/ , /^\$prompt"$/' "$launcher" | grep >/dev/null -cx '\$build_rule' ||
         note "$launcher does not put the build rule into the prompt"
     rule_block=$(awk '/^build_rule="/ , /^fi$/' "$launcher")
     for line in $(printf '%s\n' "$rule_block" | grep -n 'build_rule="' | cut -d: -f1); do
         body=$(printf '%s\n' "$rule_block" | sed -n "${line}p" | sed 's/^ *build_rule="//; s/"$//')
         [ "$(printf '%s' "$body" | tr -cd '"' | wc -c | tr -d ' ')" -eq 0 ] ||
             note "$launcher quotes something inside a build rule, which ends the string early"
-        ! printf '%s' "$body" | grep -q '[^\\]`' ||
+        ! printf '%s' "$body" | grep >/dev/null -c '[^\\]`' ||
             note "$launcher has an unescaped backtick in a build rule, which the shell runs"
     done
     normal=$(builder='' bash -c "$rule_block"$'\n''printf %s "$build_rule"' 2>&1)
     built=$(builder=1 bash -c "$rule_block"$'\n''printf %s "$build_rule"' 2>&1)
     for phrase in 'You do not build the renderer' 'You do not run cargo either' 'no cargo build, test, check, clippy or run'; do
-        printf '%s' "$normal" | grep -q "$phrase" ||
+        printf '%s' "$normal" | grep >/dev/null -c "$phrase" ||
             note "$launcher in normal mode no longer says '$phrase'"
     done
-    ! printf '%s' "$normal" | grep -q 'You are the single temporary builder' ||
+    ! printf '%s' "$normal" | grep >/dev/null -c 'You are the single temporary builder' ||
         note "$launcher tells an ordinary run that it is the builder"
     for phrase in 'You are the single temporary builder' 'one command at a time' 'CARGO_BUILD_JOBS=2' 'own target/' 'Never set or share CARGO_TARGET_DIR' 'scripts/fetch-design-systems.sh' 'minimal fixes'; do
-        printf '%s' "$built" | grep -q "$phrase" ||
+        printf '%s' "$built" | grep >/dev/null -c "$phrase" ||
             note "$launcher in builder mode does not say '$phrase'"
     done
-    ! printf '%s' "$built" | grep -q 'You do not run cargo either' ||
+    ! printf '%s' "$built" | grep >/dev/null -c 'You do not run cargo either' ||
         note "$launcher tells the builder it may not build"
 
     # Scope. A run that quietly delivers less than it was asked for, and says nothing,

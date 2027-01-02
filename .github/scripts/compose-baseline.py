@@ -9,7 +9,8 @@ The baseline is the fork line's own publication at a revision known to be good, 
 line per published module directory: `<directory> <files> <digest>`. The digest covers every
 file under the directory, read the way compare-maven-repos.py reads them (an archive entry by
 entry by content so zip timestamps do not count, a Gradle .module without its size and digest
-fields, maven-metadata without <lastUpdated>, checksum sidecars left out), and the version
+fields, maven-metadata without <lastUpdated>, checksum sidecars and the record of the fork's
+commit left out), and the version
 suffix `-ext.<N>` is read as `-ext.N`, so moving the fork to its next release alone moves
 nothing.
 
@@ -31,6 +32,8 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 GROUP_PATH = "org/thisisthepy/compose"
 VERSION = re.compile(rb"-ext\.\d+")
+# Written by renderer/scripts/fork-revision.sh beside the modules: which commit they are from.
+REVISION_RECORD = re.compile(re.escape(GROUP_PATH) + r"/fork-revision-[a-z0-9-]+\.txt")
 
 spec = importlib.util.spec_from_file_location("compare_maven_repos", os.path.join(HERE, "compare-maven-repos.py"))
 cmp = importlib.util.module_from_spec(spec)
@@ -67,7 +70,7 @@ def file_digest(root, relative):
 def manifest(root):
     groups = {}
     for relative in sorted(cmp.files_under(root)):
-        if relative.endswith(cmp.SIDECARS):
+        if relative.endswith(cmp.SIDECARS) or REVISION_RECORD.fullmatch(relative):
             continue
         groups.setdefault(cmp.rename_path(module_dir(relative)), []).append(
             f"{cmp.rename_path(relative)} {file_digest(root, relative)}")

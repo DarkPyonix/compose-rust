@@ -118,6 +118,34 @@ import dev.darkpyonix.composerust.ui.node.TableError
 import dev.darkpyonix.composerust.ui.node.blurredShadow
 
 /**
+ * How many modifiers this list starts with that only move the node, or that this chain does
+ * nothing with: an empty place, and a weight, which is the parent's.
+ */
+private fun List<ProtocolModifier>.leadingOffsets(): Int = indexOfFirst {
+    it !is ProtocolModifier.Offset && it !is ProtocolModifier.Empty &&
+        it !is ProtocolModifier.Weight && it !is ProtocolModifier.WeightUnfilled
+}.let { if (it < 0) size else it }
+
+/**
+ * Moves a node by the offset [modifiers] start with. It is applied outside everything else the
+ * node has, so [toComposeModifier] is given the rest of the list, [afterLeadingOffset].
+ */
+internal fun Modifier.leadingOffset(modifiers: List<ProtocolModifier>): Modifier {
+    var moved = this
+    for (index in 0 until modifiers.leadingOffsets()) {
+        val offset = modifiers[index]
+        if (offset is ProtocolModifier.Offset) moved = moved.absoluteOffset(offset.x.dp, offset.y.dp)
+    }
+    return moved
+}
+
+/** The modifiers after the ones [leadingOffset] applies. */
+internal fun List<ProtocolModifier>.afterLeadingOffset(): List<ProtocolModifier> {
+    val leading = leadingOffsets()
+    return if (leading == 0) this else drop(leading)
+}
+
+/**
  * Rebuilds a Compose `Modifier` chain from the Host's modifier value list.
  *
  * List order is chain order, so `[Padding(16), FillMaxWidth]` and the reverse differ exactly
@@ -255,13 +283,16 @@ internal fun List<ProtocolModifier>.toComposeModifier(
         }
     }
     // A node's pointer subscription listens over the whole node, so it goes ahead of everything
-    // else. A node drawn through a transform is the exception: there it goes just inside the
-    // last one, where Compose has already taken the pointer back through the transform, so
-    // the node is hit where it is drawn and the position is in its own untransformed box.
+    // else. A node with a transform, or an offset that is not at the start of the list, is the
+    // exception: there it goes just inside the last one, where Compose has already taken the
+    // pointer back through it, so the node is hit where it is drawn and the position is in its
+    // own box, before it was turned or moved.
     val pointerAfter = if (pointerEvents == null) {
         -1
     } else {
-        indexOfLast { it is ProtocolModifier.Transform || it is ProtocolModifier.Transform3D }
+        indexOfLast {
+            it is ProtocolModifier.Transform || it is ProtocolModifier.Transform3D || it is ProtocolModifier.Offset
+        }
     }
     // A hover that fades the node fades all of it, its surface included, so it goes
     // outside everything else this node draws.
@@ -1172,15 +1203,36 @@ private fun spreadRadius(radius: Float, spread: Float): Float = when {
     }
 }
 
-/** The weight this node asked its parent layout for, and whether it fills its share. */
-internal data class ChildWeight(val value: Float, val fill: Boolean)
+/**
+ * The weight this node asked its parent layout for, and whether it fills its share.
+ *
+ * [minWidth] and [minHeight] are the smallest sizes it stated, in dp, and `NaN` where it stated
+ * none. Zero is a statement: the content has no say in the child's share.
+ */
+internal data class ChildWeight(
+    val value: Float,
+    val fill: Boolean,
+    val minWidth: Float = Float.NaN,
+    val minHeight: Float = Float.NaN,
+)
+
+/** The last minimum these modifiers state on one axis, or `NaN` where they state none. */
+private inline fun List<ProtocolModifier>.statedMinimum(side: (ProtocolModifier.SizeIn) -> Float): Float {
+    var stated = Float.NaN
+    forEach { if (it is ProtocolModifier.SizeIn && !side(it).isNaN()) stated = side(it) }
+    return stated
+}
 
 /** The weight this node asked its parent layout for, or null. */
 internal fun List<ProtocolModifier>.weightOf(): ChildWeight? =
     lastOrNull { it is ProtocolModifier.Weight || it is ProtocolModifier.WeightUnfilled }
         ?.let {
             when (it) {
-                is ProtocolModifier.Weight -> if (it.value > 0f) ChildWeight(it.value, fill = true) else null
+                is ProtocolModifier.Weight -> if (it.value > 0f) {
+                    ChildWeight(it.value, fill = true, statedMinimum { it.minWidth }, statedMinimum { it.minHeight })
+                } else {
+                    null
+                }
                 is ProtocolModifier.WeightUnfilled -> if (it.value > 0f) ChildWeight(it.value, fill = false) else null
                 else -> null
             }
