@@ -333,7 +333,7 @@ jobs:
         id: floor
         if: inputs.webview != true
         continue-on-error: true
-        run: ./experiments/windows-memory-floor/build.sh "$(cygpath -u "$RUNNER_TEMP")/memory-floor"
+        run: ./renderer/desktop/memory-floor/build.sh "$(cygpath -u "$RUNNER_TEMP")/memory-floor"
 
       - name: Hand them to the memory report
         if: steps.floor.outcome == 'success'

@@ -21,6 +21,8 @@
 //   plainwindow bitmap          no graphics device: a bitmap in memory, copied with BitBlt
 //   plainwindow d3d11 present11 one Direct3D 11 device and a swapchain of the window's size
 //   plainwindow d3d12 queue present12  one Direct3D 12 device and the same
+//   window d3d12 queue visual12 second12  one Direct3D 12 device whose swapchain is shown by a
+//                               DirectComposition visual, and then a second window on that device
 //
 // `--warp` takes Windows' software adapter, `--size 1280x800` sets the window's size, `--hold 60`
 // reads once more after that many seconds, and `--frames 300` then shows that many frames of one
@@ -379,10 +381,7 @@ static void show_12(int frame) {
     buffer->Release();
 }
 
-static void make_present12() {
-    need("present12", queue, "queue");
-    need("present12", window, "plainwindow");
-    make_swapchain_on(queue);
+static void make_commands12() {
     D3D12_DESCRIPTOR_HEAP_DESC asked = {};
     asked.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
     asked.NumDescriptors = 1;
@@ -394,7 +393,59 @@ static void make_present12() {
     commands->Close();
     check("CreateFence", device12->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)));
     fence_event = CreateEventW(NULL, FALSE, FALSE, NULL);
+}
+
+static void make_present12() {
+    need("present12", queue, "queue");
+    need("present12", window, "plainwindow");
+    make_swapchain_on(queue);
+    make_commands12();
     show_frame = show_12;
+    show_frame(1);
+}
+
+// A window whose swapchain, on the one Direct3D 12 queue, is the content of a visual. The
+// composition device is made without a graphics device: a swapchain brings its own.
+static void show_on_visual() {
+    static IDCompositionDesktopDevice *composition;
+    if (composition == NULL) {
+        check("DCompositionCreateDevice2", DCompositionCreateDevice2(NULL, IID_PPV_ARGS(&composition)));
+    }
+    DXGI_SWAP_CHAIN_DESC1 asked = {};
+    asked.Width = width;
+    asked.Height = height;
+    asked.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    asked.SampleDesc.Count = 1;
+    asked.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    asked.BufferCount = 2;
+    asked.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+    asked.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
+    IDXGISwapChain1 *made = NULL;
+    check("CreateSwapChainForComposition", factory->CreateSwapChainForComposition(queue, &asked, NULL, &made));
+    check("IDXGISwapChain3", made->QueryInterface(IID_PPV_ARGS(&shown)));
+    made->Release();
+    IDCompositionTarget *target = NULL;
+    IDCompositionVisual2 *visual = NULL;
+    check("CreateTargetForHwnd", composition->CreateTargetForHwnd(window, TRUE, &target));
+    check("CreateVisual", composition->CreateVisual(&visual));
+    check("SetContent", visual->SetContent(shown));
+    check("SetRoot", target->SetRoot(visual));
+    check("Commit", composition->Commit());
+}
+
+static void make_visual12() {
+    need("visual12", queue, "queue");
+    need("visual12", window, "window");
+    show_on_visual();
+    make_commands12();
+    show_frame = show_12;
+    show_frame(1);
+}
+
+static void make_second12() {
+    need("second12", commands, "visual12");
+    open_window(WS_EX_NOREDIRECTIONBITMAP);
+    show_on_visual();
     show_frame(1);
 }
 
@@ -430,7 +481,8 @@ int main(int count, char **arguments) {
                  {"on12", make_on12},     {"swapchain", make_swapchain}, {"d3d11", make_d3d11},
                  {"surfaces", make_surfaces}, {"texture", make_texture},
                  {"plainwindow", make_plain_window}, {"bitmap", make_bitmap},
-                 {"present11", make_present11}, {"present12", make_present12}};
+                 {"present11", make_present11}, {"present12", make_present12},
+                 {"visual12", make_visual12}, {"second12", make_second12}};
     std::vector<std::string> asked;
     int hold = 0;
     int frames = 0;
@@ -479,7 +531,7 @@ int main(int count, char **arguments) {
     }
     if (frames > 0) {
         if (show_frame == NULL) {
-            printf("error: --frames needs bitmap, present11 or present12\n");
+            printf("error: --frames needs bitmap, present11, present12 or visual12\n");
             return 2;
         }
         time_frames(frames);

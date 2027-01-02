@@ -9,7 +9,7 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_DIR="$(cd "$here/../../renderer" && pwd)"
+PROJECT_DIR="$(cd "$here/../.." && pwd)"
 source "$PROJECT_DIR/desktop/scripts/windows-konan.sh"
 [[ "$host" == windows ]] || die "the steps are linked with MSVC, on Windows"
 [[ $# -eq 1 ]] || die "usage: build.sh <output directory>"

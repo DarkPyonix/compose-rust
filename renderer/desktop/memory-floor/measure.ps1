@@ -13,7 +13,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Out
 )
 $ErrorActionPreference = 'Stop'
-$measure = Join-Path $PSScriptRoot '../../renderer/desktop/scripts/measure-memory.ps1'
+$measure = Join-Path $PSScriptRoot '../scripts/measure-memory.ps1'
 New-Item -ItemType Directory -Force $Out | Out-Null
 $steps = @(
     @('floor-c', 0, 'an empty window in C'),

@@ -286,14 +286,15 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
 
-      - name: Measure the three ways to show a window, each without the others
+      - name: Measure the other ways to show a window, each without the others
         shell: pwsh
         # Each in a process of its own, at the blank window's size at 100% and at 200%.
         run: |
           $out = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/memory-report"
           $failed = 0
           foreach ($size in '800x600', '1600x1200') {
-            foreach ($way in 'plainwindow bitmap', 'plainwindow d3d11 present11', 'plainwindow d3d12 queue present12') {
+            foreach ($way in 'plainwindow bitmap', 'plainwindow d3d11 present11', 'plainwindow d3d12 queue present12', `
+                'window d3d12 queue visual12 second12') {
               "== $way at $size" | Tee-Object -Append "$out/ways.txt"
               & "$env:RUNNER_TEMP/windows-graphics-cost.exe" @($way -split ' ') --size $size --frames 300 |
                 Tee-Object -Append "$out/ways.txt"
@@ -314,7 +315,7 @@ jobs:
         if: always()
         shell: pwsh
         run: |
-          ./experiments/windows-memory-floor/measure.ps1 -Programs "$env:RUNNER_TEMP/memory-floor" `
+          ./renderer/desktop/memory-floor/measure.ps1 -Programs "$env:RUNNER_TEMP/memory-floor" `
             -Out "$env:RUNNER_TEMP/memory-report/floor"
           exit $LASTEXITCODE
 
@@ -398,7 +399,7 @@ jobs:
             echo '```'
             cat "$out/graphics-cost.txt" || true
             echo '```'
-            echo "### The three ways to show a window, each alone"
+            echo "### The other ways to show a window, each alone"
             echo '```'
             cat "$out/ways.txt" || true
             echo '```'

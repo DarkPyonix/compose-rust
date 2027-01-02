@@ -31,13 +31,13 @@ On Windows, in Git Bash, with `cl.exe` on `PATH`:
 
 ```bash
 renderer/desktop/scripts/build-windows.sh --release
-experiments/windows-memory-floor/build.sh .scratch/memory-floor
+renderer/desktop/memory-floor/build.sh .scratch/memory-floor
 ```
 
 then in PowerShell:
 
 ```powershell
-experiments/windows-memory-floor/measure.ps1 -Programs .scratch/memory-floor -Out .scratch/memory-floor/report
+renderer/desktop/memory-floor/measure.ps1 -Programs .scratch/memory-floor -Out .scratch/memory-floor/report
 ```
 
 ## Reading it
