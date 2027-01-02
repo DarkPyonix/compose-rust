@@ -18,6 +18,7 @@ import dev.darkpyonix.composerust.foundation.drawVideoFrame
 import dev.darkpyonix.composerust.protocol.ContentScale
 import kotlin.time.TimeSource
 import org.jetbrains.skia.ColorAlphaType
+import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageInfo
 import dev.darkpyonix.composerust.protocol.MediaErrorCode
@@ -892,7 +893,7 @@ object VideoFrameCost {
                 drawVideoFrame(picture, ContentScale.Fit)
             }
         }
-        val info = ImageInfo.makeN32(WIDTH, HEIGHT, ColorAlphaType.OPAQUE)
+        val info = ImageInfo(WIDTH, HEIGHT, ColorType.BGRA_8888, ColorAlphaType.OPAQUE)
         val stride = WIDTH * 4
         val pixels = ByteArray(stride * HEIGHT)
         val copy = ByteArray(pixels.size)
