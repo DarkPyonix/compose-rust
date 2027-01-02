@@ -287,19 +287,29 @@ internal fun resolveText(
         WordBreak.BreakAll -> BreakMode.BreakAll
         WordBreak.Normal, null -> BreakMode.Normal
     }
-    val annotated = annotate(input, runs, runFeatures, runMetrics, mode, chain, tracking, theme, assets, density, ::sized, link, problems)
+    fun annotated(splitLongWords: Boolean, into: MutableList<String>) =
+        annotate(input, runs, runFeatures, runMetrics, mode, splitLongWords, chain, tracking, theme, assets, density, ::sized, link, into)
     // Last, once every span is in: a face with an optical size axis is set at the size each
     // stretch of letters is drawn at, whatever decided that size, its weight or its family.
     val style = opticalStyle(requested)
-    val text = opticalSpans(annotated, requested, style)
-    val (placeholders, inline) = tabStops(text, style, input.tabSize, density, fontFamilyResolver)
+    val whole = opticalSpans(annotated(splitLongWords = false, problems), requested, style)
+    val wholeTabs = tabStops(whole, style, input.tabSize, density, fontFamilyResolver)
+    val softWrap = input.softWrap || lineTooWide(input, whole, style, wholeTabs.first, density, fontFamilyResolver)
+    // A word no layout can hold is broken wherever its line ends, whatever the text asked for.
+    // Left to itself Skia reads such a word to its end again for each of its lines, so the time
+    // grows with the square of its letters, on the thread that draws: 3 seconds for 240,000 of
+    // them. With a break allowed after every letter the same lines take milliseconds.
+    val split = softWrap && longestWord(input.text) > SHORT_LINE &&
+        MultiParagraphIntrinsics(whole, style, wholeTabs.first, density, fontFamilyResolver).minIntrinsicWidth > WIDEST_LINE
+    val text = if (split) opticalSpans(annotated(splitLongWords = true, mutableListOf()), requested, style) else whole
+    val (placeholders, inline) = if (split) tabStops(text, style, input.tabSize, density, fontFamilyResolver) else wholeTabs
 
     // Breaking anywhere only matters to the narrowest width: laid out at any width, a word
     // too long for its line is broken inside it already. So the text broken anywhere is
     // made only for that question, and only where the answer differs.
     val anywhere = input.overflowWrap == OverflowWrap.Anywhere && mode != BreakMode.BreakAll
     val minContent = if (anywhere) {
-        val broken = annotate(input, runs, runFeatures, runMetrics, BreakMode.BreakAll, chain, tracking, theme, assets, density, ::sized, null, mutableListOf())
+        val broken = annotate(input, runs, runFeatures, runMetrics, BreakMode.BreakAll, split, chain, tracking, theme, assets, density, ::sized, null, mutableListOf())
         opticalSpans(broken, requested, style)
     } else {
         null
@@ -311,7 +321,7 @@ internal fun resolveText(
     return ResolvedText(
         text = text,
         style = style,
-        softWrap = input.softWrap || lineTooWide(input, text, style, placeholders, density, fontFamilyResolver),
+        softWrap = softWrap,
         maxLines = input.maxLines,
         overflow = input.overflow,
         placeholders = placeholders,
@@ -729,27 +739,25 @@ private const val ZERO_WIDTH_SPACE = '​'
 internal class BrokenText(
     val text: String,
     private val map: IntArray?,
-    /** The character that was put in between the letters, or null where none was. */
-    private val inserted: Char? = null,
+    /** The characters that were put in between the letters, or an empty string where none was. */
+    private val inserted: String = "",
 ) {
     /**
      * [laidOut], which is [text] with its styles, with the characters that were put in marked
-     * ([STEERS_LAYOUT]). [original] is the string the Host sent. Where it holds the same
-     * character itself, the mark leaves that one out.
+     * ([STEERS_LAYOUT]). [original] is the string the Host sent. Where it holds one of them
+     * itself, the mark leaves that one out.
      */
     fun marked(laidOut: AnnotatedString, original: String): AnnotatedString {
-        val char = inserted ?: return laidOut
         if (text.length == original.length) return laidOut
         return AnnotatedString.Builder(laidOut).apply {
             var from = 0
-            var own = original.indexOf(char)
-            while (own >= 0) {
+            for (own in original.indices) {
+                if (original[own] !in inserted) continue
                 val at = position(own)
-                if (from < at) addStringAnnotation(STEERS_LAYOUT, char.toString(), from, at)
+                if (from < at) addStringAnnotation(STEERS_LAYOUT, inserted, from, at)
                 from = at + 1
-                own = original.indexOf(char, own + 1)
             }
-            if (from < text.length) addStringAnnotation(STEERS_LAYOUT, char.toString(), from, text.length)
+            if (from < text.length) addStringAnnotation(STEERS_LAYOUT, inserted, from, text.length)
         }.toAnnotatedString()
     }
 
@@ -813,8 +821,8 @@ private fun AnnotatedString.withoutInserted(original: String): AnnotatedString? 
 
 /**
  * Marks the characters that were put into a text to steer where its lines end, so that a copy
- * can leave them out. The annotation is the character, and every one of it in the range was
- * put in. One mark spans a whole text, rather than one for each of its letters.
+ * can leave them out. The annotation is those characters, and every one of them in the range
+ * was put in. One mark spans a whole text, rather than one for each of its letters.
  */
 internal const val STEERS_LAYOUT = "org.thisisthepy.compose.steersLayout"
 
@@ -827,7 +835,7 @@ internal fun copiedText(selected: List<AnnotatedString>): String? {
     return selected.dropLastWhile { it.isEmpty() }.joinToString("\n") { text ->
         val inserted = BooleanArray(text.length)
         for (mark in text.getStringAnnotations(STEERS_LAYOUT, 0, text.length)) {
-            for (at in mark.start until mark.end) if (text[at] == mark.item[0]) inserted[at] = true
+            for (at in mark.start until mark.end) if (text[at] in mark.item) inserted[at] = true
         }
         buildString(text.length) { text.forEachIndexed { at, char -> if (!inserted[at]) append(char) } }
     }
@@ -962,16 +970,32 @@ private fun rightToLeft(char: Char): Boolean {
     return code in 0x0590..0x08FF || code in 0xFB1D..0xFDFF || code in 0xFE70..0xFEFF
 }
 
-internal fun breakText(text: String, mode: BreakMode): BrokenText {
-    if (mode == BreakMode.Normal || text.length < 2) return BrokenText(text, null)
+/**
+ * [text] with the breaks [mode] asks for. With [splitLongWords] a word of more than
+ * [SHORT_LINE] letters may break after any of them, whatever the mode.
+ */
+internal fun breakText(text: String, mode: BreakMode, splitLongWords: Boolean = false): BrokenText {
+    if ((mode == BreakMode.Normal && !splitLongWords) || text.length < 2) return BrokenText(text, null)
     val inserted = if (mode == BreakMode.KeepAll) WORD_JOINER else ZERO_WIDTH_SPACE
+    // Where the word at hand ends, and whether it is a long one.
+    var wordEnd = 0
+    var long = false
     val out = StringBuilder(text.length + text.length / 2)
     val map = IntArray(text.length + 1)
     for (index in text.indices) {
         map[index] = out.length
         val current = text[index]
         out.append(current)
+        if (splitLongWords && index >= wordEnd) {
+            wordEnd = index + 1
+            while (wordEnd < text.length && !text[wordEnd].isWhitespace()) wordEnd++
+            long = wordEnd - index > SHORT_LINE
+        }
         val next = text.getOrNull(index + 1) ?: continue
+        if (long && index + 1 < wordEnd) {
+            if (separable(current, next)) out.append(ZERO_WIDTH_SPACE)
+            continue
+        }
         val insert = when (mode) {
             BreakMode.KeepAll -> letter(current) && letter(next) && (cjk(current) || cjk(next))
             BreakMode.BreakAll -> letter(current) && letter(next) && !joinedJamo(current, next)
@@ -980,8 +1004,32 @@ internal fun breakText(text: String, mode: BreakMode): BrokenText {
         if (insert) out.append(inserted)
     }
     map[text.length] = out.length
-    return BrokenText(out.toString(), map, inserted)
+    return BrokenText(out.toString(), map, if (splitLongWords) "$inserted$ZERO_WIDTH_SPACE" else inserted.toString())
 }
+
+/** The number of letters in the longest stretch of [text] with no space in it. */
+private fun longestWord(text: String): Int {
+    var longest = 0
+    var from = 0
+    for (index in 0..text.length) {
+        if (index == text.length || text[index].isWhitespace()) {
+            longest = maxOf(longest, index - from)
+            from = index + 1
+        }
+    }
+    return longest
+}
+
+/** Whether a line may end between two characters and leave each whole: no accent or joined emoji is torn apart. */
+private fun separable(current: Char, next: Char): Boolean = when {
+    current.isSurrogate() || next.isSurrogate() -> false
+    joinedJamo(current, next) -> false
+    else -> !partOfALetter(current.category, before = true) && !partOfALetter(next.category, before = false)
+}
+
+/** A mark belongs to the letter before it, and a format character, a joiner for one, to both sides. */
+private fun partOfALetter(category: CharCategory, before: Boolean): Boolean = category == CharCategory.FORMAT ||
+    (!before && (category == CharCategory.NON_SPACING_MARK || category == CharCategory.COMBINING_SPACING_MARK || category == CharCategory.ENCLOSING_MARK))
 
 /** A letter or digit, whole: half of a surrogate pair is never split from the other. */
 private fun letter(char: Char): Boolean = !char.isSurrogate() && char.isLetterOrDigit()
@@ -1006,6 +1054,7 @@ private fun annotate(
     /** The sizes and letter spacing of the runs that set any, by index into [runs]. */
     runMetrics: Map<Int, SpanMetric>,
     mode: BreakMode,
+    splitLongWords: Boolean,
     chain: FontChain?,
     tracking: TextTracking?,
     theme: ResolvedTheme,
@@ -1015,7 +1064,7 @@ private fun annotate(
     link: ((TextRun) -> LinkAnnotation.Clickable)?,
     problems: MutableList<String>,
 ): AnnotatedString {
-    val broken = breakText(input.text, mode)
+    val broken = breakText(input.text, mode, splitLongWords)
     val hasTabs = broken.text.indexOf('\t') >= 0
     // Letters the text's first family lacks, set in the family of its chain that has them.
     // Added before the runs, so a run that names its own font sets its letters in that.

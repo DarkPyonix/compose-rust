@@ -158,6 +158,19 @@ class CopiedTextTest {
         assertEquals(source, copy)
     }
 
+    /** A word no layout can hold may break after any letter. The drag takes what the window shows of it. */
+    @Test
+    fun fr33_a_copied_word_too_wide_to_lay_out_is_the_one_the_host_sent() {
+        val source = "aGVsbG8w".repeat(5_000)
+        val copy = assertNotNull(
+            copied(text(FIRST, 0, source, PropertyKind.WordBreak to WordBreak.KeepAll)) {
+                assertTrue(ZERO_WIDTH_SPACE in laidOut(FIRST), "nothing was put in, so this proves nothing")
+            },
+        )
+        assertTrue(copy.length > 500, "only ${copy.length} letters were selected")
+        assertEquals(source.take(copy.length), copy)
+    }
+
     /** What the Host itself sent is its text, whatever it is. */
     @Test
     fun fr33_a_joiner_the_host_sent_is_copied() {
