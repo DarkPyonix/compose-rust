@@ -125,6 +125,7 @@ Host 상태가 변경되면 변경분만 전송하고, Renderer는 해당 노드
   10. `Box`, `Column`, `Row`, `AbsoluteBox`가 아닌 위젯의 `OnTextInput`은 `UNSUPPORTED_PROPERTY`입니다(`fr5_2_on_text_input_is_only_for_containers_that_take_focus`).
   11. 조합이 없을 때 입력기가 보내는 지우기(예: iOS 화면 키보드의 지우기)는 `Backspace`나 `Delete` 키 이벤트로 Host에 갑니다(`fr5_2_input_method_deletion_comes_as_a_key`).
   12. 포커스 요청을 받은 `AbsoluteBox`가 입력기 세션을 열고 키를 받습니다. `OnTextInput` 없이 키 핸들러만 있어도 포커스와 키를 받습니다(`fr5_2_absolute_box_takes_the_focus_and_text_input`, `fr5_2_absolute_box_with_a_key_handler_takes_a_focus_request`).
+  13. macOS에서 입력기가 표시 없이 글자를 넣고 더 긴 음절로 바꾸면, Host는 그것을 한 조합의 시작, 갱신, 끝으로 받습니다(`fr5_2_letters_an_input_method_replaces_come_as_one_composition`). 마지막 글자는 다음 입력이 올 때까지 조합 중으로 남습니다. 글자가 아닌 키, 누르기, 저장, 초점 이동, 창 닫기처럼 글자를 쓰는 일은 그 글자가 확정된 뒤에 Host로 갑니다(`fr5_2_a_held_letter_ends_before_the_key_that_follows_it`, `fr5_2_a_held_letter_ends_before_anything_that_may_use_it`). `[leader, 2027-01-02]`
 
 ### FR-6 Dioxus 렌더러 (`Done`)
 `dioxus-core` VirtualDom의 `Mutations`를 프로토콜 Mutation으로 변환하는 렌더러를 제공합니다.
