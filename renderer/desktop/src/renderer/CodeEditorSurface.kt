@@ -784,13 +784,26 @@ internal class FieldWindow(val model: CodeEditorModel, private val whole: Boolea
     var lineStarts = IntArray(1)
         private set
     private var syncedRevision = -1
+    private var syncedVersion = 0
+    private var syncedOpening = 0
+
+    /** The Host set the selection while an input method was composing, and it has not been taken over. */
+    private var selectionWaits = false
 
     /**
      * The field cannot hold the whole selection: its two ends are too far apart. The field's
-     * own is then a caret at the reader's end of it, which stands for the selection.
+     * own is then [standing], at the reader's end of it, which stands for the selection: what
+     * goes in there goes over the whole of it. Moving it moves the reader's end, or drops the
+     * selection, as it would in a field that held all of it.
      */
     var caretOutside = false
         private set
+
+    /**
+     * A caret, or the line at the very start or end of the document when the selection ends
+     * there: beside a caret at such a place there would be nothing for a deletion to take.
+     */
+    private var standing = TextRange.Zero
     private var lastSelection: TextRange? = null
     var presses by mutableIntStateOf(0)
     private var seenPresses = 0
@@ -853,7 +866,7 @@ internal class FieldWindow(val model: CodeEditorModel, private val whole: Boolea
         if (state.selection == keySelection && state.text === keyText) return false
         keyPending = false
         keyText = null
-        return !caretOutside
+        return true
     }
 
     fun toDoc(offset: Int): CodePosition {
@@ -993,23 +1006,40 @@ internal class FieldWindow(val model: CodeEditorModel, private val whole: Boolea
         val anchor = heldAt(selection.anchor)?.takeIf { isAway(selection.anchor.line) == isAway(selection.caret.line) }
         caretOutside = anchor == null || caret == null
         val text = committed
+        standing = when {
+            anchor != null && caret != null -> TextRange(anchor, caret)
+            caret == 0 && selection.anchor > selection.caret -> TextRange(starts.getOrElse(1) { text.length }, 0)
+            caret == text.length && selection.anchor < selection.caret -> TextRange(max(0, starts.last() - 1), text.length)
+            else -> TextRange(caret ?: 0)
+        }
         state.edit {
             replace(0, length, text)
-            this.selection = if (anchor != null && caret != null) TextRange(anchor, caret) else TextRange(caret ?: 0)
+            this.selection = standing
         }
         committedRef = state.text
         lastSelection = state.selection
-        syncedRevision = model.contentRevision
+        agreed()
         revision += 1
+    }
+
+    /** Notes that the field and the model hold the same text. */
+    private fun agreed() {
+        syncedRevision = model.contentRevision
+        syncedVersion = model.document.version
+        syncedOpening = model.openings
     }
 
     /**
      * The Host set the selection. The field keeps its own copy, so it is carried across by
      * filling the field again: the lines it holds if both ends are among them, and the
-     * lines around the caret if not.
+     * lines around the caret if not. While an input method composes it waits for the end, and
+     * gives way to what the composition put in.
      */
     fun applyHostSelection() {
-        if (state.composition != null) return
+        if (state.composition != null) {
+            selectionWaits = true
+            return
+        }
         syncUserEdit()
         val selection = model.selection
         if (toField(selection.anchor) != null && toField(selection.caret) != null) {
@@ -1037,6 +1067,17 @@ internal class FieldWindow(val model: CodeEditorModel, private val whole: Boolea
         committedRef = text
         val old = committed
         if (text.length == old.length && text.contentEquals(old)) return false
+        // The document may have changed since the field was filled, by the Host while an input
+        // method was composing. The places below are then those of an older version of it.
+        val changes = if (model.contentRevision == syncedRevision) {
+            emptyList()
+        } else {
+            // Another document was opened, and what was being typed belonged to the last one.
+            model.document.changesSince(syncedVersion).takeIf { model.openings == syncedOpening } ?: run {
+                load(start, max(end, start + 1))
+                return false
+            }
+        }
         textMoved = true
         val limit = min(old.length, text.length)
         var prefix = 0
@@ -1057,19 +1098,38 @@ internal class FieldWindow(val model: CodeEditorModel, private val whole: Boolea
                 prefix = at
             }
         }
-        val startPosition = toDoc(prefix)
-        val endPosition = toDoc(old.length - suffix)
+        var startPosition = toDoc(prefix)
+        var endPosition = toDoc(old.length - suffix)
         val inserted = text.subSequence(prefix, text.length - suffix).toString()
-        // The field's caret stands for a selection it cannot hold, so what was typed there goes
-        // over the selection, and a deletion there deletes it.
+        // What the field holds of a selection it cannot hold stands for all of it, so what was
+        // typed there goes over the selection, and a deletion there deletes it.
         if (caretOutside && presses == seenPresses) {
-            replaceSelection(inserted)
-            return true
+            val typedOver = typedOver(old, text)
+            if (typedOver != null || text.length < old.length) {
+                replaceSelection(typedOver ?: inserted)
+                return true
+            }
+            // The caret was moved off the selection first, so this is an edit like any other.
+            caretOutside = false
         }
         val origin = if (startPosition == endPosition && inserted.length in 1..2 && '\n' !in inserted) {
             EditOrigin.Typing
         } else {
             EditOrigin.Reader
+        }
+        if (changes.isNotEmpty()) {
+            val insertion = startPosition == endPosition
+            for (change in changes) {
+                startPosition = CodeDocument.map(startPosition, change, Bias.After)
+                endPosition = CodeDocument.map(endPosition, change, if (insertion) Bias.After else Bias.Before)
+                if (endPosition < startPosition) endPosition = startPosition
+            }
+            if (!model.editLikePrimary(model.selection, startPosition, endPosition, inserted, origin)) {
+                model.dropSecondary()
+                model.edit(startPosition, endPosition, inserted, origin)?.let { model.selection = CodeSelection.at(it.newEnd) }
+            }
+            load(start, max(end, start + 1))
+            return true
         }
         if (hasAway && isAway(startPosition.line) != isAway(endPosition.line)) {
             // From a caret that was out of sight to a press with Shift: everything between goes.
@@ -1093,16 +1153,36 @@ internal class FieldWindow(val model: CodeEditorModel, private val whole: Boolea
             model.dropSecondary()
         }
         model.edit(startPosition, endPosition, inserted, origin)
-        syncedRevision = model.contentRevision
+        agreed()
         lastSelection = null
         syncSelection()
         revision += 1
         return true
     }
 
-    /** The document's text the field's selection covers, with any lines between its two ends that it holds not. */
+    /** What [text] has where [old] had the field's selection, or null where they differ elsewhere too. */
+    private fun typedOver(old: String, text: CharSequence): String? {
+        val over = lastSelection ?: return null
+        val after = old.length - over.max
+        val end = text.length - after
+        if (end < over.min || !text.regionMatches(0, old, 0, over.min) || !text.regionMatches(end, old, over.max, after)) return null
+        return text.substring(over.min, end)
+    }
+
+    /** Takes out what is selected, all of it where the field cannot hold it. */
+    fun deleteSelection() = replaceSelection("")
+
+    /** Drops a selection the field cannot hold, and puts the caret at one end of it. */
+    fun collapseSelection(toStart: Boolean) {
+        val selection = model.selection
+        model.selection = CodeSelection.at(if (toStart) selection.start else selection.end)
+        applyHostSelection()
+        scrollToCaret += 1
+    }
+
+    /** The document's text that is selected, with any lines of it that the field holds not. */
     fun selectedText(): String {
-        syncUserEdit()
+        if (caretOutside) return model.document.textBetween(model.selection.start, model.selection.end)
         val selection = state.selection
         val from = toDoc(selection.min)
         val to = toDoc(selection.max)
@@ -1153,16 +1233,21 @@ internal class FieldWindow(val model: CodeEditorModel, private val whole: Boolea
     /** Tells the model where the reader put the selection. */
     fun syncSelection() {
         val selection = state.selection
+        // With Shift the field's selection starts where the one that stands there did, and only
+        // the reader's end of the document's moves.
+        val extends = caretOutside && selection.start == standing.start && (!selection.collapsed || standing.collapsed)
         if (presses != seenPresses) {
             seenPresses = presses
-            caretOutside = false
+            if (!extends || selection.collapsed) caretOutside = false
             lastSelection = null
             // A press puts the caret in one place: the other selections go.
             model.dropSecondary()
         }
-        if (selection == lastSelection || caretOutside) return
+        if (selection == lastSelection) return
         lastSelection = selection
-        val moved = CodeSelection(toDoc(selection.start), toDoc(selection.end))
+        if (!extends) caretOutside = false
+        val anchor = if (caretOutside) model.selection.anchor else toDoc(selection.start)
+        val moved = CodeSelection(anchor, toDoc(selection.end))
         val ghost = model.ghostText
         if (ghost != null && model.selection != moved && moved.caret != ghost.start) model.dismissGhostText()
         model.selection = moved
@@ -1180,7 +1265,11 @@ internal class FieldWindow(val model: CodeEditorModel, private val whole: Boolea
             if (!shows && visibleFirst < awayEnd && visibleLast >= awayStart) turnToAway()
             return
         }
-        syncUserEdit()
+        val edited = syncUserEdit()
+        if (selectionWaits) {
+            selectionWaits = false
+            if (!edited) applyHostSelection()
+        }
         val lineCount = model.document.lineCount
         if (model.contentRevision != syncedRevision) {
             load(start, if (whole) lineCount else max(end, start + 1))
@@ -2422,9 +2511,13 @@ private fun handleKey(
     if (window.state.composition != null) return false
     val model = window.model
     val command = if (look.commandIsMeta) event.isMetaPressed else event.isCtrlPressed
-    if ((window.caretOutside || window.caretAway) && !command && isTyping(event)) {
+    val typing = (window.caretOutside || window.caretAway) && !command && isTyping(event)
+    val moving = window.caretAway && (caretMove(event.key) != null || event.key == Key.PageUp || event.key == Key.PageDown)
+    if (typing || moving) {
         // The reader is about to type with the caret off screen: bring it back first, so
-        // what they type lands where the caret is rather than at the top of the window.
+        // what they type lands where the caret is rather than at the top of the window. And a
+        // caret moves over the rows shown, where the next one would not be its next line.
+        window.syncUserEdit()
         window.loadAroundCaret()
         window.scrollToCaret += 1
     }
@@ -2454,17 +2547,22 @@ private fun handleKey(
         }
         // A copy is the document's own text. The field would copy what it shows, and it
         // shows lenses, suggestions, zones and text after a line that are not the document.
-        command && (event.key == Key.C || event.key == Key.X) && !event.isShiftPressed && !event.isAltPressed &&
-            !window.caretOutside -> {
+        command && (event.key == Key.C || event.key == Key.X) && !event.isShiftPressed && !event.isAltPressed -> {
+            window.syncUserEdit()
+            window.syncSelection()
             val selection = window.state.selection
-            if (selection.collapsed) return true
+            if (selection.collapsed && !window.caretOutside) return true
             clipboard.setText(AnnotatedString(window.selectedText()))
             if (event.key == Key.X) {
-                window.state.edit {
-                    replace(selection.min, selection.max, "")
-                    this.selection = TextRange(selection.min)
+                if (window.caretOutside) {
+                    window.deleteSelection()
+                } else {
+                    window.state.edit {
+                        replace(selection.min, selection.max, "")
+                        this.selection = TextRange(selection.min)
+                    }
+                    window.syncUserEdit()
                 }
-                window.syncUserEdit()
                 callbacks.onOutput()
             }
             return true
@@ -2525,6 +2623,16 @@ private fun handleKey(
             if (!(model.viewZones.isNotEmpty() && (event.key == Key.DirectionUp || event.key == Key.DirectionDown))) return false
             val result = layout() ?: return false
             return moveOverRows(window, result, down = event.key == Key.DirectionDown, extend = event.isShiftPressed)
+        }
+        // The field would move from the one end it holds. Left and Right go to the ends.
+        window.caretOutside && (event.key == Key.DirectionLeft || event.key == Key.DirectionRight) && !event.isShiftPressed &&
+            !event.isAltPressed && !event.isCtrlPressed && !event.isMetaPressed -> {
+            window.syncUserEdit()
+            window.syncSelection()
+            if (!window.caretOutside) return false
+            window.collapseSelection(toStart = event.key == Key.DirectionLeft)
+            callbacks.onOutput()
+            return true
         }
         // The field moves between the rows it shows, and a view zone's rows are among them:
         // where there are zones the caret is moved here, past them.
@@ -3035,6 +3143,7 @@ private fun DrawScope.drawDecorations(window: FieldWindow, layout: TextLayoutRes
     if (model.backgroundsPresent) drawRangeBackgrounds(window, layout, look)
     model.secondaryRevision
     if (model.secondary.isNotEmpty()) drawSecondarySelections(window, layout, look)
+    if (window.caretOutside) drawOutsideSelection(window, layout, look)
     for (decoration in model.decorations) {
         if (decoration.kind != DecorationKind.Underline) continue
         if (decoration.end.line < window.start || decoration.start.line >= window.end) continue
@@ -3077,15 +3186,46 @@ private fun DrawScope.drawSecondarySelections(window: FieldWindow, layout: TextL
             drawRect(look.cursor, Offset(caret.left, caret.top), Size(2.dp.toPx(), caret.height))
             continue
         }
-        val firstLine = layout.getLineForOffset(shownFrom)
-        val lastLine = layout.getLineForOffset(shownTo)
-        for (line in firstLine..lastLine) {
-            val left = if (line == firstLine) layout.getHorizontalPosition(shownFrom, true) else layout.getLineLeft(line)
-            val right = if (line == lastLine) layout.getHorizontalPosition(shownTo, true) else layout.getLineRight(line)
-            if (right <= left) continue
-            val top = layout.getLineTop(line)
-            drawRect(look.selection, Offset(left, top), Size(right - left, layout.getLineBottom(line) - top))
-        }
+        drawTint(layout, shownFrom, shownTo, look.selection)
+    }
+}
+
+/**
+ * What the view shows of a selection the field cannot hold, less what the field tints itself as
+ * its own selection.
+ */
+private fun DrawScope.drawOutsideSelection(window: FieldWindow, layout: TextLayoutResult, look: CodeEditorLook) {
+    val selection = window.model.selection
+    val lastLine = window.end - 1
+    val from = window.toField(maxOf(selection.start, CodePosition(window.start, 0))) ?: return
+    val to = window.toField(minOf(selection.end, CodePosition(lastLine, window.model.document.line(lastLine).length))) ?: return
+    val own = window.state.selection
+    fun tint(first: Int, last: Int) {
+        if (last <= first) return
+        val textLength = layout.layoutInput.text.length
+        val shownFrom = window.toShown(first, asEnd = false).coerceIn(0, textLength)
+        val shownTo = window.toShown(last, asEnd = true).coerceIn(0, textLength)
+        drawTint(layout, shownFrom, shownTo, look.selection)
+    }
+    if (own.collapsed || own.max <= from || own.min >= to) {
+        tint(from, to)
+    } else {
+        tint(from, own.min)
+        tint(own.max, to)
+    }
+}
+
+/** [color] over the shown characters from [from] to [to]. */
+private fun DrawScope.drawTint(layout: TextLayoutResult, from: Int, to: Int, color: Color) {
+    if (to <= from) return
+    val firstLine = layout.getLineForOffset(from)
+    val lastLine = layout.getLineForOffset(to)
+    for (line in firstLine..lastLine) {
+        val left = if (line == firstLine) layout.getHorizontalPosition(from, true) else layout.getLineLeft(line)
+        val right = if (line == lastLine) layout.getHorizontalPosition(to, true) else layout.getLineRight(line)
+        if (right <= left) continue
+        val top = layout.getLineTop(line)
+        drawRect(color, Offset(left, top), Size(right - left, layout.getLineBottom(line) - top))
     }
 }
 
@@ -3104,16 +3244,7 @@ private fun DrawScope.drawRangeBackgrounds(window: FieldWindow, layout: TextLayo
             ?: continue
         val shownFrom = window.toShown(from, asEnd = false).coerceIn(0, textLength)
         val shownTo = window.toShown(to, asEnd = true).coerceIn(0, textLength)
-        if (shownTo <= shownFrom) continue
-        val firstLine = layout.getLineForOffset(shownFrom)
-        val lastShownLine = layout.getLineForOffset(shownTo)
-        for (line in firstLine..lastShownLine) {
-            val left = if (line == firstLine) layout.getHorizontalPosition(shownFrom, true) else layout.getLineLeft(line)
-            val right = if (line == lastShownLine) layout.getHorizontalPosition(shownTo, true) else layout.getLineRight(line)
-            if (right <= left) continue
-            val top = layout.getLineTop(line)
-            drawRect(color, Offset(left, top), Size(right - left, layout.getLineBottom(line) - top))
-        }
+        drawTint(layout, shownFrom, shownTo, color)
     }
 }
 

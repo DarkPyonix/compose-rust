@@ -343,6 +343,10 @@ class CodeEditorModel(
         private set
     private var composing = false
 
+    /** How often a document was opened here. Versions start again with each, so they compare only within one. */
+    var openings: Int = 0
+        private set
+
     /**
      * Counts the selections the Host set, for a surface to carry into the field it types
      * into: the field holds its own copy of the selection, and this is how it learns that the
@@ -461,6 +465,7 @@ class CodeEditorModel(
 
     private fun open(text: String) {
         document.reset(text)
+        openings += 1
         if (wrapColumns > 0) rewrapAll()
         decorationList.clear()
         backgroundsPresent = false

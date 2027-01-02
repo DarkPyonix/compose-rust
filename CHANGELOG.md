@@ -6,6 +6,14 @@
 
 With the code editor scrolled far from the caret, a deletion that came without a key event did nothing, and the text being composed was not in view until it was done. The editor's field now keeps the caret's lines as well as those on screen, so both happen at the caret, over what is selected, and the view comes back with the first letter (#1421).
 
+### A selection longer than the code editor's field holds behaves like any other
+
+With a selection of hundreds of lines and the view scrolled from one of its ends, an arrow key moved a caret the editor did not hear of, and the next letter typed replaced the whole selection. Shift moved the wrong end, copy and cut took nothing, a deletion did nothing where the selection ended at the start of the document, and the lines in view did not look selected. The selection now follows the arrows, Shift and an input method, and is copied, cut and drawn whole. An arrow key with the caret out of view moves it from its own line (#1421).
+
+### Text composed while the Host edits the document goes in where it was composed
+
+The code editor put a syllable on the line it had been composed on by number, so an edit of the Host's above it in the meantime sent it to another line. It now follows the text it was composed beside. A selection the Host sets during a composition that puts nothing in is taken over when it ends (#1421).
+
 ### A key held over a resting pointer stays held when the layout changes
 
 `CodeHover` said that Alt was let go when only the layout under the pointer had changed. Compose sends the last pointer event again then, with the keys of that event, and the editor took them for new ones (#1419).
