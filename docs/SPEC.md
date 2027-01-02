@@ -64,6 +64,7 @@ Renderer는 스키마에 정의된 위젯 타입만 해석해서 해당 Compose 
 ### FR-4 상태 갱신 반영 (`Done`)
 Host 상태가 변경되면 변경분만 전송하고, Renderer는 해당 노드만 recomposition합니다.
 - 수용 기준: Text 하나의 내용을 바꿀 때 전송되는 Mutation은 `SetProp` 1건입니다. 형제 노드는 recomposition되지 않습니다(recomposition 카운터로 확인).
+- 수용 기준: 노드 하나가 생기거나 없어지면 그 부모만 다시 구성됩니다. 부모의 형제와 그 자식은 recomposition되지 않습니다(`fr4_a_node_that_comes_or_goes_recomposes_only_its_parent`) `[leader 승인] (darkpyonix leader, 2027-01-02, #1458)`.
 
 ### FR-5 비제어 TextField (`Agreed`)
 - TextField의 편집 값과 조합 상태는 Renderer가 소유합니다.

@@ -8,6 +8,10 @@ The press, the hover and the keyboard mark of a menu entry could be larger, smal
 
 Some things look or act differently for it. A background, border or shadow given to a `Card`, a `Surface`, a `Button`, a `Dropdown`, a `Chip` or a `FloatingAction` without a shape takes the design system's corner, where it was square. Padding outside the drawn surface no longer takes a click. A pressable node that declares a role is announced with that role, where a container was always a button, and `on_focus_gained` and `on_focus_lost` of a pressable container hear the container's own focus.
 
+### A node that comes or goes no longer composes the whole window again
+
+Every drawn node read the table of all nodes as one state, so each node created or removed, a lazy list's rows while it scrolls included, composed all of them again. Only the parent it came to or went from does now.
+
 ### A key held over a resting pointer stays held when the layout changes
 
 `CodeHover` said that Alt was let go when only the layout under the pointer had changed. Compose sends the last pointer event again then, with the keys of that event, and the editor took them for new ones (#1419).
