@@ -153,6 +153,8 @@ fn fr80_lazy_list_state_scrolls_to_the_end_and_composes_only_the_window() {
             EventPayload::RangeRequested {
                 start: 0,
                 count: 15,
+                first_visible: 0,
+                focused: None,
             },
         ),
     );
@@ -184,6 +186,8 @@ fn fr80_lazy_list_state_scrolls_to_the_end_and_composes_only_the_window() {
             EventPayload::RangeRequested {
                 start: 9985,
                 count: 15,
+                first_visible: 9993,
+                focused: None,
             },
         ),
     );

@@ -33,6 +33,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.FocusDirection
@@ -744,10 +745,9 @@ internal fun menuEntriesIn(
                 menuItems += id
                 return
             }
-            SemanticsRole.Menu -> if (menuContainer == null) menuContainer = current
             else -> {}
         }
-        // Do not descend into a nested overlay's own content.
+        // A nested overlay's content is its own, and so is its being a menu.
         if (current.widget == WidgetKind.Popover ||
             current.widget == WidgetKind.Menu ||
             current.widget == WidgetKind.Dialog ||
@@ -755,6 +755,7 @@ internal fun menuEntriesIn(
         ) {
             return
         }
+        if (menuContainer == null && current.declaredSemanticsRole() == SemanticsRole.Menu) menuContainer = current
         for (childId in current.children) walk(childId)
     }
 
@@ -844,6 +845,13 @@ internal fun HostTooltip(
     val hovered by interactions.collectIsHoveredAsState()
     var showing by remember(node.id) { mutableStateOf(false) }
     val delayMillis = theme.rules.motion.tooltipDelayMillis
+    // Beside what it explains, never on it: over a small child the popup would take the pointer,
+    // end the hover that shows it, and come back after the delay for as long as the pointer rests.
+    val gap = with(LocalDensity.current) { popoverDefaultOffset(theme).roundToPx() }
+    val margin = with(LocalDensity.current) { popoverWindowMargin(theme).roundToPx() }
+    val position = remember(gap, margin) {
+        PopoverPositionProvider(PopoverPlacement.Bottom, PopoverAlign.Center, offset = gap, margin = margin)
+    }
     LaunchedEffect(hovered, delayMillis) {
         if (!hovered) {
             showing = false
@@ -859,7 +867,7 @@ internal fun HostTooltip(
     ) {
         node.children.forEach { childId -> key(childId) { RenderNode(childId, table, dispatcher) } }
         if (showing && description.isNotEmpty()) {
-            Popup(alignment = Alignment.BottomCenter) {
+            Popup(popupPositionProvider = position) {
                 Box(
                     Modifier
                         .testTag(tooltipPopupTestTag(node.id))

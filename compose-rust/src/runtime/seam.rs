@@ -123,6 +123,11 @@ impl Batch {
         });
     }
 
+    /// Names a font file that is part of the program by where it is. Nothing is copied.
+    pub fn register_static_font(&mut self, asset_id: u32, font: crate::asset::StaticBytes) {
+        self.write(Mutation::RegisterStaticFont { asset_id, font });
+    }
+
     pub fn release_asset(&mut self, asset_id: u32) {
         self.write(Mutation::ReleaseAsset { asset_id });
     }

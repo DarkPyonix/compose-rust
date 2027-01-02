@@ -11,3 +11,7 @@ internal fun installWebViews() {}
 /** A window is going away. This renderer made no web views in it, so there is nothing to end. */
 @Suppress("UNUSED_PARAMETER")
 internal fun releaseWebViews(parentHandle: Long) {}
+
+/** An Activity of the application is up. This renderer has no web screens to open from it. */
+@Suppress("UNUSED_PARAMETER")
+internal fun attachWebScreens(activity: android.app.Activity) {}

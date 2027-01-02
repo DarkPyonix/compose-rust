@@ -1019,22 +1019,10 @@ class NativeViewWindowTest {
      */
     @Test
     fun fr81_native_views_stay_inside_the_frame_budget() {
-        val pairs = measureFramePairs(FRAME_BUDGET_PAIRS)
-        val verdict = judgeFrameBudget(pairs)
-        println("fr81 frame time pairs (without views, with four) in ms: ${pairs.joinToString { it.printed() }}")
-        println(verdict.printed())
-        assertTrue(verdict.budget != FrameBudget.NOT_MEASURED, verdict.reason)
         // A shared runner's frame times swing by more than the tenth this budget allows, so
         // there the cost is printed and not judged. The budget is judged where the numbers
         // mean something: on a developer's machine and in the merge gate.
-        if (runsOnCi()) {
-            println(
-                "fr81 frame budget not judged on CI: without views ${thousandths(verdict.baseline)} ms, " +
-                    "with four ${thousandths(verdict.baseline + verdict.cost)} ms",
-            )
-            return
-        }
-        assertEquals(FrameBudget.INSIDE, verdict.budget, "four native views cost more than the budget allows: ${verdict.reason}")
+        recordFrameBudget("macos", "wall time", measureFramePairs(FRAME_BUDGET_PAIRS), judged = !runsOnCi())
     }
 
     /**

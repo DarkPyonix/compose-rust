@@ -18,10 +18,21 @@ files=(
     SettingsIconGeometryTest.kt SpinnerStrokeTest.kt
     # Records read and refused through each renderer's own byte buffer.
     CodeEditorEventsTest.kt ProtocolStringTest.kt RichTextRequestsTest.kt
+    # What a window's frames and resizes rely on.
+    WindowFramesTest.kt ResizeSyncTest.kt StoppedFrameClockTest.kt
 )
 
+# Tests of code that only some of the renderers have: AppKit's own loop serves a macOS window,
+# and only the Linux window keeps the buttons it told the scene about here.
+files_of() {
+    case "$1" in
+        linux) echo FrameWakeTest.kt WindowTextScaleTest.kt HeldButtonsTest.kt ;;
+        windows) echo FrameWakeTest.kt WindowTextScaleTest.kt ;;
+    esac
+}
+
 for renderer in macos linux windows; do
-    for file in "${files[@]}"; do
+    for file in "${files[@]}" $(files_of "$renderer"); do
         link="$repo_root/renderer/$renderer/test/$file"
         if [[ -L "$link" && "$(readlink "$link")" == "../../desktop/test/$file" && -f "$link" ]]; then
             echo "ok    the $renderer renderer runs $file"
