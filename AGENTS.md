@@ -218,10 +218,10 @@ Job names are English sentence case and say briefly what the job does. Matrix jo
    No Compose or skiko change lives in this repository.
    **Every change to desktop window code goes to the fork as well** (owner, 2026-10-17;
    INTENT D19): window, input, IME, menus, chrome, resize, accessibility and the window's
-   C/Obj-C layer, for both the GraalVM and the Kotlin/Native path, on every OS. Fix it in
+   C/Obj-C layer, on every OS. Fix it in
    `extended`, then move the pin here. This repository keeps only the renderer's glue to a
    window (the calls it makes and the symbols it links). A window fix made here first, even
-   as a stopgap, is not allowed: it is how Windows and GraalVM window code ended up living
+   as a stopgap, is not allowed: it is how Windows window code ended up living
    only in this repository's branches.
 4. Caches a toolchain keeps for itself (`~/.cargo`, `~/.rustup`, `~/.gradle`, `~/.m2`,
    `~/.konan`, cargo-xwin's cache) belong to the tool and stay where it puts them.
@@ -269,7 +269,7 @@ person writing the task prompt, not by the agent reading it, so
 the launchers inject them ahead of whatever the prompt says.
 
 1. **A background agent never builds the renderer.** Not `./kotlin build`, not
-   `./kotlin test`, not Amper, Gradle, dx or native-image, and nothing under
+   `./kotlin test`, not Amper, Gradle or dx, and nothing under
    `renderer/*/scripts/`. Those builds reach outside the worktree into
    caches every checkout on the machine shares (`~/.m2`, `~/.cache/JetBrains/Kotlin`,
    Gradle's), they cost tens of minutes each, and six agents were once told to run them
@@ -393,14 +393,14 @@ SDD says what to build; TDD is how it gets built. Tests come from SPEC acceptanc
 6. **Fakes, not mocks of our own protocol.** Use `FakeHostConnection` and the mock renderer; assert against the checked-in protocol vectors so both sides stay in lockstep.
 7. **Performance is a test too.** §5.1 budgets are benchmarks with recorded numbers, and the allocation ceiling is an assertion, not a note.
 
-Not everything can be automated. IME behaviour (§6) and accessibility (§7) are manual checklists run on the native-image build, and visual results are confirmed by running the app. When a requirement can only be checked by hand, say so in the SPEC item instead of leaving it untested silently.
+Not everything can be automated. IME behaviour (§6) and accessibility (§7) are manual checklists run on the Kotlin/Native build, and visual results are confirmed by running the app. When a requirement can only be checked by hand, say so in the SPEC item instead of leaving it untested silently.
 
 ## Hard constraints (INTENT §2)
 
 Never introduce anything that violates these. If a task seems to require it, stop and ask.
 
 - **No UI built from a webview** (owner, 2026-11-27): the application's UI is drawn by Compose, never by WKWebView, WebView2, WebKitGTK, Tauri or wry. Web content the application did not build may sit inside a window as one `WebView` widget (SPEC FR-92), hosted by the fork's window modules and loaded only when the first one is created (NFR-2).
-- **No bundled JVM**: desktop ships as one executable per application with an AWT-free renderer linked in (Kotlin/Native on macOS, Linux and Windows; INTENT D4, NFR-14, NFR-15). GraalVM native-image remains only where a platform has no Kotlin/Native renderer yet. iOS ships as Kotlin/Native. The JVM is allowed only for the development shell.
+- **No bundled JVM**: desktop ships as one executable per application with an AWT-free renderer linked in (Kotlin/Native on macOS, Linux and Windows; INTENT D4, NFR-14, NFR-15). iOS ships as Kotlin/Native. The JVM is allowed only for the development shell.
 - **No hand-written JNI or cinterop glue**: all boundary shims are generated from the Rust schema (FR-7).
 - **Type safety on the Rust side**: schema types are defined in Rust as the single source; Kotlin types are generated.
 - **Compose-quality text and IME**: never add a code path that bypasses Compose's platform text input.
@@ -449,10 +449,10 @@ Never introduce anything that violates these. If a task seems to require it, sto
 - Reference SPEC IDs in the subject or body when relevant, e.g. `Feat: Return handler result from dispatch_event (PR-2)`.
 - **Do not add `Co-Authored-By` trailers or any AI attribution** to commits or PR descriptions.
 - Commit only when asked, or when a task explicitly includes committing. Never force-push or rewrite published history without permission.
-- Do not commit `.DS_Store`, build outputs (`target/`, `build/`, `.gradle/`, `.kotlin/`), or native-image artifacts.
+- Do not commit `.DS_Store`, build outputs (`target/`, `build/`, `.gradle/`, `.kotlin/`), or renderer archives.
 
 ## Verification
 
 - A milestone is complete only when its SPEC acceptance criteria pass. Report failures with actual output; do not mark items `Done` on assumption.
-- IME (SPEC §6) and accessibility (SPEC §7) checks run on the **native-image build**, not only on the JVM dev shell.
+- IME (SPEC §6) and accessibility (SPEC §7) checks run on the **Kotlin/Native build**, not only on the JVM dev shell.
 - Performance claims (call cost, frame time, RSS, binary size) require measured numbers, recorded alongside the relevant SPEC item.
