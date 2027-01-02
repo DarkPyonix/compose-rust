@@ -6,6 +6,10 @@
 
 `CodeHover` said that Alt was let go when only the layout under the pointer had changed. Compose sends the last pointer event again then, with the keys of that event, and the editor took them for new ones (#1419).
 
+### A web view opens the address it was given while it was being made
+
+A `WebView` whose address or document changed before its view was ready kept showing the first one. It opens the last one as soon as it is ready (#1427).
+
 ### Compose fork moved to 1.13.0-ext.1
 
 The renderer now builds with the Compose fork's `1.13.0-ext.1` release (`9323f5e`). The fork's upstream base is Compose Multiplatform's stable `1.13.0`, and the iOS renderer moves to JetBrains' `1.13.0` with it. skiko stays at `0.156.1`.

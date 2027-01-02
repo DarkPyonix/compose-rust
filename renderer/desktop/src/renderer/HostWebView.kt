@@ -56,6 +56,10 @@ data class WebViewSettings(
     /** Whether a change from [other] to this can be loaded into the same view. */
     internal fun sameViewAs(other: WebViewSettings): Boolean =
         copy(url = null, html = null, baseUrl = null) == other.copy(url = null, html = null, baseUrl = null)
+
+    /** Whether [other] shows the same content: the address, or the document and its base address. */
+    internal fun sameContentAs(other: WebViewSettings): Boolean =
+        url == other.url && html == other.html && baseUrl == other.baseUrl
 }
 
 /** What the Host's handler for a page's navigation said. */

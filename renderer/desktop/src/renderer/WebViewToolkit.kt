@@ -159,8 +159,12 @@ internal class WebViewNodeController internal constructor(
             current == null || view == null && !reportedUnavailable -> make(next)
             view == null -> Unit
             !next.sameViewAs(current) -> makeAgain(next)
-            next.url != current.url || next.html != current.html || next.baseUrl != current.baseUrl ->
-                if (view.state == WebViewState.Gone) makeAgain(next) else load(view, next)
+            !next.sameContentAs(current) -> when (view.state) {
+                // A view being made drops a load, so [Listener.onReady] does this one.
+                WebViewState.Creating -> Unit
+                WebViewState.Ready -> load(view, next)
+                WebViewState.Gone -> makeAgain(next)
+            }
         }
     }
 
@@ -173,7 +177,11 @@ internal class WebViewNodeController internal constructor(
     /** The origins the content now set may go to with no handler; the view's listener reads them. */
     private var origins = WebViewOrigins(emptySet())
 
+    /** The settings whose content the view was last asked to show, by making it or by a load. */
+    private var asked: WebViewSettings? = null
+
     private fun load(view: WebView, settings: WebViewSettings) {
+        asked = settings
         // The content changed: what is the application's own is read from the new content.
         origins = ownOrigins(settings)
         when {
@@ -210,6 +218,7 @@ internal class WebViewNodeController internal constructor(
             return
         }
         origins = ownOrigins(settings)
+        asked = settings
         view = try {
             host.create(config, Listener(made, settings.fileRoot))
         } catch (error: Throwable) {
@@ -378,6 +387,8 @@ internal class WebViewNodeController internal constructor(
             attachedHandle = slotHandle(view)
             attach(attachedHandle)
             setShowing(true)
+            val wanted = settings ?: return
+            if (asked?.sameContentAs(wanted) != true) load(view, wanted)
         }
 
         override fun onFailed(reason: String) {
