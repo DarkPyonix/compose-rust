@@ -1344,6 +1344,8 @@ mod tests {
                 EventPayload::RangeRequested {
                     start: 0,
                     count: 20,
+                    first_visible: 0,
+                    focused: None,
                 },
             );
             self.host

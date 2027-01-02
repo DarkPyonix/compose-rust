@@ -2855,6 +2855,7 @@ pub(crate) struct AssetScope {
     color: Option<Paint>,
     content_scale: Option<ContentScale>,
     playback: ImagePlayback,
+    on_error: Option<Box<dyn FnMut(crate::ui::ImageFailure)>>,
     on_motion_finished: Option<Box<dyn FnMut(MotionFinished)>>,
     done: bool,
 }
@@ -2868,6 +2869,7 @@ pub(crate) fn Image(asset_id: u32) -> AssetScope {
         color: None,
         content_scale: None,
         playback: ImagePlayback::Auto,
+        on_error: None,
         on_motion_finished: None,
         done: false,
     }
@@ -2882,6 +2884,7 @@ pub(crate) fn Icon(asset_id: u32) -> AssetScope {
         color: None,
         content_scale: None,
         playback: ImagePlayback::Auto,
+        on_error: None,
         on_motion_finished: None,
         done: false,
     }
@@ -2912,6 +2915,7 @@ impl Icon {
             color: None,
             content_scale: None,
             playback: ImagePlayback::Auto,
+            on_error: None,
             on_motion_finished: None,
             done: false,
         }
@@ -2931,6 +2935,7 @@ impl Icon {
             color: None,
             content_scale: None,
             playback: ImagePlayback::Auto,
+            on_error: None,
             on_motion_finished: None,
             done: false,
         }
@@ -2978,6 +2983,15 @@ impl AssetScope {
         self
     }
 
+    /// Hears that the picture could not be drawn. An image only.
+    pub(crate) fn on_error(
+        mut self,
+        handler: impl FnMut(crate::ui::ImageFailure) + 'static,
+    ) -> Self {
+        self.on_error = Some(std::boxed::Box::new(handler));
+        self
+    }
+
     fn compose(&mut self, content: impl FnOnce()) {
         let modifier = std::mem::take(&mut self.modifier);
         let (widget, source, color) = (self.widget, self.source, self.color);
@@ -2989,6 +3003,13 @@ impl AssetScope {
             widget_key("compose_rust::ui::Image")
         };
         let motion = self.on_motion_finished.take();
+        let mut listeners = Vec::new();
+        if let Some(handler) = self.on_error.take() {
+            listeners.push((
+                "onimageerror",
+                EventCallback::ImageError(Rc::new(RefCell::new(handler))),
+            ));
+        }
         emit(
             key,
             widget,
@@ -3019,7 +3040,7 @@ impl AssetScope {
                     ));
                 }
             },
-            with_motion(Vec::new(), motion),
+            with_motion(listeners, motion),
             content,
         );
     }

@@ -20,14 +20,14 @@ dependencies:
   - $compose.foundation
   # Amper resolves $compose.material3 on its own line (1.11.0-alpha07), which lacks the
   # SliderState slider that takes onValueChange and a thumb. JetBrains pairs Compose
-  # 1.13.0-rc01 with Material 3 1.13.0-rc01.
-  - org.jetbrains.compose.material3:material3:1.13.0-rc01
+  # 1.13.0 with Material 3 1.13.0.
+  - org.jetbrains.compose.material3:material3:1.13.0
   - $compose.ui
   # The webview host for `WebView` nodes (WKWebView), and the toolkit types it is written against.
   # Linked only into a renderer built with web content (COMPOSE_RUST_WEBVIEW=1):
   # scripts/webview-variant.sh turns each `#webview:` line into a dependency for that build.
-  #webview: - org.thisisthepy.compose.window:common:1.13.0-rc01-ext.2
-  #webview: - org.thisisthepy.compose.window:apple-webview:1.13.0-rc01-ext.2
+  #webview: - org.thisisthepy.compose.window:common:1.13.0-ext.1
+  #webview: - org.thisisthepy.compose.window:apple-webview:1.13.0-ext.1
 
 test-dependencies:
   - $kotlin.test
@@ -36,10 +36,10 @@ settings:
   # JetBrains' Compose at the release the fork's Compose is built from. The interpreter sources
   # in src/shared/ are the desktop renderer's, written against that Compose and the skiko it
   # pins (0.156.1); the toolchain's default Compose is older and lacks the font and Slider API
-  # they call. JetBrains publishes 1.13.0-rc01 for iosArm64 and iosSimulatorArm64.
+  # they call. JetBrains publishes 1.13.0 for iosArm64 and iosSimulatorArm64.
   compose:
     enabled: true
-    version: 1.13.0-rc01
+    version: 1.13.0
   kotlin:
     optIns:
       - kotlinx.cinterop.ExperimentalForeignApi

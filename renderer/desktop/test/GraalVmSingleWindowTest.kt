@@ -191,7 +191,7 @@ class GraalVmSingleWindowTest {
         session.attach()
 
         setContent {
-            SingleWindowHostContent(session)
+            SingleWindowHostContent(session, setTitle = {})
         }
         waitForIdle()
 
@@ -210,7 +210,6 @@ class GraalVmSingleWindowTest {
 
     @Test
     fun fr53_9_graalvm_single_window_title_follows_first_window_only() {
-        val titles = mutableListOf<String>()
         val connection = SingleWindowTestConnection(
             listOf(setWindowMode()) +
                 windowNode(1, PropertyKind.WindowTitle to PropertyValue.Text("Main")) +
@@ -222,10 +221,10 @@ class GraalVmSingleWindowTest {
         )
         val host = ComposeRustHost(connection)
         host.start(FrameRequestSource())
-        val session = SingleWindowSession(host, onTitle = { titles += it })
+        val session = SingleWindowSession(host)
         session.attach()
 
-        assertEquals(listOf("Main"), titles)
+        assertEquals("Main", session.title)
         assertEquals(1, session.activeWindowNodeId)
         assertEquals(1, connection.all<HostEvent.WindowUnavailable>().size)
 
@@ -237,9 +236,37 @@ class GraalVmSingleWindowTest {
         )
         host.renderFrame(1_000_000L)
 
-        assertEquals(listOf("Main", "Main updated"), titles)
+        assertEquals("Main updated", session.title)
         assertEquals(1, connection.all<HostEvent.WindowUnavailable>().size)
         session.shutdown()
+    }
+
+    /**
+     * The one window of a single window application is called what the application called it,
+     * and by the title of the bar it opens with where the application said nothing.
+     */
+    @Test
+    fun fr30_2_a_window_with_no_title_of_its_own_takes_its_bars() = runComposeUiTest {
+        fun bar(title: String) = Mutation.SetProp(1, PropertyKind.Text, PropertyValue.Text(title))
+        val connection = SingleWindowTestConnection(
+            listOf(Mutation.Create(1, WidgetKind.TopAppBar), bar("Notes"), Mutation.Insert(0, 1, APPEND)),
+        )
+        val host = ComposeRustHost(connection)
+        host.start(FrameRequestSource())
+        val titles = mutableListOf<String>()
+        setContent { NativeWindowContent(host, WindowCaption.None, actions = null, setTitle = { titles += it }) }
+        waitForIdle()
+        assertEquals("Notes", titles.lastOrNull())
+
+        connection.queueBatch(listOf(bar("Notes, edited")))
+        runOnIdle { host.renderFrame(1_000_000L) }
+        waitForIdle()
+        assertEquals("Notes, edited", titles.lastOrNull())
+
+        connection.queueBatch(listOf(setWindowMode(mode = WindowMode.Single)))
+        runOnIdle { host.renderFrame(2_000_000L) }
+        waitForIdle()
+        assertEquals("app", titles.lastOrNull(), "the title the application gave the window wins")
     }
 
     /** The window's buttons follow the first window's bar, from its opening and as it changes. */

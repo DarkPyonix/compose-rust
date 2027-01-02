@@ -24,6 +24,7 @@ import org.thisisthepy.compose.window.WebViewAvailability
 import org.thisisthepy.compose.window.WebViewConfig
 import org.thisisthepy.compose.window.WebViewHost
 import org.thisisthepy.compose.window.WebViewListener
+import org.thisisthepy.compose.window.WebViewState
 import org.thisisthepy.compose.window.WindowEvent
 
 /** The fork's slots of a GraalVM window (X11, AppKit or Win32) as a list of the calls made on them. */
@@ -84,6 +85,8 @@ private class RecordingWindowEvents : NativeViewWindowEvents {
 }
 
 private class QuietView(override val handle: Long) : WebView {
+    override val state = WebViewState.Ready
+
     override fun loadUrl(url: String) {}
     override fun loadHtml(html: String, baseUrl: String?) {}
     override fun reload() {}

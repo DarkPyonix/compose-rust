@@ -10,9 +10,12 @@ import org.thisisthepy.compose.window.WebViewAvailability
 import org.thisisthepy.compose.window.WebViewConfig
 import org.thisisthepy.compose.window.WebViewHost
 import org.thisisthepy.compose.window.WebViewListener
+import org.thisisthepy.compose.window.WebViewState
 
 /** A view that does nothing; these tests are about the hosts and the loop around it. */
 private class QuietWebView(override val handle: Long) : WebView {
+    override val state = WebViewState.Ready
+
     override fun loadUrl(url: String) {}
     override fun loadHtml(html: String, baseUrl: String?) {}
     override fun reload() {}

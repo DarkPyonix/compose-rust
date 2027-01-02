@@ -50,6 +50,7 @@ import dev.darkpyonix.composerust.ui.node.AnimationRun
 import dev.darkpyonix.composerust.ui.node.Asset
 import dev.darkpyonix.composerust.ui.node.AssetCache
 import dev.darkpyonix.composerust.ui.node.drawBitmapScaled
+import dev.darkpyonix.composerust.ui.node.largePicture
 import dev.darkpyonix.composerust.ui.node.rememberReducedMotion
 import dev.darkpyonix.composerust.ui.node.drawVectorDocumentFitted
 import dev.darkpyonix.composerust.ui.node.Node
@@ -83,6 +84,7 @@ internal fun HostImage(
     if (assetId == null || !assets.isPending(assetId)) {
         ReportMissingAsset(node.id, assetId, asset, dispatcher)
     }
+    ReportRefusedPicture(node, assetId, assets, dispatcher)
     // Not sent is `Fit`, which is how every picture was drawn before there was a choice.
     val scale = node.role(PropertyKind.ContentScale, ContentScale.entries.toTypedArray())
         ?: ContentScale.Fit
@@ -92,7 +94,7 @@ internal fun HostImage(
         AnimatedHostImage(node, sized, animation, scale, dispatcher)
         return
     }
-    Canvas(sized) {
+    Canvas(sized.largePicture(asset, scale)) {
         when (asset) {
             is Asset.Raster -> drawRaster(asset, scale)
             is Asset.Vector -> drawVector(asset, scale)
@@ -111,8 +113,8 @@ internal fun HostImage(
  * The size a picture has of its own, a pixel of a bitmap or a unit of a document counted as
  * one dp, or null for a document that says none and for what is not a picture.
  */
-private fun pictureSize(asset: Asset?): Size? = when (asset) {
-    is Asset.Raster -> Size(asset.bitmap.width.toFloat(), asset.bitmap.height.toFloat())
+internal fun pictureSize(asset: Asset?): Size? = when (asset) {
+    is Asset.Raster -> Size(asset.size.width.toFloat(), asset.size.height.toFloat())
     is Asset.Vector -> vectorNaturalSize(asset.document)
     else -> null
 }?.takeIf { it.width > 0f && it.height > 0f }
@@ -191,7 +193,7 @@ internal fun HostIcon(
 
         // An icon slot can also hold a picture. It still takes the icon's optical size, so
         // a row of icons lines up whatever each one was registered as.
-        is Asset.Raster -> Canvas(modifier.size(theme.rules.icon(fallbackRole, theme).size)) {
+        is Asset.Raster -> Canvas(modifier.size(theme.rules.icon(fallbackRole, theme).size).largePicture(asset)) {
             drawRaster(asset)
         }
 
@@ -223,7 +225,7 @@ private fun TintedIcon(picture: Asset?, tint: Color, theme: ResolvedTheme, modif
     val layer = remember(tint) { Paint().apply { colorFilter = ColorFilter.tint(tint, BlendMode.SrcIn) } }
     when (picture) {
         is Asset.Vector -> Canvas(sized) { tinted(layer) { drawVectorDocumentFitted(picture.document) } }
-        is Asset.Raster -> Canvas(sized) { tinted(layer) { drawRaster(picture) } }
+        is Asset.Raster -> Canvas(sized.largePicture(picture)) { tinted(layer) { drawRaster(picture) } }
         // A meaning has its own artwork, which already takes the icon's colour.
         is Asset.Symbol -> {
             val style = theme.rules.icon(picture.role, theme)
@@ -316,14 +318,38 @@ private fun ReportMissingAsset(
 }
 
 /**
+ * Tells an image's `on_error` handler that the picture it names was refused, once for each
+ * registration, whether the refusal came before this node or after it.
+ *
+ * In a function of its own, so that a refusal that comes later, from the browser's decoder,
+ * composes this again and not the image.
+ */
+@Composable
+private fun ReportRefusedPicture(
+    node: Node,
+    assetId: Int?,
+    assets: AssetCache,
+    dispatcher: EventDispatcher,
+) {
+    val handler = node.handler(PropertyKind.OnImageError) ?: return
+    val refusal = assetId?.let(assets::refusal) ?: return
+    LaunchedEffect(node.id, refusal) {
+        if (refusal.tell(node.id)) {
+            dispatcher.dispatch(HostEvent.ImageError(node.id, handler, refusal.code, refusal.message))
+        }
+    }
+}
+
+/**
  * Lays the bitmap into the box it was given, as [scale] says.
  *
  * `Fit` keeps its proportions and shows all of it, centred. `Crop` keeps its proportions and
  * covers the box, centred, cut to the box. `FillBounds` stretches it to the box in each
  * direction on its own.
  */
-private fun DrawScope.drawRaster(asset: Asset.Raster, scale: ContentScale = ContentScale.Fit) =
-    drawBitmapScaled(asset.bitmap, scale)
+private fun DrawScope.drawRaster(asset: Asset.Raster, scale: ContentScale = ContentScale.Fit) {
+    asset.drawn?.let { drawBitmapScaled(it, scale) }
+}
 
 /**
  * An animated GIF or WebP, played here.

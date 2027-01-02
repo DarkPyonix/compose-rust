@@ -149,15 +149,25 @@ Host 상태가 변경되면 변경분만 전송하고, Renderer는 해당 노드
 
 ### FR-8 LazyColumn 윈도잉 (`Done`)
 - Host는 아이템 총 개수와 안정적인 key를 알립니다.
-- Renderer는 보이는 범위를 `RangeRequested`로 요청하고, Host는 **요청받은 구간만 정확히** 생성합니다. Host가 구간을 넓히지 않습니다.
-- **선읽기 버퍼는 Renderer가 소유합니다.** Renderer가 가시 범위에 버퍼를 더한 값을 `start`, `count`로 보냅니다. 스크롤 위치가 Renderer에 있으므로(D5) 얼마나 미리 읽을지 아는 쪽도 Renderer입니다. Host가 따로 버퍼를 더하면 Renderer는 받은 서브트리가 전체 목록의 몇 번째 자리에 놓이는지 알 수 없습니다. `start`가 곧 첫 아이템의 전역 인덱스라는 것이 이 규칙의 핵심입니다.
+- Renderer는 보이는 범위를 `RangeRequested`로 요청하고, Host는 요청받은 구간과, 초점을 가진 아이템 하나만 생성합니다. 그 밖으로 구간을 넓히지 않습니다. 아이템의 순서가 바뀌면 구간의 개수는 그대로 두고 시작만 옮깁니다(아래 '자리 지킴').
+- **선읽기 버퍼는 Renderer가 소유합니다.** Renderer가 가시 범위에 버퍼를 더한 값을 `start`, `count`로 보냅니다. 스크롤 위치가 Renderer에 있으므로(D5) 얼마나 미리 읽을지 아는 쪽도 Renderer입니다. Host가 따로 버퍼를 더하면 Renderer는 받은 서브트리가 전체 목록의 몇 번째 자리에 놓이는지 알 수 없습니다. 아이템의 전역 인덱스는 Host가 아이템마다 `item_index`로 알립니다.
 - 아이템 식별: Host가 아이템마다 `Box` 래퍼 노드를 만들고 `item_key`(문자열)를 실어 보냅니다. Renderer는 그 값을 Compose `LazyColumn`의 key로 씁니다.
-- Renderer는 `item_count`개짜리 실제 Compose `LazyColumn`을 그립니다. 전역 인덱스 `i`는 `i - start`번째 자식으로 그리고, 구간 밖은 빈 자리로 둡니다. 그래서 스크롤 막대와 스크롤 거리가 전체 목록 기준으로 맞습니다.
-- 와이어: `RangeRequested`는 이벤트 태그 7(24바이트, `start: u32`, `count: u32`)입니다. Host는 `item_count`, `item_key`, `on_range_requested` 속성으로 선언합니다.
+- Renderer는 `item_count`개짜리 실제 Compose `LazyColumn`을 그립니다. 각 아이템을 `item_index`의 자리에 그리고, 아이템이 없는 자리는 비워 둡니다. 그래서 스크롤 막대와 스크롤 거리가 전체 목록 기준으로 맞습니다.
+- 와이어: `RangeRequested`는 이벤트 태그 7(32바이트, `start: u32`, `count: u32`, `first_visible: u32`, `focused: u32`)입니다. `first_visible`은 처음 보이는 아이템의 전역 인덱스입니다. `focused`는 키보드 초점이 안에 있는 아이템의 전역 인덱스이고, 없으면 `0xFFFFFFFF`입니다. 네 값은 모두 Renderer가 마지막으로 받은 배치의 순서로 셉니다. Host는 `item_count`, `item_key`, `item_index`(속성 282, 정수), `on_range_requested` 속성으로 선언합니다.
 - **목록은 뷰포트입니다.** Host가 높이를 정해주지 않았다면(`height`, `size`, `fill_max_height`, 그리고 세로로 쌓는 부모 아래의 `weight`) Renderer는 목록에 주어진 높이를 채웁니다. 자기 아이템 높이로 줄어든 목록은 다시 커질 수 없습니다. 요청하는 구간이 지금 높이로 결정되기 때문입니다. `Row` 아래의 `weight`는 너비의 몫이므로 높이를 정하지 않습니다(13.4).
 - **크기가 0인 아이템은 목록의 끝이 아니라 빈 자리입니다.** 보이는 자리는 실제로 자리를 차지하는 것만 셉니다. 화면에 있는 윈도우가 아무것도 그리지 않으면 그 윈도우를 그대로 둡니다. 그러지 않으면 크기 0 아이템이 모두 보이는 것으로 보고되어 컬렉션 전체 크기의 구간을 요청하고, 두 윈도우가 프레임마다 서로를 대체하면서 아무것도 그려지지 않습니다.
+- **자리 지킴 (이슈 #1395, [leader 승인], 2026-12-28).** key가 있는 아이템이 처음 보이는 아이템 앞에 더해지거나 빠져도, 처음 보이던 아이템과 그 오프셋은 그대로입니다. Host는 마지막으로 보낸 아이템의 key를 기억했다가, 처음 보이던 아이템이 새 순서에서 몇 번째인지 찾아 그만큼 구간을 옮긴 배치를 보냅니다. Renderer는 같은 배치에서 스크롤 위치를 그 자리로 옮기므로 빈 자리가 보이는 프레임이 없습니다. 처음 보이던 아이템이 빠졌으면 보낸 구간에서 그 뒤로 가장 가까운 남은 아이템을, 뒤에 없으면 앞에서 가장 가까운 것을 씁니다. 같은 배치에 그 목록을 옮기는 `ScrollTo`가 있으면 `ScrollTo`를 따릅니다.
+- 처음 보이는 아이템이 0번이면 Host는 구간을 옮기지 않습니다. 그때는 Compose의 규칙 그대로입니다.
+- Host는 같은 자리, `item_count`가 바뀐 만큼 옮긴 자리, 그다음 가까운 자리부터의 순서로 key를 찾습니다. 끝에만 더해지는 목록은 key 하나만 비교합니다.
+- **초점을 가진 아이템 (이슈 #1396, [leader 승인], 2026-12-28).** 키보드 초점이 안에 있는 아이템은 화면 밖으로 나가도 Host가 계속 생성하고 Renderer가 계속 조합합니다. 입력기가 조합하던 글도 그대로입니다. 초점이 다른 곳으로 옮겨 가거나 아이템이 데이터에서 빠지면 놓습니다. 목록마다 많아야 하나입니다.
 - 수용 기준: 아이템 10,000개 목록에서 생성된 노드 수가 가시 범위와 버퍼에 비례합니다. **(통과: Host 측은 가시 20 + 버퍼 4 요청에 아이템 28개. Renderer 측은 2026-09-22 확인, `fr8_the_visible_range_is_requested_and_only_that_window_exists`와 `fr8_the_request_widens_the_visible_range_by_the_buffer`와 `fr8_the_window_is_drawn_at_the_requested_global_offset`이 창 바깥이 존재하지 않는 것까지 봅니다)**
 - 수용 기준: 화면 높이를 채우는 `Row` 안의 `LazyColumn`은 `weight`만 받은 경우에도 Row가 주는 높이를 채웁니다. 아이템이 모두 크기 0인 목록은 한 윈도우에 정착하고 경계 호출을 되풀이하지 않습니다. **(2026-09-21 통과)**
+- 수용 기준 (#1395, #1396. 아직 통과를 확인하지 않았습니다):
+  1. 아이템 1,000개의 목록을 추정 높이보다 큰 아이템까지, 그 아이템의 중간 오프셋으로 스크롤하고 앞에 200개를 넣으면, 처음 보이는 key와 오프셋이 앞뒤로 같고 그 사이 어느 프레임에도 빈 자리가 보이지 않습니다. 200개를 다시 빼도 같습니다. `LazyColumn`, `LazyRow`, `LazyGrid` 모두 봅니다. 그리드는 한 줄의 칸 수의 배수로 넣고 뺍니다 (fr8_items_put_before_the_window_keep_the_place).
+  2. 처음 보이는 아이템이 0번인 목록에 앞에 200개를 넣으면 목록은 맨 위에 머물러 새 아이템을 보입니다 (fr8_a_list_at_its_first_item_follows_compose).
+  3. 끝에 아이템을 더하는 목록은 자리를 찾느라 부르는 key 함수가 한 번입니다 (fr8_appending_looks_up_one_key).
+  4. 1,000개 중 3번 아이템의 입력 칸에 초점을 두고 끝까지 스크롤한 뒤 입력하면 그 칸에 글이 들어가고, Host의 핸들러도 그 글을 받습니다. 그동안 생성된 아이템은 구간의 개수에 하나를 더한 것입니다. 초점을 다른 곳으로 옮기면 하나가 줄어듭니다 (fr8_a_focused_item_stays_while_out_of_sight).
+  5. 늘어난 이벤트와 `item_index`가 프로토콜 벡터에서 Rust와 Kotlin 사이를 같은 바이트로 왕복합니다 (fr8_range_records_round_trip_through_the_protocol_vectors).
 
 ### FR-9 스트리밍 텍스트 (`Done`)
 긴 텍스트가 점진적으로 늘어나는 경우를 위해 Text 노드에 `AppendText` 명령을 둡니다(태그 8, 16바이트). 전체 문자열이 아니라 늘어난 꼬리만 보냅니다. Host는 추가분을 모아 프레임당 노드별 1건으로 flush하며, flush 지점은 `render_frame`입니다.
@@ -1101,7 +1111,7 @@ FR-13.8이 코어 속성 태그를 26까지 썼고, FR-11 확장 예제가 27을
 **새 이벤트 태그는 만들지 않습니다.** 해제와 탭 선택은 값을 싣지 않는 알림이므로 기존 `Clicked`(이벤트 태그 1)를 각자의 핸들러 id로 보냅니다. 어떤 탭이 선택됐는지는 노드 id가 말해 줍니다.
 
 - **D5**: Dialog의 열림, Menu의 펼침, Tabs의 선택, 스크롤 위치는 전부 Renderer의 상태입니다. Host 속성은 초기값과 바깥에서 들어온 변경을 주고, Renderer는 바뀐 사실만 이벤트로 알립니다. 여는 애니메이션이나 탭 전환이 프레임마다 Rust를 왕복하지 않습니다.
-- **자식 규약**: `Menu`는 자식 0이 앵커이고 나머지가 팝업 항목입니다. `Tooltip`은 자식이 앵커이고 설명은 `text` 속성입니다. `Tabs`의 자식이 곧 탭이며, 탭 `i`를 고르면 자식 `i`의 `OnClick` 핸들러로 `Clicked`를 보냅니다. `Dialog`, `Card`, `Surface`, `TopAppBar`의 자식은 그대로 내용입니다.
+- **자식 규약**: `Menu`는 자식 0이 앵커이고 나머지가 팝업 항목입니다. `Tooltip`은 자식이 앵커이고 설명은 `text` 속성입니다. 설명은 앵커의 경계 바깥에, `Popover`와 같은 자리 계산(FR-77)으로 아래에 놓고, 자리가 없으면 위에 놓습니다. 앵커를 가리면 포인터를 가져가 호버가 끝나고 깜박이기 때문입니다 [leader 승인] (darkpyonix leader, 2026-12-28, #1424). `Tabs`의 자식이 곧 탭이며, 탭 `i`를 고르면 자식 `i`의 `OnClick` 핸들러로 `Clicked`를 보냅니다. `Dialog`, `Card`, `Surface`, `TopAppBar`의 자식은 그대로 내용입니다.
 - **역할만 내보냅니다**(FR-14.1): 카드의 배경과 모서리, 대화상자의 스크림과 위치, 메뉴 팝업의 그림자, 탭 인디케이터의 모양, 툴팁의 지연 시간은 전부 디자인 시스템의 규칙입니다. Host가 지정할 속성을 두지 않습니다. Renderer 쪽 확장은 `ComponentRules`에 `container(ContainerRole)`와 `tabs()` 둘을 더하는 것으로 끝나고, 네 번째 디자인 시스템은 여전히 구현 하나입니다.
 - **고도**: `Surface`와 `Card`는 `Modifier::Elevation`(FR-13.5)을 그대로 받습니다. 값이 없으면 디자인 시스템이 정한 기본 고도를 씁니다.
 - **`LazyRow`**: FR-8의 `item_count`, `item_key`, `on_range_requested`를 그대로 씁니다. 가로 축이라는 것 말고 다른 점이 없어야 하고, 선읽기 버퍼도 같은 이유로 Renderer가 소유합니다.
@@ -1199,6 +1209,10 @@ PR-4의 고정 레이아웃 레코드에는 이미지 바이트가 들어가지 
 3. `Image`와 `Icon` 위젯은 `asset_id`만 속성으로 받습니다. 고정 레이아웃이 유지됩니다.
 4. `ReleaseAsset(asset_id)`로 캐시에서 내립니다. Host가 소유권을 갖습니다.
 5. 등록되지 않은 `asset_id`는 `ProtocolError`입니다(NFR-7). 프로세스를 중단시키지 않습니다.
+6. **프로그램에 들어 있는 글꼴은 복사하지 않고 제자리에서 읽습니다** (NFR-3, [leader 승인] (darkpyonix leader, 2026-12-28, #1376)). 명령 `RegisterStaticFont`(명령 태그 50)는 24바이트 고정 레코드(`tag=50, len=24`)이고, 머리 4바이트 뒤에 `asset_id: u32@4`, `address: u64@8`, `length: u32@16`, `reserved: u32@20`(0이어야 합니다)이 옵니다. 캐시, id, `ReleaseAsset`의 규칙은 `RegisterAsset`과 같습니다.
+   - **형이 `&'static [u8]`인 글꼴 파일만 이 길로 갑니다.** 명령에 담는 값을 `'static` 바이트에서만 만들 수 있게 하여 컴파일러가 지킵니다. 실행 중에 읽거나 만든 바이트(`register_owned`), 글꼴이 아닌 에셋, 글꼴 목록은 지금처럼 `RegisterAsset`으로 가고 Renderer가 복사합니다.
+   - **macOS, Linux, Windows의 Renderer가 제자리에서 읽습니다.** iOS, Android, 웹의 Host는 이 명령을 보내지 않고, 그 Renderer는 이 명령을 받으면 `ProtocolError`로 답합니다. 그쪽 글꼴 로더는 파일을 자기 메모리로 읽으므로 얻는 것이 없습니다. 이 문서에서 글꼴이 `RegisterAsset`으로 간다고 적은 곳(FR-16.4, FR-48)은 위의 세 Host에서 `RegisterStaticFont`로 읽습니다.
+   - Renderer는 등록할 때 글꼴의 표를 읽으려고 파일을 한 번 훑으며, 그때 만든 사본은 가지고 있지 않습니다. `ReleaseAsset`이나 같은 id의 재등록 뒤에는 그 주소에서 새로 읽지 않습니다. 놓은 글꼴을 이름으로 쓰는 글꼴 목록이 남아 있으면 그 목록이 놓일 때까지는 읽을 수 있습니다(`RegisterAsset`의 사본과 같습니다). 이미 만든 typeface는 주소를 계속 볼 수 있고, `'static`이므로 안전합니다.
 
 - `kind`: `Png=1, Jpeg=2, Svg=3, VectorIcon=4`. Renderer가 해석할 수 없는 종류는 `ProtocolError`입니다.
 - **시스템 아이콘 이름을 보내는 경로는 두지 않습니다.** 이름을 보내면 존재 검증이 런타임으로 밀리고, 폰트 패밀리를 뺀 이유(13.7)와 같은 문제가 생깁니다. 디자인 시스템별 기본 아이콘 세트는 Renderer 번들이 소유하고, `VectorIcon` 종류가 그 세트의 **역할**(`Back`, `Close`, `Search` 등 닫힌 enum)을 가리킵니다. 그래야 Cupertino에서는 SF Symbols 모양, Material에서는 Material Symbols 모양이 나옵니다.
@@ -1207,6 +1221,8 @@ PR-4의 고정 레이아웃 레코드에는 이미지 바이트가 들어가지 
 
 - PNG 1장을 등록하고 `Image`로 그린 뒤 해제하면, 해제 후 같은 `asset_id` 사용이 `ProtocolError`가 됩니다.
 - 등록은 프레임당 0회인 정상 경로에서 스틸 프레임 할당이 0입니다(NFR-9).
+- `'static` 글꼴의 배치에는 주소와 길이만 있고 파일의 바이트가 없습니다(`nfr3_a_static_font_is_sent_by_address`). 소유한 글꼴의 배치에는 바이트가 있습니다(`nfr3_an_owned_font_is_still_copied`). 소유한 바이트로 `RegisterStaticFont`를 만드는 코드는 컴파일되지 않습니다(`StaticBytes`의 `compile_fail` 문서 시험).
+- Renderer는 주소의 글꼴을 사본 없이 읽습니다(`nfr3_a_font_sent_by_address_is_read_in_place`). 해제하거나 같은 id로 다시 등록한 뒤에는 앞의 주소에서 읽지 않습니다(`nfr3_a_released_font_is_not_read_from_its_address_again`, `nfr3_a_font_registered_again_is_read_from_its_new_address`).
 - 같은 `VectorIcon` 역할이 세 디자인 시스템에서 각 시스템의 아이콘으로 그려집니다.
 
 #### 16.3-2 `Image`의 `content_scale` (소유자 승인 2026-10-25, 이슈 #96)
@@ -1224,6 +1240,41 @@ PR-4의 고정 레이아웃 레코드에는 이미지 바이트가 들어가지 
 `Fit`은 SVG 루트에 `width`와 `height`가 있어도 상자에 맞춰 줄이거나 키웁니다.
 
 수용 기준: fr16_image_with_a_free_side_takes_it_from_the_proportions, fr16_image_with_no_size_takes_its_own, fr16_svg_with_its_own_size_fits_its_box.
+
+#### 16.3-4 `Image`의 `on_error` ([leader 승인] (darkpyonix leader, 2026-12-28, #1399 #1584; 기준 문장 2026-12-28, #1399))
+
+`Image`는 이름으로 쓴 그림을 그릴 수 없을 때 `on_error`로 알립니다. 값은 이유 코드와 로그용 문구입니다.
+
+- 이유는 셋입니다. `Unreadable=1`: 파일이 손상되었거나, 등록한 종류와 내용이 다르거나, 읽지 않기로 한 SVG입니다. `TooLarge=2`: 그림의 픽셀 수가 한도를 넘습니다. `Unsupported=3`: 이 Renderer나 플랫폼이 읽지 못하는 종류입니다.
+- 한도는 100,000,000픽셀이고 모든 플랫폼에서 같습니다. 시작값이며, 잰 값이 아닙니다. Renderer는 머리글의 크기로 판단하고, 넘으면 픽셀을 풀지 않습니다.
+- 등록이 `Image`보다 먼저여도 알립니다. Renderer는 거절한 id의 이유를 해제나 재등록까지 기억합니다. 한 노드에 한 등록마다 한 번 알립니다. 브라우저처럼 나중에 읽는 곳에서는 읽기가 실패한 때에 알립니다.
+- 그림을 그린 경고(PNG 종류로 등록한 JPEG 등)와, 재생 중에 다음 장면을 읽지 못해 마지막 장면이 남은 경우는 알리지 않습니다. 등록하지 않았거나 해제한 id는 지금처럼 `ProtocolError`입니다.
+- `ProtocolError`는 지금처럼 함께 옵니다. `on_error`가 없는 `Image`의 동작은 바뀌지 않습니다.
+- 와이어: 속성 `OnImageError`(핸들러 id), 이벤트 `ImageError`(28바이트, `MediaError`와 같은 배치), 열거형 `ImageErrorCode`. 태그는 구현할 때의 다음 빈 번호입니다.
+
+수용 기준:
+- 잘린 WebP와 256단보다 깊은 SVG는 `Unreadable`이 한 번 옵니다(`fr16_image_error_unreadable`).
+- 머리글이 한도를 넘는 PNG와 GIF는 픽셀을 풀지 않고 `TooLarge`가 옵니다(`fr16_image_error_too_large`).
+- 이미 거절된 id를 나중에 쓰는 두 번째 `Image`도 자기 `on_error`를 받습니다(`fr16_image_error_reaches_a_later_image`).
+- 종류가 다르지만 그려진 PNG와 JPEG에서는 오지 않습니다(`fr16_image_warning_is_no_error`).
+
+#### 16.3-5 큰 그림을 그릴 크기로 풀기 ([leader 승인] (darkpyonix leader, 2026-12-28, #1402))
+
+4,000,000픽셀이 넘는 정지 그림은 등록할 때 머리글만 읽고, 처음 배치할 때 그릴 크기에 맞춰 풉니다. 이보다 작은 그림은 지금처럼 등록할 때 풉니다.
+
+- 한 변을 1, 1/2, 1/4, 1/8로 줄인 것 가운데, 그릴 크기보다 작지 않은 가장 작은 것으로 풉니다. 배치의 크기는 줄이지 않은 원래 크기로 정합니다(16.3-3).
+- 그림이 더 크게 그려지면 더 큰 것으로 다시 풉니다. 새것이 준비될 때까지 앞의 것을 그립니다. 작아졌을 때는 다시 풀지 않습니다.
+- 풀기는 작업 스레드에서 한 번에 한 장씩 합니다. 처음 풀릴 때까지 그림의 자리는 비어 있습니다. 브라우저에는 작업 스레드가 없어 화면 스레드에서 풉니다.
+- 손상된 파일은 처음 풀 때 알게 되고, 그때 `ProtocolError`와 `on_error`의 `Unreadable`이 옵니다. 한 번도 그리지 않은 그림의 손상은 알리지 않습니다. 다시 풀다가 실패하면 앞의 그림이 남고 `ProtocolError`만 옵니다.
+- `Image`, 아이콘, 동영상의 포스터에 적용합니다. 브러시와 마스크는 그림을 원래 크기의 타일로 쓰므로 전체를 풉니다. 창 아이콘은 플랫폼이 말한 크기로 풉니다.
+- AVIF는 크기와 회전을 풀어야 알 수 있어, 등록할 때 전체를 풀고 처음 그릴 때 줄입니다. 움직이는 그림은 지금과 같습니다.
+
+수용 기준:
+- 큰 JPEG와 WebP를 작게 그리면 줄어든 픽셀만 남고, 크게 그리면 다시 풉니다(`fr16_a_large_picture_is_read_at_the_size_it_is_drawn`).
+- 회전 정보가 있는 JPEG가 줄여 풀어도 바로 섭니다(`fr16_a_large_turned_photo_stands_upright`).
+- 손상된 큰 그림은 `Unreadable`이 한 번 옵니다(`fr16_image_error_of_a_large_picture`).
+- 푸는 동안 화면 스레드는 프레임을 계속 그립니다(`nfr9_a_large_picture_is_read_off_the_ui_thread`).
+- 사진 여러 장이 있는 화면의 메모리를 바꾸기 전과 뒤에 잽니다. 아직 재지 않았습니다.
 
 #### 16.4 애플리케이션이 등록하는 경로
 
@@ -1647,7 +1698,7 @@ DrawList::builder()
 
 **macOS에서 신호등 버튼을 직접 그리지 않습니다.** 위치, 모양, 호버 동작, 전체화면 전환, 접근성 레이블이 전부 시스템 소유입니다. 흉내 내면 반드시 어긋나고, 그건 네이티브를 표방하는 프로젝트에서 가장 눈에 띄는 실패입니다. AWT가 제공하는 클라이언트 속성(`apple.awt.fullWindowContent`, `apple.awt.transparentTitleBar`, `apple.awt.windowTitleVisible`)으로 충분하며 JNI가 필요 없습니다.
 
-**macOS 창의 제목은 시스템이 보여 줍니다** ([leader, provisional] (darkpyonix leader, 2026-11-16)). 시스템 캡션이 있는 macOS 창은 창 제목을 시스템을 통해 보여 줍니다(`windowTitleVisible`이 참). `FullSize` 창은 시스템 제목을 보여 주지 않으며, 제목이 필요하면 애플리케이션이 직접 그립니다. 30.2의 `SystemCaption`은 이 값에 기댑니다.
+**macOS 창의 제목은 막대가 그립니다** ([leader 승인] (darkpyonix leader, 2026-12-28, #1412)). macOS의 기본 창과 `FullSize` 창은 시스템 제목을 그리지 않고, `TopAppBar`의 제목은 막대가 그립니다. `Chrome::System` 창만 시스템이 제목을 그립니다. 그리지 않는 창도 제목은 가집니다. Mission Control과 창 목록이 그 제목을 보여 주기 때문입니다(30.2).
 
 #### 19.2 콘텐츠 안전 영역
 
@@ -1659,6 +1710,11 @@ DrawList::builder()
 - **바의 내용은 창 버튼과 같은 줄에 놓입니다.** 버튼 아래로 내려 두 줄을 만들지 않습니다. macOS 26은 툴바를 신호등 버튼과 같은 선에 두고, 아래로 미는 배치는 같은 내용을 담은 바를 두 배 높게 만들 뿐입니다. 버튼이 차지하는 폭만 앞쪽 패딩이 됩니다.
 - 바를 찾을 때는 트리의 앞쪽 가장자리만 따라갑니다. `Column`과 `Box`처럼 화면에 보이지 않는 래퍼는 통과하고(앱은 `Column { TopAppBar { } ... }`라고 씁니다), 그 밖의 경로로 닿는 바는 창의 맨 위가 아니므로 캡션을 받지 않습니다.
 - **드래그 영역**: 캡션 영역의 빈 공간을 잡고 창을 움직일 수 있어야 합니다. 상호작용 위젯(Button, TextField 등) 위에서는 드래그가 일어나지 않습니다.
+  - **누른 자리에서 따라옵니다.** 창은 누른 순간이 아니라 포인터가 움직이기 시작할 때 움직이고, 누른 점이 포인터 아래에 그대로 있습니다. 끌기 임계값만큼 뒤처져 따라오지 않습니다.
+  - **바를 두 번 누르면 OS의 설정을 따릅니다.** macOS에서는 "제목 막대를 이중 클릭하여" 설정대로 확대하거나, 최소화하거나, 아무것도 하지 않습니다. Windows와 Linux에서는 창 관리자의 타이틀바 두 번 누르기와 같습니다. 답하는 것은 창(포크의 `startMove`)이고 Renderer는 누른 것을 넘기기만 합니다.
+  - **바의 버튼에서 시작한 끌기는 버튼을 누르지 않습니다.** 버튼 위에서 눌러 끌면 창이 움직이지 않고, 끌어서 버튼 밖으로 나가 떼면 버튼의 동작도 일어나지 않습니다. 끌기 없이 누르고 떼면 버튼만 동작합니다.
+  - 수용 기준: `fr19_9_an_unconsumed_mouse_press_in_the_strip_is_given_to_the_window_once`, `fr19_9_each_press_of_a_double_click_in_the_strip_reaches_the_window`, `fr19_9_a_press_on_a_drag_node_in_the_strip_is_given_once`, `fr19_9_a_finger_in_the_strip_is_given_to_the_window_once_it_drags`, 그리고 포크의 `TitleAreaPressTest`(`a_move_needs_a_press_that_is_held`, `the_window_catches_up_with_the_pointer_before_it_is_moved`, `a_double_click_does_what_the_user_chose_for_title_bars`).
+  - 수용 기준(수동 검사): macOS에서 빈 바를 끌어 창이 누른 점에서 따라오는지, 두 번 눌러 설정대로 동작하는지, 바의 버튼을 끌어도 창이 움직이지 않고 버튼이 눌리지 않는지, 끈 뒤의 누르기가 정상인지 **손으로 확인합니다.** Windows는 움직임을 `startMove`가 불린 시점의 커서 위치에서 시작하며, Windows 화면에서 따로 확인합니다.
 - **캡션 띠의 색은 루트가 칠한 색입니다.** 창 전체를 테마의 배경색으로 칠하고 그 안에서 인셋을 주면, 자기 팔레트를 가진 앱은 본문과 맨 위 띠의 색이 어긋납니다. 페이지가 회색인데 띠만 흰색으로 남는 식입니다. 루트 노드가 `Background`를 직접 지정했다면 창의 바탕도 그 색이고, 지정하지 않았을 때만 테마의 배경색입니다. `Container`에서 "애플리케이션이 칠한 색이 이긴다"로 정한 것과 같은 규칙이며(FR-14), 이 규칙이 적용되는 범위가 노드에서 창까지 넓어지는 것뿐입니다.
 - **전면 시각 요소도 캡션을 받습니다.** 트리의 앞쪽 가장자리가 `Image`이면 바와 같은 자격으로 캡션 띠를 가져갑니다. 받는 것은 바와 그림뿐입니다. 자기 배경을 칠했다는 이유만으로 주면, 페이지 전체를 담은 `Navigation` 같은 껍데기가 캡션을 가져가고 그 첫 줄의 글자가 창 버튼 아래로 들어갑니다. 껍데기의 색이 해야 할 일은 창을 채우는 것이고, 그건 바로 위 항목이 답합니다. 창 맨 위를 사진이나 색면이 채우는 화면에서 그 위에 인셋만큼의 빈 띠를 남기면, 바가 캡션을 받지 못했을 때와 똑같이 "아무도 요청하지 않은 타이틀바"로 읽힙니다. 창 버튼은 그 위에 그대로 그려지므로 가려지지 않습니다.
 - ** 화면 키보드가 열려도 창은 밀려 올라가지 않습니다.** 페이지는 키보드의 위쪽 가장자리에서 끝나고, 위쪽 바와 위쪽 인셋은 움직이지 않습니다. 키보드 아래에 제스처 바 자리를 따로 남기지 않습니다. 창 전체를 밀어 올리면 바와 제목이 상태 표시줄 밑으로 들어가고, 키보드가 가린 아래쪽 줄은 여전히 보이지 않기 때문입니다. `Sheet`나 `Dialog`의 스크림은 계속 창 전체를 덮고, 키보드 위로 올라가는 것은 그 표면뿐입니다. Android에서는 Activity가 `adjustResize`로 키보드에 맞춰 크기를 바꾸고, iOS에서는 Compose가 포커스된 필드를 위해 화면을 미는 동작을 끕니다. 그대로 두면 Renderer가 이미 줄인 페이지가 한 번 더 움직입니다.
@@ -2728,9 +2784,9 @@ FR-20은 창의 크기를 답합니다. 이것은 특정 노드의 크기를 답
 
 ### FR-30 플랫폼 고유 동작 표면과 제목 배치 (`Agreed`, 진행 중, 이슈 #57, #79)
 
-> **현황.** 30.1 동작 키(속성 태그 75, #57)와 30.2 제목 배치(`CaptionTitlePlacement::Bar` / `SystemCaption` 및 `onCaptionTitle`, #79)를 구현했으며 `BarTitleTest`(`fr30_2_platform_caption_title_placement_follows_platform`, `fr30_2_macos_omits_bar_title_and_windows_draws_it_for_cupertino_and_fluent`, `fr30_2_windows_and_linux_draw_bar_title_for_apple_design_systems`, `fr30_2_cupertino_draws_bar_title_when_caption_height_is_zero`, `fr30_2_opening_bar_title_propagates_to_caption_title_callback`)로 검증합니다. CI 녹색 실행 ID 확인 후 `Done`으로 전환합니다.
+> **현황.** 30.1 동작 키(속성 태그 75, #57)와 30.2 막대 제목(#79, #1412)을 구현했으며 30.2는 `BarTitleTest`, `MultiWindowTest`, `GraalVmSingleWindowTest`, `MacosMultiWindowTest`의 `fr30_2_*`로 검증합니다. CI 녹색 실행 ID 확인 후 `Done`으로 전환합니다.
 >
-> **1.0 작업(소유자, 2026-11-21).** 30.2(제목을 플랫폼 캡션에)는 1.0에 들어갑니다. `titlePlacement`와 `SystemCaption`이 아직 코드에 없습니다(이슈 #79).
+> **1.0 작업(소유자, 2026-11-21).** 30.2는 1.0에 들어갑니다(이슈 #79).
 
 적응형 애플리케이션은 디자인 시스템의 이름을 묻지 않고 자기가 놓는 것이 무엇인지 말합니다.
 렌더러의 `ComponentRules`가 그 뜻을 현재 디자인 시스템의 모양과 배치로 바꿉니다.
@@ -2767,33 +2823,31 @@ FR-14의 계층을 거꾸로 세우게 됩니다.
 
 #### 30.2 창 제목과 막대 제목
 
-창 캡션을 플랫폼이 이미 그리는 디자인 언어에서는 같은 제목을 `TopAppBar`가 다시 그리지
-않습니다. 제목의 문자열은 애플리케이션이 계속 한 번 선언하지만, 그 문자열을 막대에 놓을지
-시스템 캡션에 맡길지는 `CaptionStyle`의 `titlePlacement`가 답합니다. 값은 `Bar`와
-`SystemCaption`입니다.
+`TopAppBar`의 제목은 어느 플랫폼, 어느 디자인 시스템에서든 막대가 그립니다 ([leader 승인] (darkpyonix leader, 2026-12-28, #1412)).
+macOS도 같습니다. 신호등 버튼이 놓인 줄이 곧 막대이고, 그 줄에 시스템 제목은 그려지지 않으므로(19.1)
+막대가 제목을 그리지 않으면 창 어디에도 제목이 없습니다.
 
-[leader 승인] (darkpyonix leader, 2026-12-28, .scratch/prov/review.md) 그 답은 디자인 시스템이 아니라
-플랫폼이 정합니다. 제목을 시스템 캡션에 맡길 수 있는 것은 운영체제가 캡션을 그리는 창뿐이고,
-19.1에서 그런 데스크톱 창은 macOS의 창입니다. Windows에서는, 그리고 Linux에서 Renderer가
-캡션을 그리는 창에서는 제목을 받아 줄 시스템 캡션이 없습니다. 창 관리자가 타이틀바를 그리는 Linux
-창(Kotlin/Native Renderer)은 캡션 높이가 0이라 아래 셋째 항목을 따릅니다. 디자인 시스템을 키로 삼으면 Windows의 Cupertino 창은
-막대에도 캡션에도 제목이 없는 창이 됩니다.
+창 버튼은 다릅니다. 창 버튼의 모양과 자리는 디자인 시스템이 아니라 플랫폼이 정합니다
+([leader 승인] (darkpyonix leader, 2026-12-28, .scratch/prov/review.md), 19.5).
 
-- macOS에서 캡션 높이가 있는 창은 어느 디자인 시스템이든 `SystemCaption`을 답하고 막대 안에는
-  제목을 그리지 않습니다.
-- Windows와 Linux의 창은 어느 디자인 시스템이든 `Bar`를 답하고, 기존 `titleAlignment`에 따라
-  앞쪽 또는 가운데에 제목을 놓습니다. Apple 디자인 시스템(Cupertino, Liquid Glass)을 고른 창도
-  제목을 막대에 둡니다.
-- 캡션이 없는 화면(캡션 높이가 0인 창, 모바일 화면)에서는 막대가 제목을 그립니다.
-- 자식 콘텐츠와 막대의 캡션 띠 점유는 바뀌지 않습니다. 달라지는 것은 제목 한 줄의 배치뿐입니다.
+- 막대는 `titleAlignment`에 따라 앞쪽 또는 가운데에 제목을 놓습니다. 막대의 다른 자식의 자리는
+  바뀌지 않습니다. `Weight`를 받은 여백은 가운데 제목의 막대에서도 뒤의 동작을 끝으로 밉니다.
+- `Chrome::System` 창에서는 시스템이 창 제목을 자기 타이틀바에 그리고, 막대는 그 아래에서 자기 제목을
+  그립니다.
+- **제목은 창에도 갑니다.** 창 제목은 애플리케이션이 선언한 창의 `title`입니다. 선언하지 않았으면
+  창의 내용을 여는 `TopAppBar`의 제목이 창 제목이 되고, 그 제목이 바뀌면 따라 바뀝니다. 그래서
+  시스템 제목을 그리지 않는 창도 Mission Control과 창 목록에 이름이 나옵니다. 창이 여럿이면 창마다 자기
+  내용의 막대를 봅니다.
 
 수용 기준:
 
-1. 캡션 높이가 같은 `TopAppBar(title)`를 macOS와 Windows에서 그리면 macOS 막대에는 제목 노드가
-   없고 Windows 막대에는 하나 있습니다. Cupertino와 Fluent 2 어느 쪽을 골라도 같습니다.
-2. Windows와 Linux에서 Cupertino와 Liquid Glass를 고른 창의 막대에 제목 노드가 하나 있습니다.
-3. 캡션 높이가 0인 Cupertino 화면에서는 제목이 막대에 나타납니다.
+1. 캡션 높이가 있는 `TopAppBar(title)`를 macOS, Windows, Linux에서 그리면 막대에 제목이 하나 있습니다.
+   Cupertino, Liquid Glass, Fluent 2 어느 쪽을 골라도 같습니다.
+2. macOS의 기본 창과 `FullSize` 창은 시스템 제목을 감추고, `Chrome::System` 창은 감추지 않습니다.
+3. 캡션 높이가 0인 Cupertino 화면에서도 제목이 막대에 나타납니다.
 4. GNOME과 Material 3의 기존 가운데 및 앞쪽 제목 정렬 측정이 그대로 통과합니다.
+5. 제목을 선언하지 않은 창의 제목이 그 창의 막대 제목이고, 막대 제목이 바뀌면 따라 바뀝니다.
+   제목을 선언한 창은 선언한 제목을 지킵니다. macOS에서는 실제 `NSWindow`의 `title`이 그 값입니다.
 
 #### 30.3 막대에 다 들어가지 않는 동작 (`Done`, 이슈 #639) 소유자의 위임을 받은 리더의 결정입니다.
 
@@ -3116,7 +3170,7 @@ Notification::new("세션이 끝났습니다")
 3. 같은 `key`로 두 번 보내면 알림 센터에 하나만 남고 두 번째 내용이 보입니다. `WithdrawNotification`을 보내면 사라집니다. [**논리 증명, 손 확인 대기**: `fr36_the_same_key_replaces_and_a_withdrawal_takes_it_away`, `fr36_linux_the_same_key_replaces_the_notification_it_posted`, `fr36_linux_withdrawing_closes_the_notification`. darkpyonix#141]
 4. 권한이 `NotDetermined`일 때 첫 `PostNotification`이 플랫폼의 권한 요청을 띄우고, 허락하면 그 알림이 나타나며 `NotificationPermissionChanged(Granted)`가 한 번 옵니다. 거절하면 알림이 나타나지 않고 `Denied`가 한 번 오며, 그 뒤의 `PostNotification`은 권한을 다시 묻지 않습니다. [**논리 증명, 손 확인 대기**: `fr36_the_first_post_asks_for_permission_and_a_yes_shows_it`, `fr36_a_no_drops_the_notification_reports_denied_once_and_is_never_asked_again`, `fr36_permission_is_reported_once_and_then_only_when_it_changes`, `fr36_the_application_can_ask_first_and_only_one_prompt_is_up_at_a_time`. darkpyonix#141]
 5. 창이 활성인 동안 `WhenInactive` 알림은 나타나지 않고 `Always` 알림은 나타납니다. [**논리 증명, 손 확인 대기**: `fr36_when_inactive_is_dropped_while_the_window_is_active_and_always_is_shown`. darkpyonix#141]
-6. 워커 스레드에서 `NotificationSender`로 보낸 알림이, 창이 최소화된 상태에서 1초 안에 나타납니다. 그동안 사용자 코드가 경계 함수를 부르지 않습니다. [**시험 없음**: 워커에서 `NotificationSender`로 보내는 경로를 다루는 시험이 없습니다. 최소화된 창에서 1초 안에 나타나는지는 darkpyonix#141]
+6. 워커 스레드에서 `NotificationSender`로 보낸 알림이, 창이 최소화된 상태에서 1초 안에 나타납니다. 그동안 사용자 코드가 경계 함수를 부르지 않습니다. [**논리 증명, 손 확인 대기**: 워커에서 보낸 알림이 프레임을 한 번 요청하고 다음 배치에 실리는 것은 `fr36_a_worker_notification_sender_queues_requests_a_frame_and_rides_the_next_batch`. 최소화된 창에서 1초 안에 나타나는지는 darkpyonix#141. [leader 승인] (darkpyonix leader, 2026-12-28, #29)]
 7. 번들 식별자가 없는 실행(JVM 개발 셸)에서 권한 상태가 `Unsupported`이고, `PostNotification`이 프로세스를 죽이지 않으며 `ProtocolError`를 내지 않습니다. [**증명됨**: `fr36_a_run_that_cannot_show_notifications_says_so_and_carries_on`, `fr36_linux_a_session_with_a_daemon_is_granted_and_one_without_is_unsupported`]
 8. iOS와 Android에서 프로세스가 없을 때 알림을 눌러 앱이 시작되면, `NotificationActivated`가 `compose_rust_host_init` 다음의 첫 이벤트로 옵니다. 수동 확인입니다. [**논리 증명, 손 확인 대기**: `fr36_a_press_that_started_the_application_is_the_first_event_after_init`, `fr36_the_generated_activity_hands_notification_presses_to_the_renderer`. iOS와 Android 기기에서는 darkpyonix#141]
 9. 데스크톱 앱을 끝내면 그 앱이 띄운 알림이 알림 센터에서 사라집니다. [**논리 증명, 손 확인 대기**: `fr36_ending_the_process_takes_back_what_a_desktop_showed`, `fr36_linux_ending_the_process_closes_what_it_showed`. darkpyonix#141]
@@ -3347,6 +3401,18 @@ Notification::new("세션이 끝났습니다")
     6. 한도를 넘으면 가장 오래 안 보인 문서의 기록부터 없어진다(fr38_the_oldest_hidden_history_goes_first).
     7. 이름이 없는 편집기는 지금과 같다(fr38_an_editor_without_a_document_key_keeps_todays_behaviour).
     8. `DocumentKey`가 속성 태그 280으로 왕복한다(fr38_document_key_round_trips).
+32. **편집기의 오른쪽 버튼 메뉴 (이슈 #1301, [leader 승인] (darkpyonix leader, 2026-12-26, #1301)).** 데스크톱에서 편집기의 글을 오른쪽 버튼으로 누르면 편집기 자신의 텍스트 메뉴 하나가 뜬다. 33.1의 규칙을 그대로 따른다: 기본은 OS 메뉴이고, 앱이 표준 확장점을 덮어쓰면 앱의 것 하나이며, Linux는 디자인 시스템이 그린다. 새 API와 와이어는 없다.
+    - **항목.** 잘라내기, 복사, 붙여넣기, 전체 선택이고 단축키와 같은 동작을 부른다. 대상은 편집기의 문서와 선택이다. 쓸 수 없는 항목은 입력란과 같은 규칙으로 보인다. 선택이 비면 잘라내기와 복사를, 클립보드에 글이 없으면 붙여넣기를 쓸 수 없다.
+    - **선택.** 선택 안을 누르면 선택이 그대로이고, 밖을 누르면 캐럿이 그 자리로 간다. 메뉴 키와 Shift+F10은 캐럿 자리에서 같은 메뉴를 연다.
+    - **하나만.** 편집기를 감싼 `SelectionContainer`나 페이지의 메뉴는 뜨지 않고, 페이지의 글은 선택되지 않는다. 거터를 누르면 텍스트 메뉴가 없다.
+    - **앱의 메뉴.** `ContextMenu` 종류의 `CodePointer`를 Host가 소비하면 아무 메뉴도 뜨지 않고 선택도 그대로다(21번).
+    - **닫기.** Escape와 바깥 누름이 메뉴를 닫고 포커스는 편집기에 남는다.
+    1. 오른쪽 버튼, 전체 선택, 오른쪽 버튼, 복사 뒤 클립보드가 문서 전체다(fr38_the_editors_menu_copies_the_whole_document).
+    2. `SelectionContainer` 안의 편집기에서 메뉴 요청이 하나이고 바깥 글의 선택이 없다(fr38_an_editor_in_a_selection_area_asks_for_one_menu).
+    3. 선택 안을 누르면 선택이 남고, 밖을 누르면 캐럿이 옮겨진다(fr38_a_secondary_press_keeps_the_selection_it_lands_in).
+    4. 빈 선택과 빈 클립보드에서 쓸 수 있는 항목이 입력란과 같다(fr38_the_editors_menu_enables_what_a_field_does).
+    5. Host가 소비한 `ContextMenu`는 메뉴도 선택 변화도 만들지 않는다(fr38_a_consumed_context_menu_shows_none).
+    6. Escape로 닫은 뒤 친 글자가 편집기에 들어간다. 실제 OS 메뉴는 화면에서 확인한다.
 
 #### 38.9 추가 기능의 와이어 (소유자 승인 2026-10-25, 이슈 #30)
 
@@ -3790,14 +3856,31 @@ TextField!(value, on_change, label = || Text("이름"), single_line = true);    
   `localhost`의 출처만 허용한다. 허용 밖으로의 이동과 새 창 요청은 막고, 막은 것은 `WebScreenError`가 아니라
   로그 한 줄로 남긴다. `loopback_only`가 true인데 `url`이 루프백이 아니면 열지 않고
   `WebScreenError::OriginNotAllowed`를 돌려준다.
-- **경계.** 런처와 `:web` 프로세스 사이는 Android의 바인더 하나(`Messenger`)로 열기, 닫기, 닫힘 신호만 오간다.
+- **막은 링크를 앱에 알림 ([leader], 2027-01-02, 요청: Ember #1701).** 핸들의 `on_blocked(FnMut(&WebScreenBlocked))`는
+  페이지가 허용 밖으로 이동하려다 막힐 때(링크, 스크립트, 리다이렉트)와 새 창을 청할 때마다 불린다. 앱은 이것으로 링크를
+  시스템 브라우저에서 열 수 있다. 툴킷은 스스로 아무것도 열지 않는다.
+  - `WebScreenBlocked`는 `url`(주소 전체), `new_window`(새 창 요청인지), `by_user`(사용자가 누른 것인지)를 갖는다.
+    새 창은 어느 출처든 열리지 않으므로 허용한 출처의 새 창 요청도 알린다.
+  - 주소는 페이지가 정한 값이라 믿을 수 없다. 스크립트도 이동을 시킬 수 있으므로, 앱이 열기 전에 `by_user`와 주소를
+    확인해야 한다는 것을 API 문서에 적는다.
+  - 프레임 안의 이동과 폼의 전송은 막기만 하고 알리지 않는다. 프레임은 사용자가 보던 페이지의 이동이 아니고, 폼은 주소만으로
+    다시 보낼 수 없다.
+  - 핸들러는 닫힘 신호처럼 다음 프레임에, 앱이 웹 화면 뒤에 가려 있어도 불린다. 한 프레임 전에 16개까지만 쌓고, 길이가
+    65,536자를 넘는 주소는 알리지 않는다. 페이지가 앱을 알림으로 덮지 못하게 하기 위해서다. 넘친 것은 로그에만 남는다.
+- **경계.** 런처와 `:web` 프로세스 사이는 Android의 바인더 하나(`Messenger`)로 열기, 닫기, 닫힘 신호와 막은 링크의 알림만 오간다.
   페이지와 앱의 데이터는 이 길로 오가지 않는다. 데이터는 앱이 루프백에 연 서버로 간다(Ember의 설계).
   새 `compose_rust_host_*`/`compose_rust_renderer_*` 함수는 없다. 여는 요청은 Host의 Android 연결층이
   JNI 없이 크레이트의 Kotlin을 부르는 기존 길(FR-7 생성 심)로 간다. 생성 심에 항목을 더해야 하면 그 항목이
   이 요구의 일부다.
+- **런처를 얼리지 않음 ([leader 승인], 2027-01-02).** 웹 화면은 떠 있는 동안 런처 프로세스의 서비스에 묶여 런처가
+  얼지 않게 한다. Android는 화면에 보이지 않는 프로세스를 10초쯤 뒤에 얼리고, 페이지를 주는 서버가 그 안에 있다.
+  이 연결로는 아무것도 오가지 않는다. 대신 웹 화면이 보이는 동안 런처가 계속 돌아 배터리를 더 쓴다. 화면이 닫히면
+  연결도 끊는다.
 - **뒤로 가기.** 웹뷰가 뒤로 갈 기록이 있으면 페이지 안에서 뒤로 가고, 없으면 Activity를 끝내고 `Back`을 보낸다.
 - **수명.** 런처 Activity가 끝나면 웹 화면도 끝나고 `Closed`가 온다. `:web` 프로세스가 죽으면(`onRenderProcessGone`
   이나 프로세스 종료) 런처는 `ProcessGone`을 받고, 런처는 영향을 받지 않는다.
+  이미 닫혔거나 프로세스가 죽은 화면의 `close()`는 조용히 무시하고, 닫힘 신호는 화면마다 한 번만 온다
+  ([leader 승인] (darkpyonix leader, 2026-12-26, #1180)).
 - **iOS.** 같은 API의 iOS 쪽은 별도 이슈로 뒤따른다(iOS는 별도 프로세스를 앱이 만들 수 없으므로 같은 프로세스의
   모달 화면이 된다). 이 절은 Android만 정한다.
 
@@ -3818,6 +3901,14 @@ TextField!(value, on_change, label = || Text("이름"), single_line = true);    
    (fr92_android_second_open_reuses_the_screen).
 7. 기능 `webview`를 끈 빌드에는 `open_web_screen`이 없고, 매니페스트에 `WebScreenActivity`가 병합되지 않는다
    (fr92_android_web_screen_absent_without_the_feature).
+8. `:web` 프로세스가 죽은 화면과 이미 닫힌 화면의 `close()`는 아무것도 하지 않고, `on_closed`는 한 번만 불린다
+   (fr92_closing_a_web_screen_that_ended_does_nothing).
+9. 웹 화면이 런처를 덮은 채 15초가 지나도 런처 프로세스가 2초 넘게 멈추지 않고 페이지가 서버의 답을 받는다
+   (fr92_android_the_application_runs_on_behind_a_web_screen).
+10. 페이지가 허용 밖으로 이동하려다 막히면 그 주소가 한 번 알려지고, `target="_blank"` 링크를 누르면 창이 열리지 않은 채
+    `new_window`와 `by_user`가 true로 알려진다. 프레임과 폼이 막힌 것은 알려지지 않는다(fr92_android_a_blocked_link_is_reported).
+11. 핸들러는 다음 프레임에 차례대로 불리고, 핸들러 안에서 화면을 닫을 수 있으며, 닫힘보다 먼저 온 알림은 닫힘 신호보다
+    먼저 전해진다. 쌓이는 알림은 16개를 넘지 않는다(fr92_a_web_screen_reports_what_it_blocked).
 
 
 ### FR-91 앱 수준의 뒤로 가기: `BackRequested` (`Agreed`, 이슈 #302, [leader, 2026-11-22])
@@ -6334,8 +6425,9 @@ ScrollColumn(
 13. 없는 노드는 `UNKNOWN_NODE`, `Box`에 온 명령은 `NOT_NATIVE_VIEW`, 이미 붙은 핸들은 `NATIVE_VIEW_REJECTED`, 슬롯이 없는 창의 `AttachNativeView`는 `NATIVE_VIEW_UNSUPPORTED`로 보고되고, 같은 배치의 나머지 레코드는 적용되며 프로세스는 계속 돕니다(시험 이름 fr81_native_view_errors_are_protocol_errors). [**증명됨**: `fr81_native_view_errors_are_protocol_errors`, macOS Kotlin/Native, #698]
 14. 손으로 하는 확인(§6과 같이 자동화할 수 없음): 붙인 `NSTextField`에 한국어 IME로 조합하면 조합과 후보 창이 그 필드에 나타나고 Compose의 필드에는 아무것도 들어가지 않습니다. 포커스를 장면에 돌리면 Compose 필드의 IME가 그대로 동작합니다. [**손 확인 대기**: 소유자 확인 항목(darkpyonix#141)]
 15. 성능: `NativeView` 넷을 둔 창에서 스크롤하는 동안의 프레임 시간이 그것이 없는 같은 창보다 NFR-9의 예산(10%) 안에서 늘고, 측정값을 이 항목 옆에 적습니다(시험 이름 fr81_native_views_stay_inside_the_frame_budget). [**증명됨**: `fr81_native_views_stay_inside_the_frame_budget`, macOS Kotlin/Native, #698]
-    - 측정값(2026-11-16, macOS arm64, 창 핀 a187dd1e, 디버그 빌드, 다섯 번 실행): 뷰가 없을 때 프레임 시간 1.34~1.43ms, 뷰 넷일 때 1.47~1.51ms입니다. 뷰 넷의 비용은 프레임당 0.08~0.14ms이고, 허용치(뷰 없는 값의 10% + 0.05ms)까지 가장 가까웠던 실행의 여유는 0.04ms입니다. 여유가 얇으므로 이 시험이 다시 실패하면 잡음이 아니라 비용이 늘어난 것으로 읽습니다. 같은 기기가 평소 부하를 받는 상태에서(2026-11-16, 두 커밋에서 서른 쌍) 뷰 넷의 비용은 프레임당 평균 0.166ms이고, 이때 뷰 없는 프레임 시간은 평균 1.92ms, 허용치는 0.242ms입니다. 한 쌍의 차이는 약 0.3ms씩 흔들리고, 두 화면을 재는 순서에 따른 차이는 없습니다([leader, provisional] (darkpyonix leader, 2026-11-16)).
-    - #855의 비교(2026-11-19, macOS arm64, 디버그 빌드, 같은 기기와 같은 세션, 부하가 큰 상태): 고치기 전(창 핀 146d920b)의 뷰 넷 비용은 프레임당 0.132ms(표준오차 0.025ms), 뷰 없는 프레임 시간 1.757ms, 허용치 0.225ms입니다. 고친 뒤(창 핀 07ab59eb, 위치만 바뀐 뷰는 `setFrameOrigin:`으로 옮기고 위에 가린 것이 없으면 구멍 목록을 만들지 않음)는 0.138ms(표준오차 0.025ms), 1.732ms, 허용치 0.223ms입니다. 차이는 잡음 안에 있어 줄었다고 볼 수 없습니다. 포크의 측정에서 줄어든 몫은 뷰 넷에 프레임당 10~15µs로, 이 방법의 표준오차보다 작습니다. 뷰마다 드는 비용의 대부분은 뷰의 frame이 바뀔 때 AppKit이 창의 드래그 여백을 다시 계산하는 일(`_resetDragMarginsIfNeeded`)과 그에 따른 Core Animation 반영입니다. 레이어 위치만 옮기면 프레임당 29~33µs로 더 싸지만, NSView의 frame이 그려진 자리와 달라져 히트 테스트와 접근성 frame이 어긋나므로 쓰지 않습니다([leader, provisional] (darkpyonix leader, 2026-11-19)).
+    - **측정값(2026-12-27, CI 실행 52161807056, 프레임마다 더해진 시간).** macOS -0.103 ms(표준 오차 0.246, 허용 0.452), Linux -0.002 ms(0.022, 허용 0.117), Windows 0.035 ms(0.030, 허용 0.123), 웹 0.053 ms(0.020, 허용 0.096)입니다. Linux, Windows, 웹의 시험(`fr81_native_views_stay_inside_the_frame_budget_linux`, `_windows`, `_web`)은 CI에서 값을 기록만 하고 판정하지 않습니다. Android와 iOS는 아직 재지 않았습니다(#932).
+    - 측정값(2026-11-16, macOS arm64, 창 핀 a187dd1e, 디버그 빌드, 다섯 번 실행): 뷰가 없을 때 프레임 시간 1.34~1.43ms, 뷰 넷일 때 1.47~1.51ms입니다. 뷰 넷의 비용은 프레임당 0.08~0.14ms이고, 허용치(뷰 없는 값의 10% + 0.05ms)까지 가장 가까웠던 실행의 여유는 0.04ms입니다. 여유가 얇으므로 이 시험이 다시 실패하면 잡음이 아니라 비용이 늘어난 것으로 읽습니다. 같은 기기가 평소 부하를 받는 상태에서(2026-11-16, 두 커밋에서 서른 쌍) 뷰 넷의 비용은 프레임당 평균 0.166ms이고, 이때 뷰 없는 프레임 시간은 평균 1.92ms, 허용치는 0.242ms입니다. 한 쌍의 차이는 약 0.3ms씩 흔들리고, 두 화면을 재는 순서에 따른 차이는 없습니다([leader 승인: 기록] (darkpyonix leader, 2026-12-28, .scratch/prov/review.md)).
+    - #855의 비교(2026-11-19, macOS arm64, 디버그 빌드, 같은 기기와 같은 세션, 부하가 큰 상태): 고치기 전(창 핀 146d920b)의 뷰 넷 비용은 프레임당 0.132ms(표준오차 0.025ms), 뷰 없는 프레임 시간 1.757ms, 허용치 0.225ms입니다. 고친 뒤(창 핀 07ab59eb, 위치만 바뀐 뷰는 `setFrameOrigin:`으로 옮기고 위에 가린 것이 없으면 구멍 목록을 만들지 않음)는 0.138ms(표준오차 0.025ms), 1.732ms, 허용치 0.223ms입니다. 차이는 잡음 안에 있어 줄었다고 볼 수 없습니다. 포크의 측정에서 줄어든 몫은 뷰 넷에 프레임당 10~15µs로, 이 방법의 표준오차보다 작습니다. 뷰마다 드는 비용의 대부분은 뷰의 frame이 바뀔 때 AppKit이 창의 드래그 여백을 다시 계산하는 일(`_resetDragMarginsIfNeeded`)과 그에 따른 Core Animation 반영입니다. 레이어 위치만 옮기면 프레임당 29~33µs로 더 싸지만, NSView의 frame이 그려진 자리와 달라져 히트 테스트와 접근성 frame이 어긋나므로 쓰지 않습니다([leader 승인: 기록] (darkpyonix leader, 2026-12-28, .scratch/prov/review.md)).
     - 재는 방법: 뷰가 없는 화면을 재고 바로 이어서 뷰 넷인 화면을 재는 한 쌍을 열두 번 되풀이합니다. 비용은 쌍마다 잰 차이(뷰 넷 빼기 뷰 없음)의 평균이고, 허용치는 뷰 없는 값 평균의 10% + 0.05ms입니다. 비용에서 그 평균의 표준오차 두 배를 뺀 값이 허용치보다 크면 실패합니다. 이 방법은 기준을 프레임당 약 0.3ms의 분해능으로 확인합니다. 허용치를 그보다 적게 넘는 비용은 감당할 수 있는 표본에서 잡음과 구별되지 않습니다. 구별하려면 약 65쌍, 10분 가량의 측정이 필요합니다. 방법이 실제 비용에서 실패한다는 것은 따로 시험합니다: 뷰 넷인 화면의 스크롤 프레임마다 뷰 없는 화면만큼(0.5ms 이상)의 시간을 일부러 더하면 판정이 예산 초과로 나와야 하고, 이 시험은 CI에서도 판정합니다(시험 이름 fr81_the_frame_budget_method_catches_an_added_cost). 판정 규칙 자체는 창 없이 시험합니다(fr81_frame_budget_does_not_tell_an_overrun_inside_the_noise_from_noise_by_design 등). 어느 측정이든 프레임이 서른 장에 못 미치면 실패합니다([leader 승인] (darkpyonix leader, 2026-12-28, .scratch/prov/review.md)).
     - CI 러너에서는 두 값을 "budget not judged on CI"라는 말과 함께 찍고 판정하지 않습니다(환경 변수 `CI`가 `true`일 때). 공유 러너의 프레임 시간은 예산의 10%보다 크게 흔들립니다. 프레임이 모자라면 CI에서도 실패합니다. 예산은 개발자 기기와 병합 게이트에서 판정합니다([leader, provisional] (darkpyonix leader, 2026-11-16)).
 16. Web(헤드리스 Chromium): 등록부에 넣은 `<div>`를 붙이면 `NativeViewParent`가 `kind=Dom`, `handle=1`로 한 번 오고, 요소가 노드의 사각형을 따라 같은 프레임에 움직이며, 스크롤 밖으로 나간 절반과 위에 연 `Popover`의 둥근 구멍이 `clip-path`로 가려지고 구멍 안의 누름은 캔버스로 간다(시험 이름 fr81_web_slot_places_clips_and_holes_a_dom_element).
@@ -7451,6 +7543,8 @@ macOS의 고정분은 약 33MB이므로, **100MB가 Windows에만 있고 창을 
 둘 다 이미지를 작게 만들라는 같은 방향을 가리킵니다. **2026-09-23에 되돌린 Windows NIK 전환이
 파일 개수가 아니라 이 숫자의 레버입니다**(INTENT의 데스크톱 항목 참조). 확정하려면 `Preserve`
 없이 빌드한 이미지로 같은 측정을 해야 합니다.
+
+**앱의 아이콘 (macOS)** [leader 승인] (darkpyonix leader, 2026-12-27, #1369): macOS 렌더러는 앱의 아이콘을 한 번만 풀어, Dock이 그리는 가장 큰 크기(한 변 256픽셀)로 한 벌만 둔다. 창이 같은 그림을 그리면 그때 원래 크기로 다시 푼다.
 
 **남은 여지**: 그래픽이 약 22.5MB로 전체의 40%를 넘고 창 크기에 비례합니다. Skia와 그래픽을 합친 약 36.5MB가 Compose/Skia 프로세스의 바닥이며, 시스템 텍스트 스택을 공유하는 AppKit 앱은 지지 않는 비용입니다.
 

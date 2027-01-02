@@ -28,6 +28,7 @@ import dev.darkpyonix.composerust.runtime.rememberComposeRustHost
 import dev.darkpyonix.composerust.tooling.FakeHostConnection
 import dev.darkpyonix.composerust.ui.node.nodeTestTag
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -277,5 +278,113 @@ class MovedNodeTest {
         press(92f, 50f)
         press(110f, 50f)
         assertEquals(2, connection.events.filterIsInstance<HostEvent.Clicked>().size)
+    }
+
+    /** rotate(90deg) about the middle, as `transform` is sent. */
+    private val quarterTurn = ProtocolModifier.Transform(0f, 1f, -1f, 0f, 0f, 0f, 0.5f, 0.5f)
+
+    /** 80 by 30 dp laid out from 100, 30, so it is drawn from 125, 5 and is 30 by 80. */
+    @Test
+    fun fr55_a_turned_node_fades_when_the_mouse_is_over_what_is_drawn() = runComposeUiTest {
+        show(
+            page {
+                add(Mutation.SetModifier(PAGE, 1, ProtocolModifier.Background(Paint.Literal(-1))))
+                node(
+                    FIRST,
+                    ProtocolModifier.Offset(100f, 30f),
+                    ProtocolModifier.RequiredSize(80f, 30f),
+                    quarterTurn,
+                    ProtocolModifier.HoverStyle(null, 0f, null, 0f),
+                    ProtocolModifier.Background(Paint.Literal(0xFF000000.toInt())),
+                )
+            },
+        )
+        for ((point, expected) in listOf((105f to 45f) to true, (140f to 10f) to false)) {
+            onNodeWithTag(nodeTestTag(PAGE)).performMouseInput { moveTo(at(point.first, point.second)) }
+            waitForIdle()
+            val middle = onNodeWithTag(nodeTestTag(PAGE)).captureToImage()
+                .toPixelMap()[(140f * SCALE).toInt(), (45f * SCALE).toInt()]
+            assertEquals(expected, middle == Color.Black, "with the mouse at $point")
+        }
+    }
+
+    /** 20 by 60 dp laid out from 100, 20, drawn from 80, 40, with 12 dp more to press above and below. */
+    @Test
+    fun fr55_a_turned_nodes_touch_target_is_round_what_is_drawn() = runComposeUiTest {
+        val connection = show(
+            page {
+                add(Mutation.Create(FIRST, WidgetKind.Box))
+                add(Mutation.SetModifier(FIRST, 0, ProtocolModifier.Offset(100f, 20f)))
+                add(Mutation.SetModifier(FIRST, 1, ProtocolModifier.RequiredSize(20f, 60f)))
+                add(Mutation.SetModifier(FIRST, 2, quarterTurn))
+                add(Mutation.SetModifier(FIRST, 3, ProtocolModifier.MinTouchTarget(44f)))
+                add(Mutation.SetProp(FIRST, PropertyKind.OnClick, PropertyValue.Integer(202L)))
+                add(Mutation.Insert(PAGE, FIRST, 0))
+            },
+        )
+        press(110f, 24f)
+        assertEquals(emptyList(), connection.events.filterIsInstance<HostEvent.Clicked>(), "only the laid out box is here")
+        press(85f, 32f)
+        press(135f, 50f)
+        assertEquals(2, connection.events.filterIsInstance<HostEvent.Clicked>().size)
+    }
+
+    @Test
+    fun fr71_a_turned_node_is_found_where_it_is_drawn() = runComposeUiTest {
+        show(
+            page {
+                node(FIRST, ProtocolModifier.Offset(100f, 20f), ProtocolModifier.RequiredSize(20f, 60f), quarterTurn)
+                add(Mutation.SetProp(FIRST, PropertyKind.OnKeyDown, PropertyValue.Integer(302L)))
+            },
+        )
+        val box = onNodeWithTag(nodeTestTag(FIRST)).fetchSemanticsNode().boundsInRoot
+        assertNear(80f * SCALE, box.left, "left")
+        assertNear(40f * SCALE, box.top, "top")
+        assertNear(140f * SCALE, box.right, "right")
+        assertNear(60f * SCALE, box.bottom, "bottom")
+    }
+
+    /** `overflow: hidden` with a radius: the corner that is cut away is not the node. */
+    @Test
+    fun fr46_a_corner_that_is_cut_away_hears_nothing() = runComposeUiTest {
+        val connection = show(
+            page {
+                node(
+                    FIRST,
+                    ProtocolModifier.Offset(100f, 10f),
+                    ProtocolModifier.RequiredSize(80f, 80f),
+                    ProtocolModifier.CornerEach(40f, 40f, 40f, 40f),
+                    ProtocolModifier.Clip(true),
+                    click = false,
+                )
+            },
+        )
+        press(103f, 13f)
+        assertEquals(emptyList(), connection.pointers(PointerKind.Down))
+        press(140f, 50f)
+        val down = connection.pointers(PointerKind.Down).single()
+        assertNear(40f, down.x, "x")
+        assertNear(40f, down.y, "y")
+    }
+
+    /** 100 dp wide in a parent of 50, so 25 stick out on either side. */
+    @Test
+    fun fr46_a_node_larger_than_its_parent_hears_all_over() = runComposeUiTest {
+        val connection = show(
+            page {
+                add(Mutation.Create(LAST, WidgetKind.Box))
+                add(Mutation.SetModifier(LAST, 0, ProtocolModifier.Offset(100f, 10f)))
+                add(Mutation.SetModifier(LAST, 1, ProtocolModifier.RequiredSize(50f, 50f)))
+                add(Mutation.Insert(PAGE, LAST, 0))
+                add(Mutation.Create(FIRST, WidgetKind.Box))
+                add(Mutation.SetModifier(FIRST, 0, ProtocolModifier.RequiredSize(100f, 20f)))
+                add(Mutation.SetProp(FIRST, PropertyKind.OnPointer, PropertyValue.Integer(102L)))
+                add(Mutation.SetProp(FIRST, PropertyKind.PointerKinds, PropertyValue.Integer(POINTER_KINDS)))
+                add(Mutation.Insert(LAST, FIRST, 0))
+            },
+        )
+        press(80f, 20f)
+        press(170f, 20f)
+        assertEquals(listOf(5, 95), connection.pointers(PointerKind.Down).map { it.x.roundToInt() })
     }
 }

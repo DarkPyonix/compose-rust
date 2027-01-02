@@ -4,6 +4,7 @@ import dev.darkpyonix.composerust.foundation.leavingOverlays
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import dev.darkpyonix.composerust.foundation.behindModal
 
@@ -102,15 +103,31 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import dev.darkpyonix.composerust.design.HostPlatform
 
 /**
- * The press a `WindowDrag(false)` node saw, as pointer id and uptime. Two fields rather than
- * a pair, so marking a press allocates nothing.
+ * The press a `WindowDrag(false)` node saw, and the press the window was last given, each as
+ * pointer id and uptime. Fields rather than pairs, so marking a press allocates nothing.
  */
 internal class WindowDragExclusion {
     var downId: Long = -1L
     var downUptime: Long = -1L
+    private var givenId: Long = -1L
+    private var givenUptime: Long = -1L
     fun mark(id: Long, uptime: Long) { downId = id; downUptime = uptime }
     fun clear() { downId = -1L; downUptime = -1L }
     fun isMarked(id: Long, uptime: Long): Boolean = downId == id && downUptime == uptime
+
+    /**
+     * Whether this press has not been given to the window yet, and records that it now is.
+     *
+     * A press can lie in the caption strip and on a `WindowDrag` node at once, and both would
+     * give it to the window. The window counts the presses it is given to tell a double
+     * click, so the same press given twice would be one.
+     */
+    fun give(id: Long, uptime: Long): Boolean {
+        if (givenId == id && givenUptime == uptime) return false
+        givenId = id
+        givenUptime = uptime
+        return true
+    }
 }
 internal val LocalWindowDragExclusion = staticCompositionLocalOf<WindowDragExclusion?> { null }
 
@@ -686,15 +703,10 @@ fun ComposeRustContent(
      * for all of them (the window manager's `awaitFrame`), not once per window.
      */
     windowNodeId: Int = 0,
-    /**
-     * Called when the opening `TopAppBar` carries a non-empty title so the platform window can
-     * mirror it into the system caption.
-     */
-    onCaptionTitle: (String) -> Unit = {},
 ) {
     if (windowNodeId != 0) {
         CompositionLocalProvider(LocalWindowNodeId provides windowNodeId) {
-            ComposeRustContent(host, modifier, caption, 0, onCaptionTitle)
+            ComposeRustContent(host, modifier, caption)
         }
         return
     }
@@ -720,12 +732,6 @@ fun ComposeRustContent(
     ) {
         ZoomReporter(host, zoom)
         DensityReporter(host)
-        val captionTitle = host.table.openingBarTitle(host.table.roots)
-        LaunchedEffect(captionTitle) {
-            if (captionTitle != null) {
-                onCaptionTitle(captionTitle)
-            }
-        }
         // `onKeyEvent` rather than the preview: it runs after everything inside has had the
         // key, so a key the application consumed never reaches it.
         ComposeRustTree(
@@ -1204,19 +1210,29 @@ private fun ComposeRustTree(
     val dragExclusion = remember { WindowDragExclusion() }
     // The platform views of this window, and the surfaces drawn above them.
     val nativeViews = dev.darkpyonix.composerust.foundation.rememberNativeViews(host.table, windowNodeId, host)
-    val dragStrip = if (caption.fullSize && caption.height > 0.dp) Modifier.pointerInput(caption.height, dragWindow) {
+    // The strip the window buttons sit in is the window's title bar wherever nothing took the
+    // press, whether the page runs under it or a bar fills it. The window is never left to
+    // find those presses itself: it cannot tell a button in the bar from the bar.
+    //
+    // A mouse press there is given to the window at once. The window moves with it when the
+    // pointer goes, from the point that was pressed, and answers a double click as its title
+    // bars do, which it can only do if it hears every press. A finger's press may still become
+    // a scroll of what lies under the strip, so it is given only once it has gone further than
+    // a tap does with nothing having taken it.
+    val dragStrip = if ((caption.fullSize || barIsCaption) && caption.height > 0.dp) Modifier.pointerInput(caption.height, dragWindow) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
             if (!down.isConsumed && !dragExclusion.isMarked(down.id.value, down.uptimeMillis) && down.position.y < caption.height.toPx()) {
-                while (true) {
+                var given = down.type == PointerType.Mouse
+                while (!given) {
                     val change = awaitPointerEvent(PointerEventPass.Final).changes.firstOrNull { it.id == down.id } ?: break
                     if (change.isConsumed || !change.pressed) break
                     if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
                         change.consume()
-                        dragWindow()
-                        break
+                        given = true
                     }
                 }
+                if (given && dragExclusion.give(down.id.value, down.uptimeMillis)) dragWindow()
             }
         }
     } else Modifier
@@ -1509,14 +1525,31 @@ internal fun NodeTable.openingTopBar(roots: List<Int>): Int? {
 }
 
 /**
- * The non-empty title declared on the page's opening `TopAppBar`, or null when there is no
- * opening bar or its title is blank.
+ * What a window drawing [roots] is called: the title the application [declared] for it, or
+ * the title of the `TopAppBar` its content opens with, or an empty text where there is neither.
+ *
+ * The bar draws its own title, so a window that names itself nowhere else would be listed
+ * without a name, by Mission Control, the window menu and the taskbar alike.
  */
-internal fun NodeTable.openingBarTitle(roots: List<Int>): String? {
-    val barId = openingTopBar(roots) ?: return null
-    val title = node(barId)?.text(PropertyKind.Text).orEmpty()
-    return title.ifEmpty { null }
+internal fun NodeTable.windowTitle(declared: String, roots: List<Int>): String = declared.ifEmpty {
+    openingTopBar(roots)?.let { node(it)?.text(PropertyKind.Text) }.orEmpty()
 }
+
+/** The title of the one window of a single window application (see [NodeTable.windowTitle]). */
+internal fun ComposeRustHost.windowTitle(): String =
+    table.windowTitle(table.window?.title.orEmpty(), table.roots).ifEmpty { UNNAMED_WINDOW }
+
+/**
+ * Hands [setTitle] the window's [title], now and whenever it changes. Read as a snapshot, so
+ * a new title does not recompose the window's content.
+ */
+@Composable
+internal fun FollowWindowTitle(title: () -> String, setTitle: (String) -> Unit) {
+    LaunchedEffect(Unit) { snapshotFlow(title).collect { setTitle(it) } }
+}
+
+/** What a window is listed as when neither the application nor its bar names it. */
+internal const val UNNAMED_WINDOW = "compose-rust"
 
 /**
  * True when the first thing the tree draws is an HTML island, followed through the same

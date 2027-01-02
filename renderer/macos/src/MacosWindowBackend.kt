@@ -4,6 +4,7 @@ package dev.darkpyonix.composerust.ui.platform
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableIntStateOf
+import dev.darkpyonix.composerust.runtime.UNNAMED_WINDOW
 import dev.darkpyonix.composerust.runtime.Zoom
 import dev.darkpyonix.composerust.runtime.platformZoomLevelStore
 import dev.darkpyonix.composerust.protocol.ColorScheme
@@ -20,8 +21,6 @@ import platform.AppKit.NSApplication
 import platform.AppKit.NSApplicationDelegateProtocol
 import platform.AppKit.NSApplicationTerminateReply
 import platform.AppKit.NSEvent
-import platform.AppKit.NSEventTypeLeftMouseDown
-import platform.Foundation.NSProcessInfo
 import platform.AppKit.NSScreen
 import platform.AppKit.NSWindow
 import kotlinx.cinterop.ObjCAction
@@ -56,7 +55,6 @@ import platform.darwin.NSObject
 // torn-off window is being dragged. The events a window hears no longer wait for a turn: the
 // window hands them to its scene from its event handlers.
 
-private const val DEFAULT_TITLE = "compose-rust"
 private const val DEFAULT_WIDTH = 520
 private const val DEFAULT_HEIGHT = 360
 
@@ -172,7 +170,7 @@ class MacosWindowBackend(
         val x = config.x
         val y = config.y
         val created = MacosWindow(
-            name = config.title.ifEmpty { DEFAULT_TITLE },
+            name = config.title.ifEmpty { UNNAMED_WINDOW },
             width = if (config.width > 0f) wholePoints(config.width) else DEFAULT_WIDTH,
             height = if (config.height > 0f) wholePoints(config.height) else DEFAULT_HEIGHT,
             minimumSize = contentMinimum(wholePoints(config.minWidth), wholePoints(config.minHeight)),
@@ -197,6 +195,7 @@ class MacosWindowBackend(
         if (content != null) {
             created.leaveRightClickMenuToCompose()
             created.setRendererContent(content)
+            created.routeFileDrops { slot.nodeId }
             created.listenForReader()
             val previousOnFrameDrawn = created.onFrameDrawn
             created.onFrameDrawn = { width, height ->
@@ -366,7 +365,7 @@ internal class MacosPlatformWindow(
     }
 
     override fun setTitle(title: String) {
-        if (!closed) native.setTitle(title)
+        if (!closed) native.setTitle(title.ifEmpty { UNNAMED_WINDOW })
     }
 
     override fun setMinimumSize(width: Float, height: Float) {
@@ -626,27 +625,6 @@ internal fun topLeftToAppKit(x: Double, y: Double) =
     flipPoint(x, y, primaryScreenHeight()).let { CGPointMake(it.first, it.second) }
 
 /**
- * Starts the system window drag for [window] from the pointer's current place.
- *
- * `performWindowDragWithEvent` wants the mouse down that begins the drag. By the time the
- * pointer handler runs, that event has been consumed, so a left mouse down is built at the
- * pointer's place in the window instead; the system only reads its place and window.
- */
-internal fun beginMacosWindowDrag(window: NSWindow) {
-    val event = NSEvent.mouseEventWithType(
-        type = NSEventTypeLeftMouseDown,
-        location = window.mouseLocationOutsideOfEventStream,
-        modifierFlags = 0u,
-        timestamp = NSProcessInfo.processInfo.systemUptime,
-        windowNumber = window.windowNumber,
-        context = null,
-        eventNumber = 0,
-        clickCount = 1,
-        pressure = 1.0f,
-    ) ?: return
-    window.performWindowDragWithEvent(event)
-}
-
 /**
  * Leaves the right-click menu to Compose. The text field's menu is already an `NSMenu` here,
  * the system's own, and an application that sets `LocalTextContextMenu` or
