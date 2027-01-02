@@ -33,7 +33,18 @@
 name: Memory report
 
 on:
-  workflow_call: {}
+  workflow_call:
+    inputs:
+      variant:
+        # Another version of the renderer built and measured beside this branch's, and the
+        # commit it is at. Its artifacts carry the name.
+        description: The name of the version
+        type: string
+        default: ''
+      ref:
+        description: The commit to build and measure
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -53,11 +64,15 @@ env:
 jobs:
   linux:
     name: Blank window memory (Linux, x64)
+    # The third version changes the Windows window only.
+    if: inputs.variant != 'one-device'
     runs-on: ubuntu-latest
     # The renderer build is most of it; Compose from source on a cache miss is the rest.
     timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
 
       - uses: ./.github/actions/maven-mirror
 
@@ -181,7 +196,7 @@ jobs:
           {
             cat "$out/summary.md"
             echo "Xvfb has no graphics card: GL is Mesa's software rasteriser, so no driver memory is counted."
-            echo "Commit ${{ github.sha }}, runner $(lsb_release -ds 2>/dev/null || uname -sr)."
+            echo "Version ${{ inputs.variant || 'base' }}, commit $(git rev-parse HEAD), runner $(lsb_release -ds 2>/dev/null || uname -sr)."
             echo
             if [[ -s "$out/smaps-launch-1.txt" ]]; then
               echo "<details><summary>Largest mappings by PSS, launch 1 at its last reading</summary>"
@@ -197,7 +212,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: memory-report-linux-x64
+          name: memory-report-linux-x64${{ inputs.variant && format('-{0}', inputs.variant) || '' }}
           path: ${{ runner.temp }}/memory-report/
           if-no-files-found: ignore
           retention-days: 30
@@ -224,6 +239,8 @@ jobs:
           git config --global core.longpaths true
 
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
 
       - name: Install the Rust toolchain
         run: rustup toolchain install "$RUST_TOOLCHAIN_WINDOWS" --profile minimal && rustup default "$RUST_TOOLCHAIN_WINDOWS"
@@ -233,7 +250,7 @@ jobs:
         # the release build the windows-x64 release asset is packaged from.
         uses: actions/download-artifact@v4
         with:
-          name: windows-static-renderer-kit
+          name: windows-static-renderer-kit${{ inputs.variant && format('-{0}', inputs.variant) || '' }}
           path: renderer/build/windows
 
       - name: Enter the Visual Studio developer environment
@@ -263,6 +280,7 @@ jobs:
           done
 
       - name: Build the graphics cost program
+        if: inputs.variant == ''
         shell: pwsh
         run: |
           cl /nologo /EHsc /O2 /Fo"$env:RUNNER_TEMP\" /Fe"$env:RUNNER_TEMP\windows-graphics-cost.exe" renderer/desktop/scripts/windows-graphics-cost.cpp `
@@ -270,6 +288,7 @@ jobs:
           exit $LASTEXITCODE
 
       - name: Measure what each part of the window's graphics costs
+        if: inputs.variant == ''
         shell: pwsh
         # As the window makes them, then without one of them at a time.
         run: |
@@ -287,6 +306,7 @@ jobs:
           }
 
       - name: Measure the other ways to show a window, each without the others
+        if: inputs.variant == ''
         shell: pwsh
         # Each in a process of its own, at the blank window's size at 100% and at 200%.
         run: |
@@ -304,7 +324,7 @@ jobs:
           exit $failed
 
       - name: Receive the programs of the memory floor
-        if: always()
+        if: always() && inputs.variant == ''
         # Built beside the kit, from the same pieces (windows-static.yml).
         uses: actions/download-artifact@v4
         with:
@@ -312,7 +332,7 @@ jobs:
           path: ${{ runner.temp }}/memory-floor
 
       - name: Measure from an empty window up, one part at a time
-        if: always()
+        if: always() && inputs.variant == ''
         shell: pwsh
         run: |
           ./renderer/desktop/memory-floor/measure.ps1 -Programs "$env:RUNNER_TEMP/memory-floor" `
@@ -362,7 +382,7 @@ jobs:
           exit $failed
 
       - name: Measure Ember 0.6.0 as it was published, with its demo data
-        if: always()
+        if: always() && inputs.variant == ''
         shell: pwsh
         run: |
           $zip = 'ember-app-v0.6.0-windows-x86_64.zip'
@@ -412,14 +432,14 @@ jobs:
             cat "$out/floor/frames.txt" || true
             echo '```'
             echo "The runner draws with WARP, Windows' software adapter, so nothing here is a graphics card's driver or memory."
-            echo "Commit ${{ github.sha }}."
+            echo "Version: ${{ inputs.variant || 'base' }}, commit $(git rev-parse HEAD). Runner image ${ImageOS:-?} ${ImageVersion:-?}, $(nproc) processors."
           } | tee "$out/summary.md" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Keep every sample
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: memory-report-windows-x64
+          name: memory-report-windows-x64${{ inputs.variant && format('-{0}', inputs.variant) || '' }}
           path: ${{ runner.temp }}/memory-report/
           if-no-files-found: ignore
           retention-days: 30
