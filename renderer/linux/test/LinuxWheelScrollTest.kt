@@ -201,6 +201,7 @@ class LinuxWheelScrollTest {
             val id = FIRST_ITEM + index
             addAll(box(id, COLUMN_W, ITEM_H, if (index % 2 == 0) 0xFF0000E0.toInt() else 0xFF8080FF.toInt()))
             add(Mutation.SetProp(id, PropertyKind.ItemKey, PropertyValue.Text("item-$index")))
+            add(Mutation.SetProp(id, PropertyKind.ItemIndex, PropertyValue.Integer(index.toLong())))
             add(Mutation.Insert(LAZY, id, index))
         }
         // Applied once each container has been measured.

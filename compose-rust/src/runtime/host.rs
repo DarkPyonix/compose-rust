@@ -491,9 +491,15 @@ fn deliver(
         (EventCallback::Value(handler), EventPayload::NativeViewFocus { focused }) => {
             (*handler.borrow_mut())(if *focused { 1.0 } else { 0.0 })
         }
-        (EventCallback::Range(handler), EventPayload::RangeRequested { start, count }) => {
-            (*handler.borrow_mut())(RangeRequest::new(*start, *count))
-        }
+        (
+            EventCallback::Range(handler),
+            EventPayload::RangeRequested {
+                start,
+                count,
+                first_visible,
+                focused,
+            },
+        ) => (*handler.borrow_mut())(RangeRequest::new(*start, *count, *first_visible, *focused)),
         (EventCallback::Files(handler), EventPayload::FilesDropped(paths)) => {
             (*handler.borrow_mut())(crate::FileDrop::new(paths))
         }
@@ -557,6 +563,11 @@ fn deliver(
         }
         (EventCallback::MediaError(handler), payload @ EventPayload::MediaError { .. }) => {
             if let Some(failure) = crate::ui::MediaFailure::from_payload(payload) {
+                (*handler.borrow_mut())(failure);
+            }
+        }
+        (EventCallback::ImageError(handler), payload @ EventPayload::ImageError { .. }) => {
+            if let Some(failure) = crate::ui::ImageFailure::from_payload(payload) {
                 (*handler.borrow_mut())(failure);
             }
         }

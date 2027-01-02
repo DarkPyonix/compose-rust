@@ -51,7 +51,8 @@ class LongWordTest {
             Density(1f),
         )
         val layout = drawnLayout(WORD)
-        assertEquals(LONG_WORD.length, layout.getLineEnd(layout.lineCount - 1), "every letter is laid out")
+        val laidOut = layout.layoutInput.text.text
+        assertEquals(laidOut.length, layout.getLineEnd(layout.lineCount - 1), "every letter is laid out")
         assertTrue(layout.lineCount > 1, "a word no layout can hold is broken into lines")
         if (wraps) {
             val widest = (0 until layout.lineCount).maxOf { layout.getLineRight(it) }
@@ -60,7 +61,7 @@ class LongWordTest {
         val spoken = onNodeWithTag(nodeTestTag(WORD), useUnmergedTree = true).fetchSemanticsNode().config
             .getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }
         assertEquals(LONG_WORD, spoken, "the string is the one the Host sent")
-        assertEquals(LONG_WORD, layout.layoutInput.text.text, "and nothing is put into the text that is copied")
+        assertEquals(LONG_WORD, laidOut.filter { it != '\u200B' }, "and only breaks are put into what is laid out")
     }
 
     private fun holder(widget: WidgetKind) = listOf(
@@ -123,6 +124,29 @@ class LongWordTest {
         assertTrue(narrowest.width in 1f..100f, "the narrowest is about a letter, got ${narrowest.width}")
         assertTrue(widest.width <= WIDEST, "the widest is a width a layout can hold, got ${widest.width}")
         assertTrue(line.width <= WIDEST, "also for text that does not wrap, got ${line.width}")
+    }
+
+    /**
+     * Four times the letters take about four times as long, drawn or measured, and not sixteen.
+     * A ratio and not a number of milliseconds, which a slow machine would change.
+     */
+    @Test
+    fun nfr9_the_time_a_long_word_takes_does_not_grow_with_its_square() = runComposeUiTest {
+        startHost(FakeHostConnection(listOf(Mutation.Create(PAGE, WidgetKind.Column))), Density(1f))
+        fun timed(letters: Int, constraint: Int): Long = (1..3).minOf {
+            val word = "aGVsbG8w".repeat(letters / 8)
+            val started = System.nanoTime()
+            val (_, results) = measure(MeasureRequests().text(word, constraint = constraint, width = 400f))
+            assertTrue(results.single().lineCount > 1, "the word is broken into lines")
+            System.nanoTime() - started
+        }
+        for (constraint in listOf(MeasureRecords.CONSTRAINT_AT_MOST, MeasureRecords.CONSTRAINT_MIN_CONTENT)) {
+            timed(60_000, constraint) // the font and the classes are loaded here
+            val short = timed(60_000, constraint)
+            val long = timed(240_000, constraint)
+            println("nfr9 long word, constraint $constraint: ${short / 1_000_000} ms for 60,000 letters, ${long / 1_000_000} ms for 240,000")
+            assertTrue(long < short * 9, "240,000 letters took $long ns, 60,000 took $short ns")
+        }
     }
 
     /** A long answer is taller than a layout constraint can hold. The box the Host sized for it is drawn. */

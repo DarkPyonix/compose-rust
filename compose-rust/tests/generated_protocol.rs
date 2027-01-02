@@ -143,8 +143,8 @@ fn fr12_keydown_roundtrips_through_vectors() {
 #[test]
 fn fr8_range_requested_roundtrips_through_vectors() {
     let bytes = include_bytes!("vectors/events.bin");
-    let range_requested = &bytes[162..186];
-    assert_eq!(&range_requested[0..4], &[7, 0, 24, 0]);
+    let range_requested = &bytes[162..194];
+    assert_eq!(&range_requested[0..4], &[7, 0, 32, 0]);
 
     let expected = HostEvent::new(
         10,
@@ -152,6 +152,8 @@ fn fr8_range_requested_roundtrips_through_vectors() {
         EventPayload::RangeRequested {
             start: 100,
             count: 20,
+            first_visible: 104,
+            focused: Some(3),
         },
     );
     assert_eq!(decode_event(range_requested).unwrap(), expected);

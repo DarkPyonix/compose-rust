@@ -51,7 +51,7 @@ const TAG_EDIT_CODE_GROUP: u16 = 28;
 /// the reference to the edits.
 const EDIT_CODE_GROUP_LEN: usize = 24;
 const TAG_SET_SCROLL_OFFSET: u16 = 30;
-/// 9 u16 fields (18 bytes) + 1 u16 reserved (2 bytes) + 1 u32 scrim (4 bytes) = 24 bytes.
+/// Every field of the overlay tokens and the bytes kept in reserve.
 const OVERLAY_TOKENS_PAYLOAD_LEN: usize = 56;
 /// What `toast_border_width` is sent as when the design system keeps its own line.
 const TOAST_BORDER_DESIGN_SYSTEM: u16 = u16::MAX;
@@ -149,6 +149,10 @@ const TAG_MEDIA_ACTION: u16 = 49;
 /// `MediaAction` in full: the 4 byte head, the node, the operation, a reserved half word, a
 /// reserved word, and the position as an `i64` on an eight byte boundary.
 const MEDIA_ACTION_LEN: usize = 24;
+const TAG_REGISTER_STATIC_FONT: u16 = 50;
+/// `RegisterStaticFont` in full: the 4 byte head, the asset id, the address as a `u64` on an
+/// eight byte boundary, the length and a reserved word.
+const REGISTER_STATIC_FONT_LEN: usize = 24;
 /// The head of a `StartAnimation` record, before its keyframes.
 const ANIMATION_HEADER_LEN: usize = 52;
 /// A keyframe before its value: offset, timing, step position, flags and four numbers.
@@ -270,6 +274,13 @@ pub enum Mutation<'a> {
         asset_id: u32,
         kind: AssetKind,
         bytes: &'a [u8],
+    },
+    /// Names a font file that is part of the program by where it is. The Renderer reads it
+    /// there and keeps no copy, which [`StaticBytes`](crate::asset::StaticBytes) makes sound:
+    /// the bytes are there for as long as the process is.
+    RegisterStaticFont {
+        asset_id: u32,
+        font: crate::asset::StaticBytes,
     },
     /// Drops an asset from the Renderer's cache. The Host owns the lifetime.
     ReleaseAsset {
@@ -654,6 +665,9 @@ pub enum ProtocolError {
     /// The Renderer asked for the bytes of an asset id the Host never handed out, or let
     /// go of without setting the bytes aside: there is nothing to send it.
     UnknownAsset(u32),
+    /// A `RegisterStaticFont` for this asset id whose address was read out of a batch. The
+    /// Renderer reads at that address, so only one made from `'static` bytes is sent.
+    DecodedAddress(u32),
     /// A Canvas command that cannot be drawn: an unknown or retired tag, a path whose verbs
     /// or point count do not hold together, data outside the list, a coordinate or stroke
     /// width that is not a finite number, or a style, alignment or reserved word with a
@@ -823,6 +837,7 @@ const BACK_REQUESTED_LEN: usize = 20;
 const EVENT_MEDIA_STATE_CHANGED: u16 = 86;
 const EVENT_MEDIA_POSITION: u16 = 87;
 const EVENT_MEDIA_ERROR: u16 = 88;
+const EVENT_IMAGE_ERROR: u16 = 90;
 /// `MediaStateChanged` and `MediaPosition` in full: the 16 byte header, the state word, a
 /// reserved word and two `u64`.
 const MEDIA_STATE_LEN: usize = 40;
@@ -857,6 +872,8 @@ const PASTE_REQUESTED_LEN: usize = 32;
 const CODE_POINTER_LEN: usize = POINTER_RECORD_LEN + 12;
 /// The line and the column of a pointer that is over no character.
 const NO_CODE_POSITION: u32 = u32::MAX;
+/// What a range request carries when no item of the list holds the focus.
+const NO_FOCUSED_ITEM: u32 = u32::MAX;
 /// The gutter line of a pointer that is not over a gutter row.
 const NO_GUTTER_LINE: u32 = u32::MAX;
 
@@ -973,9 +990,11 @@ pub fn decode_event(bytes: &[u8]) -> Result<HostEvent<'_>, ProtocolError> {
                 text: read_string(bytes, 24, record_len)?,
             }
         }
-        EVENT_RANGE_REQUESTED if record_len == 24 => crate::schema::EventPayload::RangeRequested {
+        EVENT_RANGE_REQUESTED if record_len == 32 => crate::schema::EventPayload::RangeRequested {
             start: read_u32(bytes, 16)?,
             count: read_u32(bytes, 20)?,
+            first_visible: read_u32(bytes, 24)?,
+            focused: Some(read_u32(bytes, 28)?).filter(|item| *item != NO_FOCUSED_ITEM),
         },
         EVENT_VALUE_CHANGED if record_len == 24 => {
             crate::schema::EventPayload::ValueChanged(f64::from_bits(read_u64(bytes, 16)?))
@@ -1590,6 +1609,20 @@ pub fn decode_event(bytes: &[u8]) -> Result<HostEvent<'_>, ProtocolError> {
             }
         }
         EVENT_MEDIA_ERROR => return Err(ProtocolError::InvalidRecordLength),
+        EVENT_IMAGE_ERROR if record_len == 28 => {
+            let raw = read_u32(bytes, 16)?;
+            let code = u16::try_from(raw)
+                .ok()
+                .and_then(|tag| crate::schema::ImageErrorCode::try_from(tag).ok())
+                .ok_or(ProtocolError::InvalidValueKind(
+                    raw.min(u32::from(u16::MAX)) as u16,
+                ))?;
+            crate::schema::EventPayload::ImageError {
+                code,
+                message: read_string(bytes, 20, record_len)?,
+            }
+        }
+        EVENT_IMAGE_ERROR => return Err(ProtocolError::InvalidRecordLength),
         EVENT_WEB_RESOURCE_REQUESTED => decode_web_resource_request(bytes, record_len)?,
         EVENT_WEB_FIRST..=EVENT_WEB_LAST => decode_web_text(tag, bytes, record_len)?,
         EVENT_TEXT_INPUT if record_len == TEXT_INPUT_LEN => {
@@ -2567,13 +2600,21 @@ pub fn encode_event(event: &HostEvent<'_>, output: &mut Vec<u8>) -> Result<(), P
         output.extend_from_slice(&level.to_le_bytes());
         return Ok(());
     }
-    if let crate::schema::EventPayload::RangeRequested { start, count } = event.payload {
+    if let crate::schema::EventPayload::RangeRequested {
+        start,
+        count,
+        first_visible,
+        focused,
+    } = event.payload
+    {
         output.extend_from_slice(&EVENT_RANGE_REQUESTED.to_le_bytes());
-        output.extend_from_slice(&24_u16.to_le_bytes());
+        output.extend_from_slice(&32_u16.to_le_bytes());
         output.extend_from_slice(&event.node_id.to_le_bytes());
         output.extend_from_slice(&event.handler_id.to_le_bytes());
         output.extend_from_slice(&start.to_le_bytes());
         output.extend_from_slice(&count.to_le_bytes());
+        output.extend_from_slice(&first_visible.to_le_bytes());
+        output.extend_from_slice(&focused.unwrap_or(NO_FOCUSED_ITEM).to_le_bytes());
         return Ok(());
     }
     let (tag, record_len, text, error_code) = match &event.payload {
@@ -2621,6 +2662,12 @@ pub fn encode_event(event: &HostEvent<'_>, output: &mut Vec<u8>) -> Result<(), P
         // The same shape again: the reason's code, then the message.
         crate::schema::EventPayload::MediaError { code, message } => (
             EVENT_MEDIA_ERROR,
+            28,
+            Some(*message),
+            Some(u32::from(u16::from(*code))),
+        ),
+        crate::schema::EventPayload::ImageError { code, message } => (
+            EVENT_IMAGE_ERROR,
             28,
             Some(*message),
             Some(u32::from(u16::from(*code))),
@@ -2899,6 +2946,19 @@ impl BatchEncoder {
                 self.put_u16(*kind as u16);
                 self.put_u16(0);
                 self.put_bytes_ref(bytes)?;
+            }
+            Mutation::RegisterStaticFont { asset_id, font } => {
+                if !font.sendable() {
+                    return Err(ProtocolError::DecodedAddress(*asset_id));
+                }
+                self.begin_record(
+                    TAG_REGISTER_STATIC_FONT,
+                    (REGISTER_STATIC_FONT_LEN - 4) as u16,
+                );
+                self.put_u32(*asset_id);
+                self.put_u64(font.address());
+                self.put_u32(font.len());
+                self.put_u32(0);
             }
             Mutation::ReleaseAsset { asset_id } => {
                 self.begin_record(TAG_RELEASE_ASSET, 4);
@@ -4098,6 +4158,16 @@ pub fn decode_batch(bytes: &[u8]) -> Result<Vec<Mutation<'_>>, ProtocolError> {
                     bytes: read_bytes(bytes, payload + 8, records_len)?,
                 }
             }
+            TAG_REGISTER_STATIC_FONT if len == REGISTER_STATIC_FONT_LEN => {
+                require_zero_word(bytes, payload + 16)?;
+                Mutation::RegisterStaticFont {
+                    asset_id: read_u32(bytes, payload)?,
+                    font: crate::asset::StaticBytes::decoded(
+                        read_u64(bytes, payload + 4)?,
+                        read_u32(bytes, payload + 12)?,
+                    ),
+                }
+            }
             TAG_RELEASE_ASSET if len == 8 => Mutation::ReleaseAsset {
                 asset_id: read_u32(bytes, payload)?,
             },
@@ -4307,6 +4377,7 @@ pub fn decode_batch(bytes: &[u8]) -> Result<Vec<Mutation<'_>>, ProtocolError> {
             | TAG_ATTACH_NATIVE_VIEW
             | TAG_FOCUS_NATIVE_VIEW
             | TAG_MEDIA_ACTION
+            | TAG_REGISTER_STATIC_FONT
             | TAG_WEB_VIEW_ACTION..=TAG_WEB_FAIL_RESOURCE => {
                 return Err(ProtocolError::InvalidRecordLength);
             }
@@ -6235,6 +6306,8 @@ mod tests {
                 payload: crate::EventPayload::RangeRequested {
                     start: 100,
                     count: 20,
+                    first_visible: 104,
+                    focused: None,
                 },
             },
             HostEvent {

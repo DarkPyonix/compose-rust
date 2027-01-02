@@ -11,8 +11,11 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import dev.darkpyonix.composerust.protocol.WindowMode
 import dev.darkpyonix.composerust.runtime.ComposeRustHost
+import dev.darkpyonix.composerust.runtime.FollowWindowTitle
+import dev.darkpyonix.composerust.runtime.UNNAMED_WINDOW
 import dev.darkpyonix.composerust.runtime.WindowCaption
 import dev.darkpyonix.composerust.runtime.WindowContent
+import dev.darkpyonix.composerust.runtime.windowTitle
 import kotlinx.coroutines.awaitCancellation
 
 /**
@@ -24,24 +27,28 @@ import kotlinx.coroutines.awaitCancellation
  * `HostEvent.WindowUnavailable` once for that node without opening or stacking another view.
  */
 internal class SingleWindowBackend(
-    private val onTitle: (String) -> Unit = {},
     private val onTitleBarHeight: (Float?) -> Unit = {},
 ) : WindowBackend {
     override val supportsMultipleWindows: Boolean = false
 
     private val activeNodeIdState = mutableStateOf(0)
+    private val titleState = mutableStateOf("")
     private var current: Handle? = null
 
     /** The `Window` node currently bound to the single platform window, or 0 when none is open. */
     val activeWindowNodeId: Int
         get() = activeNodeIdState.value
 
+    /** What that node's window is called, or an empty text when nothing names it. */
+    val title: String
+        get() = titleState.value
+
     override fun open(config: PlatformWindowConfig, listener: PlatformWindowListener): PlatformWindow? {
         if (current != null) return null
         val handle = Handle(listener)
         current = handle
         activeNodeIdState.value = config.nodeId
-        if (config.title.isNotEmpty()) onTitle(config.title)
+        titleState.value = config.title
         config.titleBarHeight?.let(onTitleBarHeight)
         return handle
     }
@@ -58,7 +65,7 @@ internal class SingleWindowBackend(
         }
 
         override fun setTitle(title: String) {
-            if (!closed) onTitle(title)
+            if (!closed) titleState.value = title
         }
 
         override fun setTitleBarHeight(height: Float?) {
@@ -90,6 +97,7 @@ internal class SingleWindowBackend(
             if (current === this) {
                 current = null
                 activeNodeIdState.value = 0
+                titleState.value = ""
             }
         }
     }
@@ -103,16 +111,19 @@ internal class SingleWindowBackend(
 internal class SingleWindowSession(
     val host: ComposeRustHost,
     onExit: () -> Unit = {},
-    onTitle: (String) -> Unit = {},
     onTitleBarHeight: (Float?) -> Unit = {},
 ) {
     val isMultiWindowMode: Boolean = host.table.window?.mode == WindowMode.Windows
     val backend: SingleWindowBackend? =
-        if (isMultiWindowMode) SingleWindowBackend(onTitle, onTitleBarHeight) else null
+        if (isMultiWindowMode) SingleWindowBackend(onTitleBarHeight) else null
     val manager: WindowManager? = backend?.let { WindowManager(host, it, onExit = onExit) }
 
     val activeWindowNodeId: Int
         get() = backend?.activeWindowNodeId ?: 0
+
+    /** What the window is called now. */
+    val title: String
+        get() = backend?.title?.ifEmpty { UNNAMED_WINDOW } ?: host.windowTitle()
 
     fun attach() {
         manager?.attach()
@@ -131,10 +142,9 @@ internal class SingleWindowSession(
 internal fun rememberSingleWindowSession(
     host: ComposeRustHost,
     onExit: () -> Unit = {},
-    onTitle: (String) -> Unit = {},
 ): SingleWindowSession {
     val session = remember(host) {
-        SingleWindowSession(host, onExit = onExit, onTitle = onTitle).also { it.attach() }
+        SingleWindowSession(host, onExit = onExit).also { it.attach() }
     }
     DisposableEffect(session) {
         onDispose { session.shutdown() }
@@ -148,13 +158,17 @@ internal fun rememberSingleWindowSession(
  * In single-window mode, delegates directly to [WindowContent] for root window 0.
  * In multi-window mode, drives frame requests once for the Host and renders only the active
  * `Window` node's children so refused `Window` nodes are never stacked into the scene.
+ *
+ * [setTitle] puts a title on the platform window; it is called again whenever the title changes.
  */
 @Composable
 internal fun SingleWindowHostContent(
     session: SingleWindowSession,
+    setTitle: (String) -> Unit,
     modifier: Modifier = Modifier,
     caption: WindowCaption = WindowCaption.None,
 ) {
+    FollowWindowTitle({ session.title }, setTitle)
     if (!session.isMultiWindowMode) {
         WindowContent(session.host, modifier = modifier, caption = caption)
         return
