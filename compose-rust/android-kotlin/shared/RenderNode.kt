@@ -560,8 +560,9 @@ fun RenderNode(
                     if (horizontal) laidOut.height(IntrinsicSize.Min) else laidOut.width(IntrinsicSize.Min)
                 } else laidOut
                 val weights = node.children.map { table.node(it)?.modifiers?.weightOf() }
-                val intrinsicSafe = node.children.map { child -> !table.hasUnboundedScrollingDescendant(child, horizontal) }
                 if (weights.any { it != null }) {
+                    // Only here: it reads everything below, and what it reads composes this again.
+                    val intrinsicSafe = node.children.map { child -> !table.hasUnboundedScrollingDescendant(child, horizontal) }
                     WeightedStack(
                         node, table, dispatcher, sizedModifier, horizontal, weights, intrinsicSafe,
                         node.horizontalArrangement(theme), node.verticalArrangement(theme),

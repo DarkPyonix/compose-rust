@@ -611,6 +611,28 @@ class PopoverTest {
         check(300f)
     }
 
+    /** A side box that is made while the popover is already open moves it, and one that goes lets it back. */
+    @Test
+    fun fr77_1_popover_moves_to_a_side_box_that_comes_later() = runDesktopComposeUiTest(WINDOW_WIDTH, WINDOW_HEIGHT) {
+        val late = 900
+        val connection = FakeHostConnection(sideBoxBatch(sideBox = late.toLong()))
+        show(connection)
+        fun top() = onNodeWithTag(nodeTestTag(POPOVER)).getBoundsInRoot().top
+        val anchor = onNodeWithTag(popoverAnchorTestTag(POPOVER)).getBoundsInRoot()
+        near(anchor.bottom + OFFSET.dp, top(), "the box's top before its side box is there")
+
+        send(
+            connection,
+            Mutation.Create(late, WidgetKind.Box),
+            Mutation.SetModifier(late, 0, ProtocolModifier.Size(200f, 250f)),
+            Mutation.Insert(FRAME, late, 1),
+        )
+        near(250.dp + OFFSET.dp, top(), "the box's top below the side box that came")
+
+        send(connection, Mutation.Remove(late))
+        near(anchor.bottom + OFFSET.dp, top(), "the box's top once its side box is gone")
+    }
+
     /** A side box of 0, or of a node the table does not have, is no side box. */
     @Test
     fun fr77_1_popover_without_a_side_box_places_by_its_anchor_on_screen() {

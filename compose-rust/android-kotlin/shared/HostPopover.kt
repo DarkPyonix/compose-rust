@@ -260,7 +260,7 @@ internal fun popoverDefaultOffset(theme: ResolvedTheme): Dp = theme.space(SpaceR
 internal fun popoverSideBox(node: Node, table: NodeTable): IntRect? {
     val boxId = node.handler(PropertyKind.PopoverSideBox)?.toInt()?.takeIf { it != 0 }
         ?: return null
-    val box = table.node(boxId) ?: return null
+    val box = table.namedNode(boxId) ?: return null
     DisposableEffect(box) {
         box.watchPlacement()
         onDispose { box.unwatchPlacement() }

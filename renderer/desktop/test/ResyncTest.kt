@@ -70,4 +70,26 @@ class ResyncTest {
             "a resync batch applies cleanly: ${connection.events}",
         )
     }
+
+    /**
+     * The tree a resync answers with can have the same ids in the same places as the one it
+     * replaces, and its nodes are still others: what they say is drawn, not what the old did.
+     */
+    @Test
+    fun pr5_resync_with_the_same_ids_draws_the_new_nodes() = runComposeUiTest {
+        val connection = FakeHostConnection(tree(FIRST to "before", SECOND to "stale"))
+        connection.respondWith { event ->
+            HostResponse(if (event is HostEvent.Resync) tree(FIRST to "after", SECOND to "fresh") else emptyList())
+        }
+        val host = ComposeRustHost(connection)
+        host.start()
+        setContent { ComposeRustContent(host) }
+        waitForIdle()
+
+        runOnUiThread { host.resync() }
+        waitForIdle()
+
+        onNodeWithTag(nodeTestTag(FIRST)).assertTextEquals("after")
+        onNodeWithTag(nodeTestTag(SECOND)).assertTextEquals("fresh")
+    }
 }
