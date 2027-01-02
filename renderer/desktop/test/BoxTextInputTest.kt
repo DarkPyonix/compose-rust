@@ -305,8 +305,8 @@ class BoxTextInputTest {
             runOnIdle {
                 session().put("하")
                 session().put("한", replacing = 1)
-                host.dispatch(HostEvent.ScrollChanged(OTHER, CLICK_HANDLER, 0f, 1f))
-                assertTrue(connection.textInputs.none { it.phase == 2 }, "a scroll ended the syllable")
+                host.dispatch(HostEvent.MotionFinished(OTHER, CLICK_HANDLER, widthDp = 1f, heightDp = 1f))
+                assertTrue(connection.textInputs.none { it.phase == 2 }, "a size that settled ended the syllable")
                 host.dispatch(use)
                 host.dispatch(use)
             }
