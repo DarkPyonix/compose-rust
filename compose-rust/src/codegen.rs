@@ -7742,8 +7742,8 @@ sealed interface FontRef {
 
     /**
      * A font asset the Host has not sent yet. Its bytes are asked for the first time a
-     * letter no candidate before it has reaches it; until they arrive that letter is drawn
-     * as a missing glyph. Once they are here it is the same as [Asset].
+     * letter no candidate before it has reaches it; until they arrive the next candidate
+     * that has the letter draws it. Once they are here it is the same as [Asset].
      */
     data class LazyAsset(val assetId: Int) : FontRef
 }

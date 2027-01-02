@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Text that waits for its font is drawn meanwhile
+
+A letter whose font the Host had not sent was drawn as a box from a font made for exactly the letters asked for, and a window kept its last picture for up to 300 ms while a text had no face at all. The letter is drawn in the next font of its list, or as Compose falls back, and laid out again when its font arrives. The made-up fonts are gone: 23 MB of them were counted in one long conversation (#59).
+
 ### A key held over a resting pointer stays held when the layout changes
 
 `CodeHover` said that Alt was let go when only the layout under the pointer had changed. Compose sends the last pointer event again then, with the keys of that event, and the editor took them for new ones (#1419).
