@@ -19,6 +19,8 @@
 #     neither is a dependency of a root's variant for a target that was not built
 #   a published module built for one platform alone (skiko-awt) is not a missing sibling, and a
 #     multiplatform root without the target's publication is
+#   a root that sends a target to a module of another name (skiko to skiko-awt on the desktop) is
+#     published for it when that module is, and when that module is JetBrains' own
 set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -262,6 +264,32 @@ if HOME="$home" bash "$tree/renderer/scripts/fork-dependencies.sh" check "$fork_
 else
     grep -q "org.thisisthepy.compose.skiko:skiko:$fork_as" "$work/out" ||
         fail "fork-dependencies.sh refused without naming skiko $fork_as: $(head -1 "$work/out")"
+fi
+
+# The fork's skiko root since 1.13.0-ext.1: the desktop is its skiko-awt, macOS JetBrains' klib.
+home="$work/home-root"
+m2="$home/.m2/repository/org/thisisthepy/compose"
+single "$home" skiko 1
+mkdir -p "$m2/ui/ui-macosarm64/$fork_as"
+sed 's/desktopApiElements/macosArm64ApiElements/' "$m2/ui/ui-desktop/$fork_as/ui-desktop-$fork_as.module" \
+    > "$m2/ui/ui-macosarm64/$fork_as/ui-macosarm64-$fork_as.module"
+printf '{"formatVersion":"1.1","variants":[{"name":"awtApiElements-published","available-at":{"url":"../../skiko-awt/%s/skiko-awt-%s.module","group":"org.thisisthepy.compose.skiko","module":"skiko-awt","version":"%s"}},{"name":"macosArm64ApiElements-published","available-at":{"url":"../../../../../../jetbrains/skiko/skiko-macosarm64/0.156.1/skiko-macosarm64-0.156.1.module","group":"org.jetbrains.skiko","module":"skiko-macosarm64","version":"0.156.1"}}]}\n' \
+    "$fork_as" "$fork_as" "$fork_as" > "$m2/skiko/skiko/$fork_as/skiko-$fork_as.module"
+check_root() { HOME="$home" bash "$tree/renderer/scripts/fork-dependencies.sh" check "$fork_as" "$1" > "$work/out" 2>&1; }
+check_root macosarm64 ||
+    fail "fork-dependencies.sh refused a root that sends macOS to JetBrains' module: $(head -1 "$work/out")"
+if check_root desktop; then
+    fail "fork-dependencies.sh accepted a skiko root whose skiko-awt nobody published"
+fi
+mkdir -p "$m2/skiko/skiko-awt/$fork_as"
+printf '{"formatVersion":"1.1","variants":[{"name":"awtApiElements-published","files":[]}]}\n' \
+    > "$m2/skiko/skiko-awt/$fork_as/skiko-awt-$fork_as.module"
+check_root desktop ||
+    fail "fork-dependencies.sh refused a skiko root whose skiko-awt is published: $(head -1 "$work/out")"
+if check_root linuxx64 && mkdir -p "$m2/ui/ui-linuxx64/$fork_as" &&
+    sed 's/desktopApiElements/linuxX64ApiElements/' "$m2/ui/ui-desktop/$fork_as/ui-desktop-$fork_as.module" \
+        > "$m2/ui/ui-linuxx64/$fork_as/ui-linuxx64-$fork_as.module" && check_root linuxx64; then
+    fail "fork-dependencies.sh accepted a root with no variant for the target that was asked"
 fi
 
 if [[ "$failures" -eq 0 ]]; then echo "  ok"; else exit 1; fi

@@ -92,6 +92,23 @@ sub is_single_platform {
     return !grep { exists $_->{"available-at"} } @{ $metadata->{variants} || [] };
 }
 
+# A root can send a target to a module that is not named after it: the one of skiko sends the
+# desktop to skiko-awt of the fork and macOS to the klib of JetBrains. Such a target is published
+# when the root has variants for it and every module of the fork that they name is here; the
+# modules of JetBrains are on Maven Central.
+sub is_published_elsewhere {
+    my ($group, $artifact, $target) = @_;
+    open my $in, "<", files_of($group, $artifact) . ".module" or return 0;
+    local $/;
+    my $metadata = JSON::PP->new->decode(<$in>);
+    close $in;
+    my $prefix = $target eq "desktop" ? qr/^(?:desktop|awt)/i : qr/^\Q$target\E/i;
+    my @places = map { $_->{"available-at"} }
+        grep { ($_->{name} // "") =~ $prefix && $_->{"available-at"} } @{ $metadata->{variants} || [] };
+    return 0 unless @places;
+    return !grep { $_->{group} =~ $fork_group && !has_artifact($_->{group}, $_->{module}) } @places;
+}
+
 sub is_published {
     my ($group, $artifact, $served) = @_;
     return 0 unless has_artifact($group, $artifact);
@@ -99,7 +116,8 @@ sub is_published {
     return 1 if defined $target;
     return 1 if is_single_platform($group, $artifact);
     for my $served_target (@$served) {
-        return 0 unless has_artifact($group, "$artifact-$served_target");
+        next if has_artifact($group, "$artifact-$served_target");
+        return 0 unless is_published_elsewhere($group, $artifact, $served_target);
     }
     return 1;
 }
