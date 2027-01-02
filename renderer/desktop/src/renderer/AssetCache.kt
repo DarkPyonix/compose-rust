@@ -1007,13 +1007,13 @@ class FontChain(val members: List<Member>) {
             val width = if (codePoint > 0xFFFF) 2 else 1
             val member = if (index > 0 && attaches(codePoint)) runMember else memberFor(codePoint, fallback)
             if (member != runMember) {
-                if (spanned(runMember)) addRun(out, runMember, runStart, index, fallback, text)
+                if (spanned(runMember)) out += range(runMember, runStart, index, fallback, text)
                 runStart = index
                 runMember = member
             }
             index += width
         }
-        if (spanned(runMember)) addRun(out, runMember, runStart, text.length, fallback, text)
+        if (spanned(runMember)) out += range(runMember, runStart, text.length, fallback, text)
         return out
     }
 
@@ -1041,28 +1041,25 @@ class FontChain(val members: List<Member>) {
         return 0
     }
 
-    private fun addRun(
-        out: MutableList<AnnotatedString.Range<SpanStyle>>,
+    private fun range(
         member: Int,
         start: Int,
         end: Int,
         fallback: List<Member>,
         text: String,
-    ) {
+    ): AnnotatedString.Range<SpanStyle> {
         val drawn = if (member < members.size) members[member] else fallback[member - members.size]
         val pending = drawn.pending
-        if (pending == null) {
-            out += AnnotatedString.Range(SpanStyle(fontFamily = drawn.family), start, end)
-            return
+        if (pending != null) {
+            // A letter reached a family whose bytes are not here. It is not handed on to a
+            // later family or to the machine: it is drawn as a missing glyph until they arrive.
+            // A letter of the first family has no face at all to be drawn in: the window
+            // waits a moment for it rather than show boxes.
+            pending.request(hold = member == 0)
+            val family = MissingGlyphFaces.family(codePointsIn(text, start, end)) ?: drawn.family
+            return AnnotatedString.Range(SpanStyle(fontFamily = family), start, end)
         }
-        // A letter reached a family whose bytes are not here. It is not handed on to a
-        // later family or to the machine: it is drawn as a missing glyph until they arrive.
-        // A letter of the first family has no face at all to be drawn in: the window
-        // waits a moment for it rather than show boxes.
-        pending.request(hold = member == 0)
-        MissingGlyphFaces.runs(text, start, end) { from, until, family ->
-            out += AnnotatedString.Range(SpanStyle(fontFamily = family ?: drawn.family), from, until)
-        }
+        return AnnotatedString.Range(SpanStyle(fontFamily = drawn.family), start, end)
     }
 
     private companion object {
@@ -1087,21 +1084,31 @@ class PendingFace(
     }
 }
 
+/** The distinct code points of [text] from [start] to [end], in order. */
+private fun codePointsIn(text: String, start: Int, end: Int): IntArray {
+    val seen = ArrayList<Int>(end - start)
+    var index = start
+    while (index < end) {
+        val codePoint = codePointAt(text, index)
+        seen += codePoint
+        index += if (codePoint > 0xFFFF) 2 else 1
+    }
+    return seen.distinct().sorted().toIntArray()
+}
+
 /**
- * Faces that draw letters as missing glyphs: an outlined box, a blank for white space, and
- * nothing at all for a mark or an invisible format character.
+ * Faces that draw each letter they are made for as a missing glyph: an outlined box, a
+ * blank for white space, and nothing at all for a mark or an invisible format character.
  *
  * A letter whose family is still on the Host has to be drawn somehow for the frame before
  * its bytes arrive, and it must not be drawn in a face of the machine's own: that is the
  * screen in the wrong typeface the application shipped its fonts to avoid. A family that
  * lacks the letter is no answer, because the platform then fills the letter in from the
- * machine's fonts. So the box comes from a face that has the letter.
+ * machine's fonts. So the box comes from a face that has the letter, and only that one.
  *
- * Which face a letter is in is fixed, and does not depend on the text it stands in: three
- * faces have every letter of the Basic Multilingual Plane between them, and every 4,096 code
- * points above it have one. A face made for the letters of one stretch of text is a new face
- * for nearly every stretch, and a long conversation held 23 MB of them. Measuring and drawing
- * a text get the same face, so they agree on the width the boxes take.
+ * Each face is a few hundred bytes, built here for the letters one span needs and kept
+ * for the next span that needs the same ones. Measuring and drawing a text ask for the same
+ * letters and get the same face, so they agree on the width the boxes take.
  */
 internal object MissingGlyphFaces {
     /** The face's units, and how wide its box is in them: three fifths of an em. */
@@ -1111,14 +1118,15 @@ internal object MissingGlyphFaces {
     /** How wide its blank for white space is: a quarter of an em. */
     const val SPACE_ADVANCE = 250
 
-    /** The faces made, by number. */
-    private val made = HashMap<Int, FontFamily>()
+    /** The faces kept, by the letters they were made for. */
+    private const val KEPT = 64
+    private val made = LinkedHashMap<String, FontFamily>()
     private var base: FontFamily? = null
 
     /**
      * The family of a font list whose first candidate has not arrived: a face of this kind
      * made for the space alone, so the text has a family with no letters of the machine's in
-     * it. Every letter of that text is drawn from one of [runs] by a span.
+     * it. Every letter of that text is drawn from [family] by a span.
      */
     val empty: FontFamily
         get() = base ?: (fresh() ?: FontFamily.Default).also { base = it }
@@ -1129,52 +1137,15 @@ internal object MissingGlyphFaces {
      */
     fun fresh(): FontFamily? = decode(intArrayOf(SPACE))
 
-    /**
-     * The stretches of [text] from [start] to [end] that one face draws, in order, each with
-     * its family, or null where the platform could not read the face. White space, punctuation
-     * and marks are in every face and never end a stretch.
-     */
-    fun runs(text: String, start: Int, end: Int, use: (Int, Int, FontFamily?) -> Unit) {
-        var from = start
-        var face = IN_EVERY_FACE
-        var index = start
-        while (index < end) {
-            val codePoint = codePointAt(text, index)
-            val next = faceOf(codePoint)
-            if (next != IN_EVERY_FACE && next != face) {
-                if (face != IN_EVERY_FACE) {
-                    use(from, index, family(face))
-                    from = index
-                }
-                face = next
-            }
-            index += if (codePoint > 0xFFFF) 2 else 1
-        }
-        if (from < end) use(from, end, family(if (face == IN_EVERY_FACE) LETTERS else face))
+    /** A face for [codePoints], sorted and distinct, or null where the platform could not read one. */
+    fun family(codePoints: IntArray): FontFamily? {
+        val key = codePoints.joinToString(",")
+        made[key]?.let { return it }
+        val family = decode(codePoints) ?: return null
+        if (made.size >= KEPT) made.clear()
+        made[key] = family
+        return family
     }
-
-    /** The number of the face that draws [codePoint], or [IN_EVERY_FACE]. */
-    internal fun faceOf(codePoint: Int): Int = when {
-        shared.any { codePoint in it } -> IN_EVERY_FACE
-        codePoint > 0xFFFF -> codePoint / BLOCK
-        codePoint in ideographs -> IDEOGRAPHS
-        codePoint in privateUse -> PRIVATE_USE
-        else -> LETTERS
-    }
-
-    /** What the face numbered [face] has, sorted. */
-    internal fun codePointsOf(face: Int): IntArray {
-        val own = when (face) {
-            LETTERS -> listOf(0x20 until ideographs.first, ideographs.last + 1 until SURROGATES, privateUse.last + 1 until 0xFFFF)
-            IDEOGRAPHS -> shared + listOf(ideographs)
-            PRIVATE_USE -> shared + listOf(privateUse)
-            else -> shared + listOf(face * BLOCK until (face + 1) * BLOCK)
-        }
-        return own.sortedBy { it.first }.flatMap { it }.toIntArray()
-    }
-
-    private fun family(face: Int): FontFamily? =
-        made[face] ?: decode(codePointsOf(face))?.also { made[face] = it }
 
     private fun decode(codePoints: IntArray): FontFamily? = try {
         decodeFontAsset(missingGlyphFont(codePoints))?.family
@@ -1183,36 +1154,6 @@ internal object MissingGlyphFaces {
     }
 
     private const val SPACE = 0x20
-    private const val SURROGATES = 0xD800
-
-    /** How many code points above the Basic Multilingual Plane one face has. */
-    private const val BLOCK = 0x1000
-
-    internal const val IN_EVERY_FACE = -1
-
-    /** Every script but the ideographs: the face nearly every text is drawn with. */
-    internal const val LETTERS = 0
-    internal const val IDEOGRAPHS = 1
-
-    /** Where the fonts of icons have theirs. */
-    internal const val PRIVATE_USE = 2
-
-    private val ideographs = 0x3400..0x9FFF
-    private val privateUse = 0xE000..0xF8FF
-
-    /**
-     * What stands among the letters of any script: Latin, the combining marks, general
-     * punctuation, kana and the punctuation of the ideographs, variation selectors, and the
-     * wide forms.
-     */
-    private val shared = listOf(
-        0x20..0xFF,
-        0x300..0x36F,
-        0x2000..0x206F,
-        0x3000..0x30FF,
-        0xFE00..0xFE0F,
-        0xFF00..0xFFEF,
-    )
 }
 
 /** Glyph ids of a missing glyph face: `.notdef`, the box, the blank, and nothing. */
@@ -1221,13 +1162,15 @@ private const val GLYPH_BLANK = 2
 private const val GLYPH_NONE = 3
 private const val MISSING_GLYPHS = 4
 
+/** The most letters a missing glyph face maps through its format 4 table as well. */
+private const val FORMAT_4_LIMIT = 8000
+
 /**
  * A TrueType font that maps each of [codePoints] (sorted, distinct) to a box, to a blank for
  * white space, or to nothing with no advance for a mark or an invisible format character.
  *
- * The `cmap` table has a format 4 subtable for the code points of the Basic Multilingual Plane,
- * and a format 12 one for all of them where some are above it: the two every platform's font
- * loader reads. Format 4 takes two bytes a letter, and at most some 32,000 letters.
+ * The `cmap` table has a format 12 subtable for every code point and a format 4 one for those
+ * in the Basic Multilingual Plane, the two every platform's font loader reads.
  */
 internal fun missingGlyphFont(codePoints: IntArray): ByteArray {
     val glyphs = IntArray(codePoints.size) { missingGlyphFor(codePoints[it]) }
@@ -1436,62 +1379,56 @@ private fun missingMaxp() = fontTable(32) {
  * where there are few enough to fit one, and a format 12 subtable for all of them.
  */
 private fun missingCmap(codePoints: IntArray, glyphs: IntArray): ByteArray {
-    val bmp = codePoints.count { it < 0xFFFF }
-    // Where each stretch of code points with none missing between them starts.
-    val starts = (0 until bmp).filter { it == 0 || codePoints[it] != codePoints[it - 1] + 1 }
-    val segments = starts.size + 1
-    val format4Length = 16 + 8 * segments + 2 * bmp
-    check(format4Length <= 0xFFFF) { "a missing glyph face cannot map $bmp letters of the first plane" }
-    val format12 = bmp < codePoints.size
-    val format12Length = if (format12) 16 + 12 * codePoints.size else 0
-    val subtables = if (format12) 2 else 1
+    val bmp = codePoints.indices.filter { codePoints[it] < 0xFFFF }
+    val format4 = bmp.size <= FORMAT_4_LIMIT
+    val segments = bmp.size + 1
+    val format4Length = if (format4) 16 + 8 * segments else 0
+    val format12Length = 16 + 12 * codePoints.size
+    val subtables = if (format4) 2 else 1
     val header = 4 + 8 * subtables
     return fontTable(header + format4Length + format12Length) {
         u16(0)
         u16(subtables)
-        u16(3)
-        u16(1)
-        u32(header)
-        if (format12) {
+        if (format4) {
             u16(3)
-            u16(10)
-            u32(header + format4Length)
+            u16(1)
+            u32(header)
         }
-        var power = 1
-        var selector = 0
-        while (power * 2 <= segments) {
-            power *= 2
-            selector++
-        }
-        u16(4)
-        u16(format4Length)
-        u16(0)
-        u16(segments * 2)
-        u16(power * 2)
-        u16(selector)
-        u16(segments * 2 - power * 2)
-        for (at in starts.indices) u16(codePoints[(starts.getOrNull(at + 1) ?: bmp) - 1])
-        u16(0xFFFF)
-        u16(0)
-        for (start in starts) u16(codePoints[start])
-        u16(0xFFFF)
-        repeat(starts.size) { u16(0) }
-        u16(1)
-        // From where each of these stands to the glyph of its stretch's first letter.
-        for (at in starts.indices) u16(2 * (segments - at) + 2 * starts[at])
-        u16(0)
-        for (at in 0 until bmp) u16(glyphs[at])
-        if (format12) {
-            u16(12)
-            u16(0)
-            u32(format12Length)
-            u32(0)
-            u32(codePoints.size)
-            for (at in codePoints.indices) {
-                u32(codePoints[at])
-                u32(codePoints[at])
-                u32(glyphs[at])
+        u16(3)
+        u16(10)
+        u32(header + format4Length)
+        if (format4) {
+            var power = 1
+            var selector = 0
+            while (power * 2 <= segments) {
+                power *= 2
+                selector++
             }
+            u16(4)
+            u16(format4Length)
+            u16(0)
+            u16(segments * 2)
+            u16(power * 2)
+            u16(selector)
+            u16(segments * 2 - power * 2)
+            for (at in bmp) u16(codePoints[at])
+            u16(0xFFFF)
+            u16(0)
+            for (at in bmp) u16(codePoints[at])
+            u16(0xFFFF)
+            for (at in bmp) u16(glyphs[at] - codePoints[at])
+            u16(1)
+            repeat(segments) { u16(0) }
+        }
+        u16(12)
+        u16(0)
+        u32(format12Length)
+        u32(0)
+        u32(codePoints.size)
+        for (at in codePoints.indices) {
+            u32(codePoints[at])
+            u32(codePoints[at])
+            u32(glyphs[at])
         }
     }
 }

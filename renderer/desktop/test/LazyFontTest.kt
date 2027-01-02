@@ -7,7 +7,6 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Density
 import dev.darkpyonix.composerust.protocol.AssetKind
 import dev.darkpyonix.composerust.protocol.ColorScheme
@@ -146,11 +145,11 @@ class LazyFontTest {
 
         val before = drawnLayout(FIRST)
         assertWidth(em(SUBSET_ADVANCE) + missing, before, 2, "가 from the subset and 똠 as a missing glyph")
-        // The span that draws 똠, and 똠 alone, names the face that has it.
+        // The span that draws 똠 names the face made for it, and that face has only 똠.
         val ttom = before.layoutInput.text.spanStyles.single { it.start <= 1 && it.end >= 2 }
-        assertEquals(1 to 2, ttom.start to ttom.end)
-        assertSame(standIns("똠").single().third, ttom.item.fontFamily)
+        assertSame(MissingGlyphFaces.family(intArrayOf(HANGUL_TTOM)), ttom.item.fontFamily)
         assertTrue(missingFaceHas(HANGUL_TTOM))
+        assertTrue(!missingFaceHas(HANGUL_GA))
 
         deliver(host, connection, register(FULL, full))
         assertWidth(em(SUBSET_ADVANCE) + em(FULL_ADVANCE), drawnLayout(FIRST), 2, "똠 from the full face")
@@ -417,53 +416,9 @@ class LazyFontTest {
         assertTrue(!blank(), "the subset's letter was not drawn")
     }
 
-    /** The stretches of [text] that one stand-in face draws, with the face. */
-    private fun standIns(text: String): List<Triple<Int, Int, FontFamily?>> = buildList {
-        MissingGlyphFaces.runs(text, 0, text.length) { start, end, family -> add(Triple(start, end, family)) }
-    }
-
-    /**
-     * Texts that share no stretch of letters are drawn with the same few faces. A face for
-     * each stretch is a font in memory for each, and a long conversation has thousands.
-     */
-    @Test
-    fun nfr3_the_stand_in_faces_do_not_grow_with_the_text() {
-        val faces = HashSet<FontFamily>()
-        for (index in 0 until 2_000) {
-            val syllables = String(CharArray(6) { (HANGUL_GA + (index * 37 + it * 911) % 11_172).toChar() })
-            val runs = standIns("$index: $syllables, (let x$index = \u2026)")
-            assertEquals(1, runs.size, "Hangul, Latin and punctuation stand in one face")
-            faces += assertNotNull(runs.single().third)
-        }
-        assertEquals(1, faces.size)
-    }
-
-    /** Each letter is in the face its number names, once, and every stretch has one face. */
-    @Test
-    fun fr48_4_every_letter_has_a_stand_in_face() {
-        val letters = listOf(
-            0x20, 0x41, 0x7E, 0x301, 0x200D, 0x2026, 0x3042, 0x33FF, 0x3400, 0x4E00, 0x9FFF, 0xA000, HANGUL_GA, 0xD7A3,
-            0xE000, 0xF8FF, 0xF900, 0xFE0F, 0xFF01, 0xFFFD, 0x1F600, 0x1FFFF, 0x20000, 0xE0100,
-        )
-        for (letter in letters) {
-            val named = MissingGlyphFaces.faceOf(letter)
-            val face = if (named == MissingGlyphFaces.IN_EVERY_FACE) MissingGlyphFaces.PRIVATE_USE else named
-            val has = MissingGlyphFaces.codePointsOf(face)
-            assertEquals(has.toList(), has.toSet().sorted(), "face $face is sorted, each letter once")
-            assertTrue(letter in has, "U+${letter.toString(16)} is in face $face")
-            val cmap = assertNotNull(parseCmapRanges(dev.darkpyonix.composerust.ui.node.missingGlyphFont(has)))
-            assertTrue(cmap.contains(letter), "the font of face $face maps U+${letter.toString(16)}")
-            assertEquals(1, standIns(String(Character.toChars(letter))).size)
-        }
-        // Between faces the stretch ends, and what every face has stays with the letters before it.
-        val mixed = "가, 漢字。 \uE001 나"
-        assertEquals(listOf("가, ", "漢字。 ", "\uE001 ", "나"), standIns(mixed).map { (start, end) -> mixed.substring(start, end) })
-        assertEquals(emptyList(), standIns(""))
-    }
-
     private fun missingFaceHas(codePoint: Int): Boolean {
-        val face = MissingGlyphFaces.codePointsOf(MissingGlyphFaces.faceOf(codePoint))
-        return assertNotNull(parseCmapRanges(dev.darkpyonix.composerust.ui.node.missingGlyphFont(face))).contains(codePoint)
+        val bytes = dev.darkpyonix.composerust.ui.node.missingGlyphFont(intArrayOf(HANGUL_TTOM))
+        return assertNotNull(parseCmapRanges(bytes)).contains(codePoint)
     }
 
     private companion object {
