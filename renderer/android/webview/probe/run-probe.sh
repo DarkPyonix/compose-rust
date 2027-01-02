@@ -93,7 +93,7 @@ webview_package() {
 # package that was just turned off and crashes in it. Clear the log before turning it off.
 wait_no_webview() {
     for _ in $(seq 1 120); do
-        if adb logcat -d -s WebViewUpdateServiceImpl:E | grep -q 'Could not find valid WebView package'; then
+        if adb logcat -d -s WebViewUpdateServiceImpl:E | grep >/dev/null -c 'Could not find valid WebView package'; then
             return 0
         fi
         sleep 1

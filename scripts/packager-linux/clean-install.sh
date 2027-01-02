@@ -81,7 +81,7 @@ for _ in $(seq 60); do
         echo "the calculator exited before it opened a window" >&2
         exit 1
     fi
-    if xwininfo -root -tree | grep -q '"Calculator"'; then
+    if xwininfo -root -tree | grep >/dev/null -c '"Calculator"'; then
         cat /tmp/calculator.log
         echo "the calculator opened its window"
         exit 0

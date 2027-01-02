@@ -14,7 +14,7 @@ build=renderer/desktop/scripts/build-native.sh
 
 grep -q 'pthread_main_np()' "$entry" || fail "$entry no longer checks pthread_main_np"
 grep -q 'RUN_NOT_MAIN_THREAD' "$entry" || fail "$entry no longer refuses to run off the main thread"
-if grep -vE '^[[:space:]]*(//|\*|/\*)' "$entry" | grep -q 'pthread_create'; then
+if grep -vE '^[[:space:]]*(//|\*|/\*)' "$entry" | grep >/dev/null -c 'pthread_create'; then
     fail "$entry creates a pthread, which would get a small default stack"
 fi
 code="$(grep -vE '^[[:space:]]*#' "$build")"

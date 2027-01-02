@@ -1,6 +1,7 @@
 package dev.darkpyonix.composerust.ui.node
 
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -131,6 +132,55 @@ internal fun formatTextProblem(op: FormatOp, value: Int, paint: Paint?): String?
     return if (fits) null else "$op does not take the value $value"
 }
 
+/** The font settings a text or a field has beyond its style. Replaced whole when one changes. */
+private data class FontSettings(
+    val features: String? = null,
+    val spanFeatures: Map<Int, String>? = null,
+    val spanMetrics: Map<Int, SpanMetric>? = null,
+)
+
+/** What the Host asked of a text field: the text it pushed, and the rich text requests waiting. */
+private class FieldRequests {
+    var hostText by mutableStateOf<HostText?>(null)
+    var richRevision by mutableLongStateOf(0L)
+    val rich = ArrayList<RichRequest>()
+    var richBytes: Long = 0
+    var droppedRich: Int = 0
+}
+
+/** Where a node is drawn, for as long as something watches it. */
+private class PlacementWatch {
+    var watchers by mutableIntStateOf(0)
+    var bounds by mutableStateOf<androidx.compose.ui.unit.IntRect?>(null)
+    var coordinates: androidx.compose.ui.layout.LayoutCoordinates? = null
+}
+
+/** What the Host asked of a platform view, a media player or a web view. */
+private class PlatformRequests {
+    var nativeHandle by mutableLongStateOf(0L)
+    var nativeFocus by mutableStateOf<NativeFocusRequest?>(null)
+    var mediaRevision by mutableLongStateOf(0L)
+    val media = ArrayDeque<Mutation.MediaAction>()
+    val web = ArrayList<(WebViewNode) -> Unit>()
+}
+
+/**
+ * The state only a few nodes have. A screen has thousands of nodes, and each of these states
+ * takes memory whether or not it was ever set, so a node makes the groups it needs when it
+ * first needs them.
+ */
+private class RareState {
+    var focusRequestRevision by mutableLongStateOf(0L)
+    var fonts by mutableStateOf<FontSettings?>(null)
+    var field by mutableStateOf<FieldRequests?>(null)
+    var watch by mutableStateOf<PlacementWatch?>(null)
+    var platform by mutableStateOf<PlatformRequests?>(null)
+
+    fun fieldRequests() = field ?: FieldRequests().also { field = it }
+    fun placementWatch() = watch ?: PlacementWatch().also { watch = it }
+    fun platformRequests() = platform ?: PlatformRequests().also { platform = it }
+}
+
 /**
  * One interpreted node. Each field is its own snapshot state, so a `SetProp` on one node
  * invalidates only the composables that read that node.
@@ -140,8 +190,30 @@ class Node internal constructor(val id: Int, val widget: WidgetKind) {
     internal val modifiers = mutableStateListOf<ProtocolModifier>()
     internal val children = mutableStateListOf<Int>()
     internal var parentId: Int = NodeTable.ROOT_ID
-    internal var hostText by mutableStateOf<HostText?>(null)
-    internal var focusRequestRevision by mutableStateOf(0L)
+
+    /**
+     * The groups of state few nodes have, or null while this one has none of them. Snapshot
+     * state itself, so whoever read that something is not there is told when it appears.
+     */
+    private var rare by mutableStateOf<RareState?>(null)
+
+    /** Whether the node has made any of its rarely used state. */
+    internal val hasRareState: Boolean get() = rare != null
+
+    private fun rareState(): RareState = rare ?: RareState().also { rare = it }
+
+    internal var hostText: HostText?
+        get() = rare?.field?.hostText
+        set(value) {
+            if (value != null || rare?.field != null) rareState().fieldRequests().hostText = value
+        }
+
+    /** Moves with each request for the keyboard focus, and is 0 before the first. */
+    internal var focusRequestRevision: Long
+        get() = rare?.focusRequestRevision ?: 0L
+        set(value) {
+            rareState().focusRequestRevision = value
+        }
 
     /** Whether a `TextField` keeps character and paragraph formatting (`RichText`). */
     internal val rich: Boolean get() = flag(PropertyKind.RichText, default = false)
@@ -152,29 +224,24 @@ class Node internal constructor(val id: Int, val widget: WidgetKind) {
     /** The handler that hears the document, or null. */
     internal val onRichTextChanged: Long? get() = handler(PropertyKind.OnRichTextChanged)
 
-    private val richQueue = ArrayList<RichRequest>()
-
     /**
      * What the Host asked of a rich text field and nothing has applied yet, oldest first.
      * Only a field with `RichText` on gets any. [queueRich] adds to it and
      * [takePendingRich] empties it.
      */
-    internal val pendingRich: List<RichRequest> get() = richQueue
+    internal val pendingRich: List<RichRequest> get() = rare?.field?.rich.orEmpty()
 
     /** What [pendingRich] holds, in bytes, kept as requests come and go so it is never summed. */
-    internal var pendingRichBytes: Long = 0
-        private set
+    internal val pendingRichBytes: Long get() = rare?.field?.richBytes ?: 0L
 
     /**
      * Changes each time a request is added to [pendingRich], so the field that takes them
      * is told there is something to take.
      */
-    internal var richRevision by mutableStateOf(0L)
-        private set
+    internal val richRevision: Long get() = rare?.field?.richRevision ?: 0L
 
     /** How many requests found no room since [pendingRich] was last taken. */
-    internal var droppedRich: Int = 0
-        private set
+    internal val droppedRich: Int get() = rare?.field?.droppedRich ?: 0
 
     /**
      * Adds [request] to the ones waiting, and answers whether it did. A request that does
@@ -182,23 +249,32 @@ class Node internal constructor(val id: Int, val widget: WidgetKind) {
      * counted. One that finds nothing waiting is taken whatever its size.
      */
     internal fun queueRich(request: RichRequest): Boolean {
-        if (richQueue.isNotEmpty() && pendingRichBytes + request.bytes > MAX_PENDING_RICH_BYTES) {
-            droppedRich++
+        val field = rareState().fieldRequests()
+        if (field.rich.isNotEmpty() && field.richBytes + request.bytes > MAX_PENDING_RICH_BYTES) {
+            field.droppedRich++
             return false
         }
-        richQueue += request
-        pendingRichBytes += request.bytes
-        richRevision++
+        field.rich += request
+        field.richBytes += request.bytes
+        field.richRevision++
         return true
     }
 
     /** Hands over the waiting requests, oldest first, and leaves room for new ones. */
     internal fun takePendingRich(): List<RichRequest> {
-        val taken = richQueue.toList()
-        richQueue.clear()
-        pendingRichBytes = 0
-        droppedRich = 0
+        val field = rare?.field ?: return emptyList()
+        val taken = field.rich.toList()
+        field.rich.clear()
+        field.richBytes = 0
+        field.droppedRich = 0
         return taken
+    }
+
+    private inline fun changeFonts(empty: Boolean, change: FontSettings.() -> FontSettings) {
+        val fonts = rare?.fonts
+        // Taking away what was never set makes nothing.
+        if (empty && fonts == null) return
+        rareState().fonts = (fonts ?: FontSettings()).change()
     }
 
     /**
@@ -206,7 +282,9 @@ class Node internal constructor(val id: Int, val widget: WidgetKind) {
      * Made once when the `FontFeatureSettings` property changes and read as it is on every
      * frame after, so a text whose value changes builds no string for its features.
      */
-    internal var fontFeatures by mutableStateOf<String?>(null)
+    internal var fontFeatures: String?
+        get() = rare?.fonts?.features
+        set(value) = changeFonts(value == null) { copy(features = value) }
 
     /**
      * The OpenType features runs of a `Text` name for themselves, as Compose's
@@ -214,14 +292,18 @@ class Node internal constructor(val id: Int, val widget: WidgetKind) {
      * table could not be read. Made once when the `SpanFontFeatures` property changes and
      * read as it is on every composition, so drawing the text parses nothing.
      */
-    internal var spanFontFeatures by mutableStateOf<Map<Int, String>?>(null)
+    internal var spanFontFeatures: Map<Int, String>?
+        get() = rare?.fonts?.spanFeatures
+        set(value) = changeFonts(value == null) { copy(spanFeatures = value) }
 
     /**
      * The size and letter spacing runs of a `Text` set for themselves, by run index, or
      * null where no run sets any or the table could not be read. Made once when the
      * `SpanMetrics` property changes, so drawing the text parses nothing.
      */
-    internal var spanMetrics by mutableStateOf<Map<Int, SpanMetric>?>(null)
+    internal var spanMetrics: Map<Int, SpanMetric>?
+        get() = rare?.fonts?.spanMetrics
+        set(value) = changeFonts(value == null) { copy(spanMetrics = value) }
 
     /**
      * What a `Text` node was last read as, kept so that reading it again when nothing it is
@@ -251,13 +333,16 @@ class Node internal constructor(val id: Int, val widget: WidgetKind) {
     }
 
     /**
-     * Count of active scroll requests that need to know where this node is drawn. Nothing
-     * records that for a node nobody asked about, and overlapping requests on the same
-     * target keep placement alive until the last request finishes.
+     * Whether something needs to know where this node is drawn. Nothing records that for a
+     * node nobody asked about, and overlapping requests on the same target keep placement
+     * alive until the last request finishes.
      */
-    private var placementWatchers by mutableIntStateOf(0)
-    internal val placementWanted: Boolean get() = placementWatchers > 0
-    internal var placement: androidx.compose.ui.layout.LayoutCoordinates? = null
+    internal val placementWanted: Boolean get() = (rare?.watch?.watchers ?: 0) > 0
+    internal var placement: androidx.compose.ui.layout.LayoutCoordinates?
+        get() = rare?.watch?.coordinates
+        set(value) {
+            rare?.watch?.coordinates = value
+        }
 
     /**
      * The node's bounds in its window, in pixels, while placement is watched: a snapshot
@@ -265,17 +350,22 @@ class Node internal constructor(val id: Int, val widget: WidgetKind) {
      * node moves or changes size even though nothing else about it changed. Null while
      * unwatched, and while the node is not drawn.
      */
-    internal var placedBounds by mutableStateOf<androidx.compose.ui.unit.IntRect?>(null)
+    internal var placedBounds: androidx.compose.ui.unit.IntRect?
+        get() = rare?.watch?.bounds
+        set(value) {
+            rare?.watch?.bounds = value
+        }
 
     internal fun watchPlacement() {
-        placementWatchers++
+        rareState().placementWatch().watchers++
     }
 
     internal fun unwatchPlacement() {
-        placementWatchers = (placementWatchers - 1).coerceAtLeast(0)
-        if (placementWatchers == 0) {
-            placement = null
-            placedBounds = null
+        val watch = rare?.watch ?: return
+        watch.watchers = (watch.watchers - 1).coerceAtLeast(0)
+        if (watch.watchers == 0) {
+            watch.coordinates = null
+            watch.bounds = null
         }
     }
 
@@ -283,10 +373,18 @@ class Node internal constructor(val id: Int, val widget: WidgetKind) {
      * A `NativeView`'s platform view: the handle the Host attached, 0 for none. The view is
      * put into the window, and taken out, where the node is drawn.
      */
-    internal var nativeHandle by androidx.compose.runtime.mutableLongStateOf(0L)
+    internal var nativeHandle: Long
+        get() = rare?.platform?.nativeHandle ?: 0L
+        set(value) {
+            if (value != 0L || rare?.platform != null) rareState().platformRequests().nativeHandle = value
+        }
 
     /** The last `FocusNativeView` for this node, or null before one came. */
-    internal var nativeFocusRequest by mutableStateOf<NativeFocusRequest?>(null)
+    internal var nativeFocusRequest: NativeFocusRequest?
+        get() = rare?.platform?.nativeFocus
+        set(value) {
+            if (value != null || rare?.platform != null) rareState().platformRequests().nativeFocus = value
+        }
 
     /**
      * A media player's playback: the platform's player, the state it reported last, and the
@@ -296,11 +394,17 @@ class Node internal constructor(val id: Int, val widget: WidgetKind) {
      */
     internal var media: dev.darkpyonix.composerust.foundation.MediaPlayback? = null
 
-    /** `MediaAction` commands for this player not yet carried out, oldest first. */
-    internal val mediaCommands = ArrayDeque<Mutation.MediaAction>()
+    /** `MediaAction` commands for this player not yet carried out, oldest first, or null before the first. */
+    internal val mediaCommands: ArrayDeque<Mutation.MediaAction>? get() = rare?.platform?.media
 
     /** Moves each time a command is queued, so the player's composition hears of it. */
-    internal var mediaCommandRevision by androidx.compose.runtime.mutableLongStateOf(0L)
+    internal val mediaCommandRevision: Long get() = rare?.platform?.mediaRevision ?: 0L
+
+    internal fun queueMedia(command: Mutation.MediaAction) {
+        val requests = rareState().platformRequests()
+        requests.media.addLast(command)
+        requests.mediaRevision += 1
+    }
 
     /**
      * Set once the Host removes the node. A modifier that outlives the node in composition
@@ -316,19 +420,34 @@ class Node internal constructor(val id: Int, val widget: WidgetKind) {
     internal var webView: WebViewNode? = null
         set(value) {
             field = value
-            if (value != null && webPending.isNotEmpty()) {
-                val waiting = webPending.toList()
-                webPending.clear()
+            val pending = rare?.platform?.web
+            if (value != null && !pending.isNullOrEmpty()) {
+                val waiting = pending.toList()
+                pending.clear()
                 waiting.forEach { it(value) }
             }
         }
 
     /**
-     * Commands for a `WebView` that came before its view did (in the batch that created the
-     * node, say), in order, run when it arrives. Bounded, so a Host that keeps sending to a
-     * node that is never drawn does not grow it for ever.
+     * Keeps [command] for a `WebView` whose view has not come yet (it was sent in the batch
+     * that created the node, say), to run in order when it arrives. Answers false, and keeps
+     * nothing, where [most] are waiting already, so a Host that keeps sending to a node that
+     * is never drawn does not grow the list for ever.
      */
-    internal val webPending = ArrayList<(WebViewNode) -> Unit>()
+    internal fun queueWeb(command: (WebViewNode) -> Unit, most: Int): Boolean {
+        val pending = rareState().platformRequests().web
+        if (pending.size >= most) return false
+        pending += command
+        return true
+    }
+
+    /** Lets go of the commands for a player or a web view that has not taken them. */
+    internal fun forgetPending() {
+        rare?.platform?.let {
+            it.media.clear()
+            it.web.clear()
+        }
+    }
 
     fun property(kind: PropertyKind): PropertyValue? = props[kind]
 
@@ -1242,8 +1361,7 @@ class NodeTable {
             )
             return
         }
-        node.mediaCommands.addLast(mutation)
-        node.mediaCommandRevision += 1
+        node.queueMedia(mutation)
     }
 
     /** The `WebView` a web command names, or null after reporting that it names none. */
@@ -1266,11 +1384,9 @@ class NodeTable {
             command(view)
             return
         }
-        if (node.webPending.size >= MAX_PENDING_WEB_COMMANDS) {
+        if (!node.queueWeb(command, MAX_PENDING_WEB_COMMANDS)) {
             log("web view ${node.id} is not drawn and holds $MAX_PENDING_WEB_COMMANDS commands already; one is dropped")
-            return
         }
-        node.webPending += command
     }
 
     /**
@@ -2269,8 +2385,7 @@ class NodeTable {
         // another parent keeps playing.
         node.media?.release()
         node.media = null
-        node.mediaCommands.clear()
-        node.webPending.clear()
+        node.forgetPending()
         if (node.widget == WidgetKind.Window) {
             windowThemes.remove(nodeId)
             fileDialogs.windowRemoved(nodeId)
@@ -2962,6 +3077,7 @@ class NodeTable {
                 PropertyKind.ReportSize,
                 PropertyKind.WindowChrome,
                 PropertyKind.WindowTitleBar,
+                PropertyKind.WindowTitleBarHeight,
                 PropertyKind.WindowIcon,
                 PropertyKind.WindowPosition,
                 PropertyKind.WindowRestoreKey,

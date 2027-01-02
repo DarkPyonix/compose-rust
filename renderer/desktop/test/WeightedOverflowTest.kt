@@ -81,6 +81,78 @@ class WeightedOverflowTest {
         assertTrue(right <= 300.5f, "the wide pane ends at $right, past the 300 px Row")
     }
 
+    /** The main-axis sizes of two weighted panes in a 300 px stack, 250 px of content in the second. */
+    private fun shares(stack: WidgetKind, minimum: ProtocolModifier?): Pair<Float, Float> {
+        val row = stack == WidgetKind.Row
+        var sizes = 0f to 0f
+        runComposeUiTest {
+            val batch = buildList {
+                add(Mutation.Create(ROW, stack))
+                add(Mutation.SetModifier(ROW, 0, if (row) ProtocolModifier.Width(300f) else ProtocolModifier.Height(300f)))
+                listOf(PANE_A, PANE_B).forEachIndexed { index, pane ->
+                    add(Mutation.Create(pane, WidgetKind.Box))
+                    add(Mutation.SetModifier(pane, 0, ProtocolModifier.Weight(1f)))
+                    if (minimum != null) add(Mutation.SetModifier(pane, 1, minimum))
+                    add(Mutation.Insert(ROW, pane, index))
+                }
+                add(Mutation.Create(WIDE, WidgetKind.Box))
+                add(Mutation.SetModifier(WIDE, 0, if (row) ProtocolModifier.Size(250f, 20f) else ProtocolModifier.Size(20f, 250f)))
+                add(Mutation.Insert(PANE_B, WIDE, 0))
+            }
+            setContent {
+                CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                    ComposeRustContent(rememberComposeRustHost(FakeHostConnection(batch)))
+                }
+            }
+            waitForIdle()
+            fun main(id: Int) = onNodeWithTag(nodeTestTag(id)).getUnclippedBoundsInRoot()
+                .let { if (row) it.width.value else it.height.value }
+            sizes = main(PANE_A) to main(PANE_B)
+        }
+        return sizes
+    }
+
+    private fun least(width: Float = Float.NaN, height: Float = Float.NaN) =
+        ProtocolModifier.SizeIn(minWidth = width, maxWidth = Float.NaN, minHeight = height, maxHeight = Float.NaN)
+
+    @Test
+    fun fr70_a_stated_minimum_replaces_the_longest_word() {
+        assertEquals(150f to 150f, shares(WidgetKind.Row, least(width = 0f)), "equal shares of a Row")
+        assertEquals(150f to 150f, shares(WidgetKind.Column, least(height = 0f)), "equal shares of a Column")
+        // Nothing stated on the axis the panes are stacked along: the content keeps its size.
+        assertEquals(50f to 250f, shares(WidgetKind.Row, null))
+        assertEquals(50f to 250f, shares(WidgetKind.Row, least(height = 0f)))
+        assertEquals(50f to 250f, shares(WidgetKind.Column, null))
+        assertEquals(50f to 250f, shares(WidgetKind.Column, least(width = 0f)))
+    }
+
+    /** 80 px is stated and is more than the pane's share of 50, and less than its 250 px content. */
+    @Test
+    fun fr70_a_stated_minimum_is_the_floor_of_a_weighted_child() = runComposeUiTest {
+        val batch = listOf(
+            Mutation.Create(ROW, WidgetKind.Row),
+            Mutation.SetModifier(ROW, 0, ProtocolModifier.Width(300f)),
+            Mutation.Create(PANE_A, WidgetKind.Box),
+            Mutation.SetModifier(PANE_A, 0, ProtocolModifier.Weight(5f)),
+            Mutation.Insert(ROW, PANE_A, 0),
+            Mutation.Create(PANE_B, WidgetKind.Box),
+            Mutation.SetModifier(PANE_B, 0, ProtocolModifier.Weight(1f)),
+            Mutation.SetModifier(PANE_B, 1, least(width = 80f)),
+            Mutation.Insert(ROW, PANE_B, 1),
+            Mutation.Create(WIDE, WidgetKind.Box),
+            Mutation.SetModifier(WIDE, 0, ProtocolModifier.Size(250f, 20f)),
+            Mutation.Insert(PANE_B, WIDE, 0),
+        )
+        setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                ComposeRustContent(rememberComposeRustHost(FakeHostConnection(batch)))
+            }
+        }
+        waitForIdle()
+        fun width(id: Int) = onNodeWithTag(nodeTestTag(id)).getUnclippedBoundsInRoot().width.value
+        assertEquals(220f to 80f, width(PANE_A) to width(PANE_B))
+    }
+
     /**
      * A Row that takes its height from its content (a child fills the height) asks how tall the
      * panes are at the widths they are drawn at. The text's half is 150 px, but its sibling's

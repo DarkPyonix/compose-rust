@@ -82,7 +82,7 @@ fi
 # it failed after every other platform had passed, so it read as the gate breaking.
 grep -qx iosSimulatorArm64 <<<"$listed" || fail "iosSimulatorArm64 is not built"
 if ! xcrun simctl list devices available 2>/dev/null |
-        grep -qE '^[[:space:]]+[^[:space:]].*\([0-9A-F-]{36}\)'; then
+        grep >/dev/null -cE '^[[:space:]]+[^[:space:]].*\([0-9A-F-]{36}\)'; then
     grep -qx iosSimulatorArm64 <<<"$testable" &&
         fail "this machine has no simulator and the gate still runs the simulator's tests"
 fi

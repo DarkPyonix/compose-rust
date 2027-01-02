@@ -18,6 +18,10 @@ A preview drawn without a window left text empty when its font came from `lazy_a
 
 A `LazyGrid` or `LazyRow` whose items in view all measured nothing asked the application for one window after another for as long as it was on screen, and kept the window's thread busy. It now keeps the window it has, as `LazyColumn` does (#58).
 
+### Cells of equal size, whatever is in them
+
+A weighted child that states a minimum on the axis it is stacked along gets that as its floor, where its content's minimum size used to win: `min_width(0.0).weight(1.0)` in a `Row` is CSS's `flex: 1; min-width: 0`, and `min_height` does the same in a `Column`. A child that states none still keeps its longest word (#1386).
+
 ### An application built on an Intel Mac can be packaged
 
 `packager-macos` signed the main executable before the other code in the bundle. macOS refuses that while the other code has no signature, and the linker signs only what it makes for Apple silicon, so an application with a renderer library built for Intel ended in "code object is not signed at all". The other code is signed first now.
@@ -29,6 +33,10 @@ Converting and copying each picture of a 1080p video held the window's thread fo
 ### Media on Windows keeps the position asked for as it opens
 
 A seek sent before the player was ready could be lost. The player now goes to that position once the media is known (#1326).
+
+### A node of the interface takes less memory
+
+Every node made the state of a text field, a media player, a web view, a native view and more, though few nodes use any of it. It is made now when a node first needs it. By calculation that is about 1 KB less for each other node on Kotlin/Native. (#1389)
 
 ### A date before 1970 is in the user's time zone on Windows
 
@@ -54,9 +62,17 @@ An animated GIF or WebP that is cut short or damaged ended the application when 
 
 The `.deb` that `packager-linux deb` lays out had no `Depends`, so an application installed without its libraries and then did not start. It names them now, with the lowest glibc version, read from every program by `dpkg-shlibdeps`: the machine that packages needs `dpkg-dev`. An application adds the package of a library it opens while it runs with `[bundle.deb] depends`, and for an `.rpm` with `[linux.store] rpm_requires`. See [#1323](https://github.com/DarkPyonix/compose-rust/issues/1323).
 
+### An idle macOS app that declares its windows gives memory back
+
+Five seconds after the last frame the macOS renderer returns the empty pages of its heap to the system. It counted frames only in an app with the one window it starts with, so an app that declares its windows with `Window!` never did it. It now counts the frames of every window, and a blinking text caret no longer keeps it or the window's graphics memory from being given back. ([#1305](https://github.com/DarkPyonix/compose-rust/issues/1305), [#1043](https://github.com/DarkPyonix/compose-rust/issues/1043))
+
 ### A `.deb` and an `.rpm` hold every program of an application
 
 `packager-linux deb` and `rpm` installed only the main executable of a `--payload` folder and left the others out without a word. They install every program at the top of the folder in `/usr/bin` now. A folder that holds anything else (a folder, a data file, a shared library) is refused, and the message names it. See [#1320](https://github.com/DarkPyonix/compose-rust/issues/1320).
+
+### A macOS window centres its buttons in the application's own bar
+
+The close, minimise and zoom buttons of a `Chrome::FullSize` window sat where the system's bar puts them, too low in a bar that is not as tall. `Window!` now takes the bar's height, `title_bar_height` in dp, and the buttons are centred in it. The safe area's `top` and the drag band follow. Without it nothing changes, and other platforms ignore it (#1302).
 
 ### Quitting a macOS application runs its own ending
 
