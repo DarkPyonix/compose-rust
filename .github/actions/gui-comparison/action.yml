@@ -1,0 +1,110 @@
+# Builds the programs of compose-rust/benches/gui-comparison on this runner, measures them one
+# after another and writes the table into the job summary. The same steps for every system, so
+# that the three tables are made the same way.
+#
+# A program that does not build or fails a reading does not stop the rest: every step below runs
+# after a red one, and the job ends red.
+#
+# Only the numbers and the logs leave the runner. No built program is uploaded and no target/
+# folder is cached: this repository is public, its artifacts and caches with it, and some of the
+# libraries ask for more once a program made with them is given to others.
+name: GUI comparison
+description: Builds and measures compose-rust beside other Rust GUI libraries.
+inputs:
+  target:
+    description: windows-x64, macos-aarch64 or linux-x64, for the artifact's name
+    required: true
+  display:
+    description: What to run the measurement under, such as xvfb-run
+    required: false
+    default: ''
+  presentmon:
+    description: PresentMon's program, on Windows, for the pictures the system shows
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Install the Rust toolchain
+      # One for all six. 1.100.0 is the least gpui-component builds with.
+      shell: bash
+      run: rustup toolchain install 1.100.0 --profile minimal && rustup default 1.100.0
+
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+
+    - name: Restore the crates' sources
+      id: crates
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+        key: gui-comparison-crates-${{ runner.os }}-${{ hashFiles('compose-rust/benches/gui-comparison/*/Cargo.lock') }}
+
+    - name: Build every program
+      shell: bash
+      run: ./.github/scripts/gui-comparison.sh build
+
+    - name: Keep the crates' sources for the next run
+      if: always() && github.event_name != 'pull_request' && steps.crates.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+        key: ${{ steps.crates.outputs.cache-primary-key }}
+
+    # In parts, so that a step that goes wrong leaves the others their numbers. All of them add
+    # to one table.
+    - name: Measure size and start
+      if: ${{ !cancelled() }}
+      shell: bash
+      run: ${{ inputs.display }} ./.github/scripts/gui-comparison.sh measure "$RUNNER_TEMP/gui-comparison" --add --cold --only size,start
+
+    - name: Measure the blank window at rest
+      if: ${{ !cancelled() }}
+      shell: bash
+      run: ${{ inputs.display }} ./.github/scripts/gui-comparison.sh measure "$RUNNER_TEMP/gui-comparison" --add --only memory:blank,cpu:blank
+
+    - name: Measure the scroll
+      if: ${{ !cancelled() }}
+      shell: bash
+      env:
+        PRESENTMON: ${{ inputs.presentmon }}
+      run: ${{ inputs.display }} ./.github/scripts/gui-comparison.sh measure "$RUNNER_TEMP/gui-comparison" --add --only wheel,scroll ${PRESENTMON:+--presentmon "$PRESENTMON"}
+
+    - name: Measure the chat at rest
+      if: ${{ !cancelled() }}
+      shell: bash
+      run: ${{ inputs.display }} ./.github/scripts/gui-comparison.sh measure "$RUNNER_TEMP/gui-comparison" --add --only memory:chat,cpu:chat
+
+    - name: Measure the list at rest
+      if: ${{ !cancelled() }}
+      shell: bash
+      run: ${{ inputs.display }} ./.github/scripts/gui-comparison.sh measure "$RUNNER_TEMP/gui-comparison" --add --only memory:list
+
+    - name: Measure the form at rest
+      if: ${{ !cancelled() }}
+      shell: bash
+      run: ${{ inputs.display }} ./.github/scripts/gui-comparison.sh measure "$RUNNER_TEMP/gui-comparison" --add --only memory:form
+
+    - name: Write the table into the summary
+      if: always()
+      shell: bash
+      run: cat "$RUNNER_TEMP/gui-comparison/table.md" >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Keep the numbers and the logs
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: gui-comparison-${{ inputs.target }}
+        path: |
+          ${{ runner.temp }}/gui-comparison/results.json
+          ${{ runner.temp }}/gui-comparison/table.md
+          ${{ runner.temp }}/gui-comparison/logs/
+        if-no-files-found: ignore
+        retention-days: 30

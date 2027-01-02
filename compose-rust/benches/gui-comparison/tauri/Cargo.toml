@@ -1,0 +1,26 @@
+[package]
+name = "compare-tauri"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[workspace]
+
+[dependencies]
+gui-comparison-common = { path = "../common" }
+serde_json = "1"
+# custom-protocol is what `tauri build` turns on for a release: the page comes from inside the
+# executable. Named here so that a plain `cargo build --release` embeds it too.
+tauri = { version = "=2.13.1", features = ["custom-protocol"] }
+
+[build-dependencies]
+tauri-build = "=2.8.1"
+
+# The profile of https://v2.tauri.app/concept/size/ (its trim-paths needs Rust 1.101, left out).
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

@@ -6,8 +6,8 @@
 #   all      every job that gates a merge: what a release check runs, and the default, so a
 #            dispatch that says nothing is still complete. The window-pin probe is one of them;
 #            the resize timings beside it are not (see `measure`), and neither are the memory
-#            report (see `memory_report`) and the renderer-dev upload (see
-#            `publish_schema_renderer`).
+#            report (see `memory_report`), the comparison with other libraries (see
+#            `gui_comparison`) and the renderer-dev upload (see `publish_schema_renderer`).
 #   fast     the Rust, JVM and script tests on every system, the Windows C compile, and the
 #            GraalVM renderer built and smoke tested on macOS and Linux: an answer in about two
 #            hours instead of five, for checking a branch. Windows has no short renderer job:
@@ -23,6 +23,11 @@
 #   memory_report  the blank window's memory on Linux and Windows (test_memory_report), with
 #            the Windows kit it links. It judges nothing and only reports, so it runs only
 #            when asked for by this name or its job's: never in all, fast or measure.
+#   gui_comparison  compose-rust beside other Rust GUI libraries on Windows, macOS and Linux
+#            (test_gui_comparison). It judges no number and takes hours on each system, so it
+#            runs only when asked for by this name or its job's. Dispatch it alone: where no
+#            renderer is published for the commit it builds them, under the artifact names the
+#            other jobs use.
 #   publish_schema_renderer  the renderers for the commit's schema, built and uploaded to the
 #            renderer-dev release (a run on develop only; elsewhere it publishes nothing). It
 #            publishes release assets, so it runs only when asked for by its own name: never
@@ -63,15 +68,18 @@ jobs=(
     test_mobile_webview
     test_samples
     test_memory_report
+    test_gui_comparison
     publish_schema_renderer
 )
 fast=(test test_windows_c test_graalvm_renderer)
 # The jobs that run only when asked for by name: `all` leaves them out, and only their suite or
-# their own name runs them. test_memory_report only reports and gates nothing;
+# their own name runs them. test_memory_report and test_gui_comparison only report and gate nothing;
 # publish_schema_renderer uploads release assets.
-report_only=(test_memory_report publish_schema_renderer)
+report_only=(test_memory_report test_gui_comparison publish_schema_renderer)
 # The jobs `memory_report` selects.
 memory_report=(test_memory_report)
+# The jobs `gui_comparison` selects.
+gui_comparison=(test_gui_comparison)
 # The jobs `measure` selects: the workflow that holds the timings.
 measure=(test_windows_resize)
 # The jobs that download the Windows renderer kit windows_static_kit builds for the run.
@@ -112,6 +120,7 @@ for name in "${names[@]}"; do
             select_job test_apple_silicon
             ;;
         memory_report) for job in "${memory_report[@]}"; do select_job "$job"; done ;;
+        gui_comparison) for job in "${gui_comparison[@]}"; do select_job "$job"; done ;;
         measure)
             measuring=true
             for job in "${measure[@]}"; do select_job "$job"; done
@@ -120,7 +129,7 @@ for name in "${names[@]}"; do
             known=0
             for job in "${jobs[@]}"; do [[ "$job" == "$name" ]] && known=1; done
             if [[ "$known" == 0 ]]; then
-                echo "ci-suites: '$name' is not a suite (all, fast, measure, owner_checks, memory_report, publish_schema_renderer) or a ci.yml job: ${jobs[*]}" >&2
+                echo "ci-suites: '$name' is not a suite (all, fast, measure, owner_checks, memory_report, gui_comparison, publish_schema_renderer) or a ci.yml job: ${jobs[*]}" >&2
                 exit 1
             fi
             [[ "$name" == test_samples ]] && samples_full=true
