@@ -326,13 +326,31 @@ jobs:
           if ($LASTEXITCODE -ne 0) { $failed = $LASTEXITCODE }
           exit $failed
 
+      - name: Measure Ember 0.6.0 as it was published, with its demo data
+        if: always()
+        shell: pwsh
+        run: |
+          $zip = 'ember-app-v0.6.0-windows-x86_64.zip'
+          Invoke-WebRequest "https://github.com/DarkPyonix/darkpyonix-ember/releases/download/v0.6.0/$zip" -OutFile "$env:RUNNER_TEMP/$zip"
+          $sum = (Get-FileHash "$env:RUNNER_TEMP/$zip" -Algorithm SHA256).Hash
+          if ($sum -ne 'cb8e5e2797324fef545fb392ab7a50b0c5285e425081c535d68556be7512c997') { Write-Host "::error::$zip has the sum $sum"; exit 1 }
+          Expand-Archive "$env:RUNNER_TEMP/$zip" "$env:RUNNER_TEMP/ember"
+          $env:EMBER_DATA_DIR = (New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/ember-data").FullName
+          ./renderer/desktop/scripts/measure-memory.ps1 -Title 'Ember 0.6.0, demo data' -Regions -At 10,60,330 `
+            -Exe "$env:RUNNER_TEMP/ember/ember-app.exe" -Out "$env:RUNNER_TEMP/memory-report/ember"
+          $failed = $LASTEXITCODE
+          $env:DXC_METRICS = 'memory'
+          ./renderer/desktop/scripts/measure-memory.ps1 -Title 'Ember 0.6.0, with the window saying its own steps' -Launches 1 -At 30 `
+            -Exe "$env:RUNNER_TEMP/ember/ember-app.exe" -Out "$env:RUNNER_TEMP/memory-report/ember-steps"
+          exit $failed
+
       - name: Write the summary
         if: always()
         run: |
           set -euo pipefail
           out="$(cygpath -u "$RUNNER_TEMP")/memory-report"
           {
-            for part in blank conversation without-nothing without-pictures without-korean without-reading \
+            for part in ember ember-steps blank conversation without-nothing without-pictures without-korean without-reading \
               without-pictures-korean-reading blank-released; do
               [[ -f "$out/$part/summary.md" ]] && cat "$out/$part/summary.md" || echo "### $part: not measured"
               echo
