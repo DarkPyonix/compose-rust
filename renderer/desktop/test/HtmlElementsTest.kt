@@ -60,6 +60,7 @@ class HtmlElementsTest {
     @AfterTest
     fun clearObserver() {
         RenderNodeObserver.onCompose = null
+        RenderNodeObserver.onUpdate = null
     }
 
     /** A page: a white root box of 300 by 200 and whatever is put in it. */
@@ -526,7 +527,9 @@ class HtmlElementsTest {
     @Test
     fun fr42_changing_one_modifier_recomposes_only_that_node() = runComposeUiTest {
         val compositions = mutableMapOf<Int, Int>()
+        val updates = mutableMapOf<Int, Int>()
         RenderNodeObserver.onCompose = { id -> compositions[id] = (compositions[id] ?: 0) + 1 }
+        RenderNodeObserver.onUpdate = { id -> updates[id] = (updates[id] ?: 0) + 1 }
         val connection = FakeHostConnection(
             page {
                 node(2, ROOT, 0, ProtocolModifier.Offset(10f, 10f), ProtocolModifier.RequiredSize(20f, 20f))
@@ -536,14 +539,19 @@ class HtmlElementsTest {
         connection.respondWith { HostResponse(listOf(Mutation.SetModifier(2, 0, ProtocolModifier.Offset(40f, 60f)))) }
         val host = show(connection)
         val before = compositions.toMap()
+        val updatedBefore = updates.toMap()
 
         host.dispatch(HostEvent.Clicked(ROOT, 0))
         waitForIdle()
 
+        // An offset is read where the node is placed, so the node is updated there once and
+        // is not composed again.
         val root = bounds(ROOT)
         assertEquals(40f, (bounds(2).left - root.left).value, "the moved node is where it was sent")
         assertEquals(60f, (bounds(2).top - root.top).value, "the moved node is where it was sent")
-        assertEquals((before[2] ?: 0) + 1, compositions[2], "the changed node recomposes once")
+        assertEquals((updatedBefore[2] ?: 0) + 1, updates[2], "the changed node is updated once")
+        assertEquals(before[2], compositions[2], "the changed node is not composed again")
+        assertEquals(updatedBefore[3], updates[3], "its sibling is not updated")
         assertEquals(before[3], compositions[3], "its sibling does not recompose")
         assertEquals(before[ROOT], compositions[ROOT], "the box they are in does not recompose")
     }

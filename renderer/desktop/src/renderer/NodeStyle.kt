@@ -36,8 +36,11 @@ import dev.darkpyonix.composerust.design.fontSize
  *
  * Every role arrives as its wire tag in an integer property, and tag 0 is reserved for
  * "not sent", so an absent role is simply a missing property rather than a guessed default.
+ *
+ * [values] is the type's own `entries`, one list for the life of the process. A role is read
+ * each time something composes, so an array made for the read would be made each time too.
  */
-internal fun <T : Enum<T>> Node.role(kind: PropertyKind, values: Array<T>): T? {
+internal fun <T : Enum<T>> Node.role(kind: PropertyKind, values: List<T>): T? {
     val tag = (props[kind] as? PropertyValue.Integer)?.value ?: return null
     val index = tag.toInt() - 1
     return values.getOrNull(index)
@@ -104,13 +107,44 @@ internal fun Node.paintProp(kind: PropertyKind): Paint? {
     }
 }
 
-internal fun Node.typeRole(): TypeRole? = role(PropertyKind.TypeRole, TypeRole.entries.toTypedArray())
+/**
+ * [paintProp] for a reader that is built with what kind of paint the node has and reads the
+ * paint itself while drawing: it observes only whether the node has one and of which kind,
+ * so a new colour of the same kind does not invalidate it.
+ */
+internal fun Node.paintPropByKind(kind: PropertyKind): Paint? {
+    props.shape(kind)
+    val bits = (props.peek(kind) as? PropertyValue.Integer)?.value?.takeIf { it != 0L } ?: return null
+    val value = bits.toInt()
+    return when ((bits ushr 32).toInt()) {
+        1 -> ColorRole.entries.getOrNull(value - 1)?.let { Paint.Role(it) }
+        2 -> Paint.Literal(value)
+        else -> null
+    }
+}
+
+/**
+ * The colour the paint in [kind] names, or [androidx.compose.ui.graphics.Color.Unspecified]
+ * where there is none. Made without a `Paint`, so drawing with it every frame allocates
+ * nothing.
+ */
+internal fun Node.paintColor(kind: PropertyKind, theme: dev.darkpyonix.composerust.design.ResolvedTheme): androidx.compose.ui.graphics.Color {
+    val bits = intProp(kind) ?: return androidx.compose.ui.graphics.Color.Unspecified
+    val value = bits.toInt()
+    return when ((bits ushr 32).toInt()) {
+        1 -> ColorRole.entries.getOrNull(value - 1)?.let { theme.color(it) } ?: androidx.compose.ui.graphics.Color.Unspecified
+        2 -> androidx.compose.ui.graphics.Color(value)
+        else -> androidx.compose.ui.graphics.Color.Unspecified
+    }
+}
+
+internal fun Node.typeRole(): TypeRole? = role(PropertyKind.TypeRole, TypeRole.entries)
 
 internal fun Node.variant(): ButtonVariant =
-    role(PropertyKind.Variant, ButtonVariant.entries.toTypedArray()) ?: ButtonVariant.Filled
+    role(PropertyKind.Variant, ButtonVariant.entries) ?: ButtonVariant.Filled
 
 internal fun Node.buttonKind(): ButtonKind =
-    role(PropertyKind.ButtonKind, ButtonKind.entries.toTypedArray()) ?: ButtonKind.Standard
+    role(PropertyKind.ButtonKind, ButtonKind.entries) ?: ButtonKind.Standard
 
 internal fun Node.sheetPresentation(): SheetPresentation = when (intProp(PropertyKind.Presentation)) {
     1L -> SheetPresentation.Centered
@@ -134,7 +168,7 @@ internal fun Node.textStyle(theme: ResolvedTheme, defaultRole: TypeRole = TypeRo
         lineHeight = lineHeightEmProp()?.em ?: lineHeightProp()?.sp ?: token.composeLineHeight,
         letterSpacing = letterSpacingProp()?.sp ?: token.composeLetterSpacing,
         fontFamily = theme.family(role),
-        textAlign = when (role(PropertyKind.TextAlign, TextAlign.entries.toTypedArray())) {
+        textAlign = when (role(PropertyKind.TextAlign, TextAlign.entries)) {
             TextAlign.Start -> ComposeTextAlign.Start
             TextAlign.Center -> ComposeTextAlign.Center
             TextAlign.End -> ComposeTextAlign.End
@@ -149,7 +183,7 @@ internal fun Node.textStyle(theme: ResolvedTheme, defaultRole: TypeRole = TypeRo
 internal fun Node.maxLines(): Int = intProp(PropertyKind.MaxLines)?.toInt() ?: Int.MAX_VALUE
 
 internal fun Node.overflow(default: ComposeOverflow = ComposeOverflow.Clip): ComposeOverflow =
-    when (role(PropertyKind.Overflow, TextOverflow.entries.toTypedArray())) {
+    when (role(PropertyKind.Overflow, TextOverflow.entries)) {
         TextOverflow.Clip -> ComposeOverflow.Clip
         TextOverflow.Ellipsis -> ComposeOverflow.Ellipsis
         TextOverflow.Visible -> ComposeOverflow.Visible
@@ -159,12 +193,12 @@ internal fun Node.overflow(default: ComposeOverflow = ComposeOverflow.Clip): Com
 /** `spacing` is a literal dp, `space_role` goes through the table; the literal wins. */
 internal fun Node.spacing(theme: ResolvedTheme): Dp {
     floatProp(PropertyKind.Spacing)?.let { return it.dp }
-    val spaceRole = role(PropertyKind.SpaceRole, SpaceRole.entries.toTypedArray()) ?: return 0.dp
+    val spaceRole = role(PropertyKind.SpaceRole, SpaceRole.entries) ?: return 0.dp
     return theme.space(spaceRole)
 }
 
 private fun Node.arrangementRole(): ProtocolArrangement? =
-    role(PropertyKind.Arrangement, ProtocolArrangement.entries.toTypedArray())
+    role(PropertyKind.Arrangement, ProtocolArrangement.entries)
 
 internal fun Node.verticalArrangement(theme: ResolvedTheme): Arrangement.Vertical {
     val space = spacing(theme)
@@ -213,7 +247,7 @@ internal fun Node.horizontalArrangement(theme: ResolvedTheme): Arrangement.Horiz
 }
 
 private fun Node.alignmentRole(): Alignment? =
-    role(PropertyKind.Alignment, Alignment.entries.toTypedArray())
+    role(PropertyKind.Alignment, Alignment.entries)
 
 /** A Column aligns its children on the horizontal axis. */
 internal fun Node.horizontalAlignment(): ComposeAlignment.Horizontal =
@@ -242,7 +276,7 @@ internal fun Node.verticalAlignment(): ComposeAlignment.Vertical =
  */
 internal fun Node.flowHorizontalArrangement(): Arrangement.Horizontal {
     val space = (floatProp(PropertyKind.HorizontalSpacing) ?: 0f).dp
-    val alignment = when (role(PropertyKind.HorizontalAlignment, ProtocolHorizontalAlignment.entries.toTypedArray())) {
+    val alignment = when (role(PropertyKind.HorizontalAlignment, ProtocolHorizontalAlignment.entries)) {
         ProtocolHorizontalAlignment.Center -> ComposeAlignment.CenterHorizontally
         ProtocolHorizontalAlignment.End -> ComposeAlignment.End
         ProtocolHorizontalAlignment.Start, null -> ComposeAlignment.Start
@@ -256,7 +290,7 @@ internal fun Node.flowVerticalArrangement(): Arrangement.Vertical =
 
 /** Where a child of a FlowRow sits inside the height of its line. */
 internal fun Node.flowItemVerticalAlignment(): ComposeAlignment.Vertical =
-    when (role(PropertyKind.VerticalAlignment, ProtocolVerticalAlignment.entries.toTypedArray())) {
+    when (role(PropertyKind.VerticalAlignment, ProtocolVerticalAlignment.entries)) {
         ProtocolVerticalAlignment.Center -> ComposeAlignment.CenterVertically
         ProtocolVerticalAlignment.Bottom -> ComposeAlignment.Bottom
         ProtocolVerticalAlignment.Top, null -> ComposeAlignment.Top

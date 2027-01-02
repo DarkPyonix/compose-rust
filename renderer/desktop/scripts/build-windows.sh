@@ -82,6 +82,10 @@ OUT_DIR="$BUILD_DIR/windows"
 LOG_DIR="$BUILD_DIR/windows-logs"
 rm -rf "$OUT_DIR"
 mkdir -p "$OUT_DIR/gcc" "$OUT_DIR/native" "$OUT_DIR/skiko" "$LOG_DIR"
+# The frame-phase build, when COMPOSE_RUST_FRAME_PHASES=1 asks for it: the build constant is
+# on for this build and back off when it ends.
+source "$PROJECT_DIR/scripts/frame-phases-variant.sh"
+frame_phases_variant_begin
 
 # 0. The fork's window modules, which the module links as org.thisisthepy.compose.window:common
 # and :windows-shared, published to the local Maven repository from the commit build-compose.sh
@@ -276,8 +280,19 @@ fi
     echo "save"
     echo "end"
 } | "$llvm_ar" -M)
+# Only the libraries an application links. Skia's distribution carries others as well, its Lottie
+# player and its Graphite and Dawn backends among them, which nothing refers to and
+# which were 74 MB of the 187 in this directory.
+skia_libraries=(
+    skresources skparagraph skia skia_ganesh_ext raw_ptr allocator_core allocator_base icu svg
+    skshaper skunicode_core skunicode_icu harfbuzz skcms libpng zlib libjpeg libwebp
+    libwebp_sse41 wuffs expat d3d12allocator spirv_cross bentleyottmann
+)
+rm -f -- "$OUT_DIR"/skiko/*.lib
 cp "$SKIKO_OUT/skiko-bridges.lib" "$OUT_DIR/skiko/"
-cp "$SKIKO_OUT"/skia/*.lib "$OUT_DIR/skiko/"
+for library in "${skia_libraries[@]}"; do
+    cp "$SKIKO_OUT/skia/$library.lib" "$OUT_DIR/skiko/"
+done
 
 # 6. A static library missing an entry point links fine and fails at run time, so the two
 # boundary symbols are checked here rather than in the application that links it.
@@ -311,6 +326,7 @@ schema_hash_decimal="$(
 # printf rather than awk: the hash fills all 64 bits and awk works in doubles.
 printf '0x%016x\n' "$schema_hash_decimal" > "$OUT_DIR/schema-hash.txt"
 webview_variant_mark "$OUT_DIR"
+frame_phases_variant_mark "$OUT_DIR"
 
 echo
 echo "$OUT_DIR"

@@ -56,6 +56,7 @@ import dev.darkpyonix.composerust.protocol.Modifier as ProtocolModifier
 import dev.darkpyonix.composerust.protocol.Mutation
 import dev.darkpyonix.composerust.protocol.PropertyKind
 import dev.darkpyonix.composerust.protocol.PropertyValue
+import dev.darkpyonix.composerust.protocol.ScrollWire
 import dev.darkpyonix.composerust.protocol.Theme
 import dev.darkpyonix.composerust.protocol.WidgetKind
 import dev.darkpyonix.composerust.runtime.ComposeRustContent
@@ -64,6 +65,7 @@ import dev.darkpyonix.composerust.runtime.rememberComposeRustHost
 import dev.darkpyonix.composerust.tooling.FakeHostConnection
 import dev.darkpyonix.composerust.ui.node.TableError
 import dev.darkpyonix.composerust.ui.node.nodeTestTag
+import dev.darkpyonix.composerust.ui.platform.drawOffscreenHost
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -81,6 +83,9 @@ private const val PLAIN = 5
 private const val STATE_HANDLER = 71L
 private const val ERROR_HANDLER = 72L
 private const val BYTES_KIND = 7
+private const val LIST = 8
+private const val ABOVE = 9
+private const val BELOW = 10
 
 /** A platform player that plays on a clock the test moves. */
 private class FakeEngine(val video: Boolean, val events: MediaEngineEvents) : MediaEngine {
@@ -103,6 +108,7 @@ private class FakeEngine(val video: Boolean, val events: MediaEngineEvents) : Me
     /** What taking a picture throws, for a video whose pictures turn out broken. */
     var frameFailure: Throwable? = null
     var framesAsked = 0
+    var seen: Boolean? = null
 
     override fun open(source: MediaSourceSpec) {
         opened = source
@@ -134,6 +140,7 @@ private class FakeEngine(val video: Boolean, val events: MediaEngineEvents) : Me
         frameFailure?.let { throw it }
         return nextFrame?.let(::BitmapMediaFrame).also { nextFrame = null }
     }
+    override fun setInView(inView: Boolean) { seen = inView }
     override fun release() { released = true }
 }
 
@@ -147,9 +154,11 @@ private class FakeSystem : MediaSystemControls {
         this.title = title
     }
     var durationMs = -1L
+    var positionMs = 0L
     override fun update(title: String, playing: Boolean, positionMs: Long, durationMs: Long, rate: Float) {
         this.title = title
         this.playing = playing
+        this.positionMs = positionMs
         this.durationMs = durationMs
     }
     override fun release(commands: MediaSystemCommands) {
@@ -205,6 +214,30 @@ private fun page(vararg more: List<Mutation>): List<Mutation> = buildList {
     add(Mutation.Create(ROOT, WidgetKind.Column))
     more.forEach { addAll(it) }
 }
+
+/**
+ * A column 320 by 200 that scrolls, one pixel to the dp: a box [above] high, a playing video
+ * 180 high, and a box 1000 high.
+ */
+private fun scrollingPage(above: Float): List<Mutation> = buildList {
+    add(theme())
+    add(Mutation.Create(LIST, WidgetKind.ScrollColumn))
+    add(Mutation.SetModifier(LIST, 0, ProtocolModifier.Size(320f, 200f)))
+    add(Mutation.Create(ABOVE, WidgetKind.Box))
+    add(Mutation.SetModifier(ABOVE, 0, ProtocolModifier.Size(320f, above)))
+    add(Mutation.Insert(LIST, ABOVE, 0))
+    add(Mutation.Create(VIDEO, WidgetKind.VideoPlayer))
+    add(Mutation.SetModifier(VIDEO, 0, ProtocolModifier.Size(320f, 180f)))
+    add(Mutation.SetProp(VIDEO, PropertyKind.OnMediaStateChanged, PropertyValue.Integer(STATE_HANDLER)))
+    add(Mutation.SetProp(VIDEO, PropertyKind.MediaUrl, PropertyValue.Text("file:///clip.mp4")))
+    add(Mutation.SetProp(VIDEO, PropertyKind.MediaPlaying, PropertyValue.Bool(true)))
+    add(Mutation.Insert(LIST, VIDEO, 1))
+    add(Mutation.Create(BELOW, WidgetKind.Box))
+    add(Mutation.SetModifier(BELOW, 0, ProtocolModifier.Size(320f, 1000f)))
+    add(Mutation.Insert(LIST, BELOW, 2))
+}
+
+private fun scrollTo(y: Double) = Mutation.ScrollTo(LIST, 0, ScrollWire.TO_Y, 0.0, y)
 
 private val url = PropertyKind.MediaUrl to PropertyValue.Text("file:///clip.mp4")
 
@@ -348,6 +381,71 @@ class MediaPlayerTest {
         engine.nextFrame = androidx.compose.ui.graphics.ImageBitmap(4, 4)
         mainClock.advanceTimeBy(500)
         assertTrue(engine.nextFrame == null, "the picture that came after the pause was not taken")
+    }
+
+    /** Scrolled out, a video plays on to its end, and nobody takes its pictures. */
+    @Test
+    fun fr96_a_video_out_of_view_plays_on_without_its_pictures() = runComposeUiTest {
+        val screen = screen(scrollingPage(above = 100f))
+        val engine = engines.single()
+        assertEquals(true, engine.seen)
+        engine.nextFrame = ImageBitmap(4, 4)
+        mainClock.advanceTimeBy(100)
+        assertTrue(engine.nextFrame == null, "in view, a picture is drawn")
+
+        // 60 of the video's 180 are left, then none.
+        send(screen, scrollTo(220.0))
+        engine.nextFrame = ImageBitmap(4, 4)
+        mainClock.advanceTimeBy(100)
+        assertTrue(engine.nextFrame == null, "partly in view counts as in view")
+        send(screen, scrollTo(600.0))
+        assertEquals(false, engine.seen)
+        val asked = engine.framesAsked
+        val told = screen.positions.size
+        engine.nextFrame = ImageBitmap(4, 4)
+        engine.positionMs = 4_000
+        mainClock.advanceTimeBy(2_500)
+        assertEquals(asked, engine.framesAsked, "out of view no picture is taken")
+        assertTrue(engine.playing, "and it plays on")
+        assertTrue(screen.positions.size - told in 2..3, "the Host still hears where it is")
+        assertEquals(4_000L, screen.positions.last().positionMs)
+        assertEquals(4_000L, runOnIdle { system.positionMs }, "and so does the system's display")
+
+        send(screen, scrollTo(0.0))
+        assertEquals(true, engine.seen)
+        assertTrue(engine.nextFrame == null, "back in view the newest picture is drawn")
+
+        send(screen, scrollTo(600.0))
+        runOnIdle { engine.events.ended() }
+        mainClock.advanceTimeBy(200)
+        assertEquals(MediaState.Ended, screen.states.last().state)
+    }
+
+    /** Paused out of view, a video shows where it stopped, not where it was last seen. */
+    @Test
+    fun fr96_a_video_paused_out_of_view_shows_its_last_picture() = runComposeUiTest {
+        val screen = screen(scrollingPage(above = 400f))
+        val engine = engines.single()
+        assertEquals(false, engine.seen)
+        engine.nextFrame = ImageBitmap(4, 4)
+        send(screen, Mutation.MediaAction(VIDEO, MediaOp.Pause, 0))
+        mainClock.advanceTimeBy(500)
+        assertEquals(0, engine.framesAsked, "never seen, never asked")
+        send(screen, scrollTo(400.0))
+        mainClock.advanceTimeBy(200)
+        assertTrue(engine.nextFrame == null, "the picture it stopped at was not taken")
+    }
+
+    /**
+     * The clock of a picture drawn without a window stops when nothing asks for a frame, which
+     * is when a window stops drawing.
+     */
+    @Test
+    fun fr96_a_video_out_of_view_lets_the_window_rest() {
+        fun page(above: Float) = drawOffscreenHost(FakeHostConnection(scrollingPage(above)), 320, 200, 1f)
+        assertFalse(page(above = 0f).settled, "a video in view asks for every frame")
+        assertTrue(page(above = 400f).settled, "a video out of view asks for none")
+        assertTrue(engines.last().playing)
     }
 
     /**

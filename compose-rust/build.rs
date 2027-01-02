@@ -245,6 +245,7 @@ fn main() {
         crate_schema_hash: crate_schema_hash.as_deref(),
         crate_renderer_tree: crate_renderer_tree.as_deref(),
         release_base_url: renderer_url.as_deref(),
+        frame_phases: std::env::var_os("CARGO_FEATURE_FRAME_PHASES").is_some(),
         fetch: Some(&fetch),
     }) {
         Ok(renderer) => renderer,
@@ -523,8 +524,9 @@ fn link_windows_native(dir: &Path) {
     }
     // skiko's C++ half and Skia, MSVC, from copies whose runtime directives are blanked so
     // that this build and not the order the linker reads them in decides the C runtime.
-    // Every library the Skia distribution carries is named, because which of them a given
-    // application reaches is the linker's business.
+    // The libraries of Skia that the renderer reaches, and no others: Skia's Lottie player, its
+    // scene graph and its JSON reader are not among them. Which parts of these a given application
+    // takes is the linker's business.
     for library in [
         "skiko-bridges",
         "skresources",
@@ -539,10 +541,7 @@ fn link_windows_native(dir: &Path) {
         "allocator_core",
         "allocator_base",
         "icu",
-        "jsonreader",
-        "skottie",
         "svg",
-        "sksg",
         "skshaper",
         "skunicode_core",
         "skunicode_icu",
@@ -1194,8 +1193,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import dev.darkpyonix.composerust.foundation.LocalNativeViewWindow
 import dev.darkpyonix.composerust.foundation.LocalOsMenuPresenter
+import dev.darkpyonix.composerust.runtime.AndroidFramePhases
 import dev.darkpyonix.composerust.runtime.ComposeRustContent
 import dev.darkpyonix.composerust.ui.platform.AndroidActivityWindow
+import dev.darkpyonix.composerust.ui.platform.AndroidFrameClockReport
 import dev.darkpyonix.composerust.ui.platform.AndroidNativeViewWindow
 import dev.darkpyonix.composerust.ui.platform.AndroidMedia
 import dev.darkpyonix.composerust.ui.platform.AndroidNotifications
@@ -1240,6 +1241,11 @@ class MainActivity : ComponentActivity() {{
             notificationPermission.launch("android.permission.POST_NOTIFICATIONS")
         }}
         AndroidNotifications.handle(intent)
+        // A launch that asks for the frame clock check tells the Host before the Host exists.
+        AndroidFrameClockReport.prepare(intent)
+        // And one that asks for a frame-phase trace names its file before the Host starts,
+        // which is when the Host reads it.
+        AndroidFramePhases.prepare(this)
         ComposeRustRuntime.created(this)
         val host = ComposeRustRuntime.host()
         val requestedNodeId = savedInstanceState?.getInt(AndroidWindowBackend.EXTRA_WINDOW_NODE_ID, 0)

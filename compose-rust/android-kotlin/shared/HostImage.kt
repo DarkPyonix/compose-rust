@@ -86,7 +86,7 @@ internal fun HostImage(
     }
     ReportRefusedPicture(node, assetId, assets, dispatcher)
     // Not sent is `Fit`, which is how every picture was drawn before there was a choice.
-    val scale = node.role(PropertyKind.ContentScale, ContentScale.entries.toTypedArray())
+    val scale = node.role(PropertyKind.ContentScale, ContentScale.entries)
         ?: ContentScale.Fit
     val sized = pictureSize(asset)?.let { modifier.sizedAs(it) } ?: modifier
     val animation = (asset as? Asset.Raster)?.animation
@@ -170,7 +170,7 @@ internal fun HostIcon(
     val tint = if (paint != null) theme.color(paint) else theme.color(ColorRole.OnSurface)
     // A role on its own, with no asset: the same artwork a button or a destination draws
     // for it, at this design system's size for that role and in the icon's colour.
-    val role = node.role(PropertyKind.Icon, IconRole.entries.toTypedArray())
+    val role = node.role(PropertyKind.Icon, IconRole.entries)
     if (role != null) {
         RoleIcon(role, tint, theme, modifier)
         return

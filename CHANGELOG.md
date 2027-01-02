@@ -2,6 +2,40 @@
 
 ## Unreleased
 
+### A press covers what is pressed, and nothing beside it
+
+The press, the hover and the keyboard mark of a menu entry could be larger, smaller or squarer than the background under them. Which it was depended on the order of the node's modifiers, and a `Card` with padding always had its press outside its fill. The toolkit now finds a node's surface and its shape in one place, and the background, border, shadow, press, hover, focus ring and overlay all use it. This holds for containers, `Card`, `Surface`, `Button`, `Dropdown`, `Chip`, `FloatingAction` and `NavigationItem`. Material 3 destinations show their press on the pill that marks the chosen one.
+
+Some things look or act differently for it. A background, border or shadow given to a `Card`, a `Surface`, a `Button`, a `Dropdown`, a `Chip` or a `FloatingAction` without a shape takes the design system's corner, where it was square. Padding outside the drawn surface no longer takes a click. A pressable node that declares a role is announced with that role, where a container was always a button, and `on_focus_gained` and `on_focus_lost` of a pressable container hear the container's own focus.
+
+### A node that comes or goes no longer composes the whole window again
+
+Every drawn node read the table of all nodes as one state, so each node created or removed, a lazy list's rows while it scrolls included, composed all of them again. Only the parent it came to or went from does now.
+
+### A sheet stays below the status bar
+
+On a phone or a tablet, a sheet from the side had its handle and its first row under the status bar, and a sheet with `max_height_fraction(1.0)` ran under it. Both now keep clear of it. A side sheet's own surface still reaches the top edge.
+
+### A sheet's handle keeps its room whatever the application pads
+
+A `Sheet` with a padding of its own, zero above all, had its drag handle on the sheet's very edge. The handle has a slot of its own above the content now, as in Compose's Material 3 sheet: the same room above it as below it, decided by the design system alone. A padding on the sheet is its content's and starts below that slot, so a sheet with a top padding of its own starts its content that much further down.
+
+### Text that waits for its font is drawn meanwhile
+
+A letter whose font the Host had not sent was drawn as a box from a font made for exactly the letters asked for, and a window kept its last picture for up to 300 ms while a text had no face at all. The letter is drawn in the next font of its list, or as Compose falls back, and laid out again when its font arrives. The made-up fonts are gone: 23 MB of them were counted in one long conversation (#59).
+
+### A text works out its narrowest width only when a parent asks
+
+Every `Text` resolved its string a second time and built a second set of paragraph intrinsics to know its longest word, though most texts are laid out without anyone asking for it. The width is now worked out when a parent asks, kept, and worked out again when the text, its font or the theme changes.
+
+### A scroll container reports its place one way
+
+**Breaking, for a host that writes the wire itself.** A `ScrollColumn` or `ScrollRow` with an `OnRangeRequested` handler sent its offset as the bits of two floats in a `RangeRequested` event, beside the `ScrollChanged` that says the same and more. It sends only `ScrollChanged` now. `ScrollState` already read that one, so an application that uses it sees no change.
+
+### The Windows renderer kit carries only the Skia libraries it links
+
+Skia's Lottie player and its Graphite and Dawn backends were in every Windows kit, 74 MB before compression, though nothing uses them. They are left out, and the Lottie player is no longer named in an application's link. An application's size does not change: none of it was in one.
+
 ### A key held over a resting pointer stays held when the layout changes
 
 `CodeHover` said that Alt was let go when only the layout under the pointer had changed. Compose sends the last pointer event again then, with the keys of that event, and the editor took them for new ones (#1419).
@@ -113,6 +147,20 @@ Converting and copying each picture of a 1080p video held the window's thread fo
 ### Media on Windows keeps the position asked for as it opens
 
 A seek sent before the player was ready could be lost. The player now goes to that position once the media is known (#1326).
+
+### A node of the interface takes less memory
+
+Every node made the state of a text field, a media player, a web view, a native view and more, though few nodes use any of it. It is made now when a node first needs it. By calculation that is about 1 KB less for each other node on Kotlin/Native. (#1389)
+
+### A changed value touches only what shows it
+
+A new colour, opacity, offset, size or transform of a node is read where the node is drawn, placed or measured, so the node is not composed again for it. A new weight of a child measures its row again and composes nothing. Each window calls the application once per drawn frame, and a macOS window describes itself to assistive technology once per frame, and only what changed, while something reads it (#1145, #1147, #1151, #1153).
+
+An application that finds Host nodes by test tag sets `DXC_NODE_TEST_TAGS=1`; the renderer no longer tags every node by itself.
+
+### A video out of view costs nothing to draw
+
+A playing `VideoPlayer` that was scrolled out of view still took and converted every picture, and kept the window drawing at the display's rate. Out of view it plays on, with its sound, its events and its end, and no picture is taken until it can be seen again. An `AudioPlayer` out of view lets the window rest too.
 
 ### A date before 1970 is in the user's time zone on Windows
 

@@ -1,6 +1,9 @@
 package dev.darkpyonix.composerust.foundation
 
+import dev.darkpyonix.composerust.ui.NodePress
+import dev.darkpyonix.composerust.ui.pressDrawn
 import dev.darkpyonix.composerust.ui.pressSurface
+import dev.darkpyonix.composerust.ui.pressTarget
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -55,7 +58,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import dev.darkpyonix.composerust.design.NavigationExtent
@@ -78,6 +80,7 @@ import dev.darkpyonix.composerust.ui.node.Node
 import dev.darkpyonix.composerust.ui.paintProp
 import dev.darkpyonix.composerust.ui.node.NodeTable
 import dev.darkpyonix.composerust.ui.node.RenderNode
+import dev.darkpyonix.composerust.ui.node.hostTestTag
 import dev.darkpyonix.composerust.ui.node.nodeTestTag
 import dev.darkpyonix.composerust.ui.role
 import dev.darkpyonix.composerust.ui.textStyle
@@ -131,7 +134,7 @@ private const val DISABLED_ALPHA = 0.38f
 private fun Node?.fillsStrip(role: SlotRole): Boolean =
     this != null &&
         widget == WidgetKind.ScaffoldSlot &&
-        this.role(PropertyKind.Slot, SlotRole.entries.toTypedArray()) == role
+        this.role(PropertyKind.Slot, SlotRole.entries) == role
 
 @Composable
 internal fun HostNavigation(
@@ -219,7 +222,7 @@ internal fun HostNavigation(
                 ShellDestination(
                     nodeId = childId,
                     label = destination.text(PropertyKind.Text),
-                    icon = destination.role(PropertyKind.Icon, IconRole.entries.toTypedArray()),
+                    icon = destination.role(PropertyKind.Icon, IconRole.entries),
                     enabled = destination.flag(PropertyKind.Enabled, default = true),
                     badge = (destination.property(PropertyKind.Count) as? PropertyValue.Integer)
                         ?.value
@@ -457,7 +460,7 @@ private fun BarStrip(
     if (material == null || style.floatingInset <= 0.dp) {
         Row(
             Modifier
-                .testTag(navigationStripTestTag(navigationId))
+                .hostTestTag(navigationStripTestTag(navigationId))
                 .fillMaxWidth()
                 .background(style.container)
                 // The strip the system's gesture bar sits in belongs to this bar: its
@@ -486,7 +489,7 @@ private fun BarStrip(
         // test measures is the one on the screen.
         Row(
             Modifier
-                .testTag(navigationStripTestTag(navigationId))
+                .hostTestTag(navigationStripTestTag(navigationId))
                 .fillMaxWidth()
                 .height(style.barHeight)
                 .glassLift(material, style.stripShape)
@@ -627,7 +630,7 @@ private fun SideStrip(
     if (!floating) {
         Column(
             Modifier
-                .testTag(navigationStripTestTag(navigationId))
+                .hostTestTag(navigationStripTestTag(navigationId))
                 .width(width)
                 .fillMaxHeight()
                 .background(style.container)
@@ -668,7 +671,7 @@ private fun SideStrip(
     ) {
         Column(
             Modifier
-                .testTag(navigationStripTestTag(navigationId))
+                .hostTestTag(navigationStripTestTag(navigationId))
                 .fillMaxSize()
                 .glassLift(material!!, shape)
                 .clip(shape)
@@ -789,11 +792,13 @@ internal fun Destination(
     presentation: NavigationPresentation,
     theme: ResolvedTheme,
     modifier: Modifier,
+    /** The press [modifier] draws, when that is a node's own chain. */
+    drawnPress: NodePress? = null,
     onSelect: () -> Unit,
 ) {
     RenderNodeObserver.onCompose?.let { observer -> SideEffect { observer(node.id) } }
     val label = node.text(PropertyKind.Text)
-    val role = node.role(PropertyKind.Icon, IconRole.entries.toTypedArray())
+    val role = node.role(PropertyKind.Icon, IconRole.entries)
     val enabled = node.flag(PropertyKind.Enabled, default = true)
     // Read raw, as a badge reads it: a count of zero is a count, not the absence of one.
     val count = (node.property(PropertyKind.Count) as? PropertyValue.Integer)?.value
@@ -811,24 +816,36 @@ internal fun Destination(
         (presentation != NavigationPresentation.Rail || style.labelInRail)
     val pill = selected && style.indicatorKind == NavigationIndicator.Pill
     val bar = selected && style.indicatorKind == NavigationIndicator.LeadingEdgeBar
+    // Where the design system marks less than the whole destination, the mark's place is the
+    // surface a press shows on, chosen or not, and the whole destination still hears it.
+    val pressOnMark = drawnPress == null && style.indicatorKind == NavigationIndicator.Pill &&
+        style.indicatorExtent != NavigationExtent.Destination
+    val press = drawnPress ?: remember(node.id) { NodePress() }
 
     Box(
         modifier
-            .testTag(nodeTestTag(node.id))
+            .hostTestTag(nodeTestTag(node.id))
             // `selectable` rather than `clickable`: one of a set is chosen, and saying so
             // is what puts "selected" in the accessibility tree instead of leaving a
             // screen reader to announce every destination identically.
-            .pressSurface(theme, style.indicatorShape, enabled = enabled, role = Role.Tab, selected = selected, ink = tint, onClick = onSelect)
+            .let {
+                if (drawnPress != null || pressOnMark) {
+                    it.pressTarget(press, enabled, Role.Tab, selected, onSelect)
+                } else {
+                    it.pressSurface(theme, style.indicatorShape, enabled = enabled, role = Role.Tab, selected = selected, ink = tint, onClick = onSelect)
+                }
+            }
             .alpha(if (enabled) 1f else DISABLED_ALPHA),
         contentAlignment = Alignment.Center,
     ) {
         // The mark is drawn behind the content rather than around it, so selecting a
         // destination never changes how much room it takes and the strip does not shift.
-        if (pill) {
+        if (pill || pressOnMark) {
             Box(
                 indicatorSize(presentation, style.indicatorExtent)
+                    .let { if (pressOnMark) it.pressDrawn(press, enabled, theme, style.indicatorShape, tint) else it }
                     .clip(style.indicatorShape)
-                    .background(style.indicator),
+                    .background(if (pill) style.indicator else Color.Transparent),
             )
         }
         if (bar) {
@@ -873,7 +890,7 @@ internal fun Destination(
                         modifier = Modifier,
                         attached = { Box { DestinationIcon(role, tint, theme) } },
                     ) {
-                        CountMark(count, badge, theme, Modifier.testTag(navigationCountTestTag(node.id)))
+                        CountMark(count, badge, theme, Modifier.hostTestTag(navigationCountTestTag(node.id)))
                     }
                 }
                 DestinationLabel(node, label, showLabel, tint, style, theme)
@@ -974,7 +991,7 @@ private fun DestinationCount(
 ) {
     ThemedText(
         text = count.toString(),
-        modifier = Modifier.testTag(navigationCountTestTag(node.id)),
+        modifier = Modifier.hostTestTag(navigationCountTestTag(node.id)),
         style = node.textStyle(theme, style.typeRole).copy(color = ink),
         maxLines = 1,
         softWrap = false,
@@ -1049,6 +1066,7 @@ internal fun HostNavigationItem(
     node: Node,
     modifier: Modifier,
     theme: ResolvedTheme,
+    press: NodePress?,
 ) {
     val style = theme.rules.navigation(LocalWindowSizeClass.current, theme)
     Destination(
@@ -1058,6 +1076,7 @@ internal fun HostNavigationItem(
         presentation = NavigationPresentation.Drawer,
         theme = theme,
         modifier = modifier,
+        drawnPress = press,
         onSelect = {},
     )
 }
@@ -1084,7 +1103,7 @@ fun navigationToggleTestTag(nodeId: Int): String = "${nodeTestTag(nodeId)}-toggl
 internal fun ResolvedTheme.navigationFor(node: Node?, sizeClass: WindowSizeClass): NavigationStyle {
     val answer = rules.navigation(sizeClass, this)
     if (sizeClass != WindowSizeClass.Compact) return answer
-    return when (node?.role(PropertyKind.CompactNavigation, CompactNavigation.entries.toTypedArray())) {
+    return when (node?.role(PropertyKind.CompactNavigation, CompactNavigation.entries)) {
         null -> answer
         CompactNavigation.Sidebar ->
             if (answer.presentation == NavigationPresentation.PutAway) {
@@ -1178,7 +1197,7 @@ private fun FloatingBarStrip(
             Modifier
                 // The tag is on the capsule rather than on the room around it, so the strip a
                 // test measures is the one on the screen.
-                .testTag(navigationStripTestTag(navigationId))
+                .hostTestTag(navigationStripTestTag(navigationId))
                 .fillMaxWidth()
                 .height(style.barHeight)
                 .then(lifted)
@@ -1308,7 +1327,7 @@ private fun PutAwayButton(
                 top = if (fromTheCorner) caption.insetTop + padding else padding,
             )
             .size(PUT_AWAY_BUTTON)
-            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
+            .then(if (testTag != null) Modifier.hostTestTag(testTag) else Modifier)
             .pressSurface(theme, theme.shape(ShapeRole.Small), onClick = onClick)
             .clip(theme.shape(ShapeRole.Small)),
         contentAlignment = Alignment.Center,

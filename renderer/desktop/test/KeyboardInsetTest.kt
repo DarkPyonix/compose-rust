@@ -392,6 +392,7 @@ class KeyboardInsetTest {
         val status = 36.dp
         val keyboard = 426.dp
         assertNear(window * 0.5f, bottomSheetHeight(window, 0.5f, 0.dp, status), "without the keyboard")
+        assertNear(window - status, bottomSheetHeight(window, 1f, 0.dp, status), "asked for all of the window")
         assertNear(window * 0.5f, bottomSheetHeight(window, 0.5f, keyboard, status), "with the keyboard")
         // A keyboard that leaves less than the sheet asked for: the sheet takes all of what
         // is left between the status bar and the keyboard, never more.

@@ -35,6 +35,9 @@ velopack.workspace = true
 # leaves it out, so the system never starts that build twice.
 [features]
 windows-check = ["compose-rust/android-multi-instance"]
+# Frame phase timing, for the emulator's frame-phase check. Needs a renderer built with its
+# framePhases feature.
+frame-phases = ["compose-rust/frame-phases"]
 
 [dev-dependencies]
 sample-frames = { path = "../frames" }

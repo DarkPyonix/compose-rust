@@ -45,7 +45,7 @@ internal fun Node.isMenuEntry(): Boolean = flag(PropertyKind.MenuEntry, default 
 internal fun Node.entryLabel(): String =
     text(PropertyKind.Text).ifEmpty { text(PropertyKind.AccessibleName) }
 
-private fun Node.entryIcon(): IconRole? = role(PropertyKind.Icon, IconRole.entries.toTypedArray())
+private fun Node.entryIcon(): IconRole? = role(PropertyKind.Icon, IconRole.entries)
 
 /** Whether [this] is a button whose content slot replaces its label, so no menu can show it. */
 internal fun Node.hasContentSlot(): Boolean = widget == WidgetKind.Button && children.isNotEmpty()

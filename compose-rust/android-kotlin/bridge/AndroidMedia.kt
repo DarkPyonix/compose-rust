@@ -12,6 +12,7 @@ import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.media.AudioAttributes
+import android.media.Image
 import android.media.ImageReader
 import android.media.MediaDataSource
 import android.media.MediaMetadata
@@ -59,6 +60,9 @@ interface AndroidPlayer {
 
     /** The newest decoded picture, or null when there is none newer. */
     fun frame(): ImageBitmap?
+
+    /** Out of view nobody asks for a [frame]. */
+    fun setInView(inView: Boolean) {}
     fun release()
 }
 
@@ -176,6 +180,8 @@ class AndroidPlaybackMachine(
 
     override fun frame(): MediaFrame? = player.frame()?.let(::BitmapMediaFrame)
 
+    override fun setInView(inView: Boolean) = player.setInView(inView)
+
     override fun release() = player.release()
 
     private companion object {
@@ -200,6 +206,10 @@ class MediaPlayerAndroidPlayer(private val context: Context, private val video: 
     private var reader: ImageReader? = null
     private var bitmap: Bitmap? = null
     @Volatile private var fresh = false
+    private var inView = true
+
+    /** The newest picture that came out of view, for when the player is seen again. */
+    private var kept: Image? = null
 
     init {
         player.setAudioAttributes(
@@ -234,8 +244,14 @@ class MediaPlayerAndroidPlayer(private val context: Context, private val video: 
         val current = reader
         if (current != null && current.width == width && current.height == height) return
         val made = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
-        made.setOnImageAvailableListener({ fresh = true }, main)
+        made.setOnImageAvailableListener({ from ->
+            if (from === reader) {
+                if (inView) fresh = true else keepNewest(from)
+            }
+        }, main)
         player.setSurface(made.surface)
+        kept?.close()
+        kept = null
         current?.close()
         reader = made
     }
@@ -264,7 +280,8 @@ class MediaPlayerAndroidPlayer(private val context: Context, private val video: 
     override fun frame(): ImageBitmap? {
         if (!fresh) return null
         fresh = false
-        val image = reader?.acquireLatestImage() ?: return null
+        val image = reader?.acquireLatestImage()?.also { kept?.close() } ?: kept ?: return null
+        kept = null
         try {
             val plane = image.planes[0]
             val rowPixels = plane.rowStride / plane.pixelStride
@@ -279,8 +296,26 @@ class MediaPlayerAndroidPlayer(private val context: Context, private val video: 
         }
     }
 
+    /**
+     * The reader holds two pictures, and a decoder that finds no room for the next one waits.
+     * With nobody asking for a picture, each is let go here as the next one comes.
+     */
+    override fun setInView(inView: Boolean) {
+        this.inView = inView
+        if (!inView && fresh) reader?.let(::keepNewest)
+    }
+
+    private fun keepNewest(from: ImageReader) {
+        val newest = from.acquireLatestImage() ?: return
+        kept?.close()
+        kept = newest
+        fresh = true
+    }
+
     override fun release() {
         player.release()
+        kept?.close()
+        kept = null
         reader?.close()
         reader = null
     }

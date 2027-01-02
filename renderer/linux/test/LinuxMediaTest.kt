@@ -141,6 +141,32 @@ class LinuxMediaTest {
         looping.release()
     }
 
+    /**
+     * Out of view the shared player asks for no picture and polls ten times a second, no more.
+     * Nobody empties the sink then, and a 30 fps video has to end when it should.
+     */
+    @Test
+    fun fr96_a_video_out_of_view_ends_on_time_linux() {
+        if (!available()) return
+        val events = RecordedEvents()
+        val engine = opened(video = true, bytes = MediaFixtures.hdClip, events = events)
+        engine.setInView(false)
+        engine.setMuted(true)
+        engine.play()
+        spin(3.0) { engine.poll(); engine.positionMs > 0 }
+        val from = engine.positionMs
+        val moving = TimeSource.Monotonic.markNow()
+        while ("ended" !in events.said && moving.elapsedNow().inWholeMilliseconds < 5_000) {
+            platform.posix.usleep(100_000u)
+            engine.poll()
+        }
+        val took = moving.elapsedNow().inWholeMilliseconds
+        assertTrue("ended" in events.said, "said ${events.said}")
+        val left = MediaFixtures.CLIP_DURATION_MS - from
+        assertTrue(took in left - 200..left + 500, "$left ms were left, and it took $took ms")
+        engine.release()
+    }
+
     @Test
     fun fr96_seek_moves_the_position_linux() {
         if (!available()) return

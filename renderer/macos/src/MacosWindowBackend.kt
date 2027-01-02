@@ -198,11 +198,13 @@ class MacosWindowBackend(
             created.leaveRightClickMenuToCompose()
             created.setRendererContent(content)
             created.routeFileDrops { slot.nodeId }
-            created.listenForReader()
+            // Listening is not turned on here and nothing describes after a draw: the
+            // window describes what changed once a frame itself, and only once a reader asks
+            // for it or VoiceOver is on, or a check asked for a reader from the start.
+            if (readerFromTheStart) created.listenForReader()
             val previousOnFrameDrawn = created.onFrameDrawn
             created.onFrameDrawn = { width, height ->
                 previousOnFrameDrawn?.invoke(width, height)
-                created.host?.describeForReaders()
                 osMenu?.afterFrame()
                 // A caret going on or off is not activity: a focused field would hold the trim off for ever.
                 if (!created.frameWasCaretBlink) frameDrawn()

@@ -307,7 +307,7 @@ internal fun codeEditorLook(
         fontFallback = chain?.let { fonts -> { text: String -> fonts.spans(text) } },
         lineBackground = { role -> diffTint(role, theme, strong = false) },
         rangeBackground = { role -> diffTint(role, theme, strong = true) },
-        minimapSide = node.role(PropertyKind.Minimap, MinimapSide.entries.toTypedArray()),
+        minimapSide = node.role(PropertyKind.Minimap, MinimapSide.entries),
         wordWrap = node.wordWrap(),
         contentPaddingTop = padding?.first?.dp ?: 0.dp,
         contentPaddingBottom = padding?.second?.dp ?: 0.dp,

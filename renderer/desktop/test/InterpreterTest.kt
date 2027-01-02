@@ -52,6 +52,7 @@ class InterpreterTest {
     @AfterTest
     fun clearObserver() {
         RenderNodeObserver.onCompose = null
+        RenderNodeObserver.onUpdate = null
     }
 
     @Test
@@ -241,7 +242,9 @@ class InterpreterTest {
     @Test
     fun fr4_set_prop_does_not_recompose_siblings() = runComposeUiTest {
         val compositions = mutableMapOf<Int, Int>()
+        val updates = mutableMapOf<Int, Int>()
         RenderNodeObserver.onCompose = { id -> compositions[id] = (compositions[id] ?: 0) + 1 }
+        RenderNodeObserver.onUpdate = { id -> updates[id] = (updates[id] ?: 0) + 1 }
         val connection = FakeHostConnection(twoTextColumn())
         connection.respondWith {
             HostResponse(
@@ -252,18 +255,108 @@ class InterpreterTest {
         setContent { host = rememberComposeRustHost(connection) ; ComposeRustContent(host) }
         waitForIdle()
         val before = compositions.toMap()
+        val updatedBefore = updates.toMap()
 
         host.dispatch(HostEvent.Clicked(COLUMN, 0))
         waitForIdle()
 
+        // The text is read inside the Text node, not where the node is interpreted, so the
+        // change is counted where it is read: once, and showing the new value.
         onNodeWithTag(nodeTestTag(LEFT)).assertTextEquals("changed")
         assertEquals(
-            (before[LEFT] ?: 0) + 1,
-            compositions[LEFT],
-            "the changed Text must recompose exactly once",
+            (updatedBefore[LEFT] ?: 0) + 1,
+            updates[LEFT],
+            "the changed Text must be updated exactly once",
         )
+        assertEquals(updatedBefore[RIGHT], updates[RIGHT], "the sibling Text must not be updated")
+        assertEquals(before[LEFT], compositions[LEFT], "the changed Text is not interpreted again")
         assertEquals(before[RIGHT], compositions[RIGHT], "the sibling Text must not recompose")
         assertEquals(before[COLUMN], compositions[COLUMN], "the parent Column must not recompose")
+    }
+
+    /**
+     * A node that comes or goes composes its parent again and nobody else: not the nodes beside
+     * it, not the ones in another branch and not the parent's own parent.
+     */
+    @Test
+    fun fr4_a_node_that_comes_or_goes_recomposes_only_its_parent() = runComposeUiTest {
+        val page = 10
+        val list = 11
+        val first = 12
+        val second = 13
+        val other = 14
+        val otherText = 15
+        val added = 16
+        val compositions = mutableMapOf<Int, Int>()
+        RenderNodeObserver.onCompose = { id -> compositions[id] = (compositions[id] ?: 0) + 1 }
+        val connection = FakeHostConnection(
+            buildList {
+                add(Mutation.Create(page, WidgetKind.Column))
+                add(Mutation.Create(list, WidgetKind.Column))
+                add(Mutation.Insert(page, list, 0))
+                for ((index, id) in listOf(first, second).withIndex()) {
+                    add(Mutation.Create(id, WidgetKind.Text))
+                    add(Mutation.SetProp(id, PropertyKind.Text, PropertyValue.Text("row $id")))
+                    add(Mutation.Insert(list, id, index))
+                }
+                add(Mutation.Create(other, WidgetKind.Row))
+                add(Mutation.Create(otherText, WidgetKind.Text))
+                add(Mutation.Insert(other, otherText, 0))
+                add(Mutation.Insert(page, other, 1))
+            },
+        )
+        val batches = ArrayDeque(
+            listOf(
+                listOf(
+                    Mutation.Create(added, WidgetKind.Text),
+                    Mutation.SetProp(added, PropertyKind.Text, PropertyValue.Text("added")),
+                    Mutation.Insert(list, added, 1),
+                ),
+                listOf(Mutation.Remove(added)),
+            ),
+        )
+        connection.respondWith { event -> HostResponse(if (event is HostEvent.Clicked) batches.removeFirst() else emptyList()) }
+        lateinit var host: ComposeRustHost
+        setContent { host = rememberComposeRustHost(connection); ComposeRustContent(host) }
+        waitForIdle()
+
+        for (step in listOf("added", "removed")) {
+            compositions.clear()
+            runOnUiThread { host.dispatch(HostEvent.Clicked(list, 0)) }
+            waitForIdle()
+            if (step == "added") {
+                onNodeWithTag(nodeTestTag(added)).assertTextEquals("added")
+            } else {
+                onNodeWithTag(nodeTestTag(added)).assertDoesNotExist()
+            }
+            assertEquals(1, compositions[list], "the parent, once a child was $step")
+            for (id in listOf(page, first, second, other, otherText)) {
+                assertEquals(null, compositions[id], "node $id composed again when another node was $step")
+            }
+        }
+    }
+
+    /** An id taken out and given to another node in one batch shows the other node. */
+    @Test
+    fun pr2_an_id_used_again_in_the_same_batch_is_the_new_node() = runComposeUiTest {
+        val connection = FakeHostConnection(twoTextColumn())
+        connection.respondWith { event ->
+            if (event !is HostEvent.Clicked) return@respondWith HostResponse()
+            HostResponse(
+                listOf(
+                    Mutation.Remove(LEFT),
+                    Mutation.Create(LEFT, WidgetKind.Text),
+                    Mutation.SetProp(LEFT, PropertyKind.Text, PropertyValue.Text("another")),
+                    Mutation.Insert(COLUMN, LEFT, 0),
+                ),
+            )
+        }
+        lateinit var host: ComposeRustHost
+        setContent { host = rememberComposeRustHost(connection); ComposeRustContent(host) }
+        waitForIdle()
+        runOnUiThread { host.dispatch(HostEvent.Clicked(COLUMN, 0)) }
+        waitForIdle()
+        onNodeWithTag(nodeTestTag(LEFT)).assertTextEquals("another")
     }
 
     @Test

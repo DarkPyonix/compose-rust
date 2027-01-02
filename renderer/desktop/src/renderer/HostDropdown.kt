@@ -5,8 +5,6 @@ import androidx.compose.ui.graphics.RectangleShape
 import dev.darkpyonix.composerust.ui.pressSurface
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -34,7 +32,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
@@ -52,10 +49,10 @@ import dev.darkpyonix.composerust.runtime.EventDispatcher
 import dev.darkpyonix.composerust.ui.node.Node
 import dev.darkpyonix.composerust.ui.node.NodeTable
 import dev.darkpyonix.composerust.ui.node.RenderNode
+import dev.darkpyonix.composerust.ui.node.hostTestTag
 import dev.darkpyonix.composerust.ui.node.nodeTestTag
-import dev.darkpyonix.composerust.ui.resolvedShape
-import dev.darkpyonix.composerust.ui.cornerCurve
-import dev.darkpyonix.composerust.ui.withCornerCurve
+import dev.darkpyonix.composerust.ui.NodePress
+import dev.darkpyonix.composerust.ui.pressTarget
 
 /** The test tag of whatever a dropdown opens over the page. */
 fun dropdownPopupTestTag(nodeId: Int): String = "${nodeTestTag(nodeId)}-options"
@@ -75,6 +72,8 @@ internal fun HostDropdown(
     table: NodeTable,
     dispatcher: EventDispatcher,
     theme: ResolvedTheme,
+    /** The press [modifier] draws on the field's surface, or null where it draws none. */
+    press: NodePress?,
 ) {
     val fromHost = (node.property(PropertyKind.SelectedIndex) as? PropertyValue.Integer)
         ?.value
@@ -94,13 +93,9 @@ internal fun HostDropdown(
         }
     }
     val shown = selected.coerceIn(0, maxOf(0, options.lastIndex))
-    // A bare select is a closed field by definition: it sits inside a box that already
-    // drew the frame, so it has no wheel band of its own to draw either.
-    val bare = node.flag(PropertyKind.Bare, default = false)
-    val closedField = bare || node.flag(PropertyKind.Collapsible, default = false)
-
-    when {
-        closedField || theme.rules.pickers.choice == ChoicePresentation.ExposedMenu -> OpeningList(
+    val role = node.openingRole(theme)
+    if (role != null) {
+        OpeningList(
             node = node,
             options = options,
             shown = shown,
@@ -109,30 +104,15 @@ internal fun HostDropdown(
             table = table,
             dispatcher = dispatcher,
             modifier = modifier,
-            // A menu under the field belongs to the field: it takes its width and sits
-            // against its lower edge.
-            role = ContainerRole.Menu,
-            marker = "▾",
+            role = role,
+            marker = if (role == ContainerRole.Menu) "▾" else "⌄",
+            press = press,
             onChoose = choose,
         )
-
-        theme.rules.pickers.choice == ChoicePresentation.ComboBox -> OpeningList(
-            node = node,
-            options = options,
-            shown = shown,
-            enabled = enabled,
-            theme = theme,
-            table = table,
-            dispatcher = dispatcher,
-            modifier = modifier,
-            role = ContainerRole.Dialog,
-            marker = "⌄",
-            onChoose = choose,
-        )
-
+    } else {
         // A wheel has no resting form and nothing to open: the options are always there and
         // the one in the middle is the choice.
-        else -> Box(modifier) {
+        Box(modifier) {
             ChildWheel(
                 options = options,
                 shown = shown,
@@ -143,6 +123,23 @@ internal fun HostDropdown(
                 onChoose = choose,
             )
         }
+    }
+}
+
+/**
+ * What this dropdown's field opens, or null where the design system shows the options as a
+ * wheel, which has no field.
+ */
+internal fun Node.openingRole(theme: ResolvedTheme): ContainerRole? {
+    // A bare select is a closed field by definition: it sits inside a box that already
+    // drew the frame, so it has no wheel band of its own to draw either.
+    val closedField = flag(PropertyKind.Bare, default = false) || flag(PropertyKind.Collapsible, default = false)
+    return when {
+        // A menu under the field belongs to the field: it takes its width and sits
+        // against its lower edge.
+        closedField || theme.rules.pickers.choice == ChoicePresentation.ExposedMenu -> ContainerRole.Menu
+        theme.rules.pickers.choice == ChoicePresentation.ComboBox -> ContainerRole.Dialog
+        else -> null
     }
 }
 
@@ -164,6 +161,7 @@ private fun OpeningList(
     modifier: Modifier,
     role: ContainerRole,
     marker: String,
+    press: NodePress?,
     onChoose: (Int) -> Unit,
 ) {
     var open by remember(node.id) { mutableStateOf(false) }
@@ -178,29 +176,26 @@ private fun OpeningList(
     val anchor = rememberMenuAnchor(node.id)
     val style = theme.rules.container(role, theme)
     val bare = node.flag(PropertyKind.Bare, default = false)
-    val bareInteractions = remember(node.id) { MutableInteractionSource() }
+    // A bare field draws no focus or press layer: the box around it owns the field's look in
+    // every state. It hears its press all the same.
+    val heard = press ?: remember(node.id) { NodePress() }
     val ownFill = node.setsOwnBackground()
     val ownLine = node.modifiers.any {
         it is ProtocolModifier.Border || it is ProtocolModifier.BorderEach
-    }
-    val ownShape = node.modifiers.any {
-        it is ProtocolModifier.Shape ||
-            it is ProtocolModifier.ShapeRole ||
-            it is ProtocolModifier.CornerEach
     }
     val ownRoom = node.modifiers.any {
         it is ProtocolModifier.Padding ||
             it is ProtocolModifier.PaddingEach ||
             it is ProtocolModifier.PaddingRole
     }
-    val fieldShape = if (ownShape) node.modifiers.resolvedShape(theme) else style.shape.withCornerCurve(node.modifiers.cornerCurve())
+    val fieldShape = node.containerShape(style.shape, theme)
     // The frame is as wide as the node: a field given a width draws its frame across all of
     // it, and its marker sits inside that frame rather than past the end of a shorter one.
     Box(modifier.then(anchor.modifier), propagateMinConstraints = true) {
         Box(
             Modifier
                 // A bare field clips only to a corner the node named itself.
-                .let { if (bare && !ownShape) it else it.clip(fieldShape) }
+                .let { if (bare && !node.setsOwnShape()) it else it.clip(fieldShape) }
                 .let {
                     if (ownFill || bare) it else it.background(theme.color(ColorRole.Surface), fieldShape)
                 }
@@ -212,19 +207,7 @@ private fun OpeningList(
                     }
                 }
                 .focusRequester(fieldRequester)
-                .let {
-                    // A bare field draws no focus or press layer: the box around it owns
-                    // the field's look in every state.
-                    if (bare) {
-                        it.clickable(
-                            interactionSource = bareInteractions,
-                            indication = null,
-                            enabled = enabled,
-                        ) { if (canOpen) open = true }
-                    } else {
-                        it.pressSurface(theme, fieldShape, enabled = enabled) { if (canOpen) open = true }
-                    }
-                }
+                .pressTarget(heard, enabled) { if (canOpen) open = true }
                 .let {
                     if (ownRoom || bare) {
                         it
@@ -271,7 +254,7 @@ private fun OpeningList(
             }
         } else if (open) {
             val popupShape = if (node.setsOwnShape()) {
-                node.containerShape(style, theme)
+                node.containerShape(style.shape, theme)
             } else {
                 theme.overlay?.popupCornerRadius?.takeIf { it > 0 }?.let { androidx.compose.foundation.shape.RoundedCornerShape(it.dp) } ?: style.shape
             }
@@ -308,7 +291,7 @@ private fun OpeningList(
                 CompositionLocalProvider(LocalGlassBackdrop provides null, LocalInAMenu provides true) {
                     Column(
                         Modifier
-                            .testTag(dropdownPopupTestTag(node.id))
+                            .hostTestTag(dropdownPopupTestTag(node.id))
                             .overlayMotion(node.id, OverlayKind.Anchored, theme, origin)
                             .nativeViewOverlay(popupShape, shadowReach(popupElevation))
                             .menuKeys(keys)
