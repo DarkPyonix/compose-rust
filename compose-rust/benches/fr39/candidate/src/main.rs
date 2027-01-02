@@ -84,6 +84,8 @@ impl Path for ComposePath {
             Payload::RangeRequested { start, count } => EventPayload::RangeRequested {
                 start: *start,
                 count: *count,
+                first_visible: *start,
+                focused: None,
             },
             Payload::WindowSize { width, height } => EventPayload::WindowSizeChanged {
                 width_dp: *width,

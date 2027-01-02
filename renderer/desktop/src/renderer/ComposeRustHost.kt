@@ -6,6 +6,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import dev.darkpyonix.composerust.foundation.behindModal
+import dev.darkpyonix.composerust.foundation.mayUseTypedText
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -220,6 +221,9 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
             report(event)
             return 0L
         }
+        // A letter an input method may still replace is finished before the Host hears of
+        // anything it may use the text for, so what it runs or saves has the whole of it.
+        table.heldText?.let { if (mayUseTypedText(event)) it.settle() }
         // A platform view gives the focus back as its node goes, and that is always said: the
         // Host was told the view has it, and accepts this from a node it has removed.
         val isFocusGivenBack = event is HostEvent.NativeViewFocus && !event.focused
@@ -686,15 +690,10 @@ fun ComposeRustContent(
      * for all of them (the window manager's `awaitFrame`), not once per window.
      */
     windowNodeId: Int = 0,
-    /**
-     * Called when the opening `TopAppBar` carries a non-empty title so the platform window can
-     * mirror it into the system caption.
-     */
-    onCaptionTitle: (String) -> Unit = {},
 ) {
     if (windowNodeId != 0) {
         CompositionLocalProvider(LocalWindowNodeId provides windowNodeId) {
-            ComposeRustContent(host, modifier, caption, 0, onCaptionTitle)
+            ComposeRustContent(host, modifier, caption)
         }
         return
     }
@@ -720,12 +719,6 @@ fun ComposeRustContent(
     ) {
         ZoomReporter(host, zoom)
         DensityReporter(host)
-        val captionTitle = host.table.openingBarTitle(host.table.roots)
-        LaunchedEffect(captionTitle) {
-            if (captionTitle != null) {
-                onCaptionTitle(captionTitle)
-            }
-        }
         // `onKeyEvent` rather than the preview: it runs after everything inside has had the
         // key, so a key the application consumed never reaches it.
         ComposeRustTree(
@@ -1509,14 +1502,31 @@ internal fun NodeTable.openingTopBar(roots: List<Int>): Int? {
 }
 
 /**
- * The non-empty title declared on the page's opening `TopAppBar`, or null when there is no
- * opening bar or its title is blank.
+ * What a window drawing [roots] is called: the title the application [declared] for it, or
+ * the title of the `TopAppBar` its content opens with, or an empty text where there is neither.
+ *
+ * The bar draws its own title, so a window that names itself nowhere else would be listed
+ * without a name, by Mission Control, the window menu and the taskbar alike.
  */
-internal fun NodeTable.openingBarTitle(roots: List<Int>): String? {
-    val barId = openingTopBar(roots) ?: return null
-    val title = node(barId)?.text(PropertyKind.Text).orEmpty()
-    return title.ifEmpty { null }
+internal fun NodeTable.windowTitle(declared: String, roots: List<Int>): String = declared.ifEmpty {
+    openingTopBar(roots)?.let { node(it)?.text(PropertyKind.Text) }.orEmpty()
 }
+
+/** The title of the one window of a single window application (see [NodeTable.windowTitle]). */
+internal fun ComposeRustHost.windowTitle(): String =
+    table.windowTitle(table.window?.title.orEmpty(), table.roots).ifEmpty { UNNAMED_WINDOW }
+
+/**
+ * Hands [setTitle] the window's [title], now and whenever it changes. Read as a snapshot, so
+ * a new title does not recompose the window's content.
+ */
+@Composable
+internal fun FollowWindowTitle(title: () -> String, setTitle: (String) -> Unit) {
+    LaunchedEffect(Unit) { snapshotFlow(title).collect { setTitle(it) } }
+}
+
+/** What a window is listed as when neither the application nor its bar names it. */
+internal const val UNNAMED_WINDOW = "compose-rust"
 
 /**
  * True when the first thing the tree draws is an HTML island, followed through the same

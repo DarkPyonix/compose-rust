@@ -44,8 +44,12 @@ import kotlinx.coroutines.launch
  * first frame, by the platforms whose input session takes this request: the desktop
  * windows on macOS, Windows and Linux, iOS and the web. Android's session takes a request
  * of another type, which its bridge installs.
+ *
+ * [lettersReplaced] is for macOS, whose Korean input method first composes by replacing the
+ * letter it put in; see [BoxTextInput.holding].
  */
-internal fun installBoxTextInputSession() {
+internal fun installBoxTextInputSession(lettersReplaced: Boolean = false) {
+    boxLettersReplaced = lettersReplaced
     platformBoxTextInput = { modifier, input ->
         val measurer = rememberTextMeasurer()
         val density = LocalDensity.current.density
@@ -130,40 +134,49 @@ private class BoxTextInputNode(
 }
 
 /**
- * What the box offers the platform's input session: the composition and nothing else, since
- * the text around it is drawn by the application and is not the renderer's to show. The
+ * What the box offers the platform's input session: the composition, after the end of what was
+ * typed here where the platform's input methods look for it. The rest of the text around it is
+ * drawn by the application and is not the renderer's to show. The
  * candidate window is placed at the Host's caret, or beside the node where it said nothing.
  */
 private class BoxTextInputRequest(private val node: BoxTextInputNode) : PlatformTextInputMethodRequest {
     private val input: BoxTextInput get() = node.input
 
     override val value: () -> TextFieldValue = {
-        val text = input.composing
-        TextFieldValue(text, TextRange(text.length), if (input.isComposing) TextRange(0, text.length) else null)
+        val text = input.typedBefore + input.composing
+        TextFieldValue(text, TextRange(text.length), markedRange())
     }
 
     override val state: TextEditorState = object : TextEditorState {
-        override val length: Int get() = input.composing.length
+        override val length: Int get() = input.typedBefore.length + input.composing.length
 
-        override fun get(index: Int): Char = input.composing[index]
+        override fun get(index: Int): Char = text[index]
 
-        override fun subSequence(startIndex: Int, endIndex: Int): CharSequence =
-            input.composing.subSequence(startIndex, endIndex)
+        override fun subSequence(startIndex: Int, endIndex: Int): CharSequence = text.subSequence(startIndex, endIndex)
 
-        override val selection: TextRange get() = TextRange(input.composing.length)
+        override val selection: TextRange get() = TextRange(length)
 
-        override val composition: TextRange?
-            get() = if (input.isComposing) TextRange(0, input.composing.length) else null
+        override val composition: TextRange? get() = markedRange()
 
-        override val text: String get() = input.composing
+        override val text: String get() = input.typedBefore + input.composing
 
-        override fun toString(): String = input.composing
+        override fun toString(): String = text
+    }
+
+    /** What the input method marked. A letter that is held it put in as finished text. */
+    private fun markedRange(): TextRange? {
+        if (!input.isComposing || input.holding) return null
+        val start = input.typedBefore.length
+        return TextRange(start, start + input.composing.length)
     }
 
     override val imeOptions: ImeOptions = ImeOptions.Default
 
     override val onEditCommand: (List<EditCommand>) -> Unit = { commands ->
-        for (command in commands) {
+        val replaced = commands.replacedByText()
+        if (replaced != null) {
+            input.replace(replaced.first, replaced.second)
+        } else for (command in commands) {
             when (command) {
                 is CommitTextCommand -> input.commit(command.text)
                 is SetComposingTextCommand -> input.compose(command.text)
@@ -220,4 +233,15 @@ private class BoxTextInputRequest(private val node: BoxTextInputNode) : Platform
             },
         )
     }
+}
+
+/**
+ * The letters before the caret and the finished text that goes in their place, where that is
+ * what one step of an input method is, or null.
+ */
+private fun List<EditCommand>.replacedByText(): Pair<Int, String>? {
+    val taken = (firstOrNull() as? DeleteSurroundingTextCommand) ?: return null
+    val put = (getOrNull(1) as? CommitTextCommand) ?: return null
+    if (size != 2 || taken.lengthBeforeCursor <= 0 || taken.lengthAfterCursor != 0) return null
+    return taken.lengthBeforeCursor to put.text
 }

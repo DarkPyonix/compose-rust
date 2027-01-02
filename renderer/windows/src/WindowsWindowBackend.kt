@@ -70,6 +70,7 @@ internal class WindowsWindowBackend(
 
     override fun open(config: PlatformWindowConfig, listener: PlatformWindowListener): PlatformWindow? {
         val window = Win32Window.openOf(config) { frameNanos() } ?: return null
+        window.nodeId = config.nodeId
         val platform = WindowsPlatformWindow(this, config.nodeId, window, listener)
         window.setContent(contentOf(config, window))
         windows += platform

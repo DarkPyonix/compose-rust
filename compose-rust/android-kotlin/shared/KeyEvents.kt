@@ -316,6 +316,7 @@ internal fun Modifier.hostKeyEvents(
         // A character typed into a node that takes text input, where the platform delivers
         // it as a key event of its own. A key the Host consumed types nothing.
         if (textInput != null && event.type == KeyEventType.Unknown) return@onKeyEvent textInput.typed(event)
+        textInput?.keyComing(event)
         // While an input method composes in the node, its keys are its own and none goes
         // to the Host.
         val composing = textInput?.isComposing == true

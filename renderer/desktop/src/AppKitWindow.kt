@@ -59,6 +59,7 @@ import org.thisisthepy.compose.window.graalvm.macos.registerFrameCallback
 import org.thisisthepy.compose.window.graalvm.macos.setAppearanceCode
 import org.thisisthepy.compose.window.graalvm.macos.setApplicationIcon
 import org.thisisthepy.compose.window.graalvm.macos.setPointerShape
+import org.thisisthepy.compose.window.graalvm.macos.setTitle
 import org.thisisthepy.compose.window.graalvm.macos.setTitleBarHeight
 import org.thisisthepy.compose.window.graalvm.macos.ACCESSIBILITY_ACTION_EVENT
 import org.thisisthepy.compose.window.graalvm.macos.takeAccessibilityArgument
@@ -144,6 +145,10 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
     // first batch can already ask for one.
     dev.darkpyonix.composerust.foundation.NativeViewPlatform.available = true
     val host = dev.darkpyonix.composerust.runtime.ComposeRustHost(NativeHostConnection())
+    host.table.assets.iconSide = DOCK_ICON_SIDE
+    // The first batch brings the application's icon, which is made smaller as it arrives, and no
+    // window is open yet.
+    dev.darkpyonix.composerust.ui.connectGraphics()
     host.start()
     var exitRequested = false
     // Asked for as the session attaches, before there is a window, and again whenever the
@@ -160,7 +165,7 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
     )
     singleWindow.attach()
     val asked = host.table.window
-    val options = nativeWindowOptions(host, backdropSupported = true)
+    val options = nativeWindowOptions(singleWindow, backdropSupported = true)
     val backdrop = options.backdrop
     val minimum = contentMinimum(options.minWidth, options.minHeight)
     configureNativeWindow(
@@ -295,6 +300,7 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
                     caption.value.copy(fullSize = asked?.chrome == Chrome.FullSize),
                     actions = null,
                     session = singleWindow,
+                    setTitle = window::setTitle,
                 )
             }
         }
@@ -304,7 +310,7 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
     val started = System.nanoTime()
     val dockIcon = DockIcon<androidx.compose.ui.graphics.ImageBitmap>(
         lookup = { id ->
-            (host.table.assets.asset(id) as? dev.darkpyonix.composerust.ui.node.Asset.Raster)?.bitmap
+            (host.table.assets.asset(id) as? dev.darkpyonix.composerust.ui.node.Asset.Raster)?.icon
         },
         apply = { picture ->
             iconPixels(picture)?.let { (pixels, width, height) ->
@@ -385,7 +391,7 @@ internal fun runAppKitWindow(autoExitMillis: Long? = null) {
                 event.kind == WindowEvent.FILES_DROPPED ||
                 event.kind == WindowEvent.FILES_EXITED
             ) {
-                routeFileDrop(event.kind, androidx.compose.ui.geometry.Offset(event.x, event.y)) {
+                routeFileDrop(0, event.kind, androidx.compose.ui.geometry.Offset(event.x, event.y)) {
                     readDroppedPaths()
                 }
             }

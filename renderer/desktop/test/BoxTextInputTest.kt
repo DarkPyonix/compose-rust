@@ -4,7 +4,12 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.PlatformTextInputMethodRequest
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.CommitTextCommand
+import androidx.compose.ui.text.input.DeleteSurroundingTextCommand
 import androidx.compose.ui.text.input.DeleteSurroundingTextInCodePointsCommand
+import androidx.compose.ui.text.input.SetComposingTextCommand
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithTag
@@ -13,6 +18,7 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.runComposeUiTest
 import dev.darkpyonix.composerust.foundation.BoxTextInput
+import dev.darkpyonix.composerust.foundation.boxLettersReplaced
 import dev.darkpyonix.composerust.foundation.boxTextInputHook
 import dev.darkpyonix.composerust.foundation.boxTextInputSessionObserver
 import dev.darkpyonix.composerust.foundation.installBoxTextInputSession
@@ -46,6 +52,7 @@ private const val KEY_UP_HANDLER = 44L
 private const val TEXT_INPUT_HANDLER = 61L
 private const val KEY_HANDLER = 62L
 private const val OTHER_KEY_HANDLER = 63L
+private const val CLICK_HANDLER = 65L
 
 /**
  * The record the Rust side decodes in `fr5_2_text_input_round_trips` too: node 5, handler 40,
@@ -197,6 +204,165 @@ class BoxTextInputTest {
                 connection.textInputs,
             )
         }
+    }
+
+    /** The one [withReplacedLetters] shows. */
+    private lateinit var host: ComposeRustHost
+
+    private fun withReplacedLetters(block: ComposeUiTest.(FakeHostConnection, () -> PlatformTextInputMethodRequest) -> Unit) {
+        val previous = platformBoxTextInput
+        installBoxTextInputSession(lettersReplaced = true)
+        var request: PlatformTextInputMethodRequest? = null
+        boxTextInputSessionObserver = { _, opened -> request = opened }
+        try {
+            runComposeUiTest {
+                val connection = FakeHostConnection(screen())
+                setContent { ComposeRustContent(rememberComposeRustHost(connection).also { host = it }) }
+                waitForIdle()
+                focus(TERMINAL)
+                block(connection) { requireNotNull(request) { "no input session is open" } }
+            }
+        } finally {
+            boxTextInputSessionObserver = null
+            boxLettersReplaced = false
+            platformBoxTextInput = previous
+        }
+    }
+
+    /** What the macOS window sends for finished text in place of the [replacing] letters before the caret. */
+    private fun PlatformTextInputMethodRequest.put(text: String, replacing: Int = 0) {
+        val commit = CommitTextCommand(AnnotatedString(text), 1)
+        onEditCommand(if (replacing > 0) listOf(DeleteSurroundingTextCommand(replacing, 0), commit) else listOf(commit))
+    }
+
+    /**
+     * The Korean input method may compose in an application it does not know by putting a letter
+     * in and replacing it, with nothing marked. The Host hears the composition it would hear for
+     * marked text, and the input method finds its letter before the caret.
+     */
+    @Test
+    fun fr5_2_letters_an_input_method_replaces_come_as_one_composition() = withReplacedLetters { connection, session ->
+        runOnIdle {
+            session().put("ㅎ")
+            assertEquals("ㅎ", session().state.text.toString())
+            assertEquals(TextRange(1), session().state.selection)
+            assertEquals(null, session().state.composition, "the input method marked nothing")
+            session().put("하", replacing = 1)
+            session().put("한", replacing = 1)
+            session().put("ㄱ")
+            assertEquals("한ㄱ", session().state.text.toString())
+            session().put("그", replacing = 1)
+            session().put("글", replacing = 1)
+            // The consonant goes over to the next syllable.
+            session().put("그리", replacing = 1)
+            session().put(" ")
+        }
+        waitForIdle()
+        assertEquals(
+            listOf(
+                input(0, ""), input(1, "ㅎ"), input(1, "하"), input(1, "한"), input(2, "한"),
+                input(0, ""), input(1, "ㄱ"), input(1, "그"), input(1, "글"), input(2, "그"),
+                input(0, ""), input(1, "리"), input(2, "리"),
+                input(3, " "),
+            ),
+            connection.textInputs,
+        )
+        assertEquals(emptyList(), connection.keyDowns, "a letter was taken back from the Host")
+    }
+
+    /** Enter, an arrow or Backspace comes after the letter that was held, and leaving the node ends it. */
+    @Test
+    fun fr5_2_a_held_letter_ends_before_the_key_that_follows_it() {
+        for (key in listOf(Key.Enter, Key.DirectionLeft, Key.Backspace)) withReplacedLetters { connection, session ->
+            runOnIdle { session().put("한") }
+            onNodeWithTag(nodeTestTag(TERMINAL)).performKeyInput { pressKey(key) }
+            waitForIdle()
+            val told = connection.events.filter { it is HostEvent.TextInput || it is HostEvent.KeyDown }
+            assertEquals(listOf(input(0, ""), input(1, "한"), input(2, "한")), told.dropLast(1))
+            assertTrue(told.last() is HostEvent.KeyDown, "the events were $told")
+            runOnIdle { assertEquals("", session().state.text.toString(), "the letter is behind the key now") }
+        }
+        withReplacedLetters { connection, session ->
+            runOnIdle { session().put("한") }
+            focus(OTHER)
+            assertEquals(listOf(input(0, ""), input(1, "한"), input(2, "한")), connection.textInputs)
+        }
+    }
+
+    /**
+     * A press, a save or a closing window may use the text at once, so the held letter is
+     * finished first. What only reports how things stand leaves the syllable open.
+     */
+    @Test
+    fun fr5_2_a_held_letter_ends_before_anything_that_may_use_it() {
+        val uses = listOf(
+            HostEvent.Clicked(OTHER, CLICK_HANDLER),
+            HostEvent.CodeSaveRequested(OTHER, CLICK_HANDLER, version = 1),
+            HostEvent.FocusLost(TERMINAL, CLICK_HANDLER),
+            HostEvent.WindowCloseRequested(ROOT, CLICK_HANDLER),
+        )
+        for (use in uses) withReplacedLetters { connection, session ->
+            runOnIdle {
+                session().put("하")
+                session().put("한", replacing = 1)
+                host.dispatch(HostEvent.MotionFinished(OTHER, CLICK_HANDLER, widthDp = 1f, heightDp = 1f))
+                assertTrue(connection.textInputs.none { it.phase == 2 }, "a size that settled ended the syllable")
+                host.dispatch(use)
+                host.dispatch(use)
+            }
+            val told = connection.events.filter { it is HostEvent.TextInput || it == use }
+            assertEquals(listOf(input(0, ""), input(1, "하"), input(1, "한"), input(2, "한"), use, use), told)
+            // The letter is in use now: what the input method makes of it is new text, not a Backspace.
+            runOnIdle { session().put("ㄱ", replacing = 1) }
+            assertEquals(emptyList(), connection.keyDowns)
+        }
+    }
+
+    /** The next letter's key, and Shift before it, belong to the syllable being made. */
+    @Test
+    fun fr5_2_a_letter_key_goes_on_with_a_held_letter() = withReplacedLetters { connection, session ->
+        runOnIdle { session().put("ㅎ") }
+        onNodeWithTag(nodeTestTag(TERMINAL)).performKeyInput {
+            keyDown(Key.ShiftLeft)
+            keyDown(Key.O)
+        }
+        runOnIdle { session().put("햬", replacing = 1) }
+        waitForIdle()
+        assertEquals(listOf(input(0, ""), input(1, "ㅎ"), input(1, "햬")), connection.textInputs)
+        assertEquals(emptyList(), connection.keyDowns)
+    }
+
+    /** Backspace the input method answers by itself: the shorter syllable, and then nothing. */
+    @Test
+    fun fr5_2_a_held_letter_is_taken_back_without_a_key() = withReplacedLetters { connection, session ->
+        runOnIdle {
+            session().put("ㅎ")
+            session().put("하", replacing = 1)
+            session().put("ㅎ", replacing = 1)
+            session().put("", replacing = 1)
+        }
+        waitForIdle()
+        assertEquals(
+            listOf(input(0, ""), input(1, "ㅎ"), input(1, "하"), input(1, "ㅎ"), input(2, "")),
+            connection.textInputs,
+        )
+        assertEquals(emptyList(), connection.keyDowns)
+    }
+
+    /** Once an input method marks what it composes, a syllable it puts in is finished. */
+    @Test
+    fun fr5_2_nothing_is_held_where_the_input_method_marks_text() = withReplacedLetters { connection, session ->
+        runOnIdle {
+            session().onEditCommand(listOf(SetComposingTextCommand(AnnotatedString("ㅎ"), 1)))
+            session().put("하")
+            session().put("나")
+            session().put("a")
+        }
+        waitForIdle()
+        assertEquals(
+            listOf(input(0, ""), input(1, "ㅎ"), input(2, "하"), input(3, "나"), input(3, "a")),
+            connection.textInputs,
+        )
     }
 
     /**

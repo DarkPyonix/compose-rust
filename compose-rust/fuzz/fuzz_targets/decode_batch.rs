@@ -2,13 +2,24 @@
 //! Renderer could hand it, never panic, abort, or read out of bounds.
 #![no_main]
 
-use compose_rust::protocol::{BatchEncoder, Mutation, decode_batch};
+use compose_rust::protocol::{BatchEncoder, Mutation, ProtocolError, decode_batch};
 use libfuzzer_sys::fuzz_target;
 
 fn reencode(mutations: &[Mutation<'_>]) -> Vec<u8> {
     let mut encoder = BatchEncoder::default();
     for mutation in mutations {
-        encoder.encode(mutation).expect("re-encoding a decoded batch");
+        // An address that came out of a batch is never sent on, so this one record has no
+        // round trip.
+        if let Mutation::RegisterStaticFont { asset_id, .. } = mutation {
+            assert_eq!(
+                encoder.encode(mutation),
+                Err(ProtocolError::DecodedAddress(*asset_id))
+            );
+            continue;
+        }
+        encoder
+            .encode(mutation)
+            .expect("re-encoding a decoded batch");
     }
     encoder
         .finish()

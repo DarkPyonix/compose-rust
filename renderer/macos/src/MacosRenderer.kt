@@ -10,7 +10,9 @@ import androidx.compose.foundation.ComposeFoundationFlags
 import java.lang.System
 import dev.darkpyonix.composerust.runtime.WindowContent
 import dev.darkpyonix.composerust.runtime.ComposeRustHost
+import dev.darkpyonix.composerust.runtime.FollowWindowTitle
 import dev.darkpyonix.composerust.runtime.HostConnection
+import dev.darkpyonix.composerust.runtime.windowTitle
 import dev.darkpyonix.composerust.runtime.WindowCaption
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -118,7 +120,9 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     dev.darkpyonix.composerust.ui.node.installNativeAvif()
     installMacosZoomLevelStore()
     // A box that draws its own text and asked for input method text gets the input session.
-    dev.darkpyonix.composerust.foundation.installBoxTextInputSession()
+    dev.darkpyonix.composerust.foundation.installBoxTextInputSession(lettersReplaced = true)
+    // A code editor's text menu acts on its whole document.
+    installPresentedEditorMenu()
     // The notification centre, before the Host exists: the Host's first batch may already
     // post one. A press on the body brings this application to the front and its window
     // back from the Dock, which is what the platform does for an application it launches.
@@ -132,6 +136,11 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
             application.windows.forEach { (it as? NSWindow)?.deminiaturize(null) }
         },
     )
+    // Files let go over a window go to the node under them. Set before the Host starts, because
+    // its first batch may already contain a drop target.
+    dev.darkpyonix.composerust.ui.node.platformFileDrop = { modifier, node, dispatcher ->
+        modifier.nativeFileDrop(node, dispatcher)
+    }
     // The file dialogs, before the Host exists for the same reason: the node table takes the
     // platform when it is made, and the first batch may already ask for one. The windows they
     // attach to are handed in once they exist.
@@ -139,6 +148,10 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     FileDialogs.platform = fileDialogs
     val host = ComposeRustHost(connection())
     fileDialogs.nodeWindow = { id -> host.table.fileDialogs.windowResolver(id) }
+    host.table.assets.iconSide = DOCK_ICON_SIDE
+    // The first batch brings the application's icon, which is made smaller as it arrives, and no
+    // window is open yet.
+    dev.darkpyonix.composerust.ui.connectGraphics()
     host.start()
     // Low Power Mode, before the first frame and on every change. A desktop window has no
     // lifecycle to report: being minimised or covered is the window's state, not a stop.
@@ -183,7 +196,7 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
         }
     }
     val dockIcon = DockIcon(
-        lookup = { id -> (host.table.assets.asset(id) as? Asset.Raster)?.bitmap },
+        lookup = { id -> (host.table.assets.asset(id) as? Asset.Raster)?.icon },
         apply = { picture -> applyDockIcon(picture) },
     )
     val iconAsset = asked?.icon ?: 0
@@ -210,6 +223,7 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
             LaunchedEffect(Unit) {
                 snapshotFlow { host.table.theme }.collect { appearanceFollower.follow(it) }
             }
+            FollowWindowTitle(host::windowTitle) { window.window.setTitle(it) }
             // The asset arrives a little after the first batch names it, so it is looked for
             // until it is there.
             if (iconAsset != 0) {
@@ -234,6 +248,7 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
             }
         }
     }
+    window.routeFileDrops { 0 }
     configureSingleMacosWindow(window, asked)
 
     // How far the start got, in the words the native image's window uses. The scene was
@@ -254,7 +269,8 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
 
     endLoopWhenClosed(window.window)
     application.activateIgnoringOtherApps(true)
-    application.run()
+    // Returns with the windows off the screen: the process may go on after `launch` returns.
+    MacosApplicationLoop.run()
     // What this application posted is taken back: a notification left behind would point at work
     // no process knows about.
     host.table.notifications.shutdown()
@@ -356,7 +372,7 @@ internal fun singleMacosWindow(host: ComposeRustHost): MacosWindow {
         titleBar = asked?.titleBar ?: TitleBar.Normal,
     )
     return MacosWindow(
-        name = asked?.title?.takeIf { it.isNotEmpty() } ?: "compose-rust",
+        name = host.windowTitle(),
         width = if (asked != null && asked.width > 0) asked.width else 520,
         height = if (asked != null && asked.height > 0) asked.height else 360,
         minimumSize = contentMinimum(asked?.minWidth ?: 0, asked?.minHeight ?: 0),
@@ -381,6 +397,20 @@ internal fun MacosWindow.setRendererContent(content: @Composable () -> Unit) {
     val showsDesktop = !window.opaque
     setContent {
         CompositionLocalProvider(LocalWindowShowsDesktop provides showsDesktop, content = content)
+    }
+}
+
+/**
+ * Sends the files dragged over [this] window to the node under them. [nodeId] is the `Window`
+ * node the window draws now, 0 for a window on its own. Called once the content is set, which
+ * is where the window's scene hooks its own event handler in; this one is chained after it.
+ */
+internal fun MacosWindow.routeFileDrops(nodeId: () -> Int) {
+    val scene = onEvent
+    onEvent = { event ->
+        scene?.invoke(event)
+        // What the Host answers with is drawn in the next frame, which nothing else asks for.
+        if (routeFileDrop(nodeId(), event)) requestFrame()
     }
 }
 

@@ -43,9 +43,6 @@ import dev.darkpyonix.composerust.runtime.LocalZoom
 import dev.darkpyonix.composerust.runtime.WindowActions
 import dev.darkpyonix.composerust.runtime.Zoom
 import java.lang.System
-import kotlinx.cinterop.addressOf
-import kotlinx.cinterop.reinterpret
-import kotlinx.cinterop.usePinned
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.ImageInfo
@@ -63,12 +60,6 @@ import org.thisisthepy.compose.window.linux.CURSOR_CROSSHAIR
 import org.thisisthepy.compose.window.linux.CURSOR_HAND
 import org.thisisthepy.compose.window.linux.CURSOR_TEXT
 import org.thisisthepy.compose.window.linux.X11Window
-import x11.PropModeReplace
-import x11.XChangeProperty
-import x11.XFlush
-import x11.XInternAtom
-import x11.glXGetCurrentDisplay
-import x11.glXGetCurrentDrawable
 
 /**
  * The Compose half of the window this renderer opens on X11: the scene, what is typed into it
@@ -102,6 +93,9 @@ internal class LinuxWindow private constructor(
     private val work: FrameDispatcher,
     internal val zoom: Zoom,
 ) : WindowListener {
+
+    /** The `Window` node this window draws, 0 for a window on its own. */
+    internal var nodeId = 0
 
     /** Whether to paint the mark that says where the drawing reaches; see [EdgeMark]. */
     private val edgeMark = EdgeMark.enabled()
@@ -475,14 +469,13 @@ internal class LinuxWindow private constructor(
     }
 
     /**
-     * Publishes [picture] as this X11 window's `_NET_WM_ICON` property so taskbars and
-     * window switchers show the application's icon.
+     * Gives this window [picture] as its icon, which taskbars and window switchers show. The
+     * window module makes a large one smaller before it goes to the X server.
      */
     internal fun setIcon(picture: ImageBitmap): Boolean {
         if (closed) return false
         val pixels = linuxIconPixels(picture) ?: return false
-        val data = netWmIconData(pixels.rgba, pixels.width, pixels.height) ?: return false
-        return applyNetWmIcon(x11, data)
+        return x11.setIcon(pixels.rgba, pixels.width, pixels.height)
     }
 
     /**
@@ -591,7 +584,7 @@ internal class LinuxWindow private constructor(
                 event.kind == WindowEvent.FILES_DROPPED ||
                 event.kind == WindowEvent.FILES_EXITED
             ) {
-                routeFileDrop(event.kind, androidx.compose.ui.geometry.Offset(event.x, event.y)) {
+                routeFileDrop(nodeId, event.kind, androidx.compose.ui.geometry.Offset(event.x, event.y)) {
                     event.text
                 }
             }
@@ -764,7 +757,7 @@ internal class LinuxWindowClipboardManager(
     }
 }
 
-/** RGBA premultiplied pixels read from a Compose [ImageBitmap] for `_NET_WM_ICON`. */
+/** RGBA premultiplied pixels read from a Compose [ImageBitmap], the form [X11Window.setIcon] takes. */
 internal class LinuxIconPixels(val rgba: ByteArray, val width: Int, val height: Int)
 
 /** Reads [picture] as premultiplied RGBA bytes, or null if Skia cannot read it in that form. */
@@ -774,57 +767,4 @@ internal fun linuxIconPixels(picture: ImageBitmap): LinuxIconPixels? {
     val info = ImageInfo(bitmap.width, bitmap.height, ColorType.RGBA_8888, ColorAlphaType.PREMUL)
     val rgba = bitmap.readPixels(info, info.minRowBytes) ?: return null
     return LinuxIconPixels(rgba, bitmap.width, bitmap.height)
-}
-
-/**
- * Encodes premultiplied RGBA pixels into the EWMH `_NET_WM_ICON` format: width, height,
- * then one 32-bit straight ARGB value per pixel stored in native `unsigned long` words.
- */
-internal fun netWmIconData(rgba: ByteArray, width: Int, height: Int): ULongArray? {
-    if (width <= 0 || height <= 0) return null
-    val pixels = width.toLong() * height.toLong()
-    if (pixels <= 0L || pixels * 4L > rgba.size.toLong()) return null
-    val count = pixels.toInt()
-    val data = ULongArray(count + 2)
-    data[0] = width.toULong()
-    data[1] = height.toULong()
-    for (index in 0 until count) {
-        val base = index * 4
-        var r = rgba[base].toInt() and 0xFF
-        var g = rgba[base + 1].toInt() and 0xFF
-        var b = rgba[base + 2].toInt() and 0xFF
-        val a = rgba[base + 3].toInt() and 0xFF
-        if (a != 0 && a != 255) {
-            r = ((r * 255 + a / 2) / a).coerceAtMost(255)
-            g = ((g * 255 + a / 2) / a).coerceAtMost(255)
-            b = ((b * 255 + a / 2) / a).coerceAtMost(255)
-        }
-        data[index + 2] = (a.toULong() shl 24) or (r.toULong() shl 16) or (g.toULong() shl 8) or b.toULong()
-    }
-    return data
-}
-
-/** Writes [data] to the X11 window's `_NET_WM_ICON` property via its active GLX drawable. */
-internal fun applyNetWmIcon(x11: X11Window, data: ULongArray): Boolean {
-    if (data.size < 3 || !x11.makeCurrent()) return false
-    val display = glXGetCurrentDisplay() ?: return false
-    val drawable = glXGetCurrentDrawable()
-    if (drawable == 0uL) return false
-    val atom = XInternAtom(display, "_NET_WM_ICON", 0)
-    val cardinal = XInternAtom(display, "CARDINAL", 0)
-    if (atom == 0uL || cardinal == 0uL) return false
-    data.usePinned { pinned ->
-        XChangeProperty(
-            display,
-            drawable,
-            atom,
-            cardinal,
-            32,
-            PropModeReplace,
-            pinned.addressOf(0).reinterpret(),
-            data.size,
-        )
-    }
-    XFlush(display)
-    return true
 }
