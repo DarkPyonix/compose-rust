@@ -2,8 +2,7 @@
 # The parity scripts' rows are what the CI summary is read by, so the rows they write have to
 # be the rows they document, the names the windows print have to be the ones they read, and
 # every window the scripts run has to feed the same measurements: the shared latency trace,
-# and the resize count kept by the fork's ResizeStats on Linux and the Kotlin/Native macOS
-# window (the GraalVM AppKit window counts with appkit_resize.h, by the same rules).
+# and the resize count kept by the fork's ResizeStats.
 set -uo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -37,13 +36,11 @@ stats="$fork_window/common/src/org/thisisthepy/compose/window/ResizeStats.kt"
 grep -q 'dxc resize: steps=' "$stats" || fail "ResizeStats does not print the line the parity script reads"
 grep -q 'stale_ratio=' "$stats" || fail "ResizeStats does not print the stale ratio"
 grep -q 'resizeStats.step(' "$fork_window/native/linux/src/X11Window.kt" || fail "the Kotlin/Native X11 window does not count resize steps"
-grep -q 'resizeStats.step(' "$fork_window/graalvm/graalvm-linux/src/org/thisisthepy/compose/window/graalvm/linux/X11Window.kt" \
-    || fail "the GraalVM X11 window does not count resize steps"
 grep -q 'resizeStats.step(' "$fork_window/native/macos/src/org/thisisthepy/compose/window/macos/MacosWindow.kt" \
     || fail "the Kotlin/Native macOS window does not count resize steps"
 
 # Every window the scripts run feeds the same trace and prints the resize line.
-for window in renderer/desktop/src/X11Window.kt renderer/linux/src/LinuxWindow.kt renderer/macos/src/MacosParityRun.kt; do
+for window in renderer/linux/src/LinuxWindow.kt renderer/macos/src/MacosParityRun.kt; do
     grep -q 'LatencyTrace.frameDrawn' "$repo_root/$window" || fail "$window does not count its frames"
     grep -q 'LatencyTrace.inputSent' "$repo_root/$window" || fail "$window does not time typed input"
     grep -q 'LatencyTrace.summary' "$repo_root/$window" || fail "$window does not print the summary"
@@ -59,16 +56,12 @@ for shared in LatencyTrace.kt SyntheticInput.kt; do
     done
 done
 
-# Both paths on both platforms run the scripts in CI.
+# Both platforms run the scripts in CI.
 grep -q 'scripts/parity/linux.sh native' "$repo_root/.github/workflows/static-renderer.yml" || fail "the Kotlin/Native Linux window is not measured in CI"
 grep -q 'scripts/parity/macos.sh native' "$repo_root/.github/workflows/static-renderer.yml" || fail "the Kotlin/Native macOS window is not measured in CI"
-for workflow in static-renderer.yml test-graalvm-renderer.yml; do
-    grep -q 'PARITY_GATE="resize_stale_ratio resize_stretched"' "$repo_root/.github/workflows/$workflow" \
-        || fail "$workflow does not gate the Linux parity run on the resize rows"
-done
+grep -q 'PARITY_GATE="resize_stale_ratio resize_stretched"' "$repo_root/.github/workflows/static-renderer.yml" \
+    || fail "static-renderer.yml does not gate the Linux parity run on the resize rows"
 grep -q 'PARITY_GATE' "$repo_root/scripts/parity/common.sh" || fail "the parity table does not honour PARITY_GATE"
-grep -q 'scripts/parity/linux.sh graalvm' "$repo_root/.github/workflows/test-graalvm-renderer.yml" || fail "the GraalVM X11 window is not measured in CI"
-grep -q 'scripts/parity/macos.sh graalvm' "$repo_root/.github/workflows/test-graalvm-renderer.yml" || fail "the GraalVM AppKit window is not measured in CI"
 
 [[ $status -eq 0 ]] && echo "the parity scripts and the windows agree on what is measured: ok"
 exit $status

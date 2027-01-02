@@ -34,8 +34,7 @@
 # in a pull request), the resolve job says so and the renderer is built here by
 # static-renderer.yml. On Windows the renderer is the Kotlin/Native static kit, taken from
 # the same release when its windows-x64 tarball is that kit and built by windows-static.yml
-# otherwise (a release that still carries the GraalVM DLL under that name), so each sample
-# is one executable on every desktop platform.
+# otherwise, so each sample is one executable on every desktop platform.
 #
 # What a release carries, per sample and target, named `<sample>-<target>.<ext>`:
 #   - every desktop target: `.tar.gz` of the executable;
@@ -158,8 +157,7 @@ jobs:
   # another schema than this head (compared by schema-hash.txt): then the renderer is built
   # from this head and the run says so in a notice.
   # Windows takes the release's windows-x64 tarball only when it is the Kotlin/Native static
-  # kit. Releases up to v0.0.7 carry the GraalVM DLL under that name, which the crate's build
-  # script no longer links, so for those the kit is built here as before.
+  # kit the crate's build script links. A release without it gets the kit built here.
   resolve:
     name: Find the released renderer
     needs: requested
@@ -239,9 +237,8 @@ jobs:
       ref: ${{ inputs.tag || github.sha }}
 
   # The Windows renderer: Kotlin/Native, linked into the executable, so a Windows sample
-  # is one file like the others. This replaces the GraalVM DLL the samples used to ship
-  # beside the program. Its long first half is cached on exactly its inputs. Only when the
-  # release does not carry the kit.
+  # is one file like the others. Its long first half is cached on exactly its inputs. Only
+  # when the release does not carry the kit.
   windows-static:
     name: renderer (windows-x64)
     needs: resolve

@@ -25,16 +25,11 @@
 # puts both there.
 #
 # The crate stays an ordinary crate that builds with no renderer present, and each
-# renderer ships as a checksummed tarball on the release for its tag. The build script
-# links whichever kind the tarball holds.
+# renderer ships as a checksummed tarball on the release for its tag.
 #
 # `single-executable` is the proof of the first row: it builds an application the way a
 # consumer does, from the tarball exactly as the release will carry it, checks that it
 # names only system libraries, and runs it alone in an empty directory.
-#
-# The macOS and Linux native images are no longer built here. Nothing ships them, and the
-# shared-library path they exercised is still linked by the Rust quality gate, which builds
-# against whatever renderer it is given.
 #
 # This is the counterpart to test.yml. test.yml runs on every pull request because it is
 # fast; the builds here compile Compose and the renderer ahead of time, which costs tens of
@@ -90,7 +85,7 @@ jobs:
       - run: echo "Heavy checks requested by ${{ github.event_name }} ${{ github.event.action }}"
 
   # main moves on every publication, not only on releases, so without this every push of
-  # unrelated work would start four native-image builds. A tag always builds: that is the
+  # unrelated work would start four renderer builds. A tag always builds: that is the
   # release, and it must produce artifacts whatever its commit happened to touch.
   changed:
     needs: requested
@@ -124,7 +119,7 @@ jobs:
             exit 0
           fi
           if git diff --name-only HEAD^ HEAD |
-              grep >/dev/null -cE '^(renderer/|compose-rust/build(\.rs|/)|compose-rust/tests/fixtures/(consumer|consumer-mixed-runtime|multi-window|hidpi)/|scripts/(install-nik|check-windows-consumer)\.sh|\.github/scripts/(check-single-executable|package-static-renderer|check-linux-input-access|hidpi-windows-check)\.sh|\.github/scripts/set-display-scale\.c|\.github/scripts/atspi-walk\.py|scripts/parity/|\.github/workflows/(test-native|static)-renderer\.yml)'; then
+              grep >/dev/null -cE '^(renderer/|compose-rust/build(\.rs|/)|compose-rust/tests/fixtures/(consumer|consumer-mixed-runtime|multi-window|hidpi)/|scripts/check-windows-consumer\.sh|\.github/scripts/(check-single-executable|package-static-renderer|check-linux-input-access|hidpi-windows-check)\.sh|\.github/scripts/set-display-scale\.c|\.github/scripts/atspi-walk\.py|scripts/parity/|\.github/workflows/(test-native|static)-renderer\.yml)'; then
             echo "the renderer changed"
             echo "renderer=true" >> "$GITHUB_OUTPUT"
           else
@@ -501,8 +496,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # iOS is Kotlin/Native, not native-image, so it shares nothing with the jobs above
-  # except the interpreter source. It builds both slices (simulator and device) and
+  # iOS shares nothing with the jobs above except the interpreter source. It builds both slices (simulator and device) and
   # runs the *desktop* C smoke host against the simulator archive, which is what makes
   # it evidence for PR-2: one unmodified host, two renderers, one ABI.
   ios:

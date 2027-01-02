@@ -1,7 +1,6 @@
-# Real drags of a window's edges driven by resize-probe, for both Windows renderers in turn:
-# the Kotlin/Native one (hand-check.exe) and the GraalVM native image one
-# (graalvm\bin\hand-check.exe), and for the control window (resize-control.exe). Each renderer
-# is dragged on the window's one drawing path, resize frames on the CPU (new); the
+# Real drags of a window's edges driven by resize-probe, for the renderer (hand-check.exe) and
+# for the control window (resize-control.exe). The renderer is dragged on the window's one
+# drawing path, resize frames on the CPU (new); the
 # control presents every size 50 ms late on purpose (late). Each is dragged by its right,
 # bottom and left edges and its bottom right corner, at three mouse rates, and taken through
 # the window states once: maximised, restored, set to the left half of the screen and back.
@@ -15,28 +14,22 @@
 # an area the app did not draw, and a marker of another width or a ruler line off its grid is
 # a stretched picture.
 #
-# The control decides what the renderers' results mean on this machine. Where the probe sees
-# the control's lateness (the control FAILs), a renderer's PASS or FAIL in the same drag at the
+# The control decides what the renderer's results mean on this machine. Where the probe sees
+# the control's lateness (the control FAILs), the renderer's PASS or FAIL in the same drag at the
 # same mouse rate stands. Where it does not (the control PASSes), Windows itself is hiding late
-# frames here, so a renderer's result there is INCONCLUSIVE: the probe cannot tell late from
+# frames here, so the renderer's result there is INCONCLUSIVE: the probe cannot tell late from
 # prompt.
 #
 # -NoPause skips the closing prompt (CI). -Out puts the logs somewhere else. -Apps picks which
-# of kn, graalvm and control run (all that are present, by default; a comma list in one
+# of kn and control run (all that are present, by default; a comma list in one
 # argument, as powershell -File passes it, works too). -Edges picks the drags (right, bottom,
-# corner, left and states, by default). -StatesRuns runs the window states of each renderer on
-# the new path that many times (1, by default), labelled kn-new-states, kn-new-states-r2 and on
-# (graalvm-new-states for the GraalVM one): their few size changes a run are too few for a
-# rate, and CI judges them by one.
-#
-# graalvm\bin\hand-check.exe is the C smoke host (renderer/desktop/c/smoke_host.c) linked to
-# the GraalVM renderer, which draws hand-check's marker scene under DXC_RESIZE_MARKER=1:
-# compose-rust links only the Kotlin/Native kit on Windows, so hand-check itself cannot link
-# the GraalVM image.
+# corner, left and states, by default). -StatesRuns runs the window states of the renderer on
+# the new path that many times (1, by default), labelled kn-new-states, kn-new-states-r2 and on:
+# their few size changes a run are too few for a rate, and CI judges them by one.
 param(
     [switch]$NoPause,
     [string]$Out = '',
-    [string[]]$Apps = @('kn', 'graalvm', 'control'),
+    [string[]]$Apps = @('kn', 'control'),
     [string[]]$Edges = @('right', 'bottom', 'corner', 'left', 'states'),
     [int]$StatesRuns = 1
 )
@@ -47,12 +40,9 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $out = if ($Out -ne '') { $Out } else { Join-Path $here 'probe-logs' }
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 $rates = @(@(16, 8), @(8, 4), @(1, 1))
-# The GraalVM renderer has no hook that puts its window in place for the drag, so the probe
-# places it (--place). The control places itself.
 $all = @(
-    @{ Name = 'kn'; Exe = (Join-Path $here 'hand-check.exe'); Place = $false; Class = 'ComposeRustWindow'; Paths = @('new') },
-    @{ Name = 'graalvm'; Exe = (Join-Path $here 'graalvm\bin\hand-check.exe'); Place = $true; Class = 'ComposeRustWindow'; Paths = @('new') },
-    @{ Name = 'control'; Exe = (Join-Path $here 'resize-control.exe'); Place = $false; Class = 'ResizeControlWindow'; Paths = @('late') }
+    @{ Name = 'kn'; Exe = (Join-Path $here 'hand-check.exe'); Class = 'ComposeRustWindow'; Paths = @('new') },
+    @{ Name = 'control'; Exe = (Join-Path $here 'resize-control.exe'); Class = 'ResizeControlWindow'; Paths = @('late') }
 )
 $runs = @()
 foreach ($app in $all) {
@@ -64,7 +54,7 @@ foreach ($app in $all) {
     foreach ($path in $app.Paths) {
         foreach ($edge in $Edges) {
             # The window states are not a drag, so they have no mouse rate: one run each, or
-            # -StatesRuns runs for a renderer on the new path.
+            # -StatesRuns runs for the renderer on the new path.
             $edgeRates = $rates
             if ($edge -eq 'states') {
                 $repeat = if ($app.Name -ne 'control' -and $path -eq 'new') { [Math]::Max(1, $StatesRuns) } else { 1 }
@@ -82,7 +72,6 @@ foreach ($app in $all) {
                 Write-Host "== $label"
                 $arguments = @('--turn-on-full-window-drag', '--interval-ms', "$($r[0])", '--step-px', "$($r[1])",
                     '--class', $app.Class, '--edge', $edge, '--markers', '--frames', "`"$frames`"", '--out', "`"$probeLog`"")
-                if ($app.Place) { $arguments += '--place' }
                 if ($edge -eq 'states') { $arguments += '--no-animation' }
                 $probe = Start-Process -PassThru -WindowStyle Minimized -FilePath (Join-Path $here 'resize-probe.exe') `
                     -ArgumentList $arguments

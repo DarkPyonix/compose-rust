@@ -5,7 +5,7 @@
 #
 # What this guards against:
 #   - A coroutine timer on the scene's FlushCoroutineDispatcher (such as the 1-second dark
-#     mode poll on GraalVM) that left hasImmediateTasks() true or woke the scene at 2.2 Hz
+#     mode poll) that left hasImmediateTasks() true or woke the scene at 2.2 Hz
 #     forever, submitting a new Metal command buffer every 450 ms while the window was idle.
 #   - Memory that climbs after text input while the application sits open (up to 30 minutes
 #     when DXC_IDLE_SOAK_SECONDS=1800).

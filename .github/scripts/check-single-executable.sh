@@ -87,7 +87,7 @@ grep -qE "$archive_pattern" <<< "$contents" ||
 # A workspace build in this checkout would be found before the cache, and then this would
 # test that instead of the artifact.
 for built in renderer/build/macos renderer/build/linux renderer/build/windows \
-             renderer/build/linux-arm64 renderer/build/native-image/dist/lib; do
+             renderer/build/linux-arm64; do
     [[ ! -e "$repo_root/$built" ]] || fail "$built exists in this checkout" \
         "The build script would link that instead of the artifact. Run this in a clean checkout."
 done
@@ -264,8 +264,8 @@ check_libraries() {
         echo "      the executable still names a library of the renderer's" >&2
         failures=$((failures + 1))
     }
-    # And nothing of a Java runtime linked into it either: a native image carries one,
-    # and a statically linked JNI library announces itself with JNI_OnLoad_<name>.
+    # And nothing of a Java runtime linked into it either: a
+    # statically linked JNI library announces itself with JNI_OnLoad_<name>.
     local symbols
     symbols="$(nm "$binary" 2>/dev/null || true)"
     if grep -E ' _?JNI_OnLoad' <<< "$symbols"; then

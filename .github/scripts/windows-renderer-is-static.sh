@@ -6,9 +6,8 @@
 # archive libcompose_rust_renderer.a at the root, with the window and C runtime bridge
 # (native/dxc-windows-native.lib) beside it, as package-static-renderer.sh writes it.
 #
-# Releases up to v0.0.7 carry the GraalVM DLL under that name instead. The build script
-# cannot link that, so a sample build that took it would fail on every sample; false sends
-# the build to building the static kit itself.
+# The build script links nothing else, so a sample build that took another tarball would fail
+# on every sample; false sends the build to building the static kit itself.
 set -uo pipefail
 
 tarball="${1:?usage: $0 <windows-x64 renderer tarball>}"

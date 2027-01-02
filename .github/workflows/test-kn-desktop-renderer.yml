@@ -297,8 +297,7 @@ jobs:
 
       - name: The application comes up on the macOS renderer
         # Fails unless the run exits 0 and prints the window line, the scene line on the main
-        # run loop's dispatcher and the first frame line, which the native image's smoke
-        # requires too. An application that opened a window and never drew passes nothing else.
+        # run loop's dispatcher and the first frame line. An application that opened a window and never drew passes nothing else.
         if: ${{ !cancelled() && steps.macos_application.outcome == 'success' }}
         run: ./renderer/desktop/scripts/smoke-test-kn.sh compose-rust/tests/fixtures/consumer/target/release/consumer macos
 

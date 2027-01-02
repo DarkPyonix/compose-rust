@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 # Usage: scripts/parity/linux.sh <label> <output directory> -- <command ...>
 #
-# The parity checklist for one desktop window path on Linux. Run it once for the GraalVM path
-# and once for the Kotlin/Native path, with the same application, and the two tables have the
-# same rows: what is measured and what is checked does not depend on which path drew the window.
+# The parity checklist for the desktop window on Linux, in the same rows scripts/parity/macos.sh
+# writes for macOS, so the two tables are read side by side.
 # Needs a display (run under `xvfb-run -a`) and xdotool, xprop and xclip.
 #
-#   <label>             graalvm or native; only names the output files and the table column
+#   <label>             only names the output files and the table column
 #   <output directory>  where <label>.err, <label>.out and <label>.tsv are written
 #   <command ...>       the application, which opens the renderer's window
 #
@@ -14,7 +13,7 @@
 # letters into its first text field, to take itself through sixty window sizes the way a drag
 # does, and to close itself (DXC_SYNTH). While it waits, this script presses the editing
 # shortcuts through the display server and reads the clipboard through it, which is how a
-# person would meet either path. Nothing here knows which path it is looking at.
+# person would meet the window.
 #
 # Rows, in this order:
 #   input_latency_avg_ms   a typed letter handed to the scene, to the frame that shows it
@@ -89,7 +88,7 @@ if [[ -z "$window" ]]; then
     echo "the application did not open a window; its error output:" >&2
     tail -n 40 "$err" >&2
 else
-    # Window manager hints, read from the server. Same probe whichever path made the window.
+    # Window manager hints, read from the server.
     min_hint="$(bounded xprop -id "$window" WM_NORMAL_HINTS 2>/dev/null | grep -i 'minimum size' | sed 's/^[^:]*: *//' || true)"
     # The application asks for 300 by 260 (`consumer --parity`), so that is what the manager is told.
     if [[ "$min_hint" == *"300 by 260"* ]]; then

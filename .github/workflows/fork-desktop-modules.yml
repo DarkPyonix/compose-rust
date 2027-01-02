@@ -4,22 +4,10 @@
 # renderer/scripts/build-compose.sh), and the desktop module asks for those by name, so every
 # job that builds it needs them in ~/.m2 first. Call this as a job and download the artifact
 # `compose-fork-desktop` into ~/.m2/repository/org.
-#
-# A run holds one artifact of a name, and ci.yml calls several workflows into one run, so a
-# caller that may share a run with another one passes `artifact` to upload under a name of its
-# own, and downloads that name.
-#
-# The same steps run in the compose-desktop job of test-graalvm-renderer.yml, which keeps its
-# own copy so that its check keeps its name.
 name: Build the fork's desktop modules
 
 on:
-  workflow_call:
-    inputs:
-      artifact:
-        description: The name the modules are uploaded under
-        type: string
-        default: compose-fork-desktop
+  workflow_call: {}
 
 permissions:
   contents: read
@@ -89,7 +77,7 @@ jobs:
             echo "build-compose.sh failed on attempt $attempt; retrying in $((attempt * 15))s..." >&2
             sleep $((attempt * 15))
           done
-          # skiko-awt with the switch that keeps UIManager out of a toolkit-free image.
+          # skiko-awt with the changes the fork makes to it.
           # The fork publishes it under a version of its own, so no cache of upstream's can shadow it.
           ./scripts/publish-skiko-awt.sh "$RUNNER_TEMP/skiko-awt"
           find ~/.m2/repository/org/thisisthepy/compose -name '*.jar' | sort
@@ -103,7 +91,7 @@ jobs:
       - name: Keep the published modules
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ inputs.artifact }}
+          name: compose-fork-desktop
           include-hidden-files: true
           path: |
             ~/.m2/repository/org/thisisthepy/compose

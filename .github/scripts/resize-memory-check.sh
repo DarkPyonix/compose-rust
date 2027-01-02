@@ -28,8 +28,7 @@
 #                   with the frame's own autorelease pool; the rest of the bound is Skia's
 #                   own resources and margin. The leak this guards against grew it by 528 MB.
 #   footprint  160  The Metal bound above, which the footprint includes, plus what the
-#                   process itself grows: the native image grew 17 MB over 50 resizes (46 to
-#                   63) and this renderer 23 MB (37 to 60), both on macOS arm64, and the
+#                   process itself grows: 23 MB over 50 resizes (37 to 60) on macOS arm64, and the
 #                   metrics run dirties about 10 MB of heap before the drag. A drawable of a
 #                   new size at every event held 87 MB over a 50 event drag and grew with it.
 #

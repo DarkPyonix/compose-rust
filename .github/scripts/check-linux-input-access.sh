@@ -5,12 +5,8 @@
 # real AT-SPI registry. Needs a display: run it under `xvfb-run -a`. It starts its own session
 # bus, so it can run on a machine that has none.
 #
-#   <renderer directory>         either what build-linux.sh writes for the Kotlin/Native window
-#                                (libcompose_rust_renderer.a beside
-#                                libcompose_rust_host_exports.so), or the lib directory
-#                                build-native-linux.sh writes for the GraalVM X11 window
-#                                (libcompose_rust_renderer.so). Both windows are checked the
-#                                same way, because both answer AT-SPI and XIM.
+#   <renderer directory>         what build-linux.sh writes (libcompose_rust_renderer.a beside
+#                                libcompose_rust_host_exports.so)
 #   <scratch directory>          where the application is copied to and its logs are kept
 #
 # What it proves, and what it does not.
@@ -59,12 +55,8 @@ for tool in cargo xdotool ibus-daemon ibus python3 gdbus; do
 done
 
 distribution="$(cd "$1" && pwd)"
-if [[ -f "$distribution/libcompose_rust_renderer.a" ]]; then
-    kind=static
-elif [[ -f "$distribution/libcompose_rust_renderer.so" ]]; then
-    kind=shared
-else
-    echo "fail  $distribution holds neither a static renderer nor the GraalVM shared one" >&2
+if [[ ! -f "$distribution/libcompose_rust_renderer.a" ]]; then
+    echo "fail  $distribution holds no renderer (libcompose_rust_renderer.a)" >&2
     exit 1
 fi
 mkdir -p "$2"
@@ -92,18 +84,12 @@ show_logs() {
     done
 }
 
-echo "== building the application against the $kind renderer"
-# A build directory per kind, so that one never links what the other left behind.
-if [[ "$kind" == static ]]; then
-    export DXC_LINUX_NATIVE_LIB="$distribution"
-    unset COMPOSE_RUST_RENDERER_DIR
-else
-    export COMPOSE_RUST_RENDERER_DIR="$distribution"
-    unset DXC_LINUX_NATIVE_LIB
-fi
-CARGO_TARGET_DIR="$repo_root/target/linux-input-check-$kind" \
+echo "== building the application against the renderer"
+export DXC_LINUX_NATIVE_LIB="$distribution"
+unset COMPOSE_RUST_RENDERER_DIR
+CARGO_TARGET_DIR="$repo_root/target/linux-input-check" \
     cargo build --manifest-path "$repo_root/compose-rust/tests/fixtures/consumer/Cargo.toml" >&2
-cp "$repo_root/target/linux-input-check-$kind/debug/consumer" "$logs/consumer"
+cp "$repo_root/target/linux-input-check/debug/consumer" "$logs/consumer"
 
 echo "== starting the accessibility bus and its registry"
 # The session bus starts the accessibility bus the first time it is asked where it is, and the
@@ -190,10 +176,8 @@ fi
 echo "== typing Korean through ibus-hangul"
 xdotool windowfocus "$window" || true
 # A click in the field: it opens the text input session the input method is attached to.
-# Where the field is comes from what the AT-SPI walk above read, because it is not in the same
-# place on both windows: the GraalVM X11 window draws its own caption above the content, and
-# the Kotlin/Native one leaves the caption to the window manager. Without the walk, the top
-# of the column is the guess.
+# Where the field is comes from what the AT-SPI walk above read, because where the content starts
+# depends on the caption. Without the walk, the top of the column is the guess.
 field_x=80
 field_y=28
 extents="$(sed -nE "s/.*entry '[^']*' (-?[0-9]+),(-?[0-9]+) ([0-9]+)x([0-9]+).*/\1 \2 \3 \4/p" "$logs/atspi.log" | head -1)"

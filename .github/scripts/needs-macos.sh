@@ -13,13 +13,9 @@
 #   .github/workflows/{pages,publish-crates,release-sync,windows-static,test-windows-c,
 #   test-windows-resize-metrics}.yml
 #                                 workflows no shell test reads. The others stay on the macOS
-#                                 side: install-nik.test.sh, kn-start-report.test.sh and
-#                                 others read them, and install-nik only means anything on
-#                                 macOS.
+#                                 side: kn-start-report.test.sh and others read them.
 #   renderer/windows/, renderer/staticlib-windows/, renderer/desktop/scripts/*.ps1,
-#   renderer/desktop/scripts/{build-windows,test-windows,windows-konan}.sh,
-#   renderer/desktop/scripts/windows-build-contract.test.sh,
-#   renderer/desktop/scripts/windows-metadata/
+#   renderer/desktop/scripts/{build-windows,test-windows,windows-konan}.sh
 #                                 the Windows renderer's own sources and build
 #   scripts/check-windows-consumer.sh
 #                                 the Windows consumer check
@@ -39,10 +35,9 @@ while IFS= read -r file; do
         .github/workflows/windows-static.yml|.github/workflows/test-windows-c.yml) ;;
         .github/workflows/test-windows-resize-metrics.yml) ;;
         */*) case "$file" in
-                 renderer/windows/*|renderer/staticlib-windows/*|renderer/desktop/scripts/windows-metadata/*) ;;
+                 renderer/windows/*|renderer/staticlib-windows/*) ;;
                  renderer/desktop/scripts/*.ps1|renderer/desktop/scripts/build-windows.sh) ;;
                  renderer/desktop/scripts/test-windows.sh|renderer/desktop/scripts/windows-konan.sh) ;;
-                 renderer/desktop/scripts/windows-build-contract.test.sh) ;;
                  scripts/check-windows-consumer.sh) ;;
                  *) echo "macos=true"; exit 0 ;;
              esac ;;

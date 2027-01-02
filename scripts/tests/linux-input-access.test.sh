@@ -12,8 +12,8 @@
 #   drawn by the input method outside the field;
 # - the start callback is reinterpreted as returning an int, because an input method reads the
 #   return register and a Unit function leaves garbage in it;
-# - the accessibility bridge is the window's own (the fork's common module serves AT-SPI for both
-#   X11 windows). The renderer hands it the scene's flattened semantics with setAccessibility
+# - the accessibility bridge is the window's own (the fork's common module serves AT-SPI for
+#   the X11 window). The renderer hands it the scene's flattened semantics with setAccessibility
 #   and carries a reader's requests back through the window listener's onAccessibilityAction.
 set -uo pipefail
 
@@ -34,10 +34,6 @@ atspi="$fork_window/common/src/org/thisisthepy/compose/window/atspi"
 bridge="$atspi/AtspiBridge.kt"
 server="$atspi/AtspiServer.kt"
 atspi_window="$atspi/AtspiWindow.kt"
-graalvm_src="$fork_window/graalvm/graalvm-linux/src/org/thisisthepy/compose/window/graalvm/linux"
-graalvm_window="$graalvm_src/X11Window.kt"
-graalvm_host="$repo_root/renderer/desktop/src/X11Window.kt"
-graalvm_workflow="$repo_root/.github/workflows/test-graalvm-renderer.yml"
 # The Linux static renderer is built, and checked, in the reusable workflow the native
 # renderer workflow calls for linux-x64.
 workflow="$repo_root/.github/workflows/static-renderer.yml"
@@ -50,7 +46,7 @@ fail() {
 
 for file in "$host_window" "$window" "$xim" "$ime" "$entry" "$bridge" "$server" \
             "$atspi_window" "$atspi/AtspiModel.kt" "$atspi/AtspiWire.kt" \
-            "$atspi/DBusWire.kt" "$graalvm_window" "$graalvm_src/JvmBusConnection.kt" "$graalvm_host" \
+            "$atspi/DBusWire.kt" \
             "$fork_window/native/linux/test/InputMethodTest.kt" \
             "$fork_window/common/test/org/thisisthepy/compose/window/atspi/AtspiTest.kt"; do
     [[ -f "$file" ]] || fail "missing $file"
@@ -111,22 +107,13 @@ has 'org.a11y.atspi.Accessible' "$server" "the accessible interface is not serve
 has 'org.a11y.atspi.Component' "$server" "the component interface is not served, so no reader can place a control"
 has 'org.a11y.atspi.Action' "$server" "the action interface is not served, so nothing can be pressed"
 has 'NO_AT_BRIDGE' "$window" "the standard switch for turning the bridge off is not honoured"
-has 'AtspiWindow\(' "$window" "the Kotlin/Native X11 window never joins the accessibility bus"
+has 'AtspiWindow\(' "$window" "the X11 window never joins the accessibility bus"
 has 'setAccessibility\(elements\)' "$host_window" "the scene's semantics never reach the window's bridge"
 has 'override fun onAccessibilityAction' "$host_window" "a reader's request never reaches the scene"
 has 'semantics\.perform\(' "$host_window" "a reader's request is not carried out on a control"
 absent 'startAccessibility|AtspiBridge|AtspiSemanticsSource' "$host_window" "the renderer must not run a bridge of its own beside the window's"
-absent 'java\.|JNI|org\.graalvm' "$bridge" "Kotlin/Native has no JVM"
-absent 'java\.|platform\.(posix|linux)|kotlinx\.cinterop' "$server" "the protocol is shared by both windows, so it names neither platform"
-
-# ---- AT-SPI on the GraalVM X11 window -------------------------------------------------------
-has 'AtspiWindow\(' "$graalvm_window" "the GraalVM X11 window never joins the accessibility bus"
-has 'NO_AT_BRIDGE' "$graalvm_window" "the standard switch for turning the bridge off is not honoured"
-has 'window\.setAccessibility\(elements\)' "$graalvm_host" "the GraalVM renderer never gives the window the scene's semantics"
-has 'override fun onAccessibilityAction' "$graalvm_host" "a reader's request never reaches the scene on the GraalVM window"
-absent 'X11Accessibility|AtspiSemanticsSource|SemanticsFanOut' "$graalvm_host" "the removed bridge classes are still used"
-has 'check-linux-input-access\.sh renderer/build/native-image-linux' "$graalvm_workflow" \
-    "the headless check is not run against the GraalVM X11 window"
+absent 'java\.|JNI' "$bridge" "Kotlin/Native has no JVM"
+absent 'java\.|platform\.(posix|linux)|kotlinx\.cinterop' "$server" "the protocol is shared code, so it names no platform"
 
 # ---- the check that runs a real registry and input method -----------------------------------
 has 'check-linux-input-access\.sh' "$workflow" "the headless check is not run where the Linux static renderer is built"

@@ -8,11 +8,9 @@
 #            the resize timings beside it are not (see `measure`), and neither are the memory
 #            report (see `memory_report`) and the renderer-dev upload (see
 #            `publish_schema_renderer`).
-#   fast     the Rust, JVM and script tests on every system, the Windows C compile, and the
-#            GraalVM renderer built and smoke tested on macOS and Linux: an answer in about two
-#            hours instead of five, for checking a branch. Windows has no short renderer job:
-#            its renderer is the Kotlin/Native static one, the longest job of a run, so it is
-#            only in `all` or named on its own.
+#   fast     the Rust, JVM and script tests on every system and the Windows C compile: an
+#            answer without waiting for a renderer, for checking a branch. The renderers are
+#            only in `all` or named on their own.
 #   measure  the resize timings. They live in test_windows_resize, whose window-pin probe gates
 #            and runs in `all`; its timing jobs and steps fail nothing, so they run only when
 #            asked for. `measure` selects test_windows_resize, and with it the Windows kit it
@@ -46,7 +44,6 @@ set -euo pipefail
 jobs=(
     test
     test_apple_silicon
-    test_graalvm_renderer
     windows_static_kit
     windows_static_consumer
     test_windows_resize
@@ -65,7 +62,7 @@ jobs=(
     test_memory_report
     publish_schema_renderer
 )
-fast=(test test_windows_c test_graalvm_renderer)
+fast=(test test_windows_c)
 # The jobs that run only when asked for by name: `all` leaves them out, and only their suite or
 # their own name runs them. test_memory_report only reports and gates nothing;
 # publish_schema_renderer uploads release assets.

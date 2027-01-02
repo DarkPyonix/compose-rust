@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # Usage: scripts/parity/macos.sh <label> <output directory> -- <command ...>
 #
-# The measured half of the parity checklist for one macOS window path, in the same rows
+# The measured half of the parity checklist for the macOS window, in the same rows
 # scripts/parity/linux.sh writes: input latency, frame time while resizing and otherwise, the
 # resize accounting with its share of frames at the wrong size, and the theme the window reads.
-# Run once for the GraalVM path and once for the Kotlin/Native path with the same application.
 #
 # What it cannot do here is what a hand does: a hosted macOS session gives a process no
 # accessibility permission, so a key cannot be posted from outside, the clipboard cannot be
