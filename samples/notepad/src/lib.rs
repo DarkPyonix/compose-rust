@@ -1904,13 +1904,14 @@ mod tests {
     /// not have.
     #[test]
     fn fr79_the_first_run_is_one_empty_document() {
-        let editor = Editor::new();
+        let mut editor = Editor::new();
         assert_eq!(editor.document_text(), "");
         assert!(
             editor.showing(UNTITLED),
             "the page does not name the document"
         );
         assert!(!editor.showing("Edited"));
+        editor.click(DOCUMENTS);
         assert_eq!(
             editor.labelled(WidgetKind::Button, UNTITLED).len(),
             1,
@@ -1962,6 +1963,7 @@ mod tests {
             reloaded.showing("Edited"),
             "the unsaved mark did not come back"
         );
+        reloaded.click(DOCUMENTS);
         reloaded.click("note");
         assert_eq!(reloaded.document_text(), "안녕 고침");
         assert!(reloaded.showing("Edited"));
@@ -2158,6 +2160,7 @@ mod tests {
     fn fr22_the_page_title_drops_the_file_extension() {
         let mut editor = Editor::new();
         editor.open_in_browser(FileDelivery::Upload, 72, "shopping.md", "milk");
+        editor.click(DOCUMENTS);
         assert!(
             !editor.showing("shopping.md"),
             "the extension is still on screen"
@@ -2312,6 +2315,7 @@ mod tests {
         let filled = Some(i64::from(u16::from(ButtonVariant::Filled)));
         let mut editor = Editor::new();
         let field = editor.document_field();
+        editor.click("Format");
         let (close, _) = editor.button(CLOSE);
         assert!(editor.in_a_sheet(close), "the format sheet has no close");
         assert!(
@@ -2381,6 +2385,7 @@ mod tests {
     fn fr26_1_the_format_sheet_formats_the_selection() {
         let mut editor = Editor::new();
         let field = editor.document_field();
+        editor.click("Format");
         let expect = |editor: &mut Editor, label: &str, op: FormatOp, value: u16, paint| {
             let (button, _) = editor.button(label);
             assert!(
@@ -2533,6 +2538,7 @@ mod tests {
     fn fr22_the_document_list_stands_beside_the_page_on_a_desktop_window() {
         let mut editor = Editor::new();
         let heading = "Documents";
+        editor.click(DOCUMENTS);
         assert!(
             !editor.labelled(WidgetKind::Text, heading).is_empty(),
             "the screen never offers the list at all"
@@ -2566,6 +2572,7 @@ mod tests {
 
         editor.click("New");
         assert_eq!(editor.document_text(), "");
+        editor.click(DOCUMENTS);
         assert!(
             editor.showing("first-note"),
             "the document that was open is not in the list"

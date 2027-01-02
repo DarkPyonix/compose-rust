@@ -359,12 +359,15 @@ internal class OverlayOpen(val value: Boolean, val set: (Boolean) -> Unit)
  * from somewhere else, so opening and closing costs no boundary call and the enter and exit
  * never wait for an answer. The Host is told about a dismissal once, and decides whether to
  * honour it by sending the property back as false.
+ *
+ * A change from the Host takes effect in the composition that reads it. The batch that closes
+ * an overlay also removes its content, and an overlay still open in that composition would be
+ * drawn empty, which is then the picture it leaves with.
  */
 @Composable
 internal fun rememberOverlayOpen(node: Node): OverlayOpen {
     val fromHost = node.flag(PropertyKind.Open, default = false)
-    var open by remember(node.id) { mutableStateOf(fromHost) }
-    LaunchedEffect(node.id, fromHost) { open = fromHost }
+    var open by remember(node.id, fromHost) { mutableStateOf(fromHost) }
     return OverlayOpen(open) { open = it }
 }
 

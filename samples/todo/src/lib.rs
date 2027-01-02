@@ -1919,11 +1919,16 @@ mod tests {
         }
 
         /// Types a title into the composer and submits it, as pressing Enter does. In a
-        /// narrow window the composer is the Add Task sheet, whose note field under the
+        /// narrow window the composer is the Add Task sheet, which is opened first and
+        /// closes with each task added, and whose note field under the
         /// title answers Enter too, so the first field in tree order is the one taken: the
         /// lowest node id, since the handlers sit in a hash map whose order changes from
         /// run to run.
         fn add_task(&mut self, title: &str) -> Vec<OwnedRecord> {
+            if self.mock.submit_handlers.is_empty() {
+                let add = self.mock.named_on_the_page(ADD_TASK)[0];
+                self.click(add);
+            }
             let (node_id, handler_id) = self
                 .mock
                 .submit_handlers
@@ -2431,7 +2436,13 @@ mod tests {
     /// the head of the list.
     #[test]
     fn fr22_the_composer_moves_into_a_sheet_on_a_phone() {
-        let narrow = Screen::at(420.0);
+        let mut narrow = Screen::at(420.0);
+        assert!(
+            narrow.mock.nodes_of_kind(WidgetKind::TextField).is_empty(),
+            "the composer is there before anyone asked"
+        );
+        let add = narrow.mock.named_on_the_page(ADD_TASK)[0];
+        narrow.click(add);
         let fields = narrow.mock.nodes_of_kind(WidgetKind::TextField);
         assert_eq!(
             fields.len(),
@@ -2459,11 +2470,20 @@ mod tests {
     /// says this is a demonstration of a list rather than a list.
     #[test]
     fn fr21_the_bulk_fill_is_behind_the_about_sheet_rather_than_on_the_list() {
-        let screen = Screen::new();
-        let fill = screen
+        let mut screen = Screen::new();
+        let label = format!("Add {BULK_COUNT} tasks");
+        assert!(
+            screen.mock.nodes_with_text(&label).is_empty(),
+            "the bulk fill control is there before anyone asked"
+        );
+        let more = screen.mock.named_on_the_page("More")[0];
+        screen.click(more);
+        let about = screen
             .mock
-            .nodes_with_text(&format!("Add {BULK_COUNT} tasks"));
-        assert_eq!(fill.len(), 1, "the bulk fill control is not on the screen");
+            .nodes_of_kind_with_text(WidgetKind::MenuItem, ABOUT_LABEL)[0];
+        screen.click(about);
+        let fill = screen.mock.nodes_with_text(&label);
+        assert_eq!(fill.len(), 1, "the bulk fill control is not in the sheet");
         assert!(
             screen.mock.is_inside(fill[0], WidgetKind::Sheet),
             "the bulk fill control is on the list rather than inside the sheet"
@@ -3005,6 +3025,16 @@ mod tests {
     #[test]
     fn fr22_3_6_the_add_button_opens_composing_in_a_sheet() {
         let mut screen = Screen::at(420.0);
+        assert!(
+            screen
+                .mock
+                .nodes_of_kind_with_text(WidgetKind::Text, "Add Task")
+                .is_empty(),
+            "composing is there before anyone asked"
+        );
+
+        let add = screen.mock.named_on_the_page(ADD_TASK)[0];
+        screen.click(add);
         let heading = screen
             .mock
             .nodes_of_kind_with_text(WidgetKind::Text, "Add Task");
@@ -3018,13 +3048,6 @@ mod tests {
             .mock
             .ancestor(heading[0], WidgetKind::Sheet)
             .expect("composing is not in a sheet");
-        assert!(
-            !screen.mock.is_open(sheet),
-            "the sheet is open before anyone asked"
-        );
-
-        let add = screen.mock.named_on_the_page(ADD_TASK)[0];
-        screen.click(add);
         assert!(
             screen.mock.is_open(sheet),
             "the add button did not open composing"
