@@ -54,7 +54,6 @@ import dev.darkpyonix.composerust.ui.node.Asset
 import dev.darkpyonix.composerust.ui.node.AssetCache
 import dev.darkpyonix.composerust.ui.node.FontChain
 import dev.darkpyonix.composerust.ui.node.FontTracking
-import dev.darkpyonix.composerust.ui.node.MissingGlyphFaces
 import dev.darkpyonix.composerust.ui.node.PendingFace
 import dev.darkpyonix.composerust.ui.node.fontTracking
 import dev.darkpyonix.composerust.ui.node.opticalSizeFamily
@@ -528,8 +527,8 @@ internal fun resolveFontFamily(
  * names fonts it may not find is what a font list is for. An installed or a generic family
  * takes every letter left, so the list stops there. Nothing resolving is a sans serif.
  * A letter none of them has is looked for in the fallback faces the renderer carries, where
- * it carries any. A font the Host has not sent yet (`LazyAsset`) takes every letter left as
- * well, as a missing glyph, until its bytes arrive.
+ * it carries any. A font the Host has not sent yet (`LazyAsset`) is passed over until its
+ * bytes, which the first letter to reach it asks for, arrive.
  */
 internal fun resolveFontChain(
     refs: List<FontRef>,
@@ -557,20 +556,11 @@ internal fun resolveFontChain(
                 }
                 if (add(font)) break
             }
-            // A font the Host has not sent is a candidate all the same. Until its bytes are
-            // here it takes every letter that reaches it, drawn as a missing glyph, and asks
-            // for them; nothing after it is reached, so no letter falls to the machine's own
-            // fonts in the meantime. Once they are here it is what an `Asset` would be.
+            // A font the Host has not sent is asked for when a letter reaches it, and until it
+            // is here the letter goes on to the next font. Then it is what an `Asset` would be.
             is FontRef.LazyAsset -> {
                 when (val loaded = assets.asset(ref.assetId)) {
-                    null -> {
-                        members += FontChain.Member(
-                            MissingGlyphFaces.empty,
-                            hasGlyph = null,
-                            pending = PendingFace(intArrayOf(ref.assetId), assets::want),
-                        )
-                        break
-                    }
+                    null -> members += FontChain.Member(PendingFace(intArrayOf(ref.assetId), assets::want))
                     is Asset.Font -> if (add(loaded)) break
                     else -> {
                         problems += "font asset ${ref.assetId} is not a registered font; the next font in the list is used"
@@ -589,7 +579,7 @@ internal fun resolveFontChain(
             }
         }
     }
-    if (members.isEmpty()) members += platformMember(platformSansSerifFamily)
+    if (members.all { it.pending != null }) members += platformMember(platformSansSerifFamily)
     return FontChain(members)
 }
 

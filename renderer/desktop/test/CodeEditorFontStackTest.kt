@@ -117,7 +117,7 @@ class CodeEditorFontStackTest {
     }
 
     /**
-     * The face is asked for once and the window waits for it; when it arrives, the lines laid
+     * The face is asked for once; when it arrives, the lines laid
      * out before are laid out again in it, with no input.
      */
     @Test
@@ -129,14 +129,12 @@ class CodeEditorFontStackTest {
             val host = startHost(connection, Density(1f))
             repeat(3) { mainClock.advanceTimeByFrame() }
             assertEquals(listOf(FIRST), connection.wanted(), "$path: the face of the code role")
-            assertTrue(host.table.assets.holdingFrame, "$path: the window does not wait for the face")
 
             runOnIdle {
                 connection.scheduleFrame(listOf(font(FIRST, ga)))
                 host.renderFrame(0L)
             }
             repeat(3) { mainClock.advanceTimeByFrame() }
-            assertTrue(!host.table.assets.holdingFrame, "$path: still waiting after the face arrived")
             assertEquals(0, differing(expected, picture()), "$path: pixels not in the face")
             assertEquals(listOf(FIRST), connection.wanted(), "$path: asked for once")
         }
@@ -148,10 +146,9 @@ class CodeEditorFontStackTest {
         runComposeUiTest {
             mainClock.autoAdvance = false
             val connection = FakeHostConnection(listOf(stack(FIRST to true), theme(STACK)) + editor(""))
-            val host = startHost(connection, Density(1f))
+            startHost(connection, Density(1f))
             repeat(3) { mainClock.advanceTimeByFrame() }
             assertEquals(listOf(FIRST), connection.wanted(), "$path")
-            assertTrue(host.table.assets.holdingFrame, "$path: the line number was drawn in another face")
         }
     }
 

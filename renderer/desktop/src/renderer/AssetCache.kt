@@ -1,6 +1,5 @@
 package dev.darkpyonix.composerust.ui.node
 
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.graphics.Brush as ComposeBrush
 import androidx.compose.ui.graphics.Canvas
@@ -9,7 +8,11 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontLoadingStrategy
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import dev.darkpyonix.composerust.protocol.AssetKind
 import dev.darkpyonix.composerust.protocol.IconRole
@@ -264,21 +267,6 @@ class AssetCache {
     /** Ids asked for and not yet sent to the Host, oldest first. */
     private val wanted = ArrayList<Int>()
 
-    /**
-     * Ids a text waits for with no face of its font to draw in: the first family of the font
-     * it is set in has not arrived, so the window waits for it rather than show boxes. State, because the window's drawing reads
-     * it: while any is here the window keeps the picture it drew last.
-     */
-    private val holding = mutableStateListOf<Int>()
-
-    /** Whether a text is waiting for a font it has no face of, so the window holds its picture. */
-    val holdingFrame: Boolean get() = holding.isNotEmpty()
-
-    /** Stops waiting for every font asked for so far: they took too long, and the letters are drawn as missing glyphs. */
-    internal fun endHold() {
-        holding.clear()
-    }
-
     /** Stacks with a family whose bytes are still on the Host, by id, made again as they arrive. */
     private val lazyStacks = HashMap<Int, LazyStack>()
 
@@ -301,11 +289,7 @@ class AssetCache {
      * top of the next frame ([drainWanted]), never from inside the composition or the measure
      * call that found the letter, because the Host answers with a batch of its own.
      */
-    internal fun want(assetId: Int, hold: Boolean = false) {
-        if (hold && !entries.containsKey(assetId) && assetId !in holding && assetId !in heldOnce) {
-            holding += assetId
-            heldOnce += assetId
-        }
+    internal fun want(assetId: Int) {
         if (entries.containsKey(assetId) || !requested.add(assetId)) return
         wanted += assetId
         wake()
@@ -315,9 +299,6 @@ class AssetCache {
     internal fun drainWanted(send: (Int) -> Unit) {
         while (wanted.isNotEmpty()) send(wanted.removeAt(0))
     }
-
-    /** Ids the window has already waited for: a font that took too long is not waited for again. */
-    private val heldOnce = HashSet<Int>()
 
     /** Registered ids, for tests that check what the cache is holding. */
     internal val size: Int get() = entries.size
@@ -506,8 +487,6 @@ class AssetCache {
         requested.clear()
         wanted.clear()
         lazyStacks.clear()
-        holding.clear()
-        heldOnce.clear()
         pending.clear()
         refusals.clear()
         iconAsset = 0
@@ -524,7 +503,6 @@ class AssetCache {
         if (removed is Asset.Font) letGoOfFiles(removed)
         // A face let go of is asked for again the next time a letter needs it.
         requested.remove(assetId)
-        heldOnce.remove(assetId)
         lazyStacks.remove(assetId)
         remakeStacksNaming(assetId)
         return null
@@ -946,26 +924,29 @@ class FontChain(val members: List<Member>) {
         require(members.isNotEmpty()) { "a font chain has at least one family" }
     }
 
-    /** Whether the first family is one whose bytes have not arrived. */
-    private val firstPending = members[0].pending != null
+    /** The family text in this chain is set in: the first one that is here, or -1 where none is. */
+    private val first = members.indexOfFirst { it.pending == null }
 
-    /** Whether any family is. */
+    /** Whether any family's bytes have not arrived. */
     private val anyPending = members.any { it.pending != null }
 
     /**
      * One family of the chain, and which letters it has, or null where that is unknown.
      *
      * [pending] is set for a family whose bytes are still on the Host: a `LazyAsset` of a
-     * font list, or a lazy family of a stack, before they arrive. It takes every letter that
-     * reaches it, as a family whose letters are unknown does, so no letter falls past it to
-     * a later family or the machine's own fonts. Those letters are drawn as missing glyphs
-     * ([MissingGlyphFaces]) and the bytes are asked for.
+     * font list, or a lazy family of a stack, before they arrive. A letter that reaches it
+     * asks for the bytes and goes on to the next family, or to the platform's own fallback
+     * where there is none. The chain is made again once they are here.
      */
-    class Member(
-        val family: FontFamily,
+    class Member private constructor(
+        /** Null only where [pending] is set. */
+        val family: FontFamily?,
         hasGlyph: ((Int) -> Boolean)?,
-        val pending: PendingFace? = null,
+        val pending: PendingFace?,
     ) {
+        constructor(family: FontFamily, hasGlyph: ((Int) -> Boolean)?) : this(family, hasGlyph, null)
+        constructor(pending: PendingFace) : this(null, null, pending)
+
         private val ask = hasGlyph
         private val known = HashMap<Int, Boolean>()
 
@@ -982,13 +963,17 @@ class FontChain(val members: List<Member>) {
         }
     }
 
-    /** The family text in this chain is set in. */
-    val primary: FontFamily get() = members.first().family
+    /**
+     * The family text in this chain is set in. Where no family is here yet it is one that
+     * Compose draws in its default face, and no other chain has the same one: a theme finds
+     * a stack by this family.
+     */
+    val primary: FontFamily = members.getOrNull(first)?.family ?: FontFamily(AbsentFont())
 
     /**
-     * The stretches of [text] whose letters come from a family after the first, or from
+     * The stretches of [text] whose letters come from a family after [primary], or from
      * one of [platformFallbackFamilies], each with the span style that sets them there.
-     * Empty where the first family has every letter, which is the usual case and costs a
+     * Empty where [primary] has every letter, which is the usual case and costs a
      * lookup per letter.
      *
      * A letter that changes how the one before it is drawn (a combining mark, a joiner, a
@@ -998,6 +983,7 @@ class FontChain(val members: List<Member>) {
     fun spans(text: String): List<AnnotatedString.Range<SpanStyle>> {
         val fallback = platformFallbackFamilies
         if (text.isEmpty() || (members.size + fallback.size < 2 && !anyPending)) return emptyList()
+        val asked = if (anyPending) BooleanArray(members.size) else null
         val out = ArrayList<AnnotatedString.Range<SpanStyle>>()
         var runStart = 0
         var runMember = UNSET
@@ -1005,66 +991,54 @@ class FontChain(val members: List<Member>) {
         while (index < text.length) {
             val codePoint = codePointAt(text, index)
             val width = if (codePoint > 0xFFFF) 2 else 1
-            val member = if (index > 0 && attaches(codePoint)) runMember else memberFor(codePoint, fallback)
+            val member = if (index > 0 && attaches(codePoint)) runMember else memberFor(codePoint, fallback, asked)
             if (member != runMember) {
-                if (spanned(runMember)) out += range(runMember, runStart, index, fallback, text)
+                if (spanned(runMember)) out += range(runMember, runStart, index, fallback)
                 runStart = index
                 runMember = member
             }
             index += width
         }
-        if (spanned(runMember)) out += range(runMember, runStart, text.length, fallback, text)
+        if (spanned(runMember)) out += range(runMember, runStart, text.length, fallback)
         return out
     }
 
-    /**
-     * Whether letters drawn by [member] need a span: every family after the first, and the
-     * first as well while its bytes have not arrived, because its letters are drawn as
-     * missing glyphs and not in the family the text is set in.
-     */
-    private fun spanned(member: Int): Boolean = member > 0 || (member == 0 && firstPending)
+    /** Whether letters drawn by [member] need a span: every family but the one the text is set in. */
+    private fun spanned(member: Int): Boolean = member != UNSET && member != first
 
     /**
      * Which family draws [codePoint]: an index into [members], or past their end, into
-     * [fallback]. Zero, the first family, where nothing has the letter. [UNSET] for a
-     * control character, which no family is asked about and no span covers.
+     * [fallback]. [first], the family the text is set in, where nothing has the letter.
+     * [UNSET] for a control character, which no family is asked about and no span covers.
+     *
+     * Every family passed on the way whose bytes are not here is asked for, once per text
+     * ([asked]).
      */
-    private fun memberFor(codePoint: Int, fallback: List<Member>): Int {
+    private fun memberFor(codePoint: Int, fallback: List<Member>, asked: BooleanArray?): Int {
         if (codePoint < 0x20) return UNSET
-        if (members[0].has(codePoint)) return 0
-        for (at in 1 until members.size) {
-            if (members[at].has(codePoint)) return at
+        for (at in members.indices) {
+            val pending = members[at].pending
+            if (pending == null) {
+                if (members[at].has(codePoint)) return at
+            } else if (!asked!![at]) {
+                asked[at] = true
+                pending.request()
+            }
         }
         for (at in fallback.indices) {
             if (fallback[at].has(codePoint)) return members.size + at
         }
-        return 0
+        return first
     }
 
-    private fun range(
-        member: Int,
-        start: Int,
-        end: Int,
-        fallback: List<Member>,
-        text: String,
-    ): AnnotatedString.Range<SpanStyle> {
+    private fun range(member: Int, start: Int, end: Int, fallback: List<Member>): AnnotatedString.Range<SpanStyle> {
         val drawn = if (member < members.size) members[member] else fallback[member - members.size]
-        val pending = drawn.pending
-        if (pending != null) {
-            // A letter reached a family whose bytes are not here. It is not handed on to a
-            // later family or to the machine: it is drawn as a missing glyph until they arrive.
-            // A letter of the first family has no face at all to be drawn in: the window
-            // waits a moment for it rather than show boxes.
-            pending.request(hold = member == 0)
-            val family = MissingGlyphFaces.family(codePointsIn(text, start, end)) ?: drawn.family
-            return AnnotatedString.Range(SpanStyle(fontFamily = family), start, end)
-        }
         return AnnotatedString.Range(SpanStyle(fontFamily = drawn.family), start, end)
     }
 
     private companion object {
         /** No family: what a control character and the start of a text are. */
-        const val UNSET = -1
+        const val UNSET = -2
     }
 }
 
@@ -1076,422 +1050,22 @@ class FontChain(val members: List<Member>) {
  */
 class PendingFace(
     val assetIds: IntArray,
-    private val want: (Int, Boolean) -> Unit,
+    private val want: (Int) -> Unit,
 ) {
-    /** Asks for the bytes; [hold] when a text has no other face to draw these letters in. */
-    fun request(hold: Boolean = false) {
-        for (id in assetIds) want(id, hold)
+    fun request() {
+        for (id in assetIds) want(id)
     }
-}
-
-/** The distinct code points of [text] from [start] to [end], in order. */
-private fun codePointsIn(text: String, start: Int, end: Int): IntArray {
-    val seen = ArrayList<Int>(end - start)
-    var index = start
-    while (index < end) {
-        val codePoint = codePointAt(text, index)
-        seen += codePoint
-        index += if (codePoint > 0xFFFF) 2 else 1
-    }
-    return seen.distinct().sorted().toIntArray()
 }
 
 /**
- * Faces that draw each letter they are made for as a missing glyph: an outlined box, a
- * blank for white space, and nothing at all for a mark or an invisible format character.
- *
- * A letter whose family is still on the Host has to be drawn somehow for the frame before
- * its bytes arrive, and it must not be drawn in a face of the machine's own: that is the
- * screen in the wrong typeface the application shipped its fonts to avoid. A family that
- * lacks the letter is no answer, because the platform then fills the letter in from the
- * machine's fonts. So the box comes from a face that has the letter, and only that one.
- *
- * Each face is a few hundred bytes, built here for the letters one span needs and kept
- * for the next span that needs the same ones. Measuring and drawing a text ask for the same
- * letters and get the same face, so they agree on the width the boxes take.
+ * A font Compose cannot load. It passes over a font of this kind that is not there and sets
+ * the text in its default face, so a family of this font alone is that face under an
+ * identity of its own.
  */
-internal object MissingGlyphFaces {
-    /** The face's units, and how wide its box is in them: three fifths of an em. */
-    const val UNITS_PER_EM = 1000
-    const val ADVANCE = 600
-
-    /** How wide its blank for white space is: a quarter of an em. */
-    const val SPACE_ADVANCE = 250
-
-    /** The faces kept, by the letters they were made for. */
-    private const val KEPT = 64
-    private val made = LinkedHashMap<String, FontFamily>()
-    private var base: FontFamily? = null
-
-    /**
-     * The family of a font list whose first candidate has not arrived: a face of this kind
-     * made for the space alone, so the text has a family with no letters of the machine's in
-     * it. Every letter of that text is drawn from [family] by a span.
-     */
-    val empty: FontFamily
-        get() = base ?: (fresh() ?: FontFamily.Default).also { base = it }
-
-    /**
-     * A family of its own, for a stack whose first family has not arrived: a theme finds a
-     * stack by the identity of its first family, so two stacks must not share one.
-     */
-    fun fresh(): FontFamily? = decode(intArrayOf(SPACE))
-
-    /** A face for [codePoints], sorted and distinct, or null where the platform could not read one. */
-    fun family(codePoints: IntArray): FontFamily? {
-        val key = codePoints.joinToString(",")
-        made[key]?.let { return it }
-        val family = decode(codePoints) ?: return null
-        if (made.size >= KEPT) made.clear()
-        made[key] = family
-        return family
-    }
-
-    private fun decode(codePoints: IntArray): FontFamily? = try {
-        decodeFontAsset(missingGlyphFont(codePoints))?.family
-    } catch (failure: RuntimeException) {
-        null
-    }
-
-    private const val SPACE = 0x20
-}
-
-/** Glyph ids of a missing glyph face: `.notdef`, the box, the blank, and nothing. */
-private const val GLYPH_BOX = 1
-private const val GLYPH_BLANK = 2
-private const val GLYPH_NONE = 3
-private const val MISSING_GLYPHS = 4
-
-/** The most letters a missing glyph face maps through its format 4 table as well. */
-private const val FORMAT_4_LIMIT = 8000
-
-/**
- * A TrueType font that maps each of [codePoints] (sorted, distinct) to a box, to a blank for
- * white space, or to nothing with no advance for a mark or an invisible format character.
- *
- * The `cmap` table has a format 12 subtable for every code point and a format 4 one for those
- * in the Basic Multilingual Plane, the two every platform's font loader reads.
- */
-internal fun missingGlyphFont(codePoints: IntArray): ByteArray {
-    val glyphs = IntArray(codePoints.size) { missingGlyphFor(codePoints[it]) }
-    val tables = listOf(
-        "OS/2" to missingOs2(codePoints),
-        "cmap" to missingCmap(codePoints, glyphs),
-        "glyf" to missingGlyf(),
-        "head" to missingHead(),
-        "hhea" to missingHhea(),
-        "hmtx" to missingHmtx(),
-        "loca" to missingLoca(),
-        "maxp" to missingMaxp(),
-        "name" to missingName(),
-        "post" to missingPost(),
-    )
-    val count = tables.size
-    var power = 1
-    var selector = 0
-    while (power * 2 <= count) {
-        power *= 2
-        selector++
-    }
-    val directory = 12 + 16 * count
-    val total = directory + tables.sumOf { padded(it.second.size) }
-    return fontTable(total) {
-        u32(0x00010000)
-        u16(count)
-        u16(power * 16)
-        u16(selector)
-        u16(count * 16 - power * 16)
-        var offset = directory
-        for ((name, data) in tables) {
-            tag(name)
-            u32(checksum(data))
-            u32(offset)
-            u32(data.size)
-            offset += padded(data.size)
-        }
-        for ((_, data) in tables) {
-            bytes(data)
-            repeat(padded(data.size) - data.size) { u8(0) }
-        }
-    }
-}
-
-private fun missingGlyphFor(codePoint: Int): Int = when {
-    attaches(codePoint) || invisible(codePoint) -> GLYPH_NONE
-    codePoint <= 0xFFFF && Char(codePoint).isWhitespace() -> GLYPH_BLANK
-    else -> GLYPH_BOX
-}
-
-/** A default ignorable code point: drawn as nothing by any face. */
-private fun invisible(codePoint: Int): Boolean =
-    codePoint == 0x00AD || codePoint == 0x034F || codePoint == 0x061C ||
-        codePoint == 0x115F || codePoint == 0x3164 || codePoint == 0xFEFF || codePoint == 0xFFA0 ||
-        codePoint in 0x17B4..0x17B5 ||
-        codePoint in 0x180B..0x180F ||
-        codePoint in 0x200B..0x200F ||
-        codePoint in 0x202A..0x202E ||
-        codePoint in 0x2060..0x206F ||
-        codePoint in 0xFFF0..0xFFF8 ||
-        codePoint in 0x1BCA0..0x1BCA3 ||
-        codePoint in 0x1D173..0x1D17A ||
-        codePoint in 0xE0000..0xE0FFF
-
-private fun padded(size: Int) = (size + 3) / 4 * 4
-
-private fun checksum(data: ByteArray): Int {
-    var sum = 0
-    var at = 0
-    while (at < data.size) {
-        var word = 0
-        for (offset in 0 until 4) {
-            val byte = if (at + offset < data.size) data[at + offset].toInt() and 0xFF else 0
-            word = (word shl 8) or byte
-        }
-        sum += word
-        at += 4
-    }
-    return sum
-}
-
-/** A big-endian writer over a buffer of a size known in advance, as font tables are. */
-private class FontTableWriter(size: Int) {
-    val out = ByteArray(size)
-    var at = 0
-
-    fun u8(value: Int) {
-        out[at++] = value.toByte()
-    }
-
-    fun u16(value: Int) {
-        u8(value ushr 8)
-        u8(value)
-    }
-
-    fun u32(value: Int) {
-        u16(value ushr 16)
-        u16(value)
-    }
-
-    fun tag(value: String) {
-        for (char in value) u8(char.code)
-    }
-
-    fun bytes(value: ByteArray) {
-        value.copyInto(out, at)
-        at += value.size
-    }
-}
-
-private fun fontTable(size: Int, write: FontTableWriter.() -> Unit): ByteArray {
-    val writer = FontTableWriter(size)
-    writer.write()
-    check(writer.at == size) { "a font table was declared at $size bytes and written at ${writer.at}" }
-    return writer.out
-}
-
-/**
- * The box, the one glyph with an outline: two contours, the outer clockwise and the inner
- * the other way, so the inside stays empty. 56 bytes.
- */
-private fun missingGlyf() = fontTable(56) {
-    u16(2)
-    u16(50)
-    u16(0)
-    u16(550)
-    u16(700)
-    u16(3)
-    u16(7)
-    u16(0)
-    repeat(8) { u8(1) }
-    for (x in intArrayOf(50, 0, 500, 0, -450, 400, 0, -400)) u16(x)
-    for (y in intArrayOf(0, 700, 0, -700, 50, 0, 600, 0)) u16(y)
-}
-
-/** Short offsets, in halves of a byte offset: only the box has bytes. */
-private fun missingLoca() = fontTable((MISSING_GLYPHS + 1) * 2) {
-    u16(0)
-    u16(0)
-    u16(28)
-    u16(28)
-    u16(28)
-}
-
-private fun missingHmtx() = fontTable(MISSING_GLYPHS * 4) {
-    for ((advance, bearing) in listOf(
-        MissingGlyphFaces.ADVANCE to 0,
-        MissingGlyphFaces.ADVANCE to 50,
-        MissingGlyphFaces.SPACE_ADVANCE to 0,
-        0 to 0,
-    )) {
-        u16(advance)
-        u16(bearing)
-    }
-}
-
-private fun missingHead() = fontTable(54) {
-    u32(0x00010000)
-    u32(0x00010000)
-    u32(0)
-    u32(0x5F0F3CF5)
-    u16(0x000B)
-    u16(MissingGlyphFaces.UNITS_PER_EM)
-    repeat(4) { u32(0) }
-    u16(0)
-    u16(0)
-    u16(550)
-    u16(700)
-    u16(0)
-    u16(8)
-    u16(2)
-    u16(0)
-    u16(0)
-}
-
-private fun missingHhea() = fontTable(36) {
-    u32(0x00010000)
-    u16(800)
-    u16(-200)
-    u16(0)
-    u16(MissingGlyphFaces.ADVANCE)
-    u16(0)
-    u16(0)
-    u16(550)
-    u16(1)
-    u16(0)
-    u16(0)
-    repeat(4) { u16(0) }
-    u16(0)
-    u16(MISSING_GLYPHS)
-}
-
-private fun missingMaxp() = fontTable(32) {
-    u32(0x00010000)
-    u16(MISSING_GLYPHS)
-    u16(8)
-    u16(2)
-    repeat(2) { u16(0) }
-    u16(2)
-    repeat(8) { u16(0) }
-}
-
-/**
- * A format 4 subtable for the letters in the Basic Multilingual Plane, one segment each,
- * where there are few enough to fit one, and a format 12 subtable for all of them.
- */
-private fun missingCmap(codePoints: IntArray, glyphs: IntArray): ByteArray {
-    val bmp = codePoints.indices.filter { codePoints[it] < 0xFFFF }
-    val format4 = bmp.size <= FORMAT_4_LIMIT
-    val segments = bmp.size + 1
-    val format4Length = if (format4) 16 + 8 * segments else 0
-    val format12Length = 16 + 12 * codePoints.size
-    val subtables = if (format4) 2 else 1
-    val header = 4 + 8 * subtables
-    return fontTable(header + format4Length + format12Length) {
-        u16(0)
-        u16(subtables)
-        if (format4) {
-            u16(3)
-            u16(1)
-            u32(header)
-        }
-        u16(3)
-        u16(10)
-        u32(header + format4Length)
-        if (format4) {
-            var power = 1
-            var selector = 0
-            while (power * 2 <= segments) {
-                power *= 2
-                selector++
-            }
-            u16(4)
-            u16(format4Length)
-            u16(0)
-            u16(segments * 2)
-            u16(power * 2)
-            u16(selector)
-            u16(segments * 2 - power * 2)
-            for (at in bmp) u16(codePoints[at])
-            u16(0xFFFF)
-            u16(0)
-            for (at in bmp) u16(codePoints[at])
-            u16(0xFFFF)
-            for (at in bmp) u16(glyphs[at] - codePoints[at])
-            u16(1)
-            repeat(segments) { u16(0) }
-        }
-        u16(12)
-        u16(0)
-        u32(format12Length)
-        u32(0)
-        u32(codePoints.size)
-        for (at in codePoints.indices) {
-            u32(codePoints[at])
-            u32(codePoints[at])
-            u32(glyphs[at])
-        }
-    }
-}
-
-/** The family name, in UTF-16 big-endian, written by hand: it is ASCII, and not every target has a charset for it. */
-private fun missingName(): ByteArray {
-    fun utf16(text: String) = ByteArray(text.length * 2) { at -> if (at % 2 == 0) 0 else text[at / 2].code.toByte() }
-    val family = utf16("compose-rust missing glyph")
-    val style = utf16("Regular")
-    return fontTable(6 + 24 + family.size + style.size) {
-        u16(0)
-        u16(2)
-        u16(30)
-        for ((id, text, at) in listOf(Triple(1, family, 0), Triple(2, style, family.size))) {
-            u16(3)
-            u16(1)
-            u16(0x409)
-            u16(id)
-            u16(text.size)
-            u16(at)
-        }
-        bytes(family)
-        bytes(style)
-    }
-}
-
-private fun missingPost() = fontTable(32) {
-    u32(0x00030000)
-    u32(0)
-    u16(-100)
-    u16(50)
-    u32(0)
-    repeat(4) { u32(0) }
-}
-
-private fun missingOs2(codePoints: IntArray) = fontTable(96) {
-    val first = codePoints.firstOrNull()?.coerceAtMost(0xFFFF) ?: 0x20
-    val last = codePoints.lastOrNull()?.coerceAtMost(0xFFFF) ?: 0x20
-    u16(4)
-    u16(MissingGlyphFaces.ADVANCE)
-    u16(400)
-    u16(5)
-    u16(0)
-    for (value in intArrayOf(650, 600, 0, 75, 650, 600, 0, 350, 50, 300)) u16(value)
-    u16(0)
-    repeat(10) { u8(0) }
-    repeat(4) { u32(0) }
-    tag("NONE")
-    u16(0x0040)
-    u16(first)
-    u16(last)
-    u16(800)
-    u16(-200)
-    u16(0)
-    u16(800)
-    u16(200)
-    u32(1)
-    u32(0)
-    u16(500)
-    u16(700)
-    u16(0)
-    u16(0x20)
-    u16(1)
+private class AbsentFont : Font {
+    override val weight: FontWeight get() = FontWeight.Normal
+    override val style: FontStyle get() = FontStyle.Normal
+    override val loadingStrategy: FontLoadingStrategy get() = FontLoadingStrategy.OptionalLocal
 }
 
 /**
@@ -1715,14 +1289,14 @@ internal fun isFontStack(bytes: ByteArray): Boolean =
  *
  * A lazy family's faces may not be here yet, and that is not a mistake: the Host keeps
  * them until they are needed. Until every one of them has arrived the family is pending
- * ([FontChain.Member.pending]): the letters that reach it are drawn as missing glyphs and
- * [want] asks for the faces that are missing. The cache reads the stack again as they
+ * ([FontChain.Member.pending]): [want] asks for the faces that are missing when a
+ * letter reaches it, and the letter goes on to the next family. The cache reads the stack again as they
  * arrive.
  */
 internal fun decodeFontStack(
     bytes: ByteArray,
     lookup: (Int) -> Asset?,
-    want: (Int, Boolean) -> Unit = { _, _ -> },
+    want: (Int) -> Unit = {},
 ): Asset.Font {
     fun word(at: Int): Int {
         require(at + 4 <= bytes.size) { "the font stack ends early" }
@@ -1772,16 +1346,14 @@ internal fun decodeFontStack(
         members += if (missing.isEmpty()) {
             stackMember(fonts)
         } else {
-            // The first family of a stack is how a theme finds it, so it is one no other
-            // stack shares. A later family is never asked for by identity.
-            val family = (if (members.isEmpty()) MissingGlyphFaces.fresh() else null) ?: MissingGlyphFaces.empty
-            FontChain.Member(family, hasGlyph = null, pending = PendingFace(missing.toIntArray(), want))
+            FontChain.Member(PendingFace(missing.toIntArray(), want))
         }
     }
     require(at == bytes.size) { "the font stack has ${bytes.size - at} bytes after its last family" }
-    // The chain's first family is made here and is a family no other text is set in: that
+    // The family the chain's text is set in is made here and no other text is set in it: that
     // is what lets the theme tell text in this stack from text in its first face.
-    return Asset.Font(family = members.first().family, chain = FontChain(members), files = files.distinct())
+    val chain = FontChain(members)
+    return Asset.Font(family = chain.primary, chain = chain, files = files.distinct())
 }
 
 /**

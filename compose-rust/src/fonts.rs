@@ -47,8 +47,8 @@ pub enum FontRef {
     Generic(GenericFamily),
     /// A font set aside with [`lazy_asset`](crate::lazy_asset), by id. The Renderer asks
     /// for its bytes the first time a letter no candidate before it has reaches it, and
-    /// until they arrive draws that letter as a missing glyph rather than in a face of
-    /// the machine's own. Once the bytes are there it is the same as [`FontRef::Asset`].
+    /// until they arrive draws that letter in the next candidate that has it, or in the
+    /// machine's own face. Once the bytes are there it is the same as [`FontRef::Asset`].
     LazyAsset(u32),
 }
 
@@ -248,8 +248,8 @@ impl FontStack {
     /// [`FontStack::family`].
     ///
     /// The Renderer asks for the faces' bytes the first time a letter no family before it
-    /// has reaches it, and until they arrive draws that letter as a missing glyph rather
-    /// than in a face of the machine's own. Faces already registered with
+    /// has reaches it, and until they arrive draws that letter in the next family that has
+    /// it, or in the machine's own face. Faces already registered with
     /// [`asset`](crate::asset) are there from the start.
     ///
     /// ```ignore
