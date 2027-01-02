@@ -167,6 +167,23 @@ else
     ok "$name"
 fi
 
+# Rounds run side by side in one run, so two that gave an artifact the same name would fail
+# on the upload, and a round that did not say which it is could not be counted.
+name=fr19_8_4_the_drags_can_be_counted_in_one_run
+if ! grep -qF 'round: ${{ fromJSON(inputs.drag_rounds) }}' <<<"$probe_job"; then
+    fail "$name" "the probe job does not take its rounds from drag_rounds"
+elif ! grep -qE "^        default: '\[1\]'$" <<<"$workflow_on"; then
+    fail "$name" "the drags do not run once by default"
+elif [[ "$(grep -cE "name: resize-probe-(logs|frames)-.*matrix\.round" <<<"$probe_job")" != 2 ]]; then
+    fail "$name" "the logs or the frames of two rounds have the same name"
+elif ! grep -qE "^        if: matrix.os == 'windows-2025' && matrix.round == 1$" <<<"$probe_job"; then
+    fail "$name" "more than one round uploads the probe kit"
+elif ! grep -qE '^    name: Real drags .*matrix\.round' <<<"$probe_job"; then
+    fail "$name" "the job's name does not say which round it is"
+else
+    ok "$name"
+fi
+
 name=fr19_8_2_drags_at_100_and_200_percent_on_both_server_builds
 if ! grep -qF 'os: [windows-2022, windows-2025]' <<<"$probe_job"; then
     fail "$name" "the probe job does not run on Server 2022 and 2025"

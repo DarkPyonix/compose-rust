@@ -7,7 +7,8 @@ on:
         # all (the default, what a release check runs, every job that gates a merge), fast (the
         # Rust, JVM and script tests, the Windows C compile and the GraalVM renderer smoke,
         # about two hours), measure (the resize timings, which test_windows_resize reports only
-        # when asked), owner_checks (the owner-checks sample alone, on the desktop, uploaded as
+        # when asked), count_drags (the window-pin probe's drags three times on each Windows
+        # Server, side by side), owner_checks (the owner-checks sample alone, on the desktop, uploaded as
         # owner-checks-<os> downloads), memory_report (the blank window's memory on Linux and
         # Windows, reported only and never part of all), publish_schema_renderer (builds the
         # renderers for this commit's schema and uploads them to the renderer-dev release, on
@@ -15,7 +16,7 @@ on:
         # dispatch it alone, since it builds its own Windows
         # kit and renderers under the same artifact names the other jobs use), or a comma list
         # of these and job names. scripts/ci-suites.sh says which jobs each runs.
-        description: 'all, fast, measure, owner_checks, memory_report, publish_schema_renderer, or suites and job names separated by commas'
+        description: 'all, fast, measure, count_drags, owner_checks, memory_report, publish_schema_renderer, or suites and job names separated by commas'
         type: string
         default: all
 
@@ -54,6 +55,7 @@ jobs:
       test_memory_report: ${{ steps.choose.outputs.test_memory_report }}
       publish_schema_renderer: ${{ steps.choose.outputs.publish_schema_renderer }}
       measure: ${{ steps.choose.outputs.measure }}
+      drag_rounds: ${{ steps.choose.outputs.drag_rounds }}
       samples: ${{ steps.choose.outputs.samples }}
       samples_desktop_only: ${{ steps.choose.outputs.samples_desktop_only }}
     steps:
@@ -107,6 +109,7 @@ jobs:
     secrets: inherit
     with:
       metrics: ${{ needs.plan.outputs.measure == 'true' }}
+      drag_rounds: ${{ needs.plan.outputs.drag_rounds }}
   test_native_renderer:
     if: needs.plan.outputs.test_native_renderer == 'true'
     needs: [plan, windows_static_kit]
