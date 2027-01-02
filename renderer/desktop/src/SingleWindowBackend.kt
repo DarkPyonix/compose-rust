@@ -25,6 +25,7 @@ import kotlinx.coroutines.awaitCancellation
  */
 internal class SingleWindowBackend(
     private val onTitle: (String) -> Unit = {},
+    private val onTitleBarHeight: (Float?) -> Unit = {},
 ) : WindowBackend {
     override val supportsMultipleWindows: Boolean = false
 
@@ -41,6 +42,7 @@ internal class SingleWindowBackend(
         current = handle
         activeNodeIdState.value = config.nodeId
         if (config.title.isNotEmpty()) onTitle(config.title)
+        config.titleBarHeight?.let(onTitleBarHeight)
         return handle
     }
 
@@ -57,6 +59,10 @@ internal class SingleWindowBackend(
 
         override fun setTitle(title: String) {
             if (!closed) onTitle(title)
+        }
+
+        override fun setTitleBarHeight(height: Float?) {
+            if (!closed) onTitleBarHeight(height)
         }
 
         override fun setPosition(x: Float, y: Float) {}
@@ -98,9 +104,11 @@ internal class SingleWindowSession(
     val host: ComposeRustHost,
     onExit: () -> Unit = {},
     onTitle: (String) -> Unit = {},
+    onTitleBarHeight: (Float?) -> Unit = {},
 ) {
     val isMultiWindowMode: Boolean = host.table.window?.mode == WindowMode.Windows
-    val backend: SingleWindowBackend? = if (isMultiWindowMode) SingleWindowBackend(onTitle = onTitle) else null
+    val backend: SingleWindowBackend? =
+        if (isMultiWindowMode) SingleWindowBackend(onTitle, onTitleBarHeight) else null
     val manager: WindowManager? = backend?.let { WindowManager(host, it, onExit = onExit) }
 
     val activeWindowNodeId: Int

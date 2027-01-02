@@ -241,4 +241,30 @@ class GraalVmSingleWindowTest {
         assertEquals(1, connection.all<HostEvent.WindowUnavailable>().size)
         session.shutdown()
     }
+
+    /** The window's buttons follow the first window's bar, from its opening and as it changes. */
+    @Test
+    fun fr19_9_graalvm_single_window_is_told_the_height_of_the_applications_bar() {
+        val heights = mutableListOf<Float?>()
+        val connection = SingleWindowTestConnection(
+            listOf(setWindowMode()) +
+                windowNode(
+                    1,
+                    PropertyKind.WindowChrome to PropertyValue.Integer(3L),
+                    PropertyKind.WindowTitleBarHeight to PropertyValue.Float(36f),
+                ),
+        )
+        val host = ComposeRustHost(connection)
+        host.start(FrameRequestSource())
+        val session = SingleWindowSession(host, onTitleBarHeight = { heights += it })
+        session.attach()
+        assertEquals(listOf<Float?>(36f), heights)
+
+        connection.queueBatch(
+            listOf(Mutation.SetProp(1, PropertyKind.WindowTitleBarHeight, PropertyValue.Float(44f))),
+        )
+        host.renderFrame(1_000_000L)
+        assertEquals(listOf<Float?>(36f, 44f), heights)
+        session.shutdown()
+    }
 }

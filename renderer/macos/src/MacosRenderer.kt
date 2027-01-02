@@ -245,7 +245,8 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     window.onFrameDrawn = { width, height ->
         reported?.invoke(width, height)
         window.host?.describeForReaders()
-        rendererIdleTrimmer.noteActivity()
+        // A caret going on or off is not activity: a focused field would hold the trim off for ever.
+        if (!window.frameWasCaretBlink) rendererIdleTrimmer.noteActivity()
     }
     startSingleWindowTurns(window, osMenu)
     // The made-up input of a parity run, when `DXC_SYNTH` asks for it.

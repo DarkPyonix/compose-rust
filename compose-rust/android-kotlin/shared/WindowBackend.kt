@@ -65,6 +65,8 @@ data class PlatformWindowConfig(
      * needs the desktop behind it where the platform can put it there.
      */
     val backdrop: Boolean = false,
+    /** The height in dp of the bar the application draws in a full size window, or null. */
+    val titleBarHeight: Float? = null,
 )
 
 /**
@@ -114,6 +116,12 @@ interface PlatformWindow {
     fun setMinimumSize(width: Float, height: Float) {}
 
     fun setResizable(resizable: Boolean) {}
+
+    /**
+     * The application draws its bar [height] dp high, or leaves it to the system for null. Only
+     * macOS places its window buttons by it; elsewhere they are the platform's own size.
+     */
+    fun setTitleBarHeight(height: Float?) {}
 
     /** Moves the outer frame so its top left corner is at ([x], [y]). */
     fun setPosition(x: Float, y: Float)

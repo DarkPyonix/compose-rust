@@ -49,10 +49,10 @@ fi
 for build in "$desktop/scripts/build-native.sh" "$desktop/scripts/build-native-linux.sh" \
              "$desktop/scripts/build-native-windows.ps1"; do
     [[ -f "$build" ]] || { fail "$build is missing"; continue; }
-    if grep -vE '^[[:space:]]*#' "$build" | grep -qE 'ImeReachabilityFeature|AccessibilityReachabilityFeature'; then
+    if grep -vE '^[[:space:]]*#' "$build" | grep >/dev/null -cE 'ImeReachabilityFeature|AccessibilityReachabilityFeature'; then
         fail "$build asks for the toolkit's input method or accessibility feature"
     fi
-    if grep -vE '^[[:space:]]*#' "$build" | grep -qE 'toolkit-metadata|ToolkitMetadataDir,|,\$ToolkitMetadataDir|Preserve=module=java\.desktop'; then
+    if grep -vE '^[[:space:]]*#' "$build" | grep >/dev/null -cE 'toolkit-metadata|ToolkitMetadataDir,|,\$ToolkitMetadataDir|Preserve=module=java\.desktop'; then
         fail "$build hands the image the toolkit's metadata or the java.desktop module"
     fi
 done

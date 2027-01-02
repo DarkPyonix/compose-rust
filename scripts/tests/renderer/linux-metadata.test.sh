@@ -21,7 +21,7 @@ absent() {
     # Comments are stripped first. Half of what these scripts say about a flag is the
     # paragraph explaining why it is not used any more, and matching that would make the
     # assertion fire on its own explanation.
-    if sed 's/[[:space:]]*#.*$//' "$file" | grep -q -- "$pattern"; then
+    if sed 's/[[:space:]]*#.*$//' "$file" | grep >/dev/null -c -- "$pattern"; then
         echo "FAIL: $(basename "$file") still uses '$pattern'." >&2
         echo "      $why" >&2
         exit 1

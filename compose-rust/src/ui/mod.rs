@@ -1064,11 +1064,18 @@ impl Modifier {
     }
 
     /// Constrains minimum width in dp, preserving any height constraints.
+    ///
+    /// On a weighted child of a `Row` this is also the least its share can be, in place of the
+    /// width of its content: `min_width(0.0).weight(1.0)` gives equal cells whatever is in them,
+    /// as `flex: 1; min-width: 0` does in CSS. Without it a long word widens its cell.
     pub const fn min_width(self, min: f32) -> Self {
         self.width_in(min, f32::NAN)
     }
 
     /// Constrains minimum height in dp, preserving any width constraints.
+    ///
+    /// On a weighted child of a `Column` this is also the least its share can be, in place of
+    /// the height of its content.
     pub const fn min_height(self, min: f32) -> Self {
         self.height_in(min, f32::NAN)
     }
