@@ -16,9 +16,11 @@ import org.thisisthepy.compose.window.WebViewAvailability
 import org.thisisthepy.compose.window.WebViewConfig
 import org.thisisthepy.compose.window.WebViewHost
 import org.thisisthepy.compose.window.WebViewListener
+import org.thisisthepy.compose.window.WebViewState
 
 /** A view that records what it was asked to do. */
 private class FakeWebView(override val handle: Long) : WebView {
+    override var state = WebViewState.Creating
     val calls = ArrayList<String>()
     var destroyed = false
     var scriptResult: Result<String> = Result.success("2")
@@ -36,7 +38,10 @@ private class FakeWebView(override val handle: Long) : WebView {
     override fun postMessage(json: String) { calls += "post $json" }
     override fun setZoom(factor: Double) { calls += "zoom $factor" }
     override fun focus(direction: WebFocusDirection) { calls += "focus $direction" }
-    override fun destroy() { destroyed = true }
+    override fun destroy() {
+        destroyed = true
+        state = WebViewState.Gone
+    }
 }
 
 /** A host that hands out [FakeWebView]s and keeps each config and listener. */
@@ -54,7 +59,16 @@ private class FakeWebViewHost(
     }
 
     /** The newest view becomes ready, as the toolkit reports it after `create` returned. */
-    fun ready() = listeners.last().onReady(views.last())
+    fun ready() {
+        views.last().state = WebViewState.Ready
+        listeners.last().onReady(views.last())
+    }
+
+    /** The newest view's page process ends: the toolkit calls the view gone, then reports it. */
+    fun processGone(reason: String) {
+        views.last().state = WebViewState.Gone
+        listeners.last().onProcessGone(reason)
+    }
 }
 
 private class Reply : WebResourceReply {
@@ -469,12 +483,34 @@ class WebViewNodeTest {
         val node = Node()
         node.controller.update(WebViewSettings(url = "https://example.com/"))
         node.host.ready()
-        val listener = node.host.listeners.single()
-        listener.onProcessGone("crashed")
+        node.host.processGone("crashed")
         assertFalse(node.controller.showing)
         assertEquals("gone crashed", node.events.log.last())
+
+        // The view never answers again, so the page comes back in a new one.
         node.controller.reload()
-        listener.onLoadFinished("https://example.com/", true)
+        assertTrue(node.host.views.first().destroyed)
+        assertEquals(listOf("https://example.com/", "https://example.com/"), node.host.configs.map { it.url })
+        assertFalse(node.controller.showing, "the new view is not ready yet")
+        node.host.ready()
+        assertTrue(node.controller.showing)
+        assertEquals(node.host.views.last().handle, node.attached.last())
+    }
+
+    @Test
+    fun fr92_a_new_address_after_the_process_is_gone_opens_in_a_new_view() {
+        val node = Node()
+        node.controller.update(WebViewSettings(url = "https://example.com/"))
+        node.host.ready()
+        node.host.processGone("crashed")
+
+        node.controller.update(WebViewSettings(url = "https://example.com/"))
+        assertEquals(1, node.host.views.size, "nothing changed, so the fallback stays")
+
+        node.controller.update(WebViewSettings(url = "https://example.com/next"))
+        assertTrue(node.host.views.first().destroyed)
+        assertEquals("https://example.com/next", node.host.configs.last().url)
+        node.host.ready()
         assertTrue(node.controller.showing)
     }
 
