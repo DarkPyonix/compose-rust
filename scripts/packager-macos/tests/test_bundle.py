@@ -256,6 +256,46 @@ class Bundle(unittest.TestCase):
         self.assertIn("an image of 20480 KB was asked for", said)
         self.assertRegex(said, r"KB free where the image is written")
 
+    def image_after(self, *answers):
+        """Makes an image with an hdiutil that fails with each of `answers` and then works.
+        Returns the tries, the waits and what was reported, or raises what `dmg` raises."""
+        left, tries, waits, said = list(answers), [], [], io.StringIO()
+
+        def hdiutil(command, **kwargs):
+            if [str(part) for part in command[:2]] != ["hdiutil", "create"]:
+                return subprocess.run(command, check=True, text=True, capture_output=True, **kwargs)
+            tries.append(command)
+            if left:
+                raise metadata.PackagingError(f"hdiutil create\nhdiutil: create failed - {left.pop(0)}")
+
+        self.tries, self.waits = tries, waits
+        with (
+            mock.patch.object(bundle, "run", hdiutil),
+            mock.patch.object(bundle.time, "sleep", waits.append),
+            contextlib.redirect_stderr(said),
+        ):
+            bundle.dmg(self.app, self.scratch / "Demo.dmg", "Demo App")
+        return said.getvalue()
+
+    def test_fr22_6_5_a_busy_disk_image_is_tried_again_and_reported(self):
+        said = self.image_after("Resource busy", "Resource busy")
+        self.assertEqual(len(self.tries), 3)
+        self.assertEqual(self.waits, list(bundle.BUSY_WAITS[:2]))
+        self.assertEqual(said.count("Resource busy"), 2)
+
+    def test_fr22_6_5_an_image_that_stays_busy_fails(self):
+        with self.assertRaises(metadata.PackagingError) as raised:
+            self.image_after(*["Resource busy"] * 20)
+        self.assertEqual(len(self.tries), len(bundle.BUSY_WAITS) + 1)
+        self.assertIn("Resource busy", str(raised.exception))
+        self.assertIn("KB free where the image is written", str(raised.exception))
+
+    def test_fr22_6_5_any_other_answer_is_not_tried_again(self):
+        with self.assertRaises(metadata.PackagingError):
+            self.image_after("No space left on device")
+        self.assertEqual(len(self.tries), 1)
+        self.assertEqual(self.waits, [])
+
     def test_fr22_6_8_pkg_builds_mas_component_and_passes_pkgutil_checks(self):
         out_pkg = self.scratch / "Demo App.pkg"
         built = bundle.pkg(self.app, out_pkg)
@@ -300,6 +340,35 @@ class IconWarning(unittest.TestCase):
             bundle.make_icns(Path(scratch) / "icon.png", Path(scratch) / "AppIcon.icns")
         self.assertEqual(out.getvalue(), "")
         self.assertIn("512 pixels wide", err.getvalue())
+
+
+class FixupFormat(unittest.TestCase):
+    """Runs anywhere: otool's answer is given."""
+
+    def warning(self, command, minimum="13.0"):
+        err = io.StringIO()
+        answer = mock.Mock(stdout=f"Load command 4\n      cmd {command}\n  cmdsize 48\n")
+        with mock.patch.object(bundle, "run", return_value=answer), contextlib.redirect_stderr(err):
+            bundle.warn_of_old_fixups(Path("target/release/app"), minimum)
+        return err.getvalue()
+
+    def test_nfr3_the_old_fixup_format_is_named_with_what_to_set(self):
+        for command in ("LC_DYLD_INFO_ONLY", "LC_DYLD_INFO"):
+            self.assertIn("MACOSX_DEPLOYMENT_TARGET=13.0", self.warning(command))
+        self.assertIn("MACOSX_DEPLOYMENT_TARGET=14.0", self.warning("LC_DYLD_INFO_ONLY", "14.0"))
+
+    def test_nfr3_chained_fixups_and_an_application_for_an_older_macos_are_left_alone(self):
+        self.assertEqual(self.warning("LC_DYLD_CHAINED_FIXUPS"), "")
+        self.assertEqual(self.warning("LC_DYLD_INFO_ONLY", "11.0"), "")
+
+    @unittest.skipUnless(sys.platform == "darwin", "links with Xcode's tools")
+    def test_nfr3_the_deployment_target_decides_the_format_a_program_is_linked_with(self):
+        directory = scratch(self, "packager-fixups-")
+        source = "int a; int *table[] = {&a}; int main(void) { return table[0] != &a; }"
+        for target, old in (("11.0", True), ("13.0", False)):
+            executable = directory / target
+            compile_c(source, executable, f"-mmacosx-version-min={target}")
+            self.assertIs(bundle.has_old_fixups(executable), old, target)
 
 
 class PkgCommandTests(unittest.TestCase):

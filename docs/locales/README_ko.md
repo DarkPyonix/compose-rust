@@ -252,6 +252,18 @@ scripts/packager-macos/package-macos app --manifest-dir . \
 scripts/packager-macos/package-macos dmg --app "dist/My App.app" --out dist/MyApp-1.0.0.dmg
 ```
 
+실행 파일은 애플리케이션이 도는 가장 낮은 macOS에 맞춰 빌드합니다. 번들 설정에 따로 적지
+않았다면 13.0입니다. rustc의 기본값은 11.0이고, 거기에 맞춰 링크한 프로그램은 도는 내내 상수
+데이터를 메모리에 둡니다(한 애플리케이션에서 5.9 MiB). crate가 애플리케이션 대신 정할 수 없으므로
+애플리케이션의 `.cargo/config.toml`에 적습니다.
+
+```toml
+[env]
+MACOSX_DEPLOYMENT_TARGET = "13.0"
+```
+
+이 설정 없이 빌드한 실행 파일에는 `package-macos`가 경고합니다.
+
 번들에는 갱신 설정이 없습니다. 직접 배포는 Velopack으로 패키징하고 갱신합니다.
 
 모든 번들은 임시(ad hoc) 서명됩니다. Apple 실리콘은 서명 없는 코드를 실행하지 않고, 임시

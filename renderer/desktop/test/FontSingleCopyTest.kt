@@ -11,6 +11,7 @@ import dev.darkpyonix.composerust.protocol.AssetKind
 import dev.darkpyonix.composerust.ui.node.Asset
 import dev.darkpyonix.composerust.ui.node.AssetCache
 import dev.darkpyonix.composerust.ui.node.SkiaFontFile
+import dev.darkpyonix.composerust.ui.node.TableError
 import java.lang.ref.WeakReference
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -20,6 +21,7 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import org.jetbrains.skia.Data
 import org.jetbrains.skia.Font
 import org.jetbrains.skia.Typeface
 
@@ -121,6 +123,74 @@ class FontSingleCopyTest {
         assertEquals(0, file.read().size, "a late loader reads an empty file, not a closed one")
     }
 
+    /** A font that is part of the program, named by its address, is not copied by either side. */
+    @Test
+    fun nfr3_a_font_sent_by_address_is_read_in_place() {
+        val cache = AssetCache()
+        val program = inProgram(TinyIconFont.build(family = "Tiny Placed"))
+        assertNull(cache.registerStaticFont(FACE, program.writableData(), program.size))
+        val font = cache.asset(FACE) as Asset.Font
+        val read = (font.files.single() as SkiaFontFile).read()
+        assertEquals(program.writableData(), read.writableData(), "Skia has the program's own bytes")
+        assertEquals(program.size, read.size)
+        repeat(2) { round ->
+            val typeface = load(font.family, FontWeight.Normal, FontStyle.Normal)
+            assertNotEquals(0.toShort(), typeface.getUTF32Glyph('A'.code), "load ${round + 1} has the face's glyph for A")
+        }
+        assertTrue(font.face!!.hasGlyph('A'.code))
+    }
+
+    /**
+     * After a release nothing new is read from the address. A typeface made before it may still
+     * look there, and finds the program's bytes.
+     */
+    @Test
+    fun nfr3_a_released_font_is_not_read_from_its_address_again() {
+        val cache = AssetCache()
+        val program = inProgram(TinyIconFont.build(family = "Tiny Left", advance = 1100))
+        assertNull(cache.registerStaticFont(FACE, program.writableData(), program.size))
+        val font = cache.asset(FACE) as Asset.Font
+        val file = font.files.single() as SkiaFontFile
+        val before = load(font.family, FontWeight.Normal, FontStyle.Normal)
+        assertNull(cache.release(FACE))
+        assertNull(cache.asset(FACE), "the id is nobody's")
+        assertEquals(0, file.read().size, "a late loader reads an empty file, not the address")
+        assertEquals(1100f, advance(before), 1f, "the typeface made before the release")
+    }
+
+    /** The id's new font is read at its own address, and the old address is not read again. */
+    @Test
+    fun nfr3_a_font_registered_again_is_read_from_its_new_address() {
+        val cache = AssetCache()
+        val first = inProgram(TinyIconFont.build(family = "Tiny Moved", advance = 1000))
+        val second = inProgram(TinyIconFont.build(family = "Tiny Moved", advance = 1500))
+        assertNull(cache.registerStaticFont(FACE, first.writableData(), first.size))
+        val old = (cache.asset(FACE) as Asset.Font).files.single() as SkiaFontFile
+        assertNull(cache.registerStaticFont(FACE, second.writableData(), second.size))
+        assertEquals(0, old.read().size, "the first file was let go of")
+        val font = cache.asset(FACE) as Asset.Font
+        assertEquals(second.writableData(), (font.files.single() as SkiaFontFile).read().writableData())
+        assertEquals(1500f, advance(load(font.family, FontWeight.Normal, FontStyle.Normal)), 1f)
+
+        // Bytes the application owns, under the same id: Skia has a copy of its own again.
+        assertNull(cache.register(FACE, AssetKind.Font.ordinal + 1, TinyIconFont.build(family = "Tiny Moved", advance = 1250)))
+        val owned = cache.asset(FACE) as Asset.Font
+        assertNotEquals(second.writableData(), (owned.files.single() as SkiaFontFile).read().writableData())
+        assertEquals(1250f, advance(load(owned.family, FontWeight.Normal, FontStyle.Normal)), 1f)
+    }
+
+    /** A record that names no memory is refused before anything is read, and so is a file that is no font. */
+    @Test
+    fun nfr3_a_static_font_that_cannot_be_read_is_reported() {
+        val cache = AssetCache()
+        val program = inProgram(ByteArray(64) { 7 })
+        for ((address, length) in listOf(0L to 64, program.writableData() to 0, program.writableData() to -1, program.writableData() to 64)) {
+            val error = assertNotNull(cache.registerStaticFont(FACE, address, length), "$length bytes at $address")
+            assertEquals(TableError.UNREADABLE_ASSET, error.code)
+            assertNull(cache.asset(FACE))
+        }
+    }
+
     @Test
     fun nfr3_a_bundled_family_does_not_keep_its_files() {
         val (family, file) = bundled(TinyIconFont.build(family = "Tiny Bundled", weight = 700))
@@ -138,6 +208,12 @@ class FontSingleCopyTest {
         assertNull(cache.register(id, AssetKind.Font.ordinal + 1, bytes), "asset $id registers")
         return WeakReference(bytes)
     }
+
+    /** [bytes] in native memory, standing for a file the program was built with. */
+    private fun inProgram(bytes: ByteArray): Data = Data.makeFromBytes(bytes).also(program::add)
+
+    /** Kept for as long as the test, as a program's own bytes are. */
+    private val program = ArrayList<Data>()
 
     private fun bundled(bytes: ByteArray): Pair<FontFamily, WeakReference<ByteArray>> =
         bundledFamily(listOf(BundledFace("Tiny-Bold.ttf", 700, italic = false) to bytes)) to WeakReference(bytes)

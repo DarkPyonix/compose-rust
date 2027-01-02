@@ -326,6 +326,10 @@ pub unsafe extern "system" fn JNI_OnLoad(
         method,
         measure: measure_method,
     });
+    #[cfg(feature = "webview")]
+    if crate::web_screen_jni::resolve(&mut env).is_err() {
+        return JNI_ERR;
+    }
     let _ = VM.set(vm);
     let _ = install_renderer_api(RendererApi {
         run: platform_run,

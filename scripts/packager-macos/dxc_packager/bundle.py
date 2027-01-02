@@ -29,6 +29,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 from . import plist as plists
@@ -114,6 +115,32 @@ def renderer_dir_of(executable, explicit=None):
     return Path(reference).parent
 
 
+def has_old_fixups(executable):
+    """Whether macOS writes every pointer of the program when it starts (`LC_DYLD_INFO`).
+
+    The pages those pointers are in then count as the program's memory for as long as it runs.
+    With chained fixups they are filled in when they are read, and do not count.
+    """
+    commands = run(["otool", "-l", str(executable)]).stdout.split()
+    return "LC_DYLD_INFO" in commands or "LC_DYLD_INFO_ONLY" in commands
+
+
+def warn_of_old_fixups(executable, minimum):
+    """Says what to build with, where the application's lowest macOS allows the newer format.
+
+    rustc links for macOS 11.0 unless it is told otherwise, whatever Info.plist says, and the
+    linker takes the older format for that.
+    """
+    if int(str(minimum).split(".")[0]) < 13 or not has_old_fixups(executable):
+        return
+    print(
+        f"warning: {executable} is linked for an older macOS than the {minimum} its Info.plist "
+        f"names, and keeps its constant data in memory because of it. Build it with "
+        f"MACOSX_DEPLOYMENT_TARGET={minimum}.",
+        file=sys.stderr,
+    )
+
+
 def is_mach_o(path):
     try:
         with open(path, "rb") as handle:
@@ -169,6 +196,7 @@ def assemble(
     if not executable.is_file():
         raise PackagingError(f"no executable at {executable}")
     info = plists.info_plist(metadata, extra=extra_plist)
+    warn_of_old_fixups(executable, metadata.minimum_system_version)
 
     app = Path(out_dir) / f"{metadata.name}.app"
     if app.exists():
@@ -261,6 +289,29 @@ def image_kilobytes(files):
     return files + files // 4 + 64 * 1024
 
 
+# How long to wait before each further try at an image macOS was too busy to make.
+BUSY_WAITS = (2, 4, 8)
+
+
+def create_image(command):
+    """Runs `hdiutil create`, again when its answer is "Resource busy".
+
+    That answer says another process held the image's device or volume at that moment, as
+    the system's own indexing does, and nothing about the files. Any other answer ends it at
+    once, and so does this one after the last wait. Each further try is reported."""
+    for wait in (*BUSY_WAITS, None):
+        try:
+            return run(command)
+        except PackagingError as error:
+            if wait is None or "hdiutil: create failed - Resource busy" not in str(error):
+                raise
+            print(
+                f"warning: hdiutil create answered \"Resource busy\"; trying again in {wait} seconds",
+                file=sys.stderr,
+            )
+            time.sleep(wait)
+
+
 def dmg(app, out, volume_name):
     """A disk image for the first install: the app, a link to /Applications, and the notes
     that say how to open an application macOS cannot attribute to a developer."""
@@ -278,7 +329,7 @@ def dmg(app, out, volume_name):
         files = files_kilobytes(staging)
         size = image_kilobytes(files)
         try:
-            run(
+            create_image(
                 [
                     "hdiutil", "create", "-volname", volume_name, "-srcfolder", str(staging),
                     "-size", f"{size}k", "-ov", "-format", "UDZO", str(out),
