@@ -28,7 +28,9 @@ use compose_rust_macros::Composable;
 /// each whole-dp change while the user drags an edge costs one call into the Host.
 ///
 /// `chrome` is who draws the caption, and `title_bar` which of the two title bars the
-/// window has. `icon` is the id of a registered asset; without one the window wears the
+/// window has. `title_bar_height` is the height in dp of the bar the application draws at the
+/// top of a `Chrome::FullSize` window: macOS centres the window buttons in it, and the other
+/// platforms ignore it. `icon` is the id of a registered asset; without one the window wears the
 /// application's. `position` is where the window sits, in screen dp from the top left of
 /// the main screen. Changing it moves the window; the position the user chose is not
 /// given back, and without it the platform places the window. `restore_key` is the
@@ -55,6 +57,7 @@ pub fn Window<'a>(
     #[default(None::<bool>)] report_size: impl Into<Option<bool>>,
     #[default(None::<::compose_rust::schema::Chrome>)] chrome: impl Into<Option<Chrome>>,
     #[default(None::<::compose_rust::schema::TitleBar>)] title_bar: impl Into<Option<TitleBar>>,
+    #[default(None::<f32>)] title_bar_height: impl Into<Option<f32>>,
     #[default(None::<u32>)] icon: impl Into<Option<u32>>,
     #[default(None::<(f32, f32)>)] position: impl Into<Option<(f32, f32)>>,
     #[default(None::<&str>)] restore_key: impl Into<Option<&'a str>>,
@@ -94,6 +97,7 @@ pub fn Window<'a>(
         report_size,
         chrome,
         title_bar,
+        title_bar_height,
         icon,
         restore_key,
         zoom_level,

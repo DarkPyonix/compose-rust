@@ -54,7 +54,7 @@ trap cleanup EXIT
 # manager that runs sets _NET_SUPPORTING_WM_CHECK on the root window, so that is the signal.
 manager=""
 for _ in $(seq 60); do
-    xprop -root _NET_SUPPORTING_WM_CHECK 2> /dev/null | grep -q 'window id' && { manager=yes; break; }
+    xprop -root _NET_SUPPORTING_WM_CHECK 2> /dev/null | grep >/dev/null -c 'window id' && { manager=yes; break; }
     kill -0 "$wm" 2> /dev/null || break
     sleep 0.5
 done

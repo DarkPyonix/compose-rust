@@ -126,9 +126,15 @@ class MacosWindowSlot(nodeId: Int, val zoom: Zoom, val osMenu: MacosOsMenuLoop? 
 typealias MacosSceneContent =
     (config: PlatformWindowConfig, window: MacosWindow, frames: MacosSceneFrames, slot: MacosWindowSlot) -> (@Composable () -> Unit)
 
+/**
+ * [frameDrawn] hears every frame of every window but the ones that only blink a text caret.
+ * It is what the idle heap trim counts its quiet time from, so the trim waits until no window
+ * of the application draws.
+ */
 class MacosWindowBackend(
     private val scene: MacosSceneContent? = null,
     private val makeZoom: () -> Zoom = { Zoom(store = platformZoomLevelStore()) },
+    private val frameDrawn: () -> Unit = { rendererIdleTrimmer.noteActivity() },
 ) : WindowBackend {
     override val supportsMultipleWindows: Boolean get() = true
 
@@ -181,6 +187,7 @@ class MacosWindowBackend(
         )
         // Before the content is set, which is when the first frame is drawn.
         val opening = OpeningFrame(created)
+        config.titleBarHeight?.let { created.setTitleBarHeight(it.toDouble()) }
         val frames = MacosSceneFrames()
         // Its own menus, anchored in its own pixels, put up between its frames.
         val osMenu = if (scene != null) MacosOsMenuLoop({ created.window }, created::requestFrame) else null
@@ -196,7 +203,11 @@ class MacosWindowBackend(
                 previousOnFrameDrawn?.invoke(width, height)
                 created.host?.describeForReaders()
                 osMenu?.afterFrame()
+                // A caret going on or off is not activity: a focused field would hold the trim off for ever.
+                if (!created.frameWasCaretBlink) frameDrawn()
             }
+            // The first frame was drawn as the content was set, before anything listened.
+            frameDrawn()
         } else {
             created.initWindow()
         }
@@ -374,6 +385,10 @@ internal class MacosPlatformWindow(
         } else {
             native.styleMask and NSWindowStyleMaskResizable.inv()
         }
+    }
+
+    override fun setTitleBarHeight(height: Float?) {
+        if (!closed) macosWindow.setTitleBarHeight(height?.toDouble())
     }
 
     override fun setPosition(x: Float, y: Float) {

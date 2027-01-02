@@ -34,6 +34,12 @@ echo "compose/foundation/foundation/src/commonMain/A.kt" > "$tmp/found"
 check "the baseline records the revision" grep -q '^# revision: 0123456789012345678901234567890123456789$' "$tmp/m"
 check "the same build is identical" python3 -I "$tool" check "$tmp/base" "$tmp/m" --changed-from-diff "$tmp/none"
 check "a version bump alone is identical" python3 -I "$tool" check "$tmp/bump" "$tmp/m" --changed-from-diff "$tmp/none"
+# renderer/scripts/fork-revision.sh leaves its record beside the modules. It names a commit, so it
+# differs in every build that moves the pin, and it is no part of the publication.
+echo 0123456789012345678901234567890123456789 > "$tmp/bump/org/thisisthepy/compose/fork-revision-linuxx64.txt"
+check "the record of the fork's commit is not compared" python3 -I "$tool" check "$tmp/bump" "$tmp/m" --changed-from-diff "$tmp/none"
+echo stray > "$tmp/bump/org/thisisthepy/compose/stray.txt"
+check "any other file beside the modules fails" not python3 -I "$tool" check "$tmp/bump" "$tmp/m" --changed-from-diff "$tmp/none"
 check "a changed module fails with no changed sources" not python3 -I "$tool" check "$tmp/edit" "$tmp/m" --changed-from-diff "$tmp/none"
 check "a changed module fails when other sources changed" not python3 -I "$tool" check "$tmp/edit" "$tmp/m" --changed-from-diff "$tmp/found"
 check "a changed module passes when its sources changed" python3 -I "$tool" check "$tmp/edit" "$tmp/m" --changed-from-diff "$tmp/ui"

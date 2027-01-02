@@ -97,7 +97,7 @@ grep -Fq 'X11Upcalls.clearFramePainter' "$loop_file" ||
 upcalls_class="$(sed -n 's/^package \([a-z.]*\)$/\1/p' "$callback_file").X11Upcalls"
 grep -Fq 'X11Upcalls::class.java' "$callback_file" ||
     fail "the entry point is not made from the table's class literal"
-if grep -v '^ *\*\|^ */\*\|^ *//' "$callback_file" | grep -Fq 'Class.forName'; then
+if grep -v '^ *\*\|^ */\*\|^ *//' "$callback_file" | grep >/dev/null -Fc 'Class.forName'; then
     fail "the entry point is looked up by name at run time"
 fi
 grep -Fq -- "--initialize-at-build-time=$upcalls_class" "$build_script" ||

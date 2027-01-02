@@ -131,7 +131,7 @@ grep -q 'compose_rust_declare_dpi_awareness' "$shim" || {
     exit 1
 }
 grep -A 4 'int32_t compose_rust_renderer_run(void) {' "$shim" |
-    grep -q 'compose_rust_declare_dpi_awareness();' || {
+    grep >/dev/null -c 'compose_rust_declare_dpi_awareness();' || {
     echo "fail  DPI awareness is declared somewhere other than the entry point" >&2
     echo "      It has no effect once a window or a device context exists." >&2
     exit 1
