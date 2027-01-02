@@ -4,7 +4,7 @@
 
 ### A box that draws its own text takes Korean letters that are replaced
 
-On macOS the Korean input method first composes in an application by putting a letter in and replacing it with the longer syllable. A box with `on_text_input`, as a terminal is, keeps no text, so the letters came one by one. The last letter stays an open composition now: its handler hears the start, the updates and the end it hears for marked text, and a key such as Enter comes after the letter (#1291).
+On macOS the Korean input method first composes in an application by putting a letter in and replacing it with the longer syllable. A box with `on_text_input`, as a terminal is, keeps no text, so the letters came one by one. The last letter stays an open composition now: its handler hears the start, the updates and the end it hears for marked text, and a key such as Enter, a press or a save comes after the letter (#1291).
 
 ### A key held over a resting pointer stays held when the layout changes
 

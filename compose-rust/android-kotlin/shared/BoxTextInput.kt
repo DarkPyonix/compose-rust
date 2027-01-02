@@ -13,6 +13,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.utf16CodePoint
 import dev.darkpyonix.composerust.protocol.HostEvent
+import dev.darkpyonix.composerust.protocol.PointerKind
 import dev.darkpyonix.composerust.runtime.EventDispatcher
 import androidx.compose.ui.input.key.KeyEvent as ComposeKeyEvent
 
@@ -57,6 +58,8 @@ internal class BoxTextInput(
      * Korean one on macOS does in an application it does not know yet.
      */
     private val lettersReplaced: Boolean = boxLettersReplaced,
+    /** Told of this input while it is [holding] a letter, and of null once it is not. */
+    private val onHolding: (BoxTextInput?) -> Unit = {},
 ) {
     /**
      * The handler the last report went to. A composition that is still open when the
@@ -162,7 +165,8 @@ internal class BoxTextInput(
      */
     fun replace(before: Int, text: String) {
         if (!holding || before != composing.length) {
-            deleteSurrounding(before, 0)
+            // What was typed before something else happened is no longer there to be replaced.
+            deleteSurrounding(if (lettersReplaced) minOf(before, typedBefore.length) else before, 0)
             commit(text)
             return
         }
@@ -184,6 +188,7 @@ internal class BoxTextInput(
         isComposing = true
         holding = true
         composing = letter
+        onHolding(this)
         send(TEXT_INPUT_COMPOSITION_START, "")
         send(TEXT_INPUT_COMPOSITION_UPDATE, letter)
     }
@@ -199,6 +204,11 @@ internal class BoxTextInput(
      */
     fun keyComing(event: ComposeKeyEvent) {
         if (event.type != KeyEventType.KeyDown || carriesText(event) || event.key in MODIFIER_KEYS) return
+        settle()
+    }
+
+    /** Finishes a letter that is held, before something that may use the text. */
+    fun settle() {
         if (holding) end(composing)
         typedBefore = ""
     }
@@ -328,6 +338,7 @@ internal class BoxTextInput(
 
     private fun end(text: String) {
         isComposing = false
+        if (holding) onHolding(null)
         holding = false
         composing = ""
         send(TEXT_INPUT_COMPOSITION_END, text)
@@ -343,6 +354,28 @@ internal class BoxTextInput(
 
 /** How much of what was typed an input method can read back, in UTF-16 units. */
 private const val TYPED_BEFORE = 64
+
+/**
+ * Whether [event] is something the reader or the system did that an application may answer by
+ * using the text typed so far: running it, saving it, moving away from it. What only reports how
+ * things stand (a size, a scroll, the pointer passing over) is not, and comes while a syllable is
+ * still being made.
+ */
+internal fun mayUseTypedText(event: HostEvent): Boolean = when (event) {
+    is HostEvent.Pointer -> event.kind == PointerKind.Down || event.kind == PointerKind.ContextMenu
+    is HostEvent.CodePointer -> event.kind == PointerKind.Down || event.kind == PointerKind.ContextMenu
+    is HostEvent.KeyDown -> event.ctrlKey || event.metaKey
+    is HostEvent.WindowFocusChanged -> !event.focused
+    is HostEvent.NativeViewFocus -> event.focused
+    is HostEvent.Clicked, is HostEvent.ValueChanged, is HostEvent.TextSubmitted, is HostEvent.TextChanged,
+    is HostEvent.RichTextChanged, is HostEvent.PasteRequested, is HostEvent.BackRequested,
+    is HostEvent.CodeChanged, is HostEvent.CodeSaveRequested, is HostEvent.DecorationActivated,
+    is HostEvent.FocusGained, is HostEvent.FocusLost, is HostEvent.EditorFocusChanged,
+    is HostEvent.FilesDropped, is HostEvent.FileDialogResult, is HostEvent.NotificationActivated,
+    is HostEvent.WebMessage, is HostEvent.WebNavigationStarting,
+    is HostEvent.WindowCloseRequested, is HostEvent.WindowClosed, is HostEvent.LifecycleStop -> true
+    else -> false
+}
 
 /** The keys that change others and type nothing of their own. */
 private val MODIFIER_KEYS = setOf(

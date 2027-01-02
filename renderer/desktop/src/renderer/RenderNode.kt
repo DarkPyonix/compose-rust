@@ -333,6 +333,7 @@ fun RenderNode(
                 { textInputCaret(table.node(nodeId)?.bytes(PropertyKind.TextInputCaret)) },
                 { table.node(nodeId)?.handler(PropertyKind.OnKeyDown) },
                 { table.node(nodeId)?.handler(PropertyKind.OnKeyUp) },
+                onHolding = { table.heldText = it },
             )
         }
         // Taking `OnTextInput` away, or the node, ends a composition that is still open.

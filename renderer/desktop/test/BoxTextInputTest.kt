@@ -52,6 +52,7 @@ private const val KEY_UP_HANDLER = 44L
 private const val TEXT_INPUT_HANDLER = 61L
 private const val KEY_HANDLER = 62L
 private const val OTHER_KEY_HANDLER = 63L
+private const val CLICK_HANDLER = 65L
 
 /**
  * The record the Rust side decodes in `fr5_2_text_input_round_trips` too: node 5, handler 40,
@@ -205,6 +206,9 @@ class BoxTextInputTest {
         }
     }
 
+    /** The one [withReplacedLetters] shows. */
+    private lateinit var host: ComposeRustHost
+
     private fun withReplacedLetters(block: ComposeUiTest.(FakeHostConnection, () -> PlatformTextInputMethodRequest) -> Unit) {
         val previous = platformBoxTextInput
         installBoxTextInputSession(lettersReplaced = true)
@@ -213,7 +217,8 @@ class BoxTextInputTest {
         try {
             runComposeUiTest {
                 val connection = FakeHostConnection(screen())
-                show(connection)
+                setContent { ComposeRustContent(rememberComposeRustHost(connection).also { host = it }) }
+                waitForIdle()
                 focus(TERMINAL)
                 block(connection) { requireNotNull(request) { "no input session is open" } }
             }
@@ -281,6 +286,35 @@ class BoxTextInputTest {
             runOnIdle { session().put("한") }
             focus(OTHER)
             assertEquals(listOf(input(0, ""), input(1, "한"), input(2, "한")), connection.textInputs)
+        }
+    }
+
+    /**
+     * A press, a save or a closing window may use the text at once, so the held letter is
+     * finished first. What only reports how things stand leaves the syllable open.
+     */
+    @Test
+    fun fr5_2_a_held_letter_ends_before_anything_that_may_use_it() {
+        val uses = listOf(
+            HostEvent.Clicked(OTHER, CLICK_HANDLER),
+            HostEvent.CodeSaveRequested(OTHER, CLICK_HANDLER, version = 1),
+            HostEvent.FocusLost(TERMINAL, CLICK_HANDLER),
+            HostEvent.WindowCloseRequested(ROOT, CLICK_HANDLER),
+        )
+        for (use in uses) withReplacedLetters { connection, session ->
+            runOnIdle {
+                session().put("하")
+                session().put("한", replacing = 1)
+                host.dispatch(HostEvent.ScrollChanged(OTHER, CLICK_HANDLER, 0f, 1f))
+                assertTrue(connection.textInputs.none { it.phase == 2 }, "a scroll ended the syllable")
+                host.dispatch(use)
+                host.dispatch(use)
+            }
+            val told = connection.events.filter { it is HostEvent.TextInput || it == use }
+            assertEquals(listOf(input(0, ""), input(1, "하"), input(1, "한"), input(2, "한"), use, use), told)
+            // The letter is in use now: what the input method makes of it is new text, not a Backspace.
+            runOnIdle { session().put("ㄱ", replacing = 1) }
+            assertEquals(emptyList(), connection.keyDowns)
         }
     }
 

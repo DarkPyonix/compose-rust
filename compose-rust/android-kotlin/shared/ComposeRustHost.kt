@@ -6,6 +6,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import dev.darkpyonix.composerust.foundation.behindModal
+import dev.darkpyonix.composerust.foundation.mayUseTypedText
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -220,6 +221,9 @@ class ComposeRustHost(private val connection: HostConnection) : EventDispatcher 
             report(event)
             return 0L
         }
+        // A letter an input method may still replace is finished before the Host hears of
+        // anything it may use the text for, so what it runs or saves has the whole of it.
+        table.heldText?.let { if (mayUseTypedText(event)) it.settle() }
         // A platform view gives the focus back as its node goes, and that is always said: the
         // Host was told the view has it, and accepts this from a node it has removed.
         val isFocusGivenBack = event is HostEvent.NativeViewFocus && !event.focused

@@ -501,6 +501,9 @@ internal const val MEDIA_ASSET_LIMIT_BYTES = 16 * 1024 * 1024
 class NodeTable {
     private val nodes = mutableStateMapOf<Int, Node>()
 
+    /** The box whose input method may still replace the last letter it put in, or null. */
+    internal var heldText: dev.darkpyonix.composerust.foundation.BoxTextInput? = null
+
     /** The ids of [nodes] again, for [holds]. */
     private val nodeIds = IntIdSet()
 
