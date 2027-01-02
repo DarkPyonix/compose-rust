@@ -1,0 +1,21 @@
+[package]
+name = "compare-slint"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+# Default features, as the Rust template takes them.
+[dependencies]
+gui-comparison-common = { path = "../common" }
+slint = "=1.19.1"
+
+[build-dependencies]
+slint-build = "=1.19.1"
+
+# The release profile of https://github.com/slint-ui/slint-rust-template
+[profile.release]
+codegen-units = 1
+lto = true
+
+[workspace]

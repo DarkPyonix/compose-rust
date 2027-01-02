@@ -20,7 +20,9 @@
 # - `memory_report` runs test_memory_report (the blank window's memory, report only) and the
 #   Windows kit it links, and nothing else. It is in no default: all, an empty input, fast
 #   and measure leave it out, so a dispatch that does not name it never spends a run on it.
-#   all,memory_report is every job but publish_schema_renderer.
+#   all,memory_report is every job but the ones that run only when named.
+# - `gui_comparison` runs test_gui_comparison (compose-rust beside other libraries, report only)
+#   and nothing else, and is in no default either.
 # - `publish_schema_renderer` uploads the renderers for the commit's schema to the renderer-dev
 #   release, so it runs only when named: all, an empty input, fast, measure, owner_checks and
 #   memory_report leave it out. Named alone it runs that job and test_apple_silicon, the Rust
@@ -109,7 +111,7 @@ measures() { "$suites" "$1" | sed -n 's/^measure=//p'; }
 samples_of() { "$suites" "$1" | sed -n 's/^samples=//p'; }
 desktop_only() { "$suites" "$1" | sed -n 's/^samples_desktop_only=//p'; }
 # The jobs that run only when named and are never part of a default suite.
-report_only=" test_memory_report publish_schema_renderer "
+report_only=" test_memory_report test_gui_comparison publish_schema_renderer "
 every_name="$("$suites" all | grep -vE "$not_jobs" | sed 's/=.*//' | sort | tr '\n' ' ')"
 every_job=""
 for job in $every_name; do
@@ -144,19 +146,27 @@ done
     fail "memory_report ran $(on memory_report), measure=$(measures memory_report)"
 [[ "$(on test_memory_report)" == "test_memory_report windows_static_kit " ]] &&
     ok "test_memory_report by name runs the same" || fail "test_memory_report ran $(on test_memory_report)"
-[[ "$(on all,memory_report,publish_schema_renderer)" == "$every_name" ]] &&
-    ok "all,memory_report,publish_schema_renderer is every job" ||
-    fail "all,memory_report,publish_schema_renderer ran $(on all,memory_report,publish_schema_renderer), not $every_name"
-every_but_publish=""
-for job in $every_name; do
-    [[ "$job" == publish_schema_renderer ]] || every_but_publish="$every_but_publish$job "
+for default in all '' fast measure all,measure owner_checks memory_report publish_schema_renderer; do
+    [[ "$(on "$default")" != *"test_gui_comparison"* ]] &&
+        ok "'$default' leaves the comparison out" || fail "'$default' ran the comparison: $(on "$default")"
 done
-[[ "$(on all,memory_report)" == "$every_but_publish" ]] &&
-    ok "all,memory_report is every job but publish_schema_renderer" ||
-    fail "all,memory_report ran $(on all,memory_report), not $every_but_publish"
+for name in gui_comparison test_gui_comparison; do
+    [[ "$(on "$name")" == "test_gui_comparison " && "$(measures "$name")" == false ]] &&
+        ok "$name runs test_gui_comparison and nothing else" || fail "$name ran $(on "$name"), measure=$(measures "$name")"
+done
+named=all,memory_report,gui_comparison,publish_schema_renderer
+[[ "$(on "$named")" == "$every_name" ]] &&
+    ok "$named is every job" || fail "$named ran $(on "$named"), not $every_name"
+with_report=""
+for job in $every_name; do
+    [[ "$job" == publish_schema_renderer || "$job" == test_gui_comparison ]] || with_report="$with_report$job "
+done
+[[ "$(on all,memory_report)" == "$with_report" ]] &&
+    ok "all,memory_report is every job but the others that run only when named" ||
+    fail "all,memory_report ran $(on all,memory_report), not $with_report"
 [[ "$every_name" == *"publish_schema_renderer "* ]] &&
     ok "the script names publish_schema_renderer" || fail "the script has no publish_schema_renderer line: $every_name"
-for default in all '' fast measure all,measure owner_checks memory_report test_memory_report; do
+for default in all '' fast measure all,measure owner_checks memory_report test_memory_report gui_comparison; do
     [[ "$(on "$default")" != *"publish_schema_renderer"* ]] &&
         ok "'$default' leaves the renderer-dev upload out" || fail "'$default' ran publish_schema_renderer: $(on "$default")"
 done
@@ -172,6 +182,8 @@ grep -qE '^    uses: \./\.github/workflows/publish-schema-renderer\.yml$' "$root
     ok "ci.yml calls publish-schema-renderer.yml" || fail "ci.yml does not call publish-schema-renderer.yml"
 grep -qE '^    uses: \./\.github/workflows/test-memory-report\.yml$' "$root/.github/workflows/ci.yml" &&
     ok "ci.yml calls test-memory-report.yml" || fail "ci.yml does not call test-memory-report.yml"
+grep -qE '^    uses: \./\.github/workflows/test-gui-comparison\.yml$' "$root/.github/workflows/ci.yml" &&
+    ok "ci.yml calls test-gui-comparison.yml" || fail "ci.yml does not call test-gui-comparison.yml"
 [[ "$(on owner_checks)" == "test_samples windows_static_kit " && "$(measures owner_checks)" == false ]] &&
     ok "owner_checks runs test_samples and the Windows kit it links" || fail "owner_checks ran $(on owner_checks)"
 [[ "$(samples_of owner_checks)" == owner-checks && "$(desktop_only owner_checks)" == true ]] &&
@@ -182,7 +194,7 @@ for wide in all test_samples all,owner_checks owner_checks,test_samples ''; do
         ok "'$wide' builds every sample on every platform" ||
         fail "'$wide' gave samples=$(samples_of "$wide") desktop_only=$(desktop_only "$wide")"
 done
-for name in not_a_job test_windows_resize_metrics test_windows_resize_probe memory-report publish-schema-renderer; do
+for name in not_a_job test_windows_resize_metrics test_windows_resize_probe memory-report gui-comparison publish-schema-renderer; do
     if "$suites" "$name" >/dev/null 2>&1; then
         fail "the unknown name $name was accepted"
     else

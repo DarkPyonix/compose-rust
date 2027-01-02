@@ -1,0 +1,24 @@
+[package]
+name = "compare-iced"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[dependencies]
+# The default features are the renderers (wgpu, tiny-skia behind it); `lazy` is iced's own
+# way to keep a long unchanging view from being built again for every message.
+iced = { version = "=0.14.0", features = ["lazy"] }
+gui-comparison-common = { path = "../common" }
+
+# iced's `release-opt` profile, which its own workflow builds desktop releases with.
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+debug = false
+incremental = false
+overflow-checks = false
+strip = "debuginfo"
+
+[workspace]

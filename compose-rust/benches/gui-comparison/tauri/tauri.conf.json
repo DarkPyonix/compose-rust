@@ -1,0 +1,11 @@
+{
+  "identifier": "dev.darkpyonix.compare-tauri",
+  "build": {
+    "frontendDist": "ui",
+    "removeUnusedCommands": true
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": []
+  }
+}

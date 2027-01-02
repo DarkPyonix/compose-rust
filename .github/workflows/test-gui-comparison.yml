@@ -1,0 +1,216 @@
+# GUI comparison: compose-rust beside egui, iced, Slint, GPUI and Tauri, measured from outside on
+# one machine in one run for each system (#1453). It judges no number: a library that is behind
+# turns nothing red. A program that does not build, does not start or cannot be read does.
+#
+# The programs and what the numbers do and do not say: compose-rust/benches/gui-comparison. What is
+# read and how: measure/measure.py there. The steps: .github/actions/gui-comparison.
+#
+# Each job builds all six programs and measures them one after another, about two and a half hours
+# of waiting, most of it for the memory five minutes after the first frame. The runners have no
+# graphics card, which the table says above its numbers.
+#
+# compose-rust is built as any application's build does it: its build script downloads the
+# renderer published for this commit's schema and renderer/ tree from the renderer-dev release.
+# Only when there is none (a commit that changes renderer/) is the renderer built here first, by
+# the workflows the release builds it with. Those take hours and name their artifacts as other jobs
+# of ci.yml do, so this suite is dispatched alone.
+#
+# Called only from ci.yml, and only when its dispatch names the gui_comparison suite: it is in no
+# default suite, so `all` and `fast` never run it.
+
+name: GUI comparison
+
+on:
+  workflow_call: {}
+
+permissions:
+  contents: read
+
+jobs:
+  published:
+    name: Look for this commit's renderer
+    runs-on: ubuntu-latest
+    outputs:
+      windows: ${{ steps.look.outputs.windows-x64 }}
+      macos: ${{ steps.look.outputs.macos-aarch64 }}
+      linux: ${{ steps.look.outputs.linux-x64 }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # A failure to ask is red and not "there is none", which would build for hours.
+        run: |
+          set -euo pipefail
+          names="$(gh release view renderer-dev -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name')"
+          for target in windows-x64 macos-aarch64 linux-x64; do
+            asset="$(./.github/scripts/schema-renderer.sh asset-name \
+              "$(cat compose-rust/schema-hash.txt)" "$(cat compose-rust/renderer-tree.txt)" "$target")"
+            found=false
+            if grep -xF "$asset" <<< "$names" && grep -xF "$asset.sha256" <<< "$names"; then found=true; fi
+            echo "$target=$found" | tee -a "$GITHUB_OUTPUT"
+          done
+
+  windows_renderer:
+    needs: published
+    if: needs.published.outputs.windows != 'true'
+    uses: ./.github/workflows/windows-static.yml
+    with:
+      part: kit
+    secrets: inherit
+
+  macos_renderer:
+    needs: published
+    if: needs.published.outputs.macos != 'true'
+    uses: ./.github/workflows/static-renderer.yml
+    with:
+      target: macos-aarch64
+
+  linux_renderer:
+    needs: published
+    if: needs.published.outputs.linux != 'true'
+    uses: ./.github/workflows/static-renderer.yml
+    with:
+      target: linux-x64
+
+  # A renderer that did not build costs compose-rust its row and not the other five theirs.
+  windows:
+    name: GUI comparison (Windows, x64)
+    needs: [published, windows_renderer]
+    if: ${{ !cancelled() && needs.published.result == 'success' }}
+    runs-on: windows-latest
+    timeout-minutes: 355
+    steps:
+      - name: Check symbolic links out as links
+        shell: bash
+        run: |
+          git config --global core.symlinks true
+          git config --global core.longpaths true
+
+      - uses: actions/checkout@v4
+
+      - name: Receive the renderer built in this run
+        if: needs.windows_renderer.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-static-renderer-kit
+          path: ${{ runner.temp }}/renderer
+
+      - name: Point the build at it
+        if: needs.windows_renderer.result == 'success'
+        shell: bash
+        run: echo "DXC_WINDOWS_NATIVE_LIB=$(cygpath -m "$RUNNER_TEMP/renderer")" >> "$GITHUB_ENV"
+
+      - name: Enter the Visual Studio developer environment
+        # The headers and the linker, as the memory report's job sets them up.
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvars64.bat"
+          $tools = $null
+          cmd /c "`"$vcvars`" >nul && set" | ForEach-Object {
+            if ($_ -match '^(INCLUDE|LIB|LIBPATH|VCToolsInstallDir|WindowsSdkDir|WindowsSDKVersion)=(.*)$') {
+              "$($matches[1])=$($matches[2])" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            }
+            if ($_ -match '^VCToolsInstallDir=(.*)$') { $tools = $matches[1] }
+          }
+          Join-Path $tools "bin\Hostx64\x64" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Receive PresentMon
+        # Reads from outside which pictures Windows showed (MIT licence). Approved for this
+        # runner only: it is in no product, not in the repository, and in no artifact or cache.
+        shell: bash
+        env:
+          VERSION: 2.6.1
+          SHA256: 809c339627136cb618b1c702a330045614d90bed42a9a4c74f0d817d8142845a
+        run: |
+          set -euo pipefail
+          file="$RUNNER_TEMP/PresentMon-$VERSION-x64.exe"
+          curl -fsSL --retry 3 -o "$file" \
+            "https://github.com/GameTechDev/PresentMon/releases/download/v$VERSION/PresentMon-$VERSION-x64.exe"
+          echo "$SHA256  $file" | sha256sum -c -
+          echo "PRESENTMON=$(cygpath -m "$file")" >> "$GITHUB_ENV"
+
+      - uses: ./.github/actions/gui-comparison
+        with:
+          target: windows-x64
+          presentmon: ${{ env.PRESENTMON }}
+
+  macos:
+    name: GUI comparison (macOS, arm64)
+    needs: [published, macos_renderer]
+    if: ${{ !cancelled() && needs.published.result == 'success' }}
+    # The renderer for macOS is published for Apple silicon only.
+    runs-on: macos-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Receive the renderer built in this run
+        if: needs.macos_renderer.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: compose-rust-renderer-v*-macos-aarch64
+          path: ${{ runner.temp }}/renderer-artifact
+          merge-multiple: true
+
+      - name: Point the build at it
+        if: needs.macos_renderer.result == 'success'
+        run: |
+          mkdir -p "$RUNNER_TEMP/renderer"
+          tar -xzf "$RUNNER_TEMP"/renderer-artifact/*.tar.gz -C "$RUNNER_TEMP/renderer"
+          echo "COMPOSE_RUST_RENDERER_DIR=$RUNNER_TEMP/renderer" >> "$GITHUB_ENV"
+
+      - name: Install the Metal compiler
+        # GPUI compiles its shaders with it, and newer Xcodes do not bring it along.
+        run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+
+      - uses: ./.github/actions/gui-comparison
+        with:
+          target: macos-aarch64
+
+  linux:
+    name: GUI comparison (Linux, x64)
+    needs: [published, linux_renderer]
+    if: ${{ !cancelled() && needs.published.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Receive the renderer built in this run
+        if: needs.linux_renderer.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: compose-rust-renderer-v*-linux-x64
+          path: ${{ runner.temp }}/renderer-artifact
+          merge-multiple: true
+
+      - name: Point the build at it
+        if: needs.linux_renderer.result == 'success'
+        run: |
+          mkdir -p "$RUNNER_TEMP/renderer"
+          tar -xzf "$RUNNER_TEMP"/renderer-artifact/*.tar.gz -C "$RUNNER_TEMP/renderer"
+          echo "COMPOSE_RUST_RENDERER_DIR=$RUNNER_TEMP/renderer" >> "$GITHUB_ENV"
+
+      - name: Install what each library's documentation asks for, and a display
+        # compose-rust, then eframe's README, GPUI's page for Linux (Slint asks for a part of it),
+        # Tauri's prerequisites. Then Mesa's software drivers for OpenGL and Vulkan, a font for
+        # Latin and one for Korean, and last the display, its window manager and what
+        # measure.py asks them with.
+        run: |
+          bash .github/scripts/apt-update.sh
+          sudo apt-get install -y build-essential pkg-config \
+            libx11-dev libxext-dev libxrandr-dev libgl1-mesa-dev libfontconfig1-dev libfreetype-dev \
+            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev \
+            libwayland-dev libxcb1-dev libxkbcommon-x11-dev libvulkan1 \
+            libwebkit2gtk-4.1-dev curl wget file libxdo-dev libayatana-appindicator3-dev librsvg2-dev \
+            libgl1-mesa-dri libegl1 mesa-vulkan-drivers \
+            fonts-dejavu-core fonts-noto-cjk \
+            xvfb xauth openbox xdotool x11-utils x11-xserver-utils mesa-utils vulkan-tools
+
+      - uses: ./.github/actions/gui-comparison
+        with:
+          target: linux-x64
+          display: xvfb-run -a -s '-screen 0 1280x1024x24'

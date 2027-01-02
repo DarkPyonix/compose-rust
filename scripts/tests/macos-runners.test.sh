@@ -14,6 +14,7 @@ packager-macos.yml 1 an updated app has to start under Apple silicon's signature
 publish-schema-renderer.yml 1 the iOS renderer, with the simulator's
 static-renderer.yml 1 the Apple silicon renderer
 test-compose-from-fork.yml 1 the Apple silicon renderer from the fork
+test-gui-comparison.yml 1 the renderer it measures is published for Apple silicon only
 test-graalvm-renderer.yml 1 the arm64 native image, started and drawn
 test-kn-desktop-renderer.yml 1 the Apple silicon renderer's own tests
 test-mobile-webview.yml 1 an arm64 iOS simulator

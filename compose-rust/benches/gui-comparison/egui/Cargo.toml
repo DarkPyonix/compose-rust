@@ -1,0 +1,32 @@
+[package]
+name = "compare-egui"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[workspace]
+
+[dependencies]
+# Default features: the wgpu renderer, egui's fonts and the system font fallback.
+eframe = "=0.38.1"
+# The table is egui's list for rows of different heights.
+egui_extras = "=0.38.1"
+gui-comparison-common = { path = "../common" }
+
+[[bin]]
+name = "compare-egui"
+path = "src/main.rs"
+
+# For the row "egui, OpenGL" alone. A program of its own, so that the other one has no glow in it.
+[[bin]]
+name = "compare-egui-glow"
+path = "src/main.rs"
+required-features = ["glow"]
+
+[features]
+glow = ["eframe/glow"]
+
+# The release profile of https://github.com/emilk/eframe_template.
+[profile.release]
+opt-level = 2

@@ -1,0 +1,23 @@
+[package]
+name = "compare-gpui"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[workspace]
+
+[dependencies]
+gpui = "=0.3.0"
+# The features gpui's installation page names: text on macOS, and both window systems of Linux.
+gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11"] }
+# The form only: gpui has no text field of its own.
+gpui-component = "=1.2.0"
+gui-comparison-common = { path = "../common" }
+
+# gpui's own release profile (Cargo.toml of its v0.3.0), without its debug information, and
+# gpui-component's, which removes the symbols.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
