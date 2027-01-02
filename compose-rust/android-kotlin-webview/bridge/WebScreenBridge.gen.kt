@@ -5,7 +5,7 @@ package dev.darkpyonix.composerust.ui.platform
 
 // The web screen's half of the Android boundary, in an application built with the `webview`
 // feature. The Host calls the two functions below on the UI thread, and hears through the
-// external one, on the same thread, when the screen has ended.
+// external ones, on the same thread, when the screen has ended or stopped its page.
 
 /** The screen is open, now or since before. */
 const val WEB_SCREEN_OPENED: Int = 0
@@ -24,6 +24,12 @@ const val WEB_SCREEN_CLOSED_PROCESS_GONE: Int = 3
 
 /** Tells the Host that the open web screen ended, with one of the `WEB_SCREEN_CLOSED_*` reasons. */
 external fun nativeWebScreenClosed(reason: Int)
+
+/**
+ * Tells the Host that the open web screen kept its page from going to [url], or from opening it
+ * in a new window, and whether the user's own press asked for it.
+ */
+external fun nativeWebScreenBlocked(url: String, newWindow: Boolean, byUser: Boolean)
 
 /**
  * Called by the Host through JNI to show [url], or to bring the open screen to the front.
