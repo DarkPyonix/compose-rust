@@ -17,8 +17,12 @@
 //! });
 //! ```
 //!
-//! Nothing but opening, closing and the end crosses between the two processes. What the page
-//! and the application have to say to each other goes through the server the page came from.
+//! A page that tries to leave its origins, or asks for a new window, stays as it is, and
+//! [`on_blocked`](WebScreenHandle::on_blocked) says where it wanted to go.
+//!
+//! Nothing but opening, closing, the end and those addresses crosses between the two processes.
+//! What the page and the application have to say to each other goes through the server the page
+//! came from.
 //!
 //! Everything here is called on the UI thread: from a component, an event handler or a task of
 //! the UI scope.
@@ -169,6 +173,22 @@ impl WebScreenClosed {
     }
 }
 
+/// Something the page of a web screen asked for and did not get.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct WebScreenBlocked {
+    /// The whole address, as the page gave it. It can be of any scheme, `mailto:` for one.
+    pub url: String,
+    /// Whether it was to open in a window of its own, which a web screen never does, whatever
+    /// the address. False for a page that tried to leave its origins.
+    pub new_window: bool,
+    /// Whether the user's own press asked for it, and not a script by itself.
+    pub by_user: bool,
+}
+
+/// The most that wait for one frame. A script can ask faster than frames come.
+const MOST_BLOCKED: usize = 16;
+
 /// An open web screen.
 ///
 /// Dropping it does not close the screen, which stays until the user or the application
@@ -213,13 +233,36 @@ impl WebScreenHandle {
             }
         });
     }
+
+    /// Calls `handler` each time the page tried to leave its origins, or asked for a new
+    /// window, and was stopped. An application that opens such links elsewhere, in the system's
+    /// browser for one, does it here. Nothing is opened otherwise.
+    ///
+    /// The address is the page's word. A script can ask as well as the user, so look at
+    /// [`by_user`](WebScreenBlocked::by_user) and at the address before opening it.
+    ///
+    /// A frame inside the page and a form that is sent are stopped too, and are not reported.
+    /// Neither is an address of more than 65,536 characters, nor what comes after the
+    /// sixteenth in one frame. Every handler given to one screen is called.
+    pub fn on_blocked(&self, handler: impl FnMut(&WebScreenBlocked) + 'static) {
+        let context = Captured::here();
+        CURRENT.with_borrow_mut(|current| {
+            if let Some(open) = current.as_mut().filter(|open| open.id == self.id) {
+                open.blocked_handlers.push((context, Box::new(handler)));
+            }
+        });
+    }
 }
 
 type Handler = (Captured, Box<dyn FnMut(WebScreenClosed)>);
+type BlockedHandler = (Captured, Box<dyn FnMut(&WebScreenBlocked)>);
 
 struct Open {
     id: u64,
     handlers: Vec<Handler>,
+    blocked_handlers: Vec<BlockedHandler>,
+    /// What was blocked, until the next frame calls the handlers.
+    blocked: Vec<WebScreenBlocked>,
 }
 
 thread_local! {
@@ -252,6 +295,8 @@ pub fn open_web_screen(screen: WebScreen) -> Result<WebScreenHandle, WebScreenEr
             .get_or_insert_with(|| Open {
                 id: NEXT_ID.with(|next| next.replace(next.get() + 1)),
                 handlers: Vec::new(),
+                blocked_handlers: Vec::new(),
+                blocked: Vec::new(),
             })
             .id
     });
@@ -272,15 +317,78 @@ pub(crate) fn closed(code: i32) {
     crate::boundary::request_frame_for_notifications();
 }
 
-/// Whether a screen ended and its handlers have not been called.
-pub(crate) fn has_ended() -> bool {
-    ENDED.with_borrow(|ended| !ended.is_empty())
+/// The platform's report that the open screen stopped its page, on the UI thread. The handlers
+/// wait for a frame, as they do when the screen ends.
+pub(crate) fn blocked(url: String, new_window: bool, by_user: bool) {
+    let waits = CURRENT.with_borrow_mut(|current| {
+        let Some(open) = current
+            .as_mut()
+            .filter(|open| !open.blocked_handlers.is_empty() && open.blocked.len() < MOST_BLOCKED)
+        else {
+            return false;
+        };
+        open.blocked.push(WebScreenBlocked {
+            url,
+            new_window,
+            by_user,
+        });
+        true
+    });
+    if waits {
+        crate::boundary::request_frame_for_notifications();
+    }
 }
 
-/// Calls the handlers of every screen that ended, each once.
-pub(crate) fn deliver_ended() {
+/// Whether a screen has something to tell that its handlers have not been told.
+pub(crate) fn has_news() -> bool {
+    ENDED.with_borrow(|ended| !ended.is_empty())
+        || CURRENT.with_borrow(|current| {
+            current
+                .as_ref()
+                .is_some_and(|open| !open.blocked.is_empty())
+        })
+}
+
+/// Calls the handlers of every screen with something to tell.
+pub(crate) fn deliver_news() {
+    deliver_ended();
+    deliver_blocked();
+}
+
+fn call_blocked(handlers: &mut [BlockedHandler], blocked: &[WebScreenBlocked]) {
+    for what in blocked {
+        for (context, handler) in handlers.iter_mut() {
+            context.run(&mut || handler(what));
+        }
+    }
+}
+
+fn deliver_blocked() {
+    // Taken out while they run: a handler may close the screen or add another handler.
+    let Some((id, mut handlers, blocked)) = CURRENT.with_borrow_mut(|current| {
+        let open = current.as_mut().filter(|open| !open.blocked.is_empty())?;
+        Some((
+            open.id,
+            std::mem::take(&mut open.blocked_handlers),
+            std::mem::take(&mut open.blocked),
+        ))
+    }) else {
+        return;
+    };
+    call_blocked(&mut handlers, &blocked);
+    CURRENT.with_borrow_mut(|current| {
+        if let Some(open) = current.as_mut().filter(|open| open.id == id) {
+            handlers.append(&mut open.blocked_handlers);
+            open.blocked_handlers = handlers;
+        }
+    });
+}
+
+/// Calls the handlers of every screen that ended, each once, after what it blocked before that.
+fn deliver_ended() {
     // Taken out first: a handler may open the next screen or close it.
     for (mut open, why) in ENDED.take() {
+        call_blocked(&mut open.blocked_handlers, &open.blocked);
         for (context, handler) in &mut open.handlers {
             context.run(&mut || handler(why));
         }
@@ -417,7 +525,7 @@ pub(crate) mod tests {
             ["open https://example.com/a [https://example.com] false "]
         );
         closed(WEB_SCREEN_CLOSED_BACK);
-        deliver_ended();
+        deliver_news();
     }
 
     #[test]
@@ -473,7 +581,7 @@ pub(crate) mod tests {
             ]
         );
         closed(WEB_SCREEN_CLOSED_BACK);
-        deliver_ended();
+        deliver_news();
     }
 
     #[test]
@@ -494,7 +602,7 @@ pub(crate) mod tests {
             "an old handle does not close the next screen"
         );
         third.close();
-        deliver_ended();
+        deliver_news();
     }
 
     #[test]
@@ -510,12 +618,12 @@ pub(crate) mod tests {
             closed(code);
             closed(code);
             assert!(heard.borrow().is_empty(), "the handlers wait for the frame");
-            assert!(has_ended());
-            deliver_ended();
-            deliver_ended();
+            assert!(has_news());
+            deliver_news();
+            deliver_news();
             assert_eq!(*heard.borrow(), [why]);
             assert_eq!(*also.borrow(), [why]);
-            assert!(!has_ended());
+            assert!(!has_news());
         }
     }
 
@@ -531,12 +639,78 @@ pub(crate) mod tests {
             calls();
             // Before its handlers have run, and after.
             screen.close();
-            deliver_ended();
+            deliver_news();
             screen.close();
-            deliver_ended();
+            deliver_news();
             assert_eq!(calls(), Vec::<String>::new(), "the platform is not asked");
             assert_eq!(*heard.borrow(), [why]);
         }
+    }
+
+    #[test]
+    fn fr92_a_web_screen_reports_what_it_blocked() {
+        let screen = open_web_screen(WebScreen::new("http://localhost/")).unwrap();
+        blocked("https://example.com/unheard".to_owned(), false, true);
+        assert!(!has_news(), "nobody asked");
+
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let sink = heard.clone();
+        screen.on_blocked(move |what| sink.borrow_mut().push(format!("{what:?}")));
+        let sink = heard.clone();
+        screen.on_closed(move |why| sink.borrow_mut().push(format!("{why:?}")));
+        let line = |url: &str, new_window: bool, by_user: bool| {
+            format!(
+                "WebScreenBlocked {{ url: {url:?}, new_window: {new_window}, by_user: {by_user} }}"
+            )
+        };
+
+        blocked("https://example.com/a".to_owned(), false, true);
+        blocked("mailto:a@example.com".to_owned(), true, false);
+        assert!(heard.borrow().is_empty(), "the handlers wait for the frame");
+        assert!(has_news());
+        deliver_news();
+        deliver_news();
+        assert_eq!(
+            heard.take(),
+            [
+                line("https://example.com/a", false, true),
+                line("mailto:a@example.com", true, false)
+            ]
+        );
+
+        for _ in 0..MOST_BLOCKED + 5 {
+            blocked("https://example.com/loop".to_owned(), false, false);
+        }
+        deliver_news();
+        assert_eq!(heard.take().len(), MOST_BLOCKED);
+
+        // What came before the end is told before it.
+        blocked("https://example.com/b".to_owned(), false, true);
+        closed(WEB_SCREEN_CLOSED_BACK);
+        blocked("https://example.com/late".to_owned(), false, true);
+        deliver_news();
+        assert_eq!(
+            heard.take(),
+            [
+                line("https://example.com/b", false, true),
+                "Back".to_owned()
+            ]
+        );
+        assert!(!has_news());
+    }
+
+    #[test]
+    fn fr92_a_web_screen_may_be_closed_for_what_it_blocked() {
+        let screen = open_web_screen(WebScreen::new("http://localhost/")).unwrap();
+        let heard = listen(&screen);
+        let handle = screen.clone();
+        screen.on_blocked(move |_| handle.close());
+        blocked("https://example.com/".to_owned(), false, true);
+        deliver_news();
+        assert!(!screen.is_open());
+        deliver_news();
+        assert_eq!(*heard.borrow(), [WebScreenClosed::Closed]);
+        assert!(!has_news());
     }
 
     #[test]
@@ -548,14 +722,14 @@ pub(crate) mod tests {
             *slot.borrow_mut() = open_web_screen(WebScreen::new("http://localhost/")).ok();
         });
         screen.close();
-        deliver_ended();
+        deliver_news();
         let next = next
             .borrow_mut()
             .take()
             .expect("the handler opened a screen");
         assert!(next.is_open());
         next.close();
-        deliver_ended();
+        deliver_news();
     }
 
     #[test]
