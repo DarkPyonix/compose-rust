@@ -42,7 +42,7 @@ fn fr48_release_asset_sends_one_release_and_never_reuses_the_id() {
     assert!(
         registered.iter().any(|m| matches!(
             m,
-            Mutation::RegisterAsset { asset_id, kind: AssetKind::Font, .. } if *asset_id == id
+            Mutation::RegisterStaticFont { asset_id, .. } if *asset_id == id
         )),
         "{registered:?}"
     );

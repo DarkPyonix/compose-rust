@@ -118,31 +118,79 @@ import dev.darkpyonix.composerust.ui.node.TableError
 import dev.darkpyonix.composerust.ui.node.blurredShadow
 
 /**
- * How many modifiers this list starts with that only move the node, or that this chain does
- * nothing with: an empty place, and a weight, which is the parent's.
+ * How many modifiers at the start of this list say where the node is: the last one that moves
+ * or turns it, and the sizes and empty places before that. Everything else a node has goes
+ * inside these, so that it is about the box the node is drawn in.
+ *
+ * Only a run from the start counts, because list order is chain order: a transform after a
+ * padding turns the padded box and stays where it is. A transform is taken only with every
+ * other one, so that an animation plays on the first of them and no other. A size stays with
+ * the size motion that has to be outside it.
  */
-private fun List<ProtocolModifier>.leadingOffsets(): Int = indexOfFirst {
-    it !is ProtocolModifier.Offset && it !is ProtocolModifier.Empty &&
-        it !is ProtocolModifier.Weight && it !is ProtocolModifier.WeightUnfilled
-}.let { if (it < 0) size else it }
-
-/**
- * Moves a node by the offset [modifiers] start with. It is applied outside everything else the
- * node has, so [toComposeModifier] is given the rest of the list, [afterLeadingOffset].
- */
-internal fun Modifier.leadingOffset(modifiers: List<ProtocolModifier>): Modifier {
-    var moved = this
-    for (index in 0 until modifiers.leadingOffsets()) {
-        val offset = modifiers[index]
-        if (offset is ProtocolModifier.Offset) moved = moved.absoluteOffset(offset.x.dp, offset.y.dp)
+internal fun List<ProtocolModifier>.placementCount(): Int {
+    var end = 0
+    var beforeTransforms = 0
+    var transforms = 0
+    for ((index, value) in withIndex()) {
+        when (value) {
+            is ProtocolModifier.Offset -> end = index + 1
+            is ProtocolModifier.Transform, is ProtocolModifier.Transform3D -> {
+                if (transforms++ == 0) beforeTransforms = end
+                end = index + 1
+            }
+            is ProtocolModifier.Empty, is ProtocolModifier.Weight, is ProtocolModifier.WeightUnfilled -> Unit
+            is ProtocolModifier.RequiredSize, is ProtocolModifier.Size,
+            is ProtocolModifier.Width, is ProtocolModifier.Height,
+            -> if (any { it is ProtocolModifier.SizeMotion }) break
+            else -> break
+        }
     }
-    return moved
+    val isEvery = transforms == count { it is ProtocolModifier.Transform || it is ProtocolModifier.Transform3D }
+    return if (transforms == 0 || isEvery) end else beforeTransforms
 }
 
-/** The modifiers after the ones [leadingOffset] applies. */
-internal fun List<ProtocolModifier>.afterLeadingOffset(): List<ProtocolModifier> {
-    val leading = leadingOffsets()
-    return if (leading == 0) this else drop(leading)
+/**
+ * Puts a node where the first [count] of [modifiers] say, as [placementCount] counts them.
+ * [toComposeModifier] is given the rest of the list.
+ */
+internal fun Modifier.placed(
+    modifiers: List<ProtocolModifier>,
+    count: Int,
+    nodeId: Int,
+    dispatcher: EventDispatcher,
+    theme: ResolvedTheme,
+    roundWidthUp: Boolean,
+    animated: () -> dev.darkpyonix.composerust.ui.node.AnimatedNode,
+): Modifier {
+    if (count == 0) return this
+    val first = modifiers[0]
+    // What an HTML box has, unless it is turned.
+    if (count == 1 && first is ProtocolModifier.Offset) return absoluteOffset(first.x.dp, first.y.dp)
+    return then(
+        modifiers.take(count).toComposeModifier(nodeId, dispatcher, theme, animated = animated, roundWidthUp = roundWidthUp),
+    )
+}
+
+/**
+ * The modifier of this list a pointer subscription goes just inside of, or -1 for it to go
+ * ahead of all of them: the last that moves, turns or sizes the node past its parent's room,
+ * where Compose has already taken the pointer back through it, or the last that cuts the
+ * node's corners, so that the part cut away hears nothing. A cut after a padding is of a
+ * smaller box, and the padding belongs to the node.
+ */
+private fun List<ProtocolModifier>.pointerPlace(): Int {
+    val padding = indexOfFirst {
+        it is ProtocolModifier.Padding || it is ProtocolModifier.PaddingEach || it is ProtocolModifier.PaddingRole
+    }.let { if (it < 0) size else it }
+    var place = -1
+    for ((index, value) in withIndex()) {
+        val moves = value is ProtocolModifier.Transform || value is ProtocolModifier.Transform3D ||
+            value is ProtocolModifier.Offset || value is ProtocolModifier.RequiredSize
+        val cuts = (value is ProtocolModifier.Clip && value.enabled) || value is ProtocolModifier.Shape ||
+            value is ProtocolModifier.ShapeRole
+        if (moves || (cuts && index < padding)) place = index
+    }
+    return place
 }
 
 /**
@@ -282,18 +330,9 @@ internal fun List<ProtocolModifier>.toComposeModifier(
             }
         }
     }
-    // A node's pointer subscription listens over the whole node, so it goes ahead of everything
-    // else. A node with a transform, or an offset that is not at the start of the list, is the
-    // exception: there it goes just inside the last one, where Compose has already taken the
-    // pointer back through it, so the node is hit where it is drawn and the position is in its
-    // own box, before it was turned or moved.
-    val pointerAfter = if (pointerEvents == null) {
-        -1
-    } else {
-        indexOfLast {
-            it is ProtocolModifier.Transform || it is ProtocolModifier.Transform3D || it is ProtocolModifier.Offset
-        }
-    }
+    // A node's pointer subscription listens over the whole node, in the node's own box before
+    // it was turned or moved.
+    val pointerAfter = if (pointerEvents == null) -1 else pointerPlace()
     // A hover that fades the node fades all of it, its surface included, so it goes
     // outside everything else this node draws.
     val hoverFade = hoverStyle?.contentAlpha
@@ -2099,7 +2138,7 @@ private fun Modifier.alphaMask(brush: Brush, mask: ProtocolModifier.Mask): Modif
         drawContent()
         drawContext.canvas.saveLayer(bounds, keep)
         if (brush is dev.darkpyonix.composerust.ui.node.ImageBrush) {
-            drawImageMask(brush.bitmap, repeat, sizeMode, mask)
+            drawImageMask(brush.bitmap, brush.tileSize, repeat, sizeMode, mask)
         } else {
             drawBrushMask(brush, repeat, sizeMode, mask)
         }
@@ -2149,12 +2188,13 @@ private fun maskTiles(
 /** Tiles a picture mask over the box, at the size and repeat CSS would give it. */
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawImageMask(
     bitmap: androidx.compose.ui.graphics.ImageBitmap,
+    own: androidx.compose.ui.unit.IntSize,
     repeat: Int,
     sizeMode: Int,
     mask: ProtocolModifier.Mask,
 ) {
-    val imageWidth = bitmap.width.toFloat()
-    val imageHeight = bitmap.height.toFloat()
+    val imageWidth = own.width.toFloat()
+    val imageHeight = own.height.toFloat()
     if (imageWidth <= 0f || imageHeight <= 0f) return
     val (width, height) = when (sizeMode) {
         MASK_SIZE_COVER -> {

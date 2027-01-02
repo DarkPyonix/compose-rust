@@ -18,9 +18,8 @@ use support::Tree;
 
 const EVENTS: &[u8] = include_bytes!("vectors/events.bin");
 
-/// Where the paste request sits in the event vector: after the power mode report, the
-/// last record.
-const PASTE_AT: usize = 2870;
+/// Where the paste request sits in the event vector: after the power mode report.
+const PASTE_AT: usize = 2878;
 /// The header, the status and the length, the text's reference, and the 15 bytes of
 /// "한글\n줄 🙂".
 const PASTE_LEN: usize = 32 + 15;
@@ -45,7 +44,7 @@ fn start(content: impl Fn() + Send + Sync + 'static) -> (ComposeHost, Tree) {
 }
 
 /// The event is a 32-byte record under tag 73 followed by the text, the payload type is
-/// `Paste`, and the handler travels as property 232. The record is the last one in the
+/// `Paste`, and the handler travels as property 232. The record is in the
 /// checked-in vector, and a record of another length is a protocol error.
 #[test]
 fn fr78_paste_requested_round_trips() {
@@ -62,7 +61,7 @@ fn fr78_paste_requested_round_trips() {
     assert_eq!(schema.payload, EventPayloadType::Paste);
     assert_eq!(
         EVENT_SCHEMA.last().map(|event| event.name),
-        Some("PasteRequested"),
+        Some("ImageError"),
         "the event table is append only"
     );
 
@@ -80,8 +79,8 @@ fn fr78_paste_requested_round_trips() {
     let vector = paste(8, 304, "한글\n줄 🙂");
     assert_eq!(
         EVENTS.len(),
-        PASTE_AT + PASTE_LEN,
-        "the paste is the last record"
+        PASTE_AT + PASTE_LEN + 43,
+        "only the image error's 43 bytes follow the paste"
     );
     assert_eq!(
         decode_event(&EVENTS[PASTE_AT..PASTE_AT + PASTE_LEN]),

@@ -24,7 +24,8 @@ internal fun installWebAvif() {
         for (index in bytes.indices) setByte(encoded, index, bytes[index].toInt() and 0xFF)
         decodeAvif(
             encoded,
-            { width, height, rgba -> answer(picture(width, height, rgba)) },
+            // Pixels no picture can be made of are a file that cannot be read, like any other.
+            { width, height, rgba -> answer(runCatching { picture(width, height, rgba) }.getOrNull()) },
             { answer(null) },
         )
     }
@@ -43,7 +44,8 @@ private fun picture(width: Int, height: Int, rgba: JsAny): ImageBitmap? {
 
 // The file as a blob the browser decodes, drawn onto a canvas of its own size and read back
 // as RGBA. `premultiplyAlpha: 'none'` keeps the colours of translucent pixels as the file
-// has them.
+// has them. Exactly one of the two callbacks is called, whichever step fails; what a callback
+// itself throws is not an answer about the file, so both are called outside the try.
 @Suppress("UNUSED_PARAMETER")
 private fun decodeAvif(
     bytes: JsAny,
@@ -54,12 +56,17 @@ private fun decodeAvif(
     try {
         createImageBitmap(new Blob([bytes], { type: 'image/avif' }), { premultiplyAlpha: 'none' })
             .then(function (bitmap) {
-                var canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
-                var context = canvas.getContext('2d');
-                context.drawImage(bitmap, 0, 0);
-                var data = context.getImageData(0, 0, bitmap.width, bitmap.height);
+                var data = null;
+                try {
+                    var canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+                    var context = canvas.getContext('2d');
+                    context.drawImage(bitmap, 0, 0);
+                    data = context.getImageData(0, 0, bitmap.width, bitmap.height);
+                } catch (error) {
+                    data = null;
+                }
                 bitmap.close();
-                done(data.width, data.height, data.data);
+                if (data) done(data.width, data.height, data.data); else failed();
             }, function () { failed(); });
     } catch (error) {
         failed();

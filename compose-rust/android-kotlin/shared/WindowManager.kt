@@ -16,6 +16,7 @@ import dev.darkpyonix.composerust.runtime.TearOffTrigger
 import dev.darkpyonix.composerust.runtime.WindowSizeReporter
 import dev.darkpyonix.composerust.runtime.asksForWindowMaterial
 import dev.darkpyonix.composerust.runtime.rootsOf
+import dev.darkpyonix.composerust.runtime.windowTitle
 import dev.darkpyonix.composerust.ui.node.Node
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
@@ -305,7 +306,7 @@ class WindowManager(
     )
 
     private fun readSpec(node: Node): WindowSpec = WindowSpec(
-        title = node.text(PropertyKind.WindowTitle),
+        title = table.windowTitle(node.text(PropertyKind.WindowTitle), table.rootsOf(node.id)),
         size = node.pair(PropertyKind.WindowSize),
         minSize = node.pair(PropertyKind.WindowMinSize),
         resizable = (node.property(PropertyKind.WindowResizable) as? PropertyValue.Bool)?.value,

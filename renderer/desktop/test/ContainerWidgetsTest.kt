@@ -8,6 +8,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.runComposeUiTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -27,6 +28,7 @@ import dev.darkpyonix.composerust.runtime.rememberComposeRustHost
 import dev.darkpyonix.composerust.tooling.FakeHostConnection
 import dev.darkpyonix.composerust.tooling.HostResponse
 import dev.darkpyonix.composerust.ui.node.nodeTestTag
+import dev.darkpyonix.composerust.foundation.tooltipPopupTestTag
 
 private const val ROOT = 1
 private const val DISMISS_HANDLER = 61L
@@ -280,6 +282,35 @@ class ContainerWidgetsTest {
         onNodeWithTag(nodeTestTag(2)).assertTextEquals("Save")
     }
 
+    /** Over a small child the label would take the pointer, and go and come back for as long as it rests. */
+    @Test
+    fun fr15_a_tooltip_stays_beside_a_child_smaller_than_its_label() = runComposeUiTest {
+        val batch = listOf(
+            Mutation.Create(ROOT, WidgetKind.Tooltip),
+            Mutation.SetProp(ROOT, PropertyKind.Text, PropertyValue.Text("Save the document")),
+            Mutation.Create(2, WidgetKind.Box),
+            Mutation.SetModifier(2, 0, ProtocolModifier.Size(24f, 24f)),
+            Mutation.Insert(ROOT, 2, 0),
+        )
+        setContent {
+            CompositionLocalProvider(LocalFrameRequests provides frames) {
+                ComposeRustContent(rememberComposeRustHost(FakeHostConnection(batch)))
+            }
+        }
+        waitForIdle()
+        mainClock.autoAdvance = false
+        onNodeWithTag(nodeTestTag(ROOT)).performMouseInput { moveTo(center) }
+
+        // Longer than any design system's delay, then twice more with the pointer at rest.
+        repeat(3) { round ->
+            mainClock.advanceTimeBy(1_500)
+            onNodeWithTag(tooltipPopupTestTag(ROOT)).assertExists("the label shows in round $round")
+        }
+        val child = onNodeWithTag(nodeTestTag(ROOT)).getUnclippedBoundsInRoot()
+        val label = onNodeWithTag(tooltipPopupTestTag(ROOT)).getUnclippedBoundsInRoot()
+        assertTrue(label.top > child.bottom, "the label starts at ${label.top}, the child ends at ${child.bottom}")
+    }
+
     /**
      * The horizontal list is the same windowing protocol as the vertical one: the Renderer
      * asks for a range, the Host answers it exactly, and only that window exists as nodes.
@@ -308,6 +339,7 @@ class ContainerWidgetsTest {
                         val index = event.start + offset
                         add(Mutation.Create(box, WidgetKind.Box))
                         add(Mutation.SetProp(box, PropertyKind.ItemKey, PropertyValue.Text("key-$index")))
+                        add(Mutation.SetProp(box, PropertyKind.ItemIndex, PropertyValue.Integer(index.toLong())))
                         add(Mutation.Create(label, WidgetKind.Text))
                         add(Mutation.SetProp(label, PropertyKind.Text, PropertyValue.Text("item $index")))
                         add(Mutation.Insert(box, label, 0))

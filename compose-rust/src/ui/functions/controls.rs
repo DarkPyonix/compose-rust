@@ -4,7 +4,7 @@ use super::{set, set_some};
 use crate::MotionFinished;
 use crate::ui::{
     AssetId, ButtonKind, ButtonVariant, ColorRole, ContentScale, DrawList, FocusHandle, IconRole,
-    ImagePlayback, Modifier, Paint, TextAlign, TextOverflow, TypeRole,
+    ImageFailure, ImagePlayback, Modifier, Paint, TextAlign, TextOverflow, TypeRole,
 };
 use compose_rust_macros::Composable;
 
@@ -386,7 +386,7 @@ pub fn Separator(
 
 // ----- pictures ---------------------------------------------------------------------------
 
-/// The parameters `Image`, `Icon`, `IconAsset` and `RoleIcon` share.
+/// The parameters `Icon`, `IconAsset` and `RoleIcon` share.
 macro_rules! picture {
     (
         $(#[$doc:meta])*
@@ -394,15 +394,9 @@ macro_rules! picture {
     ) => {
         $(#[$doc])*
         ///
-        /// `color` is the tint: an icon only, an image ignores it. `content_scale` is how the
-        /// picture is laid into its box: an image only, an icon takes its design system's
-        /// optical size instead. Without it the picture is drawn `ContentScale::Fit`, whole
-        /// and in its own proportions; `ContentScale::FillBounds` stretches it to the box, as
-        /// CSS `object-fit: fill` does. `playback` is whether an animated GIF or WebP plays:
-        /// an image only. Without it the picture plays as the file says; `Paused` holds the
-        /// first frame and `Once` the last one after a single run. `on_motion_finished` runs
-        /// once when the node's size motion comes to rest, and once when a `Once` or a
-        /// finite animation reaches its last frame.
+        /// `color` is the tint. `content_scale` and `playback` are ignored: they are an
+        /// `Image`'s, and an icon takes its design system's optical size and does not play.
+        /// `on_motion_finished` runs once when the node's size motion comes to rest.
         #[Composable(widget)]
         pub fn $name(
             $source: $source_ty,
@@ -423,9 +417,40 @@ macro_rules! picture {
     };
 }
 
-picture! {
-    /// A registered asset drawn as a picture. Compose's `Image`.
-    Image(asset_id: u32) = crate::ui::widgets::Image
+/// A registered asset drawn as a picture. Compose's `Image`.
+///
+/// `content_scale` is how the picture is laid into its box. Without it the picture is drawn
+/// `ContentScale::Fit`, whole and in its own proportions; `ContentScale::FillBounds`
+/// stretches it to the box, as CSS `object-fit: fill` does. `playback` is whether an animated
+/// GIF or WebP plays. Without it the picture plays as the file says; `Paused` holds the first
+/// frame and `Once` the last one after a single run. `color` is ignored: an [`Icon`] has a
+/// tint, an image has its own colours.
+///
+/// `on_error` hears that the picture could not be drawn, with the reason: the file is
+/// damaged or is not of the kind it was registered as, it has more than 100,000,000 pixels,
+/// or this platform does not read its kind. It is told once for each time the picture was
+/// registered, and also when it was refused before this image came. A picture that is drawn
+/// with a warning is no error, and neither is an id that was never registered.
+/// `on_motion_finished` runs once when the node's size motion comes to rest, and once when a
+/// `Once` or a finite animation reaches its last frame.
+#[Composable(widget)]
+pub fn Image(
+    asset_id: u32,
+    modifier: Modifier,
+    #[default(None::<::compose_rust::ui::Paint>)] color: impl Into<Option<Paint>>,
+    #[default(None::<::compose_rust::ui::ContentScale>)] content_scale: impl Into<Option<ContentScale>>,
+    #[default(None::<::compose_rust::ui::ImagePlayback>)] playback: impl Into<Option<ImagePlayback>>,
+    #[default(None::<fn(::compose_rust::ui::ImageFailure)>)] on_error: Option<
+        impl FnMut(ImageFailure) + 'static,
+    >,
+    #[default(None::<fn(::compose_rust::MotionFinished)>)] on_motion_finished: Option<
+        impl FnMut(MotionFinished) + 'static,
+    >,
+) {
+    let mut scope = crate::ui::widgets::Image(asset_id).modifier(modifier);
+    set!(scope; color, content_scale, playback);
+    set_some!(scope; on_error, on_motion_finished);
+    drop(scope);
 }
 
 picture! {

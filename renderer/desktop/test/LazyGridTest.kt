@@ -219,6 +219,7 @@ class LazyGridTest {
                 val index = asked.start + offset
                 add(Mutation.Create(box, WidgetKind.Box))
                 add(Mutation.SetProp(box, PropertyKind.ItemKey, PropertyValue.Text("key-$index")))
+                add(Mutation.SetProp(box, PropertyKind.ItemIndex, PropertyValue.Integer(index.toLong())))
                 add(Mutation.Create(box + 1, if (empty) WidgetKind.Box else WidgetKind.Text))
                 if (!empty) add(Mutation.SetProp(box + 1, PropertyKind.Text, PropertyValue.Text("item $index")))
                 add(Mutation.Insert(box, box + 1, 0))

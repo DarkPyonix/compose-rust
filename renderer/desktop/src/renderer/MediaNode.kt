@@ -67,6 +67,7 @@ import dev.darkpyonix.composerust.ui.node.Asset
 import dev.darkpyonix.composerust.ui.node.MEDIA_ASSET_LIMIT_BYTES
 import dev.darkpyonix.composerust.ui.node.Node
 import dev.darkpyonix.composerust.ui.node.NodeTable
+import dev.darkpyonix.composerust.ui.node.largePicture
 import kotlinx.coroutines.delay
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -648,7 +649,7 @@ private fun VideoSurface(
     }
     val fit = node.nodeRole(PropertyKind.ContentScale, ContentScale.entries.toTypedArray()) ?: ContentScale.Fit
     val poster = node.intProp(PropertyKind.VideoPoster)?.toInt()
-        ?.let { table.assets.asset(it) as? Asset.Raster }?.bitmap
+        ?.let { table.assets.asset(it) as? Asset.Raster }
     val surface = theme.color(ColorRole.SurfaceContainer).copy(alpha = 1f)
     var shownAt by remember { mutableLongStateOf(0L) }
     var visible by remember { mutableStateOf(true) }
@@ -678,9 +679,11 @@ private fun VideoSurface(
                 stateDescription = playback.state.name
             },
     ) {
-        val posterFrame = remember(poster) { poster?.let(::BitmapMediaFrame) }
+        val posterPixels = poster?.drawn
+        val posterFrame = remember(posterPixels) { posterPixels?.let(::BitmapMediaFrame) }
         val picture = playback.frame ?: posterFrame
-        Canvas(Modifier.fillMaxSize()) {
+        // A film that plays has no use for its poster's pixels, so they are not read then.
+        Canvas(Modifier.fillMaxSize().largePicture(poster.takeIf { playback.frame == null }, fit)) {
             if (picture == null) {
                 drawRect(surface)
             } else {

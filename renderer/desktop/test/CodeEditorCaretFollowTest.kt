@@ -4,6 +4,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
@@ -12,6 +13,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.runComposeUiTest
@@ -28,6 +30,7 @@ import dev.darkpyonix.composerust.protocol.Modifier as ProtocolModifier
 import dev.darkpyonix.composerust.protocol.Mutation
 import dev.darkpyonix.composerust.protocol.PropertyKind
 import dev.darkpyonix.composerust.protocol.PropertyValue
+import dev.darkpyonix.composerust.protocol.RevealAlign
 import dev.darkpyonix.composerust.protocol.Theme
 import dev.darkpyonix.composerust.protocol.WidgetKind
 import dev.darkpyonix.composerust.runtime.ComposeRustContent
@@ -50,6 +53,9 @@ private const val ON_SCROLLED = 72L
 private const val ROW = 20f
 private const val VIEW_HEIGHT = 210f
 private const val SHOWN = 10
+
+/** The caret is drawn inside its row, so it may start or end this far from the row's edge. */
+private const val EDGE = 3f
 
 /** Three times the lines the view shows. */
 private val DOCUMENT = (0 until 3 * SHOWN).joinToString("\n") { "line $it" }
@@ -144,8 +150,16 @@ class CodeEditorCaretFollowTest {
             for (line in 1 until SHOWN - 2) press(Key.DirectionDown, line)
             assertEquals(emptyList(), scrolls(), "$path: a move inside the view scrolled it")
 
-            // Past the bottom, and on to twice the lines the view shows.
-            for (line in SHOWN - 2..2 * SHOWN) press(Key.DirectionDown, line)
+            // Past the bottom, and on to twice the lines the view shows. Each step scrolls the
+            // least that shows the line, which leaves it on the view's bottom edge.
+            for (line in SHOWN - 2..2 * SHOWN) {
+                val before = scrolls().size
+                press(Key.DirectionDown, line)
+                if (scrolls().size > before) {
+                    val end = caret().let { it.y + it.height }
+                    assertEquals(boxBottom, end, EDGE, "$path: line $line is not on the bottom edge it was scrolled to")
+                }
+            }
             assertTrue(scrolls().isNotEmpty(), "$path: the view never followed the caret down")
 
             // One line up is still inside the view: it does not scroll.
@@ -154,7 +168,105 @@ class CodeEditorCaretFollowTest {
             assertEquals(before, scrolls().size, "$path: a move up inside the view scrolled it")
 
             // Up past the top, back to the first line.
-            for (line in 2 * SHOWN - 2 downTo 0) press(Key.DirectionUp, line)
+            var atTop = 0
+            for (line in 2 * SHOWN - 2 downTo 0) {
+                val seen = scrolls().size
+                press(Key.DirectionUp, line)
+                if (scrolls().size > seen) {
+                    atTop++
+                    assertEquals(boxTop, caret().y, EDGE, "$path: line $line is not on the top edge it was scrolled to")
+                }
+            }
+            assertTrue(atTop > 0, "$path: the view never followed the caret up")
+        }
+    }
+
+    /**
+     * New lines sent as text alone, as a soft keyboard sends them, until the caret is past the
+     * last line the view showed. The caret's line stays in view, with no key ever pressed.
+     */
+    @Test
+    fun fr38_text_without_a_key_keeps_the_whole_caret_line_in_view() {
+        defaultCodeEditorPath = CodeEditorPath.Windowed
+        runComposeUiTest {
+            val connection = FakeHostConnection(editor())
+            val host = show(connection)
+            val model = host().table.node(EDITOR)!!.code!!
+            val box = onNodeWithTag(nodeTestTag(EDITOR)).getUnclippedBoundsInRoot()
+            val field = onNodeWithTag(CODE_EDITOR_FIELD_TAG, useUnmergedTree = true)
+            field.requestFocus()
+            waitForIdle()
+            connection.scheduleFrame(listOf(Mutation.SetSelection(EDITOR, 0, 0, 0, 0, 0)))
+            host().renderFrame(0L)
+            waitForIdle()
+            for (line in 1..2 * SHOWN) {
+                field.performTextInput("\n")
+                waitForIdle()
+                assertEquals(line, model.selection.caret.line, "the caret is not on line $line")
+                val rect = connection.nodeEvents.filterIsInstance<HostEvent.CaretRect>().last()
+                assertEquals(line, rect.line, "the caret on line $line was not reported")
+                assertTrue(
+                    rect.y >= box.top.value - 0.5f && rect.y + rect.height <= box.bottom.value + 0.5f,
+                    "line $line is at ${rect.y} to ${rect.y + rect.height}, outside the editor's ${box.top} to ${box.bottom}",
+                )
+            }
+        }
+    }
+
+    /**
+     * The view is scrolled so far from the caret that the field holds none of its lines, and
+     * text comes with no key event. It goes in at the caret, over what was selected, and the
+     * view comes back to it.
+     */
+    @Test
+    fun fr38_text_without_a_key_goes_in_at_a_caret_scrolled_far_away() {
+        defaultCodeEditorPath = CodeEditorPath.Windowed
+        val lines = List(600) { "  line $it" }
+        runComposeUiTest {
+            val connection = FakeHostConnection(
+                editor(Mutation.SetProp(EDITOR, PropertyKind.Text, PropertyValue.Text(lines.joinToString("\n")))),
+            )
+            val host = show(connection)
+            val model = host().table.node(EDITOR)!!.code!!
+            val box = onNodeWithTag(nodeTestTag(EDITOR)).getUnclippedBoundsInRoot()
+            val field = onNodeWithTag(CODE_EDITOR_FIELD_TAG, useUnmergedTree = true)
+            field.requestFocus()
+            waitForIdle()
+            fun send(mutation: Mutation) {
+                connection.scheduleFrame(listOf(mutation))
+                host().renderFrame(0L)
+                waitForIdle()
+            }
+            fun text() = (0 until model.document.lineCount).map { model.document.line(it).toString() }
+            fun farAway() {
+                send(Mutation.RevealRange(EDITOR, model.document.version, 500, 0, 500, 0, RevealAlign.Top))
+                val shown = field.fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+                assertTrue("line 500" in shown && "line 1\n" !in shown, "the field still holds the caret's line")
+            }
+
+            // Over the word "line" on line 1.
+            send(Mutation.SetSelection(EDITOR, model.document.version, 1, 2, 1, 6))
+            farAway()
+            field.performTextInput("row")
+            waitForIdle()
+            val replaced = lines.toMutableList().also { it[1] = "  row 1" }
+            assertEquals(replaced, text(), "the text did not replace the selection")
+            assertEquals(CodePosition(1, 5), model.selection.caret)
+            val rect = connection.nodeEvents.filterIsInstance<HostEvent.CaretRect>().last()
+            assertEquals(1, rect.line, "the view did not come back to the caret")
+            assertTrue(rect.y >= box.top.value - 0.5f && rect.y + rect.height <= box.bottom.value + 0.5f, "$rect is outside $box")
+
+            // A new line keeps the indentation of the line it splits, and the field goes on.
+            farAway()
+            field.performTextInput("\n")
+            waitForIdle()
+            field.performTextInput("x")
+            waitForIdle()
+            val split = replaced.toMutableList().also {
+                it[1] = "  row"
+                it.add(2, "  x 1")
+            }
+            assertEquals(split, text(), "the new line is not at the caret")
         }
     }
 

@@ -40,14 +40,17 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
+import dev.darkpyonix.composerust.protocol.AssetKind
 import dev.darkpyonix.composerust.protocol.ContentScale
 import dev.darkpyonix.composerust.protocol.ImagePlayback
 import java.nio.ByteBuffer
+import kotlinx.coroutines.withContext
 import org.aomedia.avif.android.AvifDecoder
 
 /**
@@ -60,8 +63,76 @@ import org.aomedia.avif.android.AvifDecoder
  */
 typealias VectorDocument = SvgDocument
 
-internal fun decodeRasterAsset(bytes: ByteArray): ImageBitmap? =
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+/** The picture in [bytes] with [least] pixels of a side, a power of two, made one, or more where Android could not draw it. */
+internal fun decodeRasterAsset(bytes: ByteArray, least: Int = 1): ImageBitmap? {
+    val header = headerOf(bytes) ?: return null
+    return decodedToDraw(header.width, header.height, least) { sample ->
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+    }?.asImageBitmap()
+}
+
+/**
+ * The most bytes a bitmap may take to be drawn. Android throws from the drawing of a larger
+ * one, which nothing in the application can catch, so it would end the application. The limit
+ * is 100 MB up to Android 10 and 150 MB or more in later versions; the lowest is used on all,
+ * so a picture looks the same on every version.
+ */
+internal const val LARGEST_DRAWN_BYTES = 100 * 1024 * 1024
+
+/** How many pixels of a side become one, a power of two, for a picture that size to be drawn. */
+private fun sampleFor(width: Int, height: Int): Int {
+    var sample = 1
+    while ((width / sample).toLong() * (height / sample) * 4 > LARGEST_DRAWN_BYTES) sample *= 2
+    return sample
+}
+
+/**
+ * What [decode] reads of a picture of [width] by [height], with as few pixels left out as lets
+ * Android draw it. Some pictures take more than the four bytes a pixel reckoned with, so what
+ * came out is measured, and read again smaller where it is still too large.
+ */
+private inline fun decodedToDraw(width: Int, height: Int, least: Int = 1, decode: (sample: Int) -> Bitmap?): Bitmap? {
+    var sample = maxOf(least, sampleFor(width, height))
+    while (sample <= LARGEST_SAMPLE) {
+        val bitmap = decode(sample) ?: return null
+        if (bitmap.byteCount <= LARGEST_DRAWN_BYTES) return bitmap
+        bitmap.recycle()
+        sample *= 2
+    }
+    return null
+}
+
+private const val LARGEST_SAMPLE = 1 shl 16
+
+/** The size a PNG, JPEG, WebP or GIF says it has, read without its pixels. */
+private fun headerOf(bytes: ByteArray): IntSize? {
+    val header = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, header)
+    return if (header.outWidth > 0 && header.outHeight > 0) IntSize(header.outWidth, header.outHeight) else null
+}
+
+/** The size of the picture in [bytes] as it is drawn, read without its pixels. `BitmapFactory` does not turn a picture. */
+internal fun rasterSizeOf(bytes: ByteArray): IntSize? = headerOf(bytes)
+
+/** The size an AVIF says it has. libavif reads the address of the bytes, so they go in a buffer outside the heap. */
+private fun avifHeaderOf(bytes: ByteArray): IntSize? {
+    val encoded = ByteBuffer.allocateDirect(bytes.size).put(bytes)
+    encoded.rewind()
+    val info = AvifDecoder.Info()
+    return if (AvifDecoder.getInfo(encoded, bytes.size, info)) IntSize(info.width, info.height) else null
+}
+
+/**
+ * How many pixels the picture in [bytes] has, of which [bitmap] may hold fewer
+ * ([decodedToDraw]). A decoder that turned the picture as its file asks has its sides the
+ * other way round from the header.
+ */
+internal fun pixelSizeOf(kind: AssetKind, bytes: ByteArray, bitmap: ImageBitmap): IntSize {
+    val decoded = IntSize(bitmap.width, bitmap.height)
+    val header = (if (kind == AssetKind.Avif) avifHeaderOf(bytes) else headerOf(bytes)) ?: return decoded
+    val turned = (header.width > header.height) != (decoded.width > decoded.height)
+    return if (turned) IntSize(header.height, header.width) else header
+}
 
 /**
  * A GIF or a WebP with more than one frame, as a picture the renderer plays; null for one
@@ -82,11 +153,15 @@ internal fun decodeAnimatedAsset(bytes: ByteArray, warn: (String) -> Unit): Anim
         }
         return null
     }
-    val drawable = ImageDecoder.decodeDrawable(ImageDecoder.createSource(ByteBuffer.wrap(bytes)))
-    if (drawable !is AnimatedImageDrawable) return null
+    val drawable = decodeMoving(bytes) ?: return null
     val first = decodeRasterAsset(bytes) ?: return null
-    return DrawablePicture(first, drawable)
+    return DrawablePicture(first, bytes, drawable)
 }
+
+private fun decodeMoving(bytes: ByteArray): AnimatedImageDrawable? =
+    ImageDecoder.decodeDrawable(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
+        decoder.setTargetSampleSize(sampleFor(info.size.width, info.size.height))
+    } as? AnimatedImageDrawable
 
 /**
  * An animated picture Android plays itself.
@@ -94,21 +169,39 @@ internal fun decodeAnimatedAsset(bytes: ByteArray, warn: (String) -> Unit): Anim
  * The drawable keeps its own clock and cannot be moved to a frame, so holding the first
  * frame (for `Paused` and reduced motion) draws the first frame as a still instead, and a
  * picture off screen is stopped where it is. `Once` sets the drawable to a single run.
+ *
+ * One drawable is one clock, so each place that shows the picture has a drawable of its own:
+ * a place that is stopped or done leaves the others playing.
  */
 private class DrawablePicture(
     override val first: ImageBitmap,
-    private val drawable: AnimatedImageDrawable,
+    private val bytes: ByteArray,
+    registered: AnimatedImageDrawable,
 ) : AnimatedPicture {
-    private val fileRepeats = drawable.repeatCount
+    private val fileRepeats = registered.repeatCount
+
+    /** What registering the picture decoded, for the first place that shows it. */
+    private var unused: AnimatedImageDrawable? = registered
+
+    private fun takeUnused(): AnimatedImageDrawable? = unused.also { unused = null }
 
     @Composable
     override fun rememberPlayer(run: AnimationRun, onFinished: () -> Unit): AnimationPlayer {
         val ticks = remember(this) { mutableLongStateOf(0L) }
         val playing = remember(this) { mutableStateOf(false) }
         val finished by rememberUpdatedState(onFinished)
-        DisposableEffect(this) {
+        val decodesIn = LocalImageDecoding.current
+        // The first frame is drawn as a still until this place's drawable is there. A file that
+        // cannot be read again stays that still.
+        val own by produceState<AnimatedImageDrawable?>(null, this) {
+            value = takeUnused() ?: withContext(decodesIn) { runCatching { decodeMoving(bytes) }.getOrNull() }
+        }
+        DisposableEffect(own) {
+            val drawable = own ?: return@DisposableEffect onDispose {}
             val callback = object : Animatable2.AnimationCallback() {
                 override fun onAnimationEnd(ended: Drawable?) {
+                    // Stopped by this place, out of view or held, is not the end of the run.
+                    if (!playing.value) return
                     playing.value = false
                     finished()
                 }
@@ -119,11 +212,12 @@ private class DrawablePicture(
                 drawable.stop()
             }
         }
-        LaunchedEffect(this, run.playback, run.holdsFirstFrame, run.advances) {
+        LaunchedEffect(own, run.playback, run.holdsFirstFrame, run.advances) {
+            val drawable = own ?: return@LaunchedEffect
             drawable.repeatCount = if (run.playback == ImagePlayback.Once) 0 else fileRepeats
             if (!run.advances) {
-                drawable.stop()
                 playing.value = false
+                drawable.stop()
                 return@LaunchedEffect
             }
             drawable.start()
@@ -137,7 +231,8 @@ private class DrawablePicture(
         return remember(this, run.holdsFirstFrame) {
             object : AnimationPlayer {
                 override fun DrawScope.drawFrame(scale: ContentScale) {
-                    if (run.holdsFirstFrame) {
+                    val drawable = own
+                    if (run.holdsFirstFrame || drawable == null) {
                         drawBitmapScaled(first, scale)
                         return
                     }
@@ -178,10 +273,14 @@ internal fun installAndroidAvif() {
     platformAvifDecoder = if (Build.VERSION.SDK_INT >= 31) {
         { bytes ->
             try {
-                ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, _, _ ->
-                    // Software, so the pixels can be read and drawn anywhere, like a PNG's.
-                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                }.asImageBitmap()
+                // The size is not known before the decoder has read the header.
+                decodedToDraw(1, 1) { sample ->
+                    ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
+                        // Software, so the pixels can be read and drawn anywhere, like a PNG's.
+                        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                        decoder.setTargetSampleSize(maxOf(sample, sampleFor(info.size.width, info.size.height)))
+                    }
+                }?.asImageBitmap()
             } catch (unreadable: java.io.IOException) {
                 null
             }
@@ -195,8 +294,14 @@ internal fun installAndroidAvif() {
         encoded.rewind()
         val info = AvifDecoder.Info()
         if (AvifDecoder.getInfo(encoded, bytes.size, info)) {
-            val bitmap = Bitmap.createBitmap(info.width, info.height, Bitmap.Config.ARGB_8888)
-            if (AvifDecoder.decode(encoded, bytes.size, bitmap)) bitmap.asImageBitmap() else null
+            // libavif scales what it read to the bitmap it is given.
+            decodedToDraw(info.width, info.height) { sample ->
+                Bitmap.createBitmap(
+                    (info.width / sample).coerceAtLeast(1),
+                    (info.height / sample).coerceAtLeast(1),
+                    Bitmap.Config.ARGB_8888,
+                ).takeIf { AvifDecoder.decode(encoded, bytes.size, it) }
+            }?.asImageBitmap()
         } else {
             null
         }
@@ -204,6 +309,13 @@ internal fun installAndroidAvif() {
 }
 
 internal fun decodeVectorAsset(bytes: ByteArray): VectorDocument? = SvgDocument.parse(bytes)
+
+/**
+ * Not read here: Android's typefaces are made from a file, so the font would be copied out of the
+ * program whatever it was named by. The Host sends this renderer the bytes.
+ */
+@Suppress("UNUSED_PARAMETER")
+internal fun decodeStaticFontAsset(address: Long, length: Int): StaticFontRead = StaticFontRead.Unsupported
 
 /**
  * Reads a font file into a family, through a file because that is the only door Android

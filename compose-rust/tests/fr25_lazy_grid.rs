@@ -40,7 +40,12 @@ fn fr25_a_grid_composes_the_window_it_is_asked_for_and_nothing_else() {
             .dispatch(HostEvent::new(
                 grid,
                 handler,
-                EventPayload::RangeRequested { start, count },
+                EventPayload::RangeRequested {
+                    start,
+                    count,
+                    first_visible: start,
+                    focused: None,
+                },
             ))
             .expect("the event is accepted");
         tree.apply(batch);
