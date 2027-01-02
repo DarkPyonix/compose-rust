@@ -2182,11 +2182,20 @@ fn fr92_android_web_screen_activity_is_declared_in_its_own_process() {
         None,
         "a second build changes nothing"
     );
+    assert!(
+        declared.contains(WEB_SCREEN_SERVICE),
+        "the service the screen holds the application's process with"
+    );
     assert_eq!(
         renderer_dir::with_web_screen_activity("<manifest />", true),
         None
     );
 }
+
+/// Without a process of its own, so it runs in the application's.
+const WEB_SCREEN_SERVICE: &str = "<service
+            android:name=\"dev.darkpyonix.composerust.ui.platform.WebScreenOpenerService\"
+            android:exported=\"false\" />";
 
 /// The device test declares the Activity itself, having no build script, so what it runs has to
 /// be what an application gets.
@@ -2199,12 +2208,9 @@ fn fr92_the_device_test_declares_the_web_screen_as_an_application_does() {
         let end = at + manifest[at..].find("/>").unwrap();
         manifest[open..end].to_owned()
     };
-    assert_eq!(
-        activity(include_str!(
-            "../../renderer/android/webview/probe/src/AndroidManifest.xml"
-        )),
-        activity(&declared)
-    );
+    let probe = include_str!("../../renderer/android/webview/probe/src/AndroidManifest.xml");
+    assert_eq!(activity(probe), activity(&declared));
+    assert!(probe.contains(WEB_SCREEN_SERVICE));
 }
 
 /// Without the feature there is no way to ask for a web screen and no Activity to show one,
