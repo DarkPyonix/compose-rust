@@ -13,7 +13,7 @@ use compose_rust::{Key, KeyEvent, Modifiers};
 const EVENTS: &[u8] = include_bytes!("vectors/events.bin");
 
 /// Where the hover sits in the event vector, and its length.
-const HOVER_AT: usize = 407;
+const HOVER_AT: usize = 415;
 const HOVER_LEN: usize = 52;
 
 fn hovered(phase: HoverPhase, modifiers: u32, x_dp: f32, y_dp: f32) -> EventPayload<'static> {

@@ -154,6 +154,7 @@ import dev.darkpyonix.composerust.foundation.HostImage
 import dev.darkpyonix.composerust.foundation.HostTimePicker
 import dev.darkpyonix.composerust.foundation.HostLazyColumn
 import dev.darkpyonix.composerust.foundation.HostLazyRow
+import dev.darkpyonix.composerust.foundation.NO_FOCUSED_ITEM
 import dev.darkpyonix.composerust.foundation.HostMenu
 import dev.darkpyonix.composerust.foundation.HostPopover
 import dev.darkpyonix.composerust.foundation.HostNativeView
@@ -189,8 +190,8 @@ import dev.darkpyonix.composerust.ui.overflow
 import dev.darkpyonix.composerust.ui.paintProp
 import dev.darkpyonix.composerust.ui.textStyle
 import dev.darkpyonix.composerust.ui.motionFinishedListener
-import dev.darkpyonix.composerust.ui.afterLeadingOffset
-import dev.darkpyonix.composerust.ui.leadingOffset
+import dev.darkpyonix.composerust.ui.placed
+import dev.darkpyonix.composerust.ui.placementCount
 import dev.darkpyonix.composerust.ui.toComposeModifier
 import dev.darkpyonix.composerust.ui.verticalAlignment
 import dev.darkpyonix.composerust.ui.verticalArrangement
@@ -289,11 +290,15 @@ fun RenderNode(
     // Outside everything else the node has, so the larger area is centred on the box the
     // node is drawn in and its neighbours are laid out against that box as before.
     //
-    // An offset the node's modifiers start with goes outside all of it. What the node listens
+    // What the node's modifiers start with that says where it is goes outside all of it: its
+    // offset, and the transform of a node that is turned or scaled. What the node listens
     // with, where it takes focus, what it draws round itself and where assistive technology
     // finds it are then the box it is drawn in, wherever each of them goes in the chain.
+    val placement = ownModifiers.placementCount()
+    val roundWidthUp = node.widget == WidgetKind.Text
     val profiled = measured.behindModal(behind).then(holdsFocus).sticky(node)
-        .leadingOffset(ownModifiers).minTouchTarget(node, dispatcher)
+        .placed(ownModifiers, placement, nodeId, dispatcher, theme, roundWidthUp) { table.animations.animated(nodeId) }
+        .minTouchTarget(node, dispatcher)
     // A container that was given an `OnClick` is a button. One that was not is left
     // exactly as it was: no focus stop, no semantics, no pointer handling.
     // A node that also carries the `Clickable` modifier is already pressable there, once.
@@ -429,7 +434,7 @@ fun RenderNode(
     val pressScale = if (pressable) remember(nodeId) { PressScale() } else null
     val chain = requested
         .then(
-            ownModifiers.afterLeadingOffset().toComposeModifier(
+            (if (placement == 0) ownModifiers else ownModifiers.drop(placement)).toComposeModifier(
                 nodeId,
                 dispatcher,
                 theme,
@@ -442,7 +447,7 @@ fun RenderNode(
                 allowPadding = node.widget != WidgetKind.TextField,
                 pointerEvents = pointerEvents,
                 motionFinished = motionFinished,
-                roundWidthUp = node.widget == WidgetKind.Text,
+                roundWidthUp = roundWidthUp,
                 pressScale = pressScale,
             ),
         )
@@ -1188,6 +1193,8 @@ private fun rememberHostScrollState(node: Node, dispatcher: EventDispatcher): Sc
                             handlerId,
                             offsetDp.toBits(),
                             maxDp.toBits(),
+                            firstVisible = 0,
+                            focused = NO_FOCUSED_ITEM,
                         ),
                     )
                 }

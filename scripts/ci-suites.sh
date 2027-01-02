@@ -17,6 +17,10 @@
 #            and runs in `all`; its timing jobs and steps fail nothing, so they run only when
 #            asked for. `measure` selects test_windows_resize, and with it the Windows kit it
 #            resizes, and turns its metrics input on.
+#   count_drags  the window-pin probe's real drags three times on each Windows Server, side by
+#            side, for counting a fault that comes now and then. It selects test_windows_resize
+#            and its kit; each round is the same gate, and any fault fails the run. Without it
+#            the drags run once.
 #   owner_checks  the owner-checks sample alone, built on the desktop by test_samples, which
 #            uploads it as owner-checks-<os> downloads for the hand checks before a release.
 #            With all or test_samples in the same list it narrows nothing.
@@ -35,7 +39,8 @@
 #            windows_static_kit with it. `all,measure` is every job with the timings on.
 #
 # Prints one `name=true` or `name=false` line per job, then `measure=true` or `measure=false`
-# (whether the timings were asked for), then `samples=` (the samples test_samples builds, empty
+# (whether the timings were asked for), `drag_rounds=` (the rounds of the real drags, a JSON
+# list), then `samples=` (the samples test_samples builds, empty
 # for all of them) and `samples_desktop_only=` (whether it skips Android, iOS and the web), for
 # $GITHUB_OUTPUT. An unknown name is an
 # error rather than a run that quietly checks less than was asked for.
@@ -89,6 +94,7 @@ is_selected() { case "$selected" in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 is_report_only() { case " ${report_only[*]} " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 
 measuring=false
+drag_rounds='[1]'
 # Whether test_samples was asked for in full (by all or by name) or only for the owner checks.
 samples_full=false
 owner_checks=false
@@ -116,11 +122,15 @@ for name in "${names[@]}"; do
             measuring=true
             for job in "${measure[@]}"; do select_job "$job"; done
             ;;
+        count_drags)
+            drag_rounds='[1,2,3]'
+            select_job test_windows_resize
+            ;;
         *)
             known=0
             for job in "${jobs[@]}"; do [[ "$job" == "$name" ]] && known=1; done
             if [[ "$known" == 0 ]]; then
-                echo "ci-suites: '$name' is not a suite (all, fast, measure, owner_checks, memory_report, publish_schema_renderer) or a ci.yml job: ${jobs[*]}" >&2
+                echo "ci-suites: '$name' is not a suite (all, fast, measure, count_drags, owner_checks, memory_report, publish_schema_renderer) or a ci.yml job: ${jobs[*]}" >&2
                 exit 1
             fi
             [[ "$name" == test_samples ]] && samples_full=true
@@ -137,6 +147,7 @@ for job in "${jobs[@]}"; do
     if is_selected "$job"; then echo "$job=true"; else echo "$job=false"; fi
 done
 echo "measure=$measuring"
+echo "drag_rounds=$drag_rounds"
 if [[ "$owner_checks" == true && "$samples_full" == false ]]; then
     echo "samples=owner-checks"
     echo "samples_desktop_only=true"

@@ -4,16 +4,15 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
-import dev.darkpyonix.composerust.design.CaptionTitlePlacement
 import dev.darkpyonix.composerust.design.HostPlatform
-import dev.darkpyonix.composerust.design.platformCaption
-import dev.darkpyonix.composerust.design.resolveTheme
 import dev.darkpyonix.composerust.protocol.ColorScheme
 import dev.darkpyonix.composerust.protocol.DesignSystem
+import dev.darkpyonix.composerust.protocol.Modifier as ProtocolModifier
 import dev.darkpyonix.composerust.protocol.Mutation
 import dev.darkpyonix.composerust.protocol.PropertyKind
 import dev.darkpyonix.composerust.protocol.PropertyValue
@@ -148,84 +147,20 @@ class BarTitleTest {
     }
 
     /**
-     * Platform decides whether the bar draws its title: macOS hands it to the system caption
-     * under every design system, and every other platform keeps it in the bar.
+     * Whatever the desktop and the design system, the bar draws its title once: the row the
+     * macOS window buttons sit in is the bar, and nothing else there says the window's name.
      */
     @Test
-    fun fr30_2_platform_caption_title_placement_follows_platform() {
-        for (platform in HostPlatform.entries) {
-            val expected = if (platform == HostPlatform.MacOs) {
-                CaptionTitlePlacement.SystemCaption
-            } else {
-                CaptionTitlePlacement.Bar
-            }
-            for (system in DesignSystem.entries) {
-                val theme = resolveTheme(
-                    theme = Theme(system, system, ColorScheme.Light, adaptive = false),
-                    platform = platform,
-                    systemDark = false,
-                )
-                assertEquals(
-                    expected,
-                    platformCaption(theme).titlePlacement,
-                    "$system on $platform reported wrong caption title placement",
-                )
-            }
-        }
-    }
-
-    /**
-     * With the same caption height, macOS omits the title node from the bar and Windows draws
-     * it in the bar, regardless of whether Cupertino or Fluent 2 is selected.
-     */
-    @Test
-    fun fr30_2_macos_omits_bar_title_and_windows_draws_it_for_cupertino_and_fluent() {
-        for (system in listOf(DesignSystem.Cupertino, DesignSystem.Fluent)) {
-            withPlatform(HostPlatform.MacOs) {
-                runComposeUiTest {
-                    setContent {
-                        CompositionLocalProvider(LocalFrameRequests provides frames) {
-                            ComposeRustContent(
-                                rememberComposeRustHost(FakeHostConnection(batch(system))),
-                                caption = WindowCaption(height = 40.dp, buttonsWidth = 0.dp),
-                            )
-                        }
-                    }
-                    onNodeWithText(TITLE).assertDoesNotExist()
-                    onNodeWithText("Share").assertIsDisplayed()
-                }
-            }
-            withPlatform(HostPlatform.Windows) {
-                runComposeUiTest {
-                    setContent {
-                        CompositionLocalProvider(LocalFrameRequests provides frames) {
-                            ComposeRustContent(
-                                rememberComposeRustHost(FakeHostConnection(batch(system))),
-                                caption = WindowCaption(height = 40.dp, buttonsWidth = 0.dp),
-                            )
-                        }
-                    }
-                    onNodeWithText(TITLE).assertIsDisplayed()
-                    onNodeWithText("Share").assertIsDisplayed()
-                }
-            }
-        }
-    }
-
-    /**
-     * On Windows and Linux, Cupertino and Liquid Glass windows have no system caption to carry
-     * the title, so the bar draws the title itself.
-     */
-    @Test
-    fun fr30_2_windows_and_linux_draw_bar_title_for_apple_design_systems() {
+    fun fr30_2_the_bar_draws_its_title_on_every_desktop() {
         val platforms = listOf(
+            HostPlatform.MacOs,
             HostPlatform.Windows,
             HostPlatform.LinuxGnome,
             HostPlatform.LinuxKde,
             HostPlatform.LinuxOther,
         )
         for (platform in platforms) {
-            for (system in listOf(DesignSystem.Cupertino, DesignSystem.LiquidGlass)) {
+            for (system in listOf(DesignSystem.Cupertino, DesignSystem.LiquidGlass, DesignSystem.Fluent)) {
                 withPlatform(platform) {
                     runComposeUiTest {
                         setContent {
@@ -236,11 +171,45 @@ class BarTitleTest {
                                 )
                             }
                         }
+                        val titles = onAllNodesWithText(TITLE).fetchSemanticsNodes().size
+                        assertEquals(1, titles, "$system on $platform draws the title $titles times")
                         onNodeWithText(TITLE).assertIsDisplayed()
                         onNodeWithText("Share").assertIsDisplayed()
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * A weighted spacer pushes the actions to the far end beside a centred title too, which is
+     * where a macOS bar that now draws its title had them.
+     */
+    @Test
+    fun fr30_2_a_weighted_spacer_pushes_the_actions_past_a_centred_title() = withPlatform(HostPlatform.MacOs) {
+        runComposeUiTest {
+            val spacer = 4
+            val initial = batch(DesignSystem.Cupertino) + listOf(
+                Mutation.Create(spacer, WidgetKind.Box),
+                Mutation.SetModifier(spacer, 0, ProtocolModifier.Weight(1f)),
+                Mutation.Insert(BAR, spacer, 0),
+            )
+            setContent {
+                CompositionLocalProvider(LocalFrameRequests provides frames) {
+                    ComposeRustContent(
+                        rememberComposeRustHost(FakeHostConnection(initial)),
+                        caption = WindowCaption(height = 40.dp, buttonsWidth = 0.dp),
+                    )
+                }
+            }
+            val bar = onNodeWithTag(nodeTestTag(BAR)).getBoundsInRoot()
+            val title = onNodeWithText(TITLE).getBoundsInRoot()
+            val action = onNodeWithTag(nodeTestTag(ACTION)).getBoundsInRoot()
+            assertTrue(
+                action.left > title.right && (bar.right - action.right).value < 40f,
+                "the action is at ${action.left} to ${action.right}, the title ends at " +
+                    "${title.right} and the bar at ${bar.right}",
+            )
         }
     }
 
@@ -260,28 +229,6 @@ class BarTitleTest {
                 }
             }
             onNodeWithText(TITLE).assertIsDisplayed()
-        }
-    }
-
-    /**
-     * The opening bar's title is reported to the platform window via `onCaptionTitle` so the
-     * system caption displays the bar's title even when the bar omits it.
-     */
-    @Test
-    fun fr30_2_opening_bar_title_propagates_to_caption_title_callback() = withPlatform(HostPlatform.MacOs) {
-        runComposeUiTest {
-            val reported = mutableListOf<String>()
-            setContent {
-                CompositionLocalProvider(LocalFrameRequests provides frames) {
-                    ComposeRustContent(
-                        rememberComposeRustHost(FakeHostConnection(batch(DesignSystem.Cupertino))),
-                        caption = WindowCaption(height = 40.dp, buttonsWidth = 0.dp),
-                        onCaptionTitle = { reported += it },
-                    )
-                }
-            }
-            waitForIdle()
-            assertTrue(reported.lastOrNull() == TITLE, "expected caption title $TITLE, got $reported")
         }
     }
 }

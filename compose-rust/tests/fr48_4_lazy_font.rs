@@ -1,7 +1,8 @@
 //! Fonts set aside on the Host: `lazy_asset` hands out the id `asset` would, the bytes stay
-//! here, and the Renderer's `AssetWanted(id)` is answered with the `RegisterAsset` that
+//! here, and the Renderer's `AssetWanted(id)` is answered with the registration that
 //! carries them on the next batch.
 
+use compose_rust::asset::StaticBytes;
 use compose_rust::protocol::{
     HostEvent, Mutation, ProtocolError, decode_batch, decode_event, encode_event,
 };
@@ -35,6 +36,18 @@ fn Screen() {
     });
 }
 
+static REGISTERED_FIRST: &[u8] = b"\x00\x01\x00\x00fr48-4 registered before it was set aside";
+static SET_ASIDE_FIRST: &[u8] = b"\x00\x01\x00\x00fr48-4 set aside before it was registered";
+
+/// The font file a `RegisterStaticFont` names, found by its address among the ones here.
+fn font_at(font: StaticBytes, known: &[&'static [u8]]) -> Vec<u8> {
+    known
+        .iter()
+        .find(|bytes| StaticBytes::new(bytes) == font)
+        .expect("the address is one of this file's fonts")
+        .to_vec()
+}
+
 /// The registrations a batch carries, as (id, kind, bytes).
 fn registrations(batch: &[u8]) -> Vec<(u32, AssetKind, Vec<u8>)> {
     decode_batch(batch)
@@ -46,6 +59,11 @@ fn registrations(batch: &[u8]) -> Vec<(u32, AssetKind, Vec<u8>)> {
                 kind,
                 bytes,
             } => Some((*asset_id, *kind, bytes.to_vec())),
+            Mutation::RegisterStaticFont { asset_id, font } => Some((
+                *asset_id,
+                AssetKind::Font,
+                font_at(*font, &[SUBSET, FULL, REGISTERED_FIRST, SET_ASIDE_FIRST]),
+            )),
             _ => None,
         })
         .collect()
@@ -119,7 +137,7 @@ fn fr48_4_lazy_face_bytes_stay_on_the_host() {
     );
 }
 
-/// The Renderer's request is answered with the existing `RegisterAsset`, under the id the
+/// The Renderer's request is answered with one registration, under the id the
 /// lists name, with the bytes set aside, on the batch the request returns. It goes once.
 #[test]
 fn fr48_4_asset_wanted_registers_the_set_aside_face_on_the_next_batch() {
@@ -223,8 +241,6 @@ fn fr48_4_a_released_lazy_face_is_sent_again_when_wanted() {
 /// registered already, and where they are not, an id `asset` then registers them under.
 #[test]
 fn fr48_4_lazy_asset_gives_the_id_asset_would() {
-    static REGISTERED_FIRST: &[u8] = b"\x00\x01\x00\x00fr48-4 registered before it was set aside";
-    static SET_ASIDE_FIRST: &[u8] = b"\x00\x01\x00\x00fr48-4 set aside before it was registered";
     let mut host = ComposeHost::with_content(Screen);
     host.rebuild().expect("the first batch encodes");
 
@@ -329,9 +345,9 @@ fn fr10_lazy_asset_font_ref_round_trips() {
     // web view's 568 and the power mode's 20.
     assert_eq!(
         events.len(),
-        2062 + 20 + 20 + 16 + 44 + 40 + 40 + 40 + 568 + 20 + 47
+        2070 + 20 + 20 + 16 + 44 + 40 + 40 + 40 + 568 + 20 + 47 + 43
     );
-    assert_eq!(decode_event(&events[2062..2082]), Ok(asset_wanted(42)));
+    assert_eq!(decode_event(&events[2070..2090]), Ok(asset_wanted(42)));
 
     let mut long = Vec::new();
     encode_event(&asset_wanted(42), &mut long).unwrap();

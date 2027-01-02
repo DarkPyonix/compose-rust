@@ -16,7 +16,7 @@ use std::sync::Arc;
 /// so which side is non-zero follows the platform: `leading` on macOS, where the system
 /// draws its traffic lights, and `trailing` on Windows (three 46 dp buttons, 138 dp) and on
 /// a Linux window whose buttons the Renderer draws (the desktop's own set). `top` is the
-/// caption's height. All three are zero where the window has no caption to share.
+/// caption's height. These three are zero where the window has no caption to share.
 ///
 /// `bottom` is the room the system keeps at the bottom edge: the navigation bar or gesture
 /// handle on Android and the home indicator on iOS. A desktop window has none, so it is

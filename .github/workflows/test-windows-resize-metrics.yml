@@ -73,6 +73,12 @@ on:
           and the builds it needs run either way.
         type: boolean
         default: false
+      drag_rounds:
+        description: >-
+          The rounds of the Kotlin/Native probe job's drags, as a JSON list. A fault that
+          comes now and then needs more than one result to be counted.
+        type: string
+        default: '[1]'
 
 permissions:
   contents: read
@@ -403,11 +409,14 @@ jobs:
     # hand-check as the windows job above built it in this run, so what is dragged is the
     # window code at this commit's pin and never an artifact of an older run.
     needs: windows
-    name: Real drags of every edge from the resize probe at 100% and 200% (Windows, ${{ matrix.os }})
+    name: Real drags of every edge from the resize probe at 100% and 200% (Windows, ${{ matrix.os }}${{ matrix.round > 1 && format(', round {0}', matrix.round) || '' }})
     strategy:
       fail-fast: false
       matrix:
         os: [windows-2022, windows-2025]
+        # One round, or several side by side on machines of their own, all dragging the one
+        # hand-check this run built. Every round is judged as strictly as a single one.
+        round: ${{ fromJSON(inputs.drag_rounds) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180
     defaults:
@@ -485,7 +494,7 @@ jobs:
       - name: Keep the probe kit
         # hand-check, the control and the probe, for run-probe-v2.cmd on a real machine. One kit,
         # from one runner: the executables are the same on both.
-        if: matrix.os == 'windows-2025'
+        if: matrix.os == 'windows-2025' && matrix.round == 1
         uses: actions/upload-artifact@v4
         with:
           name: resize-probe-kit-windows
@@ -608,7 +617,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: resize-probe-logs-${{ matrix.os }}
+          name: resize-probe-logs-${{ matrix.os }}${{ matrix.round > 1 && format('-round-{0}', matrix.round) || '' }}
           path: ${{ runner.temp }}/probe-logs/
           retention-days: 14
 
@@ -618,7 +627,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: resize-probe-frames-${{ matrix.os }}
+          name: resize-probe-frames-${{ matrix.os }}${{ matrix.round > 1 && format('-round-{0}', matrix.round) || '' }}
           path: |
             ${{ runner.temp }}/probe-logs/*/contact-sheet.png
             ${{ runner.temp }}/probe-logs/*/frames/

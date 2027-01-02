@@ -46,6 +46,103 @@ impl std::ops::Deref for AssetBytes {
     }
 }
 
+/// Where bytes of the program itself are, for a Renderer that reads them in place.
+///
+/// Only [`StaticBytes::new`] makes one, and it takes `'static` bytes. A Renderer that reads
+/// at this address after the call that carried it, or after the asset was released, still
+/// reads the program's own bytes. Bytes the application built or read at run time go away
+/// when they are released, and the compiler refuses them here:
+///
+/// ```compile_fail,E0597
+/// let font: Vec<u8> = vec![0, 1, 0, 0];
+/// let bytes = compose_rust::asset::StaticBytes::new(&font);
+/// ```
+///
+/// ```
+/// static FONT: &[u8] = b"\x00\x01\x00\x00";
+/// let bytes = compose_rust::asset::StaticBytes::new(FONT);
+/// assert_eq!(bytes.len(), 4);
+/// ```
+///
+/// It is a number and a length, and nothing in this crate reads through it. One decoded from
+/// a batch says what the batch said, which need not be true, so an encoder refuses to send it
+/// ([`ProtocolError::DecodedAddress`](crate::protocol::ProtocolError::DecodedAddress)).
+/// The two compare equal when they name the same bytes.
+///
+/// The bytes have to stay for as long as the process does. A library that is unloaded while
+/// the application runs takes its `static` bytes with it, so it must not register a font.
+#[derive(Clone, Copy, Debug)]
+pub struct StaticBytes {
+    address: u64,
+    len: u32,
+    /// Whether an encoder may send it: false for one that was read out of a batch.
+    sendable: bool,
+}
+
+impl PartialEq for StaticBytes {
+    fn eq(&self, other: &Self) -> bool {
+        (self.address, self.len) == (other.address, other.len)
+    }
+}
+
+impl Eq for StaticBytes {}
+
+impl StaticBytes {
+    /// Where `bytes` are. A file of 4 GiB or more, which no record can name, is given the
+    /// length 0, and the Renderer reports it as a file it cannot read.
+    pub fn new(bytes: &'static [u8]) -> Self {
+        Self {
+            address: bytes.as_ptr() as usize as u64,
+            len: u32::try_from(bytes.len()).unwrap_or(0),
+            sendable: true,
+        }
+    }
+
+    /// What a record said, for the decoder.
+    pub(crate) const fn decoded(address: u64, len: u32) -> Self {
+        Self {
+            address,
+            len,
+            sendable: false,
+        }
+    }
+
+    /// A record of the protocol vectors, which names no memory: no address, or no length.
+    pub(crate) const fn naming_nothing(address: u64, len: u32) -> Self {
+        assert!(address == 0 || len == 0);
+        Self {
+            address,
+            len,
+            sendable: true,
+        }
+    }
+
+    pub(crate) const fn sendable(&self) -> bool {
+        self.sendable
+    }
+
+    pub fn address(&self) -> u64 {
+        self.address
+    }
+
+    pub fn len(&self) -> u32 {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+}
+
+/// Whether the Renderer of this target reads a font in the program where it is. The Android,
+/// iOS and web ones read a font into memory of their own whatever they are given, and the
+/// web's Skia cannot see the Host's address at all.
+const READS_FONTS_IN_PLACE: bool = cfg!(any(
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "windows"
+));
+
 impl AssetKind {
     /// The picture format the bytes' header names, or `None` where it names none this
     /// crate knows.
@@ -139,6 +236,24 @@ pub(crate) struct PendingAsset {
     pub(crate) asset_id: u32,
     pub(crate) kind: AssetKind,
     pub(crate) bytes: AssetBytes,
+}
+
+impl PendingAsset {
+    /// Where the font file is, when it is part of the program and this target's Renderer
+    /// reads it there. `None` is an asset that is copied into the batch: bytes the registry
+    /// owns, any other kind of asset, and a font list, which is not a font file.
+    pub(crate) fn font_in_place(&self) -> Option<StaticBytes> {
+        match self.bytes {
+            AssetBytes::Static(bytes)
+                if READS_FONTS_IN_PLACE
+                    && self.kind == AssetKind::Font
+                    && !bytes.starts_with(&crate::fonts::FONT_STACK_MAGIC) =>
+            {
+                Some(StaticBytes::new(bytes))
+            }
+            _ => None,
+        }
+    }
 }
 
 thread_local! {

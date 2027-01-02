@@ -13,3 +13,8 @@ internal fun installWebViews() {
 internal fun releaseWebViews(parentHandle: Long) {
     AndroidWebViewHosts.releaseWindow(parentHandle)
 }
+
+/** An Activity of the application is up, so a web screen can be opened from it. */
+internal fun attachWebScreens(activity: android.app.Activity) {
+    WebScreens.attach(activity)
+}

@@ -17,6 +17,8 @@
 #   the Windows kit, with `samples=owner-checks` and `samples_desktop_only=true`, which ci.yml
 #   hands to test-samples.yml. Asked for with all or test_samples it narrows nothing: every
 #   sample on every platform is still built.
+# - `count_drags` is test_windows_resize and its kit with three rounds of the real drags, and
+#   every other choice drags once.
 # - `memory_report` runs test_memory_report (the blank window's memory, report only) and the
 #   Windows kit it links, and nothing else. It is in no default: all, an empty input, fast
 #   and measure leave it out, so a dispatch that does not name it never spends a run on it.
@@ -69,7 +71,9 @@ if '      measure: ${{ steps.choose.outputs.measure }}' not in body:
     problems.append('the plan does not output measure')
 if "      metrics: ${{ needs.plan.outputs.measure == 'true' }}" not in body:
     problems.append('test_windows_resize does not take its metrics input from the plan')
-for output in ('samples', 'samples_desktop_only'):
+if '      drag_rounds: ${{ needs.plan.outputs.drag_rounds }}' not in body:
+    problems.append('test_windows_resize does not take its drag rounds from the plan')
+for output in ('samples', 'samples_desktop_only', 'drag_rounds'):
     if f'      {output}: ${{{{ steps.choose.outputs.{output} }}}}' not in body:
         problems.append(f'the plan does not output {output}')
 samples_job = re.search(r'^  test_samples:\n((?:    .*\n|\n)*)', body, re.M)
@@ -103,9 +107,10 @@ print('ok    ci.yml runs each job on the plan, the default is all, and the scrip
 PY
 
 # The lines that are not jobs: whether the timings are on, and which samples to build.
-not_jobs='^(measure|samples|samples_desktop_only)='
+not_jobs='^(measure|drag_rounds|samples|samples_desktop_only)='
 on() { "$suites" "$1" | grep -vE "$not_jobs" | sed -n 's/=true$//p' | sort | tr '\n' ' '; }
 measures() { "$suites" "$1" | sed -n 's/^measure=//p'; }
+rounds() { "$suites" "$1" | sed -n 's/^drag_rounds=//p'; }
 samples_of() { "$suites" "$1" | sed -n 's/^samples=//p'; }
 desktop_only() { "$suites" "$1" | sed -n 's/^samples_desktop_only=//p'; }
 # The jobs that run only when named and are never part of a default suite.
@@ -135,6 +140,12 @@ done
 [[ "$(on test_windows_resize)" == "test_windows_resize windows_static_kit " && "$(measures test_windows_resize)" == false ]] &&
     ok "test_windows_resize alone brings the kit it resizes, with the timings off" ||
     fail "test_windows_resize ran $(on test_windows_resize), measure=$(measures test_windows_resize)"
+[[ "$(on count_drags)" == "test_windows_resize windows_static_kit " && "$(rounds count_drags)" == '[1,2,3]' && "$(measures count_drags)" == false ]] &&
+    ok "count_drags drags three times with the timings off" ||
+    fail "count_drags ran $(on count_drags), drag_rounds=$(rounds count_drags), measure=$(measures count_drags)"
+for once in all '' fast measure test_windows_resize; do
+    [[ "$(rounds "$once")" == '[1]' ]] && ok "'$once' drags once" || fail "'$once' gave drag_rounds=$(rounds "$once")"
+done
 for default in all '' fast measure all,measure owner_checks; do
     [[ "$(on "$default")" != *"test_memory_report"* ]] &&
         ok "'$default' leaves the memory report out" || fail "'$default' ran the memory report: $(on "$default")"

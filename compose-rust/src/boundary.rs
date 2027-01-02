@@ -1311,7 +1311,10 @@ impl Host {
             // has to get out while nobody is looking. Only that goes. The components are
             // not rendered and the held frame request is left held, so timers and
             // animations stay suppressed until start delivers it.
+            // A web screen covers the application, so its end usually arrives here. What its
+            // handler changes is drawn once the UI is back.
             self.batch().begin();
+            self.deliver_web_screens();
             self.flush_notifications();
             return self.runtime.batch_mut().finish();
         }
@@ -1323,12 +1326,27 @@ impl Host {
         #[cfg(target_family = "wasm")]
         crate::time::on_frame();
         self.batch().begin();
+        self.deliver_web_screens();
         self.runtime.render(Some(frame_time_nanos));
         self.flush_pending_appends();
         self.flush_messages();
         self.arm_scheduler_wake();
         self.runtime.batch_mut().finish()
     }
+
+    /// Tells the application about a web screen that ended or blocked something since the
+    /// last frame.
+    #[cfg(any(test, all(target_os = "android", feature = "webview")))]
+    fn deliver_web_screens(&mut self) {
+        if crate::web_screen::has_news() {
+            self.runtime
+                .run_in_context(&mut crate::web_screen::deliver_news);
+        }
+    }
+
+    /// Only an Android application with web content has web screens.
+    #[cfg(not(any(test, all(target_os = "android", feature = "webview"))))]
+    fn deliver_web_screens(&mut self) {}
 
     /// Queues a streamed tail for the next frame. Tokens arriving inside one frame are
     /// merged into a single `AppendText` record, so a token never costs a batch of its own.
@@ -1393,8 +1411,9 @@ impl Host {
         // Registrations first. Not because the Renderer needs them first, it applies the
         // whole batch before drawing any of it, but because a batch read by a person
         // debugging one reads in the order the screen was built.
-        crate::asset::drain(|pending| {
-            batch.register_asset(pending.asset_id, pending.kind, &pending.bytes);
+        crate::asset::drain(|pending| match pending.font_in_place() {
+            Some(font) => batch.register_static_font(pending.asset_id, font),
+            None => batch.register_asset(pending.asset_id, pending.kind, &pending.bytes),
         });
         crate::asset::drain_releases(|asset_id| batch.release_asset(asset_id));
         crate::message::drain(|message| {
