@@ -34,7 +34,6 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.focusProperties
@@ -64,6 +63,7 @@ import dev.darkpyonix.composerust.ui.node.NodeTable
 import dev.darkpyonix.composerust.ui.declaredSemanticsRole
 import dev.darkpyonix.composerust.ui.declaresModal
 import dev.darkpyonix.composerust.ui.node.RenderNode
+import dev.darkpyonix.composerust.ui.node.hostTestTag
 import dev.darkpyonix.composerust.ui.node.nodeTestTag
 import dev.darkpyonix.composerust.ui.isDeclaredSelected
 import dev.darkpyonix.composerust.ui.paintProp
@@ -427,7 +427,7 @@ internal fun HostDialog(
                     // A scrim that dims the window dims a platform view too: it is covered.
                     .nativeViewOverlay(coversWindow = scrim.alpha > 0f)
                     .overlayScrim(node.id, scrim, OverlayKind.Dialog, theme)
-                    .testTag(dialogTestTag(node.id)),
+                    .hostTestTag(dialogTestTag(node.id)),
                 contentAlignment = Alignment.Center,
             ) {
                 Box(Modifier.fillMaxSize().padding(bottom = keyboard), contentAlignment = Alignment.Center) {
@@ -553,7 +553,7 @@ internal fun HostMenu(
                 CompositionLocalProvider(LocalGlassBackdrop provides null, LocalInAMenu provides true) {
                 Column(
                     Modifier
-                        .testTag(menuPopupTestTag(node.id))
+                        .hostTestTag(menuPopupTestTag(node.id))
                         .overlayMotion(node.id, OverlayKind.Anchored, theme, origin)
                         .menuKeys(keys)
                         .containerDecoration(node, style, theme, overlay = true, role = ContainerRole.Menu)
@@ -870,7 +870,7 @@ internal fun HostTooltip(
             Popup(popupPositionProvider = position) {
                 Box(
                     Modifier
-                        .testTag(tooltipPopupTestTag(node.id))
+                        .hostTestTag(tooltipPopupTestTag(node.id))
                         .overlayMotion(node.id, OverlayKind.Tooltip, theme)
                         .containerDecoration(node, style, theme, overlay = true),
                 ) {

@@ -469,6 +469,11 @@ pub struct Request<'a> {
     pub crate_renderer_tree: Option<&'a str>,
     /// The value of [`RENDERER_URL_ENV`], if it is set.
     pub release_base_url: Option<&'a str>,
+    /// The crate's `frame-phases` feature is on. Frame phase timing needs a renderer built
+    /// with its `framePhases` feature, which the renderers published by schema
+    /// ([`SCHEMA_RELEASE_TAG`]) have and the release for a version does not. So the release
+    /// for the version is not asked, and the renderer is cached apart from the release's.
+    pub frame_phases: bool,
     /// `None` means this build may not use the network, which is how the tests run the
     /// whole search order offline.
     pub fetch: Option<Fetch<'a>>,
@@ -580,7 +585,7 @@ fn acquire_by_schema(
     crate_tree: &str,
 ) -> Result<Renderer, String> {
     let base = release_base_url(request.release_base_url);
-    let plan = lookup_plan(
+    let mut plan = lookup_plan(
         &base,
         cache_root,
         request.crate_version,
@@ -588,6 +593,9 @@ fn acquire_by_schema(
         crate_tree,
         request.target,
     );
+    if request.frame_phases {
+        plan.cache_dir = frame_phases_cache_dir(&plan.cache_dir);
+    }
 
     // An entry counts only when the renderer in it says it was built from this schema and
     // this tree. The key already says so, and the files say it again because a directory can
@@ -610,7 +618,10 @@ fn acquire_by_schema(
     // build of a released version, and then nothing else is asked for.
     let version_page = version_release_page(&base, request.crate_version);
     let version_url_of = |name: &str| version_artifact_url(&base, request.crate_version, name);
-    let version_tried = match obtain(
+    let version_tried = if request.frame_phases {
+        Tried::NotPublished
+    } else {
+        match obtain(
         request,
         cache_root,
         &plan.version_artifact,
@@ -642,13 +653,14 @@ fn acquire_by_schema(
                         let _ = std::fs::remove_dir_all(&scratch);
                     }
                     Tried::Carries(hash, tree)
+                    }
                 }
             }
+            // A version that has not been released yet, which a git dependency on a revision
+            // after a version bump is. The renderer published for its schema can still be there.
+            Err(Unobtained::NotFound { .. }) => Tried::NotPublished,
+            Err(Unobtained::Failed(message)) => return Err(message),
         }
-        // A version that has not been released yet, which a git dependency on a revision
-        // after a version bump is. The renderer published for its schema can still be there.
-        Err(Unobtained::NotFound { .. }) => Tried::NotPublished,
-        Err(Unobtained::Failed(message)) => return Err(message),
     };
 
     let schema_page = schema_release_page(&base);
@@ -694,6 +706,14 @@ fn acquire_by_schema(
         ));
     }
     install_and_finish(&tarball, &scratch, &plan.cache_dir, request, source, true)
+}
+
+/// Where a renderer built with `framePhases` is cached: beside the entry for the same
+/// schema, tree and target, never in it, because the two renderers differ.
+pub fn frame_phases_cache_dir(cache_dir: &Path) -> PathBuf {
+    let mut name = cache_dir.file_name().unwrap_or_default().to_os_string();
+    name.push("-frame-phases");
+    cache_dir.with_file_name(name)
 }
 
 /// The renderer in a cache entry, when the entry says it was built from this crate's schema

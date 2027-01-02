@@ -54,7 +54,12 @@ webview_variant_begin() {
         [[ "$name" == "WebViewInstall.kt" ]] || WEBVIEW_VARIANT_COPIED+=("$dir/$name")
     done
     sed -e 's/^\([[:space:]]*\)#webview: - /\1- /' "$backup/module.yaml" > "$module/module.yaml"
-    trap webview_variant_end EXIT
+    # After whatever the calling script already does on exit, such as the frame-phase build
+    # putting its constant back.
+    local previous=""
+    eval "set -- $(trap -p EXIT)"
+    previous="${3:-}"
+    trap "webview_variant_end${previous:+; $previous}" EXIT
 }
 
 # Puts the module back as it is checked in. Safe to call more than once.

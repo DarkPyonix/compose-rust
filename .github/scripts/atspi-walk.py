@@ -2,11 +2,16 @@
 """Reads a window the way Accerciser and Orca do: through the AT-SPI registry.
 
 Usage: atspi-walk.py <application name>
+       atspi-walk.py --poll <application name> <seconds>
 
 Finds the application on the accessibility bus, prints the tree it exposes, and checks what a
 screen reader needs from it: the application, its window, a text field and a button named
 "Save", with roles, states, extents and an action. Then it presses the button through the
 Action interface, which is the call Orca makes. Exit 0 only if every check holds.
+
+With --poll it only reads: for <seconds> it walks the application's tree and asks every
+element where it is, over and over, the way a reader following the screen does, and prints
+how many questions it asked. The application says on which thread they arrived.
 """
 import sys
 import time
@@ -44,7 +49,27 @@ def states_of(node):
     return {s.value_nick for s in node.get_state_set().get_states()}
 
 
+def poll(name, seconds):
+    Atspi.init()
+    app = find_application(name, 30)
+    if app is None:
+        print(f"fail: no application named {name!r} on the accessibility bus")
+        return 1
+    asked = 0
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        for _, node in dump(app):
+            if node.get_component_iface():
+                Atspi.Component.get_extents(node, Atspi.CoordType.WINDOW)
+            asked += 1
+        time.sleep(0.1)
+    print(f"atspi queries {asked}")
+    return 0
+
+
 def main():
+    if sys.argv[1] == "--poll":
+        return poll(sys.argv[2], float(sys.argv[3]))
     name = sys.argv[1]
     Atspi.init()
     app = find_application(name, 60)
