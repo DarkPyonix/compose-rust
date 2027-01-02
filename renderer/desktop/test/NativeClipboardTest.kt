@@ -54,6 +54,16 @@ class NativeClipboardTest {
         assertFalse(awt.isDataFlavorAvailable(DataFlavor.stringFlavor))
     }
 
+    /** Compose's desktop modules hand a copy over as it is, a string or a styled one. */
+    @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+    @Test
+    fun fr33_1_a_copy_reaches_the_pasteboard_whatever_carries_it() = kotlinx.coroutines.runBlocking {
+        clipboard.setClipEntry(androidx.compose.ui.platform.ClipEntry("plain"))
+        assertEquals("plain", board)
+        clipboard.setClipEntry(androidx.compose.ui.platform.ClipEntry(androidx.compose.ui.text.AnnotatedString("styled")))
+        assertEquals("styled", board)
+    }
+
     private fun pasteEnabledOnRightClick(): Boolean? {
         val asked = mutableListOf<List<NativeMenuEntry>>()
         var paste: Boolean? = null

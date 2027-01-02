@@ -259,8 +259,8 @@ internal class MeasureContext(
      * Text that does not wrap is as narrow as it is wide: there is nowhere for it to break.
      *
      * No answer is wider than a layout can hold ([WIDEST_LINE]), because the Host sizes a box
-     * by it. A word wider than that is broken anywhere, so its text is as narrow as a letter
-     * ([aLetterWide]).
+     * by it. A word wider than that is broken anywhere, so its text is as narrow as a letter,
+     * which the font's size stands for.
      */
     private fun intrinsic(resolved: ResolvedText, minimum: Boolean, density: Density): Measured {
         val narrowest = minimum && resolved.softWrap
@@ -272,8 +272,11 @@ internal class MeasureContext(
             fontFamilyResolver,
         )
         val asked = if (narrowest) intrinsics.minIntrinsicWidth else intrinsics.maxIntrinsicWidth
-        if (asked > WIDEST_LINE && narrowest && resolved.style.fontSize.isSp) return aLetterWide(resolved, intrinsics, density)
-        val pixels = minOf(asked, WIDEST_LINE.toFloat())
+        val pixels = when {
+            asked <= WIDEST_LINE -> asked
+            narrowest && resolved.style.fontSize.isSp -> with(density) { resolved.style.fontSize.toPx() }
+            else -> WIDEST_LINE.toFloat()
+        }
         val paragraph = MultiParagraph(
             intrinsics,
             Constraints.fitPrioritizingWidth(0, ceil(pixels).toInt(), 0, Constraints.Infinity),
@@ -290,40 +293,6 @@ internal class MeasureContext(
             lastLineWidth = if (last >= 0) (paragraph.getLineRight(last) - paragraph.getLineLeft(last)) / scale else 0f,
             lineCount = paragraph.lineCount,
             flags = if (paragraph.didExceedMaxLines) MeasureRecords.FLAG_TRUNCATED else 0,
-            status = MeasureRecords.STATUS_OK,
-        )
-    }
-
-    /**
-     * Text with a word too wide to lay out, as narrow as it can be: a letter wide, which the
-     * font's size stands for, and a line to each letter.
-     *
-     * Counted, not laid out at that width. Skia reads on to the end of a word for each line it
-     * breaks the word into, so the time grows with the square of its letters: 60,000 of them
-     * took 5.5 seconds, on the thread that draws. Laid out as wide as a layout can be, the same
-     * text takes a few lines, and one of them tells how tall a line is.
-     */
-    private fun aLetterWide(resolved: ResolvedText, intrinsics: MultiParagraphIntrinsics, density: Density): Measured {
-        val paragraph = MultiParagraph(
-            intrinsics,
-            Constraints.fitPrioritizingWidth(0, WIDEST_LINE, 0, Constraints.Infinity),
-            resolved.maxLines,
-            resolved.overflow,
-        )
-        // A letter outside the basic plane is two Chars.
-        val letters = resolved.text.text.count { !it.isLowSurrogate() }
-        val lines = minOf(letters, resolved.maxLines)
-        val lineHeight = paragraph.height / paragraph.lineCount
-        val scale = density.density
-        val width = with(density) { resolved.style.fontSize.toPx() } / scale
-        return Measured(
-            width = width,
-            height = ceil(lineHeight * lines) / scale,
-            firstBaseline = paragraph.firstBaseline / scale,
-            lastBaseline = (paragraph.firstBaseline + lineHeight * (lines - 1)) / scale,
-            lastLineWidth = width,
-            lineCount = lines,
-            flags = if (letters > lines) MeasureRecords.FLAG_TRUNCATED else 0,
             status = MeasureRecords.STATUS_OK,
         )
     }

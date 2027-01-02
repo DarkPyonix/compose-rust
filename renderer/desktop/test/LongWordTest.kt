@@ -51,7 +51,8 @@ class LongWordTest {
             Density(1f),
         )
         val layout = drawnLayout(WORD)
-        assertEquals(LONG_WORD.length, layout.getLineEnd(layout.lineCount - 1), "every letter is laid out")
+        val laidOut = layout.layoutInput.text.text
+        assertEquals(laidOut.length, layout.getLineEnd(layout.lineCount - 1), "every letter is laid out")
         assertTrue(layout.lineCount > 1, "a word no layout can hold is broken into lines")
         if (wraps) {
             val widest = (0 until layout.lineCount).maxOf { layout.getLineRight(it) }
@@ -60,7 +61,7 @@ class LongWordTest {
         val spoken = onNodeWithTag(nodeTestTag(WORD), useUnmergedTree = true).fetchSemanticsNode().config
             .getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }
         assertEquals(LONG_WORD, spoken, "the string is the one the Host sent")
-        assertEquals(LONG_WORD, layout.layoutInput.text.text, "and nothing is put into the text that is copied")
+        assertEquals(LONG_WORD, laidOut.filter { it != '\u200B' }, "and only breaks are put into what is laid out")
     }
 
     private fun holder(widget: WidgetKind) = listOf(
@@ -126,25 +127,25 @@ class LongWordTest {
     }
 
     /**
-     * The narrowest answer costs no more than laying the word out to be drawn. Held against
-     * that and not against a number of milliseconds, which a slow machine would change.
+     * Four times the letters take about four times as long, drawn or measured, and not sixteen.
+     * A ratio and not a number of milliseconds, which a slow machine would change.
      */
     @Test
-    fun nfr9_the_narrowest_a_long_word_can_be_costs_no_more_than_drawing_it() = runComposeUiTest {
+    fun nfr9_the_time_a_long_word_takes_does_not_grow_with_its_square() = runComposeUiTest {
         startHost(FakeHostConnection(listOf(Mutation.Create(PAGE, WidgetKind.Column))), Density(1f))
-        fun timed(constraint: Int, width: Float): Long {
+        fun timed(letters: Int, constraint: Int): Long = (1..3).minOf {
+            val word = "aGVsbG8w".repeat(letters / 8)
             val started = System.nanoTime()
-            val (_, results) = measure(MeasureRequests().text(LONG_WORD, constraint = constraint, width = width))
-            val took = System.nanoTime() - started
+            val (_, results) = measure(MeasureRequests().text(word, constraint = constraint, width = 400f))
             assertTrue(results.single().lineCount > 1, "the word is broken into lines")
-            return took
+            System.nanoTime() - started
         }
-        // Once each first, so that neither pays for loading the font and the classes.
-        repeat(2) { round ->
-            val drawn = timed(MeasureRecords.CONSTRAINT_AT_MOST, 400f)
-            val narrowest = timed(MeasureRecords.CONSTRAINT_MIN_CONTENT, 0f)
-            println("nfr9 long word: ${drawn / 1_000_000} ms at 400, ${narrowest / 1_000_000} ms the narrowest")
-            if (round > 0) assertTrue(narrowest <= drawn, "the narrowest took $narrowest ns, laying it out at 400 $drawn ns")
+        for (constraint in listOf(MeasureRecords.CONSTRAINT_AT_MOST, MeasureRecords.CONSTRAINT_MIN_CONTENT)) {
+            timed(60_000, constraint) // the font and the classes are loaded here
+            val short = timed(60_000, constraint)
+            val long = timed(240_000, constraint)
+            println("nfr9 long word, constraint $constraint: ${short / 1_000_000} ms for 60,000 letters, ${long / 1_000_000} ms for 240,000")
+            assertTrue(long < short * 9, "240,000 letters took $long ns, 60,000 took $short ns")
         }
     }
 

@@ -2,9 +2,13 @@
 
 ## Unreleased
 
-### Asking how narrow a very long word can be no longer stops the window
+### A very long word no longer stops the window
 
-The measure call laid a word too wide for a layout out at the width of one letter, a line to each. That took 5.5 seconds for 60,000 letters. It counts the letters now (#1445).
+A word too wide for a layout, as 25,000 letters of base64 or one-line JSON are, was broken by reading it to its end again for every line. The time grew with the square of its letters: 3 seconds for 240,000 of them, each time the text was laid out. Such a word can now break after any letter, so a long one takes milliseconds (#1445).
+
+### Copied text is the text the application sent
+
+Text set to keep or break words is laid out with invisible characters between its letters. A selection copied them too, so a Korean word pasted into a search field did not match the same word typed. They are left out of a copy now. Such a copy is plain text on Android as well, without its bold or coloured parts (#1447).
 
 ### A key held over a resting pointer stays held when the layout changes
 
