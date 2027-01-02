@@ -73,6 +73,9 @@ class WebScreenOpenerService : Service() {
  */
 internal object WebScreens {
     private const val TAG = "dxc-web-screen"
+
+    /** Names the screen to the Activity that started it. Its result says nothing. */
+    private const val REQUEST = 0x5753
     private const val ACTIVITY = "dev.darkpyonix.composerust.ui.platform.WebScreenActivity"
 
     /** Tells the Host how the screen ended. The device test, which has no Host, puts its own here. */
@@ -155,7 +158,8 @@ internal object WebScreens {
             // forward in this one's place.
             if (started) intent.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
             return try {
-                from.startActivity(intent)
+                // For a result only so that [close] can end it before it is up.
+                if (started) from.startActivity(intent) else from.startActivityForResult(intent, REQUEST)
                 started = true
                 true
             } catch (refused: RuntimeException) {
@@ -165,7 +169,9 @@ internal object WebScreens {
         }
 
         fun close() {
-            sendClose()
+            // One that is not up yet cannot be told. Android does not even start it while another
+            // Activity covers it, so it would show itself once that one is gone.
+            if (screen != null) sendClose() else opener?.finishActivity(REQUEST)
             end(WEB_SCREEN_CLOSED_BY_APPLICATION)
         }
 

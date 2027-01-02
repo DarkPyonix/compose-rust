@@ -340,22 +340,31 @@ class WebScreenActivity : ComponentActivity() {
      * The web view asks [shouldOverrideUrlLoading] about links, scripts and redirects, but not
      * about a form that posts or a frame inside the page. Those it only asks for as a request, so
      * [shouldInterceptRequest] answers them with "no content", which leaves the page as it is.
-     * It asks for nothing when one of those two is redirected; [frameRule] holds them then.
+     * A frame that is redirected it does not ask about at all; [frameRule] holds that.
      * Pictures, scripts and other parts of a page are not navigations and are not held.
      */
     private inner class Client : WebViewClient() {
+        /**
+         * Whether the page is on its way with a form it sends. The web view asks about a redirect
+         * of one as about any other, and a form is stopped without being told: its address alone
+         * does not send it again. Set off the UI thread.
+         */
+        @Volatile private var sendsForm = false
+
         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
             val address = request?.url?.toString() ?: return true
             if (origins.allows(address)) return false
             // What a frame is given in place of an address: nothing, or text the page made.
             if (!request.isForMainFrame && LOCAL_SCHEMES.any(address::startsWith)) return false
             refused(address)
-            if (request.isForMainFrame) tellBlocked(address, newWindow = false, byUser = request.hasGesture())
+            val ofForm = sendsForm && request.isRedirect
+            if (request.isForMainFrame && !ofForm) tellBlocked(address, newWindow = false, byUser = request.hasGesture())
             return true
         }
 
         override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
             request ?: return null
+            if (request.isForMainFrame) sendsForm = request.method == "POST"
             if (!request.isForMainFrame && !opensAFrame(request)) return null
             val address = request.url.toString()
             if (origins.allows(address)) return null
@@ -370,7 +379,7 @@ class WebScreenActivity : ComponentActivity() {
             }
 
         override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
-            Log.w(TAG, "the page's renderer ended")
+            Log.w(TAG, "the page's renderer ended (crashed: ${detail?.didCrash()})")
             end(WebScreenLink.PAGE_GONE)
             // Handled: this process goes on, to finish the Activity.
             return true

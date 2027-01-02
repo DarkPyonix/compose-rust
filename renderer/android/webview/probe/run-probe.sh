@@ -181,7 +181,10 @@ run_lifecycle() {
 
 # Runs the web screen's cases, pressing Back and tapping whenever the probe asks for it.
 run_web_screen() {
-    local lines="" wants=0 done_wants=0
+    local lines="" wants=0 done_wants=0 size
+    # The middle of the screen, whatever its size: an emulator's may be 320 by 640.
+    size="$(adb shell wm size | tr -d '\r' | sed -n 's/.*size: //p' | tail -1)"
+    adb logcat -G 16M
     adb shell am force-stop "$package"
     adb logcat -c
     adb shell am start -W -n "$package/dev.darkpyonix.composerust.ui.platform.WebScreenProbeActivity" >/dev/null
@@ -190,18 +193,19 @@ run_web_screen() {
         grep -qE 'web screen probe: (ok|[0-9]+ failed)$' <<<"$lines" && break
         wants="$(grep -c 'web screen probe: want ' <<<"$lines" || true)"
         if [[ "$wants" -gt "$done_wants" ]]; then
-            case "$(grep 'web screen probe: want ' <<<"$lines" | tail -1)" in
+            done_wants=$((done_wants + 1))
+            case "$(grep 'web screen probe: want ' <<<"$lines" | sed -n "${done_wants}p")" in
                 *"want back") adb shell input keyevent KEYCODE_BACK ;;
-                *"want tap") adb shell input tap 300 700 ;;
+                *"want tap") adb shell input tap $((${size%x*} / 2)) $((${size#*x} / 2)) ;;
             esac
-            done_wants="$wants"
         fi
         sleep 1
     done
     echo "== web screen"
     echo "$lines"
     grep -qE 'web screen probe: ok$' <<<"$lines" && return 0
-    adb logcat -d | grep -E "$package|dxc-web-screen|AndroidRuntime|ActivityManager: (Start proc|Process|Killing)" | tail -200 >&2 || true
+    # From the start of the cases: what ended a page or its process is long before the end.
+    adb logcat -d | grep -E " (dxc-web-screen|AndroidRuntime|DEBUG|libc|chromium|cr_[A-Za-z]+) *:|ActivityManager: (Start proc|Process|Killing|Scheduling)" | head -600 >&2 || true
     return 1
 }
 

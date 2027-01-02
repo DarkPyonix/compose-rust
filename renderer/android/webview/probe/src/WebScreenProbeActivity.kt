@@ -114,11 +114,12 @@ class WebScreenProbeActivity : Activity() {
     private fun activityCount(): Int = manager.appTasks.sumOf { it.taskInfo?.numActivities ?: 0 }
 
     /**
-     * What a process has mapped of the web view package. The small loader library is not of it:
-     * Android puts that one into every application's process before the application starts.
+     * What a process has mapped of the web view package. Android's own libraries for it, in
+     * `/system/lib64`, are not of it: they have no Chromium in them, and are in a process that
+     * never asked for a web view.
      */
     private fun webViewOf(process: String): List<String> = File("/proc/$process/maps").readLines()
-        .filter { WEB_VIEW_FILE.containsMatchIn(it) && "libwebviewchromium_loader.so" !in it }
+        .filter { WEB_VIEW_FILE.containsMatchIn(it) && " /system/lib" !in it }
 
     private fun checkNoWebViewHere(whenever: String) {
         val loaded = webViewOf("self")
@@ -137,15 +138,23 @@ class WebScreenProbeActivity : Activity() {
         checkNoWebViewHere("while a screen is open")
 
         for (way in WAYS_OUT) {
+            val loads = server.count("/")
             blocked.clear()
             server.tell(way)
             check(waitUntil { server.told() }, "the page hears \"$way\"")
             delay(1500)
             check(server.outside() == 0, "fr92_android_web_screen_is_loopback_only: $way does not get out")
-            check(waitUntil { server.alive() } && server.count("/") == 1, "fr92_android_web_screen_is_loopback_only: the page is as it was after $way")
+            check(waitUntil { server.alive() } && server.count("/") == loads, "fr92_android_web_screen_is_loopback_only: the page is as it was after $way")
             val told = if (way in WAYS_TOLD) listOf(Triple(server.outside, false, false)) else emptyList()
             check(blocked == told, "fr92_android_a_blocked_link_is_reported: $way ($blocked)")
+            check(reports.isEmpty(), "the screen stays up after $way ($reports)")
+            if (reports.isNotEmpty()) {
+                // Said once. What follows is about a screen that is up.
+                reports.clear()
+                check(openAndWait(), "a screen opens in place of the one that ended")
+            }
         }
+        val loads = server.count("/")
 
         blocked.clear()
         server.tell("link")
@@ -155,11 +164,11 @@ class WebScreenProbeActivity : Activity() {
         check(waitUntil { blocked.isNotEmpty() }, "fr92_android_a_blocked_link_is_reported: a pressed link to a new window is")
         delay(500)
         check(blocked == listOf(Triple(server.outside, true, true)), "fr92_android_a_blocked_link_is_reported: once, as the user's ($blocked)")
-        check(server.outside() == 0 && waitUntil { server.alive() } && server.count("/") == 1, "fr92_android_a_blocked_link_is_reported: and opens nothing")
+        check(server.outside() == 0 && waitUntil { server.alive() } && server.count("/") == loads, "fr92_android_a_blocked_link_is_reported: and opens nothing")
 
         check(open() == WEB_SCREEN_OPENED, "fr92_android_second_open_reuses_the_screen: it answers as open")
         delay(1500)
-        check(activityCount() == 2 && server.count("/") == 1, "fr92_android_second_open_reuses_the_screen: no Activity and no load more (${activityCount()}, ${server.count("/")})")
+        check(activityCount() == 2 && server.count("/") == loads, "fr92_android_second_open_reuses_the_screen: no Activity and no load more (${activityCount()}, ${server.count("/")})")
 
         WebScreens.close()
         check(reports == listOf(WEB_SCREEN_CLOSED_BY_APPLICATION), "fr92_android_web_screen_reports_back_and_close: close is reported ($reports)")
@@ -176,8 +185,12 @@ class WebScreenProbeActivity : Activity() {
         val longest = longestPause(15_000)
         check(longest < 2_000 && waitUntil { server.alive() }, "fr92_android_the_application_runs_on_behind_a_web_screen: the longest pause was $longest ms")
 
+        // Pressed: a web view may pass over an entry that a script alone made when it goes back.
         server.tell("next")
-        check(waitUntil { server.count("/second") == 1 && server.alive() }, "the page moves within its origin")
+        check(waitUntil { server.told() }, "the page hears \"next\"")
+        delay(500)
+        log("want tap")
+        check(waitUntil { server.aliveAt("/second") }, "the page moves within its origin")
         log("want back")
         check(waitUntil { server.aliveAt("/") }, "fr92_android_web_screen_reports_back_and_close: Back goes back in the page first")
         check(reports.isEmpty(), "fr92_android_web_screen_reports_back_and_close: and is not reported ($reports)")
@@ -302,7 +315,9 @@ class WebScreenProbeActivity : Activity() {
                 const a = document.createElement('a'); a.href = '$outside'; a.target = '_blank'
                 a.style = 'position: fixed; inset: 0'; a.onclick = () => setTimeout(() => a.remove()); document.body.append(a)
               },
-              'next': () => { location.href = '/second' },
+              'next': () => {
+                const a = document.createElement('a'); a.href = '/second'; a.style = 'position: fixed; inset: 0'; document.body.append(a)
+              },
             }
             setInterval(async () => {
               const order = await (await fetch('/next-order?at=' + location.pathname)).text()
