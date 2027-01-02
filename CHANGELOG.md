@@ -114,6 +114,10 @@ Converting and copying each picture of a 1080p video held the window's thread fo
 
 A seek sent before the player was ready could be lost. The player now goes to that position once the media is known (#1326).
 
+### A node of the interface takes less memory
+
+Every node made the state of a text field, a media player, a web view, a native view and more, though few nodes use any of it. It is made now when a node first needs it. By calculation that is about 1 KB less for each other node on Kotlin/Native. (#1389)
+
 ### A date before 1970 is in the user's time zone on Windows
 
 `local_at` answered in UTC for an instant before 1970 on Windows, so the date could be a day off. It uses the time zone there as it does everywhere else.
