@@ -3856,6 +3856,10 @@ TextField!(value, on_change, label = || Text("이름"), single_line = true);    
   새 `compose_rust_host_*`/`compose_rust_renderer_*` 함수는 없다. 여는 요청은 Host의 Android 연결층이
   JNI 없이 크레이트의 Kotlin을 부르는 기존 길(FR-7 생성 심)로 간다. 생성 심에 항목을 더해야 하면 그 항목이
   이 요구의 일부다.
+- **런처를 얼리지 않음 ([leader 승인], 2027-01-02).** 웹 화면은 떠 있는 동안 런처 프로세스의 서비스에 묶여 런처가
+  얼지 않게 한다. Android는 화면에 보이지 않는 프로세스를 10초쯤 뒤에 얼리고, 페이지를 주는 서버가 그 안에 있다.
+  이 연결로는 아무것도 오가지 않는다. 대신 웹 화면이 보이는 동안 런처가 계속 돌아 배터리를 더 쓴다. 화면이 닫히면
+  연결도 끊는다.
 - **뒤로 가기.** 웹뷰가 뒤로 갈 기록이 있으면 페이지 안에서 뒤로 가고, 없으면 Activity를 끝내고 `Back`을 보낸다.
 - **수명.** 런처 Activity가 끝나면 웹 화면도 끝나고 `Closed`가 온다. `:web` 프로세스가 죽으면(`onRenderProcessGone`
   이나 프로세스 종료) 런처는 `ProcessGone`을 받고, 런처는 영향을 받지 않는다.
@@ -3883,6 +3887,8 @@ TextField!(value, on_change, label = || Text("이름"), single_line = true);    
    (fr92_android_web_screen_absent_without_the_feature).
 8. `:web` 프로세스가 죽은 화면과 이미 닫힌 화면의 `close()`는 아무것도 하지 않고, `on_closed`는 한 번만 불린다
    (fr92_closing_a_web_screen_that_ended_does_nothing).
+9. 웹 화면이 런처를 덮은 채 15초가 지나도 런처 프로세스가 2초 넘게 멈추지 않고 페이지가 서버의 답을 받는다
+   (fr92_android_the_application_runs_on_behind_a_web_screen).
 
 
 ### FR-91 앱 수준의 뒤로 가기: `BackRequested` (`Agreed`, 이슈 #302, [leader, 2026-11-22])
