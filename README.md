@@ -28,10 +28,7 @@ compose-rust is four things put together:
 - **No webview, and no bundled JVM.** On the desktop an application is one executable that links
   only the system's own libraries. From 0.0.2, macOS and Linux (x64 and arm64) download a
   Kotlin/Native static archive, and the build links it into the executable; CI proves the result
-  on all three. Windows downloads a GraalVM native-image shared library beside the application
-  until its Kotlin/Native static archive is published
-  ([#24](https://github.com/DarkPyonix/compose-rust/issues/24)). From a checkout the Windows
-  Kotlin/Native renderer already builds into one MSVC-linked executable.
+  on all three. Windows (x64) downloads the same from 0.0.8, and MSVC links it into one executable.
 
 ---
 
@@ -126,7 +123,7 @@ Where work exists, it sits in an open pull request or a branch.
 |---|---|---|
 | 🍎 **macOS (arm64)** | **Works end to end** | The Kotlin/Native renderer linked into the executable, drawing through Metal into the fork's AppKit window. 0.0.2 ships it as a static archive the build links into the executable, so the app is one executable. Basic Korean IME input works; the full IME checklist is not finished |
 | 🐧 Linux (x64, arm64) | Builds and starts | The Kotlin/Native renderer, drawing through GLX into the fork's X11 window; arm64 is cross compiled on x64. 0.0.2 ships it as a static archive the build links into the executable. In CI an application built from it is one executable naming only libc, X11, GL, fontconfig and the C++ runtime (and EGL on arm64), and copied alone into an empty directory it draws under Xvfb. Nobody has used it interactively yet |
-| 🪟 Windows (x64) | Builds and starts | Downloaded: a GraalVM native image, smoke-tested on every renderer change. From a checkout: the Kotlin/Native renderer, linked by MSVC into one executable and checked in CI. It becomes the download once its static archive is published ([#24](https://github.com/DarkPyonix/compose-rust/issues/24)). No arm64 build: neither Kotlin/Native (no `mingwArm64` target, [KT-73917](https://youtrack.jetbrains.com/issue/KT-73917)) nor GraalVM native image (Windows x64 only) can produce one, checked 2026-11-13 ([#21](https://github.com/DarkPyonix/compose-rust/issues/21)). The x64 executable is what a Windows on Arm machine runs, through the system's x64 emulation, which nobody has tried yet |
+| 🪟 Windows (x64) | Builds and starts | The Kotlin/Native renderer, linked by MSVC into one executable and checked in CI. From 0.0.8 it is the download. No arm64 build: Kotlin/Native has no `mingwArm64` target ([KT-73917](https://youtrack.jetbrains.com/issue/KT-73917), [#21](https://github.com/DarkPyonix/compose-rust/issues/21)). The x64 executable is what a Windows on Arm machine runs, through the system's x64 emulation, which nobody has tried yet |
 | 📱 iOS | Builds and starts | Kotlin/Native static archive exporting the same C symbols, released as an XCFramework |
 | 🤖 Android | **Works end to end** | A Kotlin Activity owns the process and the loop, Rust is a cdylib, and the JNI shims on both sides are generated from the schema. The crate carries the renderer's Kotlin sources and its build script stages them into the Gradle project |
 | 🌐 Web (wasm) | **Works end to end** | One `WebAssembly.Memory`, owned by the Kotlin/Wasm module and imported by the Rust one, so a batch is read where it was written. Calls between the two modules have no JavaScript on them: renderer to Host goes through a small generated wasm trampoline (`call_indirect` through a table filled once both modules exist), measured at 4.35 ns in Safari 26.5 and 7.11 ns in Chrome 154 against 12.45 ns and 25.57 ns for a JavaScript forwarder, and Host to renderer binds a wasm import straight to the renderer's export |
@@ -242,17 +239,14 @@ The cache is keyed by schema hash and target, so it survives `cargo clean`, is s
 projects, and is shared by every crate version with the same schema. Two revisions of one
 version with different schemas never share an entry.
 
-Where the artifact is the static archive (macOS and Linux from 0.0.2), what `cargo
+The artifact is a static archive (macOS and Linux from 0.0.2, Windows from 0.0.8), so what `cargo
 build` produces is **one executable**: the renderer, Compose, Skia and ICU are inside it, nothing
 sits beside it, and it loads only the system's libraries (frameworks and `/usr/lib` on macOS;
-libc, X11, GL, fontconfig and FreeType on Linux). Copy it anywhere and it runs. Windows downloads
-the GraalVM native image, a DLL with its companions beside it, until its static renderer is
-published ([#24](https://github.com/DarkPyonix/compose-rust/issues/24)); built from a checkout,
-the Windows Kotlin/Native renderer is already one executable.
+libc, X11, GL, fontconfig and FreeType on Linux). Copy it anywhere and it runs.
 
 | Variable | Effect |
 |---|---|
-| `COMPOSE_RUST_RENDERER_DIR` | Use the renderer in this directory: an unpacked artifact, or the directory a renderer build wrote. It may hold the static archive or a shared library, and whichever it holds is linked. Checked first, and nothing is downloaded when it is set, so a renderer you built yourself, a vendored copy or an offline build all work through it |
+| `COMPOSE_RUST_RENDERER_DIR` | Use the renderer in this directory: an unpacked artifact, or the directory a renderer build wrote. Checked first, and nothing is downloaded when it is set, so a renderer you built yourself, a vendored copy or an offline build all work through it |
 | `COMPOSE_RUST_CACHE_DIR` | Move the cache off `$HOME/.cache/compose-rust` (`%LOCALAPPDATA%\compose-rust` on Windows) |
 | `COMPOSE_RUST_RENDERER_URL` | Download from this address instead of `https://github.com/DarkPyonix/compose-rust/releases`, for a mirror or a CI machine without access to GitHub. Both renderers are looked up under it with the same paths: `download/v<version>/...` and `download/renderer-dev/...` |
 
@@ -361,16 +355,13 @@ toolchain runs and name the command that publishes whatever is missing:
 
 Each renderer script also publishes the fork's window modules at the pinned commit, and produces one static library, `libcompose_rust_renderer.a`, with Compose, Skia and the
 interpreter inside it, the same archive the release ships, with `schema-hash.txt` beside it. In a
-checkout the build links that workspace build before anything it could download, then a native
-image in `renderer/build/native-image/dist/lib`; `DXC_MACOS_NATIVE_LIB` and
-`DXC_LINUX_NATIVE_LIB` still name a static renderer directory directly, ahead of everything.
+checkout the build links that workspace build before anything it could download.
+`DXC_MACOS_NATIVE_LIB` and `DXC_LINUX_NATIVE_LIB` name a static renderer directory directly,
+ahead of everything.
 On Windows, git must create symlinks: the renderer modules share sources through them. Turn on Developer Mode (or use an administrator shell), set `git config core.symlinks true` and run `git checkout -f`. The build scripts stop with this message when the links came out as text files.
-On Windows, `renderer/desktop/scripts/build-windows.sh` builds the Kotlin/Native renderer, and
-`DXC_WINDOWS_NATIVE_LIB` pointing at its output (`renderer/build/windows`) makes the build link it:
-one executable, linked by MSVC, with nothing beside it. Without that variable Windows uses the
-GraalVM native image, built with `renderer/desktop/scripts/build-native-windows.ps1`, which runs
-the bash parts under Git Bash. The Kotlin/Native archive becomes the download once it is
-published ([#24](https://github.com/DarkPyonix/compose-rust/issues/24)).
+On Windows, `renderer/desktop/scripts/build-windows.sh` builds the Kotlin/Native renderer under
+Git Bash, and the build links its output (`renderer/build/windows`, or the directory
+`DXC_WINDOWS_NATIVE_LIB` names): one executable, linked by MSVC, with nothing beside it.
 When a build fails, the [troubleshooting page](https://darkpyonix.dev/compose-rust/en/troubleshooting.html)
 covers the fork's artifacts, stale resolution state and Git Bash's `PATH` on Windows.
 

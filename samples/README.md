@@ -131,7 +131,7 @@ renderer you have just built instead, name it. The path must be absolute: a buil
 with the package directory as its working directory, not the workspace root.
 
 ```
-COMPOSE_RUST_RENDERER_DIR=$PWD/renderer/build/native-image/dist/lib \
+COMPOSE_RUST_RENDERER_DIR=$PWD/renderer/build/macos \
   cargo run -p sample-calculator
 ```
 

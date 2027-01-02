@@ -248,7 +248,7 @@
         <tbody>
           <tr><td>macOS</td><td>Kotlin/Native static archive, linked into the executable</td><td>Shipped from 0.0.2</td></tr>
           <tr><td>Linux (x64, arm64)</td><td>Kotlin/Native static archive, linked into the executable</td><td>Shipped from 0.0.2</td></tr>
-          <tr><td>Windows</td><td>Kotlin/Native (<code>mingwX64</code>), linked into an MSVC executable</td><td>Builds from a checkout into one MSVC-linked executable, checked in CI. The download is still a GraalVM native image until the static archive is published (<a href="https://github.com/DarkPyonix/compose-rust/issues/24">#24</a>).</td></tr>
+          <tr><td>Windows (x64)</td><td>Kotlin/Native (<code>mingwX64</code>) static archive, linked into an MSVC executable</td><td>Shipped from 0.0.8</td></tr>
           <tr><td>iOS</td><td>Kotlin/Native static archive</td><td>Released as an XCFramework</td></tr>
           <tr><td>Android</td><td>Android library, built from Kotlin sources the crate carries</td><td>Shipped</td></tr>
           <tr><td>Web</td><td>Kotlin/Wasm</td><td>Shipped</td></tr>
@@ -263,16 +263,7 @@
       executable; it does not replace it.
     </p>
     <p>
-      The difference is most of the weight. The notepad sample on macOS with the Kotlin/Native
-      renderer is one 28.76&nbsp;MB file with nothing beside it. The same sample built with a
-      GraalVM native image was 93.1&nbsp;MB across four files. The extra is not Compose and not
-      compose-rust's own code, but the Java runtime and the metadata a closed world needs.
-    </p>
-    <p>
-      Releases before 0.0.2 shipped GraalVM native images on every desktop, and 0.0.2 still
-      ships one on Windows. Building Compose desktop
-      applications into one executable on the GraalVM path is the Compose fork's work, not this
-      repository's.
+      The notepad sample on macOS is one 28.76&nbsp;MB file with nothing beside it.
     </p>
     <p>
       Compose publishes no Kotlin/Native desktop target for Linux or Windows, so the pinned
