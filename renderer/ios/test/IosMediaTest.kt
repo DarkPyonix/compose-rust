@@ -37,7 +37,10 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.TimeSource
+import kotlin.time.measureTime
+import kotlin.time.measureTimedValue
 
 private fun spin(seconds: Double, step: () -> Boolean) {
     val start = TimeSource.Monotonic.markNow()
@@ -62,11 +65,53 @@ class IosMediaTest {
     // AVFoundation is part of every iOS, so the player is always there.
     private fun available(): Boolean = true
 
+    /**
+     * Where the time went while the last player was opened. On CI the sound case sometimes hears
+     * nothing in the 5 seconds it waits, with the main thread free the whole time (#1233).
+     */
+    private var opening = ""
+
     private fun opened(video: Boolean, source: MediaSourceSpec, events: RecordedEvents): MediaEngine {
-        val engine = AppleMediaEngine(video = video, events = events)
-        engine.open(source)
-        spin(5.0) { engine.poll(); "ready" in events.said || events.failure != null }
+        val (engine, made) = measureTimedValue { AppleMediaEngine(video = video, events = events) }
+        val asked = measureTime { engine.open(source) }
+        var slowestPoll = Duration.ZERO
+        var slowestTurn = Duration.ZERO
+        var turns = 0
+        val waited = TimeSource.Monotonic.markNow()
+        var turnBegan = waited
+        spin(5.0) {
+            if (turns++ > 0) slowestTurn = maxOf(slowestTurn, turnBegan.elapsedNow())
+            slowestPoll = maxOf(slowestPoll, measureTime { engine.poll() })
+            turnBegan = TimeSource.Monotonic.markNow()
+            "ready" in events.said || events.failure != null
+        }
+        opening = "made in $made, opened in $asked, waited ${waited.elapsedNow()} over $turns polls, " +
+            "slowest poll $slowestPoll, slowest run loop turn $slowestTurn"
         return engine
+    }
+
+    /**
+     * What became of a sound that was not ready in time, which is a failure whatever this says:
+     * whether it comes late or never, and whether a second player of the same sound, made while
+     * the first still waits, is ready. If only the second one is, the first is what is stuck.
+     */
+    private fun afterTheWait(engine: MediaEngine, events: RecordedEvents): String {
+        val again = RecordedEvents()
+        val second = AppleMediaEngine(video = false, events = again)
+        val since = TimeSource.Monotonic.markNow()
+        second.open(MediaSourceSpec.Bytes(MediaFixtures.sound))
+        var firstCame: Duration? = null
+        var secondCame: Duration? = null
+        spin(20.0) {
+            engine.poll()
+            second.poll()
+            if (firstCame == null && ("ready" in events.said || events.failure != null)) firstCame = since.elapsedNow()
+            if (secondCame == null && ("ready" in again.said || again.failure != null)) secondCame = since.elapsedNow()
+            firstCame != null && secondCame != null
+        }
+        second.release()
+        return "after that the first player said ${events.said} ${events.failure ?: ""} at ${firstCame ?: "no time in 20 s"}, " +
+            "and a second one said ${again.said} ${again.failure ?: ""} at ${secondCame ?: "no time in 20 s"}"
     }
 
     private fun opened(video: Boolean, bytes: ByteArray, events: RecordedEvents) =
@@ -161,7 +206,10 @@ class IosMediaTest {
         if (!available()) return
         val events = RecordedEvents()
         val engine = opened(video = false, bytes = MediaFixtures.sound, events = events)
-        assertTrue("ready" in events.said, "said ${events.said}")
+        val inTime = "ready" in events.said
+        val first = opening
+        val after = if (inTime) "" else afterTheWait(engine, events)
+        assertTrue(inTime, "ready within 5 s; $first; $after")
         assertTrue(abs(engine.durationMs - MediaFixtures.SOUND_DURATION_MS) <= 80, "length ${engine.durationMs}")
         engine.seek(1500)
         spin(2.0) { engine.poll(); abs(engine.positionMs - 1500) <= 100 }
@@ -191,7 +239,7 @@ class IosMediaTest {
         // Still here, and a player made afterwards still plays.
         val after = RecordedEvents()
         val next = opened(video = false, bytes = MediaFixtures.tone, events = after)
-        assertTrue("ready" in after.said, "said ${after.said}")
+        assertTrue("ready" in after.said, "said ${after.said}; $opening")
         next.release()
     }
 

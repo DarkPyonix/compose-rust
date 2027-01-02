@@ -10,8 +10,11 @@ import androidx.compose.foundation.ComposeFoundationFlags
 import java.lang.System
 import dev.darkpyonix.composerust.runtime.WindowContent
 import dev.darkpyonix.composerust.runtime.ComposeRustHost
+import dev.darkpyonix.composerust.runtime.FollowWindowTitle
 import dev.darkpyonix.composerust.runtime.HostConnection
+import dev.darkpyonix.composerust.runtime.windowTitle
 import dev.darkpyonix.composerust.runtime.WindowCaption
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
@@ -20,6 +23,8 @@ import androidx.compose.ui.platform.LocalCursorBlinkEnabled
 import androidx.compose.ui.semantics.getOrNull
 import dev.darkpyonix.composerust.protocol.SemanticsRole
 import dev.darkpyonix.composerust.runtime.LocalSystemDarkObserver
+import dev.darkpyonix.composerust.runtime.LocalWindowShowsDesktop
+import dev.darkpyonix.composerust.runtime.asksForWindowMaterial
 import dev.darkpyonix.composerust.ui.DeclaredRole
 import dev.darkpyonix.composerust.foundation.MacosOsMenuLoop
 import dev.darkpyonix.composerust.foundation.ProvideOsMenu
@@ -103,7 +108,6 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     // so the one that appears is the system's, the same one the native image shows.
     ComposeFoundationFlags.isNewContextMenuEnabled = true
 
-    declareWindowBackdrop()
     // The interface face, before the Host starts: every piece of text drawn after this reads
     // it. SF taken by name, so its tracking and its optical size are applied as CoreText
     // applies them, rather than the toolkit's generic family, which is SF untracked.
@@ -117,6 +121,8 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     installMacosZoomLevelStore()
     // A box that draws its own text and asked for input method text gets the input session.
     dev.darkpyonix.composerust.foundation.installBoxTextInputSession()
+    // A code editor's text menu acts on its whole document.
+    installPresentedEditorMenu()
     // The notification centre, before the Host exists: the Host's first batch may already
     // post one. A press on the body brings this application to the front and its window
     // back from the Dock, which is what the platform does for an application it launches.
@@ -130,6 +136,11 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
             application.windows.forEach { (it as? NSWindow)?.deminiaturize(null) }
         },
     )
+    // Files let go over a window go to the node under them. Set before the Host starts, because
+    // its first batch may already contain a drop target.
+    dev.darkpyonix.composerust.ui.node.platformFileDrop = { modifier, node, dispatcher ->
+        modifier.nativeFileDrop(node, dispatcher)
+    }
     // The file dialogs, before the Host exists for the same reason: the node table takes the
     // platform when it is made, and the first batch may already ask for one. The windows they
     // attach to are handed in once they exist.
@@ -137,6 +148,10 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     FileDialogs.platform = fileDialogs
     val host = ComposeRustHost(connection())
     fileDialogs.nodeWindow = { id -> host.table.fileDialogs.windowResolver(id) }
+    host.table.assets.iconSide = DOCK_ICON_SIDE
+    // The first batch brings the application's icon, which is made smaller as it arrives, and no
+    // window is open yet.
+    dev.darkpyonix.composerust.ui.connectGraphics()
     host.start()
     // Low Power Mode, before the first frame and on every change. A desktop window has no
     // lifecycle to report: being minimised or covered is the window's state, not a stop.
@@ -151,12 +166,6 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     // Several windows in one process: the Host's `Window` nodes are the windows, and
     // everything below is the single window's path, which stays as it was.
     if (asked?.mode == WindowMode.Windows) return runWindows(application, host, asked)
-    // How the title bar is built, by the same decision the native image's window takes, so
-    // both macOS renderers have the same corners and start the content at the same height.
-    val chrome = MacosWindowChrome.of(
-        chrome = asked?.chrome ?: Chrome.Modern,
-        titleBar = asked?.titleBar ?: TitleBar.Normal,
-    )
     // Whether the system is dark, now and as it changes. Held here so the first answer is the
     // real one and the window is not drawn light and corrected a moment later.
     var requestFrame: () -> Unit = {}
@@ -167,18 +176,7 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
         onChange = { dark.value = it },
     )
     observeSystemAppearance(appearance::refresh)
-    val window = MacosWindow(
-        name = asked?.title?.takeIf { it.isNotEmpty() } ?: "compose-rust",
-        width = if (asked != null && asked.width > 0) asked.width else 520,
-        height = if (asked != null && asked.height > 0) asked.height else 360,
-        minimumSize = contentMinimum(asked?.minWidth ?: 0, asked?.minHeight ?: 0),
-        chrome = org.thisisthepy.compose.window.macos.MacosWindowChrome(
-            fullSizeContentView = chrome.fullSizeContentView,
-            titlebarAppearsTransparent = chrome.titlebarAppearsTransparent,
-            titleHidden = chrome.titleHidden,
-            unifiedToolbar = chrome.unifiedToolbar,
-        ),
-    )
+    val window = singleMacosWindow(host)
     requestFrame = window::requestFrame
     // The window's appearance is the theme's scheme, not the system's: the material behind
     // the scene is drawn in it. Given before the first frame from the theme the first batch
@@ -198,7 +196,7 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
         }
     }
     val dockIcon = DockIcon(
-        lookup = { id -> (host.table.assets.asset(id) as? Asset.Raster)?.bitmap },
+        lookup = { id -> (host.table.assets.asset(id) as? Asset.Raster)?.icon },
         apply = { picture -> applyDockIcon(picture) },
     )
     val iconAsset = asked?.icon ?: 0
@@ -210,8 +208,7 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     val osMenu = MacosOsMenuLoop({ window.window }, window::requestFrame)
     // Before the content is set, which is when the first frame is drawn.
     val opening = OpeningFrame(window)
-    @Suppress("DEPRECATION")
-    window.setContent {
+    window.setRendererContent {
         CompositionLocalProvider(
             dev.darkpyonix.composerust.foundation.LocalNativeViewWindow provides nativeViews,
             LocalCursorBlinkEnabled provides cursorBlink,
@@ -226,6 +223,7 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
             LaunchedEffect(Unit) {
                 snapshotFlow { host.table.theme }.collect { appearanceFollower.follow(it) }
             }
+            FollowWindowTitle(host::windowTitle) { window.window.setTitle(it) }
             // The asset arrives a little after the first batch names it, so it is looked for
             // until it is there.
             if (iconAsset != 0) {
@@ -250,6 +248,7 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
             }
         }
     }
+    window.routeFileDrops { 0 }
     configureSingleMacosWindow(window, asked)
 
     // How far the start got, in the words the native image's window uses. The scene was
@@ -261,7 +260,8 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
     window.onFrameDrawn = { width, height ->
         reported?.invoke(width, height)
         window.host?.describeForReaders()
-        rendererIdleTrimmer.noteActivity()
+        // A caret going on or off is not activity: a focused field would hold the trim off for ever.
+        if (!window.frameWasCaretBlink) rendererIdleTrimmer.noteActivity()
     }
     startSingleWindowTurns(window, osMenu)
     // The made-up input of a parity run, when `DXC_SYNTH` asks for it.
@@ -269,7 +269,8 @@ internal fun runRenderer(connection: () -> HostConnection): Int {
 
     endLoopWhenClosed(window.window)
     application.activateIgnoringOtherApps(true)
-    application.run()
+    // Returns with the windows off the screen: the process may go on after `launch` returns.
+    MacosApplicationLoop.run()
     // What this application posted is taken back: a notification left behind would point at work
     // no process knows about.
     host.table.notifications.shutdown()
@@ -358,21 +359,59 @@ internal fun startSingleWindowTurns(window: MacosWindow, osMenu: MacosOsMenuLoop
 }
 
 /**
- * Tells the design systems that a page or a piece of chrome drawn with alpha has something
- * behind it to show.
- *
- * True because the fork's `MacosWindow` puts the system's own material behind everything it draws.
- * Said here rather than read off the operating system's name: that name is true of every
- * build for this platform and describes only the ones that put a material there.
- *
- * Its own function so that the answer this renderer gives can be exercised. What went
- * wrong before was not the answer but that nothing checked it against what the window had
- * actually done, and a claim of a backdrop that is not there costs the whole look of the
- * window: chrome takes the recipe meant to sit on the desktop and the page is made
- * translucent for a desktop that never arrives, so both come out grey.
+ * The one window of an application without `Window` nodes, as the Host's first batch asked for
+ * it. The desktop is behind it only where something in the tree asked to be made of a material:
+ * any other window is opaque, which costs the compositor less.
  */
-internal fun declareWindowBackdrop() {
-    dev.darkpyonix.composerust.runtime.platformBacksWindowWithMaterial = { true }
+internal fun singleMacosWindow(host: ComposeRustHost): MacosWindow {
+    val asked = host.table.window
+    // How the title bar is built, by the same decision the native image's window takes, so
+    // both macOS renderers have the same corners and start the content at the same height.
+    val chrome = MacosWindowChrome.of(
+        chrome = asked?.chrome ?: Chrome.Modern,
+        titleBar = asked?.titleBar ?: TitleBar.Normal,
+    )
+    return MacosWindow(
+        name = host.windowTitle(),
+        width = if (asked != null && asked.width > 0) asked.width else 520,
+        height = if (asked != null && asked.height > 0) asked.height else 360,
+        minimumSize = contentMinimum(asked?.minWidth ?: 0, asked?.minHeight ?: 0),
+        chrome = org.thisisthepy.compose.window.macos.MacosWindowChrome(
+            fullSizeContentView = chrome.fullSizeContentView,
+            titlebarAppearsTransparent = chrome.titlebarAppearsTransparent,
+            titleHidden = chrome.titleHidden,
+            unifiedToolbar = chrome.unifiedToolbar,
+        ),
+        transparent = host.table.asksForWindowMaterial(host.roots),
+    )
+}
+
+/**
+ * Sets what [this] window draws, and tells it whether the desktop is behind the window. The
+ * answer is read from the window as it was opened, never from what was asked for, so content
+ * is not drawn for a desktop that does not show through.
+ */
+@Suppress("DEPRECATION")
+internal fun MacosWindow.setRendererContent(content: @Composable () -> Unit) {
+    initWindow()
+    val showsDesktop = !window.opaque
+    setContent {
+        CompositionLocalProvider(LocalWindowShowsDesktop provides showsDesktop, content = content)
+    }
+}
+
+/**
+ * Sends the files dragged over [this] window to the node under them. [nodeId] is the `Window`
+ * node the window draws now, 0 for a window on its own. Called once the content is set, which
+ * is where the window's scene hooks its own event handler in; this one is chained after it.
+ */
+internal fun MacosWindow.routeFileDrops(nodeId: () -> Int) {
+    val scene = onEvent
+    onEvent = { event ->
+        scene?.invoke(event)
+        // What the Host answers with is drawn in the next frame, which nothing else asks for.
+        if (routeFileDrop(nodeId(), event)) requestFrame()
+    }
 }
 
 /**

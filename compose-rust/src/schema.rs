@@ -266,6 +266,9 @@ pub enum EventPayloadType {
     /// Why a media player failed: a `MediaErrorCode` word and the message as one string
     /// reference, the protocol error's shape. A fixed 28-byte record and its text.
     MediaError,
+    /// Why an image could not be drawn: an `ImageErrorCode` word and the message as one
+    /// string reference, the protocol error's shape. A fixed 28-byte record and its text.
+    ImageError,
     /// A web view's report that carries one text: the request number, a flags word and the
     /// text's length, then the UTF-8 text inside the record, padded to four bytes. Every
     /// web view event but `WebResourceRequested` has this shape.
@@ -301,13 +304,13 @@ pub struct EventSchema {
 pub const SCHEMA_DESCRIPTOR: &str = concat!(
     "compose-rust/v1;",
     "widgets=Column,Row,Box,Text,TextField,Button,Spacer,LazyColumn,ScrollColumn,Image,Icon,Checkbox,RadioButton,Switch,Slider,ProgressIndicator,Divider,Card,Surface,Dialog,Menu,Tabs,TopAppBar,LazyRow,Tooltip,Canvas,DatePicker,TimePicker,Dropdown,Navigation,NavigationItem,Sheet,Scaffold,ScaffoldSlot,LazyGrid,FileDropTarget,ScrollRow,Chip,FloatingAction,Badge,SelectionContainer,SplitPane,CodeEditor,AbsoluteBox,Window,FlowRow,Popover,NativeView,WebView,VideoPlayer,AudioPlayer;",
-    "properties=text,placeholder,enabled,multiline,on_click,on_value_change,on_submit,on_focus_lost,on_key_down,item_count,item_key,on_range_requested,type_role,font_size,font_weight,line_height,letter_spacing,color,text_align,max_lines,overflow,arrangement,spacing,space_role,alignment,variant,asset,checked,steps,determinate,circular,vertical,open,on_dismiss,selected_index,commands,value,min,max,icon,slot,columns,min_column_width,spans,on_files_entered,on_files_dropped,section,count,collapsible,button_kind,decorations,syntax_spans,tab_width,on_edit_rejected,on_hover,on_save,on_decoration_click,folds,gutter_decorations,on_selection_change,font,word_break,overflow_wrap,tab_size,absolute_size,soft_wrap,span_fonts,on_visible_range_change,on_editor_focus_change,on_fold_change,on_composition_change,on_pointer,pointer_kinds,cursor,user_select,island_zoom,window_title,window_size,window_min_size,window_resizable,window_chrome,window_title_bar,window_icon,window_position,window_restore_key,window_zoom_level,drag_from_pointer,on_window_close_requested,on_window_focus_changed,on_window_moved,on_window_drag,on_window_unavailable,on_window_closed,on_window_drag_over,tear_off_key,on_focus_gained,on_key_up,accessible_name,track_color,thumb_color,active_track_color,container_color,check_color,control_size,report_size,scrim,bare,horizontal_spacing,vertical_spacing,horizontal_alignment,vertical_alignment,max_items_in_each_row,placement,align,offset_dp,line_numbers,gutter_min_width_dp,gutter_padding_dp,text_inset_dp,code_editor_colors,on_code_metrics,on_code_scrolled,compact_navigation,on_scroll_changed,collapse_below,snap,max_height_fraction,font_feature_settings,on_motion_finished,on_edit_group_result,on_caret_rect,on_key_preview,on_code_pointer,radio_group,minimap,view_zones,word_wrap,content_scale,thumb_size,placeholder_color,caret_color,icon_asset,presentation,max_width,separator,span_font_features,content_padding_dp,fixed_gutter_columns,thumb_elevation,track_border,sheet_handle,read_only,native_visible,on_native_view_focus,indeterminate,outline_color,rich_text,on_text_format,on_rich_text_changed,fold_column_width_dp,insert_spaces,on_back_requested,sheet_detents,sheet_drag_to_dismiss,active_descendant,shortcut_label,menu_entry,on_files_left,span_metrics,text_field_obscured,text_field_input_kind,scrollbar_width,on_nested_scroll,nested_scroll_kinds,image_playback,media_url,media_asset,media_playing,media_muted,media_volume,media_looping,media_rate,media_controls,media_position_interval_ms,video_poster,media_description,on_media_state_changed,media_background,on_media_error,web_url,web_html,web_base_url,web_dev_tools,web_profile,web_document_start_scripts,web_user_agent_suffix,web_schemes,web_allowed_origins,web_file_root,on_web_navigation_starting,on_web_new_window_requested,on_web_load_finished,on_web_title_changed,on_web_message,on_web_resource_requested,on_web_resource_cancelled,on_web_script_result,on_web_focus_leaving,on_web_process_gone,on_web_view_unavailable,outline_width,mixed_fill,mixed_bar,on_text_input,text_input_caret,popover_side_box,line_height_em,on_paste,document_key;",
+    "properties=text,placeholder,enabled,multiline,on_click,on_value_change,on_submit,on_focus_lost,on_key_down,item_count,item_key,on_range_requested,type_role,font_size,font_weight,line_height,letter_spacing,color,text_align,max_lines,overflow,arrangement,spacing,space_role,alignment,variant,asset,checked,steps,determinate,circular,vertical,open,on_dismiss,selected_index,commands,value,min,max,icon,slot,columns,min_column_width,spans,on_files_entered,on_files_dropped,section,count,collapsible,button_kind,decorations,syntax_spans,tab_width,on_edit_rejected,on_hover,on_save,on_decoration_click,folds,gutter_decorations,on_selection_change,font,word_break,overflow_wrap,tab_size,absolute_size,soft_wrap,span_fonts,on_visible_range_change,on_editor_focus_change,on_fold_change,on_composition_change,on_pointer,pointer_kinds,cursor,user_select,island_zoom,window_title,window_size,window_min_size,window_resizable,window_chrome,window_title_bar,window_icon,window_position,window_restore_key,window_zoom_level,drag_from_pointer,on_window_close_requested,on_window_focus_changed,on_window_moved,on_window_drag,on_window_unavailable,on_window_closed,on_window_drag_over,tear_off_key,on_focus_gained,on_key_up,accessible_name,track_color,thumb_color,active_track_color,container_color,check_color,control_size,report_size,scrim,bare,horizontal_spacing,vertical_spacing,horizontal_alignment,vertical_alignment,max_items_in_each_row,placement,align,offset_dp,line_numbers,gutter_min_width_dp,gutter_padding_dp,text_inset_dp,code_editor_colors,on_code_metrics,on_code_scrolled,compact_navigation,on_scroll_changed,collapse_below,snap,max_height_fraction,font_feature_settings,on_motion_finished,on_edit_group_result,on_caret_rect,on_key_preview,on_code_pointer,radio_group,minimap,view_zones,word_wrap,content_scale,thumb_size,placeholder_color,caret_color,icon_asset,presentation,max_width,separator,span_font_features,content_padding_dp,fixed_gutter_columns,thumb_elevation,track_border,sheet_handle,read_only,native_visible,on_native_view_focus,indeterminate,outline_color,rich_text,on_text_format,on_rich_text_changed,fold_column_width_dp,insert_spaces,on_back_requested,sheet_detents,sheet_drag_to_dismiss,active_descendant,shortcut_label,menu_entry,on_files_left,span_metrics,text_field_obscured,text_field_input_kind,scrollbar_width,on_nested_scroll,nested_scroll_kinds,image_playback,media_url,media_asset,media_playing,media_muted,media_volume,media_looping,media_rate,media_controls,media_position_interval_ms,video_poster,media_description,on_media_state_changed,media_background,on_media_error,web_url,web_html,web_base_url,web_dev_tools,web_profile,web_document_start_scripts,web_user_agent_suffix,web_schemes,web_allowed_origins,web_file_root,on_web_navigation_starting,on_web_new_window_requested,on_web_load_finished,on_web_title_changed,on_web_message,on_web_resource_requested,on_web_resource_cancelled,on_web_script_result,on_web_focus_leaving,on_web_process_gone,on_web_view_unavailable,outline_width,mixed_fill,mixed_bar,on_text_input,text_input_caret,popover_side_box,line_height_em,on_paste,document_key,window_title_bar_height,item_index,on_image_error;",
     "modifiers=Empty,Padding,FillMaxWidth,FillMaxHeight,Width,Height,Size,Background,Clickable,PaddingRole,PaddingEach,Weight,Shape,ShapeRole,Border,Elevation,ObserveSize,Motion,Material,Offset,RequiredSize,BorderEach,CornerEach,Shadow,Clip,Alpha,Transform,Transform3D,MatchParentSize,WindowDrag,PressFeedback,Semantics,CornerCurve,BackgroundBrush,SizeIn,AspectRatio,MinTouchTarget,Overlay,Sticky,UnboundedWidth,BorderDash,HoverStyle,FocusRing,PressStyle,WeightUnfilled,Backdrop,Mask,SizeMotion;",
     "keys=Enter,Other;",
-    "events=Clicked,TextChanged,TextSubmitted,FocusLost,ProtocolError,KeyDown,RangeRequested,ValueChanged,WindowSizeChanged,DesignSystemResolved,FilesEntered,FilesDropped,NotificationActivated,NotificationPermissionChanged,CodeChanged,CodeEditRejected,CodeHovered,CodeSaveRequested,DecorationActivated,AnimationEvent,ReducedMotionChanged,Pointer,ZoomChanged,SelectionChanged,VisibleRangeChanged,EditorFocusChanged,FoldChanged,CompositionChanged,WindowCloseRequested,WindowFocusChanged,WindowMoved,WindowDrag,WindowDragOver,WindowUnavailable,WindowClosed,WindowRequested,ApplicationReopen,FocusGained,KeyUp,FileDialogResult,CodeEditGroupResult,ClipboardText,CodeMetrics,CodeScrolled,IoAnswer,FileHandles,StorageLocation,ScrollChanged,NativeViewParent,NativeViewFocus,MotionFinished,CaretRect,PositionRect,CodePointer,ColorSchemeChanged,SelectionsChanged,DensityChanged,TextFormatAtSelection,RichTextChanged,AssetWanted,BackRequested,FilesLeft,NestedScroll,MediaStateChanged,MediaPosition,MediaError,WebViewUnavailable,WebNavigationStarting,WebNewWindowRequested,WebLoadFinished,WebTitleChanged,WebMessage,WebResourceRequested,WebResourceCancelled,WebScriptResult,WebFocusLeaving,WebProcessGone,PowerModeChanged,TextInput,PasteRequested;",
+    "events=Clicked,TextChanged,TextSubmitted,FocusLost,ProtocolError,KeyDown,RangeRequested,ValueChanged,WindowSizeChanged,DesignSystemResolved,FilesEntered,FilesDropped,NotificationActivated,NotificationPermissionChanged,CodeChanged,CodeEditRejected,CodeHovered,CodeSaveRequested,DecorationActivated,AnimationEvent,ReducedMotionChanged,Pointer,ZoomChanged,SelectionChanged,VisibleRangeChanged,EditorFocusChanged,FoldChanged,CompositionChanged,WindowCloseRequested,WindowFocusChanged,WindowMoved,WindowDrag,WindowDragOver,WindowUnavailable,WindowClosed,WindowRequested,ApplicationReopen,FocusGained,KeyUp,FileDialogResult,CodeEditGroupResult,ClipboardText,CodeMetrics,CodeScrolled,IoAnswer,FileHandles,StorageLocation,ScrollChanged,NativeViewParent,NativeViewFocus,MotionFinished,CaretRect,PositionRect,CodePointer,ColorSchemeChanged,SelectionsChanged,DensityChanged,TextFormatAtSelection,RichTextChanged,AssetWanted,BackRequested,FilesLeft,NestedScroll,MediaStateChanged,MediaPosition,MediaError,WebViewUnavailable,WebNavigationStarting,WebNewWindowRequested,WebLoadFinished,WebTitleChanged,WebMessage,WebResourceRequested,WebResourceCancelled,WebScriptResult,WebFocusLeaving,WebProcessGone,PowerModeChanged,TextInput,PasteRequested,ImageError;",
     "windowsizeclasses=Compact,Medium,Expanded;",
     "windowheightclasses=Compact,Medium,Expanded;",
-    "commands=Create,SetProp,SetModifier,Insert,Move,Remove,SetText,AppendText,SetTheme,SetWindow,RegisterAsset,ReleaseAsset,ShowMessage,PostNotification,WithdrawNotification,RequestNotificationPermission,EditCode,StartAnimation,ControlAnimation,SetSelection,RevealRange,SetFolded,SetWindowTheme,FocusWindow,RequestFocus,ShowFileDialog,SetOverlayTokens,EditCodeGroup,SetClipboardText,ReadClipboard,SetScrollOffset,StorageCall,FileCall,ReleaseFileHandle,ScrollTo,ScrollIntoView,AttachNativeView,FocusNativeView,QueryPositionRect,InsertSnippet,SetSelections,FormatText,SetRichText,MediaAction,WebViewAction,WebPostMessage,WebEvaluateJavascript,WebAnswerResource,WebFailResource;",
+    "commands=Create,SetProp,SetModifier,Insert,Move,Remove,SetText,AppendText,SetTheme,SetWindow,RegisterAsset,ReleaseAsset,ShowMessage,PostNotification,WithdrawNotification,RequestNotificationPermission,EditCode,StartAnimation,ControlAnimation,SetSelection,RevealRange,SetFolded,SetWindowTheme,FocusWindow,RequestFocus,ShowFileDialog,SetOverlayTokens,EditCodeGroup,SetClipboardText,ReadClipboard,SetScrollOffset,StorageCall,FileCall,ReleaseFileHandle,ScrollTo,ScrollIntoView,AttachNativeView,FocusNativeView,QueryPositionRect,InsertSnippet,SetSelections,FormatText,SetRichText,MediaAction,WebViewAction,WebPostMessage,WebEvaluateJavascript,WebAnswerResource,WebFailResource,RegisterStaticFont;",
     // The fields of the overlay tokens record in wire order. A field is only appended, and
     // appending one changes the record's length, so it is part of what the hash covers.
     "overlaytokens=sheet_corner_radius,dialog_corner_radius,popup_corner_radius,sheet_elevation,popup_elevation,dialog_elevation,sheet_padding,dialog_padding,popup_padding,scrim,toast_elevation,toast_corner_radius,toast_container_light,toast_container_dark,toast_content_light,toast_content_dark,toast_border_width,toast_padding_horizontal,toast_padding_vertical,toast_font_size,toast_line_height;",
@@ -507,6 +510,7 @@ const fn schema_hash() -> u64 {
                 EventPayloadType::MediaState => 52,
                 EventPayloadType::MediaError => 53,
                 EventPayloadType::TextInput => 54,
+                EventPayloadType::ImageError => 55,
                 EventPayloadType::Paste => 47,
             }],
         );
@@ -1635,6 +1639,17 @@ define_wire_enum!(MEDIA_ERROR_CODE_SCHEMA, MediaErrorCode {
     NotAllowed = 5,
 });
 
+// Why an image could not be drawn.
+define_wire_enum!(IMAGE_ERROR_CODE_SCHEMA, ImageErrorCode {
+    // The file is damaged, is not of the kind it was registered as, or is an SVG the Renderer
+    // does not read.
+    Unreadable = 1,
+    // The picture has more pixels than the Renderer reads.
+    TooLarge = 2,
+    // A kind this Renderer or this platform does not read.
+    Unsupported = 3,
+});
+
 define_wire_enum!(POINTER_KIND_SCHEMA, PointerKind {
     Move = 1,
     Enter = 2,
@@ -2147,6 +2162,10 @@ pub const ROLE_ENUM_SCHEMA: &[RoleEnumSchema] = &[
     RoleEnumSchema {
         name: "MediaErrorCode",
         variants: MEDIA_ERROR_CODE_SCHEMA,
+    },
+    RoleEnumSchema {
+        name: "ImageErrorCode",
+        variants: IMAGE_ERROR_CODE_SCHEMA,
     },
     RoleEnumSchema {
         name: "PowerMode",
@@ -5251,6 +5270,16 @@ crate::extensions::define_property_schema_with_extensions!(define_wire_enum; PRO
     // and the same text later, in any window, has them back. Another name is another document,
     // whatever its text. Absent or empty, the history goes with the node.
     DocumentKey = 280,
+    // The height in dp of the bar the application draws at the top of a `Window` whose chrome is
+    // `FullSize`. macOS centres the window buttons in it and reports it as the safe area's top.
+    // Absent, or not a positive number, the system's own bar decides. Other platforms ignore it.
+    WindowTitleBarHeight = 281,
+    // Which item of its lazy list a `Box` carrying an `item_key` is, counted over the whole
+    // list. The Renderer draws it in that place, and a place with no item is a gap.
+    ItemIndex = 282,
+    // The handler that hears that an `Image`'s picture could not be drawn, once for each time
+    // the picture was registered.
+    OnImageError = 283,
 });
 
 /// What happened, for each event the Renderer can send.
@@ -5282,9 +5311,17 @@ pub enum EventPayload<'a> {
         text: &'a str,
     },
     /// The Renderer asks the Host to materialise the visible item range.
+    ///
+    /// Every index counts in the order of the last batch the Renderer took. A scrolling
+    /// container reports its place with the same event: its offset and its furthest offset,
+    /// in dp, as the bits of `start` and `count`.
     RangeRequested {
         start: u32,
         count: u32,
+        /// The first item in view, which stays where it is when items before it come or go.
+        first_visible: u32,
+        /// The item the keyboard focus is in, which the Host keeps while it is out of sight.
+        focused: Option<u32>,
     },
     /// A control's new value, in the widget's own unit: an epoch count for a picker, a
     /// position for a slider, 0.0 or 1.0 for a toggle. The Renderer decided how the user
@@ -5451,8 +5488,8 @@ pub enum EventPayload<'a> {
     /// The Renderer needs the bytes of a font it was named by id and never sent: text
     /// reached a lazy candidate of a font list or a font stack with a letter no font before
     /// it has. Sent once per id, and again after a `ReleaseAsset` of it. Delivered to the
-    /// Host itself, with no node and no handler, which answers with the `RegisterAsset` the
-    /// application set aside with `lazy_asset`.
+    /// Host itself, with no node and no handler, which answers with the registration of
+    /// the font the application set aside with `lazy_asset`.
     AssetWanted {
         asset_id: u32,
     },
@@ -5766,6 +5803,12 @@ pub enum EventPayload<'a> {
     /// A media player failed, reported to the node's `OnMediaError` handler.
     MediaError {
         code: MediaErrorCode,
+        message: &'a str,
+    },
+    /// The picture an `Image` names could not be drawn, reported to the node's `OnImageError`
+    /// handler.
+    ImageError {
+        code: ImageErrorCode,
         message: &'a str,
     },
     /// One of a `WebView`'s reports that carries a text, to the handler for `event` on the
@@ -6562,6 +6605,12 @@ pub const EVENT_SCHEMA: &[EventSchema] = &[
         tag: 73,
         payload: EventPayloadType::Paste,
     },
+    // The picture an `Image` names could not be drawn.
+    EventSchema {
+        name: "ImageError",
+        tag: 90,
+        payload: EventPayloadType::ImageError,
+    },
 ];
 
 /// One argument of a boundary operation.
@@ -6648,6 +6697,66 @@ pub const BOUNDARY_SCHEMA: &[BoundaryOp] = &[
 /// The JVM class the Android shims bind to. The Kotlin file is generated under the same
 /// name, so the two sides cannot drift.
 pub const ANDROID_BRIDGE_CLASS: &str = "dev/darkpyonix/composerust/ui/platform/HostBridge";
+
+/// The JVM class the web screen's shims bind to, apart from the boundary's because only an
+/// application with web content has it.
+pub const ANDROID_WEB_SCREEN_CLASS: &str = "dev/darkpyonix/composerust/ui/platform/WebScreenBridge";
+
+// What the web screen's shims answer with and report. The generator writes the same numbers
+// into the Kotlin half.
+/// The screen is open, now or since before.
+pub const WEB_SCREEN_OPENED: i32 = 0;
+/// The application has no Activity to open it from.
+pub const WEB_SCREEN_NO_ACTIVITY: i32 = 1;
+/// The call came on a thread other than the UI thread.
+pub const WEB_SCREEN_OFF_UI_THREAD: i32 = 2;
+/// The system did not start the screen.
+pub const WEB_SCREEN_REFUSED: i32 = 3;
+/// The user went back past the page's first entry.
+pub const WEB_SCREEN_CLOSED_BACK: i32 = 1;
+/// The application closed it, or the Activity it was opened from ended.
+pub const WEB_SCREEN_CLOSED_BY_APPLICATION: i32 = 2;
+/// The process that held the page ended.
+pub const WEB_SCREEN_CLOSED_PROCESS_GONE: i32 = 3;
+
+/// The numbers above with their names and meanings, for the generator.
+pub const ANDROID_WEB_SCREEN_CODES: &[(&str, i32, &str)] = &[
+    (
+        "WEB_SCREEN_OPENED",
+        WEB_SCREEN_OPENED,
+        "The screen is open, now or since before.",
+    ),
+    (
+        "WEB_SCREEN_NO_ACTIVITY",
+        WEB_SCREEN_NO_ACTIVITY,
+        "The application has no Activity to open it from.",
+    ),
+    (
+        "WEB_SCREEN_OFF_UI_THREAD",
+        WEB_SCREEN_OFF_UI_THREAD,
+        "The call came on a thread other than the UI thread.",
+    ),
+    (
+        "WEB_SCREEN_REFUSED",
+        WEB_SCREEN_REFUSED,
+        "The system did not start the screen.",
+    ),
+    (
+        "WEB_SCREEN_CLOSED_BACK",
+        WEB_SCREEN_CLOSED_BACK,
+        "The user went back past the page's first entry.",
+    ),
+    (
+        "WEB_SCREEN_CLOSED_BY_APPLICATION",
+        WEB_SCREEN_CLOSED_BY_APPLICATION,
+        "The application closed it, or the Activity it was opened from ended.",
+    ),
+    (
+        "WEB_SCREEN_CLOSED_PROCESS_GONE",
+        WEB_SCREEN_CLOSED_PROCESS_GONE,
+        "The process that held the page ended.",
+    ),
+];
 
 // ---------------------------------------------------------------------------------------
 // The browser's shared linear memory.

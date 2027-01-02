@@ -12,15 +12,12 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.PaddingValues
-import dev.darkpyonix.composerust.protocol.HostEvent
 import dev.darkpyonix.composerust.protocol.PropertyKind
 import dev.darkpyonix.composerust.protocol.PropertyValue
 import dev.darkpyonix.composerust.runtime.EventDispatcher
@@ -83,12 +80,10 @@ internal fun HostLazyGrid(
     dispatcher: EventDispatcher,
     state: LazyGridState = rememberLazyGridState(),
 ) {
-    val children = node.children
-    val declaredCount =
-        (node.property(PropertyKind.ItemCount) as? PropertyValue.Integer)?.value?.toInt()
-    val itemCount = declaredCount ?: children.size
+    val itemCount = node.itemCount()
     val handlerId = node.handler(PropertyKind.OnRangeRequested)
-    var windowStart by remember(node.id) { mutableIntStateOf(0) }
+    val sent = LazyItems(node, table)
+    val focus = rememberLazyFocus(node.id, sent)
 
     // A count the screen insisted on, or a width below which a column may not fall and
     // the count is worked out from the room there is. A grid that said neither is a grid
@@ -121,43 +116,53 @@ internal fun HostLazyGrid(
     ) {
         items(
             count = itemCount,
-            key = { index -> lazyItemKey(table, children, index - windowStart, index) },
+            key = sent::key,
         ) { index ->
-            val childId = children.getOrNull(index - windowStart)
+            val childId = sent.child(index)
             if (childId == null) {
                 Spacer(gate.fillMaxWidth().height(GRID_GAP_HEIGHT))
             } else {
-                RenderNode(childId, table, dispatcher, gate)
+                RenderNode(childId, table, dispatcher, gate.reportsFocus(focus, sent.key(index)))
             }
         }
     }
+    KeepLazyPlace(node.id, sent, { state.seenFirst() }, state::requestScrollToItem)
 
     if (handlerId != null) {
+        val shown by rememberUpdatedState(sent)
         LaunchedEffect(state, handlerId, itemCount, dispatcher) {
             snapshotFlow {
                 val visible = state.layoutInfo.visibleItemsInfo
-                if (visible.isEmpty() || visible.none { it.size.height > 0 }) {
+                // A window of items that all measure nothing is kept, as the list keeps it:
+                // Compose moves its first row past them, and a grid that asked for what is
+                // there would trade the last two windows back and forth for ever.
+                if (
+                    visible.none { it.size.height > 0 } ||
+                    !shown.laidOut(visible, { it.index }, { it.key }) ||
+                    windowDrawsNothing(visible, shown, { it.index }, { it.size.height })
+                ) {
                     null
                 } else {
+                    val firstVisible = state.firstVisibleItemIndex
                     val (start, count) = requestedRange(
-                        firstVisible = state.firstVisibleItemIndex,
+                        firstVisible = firstVisible,
                         visibleCount = visible.count { it.size.height > 0 },
                         itemCount = itemCount,
                     )
-                    rowAlignedRange(start, count, columnsInUse(state), itemCount)
+                    val (rowStart, rowCount) = rowAlignedRange(start, count, columnsInUse(state), itemCount)
+                    LazyRequest(rowStart, rowCount, firstVisible, focus.index(shown))
                 }
             }
                 .filterNotNull()
                 .distinctUntilChanged()
-                .collect { (start, count) ->
-                    if (count <= 0) return@collect
-                    Snapshot.withMutableSnapshot {
-                        windowStart = start
-                        dispatcher.dispatch(
-                            HostEvent.RangeRequested(node.id, handlerId, start, count),
-                        )
-                    }
-                }
+                .collect { dispatcher.dispatchRange(node.id, handlerId, it) }
         }
     }
+}
+
+/** The list's [seenFirst], for a grid: the first item of the first row in view. */
+internal fun LazyGridState.seenFirst(): SeenSlot? {
+    val first = firstVisibleItemIndex
+    val slot = layoutInfo.visibleItemsInfo.firstOrNull { it.index == first } ?: return null
+    return SeenSlot(first, slot.key, firstVisibleItemScrollOffset)
 }

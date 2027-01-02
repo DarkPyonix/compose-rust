@@ -83,7 +83,7 @@ has_ios_simulator() {
     command -v xcrun >/dev/null 2>&1 || return 1
     # Available rather than booted: the test runner starts one, but it cannot install one.
     xcrun simctl list devices available 2>/dev/null |
-        grep -qE '^[[:space:]]+[^[:space:]].*\([0-9A-F-]{36}\)'
+        grep >/dev/null -cE '^[[:space:]]+[^[:space:]].*\([0-9A-F-]{36}\)'
 }
 
 has_android_device() {

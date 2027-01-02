@@ -2,7 +2,7 @@
 
 package dev.darkpyonix.composerust.ui.platform
 
-import dev.darkpyonix.composerust.foundation.SkiaMediaFrame
+import dev.darkpyonix.composerust.foundation.LentMediaFrame
 import dev.darkpyonix.composerust.foundation.MediaEngine
 import dev.darkpyonix.composerust.foundation.MediaEngineEvents
 import dev.darkpyonix.composerust.foundation.MediaFrame
@@ -27,7 +27,6 @@ import kotlinx.cinterop.allocArray
 import kotlinx.cinterop.cstr
 import kotlinx.cinterop.free
 import kotlinx.cinterop.get
-import kotlinx.cinterop.interpretCPointer
 import kotlinx.cinterop.invoke
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.nativeHeap
@@ -103,8 +102,8 @@ internal object GStreamer {
     lateinit var sampleGetCaps: CPointer<CFunction<(COpaquePointer?) -> COpaquePointer?>>
     lateinit var capsGetStructure: CPointer<CFunction<(COpaquePointer?, UInt) -> COpaquePointer?>>
     lateinit var structureGetInt: CPointer<CFunction<(COpaquePointer?, CPointer<ByteVar>?, CPointer<IntVar>?) -> Int>>
-    lateinit var bufferGetSize: CPointer<CFunction<(COpaquePointer?) -> ULong>>
-    lateinit var bufferExtract: CPointer<CFunction<(COpaquePointer?, ULong, COpaquePointer?, ULong) -> ULong>>
+    lateinit var bufferMap: CPointer<CFunction<(COpaquePointer?, COpaquePointer?, Int) -> Int>>
+    lateinit var bufferUnmap: CPointer<CFunction<(COpaquePointer?, COpaquePointer?) -> Unit>>
     lateinit var sampleUnref: CPointer<CFunction<(COpaquePointer?) -> Unit>>
     lateinit var gFree: CPointer<CFunction<(COpaquePointer?) -> Unit>>
     lateinit var errorFree: CPointer<CFunction<(COpaquePointer?) -> Unit>>
@@ -162,8 +161,8 @@ internal object GStreamer {
         sampleGetCaps = find(core, "gst_sample_get_caps") ?: return false
         capsGetStructure = find(core, "gst_caps_get_structure") ?: return false
         structureGetInt = find(core, "gst_structure_get_int") ?: return false
-        bufferGetSize = find(core, "gst_buffer_get_size") ?: return false
-        bufferExtract = find(core, "gst_buffer_extract") ?: return false
+        bufferMap = find(core, "gst_buffer_map") ?: return false
+        bufferUnmap = find(core, "gst_buffer_unmap") ?: return false
         sampleUnref = find(core, "gst_mini_object_unref") ?: return false
         gFree = find(glib, "g_free") ?: return false
         errorFree = find(glib, "g_error_free") ?: return false
@@ -262,6 +261,12 @@ internal object GStreamer {
     // GstState
     const val STATE_NULL = 1
     const val STATE_PAUSED = 3
+    const val MAP_READ = 1
+
+    /** `GstMapInfo` on a 64-bit machine, in longs: how many, and where its `data` and `size` are. */
+    const val MAP_INFO_LONGS = 13
+    const val MAP_INFO_DATA = 2
+    const val MAP_INFO_SIZE = 3
     const val STATE_PLAYING = 4
 
     // GstFormat
@@ -295,6 +300,9 @@ internal object GStreamer {
     // GstAppStreamType: seekable, so a bytes asset can be sought in.
     const val APP_STREAM_SEEKABLE = 1
 }
+
+/** `Data.makeWithoutCopy` wants an object to keep alive; the frame is what does. */
+private val NoOwner = Data.makeEmpty()
 
 /*
  * A bytes asset fed to playbin through `appsrc://`, with no file written. The bytes are
@@ -345,8 +353,8 @@ private val sourceSetup = staticCFunction { _: COpaquePointer?, source: COpaqueP
 }
 
 /**
- * One `playbin`, with an `appsink` as its video sink asking for RGBA. Frames are pulled
- * without waiting and copied once, into memory a Skia image owns.
+ * One `playbin`, with an `appsink` as its video sink asking for BGRA. Frames are pulled
+ * without waiting and drawn from the player's own memory, with no copy ([LentMediaFrame]).
  */
 class GStreamerMediaEngine(private val video: Boolean, private val events: MediaEngineEvents) : MediaEngine {
     private val g = GStreamer
@@ -363,13 +371,16 @@ class GStreamerMediaEngine(private val video: Boolean, private val events: Media
     private var height = 0
     private var failed = false
 
+    /** The picture handed over last, which the player's memory backs until a newer one comes. */
+    private var current: LentMediaFrame? = null
+
     /** The first picture, taken for its size when the player got ready and not drawn yet. */
     private var firstSample: COpaquePointer? = null
 
     init {
         if (playbin != null) {
             if (sink != null) {
-                val caps = memScoped { g.capsFromString("video/x-raw,format=RGBA".cstr.ptr) }
+                val caps = memScoped { g.capsFromString("video/x-raw,format=BGRA".cstr.ptr) }
                 g.setProperty(sink, "caps", caps)
                 g.capsUnref(caps)
                 g.setProperty(sink, "max-buffers", 2)
@@ -550,36 +561,74 @@ class GStreamerMediaEngine(private val video: Boolean, private val events: Media
     }
 
     override fun frame(): MediaFrame? {
+        LentMediaFrame.freeUnused()
         val sink = sink ?: return null
         val sample = nextSample(sink) ?: return null
-        try {
-            reportSize(sample)
-            val buffer = g.sampleGetBuffer(sample)
-            val size = g.bufferGetSize(buffer)
-            if (width <= 0 || height <= 0 || size == 0uL) return null
-            // Copied once, into memory Skia owns: the image takes it as it is. A Kotlin array
-            // is filled one byte at a time from native memory, and Skia copies it again.
-            val pixels = Data.makeUninitialized(size.toInt())
-            try {
-                val copied = g.bufferExtract(buffer, 0u, interpretCPointer<ByteVar>(pixels.writableData()), size)
-                if (copied < size) return null
-                return SkiaMediaFrame(
-                    Image.makeRaster(
-                        ImageInfo(width, height, ColorType.RGBA_8888, ColorAlphaType.OPAQUE),
-                        pixels,
-                        size.toInt() / height,
-                    ),
-                )
-            } finally {
-                // The image holds Skia's own reference to it.
-                pixels.close()
-            }
+        reportSize(sample)
+        val made = lent(sample, width, height)
+        if (made == null) {
+            g.sampleUnref(sample)
+            return null
+        }
+        current?.retire()
+        current = made
+        return made
+    }
+
+    /**
+     * A frame over the memory of [sample], which it takes over; null when it has no BGRA rows.
+     * The buffer stays mapped for reading until the frame gives it back.
+     *
+     * BGRA because that is how the surface keeps its pixels: Skia copies the rows as they are,
+     * where any other order is converted pixel by pixel on the UI thread.
+     */
+    private fun lent(sample: COpaquePointer, width: Int, height: Int): LentMediaFrame? {
+        if (width <= 0 || height <= 0) return null
+        val buffer = g.sampleGetBuffer(sample) ?: return null
+        val map = nativeHeap.allocArray<LongVar>(GStreamer.MAP_INFO_LONGS)
+        if (g.bufferMap(buffer, map, GStreamer.MAP_READ) == 0) {
+            nativeHeap.free(map)
+            return null
+        }
+        val giveBack = {
+            g.bufferUnmap(buffer, map)
+            nativeHeap.free(map)
+        }
+        val address = map[GStreamer.MAP_INFO_DATA]
+        val size = map[GStreamer.MAP_INFO_SIZE]
+        val rowBytes = size / height
+        if (address == 0L || rowBytes < width * 4L) {
+            giveBack()
+            return null
+        }
+        // The data is a view with no owner of its own; the image keeps Skia's reference to it,
+        // and the frame keeps the memory.
+        val pixels = Data.makeWithoutCopy(address.toCPointer<ByteVar>()!!.rawValue, size.toInt(), NoOwner)
+        val image = try {
+            Image.makeRaster(
+                ImageInfo(width, height, ColorType.BGRA_8888, ColorAlphaType.OPAQUE),
+                pixels,
+                rowBytes.toInt(),
+            )
+        } catch (error: Throwable) {
+            giveBack()
+            g.sampleUnref(sample)
+            throw error
         } finally {
+            pixels.close()
+        }
+        return LentMediaFrame(image) {
+            giveBack()
             g.sampleUnref(sample)
         }
     }
 
     override fun release() {
+        // Whatever still holds a frame is a picture about to be dropped, and the memory goes
+        // back when it has been. A sample outlives the pipeline it came from.
+        current?.retire()
+        current = null
+        LentMediaFrame.freeUnused()
         firstSample?.let { g.sampleUnref(it) }
         firstSample = null
         playbin?.let {

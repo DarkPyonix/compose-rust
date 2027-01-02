@@ -14,6 +14,9 @@ import dev.darkpyonix.composerust.runtime.TearOffDrag
 import dev.darkpyonix.composerust.runtime.TearOffRequest
 import dev.darkpyonix.composerust.runtime.TearOffTrigger
 import dev.darkpyonix.composerust.runtime.WindowSizeReporter
+import dev.darkpyonix.composerust.runtime.asksForWindowMaterial
+import dev.darkpyonix.composerust.runtime.rootsOf
+import dev.darkpyonix.composerust.runtime.windowTitle
 import dev.darkpyonix.composerust.ui.node.Node
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
@@ -270,6 +273,7 @@ class WindowManager(
             platform.setMinimumSize(now.minSize.a, now.minSize.b)
         }
         if (now.resizable != before.resizable && now.resizable != null) platform.setResizable(now.resizable)
+        if (now.titleBarHeight != before.titleBarHeight) platform.setTitleBarHeight(now.titleBarHeight)
         if (now.size != before.size && now.size != null) platform.setContentSize(now.size.a, now.size.b)
         // Only a value the application changed moves the window. The user's own moves are
         // never written back into the spec, so sending the old value again is no change.
@@ -297,10 +301,12 @@ class WindowManager(
         restoreKey = spec.restoreKey,
         colorScheme = spec.scheme,
         zoomLevel = spec.zoomLevel,
+        backdrop = host.table.asksForWindowMaterial(host.table.rootsOf(id)),
+        titleBarHeight = spec.titleBarHeight,
     )
 
     private fun readSpec(node: Node): WindowSpec = WindowSpec(
-        title = node.text(PropertyKind.WindowTitle),
+        title = table.windowTitle(node.text(PropertyKind.WindowTitle), table.rootsOf(node.id)),
         size = node.pair(PropertyKind.WindowSize),
         minSize = node.pair(PropertyKind.WindowMinSize),
         resizable = (node.property(PropertyKind.WindowResizable) as? PropertyValue.Bool)?.value,
@@ -310,6 +316,9 @@ class WindowManager(
             else -> Chrome.Modern
         },
         titleBar = if (node.integer(PropertyKind.WindowTitleBar) == 2L) TitleBar.Simple else TitleBar.Normal,
+        // Only a window whose content starts at its top has a bar of the application's there.
+        titleBarHeight = (node.property(PropertyKind.WindowTitleBarHeight) as? PropertyValue.Float)?.value
+            ?.takeIf { node.integer(PropertyKind.WindowChrome) == 3L && it.isFinite() && it > 0f },
         icon = node.integer(PropertyKind.WindowIcon)?.toInt() ?: 0,
         position = node.pair(PropertyKind.WindowPosition),
         restoreKey = node.text(PropertyKind.WindowRestoreKey),
@@ -660,6 +669,7 @@ class WindowManager(
         val resizable: Boolean?,
         val chrome: Chrome,
         val titleBar: TitleBar,
+        val titleBarHeight: Float?,
         val icon: Int,
         val position: Pair2?,
         val restoreKey: String,
@@ -676,6 +686,7 @@ class WindowManager(
                 resizable = null,
                 chrome = Chrome.Modern,
                 titleBar = TitleBar.Normal,
+                titleBarHeight = null,
                 icon = 0,
                 position = null,
                 restoreKey = "",

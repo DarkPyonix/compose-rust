@@ -2,10 +2,17 @@
 
 package dev.darkpyonix.composerust.test
 
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asComposeCanvas
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toPixelMap
-import dev.darkpyonix.composerust.foundation.MediaEngine
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import dev.darkpyonix.composerust.foundation.MediaSourceSpec
+import dev.darkpyonix.composerust.foundation.drawVideoFrame
+import dev.darkpyonix.composerust.protocol.ContentScale
 import dev.darkpyonix.composerust.protocol.MediaErrorCode
 import dev.darkpyonix.composerust.ui.platform.MediaFoundation
 import dev.darkpyonix.composerust.ui.platform.WindowsMediaEngine
@@ -17,11 +24,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.TimeSource
-import kotlinx.cinterop.ByteVar
-import kotlinx.cinterop.interpretCPointer
-import org.jetbrains.skia.Data
-import platform.posix.memcpy
-import platform.posix.memset
 
 private fun spin(seconds: Double, step: () -> Boolean) {
     val start = TimeSource.Monotonic.markNow()
@@ -54,7 +56,7 @@ class WindowsMediaTest {
     private fun said(events: RecordedEvents) =
         "said ${events.said}, ${events.failureMessage}; ${platform.windows.waveOutGetNumDevs()} sound outputs"
 
-    private fun opened(video: Boolean, source: MediaSourceSpec, events: RecordedEvents): MediaEngine {
+    private fun opened(video: Boolean, source: MediaSourceSpec, events: RecordedEvents): WindowsMediaEngine {
         val engine = WindowsMediaEngine(video = video, events = events)
         engine.open(source)
         spin(5.0) { engine.poll(); "ready" in events.said || events.failure != null }
@@ -137,7 +139,8 @@ class WindowsMediaTest {
         val events = RecordedEvents()
         val engine = opened(video = true, bytes = MediaFixtures.clip, events = events)
         engine.seek(1500)
-        spin(2.0) { engine.poll(); abs(engine.positionMs - 1500) <= 100 }
+        // Longer than a seek takes, so this is the engine's own position and not the one asked for.
+        spin(1.0) { engine.poll(); false }
         assertTrue(abs(engine.positionMs - 1500) <= 100, "position ${engine.positionMs}")
         engine.release()
     }
@@ -156,8 +159,10 @@ class WindowsMediaTest {
         assertTrue("ready" in events.said, said(events))
         assertTrue(abs(engine.durationMs - MediaFixtures.SOUND_DURATION_MS) <= 80, "length ${engine.durationMs}")
         engine.seek(1500)
-        spin(2.0) { engine.poll(); abs(engine.positionMs - 1500) <= 100 }
+        // Longer than a seek takes, so this is the engine's own position and not the one asked for.
+        spin(1.0) { engine.poll(); false }
         assertTrue(abs(engine.positionMs - 1500) <= 100, "position ${engine.positionMs}")
+        println("fr96 sound windows: ready with silent=${engine.silent}")
         engine.setMuted(true)
         engine.play()
         spin(3.0) { engine.poll(); "ended" in events.said }
@@ -173,10 +178,58 @@ class WindowsMediaTest {
         val engine = opened(video = true, bytes = MediaFixtures.clipWithSound, events = events)
         assertTrue("ready" in events.said, said(events))
         assertEquals(1, events.said.count { it == "ready" }, said(events))
+        println("fr96 video with sound windows: ready with silent=${engine.silent}")
         assertEquals(MediaFixtures.CLIP_WIDTH, events.width)
         engine.play()
         spin(4.0) { engine.poll(); "ended" in events.said }
         assertTrue("ended" in events.said, said(events))
+        engine.release()
+    }
+
+    /**
+     * A position asked for as the media opens holds, on a machine with no sound output too,
+     * where a clock takes the engine's place.
+     */
+    @Test
+    fun fr96_a_seek_before_ready_holds_windows() {
+        if (!available()) return
+        val events = RecordedEvents()
+        val engine = WindowsMediaEngine(video = false, events = events)
+        engine.open(MediaSourceSpec.Bytes(MediaFixtures.sound))
+        engine.seek(1500)
+        spin(5.0) { engine.poll(); "ready" in events.said || events.failure != null }
+        assertTrue("ready" in events.said, said(events))
+        // Longer than a seek takes, so this is the engine's own position and not the one asked for.
+        spin(1.0) { engine.poll(); false }
+        assertTrue(abs(engine.positionMs - 1500) <= 100, "position ${engine.positionMs}")
+        engine.release()
+    }
+
+    /** A sound that loses its output goes on from where it was, and is ready only once. */
+    @Test
+    fun fr96_a_sound_without_an_output_goes_on_where_it_was_windows() {
+        if (!available()) return
+        val events = RecordedEvents()
+        val engine = opened(video = false, bytes = MediaFixtures.sound, events = events)
+        assertTrue("ready" in events.said, said(events))
+        engine.setMuted(true)
+        engine.seek(1200)
+        spin(1.0) { engine.poll(); false }
+        engine.play()
+        spin(2.0) { engine.poll(); "playing" in events.said }
+        assertTrue("playing" in events.said, said(events))
+
+        engine.goOnSilently()
+        var earliest = Long.MAX_VALUE
+        spin(5.0) {
+            engine.poll()
+            earliest = minOf(earliest, engine.positionMs)
+            "ended" in events.said || events.failure != null
+        }
+        assertTrue("ended" in events.said, said(events))
+        assertTrue(engine.silent, "the clock kept the time")
+        assertTrue(earliest >= 1100, "the position went back to $earliest")
+        assertEquals(1, events.said.count { it == "ready" }, said(events))
         engine.release()
     }
 
@@ -216,41 +269,106 @@ class WindowsMediaTest {
         next.release()
     }
 
+    /**
+     * The window's thread plays, pauses, seeks and lets go of players at every moment of their
+     * lives while another thread owns them. A crash or a hang ends the run here; after it a
+     * player still shows the right picture.
+     */
+    @Test
+    fun fr96_two_hundred_players_are_used_and_let_go_at_any_moment_windows() {
+        if (!available()) return
+        val start = TimeSource.Monotonic.markNow()
+        var pictures = 0
+        repeat(200) { round ->
+            val engine = WindowsMediaEngine(video = true, events = RecordedEvents())
+            engine.setMuted(true)
+            engine.open(MediaSourceSpec.Bytes(MediaFixtures.clip))
+            // From not opened yet, through opening, to playing.
+            val steps = round % 40
+            repeat(steps) { step ->
+                engine.poll()
+                if (engine.frame() != null) pictures++
+                when (step % 4) {
+                    0 -> engine.play()
+                    1 -> engine.seek((step * 137L) % 1900)
+                    2 -> if (step % 8 == 2) engine.pause()
+                }
+                platform.windows.Sleep(5u)
+            }
+            engine.release()
+            // Nothing may come of a released player.
+            engine.play()
+            assertEquals(null, engine.frame())
+            engine.release()
+        }
+        println("fr96 two hundred players windows: $pictures pictures in ${start.elapsedNow()}")
+        assertTrue(pictures > 0, "some of them lived long enough to show a picture")
+
+        val events = RecordedEvents()
+        val engine = opened(video = true, bytes = MediaFixtures.clip, events = events)
+        engine.setMuted(true)
+        engine.seek(1500)
+        engine.play()
+        var shown: ImageBitmap? = null
+        spin(5.0) { engine.poll(); engine.frame()?.let { shown = it.toImageBitmap() }; shown != null }
+        val colour = centre(assertNotNull(shown, "a picture came; ${said(events)}"))
+        assertTrue(near(colour, MediaFixtures.CLIP_SECOND_COLOUR), "after a seek to 1.5 s it is green, got ${colour.toString(16)}")
+        engine.release()
+    }
+
+    /**
+     * What is drawn from a picture keeps it: the memory is written again only once nothing
+     * draws it. The clip's first second is red, so a red picture that turns green was
+     * overwritten.
+     */
+    @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+    @Test
+    fun fr96_a_drawn_picture_keeps_its_pixels_windows() {
+        if (!available()) return
+        androidx.compose.ui.platform.registerSkikoComposeImplementation()
+        val events = RecordedEvents()
+        val engine = opened(video = true, bytes = MediaFixtures.clip, events = events)
+        engine.setMuted(true)
+        engine.play()
+        val width = MediaFixtures.CLIP_WIDTH.toFloat()
+        val height = MediaFixtures.CLIP_HEIGHT.toFloat()
+        val recorder = org.jetbrains.skia.PictureRecorder()
+        var kept: org.jetbrains.skia.Picture? = null
+        var after = 0
+        var last = 0
+        spin(6.0) {
+            engine.poll()
+            engine.frame()?.let { frame ->
+                if (kept == null) {
+                    val canvas = recorder.beginRecording(org.jetbrains.skia.Rect.makeWH(width, height)).asComposeCanvas()
+                    CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, canvas, Size(width, height)) {
+                        drawVideoFrame(frame, ContentScale.Fit)
+                    }
+                    kept = recorder.finishRecordingAsPicture()
+                } else {
+                    after++
+                }
+                last = centre(frame.toImageBitmap())
+            }
+            after >= 6 && near(last, MediaFixtures.CLIP_SECOND_COLOUR)
+        }
+        val picture = assertNotNull(kept, "a picture came; ${said(events)}")
+        assertTrue(after >= 6, "six newer pictures came, got $after")
+        assertTrue(near(last, MediaFixtures.CLIP_SECOND_COLOUR), "and the newest is green, got ${last.toString(16)}")
+        val target = ImageBitmap(MediaFixtures.CLIP_WIDTH, MediaFixtures.CLIP_HEIGHT)
+        androidx.compose.ui.graphics.Canvas(target).nativeCanvas.drawPicture(picture)
+        val colour = centre(target)
+        assertTrue(near(colour, MediaFixtures.CLIP_FIRST_COLOUR), "the kept picture is still red, got ${colour.toString(16)}")
+        picture.close()
+        recorder.close()
+        engine.release()
+    }
+
     private fun spread(nanos: List<Long>): String {
         val sorted = nanos.sorted()
         fun ms(value: Double) = ((value / 1000).toLong() / 1000.0).toString()
         return "mean ${ms(nanos.average())} ms, median ${ms(sorted[sorted.size / 2].toDouble())} ms, " +
             "95th percentile ${ms(sorted[(sorted.size * 95 / 100).coerceAtMost(sorted.size - 1)].toDouble())} ms"
-    }
-
-    /**
-     * What this machine takes to copy the bytes of a 1080p picture into memory it has just been
-     * given, as the player does for every picture, and into memory it has written before. The
-     * difference is what keeping the memory would save without giving up the copy.
-     */
-    private fun printCopyReference() {
-        val size = 1920 * 1080 * 4
-        val source = Data.makeUninitialized(size)
-        val kept = Data.makeUninitialized(size)
-        memset(interpretCPointer<ByteVar>(source.writableData()), 0x40, size.toULong())
-        fun copy(into: Data) {
-            memcpy(interpretCPointer<ByteVar>(into.writableData()), interpretCPointer<ByteVar>(source.writableData()), size.toULong())
-        }
-        fun timed(step: () -> Unit): Long {
-            val start = TimeSource.Monotonic.markNow()
-            step()
-            return start.elapsedNow().inWholeNanoseconds
-        }
-        copy(kept)
-        val keptTimes = List(30) { timed { copy(kept) } }
-        val newTimes = List(30) {
-            var made: Data? = null
-            timed { made = Data.makeUninitialized(size).also { copy(it) } }.also { made?.close() }
-        }
-        println("fr96 frame cost windows: a plain copy into new memory ${spread(newTimes)}")
-        println("fr96 frame cost windows: a plain copy into kept memory ${spread(keptTimes)}")
-        source.close()
-        kept.close()
     }
 
     /** The 1080p30 frame cost on this target's player; the printed line is the record. */
@@ -259,15 +377,12 @@ class WindowsMediaTest {
         if (!available()) return
         val engine = WindowsMediaEngine(video = true, events = RecordedEvents())
         val converting = mutableListOf<Long>()
-        val copying = mutableListOf<Long>()
-        engine.onPictureTaken = { convert, copy -> converting += convert; copying += copy }
+        engine.onPictureTaken = { convert -> converting += convert }
         val result = VideoFrameCost.measure("windows", engine) { seconds, until -> spin(seconds, until) }
         println(result.line)
         // The last pictures are the counted ones; a few were taken before the counting began.
-        assertTrue(copying.size >= result.frames, "${copying.size} pictures timed of ${result.frames} counted")
-        println("fr96 frame cost windows: converting it into the bitmap ${spread(converting.takeLast(result.frames))}")
-        println("fr96 frame cost windows: copying it out of the bitmap ${spread(copying.takeLast(result.frames))}")
-        printCopyReference()
+        assertTrue(converting.size >= result.frames, "${converting.size} pictures timed of ${result.frames} counted")
+        println("fr96 frame cost windows: converting it, on the media thread, ${spread(converting.takeLast(result.frames))}")
         assertTrue(result.overheadMs <= VideoFrameCost.BUDGET_MS, result.line)
     }
 

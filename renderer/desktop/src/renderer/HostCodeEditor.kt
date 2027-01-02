@@ -261,12 +261,15 @@ internal fun codeEditorLook(
     // The role, the size and the row height are the node's where it has them, and the
     // monospace rung of the type ladder where it does not.
     val type = node.textStyle(theme, TypeRole.Mono)
+    // The node's own font list, or else the stack the theme sets the role in, as every other
+    // text does. Without it a stack whose first family is still on the Host is never asked for.
+    val chain = fontChain ?: theme.chainFor(type.fontFamily)
     return CodeEditorLook(
         // The node's OpenType features follow the style's own, so a tag both name takes the
         // node's value, as in a `Text`. The string was made when the property arrived.
         textStyle = type.copy(
             color = style.text,
-            fontFamily = fontChain?.primary ?: type.fontFamily,
+            fontFamily = chain?.primary ?: type.fontFamily,
             fontFeatureSettings = appendFontFeatures(type.fontFeatureSettings, node.fontFeatures),
         ),
         lineNumberFeatures = type.fontFeatureSettings,
@@ -301,7 +304,7 @@ internal fun codeEditorLook(
         changeBarGap = 12.dp,
         lineNumbers = node.flag(PropertyKind.LineNumbers, default = true),
         gutterMinWidth = node.lengthOrNull(PropertyKind.GutterMinWidthDp) ?: 0.dp,
-        fontFallback = fontChain?.let { chain -> { text: String -> chain.spans(text) } },
+        fontFallback = chain?.let { fonts -> { text: String -> fonts.spans(text) } },
         lineBackground = { role -> diffTint(role, theme, strong = false) },
         rangeBackground = { role -> diffTint(role, theme, strong = true) },
         minimapSide = node.role(PropertyKind.Minimap, MinimapSide.entries.toTypedArray()),

@@ -15,7 +15,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from support import CARGO, DIOXUS, REPOSITORY, project
+from support import CARGO, DIOXUS, REPOSITORY, project, scratch
 
 from dxc_packager import bundle, cli, metadata
 
@@ -56,12 +56,28 @@ def renderer_and_executable(scratch, install_name=None):
     return renderer, executable
 
 
+def detach(image):
+    """Lets go of a disk image if it is attached.
+
+    Asked of hdiutil by the image's path, because an attach that is refused its mount point
+    reports a failure and can still leave the image attached, with no mount to detach it by.
+    """
+    listing = subprocess.run(["hdiutil", "info", "-plist"], check=True, capture_output=True)
+    for attached in plistlib.loads(listing.stdout)["images"]:
+        if Path(attached["image-path"]).resolve() == Path(image).resolve():
+            devices = [entity["dev-entry"] for entity in attached["system-entities"]]
+            subprocess.run(
+                ["hdiutil", "detach", "-force", min(devices, key=len)],
+                check=True, capture_output=True,
+            )
+
+
 @unittest.skipUnless(sys.platform == "darwin", "codesign and hdiutil are macOS tools")
 class Bundle(unittest.TestCase):
     def setUp(self):
-        self.scratch = Path(tempfile.mkdtemp(prefix="packager-bundle-"))
+        self.scratch = scratch(self, "packager-bundle-")
         self.renderer, self.executable = renderer_and_executable(self.scratch)
-        meta = metadata.with_overrides(metadata.load(project(CARGO, DIOXUS)), icon=ICON)
+        meta = metadata.with_overrides(metadata.load(project(self, CARGO, DIOXUS)), icon=ICON)
         self.app = bundle.sign(bundle.assemble(meta, self.executable, self.scratch / "out"))
 
     def test_fr22_6_3_layout_and_info_plist(self):
@@ -104,6 +120,22 @@ class Bundle(unittest.TestCase):
         self.assertIn("Identifier=dev.example.demo", details)
         self.assertEqual(cli._verify(self.app), [])
 
+    def test_fr22_6_14_code_the_linker_left_unsigned_is_signed(self):
+        # The linker signs what it makes for Apple silicon and nothing it makes for Intel, and
+        # codesign refuses a bundle's main executable while other code in the bundle is
+        # unsigned. So the code beside it goes first, a second program on either side of its
+        # name included.
+        meta = metadata.load(project(self, CARGO, DIOXUS))
+        app = bundle.assemble(meta, self.executable, self.scratch / "unsigned")
+        macos = app / "Contents" / "MacOS"
+        for name in ("a-helper", "z-helper"):
+            compile_c("int main(void) { return 0; }", macos / name)
+        for path in [*macos.iterdir(), *(app / "Contents/Frameworks/lib").iterdir()]:
+            subprocess.run(["codesign", "--remove-signature", str(path)], check=True)
+        bundle.sign(app)
+        self.assertEqual(bundle.unsigned_code(app), [])
+        self.assertEqual(subprocess.run([str(macos / "sample-demo")]).returncode, 0)
+
     def test_fr22_6_14_the_signed_application_runs(self):
         # The point of signing at all: Apple silicon kills unsigned arm64 code on sight,
         # and rewriting the load command left the linker's signature invalid.
@@ -122,7 +154,7 @@ class Bundle(unittest.TestCase):
         renderer, executable = renderer_and_executable(
             scratch, install_name="@rpath/" + bundle.RENDERER_LIBRARY
         )
-        meta = metadata.load(project(CARGO, DIOXUS))
+        meta = metadata.load(project(self, CARGO, DIOXUS))
         with self.assertRaisesRegex(metadata.PackagingError, "--renderer-dir"):
             bundle.assemble(meta, executable, scratch / "out")
         app = bundle.assemble(meta, executable, scratch / "out", renderer_dir=renderer)
@@ -133,7 +165,7 @@ class Bundle(unittest.TestCase):
 
     def test_fr22_6_2_a_renderer_directory_holding_data_is_refused_by_name(self):
         (self.renderer / "fonts.conf").write_text("data")
-        meta = metadata.load(project(CARGO, DIOXUS))
+        meta = metadata.load(project(self, CARGO, DIOXUS))
         with self.assertRaisesRegex(metadata.PackagingError, "fonts.conf"):
             bundle.assemble(meta, self.executable, self.scratch / "again")
 
@@ -144,7 +176,7 @@ class Bundle(unittest.TestCase):
         scratch.mkdir()
         executable = scratch / "sample-demo"
         compile_c("int main(void) { return 0; }", executable)
-        meta = metadata.with_overrides(metadata.load(project(CARGO, DIOXUS)), icon=ICON)
+        meta = metadata.with_overrides(metadata.load(project(self, CARGO, DIOXUS)), icon=ICON)
         app = bundle.sign(bundle.assemble(meta, executable, scratch / "out"))
         files = sorted(
             str(path.relative_to(app)) for path in app.rglob("*") if not path.is_dir()
@@ -164,6 +196,7 @@ class Bundle(unittest.TestCase):
         bundle.sign(self.app)
         image = bundle.dmg(self.app, self.scratch / "Demo.dmg", "Demo App")
         mount = self.scratch / "mount"
+        self.addCleanup(detach, image)
         attached = subprocess.run(
             ["hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", str(mount), str(image)],
             capture_output=True, text=True,
@@ -171,24 +204,21 @@ class Bundle(unittest.TestCase):
         if attached.returncode != 0:
             # A sandboxed shell may make images but not mount them; CI can do both.
             self.skipTest(f"this shell cannot mount a disk image: {attached.stderr.strip()}")
-        try:
-            inside = mount / self.app.name
-            for path in self.app.rglob("*"):
-                copy = inside / path.relative_to(self.app)
-                if path.is_file():
-                    self.assertEqual(copy.read_bytes(), path.read_bytes(), copy)
-                else:
-                    self.assertTrue(copy.is_dir(), copy)
-            self.assertEqual(str((mount / "Applications").readlink()), "/Applications")
-            notes = (mount / "If macOS will not open the app.txt").read_text()
-            self.assertIn("Open Anyway", notes)
-            self.assertIn("xattr -dr com.apple.quarantine", notes)
-            subprocess.run(
-                ["codesign", "--verify", "--strict", "--deep", str(mount / "Demo App.app")],
-                check=True,
-            )
-        finally:
-            subprocess.run(["hdiutil", "detach", str(mount)], capture_output=True)
+        inside = mount / self.app.name
+        for path in self.app.rglob("*"):
+            copy = inside / path.relative_to(self.app)
+            if path.is_file():
+                self.assertEqual(copy.read_bytes(), path.read_bytes(), copy)
+            else:
+                self.assertTrue(copy.is_dir(), copy)
+        self.assertEqual(str((mount / "Applications").readlink()), "/Applications")
+        notes = (mount / "If macOS will not open the app.txt").read_text()
+        self.assertIn("Open Anyway", notes)
+        self.assertIn("xattr -dr com.apple.quarantine", notes)
+        subprocess.run(
+            ["codesign", "--verify", "--strict", "--deep", str(mount / "Demo App.app")],
+            check=True,
+        )
 
     def test_fr22_6_5_disk_image_is_given_the_size_its_files_need(self):
         big = self.app / "Contents" / "Resources" / "big.bin"
@@ -225,6 +255,46 @@ class Bundle(unittest.TestCase):
         self.assertRegex(said, r"the files hold 4\d{4} KB")
         self.assertIn("an image of 20480 KB was asked for", said)
         self.assertRegex(said, r"KB free where the image is written")
+
+    def image_after(self, *answers):
+        """Makes an image with an hdiutil that fails with each of `answers` and then works.
+        Returns the tries, the waits and what was reported, or raises what `dmg` raises."""
+        left, tries, waits, said = list(answers), [], [], io.StringIO()
+
+        def hdiutil(command, **kwargs):
+            if [str(part) for part in command[:2]] != ["hdiutil", "create"]:
+                return subprocess.run(command, check=True, text=True, capture_output=True, **kwargs)
+            tries.append(command)
+            if left:
+                raise metadata.PackagingError(f"hdiutil create\nhdiutil: create failed - {left.pop(0)}")
+
+        self.tries, self.waits = tries, waits
+        with (
+            mock.patch.object(bundle, "run", hdiutil),
+            mock.patch.object(bundle.time, "sleep", waits.append),
+            contextlib.redirect_stderr(said),
+        ):
+            bundle.dmg(self.app, self.scratch / "Demo.dmg", "Demo App")
+        return said.getvalue()
+
+    def test_fr22_6_5_a_busy_disk_image_is_tried_again_and_reported(self):
+        said = self.image_after("Resource busy", "Resource busy")
+        self.assertEqual(len(self.tries), 3)
+        self.assertEqual(self.waits, list(bundle.BUSY_WAITS[:2]))
+        self.assertEqual(said.count("Resource busy"), 2)
+
+    def test_fr22_6_5_an_image_that_stays_busy_fails(self):
+        with self.assertRaises(metadata.PackagingError) as raised:
+            self.image_after(*["Resource busy"] * 20)
+        self.assertEqual(len(self.tries), len(bundle.BUSY_WAITS) + 1)
+        self.assertIn("Resource busy", str(raised.exception))
+        self.assertIn("KB free where the image is written", str(raised.exception))
+
+    def test_fr22_6_5_any_other_answer_is_not_tried_again(self):
+        with self.assertRaises(metadata.PackagingError):
+            self.image_after("No space left on device")
+        self.assertEqual(len(self.tries), 1)
+        self.assertEqual(self.waits, [])
 
     def test_fr22_6_8_pkg_builds_mas_component_and_passes_pkgutil_checks(self):
         out_pkg = self.scratch / "Demo App.pkg"
@@ -276,7 +346,7 @@ class PkgCommandTests(unittest.TestCase):
     """Cross-platform tests for `bundle.pkg`, `bundle.verify_pkg` and the `pkg` CLI subcommand."""
 
     def setUp(self):
-        self.scratch = Path(tempfile.mkdtemp(prefix="packager-pkg-"))
+        self.scratch = scratch(self, "packager-pkg-")
         self.app = self.scratch / "Demo App.app"
         self.app.mkdir()
         self.out_pkg = self.scratch / "dist" / "Demo App.pkg"

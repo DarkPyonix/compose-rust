@@ -96,13 +96,17 @@ set -euo pipefail
 # opened the menu again and the application ended. A scene also tells a listener where each phase of
 # a frame starts and ends (fork #451), and every design system klib has a short name, so an iOS
 # framework's Objective-C header compiles (fork #449).
-# It is now bb8c1298, the merge of fork #478 on `extended`, on the same version line. Past 35c9c4e0
+# It was bb8c1298, the merge of fork #478 on `extended`, on the same version line. Past 35c9c4e0
 # a caller can build a text context menu with Compose's own labels (fork #471), and a caret that
 # only blinks no longer counts as the window drawing (fork #473).
+# It was 1ed354b5, the merge of fork #485 on `extended`, on the same version line. No Compose source
+# changes past bb8c1298.
+# It is now aa951620, the merge of fork #501 on `extended`, on the same version line. No Compose source
+# changes past bb8c1298 here either; the window pin below says what does.
 # The fork releases all of it as 1.13.0-rc01-ext.2, the version every line publishes as
 # (COMPOSE_AS below).
 FORK="https://github.com/thisisthepy/compose-multiplatform-core-extended.git"
-REVISION="bb8c1298f7ac566afc0f62f476c0c7f066ae7dfe"
+REVISION="aa9516205ead66618fc88adc7e16bc2804d30d8a"
 # The window modules and skiko's builds are not Compose sources: the renderer builds them from
 # this commit (scripts/fetch-fork-window.sh and fetch-fork-skiko.sh) into artifacts of its own,
 # so they can move without moving the Compose build above. This is the tip of the fork's
@@ -200,20 +204,27 @@ REVISION="bb8c1298f7ac566afc0f62f476c0c7f066ae7dfe"
 # after the last frame of a live resize (fork #450), a window tells a listener each step until its
 # first frame is on the screen (fork #456), and a combobox names the option it points at by the
 # option's id instead of by its value (fork #463).
-# It is the Compose pin's commit again, bb8c1298. Past 35c9c4e0 a macOS application's loop returns
+# At bb8c1298, past 35c9c4e0, a macOS application's loop returns
 # when it is asked to quit and it has a menu with Hide and Quit (fork #478), a native view stays in
 # place when a macOS window's height changes in one step (fork #477), and a Windows drag step waits
 # out a composition it cannot make (fork #474).
+# At 1ed354b5, past bb8c1298, a macOS window can centre its buttons
+# in a bar of the height the application gives (fork #479), it can log the pointer events it hears
+# (fork #482), and a move says which buttons were held when it happened (fork #485).
+# It is the Compose pin's commit again, aa951620. Past 1ed354b5 a Kotlin/Native macOS window reports
+# the files dragged over it (fork #490), the last macOS window leaves the screen when the loop
+# returns (fork #492), a macOS drawable fits its window again once a resize is over (fork #501), and
+# an X11 window sends its icon at 256 pixels a side at most (fork #494).
 # The window modules publish on the same line, 1.13.0-rc01-ext.2 (publish-window.sh).
-WINDOW_REVISION="bb8c1298f7ac566afc0f62f476c0c7f066ae7dfe"
+WINDOW_REVISION="aa9516205ead66618fc88adc7e16bc2804d30d8a"
 # The commit the Windows build takes. It was its own pin while the Windows Compose lived on a
 # branch apart from the Compose pin; the fork's `extended` now holds mingwX64 for every Compose UI
 # module, the skiko build for mingwX64 (extended/skiko/build-skiko-mingw.sh, which also compiles
 # Skia's ICU data in as embedded_icu.obj) and publish-local.sh mingwX64, so it is the Compose
-# pin's commit, as the window pin is: bb8c1298, the merge of fork #478.
+# pin's commit, as the window pin is: aa951620, the merge of fork #501.
 # The name stays so the Windows pin can move apart again. compose-fork-mingw.changes lists
 # what this commit must hold, and scripts/tests/compose-fork.test.sh checks both pins.
-MINGW_REVISION="bb8c1298f7ac566afc0f62f476c0c7f066ae7dfe"
+MINGW_REVISION="aa9516205ead66618fc88adc7e16bc2804d30d8a"
 # What the pinned commit publishes as: its gradle.properties gives every library line a version
 # of the form <upstream version>-ext.<N>. The renderer modules ask for these by name, and
 # scripts/tests/fork-versions.test.sh checks that they do; this script checks the pinned
@@ -331,12 +342,20 @@ for line in "COMPOSE=$COMPOSE_AS" "COMPOSE_MATERIAL3=$MATERIAL3_AS"; do
             "Set COMPOSE_AS and MATERIAL3_AS here to what it publishes, and the renderer modules with them."
 done
 
+# No target has a record of its commit until everything below went through, so a build that stops
+# half way does not leave one that vouches for a mixture.
+record_targets=()
+while IFS= read -r name; do record_targets+=("$name"); done < <(printf '%s\n' "${publish_targets[@]}" | tr 'A-Z' 'a-z')
+for name in "${record_targets[@]}"; do "$SCRIPT_DIR/fork-revision.sh" clear "$name"; done
+
 echo "==> publishing the fork's Compose for ${publish_targets[*]} as $COMPOSE_AS"
 "$RETRY" "$publish" "${publish_targets[@]}"
 
 # Every sibling a published module names is there, nothing names JetBrains' copy of a module the
 # fork publishes, and nothing at JetBrains' coordinates carries a fork version.
 python3 -I "$check"
+
+for name in "${record_targets[@]}"; do "$SCRIPT_DIR/fork-revision.sh" write "$name" "$revision"; done
 
 echo
 echo "published to $HOME/.m2/repository/org/thisisthepy/compose as $COMPOSE_AS"

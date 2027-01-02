@@ -45,7 +45,7 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
     // like is in its first batch and a window cannot be told afterwards. Started on this
     // thread, which is the one every later call to it is made from.
     // The window shows nothing behind itself, so a design is told it has no material.
-    installNativeWindowHooks(backdropSupported = false)
+    installNativeWindowHooks()
     // The window places platform views (a `WebView` node's among them) through the fork's
     // slots, so a view is not refused as unsupported. Said before the Host starts, because its
     // first batch can already ask for one.
@@ -56,7 +56,7 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
     val singleWindow = SingleWindowSession(host, onExit = { closed = true })
     singleWindow.attach()
     val asked = host.table.window
-    val options = nativeWindowOptions(host, backdropSupported = false)
+    val options = nativeWindowOptions(singleWindow, backdropSupported = false)
     val window = ForkX11Window()
     // The window's platform view slot: views are made against its X window and placed above
     // the scene by the fork's X11 native views.
@@ -185,6 +185,7 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
                     drag = { if (!framed) NativeCaptionDrag(linuxCaptionHeight, actions) },
                     overlay = { if (!framed && options.resizable) NativeResizeEdges() },
                     session = singleWindow,
+                    setTitle = window::setTitle,
                 )
             }
         }
@@ -275,7 +276,7 @@ internal fun runX11Window(autoExitMillis: Long? = null) {
                     event.kind == WindowEvent.FILES_DROPPED ||
                     event.kind == WindowEvent.FILES_EXITED
                 ) {
-                    routeFileDrop(event.kind, androidx.compose.ui.geometry.Offset(event.x, event.y)) {
+                    routeFileDrop(0, event.kind, androidx.compose.ui.geometry.Offset(event.x, event.y)) {
                         window.readDroppedPaths()
                     }
                 }

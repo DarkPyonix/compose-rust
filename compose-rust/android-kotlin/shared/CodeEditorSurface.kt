@@ -228,9 +228,9 @@ class CodeEditorLook(
     /** The least width of the line number column, its padding included. */
     val gutterMinWidth: Dp = 0.dp,
     /**
-     * The runs of a piece of shown text that are set in a later family of the application's
-     * own font list, because the first family has no glyph for them. Null where the text is
-     * set in the design system's face.
+     * The runs of a piece of shown text that are set in a later family of the node's font
+     * list or the theme's font stack, because the first family has no glyph for them or its
+     * bytes are still on the Host. Null where the text is set in one face.
      */
     val fontFallback: ((String) -> List<AnnotatedString.Range<SpanStyle>>)? = null,
     /**
@@ -271,7 +271,15 @@ class CodeEditorLook(
      * system's, so a list meant for code does not change how the gutter's digits are drawn.
      */
     val lineNumberFeatures: String? = textStyle.fontFeatureSettings,
-)
+) {
+    /**
+     * [text] with each letter in the family that has it. Everything the editor measures or
+     * draws beside its lines goes through here, so that a line number or a lens is in the
+     * same faces as the code, and asks for them when they are not here yet.
+     */
+    internal fun inFonts(text: String): AnnotatedString =
+        AnnotatedString(text, spanStyles = fontFallback?.invoke(text) ?: emptyList())
+}
 
 /** The room above the first line and below the last, in whole pixels. */
 internal fun Density.contentPaddingPx(look: CodeEditorLook): Pair<Int, Int> =
@@ -780,6 +788,26 @@ internal class FieldWindow(val model: CodeEditorModel, private val whole: Boolea
     private var keyText: CharSequence? = null
     private var keyPresses = 0
 
+    /**
+     * The reader changed the text and the view has not followed yet. A soft keyboard and an
+     * input method send text with no key, so the text itself says so and not only a key.
+     */
+    private var textMoved = false
+    private var composed: CharSequence? = null
+
+    /** Notes the text an input method is composing, null for none, so its caret is followed. */
+    fun composing(text: CharSequence?) {
+        if (text != null && text !== composed) textMoved = true
+        composed = text
+    }
+
+    /** Whether the caret moved in a way the view follows, by a key or by text, answered once. */
+    fun takeCaretMove(): Boolean {
+        val byText = textMoved
+        textMoved = false
+        return takeKeyMove() || (byText && !caretOutside)
+    }
+
     /** Notes a key going down, so the caret it moves is followed. */
     fun keyDown() {
         keyPending = true
@@ -789,7 +817,7 @@ internal class FieldWindow(val model: CodeEditorModel, private val whole: Boolea
     }
 
     /** Whether a key moved the caret or changed the text since [keyDown], answered once. */
-    fun takeKeyMove(): Boolean {
+    private fun takeKeyMove(): Boolean {
         if (!keyPending) return false
         if (presses != keyPresses) {
             keyPending = false
@@ -882,6 +910,14 @@ internal class FieldWindow(val model: CodeEditorModel, private val whole: Boolea
         committedRef = text
         val old = committed
         if (text.length == old.length && text.contentEquals(old)) return false
+        textMoved = true
+        // The reader's caret is on a line the field does not hold, and the field's own stands
+        // in for it at the start. Text put in there, by a keyboard on the screen or by an input
+        // method once it commits, was typed at the caret.
+        if (caretOutside && presses == seenPresses && text.length > old.length && text.endsWith(old)) {
+            typeAtCaret(text.subSequence(0, text.length - old.length).toString())
+            return true
+        }
         val limit = min(old.length, text.length)
         var prefix = 0
         while (prefix < limit && old[prefix] == text[prefix]) prefix += 1
@@ -928,6 +964,25 @@ internal class FieldWindow(val model: CodeEditorModel, private val whole: Boolea
         syncSelection()
         revision += 1
         return true
+    }
+
+    /** Puts [text] over the document's selection, and brings its lines into the field and the view. */
+    private fun typeAtCaret(text: String) {
+        val selection = model.selection
+        // The field keeps the indentation of the line it splits, and here it split another one.
+        val typed = if (text == "\n") {
+            val line = model.document.line(selection.start.line)
+            text + line.take(selection.start.column).takeWhile { it == ' ' || it == '\t' }
+        } else {
+            text
+        }
+        val origin = if (selection.collapsed && typed.length in 1..2 && '\n' !in typed) EditOrigin.Typing else EditOrigin.Reader
+        if (!model.editLikePrimary(selection, selection.start, selection.end, typed, origin)) {
+            model.dropSecondary()
+            model.edit(selection.start, selection.end, typed, origin)?.let { model.selection = CodeSelection.at(it.newEnd) }
+        }
+        loadAroundCaret()
+        scrollToCaret += 1
     }
 
     /** Tells the model where the reader put the selection. */
@@ -1475,6 +1530,75 @@ internal class FieldPlaces(private val window: FieldWindow) : CodePointerTarget 
 }
 
 /**
+ * The editor's text menu over a field path. Its edits are made in the model and the field is
+ * filled again from it, because the selection may reach lines the field does not hold.
+ */
+private class FieldMenuTarget(
+    private val window: FieldWindow,
+    private val places: FieldPlaces,
+    private val requester: FocusRequester,
+    private val area: () -> LayoutCoordinates?,
+) : EditorMenuTarget {
+    override lateinit var clipboard: ClipboardManager
+    lateinit var callbacks: CodeEditorCallbacks
+
+    override val model: CodeEditorModel get() = window.model
+    override val composing: Boolean get() = window.state.composition != null
+
+    override fun positionAt(point: Offset): CodePosition? {
+        val from = area()?.takeIf { it.isAttached } ?: return null
+        val field = places.field?.takeIf { it.isAttached } ?: return null
+        val layout = places.layout?.invoke() ?: return null
+        return window.toDoc(window.offsetNear(layout, field.localPositionOf(from, point)))
+    }
+
+    override fun toWindow(point: Offset): Offset =
+        area()?.takeIf { it.isAttached }?.localToWindow(point) ?: point
+
+    override fun caretInWindow(): Rect {
+        val view = places.viewport?.takeIf { it.isAttached } ?: return Rect.Zero
+        val caret = places.caretInView() ?: Rect(Offset(places.textLeftPx, 0f), Size.Zero)
+        return caret.translate(view.localToWindow(Offset.Zero))
+    }
+
+    override fun focus() {
+        requester.requestFocus()
+    }
+
+    override fun placeCaret(position: CodePosition) {
+        val offset = window.toField(position) ?: return
+        window.presses += 1
+        window.select(offset, offset)
+        window.syncUserEdit()
+        window.syncSelection()
+        callbacks.onOutput()
+    }
+
+    override fun commit() {
+        window.syncUserEdit()
+        window.syncSelection()
+    }
+
+    override fun replaceSelection(text: String) {
+        if (model.secondary.isNotEmpty()) {
+            if (!model.editAtSelections(text, origin = EditOrigin.Reader)) return
+        } else {
+            val selection = model.selection
+            val change = model.edit(selection.start, selection.end, text, EditOrigin.Reader) ?: return
+            model.selection = CodeSelection.at(change.newEnd)
+        }
+        window.applyHostSelection()
+        window.scrollToCaret += 1
+        callbacks.onOutput()
+    }
+
+    override fun selectAll() {
+        window.selectAll()
+        callbacks.onOutput()
+    }
+}
+
+/**
  * The two field paths. [whole] holds every line; otherwise the field holds the lines around
  * the screen and is refilled as the view scrolls.
  */
@@ -1497,7 +1621,7 @@ private fun FieldSurface(
         )
     }
     val measurer = rememberTextMeasurer()
-    val digitWidth = remember(style) { measurer.measure("0", style).size.width }
+    val digitWidth = remember(style, look) { measurer.measure(look.inFonts("0"), style).size.width }
     val vertical = remember { EditorScroll() }
     val horizontal = rememberScrollState()
     val window = remember(model, whole) { FieldWindow(model, whole) }
@@ -1607,6 +1731,10 @@ private fun FieldSurface(
     DisposableEffect(model, places) {
         onDispose { if (model.locator === places.locate) model.locator = null }
     }
+    val menu = remember(window) { EditorMenuState() }
+    val menuTarget = remember(window, places) { FieldMenuTarget(window, places, focus) { areaHolder[0] } }
+    menuTarget.clipboard = clipboard
+    menuTarget.callbacks = callbacks
 
     CompositionLocalProvider(
         LocalTextSelectionColors provides TextSelectionColors(look.cursor, look.selection),
@@ -1614,6 +1742,7 @@ private fun FieldSurface(
         Box(
             modifier
                 .boundedHeight(DEFAULT_EDITOR_HEIGHT)
+                .editorMenuKey(menu, menuTarget)
                 // Outside the field, so the Host hears a press before the field moves the
                 // caret for it, and over the gutter as well as the text.
                 .then(callbacks.codePointer(places))
@@ -1703,6 +1832,7 @@ private fun FieldSurface(
                     Modifier
                         .fillMaxHeight()
                         .onGloballyPositioned { areaHolder[0] = it }
+                        .editorMenuPress(menu, menuTarget)
                         // The field is only as tall as its text, and the rest of the
                         // editor is the editor's to press as well.
                         .pointerInput(window, places) {
@@ -1831,12 +1961,11 @@ private fun FieldSurface(
                                                     val position = result?.let {
                                                         positionAt(window, it, change.position)
                                                     }
-                                                    hover.place(change.position, density.density)
-                                                    hover.moved(window.model, position, event.keyboardModifiers.bits())
+                                                    val held = hover.place(change.position, density.density, event.keyboardModifiers.bits())
+                                                    hover.moved(window.model, position, held)
                                                 }
                                                 PointerEventType.Exit -> {
-                                                    hover.place(change.position, density.density)
-                                                    hover.left(event.keyboardModifiers.bits())
+                                                    hover.left(hover.place(change.position, density.density, event.keyboardModifiers.bits()))
                                                 }
                                                 else -> {}
                                             }
@@ -1874,6 +2003,7 @@ private fun FieldSurface(
                 )
             }
             SnippetChoices(model, look, { places.caretInView() }) { callbacks.onOutput() }
+            platformEditorMenu?.invoke(menu)
         }
     }
 }
@@ -1916,9 +2046,11 @@ private fun Sync(
         if (window.end == 0) window.load(firstVisible - FieldWindow.MIN_MARGIN, lastVisible + FieldWindow.MIN_MARGIN)
         window.sync(firstVisible, lastVisible)
         if (!composing) window.model.compositionChanged(false)
-        // A key moved the caret or typed: the model now has where it went, so the view
-        // follows it. The rows are read again, since the key may have added a line.
-        if (viewportHeight > 0 && window.takeKeyMove()) {
+        window.composing(if (composing) window.state.text else null)
+        // A key moved the caret, or text came with a key or without one: the model now has
+        // where it went, so the view follows it. The rows are read again, since either may
+        // have added a line.
+        if (viewportHeight > 0 && window.takeCaretMove()) {
             val model = window.model
             val now = RowMap.of(model, wholeZoneRows = true)
             vertical.max = now.totalPx(rowPx) + padTopPx + padBottomPx - viewportHeight
@@ -2399,10 +2531,24 @@ internal class HoverTracker {
     var resends by mutableIntStateOf(0)
         private set
 
-    /** Records where the pointer is, from a place in the editor's own layout in pixels. */
-    fun place(local: Offset, density: Float) {
+    /** Whether [pointer] is a place the pointer has been. */
+    private var placed = false
+
+    /**
+     * Records where the pointer is, from a place in the editor's own layout in pixels, and
+     * answers the keys held there. [held] is what the pointer event says of them.
+     *
+     * When the layout changes under a pointer that rests, Compose sends the last pointer event
+     * again, with the keys of that event. They are older than any key pressed since, so an
+     * event at the place in the window the pointer already had says nothing new of the keys.
+     */
+    fun place(local: Offset, density: Float, held: Int): Int {
         val inWindow = coordinates?.takeIf { it.isAttached }?.localToWindow(local) ?: local
-        pointer = Offset(inWindow.x / density, inWindow.y / density)
+        val now = Offset(inWindow.x / density, inWindow.y / density)
+        val sentAgain = placed && (now - pointer).getDistance() < SAME_PLACE_DP
+        pointer = now
+        placed = true
+        return if (sentAgain) modifiers else held
     }
 
     fun moved(model: CodeEditorModel, position: CodePosition?, modifiers: Int) {
@@ -2445,6 +2591,9 @@ internal class HoverTracker {
         resends += 1
     }
 }
+
+/** Two places nearer than this are one place, measured again through a layout that moved. */
+private const val SAME_PLACE_DP = 0.01f
 
 internal data class HoverTarget(val decoration: Long, val position: CodePosition?, val anchor: LiveDecoration?)
 
@@ -2594,7 +2743,7 @@ private fun DrawScope.drawGutter(
             val label = (line + 1).toString()
             val color = if (line == caretLine) look.currentLineNumber else look.lineNumber
             // The same style as the text, so a number is the size of the code beside it.
-            val measured = measurer.measure(label, style.copy(color = color))
+            val measured = measurer.measure(look.inFonts(label), style.copy(color = color))
             val x = width - divider - foldColumn - changeColumn - padding - measured.size.width
             drawText(measured, topLeft = Offset(x, top))
         }
@@ -2635,7 +2784,7 @@ internal fun DrawScope.drawGutterAdornments(
                 GutterDecorationKind.Bar ->
                     drawRect(color, Offset(markColumn / 2f - cell * 0.1f, top), Size(cell * 0.2f, cell))
                 GutterDecorationKind.Glyph -> {
-                    val glyph = measurer.measure(codePointString(mark.glyph), style.copy(color = color))
+                    val glyph = measurer.measure(look.inFonts(codePointString(mark.glyph)), style.copy(color = color))
                     drawText(glyph, topLeft = Offset((markColumn - glyph.size.width) / 2f, top + (cell - glyph.size.height) / 2f))
                 }
             }
@@ -2643,7 +2792,7 @@ internal fun DrawScope.drawGutterAdornments(
     }
     val fold = if (foldColumn > 0) model.foldAt(line) else null
     if (fold != null) {
-        val marker = measurer.measure(if (fold.collapsed) "\u25B8" else "\u25BE", style.copy(color = look.foldMarker))
+        val marker = measurer.measure(look.inFonts(if (fold.collapsed) "\u25B8" else "\u25BE"), style.copy(color = look.foldMarker))
         drawText(marker, topLeft = Offset(foldLeft + (foldColumn - marker.size.width) / 2f, top + (cell - marker.size.height) / 2f))
     }
 }
@@ -2993,7 +3142,7 @@ internal fun SnippetChoices(
     ) {
         for ((index, choice) in choices.withIndex()) {
             BasicText(
-                choice,
+                look.inFonts(choice),
                 style = look.textStyle,
                 modifier = Modifier
                     .background(if (index == marked) look.selection else Color.Transparent)

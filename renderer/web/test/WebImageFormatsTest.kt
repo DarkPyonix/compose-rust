@@ -52,6 +52,17 @@ class WebImageFormatsTest {
         laterAvifDecoder = null
     }
 
+    /** The other tests compare pictures that are all decoded by one function; this one names the colours. */
+    @Test
+    fun fr16_8_a_png_draws_the_colours_it_holds() {
+        val (png, error) = registered(PNG, ImageFixtures.PNG)
+        assertNull(error)
+        assertEquals(
+            listOf(Color.Red, Color(0f, 1f, 0f), Color.Blue, Color.White),
+            assertIs<Asset.Raster>(png).bitmap.quadrants(),
+        )
+    }
+
     @Test
     fun fr16_8_webp_draws_like_the_png() {
         val (png, _) = registered(PNG, ImageFixtures.PNG)

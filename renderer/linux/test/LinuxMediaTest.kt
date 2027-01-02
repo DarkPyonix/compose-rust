@@ -2,6 +2,7 @@ package dev.darkpyonix.composerust.test
 
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toPixelMap
+import dev.darkpyonix.composerust.foundation.LentMediaFrame
 import dev.darkpyonix.composerust.foundation.MediaEngine
 import dev.darkpyonix.composerust.foundation.MediaSourceSpec
 import dev.darkpyonix.composerust.protocol.MediaErrorCode
@@ -92,9 +93,11 @@ class LinuxMediaTest {
         assertTrue("playing" in events.said, "said ${events.said}")
         // One second in, the clip has turned from red to green.
         var frame: ImageBitmap? = null
+        var mostWaiting = 0
         spin(3.0) {
             engine.poll()
             engine.frame()?.let { frame = it.toImageBitmap() }
+            mostWaiting = maxOf(mostWaiting, LentMediaFrame.waiting)
             engine.positionMs >= 1200 && frame != null
         }
         val drawn = assertNotNull(frame, "a frame came out")
@@ -103,6 +106,8 @@ class LinuxMediaTest {
         val colour = centre(drawn)
         assertTrue(near(colour, MediaFixtures.CLIP_SECOND_COLOUR), "the frame at 1 s is green, got ${colour.toString(16)}")
         assertFalse(near(colour, MediaFixtures.CLIP_FIRST_COLOUR), "and not the first second's red")
+        // The frame before the newest waits one call to be seen unused and one more to be freed.
+        assertTrue(mostWaiting <= 3, "frames give their memory back as newer ones come, $mostWaiting waited")
         engine.release()
     }
 

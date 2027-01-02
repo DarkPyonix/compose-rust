@@ -2855,6 +2855,7 @@ pub(crate) struct AssetScope {
     color: Option<Paint>,
     content_scale: Option<ContentScale>,
     playback: ImagePlayback,
+    on_error: Option<Box<dyn FnMut(crate::ui::ImageFailure)>>,
     on_motion_finished: Option<Box<dyn FnMut(MotionFinished)>>,
     done: bool,
 }
@@ -2868,6 +2869,7 @@ pub(crate) fn Image(asset_id: u32) -> AssetScope {
         color: None,
         content_scale: None,
         playback: ImagePlayback::Auto,
+        on_error: None,
         on_motion_finished: None,
         done: false,
     }
@@ -2882,6 +2884,7 @@ pub(crate) fn Icon(asset_id: u32) -> AssetScope {
         color: None,
         content_scale: None,
         playback: ImagePlayback::Auto,
+        on_error: None,
         on_motion_finished: None,
         done: false,
     }
@@ -2912,6 +2915,7 @@ impl Icon {
             color: None,
             content_scale: None,
             playback: ImagePlayback::Auto,
+            on_error: None,
             on_motion_finished: None,
             done: false,
         }
@@ -2931,6 +2935,7 @@ impl Icon {
             color: None,
             content_scale: None,
             playback: ImagePlayback::Auto,
+            on_error: None,
             on_motion_finished: None,
             done: false,
         }
@@ -2978,6 +2983,15 @@ impl AssetScope {
         self
     }
 
+    /// Hears that the picture could not be drawn. An image only.
+    pub(crate) fn on_error(
+        mut self,
+        handler: impl FnMut(crate::ui::ImageFailure) + 'static,
+    ) -> Self {
+        self.on_error = Some(std::boxed::Box::new(handler));
+        self
+    }
+
     fn compose(&mut self, content: impl FnOnce()) {
         let modifier = std::mem::take(&mut self.modifier);
         let (widget, source, color) = (self.widget, self.source, self.color);
@@ -2989,6 +3003,13 @@ impl AssetScope {
             widget_key("compose_rust::ui::Image")
         };
         let motion = self.on_motion_finished.take();
+        let mut listeners = Vec::new();
+        if let Some(handler) = self.on_error.take() {
+            listeners.push((
+                "onimageerror",
+                EventCallback::ImageError(Rc::new(RefCell::new(handler))),
+            ));
+        }
         emit(
             key,
             widget,
@@ -3019,7 +3040,7 @@ impl AssetScope {
                     ));
                 }
             },
-            with_motion(Vec::new(), motion),
+            with_motion(listeners, motion),
             content,
         );
     }
@@ -5274,6 +5295,7 @@ pub(crate) struct WindowScope {
     report_size: Option<bool>,
     chrome: Option<crate::schema::Chrome>,
     title_bar: Option<crate::schema::TitleBar>,
+    title_bar_height: Option<f32>,
     icon: Option<u32>,
     position: Option<(f32, f32)>,
     restore_key: Option<String>,
@@ -5312,6 +5334,7 @@ pub(crate) fn Window(on_close_request: impl FnMut() + 'static) -> WindowScope {
         report_size: None,
         chrome: None,
         title_bar: None,
+        title_bar_height: None,
         icon: None,
         position: None,
         restore_key: None,
@@ -5386,6 +5409,13 @@ impl WindowScope {
     /// Which of the two title bars the window has.
     pub(crate) fn title_bar(mut self, title_bar: crate::schema::TitleBar) -> Self {
         self.title_bar = Some(title_bar);
+        self
+    }
+
+    /// The height in dp of the bar the application draws at the top of a window whose chrome
+    /// is `FullSize`. macOS centres the window buttons in it; other platforms ignore it.
+    pub(crate) fn title_bar_height(mut self, height: f32) -> Self {
+        self.title_bar_height = Some(height);
         self
     }
 
@@ -5514,6 +5544,12 @@ impl WindowScope {
             properties.push((
                 "window_title_bar",
                 OwnedAttr::Int(i64::from(title_bar as u16)),
+            ));
+        }
+        if let Some(height) = self.title_bar_height {
+            properties.push((
+                "window_title_bar_height",
+                OwnedAttr::Float(f64::from(height)),
             ));
         }
         if let Some(icon) = self.icon {

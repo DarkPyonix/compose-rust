@@ -77,10 +77,12 @@ class HoverFocusPressStyleTest {
         add(Mutation.Insert(PAGE, NODE, 0))
     }
 
-    private fun ComposeUiTest.show(batch: List<Mutation>) {
+    private fun ComposeUiTest.show(batch: List<Mutation>) = show(FakeHostConnection(batch))
+
+    private fun ComposeUiTest.show(connection: FakeHostConnection) {
         setContent {
             CompositionLocalProvider(LocalDensity provides Density(1f)) {
-                ComposeRustContent(rememberComposeRustHost(FakeHostConnection(batch)))
+                ComposeRustContent(rememberComposeRustHost(connection))
             }
         }
         waitForIdle()
@@ -187,6 +189,52 @@ class HoverFocusPressStyleTest {
         assertEquals(boxHovered, buttonHovered, "the button's hover is the same OnSurface 8% layer")
     }
 
+    /**
+     * The hover style is drawn on every surface that can be pressed: a container with a click
+     * handler, a node with the `Clickable` modifier, and a button.
+     */
+    @Test
+    fun fr55_hover_style_applies_to_every_pressable_surface() {
+        val style = 39 to ProtocolModifier.HoverStyle(Paint.Literal(RED), 0.5f, null, 1f)
+        val surfaces = mapOf(
+            "a container with OnClick" to page(modifiers = listOf(style)),
+            "a node with Clickable" to
+                page(modifiers = listOf(12 to ProtocolModifier.Clickable(HANDLER), style))
+                    .filterNot { it is Mutation.SetProp && it.property == PropertyKind.OnClick },
+            "a button" to page(widget = WidgetKind.Button, modifiers = listOf(style)),
+        )
+        for ((name, batch) in surfaces) {
+            runComposeUiTest {
+                show(batch)
+                assertEquals(WHITE, pagePixel(60, 60), "$name is white at rest")
+                hover()
+                val hovered = pagePixel(60, 60)
+                assertNear(255, red(hovered), 2, "$name: red")
+                assertNear(128, green(hovered), 3, "$name: green")
+                assertNear(128, blue(hovered), 3, "$name: blue")
+                leave()
+                assertEquals(WHITE, pagePixel(60, 60), "$name keeps the layer after the mouse leaves")
+            }
+        }
+    }
+
+    /** What a hover looks like is the renderer's to draw: the Host hears nothing of it. */
+    @Test
+    fun fr55_hover_style_sends_the_host_no_event() {
+        for (widget in listOf(WidgetKind.Box, WidgetKind.Button)) {
+            runComposeUiTest {
+                val style = ProtocolModifier.HoverStyle(Paint.Literal(RED), 0.5f, Paint.Literal(GREEN), 0.88f)
+                val connection = FakeHostConnection(page(widget = widget, modifiers = listOf(39 to style)))
+                show(connection)
+                val before = connection.events.toList()
+                hover()
+                assertNotEquals(WHITE, pagePixel(60, 60), "the mouse is not over the $widget, so this shows nothing")
+                leave()
+                assertEquals(before, connection.events.toList(), "a hover over a $widget reached the Host")
+            }
+        }
+    }
+
     @Test
     fun fr55_button_draws_the_keyboard_focus_ring() {
         // (60, 21) is just inside the top edge of an 80 by 40 button.
@@ -281,5 +329,57 @@ class HoverFocusPressStyleTest {
             given.transform(0.5f) > default.transform(0.5f) + 0.05f,
             "the given curve is further along at the midpoint: ${given.transform(0.5f)} against ${default.transform(0.5f)}",
         )
+    }
+
+    /**
+     * The node itself shrinks along the given curve: halfway into the press it is smaller than
+     * a node on the default curve. Letting go has one curve, so both grow back alike.
+     */
+    @Test
+    fun fr51_press_style_easing_shrinks_the_node() {
+        val nan = Float.NaN
+        val (defaultIn, defaultOut) = pressedEdges(ProtocolModifier.PressStyle(null, nan, 0f, 0f, 0f))
+        val (givenIn, givenOut) = pressedEdges(ProtocolModifier.PressStyle(null, 0.2f, 0f, 0f, 1f))
+        assertTrue(defaultIn > 24, "the press shrank nothing: the left edge is at $defaultIn, from 20 at rest")
+        assertTrue(defaultIn < 39, "the press is over, not halfway: the left edge is at $defaultIn, 40 at the end")
+        assertTrue(givenIn >= defaultIn + 2, "the given curve's edge is at $givenIn, the default's at $defaultIn")
+        assertTrue(defaultOut in 21..39, "the release is not on its way: the left edge is at $defaultOut")
+        assertTrue(abs(givenOut - defaultOut) <= 1, "letting go is at $givenOut with a given curve and $defaultOut without")
+    }
+
+    /**
+     * The left edge of a black node pressed to half its size, halfway into the press and some
+     * frames into the release. The edge goes from 20 to 40 and back.
+     */
+    private fun pressedEdges(style: ProtocolModifier.PressStyle): Pair<Int, Int> {
+        var result = 0 to 0
+        runComposeUiTest {
+            show(
+                page(
+                    fill = Paint.Literal(BLACK),
+                    modifiers = listOf(28 to ProtocolModifier.PressFeedback(0.5f, 0f), 41 to style),
+                ),
+            )
+            fun edge(): Int {
+                val row = onRoot().captureToImage().toPixelMap()
+                return (0 until 60).first { luma(row[it, 60].toArgb()) < 128 }
+            }
+            hover()
+            mainClock.autoAdvance = false
+            onNodeWithTag(nodeTestTag(NODE)).performMouseInput { press() }
+            // The animation's own first frame, whenever the press reaches it, then 80 of 180 ms.
+            var frames = 0
+            while (edge() == 20 && frames++ < 20) mainClock.advanceTimeByFrame()
+            repeat(5) { mainClock.advanceTimeByFrame() }
+            val pressed = edge()
+            mainClock.advanceTimeBy(400)
+            val held = edge()
+            onNodeWithTag(nodeTestTag(NODE)).performMouseInput { release() }
+            frames = 0
+            while (edge() == held && frames++ < 40) mainClock.advanceTimeByFrame()
+            repeat(2) { mainClock.advanceTimeByFrame() }
+            result = pressed to edge()
+        }
+        return result
     }
 }

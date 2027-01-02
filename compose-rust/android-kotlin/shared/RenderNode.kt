@@ -154,6 +154,7 @@ import dev.darkpyonix.composerust.foundation.HostImage
 import dev.darkpyonix.composerust.foundation.HostTimePicker
 import dev.darkpyonix.composerust.foundation.HostLazyColumn
 import dev.darkpyonix.composerust.foundation.HostLazyRow
+import dev.darkpyonix.composerust.foundation.NO_FOCUSED_ITEM
 import dev.darkpyonix.composerust.foundation.HostMenu
 import dev.darkpyonix.composerust.foundation.HostPopover
 import dev.darkpyonix.composerust.foundation.HostNativeView
@@ -189,6 +190,8 @@ import dev.darkpyonix.composerust.ui.overflow
 import dev.darkpyonix.composerust.ui.paintProp
 import dev.darkpyonix.composerust.ui.textStyle
 import dev.darkpyonix.composerust.ui.motionFinishedListener
+import dev.darkpyonix.composerust.ui.placed
+import dev.darkpyonix.composerust.ui.placementCount
 import dev.darkpyonix.composerust.ui.toComposeModifier
 import dev.darkpyonix.composerust.ui.verticalAlignment
 import dev.darkpyonix.composerust.ui.verticalArrangement
@@ -271,9 +274,31 @@ fun RenderNode(
     } else {
         dev.darkpyonix.composerust.foundation.inTreeModal(node, table)
     }
+    // A popover's material is what its floating box is made of, and the popover draws it
+    // in that box's own corner. Left in the chain it would be drawn a second time, square.
+    //
+    // A button's four-sided padding is the room between its edge and its label, which the
+    // button lays out itself. Left in the chain it would be added round the button as well.
+    val ownModifiers: List<dev.darkpyonix.composerust.protocol.Modifier> =
+        if (node.widget == WidgetKind.Popover) {
+            node.modifiers.filterNot { it is dev.darkpyonix.composerust.protocol.Modifier.Material }
+        } else if (node.widget == WidgetKind.Button) {
+            node.modifiers.filterNot { it is dev.darkpyonix.composerust.protocol.Modifier.PaddingEach }
+        } else {
+            node.modifiers
+        }
     // Outside everything else the node has, so the larger area is centred on the box the
     // node is drawn in and its neighbours are laid out against that box as before.
-    val profiled = measured.behindModal(behind).then(holdsFocus).sticky(node).minTouchTarget(node, dispatcher)
+    //
+    // What the node's modifiers start with that says where it is goes outside all of it: its
+    // offset, and the transform of a node that is turned or scaled. What the node listens
+    // with, where it takes focus, what it draws round itself and where assistive technology
+    // finds it are then the box it is drawn in, wherever each of them goes in the chain.
+    val placement = ownModifiers.placementCount()
+    val roundWidthUp = node.widget == WidgetKind.Text
+    val profiled = measured.behindModal(behind).then(holdsFocus).sticky(node)
+        .placed(ownModifiers, placement, nodeId, dispatcher, theme, roundWidthUp) { table.animations.animated(nodeId) }
+        .minTouchTarget(node, dispatcher)
     // A container that was given an `OnClick` is a button. One that was not is left
     // exactly as it was: no focus stop, no semantics, no pointer handling.
     // A node that also carries the `Clickable` modifier is already pressable there, once.
@@ -389,19 +414,6 @@ fun RenderNode(
     val withTextInput = (if (focusRequester == null) menuEntry else menuEntry.focusRequester(focusRequester))
         .let { if (textInput != null) platformBoxTextInput(it, textInput) else it }
     val requested = if (keyFocusTarget) withTextInput.focusable() else withTextInput
-    // A popover's material is what its floating box is made of, and the popover draws it
-    // in that box's own corner. Left in the chain it would be drawn a second time, square.
-    //
-    // A button's four-sided padding is the room between its edge and its label, which the
-    // button lays out itself. Left in the chain it would be added round the button as well.
-    val ownModifiers: List<dev.darkpyonix.composerust.protocol.Modifier> =
-        if (node.widget == WidgetKind.Popover) {
-            node.modifiers.filterNot { it is dev.darkpyonix.composerust.protocol.Modifier.Material }
-        } else if (node.widget == WidgetKind.Button) {
-            node.modifiers.filterNot { it is dev.darkpyonix.composerust.protocol.Modifier.PaddingEach }
-        } else {
-            node.modifiers
-        }
     // Only a node that was given a motion handler hears its size motion settle. The
     // listener is made once per handler, so the chain stays equal across compositions.
     val motionFinishedHandler = node.handler(PropertyKind.OnMotionFinished)
@@ -422,7 +434,7 @@ fun RenderNode(
     val pressScale = if (pressable) remember(nodeId) { PressScale() } else null
     val chain = requested
         .then(
-            ownModifiers.toComposeModifier(
+            (if (placement == 0) ownModifiers else ownModifiers.drop(placement)).toComposeModifier(
                 nodeId,
                 dispatcher,
                 theme,
@@ -435,7 +447,7 @@ fun RenderNode(
                 allowPadding = node.widget != WidgetKind.TextField,
                 pointerEvents = pointerEvents,
                 motionFinished = motionFinished,
-                roundWidthUp = node.widget == WidgetKind.Text,
+                roundWidthUp = roundWidthUp,
                 pressScale = pressScale,
             ),
         )
@@ -1181,6 +1193,8 @@ private fun rememberHostScrollState(node: Node, dispatcher: EventDispatcher): Sc
                             handlerId,
                             offsetDp.toBits(),
                             maxDp.toBits(),
+                            firstVisible = 0,
+                            focused = NO_FOCUSED_ITEM,
                         ),
                     )
                 }
@@ -1477,12 +1491,14 @@ private class WeightedStackPolicy(
 
     /**
      * Splits [remaining] between the weighted children. A filled child is never given less than
-     * its main-axis minimum intrinsic size (so text keeps its longest word), and the room that
-     * floor takes comes out of the other weighted children rather than past the parent's edge.
+     * its floor, and the room that floor takes comes out of the other weighted children rather
+     * than past the parent's edge. The floor is the main-axis minimum the child states. One that
+     * states none has its minimum intrinsic size, so text keeps its longest word: the difference
+     * CSS makes between `min-width: 0` and `min-width: auto`.
      * When the parent is bounded and the floors alone do not fit, the parent's bound wins and the
      * floors shrink in proportion, so no child runs past the parent.
      */
-    private fun weightedShares(
+    private fun Density.weightedShares(
         measurables: List<IntrinsicMeasurable>,
         weights: List<ChildWeight?>,
         remaining: Int,
@@ -1494,9 +1510,15 @@ private class WeightedStackPolicy(
         measurables.forEachIndexed { index, measurable ->
             val weight = weights[index] ?: return@forEachIndexed
             if (weight.fill) {
-                floors[index] = intrinsic(index) {
-                    if (horizontal) measurable.minIntrinsicWidth(crossMax) else measurable.minIntrinsicHeight(crossMax)
-                }.coerceAtLeast(0)
+                val stated = if (horizontal) weight.minWidth else weight.minHeight
+                val floor = if (stated.isNaN()) {
+                    intrinsic(index) {
+                        if (horizontal) measurable.minIntrinsicWidth(crossMax) else measurable.minIntrinsicHeight(crossMax)
+                    }
+                } else {
+                    stated.dp.roundToPx()
+                }
+                floors[index] = floor.coerceAtLeast(0)
             }
         }
         val open = weights.indices.filter { weights[it] != null }.toMutableList()

@@ -686,15 +686,10 @@ fun ComposeRustContent(
      * for all of them (the window manager's `awaitFrame`), not once per window.
      */
     windowNodeId: Int = 0,
-    /**
-     * Called when the opening `TopAppBar` carries a non-empty title so the platform window can
-     * mirror it into the system caption.
-     */
-    onCaptionTitle: (String) -> Unit = {},
 ) {
     if (windowNodeId != 0) {
         CompositionLocalProvider(LocalWindowNodeId provides windowNodeId) {
-            ComposeRustContent(host, modifier, caption, 0, onCaptionTitle)
+            ComposeRustContent(host, modifier, caption)
         }
         return
     }
@@ -720,12 +715,6 @@ fun ComposeRustContent(
     ) {
         ZoomReporter(host, zoom)
         DensityReporter(host)
-        val captionTitle = host.table.openingBarTitle(host.table.roots)
-        LaunchedEffect(captionTitle) {
-            if (captionTitle != null) {
-                onCaptionTitle(captionTitle)
-            }
-        }
         // `onKeyEvent` rather than the preview: it runs after everything inside has had the
         // key, so a key the application consumed never reaches it.
         ComposeRustTree(
@@ -951,7 +940,7 @@ private fun ComposeRustTree(
             reporter.report(size.width.toDp().value, size.height.toDp().value, host, reportInputs.safeArea, reportInputs.everyDp)
         }
     }
-    // Whether anything in the tree asked to be made of a material when the window opened.
+    // Whether anything in this window asked to be made of a material when it opened.
     // The desktop window decides once at creation whether to stand up a platform backdrop,
     // so latching the answer here keeps the theme and page fill in agreement with the window
     // even if a material node is mounted after the first frame.
@@ -970,7 +959,7 @@ private fun ComposeRustTree(
     val themeRecord = host.table.themeFor(windowNodeId)
     val themeFonts = themeFonts(themeRecord, themeAssets.fontOf)
     val themeFontChains = themeFontChains(themeRecord, themeAssets.chainOf)
-    val windowBackdrop = asked && platformBacksWindowWithMaterial()
+    val windowBackdrop = asked && LocalWindowShowsDesktop.current
     // Asked only of an application that brought a palette, which is the only thing a high
     // contrast mode changes here.
     val highContrast = themeRecord?.palette?.isNotEmpty() == true &&
@@ -1509,14 +1498,31 @@ internal fun NodeTable.openingTopBar(roots: List<Int>): Int? {
 }
 
 /**
- * The non-empty title declared on the page's opening `TopAppBar`, or null when there is no
- * opening bar or its title is blank.
+ * What a window drawing [roots] is called: the title the application [declared] for it, or
+ * the title of the `TopAppBar` its content opens with, or an empty text where there is neither.
+ *
+ * The bar draws its own title, so a window that names itself nowhere else would be listed
+ * without a name, by Mission Control, the window menu and the taskbar alike.
  */
-internal fun NodeTable.openingBarTitle(roots: List<Int>): String? {
-    val barId = openingTopBar(roots) ?: return null
-    val title = node(barId)?.text(PropertyKind.Text).orEmpty()
-    return title.ifEmpty { null }
+internal fun NodeTable.windowTitle(declared: String, roots: List<Int>): String = declared.ifEmpty {
+    openingTopBar(roots)?.let { node(it)?.text(PropertyKind.Text) }.orEmpty()
 }
+
+/** The title of the one window of a single window application (see [NodeTable.windowTitle]). */
+internal fun ComposeRustHost.windowTitle(): String =
+    table.windowTitle(table.window?.title.orEmpty(), table.roots).ifEmpty { UNNAMED_WINDOW }
+
+/**
+ * Hands [setTitle] the window's [title], now and whenever it changes. Read as a snapshot, so
+ * a new title does not recompose the window's content.
+ */
+@Composable
+internal fun FollowWindowTitle(title: () -> String, setTitle: (String) -> Unit) {
+    LaunchedEffect(Unit) { snapshotFlow(title).collect { setTitle(it) } }
+}
+
+/** What a window is listed as when neither the application nor its bar names it. */
+internal const val UNNAMED_WINDOW = "compose-rust"
 
 /**
  * True when the first thing the tree draws is an HTML island, followed through the same
@@ -1617,6 +1623,11 @@ internal fun NodeTable.openingNavigation(roots: List<Int>): Node? {
 /**
  * The colour the whole window is painted, before the content is laid out inside it.
  *
+ * None of it where the window has a material behind it ([hasWindowBackdrop]). That material
+ * is the page, and painting one over it is painting over the thing that was asked for: a
+ * page at three quarters opacity left four percent of the backdrop showing, which reads as a
+ * flat dark rectangle. What the screen declared is still drawn, as glass over the window.
+ *
  * The root's own fill where it named one, and the theme's background where it did not.
  * Painting the theme's background regardless leaves an application that holds its own
  * palette with a page in its colour and a strip along the top in the design system's,
@@ -1626,11 +1637,11 @@ internal fun NodeTable.openingNavigation(roots: List<Int>): Node? {
 internal fun NodeTable.windowFill(
     roots: List<Int>,
     theme: ResolvedTheme,
-    hasWindowBackdrop: Boolean = asksForWindowMaterial(roots),
+    hasWindowBackdrop: Boolean = false,
 ): Color {
     val named = paintAtTheTopOfTheWindow(roots)
     val fill = named?.let(theme::color) ?: theme.color(ColorRole.Background)
-    return if (hasWindowBackdrop) fill.letTheWindowShowThrough() else fill
+    return if (hasWindowBackdrop) Color.Transparent else fill
 }
 
 /**
@@ -1688,7 +1699,7 @@ private fun NodeTable.paintAtTheTopOfTheWindow(roots: List<Int>): Paint? {
 }
 
 /**
- * Whether anything in this tree asked to be made of a material.
+ * Whether anything under [roots] asked to be made of a material.
  *
  * Anything, not the page. A window that shows what is behind it is not a window that is
  * see-through all over: no application on this platform is. A sidebar is vibrant and the
@@ -1700,46 +1711,37 @@ private fun NodeTable.paintAtTheTopOfTheWindow(roots: List<Int>): Paint? {
  * A page that paints itself still covers what is behind it, exactly as it always did.
  */
 internal fun NodeTable.asksForWindowMaterial(roots: List<Int>): Boolean {
-    // The roots are taken so that the question is asked of a tree rather than of the
-    // table in the abstract, and so a caller cannot forget to check that one exists.
-    if (roots.isEmpty()) return false
-    return asksForMaterial
+    // Most applications have no material at all, and those never walk their tree.
+    if (!asksForMaterial) return false
+    // Walked from the window's own roots: with several windows open, glass in one of them
+    // says nothing about the others. Asked once as a window opens, so the walk is not in
+    // any frame, and unobserved, so a later change of the tree does not ask it again.
+    return Snapshot.withoutReadObservation {
+        val left = ArrayList(roots)
+        var found = false
+        while (!found && left.isNotEmpty()) {
+            val node = node(left.removeAt(left.lastIndex)) ?: continue
+            found = node.modifiers.any { it is ProtocolModifier.Material }
+            left.addAll(node.children)
+        }
+        found
+    }
 }
 
 /**
- * The page of a window that is backed by a material: none of it.
+ * True inside a window that really has the desktop behind it for a translucent page to reveal.
  *
- * The material behind the window is the page. Painting one over it is painting over the
- * thing that was asked for, and it does not take much: a page at three quarters opacity
- * left four percent of the backdrop showing, which measures as a couple of levels and
- * reads as a flat dark rectangle.
- *
- * What the screen declared is still drawn. The root carries the material role, and the
- * design system's own glass is drawn for it in the ordinary way, over a window that now
- * has something real behind it to be glass over.
- */
-private fun Color.letTheWindowShowThrough(): Color =
-    if (platformBacksWindowWithMaterial()) Color.Transparent else this
-
-/**
- * True where the window really has a material behind it for a translucent page to reveal.
- *
- * A hook with `false` for its default, because only the build that puts the material there
- * can answer and the others have to be safe. It used to be read off the operating system's
- * name, which is true of every macOS build and describes only one of them: the native
- * image, whose C entry puts an `NSVisualEffectView` under the window. The Kotlin/Native
- * renderer opens its own window and puts nothing behind it, and it was answering yes.
+ * Given by whoever opened the window, from the window it got, and false everywhere else. It is
+ * a fact about one window: the same renderer opens windows with a material behind them and
+ * windows without, and only the window knows which it is.
  *
  * What a wrong yes costs is the whole look of the window. Chrome becomes the recipe meant
  * to sit on the desktop, a tint at 0.18 with a rim, and the page gradient is made
  * translucent so the desktop can reach it. With nothing behind either, a window in light
  * mode comes up with a grey page and a grey sidebar: nothing transparent, everything drawn
  * as though it were.
- *
- * Everywhere else a page with alpha would show whatever the toolkit leaves behind a
- * window, which is nothing to look at and on some systems is black.
  */
-var platformBacksWindowWithMaterial: () -> Boolean = { false }
+val LocalWindowShowsDesktop = staticCompositionLocalOf { false }
 
 /**
  * How many wrappers deep the search for that bar goes.

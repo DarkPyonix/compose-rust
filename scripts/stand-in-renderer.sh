@@ -34,7 +34,7 @@
 #
 # With --if-refused it first asks the build script, the way any build of this crate
 # would, for the renderer it finds. Only if that renderer is refused for its schema, or
-# the release has no renderer for this crate version at all, is the stand-in built, and then the one line `COMPOSE_RUST_RENDERER_DIR=<output>` is written
+# none is published for this crate version or this machine, is the stand-in built, and then the one line `COMPOSE_RUST_RENDERER_DIR=<output>` is written
 # to standard output, ready to append to $GITHUB_ENV. When the renderer is accepted
 # nothing is built and nothing is written there, so the real one stays in use. Any other
 # failure of that build is reported and fails this script. Everything else this script
@@ -75,12 +75,13 @@ if [[ $if_refused -eq 1 ]]; then
         echo "the renderer this build finds was generated from this checkout's schema" >&2
         exit 0
     fi
-    # The three refusals that mean no published renderer fits this tree. The first is the
+    # The four refusals that mean no published renderer fits this tree. The first is the
     # lookup finding neither the version's release nor a renderer published under this
     # schema hash, which is what a schema change looks like until develop has published
     # its renderer. The second is the schema check on a renderer that was found. The third
     # is a release that answered, with no artifact for this version, which is what every
-    # version bump looks like until it is released. A network failure, a bad checksum or
+    # version bump looks like until it is released. The fourth is a machine no renderer is
+    # published for, such as an Intel Mac. A network failure, a bad checksum or
     # anything else is not one of them and still fails.
     if grep -q "no published renderer was built from this crate's schema" "$log"; then
         reason="no published renderer was built from this checkout's schema"
@@ -88,6 +89,8 @@ if [[ $if_refused -eq 1 ]]; then
         reason="the renderer this build finds was generated from a different schema than this checkout"
     elif grep -q "The server was reached and answered that there is no such file" "$log"; then
         reason="no renderer is published for this crate version yet"
+    elif grep -q "compose-rust: no renderer is published for " "$log"; then
+        reason="no renderer is published for this machine"
     else
         cat "$log" >&2
         rm -f "$log"
