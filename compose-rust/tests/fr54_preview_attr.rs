@@ -188,8 +188,14 @@ fn times_sent(batch: &[u8]) -> usize {
     decode_batch(batch)
         .expect("the batch decodes")
         .iter()
-        .filter(|mutation| {
-            matches!(mutation, Mutation::RegisterAsset { bytes, .. } if bytes[..] == *SET_ASIDE)
+        .filter(|mutation| match mutation {
+            Mutation::RegisterAsset { bytes, .. } => bytes[..] == *SET_ASIDE,
+            // A font that is part of the program is named by its address where the
+            // Renderer reads it in place.
+            Mutation::RegisterStaticFont { font, .. } => {
+                *font == compose_rust::asset::StaticBytes::new(SET_ASIDE)
+            }
+            _ => false,
         })
         .count()
 }
