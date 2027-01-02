@@ -45,6 +45,12 @@ import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.Data
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageInfo
+import org.thisisthepy.compose.window.atspi.BusConnection
+import org.thisisthepy.compose.window.atspi.DBusMessage
+import org.thisisthepy.compose.window.atspi.DBusReader
+import org.thisisthepy.compose.window.atspi.DBusWriter
+import org.thisisthepy.compose.window.atspi.Destination
+import org.thisisthepy.compose.window.linux.PosixBusConnection
 import platform.posix.RTLD_LAZY
 import platform.posix.RTLD_LOCAL
 import platform.posix.dlopen

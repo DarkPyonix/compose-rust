@@ -16,9 +16,9 @@ import dev.darkpyonix.composerust.protocol.PropertyValue
 import dev.darkpyonix.composerust.protocol.WidgetKind
 import dev.darkpyonix.composerust.runtime.EventDispatcher
 import dev.darkpyonix.composerust.ui.node.Node
-import dev.darkpyonix.composerust.ui.platform.BusConnection
-import dev.darkpyonix.composerust.ui.platform.DBusMessage
-import dev.darkpyonix.composerust.ui.platform.Destination
+import org.thisisthepy.compose.window.atspi.BusConnection
+import org.thisisthepy.compose.window.atspi.DBusMessage
+import org.thisisthepy.compose.window.atspi.Destination
 import dev.darkpyonix.composerust.ui.platform.GStreamer
 import dev.darkpyonix.composerust.ui.platform.GStreamerMediaEngine
 import dev.darkpyonix.composerust.ui.platform.MprisMediaSystem
