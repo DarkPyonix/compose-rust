@@ -1036,10 +1036,10 @@ fn add_notification_permission(destination: &Path) {
     }
 }
 
-/// Puts Compose into the application module's generated build file.
+/// Puts Compose into the application's generated Gradle project.
 ///
 /// `destination` is the Gradle source root, so the module's own directory is three levels
-/// above it: `<module>/src/main/kotlin`. The CLI regenerates both files on every build, so
+/// above it: `<module>/src/main/kotlin`. The CLI regenerates the files on every build, so
 /// this runs every time rather than once, and it runs before Gradle does because the
 /// project is written before this crate is compiled.
 ///
@@ -1053,28 +1053,50 @@ fn add_compose_to_gradle(destination: &Path) {
     else {
         return;
     };
-    let module_path = module_dir.join("build.gradle.kts");
     let Some(root_dir) = module_dir.parent() else {
         return;
     };
-    let root_path = root_dir.join("build.gradle.kts");
-    // The application's tooling regenerates both files on every build, so the build has
+    let paths = [
+        module_dir.join("build.gradle.kts"),
+        root_dir.join("build.gradle.kts"),
+        root_dir.join("gradle/wrapper/gradle-wrapper.properties"),
+        root_dir.join("gradle.properties"),
+    ];
+    // The application's tooling regenerates these files on every build, so the build has
     // to run again whenever they change or a rebuild would leave them as the template
     // wrote them and nothing would compile against Compose.
-    println!("cargo:rerun-if-changed={}", module_path.display());
-    println!("cargo:rerun-if-changed={}", root_path.display());
-    let (Ok(module), Ok(root)) = (
-        std::fs::read_to_string(&module_path),
-        std::fs::read_to_string(&root_path),
+    for path in &paths {
+        println!("cargo:rerun-if-changed={}", path.display());
+    }
+    let read = |path: &Path| std::fs::read_to_string(path).ok();
+    let (Some(module), Some(root), Some(wrapper), Some(properties)) = (
+        read(&paths[0]),
+        read(&paths[1]),
+        read(&paths[2]),
+        read(&paths[3]),
     ) else {
         return;
     };
-    let Some((module_text, root_text)) = renderer_dir::with_compose(&module, &root) else {
+    let before = renderer_dir::GradleProject {
+        module,
+        root,
+        wrapper,
+        properties,
+    };
+    let Some(after) = renderer_dir::with_compose(&before) else {
         return;
     };
-    for (path, text) in [(module_path, Some(module_text)), (root_path, root_text)] {
-        let Some(text) = text else { continue };
-        if let Err(error) = std::fs::write(&path, text) {
+    let texts = [
+        (before.module, after.module),
+        (before.root, after.root),
+        (before.wrapper, after.wrapper),
+        (before.properties, after.properties),
+    ];
+    for (path, (before, after)) in paths.iter().zip(texts) {
+        if before == after {
+            continue;
+        }
+        if let Err(error) = std::fs::write(path, after) {
             panic!(
                 "\n\ncompose-rust: could not put Compose into {}: {error}\n\n",
                 path.display()

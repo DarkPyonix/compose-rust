@@ -23,7 +23,8 @@ repositories:
 dependencies:
   - $compose.runtime
   - $compose.foundation
-  - $compose.material3
+  # By name: the toolchain resolves $compose.material3 on a line of its own.
+  - org.jetbrains.compose.material3:material3:1.13.0
   - $compose.ui
   - $libs.androidx.activity.compose
   # AVIF on an Android before 12, which has no decoder for it: libavif with dav1d, from the
@@ -47,9 +48,17 @@ test-dependencies:
   - org.robolectric:robolectric:4.18.1
 
 settings:
-  compose: enabled
+  # The versions an application gets from ANDROID_COMPOSE_DEPENDENCIES in
+  # compose-rust/build/renderer_dir.rs; a test there compares the two.
+  compose:
+    enabled: true
+    version: 1.13.0
   android:
     namespace: dev.darkpyonix.composerust
     # The oldest Android this renderer compiles for. An application's own build decides
     # its minSdk; this is the floor the interpreter is written against.
     minSdk: 26
+    # The lowest the Compose libraries accept.
+    compileSdk:
+      apiLevel: 37
+      minorApiLevel: 1

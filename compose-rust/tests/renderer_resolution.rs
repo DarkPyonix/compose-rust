@@ -1656,82 +1656,191 @@ fn pr5_a_build_outside_an_android_project_unpacks_nothing() {
     );
 }
 
-/// Compose reaches the generated build file, both halves of it.
+/// An application gets the Compose libraries that CI compiles the renderer's Kotlin with.
 ///
-/// The staged Android Kotlin reads a trackpad's pan as `PointerEventType.PanStart` and
-/// `PanMove`, which androidx Compose UI has only from 1.11. Pinned any lower, every
-/// Android application fails to compile in the renderer's own files.
+/// Two lists once named different versions: code that used a newer Compose passed CI and
+/// failed in every application's build (#1466).
 #[test]
-fn fr46_android_compose_has_the_pan_events_the_renderer_reads() {
-    let shared = Path::new(env!("CARGO_MANIFEST_DIR")).join("android-kotlin/shared");
-    let reads_pan = std::fs::read_dir(&shared)
-        .expect("the staged Android Kotlin is checked in")
-        .filter_map(|entry| std::fs::read_to_string(entry.ok()?.path()).ok())
-        .any(|text| text.contains("PointerEventType.PanMove"));
-    assert!(
-        reads_pan,
-        "nothing in {} reads PanMove any more",
-        shared.display()
-    );
-    for library in [
-        "androidx.compose.ui:ui:",
-        "androidx.compose.foundation:foundation:",
-    ] {
-        let coordinate = renderer_dir::ANDROID_COMPOSE_DEPENDENCIES
+fn pr5_android_applications_get_the_compose_ci_compiles() {
+    let renderer = Path::new(env!("CARGO_MANIFEST_DIR")).join("../renderer");
+    let read = |path: &str| {
+        std::fs::read_to_string(renderer.join(path))
+            .unwrap_or_else(|error| panic!("renderer/{path}: {error}"))
+    };
+    let pinned = |library: &str| {
+        renderer_dir::ANDROID_COMPOSE_DEPENDENCIES
             .iter()
-            .find(|c| c.starts_with(library))
-            .unwrap_or_else(|| panic!("{library} is not pinned"));
-        let mut parts = coordinate[library.len()..]
-            .split('.')
-            .map(|p| p.parse::<u32>());
-        let (major, minor) = (parts.next(), parts.next());
-        assert!(
-            matches!((major, minor), (Some(Ok(m)), Some(Ok(n))) if (m, n) >= (1, 11)),
-            "{coordinate} has no PointerEventType.PanMove; the renderer needs 1.11 or later"
-        );
+            .find_map(|coordinate| coordinate.strip_prefix(library))
+            .unwrap_or_else(|| panic!("{library} is not pinned"))
+    };
+    let compose = pinned("androidx.compose.ui:ui:");
+    assert_eq!(compose, pinned("androidx.compose.foundation:foundation:"));
+    // JetBrains numbers its Material 3 as its Compose. Its 1.13.0 is androidx's 1.5.0.
+    assert_eq!(
+        (compose, pinned("androidx.compose.material3:material3:")),
+        ("1.13.0", "1.5.0"),
+        "move the JetBrains coordinates below with these"
+    );
+    for module in [
+        "android/module.yaml",
+        "android/scrollprobe/module.yaml",
+        "android/webview/probe/module.yaml",
+    ] {
+        let text = read(module);
+        for wanted in [
+            format!("    version: {compose}\n"),
+            format!("  - org.jetbrains.compose.material3:material3:{compose}\n"),
+        ] {
+            assert!(text.contains(&wanted), "renderer/{module} lacks {wanted}");
+        }
+    }
+    let activity = pinned("androidx.activity:activity-compose:");
+    let versions = read("libs.versions.toml");
+    assert!(
+        versions.contains(&format!("androidx-activity-compose = \"{activity}\"")),
+        "renderer/libs.versions.toml names another activity-compose than {activity}"
+    );
+}
+
+/// The Gradle project the Dioxus CLI 0.7.10 generates, in the parts that are changed.
+fn generated_gradle_project() -> renderer_dir::GradleProject {
+    renderer_dir::GradleProject {
+        module: r#"plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
+android {
+    namespace="com.example.App"
+    compileSdk = 34
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    buildFeatures {
+        buildConfig = true
+    }
+    sourceSets {
+        getByName("main") {
+            java.srcDirs("src/main/kotlin", "src/main/java")
+        }
     }
 }
 
-/// The compiler plugin and the libraries are two separate edits to two different blocks,
-/// and an application with only one of them fails to compile with an error that names
-/// neither.
+dependencies {
+    implementation("androidx.webkit:webkit:1.13.0")
+}
+"#
+        .to_owned(),
+        root: r#"buildscript {
+    dependencies {
+        classpath("com.android.tools.build:gradle:8.7.0")
+        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.0.20")
+    }
+}
+"#
+        .to_owned(),
+        wrapper:
+            "distributionUrl=https\\://services.gradle.org/distributions/gradle-9.1.0-bin.zip\n"
+                .to_owned(),
+        properties: "android.useAndroidX=true\n\
+                     android.defaults.buildfeatures.buildconfig=true\n\
+                     android.nonFinalResIds=false\n"
+            .to_owned(),
+    }
+}
+
+/// The compiler plugin, the libraries and the tools they need are edits to four files, and
+/// an application with only some of them fails to build with an error that names none.
 #[test]
 fn pr5_compose_is_added_to_a_generated_gradle_project() {
-    let module = "plugins {\n    id(\"com.android.application\")\n}\n\n\
-                  android {\n    compileSdk = 34\n}\n\n\
-                  dependencies {\n    implementation(\"androidx.webkit:webkit:1.13.0\")\n}\n";
-    let root = "buildscript {\n    dependencies {\n        \
-                classpath(\"com.android.tools.build:gradle:8.7.0\")\n        \
-                classpath(\"org.jetbrains.kotlin:kotlin-gradle-plugin:2.0.20\")\n    }\n}\n";
-    let (module_text, root_text) =
-        renderer_dir::with_compose(module, root).expect("there was something to add");
-    assert!(
-        module_text.contains("id(\"org.jetbrains.kotlin.plugin.compose\")"),
-        "Kotlin 2.0 compiles no @Composable without this plugin:\n{module_text}"
-    );
+    let made = renderer_dir::with_compose(&generated_gradle_project())
+        .expect("there was something to add");
+    for wanted in [
+        "id(\"org.jetbrains.kotlin.plugin.compose\")",
+        "compileSdk = 37\n    compileSdkMinor = 1\n    compileOptions {",
+        "kotlin.srcDirs(\"src/main/kotlin\", \"src/main/java\")",
+    ] {
+        assert!(
+            made.module.contains(wanted),
+            "{wanted} is missing:\n{}",
+            made.module
+        );
+    }
+    for gone in ["org.jetbrains.kotlin.android", "kotlinOptions", "jvmTarget"] {
+        assert!(
+            !made.module.contains(gone),
+            "the Android plugin 9 refuses {gone}:\n{}",
+            made.module
+        );
+    }
     for coordinate in renderer_dir::ANDROID_COMPOSE_DEPENDENCIES {
         assert!(
-            module_text.contains(coordinate),
+            made.module.contains(coordinate),
             "{coordinate} is missing, so the renderer's own Kotlin has nothing to \
-             compile against:\n{module_text}"
+             compile against:\n{}",
+            made.module
+        );
+    }
+    for wanted in [
+        "com.android.tools.build:gradle:9.3.1\"",
+        "org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.21\"",
+        "org.jetbrains.kotlin:compose-compiler-gradle-plugin:2.4.21\"",
+    ] {
+        assert!(
+            made.root.contains(wanted),
+            "{wanted} is missing:\n{}",
+            made.root
         );
     }
     assert!(
-        module_text.contains("compileSdk = 35"),
-        "Compose 1.11 refuses a module compiled against SDK 34:\n{module_text}"
+        made.wrapper.ends_with("/gradle-9.5.0-bin.zip\n"),
+        "{}",
+        made.wrapper
     );
-    let root_text = root_text.expect("the plugin's jar has to reach the build's classpath");
-    assert!(
-        root_text.contains("compose-compiler-gradle-plugin:2.0.20"),
-        "the version has to follow the one the project already pinned for Kotlin, \
-         because the two are released together:\n{root_text}"
+    assert_eq!(
+        made.properties,
+        "android.useAndroidX=true\nandroid.nonFinalResIds=false\n"
     );
     // Running twice is one build, so a project that already has all of it is left alone.
-    assert!(
-        renderer_dir::with_compose(&module_text, &root_text).is_none(),
-        "a second pass found something to change, so every build would rewrite the file \
+    assert_eq!(
+        renderer_dir::with_compose(&made),
+        None,
+        "a second pass found something to change, so every build would rewrite the files \
          and Gradle would configure again for nothing"
     );
+}
+
+/// Tools newer than the ones the libraries need are the application's choice.
+#[test]
+fn pr5_newer_gradle_tools_are_kept() {
+    let mut project = generated_gradle_project();
+    project.module = project.module.replace("compileSdk = 34", "compileSdk = 38");
+    project.root = project
+        .root
+        .replace("8.7.0", "9.10.0")
+        .replace("2.0.20", "2.5.0");
+    project.wrapper = project.wrapper.replace("9.1.0", "9.10");
+    let made = renderer_dir::with_compose(&project).expect("Compose is still missing");
+    assert!(made.module.contains("compileSdk = 38\n"), "{}", made.module);
+    assert!(made.root.contains("build:gradle:9.10.0\""), "{}", made.root);
+    assert!(
+        made.root.contains("compose-compiler-gradle-plugin:2.5.0\""),
+        "{}",
+        made.root
+    );
+    assert_eq!(made.wrapper, project.wrapper);
+}
+
+/// A project that names its plugins some other way has a build of its own.
+#[test]
+fn pr5_a_hand_written_gradle_project_is_left_alone() {
+    let mut project = generated_gradle_project();
+    project.root = "plugins {\n    alias(libs.plugins.android.application) apply false\n}\n".into();
+    assert_eq!(renderer_dir::with_compose(&project), None);
 }
 
 /// A sample that asked for the platform's design says so on the wire.

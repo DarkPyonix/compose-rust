@@ -52,7 +52,8 @@ pub const SCHEMA_RELEASE_TAG: &str = "renderer-dev";
 /// The targets the release publishes a renderer for. Anything else has to say so in
 /// those words: a bare 404 cannot tell "this platform is not built" from "the release is
 /// missing", and the two have completely different answers.
-pub const PUBLISHED_TARGETS: &[&str] = &["macos-aarch64", "windows-x64", "linux-x64", "linux-arm64"];
+pub const PUBLISHED_TARGETS: &[&str] =
+    &["macos-aarch64", "windows-x64", "linux-x64", "linux-arm64"];
 
 /// What a renderer distribution carries: the renderer as a static archive, or as a shared
 /// library.
@@ -212,7 +213,8 @@ pub const RENDERER_TREE_FILE: &str = "renderer-tree.txt";
 /// fix that took the renderer from before it would draw the bug with nothing to say so.
 pub fn renderer_tree_in_file_names(tree: &str) -> Option<String> {
     let tree = tree.trim().to_ascii_lowercase();
-    let well_formed = (12..=40).contains(&tree.len()) && tree.bytes().all(|byte| byte.is_ascii_hexdigit());
+    let well_formed =
+        (12..=40).contains(&tree.len()) && tree.bytes().all(|byte| byte.is_ascii_hexdigit());
     well_formed.then(|| tree[..12].to_owned())
 }
 
@@ -296,7 +298,8 @@ pub fn after_version_renderer(
     crate_hash: &str,
     crate_tree: &str,
 ) -> AfterVersionRenderer {
-    let same_schema = schema_agreement(version_renderer_hash, Some(crate_hash)) == SchemaAgreement::Same;
+    let same_schema =
+        schema_agreement(version_renderer_hash, Some(crate_hash)) == SchemaAgreement::Same;
     if same_schema && same_tree(version_renderer_tree, crate_tree) {
         AfterVersionRenderer::Use
     } else {
@@ -380,10 +383,19 @@ pub fn cached_renderer_dir(cache_root: &Path, crate_version: &str, target: &str)
 /// two revisions with one schema can carry different renderers, and the one before a fix
 /// would be a cache hit for the one after it. Keyed by both, one entry serves every crate
 /// version that shares them.
-pub fn schema_cached_renderer_dir(cache_root: &Path, hash: &str, tree: &str, target: &str) -> PathBuf {
+pub fn schema_cached_renderer_dir(
+    cache_root: &Path,
+    hash: &str,
+    tree: &str,
+    target: &str,
+) -> PathBuf {
     cache_root
         .join("renderer")
-        .join(format!("schema-{}-{}", file_name_digits(hash), tree_digits(tree)))
+        .join(format!(
+            "schema-{}-{}",
+            file_name_digits(hash),
+            tree_digits(tree)
+        ))
         .join(target)
 }
 
@@ -511,10 +523,16 @@ pub fn acquire_renderer(request: &Request) -> Result<Renderer, String> {
         return Err(no_cache_root_message(request.crate_version, request.target));
     };
 
-    let crate_hash = request.crate_schema_hash.and_then(schema_hash_in_file_names);
-    let crate_tree = request.crate_renderer_tree.filter(|tree| renderer_tree_in_file_names(tree).is_some());
+    let crate_hash = request
+        .crate_schema_hash
+        .and_then(schema_hash_in_file_names);
+    let crate_tree = request
+        .crate_renderer_tree
+        .filter(|tree| renderer_tree_in_file_names(tree).is_some());
     match (crate_hash, crate_tree) {
-        (Some(crate_hash), Some(crate_tree)) => acquire_by_schema(request, cache_root, &crate_hash, crate_tree),
+        (Some(crate_hash), Some(crate_tree)) => {
+            acquire_by_schema(request, cache_root, &crate_hash, crate_tree)
+        }
         _ => acquire_by_version(request, cache_root),
     }
 }
@@ -595,7 +613,9 @@ fn acquire_by_schema(
     // keyed by schema alone, from before the tree was in the key, say no tree and can serve
     // no crate that knows its own, so they are removed.
     remove_schema_only_entries(cache_root);
-    if let Some((lib_dir, kind)) = cached_for_schema(&plan.cache_dir, request.target_os, crate_hash, crate_tree) {
+    if let Some((lib_dir, kind)) =
+        cached_for_schema(&plan.cache_dir, request.target_os, crate_hash, crate_tree)
+    {
         return finish(lib_dir, kind, request, RendererSource::Cache);
     }
 
@@ -620,12 +640,23 @@ fn acquire_by_schema(
         Ok(source) => {
             let tarball = download_dir(cache_root).join(&plan.version_artifact);
             verify_checksum(&tarball, cache_root)?;
-            let scratch = extract(&tarball, &cache_root.join("renderer"), &plan.version_artifact)?;
+            let scratch = extract(
+                &tarball,
+                &cache_root.join("renderer"),
+                &plan.version_artifact,
+            )?;
             let hash = read_schema_hash_in(&scratch);
             let tree = read_renderer_tree_in(&scratch);
             match after_version_renderer(hash.as_deref(), tree.as_deref(), crate_hash, crate_tree) {
                 AfterVersionRenderer::Use => {
-                    return install_and_finish(&tarball, &scratch, &plan.cache_dir, request, source, false);
+                    return install_and_finish(
+                        &tarball,
+                        &scratch,
+                        &plan.cache_dir,
+                        request,
+                        source,
+                        false,
+                    );
                 }
                 AfterVersionRenderer::TrySchemaRenderer => {
                     // Still the right renderer for the schema and tree it was built from, so
@@ -633,8 +664,16 @@ fn acquire_by_schema(
                     // later build an unpack, and this build nothing.
                     let kept = match (hash.as_deref(), tree.as_deref()) {
                         (Some(hash), Some(tree)) if renderer_tree_in_file_names(tree).is_some() => {
-                            let other = schema_cached_renderer_dir(cache_root, hash, tree, request.target);
-                            install(&scratch, &other, request.target_os, request.crate_version, request.target).is_ok()
+                            let other =
+                                schema_cached_renderer_dir(cache_root, hash, tree, request.target);
+                            install(
+                                &scratch,
+                                &other,
+                                request.target_os,
+                                request.crate_version,
+                                request.target,
+                            )
+                            .is_ok()
                         }
                         _ => false,
                     };
@@ -676,7 +715,11 @@ fn acquire_by_schema(
     };
     let tarball = download_dir(cache_root).join(&plan.schema_artifact);
     verify_checksum(&tarball, cache_root)?;
-    let scratch = extract(&tarball, &cache_root.join("renderer"), &plan.schema_artifact)?;
+    let scratch = extract(
+        &tarball,
+        &cache_root.join("renderer"),
+        &plan.schema_artifact,
+    )?;
     let hash = read_schema_hash_in(&scratch);
     let tree = read_renderer_tree_in(&scratch);
     if schema_agreement(hash.as_deref(), Some(crate_hash)) != SchemaAgreement::Same
@@ -705,7 +748,8 @@ fn cached_for_schema(
     crate_tree: &str,
 ) -> Option<(PathBuf, RendererKind)> {
     let found = find_renderer_in(dir, target_os)?;
-    let same_schema = schema_agreement(read_schema_hash_in(dir).as_deref(), Some(crate_hash)) == SchemaAgreement::Same;
+    let same_schema = schema_agreement(read_schema_hash_in(dir).as_deref(), Some(crate_hash))
+        == SchemaAgreement::Same;
     (same_schema && same_tree(read_renderer_tree_in(dir).as_deref(), crate_tree)).then_some(found)
 }
 
@@ -906,9 +950,12 @@ fn unpack(
     crate_version: &str,
     target: &str,
 ) -> Result<(), String> {
-    let parent = destination
-        .parent()
-        .ok_or_else(|| format!("the renderer cache path {} has no parent", destination.display()))?;
+    let parent = destination.parent().ok_or_else(|| {
+        format!(
+            "the renderer cache path {} has no parent",
+            destination.display()
+        )
+    })?;
     let label = destination
         .file_name()
         .unwrap_or_default()
@@ -1109,7 +1156,12 @@ fn install_name(library: &Path) -> Option<String> {
 /// artifact arrives with no SONAME, which is how the renderer is built, or with a bare one,
 /// the result is the same. A library that already answers to the right path is not written
 /// to, as on macOS.
-fn set_soname(library: &Path, name: &Path, crate_version: &str, target: &str) -> Result<(), String> {
+fn set_soname(
+    library: &Path,
+    name: &Path,
+    crate_version: &str,
+    target: &str,
+) -> Result<(), String> {
     let Some(text) = name.to_str() else {
         return Err(soname_message(
             name,
@@ -1152,7 +1204,10 @@ fn finish(
         schema_agreement(read_schema_hash_near(&lib_dir).as_deref(), Some(ours))
             == SchemaAgreement::Same
     });
-    if let Some(found) = artifact_version.as_deref().filter(|_| !vouched_for_by_schema) {
+    if let Some(found) = artifact_version
+        .as_deref()
+        .filter(|_| !vouched_for_by_schema)
+    {
         if found != request.crate_version {
             return Err(version_mismatch_message(
                 &lib_dir,
@@ -1288,7 +1343,11 @@ pub fn windows_kit_incomplete_message(dir: &Path, piece: &str, what: &str) -> St
 
 /// A library the Windows link rewrites that could not be read: one of the kit at `kit`, or,
 /// with no kit, one of the MSVC tools themselves.
-pub fn windows_library_unreadable_message(library: &Path, error: &str, kit: Option<&Path>) -> String {
+pub fn windows_library_unreadable_message(
+    library: &Path,
+    error: &str,
+    kit: Option<&Path>,
+) -> String {
     let way_out = match kit {
         Some(kit) => windows_kit_way_out(kit),
         None => "It comes with the MSVC C++ build tools. Install or repair them (the Visual\n\
@@ -1681,8 +1740,17 @@ pub fn every_failure_message(sample_dir: &Path) -> Vec<String> {
             version,
             target,
         ),
-        download_failed_message(&artifact_url(version, &artifact_file_name(version, target)), "HTTP 503"),
-        checksum_mismatch_message(&tarball, &sibling_checksum(&tarball), "aa", "bb", sample_dir),
+        download_failed_message(
+            &artifact_url(version, &artifact_file_name(version, target)),
+            "HTTP 503",
+        ),
+        checksum_mismatch_message(
+            &tarball,
+            &sibling_checksum(&tarball),
+            "aa",
+            "bb",
+            sample_dir,
+        ),
         unreadable_checksum_message(&sibling_checksum(&tarball), "no such file"),
         cannot_read_artifact_message(&tarball, "permission denied"),
         cannot_write_message(sample_dir, "read-only file system"),
@@ -1791,46 +1859,83 @@ pub fn android_gradle_kotlin(
     Some((root, Some(package.to_owned())))
 }
 
-/// The Compose libraries the renderer's Kotlin is written against.
+/// The Compose libraries the renderer's Kotlin is written against, on the line every other
+/// system has. `renderer/android` names the same ones, so what CI compiles is what an
+/// application gets.
 ///
-/// They are androidx's, on mavenCentral already, so this declares coordinates rather than
-/// republishing anything. The versions belong here rather than in an application's own
+/// They are androidx's, on Google's repository already, so this declares coordinates rather
+/// than republishing anything. The versions belong here rather than in an application's own
 /// build file because it is the renderer that is written against them, and an application
 /// that had to name them would be guessing at what its dependency needs.
 pub const ANDROID_COMPOSE_DEPENDENCIES: [&str; 5] = [
-    "androidx.activity:activity-compose:1.10.1",
-    "androidx.compose.ui:ui:1.11.2",
-    "androidx.compose.foundation:foundation:1.11.2",
-    "androidx.compose.material3:material3:1.4.0",
+    "androidx.activity:activity-compose:1.13.0",
+    "androidx.compose.ui:ui:1.13.0",
+    "androidx.compose.foundation:foundation:1.13.0",
+    "androidx.compose.material3:material3:1.5.0",
     // The AVIF decoder an Android before 12 has none of: libavif with dav1d, published by
     // the libavif project with its own JNI.
     "org.aomedia.avif.android:avif:1.3.0.841110fd",
 ];
 
-/// The lowest `compileSdk` the Compose libraries above accept. Compose 1.11 carries AAR
-/// metadata that refuses a module compiled against anything older, and the dx template
-/// pins 34.
-const ANDROID_COMPOSE_MIN_COMPILE_SDK: u32 = 35;
+/// The lowest `compileSdk` the Compose libraries above accept, major and minor. Their AAR
+/// metadata refuses a module compiled against anything older.
+const ANDROID_COMPILE_SDK: (u32, u32) = (37, 1);
+/// The Android Gradle plugin that knows that SDK. The libraries refuse one below 9.1.
+const ANDROID_GRADLE_PLUGIN: &str = "9.3.1";
+/// The lowest Gradle that plugin runs on.
+const ANDROID_GRADLE: &str = "9.5.0";
+/// A Kotlin that reads the libraries' metadata and supports that plugin.
+const ANDROID_KOTLIN: &str = "2.4.21";
 
-/// The module text with `compileSdk` raised to [`ANDROID_COMPOSE_MIN_COMPILE_SDK`], or
-/// `None` when it is already that high or the module does not set one in a form this reads
-/// (`compileSdk = 34`).
+/// The module text with `compileSdk` raised to [`ANDROID_COMPILE_SDK`], or `None` when it is
+/// already that high or the module does not set one in a form this reads (`compileSdk = 34`).
 fn with_compile_sdk(module: &str) -> Option<String> {
-    let key = "compileSdk";
-    let at = module.find(key)?;
-    let rest = &module[at + key.len()..];
-    let digits_at = rest.find(|c: char| c.is_ascii_digit())?;
-    if !rest[..digits_at].trim().starts_with('=') {
+    let key = "compileSdk = ";
+    let at = module.find(key)? + key.len();
+    let digits = module[at..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .count();
+    let set: u32 = module[at..at + digits].parse().ok()?;
+    let (major, minor) = ANDROID_COMPILE_SDK;
+    if set > major || (set == major && module.contains("compileSdkMinor")) {
         return None;
     }
-    let digits: String = rest[digits_at..].chars().take_while(char::is_ascii_digit).collect();
-    if digits.parse::<u32>().ok()? >= ANDROID_COMPOSE_MIN_COMPILE_SDK {
-        return None;
-    }
-    let from = at + key.len() + digits_at;
     let mut text = module.to_owned();
-    text.replace_range(from..from + digits.len(), &ANDROID_COMPOSE_MIN_COMPILE_SDK.to_string());
+    text.replace_range(
+        at..at + digits,
+        &format!("{major}\n    compileSdkMinor = {minor}"),
+    );
     Some(text)
+}
+
+/// `text` with the version after `marker` raised to `wanted`. A newer one stays.
+fn with_version(text: &str, marker: &str, wanted: &str) -> Option<String> {
+    let at = text.find(marker)? + marker.len();
+    let end = text[at..].find(['"', '-'])? + at;
+    let parts = |version: &str| -> Vec<u32> {
+        version
+            .split('.')
+            .map_while(|part| part.parse().ok())
+            .collect()
+    };
+    if parts(&text[at..end]) >= parts(wanted) {
+        return None;
+    }
+    let mut text = text.to_owned();
+    text.replace_range(at..end, wanted);
+    Some(text)
+}
+
+/// `text` without the block that `opening` starts, for a block with no braces inside.
+fn without_block(text: &str, opening: &str) -> Option<String> {
+    let at = text.find(opening)?;
+    let from = text[..at].rfind('\n').map_or(0, |line| line + 1);
+    let close = text[at..].find('}')? + at;
+    let to = text[close..]
+        .find('\n')
+        .map_or(text.len(), |line| close + line + 1);
+    Some(format!("{}{}", &text[..from], &text[to..]))
 }
 
 /// The Gradle plugin that compiles `@Composable`, which Kotlin 2.0 made compulsory.
@@ -1958,69 +2063,106 @@ pub fn with_multi_instance(manifest: &str) -> Option<String> {
     Some(text)
 }
 
-/// Puts Compose into an application module's generated `build.gradle.kts`.
+/// The files of a generated Gradle project that Compose needs changed.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GradleProject {
+    /// The application module's `build.gradle.kts`.
+    pub module: String,
+    /// The root's `build.gradle.kts`, which names the plugins' versions.
+    pub root: String,
+    /// `gradle/wrapper/gradle-wrapper.properties`.
+    pub wrapper: String,
+    /// The root's `gradle.properties`.
+    pub properties: String,
+}
+
+/// Puts Compose into a generated Gradle project.
 ///
-/// The Dioxus CLI generates this file and offers `gradle_plugins` for adding to it, but
+/// The Dioxus CLI generates these files and offers `gradle_plugins` for adding to them, but
 /// the entries are escaped before they reach the file, so there is no way to write a
 /// plugin with a version through it and a Kotlin compiler plugin is exactly what Compose
-/// needs. An application that could not get past that would have to keep a patched build
-/// file of its own, which is the hand-written glue this project exists to avoid.
+/// needs. Its template also names tools older than the Compose libraries accept. An
+/// application that could not get past that would have to keep a patched build file of its
+/// own, which is the hand-written glue this project exists to avoid.
 ///
-/// Returns None when there is nothing to do, so that a rewrite of an unchanged file is
-/// not mistaken for a change.
-pub fn with_compose(module: &str, root: &str) -> Option<(String, Option<String>)> {
-    let kotlin = kotlin_gradle_plugin_version(root)?;
-    let mut module_text = module.to_owned();
+/// Returns None for a project that does not name its plugins the way the template does, and
+/// when there is nothing to do, so that a rewrite of an unchanged file is not mistaken for
+/// a change.
+pub fn with_compose(project: &GradleProject) -> Option<GradleProject> {
+    let GradleProject {
+        mut module,
+        mut root,
+        mut wrapper,
+        mut properties,
+    } = project.clone();
+    let kotlin_plugin = "org.jetbrains.kotlin:kotlin-gradle-plugin:";
+    if !root.contains(kotlin_plugin) {
+        return None;
+    }
+    let raise = |text: &mut String, marker: &str, wanted: &str| {
+        if let Some(raised) = with_version(text, marker, wanted) {
+            *text = raised;
+        }
+    };
+    raise(
+        &mut root,
+        "com.android.tools.build:gradle:",
+        ANDROID_GRADLE_PLUGIN,
+    );
+    raise(&mut root, kotlin_plugin, ANDROID_KOTLIN);
+    raise(&mut wrapper, "/distributions/gradle-", ANDROID_GRADLE);
+
+    // The Android plugin compiles Kotlin itself since 9.0. It refuses the separate plugin,
+    // has no `kotlinOptions` (the JVM target follows `compileOptions`), and takes the Kotlin
+    // directories under their own name.
+    module = module.replace("    id(\"org.jetbrains.kotlin.android\")\n", "");
+    if let Some(without) = without_block(&module, "kotlinOptions {") {
+        module = without;
+    }
+    module = module.replace(
+        "java.srcDirs(\"src/main/kotlin\"",
+        "kotlin.srcDirs(\"src/main/kotlin\"",
+    );
+    // 9.0 removed this default. The template's module asks for `buildConfig` itself.
+    properties = properties.replace("android.defaults.buildfeatures.buildconfig=true\n", "");
+
     if !module.contains(COMPOSE_PLUGIN_ID) {
         let plugins = module.find("plugins {")?;
         let after = module[plugins..].find('\n')? + plugins + 1;
-        module_text.insert_str(after, &format!("    id(\"{COMPOSE_PLUGIN_ID}\")\n"));
+        module.insert_str(after, &format!("    id(\"{COMPOSE_PLUGIN_ID}\")\n"));
     }
-    if let Some(raised) = with_compile_sdk(&module_text) {
-        module_text = raised;
+    if let Some(raised) = with_compile_sdk(&module) {
+        module = raised;
     }
-    let missing: Vec<&str> = ANDROID_COMPOSE_DEPENDENCIES
+    let missing: String = ANDROID_COMPOSE_DEPENDENCIES
         .iter()
-        .copied()
-        .filter(|coordinate| !module_text.contains(coordinate))
+        .filter(|coordinate| !module.contains(*coordinate))
+        .map(|coordinate| format!("    implementation(\"{coordinate}\")\n"))
         .collect();
     if !missing.is_empty() {
         // The last `dependencies {` in the file, because `buildscript` has one of its own
         // in some templates and the module's own block is what takes `implementation`.
-        let block = module_text.rfind("dependencies {")?;
-        let after = module_text[block..].find('\n')? + block + 1;
-        let lines: String = missing
-            .iter()
-            .map(|coordinate| format!("    implementation(\"{coordinate}\")\n"))
-            .collect();
-        module_text.insert_str(after, &lines);
+        let block = module.rfind("dependencies {")?;
+        let after = module[block..].find('\n')? + block + 1;
+        module.insert_str(after, &missing);
     }
     // The plugin is applied by id with no version, so the jar has to be on the build's
-    // own classpath. The version is the one the template already pinned for Kotlin: the
-    // two are released together and a mismatch is refused at configuration time.
+    // own classpath. The version is Kotlin's: the two are released together and a mismatch
+    // is refused at configuration time.
+    let at = root.find(kotlin_plugin)? + kotlin_plugin.len();
+    let kotlin = root[at..at + root[at..].find('"')?].to_owned();
     let classpath = format!("org.jetbrains.kotlin:compose-compiler-gradle-plugin:{kotlin}");
-    let root_text = if root.contains(&classpath) {
-        None
-    } else {
-        let anchor = root.find("classpath(\"org.jetbrains.kotlin:kotlin-gradle-plugin")?;
-        let after = root[anchor..].find('\n')? + anchor + 1;
-        let mut text = root.to_owned();
-        text.insert_str(after, &format!("        classpath(\"{classpath}\")\n"));
-        Some(text)
-    };
-    if module_text == module && root_text.is_none() {
-        return None;
+    if !root.contains(&classpath) {
+        let after = root[at..].find('\n')? + at + 1;
+        root.insert_str(after, &format!("        classpath(\"{classpath}\")\n"));
     }
-    Some((module_text, root_text))
-}
-
-/// The Kotlin version the generated project pinned for its own plugin.
-fn kotlin_gradle_plugin_version(root: &str) -> Option<String> {
-    let marker = "org.jetbrains.kotlin:kotlin-gradle-plugin:";
-    let at = root.find(marker)? + marker.len();
-    let rest = &root[at..];
-    let end = rest.find(['"', '\''])?;
-    Some(rest[..end].to_owned())
+    let changed = GradleProject {
+        module,
+        root,
+        wrapper,
+        properties,
+    };
+    (changed != *project).then_some(changed)
 }
 
 /// What a renderer distribution and this crate say about the schema they were built from.
@@ -2031,7 +2173,10 @@ pub enum SchemaAgreement {
     /// One of them does not say, so the question cannot be answered here.
     Unknown,
     /// They disagree, and a program built from this pair opens a window and draws nothing.
-    Different { renderer: String, crate_hash: String },
+    Different {
+        renderer: String,
+        crate_hash: String,
+    },
 }
 
 /// Compares the schema hash beside the renderer with the one beside this crate.
