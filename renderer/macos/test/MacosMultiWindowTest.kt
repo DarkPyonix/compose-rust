@@ -17,6 +17,7 @@ import dev.darkpyonix.composerust.protocol.WindowMode
 import dev.darkpyonix.composerust.runtime.ComposeRustContent
 import dev.darkpyonix.composerust.runtime.ComposeRustHost
 import dev.darkpyonix.composerust.runtime.HostConnection
+import dev.darkpyonix.composerust.ui.node.platformFileDrop
 import dev.darkpyonix.composerust.ui.platform.DropTargets
 import dev.darkpyonix.composerust.ui.platform.FrameRequestSource
 import dev.darkpyonix.composerust.ui.platform.MacosApplicationDelegate
@@ -28,11 +29,23 @@ import dev.darkpyonix.composerust.ui.platform.KnIdleSoakReport
 import dev.darkpyonix.composerust.ui.platform.MultiWindowStarts
 import dev.darkpyonix.composerust.ui.platform.RestoreKeyStore
 import dev.darkpyonix.composerust.ui.platform.WindowRestore
+import dev.darkpyonix.composerust.ui.platform.endLoopWhenClosed
 import dev.darkpyonix.composerust.ui.platform.MacosWindowZoom
 import dev.darkpyonix.composerust.runtime.ComposeRustContent
 import dev.darkpyonix.composerust.runtime.LocalWindowNodeId
 import dev.darkpyonix.composerust.runtime.Zoom
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.Clipboard
+import androidx.compose.ui.platform.ClipboardManager
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalClipboardManager
+import dev.darkpyonix.composerust.protocol.ColorScheme
+import dev.darkpyonix.composerust.protocol.DesignSystem
+import dev.darkpyonix.composerust.protocol.SystemColorScheme
+import dev.darkpyonix.composerust.protocol.Theme
+import dev.darkpyonix.composerust.runtime.LocalSystemDarkObserver
+import org.thisisthepy.compose.window.SystemDarkMonitor
 import dev.darkpyonix.composerust.ui.platform.PlatformWindow
 import dev.darkpyonix.composerust.ui.platform.PlatformWindowConfig
 import dev.darkpyonix.composerust.ui.platform.PlatformWindowListener
@@ -43,6 +56,7 @@ import dev.darkpyonix.composerust.ui.platform.WindowManager
 import dev.darkpyonix.composerust.ui.platform.appKitRectToTopLeft
 import dev.darkpyonix.composerust.ui.platform.flipPoint
 import dev.darkpyonix.composerust.ui.platform.followFrameTopLeft
+import dev.darkpyonix.composerust.ui.platform.nativeFileDrop
 import dev.darkpyonix.composerust.ui.platform.primaryButtonDown
 import dev.darkpyonix.composerust.ui.platform.toScreenBounds
 import dev.darkpyonix.composerust.ui.platform.wholePoints
@@ -56,11 +70,26 @@ import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.ImageInfo
 import org.thisisthepy.compose.window.WindowEvent
+import org.thisisthepy.compose.window.macos.MacosApplicationLoop
 import org.thisisthepy.compose.window.macos.MacosWindow
 import platform.AppKit.NSApplication
+import platform.AppKit.NSBackingStoreBuffered
+import platform.AppKit.NSTerminateCancel
+import platform.AppKit.NSTerminateNow
+import platform.AppKit.NSWindow
+import platform.AppKit.NSWindowStyleMaskClosable
+import platform.AppKit.NSWindowStyleMaskTitled
+import platform.AppKit.NSWindowTitleHidden
+import platform.CoreGraphics.CGWindowListCopyWindowInfo
+import platform.CoreGraphics.kCGNullWindowID
+import platform.CoreGraphics.kCGWindowListOptionOnScreenOnly
+import platform.Foundation.CFBridgingRelease
 import platform.Foundation.NSDate
 import platform.Foundation.NSDefaultRunLoopMode
 import platform.Foundation.NSRunLoop
+import platform.Foundation.NSMakeRect
+import platform.Foundation.NSNumber
+import platform.Foundation.NSTimer
 import platform.Foundation.dateWithTimeIntervalSinceNow
 import platform.Foundation.runMode
 import kotlin.math.abs
@@ -129,6 +158,15 @@ private fun config(
 
 private fun PlatformWindow.native() = (this as MacosPlatformWindow).nativeWindow
 
+/**
+ * Whether the window server is showing window [number]. AppKit says a window is not visible from
+ * the moment it is ordered out, while it still fades.
+ */
+private fun onScreen(number: Long): Boolean {
+    val windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID)) as? List<*>
+    return windows.orEmpty().any { ((it as? Map<*, *>)?.get("kCGWindowNumber") as? NSNumber)?.longValue == number }
+}
+
 private fun PlatformWindow.visible() = native().visible
 
 private class ScriptedHost(private val initial: List<Mutation>) : HostConnection {
@@ -193,6 +231,18 @@ private fun windowNode(id: Int, vararg props: Pair<PropertyKind, PropertyValue>)
     for ((kind, value) in props) add(Mutation.SetProp(id, kind, value))
     add(Mutation.Insert(0, id, APPEND))
 }
+
+/** A `FileDropTarget` child of [parent] around a `Text`, with handlers [handler] to [handler] + 2. */
+private fun fileTarget(parent: Int, id: Int, handler: Long): List<Mutation> = listOf(
+    Mutation.Create(id, WidgetKind.FileDropTarget),
+    Mutation.SetProp(id, PropertyKind.OnFilesEntered, PropertyValue.Integer(handler)),
+    Mutation.SetProp(id, PropertyKind.OnFilesLeft, PropertyValue.Integer(handler + 1)),
+    Mutation.SetProp(id, PropertyKind.OnFilesDropped, PropertyValue.Integer(handler + 2)),
+    Mutation.Create(id + 1, WidgetKind.Text),
+    Mutation.SetProp(id + 1, PropertyKind.Text, PropertyValue.Text("drop files here")),
+    Mutation.Insert(id, id + 1, APPEND),
+    Mutation.Insert(parent, id, APPEND),
+)
 
 /** A `Text` child of [parent] that asked to hear a dragged window pass over it. */
 private fun strip(parent: Int, id: Int, handler: Long): List<Mutation> = listOf(
@@ -432,6 +482,31 @@ class MacosMultiWindowTest {
         }
     }
 
+    /**
+     * The system draws no title in the window, and still has it: Mission Control and the
+     * window menu list a window by its `NSWindow` title.
+     */
+    @Test
+    fun fr30_2_the_bars_title_is_the_title_of_the_nswindow() {
+        NSApplication.sharedApplication()
+        val h = Harness(
+            listOf(setWindow()) + windowNode(1) + listOf(
+                Mutation.Create(10, WidgetKind.TopAppBar),
+                Mutation.SetProp(10, PropertyKind.Text, PropertyValue.Text("Notes")),
+                Mutation.Insert(1, 10, APPEND),
+            ),
+        )
+        try {
+            val window = h.backend.windows.single().native()
+            assertEquals("Notes", window.title)
+            assertEquals(NSWindowTitleHidden, window.titleVisibility, "the bar draws it, not the system")
+            h.batch(Mutation.SetProp(10, PropertyKind.Text, PropertyValue.Text("Notes, edited")))
+            assertEquals("Notes, edited", window.title)
+        } finally {
+            h.close()
+        }
+    }
+
     @Test
     fun fr53_macos_two_window_nodes_open_two_nswindows_and_close_one() {
         NSApplication.sharedApplication()
@@ -539,7 +614,7 @@ class MacosMultiWindowTest {
         NSApplication.sharedApplication()
         val backend = MacosWindowBackend()
         val opened = mutableListOf<platform.AppKit.NSWindow>()
-        backend.onOpened = { opened += it.window }
+        backend.onOpened = { window, _ -> opened += window.window }
         val a = assertNotNull(backend.open(config(1, "fr53 a"), Recorder()))
         val b = assertNotNull(backend.open(config(2, "fr53 b"), Recorder()))
         try {
@@ -584,6 +659,58 @@ class MacosMultiWindowTest {
             assertTrue(reported(2).last().k < reported(1).last().k)
         } finally {
             h.close()
+        }
+    }
+
+    /**
+     * Two windows draw a target at the same place. What the window module reports about files
+     * over a window reaches the target of that window and no other.
+     */
+    @Test
+    fun fr27_files_dropped_on_a_window_reach_that_window_s_target() {
+        val hook = platformFileDrop
+        platformFileDrop = { modifier, node, dispatcher -> modifier.nativeFileDrop(node, dispatcher) }
+        val h = Harness(
+            listOf(setWindow()) + windowNode(1) + fileTarget(1, 11, 100L) + windowNode(2) + fileTarget(2, 21, 200L),
+            withScenes = true,
+        )
+        fun files(kind: Int, y: Float, text: String = "") = WindowEvent(
+            kind = kind, x = 4f, y = y, buttons = 0, modifiers = 0, keyCode = 0, codePoint = 0, text = text,
+        )
+        fun heard() = h.connection.events.filter {
+            it is HostEvent.FilesEntered || it is HostEvent.FilesLeft || it is HostEvent.FilesDropped
+        }
+        try {
+            for ((index, target, handler) in listOf(Triple(0, 11, 100L), Triple(1, 21, 200L))) {
+                val window = (h.backend.windows[index] as MacosPlatformWindow).macosWindow
+                h.connection.events.clear()
+                var y = 0f
+                // The target is laid out by the window's first frame, below whatever the
+                // window keeps for its caption, so its place is found and not assumed.
+                spinUntil(turns = 100) {
+                    y = 0f
+                    while (heard().isEmpty() && y < 400f) {
+                        y += 4f
+                        window.inject(files(WindowEvent.FILES_ENTERED, y))
+                    }
+                    heard().isNotEmpty()
+                }
+                window.inject(files(WindowEvent.FILES_EXITED, 0f))
+                window.inject(files(WindowEvent.FILES_ENTERED, y))
+                window.inject(files(WindowEvent.FILES_DROPPED, y, "/tmp/a b.txt\u0000/tmp/c.txt"))
+                assertEquals(
+                    listOf<HostEvent>(
+                        HostEvent.FilesEntered(target, handler),
+                        HostEvent.FilesLeft(target, handler + 1),
+                        HostEvent.FilesEntered(target, handler),
+                        HostEvent.FilesDropped(target, handler + 2, "/tmp/a b.txt\u0000/tmp/c.txt"),
+                    ),
+                    heard(),
+                )
+            }
+        } finally {
+            h.close()
+            platformFileDrop = hook
         }
     }
 
@@ -695,14 +822,92 @@ class MacosMultiWindowTest {
         }
         var keeps = true
         val restore = WindowRestore(store, keepsWindows = { keeps })
-        restore.remember(listOf("ws:1", "", "ws:2", "ws:1"))
+        restore.loopEnded(byQuit = true, open = listOf("ws:1", "", "ws:2", "ws:1"))
         assertEquals(listOf("ws:1", "ws:2"), store.saved, "empty and repeated keys are not kept")
         assertEquals(listOf("ws:1"), restore.keysToRequest(listOf("ws:2")), "a window already open is not asked for again")
         keeps = false
         assertEquals(emptyList(), restore.keysToRequest(emptyList()), "a system set to close windows at a quit restores none")
-        restore.remember(emptyList())
+        restore.loopEnded(byQuit = true, open = emptyList())
         keeps = true
         assertEquals(emptyList(), restore.keysToRequest(emptyList()))
+    }
+
+    @Test
+    fun fr53_a_quit_remembers_the_open_windows() {
+        val store = object : RestoreKeyStore {
+            var saved = listOf("from:before")
+            override fun load() = saved
+            override fun save(keys: List<String>) {
+                saved = keys
+            }
+        }
+        val restore = WindowRestore(store, keepsWindows = { true })
+        restore.loopEnded(byQuit = true, open = listOf("ws:1", "ws:2"))
+        assertEquals(listOf("ws:1", "ws:2"), restore.keysToRequest(emptyList()), "a quit leaves the windows it closed")
+        restore.loopEnded(byQuit = false, open = listOf("ws:1"))
+        assertEquals(emptyList(), restore.keysToRequest(emptyList()), "a last window closed leaves nothing")
+    }
+
+    /** Runs the application's loop with [act] done inside it, and says whether [act] ended it. */
+    private fun endsTheLoop(act: () -> Unit): Boolean {
+        var gaveUp = false
+        fun later(seconds: Double, what: () -> Unit): NSTimer =
+            NSTimer.scheduledTimerWithTimeInterval(seconds, repeats = false) { _: NSTimer? -> what() }
+        val timers = listOf(
+            later(0.2, act),
+            later(10.0) {
+                gaveUp = true
+                MacosApplicationLoop.end()
+            },
+        )
+        MacosApplicationLoop.run()
+        timers.forEach { it.invalidate() }
+        return !gaveUp
+    }
+
+    @Test
+    fun fr53_closing_the_single_window_ends_the_loop() {
+        NSApplication.sharedApplication()
+        val window = NSWindow(
+            contentRect = NSMakeRect(0.0, 0.0, 200.0, 120.0),
+            styleMask = NSWindowStyleMaskTitled or NSWindowStyleMaskClosable,
+            backing = NSBackingStoreBuffered,
+            defer = false,
+        )
+        window.releasedWhenClosed = false
+        endLoopWhenClosed(window)
+        assertTrue(endsTheLoop { window.performClose(null) }, "the red button ends an application of one window")
+    }
+
+    /**
+     * The last window closes and the loop ends in the same turn, as `on_last_window_closed(Exit)`
+     * does. The application may go on after that, so nothing of the window is left on the screen.
+     */
+    @Test
+    fun fr53_the_last_window_is_off_the_screen_when_the_loop_returns() {
+        NSApplication.sharedApplication()
+        val backend = MacosWindowBackend(scene = { _, _, _, _ -> {} })
+        val window = assertNotNull(backend.open(config(1), Recorder())) as MacosPlatformWindow
+        val number = window.nativeWindow.windowNumber
+        var shown = false
+        val ended = endsTheLoop {
+            shown = onScreen(number)
+            window.close()
+            MacosApplicationLoop.end()
+        }
+        assertTrue(ended)
+        assertTrue(shown, "the window server shows the window while the loop runs")
+        assertFalse(onScreen(number), "and no longer once the loop has returned")
+    }
+
+    @Test
+    fun fr53_code_that_terminates_a_multi_window_application_ends_the_loop() {
+        val delegate = MacosApplicationDelegate()
+        val app = NSApplication.sharedApplication()
+        var answer = NSTerminateNow
+        assertTrue(endsTheLoop { answer = delegate.applicationShouldTerminate(app) })
+        assertEquals(NSTerminateCancel, answer, "the loop ends instead of the process")
+        assertTrue(MacosApplicationLoop.quitRequested)
     }
 
     @Test
@@ -996,6 +1201,112 @@ class MacosMultiWindowTest {
                 "a Move of the cancelled press reached the tab",
             )
             assertTrue(connection.events.none { it is HostEvent.ProtocolError })
+        } finally {
+            manager.shutdown()
+            spin()
+            host.shutdown()
+        }
+    }
+
+    @Test
+    fun fr19_macos_dynamic_min_size_updates_content_min_size_and_clamps_negatives() {
+        NSApplication.sharedApplication()
+        val h = Harness(
+            listOf(setWindow()) +
+                windowNode(
+                    1,
+                    PropertyKind.WindowSize to PropertyValue.Bytes(floats(360f, 240f)),
+                ),
+        )
+        try {
+            val window = h.backend.windows.single()
+            h.batch(Mutation.SetProp(1, PropertyKind.WindowMinSize, PropertyValue.Bytes(floats(280f, 190f))))
+            window.native().contentMinSize.useContents {
+                assertEquals(280.0, width)
+                assertEquals(190.0, height)
+            }
+            h.batch(Mutation.SetProp(1, PropertyKind.WindowMinSize, PropertyValue.Bytes(floats(-50f, -20f))))
+            window.native().contentMinSize.useContents {
+                assertEquals(0.0, width)
+                assertEquals(0.0, height)
+            }
+        } finally {
+            h.close()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    @Test
+    fun fr5_macos_window_provides_clipboard_locals() {
+        NSApplication.sharedApplication()
+        var clipboard: Clipboard? = null
+        var clipboardManager: ClipboardManager? = null
+        val backend = MacosWindowBackend(
+            scene = { _, _, _, _ ->
+                {
+                    clipboard = LocalClipboard.current
+                    clipboardManager = LocalClipboardManager.current
+                }
+            },
+        )
+        val window = assertNotNull(backend.open(config(1, "fr5 clipboard"), Recorder()))
+        try {
+            spinUntil(turns = 100) { clipboard != null && clipboardManager != null }
+            assertNotNull(clipboard, "LocalClipboard.current is provided in a macOS window")
+            assertNotNull(clipboardManager, "LocalClipboardManager.current is provided in a macOS window")
+        } finally {
+            window.close()
+            spin()
+        }
+    }
+
+    @Test
+    fun fr44_macos_system_dark_monitor_drives_color_scheme_changed() {
+        NSApplication.sharedApplication()
+        var systemDark = false
+        val dark = mutableStateOf(systemDark)
+        val connection = ScriptedHost(
+            listOf(
+                setWindow(LastWindowClosed.KeepRunning),
+                Mutation.SetTheme(Theme(DesignSystem.LiquidGlass, DesignSystem.Material3, ColorScheme.FollowSystem, false)),
+            ) + windowNode(1, PropertyKind.WindowSize to PropertyValue.Bytes(floats(320f, 200f))),
+        )
+        val host = ComposeRustHost(connection)
+        host.start(FrameRequestSource())
+        lateinit var backend: MacosWindowBackend
+        val monitor = SystemDarkMonitor(
+            read = { systemDark },
+            requestFrame = { backend.requestFrameAll() },
+            onChange = { dark.value = it },
+        )
+        backend = MacosWindowBackend(
+            scene = { config, _, _, _ ->
+                {
+                    CompositionLocalProvider(LocalSystemDarkObserver provides { dark.value }) {
+                        ComposeRustContent(host, windowNodeId = config.nodeId)
+                    }
+                }
+            },
+        )
+        val manager = WindowManager(host, backend, onExit = {})
+        fun schemes() = connection.events.filterIsInstance<HostEvent.ColorSchemeChanged>().map { it.scheme }
+        try {
+            manager.attach()
+            spinUntil(turns = 100) { schemes().isNotEmpty() }
+            assertEquals(listOf(SystemColorScheme.Light), schemes())
+
+            systemDark = true
+            monitor.refresh()
+            spinUntil(turns = 100) { schemes().size >= 2 }
+            assertEquals(listOf(SystemColorScheme.Light, SystemColorScheme.Dark), schemes())
+
+            systemDark = false
+            monitor.refresh()
+            spinUntil(turns = 100) { schemes().size >= 3 }
+            assertEquals(
+                listOf(SystemColorScheme.Light, SystemColorScheme.Dark, SystemColorScheme.Light),
+                schemes(),
+            )
         } finally {
             manager.shutdown()
             spin()

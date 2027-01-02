@@ -1,5 +1,7 @@
 package dev.darkpyonix.composerust.foundation.code
 
+import dev.darkpyonix.composerust.foundation.editorEdgeWheel
+import dev.darkpyonix.composerust.foundation.editorWheelGate
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
@@ -137,6 +139,55 @@ private class LineView(
             if (charAt[middle] < shown) low = middle + 1 else high = middle
         }
         return low
+    }
+}
+
+/** The editor's text menu over the drawn path, whose state edits the model directly. */
+private class DrawnMenuTarget(
+    private val state: DrawnState,
+    private val requester: FocusRequester,
+) : EditorMenuTarget {
+    override val model: CodeEditorModel get() = state.model
+    override val clipboard: ClipboardManager get() = state.clipboard
+    override val composing: Boolean get() = state.composing.isNotEmpty()
+
+    override fun positionAt(point: Offset): CodePosition = state.positionAt(point).first
+
+    override fun toWindow(point: Offset): Offset =
+        state.coordinates?.takeIf { it.isAttached }?.localToWindow(point) ?: point
+
+    override fun caretInWindow(): Rect {
+        val view = state.coordinates?.takeIf { it.isAttached } ?: return Rect.Zero
+        // The caret is given in the pixels of the box that holds the minimap as well.
+        val caret = state.caretInEditor()?.translate(Offset(-state.originX, 0f))
+            ?.takeIf { it.top >= 0f && it.bottom <= state.viewportHeight }
+            ?: Rect(Offset(state.textLeft, 0f), Size.Zero)
+        return caret.translate(view.localToWindow(Offset.Zero))
+    }
+
+    override fun focus() {
+        requester.requestFocus()
+    }
+
+    override fun placeCaret(position: CodePosition) {
+        state.composing = ""
+        model.selection = CodeSelection.at(position)
+        model.dropSecondary()
+        model.dismissGhostText()
+        state.moved()
+    }
+
+    override fun commit() = Unit
+
+    override fun replaceSelection(text: String) {
+        state.replaceSelection(text, EditOrigin.Reader)
+        state.followCaretMove()
+    }
+
+    override fun selectAll() {
+        model.selection = CodeSelection(CodePosition.Zero, model.document.end)
+        model.dropSecondary()
+        state.moved()
     }
 }
 
@@ -338,6 +389,37 @@ private class DrawnState(
         callbacks.onOutput()
     }
 
+    override fun select(start: Int, end: Int) {
+        // What is still being composed is kept first, so the offsets name the line as it is.
+        finishComposing()
+        val caret = model.selection.caret
+        val length = model.document.line(caret.line).length
+        model.selection = CodeSelection(
+            CodePosition(caret.line, start.coerceIn(0, length)),
+            CodePosition(caret.line, end.coerceIn(0, length)),
+        )
+        moved()
+        followCaretMove()
+    }
+
+    override fun composeRegion(start: Int, end: Int) {
+        finishComposing()
+        val caret = model.selection.caret
+        val line = model.document.line(caret.line)
+        val from = min(start, end).coerceIn(0, line.length)
+        val to = max(start, end).coerceIn(0, line.length)
+        if (from == to) return
+        // The text leaves the document and comes back as the composition at the same place,
+        // so the line reads the same and the input method can go on composing it.
+        val text = line.substring(from, to)
+        val at = CodePosition(caret.line, from)
+        model.edit(at, CodePosition(caret.line, to), "")
+        model.selection = CodeSelection.at(at)
+        composing = text
+        moved()
+        composingChanged()
+    }
+
     override fun layout(): TextLayoutResult? = view(model.selection.caret.line).layout
 
     override fun caretRectInRoot(): Rect {
@@ -427,6 +509,13 @@ private class DrawnState(
         return answered || model.caretUntold
     }
 
+    override fun gutterLineAt(x: Float, y: Float): Int? {
+        // The gutter is the editor's first columns, after a minimap on the left.
+        val inside = x - originX
+        if (inside < 0f || inside >= gutterWidth) return null
+        return gutterLineAtPx(rows, y + docOffset, rowPx)
+    }
+
     override fun positionAt(x: Float, y: Float): CodePosition? {
         // Asked in the editor's own coordinates, which a minimap on the left moves this part of.
         val inside = x - originX
@@ -448,7 +537,13 @@ private class DrawnState(
     }
 
     fun positionAt(point: Offset): Pair<CodePosition, Boolean> {
-        val at = (point.y + docOffset).toInt().coerceAtLeast(0)
+        // Above the text is its start, and below it is the end of its last line.
+        if (point.y + docOffset < 0f) return CodePosition.Zero to false
+        val at = (point.y + docOffset).toInt()
+        if (at >= rows.totalPx(rowPx)) {
+            val last = rows.lineAtPx(rows.totalPx(rowPx) - 1, rowPx).coerceIn(0, model.document.lineCount - 1)
+            return CodePosition(last, model.document.line(last).length) to false
+        }
         val line = rows.lineAtPx(at, rowPx).coerceIn(0, model.document.lineCount - 1)
         val onLens = rows.hasLens(line) && at < rows.textTopPx(line, rowPx)
         val view = view(line)
@@ -502,9 +597,9 @@ private fun DrawnSurface(
     state.padBottomPx = padBottomPx
     val extent = rows.totalPx(rowPx) + padTopPx + padBottomPx - viewportHeight
     SideEffect { vertical.max = extent }
-    val digitWidth = remember(look.textStyle) { measurer.measure("0", look.textStyle).size.width }
+    val digitWidth = remember(look) { measurer.measure(look.inFonts("0"), look.textStyle).size.width }
     val markColumn = if (model.hasOrdinaryMarks) rowPx else 0
-    val foldColumn = foldColumnWidthPx(model, look, rowPx)
+    val foldColumn = density.foldColumnWidthPx(model, look, rowPx)
     val gutterWidth = (
         density.numberColumnPx(look, rows.lineCount.toString().length, digitWidth) +
             markColumn + foldColumn + density.changeColumnPx(model, look)
@@ -532,9 +627,14 @@ private fun DrawnSurface(
     DisposableEffect(model, state) {
         onDispose { if (model.locator === state.locate) model.locator = null }
     }
+    val menu = remember(state) { EditorMenuState() }
+    val menuTarget = remember(state) { DrawnMenuTarget(state, focus) }
 
     // What the reader's edits queued is sent from here as well, on the composition thread.
-    SideEffect { callbacks.onOutput() }
+    // The first of these, and the first focus state, are the editor being put on screen.
+    val output = remember(scope) { FirstOutputLater(scope) }
+    val focusOutput = remember(scope) { FirstOutputLater(scope) }
+    SideEffect { output.send(callbacks) }
     // Scrolling redraws without recomposing, so the lines on screen are read from a flow.
     LaunchedEffect(rows, viewportHeight, rowPx, padTopPx) {
         snapshotFlow { vertical.offset }.collect { scroll ->
@@ -572,6 +672,7 @@ private fun DrawnSurface(
     Box(
         modifier
             .boundedHeight(DEFAULT_EDITOR_HEIGHT)
+            .editorMenuKey(menu, menuTarget)
             // Outside the box that takes presses, so the Host hears a press before the
             // caret moves for it.
             .then(callbacks.codePointer(state))
@@ -593,9 +694,12 @@ private fun DrawnSurface(
                     start = with(density) { minimapLeft.toDp() },
                     end = with(density) { minimapRight.toDp() },
                 )
+                .editorEdgeWheel(vertical.edges, vertical = true)
                 .scrollable(vertical.scrollable, Orientation.Vertical)
+                .editorWheelGate()
                 .onGloballyPositioned {
                     state.coordinates = it
+                    hover.coordinates = it
                     reportPlaces()
                 }
                 .drawnTextInput(state)
@@ -603,10 +707,14 @@ private fun DrawnSurface(
                 .onFocusChanged {
                     focused = it.isFocused
                     model.focusChanged(it.isFocused)
-                    callbacks.onOutput()
+                    focusOutput.send(callbacks)
                 }
                 .focusable()
+                .editorMenuPress(menu, menuTarget) { it.x >= state.gutterWidth }
                 .onKeyEvent { event ->
+                    // A modifier key pressed or let go while the pointer rests is a rest
+                    // again, with the keys now held.
+                    hover.modifiersChanged(event.modifierBits())
                     // A key that moved the caret or changed the text brings the caret's row
                     // into view; one that did neither leaves the view where the reader put it.
                     val selection = model.selection
@@ -700,14 +808,17 @@ private fun DrawnSurface(
                                         state.moved()
                                         if (pastEdge() != 0f) startAutoScroll()
                                     } else {
-                                        hover.moved(model, if (onLens) null else position)
+                                        val held = hover.place(change.position, density.density, event.keyboardModifiers.bits())
+                                        hover.moved(model, if (onLens) null else position, held)
                                     }
                                 }
                                 PointerEventType.Release -> {
                                     dragging = false
                                     autoScroll?.cancel()
                                 }
-                                PointerEventType.Exit -> hover.left()
+                                PointerEventType.Exit -> {
+                                    hover.left(hover.place(change.position, density.density, event.keyboardModifiers.bits()))
+                                }
                                 else -> {}
                             }
                         }
@@ -735,11 +846,13 @@ private fun DrawnSurface(
                 rowPx,
                 Modifier
                     .align(if (look.minimapSide == MinimapSide.Left) Alignment.TopStart else Alignment.TopEnd)
-                    .scrollable(vertical.scrollable, Orientation.Vertical),
+                    .scrollable(vertical.scrollable, Orientation.Vertical)
+                    .editorWheelGate(),
                 padTopPx,
                 padBottomPx,
             )
         }
+        platformEditorMenu?.invoke(menu)
         SnippetChoices(model, look, { state.caretInEditor() }) {
             state.moved()
             callbacks.onOutput()
@@ -811,7 +924,7 @@ private fun DrawScope.drawLines(
             }
         }
         lenses[line]?.let { row ->
-            val label = state.measurer!!.measure(row.joinToString("  |  ") { it.text }, state.style.copy(color = look.lens))
+            val label = state.measurer!!.measure(look.inFonts(row.joinToString("  |  ") { it.text }), state.style.copy(color = look.lens))
             drawText(label, topLeft = Offset(state.textLeft, top - rowPx))
         }
         for (other in model.secondary) {
@@ -868,8 +981,11 @@ private fun DrawScope.drawLines(
         val divider = gutterDividerPx(look)
         if (look.lineNumbers) {
             val number = state.measurer!!.measure(
-                (line + 1).toString(),
-                state.style.copy(color = if (line == selection.caret.line) look.currentLineNumber else look.lineNumber),
+                look.inFonts((line + 1).toString()),
+                state.style.copy(
+                    color = if (line == selection.caret.line) look.currentLineNumber else look.lineNumber,
+                    fontFeatureSettings = look.lineNumberFeatures,
+                ),
             )
             val padding = look.gutterPadding.toPx() + divider + foldColumn + changeColumn
             drawText(number, topLeft = Offset(gutterWidth - padding - number.size.width, top + (rowPx - number.size.height) / 2))
@@ -891,11 +1007,12 @@ private fun DrawScope.drawLines(
     // The view zones after the lines on screen: room that is not text, its text dimmed.
     for (index in 0 until rows.zoneCount) {
         val line = rows.zoneLine(index)
-        if (line < first || line > last) continue
+        // A zone above the first line is on screen with the first line.
+        if (max(line, 0) < first || line > last) continue
         val text = rows.zoneText(index).substringBefore('\n')
         if (text.isEmpty()) continue
         val top = rows.zoneTopPx(index, state.rowPx).toFloat()
-        val label = state.measurer!!.measure(text, state.style.copy(color = look.lens), softWrap = false)
+        val label = state.measurer!!.measure(look.inFonts(text), state.style.copy(color = look.lens), softWrap = false)
         drawText(label, topLeft = Offset(state.textLeft, top + (rowPx - label.size.height) / 2))
     }
 }
@@ -1106,8 +1223,7 @@ private fun drawnKey(event: KeyEvent, state: DrawnState): Boolean {
                 state.moved()
                 callbacks.onOutput()
             } else {
-                val line = document.line(caret.line)
-                val indent = if (line.takeWhile { it == ' ' || it == '\t' }.contains('\t')) {
+                val indent = if (!look.insertSpaces) {
                     "\t"
                 } else {
                     " ".repeat(look.tabWidth - caret.column % look.tabWidth)
@@ -1119,7 +1235,11 @@ private fun drawnKey(event: KeyEvent, state: DrawnState): Boolean {
             if (model.ghostText == null) return false
             model.dismissGhostText()
         }
-        else -> return false
+        // The press of a key that types a character is the editor's too, though the
+        // character itself arrives as an event of its own. Left unconsumed, the press would
+        // bubble to a key handler around the editor, which would hear a letter the editor
+        // typed. Any other key the editor has no use for goes on to that handler.
+        else -> return !command && typesCharacter(event.utf16CodePoint)
     }
     return true
 }

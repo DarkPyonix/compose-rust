@@ -4,6 +4,9 @@
 # Verify it with the exact commands in linux-build-evidence.md.
 set -euo pipefail
 source "$(dirname "$0")/env-linux.sh"
+# Web content or not, as COMPOSE_RUST_WEBVIEW asks (scripts/webview-variant.sh).
+source "$PROJECT_DIR/scripts/webview-variant.sh"
+webview_variant_begin "$PROJECT_DIR/desktop"
 bash "$(dirname "$0")/../../scripts/require-symlinks.sh"
 
 [[ -f "$NATIVE_DIR/c/renderer_entry.c" ]] || die "missing $NATIVE_DIR/c/renderer_entry.c"
@@ -16,6 +19,11 @@ require_fork_artifacts
 fork_window="$("$PROJECT_DIR/../scripts/fetch-fork-window.sh")/extended/window"
 x11_source="$fork_window/graalvm/graalvm-linux/c/x11_window.c"
 [[ -f "$x11_source" ]] || die "missing $x11_source"
+# The native view calls the window's Kotlin binds (attach, place, focus, the X error trap) are
+# defined in the fork's linux-shared C, which the Kotlin/Native window compiles too, not in
+# x11_window.c. Without this object the image links and dies at the first native view.
+x11_views_source="$fork_window/linux-shared/c/x11_native_views.c"
+[[ -f "$x11_views_source" ]] || die "missing $x11_views_source"
 
 # The window is the X11 one this renderer makes itself, so the image carries no Java toolkit:
 # no libawt, libawt_xawt or libawt_headless beside it, no input method or accessibility
@@ -64,7 +72,27 @@ mkdir -p "$obj" "$lib"
 
 cc -c -O2 -fPIC -o "$obj/renderer_entry.o" "$NATIVE_DIR/c/renderer_entry.c"
 cc -c -O2 -fPIC -o "$obj/x11_window.o" "$x11_source"
+cc -c -O2 -fPIC -o "$obj/x11_native_views.o" "$x11_views_source"
+# The webview C of an image with web content, as the fork's graalvm-webview README links it:
+# GTK, WebKitGTK and libsoup are opened with dlopen at the first view, so only libdl is linked.
+webview_link=()
+if webview_variant_on; then
+    cc -c -O2 -fPIC -o "$obj/x11_webview.o" "$fork_window/linux-webview/cinterop/include/x11_webview.c"
+    webview_link=("-H:NativeLinkerOption=$obj/x11_webview.o" '-H:NativeLinkerOption=-ldl' '-H:NativeLinkerOption=-lpthread')
+fi
 cc -c -O2 -fPIC -o "$obj/linux_host_references.o" "$NATIVE_DIR/c/linux_host_references.c"
+
+# The AVIF decoder: libavif and dav1d, built at their pinned versions, and the slots the
+# image's Kotlin calls them through. Linux has no system decoder, so without this an AVIF
+# would be unreadable. See renderer/scripts/build-avif.sh.
+case "$(uname -m)" in
+    aarch64|arm64) avif_target="linux-arm64" ;;
+    *) avif_target="linux-x64" ;;
+esac
+echo "==> AVIF decoder (libavif, dav1d) for $avif_target"
+bash "$PROJECT_DIR/scripts/build-avif.sh" --target "$avif_target" --out "$obj/avif" >"$obj/avif.log" 2>&1 ||
+    { tail -40 "$obj/avif.log" >&2; die "the AVIF decoder did not build" "Full log: $obj/avif.log"; }
+cc -c -O2 -fPIC -o "$obj/dxc_avif_graal.o" "$NATIVE_DIR/c/dxc_avif_graal.c"
 
 # Why the C shim is not handed to native-image here, the way build-native.sh does on macOS.
 #
@@ -120,6 +148,12 @@ image_name="${LIBRARY_NAME}_image"
     -H:+PrintAnalysisCallTree \
     -H:PrintAnalysisCallTreeType=TXT \
     "-H:NativeLinkerOption=$obj/x11_window.o" \
+    "-H:NativeLinkerOption=$obj/x11_native_views.o" \
+    "-H:NativeLinkerOption=$obj/dxc_avif_graal.o" \
+    "-H:NativeLinkerOption=$obj/avif/libdxc_avif.a" \
+    '-H:NativeLinkerOption=-lm' \
+    '-H:NativeLinkerOption=-lpthread' \
+    ${webview_link[@]+"${webview_link[@]}"} \
     '-H:NativeLinkerOption=-lX11' \
     '-H:NativeLinkerOption=-lGL' \
     '-H:NativeLinkerOption=-lXext' \
@@ -144,8 +178,9 @@ rm -f "$lib"/libawt.so "$lib"/libawt_xawt.so "$lib"/libawt_headless.so \
 for required_symbol in graal_create_isolate graal_attach_thread graal_get_current_thread \
                        compose_rust_renderer_run_impl \
                        compose_rust_renderer_request_frame_impl \
-                       compose_rust_renderer_measure_impl; do
-    nm -D "$lib/$image_name.so" | grep -Eq " [TW] ${required_symbol}$" && continue
+                       compose_rust_renderer_measure_impl \
+                       compose_rust_renderer_draw_offscreen_impl; do
+    nm -D "$lib/$image_name.so" | grep >/dev/null -Ec " [TW] ${required_symbol}$" && continue
     echo "-- dynamic symbol table of $image_name.so (graal_*, dioxus_*)" >&2
     nm -D "$lib/$image_name.so" | grep -E "graal_|dioxus_" >&2 || echo "   (none)" >&2
     die "$image_name.so does not export $required_symbol" \
@@ -178,8 +213,8 @@ host_missing="$(comm -23 <(echo "$host_needed") <(echo "$host_referenced"))"
 echo "host functions an application will export: $(echo $host_referenced)"
 
 for exported_symbol in compose_rust_renderer_run compose_rust_renderer_request_frame \
-                       compose_rust_renderer_measure; do
-    nm -D "$lib/$LIBRARY_NAME.so" | grep -Eq " [TW] ${exported_symbol}$" && continue
+                       compose_rust_renderer_measure compose_rust_renderer_draw_offscreen; do
+    nm -D "$lib/$LIBRARY_NAME.so" | grep >/dev/null -Ec " [TW] ${exported_symbol}$" && continue
     # Say which of the two failure modes this is. The symbol can be missing entirely, which
     # means the C shim was not linked in, or it can be present but local, which means the
     # shared-library link hid it. The remedies have nothing in common, so print the evidence
@@ -238,3 +273,4 @@ schema_hash_decimal="$(
 # printf rather than awk. The hash fills all 64 bits and awk works in doubles, which
 # rounded one off by 118 and produced a file that disagreed with itself.
 printf '0x%016x\n' "$schema_hash_decimal" > "$DIST_DIR/schema-hash.txt"
+webview_variant_mark "$DIST_DIR"

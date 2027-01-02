@@ -91,9 +91,20 @@ fun LiveGutterMark.changeMark(): ChangeMark? {
 /**
  * Room after a line that is not text, the way a diff leaves blank rows to line its two sides
  * up: [heightLines] rows high, with [text] drawn dimmed in it. It follows its line through
- * edits, and the caret, the selection and a copy pass over it.
+ * edits, and the caret, the selection and a copy pass over it. An [afterLine] of
+ * [BEFORE_FIRST_LINE] puts it above the first line, where it stays as lines are put in front.
  */
-class LiveViewZone(var afterLine: Int, val heightLines: Float, val text: String)
+class LiveViewZone(var afterLine: Int, val heightLines: Float, val text: String) {
+    val beforeFirstLine: Boolean get() = afterLine == BEFORE_FIRST_LINE
+
+    companion object {
+        /**
+         * The line a zone above the first line follows. The wire sends the largest unsigned
+         * line number, which no document has, and it reads as -1 here.
+         */
+        const val BEFORE_FIRST_LINE = -1
+    }
+}
 
 /** A range the Host asked to have brought into view. A new request is a new object. */
 class RevealRequest(val start: CodePosition, val end: CodePosition, val align: RevealAlign)
@@ -302,6 +313,12 @@ class CodeEditorModel(
     var hearsScroll = false
 
     /**
+     * Whether the Host has yet to be told that the view is at [offsetPx], or null while it
+     * does not listen for the offset. The surface says so the next time it lays the view out.
+     */
+    fun owesScroll(offsetPx: Int): Boolean? = if (hearsScroll) offsetPx != reportedScroll else null
+
+    /**
      * Where the caret is drawn, as the surface last said and as the Host was last told, and
      * whether the Host listens. Like the row height, what nobody listens for is not counted
      * as told.
@@ -322,7 +339,8 @@ class CodeEditorModel(
     /** Whether a query is waiting for the surface to be drawn. */
     val hasWaitingQueries: Boolean get() = waitingQueries.isNotEmpty()
 
-    private var focused = false
+    var focused = false
+        private set
     private var composing = false
 
     /**
@@ -409,6 +427,39 @@ class CodeEditorModel(
      */
     fun setHostText(text: String): Boolean {
         if (document.contentEquals(text)) return false
+        open(text)
+        return true
+    }
+
+    /** The name the application gave the document, or null. [DocumentHistories] sets it. */
+    internal var documentKey: String? = null
+
+    /** Opens the text the editor holds as a new document at version 0. */
+    internal fun startOver() = open(document.text())
+
+    /** The document as it stands, to be kept while no editor shows it. */
+    internal fun history(): DocumentHistory =
+        DocumentHistory(document.text(), undoStack.toList(), redoStack.toList(), selection, secondary)
+
+    /** Drops every step and leaves the text and the selection. */
+    internal fun forgetHistory() {
+        undoStack.clear()
+        redoStack.clear()
+    }
+
+    /** Takes back the steps and the selection of [kept], whose text is this document's. */
+    internal fun takeHistory(kept: DocumentHistory) {
+        forgetHistory()
+        undoStack += kept.undo
+        redoStack += kept.redo
+        // What is typed next is a step of its own, however soon it comes.
+        undoStack.lastOrNull()?.let { undoStack[undoStack.size - 1] = it.closed() }
+        selection = kept.selection
+        secondary = kept.secondary
+        hostSelection += 1
+    }
+
+    private fun open(text: String) {
         document.reset(text)
         if (wrapColumns > 0) rewrapAll()
         decorationList.clear()
@@ -428,7 +479,6 @@ class CodeEditorModel(
         selection = CodeSelection.at(CodePosition.Zero)
         contentRevision += 1
         overlayRevision += 1
-        return true
     }
 
     /** Replaces every decoration with the Host's new list. */
@@ -1061,7 +1111,8 @@ class CodeEditorModel(
     fun setViewZones(records: List<ViewZoneRecord>) {
         zoneList.clear()
         for (record in records) {
-            if (record.afterLine < 0 || record.afterLine >= document.lineCount) {
+            val above = record.afterLine == LiveViewZone.BEFORE_FIRST_LINE
+            if (!above && (record.afterLine < 0 || record.afterLine >= document.lineCount)) {
                 output += EditorOutput.Error(
                     "a view zone follows line ${record.afterLine}, and the document has ${document.lineCount} lines",
                 )
@@ -2129,7 +2180,9 @@ class CodeEditorModel(
             // A zone stays after its line: a line typed in front of it moves it down, typing on
             // its line leaves it, and where its line is deleted it goes to the line the
             // deletion closed up on.
+            // A zone above the first line stays above whatever line is first.
             for (zone in zoneList) {
+                if (zone.beforeFirstLine) continue
                 zone.afterLine = CodeDocument.map(CodePosition(zone.afterLine, 0), change, Bias.After).line
                     .coerceIn(0, document.lineCount - 1)
             }
@@ -2152,23 +2205,35 @@ class CodeEditorModel(
         if (moved) overlayRevision += 1
     }
 
-    private class UndoEntry(
-        val changes: List<AppliedChange>,
-        val selectionBefore: CodeSelection,
-        val selectionAfter: CodeSelection,
-        /** Whether the next typed character may join this step. */
-        val mergeable: Boolean,
-        /** When the step last grew. */
-        val at: Long,
-        /** The selections past the primary one, before and after the step. */
-        val secondaryBefore: List<CodeSelection> = emptyList(),
-        val secondaryAfter: List<CodeSelection> = emptyList(),
-    )
-
     companion object {
         /** Characters typed within this long of each other undo together. */
         const val TYPING_GROUP_NANOS: Long = 1_000_000_000L
     }
+}
+
+/** One step of an undo history. */
+internal class UndoEntry(
+    val changes: List<AppliedChange>,
+    val selectionBefore: CodeSelection,
+    val selectionAfter: CodeSelection,
+    /** Whether the next typed character may join this step. */
+    val mergeable: Boolean,
+    /** When the step last grew. */
+    val at: Long,
+    /** The selections past the primary one, before and after the step. */
+    val secondaryBefore: List<CodeSelection> = emptyList(),
+    val secondaryAfter: List<CodeSelection> = emptyList(),
+) {
+    /** The UTF-16 units its changes put in and took out. */
+    val units: Long get() = changes.sumOf { it.text.length.toLong() + it.removed.length }
+
+    /** The same step, which the next typed character does not join. */
+    fun closed(): UndoEntry =
+        if (mergeable) {
+            UndoEntry(changes, selectionBefore, selectionAfter, false, at, secondaryBefore, secondaryAfter)
+        } else {
+            this
+        }
 }
 
 /** One place a snippet's tab stop is in the document, followed through edits. */

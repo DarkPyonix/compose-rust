@@ -50,6 +50,11 @@ had finished would leave the update unsigned. vpk signs with
 `codesign --force --timestamp --options runtime --entitlements <file> --deep`, which takes
 `-` as the identity like any other.
 
+The `.app` says what `Dioxus.toml` says: `[bundle] category` and `copyright` (or
+`publisher`), and `[macos] minimum_system_version`. A program in it that loads a library from
+outside the bundle and the system stops the run, because that library is not on the reader's
+Mac.
+
 Before vpk, the script signs the code inside the bundle innermost first, because
 `codesign --deep` does not reach a renderer library under `Contents/Frameworks/lib`. After
 vpk, it unpacks the portable `.zip`, checks it with `codesign --verify --deep --strict`,
@@ -67,6 +72,7 @@ needs an installer signing identity to open. `--macos-installer` keeps it.
 | Option | Meaning |
 |---|---|
 | `--executable PATH` | The built executable. Required. |
+| `--extra-executable PATH` | A program to ship beside the main one, repeatable: the application finds it next to its own executable. It keeps its file name (Windows adds `.exe`), and updates replace it with the rest. On macOS it goes into `Contents/MacOS` before signing, and must have its renderer linked in. |
 | `--output-dir DIR` | Where the packages and feed go. Use a new directory per release. Required. |
 | `--project DIR` | Directory with `Cargo.toml` and `Dioxus.toml`, read for the id (`[bundle] identifier`), title (`[application] name`), authors (`[bundle] publisher`), version and icons (`[bundle] icon`). |
 | `--pack-id`, `--pack-version`, `--pack-title`, `--pack-authors` | Override what the project says. The version must be SemVer 2. The id names the install directory, so one vpk refuses is an error, not rewritten. |

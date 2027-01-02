@@ -6,7 +6,7 @@
 package dev.darkpyonix.composerust.ui.platform
 
 import androidx.compose.ui.graphics.asComposeCanvas
-import androidx.compose.ui.scene.ComposeScene
+import dev.darkpyonix.composerust.ui.SceneFrames
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import dev.darkpyonix.composerust.ui.node.LayoutProfile
@@ -57,7 +57,8 @@ internal object DrawBench {
     /** True once, two seconds in. */
     fun due(): Boolean = enabled && !done && started.elapsedNow().inWholeMilliseconds >= 2_000
 
-    fun run(scene: ComposeScene, context: DirectContext, nanos: () -> Long) {
+    fun run(frames: SceneFrames, context: DirectContext, nanos: () -> Long) {
+        val scene = frames.scene
         done = true
         val savedSize = scene.size
         val savedDensity = scene.density
@@ -70,7 +71,7 @@ internal object DrawBench {
         )
         try {
             scene.density = Density(2f)
-            if (LayoutProfile.enabled) profile(scene, pixels, rowBytes, nanos)
+            if (LayoutProfile.enabled) profile(frames, pixels, rowBytes, nanos)
             for (variant in RasterVariant.entries) {
                 fun frame(width: Int) {
                     scene.size = IntSize(width, HEIGHT)
@@ -79,9 +80,9 @@ internal object DrawBench {
                     val laid = kotlin.time.TimeSource.Monotonic.markNow()
                     scene.focusManager.getFocusRect(afterLayout = true)
                     layoutMs = laid.elapsedNow().inWholeMicroseconds / 1000.0
-                    pendingAfterLayout = scene.hasInvalidations()
+                    pendingAfterLayout = frames.needsFrame()
                     RasterDraw.draw(variant, pixels, rowBytes, width, HEIGHT) { canvas ->
-                        scene.render(canvas.asComposeCanvas(), nanos())
+                        frames.render(canvas.asComposeCanvas(), nanos())
                     }
                 }
                 for (index in 0 until WARMUP) frame(FIRST_WIDTH + STEP * index)
@@ -106,7 +107,7 @@ internal object DrawBench {
                     cached.add(mark.elapsedNow().inWholeMicroseconds / 1000.0)
                 }
                 frame(COMPARE_WIDTH)
-                val compared = compare(scene, context, nanos(), pixels, rowBytes)
+                val compared = compare(frames, context, nanos(), pixels, rowBytes)
                 System.err.println(
                     "compose-rust: draw-bench variant=${variant.label} " +
                         "median=${f(pct(total, 50))} p90=${f(pct(total, 90))} max=${f(total.max())} " +
@@ -123,7 +124,7 @@ internal object DrawBench {
                 scene.size = IntSize(FIRST_WIDTH, height)
                 val mark = kotlin.time.TimeSource.Monotonic.markNow()
                 RasterDraw.draw(RasterVariant.DIRECT, pixels, rowBytes, FIRST_WIDTH, height) { canvas ->
-                    scene.render(canvas.asComposeCanvas(), nanos())
+                    frames.render(canvas.asComposeCanvas(), nanos())
                 }
                 tall.add(mark.elapsedNow().inWholeMicroseconds / 1000.0)
             }
@@ -145,15 +146,16 @@ internal object DrawBench {
      * work around them.
      */
     private fun profile(
-        scene: ComposeScene,
+        frames: SceneFrames,
         pixels: kotlinx.cinterop.CPointer<ByteVar>,
         rowBytes: Int,
         nanos: () -> Long,
     ) {
+        val scene = frames.scene
         for (index in 0 until WARMUP) {
             scene.size = IntSize(FIRST_WIDTH + STEP * index, HEIGHT)
             RasterDraw.draw(RasterVariant.DIRECT, pixels, rowBytes, FIRST_WIDTH + STEP * index, HEIGHT) { canvas ->
-                scene.render(canvas.asComposeCanvas(), nanos())
+                frames.render(canvas.asComposeCanvas(), nanos())
             }
         }
         LayoutProfile.reset()
@@ -165,7 +167,7 @@ internal object DrawBench {
             scene.focusManager.getFocusRect(afterLayout = true)
             layoutTotal += laid.elapsedNow().inWholeMicroseconds / 1000.0
             RasterDraw.draw(RasterVariant.DIRECT, pixels, rowBytes, width, HEIGHT) { canvas ->
-                scene.render(canvas.asComposeCanvas(), nanos())
+                frames.render(canvas.asComposeCanvas(), nanos())
             }
         }
         val kinds = LayoutProfile.snapshot()
@@ -184,7 +186,7 @@ internal object DrawBench {
 
     /** The CPU frame just drawn against the same frame on the GPU, over every pixel. */
     private fun compare(
-        scene: ComposeScene,
+        frames: SceneFrames,
         context: DirectContext,
         nanos: Long,
         pixels: kotlinx.cinterop.CPointer<ByteVar>,
@@ -193,7 +195,7 @@ internal object DrawBench {
         val width = COMPARE_WIDTH
         val info = ImageInfo(width, HEIGHT, ColorType.BGRA_8888, ColorAlphaType.PREMUL, ColorSpace.sRGB)
         val gpu = Surface.makeRenderTarget(context, false, info, 0, SurfaceProps(PixelGeometry.RGB_H))
-        scene.render(gpu.canvas.asComposeCanvas(), nanos)
+        frames.render(gpu.canvas.asComposeCanvas(), nanos)
         gpu.flushAndSubmit(true)
         val bitmap = Bitmap()
         bitmap.allocPixels(info)

@@ -18,6 +18,7 @@
 //! would make every application recount every range on the way through. A line ends at
 //! `\n`, `\r\n` or a lone `\r`, which is also the language server's rule.
 
+use crate::runtime::callback_context::Captured;
 use crate::schema::{
     ColorRole, DecorationKind, EditGroupStatus, GutterDecorationKind, HoverPhase, Paint, Severity,
 };
@@ -450,7 +451,10 @@ impl Decoration {
     /// A tint across lines `line_start` to `line_end`, both included, the whole width of the
     /// editor and past the end of each line. `color` is a role such as `DiffAdded`,
     /// `DiffRemoved` or `DiffModified`, and the design system decides how strong the tint
-    /// of each is. The lines follow the reader's edits like every other decoration.
+    /// of each is. `StackFrameHighlight` and `FocusedStackFrameHighlight` mark the line a
+    /// debugger stopped on and the line of the frame the user picked, drawn in the design
+    /// system's translucent colour as it is. The lines follow the reader's edits like every
+    /// other decoration.
     pub fn line_background(version: u32, line_start: u32, line_end: u32, color: ColorRole) -> Self {
         Self {
             version,
@@ -464,7 +468,9 @@ impl Decoration {
     }
 
     /// A tint over the characters of `range`, stronger than a line background in the same
-    /// role, for the part of a changed line that changed.
+    /// role, for the part of a changed line that changed. In `HoverHighlight` it is the
+    /// range the pointer rests on, drawn in the design system's translucent highlight so
+    /// the text and the selection show through.
     pub fn range_background(version: u32, range: CodeRange, color: ColorRole) -> Self {
         Self {
             version,
@@ -934,14 +940,46 @@ pub struct EditRejected {
 /// A pointer came to rest over a place in the editor, or left it.
 ///
 /// How long it has to rest is the design system's, the same kind of delay a tooltip
-/// waits, and nothing is sent again while it stays. What to show is the application's,
-/// drawn with the overlay widgets it already has.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// waits, and nothing is sent again while it stays still with the same keys held. A
+/// change in the held keys while it rests is a new `Rest` with the new keys, so letting go
+/// of Alt without moving is heard. What to show is the application's, drawn with the
+/// overlay widgets it already has.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CodeHover {
     /// The id of the hover anchor under the pointer, or None where there is none.
     pub decoration: Option<u64>,
     pub position: Position,
     pub phase: HoverPhase,
+    /// The modifier keys held, in the same bits a key event carries.
+    pub modifiers: crate::Modifiers,
+    /// Where the pointer is in the window, in dp, as `(x, y)`, on both phases. A popup
+    /// placed beside the pointer is placed from this.
+    pub pointer: (f32, f32),
+}
+
+impl CodeHover {
+    /// What a `CodeHovered` event says, or None for any other payload.
+    pub fn from_payload(payload: &crate::schema::EventPayload<'_>) -> Option<Self> {
+        let crate::schema::EventPayload::CodeHovered {
+            decoration,
+            line,
+            column,
+            phase,
+            modifiers,
+            x_dp,
+            y_dp,
+        } = *payload
+        else {
+            return None;
+        };
+        Some(Self {
+            decoration: (decoration != 0).then_some(decoration),
+            position: Position::new(line, column),
+            phase,
+            modifiers: crate::Modifiers::from_bits(modifiers),
+            pointer: (x_dp, y_dp),
+        })
+    }
 }
 
 /// The reader pressed the save shortcut: Command S on macOS, Control S elsewhere.
@@ -1192,7 +1230,8 @@ impl GutterDecorations {
 /// with the other, or a note between two lines.
 ///
 /// `after_line` is the line it follows in the document as it is when the list arrives, from
-/// zero. The zone then follows that line through the reader's edits. `height_lines` is how
+/// zero, or [`ViewZone::before_first_line`] for a zone above the first line. The zone then
+/// follows that line through the reader's edits. `height_lines` is how
 /// tall it is in rows, and need not be whole. The caret, a selection and a copy pass over it,
 /// and the lines on screen are reported as the document's own lines. `text`, where there is
 /// any, is drawn dimmed on its first row.
@@ -1203,7 +1242,22 @@ pub struct ViewZone {
     pub text: String,
 }
 
+/// The `after_line` that places a zone above the first line. No line of a document can have
+/// this number, so it never collides with a real line.
+const BEFORE_FIRST_LINE: u32 = u32::MAX;
+
 impl ViewZone {
+    /// A zone above the first line. It scrolls with the document, and a line inserted at the
+    /// top of the document goes below it, the way lines removed from the top of a diff sit.
+    pub fn before_first_line(height_lines: f32) -> Self {
+        Self::new(BEFORE_FIRST_LINE, height_lines)
+    }
+
+    /// Whether this zone sits above the first line rather than after one.
+    pub fn is_before_first_line(&self) -> bool {
+        self.after_line == BEFORE_FIRST_LINE
+    }
+
     pub fn new(after_line: u32, height_lines: f32) -> Self {
         Self {
             after_line,
@@ -1671,8 +1725,8 @@ pub type PositionAnswer = Option<CodeRect>;
 type PositionCallback = Box<dyn FnOnce(PositionAnswer)>;
 
 thread_local! {
-    /// Callbacks waiting for their answer, by request number.
-    static POSITION_QUERIES: std::cell::RefCell<Vec<(u32, PositionCallback)>> =
+    /// Callbacks waiting for their answer, by request number, with where each was asked.
+    static POSITION_QUERIES: std::cell::RefCell<Vec<(u32, PositionCallback, Captured)>> =
         const { std::cell::RefCell::new(Vec::new()) };
     /// The next request number. 0 is skipped so a zeroed record never looks like a query.
     static NEXT_POSITION_QUERY: std::cell::Cell<u32> = const { std::cell::Cell::new(1) };
@@ -1686,7 +1740,9 @@ thread_local! {
 /// the rectangle a caret at that position would be drawn in, or with None where the
 /// position is not on screen: scrolled away, folded, outside the document, or in an editor
 /// that is gone. `on_answer` then runs on the UI thread, inside the call that carried the
-/// answer, and anything it changes is in the batch that call returns.
+/// answer, and anything it changes is in the batch that call returns. A runtime that
+/// installed a capture with [`set_callback_context`](crate::runtime::set_callback_context)
+/// gets it run in the context it was asked from, and not at all when that context is gone.
 ///
 /// It is how a hover card, a rename box or a parameter hint is put next to a word that is
 /// not where the caret is.
@@ -1699,7 +1755,9 @@ pub fn position_query(on_answer: impl FnOnce(PositionAnswer) + 'static) -> u32 {
         next.set(id.wrapping_add(1));
         id
     });
-    POSITION_QUERIES.with_borrow_mut(|waiting| waiting.push((request, Box::new(on_answer))));
+    let context = Captured::here();
+    POSITION_QUERIES
+        .with_borrow_mut(|waiting| waiting.push((request, Box::new(on_answer), context)));
     request
 }
 
@@ -1710,14 +1768,14 @@ pub(crate) fn deliver_position_rect(request: u32, answer: PositionAnswer) -> boo
     let callback = POSITION_QUERIES.with_borrow_mut(|waiting| {
         waiting
             .iter()
-            .position(|(id, _)| *id == request)
-            .map(|at| waiting.remove(at).1)
+            .position(|(id, _, _)| *id == request)
+            .map(|at| {
+                let (_, callback, context) = waiting.remove(at);
+                (callback, context)
+            })
     });
     match callback {
-        Some(callback) => {
-            callback(answer);
-            true
-        }
+        Some((callback, context)) => context.run_once(callback, answer),
         None => false,
     }
 }
@@ -1742,6 +1800,9 @@ pub struct CodePointer {
     /// The character under the pointer, or None where it is over none: the gutter, past the
     /// end of a line, or below the last one.
     pub position: Option<Position>,
+    /// The line (from 0) of the gutter row under the pointer, decorated or not, or None
+    /// where the pointer is not over the gutter or is below the last line.
+    pub gutter_line: Option<u32>,
 }
 
 impl CodePointer {
@@ -1763,6 +1824,7 @@ impl CodePointer {
                 delta_mode,
                 timestamp_nanos,
                 position,
+                gutter_line,
             } => Some(Self {
                 event: crate::PointerEvent::new(
                     kind,
@@ -1780,6 +1842,7 @@ impl CodePointer {
                     timestamp_nanos,
                 ),
                 position,
+                gutter_line,
             }),
             _ => None,
         }

@@ -80,6 +80,23 @@ class PlatformUiFamilyTest {
         assertEquals(".AppleSystemUIFont", picked)
     }
 
+    /**
+     * The Kotlin/Native renderers answer `os.name` in their own shims, in lower case for
+     * Windows, Linux and iOS. Each is asked for its platform's face, the same as the desktop
+     * image on that platform.
+     */
+    @Test
+    fun fr13_2_kotlin_native_os_names_ask_for_the_platform_face() {
+        val apple = platformUiFamilyNames("Mac OS X")
+        assertEquals(".AppleSystemUIFont", apple.first())
+        assertEquals(apple, platformUiFamilyNames("ios"), "iOS has the system face under the same hidden name")
+        assertEquals(listOf("Segoe UI"), platformUiFamilyNames("windows"))
+        assertEquals(platformUiFamilyNames("Linux"), platformUiFamilyNames("linux"))
+        assertEquals("Adwaita Sans", platformUiFamilyNames("linux", "GNOME").first())
+        assertEquals("Noto Sans", platformUiFamilyNames("linux", "KDE").first())
+        assertEquals("Segoe UI", pick(windows10, "windows"))
+    }
+
     @Test
     fun fr13_2_nothing_installed_leaves_the_toolkit_default() {
         assertEquals(null, pickPlatformUiFamily(platformUiFamilyNames("Windows 11")) { null })

@@ -17,7 +17,7 @@
 #                                 others read them, and install-nik only means anything on
 #                                 macOS.
 #   renderer/windows/, renderer/staticlib-windows/, renderer/desktop/scripts/*.ps1,
-#   renderer/desktop/scripts/build-windows.sh,
+#   renderer/desktop/scripts/{build-windows,test-windows,windows-konan}.sh,
 #   renderer/desktop/scripts/windows-build-contract.test.sh,
 #   renderer/desktop/scripts/windows-metadata/
 #                                 the Windows renderer's own sources and build
@@ -41,6 +41,7 @@ while IFS= read -r file; do
         */*) case "$file" in
                  renderer/windows/*|renderer/staticlib-windows/*|renderer/desktop/scripts/windows-metadata/*) ;;
                  renderer/desktop/scripts/*.ps1|renderer/desktop/scripts/build-windows.sh) ;;
+                 renderer/desktop/scripts/test-windows.sh|renderer/desktop/scripts/windows-konan.sh) ;;
                  renderer/desktop/scripts/windows-build-contract.test.sh) ;;
                  scripts/check-windows-consumer.sh) ;;
                  *) echo "macos=true"; exit 0 ;;

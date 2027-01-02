@@ -1,5 +1,6 @@
 package dev.darkpyonix.composerust.foundation
 
+import dev.darkpyonix.composerust.ui.pressSurface
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -8,7 +9,6 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -618,8 +618,8 @@ private fun SplitPaneLayout(
                                         .testTag(splitBackTestTag(node.id))
                                         .padding(theme.space(SpaceRole.Xs))
                                         .size(BACK_BAR_HEIGHT - 8.dp)
+                                        .pressSurface(theme, theme.shape(ShapeRole.Full), onClickLabel = "Back") { goBack() }
                                         .clip(theme.shape(ShapeRole.Full))
-                                        .clickable(onClickLabel = "Back") { goBack() }
                                         .semantics { contentDescription = "Back" },
                                     contentAlignment = Alignment.Center,
                                 ) {

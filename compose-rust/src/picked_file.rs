@@ -38,6 +38,7 @@
 //! inside a Host call.
 
 use crate::file_dialog::FileDialogResult;
+use crate::runtime::callback_context::Captured;
 use crate::schema::{FileDelivery, FileDialogStatus, FileOp, IoStatus};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -305,7 +306,7 @@ impl PickedFile {
                         status: IoStatus::Ok,
                         data,
                     } => Ok(data),
-                    Answer::Io { status, .. } => Err(error_of(status)),
+                    Answer::Io { status, data } => Err(error_of(status, &data)),
                     Answer::Files { .. } => Err(unexpected_answer("a read")),
                 }
             }
@@ -340,7 +341,7 @@ impl PickedFile {
                         status: IoStatus::Ok,
                         ..
                     } => Ok(()),
-                    Answer::Io { status, .. } => Err(error_of(status)),
+                    Answer::Io { status, data } => Err(error_of(status, &data)),
                     Answer::Files { .. } => Err(unexpected_answer("a write")),
                 }
             }
@@ -372,7 +373,7 @@ impl PickedFile {
                 .await
                 {
                     Answer::Files(files) => Ok(files),
-                    Answer::Io { status, .. } => Err(error_of(status)),
+                    Answer::Io { status, data } => Err(error_of(status, &data)),
                 }
             }
         }
@@ -416,7 +417,7 @@ impl PickedFile {
                         "the browser answered a request for one child with {} files",
                         files.len()
                     ))),
-                    Answer::Io { status, .. } => Err(error_of(status)),
+                    Answer::Io { status, data } => Err(error_of(status, &data)),
                 }
             }
         }
@@ -434,15 +435,21 @@ fn unexpected_answer(what: &str) -> FileError {
 }
 
 /// What an `IoAnswer` status means for a file. `Ok` never gets here.
-fn error_of(status: IoStatus) -> FileError {
+fn error_of(status: IoStatus, data: &[u8]) -> FileError {
     match status {
         IoStatus::NotFound => FileError::NotFound,
         IoStatus::PermissionDenied => FileError::PermissionDenied,
         IoStatus::ReadOnly => FileError::ReadOnly,
-        IoStatus::TooLarge => FileError::TooLarge {
-            len: WEB_ANSWER_BYTES + 1,
-            limit: WEB_ANSWER_BYTES,
-        },
+        IoStatus::TooLarge => {
+            let len = match data {
+                [a, b, c, d] => u32::from_le_bytes([*a, *b, *c, *d]) as u64,
+                _ => WEB_ANSWER_BYTES + 1,
+            };
+            FileError::TooLarge {
+                len: len.max(WEB_ANSWER_BYTES + 1),
+                limit: WEB_ANSWER_BYTES,
+            }
+        }
         IoStatus::QuotaExceeded => {
             FileError::Io("the browser has no room left to write the file".to_owned())
         }
@@ -664,24 +671,35 @@ struct Slot {
     waker: Option<Waker>,
 }
 
+/// An operation's answer slot and the context it was asked from.
+type Waiting = (Rc<RefCell<Slot>>, Captured);
+
 thread_local! {
-    /// The operations waiting for their answer on this thread, by request number.
-    static WAITING: RefCell<HashMap<u32, Rc<RefCell<Slot>>>> = RefCell::new(HashMap::new());
+    /// The operations waiting for their answer on this thread, by request number, with where
+    /// each was asked from.
+    static WAITING: RefCell<HashMap<u32, Waiting>> = RefCell::new(HashMap::new());
 }
 
+/// Hands `answer` to the operation that asked, in the context it was asked from when the
+/// runtime captured one. Returns whether it was handed over: nobody waiting, or a context
+/// that is gone, drops it.
 fn answer(request: u32, answer: Answer) -> bool {
-    let Some(slot) = WAITING.with_borrow_mut(|waiting| waiting.remove(&request)) else {
+    let Some((slot, context)) = WAITING.with_borrow_mut(|waiting| waiting.remove(&request)) else {
         return false;
     };
-    let waker = {
-        let mut slot = slot.borrow_mut();
-        slot.answer = Some(answer);
-        slot.waker.take()
-    };
-    if let Some(waker) = waker {
-        waker.wake();
-    }
-    true
+    context.run_once(
+        |answer| {
+            let waker = {
+                let mut slot = slot.borrow_mut();
+                slot.answer = Some(answer);
+                slot.waker.take()
+            };
+            if let Some(waker) = waker {
+                waker.wake();
+            }
+        },
+        answer,
+    )
 }
 
 /// Hands an `IoAnswer` to the file operation that asked for it. Returns whether one did:
@@ -766,7 +784,8 @@ impl Future for WebCall {
                 answer: None,
                 waker: Some(context.waker().clone()),
             }));
-            WAITING.with_borrow_mut(|waiting| waiting.insert(request, Rc::clone(&slot)));
+            let context = Captured::here();
+            WAITING.with_borrow_mut(|waiting| waiting.insert(request, (Rc::clone(&slot), context)));
             self.slot = Some(slot);
             lock(&CALLS).push(call);
             wake_batch();

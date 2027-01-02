@@ -1,8 +1,13 @@
 package dev.darkpyonix.composerust.test
 
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.text.TextLayoutResult
 import dev.darkpyonix.composerust.protocol.ColorScheme
 import dev.darkpyonix.composerust.protocol.DesignSystem
 import dev.darkpyonix.composerust.protocol.Modifier as ProtocolModifier
@@ -76,10 +81,30 @@ class RowContentSizeTest {
         )
         setContent { ComposeRustContent(rememberComposeRustHost(FakeHostConnection(batch))) }
         waitForIdle()
-        val columnWidth = onNodeWithTag(nodeTestTag(3)).fetchSemanticsNode().size.width
+        // The 290 wide Box leaves the weighted Column 10 of the Row's 300, less than the
+        // longest word. The Row's edge wins: the Column takes exactly that room.
+        val row = onNodeWithTag(nodeTestTag(2)).fetchSemanticsNode()
+        val box = onNodeWithTag(nodeTestTag(5)).fetchSemanticsNode()
+        val column = onNodeWithTag(nodeTestTag(3)).fetchSemanticsNode()
+        val room = row.size.width - box.size.width
         val wordWidth = onNodeWithTag(nodeTestTag(6)).fetchSemanticsNode().size.width
-        assertTrue(columnWidth >= wordWidth, "weighted text has room for its longest word")
+        assertTrue(room < wordWidth, "the room left, $room, is narrower than the word, $wordWidth")
+        assertEquals(room, column.size.width, "the weighted Column takes the room the Row's bound leaves")
+        assertTrue(column.boundsInRoot.right <= row.boundsInRoot.right + 0.5f, "the Column stays inside the Row")
+        // The longest word is not broken: it is on one line, laid out at its full width.
+        val layout = drawnLayout(4)
+        val word = "가나다라마바사"
+        val lines = keptLines(layout)
+        val line = lines.indexOfFirst { word in it }
+        assertTrue(line >= 0, "the word is on one line: $lines")
+        val text = onNodeWithTag(nodeTestTag(4), useUnmergedTree = true).fetchSemanticsNode()
+        assertEquals(room, text.size.width, "the Text takes the room it was given")
+        val wordRight = text.positionInRoot.x + layout.getLineRight(line)
+        assertTrue(wordRight >= column.boundsInRoot.right + 2f, "the word is laid out past the Column's edge, to $wordRight")
+        // What does not fit is clipped at the Column's edge, not drawn over the Box.
+        assertClippedAt(this, column.boundsInRoot.right, wordRight, text.positionInRoot.y, text.positionInRoot.y + text.size.height)
     }
+
     @Test
     fun fr70_weighted_column_child_keeps_minimum_intrinsic_height() = runComposeUiTest {
         val batch = listOf(
@@ -129,4 +154,31 @@ class RowContentSizeTest {
         assertTrue(kotlin.math.abs(second - 2 * first) <= 2)
     }
 
+}
+
+/** Each line of [layout], with the joiners and spaces that steer breaking taken out. */
+internal fun keptLines(layout: TextLayoutResult): List<String> {
+    val text = layout.layoutInput.text.text
+    return (0 until layout.lineCount).map { line ->
+        text.substring(layout.getLineStart(line), layout.getLineEnd(line)).filter { it != '\u2060' && it != '\u200B' }
+    }
+}
+
+/**
+ * Asserts nothing is drawn between [edge] and [end] (root pixels) on the rows from [top] to
+ * [bottom]: every pixel there is the one the window shows where nothing is drawn, taken at the
+ * window's right edge on the same row.
+ */
+@OptIn(ExperimentalTestApi::class)
+internal fun assertClippedAt(test: ComposeUiTest, edge: Float, end: Float, top: Float, bottom: Float) {
+    val pixels = test.onRoot().captureToImage().toPixelMap()
+    val from = kotlin.math.ceil(edge).toInt() + 1
+    val to = minOf(end.toInt(), pixels.width - 2)
+    assertTrue(to > from, "there is a strip past the edge to look at, $from to $to")
+    for (y in kotlin.math.ceil(top).toInt() until minOf(bottom.toInt(), pixels.height)) {
+        val empty = pixels[pixels.width - 1, y]
+        for (x in from..to) {
+            assertEquals(empty, pixels[x, y], "a pixel at ($x, $y) is drawn past the edge at $edge")
+        }
+    }
 }

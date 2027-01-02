@@ -115,6 +115,9 @@ mkdir -p "$OUT_DIR" "$LOG_DIR"
 # that had succeeded as one that produced nothing.
 task_platform="${amper_platform^}"  # bash 4; set here, after the Linux check, as macOS ships bash 3
 build_log="$LOG_DIR/$amper_platform-build.log"
+# Web content or not, as COMPOSE_RUST_WEBVIEW asks (scripts/webview-variant.sh).
+source "$PROJECT_DIR/scripts/webview-variant.sh"
+webview_variant_begin "$PROJECT_DIR/linux"
 echo "==> kotlin build -m linux -m staticlib-linux ($amper_platform)"
 # The task's output directory is found rather than spelled out. Its name follows the
 # toolchain's task name, whose capitalisation is the toolchain's to choose, and a name written
@@ -183,8 +186,9 @@ done
     "fix: cd $PROJECT_DIR && ./kotlin build -m linux"
 
 output="$OUT_DIR/$LIBRARY_NAME"
-entry_source="$PROJECT_DIR/staticlib-linux/src/LinuxEntryPoints.kt"
-[[ -f "$entry_source" ]] || die "missing $entry_source"
+# Every source of the module: one left out here is missing from the archive.
+entry_sources=("$PROJECT_DIR"/staticlib-linux/src/*.kt)
+[[ -f "${entry_sources[0]}" ]] || die "no Kotlin source in $PROJECT_DIR/staticlib-linux/src"
 
 echo "==> konanc -produce static ($konan_target, $build_type)"
 library_args=("-library=$klib")
@@ -202,13 +206,26 @@ while IFS= read -r line; do library_args+=("-library=$line"); done < "$libraries
     "$optimization" \
     -module-name compose_rust_renderer \
     -opt-in kotlin.experimental.ExperimentalNativeApi \
+    -opt-in kotlin.native.SymbolNameIsInternal \
     "${library_args[@]}" \
-    "$entry_source" \
+    "${entry_sources[@]}" \
     -o "$output" 2>&1 | tee "$LOG_DIR/$amper_platform-link.log"
 
 archive="$output.a"
 header="$OUT_DIR/${LIBRARY_NAME}_api.h"
 [[ -f "$archive" ]] || die "konanc produced no $archive" "Full log: $LOG_DIR/$amper_platform-link.log"
+
+# The AVIF decoder the renderer carries, since Linux has none of its own, put into the
+# archive beside the renderer. The renderer's entry point names it, so every application
+# linking the archive takes it. See scripts/build-avif.sh.
+echo "==> AVIF decoder (libavif, dav1d) for linux-$arch"
+bash "$PROJECT_DIR/scripts/build-avif.sh" --target "linux-$arch" --out "$OUT_DIR/avif" >"$LOG_DIR/avif.log" 2>&1 ||
+    { tail -40 "$LOG_DIR/avif.log" >&2; die "the AVIF decoder did not build" "Full log: $LOG_DIR/avif.log"; }
+linux_ar="ar"
+[[ "$arch" == "arm64" && "$(uname -m)" != "aarch64" ]] && linux_ar="aarch64-linux-gnu-ar"
+printf 'create %s\naddlib %s\naddlib %s\nsave\nend\n' \
+    "$archive.with-avif" "$archive" "$OUT_DIR/avif/libdxc_avif.a" | "$linux_ar" -M
+mv "$archive.with-avif" "$archive"
 # Kotlin/Native names the header after the module; keep the name predictable for the Host.
 for generated in "$OUT_DIR"/*.h; do
     [[ -f "$generated" && "$generated" != "$header" ]] && mv "$generated" "$header"
@@ -231,10 +248,11 @@ if [[ "$arch" == arm64 ]]; then
         "Debian and Ubuntu: apt-get install binutils-aarch64-linux-gnu"
 fi
 "$nm_tool" -g "$archive" >"$symbols_file" 2>/dev/null || true
-for symbol in compose_rust_renderer_run compose_rust_renderer_request_frame compose_rust_renderer_measure; do
+for symbol in compose_rust_renderer_run compose_rust_renderer_request_frame compose_rust_renderer_measure \
+              compose_rust_renderer_draw_offscreen; do
     grep -q " T $symbol\$" "$symbols_file" ||
         die "$archive does not export $symbol" \
-            "Check the @CName annotations in staticlib-linux/src/LinuxEntryPoints.kt."
+            "Check the @CName annotations in staticlib-linux/src."
 done
 
 # The schema this renderer was generated from, written beside it, so the Host's build script
@@ -247,6 +265,7 @@ schema_hash_decimal="$(
 [[ -n "$schema_hash_decimal" ]] || die "could not read SCHEMA_HASH from desktop/src/protocol/Protocol.gen.kt"
 # printf rather than awk: the hash fills all 64 bits and awk works in doubles.
 printf '0x%016x\n' "$schema_hash_decimal" > "$OUT_DIR/schema-hash.txt"
+webview_variant_mark "$OUT_DIR"
 
 echo
 echo "$archive"

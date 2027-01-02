@@ -92,3 +92,28 @@ try {
       'The renderer will draw its development host instead.',
   );
 }
+
+// The Host's DOM bindings. A Host that calls web-sys is run through `wasm-bindgen
+// --target bundler`, which turns its placeholder imports into one namespace named after
+// the JavaScript file it writes beside the module (`./<name>_bg.js`). That file is the glue
+// for the Host's own DOM calls, and only those: no boundary call goes near it, because the
+// boundary is the trampoline's table and the Renderer's exports, bound wasm to wasm. A Host
+// with no DOM calls has no such namespace and nothing is loaded.
+globalThis.__composeRustHostGlue = null;
+if (globalThis.__composeRustHostModule) {
+  // A loop rather than callbacks: the loader defines no JavaScript function of its own.
+  let glue = null;
+  for (const entry of WebAssembly.Module.imports(globalThis.__composeRustHostModule)) {
+    const namespace = entry.module;
+    if (/^\.\/[A-Za-z0-9_-]+_bg\.js$/.test(namespace)) {
+      glue = namespace;
+      break;
+    }
+  }
+  if (glue) {
+    globalThis.__composeRustHostGlue = {
+      namespace: glue,
+      module: await import(new URL(glue, import.meta.url).href),
+    };
+  }
+}

@@ -27,6 +27,8 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import dev.darkpyonix.composerust.foundation.code.RememberTextMenuAround
+import dev.darkpyonix.composerust.foundation.code.applicationTextMenu
 import dev.darkpyonix.composerust.protocol.PropertyKind
 import dev.darkpyonix.composerust.protocol.PropertyValue
 import dev.darkpyonix.composerust.protocol.UserSelect
@@ -66,8 +68,11 @@ val LocalSelectedWhole = staticCompositionLocalOf { false }
  */
 @Composable
 internal fun SelectableRegion(modifier: Modifier, content: @Composable () -> Unit) {
+    val applicationMenu = applicationTextMenu()
     SelectionContainer(modifier) {
-        CompositionLocalProvider(LocalInSelectionRegion provides true, content = content)
+        RememberTextMenuAround(applicationMenu) {
+            CompositionLocalProvider(LocalInSelectionRegion provides true, content = content)
+        }
     }
 }
 
@@ -164,9 +169,14 @@ private fun SelectedWhole(
             awaitEachGesture {
                 // Seen on the way down, before a button inside takes the press, and left
                 // unconsumed so that button still answers it.
-                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                 selected = true
                 focus.requestFocus()
+                // Taken on the way back up, once whatever is inside has answered it. The region
+                // around would otherwise start a selection of its own from this press, in the
+                // space between its texts, and take the focus from this node.
+                val main = awaitPointerEvent(PointerEventPass.Main)
+                main.changes.firstOrNull { it.id == down.id && it.pressed }?.consume()
             }
         }
         .onKeyEvent { event ->

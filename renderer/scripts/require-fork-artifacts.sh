@@ -11,7 +11,7 @@
 #
 # Why this has to run first rather than letting the build fail: when the toolchain resolves one
 # of those coordinates and the local repository does not have it, it asks the remote
-# repositories, fails with "Unable to download checksums of file foundation-1.11.1-ext.5.pom", and
+# repositories, fails with "Unable to download checksums of file foundation-1.11.1-ext.6.pom", and
 # keeps that result in the renderer's own build directory (build/incremental.state). The entry is
 # keyed on the coordinates and repositories alone, not on what ~/.m2 holds, so every later build
 # replays it as up to date, even once ~/.m2 has the files, and nothing in the message says where
@@ -29,6 +29,12 @@
 # And, for every one of those publications, that the dependencies its .pom and .module name at a
 # fork version are themselves published at that version (fork-dependencies.sh check). One that is
 # not sends the toolchain to the network the same way.
+#
+# And that they were built from the commit build-compose.sh pins. The pin moves while the version
+# stays, so artifacts of an older commit are all there and still are not what the renderer is
+# written against: the build then fails much later, in the compiler, with nothing about the fork.
+# Whatever publishes a target records its commit (fork-revision.sh); another commit, or no
+# record, stops here.
 #
 # The window modules (org.thisisthepy.compose.window) are versioned on their own and published
 # by publish-window.sh, which the build scripts run after this check.
@@ -54,10 +60,16 @@ material3_as="$(sed -n 's/^MATERIAL3_AS="\([^"]*\)"$/\1/p' "$compose_script")"
 skiko_as="$(sed -n 's/^SKIKO_AWT_AS="\([^"]*\)"$/\1/p' "$compose_script")"
 [[ -n "$compose_as" && -n "$material3_as" && -n "$skiko_as" ]] ||
     die "$compose_script names no COMPOSE_AS, MATERIAL3_AS or SKIKO_AWT_AS"
+compose_pin="$(sed -n 's/^REVISION="\([0-9a-f]\{40\}\)"$/\1/p' "$compose_script")"
+skiko_pin="$(sed -n 's/^WINDOW_REVISION="\([0-9a-f]\{40\}\)"$/\1/p' "$compose_script")"
+[[ -n "$compose_pin" && -n "$skiko_pin" ]] ||
+    die "$compose_script names no 40 character REVISION or WINDOW_REVISION"
 
 missing=()
 fixes=()
 checks=()
+# target|pinned commit|fix: what the record of each published target has to say.
+records=()
 add_fix() {
     local fix
     for fix in ${fixes[@]+"${fixes[@]}"}; do [[ "$fix" == "$1" ]] && return 0; done
@@ -79,6 +91,12 @@ for module in "$@"; do
         linux)   variant="";           compose_fix="renderer/scripts/build-compose.sh --target linux" ;;
         *) die "unknown module '$module'" "known: macos, desktop, linux" ;;
     esac
+    case "$module" in
+        linux) recorded=(linuxx64 linuxarm64) ;;
+        *)     recorded=("$variant") ;;
+    esac
+    for name in "${recorded[@]}"; do records+=("$name|$compose_pin|$compose_fix"); done
+    [[ "$module" != desktop ]] || records+=("skiko-awt|$skiko_pin|scripts/publish-skiko-awt.sh <work-dir>")
     module_file="$renderer_dir/$module/module.yaml"
     [[ -f "$module_file" ]] || die "missing $module_file"
 
@@ -125,7 +143,25 @@ for check in ${checks[@]+"${checks[@]}"}; do
     add_fix "$fix"
 done
 
+# Only once everything is there: a missing file already names the command that puts it right.
 if [[ ${#missing[@]} -eq 0 ]]; then
+    other=()
+    for record in "${records[@]}"; do
+        IFS="|" read -r name pin fix <<< "$record"
+        built="$("$script_dir/fork-revision.sh" read "$name")"
+        [[ "$built" == "$pin" ]] && continue
+        other+=("  $name: built from ${built:-a commit nobody recorded}, and the renderer is pinned to $pin")
+        add_fix "$fix"
+    done
+    if [[ ${#other[@]} -gt 0 ]]; then
+        lines=("The version is the same for every commit of the fork, so they would be used, and the"
+               "renderer would fail in the compiler or draw with older code. A build that stopped half"
+               "way leaves no record either."
+               "${other[@]}"
+               "fix, from the repository root, then run this build again:")
+        for fix in "${fixes[@]}"; do lines+=("  $fix"); done
+        die "the Compose fork's artifacts under $repository are not from the pinned commit" "${lines[@]}"
+    fi
     state_dir="$renderer_dir/build/incremental.state"
     if [[ -d "$state_dir" ]]; then
         while IFS= read -r stale; do

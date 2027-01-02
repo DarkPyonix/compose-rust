@@ -50,6 +50,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::task::{Context, Poll, Waker};
 
+use crate::runtime::callback_context::Captured;
 use crate::schema::{IoStatus, StorageOp};
 
 /// The longest key, in bytes.
@@ -835,8 +836,9 @@ pub(crate) struct RendererCall {
 thread_local! {
     /// Operations for the Renderer, in the order they were asked, waiting for a batch.
     static OUTBOX: std::cell::RefCell<Vec<RendererCall>> = const { std::cell::RefCell::new(Vec::new()) };
-    /// Requests waiting for their answer, by number, with the operation each one was.
-    static WAITING: std::cell::RefCell<HashMap<u32, (StorageOp, Shared)>> =
+    /// Requests waiting for their answer, by number, with the operation each one was and
+    /// where it was asked from.
+    static WAITING: std::cell::RefCell<HashMap<u32, (StorageOp, Shared, Captured)>> =
         std::cell::RefCell::new(HashMap::new());
     /// The next request number. 0 is skipped so a zeroed record never looks like a request.
     static NEXT_REQUEST: std::cell::Cell<u32> = const { std::cell::Cell::new(1) };
@@ -859,7 +861,8 @@ fn next_request() -> u32 {
 
 fn send_to_renderer(op: StorageOp, store: String, key: String, data: Vec<u8>, shared: Shared) {
     let request = next_request();
-    WAITING.with_borrow_mut(|waiting| waiting.insert(request, (op, shared)));
+    let context = Captured::here();
+    WAITING.with_borrow_mut(|waiting| waiting.insert(request, (op, shared, context)));
     OUTBOX.with_borrow_mut(|outbox| {
         outbox.push(RendererCall {
             request,
@@ -888,14 +891,18 @@ pub(crate) fn drain_calls(mut emit: impl FnMut(&RendererCall)) {
 /// Hands the Renderer's answer to the operation that asked. Returns whether anyone was still
 /// waiting for it: an answer to a request nobody knows, or to one whose future was dropped
 /// with the component that awaited it, changes nothing.
+///
+/// The answer is handed over in the context the operation was asked from, when the runtime
+/// captured one, and not at all when that context is gone.
 pub(crate) fn deliver_answer(request: u32, status: IoStatus, data: &[u8]) -> bool {
-    let Some((op, shared)) = WAITING.with_borrow_mut(|waiting| waiting.remove(&request)) else {
+    let Some((op, shared, context)) = WAITING.with_borrow_mut(|waiting| waiting.remove(&request))
+    else {
         return false;
     };
     let outcome = answer_from(op, status, data);
     let awaited = Arc::strong_count(&shared) > 1;
-    complete(&shared, outcome);
-    awaited
+    let ran = context.run_once(|outcome| complete(&shared, outcome), outcome);
+    awaited && ran
 }
 
 fn answer_from(op: StorageOp, status: IoStatus, data: &[u8]) -> Outcome {

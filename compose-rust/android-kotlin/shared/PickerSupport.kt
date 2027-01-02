@@ -1,8 +1,9 @@
 package dev.darkpyonix.composerust.foundation
 
+import androidx.compose.ui.graphics.RectangleShape
+import dev.darkpyonix.composerust.ui.pressSurface
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -142,10 +143,10 @@ internal fun PickerField(
     val outline = theme.color(ColorRole.Outline)
     Row(
         modifier
+            .pressSurface(theme, style.shape, enabled = enabled, onClick = onClick)
             .clip(style.shape)
             .background(theme.color(ColorRole.Surface), style.shape)
             .border(1.dp, if (enabled) outline else theme.color(ColorRole.OutlineVariant), style.shape)
-            .clickable(enabled = enabled, onClick = onClick)
             // Both paddings come from the design system. The vertical one used to be a
             // fixed 6 dp, which made a field exactly as tall under a dense system as under
             // a roomy one and left two systems drawing the same control.
@@ -213,7 +214,7 @@ internal fun PickerWheel(
                     Modifier
                         .fillMaxWidth()
                         .height(theme.wheelRowHeight)
-                        .clickable(enabled = enabled) { onSelect(index) },
+                        .pressSurface(theme, RectangleShape, enabled = enabled) { onSelect(index) },
                     contentAlignment = Alignment.Center,
                 ) {
                     ThemedText(
@@ -244,9 +245,9 @@ internal fun StepButton(
         Modifier
             .width(24.dp)
             .height(20.dp)
+            .pressSurface(theme, shape, enabled = enabled, onClick = onClick)
             .clip(shape)
-            .background(theme.color(ColorRole.SurfaceVariant), shape)
-            .clickable(enabled = enabled, onClick = onClick),
+            .background(theme.color(ColorRole.SurfaceVariant), shape),
         contentAlignment = Alignment.Center,
     ) {
         ThemedText(

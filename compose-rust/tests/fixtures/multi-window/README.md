@@ -21,13 +21,8 @@ On Windows, the "Windows static renderer" job builds it and keeps it in the
 it. To build it yourself, build the renderer first (`renderer/desktop/scripts/build-windows.sh`),
 then run `cargo run --release` in this directory.
 
-A machine with no graphics card, such as a virtual machine, has to draw with Windows' software
-adapter:
-
-```powershell
-$env:DXC_D3D12_WARP = "1"
-.\multi-window.exe
-```
+A machine with no graphics card, such as a virtual machine, draws with Windows' software
+adapter, which the window takes by itself.
 
 ## What to check by hand
 

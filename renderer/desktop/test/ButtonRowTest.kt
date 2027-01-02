@@ -185,6 +185,54 @@ class ButtonRowTest {
         assertTrue(large.bottom - large.top > small.bottom - small.top, "FontSize sets the label size")
     }
 
+    /**
+     * A page header: a weighted title column, then a button whose children replace its
+     * label, then a plain button. The button with children takes the width its children
+     * need, as a Compose Button does, the plain button after it is drawn, and the title
+     * column gets the rest.
+     */
+    @Test
+    fun fr66_a_button_with_children_in_a_row_leaves_the_rest_to_its_weighted_sibling() {
+        val title = 10
+        val heading = 11
+        val other = 12
+        lateinit var bounds: List<DpRect>
+        runComposeUiTest {
+            val mutations = buildList {
+                add(theme())
+                add(Mutation.Create(root, WidgetKind.Row))
+                add(Mutation.SetModifier(root, 0, ProtocolModifier.Width(600f)))
+                add(Mutation.SetProp(root, PropertyKind.Spacing, PropertyValue.Float(4f)))
+                add(Mutation.Create(title, WidgetKind.Column))
+                add(Mutation.SetModifier(title, 0, ProtocolModifier.Weight(1f)))
+                add(Mutation.Create(heading, WidgetKind.Text))
+                add(Mutation.SetProp(heading, PropertyKind.Text, PropertyValue.Text("Projects")))
+                add(Mutation.Insert(title, heading, 0))
+                add(Mutation.Insert(root, title, 0))
+                addAll(buttonNode(null))
+                add(Mutation.Create(label, WidgetKind.Text))
+                add(Mutation.SetProp(label, PropertyKind.Text, PropertyValue.Text("New project")))
+                add(Mutation.Insert(button, label, 0))
+                add(Mutation.Insert(root, button, 1))
+                add(Mutation.Create(other, WidgetKind.Button))
+                add(Mutation.SetProp(other, PropertyKind.Text, PropertyValue.Text("Invite")))
+                add(Mutation.Insert(root, other, 2))
+            }
+            setContent { ComposeRustContent(rememberComposeRustHost(FakeHostConnection(mutations))) }
+            waitForIdle()
+            bounds = listOf(root, title, button, label, other).map {
+                onNodeWithTag(nodeTestTag(it), useUnmergedTree = true).getBoundsInRoot()
+            }
+        }
+        val (row, column, withChildren, child, plain) = bounds
+        assertTrue(
+            withChildren.width() - child.width() <= 64.dp,
+            "the button is its children plus its padding: ${withChildren.width()} for ${child.width()} of children",
+        )
+        assertTrue(plain.width() > 0.dp && plain.right <= row.right, "the button after it is drawn inside the row: $plain in $row")
+        assertTrue(column.width() >= 300.dp, "the weighted column gets the rest of the row: ${column.width()}")
+    }
+
     private val reference = 6
 
     /**

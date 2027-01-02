@@ -23,6 +23,11 @@
 #include <windowsx.h>
 #include <wchar.h>
 #define PATH_MAX (32768 * 4)
+// The fork's toasts, linked from extended/window/windows-shared (win32_window.h).
+void dxc_notify_set_wake(void (*wake)(void));
+// The fork's media transport controls (win32_media_controls.c), which wake the same way.
+void dxc_media_controls_set_wake(void (*wake)(void));
+void compose_rust_renderer_request_frame(void);
 #else
 #include <dlfcn.h>
 #include <libgen.h>
@@ -44,6 +49,11 @@ void compose_rust_renderer_request_frame_impl(graal_isolatethread_t *thread);
 int32_t compose_rust_renderer_measure_impl(
     graal_isolatethread_t *thread, const uint8_t *requests, uint32_t length, uint32_t count,
     void *results
+);
+int32_t compose_rust_renderer_draw_offscreen_impl(
+    graal_isolatethread_t *thread, const char *library_dir, const uint8_t *batch,
+    uint32_t batch_length, int32_t width_px, int32_t height_px, float scale, int64_t at_ms,
+    uint8_t *rgba, uint32_t rgba_length
 );
 int32_t compose_rust_renderer_run(void);
 
@@ -246,6 +256,11 @@ static void *renderer_thread(void *arg) {
     } else {
 #ifdef _WIN32
         InterlockedExchangePointer((PVOID volatile *)&renderer_isolate, isolate);
+        // The fork's toasts (win32_notifications.c) name no renderer symbol: they call what
+        // is registered here when an answer arrives, so the frame that delivers it is drawn.
+        dxc_notify_set_wake(compose_rust_renderer_request_frame);
+        // A media key pressed is queued by the C and drained by the window's next turn.
+        dxc_media_controls_set_wake(compose_rust_renderer_request_frame);
 #else
         atomic_store(&renderer_isolate, isolate);
 #endif
@@ -516,6 +531,19 @@ static DWORD WINAPI dxc_reclaim_caption(LPVOID unused) {
 }
 #endif
 
+#ifndef _WIN32
+/* The directory this library is in. AWT and Skiko find their files there, not beside the executable. */
+static int renderer_library_dir(char *out, size_t out_size) {
+    Dl_info info;
+    char library_path[PATH_MAX];
+    if (!dladdr((const void *)&compose_rust_renderer_run, &info) || info.dli_fname == NULL) {
+        return 0;
+    }
+    copy_path(library_path, sizeof library_path, info.dli_fname);
+    copy_path(out, out_size, dirname(library_path));
+    return 1;
+}
+#endif
 
 int32_t compose_rust_renderer_run(void) {
 #ifdef _WIN32
@@ -546,20 +574,9 @@ int32_t compose_rust_renderer_run(void) {
 
     static struct renderer_run run;
 
-    /* AWT and Skiko resolve their files relative to this library, not the executable. */
-#ifdef _WIN32
     if (!renderer_library_dir(run.library_dir, sizeof run.library_dir)) {
         return RUN_LIBRARY_PATH_UNKNOWN;
     }
-#else
-    Dl_info info;
-    char library_path[PATH_MAX];
-    if (!dladdr((const void *)&compose_rust_renderer_run, &info) || info.dli_fname == NULL) {
-        return RUN_LIBRARY_PATH_UNKNOWN;
-    }
-    copy_path(library_path, sizeof library_path, info.dli_fname);
-    copy_path(run.library_dir, sizeof run.library_dir, dirname(library_path));
-#endif
 
 
 #ifdef __APPLE__
@@ -642,134 +659,53 @@ int32_t compose_rust_renderer_measure(
     return compose_rust_renderer_measure_impl(thread, requests, length, count, results);
 }
 
-#ifndef _WIN32
-/*
- * Resize frames on the CPU are the Win32 window's (win32_window.c): while its size changes it
- * hands the renderer a bitmap to draw into and copies it in before the resize returns. The
- * renderer's Kotlin is one body for every desktop and names those calls, so the AppKit and X11
- * images have to answer them too. Their windows draw resize frames their own way, so here the
- * answer is that there are no CPU frames: the mode is never on and there are no pixels.
- */
-void dxc_native_set_raster_resize(int32_t enabled) {
-    (void)enabled;
-}
-
-int32_t dxc_native_frame_mode(void) {
-    return 0;
-}
-
-int32_t dxc_native_raster_begin(void **pixels, int32_t *row_bytes, int32_t *width, int32_t *height) {
-    (void)pixels;
-    (void)row_bytes;
-    (void)width;
-    (void)height;
-    return 1;
-}
-
-void dxc_native_raster_end(void) {
-}
+/* What a drawing answers when it drew nothing. The Host's numbers. */
+#define OFFSCREEN_BAD_ARGUMENT (-1)
+#define OFFSCREEN_UNAVAILABLE (-5)
 
 /*
- * The Windows Text size slider, which win32_window.c reads from the registry. The Win32
- * window's Kotlin names it on every desktop; elsewhere there is no slider, so the answer is
- * 0, the value that means it was never moved.
+ * Draws one tree into the caller's memory without a window, for a preview. No window runs in
+ * such a process, so the isolate is this call's to make, once. The Host makes one drawing call
+ * at a time.
  */
-int32_t dxc_native_text_scale_percent(void) {
-    return 0;
-}
-#else
-/*
- * Answered here and says no soak is running. The resize soak (DXC_RESIZE_SOAK) is the macOS
- * window's, but the Kotlin that asks for it names it on every desktop, and a name nothing
- * defines is a link that fails.
- */
-int32_t dxc_native_soak_state(void) {
-    return 0;
-}
-#endif
+int32_t compose_rust_renderer_draw_offscreen(
+    const uint8_t *batch, uint32_t batch_length, int32_t width_px, int32_t height_px, float scale,
+    int64_t at_ms, uint8_t *rgba, uint32_t rgba_length
+) {
+    static char library_dir[PATH_MAX];
+    static graal_isolate_t *drawing_isolate;
+    graal_isolatethread_t *thread = NULL;
 
-#ifndef __APPLE__
-int32_t dxc_appkit_window_focused(void *window_pointer) {
-    (void)window_pointer;
-    return 0;
+    if (batch == NULL || rgba == NULL || batch_length > INT32_MAX || rgba_length > INT32_MAX) {
+        return OFFSCREEN_BAD_ARGUMENT;
+    }
+    if (library_dir[0] == 0 && !renderer_library_dir(library_dir, sizeof library_dir)) {
+        return OFFSCREEN_UNAVAILABLE;
+    }
+    if (drawing_isolate == NULL) {
+        if (graal_create_isolate(NULL, &drawing_isolate, &thread) != 0) {
+            drawing_isolate = NULL;
+            return OFFSCREEN_UNAVAILABLE;
+        }
+    } else {
+        thread = graal_get_current_thread(drawing_isolate);
+        if (thread == NULL && graal_attach_thread(drawing_isolate, &thread) != 0) {
+            return OFFSCREEN_UNAVAILABLE;
+        }
+    }
+    return compose_rust_renderer_draw_offscreen_impl(
+        thread, library_dir, batch, batch_length, width_px, height_px, scale, at_ms, rgba,
+        rgba_length
+    );
 }
-
-int32_t dxc_appkit_process_footprint_mb(void) {
-    return -1;
-}
-
-int32_t dxc_appkit_process_resident_mb(void) {
-    return -1;
-}
-
-int32_t dxc_appkit_metal_allocated_mb(void *device_pointer) {
-    (void)device_pointer;
-    return -1;
-}
-
-void dxc_appkit_footprint_breakdown(int32_t elapsed_s, int32_t is_end) {
-    (void)elapsed_s;
-    (void)is_end;
-}
-#endif
 
 /*
  * Whether the GraalVM image's Win32 window is maximised, for the caption's maximise or
- * restore glyph. The image's Kotlin names this on every platform, so every platform has to
- * define it; only Windows has a window that can answer.
+ * restore glyph. Only the Win32 window's Kotlin names it, and the image is told which window it
+ * opens while it is built, so the AppKit and X11 images never reach it and do not define it.
  */
 #ifdef _WIN32
 int32_t dxc_win32_window_zoomed(void *window) {
     return IsZoomed((HWND)window) ? 1 : 0;
-}
-#else
-int32_t dxc_win32_window_zoomed(void *window) {
-    (void)window;
-    return 0;
-}
-#endif
-
-/*
- * The names the fork's other desktop wrappers declare, which this image links without ever
- * calling. A wrapper's file is reached by the platform switch that names all three loops, and a
- * name no C file in the image defines is a link that fails on Linux and Windows.
- */
-#ifndef __APPLE__
-int32_t dxc_native_metal_allocated_mb(void *device_pointer) {
-    (void)device_pointer;
-    return -1;
-}
-#endif
-
-/*
- * The AppKit window's appearance (0 follows the system, 1 light, 2 dark), set from the theme's
- * scheme. The renderer's Kotlin calls it through the macOS wrapper on every desktop; only the
- * AppKit window has an appearance to set, so elsewhere it does nothing.
- */
-#ifndef __APPLE__
-void dxc_native_set_appearance(void *window_pointer, int32_t scheme) {
-    (void)window_pointer;
-    (void)scheme;
-}
-#endif
-
-/*
- * The desktop's text size as the Kotlin side read it (GNOME's text-scaling-factor or KDE's forced
- * fonts DPI), with the desktop scale it was read against, handed to the X11 window so that text
- * is scaled once. Called on every desktop through the Linux wrapper when a window opens; only
- * the X11 window uses it.
- */
-#ifndef __linux__
-void dxc_native_set_text_factor_for(float factor, float desktop_scale) {
-    (void)factor;
-    (void)desktop_scale;
-}
-#endif
-
-#ifndef __linux__
-void dxc_native_window_begin_drag_at(int32_t edge, float x, float y) {
-    (void)edge;
-    (void)x;
-    (void)y;
 }
 #endif

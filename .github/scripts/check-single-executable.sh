@@ -103,7 +103,7 @@ mkdir -p "$scratch/cache/downloads" "$scratch/run"
 cp "$artifact" "$artifact.sha256" "$scratch/cache/downloads/"
 
 # Nothing may point the build anywhere else.
-unset COMPOSE_RUST_RENDERER_DIR DIOXUS_COMPOSE_RENDERER_DIR DXC_MACOS_NATIVE_LIB DXC_LINUX_NATIVE_LIB
+unset COMPOSE_RUST_RENDERER_DIR DXC_MACOS_NATIVE_LIB DXC_LINUX_NATIVE_LIB
 unset DXC_WINDOWS_NATIVE_LIB DXC_WINDOWS_CRT RUSTFLAGS CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS
 # The Kotlin/Native renderer cannot close its own window, so the self-check ends the
 # process once the frames are in.
@@ -149,8 +149,6 @@ if [[ "$os" == Windows ]]; then
         "The ICU data is to be inside the renderer's object, not beside it."
     DXC_WINDOWS_NATIVE_LIB="$(cygpath -w "$kit")"
     export DXC_WINDOWS_NATIVE_LIB
-    # A hosted runner has no card: Windows' software adapter draws instead.
-    export DXC_D3D12_WARP="${DXC_D3D12_WARP:-1}"
 fi
 
 # What every system the application may name lives under. Anything else is a file that
@@ -224,14 +222,14 @@ check_libraries() {
                 failures=$((failures + 1))
             }
         done < <(otool -L "$binary" | tail -n +2 | awk '{ print $1 }')
-        if otool -l "$binary" | grep -q LC_RPATH; then
+        if otool -l "$binary" | grep >/dev/null -c LC_RPATH; then
             echo "      the executable carries an rpath, so it expects something beside it" >&2
             failures=$((failures + 1))
         fi
     else
         echo "-- readelf -d $(basename "$binary") (NEEDED, RPATH, RUNPATH)"
         readelf -d "$binary" | grep -E '\((NEEDED|RPATH|RUNPATH)\)' || true
-        if readelf -d "$binary" | grep -qE '\((RPATH|RUNPATH)\)'; then
+        if readelf -d "$binary" | grep >/dev/null -cE '\((RPATH|RUNPATH)\)'; then
             echo "      the executable carries a search path, so it expects something beside it" >&2
             failures=$((failures + 1))
         fi
@@ -350,7 +348,9 @@ report() {
 
 binary="$(build default "")"
 [[ -x "$binary" ]] || fail "the build produced no $binary"
-[[ "$os" == Windows ]] || ls "$scratch/cache/renderer"/v"$crate_version"/* >/dev/null 2>&1 ||
+# The build keeps an unpacked renderer under the schema it was built from, not under the
+# crate version, so that is where the artifact has to have landed.
+[[ "$os" == Windows ]] || ls "$scratch/cache/renderer"/schema-*/* >/dev/null 2>&1 ||
     fail "the build did not unpack the artifact into $scratch/cache/renderer" \
         "It found a renderer somewhere else, so this did not test the artifact."
 check_libraries "$binary"

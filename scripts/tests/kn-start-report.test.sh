@@ -126,11 +126,21 @@ fi
 # And each says all three, where the window, the scene and a frame come into being.
 tests_run=$((tests_run + 1))
 said=""
-for source in renderer/macos/src/MacosRenderer.kt renderer/linux/src/LinuxWindow.kt; do
-    for call in 'WindowStartReport.windowOpened(' 'WindowStartReport.sceneCreated(' 'WindowStartReport.frameDrawn('; do
-        grep -qF "$call" "$repo_root/$source" || said+=$'\n'"  $source does not call $call"
+names() {
+    local source="$1" call
+    shift
+    for call in "$@"; do
+        grep -qF "$call" "$repo_root/$source" || said+=$'\n'"  $source does not name $call"
     done
-done
+}
+names renderer/linux/src/LinuxWindow.kt \
+    'WindowStartReport.windowOpened(' 'WindowStartReport.sceneCreated(' 'WindowStartReport.frameDrawn('
+# macOS says them in one function, which takes the frame's line as a parameter, and both ways
+# it opens a window have to call it.
+names renderer/macos/src/MacosMultiWindow.kt \
+    'WindowStartReport.windowOpened(' 'WindowStartReport.sceneCreated(' 'WindowStartReport::frameDrawn' \
+    ' reportWindowStart(window, '
+names renderer/macos/src/MacosRenderer.kt ' reportWindowStart(window, '
 if [[ -n "$said" ]]; then
     failed nfr14_kn_renderers_report_each_start_line "$said"
 else

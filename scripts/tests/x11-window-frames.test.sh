@@ -56,7 +56,7 @@ absent 'Thread\.sleep' "$loop_file" \
 # these is a defect that has been found on that one: a window that hears nothing, a list
 # whose rows are fetched on a thread with no Host, a screen redrawn sixty times a second
 # while an input method is trying to reach the process, a tree nobody was told about.
-for call in 'work.runPending()' 'scene.hasInvalidations()' 'semantics.pushIfChanged(scene.density.density, afterDrawing'; do
+for call in 'work.runPending()' '.needsFrame()' 'semantics.pushIfChanged(scene.density.density, afterDrawing'; do
     grep -Fq "$call" "$model_file" ||
         fail "AppKitWindow.kt no longer does '$call', so this test is comparing against nothing"
     grep -Fq "$call" "$loop_file" || fail "the X11 loop does not do '$call' per frame"
@@ -97,7 +97,7 @@ grep -Fq 'X11Upcalls.clearFramePainter' "$loop_file" ||
 upcalls_class="$(sed -n 's/^package \([a-z.]*\)$/\1/p' "$callback_file").X11Upcalls"
 grep -Fq 'X11Upcalls::class.java' "$callback_file" ||
     fail "the entry point is not made from the table's class literal"
-if grep -v '^ *\*\|^ */\*\|^ *//' "$callback_file" | grep -Fq 'Class.forName'; then
+if grep -v '^ *\*\|^ */\*\|^ *//' "$callback_file" | grep >/dev/null -Fc 'Class.forName'; then
     fail "the entry point is looked up by name at run time"
 fi
 grep -Fq -- "--initialize-at-build-time=$upcalls_class" "$build_script" ||
@@ -142,7 +142,7 @@ for symbol in dxc_native_window_open dxc_native_window_size dxc_native_frame_beg
               dxc_native_frame_end dxc_native_poll_event dxc_native_pump \
               dxc_native_window_closed dxc_native_set_cursor \
               dxc_native_set_frame_callback dxc_native_wake dxc_native_window_origin \
-              dxc_native_window_focused dxc_native_ime_reset dxc_native_resize_serial \
+              dxc_native_ime_reset dxc_native_resize_serial \
               dxc_native_window_server_size dxc_native_debug_resize; do
     grep -Eq "^(void|int32_t|int64_t) $symbol\(" "$window_source" ||
         fail "x11_window.c does not define $symbol"

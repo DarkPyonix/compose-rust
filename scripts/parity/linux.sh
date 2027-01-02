@@ -97,7 +97,7 @@ else
     else
         row min_size "FAIL expected 300 by 260, the manager was told '${min_hint:-nothing}'"
     fi
-    if bounded xprop -id "$window" _NET_WM_ICON 2>/dev/null | grep -q 'CARDINAL'; then
+    if bounded xprop -id "$window" _NET_WM_ICON 2>/dev/null | grep >/dev/null -c 'CARDINAL'; then
         row icon present
     else
         row icon absent

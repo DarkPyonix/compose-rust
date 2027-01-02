@@ -17,7 +17,7 @@ check true "a workflow the shell tests read" .github/workflows/test-native-rende
 check true "static-renderer workflow" .github/workflows/static-renderer.yml
 check false "a path with spaces under docs" "docs/a file with spaces.md"
 check true "a quoted non-ASCII name git could not print plainly" '"docs/\303\244.md"'
-check false "Windows renderer files" renderer/windows/src/Main.kt renderer/desktop/scripts/build-windows.sh scripts/check-windows-consumer.sh
+check false "Windows renderer files" renderer/windows/src/Main.kt renderer/desktop/scripts/build-windows.sh renderer/desktop/scripts/test-windows.sh renderer/desktop/scripts/windows-konan.sh scripts/check-windows-consumer.sh
 check true "test.yml itself" .github/workflows/test.yml
 check true "the reusable fork workflow" .github/workflows/fork-desktop-modules.yml
 check true "a CI script (the shell suite tests it on macOS)" .github/scripts/package-static-renderer.sh

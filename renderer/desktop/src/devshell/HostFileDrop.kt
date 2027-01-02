@@ -59,28 +59,77 @@ internal fun Modifier.desktopFileDrop(node: Node, dispatcher: EventDispatcher): 
     if (node.widget != WidgetKind.FileDropTarget) return this
 
     val entered = node.handler(PropertyKind.OnFilesEntered)
+    val left = node.handler(PropertyKind.OnFilesLeft)
     val dropped = node.handler(PropertyKind.OnFilesDropped)
-    val target = remember(node.id, entered, dropped, dispatcher) {
+    val target = remember(node.id, entered, left, dropped, dispatcher) {
+        val presence = FileDropPresence(node.id, entered, left, dropped, dispatcher)
         object : DragAndDropTarget {
-            override fun onEntered(event: DragAndDropEvent) {
-                if (entered != null) {
-                    dispatcher.dispatch(HostEvent.FilesEntered(node.id, entered))
-                }
-            }
+            override fun onEntered(event: DragAndDropEvent) = presence.entered()
 
-            override fun onDrop(event: DragAndDropEvent): Boolean {
-                val handler = dropped ?: return false
-                val paths = event.filePaths() ?: return false
-                if (paths.isEmpty()) return false
-                dispatcher.dispatch(HostEvent.FilesDropped(node.id, handler, joinPaths(paths)))
-                return true
-            }
+            override fun onExited(event: DragAndDropEvent) = presence.exited()
+
+            override fun onDrop(event: DragAndDropEvent): Boolean =
+                presence.dropped(event.filePaths())
+
+            override fun onEnded(event: DragAndDropEvent) = presence.ended()
         }
     }
     return dragAndDropTarget(
         shouldStartDragAndDrop = { event -> event.carriesFiles() },
         target = target,
     )
+}
+
+/**
+ * Whether files are over one drop target, and what it has been told about them.
+ *
+ * The toolkit reports a target being left, a drop on it and the end of the whole drag as
+ * separate calls, and which of them arrive depends on how the drag ended: a drop that was
+ * taken, a drop that was refused, a move out of the window, a cancelled drag. This keeps
+ * the promise the Host relies on whatever the order: every entry is followed by exactly
+ * one leave or one drop, never both and never neither.
+ */
+internal class FileDropPresence(
+    private val nodeId: Int,
+    private val enteredHandler: Long?,
+    private val leftHandler: Long?,
+    private val droppedHandler: Long?,
+    private val dispatcher: EventDispatcher,
+) {
+    private var over = false
+
+    /** Files came over the target. */
+    fun entered() {
+        if (over) return
+        over = true
+        enteredHandler?.let { dispatcher.dispatch(HostEvent.FilesEntered(nodeId, it)) }
+    }
+
+    /** Files moved off the target, out of the window, or the drag was cancelled over it. */
+    fun exited() {
+        if (!over) return
+        over = false
+        leftHandler?.let { dispatcher.dispatch(HostEvent.FilesLeft(nodeId, it)) }
+    }
+
+    /**
+     * Files were let go over the target, with their [paths], or null where what was let
+     * go turned out not to be files. Answers whether the target took them. Files it did not
+     * take left it instead.
+     */
+    fun dropped(paths: List<String>?): Boolean {
+        val handler = droppedHandler
+        if (handler == null || paths.isNullOrEmpty()) {
+            exited()
+            return false
+        }
+        over = false
+        dispatcher.dispatch(HostEvent.FilesDropped(nodeId, handler, joinPaths(paths)))
+        return true
+    }
+
+    /** The drag is over, however it ended. Files still counted as over the target left it. */
+    fun ended() = exited()
 }
 
 /** Whether what is being dragged is files rather than text or anything else. */

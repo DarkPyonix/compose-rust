@@ -51,7 +51,12 @@ WebAssembly.Module = function (bytes, ...rest) {
   sizes.set(module, byteLength(bytes));
   return module;
 };
-WebAssembly.Instance = function (module, imports) {
+// Chromium limits only the synchronous constructor. Its static readers stay as they are,
+// and the loader reads a compiled module's imports through one of them.
+WebAssembly.Module.imports = Original.Module.imports;
+WebAssembly.Module.exports = Original.Module.exports;
+WebAssembly.Module.customSections = Original.Module.customSections;
+WebAssembly.Instance =function (module, imports) {
   if ((sizes.get(module) ?? 0) > LIMIT) {
     throw new RangeError('WebAssembly.Instance is disallowed on the main thread, if the ' +
       'buffer size is larger than 8MB. Use WebAssembly.instantiate.');

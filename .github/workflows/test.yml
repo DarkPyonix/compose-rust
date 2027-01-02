@@ -18,23 +18,44 @@
 name: Test
 
 on:
-  workflow_call: {}
+  workflow_call:
+    inputs:
+      part:
+        # all: every job here except the Rust checks on Apple silicon. rust_apple_silicon: those
+        # checks and nothing else, which ci.yml runs before a version is published.
+        type: string
+        default: all
 
 permissions:
   contents: read
 
 env:
+  # Maven Central answers a runner's shared address "429 Too Many Requests" for minutes.
+  # The Kotlin toolchain (Amper) takes its Maven Central URL from this variable, for what it
+  # fetches for itself (the compiler, build tools, compiler plugins, the Kotlin/Native
+  # distribution) and for the Central it adds to every module, so all of it comes from
+  # Google's mirror of Central instead (scripts/tests/amper-central-mirror.test.sh).
+  KOTLIN_DEFAULT_MAVEN_CENTRAL_URL: https://maven-central.storage-download.googleapis.com/maven2
+
   CARGO_TERM_COLOR: always
   # Keep the cache small and the link step quick; CI never needs a debugger.
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"
+  # The one Rust version every job here builds with. The compile-fail fixtures under
+  # compose-rust/macros/tests compare rustc's error text word for word, and that text
+  # changes between releases, so "stable" would fail them on a day nobody touched the
+  # code. To move it: change this line, run the fixtures with TRYBUILD=overwrite on that
+  # version, read every .stderr that changed, and commit them in the same change.
+  RUST_TOOLCHAIN: "1.100.0"
 
 jobs:
   changed:
-    # Decides whether the macOS jobs run. Hosted macOS runners are the scarce ones (five at a
-    # time), so a change that no macOS job can be affected by, such as documents or the
-    # Windows renderer's own files, leaves them out. The rule is .github/scripts/needs-macos.sh
-    # and it fails open: any doubt, an error here, or an event other than a pull request
+    # Decides whether the macOS jobs run. Hosted macOS runners are the scarce ones, and the
+    # arm64 ones most of all: jobs have waited hours for one and been cancelled. So a job is on
+    # macos-15-intel unless it runs an arm64 program (scripts/tests/macos-runners.test.sh), and a
+    # change that no macOS job can be affected by, such as documents or the Windows renderer's
+    # own files, leaves them all out. The rule is .github/scripts/needs-macos.sh and it fails
+    # open: any doubt, an error here, or an event other than a pull request
     # (a manual run) runs all of them. A job left out is reported as skipped, which a required
     # check accepts, and the Linux and Windows jobs always run.
     name: Decide whether macOS jobs run
@@ -69,20 +90,24 @@ jobs:
         # the matrices themselves. Anything but an explicit macos=false keeps them.
         env:
           MACOS: ${{ steps.decide.outputs.macos }}
+          PART: ${{ inputs.part }}
         run: |
           kotlin='{"include":[
-            {"platform":"jvm","runs-on":"macos-latest","test":true},
+            {"platform":"jvm","runs-on":"macos-15-intel","test":true},
             {"platform":"iosSimulatorArm64","runs-on":"macos-latest","test":true},
-            {"platform":"iosArm64","runs-on":"macos-latest","test":false},
-            {"platform":"wasmJs","runs-on":"ubuntu-latest","test":false},
+            {"platform":"iosArm64","runs-on":"macos-15-intel","test":false},
+            {"platform":"wasmJs","runs-on":"ubuntu-latest","test":true},
             {"platform":"android","runs-on":"ubuntu-latest","test":true}]}'
           if [[ "$MACOS" == "false" ]]; then
             os='["ubuntu-latest"]'
-            kotlin="$(jq -c '.include |= map(select(.["runs-on"] != "macos-latest"))' <<< "$kotlin")"
+            kotlin="$(jq -c '.include |= map(select(.["runs-on"] | startswith("macos-") | not))' <<< "$kotlin")"
           else
-            os='["macos-latest","ubuntu-latest"]'
+            os='["macos-15-intel","ubuntu-latest"]'
             kotlin="$(jq -c . <<< "$kotlin")"
           fi
+          # What people run is nearly always Apple silicon, so its Rust checks run before a
+          # version is published, and the Intel ones on every other run.
+          [[ "$PART" != rust_apple_silicon ]] || os='["macos-latest"]'
           echo "os=$os" >> "$GITHUB_OUTPUT"
           echo "kotlin=$kotlin" >> "$GITHUB_OUTPUT"
           cat "$GITHUB_OUTPUT"
@@ -94,16 +119,33 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macos-latest is Apple silicon, which is the platform SPEC PR-8
-        # describes and the one the benchmark baseline was measured on.
+        # An Intel Mac, because the arm64 ones are scarce, and Apple silicon before a version is
+        # published (`part`). No renderer is published for Intel, so there this links the
+        # stand-in below. An executable with the real macOS renderer in it is checked on Apple
+        # silicon by test-native-renderer.yml.
         os: ${{ fromJSON(needs.changed.outputs.os) }}
     steps:
       - uses: actions/checkout@v4
 
+      - uses: ./.github/actions/maven-mirror
+
+      - name: Measure what macOS takes back of freed memory
+        # The renderer asks for it when an application is idle. This job is the one that runs on
+        # the oldest and on the newest macOS there is a runner for.
+        if: runner.os == 'macOS'
+        run: |
+          clang -O2 -Wall -Werror .github/scripts/macos-malloc-relief.c -o "$RUNNER_TEMP/malloc-relief"
+          {
+            echo "### malloc_zone_pressure_relief on macOS $(sw_vers -productVersion), $(uname -m)"
+            for case in 0 1 2 3; do "$RUNNER_TEMP/malloc-relief" "$case"; done
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Install the pinned Rust toolchain
         run: |
-          rustup toolchain install stable --profile minimal --component rustfmt,clippy
-          rustup default stable
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt,clippy
+          rustup default "$RUST_TOOLCHAIN"
+          # check.sh lints the Android and browser shims, and fails in CI without these.
+          rustup target add aarch64-linux-android wasm32-unknown-unknown
           rustc --version
           cargo --version
 
@@ -116,9 +158,9 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: cargo-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
-            cargo-${{ runner.os }}-
+            cargo-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Install the Linux renderer's link libraries
         # The published Linux renderer is a static archive that leaves X11, GL, fontconfig
@@ -126,7 +168,7 @@ jobs:
         # development packages. The runner image does not carry them.
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
+          bash .github/scripts/apt-update.sh
           sudo apt-get install -y libx11-dev libxext-dev libgl-dev libfontconfig1-dev libfreetype-dev
 
       - name: Use a renderer generated from this tree's schema
@@ -153,6 +195,24 @@ jobs:
           DXC_SKIP_KOTLIN: '1'
         run: ./scripts/check.sh
 
+      - name: Test the Host with the web view API
+        # The `webview` feature is off by default, so the gate above never builds the
+        # `WebView` widget, its handle or its answers. This runs the crate's tests with it on.
+        #
+        # A build with the feature asks for the renderer built with web content, so the
+        # stand-in above, when there is one, is the wrong kind and the build script refuses
+        # it. The question is asked again for this kind, without the stand-in in the way,
+        # and a stand-in of this kind is linked on the same terms.
+        run: |
+          stand_in="$(env -u COMPOSE_RUST_RENDERER_DIR ./scripts/stand-in-renderer.sh --webview --if-refused target/stand-in-renderer-webview)"
+          [[ -z "$stand_in" ]] || export "$stand_in"
+          cargo test -p compose-rust --features webview
+
+      - name: Check the Host for the browser with DOM calls
+        # `web-dom` compiles only for wasm32: its web-sys calls are behind the target, so a
+        # native build never sees them break.
+        run: cargo check -p compose-rust --target wasm32-unknown-unknown --features web-dom
+
       - name: Save cargo registry and build artifacts (not from a pull request)
         if: github.event_name != 'pull_request' && steps.cache-1.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
@@ -164,7 +224,83 @@ jobs:
             target
           key: ${{ steps.cache-1.outputs.cache-primary-key }}
 
+  rust-windows:
+    if: inputs.part == 'all'
+    name: Run the Rust tests (windows-latest)
+    # The whole workspace's tests on Windows, which no other job runs there. Nothing here draws,
+    # so the crate's mock renderer stands in and no renderer has to be found.
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check symbolic links out as links
+        # Git for Windows checks them out as small text files unless told otherwise.
+        run: |
+          git config --global core.symlinks true
+          git config --global core.longpaths true
+
+      - uses: actions/checkout@v4
+
+      - name: Install the pinned Rust toolchain
+        # rustfmt, because the generators format the Rust they write and two tests compare it.
+        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt && rustup default "$RUST_TOOLCHAIN"
+
+      - name: Fetch the design systems the token test reads
+        run: ./scripts/fetch-design-systems.sh
+
+      - name: Run every test
+        run: cargo test --workspace --no-fail-fast --features compose-rust/mock-renderer
+
+  bench:
+    if: inputs.part == 'all'
+    # The benchmark workspaces under compose-rust/benches/ are cargo workspaces of their own,
+    # so the Rust job above never formats, lints or tests them. A job of its own keeps the
+    # Rust job as long as it was and names the bench when it is the bench that fails.
+    #
+    # Linux only: the bench code has nothing platform specific, and these crates build with
+    # compose-rust's mock-renderer feature, so no renderer and no link library is needed.
+    # Nothing is measured here; timings on a shared runner mean nothing.
+    name: Check the bench workspaces
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the pinned Rust toolchain
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt,clippy
+          rustup default "$RUST_TOOLCHAIN"
+
+      - name: Cache cargo registry and the bench build artifacts
+        id: cache-bench
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            compose-rust/benches/*/target
+          key: cargo-bench-${{ runner.os }}-${{ hashFiles('compose-rust/benches/*/Cargo.lock') }}
+          restore-keys: |
+            cargo-bench-${{ runner.os }}-
+
+      - name: Format, lint and test each bench workspace
+        run: ./.github/scripts/check-bench-workspaces.sh
+
+      - name: Save cargo registry and the bench build artifacts (not from a pull request)
+        if: github.event_name != 'pull_request' && steps.cache-bench.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            compose-rust/benches/*/target
+          key: ${{ steps.cache-bench.outputs.cache-primary-key }}
+
   generated:
+    if: inputs.part == 'all'
     # The generated files, regenerated from this tree's schema and compared with what is
     # checked in. The Rust gate's staleness tests say that a file is stale; this says what
     # it should be, and keeps the regenerated copies as an artifact, so a change can be
@@ -180,13 +316,14 @@ jobs:
 
       - name: Install the pinned Rust toolchain
         run: |
-          rustup toolchain install stable --profile minimal --component rustfmt
-          rustup default stable
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt
+          rustup default "$RUST_TOOLCHAIN"
 
       - name: Regenerate from the schema
         run: |
           cargo run -p compose-rust --no-default-features --bin codegen
           ./scripts/stage-android-kotlin.sh
+          ./scripts/renderer-tree.sh
 
       - name: Keep what changed
         id: changed
@@ -217,12 +354,14 @@ jobs:
           exit 1
 
   fork-desktop:
+    if: inputs.part == 'all'
     # The renderer's desktop module asks for the fork's Compose and skiko-awt by version, and
     # nobody publishes those but this repository's own build.
     name: Build the Compose fork's desktop modules
     uses: ./.github/workflows/fork-desktop-modules.yml
 
   kotlin:
+    if: inputs.part == 'all'
     needs: [fork-desktop, changed]
     # One job per platform, not one job for all of them.
     #
@@ -240,15 +379,20 @@ jobs:
     # can be affected. What each leg is, and why:
     #   jvm                 the desktop module and every UI test; macOS because it is the primary
     #                       platform and the one the Compose desktop tests are written against.
+    #                       An Intel Mac: the Kotlin is the same, and Skia has an Intel build.
     #   iosSimulatorArm64   Kotlin/Native; compiles the iOS renderer, which shares its
     #                       interpreter sources with the desktop one through symlinks, and runs
     #                       the protocol codec tests on it.
     #   iosArm64            the device slice, linked and never run: running it needs a signed
-    #                       app on real hardware. It proves the arm64 slice still compiles.
-    #   wasmJs              compiled, not run: a browser test loads skiko's wasm module, and on
-    #                       this runner it arrives truncated, which aborts before any test
-    #                       starts. WebBoundaryTest would need that fixed and
-    #                       web/scripts/build-host.sh run first.
+    #                       app on real hardware. It proves the arm64 slice still compiles, which
+    #                       an Intel Mac does as well.
+    #   wasmJs              built and tested on Linux, against a Host built by
+    #                       web/scripts/build-host.sh. skiko's wasm module once reached the test
+    #                       page truncated: the app bundle and the test bundle unpacked it into
+    #                       the same directory at the same time. The bundles are now built one
+    #                       at a time, and a step checks every copy of skiko.wasm before testing.
+    #                       The tests run in Google Chrome through web/browser-tests/run.mjs,
+    #                       because the toolchain's runner only launches open-source Chromium.
     #   android             built and tested on Linux.
     name: Build and test the renderer (${{ matrix.platform }})
     runs-on: ${{ matrix.runs-on }}
@@ -258,20 +402,38 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Cache the Kotlin toolchain, konan and Maven dependencies
+      - uses: ./.github/actions/maven-mirror
+
+      - name: Work out Amper's cache
+        id: amper
+        uses: ./.github/actions/amper-cache
+
+      - name: Restore Amper's toolchain and downloads
+        # Before the first Amper call, so a warm run fetches nothing from Maven Central.
+        id: amper-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.amper.outputs.dir }}
+          key: ${{ steps.amper.outputs.key }}
+          restore-keys: ${{ steps.amper.outputs.prefix }}
+
+      - name: Cache konan and the Maven dependencies
         id: cache-2
         # Keyed on the platform as well as the inputs, so each job carries only what it
         # actually downloads instead of every job restoring every toolchain.
         uses: actions/cache/restore@v4
         with:
           path: |
-            ~/Library/Caches/JetBrains/Kotlin
-            ~/.cache/JetBrains/Kotlin
             ~/.konan
             ~/.m2/repository
-          key: kotlin-${{ matrix.platform }}-${{ runner.os }}-${{ hashFiles('renderer/**/module.yaml', 'renderer/libs.versions.toml', 'renderer/kotlin') }}
+          key: kotlin-${{ matrix.platform }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('renderer/**/module.yaml', 'renderer/libs.versions.toml', 'renderer/kotlin') }}
           restore-keys: |
-            kotlin-${{ matrix.platform }}-${{ runner.os }}-
+            kotlin-${{ matrix.platform }}-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Select the Xcode with the iOS 26 SDK (Intel)
+        # The Intel image's default is 16.4, whose SDKs lack what the AppKit and UIKit code uses.
+        if: ${{ matrix.runs-on == 'macos-15-intel' }}
+        run: sudo xcode-select -s /Applications/Xcode_26.3.app && xcodebuild -version
 
       - name: Take the Compose fork's desktop modules
         if: matrix.platform == 'jvm'
@@ -286,6 +448,19 @@ jobs:
         if: matrix.platform == 'jvm'
         run: ./renderer/scripts/publish-window.sh
 
+      - name: Install the pinned Rust toolchain and the wasm target
+        # The web tests load the Host beside the test page, and WebBoundaryTest fails when it
+        # is missing. build-host.sh puts it in web/testResources, which the test bundle
+        # copies, so it is built before the bundles are.
+        if: matrix.platform == 'wasmJs'
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
+          rustup default "$RUST_TOOLCHAIN"
+
+      - name: Build the Host for the web tests
+        if: matrix.platform == 'wasmJs'
+        run: ./renderer/web/scripts/build-host.sh
+
       - name: Build the web app bundle on its own first
         # The toolchain (Kotlin CLI 0.13.0-dev-4399) unpacks skiko's wasm runtime into one
         # fixed directory, renderer/build/temp/skiko-js-wasm-runtime, for every wasm bundle
@@ -293,31 +468,75 @@ jobs:
         # and each one deletes and recreates the same files there, so one of them fails
         # with FileAlreadyExistsException (#494). Building the app bundle alone first leaves
         # it up to date, so the build below only runs the test bundle and nothing races.
+        # Through retry-resolution.sh: Amper fetches the dependencies here, and a repository that
+        # answers "not found" for a moment runs the build again instead of failing the job.
         if: matrix.platform == 'wasmJs'
         working-directory: renderer
-        run: ./kotlin task :web:buildWasmJsAppWasmJsDebug
+        env:
+          DXC_RETRY_LOG: ${{ runner.temp }}/retry-resolution.log
+        run: ./scripts/retry-resolution.sh ./kotlin task :web:buildWasmJsAppWasmJsDebug
 
       - name: Build the renderer
         working-directory: renderer
-        run: ./kotlin build -p ${{ matrix.platform }}
+        env:
+          DXC_RETRY_LOG: ${{ runner.temp }}/retry-resolution.log
+        run: ./scripts/retry-resolution.sh ./kotlin build -p ${{ matrix.platform }}
+
+      - name: Check that every bundle carries the same, whole skiko.wasm
+        # The truncated module that used to abort the browser tests before any test started
+        # came from the two bundle tasks rewriting skiko's runtime at once. Should that come
+        # back, this names it here instead of as a page that never loads.
+        if: matrix.platform == 'wasmJs'
+        run: |
+          mapfile -t copies < <(find renderer/build -name skiko.wasm -type f -not -path '*/skiko-js-wasm-runtime/*')
+          if (( ${#copies[@]} < 2 )); then
+            echo "expected skiko.wasm in the app bundle and the test bundle, found: ${copies[*]:-none}" >&2
+            exit 1
+          fi
+          for copy in "${copies[@]}"; do
+            ls -l "$copy"
+            [[ "$(head -c 4 "$copy" | od -An -tx1 | tr -d ' ')" == 0061736d ]] || { echo "$copy is not a wasm module" >&2; exit 1; }
+            cmp "${copies[0]}" "$copy" || { echo "$copy differs from ${copies[0]}" >&2; exit 1; }
+          done
+
+      - name: Run the web tests in Google Chrome
+        # Not `kotlin test -p wasmJs`: the toolchain launches Playwright's open-source Chromium
+        # and has no setting for another browser, and Chromium cannot decode H.264, which the
+        # media tests need. test-in-chrome.sh opens the test bundle the build above made, with
+        # the page the toolchain generated, in the runner's Google Chrome (Playwright channel
+        # chrome), through web/browser-tests/run.mjs. test-boundary.sh runs the same locally.
+        # The harness fails on a failed test, on no tests, on a page error and on a timeout,
+        # and checks that the browser is Google Chrome.
+        if: matrix.platform == 'wasmJs'
+        run: ./renderer/web/scripts/test-in-chrome.sh
 
       - name: Test the renderer
-        if: matrix.test
+        # The wasmJs leg runs its tests in Google Chrome in the step above.
+        if: matrix.test && matrix.platform != 'wasmJs'
         working-directory: renderer
-        run: ./kotlin test -p ${{ matrix.platform }}
+        env:
+          DXC_RETRY_LOG: ${{ runner.temp }}/amper-test-retry.log
+        run: ./scripts/retry-resolution.sh ./kotlin test -p ${{ matrix.platform }}
 
-      - name: Save the Kotlin toolchain, konan and Maven dependencies (not from a pull request)
+      - name: Save konan and the Maven dependencies (not from a pull request)
         if: github.event_name != 'pull_request' && steps.cache-2.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: |
-            ~/Library/Caches/JetBrains/Kotlin
-            ~/.cache/JetBrains/Kotlin
             ~/.konan
             ~/.m2/repository
           key: ${{ steps.cache-2.outputs.cache-primary-key }}
 
+      - name: Keep Amper's toolchain and downloads for the next run
+        # Saved even when a step above failed: what Amper fetched before it is still good.
+        if: always() && github.event_name != 'pull_request' && steps.amper-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.amper.outputs.dir }}
+          key: ${{ steps.amper-cache.outputs.cache-primary-key }}
+
   shell:
+    if: inputs.part == 'all'
     needs: changed
     name: Run the shell script tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -334,8 +553,11 @@ jobs:
       - name: Install the pinned Rust toolchain
         # consumer-crate.test.sh builds a crate that depends on compose-rust, to check
         # that an application with no build script of its own links, loads the renderer
-        # and starts.
-        run: rustup toolchain install stable --profile minimal && rustup default stable
+        # and starts. setup-check.test.sh runs scripts/setup-check.sh for real, which
+        # requires rustfmt and clippy because scripts/check.sh runs both. The runner's
+        # preinstalled stable carried them; a fresh minimal install of the pinned version
+        # does not, so they are named here.
+        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt,clippy && rustup default "$RUST_TOOLCHAIN"
 
       - name: Install the Linux renderer's link libraries
         # The published Linux renderer is a static archive that leaves X11, GL, fontconfig
@@ -343,8 +565,13 @@ jobs:
         # development packages. The runner image does not carry them.
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
+          bash .github/scripts/apt-update.sh
           sudo apt-get install -y libx11-dev libxext-dev libgl-dev libfontconfig1-dev libfreetype-dev
+
+      - name: Select the Xcode with the iOS 26 SDK (Intel)
+        # The Intel image's default is 16.4, whose SDKs lack what the AppKit and UIKit code uses.
+        if: ${{ matrix.os == 'macos-15-intel' }}
+        run: sudo xcode-select -s /Applications/Xcode_26.3.app && xcodebuild -version
 
       - name: Install the wasm target
         # web-host-imports.test.sh builds the Host as a wasm module and compares what it
@@ -352,12 +579,42 @@ jobs:
         # dependency that added an import would reach a browser before anyone noticed.
         run: rustup target add wasm32-unknown-unknown
 
+      - name: Read the wasm-bindgen version Cargo.lock pins
+        id: wasm-bindgen
+        run: echo "version=$(renderer/web/scripts/wasm-bindgen-cli.sh version)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the wasm-bindgen CLI
+        id: cache-wasm-bindgen
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/bin/wasm-bindgen
+            ~/.cargo/bin/wasm-bindgen-test-runner
+            ~/.cargo/bin/wasm2es6js
+          key: wasm-bindgen-cli-${{ runner.os }}-${{ runner.arch }}-${{ steps.wasm-bindgen.outputs.version }}
+
+      - name: Install the wasm-bindgen CLI
+        # build-host.sh runs it on a Host that makes DOM calls through web-sys, and refuses a
+        # CLI whose version differs from the wasm-bindgen crate in Cargo.lock.
+        if: steps.cache-wasm-bindgen.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version "${{ steps.wasm-bindgen.outputs.version }}" --locked
+
+      - name: Save the wasm-bindgen CLI (not from a pull request)
+        if: github.event_name != 'pull_request' && steps.cache-wasm-bindgen.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/bin/wasm-bindgen
+            ~/.cargo/bin/wasm-bindgen-test-runner
+            ~/.cargo/bin/wasm2es6js
+          key: ${{ steps.cache-wasm-bindgen.outputs.cache-primary-key }}
+
       - name: Install patchelf
         # The same test bundles that application the way one that ships would, which means
         # rewriting the executable's DT_NEEDED entry. Without patchelf it says so and skips
         # that half rather than passing quietly.
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y patchelf
+        run: bash .github/scripts/apt-update.sh && sudo apt-get install -y patchelf
 
       - name: Run scripts/tests
         # the release sync script and scripts/install-nik.sh carry their own
@@ -382,6 +639,7 @@ jobs:
           fi
 
   shell-windows:
+    if: inputs.part == 'all'
     # The Windows renderer build runs the fork fetch scripts under Git Bash, which rewrites
     # path-like arguments before git sees them. The rest of the shell suite assumes a Unix
     # system, so only the tests about what Git Bash does run here.
@@ -400,13 +658,14 @@ jobs:
         run: bash scripts/tests/publish-window-windows-tools.test.sh
 
   packaging:
+    if: inputs.part == 'all'
     name: Check the crates.io package
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
       - name: Install the pinned Rust toolchain
-        run: rustup toolchain install stable --profile minimal && rustup default stable
+        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal && rustup default "$RUST_TOOLCHAIN"
 
       # Guards the distribution plan: the Host crate must stay publishable as a
       # plain crate while the ~85MB renderer ships as a release artifact.
@@ -434,7 +693,7 @@ jobs:
         # development packages. The runner image does not carry them.
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
+          bash .github/scripts/apt-update.sh
           sudo apt-get install -y libx11-dev libxext-dev libgl-dev libfontconfig1-dev libfreetype-dev
 
       - name: Use a renderer generated from this tree's schema

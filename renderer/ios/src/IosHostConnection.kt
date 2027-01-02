@@ -18,6 +18,9 @@ import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.usePinned
 import dev.darkpyonix.composerust.protocol.HostEvent
 import dev.darkpyonix.composerust.protocol.Mutation
+import dev.darkpyonix.composerust.protocol.NestedScrollPhase
+import dev.darkpyonix.composerust.protocol.NestedScrollPointer
+import dev.darkpyonix.composerust.protocol.NestedScrollSource
 import dev.darkpyonix.composerust.protocol.Protocol
 import dev.darkpyonix.composerust.runtime.HostConnection
 
@@ -63,8 +66,30 @@ class IosHostConnection : HostConnection {
         }
     }
 
-    override fun dispatchEvent(event: HostEvent, onMutation: (Mutation) -> Unit): Long {
-        val length = events.encode(event)
+    override fun dispatchEvent(event: HostEvent, onMutation: (Mutation) -> Unit): Long =
+        sendEncoded(events.encode(event), event, onMutation)
+
+    /** [dispatchEvent] for a nested scroll step, encoded from its fields with no event object. */
+    override fun dispatchNestedScroll(
+        nodeId: Int,
+        handlerId: Long,
+        phase: NestedScrollPhase,
+        source: NestedScrollSource,
+        pointerType: NestedScrollPointer,
+        availableX: Float,
+        availableY: Float,
+        consumedX: Float,
+        consumedY: Float,
+        onMutation: (Mutation) -> Unit,
+    ): Long {
+        val length = events.encodeNestedScroll(
+            nodeId, handlerId, phase, source, pointerType, availableX, availableY, consumedX, consumedY,
+        )
+        return sendEncoded(length, null, onMutation)
+    }
+
+    /** Sends the event already encoded in `events`, `length` bytes of it. [event] names it in an error. */
+    private fun sendEncoded(length: Int, event: HostEvent?, onMutation: (Mutation) -> Unit): Long {
         var result = 0L
         events.backing.usePinned { pinned ->
             memScoped {
@@ -72,6 +97,7 @@ class IosHostConnection : HostConnection {
                 checkStatus(
                     HostSymbols.dispatchEvent(pinned.addressOf(0), length.toUInt(), batch),
                     "dispatch_event",
+                    event,
                 )
                 result = batch.resultField()
                 readBatch(batch, onMutation)
@@ -114,9 +140,9 @@ class IosHostConnection : HostConnection {
     private fun CPointer<ByteVar>.resultField(): Long =
         (this + RESULT_OFFSET)!!.reinterpret<LongVar>()[0]
 
-    private fun checkStatus(status: Int, operation: String) {
+    private fun checkStatus(status: Int, operation: String, event: HostEvent? = null) {
         if (status != STATUS_OK) {
-            throw HostCallException("compose_rust_host_$operation returned $status")
+            throw HostCallException(refusedHostCallMessage(operation, status, event))
         }
     }
 
@@ -175,4 +201,14 @@ private object HostSymbols {
                     "but not found they are missing from the exported symbols: build the " +
                     "Host with -Wl,-export_dynamic.",
             )
+}
+
+/**
+ * What a refused boundary call says. It names the event a refused `dispatch_event` carried,
+ * its kind, node and handler: a bare status says only that some call failed, and an
+ * application that sees two of them at its first frame cannot tell which event to look at.
+ */
+internal fun refusedHostCallMessage(operation: String, status: Int, event: HostEvent?): String {
+    val about = event?.let { " for $it" } ?: ""
+    return "compose_rust_host_$operation returned $status$about"
 }

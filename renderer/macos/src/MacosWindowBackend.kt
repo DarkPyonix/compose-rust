@@ -4,22 +4,25 @@ package dev.darkpyonix.composerust.ui.platform
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableIntStateOf
+import dev.darkpyonix.composerust.runtime.UNNAMED_WINDOW
 import dev.darkpyonix.composerust.runtime.Zoom
 import dev.darkpyonix.composerust.runtime.platformZoomLevelStore
 import dev.darkpyonix.composerust.protocol.ColorScheme
+import dev.darkpyonix.composerust.foundation.MacosOsMenuLoop
 import kotlinx.cinterop.useContents
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.thisisthepy.compose.window.WindowApplication
 import org.thisisthepy.compose.window.contentMinimum
+import org.thisisthepy.compose.window.macos.MacosApplicationLoop
 import org.thisisthepy.compose.window.macos.MacosWindow
 import platform.AppKit.NSApplication
 import platform.AppKit.NSApplicationDelegateProtocol
+import platform.AppKit.NSApplicationTerminateReply
 import platform.AppKit.NSEvent
 import platform.AppKit.NSEventTypeLeftMouseDown
 import platform.Foundation.NSProcessInfo
-import platform.AppKit.NSEventTypeApplicationDefined
 import platform.AppKit.NSScreen
 import platform.AppKit.NSWindow
 import kotlinx.cinterop.ObjCAction
@@ -54,7 +57,6 @@ import platform.darwin.NSObject
 // torn-off window is being dragged. The events a window hears no longer wait for a turn: the
 // window hands them to its scene from its event handlers.
 
-private const val DEFAULT_TITLE = "compose-rust"
 private const val DEFAULT_WIDTH = 520
 private const val DEFAULT_HEIGHT = 360
 
@@ -96,7 +98,8 @@ class MacosSceneFrames {
 
 /**
  * What one window holds for itself rather than for the application: the zoom it is drawn at,
- * and the `Window` node it draws.
+ * the `Window` node it draws, and where its entry menus go up as `NSMenu` ([osMenu], null for
+ * a window with no scene).
  *
  * The zoom is the window's own, so a level set on one node or a shortcut pressed in one window
  * changes that window and no other. The level is saved the one way the application saves it
@@ -105,7 +108,7 @@ class MacosSceneFrames {
  * The node is state because a window the system asked for is opened before the application has
  * a node for it, and is told the node when the application answers ([PlatformWindow.adoptedBy]).
  */
-class MacosWindowSlot(nodeId: Int, val zoom: Zoom) {
+class MacosWindowSlot(nodeId: Int, val zoom: Zoom, val osMenu: MacosOsMenuLoop? = null) {
     private val node = mutableIntStateOf(nodeId)
 
     /** The `Window` node this window draws, 0 while it waits for one. */
@@ -123,9 +126,15 @@ class MacosWindowSlot(nodeId: Int, val zoom: Zoom) {
 typealias MacosSceneContent =
     (config: PlatformWindowConfig, window: MacosWindow, frames: MacosSceneFrames, slot: MacosWindowSlot) -> (@Composable () -> Unit)
 
+/**
+ * [frameDrawn] hears every frame of every window but the ones that only blink a text caret.
+ * It is what the idle heap trim counts its quiet time from, so the trim waits until no window
+ * of the application draws.
+ */
 class MacosWindowBackend(
     private val scene: MacosSceneContent? = null,
     private val makeZoom: () -> Zoom = { Zoom(store = platformZoomLevelStore()) },
+    private val frameDrawn: () -> Unit = { rendererIdleTrimmer.noteActivity() },
 ) : WindowBackend {
     override val supportsMultipleWindows: Boolean get() = true
 
@@ -141,7 +150,7 @@ class MacosWindowBackend(
      * Told of every window this opens, once its scene is set and before the loop draws it:
      * where the multi-window run prints the start report and starts a parity run.
      */
-    var onOpened: ((MacosWindow) -> Unit)? = null
+    internal var onOpened: ((MacosWindow, OpeningFrame) -> Unit)? = null
 
     /**
      * Where the pointer is on the screen and whether its primary button is held. The system's
@@ -163,7 +172,7 @@ class MacosWindowBackend(
         val x = config.x
         val y = config.y
         val created = MacosWindow(
-            name = config.title.ifEmpty { DEFAULT_TITLE },
+            name = config.title.ifEmpty { UNNAMED_WINDOW },
             width = if (config.width > 0f) wholePoints(config.width) else DEFAULT_WIDTH,
             height = if (config.height > 0f) wholePoints(config.height) else DEFAULT_HEIGHT,
             minimumSize = contentMinimum(wholePoints(config.minWidth), wholePoints(config.minHeight)),
@@ -174,21 +183,32 @@ class MacosWindowBackend(
                 unifiedToolbar = chrome.unifiedToolbar,
             ),
             topLeft = if (x != null && y != null) wholePoints(x) to wholePoints(y) else null,
+            transparent = config.backdrop,
         )
+        // Before the content is set, which is when the first frame is drawn.
+        val opening = OpeningFrame(created)
+        config.titleBarHeight?.let { created.setTitleBarHeight(it.toDouble()) }
         val frames = MacosSceneFrames()
-        val slot = MacosWindowSlot(config.nodeId, makeZoom())
+        // Its own menus, anchored in its own pixels, put up between its frames.
+        val osMenu = if (scene != null) MacosOsMenuLoop({ created.window }, created::requestFrame) else null
+        val slot = MacosWindowSlot(config.nodeId, makeZoom(), osMenu)
         config.zoomLevel?.let { slot.zoom.setLevel(it) }
         val content = scene?.invoke(config, created, frames, slot)
         if (content != null) {
             created.leaveRightClickMenuToCompose()
-            @Suppress("DEPRECATION")
-            created.setContent(content)
+            created.setRendererContent(content)
+            created.routeFileDrops { slot.nodeId }
             created.listenForReader()
             val previousOnFrameDrawn = created.onFrameDrawn
             created.onFrameDrawn = { width, height ->
                 previousOnFrameDrawn?.invoke(width, height)
-                created.host?.describeForReaders(drew = true)
+                created.host?.describeForReaders()
+                osMenu?.afterFrame()
+                // A caret going on or off is not activity: a focused field would hold the trim off for ever.
+                if (!created.frameWasCaretBlink) frameDrawn()
             }
+            // The first frame was drawn as the content was set, before anything listened.
+            frameDrawn()
         } else {
             created.initWindow()
         }
@@ -204,7 +224,7 @@ class MacosWindowBackend(
         if (!config.resizable) window.setResizable(false)
         if (config.colorScheme != ColorScheme.FollowSystem) window.setColorScheme(config.colorScheme)
         startTurns()
-        onOpened?.invoke(created)
+        onOpened?.invoke(created, opening)
         return window
     }
 
@@ -228,7 +248,10 @@ class MacosWindowBackend(
      */
     fun requestWindow(key: String, tabWith: NSWindow? = null): Boolean {
         val listener = application ?: return false
-        val window = open(PlatformWindowConfig(nodeId = 0, restoreKey = key), UnclaimedWindow) as? MacosPlatformWindow
+        // What it will hold is not known yet and cannot change how it was opened, so it is made
+        // like the windows beside it. A page that asks for no material is painted whole.
+        val backdrop = live.any { !it.nativeWindow.opaque }
+        val window = open(PlatformWindowConfig(nodeId = 0, restoreKey = key, backdrop = backdrop), UnclaimedWindow) as? MacosPlatformWindow
             ?: return false
         listener.onWindowRequested(key, window)
         if (window.isClosed) return false
@@ -344,11 +367,16 @@ internal class MacosPlatformWindow(
     }
 
     override fun setTitle(title: String) {
-        if (!closed) native.setTitle(title)
+        if (!closed) native.setTitle(title.ifEmpty { UNNAMED_WINDOW })
     }
 
     override fun setMinimumSize(width: Float, height: Float) {
-        if (!closed) native.contentMinSize = NSMakeSize(width.toDouble(), height.toDouble())
+        if (!closed) {
+            native.contentMinSize = NSMakeSize(
+                width.coerceAtLeast(0f).toDouble(),
+                height.coerceAtLeast(0f).toDouble(),
+            )
+        }
     }
 
     override fun setResizable(resizable: Boolean) {
@@ -358,6 +386,10 @@ internal class MacosPlatformWindow(
         } else {
             native.styleMask and NSWindowStyleMaskResizable.inv()
         }
+    }
+
+    override fun setTitleBarHeight(height: Float?) {
+        if (!closed) macosWindow.setTitleBarHeight(height?.toDouble())
     }
 
     override fun setPosition(x: Float, y: Float) {
@@ -496,7 +528,9 @@ internal class MacosPlatformWindow(
 
     /** One turn of the window's scene: what it heard is read and a frame is drawn if one is due. */
     fun turn() {
-        if (!closed) window.pumpHost(0L)
+        if (closed) return
+        window.pumpHost(0L)
+        slot.osMenu?.afterFrame()
     }
 
     private fun reportMoved() {
@@ -561,6 +595,9 @@ internal class MacosApplicationDelegate : NSObject(), NSApplicationDelegateProto
 
     override fun applicationShouldTerminateAfterLastWindowClosed(sender: NSApplication): Boolean = false
 
+    override fun applicationShouldTerminate(sender: NSApplication): NSApplicationTerminateReply =
+        MacosApplicationLoop.shouldTerminate(sender)
+
     /**
      * The new tab button of a tabbed window, which AppKit shows when something in the
      * responder chain answers this, and sends here through it. The system is the one making a
@@ -588,28 +625,6 @@ internal fun primaryScreenHeight(): Double {
 /** A point of the renderer's space as an AppKit point. */
 internal fun topLeftToAppKit(x: Double, y: Double) =
     flipPoint(x, y, primaryScreenHeight()).let { CGPointMake(it.first, it.second) }
-
-/**
- * Ends `NSApplication.run()`. `stop` only takes effect once the loop has handled an event, so
- * one is posted to make it look.
- */
-internal fun stopApplicationLoop() {
-    val app = NSApplication.sharedApplication()
-    app.stop(null)
-    val wake = NSEvent.otherEventWithType(
-        type = NSEventTypeApplicationDefined,
-        location = CGPointMake(0.0, 0.0),
-        modifierFlags = 0u,
-        timestamp = 0.0,
-        windowNumber = 0L,
-        context = null,
-        subtype = 0,
-        data1 = 0L,
-        data2 = 0L,
-    ) ?: return
-    app.postEvent(wake, atStart = true)
-}
-
 
 /**
  * Starts the system window drag for [window] from the pointer's current place.

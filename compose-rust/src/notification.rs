@@ -16,6 +16,7 @@
 //! for any worker's change, and the next batch carries it. Nothing here is a queue on the
 //! boundary: the boundary still only sees a batch handed over inside a call.
 
+use crate::runtime::callback_context::{Subscribed, deliver_each, subscribe, unsubscribe};
 use crate::schema::{NotificationImportance, NotificationPermission, NotificationPresentation};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -282,7 +283,7 @@ thread_local! {
     static PERMISSION: Cell<NotificationPermission> =
         const { Cell::new(NotificationPermission::NotDetermined) };
     static PERMISSION_SUBSCRIBERS: RefCell<Vec<Subscriber>> = const { RefCell::new(Vec::new()) };
-    static ACTIVATION_HANDLERS: RefCell<Vec<(u64, ActivationHandler)>> =
+    static ACTIVATION_HANDLERS: RefCell<Vec<Subscribed<ActivationHandler>>> =
         const { RefCell::new(Vec::new()) };
     static NEXT_ID: Cell<u64> = const { Cell::new(1) };
 }
@@ -376,12 +377,7 @@ pub fn unsupported_reason() -> &'static str {
 pub(crate) fn activate(activation: NotificationActivation) -> bool {
     // Copied out first. A handler may mount or unmount a component that listens, and that
     // edits the list being walked.
-    let handlers: Vec<ActivationHandler> = ACTIVATION_HANDLERS
-        .with_borrow(|handlers| handlers.iter().map(|(_, h)| h.clone()).collect());
-    for handler in &handlers {
-        handler(activation.clone());
-    }
-    !handlers.is_empty()
+    deliver_each(&ACTIVATION_HANDLERS, |handler| handler(activation.clone()))
 }
 
 /// Forgets the permission, the listeners and anything still queued. Used between tests.
@@ -426,7 +422,7 @@ pub struct ActivationSubscription {
 
 impl Drop for ActivationSubscription {
     fn drop(&mut self) {
-        ACTIVATION_HANDLERS.with_borrow_mut(|handlers| handlers.retain(|(id, _)| *id != self.id));
+        unsubscribe(&ACTIVATION_HANDLERS, self.id);
     }
 }
 
@@ -439,9 +435,13 @@ impl Drop for ActivationSubscription {
 /// `use_notification_activated` hook holds one of these for a component.
 ///
 /// With no handler registered, an activation is dropped.
+///
+/// A runtime that installed a capture with
+/// [`set_callback_context`](crate::runtime::set_callback_context) gets `handler` run in the
+/// context it was registered from, and not at all once that context is gone.
 pub fn on_activation(handler: Rc<dyn Fn(NotificationActivation)>) -> ActivationSubscription {
     let id = next_id();
-    ACTIVATION_HANDLERS.with_borrow_mut(|handlers| handlers.push((id, handler)));
+    subscribe(&ACTIVATION_HANDLERS, id, handler);
     ActivationSubscription { id }
 }
 

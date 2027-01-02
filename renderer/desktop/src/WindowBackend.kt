@@ -60,6 +60,13 @@ data class PlatformWindowConfig(
     val colorScheme: ColorScheme = ColorScheme.FollowSystem,
     /** The zoom level the application asked for the window, or null. */
     val zoomLevel: Int? = null,
+    /**
+     * Whether something in the window asked to be made of a material as the window opens, so it
+     * needs the desktop behind it where the platform can put it there.
+     */
+    val backdrop: Boolean = false,
+    /** The height in dp of the bar the application draws in a full size window, or null. */
+    val titleBarHeight: Float? = null,
 )
 
 /**
@@ -109,6 +116,12 @@ interface PlatformWindow {
     fun setMinimumSize(width: Float, height: Float) {}
 
     fun setResizable(resizable: Boolean) {}
+
+    /**
+     * The application draws its bar [height] dp high, or leaves it to the system for null. Only
+     * macOS places its window buttons by it; elsewhere they are the platform's own size.
+     */
+    fun setTitleBarHeight(height: Float?) {}
 
     /** Moves the outer frame so its top left corner is at ([x], [y]). */
     fun setPosition(x: Float, y: Float)
@@ -238,3 +251,29 @@ fun interface DropTargets {
             }
     }
 }
+
+/**
+ * The `Window` node id a window the system created again may be bound to by the id it carries,
+ * or 0 when it must be matched by its restore key instead.
+ *
+ * A node id is unique only within one run of the process, but a mobile window carries it
+ * across runs: Android keeps an Activity's saved state and its intent, iOS a scene session's
+ * `userInfo`, after the process has died. Under a new process that id names another node or
+ * none, and a window bound to it would draw another window's content. So the id travels with
+ * a token of the process that issued it ([carriedProcess]), and it is trusted only when that is
+ * this process' token ([thisProcess]). Checking only that no window has the id would still
+ * accept an old id that a new node happens to have.
+ */
+fun carriedWindowNodeId(nodeId: Int, carriedProcess: Long, thisProcess: Long): Int =
+    if (nodeId != 0 && carriedProcess != 0L && carriedProcess == thisProcess) nodeId else 0
+
+/**
+ * The first Android API level whose public API lets an application's own drag start an
+ * Activity: an `IntentSender` on the drag item with `DRAG_FLAG_START_INTENT_SENDER_ON_UNHANDLED_DRAG`,
+ * both added in Android 15. Below it no tear-off drag starts, and an application offers the same
+ * thing as a menu action that puts a `Window` node in.
+ */
+const val ANDROID_TEAR_OFF_MIN_SDK: Int = 35
+
+/** Whether Android at API level [sdk] can start a tear-off drag. */
+fun androidTearOffSupported(sdk: Int): Boolean = sdk >= ANDROID_TEAR_OFF_MIN_SDK

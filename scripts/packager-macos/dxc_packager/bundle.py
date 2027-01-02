@@ -24,9 +24,12 @@ install-notes.txt), but once it is open nothing else differs.
 """
 
 import os
+import plistlib
 import shutil
 import subprocess
+import sys
 import tempfile
+import time
 from pathlib import Path
 
 from . import plist as plists
@@ -135,7 +138,8 @@ def make_icns(source, destination):
     if width < 1024:
         print(
             f"warning: {source} is {width} pixels wide and is scaled up to the 1024 pixels "
-            f"a Retina Dock and Finder draw it at; give a 1024 pixel icon to keep it sharp."
+            f"a Retina Dock and Finder draw it at; give a 1024 pixel icon to keep it sharp.",
+            file=sys.stderr,
         )
     with tempfile.TemporaryDirectory() as scratch:
         iconset = Path(scratch) / "AppIcon.iconset"
@@ -225,21 +229,60 @@ def sign(app):
     app = Path(app)
     contents = app / "Contents"
 
-    macos = contents / "MacOS"
-    if macos.is_dir():
-        for path in sorted(macos.rglob("*")):
-            if path.is_file() and not path.is_symlink() and is_mach_o(path):
-                _codesign(path)
-
-    libraries = contents / "Frameworks" / "lib"
-    if libraries.is_dir():
-        for path in sorted(libraries.rglob("*")):
+    # Signing the main executable signs the bundle, and codesign refuses that while other code
+    # in it is unsigned, which is how the linker leaves everything it makes for Intel. So the
+    # main executable is left to the last line, which signs it with the app.
+    main = plistlib.loads((contents / "Info.plist").read_bytes())["CFBundleExecutable"]
+    for folder in (contents / "Frameworks" / "lib", contents / "MacOS"):
+        if not folder.is_dir():
+            continue
+        for path in sorted(folder.rglob("*")):
+            if path == contents / "MacOS" / main:
+                continue
             if path.is_file() and not path.is_symlink() and is_mach_o(path):
                 _codesign(path)
 
     _codesign(app)
     run(["codesign", "--verify", "--strict", "--deep", "--verbose=2", str(app)])
     return app
+
+
+def files_kilobytes(folder):
+    """What the files in `folder` take on a disk, in whole blocks of 4 KB."""
+    return sum(
+        (path.lstat().st_size + 4095) // 4096 * 4
+        for path in Path(folder).rglob("*")
+        if path.is_file() and not path.is_symlink()
+    )
+
+
+def image_kilobytes(files):
+    """How large an image for `files` KB is made: a quarter and 64 MB more, for the file system
+    itself. The room left over is compressed away, so it costs nothing in the file."""
+    return files + files // 4 + 64 * 1024
+
+
+# How long to wait before each further try at an image macOS was too busy to make.
+BUSY_WAITS = (2, 4, 8)
+
+
+def create_image(command):
+    """Runs `hdiutil create`, again when its answer is "Resource busy".
+
+    That answer says another process held the image's device or volume at that moment, as
+    the system's own indexing does, and nothing about the files. Any other answer ends it at
+    once, and so does this one after the last wait. Each further try is reported."""
+    for wait in (*BUSY_WAITS, None):
+        try:
+            return run(command)
+        except PackagingError as error:
+            if wait is None or "hdiutil: create failed - Resource busy" not in str(error):
+                raise
+            print(
+                f"warning: hdiutil create answered \"Resource busy\"; trying again in {wait} seconds",
+                file=sys.stderr,
+            )
+            time.sleep(wait)
 
 
 def dmg(app, out, volume_name):
@@ -254,13 +297,85 @@ def dmg(app, out, volume_name):
         run(["ditto", str(app), str(staging / Path(app).name)])
         (staging / "Applications").symlink_to("/Applications")
         shutil.copyfile(INSTALL_NOTES, staging / "If macOS will not open the app.txt")
-        run(
-            [
-                "hdiutil", "create", "-volname", volume_name, "-srcfolder", str(staging),
-                "-ov", "-format", "UDZO", str(out),
-            ]
-        )
+        # Given a size, because hdiutil otherwise guesses one from the folder, and a guess that
+        # is too small ends the copy with "No space left on device".
+        files = files_kilobytes(staging)
+        size = image_kilobytes(files)
+        try:
+            create_image(
+                [
+                    "hdiutil", "create", "-volname", volume_name, "-srcfolder", str(staging),
+                    "-size", f"{size}k", "-ov", "-format", "UDZO", str(out),
+                ]
+            )
+        except PackagingError as error:
+            # A full disk and an image that is too small give the same message.
+            raise PackagingError(
+                f"{error}\nthe files hold {files} KB and an image of {size} KB was asked for; "
+                f"{shutil.disk_usage(out.parent).free // 1024} KB free where the image is written, "
+                f"{shutil.disk_usage(scratch).free // 1024} KB free in {tempfile.gettempdir()}"
+            ) from error
     return out
+
+
+def pkg(app, out, *, sign_identity=None):
+    """Build a Mac App Store component installer `.pkg` from `app` using `productbuild`."""
+    app = Path(app)
+    if not app.exists():
+        raise PackagingError(f"no application bundle at {app}")
+    out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if out.exists():
+        out.unlink()
+    command = ["productbuild", "--component", str(app), "/Applications"]
+    if sign_identity:
+        command.extend(["--sign", sign_identity])
+    command.append(str(out))
+    run(command)
+    return out
+
+
+def verify_pkg(pkg_path, *, expect_signed=False):
+    """Inspect a `.pkg` with `pkgutil --payload-files` and `pkgutil --check-signature`."""
+    pkg_path = Path(pkg_path)
+    if not pkg_path.is_file():
+        raise PackagingError(f"no installer package at {pkg_path}")
+
+    payload_output = run(["pkgutil", "--payload-files", str(pkg_path)]).stdout
+    payload_files = [line.strip() for line in payload_output.splitlines() if line.strip()]
+    if not payload_files:
+        raise PackagingError(f"{pkg_path} has an empty payload")
+
+    try:
+        signature = subprocess.run(
+            ["pkgutil", "--check-signature", str(pkg_path)],
+            text=True,
+            capture_output=True,
+        )
+    except FileNotFoundError as error:
+        raise PackagingError(f"pkgutil is not installed: {error}") from error
+
+    combined = (signature.stdout + signature.stderr).strip()
+    signed = signature.returncode == 0
+    unsigned_status = any(
+        marker in combined.lower() for marker in ("no signature", "not signed")
+    )
+    if expect_signed and not signed:
+        raise PackagingError(
+            f"expected {pkg_path} to be signed, but pkgutil --check-signature exited "
+            f"{signature.returncode}:\n{combined}"
+        )
+    if not expect_signed and not signed and not unsigned_status:
+        raise PackagingError(
+            f"pkgutil --check-signature failed on {pkg_path} with status "
+            f"{signature.returncode}:\n{combined}"
+        )
+
+    return {
+        "payload_files": payload_files,
+        "signed": signed,
+        "signature_output": combined,
+    }
 
 
 def absolute_references(app):

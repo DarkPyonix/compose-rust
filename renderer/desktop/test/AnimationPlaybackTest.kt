@@ -286,6 +286,56 @@ class AnimationPlaybackTest {
     }
 
     /**
+     * A transition whose first keyframe is marked from what is presented, started with
+     * nothing playing on the property, starts from its own first value. The batch that
+     * starts it has already set the node's modifier to the end value, so starting from the
+     * modifier would play from end to end.
+     */
+    @Test
+    fun fr41_2_from_presented_with_nothing_running_starts_from_its_own_value() {
+        node(WidgetKind.Box)
+        table.apply(Mutation.SetModifier(NODE, 0, ProtocolModifier.Alpha(1f)))
+        table.apply(Mutation.SetModifier(NODE, 1, ProtocolModifier.Background(Paint.Literal(0xFFFFFFFF.toInt()))))
+        table.apply(Mutation.SetModifier(NODE, 2, ProtocolModifier.Transform(0f, 1f, -1f, 0f, 0f, 0f, 0.5f, 0.5f)))
+        table.apply(Mutation.StartAnimation(animation(AnimatedProperty.Alpha, alpha(0f), alpha(1f), fromPresented = true)))
+        table.apply(
+            Mutation.StartAnimation(
+                animation(AnimatedProperty.Background, paint(0xFF000000), paint(0xFFFFFFFF), id = 2, fromPresented = true),
+            ),
+        )
+        table.apply(
+            Mutation.StartAnimation(
+                animation(AnimatedProperty.Transform, rotate(0f), rotate(90f), id = 3, fromPresented = true),
+            ),
+        )
+        assertEquals(emptyList(), table.drainErrors())
+
+        frame(0.0)
+        assertClose(0f, shown.alpha.floatValue, "alpha starts from its first keyframe")
+        val background = shown.backgroundOverride()!!
+        assertClose(0f, background.red, "background starts black, red")
+        assertClose(0f, background.blue, "background starts black, blue")
+        assertClose(1f, shown.matrix[0], "transform starts unrotated, a")
+        assertClose(0f, shown.matrix[1], "transform starts unrotated, b")
+
+        frame(500.0)
+        assertClose(0.5f, shown.alpha.floatValue, "alpha half way")
+    }
+
+    /**
+     * Mid-transition, a transition marked from what is presented still carries on from
+     * what the node shows, not from its own first value.
+     */
+    @Test
+    fun fr41_2_from_presented_mid_transition_carries_on_from_what_is_presented() {
+        node(WidgetKind.Box, ProtocolModifier.Alpha(1f))
+        start(animation(AnimatedProperty.Alpha, alpha(0f), alpha(1f)))
+        assertClose(0.5f, alphaAt(500.0), "the first transition half way")
+        start(animation(AnimatedProperty.Alpha, alpha(1f), alpha(0f), id = 2, start = 0L, fromPresented = true))
+        assertClose(0.5f, alphaAt(500.0), "the second starts where the first was, not at 1")
+    }
+
+    /**
      * A higher slot covers a lower one while it is in effect, and the lower one shows from
      * the frame after the higher one ends.
      */
@@ -329,6 +379,43 @@ class AnimationPlaybackTest {
     }
 
     /**
+     * A repeating keyframe animation as `Modifier.keyframes` sends it: an infinite Alternate
+     * opacity in slot 1, three keyframes, no events. Played frame by frame on the frame clock
+     * for 100 iterations and more, it is still running, still asks for frames, still runs
+     * forwards on even iterations and backwards on odd ones, and has reported nothing.
+     */
+    @Test
+    fun fr41_4_keyframes_repeat_forever() {
+        node(WidgetKind.Box, ProtocolModifier.Alpha(1f))
+        val blink = animation(
+            AnimatedProperty.Alpha, alpha(1f), alpha(1f),
+            slot = 1, durationMs = 100f, iterations = Float.POSITIVE_INFINITY,
+            direction = PlaybackDirection.Alternate,
+        ).copy(
+            keyframes = listOf(
+                Keyframe(0f, Timing.Linear, false, alpha(1f)),
+                Keyframe(0.5f, Timing.Linear, false, alpha(0.2f)),
+                Keyframe(1f, Timing.Linear, false, alpha(0.6f)),
+            ),
+        )
+        assertEquals(emptyList(), start(blink))
+
+        // 16 ms frames for a little over 100 iterations of 100 ms.
+        var time = 0.0
+        while (time < 10_100.0) {
+            frame(time)
+            time += 16.0
+        }
+        assertTrue(table.animations.needsFrames(), "still running after 100 iterations")
+        // Iteration 102 runs forwards: a quarter of the way is half way to the middle keyframe.
+        assertClose(0.6f, alphaAt(10_225.0), "iteration 102, forwards")
+        // Iteration 103 runs backwards: a quarter of its time is three quarters of the way.
+        assertClose(0.4f, alphaAt(10_325.0), "iteration 103, backwards")
+        assertTrue(table.animations.needsFrames(), "and is running still")
+        assertEquals(emptyList(), events, "it asked for no events and reported none")
+    }
+
+    /**
      * An animation with nowhere to be drawn is a protocol error once the batch is in, but
      * not before: the record that gives it somewhere may come later in the same batch.
      */
@@ -356,6 +443,89 @@ class AnimationPlaybackTest {
         table.apply(Mutation.StartAnimation(animation(AnimatedProperty.BorderColor, paint(0xFF000000), paint(0xFFFFFFFF))))
         table.apply(Mutation.SetModifier(NODE, 1, ProtocolModifier.Border(1f, Paint.Literal(0))))
         assertEquals(emptyList(), table.drainErrors(), "the Border arrived in the same batch")
+    }
+
+    private val identity3D = floatArrayOf(1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
+
+    private fun rotateY(degrees: Double): FloatArray {
+        val radians = degrees * Math.PI / 180.0
+        val c = kotlin.math.cos(radians).toFloat()
+        val s = kotlin.math.sin(radians).toFloat()
+        return floatArrayOf(c, 0f, -s, 0f, 0f, 1f, 0f, 0f, s, 0f, c, 0f, 0f, 0f, 0f, 1f)
+    }
+
+    private fun transform3D(m: FloatArray) = ProtocolModifier.Transform3D(
+        m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11], m[12], m[13], m[14], m[15],
+        0.5f, 0.5f, false,
+    )
+
+    /** A 3D matrix animation, which carries no origin: the one on its modifier is used. */
+    private fun matrixAnimation(from: FloatArray, to: FloatArray, fromPresented: Boolean = false) =
+        animation(
+            AnimatedProperty.Transform3D,
+            KeyframeValue.Matrix3D(from),
+            KeyframeValue.Matrix3D(to),
+            fromPresented = fromPresented,
+        ).copy(originX = 0f, originY = 0f)
+
+    /**
+     * A 3D matrix animation plays on the node's first `Transform3D`, which may arrive later in
+     * the same batch, and is a protocol error once the batch is in if it never does. A
+     * `Transform` animation on a node that has only a `Transform3D` has nowhere to be drawn
+     * either, because a 3D transform arrives as one matrix and not as a list.
+     */
+    @Test
+    fun fr41_2_1_transform3d_animation_needs_its_base_modifier() {
+        table.apply(Mutation.Create(NODE, WidgetKind.Box))
+        table.apply(Mutation.StartAnimation(matrixAnimation(identity3D, rotateY(90.0))))
+        table.apply(Mutation.SetModifier(NODE, 0, transform3D(identity3D)))
+        assertEquals(emptyList(), table.drainErrors(), "the Transform3D arrived in the same batch")
+
+        table.apply(Mutation.StartAnimation(animation(AnimatedProperty.Transform, rotate(0f), rotate(90f))))
+        assertEquals(
+            listOf(TableError.INVALID_ANIMATION),
+            table.drainErrors().map { it.code },
+            "a Transform animation on a node with only a Transform3D",
+        )
+
+        table.apply(Mutation.Create(2, WidgetKind.Box))
+        table.apply(Mutation.StartAnimation(matrixAnimation(identity3D, rotateY(90.0)).copy(nodeId = 2)))
+        assertEquals(listOf(TableError.INVALID_ANIMATION), table.drainErrors().map { it.code }, "no Transform3D")
+
+        table.apply(Mutation.Create(3, WidgetKind.Box))
+        table.apply(Mutation.SetModifier(3, 0, ProtocolModifier.Transform(1f, 0f, 0f, 1f, 0f, 0f, 0.5f, 0.5f)))
+        table.apply(Mutation.StartAnimation(matrixAnimation(identity3D, rotateY(90.0)).copy(nodeId = 3)))
+        assertEquals(
+            listOf(TableError.INVALID_ANIMATION),
+            table.drainErrors().map { it.code },
+            "a 2D Transform is not where a matrix animation plays",
+        )
+    }
+
+    /**
+     * What a 3D matrix animation writes: rotateY(0) to rotateY(90deg) is rotateY(45deg) half
+     * way, the node's own matrix shows again once it ends, and a transition from what is
+     * presented starts where the last one was.
+     */
+    @Test
+    fun fr41_2_1_transform3d_animation_writes_the_interpolated_matrix() {
+        node(WidgetKind.Box, transform3D(identity3D))
+        assertEquals(emptyList(), start(matrixAnimation(identity3D, rotateY(90.0))))
+        frame(500.0)
+        assertTrue(shown.transform3DShown, "the animation's matrix shows")
+        val half = rotateY(45.0)
+        for (cell in 0 until 16) assertClose(half[cell], shown.matrix3D[cell], "cell $cell half way", 1e-4f)
+        frame(1100.0)
+        assertTrue(!shown.transform3DShown, "after the end the modifier's matrix shows again")
+
+        assertEquals(emptyList(), start(matrixAnimation(identity3D, rotateY(90.0), fromPresented = false).copy(animationId = 2)))
+        frame(500.0)
+        assertEquals(
+            emptyList(),
+            start(matrixAnimation(identity3D, identity3D, fromPresented = true).copy(animationId = 3, startTimeNanos = ms(500.0))),
+        )
+        frame(500.0)
+        for (cell in 0 until 16) assertClose(half[cell], shown.matrix3D[cell], "cell $cell from what was presented", 1e-4f)
     }
 
     /** A role in a keyframe is resolved against the theme every frame. */

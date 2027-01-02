@@ -27,6 +27,7 @@
 //! UI thread. Nothing here is a queue on the boundary. The queue is the Host's own and it is
 //! written into the next batch inside a call.
 
+use crate::runtime::callback_context::Captured;
 use crate::schema::{FileDialogKind, FileDialogStatus};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -158,15 +159,18 @@ impl FileDialog {
     }
 
     /// Asks for the dialog. `on_result` is called once, on the UI thread, when it ends, and
-    /// is then dropped.
+    /// is then dropped. A runtime that installed a capture with
+    /// [`set_callback_context`](crate::runtime::set_callback_context) gets it run in the
+    /// context it was asked from, and not at all when that context is gone.
     ///
     /// Call this on the UI thread, from a component or an event handler. From a worker use
     /// [`FileDialogSender`].
     pub fn show(self, on_result: impl FnOnce(FileDialogResult) + 'static) {
         let request = next_request();
         let callback: LocalCallback = Box::new(on_result);
+        let context = Captured::here();
         LOCAL.with_borrow_mut(|callbacks| {
-            callbacks.insert(request, callback);
+            callbacks.insert(request, (callback, context));
         });
         submit(self.into_request(request));
     }
@@ -252,8 +256,10 @@ type LocalCallback = Box<dyn FnOnce(FileDialogResult)>;
 type RemoteCallback = Box<dyn FnOnce(FileDialogResult) + Send>;
 
 thread_local! {
-    /// Callbacks asked for on the UI thread, which need not be `Send`.
-    static LOCAL: RefCell<HashMap<u32, LocalCallback>> = RefCell::new(HashMap::new());
+    /// Callbacks asked for on the UI thread, which need not be `Send`, with where each was
+    /// asked from.
+    static LOCAL: RefCell<HashMap<u32, (LocalCallback, Captured)>> =
+        RefCell::new(HashMap::new());
 }
 
 /// Callbacks a worker asked for, kept until the UI thread delivers the answer.
@@ -344,9 +350,9 @@ pub(crate) fn deliver(request: u32, status: FileDialogStatus, filter: u32, paths
     };
     // Taken out before it runs: the callback may ask for another dialog, which edits the
     // table being read here.
-    if let Some(callback) = LOCAL.with_borrow_mut(|callbacks| callbacks.remove(&request)) {
-        callback(result);
-        return true;
+    let local = LOCAL.with_borrow_mut(|callbacks| callbacks.remove(&request));
+    if let Some((callback, context)) = local {
+        return context.run_once(callback, result);
     }
     let callback = {
         let mut waiting = remote();
@@ -402,7 +408,7 @@ mod tests {
         let callback: LocalCallback =
             Box::new(move |result: FileDialogResult| sink.borrow_mut().push(result));
         LOCAL.with_borrow_mut(|callbacks| {
-            callbacks.insert(request, callback);
+            callbacks.insert(request, (callback, Captured::here()));
         });
         assert!(deliver(
             request,
@@ -436,7 +442,7 @@ mod tests {
         let callback: LocalCallback =
             Box::new(move |result: FileDialogResult| sink.set(Some(result)));
         LOCAL.with_borrow_mut(|callbacks| {
-            callbacks.insert(request, callback);
+            callbacks.insert(request, (callback, Captured::here()));
         });
         deliver(request, FileDialogStatus::Chosen, u32::MAX, "");
         assert_eq!(seen.take(), Some(FileDialogResult::Unavailable));

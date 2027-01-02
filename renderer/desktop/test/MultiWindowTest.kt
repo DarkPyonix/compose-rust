@@ -96,6 +96,19 @@ private class MwWindow(
         sink.onMoved(frame)
     }
 
+    var minimumSize: Pair<Float, Float>? = null
+    var shownTitleBarHeight: Float? = null
+
+    override fun setTitleBarHeight(height: Float?) {
+        calls += "setTitleBarHeight"
+        shownTitleBarHeight = height
+    }
+
+    override fun setMinimumSize(width: Float, height: Float) {
+        calls += "setMinimumSize"
+        minimumSize = width to height
+    }
+
     override fun setContentSize(width: Float, height: Float) {
         calls += "setContentSize"
         frame = frame.copy(width = width, height = height)
@@ -344,6 +357,17 @@ private class MwHarness(
 }
 
 class MultiWindowTest {
+
+    @Test
+    fun fr29_a_window_opens_with_a_backdrop_only_for_a_material_of_its_own() {
+        val h = MwHarness(
+            listOf(setWindow()) + window(1) + child(1, 11) +
+                Mutation.SetModifier(11, 0, dev.darkpyonix.composerust.protocol.Modifier.Material(dev.darkpyonix.composerust.protocol.MaterialRole.Thick)) +
+                window(2) + child(2, 12),
+        )
+        assertEquals(true, h.backend.windowFor(1).config.backdrop, "its child is made of a material")
+        assertEquals(false, h.backend.windowFor(2).config.backdrop, "the material is in the other window")
+    }
 
     @Test
     fun fr53_window_nodes_open_and_close_platform_windows() {
@@ -603,6 +627,75 @@ class MultiWindowTest {
         assertEquals(1, fake.calls.count { it == "setContentSize" })
         h.batch(Mutation.SetProp(1, PropertyKind.WindowTitle, text("New")))
         assertEquals("New", fake.shownTitle)
+    }
+
+    /** Each window with no title of its own is called what the bar its content opens with says. */
+    @Test
+    fun fr30_2_each_window_takes_the_title_of_its_own_bar() {
+        fun bar(parent: Int, id: Int, title: String) = listOf(
+            Mutation.Create(id, WidgetKind.TopAppBar),
+            Mutation.SetProp(id, PropertyKind.Text, text(title)),
+            Mutation.Insert(parent, id, APPEND),
+        )
+        val h = MwHarness(
+            listOf(setWindow()) +
+                window(1) + bar(1, 10, "Inbox") +
+                window(2) + bar(2, 20, "Drafts") +
+                window(3, PropertyKind.WindowTitle to text("Named")) + bar(3, 30, "Bar"),
+        )
+        assertEquals("Inbox", h.backend.windowFor(1).config.title)
+        assertEquals("Drafts", h.backend.windowFor(2).config.title)
+        assertEquals("Named", h.backend.windowFor(3).config.title)
+
+        h.batch(
+            listOf(
+                Mutation.SetProp(20, PropertyKind.Text, text("Sent")),
+                Mutation.SetProp(30, PropertyKind.Text, text("Other")),
+            ),
+        )
+        assertEquals("Inbox", h.backend.windowFor(1).shownTitle)
+        assertEquals("Sent", h.backend.windowFor(2).shownTitle)
+        assertEquals("Named", h.backend.windowFor(3).shownTitle)
+    }
+
+    @Test
+    fun fr19_window_title_bar_height_reaches_a_full_size_window_only() {
+        fun height(value: Float) = PropertyKind.WindowTitleBarHeight to PropertyValue.Float(value)
+        val fullSize = PropertyKind.WindowChrome to PropertyValue.Integer(3)
+        val h = MwHarness(listOf(setWindow()) + window(1, fullSize, height(36f)) + window(2, height(36f)))
+        val fake = h.backend.windowFor(1)
+        assertEquals(36f, fake.config.titleBarHeight, "the window opens with it")
+        assertEquals(null, h.backend.windowFor(2).config.titleBarHeight, "another chrome has no such bar")
+        assertFalse(fake.calls.contains("setTitleBarHeight"))
+
+        h.batch(Mutation.SetProp(1, PropertyKind.WindowTitleBarHeight, PropertyValue.Float(44f)))
+        assertEquals(44f, fake.shownTitleBarHeight)
+        h.batch(Mutation.SetProp(1, PropertyKind.WindowTitleBarHeight, PropertyValue.Float(0f)))
+        assertEquals(null, fake.shownTitleBarHeight, "no height is the system's")
+        assertTrue(h.errors().isEmpty())
+    }
+
+    @Test
+    fun fr19_window_min_size_reaches_the_platform_setter() {
+        val h = MwHarness(
+            listOf(setWindow()) +
+                window(1, PropertyKind.WindowMinSize to PropertyValue.Bytes(floats(240f, 150f))),
+        )
+        val fake = h.backend.windowFor(1)
+        // The first value is part of how the window is opened.
+        assertEquals(240f, fake.config.minWidth)
+        assertEquals(150f, fake.config.minHeight)
+        assertFalse(fake.calls.contains("setMinimumSize"))
+
+        // The same value again is no change.
+        h.batch(Mutation.SetProp(1, PropertyKind.WindowMinSize, PropertyValue.Bytes(floats(240f, 150f))))
+        assertFalse(fake.calls.contains("setMinimumSize"))
+
+        // A new value reaches the window's setter once.
+        h.batch(Mutation.SetProp(1, PropertyKind.WindowMinSize, PropertyValue.Bytes(floats(300f, 180f))))
+        assertEquals(1, fake.calls.count { it == "setMinimumSize" })
+        assertEquals(300f to 180f, fake.minimumSize)
+        assertTrue(h.errors().isEmpty())
     }
 
     @Test

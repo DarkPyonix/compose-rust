@@ -7,8 +7,9 @@ import dev.darkpyonix.composerust.runtime.ZoomShortcut
 // zero count too.
 //
 // Read from the character the key types, so the shortcut follows the reader's keyboard
-// layout rather than a key's position. Each desktop records a key press its own way, so
-// each has its own reading here, and all of them come to [zoomShortcut].
+// layout rather than a key's position. Every window records the modifiers as NSEvent's bits;
+// macOS and the other desktops differ in which one zooms, so each has its own reading here,
+// and both come to [zoomShortcut].
 //
 // Shared by the desktop windows through a symlink. Which one a press is, is decided here;
 // whether it zooms is decided after the scene has had the key, because a key the
@@ -52,37 +53,21 @@ fun macZoomShortcut(character: Int, keyCode: Int, modifierFlags: Long): ZoomShor
     )
 
 /**
- * A key press as the X11 windows record it: the character, and the modifier word in the
- * same bit positions macOS uses, which is what both X11 windows translate the server's
+ * A key press as the X11 and Win32 windows record it: the character, and the modifier word in
+ * the same bit positions macOS uses, which both window modules translate their platform's
  * state into. Control is the zoom modifier.
  */
-fun x11ZoomShortcut(character: Int, modifiers: Long): ZoomShortcut? =
+fun controlZoomShortcut(character: Int, modifiers: Long): ZoomShortcut? =
     zoomShortcut(
         character = character,
         primary = modifiers and FLAG_CONTROL != 0L,
         other = modifiers and (FLAG_OPTION or FLAG_COMMAND) != 0L,
     )
 
-/**
- * A key press as the Win32 window records it: the character the key carries unshifted, and
- * its own modifier word (1 Shift, 2 Control, 4 Alt, 8 the Windows key). Control is the zoom
- * modifier.
- */
-fun win32ZoomShortcut(character: Int, modifiers: Int): ZoomShortcut? =
-    zoomShortcut(
-        character = character,
-        primary = modifiers and WIN32_CONTROL != 0,
-        other = modifiers and (WIN32_ALT or WIN32_LOGO) != 0,
-    )
-
 // From NSEvent.h. The bits a modifier flag word carries; the X11 windows use the same.
 private const val FLAG_CONTROL = 1L shl 18
 private const val FLAG_OPTION = 1L shl 19
 private const val FLAG_COMMAND = 1L shl 20
-
-private const val WIN32_CONTROL = 2
-private const val WIN32_ALT = 4
-private const val WIN32_LOGO = 8
 
 // Virtual key codes from the Carbon `Events.h`, which a key press on macOS carries whatever
 // the layout.

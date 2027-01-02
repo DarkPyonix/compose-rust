@@ -64,6 +64,8 @@ internal fun Shape.withCornerCurve(smoothing: Float?): Shape {
  *
  * The radii are [base]'s: whatever rounded outline it makes (a `RoundedCornerShape`, the
  * CSS-scaled corners of a `CornerEach`) is redrawn with the same radius at each corner.
+ * Where a corner's curve would run past half the shorter side, the radius stays and that
+ * corner's smoothing is reduced until it fits.
  * A base that makes no rounded outline (a rectangle, a free path) is used as it is.
  */
 @Immutable
@@ -94,20 +96,35 @@ internal fun cornerCurveCorners(rect: RoundRect, smoothing: Float): List<CurvedC
     val width = rect.width
     val height = rect.height
     // No curve may start further from its corner than half the shorter side, so two corners
-    // never overlap on one side. The radius is brought down until the curve fits, and the
-    // smoothing is kept, so the corner keeps its shape at a smaller size.
+    // never overlap on one side. The radius is capped there and nowhere else, so the corner
+    // keeps the size the app asked for; when the curve `(1 + s) r` would run past that, the
+    // smoothing comes down to the largest value that fits instead, the way Figma and iOS
+    // draw it. A radius of half the shorter side is left a plain arc.
     val budget = max(0f, min(width, height) / 2f)
-    fun radius(value: Float) = min(max(0f, value), budget / (1f + s))
     val right = rect.right
     val bottom = rect.bottom
     val left = rect.left
     val top = rect.top
+    fun fitted(corner: Offset, along: Offset, across: Offset, value: Float): CurvedCorner {
+        val r = min(max(0f, value), budget)
+        return curvedCorner(corner, along, across, r, fittedSmoothing(r, s, budget))
+    }
     return listOf(
-        curvedCorner(Offset(right, top), Offset(1f, 0f), Offset(0f, 1f), radius(rect.topRightCornerRadius.radius()), s),
-        curvedCorner(Offset(right, bottom), Offset(0f, 1f), Offset(-1f, 0f), radius(rect.bottomRightCornerRadius.radius()), s),
-        curvedCorner(Offset(left, bottom), Offset(-1f, 0f), Offset(0f, -1f), radius(rect.bottomLeftCornerRadius.radius()), s),
-        curvedCorner(Offset(left, top), Offset(0f, -1f), Offset(1f, 0f), radius(rect.topLeftCornerRadius.radius()), s),
+        fitted(Offset(right, top), Offset(1f, 0f), Offset(0f, 1f), rect.topRightCornerRadius.radius()),
+        fitted(Offset(right, bottom), Offset(0f, 1f), Offset(-1f, 0f), rect.bottomRightCornerRadius.radius()),
+        fitted(Offset(left, bottom), Offset(-1f, 0f), Offset(0f, -1f), rect.bottomLeftCornerRadius.radius()),
+        fitted(Offset(left, top), Offset(0f, -1f), Offset(1f, 0f), rect.topLeftCornerRadius.radius()),
     )
+}
+
+/**
+ * The smoothing a corner of radius [r] is drawn with when its curve may reach at most
+ * [budget] from the corner: [smoothing] when `(1 + smoothing) r` fits, otherwise the largest
+ * value that does, `budget / r - 1`, which is 0 once [r] is the whole budget.
+ */
+internal fun fittedSmoothing(r: Float, smoothing: Float, budget: Float): Float {
+    if (r <= 0f || (1f + smoothing) * r <= budget) return smoothing
+    return (budget / r - 1f).coerceIn(0f, smoothing)
 }
 
 /** The outline of [rect] with its corners drawn at [smoothing]. */

@@ -10,7 +10,13 @@ import dev.darkpyonix.composerust.protocol.TitleBar
 import dev.darkpyonix.composerust.protocol.WidgetKind
 import dev.darkpyonix.composerust.protocol.WindowMode
 import dev.darkpyonix.composerust.runtime.ComposeRustHost
+import dev.darkpyonix.composerust.runtime.TearOffDrag
+import dev.darkpyonix.composerust.runtime.TearOffRequest
+import dev.darkpyonix.composerust.runtime.TearOffTrigger
 import dev.darkpyonix.composerust.runtime.WindowSizeReporter
+import dev.darkpyonix.composerust.runtime.asksForWindowMaterial
+import dev.darkpyonix.composerust.runtime.rootsOf
+import dev.darkpyonix.composerust.runtime.windowTitle
 import dev.darkpyonix.composerust.ui.node.Node
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
@@ -92,6 +98,7 @@ class WindowManager(
     /** Stops managing and closes every window. The Host and the table are left as they are. */
     fun shutdown() {
         host.afterBatch = null
+        table.tearOffDrag = null
         table.fileDialogs.windowResolver = { null }
         backend.setApplicationListener(null)
         for (entry in entries.values.toList()) closeEntry(entry)
@@ -230,6 +237,29 @@ class WindowManager(
         return true
     }
 
+    /**
+     * How the windows of this process pull a node carrying a `TearOffKey` out into a window of
+     * their own, or null (the default) where the platform cannot. Kept on the node table, so
+     * the content of every window finds it.
+     */
+    var tearOffDrag: TearOffDrag?
+        get() = table.tearOffDrag
+        set(value) {
+            table.tearOffDrag = value
+        }
+
+    /**
+     * The tear-off of a desktop window system: a press on a keyed node that leaves its window
+     * asks the application for a window under the key ([tearOff]), and the `Window` node it
+     * puts in follows the pointer, anchored where the node was pressed.
+     */
+    val leaveWindowTearOff: TearOffDrag = object : TearOffDrag {
+        override val trigger: TearOffTrigger get() = TearOffTrigger.LeaveWindow
+
+        override fun start(request: TearOffRequest): Boolean =
+            tearOff(request.nodeId, request.pointerId, request.x, request.y)
+    }
+
     // ---- properties ----------------------------------------------------------------------
 
     private fun applyChanges(entry: Entry) {
@@ -243,6 +273,7 @@ class WindowManager(
             platform.setMinimumSize(now.minSize.a, now.minSize.b)
         }
         if (now.resizable != before.resizable && now.resizable != null) platform.setResizable(now.resizable)
+        if (now.titleBarHeight != before.titleBarHeight) platform.setTitleBarHeight(now.titleBarHeight)
         if (now.size != before.size && now.size != null) platform.setContentSize(now.size.a, now.size.b)
         // Only a value the application changed moves the window. The user's own moves are
         // never written back into the spec, so sending the old value again is no change.
@@ -270,10 +301,12 @@ class WindowManager(
         restoreKey = spec.restoreKey,
         colorScheme = spec.scheme,
         zoomLevel = spec.zoomLevel,
+        backdrop = host.table.asksForWindowMaterial(host.table.rootsOf(id)),
+        titleBarHeight = spec.titleBarHeight,
     )
 
     private fun readSpec(node: Node): WindowSpec = WindowSpec(
-        title = node.text(PropertyKind.WindowTitle),
+        title = table.windowTitle(node.text(PropertyKind.WindowTitle), table.rootsOf(node.id)),
         size = node.pair(PropertyKind.WindowSize),
         minSize = node.pair(PropertyKind.WindowMinSize),
         resizable = (node.property(PropertyKind.WindowResizable) as? PropertyValue.Bool)?.value,
@@ -283,6 +316,9 @@ class WindowManager(
             else -> Chrome.Modern
         },
         titleBar = if (node.integer(PropertyKind.WindowTitleBar) == 2L) TitleBar.Simple else TitleBar.Normal,
+        // Only a window whose content starts at its top has a bar of the application's there.
+        titleBarHeight = (node.property(PropertyKind.WindowTitleBarHeight) as? PropertyValue.Float)?.value
+            ?.takeIf { node.integer(PropertyKind.WindowChrome) == 3L && it.isFinite() && it > 0f },
         icon = node.integer(PropertyKind.WindowIcon)?.toInt() ?: 0,
         position = node.pair(PropertyKind.WindowPosition),
         restoreKey = node.text(PropertyKind.WindowRestoreKey),
@@ -392,6 +428,7 @@ class WindowManager(
      * dragged window's pointer. Called once per frame, after the Host's batch is applied.
      */
     fun flushFrame() {
+        flushTabDrag()
         for (entry in entries.values.toList()) {
             if (entry.dead) continue
             val bounds = entry.pendingBounds
@@ -512,6 +549,101 @@ class WindowManager(
         return best
     }
 
+    // ---- a tab dragged over the windows ---------------------------------------------------
+    //
+    // On a phone or a tablet a torn-off tab is dragged by the system's own drag and drop, not
+    // in a window of its own, and the windows of the application hear it pass over them. The
+    // node under it that registered `OnWindowDragOver` hears the same Enter, Move, Leave and
+    // Drop as on a desktop, at the same place in its own dp. Where a desktop names the
+    // dragged window in the event, a tab has no window: the event names the window the tab
+    // is over, and the tab itself travels in the platform's drag.
+
+    private class TabPoint(val window: Int, val source: Int, val x: Float, val y: Float)
+
+    private var tabPending: TabPoint? = null
+    private var tabTarget: DropTarget? = null
+    private var tabTargetWindow = 0
+
+    /**
+     * A tab dragged out of `Window` node [source] is over `Window` node [window], at ([x], [y])
+     * of its content in the units [DropTargets] is asked in. Moves are kept and sent once per
+     * frame, from [flushFrame], like a dragged window's.
+     */
+    fun tabDragMoved(window: Int, source: Int, x: Float, y: Float) {
+        tabPending = TabPoint(window, source, x, y)
+    }
+
+    /** The tab left `Window` node [window]: the node it was over hears Leave. */
+    fun tabDragExited(window: Int) {
+        flushTabDrag()
+        val previous = tabTarget ?: return
+        if (tabTargetWindow != window) return
+        tabTarget = null
+        tabTargetWindow = 0
+        sendTabOver(window, previous, OVER_LEAVE)
+    }
+
+    /** The tab was dropped on `Window` node [window]: the node under it hears Drop. */
+    fun tabDropped(window: Int, source: Int, x: Float, y: Float) {
+        tabPending = null
+        val target = tabTargetAt(window, source, x, y)
+        val previous = tabTarget
+        val previousWindow = tabTargetWindow
+        tabTarget = null
+        tabTargetWindow = 0
+        if (previous != null && (target == null || target.nodeId != previous.nodeId || previousWindow != window)) {
+            sendTabOver(previousWindow, previous, OVER_LEAVE)
+        }
+        if (target != null) sendTabOver(window, target, OVER_DROP)
+    }
+
+    /**
+     * Whether a tab dropped on `Window` node [window] at ([x], [y]) would land on a node that
+     * registered for it. A platform that has to say before the drop whether its window takes
+     * it (iPadOS' drop proposal) asks this, so a drop anywhere else stays the system's: a tab
+     * let go at the edge of the screen still becomes a window of its own.
+     */
+    fun tabDragLands(window: Int, source: Int, x: Float, y: Float): Boolean =
+        tabTargetAt(window, source, x, y) != null
+
+    /** The platform's drag ended anywhere; a node still under it hears Leave. */
+    fun tabDragEnded() {
+        tabPending = null
+        val previous = tabTarget ?: return
+        val previousWindow = tabTargetWindow
+        tabTarget = null
+        tabTargetWindow = 0
+        sendTabOver(previousWindow, previous, OVER_LEAVE)
+    }
+
+    private fun flushTabDrag() {
+        val point = tabPending ?: return
+        tabPending = null
+        val target = tabTargetAt(point.window, point.source, point.x, point.y)
+        val previous = tabTarget
+        val previousWindow = tabTargetWindow
+        val same = previous != null && target != null && previous.nodeId == target.nodeId && previousWindow == point.window
+        if (previous != null && !same) sendTabOver(previousWindow, previous, OVER_LEAVE)
+        tabTarget = target
+        tabTargetWindow = if (target != null) point.window else 0
+        if (target != null) sendTabOver(point.window, target, if (same) OVER_MOVE else OVER_ENTER)
+    }
+
+    /**
+     * The registered node of [window] under ([x], [y]), or null. The window the tab came from
+     * is never a target, as a dragged window is never over itself.
+     */
+    private fun tabTargetAt(window: Int, source: Int, x: Float, y: Float): DropTarget? {
+        if (window == 0 || window == source) return null
+        val found = dropTargets.targetAt(window, x, y) ?: return null
+        return if (table.node(found.nodeId)?.handler(PropertyKind.OnWindowDragOver) != null) found else null
+    }
+
+    private fun sendTabOver(window: Int, target: DropTarget, kind: Int) {
+        val handler = table.node(target.nodeId)?.handler(PropertyKind.OnWindowDragOver) ?: return
+        host.dispatch(HostEvent.WindowDragOver(target.nodeId, handler, kind, window, target.x, target.y))
+    }
+
     // ---- value types ---------------------------------------------------------------------
 
     private class Waiting(
@@ -537,6 +669,7 @@ class WindowManager(
         val resizable: Boolean?,
         val chrome: Chrome,
         val titleBar: TitleBar,
+        val titleBarHeight: Float?,
         val icon: Int,
         val position: Pair2?,
         val restoreKey: String,
@@ -553,6 +686,7 @@ class WindowManager(
                 resizable = null,
                 chrome = Chrome.Modern,
                 titleBar = TitleBar.Normal,
+                titleBarHeight = null,
                 icon = 0,
                 position = null,
                 restoreKey = "",

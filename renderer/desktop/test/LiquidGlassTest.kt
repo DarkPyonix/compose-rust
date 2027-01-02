@@ -9,7 +9,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.scene.CanvasLayersComposeScene
+import dev.darkpyonix.composerust.ui.SceneFrames
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
@@ -161,10 +161,11 @@ class LiquidGlassTest {
     @Test
     fun fr19_scroll_event_is_delivered_at_the_last_pointer_position() {
         var scrollPosition: Offset? = null
-        val scene = CanvasLayersComposeScene(
+        val sceneFrames = SceneFrames(
             density = Density(1f),
             size = IntSize(400, 400),
         )
+        val scene = sceneFrames.scene
         try {
             scene.setContent {
                 Box(
@@ -186,7 +187,7 @@ class LiquidGlassTest {
             scene.receive(WindowEvent(WindowEvent.SCROLL, 0f, -3f, 0, 0, 0, 0, ""))
             assertEquals(Offset(120f, 240f), scrollPosition)
         } finally {
-            scene.close()
+            sceneFrames.close()
         }
     }
 

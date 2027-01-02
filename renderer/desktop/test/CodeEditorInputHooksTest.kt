@@ -10,6 +10,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.MouseButton
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
@@ -17,6 +18,7 @@ import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.unit.Density
 import dev.darkpyonix.composerust.design.HostPlatform
 import dev.darkpyonix.composerust.foundation.code.CODE_EDITOR_FIELD_TAG
@@ -281,5 +283,155 @@ class CodeEditorInputHooksTest {
         assertTrue(NodeTable.supportsProperty(WidgetKind.CodeEditor, PropertyKind.PointerKinds))
         assertFalse(NodeTable.supportsProperty(WidgetKind.CodeEditor, PropertyKind.OnPointer))
         assertFalse(NodeTable.supportsProperty(WidgetKind.TextField, PropertyKind.OnCodePointer))
+    }
+
+    /**
+     * A pointer over the gutter carries the line of the row it is on, from 0, with no place
+     * in the text. The third line has no decoration and still reports 2. The secondary
+     * button there is the platform's menu request, so it arrives as `ContextMenu` and its
+     * release as an `Up` of button 2, both on line 2. A primary press there the Host
+     * consumed does not move the caret or select the line, and over the text there is no
+     * gutter line.
+     */
+    @Test
+    fun fr38_gutter_pointer_carries_the_line() {
+        installDrawnCodeEditor()
+        for (path in listOf(CodeEditorPath.Windowed, CodeEditorPath.Drawn)) {
+            defaultCodeEditorPath = path
+            hostPlatformOverride = HostPlatform.MacOs
+            runComposeUiTest {
+                val connection = FakeHostConnection(
+                    page(
+                        "let alpha = 1;\nlet beta = alpha + 1;\nlet gamma = 2;\n",
+                        Mutation.SetProp(EDITOR, PropertyKind.OnCodePointer, PropertyValue.Integer(ON_CODE_POINTER)),
+                        Mutation.SetProp(
+                            EDITOR,
+                            PropertyKind.PointerKinds,
+                            PropertyValue.Integer(
+                                (
+                                    pointerKindBit(PointerKind.Down) or pointerKindBit(PointerKind.Up) or
+                                        pointerKindBit(PointerKind.ContextMenu)
+                                    ).toLong(),
+                            ),
+                        ),
+                        // Where the third line starts, whose row the test presses in the gutter.
+                        Mutation.QueryPositionRect(EDITOR, 1, 2, 0),
+                    ),
+                )
+                connection.respondWith { event ->
+                    if (event is HostEvent.CodePointer) HostResponse(result = 1) else HostResponse()
+                }
+                val host = show(connection)
+                assertEquals(emptyList(), connection.events.filterIsInstance<HostEvent.ProtocolError>(), "$path")
+                fun caret() = host().table.node(EDITOR)!!.code!!.selection
+                fun pointers() = connection.nodeEvents.filterIsInstance<HostEvent.CodePointer>()
+                val third = connection.nodeEvents.filterIsInstance<HostEvent.PositionRect>().single()
+                assertTrue(third.found, "$path")
+                val editor = onNodeWithTag(nodeTestTag(EDITOR))
+                val origin = editor.fetchSemanticsNode().positionInRoot
+                val rowY = third.y + third.height / 2f - origin.y
+                val gutter = Offset(2f, rowY)
+
+                editor.performMouseInput {
+                    moveTo(gutter)
+                    press(MouseButton.Secondary)
+                    release(MouseButton.Secondary)
+                }
+                waitForIdle()
+                val menu = pointers().first { it.kind == PointerKind.ContextMenu }
+                assertEquals(-1 to -1, menu.line to menu.column, "$path: the gutter is over no character")
+                assertEquals(2, menu.gutterLine, "$path: the menu request is on the third line")
+                val up = pointers().last { it.kind == PointerKind.Up }
+                assertEquals(2, up.button, "$path")
+                assertEquals(2, up.gutterLine, "$path")
+                assertEquals(-1 to -1, up.line to up.column, "$path")
+
+                // A primary press on the same row, consumed, leaves the caret and selects nothing.
+                mainClock.advanceTimeBy(2_000)
+                val before = pointers().size
+                editor.performMouseInput {
+                    moveTo(gutter)
+                    press()
+                    release()
+                }
+                waitForIdle()
+                val down = pointers().drop(before).first { it.kind == PointerKind.Down }
+                assertEquals(1, down.button, "$path")
+                assertEquals(2, down.gutterLine, "$path")
+                assertEquals(-1 to -1, down.line to down.column, "$path")
+                assertTrue(caret().collapsed && caret().caret == CodePosition(0, 0), "$path: a consumed gutter press moved the caret to ${caret()}")
+
+                // Over the text there is no gutter line.
+                mainClock.advanceTimeBy(2_000)
+                val text = Offset(third.x + 2f - origin.x, rowY)
+                editor.performMouseInput {
+                    moveTo(text)
+                    press()
+                    release()
+                }
+                waitForIdle()
+                val overText = pointers().last { it.kind == PointerKind.Down }
+                assertEquals(-1, overText.gutterLine, "$path")
+                assertEquals(2 to 0, overText.line to overText.column, "$path")
+            }
+        }
+    }
+
+    /**
+     * A key the editor leaves alone bubbles to a key handler around it, the way a key a
+     * Code-OSS editor has no command for reaches the workbench. The page's keydown in an
+     * HTML page is such a handler. F5 is offered to the editor's preview, not taken, not
+     * used by the editor, and reaches the box. A typed letter and Ctrl+Z are the editor's
+     * and stop there. Both editor paths behave the same.
+     */
+    @Test
+    fun fr85_keys_the_code_editor_leaves_reach_the_box_around_it() {
+        installDrawnCodeEditor()
+        val box = 3
+        val boxKeys = 52L
+        for (path in listOf(CodeEditorPath.Windowed, CodeEditorPath.Drawn)) {
+            defaultCodeEditorPath = path
+            runComposeUiTest {
+                val connection = FakeHostConnection(
+                    buildList {
+                        add(Mutation.Create(box, WidgetKind.Box))
+                        add(Mutation.SetModifier(box, 0, ProtocolModifier.Size(320f, 200f)))
+                        add(Mutation.SetProp(box, PropertyKind.OnKeyDown, PropertyValue.Integer(boxKeys)))
+                        addAll(page("first\nsecond", Mutation.SetProp(EDITOR, PropertyKind.OnKeyPreview, PropertyValue.Integer(ON_PREVIEW))))
+                        add(Mutation.Insert(box, EDITOR, 0))
+                        add(Mutation.Insert(0, box, 0))
+                    },
+                )
+                // The preview takes nothing.
+                connection.respondWith { HostResponse() }
+                show(connection)
+                val target = if (path == CodeEditorPath.Drawn) {
+                    val editor = onNodeWithTag(nodeTestTag(EDITOR))
+                    editor.performMouseInput { click(Offset(width - 4f, 4f)) }
+                    editor
+                } else {
+                    onNodeWithTag(CODE_EDITOR_FIELD_TAG, useUnmergedTree = true).also { it.requestFocus() }
+                }
+                waitForIdle()
+
+                target.performKeyInput { pressKey(Key.F5) }
+                target.performKeyInput { pressKey(Key.A) }
+                target.performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.Z) } }
+                waitForIdle()
+
+                val keys = connection.nodeEvents.filterIsInstance<HostEvent.KeyDown>()
+                // Control by itself, going down before the Z, is a key nobody has a use for,
+                // and bubbles as F5 does. What is asked here is where the letter and the
+                // command went.
+                val atBox = keys.filter { it.nodeId == box && it.text != "Control" }
+                assertEquals(listOf(ProtocolKey.F5), atBox.map { it.key }, "$path: the box heard $atBox")
+                assertEquals(boxKeys, atBox.single().handlerId)
+                assertTrue(keys.any { it.nodeId == EDITOR && it.key == ProtocolKey.F5 }, "$path: F5 was not offered to the preview first")
+                assertTrue(
+                    keys.indexOfFirst { it.nodeId == EDITOR && it.key == ProtocolKey.F5 } < keys.indexOfFirst { it.nodeId == box },
+                    "$path: the box heard F5 before the editor's preview",
+                )
+            }
+        }
     }
 }

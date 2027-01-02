@@ -125,7 +125,7 @@ static int native_image(int toolbar, struct geometry *g) {
     struct dxc_native_window native = {0};
     if (dxc_native_window_open("title bar styles", 480, 640, &native) != 0) return 1;
     dxc_native_pump(0.1);
-    float out[6];
+    float out[7];
     dxc_native_window_title_bar(native.view, out);
     *g = (struct geometry){out[0], out[1], out[2], out[3], out[4]};
     [(__bridge NSWindow *)native.window close];

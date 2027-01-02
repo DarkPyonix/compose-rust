@@ -14,14 +14,19 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
 import dev.darkpyonix.composerust.protocol.SemanticsRole
+import dev.darkpyonix.composerust.ui.DeclaredActiveOption
+import dev.darkpyonix.composerust.ui.DeclaredActiveOptionNode
 import dev.darkpyonix.composerust.ui.DeclaredExpanded
 import dev.darkpyonix.composerust.ui.DeclaredHasPopup
+import dev.darkpyonix.composerust.ui.DeclaredOptionNode
 import dev.darkpyonix.composerust.ui.DeclaredRole
+import dev.darkpyonix.composerust.ui.MultiLineText
 import dev.darkpyonix.composerust.ui.declaredStateDescription
 import org.thisisthepy.compose.window.AccessibleAction
 import org.thisisthepy.compose.window.AccessibleElement
 import org.thisisthepy.compose.window.AccessibleState
 import org.thisisthepy.compose.window.ElementRole
+import org.thisisthepy.compose.window.WindowEvent
 
 // What the window tells a reader who cannot see it.
 //
@@ -44,10 +49,39 @@ import org.thisisthepy.compose.window.ElementRole
  * every element carries its id, its parent, its states, the actions it answers and the value
  * it is told as.
  */
-internal fun SemanticsOwner.describe(density: Float): List<AccessibleElement> {
+internal fun SemanticsOwner.describe(density: Float): List<AccessibleElement> = rootSemanticsNode.describeSubtree(density)
+
+/** What [describe] hands the platform for this node and everything below it. */
+internal fun SemanticsNode.describeSubtree(density: Float): List<AccessibleElement> {
     val found = ArrayList<AccessibleElement>()
-    describeTree(rootSemanticsNode, -1, density, found)
+    val pointing = PointedOptions()
+    describeTree(this, null, density, found, pointing)
+    pointing.fillIn(found)
     return found
+}
+
+/**
+ * Which element each option is and which option each combobox points at, collected while the
+ * tree is described: a combobox usually comes before its options, so what it points at is known
+ * only at the end.
+ */
+private class PointedOptions {
+    /** The element id of each option, by its Host node. */
+    private val options = HashMap<Int, Int>()
+    /** The place in the list of each combobox that points at something, and the Host node it names. */
+    private val comboboxes = ArrayList<Pair<Int, Int>>()
+
+    fun note(node: SemanticsNode, element: AccessibleElement, at: Int) {
+        node.config.getOrNull(DeclaredOptionNode)?.let { options[it] = element.id }
+        node.config.getOrNull(DeclaredActiveOptionNode)?.let { comboboxes += at to it }
+    }
+
+    /** A combobox that names a node which is no option in the window points at none. */
+    fun fillIn(elements: MutableList<AccessibleElement>) {
+        for ((at, node) in comboboxes) {
+            options[node]?.let { elements[at] = elements[at].copy(activeOptionId = it) }
+        }
+    }
 }
 
 /**
@@ -69,6 +103,9 @@ internal fun SemanticsRole.elementRole(): Int? = when (this) {
     SemanticsRole.List -> ElementRole.LIST
     SemanticsRole.ListItem -> ElementRole.LIST_ITEM
     SemanticsRole.Group -> ElementRole.GROUP
+    SemanticsRole.ComboBox -> ElementRole.COMBO_BOX
+    SemanticsRole.ListBox -> ElementRole.LIST
+    SemanticsRole.Option -> ElementRole.LIST_ITEM
     else -> null
 }
 
@@ -83,12 +120,42 @@ internal fun expandedStates(expanded: Boolean?, hasPopup: Boolean = false): Int 
     true -> AccessibleState.EXPANDABLE or AccessibleState.EXPANDED
 }
 
-private fun describeTree(node: SemanticsNode, parentId: Int, density: Float, into: MutableList<AccessibleElement>) {
-    val element = node.describe(parentId, density)
-    if (element != null) into += element
-    val childParent = element?.id ?: parentId
-    for (child in node.children) describeTree(child, childParent, density, into)
+/**
+ * Describes [node] and everything below it into [into]. [parent] is the nearest ancestor that
+ * was kept, or null at the top.
+ *
+ * Two corrections need the tree around a node, not the node alone. A node named only by its
+ * own label is read as text, but one that holds controls is a region a reader walks into, so it
+ * is a group. And a button whose content is a pressable piece with the same name is one button
+ * to a reader: the inner one is folded into it, and its children become the outer one's.
+ */
+private fun describeTree(
+    node: SemanticsNode,
+    parent: AccessibleElement?,
+    density: Float,
+    into: MutableList<AccessibleElement>,
+    pointing: PointedOptions,
+) {
+    val parentId = parent?.id ?: -1
+    var element = node.describe(parentId, density)
+    if (element != null && parent != null && element.isRepeatOf(parent)) element = null
+    val at = into.size
+    if (element != null) {
+        pointing.note(node, element, at)
+        into += element
+    }
+    for (child in node.children) describeTree(child, element ?: parent, density, into, pointing)
+    if (element != null && element.role == ElementRole.TEXT && into.size > at + 1 &&
+        node.config.getOrNull(SemanticsProperties.Text) == null
+    ) {
+        into[at] = element.copy(role = ElementRole.GROUP)
+    }
 }
+
+/** Whether this button only repeats the button around it: the same name, pressed the same way. */
+private fun AccessibleElement.isRepeatOf(parent: AccessibleElement): Boolean =
+    role == ElementRole.BUTTON && parent.role == ElementRole.BUTTON &&
+        label.isNotEmpty() && label == parent.label
 
 /**
  * What one node tells a reader, or null for a node with nothing to say. [parentId] is the
@@ -107,7 +174,8 @@ internal fun SemanticsNode.describe(parentId: Int, density: Float): AccessibleEl
             ?.filter { it.isNotEmpty() }
             ?.joinToString(" ")
             ?.takeIf { it.isNotEmpty() }
-        ?: editable?.text
+    // A field is named by its label, never by what is typed in it: a code editor read out by
+    // its whole document is a reader's worst case. What it holds is its value.
     val composeRole = config.getOrNull(SemanticsProperties.Role)
     val toggle = config.getOrNull(SemanticsProperties.ToggleableState)
     val range = config.getOrNull(SemanticsProperties.ProgressBarRangeInfo)
@@ -117,10 +185,15 @@ internal fun SemanticsNode.describe(parentId: Int, density: Float): AccessibleEl
     val declaredRole = config.getOrNull(DeclaredRole)
     val declaredExpanded = config.getOrNull(DeclaredExpanded)
     val declaredHasPopup = config.getOrNull(DeclaredHasPopup) == true
+    val declaredActiveOption = config.getOrNull(DeclaredActiveOption)
     // A role the Host declared is what the node is, even with nothing to read out: an empty
     // menu is still a menu, and a reader moving through the window has to be told so.
     val platformRole = declaredRole?.elementRole()
+    // What the Host declared comes before what a widget implies: a pressable container is a
+    // button to Compose, but a tree row or a tab the Host made pressable is still that.
     val role = when {
+        platformRole != null -> platformRole
+        declaredRole == SemanticsRole.Tab -> ElementRole.TAB
         composeRole == Role.Button -> ElementRole.BUTTON
         composeRole == Role.Checkbox -> ElementRole.CHECKBOX
         composeRole == Role.Switch -> ElementRole.SWITCH
@@ -128,7 +201,6 @@ internal fun SemanticsNode.describe(parentId: Int, density: Float): AccessibleEl
         composeRole == Role.Tab -> ElementRole.TAB
         composeRole == Role.Image -> ElementRole.IMAGE
         composeRole == Role.DropdownList -> ElementRole.COMBO_BOX
-        platformRole != null -> platformRole
         editable != null -> ElementRole.FIELD
         range != null -> if (canSetProgress) ElementRole.SLIDER else ElementRole.PROGRESS
         toggle != null -> ElementRole.CHECKBOX
@@ -161,6 +233,7 @@ internal fun SemanticsNode.describe(parentId: Int, density: Float): AccessibleEl
     if (editable != null) {
         states = states or if (canSetText) AccessibleState.EDITABLE else AccessibleState.READ_ONLY
         if (password) states = states or AccessibleState.PASSWORD
+        if (config.getOrNull(MultiLineText) == true) states = states or AccessibleState.MULTI_LINE
     }
 
     var actions = 0
@@ -177,15 +250,18 @@ internal fun SemanticsNode.describe(parentId: Int, density: Float): AccessibleEl
 
     // The state description of a declared node says its role and whether it is open, for
     // readers that have no other way to hear them. This window says both in the platform's
-    // own words, so the text is left out rather than heard twice.
+    // own words, so the text is left out rather than heard twice. What is left of it for a
+    // combobox is the option it points at, which becomes its value.
     val stateDescription = config.getOrNull(SemanticsProperties.StateDescription)
-        ?.takeUnless { it == declaredStateDescription(declaredRole, declaredExpanded, declaredHasPopup) }
+        ?.takeUnless {
+            it == declaredStateDescription(declaredRole, declaredExpanded, declaredHasPopup, declaredActiveOption)
+        }
     val value = when {
         // A password is announced by its length, never its letters.
         editable != null && password -> "\u2022".repeat(editable.text.length)
         editable != null -> editable.text
         range != null -> stateDescription ?: range.current.toString()
-        else -> stateDescription
+        else -> stateDescription ?: declaredActiveOption
     }
     val bounds = boundsInRoot
     return AccessibleElement(
@@ -205,6 +281,25 @@ internal fun SemanticsNode.describe(parentId: Int, density: Float): AccessibleEl
         rangeMax = range?.range?.endInclusive,
         rangeValue = range?.current,
     )
+}
+
+/** Runs the semantics action an [AccessibleAction] stands for on this node, with [argument] for a new value. */
+internal fun SemanticsNode.performAccessibleAction(action: Int, argument: String?): Boolean =
+    config.perform(action, argument, size.height.toFloat(), size.width.toFloat())
+
+/** What a reader asked of the control with [id]: one [AccessibleAction], and the new value of a set-value request. */
+internal data class AccessibilityRequest(val id: Int, val action: Int, val argument: String?)
+
+/**
+ * The request a window wrote to its event queue as [WindowEvent.ACCESSIBILITY_ACTION] (the
+ * Windows window does, for UI Automation), or null for any other event. The element is in
+ * `keyCode`, the action in `codePoint`, and a new value in `text`, which means nothing for
+ * the other actions.
+ */
+internal fun accessibilityRequest(event: WindowEvent): AccessibilityRequest? {
+    if (event.kind != WindowEvent.ACCESSIBILITY_ACTION) return null
+    val argument = if (event.codePoint == AccessibleAction.SET_VALUE) event.text else null
+    return AccessibilityRequest(event.keyCode, event.codePoint, argument)
 }
 
 /**
@@ -315,7 +410,18 @@ internal class NativeSemantics(private val push: (List<AccessibleElement>) -> Un
      */
     fun perform(id: Int, action: Int, argument: String?): Boolean {
         val node = owner?.getAllSemanticsNodes(mergingEnabled = true)?.firstOrNull { it.id == id } ?: return false
-        return node.config.perform(action, argument, node.size.height.toFloat(), node.size.width.toFloat())
+        return node.performAccessibleAction(action, argument)
+    }
+
+    /**
+     * Hands a reader's request that arrived as a window event to the control it names.
+     * True when [event] was such a request, whether or not the control did it: either way it
+     * is not input, and the caller does not give it to the scene.
+     */
+    fun receive(event: WindowEvent): Boolean {
+        val request = accessibilityRequest(event) ?: return false
+        perform(request.id, request.action, request.argument)
+        return true
     }
 
     // What was last handed over, so that reading again costs a comparison rather than a

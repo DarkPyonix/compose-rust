@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Usage: scripts/stand-in-renderer.sh <output directory>
-#        scripts/stand-in-renderer.sh --if-refused <output directory>
+# Usage: scripts/stand-in-renderer.sh [--webview] <output directory>
+#        scripts/stand-in-renderer.sh [--webview] --if-refused <output directory>
 #
 # Build a stand-in for the renderer: a shared library with the renderer's file name and
 # its two entry points, generated from this checkout's schema, that draws nothing.
@@ -25,10 +25,16 @@
 #
 #     <output>/lib/libcompose_rust_renderer.{dylib,so}
 #     <output>/schema-hash.txt
+#     <output>/renderer.features     (with --webview)
+#
+# --webview stands in for the renderer built with web content, which is the one a build
+# with the `webview` feature asks for: the build script refuses a renderer of the other
+# kind, so a stand-in says which kind it is the way a real renderer does, in
+# renderer.features. With --if-refused it asks the build script with that feature on.
 #
 # With --if-refused it first asks the build script, the way any build of this crate
 # would, for the renderer it finds. Only if that renderer is refused for its schema, or
-# the release has no renderer for this crate version at all, is the stand-in built, and then the one line `COMPOSE_RUST_RENDERER_DIR=<output>` is written
+# none is published for this crate version or this machine, is the stand-in built, and then the one line `COMPOSE_RUST_RENDERER_DIR=<output>` is written
 # to standard output, ready to append to $GITHUB_ENV. When the renderer is accepted
 # nothing is built and nothing is written there, so the real one stays in use. Any other
 # failure of that build is reported and fails this script. Everything else this script
@@ -37,15 +43,20 @@
 set -euo pipefail
 
 usage() {
-    echo "usage: $0 [--if-refused] <output directory>" >&2
+    echo "usage: $0 [--webview] [--if-refused] <output directory>" >&2
     exit 2
 }
 
 if_refused=0
-if [[ "${1:-}" == "--if-refused" ]]; then
-    if_refused=1
+webview=0
+while [[ "${1:-}" == --* ]]; do
+    case "$1" in
+        --if-refused) if_refused=1 ;;
+        --webview) webview=1 ;;
+        *) usage ;;
+    esac
     shift
-fi
+done
 [[ $# -eq 1 ]] || usage
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -57,19 +68,29 @@ if [[ $if_refused -eq 1 ]]; then
     log="$(mktemp "$repo_root/target/stand-in-probe.XXXXXX")"
     # A check is enough: the build script runs, finds a renderer and checks its schema,
     # and nothing is linked.
-    if (cd "$repo_root" && cargo check -p compose-rust --lib --quiet) 2>"$log"; then
+    features=()
+    [[ $webview -eq 1 ]] && features=(--features webview)
+    if (cd "$repo_root" && cargo check -p compose-rust --lib --quiet ${features[@]+"${features[@]}"}) 2>"$log"; then
         rm -f "$log"
         echo "the renderer this build finds was generated from this checkout's schema" >&2
         exit 0
     fi
-    # The two refusals that mean no published renderer fits this tree. The first is the
-    # schema check. The second is a release that answered, with no artifact for this
-    # version, which is what every version bump looks like until it is released. A network
-    # failure, a bad checksum or anything else is not one of them and still fails.
-    if grep -q "generated from a different schema" "$log"; then
+    # The four refusals that mean no published renderer fits this tree. The first is the
+    # lookup finding neither the version's release nor a renderer published under this
+    # schema hash, which is what a schema change looks like until develop has published
+    # its renderer. The second is the schema check on a renderer that was found. The third
+    # is a release that answered, with no artifact for this version, which is what every
+    # version bump looks like until it is released. The fourth is a machine no renderer is
+    # published for, such as an Intel Mac. A network failure, a bad checksum or
+    # anything else is not one of them and still fails.
+    if grep -q "no published renderer was built from this crate's schema" "$log"; then
+        reason="no published renderer was built from this checkout's schema"
+    elif grep -q "generated from a different schema" "$log"; then
         reason="the renderer this build finds was generated from a different schema than this checkout"
     elif grep -q "The server was reached and answered that there is no such file" "$log"; then
         reason="no renderer is published for this crate version yet"
+    elif grep -q "compose-rust: no renderer is published for " "$log"; then
+        reason="no renderer is published for this machine"
     else
         cat "$log" >&2
         rm -f "$log"
@@ -195,6 +216,16 @@ static void lay_out(
     out->flags = shown < lines ? TRUNCATED : 0;
 }
 
+/* It draws nothing, and says so with the answer for a renderer that cannot. */
+int32_t compose_rust_renderer_draw_offscreen(
+    const uint8_t *batch, uint32_t batch_len, int32_t width_px, int32_t height_px, float scale,
+    int64_t at_ms, uint8_t *rgba, uint32_t rgba_len
+) {
+    (void)batch; (void)batch_len; (void)width_px; (void)height_px; (void)scale;
+    (void)at_ms; (void)rgba; (void)rgba_len;
+    return -5;
+}
+
 int32_t compose_rust_renderer_measure(
     const uint8_t *requests, uint32_t length, uint32_t count, MeasureResult *results
 ) {
@@ -255,6 +286,7 @@ else
 fi
 
 cp "$repo_root/compose-rust/schema-hash.txt" "$out/schema-hash.txt"
+[[ $webview -eq 0 ]] || echo webview > "$out/renderer.features"
 
 echo "stand-in renderer: $out/lib/$library (schema $(cat "$out/schema-hash.txt"))" >&2
 if [[ $if_refused -eq 1 ]]; then

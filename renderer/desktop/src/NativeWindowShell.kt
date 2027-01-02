@@ -51,10 +51,11 @@ internal data class NativeWindowOptions(
  * because asking for a material the window cannot draw would leave a design drawing for a
  * desktop that never shows through.
  */
-internal fun nativeWindowOptions(host: ComposeRustHost, backdropSupported: Boolean): NativeWindowOptions {
+internal fun nativeWindowOptions(session: SingleWindowSession, backdropSupported: Boolean): NativeWindowOptions {
+    val host = session.host
     val asked = host.table.window
     return NativeWindowOptions(
-        title = asked?.title?.takeIf { it.isNotEmpty() } ?: "compose-rust",
+        title = session.title,
         width = if (asked != null && asked.width > 0) asked.width else DEFAULT_WIDTH,
         height = if (asked != null && asked.height > 0) asked.height else DEFAULT_HEIGHT,
         resizable = asked?.resizable ?: true,
@@ -72,7 +73,7 @@ private const val DEFAULT_HEIGHT = 360
  * Installs what the tree reads from the platform, before the Host starts: its first batch
  * may already ask.
  */
-internal fun installNativeWindowHooks(backdropSupported: Boolean) {
+internal fun installNativeWindowHooks() {
     dev.darkpyonix.composerust.design.installPlatformUiFamily()
     dev.darkpyonix.composerust.ui.installReducedMotion()
     dev.darkpyonix.composerust.ui.installHighContrast()
@@ -80,7 +81,10 @@ internal fun installNativeWindowHooks(backdropSupported: Boolean) {
     dev.darkpyonix.composerust.ui.node.platformFileDrop = { modifier, node, dispatcher ->
         modifier.nativeFileDrop(node, dispatcher)
     }
-    dev.darkpyonix.composerust.runtime.platformBacksWindowWithMaterial = { backdropSupported }
+    // A box that draws its own text and asked for input method text gets the input session.
+    dev.darkpyonix.composerust.foundation.installBoxTextInputSession()
+    // A code editor's text menu acts on its whole document.
+    dev.darkpyonix.composerust.ui.platform.installDesktopEditorMenu()
 }
 
 /**
@@ -98,7 +102,10 @@ internal fun NativeWindowContent(
     actions: WindowActions?,
     drag: @Composable BoxScope.() -> Unit = {},
     overlay: @Composable BoxScope.() -> Unit = {},
+    session: SingleWindowSession? = null,
+    setTitle: (String) -> Unit = {},
 ) {
+    val activeSession = session ?: rememberSingleWindowSession(host)
     val cursorBlink = System.getenv("DXC_CURSOR_BLINK")?.let { it != "0" }
         ?: (System.getenv("DXC_IDLE_SOAK_SECONDS") == null)
     CompositionLocalProvider(
@@ -111,7 +118,7 @@ internal fun NativeWindowContent(
     ) {
         Box(Modifier.fillMaxSize()) {
             drag()
-            WindowContent(host, caption = caption)
+            SingleWindowHostContent(activeSession, setTitle, caption = caption)
             overlay()
         }
     }

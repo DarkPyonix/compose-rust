@@ -3,7 +3,7 @@
 # its own (COMPOSE_AS in renderer/scripts/build-compose.sh), and every module names its siblings
 # at that version. A sibling that is not there, because a build stopped half way or a module was
 # left off the fork's publish-local.sh, sends the Kotlin toolchain to the network for a coordinate
-# nobody published: "Unable to download checksums of file foundation-1.11.1-ext.5.pom", kept in
+# nobody published: "Unable to download checksums of file foundation-1.11.1-ext.6.pom", kept in
 # its own cache after that.
 #
 # This runs build-compose.sh in a copy of the tree with git stubbed and a fake fork checkout
@@ -39,6 +39,9 @@ material3_as="$(sed -n 's/^MATERIAL3_AS="\([^"]*\)"$/\1/p' "$compose_script")"
 tree="$work/tree"
 mkdir -p "$tree/renderer/scripts" "$tree/bin"
 cp "$repo"/renderer/scripts/*.sh "$tree/renderer/scripts/"
+# build-compose.sh installs this file (through install-maven-mirror.sh, a *.sh copied above)
+# as a Gradle init script when a mirror is configured.
+cp "$repo/renderer/scripts/maven-central-mirror.gradle" "$tree/renderer/scripts/"
 for module in macos desktop linux; do
     mkdir -p "$tree/renderer/$module"
     cp "$repo/renderer/$module/module.yaml" "$tree/renderer/$module/"
@@ -154,6 +157,49 @@ fi
 if ! require "$home" macos; then
     fail "require-fork-artifacts.sh macos refused what build-compose.sh left: $(grep -m1 -E ', named by |missing' "$work/out" || tail -1 "$work/out")"
 fi
+
+# The pin moves and the version does not. The artifacts of the older commit are all there, and are
+# refused with both commits and the command that rebuilds them.
+script="$tree/renderer/scripts/build-compose.sh"
+record="$home/.m2/repository/org/thisisthepy/compose/fork-revision-macosarm64.txt"
+pin="$(sed -n 's/^REVISION="\([0-9a-f]*\)"$/\1/p' "$script")"
+older=0123456789012345678901234567890123456789
+cp "$script" "$work/build-compose.sh"
+sed "s/^REVISION=\"$pin\"\$/REVISION=\"$older\"/" "$work/build-compose.sh" > "$script"
+build "$home" macosArm64 || fail "the macOS run at another commit failed: $(tail -1 "$work/out")"
+cp "$work/build-compose.sh" "$script"
+if require "$home" macos; then
+    fail "require-fork-artifacts.sh accepted artifacts built from another commit of the fork"
+else
+    for named in "$older" "$pin" "build-compose.sh --target macosArm64"; do
+        grep -q -- "$named" "$work/out" || fail "the refusal of another commit's artifacts does not name $named"
+    done
+fi
+
+# Artifacts nobody recorded a commit for are refused as well.
+rm -f "$record"
+if require "$home" macos; then
+    fail "require-fork-artifacts.sh accepted artifacts with no record of their commit"
+else
+    grep -q "build-compose.sh --target macosArm64" "$work/out" ||
+        fail "the refusal of artifacts with no record does not name the command that publishes them"
+fi
+
+# A publish that stops half way leaves no record, although the one before it did.
+build "$home" macosArm64 || fail "the macOS run at the pinned commit failed: $(tail -1 "$work/out")"
+require "$home" macos || fail "artifacts built again from the pinned commit are refused: $(head -1 "$work/out")"
+cp "$compose/extended/compose/publish-local.sh" "$work/publish-local.sh"
+printf '%s\n' '#!/usr/bin/env bash' 'exit 1' > "$compose/extended/compose/publish-local.sh"
+if build "$home" macosArm64; then fail "build-compose.sh succeeded although the fork's publish failed"; fi
+cp "$work/publish-local.sh" "$compose/extended/compose/publish-local.sh"
+[[ ! -e "$record" ]] || fail "a publish that stopped half way left a record of its commit"
+
+# Both Linux architectures are recorded by the one run that builds them.
+build "$home" linux || fail "the Linux run failed: $(tail -1 "$work/out")"
+for name in linuxx64 linuxarm64; do
+    [[ "$(HOME="$home" bash "$tree/renderer/scripts/fork-revision.sh" read "$name")" == "$pin" ]] ||
+        fail "the Linux run recorded no commit for $name"
+done
 
 # A pin that publishes another version is refused before anything is built.
 moved="$work/compose-moved"

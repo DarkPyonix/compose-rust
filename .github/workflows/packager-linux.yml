@@ -89,7 +89,7 @@ jobs:
 
       - name: Install the libraries a Linux application links
         run: |
-          sudo apt-get update
+          bash .github/scripts/apt-update.sh
           sudo apt-get install -y --no-install-recommends build-essential pkg-config \
             libx11-dev libxext-dev libgl1-mesa-dev libegl-dev libfontconfig1-dev libfreetype-dev
           rustup toolchain install stable --profile minimal && rustup default stable
@@ -112,7 +112,7 @@ jobs:
           exe=work/calculator/calculator/sample-calculator
           readelf -d "$exe" | grep -E '\((NEEDED|RUNPATH|RPATH)\)' || true
           # The renderer is linked in: no library of its own is needed beside it.
-          ! readelf -d "$exe" | grep -qi renderer
+          ! readelf -d "$exe" | grep >/dev/null -ci renderer
           tar -czf "work/calculator-${{ matrix.target }}.tar.gz" -C work/calculator calculator
 
       - uses: actions/upload-artifact@v4
@@ -192,7 +192,7 @@ jobs:
 
       - name: Install tools
         run: |
-          sudo apt-get update
+          bash .github/scripts/apt-update.sh
           sudo apt-get install -y --no-install-recommends \
             desktop-file-utils appstream gnupg fuse3 libfuse2t64 patchelf \
             xvfb xauth imagemagick libgl1 libegl1 libgl1-mesa-dri fontconfig \
@@ -234,7 +234,7 @@ jobs:
           set -euo pipefail
           app=work/dist/UpdateDemo-1.0.0-$ARCH.AppImage
           # No update information: Velopack owns updates.
-          ! "$app" --appimage-updateinformation 2>/dev/null | grep -q zsync
+          ! "$app" --appimage-updateinformation 2>/dev/null | grep >/dev/null -c zsync
           "$app" --appimage-signature | head -3
           "$app" --appimage-extract >/dev/null
           test -x squashfs-root/usr/lib/update-demo/update-demo
@@ -243,7 +243,7 @@ jobs:
             squashfs-root/usr/share/metainfo/dev.darkpyonix.compose.UpdateDemo.appdata.xml
           rm -rf squashfs-root
           cp "$app" work/UpdateDemo.AppImage
-          work/UpdateDemo.AppImage --version | tee /dev/stderr | grep -qx "update-demo 1.0.0"
+          work/UpdateDemo.AppImage --version | tee /dev/stderr | grep >/dev/null -cx "update-demo 1.0.0"
 
       - name: Download the calculator
         uses: actions/download-artifact@v4
@@ -285,7 +285,6 @@ jobs:
             work/dist/*.AppImage
             work/*.log
             work/*.png
-
   flatpak:
     name: Flatpak builds and updates
     needs: [requested, calculator]
@@ -303,7 +302,7 @@ jobs:
           # Ubuntu 24.04 stops unprivileged user namespaces through AppArmor, and
           # bubblewrap, which builds and runs every sandbox, needs them.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          sudo apt-get update
+          bash .github/scripts/apt-update.sh
           # No flatpak-builder from apt: it is too old for the options Flathub requires.
           # Flathub's own builder is installed below as the org.flatpak.Builder Flatpak.
           sudo apt-get install -y --no-install-recommends flatpak elfutils dbus-daemon patchelf xvfb xauth imagemagick \
@@ -337,14 +336,14 @@ jobs:
             --screenshot "$SCREENSHOT_URL" --screenshot-caption "The demo" \
             --out work/flatpak-src --build work/repo --lint
           id=dev.darkpyonix.compose.UpdateDemo
-          flatpak run "$id" --version | tee /dev/stderr | grep -qx "update-demo 1.0.0"
+          flatpak run "$id" --version | tee /dev/stderr | grep >/dev/null -cx "update-demo 1.0.0"
           # One executable: it runs, and no renderer library is among what it loads.
           flatpak run --devel --command=sh "$id" -c 'ls /app/lib/update-demo; readelf -d /app/lib/update-demo/update-demo | grep -E "RUNPATH|RPATH|NEEDED" || true'
           flatpak run --command=sh "$id" -c '
             set -e
             test -x /app/lib/update-demo/update-demo
-            ! readelf -d /app/lib/update-demo/update-demo | grep -qi "renderer"
-            ! ls /app/lib/update-demo | grep -qi "renderer"'
+            ! readelf -d /app/lib/update-demo/update-demo | grep >/dev/null -ci "renderer"
+            ! ls /app/lib/update-demo | grep >/dev/null -ci "renderer"'
           cat work/flatpak-src/$id.json
 
       - name: Build 1.0.1 into the same repository, and flatpak update installs it
@@ -357,7 +356,7 @@ jobs:
           flatpak --user remote-add --no-gpg-verify --if-not-exists local-repo "$PWD/work/repo"
           flatpak --user uninstall --noninteractive "$id"
           flatpak --user install --noninteractive local-repo "$id"
-          flatpak run "$id" --version | grep -qx "update-demo 1.0.0"
+          flatpak run "$id" --version | grep >/dev/null -cx "update-demo 1.0.0"
           # flatpak talks to its system helper over the session bus, which a runner has
           # none of until one is started.
           dbus-run-session -- scripts/packager-linux/flatpak.sh \
@@ -370,7 +369,7 @@ jobs:
             --compose-url-policy=full --mirror-screenshots-url=https://dl.flathub.org/media --user --force-clean \
             --install-deps-from=flathub --state-dir="$PWD/.flatpak-builder" --repo="$PWD/../repo" build "$id.json")
           flatpak --user update --noninteractive "$id"
-          flatpak run "$id" --version | tee /dev/stderr | grep -qx "update-demo 1.0.1"
+          flatpak run "$id" --version | tee /dev/stderr | grep >/dev/null -cx "update-demo 1.0.1"
           flatpak --user info "$id"
           echo "### Flatpak 1.0.0 updated to 1.0.1 with flatpak update" >> "$GITHUB_STEP_SUMMARY"
 
@@ -459,3 +458,150 @@ jobs:
             work/flatpak-calculator/lint-*.json
             work/*.log
             work/*.png
+
+  deb-rpm:
+    name: Build and inspect .deb and .rpm packages (Linux, x64)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dpkg and rpmbuild
+        run: |
+          bash .github/scripts/apt-update.sh
+          sudo apt-get install -y dpkg dpkg-dev rpm
+
+      - name: Build packager and demo executable
+        run: |
+          set -euo pipefail
+          COMPOSE_RUST_APP_VERSION=1.0.0 cargo build --release -p packager-linux -p packager-linux-demo
+          # A second program beside the application's own, as an application ships one.
+          mkdir -p "$RUNNER_TEMP/programs"
+          cp target/release/update-demo "$RUNNER_TEMP/programs/update-demo"
+          cp target/release/packager-linux "$RUNNER_TEMP/programs/update-demo-window"
+
+      - name: Build and verify .deb from Dioxus.toml
+        run: |
+          set -euo pipefail
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          stage="$RUNNER_TEMP/deb-stage"
+          rm -rf "$stage"
+          target/release/packager-linux deb \
+            --dioxus-toml scripts/packager-linux/demo/Dioxus.toml \
+            --version 1.0.0 \
+            --payload "$RUNNER_TEMP/programs" \
+            --out "$stage"
+          deb_file="$RUNNER_TEMP/update-demo_1.0.0_amd64.deb"
+          dpkg-deb --root-owner-group --build "$stage" "$deb_file"
+          info="$(dpkg-deb --info "$deb_file")"
+          echo "$info"
+          grep -q "Package: update-demo" <<<"$info"
+          grep -q "Version: 1.0.0" <<<"$info"
+          grep -q "A small packaged application" <<<"$info"
+          grep -q "A small program built with compose-rust" <<<"$info"
+          grep -qE "^ Depends: (.*, )?libc6 \(>= [0-9.]+\)" <<<"$info"
+          contents="$(dpkg-deb --contents "$deb_file")"
+          echo "$contents"
+          grep -q "./usr/bin/update-demo$" <<<"$contents"
+          grep -q "./usr/bin/update-demo-window$" <<<"$contents"
+          grep -q "./usr/share/applications/dev.darkpyonix.compose.UpdateDemo.desktop" <<<"$contents"
+          grep -q "./usr/share/metainfo/dev.darkpyonix.compose.UpdateDemo.metainfo.xml" <<<"$contents"
+          grep -q "./usr/share/icons/hicolor/.*/apps/dev.darkpyonix.compose.UpdateDemo.png" <<<"$contents"
+          sha256sum "$deb_file" > "${deb_file}.sha256"
+          cat "${deb_file}.sha256"
+          sha256sum -c "${deb_file}.sha256"
+
+      - name: Build and verify .rpm from Dioxus.toml
+        run: |
+          set -euo pipefail
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          topdir="$RUNNER_TEMP/rpmbuild"
+          rm -rf "$topdir"
+          target/release/packager-linux rpm \
+            --dioxus-toml scripts/packager-linux/demo/Dioxus.toml \
+            --version 1.0.0 \
+            --payload "$RUNNER_TEMP/programs" \
+            --out "$topdir"
+          rpmbuild --define "_topdir $topdir" -bb "$topdir/SPECS/update-demo.spec"
+          rpm_file="$(find "$topdir/RPMS" -name '*.rpm' | head -1)"
+          test -n "$rpm_file"
+          info="$(rpm -qp --info "$rpm_file")"
+          echo "$info"
+          grep -qE "^Name[[:space:]]*:[[:space:]]*update-demo$" <<<"$info"
+          grep -qE "^Version[[:space:]]*:[[:space:]]*1\.0\.0$" <<<"$info"
+          grep -q "A small packaged application" <<<"$info"
+          grep -q "A small program built with compose-rust" <<<"$info"
+          files="$(rpm -qpl "$rpm_file")"
+          echo "$files"
+          grep -qx "/usr/bin/update-demo" <<<"$files"
+          grep -qx "/usr/bin/update-demo-window" <<<"$files"
+          grep -qx "/usr/share/applications/dev.darkpyonix.compose.UpdateDemo.desktop" <<<"$files"
+          grep -qx "/usr/share/metainfo/dev.darkpyonix.compose.UpdateDemo.metainfo.xml" <<<"$files"
+          grep -qE "^/usr/share/icons/hicolor/.*/apps/dev\.darkpyonix\.compose\.UpdateDemo\.png$" <<<"$files"
+          sha256sum "$rpm_file" > "${rpm_file}.sha256"
+          cat "${rpm_file}.sha256"
+          sha256sum -c "${rpm_file}.sha256"
+
+  clean-install:
+    name: Packages install and start on a clean system (x64)
+    needs: [requested, calculator]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      # ubuntu:24.04 and fedora:42, by content: a tag moves, and then a run could fail for a
+      # change nobody made here.
+      UBUNTU_IMAGE: ubuntu@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
+      FEDORA_IMAGE: fedora@sha256:99e203b80b1c3d8f7e161ec10a68fd02b081ef83a3963553e513c82846b97814
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the package tools and the libraries the calculator is linked against
+        # dpkg-shlibdeps finds the package of a library among the installed ones.
+        run: |
+          bash .github/scripts/apt-update.sh
+          sudo apt-get install -y --no-install-recommends dpkg-dev rpm \
+            libx11-6 libxext6 libgl1 libegl1 libfontconfig1 libfreetype6
+          rustup toolchain install stable --profile minimal && rustup default stable
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: calculator-linux-x64
+          path: work
+
+      - name: Package the calculator
+        run: |
+          set -euo pipefail
+          cargo build --release -p packager-linux
+          tar -xzf work/calculator-linux-x64.tar.gz -C work
+          common=(--dioxus-toml samples/calculator/Dioxus.toml --overlay scripts/packager-linux/samples.toml
+                  --exec sample-calculator --icon samples/calculator/assets/icon-256.png
+                  --version 1.0.0 --payload work/calculator/sample-calculator)
+          mkdir -p work/packages
+          target/release/packager-linux deb "${common[@]}" --out work/deb
+          dpkg-deb --root-owner-group --build work/deb work/packages/calculator.deb
+          dpkg-deb --field work/packages/calculator.deb Depends
+          topdir="$PWD/work/rpm"
+          target/release/packager-linux rpm "${common[@]}" --out "$topdir"
+          rpmbuild --define "_topdir $topdir" -bb "$topdir"/SPECS/*.spec
+          cp "$topdir"/RPMS/*/*.rpm work/packages/calculator.rpm
+          rpm -qp --requires work/packages/calculator.rpm
+
+      - name: Download the system images
+        # A step of its own: a failure here is Docker Hub's, not a package's.
+        run: |
+          docker pull --quiet "$UBUNTU_IMAGE" || { echo "::error title=Download failed::$UBUNTU_IMAGE"; exit 1; }
+          docker pull --quiet "$FEDORA_IMAGE" || { echo "::error title=Download failed::$FEDORA_IMAGE"; exit 1; }
+
+      # The libraries are looked for before the virtual display is installed, which brings
+      # some of them along.
+      - name: The .deb installs on Ubuntu and the calculator starts
+        run: |
+          docker run --rm -v "$PWD/work/packages:/packages:ro" \
+            -v "$PWD/scripts/packager-linux/clean-install.sh:/clean-install.sh:ro" \
+            "$UBUNTU_IMAGE" bash /clean-install.sh deb
+
+      - name: The .rpm installs on Fedora and the calculator starts
+        if: ${{ !cancelled() }}
+        run: |
+          docker run --rm -v "$PWD/work/packages:/packages:ro" \
+            -v "$PWD/scripts/packager-linux/clean-install.sh:/clean-install.sh:ro" \
+            "$FEDORA_IMAGE" bash /clean-install.sh rpm

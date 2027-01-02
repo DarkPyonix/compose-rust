@@ -9,12 +9,19 @@
 use compose_rust::boundary::STATUS_OK;
 use compose_rust::codegen::{
     generate_android_bridge_kotlin, generate_fast_native_kotlin, generate_jni_rust,
+    generate_web_screen_jni_rust, generate_web_screen_kotlin,
 };
 use compose_rust::schema::{BOUNDARY_SCHEMA, BoundaryParam};
 use compose_rust::{RendererApi, install_renderer_api, request_frame_from_worker};
 use std::ffi::c_int;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
+
+/// A checked-in text with the line ends the generator writes. Git for Windows may have
+/// checked it out with CRLF.
+fn lf(checked_in: &str) -> String {
+    checked_in.replace("\r\n", "\n")
+}
 
 static FRAME_REQUESTS: AtomicUsize = AtomicUsize::new(0);
 static FRAME_STATE: Mutex<()> = Mutex::new(());
@@ -71,7 +78,7 @@ fn fr36_a_worker_notification_sender_queues_requests_a_frame_and_rides_the_next_
     reset_notifications();
 
     let mut host = ComposeHost::with_content(|| {
-        use compose_rust::ui::next::Text;
+        use compose_rust::ui::Text;
         Text!("idle");
     });
     host.rebuild().expect("the initial tree builds");
@@ -133,11 +140,7 @@ fn fr36_a_worker_notification_sender_queues_requests_a_frame_and_rides_the_next_
         fn drop(&mut self) {
             let mut start_wire = Vec::new();
             if encode_event(
-                &HostEvent {
-                    node_id: 0,
-                    handler_id: 0,
-                    payload: EventPayload::LifecycleStart,
-                },
+                &HostEvent::new(0, 0, EventPayload::LifecycleStart),
                 &mut start_wire,
             )
             .is_ok()
@@ -150,11 +153,7 @@ fn fr36_a_worker_notification_sender_queues_requests_a_frame_and_rides_the_next_
 
     let mut stop_wire = Vec::new();
     encode_event(
-        &HostEvent {
-            node_id: 0,
-            handler_id: 0,
-            payload: EventPayload::LifecycleStop,
-        },
+        &HostEvent::new(0, 0, EventPayload::LifecycleStop),
         &mut stop_wire,
     )
     .expect("the stop event encodes");
@@ -241,29 +240,76 @@ fn pr5_generated_shims_match_the_boundary_schema() {
     assert!(rust.contains("attach_current_thread_permanently"));
 
     assert_eq!(
-        include_str!(concat!(
+        lf(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/src/boundary_jni.gen.rs"
-        )),
+        ))),
         rust,
         "generated JNI shims are stale; run `cargo run -p compose-rust --bin codegen`",
     );
     assert_eq!(
-        include_str!(concat!(
+        lf(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../renderer/android/src/bridge/HostBridge.gen.kt"
-        )),
+        ))),
         kotlin,
         "generated Kotlin bridge is stale; run `cargo run -p compose-rust --bin codegen`",
     );
     assert_eq!(
-        include_str!(concat!(
+        lf(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../renderer/android/src/bridge/FastNative.gen.kt"
-        )),
+        ))),
         generate_fast_native_kotlin(),
         "the generated annotation is stale; run `cargo run -p compose-rust --bin codegen`",
     );
+}
+
+/// The web screen's two halves come from one generator as well, and what is checked in has to
+/// be what it produces today. The Rust half finds the Kotlin one by names and signatures, so
+/// both have to spell them the same.
+#[test]
+fn fr92_generated_web_screen_shims_are_current_and_agree() {
+    let rust = generate_web_screen_jni_rust();
+    let kotlin = generate_web_screen_kotlin();
+    assert_eq!(
+        lf(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src/web_screen_jni.gen.rs"
+        ))),
+        rust,
+        "generated web screen shims are stale; run `cargo run -p compose-rust --bin codegen`",
+    );
+    assert_eq!(
+        lf(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../renderer/android/webview/WebScreenBridge.gen.kt"
+        ))),
+        kotlin,
+        "generated Kotlin is stale; run `cargo run -p compose-rust --bin codegen`",
+    );
+    assert!(kotlin.contains("@file:JvmName(\"WebScreenBridge\")"));
+    assert!(rust.contains(
+        "fn Java_dev_darkpyonix_composerust_ui_platform_WebScreenBridge_nativeWebScreenClosed("
+    ));
+    assert!(kotlin.contains("external fun nativeWebScreenClosed(reason: Int)"));
+    assert!(rust.contains(
+        "fn Java_dev_darkpyonix_composerust_ui_platform_WebScreenBridge_nativeWebScreenBlocked("
+    ));
+    assert!(kotlin.contains(
+        "external fun nativeWebScreenBlocked(url: String, newWindow: Boolean, byUser: Boolean)"
+    ));
+    assert!(rust.contains("\"onWebScreenOpen\""));
+    assert!(kotlin.contains(
+        "fun onWebScreenOpen(url: String, allowedOrigins: String, loopbackOnly: Boolean, title: String): Int"
+    ));
+    assert!(rust.contains("(Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;)I"));
+    assert!(rust.contains("\"onWebScreenClose\""));
+    assert!(kotlin.contains("fun onWebScreenClose()"));
+    // An application without web content has neither class, so nothing may look for one.
+    assert!(generate_jni_rust().contains(
+        "#[cfg(feature = \"webview\")]\n    if crate::web_screen_jni::resolve(&mut env).is_err() {"
+    ));
 }
 
 /// The two halves have to agree on how many arguments each call takes and on how many

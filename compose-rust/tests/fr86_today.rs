@@ -82,4 +82,5 @@ fn fr86_today_in_the_user_time_zone() {
         ),
         (1968, 12, 31)
     );
+    assert_eq!(before_epoch.utc_offset_seconds, -10 * 3600);
 }

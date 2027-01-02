@@ -69,7 +69,7 @@ nfr15_samples_skip_the_renderer_builds_when_released() {
         && ok "the resolve job asks for all four desktop assets" \
         || fail "the resolve job does not run find-released-renderer.sh"
 
-    job "$samples" static-renderer | grep -qF "if: needs.resolve.outputs.released != 'true'" \
+    job "$samples" static-renderer | grep >/dev/null -cF "if: needs.resolve.outputs.released != 'true'" \
         && ok "static-renderer runs only without a release" \
         || fail "static-renderer is not skipped for a released renderer"
     local win
@@ -92,10 +92,10 @@ nfr15_samples_build_windows_against_the_verified_release() {
     grep -qF 'renderer-kit' <<<"$get" \
         && ok "it unpacks where DXC_WINDOWS_NATIVE_LIB points" || fail "it unpacks somewhere the build does not read"
     step "$samples" 'Take the Windows renderer kit' \
-        | grep -qF "needs.resolve.outputs.windows_released != 'true'" \
+        | grep >/dev/null -cF "needs.resolve.outputs.windows_released != 'true'" \
         && ok "the built kit is taken only when nothing was released" \
         || fail "the built kit is taken even when the release carries one"
-    step "$samples" 'Download the released renderer' | grep -qF 'sha256sum -c' \
+    step "$samples" 'Download the released renderer' | grep >/dev/null -cF 'sha256sum -c' \
         && ok "macOS and Linux verify the released renderer too" \
         || fail "macOS and Linux do not verify the released renderer"
 }
@@ -106,7 +106,7 @@ nfr15_samples_build_windows_against_the_verified_release() {
 nfr15_samples_dispatch_keeps_the_tag_input() {
     local on
     on="$(awk '/^on:/{f=1;next} /^[^ #]/{f=0} f' "$samples")"
-    awk '/^  workflow_call:/{f=1;next} /^  [^ ]/{f=0} f' <<<"$on" | grep -qE '^      tag:$' \
+    awk '/^  workflow_call:/{f=1;next} /^  [^ ]/{f=0} f' <<<"$on" | grep >/dev/null -cE '^      tag:$' \
         && ok "workflow_call still takes a tag" || fail "workflow_call lost its tag input"
     grep -qE "^    - '?sample-v\*'?$" <<<"$on" \
         && ok "a sample-v* tag push still starts a release" || fail "the sample-v* tag push trigger is gone"
@@ -116,7 +116,7 @@ nfr15_samples_dispatch_keeps_the_tag_input() {
         && ok "a dispatch can name a tag to release again" || fail "workflow_dispatch has no tag input"
     grep -qE '^      desktop_only:$' <<<"$dispatch" \
         && ok "a dispatch can build the desktop targets only" || fail "workflow_dispatch has no desktop_only input"
-    awk '/^  workflow_call:/{f=1;next} /^  [^ ]/{f=0} f' <<<"$on" | grep -qE '^      desktop_only:$' \
+    awk '/^  workflow_call:/{f=1;next} /^  [^ ]/{f=0} f' <<<"$on" | grep >/dev/null -cE '^      desktop_only:$' \
         && ok "workflow_call still takes desktop_only" || fail "workflow_call lost its desktop_only input"
     # One release per tag at a time, never cancelled, and only on the release job: a group on
     # the whole workflow would be shared with the development run that calls it.
@@ -149,7 +149,7 @@ nfr15_samples_and_renderer_build_from_one_commit() {
     [[ "$refs" -eq "$total" && "$total" -ge 3 ]] \
         && ok "all $total checkouts, the renderer's included, take the tag or the run's commit" \
         || fail "only $refs of $total checkouts take the tag or the run's commit"
-    job "$samples" static-renderer | grep -qE '^      ref: \$\{\{ inputs\.tag \|\| github\.sha \}\}$' \
+    job "$samples" static-renderer | grep >/dev/null -cE '^      ref: \$\{\{ inputs\.tag \|\| github\.sha \}\}$' \
         && ok "the renderer is built from the run's commit" \
         || fail "the renderer is not built from the run's commit"
 }
@@ -158,14 +158,20 @@ nfr15_tag_releases_the_windows_static_kit() {
     grep -q 'Windows is left out of a tag' "$native" \
         && fail "a tag still leaves Windows out of the one-executable check" \
         || ok "a tag checks Windows as one executable"
-    grep -qF 'compose-rust-renderer-${{ github.ref_name }}-windows-x64' "$native" \
-        && fail "a tag still packages the GraalVM image as the windows-x64 release asset" \
-        || ok "the GraalVM image is not a release asset"
+    # Windows distribution is the Kotlin/Native static kit only: the obsolete GraalVM
+    # windows job is gone from test-native-renderer.yml and from release.needs.
+    local graalvm_job
+    graalvm_job="$(job "$native" windows)"
+    [[ -z "$graalvm_job" ]] && ok "the obsolete GraalVM windows job is removed" \
+        || fail "test-native-renderer.yml still carries a GraalVM windows job"
+    job "$native" release | grep >/dev/null -cE '^    needs: \[.*(, |\[)windows(,|\])' \
+        && fail "the release job still waits on the obsolete GraalVM windows job" \
+        || ok "the release job does not wait on a GraalVM windows job"
     step "$windows_static" 'Package the kit the way the release carries it' \
-        | grep -qF "!startsWith(github.ref, 'refs/tags/v')" \
+        | grep >/dev/null -cF "!startsWith(github.ref, 'refs/tags/v')" \
         && fail "windows-static does not package the kit on a tag" \
         || ok "windows-static packages the kit on a tag"
-    job "$native" release | grep -qE '^    needs: \[.*windows-static.*\]$' \
+    job "$native" release | grep >/dev/null -cE '^    needs: \[.*windows-static.*\]$' \
         && ok "the release waits for the Windows kit" \
         || fail "the release does not wait for windows-static"
 }

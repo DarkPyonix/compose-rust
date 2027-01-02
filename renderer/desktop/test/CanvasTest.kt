@@ -33,9 +33,15 @@ import dev.darkpyonix.composerust.ui.node.nodeTestTag
  */
 @OptIn(ExperimentalTestApi::class)
 class CanvasTest {
+    /**
+     * The vector's bytes are what they were before paths existed. The retired `PolylineRef`
+     * (tag 6) is still in it, so it is left out and reported, and the text written before
+     * alignment existed reads as alignment 0, which draws at `TopStart` as it always did.
+     */
     @Test
     fun fr17_every_drawing_command_in_the_vector_round_trips() {
-        val commands = DrawCommands.decode(canvasBytes())
+        val problems = mutableListOf<String>()
+        val commands = DrawCommands.decode(canvasBytes(), problems)
 
         assertEquals(
             listOf(
@@ -44,7 +50,6 @@ class CanvasTest {
                 DrawCommand.RoundRect(Paint.Role(ColorRole.Surface), 1f, 2f, 3f, 4f, 5f, 6f),
                 DrawCommand.Circle(Paint.Role(ColorRole.Error), 4f, 5f, 6f, 0.5f),
                 DrawCommand.Arc(Paint.Role(ColorRole.Outline), 1f, 2f, 3f, 0f, 90f, 2f),
-                DrawCommand.PolylineRef(Paint.Role(ColorRole.Secondary), 42, 3f),
                 DrawCommand.TextAt(
                     Paint.Role(ColorRole.OnSurface),
                     7 * DrawCommands.COMMAND_LENGTH,
@@ -52,10 +57,13 @@ class CanvasTest {
                     7f,
                     8f,
                     TypeRole.Label,
+                    0,
                 ),
             ),
             commands,
         )
+        assertEquals(1, problems.size, "$problems")
+        assertTrue(problems.single().contains("tag 6"), problems.single())
     }
 
     /**

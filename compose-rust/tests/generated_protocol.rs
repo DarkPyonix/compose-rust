@@ -1,7 +1,7 @@
 use compose_rust::codegen::{
-    LINKED_HOST_FUNCTION, generate_background_brush_vector, generate_event_vector, generate_kotlin,
-    generate_linux_host_def, generate_mutation_vector, generate_transform_3d_vector,
-    generate_vector_description,
+    LINKED_HOST_FUNCTION, generate_background_brush_vector, generate_canvas_path_vector,
+    generate_event_vector, generate_kotlin, generate_linux_host_def, generate_mutation_vector,
+    generate_transform_3d_vector, generate_vector_description,
 };
 use compose_rust::protocol::{
     BatchEncoder, HostEvent, Mutation, PropertyValue, decode_batch, decode_event, encode_event,
@@ -9,6 +9,12 @@ use compose_rust::protocol::{
 use compose_rust::schema::{BOUNDARY_SCHEMA, PROPERTY_SCHEMA, SCHEMA_DESCRIPTOR, WIDGET_SCHEMA};
 use compose_rust::tokens::DESIGN_TOKENS;
 use compose_rust::{EventPayload, Key, PropertyKind, WidgetKind};
+
+/// A checked-in text with the line ends the generator writes. Git for Windows may have
+/// checked it out with CRLF.
+fn lf(checked_in: &str) -> String {
+    checked_in.replace("\r\n", "\n")
+}
 
 #[test]
 fn fr7_generated_kotlin_matches_schema() {
@@ -35,10 +41,10 @@ fn fr7_generated_kotlin_matches_schema() {
         )));
     }
     assert_eq!(
-        include_str!(concat!(
+        lf(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../renderer/desktop/src/protocol/Protocol.gen.kt"
-        )),
+        ))),
         generated,
         "generated Kotlin is stale; run `cargo run -p compose-rust --bin codegen`",
     );
@@ -50,11 +56,11 @@ fn fr7_generated_kotlin_matches_schema() {
 fn fr14_generated_kotlin_carries_the_roles_and_token_tables() {
     let generated = generate_kotlin();
     for role in [
-        "enum class ColorRole { Primary, OnPrimary, Secondary, OnSecondary, Surface, OnSurface, SurfaceVariant, OnSurfaceVariant, Background, OnBackground, Outline, OutlineVariant, Error, OnError, SurfaceContainer, Tertiary, OnTertiary, PrimaryContainer, OnPrimaryContainer, SecondaryContainer, OnSecondaryContainer, TertiaryContainer, OnTertiaryContainer, SyntaxKeyword, SyntaxString, SyntaxComment, SyntaxNumber, SyntaxConstant, SyntaxType, SyntaxFunction, SyntaxVariable, SyntaxProperty, SyntaxOperator, SyntaxPunctuation, SyntaxTag, SyntaxAttribute, SyntaxEscape, SyntaxMacro, DiffAdded, DiffRemoved, DiffModified, DiffAddedContainer, DiffRemovedContainer, DiffAddedEmphasis, DiffRemovedEmphasis }",
+        "enum class ColorRole { Primary, OnPrimary, Secondary, OnSecondary, Surface, OnSurface, SurfaceVariant, OnSurfaceVariant, Background, OnBackground, Outline, OutlineVariant, Error, OnError, SurfaceContainer, Tertiary, OnTertiary, PrimaryContainer, OnPrimaryContainer, SecondaryContainer, OnSecondaryContainer, TertiaryContainer, OnTertiaryContainer, SyntaxKeyword, SyntaxString, SyntaxComment, SyntaxNumber, SyntaxConstant, SyntaxType, SyntaxFunction, SyntaxVariable, SyntaxProperty, SyntaxOperator, SyntaxPunctuation, SyntaxTag, SyntaxAttribute, SyntaxEscape, SyntaxMacro, DiffAdded, DiffRemoved, DiffModified, DiffAddedContainer, DiffRemovedContainer, DiffAddedEmphasis, DiffRemovedEmphasis, HoverHighlight, StackFrameHighlight, FocusedStackFrameHighlight }",
         "enum class TypeRole { Display, Headline, Title, Subtitle, Body, BodyStrong, Label, Caption, Mono }",
         "enum class ShapeRole { None, ExtraSmall, Small, Medium, Large, Full }",
         "enum class SpaceRole { None, Xs, Sm, Md, Lg, Xl, Xxl }",
-        "enum class ButtonVariant { Filled, Tonal, Outlined, Text, Operator }",
+        "enum class ButtonVariant { Filled, Tonal, Outlined, Text, Operator, Neutral, NeutralSecondary }",
         "enum class DesignSystem { Material3, Cupertino, Fluent, Gnome, Breeze, Deepin, LiquidGlass }",
         "enum class ColorScheme { Light, Dark, FollowSystem }",
     ] {
@@ -86,12 +92,17 @@ fn fr7_generated_vectors_match_schema() {
         "background brush vector is stale; run `cargo run -p compose-rust --bin codegen`",
     );
     assert_eq!(
+        include_bytes!("vectors/canvas_path.bin").as_slice(),
+        generate_canvas_path_vector(),
+        "canvas path vector is stale; run `cargo run -p compose-rust --bin codegen`",
+    );
+    assert_eq!(
         include_bytes!("vectors/events.bin").as_slice(),
         generate_event_vector().unwrap(),
         "event vector is stale; run `cargo run -p compose-rust --bin codegen`",
     );
     assert_eq!(
-        include_str!("vectors/vectors.json"),
+        lf(include_str!("vectors/vectors.json")),
         generate_vector_description(),
         "vector description is stale; run `cargo run -p compose-rust --bin codegen`",
     );
@@ -108,10 +119,10 @@ fn fr12_keydown_roundtrips_through_vectors() {
     assert_eq!(&key_down[0..4], &[6, 0, 32, 0]);
     assert_eq!(key_down[18], 0x0f);
 
-    let expected = HostEvent {
-        node_id: 9,
-        handler_id: 15,
-        payload: EventPayload::KeyDown {
+    let expected = HostEvent::new(
+        9,
+        15,
+        EventPayload::KeyDown {
             key: Key::Enter,
             shift_key: true,
             ctrl_key: true,
@@ -121,7 +132,7 @@ fn fr12_keydown_roundtrips_through_vectors() {
             code: 0x28,
             text: "Enter",
         },
-    };
+    );
     assert_eq!(decode_event(key_down).unwrap(), expected);
 
     let mut encoded = Vec::new();
@@ -132,17 +143,19 @@ fn fr12_keydown_roundtrips_through_vectors() {
 #[test]
 fn fr8_range_requested_roundtrips_through_vectors() {
     let bytes = include_bytes!("vectors/events.bin");
-    let range_requested = &bytes[162..186];
-    assert_eq!(&range_requested[0..4], &[7, 0, 24, 0]);
+    let range_requested = &bytes[162..194];
+    assert_eq!(&range_requested[0..4], &[7, 0, 32, 0]);
 
-    let expected = HostEvent {
-        node_id: 10,
-        handler_id: 16,
-        payload: EventPayload::RangeRequested {
+    let expected = HostEvent::new(
+        10,
+        16,
+        EventPayload::RangeRequested {
             start: 100,
             count: 20,
+            first_visible: 104,
+            focused: Some(3),
         },
-    };
+    );
     assert_eq!(decode_event(range_requested).unwrap(), expected);
 
     let mut encoded = Vec::new();
@@ -456,10 +469,10 @@ fn fr7_generated_linux_host_references_match_the_boundary_schema() {
     }
     assert!(generated.contains(&format!("static inline void* {LINKED_HOST_FUNCTION}(")));
     assert_eq!(
-        include_str!(concat!(
+        lf(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../renderer/linux/cinterop/host.def"
-        )),
+        ))),
         generated,
         "the Linux host references are stale; run `cargo run -p compose-rust --bin codegen`",
     );

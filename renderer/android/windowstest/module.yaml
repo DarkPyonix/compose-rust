@@ -1,0 +1,23 @@
+# The device test of an Android application's several windows: an instrumentation that drives
+# the owner-checks sample's windows check with UiAutomator, the way a user would, and reads the
+# system's own account of its tasks. The sample is the APK `dx build` makes, so what is tested is
+# the generated Activity, its manifest and the renderer as an application ships them.
+#
+# It is an app that instruments itself and drives the other one from outside, because Amper has
+# no instrumented test task: its tests are in src/, and run-windows-test.sh installs both and
+# runs them with `am instrument`.
+product: android/app
+
+repositories:
+  - https://maven-central.storage-download.googleapis.com/maven2/
+
+dependencies:
+  - androidx.test:runner:1.6.2
+  - androidx.test.ext:junit:1.2.1
+  - androidx.test.uiautomator:uiautomator:2.3.0
+
+settings:
+  android:
+    namespace: dev.darkpyonix.composerust.windowstest
+    applicationId: dev.darkpyonix.composerust.windowstest
+    minSdk: 26

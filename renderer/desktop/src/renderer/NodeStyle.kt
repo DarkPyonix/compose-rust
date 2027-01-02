@@ -7,6 +7,7 @@ import androidx.compose.ui.text.style.TextOverflow as ComposeOverflow
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import dev.darkpyonix.composerust.protocol.Alignment
 import dev.darkpyonix.composerust.protocol.Arrangement as ProtocolArrangement
@@ -73,6 +74,22 @@ internal fun Node.lineHeightProp(): Float? =
         else -> null
     }
 
+/**
+ * The line height the Host set as a multiple of the font size, like CSS's unitless
+ * `line-height`, or null where it set none. NaN, zero, a negative value and an infinity
+ * are no multiple. Where there is one it wins over [lineHeightProp], because the wire does
+ * not say which of the two was set later.
+ */
+internal fun Node.lineHeightEmProp(): Float? =
+    when (val value = props[PropertyKind.LineHeightEm]) {
+        is PropertyValue.Float -> lineHeightEm(value.value)
+        is PropertyValue.Integer -> lineHeightEm(value.value.toFloat())
+        else -> null
+    }
+
+/** A line height multiple that is one: finite and above zero, measured or drawn. */
+internal fun lineHeightEm(value: Float): Float? = value.takeIf { it.isFinite() && it > 0f }
+
 internal fun Node.intProp(kind: PropertyKind): Long? =
     (props[kind] as? PropertyValue.Integer)?.value?.takeIf { it != 0L }
 
@@ -114,7 +131,7 @@ internal fun Node.textStyle(theme: ResolvedTheme, defaultRole: TypeRole = TypeRo
         fontWeight = intProp(PropertyKind.FontWeight)
             ?.let { androidx.compose.ui.text.font.FontWeight(it.toInt()) }
             ?: token.composeWeight,
-        lineHeight = lineHeightProp()?.sp ?: token.composeLineHeight,
+        lineHeight = lineHeightEmProp()?.em ?: lineHeightProp()?.sp ?: token.composeLineHeight,
         letterSpacing = letterSpacingProp()?.sp ?: token.composeLetterSpacing,
         fontFamily = theme.family(role),
         textAlign = when (role(PropertyKind.TextAlign, TextAlign.entries.toTypedArray())) {

@@ -99,6 +99,19 @@ class MacosWindowChromeTest {
     }
 
     /**
+     * What the native image's window measures in full screen: the layout rect is the whole
+     * frame, there are no buttons, no plain bar and no corners of its own. Content starts at
+     * the top for both title bars.
+     */
+    @Test
+    fun fr19_macos_full_screen_measurements_leave_no_caption() {
+        for (mode in listOf(TitleBar.Normal, TitleBar.Simple)) {
+            val chrome = MacosWindowChrome.of(Chrome.Modern, mode)
+            assertEquals(WindowCaption.None, macosWindowCaption(chrome, 1440.0, 1440.0, null, null, null, null), "at $mode")
+        }
+    }
+
+    /**
      * The two styles, each measured as the window reported it, give each its own caption:
      * the content of the toolbar style starts lower and clears buttons set further in. The
      * numbers are what macOS 26 reports for each; the function does not know which is which.
@@ -113,5 +126,19 @@ class MacosWindowChromeTest {
         )
         assertEquals(WindowCaption(52.dp, 108.dp, true, cornerRadius = 26.dp), toolbar)
         assertEquals(WindowCaption(28.dp, 82.dp, true, cornerRadius = 16.dp), plain)
+    }
+
+    /**
+     * The plain bar's height rides on the caption as the window measured it, so a page laid
+     * out like a browser's starts below the bar and not below the taller toolbar caption. A
+     * window that measured none (or a nonsense value) carries none.
+     */
+    @Test
+    fun fr19_10_the_caption_carries_the_plain_title_bar_height_the_window_measured() {
+        val chrome = MacosWindowChrome.of(Chrome.Modern, TitleBar.Normal)
+        val measured = macosWindowCaption(chrome, 700.0, 648.0, 20.0, 88.0, 26.0, plainHeight = 28.0)
+        assertEquals(WindowCaption(52.dp, 108.dp, true, cornerRadius = 26.dp, plainHeight = 28.dp), measured)
+        assertNull(macosWindowCaption(chrome, 700.0, 648.0, 20.0, 88.0, 26.0)?.plainHeight)
+        assertNull(macosWindowCaption(chrome, 700.0, 648.0, 20.0, 88.0, 26.0, plainHeight = 0.0)?.plainHeight)
     }
 }

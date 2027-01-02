@@ -107,7 +107,7 @@ $returned" "FrameMainDispatcher"
 
 # A machine with no Direct3D 12 adapter: no window opens, the renderer says so and still
 # returns 0, and a check of the return alone passed it.
-expect nfr14_windows_smoke_fails_a_run_with_no_direct3d_adapter fail 0 "compose-rust: this machine has no Direct3D 12 adapter. Where there is no graphics card at all, set DXC_D3D12_WARP=1 to draw with the software one.
+expect nfr14_windows_smoke_fails_a_run_with_no_direct3d_adapter fail 0 "compose-rust: this machine has no Direct3D 12 adapter: no graphics card made a device, and neither did Windows' software adapter (WARP).
 $host
 $returned" "a window of our own"
 

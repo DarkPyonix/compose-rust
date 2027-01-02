@@ -14,6 +14,7 @@
 //! Anything on the clipboard can be read by every other application and by clipboard
 //! history tools, so this is not the way to copy a password, a token or a private key.
 
+use crate::runtime::callback_context::Captured;
 use std::cell::RefCell;
 use std::fmt;
 
@@ -115,8 +116,9 @@ type ReadCallback = Box<dyn FnOnce(ReadResult)>;
 thread_local! {
     /// Read requests waiting for the next batch.
     static READS: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
-    /// Callbacks waiting for their answer, by request number.
-    static WAITING: RefCell<Vec<(u32, ReadCallback)>> = const { RefCell::new(Vec::new()) };
+    /// Callbacks waiting for their answer, by request number, with where each was asked.
+    static WAITING: RefCell<Vec<(u32, ReadCallback, Captured)>> =
+        const { RefCell::new(Vec::new()) };
     /// The next request number. 0 is skipped so a zeroed record never looks like a request.
     static NEXT_READ: std::cell::Cell<u32> = const { std::cell::Cell::new(1) };
 }
@@ -141,6 +143,10 @@ fn next_read() -> u32 {
 /// exist, or the platform (a browser, say) refused, and with [`ClipboardError::TooLong`]
 /// when the text is longer than [`MAX_TEXT_BYTES`].
 ///
+/// A runtime that installed a capture with
+/// [`set_callback_context`](crate::runtime::set_callback_context) gets `on_text` run in the
+/// context it was asked from, and not at all when that context is gone.
+///
 /// A paste shortcut is the usual caller:
 ///
 /// ```ignore
@@ -152,7 +158,8 @@ fn next_read() -> u32 {
 /// ```
 pub fn read_text(on_text: impl FnOnce(ReadResult) + 'static) {
     let request = next_read();
-    WAITING.with_borrow_mut(|waiting| waiting.push((request, Box::new(on_text))));
+    let context = Captured::here();
+    WAITING.with_borrow_mut(|waiting| waiting.push((request, Box::new(on_text), context)));
     READS.with_borrow_mut(|reads| reads.push(request));
     // Inside a Host call the batch that call produces carries it. Anywhere else, a frame
     // is what gets it out.
@@ -285,14 +292,14 @@ pub(crate) fn deliver_read(request: u32, status: u32, len: u32, text: &str) -> b
     let callback = WAITING.with_borrow_mut(|waiting| {
         waiting
             .iter()
-            .position(|(id, _)| *id == request)
-            .map(|at| waiting.remove(at).1)
+            .position(|(id, _, _)| *id == request)
+            .map(|at| {
+                let (_, callback, context) = waiting.remove(at);
+                (callback, context)
+            })
     });
     match callback {
-        Some(callback) => {
-            callback(result);
-            true
-        }
+        Some((callback, context)) => context.run_once(callback, result),
         None => false,
     }
 }

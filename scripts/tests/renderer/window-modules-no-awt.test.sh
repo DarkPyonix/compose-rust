@@ -42,13 +42,13 @@ done
 repository="${DXC_M2_REPOSITORY:-$HOME/.m2/repository}/org/thisisthepy/compose/window"
 class_pattern='java/awt|javax/swing|sun/awt'
 for artifact in common-jvm graalvm-macos graalvm-linux; do
-    jar="$repository/$artifact/1.11.1-ext.5/$artifact-1.11.1-ext.5.jar"
+    jar="$repository/$artifact/1.13.0-rc01-ext.2/$artifact-1.13.0-rc01-ext.2.jar"
     if [ ! -f "$jar" ]; then
         fail "$jar is missing; run renderer/scripts/publish-window.sh first"
         continue
     fi
     # Class files hold names as UTF-8 constants, so a plain search finds a reference.
-    if unzip -p "$jar" '*.class' | grep -aEq "$class_pattern"; then
+    if unzip -p "$jar" '*.class' | grep >/dev/null -aEc "$class_pattern"; then
         fail "$artifact.jar has classes that refer to the toolkit"
     else
         echo "  ok: the classes in $artifact.jar refer to no toolkit"
@@ -67,7 +67,7 @@ case "$(uname -s)" in
     *) object="" ;;
 esac
 if [ -n "$object" ]; then
-    if nm "$object" | grep -Eiq 'awt|jawt'; then
+    if nm "$object" | grep >/dev/null -Eic 'awt|jawt'; then
         fail "$(basename "$object") refers to an AWT or JAWT symbol"
     else
         echo "  ok: $(basename "$object") refers to no AWT or JAWT symbol"

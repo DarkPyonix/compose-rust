@@ -1,0 +1,134 @@
+# Cache warm: fills, on main, the Compose caches the CI jobs restore.
+#
+# Why it exists: GitHub lets a run read only the caches saved on its own branch and on the
+# default branch, main. Development CI runs by dispatch on work branches, so a cache one
+# branch saved is invisible to every other branch, and each new branch built the Compose
+# fork from nothing. An entry saved here, on main, is visible to every branch.
+#
+# Amper's toolchain and downloads are not warmed here. They come through the Maven Central
+# mirror the build names, which answers a cold branch as well as a warm one.
+#
+# It saves under exactly the keys the jobs restore, or nothing would ever hit:
+#   Compose  compose-<linux|macosarm64>-<hash of build-compose.sh and compose-fork.changes>,
+#            the fork's Compose published into ~/.m2/repository, as static-renderer.yml,
+#            test-kn-desktop-renderer.yml, test-memory-report.yml and
+#            test-windows-resize-metrics.yml restore it.
+#   Gradle   gradle-downloads-<linux|macosarm64>-<hash of build-compose.sh>, what the fork's
+#            Gradle build downloaded.
+# scripts/tests/cache-warm.test.sh checks the keys against the jobs.
+#
+# A key that is already saved is left alone, so a warm run with nothing new does nothing but
+# restore checks. Windows is not warmed: its Compose cache never hit on a dispatched run.
+name: Cache warm
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cache-warm
+  cancel-in-progress: false
+
+jobs:
+  compose:
+    name: Compose and its Gradle downloads (${{ matrix.compose }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - compose: macosArm64
+            compose_key: macosarm64
+            runner: macos-latest
+            heap: 5g
+            workers: 2
+          - compose: linux
+            compose_key: linux
+            runner: ubuntu-24.04
+            heap: 11g
+            workers: 4
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/maven-mirror
+
+      - name: Look for the patched Compose
+        id: compose-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.m2/repository
+          key: compose-${{ matrix.compose_key }}-${{ hashFiles('renderer/scripts/build-compose.sh', 'renderer/scripts/compose-fork.changes') }}
+          lookup-only: true
+
+      - name: Look for the fork build's Gradle downloads
+        id: gradle-downloads
+        if: steps.compose-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: gradle-downloads-${{ matrix.compose_key }}-${{ hashFiles('renderer/scripts/build-compose.sh') }}
+          restore-keys: |
+            gradle-downloads-${{ matrix.compose_key }}-
+
+      - name: Make room for the Compose build
+        if: runner.os == 'Linux' && steps.compose-cache.outputs.cache-hit != 'true'
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Install JDK 21 for the Compose build
+        if: steps.compose-cache.outputs.cache-hit != 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: corretto
+          java-version: '21'
+
+      - name: Point the Compose build at the JDK and size Gradle for this runner
+        if: steps.compose-cache.outputs.cache-hit != 'true'
+        run: |
+          echo "ANDROIDX_JDK21=$JAVA_HOME" >> "$GITHUB_ENV"
+          mkdir -p ~/.gradle
+          cat > ~/.gradle/gradle.properties <<EOF
+          org.gradle.workers.max=${{ matrix.workers }}
+          org.gradle.jvmargs=-Xmx${{ matrix.heap }} -XX:MaxMetaspaceSize=2g -XX:+UseParallelGC -Dfile.encoding=UTF-8
+          kotlin.compiler.execution.strategy=in-process
+          EOF
+
+      - name: Install the X11, GL and font headers the window and Skia compile against
+        if: runner.os == 'Linux' && steps.compose-cache.outputs.cache-hit != 'true'
+        run: |
+          ./.github/scripts/apt-update.sh
+          sudo apt-get install -y build-essential pkg-config unzip \
+            libx11-dev libxext-dev libxrandr-dev libgl1-mesa-dev libglu1-mesa-dev \
+            libfontconfig1-dev libfreetype-dev
+
+      - name: Build and publish the patched Compose
+        # The whole fork build: the entry is the published Compose itself, so nothing short of
+        # building it can fill it. The Gradle downloads come from the same run.
+        if: steps.compose-cache.outputs.cache-hit != 'true'
+        env:
+          DXC_COMPOSE_BUILD: ${{ runner.temp }}/compose-build
+        run: ./renderer/scripts/build-compose.sh --target ${{ matrix.compose }}
+
+      - name: Keep the fork build's Gradle downloads
+        if: github.event_name != 'pull_request' && steps.gradle-downloads.outputs.cache-hit != 'true' && steps.compose-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: ${{ steps.gradle-downloads.outputs.cache-primary-key }}
+
+      - name: Keep the patched Compose
+        if: github.event_name != 'pull_request' && steps.compose-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.m2/repository
+          key: ${{ steps.compose-cache.outputs.cache-primary-key }}

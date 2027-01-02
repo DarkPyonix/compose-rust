@@ -309,17 +309,25 @@ internal fun Modifier.hostKeyEvents(
     keyDownHandler: Long?,
     keyUpHandler: Long?,
     dispatcher: EventDispatcher,
+    textInput: BoxTextInput? = null,
 ): Modifier = composed {
     val held = remember { HeldKeys() }
     onKeyEvent { event ->
+        // A character typed into a node that takes text input, where the platform delivers
+        // it as a key event of its own. A key the Host consumed types nothing.
+        if (textInput != null && event.type == KeyEventType.Unknown) return@onKeyEvent textInput.typed(event)
+        // While an input method composes in the node, its keys are its own and none goes
+        // to the Host.
+        val composing = textInput?.isComposing == true
         // The key-down dispatch sees every event, key-ups included, so it can tell a repeat
         // from a first press; it sends nothing for an event that is not a key-down.
         val consumed = keyDownHandler != null &&
-            dispatchKeyDown(nodeId, keyDownHandler, event, composing = false, dispatcher = dispatcher, held = held)
+            dispatchKeyDown(nodeId, keyDownHandler, event, composing = composing, dispatcher = dispatcher, held = held)
+        textInput?.key(event, consumed)
         when {
             consumed -> true
-            keyUpHandler != null && isDispatchableKeyUp(event, composing = false) ->
-                dispatchKeyUp(nodeId, keyUpHandler, event, composing = false, dispatcher = dispatcher)
+            keyUpHandler != null && isDispatchableKeyUp(event, composing = composing) ->
+                dispatchKeyUp(nodeId, keyUpHandler, event, composing = composing, dispatcher = dispatcher)
             else -> false
         }
     }

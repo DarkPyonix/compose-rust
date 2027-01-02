@@ -1,0 +1,2 @@
+# A project of its own, so that it is not part of renderer/project.yaml: its module.yaml
+# beside this file is the one module, an app that only the emulator job builds.

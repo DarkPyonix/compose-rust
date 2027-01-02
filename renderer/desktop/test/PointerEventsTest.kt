@@ -26,6 +26,7 @@ import dev.darkpyonix.composerust.foundation.platformContextMenuTaken
 import dev.darkpyonix.composerust.foundation.pointerKindBit
 import dev.darkpyonix.composerust.protocol.HostEvent
 import dev.darkpyonix.composerust.protocol.Mutation
+import dev.darkpyonix.composerust.protocol.NestedScrollPhase
 import dev.darkpyonix.composerust.protocol.PointerKind
 import dev.darkpyonix.composerust.protocol.PointerType
 import dev.darkpyonix.composerust.protocol.PropertyKind
@@ -408,7 +409,7 @@ class PointerEventsTest {
     }
 
     @Test
-    fun fr46_wheel_deltas_sum_per_frame_and_pass_through() = runComposeUiTest {
+    fun fr46_wheel_is_sent_once_per_wheel_event_and_passes_through() = runComposeUiTest {
         val tree = buildList {
             box(OUTER, 100f, 100f, WidgetKind.ScrollColumn)
             box(INNER, 100f, 400f)
@@ -427,10 +428,12 @@ class PointerEventsTest {
         }
         waitForIdle()
         val wheels = connection.pointers()
-        assertEquals(listOf(PointerKind.Wheel), wheels.map { it.kind }, "three wheels in a frame are one record")
-        assertNear(3f, wheels[0].deltaY, "the travel added up")
-        assertNear(0f, wheels[0].deltaX, "no sideways travel")
-        assertEquals(WheelDeltaMode.Line, wheels[0].deltaMode)
+        assertEquals(List(3) { PointerKind.Wheel }, wheels.map { it.kind }, "one record for each wheel, none added up")
+        for (wheel in wheels) {
+            assertNear(1f, wheel.deltaY, "each wheel's own travel")
+            assertNear(0f, wheel.deltaX, "no sideways travel")
+            assertEquals(WheelDeltaMode.Line, wheel.deltaMode)
+        }
         assertTrue(contentTop() < before, "a wheel nobody consumed scrolls the column around it")
     }
 
@@ -446,18 +449,210 @@ class PointerEventsTest {
         connection.respondWith { HostResponse(result = 1) }
         show(connection)
         fun contentTop() = onNodeWithTag(nodeTestTag(INNER)).fetchSemanticsNode().positionInRoot.y
-        // The answer to a wheel arrives with the frame it is sent in, so it is the wheels
-        // after the first answer that Compose is kept from.
+        val before = contentTop()
+        // The answer is about the wheel it was given, so the very first one is kept from
+        // Compose too.
         onNodeWithTag(nodeTestTag(OUTER)).performMouseInput {
             moveTo(at(50f, 50f))
             scroll(1f)
         }
         waitForIdle()
-        val settled = contentTop()
+        assertEquals(before, contentTop(), "the first wheel the handler takes does not scroll the column")
         onNodeWithTag(nodeTestTag(OUTER)).performMouseInput { scroll(1f) }
         waitForIdle()
         assertEquals(2, connection.pointers().size)
-        assertEquals(settled, contentTop(), "a wheel the handler takes does not scroll the column")
+        assertEquals(before, contentTop(), "nor does the next")
+    }
+
+    /** A box subscribed to wheels around a column of 100 by 100 dp that scrolls 400 dp. */
+    private fun wheelBoxAroundColumn(innerMask: Long? = null) = buildList {
+        box(OUTER, 100f, 100f)
+        subscribe(OUTER, OUTER_HANDLER, kinds(PointerKind.Wheel))
+        box(OTHER, 100f, 100f, WidgetKind.ScrollColumn)
+        box(INNER, 100f, 400f)
+        if (innerMask != null) subscribe(INNER, INNER_HANDLER, innerMask)
+        add(Mutation.Insert(OTHER, INNER, 0))
+        add(Mutation.Insert(OUTER, OTHER, 0))
+    }
+
+    @Test
+    fun fr46_wheel_consumption_applies_to_the_same_wheel() = runComposeUiTest {
+        var consume = true
+        val connection = FakeHostConnection(wheelBoxAroundColumn())
+        connection.respondWith { event ->
+            HostResponse(result = if (consume && event is HostEvent.Pointer) 1 else 0)
+        }
+        val host = show(connection)
+        assertEquals(1, host.table.pointers.wheelGates, "the column has a wheel subscriber above it")
+        fun contentTop() = onNodeWithTag(nodeTestTag(INNER)).fetchSemanticsNode().positionInRoot.y
+        val before = contentTop()
+        onNodeWithTag(nodeTestTag(OUTER)).performMouseInput {
+            moveTo(at(50f, 50f))
+            scroll(1f)
+        }
+        waitForIdle()
+        assertEquals(before, contentTop(), "the first wheel taken does not scroll the column")
+        onNodeWithTag(nodeTestTag(OUTER)).performMouseInput { scroll(1f) }
+        waitForIdle()
+        assertEquals(before, contentTop(), "nor the second")
+        consume = false
+        onNodeWithTag(nodeTestTag(OUTER)).performMouseInput { scroll(1f) }
+        waitForIdle()
+        assertTrue(contentTop() < before, "the first wheel left scrolls the column, and none is lost")
+        assertEquals(3, connection.pointers(OUTER).size, "each wheel was sent once")
+    }
+
+    @Test
+    fun fr46_inner_wheel_subscriber_is_asked_first() = runComposeUiTest {
+        val connection = FakeHostConnection(wheelBoxAroundColumn(innerMask = kinds(PointerKind.Wheel)))
+        connection.respondWith { event ->
+            HostResponse(result = if (event is HostEvent.Pointer && event.nodeId == INNER) 1 else 0)
+        }
+        show(connection)
+        fun contentTop() = onNodeWithTag(nodeTestTag(INNER)).fetchSemanticsNode().positionInRoot.y
+        val before = contentTop()
+        onNodeWithTag(nodeTestTag(OUTER)).performMouseInput {
+            moveTo(at(50f, 50f))
+            scroll(1f)
+            scroll(1f)
+        }
+        waitForIdle()
+        assertEquals(listOf(INNER, INNER), connection.pointers().map { it.nodeId }, "the inner node hears it, and takes it")
+        assertEquals(before, contentTop(), "so the column does not move")
+        // Left by the inner node, the outer one hears the same wheel, after it, once.
+        connection.respondWith { HostResponse() }
+        onNodeWithTag(nodeTestTag(OUTER)).performMouseInput { scroll(1f) }
+        waitForIdle()
+        assertEquals(listOf(INNER, OUTER), connection.pointers().drop(2).map { it.nodeId })
+    }
+
+    @Test
+    fun fr46_wheel_during_a_scroll_animation_follows_compose() {
+        // Run twice: once with the Host taking the wheel record, once taking the steps the
+        // wheel scroll makes. Only the second stops a column that is already scrolling.
+        fun run(takeSteps: Boolean): Pair<Float, Float> {
+            var atSecond = 0f
+            var after = 0f
+            runComposeUiTest {
+                var second = false
+                val tree = wheelBoxAroundColumn() + listOf(
+                    Mutation.SetProp(OUTER, PropertyKind.OnNestedScroll, PropertyValue.Integer(OUTER_HANDLER + 100)),
+                    Mutation.SetProp(OUTER, PropertyKind.NestedScrollKinds, PropertyValue.Integer(nestedKinds(NestedScrollPhase.PreScroll))),
+                )
+                val connection = FakeHostConnection(tree)
+                connection.respondWith { event ->
+                    when {
+                        event is HostEvent.Pointer -> {
+                            val first = !second
+                            second = true
+                            HostResponse(result = if (first) 0 else 1)
+                        }
+                        event is HostEvent.NestedScroll && takeSteps && second ->
+                            HostResponse(result = took(event.availableX, event.availableY))
+                        else -> HostResponse()
+                    }
+                }
+                show(connection)
+                fun contentTop() = onNodeWithTag(nodeTestTag(INNER)).fetchSemanticsNode().positionInRoot.y
+                mainClock.autoAdvance = false
+                onNodeWithTag(nodeTestTag(OUTER)).performMouseInput {
+                    moveTo(at(50f, 50f))
+                    scroll(1f)
+                }
+                mainClock.advanceTimeBy(16)
+                onNodeWithTag(nodeTestTag(OUTER)).performMouseInput { scroll(1f) }
+                atSecond = contentTop()
+                mainClock.advanceTimeBy(1_000)
+                after = contentTop()
+                assertEquals(2, connection.pointers(OUTER).size, "the second wheel reached the subscriber too")
+            }
+            return atSecond to after
+        }
+        val (consumedAt, consumedAfter) = run(takeSteps = false)
+        assertTrue(consumedAfter < consumedAt, "a scrolling column takes the next wheel for itself, consumed or not")
+        val (stepsAt, stepsAfter) = run(takeSteps = true)
+        assertEquals(stepsAt, stepsAfter, "taking the steps in PreScroll stops it")
+    }
+
+    @Test
+    fun fr46_no_wheel_gate_without_a_wheel_subscriber() {
+        val plain = buildList {
+            box(OUTER, 100f, 100f)
+            box(OTHER, 100f, 100f, WidgetKind.ScrollColumn)
+            box(INNER, 100f, 400f)
+            add(Mutation.Insert(OTHER, INNER, 0))
+            add(Mutation.Insert(OUTER, OTHER, 0))
+        }
+        val pressesOnly = plain + listOf(
+            Mutation.SetProp(OUTER, PropertyKind.OnPointer, PropertyValue.Integer(OUTER_HANDLER)),
+            Mutation.SetProp(OUTER, PropertyKind.PointerKinds, PropertyValue.Integer(kinds(PointerKind.Down))),
+        )
+        val wheelInside = plain + listOf(
+            Mutation.SetProp(INNER, PropertyKind.OnPointer, PropertyValue.Integer(INNER_HANDLER)),
+            Mutation.SetProp(INNER, PropertyKind.PointerKinds, PropertyValue.Integer(kinds(PointerKind.Wheel))),
+        )
+        for ((index, tree) in listOf(plain, pressesOnly, wheelInside).withIndex()) {
+            runComposeUiTest {
+                val host = show(FakeHostConnection(tree))
+                assertEquals(0, host.table.pointers.wheelGates, "tree $index")
+            }
+        }
+        runComposeUiTest {
+            val host = show(FakeHostConnection(wheelBoxAroundColumn()))
+            assertEquals(1, host.table.pointers.wheelGates)
+        }
+    }
+
+    @OptIn(InternalComposeUiApi::class)
+    @Test
+    fun fr46_trackpad_pan_is_sent_as_wheel() = runComposeUiTest {
+        val connection = FakeHostConnection(single(EVERY_KIND))
+        show(connection)
+        val center = onNodeWithTag(nodeTestTag(OUTER)).fetchSemanticsNode().boundsInRoot.center
+        runOnIdle {
+            val scene = (this as SkikoComposeUiTest).scene
+            scene.sendPointerEvent(PointerEventType.PanStart, center)
+            scene.sendPointerEvent(PointerEventType.PanMove, center, panGestureOffset = Offset(0f, 8f))
+            scene.sendPointerEvent(PointerEventType.PanMove, center, panGestureOffset = Offset(4f, -6f))
+            scene.sendPointerEvent(PointerEventType.PanEnd, center)
+        }
+        waitForIdle()
+        val wheels = connection.pointers().filter { it.kind == PointerKind.Wheel }
+        assertEquals(2, wheels.size, "one Wheel for each pan move, and none for its start or end")
+        assertEquals(listOf(WheelDeltaMode.Pixel, WheelDeltaMode.Pixel), wheels.map { it.deltaMode })
+        assertNear(8f / SCALE, wheels[0].deltaY, "in dp, positive scrolling down like a wheel")
+        assertNear(2f, wheels[1].deltaX, "sideways")
+        assertNear(-3f, wheels[1].deltaY, "and up")
+    }
+
+    @Test
+    fun fr46_ancestor_keeps_moves_while_a_child_scroll_drags() = runComposeUiTest {
+        val tree = buildList {
+            box(OUTER, 100f, 100f)
+            subscribe(OUTER, OUTER_HANDLER, kinds(PointerKind.Down, PointerKind.Move, PointerKind.Up, PointerKind.Cancel))
+            box(OTHER, 100f, 100f, WidgetKind.ScrollColumn)
+            box(INNER, 100f, 400f)
+            add(Mutation.Insert(OTHER, INNER, 0))
+            add(Mutation.Insert(OUTER, OTHER, 0))
+        }
+        val connection = FakeHostConnection(tree)
+        show(connection)
+        fun contentTop() = onNodeWithTag(nodeTestTag(INNER)).fetchSemanticsNode().positionInRoot.y
+        val before = contentTop()
+        onNodeWithTag(nodeTestTag(OUTER)).performTouchInput {
+            down(at(50f, 80f))
+            repeat(10) { moveBy(Offset(0f, -12f)) }
+            up()
+        }
+        waitForIdle()
+        assertTrue(contentTop() < before, "the column took the drag and scrolled")
+        val kinds = connection.kindsSeen(OUTER)
+        assertEquals(PointerKind.Down, kinds.first())
+        assertEquals(PointerKind.Up, kinds.last(), "the press ends with an Up")
+        assertTrue(PointerKind.Cancel !in kinds, "a scroll taking the drag is no cancel")
+        assertTrue(kinds.count { it == PointerKind.Move } >= 5, "the moves keep coming while the column scrolls: $kinds")
+        val moves = connection.pointers(OUTER).filter { it.kind == PointerKind.Move }
+        assertTrue(moves.last().y < moves.first().y, "at the finger, in the box's own space, not the content's")
     }
 
     @Test

@@ -11,7 +11,9 @@ import importlib.util
 import io
 import json
 import os
+import plistlib
 import stat
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -42,6 +44,9 @@ FAKE_VPK = textwrap.dedent(
     exe = pack_dir / ("Contents/MacOS" if macos else "") / opt("--mainExe")
     assert exe.is_file(), exe
     windows = exe.suffix == ".exe"
+    # What went into the package, for the tests: each program's name and whether it runs.
+    out.with_name(out.name + "-programs.json").write_text(json.dumps(
+        {p.name: os.access(p, os.X_OK) for p in exe.parent.iterdir() if p.is_file()}))
     def name(kind):
         if windows and channel == "win":
             return f"{pack_id}-{version}-{kind}.nupkg"
@@ -354,6 +359,58 @@ class StandInVpkTests(unittest.TestCase):
         self.assertTrue(result["full_nupkg"].endswith("dev.darkpyonix.fixture-1.0.0-full.nupkg"))
         self.assertTrue((out / "dev.darkpyonix.fixture-win" "-Setup.exe").is_file())
 
+    def second_program(self, name="fixture-helper"):
+        path = self.scratch / "built" / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(b"\x7fELF")
+        return path
+
+    def test_fr22_6_7_a_second_program_is_packed_beside_the_first(self):
+        helper, other = self.second_program(), self.second_program("other")
+        extra = ["--extra-executable", str(helper), "--extra-executable", str(other)]
+        for target_os, suffix in (("linux", ""), ("windows", ".exe")):
+            out = self.scratch / target_os
+            self.pack(target_os, "1.0.0", out, extra=extra)
+            packed = json.loads((self.scratch / f"{target_os}-programs.json").read_text())
+            self.assertEqual(
+                packed, {f"{n}{suffix}": True for n in ("velopack-fixture", "fixture-helper", "other")}
+            )
+
+    def test_fr22_6_7_a_second_program_that_cannot_be_packed_is_refused(self):
+        clash = self.second_program("Velopack-Fixture")
+        twice = self.second_program()
+        updater = self.second_program("UpdateNix")
+        for paths, says in (
+            ([clash], "take the place of"),
+            ([twice, twice], "take the place of"),
+            ([updater], "take the place of"),
+            ([self.scratch / "missing"], "does not exist"),
+        ):
+            extra = [word for path in paths for word in ("--extra-executable", str(path))]
+            with self.assertRaisesRegex(package_velopack.VelopackError, says):
+                self.pack("linux", "1.0.0", self.scratch / "refused", extra=extra)
+
+    @unittest.skipUnless(sys.platform == "darwin", "makes and signs a .app")
+    def test_fr22_6_12_a_second_program_is_signed_in_the_app_an_update_delivers(self):
+        for name in ("fixture", "fixture-helper"):
+            path = self.scratch / name
+            path.write_bytes(Path("/bin/echo").read_bytes())
+            path.chmod(0o755)
+        out = self.scratch / "mac"
+        code, stdout, stderr = run_main([
+            "--pack-id", "dev.darkpyonix.fixture", "--pack-version", "1.0.0", "--pack-title", "Fixture",
+            "--executable", str(self.scratch / "fixture"),
+            "--extra-executable", str(self.scratch / "fixture-helper"),
+            "--output-dir", str(out), "--target-os", "macos", "--vpk", str(self.vpk),
+        ])
+        self.assertEqual(code, 0, stderr)
+        unpacked = self.scratch / "unpacked"
+        subprocess.run(["ditto", "-x", "-k", json.loads(stdout)["portable"], str(unpacked)], check=True)
+        helper = unpacked / "Fixture.app" / "Contents" / "MacOS" / "fixture-helper"
+        self.assertEqual(subprocess.run([str(helper), "runs"], capture_output=True, text=True).stdout, "runs\n")
+        subprocess.run(["codesign", "--verify", "--strict", str(helper)], check=True)
+        subprocess.run(["codesign", "--verify", "--deep", "--strict", str(unpacked / "Fixture.app")], check=True)
+
     @unittest.skipUnless(sys.platform == "darwin", "makes and signs a .app and a .dmg")
     def test_fr22_6_12_the_dmg_holds_the_app_vpk_signed(self):
         executable = self.scratch / "fixture"
@@ -371,6 +428,51 @@ class StandInVpkTests(unittest.TestCase):
         self.assertTrue(Path(result["dmg"]).is_file())
         self.assertIn("dev.darkpyonix.fixture-osx.dmg", result["sha256"])
         self.assertIn("dev.darkpyonix.fixture-osx-Portable.zip", result["sha256"])
+
+    @unittest.skipUnless(sys.platform == "darwin", "makes and signs a .app")
+    def test_fr22_6_12_the_app_says_what_dioxus_toml_says(self):
+        project = self.scratch / "project"
+        project.mkdir()
+        (project / "Cargo.toml").write_text('[package]\nname = "fixture"\nversion = "1.0.0"\n')
+        (project / "Dioxus.toml").write_text(
+            '[application]\nname = "Fixture"\n[bundle]\nidentifier = "dev.darkpyonix.fixture"\n'
+            'publisher = "DarkPyonix"\ncategory = "DeveloperTool"\n'
+            '[macos]\nminimum_system_version = "14.0"\n'
+        )
+        executable = self.scratch / "fixture"
+        executable.write_bytes(Path("/bin/echo").read_bytes())
+        executable.chmod(0o755)
+        code, stdout, stderr = run_main([
+            "--project", str(project), "--executable", str(executable),
+            "--output-dir", str(self.scratch / "mac"), "--target-os", "macos", "--vpk", str(self.vpk),
+        ])
+        self.assertEqual(code, 0, stderr)
+        with zipfile.ZipFile(json.loads(stdout)["portable"]) as portable:
+            plist = plistlib.loads(portable.read("Fixture.app/Contents/Info.plist"))
+        self.assertEqual(plist["LSApplicationCategoryType"], "public.app-category.developer-tools")
+        self.assertEqual(plist["LSMinimumSystemVersion"], "14.0")
+        self.assertEqual(plist["NSHumanReadableCopyright"], "Copyright DarkPyonix")
+
+    @unittest.skipUnless(sys.platform == "darwin", "makes and signs a .app")
+    def test_fr22_6_12_a_program_that_loads_a_library_from_outside_is_refused(self):
+        for name in ("fixture", "fixture-helper"):
+            path = self.scratch / name
+            path.write_bytes(Path("/bin/echo").read_bytes())
+            path.chmod(0o755)
+        subprocess.run(
+            ["install_name_tool", "-change", "/usr/lib/libSystem.B.dylib", "/opt/libSystem.B.dylib",
+             str(self.scratch / "fixture-helper")],
+            check=True, capture_output=True,
+        )
+        with self.assertRaisesRegex(
+            package_velopack.VelopackError, "fixture-helper loads /opt/libSystem.B.dylib"
+        ):
+            run_main([
+                "--pack-id", "dev.darkpyonix.fixture", "--pack-version", "1.0.0", "--pack-title", "Fixture",
+                "--executable", str(self.scratch / "fixture"),
+                "--extra-executable", str(self.scratch / "fixture-helper"),
+                "--output-dir", str(self.scratch / "mac"), "--target-os", "macos", "--vpk", str(self.vpk),
+            ])
 
     def test_fr22_6_7_a_failing_vpk_says_so(self):
         failing = self.scratch / "failing-vpk"

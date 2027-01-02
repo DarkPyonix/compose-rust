@@ -171,7 +171,7 @@ class MotionFinishedTest {
                 arrivals[system] = elapsed
             }
         }
-        assertTrue(arrivals.values.toSet().size > 1, "every system settled on the same frame: $arrivals")
+        assertEquals(arrivals.size, arrivals.values.toSet().size, "two systems settled on the same frame: $arrivals")
     }
 
     /**
@@ -215,6 +215,31 @@ class MotionFinishedTest {
         assertEquals(listOf(HostEvent.MotionFinished(PANEL, HANDLER, 50f, 0f)), screen.finished)
         frames(30)
         assertEquals(1, screen.finished.size, "${screen.finished}")
+    }
+
+    /**
+     * With motion reduced, every role in every design system is no run at all: the size is
+     * reported by the second frame, where the shortest run a system has takes several.
+     */
+    @Test
+    fun fr24_a_system_asked_to_hold_still_answers_every_role_with_no_run() {
+        platformReducedMotion = { true }
+        for (system in DesignSystem.entries) {
+            for (role in MotionRole.entries) {
+                runComposeUiTest {
+                    val screen = screen(panel(role = role, system = system))
+                    frames(5)
+                    send(screen, height(0f))
+                    assertNotNull(framesUntilFinished(screen, limit = 2), "$system ran $role with motion reduced")
+                    frames(30)
+                    assertEquals(
+                        listOf(HostEvent.MotionFinished(PANEL, HANDLER, 50f, 0f)),
+                        screen.finished,
+                        "$system, $role",
+                    )
+                }
+            }
+        }
     }
 
     /**

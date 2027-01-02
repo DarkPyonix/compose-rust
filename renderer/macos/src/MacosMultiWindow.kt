@@ -19,6 +19,7 @@ import dev.darkpyonix.composerust.runtime.composeZoomShortcut
 import dev.darkpyonix.composerust.runtime.zoomedDensity
 import androidx.compose.ui.platform.LocalCursorBlinkEnabled
 import dev.darkpyonix.composerust.protocol.Window
+import dev.darkpyonix.composerust.foundation.ProvideOsMenu
 import dev.darkpyonix.composerust.runtime.WindowContent
 import dev.darkpyonix.composerust.runtime.ComposeRustHost
 import dev.darkpyonix.composerust.runtime.LocalSystemDarkObserver
@@ -33,15 +34,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.thisisthepy.compose.window.DockIcon
 import org.thisisthepy.compose.window.SystemDarkMonitor
+import org.thisisthepy.compose.window.macos.MacosApplicationLoop
 import org.thisisthepy.compose.window.macos.MacosWindow
 import org.thisisthepy.compose.window.macos.observeSystemAppearance
 import org.thisisthepy.compose.window.macos.systemIsDark
 import dev.darkpyonix.composerust.protocol.PropertyKind
 import dev.darkpyonix.composerust.protocol.WidgetKind
 import platform.AppKit.NSApplication
-import platform.AppKit.NSApplicationWillTerminateNotification
-import platform.Foundation.NSNotificationCenter
-import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSUserDefaults
 
 /**
@@ -52,7 +51,8 @@ import platform.Foundation.NSUserDefaults
  * [MacosWindowBackend], each with its own scene drawing that node from the shared node table,
  * and one driver serves the Host's frame requests for all of them ([serveWindowFrames]).
  * `NSApplication.run()` owns the loop. It returns when the manager ends it, which is the last
- * window going under `LastWindowClosed.Exit`, and the renderer then returns 0.
+ * window going under `LastWindowClosed.Exit`, or when the application is asked to quit, and the
+ * renderer then returns 0.
  */
 @OptIn(DelicateCoroutinesApi::class)
 @Suppress("DEPRECATION")
@@ -67,7 +67,7 @@ internal fun runWindows(application: NSApplication, host: ComposeRustHost, asked
     )
     observeSystemAppearance(appearance::refresh)
     val dockIcon = DockIcon(
-        lookup = { id -> (host.table.assets.asset(id) as? Asset.Raster)?.bitmap },
+        lookup = { id -> (host.table.assets.asset(id) as? Asset.Raster)?.icon },
         apply = { picture -> applyDockIcon(picture) },
     )
     val iconAsset = asked?.icon ?: 0
@@ -92,9 +92,9 @@ internal fun runWindows(application: NSApplication, host: ComposeRustHost, asked
     // nodes open: the report for the first one, the made-up input and the idle soak for the one
     // `DXC_SYNTH_WINDOW` names (the first when unset).
     val starts = MultiWindowStarts(MultiWindowStarts.parityWindowFrom(System.getenv("DXC_SYNTH_WINDOW")))
-    windows.onOpened = { window ->
+    windows.onOpened = { window, opening ->
         val duties = starts.next()
-        if (duties.startReport) reportWindowStart(window)
+        if (duties.startReport) reportWindowStart(window, opening)
         if (duties.parityRun) startParityRun(window)
     }
     // A dialog on node 0 has no `Window` node of its own here, so it goes to the window in
@@ -107,22 +107,17 @@ internal fun runWindows(application: NSApplication, host: ComposeRustHost, asked
     val manager = WindowManager(
         host,
         windows,
-        onExit = { stopApplicationLoop() },
+        onExit = { MacosApplicationLoop.end() },
         dropTargets = DropTargets.registered(windows::contentScale),
     )
+    // A tab carrying a `TearOffKey` pulled out of its window becomes a window that follows the pointer.
+    manager.tearOffDrag = manager.leaveWindowTearOff
     manager.attach()
     // The windows the application had open when it was last quit come back, when the system
     // is set to keep windows across a quit: each is asked for by its restore key, and the
     // application answers with the node or the window is closed again.
     val restore = WindowRestore(UserDefaultsRestoreKeys, keepsWindows = ::systemKeepsWindows)
     for (key in restore.keysToRequest(openRestoreKeys(host))) windows.requestWindow(key)
-    // A quit with windows open is the one that remembers them. The loop ending because the
-    // last window went leaves nothing to bring back.
-    NSNotificationCenter.defaultCenter.addObserverForName(
-        name = NSApplicationWillTerminateNotification,
-        `object` = null,
-        queue = NSOperationQueue.mainQueue,
-    ) { _ -> restore.remember(openRestoreKeys(host)) }
     // A batch is one snapshot for every window: each is drawn again after it is applied, not
     // only the one whose frame carried it.
     host.afterBatch = {
@@ -143,8 +138,9 @@ internal fun runWindows(application: NSApplication, host: ComposeRustHost, asked
     }
 
     application.activateIgnoringOtherApps(true)
-    application.run()
-    restore.remember(emptyList())
+    // Returns with the windows off the screen: the process may go on after `launch` returns.
+    MacosApplicationLoop.run()
+    restore.loopEnded(byQuit = MacosApplicationLoop.quitRequested, open = openRestoreKeys(host))
     host.table.notifications.shutdown()
     return 0
 }
@@ -185,7 +181,13 @@ internal class WindowRestore(
         return store.load().filter { it.isNotEmpty() && it !in have }.distinct()
     }
 
-    fun remember(open: List<String>) {
+    /**
+     * Keeps the keys of the windows [open] as the loop ended by a quit. A loop that ended because
+     * the last window closed leaves nothing to bring back.
+     */
+    fun loopEnded(byQuit: Boolean, open: List<String>) = remember(if (byQuit) open else emptyList())
+
+    private fun remember(open: List<String>) {
         store.save(open.filter { it.isNotEmpty() }.distinct())
     }
 }
@@ -236,15 +238,42 @@ internal class MultiWindowStarts(private val parityWindow: Int) {
     }
 }
 
-/** The lines the smoke runs read, for one window, in the words the single window uses. */
-internal fun reportWindowStart(window: MacosWindow) {
+/**
+ * The frame a window draws as it opens. Made before the window's `setContent`.
+ *
+ * A window draws its first frame inside `setContent`, before it is on a screen and so before
+ * its start can be reported with the size and density it has there. A listener set only then
+ * never heard of that frame: the first frame line was printed for the second one, and a run
+ * that ends once the Host has rendered two frames could end before it was.
+ */
+internal class OpeningFrame(window: MacosWindow) {
+    /** The first frame's size in pixels, or null while none has been drawn. */
+    var size: Pair<Int, Int>? = null
+        private set
+
+    init {
+        window.onFrameDrawn = { width, height -> if (size == null) size = width to height }
+    }
+}
+
+/**
+ * The lines the smoke runs read, for one window: the window, the scene, and the first frame.
+ * The frame is the one [opening] heard when there was one, and the next to be drawn when the
+ * window could not draw as it opened. [frameDrawn] is where the frame is reported.
+ */
+internal fun reportWindowStart(
+    window: MacosWindow,
+    opening: OpeningFrame,
+    frameDrawn: (width: Int, height: Int) -> Unit = WindowStartReport::frameDrawn,
+) {
     val opened = window.measure()
     WindowStartReport.windowOpened(opened.width, opened.height, opened.scale)
     WindowStartReport.sceneCreated(opened.width, opened.height, opened.scale)
+    opening.size?.let { (width, height) -> frameDrawn(width, height) }
     val previous = window.onFrameDrawn
     window.onFrameDrawn = { width, height ->
         previous?.invoke(width, height)
-        WindowStartReport.frameDrawn(width, height)
+        frameDrawn(width, height)
     }
 }
 
@@ -290,19 +319,23 @@ private fun MacosWindowScene(
             }
         }
         val strip = window.caption.value
-        MacosWindowZoom(slot.zoom) { zoomKeys ->
-            WindowContent(
-                host,
-                modifier = zoomKeys,
-                caption = WindowCaption(
-                    height = strip.height,
-                    buttonsWidth = strip.buttonsWidth,
-                    buttonsAtStart = strip.buttonsAtStart,
-                    insetTop = strip.insetTop,
-                    cornerRadius = strip.cornerRadius,
-                    fullSize = fullSize,
-                ),
-            )
+        // The window's entry menus are `NSMenu`s, put up from this window's own loop.
+        ProvideOsMenu(slot.osMenu?.presenter) {
+            MacosWindowZoom(slot.zoom) { zoomKeys ->
+                WindowContent(
+                    host,
+                    modifier = zoomKeys,
+                    caption = WindowCaption(
+                        height = strip.height,
+                        buttonsWidth = strip.buttonsWidth,
+                        buttonsAtStart = strip.buttonsAtStart,
+                        insetTop = strip.insetTop,
+                        cornerRadius = strip.cornerRadius,
+                        plainHeight = strip.plainHeight,
+                        fullSize = fullSize,
+                    ),
+                )
+            }
         }
     }
 }
